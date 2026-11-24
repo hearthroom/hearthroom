@@ -105,7 +105,7 @@ The routine refresh reads 8 members every 3 minutes, so each member is re-read a
 
 Observability: `hearthroom_badge_stats_total{operation="self",outcome="success"|"pending"|"error"|"throttled"}`. Verify with `sum by (outcome) (increase(hearthroom_badge_stats_total{operation="self"}[1h]))`; compare Harbor `harbor_badge_exploration_reads_total` before and after. MCP is not applicable, as for the rest of the badge wall.
 
-## Achievement batch 1 (migration 0145)
+## Achievement batch 1 (migration 0165)
 
 Owner decision 2026-11-23, from the revised achievement table. Existing badges keep their keys, thresholds and awards; seventeen are renamed in five locales and fifteen definitions are added.
 
