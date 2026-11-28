@@ -118,6 +118,87 @@ it('rechecks a warm candidate cache after a transport retry and honors the curre
  expect(await opsMetrics(env.DB)).toContain('hearthroom_visibility_provider_retries_total{operation="public_batch",outcome="recovered"} 1');
 });
 
+function accelerateRestartRetry() {
+ const timer=globalThis.setTimeout;
+ return vi.spyOn(globalThis,'setTimeout').mockImplementation(((...params:Parameters<typeof setTimeout>)=>{
+  const [callback,ms,...args]=params;
+  return timer(callback,typeof ms==='number'&&ms>=6000&&ms<=8500?0:ms,...args);
+ }) as typeof setTimeout);
+}
+
+it('rechecks a warm public list after the restart window using fresh authority',async()=>{
+ await managedFixture();const {network,current}=providerFixture('public');
+ expect((await board()).body.items).toHaveLength(1);
+ const timer=accelerateRestartRetry();
+ network.mockRejectedValueOnce(new TypeError('Fixture restart connection unavailable'));
+ network.mockResolvedValueOnce(new Response('Fixture gateway unavailable',{status:503}));
+ current.access='private';
+ const result=await board();
+ expect(result.response.status).toBe(200);
+ expect(result.response.headers.get('X-Cache')).toBe('hit');
+ expect(result.body.items).toEqual([]);
+ expect(network).toHaveBeenCalledTimes(4);
+ expect(timer.mock.calls.some(([,ms])=>typeof ms==='number'&&ms>=6000&&ms<=8500)).toBe(true);
+ expect(await opsMetrics(env.DB)).toContain('hearthroom_visibility_provider_retries_total{operation="public_batch_delayed",outcome="recovered"} 1');
+});
+
+it('rechecks a cold aggregate after two quick gateway failures',async()=>{
+ await managedFixture();const {network}=providerFixture('public');
+ accelerateRestartRetry();
+ network.mockResolvedValueOnce(new Response('Fixture bad gateway',{status:502}));
+ network.mockResolvedValueOnce(new Response('Fixture gateway deadline',{status:504}));
+ const response=await request('https://aggregate-restart.test/v1/tags/counts?zone=zh');
+ expect(response.status).toBe(200);
+ expect(network).toHaveBeenCalledTimes(3);
+});
+
+it('fails closed if a local visibility fence changes during the delayed read',async()=>{
+ const {source}=await managedFixture();const {network}=providerFixture('public');
+ accelerateRestartRetry();
+ const read=network.getMockImplementation()!;
+ network.mockResolvedValueOnce(new Response('Fixture gateway unavailable',{status:503}));
+ network.mockResolvedValueOnce(new Response('Fixture gateway unavailable',{status:503}));
+ network.mockImplementationOnce(async(input,init)=>{
+  await env.DB.prepare('UPDATE cards SET board_hidden=1 WHERE source_role_id=?').bind(source).run();
+  return read(input,init);
+ });
+ const result=await board();
+ expect(result.response.status).toBe(503);
+ expect(result.body).toEqual({error:'visibility_sync_pending'});
+ expect(network).toHaveBeenCalledTimes(3);
+});
+
+it('rejects a warm aggregate if a card outside the managed batch is hidden during delayed proof',async()=>{
+ await managedFixture();
+ const {network}=providerFixture('public');
+ const legacy=crypto.randomUUID();
+ await upsertCard(env.DB,role({roleId:legacy,authorNumId:23,name:'Public legacy fixture'}),Date.now(),{status:'approved'});
+ const origin='https://aggregate-restart-catalog-change.test';
+ const path=origin+'/v1/tags/counts?zone=zh';
+ const startedAt=Date.now();
+ const now=vi.spyOn(Date,'now').mockReturnValue(startedAt);
+ expect((await request(path)).status).toBe(200);
+ const oldRevision=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
+ now.mockReturnValue(startedAt+31_000);
+ accelerateRestartRetry();
+ const read=network.getMockImplementation()!;
+ network.mockResolvedValueOnce(new Response('Fixture gateway unavailable',{status:503}));
+ network.mockResolvedValueOnce(new Response('Fixture gateway unavailable',{status:503}));
+ network.mockImplementationOnce(async(input,init)=>{
+  await env.DB.batch([
+   env.DB.prepare("INSERT OR IGNORE INTO moderation_state(provider,source_role_id) VALUES ('harbor',?)").bind(legacy),
+   env.DB.prepare("UPDATE moderation_state SET board_hidden=1 WHERE provider='harbor' AND source_role_id=?").bind(legacy),
+  ]);
+  return read(input,init);
+ });
+ const response=await request(path);
+ const revision=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
+ expect(revision).toBeGreaterThan(oldRevision!);
+ expect(response.status).toBe(503);
+ expect(await response.json()).toEqual({error:'visibility_sync_pending'});
+ expect(network).toHaveBeenCalledTimes(4);
+});
+
 it('rechecks current Provider and local visibility for a shared first-screen candidate',async()=>{
  const {source,work}=await managedFixture();const {current,network}=providerFixture('public');
  await env.DB.prepare("INSERT INTO community_settings(key,value,updated_at) VALUES ('public_candidate_projection_cache','true',1)").run();
@@ -138,19 +219,22 @@ it('rechecks current Provider and local visibility for a shared first-screen can
  expect(network).toHaveBeenCalledTimes(2);
 });
 
-it.each(['network','timeout','503'] as const)('stops after one retry and returns no partial public data for persistent %s',async kind=>{
+it.each(['network','timeout','500','503'] as const)('bounds retries and returns no partial public data for persistent %s',async kind=>{
  await managedFixture();const {network}=providerFixture('public');
  const {vars,captured}=capturePublicReadEvents();
+ accelerateRestartRetry();
+ const delayed=kind==='network'||kind==='503';
  network.mockImplementation(async()=>{
   if(kind==='network')throw new TypeError('Synthetic connection reset');
   if(kind==='timeout')throw new DOMException('Synthetic deadline','TimeoutError');
-  return Response.json({error:'synthetic_unavailable'},{status:503});
+  return Response.json({error:'synthetic_unavailable'},{status:Number(kind)});
  });
- const result=await board(vars);expect(result.response.status).toBe(503);expect(result.body).toEqual({error:'visibility_provider_unavailable'});expect(network).toHaveBeenCalledTimes(2);
+ const result=await board(vars);expect(result.response.status).toBe(503);expect(result.body).toEqual({error:'visibility_provider_unavailable'});expect(network).toHaveBeenCalledTimes(delayed?3:2);
  expect(captured()).toEqual([['/v1/cards',503,'public_provider_unavailable']]);
  const metrics=await opsMetrics(env.DB);
  for(const attempt of ['initial','retry'])expect(metrics).toContain(`hearthroom_visibility_provider_failures_total{attempt="${attempt}",outcome="${kind==='network'?'transport':kind==='timeout'?'timeout':'http_5xx'}"} 1`);
  expect(metrics).toContain('hearthroom_visibility_provider_retries_total{operation="public_batch",outcome="exhausted"} 1');
+ if(delayed)expect(metrics).toContain('hearthroom_visibility_provider_retries_total{operation="public_batch_delayed",outcome="exhausted"} 1');
 });
 
 it.each(['401','429','json','missing','wrongWork'] as const)('does not retry an untrusted or backpressured policy response (%s)',async kind=>{
@@ -485,6 +569,7 @@ it('revalidates current permission again on a warm board cache hit',async()=>{
 
 it.each(['offline','missing','wrongWork'] as const)('fails closed for a %s Provider batch without returning private metadata',async mode=>{
  await managedFixture();const {current}=providerFixture('public');current.mode=mode;
+ if(mode==='offline')accelerateRestartRetry();
  const {response,body}=await board();
  expect(response.status).toBe(503);expect(body).not.toHaveProperty('items');
  expect(JSON.stringify(body)).not.toContain('Stale managed work');

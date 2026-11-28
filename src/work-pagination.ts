@@ -61,13 +61,16 @@ export function parsePublicCandidates(body:string):PublicCandidates|null{
 export async function publicCandidatePage(env:Env,candidates:PublicCandidates,position:Position&{binding:string},opts:{limit:number;offset:number;lang:string;allowNsfw:boolean;surface?:VisibilityReadSurface;ctx?:Pick<ExecutionContext,'waitUntil'>;onSocial?:(layer:string)=>void},source:ListOptions){
  if(candidates.rawOffset!==position.raw)throw new HttpError(503,'visibility_provider_unavailable');
  const proven:{row:CardRow;raw:number}[]=[],seen=new Set<string>();
+ // Limit the delay to the first public batch, before collecting visible rows.
+ let restartRetry=opts.surface&&opts.surface!=='list'?undefined:{used:false};
  let batch=candidates;
  for(;;){
   // Candidate IDs may outlive a card's outage extension inside the public cache.
   const result=await listCardRowsByIds(env.DB,batch.ids,source);
   const found=new Map(result.filter(r=>r.status==='approved'&&!r.board_hidden&&!r.public_blocked).map(r=>[String(r.id),r]));
   const ordered=batch.ids.map(id=>found.get(id)).filter((r):r is CardRow=>!!r&&(opts.allowNsfw||r.rating!=='R'));
-  const visible=await filterPublicRows(env,ordered,opts.surface??'list');
+  const visible=await filterPublicRows(env,ordered,opts.surface??'list',undefined,restartRetry);
+  restartRetry=undefined;
   const positions=new Map(batch.ids.map((id,i)=>[id,batch.rawOffset+i+1]));
   for(const row of visible.rows){
    const id=String(row.id);if(seen.has(id))continue;seen.add(id);

@@ -30,10 +30,11 @@ const keyOf=(item:WorkReadIdentity)=>JSON.stringify([item.sourceRoleId,item.work
 // This response is current authority, never an operation receipt or cache entry.
 // A missing, duplicate or mismatched identity makes the entire check unavailable.
 class ReadFailure extends Error {
- constructor(readonly reason:ReadFailureReason,readonly retryable=false){super(reason);}
+ constructor(readonly reason:ReadFailureReason,readonly retryable=false,readonly restartLike=false){super(reason);}
 }
 function transportFailure(error:unknown):ReadFailure{
- return new ReadFailure(error instanceof Error&&['TimeoutError','AbortError'].includes(error.name)?'timeout':'transport',true);
+ const timeout=error instanceof Error&&['TimeoutError','AbortError'].includes(error.name);
+ return new ReadFailure(timeout?'timeout':'transport',true,!timeout);
 }
 async function policyAttempt(env:Env,key:string,items:WorkReadIdentity[]):Promise<CurrentWorkRead[]>{
  let response:Response;
@@ -45,7 +46,7 @@ async function policyAttempt(env:Env,key:string,items:WorkReadIdentity[]):Promis
  }catch(error){throw transportFailure(error);}
  if(!response.ok){
   await response.body?.cancel().catch(()=>{});
-  throw new ReadFailure(response.status>=500?'http_5xx':response.status===429?'http_429':response.status>=400?'http_4xx':'http_other',response.status>=500);
+  throw new ReadFailure(response.status>=500?'http_5xx':response.status===429?'http_429':response.status>=400?'http_4xx':'http_other',response.status>=500,[502,503,504].includes(response.status));
  }
  let body:{items?:CurrentWorkRead[]}|null;
  try{body=await response.json();}catch(error){
@@ -63,24 +64,47 @@ async function policyAttempt(env:Env,key:string,items:WorkReadIdentity[]):Promis
  const found=new Map(body.items.map(item=>[keyOf(item),item]));
  return items.map(item=>found.get(keyOf(item))!);
 }
-export async function readCurrentWorkPolicies(env:Env,items:WorkReadIdentity[]):Promise<CurrentWorkRead[]>{
+type RestartRetry = { used:boolean };
+const RESTART_RETRY_MS=8000;
+const MAX_QUICK_FAILURE_MS=1000;
+
+async function recordPolicyRetry(env:Env,attempt:number,outcome:'recovered'|'exhausted'){
+ if(!attempt)return;
+ await bumpOp(env.DB,'visibility_provider_retry','public_batch',outcome);
+ if(attempt===2)await bumpOp(env.DB,'visibility_provider_retry','public_batch_delayed',outcome);
+}
+
+export async function readCurrentWorkPolicies(env:Env,items:WorkReadIdentity[],restartRetry?:RestartRetry):Promise<CurrentWorkRead[]>{
  if(!items.length)return [];
  if(items.length>WORK_READ_BUDGET)throw new HttpError(503,'visibility_read_budget_exceeded');
  const key=hostingKey(env,'harbor');
- for(let attempt=0;attempt<2;attempt++){
+ const started=performance.now();
+ let initialWasQuick=false;
+ for(let attempt=0;attempt<3;attempt++){
+  const attemptStarted=performance.now();
   try{
    if(!key)throw new ReadFailure('missing_key');
    const result=await policyAttempt(env,key,items);
-   if(attempt)await bumpOp(env.DB,'visibility_provider_retry','public_batch','recovered');
+   await recordPolicyRetry(env,attempt,'recovered');
    return result;
   }catch(error){
    const failure=error instanceof ReadFailure?error:new ReadFailure('invalid_response');
-   await bumpOp(env.DB,'visibility_provider_failure',attempt?'retry':'initial',failure.reason);
-   if(attempt)await bumpOp(env.DB,'visibility_provider_retry','public_batch','exhausted');
-   if(attempt||!failure.retryable)throw new VisibilityProviderUnavailable(failure.reason);
-   // One fresh authority read, never a cached grant. Do not retry backpressure,
-   // authentication, malformed responses or mismatched policy identities.
-   await new Promise(resolve=>setTimeout(resolve,100));
+   const quick=failure.restartLike&&performance.now()-attemptStarted<=MAX_QUICK_FAILURE_MS;
+   await bumpOp(env.DB,'visibility_provider_failure',attempt===2?'delayed':attempt===1?'retry':'initial',failure.reason);
+   if(attempt===0&&failure.retryable){
+    initialWasQuick=quick;
+    await new Promise(resolve=>setTimeout(resolve,100));
+    continue;
+   }
+   const elapsed=performance.now()-started;
+   if(attempt===1&&restartRetry&&!restartRetry.used&&initialWasQuick&&quick&&elapsed<RESTART_RETRY_MS){
+    // Spread the final attempt across isolates as the API comes back.
+    restartRetry.used=true;
+    await new Promise(resolve=>setTimeout(resolve,RESTART_RETRY_MS+Math.floor(Math.random()*400)-elapsed));
+    continue;
+   }
+   await recordPolicyRetry(env,attempt,'exhausted');
+   throw new VisibilityProviderUnavailable(failure.reason);
   }
  }
  throw new HttpError(503,'visibility_provider_unavailable');
@@ -102,14 +126,14 @@ export async function readLocalHarborPolicies(db:D1Database,uniqueSources:readon
  return new Map(result.results.map(policy=>[policy.source_role_id,policy]));
 }
 
-type PublicVisibilityRow = Pick<CardRow, 'id'|'provider'|'author_num_id'|'source_role_id'|'status'|'board_hidden'|'public_blocked'|'approved_hosted_role_id'>;
+type PublicVisibilityRow = Pick<CardRow, 'id'|'provider'|'author_num_id'|'source_role_id'|'status'|'board_hidden'|'public_blocked'|'approved_hosted_role_id'|'rating'>;
 
 // Legacy rows retain their original contract until explicit enrollment. Once
 // enrolled, both the durable D1 fence and current PG policy constrain discovery.
-export async function filterPublicRows<T extends PublicVisibilityRow>(env:Env,rows:T[],surface:VisibilityReadSurface='list',preloadedExcluded?:ReadonlySet<string>):Promise<{rows:T[];checked:boolean}>{
- return observeRead(env,surface,()=>publicRows(env,rows,preloadedExcluded),result=>result.rows.length===rows.length);
+export async function filterPublicRows<T extends PublicVisibilityRow>(env:Env,rows:T[],surface:VisibilityReadSurface='list',preloadedExcluded?:ReadonlySet<string>,restartRetry?:RestartRetry):Promise<{rows:T[];checked:boolean}>{
+ return observeRead(env,surface,()=>publicRows(env,rows,preloadedExcluded,restartRetry),result=>result.rows.length===rows.length);
 }
-async function publicRows<T extends PublicVisibilityRow>(env:Env,rows:T[],preloadedExcluded?:ReadonlySet<string>):Promise<{rows:T[];checked:boolean}>{
+async function publicRows<T extends PublicVisibilityRow>(env:Env,rows:T[],preloadedExcluded?:ReadonlySet<string>,restartRetry?:RestartRetry):Promise<{rows:T[];checked:boolean}>{
  if(rows.length>WORK_READ_BUDGET)throw new HttpError(503,'visibility_read_budget_exceeded');
  const hidden=await testCardIdsForRows(env.DB,rows,preloadedExcluded);
  rows=rows.filter(r=>!hidden.has(String(r.id)));
@@ -120,12 +144,40 @@ async function publicRows<T extends PublicVisibilityRow>(env:Env,rows:T[],preloa
    &&p.sync_state==='complete'&&p.moderation_revision===p.confirmed_moderation_revision;
  });
  const identities=candidates.map(row=>({sourceRoleId:row.source_role_id,workId:local.get(row.source_role_id)!.work_id,targetRoleId:row.approved_hosted_role_id??row.source_role_id}));
- const current=await readCurrentWorkPolicies(env,identities);
+ const alreadyDelayed=restartRetry?.used;
+ const current=await readCurrentWorkPolicies(env,identities,restartRetry);
+ if(!alreadyDelayed&&restartRetry?.used)await verifyLocalVisibilityAfterRestart(env,rows,local);
  const allowed=new Set(candidates.filter((row,index)=>{
   const p=local.get(row.source_role_id)!,r=current[index];
   return r.managed&&r.epoch>=p.epoch&&r.access==='public'&&r.restriction==='none'&&r.targetReadable&&r.listed&&r.shareRoleId===identities[index].targetRoleId;
  }).map(row=>String(row.id)));
  return {rows:rows.filter(row=>!local.has(row.source_role_id)||allowed.has(String(row.id))),checked:local.size>0};
+}
+
+function primaryVisibilityDb(env:Env):D1Database {
+ const raw=env.proofShadowDb??env.DB;
+ return typeof raw.withSession==='function'?raw.withSession('first-primary') as unknown as D1Database:raw;
+}
+
+// The delayed authority call can span a local policy change. Confirm the
+// candidate snapshot on primary before letting the response use it.
+async function verifyLocalVisibilityAfterRestart(env:Env,rows:PublicVisibilityRow[],local:Map<string,ManagedWork>){
+ const db=primaryVisibilityDb(env);
+ const {results}=await db.prepare(`SELECT id,provider,author_num_id,source_role_id,status,board_hidden,
+   public_blocked,approved_hosted_role_id,rating FROM cards WHERE id IN (SELECT value FROM json_each(?))`)
+  .bind(JSON.stringify(rows.map(row=>String(row.id)))).all<PublicVisibilityRow>();
+ const latest=new Map(results.map(row=>[String(row.id),row]));
+ const latestPolicies=await localWorkPolicies({...env,DB:db},rows);
+ const hidden=await testCardIdsForRows(db,rows);
+ const gate=(row:PublicVisibilityRow)=>[row.provider,row.author_num_id,row.source_role_id,row.status,
+   row.board_hidden,row.public_blocked,row.approved_hosted_role_id,row.rating];
+ const policyGate=(policy?:ManagedWork)=>policy&&[policy.work_id,policy.epoch,policy.access,
+   policy.restriction,policy.sync_state,policy.moderation_revision,policy.confirmed_moderation_revision];
+ if(hidden.size||rows.some(row=>{
+  const fresh=latest.get(String(row.id));
+  return !fresh||JSON.stringify(gate(row))!==JSON.stringify(gate(fresh))
+    ||JSON.stringify(policyGate(local.get(row.source_role_id)))!==JSON.stringify(policyGate(latestPolicies.get(row.source_role_id)));
+ }))throw new HttpError(503,'visibility_sync_pending');
 }
 
 export async function revalidateBoardBody(env:Env,body:string):Promise<string>{
@@ -145,9 +197,11 @@ export async function revalidateBoardBody(env:Env,body:string):Promise<string>{
 // proof checks every managed contributor in bounded batches.
 // Keyset pagination keeps the per-query/RPC budget independent of catalog size;
 // a diverged or unavailable batch still rejects the entire aggregate.
-export async function provePublicAggregates(env:Env,zone?:string):Promise<void>{
+export async function provePublicAggregates(env:Env,zone?:string,revision?:number):Promise<void>{
  let after=0;
  let excluded:Set<string>|undefined;
+ // A delayed check in a later batch would age the earlier batches' proof.
+ const restartRetry=revision===undefined?undefined:{used:false};
  for(;;){
   let result:D1Result<CardRow>;
   try{
@@ -158,10 +212,16 @@ export async function provePublicAggregates(env:Env,zone?:string):Promise<void>{
    ${zone?"AND c.zone IN (?, 'all')":''} AND c.id>? ORDER BY c.id LIMIT ?`).bind(...(zone?[zone]:[]),after,WORK_READ_BUDGET).all<CardRow>();
    if(result.results.length&&!excluded)excluded=await excludedAuthorKeys(env.DB);
   }catch(cause){throw new AggregateProofD1ScanError('Public aggregate candidate read failed',{cause});}
-  const visible=await filterPublicRows(env,result.results,'aggregate',excluded);
+  const visible=await filterPublicRows(env,result.results,'aggregate',excluded,after===0?restartRetry:undefined);
   if(visible.rows.length!==result.results.length)throw new HttpError(503,'visibility_sync_pending');
-  if(result.results.length<WORK_READ_BUDGET)return;
+  if(result.results.length<WORK_READ_BUDGET)break;
   after=Number(result.results.at(-1)!.id);
+ }
+ // A cached aggregate can contain cards outside the verified managed batches.
+ // Confirm its revision before resolving the shared proof for all waiters.
+ if(restartRetry?.used){
+  const current=await primaryVisibilityDb(env).prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
+  if(current!==revision)throw new HttpError(503,'visibility_sync_pending');
  }
 }
 
@@ -205,7 +265,7 @@ export async function proveCachedPublicAggregates(
  aggregateProofsInFlight.set(proofKey,gate.promise);
  ctx.waitUntil((async()=>{
   try{
-   const authority=provePublicAggregates(env,zone);
+   const authority=provePublicAggregates(env,zone,revision);
    scheduleAggregateProofShadow(env,ctx,{requestUrl,zone,revision,startedAt,expiresAt,authority});
    await authority;
    if(expiresAt<=Date.now())throw new HttpError(503,'visibility_provider_unavailable');
