@@ -2310,7 +2310,7 @@
   "d38f5a238bc38": "Actual author role.read required; mutations additionally require role.write.",
   "d393bc69773b3": "Read connected-service capabilities",
   "d3cfeebedad64": "card_not_found or owned operation not found.",
-  "d3df7a082e472": "Optional capability-gated access filter, applied before pagination to a bounded inventory of at most 200 sources. Disabled capability returns 409; over budget returns 503. Ordinary unfiltered inventory pagination has no 200-source limit.",
+  "d3df7a082e472": "Optional capability-gated access filter, applied before pagination to a bounded inventory of at most 200 sources. `nonpublic` returns `private` and `unlisted` cards together. Disabled capability returns 409; over budget returns 503. Ordinary unfiltered inventory pagination has no 200-source limit.",
   "d41a7e6f43983": "Read owner work metadata in a bounded batch",
   "d438c0f59404c": "Approved revision UUID or empty string.",
   "d45cceda8377a": "Authentication required.",
@@ -2761,5 +2761,8 @@
   "2571eff8cdf40": "Uses the card visibility and adult-content permissions. Returns rounded character counts for the approved version, presentation counts, and public player statistics. Deep play is hidden below 20 qualified players. Rating is hidden below 5 ratings.",
   "d53c1816e6b14": "Zero characters means fewer than 1,000. A null value means the statistic is unavailable.",
   "d2f11cb96c214": "Public card lists include everything the card data endpoint returns, so a preview can open without another request. The rating and comment count can be up to five minutes old. Absent when they could not be read.",
-  "d76adf6f95c25": "Retention rate as a whole percentage, rounded down."
+  "d76adf6f95c25": "Retention rate as a whole percentage, rounded down.",
+  "d3115e189b145": "List who you follow",
+  "dc661d0b500cc": "Every eligible member you follow, regardless of your own list settings or theirs.",
+  "d45a847d8a6ce": "When you last edited the card's content, in milliseconds; absent when the service does not report it."
 }

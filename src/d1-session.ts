@@ -47,7 +47,7 @@ export function startsAtPrimary(method: string, path: string): boolean {
   // A lagging visibility revision must not select a proof for an old catalog.
   if (isPublicAggregatePath(path) || AUTHOR_HTML_PROFILE.test(path)) return true;
   // Same for follow visibility: a count or list the author just hid must not come back from a lagging replica.
-  if (/^\/v1\/(?:authors(?:\/[^/]+(?:\/(?:following|followers))?)?|me\/followers)$/.test(path)) return true;
+  if (/^\/v1\/(?:authors(?:\/[^/]+(?:\/(?:following|followers))?)?|me\/(?:followers|following-list))$/.test(path)) return true;
   if (READ_METHODS.has(method)) return false;
   return !(method === "POST" && READ_MOSTLY_POSTS.has(path));
 }

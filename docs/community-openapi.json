@@ -2352,10 +2352,11 @@
               "enum": [
                 "private",
                 "unlisted",
-                "public"
+                "public",
+                "nonpublic"
               ]
             },
-            "description": "Optional capability-gated access filter, applied before pagination to a bounded inventory of at most 200 sources. Disabled capability returns 409; over budget returns 503. Ordinary unfiltered inventory pagination has no 200-source limit."
+            "description": "Optional capability-gated access filter, applied before pagination to a bounded inventory of at most 200 sources. `nonpublic` returns `private` and `unlisted` cards together. Disabled capability returns 409; over budget returns 503. Ordinary unfiltered inventory pagination has no 200-source limit."
           }
         ],
         "responses": {
@@ -2611,6 +2612,93 @@
           }
         ],
         "description": "Your eligible followers, regardless of your own list settings or theirs.",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000,
+              "default": 0
+            },
+            "description": "Pagination offset; page size is 30."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
+                      "type": "integer",
+                      "description": "All members in this list, listed or not."
+                    },
+                    "unlisted": {
+                      "type": "integer",
+                      "description": "Members counted in total who are ineligible for public follow lists."
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "handle": {
+                            "type": "string",
+                            "description": "Public member handle."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "avatar": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "hasNext": {
+                      "type": "boolean"
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "offset": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/following-list": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "List who you follow",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "description": "Every eligible member you follow, regardless of your own list settings or theirs.",
         "parameters": [
           {
             "name": "offset",
@@ -5441,6 +5529,10 @@
           },
           "talkNum": {
             "type": "integer"
+          },
+          "editedAt": {
+            "type": "integer",
+            "description": "When you last edited the card's content, in milliseconds; absent when the service does not report it."
           },
           "registered": {
             "type": "boolean",

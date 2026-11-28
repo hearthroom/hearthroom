@@ -10,7 +10,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { RouterLink } from 'vue-router';
 import AccountIcon from '@/components/AccountIcon.vue';
-import { ApiError, fetchFollowList, fetchOwnFollowers } from '@/lib/api';
+import { ApiError, fetchFollowList, fetchOwnFollowList } from '@/lib/api';
 import { wrapTab } from '@/lib/focus-trap';
 import { hueFrom } from '@/lib/format';
 import { useSession } from '@/lib/session';
@@ -19,7 +19,7 @@ import type { FollowListPage } from '@/lib/types';
 
 const props = defineProps<{
   kind: 'following' | 'followers';
-  /** 看別人的名單：作者的公開 ID；不給＝本人看自己的粉絲 */
+  /** 看別人的名單：作者的公開 ID；不給＝本人看自己的名單（不受自己的公開設定影響） */
   handle?: string;
   /** 開啟前就知道的人數（數據列上那個），先放在標題旁 */
   total: number;
@@ -63,7 +63,7 @@ async function load(more = false) {
     else {
       const token = await session.accessToken();
       if (!token) throw new Error(t('auth.expired'));
-      result = await fetchOwnFollowers(token, offset);
+      result = await fetchOwnFollowList(token, props.kind, offset);
     }
     if (current !== generation) return;
     page.value = result;

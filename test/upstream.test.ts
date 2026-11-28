@@ -186,6 +186,18 @@ it.each(['harbor', 'harbor'] as const)('keeps the portrait background in %s auth
  expect(page.items[0]).not.toHaveProperty('roleDetailDesc');
 });
 
+it('carries the last content edit time into author lists and drops the provider zero time', async () => {
+ vi.stubGlobal('fetch', async () => new Response(JSON.stringify({roleList:[
+  {...mainSiteRole, contentLastEditedAt:'2026-11-26T08:30:00Z'},
+  {...mainSiteRole, characterRoleId:'role-zero', contentLastEditedAt:'0001-01-01T00:00:00Z'},
+  {...mainSiteRole, characterRoleId:'role-none'},
+ ], total:3, hasNextPage:false})));
+ const page = await upstream.fetchMyRoles(env, 'fixture-token', 1, 24, 'harbor');
+ expect(page.items[0].editedAt).toBe(Date.parse('2026-11-26T08:30:00Z'));
+ expect(page.items[1]).not.toHaveProperty('editedAt');
+ expect(page.items[2]).not.toHaveProperty('editedAt');
+});
+
 it("uses the portrait for card images and falls back for legacy avatar-only cards", () => {
   expect(projectRole(mainSiteRole).avatarUrl).toBe(mainSiteRole.roleBackground);
   expect(projectRole({...mainSiteRole, roleBackground: ""}).backgroundUrl).toBe(mainSiteRole.roleAvatar);

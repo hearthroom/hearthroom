@@ -74,7 +74,7 @@ const METRICS = {
   follow_list: {
     name:'hearthroom_follow_list_reads_total',
     help:'Author following/followers list reads; not_public means the author keeps that list to a count.',
-    label:'kind', operations:['following','followers','own_followers'], outcomes:['success','not_public','not_found','error'],
+    label:'kind', operations:['following','followers','own_followers','own_following'], outcomes:['success','not_public','not_found','error'],
   },
   visibility_read: {
     name:'hearthroom_visibility_reads_total',

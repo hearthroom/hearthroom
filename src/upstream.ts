@@ -213,6 +213,8 @@ export interface MyRole {
   talkNum: number;
   /** 草稿現在的內容版本；供應商沒回就沒有（見 UpstreamRole.contentHash）。只在本站比對用，不送到前端。 */
   contentHash?: string;
+  /** 作者最後一次改內容的時間（毫秒）；供應商沒回或回零值時間就沒有。個人主頁私密分區顯示「更新於」。 */
+  editedAt?: number;
 }
 
 export interface MyRolePage {
@@ -257,12 +259,19 @@ export async function fetchMyRoles(
         visibility: str(r.roleVisibility),
         talkNum: num(r.talkNum),
         ...(str(r.contentHash) ? { contentHash: str(r.contentHash) } : {}),
+        ...(editedAt(r.contentLastEditedAt) ? { editedAt: editedAt(r.contentLastEditedAt) } : {}),
       }))
       .filter((r) => r.roleId),
     total: num(body.total),
     hasNext: Boolean(body.hasNextPage),
   };
 }
+
+/** 供應商的時間字串轉毫秒；沒填的時間它回 Go 的零值（西元 1 年），當成沒有。 */
+const editedAt = (value: unknown): number | undefined => {
+  const at = typeof value === "string" ? Date.parse(value) : NaN;
+  return at > 0 ? at : undefined;
+};
 
 /**
  * 作者這幾張卡草稿現在的內容版本，用作者自己的 token 逐張讀詳情（私人草稿匿名讀不到）。

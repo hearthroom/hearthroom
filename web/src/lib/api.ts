@@ -429,9 +429,10 @@ export async function fetchFollowList(handle: string, kind: "following" | "follo
   return json<FollowListPage>(await fetch(`${COMMUNITY_API}/authors/${encodeURIComponent(handle)}/${kind}?offset=${offset}`, { headers: from() }));
 }
 
-/** 本人看自己的粉絲（不受自己的設定影響）。 */
-export async function fetchOwnFollowers(token: string, offset = 0): Promise<FollowListPage> {
-  return json<FollowListPage>(await fetch(`${COMMUNITY_API}/me/followers?offset=${offset}`, { headers: { ...from(), ...authHeaders(token) } }));
+/** 本人看自己的粉絲或關注名單（不受自己的設定影響）。 */
+export async function fetchOwnFollowList(token: string, kind: "following" | "followers", offset = 0): Promise<FollowListPage> {
+  const path = kind === "followers" ? "followers" : "following-list";
+  return json<FollowListPage>(await fetch(`${COMMUNITY_API}/me/${path}?offset=${offset}`, { headers: { ...from(), ...authHeaders(token) } }));
 }
 
 export async function fetchAuthor(handle: string): Promise<Author> {
@@ -1142,6 +1143,8 @@ export interface MyCard {
   visibility: string;
   workVisibility?: import("./work-visibility").WorkVisibility;
   talkNum: number;
+  /** 作者最後一次改內容的時間（毫秒）；供應商沒回就沒有。 */
+  editedAt?: number;
   registered: boolean;
   /** 本站的審核狀態；只有 registered 時才有。 */
   status?: CardStatus;
@@ -1192,7 +1195,7 @@ export interface MyCardPage {
  */
 export async function fetchMyCards(
   token: string,
-  opts: { provider?: import("./provider").ProviderId; page?: number; pageSize?: number; fresh?: boolean; filter?: "all" | "listed" | "unlisted"; access?: import("./work-visibility").WorkAccess; q?: string } = {},
+  opts: { provider?: import("./provider").ProviderId; page?: number; pageSize?: number; fresh?: boolean; filter?: "all" | "listed" | "unlisted"; access?: import("./work-visibility").WorkAccess | "nonpublic"; q?: string } = {},
 ): Promise<MyCardPage> {
   const params = new URLSearchParams();
   if (opts.page) params.set("page", String(opts.page));

@@ -103,7 +103,7 @@ import { authorLine, cardArtPreloads, downloadMeta, guideMeta, homeMeta, preload
 import { aliasTarget, HOST, canonicalUrl, isPlayHost } from "./site";
 import { cardThumbUrl, landingZone } from "../shared/card-thumb";
 import { PRIMARY_HOST, siteRootOf } from "../shared/site-hosts";
-import { draftStateOf, loadMine, type MineFilter } from "./mine";
+import { draftStateOf, loadMine, type MineAccess, type MineFilter } from "./mine";
 import { PRESET_TAG_CATALOG, TAG_GROUPS, tagNamesFor } from "../shared/tag-catalog";
 import { bearerOf, blogWriterHint } from "./community-admin";
 import {reconcileWorkAccess} from './work-reconcile';
@@ -1084,7 +1084,8 @@ app.get("/v1/me/cards", async (c) => {
   const filterParam = c.req.query("filter");
   const filter: MineFilter = filterParam === "listed" || filterParam === "unlisted" ? filterParam : "all";
   const access=c.req.query('access');
-  if(access!==undefined&&!['private','unlisted','public'].includes(access))throw new HttpError(400,'invalid_arguments');
+  // nonpublic＝僅自己＋有連結：個人主頁「私密」分區要兩種一起排序、一起分頁
+  if(access!==undefined&&!['private','unlisted','public','nonpublic'].includes(access))throw new HttpError(400,'invalid_arguments');
   // 搜尋關鍵字（卡名或簡介，繁簡互通）；太長的只取前 100 個字
   const q = [...(c.req.query("q") ?? "").trim()].slice(0, 100).join("");
 
@@ -1097,7 +1098,7 @@ app.get("/v1/me/cards", async (c) => {
   const deviceHash = await hashDeviceToken(c.env, c.req.header("X-Device-Token"));
   const resolvedMemberForDevice = deviceHash ? await connectedMemberId(c.env.DB, provider, me.accountNumId) : null;
   if (resolvedMemberForDevice && deviceHash) await recordRewardDevice(c.env.DB, resolvedMemberForDevice, deviceHash, Date.now());
-  const { body, source } = await loadMine(c.env, bearer, me, { page, pageSize, fresh, filter, provider, q, deviceHash, ...(access?{access:access as 'private'|'unlisted'|'public'}:{}) });
+  const { body, source } = await loadMine(c.env, bearer, me, { page, pageSize, fresh, filter, provider, q, deviceHash, ...(access?{access:access as MineAccess}:{}) });
 
   const listedAt = performance.now();
   note(c, { event: "mine_view", resultCount: body.items.length, offset: (page - 1) * pageSize, detail: filter });
@@ -1177,14 +1178,19 @@ for (const kind of ["following", "followers"] as const) {
     return c.json(await countedFollowList(c, kind, () => followList(c.env.DB, { handle: c.req.param("handle") }, kind, listOffset(c))));
   });
 }
-/** 作者本人可以查看自己的粉絲名單。 */
-app.get("/v1/me/followers", async (c) => {
-  c.header("Cache-Control", "private, no-store");
-  const member = await requireMember(c);
-  return c.json(await countedFollowList(c, "own_followers", () => followList(c.env.DB, { memberId: member.id }, "followers", listOffset(c))));
-});
+/**
+ * 本人查看自己的粉絲與關注名單，不受自己的公開設定影響。
+ * 關注名單另開一條：/v1/me/following 是圖書館那份（含簡介、不數總數），/v1/me/following/:target 是關注開關。
+ */
+for (const [path, kind] of [["/v1/me/followers", "followers"], ["/v1/me/following-list", "following"]] as const) {
+  app.get(path, async (c) => {
+    c.header("Cache-Control", "private, no-store");
+    const member = await requireMember(c);
+    return c.json(await countedFollowList(c, `own_${kind}`, () => followList(c.env.DB, { memberId: member.id }, kind, listOffset(c))));
+  });
+}
 const listOffset = (c: Context) => Math.min(100000, Math.max(0, Math.floor(Number(c.req.query("offset")) || 0)));
-async function countedFollowList<T>(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>, kind: "following" | "followers" | "own_followers", read: () => Promise<T>): Promise<T> {
+async function countedFollowList<T>(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>, kind: "following" | "followers" | "own_followers" | "own_following", read: () => Promise<T>): Promise<T> {
   try {
     const page = await read();
     c.executionCtx.waitUntil(bumpOp(c.env.DB, "follow_list", kind, "success"));

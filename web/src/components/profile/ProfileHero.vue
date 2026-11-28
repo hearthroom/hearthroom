@@ -35,7 +35,7 @@ import { parseTipLink, resolveTipInput } from '../../../../shared/tip-links';
 import type { BadgeCollection } from '../../../../shared/community-badges';
 
 const props = defineProps<{ community: CommunityView | null; badges: BadgeCollection | null; author: Author | null; startEditing?: boolean }>();
-const emit = defineEmits<{ saved: []; tab: [name: string] }>();
+const emit = defineEmits<{ saved: [] }>();
 const session = useSession();
 const headerOverlays = inject(headerOverlaysKey, undefined);
 const { t, locale } = useI18n();
@@ -53,13 +53,13 @@ const draftCover = ref('');
 const coverId = computed(() => (editing.value ? draftCover.value : profile.value?.cover ?? '') || '');
 const cover = computed(() => profileCover(coverId.value));
 
-// ---- 數據：本人看真實數字；關注切到「關注」分頁（那裡能取消關注），粉絲開名單 ------------------
+// ---- 數據：本人看真實數字；關注與粉絲都開名單（取消關注在圖書館的「關注」） ------------------
 // 下面一句說明他人看到什麼（關注 3 種 × 粉絲 2 種，五語各寫完整句，不拼接）
 const visibilityNote = computed(() => `profile.visibility.summary.${profile.value?.followingVisibility ?? 'count'}_${profile.value?.followersVisibility ?? 'count'}`);
-const followers = ref<HTMLElement | null>(null);
+/** 開著的名單與開啟它的數據格（關掉後焦點還給它）；一次只開一份 */
+const list = ref<{ kind: 'following' | 'followers'; opener: HTMLElement } | null>(null);
 function openStat(kind: 'following' | 'followers', from: HTMLElement) {
-  if (kind === 'following') emit('tab', 'following');
-  else followers.value = from;
+  list.value = { kind, opener: from };
 }
 
 // ---- 分享 ------------------------------------------------------------------------
@@ -281,7 +281,7 @@ defineExpose({ begin });
         />
         <p class="hero__visibility"><AccountIcon name="eye" />{{ $t(visibilityNote) }} <RouterLink :to="lp('/settings/profile')" class="hero__adjust">{{ $t('profile.visibility.editLink') }}</RouterLink></p>
       </template>
-      <FollowListDialog v-if="followers" kind="followers" :total="profile?.followers ?? 0" :opener="followers" @close="followers = null" />
+      <FollowListDialog v-if="list" :key="list.kind" :kind="list.kind" :total="(list.kind === 'followers' ? profile?.followers : profile?.following) ?? 0" :opener="list.opener" @close="list = null" />
       <p v-if="error" ref="errorBox" class="notice notice--error hero__error" role="alert">{{ error }}</p>
     </div>
 

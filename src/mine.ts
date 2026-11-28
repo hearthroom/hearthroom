@@ -79,6 +79,8 @@ export const draftChanged = (s: ReviewState | undefined, current: DraftVersion |
 
 /** 要看哪一組：全部、已登記、還沒登記。 */
 export type MineFilter = "all" | "listed" | "unlisted";
+/** 依可見度篩：單一種，或 nonpublic＝僅自己＋有連結。 */
+export type MineAccess = WorkAccess | "nonpublic";
 
 export interface MineResult {
   body: MinePage;
@@ -90,7 +92,7 @@ export async function loadMine(
   env: Env,
   bearer: string,
   me: ProviderIdentity,
-  opts: { page: number; pageSize: number; fresh: boolean; filter: MineFilter; provider?: ProviderId; q?: string; access?: WorkAccess; deviceHash?: string | null },
+  opts: { page: number; pageSize: number; fresh: boolean; filter: MineFilter; provider?: ProviderId; q?: string; access?: MineAccess; deviceHash?: string | null },
 ): Promise<MineResult> {
   const { accountNumId } = me;
   const provider: ProviderId = opts.provider ?? DEFAULT_PROVIDER;

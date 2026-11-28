@@ -1,4 +1,4 @@
-import {loadMine,mineCache,type MineFilter,type MineResult} from './mine';
+import {loadMine,mineCache,type MineAccess,type MineFilter,type MineResult} from './mine';
 import {type Env,HttpError} from './types';
 import {upstream,type MyRole,type ProviderIdentity} from './upstream';
 import {quotaFor} from './quota';
@@ -8,7 +8,7 @@ import {statusAmong} from './review';
 
 // A filter sees the whole catalog in bounded batches before slicing a page. Raw
 // inventory may be cached; current author permissions and review facts never are.
-export async function loadSharingMine(env:Env,token:string,me:ProviderIdentity,opts:{page:number;pageSize:number;fresh:boolean;filter:MineFilter;q?:string;access?:WorkAccess;deviceHash?:string|null}):Promise<MineResult>{
+export async function loadSharingMine(env:Env,token:string,me:ProviderIdentity,opts:{page:number;pageSize:number;fresh:boolean;filter:MineFilter;q?:string;access?:MineAccess;deviceHash?:string|null}):Promise<MineResult>{
  const account=me.accountNumId;
  if(!opts.access){
   const result=await loadMine({...env,WORK_SHARING_ENABLED:'false'},token,me,{...opts,provider:'harbor'});
@@ -40,7 +40,8 @@ export async function loadSharingMine(env:Env,token:string,me:ProviderIdentity,o
   quotaFor(env.DB,me,Date.now(),'harbor',opts.deviceHash),
  ]);
  const registered=new Set(submitted.results.map(r=>r.source_role_id));
- const rows=all.filter(r=>(!opts.access||projections.get(r.roleId)!.access===opts.access)
+ const wanted=(access:WorkAccess)=>!opts.access||(opts.access==='nonpublic'?access!=='public':access===opts.access);
+ const rows=all.filter(r=>wanted(projections.get(r.roleId)!.access)
   &&(opts.filter==='listed'?registered.has(r.roleId):opts.filter==='unlisted'?!registered.has(r.roleId):true));
  const offset=(opts.page-1)*opts.pageSize;
  const page=rows.slice(offset,offset+opts.pageSize);

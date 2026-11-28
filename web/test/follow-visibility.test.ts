@@ -16,7 +16,7 @@ const session = reactive({
 vi.mock('../src/lib/session', () => ({ useSession: () => session }));
 vi.mock('../src/lib/api', async (original) => ({
   ...(await original<object>()),
-  fetchFollowList: api.list, fetchOwnFollowers: api.own, updateSiteSettings: api.settings, fetchAuthor: api.author, fetchBoard: api.board,
+  fetchFollowList: api.list, fetchOwnFollowList: api.own, updateSiteSettings: api.settings, fetchAuthor: api.author, fetchBoard: api.board,
 }));
 
 import { ApiError } from '../src/lib/api';
@@ -84,8 +84,18 @@ it('tells the viewer when the author closes the list while it is open', async ()
 it('reads the owner\'s own followers through the signed-in endpoint', async () => {
   api.own.mockResolvedValueOnce(page({ total: 1, items: [person(1)] }));
   await mount(FollowListDialog, { kind: 'followers', total: 1 });
-  expect(api.own).toHaveBeenCalledWith('token', 0);
+  expect(api.own).toHaveBeenCalledWith('token', 'followers', 0);
   expect(api.list).not.toHaveBeenCalled();
+});
+
+it('reads everyone the owner follows through the signed-in endpoint, even when their own list is hidden', async () => {
+  session.profile.followingVisibility = 'hidden';
+  api.own.mockResolvedValueOnce(page({ total: 2, items: [person(1), person(2)] }));
+  const body = await mount(FollowListDialog, { kind: 'following', total: 2 });
+  expect(api.own).toHaveBeenCalledWith('token', 'following', 0);
+  expect(api.list).not.toHaveBeenCalled();
+  expect(body.querySelectorAll('.fl__row')).toHaveLength(2);
+  session.profile.followingVisibility = 'count';
 });
 
 it('saves a choice right away and puts it back when saving fails', async () => {

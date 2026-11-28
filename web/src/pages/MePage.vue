@@ -37,7 +37,6 @@ const community = ref<CommunityView | null>(null);
 const badges = ref<BadgeCollection | null>(null);
 const author = ref<Author | null>(null);
 const hero = ref<InstanceType<typeof ProfileHero> | null>(null);
-const tabs = ref<InstanceType<typeof ProfileTabs> | null>(null);
 
 // 舊的回報卡片連結（/me?reportCard=）一律帶到 Discord 社區頁的回報表單
 watch(() => route.query.reportCard, (value) => {
@@ -71,14 +70,14 @@ onMounted(() => { document.title = pageTitle(t('me.title')); });
 
 <template>
   <div v-if="session.me" class="page me">
-    <ProfileHero ref="hero" :community="community" :badges="badges" :author="author" :start-editing="startEditing" @saved="saved" @tab="(k) => tabs?.go({ tab: k as 'works' | 'following' })">
+    <ProfileHero ref="hero" :community="community" :badges="badges" :author="author" :start-editing="startEditing" @saved="saved">
       <template #aside><ProfileWallet /></template>
     </ProfileHero>
     <!-- 簽到入口（簽到第一期）：主頁改版後放在個人頁頭下面一列 -->
     <CheckinCard />
     <ProfileCreatorBand />
     <div class="me__grid">
-      <ProfileTabs ref="tabs" class="me__main" :counts="{ works: author?.cardCount ?? null, following: session.profile?.following ?? null }" />
+      <ProfileTabs class="me__main" :works="author?.cardCount ?? null" />
       <ProfileRail class="me__rail" :community="community" :author="author" @edit="hero?.begin()" />
     </div>
   </div>

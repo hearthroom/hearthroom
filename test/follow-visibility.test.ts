@@ -143,6 +143,20 @@ it('lets the author open their own followers regardless of either side’s list 
   expect((await get(`/v1/authors/${AUTHOR}/followers`)).status).toBe(403);
 });
 
+it('lets a member open everyone they follow regardless of their own setting, without ineligible accounts', async () => {
+  const { followedIds } = await graph(0, 3);
+  await setVis(author, 'hidden', 'count');
+  await env.DB.prepare("UPDATE members SET account_class='test', test_generation=1 WHERE id=?").bind(followedIds[0]).run();
+  expect((await get('/v1/me/following-list')).status).toBe(401);
+  const own = await json('/v1/me/following-list', bearer('valid'));
+  expect(own).toMatchObject({ total: 3, unlisted: 1, hasNext: false, offset: 0, limit: 30 });
+  expect(own.items.map((i: any) => i.handle)).toEqual([testHandle(803), testHandle(802)]);
+  expect(own.items[0]).toEqual({ handle: testHandle(803), name: expect.any(String), avatar: expect.anything() });
+  expect((await get(`/v1/authors/${AUTHOR}/following`)).status).toBe(403);
+  const metrics = await (await get('/metrics')).text();
+  expect(metrics).toContain('hearthroom_follow_list_reads_total{kind="own_following",outcome="success"} 1');
+});
+
 it('counts list reads by kind and outcome on /metrics', async () => {
   await get(`/v1/authors/${AUTHOR}/followers`);
   await setVis(author, 'list', 'list');

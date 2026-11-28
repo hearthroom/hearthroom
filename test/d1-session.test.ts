@@ -15,7 +15,7 @@ it('starts writes, sign-in callbacks and server-to-server calls at the primary; 
 });
 
 it('reads follow visibility at the primary so a newly hidden count or list reaches every viewer at once',()=>{
-  for (const path of ['/v1/authors','/v1/authors/abcdefgh','/v1/authors/abcdefgh/following','/v1/authors/abcdefgh/followers','/v1/me/followers'])
+  for (const path of ['/v1/authors','/v1/authors/abcdefgh','/v1/authors/abcdefgh/following','/v1/authors/abcdefgh/followers','/v1/me/followers','/v1/me/following-list'])
     expect(startsAtPrimary('GET',path)).toBe(true);
   expect(startsAtPrimary('GET','/v1/authors/abcdefgh/badges')).toBe(false);
 });

@@ -95,6 +95,18 @@ it('keeps share-only registration independent of the old listed filter',async()=
  const unlisted=await request('?filter=unlisted');expect(await unlisted.json()).toMatchObject({total:2,registeredTotal:0});
  expect((await getCard(env.DB,roles[0].roleId))?.registered_at).toBe(0);
 });
+it('merges private and link-only cards into one nonpublic filter before pagination',async()=>{
+ const {roles,network}=await fixture();await upsertCard(env.DB,role({roleId:roles[1].roleId,authorNumId:11}),Date.now(),{status:'approved'});
+ const first=await request('?access=nonpublic&pageSize=24');expect(first.status).toBe(200);
+ const body=await first.json() as {items:{roleId:string;workVisibility:{access:string}}[];total:number;hasNext:boolean};
+ expect(body.total).toBe(29);expect(body.hasNext).toBe(true);
+ expect(body.items.map(i=>i.roleId)).toEqual([roles[0],...roles.slice(2,25)].map(r=>r.roleId));
+ const second=await(await request('?access=nonpublic&pageSize=24&page=2')).json() as typeof body;
+ expect(second.items.map(i=>i.roleId)).toEqual(roles.slice(25).map(r=>r.roleId));expect(second.hasNext).toBe(false);
+ expect([...body.items,...second.items].map(i=>i.workVisibility.access)).not.toContain('public');
+ expect(network).toHaveBeenCalledTimes(2);
+ expect((await request('?access=nonpublic',false)).status).toBe(409);
+});
 it('rejects an unknown access filter instead of silently switching to all',async()=>{
  await fixture();expect((await request('?access=typo')).status).toBe(400);
 });
