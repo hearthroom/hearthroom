@@ -6,7 +6,7 @@ import { stageAvailable } from "@stage-site";
  * 「私密」唯讀列出還沒公開的卡（僅自己＋有連結）；關注名單改由上方統計列開彈窗（任務 2026-11-29-profile-private-tab）。
  * 分區、頁碼與篩選記在網址上（?tab=&page=&access=），重新整理或分享連結都回到同一個位置。
  */
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import AccountIcon from '@/components/AccountIcon.vue';
@@ -67,10 +67,16 @@ const area = ref<HTMLElement | null>(null);
 
 const cards = ref<CommunityCard[]>([]), chats = ref<ConversationSummary[]>([]), mine = ref<MyCard[]>([]);
 const loading = ref(true), failed = ref(false), hasNext = ref(false), total = ref<number | null>(null);
-let sequence = 0;
+/** 私密分區的骨架：預期 200ms 內回來的不顯示 */
+const showSkeleton = ref(false);
+let sequence = 0, skeletonTimer: ReturnType<typeof setTimeout> | undefined;
 async function load() {
   const seq = ++sequence;
   loading.value = true; failed.value = false; hasNext.value = false;
+  clearTimeout(skeletonTimer); showSkeleton.value = false;
+  skeletonTimer = setTimeout(() => { if (seq === sequence && loading.value) showSkeleton.value = true; }, 200);
+  // 私密分區要等功能開關與 Harbor 帳號都讀回來才讀：先停在載入，讀回來時下面的 watch 會再叫一次
+  if (tab.value === 'private' && (!sharingKnown.value || !harbor.value)) return;
   try {
     const handle = session.profile?.handle;
     if (tab.value === 'works') {
@@ -80,9 +86,8 @@ async function load() {
       return;
     }
     if (tab.value === 'private') {
-      if (!harbor.value) return;
       // 跟「我的卡片」同一條路：用 Harbor 帳號的 token 讀自己的卡；剛建的卡也要看得到，不吃短快取
-      const token = await accountToken('harbor', harbor.value.externalId);
+      const token = await accountToken('harbor', harbor.value!.externalId);
       if (!token) throw new Error('auth');
       const result = await fetchMyCards(token, { provider: 'harbor', page: page.value, pageSize: LIST_PAGE, fresh: true, access: access.value });
       if (seq === sequence) { mine.value = result.items; hasNext.value = result.hasNext; total.value = result.total; }
@@ -98,9 +103,10 @@ async function load() {
       if (seq === sequence) { cards.value = result.items; hasNext.value = result.hasNext; }
     }
   } catch { if (seq === sequence) failed.value = true; }
-  finally { if (seq === sequence) loading.value = false; }
+  finally { if (seq === sequence) { loading.value = false; showSkeleton.value = false; clearTimeout(skeletonTimer); } }
 }
-watch([tab, page, sort, access, locale, () => session.profile?.handle, () => sharingKnown.value && tab.value === 'private'], load, { immediate: true });
+watch([tab, page, sort, access, locale, () => session.profile?.handle, () => tab.value === 'private' && sharingKnown.value && !!harbor.value], load, { immediate: true });
+onBeforeUnmount(() => clearTimeout(skeletonTimer));
 const time = (chat: ConversationSummary) => { const v = Date.parse(chat.lastChatTime || chat.createTime || ''); return Number.isFinite(v) ? relativeTime(v) : ''; };
 const range = computed(() => (tab.value !== 'works' && tab.value !== 'private') || total.value === null
   ? t('pager.page', { n: page.value })
@@ -153,7 +159,7 @@ const createTo = computed(() => lp(can('editor') ? '/create' : '/mine'));
         </template>
       </div>
       <p v-if="failed" class="notice notice--error" role="alert">{{ $t('library.loadFailed') }} <button class="btn btn--sm" @click="load">{{ $t('library.retry') }}</button></p>
-      <div v-else-if="loading && !mine.length" class="pgrid" aria-hidden="true"><div v-for="n in 8" :key="n" class="ghost pgrid__ghost" /></div>
+      <div v-else-if="loading && !mine.length" class="pgrid" :aria-busy="true"><template v-if="showSkeleton"><div v-for="n in 8" :key="n" class="ghost pgrid__ghost" aria-hidden="true" /></template></div>
       <div v-else-if="noPrivate" class="empty panel">
         <p class="empty__title">{{ $t('profile.privateEmptyTitle') }}</p>
         <p class="empty__hint muted">{{ $t('profile.privateEmptyHint') }}</p>

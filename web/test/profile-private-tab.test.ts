@@ -10,7 +10,7 @@ import { createMemoryHistory, createRouter, RouterView, type Router } from 'vue-
 import { i18n } from '../src/lib/i18n';
 
 const fixture = vi.hoisted(() => ({
-  community: vi.fn(), mine: vi.fn(), own: vi.fn(), sharing: true,
+  community: vi.fn(), mine: vi.fn(), own: vi.fn(), sharing: true, known: null as null | { value: boolean },
   session: {
     me: { accountNumId: 7 }, ready: true, displayName: 'Author', avatarUrl: '', wallet: { score: 0, tempScore: 0, plans: [] },
     profile: { handle: 'author01', memberSince: 0, bio: '', cover: '', followingVisibility: 'hidden', followersVisibility: 'count', followers: 3, following: 2, tipLinks: [], identities: [{ provider: 'harbor', externalId: 7, linkedAt: 0 }] },
@@ -30,7 +30,7 @@ vi.mock('../src/lib/api', async (o) => ({
 }));
 vi.mock('../src/lib/campaign', async (o) => ({ ...(await o<object>()), fetchPublicCampaigns: async () => ({ items: [] }) }));
 vi.mock('../src/lib/connections', () => ({ accountToken: async () => 'harbor-tok', connectAccount: vi.fn() }));
-vi.mock('../src/lib/work-visibility-capability', () => ({ useWorkVisibilityCapability: () => ref(fixture.sharing), useWorkVisibilityKnown: () => ref(true) }));
+vi.mock('../src/lib/work-visibility-capability', () => ({ useWorkVisibilityCapability: () => ref(fixture.sharing), useWorkVisibilityKnown: () => (fixture.known ??= ref(true)) }));
 import MePage from '../src/pages/MePage.vue';
 
 const t = i18n.global.t;
@@ -52,7 +52,7 @@ async function mount(at = '/me') {
   app.mount(el); await settle();
   return el;
 }
-beforeEach(() => { fixture.sharing = true; fixture.mine.mockReset(); fixture.own.mockReset(); });
+beforeEach(() => { fixture.sharing = true; fixture.known = null; fixture.mine.mockReset(); fixture.own.mockReset(); });
 afterEach(() => { app?.unmount(); el?.remove(); app = null; el = null; document.body.innerHTML = ''; vi.clearAllMocks(); });
 const tabs = (root: Element) => [...root.querySelectorAll('[role="tab"]')].map((b) => b.textContent!.trim());
 
@@ -128,4 +128,16 @@ it('opens the 關注 list in a dialog from the stats row instead of switching ta
 it('sends an old ?tab=following link to 作品', async () => {
   const root = await mount('/me?tab=following');
   expect(root.querySelector('[role="tab"][aria-selected="true"]')!.textContent).toContain(t('profile.tabs.works'));
+});
+
+it('waits for the visibility switch on a direct ?tab=private link, then reads the cards once', async () => {
+  fixture.known = ref(false);
+  fixture.mine.mockResolvedValue(minePage([card(1, 'private')]));
+  const root = await mount('/me?tab=private');
+  expect(fixture.mine).not.toHaveBeenCalled();
+  expect(root.textContent).not.toContain(t('mine.filterEmpty'));
+  expect(root.querySelector('[role="tab"][aria-selected="true"]')!.textContent!.trim()).toBe(t('profile.tabs.private'));
+  fixture.known.value = true; await settle();
+  expect(fixture.mine).toHaveBeenCalledTimes(1);
+  expect(root.querySelectorAll('.pcard')).toHaveLength(1);
 });
