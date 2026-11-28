@@ -4,10 +4,11 @@
  * 上方「關注」開名單彈窗而不是切分區、舊的 ?tab=following 落回作品。
  */
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createApp, nextTick, ref, type App } from 'vue';
+import { createApp, nextTick, reactive, ref, type App } from 'vue';
 import { createPinia } from 'pinia';
 import { createMemoryHistory, createRouter, RouterView, type Router } from 'vue-router';
 import { i18n } from '../src/lib/i18n';
+import { ApiError } from '../src/lib/api';
 
 const fixture = vi.hoisted(() => ({
   community: vi.fn(), mine: vi.fn(), own: vi.fn(), sharing: true, known: null as null | { value: boolean },
@@ -17,7 +18,7 @@ const fixture = vi.hoisted(() => ({
     accessToken: async () => 'tok', logout: vi.fn(),
   } as any,
 }));
-vi.mock('../src/lib/session', () => ({ useSession: () => fixture.session }));
+vi.mock('../src/lib/session', () => ({ useSession: () => reactive(fixture.session) }));
 vi.mock('../src/lib/review', () => ({ useReviewer: () => ({ reviewer: false, blogWriter: false, pending: 0 }) }));
 vi.mock('../src/lib/notifications', () => ({ useNotifications: () => ({ unread: 0 }) }));
 vi.mock('../src/lib/track', () => ({ track: () => {}, currentSurface: () => 'me', setSurface: () => {} }));
@@ -78,7 +79,7 @@ it('hides 私密 when card visibility is not available', async () => {
 it('lists both kinds of unpublished cards read-only, and filters through the URL', async () => {
   fixture.mine.mockResolvedValue(minePage([card(1, 'private', { editedAt: Date.now() - 3 * 86400000 }), card(2, 'unlisted')], 30, true));
   const root = await mount('/me?tab=private');
-  expect(fixture.mine).toHaveBeenLastCalledWith('harbor-tok', expect.objectContaining({ provider: 'harbor', page: 1, pageSize: 24, access: 'nonpublic' }));
+  expect(fixture.mine).toHaveBeenLastCalledWith('harbor-tok', expect.objectContaining({ provider: 'harbor', page: 1, pageSize: 24, access: 'nonpublic', fresh: true }));
   const tiles = root.querySelectorAll('.pcard');
   expect(tiles).toHaveLength(2);
   expect(tiles[0]!.querySelector('.pcard__access')!.textContent).toBe(t('visibility.short.private'));
@@ -92,13 +93,73 @@ it('lists both kinds of unpublished cards read-only, and filters through the URL
   const seg = [...root.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
   expect(seg.map((b) => b.textContent)).toEqual([t('mine.filter.all'), t('visibility.short.private'), t('visibility.short.unlisted')]);
   await router.replace({ query: { tab: 'private', page: '2' } }); await settle();
+  expect(fixture.mine).toHaveBeenLastCalledWith('harbor-tok', expect.objectContaining({ page: 2, access: 'nonpublic', fresh: false }));
   seg[2]!.click(); await settle();
   expect(router.currentRoute.value.query).toMatchObject({ tab: 'private', access: 'unlisted' });
   expect(router.currentRoute.value.query.page).toBeUndefined();
-  expect(fixture.mine).toHaveBeenLastCalledWith('harbor-tok', expect.objectContaining({ page: 1, access: 'unlisted' }));
+  expect(fixture.mine).toHaveBeenLastCalledWith('harbor-tok', expect.objectContaining({ page: 1, access: 'unlisted', fresh: false }));
 
   (root.querySelectorAll<HTMLButtonElement>('[role="tab"]')[0]!).click(); await settle();
   expect(router.currentRoute.value.query.access).toBeUndefined();
+  (root.querySelectorAll<HTMLButtonElement>('[role="tab"]')[1]!).click(); await settle();
+  expect(fixture.mine).toHaveBeenLastCalledWith('harbor-tok', expect.objectContaining({ page: 1, access: 'nonpublic', fresh: true }));
+});
+
+it('starts a fresh inventory read after replacing the Harbor account', async () => {
+  fixture.mine.mockResolvedValueOnce(minePage([card(1, 'private')]));
+  const root = await mount('/me?tab=private');
+  const identities = fixture.session.profile.identities;
+  let finishRead!: (page: ReturnType<typeof minePage>) => void;
+  fixture.mine.mockImplementationOnce(() => new Promise((resolve) => { finishRead = resolve; }));
+  try {
+    reactive(fixture.session).profile.identities = [{ provider: 'harbor', externalId: 8, linkedAt: 0 }];
+    await settle();
+    expect(fixture.mine).toHaveBeenCalledTimes(2);
+    expect(fixture.mine).toHaveBeenLastCalledWith('harbor-tok', expect.objectContaining({ access: 'nonpublic', fresh: true }));
+    expect(root.querySelector('.pcard')).toBeNull();
+    finishRead(minePage([card(2, 'unlisted')]));
+    await settle();
+    expect(root.querySelector('.pcard a')!.getAttribute('href')).toBe('/cards/102');
+  } finally {
+    reactive(fixture.session).profile.identities = identities;
+  }
+});
+
+it('forces a fresh read after returning from card management', async () => {
+  fixture.mine.mockResolvedValueOnce(minePage([card(1, 'private')])).mockResolvedValueOnce(minePage([card(1, 'unlisted')]));
+  const root = await mount('/me?tab=private&access=private');
+  expect(root.querySelector('.pcard__access')!.textContent).toBe(t('visibility.short.private'));
+  await router.push('/mine');
+  await router.push('/me?tab=private');
+  await settle();
+  expect(fixture.mine).toHaveBeenLastCalledWith('harbor-tok', expect.objectContaining({ access: 'nonpublic', fresh: true }));
+  expect(root.querySelector('.pcard__access')!.textContent).toBe(t('visibility.short.unlisted'));
+});
+
+it('refreshes once if a cached inventory contains a card that was deleted', async () => {
+  fixture.mine.mockResolvedValueOnce(minePage([card(1, 'private'), card(2, 'unlisted')]))
+    .mockRejectedValueOnce(new ApiError(404, 'Not found', 'card_not_found'))
+    .mockResolvedValueOnce(minePage([card(2, 'unlisted')]));
+  const root = await mount('/me?tab=private');
+  await router.replace({ query: { tab: 'private', access: 'unlisted' } });
+  await settle();
+  expect(fixture.mine.mock.calls.map(([, options]) => options.fresh)).toEqual([true, false, true]);
+  expect(root.querySelectorAll('.pcard')).toHaveLength(1);
+  expect(root.querySelector('.pcard a')!.getAttribute('href')).toBe('/cards/102');
+});
+
+it('surfaces a failed permission check and only rereads after the author retries', async () => {
+  fixture.mine.mockResolvedValueOnce(minePage([card(1, 'private')]))
+    .mockRejectedValueOnce(new ApiError(403, 'Forbidden', 'not_the_author'))
+    .mockResolvedValueOnce(minePage([]));
+  const root = await mount('/me?tab=private');
+  await router.replace({ query: { tab: 'private', access: 'unlisted' } });
+  await settle();
+  expect(fixture.mine.mock.calls.map(([, options]) => options.fresh)).toEqual([true, false]);
+  expect(root.querySelector('.pcard')).toBeNull();
+  root.querySelector<HTMLButtonElement>('[role="alert"] button')!.click();
+  await settle();
+  expect(fixture.mine.mock.calls.map(([, options]) => options.fresh)).toEqual([true, false, true]);
 });
 
 it('shows the empty panel with 建立新卡 only when there are no unpublished cards at all', async () => {

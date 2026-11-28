@@ -15,21 +15,23 @@ export async function loadSharingMine(env:Env,token:string,me:ProviderIdentity,o
   const projections=await readOwnerVisibilities(env,result.body.items.map(r=>r.roleId),token,{allowUnconfirmedFirstBind:true});
   return {...result,body:{...result.body,items:result.body.items.map(r=>({...r,...(projections.get(r.roleId)!.access==='unlisted'?{rating:null}:{}),workVisibility:projections.get(r.roleId)!,draftChanged:projections.get(r.roleId)!.draftChanged}))}};
  }
- const all:MyRole[]=[],seen=new Set<string>();let source:MineResult['source']='hit';
  const cache=await caches.open(mineCache.namespace);
- for(let page=1;;page++){
-  const key=new Request(`https://personae.internal/me/harbor/${account}/sharing?page=${page}&q=${encodeURIComponent(opts.q??'')}`);
-  const cached=!opts.fresh?await cache.match(key):undefined;
-  let catalog;
-  if(cached)catalog=await cached.json() as Awaited<ReturnType<typeof upstream.fetchMyRoles>>;
-  else{
-   catalog=await upstream.fetchMyRoles(env,token,page,100,'harbor',opts.q??'');source=opts.fresh?'bypass':'miss';
-   await cache.put(key,Response.json(catalog,{headers:{'Cache-Control':'max-age=60'}}));
+ const key=new Request(`https://personae.internal/me/harbor/${account}/sharing-inventory?q=${encodeURIComponent(opts.q??'')}`);
+ const cached=opts.fresh?undefined:await cache.match(key);
+ const source:MineResult['source']=cached?'hit':opts.fresh?'bypass':'miss';
+ const all:MyRole[]=cached?await cached.json():[];
+ if(!cached){
+  const seen=new Set<string>();
+  for(let page=1;;page++){
+   const catalog=await upstream.fetchMyRoles(env,token,page,100,'harbor',opts.q??'');
+   for(const r of catalog.items){if(seen.has(r.roleId))throw new HttpError(503,'visibility_provider_unavailable');seen.add(r.roleId);}
+   all.push(...catalog.items);
+   if(!catalog.hasNext)break;
+   if(!catalog.items.length)throw new HttpError(503,'visibility_provider_unavailable');
   }
-  for(const r of catalog.items){if(seen.has(r.roleId))throw new HttpError(503,'visibility_provider_unavailable');seen.add(r.roleId);}
-  all.push(...catalog.items);
-  if(!catalog.hasNext)break;
-  if(!catalog.items.length)throw new HttpError(503,'visibility_provider_unavailable');
+  // Keep one complete inventory so an expired page cannot be mixed with a warm one.
+  // A catalog that cannot be stored can still be filtered for this request.
+  await cache.put(key,Response.json(all,{headers:{'Cache-Control':'max-age=60'}})).catch(()=>{});
  }
  const [projections,submitted,quota]=await Promise.all([
   readOwnerVisibilities(env,all.map(r=>r.roleId),token),

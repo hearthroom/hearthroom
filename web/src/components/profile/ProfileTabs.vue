@@ -16,7 +16,7 @@ import PrivateCardTile from '@/components/profile/PrivateCardTile.vue';
 import { useSession } from '@/lib/session';
 import { useLocalePath } from '@/lib/use-locale';
 import { can } from '@/lib/provider';
-import { fetchBoard, fetchMyCards, type MyCard } from '@/lib/api';
+import { ApiError, fetchBoard, fetchMyCards, type MyCard } from '@/lib/api';
 import { accountToken } from '@/lib/connections';
 import { fetchConversations, libraryRequest, type ConversationSummary } from '@/lib/library';
 import { useWorkVisibilityCapability, useWorkVisibilityKnown } from '@/lib/work-visibility-capability';
@@ -45,6 +45,7 @@ const tab = computed<Tab>(() => {
   if (wanted === 'private' && !sharingKnown.value) return 'private';
   return availableTabs.value.includes(wanted) ? wanted : 'works';
 });
+const privateAccount = computed(() => tab.value === 'private' && sharingKnown.value ? harbor.value?.externalId : undefined);
 const page = computed(() => Math.max(1, Math.floor(Number(route.query.page) || 1)));
 const sort = computed(() => (route.query.sort === 'hot' ? 'hot' : 'new'));
 const ACCESS = ['nonpublic', 'private', 'unlisted'] as const;
@@ -70,13 +71,20 @@ const loading = ref(true), failed = ref(false), hasNext = ref(false), total = re
 /** 私密分區的骨架：預期 200ms 內回來的不顯示 */
 const showSkeleton = ref(false);
 let sequence = 0, skeletonTimer: ReturnType<typeof setTimeout> | undefined;
-async function load() {
+let loadedPrivateAccount: number | undefined;
+async function load(forceFresh = false) {
   const seq = ++sequence;
+  const account = privateAccount.value;
+  if (account !== loadedPrivateAccount) {
+    mine.value = [];
+    loadedPrivateAccount = undefined;
+    if (tab.value === 'private') total.value = null;
+  }
   loading.value = true; failed.value = false; hasNext.value = false;
   clearTimeout(skeletonTimer); showSkeleton.value = false;
   skeletonTimer = setTimeout(() => { if (seq === sequence && loading.value) showSkeleton.value = true; }, 200);
   // 私密分區要等功能開關與 Harbor 帳號都讀回來才讀：先停在載入，讀回來時下面的 watch 會再叫一次
-  if (tab.value === 'private' && (!sharingKnown.value || !harbor.value)) return;
+  if (tab.value === 'private' && account === undefined) return;
   try {
     const handle = session.profile?.handle;
     if (tab.value === 'works') {
@@ -85,12 +93,22 @@ async function load() {
       if (seq === sequence) { cards.value = result.items; hasNext.value = result.hasNext; total.value = result.total; }
       return;
     }
-    if (tab.value === 'private') {
-      // 跟「我的卡片」同一條路：用 Harbor 帳號的 token 讀自己的卡；剛建的卡也要看得到，不吃短快取
-      const token = await accountToken('harbor', harbor.value!.externalId);
+    if (account !== undefined) {
+      // 進私密欄時重抓作者清單；同次停留可讀原始清單快取，權限仍由 Worker 即時核對。
+      const token = await accountToken('harbor', account);
+      if (seq !== sequence) return;
       if (!token) throw new Error('auth');
-      const result = await fetchMyCards(token, { provider: 'harbor', page: page.value, pageSize: LIST_PAGE, fresh: true, access: access.value });
-      if (seq === sequence) { mine.value = result.items; hasNext.value = result.hasNext; total.value = result.total; }
+      const fresh = forceFresh || loadedPrivateAccount !== account;
+      const options = { provider: 'harbor' as const, page: page.value, pageSize: LIST_PAGE, access: access.value };
+      const result = await fetchMyCards(token, { ...options, fresh }).catch((error: unknown) => {
+        // 舊清單可能還含剛刪除的卡。讓 Worker 重抓清單後再驗一次權限。
+        if (seq !== sequence || fresh || !(error instanceof ApiError) || error.status !== 404 || error.code !== 'card_not_found') throw error;
+        return fetchMyCards(token, { ...options, fresh: true });
+      });
+      if (seq === sequence) {
+        loadedPrivateAccount = account;
+        mine.value = result.items; hasNext.value = result.hasNext; total.value = result.total;
+      }
       return;
     }
     const token = await session.accessToken();
@@ -105,8 +123,11 @@ async function load() {
   } catch { if (seq === sequence) failed.value = true; }
   finally { if (seq === sequence) { loading.value = false; showSkeleton.value = false; clearTimeout(skeletonTimer); } }
 }
-watch([tab, page, sort, access, locale, () => session.profile?.handle, () => tab.value === 'private' && sharingKnown.value && !!harbor.value], load, { immediate: true });
-onBeforeUnmount(() => clearTimeout(skeletonTimer));
+watch([tab, page, sort, access, locale, () => session.profile?.handle, privateAccount], () => void load(), { immediate: true });
+onBeforeUnmount(() => {
+  sequence++;
+  clearTimeout(skeletonTimer);
+});
 const time = (chat: ConversationSummary) => { const v = Date.parse(chat.lastChatTime || chat.createTime || ''); return Number.isFinite(v) ? relativeTime(v) : ''; };
 const range = computed(() => (tab.value !== 'works' && tab.value !== 'private') || total.value === null
   ? t('pager.page', { n: page.value })
@@ -137,7 +158,7 @@ const createTo = computed(() => lp(can('editor') ? '/create' : '/mine'));
         </div>
         <RouterLink :to="lp('/mine')" class="btn btn--sm toolbar__manage">{{ $t('profile.manageCards') }}<AccountIcon name="arrow" /></RouterLink>
       </div>
-      <p v-if="failed" class="notice notice--error" role="alert">{{ $t('library.loadFailed') }} <button class="btn btn--sm" @click="load">{{ $t('library.retry') }}</button></p>
+      <p v-if="failed" class="notice notice--error" role="alert">{{ $t('library.loadFailed') }} <button class="btn btn--sm" @click="load()">{{ $t('library.retry') }}</button></p>
       <div v-else class="works">
         <CardGrid :cards="cards" :loading="loading && !cards.length" :busy="loading" :empty-title="$t('profile.worksEmpty')" :empty-hint="$t('profile.worksEmptyHint')">
           <template #lead>
@@ -158,7 +179,7 @@ const createTo = computed(() => lp(can('editor') ? '/create' : '/mine'));
           <RouterLink :to="lp('/mine')" class="btn btn--sm toolbar__manage">{{ $t('profile.manageCards') }}<AccountIcon name="arrow" /></RouterLink>
         </template>
       </div>
-      <p v-if="failed" class="notice notice--error" role="alert">{{ $t('library.loadFailed') }} <button class="btn btn--sm" @click="load">{{ $t('library.retry') }}</button></p>
+      <p v-if="failed" class="notice notice--error" role="alert">{{ $t('library.loadFailed') }} <button class="btn btn--sm" @click="load(true)">{{ $t('library.retry') }}</button></p>
       <div v-else-if="loading && !mine.length" class="pgrid" :aria-busy="true"><template v-if="showSkeleton"><div v-for="n in 8" :key="n" class="ghost pgrid__ghost" aria-hidden="true" /></template></div>
       <div v-else-if="noPrivate" class="empty panel">
         <p class="empty__title">{{ $t('profile.privateEmptyTitle') }}</p>
@@ -176,7 +197,7 @@ const createTo = computed(() => lp(can('editor') ? '/create' : '/mine'));
 
     <template v-else>
       <p class="toolbar toolbar__hint"><AccountIcon name="lock" /><span>{{ $t('profile.onlyYou') }} · {{ $t(`library.${tab === 'saved' ? 'favorites' : 'conversations'}Hint`) }}</span></p>
-      <p v-if="failed" class="notice notice--error" role="alert">{{ $t('library.loadFailed') }} <button class="btn btn--sm" @click="load">{{ $t('library.retry') }}</button></p>
+      <p v-if="failed" class="notice notice--error" role="alert">{{ $t('library.loadFailed') }} <button class="btn btn--sm" @click="load()">{{ $t('library.retry') }}</button></p>
       <CardGrid v-else-if="tab === 'saved'" :cards="cards" :loading="loading && !cards.length" :busy="loading" :empty-title="$t('library.favoritesEmpty')" :empty-hint="$t('library.favoritesHint')" />
       <div v-else-if="loading" class="rows" aria-hidden="true"><div v-for="n in 4" :key="n" class="ghost rows-ghost" /></div>
       <div v-else-if="!chats.length" class="empty panel"><p class="empty__title">{{ $t('library.conversationsEmpty') }}</p><RouterLink class="btn" :to="lp('/')">{{ $t('library.discover') }}</RouterLink></div>

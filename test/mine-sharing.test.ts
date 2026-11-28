@@ -4,6 +4,7 @@ import worker from '../src/index';
 import {getCard,upsertCard} from '../src/cards';
 import {identitiesFor,makeMember,resetDb,restoreUpstream,role} from './helpers';
 import {upstream,type MyRole} from '../src/upstream';
+import {mineCache} from '../src/mine';
 import {opsMetrics} from '../src/ops-metrics';
 import {policyOperationId} from '../src/work-policy';
 
@@ -65,6 +66,49 @@ it('filters author access before pagination and batches the current full project
  expect(body.items.map(i=>i.roleId)).toEqual(roles.slice(26,29).map(r=>r.roleId));expect(body.total).toBe(7);expect(body.hasNext).toBe(true);
  expect(body.items.every(i=>i.workVisibility.access==='unlisted')).toBe(true);expect(network).toHaveBeenCalledTimes(1);
  expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+});
+
+it('reuses the raw author inventory but filters a fresh visibility change',async()=>{
+ const {roles,views,lists,network}=await fixture(2);
+ const first=await request('?access=nonpublic&fresh=1');
+ expect(first.status).toBe(200);
+ expect(first.headers.get('X-Cache')).toBe('bypass');
+ const initial=await first.json() as {items:{roleId:string}[]};
+ expect(initial.items.map(card=>card.roleId)).toEqual(roles.map(card=>card.roleId));
+
+ views[0]!.access='unlisted';
+ const filtered=await request('?access=unlisted&pageSize=1');
+ expect(filtered.status).toBe(200);
+ expect(filtered.headers.get('X-Cache')).toBe('hit');
+ expect(filtered.headers.get('Cache-Control')).toBe('private, no-store');
+ expect(await filtered.json()).toMatchObject({
+  items:[{roleId:roles[0]!.roleId,workVisibility:{access:'unlisted'}}],total:1,hasNext:false,
+ });
+ expect(lists).toHaveBeenCalledTimes(1);
+ expect(network).toHaveBeenCalledTimes(2);
+});
+
+it('does not mix independently expired pages of the raw author inventory',async()=>{
+ const {roles,lists}=await fixture(105);
+ const first=await request('?access=nonpublic&fresh=1&page=5&pageSize=24');
+ expect(first.status).toBe(200);
+ const initial=await first.json();
+ const originalFirst=roles.shift()!;
+ roles.push(originalFirst);
+ // Before the inventory was cached together, page one could disappear while page two was warm.
+ const cache=await caches.open(mineCache.namespace);
+ await cache.delete('https://personae.internal/me/harbor/11/sharing?page=1&q=');
+
+ const cached=await request('?access=nonpublic&page=5&pageSize=24');
+ expect(cached.status).toBe(200);
+ expect(cached.headers.get('X-Cache')).toBe('hit');
+ expect(await cached.json()).toEqual(initial);
+ expect(lists).toHaveBeenCalledTimes(2);
+
+ const fresh=await request('?access=nonpublic&fresh=1&page=5&pageSize=24');
+ expect(fresh.status).toBe(200);
+ expect(await fresh.json()).toMatchObject({total:105,items:roles.slice(96).map(({roleId})=>({roleId}))});
+ expect(lists).toHaveBeenCalledTimes(4);
 });
 it('refreshes only saved cards on the requested author page in a bounded current-policy batch',async()=>{
  const {member,roles,views,network}=await fixture(12);
