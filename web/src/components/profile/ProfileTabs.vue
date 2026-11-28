@@ -149,7 +149,7 @@ const createTo = computed(() => lp(can('editor') ? '/create' : '/mine'));
 
 
     <template v-else-if="tab === 'private'">
-      <div class="toolbar">
+      <div class="toolbar toolbar--private">
         <span class="toolbar__hint"><AccountIcon name="lock" /><span>{{ $t('profile.onlyYou') }} · {{ $t('profile.privateHint') }}</span></span>
         <template v-if="!noPrivate">
           <div class="seg" role="radiogroup" :aria-label="$t('mine.filter.label')">
@@ -199,7 +199,8 @@ const createTo = computed(() => lp(can('editor') ? '/create' : '/mine'));
 </template>
 
 <style scoped>
-.tabs-area { scroll-margin-top: calc(var(--header-h) + 48px); display: grid; gap: var(--s-4); min-width: 0; }
+/* 單欄 minmax(0,1fr)：不換行的長句（提示句、卡名）不能把整欄撐得比螢幕寬 */
+.tabs-area { scroll-margin-top: calc(var(--header-h) + 48px); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4); min-width: 0; }
 .tabbar { position: sticky; top: calc(var(--header-h) + 8px); z-index: 3; display: flex; gap: 4px; padding: 6px; overflow-x: auto; border-radius: var(--r-lg); background: color-mix(in srgb, var(--surface-2) 84%, transparent); backdrop-filter: saturate(180%) blur(16px); box-shadow: 0 0 0 1px var(--line); scrollbar-width: none; container-type: inline-size; }
 .tabbar::-webkit-scrollbar { display: none; }
 .tab { display: inline-flex; flex: none; align-items: center; gap: 8px; height: 44px; padding: 0 14px 0 10px; border: 0; border-radius: var(--r-md); background: none; font: inherit; font-size: 14.5px; font-weight: 500; color: var(--text-2); white-space: nowrap; cursor: pointer; }
@@ -217,6 +218,9 @@ const createTo = computed(() => lp(can('editor') ? '/create' : '/mine'));
 .toolbar__hint > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toolbar__hint svg { width: 15px; height: 15px; flex: none; }
 .toolbar__manage svg { width: 14px; height: 14px; }
+/* 私密的提示句較長：放得下就和篩選同一列，放不下自己一列（省略號），篩選與管理鈕換到下一列、管理鈕靠右 */
+.toolbar--private .toolbar__hint { flex: 1 1 auto; }
+.toolbar--private .toolbar__manage { margin-left: auto; }
 .seg { display: flex; flex: none; padding: 3px; border-radius: var(--r-pill); background: var(--surface-2); }
 .seg__item { height: 28px; padding: 0 12px; border: 0; border-radius: var(--r-pill); background: none; font: inherit; font-size: 13px; color: var(--text-2); cursor: pointer; white-space: nowrap; }
 .seg__item:not(.seg__item--on):is(:hover, :active) { color: var(--text); }

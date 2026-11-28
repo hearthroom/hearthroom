@@ -43,7 +43,7 @@ const hue = computed(() => hueFrom(props.card.name));
     <div class="pcard__art">
       <img v-if="artSrc" :key="artSrc" :src="artSrc" alt="" :loading="eager ? 'eager' : 'lazy'" decoding="async" @error="onArtError" />
       <div v-else class="pcard__void" :style="{ background: `linear-gradient(160deg, hsl(${hue} 45% 78%), hsl(${(hue + 40) % 360} 40% 62%))` }"><span>{{ [...name][0] ?? '?' }}</span></div>
-      <span class="pcard__access"><AccountIcon :name="access === 'unlisted' ? 'link' : 'lock'" />{{ $t(`visibility.short.${access}`) }}</span>
+      <span class="pcard__access"><AccountIcon :name="access === 'unlisted' ? 'link' : 'lock'" /><span>{{ $t(`visibility.short.${access}`) }}</span></span>
       <span v-if="card.rating === 'R'" class="pcard__flag" role="img" :aria-label="adultLabel" :title="adultLabel">R</span>
     </div>
     <div class="pcard__body">
@@ -64,7 +64,9 @@ const hue = computed(() => hueFrom(props.card.name));
 .pcard__void span { font-size: 40px; font-weight: 600; color: rgba(255, 255, 255, 0.9); }
 /* 狀態 chip 與 R 方塊同高、同頂邊距；兩種狀態同一種中性底，只靠圖示與字分（預設態中性） */
 @container (max-width: 150px) { .pcard__access, .pcard__flag { --mark-h: 24px; } }
-.pcard__access { position: absolute; top: var(--mark-in); left: var(--mark-in); display: inline-flex; align-items: center; gap: 5px; height: var(--mark-h); padding: 0 10px 0 8px; border-radius: var(--r-pill); background: rgba(16, 16, 19, 0.62); color: #fff; font-size: 12px; font-weight: 600; white-space: nowrap; pointer-events: none; }
+.pcard__access { position: absolute; top: var(--mark-in); left: var(--mark-in); display: inline-flex; align-items: center; gap: 5px; height: var(--mark-h); max-width: calc(100% - 2 * var(--mark-in) - var(--mark-h) - 6px); padding: 0 10px 0 8px; border-radius: var(--r-pill); background: rgba(16, 16, 19, 0.62); color: #fff; font-size: 12px; font-weight: 600; white-space: nowrap; pointer-events: none; }
+.pcard__access span { overflow: hidden; text-overflow: ellipsis; }
+.pcard__access svg { flex: none; }
 .pcard__access svg { width: 12px; height: 12px; }
 .pcard__flag { position: absolute; top: var(--mark-in); right: var(--mark-in); display: flex; align-items: center; justify-content: center; width: var(--mark-h); height: var(--mark-h); border-radius: var(--r-sm); background: #e5141e; color: #fff; font-size: 13px; font-weight: 800; line-height: 1; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); pointer-events: none; }
 .pcard__body { display: grid; gap: 5px; padding: 10px 12px 11px; }
