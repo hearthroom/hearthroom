@@ -182,9 +182,43 @@ export interface QueueItem {
 
 export interface QueueFlip { by: string; at: number; rejectedAt: number | null; mine: boolean; reason?: string; canTakeOver?: boolean }
 
-/** 改判單的發起人已經不是管理員（降級或撤銷）：任何現任管理員可以接手或撤回，單子才不會卡住 */
-export async function flipInitiatorActive(db: D1Database, flipBy: string | null | undefined): Promise<boolean> {
-  return !!flipBy && isManager(await reviewerRole(db, flipBy));
+/** 管理員可以處理任何駁回。一般審核員只能處理自己作成的駁回。 */
+export function flipActorAllowed(originalId: string, memberId: string): string {
+  return `EXISTS (SELECT 1 FROM reviewers fr WHERE fr.member_id = ${memberId} AND fr.revoked_at IS NULL
+    AND (fr.role IN ('manager','owner') OR EXISTS (
+      SELECT 1 FROM review_stamps fs JOIN review_submissions fo ON fo.id = fs.submission_id
+      WHERE fo.id = ${originalId} AND fo.status = 'rejected' AND fs.member_id = fr.member_id
+        AND fs.verdict = 'reject' AND fs.created_at = fo.decided_at)))`;
+}
+
+export function flipReviewAgeAllowed(submission: string, memberId: string): string {
+  return `((${submission}.rating IS NOT 'R' AND NOT EXISTS (
+    SELECT 1 FROM review_rating_floors rf WHERE rf.card_id = ${submission}.card_id AND rf.rating = 'R'))
+    OR EXISTS (SELECT 1 FROM members rm WHERE rm.id = ${memberId} AND rm.age_verified_at IS NOT NULL))`;
+}
+
+export function flipInitiatorEligible(submission: string, memberId: string): string {
+  return `(${flipActorAllowed(`${submission}.flip_of`, memberId)} AND ${flipReviewAgeAllowed(submission, memberId)})`;
+}
+
+export async function hasFlipPermission(db: D1Database, flipBy: string | null | undefined, originalId: string): Promise<boolean> {
+  if (!flipBy) return false;
+  const result = await db.prepare(`SELECT ${flipActorAllowed("?1", "?2")} AS allowed`)
+    .bind(originalId, flipBy).first<{ allowed: number }>();
+  return !!result?.allowed;
+}
+
+/** 發起人失去這張單的改判資格時，現任管理員可以接手或撤回。 */
+export async function flipInitiatorActive(db: D1Database, correctionId: string): Promise<boolean> {
+  const result = await db.prepare(`SELECT ${flipInitiatorEligible("s", "s.flip_by")} AS allowed
+    FROM review_submissions s WHERE s.id = ?`).bind(correctionId).first<{ allowed: number }>();
+  return !!result?.allowed;
+}
+
+export async function requireFlipReviewAge(db: D1Database, submissionId: string, memberId: string): Promise<void> {
+  const result = await db.prepare(`SELECT ${flipReviewAgeAllowed("s", "?2")} AS allowed
+    FROM review_submissions s WHERE s.id = ?1`).bind(submissionId, memberId).first<{ allowed: number }>();
+  if (!result?.allowed) throw new HttpError(403, "age_verification_required");
 }
 
 export interface QueueDiff { state: "pending" | "done" | "no_base" | "unreadable"; summary: Record<string, unknown> | null }
@@ -257,7 +291,7 @@ export async function listQueue(db: D1Database, memberId: string, now: number, l
               v.member_id AS author_member, sd.device_hash, COALESCE(f.after_drop, 0) AS after_drop, dd.state AS diff_state, dd.summary AS diff_summary,
               s.flip_of, s.flip_by, s.flip_reason, COALESCE(NULLIF(fm.display_name, ''), fm.handle) AS flip_name,
               (SELECT o.decided_at FROM review_submissions o WHERE o.id = s.flip_of) AS flip_rejected_at,
-              (SELECT r.role IN ('manager','owner') FROM reviewers r WHERE r.member_id = s.flip_by AND r.revoked_at IS NULL) AS flip_by_active
+              ${flipInitiatorEligible("s", "s.flip_by")} AS flip_by_active
        FROM review_submissions s JOIN cards c ON c.id = s.card_id LEFT JOIN card_numbers cn ON cn.num=c.id
        -- 改判單待審時版本列還在原本駁回的那張單上（見 0152）
        LEFT JOIN hosting_versions v ON v.submission_id IN (s.id, s.flip_of) ${HOLD_JOIN} LEFT JOIN members fm ON fm.id = s.flip_by
@@ -416,9 +450,11 @@ export async function claim(db: D1Database, submissionId: string, memberId: stri
   await assertReviewNotWithdrawn(db, row.id);
   if (row.status !== "pending") throw new HttpError(409, "submission already decided");
   if (await hasStamped(db, submissionId, memberId)) throw new HttpError(409, "you already reviewed this submission");
-  // 改判單只有發起的管理員能領（ui-flip-approve.md：其他審核員只看到有人在看）。發起人已不是管理員時由現任管理員接手，發起人改成他
+  // 改判單由有改判資格的發起人領。發起人失去資格時，由現任管理員接手。
   const takeOver = !!row.flip_by && row.flip_by !== memberId;
-  if (takeOver && (await flipInitiatorActive(db, row.flip_by) || !isManager(await reviewerRole(db, memberId)))) throw new HttpError(409, "review_flip_initiator_only");
+  if (takeOver && (await flipInitiatorActive(db, row.id) || !isManager(await reviewerRole(db, memberId)))) throw new HttpError(409, "review_flip_initiator_only");
+  if (row.flip_of && !takeOver && !await hasFlipPermission(db, memberId, row.flip_of)) throw new HttpError(403, "review_flip_manager_required");
+  if (row.flip_of) await requireFlipReviewAge(db, row.id, memberId);
   if (!takeOver && claimIsLive(row, now) && row.claimed_by !== memberId) throw new HttpError(409, "claimed by another reviewer");
   // 不受理中的單不在佇列裡：要審就先復原
   if (await db.prepare("SELECT 1 FROM review_drops WHERE submission_id=? AND restored_at IS NULL").bind(submissionId).first()) throw new HttpError(409, "review_dropped");
@@ -426,7 +462,10 @@ export async function claim(db: D1Database, submissionId: string, memberId: stri
     WHERE id=?4 AND status='pending' AND claim_generation=?5
     AND ${NOT_WITHDRAWING}
     AND NOT EXISTS(SELECT 1 FROM review_drops d WHERE d.submission_id=s.id AND d.restored_at IS NULL)
-    AND (claimed_by IS NULL OR claimed_at<=?6 OR claimed_by=?1 OR ?7) AND (flip_by IS NULL OR flip_by=?1 OR (?7 AND flip_by=?8))
+    AND (claimed_by IS NULL OR claimed_at<=?6 OR claimed_by=?1 OR ?7)
+    AND (flip_by IS NULL OR (flip_by=?1 AND ${flipInitiatorEligible("s", "?1")})
+      OR (?7 AND flip_by=?8 AND NOT ${flipInitiatorEligible("s", "?8")} AND ${flipReviewAgeAllowed("s", "?1")}
+        AND EXISTS (SELECT 1 FROM reviewers r WHERE r.member_id=?1 AND r.role IN ('manager','owner') AND r.revoked_at IS NULL)))
     AND NOT EXISTS(SELECT 1 FROM review_stamps WHERE submission_id=?4 AND member_id=?1) RETURNING *`)
     .bind(memberId,now,crypto.randomUUID(),submissionId,row.claim_generation,now-CLAIM_TTL_MS,takeOver?1:0,row.flip_by??null).first<SubmissionRow>();
   if(!result){
@@ -481,8 +520,14 @@ async function guardDecision(db: D1Database, row: SubmissionRow, input: Decision
   if (!claimIsLive(row, input.now) || row.claimed_by !== input.memberId) throw new HttpError(409, "claim this submission first");
   if (input.generation!==undefined && input.generation!==row.claim_generation) throw new HttpError(409,'claim changed');
   if (await hasStamped(db, input.submissionId, input.memberId)) throw new HttpError(409, "you already reviewed this submission");
-  // 改判單只能由管理員處理：發起人之後被降成一般審核員，就算還領著也不能定案（等其他管理員接手或撤回）
-  if (row.flip_of && !isManager(await reviewerRole(db, input.memberId))) throw new HttpError(403, "review_flip_manager_required");
+  await guardFlipDecision(db, row, input.memberId);
+}
+
+async function guardFlipDecision(db: D1Database, row: SubmissionRow, memberId: string): Promise<void> {
+  if (!row.flip_of) return;
+  if (row.flip_by !== memberId) throw new HttpError(403, "review_flip_initiator_only");
+  if (!await hasFlipPermission(db, memberId, row.flip_of)) throw new HttpError(403, "review_flip_manager_required");
+  await requireFlipReviewAge(db, row.id, memberId);
 }
 
 /** 決定內容的規則：字數、說明長度、駁回理由、標記、改進建議。 */
@@ -522,6 +567,7 @@ export async function stamp(
   const managed=await db.prepare('SELECT 1 FROM hosting_versions v JOIN managed_work_access p ON p.work_id=v.work_id WHERE v.submission_id IN (?,?)').bind(row.id,row.flip_of??row.id).first();
   if(managed&&await db.prepare('SELECT 1 FROM work_review_decisions WHERE submission_id=?').bind(row.id).first()){
    if(input.verdict!=='approve')throw new HttpError(409,'submission already decided');
+   await guardFlipDecision(db, row, input.memberId);
    if(!env)throw new HttpError(503,'visibility_sync_pending');
    await finalizeManagedReview(env,row.id,'stamp');
    const count=await db.prepare("SELECT count(*) n FROM review_stamps WHERE submission_id=? AND verdict='approve'").bind(row.id).first<{n:number}>();

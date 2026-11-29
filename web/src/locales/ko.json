@@ -3850,7 +3850,7 @@
   "review.flipApprove.withdrawConfirmSubmit": "정정 취소 확정",
   "review.flipApprove.withdrawn": "정정을 취소하고 원래 반려 결과를 유지했어요.",
   "review.flipApprove.withdrawFailed": "정정을 취소하지 못했어요. 다시 시도해 주세요.",
-  "review.flipApprove.onlyInitiator": "이 정정 심사는 시작한 관리자({name})만 처리할 수 있어요.",
+  "review.flipApprove.onlyInitiator": "이 정정 심사는 시작한 심사자({name})만 처리할 수 있어요.",
   "review.correction.title": "반려로 정정",
   "review.correction.window": "내가 승인한 심사는 최종 결과가 확정된 뒤 {hours}시간 이내에 반려로 정정할 수 있어요.",
   "review.correction.deadline": "직접 정정할 수 있는 기한: {deadline}",

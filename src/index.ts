@@ -1983,7 +1983,7 @@ app.post('/v1/review/:id/correction',async(c)=>{
 });
 
 /**
- * 駁回改判為通過（ui-flip-approve.md）：管理員用同一個送審版本開一張改判單，由他自己領著走正常核准。
+ * 駁回改判為通過：原審核員或管理員用同一個送審版本開改判單，由發起人領取。
  * 冪等鍵 operationId（UUID）：同一個 operation 重送回當初的結果，拿去改別張單是 409。規則見 src/review-flip.ts。
  */
 app.post('/v1/review/:id/flip',async(c)=>{
@@ -2000,7 +2000,7 @@ app.post('/v1/review/:id/flip',async(c)=>{
  }
 });
 
-/** 撤回改判（＝駁回這張改判單）：限發起的管理員；維持原本的駁回、不通知作者。 */
+/** 發起人撤回改判：維持原本的駁回，不通知作者。 */
 app.post('/v1/review/:id/flip/withdraw',async(c)=>{
  const member=await requireReviewer(c);
  try{

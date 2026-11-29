@@ -1013,7 +1013,11 @@ async function startFlip() {
     // 作者剛改稿重送、別人剛建了改判單：重讀，表單會換成停用說明或改判審核中，不另外報錯
     const settled = err instanceof ApiError && (err.code === "review_flip_superseded" || err.code === "review_flip_exists");
     if (err instanceof ApiError && err.status === 409) await load();
-    if (!settled) flipError.value = err instanceof Error ? err.message : t("state.actionFailed");
+    if (!settled) {
+      flipError.value = err instanceof ApiError && err.code === "age_verification_required"
+        ? t("error.ageVerificationRequired")
+        : err instanceof Error ? err.message : t("state.actionFailed");
+    }
   } finally { busy.value = false; }
 }
 
@@ -1523,7 +1527,7 @@ onMounted(() => { void load(); });
                 <button class="btn btn--lg" :disabled="busy||!correctionNote.trim()" @click="correct">{{t('review.correction.action')}}</button>
               </div>
             </template>
-          <!-- 駁回改判為通過（限管理員，ui-flip-approve.md）：同一個送審版本建改判單，由自己領取後走正常核准 -->
+          <!-- 有改判權限的審核員用同一版本建單並領取 -->
           <p v-if="flipState?.pendingId && !flipDone" class="notice" role="status" data-flip-pending>{{ $t("review.history.flipPending") }} <RouterLink :to="lp(`/review/${flipState.pendingId}`)">{{ $t("review.flipApprove.goReview") }}</RouterLink></p>
           <p v-else-if="flipState?.approvedId" class="subtle" data-flip-approved>{{ $t("review.history.flippedToApproved") }}</p>
           <div v-if="flipDone" class="records" role="status" data-flip-done>

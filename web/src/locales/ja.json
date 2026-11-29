@@ -3850,7 +3850,7 @@
   "review.flipApprove.withdrawConfirmSubmit": "訂正の取り消しを確定する",
   "review.flipApprove.withdrawn": "訂正を取り消し、元の却下結果を維持しました。",
   "review.flipApprove.withdrawFailed": "訂正を取り消せませんでした。もう一度お試しください。",
-  "review.flipApprove.onlyInitiator": "この訂正審査は発起した管理者（{name}）のみ対応できます。",
+  "review.flipApprove.onlyInitiator": "この訂正審査は、開始した審査担当者（{name}）のみ対応できます。",
   "review.correction.title": "却下への訂正",
   "review.correction.window": "自分が承認した審査は、最終結果が決まってから{hours}時間以内なら却下に訂正できます。",
   "review.correction.deadline": "自分で訂正できる期限：{deadline}",

@@ -12,6 +12,7 @@ import { submitHosted } from "../src/hosting";
 import { enrollWorkAccess } from "../src/work-policy";
 import { startFlip } from "../src/review-flip";
 import { opsMetrics } from "../src/ops-metrics";
+import { upstream } from "../src/upstream";
 
 // 駁回改判為通過（ui-flip-approve.md v20）：管理員對誤駁回的單用同一個送審版本開改判單，由他自己領著走正常核准。
 // 作者在通過前什麼都看不到；撤回改判維持原本的駁回、不通知作者。
@@ -75,10 +76,10 @@ const mine = (id: string) => SELF.fetch(`https://c.test/v1/mine/reviews/${id}`, 
 const approveTwoStage = async (id: string, token = "mgr") => act(id, "stamp", token, { finalSource: "human_no_ai", verdict: "approve" });
 
 describe("改判為通過：發起", () => {
-  it("限管理員；理由與 operationId 要合法；同一個 operation 重送回同一張單，拿去改別張是衝突", async () => {
+  it("不能改判別人的駁回；驗證輸入、冪等、稽核與指標", async () => {
     const { original } = await rejected();
     const op = crypto.randomUUID();
-    expect(await code(await flip(original, "rev-a", { operationId: op, reason: "誤判" }))).toBe("review_flip_manager_required");
+    expect(await code(await flip(original, "rev-b", { operationId: op, reason: "誤判" }))).toBe("review_flip_manager_required");
     expect((await flip(original, "author", { operationId: op, reason: "誤判" })).status).toBe(403);
     expect((await flip(original, "mgr", { operationId: "not-a-uuid", reason: "誤判" })).status).toBe(400);
     expect((await flip(original, "mgr", { operationId: op, reason: "   " })).status).toBe(400);
@@ -98,6 +99,85 @@ describe("改判為通過：發起", () => {
     expect(await opsMetrics(env.DB)).toContain('hearthroom_review_flip_total{operation="start",outcome="success"} 1');
     const audit = await env.DB.prepare("SELECT subject_kind, subject_id, action, reason FROM audit_log WHERE operation_id=?").bind(op).first();
     expect(audit).toEqual({ subject_kind: "review_submission", subject_id: original, action: "review_flip_approve", reason: "原審核員看錯了世界書，內容其實足夠" });
+  });
+
+  it("原駁回審核員可從本人紀錄與詳情發起、撤回及核准，其他人不能接手", async () => {
+    const { original, cardId } = await rejected();
+    const get = async (path: string, token: string) =>
+      (await SELF.fetch(`https://c.test${path}`, { headers: bearer(token) })).json() as Promise<any>;
+    const detail = await get(`/v1/review/${original}/detail`, "rev-a");
+    expect(detail.submission.flipState.canStart).toBe(true);
+    const path = `/v1/moderation/cards/${cardId}`;
+    const own = await get(path, "rev-a");
+    const other = await get(path, "rev-b");
+    expect(own.reviews.find((r: any) => r.id === original).flip.canStart).toBe(true);
+    expect(other.reviews.find((r: any) => r.id === original).flip.canStart).toBe(false);
+    const history = await get("/v1/review/decisions", "rev-a");
+    expect(history.items.find((r: any) => r.id === original).flip.canStart).toBe(true);
+
+    const startOwn = async () => {
+      const res = await flip(original, "rev-a", { operationId: crypto.randomUUID(), reason: "我誤按駁回" });
+      expect(res.status).toBe(201);
+      const { id } = (await res.json()) as { id: string };
+      generations.set(id + "rev-a", (await env.DB.prepare("SELECT claim_generation FROM review_submissions WHERE id=?").bind(id).first<{ claim_generation: string }>())!.claim_generation);
+      return id;
+    };
+    const first = await startOwn();
+    expect(await code(await act(first, "claim", "mgr"))).toBe("review_flip_initiator_only");
+    expect((await queue("mgr")).find((i) => i.id === first).claim).toBe("other");
+    expect(await code(await act(first, "flip/withdraw", "mgr"))).toBe("review_flip_initiator_only");
+    expect((await act(first, "flip/withdraw", "rev-a")).status).toBe(200);
+    const second = await startOwn();
+    const approval = await approveTwoStage(second, "rev-a");
+    expect(approval.status).toBe(200);
+    expect(await approval.json()).toMatchObject({ status: "approved", cardStatus: "approved" });
+    expect(await env.DB.prepare("SELECT state FROM hosting_versions WHERE submission_id=?").bind(second).first()).toEqual({ state: "approved" });
+    expect(await metric("start", "success")).toBe(2);
+    expect(await metric("withdraw", "success")).toBe(1);
+    expect(await metric("approve", "success")).toBe(1);
+  });
+
+  it("成人分級下限禁止未驗齡的審核員自動領取或核准改判單", async () => {
+    const { original, cardId } = await rejected();
+    await env.DB.prepare("UPDATE members SET age_verified_at=? WHERE id=?").bind(Date.now(), manager).run();
+    const rate = async (rating: "G" | "R") => SELF.fetch(`https://c.test/v1/moderation/cards/${cardId}/rating`, {
+      method: "POST", headers: { ...json, ...bearer("mgr") },
+      body: JSON.stringify({ rating, reason: "分級更正", operationId: crypto.randomUUID() }),
+    });
+    const open = () => flip(original, "rev-a", { operationId: crypto.randomUUID(), reason: "我誤按駁回" });
+    expect((await rate("R")).status).toBe(200);
+    expect(await code(await open())).toBe("age_verification_required");
+    expect((await rate("G")).status).toBe(200);
+    const res = await open();
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    generations.set(id + "rev-a", (await env.DB.prepare("SELECT claim_generation FROM review_submissions WHERE id=?").bind(id).first<{ claim_generation: string }>())!.claim_generation);
+    expect((await rate("R")).status).toBe(200);
+    expect(await code(await approveTwoStage(id, "rev-a"))).toBe("age_verification_required");
+    expect((await queue("mgr")).find((item) => item.id === id)?.flip.canTakeOver).toBe(true);
+    await env.DB.prepare("UPDATE members SET age_verified_at=? WHERE id='member-20001'").bind(Date.now()).run();
+    expect(await code(await act(id, "claim", "mgr"))).toBe("review_flip_initiator_only");
+    expect((await approveTwoStage(id, "rev-a")).status).toBe(200);
+  });
+
+  it("讀取封存版時升為成人分級，開單交易不會留下待審單和稽核列", async () => {
+    const { original, cardId } = await rejected();
+    await env.DB.prepare("DELETE FROM review_snapshots WHERE submission_id=?").bind(original).run();
+    const readSealed = upstream.readSealedForReview;
+    const sealed = vi.spyOn(upstream, "readSealedForReview").mockImplementationOnce(async (...args) => {
+      await env.DB.prepare("INSERT INTO review_rating_floors(card_id,rating,set_by,set_at) VALUES(?,'R',?,?)")
+        .bind(cardId, manager, Date.now()).run();
+      return readSealed(...args);
+    });
+    const operationId = crypto.randomUUID();
+    try {
+      expect(await code(await flip(original, "rev-a", { operationId, reason: "我誤按駁回" }))).toBe("age_verification_required");
+      expect(await env.DB.prepare("SELECT id FROM review_submissions WHERE flip_of=?").bind(original).first()).toBeNull();
+      expect(await env.DB.prepare("SELECT id FROM audit_log WHERE operation_id=?").bind(operationId).first()).toBeNull();
+    } finally {
+      sealed.mockRestore();
+      await env.DB.prepare("DELETE FROM review_rating_floors WHERE card_id=?").bind(cardId).run();
+    }
   });
 
   it("改判單用同一個送審版本、由發起人領著；版本列與作者端都還是原本的駁回；查重指紋用快照重建", async () => {
@@ -179,7 +259,7 @@ describe("改判為通過：處理", () => {
     const before = (await (await SELF.fetch(`https://c.test/v1/moderation/cards/${cardId}`, { headers: bearer("mgr") })).json()) as any;
     expect(before.reviews.find((r: any) => r.id === original).flip).toEqual({ pendingId: null, approvedId: null, canStart: true });
     const asReviewer = (await (await SELF.fetch(`https://c.test/v1/moderation/cards/${cardId}`, { headers: bearer("rev-a") })).json()) as any;
-    expect(asReviewer.reviews.find((r: any) => r.id === original).flip.canStart).toBe(false);
+    expect(asReviewer.reviews.find((r: any) => r.id === original).flip.canStart).toBe(true);
 
     const id = await started(original);
     await env.DB.prepare("UPDATE review_submissions SET claimed_at=? WHERE id=?").bind(Date.now() - 2 * 3_600_000, id).run();
@@ -233,7 +313,7 @@ describe("改判為通過：處理", () => {
     expect(decisions.items.find((i: any) => i.id === original).flip).toEqual({ pendingId: null, approvedId: id, canStart: false });
   });
 
-  it("撤回改判：限發起的管理員；維持原本的駁回、不通知作者；之後可以再發起", async () => {
+  it("撤回改判：只有有權限的發起人能撤回；維持原本的駁回、不通知作者", async () => {
     const { original, cardId } = await rejected();
     const id = await started(original);
     const withdraw = (token: string) => SELF.fetch(`https://c.test/v1/review/${id}/flip/withdraw`, { method: "POST", headers: { ...json, ...bearer(token) }, body: "{}" });
@@ -256,7 +336,7 @@ describe("改判為通過：處理", () => {
 
     // 原審核員那一列回到一般的駁回
     const after = (await (await SELF.fetch("https://c.test/v1/review/decisions", { headers: bearer("rev-a") })).json()) as any;
-    expect(after.items.find((i: any) => i.id === original)).toMatchObject({ status: "rejected", flip: { pendingId: null, approvedId: null, canStart: false } });
+    expect(after.items.find((i: any) => i.id === original)).toMatchObject({ status: "rejected", flip: { pendingId: null, approvedId: null, canStart: true } });
     const second = await started(original);
     expect(second).not.toBe(id);
   });
@@ -334,27 +414,31 @@ describe("改判為通過：託管作品", () => {
     const initial = await send();
     await decide(await sid(initial.versionId), "member-20001", "approve");
     await enrollWorkAccess(env, { memberId: author, roleId: "role-1", operationId: crypto.randomUUID(), access: "public", token: "author" });
-    const flipped = async () => {
+    const flipped = async (initiator = manager) => {
       const update = await send();
       const original = await sid(update.versionId);
       await decide(original, "member-20001", "reject");
-      const { id } = await startFlip(env, { id: original, memberId: manager, operationId: crypto.randomUUID(), reason: "更新其實沒有問題", now: Date.now() });
+      const { id } = await startFlip(env, { id: original, memberId: initiator, operationId: crypto.randomUUID(), reason: "更新其實沒有問題", now: Date.now() });
       return { update, original, id };
     };
     const authorView = async () => ({ ...(await statusAmong(env.DB, ["role-1"])).get("role-1") });
 
     // 1) Provider 的回覆遺失：改判單仍待審、版本列已轉給它；作者端照舊是駁回，原單的結果頁照樣打得開
-    const a = await flipped();
+    const rejectingReviewer = "member-20001";
+    const a = await flipped(rejectingReviewer);
     const viewBefore = await authorView();
     const commit = vi.spyOn(workPolicyGateway, "commit").mockRejectedValueOnce(new Error("Synthetic Provider unavailable"));
-    await expect(decide(a.id, manager, "approve")).rejects.toThrow("visibility_sync_pending");
+    await expect(decide(a.id, rejectingReviewer, "approve")).rejects.toThrow("visibility_sync_pending");
     expect(await env.DB.prepare("SELECT status FROM review_submissions WHERE id=?").bind(a.id).first()).toEqual({ status: "pending" });
     expect(await env.DB.prepare("SELECT submission_id FROM hosting_versions WHERE version_id=?").bind(a.update.versionId).first()).toEqual({ submission_id: a.id });
     expect(await authorView()).toEqual(viewBefore);
     expect(((await (await mine(a.original)).json()) as any).status).toBe("rejected");
     commit.mockRestore();
     // 重按同一個決定：託管核准已記下，直接接續提交（不必再領）
-    expect((await stamp(env.DB, { submissionId: a.id, memberId: manager, verdict: "approve", note: "", now: Date.now() }, env)).submission.status).toBe("approved");
+    const retry = (memberId: string) => stamp(env.DB, { submissionId: a.id, memberId, verdict: "approve", note: "", now: Date.now() }, env);
+    await expect(retry(manager)).rejects.toThrow("review_flip_initiator_only");
+    await expect(retry("member-20002")).rejects.toThrow("review_flip_initiator_only");
+    expect((await retry(rejectingReviewer)).submission.status).toBe("approved");
     expect(await env.DB.prepare("SELECT approved_version_id FROM cards").first()).toEqual({ approved_version_id: a.update.versionId });
 
     // 2) 同步衝突（作品已被改成不公開）：改判單作廢，版本列回到原本的駁回單，作者端沒有任何變化

@@ -7,15 +7,15 @@ import { RATING_RANK_SQL } from "./rating-correction";
 import { encodeSnapshot, loadSnapshot, reviewRecord } from "./review-snapshot";
 import { upstream } from "./upstream";
 import { reviewEventStatement } from "./review-v2";
-import { flipInitiatorActive, getSubmission, newerAuthorSubmission } from "./review";
+import { flipActorAllowed, flipInitiatorActive, flipInitiatorEligible, flipReviewAgeAllowed, getSubmission, hasFlipPermission, newerAuthorSubmission, requireFlipReviewAge } from "./review";
 import { parseReviewReasons } from "../shared/review-reasons";
 
 /**
- * 駁回改判為通過（ui-flip-approve.md，PM 2026-11-24）。審核員誤駁回時，管理員用同一個送審版本開一張「改判單」：
- *   - 只有管理員能發起；對象是目前結果為駁回、作者送的（非重新審核）、託管版本仍是駁回的單。理由必填。
+ * 駁回改判為通過：以同一個送審版本開一張改判單。
+ *   - 審核員可改判自己做的駁回，管理員可改判任何駁回。只限原送審版本仍是駁回的單。理由必填。
  *   - 作者之後又送過審（不論結果）就不能再改判：審核以最新版為準。
  *   - 改判單建立時就由發起人領著，只有他能處理（不逾時、別人領不到、不冷凍、不受理也不適用）；
- *     決定只有「通過」（正常兩段式）與「撤回改判」（＝駁回，限管理員，維持原駁回、不通知作者）。
+ *     決定只有「通過」（正常兩段式）與「撤回改判」（維持原駁回、不通知作者）。
  *   - 作者端在通過前什麼都看不到：改判單待審時不擁有版本列（0152），作者讀到的仍是原本的駁回；
  *     通過那一刻才把版本列轉給它（review.ts adoptFlipVersion），之後照一般核准上架、通知作者。
  *   - 原單的查重指紋在駁回時已刪：改判單用快照重建（快照過了保留期就向 Harbor 讀封存版重做一份）。
@@ -33,10 +33,11 @@ export async function startFlip(env: Env, input: { id: string; memberId: string;
   if (!reason || reason.length > FLIP_REASON_MAX) throw new HttpError(400, "invalid_arguments", undefined, { field: "reason" });
   const replay = await replayOf(db, input.memberId, input.operationId, input.id);
   if (replay) { await bumpOp(db, "review_flip", "start", "replay"); return replay; }
-  if (!isManager(await reviewerRole(db, input.memberId))) throw new HttpError(403, "review_flip_manager_required");
+  if (!await hasFlipPermission(db, input.memberId, input.id)) throw new HttpError(403, "review_flip_manager_required");
 
   const s = await getSubmission(db, input.id);
   if (s.status !== "rejected" || s.reopen_of) throw new HttpError(409, "review_flip_not_rejected");
+  await requireFlipReviewAge(db, s.id, input.memberId);
   const newer = await newerAuthorSubmission(db, s.id);
   if (newer) throw new HttpError(409, "review_flip_superseded", undefined, { latestSubmissionId: newer.id, latestSubmittedAt: newer.submittedAt });
   const open = await db.prepare("SELECT id FROM review_submissions WHERE flip_of = ? AND status IN ('pending', 'approved') LIMIT 1").bind(s.id).first<{ id: string }>();
@@ -66,7 +67,8 @@ export async function startFlip(env: Env, input: { id: string; memberId: string;
     db.prepare(`INSERT INTO audit_log (id, subject_kind, subject_id, actor_member_id, actor_kind, action, reason, before_json, after_json, operation_id, created_at)
       SELECT ?, 'review_submission', s.id, ?, 'human', 'review_flip_approve', ?, json_object('status', s.status, 'decidedAt', s.decided_at),
         json_object('flipId', ?, 'cardId', s.card_id, 'versionId', ?), ?, ?
-      FROM review_submissions s WHERE s.id = ? AND s.status = 'rejected'
+      FROM review_submissions s WHERE s.id = ?8 AND s.status = 'rejected' AND ${flipActorAllowed("s.id", "?2")}
+      AND ${flipReviewAgeAllowed("s", "?2")}
       AND EXISTS (SELECT 1 FROM hosting_versions v WHERE v.submission_id = s.id AND v.state = 'rejected')
       AND NOT EXISTS (SELECT 1 FROM review_submissions f WHERE f.flip_of = s.id AND f.status IN ('pending', 'approved'))
       AND NOT EXISTS (SELECT 1 FROM review_submissions n WHERE n.card_id = s.card_id AND n.id <> s.id AND n.flip_of IS NULL AND n.reopen_of IS NULL
@@ -98,6 +100,8 @@ export async function startFlip(env: Env, input: { id: string; memberId: string;
   // 沒建成：同一個 operation 剛被另一個請求做完，或條件在這之間變了
   const raced = await replayOf(db, input.memberId, input.operationId, input.id);
   if (raced) return raced;
+  if (!await hasFlipPermission(db, input.memberId, s.id)) throw new HttpError(403, "review_flip_manager_required");
+  await requireFlipReviewAge(db, s.id, input.memberId);
   await bumpOp(db, "review_flip", "start", "conflict");
   const now = await db.prepare("SELECT id FROM review_submissions WHERE flip_of = ? AND status IN ('pending', 'approved') LIMIT 1").bind(s.id).first<{ id: string }>();
   if (now) throw new HttpError(409, "review_flip_exists", undefined, { flipId: now.id });
@@ -113,20 +117,27 @@ async function replayOf(db: D1Database, memberId: string, operationId: string, i
 }
 
 /**
- * 撤回改判（＝駁回這張改判單）：只有發起的管理員能撤回，不必先領取。原本的駁回結果不變、不通知作者（0152 的通知 trigger）。
+ * 發起人可撤回改判，不必先領取。撤回維持原本的駁回結果、不通知作者。
  * 已記下託管核准決定、正在同步的單不能撤回（等同定案）。
  */
 export async function withdrawFlip(db: D1Database, input: { id: string; memberId: string; now: number }): Promise<void> {
   const s = await getSubmission(db, input.id);
   if (!s.flip_of) throw new HttpError(409, "review_not_flip");
-  if (!isManager(await reviewerRole(db, input.memberId))) throw new HttpError(403, "review_flip_manager_required");
-  // 發起人已不是管理員（降級或撤銷）時，任何現任管理員都能撤回，單子才不會卡住
-  if (s.flip_by !== input.memberId && await flipInitiatorActive(db, s.flip_by)) throw new HttpError(403, "review_flip_initiator_only");
+  const own = s.flip_by === input.memberId;
+  if (own ? !await hasFlipPermission(db, input.memberId, s.flip_of) : !isManager(await reviewerRole(db, input.memberId))) {
+    throw new HttpError(403, "review_flip_manager_required");
+  }
+  if (!own && await flipInitiatorActive(db, s.id)) throw new HttpError(403, "review_flip_initiator_only");
   if (s.status !== "pending" || await db.prepare("SELECT 1 FROM work_review_decisions WHERE submission_id = ?").bind(s.id).first()) throw new HttpError(409, "submission already decided");
   const closed = "EXISTS (SELECT 1 FROM review_submissions WHERE id = ? AND status = 'rejected' AND decided_at = ?)";
   const [update] = await db.batch([
-    db.prepare(`UPDATE review_submissions SET status = 'rejected', decided_at = ?, note = '', claimed_by = NULL, claimed_at = NULL, claim_generation = ''
-      WHERE id = ? AND status = 'pending' AND NOT EXISTS (SELECT 1 FROM work_review_decisions WHERE submission_id = ?)`).bind(input.now, s.id, s.id),
+    db.prepare(`UPDATE review_submissions AS f SET status = 'rejected', decided_at = ?1, note = '', claimed_by = NULL, claimed_at = NULL, claim_generation = ''
+      WHERE id = ?2 AND status = 'pending' AND flip_by IS ?3
+      AND NOT EXISTS (SELECT 1 FROM work_review_decisions WHERE submission_id = ?2)
+      AND ((flip_by = ?4 AND ${flipActorAllowed("f.flip_of", "?4")})
+        OR (flip_by IS NOT ?4 AND NOT ${flipInitiatorEligible("f", "f.flip_by")}
+          AND EXISTS (SELECT 1 FROM reviewers r WHERE r.member_id = ?4 AND r.role IN ('manager','owner') AND r.revoked_at IS NULL)))`)
+      .bind(input.now, s.id, s.flip_by, input.memberId),
     db.prepare(`INSERT INTO audit_log (id, subject_kind, subject_id, actor_member_id, actor_kind, action, reason, before_json, after_json, operation_id, created_at)
       SELECT ?, 'review_submission', ?, ?, 'human', 'review_flip_withdraw', '', '{}', json_object('flipId', ?), ?, ? WHERE ${closed}`)
       .bind(crypto.randomUUID(), s.flip_of, input.memberId, s.id, crypto.randomUUID(), input.now, s.id, input.now),
@@ -138,28 +149,29 @@ export async function withdrawFlip(db: D1Database, input: { id: string; memberId
 }
 
 /** 審核清單、詳情、作品管理共用：這張單改判的狀態（SQL 欄位，s 是 review_submissions 的別名） */
-export const FLIP_COLUMNS = (s: string) => `(SELECT f.id FROM review_submissions f WHERE f.flip_of = ${s}.id AND f.status = 'pending' LIMIT 1) AS flip_pending_id,
+export const FLIP_COLUMNS = (s: string, member: string) => `(SELECT f.id FROM review_submissions f WHERE f.flip_of = ${s}.id AND f.status = 'pending' LIMIT 1) AS flip_pending_id,
   (SELECT f.id FROM review_submissions f WHERE f.flip_of = ${s}.id AND f.status = 'approved' LIMIT 1) AS flip_approved_id,
-  EXISTS (SELECT 1 FROM hosting_versions fv WHERE fv.submission_id = ${s}.id AND fv.state = 'rejected') AS flip_version_rejected`;
-export interface FlipColumns { flip_pending_id: string | null; flip_approved_id: string | null; flip_version_rejected: number }
+  EXISTS (SELECT 1 FROM hosting_versions fv WHERE fv.submission_id = ${s}.id AND fv.state = 'rejected') AS flip_version_rejected,
+  ${flipActorAllowed(`${s}.id`, member)} AS flip_actor_allowed`;
+export interface FlipColumns { flip_pending_id: string | null; flip_approved_id: string | null; flip_version_rejected: number; flip_actor_allowed: number }
 export interface FlipState {
   /** 改判單還在審（目前結果：改判審核中） */
   pendingId: string | null;
   /** 已改判為通過 */
   approvedId: string | null;
-  /** 管理員看得到「改判為通過」入口（作者已改稿重送時仍出現，表單裡停用並說明） */
+  /** 審核員看得到「改判為通過」入口（作者已改稿重送時仍出現，表單裡停用並說明） */
   canStart: boolean;
 }
-export function flipState(r: FlipColumns & { status: string; reopen_of?: string | null; reopen?: number | boolean | null }, manager: boolean): FlipState {
+export function flipState(r: FlipColumns & { status: string; reopen_of?: string | null; reopen?: number | boolean | null }): FlipState {
   const pendingId = r.flip_pending_id ?? null, approvedId = r.flip_approved_id ?? null;
-  return { pendingId, approvedId, canStart: manager && r.status === "rejected" && !r.reopen_of && !r.reopen && !!r.flip_version_rejected && !pendingId && !approvedId };
+  return { pendingId, approvedId, canStart: !!r.flip_actor_allowed && r.status === "rejected" && !r.reopen_of && !r.reopen && !!r.flip_version_rejected && !pendingId && !approvedId };
 }
 
 /** 詳情頁：這張單若是改判單，回改判說明；若是可改判的駁回單，回作者是否已改稿重送 */
 export async function flipDetail(db: D1Database, s: { id: string; status: string; reopen_of: string | null; flip_of?: string | null; flip_by?: string | null; flip_reason?: string; submitted_at: number }, memberId: string) {
   const manager = isManager(await reviewerRole(db, memberId));
-  const cols = await db.prepare(`SELECT ${FLIP_COLUMNS("s")} FROM review_submissions s WHERE s.id = ?`).bind(s.id).first<FlipColumns>();
-  const state = flipState({ ...cols!, status: s.status, reopen_of: s.reopen_of }, manager);
+  const cols = await db.prepare(`SELECT ${FLIP_COLUMNS("s", "?2")} FROM review_submissions s WHERE s.id = ?1`).bind(s.id, memberId).first<FlipColumns>();
+  const state = flipState({ ...cols!, status: s.status, reopen_of: s.reopen_of });
   const supersededBy = state.canStart ? await newerAuthorSubmission(db, s.id) : null;
   let flip = null;
   if (s.flip_of) {
@@ -168,11 +180,10 @@ export async function flipDetail(db: D1Database, s: { id: string; status: string
       .first<{ decided_at: number | null; reject_reasons: string | null; note: string; name: string | null }>();
     flip = {
       of: s.flip_of, by: (o?.name ?? "").slice(0, 80), mine: s.flip_by === memberId, at: s.submitted_at,
-      // 發起人已不是管理員：現任管理員可以接手（領取）或撤回
-      canTakeOver: manager && s.flip_by !== memberId && s.status === "pending" && !await flipInitiatorActive(db, s.flip_by),
+      canTakeOver: manager && s.flip_by !== memberId && s.status === "pending" && !await flipInitiatorActive(db, s.id),
       rejectedAt: o?.decided_at ?? null, reasons: parseReviewReasons(o?.reject_reasons ?? null), note: o?.note ?? "",
-      // 改判理由只給管理員（發起人本身是管理員）
-      ...(manager ? { reason: s.flip_reason ?? "" } : {}),
+      // 改判理由只給發起人與管理員
+      ...(manager || s.flip_by === memberId ? { reason: s.flip_reason ?? "" } : {}),
     };
   }
   return { flip, flipState: { ...state, supersededBy } };

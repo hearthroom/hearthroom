@@ -3850,7 +3850,7 @@
   "review.flipApprove.withdrawConfirmSubmit": "Confirm withdrawal",
   "review.flipApprove.withdrawn": "Correction withdrawn. The original rejection stays in place.",
   "review.flipApprove.withdrawFailed": "The correction wasn't withdrawn. Try again.",
-  "review.flipApprove.onlyInitiator": "Only the manager who started this correction ({name}) can handle it.",
+  "review.flipApprove.onlyInitiator": "Only {name}, who started this correction, can handle it.",
   "review.correction.title": "Change to rejected",
   "review.correction.window": "You can change a review you approved to rejected within {hours} hours of the final decision.",
   "review.correction.deadline": "Your correction deadline: {deadline}",

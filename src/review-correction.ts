@@ -192,14 +192,14 @@ export async function listReviewDecisions(db:D1Database, member:string, now:numb
     " AND EXISTS(SELECT 1 FROM json_each(coalesce(json_extract(v.public_role,'$.names'),c.names)) n WHERE n.value LIKE ? ESCAPE '\\')";
   const manager=['manager','owner'].includes(String(await reviewerRole(db,member)));
   if(source&&!manager)throw new HttpError(403,'review_manager_required');
-  const params:unknown[]=[source?FAST_TRACK_ACTOR:member,before??Number.MAX_SAFE_INTEGER];
+  const params:unknown[]=[source?FAST_TRACK_ACTOR:member,before??Number.MAX_SAFE_INTEGER,member];
   if(q!==undefined)params.push(byNumber?q:pattern);
-  const rows=await db.prepare(`SELECT st.rowid cursor,s.id,s.status,s.kind,s.decided_at,s.submitted_at,st.verdict,st.note,st.created_at,s.reopen_of,${FLIP_COLUMNS('s')},
+  const rows=await db.prepare(`SELECT st.rowid cursor,s.id,s.status,s.kind,s.decided_at,s.submitted_at,st.verdict,st.note,st.created_at,s.reopen_of,${FLIP_COLUMNS('s','?3')},
     EXISTS(SELECT 1 FROM review_corrections x WHERE x.submission_id=s.id AND x.state='complete') corrected,
     v.version_id,c.id card_id,coalesce(json_extract(v.public_role,'$.names'),c.names) names
     FROM review_stamps st JOIN review_submissions s ON s.id=st.submission_id JOIN cards c ON c.id=s.card_id
     LEFT JOIN hosting_versions v ON v.submission_id=s.id
-    WHERE st.member_id=? AND st.rowid<?${filter} ORDER BY st.rowid DESC LIMIT 51`)
+    WHERE st.member_id=?1 AND st.rowid<?2${filter} ORDER BY st.rowid DESC LIMIT 51`)
     .bind(...params).all<{
       cursor:number;id:string;status:string;kind:string;decided_at:number|null;submitted_at:number;corrected:number;verdict:string;note:string;created_at:number;
       version_id:string|null;card_id:string;names:string;reopen_of:string|null;
@@ -211,7 +211,6 @@ export async function listReviewDecisions(db:D1Database, member:string, now:numb
     // 快速通道的單只有管理員看得到，管理員改判不受 24 小時限制
     canCorrect:r.status==='approved'&&r.verdict==='approve'&&r.version_id!==null&&r.decided_at!==null&&(!!source||now-r.decided_at<=REVIEW_CORRECTION_TTL_MS),
     ...(source?{finalSource:source}:{}),
-    // 駁回改判為通過（ui-flip-approve.md）：改判審核中／已改判為通過，以及管理員看不看得到入口
-    flip:flipState(r,manager),
+    flip:flipState(r),
   })),nextCursor:rows.results.length>50?page.at(-1)!.cursor:null};
 }

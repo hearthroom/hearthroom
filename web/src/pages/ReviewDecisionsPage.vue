@@ -88,7 +88,7 @@ watch(fastTrack,()=>void load());
     </div>
     <div v-if="stageAvailable" class="row__acts">
      <RouterLink class="btn btn--sm" :to="lp(`/review/${item.id}`)">{{t(item.canCorrect?'review.correction.action':'review.history.open')}}</RouterLink>
-     <!-- 駁回改判為通過：只有管理員看得到，到詳情的結果卡填理由（ui-flip-approve.md） -->
+     <!-- 有改判權限的審核員到詳情填寫理由 -->
      <RouterLink v-if="item.flip?.canStart" class="btn btn--sm" data-flip-entry :to="lp(`/review/${item.id}?flip=1`)">{{t('review.flipApprove.action')}}</RouterLink>
     </div>
    </li>
