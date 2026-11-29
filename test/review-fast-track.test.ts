@@ -67,16 +67,23 @@ const metric = async (outcome: string) => {
   return m ? Number(m[1]) : 0;
 };
 
-async function delistAndRestore() {
+async function moderateCard(action: 'delist' | 'suspend' | 'restore_listing' | 'restore_public') {
   const card = (await env.DB.prepare('SELECT id FROM cards').first<{ id: number }>())!;
-  const moderate = (action: 'delist' | 'restore_listing') => post('/v1/moderation/cases', 'reviewer', {
+  return post('/v1/moderation/cases', 'reviewer', {
     cardId: card.id, action, reason: '重新檢查卡片在排行榜的狀態。', operationId: crypto.randomUUID(),
     ...(action === 'delist' ? { confirmImmediateDelist: true } : {}),
   });
-  const delist = await moderate('delist');
+}
+
+async function delistCard() {
+  const delist = await moderateCard('delist');
   expect(delist.status, await delist.clone().text()).toBe(201);
   expect(await json(delist)).toMatchObject({ status: 'confirmed' });
-  const restore = await moderate('restore_listing');
+}
+
+async function delistAndRestore() {
+  await delistCard();
+  const restore = await moderateCard('restore_listing');
   expect(restore.status, await restore.clone().text()).toBe(201);
   const { id } = await json(restore);
   expect((await post(`/v1/moderation/cases/${id}/vote`, 'mgr', { vote: 'confirm', reason: '已人工確認恢復。' })).status).toBe(200);
@@ -84,6 +91,56 @@ async function delistAndRestore() {
 }
 
 describe('自動核准', () => {
+  it.each(['unmanaged', 'managed'] as const)('擴大通道可以發布榜單已除名的更新，作品仍維持除名（%s）', async (mode) => {
+    await humanDecide(await submit(), 'approve');
+    expect((await post('/v1/cards/role-1/edit', 'author')).status).toBe(200);
+    await delistCard();
+    Object.assign(env, { REVIEW_AI_AUTO_APPROVE_CRITERIA: 'v1' });
+    try {
+      if (mode === 'managed') {
+        const work = (await env.DB.prepare('SELECT id, member_id FROM works').first<{ id: string; member_id: string }>())!;
+        const active = { workId: work.id, sourceRoleId: 'role-1', operationId: '', access: 'public' as const,
+          restriction: 'delisted' as const, epoch: 1, state: 'complete' as const, replayed: false };
+        vi.spyOn(workPolicyGateway, 'change').mockImplementation(async (_env, _provider, _source, cmd) => ({
+          ...active, operationId: cmd.operationId, state: cmd.action === 'prepare' ? 'prepared' : 'complete',
+        }));
+        vi.spyOn(workPolicyGateway, 'state').mockImplementation(async () => active);
+        vi.spyOn(workPolicyGateway, 'operation').mockResolvedValue(null);
+        vi.spyOn(workPolicyGateway, 'commit').mockImplementation(async (_env, _provider, _source, _work, operationId) => {
+          active.epoch++;
+          return { ...active, operationId };
+        });
+        await enrollWorkAccess(env, { memberId: work.member_id, roleId: 'role-1', operationId: crypto.randomUUID(), access: 'public', token: 'author' });
+      }
+      rolesOnMainSite({ roleId: 'role-1', authorNumId: 10001, name: 'New revision after delist' });
+      const update = await submit();
+      expect((await suggest(update)).status).toBe(200);
+      expect(await statusOf(update)).toBe('approved');
+      expect(await env.DB.prepare('SELECT status, board_hidden, public_blocked FROM cards').first())
+        .toEqual({ status: 'approved', board_hidden: 1, public_blocked: 0 });
+      if (mode === 'managed') {
+        expect(await env.DB.prepare('SELECT access, restriction, sync_state FROM managed_work_access').first())
+          .toEqual({ access: 'public', restriction: 'delisted', sync_state: 'complete' });
+      }
+    } finally {
+      vi.restoreAllMocks();
+      Reflect.deleteProperty(env, 'REVIEW_AI_AUTO_APPROVE_CRITERIA');
+    }
+  });
+
+  it('擴大通道仍擋住正在管理員下架的作品', async () => {
+    const { update } = await liveCardWithUpdate();
+    const suspension = await moderateCard('suspend');
+    expect(suspension.status, await suspension.clone().text()).toBe(201);
+    expect(await env.DB.prepare('SELECT public_blocked FROM cards').first()).toEqual({ public_blocked: 1 });
+    Object.assign(env, { REVIEW_AI_AUTO_APPROVE_CRITERIA: 'v1' });
+    try {
+      expect((await suggest(update)).status).toBe(200);
+      expect(await statusOf(update)).toBe('pending');
+      expect(await metric('ineligible_status')).toBe(1);
+    } finally { Reflect.deleteProperty(env, 'REVIEW_AI_AUTO_APPROVE_CRITERIA'); }
+  });
+
   it('擴大旗標與現行判準一致時，新卡通過直接上架並計入新卡指標', async () => {
     Object.assign(env, { REVIEW_AI_AUTO_APPROVE_CRITERIA: 'v1' });
     try {
@@ -109,10 +166,13 @@ describe('自動核准', () => {
     } finally { Reflect.deleteProperty(env, 'REVIEW_AI_AUTO_APPROVE_CRITERIA'); }
   });
 
-  it.each(['first rejection', 'revoked update'])('已有人類否決的版本改稿重送仍需人審（%s）', async (history) => {
+  it.each(['first rejection', 'revoked update', 'restored delist'])('擴大旗標開啟時，過往人工處置不阻擋本次通過（%s）', async (history) => {
+    let resubmission: string;
     if (history === 'first rejection') {
       await humanDecide(await submit(), 'reject');
-    } else {
+      rolesOnMainSite({ roleId: 'role-1', authorNumId: 10001, name: 'Revision after human decision' });
+      resubmission = await submit();
+    } else if (history === 'revoked update') {
       const { update } = await liveCardWithUpdate();
       await suggest(update);
       expect(await statusOf(update)).toBe('approved');
@@ -120,15 +180,21 @@ describe('自動核准', () => {
         operationId: crypto.randomUUID(), note: '這次更新的開場還需要調整。',
       });
       expect(correction.status).toBe(200);
+      rolesOnMainSite({ roleId: 'role-1', authorNumId: 10001, name: 'Revision after human decision' });
+      resubmission = await submit();
+    } else {
+      ({ update: resubmission } = await liveCardWithUpdate());
+      await delistAndRestore();
     }
-    rolesOnMainSite({ roleId: 'role-1', authorNumId: 10001, name: 'Revision after human decision' });
-    const resubmission = await submit();
     Object.assign(env, { REVIEW_AI_AUTO_APPROVE_CRITERIA: 'v1' });
     try {
       expect((await suggest(resubmission)).status).toBe(200);
-      expect(await statusOf(resubmission)).toBe('pending');
-      expect(await env.DB.prepare('SELECT 1 FROM review_stamps WHERE submission_id=?').bind(resubmission).first()).toBeNull();
-      expect(await env.DB.prepare('SELECT verdict FROM review_ai_suggestions WHERE submission_id=?').bind(resubmission).first()).toEqual({ verdict: 'pass' });
+      expect(await statusOf(resubmission)).toBe('approved');
+      expect(await env.DB.prepare('SELECT member_id, verdict FROM review_stamps WHERE submission_id=?').bind(resubmission).first())
+        .toEqual({ member_id: FAST_TRACK_ACTOR, verdict: 'approve' });
+      const kind = history === 'first rejection' ? 'new_card' : 'update';
+      const expectedPublished = history === 'revoked update' ? 2 : 1;
+      expect(await opsMetrics(env.DB)).toContain(`hearthroom_review_ai_auto_approve_total{kind="${kind}",outcome="published"} ${expectedPublished}`);
     } finally { Reflect.deleteProperty(env, 'REVIEW_AI_AUTO_APPROVE_CRITERIA'); }
   });
 
@@ -269,16 +335,13 @@ describe('自動核准', () => {
 });
 
 describe('不走快速通道（留在人工佇列）', () => {
-  it('曾被駁回的卡，即使後續有人工核准，更新仍須人審', async () => {
+  it('旗標關閉時曾被駁回的卡，即使後續有人核准，更新仍交人工', async () => {
     await humanDecide(await submit(), 'reject');
     rolesOnMainSite({ roleId: 'role-1', authorNumId: 10001, name: 'Approved revision' });
     const { update } = await liveCardWithUpdate();
-    Object.assign(env, { REVIEW_AI_AUTO_APPROVE_CRITERIA: 'v1' });
-    try {
-      expect((await suggest(update)).status).toBe(200);
-      expect(await statusOf(update)).toBe('pending');
-      expect(await metric('ineligible_status')).toBe(1);
-    } finally { Reflect.deleteProperty(env, 'REVIEW_AI_AUTO_APPROVE_CRITERIA'); }
+    expect((await suggest(update)).status).toBe(200);
+    expect(await statusOf(update)).toBe('pending');
+    expect(await metric('ineligible_status')).toBe(1);
   });
 
   it('曾被人工除名的卡，恢復後更新仍須人審', async () => {

@@ -41,11 +41,11 @@ interface Row {
  * 結構條件（前三項）的 SQL：
  *   - 單子待審、沒有任何審核章、沒有託管核准決定、沒有人在有效期內領著；
  *   - 不是改判單、重新審核單；卡沒冷凍、單沒在不受理中、這張卡沒有還開著的不受理案件、不是不受理後改版重送；
- *   - 曾被人工駁回、下架或除名的卡，即使之後核准或恢復，改稿重送仍由人工處理；
+ *   - 舊通道保留人工駁回、下架與除名歷史守衛；擴大通道依本次送審的 AI 結論和現行處置判斷；
  *   - 擴大通道也檢查這次的封存版本和託管發布許可；
  *   - 卡片目前已核准上架：cards.status='approved'、有上架版本、上架版本的單仍是通過、版本狀態 approved；
- *     沒被隱藏或封鎖（board_hidden、public_blocked）、上架版本沒被處置封鎖、沒有開著的處置案件、
- *     上架那張單沒有進行中的改判；託管作品是公開、沒有限制、同步完成；
+ *     沒被封鎖（public_blocked）、上架版本沒被處置封鎖、沒有開著的處置案件、
+ *     上架那張單沒有進行中的改判；託管作品的公開狀態與處置同步完成。擴大通道允許只從榜單除名的作品發布更新。
  *   - 舊通道才要求分級與內容標示一致；擴大通道照一般核准路徑處理分級。
  */
 const previousStatus = () => `(SELECT p.status FROM review_submissions p WHERE ${EARLIER_DECIDED("p", "s")} ORDER BY p.submitted_at DESC, p.rowid DESC LIMIT 1)`;
@@ -65,6 +65,10 @@ const PENDING_PUBLICATION = `EXISTS(SELECT 1 FROM hosting_versions v WHERE v.sub
       AND (g.epoch=m.epoch OR (g.epoch>m.epoch AND v.visibility_consent IS NULL
         AND (o.state, json_extract(o.command,'$.action'), json_extract(o.command,'$.versionRoleId'),
           json_extract(o.receipt,'$.state'), json_extract(o.receipt,'$.epoch'))=('complete','prepare',v.hosted_revision_id,'prepared',g.epoch))))))`;
+const RESTRICTED_MANAGED_WORK = `EXISTS(SELECT 1 FROM managed_work_access p WHERE p.provider=c.provider AND p.source_role_id=c.source_role_id
+  AND ((c.approved_version_id IS NOT NULL AND p.access<>'public') OR p.restriction='suspended'
+    OR (p.restriction='delisted')<>(c.board_hidden=1) OR p.sync_state<>'complete'
+    OR p.moderation_revision<>p.confirmed_moderation_revision))`;
 
 async function loadRow(db: D1Database, submissionId: string): Promise<Row | null> {
   return db.prepare(`SELECT s.status, s.kind, s.card_id, s.flip_of, s.reopen_of, s.claimed_by, s.claimed_at, s.rating, s.rating_descriptors,
@@ -82,8 +86,7 @@ async function loadRow(db: D1Database, submissionId: string): Promise<Row | null
       EXISTS(SELECT 1 FROM moderation_blocked_versions b WHERE b.version_id=c.approved_version_id) AS version_blocked,
       EXISTS(SELECT 1 FROM moderation_cases m WHERE m.provider=c.provider AND m.source_role_id=c.source_role_id AND m.status IN ('pending','disputed')) AS open_case,
       EXISTS(SELECT 1 FROM review_corrections x WHERE x.submission_id=ls.id AND x.state IN ('pending','applying')) AS correcting,
-      EXISTS(SELECT 1 FROM managed_work_access p WHERE p.provider=c.provider AND p.source_role_id=c.source_role_id
-        AND ((c.approved_version_id IS NOT NULL AND p.access<>'public') OR p.restriction<>'none' OR p.sync_state<>'complete')) AS restricted
+      ${RESTRICTED_MANAGED_WORK} AS restricted
     FROM review_submissions s JOIN cards c ON c.id=s.card_id
     LEFT JOIN hosting_versions lv ON lv.version_id=c.approved_version_id
     LEFT JOIN review_submissions ls ON ls.id=lv.submission_id
@@ -104,8 +107,8 @@ function structural(r: Row, now: number, expanded: boolean, self = false): FastT
   const claimedLive = !!r.claimed_by && r.claimed_at !== null && now - r.claimed_at < CLAIM_TTL_MS && !(self && r.claimed_by === FAST_TRACK_ACTOR);
   if (r.status !== "pending" || r.stamped || r.decided || claimedLive) return "skipped_decided";
   if (r.flip_of || r.reopen_of || r.held || r.dropped || r.drop_case_open || r.after_drop) return "ineligible_status";
-  if (r.public_blocked || r.board_hidden || r.version_blocked || r.open_case || r.correcting || r.restricted) return "ineligible_status";
-  if (r.previous_status === "rejected" || r.human_review_history || (expanded && (!r.candidate_pending || !r.rating))) return "ineligible_status";
+  if (r.public_blocked || (!expanded && r.board_hidden) || r.version_blocked || r.open_case || r.correcting || r.restricted) return "ineligible_status";
+  if (expanded ? !r.candidate_pending || !r.rating : r.human_review_history) return "ineligible_status";
   if (expanded && r.kind === "first" && !r.approved_version_id && r.card_status === "pending") return null;
   if (r.card_status !== "approved" || !r.approved_version_id || r.live_state !== "approved" || r.live_submission_status !== "approved") return "ineligible_status";
   if (!expanded && r.previous_status !== "approved") return "ineligible_status";
@@ -182,7 +185,7 @@ const SYSTEM_CLAIM_WINDOW_MS = 60_000;
 /** 核准交易再確認投稿、現行公開狀態與 AI 建議仍符合自動發布資格。 */
 const eligibleAtWrite = () => `EXISTS(SELECT 1 FROM review_submissions s JOIN cards c ON c.id=s.card_id
   WHERE s.id=?1 AND s.status='pending' AND s.flip_of IS NULL AND s.reopen_of IS NULL
-  AND c.status=?5 AND c.approved_version_id IS ?6 AND c.public_blocked=0 AND c.board_hidden=0
+  AND c.status=?5 AND c.approved_version_id IS ?6 AND c.public_blocked=0 AND (?9 OR c.board_hidden=0)
   AND s.rating IS ?7 AND s.rating_descriptors IS ?8
   AND (c.approved_version_id IS NULL OR EXISTS(SELECT 1 FROM hosting_versions v
     JOIN review_submissions p ON p.id=v.submission_id AND p.status='approved'
@@ -191,13 +194,11 @@ const eligibleAtWrite = () => `EXISTS(SELECT 1 FROM review_submissions s JOIN ca
     AND NOT EXISTS(SELECT 1 FROM review_corrections x WHERE x.submission_id=p.id AND x.state IN ('pending','applying'))))
   AND NOT EXISTS(SELECT 1 FROM moderation_blocked_versions b WHERE b.version_id=c.approved_version_id
     OR b.version_id=(SELECT v.version_id FROM hosting_versions v WHERE v.submission_id=s.id))
-  AND ${previousStatus()} IS NOT 'rejected'
-  AND NOT ${HUMAN_REVIEW_HISTORY}
+  AND (?9 OR (${previousStatus()} IS 'approved' AND NOT ${HUMAN_REVIEW_HISTORY}))
   AND NOT EXISTS(SELECT 1 FROM moderation_cases m WHERE m.provider=c.provider AND m.source_role_id=c.source_role_id AND m.status IN ('pending','disputed'))
   AND NOT EXISTS(SELECT 1 FROM review_holds h WHERE h.card_id=s.card_id)
   AND NOT EXISTS(SELECT 1 FROM review_drop_cases d WHERE d.card_id=s.card_id AND d.closed_at IS NULL)
-  AND NOT EXISTS(SELECT 1 FROM managed_work_access p WHERE p.provider=c.provider AND p.source_role_id=c.source_role_id
-    AND ((c.approved_version_id IS NOT NULL AND p.access<>'public') OR p.restriction<>'none' OR p.sync_state<>'complete'))
+  AND NOT ${RESTRICTED_MANAGED_WORK}
   AND NOT EXISTS(SELECT 1 FROM community_settings WHERE key='review_ai_criteria' AND value<>json_quote(?12))
   AND EXISTS(SELECT 1 FROM review_ai_suggestions a WHERE a.id=?13 AND a.submission_id=s.id
     AND a.criteria_version=?12 AND a.updated_at=?14 AND a.verdict='pass' AND json_array_length(a.flags)=0)
