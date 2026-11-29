@@ -22386,7 +22386,7 @@
           "Conversation"
         ],
         "summary": "Enabled workshop identities for a conversation",
-        "description": "Read-only identity metadata for an owned conversation, requiring chat.play. Returns only resident or triggered workshop identities, current versions, author-derived kind and player order, plus the selected opening identity. No authored content, formatting rules, Lorebook entries, names, opening HTML, greetings or suggested prompts are returned. Closed workshops and player-disabled or unavailable items are excluded. Opening identity identifies the opening selected when the conversation began; it is not a release-content read capability.",
+        "description": "Read-only identity metadata for an owned conversation, requiring chat.play. Returns only resident or triggered workshop identities, current versions, author-derived kind and player order, plus the selected opening identity. No authored content, formatting rules, Lorebook entries, names, opening HTML, greetings or suggested prompts are returned. Closed workshops and player-disabled or unavailable items are excluded. Opening identity identifies the opening selected when the conversation began; it is not a release-content read capability. Author DLC Lorebook entries allow 15000 Unicode code points for Chinese, 22500 for Japanese or Korean, and 45000 for English, based on the source card language. Each DLC allows 5000 Unicode code points across its enabled always-included entries.",
         "x-harperharbor": {
           "implemented": true
         },
