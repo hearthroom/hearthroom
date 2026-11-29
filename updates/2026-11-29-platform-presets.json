@@ -1,0 +1,19 @@
+{
+  "tier": "feature",
+  "audience": "everyone",
+  "try": "/",
+  "title": {
+    "zh-Hant": "DeepSeek、Gemini 與 Claude 的平台預設已更新",
+    "zh-Hans": "DeepSeek、Gemini 和 Claude 的平台预设已更新",
+    "en": "New Platform Presets for DeepSeek, Gemini, and Claude",
+    "ja": "DeepSeek・Gemini・Claude のプラットフォーム標準プリセットを更新",
+    "ko": "DeepSeek, Gemini, Claude의 플랫폼 기본 프리셋을 업데이트했어요"
+  },
+  "body": {
+    "zh-Hant": "DeepSeek 的「魚八股」大減、回覆更像真人，也修正角色狀態遺失，Gemini 回覆較少截斷，Claude 語氣更活潑，Claude 凌波線路現打 7 折。",
+    "zh-Hans": "DeepSeek 的「鱼八股」大减，回复更像真人，也修复角色状态丢失，Gemini 回复较少截断，Claude 语气更活泼，Claude 凌波线路现打 7 折。",
+    "en": "DeepSeek sounds more human with far fewer stock phrases and a fix for lost character state, while Gemini replies cut off less often and Claude sounds livelier, with 30% off the Claude Ripple lane.",
+    "ja": "DeepSeek は定型句が大きく減って人間らしくなり、キャラの状態が消える問題も修正、Gemini は返信が途切れにくく、Claude は語り口が豊かになり、Claude「凌波」回線は3割引です。",
+    "ko": "DeepSeek는 상투적인 표현이 크게 줄어 더 사람답고 캐릭터 상태 누락도 고쳤으며, Gemini는 답변이 덜 끊기고 Claude는 말투가 더 생생하며 Claude 잔물결 회선은 30% 할인 중이에요."
+  }
+}
