@@ -42,7 +42,13 @@ export async function finalizeManagedReview(env:Env,submission:string,path:'stam
  await reserveUpdateNotification(db,submission,Date.now());
  const lock=await db.prepare(`UPDATE managed_work_access SET sync_state='changing',sync_operation_id=?
  WHERE work_id=? AND (sync_operation_id IS NULL OR sync_operation_id=?)
- AND EXISTS(SELECT 1 FROM review_submissions WHERE id=? AND status='pending')`).bind(row.operation_id,row.work_id,row.operation_id,submission).run();
+ AND EXISTS(SELECT 1 FROM review_submissions WHERE id=? AND status='pending')
+ AND (?='stamp' OR sync_operation_id=? OR (
+  sync_state='complete' AND moderation_revision=confirmed_moderation_revision AND restriction<>'suspended'
+  AND EXISTS(SELECT 1 FROM work_publication_permits g JOIN hosting_versions v ON v.version_id=g.version_id
+   WHERE g.version_id=? AND g.operation_id=? AND g.state='prepared' AND g.epoch>=managed_work_access.epoch
+   AND v.submission_id=? AND v.state='pending')
+ ))`).bind(row.operation_id,row.work_id,row.operation_id,submission,path,row.operation_id,row.version_id,row.operation_id,submission).run();
  if(!lock.meta.changes)throw new HttpError(409,'visibility_operation_conflict');
  let receipt:WorkPolicyReceipt;
  let current:WorkPolicyReceipt|null=null;

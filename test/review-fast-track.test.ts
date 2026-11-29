@@ -7,6 +7,7 @@ import { FAST_TRACK_ACTOR, fastTrackSeams } from '../src/review-fast-track';
 import { CLAIM_TTL_MS, claim, STAMPS_REQUIRED } from '../src/review';
 import { enrollWorkAccess, workPolicyGateway } from '../src/work-policy';
 import { finalizeManagedReview } from '../src/work-publication';
+import { reconcileWorkAccess } from '../src/work-reconcile';
 
 // AI 審卡快速通道（任務 2026-11-25-ai-review-fast-track）：已上架卡的更新，分級不變、AI 用目前判準判通過且沒有審核標記，就自動核准。
 const KEY = 'b'.repeat(64);
@@ -131,15 +132,16 @@ describe('自動核准', () => {
     } finally { Reflect.deleteProperty(env, 'REVIEW_AI_AUTO_APPROVE_CRITERIA'); }
   });
 
-  it.each(['prepared', 'missing'])('託管新卡需要許可並在 Provider 確認公開後才計入發布（%s）', async (permitState) => {
+  it.each(['prepared', 'missing', 'interrupted_before_fence', 'ahead_of_projection', 'behind_projection'])('託管新卡需要許可並在 Provider 確認公開後才計入發布（%s）', async (permitState) => {
     const first = await submit();
     expect((await post('/v1/cards/role-1/edit', 'author')).status).toBe(200);
     const work = (await env.DB.prepare("SELECT id, member_id FROM works WHERE source_role_id='role-1'").first<{id: string; member_id: string}>())!;
     const receipt = { workId: work.id, sourceRoleId: 'role-1', access: 'private' as const, restriction: 'none' as const, epoch: 1, state: 'complete' as const, operationId: '', replayed: false };
+    const permitEpoch = permitState === 'ahead_of_projection' ? 2 : 1;
     vi.spyOn(workPolicyGateway, 'change').mockImplementation(async (_env, _provider, _source, cmd) => ({
-      ...receipt, operationId: cmd.operationId, state: cmd.action === 'prepare' ? 'prepared' : 'complete',
+      ...receipt, operationId: cmd.operationId, epoch: cmd.action === 'prepare' ? permitEpoch : 1, state: cmd.action === 'prepare' ? 'prepared' : 'complete',
     }));
-    vi.spyOn(workPolicyGateway, 'state').mockResolvedValue(receipt);
+    vi.spyOn(workPolicyGateway, 'state').mockResolvedValue({ ...receipt, epoch: permitEpoch });
     vi.spyOn(workPolicyGateway, 'operation').mockResolvedValue(null);
     const commit = vi.spyOn(workPolicyGateway, 'commit').mockRejectedValue(new Error('injected'));
     Object.assign(env, { REVIEW_AI_AUTO_APPROVE_CRITERIA: 'v1' });
@@ -150,10 +152,13 @@ describe('自動核准', () => {
       if (permitState === 'missing') {
         await env.DB.prepare('DELETE FROM work_publication_permits WHERE version_id=(SELECT version_id FROM hosting_versions WHERE submission_id=?)').bind(id).run();
       }
+      if (permitState === 'behind_projection') {
+        await env.DB.prepare('UPDATE managed_work_access SET epoch=2 WHERE work_id=?').bind(work.id).run();
+      }
       expect((await suggest(id)).status).toBe(200);
       expect(await statusOf(id)).toBe('pending');
       const decision = await env.DB.prepare('SELECT 1 FROM work_review_decisions WHERE submission_id=?').bind(id).first();
-      if (permitState === 'missing') {
+      if (permitState === 'missing' || permitState === 'behind_projection') {
         expect(decision).toBeNull();
         expect(commit).not.toHaveBeenCalled();
         expect(await opsMetrics(env.DB)).toContain('hearthroom_review_ai_auto_approve_total{kind="new_card",outcome="manual"} 1');
@@ -163,10 +168,17 @@ describe('自動核准', () => {
       expect(await opsMetrics(env.DB)).not.toContain('hearthroom_review_ai_auto_approve_total{kind="new_card",outcome="published"}');
       const permit = (await env.DB.prepare('SELECT p.operation_id FROM work_publication_permits p JOIN hosting_versions v ON v.version_id=p.version_id WHERE v.submission_id=?')
         .bind(id).first<{operation_id: string}>())!;
-      const confirmed = { ...receipt, operationId: permit.operation_id, access: 'public' as const, epoch: 2 };
+      const confirmed = { ...receipt, operationId: permit.operation_id, access: 'public' as const, epoch: permitEpoch + 1 };
       commit.mockResolvedValue(confirmed);
       vi.mocked(workPolicyGateway.state).mockResolvedValue(confirmed);
-      await finalizeManagedReview(env, id);
+      if (permitState === 'interrupted_before_fence') {
+        // The D1 approval survived, but execution stopped before retaining the publication fence.
+        await env.DB.prepare("UPDATE managed_work_access SET sync_state='complete', sync_operation_id=NULL WHERE work_id=?").bind(work.id).run();
+        expect(await reconcileWorkAccess(env, 1)).toEqual({ complete: 1, pending: 0 });
+        expect(await opsMetrics(env.DB)).toContain('hearthroom_visibility_operations_total{operation="reconcile",outcome="success"} 1');
+      } else {
+        await finalizeManagedReview(env, id);
+      }
       expect(await statusOf(id)).toBe('approved');
       await finalizeManagedReview(env, id);
       expect(await opsMetrics(env.DB)).toContain('hearthroom_review_ai_auto_approve_total{kind="new_card",outcome="published"} 1');

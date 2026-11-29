@@ -12,20 +12,34 @@ import {refreshWorkAccess} from './work-refresh';
 // Bounded recovery of persisted intent. No identity or bearer is stored. A lost
 // author command is read back, but never newly authorized by the scheduler.
 export async function reconcileWorkAccess(env:Env,limit=10):Promise<{complete:number;pending:number}>{
- const rows=await env.DB.prepare(`SELECT p.work_id AS work_id,p.provider,p.source_role_id,p.sync_operation_id,p.epoch,p.moderation_revision,p.confirmed_moderation_revision,o.command,o.root_operation_id,o.state AS operation_state,p.reconcile_at AS due,0 AS prepare_only
+ // The review decision can commit before the first publication attempt takes
+ // its fence. The prepared permit is already durable, so recover that gap too.
+ const rows=await env.DB.prepare(`SELECT p.work_id AS work_id,p.provider,p.source_role_id,p.sync_operation_id,p.epoch,p.moderation_revision,p.confirmed_moderation_revision,o.command,o.root_operation_id,o.state AS operation_state,p.reconcile_at AS due,0 AS prepare_only,NULL AS unfenced_submission
  FROM managed_work_access p LEFT JOIN visibility_operations o ON o.work_id=p.work_id AND o.operation_id=p.sync_operation_id
  WHERE (p.sync_state='changing' AND NOT EXISTS(SELECT 1 FROM author_visibility_operations a WHERE a.work_id=p.work_id AND a.provider_operation_id=p.sync_operation_id AND a.state='conflict')) OR p.moderation_revision>p.confirmed_moderation_revision
  UNION ALL
- SELECT p.work_id AS work_id,p.provider,p.source_role_id,o.operation_id,p.epoch,p.moderation_revision,p.confirmed_moderation_revision,o.command,o.root_operation_id,o.state,o.updated_at AS due,1 AS prepare_only
+ SELECT p.work_id AS work_id,p.provider,p.source_role_id,o.operation_id,p.epoch,p.moderation_revision,p.confirmed_moderation_revision,o.command,o.root_operation_id,o.state,o.updated_at AS due,1 AS prepare_only,NULL
  FROM visibility_operations o JOIN managed_work_access p ON p.work_id=o.work_id
  WHERE o.state IN ('intent','pending') AND json_extract(o.command,'$.action')='prepare' AND p.sync_state='complete'
  AND p.moderation_revision=p.confirmed_moderation_revision AND p.sync_operation_id IS NOT o.operation_id
+ UNION ALL
+ SELECT p.work_id,p.provider,p.source_role_id,g.operation_id,p.epoch,p.moderation_revision,p.confirmed_moderation_revision,NULL,NULL,NULL,p.reconcile_at,0,s.id
+ FROM review_submissions s JOIN work_review_decisions d ON d.submission_id=s.id
+ JOIN hosting_versions v ON v.submission_id=s.id AND v.state='pending'
+ JOIN work_publication_permits g ON g.version_id=v.version_id AND g.state='prepared'
+ JOIN managed_work_access p ON p.work_id=v.work_id AND g.epoch>=p.epoch
+ WHERE s.status='pending' AND p.sync_state='complete' AND p.sync_operation_id IS NULL
+ AND p.moderation_revision=p.confirmed_moderation_revision AND p.restriction<>'suspended'
  ORDER BY due,work_id LIMIT ?`)
- .bind(Math.max(1,Math.min(10,limit))).all<{work_id:string;provider:ProviderId;source_role_id:string;sync_operation_id:string;epoch:number;moderation_revision:number;confirmed_moderation_revision:number;command:string|null;root_operation_id:string|null;operation_state:string|null;prepare_only:number}>();
+ .bind(Math.max(1,Math.min(10,limit))).all<{work_id:string;provider:ProviderId;source_role_id:string;sync_operation_id:string;epoch:number;moderation_revision:number;confirmed_moderation_revision:number;command:string|null;root_operation_id:string|null;operation_state:string|null;prepare_only:number;unfenced_submission:string|null}>();
  let complete=0,pending=0;
  for(const row of rows.results){
   try{
    await env.DB.prepare('UPDATE managed_work_access SET reconcile_at=? WHERE work_id=?').bind(Date.now(),row.work_id).run();
+   if(row.unfenced_submission){
+    await finalizeManagedReview(env,row.unfenced_submission,'recovery');
+    complete++;await bumpOp(env.DB,'work_access','reconcile','success');continue;
+   }
    if(row.prepare_only){
     await runWorkPolicyOperation(env,row.provider,row.source_role_id,JSON.parse(row.command!) as WorkPolicyCommand);
     complete++;await bumpOp(env.DB,'work_access','reconcile','success');continue;

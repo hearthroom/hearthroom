@@ -55,9 +55,16 @@ const HUMAN_REVIEW_HISTORY = `(EXISTS(SELECT 1 FROM review_submissions p WHERE p
   AND p.status='rejected' AND p.flip_of IS NULL)
   OR EXISTS(SELECT 1 FROM moderation_cases m WHERE m.provider=c.provider AND m.source_role_id=c.source_role_id
     AND (m.action='suspend' OR (m.action='delist' AND m.status='confirmed'))))`;
+// Older clients can prepare against Harbor's current epoch even if the local
+// projection is behind. Only an acknowledged prepare for this exact revision
+// can proceed in that case. Harbor still checks the epoch and revision at commit.
 const PENDING_PUBLICATION = `EXISTS(SELECT 1 FROM hosting_versions v WHERE v.submission_id=s.id AND v.state='pending'
   AND NOT EXISTS(SELECT 1 FROM managed_work_access m WHERE m.work_id=v.work_id
-    AND NOT EXISTS(SELECT 1 FROM work_publication_permits g WHERE g.version_id=v.version_id AND g.state='prepared' AND g.epoch=m.epoch)))`;
+    AND NOT EXISTS(SELECT 1 FROM work_publication_permits g LEFT JOIN visibility_operations o ON o.work_id=v.work_id AND o.operation_id=g.operation_id
+      WHERE g.version_id=v.version_id AND g.state='prepared'
+      AND (g.epoch=m.epoch OR (g.epoch>m.epoch AND v.visibility_consent IS NULL
+        AND (o.state, json_extract(o.command,'$.action'), json_extract(o.command,'$.versionRoleId'),
+          json_extract(o.receipt,'$.state'), json_extract(o.receipt,'$.epoch'))=('complete','prepare',v.hosted_revision_id,'prepared',g.epoch))))))`;
 
 async function loadRow(db: D1Database, submissionId: string): Promise<Row | null> {
   return db.prepare(`SELECT s.status, s.kind, s.card_id, s.flip_of, s.reopen_of, s.claimed_by, s.claimed_at, s.rating, s.rating_descriptors,
@@ -186,7 +193,6 @@ const eligibleAtWrite = () => `EXISTS(SELECT 1 FROM review_submissions s JOIN ca
     OR b.version_id=(SELECT v.version_id FROM hosting_versions v WHERE v.submission_id=s.id))
   AND ${previousStatus()} IS NOT 'rejected'
   AND NOT ${HUMAN_REVIEW_HISTORY}
-  AND (?9=0 OR ${PENDING_PUBLICATION})
   AND NOT EXISTS(SELECT 1 FROM moderation_cases m WHERE m.provider=c.provider AND m.source_role_id=c.source_role_id AND m.status IN ('pending','disputed'))
   AND NOT EXISTS(SELECT 1 FROM review_holds h WHERE h.card_id=s.card_id)
   AND NOT EXISTS(SELECT 1 FROM review_drop_cases d WHERE d.card_id=s.card_id AND d.closed_at IS NULL)
@@ -196,7 +202,8 @@ const eligibleAtWrite = () => `EXISTS(SELECT 1 FROM review_submissions s JOIN ca
   AND EXISTS(SELECT 1 FROM review_ai_suggestions a WHERE a.id=?13 AND a.submission_id=s.id
     AND a.criteria_version=?12 AND a.updated_at=?14 AND a.verdict='pass' AND json_array_length(a.flags)=0)
   AND NOT EXISTS(SELECT 1 FROM review_ai_suggestions a WHERE a.submission_id=s.id AND a.criteria_version=?12
-    AND ((a.verdict IS NOT NULL AND a.verdict<>'pass') OR json_array_length(a.flags)>0)))`;
+    AND ((a.verdict IS NOT NULL AND a.verdict<>'pass') OR json_array_length(a.flags)>0))
+  AND (?9=0 OR ${PENDING_PUBLICATION}))`;
 
 async function approve(env: Env, submissionId: string, trigger: { suggestionId: string; at: number }, now: number, expanded: boolean): Promise<{ outcome: FastTrackOutcome; recorded: boolean }> {
   const db = env.DB;
