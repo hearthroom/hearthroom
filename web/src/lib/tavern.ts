@@ -418,8 +418,7 @@ const entryKeywords = (entry: TavernBookEntry, raw: string[]): string[] =>
   entry.use_regex === true ? raw.map((k) => regexKey(k, entry.case_sensitive === true)) : raw;
 
 /** 酒館的條目 → 本站的條目。 */
-export function bookEntriesToDrafts(entries: TavernBookEntry[], scanDepth?: number, language = ""): WorldbookEntryDraft[] {
-  const max = entryContentMax(language);
+export function bookEntriesToDrafts(entries: TavernBookEntry[], scanDepth?: number, language = "", max = entryContentMax(language)): WorldbookEntryDraft[] {
   const drafts: WorldbookEntryDraft[] = [];
   entries.forEach((entry, index) => {
     const decorated = parseDecorators(text(entry.content));
@@ -472,8 +471,7 @@ export function entryMatchOptions(entry: TavernBookEntry): WorldbookMatchOptions
 }
 
 /** 匯入報告用：有幾條因為太長被拆開。 */
-export function countSplitEntries(entries: TavernBookEntry[], language = ""): number {
-  const max = entryContentMax(language);
+export function countSplitEntries(entries: TavernBookEntry[], language = "", max = entryContentMax(language)): number {
   return entries.filter((entry) => [...parseDecorators(text(entry.content)).content.trim()].length > max).length;
 }
 
@@ -528,6 +526,7 @@ export function worldInfoToBook(raw: unknown): TavernBook | null {
 export async function parseWorldbookFile(
   file: File,
   language = "",
+  max = entryContentMax(language),
 ): Promise<{ name: string; format: "tavern"; entries: WorldbookEntryDraft[]; dropped: DropNote[] }> {
   const bytes = new Uint8Array(await file.arrayBuffer());
   let raw: unknown;
@@ -546,9 +545,9 @@ export async function parseWorldbookFile(
   if (!book) throw new Error("worldbook_invalid");
   const entries = book.entries ?? [];
   const dropped = bookEntryDrops(entries);
-  const split = countSplitEntries(entries, language);
-  if (split) dropped.push({ key: "import.split.entries", params: { n: split, max: entryContentMax(language) } });
-  return { name: text(book.name), format: "tavern", entries: bookEntriesToDrafts(entries, book.scan_depth, language), dropped };
+  const split = countSplitEntries(entries, language, max);
+  if (split) dropped.push({ key: "import.split.entries", params: { n: split, max } });
+  return { name: text(book.name), format: "tavern", entries: bookEntriesToDrafts(entries, book.scan_depth, language, max), dropped };
 }
 
 /**

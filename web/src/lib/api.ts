@@ -105,6 +105,9 @@ export interface LimitDetail { reviewLength?:ReviewLength; reason?: string; fiel
  * 退回通用的那句。2026-09-11 一位作者存 1.18 MB 的規則只看到「請求失敗 (validate_reject)」。
  */
 function describeLimit(code: string, detail: LimitDetail | undefined): string | null {
+  if (code === "entry_content_limit" && typeof detail?.max === "number" && detail.max > 0) {
+    return i18n.global.t("wb.entry.content.over", { max: detail.max });
+  }
   // 作者資產的明細用 reason（哪一條規則）、角色欄位的用 field（哪個欄位）：同一條路翻。
   const which = detail?.reason ?? detail?.field;
   if (!detail || !which) return null;

@@ -24,6 +24,7 @@ const props = defineProps<{
   modelValue: WorldbookEntryDraft[];
   /** 這本書所綁的卡的語區：條目內容上限跟著它走。 */
   language: string;
+  entryContentMax?: number;
   /** 整本已啟用條目的有效字數（格式化後的數字字串；算不出時為 null）。 */
   totalChars?: string | null;
   lorePacks?: LorePackDraft[];
@@ -37,7 +38,7 @@ const emit = defineEmits<{
 const { t } = useI18n();
 
 const NAME_MAX = 20;
-const contentMax = computed(() => entryContentMax(props.language));
+const contentMax = computed(() => props.entryContentMax ?? entryContentMax(props.language));
 const CATEGORIES = ["character", "location", "item", "event", "rule", "custom"];
 const TRIGGER_REGIONS = ["both", "user_only", "ai_only"];
 const SELECTIVE_LOGIC = [0, 1, 2, 3];

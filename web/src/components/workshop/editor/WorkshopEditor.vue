@@ -650,6 +650,7 @@ watch(error, async (text) => {
               @remove="removeLorePack" />
             <div class="ws-ed__wb">
               <WorldbookEditor :model-value="draft.worldbook" @update:model-value="updateBook" :book-name="draft.name" book-desc="" bound meta-locked :language="String(locale)"
+                               :entry-content-max="isDlc ? draft.card.entryContentMax : undefined"
                                :lore-packs="isDlc ? (draft.lorePacks ?? []) : undefined"
                                @update:lore-packs="draft.lorePacks = $event" @imported="onBookImported" @export-book="exportBook" />
             </div>

@@ -40,6 +40,7 @@ const props = defineProps<{
   loadFailed?: boolean;
   /** 這張卡的語區：條目內容上限與匯入時長條目怎麼拆都跟著它走。 */
   language: string;
+  entryContentMax?: number;
   /** 整本已啟用條目的有效字數（格式化後的數字字串；未傳時自己照 modelValue 算）。 */
   totalChars?: string | null;
   lorePacks?: LorePackDraft[];
@@ -97,7 +98,7 @@ async function onImportFile(event: Event) {
   importReport.value = [];
   importedCount.value = 0;
   try {
-    const parsed = await parseWorldbookFile(file, props.language);
+    const parsed = await parseWorldbookFile(file, props.language, props.entryContentMax);
     if (!parsed.entries.length) throw new Error("worldbook_invalid");
     emit("imported", { name: parsed.name, entries: parsed.entries });
     importedCount.value = parsed.entries.length;
@@ -264,7 +265,7 @@ const preview = computed(() =>
       </ul>
     </div>
 
-    <WorldbookEntriesDialog v-if="open" :model-value="modelValue" :language="language" :total-chars="totalCharsText"
+    <WorldbookEntriesDialog v-if="open" :model-value="modelValue" :language="language" :entry-content-max="entryContentMax" :total-chars="totalCharsText"
                             :lore-packs="lorePacks" @update:lore-packs="emit('update:lorePacks', $event)"
                             @update:model-value="emit('update:modelValue', $event)" @close="open = false" />
     </template>

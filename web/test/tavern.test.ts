@@ -6,6 +6,18 @@ import { makeDraft } from "../src/lib/role-draft";
 
 const LABELS = { personality: "【性格】", scenario: "【場景】" };
 
+it("imports a single author DLC entry using its supplied limit", async () => {
+  const content = "雪".repeat(15000);
+  const file = new File([JSON.stringify({
+    entries: { 0: { uid: 0, comment: "燈塔", content, key: ["燈塔"] } },
+  })], "worldbook.json");
+  const dlc = await parseWorldbookFile(file, "zh-Hant", 15000);
+  expect(dlc.entries.map((entry) => entry.content)).toEqual([content]);
+  const card = await parseWorldbookFile(file, "zh-Hant");
+  expect(card.entries.length).toBeGreaterThan(1);
+  expect(card.dropped).toContainEqual({ key: "import.split.entries", params: { n: 1, max: 4000 } });
+});
+
 /** 最小可用的 PNG：只有 IHDR 與 IEND。夠讓 chunk 讀寫跑完整條路。 */
 function barePng(): Uint8Array {
   const ihdr = new Uint8Array(13);

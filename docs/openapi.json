@@ -21891,7 +21891,7 @@
           "Roles"
         ],
         "summary": "Read an extension draft",
-        "description": "Reads your own extension draft. Author DLC drafts can include package definitions and each Lorebook entry’s package assignment.",
+        "description": "Reads your own extension draft. Author DLC drafts can include package definitions and each Lorebook entry’s package assignment. For author DLC, `card.entryContentMax` is the per-entry Unicode code point limit derived from the source card language.",
         "x-unpublished": true,
         "security": [
           {
@@ -21916,6 +21916,16 @@
                 "schema": {
                   "type": "object",
                   "properties": {
+                    "card": {
+                      "type": "object",
+                      "properties": {
+                        "entryContentMax": {
+                          "type": "integer",
+                          "readOnly": true,
+                          "description": "Author DLC only. At most 15000 Unicode code points per entry for a Chinese source card, 22500 for Japanese or Korean, and 45000 for English."
+                        }
+                      }
+                    },
                     "lorePacks": {
                       "type": "array",
                       "maxItems": 100,
@@ -21966,7 +21976,7 @@
           "Roles"
         ],
         "summary": "Save an extension draft",
-        "description": "Saves even over the resident limit and returns `{revision, errors[]}`. A `constant_char_limit` issue reports `actual`, the applicable `max` (5000 for author DLC or 1500 for player extensions), and `unit: chars`. Counts are Unicode code points across enabled always-included Lorebook entries. An original author can update their DLC package definitions, assignments and script permission in the same draft save.",
+        "description": "Saves even over the resident limit and returns `{revision, errors[]}`. A `constant_char_limit` issue reports `actual`, the applicable `max` (5000 for author DLC or 1500 for player extensions), and `unit: chars`. Counts are Unicode code points across enabled always-included Lorebook entries. An original author can update their DLC package definitions, assignments and script permission in the same draft save. An author DLC entry above `card.entryContentMax` is rejected before saving.",
         "x-unpublished": true,
         "security": [
           {
@@ -22048,6 +22058,16 @@
           },
           "409": {
             "description": "`draft_stale`: the draft changed elsewhere; reload before saving.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`entry_content_limit`: an author DLC Lorebook entry exceeds the source card language limit. `detail` includes the one-based `index`, `actual`, `max`, and `unit: chars`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22182,6 +22202,16 @@
           },
           "409": {
             "description": "Stale draft revision, closed Workshop for publishing, or an unavailable publication.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`entry_content_limit`: an author DLC Lorebook entry exceeds the source card language limit. `detail` includes the one-based `index`, `actual`, `max`, and `unit: chars`.",
             "content": {
               "application/json": {
                 "schema": {

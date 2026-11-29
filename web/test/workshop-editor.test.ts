@@ -362,3 +362,20 @@ it("opens and saves migrated workshop entries with null keyword lists", async ()
     current,
   ]);
 });
+
+it.each([["dlc", 15000], ["lorebook", 4000]] as const)("uses the correct entry limit for %s", async (kind, max) => {
+  const draft = makeDraft({ kind, worldbook: [entry("雪".repeat(max), false)] });
+  if (kind === "dlc") draft.card.entryContentMax = max;
+  api.fetchDraft.mockResolvedValue(draft);
+  api.fetchMyWorkshops.mockResolvedValue({ items: [mineItem("draft", { kind })] });
+  await mountAt("/mine/workshops/w1/edit?section=world");
+  Array.from(document.querySelectorAll("button")).find((item) => item.textContent?.trim() === t("wb.entries.manage"))!.click();
+  await settle();
+  const content = document.querySelector<HTMLTextAreaElement>("#wbd-content")!;
+  const counter = content.parentElement!.querySelector(".count")!;
+  expect(counter.textContent?.trim()).toBe(`${max} / ${max}`);
+  expect(counter.classList.contains("over")).toBe(false);
+  type(content, "雪".repeat(max + 1));
+  await settle();
+  expect(counter.classList.contains("over")).toBe(true);
+});

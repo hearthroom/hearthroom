@@ -133,7 +133,7 @@ export interface WorkshopDraft {
   workshopId: string; revision: number;
   kind: ExtensionLayer;
   playerShare?: PlayerShare;
-  card: { roleId: string; cardId: string; num: number; name: string; ownerIsMe: boolean };
+  card: { roleId: string; cardId: string; num: number; name: string; ownerIsMe: boolean; entryContentMax?: number };
   name: string; summary: string; readme: string; coverUrl: string;
   rating: string | null; ratingAnswers: Record<string, unknown> | null;
   worldbook: WorldbookEntryDraft[];
