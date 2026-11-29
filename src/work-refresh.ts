@@ -113,19 +113,40 @@ export async function refreshWorkAccess(env:Env,limit:number,alreadyChecked:stri
     AND p.moderation_revision=? AND p.confirmed_moderation_revision=? AND c.approved_hosted_role_id IS ?)`;
    const args=[p.work_id,p.epoch,p.sync_state,p.sync_operation_id,p.moderation_revision,p.confirmed_moderation_revision,p.card_approved_role];
    const writes:D1PreparedStatement[]=[];
+   const keepPrepared = p.sync_state==='complete' && p.sync_operation_id===null
+    && r.access===p.access && r.restriction===p.restriction && r.restriction!=='suspended';
    if(r.epoch>p.epoch){
+    // A newer prepare can land after the issuer read. A matching receipt lets
+    // that version stay queued while only the issuer read advances the projection.
     writes.push(env.DB.prepare(`UPDATE review_submissions SET status='superseded',claimed_by=NULL,claimed_at=NULL,decided_at=?
-     WHERE card_id=? AND status='pending' AND reopen_of IS NULL AND ${guard}`).bind(now,p.card_id,...args));
+     WHERE card_id=? AND status='pending' AND reopen_of IS NULL AND ${guard}
+     AND (?=0 OR NOT EXISTS(
+      SELECT 1 FROM hosting_versions v
+      JOIN work_publication_permits g ON g.version_id=v.version_id AND g.state='prepared' AND g.epoch>=?
+      JOIN visibility_operations o ON o.work_id=v.work_id AND o.operation_id=g.operation_id AND o.state='complete'
+      WHERE v.submission_id=review_submissions.id AND review_submissions.flip_of IS NULL AND v.work_id=? AND v.state='pending'
+      AND (json_extract(o.command,'$.action'),json_extract(o.command,'$.workId'),json_extract(o.command,'$.operationId'),
+        json_extract(o.command,'$.versionRoleId'),json_extract(o.command,'$.expectedEpoch'))
+        =('prepare',v.work_id,g.operation_id,v.hosted_revision_id,g.epoch)
+      AND (json_extract(o.receipt,'$.state'),json_extract(o.receipt,'$.workId'),json_extract(o.receipt,'$.operationId'),
+        json_extract(o.receipt,'$.sourceRoleId'),json_extract(o.receipt,'$.epoch'),json_extract(o.receipt,'$.access'),json_extract(o.receipt,'$.restriction'))
+        =('prepared',v.work_id,g.operation_id,v.source_role_id,g.epoch,?,?)
+     ))`).bind(now,p.card_id,...args,Number(keepPrepared),r.epoch,p.work_id,r.access,r.restriction));
     writes.push(env.DB.prepare(`DELETE FROM review_snapshots WHERE submission_id IN(SELECT id FROM review_submissions WHERE card_id=? AND status='superseded') AND ${guard}`).bind(p.card_id,...args));
    }
    const projectionIndex=writes.length;
    writes.push(env.DB.prepare(`UPDATE managed_work_access SET access=?,restriction=?,epoch=?,sync_state='complete',sync_operation_id=NULL
     WHERE work_id=? AND ${guard}`).bind(r.access,r.restriction,r.epoch,p.work_id,...args));
-   if(r.epoch>p.epoch)writes.push(env.DB.prepare(`UPDATE cards SET status=? WHERE id=?
+   if(r.epoch>p.epoch)writes.push(env.DB.prepare(`UPDATE cards SET status=CASE
+    WHEN ?='public' THEN 'approved'
+    WHEN ?=1 AND status='pending' AND approved_version_id IS NULL
+      AND EXISTS(SELECT 1 FROM review_submissions s WHERE s.card_id=cards.id AND s.kind='first' AND s.status='pending'
+       AND s.flip_of IS NULL AND s.reopen_of IS NULL) THEN 'pending'
+    ELSE 'unshared' END WHERE id=?
     AND EXISTS(SELECT 1 FROM managed_work_access p WHERE p.work_id=? AND p.epoch=? AND p.access=? AND p.restriction=?
     AND p.sync_state='complete' AND p.sync_operation_id IS NULL AND p.moderation_revision=? AND p.confirmed_moderation_revision=?
     AND cards.approved_hosted_role_id IS ?)`)
-    .bind(r.access==='public'?'approved':'unshared',p.card_id,p.work_id,r.epoch,r.access,r.restriction,p.moderation_revision,p.confirmed_moderation_revision,p.card_approved_role));
+    .bind(r.access,Number(keepPrepared),p.card_id,p.work_id,r.epoch,r.access,r.restriction,p.moderation_revision,p.confirmed_moderation_revision,p.card_approved_role));
    const result=await env.DB.batch(writes);
    if(!result[projectionIndex]?.meta.changes||!result.at(-1)?.meta.changes)throw new HttpError(409,'visibility_operation_conflict');
    complete++;await bumpOp(env.DB,'work_access','reconcile','success');

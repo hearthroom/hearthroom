@@ -410,6 +410,62 @@ it('refreshes a complete projection after a source save advances only the Provid
  expect(await(await request(`/v1/me/cards/${card.id}/visibility`)).json()).toMatchObject({workVisibility:{syncState:'complete',restorable:true}});
 });
 
+it.each(['current', 'first', 'newer prepare', 'stale', 'unconfirmed', 'different revision', 'changed access'] as const)(
+ 'keeps only a confirmed current review when refresh catches up to the issuer (%s)',async mode=>{
+  const {source,work,member,card,current,behavior,network}=await fixture();
+  const submission=crypto.randomUUID(),version=crypto.randomUUID(),hosted=crypto.randomUUID(),permit=crypto.randomUUID();
+  const first=mode==='first';
+  const permitEpoch=mode==='newer prepare'?60:mode==='stale'?58:59;
+  const localAccess=first?'unlisted':'public';
+  Object.assign(current,{access:mode==='changed access'?'private':localAccess,epoch:59,restorable:false,revisionState:'changed'});
+  await env.DB.prepare('UPDATE managed_work_access SET access=?,epoch=47 WHERE work_id=?').bind(localAccess,work).run();
+  if(first){
+   current.approvedRoleId='';
+   await env.DB.batch([
+    env.DB.prepare("UPDATE cards SET status='pending',approved_hosted_role_id=NULL,approved_version_id=NULL WHERE id=?").bind(card.id),
+    env.DB.prepare('UPDATE managed_work_access SET approved_role_id=NULL WHERE work_id=?').bind(work),
+    env.DB.prepare('DELETE FROM review_submissions WHERE card_id=?').bind(card.id),
+   ]);
+  }
+  const command={workId:work,operationId:permit,expectedEpoch:permitEpoch,action:'prepare',
+   versionRoleId:mode==='different revision'?crypto.randomUUID():hosted};
+  const receipt={sourceRoleId:source,workId:work,operationId:permit,access:current.access,epoch:permitEpoch,restriction:'none',state:'prepared'};
+  const submitted=[
+   env.DB.prepare("INSERT INTO review_submissions(id,card_id,provider,source_role_id,kind,status,submitted_at,claimed_by,claimed_at) VALUES(?,?,'harbor',?,?,'pending',9,'reviewer-fixture',10)").bind(submission,card.id,source,first?'first':'re'),
+   env.DB.prepare("INSERT INTO hosting_versions(version_id,work_id,member_id,operation_id,source_role_id,provider,card_id,submission_id,state,created_at,hosted_revision_id) VALUES(?,?,?,?,?,'harbor',?,?,'pending',9,?)")
+    .bind(version,work,member,crypto.randomUUID(),source,card.id,submission,hosted),
+   env.DB.prepare("INSERT INTO review_snapshots(submission_id,detail,created_at) VALUES(?,'fixture',9)").bind(submission),
+   env.DB.prepare("INSERT INTO work_publication_permits(version_id,operation_id,epoch,state) VALUES(?,?,?,'prepared')").bind(version,permit,permitEpoch),
+   env.DB.prepare("INSERT INTO visibility_operations(work_id,operation_id,root_operation_id,command,intent_hash,state,receipt,updated_at) VALUES(?,?,?,?,?,?,?,9)")
+    .bind(work,permit,permit,JSON.stringify(command),'fixture',mode==='unconfirmed'?'conflict':'complete',mode==='unconfirmed'?null:JSON.stringify(receipt)),
+  ];
+  if(mode==='newer prepare'){
+   const respond=network.getMockImplementation()!;
+   network.mockImplementation(async(input,init)=>{
+    const response=await respond(input,init);
+    if(new URL(String(input)).pathname==='/open/v1/hosting/work-access/batch'){
+     // The issuer read has captured epoch 59. A new revision arrives before D1 applies it.
+     current.epoch=60;
+     await env.DB.batch(submitted);
+    }
+    return response;
+   });
+  }else await env.DB.batch(submitted);
+  expect(await reconcileWorkAccess({...env,HOSTING_SERVICE_KEY:'fixture-issuer'})).toEqual({complete:1,pending:0});
+  const projection=(await env.DB.prepare('SELECT epoch,reconcile_at,sync_state FROM managed_work_access WHERE work_id=?').bind(work).first())!;
+  expect(projection).toMatchObject({epoch:59,sync_state:'complete'});
+  const kept=mode==='current'||first||mode==='newer prepare';
+  expect(await env.DB.prepare('SELECT status,decided_at,claimed_by FROM review_submissions WHERE id=?').bind(submission).first()).toEqual({
+   status:kept?'pending':'superseded',decided_at:kept?null:projection.reconcile_at,claimed_by:kept?'reviewer-fixture':null,
+  });
+  expect(await env.DB.prepare('SELECT state FROM hosting_versions WHERE version_id=?').bind(version).first()).toEqual({state:kept?'pending':'superseded'});
+  expect(await env.DB.prepare('SELECT detail FROM review_snapshots WHERE submission_id=?').bind(submission).first()).toEqual(kept?{detail:'fixture'}:null);
+  if(first)expect(await env.DB.prepare('SELECT status FROM cards WHERE id=?').bind(card.id).first()).toEqual({status:'pending'});
+  expect(await opsMetrics(env.DB)).toContain('hearthroom_visibility_operations_total{operation="reconcile",outcome="success"} 1');
+  expect(behavior.commands).toBe(0);
+ }
+);
+
 it.each(['private','unlisted','public'] as const)('naturally reads back saved %s content without waiting for maintenance',async access=>{
  const {work,card,current,behavior}=await fixture();current.access=access;
  await env.DB.prepare('UPDATE managed_work_access SET access=? WHERE work_id=?').bind(access,work).run();
