@@ -1882,10 +1882,11 @@ async function reviewerSummary(env: Env, member: { id: string }, bearer: string,
     }
   }
   // 部落格入口：應用 owner／admin 就有，不必是審核人。審核人剛問過供應商，直接用那個答案；其他人走一小時的快取。
+  const humanReviewer = summary.reviewer && await isHumanReviewer(env.DB, member.id);
   const blogWriter = summary.reviewer
-    ? featured?.admin === true && !(await isReviewAgent(env.DB, member.id))
+    ? featured?.admin === true && humanReviewer
     : await blogWriterHint(env, member.id, bearer, provider, signal);
-  return { ...summary, featured, blogWriter };
+  return { ...summary, featured, blogWriter, canManageLengthExemptions: humanReviewer };
 }
 
 app.get("/v1/review/me", async (c) => {

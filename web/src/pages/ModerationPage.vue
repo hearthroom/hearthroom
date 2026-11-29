@@ -31,7 +31,7 @@ const featureFull=computed(()=>!!reviewer.featured && reviewer.featured.featured
 const isManager=computed(()=>reviewer.role==='manager'||reviewer.role==='owner');
 const exemptionNumber=ref(''),exemptionTarget=ref(''),exemptionAttempt=ref(0);
 function findExemption(){exemptionTarget.value=exemptionNumber.value.trim();exemptionAttempt.value++;}
-watch(()=>[session.me?.accountNumId,reviewer.role,tab.value],()=>{exemptionTarget.value='';exemptionNumber.value='';});
+watch(()=>[session.me?.accountNumId,reviewer.canManageLengthExemptions,tab.value],()=>{exemptionTarget.value='';exemptionNumber.value='';});
 // 重新審核：已發布、還沒在重審的卡才有；它不是處置案件，送到審核清單（伺服器另一支端點）
 const reopening=computed(()=>!!history.value?.reviews.some(r=>!!r.reopen&&r.status==='pending'));
 const actions=computed(()=>history.value?[history.value.card.boardHidden?'restore_listing':'delist',history.value.card.publicBlocked?'restore_public':'suspend',...(history.value.card.status==='approved'&&!reopening.value?['reopen']:[]),...((history.value.card.coverUrl || history.value.card.coverReviewSensitive)?['cover_mark']:[]),...(isManager.value?['rating']:[])]:[]);
@@ -152,7 +152,7 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
  <section class="moderation" :aria-label="t(`moderation.tab.${tab}`)">
   <p v-if="error" class="notice notice--error" role="alert">{{error}} <button class="btn btn--sm" :disabled="busy" @click="load">{{t('review.refresh')}}</button></p>
   <p v-if="done" class="notice" role="status">{{done}}</p>
-  <details v-if="tab==='cards'&&session.me&&isManager" class="panel exemption-search" data-length-exemption-search>
+  <details v-if="tab==='cards'&&session.me&&reviewer.canManageLengthExemptions" class="panel exemption-search" data-length-exemption-search>
    <summary>{{t('lengthExemption.label')}}</summary>
    <p class="subtle">{{t('lengthExemption.searchHint')}}</p>
    <form class="work-search" @submit.prevent="findExemption"><label class="field"><span>{{t('moderation.cardNumber')}}</span><input v-model="exemptionNumber" class="input" inputmode="numeric" autocomplete="off" maxlength="15" required data-exemption-number /></label><button class="btn" data-exemption-find>{{t('moderation.find')}}</button></form>

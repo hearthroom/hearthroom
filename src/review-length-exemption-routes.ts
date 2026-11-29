@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { requireReviewer, reviewerRole, requireMember, providerOf } from './members';
+import { requireReviewer, requireMember, providerOf } from './members';
 import { exemptionCard, readLengthExemption, setLengthExemption, reviewLengthExempt } from './review-length-exemption';
 import { bumpOp } from './ops-metrics';
 import { hostGateway } from './hosting';
@@ -17,8 +17,6 @@ for(const method of ['get','post'] as const)lengthExemptionRoutes[method]('/v1/m
   const body=method==='post'?await c.req.json<Record<string,unknown>>().catch(()=>null):null;
   if(method==='post')operation=body?.enabled===false?'disable':'enable';
   const member=await requireReviewer(c);
-  const role=await reviewerRole(c.env.DB,member.id);
-  if(role!=='manager'&&role!=='owner')throw new HttpError(403,'moderation_manager_required');
   const card=await exemptionCard(c.env.DB,c.req.param('number'));
   if(method==='post'){
    if(!body||typeof body!=='object'||Array.isArray(body))throw new HttpError(400,'invalid_arguments');

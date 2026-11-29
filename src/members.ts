@@ -450,7 +450,9 @@ export async function requireReviewer(c: Ctx, opts: { allowAgent?: boolean } = {
 
 /** 有站方版務權限的人：審核人，但不是 AI 審核帳號。 */
 export async function isHumanReviewer(db: D1Database, memberId: string): Promise<boolean> {
-  return (await isReviewer(db, memberId)) && !(await isReviewAgent(db, memberId));
+  return !!await db.prepare(`SELECT 1 FROM reviewers r WHERE r.member_id=? AND r.revoked_at IS NULL
+    AND NOT EXISTS (SELECT 1 FROM review_agents a WHERE a.member_id=r.member_id AND a.revoked_at IS NULL)`)
+    .bind(memberId).first();
 }
 
 export async function saveMemberId(db:D1Database,member:Member):Promise<string> {

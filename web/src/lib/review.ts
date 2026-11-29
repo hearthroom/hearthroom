@@ -17,6 +17,7 @@ function rememberLayout(on: boolean) {
 export const useReviewer = defineStore("reviewer", () => {
   const session = useSession();
   const reviewer = ref<boolean | null>(null);
+  const canManageLengthExemptions = ref(false);
 
   const featured = ref<FeaturedStatus | null>(null);
   const featuredProvider = ref<ProviderId | null>(null);
@@ -32,7 +33,7 @@ export const useReviewer = defineStore("reviewer", () => {
   const role = computed(() => (reviewer.value === null ? session.profile?.reviewerRole ?? "reviewer" : checkedRole.value));
   let generation = 0;
 
-  function resetCounts() { featured.value = null; featuredProvider.value = null; pending.value = 0; pendingReviews.value = 0; pendingCases.value = 0; pendingComments.value = 0; checkedRole.value = "reviewer"; blogWriter.value = false; }
+  function resetCounts() { featured.value = null; featuredProvider.value = null; pending.value = 0; pendingReviews.value = 0; pendingCases.value = 0; pendingComments.value = 0; checkedRole.value = "reviewer"; blogWriter.value = false; canManageLengthExemptions.value = false; }
 
   async function refresh(load: (token: string, provider: ProviderId) => Promise<ReviewMe> = fetchReviewMe): Promise<boolean> {
     const requestGeneration = ++generation;
@@ -50,6 +51,7 @@ export const useReviewer = defineStore("reviewer", () => {
       if (provider !== currentProvider()) { reviewer.value = null; resetCounts(); return false; }
       reviewer.value = result.reviewer;
       if (result.reviewer) {
+        canManageLengthExemptions.value = result.canManageLengthExemptions === true;
         featured.value = result.featured?.admin ? result.featured : null;
         featuredProvider.value = featured.value ? provider : null;
         pending.value = result.pending ?? 0;
@@ -92,5 +94,5 @@ export const useReviewer = defineStore("reviewer", () => {
     else if (ready) rememberLayout(false);
   }, { immediate: true });
 
-  return { reviewer, likely, blogWriter, featured, featuredProvider, pending, pendingReviews, pendingCases, pendingComments, role, refresh };
+  return { reviewer, likely, blogWriter, featured, featuredProvider, pending, pendingReviews, pendingCases, pendingComments, role, refresh, canManageLengthExemptions };
 });

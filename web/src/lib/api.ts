@@ -801,7 +801,7 @@ export interface ReviewDetail {
 /** 精選：呼叫者在供應商那邊是不是本站的社群代表，以及本站精選名額用了多少。老供應商沒有這條路時是 null。 */
 export interface FeaturedStatus { admin: boolean; featuredUsed: number; featuredQuota: number }
 
-export interface ReviewMe { reviewer: boolean; pending?:number; reviews?:number; cases?:number; comments?:number; role?:"reviewer"|"manager"|"owner"; featured?: FeaturedStatus | null; blogWriter?: boolean }
+export interface ReviewMe { reviewer: boolean; pending?:number; reviews?:number; cases?:number; comments?:number; role?:"reviewer"|"manager"|"owner"; featured?: FeaturedStatus | null; blogWriter?: boolean; canManageLengthExemptions?: boolean }
 export interface HeaderSummary { review: ReviewMe | null; notifications: { unread: number } | null }
 
 export async function fetchReviewMe(token: string, provider = currentProvider(), signal?: AbortSignal): Promise<ReviewMe> {

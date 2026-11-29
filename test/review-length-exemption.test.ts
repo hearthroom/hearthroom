@@ -22,19 +22,55 @@ beforeEach(async()=>{
 });
 afterEach(()=>{restoreUpstream();reviewOff();vi.restoreAllMocks();});
 
-it('LE01 enforces active human manager/owner on reads and writes without side effects',async()=>{
-  for(const token of ['author','reviewer','stranger']){
+it('LE01 allows active human reviewers to read and change exemptions and denies other accounts',async()=>{
+  for(const token of ['author','stranger']){
     expect((await request(number,token)).status).toBe(403);
     expect((await request(number,token,change())).status).toBe(403);
     expect((await request(number,token,change(false))).status).toBe(403);
   }
   expect((await SELF.fetch(`https://c.test/v1/moderation/review-length-exemptions/${number}`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(change())})).status).toBe(401);
-  expect((await request(number,'owner',change())).status).toBe(200);
+  const before=await request(number,'reviewer');
+  expect(before.status).toBe(200);
+  expect(await before.json()).toMatchObject({enabled:false,revision:0,history:[]});
+  const enabled=await request(number,'reviewer',change());
+  expect(enabled.status).toBe(200);
+  expect(await enabled.json()).toMatchObject({enabled:true,revision:1});
+  const disabled=await request(number,'reviewer',change(false,{revision:1}));
+  expect(disabled.status).toBe(200);
+  expect(await disabled.json()).toMatchObject({enabled:false,revision:2});
+  const audit=await env.DB.prepare("SELECT actor_member_id, action, reason FROM audit_log WHERE subject_kind='review_length_exemption' AND actor_member_id='member-2' ORDER BY rowid").all();
+  expect(audit.results).toEqual([
+    {actor_member_id:'member-2',action:'enable',reason:'Synthetic special format'},
+    {actor_member_id:'member-2',action:'disable',reason:''},
+  ]);
+  await env.DB.prepare("UPDATE reviewers SET revoked_at=1 WHERE member_id='member-2'").run();
+  expect((await request(number,'reviewer')).status).toBe(403);
+  expect((await request(number,'reviewer',change(true,{revision:2}))).status).toBe(403);
+  expect((await request(other,'owner',change())).status).toBe(200);
   await env.DB.prepare("UPDATE reviewers SET revoked_at=1 WHERE member_id='member-3'").run();
   expect((await request(other,'manager',change())).status).toBe(403);
   await env.DB.prepare("INSERT INTO review_agents(member_id,granted_by,granted_at) VALUES('member-4','member-3',1)").run();
+  expect((await request(number,'owner')).status).toBe(403);
   expect((await request(other,'owner',change())).status).toBe(403);
-  expect(await env.DB.prepare("SELECT count(*) n FROM audit_log WHERE subject_kind='review_length_exemption'").first('n')).toBe(1);
+  expect(await env.DB.prepare("SELECT count(*) n FROM audit_log WHERE subject_kind='review_length_exemption'").first('n')).toBe(3);
+});
+
+it('advertises the exemption control only for current human reviewers, independently of the provider hint',async()=>{
+  const hint=vi.spyOn(upstream,'fetchCommunityStatus').mockRejectedValue(new Error('synthetic provider unavailable'));
+  const summary=async(token:string)=>{
+    const response=await SELF.fetch('https://c.test/v1/review/me',{headers:bearer(token)});
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  expect(await summary('reviewer')).toMatchObject({reviewer:true,role:'reviewer',canManageLengthExemptions:true});
+  expect(await summary('manager')).toMatchObject({reviewer:true,role:'manager',canManageLengthExemptions:true});
+  hint.mockImplementationOnce(async()=>{
+    await env.DB.prepare("UPDATE reviewers SET revoked_at=1 WHERE member_id='member-3'").run();
+    throw new Error('synthetic provider unavailable during revocation');
+  });
+  expect(await summary('manager')).toMatchObject({canManageLengthExemptions:false});
+  await env.DB.prepare("INSERT INTO review_agents(member_id,granted_by,granted_at) VALUES('member-2','member-3',1)").run();
+  expect(await summary('reviewer')).toMatchObject({reviewer:true,role:'reviewer',canManageLengthExemptions:false});
 });
 
 it('LE02 finds only an exact public number before any submission and never returns private content',async()=>{
