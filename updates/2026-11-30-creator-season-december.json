@@ -2,19 +2,19 @@
   "tier": "feature",
   "audience": "authors",
   "try": "/campaign/creator-season",
-  "draft": true,
   "title": {
-    "zh-Hant": "創作季延長至 12 月底，每張過審卡最高可領 20,000 點。",
-    "zh-Hans": "创作季延长至 12 月底，每张过审卡最高可领 20,000 点。",
-    "en": "Creator Season runs through December, with up to 20,000 points per approved card.",
-    "ja": "創作シーズンは12月末まで延長し、審査を通過したカードには最大20,000ポイントを贈ります。",
-    "ko": "창작 시즌이 12월 말까지 연장되며, 심사를 통과한 카드당 최대 20,000포인트를 드려요."
+    "zh-Hant": "創作季延長至 12 月 31 日，每張過審的卡最高送你 20,000 積分。",
+    "zh-Hans": "创作季延长至 12 月 31 日，每张过审的卡最高送你 20,000 积分。",
+    "en": "Creator Season is extended through Dec 31, with up to 20,000 credits for every approved card.",
+    "ja": "創作シーズンが12月31日まで延長され、審査通過で1枚最大20,000ポイントもらえます。",
+    "ko": "창작 시즌이 12월 31일까지 연장되어 심사를 통과한 카드 1장당 최대 20,000포인트를 드려요."
   },
   "body": {
-    "zh-Hant": "台北時間 12 月 1 日 00:00 起，送審獎勵依卡片中的世界書與顯示規則而定，每週送審額度恢復為 3 張。",
-    "zh-Hans": "北京时间 12 月 1 日 00:00 起，过审奖励按卡片内的世界书和显示规则计算，每周提交额度恢复为 3 张。",
-    "en": "From Dec 1 at 00:00 (UTC+8), your reward depends on the card’s Lorebook and display rules, and the weekly submission limit returns to three cards.",
-    "ja": "台湾時間12月1日0:00から、報酬額は世界書と表示ルールの有無で決まり、週の提出枠は3枚に戻ります。",
-    "ko": "대만 시간 12월 1일 00:00부터 세계관과 표시 규칙에 따라 보상이 달라지고, 주간 제출 한도는 다시 3장이 돼요."
-  }
+    "zh-Hant": "台北時間12月1日起送審的卡，世界書與顯示規則都有送20,000、無世界書15,000、無顯示規則17,000、皆無12,000積分，每週送審額度恢復為3張。",
+    "zh-Hans": "北京时间12月1日起提交的卡，世界书与显示规则都有送20,000、无世界书15,000、无显示规则17,000、皆无12,000积分，每周提交额度恢复为3张。",
+    "en": "Cards submitted from Dec 1 at 00:00 (UTC+8) earn 20,000 credits with both a lorebook and display rules, 15,000 without a lorebook, 17,000 without display rules, or 12,000 with neither, and the weekly limit returns to 3 cards.",
+    "ja": "日本時間12月1日 1:00以降の提出分は世界設定と表示ルールあり20,000・世界設定なし15,000・表示ルールなし17,000・両方なし12,000ポイントで、週の提出枠は3枚に戻ります。",
+    "ko": "한국 시간 12월 1일 01:00부터 제출한 카드는 세계관·표시 규칙 모두 20,000, 세계관 없음 15,000, 표시 규칙 없음 17,000, 둘 다 없음 12,000포인트이며 주간 한도는 3장으로 돌아와요."
+  },
+  "draft": true
 }
