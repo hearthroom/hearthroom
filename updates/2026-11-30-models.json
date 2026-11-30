@@ -3,17 +3,18 @@
   "audience": "everyone",
   "try": "/library",
   "title": {
-    "zh-Hant": "DeepSeek V4.1 Flash 模型名稱更新。",
-    "zh-Hans": "DeepSeek V4.1 Flash 的名称已更新。",
-    "en": "DeepSeek V4.1 Flash models have new names.",
-    "ja": "DeepSeek V4.1 Flash のモデル名が変わりました。",
-    "ko": "DeepSeek V4.1 Flash 모델 이름이 바뀌었어요."
+    "zh-Hant": "DeepSeek Flash 更新名稱並新增曙光線路。",
+    "zh-Hans": "DeepSeek Flash 更新名称并新增曙光线路。",
+    "en": "DeepSeek Flash gets new names and Dawn lanes.",
+    "ja": "DeepSeek Flash のモデル名が変わり、曙光回線が加わりました。",
+    "ko": "DeepSeek Flash 이름이 바뀌고 여명 회선이 추가됐어요."
   },
   "body": {
-    "zh-Hant": "DeepSeek V4.1 Flash 1017 改名為 DeepSeek V4.1 Flash，初版改列 DeepSeek V4.1 Flash 0910。",
-    "zh-Hans": "DeepSeek V4.1 Flash 1017 更名为 DeepSeek V4.1 Flash，初版显示为 DeepSeek V4.1 Flash 0910。",
-    "en": "DeepSeek V4.1 Flash 1017 is now DeepSeek V4.1 Flash, and the original version is listed as DeepSeek V4.1 Flash 0910.",
-    "ja": "DeepSeek V4.1 Flash 1017 は DeepSeek V4.1 Flash に、初版は DeepSeek V4.1 Flash 0910 になりました。",
-    "ko": "DeepSeek V4.1 Flash 1017은 DeepSeek V4.1 Flash로, 첫 버전은 DeepSeek V4.1 Flash 0910으로 표시돼요."
-  }
+    "zh-Hant": "1017 現稱 V4.1 Flash，初版稱 0910，V4.1 Flash 新增曙光・Lite、Pro、官方直連，V4 Flash 新增曙光・Pro。",
+    "zh-Hans": "1017 现称 V4.1 Flash，初版称 0910，V4.1 Flash 新增曙光・Lite、Pro、官方直连，V4 Flash 新增曙光・Pro。",
+    "en": "V4.1 Flash 1017 is now V4.1 Flash, the first release is V4.1 Flash 0910, and you can choose Dawn · Lite, Pro, or Official Direct for V4.1 Flash and Dawn · Pro for V4 Flash.",
+    "ja": "V4.1 Flash の1017版は版番号が外れ、初版は0910になり、V4.1 Flashに曙光・Lite、Pro、公式直結、V4 Flashに曙光・Proが加わりました。",
+    "ko": "V4.1 Flash 1017은 V4.1 Flash로, 첫 버전은 0910으로 표시되며, V4.1 Flash에는 여명 · Lite, Pro, 공식 직결이, V4 Flash에는 여명 · Pro가 추가됐어요."
+  },
+  "announce": 2
 }
