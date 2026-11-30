@@ -1,6 +1,6 @@
 import { approveFixtureResponse } from "./hosted-fixture";
 import { SELF, env } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bearer, identities, makeMember, myRolesOnUpstream, ratingBody, resetDb, restoreUpstream, rolesOnMainSite } from "./helpers";
 import { quotaFor, weekWindow, weeklyLimitAt } from "../src/quota";
 
@@ -119,6 +119,39 @@ describe("遷移 0165：十二月創作季", () => {
       });
     }
   });
+});
+
+it("公開詳情與活動列表的快取不跨過新規生效與結束", async () => {
+  const end = Date.UTC(2026, 11, 31, 16);
+  await campaign({endsAt:end});
+  await env.DB.prepare("UPDATE card_reward_campaigns SET slug='creator-season', tier_starts_at=?, tier_weekly_limit=3, no_worldbook_discount=5000, no_regex_discount=3000")
+    .bind(EXTENDED_END).run();
+  const details = ["campaigns/creator-season","card-rewards/creator-season"];
+  const headersAt = async (route: string) => {
+    const response = await SELF.fetch(`https://c.test/v1/${route}`);
+    expect(response.status).toBe(200);
+    return response.headers.get("Cache-Control");
+  };
+  try {
+    for (const [timestamp, limit, seconds] of [
+      [EXTENDED_END - 2500, 6, 2],
+      [EXTENDED_END, 3, 60],
+      [end - 1, 3, 0],
+    ]) {
+      vi.setSystemTime(timestamp);
+      for (const route of details) {
+        expect(await headersAt(route)).toBe(`public, max-age=${seconds}`);
+        const response = await SELF.fetch(`https://c.test/v1/${route}`);
+        expect(await response.json()).toMatchObject({weeklyLimit:limit,phase:"open"});
+      }
+      expect(await headersAt("campaigns")).toBe(`public, max-age=${seconds}`);
+    }
+    vi.setSystemTime(end);
+    const response = await SELF.fetch("https://c.test/v1/campaigns");
+    expect(await response.json()).toMatchObject({items:[{slug:"creator-season",phase:"ended"}]});
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 describe("台北時間換算", () => {

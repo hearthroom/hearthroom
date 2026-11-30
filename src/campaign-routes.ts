@@ -14,7 +14,7 @@ import { operationOf } from "./moderation";
 import { bumpOp } from "./ops-metrics";
 import { bearerOf, communityAdmin, humanOnly, requireCommunityAdmin, staff } from "./staff";
 import { upstream } from "./upstream";
-import { cardRewardDetail, cardRewardSummary, getRewardCampaign, listRewardCampaigns } from "./card-reward";
+import { cardRewardDetail, cardRewardPublicCache, cardRewardSummary, getRewardCampaign, listRewardCampaigns } from "./card-reward";
 import { deviceCapPolicy } from "./quota";
 import { HttpError, type Env } from "./types";
 
@@ -77,7 +77,7 @@ campaignRoutes.get("/v1/campaigns", async (c) => {
       ...shares.map((x) => ({ kind: "share", ...summaryView(x, now), featuredRank: rank.get(x.slug) ?? null })),
       ...rewards.map((x) => cardRewardSummary(x, now)),
     ],
-  }, 200, PUBLIC);
+  }, 200, cardRewardPublicCache(now, rewards));
 });
 
 campaignRoutes.get("/v1/campaigns/:slug", async (c) => {
@@ -88,7 +88,8 @@ campaignRoutes.get("/v1/campaigns/:slug", async (c) => {
     const reward = await getRewardCampaign(c.env.DB, slug);
     if (reward?.status === "active") {
       const policy = await deviceCapPolicy(c.env.DB);
-      return c.json(cardRewardDetail(reward, Date.now(), policy.effectiveAt), 200, PUBLIC);
+      const now = Date.now();
+      return c.json(cardRewardDetail(reward, now, policy.effectiveAt), 200, cardRewardPublicCache(now, [reward]));
     }
     return c.json({ error: "campaign_not_found" }, 404, PUBLIC);
   }

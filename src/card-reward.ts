@@ -74,6 +74,18 @@ export const cardRewardDetail = (k: RewardCampaign, now: number, deviceCapEffect
   normalWeeklyLimit: WEEKLY_LIMIT, deviceCapEffectiveAt, ...(k.tier ? { tier: k.tier } : {}),
 });
 
+/** 公開詳情和活動列表可快取，但不能把舊額度或階段帶過這期的切換時刻。 */
+export function cardRewardPublicCache(now: number, campaigns: RewardCampaign[]) {
+  let seconds = 60;
+  for (const campaign of campaigns) {
+    if (!campaign.tier) continue;
+    for (const boundary of [campaign.tier.startsAt, campaign.endsAt]) {
+      if (boundary > now) seconds = Math.min(seconds, Math.floor((boundary - now) / 1000));
+    }
+  }
+  return { "Cache-Control": `public, max-age=${seconds}` };
+}
+
 // ---- 誰該拿 -------------------------------------------------------------------
 
 /** 卡的作品鍵與作者成員；跟 community_registration_usage 同一套對應。不篩審核狀態（作者進度要列審核中與被拒的）。 */

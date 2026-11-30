@@ -1,6 +1,6 @@
 import { serviceRewardState } from "./card-reward-service";
 import { Hono, type Context } from "hono";
-import { BATCH_MAX, cardRewardDetail, batchReward, cancelReward, getRewardCampaign, listDue, listRewards, myProgress, notifyCampaignRuleChange, reconcileRewards, requestReward, retryReward, type Payer } from "./card-reward";
+import { BATCH_MAX, cardRewardDetail, cardRewardPublicCache, batchReward, cancelReward, getRewardCampaign, listDue, listRewards, myProgress, notifyCampaignRuleChange, reconcileRewards, requestReward, retryReward, type Payer } from "./card-reward";
 import { providerOf, requireMember } from "./members";
 import { operationOf } from "./moderation";
 import { bumpOp } from "./ops-metrics";
@@ -13,12 +13,11 @@ import { HttpError, type Env } from "./types";
 
 /**
  * 發卡獎勵（創作季）的路由。規則在 card-reward.ts；這裡只管身分、參數與回應。
- * 公開：活動設定（public, max-age=60）。作者：自己的進度。後台發放：真人且 Provider 回報是本站應用管理員。
+ * 公開：活動設定（public，最長快取 60 秒）。作者：自己的進度。後台發放：真人且 Provider 回報是本站應用管理員。
  */
 export const cardRewardRoutes = new Hono<{ Bindings: Env }>();
 type Ctx = Context<{ Bindings: Env }>;
 
-const PUBLIC = { "Cache-Control": "public, max-age=60" };
 const PRIVATE = { "Cache-Control": "private, no-store" };
 
 const bodyOf = async (c: Ctx) => {
@@ -54,7 +53,8 @@ async function activeCampaign(c: Ctx) {
 
 cardRewardRoutes.get("/v1/card-rewards/:slug", async (c) => {
   const [k, policy] = await Promise.all([activeCampaign(c), deviceCapPolicy(c.env.DB)]);
-  return c.json(cardRewardDetail(k, Date.now(), policy.effectiveAt), 200, PUBLIC);
+  const now = Date.now();
+  return c.json(cardRewardDetail(k, now, policy.effectiveAt), 200, cardRewardPublicCache(now, [k]));
 });
 
 cardRewardRoutes.get("/v1/card-rewards/:slug/me", async (c) => {
