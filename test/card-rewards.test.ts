@@ -126,12 +126,20 @@ describe("審核通過就發", () => {
     expect(await rewards()).toEqual([expect.objectContaining({amount,status:"paid",campaign_id:campaignId})]);
   });
 
-  it("生效前一毫秒的原始送件即使生效後才過審，仍領原獎金", async () => {
-    const boundary = Date.now();
-    await env.DB.prepare("UPDATE card_reward_campaigns SET reward=20000, tier_starts_at=?, tier_weekly_limit=3, no_worldbook_discount=5000, no_regex_discount=3000").bind(boundary).run();
+  it("台北 11/30 最後一毫秒送件，12/01 過審仍領原獎金", async () => {
+    const boundary = Date.UTC(2026,10,30,16);
+    const end = Date.UTC(2026,11,31,16);
+    await env.DB.prepare("UPDATE card_reward_campaigns SET starts_at=?, ends_at=?, reward=20000, tier_starts_at=?, tier_weekly_limit=3,no_worldbook_discount=5000,no_regex_discount=3000")
+      .bind(boundary - 45 * DAY,end,boundary).run();
     await submit("r1");
     await env.DB.prepare("UPDATE review_submissions SET submitted_at=? WHERE kind='first'").bind(boundary - 1).run();
-    expect((await approve("r1","mod-token")).reward).toMatchObject({status:"paid",amount:20000});
+    vi.setSystemTime(boundary + 1_000);
+    try {
+      expect((await approve("r1","mod-token")).reward).toMatchObject({status:"paid",amount:20000});
+      expect(await env.DB.prepare("SELECT decided_at AS at FROM review_submissions WHERE kind='first'").first()).toEqual({at:boundary + 1_000});
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("舊 Worker 生效後不能以原價建立紀錄，找不到封存證據時沒有金流，讀回同一版後才發", async () => {
