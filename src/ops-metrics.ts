@@ -160,6 +160,13 @@ const METRICS = {
     // insufficient：點數池餘額不足，發放排隊
     outcomes: ["success", "denied", "error", "insufficient"],
   },
+  card_reward_tier: {
+    name: "hearthroom_card_reward_tier_total",
+    help: "December card reward allocations by sealed feature combination and recovery of missing sealed evidence.",
+    label: "operation",
+    operations: ["allocate", "evidence"],
+    outcomes: ["both", "worldbook_only", "display_rules_only", "neither", "recovered", "unavailable"],
+  },
   card_reward_device_cap: {
     name: "hearthroom_card_reward_device_cap_total",
     help: "Campaign weekly card-registration device-cap checks, shared-computer exemptions and rule-change notices by bounded outcome.",

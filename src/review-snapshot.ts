@@ -62,8 +62,29 @@ export function estimateTokens(s: string): number {
   return cjk + Math.ceil(other / 4);
 }
 
+export const REWARD_WORLDBOOK = 1;
+export const REWARD_DISPLAY_RULE = 2;
+
+function enabledRewardFeatures(books: unknown[], rules: unknown): number {
+  const hasBook = books.some((value) => {
+    const book = value as { isActive?: boolean; entries?: { isEnabled?: boolean }[] } | null;
+    return book?.isActive !== false && Array.isArray(book?.entries) &&
+      book.entries.some((entry) => entry && entry.isEnabled !== false);
+  });
+  const hasRule = Array.isArray(rules) && rules.some((rule) =>
+    rule && rule.enabled !== false && typeof rule.find === "string" && rule.find.trim() !== "");
+  return (hasBook ? REWARD_WORLDBOOK : 0) | (hasRule ? REWARD_DISPLAY_RULE : 0);
+}
+
+/** 從封存內容只保留創作季需要的兩個啟用狀態。 */
+export function cardRewardFeatures(settings: ReviewSettings): number {
+  const books = Array.isArray(settings.worldbooks) ? settings.worldbooks : settings.worldbook ? [settings.worldbook] : [];
+  return settings.rewardFeatures ?? enabledRewardFeatures(books, (settings.authorAsset as { rules?: unknown } | undefined)?.rules);
+}
+
 export interface ReviewSettings extends Record<string, unknown> {
   qualityLength?: CardQualityLength;
+  rewardFeatures?: number;
   hashes: { card: string; welcome: string; worldbook: string; authorAsset: string; content: string };
 }
 
@@ -210,6 +231,8 @@ async function projectForReview(call: TransferCall, roleId: string, includeQuali
     // 審核頁一次看一本；綁了多本的全部放在 worldbooks。
     worldbook: books[0] ?? null, worldbooks: books, worldbookAvailable: true,
     authorAsset, hashes, costProfile,
+    // 投影給審核頁的世界書不含綁定狀態。分級用原始資料判斷，既有內容指紋不變。
+    rewardFeatures: enabledRewardFeatures(rawBooks, authorAsset.rules),
     // Preserve opening-rule semantics for review evidence without changing the canonical transfer fingerprint.
     reviewDisplayRules: authorAsset.rules.map((rule: Record<string, unknown>, i: number) => {
       const raw = rawAsset.rules[i];

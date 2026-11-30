@@ -20,7 +20,7 @@ import { getCard, upsertCard } from './cards';
 import { projectCurrentWorkshopState } from './workshop-policy';
 import { adoptRetiredWork } from './card-sync';
 import { pendingSubmissionOf } from './review';
-import { encodeSnapshot, reviewRecord } from './review-snapshot';
+import { cardRewardFeatures, encodeSnapshot, reviewRecord } from './review-snapshot';
 import { indexStatements } from './originality';
 import { contentFingerprint, dropCaseForSubmission, submissionFeatures, submissionRecordStatements } from './review-v2';
 import { diffBaseStatement } from './review-diff-store';
@@ -229,8 +229,8 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
  const finalize=(cardId:string):D1PreparedStatement[]=>[
    firstRegistrationStatement(db,{provider,account:input.account,source:input.role.roleId,now:input.now,packId:input.packId,deviceHash:input.deviceHash}),
    db.prepare("UPDATE hosting_versions SET hosted_revision_id=?,card_id=?,submission_id=?,public_role=?,state='pending' WHERE version_id=? AND submission_id IS NULL").bind(receipt.hostedRevisionId,cardId,submissionId,JSON.stringify({...sealed,fandom:fandom.fandom,fandomQid:fandom.qid,fandomKey:fandom.key,fandomSearch:fandom.search,searchName:buildSearchName({...sealed,fandom:fandom.fandom,fandomSearch:fandom.search}),searchText:buildSearchText(sealed),searchBody:buildSearchBody(sealed)}),version!.version_id),
-   db.prepare("INSERT INTO review_submissions(id,card_id,provider,source_role_id,kind,status,content_hash,submitted_at,rating,rating_descriptors,rating_answers,review_length_total,review_worldbook_entries,review_regex_rules) SELECT ?,?,?,?,?,'pending',?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM hosting_versions WHERE version_id=? AND submission_id=?)")
-    .bind(submissionId,cardId,provider,receipt.hostedRevisionId,existing?.approved_version_id?'re':'first','version:'+receipt.versionId,input.now,input.rating.rating,JSON.stringify(input.rating.descriptors),answers,length.total,counts.worldbookEntries,counts.regexRules,version!.version_id,submissionId),
+   db.prepare("INSERT INTO review_submissions(id,card_id,provider,source_role_id,kind,status,content_hash,submitted_at,rating,rating_descriptors,rating_answers,review_length_total,review_worldbook_entries,review_regex_rules,reward_features) SELECT ?,?,?,?,?,'pending',?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM hosting_versions WHERE version_id=? AND submission_id=?)")
+    .bind(submissionId,cardId,provider,receipt.hostedRevisionId,existing?.approved_version_id?'re':'first','version:'+receipt.versionId,input.now,input.rating.rating,JSON.stringify(input.rating.descriptors),answers,length.total,counts.worldbookEntries,counts.regexRules,existing?.approved_version_id ? null : cardRewardFeatures(settings),version!.version_id,submissionId),
    db.prepare("INSERT OR IGNORE INTO hosting_replicas(version_id,provider,source_role_id,hosted_revision_id,state,created_at) SELECT version_id,provider,source_role_id,hosted_revision_id,'ready',created_at FROM hosting_versions WHERE version_id=? AND submission_id=?").bind(version!.version_id,submissionId),
    // 作者改稿重送：管理員對舊版開的改判單作廢（審核以最新版為準；作者本來就看不到改判單）
    db.prepare("UPDATE review_submissions SET status='superseded',claimed_by=NULL,claimed_at=NULL,claim_generation='',decided_at=? WHERE card_id=? AND status='pending' AND flip_of IS NOT NULL AND EXISTS(SELECT 1 FROM review_submissions WHERE id=?)").bind(input.now,cardId,submissionId),

@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "../src/types";
-import { estimateTokens, publicHash, readForReview, readSealedForReview } from "../src/review-snapshot";
+import { cardRewardFeatures, estimateTokens, publicHash, readForReview, readSealedForReview, REWARD_DISPLAY_RULE, REWARD_WORLDBOOK } from "../src/review-snapshot";
 import { role } from "./helpers";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -52,6 +52,22 @@ describe("送審時讀整份設定", () => {
     expect(d.hashes.content).toMatch(/^sha256:[0-9a-f]{64}$/);
     // 作者身分不進快照（盲審）
     expect(JSON.stringify(d)).not.toContain("10001");
+  });
+
+  it("創作季只計啟用綁定中的啟用條目，保留原有的快照指紋口徑", async () => {
+    const routes = {
+      "/open/v1/role/detail": own,
+      "/open/v1/worldbook/detail": { name: "世界書", description: "", format: "harbor" },
+      "/open/v1/worldbook/entry/list": { entries: [{ name: "條目", content: "封存內容" }] },
+      "/open/v1/role/author-asset": { rules: [{ find: "opening", replace: "chapter" }] },
+    };
+    provider({...routes,"/open/v1/worldbook/bindings":{bindings:[{worldbookId:"wb-1",isActive:false}]}});
+    const inactive = await readForReview(env,"author-token","role-1","harbor");
+    expect(cardRewardFeatures(inactive)).toBe(REWARD_DISPLAY_RULE);
+    provider({...routes,"/open/v1/worldbook/bindings":{bindings:[{worldbookId:"wb-1",isActive:true}]}});
+    const active = await readForReview(env,"author-token","role-1","harbor");
+    expect(cardRewardFeatures(active)).toBe(REWARD_DISPLAY_RULE | REWARD_WORLDBOOK);
+    expect(inactive.hashes).toEqual(active.hashes);
   });
 
   it("同一份設定算兩次雜湊一樣；改了設定就不一樣", async () => {

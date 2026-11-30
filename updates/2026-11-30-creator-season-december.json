@@ -1,0 +1,20 @@
+{
+  "tier": "feature",
+  "audience": "authors",
+  "try": "/campaign/creator-season",
+  "draft": true,
+  "title": {
+    "zh-Hant": "創作季延長至 12 月底，每張過審卡最高可領 20,000 點。",
+    "zh-Hans": "创作季延长至 12 月底，每张过审卡最高可领 20,000 点。",
+    "en": "Creator Season runs through December, with up to 20,000 points per approved card.",
+    "ja": "創作シーズンは12月末まで延長し、審査を通過したカードには最大20,000ポイントを贈ります。",
+    "ko": "창작 시즌이 12월 말까지 연장되며, 심사를 통과한 카드당 최대 20,000포인트를 드려요."
+  },
+  "body": {
+    "zh-Hant": "台北時間 12 月 1 日 00:00 起，送審獎勵依卡片中的世界書與顯示規則而定，每週送審額度恢復為 3 張。",
+    "zh-Hans": "北京时间 12 月 1 日 00:00 起，过审奖励按卡片内的世界书和显示规则计算，每周提交额度恢复为 3 张。",
+    "en": "From Dec 1 at 00:00 (UTC+8), your reward depends on the card’s Lorebook and display rules, and the weekly submission limit returns to three cards.",
+    "ja": "台湾時間12月1日0:00から、報酬額は世界書と表示ルールの有無で決まり、週の提出枠は3枚に戻ります。",
+    "ko": "대만 시간 12월 1일 00:00부터 세계관과 표시 규칙에 따라 보상이 달라지고, 주간 제출 한도는 다시 3장이 돼요."
+  }
+}

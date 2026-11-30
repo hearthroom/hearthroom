@@ -101,6 +101,62 @@ describe("審核通過就發", () => {
     expect((await approve("r1", "admin-token")).reward).toMatchObject({ amount: 8000 });
   });
 
+  it.each([
+    [true, true, 20000],
+    [true, false, 17000],
+    [false, true, 15000],
+    [false, false, 12000],
+  ])("封存版的啟用狀態決定獎勵：世界書 %s、顯示規則 %s → %i", async (book, rule, amount) => {
+    const boundary = Date.now() - 1_000;
+    await env.DB.prepare("UPDATE card_reward_campaigns SET reward=20000, tier_starts_at=?, tier_weekly_limit=3, no_worldbook_discount=5000, no_regex_discount=3000").bind(boundary).run();
+    const worldbooks = (enabled: boolean) => [{entries:[
+      {content:"Synthetic constant setting ".repeat(150),isConstant:true,isEnabled:enabled},
+    ]}];
+    const rules = (enabled: boolean) => ({rules:[{find:"a",replace:"b",enabled}]});
+    // 人設本身夠長，停用世界書也可以過審。
+    const document = {roleDetailDesc:"Synthetic character setting. ".repeat(400)};
+    reviewUpstream(() => ({document,worldbooks:worldbooks(book),authorAsset:rules(rule)}));
+    await submit("r1");
+    await env.DB.prepare("UPDATE review_submissions SET submitted_at=? WHERE kind='first'").bind(boundary).run();
+    reviewUpstream(() => ({document,worldbooks:worldbooks(!book),authorAsset:rules(!rule)}));
+    expect((await approve("r1","mod-token")).reward).toMatchObject({status:"paid",amount});
+    expect(pool.sent.map(x => x.amount)).toEqual([amount]);
+    const outcome = ({20000:"both",17000:"worldbook_only",15000:"display_rules_only",12000:"neither"})[amount];
+    expect(await (await get("/metrics")).text()).toContain(`hearthroom_card_reward_tier_total{operation="allocate",outcome="${outcome}"} 1`);
+    expect(await rewards()).toEqual([expect.objectContaining({amount,status:"paid",campaign_id:campaignId})]);
+  });
+
+  it("生效前一毫秒的原始送件即使生效後才過審，仍領原獎金", async () => {
+    const boundary = Date.now();
+    await env.DB.prepare("UPDATE card_reward_campaigns SET reward=20000, tier_starts_at=?, tier_weekly_limit=3, no_worldbook_discount=5000, no_regex_discount=3000").bind(boundary).run();
+    await submit("r1");
+    await env.DB.prepare("UPDATE review_submissions SET submitted_at=? WHERE kind='first'").bind(boundary - 1).run();
+    expect((await approve("r1","mod-token")).reward).toMatchObject({status:"paid",amount:20000});
+  });
+
+  it("舊 Worker 生效後不能以原價建立紀錄，找不到封存證據時沒有金流，讀回同一版後才發", async () => {
+    const now = Date.now(), boundary = now - 1000;
+    await env.DB.prepare("UPDATE card_reward_campaigns SET reward=20000, tier_starts_at=?, tier_weekly_limit=3, no_worldbook_discount=5000, no_regex_discount=3000").bind(boundary).run();
+    await submit("r1");
+    await env.DB.prepare("UPDATE review_submissions SET reward_features=NULL WHERE kind='first'").run();
+    const read = vi.spyOn(upstream, "readSealedForReview").mockRejectedValueOnce(new Error("temporarily unavailable"));
+    expect((await approve("r1","mod-token")).reward).toBeNull();
+    expect(await rewards()).toEqual([]);
+    expect(pool.sent).toEqual([]);
+    const oldWorker = env.DB.prepare(`INSERT INTO card_rewards
+      (id,campaign_id,work_key,card_id,member_id,recipient_account_no,amount,status,requested_by,attempts,created_at,updated_at)
+      VALUES ('old-worker',?,'harbor:r1',?,?,?,20000,'pending','service:card-rewards',1,?,?)`)
+      .bind(campaignId,await cardIdOf("r1"),`member-${AUTHOR}`,AUTHOR,now,now);
+    await expect(oldWorker.run()).rejects.toThrow("card_reward_tier_writer_required");
+    const result = await serviceRewardOnApproval(env,await cardIdOf("r1"),"maintenance");
+    expect(result.reward).toMatchObject({status:"paid",amount:17000});
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(pool.sent.map(x=>x.amount)).toEqual([17000]);
+    const metrics = await (await get("/metrics")).text();
+    expect(metrics).toContain('hearthroom_card_reward_tier_total{operation="evidence",outcome="recovered"} 1');
+    expect(metrics).toContain('hearthroom_card_reward_tier_total{operation="evidence",outcome="unavailable"} 1');
+  });
+
   it("不是應用管理員的審核員審過：仍由服務身分發放", async () => {
     await submit("r1");
     expect((await approve("r1", "mod-token")).reward).toMatchObject({status:'paid'});

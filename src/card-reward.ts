@@ -6,6 +6,7 @@ import { ownsAccount } from "./campaign-review";
 import { WEEKLY_LIMIT } from "./quota";
 import { bumpOp } from "./ops-metrics";
 import type { ProviderId } from "./providers";
+import { cardRewardFeatures, REWARD_DISPLAY_RULE, REWARD_WORLDBOOK } from "./review-snapshot";
 import { upstream, type PayResult } from "./upstream";
 import { HttpError, type Env } from "./types";
 
@@ -14,7 +15,7 @@ import { HttpError, type Env } from "./types";
  * 本站只記發放紀錄；card_rewards.id 就是 Provider 的冪等鍵，同一筆紀錄不管送幾次都是同一把 key、同一個金額與帳號。
  *
  * 一張卡以 work_key 認（同 community_registration_usage）：下架重發、改版重審都是同一個作品，只給一次。
- * 「活動期間」看這個作品第一次登記的時間（跟每週額度同一個時鐘），不看何時過審。
+ * 活動資格看第一次上架與該版本的原始送件時間。新分級同樣以原始送件時間決定。
  *
  * 狀態機與 share_payouts 相同（見 campaign-payout.ts 的說明）：pending → paid／blocked_insufficient／failed；
  * 池不足 → paid／failed／cancelled；pending 在對帳查無且夠久之後 → cancelled。刻意不跟分享季共用程式：
@@ -35,10 +36,20 @@ const OPEN = ["pending", "blocked_insufficient"];
 type CampaignRow = {
   id: string; slug: string; title: string; starts_at: number; ends_at: number; payout_deadline: number | null; weekly_limit: number; public_days:number; reward: number; status: "draft" | "active";
   posters: string; timezone: string; banner_key: string | null; featured: number; featured_rank: number | null;
+  tier_starts_at: number | null; tier_weekly_limit: number | null; no_worldbook_discount: number | null; no_regex_discount: number | null;
 };
+function campaignTier(r: CampaignRow) {
+  if (r.tier_starts_at === null || r.tier_weekly_limit === null || r.no_worldbook_discount === null || r.no_regex_discount === null) return null;
+  return {
+    startsAt: r.tier_starts_at, weeklyLimit: r.tier_weekly_limit,
+    withoutWorldbook: r.reward - r.no_worldbook_discount,
+    withoutDisplayRules: r.reward - r.no_regex_discount,
+    withoutBoth: r.reward - r.no_worldbook_discount - r.no_regex_discount,
+  };
+}
 const campaignView = (r: CampaignRow) => ({
   id: r.id, slug: r.slug, title: JSON.parse(r.title) as Record<string, string>, startsAt: r.starts_at, endsAt: r.ends_at, payoutDeadline: r.payout_deadline,
-  posterUrls: posterUrls(JSON.parse(r.posters)), weeklyLimit: r.weekly_limit, publicDays:r.public_days, reward: r.reward, status: r.status, timezone: r.timezone, bannerUrl: imageUrl(r.banner_key), featured: r.featured === 1, featuredRank: r.featured_rank,
+  posterUrls: posterUrls(JSON.parse(r.posters)), weeklyLimit: r.weekly_limit, publicDays:r.public_days, reward: r.reward, status: r.status, timezone: r.timezone, bannerUrl: imageUrl(r.banner_key), featured: r.featured === 1, featuredRank: r.featured_rank, tier: campaignTier(r),
 });
 export type RewardCampaign = ReturnType<typeof campaignView>;
 
@@ -58,7 +69,9 @@ export const cardRewardSummary = (k: RewardCampaign, now: number) => ({
 });
 /** 公開活動頁：規則卡要的數字。 */
 export const cardRewardDetail = (k: RewardCampaign, now: number, deviceCapEffectiveAt: number | null = null) => ({
-  ...cardRewardSummary(k, now), payoutDeadline: k.payoutDeadline, reward: k.reward, publicDays: k.publicDays, weeklyLimit: k.weeklyLimit, normalWeeklyLimit: WEEKLY_LIMIT, deviceCapEffectiveAt,
+  ...cardRewardSummary(k, now), payoutDeadline: k.payoutDeadline, reward: k.reward, publicDays: k.publicDays,
+  weeklyLimit: k.tier && now >= k.tier.startsAt ? k.tier.weeklyLimit : k.weeklyLimit,
+  normalWeeklyLimit: WEEKLY_LIMIT, deviceCapEffectiveAt, ...(k.tier ? { tier: k.tier } : {}),
 });
 
 // ---- 誰該拿 -------------------------------------------------------------------
@@ -86,7 +99,7 @@ const PRE_REVIEW_LISTING = `(SELECT MIN(r.registered_at) FROM card_registrations
 const LISTED_AT = `COALESCE(MIN((SELECT MIN(s.decided_at) ${FIRST_LISTING}), ${PRE_REVIEW_LISTING}), (SELECT MIN(s.decided_at) ${FIRST_LISTING}), ${PRE_REVIEW_LISTING})`;
 /** 那一次上架是什麼時候送審的（資格的終點：活動結束前送審，之後才過審也算）。 */
 // 駁回改判為通過（0152）：改判單是同一次送審，送審時間看它改判的那張
-const LISTED_SUBMITTED = `(SELECT COALESCE((SELECT o.submitted_at FROM review_submissions o WHERE o.id = s.flip_of), s.submitted_at) ${FIRST_LISTING} ORDER BY s.decided_at LIMIT 1)`;
+const LISTED_SUBMITTED = `(SELECT COALESCE((SELECT o.submitted_at FROM review_submissions o WHERE o.id = s.flip_of), s.submitted_at) ${FIRST_LISTING} ORDER BY s.decided_at, s.rowid LIMIT 1)`;
 const LIVE = "('pending', 'blocked_insufficient', 'paid')";
 
 /**
@@ -95,19 +108,34 @@ const LIVE = "('pending', 'blocked_insufficient', 'paid')";
  * ?1 現在時間，?2 限定一張卡（NULL＝全部）。
  * 卡的 registered_at 是這張卡列第一次過審的時間，不早於第一次上架，所以先用最早的活動開始時間篩掉舊卡。
  */
-export const REWARD_ELIGIBLE = `SELECT x.card_id, x.source_role_id,x.author_num_id, x.names, x.work_key, x.member_id, x.listed_at, k.id AS campaign_id, k.slug, k.reward,k.public_days
-  FROM (SELECT cw.*, ${LISTED_AT} AS listed_at, ${LISTED_SUBMITTED} AS listed_submitted FROM (${CARD_BASE}
+export const REWARD_ELIGIBLE = `SELECT x.card_id, x.source_role_id,x.author_num_id, x.names, x.work_key, x.member_id, x.listed_at, k.id AS campaign_id, k.slug, k.public_days,
+    CASE WHEN x.listed_submitted >= k.tier_starts_at AND x.reward_features IS NULL THEN NULL
+         WHEN x.listed_submitted >= k.tier_starts_at THEN
+      k.reward - CASE WHEN x.reward_features & ${REWARD_WORLDBOOK} THEN 0 ELSE k.no_worldbook_discount END
+               - CASE WHEN x.reward_features & ${REWARD_DISPLAY_RULE} THEN 0 ELSE k.no_regex_discount END
+    ELSE k.reward END AS calculated_reward, x.reward_features,
+    (x.listed_submitted >= k.tier_starts_at AND x.reward_features IS NULL) AS missing_reward_features,
+    x.original_submission_id, (x.listed_submitted >= k.tier_starts_at) AS tier_applies
+  FROM (SELECT cw.*,
+    COALESCE(MIN(first_approval.decided_at, ${PRE_REVIEW_LISTING}), first_approval.decided_at, ${PRE_REVIEW_LISTING}) AS listed_at,
+    COALESCE(original.submitted_at, first_approval.submitted_at) AS listed_submitted,
+    COALESCE(original.reward_features, first_approval.reward_features) AS reward_features,
+    COALESCE(original.id, first_approval.id) AS original_submission_id
+    FROM (${CARD_BASE}
     AND c.status = 'approved' AND c.board_hidden = 0 AND c.public_blocked = 0 AND (?2 IS NULL OR c.id = ?2)
     AND NOT EXISTS(SELECT 1 FROM managed_work_access policy WHERE policy.provider=c.provider AND policy.source_role_id=c.source_role_id
       AND (policy.access<>'public' OR policy.restriction<>'none' OR policy.sync_state<>'complete' OR policy.moderation_revision<>policy.confirmed_moderation_revision))
-    AND c.registered_at >= (SELECT MIN(starts_at) FROM card_reward_campaigns WHERE status = 'active')) cw) x
+    AND c.registered_at >= (SELECT MIN(starts_at) FROM card_reward_campaigns WHERE status = 'active')) cw
+    LEFT JOIN review_submissions first_approval ON first_approval.id = (SELECT s.id ${FIRST_LISTING} ORDER BY s.decided_at, s.rowid LIMIT 1)
+    LEFT JOIN review_submissions original ON original.id = first_approval.flip_of) x
   JOIN card_reward_campaigns k ON k.status = 'active' AND k.starts_at <= x.listed_at AND k.ends_at > x.listed_submitted AND (k.payout_deadline IS NULL OR k.payout_deadline > ?1)
   WHERE x.member_id IS NOT NULL`;
 export const DUE = `${REWARD_ELIGIBLE}
     AND NOT EXISTS (SELECT 1 FROM card_rewards r WHERE r.work_key = x.work_key AND r.status IN ${LIVE})
     AND NOT EXISTS (SELECT 1 FROM card_rewards r WHERE r.card_id = x.card_id AND r.status IN ${LIVE})`;
 
-type Due = { source_role_id:string;public_days:number;card_id: number; author_num_id: number; names: string; work_key: string; member_id: string; listed_at: number; campaign_id: string; slug: string; reward: number };
+type Due = { source_role_id:string;public_days:number;card_id: number; author_num_id: number; names: string; work_key: string; member_id: string; listed_at: number; campaign_id: string; slug: string; calculated_reward: number | null;
+  original_submission_id: string; reward_features: number | null; tier_applies: 0 | 1 | null; missing_reward_features: 0 | 1 | null };
 
 // ---- 發放紀錄 -----------------------------------------------------------------
 
@@ -182,6 +210,24 @@ async function settle(x: Payer, r: Row, res: PayResult, op: string, rejectFails:
 
 const isUnique = (e: unknown) => /UNIQUE constraint failed: card_rewards\./.test(String(e));
 
+/** 滾動發布可能留下舊 Worker 封存但未記啟用狀態的卡。只能從同一個封存版補證據。 */
+async function recoverRewardFeatures(x: Payer, due: Due): Promise<void> {
+  const db = x.env.DB;
+  try {
+    const revision = await db.prepare(`SELECT hosted_revision_id FROM hosting_versions
+      WHERE submission_id = ? AND provider = 'harbor' AND card_id = ?`)
+      .bind(due.original_submission_id, due.card_id).first<{ hosted_revision_id: string | null }>();
+    if (!revision?.hosted_revision_id) throw new Error("missing_sealed_revision");
+    const settings = await upstream.readSealedForReview(x.env, revision.hosted_revision_id, "harbor");
+    await db.prepare("UPDATE review_submissions SET reward_features = ? WHERE id = ? AND reward_features IS NULL")
+      .bind(cardRewardFeatures(settings), due.original_submission_id).run();
+  } catch {
+    await bumpOp(db, "card_reward_tier", "evidence", "unavailable");
+    throw new HttpError(503, "card_reward_evidence_unavailable");
+  }
+  await bumpOp(db, "card_reward_tier", "evidence", "recovered");
+}
+
 /** 發一張卡的獎勵：確認該發，開一筆 pending（同一個作品同時只能有一筆），再送 Provider。 */
 export async function requestReward(x: Payer, cardId: number, op: string): Promise<RewardView> {
   const db = x.env.DB, now = x.now();
@@ -195,18 +241,26 @@ export async function requestReward(x: Payer, cardId: number, op: string): Promi
   const again = await replay();
   if (again) return again;
 
-  const due = await db.prepare(DUE).bind(now, cardId).first<Due>();
+  let due = await db.prepare(DUE).bind(now, cardId).first<Due>();
   if (!due) throw new HttpError(409, "card_reward_not_due");
   if (!x.service) await notSelf(db, x.memberId, due.member_id, due.author_num_id);
+  if (due.missing_reward_features === 1) {
+    await recoverRewardFeatures(x, due);
+    due = await db.prepare(DUE).bind(now, cardId).first<Due>();
+    if (!due) throw new HttpError(409, "card_reward_not_due");
+    if (!x.service) await notSelf(db, x.memberId, due.member_id, due.author_num_id);
+  }
+
+  if (due.calculated_reward === null) throw new HttpError(503, "card_reward_evidence_unavailable");
 
   const id = crypto.randomUUID();
   let inserted = 0;
   try {
     const [ins] = await db.batch([
-      db.prepare(`INSERT INTO card_rewards (id, campaign_id, work_key, card_id, member_id, recipient_account_no, amount, status, requested_by, attempts, created_at, updated_at,retention_role_id,public_days)
-        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, 1, ?, ?,?,?)`)
-        .bind(id, due.campaign_id, due.work_key, due.card_id, due.member_id, due.author_num_id, due.reward, x.memberId, now, now,due.source_role_id,due.public_days),
-      auditStmtIfChanged(db, { subjectKind: "card_reward", subjectId: id, actorMemberId: x.service ? null : x.memberId, actorKind: x.service ? "system" : "human", action: "request", after: { cardId, amount: due.reward }, operationId: op, now }),
+      db.prepare(`INSERT INTO card_rewards (id, campaign_id, work_key, card_id, member_id, recipient_account_no, amount, status, requested_by, attempts, created_at, updated_at,retention_role_id,public_days,tier_aware)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'pending', ?, 1, ?, ?,?,?,1)`)
+        .bind(id, due.campaign_id, due.work_key, due.card_id, due.member_id, due.author_num_id, due.calculated_reward, x.memberId, now, now,due.source_role_id,due.public_days),
+      auditStmtIfChanged(db, { subjectKind: "card_reward", subjectId: id, actorMemberId: x.service ? null : x.memberId, actorKind: x.service ? "system" : "human", action: "request", after: { cardId, amount: due.calculated_reward }, operationId: op, now }),
     ]);
     inserted = ins!.meta.changes;
   } catch (e) {
@@ -216,6 +270,11 @@ export async function requestReward(x: Payer, cardId: number, op: string): Promi
     throw e;
   }
   if (!inserted) throw new HttpError(409, "card_reward_in_progress");
+  if (due.tier_applies === 1 && due.reward_features !== null) {
+    const tier = ["neither", "worldbook_only", "display_rules_only", "both"] as const;
+    const outcome = tier[due.reward_features];
+    if (outcome) await bumpOp(db, "card_reward_tier", "allocate", outcome);
+  }
   const row = (await load(db, id))!;
   await settle(x, row, await send(x, row), op, true, "payout");
   return current(db, id);
@@ -342,12 +401,12 @@ const cardName = (names: string) => {
 /** 待發放（應用管理員）：舊的在前，每頁 20 筆。作者只以 handle 出現，不回成員 id 與收款帳號。 */
 export async function listDue(db: D1Database, page: number, now: number) {
   const [total, rows] = await db.batch([
-    db.prepare(`SELECT count(*) AS n FROM (${DUE})`).bind(now, null),
-    db.prepare(`SELECT d.*, m.handle FROM (${DUE}) d JOIN members m ON m.id = d.member_id ORDER BY d.listed_at, d.card_id LIMIT ?3 OFFSET ?4`).bind(now, null, PAGE, (page - 1) * PAGE),
+    db.prepare(`SELECT count(*) AS n FROM (${DUE}) WHERE calculated_reward IS NOT NULL`).bind(now, null),
+    db.prepare(`SELECT d.*, m.handle FROM (${DUE}) d JOIN members m ON m.id = d.member_id WHERE d.calculated_reward IS NOT NULL ORDER BY d.listed_at, d.card_id LIMIT ?3 OFFSET ?4`).bind(now, null, PAGE, (page - 1) * PAGE),
   ]);
   return {
     total: (total!.results[0] as { n: number }).n,
-    items: (rows!.results as (Due & { handle: string })[]).map((d) => ({ cardId: d.card_id, cardName: cardName(d.names), campaignSlug: d.slug, author: { handle: d.handle }, listedAt: d.listed_at, amount: d.reward })),
+    items: (rows!.results as (Due & { handle: string })[]).map((d) => ({ cardId: d.card_id, cardName: cardName(d.names), campaignSlug: d.slug, author: { handle: d.handle }, listedAt: d.listed_at, amount: d.calculated_reward })),
   };
 }
 

@@ -94,6 +94,33 @@ describe("遷移 0097：第一期延長一個月", () => {
   });
 });
 
+describe("遷移 0165：十二月創作季", () => {
+  it("只設定正式活動列，保留上期資料；兩條 detail 路徑反映同一份設定", async () => {
+    const original = env.DB.prepare(`INSERT INTO card_reward_campaigns
+      (id, slug, starts_at, ends_at, weekly_limit, reward, status, created_at, updated_at)
+      VALUES ('creator-season-1', 'creator-season', ?, ?, 6, 20000, 'active', 0, 0)`).bind(START, EXTENDED_END);
+    await original.run();
+    await campaign({endsAt:EXTENDED_END});
+    const migration = (env.TEST_MIGRATIONS as { name: string; queries: string[] }[]).find((x) => x.name.startsWith("0165_"))!;
+    const config = migration.queries.filter(q => q.includes("creator-season-1"));
+    expect(config).toHaveLength(2);
+    for (let i = 0; i < 2; i++) await env.DB.batch(config.map(q => env.DB.prepare(q)));
+    const end = Date.UTC(2026, 11, 31, 16);
+    const row = await env.DB.prepare("SELECT ends_at, weekly_limit, tier_starts_at, tier_weekly_limit, payout_deadline, public_days FROM card_reward_campaigns WHERE id='creator-season-1'").first();
+    expect(row).toEqual({ends_at:end,weekly_limit:6,tier_starts_at:EXTENDED_END,tier_weekly_limit:3,payout_deadline:null,public_days:30});
+    expect(await env.DB.prepare("SELECT ends_at, tier_starts_at FROM card_reward_campaigns WHERE id<>'creator-season-1'").first()).toEqual({ends_at:EXTENDED_END,tier_starts_at:null});
+    expect(await env.DB.prepare("SELECT count(*) AS n FROM audit_log WHERE operation_id='creator-december-20261130'").first()).toEqual({n:1});
+    for (const route of ["campaigns","card-rewards"]) {
+      const res = await SELF.fetch(`https://c.test/v1/${route}/creator-season`);
+      expect(res.status).toBe(200);
+      expect(await res.json()).toMatchObject({
+        endsAt:end,reward:20000,timezone:"Asia/Taipei",
+        tier:{startsAt:EXTENDED_END,weeklyLimit:3,withoutWorldbook:15000,withoutDisplayRules:17000,withoutBoth:12000},
+      });
+    }
+  });
+});
+
 describe("台北時間換算", () => {
   it("第一期的起訖在台北是 10-17 00:00 與 11-01 00:00，延長後到 12-01 00:00", () => {
     const fmt = (t: number) => new Date(t).toLocaleString("sv-SE", { timeZone: "Asia/Taipei" });
@@ -111,6 +138,22 @@ describe("活動期間的每週額度", () => {
     expect(await weeklyLimitAt(env.DB, START)).toBe(6);
     expect(await weeklyLimitAt(env.DB, END - 1)).toBe(6);
     expect(await weeklyLimitAt(env.DB, END)).toBe(3);
+  });
+
+  it("十二月生效時同一週由 6 改為 3，沿用本週用量，活動結束邊界不含", async () => {
+    const boundary = Date.UTC(2026, 10, 30, 16);
+    const end = Date.UTC(2026, 11, 31, 16);
+    await campaign({endsAt:end});
+    await env.DB.prepare("UPDATE card_reward_campaigns SET tier_starts_at=?, tier_weekly_limit=3, no_worldbook_discount=5000, no_regex_discount=3000").bind(boundary).run();
+    for (const r of ["early1","early2","early3","early4"]) expect(await accepted(r, boundary - 1)).toBe(true);
+    expect(await weeklyLimitAt(env.DB, boundary - 1)).toBe(6);
+    expect(await weeklyLimitAt(env.DB, boundary)).toBe(3);
+    expect(await accepted("blocked", boundary)).toBe(false);
+    expect(await weeklyLimitAt(env.DB, end - 1)).toBe(3);
+    expect(await weeklyLimitAt(env.DB, end)).toBe(3);
+    const next = weekWindow(boundary).end;
+    for (const r of ["next1","next2","next3"]) expect(await accepted(r, next)).toBe(true);
+    expect(await accepted("fourth", next)).toBe(false);
   });
 
   it("草稿活動不算", async () => {
