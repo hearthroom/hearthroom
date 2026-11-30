@@ -1,0 +1,19 @@
+{
+  "tier": "feature",
+  "audience": "everyone",
+  "try": "/library",
+  "title": {
+    "zh-Hant": "DeepSeek 的曙光線路在離峰時段半價，模型設定會標出目前時段。",
+    "zh-Hans": "DeepSeek 的曙光线路在闲时半价，模型设置会标出当前时段。",
+    "en": "DeepSeek Dawn lanes cost half during off-peak hours, and model settings show the current period.",
+    "ja": "DeepSeek の曙光回線はオフピーク時間帯が半額になり、モデル設定で現在の時間帯がわかります。",
+    "ko": "DeepSeek 여명 회선은 오프피크 시간대에 반값이며, 모델 설정에서 현재 시간대를 볼 수 있어요."
+  },
+  "body": {
+    "zh-Hant": "線路詳情列出尖峰與離峰的價格，以及下次轉換的時間。",
+    "zh-Hans": "线路详情列出高峰与闲时的价格，以及下次切换的时间。",
+    "en": "Lane details list peak and off-peak prices and when the next switch happens.",
+    "ja": "回線の詳細にピークとオフピークの料金と、次に切り替わる時刻が表示されます。",
+    "ko": "회선 상세에서 피크와 오프피크 요금, 다음 전환 시각을 확인할 수 있어요."
+  }
+}
