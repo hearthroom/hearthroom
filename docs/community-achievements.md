@@ -105,7 +105,7 @@ The routine refresh reads 8 members every 3 minutes, so each member is re-read a
 
 Observability: `hearthroom_badge_stats_total{operation="self",outcome="success"|"pending"|"error"|"throttled"}`. Verify with `sum by (outcome) (increase(hearthroom_badge_stats_total{operation="self"}[1h]))`; compare Harbor `harbor_badge_exploration_reads_total` before and after. MCP is not applicable, as for the rest of the badge wall.
 
-## Achievement batch 1 (migration 0165)
+## Achievement batch 1 (migration 0166)
 
 Owner decision 2026-11-23, from the revised achievement table. Existing badges keep their keys, thresholds and awards; seventeen are renamed in five locales and fifteen definitions are added.
 
@@ -128,7 +128,7 @@ Harbor turn counts arrive through the existing badge statistics refresh, which c
 
 Cost, measured read-only on production D1 on 2026-11-23: the owner wall's favorites count reads about 2,900 rows (previously 2,700) because the query starts from the owner's cards; the hourly sweep reads about 45,000 more rows than before (favorites 58k, comments 14k, likes 4k, followers 3k, the two turn ladders 9k each). MCP is not applicable, as for the rest of the badge wall. Observability is unchanged: awards land as `community_awards` rows with `source='metric-v1'`.
 
-## Achievement batches 2 and 3 (migration 0166)
+## Achievement batches 2 and 3 (migration 0167)
 
 Owner decision 2026-11-30, from the same revised table; released together with batch 1. Twenty-five definitions are added; every new badge from batches 1–3 pays 0 credits (`REWARD_BY_KEY`) until the owner sets amounts, and still carries achievement points by rarity.
 
