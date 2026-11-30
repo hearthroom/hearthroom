@@ -41,6 +41,8 @@ export default defineConfig(({ mode }) => ({
   test: {
     environment: "happy-dom",
     include: ["test/**/*.test.ts"],
+    // 私倉 Linux runner 的編輯器還原與存檔用例曾超過 5 秒。
+    ...(process.env.HEARTHROOM_PRIVATE_RELEASE_TESTS === "1" ? { testTimeout: 15_000 } : {}),
     // setup-storage 說明了為什麼需要它：Node 自己帶的 localStorage 會蓋過 happy-dom 的。
     setupFiles: ["./test/setup-storage.ts"],
   },

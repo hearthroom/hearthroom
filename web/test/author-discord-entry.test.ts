@@ -466,7 +466,9 @@ describe("AuthorDiscordEntry (.btn--discord + .join__hint) across MyCardsPage an
       const fixture = join(dir, "fixture.html");
       writeFileSync(fixture, `<!doctype html><meta charset="utf-8"><script>window.results=[]</script>${frames.join("")}<pre id="result"></pre>`);
       clean = false;
-      const run = await readNativeFixture(chrome!, fixture, { profile: join(dir, "profile"), ready: "(()=>{try{return JSON.parse(document.querySelector('#result')?.textContent||'[]').length>=40}catch{return false}})()", timeout: 30000 });
+      // Chrome 冷啟動會消耗同一份 CDP attach 與頁面讀取的預算。
+      const timeout = process.env.HEARTHROOM_PRIVATE_RELEASE_TESTS === "1" ? 45_000 : 30_000;
+      const run = await readNativeFixture(chrome!, fixture, { profile: join(dir, "profile"), ready: "(()=>{try{return JSON.parse(document.querySelector('#result')?.textContent||'[]').length>=40}catch{return false}})()", timeout });
       clean = true;
       expect(run.error, run.stderr).toBeUndefined();
       expect(run.status, run.stderr).toBe(0);

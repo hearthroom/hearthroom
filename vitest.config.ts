@@ -38,5 +38,7 @@ export default defineConfig({
     // 不限定範圍的話這裡會把它掃進來，然後在 workerd 裡解不開 @/ 別名而爆掉。
     include: ["test/**/*.test.ts"],
     setupFiles: ["./test/apply-migrations.ts"],
+    // 私倉 Linux runner 的跨路由與排名維護整合測試曾超過 5 秒。
+    ...(process.env.HEARTHROOM_PRIVATE_RELEASE_TESTS === "1" ? { testTimeout: 15_000 } : {}),
   },
 });
