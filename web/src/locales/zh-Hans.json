@@ -6434,7 +6434,7 @@
   "quality.loadFailed": "数据加载不了",
   "quality.retry": "重试",
   "creator.subtitleTier": "每张审核通过的卡，最高送你 {credits} 积分",
-  "creator.leadTier": "{site}才刚开张，卡还不够我玩啦～把你写的作品带来嘛，在别的平台发过的也算！每过审一张，最高送你 {credits} 积分，有世界书和显示规则就拿满。",
+  "creator.leadTier": "{site}才刚开张，卡还不够我玩啦～把你写的作品带来嘛，在别的平台发过的也算！每过审一张，最高送你 {credits} 积分。",
   "creator.rules.labelTier": "每张过审的卡最高",
   "creator.rules.tier": "{at}起提交的卡按内容给分：世界书和显示规则都有 {full} 积分；没有世界书 {noWorldbook} 积分；没有显示规则 {noRules} 积分；两样都没有 {none} 积分",
   "creator.rules.limitFrom": "{at}起每周能提交 {limit} 张",

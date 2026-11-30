@@ -6434,13 +6434,13 @@
   "quality.loadFailed": "데이터를 불러오지 못했어요",
   "quality.retry": "다시 시도",
   "creator.subtitleTier": "심사를 통과한 카드 1장당 최대 {credits}⁠포인트",
-  "creator.leadTier": "{site}가 막 문을 열어서 아직 카드가 모자라~ 네 작품 가져와 줘. 다른 데 올렸던 것도 괜찮아! 심사를 통과하면 한 장에 최대 {credits}⁠포인트, 월드북과 표시 규칙이 있으면 전액이야.",
+  "creator.leadTier": "{site}가 막 문을 열어서 아직 카드가 모자라~ 네 작품 가져와 줘. 다른 데 올렸던 것도 괜찮아! 심사를 통과하면 한 장에 최대 {credits}⁠포인트 줄게.",
   "creator.rules.labelTier": "심사 통과 카드 1장당 최대",
-  "creator.rules.tier": "{at}부터 제출한 카드는 내용에 따라 지급: 월드북과 표시 규칙 모두 {full}⁠포인트 / 월드북 없음 {noWorldbook}⁠포인트 / 표시 규칙 없음 {noRules}⁠포인트 / 둘 다 없음 {none}⁠포인트",
-  "creator.rules.limitFrom": "{at}부터 일주일에 {limit}장",
+  "creator.rules.tier": "{at}부터 제출한 카드는 내용에 따라 지급: 세계관과 표시 규칙 모두 있음 {full}⁠포인트 / 세계관 없음 {noWorldbook}⁠포인트 / 표시 규칙 없음 {noRules}⁠포인트 / 둘 다 없음 {none}⁠포인트",
+  "creator.rules.limitFrom": "{at}부터 일주일에 {limit}장 제출 가능",
   "creator.rules.calcTier": "한 주에 {limit}장 모두 최대 = {total}⁠포인트",
-  "mine.campaign.publishRewardTier": "{end}까지 제출한 카드는 심사를 통과하면 장당 최대 {credits}⁠포인트, 월드북과 표시 규칙 유무에 따라 달라요.",
-  "editor.publish.rewardTier": "직접 만든 작품을 {end}까지 제출하면 심사 통과 후 최대 {credits}⁠포인트, 월드북과 표시 규칙 유무에 따라 달라요.",
+  "mine.campaign.publishRewardTier": "{end}까지 제출한 카드는 심사를 통과하면 세계관과 표시 규칙 유무에 따라 장당 최대 {credits}⁠포인트를 드려요.",
+  "editor.publish.rewardTier": "직접 만든 작품을 {end}까지 제출하면 심사 통과 후 세계관과 표시 규칙 유무에 따라 최대 {credits}⁠포인트를 드려요.",
   "campaign.page.creatorLinkTier": "창작 시즌도 진행 중: 심사를 통과한 작품 1장당 최대 {credits}⁠포인트",
   "creator.how.step3DescTier": "장당 최대 {credits}⁠포인트, 지갑에서 확인할 수 있어요"
 }
