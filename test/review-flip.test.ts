@@ -13,6 +13,7 @@ import { enrollWorkAccess } from "../src/work-policy";
 import { startFlip } from "../src/review-flip";
 import { opsMetrics } from "../src/ops-metrics";
 import { upstream } from "../src/upstream";
+import { cardRewardTransport } from "../src/card-reward-service";
 
 // 駁回改判為通過（ui-flip-approve.md v20）：管理員對誤駁回的單用同一個送審版本開改判單，由他自己領著走正常核准。
 // 作者在通過前什麼都看不到；撤回改判維持原本的駁回、不通知作者。
@@ -74,6 +75,35 @@ const versionOf = async (original: string) => (await env.DB.prepare("SELECT subm
 const mine = (id: string) => SELF.fetch(`https://c.test/v1/mine/reviews/${id}`, { headers: bearer("author") });
 /** 審核頁核准改判單：AI 不判改判單，定案來源是「無 AI 對照」，帶這次的決定 */
 const approveTwoStage = async (id: string, token = "mgr") => act(id, "stamp", token, { finalSource: "human_no_ai", verdict: "approve" });
+
+describe("改判為通過：創作季獎勵", () => {
+  it("封存版本轉到改判單後，仍可補記原送審證據並依新規發放", async () => {
+    const boundary = Date.now() - 1000;
+    await env.DB.prepare(`INSERT INTO card_reward_campaigns
+      (id,slug,starts_at,ends_at,weekly_limit,reward,status,created_at,updated_at,tier_starts_at,tier_weekly_limit,no_worldbook_discount,no_regex_discount)
+      VALUES ('december','creator-season',?,?,6,20000,'active',0,0,?,3,5000,3000)`)
+      .bind(boundary - 1000,boundary + 60_000,boundary).run();
+    const {original,cardId} = await rejected();
+    await env.DB.prepare("UPDATE review_submissions SET reward_features=NULL, submitted_at=? WHERE id=?").bind(boundary,original).run();
+    const id = await started(original);
+    const {claim_generation: generation} = (await env.DB.prepare("SELECT claim_generation FROM review_submissions WHERE id=?")
+      .bind(id).first<{claim_generation:string}>())!;
+    generations.set(id + "mgr", generation);
+    const token = vi.spyOn(cardRewardTransport,"token").mockResolvedValue("service-test");
+    const pay = vi.spyOn(upstream,"payCampaign").mockResolvedValue({kind:"paid",entryId:"synthetic-entry",paidAt:"2026-12-01T00:00:00Z",replayed:false});
+    try {
+      const response = await approveTwoStage(id);
+      expect(response.status).toBe(200);
+      expect(await versionOf(original)).toEqual([{submission_id:id,state:"approved"}]);
+      expect(await env.DB.prepare("SELECT reward_features FROM review_submissions WHERE id=?").bind(original).first()).toEqual({reward_features:1});
+      expect(await env.DB.prepare("SELECT status,amount FROM card_rewards WHERE card_id=?").bind(cardId).first()).toEqual({status:"paid",amount:17000});
+      expect(pay).toHaveBeenCalledTimes(1);
+    } finally {
+      token.mockRestore();
+      pay.mockRestore();
+    }
+  });
+});
 
 describe("改判為通過：發起", () => {
   it("不能改判別人的駁回；驗證輸入、冪等、稽核與指標", async () => {

@@ -115,12 +115,12 @@ export const REWARD_ELIGIBLE = `SELECT x.card_id, x.source_role_id,x.author_num_
                - CASE WHEN x.reward_features & ${REWARD_DISPLAY_RULE} THEN 0 ELSE k.no_regex_discount END
     ELSE k.reward END AS calculated_reward, x.reward_features,
     (x.listed_submitted >= k.tier_starts_at AND x.reward_features IS NULL) AS missing_reward_features,
-    x.original_submission_id, (x.listed_submitted >= k.tier_starts_at) AS tier_applies
+    x.original_submission_id, x.approval_id, (x.listed_submitted >= k.tier_starts_at) AS tier_applies
   FROM (SELECT cw.*,
     COALESCE(MIN(first_approval.decided_at, ${PRE_REVIEW_LISTING}), first_approval.decided_at, ${PRE_REVIEW_LISTING}) AS listed_at,
     COALESCE(original.submitted_at, first_approval.submitted_at) AS listed_submitted,
     COALESCE(original.reward_features, first_approval.reward_features) AS reward_features,
-    COALESCE(original.id, first_approval.id) AS original_submission_id
+    COALESCE(original.id, first_approval.id) AS original_submission_id, first_approval.id AS approval_id
     FROM (${CARD_BASE}
     AND c.status = 'approved' AND c.board_hidden = 0 AND c.public_blocked = 0 AND (?2 IS NULL OR c.id = ?2)
     AND NOT EXISTS(SELECT 1 FROM managed_work_access policy WHERE policy.provider=c.provider AND policy.source_role_id=c.source_role_id
@@ -135,7 +135,7 @@ export const DUE = `${REWARD_ELIGIBLE}
     AND NOT EXISTS (SELECT 1 FROM card_rewards r WHERE r.card_id = x.card_id AND r.status IN ${LIVE})`;
 
 type Due = { source_role_id:string;public_days:number;card_id: number; author_num_id: number; names: string; work_key: string; member_id: string; listed_at: number; campaign_id: string; slug: string; calculated_reward: number | null;
-  original_submission_id: string; reward_features: number | null; tier_applies: 0 | 1 | null; missing_reward_features: 0 | 1 | null };
+  original_submission_id: string; approval_id: string; reward_features: number | null; tier_applies: 0 | 1 | null; missing_reward_features: 0 | 1 | null };
 
 // ---- 發放紀錄 -----------------------------------------------------------------
 
@@ -214,9 +214,10 @@ const isUnique = (e: unknown) => /UNIQUE constraint failed: card_rewards\./.test
 async function recoverRewardFeatures(x: Payer, due: Due): Promise<void> {
   const db = x.env.DB;
   try {
+    // 改判核准會把同一個版本轉到新單。讀核准單的版本，證據仍記在原送審單。
     const revision = await db.prepare(`SELECT hosted_revision_id FROM hosting_versions
       WHERE submission_id = ? AND provider = 'harbor' AND card_id = ?`)
-      .bind(due.original_submission_id, due.card_id).first<{ hosted_revision_id: string | null }>();
+      .bind(due.approval_id, due.card_id).first<{ hosted_revision_id: string | null }>();
     if (!revision?.hosted_revision_id) throw new Error("missing_sealed_revision");
     const settings = await upstream.readSealedForReview(x.env, revision.hosted_revision_id, "harbor");
     await db.prepare("UPDATE review_submissions SET reward_features = ? WHERE id = ? AND reward_features IS NULL")

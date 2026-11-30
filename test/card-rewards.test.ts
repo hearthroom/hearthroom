@@ -230,6 +230,33 @@ describe("審核通過就發", () => {
     expect((await approve("r1", "admin-token")).reward).toMatchObject({ status: "paid" });
   });
 
+  it.each([
+    [-1, 17000],
+    [0, null],
+  ])("十二月活動結束前最後一毫秒可領，結束時刻不可領（偏移 %s）", async (offset, amount) => {
+    const boundary = Date.UTC(2026,10,30,16);
+    const end = Date.UTC(2026,11,31,16);
+    await env.DB.prepare("UPDATE card_reward_campaigns SET starts_at=?, ends_at=?, reward=20000, tier_starts_at=?, tier_weekly_limit=3,no_worldbook_discount=5000,no_regex_discount=3000")
+      .bind(boundary - 45 * DAY,end,boundary).run();
+    await submit("r1");
+    await env.DB.prepare("UPDATE review_submissions SET submitted_at=? WHERE kind='first'").bind(end + offset).run();
+    vi.setSystemTime(end + 1_000);
+    let reward;
+    try {
+      ({reward} = await approve("r1","mod-token"));
+      expect(await env.DB.prepare("SELECT decided_at AS at FROM review_submissions WHERE kind='first'").first()).toEqual({at:end + 1_000});
+    } finally {
+      vi.useRealTimers();
+    }
+    if (amount === null) {
+      expect(reward).toBeNull();
+      expect(pool.sent).toEqual([]);
+    } else {
+      expect(reward).toMatchObject({status:"paid",amount});
+      expect(pool.sent.map(x=>x.amount)).toEqual([amount]);
+    }
+  });
+
   it("活動結束後才送審的不發", async () => {
     await submit("r1");
     // 這次送審在活動結束之後
