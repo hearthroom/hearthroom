@@ -156,7 +156,7 @@ onBeforeUnmount(() => closeExact(false));
   .pstats__cell:nth-child(3) { box-shadow: inset 0 1px 0 var(--line); }
   .pstats__cell:nth-child(4) { box-shadow: inset 1px 1px 0 var(--line); }
 }
-/* 320 寬手機的兩欄格只剩約 90px：千萬級的「1234.5萬」用 24px 會折成兩行、整列變高，縮到 20px 並收一點左右留白 */
+/* 320 寬手機的兩欄格只剩約 90px：「999.9K」「99,999」這種六字元的值用 24px 會擠到邊，縮到 20px 並收一點左右留白 */
 @container (max-width: 300px) {
   .pstats__stat { padding-inline: var(--s-4); }
   .pstats__stat strong { font-size: 20px; }
