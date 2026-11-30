@@ -19737,6 +19737,26 @@
           }
         }
       },
+      "ChatTariff": {
+        "type": "object",
+        "required": [
+          "period",
+          "nextChangeAt"
+        ],
+        "properties": {
+          "period": {
+            "type": "string",
+            "enum": [
+              "peak",
+              "off_peak"
+            ]
+          },
+          "nextChangeAt": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
       "ModelVariant": {
         "type": "object",
         "description": "One selectable model/lane. Fields marked omitempty in the server are absent when zero/false/empty.",
@@ -19910,6 +19930,12 @@
           "providerDiscountPercent": {
             "type": "integer",
             "description": "Upstream provider's current discount in percent (no end date)."
+          },
+          "existingOnly": {
+            "type": "boolean"
+          },
+          "chatTariff": {
+            "$ref": "#/components/schemas/ChatTariff"
           },
           "laneAutoListed": {
             "type": "boolean",
