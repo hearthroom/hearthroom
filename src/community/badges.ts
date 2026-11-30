@@ -7,7 +7,7 @@ import { claimSummaries } from './badge-rewards';
 import { levelOf } from '../../shared/achievements';
 import { authorRankOf } from './achievement-board';
 import { MIN_SCORE_COUNT } from '../../shared/card-score';
-import { BADGE_ICONS, BADGE_CATEGORIES, FEATURED_LIMIT, type BadgeDefinition, type BadgeCollection, type CollectedBadge, type BadgeProgress, type BadgeSeries } from '../../shared/community-badges';
+import { BADGE_ICONS, BADGE_CATEGORIES, privateByDefault, FEATURED_LIMIT, type BadgeDefinition, type BadgeCollection, type CollectedBadge, type BadgeProgress, type BadgeSeries } from '../../shared/community-badges';
 export const ACTIVE_AWARD = "revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)";
 /** Members who joined before this instant earned the founding-member badge. */
 export const FOUNDER_CUTOFF = Date.UTC(2026, 9, 16,16);
@@ -63,8 +63,6 @@ const FEATURED_MODS=`workshops w JOIN cards c ON c.id=w.card_id LEFT JOIN member
  LEFT JOIN member_connections ac ON ac.provider=c.provider AND ac.external_id=CAST(c.author_num_id AS TEXT)
  WHERE w.author_member_id IS NOT NULL AND w.moderation_state='approved' AND w.owner_state='visible' AND w.install_count>=20
  AND w.author_member_id<>COALESCE(${OWNER},'')`;
-/** 作者分成（creator_earned_*）只給本人看：公開徽章牆不顯示，除非本人自己選為展示；跟消費類一樣不預設展示 */
-const privateByDefault=(b:{key:string;category:string})=>b.category==='spend'||b.key.startsWith('creator_earned_');
 type Metric = {
  /** value for one member; placeholders are the member id, or `now` then the member id when `timed` */
  one:string;
@@ -251,10 +249,10 @@ export async function badgeCollection(env:Env,member:string,publicOnly=false):Pr
  if(crossed.length)await env.DB.batch(crossed.map(key=>env.DB.prepare("INSERT OR IGNORE INTO community_awards(member_id,badge,source,created_at) VALUES (?,?,'metric-v1',?)").bind(member,key,now)));
  const active=items.filter(b=>b.state==='earned').map(b=>b.key);
  const apOf=(list:CollectedBadge[])=>list.filter(b=>b.state==='earned').reduce((sum,b)=>sum+(b.ap??0)*Math.max(1,b.count??1),0);
- const chosen:string[]=prefs?.featured_badges===null||prefs?.featured_badges===undefined?items.filter(b=>b.state==='earned'&&!privateByDefault(b)).map(b=>b.key).slice(0,FEATURED_LIMIT):JSON.parse(prefs.featured_badges);
+ const chosen:string[]=prefs?.featured_badges===null||prefs?.featured_badges===undefined?items.filter(b=>b.state==='earned'&&b.category!=='spend'&&!privateByDefault(b.key)).map(b=>b.key).slice(0,FEATURED_LIMIT):JSON.parse(prefs.featured_badges);
  const featured=chosen.filter(key=>active.includes(key)).slice(0,FEATURED_LIMIT);
  const authorRank=await authorRankOf(env,member).catch(()=>null);
- if(publicOnly){items=items.filter(b=>b.state==='earned'&&(!privateByDefault(b)||featured.includes(b.key)));const ap=apOf(items);return {items,featured,ap,level:levelOf(ap),authorRank};}
+ if(publicOnly){items=items.filter(b=>b.state==='earned'&&((b.category!=='spend'&&!privateByDefault(b.key))||featured.includes(b.key)));const ap=apOf(items);return {items,featured,ap,level:levelOf(ap),authorRank};}
  const ap=apOf(items);
  return {items,featured,public:!!prefs?.public_badges,ap,level:levelOf(ap),authorRank};
 }

@@ -6,6 +6,7 @@ import {badgeCollection,sweepMilestones} from '../src/community/badges';
 import {badgeAp,badgeRarity,badgeReward} from '../shared/badge-rarity';
 import {rankedMembers} from '../src/community/achievement-board';
 import {snapshotCache} from '../src/snapshot-cache';
+import {publicCommunityViews} from '../src/community/service';
 
 // 成就第二、三批（owner 2026-11-30）：作者的玩家數與被聊輪數、評分、好評的卡、作者返點、30日パス月數、擴充被公開展示。
 const DAY=86400000;
@@ -91,6 +92,11 @@ it('keeps author rebate badges off the public wall and the achievement board unl
  const earned=(await badgeCollection(env,author)).items.filter(b=>b.state==='earned');
  expect(earned.some(b=>b.key==='creator_earned_10k')).toBe(true);
  expect(board.order.find(x=>x.memberId===author)?.ap).toBe(earned.filter(b=>!b.key.startsWith('creator_earned_')).reduce((n,b)=>n+badgeAp(b),0));
+ // 留言、個人頁、卡片旁的公開身分：沒選過展示時預設也不帶作者返點與月卡
+ await env.DB.prepare("INSERT INTO community_awards(member_id,badge,source,created_at) VALUES (?,'supporter_month_1','metric-v1',1)").bind(author).run();
+ const identity=(await publicCommunityViews(env,[author])).get(author)?.badges??[];
+ expect(identity).toContain('creator_players_50');
+ expect(identity).not.toContain('creator_earned_10k');expect(identity).not.toContain('supporter_month_1');
  await env.DB.prepare('UPDATE community_preferences SET featured_badges=? WHERE member_id=?').bind(JSON.stringify(['creator_earned_10k']),author).run();
  expect((await badgeCollection(env,author,true)).items.map(b=>b.key)).toContain('creator_earned_10k');
 });
