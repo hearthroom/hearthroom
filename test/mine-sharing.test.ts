@@ -7,6 +7,7 @@ import {upstream,type MyRole} from '../src/upstream';
 import {mineCache} from '../src/mine';
 import {opsMetrics} from '../src/ops-metrics';
 import {policyOperationId} from '../src/work-policy';
+import {FLIP_HIDDEN} from '../src/review';
 
 beforeEach(resetDb);afterEach(()=>{vi.restoreAllMocks();restoreUpstream();});
 async function fixture(count=30){
@@ -22,8 +23,8 @@ async function fixture(count=30){
  });
  return {member,roles,views,lists,network};
 }
-async function request(query='',enabled=true){
- const context=createExecutionContext();const res=await worker.fetch(new Request('https://c.test/v1/me/cards'+query,{headers:{Authorization:'Bearer owner'}}),{...env,HOSTING_SERVICE_KEY:'fixture-issuer',WORK_SHARING_ENABLED:enabled?'true':'false'},context);
+async function request(query='',enabled=true,db: D1Database=env.DB){
+ const context=createExecutionContext();const res=await worker.fetch(new Request('https://c.test/v1/me/cards'+query,{headers:{Authorization:'Bearer owner'}}),{...env,DB:db,HOSTING_SERVICE_KEY:'fixture-issuer',WORK_SHARING_ENABLED:enabled?'true':'false'},context);
  await waitOnExecutionContext(context);return res;
 }
 it('keeps the unfiltered inventory available while a first publication bind is unconfirmed', async () => {
@@ -224,4 +225,80 @@ it('marks a card under re-review on every sharing list path, without the reason'
   expect(JSON.stringify(body)).not.toContain('疑似盜用');
   expect((body.items.find(i=>i.roleId===roles[0].roleId) as {workVisibility?:{update?:string}}).workVisibility?.update).not.toBe('pending');
  }
+});
+
+
+it.each([false, true])('loads only requested author review histories with analyzed statistics=%s', async analyzed => {
+  const {member, roles} = await fixture(4);
+  const [source, alias, tied] = roles.map(row => row.roleId);
+  await env.DB.prepare(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<2400)
+    INSERT INTO review_submissions(id,card_id,provider,source_role_id,kind,status,submitted_at)
+    SELECT 'unrelated-'||i,100000+i,'harbor','unrelated-source-'||i,'first','approved',i FROM n`).run();
+
+  const submission = (id: string, roleId: string, status: string, time: number,
+    flipOf: string | null = null, provider = 'harbor') =>
+    env.DB.prepare(`INSERT INTO review_submissions
+      (id,card_id,provider,source_role_id,kind,status,submitted_at,decided_at,note,flip_of)
+      VALUES (?,100001,?,?,'first',?,?,?,?,?)`).bind(id,provider,roleId,status,time,time,`note ${id}`,flipOf);
+  await env.DB.batch([
+    submission('approved',source,'approved',10),
+    submission('corrected',alias,'rejected',20,'approved'),
+    submission('hidden',source,'pending',30,'approved'),
+    submission('tie-first',tied,'pending',20),
+    submission('tie-last',tied,'rejected',20),
+    submission('foreign',source,'rejected',40,null,'lunatalk'),
+  ]);
+  await env.DB.prepare('INSERT INTO works VALUES(?,?,?,?,?)').bind('work',member,'harbor',source,0).run();
+  await env.DB.prepare(`INSERT INTO hosting_versions
+    (version_id,work_id,member_id,operation_id,source_role_id,provider,created_at,submission_id,state)
+    VALUES ('version','work',?,'op',?,'harbor',20,'corrected','approved')`).bind(member,source).run();
+  await env.DB.prepare(`INSERT INTO review_corrections
+    (operation_id,submission_id,actor_member_id,actor_role,note,original_decided_at,created_at,state)
+    VALUES ('correction','corrected',?,'admin','fixture',10,20,'complete')`).bind(member).run();
+  if (analyzed) await env.DB.exec('ANALYZE');
+
+  const samples: {sql:string; values:unknown[]; rows:unknown[]; reads:number}[] = [];
+  const wrapDb = <T extends D1Database | D1DatabaseSession>(db:T):T => new Proxy(db, {get(target,key) {
+    if (key === 'withSession' && 'withSession' in target) {
+      return (constraint?:string) => wrapDb(target.withSession(constraint));
+    }
+    if (key !== 'prepare') {
+      const value = Reflect.get(target,key);
+      return typeof value === 'function' ? value.bind(target) : value;
+    }
+    return (sql: string) => {
+      const statement = target.prepare(sql);
+      if (!sql.includes('AS ever_public') || !sql.includes('ROW_NUMBER()')) return statement;
+      return {bind: (...values:unknown[]) => ({all: async () => {
+        const result = await statement.bind(...values).all();
+        samples.push({sql, values, rows:result.results, reads:result.meta.rows_read});
+        return result;
+      }})};
+    };
+  }});
+
+  const response = await request('?access=nonpublic&pageSize=4',true,wrapDb(env.DB));
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({items:[
+    {roleId:source,workVisibility:{everPublic:true,review:'rejected',reviewId:'corrected'}},
+    {roleId:alias,workVisibility:{everPublic:false,review:'none'}},
+    {roleId:tied,workVisibility:{everPublic:false,review:'rejected',reviewId:'tie-last'}},
+    {roleId:roles[3].roleId,workVisibility:{everPublic:false,review:'none'}},
+  ]});
+  expect(samples).toHaveLength(1);
+  const [sample] = samples;
+  const old = await env.DB.prepare(`SELECT * FROM (
+    SELECT s.id,s.kind,s.status,s.note,s.submitted_at,s.decided_at,s.reject_reasons,s.approve_suggestions,
+      COALESCE(v.source_role_id,s.source_role_id) AS source,
+      ROW_NUMBER() OVER(PARTITION BY COALESCE(v.source_role_id,s.source_role_id) ORDER BY s.submitted_at DESC,s.rowid DESC) AS n,
+      MAX(CASE WHEN s.status='approved' THEN 1 ELSE 0 END) OVER(PARTITION BY COALESCE(v.source_role_id,s.source_role_id)) AS ever_public
+    FROM review_submissions s LEFT JOIN hosting_versions v ON v.submission_id=s.id
+    WHERE s.provider='harbor' AND COALESCE(v.source_role_id,s.source_role_id) IN(SELECT value FROM json_each(?))
+      AND NOT ${FLIP_HIDDEN('s')}) WHERE n=1`).bind(...sample.values).all();
+  expect(sample.rows).toEqual(old.results);
+  const plan = await env.DB.prepare('EXPLAIN QUERY PLAN '+sample.sql).bind(...sample.values).all<{detail:string}>();
+  console.log('Owner review batch rows read', {analyzed, baseline:old.meta.rows_read, optimized:sample.reads});
+  expect(sample.reads).toBeLessThan(old.meta.rows_read / 10);
+  expect(plan.results.map(row=>row.detail).join('\n')).toContain('idx_owner_review_submissions_source');
+  expect(plan.results.map(row=>row.detail).join('\n')).toContain('idx_owner_review_hosting_source');
 });

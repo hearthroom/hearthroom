@@ -127,15 +127,28 @@ async function ownerVisibilityBatch(env:Env,sources:string[],token:string,allowU
   return firstBindUnconfirmed||savedEpochAdvanced(provider[i],local)?[local.work_id]:[];
  });
  if(refresh.length){await refreshWorkAccess(env,refresh.length,[],refresh);provider=await workPolicyGateway.owners(env,'harbor',sources,token);}
+ // A hosting version is authoritative for the source. Seek that branch first and
+ // use the submission source only when no version exists for the submission.
  const [cards,policyMap,reviews,moderation]=await Promise.all([
   env.DB.prepare("SELECT * FROM cards WHERE provider='harbor' AND source_role_id IN(SELECT value FROM json_each(?))").bind(ids).all<CardRow>(),
   refresh.length?readLocalHarborPolicies(env.DB,sources):prior,
-  env.DB.prepare(`SELECT * FROM (SELECT s.id,s.kind,s.status,s.note,s.submitted_at,s.decided_at,s.reject_reasons,s.approve_suggestions,
-   COALESCE(v.source_role_id,s.source_role_id) AS source,
-   ROW_NUMBER() OVER(PARTITION BY COALESCE(v.source_role_id,s.source_role_id) ORDER BY s.submitted_at DESC,s.rowid DESC) AS n,
-   MAX(CASE WHEN s.status='approved' THEN 1 ELSE 0 END) OVER(PARTITION BY COALESCE(v.source_role_id,s.source_role_id)) AS ever_public
-   FROM review_submissions s LEFT JOIN hosting_versions v ON v.submission_id=s.id
-   WHERE s.provider='harbor' AND COALESCE(v.source_role_id,s.source_role_id) IN(SELECT value FROM json_each(?)) AND NOT ${FLIP_HIDDEN('s')}) WHERE n=1`).bind(ids).all<ReviewRow&{source:string;ever_public:number}>(),
+  env.DB.prepare(`WITH requested(source) AS (SELECT value FROM json_each(?)),
+   matching(source,submission_rowid) AS (
+    SELECT requested.source,s.rowid FROM requested
+    CROSS JOIN hosting_versions v ON v.source_role_id=requested.source AND v.submission_id IS NOT NULL
+    CROSS JOIN review_submissions s ON s.id=v.submission_id AND s.provider='harbor'
+    UNION ALL
+    SELECT requested.source,s.rowid FROM requested
+    CROSS JOIN review_submissions s ON s.provider='harbor' AND s.source_role_id=requested.source
+    WHERE NOT EXISTS(SELECT 1 FROM hosting_versions v WHERE v.submission_id=s.id)
+   )
+   SELECT * FROM (
+    SELECT s.id,s.kind,s.status,s.note,s.submitted_at,s.decided_at,s.reject_reasons,s.approve_suggestions,m.source,
+     ROW_NUMBER() OVER(PARTITION BY m.source ORDER BY s.submitted_at DESC,s.rowid DESC) AS n,
+     MAX(CASE WHEN s.status='approved' THEN 1 ELSE 0 END) OVER(PARTITION BY m.source) AS ever_public
+    FROM matching m CROSS JOIN review_submissions s ON s.rowid=m.submission_rowid
+    WHERE NOT ${FLIP_HIDDEN('s')}
+   ) WHERE n=1`).bind(ids).all<ReviewRow&{source:string;ever_public:number}>(),
   env.DB.prepare(`SELECT * FROM(SELECT source_role_id,reason,ROW_NUMBER() OVER(PARTITION BY source_role_id ORDER BY created_at DESC,rowid DESC) AS n
    FROM moderation_events WHERE provider='harbor' AND source_role_id IN(SELECT value FROM json_each(?))) WHERE n=1`).bind(ids).all<{source_role_id:string;reason:string}>(),
  ]);
