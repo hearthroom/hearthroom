@@ -1,0 +1,12 @@
+{
+  "tier": "feature",
+  "audience": "everyone",
+  "try": "/",
+  "title": {
+    "zh-Hant": "熱度、聊過人數等數字改用 K、M 顯示：一萬寫成 10K，一百萬寫成 1M。",
+    "zh-Hans": "热度、聊过人数等数字改用 K、M 显示：一万写成 10K，一百万写成 1M。",
+    "en": "Heat, chat counts, and other popularity numbers now show in full below 10,000, then as K and M.",
+    "ja": "熱量や会話人数などの数字は、1万を 10K、100万を 1M のように K・M で表示します。",
+    "ko": "화력, 대화 인원 같은 숫자를 1만은 10K, 100만은 1M처럼 K·M으로 표시해요."
+  }
+}

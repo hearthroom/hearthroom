@@ -89,8 +89,7 @@ it("shows the view count only when the server returns one", async () => {
   expect(await meta()).not.toContain(t("blog.views", { n: "" }).trim());
   app.unmount(); host.remove();
   stats = { views: 1234, likes: 0, liked: false };
-  const n = new Intl.NumberFormat("zh-Hant", { notation: "compact", maximumFractionDigits: 1 }).format(1234);
-  expect(await meta()).toContain(t("blog.views", { n }));
+  expect(await meta()).toContain(t("blog.views", { n: "1,234" }));
 });
 
 it("asks a guest to sign in instead of liking", async () => {

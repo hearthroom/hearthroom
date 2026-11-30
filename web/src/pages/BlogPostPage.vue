@@ -17,7 +17,7 @@ import GuestSignInSheet from "@/components/GuestSignInSheet.vue";
 import NotFoundPage from "@/pages/NotFoundPage.vue";
 import { ApiError } from "@/lib/api";
 import { allColumns, columnName, fetchColumns, fetchPost, groupOfColumn, likePost, markViewed, postPath, viewPost, type BlogGroup, type Engagement, type PostPage } from "@/lib/blog";
-import { dateOnly } from "@/lib/format";
+import { compact, dateOnly } from "@/lib/format";
 import { articleUrl,clearArticleMeta,setArticleMeta } from "@/lib/blog-meta";
 import { LOCALES,pageTitle } from "@/lib/i18n";
 import { renderDoc } from "@/lib/markdown-toc";
@@ -157,7 +157,7 @@ async function refreshStats(id: string, mine: number) {
 }
 const viewsText = computed(() => {
   const n = stats.value?.views;
-  return n == null ? "" : t("blog.views", { n: new Intl.NumberFormat(locale.value, { notation: "compact", maximumFractionDigits: 1 }).format(n) });
+  return n == null ? "" : t("blog.views", { n: compact(n) });
 });
 async function toggleLike() {
   const p = post.value;

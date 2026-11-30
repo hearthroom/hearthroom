@@ -56,11 +56,11 @@ describe("卡片磚", () => {
     expect(num.querySelector("[aria-hidden='true']:not(svg)")?.textContent?.trim()).toBe(compact(34_000));
   });
 
-  it("三位數以上的縮寫不帶小數（1235萬，不是 1234.6萬）", async () => {
-    const root = await tile({ heat: 12_345_678 });
-    const shown = root.querySelector(".card__num [aria-hidden='true']:not(svg)")!.textContent!.trim();
-    expect(shown).not.toMatch(/[.,]\d/);
-    expect(shown).toMatch(/\d{3}/);
+  it("整數三位數以上的縮寫不帶小數（125K，不是 125.4K）；完整一位小數留在提示與讀屏", async () => {
+    const root = await tile({ heat: 125_400 });
+    const num = root.querySelector(".card__num")!;
+    expect(num.querySelector("[aria-hidden='true']:not(svg)")!.textContent!.trim()).toBe("125K");
+    expect(num.getAttribute("title")).toBe(t("card.heatCount", { n: "125.4K" }));
   });
 
   it("熱度 0 或沒給時整組不畫", async () => {

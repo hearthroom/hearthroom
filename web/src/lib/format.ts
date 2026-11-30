@@ -1,42 +1,50 @@
 import { i18n } from "./i18n";
 
 /**
- * 數字與時間一律交給 Intl，不要手寫。
- *
- * 手寫的版本只會對寫的人那個語言正確：中文把一萬寫成 10K 是錯的（該是 1万），
- * 日文的相對時間也不是「3 天前」的字面翻譯。這些規則每個語言都不一樣，
+ * 時間與一般數字交給 Intl，不要手寫：日文的相對時間不是「3 天前」的字面翻譯，這些規則每個語言都不一樣，
  * 而瀏覽器已經內建了全部。
+ *
+ * 例外是人氣類數字（熱度、聊過人數、收藏、安裝數、主頁數據）的縮寫：owner 2026-11-30 定為五語一律 K／M，
+ * 不用萬、万、만（任務 2026-11-30-heat-number-format）。Intl 的 compact 會照語言換成萬，所以這幾支自己算。
  */
 
 const locale = () => i18n.global.locale.value as string;
 
+/**
+ * 人氣類數字的縮寫，五語一樣：未滿 1 萬寫全數（9,999）；1 萬起寫 K、100 萬起寫 M，最多一位小數、小數是 0 就不寫
+ * （10K、10.4K、1M、1.2M）。一律截位不進位：顯示不能比實際多，999,999 寫 999.9K，不會跳成 1000K 或 1M。
+ * 截位用整數算，不靠 Intl 的 roundingMode（ES2023，不支援的瀏覽器會退回四捨五入）。
+ * tile：卡片磚很窄，整數部分到三位數就不帶小數（125K、999K）。
+ */
+function kmCount(n: number, tile = false): string {
+  const abs = Math.abs(n);
+  if (abs < 10_000) return new Intl.NumberFormat(locale(), { maximumFractionDigits: 0 }).format(Math.trunc(n));
+  const [unit, tenth] = abs >= 1_000_000 ? ["M", 100_000] : ["K", 100];
+  const tenths = Math.floor(abs / tenth);
+  const int = Math.floor(tenths / 10), frac = tenths % 10;
+  const body = frac && !(tile && int >= 100) ? `${int}.${frac}` : String(int);
+  return `${n < 0 ? "-" : ""}${body}${unit}`;
+}
+
+/** 熱度、聊過人數、收藏、安裝數、閱讀數這類人氣數字的縮寫（規則見 kmCount）。 */
 export function compact(n: number): string {
-  return new Intl.NumberFormat(locale(), { notation: "compact", maximumFractionDigits: 1 }).format(n);
+  return kmCount(n);
 }
 
 /**
- * 主頁數據與作者列表的人數：未滿一萬寫全數（3,420）；一萬以上縮寫，一律一位小數、截位不進位
- * （19,999 寫 1.9萬，四捨五入會寫成 2萬、比實際多；999,999 寫 99.9萬，不會跳成 100.0萬）。
- * own：本人看自己的主頁，99,999 以內也寫全數。確切值另由點按（ProfileStats）或名單標題給。
+ * 主頁數據與作者列表的人數：寫法同 compact。own：本人看自己的主頁，99,999 以內也寫全數。
+ * 確切值另由點按（ProfileStats）或名單標題給。
  */
 export function statCount(n: number, opts: { own?: boolean } = {}): string {
-  const full = Math.abs(n) < (opts.own ? 100_000 : 10_000);
-  if (full) return new Intl.NumberFormat(locale()).format(n);
-  // roundingMode 是 ES2023；不支援的瀏覽器會忽略它改回四捨五入（19,999 寫成 2.0萬、999,999 跳成 100.0萬），顯示偏大但不會壞
-  return new Intl.NumberFormat(locale(), { notation: "compact", minimumFractionDigits: 1, maximumFractionDigits: 1, roundingMode: "trunc" } as Intl.NumberFormatOptions).format(n);
+  return statAbbreviated(n, opts) ? kmCount(n) : new Intl.NumberFormat(locale()).format(n);
 }
 
 /** statCount 有沒有縮寫：縮寫了才需要讓人點開看確切值 */
 export const statAbbreviated = (n: number, opts: { own?: boolean } = {}): boolean => Math.abs(n) >= (opts.own ? 100_000 : 10_000);
 
-/**
- * 卡片磚上的縮寫：跟 compact 一樣，但整數部分到三位數以上就不帶小數（1235萬、124万；1.2M 不變）。
- * 磚很窄，大數字多一位小數只會把作者名擠掉，卻不多帶資訊。
- */
+/** 卡片磚上的縮寫：同 compact，但整數部分到三位數就不帶小數（125K、999K；1.2M 不變），磚很窄，多一位小數只會把作者名擠掉。 */
 export function compactTile(n: number): string {
-  const nf = new Intl.NumberFormat(locale(), { notation: "compact", maximumFractionDigits: 1 });
-  const whole = nf.formatToParts(n).find((p) => p.type === "integer")?.value ?? "";
-  return whole.length >= 3 ? new Intl.NumberFormat(locale(), { notation: "compact", maximumFractionDigits: 0 }).format(n) : nf.format(n);
+  return kmCount(n, true);
 }
 
 const MINUTE = 60_000;
