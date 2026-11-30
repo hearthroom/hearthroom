@@ -1,0 +1,19 @@
+{
+  "tier": "feature",
+  "audience": "everyone",
+  "try": "/library",
+  "title": {
+    "zh-Hant": "DeepSeek V4.1 Flash 模型名稱更新。",
+    "zh-Hans": "DeepSeek V4.1 Flash 的名称已更新。",
+    "en": "DeepSeek V4.1 Flash models have new names.",
+    "ja": "DeepSeek V4.1 Flash のモデル名が変わりました。",
+    "ko": "DeepSeek V4.1 Flash 모델 이름이 바뀌었어요."
+  },
+  "body": {
+    "zh-Hant": "DeepSeek V4.1 Flash 1017 改名為 DeepSeek V4.1 Flash，初版改列 DeepSeek V4.1 Flash 0910。",
+    "zh-Hans": "DeepSeek V4.1 Flash 1017 更名为 DeepSeek V4.1 Flash，初版显示为 DeepSeek V4.1 Flash 0910。",
+    "en": "DeepSeek V4.1 Flash 1017 is now DeepSeek V4.1 Flash, and the original version is listed as DeepSeek V4.1 Flash 0910.",
+    "ja": "DeepSeek V4.1 Flash 1017 は DeepSeek V4.1 Flash に、初版は DeepSeek V4.1 Flash 0910 になりました。",
+    "ko": "DeepSeek V4.1 Flash 1017은 DeepSeek V4.1 Flash로, 첫 버전은 DeepSeek V4.1 Flash 0910으로 표시돼요."
+  }
+}
