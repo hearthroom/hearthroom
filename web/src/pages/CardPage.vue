@@ -849,7 +849,7 @@ a.role__by:hover { color: var(--accent-text); }
 #comments { scroll-margin-top: calc(var(--header-h) + var(--s-4)); }
 
 .role__info { display: grid; gap: var(--s-3); padding: var(--s-4); }
-/* 三格的標籤與數字各佔同一列（subgrid），同列以基線對齊：「3.4萬」的萬字走中日韓字型，單獨排會比「1200」低一點 */
+/* 三格的標籤與數字各佔同一列（subgrid），同列以基線對齊：中日韓字型的標籤與拉丁字型的數字單獨排，基線會差一點 */
 .role__stats { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: auto auto; align-items: baseline; gap: 0 var(--s-2); margin: 0; padding-bottom: var(--s-3); box-shadow: 0 1px 0 var(--line); text-align: center; }
 .role__stats .stat { display: grid; grid-row: span 2; grid-template-rows: subgrid; }
 .role__stats .stat dd { font-size: 17px; }

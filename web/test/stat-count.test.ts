@@ -1,38 +1,55 @@
-// 主頁數據與作者列表的人數寫法（任務 2026-11-26-profile-stat-numbers ui.md）：
-// 未滿一萬寫全數；一萬以上縮寫、一律一位小數、截位不進位（19,999 不能寫成「2萬」，比實際多）；
-// 本人看自己的主頁 99,999 以內寫全數。
+// 人氣類數字（熱度、聊過人數、收藏、主頁數據）的寫法，五語一律 K／M（owner 2026-11-30，任務 2026-11-30-heat-number-format）：
+// 未滿 1 萬寫全數；1 萬起 K、100 萬起 M，最多一位小數、小數 0 不寫；截位不進位（顯示不能比實際多）。
+// 卡片磚整數三位數起不帶小數。本人看自己的主頁 99,999 以內寫全數。
 import { afterEach, expect, it } from 'vitest';
 import { i18n } from '../src/lib/i18n';
-import { statCount } from '../src/lib/format';
+import { compact, compactTile, statAbbreviated, statCount } from '../src/lib/format';
 
 afterEach(() => { i18n.global.locale.value = 'zh-Hant'; });
 
-const table: [number, Record<string, string>][] = [
-  [10_000, { 'zh-Hant': '1.0萬', 'zh-Hans': '1.0万', ja: '1.0万', ko: '1.0만', en: '10.0K' }],
-  [12_345, { 'zh-Hant': '1.2萬', 'zh-Hans': '1.2万', ja: '1.2万', ko: '1.2만', en: '12.3K' }],
-  [19_999, { 'zh-Hant': '1.9萬', 'zh-Hans': '1.9万', ja: '1.9万', ko: '1.9만', en: '19.9K' }],
-  [99_999, { 'zh-Hant': '9.9萬', 'zh-Hans': '9.9万', ja: '9.9万', ko: '9.9만', en: '99.9K' }],
-  [123_456, { 'zh-Hant': '12.3萬', 'zh-Hans': '12.3万', ja: '12.3万', ko: '12.3만', en: '123.4K' }],
-  [999_999, { 'zh-Hant': '99.9萬', 'zh-Hans': '99.9万', ja: '99.9万', ko: '99.9만', en: '999.9K' }],
-  [1_234_567, { 'zh-Hant': '123.4萬', 'zh-Hans': '123.4万', ja: '123.4万', ko: '123.4만', en: '1.2M' }],
-  [12_345_678, { 'zh-Hant': '1234.5萬', 'zh-Hans': '1234.5万', ja: '1234.5万', ko: '1234.5만', en: '12.3M' }],
-  [123_456_789, { 'zh-Hant': '1.2億', 'zh-Hans': '1.2亿', ja: '1.2億', ko: '1.2억', en: '123.4M' }],
+const LOCALES = ['zh-Hant', 'zh-Hans', 'ja', 'ko', 'en'];
+
+// [數值, compact／statCount, compactTile]
+const table: [number, string, string][] = [
+  [0, '0', '0'],
+  [856, '856', '856'],
+  [9_999, '9,999', '9,999'],
+  [10_000, '10K', '10K'],
+  [10_400, '10.4K', '10.4K'],
+  [19_999, '19.9K', '19.9K'],
+  [99_999, '99.9K', '99.9K'],
+  [125_000, '125K', '125K'],
+  [125_400, '125.4K', '125K'],
+  [999_999, '999.9K', '999K'],
+  [1_000_000, '1M', '1M'],
+  [1_230_000, '1.2M', '1.2M'],
+  [1_299_999, '1.2M', '1.2M'],
+  [12_345_678, '12.3M', '12.3M'],
+  [123_456_789, '123.4M', '123M'],
 ];
 
-it.each(['zh-Hant', 'zh-Hans', 'ja', 'ko', 'en'])('%s：一萬以上縮寫一位小數、截位不進位', (locale) => {
+it.each(LOCALES)('%s：K／M，不用萬', (locale) => {
   i18n.global.locale.value = locale as never;
-  for (const [n, want] of table) expect(statCount(n), `${locale} ${n}`).toBe(want[locale]);
+  for (const [n, full, tile] of table) {
+    expect(compact(n), `${locale} compact ${n}`).toBe(full);
+    expect(statCount(n), `${locale} statCount ${n}`).toBe(full);
+    expect(compactTile(n), `${locale} compactTile ${n}`).toBe(tile);
+  }
 });
 
-it('未滿一萬寫全數（千分位）', () => {
-  expect(statCount(0)).toBe('0');
-  expect(statCount(3_420)).toBe('3,420');
-  expect(statCount(9_999)).toBe('9,999');
+it('帶小數的值也截位：9,999.6 寫 9,999，不進位成 10,000', () => {
+  expect(compact(9_999.6)).toBe('9,999');
+});
+
+it('縮寫才可點開看確切值：一萬起算', () => {
+  expect(statAbbreviated(9_999)).toBe(false);
+  expect(statAbbreviated(10_000)).toBe(true);
 });
 
 it('本人看自己：99,999 以內寫全數，之後同他人', () => {
   expect(statCount(12_345, { own: true })).toBe('12,345');
   expect(statCount(99_999, { own: true })).toBe('99,999');
-  expect(statCount(100_000, { own: true })).toBe('10.0萬');
-  expect(statCount(123_456, { own: true })).toBe('12.3萬');
+  expect(statCount(100_000, { own: true })).toBe('100K');
+  expect(statCount(123_456, { own: true })).toBe('123.4K');
+  expect(statAbbreviated(99_999, { own: true })).toBe(false);
 });
