@@ -6436,11 +6436,11 @@
   "creator.subtitleTier": "每张审核通过的卡，最高送你 {credits} 积分",
   "creator.leadTier": "{site}才刚开张，卡还不够我玩啦～把你写的作品带来嘛，在别的平台发过的也算！每过审一张，最高送你 {credits} 积分。",
   "creator.rules.labelTier": "每张过审的卡最高",
-  "creator.rules.tier": "{at}起提交的卡按内容给分：世界书和显示规则都有 {full} 积分；没有世界书 {noWorldbook} 积分；没有显示规则 {noRules} 积分；两样都没有 {none} 积分",
+  "creator.rules.tier": "{at}起提交的卡按启用内容给分（各至少 1 条）：世界书和显示规则都有 {full} 积分；没有世界书 {noWorldbook} 积分；没有显示规则 {noRules} 积分；两样都没有 {none} 积分",
   "creator.rules.limitFrom": "{at}起每周能提交 {limit} 张",
   "creator.rules.calcTier": "一周 {limit} 张都拿最高＝{total} 积分",
-  "mine.campaign.publishRewardTier": "{end}前提交的卡，审核通过后每张最高送你 {credits} 积分，按有没有世界书和显示规则给分。",
-  "editor.publish.rewardTier": "{end}前提交的本人作品，过审最高送你 {credits} 积分，按有没有世界书和显示规则给分。",
+  "mine.campaign.publishRewardTier": "{end}前提交的卡，审核通过后每张最高送你 {credits} 积分，按有没有启用的世界书和显示规则给分。",
+  "editor.publish.rewardTier": "{end}前提交的本人作品，过审最高送你 {credits} 积分，按有没有启用的世界书和显示规则给分。",
   "campaign.page.creatorLinkTier": "绮梦创作季同步进行中：每张过审的作品最高送你 {credits} 积分",
   "creator.how.step3DescTier": "每张最高 {credits} 积分，在钱包里看得到"
 }

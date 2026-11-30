@@ -141,7 +141,9 @@ describe("依內容分級的獎勵（tier）", () => {
     expect(text(".creator__big")).toBe("20,000 積分");
     expect(text("[data-rule-tier]")).toBe(norm(t("creator.rules.tier", { at: "10月29日", full: "20,000", noWorldbook: "15,000", noRules: "17,000", none: "12,000" })));
     expect(text("[data-rule-tier-limit]")).toBe(norm(t("creator.rules.limitFrom", { at: "10月29日", limit: 3 })));
-    expect(text("[data-rules]")).toContain("每週能送審 6 張（平常 3 張）");
+    // 3 張只講一次：有預告那行時，額度行不再寫「平常 3 張」
+    expect(text("[data-rules]")).toContain("每週能送審 6 張");
+    expect(text("[data-rules]")).not.toContain("平常");
     expect(host.textContent).toContain(norm(t("creator.subtitleTier", { credits: "20,000" })));
     expect(text("[data-rules]")).toContain(norm(t("creator.rules.calcTier", { limit: 6, total: "120,000" })));
     expect(text(".creator__how")).toContain(norm(t("creator.how.step3DescTier", { credits: "20,000" })));
