@@ -129,6 +129,50 @@ describe("頁頭與規則卡", () => {
   });
 });
 
+describe("依內容分級的獎勵（tier）", () => {
+  // 台北 10-29 00:00 起分級、每週改 3 張
+  const TIER_AT = Date.UTC(2026, 9, 28, 16);
+  const tier = { startsAt: TIER_AT, weeklyLimit: 3, withoutWorldbook: 15000, withoutDisplayRules: 17000, withoutBoth: 12000 };
+
+  it("生效前：大數字是最高額，列出四級金額與生效日，預告每週額度改為 3 張", async () => {
+    detail = creator({ reward: 20000, tier });
+    await mount(CampaignPage);
+    expect(text(".creator__label")).toBe(t("creator.rules.labelTier"));
+    expect(text(".creator__big")).toBe("20,000 積分");
+    expect(text("[data-rule-tier]")).toBe(norm(t("creator.rules.tier", { at: "10月29日", full: "20,000", noWorldbook: "15,000", noRules: "17,000", none: "12,000" })));
+    expect(text("[data-rule-tier-limit]")).toBe(norm(t("creator.rules.limitFrom", { at: "10月29日", limit: 3 })));
+    expect(text("[data-rules]")).toContain("每週能送審 6 張（平常 3 張）");
+    expect(host.textContent).toContain(norm(t("creator.subtitleTier", { credits: "20,000" })));
+    expect(text("[data-rules]")).toContain(norm(t("creator.rules.calcTier", { limit: 6, total: "120,000" })));
+    expect(text(".creator__how")).toContain(norm(t("creator.how.step3DescTier", { credits: "20,000" })));
+  });
+
+  it("生效後：每週 3 張不再預告，分級照列", async () => {
+    vi.setSystemTime(TIER_AT + DAY);
+    detail = creator({ reward: 20000, weeklyLimit: 3, tier });
+    await mount(CampaignPage);
+    expect($("[data-rule-tier-limit]")).toBeNull();
+    expect(text("[data-rules]")).toContain("每週能送審 3 張");
+    expect(text("[data-rule-tier]")).toContain("兩樣都沒有 12,000 積分");
+  });
+
+  it("沒有 tier：不出現分級", async () => {
+    await mount(CampaignPage);
+    expect($("[data-rule-tier]")).toBeNull();
+    expect(text(".creator__label")).toBe(t("creator.rules.label"));
+  });
+
+  it("送審入口：寫最高額與看內容給分", async () => {
+    list = [creator({ reward: 20000, tier })];
+    detail = creator({ reward: 20000, tier });
+    await mount(defineComponent({ render: () => h(CreatorSeasonEntry, { where: "mine" }) }), "/mine");
+    expect(text("[data-creator-entry]")).toContain(norm(t("mine.campaign.publishRewardTier", { end: "10月31日", credits: "20,000" })));
+    app!.unmount(); host.remove();
+    await mount(defineComponent({ render: () => h(CreatorSeasonEntry, { where: "editor" }) }), "/create");
+    expect(text("[data-creator-entry]")).toBe(norm(t("editor.publish.rewardTier", { end: "10月31日", credits: "20,000" })));
+  });
+});
+
 describe("我的進度", () => {
   it("三格數字；列表的四種狀態，已入帳帶金額；整列連到那張卡的編輯器；多於 5 張先收起來", async () => {
     session.me = { accountNumId: 7 };

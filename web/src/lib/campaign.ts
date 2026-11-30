@@ -212,7 +212,10 @@ export interface CardRewardCampaign {
   kind: "card_reward";
   slug: string; title: Localized; phase: "upcoming" | "open" | "ended"; startsAt: number; endsAt: number; timezone: string; bannerUrl: string | null; posterUrls?: CampaignPosterUrls; featured: boolean;
   publicDays?:number; featuredRank: number | null; payoutDeadline: number | null; reward: number; weeklyLimit: number; normalWeeklyLimit: number; deviceCapEffectiveAt?: number | null;
+  /** 依內容分級：startsAt 起初審送件的卡，reward 是世界書與顯示規則都有的最高額，其他三級是實發金額；weeklyLimit 是那時起的每週額度。舊活動沒有這欄。 */
+  tier?: CardRewardTier | null;
 }
+export interface CardRewardTier { startsAt: number; weeklyLimit: number; withoutWorldbook: number; withoutDisplayRules: number; withoutBoth: number }
 export type AnyCampaign = PublicCampaign | CardRewardCampaign;
 export const isCardReward = (c: { kind?: string } | null | undefined): c is CardRewardCampaign => c?.kind === "card_reward";
 /** 不帶令牌：訪客也看得到活動頁。 */

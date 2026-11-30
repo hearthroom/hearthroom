@@ -31,6 +31,8 @@ const text = computed(() => {
   // 結束日是最後一天（結束時刻前 1 毫秒），用活動的時區
   const end = new Intl.DateTimeFormat(locale.value, { timeZone: c.timezone, month: "short", day: "numeric" }).format(c.endsAt - 1);
   const credits = format.value(c.reward);
+  // 依內容分級：寫最高額；分級細節在活動頁
+  if (c.tier) return t(props.where === "mine" ? "mine.campaign.publishRewardTier" : "editor.publish.rewardTier", { end, credits });
   return props.where === "mine" ? t(c.weeklyLimit === c.normalWeeklyLimit ? "mine.campaign.publishRewardSame" : "mine.campaign.publishReward", { end, credits, limit: c.weeklyLimit }) : t("editor.publish.reward", { end, credits });
 });
 </script>

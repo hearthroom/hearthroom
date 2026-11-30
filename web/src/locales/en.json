@@ -6432,5 +6432,15 @@
   "quality.pres.rules": "Display rules",
   "quality.dataTitle": "Card data",
   "quality.loadFailed": "Couldn't load the data",
-  "quality.retry": "Try again"
+  "quality.retry": "Try again",
+  "creator.subtitleTier": "Up to {credits} credits for every card that passes review",
+  "creator.leadTier": "{site} just opened and there aren't nearly enough cards for me yet~ Bring your stories, even ones you've posted somewhere else! Every card that passes review gets you up to {credits} credits, and the full amount if it has a Lorebook and display rules.",
+  "creator.rules.labelTier": "Per approved card, up to",
+  "creator.rules.tier": "Cards submitted from {at} earn by content: Lorebook and display rules {full} credits; no Lorebook {noWorldbook} credits; no display rules {noRules} credits; neither {none} credits",
+  "creator.rules.limitFrom": "From {at}: {limit} a week",
+  "creator.rules.calcTier": "{limit} at the top amount in a week = {total} credits",
+  "mine.campaign.publishRewardTier": "Every card you submit by {end} earns up to {credits} credits once approved, depending on its Lorebook and display rules.",
+  "editor.publish.rewardTier": "Your own work submitted by {end} earns up to {credits} credits once approved, depending on its Lorebook and display rules.",
+  "campaign.page.creatorLinkTier": "Creator Season is on too: up to {credits} credits for every approved piece",
+  "creator.how.step3DescTier": "Up to {credits} per card, shown in your wallet"
 }

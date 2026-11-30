@@ -240,7 +240,7 @@ async function onDone(_result: ApplyResult) {
             </div>
             <h1 class="campaign__title" :class="{ 'campaign__title--long': [...title].length > 12 }"><template v-for="(part, k) in titleParts" :key="k"><template v-if="k">{{ " " }}</template><span :class="{ campaign__part: titleParts.length > 1 }">{{ part }}</span></template></h1>
             <template v-if="creator">
-              <p class="campaign__subtitle"><AmountText :text="t('creator.subtitle', { credits: creatorCredits })" /></p>
+              <p class="campaign__subtitle"><AmountText :text="t(creator.tier ? 'creator.subtitleTier' : 'creator.subtitle', { credits: creatorCredits })" /></p>
             </template>
             <dl v-else-if="campaign" class="campaign__dates">
               <div v-if="period"><dt>{{ t("campaign.page.period") }}</dt><dd>{{ period }}</dd></div>
@@ -411,7 +411,7 @@ async function onDone(_result: ApplyResult) {
         <!-- 進行中的創作季：條款上方一行連結 -->
         <RouterLink v-if="creatorLink" class="campaign__link-row" data-creator-link :to="lp(`/campaign/${creatorLink.slug}`)">
           <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2.75l1.9 4.6 4.85.4-3.7 3.15 1.15 4.85L10 13.2l-4.2 2.55 1.15-4.85-3.7-3.15 4.85-.4z" /></svg>
-          <span><AmountText :text="t('campaign.page.creatorLink', { credits: formatNumber(creatorLink.reward) })" /></span>
+          <span><AmountText :text="t(creatorLink.tier ? 'campaign.page.creatorLinkTier' : 'campaign.page.creatorLink', { credits: formatNumber(creatorLink.reward) })" /></span>
           <svg class="campaign__link-go" viewBox="0 0 20 20" aria-hidden="true"><path d="M8 5.5l4.5 4.5L8 14.5" /></svg>
         </RouterLink>
 
