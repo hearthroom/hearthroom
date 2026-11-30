@@ -17,7 +17,7 @@ const bubble = () => root.querySelector<HTMLElement>('.pstats__exact');
 
 it('他人看：一萬以上縮寫成可點的數字，未滿一萬是一般文字', async () => {
   await mount({});
-  expect(exactButtons().map(b => b.textContent?.trim())).toEqual(['5.4萬', '1.9萬']);
+  expect(exactButtons().map(b => b.textContent?.trim())).toEqual(['54.3K', '19.9K']);
   const chats = exactButtons()[1];
   expect(chats.title).toBe('19,999');
   expect(chats.getAttribute('aria-label')).toContain('19,999');
@@ -60,7 +60,7 @@ it('可開名單的格子整格是按鈕：不再套數字按鈕，滑過帶確�
   const open = root.querySelector<HTMLButtonElement>('.pstats__stat--open')!;
   expect(open.querySelector('button')).toBeNull();
   expect(open.title).toBe('54,321');
-  expect(open.textContent).toContain('5.4萬');
+  expect(open.textContent).toContain('54.3K');
 });
 
 it('開著時視窗寬度改變（欄數可能從四欄變兩欄）：氣泡收起，不指錯位置', async () => {
