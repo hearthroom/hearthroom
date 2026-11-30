@@ -10,10 +10,10 @@
     "ko": "DeepSeek 여명 회선은 오프피크 시간대에 반값이며, 모델 설정에서 현재 시간대를 볼 수 있어요."
   },
   "body": {
-    "zh-Hant": "線路詳情列出尖峰與離峰的價格，以及下次轉換的時間。",
-    "zh-Hans": "线路详情列出高峰与闲时的价格，以及下次切换的时间。",
-    "en": "Lane details list peak and off-peak prices and when the next switch happens.",
-    "ja": "回線の詳細にピークとオフピークの料金と、次に切り替わる時刻が表示されます。",
-    "ko": "회선 상세에서 피크와 오프피크 요금, 다음 전환 시각을 확인할 수 있어요."
+    "zh-Hant": "線路詳情寫出目前的時段，以及下次轉換的時間。",
+    "zh-Hans": "线路详情写出当前的时段，以及下次切换的时间。",
+    "en": "Lane details show the current period and when the next switch happens.",
+    "ja": "回線の詳細に現在の時間帯と、次に切り替わる時刻が表示されます。",
+    "ko": "회선 상세에서 현재 시간대와 다음 전환 시각을 확인할 수 있어요."
   }
 }

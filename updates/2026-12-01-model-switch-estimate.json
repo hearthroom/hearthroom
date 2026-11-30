@@ -1,0 +1,11 @@
+{
+  "tier": "fix",
+  "audience": "everyone",
+  "title": {
+    "zh-Hant": "切換模型時，費用估計讀不到也不會再擋住確定。",
+    "zh-Hans": "切换模型时，费用估计读不到也不会再挡住确定。",
+    "en": "Switching models no longer gets stuck when the cost estimate can't load.",
+    "ja": "費用の見積もりが読み込めなくても、モデルを切り替えられるようになりました。",
+    "ko": "비용 예상을 불러오지 못해도 모델을 바꿀 수 있어요."
+  }
+}
