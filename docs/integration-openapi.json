@@ -14581,36 +14581,6 @@
                               "null"
                             ],
                             "format": "date-time"
-                          },
-                          "sendTurns": {
-                            "type": "integer",
-                            "format": "int64",
-                            "minimum": 0
-                          },
-                          "maxRoleTurns": {
-                            "type": "integer",
-                            "format": "int64",
-                            "minimum": 0
-                          },
-                          "authorPlayers": {
-                            "type": "integer",
-                            "format": "int64",
-                            "minimum": 0
-                          },
-                          "authorTurns": {
-                            "type": "integer",
-                            "format": "int64",
-                            "minimum": 0
-                          },
-                          "authorRebatePurchased": {
-                            "type": "integer",
-                            "format": "int64",
-                            "minimum": 0
-                          },
-                          "planDays": {
-                            "type": "integer",
-                            "format": "int64",
-                            "minimum": 0
                           }
                         }
                       }

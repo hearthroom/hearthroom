@@ -18,9 +18,3 @@ export interface CollectedBadge extends BadgeDefinition { state:'earned'|'locked
 export type BadgeSeries='explorer';
 export interface BadgeCollection { items:CollectedBadge[]; featured:string[]; refreshing?:boolean; public?:boolean; ap?:number; level?:number; authorRank?:number|null }
 export function badgeText(values:Record<string,string>,locale:string):string { return values[locale] || values.en || values['zh-Hant'] || Object.values(values)[0] || ''; }
-
-/**
- * 預設不公開的徽章（本人選為展示才出現在公開徽章牆與留言、個人頁、卡片旁的身分）：消費類（spend_*、首位星輝、30日パス月數）
- * 與作者返點（creator_earned_*，成就第二批）。這幾類會透露花了或賺了多少。
- */
-export const privateByDefault = (key: string) => /^(spend_|sole_starlight|supporter_month_|creator_earned_)/.test(key);

@@ -1,7 +1,6 @@
 import {assertNormalMember} from '../test-accounts';
 import { SANDBOX_PARENT_ORIGINS } from '../../shared/site-hosts';
 import { activeAwardKeys, sweepMilestones } from './badges';
-import { privateByDefault } from '../../shared/community-badges';
 import { bumpOp } from '../ops-metrics';
 import { awardFirstBadges, LOCAL_FIRST_BADGES } from './first-badges';
 import { appearanceView, projectAppearance, type AppearancePreferences } from './appearance';
@@ -254,7 +253,7 @@ export async function publicCommunityViews(env:Env,members:string[]):Promise<Map
   const appearance=projectAppearance(env,row.avatar_source?{...row,avatar_source:row.avatar_source}:null,row.verified_at===null?null:{verified_at:row.verified_at,boosting_since:row.boosting_since,assets:row.assets??'{}'},true);
   const badges:string[]=JSON.parse(row.badges);
   if(row.public_badges){if(row.linked)badges.unshift('discord_linked');if(appearance.supporter.active)badges.push('server_booster');}
-  const chosen:string[]=row.featured_badges===null?badges.filter(k=>!privateByDefault(k)).slice(0,5):JSON.parse(row.featured_badges);
+  const chosen:string[]=row.featured_badges===null?badges.filter(k=>!k.startsWith('spend_')).slice(0,5):JSON.parse(row.featured_badges);
   const result:PublicIdentity={badges:row.public_badges?chosen.filter(k=>badges.includes(k)).slice(0,5):[]};
   if(row.public_level&&row.xp!==null)result.level=level(row.xp);
   if(appearance.effective.avatarUrl||appearance.effective.nameStyle!=='none'||appearance.effective.frame!=='none')result.appearance=appearance.effective;

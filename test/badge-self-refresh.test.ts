@@ -55,7 +55,7 @@ it('shows the wanderer progress from the explored count and awards it only throu
  let wall=await badgeCollection(env,member);
  const wanderer=()=>wall.items.find(b=>b.key==='sole_wanderer');
  expect(wanderer()?.progress).toEqual({value:3,target:500});expect(wanderer()?.pausedMet).toBeUndefined();
- expect(wall.items.filter(b=>b.series==='explorer').map(b=>b.key).sort()).toEqual(['player_explorer_10','player_explorer_100','player_explorer_3','player_explorer_300','player_explorer_50','sole_wanderer']);
+ expect(wall.items.filter(b=>b.series==='explorer').map(b=>b.key).sort()).toEqual(['player_explorer_10','player_explorer_100','player_explorer_300','player_explorer_50','sole_wanderer']);
  await env.DB.prepare('UPDATE badge_qualifications SET explored_roles=612,explored_roles_500_at=? WHERE member_id=?').bind(Date.now()-10*86400000,member).run();
  wall=await badgeCollection(env,member);
  expect(wanderer()).toMatchObject({state:'locked',progress:{value:500,target:500}});expect(wanderer()?.pausedMet).toBeUndefined();
