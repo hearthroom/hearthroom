@@ -35,6 +35,16 @@ const total = computed(() => formatNumber(c.value.reward * c.value.weeklyLimit))
 const md = (ms: number) => new Intl.DateTimeFormat(locale.value, { timeZone: c.value.timezone, month: "short", day: "numeric" }).format(ms);
 const start = computed(() => md(c.value.startsAt));
 const end = computed(() => md(c.value.endsAt - 1));
+/** 依內容分級（tier）：規則清單多一行四級金額與生效日；生效前每週額度還沒改時再多一行預告新的每週張數 */
+const tier = computed(() => (c.value.phase === "ended" ? null : c.value.tier ?? null));
+const tierAt = computed(() => (tier.value ? md(tier.value.startsAt) : ""));
+const tierText = computed(() => {
+  const x = tier.value;
+  if (!x) return "";
+  const f = formatNumber;
+  return t("creator.rules.tier", { at: tierAt.value, full: f(c.value.reward), noWorldbook: f(x.withoutWorldbook), noRules: f(x.withoutDisplayRules), none: f(x.withoutBoth) });
+});
+const tierLimitAhead = computed(() => !!tier.value && Date.now() < tier.value.startsAt && tier.value.weeklyLimit !== c.value.weeklyLimit);
 const showDeviceCap = computed(() => c.value.deviceCapEffectiveAt != null && c.value.phase !== "ended");
 const deviceCapAt = computed(() =>
   c.value.deviceCapEffectiveAt == null
@@ -88,7 +98,7 @@ const monogram = (name: string) => Array.from(name.trim())[0] ?? "";
     <aside class="creator__side">
       <!-- 規則卡：一個大數字、主按鈕在清單前面（手機第一屏的終點是主按鈕） -->
       <section class="panel creator__card creator__rules" data-rules aria-labelledby="creator-rules-h">
-        <h2 id="creator-rules-h" class="creator__label">{{ t("creator.rules.label") }}</h2>
+        <h2 id="creator-rules-h" class="creator__label">{{ t(tier ? "creator.rules.labelTier" : "creator.rules.label") }}</h2>
         <p class="creator__big">
           <i18n-t keypath="creator.rules.amount" tag="span" scope="global">
             <template #credits><strong class="creator__big-num num">{{ credits }}</strong></template>
@@ -127,12 +137,20 @@ const monogram = (name: string) => Array.from(name.trim())[0] ?? "";
 
         <!-- 結束後規則清單收起來（ui.md §4.5）：額度、截止都不再適用 -->
         <ul v-if="c.phase !== 'ended'" class="creator__list">
+          <li v-if="tier" data-rule-tier>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4.25" y="2.75" width="11.5" height="14.5" rx="2" /><path d="M7 6.25h6M7 10h1M10 10h1M13 10h0M7 13.25h1M10 13.25h1M13 13.25h0" /></svg>
+            <span><AmountText :text="tierText" /></span>
+          </li>
           <li>
             <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3.25" y="4.25" width="13.5" height="12.5" rx="2.5" /><path d="M3.25 8.25h13.5M7 2.75v3M13 2.75v3" /></svg>
             <i18n-t :keypath="c.weeklyLimit === c.normalWeeklyLimit ? 'creator.rules.limitSame' : 'creator.rules.limit'" tag="span" scope="global">
               <template #count><strong>{{ t("creator.rules.limitCount", { limit: c.weeklyLimit }) }}</strong></template>
               <template #normal>{{ c.normalWeeklyLimit }}</template>
             </i18n-t>
+          </li>
+          <li v-if="tierLimitAhead" data-rule-tier-limit>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3.25" y="4.25" width="13.5" height="12.5" rx="2.5" /><path d="M3.25 8.25h13.5M7 2.75v3M13 2.75v3" /></svg>
+            <span>{{ t("creator.rules.limitFrom", { at: tierAt, limit: tier!.weeklyLimit }) }}</span>
           </li>
           <li v-if="showDeviceCap" data-rule-device-cap>
             <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="3.25" y="4.25" width="13.5" height="9.5" rx="2" /><path d="M7 16.75h6M10 13.75v3" /></svg>
@@ -152,7 +170,7 @@ const monogram = (name: string) => Array.from(name.trim())[0] ?? "";
           </li>
           <li>
             <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="4.25" y="2.75" width="11.5" height="14.5" rx="2" /><path d="M7 6.25h6M7 10h1M10 10h1M13 10h0M7 13.25h1M10 13.25h1M13 13.25h0" /></svg>
-            <span><AmountText :text="t('creator.rules.calc', { limit: c.weeklyLimit, total })" /></span>
+            <span><AmountText :text="t(tier ? 'creator.rules.calcTier' : 'creator.rules.calc', { limit: c.weeklyLimit, total })" /></span>
           </li>
         <li v-if="c.publicDays"><span>{{ retentionRules(c.publicDays) }}</span></li>
           <li v-if="c.publicDays"><span>{{ t('rewardRetention.rules.delete') }}</span></li>
@@ -161,7 +179,7 @@ const monogram = (name: string) => Array.from(name.trim())[0] ?? "";
         <!-- 活動結束後蘇綺在主按鈕下說過話了，導言不再出現。空狀態時進度卡已有她的姿勢，這裡只收姿勢、導言留著 -->
         <div v-if="c.phase !== 'ended'" class="creator__say">
           <img v-if="!empty" src="/mascot/campaign/pose-got-points.webp" alt="" width="80" height="111" loading="lazy" decoding="async" />
-          <p class="creator__bubble" data-lead><span class="creator__who">{{ t("mascot.name") }}</span><AmountText :text="t('creator.lead', { site, credits })" /></p>
+          <p class="creator__bubble" data-lead><span class="creator__who">{{ t("mascot.name") }}</span><AmountText :text="t(tier ? 'creator.leadTier' : 'creator.lead', { site, credits })" /></p>
         </div>
       </section>
 
@@ -253,7 +271,7 @@ const monogram = (name: string) => Array.from(name.trim())[0] ?? "";
         <ol class="creator__steps">
           <li><span class="creator__no num">1</span><div><strong>{{ t("creator.how.step1") }}</strong><span class="creator__cap">{{ t("creator.how.step1Desc") }}</span></div></li>
           <li><span class="creator__no num">2</span><div><strong>{{ t("creator.how.step2") }}</strong><span class="creator__cap">{{ t("creator.how.step2Desc", { end, limit: c.weeklyLimit }) }}</span></div></li>
-          <li><span class="creator__no num">3</span><div><strong>{{ t("creator.how.step3") }}</strong><span class="creator__cap"><AmountText :text="t('creator.how.step3Desc', { credits })" /></span></div></li>
+          <li><span class="creator__no num">3</span><div><strong>{{ t("creator.how.step3") }}</strong><span class="creator__cap"><AmountText :text="t(tier ? 'creator.how.step3DescTier' : 'creator.how.step3Desc', { credits })" /></span></div></li>
         </ol>
       </section>
 

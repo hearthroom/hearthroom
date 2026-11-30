@@ -6432,5 +6432,15 @@
   "quality.pres.rules": "顯示規則",
   "quality.dataTitle": "卡片數據",
   "quality.loadFailed": "數據載入不了",
-  "quality.retry": "重試"
+  "quality.retry": "重試",
+  "creator.subtitleTier": "每張通過審核的卡，最高送你 {credits} 積分",
+  "creator.leadTier": "{site}才剛開張，卡還不夠我玩啦～把你寫的作品帶來嘛，在別的平台發過的也算！每過審一張，最高送你 {credits} 積分，有世界書和顯示規則就拿滿。",
+  "creator.rules.labelTier": "每張過審的卡最高",
+  "creator.rules.tier": "{at}起送審的卡依內容給分：世界書和顯示規則都有 {full} 積分；沒有世界書 {noWorldbook} 積分；沒有顯示規則 {noRules} 積分；兩樣都沒有 {none} 積分",
+  "creator.rules.limitFrom": "{at}起每週能送審 {limit} 張",
+  "creator.rules.calcTier": "一週 {limit} 張都拿最高＝{total} 積分",
+  "mine.campaign.publishRewardTier": "{end}前送審的卡，通過後每張最高送你 {credits} 積分，依有沒有世界書和顯示規則給分。",
+  "editor.publish.rewardTier": "{end}前送審的本人作品，過審最高送你 {credits} 積分，依有沒有世界書和顯示規則給分。",
+  "campaign.page.creatorLinkTier": "綺夢創作季同步進行：每張過審的作品最高送你 {credits} 積分",
+  "creator.how.step3DescTier": "每張最高 {credits} 積分，在錢包看得到"
 }

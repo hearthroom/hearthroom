@@ -6432,5 +6432,15 @@
   "quality.pres.rules": "表示ルール",
   "quality.dataTitle": "カードのデータ",
   "quality.loadFailed": "データを読み込めませんでした",
-  "quality.retry": "再試行"
+  "quality.retry": "再試行",
+  "creator.subtitleTier": "審査通過で1枚最大{credits}⁠ポイント",
+  "creator.leadTier": "{site} はできたばかりで、カードが足りないの～あなたの作品を持ってきて！ほかで公開した作品もOK。審査を通ったら1枚最大{credits}⁠ポイント、ワールドブックと表示ルールがあれば満額だよ。",
+  "creator.rules.labelTier": "審査通過1枚ごとに最大",
+  "creator.rules.tier": "{at}から提出したカードは内容で決まります：ワールドブックと表示ルールあり {full}⁠ポイント／ワールドブックなし {noWorldbook}⁠ポイント／表示ルールなし {noRules}⁠ポイント／どちらもなし {none}⁠ポイント",
+  "creator.rules.limitFrom": "{at}から1週間に {limit} 枚",
+  "creator.rules.calcTier": "1週間で{limit}枚すべて最大額＝{total}⁠ポイント",
+  "mine.campaign.publishRewardTier": "{end}までに提出したカードは、審査を通過すると1枚につき最大{credits}⁠ポイント。ワールドブックと表示ルールの有無で決まります。",
+  "editor.publish.rewardTier": "ご自身の作品を{end}までに提出すると、審査通過後に最大{credits}⁠ポイント。ワールドブックと表示ルールの有無で決まります。",
+  "campaign.page.creatorLinkTier": "創作シーズンも開催中：審査を通過した作品1枚につき最大{credits}⁠ポイント",
+  "creator.how.step3DescTier": "1枚最大{credits}⁠ポイント、ウォレットで確認できます"
 }
