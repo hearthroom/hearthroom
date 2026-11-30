@@ -75,7 +75,7 @@ const MALIANG_CODES = [
   'bh-maple-85994', 'bh-hut-maple', 'vc-maple', 'bh-maple-gal',
   'bh-sanguo-6331', 'bh-hut-sanguo', 'vc-sanguo', 'bh-sanguo-indie',
   'bh-hut-fanren', 'vc-fanren', 'bh-fanren-indie', 'dcard-fanren',
-  'bh-jinyong', 'bh-jinyong-f2', 'cn-player-jinyong-20261127',
+  'bh-jinyong', 'bh-jinyong-f2', 'cn-player-jinyong-20261127', 'bh-60603-jinyong-20261130',
 ];
 
 it('all configured targets are safe local landings with attribution', () => {
@@ -103,6 +103,7 @@ it('all configured targets are safe local landings with attribution', () => {
 it.each([
   ['bh-jinyong-f2', 'bahamut', 'forum', 'bh-10859-jinyong-f2-20261127'],
   ['cn-player-jinyong-20261127', 'player-share', 'social', 'cn-player-jinyong-20261127'],
+  ['bh-60603-jinyong-20261130', 'bahamut', 'forum', 'bh-60603-jinyong-20261130'],
 ])('serves the approved Jin Yong short link %s for GET and HEAD', async (code, source, medium, campaign) => {
   for (const method of ['GET', 'HEAD']) {
     const response = await visit(`/go/${code}?ref=OVERRIDE&utm_campaign=other`, method);
