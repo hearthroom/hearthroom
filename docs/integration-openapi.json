@@ -19707,6 +19707,77 @@
           }
         }
       },
+      "ChatTokenRates": {
+        "type": "object",
+        "required": [
+          "unit",
+          "perTokens",
+          "input",
+          "cachedInput",
+          "cacheWrite",
+          "output"
+        ],
+        "properties": {
+          "unit": {
+            "type": "string",
+            "enum": [
+              "credits"
+            ]
+          },
+          "perTokens": {
+            "type": "integer",
+            "enum": [
+              1000000
+            ]
+          },
+          "input": {
+            "type": "number",
+            "minimum": 0
+          },
+          "cachedInput": {
+            "type": "number",
+            "minimum": 0
+          },
+          "cacheWrite": {
+            "type": "number",
+            "minimum": 0
+          },
+          "output": {
+            "type": "number",
+            "minimum": 0
+          }
+        }
+      },
+      "ChatTariff": {
+        "type": "object",
+        "description": "Scheduled chat rates. Variant rates and quotes use the active period.",
+        "required": [
+          "period",
+          "nextChangeAt",
+          "peakRates",
+          "offPeakRates"
+        ],
+        "properties": {
+          "period": {
+            "type": "string",
+            "enum": [
+              "peak",
+              "off_peak"
+            ]
+          },
+          "nextChangeAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Next tariff boundary as an RFC 3339 UTC timestamp."
+          },
+          "peakRates": {
+            "$ref": "#/components/schemas/ChatTokenRates"
+          },
+          "offPeakRates": {
+            "$ref": "#/components/schemas/ChatTokenRates"
+          }
+        }
+      },
       "ModelVariant": {
         "type": "object",
         "description": "One selectable model/lane. Fields marked omitempty in the server are absent when zero/false/empty.",
@@ -19880,6 +19951,16 @@
           "providerDiscountPercent": {
             "type": "integer",
             "description": "Upstream provider's current discount in percent (no end date)."
+          },
+          "existingOnly": {
+            "type": "boolean",
+            "description": "This variant is the card's already bound lane. Clients use it to display the current selection and exclude it from new choices."
+          },
+          "rates": {
+            "$ref": "#/components/schemas/ChatTokenRates"
+          },
+          "chatTariff": {
+            "$ref": "#/components/schemas/ChatTariff"
           },
           "laneAutoListed": {
             "type": "boolean",
