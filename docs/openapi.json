@@ -19979,6 +19979,30 @@
                             "format": "int64",
                             "minimum": 0,
                             "description": "The most such turns with any one character, each character counting at most 300 per business day. Older providers omit this field."
+                          },
+                          "authorPlayers": {
+                            "type": "integer",
+                            "format": "int64",
+                            "minimum": 0,
+                            "description": "Other members who completed at least 3 turns (send or retry) on characters this member authored, review plays and test accounts excluded. Older providers omit this field."
+                          },
+                          "authorTurns": {
+                            "type": "integer",
+                            "format": "int64",
+                            "minimum": 0,
+                            "description": "Other members' completed turns (send or retry) on characters this member authored, each member counting at most 300 per business day (Asia/Taipei, 04:00 boundary). Older providers omit this field."
+                          },
+                          "authorRebatePurchased": {
+                            "type": "integer",
+                            "format": "int64",
+                            "minimum": 0,
+                            "description": "Author rebate credits funded by players' purchased credits; rebates funded by granted credits are excluded. Older providers omit this field."
+                          },
+                          "planDays": {
+                            "type": "integer",
+                            "format": "int64",
+                            "minimum": 0,
+                            "description": "Total days of the member's period plans, refunded plans excluded. Older providers omit this field."
                           }
                         }
                       }

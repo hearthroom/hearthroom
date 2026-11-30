@@ -1,0 +1,18 @@
+{
+  "tier": "feature",
+  "try": "/me/badges",
+  "title": {
+    "zh-Hant": "徽章牆新增對話輪數、作者人氣與擴充等 40 枚徽章。",
+    "zh-Hans": "徽章墙新增对话轮数、作者人气与扩展包等 40 枚徽章。",
+    "en": "The badge wall adds 40 badges for rounds chatted, author popularity, extensions and more.",
+    "ja": "バッジに会話の往復数、作者の人気、拡張パックなど 40 種類が加わりました。",
+    "ko": "배지 벽에 대화 횟수, 작가 인기, 확장팩 등 배지 40개가 새로 생겼어요."
+  },
+  "body": {
+    "zh-Hant": "不少徽章換了新名字，留言要 10 個字以上才計入，讚、關注、收藏和評分只算註冊滿 3 天、聊過 3 輪以上的成員，已拿到的徽章都保留，新數字約兩天內更新完成。",
+    "zh-Hans": "不少徽章换了新名字，留言要 10 个字以上才计入，赞、关注、收藏和评分只算注册满 3 天、聊过 3 轮以上的成员，已拿到的徽章都保留，新数字约两天内更新完成。",
+    "en": "Many badges have new names, comments need 10+ characters, likes, follows, saves and ratings count only from members who joined 3+ days ago and chatted 3 rounds, badges you earned stay, and new counts fill in within about two days.",
+    "ja": "多くのバッジの名前が変わり、コメントは 10 文字以上、いいね・保存・評価などは条件を満たす人の分だけ数えますが、獲得済みのバッジは残ります。",
+    "ko": "여러 배지 이름이 바뀌었고 댓글은 10자 이상, 좋아요·팔로우·저장·평가는 가입 3일이 지나고 3번 이상 대화한 멤버 것만 세지만, 받은 배지는 그대로이고 새 숫자는 이틀 안에 채워져요."
+  }
+}

@@ -124,9 +124,27 @@ Credits: by PM decision on 2026-11-24 the fifteen new badges pay no credits (`RE
 
 An established member is a normal account that joined at least three days ago and has `badge_qualifications.send_turns >= 3`. Members from older providers without Harbor turn counts never qualify as likers, followers or savers. Accounts on the same device are not merged yet. The rule change applies to future awards only; the sweep never revokes.
 
-Harbor turn counts arrive through the existing badge statistics refresh (about 54 hours for a full round). Until the Provider with `sendTurns` and `maxRoleTurns` is deployed, the stored counts stay 0 and the like, follow and save filters admit nobody, so deploy Harbor first.
+Harbor turn counts arrive through the existing badge statistics refresh, which can store them only after this migration runs: deploy the Provider with `sendTurns` and `maxRoleTurns` first, then Hearthroom. A full refresh round takes about 54 hours (a member's own badge page refreshes them at most every 10 minutes); until a member is refreshed, the stored counts stay 0 and they do not yet count as a liker, follower, saver or rater.
 
 Cost, measured read-only on production D1 on 2026-11-23: the owner wall's favorites count reads about 2,900 rows (previously 2,700) because the query starts from the owner's cards; the hourly sweep reads about 45,000 more rows than before (favorites 58k, comments 14k, likes 4k, followers 3k, the two turn ladders 9k each). MCP is not applicable, as for the rest of the badge wall. Observability is unchanged: awards land as `community_awards` rows with `source='metric-v1'`.
+
+## Achievement batches 2 and 3 (migration 0166)
+
+Owner decision 2026-11-30, from the same revised table; released together with batch 1. Twenty-five definitions are added; every new badge from batches 1–3 pays 0 credits (`REWARD_BY_KEY`) until the owner sets amounts, and still carries achievement points by rarity.
+
+| Metric | Counted from | Tiers |
+|---|---|---|
+| `author_players` | Harbor `authorPlayers`: other members with at least 3 turns on the member's configurations | 50 / 200 / 500 / 1,500 (`creator_players_*`) |
+| `author_turns` | Harbor `authorTurns`: other members' turns on them, each player at most 300 per Taipei business day | 1,000 / 10,000 / 50,000 / 200,000 (`creator_turns_*`) |
+| `ratings_received` | `card_scores` on owned listed cards from established members, never the owner | 10 / 50 / 150 / 500 (`creator_rated_*`) |
+| `acclaimed_30/100/300` | owned listed cards with at least 30 / 100 / 300 such ratings and a weighted score of 4.6 / 4.7 / 4.8 (the score sort's prior: 5 votes of 3 stars) | 1 each (`creator_acclaimed_1/2/3`, no progress) |
+| `author_rebate_purchased` | Harbor `authorRebatePurchased`: author rebate funded by purchased credits | 10k / 50k / 200k / 600k (`creator_earned_*`) |
+| `plan_months` | Harbor `planDays` / 30, refunded passes excluded | 1 / 3 / 12 (`supporter_month_*`, spend category) |
+| `modder_featured` | approved extensions the card owner keeps visible, at least 20 installs, never on the extension author's own card | 1 / 3 / 10 (`modder_featured_*`) |
+
+`creator_earned_*` stay off the public wall and the default featured set unless the member features them, and the achievement board skips them (`NOT LIKE 'creator\_earned\_%'`), as with spending badges. `supporter_month_*` sit in the spend category, so they pay nothing and do not rank.
+
+Cost, measured read-only on production D1 on 2026-11-30: the owner wall's rating and acclaimed counts start from the member's own identities (`MINE` in `src/community/badges.ts`), about 360 rows for the most-rated author and 8 for a member without cards; `favorites_received` moved to the same form (about 5,900 rows before). The hourly sweep reads about 13,000 rows for each of the four rating metrics and one `badge_qualifications` pass for each Harbor metric. Harbor's author query is one extra query per refresh batch (`harbor_badge_author_reads_total`), about 2.5 seconds for the eight largest authors.
 
 ## Leaderboard honors and pre-launch backfill (migrations 0102–0105, 0128)
 

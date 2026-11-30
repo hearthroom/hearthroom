@@ -6,6 +6,7 @@ import { badgeAp, badgeReward, parseConversationRewardFreeze } from '../../share
 import { claimSummaries } from './badge-rewards';
 import { levelOf } from '../../shared/achievements';
 import { authorRankOf } from './achievement-board';
+import { MIN_SCORE_COUNT } from '../../shared/card-score';
 import { BADGE_ICONS, BADGE_CATEGORIES, FEATURED_LIMIT, type BadgeDefinition, type BadgeCollection, type CollectedBadge, type BadgeProgress, type BadgeSeries } from '../../shared/community-badges';
 export const ACTIVE_AWARD = "revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)";
 /** Members who joined before this instant earned the founding-member badge. */
@@ -23,6 +24,19 @@ export const OWNED_LISTED = `cards c LEFT JOIN member_identities ai ON ai.provid
  AND NOT EXISTS (SELECT 1 FROM work_copies w WHERE w.provider=c.provider AND w.role_id=c.source_role_id)`;
 const OWNER = 'COALESCE(ac.owner_member_id,ai.member_id)';
 /**
+ * 本人自己的上架卡（本人徽章頁的 `one` 用，綁 now 再綁成員）：從成員的身分出發（member_identities／member_connections 與
+ * cards 作者索引），再確認擁有者與上架狀態；`mine` 每列帶 id、now、me。照 OWNED_LISTED 從全部卡片過濾每個指標要讀約 5 千行，
+ * 這樣最大的作者約 360 行、不是作者的 8 行（2026-11-30 線上量測）。
+ */
+const MINE=`WITH p AS (SELECT ? AS now,? AS me),
+ ids AS (SELECT CAST(i.external_id AS INTEGER) AS n FROM p JOIN member_identities i ON i.member_id=p.me
+  UNION SELECT CAST(x.external_id AS INTEGER) FROM p JOIN member_connections x ON x.owner_member_id=p.me),
+ mine AS (SELECT c.id,p.now,p.me FROM p CROSS JOIN ids CROSS JOIN cards c ON c.author_num_id=ids.n
+  LEFT JOIN member_identities ai ON ai.provider=c.provider AND ai.external_id=CAST(c.author_num_id AS TEXT)
+  LEFT JOIN member_connections ac ON ac.provider=c.provider AND ac.external_id=CAST(c.author_num_id AS TEXT)
+  WHERE ${OWNER}=p.me AND c.status='approved' AND c.board_hidden=0 AND c.public_blocked=0
+  AND NOT EXISTS (SELECT 1 FROM work_copies w WHERE w.provider=c.provider AND w.role_id=c.source_role_id))`;
+/**
  * 有效互動者（成就第一批，owner 2026-11-23）：按讚、關注、收藏的人要註冊滿 3 天，且在 Harbor 聊過至少 3 輪
  * （徽章統計寫入的 send_turns），測試帳號不算。第一個 `?` 是 now，所以這幾個指標都是 timed。
  * ponytail: 同一裝置的多個帳號還沒合併成一人；要合併時改讀 reward_devices。
@@ -33,6 +47,24 @@ const established=(who:string,now='?')=>`JOIN members em ON em.id=${who} AND em.
 const COMMENT_TARGET="COALESCE(post_id,workshop_id,CAST(card_id AS TEXT))";
 const COUNTED_COMMENT="deleted_at IS NULL AND status='visible' AND length(trim(content))>=10";
 const BUSINESS_DAY="date(created_at/1000+14400,'unixepoch')";
+/**
+ * 好評的卡（成就第二批）：有效互動者至少 n 人評分，且貝氏平均（與評分排序同一個先驗：先有 MIN_SCORE_COUNT 票 3 星）達 score。
+ * 回傳作者有幾張這樣的卡，只看是否達成，不顯示進度。
+ */
+function acclaimed(n:number,score:number):Metric{
+ const good=`HAVING COUNT(*)>=${n} AND (${MIN_SCORE_COUNT*3}+SUM(s.score))*1.0/(${MIN_SCORE_COUNT}+COUNT(*))>=${score}`;
+ return {timed:true,progress:false,
+  one:`${MINE} SELECT COUNT(*) FROM (SELECT o.id FROM mine o CROSS JOIN card_scores s ON s.card_id=CAST(o.id AS TEXT) ${established('s.member_id','o.now')}
+   WHERE s.member_id<>o.me GROUP BY o.id ${good})`,
+  all:`SELECT member_id,COUNT(*) AS value FROM (SELECT o.member_id FROM (SELECT ? AS now) t CROSS JOIN (SELECT CAST(c.id AS TEXT) AS id,${OWNER} AS member_id FROM ${OWNED_LISTED}) o
+   CROSS JOIN card_scores s ON s.card_id=o.id ${established('s.member_id','t.now')} WHERE s.member_id<>o.member_id GROUP BY o.member_id,o.id ${good}) GROUP BY member_id`};
+}
+const FEATURED_MODS=`workshops w JOIN cards c ON c.id=w.card_id LEFT JOIN member_identities ai ON ai.provider=c.provider AND ai.external_id=CAST(c.author_num_id AS TEXT)
+ LEFT JOIN member_connections ac ON ac.provider=c.provider AND ac.external_id=CAST(c.author_num_id AS TEXT)
+ WHERE w.author_member_id IS NOT NULL AND w.moderation_state='approved' AND w.owner_state='visible' AND w.install_count>=20
+ AND w.author_member_id<>COALESCE(${OWNER},'')`;
+/** 作者分成（creator_earned_*）只給本人看：公開徽章牆不顯示，除非本人自己選為展示；跟消費類一樣不預設展示 */
+const privateByDefault=(b:{key:string;category:string})=>b.category==='spend'||b.key.startsWith('creator_earned_');
 type Metric = {
  /** value for one member; placeholders are the member id, or `now` then the member id when `timed` */
  one:string;
@@ -63,12 +95,23 @@ export const METRICS:Record<string,Metric>={
  works_listed:{one:`SELECT COUNT(*) FROM ${OWNED_LISTED} AND ${OWNER}=?`,all:`SELECT ${OWNER} AS member_id,COUNT(*) AS value FROM ${OWNED_LISTED} GROUP BY 1`},
  works_featured:{one:`SELECT COUNT(*) FROM ${OWNED_LISTED} AND c.featured_at IS NOT NULL AND ${OWNER}=?`,all:`SELECT ${OWNER} AS member_id,COUNT(*) AS value FROM ${OWNED_LISTED} AND c.featured_at IS NOT NULL GROUP BY 1`},
   // 從作者自己的卡出發（CROSS JOIN 固定順序）：先掃全部收藏再過濾，作者看一次徽章頁要讀 5.9 萬行（2026-11-23 線上量測）
- favorites_received:{timed:true,one:`SELECT COUNT(*) FROM (SELECT ? AS now) t CROSS JOIN (SELECT c.id,${OWNER} AS owner FROM ${OWNED_LISTED} AND ${OWNER}=?) o
-  CROSS JOIN member_favorites f ON f.card_id=o.id ${established('f.member_id','t.now')} WHERE f.member_id<>o.owner`,
+ favorites_received:{timed:true,one:`${MINE} SELECT COUNT(*) FROM mine o CROSS JOIN member_favorites f ON f.card_id=o.id ${established('f.member_id','o.now')} WHERE f.member_id<>o.me`,
   all:`SELECT o.member_id,COUNT(*) AS value FROM (SELECT ? AS now) t CROSS JOIN (SELECT c.id,${OWNER} AS member_id FROM ${OWNED_LISTED}) o
   CROSS JOIN member_favorites f ON f.card_id=o.id ${established('f.member_id','t.now')} WHERE f.member_id<>o.member_id GROUP BY o.member_id`},
  followers:{timed:true,one:`SELECT COUNT(*) FROM member_follows f ${established('f.member_id')} WHERE f.author_id=? AND f.member_id<>f.author_id`,
   all:`SELECT f.author_id AS member_id,COUNT(*) AS value FROM member_follows f ${established('f.member_id')} WHERE f.member_id<>f.author_id GROUP BY f.author_id`},
+ // 成就第二批（owner 2026-11-30）：作者的玩家數、被聊輪數、購買積分分成、月卡月數都由 Harbor 徽章統計寫入
+ author_players:{one:'SELECT author_players FROM badge_qualifications WHERE member_id=?',all:'SELECT member_id,author_players AS value FROM badge_qualifications WHERE author_players>0'},
+ author_turns:{one:'SELECT author_turns FROM badge_qualifications WHERE member_id=?',all:'SELECT member_id,author_turns AS value FROM badge_qualifications WHERE author_turns>0'},
+ author_rebate_purchased:{one:'SELECT author_rebate_purchased FROM badge_qualifications WHERE member_id=?',all:'SELECT member_id,author_rebate_purchased AS value FROM badge_qualifications WHERE author_rebate_purchased>0'},
+ plan_months:{one:'SELECT plan_days/30 FROM badge_qualifications WHERE member_id=?',all:'SELECT member_id,plan_days/30 AS value FROM badge_qualifications WHERE plan_days>=30'},
+ // 收到的評分：只算有效互動者給的，作者自己評的不算；同收藏一樣從作者自己的卡出發
+ ratings_received:{timed:true,one:`${MINE} SELECT COUNT(*) FROM mine o CROSS JOIN card_scores s ON s.card_id=CAST(o.id AS TEXT) ${established('s.member_id','o.now')} WHERE s.member_id<>o.me`,
+  all:`SELECT o.member_id,COUNT(*) AS value FROM (SELECT ? AS now) t CROSS JOIN (SELECT CAST(c.id AS TEXT) AS id,${OWNER} AS member_id FROM ${OWNED_LISTED}) o
+  CROSS JOIN card_scores s ON s.card_id=o.id ${established('s.member_id','t.now')} WHERE s.member_id<>o.member_id GROUP BY o.member_id`},
+ acclaimed_30:acclaimed(30,4.6),acclaimed_100:acclaimed(100,4.7),acclaimed_300:acclaimed(300,4.8),
+ // 成就第三批：模組被卡片作者公開展示（審核通過、作者沒有退回或隱藏），至少 20 人加入，模組作者和卡片作者是同一人的不算
+ modder_featured:{one:`SELECT COUNT(*) FROM ${FEATURED_MODS} AND w.author_member_id=?`,all:`SELECT w.author_member_id AS member_id,COUNT(*) AS value FROM ${FEATURED_MODS} GROUP BY w.author_member_id`},
  follows:{one:'SELECT COUNT(*) FROM member_follows WHERE member_id=?',all:'SELECT member_id,COUNT(*) AS value FROM member_follows GROUP BY member_id'},
  favorites:{one:'SELECT COUNT(*) FROM member_favorites WHERE member_id=?',all:'SELECT member_id,COUNT(*) AS value FROM member_favorites GROUP BY member_id'},
  /** 開過對話的角色數（遊玩頁回報、不驗證），只給「初次見面」用 */
@@ -208,10 +251,10 @@ export async function badgeCollection(env:Env,member:string,publicOnly=false):Pr
  if(crossed.length)await env.DB.batch(crossed.map(key=>env.DB.prepare("INSERT OR IGNORE INTO community_awards(member_id,badge,source,created_at) VALUES (?,?,'metric-v1',?)").bind(member,key,now)));
  const active=items.filter(b=>b.state==='earned').map(b=>b.key);
  const apOf=(list:CollectedBadge[])=>list.filter(b=>b.state==='earned').reduce((sum,b)=>sum+(b.ap??0)*Math.max(1,b.count??1),0);
- const chosen:string[]=prefs?.featured_badges===null||prefs?.featured_badges===undefined?items.filter(b=>b.state==='earned'&&b.category!=='spend').map(b=>b.key).slice(0,FEATURED_LIMIT):JSON.parse(prefs.featured_badges);
+ const chosen:string[]=prefs?.featured_badges===null||prefs?.featured_badges===undefined?items.filter(b=>b.state==='earned'&&!privateByDefault(b)).map(b=>b.key).slice(0,FEATURED_LIMIT):JSON.parse(prefs.featured_badges);
  const featured=chosen.filter(key=>active.includes(key)).slice(0,FEATURED_LIMIT);
  const authorRank=await authorRankOf(env,member).catch(()=>null);
- if(publicOnly){items=items.filter(b=>b.state==='earned'&&(b.category!=='spend'||featured.includes(b.key)));const ap=apOf(items);return {items,featured,ap,level:levelOf(ap),authorRank};}
+ if(publicOnly){items=items.filter(b=>b.state==='earned'&&(!privateByDefault(b)||featured.includes(b.key)));const ap=apOf(items);return {items,featured,ap,level:levelOf(ap),authorRank};}
  const ap=apOf(items);
  return {items,featured,public:!!prefs?.public_badges,ap,level:levelOf(ap),authorRank};
 }

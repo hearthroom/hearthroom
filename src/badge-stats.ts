@@ -2,8 +2,8 @@ import type {Env} from './types';
 import {HttpError} from './types';
 import {bumpOp} from './ops-metrics';
 import {awardFirstBadges,STAT_FIRST_BADGES} from './community/first-badges';
-/** paidInvites／paidInvites100At／starlightAt／exploredRoles／sendTurns／maxRoleTurns：Harbor 新加的欄位，舊 Harbor 沒有就不動已存的值 */
-export interface BadgeStats {accountNo:number;effectiveInvites:number;netTopupUsdMicros:number;consumedCredits:number;complete:boolean;invitesComplete?:boolean;spendingComplete?:boolean;paidInvites?:number;paidInvites100At?:string|null;starlightAt?:string|null;exploredRoles?:number;exploredRoles500At?:string|null;sendTurns?:number;maxRoleTurns?:number}
+/** paidInvites／paidInvites100At／starlightAt／exploredRoles／sendTurns／maxRoleTurns／authorPlayers／authorTurns／authorRebatePurchased／planDays：Harbor 新加的欄位，舊 Harbor 沒有就不動已存的值 */
+export interface BadgeStats {accountNo:number;effectiveInvites:number;netTopupUsdMicros:number;consumedCredits:number;complete:boolean;invitesComplete?:boolean;spendingComplete?:boolean;paidInvites?:number;paidInvites100At?:string|null;starlightAt?:string|null;exploredRoles?:number;exploredRoles500At?:string|null;sendTurns?:number;maxRoleTurns?:number;authorPlayers?:number;authorTurns?:number;authorRebatePurchased?:number;planDays?:number}
 export const badgeStatsTransport={async read(env:Env,accounts:number[]):Promise<BadgeStats[]>{
  if(!env.HARBOR_BADGES_CLIENT_ID||!env.HARBOR_BADGES_CLIENT_SECRET)throw new Error('badge_stats_unconfigured');
  const tokenResponse=await fetch(`${env.PROVIDER_API_BASE_HARBOR}/oauth/token`,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'client_credentials',client_id:env.HARBOR_BADGES_CLIENT_ID,client_secret:env.HARBOR_BADGES_CLIENT_SECRET,scope:'community.badges.read'}),signal:AbortSignal.timeout(5000)});
@@ -43,6 +43,8 @@ export async function applyBadgeStats(env:Env,member:string,value:BadgeStats,now
  const count=(n?:number)=>Number.isSafeInteger(n)&&n!>=0?n!:null;
  const turns=count(value.sendTurns),most=count(value.maxRoleTurns);
  if(turns!==null&&most!==null)writes.push(env.DB.prepare(`UPDATE badge_qualifications SET send_turns=?,max_role_turns=? WHERE member_id=? AND ${guard}`).bind(turns,most,member,...guardArgs));
+ const author=[value.authorPlayers,value.authorTurns,value.authorRebatePurchased,value.planDays].map(count);
+ if(author.every(n=>n!==null))writes.push(env.DB.prepare(`UPDATE badge_qualifications SET author_players=?,author_turns=?,author_rebate_purchased=?,plan_days=? WHERE member_id=? AND ${guard}`).bind(...author,member,...guardArgs));
  if(spendingComplete&&value.starlightAt!==undefined)writes.push(env.DB.prepare(`UPDATE badge_qualifications SET starlight_at=? WHERE member_id=? AND ${guard}`).bind(at(value.starlightAt),member,...guardArgs));
  const [saved]=await env.DB.batch(writes);return !!saved.meta.changes;
 }
