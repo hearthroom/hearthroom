@@ -1,7 +1,8 @@
 import { SELF, env } from 'cloudflare:test';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { approveFixtureResponse } from './hosted-fixture';
-import { bearer, identities, makeMember, ratingBody, resetDb, restoreUpstream, rolesOnMainSite } from './helpers';
+import { bearer, identities, makeMember, ratingBody, resetDb, restoreUpstream, role, rolesOnMainSite } from './helpers';
+import { upsertCard } from '../src/cards';
 import { applyWorkshopEvents } from '../src/workshop';
 import { restoreWorkshopUpstream, workshopUpstream } from '../src/workshop-gateway';
 import { HttpError } from '../src/types';
@@ -140,6 +141,30 @@ it('lets the author publish a DLC on an own card that has no community row, with
   expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM workshops').first<{ n: number }>())!.n).toBe(0);
 });
 
+it('publishes the registered private card author DLC to Provider only', async () => {
+  providerPolicy();
+  const { id: cardId } = await upsertCard(env.DB, role({ roleId: PRIVATE_ROLE, authorNumId: 74101 }), 1);
+  await env.DB.prepare("UPDATE cards SET status='unlisted',rating='G' WHERE id=?").bind(cardId).run();
+  const workshopId = crypto.randomUUID();
+  let writes = 0;
+  up.draftMetadata = async () => ({ workshopId, kind: 'dlc', card: { cardId: PRIVATE_ROLE, roleId: PRIVATE_ROLE } });
+  up.publish = async (_e: unknown, token: string) => {
+    writes++;
+    expect(token).toBe('owner');
+    const receipt = dlcReceipt(workshopId);
+    return { ...receipt, sealed: { ...receipt.sealed, defaultAttach: true } };
+  };
+  expect((await publish(workshopId, 'other')).status).toBe(404);
+  expect(writes).toBe(0);
+  expect((await publish(workshopId, 'owner')).status).toBe(200);
+  expect(writes).toBe(1);
+  expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM workshops').first<{ n: number }>())!.n).toBe(0);
+  expect((await SELF.fetch(`https://c.test/v1/cards/${cardId}/workshop`)).status).toBe(404);
+  await env.DB.prepare("UPDATE cards SET public_blocked=1 WHERE id=?").bind(cardId).run();
+  expect((await publish(workshopId, 'owner')).status).toBe(404);
+  expect(writes).toBe(1);
+});
+
 it('stops a non-author before Provider commits a publication on a card that has no community row', async () => {
   providerPolicy();
   const workshopId = crypto.randomUUID();
@@ -185,7 +210,7 @@ it('lets the author unpublish that DLC again without a public row to update', as
   expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM workshops').first<{ n: number }>())!.n).toBe(0);
 });
 
-it('keeps the original 404 for a card that has a community row but is not publicly listed', async () => {
+it('keeps publication on an unshared author card outside the public projection', async () => {
   providerPolicy();
   await env.DB.prepare("INSERT INTO cards(id,source_role_id,author_num_id,names,summaries,registered_at,last_synced_at,status,provider) VALUES(?,?,74101,'{}','{}',1,1,'unshared','harbor')").bind(privateNum, PRIVATE_ROLE).run();
   const workshopId = crypto.randomUUID();
@@ -193,8 +218,9 @@ it('keeps the original 404 for a card that has a community row but is not public
   up.draftMetadata = async () => ({ workshopId, card: { cardId: PRIVATE_ROLE, roleId: PRIVATE_ROLE } });
   up.publish = async () => { writes++; return dlcReceipt(workshopId); };
   const r = await publish(workshopId, 'owner');
-  expect(r.status).toBe(404);
-  expect(writes).toBe(0);
+  expect(r.status).toBe(200);
+  expect(writes).toBe(1);
+  expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM workshops').first<{ n: number }>())!.n).toBe(0);
 });
 
 it('defers a publication event whose base card is not listed: acknowledged, not projected, not quarantined', async () => {

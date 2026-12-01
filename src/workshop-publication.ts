@@ -4,10 +4,12 @@ import { workshopResidentLimit } from '../shared/workshop-resident.mjs';
 import { bearerOf } from './community-admin';
 import { requireMember, type Member } from './members';
 import { bumpOp } from './ops-metrics';
+import type { CardRow } from './cards';
+import { currentCardAccess } from './work-read';
 import type { ProviderId } from './providers';
 import { HttpError, type Env } from './types';
 import { ensureOperationUuid, workshopUpstream, type WorkshopPublicationReceipt } from './workshop-gateway';
-import { findMemberIdByExternal, memberOwnsExternal, normalizeDbOwnerState, resolveCardForWork } from './workshop';
+import { findMemberIdByExternal, memberOwnsExternal, normalizeDbOwnerState, ownerOnlyWorkshopBaseStatus, resolveCardForWork } from './workshop';
 type Ctx = Pick<Context<{
     Bindings: Env;
 }>, "env" | "req" | "executionCtx">;
@@ -60,6 +62,12 @@ function publicationShape(p: WorkshopPublicationReceipt) {
  */
 export const BASE_UNLISTED = 'workshop_base_unlisted';
 export const isBaseUnlisted = (error: unknown) => error instanceof HttpError && error.message === BASE_UNLISTED;
+
+async function publicWorkshopBase(env: Env, card: CardRow): Promise<boolean> {
+    if (card.status !== 'approved' || card.public_blocked) return false;
+    const access = await currentCardAccess(env, card);
+    return access.reachable && access.access === 'public';
+}
 /**
  * Project one Provider publication receipt into the public listing. By default the base
  * card must be listed (approved, not blocked). The submission backfill passes
@@ -69,7 +77,7 @@ export const isBaseUnlisted = (error: unknown) => error instanceof HttpError && 
 export async function applyWorkshopPublication(env: Env, provider: ProviderId, p: WorkshopPublicationReceipt, opts: { submittedBase?: boolean } = {}) {
     const content = publicationShape(p);
     const resolved = await resolveCardForWork(env.DB, provider, p.workId, p.sourceRoleId);
-    if (!resolved || resolved.card.public_blocked || (resolved.card.status !== 'approved' && !opts.submittedBase))
+    if (!resolved || resolved.card.public_blocked || (!opts.submittedBase && !await publicWorkshopBase(env, resolved.card)))
         throw new HttpError(409, BASE_UNLISTED);
     if (resolved.card.author_num_id !== p.cardOwnerPublicNo)
         throw new HttpError(502, 'invalid_publication');
@@ -96,11 +104,11 @@ export async function applyWorkshopPublication(env: Env, provider: ProviderId, p
     ]);
 }
 /**
- * Whether the caller is the author of a base card that has no community row. Provider
+ * Whether the caller is the author of an owner-only base card. Provider
  * decides with the caller's bearer: only the canonical card author can read the card's
  * workshop policy.
  */
-async function authorOfUnregisteredBase(c: Ctx, member: Member, token: string, roleId: string): Promise<boolean> {
+async function authorOfWorkshopBase(c: Ctx, member: Member, token: string, roleId: string): Promise<boolean> {
     try {
         await workshopUpstream.policyGet(c.env, token, roleId, member.provider);
         return true;
@@ -124,20 +132,25 @@ export async function publishWorkshop(c: Ctx, workshopId: string, body: unknown)
         if (draft.workshopId !== workshopId || !draft.card?.cardId || !draft.card?.roleId)
             throw new HttpError(502, 'invalid_publication');
         const base = await resolveCardForWork(c.env.DB, member.provider, draft.card.cardId, draft.card.roleId);
-        const listed = !!base && base.card.status === 'approved' && !base.card.public_blocked;
-        // A card with a community row that is not listed (pending, unlisted, unshared, blocked)
-        // keeps the 404. A card with no community row at all (private, never registered) has
-        // no public workshop page: only its own author may publish there, the DLC takes effect
-        // on Provider, and nothing is projected into the public listing.
-        if (!listed && (base || !await authorOfUnregisteredBase(c, member, token, draft.card.roleId)))
+        const listed = !!base && await publicWorkshopBase(c.env, base.card);
+        // On author-only sources the Provider release takes effect in play.
+        // The community projection is reserved for a publicly reachable base.
+        const ownerOnly = !base || (!base.card.public_blocked &&
+            (base.card.status === 'approved' || ownerOnlyWorkshopBaseStatus(base.card.status)));
+        if (!listed && (!ownerOnly || !await authorOfWorkshopBase(c, member, token, draft.card.roleId)))
             throw new HttpError(404, 'not_found');
         const receipt = await workshopUpstream.publish(c.env, token, { workshopId, operationId, expectedRevision: Number(body.expectedRevision) }, member.provider);
         if (receipt.workshopId !== workshopId || !await memberOwnsExternal(c.env.DB, member, member.provider, receipt.authorPublicNo))
             throw new HttpError(403, 'not_the_author');
         if (!listed && (receipt.kind !== 'dlc' || receipt.authorPublicNo !== receipt.cardOwnerPublicNo))
             throw new HttpError(403, 'not_the_author');
-        if (listed)
-            await applyWorkshopPublication(c.env, member.provider, receipt);
+        if (listed) {
+            try {
+                await applyWorkshopPublication(c.env, member.provider, receipt);
+            } catch (error) {
+                if (!isBaseUnlisted(error)) throw error;
+            }
+        }
         await bumpOp(c.env.DB, 'workshop', 'publish', 'success');
         return { workshopId: receipt.workshopId, releaseId: receipt.releaseId, status: 'published', kind: receipt.kind, version: receipt.version };
     }
