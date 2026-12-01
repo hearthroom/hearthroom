@@ -11,7 +11,10 @@ declare module "moonstage/stage" {
   import type { App, Component } from "vue";
   export interface StageHost {
     chatDeviceToken?(): string;
-    workshopWindow?: { allowed(roleId: string): boolean };
+    workshopWindow?: {
+      allowed(roleId: string): boolean;
+      openDefaultNotice?(roleId: string, conversationId: string, noticeId: string): boolean;
+    };
     ui: {
       toast(text: string, kind?: "info" | "success" | "error" | "warning", durationMs?: number): void;
       confirm(options: { title?: string; content: string; confirmText?: string; cancelText?: string }): Promise<boolean>;

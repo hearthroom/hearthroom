@@ -8,6 +8,20 @@ export const playModWindow = reactive({
   showCapacity: undefined as (() => void) | undefined,
 });
 
+const displayedDefaultNotices = new Set<string>();
+
+export function openPlayModDefaultNotice(conversationId: string, noticeId: string): boolean {
+  if (displayedDefaultNotices.has(`${conversationId}/${noticeId}`)) return false;
+  openPlayModWindow(conversationId);
+  return true;
+}
+
+export function recordPlayModDefaultNotice(conversationId: string, noticeId: string) {
+  if (playModWindow.open && playModWindow.conversationId === conversationId) {
+    displayedDefaultNotices.add(`${conversationId}/${noticeId}`);
+  }
+}
+
 export function setPlayModScope(conversationId: string) {
   if (playModWindow.conversationId === conversationId) return;
   playModWindow.open = false;

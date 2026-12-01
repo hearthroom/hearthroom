@@ -2,11 +2,12 @@
  * 工坊管理分頁入口與遊玩視窗的存檔設定。
  */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createApp, h, nextTick, type App, type Component } from "vue";
+import { createApp, h, nextTick, reactive, type App, type Component } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { i18n } from "../src/lib/i18n";
 import type { CardWorkshopPage, ExtensionSummary } from "../src/lib/workshop";
 import type { ConversationMods } from "../src/lib/workshop-mods";
+import { openPlayModDefaultNotice, recordPlayModDefaultNotice, setPlayModScope } from "../src/lib/play-mod-window";
 
 const ws = vi.hoisted(() => ({ listUniversalMods: vi.fn(), fetchPlayerShares: vi.fn(), fetchCardWorkshop: vi.fn(), fetchWorkshopsByIds: vi.fn(), fetchConversationMods: vi.fn(), applyConversationMod: vi.fn() }));
 vi.mock("../src/lib/workshop", async (original) => ({ ...(await original<object>()), ...ws }));
@@ -24,7 +25,7 @@ async function mount(component: Component, props: Record<string, unknown>) {
   await router.push("/cards/100001?tab=workshop");
   await router.isReady();
   const root = document.createElement("div"); document.body.append(root);
-  app = createApp({ render: () => h(component, props) }); app.use(i18n); app.use(router); app.mount(root);
+  app = createApp({ render: () => h(component, { ...props }) }); app.use(i18n); app.use(router); app.mount(root);
   await settle();
   return root;
 }
@@ -57,6 +58,35 @@ const view = (over: Partial<ConversationMods> = {}): ConversationMods => ({
     { workshopId: "a", name: "月下書房", kind: "lorebook", residentChars: 120, status: "resident", enabled: true },
   ],
   ...over,
+});
+
+it("reopens an unread notice after switching away while its list is still loading", async () => {
+  const id = "legacy-switch-away";
+  let finishFirstLoad!: (value: ConversationMods) => void;
+  ws.fetchConversationMods.mockImplementationOnce(() => new Promise<ConversationMods>(resolve => { finishFirstLoad = resolve; }));
+  const shown = vi.fn(recordPlayModDefaultNotice);
+  const props = reactive({
+    open: true, conversationId: id, token: async () => "tok", acceptedTurn: 0,
+    settingsChanged: 0, browseHref: "/cards/100001?tab=workshop", onDefaultNoticeShown: shown,
+  });
+  const notice = view({ autoAttached: { id: "delayed", count: 1, residentChars: 7, name: "雨夜篇" } });
+  expect(openPlayModDefaultNotice(id, "delayed")).toBe(true);
+  await mount(PlayModWindow, props);
+  setPlayModScope("another-save");
+  props.conversationId = "another-save";
+  props.open = false;
+  await settle();
+  finishFirstLoad(notice);
+  await settle();
+  expect(shown).not.toHaveBeenCalled();
+  expect(openPlayModDefaultNotice(id, "delayed")).toBe(true);
+  ws.fetchConversationMods.mockResolvedValueOnce(notice);
+  props.conversationId = id;
+  props.open = true;
+  await settle();
+  expect(shown).toHaveBeenCalledWith(id, "delayed");
+  expect(openPlayModDefaultNotice(id, "delayed")).toBe(false);
+  setPlayModScope("");
 });
 
 async function mountWindow(value: ConversationMods) {
@@ -134,4 +164,31 @@ it("hides unconfirmed default DLC from a device locked as underage", async () =>
   } finally {
     localStorage.removeItem("hr-underage-until");
   }
+});
+
+it("shows the legacy default notice once and turns off a group with one versioned write", async () => {
+  const current = view({ autoAttached: { id: "legacy-notice", count: 2, residentChars: 0 } });
+  const dialog = await mountWindow(current);
+  const notice = dialog.querySelector("[data-mod-auto-attached]")!;
+  expect(notice.textContent).toContain("已自動加入 2 個預設擴充");
+  expect(notice.textContent).toContain("觸發條目");
+  ws.applyConversationMod.mockResolvedValue(view({ version: "rev2", autoAttached: undefined }));
+  notice.querySelector<HTMLButtonElement>("button")!.click();
+  await settle();
+  expect(ws.applyConversationMod).toHaveBeenCalledWith("one-save", "rev1", {
+    action: "disable_auto_attached", noticeId: "legacy-notice",
+  }, "tok", undefined);
+  expect(dialog.querySelector("[data-mod-auto-attached]")).toBeNull();
+});
+
+it("acknowledges the displayed legacy default when leaving the window", async () => {
+  const current = view({ autoAttached: { id: "seen", count: 1, name: "雨夜 DLC", residentChars: 120 } });
+  const dialog = await mountWindow(current);
+  expect(dialog.querySelector("[data-mod-auto-attached]")?.textContent).toContain("雨夜 DLC");
+  ws.applyConversationMod.mockResolvedValue(view({ version: "rev2", autoAttached: undefined }));
+  dialog.querySelector<HTMLButtonElement>("[autofocus]")!.click();
+  await settle();
+  expect(ws.applyConversationMod).toHaveBeenCalledWith("one-save", "rev1", {
+    action: "ack_default_attach", noticeId: "seen",
+  }, "tok", undefined);
 });

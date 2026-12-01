@@ -37,7 +37,7 @@ import { setAuthorPlaytest } from "@/lib/play-author";
 import { currentReferralCode } from "@/lib/share-ref";
 import PlayInfoPanel from "@/components/PlayInfoPanel.vue";
 import PlayModWindow from "@/components/workshop/PlayModWindow.vue";
-import { playModWindow, setPlayModScope } from "@/lib/play-mod-window";
+import { playModWindow, recordPlayModDefaultNotice, setPlayModScope } from "@/lib/play-mod-window";
 import { fetchCardWorkshop } from "@/lib/workshop";
 import GuestSignInSheet from "@/components/GuestSignInSheet.vue";
 import PlayLoading from "@/components/PlayLoading.vue";
@@ -376,7 +376,7 @@ watch(locale, () => { void remergeStageMessages(); });
       :trial-workshop-id="workshopProps.wsTrial"
       :browse-href="workshopHref" :accepted-turn="playModWindow.acceptedTurn"
       :settings-changed="playModWindow.settingsChanged" :capacity-pending="!!playModWindow.showCapacity"
-      @close="playModWindow.open = false" @capacity="showWorkshopCapacity"
+      @close="playModWindow.open = false" @capacity="showWorkshopCapacity" @default-notice-shown="recordPlayModDefaultNotice"
     />
     <GuestSignInSheet v-if="signInOpen" :return-to="route.fullPath" @close="signInOpen = false" />
     <div class="play__toasts" aria-live="polite">
