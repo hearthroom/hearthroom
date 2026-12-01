@@ -158,6 +158,9 @@ METRICS_FLUSH_MS = "10000"
 PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS = "300"
 PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS = "1800"
 PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES = "5"
+PUBLIC_CATALOG_SYNC_ENABLED = "true"
+PUBLIC_CATALOG_COUNTS_ENABLED = "false"
+PUBLIC_CATALOG_TAGS_ENABLED = "false"
 # 開始對話類五枚徽章（player_explorer_50/100/300、sole_wanderer、sole_wanderer_pioneer）的積分凍結模式：
 # 採截止時間制（2026-11-22 owner 定案）：早於此 UTC 時刻已取得且不在 secret CONVERSATION_BADGE_FREEZE_EXCLUDED 名單者仍可領原積分，其餘為 0；
 # 設為 "all" 可一鍵改為全部未領歸零（未設或格式無效亦 fail-closed 視同 "all"）。
@@ -172,6 +175,12 @@ binding = "DB"
 database_name = "Hearthroom"
 database_id = "d75ecd5d-335a-42b9-8fee-db391a1cdf19"
 migrations_dir = "migrations"
+
+# The private release job provides the ID of the existing catalog database.
+[[d1_databases]]
+binding = "PUBLIC_CATALOG"
+database_name = "Hearthroom-Public-Catalog"
+migrations_dir = "catalog-migrations"
 
 [[kv_namespaces]]
 binding = "CACHE"
