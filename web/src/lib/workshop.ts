@@ -134,14 +134,13 @@ export interface WorkshopDraft {
   workshopId: string; revision: number;
   kind: ExtensionLayer;
   playerShare?: PlayerShare;
-  card: { roleId: string; cardId: string; num: number; name: string; ownerIsMe: boolean; entryContentMax?: number; rating?: string };
+  card: { roleId: string; cardId: string; num: number; name: string; ownerIsMe: boolean; entryContentMax?: number; rating?: string; legacyDefaultAttach?: boolean };
   name: string; summary: string; readme: string; coverUrl: string;
   rating: string | null; ratingAnswers: Record<string, unknown> | null;
   worldbook: WorldbookEntryDraft[];
   lorePacks?: LorePackDraft[];
   scriptCanSwitchPacks?: boolean;
   defaultAttach?: boolean;
-  legacyDefaultAttach?: boolean;
   rules: RegexRuleSet;
   opening: WorkshopOpening;
   updateNote: string;
