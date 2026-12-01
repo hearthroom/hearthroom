@@ -55,7 +55,7 @@ import {workSharingCommandRoutes} from './work-sharing-commands';
 import {workSubmissionRoutes} from './work-submission';
 import {registerLegacyShare} from './work-share-registration';
 import {privatePlayerCard} from './private-player';
-import {publicPosition,publicCandidates,publicCandidatePage,parsePublicCandidates} from './work-pagination';
+import {publicPosition,publicCandidates,publicCandidatePage,parsePublicCandidates,bindCachedFirstPage} from './work-pagination';
 import { sukiRoutes, sukiRecall } from "./suki";
 import { rewardRoutes } from "./rewards";
 import { rewardEventRoutes, reportComment as reportRewardComment, reportCommentRemoved, reportRating, rewardEventMaintenance, flushRewardEvents } from "./reward-events";
@@ -619,17 +619,24 @@ app.get("/v1/cards", async (c) => {
   const firstScreen = simpleFirstScreen && position.raw === 0 && !allowNsfw;
   const sharedFirstScreen = firstScreen && c.env.PUBLIC_CANDIDATE_PROJECTION_ACTIVE === true;
   const legacyFirstScreenDetail = firstScreen && !sharedFirstScreen ? "first_screen_legacy" : undefined;
-  const verifiedKey = responseTtl > 0 && firstScreen &&
+  const verifiedKey = responseTtl > 0 && position.raw === 0 && !allowNsfw &&
     !nov19OutageExposure && !nov20OutageReexposure && nov20PartialReexposureElapsed === undefined
-    ? await verifiedListKey(c.req.url, moderation.revision, lang(c)) : null;
+    ? await verifiedListKey(c.req.url, moderation.revision, {
+      locale: lang(c), sort: sortKey, limit, zone, author: author || undefined, period: period || undefined,
+      tagGroups, excludeTags, rating: source.maxRating,
+    }) : null;
+  const firstScreenDetail = verifiedKey ? "first_screen_response_miss" : legacyFirstScreenDetail;
   if (verifiedKey) {
     const started = performance.now();
     const cached = await readBoardCache(c.env, c.executionCtx, verifiedKey, true);
     if (cached) {
-      note(c, { event: "list", outcome: cached.body.startsWith('{"items":[]}') ? "empty" : "ok",
-        detail: "first_screen_response_hit", sortKey, offset, zoneScope: c.req.query("zone") === "all" ? "all" : "current" });
-      return boardResponse(cached.body, false, cached.layer,
-        `${moderation.timing}, access;dur=${accessMs.toFixed(1)}, verified-cache;dur=${(performance.now() - started).toFixed(1)}`);
+      const body = await bindCachedFirstPage(c.env, cached.body, position.binding);
+      if (body !== null) {
+        note(c, { event: "list", outcome: body.startsWith('{"items":[]}') ? "empty" : "ok",
+          detail: "first_screen_response_hit", sortKey, offset, zoneScope: c.req.query("zone") === "all" ? "all" : "current" });
+        return boardResponse(body, false, cached.layer,
+          `${moderation.timing}, access;dur=${accessMs.toFixed(1)}, verified-cache;dur=${(performance.now() - started).toFixed(1)}`);
+      }
     }
   }
   const cacheKey = await boardKey(c.req.url, moderation.revision, allowNsfw, lang(c), undefined, outage, sharedFirstScreen);
@@ -646,7 +653,7 @@ app.get("/v1/cards", async (c) => {
     note(c, {
       event: q0 ? "search" : "list",
       outcome: body.startsWith('{"items":[]') ? "empty" : "ok",
-      detail: sharedFirstScreen ? "first_screen_hit" : legacyFirstScreenDetail,
+      detail: firstScreenDetail ?? (sharedFirstScreen ? "first_screen_hit" : undefined),
       sortKey: c.req.query("sort") ?? "hot",
       tag: c.req.query("tag")?.trim() ?? "",
       term: q0 ? shapeTerm(q0) : "",
@@ -671,7 +678,7 @@ app.get("/v1/cards", async (c) => {
     zoneScope: c.req.query("zone") === "all" ? "all" : "current",
     resultCount: page.items.length,
     offset,
-    detail: sharedFirstScreen ? "first_screen_miss" : legacyFirstScreenDetail,
+    detail: firstScreenDetail ?? (sharedFirstScreen ? "first_screen_miss" : undefined),
     outcome: page.items.length ? "ok" : "empty",
   });
   const body=JSON.stringify({...page,sort:sortKey});

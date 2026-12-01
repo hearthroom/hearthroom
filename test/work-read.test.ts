@@ -434,6 +434,44 @@ it('serves tag counts across visibility changes until their own TTL, then proves
  expect(await (await fetchCounts()).json()).toMatchObject({counts:{story:0}});
 });
 
+it('shares equivalent first-page defaults and issues the cursor for the actual request',async()=>{
+ await aggregateFixture(26);
+ const {network}=providerFixture('public');
+ const vars={PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS:'60'};
+ const origin='https://canonical-list.test/v1/cards';
+ const get=(query:string)=>request(origin+'?'+query,undefined,{},env.DB,vars);
+ const first=await get('sort=top');
+ expect(first.status).toBe(200);
+ const initial=await first.json<{items:unknown[];nextCursor:string}>();
+ expect(initial.items).toHaveLength(24);
+ expect(initial.nextCursor).toBeTruthy();
+ const equivalent='sort=hot&zone=zh&limit=24&lang=zh';
+ const warm=await get(equivalent+'&offset=0');
+ expect(warm.status).toBe(200);
+ expect(warm.headers.get('Server-Timing')).toContain('verified-cache;');
+ const body=await warm.json<{items:unknown[];nextCursor:string}>();
+ expect(body.items).toEqual(initial.items);
+ expect(network).toHaveBeenCalledTimes(1);
+ const next=await get(equivalent+'&offset=24&cursor='+encodeURIComponent(body.nextCursor));
+ expect(next.status).toBe(200);
+ expect((await next.json<{items:unknown[]}>()).items).toHaveLength(2);
+});
+
+it('shares only equivalent tag and hide filters on the verified first page',async()=>{
+ await aggregateFixture(2);
+ await env.DB.prepare(`UPDATE cards SET tags='["科幻"]' WHERE id=100002`).run();
+ providerFixture('public');
+ const vars={PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS:'60'};
+ const get=(query:string)=>request('https://canonical-filter.test/v1/cards?sort=new&'+query,undefined,{},env.DB,vars);
+ const all=await get('offset=0');
+ expect((await all.json<{items:unknown[]}>()).items).toHaveLength(2);
+ const filtered=await get('hide=story');
+ expect((await filtered.json<{items:unknown[]}>()).items).toHaveLength(1);
+ const warm=await get('hide=story&zone=zh&offset=0');
+ expect(warm.headers.get('Server-Timing')).toContain('verified-cache;');
+ expect((await warm.json<{items:unknown[]}>()).items).toHaveLength(1);
+});
+
 it('rejects a cold aggregate when the local permission changes while authority is in flight',async()=>{
  await aggregateFixture(1);
  const {network}=providerFixture('public');

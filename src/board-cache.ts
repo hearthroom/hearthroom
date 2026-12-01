@@ -55,13 +55,19 @@ export async function boardKey(
   return keyFor(url);
 }
 
-// A finished first page also carries display language and a cursor bound to
-// the exact request filters. Keep its key separate from shared candidate IDs.
-export function verifiedListKey(raw: string, revision: number, locale: string): Promise<Key> {
-  const url = new URL(raw);
-  url.searchParams.sort();
-  url.searchParams.set("_verified_board_locale", locale);
-  url.searchParams.set("_verified_board_revision", String(revision));
+export function verifiedListKey(raw: string, revision: number, scope: {
+  locale: string; sort: string; limit: number; zone?: string; author?: string; period?: string;
+  tagGroups: string[][]; excludeTags?: string[]; rating?: string;
+}): Promise<Key> {
+  const source = new URL(raw);
+  const url = new URL(source.pathname, source.origin);
+  const groups = [...new Set(scope.tagGroups.map(group => JSON.stringify([...group].sort())))].sort();
+  // The key describes the effective public result. The handler binds the
+  // cached next cursor to each caller's original URL before returning it.
+  url.searchParams.set("_verified_board_v2", JSON.stringify([
+    revision, scope.locale, scope.sort, scope.limit, scope.zone, scope.author, scope.period,
+    groups, [...(scope.excludeTags ?? [])].sort(), scope.rating,
+  ]));
   return keyFor(url);
 }
 
@@ -74,6 +80,8 @@ async function keyFor(url: URL): Promise<Key> {
 
 const FIRST_SCREEN_PARAMS = new Set(["zone", "sort", "author", "limit", "offset", "lang"]);
 const FIRST_SCREEN_SORTS = new Set(["hot", "top", "day", "week", "month", "new", "updated"]);
+const VERIFIED_LIST_PARAMS = new Set([...FIRST_SCREEN_PARAMS, "tag", "hide", "rating", "period", "nsfw"]);
+const VERIFIED_LIST_SORTS = new Set([...FIRST_SCREEN_SORTS, "score", "favorites"]);
 
 export function supportsSharedFirstScreen(requestUrl: string): boolean {
   const params = new URL(requestUrl).searchParams;
@@ -88,9 +96,10 @@ export function publicResponseCacheTtl(raw: string | undefined, max: number): nu
 
 export function listResponseCacheTtl(requestUrl: string, raw: string | undefined): number {
   const ttl = publicResponseCacheTtl(raw, 60);
-  if (!ttl || !supportsSharedFirstScreen(requestUrl)) return 0;
-  const offset = new URL(requestUrl).searchParams.get("offset");
-  return offset === null || offset === "0" ? ttl : 0;
+  if (!ttl) return 0;
+  const params = new URL(requestUrl).searchParams;
+  return Number(params.get("offset")) === 0 && VERIFIED_LIST_SORTS.has(params.get("sort") || "hot") &&
+    [...params.keys()].every(name => VERIFIED_LIST_PARAMS.has(name)) ? ttl : 0;
 }
 
 function live(value: unknown): value is Entry {

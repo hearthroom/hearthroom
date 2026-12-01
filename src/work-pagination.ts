@@ -27,16 +27,33 @@ async function encode(env:Env,value:Cursor):Promise<string|undefined>{
  const ciphertext=await crypto.subtle.encrypt({name:'AES-GCM',iv},secret,encoder.encode(JSON.stringify(value)));
  return base64(new Uint8Array([...iv,...new Uint8Array(ciphertext)]));
 }
+async function decode(env:Env,token:string):Promise<Cursor>{
+ if(token.length>8192||!/^[A-Za-z0-9_-]+$/.test(token))throw new Error('invalid');
+ const secret=await key(env);if(!secret)throw new Error('unavailable');
+ const bytes=Uint8Array.from(atob(token.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));
+ const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12)},secret,bytes.slice(12));
+ return JSON.parse(new TextDecoder().decode(plain)) as Cursor;
+}
+
+/** Only call with a server-generated page from the verified response cache. */
+export async function bindCachedFirstPage(env:Env,body:string,binding:string):Promise<string|null>{
+ try{
+  const page=JSON.parse(body) as {nextCursor?:string};
+  if(!page.nextCursor)return body;
+  const cursor=await decode(env,page.nextCursor);
+  if(cursor.expires<=Date.now())return null;
+  if(cursor.binding===binding)return body;
+  const nextCursor=await encode(env,{...cursor,binding});
+  return nextCursor?JSON.stringify({...page,nextCursor}):null;
+ }catch{return null;}
+}
+
 export async function publicPosition(env:Env,url:string,rank:number,adult:boolean,context=''):Promise<Position&{binding:string}>{
  const parsed=new URL(url),binding=await bindingOf(url,adult,context),token=parsed.searchParams.get('cursor');
  const randomSeed=parsed.searchParams.get('sort')==='random'?crypto.getRandomValues(new Uint32Array(1))[0]%2147483646+1:undefined;
  if(!token)return {raw:rank,trail:[],binding,...(randomSeed?{randomSeed}:{})};
  try{
-  if(token.length>8192||!/^[A-Za-z0-9_-]+$/.test(token))throw new Error('invalid');
-  const secret=await key(env);if(!secret)throw new Error('unavailable');
-  const bytes=Uint8Array.from(atob(token.replaceAll('-','+').replaceAll('_','/')),c=>c.charCodeAt(0));
-  const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:bytes.slice(0,12)},secret,bytes.slice(12));
-  const value=JSON.parse(new TextDecoder().decode(plain)) as Cursor;
+  const value=await decode(env,token);
   const valid=(n:number)=>Number.isSafeInteger(n)&&n>=0&&n<=2_000_000;
   const matchingBinding=value.binding===binding||value.binding===await bindingOf(url,adult,context,true);
   if(!matchingBinding||value.rank!==rank||value.expires<Date.now()||!valid(value.raw)||!Array.isArray(value.trail)||value.trail.length>500||!value.trail.every(valid)||(value.randomSeed!==undefined&&(!Number.isSafeInteger(value.randomSeed)||value.randomSeed<1||value.randomSeed>2147483646)))throw new Error('invalid');
