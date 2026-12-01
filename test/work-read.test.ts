@@ -389,6 +389,22 @@ it('invalidates warm tag counts immediately when the local visibility revision c
  expect(await response.json()).toMatchObject({counts:{story:0},ratings:{none:0}});
 });
 
+it('rejects a cold aggregate when the local permission changes while authority is in flight',async()=>{
+ await aggregateFixture(1);
+ const {network}=providerFixture('public');
+ const read=network.getMockImplementation()!;
+ network.mockImplementation(async(input,init)=>{
+  const response=await read(input,init);
+  await env.DB.prepare("UPDATE managed_work_access SET access='private'").run();
+  return response;
+ });
+ const path='https://counts-cold-revision.test/v1/tags/counts?zone=zh';
+ const response=await request(path);
+ expect(response.status).toBe(503);
+ expect(await response.json()).toEqual({error:'visibility_sync_pending'});
+ expect((await (await request(path)).json())).toMatchObject({counts:{story:0},ratings:{none:0}});
+});
+
 // Real D1 contributors span multiple policy batches; the Provider mock remains
 // bounded and returns the current authority for every requested identity.
 async function aggregateFixture(size:number){

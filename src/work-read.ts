@@ -127,17 +127,18 @@ export async function readLocalHarborPolicies(db:D1Database,uniqueSources:readon
 }
 
 type PublicVisibilityRow = Pick<CardRow, 'id'|'provider'|'author_num_id'|'source_role_id'|'status'|'board_hidden'|'public_blocked'|'approved_hosted_role_id'|'rating'>;
+type PublicVisibilityPolicy = Pick<ManagedWork, 'work_id'|'epoch'|'access'|'restriction'|'sync_state'|'moderation_revision'|'confirmed_moderation_revision'>;
 
 // Legacy rows retain their original contract until explicit enrollment. Once
 // enrolled, both the durable D1 fence and current PG policy constrain discovery.
 export async function filterPublicRows<T extends PublicVisibilityRow>(env:Env,rows:T[],surface:VisibilityReadSurface='list',preloadedExcluded?:ReadonlySet<string>,restartRetry?:RestartRetry):Promise<{rows:T[];checked:boolean}>{
  return observeRead(env,surface,()=>publicRows(env,rows,preloadedExcluded,restartRetry),result=>result.rows.length===rows.length);
 }
-async function publicRows<T extends PublicVisibilityRow>(env:Env,rows:T[],preloadedExcluded?:ReadonlySet<string>,restartRetry?:RestartRetry):Promise<{rows:T[];checked:boolean}>{
+async function publicRows<T extends PublicVisibilityRow>(env:Env,rows:T[],preloadedExcluded?:ReadonlySet<string>,restartRetry?:RestartRetry,joinedPolicies?:ReadonlyMap<string,PublicVisibilityPolicy>):Promise<{rows:T[];checked:boolean}>{
  if(rows.length>WORK_READ_BUDGET)throw new HttpError(503,'visibility_read_budget_exceeded');
  const hidden=await testCardIdsForRows(env.DB,rows,preloadedExcluded);
  rows=rows.filter(r=>!hidden.has(String(r.id)));
- const local=await localWorkPolicies(env,rows);
+ const local=joinedPolicies??await localWorkPolicies(env,rows);
  const candidates=rows.filter(row=>{
   const p=local.get(row.source_role_id);
   return p&&row.status==='approved'&&!row.board_hidden&&!row.public_blocked&&p.access==='public'&&p.restriction==='none'
@@ -161,7 +162,7 @@ function primaryVisibilityDb(env:Env):D1Database {
 
 // The delayed authority call can span a local policy change. Confirm the
 // candidate snapshot on primary before letting the response use it.
-async function verifyLocalVisibilityAfterRestart(env:Env,rows:PublicVisibilityRow[],local:Map<string,ManagedWork>){
+async function verifyLocalVisibilityAfterRestart(env:Env,rows:PublicVisibilityRow[],local:ReadonlyMap<string,PublicVisibilityPolicy>){
  const db=primaryVisibilityDb(env);
  const {results}=await db.prepare(`SELECT id,provider,author_num_id,source_role_id,status,board_hidden,
    public_blocked,approved_hosted_role_id,rating FROM cards WHERE id IN (SELECT value FROM json_each(?))`)
@@ -171,7 +172,7 @@ async function verifyLocalVisibilityAfterRestart(env:Env,rows:PublicVisibilityRo
  const hidden=await testCardIdsForRows(db,rows);
  const gate=(row:PublicVisibilityRow)=>[row.provider,row.author_num_id,row.source_role_id,row.status,
    row.board_hidden,row.public_blocked,row.approved_hosted_role_id,row.rating];
- const policyGate=(policy?:ManagedWork)=>policy&&[policy.work_id,policy.epoch,policy.access,
+ const policyGate=(policy?:PublicVisibilityPolicy)=>policy&&[policy.work_id,policy.epoch,policy.access,
    policy.restriction,policy.sync_state,policy.moderation_revision,policy.confirmed_moderation_revision];
  if(hidden.size||rows.some(row=>{
   const fresh=latest.get(String(row.id));
@@ -203,25 +204,34 @@ export async function provePublicAggregates(env:Env,zone?:string,revision?:numbe
  // A delayed check in a later batch would age the earlier batches' proof.
  const restartRetry=revision===undefined?undefined:{used:false};
  for(;;){
-  let result:D1Result<CardRow>;
+  let result:D1Result<PublicVisibilityRow&PublicVisibilityPolicy>;
   try{
-   result=await env.DB.prepare(`SELECT c.* FROM managed_work_access p JOIN cards c
+   result=await env.DB.prepare(`SELECT c.id,c.provider,c.author_num_id,c.source_role_id,c.status,c.board_hidden,c.public_blocked,c.approved_hosted_role_id,c.rating,
+    p.work_id,p.epoch,p.access,p.restriction,p.sync_state,p.moderation_revision,p.confirmed_moderation_revision FROM managed_work_access p JOIN cards c
    ON c.provider=p.provider AND c.source_role_id=p.source_role_id
    WHERE p.access='public' AND p.restriction='none' AND p.sync_state='complete'
    AND p.moderation_revision=p.confirmed_moderation_revision AND c.status='approved' AND c.board_hidden=0 AND c.public_blocked=0
-   ${zone?"AND c.zone IN (?, 'all')":''} AND c.id>? ORDER BY c.id LIMIT ?`).bind(...(zone?[zone]:[]),after,WORK_READ_BUDGET).all<CardRow>();
+   ${zone?"AND c.zone IN (?, 'all')":''} AND c.id>? ORDER BY c.id LIMIT ?`)
+    .bind(...(zone?[zone]:[]),after,WORK_READ_BUDGET).all<PublicVisibilityRow&PublicVisibilityPolicy>();
    if(result.results.length&&!excluded)excluded=await excludedAuthorKeys(env.DB);
   }catch(cause){throw new AggregateProofD1ScanError('Public aggregate candidate read failed',{cause});}
-  const visible=await filterPublicRows(env,result.results,'aggregate',excluded,after===0?restartRetry:undefined);
+  // The candidate query already read each Harbor policy. Use that snapshot
+  // for the same live Provider check done by the other public surfaces.
+  const joinedPolicies=new Map(result.results.filter(row=>row.provider==='harbor').map(row=>[row.source_role_id,row]));
+  const visible=await observeRead(env,'aggregate',
+   ()=>publicRows(env,result.results,excluded,after===0?restartRetry:undefined,joinedPolicies),
+   checked=>checked.rows.length===result.results.length);
   if(visible.rows.length!==result.results.length)throw new HttpError(503,'visibility_sync_pending');
   if(result.results.length<WORK_READ_BUDGET)break;
   after=Number(result.results.at(-1)!.id);
  }
- // A cached aggregate can contain cards outside the verified managed batches.
- // Confirm its revision before resolving the shared proof for all waiters.
- if(restartRetry?.used){
-  const current=await primaryVisibilityDb(env).prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
-  if(current!==revision)throw new HttpError(503,'visibility_sync_pending');
+ // Confirm that the joined policies still cover the whole proof when publishing it.
+ // A change while any batch was in flight must invalidate every waiter.
+ if(revision!==undefined){
+  let current:{revision:number}|null;
+  try{current=await primaryVisibilityDb(env).prepare('SELECT revision FROM moderation_clock WHERE id=1').first<{revision:number}>();}
+  catch(cause){throw new AggregateProofD1ScanError('Public aggregate revision read failed',{cause});}
+  if(current?.revision!==revision)throw new HttpError(503,'visibility_sync_pending');
  }
 }
 

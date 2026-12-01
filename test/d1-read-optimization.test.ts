@@ -398,6 +398,10 @@ describe("D1 read optimization (Batch 2)", () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     const aggExcl = pLog.filter((q) => q.sql.includes("excluded_members"));
     expect(aggExcl).toHaveLength(1);
+    // The candidate query already joins the local gate for every managed work.
+    // A cold proof should not read those 205 policies again.
+    const policyReads = pLog.filter((q) => q.sql.includes("CROSS JOIN managed_work_access p"));
+    expect(policyReads.reduce((reads, q) => reads + q.reads, 0)).toBe(0);
   });
 
   it("reads fewer local policy rows while keeping every legacy policy field and provider filter", async () => {
