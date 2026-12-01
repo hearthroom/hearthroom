@@ -216,7 +216,21 @@ async function mutate(action: ModAction, row: string, version = view.value?.vers
   failure.value = undefined;
   refreshed.value = false;
   try {
-    const next = await applyConversationMod(id, version, action, await auth(), trial);
+    const token = await auth();
+    let next: ConversationMods;
+    try {
+      next = await applyConversationMod(id, version, action, token, trial);
+    } catch (err) {
+      if (action.action !== "ack_default_attach" || !(err instanceof ApiError) || err.code !== "selection_stale" || !sameScope()) {
+        throw err;
+      }
+      const latest = await fetchConversationMods(id, token, { trialWorkshopId: trial });
+      if (!sameScope()) return false;
+      version = latest.version;
+      next = latest.autoAttached?.id === action.noticeId
+        ? await applyConversationMod(id, version, action, token, trial)
+        : latest;
+    }
     if (!sameScope()) return false;
     loadSequence++;
     loading.value = false;
