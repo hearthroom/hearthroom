@@ -211,3 +211,36 @@ it.each(["seen", "next-batch", undefined])("refreshes a stale acknowledgement wi
     ? [["one-save", "rev1", ack, "tok", undefined], ["one-save", "rev2", ack, "tok", undefined]]
     : [["one-save", "rev1", ack, "tok", undefined]]);
 });
+
+it("keeps the reopened save's latest notice when a stale acknowledgement fetch returns", async () => {
+  const props = reactive({
+    open: true, conversationId: "one-save", token: async () => "tok", acceptedTurn: 0,
+    settingsChanged: 0, browseHref: "/cards/100001?tab=workshop",
+  });
+  ws.fetchConversationMods.mockResolvedValueOnce(view({
+    autoAttached: { id: "seen", count: 1, name: "雨夜 DLC", residentChars: 120 },
+  }));
+  await mount(PlayModWindow, props);
+
+  const oldRead = Promise.withResolvers<ConversationMods>();
+  ws.fetchConversationMods.mockReturnValueOnce(oldRead.promise);
+  ws.applyConversationMod.mockRejectedValueOnce(new ApiError(409, "Stale version", "selection_stale"));
+  document.querySelector<HTMLButtonElement>("dialog.mod-window [autofocus]")!.click();
+  await settle();
+  expect(ws.fetchConversationMods).toHaveBeenCalledTimes(2);
+
+  ws.fetchConversationMods.mockResolvedValueOnce(view({ version: "another" }));
+  props.conversationId = "another-save";
+  await settle();
+  ws.fetchConversationMods.mockResolvedValueOnce(view({
+    version: "rev3", autoAttached: { id: "new-batch", count: 1, name: "新批次 DLC", residentChars: 30 },
+  }));
+  props.conversationId = "one-save";
+  await settle();
+  expect(document.querySelector("[data-mod-auto-attached]")?.textContent ?? "").toContain("新批次 DLC");
+
+  oldRead.resolve(view({ version: "rev2" }));
+  await settle();
+  expect(document.querySelector("[data-mod-auto-attached]")?.textContent ?? "").toContain("新批次 DLC");
+  expect(ws.applyConversationMod).toHaveBeenCalledTimes(1);
+});

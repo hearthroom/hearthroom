@@ -52,6 +52,7 @@ const packFailed = ref(new Set<string>());
 const packRequests = new Map<string, symbol>();
 const failure = shallowRef<{ row: string; action: ModAction }>();
 let loadSequence = 0;
+let conversationGeneration = 0;
 let refreshAfterWrite = false;
 let universalRequest = 0;
 
@@ -113,6 +114,7 @@ async function load() {
 }
 
 watch(() => [props.conversationId, props.trialWorkshopId], () => {
+  conversationGeneration++;
   loadSequence++;
   refreshAfterWrite = false;
   loading.value = false;
@@ -208,7 +210,8 @@ async function mutate(action: ModAction, row: string, version = view.value?.vers
   const trial = props.trialWorkshopId;
   if (!version || busy.value || loading.value || (trial && action.action !== "packs")) return false;
   const id = props.conversationId;
-  const sameScope = () => id === props.conversationId && trial === props.trialWorkshopId;
+  const generation = conversationGeneration;
+  const sameScope = () => generation === conversationGeneration && id === props.conversationId && trial === props.trialWorkshopId;
   const accepted = props.acceptedTurn;
   busy.value = true;
   pendingRow.value = row;
