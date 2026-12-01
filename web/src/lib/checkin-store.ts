@@ -12,6 +12,19 @@ import { clearRequestId, requestIdFor } from "./checkin";
 import { useSession } from "./session";
 import { track } from "./track";
 
+const CLAIMED_KEY = "hr.checkin.claimedUntil";
+/**
+ * 這個瀏覽器上次看到的簽到狀態，給首頁在面板讀回前用：手機上的簽到提示要不要先把位置留好。
+ * 記的是「這個帳號簽到到什麼時候」（下次重置的時刻）；沒記錄、記的是別的帳號或已經過了，就當今天還沒簽。
+ */
+export function checkinLikelyPending(accountNumId: number | null, now = Date.now()): boolean {
+  if (accountNumId === null) return false;
+  try {
+    const saved = JSON.parse(localStorage.getItem(CLAIMED_KEY) ?? "null") as { a?: number; until?: number } | null;
+    return !(saved?.a === accountNumId && typeof saved.until === "number" && saved.until > now);
+  } catch { return true; }
+}
+
 export const useCheckin = defineStore("checkin", () => {
   const session = useSession();
   const panel = shallowRef<RewardsPanel | null>(null);
@@ -24,6 +37,13 @@ export const useCheckin = defineStore("checkin", () => {
   const disabled = ref(false);
   let generation = 0;
   watch(() => session.me?.accountNumId, reset, { flush: "sync" });
+  // 記下這個帳號簽到到什麼時候（獎勵沒開就當一天內都不用提示）；下次進首頁先照這個留位置
+  watch([panel, disabled], ([p, off]) => {
+    const a = session.me?.accountNumId;
+    if (!a || (!p && !off)) return;
+    const until = off ? Date.now() + 86_400_000 : p?.checkin?.todayClaimed ? Date.parse(p.nextResetAt) || 0 : 0;
+    try { localStorage.setItem(CLAIMED_KEY, JSON.stringify({ a, until })); } catch { /* 存不了就每次照「還沒簽」留位置 */ }
+  });
   let inflight: Promise<void> | null = null;
 
   async function runAuthed<T>(fn: (tok: string) => Promise<T>): Promise<T> {
