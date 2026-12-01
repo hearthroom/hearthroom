@@ -23,6 +23,7 @@ import {reviewPlayAccessRoutes} from './review-play-access';
 import {enforcementNoticeRoutes} from './enforcement-notices';
 import { maintenanceResponse, readMaintenance } from './maintenance';
 import { aggregateProofPeriod, isPublicCatalogMutation, refreshScheduledAggregateProof } from './scheduled-aggregate-proof';
+import { maintainCatalogCounts, tryProjectedCatalogCounts, tryProjectedTopTags } from './public-catalog-counts';
 import {qaAccountControlRoutes} from './qa-account-control';
 import {qaSessionHint} from './test-accounts';
 import {applyQAIdentity} from './members';
@@ -527,7 +528,7 @@ async function confirmAggregateRevision(db:D1Database,revision:number) {
 }
 
 /** Cache responses by verified access, and by proof lifetime for public aggregates. */
-async function cachedJson(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>, compute: () => Promise<unknown>, opts: { edgeOnly?: boolean; allowNsfw?: boolean; fresh?: (body: string) => Promise<string> } = {}) {
+async function cachedJson(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>, compute: (revision:number) => Promise<unknown>, opts: { edgeOnly?: boolean; allowNsfw?: boolean; catalogTags?: boolean; fresh?: (body: string) => Promise<string> } = {}) {
   const moderation = await moderationRevision(c);
   const proofStarted = performance.now();
   const proof = isPublicAggregatePath(c.req.path)
@@ -536,13 +537,14 @@ async function cachedJson(c: Context<{ Bindings: Env; Variables: { ev: Pending }
   if (proof?.scheduled) note(c,{detail:'aggregate_proof_scheduled'});
   const proofTiming = proof ? `, aggregate-proof;desc="${proof.scheduled ? "scheduled" : proof.hit ? "hit" : "miss"}";dur=${(performance.now() - proofStarted).toFixed(1)}` : "";
   const allowNsfw = opts.allowNsfw ?? false;
-  const key = await boardKey(c.req.url, moderation.revision, allowNsfw, undefined, proof?.expiresAt);
+  const cacheRevision = opts.catalogTags ? `tag-frequency-projection-v1:${moderation.revision}` as const : moderation.revision;
+  const key = await boardKey(c.req.url, cacheRevision, allowNsfw, undefined, proof?.expiresAt);
   const started = performance.now();
   // A proof lives at the edge that validated it, so its matching response does too.
   const hit = await readBoardCache(c.env, c.executionCtx, key, Boolean(proof));
   const cacheTiming = `${moderation.timing}${proofTiming}, cache;dur=${(performance.now() - started).toFixed(1)}`;
   const queryStarted = performance.now();
-  const body = hit?.body ?? JSON.stringify(await compute());
+  const body = hit?.body ?? JSON.stringify(await compute(moderation.revision));
   if (proof?.scheduled && !hit) await confirmAggregateRevision(c.env.DB,moderation.revision);
   const timing = hit ? cacheTiming : `${cacheTiming}, query;dur=${(performance.now() - queryStarted).toFixed(1)}`;
   // fresh：快取裡放不得的欄位（作者的關注／粉絲可見度），每次讀時另外補上
@@ -828,8 +830,9 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
 app.get("/v1/tags/counts", async (c) => {
   const zone = parseZone(c.req.query("zone"));
   const responseTtl = publicResponseCacheTtl(c.env.PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS, 1800);
+  const useProjection = responseTtl > 0 && !!c.env.PUBLIC_CATALOG && c.env.PUBLIC_CATALOG_COUNTS_ENABLED === 'true';
   const [allowNsfw, legacyModeration] = await Promise.all([viewerAllowsNsfw(c), responseTtl ? null : moderationRevision(c)]);
-  const responseKey = responseTtl ? await boardKey(c.req.url, "tag-counts-response-v1", allowNsfw) : null;
+  const responseKey = responseTtl ? await boardKey(c.req.url, useProjection ? "tag-counts-projection-v1" : "tag-counts-response-v1", allowNsfw) : null;
   if (responseKey) {
     const started = performance.now();
     const cached = await readBoardCache(c.env, c.executionCtx, responseKey);
@@ -848,7 +851,9 @@ app.get("/v1/tags/counts", async (c) => {
   const filters = hit ? undefined : tagFilters(c);
   if (filters === null) return c.json({ error: "too_many_tags" }, 400);
   const scope = { zone, ...filters, allowNsfw, maxRating: maxRatingOf(c) };
-  const body = hit?.body ?? JSON.stringify(await catalogAndRatingCounts(c.env.DB, scope));
+  const projected = hit || !useProjection ? null : await tryProjectedCatalogCounts(c.env, scope, moderation.revision);
+  const body = hit?.body ?? JSON.stringify(projected ?? await catalogAndRatingCounts(c.env.DB, scope));
+  if (projected) note(c,{detail:'tag_counts_projection'});
   if (proof.scheduled && !hit) await confirmAggregateRevision(c.env.DB,moderation.revision);
   if (proof.expiresAt <= Date.now()) throw new HttpError(503, "visibility_provider_unavailable");
   if (!hit) writeBoardCache(c.env, c.executionCtx, key, body, responseTtl ? {ttlSeconds:responseTtl} : {});
@@ -860,12 +865,16 @@ app.get("/v1/tags/catalog", (c) => c.json({ groups: TAG_GROUPS, items: PRESET_TA
 
 /** 這一區最常見的標籤，給榜單的類型篩選列。標籤分佈變得慢，快取久一點。 */
 app.get("/v1/tags", (c) =>
-  cachedJson(c, async () => {
+  cachedJson(c, async (revision) => {
     const limit = Math.max(1, clamp(c.req.query("limit"), 24, 60));
     const offset = clamp(c.req.query("offset"), 0, 10_000);
-    const rows = await topTags(c.env.DB, parseZone(c.req.query("zone")), limit + 1, c.req.query("q")?.trim(), offset);
+    const zone = parseZone(c.req.query("zone"));
+    const query = c.req.query("q")?.trim();
+    const projected = await tryProjectedTopTags(c.env, revision, zone, limit + 1, query, offset);
+    if (projected) note(c,{detail:'tag_frequency_projection'});
+    const rows = projected ?? await topTags(c.env.DB, zone, limit + 1, query, offset);
     return { items: rows.slice(0, limit), hasNext: rows.length > limit, limit, offset };
-  }),
+  }, { catalogTags: !!c.env.PUBLIC_CATALOG && c.env.PUBLIC_CATALOG_TAGS_ENABLED === "true" }),
 );
 
 /** 這一區的原作清單，給搜尋頁的「熱門原作」與原作篩選。只算一般內容；分佈變得慢，快取久一點。 */
@@ -3333,6 +3342,7 @@ export default {
     }
     if(event.cron===RANK_RETRY_CRON){
       run(refreshPublicCatalogProof(env,'cron'));
+      if (cronEnv.PUBLIC_CATALOG_SYNC_ENABLED === "true") run(maintainCatalogCounts(cronEnv,event.scheduledTime).catch(() => console.warn('Public catalog counts sync unavailable')));
       run(backfillCardQualityLengths(cronEnv, event.scheduledTime).catch(() => { console.warn('Card quality length backfill unavailable'); }));
       run(badgeStatsBackfill(cronEnv,event.scheduledTime).catch(async()=>{console.warn('Badge qualification backfill unavailable');await bumpOp(cronEnv.DB,'badge_stats','backfill','error');}));
       const minute=Math.floor(event.scheduledTime/60000);

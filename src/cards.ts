@@ -505,6 +505,14 @@ export async function catalogAndRatingCounts(
     .prepare(`SELECT c.tags, COALESCE(c.rating, 'none') AS r, COUNT(*) AS n FROM cards c WHERE ${where.join(" AND ")} GROUP BY c.tags, r`)
     .bind(...binds)
     .all<{ tags: string; r: string; n: number }>();
+  return summarizeCatalogCounts(db, results, opts.maxRating);
+}
+
+async function summarizeCatalogCounts(
+  db: D1Database,
+  results: readonly { tags: string; r: string; n: number }[],
+  max: Rating | undefined,
+) {
 
   const ratings = Object.fromEntries([...RATINGS, "none"].map((r) => [r, 0])) as Record<Rating | "none", number>;
   const counts: Record<string, number> = Object.fromEntries(TAG_CATALOG.map((e) => [e.key, 0]));
@@ -513,7 +521,6 @@ export async function catalogAndRatingCounts(
     keysByName.set(name, [...(keysByName.get(name) ?? []), entry.key]);
   }
 
-  const max = opts.maxRating;
   const allowedRatings = max && max !== "R" ? new Set<string>(RATINGS.slice(0, RATINGS.indexOf(max) + 1)) : null;
   const ratingMatches = (r: string) =>
     !allowedRatings || allowedRatings.has(r) || (max === "PG15" && r === "none");
@@ -538,6 +545,59 @@ export async function catalogAndRatingCounts(
     for (const key of keys) counts[key] += row.n;
   }
   return { counts, ratings };
+}
+
+/** The independent catalog only stores previously verified public rows. */
+export async function projectedCatalogAndRatingCounts(db: D1Database, opts: CountScope) {
+  const where: string[] = [];
+  const binds: string[] = [];
+  if (opts.zone) {
+    where.push("g.zone IN (?, 'all')");
+    binds.push(opts.zone);
+  }
+  if (!opts.allowNsfw) where.push("g.rating IS NOT 'R'");
+  const matchesTag = "EXISTS (SELECT 1 FROM json_each(g.tag_set) WHERE json_each.value IN (SELECT value FROM json_each(?)))";
+  for (const group of opts.tagGroups ?? []) {
+    where.push(matchesTag);
+    binds.push(JSON.stringify(group));
+  }
+  if (opts.excludeTags?.length) {
+    where.push(`NOT ${matchesTag}`);
+    binds.push(JSON.stringify(opts.excludeTags));
+  }
+  const scope = where.length ? `WHERE ${where.join(" AND ")}` : "";
+  const { results } = await db.prepare(`
+    SELECT g.tag_set AS tags, g.rating AS r, SUM(g.n) AS n
+    FROM catalog_count_groups g ${scope}
+    GROUP BY g.tag_set, g.rating
+  `).bind(...binds).all<{ tags: string; r: string; n: number }>();
+  return summarizeCatalogCounts(db, results, opts.maxRating);
+}
+
+type CatalogCountSourceRow = Pick<CardRow, 'id' | 'provider' | 'source_role_id' | 'author_num_id' | 'status'
+  | 'board_hidden' | 'public_blocked' | 'approved_hosted_role_id' | 'zone' | 'rating' | 'tags'>;
+const CATALOG_COUNT_SOURCE_COLUMNS = `c.id, c.provider, c.source_role_id, c.author_num_id, c.status, c.board_hidden, c.public_blocked,
+  c.approved_hosted_role_id, c.zone, c.rating, c.tags`;
+
+export async function catalogCountSources(db: D1Database, ids: readonly number[]): Promise<CatalogCountSourceRow[]> {
+  if (!ids.length) return [];
+  const { where } = countScope({ allowNsfw: true });
+  const { results } = await db.prepare(`
+    SELECT ${CATALOG_COUNT_SOURCE_COLUMNS}
+    FROM json_each(?) i CROSS JOIN cards c ON c.id = CAST(i.value AS INTEGER)
+    WHERE ${where.join(" AND ")}
+  `).bind(JSON.stringify(ids)).all<CatalogCountSourceRow>();
+  return results;
+}
+
+export async function catalogCountSeedPage(db: D1Database, after: number, limit: number): Promise<CatalogCountSourceRow[]> {
+  const { where } = countScope({ allowNsfw: true });
+  const { results } = await db.prepare(`
+    SELECT ${CATALOG_COUNT_SOURCE_COLUMNS}
+    FROM cards c WHERE c.id > ? AND ${where.join(" AND ")}
+    ORDER BY c.id LIMIT ?
+  `).bind(after,limit).all<CatalogCountSourceRow>();
+  return results;
 }
 
 /**
@@ -1085,6 +1145,27 @@ export async function topTags(db: D1Database, zone: Zone | undefined, limit: num
     )
     .bind(...binds)
     .all<{ tag: string; n: number }>();
+  return rows.results;
+}
+
+/** Same tag counts and tie ordering over the public catalog's grouped rows. */
+export async function projectedTopTags(db: D1Database, zone: Zone | undefined, limit: number, q?: string, offset = 0) {
+  const where = ["g.rating IS NOT 'R'"];
+  const binds: unknown[] = [];
+  if (zone) {
+    where.push("g.zone IN (?, 'all')");
+    binds.push(zone);
+  }
+  if (q) {
+    const pattern = hanziGlob(q);
+    if (pattern === null) return [];
+    where.push("j.value GLOB ?");
+    binds.push(pattern);
+  }
+  const rows = await db.prepare(
+    `SELECT j.value AS tag, SUM(g.n) AS n FROM catalog_count_groups g, json_each(g.tag_set) j
+     WHERE ${where.join(" AND ")} GROUP BY j.value ORDER BY n DESC, tag LIMIT ? OFFSET ?`,
+  ).bind(...binds,limit,offset).all<{ tag: string; n: number }>();
   return rows.results;
 }
 

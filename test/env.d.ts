@@ -5,6 +5,8 @@ declare global {
   namespace Cloudflare {
     interface Env {
       TEST_MIGRATIONS: D1Migration[];
+      TEST_CATALOG_MIGRATIONS: D1Migration[];
+      TEST_PUBLIC_CATALOG: D1Database;
       /**
        * 埋點的資料集。正式環境是 wrangler.toml 的綁定（要先在面板啟用 Analytics Engine），
        * 測試裡換成一個記錄呼叫的假物件——AE 的查詢介面是遠端 HTTP API，本地讀不回來，
