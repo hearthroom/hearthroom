@@ -35,6 +35,7 @@ export interface ConversationMods {
   openingName?: string;
   privateEntryCount: number;
   activePrivateEntryCount: number;
+  autoAttached?: { id: string; count: number; name?: string; residentChars: number };
 }
 
 export type ModAction =
@@ -42,6 +43,7 @@ export type ModAction =
   | { action: "packs"; packs: Array<{ workshopId: string; packId: string; enabled: boolean }> }
   | { action: "order"; order: string[] }
   | { action: "remove" | "confirm_default"; workshopId: string }
+  | { action: "ack_default_attach" | "disable_auto_attached"; noticeId: string }
   | { action: "add" }
   | { action: "join_universal"; workshopId: string }
   | { action: "private_entry"; entryId: string; enabled: boolean };

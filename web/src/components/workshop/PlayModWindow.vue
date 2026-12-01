@@ -23,7 +23,7 @@ const props = defineProps<{
   settingsChanged: number;
   capacityPending?: boolean;
 }>();
-const emit = defineEmits<{ close: []; changed: [view: ConversationMods]; capacity: [] }>();
+const emit = defineEmits<{ close: []; changed: [view: ConversationMods]; capacity: []; defaultNoticeShown: [conversationId: string, noticeId: string] }>();
 const { t, n } = useI18n();
 const session = useSession();
 const adultConsentItem = ref<string>();
@@ -31,6 +31,7 @@ const ageLocked = ref(false);
 const { lp } = useLocalePath();
 const tr = (key: string, params: Record<string, string | number> = {}) => t("workshop.window." + key, params);
 const dialog = ref<HTMLDialogElement | null>(null);
+const defaultNoticeElement = ref<HTMLElement | null>(null);
 const view = shallowRef<ConversationMods>();
 const loading = ref(false);
 const loadFailed = ref(false);
@@ -56,8 +57,24 @@ let universalRequest = 0;
 
 const items = computed(() => (view.value?.items ?? []).filter(item => !ageLocked.value || !item.requiresAdultConfirmation));
 const onCount = computed(() => items.value.filter(item => item.status === "resident" || item.status === "triggered").length);
-const noticeCount = computed(() => Number(!!props.capacityPending) + Number(!!view.value?.triggeredCount));
-const slotsAfterOpening = computed(() => noticeCount.value + Number(!!view.value?.openingName) < 2);
+const autoNotice = computed(() => props.trialWorkshopId || view.value?.workshopClosed ? undefined : view.value?.autoAttached);
+const showCapacityNotice = computed(() => !!props.capacityPending && !props.trialWorkshopId);
+const requiredNoticeCount = computed(() => Number(!!autoNotice.value) + Number(showCapacityNotice.value));
+const showDemotedNotice = computed(() => !!view.value?.triggeredCount && requiredNoticeCount.value < 2);
+const earlyNoticeCount = computed(() => requiredNoticeCount.value + Number(showDemotedNotice.value));
+const slotsAfterOpening = computed(() => earlyNoticeCount.value + Number(!!view.value?.openingName) < 2);
+const autoNoticeText = computed(() => {
+  const notice = autoNotice.value;
+  if (!notice) return "";
+  const key = (notice.count === 1 ? "autoAttachedOne" : "autoAttachedMany") + (notice.residentChars ? "" : "Zero");
+  return t("workshop.window.notice." + key, { name: notice.name ?? "", n: n(notice.count) }, notice.count);
+});
+watch(defaultNoticeElement, element => {
+  const notice = autoNotice.value;
+  if (element && notice && props.open && dialog.value?.open && !privateOpen.value && !universalOpen.value) {
+    emit("defaultNoticeShown", props.conversationId, notice.id);
+  }
+}, { flush: "post" });
 const isExpanded = (item: ConversationMod) => expanded.value.includes(item.workshopId);
 const packTotal = (item: ConversationMod) => item.packCount ?? item.packs?.length ?? 0;
 const packsFor = (item: ConversationMod) => item.packs ?? packDetails.value[item.workshopId]?.packs;
@@ -118,7 +135,7 @@ watch(() => [props.conversationId, props.trialWorkshopId], () => {
   pendingRow.value = "";
   adultConsentItem.value = undefined;
 });
-watch(() => props.open, async open => {
+watch(() => [props.open, props.conversationId] as const, async ([open]) => {
   if (open) {
     ageLocked.value = underageLocked();
     await nextTick();
@@ -221,7 +238,7 @@ async function mutate(action: ModAction, row: string, version = view.value?.vers
     packDetails.value = nextDetails;
     view.value = next;
     for (const item of next.items) if (isExpanded(item)) void loadPacks(item);
-    if (accepted === props.acceptedTurn) changed.value = true;
+    if (action.action !== "ack_default_attach" && accepted === props.acceptedTurn) changed.value = true;
     emit("changed", next);
     return true;
   } catch (err) {
@@ -244,6 +261,13 @@ async function mutate(action: ModAction, row: string, version = view.value?.vers
 }
 function reopenModDialog() {
   if (props.open && dialog.value && !dialog.value.open) dialog.value.showModal();
+}
+function close() {
+  const notice = autoNotice.value;
+  if (notice && !privateOpen.value && !universalOpen.value) {
+    void mutate({ action: "ack_default_attach", noticeId: notice.id }, "auto-attached");
+  }
+  emit("close");
 }
 async function confirmDefault(item: ConversationMod) {
   if (busy.value || loading.value || underageLocked()) return;
@@ -279,7 +303,7 @@ function move(index: number, direction: number) {
 }
 function rowError(action: ModAction) {
   return action.action === "order" ? "error.sortFailed"
-    : action.action === "toggle" || action.action === "packs" ? "error.toggleFailed" : "error.actionFailed";
+    : action.action === "toggle" || action.action === "packs" || action.action === "disable_auto_attached" ? "error.toggleFailed" : "error.actionFailed";
 }
 const scrollArea = ref<HTMLElement | null>(null);
 let listScroll = 0;
@@ -333,7 +357,7 @@ async function saveNotice() {
   <Teleport to="body">
     <dialog
       ref="dialog" class="mod-window" :aria-labelledby="view?.workshopClosed ? 'play-mod-title' : universalOpen ? 'play-universal-title' : privateOpen ? 'play-private-mod-title' : 'play-mod-title'"
-      @cancel.prevent="emit('close')" @click.self="emit('close')"
+      @cancel.prevent="close" @click.self="close"
     >
       <PlayPrivateModEntries
         v-if="conversationId && !trialWorkshopId" v-show="privateOpen && !view?.workshopClosed"
@@ -381,7 +405,7 @@ async function saveNotice() {
       <section v-show="(!privateOpen && !universalOpen) || view?.workshopClosed" class="mod-window__section">
         <header class="mod-window__head">
           <h2 id="play-mod-title">{{ tr("title") }}</h2>
-          <button class="btn btn--ghost mod-window__icon" type="button" :aria-label="tr('close')" autofocus @click="emit('close')">×</button>
+          <button class="btn btn--ghost mod-window__icon" type="button" :aria-label="tr('close')" autofocus @click="close">×</button>
         </header>
         <div ref="scrollArea" class="mod-window__scroll">
           <p class="mod-window__muted">{{ tr("subtitle") }}</p>
@@ -394,11 +418,19 @@ async function saveNotice() {
           <template v-else-if="view">
             <p v-if="view.workshopClosed" class="mod-window__notice" data-mod-paused>{{ tr("notice.closed") }}</p>
             <template v-else>
-              <p v-if="capacityPending && !trialWorkshopId" class="mod-window__notice">
+              <div v-if="autoNotice" :key="autoNotice.id" ref="defaultNoticeElement" class="mod-window__notice" data-mod-auto-attached>
+                <span role="status">{{ autoNoticeText }}</span>
+                <button class="btn" type="button" :disabled="busy || loading"
+                  @click="mutate({ action: 'disable_auto_attached', noticeId: autoNotice.id }, 'auto-attached')">
+                  {{ tr(autoNotice.count === 1 ? "notice.autoAttachedOffOne" : "notice.autoAttachedOffMany") }}
+                </button>
+                <p v-if="failure?.row === 'auto-attached'" role="alert">{{ tr(rowError(failure.action)) }}</p>
+              </div>
+              <p v-if="showCapacityNotice" class="mod-window__notice">
                 {{ tr("notice.overCapacity") }} <button class="btn" type="button" @click="emit('capacity')">{{ tr("notice.overCapacityAction") }}</button>
               </p>
-              <p v-if="view.triggeredCount" class="mod-window__notice">{{ tr("notice.demoted", { n: view.triggeredCount }) }}</p>
-              <p v-if="view.openingName && noticeCount < 2" class="mod-window__notice">{{ tr("notice.openingFrom", { name: view.openingName }) }}</p>
+              <p v-if="showDemotedNotice" class="mod-window__notice">{{ tr("notice.demoted", { n: view.triggeredCount }) }}</p>
+              <p v-if="view.openingName && earlyNoticeCount < 2" class="mod-window__notice">{{ tr("notice.openingFrom", { name: view.openingName }) }}</p>
               <div v-if="!trialWorkshopId && view.availableCount && slotsAfterOpening" class="mod-window__notice">
                 {{ tr("notice.newlyAdded", { n: view.availableCount }) }}
                 <button class="btn" type="button" :disabled="busy || loading" @click="mutate({ action: 'add' }, 'add')">{{ tr("notice.newlyAddedAction") }}</button>
