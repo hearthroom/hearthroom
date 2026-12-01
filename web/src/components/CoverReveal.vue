@@ -36,10 +36,12 @@ const emit = defineEmits<{ reveal: [] }>();
   --cr-opaque: rgba(16, 16, 19, .85);
   --cr-tint: transparent;
   --cr-edge: rgba(255, 255, 255, .10);
+  --cr-ring: 0 0 0 0 transparent;
   --cr-ink: #fff;
   --cr-pill-edge: rgba(255, 255, 255, .55);
   --cr-pill-bg: rgba(255, 255, 255, .06);
   --cr-pill-hover: rgba(255, 255, 255, .16);
+  --cr-pill-hover-edge: var(--cr-pill-edge);
   position: absolute; z-index: 1; inset: 0;
   display: grid; place-items: center;
   padding: var(--s-2); border: 0;
@@ -53,10 +55,12 @@ const emit = defineEmits<{ reveal: [] }>();
   --cr-opaque: rgba(255, 255, 255, .90);
   --cr-tint: rgba(255, 255, 255, .40);
   --cr-edge: rgba(255, 255, 255, .55);
+  --cr-ring: 0 0 0 1px rgba(28, 28, 34, .10);
   --cr-ink: #1c1c22;
   --cr-pill-edge: rgba(28, 28, 34, .45);
   --cr-pill-bg: rgba(255, 255, 255, .30);
-  --cr-pill-hover: rgba(255, 255, 255, .55);
+  --cr-pill-hover: rgba(255, 255, 255, .85);
+  --cr-pill-hover-edge: rgba(28, 28, 34, .70);
 }
 .cover-reveal:focus-visible { outline: none; }
 .cover-reveal:focus-visible .cover-reveal__content { outline: 2px solid var(--cr-ink); outline-offset: 2px; }
@@ -65,7 +69,7 @@ const emit = defineEmits<{ reveal: [] }>();
   padding: 8px 12px; border-radius: 14px;
   background: var(--cr-tint);
   -webkit-backdrop-filter: var(--cr-glass); backdrop-filter: var(--cr-glass);
-  box-shadow: inset 0 0 0 1px var(--cr-edge);
+  box-shadow: inset 0 0 0 1px var(--cr-edge), var(--cr-ring);
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .cover-reveal__content { background: var(--cr-solid); }
@@ -74,17 +78,18 @@ const emit = defineEmits<{ reveal: [] }>();
   .cover-reveal__content { background: var(--cr-opaque); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 .cover-reveal__label {
-  display: flex; align-items: center; justify-content: center; gap: 5px;
+  display: block;
   font-size: 11px; font-weight: 400; text-align: center;
   overflow-wrap: anywhere;
 }
-.cover-reveal__label svg { width: 13px; height: 13px; flex: none; }
+/* 圖示是文字塊裡的行內元素：字換兩行時跟著第一行走，兩行一起置中 */
+.cover-reveal__label svg { display: inline; width: 13px; height: 13px; vertical-align: -2px; margin-inline-end: 5px; }
 .cover-reveal__pill {
   padding: 4px 11px; border: 1px solid var(--cr-pill-edge);
   border-radius: var(--r-pill); background: var(--cr-pill-bg);
   font-size: 12px; line-height: 1.3;
 }
 @media (hover: hover) {
-  .cover-reveal:hover .cover-reveal__pill { background: var(--cr-pill-hover); }
+  .cover-reveal:hover .cover-reveal__pill { background: var(--cr-pill-hover); border-color: var(--cr-pill-hover-edge); }
 }
 </style>
