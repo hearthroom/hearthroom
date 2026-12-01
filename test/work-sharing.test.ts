@@ -2,6 +2,7 @@ import {createExecutionContext,env,waitOnExecutionContext} from 'cloudflare:test
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 import worker from '../src/index';
 import {getCard,upsertCard} from '../src/cards';
+import * as cards from '../src/cards';
 import {identitiesFor,makeMember,makeReviewer,resetDb,restoreUpstream,role,ratingBody} from './helpers';
 import {reconcileWorkAccess} from '../src/work-reconcile';
 import {hostGateway} from '../src/hosting';
@@ -29,6 +30,7 @@ async function fixture(unmanaged=false){
  const receipts=new Map<string,Record<string,unknown>>();
  const behavior={lostReply:false,unavailable:false,commands:0,refusalCode:"cover_required",refusalDetail:undefined as Record<string,unknown>|undefined,coverRefusal:false,advanceAfterCoverRefusal:false,ownerUnavailable:false,loseCoverReadback:false};
  vi.spyOn(hostGateway,'read').mockImplementation(async(_e,_t,id)=>role({roleId:id,authorNumId:11}));
+ vi.spyOn(workshopUpstream, 'state').mockResolvedValue({workId: work, allowNew: false, revision: 1, items: []});
  if(unmanaged){
   await env.DB.prepare('DELETE FROM managed_work_access').run();await env.DB.prepare('DELETE FROM review_submissions').run();await env.DB.prepare('DELETE FROM cards').run();await env.DB.prepare('DELETE FROM works').run();
   current.managed=false;current.workId='00000000-0000-0000-0000-000000000000';current.epoch=0;current.restorable=false;current.revisionState='unknown';current.restoreReason='not_approved';
@@ -105,24 +107,44 @@ it('rejects a submission backfill after the approved source has been made privat
   expect(await env.DB.prepare('SELECT id FROM workshops WHERE id=?').bind(release.workshopId).first()).toBeNull();
 });
 
-it.each([false, true])('projects a release saved in private when restoring public, with transient failure=%s', async (transient) => {
-  const {work, source, card} = await fixture();
+it.each(['none', 'upstream', 'card-read'] as const)('projects a release saved in private when restoring public, with failure=%s', async (failure) => {
+  const {work, source, card, behavior} = await fixture();
   await env.DB.prepare("UPDATE cards SET status='unshared' WHERE id=?").bind(card.id).run();
   const release = privateDLCRelease(work, source);
   const read = vi.spyOn(workshopUpstream, 'state').mockResolvedValue({
-    workId: work, allowNew: true, revision: 2, items: [{publication: release}],
+    workId: work, allowNew: true, revision: 2, items: [{
+      workshopId: release.workshopId, moderationState: 'approved', ownerState: 'visible', publication: release,
+    }],
   });
-  if (transient) read.mockRejectedValueOnce(new Error('Fixture state read unavailable'));
-
   const intent = await command(card.id, 'public');
+  if (failure === 'upstream') read.mockRejectedValueOnce(new Error('Fixture state read unavailable'));
+  if (failure === 'card-read') {
+    const readCard = cards.getCard;
+    let failed = false;
+    vi.spyOn(cards, 'getCard').mockImplementation(async (db, id, provider) => {
+      if (!failed && id === source) {
+        const operation = await db.prepare('SELECT state FROM author_visibility_operations WHERE operation_id=?')
+          .bind(intent.operationId).first<{state: string}>();
+        if (operation?.state === 'complete') {
+          failed = true;
+          throw new Error('Fixture card read failed after the visibility write');
+        }
+      }
+      return readCard(db, id, provider);
+    });
+  }
+
   const path = `/v1/me/cards/${card.id}/visibility`;
-  expect((await request(path, 'owner', intent)).status).toBe(200);
-  if (transient) {
+  const restored = await request(path, 'owner', intent);
+  expect(restored.status).toBe(failure === 'none' ? 200 : 202);
+  if (failure !== 'none') {
+    expect(await restored.json()).toMatchObject({operation: {operationId: intent.operationId, state: 'pending'}});
     expect(await env.DB.prepare('SELECT id FROM workshops WHERE id=?').bind(release.workshopId).first()).toBeNull();
     expect((await request(`${path}/operations/${intent.operationId}`)).status).toBe(200);
   }
   expect(await env.DB.prepare('SELECT version_no,default_attach FROM workshops WHERE id=?').bind(release.workshopId).first())
     .toEqual({version_no: 2, default_attach: 1});
+  expect(behavior.commands).toBe(1);
 });
 it('returns the owner-only full restore projection without changing policy or creating an operation',async()=>{
  const {source,card,member}=await fixture();
