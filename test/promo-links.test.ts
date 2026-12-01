@@ -76,6 +76,7 @@ const MALIANG_CODES = [
   'bh-sanguo-6331', 'bh-hut-sanguo', 'vc-sanguo', 'bh-sanguo-indie',
   'bh-hut-fanren', 'vc-fanren', 'bh-fanren-indie', 'dcard-fanren',
   'bh-jinyong', 'bh-jinyong-f2', 'cn-player-jinyong-20261127', 'bh-60603-jinyong-20261130',
+  'bh-hut-jinyong-20261201', 'vc-jinyong-20261201', 'bh-hut-fanren-20261201', 'vc-fanren-20261201',
 ];
 
 it('all configured targets are safe local landings with attribution', () => {
@@ -83,8 +84,15 @@ it('all configured targets are safe local landings with attribution', () => {
     expect(promoTarget(value)).toBe(value);
     const url = new URL(value, 'https://sukisuki.ai');
     expect(url.origin).toBe('https://sukisuki.ai');
-    const authorRef = ['bh-fate-tm', 'bh-fate-fgo', 'bh-limbus'].includes(code) ? 'UVTEJ3N6'
-      : ['bh-trpg-dnd', 'bh-dnd-2206', 'bh-dnd-bg3', 'bh-dnd-indie', 'bh-dnd-trpg-actions-20261113', 'bh-dnd-ai-start-20261118', 'bh-dnd-trpg-explore-20261126', 'bh-60603-dnd-20261201', 'cabin-dnd-actions-20261113', 'vocus-dnd-actions-20261113'].includes(code) ? 'H2DG5Q6Y'
+    const authorRef = [
+      'bh-fate-tm', 'bh-fate-fgo', 'bh-limbus', 'bh-hut-fate-20261201', 'vc-fate-20261201',
+    ].includes(code) ? 'UVTEJ3N6'
+      : [
+        'bh-trpg-dnd', 'bh-dnd-2206', 'bh-dnd-bg3', 'bh-dnd-indie',
+        'bh-dnd-trpg-actions-20261113', 'bh-dnd-ai-start-20261118', 'bh-dnd-trpg-explore-20261126',
+        'bh-60603-dnd-20261201', 'cabin-dnd-actions-20261113', 'vocus-dnd-actions-20261113',
+        'bh-hut-dnd-20261201', 'vc-dnd-20261201',
+      ].includes(code) ? 'H2DG5Q6Y'
       : MALIANG_CODES.includes(code) ? '6M9ZV5FS' : '94A9H94Z';
     if (NOREF_CODES.includes(code)) expect(url.searchParams.has('ref')).toBe(false);
     else expect(url.searchParams.get('ref')).toBe(authorRef);
@@ -111,6 +119,30 @@ it.each([
     expect(response.headers.get('location')).toBe(`/cards/101602?ref=6M9ZV5FS&utm_source=${source}&utm_medium=${medium}&utm_campaign=${campaign}`);
     expect(response.headers.get('cache-control')).toBe('no-store');
   }
+});
+
+it.each([
+  ['fate', '/cards/100376', 'UVTEJ3N6'],
+  ['jinyong', '/cards/101602', '6M9ZV5FS'],
+  ['dnd', '/cards/100192', 'H2DG5Q6Y'],
+  ['fanren', '/cards/100257', '6M9ZV5FS'],
+  ['yearend', '/', '94A9H94Z'],
+])('serves the year-end %s links with the approved attribution on each platform', async (name, path, ref) => {
+  const platforms = [
+    ['bh-hut', 'bahamut', 'cabin'],
+    ['vc', 'vocus', 'blog'],
+  ];
+  for (const [prefix, source, medium] of platforms) {
+    const code = `${prefix}-${name}-20261201`;
+    const expected = `${path}?ref=${ref}&utm_source=${source}&utm_medium=${medium}&utm_campaign=${code}`;
+    for (const method of ['GET', 'HEAD']) {
+      const response = await visit(`/go/${code}?ref=OVERRIDE&utm_campaign=override`, method);
+      expect(response.status).toBe(302);
+      expect(response.headers.get('location')).toBe(expected);
+      expect(response.headers.get('cache-control')).toBe('no-store');
+    }
+  }
+  expect(await opsMetrics(env.DB)).toContain('hearthroom_promo_redirects_total{operation="redirect",outcome="success"} 4');
 });
 
 it.each(['GET', 'HEAD'])('serves the Date A Live thread update short link for %s', async method => {
