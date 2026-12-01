@@ -274,3 +274,45 @@ it('publishes consecutive exempt managed versions and replays the second without
   expect(await event(next.versionId)).toEqual({state:'published',published_at:expect.any(Number)});
   expect((await env.DB.prepare("SELECT COUNT(*) n FROM card_update_events WHERE work_id=? AND state='published'").bind(f.update.workId).first<{n:number}>())?.n).toBe(2);
 });
+
+it('seeks single-card review history by direct and hosted source without changing the author projection', async () => {
+  const now = Date.now();
+  await env.DB.prepare(`WITH RECURSIVE fixture(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM fixture WHERE x<1800)
+    INSERT INTO review_submissions(id,card_id,provider,source_role_id,kind,status,submitted_at)
+    SELECT 'unrelated-'||x,100000+x,'harbor','unrelated-source-'||x,'first','approved',? FROM fixture`).bind(now + 100).run();
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO review_submissions(id,card_id,provider,source_role_id,kind,status,submitted_at,note)
+      VALUES ('direct-approved',100001,'harbor',?,'first','approved',?,''),
+             ('direct-pending',100001,'harbor',?,'re','pending',?,''),
+             ('hosted-rejected',100001,'harbor','old-hosted-source','re','rejected',?,'fixture note'),
+             ('other-provider',100001,'lunatalk',?,'re','approved',?,'')`)
+      .bind(source, now - 1, source, now, now, source, now + 2),
+    env.DB.prepare(`INSERT INTO hosting_versions
+      (version_id,work_id,member_id,operation_id,source_role_id,provider,card_id,submission_id,state,created_at)
+      VALUES ('linked-legacy-review','fixture-work',?,'fixture-op',?,'harbor',100001,'hosted-rejected','rejected',?)`).bind(author, source, now),
+  ]);
+  const plans = new Map<string, string[]>();
+  const reads = new Map<string, number>();
+  const db = new Proxy(env.DB, { get(target, key) {
+    if (key === 'prepare') return (sql: string) => {
+      const name = sql.includes('s.approve_suggestions') ? 'latest' : sql.includes('AS ever_public') ? 'history' : null;
+      if (!name) return target.prepare(sql);
+      return { bind: (...values: unknown[]) => ({
+        first: async () => {
+          const plan = await target.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...values).all<{ detail: string }>();
+          const result = await target.prepare(sql).bind(...values).all();
+          plans.set(name, plan.results.map(row => row.detail));
+          reads.set(name, result.meta.rows_read);
+          return result.results[0] ?? null;
+        },
+      }) };
+    };
+    const value = Reflect.get(target, key);
+    return typeof value === 'function' ? value.bind(target) : value;
+  } }) as D1Database;
+  const { workVisibility } = await readOwnerVisibility({ ...env, DB: db }, source, 'owner', null);
+  expect(workVisibility).toMatchObject({ review: 'rejected', everPublic: true, reviewNote: 'fixture note', reviewId: 'hosted-rejected' });
+  console.log('Owner review reads and plans', [...reads], [...plans]);
+  expect(reads.size).toBe(2);
+  expect([...reads.values()].reduce((sum, n) => sum + n, 0)).toBeLessThan(100);
+});

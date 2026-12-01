@@ -30,6 +30,14 @@ export interface WorkVisibility {
  syncState:'complete'|'changing'|'unavailable';
 }
 type ReviewRow={id:string;kind:string;status:string;note:string;submitted_at:number;decided_at:number|null;reject_reasons?:string|null;approve_suggestions?:string|null};
+// Both legacy submission IDs and versions tied to this source count.
+const OWNER_REVIEW_MATCHES = `WITH matching(row_id) AS (
+ SELECT s.rowid FROM review_submissions s WHERE s.provider='harbor' AND s.source_role_id=?1
+ UNION
+ SELECT s.rowid FROM hosting_versions v
+ CROSS JOIN review_submissions s ON s.id=v.submission_id AND s.provider='harbor'
+ WHERE v.provider='harbor' AND v.source_role_id=?1 AND v.submission_id IS NOT NULL
+)`;
 async function revision(value:unknown):Promise<string>{
  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)));
  return [...new Uint8Array(digest)].map(n=>n.toString(16).padStart(2,'0')).join('');
@@ -56,8 +64,13 @@ export async function readOwnerVisibility(env:Env,source:string,token:string,row
   if(local&&(!provider.managed||provider.workId!==local.work_id))throw new HttpError(503,'visibility_provider_unavailable');
  }
  const [reviews,history,moderation,firstRegistrationRequired]=await Promise.all([
-  env.DB.prepare(`SELECT s.id,s.kind,s.status,s.note,s.submitted_at,s.decided_at,s.reject_reasons,s.approve_suggestions FROM review_submissions s WHERE s.provider='harbor' AND (s.source_role_id=?1 OR s.id IN(SELECT submission_id FROM hosting_versions WHERE provider='harbor' AND source_role_id=?1)) AND NOT ${FLIP_HIDDEN('s')} ORDER BY s.submitted_at DESC,s.rowid DESC LIMIT 1`).bind(source).first<ReviewRow>(),
-  env.DB.prepare("SELECT EXISTS(SELECT 1 FROM review_submissions s WHERE s.provider='harbor' AND (s.source_role_id=?1 OR s.id IN(SELECT submission_id FROM hosting_versions WHERE provider='harbor' AND source_role_id=?1)) AND s.status='approved') AS ever_public").bind(source).first<{ever_public:number}>(),
+  env.DB.prepare(`${OWNER_REVIEW_MATCHES}
+    SELECT s.id,s.kind,s.status,s.note,s.submitted_at,s.decided_at,s.reject_reasons,s.approve_suggestions
+    FROM matching m CROSS JOIN review_submissions s ON s.rowid=m.row_id
+    WHERE NOT ${FLIP_HIDDEN('s')} ORDER BY s.submitted_at DESC,s.rowid DESC LIMIT 1`).bind(source).first<ReviewRow>(),
+  env.DB.prepare(`${OWNER_REVIEW_MATCHES}
+    SELECT EXISTS(SELECT 1 FROM matching m CROSS JOIN review_submissions s ON s.rowid=m.row_id
+      WHERE s.status='approved') AS ever_public`).bind(source).first<{ever_public:number}>(),
   env.DB.prepare("SELECT reason FROM moderation_events WHERE provider='harbor' AND source_role_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1").bind(source).first<{reason:string}>(),
   needsFirstRegistration(env.DB,'harbor',source),
  ]);
