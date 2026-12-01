@@ -22,6 +22,7 @@ import {badgeStatsBackfill} from './badge-stats-backfill';
 import {reviewPlayAccessRoutes} from './review-play-access';
 import {enforcementNoticeRoutes} from './enforcement-notices';
 import { maintenanceResponse, readMaintenance } from './maintenance';
+import { aggregateProofPeriod, isPublicCatalogMutation, refreshScheduledAggregateProof } from './scheduled-aggregate-proof';
 import {qaAccountControlRoutes} from './qa-account-control';
 import {qaSessionHint} from './test-accounts';
 import {applyQAIdentity} from './members';
@@ -108,7 +109,7 @@ import { PRESET_TAG_CATALOG, TAG_GROUPS, tagNamesFor } from "../shared/tag-catal
 import { bearerOf, blogWriterHint } from "./community-admin";
 import {reconcileWorkAccess} from './work-reconcile';
 import {workPolicyGateway} from "./work-policy";
-import {filterPublicRows,currentCardAccess,unlistedCardRow,proveCachedPublicAggregates,type VisibilityReadSurface} from './work-read';
+import {AGGREGATE_RESPONSE_TTL_SECONDS,filterPublicRows,currentCardAccess,unlistedCardRow,proveCachedPublicAggregates,proveScheduledPublicCatalog,type VisibilityReadSurface} from './work-read';
 import { publicReadFailureDetail, VisibilityProviderUnavailable } from './work-read-failures';
 import { providerOf, requestIdentity, reviewerRole, isHumanReviewer, isReviewAgent, memberByHandle, memberNsfw, memberProfile, missingMemberStatements, requireMember, requireReviewer, resolveMember, updateMemberNsfw, viewerAllowsNsfw, memberHiddenTags, updateMemberHiddenTags } from "./members";
 import { followList, ownFollowVisibility, parseFollowVisibility, publicFollowStats, updateFollowVisibility } from "./follow-visibility";
@@ -503,6 +504,11 @@ function boardResponse(body: string, adult: boolean, layer: "edge" | "kv" | "ori
   } });
 }
 
+async function confirmAggregateRevision(db:D1Database,revision:number) {
+  const current=await db.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
+  if(current!==revision)throw new HttpError(503,'visibility_sync_pending');
+}
+
 /** Cache responses by verified access, and by proof lifetime for public aggregates. */
 async function cachedJson(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>, compute: () => Promise<unknown>, opts: { edgeOnly?: boolean; allowNsfw?: boolean; fresh?: (body: string) => Promise<string> } = {}) {
   const moderation = await moderationRevision(c);
@@ -510,7 +516,8 @@ async function cachedJson(c: Context<{ Bindings: Env; Variables: { ev: Pending }
   const proof = isPublicAggregatePath(c.req.path)
     ? await proveCachedPublicAggregates(c.env, c.executionCtx, c.req.url, parseZone(c.req.query("zone")), moderation.revision)
     : undefined;
-  const proofTiming = proof ? `, aggregate-proof;desc="${proof.hit ? "hit" : "miss"}";dur=${(performance.now() - proofStarted).toFixed(1)}` : "";
+  if (proof?.scheduled) note(c,{detail:'aggregate_proof_scheduled'});
+  const proofTiming = proof ? `, aggregate-proof;desc="${proof.scheduled ? "scheduled" : proof.hit ? "hit" : "miss"}";dur=${(performance.now() - proofStarted).toFixed(1)}` : "";
   const allowNsfw = opts.allowNsfw ?? false;
   const key = await boardKey(c.req.url, moderation.revision, allowNsfw, undefined, proof?.expiresAt);
   const started = performance.now();
@@ -519,11 +526,12 @@ async function cachedJson(c: Context<{ Bindings: Env; Variables: { ev: Pending }
   const cacheTiming = `${moderation.timing}${proofTiming}, cache;dur=${(performance.now() - started).toFixed(1)}`;
   const queryStarted = performance.now();
   const body = hit?.body ?? JSON.stringify(await compute());
+  if (proof?.scheduled && !hit) await confirmAggregateRevision(c.env.DB,moderation.revision);
   const timing = hit ? cacheTiming : `${cacheTiming}, query;dur=${(performance.now() - queryStarted).toFixed(1)}`;
   // fresh：快取裡放不得的欄位（作者的關注／粉絲可見度），每次讀時另外補上
   const output = opts.fresh ? await opts.fresh(body) : body;
   if (proof && proof.expiresAt <= Date.now()) throw new HttpError(503, "visibility_provider_unavailable");
-  if (!hit) writeBoardCache(c.env, c.executionCtx, key, body, { edgeOnly: Boolean(proof) || opts.edgeOnly, expiresAt: proof?.expiresAt });
+  if (!hit) writeBoardCache(c.env, c.executionCtx, key, body, { edgeOnly: Boolean(proof) || opts.edgeOnly, expiresAt: proof?.expiresAt, ttlSeconds: proof ? AGGREGATE_RESPONSE_TTL_SECONDS : undefined });
   return boardResponse(output, allowNsfw, hit?.layer ?? "origin", timing);
 }
 
@@ -815,13 +823,15 @@ app.get("/v1/tags/counts", async (c) => {
   const moderation = legacyModeration ?? await moderationRevision(c);
   const proofStarted = performance.now();
   const proof = await proveCachedPublicAggregates(c.env, c.executionCtx, c.req.url, zone, moderation.revision);
-  const timing = `${moderation.timing}, aggregate-proof;desc="${proof.hit ? "hit" : "miss"}";dur=${(performance.now() - proofStarted).toFixed(1)}`;
+  if (proof.scheduled) note(c,{detail:'aggregate_proof_scheduled'});
+  const timing = `${moderation.timing}, aggregate-proof;desc="${proof.scheduled ? "scheduled" : proof.hit ? "hit" : "miss"}";dur=${(performance.now() - proofStarted).toFixed(1)}`;
   const key = responseKey ?? await boardKey(c.req.url, moderation.revision, allowNsfw);
   const hit = responseKey ? null : await readBoardCache(c.env, c.executionCtx, key);
   const filters = hit ? undefined : tagFilters(c);
   if (filters === null) return c.json({ error: "too_many_tags" }, 400);
   const scope = { zone, ...filters, allowNsfw, maxRating: maxRatingOf(c) };
   const body = hit?.body ?? JSON.stringify(await catalogAndRatingCounts(c.env.DB, scope));
+  if (proof.scheduled && !hit) await confirmAggregateRevision(c.env.DB,moderation.revision);
   if (proof.expiresAt <= Date.now()) throw new HttpError(503, "visibility_provider_unavailable");
   if (!hit) writeBoardCache(c.env, c.executionCtx, key, body, responseTtl ? {ttlSeconds:responseTtl} : {});
   return boardResponse(body, allowNsfw, hit?.layer ?? "origin", timing);
@@ -3220,8 +3230,10 @@ app.get("*", async (c) => {
   const [memberId, moderation] = await Promise.all([memberByHandle(c.env.DB, m[3]!), moderationRevision(c)]);
   const proofStarted = performance.now();
   const proof = await proveCachedPublicAggregates(c.env, c.executionCtx, c.req.url, undefined, moderation.revision);
-  const proofTiming = `aggregate-proof;desc="${proof.hit ? "hit" : "miss"}";dur=${(performance.now() - proofStarted).toFixed(1)}`;
+  if (proof.scheduled) note(c,{detail:'aggregate_proof_scheduled'});
+  const proofTiming = `aggregate-proof;desc="${proof.scheduled ? "scheduled" : proof.hit ? "hit" : "miss"}";dur=${(performance.now() - proofStarted).toFixed(1)}`;
   const author = memberId ? await getAuthor(c.env.DB, memberId) : null;
+  if (proof.scheduled) await confirmAggregateRevision(c.env.DB,moderation.revision);
   const remaining = proof.expiresAt - Date.now();
   if (remaining <= 0) throw new HttpError(503, "visibility_provider_unavailable");
   if (!author) return new Response(shell.body, { status: 404, headers: shell.headers });
@@ -3229,10 +3241,16 @@ app.get("*", async (c) => {
     lang: locale, title: `${author.author_name} · ${siteName(locale)}`, description: authorLine(locale, author.card_count, author.talk_total ?? 0), image: author.author_avatar || null, url: self, type: "profile",
   });
   // An HTTP cache must not extend the visibility proof's lifetime.
-  res.headers.set("Cache-Control", `public, max-age=${Math.min(PAGE_TTL, Math.floor(remaining / 1000))}, must-revalidate`);
+  res.headers.set("Cache-Control", `public, max-age=${Math.min(AGGREGATE_RESPONSE_TTL_SECONDS, Math.floor(remaining / 1000))}, must-revalidate`);
   res.headers.set("Server-Timing", `${moderation.timing}, ${proofTiming}`);
   return res;
 });
+
+function refreshPublicCatalogProof(env:Env, trigger:'cron'|'visibility_change') {
+  return refreshScheduledAggregateProof(env.DB,aggregateProofPeriod(env),trigger,
+    (revision,deadline)=>proveScheduledPublicCatalog(env,revision,deadline))
+    .catch(()=>{console.warn('Scheduled public aggregate proof unavailable');});
+}
 
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
@@ -3265,7 +3283,11 @@ export default {
     const requestEnv = d1.env.DB && metricsFlushMs > 0
       ? { ...d1.env, DB: bindMetricsDb(d1.env.DB, env.DB, ctx, metricsFlushMs) }
       : d1.env;
-    return d1.finish(await app.fetch(request, requestEnv, ctx));
+    const response = d1.finish(await app.fetch(request, requestEnv, ctx));
+    if (response.ok && aggregateProofPeriod(env) && isPublicCatalogMutation(request)) {
+      ctx.waitUntil(refreshPublicCatalogProof(env,'visibility_change'));
+    }
+    return response;
   },
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
     const metricsFlushMs = parseMetricsFlushMs(env.METRICS_FLUSH_MS);
@@ -3292,6 +3314,7 @@ export default {
       return;
     }
     if(event.cron===RANK_RETRY_CRON){
+      run(refreshPublicCatalogProof(env,'cron'));
       run(backfillCardQualityLengths(cronEnv, event.scheduledTime).catch(() => { console.warn('Card quality length backfill unavailable'); }));
       run(badgeStatsBackfill(cronEnv,event.scheduledTime).catch(async()=>{console.warn('Badge qualification backfill unavailable');await bumpOp(cronEnv.DB,'badge_stats','backfill','error');}));
       const minute=Math.floor(event.scheduledTime/60000);

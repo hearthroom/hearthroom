@@ -32,6 +32,7 @@ export default defineConfig({
           // Visibility tests explicitly opt into the short response cache when relevant.
           PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS: "0",
           PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS: "0",
+          PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES: "0",
         },
       },
     }),

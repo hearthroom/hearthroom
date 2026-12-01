@@ -14,6 +14,8 @@ import {HttpError,type Env} from '../src/types';
 import {authorLine} from '../src/head';
 import {verifiedListKey,writeBoardCache} from '../src/board-cache';
 import {BOOKMARK_COOKIE} from '../src/d1-session';
+import {proveScheduledPublicCatalog} from '../src/work-read';
+import {readScheduledAggregateProof,refreshScheduledAggregateProof} from '../src/scheduled-aggregate-proof';
 
 beforeEach(async () => { await resetDb(); vi.spyOn(scoreGateway, 'read').mockResolvedValue({ eligible: true, turns: 6, credits: '0', requiredTurns: 6, paidTurns: 3, requiredCredits: '500' }); });
 afterEach(()=>{vi.restoreAllMocks();restoreUpstream();});
@@ -634,6 +636,103 @@ async function aggregateFixture(size:number){
  await env.DB.prepare(`INSERT INTO managed_work_access(work_id,provider,source_role_id,access,epoch,restriction,approved_role_id)
   SELECT 'aggregate-work-'||id,'harbor',source_role_id,'public',1,'none',source_role_id FROM cards`).run();
 }
+
+it('uses a fresh catalog receipt for cold aggregates in multiple zones',async()=>{
+ await aggregateFixture(3);
+ const {network}=providerFixture('public');
+ const revision=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
+ await env.DB.prepare("INSERT INTO public_aggregate_proof(scope,revision,expires_at) VALUES('scheduled-global-v1',?,?)")
+  .bind(revision,Date.now()+240_000).run();
+ const vars={PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES:'5',PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS:'0'};
+ const {db,queries}=recordD1(env.DB);
+ for(const path of ['/v1/tags?zone=zh','/v1/tags/counts?zone=all','/v1/fandoms?zone=en']){
+  const response=await request('https://scheduled-aggregate.test'+path,undefined,{},db,vars);
+  expect(response.status).toBe(200);
+  expect(response.headers.get('Server-Timing')).toContain('aggregate-proof;desc="scheduled"');
+ }
+ expect(queries.some(sql=>sql.includes('FROM managed_work_access p JOIN cards c'))).toBe(false);
+ expect(network).not.toHaveBeenCalled();
+ const fallback=await request('https://scheduled-aggregate.test/v1/tags?zone=zh',undefined,{},db,{
+  ...vars,PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES:'0',
+ });
+ expect(fallback.status).toBe(200);
+ expect(fallback.headers.get('Server-Timing')).toContain('aggregate-proof;desc="miss"');
+ expect(network).toHaveBeenCalledTimes(1);
+});
+
+it('keeps aggregate response caches short even while the catalog receipt remains valid',async()=>{
+ await managedFixture();
+ const {network}=providerFixture('public');
+ const started=Date.now();
+ const clock=vi.spyOn(Date,'now').mockReturnValue(started);
+ const revision=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
+ await env.DB.prepare("INSERT INTO public_aggregate_proof(scope,revision,expires_at) VALUES('scheduled-global-v1',?,?)")
+  .bind(revision,started+300_000).run();
+ const vars={PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES:'5'};
+ const origin='https://scheduled-response.test';
+ const tags=()=>request(origin+'/v1/tags',undefined,{},env.DB,vars);
+ const author=await request(origin+'/authors/'+testHandle(11),undefined,{},env.DB,vars);
+ expect(author.headers.get('Cache-Control')).toBe('public, max-age=30, must-revalidate');
+ expect((await tags()).headers.get('X-Cache')).toBe('miss');
+ expect((await tags()).headers.get('X-Cache')).toBe('hit');
+ clock.mockReturnValue(started+30_000);
+ const refreshed=await tags();
+ expect(refreshed.headers.get('X-Cache')).toBe('miss');
+ expect(refreshed.headers.get('Server-Timing')).toContain('aggregate-proof;desc="scheduled"');
+ expect(network).not.toHaveBeenCalled();
+});
+
+it('builds one compact proof in bounded Provider batches and refreshes on the configured cadence',async()=>{
+ await aggregateFixture(401);
+ const {network}=providerFixture('public');
+ const {db,queries}=recordD1(env.DB);
+ const started=Date.now();
+ const clock=vi.spyOn(Date,'now').mockReturnValue(started);
+ const period=300_000;
+ const revision=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
+ if(revision===null)throw new Error('Fixture moderation clock missing');
+ const build=async(rev:number,deadline:number)=>{
+  await proveScheduledPublicCatalog({...env,DB:db,HOSTING_SERVICE_KEY:'fixture-issuer'},rev,deadline);
+  clock.mockReturnValue(Date.now()+2_000);
+ };
+ expect(await refreshScheduledAggregateProof(env.DB,period,'cron',build)).toBe(true);
+ expect(await readScheduledAggregateProof(env.DB,revision,period)).toBe(started+period);
+ expect(queries.filter(sql=>sql.includes('FROM managed_work_access p JOIN cards c'))).toHaveLength(1);
+ expect(network.mock.calls.map(([,init])=>JSON.parse(String(init?.body)).items.length)).toEqual([200,200,1]);
+ clock.mockReturnValue(started+240_000);
+ expect(await refreshScheduledAggregateProof(env.DB,period,'cron',build)).toBe(false);
+ expect(network).toHaveBeenCalledTimes(3);
+ clock.mockReturnValue(started+period);
+ expect(await readScheduledAggregateProof(env.DB,revision,period)).toBeNull();
+ expect(await refreshScheduledAggregateProof(env.DB,period,'cron',build)).toBe(true);
+ expect(network).toHaveBeenCalledTimes(6);
+});
+
+it('does not publish an in-flight proof superseded by a visibility change',async()=>{
+ const {work}=await managedFixture();
+ const period=300_000;
+ const changes=()=>env.DB.prepare("UPDATE managed_work_access SET access='private' WHERE work_id=?").bind(work).run();
+ const entered=Promise.withResolvers<number>();
+ const unblock=Promise.withResolvers<void>();
+ const original=refreshScheduledAggregateProof(env.DB,period,'cron',async revision=>{
+  entered.resolve(revision);
+  await unblock.promise;
+ });
+ try{
+  const previousRevision=await entered.promise;
+  const other=vi.fn<() => Promise<void>>();
+  expect(await refreshScheduledAggregateProof(env.DB,period,'cron',other)).toBe(false);
+  expect(other).not.toHaveBeenCalled();
+  await changes();
+  expect(await readScheduledAggregateProof(env.DB,previousRevision,period)).toBeNull();
+ }finally{
+  unblock.resolve();
+  expect(await original).toBe(false);
+ }
+ const build=vi.fn(async()=>{});
+ expect(await refreshScheduledAggregateProof(env.DB,period,'visibility_change',build)).toBe(true);
+ expect(build).toHaveBeenCalledTimes(1);
+});
 
 it('samples at most one of twenty background observations and shares the existing Provider result',async()=>{
  await aggregateFixture(1);

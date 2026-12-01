@@ -1,0 +1,80 @@
+import type { Env } from './types';
+import { getPath } from 'hono/utils/url';
+
+const SCOPE = 'scheduled-global-v1';
+const LEASE_MS = 45_000;
+const EARLY_REFRESH_MS = 30_000;
+const RETRY_MS = 15_000;
+const VISIBILITY_POST = /^\/v1\/(?:me\/cards\/[^/]+\/(?:visibility|delete)|review\/(?:[^/]+\/(?:drop|restore|stamp|flip)|drop-batch|restore-batch)|moderation\/cases\/[^/]+\/(?:vote|resolve))\/?$/;
+const CARD_DELETE = /^\/v1\/cards\/[^/]+\/?$/;
+
+export function isPublicCatalogMutation(request: Request): boolean {
+  const path = getPath(request);
+  return (request.method === 'POST' && VISIBILITY_POST.test(path)) ||
+    (request.method === 'DELETE' && CARD_DELETE.test(path));
+}
+
+export function aggregateProofPeriod(env: Env): number {
+  const minutes = Number(env.PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES);
+  return Number.isInteger(minutes) && minutes >= 1 && minutes <= 10 ? minutes * 60_000 : 0;
+}
+
+export async function readScheduledAggregateProof(db: D1Database, revision: number, period: number): Promise<number | null> {
+  if (!period) return null;
+  try {
+    const now = Date.now();
+    return await db.prepare(`
+      SELECT expires_at FROM public_aggregate_proof
+      WHERE scope=? AND revision=? AND expires_at>? AND expires_at<=?
+    `).bind(SCOPE,revision,now,now+period).first<number>('expires_at');
+  } catch {
+    // The existing proof path handles an unavailable receipt.
+    return null;
+  }
+}
+
+export async function refreshScheduledAggregateProof(
+  db: D1Database,
+  period: number,
+  trigger: 'cron' | 'visibility_change',
+  prove: (revision: number, deadline: number) => Promise<void>,
+): Promise<boolean> {
+  if (!period) return false;
+  const now = Date.now();
+  const deadline = now + Math.min(period,LEASE_MS);
+  const lease = crypto.randomUUID();
+  const threshold = trigger === 'cron' ? now+EARLY_REFRESH_MS : 0;
+  const claimed = await db.prepare(`
+    INSERT INTO public_aggregate_proof(scope,revision,lease,lease_until)
+    SELECT ?,revision,?,? FROM moderation_clock WHERE id=1
+    ON CONFLICT(scope) DO UPDATE SET
+      expires_at=CASE WHEN revision=excluded.revision THEN expires_at ELSE 0 END,
+      revision=excluded.revision, lease=excluded.lease, lease_until=excluded.lease_until,
+      failed_until=0
+    WHERE lease_until<=? AND (revision<>excluded.revision OR failed_until<=?)
+      AND (revision<>excluded.revision OR expires_at<=? OR expires_at>?)
+    RETURNING revision
+  `).bind(SCOPE,lease,deadline,now,now,threshold,now+period).first<number>('revision');
+  if (claimed === null) return false;
+
+  let published = false;
+  try {
+    await prove(claimed,deadline);
+    const finished = Date.now();
+    if (finished >= deadline) return false;
+    const result = await db.prepare(`
+      UPDATE public_aggregate_proof SET expires_at=?,lease='',lease_until=0
+      WHERE scope=? AND revision=? AND lease=? AND lease_until>?
+        AND EXISTS(SELECT 1 FROM moderation_clock WHERE id=1 AND revision=?)
+    `).bind(now+period,SCOPE,claimed,lease,finished,claimed).run();
+    published = result.meta.changes === 1;
+    return published;
+  } finally {
+    if (!published) {
+      await db.prepare(`
+        UPDATE public_aggregate_proof SET lease='',lease_until=0,failed_until=?
+        WHERE scope=? AND lease=?
+      `).bind(Date.now()+RETRY_MS,SCOPE,lease).run();
+    }
+  }
+}

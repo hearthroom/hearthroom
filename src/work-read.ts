@@ -10,6 +10,7 @@ import {upstream} from './upstream';
 import {bumpOp} from './ops-metrics';
 import {boardCache} from './board-cache';
 import {scheduleAggregateProofShadow} from './aggregate-proof-shadow';
+import {aggregateProofPeriod,readScheduledAggregateProof} from './scheduled-aggregate-proof';
 import {AggregateProofD1ScanError,VisibilityProviderUnavailable,type ReadFailureReason} from './work-read-failures';
 
 export type VisibilityReadSurface='list'|'detail'|'social'|'library'|'metadata'|'aggregate';
@@ -235,25 +236,80 @@ export async function provePublicAggregates(env:Env,zone?:string,revision?:numbe
  }
 }
 
-const AGGREGATE_PROOF_MS = 30_000;
+export const AGGREGATE_RESPONSE_TTL_SECONDS = 30;
+const AGGREGATE_PROOF_MS = AGGREGATE_RESPONSE_TTL_SECONDS * 1000;
 const aggregateProofsInFlight = new Map<string, Promise<number>>();
+const SCHEDULED_PROOF_ROW_LIMIT = 10_000;
+
+/** One compact D1 read, followed by bounded Provider checks for the entire catalog. */
+export async function proveScheduledPublicCatalog(env:Env,revision:number,deadline:number):Promise<void>{
+ const db=primaryVisibilityDb(env) as D1Database;
+ const result=await db.prepare(`
+   SELECT c.id,c.provider,c.author_num_id,c.source_role_id,c.status,c.board_hidden,c.public_blocked,c.approved_hosted_role_id,c.rating,
+     p.work_id,p.epoch,p.access,p.restriction,p.sync_state,p.moderation_revision,p.confirmed_moderation_revision
+   FROM managed_work_access p JOIN cards c ON c.provider=p.provider AND c.source_role_id=p.source_role_id
+   WHERE p.access='public' AND p.restriction='none' AND p.sync_state='complete'
+     AND p.moderation_revision=p.confirmed_moderation_revision
+     AND c.status='approved' AND c.board_hidden=0 AND c.public_blocked=0
+   LIMIT ?
+ `).bind(SCHEDULED_PROOF_ROW_LIMIT+1).all<PublicVisibilityRow&PublicVisibilityPolicy>();
+ if(result.results.length>SCHEDULED_PROOF_ROW_LIMIT)throw new HttpError(503,'visibility_read_budget_exceeded');
+ if(!result.results.length)return;
+ const excluded=await excludedAuthorKeys(db);
+ for(let index=0;index<result.results.length;index+=WORK_READ_BUDGET){
+  if(Date.now()>=deadline)throw new HttpError(503,'visibility_provider_unavailable');
+  const batch=result.results.slice(index,index+WORK_READ_BUDGET);
+  const joined=new Map(batch.filter(row=>row.provider==='harbor').map(row=>[row.source_role_id,row]));
+  const checked=await publicRows({...env,DB:db},batch,excluded,index===0?{used:false}:undefined,joined);
+  if(checked.rows.length!==batch.length)throw new HttpError(503,'visibility_sync_pending');
+ }
+ const current=await primaryVisibilityDb(env).prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
+ if(current!==revision)throw new HttpError(503,'visibility_sync_pending');
+}
+
+async function cachedProofExpiration(cache:Cache,key:Request|string,ttl:number):Promise<number|null>{
+ const stored=await cache.match(key);
+ const expiresAt=Number(stored?.headers.get('X-Proof-Expires-At'));
+ const now=Date.now();
+ return Number.isSafeInteger(expiresAt)&&expiresAt>now&&expiresAt<=now+ttl?expiresAt:null;
+}
 
 /** A successful catalog proof can be shared by the aggregate routes in one zone. */
 export async function proveCachedPublicAggregates(
  env:Env,ctx:Pick<ExecutionContext,'waitUntil'>,requestUrl:string,zone:string|undefined,revision:number,
-):Promise<{expiresAt:number; hit:boolean}>{
+):Promise<{expiresAt:number; hit:boolean; scheduled?:boolean}>{
+ const period=aggregateProofPeriod(env);
  const url=new URL('/__aggregate-proof',requestUrl);
  url.searchParams.set('zone',zone??'all');
  url.searchParams.set('revision',String(revision));
  const key=new Request(url);
+ const scheduledKey=new URL('/__aggregate-proof/scheduled',requestUrl);
+ scheduledKey.searchParams.set('revision',String(revision));
+ scheduledKey.searchParams.set('period',String(period));
  let cache:Cache|undefined;
  try{
   cache=await caches.open(`${boardCache.namespace}-aggregate-proof`);
-  const stored=await cache.match(key);
-  const expiresAt=Number(stored?.headers.get('X-Proof-Expires-At'));
-  const now=Date.now();
-  if(Number.isSafeInteger(expiresAt)&&expiresAt>now&&expiresAt<=now+AGGREGATE_PROOF_MS)return {expiresAt,hit:true};
+  if(period){
+   const scheduled=await cachedProofExpiration(cache,scheduledKey.toString(),period);
+   if(scheduled!==null)return {expiresAt:scheduled,hit:true,scheduled:true};
+  }
+  const expiresAt=await cachedProofExpiration(cache,key,AGGREGATE_PROOF_MS);
+  if(expiresAt!==null)return {expiresAt,hit:true};
  }catch{console.warn('Public aggregate proof cache read unavailable');}
+ const saveProof=async(proofKey:Request|string,expiresAt:number)=>{
+  const remaining=expiresAt-Date.now();
+  if(!cache||remaining<1000)return;
+  const entry=new Response(null,{headers:{
+   'Cache-Control':`public, max-age=${Math.floor(remaining/1000)}`,
+   'X-Proof-Expires-At':String(expiresAt),
+  }});
+  await cache.put(proofKey,entry).catch(()=>{console.warn('Public aggregate proof cache write unavailable');});
+ };
+ const scheduled=await readScheduledAggregateProof(env.DB,revision,period);
+ if(scheduled!==null){
+  ctx.waitUntil(saveProof(scheduledKey.toString(),scheduled));
+  return {expiresAt:scheduled,hit:true,scheduled:true};
+ }
 
  // Only the initiating request performs I/O. Other requests in the same
  // isolate receive the expiry of that proof, never a cached failure.
@@ -280,13 +336,7 @@ export async function proveCachedPublicAggregates(
    await authority;
    if(expiresAt<=Date.now())throw new HttpError(503,'visibility_provider_unavailable');
    gate.resolve(expiresAt);
-   const remaining=expiresAt-Date.now();
-   if(!cache||remaining<1000)return;
-   const entry=new Response(null,{headers:{
-    'Cache-Control':`public, max-age=${Math.floor(remaining/1000)}`,
-    'X-Proof-Expires-At':String(expiresAt),
-   }});
-   await cache.put(key,entry).catch(()=>{console.warn('Public aggregate proof cache write unavailable');});
+   await saveProof(key,expiresAt);
   }catch(err){
    gate.reject(err);
   }finally{

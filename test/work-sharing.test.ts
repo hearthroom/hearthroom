@@ -9,6 +9,7 @@ import {opsMetrics} from '../src/ops-metrics';
 import {groupSubmissionIds} from '../src/review-drop';
 import {unregister} from '../src/cards';
 import {upstream} from '../src/upstream';
+import {readScheduledAggregateProof} from '../src/scheduled-aggregate-proof';
 
 beforeEach(resetDb);
 afterEach(()=>{vi.restoreAllMocks();restoreUpstream();});
@@ -77,8 +78,8 @@ it('only advertises author visibility controls when the server rollout flag is e
  const disabled=await request('/v1/providers','',undefined,false);const body=await disabled.json() as {capabilities?:{workVisibility?:boolean}};
  expect(body.capabilities?.workVisibility??false).toBe(false);
 });
-async function request(path:string,token='owner',body?:unknown,enabled=true){
- const ctx=createExecutionContext();const response=await worker.fetch(new Request('https://c.test'+path,{method:body===undefined?'GET':'POST',headers:{...(token?{Authorization:`Bearer ${token}`} :{}),...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})}),{...env,HOSTING_SERVICE_KEY:'fixture-issuer',WORK_SHARING_ENABLED:enabled?'true':'false'},ctx);
+async function request(path:string,token='owner',body?:unknown,enabled=true,proofMinutes='0'){
+ const ctx=createExecutionContext();const response=await worker.fetch(new Request('https://c.test'+path,{method:body===undefined?'GET':'POST',headers:{...(token?{Authorization:`Bearer ${token}`} :{}),...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})}),{...env,HOSTING_SERVICE_KEY:'fixture-issuer',WORK_SHARING_ENABLED:enabled?'true':'false',PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES:proofMinutes},ctx);
  await waitOnExecutionContext(ctx);return response;
 }
 it('returns the owner-only full restore projection without changing policy or creating an operation',async()=>{
@@ -181,6 +182,24 @@ it('rejects a stale author projection before accepting a durable operation',asyn
  expect(response.status).toBe(409);expect(behavior.commands).toBe(0);
  expect((await env.DB.prepare('SELECT count(*) AS n FROM visibility_operations').first<{n:number}>())?.n).toBe(0);
 });
+it('refreshes the shared receipt after the actual author visibility command',async()=>{
+ const {card,current,work,network}=await fixture();
+ const period=300_000;
+ const revision=async()=>Number(await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision'));
+ const publish=await command(card.id,'public');
+ expect((await request(`/v1/me/cards/${card.id}/visibility`,'owner',publish,true,'5')).status).toBe(200);
+ expect(current.access).toBe('public');
+ const publicRevision=await revision();
+ expect(await readScheduledAggregateProof(env.DB,publicRevision,period)).toBeGreaterThan(Date.now());
+ expect(network.mock.calls.filter(([url])=>String(url).endsWith('/work-access/batch'))).toHaveLength(1);
+ const hide=await command(card.id,'private');
+ expect((await request(`/v1/me/cards/${card.id}/visibility`,'owner',hide,true,'5')).status).toBe(200);
+ expect(current.access).toBe('private');
+ expect(await readScheduledAggregateProof(env.DB,publicRevision,period)).toBeNull();
+ expect(await readScheduledAggregateProof(env.DB,await revision(),period)).toBeGreaterThan(Date.now());
+ expect(await env.DB.prepare("SELECT access FROM managed_work_access WHERE work_id=?").bind(work).first('access')).toBe('private');
+});
+
 it('does not invalidate an author snapshot because a scheduler changed only its attempt timestamp',async()=>{
  const {card}=await fixture();const intent=await command(card.id);
  await env.DB.prepare('UPDATE managed_work_access SET reconcile_at=?').bind(Date.now()).run();
