@@ -11,7 +11,7 @@
 
 <p align="center">
   <a href="https://sukisuki.ai"><img src="https://img.shields.io/website?url=https%3A%2F%2Fsukisuki.ai&label=sukisuki.ai" alt="Website"></a>
-  <a href="https://discord.gg/C7m85YPHmK"><img src="https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
+  <a href="https://discord.gg/sukisuki"><img src="https://img.shields.io/badge/Discord-join%20the%20community-5865F2?logo=discord&logoColor=white" alt="Discord"></a>
   <a href="https://github.com/hearthroom/hearthroom/actions/workflows/public-site.yml"><img src="https://github.com/hearthroom/hearthroom/actions/workflows/public-site.yml/badge.svg" alt="CI"></a>
   <a href="LICENSE"><img src="https://img.shields.io/github/license/hearthroom/hearthroom" alt="License: AGPL-3.0"></a>
   <a href="https://github.com/hearthroom/hearthroom/commits/main"><img src="https://img.shields.io/github/last-commit/hearthroom/hearthroom" alt="Last commit"></a>
@@ -157,7 +157,7 @@ Public site CI verifies the website and Worker on main and pull requests. Hearth
 
 ## Community
 
-Discussion, card sharing and development coordination take place on [Discord](https://discord.gg/C7m85YPHmK). Bug reports and feature requests go to [GitHub issues](https://github.com/hearthroom/hearthroom/issues).
+Discussion, card sharing and development coordination take place on [Discord](https://discord.gg/sukisuki). Bug reports and feature requests go to [GitHub issues](https://github.com/hearthroom/hearthroom/issues).
 
 ## Contributing
 

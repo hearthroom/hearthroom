@@ -46,4 +46,4 @@ Facts that matter before you act:
 - [Everything in one file](https://sukisuki.ai/llms-full.txt): this index followed by the English developer documentation and card authoring guide.
 - [Site source](https://github.com/hearthroom/hearthroom): the community site, AGPL-3.0.
 - [CLI source](https://github.com/hearthroom/cli): the command-line client, AGPL-3.0.
-- [Discord](https://discord.gg/C7m85YPHmK): community and support.
+- [Discord](https://discord.gg/sukisuki): community and support.
