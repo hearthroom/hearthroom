@@ -53,10 +53,10 @@ const BACKFILL_TIMEOUT_MS = 3_000;
  * - every item that carries a publication receipt (still published, not revoked), through
  *   applyWorkshopPublication with its version / publicationRevision / ownerGeneration
  *   fences. Items without a receipt are not written.
- * Never fails the submission: on error or timeout the projection stays as it was until
- * the next event.
+ * Returns false when the state read or projection needs a retry. A hosting
+ * submission can still proceed while that projection is pending.
  */
-export async function projectCurrentWorkshopState(env: Env, provider: ProviderId, cardId: string, roleId: string, token?: string | null): Promise<void> {
+export async function projectCurrentWorkshopState(env: Env, provider: ProviderId, cardId: string, roleId: string, token?: string | null): Promise<boolean> {
     try {
         const state = await workshopUpstream.state(env, { sourceRoleId: roleId }, token ?? null, provider, BACKFILL_TIMEOUT_MS);
         let changed = await projectPolicyFromState(env.DB, provider, Number(cardId), state);
@@ -78,10 +78,12 @@ export async function projectCurrentWorkshopState(env: Env, provider: ProviderId
             }
         }
         await bumpOp(env.DB, 'workshop', 'policy_backfill', failed ? 'error' : changed ? 'success' : 'noop');
+        return true;
     }
     catch (error) {
         console.error('workshop_policy_backfill_failed', { status: error instanceof HttpError ? error.status : 500 });
         await bumpOp(env.DB, 'workshop', 'policy_backfill', 'error');
+        return false;
     }
 }
 
