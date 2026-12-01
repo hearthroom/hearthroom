@@ -17,7 +17,7 @@ import { UPDATE_NOTE_MAX } from "@/lib/workshop";
 const props = defineProps<{
   state: PublishState;
   kind: ExtensionLayer;
-  draft: Pick<WorkshopDraft, "published" | "updateNote" | "card" | "legacyDefaultAttach">;
+  draft: Pick<WorkshopDraft, "published" | "updateNote" | "card">;
   checklist: ChecklistItem[];
   ownerState: OwnerState;
   /** 原卡作者關了這張卡的工坊：不能發布，已發布的暫停套用 */
@@ -95,7 +95,7 @@ const canPublish = computed(() => props.state !== "live" && !props.workshopClose
     </div>
 
     <DefaultAttachPanel v-if="own && kind === 'dlc'" :enabled="!!defaultAttach" :busy="busy"
-      :legacy-default-attach="!!draft.legacyDefaultAttach"
+      :legacy-default-attach="!!draft.card.legacyDefaultAttach"
       :rated-above-card="!!ratedAboveCard" :resident-chars="residentChars ?? 0" :pack-summary="packSummary"
       :pending-publication="!!draft.published && !!draft.published.defaultAttach !== !!defaultAttach"
       @toggle="emit('update:defaultAttach', $event)" @edit-world="emit('editWorld')" />
