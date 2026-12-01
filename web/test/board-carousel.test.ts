@@ -415,3 +415,45 @@ describe("home announcement slide", () => {
     expect($('[data-slide^="notice:"]')).toBeNull();
   });
 });
+
+// 首頁跳動（2026-12-02）：首屏榜單比活動列表早畫出來，輪播要從第一次畫就佔好最後的位置
+describe("活動還在讀", () => {
+  const hang = () => vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(() => {})));
+  it("只有蘇綺時先照有輪播排：外框與控制列的位置都留好，控制列看不見也點不到", async () => {
+    hang();
+    await mount();
+    expect($(".carousel--on")).not.toBeNull();
+    const controls = $(".carousel__controls")!;
+    expect(controls).not.toBeNull();
+    expect(controls.classList.contains("carousel__controls--held")).toBe(true);
+    expect(controls.getAttribute("aria-hidden")).toBe("true");
+    expect(controls.hasAttribute("inert")).toBe(true);
+    // 還在讀時只佔版面：不宣告成輪播、不朗讀蘇綺面板裡晚到的內容
+    expect($("[role=region]")).toBeNull();
+    expect($(".carousel__track")!.hasAttribute("aria-live")).toBe(false);
+    expect(slides()[0].hasAttribute("inert")).toBe(false);
+  });
+  it("連蘇綺都沒有時先留一張卡的空位", async () => {
+    hang();
+    await mount("campaigns");
+    expect($(".carousel--on")).not.toBeNull();
+    expect($("[data-slide-held]")).not.toBeNull();
+    expect($("[data-slide-held]")!.getAttribute("aria-hidden")).toBe("true");
+  });
+  it("讀到活動後控制列照常出現、空位拿掉；讀完一張都沒有就收起來", async () => {
+    await mount("campaigns");
+    expect($("[data-slide-held]")).toBeNull();
+    expect($(".carousel__controls")!.classList.contains("carousel__controls--held")).toBe(false);
+    app?.unmount(); host.remove();
+    list = [];
+    await mount("campaigns");
+    expect($(".carousel--on")).toBeNull();
+    expect($(".carousel__controls")).toBeNull();
+  });
+  it("翻到後面幾頁（不放活動）不留位置", async () => {
+    hang();
+    await mount("hero");
+    expect($(".carousel--on")).toBeNull();
+    expect($(".carousel__controls")).toBeNull();
+  });
+});

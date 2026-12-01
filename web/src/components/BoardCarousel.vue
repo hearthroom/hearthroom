@@ -7,6 +7,9 @@
  *
  * 活動從公開列表挑：推薦到首頁、進行中或即將開始，照活動設定的排序值，最多三個（featuredCampaigns）。
  * 一個都沒有就只畫插槽，外層全部 display: contents，跟沒有輪播時一模一樣；活動的程式碼等首頁畫好才下載。
+ * 活動與置頂文章還在讀的時候，先照「會有輪播」把外框、一張卡的高度與控制列的位置留好：
+ * 首屏榜單比活動列表早畫出來，等讀到才長出輪播，下面的榜單會整片往下跳，正要點卡的人會點到橫幅。
+ * 讀完真的一張都沒有（很少見）才收起來。
  * 幾張疊在同一格裡淡入淡出，高度由最高的那張決定（通常是蘇綺那張，活動卡比它高時蘇綺跟著撐滿）：換張時版面不跳。
  * 沒有蘇綺時活動卡自己撐高度，跟歡迎橫幅一樣高。
  *
@@ -43,6 +46,8 @@ const featured = ref<CampaignSummary[]>([]);
 const post = ref<PostCard | null>(null);
 const postColumn = ref("");
 const campaignsReady = ref(false);
+/** 置頂文章這一輪問完了（有沒有都算）；活動讀完才開始問 */
+const postSettled = ref(false);
 let postSeq = 0;
 onMounted(async () => {
   try {
@@ -57,13 +62,14 @@ watch([locale, campaignsReady, () => props.campaigns], async () => {
   const mine = ++postSeq;
   const lang = locale.value;
   post.value = null;
+  postSettled.value = false;
   if (!campaignsReady.value || !props.campaigns) return;
   try {
     const b = await import("@/lib/blog");
     const { pinned } = await b.fetchPosts({}, 1, lang);
     const pick = b.homePost(pinned, featured.value.map((c) => c.slug), Date.now());
     // 限時公告已經指向這一篇，就不再放一張文章卡
-    if (!pick || mine !== postSeq || notices.value.some((n) => n.path === b.postPath(pick))) return;
+    if (mine !== postSeq || !pick || notices.value.some((n) => n.path === b.postPath(pick))) return;
     // 欄目名讀不到就寫「官方」，卡片照樣出現
     const name = await b.fetchColumns()
       .then(({ items }) => b.columnName(b.allColumns(items).find((c) => c.slug === pick.columnSlug), lang, ""))
@@ -72,7 +78,9 @@ watch([locale, campaignsReady, () => props.campaigns], async () => {
     postPath.value = b.postPath(pick);
     postColumn.value = name;
     post.value = pick;
-  } catch { /* 讀不到就沒有文章卡 */ }
+  } catch { /* 讀不到就沒有文章卡 */ } finally {
+    if (mine === postSeq) postSettled.value = true;
+  }
 });
 const postPath = ref("");
 
@@ -97,7 +105,16 @@ function titleParts(title: string): string[] {
   const parts = [title.slice(0, at), title.slice(at + 1)];
   return parts.every((p) => [...p].length <= 16) ? parts : [title];
 }
-const on = computed(() => slides.value.length > 0 || !!post.value);
+/** 活動或文章還在讀：張數還不確定，先照有輪播排 */
+const pending = computed(() => props.campaigns && !(campaignsReady.value && postSettled.value));
+const on = computed(() => slides.value.length > 0 || !!post.value || pending.value);
+/** 還在讀、手上一張都沒有：先留一張卡的空位 */
+const holdSlide = computed(() => pending.value && !slides.value.length && !post.value && !props.hero);
+/** 控制列：兩張以上才出現；還在讀時先把位置留著（看不見、點不到），讀到第二張時不必往下推 */
+const controls = computed(() => on.value && (count.value > 1 || pending.value));
+const controlsHeld = computed(() => count.value <= 1);
+/** 真的是輪播（讀完有張、或已經兩張以上）：讀屏的輪播角色與朗讀只在這時開，還在讀時只先佔版面 */
+const real = computed(() => count.value > 1 || (!pending.value && on.value));
 /** 蘇綺那張排在最後：活動、文章之後 */
 const heroAt = computed(() => slides.value.length + (post.value ? 1 : 0));
 const count = computed(() => heroAt.value + (props.hero ? 1 : 0));
@@ -112,7 +129,7 @@ watch(count, (n) => { if (index.value >= n) index.value = 0; });
 watch([() => props.tourHero, heroAt, () => props.hero], () => {
   if (props.tourHero && props.hero) index.value = heroAt.value;
 }, { immediate: true, flush: "post" });
-const go = (i: number) => { if (!props.tourHero || !props.hero) index.value = (i + count.value) % count.value; };
+const go = (i: number) => { if (count.value && (!props.tourHero || !props.hero)) index.value = (i + count.value) % count.value; };
 
 const reduced = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 const auto = computed(() => count.value > 1 && !reduced);
@@ -178,7 +195,7 @@ function onTouchEnd(e: TouchEvent) {
 
 const label = (n: number) => t("campaign.carousel.slide", { n: n + 1, m: count.value });
 /** 沒在畫面上的那幾張：讀屏跳過、Tab 走不進去 */
-const slideAttrs = (n: number) => (on.value ? {
+const slideAttrs = (n: number) => (real.value ? {
   role: "group", "aria-roledescription": "slide", "aria-label": label(n),
   "aria-hidden": index.value === n ? undefined : true, inert: index.value === n ? undefined : true,
 } : {});
@@ -188,12 +205,12 @@ const clicked = (slug: string) => track("cta", { detail: "carousel", subject: sl
 <template>
   <div
     ref="root" class="carousel" :class="{ 'carousel--on': on, 'carousel--bare': on && !hero }"
-    v-bind="on ? { role: 'region', 'aria-roledescription': 'carousel', 'aria-label': t('campaign.carousel.label') } : {}"
+    v-bind="real ? { role: 'region', 'aria-roledescription': 'carousel', 'aria-label': t('campaign.carousel.label') } : {}"
     @mouseenter="pause.hover = true" @mouseleave="pause.hover = false"
     @focusin="pause.focus = true" @focusout="onFocusOut"
     @touchstart.passive="onTouchStart" @touchend.passive="onTouchEnd"
   >
-    <div class="carousel__track" :aria-live="on ? (running ? 'off' : 'polite') : undefined">
+    <div class="carousel__track" :aria-live="real ? (running ? 'off' : 'polite') : undefined">
       <div
         v-for="(c, i) in slides" :key="c.slug" class="carousel__slide" :class="{ 'carousel__slide--on': index === i, 'carousel__slide--notice': c.slug.startsWith('notice:') }"
         v-bind="slideAttrs(i)" :data-slide="c.slug"
@@ -223,19 +240,20 @@ const clicked = (slug: string) => track("cta", { detail: "carousel", subject: sl
           </span>
         </RouterLink>
       </div>
+      <div v-if="holdSlide" class="carousel__slide carousel__slide--on" aria-hidden="true" data-slide-held />
       <div v-show="hero" class="carousel__slide carousel__hero" :class="{ 'carousel__slide--on': index === heroAt }" v-bind="slideAttrs(heroAt)">
         <slot />
       </div>
     </div>
 
-    <div v-if="on && count > 1" class="carousel__controls">
+    <div v-if="controls" class="carousel__controls" :class="{ 'carousel__controls--held': controlsHeld }" :aria-hidden="controlsHeld || undefined" :inert="controlsHeld || undefined">
       <button type="button" class="btn btn--ghost btn--icon btn--sm carousel__arrow" :aria-label="t('campaign.carousel.prev')" data-prev @click="go(index - 1)">
         <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M12 5.5L7.5 10l4.5 4.5" /></svg>
       </button>
       <!-- 每張一段進度條：看過的填滿，現在這張 7 秒內填滿（暫停時停住），還沒到的空著 -->
       <div class="carousel__dots" :class="{ 'carousel__dots--auto': auto, 'carousel__dots--paused': !running }">
         <button
-          v-for="n in count" :key="n" type="button" class="carousel__dot"
+          v-for="n in Math.max(count, 1)" :key="n" type="button" class="carousel__dot"
           :class="{ 'carousel__dot--on': index === n - 1, 'carousel__dot--seen': n - 1 < index }"
           :aria-label="label(n - 1)" :aria-current="index === n - 1 ? 'true' : undefined" data-dot @click="go(n - 1)"
         ><span :key="index === n - 1 ? `on-${index}` : 'off'" class="carousel__bar" /></button>
@@ -331,6 +349,7 @@ const clicked = (slug: string) => track("cta", { detail: "carousel", subject: sl
 .carousel__card:hover .carousel__cta { filter: brightness(0.95); }
 
 .carousel__controls { display: flex; align-items: center; justify-content: center; gap: var(--s-1); margin-top: var(--s-2); }
+.carousel__controls--held { visibility: hidden; }
 .carousel__arrow svg { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 /* 進度條：每張一段 28×4。看過的填滿；現在這段在 7 秒內填滿（跟換張的計時同長），暫停時停住；不自己換時現在這段直接填滿 */
 .carousel__dots { display: flex; }

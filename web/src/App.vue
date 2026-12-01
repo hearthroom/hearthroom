@@ -26,6 +26,7 @@ import { useAppearance } from "@/lib/appearance";
 import { useLocalePath } from "@/lib/use-locale";
 import { useReviewer } from "@/lib/review";
 import { useSession } from "@/lib/session";
+import { signedInHint } from "@/lib/signin-hint";
 import { SITE } from "@/lib/site";
 import { siteLockup, siteName } from "../../shared/site-name";
 import { installPrompt, openInstall } from "@/lib/pwa";
@@ -93,6 +94,8 @@ provide(boardEndKey, boardEnded);
 const boardListEnd = ref(false);
 provide(boardListEndKey, boardListEnd);
 const onBoardPage = computed(() => route.path.replace(/\/+$/, '') === lp('/').replace(/\/+$/, ''));
+/** 首頁的簽到提示：身分還在確認時，上次是登入的就先放（手機上它要先留好位置，榜單才不會晚一步被往下推） */
+const likelyMember = computed(() => !!session.me || (!session.ready && signedInHint() !== null));
 const headerWidth = ref(window.innerWidth);
 // 站務導覽多一個長入口；窄桌機沿用帳號選單內的外觀、語言與社群入口。
 const compactHeader = computed(() => headerWidth.value < 1080 || headerWidth.value < 1280 && (reviewerStore.likely || reviewerStore.blogWriter));
@@ -282,7 +285,7 @@ onMounted(() => document.addEventListener("keydown", onSlash));
     <RouterLink :to="lp('/mine')" :aria-current="route.path === lp('/mine') ? 'page' : undefined">{{ $t('nav.mine') }}</RouterLink>
     <RouterLink :to="lp('/studio')" :aria-current="route.path === lp('/studio') ? 'page' : undefined">{{ $t('nav.studio') }}</RouterLink>
   </nav>
-  <CheckinHint v-if="onBoardPage && session.me && !route.meta.bare" />
+  <CheckinHint v-if="onBoardPage && likelyMember && !route.meta.bare" />
   <RouteArrivalNotice v-if="routesOn && !route.meta.bare" />
   <main id="main" tabindex="-1" :inert="headerOverlays.size > 0" :class="{ 'site-main': !route.meta.bare, 'site-main--workspace': route.meta.workspace, 'main--bare': route.meta.bare }"><SessionConnectionGate><RouterView /></SessionConnectionGate></main>
   <CoachTour v-if="stageAvailable" />

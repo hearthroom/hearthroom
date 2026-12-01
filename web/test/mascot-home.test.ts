@@ -5,7 +5,7 @@
  *   - 「隨便來一張」擲到幾張就給幾張：只讀一張隨機卡
  *   - 場景照裝置時間分五段，每段都有好幾張、每天輪一張；同一段同一天之內固定；晚上與深夜用深色場景
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createApp, defineComponent, h, nextTick, type App } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
@@ -154,5 +154,64 @@ describe("場景與姿勢", () => {
       ...Object.values(POSES).flatMap((p) => [...p.day, ...p.night]).map((x) => `pose-${x}`),
     ].filter((name) => !existsSync(resolve("public/mascot/home", `${name}.webp`)));
     expect(missing).toEqual([]);
+  });
+});
+
+// 首頁跳動（2026-12-02）：頂端那塊蘇綺在身分確認前就照上次的登入狀態放好
+describe("身分確認前", () => {
+  it("上次是登入的：先當成員放面板，不放歡迎橫幅；沒登入過：先放歡迎橫幅", async () => {
+    const { useMascotWelcome } = await import("../src/lib/mascot-home");
+    const { rememberSignedIn } = await import("../src/lib/signin-hint");
+    setActivePinia(createPinia());
+    rememberSignedIn(7);
+    let w = useMascotWelcome();
+    expect(useSession().ready).toBe(false);
+    expect(w.member.value).toBe(true);
+    expect(w.visible.value).toBe(false);
+    setActivePinia(createPinia());
+    rememberSignedIn(null);
+    w = useMascotWelcome();
+    expect(w.member.value).toBe(false);
+    expect(w.visible.value).toBe(true);
+  });
+  it("面板比身分早掛上：等身分確認完再讀對話，「接著上次的故事」照樣出現", async () => {
+    conversations = [chat(1), chat(2)];
+    el = document.createElement("div");
+    document.body.appendChild(el);
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:p(.*)*", component: { template: "<div />" } }] });
+    const pinia = createPinia();
+    setActivePinia(pinia);
+    await router.push("/");
+    await router.isReady();
+    app = createApp(defineComponent({ render: () => h(MascotHome) })).use(pinia).use(router).use(i18n);
+    app.mount(el);
+    await wait(60);
+    await nextTick();
+    expect(el.querySelectorAll(".home__row")).toHaveLength(2);
+  });
+  it("手機上先照上次讀完的高度撐住，讀完放開並記下這次的高度", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("760px"), media: q, addEventListener: () => {}, removeEventListener: () => {} }));
+    const { rememberSignedIn } = await import("../src/lib/signin-hint");
+    rememberSignedIn(7);
+    localStorage.setItem("hr.mascotHome.height", JSON.stringify({ key: `7:${window.innerWidth}:zh-Hant`, h: 248 }));
+    let release!: () => void;
+    const gate = new Promise<void>((r) => { release = r; });
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("/me/conversations")) await gate;
+      return fakeFetch(input);
+    });
+    const offset = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "offsetHeight")!;
+    Object.defineProperty(HTMLElement.prototype, "offsetHeight", { configurable: true, get() { return this.classList?.contains("home") ? 262 : 0; } });
+    onTestFinished(() => { Object.defineProperty(HTMLElement.prototype, "offsetHeight", offset); });
+    await open();
+    const home = el!.querySelector<HTMLElement>(".home")!;
+    expect(home.style.minHeight).toBe("248px");
+    const { useCheckin } = await import("../src/lib/checkin-store");
+    useCheckin().disabled = true;
+    release();
+    await wait(30); await nextTick(); await nextTick();
+    expect(home.style.minHeight).toBe("");
+    expect(JSON.parse(localStorage.getItem("hr.mascotHome.height")!)).toEqual({ key: `7:${window.innerWidth}:zh-Hant`, h: 262 });
   });
 });

@@ -268,7 +268,7 @@ const switchMode = (m: "following") => navigate({ mode: m, sort: undefined, tag:
 
 /** 已登入的人頂端放蘇綺面板；新訪客的歡迎橫幅還在時先放橫幅，一次只放一塊。翻到後面幾頁不放。 */
 const welcome = useMascotWelcome();
-const showHome = computed(() => !!session.me && session.ready && !welcome.visible.value && offset.value === 0);
+const showHome = computed(() => welcome.member.value && !welcome.visible.value && offset.value === 0);
 /** 輪播的第一張就是頂端這塊蘇綺；兩塊都不在時輪播只放活動 */
 const hasHero = computed(() => welcome.visible.value || showHome.value);
 const tourHero = computed(() => currentStep()?.target === '[data-tour="home-roll"]');

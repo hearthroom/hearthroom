@@ -12,7 +12,7 @@ import { stageAvailable } from "@stage-site";
  * 她說的話要跟畫面一致：說「這幾個」就列出那幾個，擲骰子只出一張。
  * 配色跟著場景（白天淺底深字、晚上深底淺字），不吃站台主題。
  */
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
@@ -30,6 +30,7 @@ import type { CommunityCard } from "@/lib/types";
 import CoverImg from "@/components/CoverImg.vue";
 import { useCheckin, useCheckinFreshOnShow } from "@/lib/checkin-store";
 import { newcomerView } from "@/lib/checkin";
+import { signedInHint } from "@/lib/signin-hint";
 
 const emit = defineEmits<{ discover: [] }>();
 const session = useSession();
@@ -115,6 +116,9 @@ async function loadChats() {
     return;
   }
   try {
+    // 首頁在身分確認前就先放面板（版面不等身分才跳）：讀對話前等確認完，確認不是成員就不讀
+    if (!session.ready) await session.restore();
+    if (!session.me) { chats.value = []; return; }
     const token = await session.accessToken();
     if (!token) { chats.value = []; return; }
     const got = await fetchConversations(token, contentLang(locale.value), 1);
@@ -152,11 +156,37 @@ function pick(k: HomeIntent) {
 }
 
 onMounted(loadChats);
+
+/**
+ * 手機上面板的高度跟著內容走（選項列、泡泡裡的對話列、簽到 chip），對話與簽到讀回前後差上百 px，
+ * 讀到那一刻下面的榜單整片往下跳。記住這個帳號在這個寬度、這個語言上次讀完時的高度，讀到之前先撐住，讀完放開。
+ * 第一次來、或狀態真的變了（多了第一段對話、今天簽過了）還是會動一次。桌機面板固定高，不用記。
+ */
+const HEIGHT_KEY = "hr.mascotHome.height";
+const root = ref<HTMLElement | null>(null);
+const narrow = typeof matchMedia === "function" && matchMedia("(max-width: 760px)").matches;
+const heightKey = () => `${signedInHint() ?? ""}:${window.innerWidth}:${locale.value}`;
+const heldHeight = (() => {
+  if (!narrow) return 0;
+  try {
+    const saved = JSON.parse(localStorage.getItem(HEIGHT_KEY) ?? "null") as { key?: string; h?: number } | null;
+    return saved?.key === heightKey() && typeof saved.h === "number" && saved.h > 0 ? saved.h : 0;
+  } catch { return 0; }
+})();
+/** 對話讀回、簽到狀態也知道了（或讀不到、沒開）：面板內容不會再自己變 */
+const settled = computed(() => ready.value && (!!checkin.panel || checkin.disabled || !!checkin.error));
+const holdStyle = computed(() => (heldHeight && !settled.value ? { minHeight: `${heldHeight}px` } : undefined));
+watch(settled, async (now) => {
+  if (!now || !narrow) return;
+  await nextTick();
+  const h = root.value?.offsetHeight;
+  if (h) try { localStorage.setItem(HEIGHT_KEY, JSON.stringify({ key: heightKey(), h })); } catch { /* 存不了就下次再跳一次 */ }
+}, { immediate: true });
 watch(() => session.me?.accountNumId, (now, before) => { if (before !== undefined && now !== before) { chats.value = null; void loadChats(); } });
 </script>
 
 <template>
-  <section class="home" :class="{ 'home--dark': dark }" :aria-label="$t('mascot.name')" data-pet-stays>
+  <section ref="root" class="home" :class="{ 'home--dark': dark }" :style="holdStyle" :aria-label="$t('mascot.name')" data-pet-stays>
     <!-- data-pet-stays：首頁面板在的時候桌寵也不躲（owner 2026-10-13，見 pet/suki-art.ts） -->
     <img class="home__scene" :src="`/mascot/home/scene-${scene.id}.webp`" alt="" decoding="async" />
     <div class="home__veil" aria-hidden="true" />
