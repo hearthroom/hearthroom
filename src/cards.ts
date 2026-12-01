@@ -102,11 +102,29 @@ const UPDATED_AT = `COALESCE((SELECT COALESCE(v.published_at, r.decided_at, v.cr
 const LATEST_ANNOUNCED_UPDATE = `(SELECT MAX(e.published_at) FROM works w JOIN card_update_events e ON e.work_id=w.id AND e.state='published' WHERE w.source_provider=c.provider AND w.source_role_id=c.source_role_id)`;
 const FEED_EVENT_AT = `MAX(c.registered_at, COALESCE(${LATEST_ANNOUNCED_UPDATE}, 0))`;
 
-const CARD_METADATA = "cn.cover_author_sensitive, cn.cover_review_sensitive, (SELECT update_kind FROM hosting_versions WHERE version_id=c.approved_version_id) AS update_kind, (SELECT update_note FROM hosting_versions WHERE version_id=c.approved_version_id) AS update_note, CAST(c.id AS TEXT) AS id, " + UPDATED_AT + " AS updated_at, fe.labels AS fandom_labels, am.handle AS author_handle, am.is_official AS author_official, am.tip_links AS author_tip_links, am.display_name AS community_name, CASE WHEN am.display_name IS NOT NULL THEN am.avatar_url END AS community_avatar, cn.num AS num, (SELECT COUNT(*) FROM member_favorites mf WHERE mf.card_id=c.id) AS favorite_count";
+const cardMetadata = (updateKind: string, updateNote: string, updatedAt: string) => [
+  `cn.cover_author_sensitive, cn.cover_review_sensitive, ${updateKind} AS update_kind, ${updateNote} AS update_note,`,
+  `CAST(c.id AS TEXT) AS id, ${updatedAt} AS updated_at, fe.labels AS fandom_labels, am.handle AS author_handle,`,
+  "am.is_official AS author_official, am.tip_links AS author_tip_links, am.display_name AS community_name,",
+  "CASE WHEN am.display_name IS NOT NULL THEN am.avatar_url END AS community_avatar, cn.num AS num,",
+  "(SELECT COUNT(*) FROM member_favorites mf WHERE mf.card_id=c.id) AS favorite_count",
+].join(" ");
+// Keep scalar reads for top-N queries: SQLite can defer them until after sorting.
+const CARD_METADATA = cardMetadata(
+  "(SELECT update_kind FROM hosting_versions WHERE version_id=c.approved_version_id)",
+  "(SELECT update_note FROM hosting_versions WHERE version_id=c.approved_version_id)",
+  UPDATED_AT,
+);
+const SCOPED_CARD_METADATA = cardMetadata(
+  "cv.update_kind", "cv.update_note", "COALESCE(cv.published_at, cr.decided_at, cv.created_at, c.registered_at)",
+);
 const QUALITY_JOINS = `LEFT JOIN card_quality_lengths ql ON ql.version_id=c.approved_version_id
   LEFT JOIN card_quality_play qp ON qp.card_id=c.id AND ${FRESH_PLAY_SNAPSHOT}`;
-const QUALITY_METADATA = QUALITY_COLUMNS;
-const CARD_COLUMNS = COVER_HONORS + " AS honors, c.*, " + CARD_METADATA + ", " + QUALITY_METADATA;
+const SCOPED_PRESENTATION_JOINS = `LEFT JOIN hosting_versions cv ON cv.version_id=c.approved_version_id
+  LEFT JOIN review_submissions cr ON cr.id=cv.submission_id
+  ${QUALITY_JOINS}`;
+const CARD_COLUMNS = `${COVER_HONORS} AS honors, c.*, ${CARD_METADATA}, ${QUALITY_COLUMNS}`;
+const SCOPED_CARD_COLUMNS = `${COVER_HONORS} AS honors, c.*, ${SCOPED_CARD_METADATA}, ${QUALITY_COLUMNS}`;
 // Capture card content and the visibility binding together, without presentation joins.
 const LIST_CARD_COLUMNS = "CAST(c.id AS TEXT) AS id, " + [
   'provider','source_role_id','approved_version_id','approved_hosted_role_id','zone',
@@ -134,7 +152,7 @@ export async function decorateCardRows(db:D1Database,rows:CardRow[]):Promise<Car
    json_extract(value,'$.author_num_id') AS author_num_id,json_extract(value,'$.fandom_qid') AS fandom_qid,
    json_extract(value,'$.approved_version_id') AS approved_version_id,json_extract(value,'$.registered_at') AS registered_at
   FROM json_each(?)
- ) SELECT ${COVER_HONORS} AS honors, ${CARD_METADATA}, ${QUALITY_METADATA} FROM c ${AUTHOR_JOIN} ${QUALITY_JOINS}`)
+ ) SELECT ${COVER_HONORS} AS honors, ${SCOPED_CARD_METADATA}, ${QUALITY_COLUMNS} FROM c ${AUTHOR_JOIN} ${SCOPED_PRESENTATION_JOINS}`)
   .bind(JSON.stringify(captured)).all<Partial<CardRow>&{id:string}>();
  const byId=new Map(metadata.results.map(row=>[row.id,row]));
  return rows.map(row=>({...row,...byId.get(row.id)}));
@@ -143,7 +161,7 @@ export async function decorateCardRows(db:D1Database,rows:CardRow[]):Promise<Car
 /** Presentation rows only; callers must apply current access before returning. */
 export async function cardsByIds(db:D1Database,ids:string[]):Promise<CardRow[]>{
  if(!ids.length)return [];
- return (await db.prepare(`SELECT ${CARD_COLUMNS} FROM cards c ${AUTHOR_JOIN} ${QUALITY_JOINS} WHERE c.id IN(SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all<CardRow>()).results;
+ return (await db.prepare(`SELECT ${SCOPED_CARD_COLUMNS} FROM cards c ${AUTHOR_JOIN} ${SCOPED_PRESENTATION_JOINS} WHERE c.id IN(SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all<CardRow>()).results;
 }
 
 /** 卡號長什麼樣：純數字。網址與搜尋框裡看到這種形狀就當卡號查，其餘當上游的卡片 ID。 */
@@ -818,16 +836,16 @@ const CARD_ID_MATCHES = `SELECT id FROM cards WHERE id = ?1
 export async function getCard(db: D1Database, id: string, provider: ProviderId = "harbor") {
   if (CARD_NUMBER.test(id)) {
     return await db
-      .prepare(`SELECT ${CARD_COLUMNS} FROM cards c ${AUTHOR_JOIN} ${QUALITY_JOINS} WHERE c.id = ?`)
+      .prepare(`SELECT ${SCOPED_CARD_COLUMNS} FROM cards c ${AUTHOR_JOIN} ${SCOPED_PRESENTATION_JOINS} WHERE c.id = ?`)
       .bind(Number(id))
       .first<CardRow>();
   }
   // Preserve the former provider/zone index order if different identifier types collide.
   return await db
-    .prepare(`SELECT ${CARD_COLUMNS} FROM (
+    .prepare(`SELECT ${SCOPED_CARD_COLUMNS} FROM (
       ${CARD_ID_MATCHES}
       UNION SELECT card_id FROM hosting_versions WHERE hosted_revision_id = ?1 AND state = 'approved'
-    ) matches CROSS JOIN cards c ON c.id = matches.id ${AUTHOR_JOIN} ${QUALITY_JOINS}
+    ) matches CROSS JOIN cards c ON c.id = matches.id ${AUTHOR_JOIN} ${SCOPED_PRESENTATION_JOINS}
     WHERE c.provider = ?2
     ORDER BY c.zone, c.registered_at DESC, c.id LIMIT 1`)
     .bind(id, provider)
@@ -842,11 +860,11 @@ export async function getCard(db: D1Database, id: string, provider: ProviderId =
 export async function getPublicCard(db: D1Database, id: string, provider: ProviderId = "harbor") {
   if (CARD_NUMBER.test(id)) return getCard(db, id, provider);
   return await db
-    .prepare(`SELECT ${CARD_COLUMNS} FROM (
+    .prepare(`SELECT ${SCOPED_CARD_COLUMNS} FROM (
       ${CARD_ID_MATCHES}
       UNION SELECT v.card_id FROM hosting_replicas r JOIN hosting_versions v ON v.version_id = r.version_id
       WHERE r.hosted_revision_id = ?1 AND r.state = 'ready' AND v.state = 'approved'
-    ) matches CROSS JOIN cards c ON c.id = matches.id ${AUTHOR_JOIN} ${QUALITY_JOINS}
+    ) matches CROSS JOIN cards c ON c.id = matches.id ${AUTHOR_JOIN} ${SCOPED_PRESENTATION_JOINS}
     ORDER BY (c.id = ?1) DESC, (c.provider = ?2) DESC, c.id LIMIT 1`)
     .bind(id, provider)
     .first<CardRow>();
