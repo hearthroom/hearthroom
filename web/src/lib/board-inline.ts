@@ -9,6 +9,8 @@ interface Inline {
   query: { zone: string; lang: string; sort: string; offset: number };
   page: CardPage;
   counts?: InlineCounts;
+  /** 這次開頁的請求帶著登入 cookie（伺服器只看有沒有，身分仍以確認結果為準） */
+  session?: true;
 }
 
 let data: Inline | null | undefined;
@@ -42,6 +44,11 @@ export function takeInlineCounts(zone: string): InlineCounts | null {
   countsTaken = true;
   const inline = read();
   return inline?.counts && inline.query.zone === zone ? inline.counts : null;
+}
+
+/** 首頁 HTML 說這次開頁帶著登入 cookie；可以讀很多次（不是取走） */
+export function inlineSession(): boolean {
+  return read()?.session === true;
 }
 
 /** 測試用：模擬新開一頁 */

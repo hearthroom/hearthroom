@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, inject, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { checkinLikelyPending, useCheckin } from '@/lib/checkin-store';
-import { signedInHint } from '@/lib/signin-hint';
+import { signedInGuess, signedInHint } from '@/lib/signin-hint';
 import { useSession } from '@/lib/session';
 import { useLocalePath } from '@/lib/use-locale';
 import { headerOverlaysKey } from '@/lib/site-links';
@@ -12,7 +12,8 @@ const narrow = useMediaQuery('(max-width: 700px)');
 const visible = ref(false), used = ref(false);
 // 手機上提示佔一條 56px 的位置。等面板讀回才插進來，下面的首頁整片往下跳；所以照上次看到的狀態先留好，
 // 讀回確定今天不用提示（別台裝置簽過、獎勵沒開）才收起來。提示關掉之後位置照舊留著，版面不再往上跳。
-const reserved = ref(narrow.value && checkinLikelyPending(session.me?.accountNumId ?? (session.ready ? null : signedInHint())));
+// 本機沒記過帳號、但這次開頁帶著登入 cookie（新裝置）：沒有簽到紀錄可查，當今天還沒簽（-1 不會對上任何紀錄）
+const reserved = ref(narrow.value && checkinLikelyPending(session.me?.accountNumId ?? (session.ready ? null : signedInHint() ?? (signedInGuess() ? -1 : null))));
 const placement = ref<Record<string, string>>({});
 let timer: ReturnType<typeof setTimeout> | undefined;
 const knownPending = computed(() => !!session.me && !!checkin.panel && !checkin.loading && !checkin.error && !checkin.disabled && checkin.canCheckIn);

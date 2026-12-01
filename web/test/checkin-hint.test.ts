@@ -8,6 +8,7 @@ import {headerOverlaysKey} from '../src/lib/site-links';
 import {i18n} from '../src/lib/i18n';
 import CheckinHint from '../src/components/CheckinHint.vue';
 import {rememberSignedIn} from '../src/lib/signin-hint';
+import {resetInlineBoardForTest} from '../src/lib/board-inline';
 vi.mock('../src/lib/track',()=>({track:()=>{}}));
 let app:App,root:HTMLElement;
 const overlays=reactive(new Set<symbol>());
@@ -65,4 +66,10 @@ it('holds the slot before the session is confirmed when this browser was signed 
  localStorage.clear();narrowMedia();rememberSignedIn(1);const session=useSession();session.me=null;session.ready=false;
  await mount();expect(root.querySelector('.checkin-hint-slot--reserved')).not.toBeNull();
  session.ready=true;await nextTick();expect(root.querySelector('.checkin-hint-slot--reserved')).toBeNull();
+});
+it('holds the slot on a new device when the home page says this visit carries a sign-in cookie',async()=>{
+ localStorage.clear();narrowMedia();resetInlineBoardForTest();const session=useSession();session.me=null;session.ready=false;
+ document.head.append(Object.assign(document.createElement('script'),{id:'board-inline',type:'application/json',textContent:JSON.stringify({query:{zone:'zh',lang:'zh',sort:'day',offset:0},page:{items:[]},session:true})}));
+ await mount();expect(root.querySelector('.checkin-hint-slot--reserved')).not.toBeNull();
+ resetInlineBoardForTest();
 });

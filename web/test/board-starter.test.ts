@@ -91,6 +91,17 @@ describe("引導開始前就留好第一格", () => {
     expect(links()).toEqual(["/cards/100216", "/cards/1", "/cards/2"]);
   });
 
+  it("開了成人內容的訪客：等開關讀到才讀，只讀成人版那一張", async () => {
+    Object.assign(guestAdult, { loaded: false, available: false, showNsfw: false });
+    await mount();
+    useSession().ready = true; await flush();
+    expect(api.fetchCard).not.toHaveBeenCalled();
+    expect(root.querySelector(".ghost--slot")).not.toBeNull();
+    Object.assign(guestAdult, { loaded: true, available: true, showNsfw: true }); await flush();
+    expect(vi.mocked(api.fetchCard).mock.calls.map(c => c[0])).toEqual(["100076"]);
+    expect(firstTile()?.matches('[data-tour="starter"]')).toBe(true);
+  });
+
   it("讀入門卡失敗：佔位收起，照原本的榜單", async () => {
     vi.mocked(api.fetchCard).mockRejectedValue(new Error("offline"));
     await mount();
