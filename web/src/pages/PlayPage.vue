@@ -38,7 +38,7 @@ import { currentReferralCode } from "@/lib/share-ref";
 import PlayInfoPanel from "@/components/PlayInfoPanel.vue";
 import PlayModWindow from "@/components/workshop/PlayModWindow.vue";
 import { playModWindow, setPlayModScope } from "@/lib/play-mod-window";
-import { fetchCardWorkshop } from "@/lib/workshop";
+import { fetchCardWorkshop, fetchPolicy } from "@/lib/workshop";
 import GuestSignInSheet from "@/components/GuestSignInSheet.vue";
 import PlayLoading from "@/components/PlayLoading.vue";
 import AdultGate from "@/components/AdultGate.vue";
@@ -298,11 +298,17 @@ onMounted(() => {
       const player = sameProvider ? session.me : await fetchMeAt(apiBaseOf(provider), token);
       if (stale()) return;
       playerProvider = documentIdentity;
-      if (provider === "harbor" && !reviewId && route.query.mode !== "source") {
+      if (provider === "harbor" && !reviewId && (resolved.authorSource || route.query.mode !== "source")) {
         workshopToken.value = accessToken;
-        workshopCard.value = String(resolved.number ?? "");
-        if (resolved.card && workshopCard.value) {
-          void fetchCardWorkshop(workshopCard.value, { sort: "new", page: 1 }, token).then(workshop => {
+        if (resolved.authorSource) {
+          void fetchPolicy(resolved.roleId, token).then(policy => {
+            if (!stale()) workshopAllowed.value = policy.allowNew;
+          }, () => {});
+        } else if (resolved.card?.status === "private" || resolved.card?.status === "unlisted") {
+          workshopAllowed.value = true;
+        } else if (resolved.card && resolved.number) {
+          workshopCard.value = resolved.number;
+          void fetchCardWorkshop(resolved.number, { sort: "new", page: 1 }, token).then(workshop => {
             if (!stale()) workshopAllowed.value = workshop.allowNew;
           }, () => {});
         }
