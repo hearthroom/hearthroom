@@ -32,7 +32,7 @@ import { isPlayHost, mainSiteLinks, communityHost as communityHostForHistory } f
 import { isStandalone } from "@/lib/pwa";
 import { onStageSignOut, stageStorageScope } from "@/lib/stage-storage";
 import { playingCardOf } from "@/lib/sandbox-card";
-import { openPlayModWindow, playModWindow, setPlayModScope } from "@/lib/play-mod-window";
+import { openPlayModDefaultNotice, openPlayModWindow, playModWindow, setPlayModScope } from "@/lib/play-mod-window";
 import { playSocialHost } from "@/lib/play-social";
 import { playShareHost } from "@/lib/play-share";
 import { playSharedHost } from "@/lib/play-shared";
@@ -275,7 +275,10 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
     const host = stage.browserHost({
       ...(provider === "harbor" && !deps.guest && !deps.reviewId ? { chatDeviceToken: deviceToken } : {}),
       ...(provider === "harbor" && !deps.guest && !deps.reviewId && deps.workshopAllowed
-        ? { workshopWindow: { allowed: deps.workshopAllowed } } : {}),
+        ? { workshopWindow: {
+          allowed: deps.workshopAllowed,
+          openDefaultNotice: (roleId, conversationId, noticeId) => roleId === deps.currentRoleId?.() && openPlayModDefaultNotice(conversationId, noticeId),
+        } } : {}),
       ui: {
         toast: (text, kind, durationMs) => pushStageToast(text, kind, durationMs),
         confirm: (o) => confirmDialog({ title: o.title, message: o.content, confirmText: o.confirmText, cancelText: o.cancelText }),

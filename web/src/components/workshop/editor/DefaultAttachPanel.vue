@@ -2,6 +2,7 @@
 defineProps<{
   enabled: boolean;
   busy: boolean;
+  legacyDefaultAttach?: boolean;
   ratedAboveCard: boolean;
   residentChars: number;
   packSummary?: { enabled: number; total: number };
@@ -20,7 +21,7 @@ const emit = defineEmits<{ toggle: [boolean]; editWorld: [] }>();
         <span class="attach__track" aria-hidden="true"><span /></span>
       </button>
     </div>
-    <p id="workshop-default-attach-help" class="muted ws-text">{{ $t("workshop.defaultAttach.desc") }}</p>
+    <p id="workshop-default-attach-help" class="muted ws-text">{{ $t(legacyDefaultAttach ? "workshop.defaultAttach.descLegacy" : "workshop.defaultAttach.desc") }}</p>
     <div v-if="enabled" class="attach__summary">
       <p>{{ residentChars ? $t("workshop.defaultAttach.resident", { chars: $n(residentChars) }) : $t("workshop.defaultAttach.keywordOnly") }}</p>
       <div class="attach__head attach__packs">

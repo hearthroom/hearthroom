@@ -141,6 +141,7 @@ export interface WorkshopDraft {
   lorePacks?: LorePackDraft[];
   scriptCanSwitchPacks?: boolean;
   defaultAttach?: boolean;
+  legacyDefaultAttach?: boolean;
   rules: RegexRuleSet;
   opening: WorkshopOpening;
   updateNote: string;
