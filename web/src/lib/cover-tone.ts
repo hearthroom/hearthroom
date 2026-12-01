@@ -27,7 +27,7 @@ const linear = (c: number) => {
 /** 一維 box blur，三次近似高斯；邊界取最近的像素 */
 function boxBlur(src: Float32Array, w: number, h: number, r: number): Float32Array {
   if (r < 1) return src;
-  let a = src, b = new Float32Array(src.length);
+  let a: Float32Array = src, b: Float32Array = new Float32Array(src.length);
   const pass = (from: Float32Array, to: Float32Array, horizontal: boolean) => {
     const n = horizontal ? w : h, lines = horizontal ? h : w;
     for (let line = 0; line < lines; line++) for (let i = 0; i < n; i++) {

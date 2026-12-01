@@ -75,7 +75,7 @@ const emit = defineEmits<{ reveal: [] }>();
 }
 .cover-reveal__label {
   display: flex; align-items: center; justify-content: center; gap: 5px;
-  font-size: 11px; font-weight: 400;
+  font-size: 11px; font-weight: 400; text-align: center;
   overflow-wrap: anywhere;
 }
 .cover-reveal__label svg { width: 13px; height: 13px; flex: none; }
