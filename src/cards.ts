@@ -9,6 +9,7 @@ import { RATINGS, type Rating } from "../shared/content-rating";
 import { HttpError, type Env, type Localized, pickLocale } from "./types";
 import {managedWork} from './work-policy';
 import {fenceManagedWork} from './work-fence';
+import { EXCLUDED_AUTHOR_CTES } from './test-accounts';
 import {COVER_HONORS} from './rank-honors';
 import {NOV_20_COMPENSATION_DEPLOYED_AT,NOV_20_DAILY_COHORT_START,NOV_20_OUTAGE_BOARD_SINCE,NOV_20_OUTAGE_START,RANK_DURATION} from './rank-settlement';
 import { FRESH_PLAY_SNAPSHOT, QUALITY_COLUMNS, cardQualitySignal, qualityProjection, type CardSocial, type QualityRow } from './card-quality';
@@ -82,9 +83,10 @@ export interface CardRow extends CoverFlags, QualityRow {
  * 卡片列表與單卡都把作者的本站公開 ID 接上來：對外的作者連結用它，不用上游的數字 ID。
  * LEFT JOIN——作者還沒有成員列（只在很早期登記過、還沒再登入）時 handle 是 null，前端把名字畫成純文字。
  */
-const AUTHOR_JOIN = `LEFT JOIN member_identities ai ON ai.provider = c.provider AND ai.external_id = CAST(c.author_num_id AS TEXT)
+const AUTHOR_IDENTITY_JOIN = `LEFT JOIN member_identities ai ON ai.provider = c.provider AND ai.external_id = CAST(c.author_num_id AS TEXT)
   LEFT JOIN member_connections ac ON ac.provider=c.provider AND ac.external_id=CAST(c.author_num_id AS TEXT)
-  LEFT JOIN members am ON am.id = COALESCE(ac.owner_member_id,ai.member_id)
+  LEFT JOIN members am ON am.id = COALESCE(ac.owner_member_id,ai.member_id)`;
+const AUTHOR_JOIN = `${AUTHOR_IDENTITY_JOIN}
   LEFT JOIN card_numbers cn ON cn.provider = c.provider AND cn.source_role_id = c.source_role_id
   LEFT JOIN fandom_entities fe ON fe.qid = c.fandom_qid`;
 /**
@@ -157,12 +159,16 @@ export const NOT_ADULT = "rating IS NOT 'R'";
  * 加上成人內容的門：沒開啟（或沒登入）的人只看得到一般內容。
  * 標籤列只算一般內容；卡片與作者清單依讀者偏好篩選，內部快取按成人存取權分開。
  */
-const listed = (allowNsfw:boolean,alias='c') => `${alias}.status='approved' AND ${alias}.board_hidden=0 AND ${alias}.public_blocked=0
+const approvedOnBoard = (alias: string) =>
+  `${alias}.status='approved' AND ${alias}.board_hidden=0 AND ${alias}.public_blocked=0`;
+const managedWorkListable = (alias: string) =>
+  `NOT EXISTS(SELECT 1 FROM managed_work_access policy WHERE policy.provider=${alias}.provider AND policy.source_role_id=${alias}.source_role_id
+ AND (policy.access<>'public' OR policy.restriction<>'none' OR policy.sync_state<>'complete' OR policy.moderation_revision<>policy.confirmed_moderation_revision))`;
+const listed = (allowNsfw:boolean,alias='c') => `${approvedOnBoard(alias)}
  AND NOT EXISTS(SELECT 1 FROM members qm WHERE (qm.account_class='test' OR EXISTS(SELECT 1 FROM legacy_account_fence qf WHERE qf.member_id=qm.id)) AND qm.id IN(
   (SELECT owner_member_id FROM member_connections WHERE provider=${alias}.provider AND external_id=CAST(${alias}.author_num_id AS TEXT)),
   (SELECT member_id FROM member_identities WHERE provider=${alias}.provider AND external_id=CAST(${alias}.author_num_id AS TEXT))))
- AND NOT EXISTS(SELECT 1 FROM managed_work_access policy WHERE policy.provider=${alias}.provider AND policy.source_role_id=${alias}.source_role_id
- AND (policy.access<>'public' OR policy.restriction<>'none' OR policy.sync_state<>'complete' OR policy.moderation_revision<>policy.confirmed_moderation_revision))
+ AND ${managedWorkListable(alias)}
  ${allowNsfw?'':`AND ${alias}.${NOT_ADULT}`}`;
 
 /** 回應按請求語言解析好名稱與簡介，同時附上原始多語，讓客戶端能自己切換。 */
@@ -1117,22 +1123,34 @@ export async function listAuthors(
   db: D1Database,
   opts: { zone?: Zone; q?: string; sort: "talk" | "cards" | "hot"; limit: number; offset: number; allowNsfw?: boolean },
 ) {
-  const where: string[] = [listed(opts.allowNsfw ?? false), NOT_A_COPY("c"), "c.provider = 'harbor'"];
+  const where = [
+    approvedOnBoard("c"),
+    "c.provider = 'harbor'",
+    "CAST(c.author_num_id AS TEXT) NOT IN (SELECT external_id FROM excluded_authors WHERE provider = 'harbor')",
+  ];
   const binds: unknown[] = [];
+  if (!opts.allowNsfw) where.push(`c.${NOT_ADULT}`);
   if (opts.zone) { where.push("c.zone IN (?, 'all')"); binds.push(opts.zone); }
+  const publicCard = `${managedWorkListable("c")} AND ${NOT_A_COPY("c")}`;
   if (opts.q) {
     const pattern = hanziGlob(opts.q);
     if (pattern === null) return { rows: [], hasNext: false };
-    where.push("COALESCE(am.display_name,c.author_name) GLOB ?"); binds.push(pattern);
+    // CASE waits until the profile name (or stored name) matches before probing
+    // either per-card policy index. The account exclusion is shared by all rows.
+    where.push(`CASE WHEN COALESCE(am.display_name,c.author_name) GLOB ? THEN ${publicCard} ELSE 0 END`);
+    binds.push(pattern);
+  } else {
+    where.push(publicCard);
   }
   const orderBy =
     opts.sort === "cards" ? "card_count DESC, talk_total DESC" : opts.sort === "hot" ? "trending DESC, talk_total DESC" : "talk_total DESC, card_count DESC";
   const rows = await db
     .prepare(
-      `SELECT am.handle AS handle, MAX(am.is_official) AS is_official, c.author_num_id, MAX(COALESCE(am.display_name,c.author_name)) AS author_name, MAX(CASE WHEN am.display_name IS NOT NULL THEN am.avatar_url ELSE c.author_avatar END) AS author_avatar,
+      `WITH ${EXCLUDED_AUTHOR_CTES}
+       SELECT am.handle AS handle, MAX(am.is_official) AS is_official, c.author_num_id, MAX(COALESCE(am.display_name,c.author_name)) AS author_name, MAX(CASE WHEN am.display_name IS NOT NULL THEN am.avatar_url ELSE c.author_avatar END) AS author_avatar,
               COUNT(*) AS card_count, SUM(c.talk_num) AS talk_total, SUM(MAX(c.hot_score, 0)) AS trending,
               MIN(c.registered_at) AS joined_at
-       FROM cards c ${AUTHOR_JOIN} WHERE ${where.join(" AND ")}
+       FROM cards c ${AUTHOR_IDENTITY_JOIN} WHERE ${where.join(" AND ")}
        GROUP BY COALESCE(am.id, c.provider || ':' || c.author_num_id) ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
     )
     .bind(...binds, opts.limit + 1, opts.offset)

@@ -90,3 +90,49 @@ it('awards the 500-character badge by verified crossing time after the full refr
  await sweepMilestones(env);
  expect((await badgeCollection(env,members[0])).items.find(b=>b.key==='player_explorer_300')).toMatchObject({state:'earned',progress:{value:499,target:300}});
 });
+
+it('seeks paid crossings by time and member while preserving the actual award candidates',async()=>{
+ await env.DB.batch([
+  env.DB.prepare(`WITH RECURSIVE n(x) AS(VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<12000)
+   INSERT INTO members(id,handle,created_at,account_class) SELECT 'badge-fixture-'||x,'badge-fixture-'||x,1,'normal' FROM n`),
+  env.DB.prepare(`INSERT INTO badge_qualifications(member_id,account_no,effective_invites,net_topup_usd_micros,consumed_credits,verified_at)
+   SELECT id,1,0,0,0,1 FROM members WHERE id LIKE 'badge-fixture-%'`),
+  env.DB.prepare("UPDATE members SET account_class='test' WHERE id=?").bind(members[0]),
+  env.DB.prepare("INSERT INTO legacy_account_fence(public_no,member_id,handle,request_id,created_at) VALUES(279,?,'retired','fixture',1)").bind(members[1]),
+ ]);
+ for(let i=1;i<=4;i++)await lighthouse(i,base-9*DAY);
+ await lighthouse(5,base-7*DAY);
+ await lighthouse(6,base-7*DAY+1);
+ await applyBadgeStats(env,members[6],stats(7,{paidInvites:99,paidInvites100At:new Date(base-9*DAY).toISOString()}),base);
+ await applyBadgeStats(env,members[7],stats(8,{paidInvites:100}),base);
+
+ const badge=STAT_FIRST_BADGES.find(b=>b.key==='sole_lighthouse')!;
+ let query='',values:unknown[]=[],reads=0;
+ let candidates:unknown[]=[];
+ const db={prepare(sql:string){
+  const stmt=env.DB.prepare(sql);
+  if(!sql.includes('paid_invites_100_at AS at'))return stmt;
+  query=sql;
+  return {bind(...binds:unknown[]){
+   values=binds;
+   return {async all(){
+    const result=await stmt.bind(...binds).all();
+    reads=result.meta.rows_read;
+    candidates=result.results;
+    return result;
+   }};
+  }};
+ }} as unknown as D1Database;
+ await awardFirstBadges({...env,DB:db},[badge],base);
+
+ const previous=await env.DB.prepare(query.replace('FROM badge_qualifications','FROM badge_qualifications INDEXED BY sqlite_autoindex_badge_qualifications_1')).bind(...values).all();
+ expect(candidates).toEqual(previous.results);
+ const tied=[members[2],members[3]].sort();
+ expect(await holders('sole_lighthouse')).toEqual([{member_id:tied[0],created_at:base-9*DAY}]);
+ expect(await holders('sole_lighthouse_pioneer')).toEqual([{member_id:tied[1],created_at:base-9*DAY},{member_id:members[4],created_at:base-7*DAY}]);
+ const plan=(await env.DB.prepare('EXPLAIN QUERY PLAN '+query).bind(...values).all<{detail:string}>()).results.map(r=>r.detail).join('\n');
+ console.log('D1 paid-invite rows_read',previous.meta.rows_read,reads,'\n'+plan);
+ expect(plan).toContain('badge_qualifications_paid_invites_100');
+ expect(plan).not.toMatch(/USE TEMP B-TREE FOR ORDER BY/);
+ expect(reads).toBeLessThan(100);
+});

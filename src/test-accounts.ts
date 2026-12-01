@@ -7,15 +7,22 @@ export async function assertNormalMember(db:D1Database,...ids:(string|null|undef
  const row=await db.prepare(`SELECT 1 FROM members WHERE (account_class='test' OR EXISTS(SELECT 1 FROM legacy_account_fence f WHERE f.member_id=members.id)) AND id IN(SELECT value FROM json_each(?)) LIMIT 1`).bind(JSON.stringify(values)).first();
  if(row)throw new HttpError(403,'test_account_operation_not_allowed');
 }
+// Resolve both identities from the indexed exclusion set. Keep the small fence
+// outside the members lookup even after ANALYZE changes the join estimates.
+const EXCLUDED_MEMBERS_CTE = `excluded_members AS MATERIALIZED (
+ SELECT id FROM members WHERE account_class='test'
+ UNION SELECT m.id FROM legacy_account_fence f CROSS JOIN members m ON m.id=f.member_id
+ )`;
+const EXCLUDED_AUTHOR_KEYS = `SELECT i.provider,i.external_id FROM excluded_members em CROSS JOIN member_identities i ON i.member_id=em.id
+ UNION SELECT x.provider,x.external_id FROM excluded_members em CROSS JOIN member_connections x ON x.owner_member_id=em.id`;
+export const EXCLUDED_AUTHOR_CTES = `${EXCLUDED_MEMBERS_CTE}, excluded_authors AS MATERIALIZED (
+ ${EXCLUDED_AUTHOR_KEYS}
+ )`;
+
 export async function excludedAuthorKeys(db:D1Database):Promise<Set<string>>{
  // Test and retired subjects are a small indexed set. Resolve their identities once,
  // rather than re-reading cards by primary key or repeating across aggregate batches.
- const rows=await db.prepare(`WITH excluded_members AS MATERIALIZED (
-  SELECT id FROM members WHERE account_class='test'
-  UNION SELECT m.id FROM legacy_account_fence f CROSS JOIN members m ON m.id=f.member_id
- )
- SELECT i.provider,i.external_id FROM excluded_members em CROSS JOIN member_identities i ON i.member_id=em.id
- UNION SELECT x.provider,x.external_id FROM excluded_members em CROSS JOIN member_connections x ON x.owner_member_id=em.id`)
+ const rows=await db.prepare(`WITH ${EXCLUDED_MEMBERS_CTE} ${EXCLUDED_AUTHOR_KEYS}`)
   .all<{provider:string;external_id:string}>();
  return new Set(rows.results.map(r=>`${r.provider}\0${r.external_id}`));
 }
@@ -48,14 +55,8 @@ export async function testCardIds(db:D1Database,ids:string[]):Promise<Set<string
  // Test and retired subjects are a small indexed set. Resolve their identities once,
  // rather than resolving both possible owners again for every card in a page.
  // Both identity paths remain excluded even when a connection overrides display ownership.
- // Keep the tiny/empty fence outside members even after ANALYZE changes join estimates.
- const rows=await db.prepare(`WITH excluded_members AS MATERIALIZED (
- SELECT id FROM members WHERE account_class='test'
- UNION SELECT m.id FROM legacy_account_fence f CROSS JOIN members m ON m.id=f.member_id
- ), excluded_authors AS MATERIALIZED (
- SELECT i.provider,i.external_id FROM excluded_members em CROSS JOIN member_identities i ON i.member_id=em.id
- UNION SELECT x.provider,x.external_id FROM excluded_members em CROSS JOIN member_connections x ON x.owner_member_id=em.id
- ) SELECT c.id FROM cards c WHERE c.id IN(SELECT value FROM json_each(?))
+ const rows=await db.prepare(`WITH ${EXCLUDED_AUTHOR_CTES}
+ SELECT c.id FROM cards c WHERE c.id IN(SELECT value FROM json_each(?))
  AND (c.provider,CAST(c.author_num_id AS TEXT)) IN(SELECT provider,external_id FROM excluded_authors)`)
  .bind(JSON.stringify(ids)).all<{id:string}>();
  return new Set(rows.results.map(r=>String(r.id)));
