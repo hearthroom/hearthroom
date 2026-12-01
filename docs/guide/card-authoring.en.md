@@ -117,6 +117,7 @@ The "Function bar" field in the rules editor is content pinned above the message
 |---|---|
 | `{{user}}` | The player's name |
 | `{{char}}` | The character's name |
+| `{{random::a::b}}` | One random option (also accepts `{{random:a,b}}` and `\:` inside URLs) |
 
 ### Limits
 
@@ -226,7 +227,7 @@ On the classic page, rules are applied onto the site's chat page. The selectors 
 | Source | How |
 |---|---|
 | SillyTavern | Drop a PNG or JSON character card into the "Basics" section. Persona, opening, lorebook and regex scripts are filled in; the embedded image becomes the portrait background; an explicit main background takes precedence. |
-| Meimo Island (MMD) three-file set | Import the rules file (with `chatVersion`), the opening and the persona separately. A rules file marked for the new sandbox selects the sandbox chat page automatically. |
+| Meimo Island (MMD) three-file set | Import the rules file (with the opening and `chatVersion`), Lorebook JSON and persona TXT; partial sets update only the supplied fields and keep existing draft text. `chatVersion: 1` selects the sandbox page, older files select classic, and an enabled **No auto side spacing** rule is added by default. |
 
 After importing, check the result in "Try it out", then save and publish.
 
@@ -238,7 +239,12 @@ After importing, check the result in "Try it out", then save and publish.
 | The card's tour or overlay covers the screen and blocks scrolling | This is the card's own tutorial layer. Press its skip button. |
 | Scripts do nothing | Open the chat from **Play draft** and append `?sdkDebug=1` to the URL to open the debug panel, which shows script errors and `sdk.debug.log` output. |
 | Saves fail | Check that keys contain only letters, digits, `_` and `-`, that the value is under 64 KB, and that the card has fewer than 10 keys. |
-| Messages are narrower than expected | An element flush with the screen edge was detected as a sidebar. Add `--lt-dock: none` to that element. |
+| Messages are narrower than expected, or docked edge buttons overlap text | Add `--lt-dock: none` to decorative edge elements detected as a sidebar. If an imported MMD card has floating side buttons overlapping messages, disable **No auto side spacing** in **Regex rules** and scope `* { padding: 0 }` to your own container. |
+| Choice boxes or panels overlap the paragraph above | Newlines between HTML tags do not render as blank lines here, so negative margins written to cancel them (such as `margin-top: -60px`) pull elements into the text above. Remove the negative margin or set `white-space: pre-line` on the card's wrapper. |
+| Status panel reverts to raw text when many characters appear at once | A single rule rolls back when its output for one message exceeds 256 KB (or four times the input length). Move shared `<style>`, `<script>` and outer chrome into a rule that runs once, and keep per-item rules to the data rows. |
+| Bottom buttons on a panel sit behind the input bar, or scrolling snaps back to the top | Turn off **Lower layer** in **Regex rules** for full-screen panels. Check `!panel.isConnected` instead of `parentNode !== document.body` in mount timers, and give inner scroll lists a height cap plus `overflow-y: auto`. |
+| Clicking a link inside the card shows a connection error | Use `<button type="button">` for tabs and disclosures. For external sites, use a full `https://` `<a href>` with `target="_blank" rel="noopener noreferrer"` instead of `window.open`. |
+| Script misses Simplified fields in Traditional UI, or a side button disappears | Rule search patterns match both Chinese scripts automatically, whereas your own `<script>` reading DOM text must match both scripts (or call `sdk.text.convert` for script-drawn labels). If an imported button disappears, remove any source-site URL check in the script. |
 
 ## Sharing images and text
 
