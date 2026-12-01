@@ -1,0 +1,11 @@
+{
+  "tier": "fix",
+  "audience": "everyone",
+  "title": {
+    "zh-Hant": "版面很多的卡在網路慢時，以前整段對話沒有排版，現在載完就會自動套上。",
+    "zh-Hans": "版面很多的卡在网络慢时，以前整段对话没有排版，现在加载完就会自动套上。",
+    "en": "On cards with heavy layouts, a slow connection used to leave the chat unstyled; now the layout appears once loaded.",
+    "ja": "装飾の多いカードで回線が遅いと書式が付かなかった問題を直し、読み込み後に自動で反映します。",
+    "ko": "꾸밈이 많은 카드에서 인터넷이 느리면 서식이 빠지던 문제를 고쳐, 다 불러오면 자동으로 적용돼요."
+  }
+}
