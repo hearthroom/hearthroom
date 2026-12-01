@@ -2,14 +2,17 @@ import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-pool-worker
 import { defineConfig } from "vitest/config";
 
 const migrations = await readD1Migrations("./migrations");
+const catalogMigrations = await readD1Migrations("./catalog-migrations");
 
 export default defineConfig({
   plugins: [
     cloudflareTest({
       wrangler: { configPath: "./wrangler.toml" },
       miniflare: {
+        d1Databases: ["TEST_PUBLIC_CATALOG"],
         bindings: {
           TEST_MIGRATIONS: migrations,
+          TEST_CATALOG_MIGRATIONS: catalogMigrations,
           SHORTCUT_SECRET: "test-shortcut-secret",
           SHARE_VISITOR_SECRET: "test-share-visitor-secret",
           REWARD_DEVICE_SECRET: "test-reward-device-secret",
@@ -33,6 +36,7 @@ export default defineConfig({
           PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS: "0",
           PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS: "0",
           PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES: "0",
+          PUBLIC_CATALOG_SYNC_ENABLED: "false",
         },
       },
     }),

@@ -11,7 +11,7 @@ interface Key { edge: Request; kv: string }
 /** Only semantic query parameters enter the key; access and moderation are server-derived. */
 export async function boardKey(
   raw: string,
-  revision: number | "tag-counts-response-v1",
+  revision: number | "tag-counts-response-v1" | "tag-counts-projection-v1" | `tag-frequency-projection-v1:${number}`,
   adult: boolean,
   locale?: string,
   proofExpiresAt?: number,
