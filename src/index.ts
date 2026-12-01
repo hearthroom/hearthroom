@@ -2997,6 +2997,7 @@ app.get("/assets/*", async (c) => {
 const LANDING = /^(?:\/(zh-Hans|en|ja|ko))?\/?$/;
 const LANDING_FILTERS = ["sort", "tag", "offset", "mode", "q", "period"];
 const LANDING_BUDGET_MS = 150;
+const LANDING_COUNTS_GRACE_MS = 20;
 type LandingBoard = { body: { items: { avatarUrl?: string | null }[] } & Record<string, unknown>; adult: boolean };
 type LandingCounts = { counts: Record<string, number>; ratings: Record<string, number>; adult: boolean };
 
@@ -3020,13 +3021,19 @@ async function landingPage(c: Context<{ Bindings: Env; Variables: { ev: Pending 
   const countReading = guest ? readCounts().catch(() => null) : Promise.resolve(null);
   c.executionCtx.waitUntil(reading);
   c.executionCtx.waitUntil(countReading);
-  const deadline = new Promise<null>((resolve) => setTimeout(() => resolve(null), LANDING_BUDGET_MS));
-  const [board, counts] = await Promise.all([Promise.race([reading, deadline]), Promise.race([countReading, deadline])]);
+  const board = await Promise.race([
+    reading,
+    new Promise<null>((resolve) => setTimeout(() => resolve(null), LANDING_BUDGET_MS)),
+  ]);
   if (!board) return null;
+  // 張數跟榜單同時開讀，多半已經好了；沒好只再等一下下，HTML 不能為它變慢
+  const counts = await Promise.race([countReading, new Promise<null>((resolve) => setTimeout(() => resolve(null), LANDING_COUNTS_GRACE_MS))]);
   const shell = await c.env.ASSETS.fetch(new Request(new URL("/", url).toString()));
   if (!shell.ok) return null;
   // 卡名、簡介是作者寫的字：放進 <script> 之前把 < 與兩個 JS 換行字元跳脫，作者寫了 </script> 也關不掉這一段
-  const payload = JSON.stringify({ query: { zone, lang: zone, sort: "day", offset: 0 }, page: { ...board.body, adult: board.adult }, ...(counts ? { counts } : {}) })
+  // session：這個請求帶著登入 cookie（只看有沒有，不查資料庫）。這台瀏覽器沒記過登入狀態時（新裝置、清過資料），
+  // 前端靠它在身分確認前就把首頁頂端排成登入後的樣子，不先放訪客橫幅再換。
+  const payload = JSON.stringify({ query: { zone, lang: zone, sort: "day", offset: 0 }, page: { ...board.body, adult: board.adult }, ...(counts ? { counts } : {}), ...(guest ? {} : { session: true }) })
     .replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
   const first = board.body.items.find((item) => item.avatarUrl)?.avatarUrl;
   const thumb = first ? cardThumbUrl(PRIMARY_HOST, first) : null;

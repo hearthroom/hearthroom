@@ -12,7 +12,7 @@ import MascotHome from "@/components/MascotHome.vue";
 import { useMascotWelcome } from "@/lib/mascot-home";
 import { tourState } from "@/lib/coach-tour";
 import { isNewMember, starterFor, tourDone } from "@/lib/onboarding";
-import { signedInHint } from "@/lib/signin-hint";
+import { signedInGuess } from "@/lib/signin-hint";
 import type { CommunityCard } from "@/lib/types";
 import FollowFeed from "@/components/FollowFeed.vue";
 import CardGrid from "@/components/CardGrid.vue";
@@ -105,22 +105,24 @@ const offset = computed(() => Number(route.query.offset ?? 0) || 0);
  * 入門卡只在首頁引導期間插入資訊流第一格。引導要等身分確認、訪客成人開關讀回才開始，入門卡再晚一步才讀到；
  * 等到那時才插進第一格，整排卡會往後擠一格（手機看起來像第一排有一張卡不見了）。所以首繪就照引導開始的條件
  * （CoachTour 的 eligible）先判斷，身分還在確認時照這個瀏覽器上次的登入狀態；會插就先把第一格留好，榜上同一張先拿掉。
- * 卡等身分確認了才讀：讀的人跟引導本來會讀的是同一群，不多讀。
+ * 卡等身分與開關都確認了才讀（引導本來也是等到這時）：讀的人、讀的那一張都跟以前一樣，不多讀。
  * 猜錯（其實是老成員）或讀卡失敗才收起一次；加入七天內的新成員身分到了才知道，照舊晚一步插進來。
  */
 const starterSlot = computed<number | null>(() => {
   const step = tourState.step;
-  const adult = !!viewerAdult(session)?.showNsfw;
+  // 開關還不知道時看首屏榜單是不是照成人版讀的（伺服器照 cookie 判斷），開了成人內容的訪客一開始就留成人版那一張
+  const adult = viewerAdult(session)?.showNsfw ?? !!page.value?.adult;
   if (step) return step === "r18" || step === "card" || step === "choose" ? starterFor(locale.value, adult) : null;
   if (!stageAvailable || offset.value !== 0 || tourDone() || !starterFor(locale.value, false)) return null;
-  const newcomer = !session.ready ? signedInHint() === null : !session.me || (!!session.profile && isNewMember(session.profile.memberSince));
+  const newcomer = !session.ready ? !signedInGuess() : !session.me || (!!session.profile && isNewMember(session.profile.memberSince));
   return newcomer ? starterFor(locale.value, adult) : null;
 });
 /** 開關變更時只採用最後一次請求。 */
 const starterCard = ref<CommunityCard | null>(null);
 const starterFailed = ref(false);
 let starterRequest = 0;
-watch(() => starterSlot.value && (session.ready || tourState.step) ? `${starterSlot.value}:${contentLang(locale.value)}` : null, (key) => {
+const viewerKnown = computed(() => !!tourState.step || (session.ready && (!!session.me || guestAdult.loaded)));
+watch(() => starterSlot.value && viewerKnown.value ? `${starterSlot.value}:${contentLang(locale.value)}` : null, (key) => {
   const request = ++starterRequest;
   starterCard.value = null;
   starterFailed.value = false;
@@ -340,6 +342,7 @@ const ratingCounts = ref<Record<string, number> | null>(null);
  * 只撐寬度、數字不顯示。兩者都沒有就跟以前一樣讀到才補（桌機籤列會長高一次）。
  */
 let inlineCounts = takeInlineCounts(zone.value);
+const inlineZone = zone.value;
 const countsShape = ref<Record<string, number> | null>(inlineCounts ? null : recallTagCounts(zone.value));
 let countsId = 0;
 watch(() => mode.value === "cards" ? JSON.stringify([zone.value, tags.value, maxRating.value, hidden.value, (session.me ? session.profile : viewerAdult(session))?.showNsfw ?? null]) : null, (now) => {
@@ -348,7 +351,7 @@ watch(() => mode.value === "cards" ? JSON.stringify([zone.value, tags.value, max
   const plain = !tags.value.length && !maxRating.value && !hidden.value.length;
   // 首頁 HTML 那份是照這個訪客的開關讀的：開關還不知道、或知道了一樣，就還是這一份，不再讀
   const nsfw = viewerAdult(session)?.showNsfw;
-  if (inlineCounts && plain && !session.me && (nsfw === undefined || nsfw === inlineCounts.adult)) {
+  if (inlineCounts && plain && zone.value === inlineZone && !session.me && (nsfw === undefined || nsfw === inlineCounts.adult)) {
     tagCounts.value = inlineCounts.counts;
     ratingCounts.value = inlineCounts.ratings;
     return;

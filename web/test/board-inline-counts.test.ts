@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, nextTick, type App } from "vue";
 import { createPinia, setActivePinia } from "pinia";
-import { createMemoryHistory, createRouter } from "vue-router";
+import { createMemoryHistory, createRouter, type Router } from "vue-router";
 import { i18n } from "../src/lib/i18n";
 import BoardPage from "../src/pages/BoardPage.vue";
 import * as api from "../src/lib/api";
@@ -24,7 +24,7 @@ vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "boa
 vi.mock("moonstage/stage", () => ({}));
 vi.mock("moonstage/stage.css", () => ({}));
 
-let app: App | undefined; let root: HTMLElement;
+let app: App | undefined; let root: HTMLElement; let router: Router;
 const settle = async () => { for (let i = 0; i < 8; i++) { await new Promise((r) => setTimeout(r, 0)); await nextTick(); } };
 const chipN = (label: string) => [...root.querySelectorAll<HTMLButtonElement>(".tagchip")].find((b) => b.querySelector(".tagchip__label")?.textContent?.trim() === label)?.querySelector<HTMLElement>(".tagchip__n");
 function inline(counts?: { counts: Record<string, number>; ratings: Record<string, number>; adult: boolean }, zone = "zh") {
@@ -34,7 +34,7 @@ function inline(counts?: { counts: Record<string, number>; ratings: Record<strin
   document.head.append(node);
 }
 async function mount() {
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/", component: BoardPage }, { path: "/:pathMatch(.*)*", component: { template: "<div />" } }] });
+  router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:locale(zh-Hans|en|ja|ko)?", component: BoardPage }, { path: "/:pathMatch(.*)*", component: { template: "<div />" } }] });
   await router.push("/"); await router.isReady();
   root = document.createElement("div"); document.body.appendChild(root);
   const pinia = createPinia(); setActivePinia(pinia);
@@ -62,6 +62,17 @@ describe("首頁 HTML 帶來的類型張數", () => {
     guestAdult.showNsfw = true; await settle();
     expect(api.fetchTagCounts).toHaveBeenCalledTimes(1);
     expect(chipN("角色扮演")?.textContent?.trim()).toBe("99");
+  });
+
+  it("訪客換了介面語言（語區跟著換）：不再沿用首頁 HTML 那份，照新語區讀", async () => {
+    vi.mocked(api.fetchTagCounts).mockResolvedValue({ counts: { roleplay: 4 }, ratings: RATINGS });
+    inline({ counts: { roleplay: 7 }, ratings: RATINGS, adult: false });
+    await mount(); await settle();
+    expect(api.fetchTagCounts).not.toHaveBeenCalled();
+    await router.push("/en"); await settle();
+    expect(vi.mocked(api.fetchTagCounts).mock.calls.at(-1)?.[0].zone).toBe("en");
+    await router.push("/"); await settle();
+    expect(vi.mocked(api.fetchTagCounts).mock.calls.at(-1)?.[0].zone).toBe("zh");
   });
 
   it("榜單與張數各只拿一次；語區對不上的不用", () => {

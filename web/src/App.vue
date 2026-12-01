@@ -26,7 +26,7 @@ import { useAppearance } from "@/lib/appearance";
 import { useLocalePath } from "@/lib/use-locale";
 import { useReviewer } from "@/lib/review";
 import { useSession } from "@/lib/session";
-import { signedInHint } from "@/lib/signin-hint";
+import { signedInGuess } from "@/lib/signin-hint";
 import { SITE } from "@/lib/site";
 import { siteLockup, siteName } from "../../shared/site-name";
 import { installPrompt, openInstall } from "@/lib/pwa";
@@ -94,8 +94,8 @@ provide(boardEndKey, boardEnded);
 const boardListEnd = ref(false);
 provide(boardListEndKey, boardListEnd);
 const onBoardPage = computed(() => route.path.replace(/\/+$/, '') === lp('/').replace(/\/+$/, ''));
-/** 首頁的簽到提示：身分還在確認時，上次是登入的就先放（手機上它要先留好位置，榜單才不會晚一步被往下推） */
-const likelyMember = computed(() => !!session.me || (!session.ready && signedInHint() !== null));
+/** 首頁的簽到提示：身分還在確認時，看起來是登入的（上次登入過，或這次開頁帶著登入 cookie）就先放（手機上它要先留好位置，榜單才不會晚一步被往下推） */
+const likelyMember = computed(() => !!session.me || (!session.ready && signedInGuess()));
 const headerWidth = ref(window.innerWidth);
 // 站務導覽多一個長入口；窄桌機沿用帳號選單內的外觀、語言與社群入口。
 const compactHeader = computed(() => headerWidth.value < 1080 || headerWidth.value < 1280 && (reviewerStore.likely || reviewerStore.blogWriter));
