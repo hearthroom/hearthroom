@@ -1,5 +1,4 @@
 import { getPath } from "hono/utils/url";
-import { listResponseCacheTtl } from "./board-cache";
 import type { Env } from "./types";
 
 /**
@@ -58,7 +57,7 @@ function returnsBookmark(method: string, path: string): boolean {
   return !READ_METHODS.has(method) || path.startsWith("/auth/") || AUTHOR_VISIBILITY.test(path);
 }
 
-function bookmarkFrom(request: Request): string | null {
+export function bookmarkFrom(request: Request): string | null {
   const cookie = request.headers.get("Cookie");
   if (!cookie) return null;
   for (const part of cookie.split(";")) {
@@ -85,15 +84,13 @@ export function withD1Session(request: Request, env: Env): { env: Env; finish(re
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
   const path = getPath(request);
-  // The revision and the rows used to populate a response must use the same
-  // session, so a replica behind the latest moderation change cannot seed it.
-  const verifiedList = (method === "GET" || method === "HEAD") && path === "/v1/cards" &&
-    listResponseCacheTtl(request.url, env.PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS) > 0;
-  const primary = verifiedList || startsAtPrimary(method, url.pathname) || isPublicAggregatePath(path);
+  // Public list revisions and their rows share a regular session so replicas
+  // can serve the reads and an author's write bookmark can still fence them.
+  const primary = startsAtPrimary(method, url.pathname) || isPublicAggregatePath(path);
   const constraint = primary
     ? "first-primary"
     : (bookmarkFrom(request) ?? "first-unconstrained");
-  const session = verifiedList ? env.DB.withSession("first-primary") : openSession(env.DB, constraint);
+  const session = openSession(env.DB, constraint);
   // 工作階段只有 prepare／batch／getBookmark；這個 repo 從不對 DB 呼叫其他方法，所以直接頂替。
   const scoped = { ...env, DB: session as unknown as D1Database } as Env;
   return {

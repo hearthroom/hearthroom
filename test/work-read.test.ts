@@ -13,6 +13,7 @@ import {hostGateway} from '../src/hosting';
 import {HttpError,type Env} from '../src/types';
 import {authorLine} from '../src/head';
 import {verifiedListKey,writeBoardCache} from '../src/board-cache';
+import {BOOKMARK_COOKIE} from '../src/d1-session';
 
 beforeEach(async () => { await resetDb(); vi.spyOn(scoreGateway, 'read').mockResolvedValue({ eligible: true, turns: 6, credits: '0', requiredTurns: 6, paidTurns: 3, requiredCredits: '500' }); });
 afterEach(()=>{vi.restoreAllMocks();restoreUpstream();});
@@ -418,7 +419,7 @@ it.each(['private','delete','expiry'] as const)('reuses a verified public first 
 });
 
 
-it('memoizes the primary revision briefly and refreshes an expired first page once in the background',async()=>{
+it('memoizes the observed revision briefly and refreshes an expired first page once in the background',async()=>{
  const {work}=await managedFixture();
  const {current,network}=providerFixture('public');
  const now=Date.now();
@@ -431,6 +432,12 @@ it('memoizes the primary revision briefly and refreshes an expired first page on
  const payload=await first.json();
  expect(await (await request(url,undefined,{},db,vars)).json()).toEqual(payload);
  expect(queries.filter(sql=>sql.includes('FROM moderation_clock'))).toHaveLength(1);
+ const authorSession=env.DB.withSession('first-primary');
+ await authorSession.prepare('SELECT 1').first();
+ const bookmark=authorSession.getBookmark();
+ expect(bookmark).toBeTruthy();
+ expect((await request(url,undefined,{headers:{Cookie:`${BOOKMARK_COOKIE}=${bookmark}`}},db,vars)).status).toBe(200);
+ expect(queries.filter(sql=>sql.includes('FROM moderation_clock'))).toHaveLength(2);
  expect(network).toHaveBeenCalledTimes(1);
  clock.mockReturnValue(now+299_000);
  expect((await request(url,undefined,{},db,vars)).headers.get('Server-Timing')).toContain('verified-cache;');
@@ -454,6 +461,35 @@ it('memoizes the primary revision briefly and refreshes an expired first page on
  expect(await (await request(url,undefined,{},db,vars)).json()).toEqual(payload);
  clock.mockReturnValue(now+310_000);
  expect(await (await request(url,undefined,{},db,vars)).json()).toMatchObject({items:[]});
+});
+
+it('keeps an already observed moderation revision when an ordinary session lands on a lagging replica',async()=>{
+ await managedFixture();
+ providerFixture('public');
+ const now=Date.now();
+ const clock=vi.spyOn(Date,'now').mockReturnValue(now);
+ let lagging=false;
+ const db=new Proxy(env.DB,{get(target,key){
+  if(key==='withSession')return undefined;
+  if(key==='prepare')return (sql:string)=>{
+    if(!lagging || !sql.includes('FROM moderation_clock'))return target.prepare(sql);
+    const result={first:async()=>({revision:0})};
+    return {...result,bind:()=>result};
+  };
+  const value=Reflect.get(target,key);
+  return typeof value==='function'?value.bind(target):value;
+ }});
+ const vars={PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS:'300'};
+ const url='https://board-replica.test/v1/cards?sort=hot';
+ expect((await request(url,undefined,{},db,vars)).status).toBe(200);
+ clock.mockReturnValue(now+5_000);
+ lagging=true;
+ const day=url.replace('sort=hot','sort=day');
+ const response=await request(day,undefined,{},db,{...vars,NOV_20_DAILY_RANK_EXTENSION_MINUTES:'360'});
+ expect(response.status).toBe(503);
+ expect(await response.json()).toEqual({error:'visibility_sync_pending'});
+ lagging=false;
+ expect((await request(url,undefined,{},db,vars)).status).toBe(200);
 });
 
 it('uses an unexpired verified guest first page when the moderation read is overloaded',async()=>{

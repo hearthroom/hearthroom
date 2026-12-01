@@ -158,7 +158,7 @@ import { resolveFandom } from "./fandom";
 import { evaluateRating, questionnaireFor, RATINGS, RatingAnswersError, type Rating, type RatingResult } from "../shared/content-rating";
 import { topFandoms } from "./cards";
 import { wikidata } from "./wikidata";
-import { isPublicAggregatePath, withD1Session } from "./d1-session";
+import { bookmarkFrom, isPublicAggregatePath, withD1Session } from "./d1-session";
 import { renderSiteManifest } from "./site-manifest";
 import { analyticsRoutes } from "./ga4";
 import { isPromoPurchasePath, promoRedirect } from './promo-links';
@@ -457,7 +457,7 @@ async function startOutageExposure(c: Context<{ Bindings: Env; Variables: { ev: 
   }
 }
 
-/** Keep moderation authoritative: a removal changes the key immediately, including KV hits. */
+/** Read the version that gates cached public data in the caller's D1 session. */
 async function moderationRevision(
   c: Context<{ Bindings: Env; Variables: { ev: Pending } }>,
   nowForOutageExposure?: number,
@@ -560,6 +560,7 @@ const BOARD_REVISION_MEMO_MS = 10_000;
 const BOARD_STALE_MS = 30_000;
 const BOARD_OVERLOAD_MAX_AGE_MS = 60_000;
 const boardRevisionMemo = new WeakMap<D1Database, Map<number, { readAt: number; value: BoardModeration }>>();
+const latestBoardRevision = new WeakMap<D1Database, number>();
 const boardRefreshEnvs = new WeakSet<Env>();
 const boardRefreshes = new Set<string>();
 
@@ -589,18 +590,25 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
   const simpleFirstScreen = offset === 0 && supportsSharedFirstScreen(c.req.url);
   const author = c.req.query("author");
   const anonymousRecovery = responseTtl > 0 && !author && !isQABrowser(c.env) && c.req.query("nsfw") !== "1" &&
-    !c.req.header("Authorization") && !siteSessionCookie(c.req.header("Cookie"));
+    !c.req.header("Authorization") && !siteSessionCookie(c.req.header("Cookie")) && !bookmarkFrom(c.req.raw);
   const dailyRankExtension = sortKey === "day" && !period
     ? nov20RankExtension(c.env.NOV_20_DAILY_RANK_EXTENSION_MINUTES) ?? 0 : 0;
-  // Shortening the response TTL to its previous value also restores live revision reads.
+  // Shortening the response TTL to its previous value also restores per-request revision reads.
   const tieredCache = responseTtl > 60 && anonymousRecovery;
   const rawDb = c.env.proofShadowDb ?? c.env.DB;
+  const minimumRevision = () => latestBoardRevision.get(rawDb) ?? 0;
   const memo = tieredCache && mode === "normal" ? boardRevisionMemo.get(rawDb)?.get(dailyRankExtension) : undefined;
-  const recentRevision = memo && now >= memo.readAt && now - memo.readAt < BOARD_REVISION_MEMO_MS
+  const recentRevision = memo && memo.value.revision >= minimumRevision() && now >= memo.readAt && now - memo.readAt < BOARD_REVISION_MEMO_MS
     ? { ...memo.value, timing: "moderation;desc=memo" } : null;
   // Viewer access is checked on every request, including cache hits.
   const readModeration = async () => {
     const value = await moderationRevision(c, dailyRankExtension ? now : undefined);
+    if (responseTtl) {
+      // A different session can land on a slower replica. Keep the highest
+      // observed version across all first-page keys in this isolate.
+      if (value.revision < minimumRevision()) throw new HttpError(503, "visibility_sync_pending");
+      latestBoardRevision.set(rawDb, value.revision);
+    }
     if (tieredCache) {
       const revisions = boardRevisionMemo.get(rawDb) ?? new Map();
       const previous = revisions.get(dailyRankExtension);
@@ -611,7 +619,7 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
     }
     return value;
   };
-  // Start cacheable reads at the primary's revision bookmark before rebuilding the page.
+  // Read the revision and build the page in the same sequentially consistent session.
   const firstRevision = responseTtl ? recentRevision ?? await readModeration().catch((error: unknown) => {
     if (mode !== "refresh" && anonymousRecovery && error instanceof Error && publicReadFailureDetail(error) === "public_d1_overloaded") return error;
     throw error;
@@ -641,12 +649,13 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
     if (allowNsfw || position.raw !== 0) throw moderation;
     const started = performance.now();
     const pointer = await readBoardCache(c.env, c.executionCtx, await recoveryKey(), true);
-    if (!pointer || !/^\d+$/.test(pointer.body) || !Number.isSafeInteger(Number(pointer.body))) throw moderation;
-    const verified = await verifiedListKey(c.req.url, Number(pointer.body), keyScope);
+    const revision = pointer && /^\d+$/.test(pointer.body) ? Number(pointer.body) : NaN;
+    if (!Number.isSafeInteger(revision) || revision < minimumRevision()) throw moderation;
+    const verified = await verifiedListKey(c.req.url, revision, keyScope);
     const cached = await readBoardCache(c.env, c.executionCtx, verified, true);
     if (!cached?.recoveryUntil || cached.recoveryUntil <= Date.now()) throw moderation;
     const body = await bindCachedFirstPage(c.env, cached.body, position.binding);
-    if (body === null || cached.recoveryUntil <= Date.now()) throw moderation;
+    if (body === null || cached.recoveryUntil <= Date.now() || revision < minimumRevision()) throw moderation;
     note(c, { event: "list", outcome: body.startsWith('{"items":[]}') ? "empty" : "ok",
       detail: "first_screen_d1_overload_fallback", sortKey, offset, zoneScope: c.req.query("zone") === "all" ? "all" : "current" });
     return boardResponse(body, false, cached.layer, `verified-cache;dur=${(performance.now() - started).toFixed(1)}`);
@@ -703,6 +712,7 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
     ? await verifiedListKey(c.req.url, moderation.revision, keyScope) : null;
   const storeVerifiedPage = async (body: string) => {
     if (!verifiedKey) return;
+    if (moderation.revision < minimumRevision()) throw new HttpError(503, "visibility_sync_pending");
     const revalidateAt = now + responseTtl * 1000;
     const recoveryUntil = anonymousRecovery ? Math.min(revalidateAt, now + BOARD_OVERLOAD_MAX_AGE_MS) : undefined;
     const expiry = { edgeOnly: true, expiresAt: revalidateAt + (tieredCache ? BOARD_STALE_MS : 0), revalidateAt, recoveryUntil };
@@ -721,6 +731,7 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
     if (cached && (!stale || tieredCache)) {
       const body = await bindCachedFirstPage(c.env, cached.body, position.binding);
       if (body !== null) {
+        if (moderation.revision < minimumRevision()) throw new HttpError(503, "visibility_sync_pending");
         if (stale) refreshPublicBoard(c, verifiedKey.edge.url);
         note(c, { event: "list", outcome: body.startsWith('{"items":[]}') ? "empty" : "ok",
           detail: stale ? "first_screen_response_stale" : "first_screen_response_hit", sortKey, offset, zoneScope: c.req.query("zone") === "all" ? "all" : "current" });
