@@ -89,13 +89,14 @@ export async function syncCardQualityPlay(
           SELECT c.id FROM json_each(?) j CROSS JOIN cards c ON c.id=json_extract(j.value,'$.id')
           WHERE json_extract(j.value,'$.play') IS NULL AND COALESCE(c.approved_hosted_role_id,c.source_role_id)=json_extract(j.value,'$.role')
         ) AND ${fence}`).bind(payload, lease, checkAt),
+        // Seek each leased page item by version ID before checking the publication window.
         env.DB.prepare(`INSERT INTO review_publication_day7(version_id,observed_at,rate_percent)
           SELECT v.version_id,qp.verified_at,CASE WHEN qp.players>=${QUALITY_MIN_PLAYERS} THEN qp.reached*100/qp.players END
           FROM json_each(?) j
-          JOIN cards c ON c.id=json_extract(j.value,'$.id') AND c.approved_version_id=json_extract(j.value,'$.version')
-          JOIN hosting_versions v ON v.version_id=c.approved_version_id
-          JOIN review_events e ON e.event_key='first:'||v.submission_id AND e.action='first_decision' AND e.to_state='approved'
-          JOIN card_quality_play qp ON qp.card_id=c.id AND qp.verified_at=?
+          CROSS JOIN cards c ON c.id=json_extract(j.value,'$.id') AND c.approved_version_id=json_extract(j.value,'$.version')
+          CROSS JOIN hosting_versions v INDEXED BY sqlite_autoindex_hosting_versions_1 ON v.version_id=c.approved_version_id
+          CROSS JOIN review_events e ON e.event_key='first:'||v.submission_id AND e.action='first_decision' AND e.to_state='approved'
+          CROSS JOIN card_quality_play qp ON qp.card_id=c.id AND qp.verified_at=?
           WHERE c.status='approved' AND c.board_hidden=0 AND c.public_blocked=0 AND v.state='approved'
             AND COALESCE(c.approved_hosted_role_id,c.source_role_id)=json_extract(j.value,'$.role')
             AND json_extract(j.value,'$.play') IS NOT NULL

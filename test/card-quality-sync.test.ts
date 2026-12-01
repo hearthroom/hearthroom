@@ -96,3 +96,74 @@ it('renews verification for unchanged values only after a successful read', asyn
   await expect(syncCardQualityPlay(env, deps)).rejects.toThrow('upstream failure');
   await expect(verified()).resolves.toBe(2_000);
 });
+
+it('captures day-seven results by seeking only the submitted page', async () => {
+  const day = 86_400_000;
+  const now = 20 * day;
+  const publishedAt = now - 7 * day;
+  const fixtures = [
+    { id: 300001, role: 'eligible', version: 'v-eligible', players: 20, reached: 12 },
+    { id: 300002, role: 'low-sample', version: 'v-low', players: 2, reached: 1 },
+    { id: 300003, role: 'too-recent', version: 'v-recent', players: 20, reached: 8 },
+    { id: 300004, role: 'blocked', version: 'v-blocked', players: 20, reached: 7 },
+  ];
+  const statements = fixtures.flatMap(({ id, role, version }) => [
+    env.DB.prepare(`INSERT INTO hosting_versions
+      (version_id,work_id,member_id,operation_id,source_role_id,provider,card_id,submission_id,state,created_at,published_at)
+      VALUES (?,?,'fixture',?,?,'harbor',?,?,'approved',0,?)`)
+      .bind(version, role, role, role, id, role, id === 300003 ? publishedAt + 1 : publishedAt),
+    env.DB.prepare(`INSERT INTO cards (id,provider,source_role_id,author_num_id,author_name,status,registered_at,last_synced_at,approved_version_id)
+      VALUES (?,'harbor',?,11,'Fixture','approved',1,1,?)`).bind(id, role, version),
+    env.DB.prepare(`INSERT INTO review_events(event_key,spec_version,at,action,to_state,actor_kind)
+      VALUES ('first:'||?,1,0,'first_decision','approved','system')`).bind(role),
+  ]);
+  await env.DB.batch(statements);
+  await env.DB.prepare('UPDATE cards SET public_blocked=1 WHERE id=300004').run();
+  await env.DB.prepare(`WITH RECURSIVE fixture(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM fixture WHERE x<2400)
+    INSERT INTO hosting_versions
+      (version_id,work_id,member_id,operation_id,source_role_id,provider,card_id,state,created_at,published_at)
+    SELECT 'v-other-'||x,'work-'||x,'fixture','op-other-'||x,'other-'||x,'harbor',200000+x,'approved',0,?
+    FROM fixture`).bind(publishedAt).run();
+  await env.DB.prepare(`WITH RECURSIVE fixture(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM fixture WHERE x<2400)
+    INSERT INTO cards(id,provider,source_role_id,author_num_id,author_name,status,registered_at,last_synced_at,approved_version_id)
+    SELECT 200000+x,'harbor','other-'||x,11,'Fixture','approved',1,1,'v-other-'||x FROM fixture`).run();
+  await env.DB.prepare(`INSERT INTO review_events(event_key,spec_version,at,action,to_state,actor_kind)
+    SELECT 'other:'||version_id,1,0,'first_decision','approved','system' FROM hosting_versions WHERE card_id BETWEEN 200001 AND 202400`).run();
+  await env.DB.prepare('UPDATE card_quality_play_sync SET cursor=299999 WHERE singleton=1').run();
+  await env.DB.prepare('ANALYZE').run();
+  const plans: string[][] = [];
+  let daySeven: { sql: string; values: unknown[] } | undefined;
+  const rowReads: number[] = [];
+  const database = new Proxy(env.DB, { get(target, key) {
+    if (key === 'batch') return async (batch: D1PreparedStatement[]) => {
+      if (daySeven) {
+        const { sql, values } = daySeven;
+        const plan = await target.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...values).all<{ detail: string }>();
+        plans.push(plan.results.map(row => row.detail));
+      }
+      const results = await target.batch(batch);
+      rowReads.push(results[2].meta.rows_read);
+      return results;
+    };
+    if (key === 'prepare') return (sql: string) => {
+      if (!sql.startsWith('INSERT INTO review_publication_day7')) return target.prepare(sql);
+      return { bind: (...values: unknown[]) => {
+        daySeven = { sql, values };
+        return target.prepare(sql).bind(...values);
+      } };
+    };
+    const value = Reflect.get(target, key);
+    return typeof value === 'function' ? value.bind(target) : value;
+  } }) as D1Database;
+  await syncCardQualityPlay({ ...env, DB: database }, { now: () => now,
+    read: async () => Object.fromEntries(fixtures.map(({ role, players, reached }) => [role, { players, reached, medianTurns: 5 }])),
+  });
+  const saved = await env.DB.prepare('SELECT version_id, observed_at, rate_percent FROM review_publication_day7 ORDER BY version_id').all();
+  expect(saved.results).toEqual([
+    { version_id: 'v-eligible', observed_at: now, rate_percent: 60 },
+    { version_id: 'v-low', observed_at: now, rate_percent: null },
+  ]);
+  console.log('Quality day-seven reads and plan', rowReads, plans);
+  expect(plans).toHaveLength(1);
+  expect(rowReads[0]).toBeLessThan(100);
+});

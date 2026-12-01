@@ -99,3 +99,38 @@ it("admin group search returns every status slot and filters candidates without 
  expect((await call('/v1/blog/admin/translation-groups')).status).toBe(401);
  expect((await call(`/v1/blog/posts/news/source?locale=en`)).status).toBe(404);
 });
+
+it("seeks translation group history while retaining withdrawn dates, live pins and legacy singletons", async () => {
+ const source = await create("source");
+ const withdrawn = await create("withdrawn", "en", source.id);
+ const live = await create("live", "ja", source.id);
+ const future = await create("future", "ko", source.id);
+ const legacy = await create("legacy");
+ await publish(source.id, NOW - 3000);
+ await publish(withdrawn.id, NOW - 4000);
+ await setPostState(env.DB, withdrawn.id, { status: "unpublished" }, actor(), op(), NOW);
+ await publish(live.id, NOW - 2000);
+ await setPostState(env.DB, live.id, { pinned: true }, actor(), op(), NOW);
+ await publish(future.id, NOW + 10000);
+ await setPostState(env.DB, future.id, { pinned: true }, actor(), op(), NOW);
+ await env.DB.prepare("UPDATE blog_posts SET translation_group_id=NULL WHERE id=?").bind(legacy.id).run();
+ await publish(legacy.id, NOW - 1000);
+
+ // These public posts in another locale must not be read for each visible group.
+ await env.DB.prepare(`WITH RECURSIVE fixture(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM fixture WHERE x<1200)
+  INSERT INTO blog_posts(id,column_id,slug,author_member_id,locale,title,status,publish_at,first_published_at,created_at,updated_at)
+  SELECT 'other-'||x,?1,'other-'||x,?2,'en','Other','published',?3,?3,?3,?3 FROM fixture`)
+  .bind(columnId, memberId, NOW-5000).run();
+
+ const { translationListCte } = await import("../src/blog-translations");
+ const sql = `${translationListCte()} SELECT id,group_published_at,group_pinned FROM chosen ORDER BY group_published_at`;
+ const actual = await env.DB.prepare(sql).bind(NOW, "zh-Hant", null, null).all();
+ expect(actual.results).toEqual([
+  { id: source.id, group_published_at: NOW - 4000, group_pinned: 1 },
+  { id: legacy.id, group_published_at: NOW - 1000, group_pinned: 0 },
+ ]);
+ const plan = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(NOW, "zh-Hant", null, null).all<{ detail: string }>();
+ console.log("Blog translation reads and plan", actual.meta.rows_read, plan.results.map(row => row.detail));
+ // A one-time candidate scan is allowed. Per-candidate history must seek by group or post ID.
+ expect(actual.meta.rows_read).toBeLessThan(1500);
+});
