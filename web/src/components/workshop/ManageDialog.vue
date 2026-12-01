@@ -89,7 +89,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); restore?
 
         <section v-if="defaultItems.length">
           <h3>{{ $t("workshop.defaultAttach.authorChip") }}</h3>
-          <p class="subtle">{{ $t("workshop.defaultAttach.newChats") }}</p>
+          <p class="subtle">{{ $t("workshop.defaultAttach.manageHint") }}</p>
           <ul class="ws-manage__list">
             <li v-for="item in defaultItems" :key="item.workshopId" class="ws-row">
               <ExtensionCover class="ws-row__ico" :src="item.coverUrl" :name="item.name" square />

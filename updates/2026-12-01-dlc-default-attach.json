@@ -4,17 +4,17 @@
   "try": "/mine",
   "draft": true,
   "title": {
-    "zh-Hant": "作者可以讓 DLC 預設加入新對話。",
-    "zh-Hans": "作者可以让 DLC 默认加入新对话。",
-    "en": "Authors can make DLC available by default in new chats.",
-    "ja": "作者は新しい会話に DLC を既定で追加できます。",
-    "ko": "작가는 새 대화에 DLC를 기본으로 추가할 수 있습니다."
+    "zh-Hant": "作者 DLC 新增「預設加入」，讓玩家開新對話時自動套用。",
+    "zh-Hans": "作者 DLC 新增“默认添加”，让玩家开新对话时自动应用。",
+    "en": "Author DLCs now have an Add by default option so new chats include them automatically.",
+    "ja": "作者DLCに「既定で追加」が加わり、新しい会話に自動で適用できるようになりました。",
+    "ko": "작가 DLC에 ‘기본으로 추가’가 생겨 새 대화에 자동으로 적용할 수 있어요."
   },
   "body": {
-    "zh-Hant": "玩家可以在對話中的擴充視窗關閉。",
-    "zh-Hans": "玩家可以在对话的扩展包窗口关闭。",
-    "en": "Players can turn it off from the extensions panel in each chat.",
-    "ja": "プレイヤーは会話の拡張パネルからオフにできます。",
-    "ko": "플레이어는 대화의 확장팩 창에서 끌 수 있습니다."
+    "zh-Hant": "玩家仍可在每場對話的「擴充」視窗隨時關閉。",
+    "zh-Hans": "玩家仍可在每场对话的“扩展包”窗口随时关闭。",
+    "en": "Players can still turn them off anytime from Extensions in each chat.",
+    "ja": "プレイヤーは会話ごとの「拡張」からいつでもオフにできます。",
+    "ko": "플레이어는 대화마다 확장팩 창에서 언제든 끌 수 있어요."
   }
 }

@@ -2,7 +2,6 @@
 import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import AdultConsentDialog from "@/components/AdultConsentDialog.vue";
-import { confirmDialog } from "@/lib/confirm";
 import { needsAdultConsent, underageLocked, viewerAdult } from "@/lib/adult-consent";
 import { useSession } from "@/lib/session";
 import ExtensionCover from "./ExtensionCover.vue";
@@ -247,21 +246,12 @@ function reopenModDialog() {
 }
 async function confirmDefault(item: ConversationMod) {
   if (busy.value || loading.value || underageLocked()) return;
-  const conversation = props.conversationId;
-  dialog.value?.close();
   if (needsAdultConsent(viewerAdult(session))) {
+    dialog.value?.close();
     adultConsentItem.value = item.workshopId;
     return;
   }
-  const accepted = await confirmDialog({
-    title: t("workshop.defaultAttach.ageTitle"),
-    message: t("workshop.defaultAttach.ageActionHint"),
-    confirmText: t("workshop.defaultAttach.ageAction"),
-  });
-  reopenModDialog();
-  if (accepted && props.conversationId === conversation && props.open) {
-    await mutate({ action: "confirm_default", workshopId: item.workshopId }, item.workshopId);
-  }
+  await mutate({ action: "confirm_default", workshopId: item.workshopId }, item.workshopId);
 }
 async function closeAdultConsent(accepted: boolean) {
   const id = adultConsentItem.value;
@@ -468,6 +458,7 @@ async function saveNotice() {
                     @click="mutate({ action: 'remove', workshopId: item.workshopId }, item.workshopId)"
                   >{{ tr("row.removeAction") }}</button>
                   <button v-else-if="item.requiresAdultConfirmation" class="btn" type="button"
+                    :aria-label="item.name ? t('workshop.defaultAttach.ageActionAria', { name: item.name }) : undefined"
                     :disabled="busy || loading || view.workshopClosed" @click="confirmDefault(item)">
                     {{ t("workshop.defaultAttach.ageAction") }}
                   </button>
