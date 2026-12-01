@@ -113,7 +113,7 @@ describe("榜單權限與快取", () => {
     const measured = { ...env, DB: db };
     const identity = vi.spyOn(upstream, "fetchMe");
     const ctx = createExecutionContext();
-    resetMaintenanceMemo(); // 量測的這個請求照舊讀一次維護開關（開關在實例內共用 5 秒）
+    resetMaintenanceMemo(); // 量測的這個請求照舊讀一次維護開關（開關在實例內共用 60 秒）
     const result = await worker.fetch(req.clone(), measured, ctx);
     await waitOnExecutionContext(ctx);
     expect(result.headers.get("X-Cache")).toBe("hit");
@@ -302,7 +302,8 @@ describe("本站登入 cookie 直接放行單卡", () => {
   // 卡片頁第一次讀卡時還沒有 token：同源請求自動帶的登入 cookie 就要夠用，
   // 否則開了成人內容的人重新整理會先看到成人門、等兩趟往返才出卡（玩家回報 2026-09-26）。
   const origin = "https://c.test";
-  const cookieEnv = () => ({ ...env, AUTH_ENABLED: "true", AUTH_ALLOWED_ORIGINS: origin });
+  const cookieEnv = () => ({ ...env, AUTH_ENABLED: "true", AUTH_ALLOWED_ORIGINS: origin,
+    AUTH_KEYRING: JSON.stringify({ active: "test", keys: { test: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=" } }) });
   async function siteSession(accountNumId: number, raw = `session-${accountNumId}`, at = origin): Promise<string> {
     const memberId = await makeMember(accountNumId);
     const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(raw)));
@@ -331,6 +332,34 @@ describe("本站登入 cookie 直接放行單卡", () => {
     expect((await read(`/v1/cards/${id}/platforms`, cookie)).status).toBe(200);
     // 讀取不續期、不改 cookie：讀取複本上不能觸發寫入
     expect(card.headers.get("Set-Cookie")).toBeNull();
+  });
+
+  it("bearer 讀成人卡時，地區與成人偏好共用一筆成員查詢", async () => {
+    await listTwo();
+    await makeMember(VIEWER);
+    await settings({ showNsfw: true, birthdate: adultBirthdate(), consentVersion: ADULT_CONSENT_VERSION });
+    const id = await adultId();
+    const {queries, db} = recordD1(env.DB);
+    const ctx = createExecutionContext();
+    const res = await worker.fetch(new Request(`${origin}/v1/cards/${id}`, {headers: bearer("viewer-token")}), {...cookieEnv(), DB: db}, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(res.status).toBe(200);
+    expect(queries.filter(sql => sql.includes("SELECT country_region") && sql.includes("FROM member_connections"))).toHaveLength(1);
+  });
+
+  it("撤銷 cookie 後，下個成年卡請求立刻失去權限", async () => {
+    await listTwo();
+    const cookie = await siteSession(VIEWER);
+    await settings({ showNsfw: true, birthdate: adultBirthdate(), consentVersion: ADULT_CONSENT_VERSION });
+    const path = `/v1/cards/${await adultId()}`;
+    expect((await read(path, cookie)).status).toBe(200);
+    const ctx = createExecutionContext();
+    const logout = await worker.fetch(new Request(`${origin}/v1/auth/logout`, {
+      method: "POST", headers: { Cookie: cookie, Origin: origin, "Content-Type": "application/json", "X-Hearthroom-Request": "1" }, body: "{}",
+    }), cookieEnv(), ctx);
+    await waitOnExecutionContext(ctx);
+    expect(logout.status, await logout.text()).toBe(200);
+    expect((await read(path, cookie)).status).toBe(403);
   });
 
   it("沒開、沒驗年齡、cookie 不對或網域不在允許清單：一律照舊是成人門", async () => {
@@ -375,6 +404,17 @@ describe("本站登入 cookie 直接放行單卡", () => {
     expect((await page(cookie)).html).not.toContain('rel="preload" as="image"');
   });
 
+  it("不讀登入身分的路由只查 QA 排除", async () => {
+    const cookie = await siteSession(VIEWER);
+    const {queries, db} = recordD1(env.DB);
+    const ctx = createExecutionContext();
+    const res = await worker.fetch(new Request(`${origin}/v1/providers`, {headers: {Cookie: cookie}}), {...cookieEnv(), DB: db}, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(res.status).toBe(200);
+    expect(queries.filter(sql => sql.includes("qa_session_exclusion"))).toHaveLength(1);
+    expect(queries.some(sql => sql.includes("member_connections"))).toBe(false);
+  });
+
   it("靠 cookie 認人的暖成人榜單批次重驗候選政策，不問供應商", async () => {
     await listTwo();
     const cookie = await siteSession(VIEWER);
@@ -394,11 +434,11 @@ describe("本站登入 cookie 直接放行單卡", () => {
     await waitOnExecutionContext(ctx);
     expect(ids(await json(res))).toEqual(["role-adult", "role-safe"]);
     expect(res.headers.get("X-Cache")).toBe("hit");
-    // A cookie also needs its exclusion-only hint; one presentation query now
-    // follows the unchanged live authorization reads.
-    expect(queries, queries.join("\n---\n")).toHaveLength(10);
+    const sessionReads = queries.filter(sql => /account_sessions|qa_session_exclusion/.test(sql));
+    expect(sessionReads, queries.join("\n---\n")).toHaveLength(1);
+    expect(sessionReads[0]).toContain("qa_session_exclusion");
+    expect(sessionReads[0]).toContain("account_sessions");
     expect(queries[0]).toContain("community_settings");
-    expect(queries[1]).toContain("qa_session_exclusion");
     expect(queries.filter(sql=>sql.trim().startsWith('INSERT'))).toHaveLength(1);
     expect(queries.find(sql=>sql.trim().startsWith('INSERT'))).toContain('ops_metrics');
     expect(queries.some(sql=>/ORDER BY/i.test(sql))).toBe(false);

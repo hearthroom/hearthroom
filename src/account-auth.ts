@@ -9,19 +9,19 @@ import { bodyLimit } from 'hono/body-limit';
 import { HttpError, type Env } from './types';
 import { apiBaseOf, parseProvider, requireConfigured, type ProviderId } from './providers';
 import { connectedMemberId } from './connections';
+import { currentSession, hashSession as hash, requestSiteSession, SITE_SESSION_COOKIE, siteSessionCookie, type Session } from './session-read';
 import { confirmAdult, memberProfile, resolveMember, reviewerRole } from './members';
 import { ADULT_CONSENT_VERSION } from '../shared/adult-consent';
 import { upstream } from './upstream';
 import routeManifest from '../android/routes.json';
 
+export { siteSessionCookie } from './session-read';
+
 /** Token-mediating backend. Only short-lived access tokens cross the browser boundary. */
 type AuthContext={Bindings:Env;Variables:{ev:Pending;authFunnel:AuthFunnelDimensions;authFunnelError:string;authFunnelSession:boolean}};
 type C = Context<AuthContext>;
 const DAY=86400000, ATTEMPT_TTL=10*60000, SESSION_IDLE=30*DAY, SESSION_MAX=180*DAY, SESSION_TOUCH=DAY;
-const SESSION='__Host-hr-session', FLOW='__Host-hr-auth';
-export function siteSessionCookie(header: string | undefined): string | undefined {
-  return header?.split(';').map(cookie => cookie.trim()).find(cookie => cookie.startsWith(SESSION+'='))?.slice(SESSION.length+1);
-}
+const SESSION=SITE_SESSION_COOKIE, FLOW='__Host-hr-auth';
 const ROUTE_SOURCE='__Host-hr-route-source', ROUTE_TARGET='__Host-hr-route-target', ROUTE_TTL=60000;
 // profile.write：把本站的顯示名稱寫回 Harbor 當暱稱（見 syncNickname）。加這項之前，Harbor 那邊的固定客戶端要先登記它，
 // 否則授權請求會因為超出客戶端的範圍被拒。
@@ -38,7 +38,6 @@ const scopeFor=(env:Env,provider:ProviderId)=>{
 };
 type Pair={accessToken:string;refreshToken:string;clientId:string;expiresAt:number};
 type Attempt={state_hash:string;browser_hash:string;origin:string;provider:ProviderId;source_session:string|null;payload:string;phase:string;expires_at:number};
-type Session={token_hash:string;member_id:string;provider:ProviderId;external_id:string;origin:string;created_at:number;expires_at:number};
 type Credential={provider:ProviderId;external_id:string;generation:string;payload:string;state:string;expires_at:number;refresh_started:number|null;updated_at:number};
 type Flow={verifier:string;clientId:string;redirectUri:string;returnTo:string;locale?:string;silent?:boolean;linkFrom?:ProviderId;pair?:Pair;externalId?:number;resultSession?:string};
 const SILENT_ERRORS=new Set(['login_required','consent_required','interaction_required','account_selection_required']);
@@ -46,7 +45,6 @@ const bytes=(s:string)=>new TextEncoder().encode(s);
 const base64=(a:Uint8Array)=>btoa(String.fromCharCode(...a));
 const decode=(s:string)=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
 const random=()=>base64(crypto.getRandomValues(new Uint8Array(32))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
-const hash=async(s:string)=>base64(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes(s)))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
 
 function ring(env:Env):{active:string;keys:Record<string,string>} {
   try {
@@ -147,31 +145,49 @@ export async function metric(env:Env,operation:string,provider:string,outcome:st
  * 分開問是三趟往返（每趟約 40 ms），而開頁的每支讀取都要先過這一關。
  * 只給讀取用（GET/HEAD）：寫入一律驗 Bearer，cookie 不開跨站寫入的路。
  */
-export async function siteSessionReader(c:{env:Env;req:{header:(k:string)=>string|undefined;url:string;method:string}},provider:ProviderId):Promise<{accountNumId:number;memberId:string;countryRegion:string|null;showNsfw:number|null;ageVerifiedAt:number|null;adultConsentVersion:number|null;accountClass?:'test';testGeneration?:number}|null>{
+type SiteSessionContext = {env:Env;req:{header:(k:string)=>string|undefined;url:string;method:string}};
+
+export function canReadSiteSession(c: SiteSessionContext): boolean {
+  return (c.req.method==='GET'||c.req.method==='HEAD') &&
+    c.env.AUTH_ENABLED==='true' && origins(c.env).includes(new URL(c.req.url).origin);
+}
+
+type SessionIdentity = {
+  accountNumId:number; accountClass?:'test'; testGeneration?:number; resolvedMemberId?:string;
+};
+type SiteSessionReader = SessionIdentity & {
+  memberId:string; countryRegion:string|null; showNsfw:number|null;
+  ageVerifiedAt:number|null; adultConsentVersion:number|null;
+};
+
+export async function siteSessionReader(c:SiteSessionContext,provider:ProviderId):Promise<SiteSessionReader|null>{
   try{
-    if(c.req.method!=='GET'&&c.req.method!=='HEAD')return null;
-    if(c.env.AUTH_ENABLED!=='true')return null;
-    const origin=new URL(c.req.url).origin;
-    if(!origins(c.env).includes(origin))return null;
+    if(!canReadSiteSession(c))return null;
     const raw=siteSessionCookie(c.req.header('Cookie'));
     if(!raw)return null;
-    // 歸屬的判斷跟 connectedMemberId 一樣：連結覆寫優先，沒有才用原始身分
-    const row=await c.env.DB.prepare(`SELECT s.token_hash,s.external_id,s.member_id,m.country_region,m.show_nsfw,m.age_verified_at,m.adult_consent_version,m.account_class,m.test_generation
-      FROM account_sessions s LEFT JOIN members m ON m.id=s.member_id
-      WHERE s.token_hash=? AND s.origin=? AND s.expires_at>? AND s.created_at>? AND s.provider=?
-        AND s.member_id=COALESCE(
-          (SELECT owner_member_id FROM member_connections WHERE provider=s.provider AND external_id=s.external_id),
-          (SELECT member_id FROM member_identities WHERE provider=s.provider AND external_id=s.external_id))`)
-      .bind(await hash(raw),origin,Date.now(),Date.now()-SESSION_MAX,provider)
-      .first<{token_hash:string;external_id:string;member_id:string;country_region:string|null;show_nsfw:number|null;age_verified_at:number|null;adult_consent_version:number|null;account_class:string;test_generation:number}>();
-    if(!row)return null;
+    const row=await requestSiteSession(c.env.DB,raw,c.env.siteSessionRead);
+    const now=Date.now();
+    if(!row?.token_hash||row.origin!==new URL(c.req.url).origin||row.expires_at<=now||row.created_at<=now-SESSION_MAX||
+      row.provider!==provider||row.owner_id!==row.member_id)return null;
     if(row.account_class==='test'){
+      if(row.test_generation===null)return null;
       const proof=await c.env.DB.prepare('SELECT 1 FROM qa_session_generation WHERE token_hash=? AND test_generation=?').bind(row.token_hash,row.test_generation).first();
       if(!proof)return null;
       await validateTestSession(c.env,provider,Number(row.external_id),row.member_id,row.test_generation);
       c.env=excludeQABrowser(c.env);
     }else if(isQABrowser(c.env))return null;
-    return {accountNumId:Number(row.external_id),memberId:row.member_id,countryRegion:row.country_region,showNsfw:row.show_nsfw,ageVerifiedAt:row.age_verified_at,adultConsentVersion:row.adult_consent_version,...(row.account_class==='test'?{accountClass:'test' as const,testGeneration:row.test_generation}:{})};
+    const accountNumId=Number(row.external_id);
+    // The ordinary read path already has the canonical owner plus the member
+    // fields it needs. Keep the independent resolver for QA, the retired ID,
+    // legacy spellings, and members that might still need initialization.
+    const resolvedMemberId=row.account_class==='normal' && row.test_generation===0 &&
+      String(accountNumId)===row.external_id && !(provider==='harbor'&&accountNumId===279) &&
+      row.country_region!==null ? row.member_id : undefined;
+    return {
+      accountNumId,memberId:row.member_id,countryRegion:row.country_region,showNsfw:row.show_nsfw,
+      ageVerifiedAt:row.age_verified_at,adultConsentVersion:row.adult_consent_version,resolvedMemberId,
+      ...(row.account_class==='test'&&row.test_generation!==null?{accountClass:'test',testGeneration:row.test_generation}:{}),
+    };
   }catch{return null;}
 }
 /**
@@ -197,9 +213,12 @@ export async function guestAdult(c:{env:Env;req:{header:(k:string)=>string|undef
 export const guestAllowsNsfw=(g:GuestAdult|null)=>!!g&&g.show&&g.consentVersion===ADULT_CONSENT_VERSION;
 const guestAdultView=(g:GuestAdult|null)=>({showNsfw:guestAllowsNsfw(g),ageVerified:!!g,adultConsent:g?.consentVersion===ADULT_CONSENT_VERSION});
 
-export async function siteSessionIdentity(c:{env:Env;req:{header:(k:string)=>string|undefined;url:string;method:string}},provider:ProviderId):Promise<{accountNumId:number;accountClass?:'test';testGeneration?:number}|null>{
+export async function siteSessionIdentity(c:SiteSessionContext,provider:ProviderId):Promise<SessionIdentity|null>{
   const reader=await siteSessionReader(c,provider);
-  return reader?{accountNumId:reader.accountNumId,...(reader.accountClass==='test'?{accountClass:'test',testGeneration:reader.testGeneration}:{})}:null;
+  return reader?{
+    accountNumId:reader.accountNumId,resolvedMemberId:reader.resolvedMemberId,
+    ...(reader.accountClass==='test'?{accountClass:'test',testGeneration:reader.testGeneration}:{}),
+  }:null;
 }
 async function validateTestSession(env:Env,provider:ProviderId,externalId:number,memberId:string,generation:number){
   const pair=await delegatedAccess(env,provider,externalId,memberId);
@@ -208,16 +227,21 @@ async function validateTestSession(env:Env,provider:ProviderId,externalId:number
 }
 async function readSession(c:C,required=true):Promise<Session|null>{
   const raw=getCookie(c,SESSION);
-  const row=raw?await c.env.DB.prepare('SELECT * FROM account_sessions WHERE token_hash=? AND origin=? AND expires_at>? AND created_at>?').bind(await hash(raw),originOf(c),Date.now(),Date.now()-SESSION_MAX).first<Session>():null;
-  if(!row||row.provider!=='harbor'||await connectedMemberId(c.env.DB,row.provider,Number(row.external_id))!==row.member_id){
+  // Auth handlers always take a fresh snapshot and keep their later write/issue guards.
+  const row=raw?await currentSession(c.env.DB,raw,originOf(c),SESSION_MAX):null;
+  const externalId=row?Number(row.external_id):0;
+  const owner=row&&row.provider==='harbor'
+    ? (String(externalId)===row.external_id?row.owner_id:await connectedMemberId(c.env.DB,row.provider,externalId))
+    : null;
+  if(!row||owner!==row.member_id){
     if(required)throw new HttpError(401,'site_session_required');
     return null;
   }
-  const classification=await c.env.DB.prepare('SELECT account_class,test_generation FROM members WHERE id=?').bind(row.member_id).first<{account_class:string;test_generation:number}>();
-  if(classification?.account_class==='test'){
-    const proof=await c.env.DB.prepare('SELECT 1 FROM qa_session_generation WHERE token_hash=? AND test_generation=?').bind(row.token_hash,classification.test_generation).first();
+  if(row.account_class==='test'){
+    if(row.test_generation===null)throw new HttpError(401,'site_session_required');
+    const proof=await c.env.DB.prepare('SELECT 1 FROM qa_session_generation WHERE token_hash=? AND test_generation=?').bind(row.token_hash,row.test_generation).first();
     if(!proof)throw new HttpError(401,'site_session_required');
-    await validateTestSession(c.env,row.provider,Number(row.external_id),row.member_id,classification.test_generation);
+    await validateTestSession(c.env,row.provider,externalId,row.member_id,row.test_generation);
     c.env=excludeQABrowser(c.env);
   }else if(isQABrowser(c.env))throw new HttpError(403,'auth_connection_denied');
   // 閒置期限一天最多往後推一次。每個請求都寫的話，讀取複寫的工作階段一寫就得跟主庫對齊，
