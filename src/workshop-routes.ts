@@ -14,7 +14,6 @@ import {
   drainProviderWorkshopOutbox,
   getWorkshopDetail,
   findMemberIdByExternal,
-  resolveCardForWork,
   listCardWorkshops,
   listMyWorkshopCards,
   listMyWorkshops,
@@ -57,6 +56,17 @@ function assertHostingServiceKey(c: Context<{ Bindings: Env }>): void {
 
 export const workshopRoutes = new Hono<{ Bindings: Env }>();
 
+// Seek each role identifier independently. Starting from provider alone reads
+// the whole Harbor catalog even when a single hosted role is requested.
+const DEFAULT_ATTACH_CARD_ACCESS = `
+  SELECT c.rating, c.status, c.public_blocked
+  FROM (
+    SELECT id FROM cards WHERE provider = 'harbor' AND source_role_id = ?1
+    UNION SELECT id FROM cards WHERE approved_hosted_role_id = ?1
+  ) matches CROSS JOIN cards c ON c.id = matches.id
+  WHERE c.provider = 'harbor'
+  LIMIT 2`;
+
 workshopRoutes.get("/internal/workshop/default-attach-access", async (c) => {
   c.header("Cache-Control", "private, no-store");
   assertHostingServiceKey(c);
@@ -66,17 +76,19 @@ workshopRoutes.get("/internal/workshop/default-attach-access", async (c) => {
   if (!roleId || !/^[1-9]\d*$/.test(rawAccount) || !Number.isSafeInteger(accountNumId)) {
     throw new HttpError(404, "not_found");
   }
-  const [work, member] = await Promise.all([
-    resolveCardForWork(c.env.DB, "harbor", undefined, roleId),
+  const [cards, member] = await Promise.all([
+    c.env.DB.prepare(DEFAULT_ATTACH_CARD_ACCESS).bind(roleId)
+      .all<{ rating: string; status: string; public_blocked: number }>(),
     findMemberIdByExternal(c.env.DB, "harbor", accountNumId),
   ]);
-  if (!work || work.card.status !== "approved" || work.card.public_blocked || !isRating(work.card.rating)) {
+  const [card] = cards.results;
+  if (cards.results.length !== 1 || card.status !== "approved" || card.public_blocked || !isRating(card.rating)) {
     throw new HttpError(404, "not_found");
   }
   const access = member ? await memberNsfw(c.env.DB, member) : null;
   const adultGate = !access || !access.countryRegion || access.countryRegion === "CN" ? "unavailable"
     : libraryAllowsNsfw(access) ? "confirmed" : "confirmation_required";
-  return c.json({ roleId, accountNumId, rating: work.card.rating, adultGate });
+  return c.json({ roleId, accountNumId, rating: card.rating, adultGate });
 });
 
 workshopRoutes.post('/v1/workshops/:id/owner-action', async c => {
