@@ -1,3 +1,4 @@
+import { getQueryParam } from "hono/utils/url";
 import type { Env } from "./types";
 import { writePublicKv } from "./public-kv-write";
 
@@ -31,6 +32,11 @@ export async function boardKey(
     if (value !== null) url.searchParams.set(field, value);
   }
   if (source.pathname === "/v1/cards") {
+    const rawFandom = getQueryParam(raw, "fandom");
+    const fandom = typeof rawFandom === "string" ? rawFandom.trim() : undefined;
+    if (fandom) url.searchParams.set("fandom", fandom);
+    // Old candidate keys could contain results for any fandom.
+    url.searchParams.set("_board_candidates_v2", "1");
     const language = locale ?? source.searchParams.get("lang") ?? "zh";
     url.searchParams.set("lang", ["en", "ja", "ko"].find(value => language.startsWith(value)) ?? "zh");
   }
@@ -64,7 +70,8 @@ export function verifiedListKey(raw: string, revision: number | "last-verified",
   const groups = [...new Set(scope.tagGroups.map(group => JSON.stringify([...group].sort())))].sort();
   // The key describes the effective public result. The handler binds the
   // cached next cursor to each caller's original URL before returning it.
-  url.searchParams.set("_verified_board_v2", JSON.stringify([
+  // Older verified pages could have been built from the same mixed candidates.
+  url.searchParams.set("_verified_board_v3", JSON.stringify([
     revision, scope.locale, scope.sort, scope.limit, scope.zone, scope.author, scope.period,
     groups, [...(scope.excludeTags ?? [])].sort(), scope.rating,
   ]));
