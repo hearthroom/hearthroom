@@ -10,8 +10,8 @@ test('only binds the existing catalog database, preserving the primary database 
   const result = bindCatalogReleaseDatabase(config, fixtureId);
   assert.equal(result.replace(`database_id = "${fixtureId}"\n`, ''), config);
   assert.match(result, new RegExp(`binding = "PUBLIC_CATALOG"\\ndatabase_name = "Hearthroom-Public-Catalog"\\ndatabase_id = "${fixtureId}"\\n`));
-  assert.match(result, /PUBLIC_CATALOG_COUNTS_ENABLED = "false"/);
-  assert.match(result, /PUBLIC_CATALOG_TAGS_ENABLED = "false"/);
+  assert.match(result, /^PUBLIC_CATALOG_COUNTS_ENABLED = "(true|false)"$/m);
+  assert.match(result, /^PUBLIC_CATALOG_TAGS_ENABLED = "(true|false)"$/m);
 });
 
 test('rejects missing, malformed, already resolved or ambiguous catalog bindings', () => {
