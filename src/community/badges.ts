@@ -24,18 +24,19 @@ export const OWNED_LISTED = `cards c LEFT JOIN member_identities ai ON ai.provid
  AND NOT EXISTS (SELECT 1 FROM work_copies w WHERE w.provider=c.provider AND w.role_id=c.source_role_id)`;
 const OWNER = 'COALESCE(ac.owner_member_id,ai.member_id)';
 /**
- * 本人自己的上架卡（本人徽章頁的 `one` 用，綁 now 再綁成員）：從成員的身分出發（member_identities／member_connections 與
- * cards 作者索引），再確認擁有者與上架狀態；`mine` 每列帶 id、now、me。照 OWNED_LISTED 從全部卡片過濾每個指標要讀約 5 千行，
- * 這樣最大的作者約 360 行、不是作者的 8 行（2026-11-30 線上量測）。
+ * 本人徽章頁從成員身分和 cards 作者索引起查，再確認目前擁有者與上架狀態。
+ * 整站排程仍用 OWNED_LISTED 一次彙總所有作者。
  */
-const MINE=`WITH p AS (SELECT ? AS now,? AS me),
+const ownedCardsForMember=(parameters:string,columns:string)=>`WITH p AS (${parameters}),
  ids AS (SELECT CAST(i.external_id AS INTEGER) AS n FROM p JOIN member_identities i ON i.member_id=p.me
   UNION SELECT CAST(x.external_id AS INTEGER) FROM p JOIN member_connections x ON x.owner_member_id=p.me),
- mine AS (SELECT c.id,p.now,p.me FROM p CROSS JOIN ids CROSS JOIN cards c ON c.author_num_id=ids.n
+ mine AS (SELECT ${columns} FROM p CROSS JOIN ids CROSS JOIN cards c ON c.author_num_id=ids.n
   LEFT JOIN member_identities ai ON ai.provider=c.provider AND ai.external_id=CAST(c.author_num_id AS TEXT)
   LEFT JOIN member_connections ac ON ac.provider=c.provider AND ac.external_id=CAST(c.author_num_id AS TEXT)
   WHERE ${OWNER}=p.me AND c.status='approved' AND c.board_hidden=0 AND c.public_blocked=0
   AND NOT EXISTS (SELECT 1 FROM work_copies w WHERE w.provider=c.provider AND w.role_id=c.source_role_id))`;
+const MINE=ownedCardsForMember('SELECT ? AS now,? AS me','c.id,p.now,p.me');
+const MY_LISTED=ownedCardsForMember('SELECT ? AS me','c.featured_at');
 /**
  * 有效互動者（成就第一批，owner 2026-11-23）：按讚、關注、收藏的人要註冊滿 3 天，且在 Harbor 聊過至少 3 輪
  * （徽章統計寫入的 send_turns），測試帳號不算。第一個 `?` 是 now，所以這幾個指標都是 timed。
@@ -90,8 +91,8 @@ export const METRICS:Record<string,Metric>={
  paid_invites:{one:'SELECT paid_invites FROM badge_qualifications WHERE member_id=?',all:'SELECT member_id,paid_invites AS value FROM badge_qualifications'},
  xp:{unit:'xp',one:"SELECT COALESCE(SUM(x.points),0) FROM discord_links l JOIN community_xp x ON x.discord_id=l.discord_id WHERE l.member_id=? AND l.state='active'",
   all:"SELECT l.member_id,SUM(x.points) AS value FROM discord_links l JOIN community_xp x ON x.discord_id=l.discord_id WHERE l.state='active' GROUP BY l.member_id"},
- works_listed:{one:`SELECT COUNT(*) FROM ${OWNED_LISTED} AND ${OWNER}=?`,all:`SELECT ${OWNER} AS member_id,COUNT(*) AS value FROM ${OWNED_LISTED} GROUP BY 1`},
- works_featured:{one:`SELECT COUNT(*) FROM ${OWNED_LISTED} AND c.featured_at IS NOT NULL AND ${OWNER}=?`,all:`SELECT ${OWNER} AS member_id,COUNT(*) AS value FROM ${OWNED_LISTED} AND c.featured_at IS NOT NULL GROUP BY 1`},
+ works_listed:{one:`${MY_LISTED} SELECT COUNT(*) FROM mine`,all:`SELECT ${OWNER} AS member_id,COUNT(*) AS value FROM ${OWNED_LISTED} GROUP BY 1`},
+ works_featured:{one:`${MY_LISTED} SELECT COUNT(featured_at) FROM mine`,all:`SELECT ${OWNER} AS member_id,COUNT(*) AS value FROM ${OWNED_LISTED} AND c.featured_at IS NOT NULL GROUP BY 1`},
   // 從作者自己的卡出發（CROSS JOIN 固定順序）：先掃全部收藏再過濾，作者看一次徽章頁要讀 5.9 萬行（2026-11-23 線上量測）
  favorites_received:{timed:true,one:`${MINE} SELECT COUNT(*) FROM mine o CROSS JOIN member_favorites f ON f.card_id=o.id ${established('f.member_id','o.now')} WHERE f.member_id<>o.me`,
   all:`SELECT o.member_id,COUNT(*) AS value FROM (SELECT ? AS now) t CROSS JOIN (SELECT c.id,${OWNER} AS member_id FROM ${OWNED_LISTED}) o

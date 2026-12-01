@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
 import { beforeEach, afterEach, expect, it } from 'vitest';
 import { resetDb, makeMember, restoreUpstream } from './helpers';
-import { badgeCollection, setFeaturedBadges, FOUNDER_CUTOFF, VETERAN_END } from '../src/community/badges';
+import { badgeCollection, setFeaturedBadges, FOUNDER_CUTOFF, VETERAN_END, METRICS, OWNED_LISTED } from '../src/community/badges';
 import { communityMaintenance } from '../src/community/service';
 import { BADGE_ICONS, BADGE_CATEGORIES } from '../shared/community-badges';
 const LOCALES=['zh-Hant','zh-Hans','en','ja','ko'];
@@ -76,6 +76,41 @@ it('counts creator milestones by listed, owned, non-copy cards and featured pick
  expect(await find(member,'player_follows_5')).toMatchObject({state:'locked',progress:{value:1,target:5}});
  expect(await find(member,'player_favorites_10')).toMatchObject({state:'locked',progress:{value:2,target:10}});
  expect(await find(member,'creator_works_3')).toMatchObject({state:'locked',progress:{value:0,target:3}});
+});
+it('reads listed and featured milestone counts from the owner’s indexed cards', async () => {
+ await env.DB.batch([
+  env.DB.prepare("INSERT INTO member_connections VALUES ('harbor','11',?,1),('lunatalk','22',?,1)").bind(author, member),
+  env.DB.prepare("INSERT INTO member_identities(provider,external_id,member_id,linked_at) VALUES ('lunatalk','22',?,1)").bind(member),
+  env.DB.prepare(`INSERT INTO cards(id,provider,source_role_id,author_num_id,registered_at,last_synced_at,status,featured_at) VALUES
+    (100001,'harbor','listed',22,1,1,'approved',NULL),
+    (100002,'harbor','linked-featured',11,1,1,'approved',7),
+    (100003,'harbor','hidden',22,1,1,'approved',7),
+    (100004,'harbor','blocked',22,1,1,'approved',7),
+    (100005,'harbor','pending',22,1,1,'pending',7),
+    (100006,'lunatalk','other-provider',22,1,1,'approved',7),
+    (100007,'harbor','copied',22,1,1,'approved',7)`),
+  env.DB.prepare('UPDATE cards SET board_hidden=1 WHERE id=100003'),
+  env.DB.prepare('UPDATE cards SET public_blocked=1 WHERE id=100004'),
+  env.DB.prepare("INSERT INTO works VALUES ('badge-work',?,'harbor','listed',1)").bind(author),
+  env.DB.prepare("INSERT INTO work_copies(work_id,provider,external_id,role_id,updated_at) VALUES ('badge-work','harbor',22,'copied',1)"),
+  env.DB.prepare(`WITH RECURSIVE fixture(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM fixture WHERE n<1000)
+    INSERT INTO cards(id,provider,source_role_id,author_num_id,registered_at,last_synced_at,status,featured_at)
+    SELECT 200000+n,'harbor','unrelated-'||n,2000+n,1,1,'approved',7 FROM fixture`),
+ ]);
+ for (const [key, filter, counts] of [
+  ['works_listed', '', [2, 1, 0]],
+  ['works_featured', 'AND c.featured_at IS NOT NULL', [1, 1, 0]],
+ ] as const) {
+  const {one, timed} = METRICS[key];
+  const legacy = `SELECT COUNT(*) FROM ${OWNED_LISTED} ${filter} AND COALESCE(ac.owner_member_id,ai.member_id)=?`;
+  for (const [index, owner] of [author, member, 'unknown-member'].entries()) {
+   const before = await env.DB.prepare(legacy).bind(owner).all();
+   const after = await env.DB.prepare(one).bind(...(timed ? [1, owner] : [owner])).all();
+   expect(Object.values(after.results[0])).toEqual([counts[index]]);
+   expect(Object.values(after.results[0])).toEqual(Object.values(before.results[0]));
+   expect(after.meta.rows_read).toBeLessThan(before.meta.rows_read / 10);
+  }
+ }
 });
 it('reads social, profile and tenure milestones from their own tables',async()=>{
  // 留言要 10 個字以上（成就第一批）；刪掉的不算。讚從按讚紀錄算，每位有效互動者最多 3 個。
