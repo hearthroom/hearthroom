@@ -365,10 +365,15 @@ async function publish() {
   // 畫面上的按鈕已經依檢查清單鎖住；這裡再擋一次，鍵盤或連點也送不出不完整的版本
   if (checklist.value.some((c) => !c.ok)) return;
   const update = Boolean(d.published);
+  const publishedDefaultAttach = d.defaultAttach;
   await act("publish", async (tk, body) => {
     const res = await publishWorkshop(props.workshopId, body, tk);
     status.value = "live";
-    if (draft.value) { draft.value.published = { version: res.version }; draft.value.updateNote = ""; baseline.value = JSON.stringify(writable(draft.value)); }
+    if (draft.value) {
+      draft.value.published = { version: res.version, defaultAttach: publishedDefaultAttach };
+      draft.value.updateNote = "";
+      baseline.value = JSON.stringify(writable(draft.value));
+    }
     flash(t(update ? "workshop.publish.toast.updated" : "workshop.publish.toast.published"));
   });
 }

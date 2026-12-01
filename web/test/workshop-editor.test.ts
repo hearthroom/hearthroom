@@ -126,6 +126,7 @@ it("draft: publishing saves pending edits first, then publishes with the saved r
   await mountAt("/mine/workshops/w1/edit?section=basic");
   type(document.querySelector<HTMLInputElement>("#ws-name")!, "雪夜篇・改");
   await router.replace({ query: { section: "publish" } }); await settle();
+  button('button[role="switch"]')!.click(); await settle();
   button("[data-pub-publish]")!.click(); await settle();
   expect(api.saveDraft).toHaveBeenCalledTimes(1);
   expect(api.publishWorkshop).toHaveBeenCalledTimes(1);
@@ -134,6 +135,7 @@ it("draft: publishing saves pending edits first, then publishes with the saved r
   expect(body.expectedRevision).toBe(4);
   expect(typeof body.operationId).toBe("string");
   expect(document.querySelector("[data-pub-title]")?.textContent?.trim()).toBe(`${t("workshop.status.published")} · v1`);
+  expect(document.body.textContent).not.toContain(t("workshop.defaultAttach.pendingPublish"));
   expect(button("[data-pub-unpublish]")).not.toBeNull();
 });
 
