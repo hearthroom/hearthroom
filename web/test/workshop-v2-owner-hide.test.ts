@@ -70,6 +70,24 @@ async function mountWindow(value: ConversationMods) {
   return dialog!;
 }
 
+it("turns off the author's DLC from its trial conversation", async () => {
+  const before = view();
+  ws.fetchConversationMods.mockResolvedValueOnce(view({ items: [before.items[0]] }));
+  ws.applyConversationMod.mockResolvedValue(view({
+    version: "trial-rev2", items: [{ ...before.items[0], enabled: false, status: "disabled" }],
+  }));
+  await mount(PlayModWindow, {
+    open: true, conversationId: "trial-save", trialWorkshopId: "d", token: async () => "tok",
+    acceptedTurn: 0, settingsChanged: 0, browseHref: "",
+  });
+  document.querySelector<HTMLButtonElement>('dialog [role="switch"][aria-checked="true"]')?.click();
+  await settle();
+  expect(ws.applyConversationMod).toHaveBeenCalledWith("trial-save", "rev1", {
+    action: "toggle", workshopId: "d", enabled: false,
+  }, "tok", "d");
+  expect(document.querySelector('dialog [role="switch"][aria-checked="false"]')).not.toBeNull();
+});
+
 it("the conversation workshop identifies each layer and waits for a successful toggle", async () => {
   const current = view();
   const dialog = await mountWindow(current);

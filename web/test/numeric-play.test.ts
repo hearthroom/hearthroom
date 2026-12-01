@@ -4,7 +4,7 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 import { i18n } from '../src/lib/i18n';
 import PlayPage from '../src/pages/PlayPage.vue';
 import { playShareHost } from '../src/lib/play-share';
-const mocks = vi.hoisted(() => ({card:vi.fn(),platforms:vi.fn(),stage:vi.fn(),copies:vi.fn(),review:vi.fn(),resume:vi.fn(),owned:vi.fn(),track:vi.fn(),playApp:false}));
+const mocks = vi.hoisted(() => ({card:vi.fn(),platforms:vi.fn(),stage:vi.fn(),copies:vi.fn(),policy:vi.fn().mockResolvedValue({allowNew:false}),review:vi.fn(),resume:vi.fn(),owned:vi.fn(),track:vi.fn(),playApp:false}));
 vi.mock('../src/lib/owned-history',()=>({fetchOwnedHistory:mocks.owned}));
 vi.mock('../src/lib/library', () => ({libraryRequest:mocks.resume}));
 vi.mock('../src/lib/api', () => ({fetchReviewDetail:mocks.review,fetchCard:mocks.card,fetchCardPlatforms:mocks.platforms,fetchMeAt:async()=>({accountNumId:22})}));
@@ -14,7 +14,7 @@ vi.mock('../src/lib/connections', () => ({accountToken:async()=>'host',connectAc
 vi.mock('../src/lib/play-authorization', () => ({ensurePlayAuthorization:async()=>true}));
 vi.mock('../src/lib/stage-host', () => ({ensureStage:mocks.stage,preloadStage:async()=>{},remergeStageMessages:async()=>{},stageToasts:{list:[]}}));
 vi.mock('../src/lib/card-manifest', () => ({applyCardHead:vi.fn()}));
-vi.mock('../src/lib/workshop', () => ({ fetchCardWorkshop: async () => ({ allowNew: false }), CONSTANT_CHAR_LIMIT: 1500 }));
+vi.mock('../src/lib/workshop', () => ({ fetchCardWorkshop: async () => ({ allowNew: false }), fetchPolicy: mocks.policy, CONSTANT_CHAR_LIMIT: 1500 }));
 vi.mock('../src/lib/site', () => ({SITE:{name:'Hearthroom'},isPlayHost:()=>mocks.playApp,communityHost:()=> 'hearthroom.club',mainSiteLinks:({lp}: {lp:(path:string)=>string})=>({origin:'https://hearthroom.club',lp})}));
 vi.mock('../src/lib/track', () => ({track:mocks.track}));
 vi.mock('../src/lib/share-ref', async (original) => ({...(await original<typeof import('../src/lib/share-ref')>()),currentReferralCode:async()=>'ABCD'}));
@@ -29,6 +29,18 @@ it('canonicalizes card app links within the numeric app scope',async()=>{mocks.p
 it('does not launch a different provider when the selected copy is unavailable',async()=>{mocks.platforms.mockResolvedValue([{provider:'lunatalk',roleId:'luna-copy',playable:true}]);await mount('/play/100021?provider=harbor');expect(mocks.stage).not.toHaveBeenCalled();expect(root.querySelector('[role=alert]')).not.toBeNull();});
 it('author playtests resolve owned source copies instead of the approved snapshot',async()=>{await mount('/play/100021?provider=harbor&mode=source');expect(mocks.copies).toHaveBeenCalledWith('source','lunatalk');expect(root.querySelector('[data-role]')?.getAttribute('data-role')).toBe('draft-copy');});
 it('rejects source playtests when the ownership API denies access',async()=>{mocks.copies.mockRejectedValue(new Error('not_owner'));await mount('/play/100021?provider=harbor&mode=source');expect(mocks.stage).not.toHaveBeenCalled();});
+
+it.each(["approved", "private", "pending"])("opens the workshop window for an owner playtest with %s visibility", async (status) => {
+  mocks.card.mockResolvedValue({ id: "100021", num: 100021, provider: "harbor", sourceRoleId: "source", status });
+  mocks.policy.mockResolvedValue({ allowNew: true });
+  await mount("/play/100021?provider=harbor&mode=source");
+  expect(mocks.copies).toHaveBeenCalledWith("source", "harbor");
+  expect(mocks.policy).toHaveBeenCalledWith("draft-copy", expect.any(String));
+  const workshopAllowed = mocks.stage.mock.calls.at(-1)?.[0].workshopAllowed;
+  expect(workshopAllowed?.("draft-copy")).toBe(true);
+  expect(workshopAllowed?.("other-role")).toBe(false);
+  expect(mocks.platforms).not.toHaveBeenCalled();
+});
 it('discards a delayed card resolution after navigating to another card',async()=>{let finish!:(v:unknown)=>void;mocks.card.mockImplementationOnce(()=>new Promise(r=>{finish=r}));const router=await mount('/play/100020?provider=harbor');await router.push('/play/100021?provider=harbor');await settle();finish({id:'100020',num:100020,provider:'lunatalk',sourceRoleId:'old'});await settle();expect(router.currentRoute.value.path).toBe('/play/100021');expect(root.querySelector('[data-role]')?.getAttribute('data-role')).toBe('harbor-copy');});
 
 it('plays the claimed review snapshot by numeric card URL without substituting a published version',async()=>{mocks.review.mockResolvedValue({card:{id:'100021',roleId:'review-snapshot'}});await mount('/play/100021?review=submission');expect(mocks.review).toHaveBeenCalledWith('submission','community');expect(mocks.card).not.toHaveBeenCalled();expect(root.querySelector('[data-role]')?.getAttribute('data-role')).toBe('review-snapshot');});
