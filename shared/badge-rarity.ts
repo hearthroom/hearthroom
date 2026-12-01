@@ -75,6 +75,9 @@ export const REWARD_BY_KEY: Record<string, number> = {
   sole_lighthouse: 100_000,
   // 首位星輝：發積分會疊在儲值贈送上、可能超過定價憲章 6% 上限，owner 裁決前只給徽章
   sole_starlight: 0,
+  // 已停止發放的關注作者、收藏卡片（shared/community-badges.ts 的 RETIRED_BADGES）：已拿到但沒領的不再發積分
+  player_follows_5: 0, player_follows_20: 0, player_follows_50: 0,
+  player_favorites_10: 0, player_favorites_50: 0, player_favorites_100: 0,
   // 成就第一批新增的 15 枚（PM 2026-11-24）：成本算完、老闆定數字前只給徽章；改名的舊徽章照稀有度不變
   player_explorer_3: 0,
   player_turns_50: 0, player_turns_500: 0, player_turns_2500: 0, player_turns_10000: 0,

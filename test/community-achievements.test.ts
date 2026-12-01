@@ -73,8 +73,9 @@ it('counts creator milestones by listed, owned, non-copy cards and featured pick
  expect(await find(author,'creator_featured')).toMatchObject({state:'earned'});
  expect(await find(author,'creator_favorited_10')).toMatchObject({state:'locked',progress:{value:2,target:10}});
  expect(await find(author,'creator_followers_10')).toMatchObject({state:'locked',progress:{value:1,target:10}});
- expect(await find(member,'player_follows_5')).toMatchObject({state:'locked',progress:{value:1,target:5}});
- expect(await find(member,'player_favorites_10')).toMatchObject({state:'locked',progress:{value:2,target:10}});
+ // 關注作者、收藏卡片已停止發放（2026-12-01），沒拿到的不顯示
+ expect(await find(member,'player_follows_5')).toBeUndefined();
+ expect(await find(member,'player_favorites_10')).toBeUndefined();
  expect(await find(member,'creator_works_3')).toMatchObject({state:'locked',progress:{value:0,target:3}});
 });
 it('reads listed and featured milestone counts from the owner’s indexed cards', async () => {
@@ -166,7 +167,7 @@ it('the hourly sweep evaluates every metric and agrees with the owner read',asyn
  await communityMaintenance(env);
  const awarded=async(who:string)=>(await env.DB.prepare('SELECT badge FROM community_awards WHERE member_id=? ORDER BY badge').bind(who).all<{badge:string}>()).results.map(r=>r.badge);
  expect(await awarded(author)).toEqual(['creator_favorited_10','creator_featured','creator_followers_10','creator_works_3','first_work']);
- expect(await awarded(member)).toEqual(['community_level_5','member_anniversary','beta_veteran','opening_veteran','member_profile','player_commenter_1','player_explorer_10','player_explorer_3','player_favorites_10','player_first_play','player_follows_5','player_liked_10','player_liked_5','player_saver'].sort());
+ expect(await awarded(member)).toEqual(['community_level_5','member_anniversary','beta_veteran','opening_veteran','member_profile','player_commenter_1','player_explorer_10','player_explorer_3','player_first_play','player_liked_10','player_liked_5','player_saver'].sort());
  // The owner read measures the same tables, so it finds nothing new to award.
  const before=(await env.DB.prepare('SELECT COUNT(*) AS n FROM community_awards').first<{n:number}>())!.n;
  // Live badges (Discord link, booster) are never awards, so they are left out of the comparison.

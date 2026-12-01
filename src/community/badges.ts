@@ -7,7 +7,7 @@ import { claimSummaries } from './badge-rewards';
 import { levelOf } from '../../shared/achievements';
 import { authorRankOf } from './achievement-board';
 import { MIN_SCORE_COUNT } from '../../shared/card-score';
-import { BADGE_ICONS, BADGE_CATEGORIES, privateByDefault, FEATURED_LIMIT, type BadgeDefinition, type BadgeCollection, type CollectedBadge, type BadgeProgress, type BadgeSeries } from '../../shared/community-badges';
+import { BADGE_ICONS, BADGE_CATEGORIES, privateByDefault, RETIRED_BADGES, FEATURED_LIMIT, type BadgeDefinition, type BadgeCollection, type CollectedBadge, type BadgeProgress, type BadgeSeries } from '../../shared/community-badges';
 export const ACTIVE_AWARD = "revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)";
 /** Members who joined before this instant earned the founding-member badge. */
 export const FOUNDER_CUTOFF = Date.UTC(2026, 9, 16,16);
@@ -240,6 +240,7 @@ export async function badgeCollection(env:Env,member:string,publicOnly=false):Pr
   item.ap=badgeAp(def);
   const crown=crowns[def.key];
   if(crown&&crown.member!==member&&item.state!=='earned'){item.taken=true;if(crown.handle)item.holder=crown.handle;}
+  if(RETIRED_BADGES.has(def.key))item.retired=true;
   if(!publicOnly){const reward=badgeReward(def,{freeze:rewardFreeze,memberId:member,state:item.state,earnedAt:item.earnedAt});if(reward>0)item.reward=reward;const claim=claims[def.key];if(claim){item.claim=claim.status;if(claim.amount>0)item.claimAmount=claim.amount;}}
   if(item.state==='earned'){
    const held=census.holders[def.key];
@@ -247,6 +248,7 @@ export async function badgeCollection(env:Env,member:string,publicOnly=false):Pr
   }
   return item;
  });
+ items=items.filter(b=>!b.retired||b.state==='earned');
  if(crossed.length)await env.DB.batch(crossed.map(key=>env.DB.prepare("INSERT OR IGNORE INTO community_awards(member_id,badge,source,created_at) VALUES (?,?,'metric-v1',?)").bind(member,key,now)));
  const active=items.filter(b=>b.state==='earned').map(b=>b.key);
  const apOf=(list:CollectedBadge[])=>list.filter(b=>b.state==='earned').reduce((sum,b)=>sum+(b.ap??0)*Math.max(1,b.count??1),0);

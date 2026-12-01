@@ -159,6 +159,10 @@ Historical eligibility follows verified Harbor window-heat completeness rather t
 
 MCP decision: not applicable — cohort settlement and historical honor backfill are internal scheduled Worker jobs reading existing anonymous/confidential Provider endpoints; public `/v1/cards/{id}/honors` and community badge endpoints already expose settled honors. Observability reuses `hearthroom_rank_settlements_total{operation="day"|"week"|"month"|"payout"|"run",outcome="success"|"pending"|"error"}` with zero high-cardinality labels.
 
+## Retired follow and favorite ladders (migration 0170)
+
+Owner decision 2026-12-01: `player_follows_5/20/50` and `player_favorites_10/50/100` cost nothing and have no limit, so they no longer award. Migration 0170 clears their `metric` and `threshold`, so neither the hourly sweep nor the owner read can award them. `RETIRED_BADGES` (`shared/community-badges.ts`) hides them while locked and marks held ones `retired` ("No longer awarded"); held awards are never revoked, and `REWARD_BY_KEY` sets unclaimed credits to 0 (already paid claims stay). Received follows and saves (`creator_followers_*`, `creator_favorited_*`) keep counting established members only.
+
 ## Achievements V2: points, levels, boards, rewards and one-of-a-kind badges (migrations 0136–0140)
 
 **Points and levels.** Rarity lives in `shared/badge-rarity.ts`, shared by the Worker and the web: common, rare, epic, legendary and unique (one of a kind). Each badge carries fixed achievement points by rarity (5 / 15 / 40 / 100 / 300). Board honors count every repeat. Lv.L needs `25 × L(L−1)/2` points (`shared/achievements.ts`). Collections return `ap`, `level` and the member's place on the all-time author board. Earned badges show the site-wide holder share (30-minute snapshot) and the order the member earned it in (earlier active awards plus one; a bulk backfill shares one place). Your own `/authors/<you>/badges` opens in owner mode; `/me/badges` moves there.

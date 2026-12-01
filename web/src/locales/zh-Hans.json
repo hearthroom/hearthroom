@@ -1914,6 +1914,7 @@
   "badgeWall.shareTiny": "全站不到 0.1% 的成员拥有",
   "badgeWall.ordinal": "第 {n} 位获得",
   "badgeWall.taken": "已有成员获得，这枚不会再发出。",
+  "badgeWall.retired": "已停止发放",
   "badgeWall.takenBy": "已由 {handle} 获得，这枚不会再发出。",
   "badgeWall.claim": "领取 {n} 积分",
   "badgeWall.claiming": "领取中…",

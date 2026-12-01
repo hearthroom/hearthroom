@@ -1914,6 +1914,7 @@
   "badgeWall.shareTiny": "所持しているメンバーは 0.1% 未満",
   "badgeWall.ordinal": "{n} 人目の獲得者",
   "badgeWall.taken": "すでに獲得したメンバーがいるため、このバッジはもう贈られません。",
+  "badgeWall.retired": "配布終了",
   "badgeWall.takenBy": "{handle} さんが獲得済みのため、このバッジはもう贈られません。",
   "badgeWall.claim": "{n} ポイントを受け取る",
   "badgeWall.claiming": "受け取り中…",
