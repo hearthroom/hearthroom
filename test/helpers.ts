@@ -53,6 +53,7 @@ for (const table of ["card_update_cooldown_exempt", "card_update_events", "card_
   // sqlite_sequence 沒有唯一鍵，不能 INSERT OR REPLACE（只會多一列）；刪掉再放
   statements.push(env.DB.prepare("DELETE FROM sqlite_sequence WHERE name = 'card_numbers'"));
   statements.push(env.DB.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES ('card_numbers', 100000)"));
+  statements.push(env.DB.prepare('DELETE FROM catalog_count_outbox'));
   await env.DB.batch(statements);
   mineCache.namespace = `mine-test-${++cacheGeneration}`;
   boardCache.namespace = `board-test-${cacheGeneration}`;
