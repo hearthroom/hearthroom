@@ -4,7 +4,7 @@
  * 兩處放寬：埋點的資料集綁定是可選的（分叉的人多半不會配，那時 env.EVENTS 就是 undefined，
  * 型別上就逼呼叫端判空，而不是等執行期炸），開關是任意字串（產生器把它縮成了字面值 "true"）。
  */
-export type Env = Omit<Cloudflare.Env, "EVENTS" | "VISIT_LIMIT" | "AUTH_ROUTE_LIMIT" | "AUTH_SILENT_ENABLED" | "AUTH_MEDIA_GENERATE_ENABLED" | "ANALYTICS_ENABLED" | "GA4_ENABLED" | "REVIEW_ENABLED" | "PUSH_VAPID_PUBLIC_KEY" | "PUSH_VAPID_SUBJECT" | "NOV_20_DAILY_RANK_EXTENSION_MINUTES" | "METRICS_FLUSH_MS" | "CONVERSATION_BADGE_REWARD_FREEZE"> & {
+export type Env = Omit<Cloudflare.Env, "EVENTS" | "VISIT_LIMIT" | "AUTH_ROUTE_LIMIT" | "AUTH_SILENT_ENABLED" | "AUTH_MEDIA_GENERATE_ENABLED" | "ANALYTICS_ENABLED" | "GA4_ENABLED" | "REVIEW_ENABLED" | "PUSH_VAPID_PUBLIC_KEY" | "PUSH_VAPID_SUBJECT" | "NOV_20_DAILY_RANK_EXTENSION_MINUTES" | "METRICS_FLUSH_MS" | "CONVERSATION_BADGE_REWARD_FREEZE" | "PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS" | "PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS"> & {
   /** Raw binding for an independent primary session on sampled cold aggregate producers. */
   proofShadowDb?: D1Database;
   /** 開始對話類五枚徽章的積分凍結模式："all"（全部歸零，預設 fail-closed）、ISO/ms 截止時間（截止前已得且未排除者仍可領），或 "off"。 */
@@ -43,6 +43,8 @@ export type Env = Omit<Cloudflare.Env, "EVENTS" | "VISIT_LIMIT" | "AUTH_ROUTE_LI
   COMMUNITY_ENABLED?: string;
   /** Request-scoped value loaded with the primary maintenance check. */
   PUBLIC_CANDIDATE_PROJECTION_ACTIVE?: boolean;
+  PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS?: string;
+  PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS?: string;
   COMMUNITY_GUILD_ID?: string;
   COMMUNITY_SITE_URL?: string;
   COMMUNITY_INVITE_URL?: string;

@@ -37,7 +37,7 @@ import { readCardQuality } from './card-quality';
 import { backfillCardQualityLengths } from './card-quality-backfill';
 import { cardLink, linkPreview } from './card-link';
 import { AUTHOR_SHARED_STATE_PATH, cardStateRoutes } from './card-state-routes';
-import { boardKey, readBoardCache, supportsSharedFirstScreen, writeBoardCache } from "./board-cache";
+import { boardKey, listResponseCacheTtl, publicResponseCacheTtl, readBoardCache, supportsSharedFirstScreen, verifiedListKey, writeBoardCache } from "./board-cache";
 export { boardCache } from "./board-cache";
 import { coverState, readCoverFlags, saveAuthorCover, saveReviewerCover } from "./cover-sensitive";
 import { moderationRoutes, normalizeTags, reviewSummary } from "./moderation";
@@ -550,16 +550,21 @@ app.get("/v1/cards", async (c) => {
   const now = Date.now();
   const { sort, since: sortSince, key: sortKey } = parseBoardSort(c.req.query("sort"), now);
   const period = c.req.query("period");
+  const offset=clamp(c.req.query('offset'),0,10_000);
+  const responseTtl = listResponseCacheTtl(c.req.url, c.env.PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS);
+  const simpleFirstScreen = offset === 0 && supportsSharedFirstScreen(c.req.url);
   const dailyRankExtension = sortKey === "day" && !period
     ? nov20RankExtension(c.env.NOV_20_DAILY_RANK_EXTENSION_MINUTES) ?? 0 : 0;
-  // Permission is never cached. Authentication and the moderation clock are independent reads.
+  // Viewer access is checked on every request, including cache hits.
+  const readModeration = () => moderationRevision(c, dailyRankExtension ? now : undefined);
+  // Start cacheable reads at the primary's revision bookmark before rebuilding the page.
+  const firstRevision = responseTtl ? await readModeration() : null;
   const accessStarted = performance.now();
   let accessMs = 0;
   const [allowNsfw, moderation] = await Promise.all([
     viewerAllowsNsfw(c).then(value => { accessMs = performance.now() - accessStarted; return value; }),
-    moderationRevision(c, dailyRankExtension ? now : undefined),
+    firstRevision ?? readModeration(),
   ]);
-  const offset=clamp(c.req.query('offset'),0,10_000);
   const limit=Math.max(1,clamp(c.req.query('limit'),24,100));
   const position=await publicPosition(c.env,c.req.url,offset,allowNsfw);
   const periods: Record<string, number> = { week: 7, month: 30, quarter: 90, year: 365 };
@@ -611,9 +616,22 @@ app.get("/v1/cards", async (c) => {
       nov20PartialReexposure: nov20PartialReexposureElapsed !== undefined,
     }
     : undefined;
-  const firstScreen = offset === 0 && position.raw === 0 && !allowNsfw && supportsSharedFirstScreen(c.req.url);
+  const firstScreen = simpleFirstScreen && position.raw === 0 && !allowNsfw;
   const sharedFirstScreen = firstScreen && c.env.PUBLIC_CANDIDATE_PROJECTION_ACTIVE === true;
   const legacyFirstScreenDetail = firstScreen && !sharedFirstScreen ? "first_screen_legacy" : undefined;
+  const verifiedKey = responseTtl > 0 && firstScreen &&
+    !nov19OutageExposure && !nov20OutageReexposure && nov20PartialReexposureElapsed === undefined
+    ? await verifiedListKey(c.req.url, moderation.revision, lang(c)) : null;
+  if (verifiedKey) {
+    const started = performance.now();
+    const cached = await readBoardCache(c.env, c.executionCtx, verifiedKey, true);
+    if (cached) {
+      note(c, { event: "list", outcome: cached.body.startsWith('{"items":[]}') ? "empty" : "ok",
+        detail: "first_screen_response_hit", sortKey, offset, zoneScope: c.req.query("zone") === "all" ? "all" : "current" });
+      return boardResponse(cached.body, false, cached.layer,
+        `${moderation.timing}, access;dur=${accessMs.toFixed(1)}, verified-cache;dur=${(performance.now() - started).toFixed(1)}`);
+    }
+  }
   const cacheKey = await boardKey(c.req.url, moderation.revision, allowNsfw, lang(c), undefined, outage, sharedFirstScreen);
   const cacheStarted = performance.now();
   const hit = sort === "random" ? null : await readBoardCache(c.env, c.executionCtx, cacheKey);
@@ -622,6 +640,7 @@ app.get("/v1/cards", async (c) => {
   if (hit&&cachedCandidates) {
     let socialLayer='none';
     const body=JSON.stringify({...await publicCandidatePage(c.env,cachedCandidates,position,{limit,offset,lang:lang(c),allowNsfw,ctx:c.executionCtx,onSocial:layer=>{socialLayer=layer;}},source),sort:sortKey});
+    if (verifiedKey) writeBoardCache(c.env,c.executionCtx,verifiedKey,body,{edgeOnly:true,expiresAt:now+responseTtl*1000});
     // 快取命中一樣是一次瀏覽行為；結果數這條路上沒有，但空不空看得出來——不標的話中間件會把每次命中都記成 ok，空結果率就偏低
     const q0 = c.req.query("q")?.trim();
     note(c, {
@@ -656,6 +675,7 @@ app.get("/v1/cards", async (c) => {
     outcome: page.items.length ? "ok" : "empty",
   });
   const body=JSON.stringify({...page,sort:sortKey});
+  if (verifiedKey) writeBoardCache(c.env,c.executionCtx,verifiedKey,body,{edgeOnly:true,expiresAt:now+responseTtl*1000});
   if (sort !== "random") writeBoardCache(c.env,c.executionCtx,cacheKey,JSON.stringify(candidates));
   return boardResponse(body, allowNsfw, "origin", `${timing}, query;dur=${(performance.now() - queryStarted).toFixed(1)}, social;desc=${socialLayer}`);
 });
@@ -666,18 +686,29 @@ app.get("/v1/cards", async (c) => {
  */
 app.get("/v1/tags/counts", async (c) => {
   const zone = parseZone(c.req.query("zone"));
-  const [allowNsfw, moderation] = await Promise.all([viewerAllowsNsfw(c), moderationRevision(c)]);
+  const responseTtl = publicResponseCacheTtl(c.env.PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS, 1800);
+  const [allowNsfw, legacyModeration] = await Promise.all([viewerAllowsNsfw(c), responseTtl ? null : moderationRevision(c)]);
+  const responseKey = responseTtl ? await boardKey(c.req.url, "tag-counts-response-v1", allowNsfw) : null;
+  if (responseKey) {
+    const started = performance.now();
+    const cached = await readBoardCache(c.env, c.executionCtx, responseKey);
+    if (cached) {
+      note(c, { detail: "tag_counts_response_hit" });
+      return boardResponse(cached.body, allowNsfw, cached.layer, `verified-cache;dur=${(performance.now()-started).toFixed(1)}`);
+    }
+  }
+  const moderation = legacyModeration ?? await moderationRevision(c);
   const proofStarted = performance.now();
   const proof = await proveCachedPublicAggregates(c.env, c.executionCtx, c.req.url, zone, moderation.revision);
   const timing = `${moderation.timing}, aggregate-proof;desc="${proof.hit ? "hit" : "miss"}";dur=${(performance.now() - proofStarted).toFixed(1)}`;
-  const key = await boardKey(c.req.url, moderation.revision, allowNsfw);
-  const hit = await readBoardCache(c.env, c.executionCtx, key);
+  const key = responseKey ?? await boardKey(c.req.url, moderation.revision, allowNsfw);
+  const hit = responseKey ? null : await readBoardCache(c.env, c.executionCtx, key);
   const filters = hit ? undefined : tagFilters(c);
   if (filters === null) return c.json({ error: "too_many_tags" }, 400);
   const scope = { zone, ...filters, allowNsfw, maxRating: maxRatingOf(c) };
   const body = hit?.body ?? JSON.stringify(await catalogAndRatingCounts(c.env.DB, scope));
   if (proof.expiresAt <= Date.now()) throw new HttpError(503, "visibility_provider_unavailable");
-  if (!hit) writeBoardCache(c.env, c.executionCtx, key, body);
+  if (!hit) writeBoardCache(c.env, c.executionCtx, key, body, responseTtl ? {ttlSeconds:responseTtl} : {});
   return boardResponse(body, allowNsfw, hit?.layer ?? "origin", timing);
 });
 
