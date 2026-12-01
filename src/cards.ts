@@ -675,7 +675,7 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
   // 舊的 hot_score（同步窗口增量）不當排序鍵，只留在 API 的 trending 欄位。
   const run = async (mode: "and" | "any") => {
     const search = searchClause(mode);
-    const authorHeat = columns === CARD_ID_COLUMN && !opts.anyStatus && opts.allowNsfw === true &&
+    const authorHeat = columns === CARD_ID_COLUMN && !opts.anyStatus &&
       opts.sort === "hot" && opts.authorMemberId !== undefined && where.length === publicClauseCount + 1 && !search;
     const from = authorHeat ? "cards c INDEXED BY idx_cards_author" : (search?.from ?? "cards c");
     // Keep am.id as the ownership check. The index probe also finds identities

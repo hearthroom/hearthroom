@@ -116,16 +116,16 @@ it('continues a cookie-derived first page when the client adds the redundant nsf
  expect(ids).toHaveLength(5);expect(new Set(ids).size).toBe(5);
 });
 
-it('keeps an author heat cursor issued in the old index order across a complete tie', async () => {
+it.each([true, false])('keeps an old author heat cursor across a complete tie (adult=%s)', async allowNsfw => {
  const { ids } = await fixture(5, ['heat-e','heat-d','heat-c','heat-b','heat-a']);
  await env.DB.prepare('UPDATE cards SET heat=7,talk_num=5,registered_at=1000').run();
  const authorMemberId = 'member-11';
  const author = await env.DB.prepare('SELECT handle FROM members WHERE id=?').bind(authorMemberId).first<string>('handle');
  const url = 'https://c.test/v1/cards?sort=hot&limit=2&author=' + author;
- const source = { authorMemberId, allowNsfw: true, sort: 'hot' as const, limit: 2, offset: 0 };
- const cookie = '__Host-hr-adult=' + await sealAuth(testEnv(), 'guest-adult', {
+ const source = { authorMemberId, allowNsfw, sort: 'hot' as const, limit: 2, offset: 0 };
+ const cookie = allowNsfw ? '__Host-hr-adult=' + await sealAuth(testEnv(), 'guest-adult', {
   show: true, verifiedAt: Date.now(), consentVersion: ADULT_CONSENT_VERSION,
- });
+ }) : undefined;
  // Seed a cursor using the old production query plan's full-tie order.
  const legacyDb = new Proxy(env.DB, {
   get(target, key) {
@@ -137,17 +137,17 @@ it('keeps an author heat cursor issued in the old index order across a complete 
   },
  });
  const legacyCandidates = await publicCandidates({ ...testEnv(), DB: legacyDb }, { ...source, provider: 'harbor' }, 0);
- const legacy = await publicCandidatePage(testEnv(), legacyCandidates, await publicPosition(testEnv(), url, 0, true),
-  { limit: 2, offset: 0, lang: 'zh', allowNsfw: true }, source);
+ const legacy = await publicCandidatePage(testEnv(), legacyCandidates, await publicPosition(testEnv(), url, 0, allowNsfw),
+  { limit: 2, offset: 0, lang: 'zh', allowNsfw }, source);
  const ordered = ids.slice().sort();
  expect(legacy.items.map(row => row.sourceRoleId)).toEqual(ordered.slice(0, 2));
  expect(legacy.nextCursor).toEqual(expect.any(String));
  async function read(query: string) {
   const ctx = createExecutionContext();
-  const res = await worker.fetch(new Request(url + query, { headers: { Cookie: cookie } }), testEnv(), ctx);
+  const res = await worker.fetch(new Request(url + query, { headers: cookie ? { Cookie: cookie } : undefined }), testEnv(), ctx);
   await waitOnExecutionContext(ctx);
   expect(res.status).toBe(200);
-  expect(res.headers.get('X-Adult-Content')).toBe('1');
+  expect(res.headers.get('X-Adult-Content')).toBe(allowNsfw ? '1' : '0');
   return res.json<{ items: { sourceRoleId: string }[]; hasNext: boolean; previousCursor: string }>();
  }
  const first = await read('');

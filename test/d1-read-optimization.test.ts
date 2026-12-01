@@ -122,7 +122,7 @@ describe("D1 read optimization (Batch 2)", () => {
     restoreUpstream();
   });
 
-  it("narrows author heat candidates before checking linked ownership and preserves tied pages", async () => {
+  it.each([true, false])("narrows author heat candidates before checking linked ownership (adult=%s)", async (allowNsfw) => {
     const author = await makeMember(11);
     const linkedFrom = await makeMember(22);
     const aliasMember = await makeMember(33);
@@ -140,7 +140,7 @@ describe("D1 read optimization (Batch 2)", () => {
     ]);
     await env.DB.prepare("UPDATE cards SET board_hidden=1 WHERE id=100003").run();
     const { db, log } = instrumentReadsWrites(env.DB, true);
-    const opts = { authorMemberId: author, allowNsfw: true, sort: "hot", offset: 0, limit: 1 } as const;
+    const opts = { authorMemberId: author, allowNsfw, sort: "hot", offset: 0, limit: 1 } as const;
     const first = await listCardIds(db, opts);
     const [candidate] = log;
     const legacy = await listCardIds(db, { ...opts, provider: "harbor" });
@@ -149,9 +149,11 @@ describe("D1 read optimization (Batch 2)", () => {
     expect(candidate.reads).toBeLessThanOrEqual(oldReads / 4);
     expect(candidate.plan).toContainEqual(expect.stringContaining("idx_cards_author (author_num_id=?)"));
     expect(first).toEqual(legacy);
-    expect(first.rows.map(row => row.id)).toEqual(["100002"]);
-    expect(first.hasNext).toBe(true);
-    expect(await listCardIds(db, { ...opts, offset: 1 })).toMatchObject({ rows: [{ id: "100001" }], hasNext: false });
+    expect(first.rows.map(row => row.id)).toEqual([allowNsfw ? "100002" : "100001"]);
+    expect(first.hasNext).toBe(allowNsfw);
+    expect(await listCardIds(db, { ...opts, offset: 1 })).toMatchObject({
+      rows: allowNsfw ? [{ id: "100001" }] : [], hasNext: false,
+    });
     for (const member of [linkedFrom, aliasMember, "unknown-author"]) {
       expect((await listCardIds(db, { ...opts, authorMemberId: member })).rows).toEqual([]);
     }
