@@ -1,0 +1,18 @@
+{
+  "tier": "fix",
+  "audience": "everyone",
+  "title": {
+    "zh-Hant": "卡片替你送出訊息的確認視窗新增「這張卡不必再詢問」。",
+    "zh-Hans": "卡片替你发送消息的确认窗口新增「这张卡不再询问」。",
+    "en": "The prompt when a card sends messages for you now has a \"Don't ask again for this card\" option.",
+    "ja": "カードが代わりに送信するときの確認画面に「このカードでは今後確認しない」を追加しました。",
+    "ko": "카드가 대신 메시지를 보낼 때 뜨는 확인 창에 ‘이 카드에서는 다시 묻지 않기’가 추가됐어요."
+  },
+  "body": {
+    "zh-Hant": "現在所有卡片自動送出訊息前都會先詢問。",
+    "zh-Hans": "现在所有卡片自动发送消息前都会先询问。",
+    "en": "All cards now ask before sending messages automatically.",
+    "ja": "すべてのカードで自動送信の前に確認するようになりました。",
+    "ko": "이제 모든 카드가 자동 전송 전에 먼저 확인해요."
+  }
+}
