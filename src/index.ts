@@ -320,7 +320,7 @@ app.onError(async (err, c) => {
   const ev = c.get("ev") as Pending | undefined;
   if (err instanceof HttpError) {
     if(err.message==='region_unavailable'){c.header('Cache-Control','private, no-store');await bumpOp(c.env.DB,'country_region',c.req.path==='/v1/me/settings'?'save':'admission','denied');}
-    if(c.req.path==='/v1/me/card-sync')console.error('card_sync_failed',{code:err.message.startsWith('sync_')?err.message:'sync_identity_failed',...err.detail});
+    if(c.req.path==='/v1/me/card-sync')console.error('card_sync_failed',{status:err.status});
     if (ev) {
       ev.outcome = err.status === 404 ? "not_found" : err.status === 403 ? "forbidden" : err.status === 502 ? "upstream_error" : "rejected";
       if (err.status === 503 && c.req.routePath === AUTHOR_SHARED_STATE_PATH) {
@@ -334,7 +334,7 @@ app.onError(async (err, c) => {
     return c.json({ error: err.message, ...err.extra, ...(err.detail ? {detail:err.detail} : {}) }, err.status);
   }
   if (ev) ev.outcome = "internal";
-  console.error("unhandled error", err);
+  console.error("unhandled_error", { category: publicReadFailureDetail(err) });
   const shell = await siteErrorShell(c.req.raw, c.req.path, c.env);
   if (shell) {
     if (ev) {

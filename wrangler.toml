@@ -22,6 +22,18 @@ routes = [
   { pattern = "*.hearthroom.club/*", zone_name = "hearthroom.club" }
 ]
 
+[observability]
+enabled = true
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 0.05
+invocation_logs = false
+
+[observability.traces]
+enabled = false
+
 # 同一個 Worker 服務 API 與前端：/v1/* 走 Hono，其餘落到打包好的 SPA。
 # 同源 = 前端不用處理 CORS，也只有一個部署目標。
 [assets]

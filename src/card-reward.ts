@@ -304,7 +304,7 @@ export async function autoReward(x: Payer, cardId: number, op: string): Promise<
     if (e instanceof HttpError && e.message === "card_reward_not_due") return { reward: null };
     // 資料庫出錯也一樣不推翻過審：留了 pending 的由對帳收，沒留的卡還在待發放清單。
     const known = e instanceof HttpError;
-    if (!known) console.error("card_reward_auto_failed", e instanceof Error ? e.message : "unknown");
+    if (!known) console.error("card_reward_auto_failed");
     await bumpOp(x.env.DB, "card_reward", "payout", known && e.status < 500 ? "denied" : "error");
     return { reward: null, rewardError: known ? e.message : "internal_error" };
   }
@@ -318,7 +318,7 @@ export async function batchReward(x: Payer, cardIds: number[], op: string) {
       items.push({ cardId, reward: await requestReward(x, cardId, `${op}:${i}`) });
     } catch (e) {
       const known = e instanceof HttpError;
-      if (!known) console.error("card_reward_batch_item_failed", e instanceof Error ? e.message : "unknown");
+      if (!known) console.error("card_reward_batch_item_failed");
       await bumpOp(x.env.DB, "card_reward", "payout", known && e.status < 500 ? "denied" : "error");
       items.push({ cardId, error: known ? e.message : "internal_error" });
     }

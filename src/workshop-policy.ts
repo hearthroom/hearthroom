@@ -73,14 +73,14 @@ export async function projectCurrentWorkshopState(env: Env, provider: ProviderId
                 // One unusable receipt does not stop the policy or the other items.
                 if (!(error instanceof HttpError && error.status < 500))
                     throw error;
-                console.warn('workshop_publication_backfill_skipped', { code: error.message });
+                console.warn('workshop_publication_backfill_skipped', { status: error.status });
                 failed = true;
             }
         }
         await bumpOp(env.DB, 'workshop', 'policy_backfill', failed ? 'error' : changed ? 'success' : 'noop');
     }
     catch (error) {
-        console.error('workshop_policy_backfill_failed', { code: error instanceof HttpError ? error.message : 'unexpected' });
+        console.error('workshop_policy_backfill_failed', { status: error instanceof HttpError ? error.status : 500 });
         await bumpOp(env.DB, 'workshop', 'policy_backfill', 'error');
     }
 }

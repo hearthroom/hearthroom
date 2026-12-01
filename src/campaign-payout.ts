@@ -312,7 +312,7 @@ export async function batchPayout(x: Payer, contentIds: string[], op: string) {
       items.push({ contentId, payout: await requestPayout(x, contentId, `${op}:${i}`) });
     } catch (e) {
       const known = e instanceof HttpError;
-      if (!known) console.error("campaign_batch_payout_item_failed", e instanceof Error ? e.message : "unknown");
+      if (!known) console.error("campaign_batch_payout_item_failed");
       await bumpOp(x.env.DB, "campaign", "payout", known && e.status < 500 ? "denied" : "error");
       items.push({ contentId, error: known ? e.message : "internal_error" });
     }
