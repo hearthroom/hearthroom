@@ -4,7 +4,7 @@ import { writePublicKv } from "./public-kv-write";
 // 2026-11-24 D1 過載止血：公開榜單與標籤計數快取從 5 分鐘加長到 15 分鐘（排行版本號不變時才命中，下架等處置仍立即生效）
 export const BOARD_TTL = 900;
 export const boardCache = { namespace: "board-official-v4" };
-interface Entry { body: string; expiresAt: number }
+interface Entry { body: string; expiresAt: number; revalidateAt?: number; recoveryUntil?: number }
 interface Key { edge: Request; kv: string }
 
 /** Only semantic query parameters enter the key; access and moderation are server-derived. */
@@ -55,7 +55,7 @@ export async function boardKey(
   return keyFor(url);
 }
 
-export function verifiedListKey(raw: string, revision: number, scope: {
+export function verifiedListKey(raw: string, revision: number | "last-verified", scope: {
   locale: string; sort: string; limit: number; zone?: string; author?: string; period?: string;
   tagGroups: string[][]; excludeTags?: string[]; rating?: string;
 }): Promise<Key> {
@@ -95,7 +95,7 @@ export function publicResponseCacheTtl(raw: string | undefined, max: number): nu
 }
 
 export function listResponseCacheTtl(requestUrl: string, raw: string | undefined): number {
-  const ttl = publicResponseCacheTtl(raw, 60);
+  const ttl = publicResponseCacheTtl(raw, 300);
   if (!ttl) return 0;
   const params = new URL(requestUrl).searchParams;
   return Number(params.get("offset")) === 0 && VERIFIED_LIST_SORTS.has(params.get("sort") || "hot") &&
@@ -118,11 +118,15 @@ async function storeEdge(key: Key, entry: Entry): Promise<void> {
 }
 
 /** Internal cache only. The handler must verify access before returning any cached data. */
-export async function readBoardCache(env: Env, ctx: Pick<ExecutionContext, "waitUntil">, key: Key, edgeOnly = false): Promise<{ body: string; layer: "edge" | "kv" } | null> {
+export async function readBoardCache(env: Env, ctx: Pick<ExecutionContext, "waitUntil">, key: Key, edgeOnly = false): Promise<{ body: string; layer: "edge" | "kv"; revalidateAt?: number; recoveryUntil?: number } | null> {
   try {
     const hit = await (await caches.open(boardCache.namespace)).match(key.edge);
     const entry: unknown = hit ? await hit.json() : null;
-    if (live(entry)) return { body: entry.body, layer: "edge" };
+    if (live(entry)) return {
+      body: entry.body, layer: "edge",
+      ...(Number.isFinite(entry.revalidateAt) ? { revalidateAt: entry.revalidateAt } : {}),
+      ...(Number.isFinite(entry.recoveryUntil) ? { recoveryUntil: entry.recoveryUntil } : {}),
+    };
   } catch { console.warn("Board edge cache read unavailable"); }
   if (edgeOnly) return null;
   try {
@@ -139,15 +143,17 @@ export async function readBoardCache(env: Env, ctx: Pick<ExecutionContext, "wait
  * opts.edgeOnly：只進邊緣快取、不寫 KV。打字時的建議與候選查詢幾乎每個前綴都是一次 miss，
  * 每次都寫 KV 會把寫入額度燒在沒人會再讀的鍵上；邊緣快取夠擋住同一個人連打的重複請求。
  */
-export function writeBoardCache(env: Env, ctx: Pick<ExecutionContext, "waitUntil">, key: Key, body: string, opts: { edgeOnly?: boolean; expiresAt?: number; ttlSeconds?: number } = {}): void {
+export function writeBoardCache(env: Env, ctx: Pick<ExecutionContext, "waitUntil">, key: Key, body: string, opts: { edgeOnly?: boolean; expiresAt?: number; ttlSeconds?: number; revalidateAt?: number; recoveryUntil?: number } = {}): Promise<void> {
   const ttlSeconds = opts.ttlSeconds ?? BOARD_TTL;
   const expiresAt = Math.min(Date.now() + ttlSeconds * 1000, opts.expiresAt ?? Infinity);
-  const entry: Entry = { body, expiresAt };
-  ctx.waitUntil(Promise.all([
+  const entry: Entry = { body, expiresAt, revalidateAt: opts.revalidateAt, recoveryUntil: opts.recoveryUntil };
+  const pending = Promise.all([
     storeEdge(key, entry).catch(() => { console.warn("Board edge cache write unavailable"); }),
     ...(opts.edgeOnly ? [] : [writePublicKv(env.CACHE, key.kv, {
       content: body, payload: JSON.stringify(entry), expiresAt: entry.expiresAt, expirationTtl: Math.max(60, ttlSeconds),
     })
       .catch(() => { console.warn("Board KV cache write unavailable"); })]),
-  ]).then(() => {}));
+  ]).then(() => {});
+  ctx.waitUntil(pending);
+  return pending;
 }

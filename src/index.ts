@@ -31,7 +31,7 @@ import { syncCardQualityPlay } from './card-quality-play-sync';
 import { bumpOp, bumpHarborProxy } from './ops-metrics';
 import { bindMetricsDb, flushMetricsWithRetry, parseMetricsFlushMs } from './metrics-buffer';
 import { HARBOR_PROXY_PREFIX, proxyHarborApi } from './harbor-api-proxy';
-import { accountAuthRoutes, accountAuthMaintenance, syncNickname } from './account-auth';
+import { accountAuthRoutes, accountAuthMaintenance, siteSessionCookie, syncNickname } from './account-auth';
 import { snapshot } from './snapshot-cache';
 import { readCardQuality } from './card-quality';
 import { backfillCardQualityLengths } from './card-quality-backfill';
@@ -163,7 +163,7 @@ import { renderSiteManifest } from "./site-manifest";
 import { analyticsRoutes } from "./ga4";
 import { isPromoPurchasePath, promoRedirect } from './promo-links';
 
-import { qaContextRoutes, verifyQAContext, excludeQABrowser } from './qa-browser-context';
+import { qaContextRoutes, verifyQAContext, excludeQABrowser, isQABrowser } from './qa-browser-context';
 
 const app = new Hono<{ Bindings: Env; Variables: { ev: Pending } }>();
 const isPublicFeedPath = (path: string) => path === '/v1/cards' || isPublicAggregatePath(path);
@@ -329,6 +329,14 @@ app.onError(async (err, c) => {
   }
   if (ev) ev.outcome = "internal";
   console.error("unhandled error", err);
+  const shell = await siteErrorShell(c.req.raw, c.req.path, c.env);
+  if (shell) {
+    if (ev) {
+      ev.event = "page_html";
+      ev.detail = publicReadFailureDetail(err) === "public_d1_overloaded" ? "page_shell_d1_overloaded" : "page_shell_internal";
+    }
+    return shell;
+  }
   return c.json({ error: "internal error" }, 500);
 });
 
@@ -546,19 +554,68 @@ function tagFilters(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>): 
   return { tagGroups, excludeTags: names.size ? [...names] : undefined };
 }
 
-app.get("/v1/cards", async (c) => {
+type PublicBoardContext = Context<{ Bindings: Env; Variables: { ev: Pending } }>;
+type BoardModeration = Awaited<ReturnType<typeof moderationRevision>>;
+const BOARD_REVISION_MEMO_MS = 10_000;
+const BOARD_STALE_MS = 30_000;
+const BOARD_OVERLOAD_MAX_AGE_MS = 60_000;
+const boardRevisionMemo = new WeakMap<D1Database, Map<number, { readAt: number; value: BoardModeration }>>();
+const boardRefreshEnvs = new WeakSet<Env>();
+const boardRefreshes = new Set<string>();
+
+function refreshPublicBoard(c: PublicBoardContext, key: string): void {
+  // Cache API is colo-local, while this gate coordinates requests in one isolate.
+  if (boardRefreshes.has(key)) return;
+  boardRefreshes.add(key);
+  const refresh = async () => {
+    const { env } = withD1Session(c.req.raw, { ...c.env, DB: c.env.proofShadowDb ?? c.env.DB, ANALYTICS_ENABLED: "false" });
+    boardRefreshEnvs.add(env);
+    const response = await app.fetch(c.req.raw, env, c.executionCtx);
+    await response.body?.cancel();
+  };
+  c.executionCtx.waitUntil(refresh()
+    .catch(() => { console.warn("Public board refresh unavailable"); })
+    .finally(() => { boardRefreshes.delete(key); }));
+}
+
+app.get("/v1/cards", c => publicBoard(c, boardRefreshEnvs.has(c.env) ? "refresh" : "normal"));
+
+async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revision" | "refresh"): Promise<Response> {
   const now = Date.now();
   const { sort, since: sortSince, key: sortKey } = parseBoardSort(c.req.query("sort"), now);
   const period = c.req.query("period");
   const offset=clamp(c.req.query('offset'),0,10_000);
   const responseTtl = listResponseCacheTtl(c.req.url, c.env.PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS);
   const simpleFirstScreen = offset === 0 && supportsSharedFirstScreen(c.req.url);
+  const author = c.req.query("author");
+  const anonymousRecovery = responseTtl > 0 && !author && !isQABrowser(c.env) && c.req.query("nsfw") !== "1" &&
+    !c.req.header("Authorization") && !siteSessionCookie(c.req.header("Cookie"));
   const dailyRankExtension = sortKey === "day" && !period
     ? nov20RankExtension(c.env.NOV_20_DAILY_RANK_EXTENSION_MINUTES) ?? 0 : 0;
+  // Shortening the response TTL to its previous value also restores live revision reads.
+  const tieredCache = responseTtl > 60 && anonymousRecovery;
+  const rawDb = c.env.proofShadowDb ?? c.env.DB;
+  const memo = tieredCache && mode === "normal" ? boardRevisionMemo.get(rawDb)?.get(dailyRankExtension) : undefined;
+  const recentRevision = memo && now >= memo.readAt && now - memo.readAt < BOARD_REVISION_MEMO_MS
+    ? { ...memo.value, timing: "moderation;desc=memo" } : null;
   // Viewer access is checked on every request, including cache hits.
-  const readModeration = () => moderationRevision(c, dailyRankExtension ? now : undefined);
+  const readModeration = async () => {
+    const value = await moderationRevision(c, dailyRankExtension ? now : undefined);
+    if (tieredCache) {
+      const revisions = boardRevisionMemo.get(rawDb) ?? new Map();
+      const previous = revisions.get(dailyRankExtension);
+      if (!previous || value.revision > previous.value.revision || (value.revision === previous.value.revision && now >= previous.readAt)) {
+        revisions.set(dailyRankExtension, { readAt: now, value });
+        boardRevisionMemo.set(rawDb, revisions);
+      }
+    }
+    return value;
+  };
   // Start cacheable reads at the primary's revision bookmark before rebuilding the page.
-  const firstRevision = responseTtl ? await readModeration() : null;
+  const firstRevision = responseTtl ? recentRevision ?? await readModeration().catch((error: unknown) => {
+    if (mode !== "refresh" && anonymousRecovery && error instanceof Error && publicReadFailureDetail(error) === "public_d1_overloaded") return error;
+    throw error;
+  }) : null;
   const accessStarted = performance.now();
   let accessMs = 0;
   const [allowNsfw, moderation] = await Promise.all([
@@ -567,6 +624,33 @@ app.get("/v1/cards", async (c) => {
   ]);
   const limit=Math.max(1,clamp(c.req.query('limit'),24,100));
   const position=await publicPosition(c.env,c.req.url,offset,allowNsfw);
+  // Author filters still need to resolve the author's public handle.
+  const zone = author ? undefined : parseZone(c.req.query("zone"));
+  const filters = tagFilters(c);
+  if (!filters) {
+    if (moderation instanceof Error) throw moderation;
+    return c.json({ error: "too_many_tags" }, 400);
+  }
+  const { tagGroups, excludeTags } = filters;
+  const keyScope = {
+    locale: lang(c), sort: sortKey, limit, zone, author: author || undefined, period: period || undefined,
+    tagGroups, excludeTags, rating: maxRatingOf(c),
+  };
+  const recoveryKey = () => verifiedListKey(c.req.url, "last-verified", keyScope);
+  if (moderation instanceof Error) {
+    if (allowNsfw || position.raw !== 0) throw moderation;
+    const started = performance.now();
+    const pointer = await readBoardCache(c.env, c.executionCtx, await recoveryKey(), true);
+    if (!pointer || !/^\d+$/.test(pointer.body) || !Number.isSafeInteger(Number(pointer.body))) throw moderation;
+    const verified = await verifiedListKey(c.req.url, Number(pointer.body), keyScope);
+    const cached = await readBoardCache(c.env, c.executionCtx, verified, true);
+    if (!cached?.recoveryUntil || cached.recoveryUntil <= Date.now()) throw moderation;
+    const body = await bindCachedFirstPage(c.env, cached.body, position.binding);
+    if (body === null || cached.recoveryUntil <= Date.now()) throw moderation;
+    note(c, { event: "list", outcome: body.startsWith('{"items":[]}') ? "empty" : "ok",
+      detail: "first_screen_d1_overload_fallback", sortKey, offset, zoneScope: c.req.query("zone") === "all" ? "all" : "current" });
+    return boardResponse(body, false, cached.layer, `verified-cache;dur=${(performance.now() - started).toFixed(1)}`);
+  }
   const periods: Record<string, number> = { week: 7, month: 30, quarter: 90, year: 365 };
   const since = period && Object.hasOwn(periods, period) ? now - periods[period] * 86_400_000 : sortSince;
   const nov19OutageExposure = moderation.outageStartedAt !== null &&
@@ -579,21 +663,16 @@ app.get("/v1/cards", async (c) => {
     ? Math.max(0, now - moderation.nov20PartialReexposureStartedAt)
     : undefined;
   // author 是作者的本站公開 ID（members.handle），不是上游的數字 ID。沒這個人就是空榜。
-  const author = c.req.query("author");
   // 語區是榜單的必要條件，不帶就給中文——不做「全部語言混在一起」的總榜。
   // 兩個例外：作者主頁（看一個人的作品時語言不是篩選條件）、搜尋頁明說 zone=all。
-  const zone = author ? undefined : parseZone(c.req.query("zone"));
   const authorMemberId = author ? ((await memberByHandle(c.env.DB, author)) ?? "") : undefined;
 
-  const filters = tagFilters(c);
-  if (!filters) return c.json({ error: "too_many_tags" }, 400);
-  const { tagGroups, excludeTags } = filters;
   const source = {
     zone,
     q: c.req.query("q")?.trim() || undefined,
     tagGroups,
     excludeTags,
-    maxRating: maxRatingOf(c),
+    maxRating: keyScope.rating,
     fandom: c.req.query("fandom")?.trim() || undefined,
     authorMemberId,
     allowNsfw,
@@ -621,33 +700,46 @@ app.get("/v1/cards", async (c) => {
   const legacyFirstScreenDetail = firstScreen && !sharedFirstScreen ? "first_screen_legacy" : undefined;
   const verifiedKey = responseTtl > 0 && position.raw === 0 && !allowNsfw &&
     !nov19OutageExposure && !nov20OutageReexposure && nov20PartialReexposureElapsed === undefined
-    ? await verifiedListKey(c.req.url, moderation.revision, {
-      locale: lang(c), sort: sortKey, limit, zone, author: author || undefined, period: period || undefined,
-      tagGroups, excludeTags, rating: source.maxRating,
-    }) : null;
+    ? await verifiedListKey(c.req.url, moderation.revision, keyScope) : null;
+  const storeVerifiedPage = async (body: string) => {
+    if (!verifiedKey) return;
+    const revalidateAt = now + responseTtl * 1000;
+    const recoveryUntil = anonymousRecovery ? Math.min(revalidateAt, now + BOARD_OVERLOAD_MAX_AGE_MS) : undefined;
+    const expiry = { edgeOnly: true, expiresAt: revalidateAt + (tieredCache ? BOARD_STALE_MS : 0), revalidateAt, recoveryUntil };
+    const saved = writeBoardCache(c.env, c.executionCtx, verifiedKey, body, expiry);
+    // Only a verified anonymous page can seed the local overload recovery pointer.
+    if (recoveryUntil !== undefined) writeBoardCache(c.env, c.executionCtx, await recoveryKey(), String(moderation.revision), {
+      edgeOnly: true, expiresAt: recoveryUntil,
+    });
+    if (mode === "refresh") await saved;
+  };
   const firstScreenDetail = verifiedKey ? "first_screen_response_miss" : legacyFirstScreenDetail;
-  if (verifiedKey) {
+  if (verifiedKey && mode !== "refresh") {
     const started = performance.now();
     const cached = await readBoardCache(c.env, c.executionCtx, verifiedKey, true);
-    if (cached) {
+    const stale = cached?.revalidateAt !== undefined && cached.revalidateAt <= now;
+    if (cached && (!stale || tieredCache)) {
       const body = await bindCachedFirstPage(c.env, cached.body, position.binding);
       if (body !== null) {
+        if (stale) refreshPublicBoard(c, verifiedKey.edge.url);
         note(c, { event: "list", outcome: body.startsWith('{"items":[]}') ? "empty" : "ok",
-          detail: "first_screen_response_hit", sortKey, offset, zoneScope: c.req.query("zone") === "all" ? "all" : "current" });
+          detail: stale ? "first_screen_response_stale" : "first_screen_response_hit", sortKey, offset, zoneScope: c.req.query("zone") === "all" ? "all" : "current" });
         return boardResponse(body, false, cached.layer,
-          `${moderation.timing}, access;dur=${accessMs.toFixed(1)}, verified-cache;dur=${(performance.now() - started).toFixed(1)}`);
+          `${moderation.timing}, access;dur=${accessMs.toFixed(1)}, verified-cache;${stale ? "desc=stale;" : ""}dur=${(performance.now() - started).toFixed(1)}`);
       }
     }
   }
+  // A memoized revision can select a hit. It cannot authorize a new response.
+  if (recentRevision) return publicBoard(c, "fresh-revision");
   const cacheKey = await boardKey(c.req.url, moderation.revision, allowNsfw, lang(c), undefined, outage, sharedFirstScreen);
   const cacheStarted = performance.now();
-  const hit = sort === "random" ? null : await readBoardCache(c.env, c.executionCtx, cacheKey);
+  const hit = sort === "random" || mode === "refresh" ? null : await readBoardCache(c.env, c.executionCtx, cacheKey);
   const timing = `${moderation.timing}, access;dur=${accessMs.toFixed(1)}, cache;dur=${(performance.now() - cacheStarted).toFixed(1)}`;
   const cachedCandidates=hit?parsePublicCandidates(hit.body):null;
   if (hit&&cachedCandidates) {
     let socialLayer='none';
     const body=JSON.stringify({...await publicCandidatePage(c.env,cachedCandidates,position,{limit,offset,lang:lang(c),allowNsfw,ctx:c.executionCtx,onSocial:layer=>{socialLayer=layer;}},source),sort:sortKey});
-    if (verifiedKey) writeBoardCache(c.env,c.executionCtx,verifiedKey,body,{edgeOnly:true,expiresAt:now+responseTtl*1000});
+    await storeVerifiedPage(body);
     // 快取命中一樣是一次瀏覽行為；結果數這條路上沒有，但空不空看得出來——不標的話中間件會把每次命中都記成 ok，空結果率就偏低
     const q0 = c.req.query("q")?.trim();
     note(c, {
@@ -682,10 +774,10 @@ app.get("/v1/cards", async (c) => {
     outcome: page.items.length ? "ok" : "empty",
   });
   const body=JSON.stringify({...page,sort:sortKey});
-  if (verifiedKey) writeBoardCache(c.env,c.executionCtx,verifiedKey,body,{edgeOnly:true,expiresAt:now+responseTtl*1000});
+  await storeVerifiedPage(body);
   if (sort !== "random") writeBoardCache(c.env,c.executionCtx,cacheKey,JSON.stringify(candidates));
   return boardResponse(body, allowNsfw, "origin", `${timing}, query;dur=${(performance.now() - queryStarted).toFixed(1)}, social;desc=${socialLayer}`);
-});
+}
 
 /**
  * 類型列每顆籤後面的張數（catalogTagCounts）與分級選單各級的張數（ratingCounts，不套分級本身）：條件跟榜單一樣，快取也走榜單那一套
@@ -2784,6 +2876,23 @@ const SITE_ROUTE_LOCALE = /^\/(zh-Hans|en|ja|ko)(?:\/|$)/;
 const SITE_API_PATH = /^\/(?:v1|api)(?:\/|$)/;
 const SITE_PLAY_PATH = /^(?:\/(?:zh-Hans|en|ja|ko))?\/play(?:\/|$)/;
 const SITE_STATIC_PATH = /^\/(?:assets|icons|mascot|og|sandbox)(?:\/|$)|\.[a-z0-9]{1,8}$/i;
+const SITE_NON_SPA_PATH = /^\/(?:auth|hh-api|internal|go|metrics)(?:\/|$)/;
+
+async function siteErrorShell(request: Request, path: string, env: Env): Promise<Response | null> {
+  const url = new URL(request.url);
+  if (request.method !== "GET" || !request.headers.get("Accept")?.includes("text/html") ||
+      !siteRootOf(url.hostname) || SITE_API_PATH.test(path) ||
+      SITE_STATIC_PATH.test(path) || SITE_NON_SPA_PATH.test(path)) return null;
+  try {
+    const shell = await env.ASSETS.fetch(new Request(new URL("/", url)));
+    if (!shell.ok || !shell.headers.get("Content-Type")?.includes("text/html")) return null;
+    const response = noindexShell(shell, 503);
+    response.headers.set("Retry-After", "5");
+    return response;
+  } catch {
+    return null;
+  }
+}
 
 /**
  * 靜態檔：先問資源層（當前版），找不到才回退到 ASSET_ARCHIVE（舊部署的 hash 檔，deploy 時歸檔、30 天到期）。

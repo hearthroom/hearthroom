@@ -12,6 +12,7 @@ import {workPolicyGateway} from '../src/work-policy';
 import {hostGateway} from '../src/hosting';
 import {HttpError,type Env} from '../src/types';
 import {authorLine} from '../src/head';
+import {verifiedListKey,writeBoardCache} from '../src/board-cache';
 
 beforeEach(async () => { await resetDb(); vi.spyOn(scoreGateway, 'read').mockResolvedValue({ eligible: true, turns: 6, credits: '0', requiredTurns: 6, paidTurns: 3, requiredCredits: '500' }); });
 afterEach(()=>{vi.restoreAllMocks();restoreUpstream();});
@@ -416,6 +417,98 @@ it.each(['private','delete','expiry'] as const)('reuses a verified public first 
  expect(await (await fetchList()).json()).toMatchObject({items:[]});
 });
 
+
+it('memoizes the primary revision briefly and refreshes an expired first page once in the background',async()=>{
+ const {work}=await managedFixture();
+ const {current,network}=providerFixture('public');
+ const now=Date.now();
+ const clock=vi.spyOn(Date,'now').mockReturnValue(now);
+ const {db,queries}=recordD1(env.DB);
+ const vars={PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS:'300'};
+ const url='https://board-refresh.test/v1/cards?zone=zh&sort=day&offset=0&lang=zh';
+ const first=await request(url,undefined,{},db,vars);
+ expect(first.status).toBe(200);
+ const payload=await first.json();
+ expect(await (await request(url,undefined,{},db,vars)).json()).toEqual(payload);
+ expect(queries.filter(sql=>sql.includes('FROM moderation_clock'))).toHaveLength(1);
+ expect(network).toHaveBeenCalledTimes(1);
+ clock.mockReturnValue(now+299_000);
+ expect((await request(url,undefined,{},db,vars)).headers.get('Server-Timing')).toContain('verified-cache;');
+ expect(network).toHaveBeenCalledTimes(1);
+ clock.mockReturnValue(now+300_000);
+ const contexts=[createExecutionContext(),createExecutionContext()];
+ const responses=await Promise.all(contexts.map(ctx=>worker.fetch(new Request(url),{...env,...vars,DB:db,HOSTING_SERVICE_KEY:'fixture-issuer'},ctx)));
+ for(const response of responses){
+  expect(response.status).toBe(200);
+  expect(response.headers.get('Server-Timing')).toContain('verified-cache;desc=stale');
+  expect(await response.json()).toEqual(payload);
+ }
+ await Promise.all(contexts.map(waitOnExecutionContext));
+ expect(network).toHaveBeenCalledTimes(2);
+ const refreshed=await request(url,undefined,{},db,vars);
+ expect(refreshed.headers.get('Server-Timing')).toContain('verified-cache;dur=');
+ expect(network).toHaveBeenCalledTimes(2);
+ current.access='private';
+ await env.DB.prepare("UPDATE managed_work_access SET access='private' WHERE work_id=?").bind(work).run();
+ clock.mockReturnValue(now+309_999);
+ expect(await (await request(url,undefined,{},db,vars)).json()).toEqual(payload);
+ clock.mockReturnValue(now+310_000);
+ expect(await (await request(url,undefined,{},db,vars)).json()).toMatchObject({items:[]});
+});
+
+it('uses an unexpired verified guest first page when the moderation read is overloaded',async()=>{
+ const {source,work}=await managedFixture();
+ const {current,network}=providerFixture('public');
+ const started=Date.now();
+ const clock=vi.spyOn(Date,'now').mockReturnValue(started);
+ const vars={PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS:'60'};
+ const url='https://overload-board.test/v1/cards?zone=zh&sort=day&offset=0&lang=zh';
+ const initial=await request(url,undefined,{},env.DB,vars);
+ expect(initial.status).toBe(200);
+ const body=await initial.json<{items:unknown[]}>();
+ expect(body.items).toHaveLength(1);
+ // The primary refuses the moderation read, but other queries remain observable.
+ const db=new Proxy(env.DB,{get(target,key){
+  if(key==='withSession')return undefined;
+  if(key==='prepare')return (sql:string)=>{
+   if(sql.includes('FROM moderation_clock'))throw new Error('D1_ERROR: database admission failed (7429)');
+   return target.prepare(sql);
+  };
+  const value=Reflect.get(target,key);
+  return typeof value==='function'?value.bind(target):value;
+ }});
+ const {vars:events,captured}=capturePublicReadEvents();
+ clock.mockReturnValue(started+59_000);
+ const saved=await request(url,undefined,{},db,{...vars,...events});
+ expect(saved.status).toBe(200);
+ expect(saved.headers.get('Server-Timing')).toContain('verified-cache;');
+ expect(saved.headers.get('X-Adult-Content')).toBe('0');
+ expect(await saved.json()).toEqual(body);
+ expect(captured()).toEqual([['/v1/cards',200,'first_screen_d1_overload_fallback']]);
+ expect(network).toHaveBeenCalledTimes(1);
+ const revision=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
+ const key=await verifiedListKey(url,revision!,{locale:'zh',sort:'day',limit:24,zone:'zh',tagGroups:[]});
+ const storageCtx=createExecutionContext();
+ // A delayed write can replace the page under the same revision, but it cannot inherit another write's recovery window.
+ await writeBoardCache(env,storageCtx,key,JSON.stringify(body),{edgeOnly:true,expiresAt:started+300_000,recoveryUntil:started+58_000});
+ await waitOnExecutionContext(storageCtx);
+ expect((await request(url,undefined,{},db,vars)).status).toBe(500);
+ for(const [path,token,headers] of [
+  [url.replace('offset=0','offset=24'),undefined,{}],
+  [url+'&hide=story',undefined,{}],
+  [url,'signed-in',{}],
+  [url,undefined,{Cookie:'__Host-hr-session=expired-session'}],
+ ] as const){
+  expect((await request(path,token,{headers},db,vars)).status).toBe(500);
+ }
+ clock.mockReturnValue(started+60_000);
+ expect((await request(url,undefined,{},db,vars)).status).toBe(500);
+ current.access='private';
+ await env.DB.prepare("UPDATE managed_work_access SET access='private' WHERE work_id=?").bind(work).run();
+ expect((await request('/v1/cards/'+source,undefined,{},env.DB,vars)).status).toBe(404);
+ expect(await (await request(url,undefined,{},env.DB,vars)).json()).toMatchObject({items:[]});
+});
+
 it('serves tag counts across visibility changes until their own TTL, then proves again',async()=>{
  await aggregateFixture(1);
  const {current,network}=providerFixture('public');
@@ -813,6 +906,32 @@ it('requires an adult shortcut credential for unlisted latest-source metadata an
  expect(response.headers.get('Cache-Control')).toContain('no-store');expect(response.headers.get('X-Robots-Tag')).toContain('noindex');
  current.access='private';
  expect((await request(`/v1/cards/${source}/manifest.webmanifest?k=${encodeURIComponent(key)}`)).status).toBe(404);
+});
+
+it.each(['D1_ERROR: database admission failed (7429)','Unclassified page failure'])('serves a recoverable shell for a card document when SEO reads fail (%s)',async message=>{
+ const db=new Proxy(env.DB,{get(target,key){
+  if(key==='withSession')return undefined;
+  if(key==='prepare')return (sql:string)=>{
+   if(sql.includes('FROM card_numbers WHERE num='))throw new Error(message);
+   return target.prepare(sql);
+  };
+  const value=Reflect.get(target,key);
+  return typeof value==='function'?value.bind(target):value;
+ }});
+ const {vars,captured}=capturePublicReadEvents();
+ const headers={Accept:'text/html,application/xhtml+xml'};
+ const page=await request('https://sukisuki.ai/en/cards/100254',undefined,{headers},db,vars);
+ expect(page.status).toBe(503);
+ expect(page.headers.get('Content-Type')).toContain('text/html');
+ expect(page.headers.get('Cache-Control')).toBe('private, no-store');
+ expect(page.headers.get('X-Robots-Tag')).toContain('noindex');
+ expect(await page.text()).toContain('<html');
+ expect(captured().map(event=>event.slice(1))).toEqual([[503,message.includes('7429')?'page_shell_d1_overloaded':'page_shell_internal']]);
+ for(const path of ['/v1/cards/100254','/%76%31/cards/100254']){
+  const api=await request('https://sukisuki.ai'+path,undefined,{headers},db);
+  expect(api.status).toBe(500);
+  expect(await api.json()).toEqual({error:'internal error'});
+ }
 });
 
 it.each(['offline','missing','wrongWork'] as const)('does not emit positive HTML metadata on %s authority',async mode=>{

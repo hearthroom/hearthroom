@@ -19,6 +19,9 @@ type AuthContext={Bindings:Env;Variables:{ev:Pending;authFunnel:AuthFunnelDimens
 type C = Context<AuthContext>;
 const DAY=86400000, ATTEMPT_TTL=10*60000, SESSION_IDLE=30*DAY, SESSION_MAX=180*DAY, SESSION_TOUCH=DAY;
 const SESSION='__Host-hr-session', FLOW='__Host-hr-auth';
+export function siteSessionCookie(header: string | undefined): string | undefined {
+  return header?.split(';').map(cookie => cookie.trim()).find(cookie => cookie.startsWith(SESSION+'='))?.slice(SESSION.length+1);
+}
 const ROUTE_SOURCE='__Host-hr-route-source', ROUTE_TARGET='__Host-hr-route-target', ROUTE_TTL=60000;
 // profile.write：把本站的顯示名稱寫回 Harbor 當暱稱（見 syncNickname）。加這項之前，Harbor 那邊的固定客戶端要先登記它，
 // 否則授權請求會因為超出客戶端的範圍被拒。
@@ -150,7 +153,7 @@ export async function siteSessionReader(c:{env:Env;req:{header:(k:string)=>strin
     if(c.env.AUTH_ENABLED!=='true')return null;
     const origin=new URL(c.req.url).origin;
     if(!origins(c.env).includes(origin))return null;
-    const raw=(c.req.header('Cookie')||'').split(';').map(s=>s.trim()).find(s=>s.startsWith(SESSION+'='))?.slice(SESSION.length+1);
+    const raw=siteSessionCookie(c.req.header('Cookie'));
     if(!raw)return null;
     // 歸屬的判斷跟 connectedMemberId 一樣：連結覆寫優先，沒有才用原始身分
     const row=await c.env.DB.prepare(`SELECT s.token_hash,s.external_id,s.member_id,m.country_region,m.show_nsfw,m.age_verified_at,m.adult_consent_version,m.account_class,m.test_generation
