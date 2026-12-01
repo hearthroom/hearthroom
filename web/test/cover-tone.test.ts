@@ -1,7 +1,7 @@
 import { afterEach, expect, it } from "vitest";
-import { createApp, nextTick } from "vue";
+import { createApp, effectScope, nextTick } from "vue";
 import { i18n } from "../src/lib/i18n";
-import { coverCrop, rememberedTone, rememberTone, toneFromPixels } from "../src/lib/cover-tone";
+import { coverCrop, rememberedTone, rememberTone, toneFromPixels, useCoverTone } from "../src/lib/cover-tone";
 import CoverReveal from "../src/components/CoverReveal.vue";
 
 /** w×h 的 RGBA 圖；fill(x, y) 回傳 sRGB 0–255 灰階 */
@@ -51,6 +51,20 @@ it("remembers the tone per cover address across visits", () => {
   rememberTone("https://fixture.test/b.webp", null);
   expect(rememberedTone("https://fixture.test/a.webp")).toBe("light");
   expect(rememberedTone("https://fixture.test/b.webp")).toBeNull();
+});
+
+it("picks up a tone another tile already sampled for the same cover", () => {
+  const url = "https://fixture.test/shared.webp";
+  const scope = effectScope();
+  scope.run(() => {
+    const first = useCoverTone(() => url);
+    expect(first.tone.value).toBeNull();
+    // Another tile with the same cover finished sampling first.
+    rememberTone(url, "light");
+    first.sample({ currentTarget: document.createElement("img") } as unknown as Event);
+    expect(first.tone.value).toBe("light");
+  });
+  scope.stop();
 });
 
 it("switches the reveal caption glass by tone and defaults to the deeper glass", async () => {

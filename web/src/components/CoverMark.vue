@@ -93,7 +93,7 @@ function again() {
 .cover-mark figcaption { font-size: 12px; color: var(--text-2); margin-bottom: var(--s-1); }
 .cover-mark img, .cover-mark__art { display: block; width: 112px; max-width: 100%; aspect-ratio: 3/4; object-fit: cover; border-radius: var(--r-sm); background: var(--surface-2); }
 .cover-mark__art { position: relative; overflow: hidden; container-type: inline-size; }
-.cover-mark__art--blurred img { filter: blur(3.5cqw) saturate(1.2); transform: scale(1.06); }
+.cover-mark__art--blurred img { filter: blur(max(3.5cqw, 4px)) saturate(1.2); transform: scale(1.06); }
 .cover-mark__reason { display: grid; gap: var(--s-2); }
 .cover-mark p { margin: 0; }
 .cover-mark > .btn { justify-self: start; }

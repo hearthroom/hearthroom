@@ -90,9 +90,12 @@ function sampleImage(img: HTMLImageElement): CoverTone | undefined {
     ctx.drawImage(img, crop.sx, crop.sy, crop.sw, crop.sh, 0, 0, w, h);
     return toneFromPixels(ctx.getImageData(0, 0, w, h).data, w, h);
   } catch {
+    // 跨網域讀不到像素：這個網域上每張封面都一樣，之後不再白畫
+    pixelsBlocked = true;
     return undefined;
   }
 }
+let pixelsBlocked = false;
 
 /** 以封面網址為鍵記在 localStorage：下次進站不用先閃一下加深玻璃再換。換圖網址就變，自然重算 */
 const STORE_KEY = "hearthroom:cover-tone";
@@ -144,7 +147,10 @@ export function useCoverTone(src: () => string) {
   function sample(event: Event) {
     const img = event.currentTarget as HTMLImageElement | null;
     const url = src();
-    if (!img || !url || rememberedTone(url) !== undefined) return;
+    if (!img || !url || pixelsBlocked) return;
+    // 同一張封面另一張卡已經算好了：直接用，兩張卡的玻璃才會一致
+    const known = rememberedTone(url);
+    if (known !== undefined) { tone.value = known; return; }
     idle(() => {
       if (src() !== url || !img.isConnected) return;
       const result = sampleImage(img);

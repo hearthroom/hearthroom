@@ -165,7 +165,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
 
 .tile { border-radius: var(--r-md); overflow: hidden; background: var(--surface); box-shadow: 0 0 0 1px var(--line); }
 .tile__cover--sensitive { position: relative; overflow: hidden; container-type: inline-size; }
-.tile__cover--sensitive img { width: 100%; height: 100%; object-fit: cover; filter: blur(3.5cqw) saturate(1.2); transform: scale(1.06); }
+.tile__cover--sensitive img { width: 100%; height: 100%; object-fit: cover; filter: blur(max(3.5cqw, 4px)) saturate(1.2); transform: scale(1.06); }
 .tile__cover { aspect-ratio: 3 / 4; background: var(--surface-2) center / cover; }
 .tile__text { display: grid; gap: 8px; padding: 10px; }
 .tile__name { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
