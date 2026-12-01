@@ -1,11 +1,12 @@
 import { env } from 'cloudflare:test';
 import { expect, it } from 'vitest';
-import { catalogTagCounts, getCard, getPublicCard, upsertCard } from '../src/cards';
+import { catalogTagCounts, decorateCardRows, getCard, getPublicCard, upsertCard } from '../src/cards';
 import { saveScope } from '../src/saves';
 import { resetDb, role } from './helpers';
 
 function withPlans() {
   const plans: string[][] = [];
+  const reads: number[] = [];
   const db = {
     prepare(sql: string) {
       return {
@@ -16,14 +17,14 @@ function withPlans() {
             plans.push(result.results.map(row => row.detail));
           }
           return {
-            async first() { await explain(); return stmt.first(); },
-            async all() { await explain(); return stmt.all(); },
+            async first() { await explain(); const result = await stmt.all(); reads.push(result.meta.rows_read); return result.results[0] ?? null; },
+            async all() { await explain(); const result = await stmt.all(); reads.push(result.meta.rows_read); return result; },
           };
         },
       };
     },
   } as unknown as D1Database;
-  return { db, plans };
+  return { db, plans, reads };
 }
 
 it.each([
@@ -95,4 +96,29 @@ it('keeps the distinct approval and replica readiness rules for historical versi
   expect(await getCard(env.DB, 'primary-old', 'lunatalk')).toBeNull();
   expect(await getCard(env.DB, 'primary-draft')).toBeNull();
   expect(await getCard(env.DB, 'ready-replica')).toBeNull();
+});
+
+
+it('hydrates single and captured card rows with one version lookup per card', async () => {
+  await resetDb();
+  const versioned = await upsertCard(env.DB, role({ roleId: 'versioned' }), 10);
+  const legacy = await upsertCard(env.DB, role({ roleId: 'unversioned' }), 20);
+  await env.DB.prepare(`INSERT INTO hosting_versions
+    (version_id,work_id,member_id,operation_id,source_role_id,provider,card_id,state,created_at,published_at,update_kind,update_note)
+    VALUES ('presentation-version','w','m','op','versioned','harbor',?,'approved',30,40,'minor','test note')`).bind(versioned.id).run();
+  await env.DB.prepare("UPDATE cards SET approved_version_id='presentation-version' WHERE id=?").bind(versioned.id).run();
+
+  const { db, plans, reads } = withPlans();
+  const single = await getCard(db, versioned.id);
+  const older = await getCard(db, legacy.id);
+  expect(single).toMatchObject({ id: versioned.id, updated_at: 40, update_kind: 'minor', update_note: 'test note' });
+  expect(older).toMatchObject({ id: legacy.id, updated_at: 20, update_kind: null, update_note: null });
+  // The projection uses the captured publication, even if the underlying card changes.
+  await env.DB.prepare('UPDATE cards SET approved_version_id=NULL WHERE id=?').bind(versioned.id).run();
+  expect(await decorateCardRows(db, [single!, older!])).toEqual([single, older]);
+
+  console.log('Card presentation reads and plans', reads, plans);
+  for (const plan of plans) {
+    expect(plan.filter(line => /SEARCH .*sqlite_autoindex_hosting_versions_1.*version_id=/.test(line))).toHaveLength(1);
+  }
 });
