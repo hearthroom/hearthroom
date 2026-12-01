@@ -479,6 +479,8 @@ describe("本站登入 cookie 直接放行單卡", () => {
     const data = JSON.parse(/<script id="board-inline" type="application\/json">([\s\S]*?)<\/script>/.exec(html)![1]!);
     expect(data.page.adult).toBe(true);
     expect(data.page.items.map((i: { sourceRoleId: string }) => i.sourceRoleId).sort()).toEqual(["role-adult", "role-safe"]);
+    // 類型張數只替沒登入的人放：登入的人的開關與隱藏類型由前端帶著自己讀
+    expect(data.counts).toBeUndefined();
     expect(res.headers.get("Cache-Control")).toBe("private, no-store");
   });
 
