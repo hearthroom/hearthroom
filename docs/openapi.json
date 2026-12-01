@@ -22853,7 +22853,7 @@
           {
             "in": "query",
             "name": "trialWorkshopId",
-            "description": "Require the conversation to be the signed-in DLC author’s trial of this draft. Trial writes support package switches only.",
+            "description": "Require the conversation to be the signed-in DLC author’s trial of this draft. The author can switch packages or the whole trial DLC.",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -22871,7 +22871,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Current settings for the owned conversation."
+            "description": "Current settings for the owned conversation. An author’s matching trial response includes canToggleTrialDlc when whole-DLC switching is available."
           },
           "404": {
             "description": "Conversation unavailable."
@@ -22895,7 +22895,7 @@
           {
             "in": "query",
             "name": "trialWorkshopId",
-            "description": "Require the conversation to be the signed-in DLC author’s trial of this draft. Trial writes support package switches only.",
+            "description": "Require the conversation to be the signed-in DLC author’s trial of this draft. The author can switch packages or the whole trial DLC.",
             "schema": {
               "type": "string",
               "format": "uuid"
@@ -22994,7 +22994,7 @@
         },
         "responses": {
           "200": {
-            "description": "Settings after the write."
+            "description": "Settings after the write. An author’s matching trial response includes canToggleTrialDlc when whole-DLC switching is available."
           },
           "409": {
             "description": "The settings changed elsewhere."
