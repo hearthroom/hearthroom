@@ -88,7 +88,7 @@ it("keeps the public author filter on a warm first screen and preserves its curs
   expect(next.body).toMatchObject({ items: [{ name: "First" }], hasNext: false });
 });
 
-it("bypasses the shared projection after the primary 5s settings memo expires", async () => {
+it("bypasses the shared projection after the primary 60s settings memo expires", async () => {
   const time = vi.spyOn(Date, "now").mockReturnValue(1_800_000_000_000);
   await toggle(true);
   await upsertCard(env.DB, role({ roleId: "projection-1", authorNumId: 11 }), 1, { status: "approved" });
@@ -97,6 +97,8 @@ it("bypasses the shared projection after the primary 5s settings memo expires", 
   expect((await fetchBoard("?zone=all&sort=new&limit=2", db)).layer).toBe("edge");
 
   await toggle(false);
-  time.mockReturnValue(1_800_000_005_001);
+  time.mockReturnValue(1_800_000_059_999);
+  expect((await fetchBoard("?zone=all&sort=new&limit=3", db)).layer).toBe("edge");
+  time.mockReturnValue(1_800_000_060_000);
   expect((await fetchBoard("?zone=all&sort=new&limit=3", db)).layer).toBe("origin");
 });

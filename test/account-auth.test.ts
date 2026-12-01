@@ -2,7 +2,7 @@ import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import worker from '../src/index';
 import { upstream } from '../src/upstream';
-import { resetDb } from './helpers';
+import { recordD1, resetDb } from './helpers';
 import { accountAuthMaintenance, openAuth, sealAuth } from '../src/account-auth';
 import { ADULT_CONSENT_VERSION } from '../shared/adult-consent';
 
@@ -505,6 +505,17 @@ it('identifies signed-in readers by the site session instead of asking the provi
   cookies=saved;expect((await request('logout',{})).status).toBe(200);cookies=saved;fetchMe.mockClear();
   await member('/v1/review/me',token);
   expect(fetchMe).toHaveBeenCalledTimes(1);
+});
+it('uses the current session owner for a signed-in member read',async()=>{
+  providers();await login('harbor',22);
+  const token=(await (await request('token',{provider:'harbor'})).json() as any).accessToken;
+  const {db,queries}=recordD1(env.DB);
+  const result=await worker.fetch(new Request(origin+'/v1/review/me',{headers:{
+    Cookie:cookieHeader(),Authorization:`Bearer ${token}`,'X-Provider':'harbor',
+  }}),{...authEnv(),DB:db},context);
+  expect(result.status).toBe(200);
+  expect(queries.some(sql=>sql.includes('FROM account_sessions s'))).toBe(true);
+  expect(queries.filter(sql=>sql.includes('SELECT id, handle, display_name,account_class'))).toHaveLength(0);
 });
 it('does not name a member after the handle when the reader was identified by the site session',async()=>{
   providers();await login('harbor',22);

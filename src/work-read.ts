@@ -136,7 +136,7 @@ export async function filterPublicRows<T extends PublicVisibilityRow>(env:Env,ro
 }
 async function publicRows<T extends PublicVisibilityRow>(env:Env,rows:T[],preloadedExcluded?:ReadonlySet<string>,restartRetry?:RestartRetry,joinedPolicies?:ReadonlyMap<string,PublicVisibilityPolicy>):Promise<{rows:T[];checked:boolean}>{
  if(rows.length>WORK_READ_BUDGET)throw new HttpError(503,'visibility_read_budget_exceeded');
- const hidden=await testCardIdsForRows(env.DB,rows,preloadedExcluded);
+ const hidden=await testCardIdsForRows(env.DB,rows,preloadedExcluded,env.proofShadowDb);
  rows=rows.filter(r=>!hidden.has(String(r.id)));
  const local=joinedPolicies??await localWorkPolicies(env,rows);
  const candidates=rows.filter(row=>{
@@ -325,7 +325,7 @@ export async function currentCardsAccess(env:Env,rows:CardRow[],surface:Visibili
 async function cardsAccess(env:Env,rows:CardRow[]):Promise<Map<string,CurrentCardAccess>>{
  const policies=await localWorkPolicies(env,rows),out=new Map<string,CurrentCardAccess>();
  const candidates:CardRow[]=[];
- const hidden=await testCardIdsForRows(env.DB,rows);
+ const hidden=await testCardIdsForRows(env.DB,rows,undefined,env.proofShadowDb);
  for(const row of rows){
   if(hidden.has(String(row.id))){out.set(String(row.id),{managed:true,access:'private',reachable:false,indexable:false,shareRoleId:''});continue;}
   const p=policies.get(row.source_role_id);

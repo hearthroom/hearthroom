@@ -345,14 +345,7 @@ export async function viewerAllowsNsfw(
       return guestAllowsNsfw(await guestAdult(c));
     }
     const me = await requestIdentity(c, bearer, provider);
-    // Viewing is read-only. Resolve linked identities and current preferences in one D1 trip;
-    // a member who has never signed in cannot already have opted into adult content.
-    const member = await c.env.DB.prepare(`
-      SELECT country_region, show_nsfw, age_verified_at, adult_consent_version FROM members WHERE id = COALESCE(
-        (SELECT owner_member_id FROM member_connections WHERE provider=? AND external_id=?),
-        (SELECT member_id FROM member_identities WHERE provider=? AND external_id=?)
-      )`).bind(provider, String(me.accountNumId), provider, String(me.accountNumId))
-      .first<{ country_region:string|null; show_nsfw: number; age_verified_at: number | null; adult_consent_version: number | null }>();
+    const member = await memberReadPreferences(c, provider, me.accountNumId);
     return member?.country_region !== 'CN' && member?.show_nsfw === 1 && member.age_verified_at !== null && member.adult_consent_version === ADULT_CONSENT_VERSION;
   } catch {
     return false;
@@ -384,7 +377,7 @@ type Identity = Awaited<ReturnType<typeof upstream.fetchMe>>;
 // The context is unique to a request. Even rejected authentication is shared only here.
 const identities = new WeakMap<Ctx, Promise<Identity>>();
 /** 由本站 session 認出來的身分：沒有供應商那邊的暱稱與頭像。 */
-const sessionIdentities = new WeakSet<Identity>();
+const sessionIdentities = new WeakMap<Identity, NonNullable<Awaited<ReturnType<typeof siteSessionIdentity>>>>();
 export function requestIdentity(c:Ctx,bearer:string,provider:ProviderId) {
  let pending=identities.get(c);
  if(!pending){
@@ -392,7 +385,7 @@ export function requestIdentity(c:Ctx,bearer:string,provider:ProviderId) {
    // 讀取請求先問本站 session（就近的 D1 複本），認得出來就不必跨洋問供應商；見 siteSessionIdentity。
    if(c.req.url&&c.req.method){
     const site=await siteSessionIdentity(c as Ctx&{req:{url:string;method:string}},provider);
-    if(site){const me={accountNumId:site.accountNumId,nickName:'',avatar:'',...(site.accountClass==='test'?{accountClass:'test',testState:'active',testGeneration:site.testGeneration}:{})} as Identity;sessionIdentities.add(me);return me;}
+    if(site){const me={accountNumId:site.accountNumId,nickName:'',avatar:'',...(site.accountClass==='test'?{accountClass:'test',testState:'active',testGeneration:site.testGeneration}:{})} as Identity;sessionIdentities.set(me,site);return me;}
    }
    return upstream.fetchMe(c.env,bearer,provider);
   })();
@@ -423,10 +416,15 @@ export async function requireMember(c: Ctx, timing?: (phase: "identity" | "membe
    const path=c.req.url?new URL(c.req.url).pathname:'';
    if(c.req.method&&!['GET','HEAD','OPTIONS'].includes(c.req.method)&&/^\/v1\/(?:cards\/[^/]+\/(?:comments|ratings|rating|score|workshop\/interest)|workshops\/[^/]+\/comments|comments(?:\/|$)|blog\/posts\/[^/]+\/comments|me\/(?:favorites|following|community|push|campaign|workshops)(?:\/|$)|campaigns?(?:\/|$))/.test(path))throw new HttpError(403,'test_account_operation_not_allowed');
   }
+  const site = sessionIdentities.get(me);
+  if(site?.resolvedMemberId){
+    timing?.("member", performance.now() - memberStarted);
+    return {id:site.resolvedMemberId,provider,externalId:me.accountNumId,accountClass:'normal'};
+  }
   const member = await resolveMemberRecord(c.env.DB, provider, me.accountNumId, Date.now(),me);
   if(member.country_region == null){const defaults=countryRegionDefaults(c.req);await initializeCountryRegion(c.env.DB,member.id,defaults.country,defaults.locale);}
   // 由本站 session 認出來的沒有供應商暱稱；顯示名稱留給下一個走供應商驗證的請求補上。
-  if (member.display_name === null && !sessionIdentities.has(me)) {
+  if (member.display_name === null && !site) {
     // Keep the SQL guard: another request or the member may initialize it after our read.
     await c.env.DB.prepare("UPDATE members SET display_name=?, avatar_url=? WHERE id=? AND display_name IS NULL")
       .bind(me.nickName?.trim().slice(0, 60) || member.handle, safeAvatar(me.avatar), member.id).run();
@@ -472,6 +470,22 @@ export async function isReviewAgent(db: D1Database, memberId: string): Promise<b
 }
 
 /** Fresh persisted policy; never infer the chosen region from the request IP. */
+type MemberReadPreferences = {
+ country_region:string|null; show_nsfw:number; age_verified_at:number|null; adult_consent_version:number|null;
+};
+const readPreferences = new WeakMap<Ctx, Promise<MemberReadPreferences|null>>();
+function memberReadPreferences(c:Ctx,provider:ProviderId,externalId:number):Promise<MemberReadPreferences|null>{
+ const pending=readPreferences.get(c);
+ if(pending)return pending;
+ // The region gate and the adult preference gate examine the same owner in this request.
+ const read=c.env.DB.prepare(`SELECT country_region, show_nsfw, age_verified_at, adult_consent_version
+  FROM members WHERE id=COALESCE(
+   (SELECT owner_member_id FROM member_connections WHERE provider=? AND external_id=?),
+   (SELECT member_id FROM member_identities WHERE provider=? AND external_id=?))`)
+  .bind(provider,String(externalId),provider,String(externalId)).first<MemberReadPreferences>();
+ readPreferences.set(c,read);
+ return read;
+}
 export async function viewerCountryRegion(c:Ctx):Promise<string|null>{
  const provider=providerOf(c);
  const bearer=c.req.header('Authorization')?.match(/^Bearer\s+(\S+)$/)?.[1];
@@ -484,11 +498,7 @@ export async function viewerCountryRegion(c:Ctx):Promise<string|null>{
   throw error;
  });
  if(!me)return null;
- const row=await c.env.DB.prepare(`SELECT country_region FROM members WHERE id=COALESCE(
-  (SELECT owner_member_id FROM member_connections WHERE provider=? AND external_id=?),
-  (SELECT member_id FROM member_identities WHERE provider=? AND external_id=?))`)
-  .bind(provider,String(me.accountNumId),provider,String(me.accountNumId)).first<{country_region:string|null}>();
- return row?.country_region??null;
+ return (await memberReadPreferences(c,provider,me.accountNumId))?.country_region??null;
 }
 export async function assertRegionCard(c:Ctx,row:{rating?:string|null}):Promise<void>{
  if(row.rating==='R'&&await viewerCountryRegion(c)==='CN')throw new HttpError(403,'region_unavailable');

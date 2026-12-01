@@ -338,6 +338,34 @@ describe("D1 read optimization (Batch 2)", () => {
     expect(seal).toBeTypeOf("function");
   });
 
+  it("reads only the exclusion revision on a warm list, then honors class and ownership changes", async () => {
+    const member = await makeMember(9001);
+    const retired = await makeMember(9002);
+    const visible = {provider: "harbor", status: "approved" as const, board_hidden: 0,
+      public_blocked: 0, approved_hosted_role_id: null, rating: "G" as const};
+    const rows = [
+      {...visible, id: "1", author_num_id: 9001, source_role_id: "one"},
+      {...visible, id: "2", author_num_id: 9002, source_role_id: "two"},
+    ];
+    const {db, log} = instrumentReadsWrites(env.DB, false);
+    const read = async () => (await filterPublicRows({...env, DB: db, proofShadowDb: db}, rows, "list")).rows.map(row => row.id);
+    expect(await read()).toEqual(["1", "2"]);
+    log.length = 0;
+    expect(await read()).toEqual(["1", "2"]);
+    expect(log.filter(q => q.sql.includes("excluded_members"))).toHaveLength(0);
+    expect(log.find(q => q.sql.includes("excluded_author_revision"))?.reads).toBe(1);
+    await env.DB.prepare("UPDATE members SET account_class='test' WHERE id=?").bind(member).run();
+    expect(await read()).toEqual(["2"]);
+    await env.DB.prepare("INSERT INTO member_connections(provider,external_id,owner_member_id,linked_at) VALUES('harbor','9002',?,1)").bind(member).run();
+    expect(await read()).toEqual([]);
+    await env.DB.prepare("DELETE FROM member_connections WHERE provider='harbor' AND external_id='9002'").run();
+    expect(await read()).toEqual(["2"]);
+    await env.DB.prepare("INSERT INTO legacy_account_fence(public_no,member_id,request_id,created_at) VALUES(279,?,'memo-fixture',1)").bind(retired).run();
+    expect(await read()).toEqual([]);
+    await env.DB.prepare("DELETE FROM legacy_account_fence WHERE public_no=279").run();
+    expect(await read()).toEqual(["2"]);
+  });
+
   it("#4-1 testCardIdsForRows: avoids re-reading cards table in filterPublicRows and reuses exclusion set across provePublicAggregates batches", async () => {
     const testMember = await makeMember(9001);
     await env.DB.prepare("UPDATE members SET account_class='test' WHERE id=?").bind(testMember).run();

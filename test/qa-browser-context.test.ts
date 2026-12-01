@@ -2,6 +2,8 @@ import { env, createExecutionContext, waitOnExecutionContext } from 'cloudflare:
 import worker from '../src/index';
 import { beforeEach, expect, it } from 'vitest';
 import { qaContextRoutes, verifyQAContext } from '../src/qa-browser-context';
+import { hashSession } from '../src/session-read';
+import { qaSessionHint } from '../src/test-accounts';
 
 const origin='https://sukisuki.ai';
 const key='03'.repeat(32);
@@ -75,4 +77,14 @@ it('suppresses server AE and the same-origin beacon before account login',async(
   await waitOnExecutionContext(promoCtx);
  }
  expect(points).toEqual([]);
+});
+
+it('keeps the test session exclusion active after its auth row is deleted',async()=>{
+ const raw='retained-qa-session';
+ const hash=await hashSession(raw);
+ await env.DB.prepare('INSERT INTO qa_session_exclusion VALUES(?,?)').bind(hash,Date.now()+60_000).run();
+ const request=new Request(origin+'/v1/cards',{headers:{Cookie:'__Host-hr-session='+raw}});
+ expect(await qaSessionHint(request,env.DB,{})).toBe(true);
+ await env.DB.prepare('UPDATE qa_session_exclusion SET expires_at=0 WHERE token_hash=?').bind(hash).run();
+ expect(await qaSessionHint(request,env.DB,{})).toBe(false);
 });

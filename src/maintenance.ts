@@ -38,24 +38,25 @@ async function readAdmission(db: D1Database) {
     cardQualityUi: row?.card_quality_ui === 'true',
   };
 }
-// 2026-11-24 D1 過載止血：每個 API 請求都先讀一次主庫的維護開關（一小時近十萬次）。同一個 Worker 實例 5 秒內共用一份；
-// 開關切換最多晚 5 秒生效。排程與資源庫照舊直接讀（readMaintenance）。
-let maintenanceMemo:{at:number;value:ReturnType<typeof readAdmission>}|null=null;
-export const MAINTENANCE_MEMO_MS=5_000;
-export function resetMaintenanceMemo(){maintenanceMemo=null;}
-function cachedAdmission(db:D1Database):ReturnType<typeof readAdmission>{
- const now=Date.now();
- if(maintenanceMemo&&now-maintenanceMemo.at<MAINTENANCE_MEMO_MS)return maintenanceMemo.value;
- const value=readAdmission(db);
- maintenanceMemo={at:now,value};
- value.catch(()=>{if(maintenanceMemo?.value===value)maintenanceMemo=null;});
- return value;
+// Cache only settled settings. In-flight D1 I/O belongs to the request that started it.
+type Admission = Awaited<ReturnType<typeof readAdmission>>;
+let maintenanceMemo = new WeakMap<D1Database, {at: number; value: Admission}>();
+export const MAINTENANCE_MEMO_MS = 60_000;
+export function resetMaintenanceMemo() { maintenanceMemo = new WeakMap(); }
+async function cachedAdmission(db: D1Database, binding: D1Database): Promise<Admission> {
+  const memo = maintenanceMemo;
+  const now = Date.now();
+  const cached = memo.get(binding);
+  if (cached && now - cached.at < MAINTENANCE_MEMO_MS) return cached.value;
+  const value = await readAdmission(db);
+  if ((memo.get(binding)?.at ?? -Infinity) <= now) memo.set(binding, {at: now, value});
+  return value;
 }
 const STATIC = /\.(?:js|mjs|css|png|webp|jpe?g|gif|svg|ico|woff2?|ttf|map|webmanifest|txt|xml|atom)$/i;
 const noStore={'Cache-Control':'no-store','Retry-After':'15'};
 /** Runs before sessions, identity reads, HTML metadata, proxy upgrades and Provider calls. */
 export async function maintenanceResponse(
-  request:Request,env:Env,ctx:ExecutionContext, controls?: { publicProjection: boolean; cardQualityUi?: boolean },
+  request:Request,env:Env,ctx:ExecutionContext, controls?: { publicProjection: boolean; cardQualityUi?: boolean }, binding = env.DB,
 ):Promise<Response|null> {
   const url=new URL(request.url),path=url.pathname;
   // Preserve local proxy refusals without a DB/Provider call.
@@ -69,7 +70,7 @@ export async function maintenanceResponse(
   if(!status&&!api&&!document&&!sandboxAsset)return null;
   let state:MaintenanceState;
   try {
-    const admission = await cachedAdmission(env.DB);
+    const admission = await cachedAdmission(env.DB, binding);
     state = admission.maintenance;
     if (controls) {
       controls.publicProjection = admission.publicProjection;

@@ -1,4 +1,5 @@
 import {HttpError} from './types';
+import { hashSession, requestSiteSession, siteSessionCookie, type SiteSessionRead } from './session-read';
 
 /** Server-owned member classification, also usable by scheduled delivery. */
 export async function assertNormalMember(db:D1Database,...ids:(string|null|undefined)[]):Promise<void>{
@@ -26,13 +27,38 @@ export async function excludedAuthorKeys(db:D1Database):Promise<Set<string>>{
   .all<{provider:string;external_id:string}>();
  return new Set(rows.results.map(r=>`${r.provider}\0${r.external_id}`));
 }
+const EXCLUDED_AUTHOR_MEMO_MS = 300_000;
+type ExcludedAuthorMemo = { at: number; revision: number; keys: ReadonlySet<string> };
+const excludedAuthorMemo = new WeakMap<D1Database, ExcludedAuthorMemo>();
+async function cachedExcludedAuthorKeys(db: D1Database, binding: D1Database): Promise<ReadonlySet<string>> {
+ const cached = excludedAuthorMemo.get(binding), now = Date.now();
+ if(cached && now-cached.at<EXCLUDED_AUTHOR_MEMO_MS){
+  const current = await db.prepare('SELECT revision FROM excluded_author_revision WHERE id=1').first<{revision:number}>();
+  if(current?.revision===cached.revision)return cached.keys;
+ }
+ // Read the generation and its keys in one SQLite snapshot. A replica that
+ // returns an older generation cannot replace a newer isolate entry.
+ const {results} = await db.prepare(`WITH ${EXCLUDED_AUTHOR_CTES}
+  SELECT provider,external_id,NULL AS revision FROM excluded_authors
+  UNION ALL SELECT NULL,NULL,revision FROM excluded_author_revision WHERE id=1`)
+  .all<{provider:string|null;external_id:string|null;revision:number|null}>();
+ const keys = new Set(results.flatMap(row => row.provider!==null && row.external_id!==null ? [`${row.provider}\0${row.external_id}`] : []));
+ const revision = results.find(row => row.revision!==null)?.revision;
+ const latest = excludedAuthorMemo.get(binding);
+ if(revision!=null && (!latest || revision>latest.revision || (revision===latest.revision && now>=latest.at))){
+  excludedAuthorMemo.set(binding,{at:now,revision,keys});
+ }
+ return keys;
+}
+
 export async function testCardIdsForRows(
  db:D1Database,
  rows:readonly {id:string|number;provider:string;author_num_id:number}[],
  preloaded?:ReadonlySet<string>,
+ binding?:D1Database,
 ):Promise<Set<string>>{
  if(!rows.length)return new Set();
- const excluded=preloaded??await excludedAuthorKeys(db);
+ const excluded=preloaded??await (binding?cachedExcludedAuthorKeys(db,binding):excludedAuthorKeys(db));
  if(!excluded.size)return new Set();
  const out=new Set<string>();
  for(const r of rows){
@@ -79,10 +105,14 @@ export async function assertPublicSource(db:D1Database,provider:string,source:st
 }
 
 /** Exclusion only: invalid, paused and old-generation sessions never become measurable guests. */
-export async function qaSessionHint(req:Request,db:D1Database):Promise<boolean>{
- const raw=req.headers.get('Cookie')?.split(';').map(s=>s.trim()).find(s=>s.startsWith('__Host-hr-session='))?.slice('__Host-hr-session='.length);
+export async function qaSessionHint(req:Request,db:D1Database,scope?:SiteSessionRead):Promise<boolean>{
+ const raw=siteSessionCookie(req.headers.get('Cookie')??undefined);
  if(!raw||raw.length>512)return false;
- const tokenHash=btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(raw))))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+ if(scope){
+  const row=await requestSiteSession(db,raw,scope,true);
+  return !!(row?.qa_member || row?.qa_receipt);
+ }
+ const tokenHash=await hashSession(raw);
  return !!await db.prepare(`SELECT 1 FROM qa_session_exclusion WHERE token_hash=?1 AND expires_at>?2
  UNION ALL SELECT 1 FROM account_sessions s JOIN members m ON m.id=s.member_id WHERE s.token_hash=?1 AND (m.account_class='test' OR EXISTS(SELECT 1 FROM legacy_account_fence f WHERE f.member_id=m.id)) LIMIT 1`).bind(tokenHash,Date.now()).first();
 }

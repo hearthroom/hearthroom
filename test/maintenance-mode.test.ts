@@ -124,14 +124,18 @@ it('restores same-site sandbox documents by reloading their original shell and s
  expect((await SELF.fetch('https://sukisuki.ai/v1/maintenance',{headers:{Origin:'null'}})).headers.get('Access-Control-Allow-Origin')).toBe('*');
 });
 
-it('shares the primary read for 5 seconds within one instance, then reads again', async () => {
+it('shares admission settings for 60 seconds, then sees the new settings', async () => {
   await setState({enabled:false});
-  expect((await SELF.fetch('https://sukisuki.ai/v1/maintenance')).status).toBe(200);
-  await env.DB.prepare('INSERT OR REPLACE INTO community_settings(key,value,updated_at) VALUES(?,?,1)').bind(MAINTENANCE_KEY,JSON.stringify({enabled:true,endsAt:null,messages:{}})).run();
-  // 5 秒內共用剛才那份（還是關）
-  expect(await (await SELF.fetch('https://sukisuki.ai/v1/maintenance')).json()).toMatchObject({enabled:false});
-  vi.useFakeTimers({ now: Date.now() + 6_000, toFake: ['Date'] });
+  const startedAt = Date.now();
+  vi.useFakeTimers({now: startedAt, toFake: ['Date']});
   try {
-    expect(await (await SELF.fetch('https://sukisuki.ai/v1/maintenance')).json()).toMatchObject({enabled:true});
+    const status = async () => await (await SELF.fetch('https://sukisuki.ai/v1/maintenance')).json();
+    expect(await status()).toMatchObject({enabled:false});
+    await env.DB.prepare('INSERT OR REPLACE INTO community_settings(key,value,updated_at) VALUES(?,?,1)')
+      .bind(MAINTENANCE_KEY, JSON.stringify({enabled:true,endsAt:null,messages:{}})).run();
+    vi.setSystemTime(startedAt + 59_999);
+    expect(await status()).toMatchObject({enabled:false});
+    vi.setSystemTime(startedAt + 60_000);
+    expect(await status()).toMatchObject({enabled:true});
   } finally { vi.useRealTimers(); }
 });

@@ -31,7 +31,7 @@ import { syncCardQualityPlay } from './card-quality-play-sync';
 import { bumpOp, bumpHarborProxy } from './ops-metrics';
 import { bindMetricsDb, flushMetricsWithRetry, parseMetricsFlushMs } from './metrics-buffer';
 import { HARBOR_PROXY_PREFIX, proxyHarborApi } from './harbor-api-proxy';
-import { accountAuthRoutes, accountAuthMaintenance, siteSessionCookie, syncNickname } from './account-auth';
+import { accountAuthRoutes, accountAuthMaintenance, canReadSiteSession, siteSessionCookie, syncNickname } from './account-auth';
 import { snapshot } from './snapshot-cache';
 import { readCardQuality } from './card-quality';
 import { backfillCardQualityLengths } from './card-quality-backfill';
@@ -183,7 +183,12 @@ app.use('*',async(c,next)=>{
  const path=new URL(c.req.url).pathname;
  if(path==='/internal/qa/accounts')return qaAccountControlRoutes.fetch(c.req.raw,c.env,c.executionCtx);
  if(path==='/internal/qa/browser-context')return qaContextRoutes.fetch(c.req.raw,c.env,c.executionCtx);
- if(await verifyQAContext(c.req.raw,c.env)||await qaSessionHint(c.req.raw,c.env.DB)){
+ // These list handlers always check viewer access. Avoid resolving a session
+ // owner for cookie-bearing requests whose handler may never use the result.
+ const sharesListSession = (path==='/v1/cards'||path==='/v1/tags/counts'||path==='/v1/authors'||/^\/v1\/authors\/[^/]+$/.test(path))
+  && (!c.req.header('Authorization')?.match(/^Bearer\s+\S+$/)||c.req.query('nsfw')==='1')
+  && canReadSiteSession(c);
+ if(await verifyQAContext(c.req.raw,c.env)||await qaSessionHint(c.req.raw,c.env.DB,sharesListSession?c.env.siteSessionRead:undefined)){
   c.env=excludeQABrowser(c.env);
   c.header('Cache-Control','private, no-store');
   if(path==='/v1/analytics/session')return c.json({enabled:false});
@@ -3236,7 +3241,7 @@ export default {
       ? { ...env, DB: bindMetricsDb(env.DB, env.DB, ctx, metricsFlushMs) }
       : env;
     const controls = { publicProjection: false, cardQualityUi: false };
-    const maintenance = await maintenanceResponse(request, scopedEnv, ctx, controls);
+    const maintenance = await maintenanceResponse(request, scopedEnv, ctx, controls, env.DB);
     if (maintenance) return maintenance;
     const path = new URL(request.url).pathname;
     // Transport is independent of the community schema, HTML transforms and cookies.
@@ -3253,6 +3258,7 @@ export default {
     const d1 = withD1Session(request, {
       ...env,
       proofShadowDb: env.DB,
+      siteSessionRead: {},
       ...(controls.publicProjection ? { PUBLIC_CANDIDATE_PROJECTION_ACTIVE: true } : {}),
       ...(controls.cardQualityUi ? { CARD_QUALITY_UI_ACTIVE: true } : {}),
     });
