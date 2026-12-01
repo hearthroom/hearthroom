@@ -77,7 +77,12 @@ async function publicWorkshopBase(env: Env, card: CardRow): Promise<boolean> {
 export async function applyWorkshopPublication(env: Env, provider: ProviderId, p: WorkshopPublicationReceipt, opts: { submittedBase?: boolean } = {}) {
     const content = publicationShape(p);
     const resolved = await resolveCardForWork(env.DB, provider, p.workId, p.sourceRoleId);
-    if (!resolved || resolved.card.public_blocked || (!opts.submittedBase && !await publicWorkshopBase(env, resolved.card)))
+    if (!resolved || resolved.card.public_blocked)
+        throw new HttpError(409, BASE_UNLISTED);
+    const pendingBase = opts.submittedBase && resolved.card.status === 'pending' &&
+        !!await env.DB.prepare("SELECT 1 FROM review_submissions WHERE card_id=? AND provider=? AND status='pending' LIMIT 1")
+            .bind(resolved.card.id, provider).first();
+    if (!pendingBase && !await publicWorkshopBase(env, resolved.card))
         throw new HttpError(409, BASE_UNLISTED);
     if (resolved.card.author_num_id !== p.cardOwnerPublicNo)
         throw new HttpError(502, 'invalid_publication');

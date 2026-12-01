@@ -10,6 +10,8 @@ import {groupSubmissionIds} from '../src/review-drop';
 import {unregister} from '../src/cards';
 import {upstream} from '../src/upstream';
 import {readScheduledAggregateProof} from '../src/scheduled-aggregate-proof';
+import {applyWorkshopPublication} from '../src/workshop-publication';
+import {workshopUpstream, type WorkshopPublicationReceipt} from '../src/workshop-gateway';
 
 beforeEach(resetDb);
 afterEach(()=>{vi.restoreAllMocks();restoreUpstream();});
@@ -82,6 +84,46 @@ async function request(path:string,token='owner',body?:unknown,enabled=true,proo
  const ctx=createExecutionContext();const response=await worker.fetch(new Request('https://c.test'+path,{method:body===undefined?'GET':'POST',headers:{...(token?{Authorization:`Bearer ${token}`} :{}),...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)})}),{...env,HOSTING_SERVICE_KEY:'fixture-issuer',WORK_SHARING_ENABLED:enabled?'true':'false',PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES:proofMinutes},ctx);
  await waitOnExecutionContext(ctx);return response;
 }
+
+function privateDLCRelease(workId: string, sourceRoleId: string): WorkshopPublicationReceipt {
+  return {
+    workId, sourceRoleId, workshopId: crypto.randomUUID(), releaseId: crypto.randomUUID(),
+    authorPublicNo: 11, cardOwnerPublicNo: 11, version: 2, publicationRevision: 3,
+    draftRevision: 4, publishedAt: Date.now(), policyVersion: 2, kind: 'dlc', status: 'published',
+    ownerState: 'visible', ownerGeneration: 0, residentChars: 0, contentHash: 'synthetic',
+    sealed: { name: 'Updated in private', summary: '', readme: '', coverUrl: '', rating: 'G',
+      worldbook: [], rules: { rules: [] }, opening: { mode: 'greeting' }, updateNote: '', defaultAttach: true },
+  };
+}
+
+it('rejects a submission backfill after the approved source has been made private', async () => {
+  const {work, source, card} = await fixture();
+  await env.DB.prepare("UPDATE cards SET status='unshared' WHERE id=?").bind(card.id).run();
+  const release = privateDLCRelease(work, source);
+  await expect(applyWorkshopPublication(env, 'harbor', release, {submittedBase: true}))
+    .rejects.toMatchObject({status: 409, message: 'workshop_base_unlisted'});
+  expect(await env.DB.prepare('SELECT id FROM workshops WHERE id=?').bind(release.workshopId).first()).toBeNull();
+});
+
+it.each([false, true])('projects a release saved in private when restoring public, with transient failure=%s', async (transient) => {
+  const {work, source, card} = await fixture();
+  await env.DB.prepare("UPDATE cards SET status='unshared' WHERE id=?").bind(card.id).run();
+  const release = privateDLCRelease(work, source);
+  const read = vi.spyOn(workshopUpstream, 'state').mockResolvedValue({
+    workId: work, allowNew: true, revision: 2, items: [{publication: release}],
+  });
+  if (transient) read.mockRejectedValueOnce(new Error('Fixture state read unavailable'));
+
+  const intent = await command(card.id, 'public');
+  const path = `/v1/me/cards/${card.id}/visibility`;
+  expect((await request(path, 'owner', intent)).status).toBe(200);
+  if (transient) {
+    expect(await env.DB.prepare('SELECT id FROM workshops WHERE id=?').bind(release.workshopId).first()).toBeNull();
+    expect((await request(`${path}/operations/${intent.operationId}`)).status).toBe(200);
+  }
+  expect(await env.DB.prepare('SELECT version_no,default_attach FROM workshops WHERE id=?').bind(release.workshopId).first())
+    .toEqual({version_no: 2, default_attach: 1});
+});
 it('returns the owner-only full restore projection without changing policy or creating an operation',async()=>{
  const {source,card,member}=await fixture();
  const response=await request(`/v1/me/cards/${card.id}/visibility`);
