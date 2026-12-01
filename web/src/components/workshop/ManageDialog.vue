@@ -91,7 +91,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); restore?
           <h3>{{ $t("workshop.defaultAttach.authorChip") }}</h3>
           <p class="subtle">{{ $t("workshop.defaultAttach.manageHint") }}</p>
           <ul class="ws-manage__list">
-            <li v-for="item in defaultItems" :key="item.workshopId" class="ws-row">
+            <li v-for="item in defaultItems" :key="item.workshopId" class="ws-row ws-row--default">
               <ExtensionCover class="ws-row__ico" :src="item.coverUrl" :name="item.name" square />
               <span class="ws-row__text"><strong>{{ item.name }}</strong></span>
             </li>
@@ -168,6 +168,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); restore?
 .ws-manage__switch { margin-inline-start: auto; }
 .ws-manage__list { display: grid; gap: var(--s-2); margin: 0; padding: 0; list-style: none; }
 .ws-row { display: grid; grid-template-columns: 20px 40px minmax(0, 1fr) auto; align-items: center; gap: var(--s-3); padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--surface-2); }
+.ws-row--default { grid-template-columns: 40px minmax(0, 1fr); }
 .ws-row--off .ws-row__n, .ws-row--off .ws-row__ico, .ws-row--off .ws-row__text { opacity: 0.62; }
 .ws-row__n { font-size: 13px; color: var(--text-3); text-align: center; font-variant-numeric: tabular-nums; }
 .ws-row__ico { width: 40px; border-radius: var(--r-sm); }
@@ -186,6 +187,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); restore?
   .ws-manage { width: 100%; max-height: 88dvh; border-radius: 24px 24px 0 0; padding-bottom: calc(var(--s-4) + env(safe-area-inset-bottom)); }
   .ws-manage__switch { margin-inline-start: 0; }
   .ws-row { grid-template-columns: 16px 36px minmax(0, 1fr); }
+  .ws-row--default { grid-template-columns: 36px minmax(0, 1fr); }
   .ws-row__ico { width: 36px; }
   .ws-row__ctl { grid-column: 2 / -1; justify-content: flex-end; }
 }
