@@ -25,7 +25,7 @@ export class ApiError extends Error {
   /** 上游回的穩定錯誤碼（例如 image_in_use）。畫面要分情況說話時看它，不看訊息文字。 */
   /** reason：同一個碼底下更細的原因（例如預設格式錯在哪），上游有給才有。 */
   /** noteInternal：給作者看的說明命中內部字詞（400 author_note_internal）時，命中了哪些類別、在哪一句 */
-  constructor(readonly status: number, message: string, readonly code = "", readonly reviewLength?:ReviewLength, readonly reason = "", readonly noteInternal?: AuthorNoteInternal) {
+  constructor(readonly status: number, message: string, readonly code = "", readonly reviewLength?:ReviewLength, readonly reason = "", readonly noteInternal?: AuthorNoteInternal, readonly limitDetail?: { actual: number; max: number; unit: string }) {
     super(message);
   }
 }
@@ -225,7 +225,11 @@ export async function json<T>(res: Response): Promise<T> {
       : describeApiError(res.status, raw, body.detail);
     const reason = raw === "validate_reject" ? body.detail?.reason ?? body.reason : body.reason;
     const internal = raw === "author_note_internal" ? noteInternalOf(body) : undefined;
-    throw new ApiError(res.status, said, body.error ?? (body as { code?: string }).code ?? "", body.detail?.reviewLength, typeof reason === "string" ? reason : "", internal);
+    const limit = (body as { detail?: { actual?: unknown; max?: unknown; unit?: unknown } }).detail;
+    const limitDetail = typeof limit?.actual === "number" && typeof limit.max === "number" && typeof limit.unit === "string"
+      ? { actual: limit.actual, max: limit.max, unit: limit.unit }
+      : undefined;
+    throw new ApiError(res.status, said, body.error ?? (body as { code?: string }).code ?? "", body.detail?.reviewLength, typeof reason === "string" ? reason : "", internal, limitDetail);
   }
   return (await res.json()) as T;
 }

@@ -33,12 +33,14 @@ const hidden = computed(() => !!props.canHide && props.ext.ownerState === "hidde
         <li class="chip"><WorkshopIcon name="book" />{{ typeof ext.loreCount === "number" ? $t("workshop.kind.loreCount", { n: ext.loreCount }, ext.loreCount) : $t("workshop.kind.lore") }}</li>
         <li v-if="hidden" class="chip ws-chip--warn" data-ext-hidden>{{ $t("workshop.badge.hidden") }}</li>
       </ul>
+      <p v-if="ext.defaultAttach" class="subtle">{{ $t("workshop.defaultAttach.newChats") }}</p>
       <div class="ext-tile__foot">
         <span class="subtle">{{ $t("workshop.card.updated", { time: dateOnly(ext.updatedAt / 1000) }) }}</span>
         <span class="ext-tile__acts">
           <button v-if="hidden" type="button" class="btn btn--sm" :disabled="busy" data-ext-unhide @click.stop="emit('unhide', ext)">{{ $t("workshop.action.unhide") }}</button>
           <template v-else>
-            <span v-if="joined" class="chip ws-chip--ok ext-tile__joined"><WorkshopIcon name="layers" />{{ $t("workshop.detail.joined") }}</span>
+            <span v-if="ext.defaultAttach" class="chip">{{ $t("workshop.defaultAttach.publicChip") }}</span>
+            <span v-else-if="joined" class="chip ws-chip--ok ext-tile__joined"><WorkshopIcon name="layers" />{{ $t("workshop.detail.joined") }}</span>
             <button v-else type="button" class="btn btn--sm ext-tile__join" :disabled="busy" @click.stop="emit('join', ext)">{{ $t("workshop.detail.join") }}</button>
             <button v-if="canHide" type="button" class="btn btn--sm btn--ghost" :disabled="busy" data-ext-hide @click.stop="emit('hide', ext)">{{ $t("workshop.action.hide") }}</button>
           </template>

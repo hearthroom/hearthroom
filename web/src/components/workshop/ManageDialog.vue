@@ -23,7 +23,9 @@ const session = useSession();
 const box = ref<HTMLElement | null>(null);
 const error = ref("");
 
-const items = computed(() => props.state.selection?.items ?? []);
+const defaultItems = computed(() => props.state.selection?.defaultItems ?? []);
+const defaultIDs = computed(() => new Set([...(props.state.selection?.defaultManagedIds ?? []), ...defaultItems.value.map(item => item.workshopId)]));
+const items = computed(() => (props.state.selection?.items ?? []).filter(item => !defaultIDs.value.has(item.workshopId)));
 const usage = computed(() => props.state.usage);
 const level = computed(() => (usage.value ? usageState(usage.value) : null));
 const demoted = computed(() => (level.value === "over" ? firstDemoted(items.value) : null));
@@ -85,8 +87,18 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); restore?
           </button>
         </header>
 
-        <template v-if="items.length">
-          <p class="ws-manage__rule ws-text">{{ $t("workshop.manage.rule") }}</p>
+        <section v-if="defaultItems.length">
+          <h3>{{ $t("workshop.defaultAttach.authorChip") }}</h3>
+          <p class="subtle">{{ $t("workshop.defaultAttach.newChats") }}</p>
+          <ul class="ws-manage__list">
+            <li v-for="item in defaultItems" :key="item.workshopId" class="ws-row">
+              <ExtensionCover class="ws-row__ico" :src="item.coverUrl" :name="item.name" square />
+              <span class="ws-row__text"><strong>{{ item.name }}</strong></span>
+            </li>
+          </ul>
+        </section>
+        <template v-if="items.length || defaultItems.length">
+          <p v-if="items.length" class="ws-manage__rule ws-text">{{ $t("workshop.manage.rule") }}</p>
 
           <div v-if="usage" class="ws-manage__usage" :data-level="level">
             <p class="ws-text">{{ $t("workshop.manage.usage", { extChars: chars(usage.enabledWorkshopConstantChars), cardChars: chars(usage.baseConstantChars), total: chars(usage.totalConstantChars) }) }}</p>
@@ -104,7 +116,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); restore?
             <p v-else-if="level === 'over'" class="subtle ws-text">{{ $t("workshop.manage.over.note") }}</p>
           </div>
 
-          <ol class="ws-manage__list">
+          <ol v-if="items.length" class="ws-manage__list">
             <li v-for="(item, i) in items" :key="item.workshopId" class="ws-row" :class="{ 'ws-row--off': !item.enabled || item.availability === 'removed' || item.availability === 'closed' }" :data-ws-row="item.workshopId">
               <span class="ws-row__n">{{ i + 1 }}</span>
               <ExtensionCover class="ws-row__ico" :src="item.coverUrl" :name="item.name" square />
@@ -128,7 +140,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); restore?
             </li>
           </ol>
         </template>
-        <div v-else class="ws-manage__empty">
+        <div v-else-if="!defaultItems.length" class="ws-manage__empty">
           <strong>{{ $t("workshop.manage.empty.title") }}</strong>
           <p class="subtle ws-text">{{ $t("workshop.manage.empty.body") }}</p>
         </div>

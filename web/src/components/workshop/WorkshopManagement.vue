@@ -269,6 +269,7 @@ const emptyLabel = computed(() => tab.value === "showing" ? "showing" : "unshown
             <ExtensionCover :src="item.coverUrl" :name="item.name" />
             <div>
               <h3>{{ item.name || $t("workshop.mine.row.untitledDlc") }}</h3>
+              <span v-if="item.defaultAttach" class="chip">{{ $t("workshop.defaultAttach.ownerChip") }}</span>
               <p class="muted">{{ item.card.name }} · {{ $t(item.status === "draft" ? "workshop.status.draft" : "workshop.status.published") }}</p>
             </div>
             <RouterLink v-if="stageAvailable" class="btn btn--sm workshop-management__actions" :to="editTo(item.id)">{{ $t("workshop.mine.edit") }}</RouterLink>

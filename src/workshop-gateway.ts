@@ -208,7 +208,7 @@ export interface WorkshopPublicationReceipt {
  workshopId:string;releaseId:string;workId:string;sourceRoleId:string;kind:"dlc"|"lorebook";status:"published";
  version:number;draftRevision:number;publishedAt:number;contentHash:string;authorPublicNo:number;cardOwnerPublicNo:number;
  ownerState:string;ownerGeneration:number;residentChars:number;policyVersion:2;publicationRevision:number;
- sealed:{name:string;summary:string;readme:string;coverUrl:string;rating:string;worldbook?:Array<Record<string,unknown>>;rules?:Record<string,unknown>;opening?:Record<string,unknown>;updateNote?:string};
+ sealed:{name:string;summary:string;readme:string;coverUrl:string;rating:string;defaultAttach?:boolean;worldbook?:Array<Record<string,unknown>>;rules?:Record<string,unknown>;opening?:Record<string,unknown>;updateNote?:string};
 }
 
 async function callCreator<T>(env:Env,token:string,path:string,body:unknown,provider:ProviderId):Promise<T>{
