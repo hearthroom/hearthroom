@@ -28,6 +28,10 @@ import {
 
 type Ctx = Pick<Context<{ Bindings: Env }>, "env" | "req" | "executionCtx">;
 
+export function ownerOnlyWorkshopBaseStatus(status: string): boolean {
+  return ["unlisted", "private", "unshared", "pending", "draft"].includes(status);
+}
+
 export interface WorkshopRow {
   id: string;
   card_id: number;

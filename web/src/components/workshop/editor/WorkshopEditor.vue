@@ -542,8 +542,15 @@ const trialOptions = computed<TrialOption[]>(() => {
   }
   return list;
 });
-const trialHref = (key: string) =>
-  router.resolve({ path: lp(`/play/${draft.value?.card.num ?? ""}`), query: { wsTrial: props.workshopId, wsOpening: key } }).href;
+function trialHref(key: string) {
+  const d = draft.value;
+  const ownerTrial = d?.kind === "dlc" && d.card.ownerIsMe;
+  const card = ownerTrial ? d.card.roleId : d?.card.num;
+  return router.resolve({
+    path: lp(`/play/${card ?? ""}`),
+    query: { ...(ownerTrial ? { mode: "source", provider: "harbor" } : {}), wsTrial: props.workshopId, wsOpening: key },
+  }).href;
+}
 function trialStarted() {
   trialOpen.value = false;
   flash(t("workshop.test.toast"));

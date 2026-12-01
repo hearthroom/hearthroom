@@ -301,7 +301,7 @@ it("trial: a DLC offers the base opening, welcome and alt-<n>; a player extensio
   expect(keys()).toEqual(["base", "welcome", "alt-1"]);
   document.querySelector<HTMLInputElement>("[data-trial-option=alt-1]")!.click(); await settle();
   const start = document.querySelector<HTMLAnchorElement>("[data-trial-start]")!;
-  expect(start.getAttribute("href")).toBe("/play/100001?wsTrial=w1&wsOpening=alt-1");
+  expect(start.getAttribute("href")).toBe("/play/r1?mode=source&provider=harbor&wsTrial=w1&wsOpening=alt-1");
   expect(start.target).toBe("_blank");
   start.addEventListener("click", (e) => e.preventDefault());
   start.click(); await settle();

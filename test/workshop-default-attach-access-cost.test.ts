@@ -54,3 +54,38 @@ it('bounds D1 reads for default DLC consent on a large Harbor catalog', async ()
   await env.DB.prepare("UPDATE cards SET approved_hosted_role_id='fixture-source' WHERE source_role_id='fixture-padding-1'").run();
   expect((await request('fixture-source')).status).toBe(404);
 });
+
+it('supplies the existing adult gate for an authorized owner source without listing the card', async () => {
+  await resetDb();
+  const owner = 77123;
+  const other = 77124;
+  await makeMember(owner);
+  await makeMember(other);
+  await env.DB.prepare("UPDATE members SET country_region='TW' WHERE id IN ('member-77123', 'member-77124')").run();
+  const { id } = await upsertCard(env.DB, role({ roleId: 'fixture-private', authorNumId: owner }), 1);
+  await env.DB.prepare("UPDATE cards SET status='unlisted',rating='PG12' WHERE id=?").bind(id).run();
+  const access = (roleId: string, account: number, ownerPreview: boolean, hostingKey = 'fixture-key') => worker.fetch(
+    new Request(`https://c.test/internal/workshop/default-attach-access?roleId=${roleId}&accountNumId=${account}${ownerPreview ? '&ownerPreview=1' : ''}`, {
+      headers: { 'X-Hosting-Key': hostingKey },
+    }), { ...env, HOSTING_SERVICE_KEY: 'fixture-key' }, createExecutionContext(),
+  );
+
+  const privateCard = await access('fixture-private', owner, true);
+  expect(privateCard.status).toBe(200);
+  expect(await privateCard.json()).toEqual({
+    roleId: 'fixture-private', accountNumId: owner, rating: 'PG12', adultGate: 'confirmation_required',
+  });
+  expect((await access('fixture-private', other, true)).status).toBe(404);
+  expect((await access('fixture-private', owner, false)).status).toBe(404);
+
+  const draft = await access('fixture-unregistered-source', owner, true);
+  expect(draft.status).toBe(200);
+  expect(await draft.json()).toEqual({
+    roleId: 'fixture-unregistered-source', accountNumId: owner, rating: 'G', adultGate: 'confirmation_required',
+  });
+  expect((await access('fixture-unregistered-source', owner, true, 'wrong-key')).status).toBe(401);
+  expect((await access('fixture-unregistered-source', owner, false)).status).toBe(404);
+
+  await env.DB.prepare("UPDATE cards SET public_blocked=1 WHERE id=?").bind(id).run();
+  expect((await access('fixture-private', owner, true)).status).toBe(404);
+});
