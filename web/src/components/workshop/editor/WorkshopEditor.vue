@@ -321,8 +321,11 @@ function publishError(err: unknown): string {
     case "default_attach_limit": {
       const detail = err instanceof ApiError ? err.limitDetail : undefined;
       if (!detail) return t("workshop.defaultAttach.limit");
-      return t(detail.unit === "entries" ? "workshop.defaultAttach.limitEntries" : "workshop.defaultAttach.limitBytes", {
-        amount: numberFmt.value.format(detail.actual - detail.max), max: numberFmt.value.format(detail.max),
+      const entries = detail.unit === "entries";
+      const excess = detail.actual - detail.max;
+      return t(entries ? "workshop.defaultAttach.limitEntries" : "workshop.defaultAttach.limitBytes", {
+        amount: numberFmt.value.format(entries ? excess : Math.ceil(excess / 1024)),
+        max: numberFmt.value.format(entries ? detail.max : Math.round(detail.max / 1024)),
       });
     }
     case "rating_required": return t("workshop.editor.error.rating");

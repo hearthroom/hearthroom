@@ -24,7 +24,7 @@ const emit = defineEmits<{ toggle: [boolean]; editWorld: [] }>();
     <div v-if="enabled" class="attach__summary">
       <p>{{ residentChars ? $t("workshop.defaultAttach.resident", { chars: $n(residentChars) }) : $t("workshop.defaultAttach.keywordOnly") }}</p>
       <div class="attach__head attach__packs">
-        <p v-if="packSummary?.total">{{ $t("workshop.defaultAttach.packs", { enabled: $n(packSummary.enabled), total: $n(packSummary.total) }) }}</p>
+        <p v-if="packSummary?.total">{{ $t("workshop.defaultAttach.packs", { enabled: $n(packSummary.enabled), total: $n(packSummary.total) }, packSummary.total) }}</p>
         <button class="attach__link" type="button" @click="emit('editWorld')">
           {{ $t("workshop.defaultAttach.editWorld") }}
         </button>
