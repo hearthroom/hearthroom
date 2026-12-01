@@ -5,6 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createApp, h, nextTick, reactive, type App, type Component } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { i18n } from "../src/lib/i18n";
+import { ApiError } from "../src/lib/api";
 import type { CardWorkshopPage, ExtensionSummary } from "../src/lib/workshop";
 import type { ConversationMods } from "../src/lib/workshop-mods";
 import { openPlayModDefaultNotice, recordPlayModDefaultNotice, setPlayModScope } from "../src/lib/play-mod-window";
@@ -218,4 +219,22 @@ it("acknowledges the displayed legacy default when leaving the window", async ()
   expect(ws.applyConversationMod).toHaveBeenCalledWith("one-save", "rev1", {
     action: "ack_default_attach", noticeId: "seen",
   }, "tok", undefined);
+});
+
+it.each(["seen", "next-batch", undefined])("refreshes a stale acknowledgement with current notice %s", async (latestId) => {
+  const autoAttached = { id: "seen", count: 1, name: "雨夜 DLC", residentChars: 120 };
+  const dialog = await mountWindow(view({ autoAttached }));
+  ws.fetchConversationMods.mockResolvedValueOnce(view({
+    version: "rev2", autoAttached: latestId ? { ...autoAttached, id: latestId } : undefined,
+  }));
+  ws.applyConversationMod.mockRejectedValueOnce(new ApiError(409, "Stale version", "selection_stale"))
+    .mockResolvedValue(view({ version: "rev3" }));
+  dialog.querySelector<HTMLButtonElement>("[autofocus]")!.click();
+  await settle();
+
+  const ack = { action: "ack_default_attach", noticeId: "seen" };
+  expect(ws.fetchConversationMods).toHaveBeenCalledTimes(2);
+  expect(ws.applyConversationMod.mock.calls).toEqual(latestId === "seen"
+    ? [["one-save", "rev1", ack, "tok", undefined], ["one-save", "rev2", ack, "tok", undefined]]
+    : [["one-save", "rev1", ack, "tok", undefined]]);
 });
