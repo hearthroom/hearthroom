@@ -1,0 +1,18 @@
+{
+  "tier": "fix",
+  "audience": "everyone",
+  "title": {
+    "zh-Hant": "點擊卡片裡的按鈕送出訊息時，不會再誤跳確認視窗。",
+    "zh-Hans": "点击卡片里的按钮发送消息时，不会再误弹确认窗口。",
+    "en": "Tapping a button inside a card now sends your message without an extra confirmation prompt.",
+    "ja": "カード内のボタンを押して送信するとき、確認画面が誤って出なくなりました。",
+    "ko": "카드 안의 버튼을 눌러 메시지를 보낼 때 확인 창이 잘못 뜨지 않아요."
+  },
+  "body": {
+    "zh-Hant": "卡片在沒有點擊時自動送出訊息仍會先詢問，按「拒絕」就能擋下該次送出。",
+    "zh-Hans": "卡片在没有点击时自动发送消息仍会先询问，按「拒绝」就能拦下该次发送。",
+    "en": "Cards that send messages on their own still ask first, and choosing Deny now blocks immediate retries too.",
+    "ja": "操作なしでカードが自動送信する場合はこれまでどおり確認し、「拒否」を押した直後の再試行も止まります。",
+    "ko": "조작 없이 카드가 자동으로 보낼 때는 이전처럼 먼저 물어보고, ‘거부’를 누르면 바로 이어지는 재시도도 막아 줘요."
+  }
+}
