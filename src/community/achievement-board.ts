@@ -1,7 +1,8 @@
 import type { Env } from '../types';
-import { snapshot } from '../snapshot-cache';
+import { snapshotCache } from '../snapshot-cache';
+import { bumpOp } from '../ops-metrics';
 import { badgeAp } from '../../shared/badge-rarity';
-import { AUTHOR_CATEGORIES, UNRANKED_CATEGORIES, levelOf, type AchievementBoard, type AchievementBoardKind } from '../../shared/achievements';
+import { ACHIEVEMENT_BOARDS, AUTHOR_CATEGORIES, UNRANKED_CATEGORIES, levelOf, type AchievementBoard, type AchievementBoardKind } from '../../shared/achievements';
 
 type Row = { member_id: string; badge: string; category: string; n: number };
 type Member = { id: string; handle: string; display_name: string | null; avatar_url: string | null };
@@ -20,11 +21,10 @@ export const currentMonth = (now = Date.now()) => new Date(now + TAIPEI).toISOSt
 
 /**
  * 依榜別與週期算每位成員的成就點並排好（同分照公開 ID）。榜單榮譽每拿一次算一次，從 rank_awards 讀；
- * 其他徽章讀有效的獲獎紀錄。整張榜 30 分鐘快取一份。
+ * 其他徽章讀有效的獲獎紀錄。整張榜一次要讀約 14.6 萬行（2026-12-01），所以不在請求時算，見下方的排程預算。
  */
-export async function rankedMembers(env: Env, board: AchievementBoardKind, period: string): Promise<{ order: RankedMember[]; members: Record<string, Member> }> {
-  const bucket = Math.floor(Date.now() / 1800000);
-  return (await snapshot(env, ['achievement-board-v1', board, period, bucket], 1800, async () => {
+type Ranked = { order: RankedMember[]; members: Record<string, Member> };
+async function computeBoard(env: Env, board: AchievementBoardKind, period: string): Promise<Ranked> {
     const now = Date.now();
     const range = period === 'all' ? null : monthRange(period);
     const window = range ? ' AND a.created_at>=? AND a.created_at<?' : '';
@@ -53,7 +53,37 @@ export async function rankedMembers(env: Env, board: AchievementBoardKind, perio
     const order = ids.filter(id => members[id]?.handle).map(id => ({ memberId: id, ap: ap.get(id)! }))
       .sort((x, y) => y.ap - x.ap || members[x.memberId].handle.localeCompare(members[y.memberId].handle));
     return { order, members };
-  })).value;
+}
+
+/**
+ * 排程預算（2026-12-01，D1 讀副本降級、讀取全壓到主庫時）：原本請求時 30 分鐘一格快取，一格過期各機房一起重算，
+ * 每小時約 160 次、佔主庫讀取約四分之一。現在每分鐘的排程只重算存了超過 30 分鐘的那幾張（作者榜與綜合榜的總榜、本月），
+ * 請求只讀 KV（邊緣再快取 5 分鐘）；KV 沒有的（剛部署、查過去月份）才在請求時算一次存起來。
+ */
+const BOARD_FRESH_MS = 30 * 60000;
+const BOARD_KV_TTL = 40 * 86400;
+type Stored = { value: Ranked; computedAt: number };
+const boardKey = (board: AchievementBoardKind, period: string) => `${snapshotCache.namespace}:achievement-board-v2:${board}:${period}`;
+async function store(env: Env, board: AchievementBoardKind, period: string, now: number): Promise<Ranked> {
+  const value = await computeBoard(env, board, period);
+  await env.CACHE.put(boardKey(board, period), JSON.stringify({ value, computedAt: now } satisfies Stored), { expirationTtl: BOARD_KV_TTL });
+  return value;
+}
+/** 回傳這次重算了幾張 */
+export async function refreshAchievementBoards(env: Env, now = Date.now()): Promise<number> {
+  let refreshed = 0;
+  for (const board of ACHIEVEMENT_BOARDS) for (const period of ['all', currentMonth(now)]) {
+    const stored = await env.CACHE.get<Stored>(boardKey(board, period), 'json');
+    if (stored && now - stored.computedAt < BOARD_FRESH_MS) continue;
+    try { await store(env, board, period, now); } catch (error) { await bumpOp(env.DB, 'achievement_board', 'refresh', 'error'); throw error; }
+    refreshed++;
+  }
+  if (refreshed) await bumpOp(env.DB, 'achievement_board', 'refresh', 'success', refreshed);
+  return refreshed;
+}
+export async function rankedMembers(env: Env, board: AchievementBoardKind, period: string): Promise<Ranked> {
+  const stored = await env.CACHE.get<Stored>(boardKey(board, period), { type: 'json', cacheTtl: 300 });
+  return stored ? stored.value : store(env, board, period, Date.now());
 }
 
 export async function achievementBoard(env: Env, board: AchievementBoardKind, period: string, limit = 50): Promise<AchievementBoard> {

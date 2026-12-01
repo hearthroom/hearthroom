@@ -16,7 +16,7 @@ import {NOV_20_COMPENSATION_DEPLOYED_AT,nov20RankExtension} from './rank-settlem
 import {badgeStatsMaintenance} from './badge-stats';
 import {annualBoard,isAnnualYear} from './annual-honors';
 import {badgeRewardMaintenance} from './community/badge-rewards';
-import {achievementBoard,currentMonth,monthRange} from './community/achievement-board';
+import {achievementBoard,currentMonth,monthRange,refreshAchievementBoards} from './community/achievement-board';
 import {annualYearOf} from '../shared/annual-honors';
 import {badgeStatsBackfill} from './badge-stats-backfill';
 import {reviewPlayAccessRoutes} from './review-play-access';
@@ -3292,6 +3292,7 @@ export default {
       if (minute%10===7 && cronEnv.HOSTING_SERVICE_KEY) {
         run(syncCardQualityPlay(cronEnv).catch(() => { console.warn('Card quality snapshot unavailable'); }));
       }
+      run(refreshAchievementBoards(cronEnv,event.scheduledTime).catch(()=>{console.warn('Achievement board refresh unavailable');}));
       const phase=minute%3;
       const work=phase===0?rankMaintenance(cronEnv,event.scheduledTime):phase===1?rankPaymentMaintenance(cronEnv,event.scheduledTime):badgeStatsMaintenance(cronEnv,event.scheduledTime);
       run(work.catch(async()=>{console.warn('Rank and badge maintenance unavailable');await bumpOp(cronEnv.DB,'rank_settlement','run','error');}));
