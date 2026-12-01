@@ -29,6 +29,9 @@ export default defineConfig({
           NOV_20_DAILY_RANK_EXTENSION_MINUTES: "0",
           // Keep existing tests synchronous unless a test explicitly enables metrics batching.
           METRICS_FLUSH_MS: "0",
+          // Visibility tests explicitly opt into the short response cache when relevant.
+          PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS: "0",
+          PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS: "0",
         },
       },
     }),

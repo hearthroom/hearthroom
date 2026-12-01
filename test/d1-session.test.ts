@@ -45,6 +45,17 @@ it('reads primary visibility for percent-encoded aggregate paths routed by Hono'
   expect(r.seen).toEqual(['first-primary']);
 });
 
+it('starts verified first screens at primary and keeps ordinary list sessions',()=>{
+  const r=recorder();
+  r.env.PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS='60';
+  for (const path of ['/v1/cards?zone=zh','/v1/cards?zone=zh&offset=5','/v1/cards?sort=random','/v1/cards/100076']) {
+    withD1Session(new Request(`https://hearthroom.club${path}`),r.env);
+  }
+  r.env.PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS='0';
+  withD1Session(new Request('https://hearthroom.club/v1/cards?zone=zh'),r.env);
+  expect(r.seen).toEqual(['first-primary','first-unconstrained','first-unconstrained','first-unconstrained','first-unconstrained']);
+});
+
 it('reads author visibility and operation absence from primary even without a prior bookmark',async()=>{
   const r=recorder();
   for(const path of ['/v1/me/cards/100076/visibility','/v1/me/cards/100076/visibility/operations/missing','/v1/me/cards/100076/publication/operations/missing']){
