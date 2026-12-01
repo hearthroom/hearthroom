@@ -23,9 +23,9 @@ const emit = defineEmits<{ toggle: [boolean]; editWorld: [] }>();
     <p id="workshop-default-attach-help" class="muted ws-text">{{ $t("workshop.defaultAttach.desc") }}</p>
     <div v-if="enabled" class="attach__summary">
       <p>{{ residentChars ? $t("workshop.defaultAttach.resident", { chars: $n(residentChars) }) : $t("workshop.defaultAttach.keywordOnly") }}</p>
-      <div class="attach__head">
-        <p>{{ $t("workshop.defaultAttach.packs", { enabled: $n(packSummary?.enabled ?? 0), total: $n(packSummary?.total ?? 0) }) }}</p>
-        <button class="btn btn--ghost attach__link" type="button" @click="emit('editWorld')">
+      <div class="attach__head attach__packs">
+        <p v-if="packSummary?.total">{{ $t("workshop.defaultAttach.packs", { enabled: $n(packSummary.enabled), total: $n(packSummary.total) }) }}</p>
+        <button class="attach__link" type="button" @click="emit('editWorld')">
           {{ $t("workshop.defaultAttach.editWorld") }}
         </button>
       </div>
@@ -46,5 +46,6 @@ const emit = defineEmits<{ toggle: [boolean]; editWorld: [] }>();
 .attach__hit[aria-checked="true"] .attach__track > span { background: var(--on-accent); }
 .attach__hit:disabled { cursor: not-allowed; opacity: .45; }
 .attach__summary { display: grid; gap: var(--s-2); background: var(--surface-2); border-radius: var(--r-md); padding: var(--s-3); }
-.attach__link { min-height: var(--h-lg); }
+.attach__packs { flex-wrap: wrap; }
+.attach__link { min-height: var(--h-lg); padding: 0; border: 0; background: transparent; color: var(--accent-text); text-decoration: underline; text-underline-offset: .2em; text-align: start; cursor: pointer; }
 </style>

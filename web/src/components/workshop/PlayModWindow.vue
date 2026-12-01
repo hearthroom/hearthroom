@@ -28,6 +28,7 @@ const emit = defineEmits<{ close: []; changed: [view: ConversationMods]; capacit
 const { t, n } = useI18n();
 const session = useSession();
 const adultConsentItem = ref<string>();
+const ageLocked = ref(false);
 const { lp } = useLocalePath();
 const tr = (key: string, params: Record<string, string | number> = {}) => t("workshop.window." + key, params);
 const dialog = ref<HTMLDialogElement | null>(null);
@@ -54,7 +55,7 @@ let loadSequence = 0;
 let refreshAfterWrite = false;
 let universalRequest = 0;
 
-const items = computed(() => view.value?.items ?? []);
+const items = computed(() => (view.value?.items ?? []).filter(item => !ageLocked.value || !item.requiresAdultConfirmation));
 const onCount = computed(() => items.value.filter(item => item.status === "resident" || item.status === "triggered").length);
 const noticeCount = computed(() => Number(!!props.capacityPending) + Number(!!view.value?.triggeredCount));
 const slotsAfterOpening = computed(() => noticeCount.value + Number(!!view.value?.openingName) < 2);
@@ -120,6 +121,7 @@ watch(() => [props.conversationId, props.trialWorkshopId], () => {
 });
 watch(() => props.open, async open => {
   if (open) {
+    ageLocked.value = underageLocked();
     await nextTick();
     if (!props.open) return;
     if (!dialog.value?.open) dialog.value?.showModal();
@@ -263,6 +265,7 @@ async function confirmDefault(item: ConversationMod) {
 }
 async function closeAdultConsent(accepted: boolean) {
   const id = adultConsentItem.value;
+  ageLocked.value = underageLocked();
   adultConsentItem.value = undefined;
   await nextTick();
   reopenModDialog();
@@ -276,9 +279,12 @@ function move(index: number, direction: number) {
   const from = order[index];
   const to = order[index + direction];
   if (!from || !to) return;
-  order[index] = to;
-  order[index + direction] = from;
-  void mutate({ action: "order", order }, from);
+  const fullOrder = (view.value?.items ?? []).map(item => {
+    if (item.workshopId === from) return to;
+    if (item.workshopId === to) return from;
+    return item.workshopId;
+  });
+  void mutate({ action: "order", order: fullOrder }, from);
 }
 function rowError(action: ModAction) {
   return action.action === "order" ? "error.sortFailed"
@@ -462,7 +468,7 @@ async function saveNotice() {
                     @click="mutate({ action: 'remove', workshopId: item.workshopId }, item.workshopId)"
                   >{{ tr("row.removeAction") }}</button>
                   <button v-else-if="item.requiresAdultConfirmation" class="btn" type="button"
-                    :disabled="busy || loading || view.workshopClosed || underageLocked()" @click="confirmDefault(item)">
+                    :disabled="busy || loading || view.workshopClosed" @click="confirmDefault(item)">
                     {{ t("workshop.defaultAttach.ageAction") }}
                   </button>
                   <button

@@ -124,9 +124,9 @@ const isEmpty = computed(() => !hasItems.value && !loading.value && !failed.valu
         <ExtensionCover class="mine-ws__cover" :src="item.coverUrl" :name="displayName(item)" />
         <div class="mine-ws__body">
           <h3 class="mine-ws__name">{{ displayName(item) }}</h3>
-          <span v-if="item.defaultAttach" class="chip">{{ $t("workshop.defaultAttach.ownerChip") }}</span>
           <p class="subtle mine-ws__meta">{{ meta(item) }}</p>
           <p class="mine-ws__chips">
+            <span v-if="item.defaultAttach" class="chip">{{ $t("workshop.defaultAttach.ownerChip") }}</span>
             <span class="chip" data-ws-kind>{{ isDlc(item) ? $t("workshop.layer.dlc") : $t("workshop.layer.extChip") }}</span>
             <span class="chip" :class="{ 'ws-chip--ok': isDlc(item) ? published(item) : item.playerShareState === 'displayed' }" data-ws-status>{{ $t(statusOf(item)) }}</span>
             <span v-if="closedNote(item)" class="chip ws-chip--warn" data-ws-closed>{{ $t(closedNote(item)!.chip) }}</span>

@@ -120,3 +120,18 @@ it("joins an owned universal extension from the current save and waits for confi
   await settle();
   expect([...dialog.querySelectorAll(".mod-window__row")].find((row) => row.textContent?.includes("旅行備忘"))?.textContent).toContain("通用");
 });
+
+it("hides unconfirmed default DLC from a device locked as underage", async () => {
+  const current = view();
+  localStorage.setItem("hr-underage-until", String(Date.now() + 60_000));
+  try {
+    const dialog = await mountWindow(view({ items: [...current.items, {
+      workshopId: "age-gated", name: "", kind: "dlc", residentChars: 0, status: "disabled", enabled: false,
+      defaultAttached: true, requiresAdultConfirmation: true,
+    }] }));
+    expect(dialog.querySelectorAll(".mod-window__row")).toHaveLength(current.items.length);
+    expect(ws.applyConversationMod).not.toHaveBeenCalled();
+  } finally {
+    localStorage.removeItem("hr-underage-until");
+  }
+});
