@@ -4,7 +4,8 @@
  *   自己（/authors/<自己>/badges；舊網址 /me/badges 換成這裡）：展示管理（最多 5 枚）、公開開關、篩選、進度；沒拿過的榜單榮譽收進摺疊區，不攤平 18 枚。
  *   看別人（/authors/:handle/badges）：唯讀，只列已取得（伺服器對外只回已取得、公開的；消費類只在展示時回）。
  * 一個網址：別人看到公開內容，本人看到同一頁多了管理與進度（成就設計 V2 §4）。
- * 依類別分組，順序照目錄（shared/community-badges 的 BADGE_CATEGORIES）；榜單榮譽在類別內照清水→綜合、日→週→月、第一→前十排。
+ * 按卷、按系列排（2026-12-01）：卷照 shared/community-badges 的 BADGE_VOLUMES，系列照 BADGE_SHELVES，系列內從低到高；
+ * 榜單榮譽照清水→綜合、日→週→月、第一→前十排，沒拿過的收進該卷的摺疊區。
  */
 import { computed, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
@@ -14,7 +15,7 @@ import { useLocalePath } from '@/lib/use-locale';
 import { communityRequest } from '@/lib/community';
 import { pageTitle } from '@/lib/i18n';
 import { parseHonorKey, sortHonors } from '@/lib/honors';
-import { BADGE_CATEGORIES, FEATURED_LIMIT, type BadgeCollection, type CollectedBadge } from '../../../shared/community-badges';
+import { BADGE_SHELVES, BADGE_VOLUMES, FEATURED_LIMIT, badgeShelf, type BadgeCollection, type BadgeVolume, type CollectedBadge } from '../../../shared/community-badges';
 import BadgeWall from '@/components/BadgeWall.vue';
 import CommunityIcon from '@/components/CommunityIcon.vue';
 
@@ -41,23 +42,32 @@ const earnedItems=computed(()=>data.value?.items.filter(b=>b.state==='earned')??
 const items=computed(()=>(own.value?data.value?.items.filter(b=>filter.value==='all'||(filter.value==='earned'?b.state==='earned':b.state!=='earned')):earnedItems.value)??[]);
 const earned=computed(()=>earnedItems.value.length);
 const rankOrder=(list:CollectedBadge[])=>{const parsed=list.map(b=>({b,h:parseHonorKey(b.key)}));const honors=parsed.filter(p=>p.h);if(!honors.length)return list;const sorted=sortHonors(honors.map(p=>({...p.h!,b:p.b}))).map(x=>x.b);return [...sorted,...parsed.filter(p=>!p.h).map(p=>p.b)];};
-/** 本人頁：同一系列（同一個計數）的徽章收在一起，在該組第一枚的位置前加小標與說明；其他徽章照原順序 */
-function seriesGroups(list:CollectedBadge[]):{series:string;items:CollectedBadge[]}[]{
- if(!own.value)return [{series:'',items:list}];
- const groups:{series:string;items:CollectedBadge[]}[]=[];
- for(const b of list){const series=b.series??'';const found=series?groups.find(g=>g.series===series):undefined;if(found){found.items.push(b);continue;}const last=groups[groups.length-1];if(!series&&last&&!last.series)last.items.push(b);else groups.push({series,items:[b]});}
- return groups;
-}
-// 切成區塊時類別照第一次出現的順序（伺服器照目錄排）。榜單榮譽裡沒拿過的另外收起來
-const sections=computed(()=>{
- const out:{category:string;items:CollectedBadge[];locked:CollectedBadge[];owned:number;total:number;groups:{series:string;items:CollectedBadge[]}[]}[]=[];
- // 依第一次出現的順序分組，同一類別只有一個區塊（不靠清單本身排好）
- for(const b of items.value){let sec=out.find(x=>x.category===b.category);if(!sec){sec={category:b.category,items:[],locked:[],owned:0,total:0,groups:[]};out.push(sec);}(b.category==='rank'&&b.state!=='earned'?sec.locked:sec.items).push(b);}
- for(const s of out){s.items=rankOrder(s.items);s.locked=rankOrder(s.locked);const all=data.value?.items.filter(b=>b.category===s.category)??[];s.owned=all.filter(b=>b.state==='earned').length;s.total=all.length;s.groups=seriesGroups(s.items);}
+type ShelfGroup={series:string;items:CollectedBadge[];owned:number;total:number};
+type ShelfVolume={volume:BadgeVolume;groups:ShelfGroup[];locked:CollectedBadge[];owned:number;total:number};
+const lockedHonor=(b:CollectedBadge)=>b.category==='rank'&&b.state!=='earned';
+/** 系列內從低到高：照目錄順序，全服唯一（sole_*）與先驅排在最後（目錄的排序號把它們插在中間檔位之前） */
+const soleLast=(list:CollectedBadge[])=>[...list.filter(b=>!b.key.startsWith('sole_')),...list.filter(b=>b.key.startsWith('sole_'))];
+/** 卷 → 系列 → 徽章；本人頁的「已取得／總數」算整卷、整個系列（不受篩選影響） */
+const volumes=computed(()=>{
+ const all=(data.value?.items??[]).map(b=>({b,...badgeShelf(b)})),shown=new Set(items.value);
+ const out:ShelfVolume[]=[];
+ for(const volume of BADGE_VOLUMES){
+  const inVolume=all.filter(x=>x.volume===volume);
+  if(!inVolume.some(x=>shown.has(x.b)))continue;
+  const entry:ShelfVolume={volume,groups:[],locked:[],owned:inVolume.filter(x=>x.b.state==='earned').length,total:inVolume.length};
+  for(const series of [...BADGE_SHELVES.filter(s=>s.volume===volume).map(s=>s.series),'events','']){
+   const members=inVolume.filter(x=>x.series===series).map(x=>x.b),list=members.filter(b=>shown.has(b));
+   entry.locked.push(...list.filter(lockedHonor));
+   const visible=list.filter(b=>!lockedHonor(b));
+   if(visible.length)entry.groups.push({series,items:rankOrder(soleLast(visible)),owned:members.filter(b=>b.state==='earned').length,total:members.length});
+  }
+  entry.locked=rankOrder(entry.locked);
+  out.push(entry);
+ }
  return out;
 });
-const categoryLabel=(category:string)=>(BADGE_CATEGORIES as readonly string[]).includes(category)?t('badgeWall.category.'+category):category;
-const hint=(category:string)=>category==='rank'?t('badgeWall.rank.hint',RANK_RULE):category==='spend'?t('badgeWall.spend.hint',STATS_SYNC):category==='invite'?t('badgeWall.invite.hint',STATS_SYNC):'';
+/** 系列說明：探索系列共用計數；消費與邀請由 Harbor 分批同步 */
+const seriesNote=(series:string)=>series==='explorer'?t('badgeWall.series.explorer.note'):series==='spend'?t('badgeWall.spend.hint',STATS_SYNC):series==='invite'?t('badgeWall.invite.hint',STATS_SYNC):'';
 async function request<T>(path='',method='GET',body?:unknown){
  if(!own.value)return communityRequest<T>('/community/members/'+encodeURIComponent(author.value)+'/badges');
  const token=await session.accessToken();if(!token)throw new Error(t('auth.expired'));return communityRequest<T>('/me/community/badges'+path,token,method,body);
@@ -117,16 +127,16 @@ watch(()=>t('badgeWall.title'),value=>{document.title=pageTitle(value);},{immedi
    </section>
    <p v-if="claimError" class="notice notice--error" role="alert">{{ claimError }}</p>
    <div v-if="own" class="badge-collection-heading"><h2>{{ t('badgeWall.collection',{count:earned,total:data.items.length}) }}</h2><div class="badge-filters" :aria-label="t('badgeWall.filter')"><button v-for="key in ['all','earned','locked']" :key="key" class="btn" :aria-pressed="filter===key" @click="filter=key">{{ t('badgeWall.filter.'+key) }}</button></div></div>
-   <section v-for="section in sections" :key="section.category" class="badge-section">
-    <h3 class="badge-section__title"><span class="badge-section__label">{{ categoryLabel(section.category) }}</span><span v-if="own" class="badge-section__count">{{ t('badgeWall.categoryProgress',{owned:section.owned,total:section.total}) }}</span></h3>
-    <p v-if="own&&hint(section.category)" class="subtle badge-section__hint">{{ hint(section.category) }}</p>
-    <template v-for="group in section.groups" :key="group.series||group.items[0]?.key">
-     <div v-if="group.series" class="badge-series"><h4 class="badge-series__title">{{ t('badgeWall.series.'+group.series+'.title') }}</h4><p class="badge-series__note">{{ t('badgeWall.series.'+group.series+'.note') }}</p></div>
+   <section v-for="vol in volumes" :key="vol.volume" class="badge-volume">
+    <header class="badge-volume__head"><h3 class="badge-volume__title"><span class="badge-volume__label">{{ t('badgeWall.volume.'+vol.volume+'.title') }}</span><span v-if="own" class="badge-volume__count">{{ t('badgeWall.categoryProgress',{owned:vol.owned,total:vol.total}) }}</span></h3><p class="badge-volume__note">{{ t('badgeWall.volume.'+vol.volume+'.note') }}</p></header>
+    <p v-if="own&&vol.volume==='stars'" class="subtle badge-section__hint">{{ t('badgeWall.rank.hint',RANK_RULE) }}</p>
+    <div v-for="group in vol.groups" :key="group.series||group.items[0]?.key" class="badge-shelf">
+     <div v-if="group.series" class="badge-series"><h4 class="badge-series__title"><span class="badge-series__label">{{ t('badgeWall.series.'+group.series+'.title') }}</span><span v-if="own" class="badge-series__count">{{ t('badgeWall.categoryProgress',{owned:group.owned,total:group.total}) }}</span></h4><p v-if="own&&seriesNote(group.series)" class="badge-series__note">{{ seriesNote(group.series) }}</p></div>
      <BadgeWall :items="group.items" :selected="selected" :editable="own" :busy="busy" :claiming="claiming" @change="selected=$event;saved=false" @claim="claim([$event])" />
-    </template>
-    <details v-if="section.locked.length" class="badge-locked">
-     <summary>{{ t('badgeWall.rank.locked',{n:section.locked.length}) }}</summary>
-     <BadgeWall :items="section.locked" :selected="selected" :editable="own" :busy="busy" @change="selected=$event;saved=false" />
+    </div>
+    <details v-if="vol.locked.length" class="badge-locked">
+     <summary>{{ t('badgeWall.rank.locked',{n:vol.locked.length}) }}</summary>
+     <BadgeWall :items="vol.locked" :selected="selected" :editable="own" :busy="busy" @change="selected=$event;saved=false" />
     </details>
    </section>
    <div v-if="!own&&!items.length" class="badge-empty panel"><p>{{ t('badgeWall.public.empty') }}</p><RouterLink class="btn" :to="lp('/authors/'+author)">{{ t('badgeWall.public.back') }}</RouterLink></div>
@@ -138,13 +148,13 @@ watch(()=>t('badgeWall.title'),value=>{document.title=pageTitle(value);},{immedi
 <style scoped>
 .badges-page{max-width:68rem;display:grid;gap:var(--s-6)}.badges-back{justify-self:start;display:flex;align-items:center;min-height:2.75rem;color:var(--text-2)}.badges-heading{display:flex;flex-wrap:wrap;gap:var(--s-4);align-items:center}.badges-heading h1{font-size:clamp(1.75rem,4vw,2.25rem);margin:0}.badges-heading p{margin:var(--s-2) 0 0;line-height:1.6}.badges-heading__icon{display:flex;align-items:center;justify-content:center;flex:none;width:3.5rem;height:3.5rem;background:var(--accent-tint);color:var(--accent-text);border-radius:var(--r-lg)}.badges-heading__icon svg{width:2rem;height:2rem}
 .badge-curation{padding:var(--s-5);display:grid;gap:var(--s-3)}.badge-curation h2,.badge-collection-heading h2{margin:0;font-size:1.125rem}.badge-curation p{margin:0;line-height:1.6}.badge-visibility{display:flex;align-items:center;gap:var(--s-3);min-height:2.75rem;cursor:pointer}.badge-visibility input{width:1.125rem;height:1.125rem;accent-color:var(--accent)}.badge-actions,.badge-next,.badge-filters{display:flex;gap:var(--s-2);flex-wrap:wrap}.badges-page .btn{min-height:2.75rem;white-space:normal;line-height:1.5}.badge-actions .btn{gap:var(--s-2)}.badge-collection-heading{display:flex;align-items:center;justify-content:space-between;gap:var(--s-4);flex-wrap:wrap}.badge-filters .btn[aria-pressed=true]{border-color:var(--accent);color:var(--accent-text)}
-.badge-section{display:grid;gap:var(--s-3)}.badge-section__title{display:flex;align-items:baseline;gap:var(--s-2);margin:0;font-size:13px;font-weight:600;color:var(--text-2)}.badge-section__count{font-weight:500;color:var(--text-3);font-variant-numeric:tabular-nums}.badge-section__hint{margin:0;line-height:1.6;max-width:44rem}
+.badge-volume{display:grid;gap:var(--s-4)}.badge-volume+.badge-volume{border-top:1px solid var(--line);padding-top:var(--s-6)}.badge-volume__head{display:grid;gap:var(--s-1)}.badge-volume__title{display:flex;align-items:baseline;flex-wrap:wrap;gap:var(--s-2);margin:0;font-size:1.25rem;font-weight:700}.badge-volume__count,.badge-series__count{font-size:13px;font-weight:500;color:var(--text-3);font-variant-numeric:tabular-nums}.badge-volume__note{margin:0;font-size:14px;line-height:1.6;color:var(--text-2)}.badge-shelf{display:grid;gap:var(--s-2)}.badge-section__hint{margin:0;line-height:1.6;max-width:44rem}
 .badge-locked{display:grid;gap:var(--s-3)}.badge-locked summary{display:flex;align-items:center;min-height:2.75rem;cursor:pointer;color:var(--text-2);font-size:14px;font-weight:600}.badge-locked[open] summary{margin-bottom:var(--s-3)}
 .badge-claims{padding:var(--s-4) var(--s-5);display:flex;align-items:center;justify-content:space-between;gap:var(--s-3);flex-wrap:wrap}.badge-claims p{margin:0;line-height:1.6}
 .badge-next{border-top:1px solid var(--line);padding-top:var(--s-5)}.badge-next .btn{gap:var(--s-2)}.badge-loading{display:grid;gap:var(--s-4)}.badge-loading .ghost{height:84px;border-radius:var(--r-lg)}
 .badge-empty{padding:var(--s-5);display:grid;gap:var(--s-3);justify-items:start}.badge-empty p{margin:0}
-.badge-section__hint:lang(ko),.badge-empty p:lang(ko){word-break:keep-all}
+.badge-section__hint:lang(ko),.badge-empty p:lang(ko),.badge-volume__note:lang(ko),.badge-volume__title:lang(ko),.badge-series__title:lang(ko){word-break:keep-all}.badge-volume__note:lang(ja),.badge-series__note:lang(ja),.badge-section__hint:lang(ja){word-break:auto-phrase}
 /* 「更新中」「已更新」與一份隱形的尺寸字疊在同一格：寬高一直保留，出現、消失、折行都不推動版面 */
 .badges-refresh{margin:0 0 0 auto;align-self:center;display:grid;min-height:1.5rem;font-size:.875rem;color:var(--text-2);white-space:nowrap}.badges-refresh__item{grid-area:1/1;display:flex;align-items:center;justify-content:flex-end;gap:var(--s-2);visibility:hidden}.badges-refresh__item.is-on{visibility:visible}.badges-refresh__dot{width:12px;height:12px;border:2px solid currentColor;border-right-color:transparent;border-radius:var(--r-pill);animation:badges-spin var(--dur-slow) linear infinite}@keyframes badges-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.badges-refresh__dot{animation:none}}
-.badge-series{display:grid;gap:var(--s-1);padding:var(--s-3) var(--s-4);border-radius:var(--r-md);background:var(--surface-2)}.badge-series__title{margin:0;font-size:.9375rem;font-weight:600}.badge-series__note{margin:0;font-size:.8125rem;line-height:1.6;color:var(--text-2)}.badge-series__note:lang(ko){word-break:keep-all}
+.badge-series{display:grid;gap:var(--s-1)}.badge-series__title{display:flex;align-items:baseline;flex-wrap:wrap;gap:var(--s-2);margin:0;font-size:.9375rem;font-weight:600}.badge-series__note{margin:0;font-size:.8125rem;line-height:1.6;color:var(--text-2)}.badge-series__note:lang(ko){word-break:keep-all}
 </style>

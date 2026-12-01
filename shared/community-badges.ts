@@ -33,3 +33,50 @@ export const RETIRED_BADGES: ReadonlySet<string> = new Set([
   'player_follows_5', 'player_follows_20', 'player_follows_50',
   'player_favorites_10', 'player_favorites_50', 'player_favorites_100',
 ]);
+
+/**
+ * 成就頁按卷、按系列排（2026-12-01，同事建議）：卷是大區塊，系列是同一條件的一組徽章（從低到高排成一列），
+ * 照修訂表的四卷，加一卷放社群與紀念。系列照這張表的順序，規則依 key 比對（先列先比）；沒對到的依類別歸卷、不分系列。
+ * 名稱在 web 語系檔：badgeWall.volume.<卷>.title／note、badgeWall.series.<系列>.title。
+ */
+export const BADGE_VOLUMES = ['dreamer', 'patron', 'maker', 'stars', 'community'] as const;
+export type BadgeVolume = typeof BADGE_VOLUMES[number];
+export const BADGE_SHELVES: readonly { series: string; volume: BadgeVolume; match: RegExp }[] = [
+  { series: 'explorer', volume: 'dreamer', match: /^(player_explorer_|sole_wanderer)/ },
+  { series: 'turns', volume: 'dreamer', match: /^player_turns_/ },
+  { series: 'devoted', volume: 'dreamer', match: /^player_devoted_/ },
+  { series: 'commenter', volume: 'dreamer', match: /^(player_commenter_|sole_eloquent)/ },
+  { series: 'liked', volume: 'dreamer', match: /^player_liked_/ },
+  { series: 'rater', volume: 'dreamer', match: /^player_rater_/ },
+  { series: 'scout', volume: 'dreamer', match: /^player_scout_/ },
+  { series: 'modder', volume: 'dreamer', match: /^modder_featured_/ },
+  { series: 'firsts', volume: 'dreamer', match: /^(player_first_play|player_saver)$/ },
+  { series: 'spend', volume: 'patron', match: /^(spend_|sole_starlight)/ },
+  { series: 'pass', volume: 'patron', match: /^supporter_month_/ },
+  { series: 'works', volume: 'maker', match: /^(first_work|creator_works_|creator_featured|sole_founder)/ },
+  { series: 'players', volume: 'maker', match: /^creator_players_/ },
+  { series: 'creatorTurns', volume: 'maker', match: /^creator_turns_/ },
+  { series: 'favorited', volume: 'maker', match: /^(creator_favorited_|sole_treasured)/ },
+  { series: 'followers', volume: 'maker', match: /^(creator_followers_|sole_beloved)/ },
+  { series: 'rated', volume: 'maker', match: /^creator_rated_/ },
+  { series: 'acclaimed', volume: 'maker', match: /^creator_acclaimed_/ },
+  { series: 'earned', volume: 'maker', match: /^creator_earned_/ },
+  { series: 'daily', volume: 'stars', match: /^rank_(clean|all)_day_/ },
+  { series: 'weekly', volume: 'stars', match: /^rank_(clean|all)_week_/ },
+  { series: 'monthly', volume: 'stars', match: /^(rank_(clean|all)_month_|honor_same_card_crown$)/ },
+  { series: 'crowns', volume: 'stars', match: /^(annual_|sole_(triple_crown|double_crown|grand_slam))/ },
+  { series: 'invite', volume: 'stars', match: /^(invite_|sole_lighthouse)/ },
+  { series: 'level', volume: 'community', match: /^community_level_/ },
+  { series: 'member', volume: 'community', match: /^(member_|beta_veteran$|opening_veteran$|discord_linked$|server_booster$)/ },
+  { series: 'retired', volume: 'community', match: /^(player_follows_|player_favorites_)/ },
+];
+const VOLUME_BY_CATEGORY: Record<string, BadgeVolume> = {
+  play: 'dreamer', social: 'dreamer', spend: 'patron', creation: 'maker', rank: 'stars', invite: 'stars',
+  member: 'community', activity: 'community', connection: 'community', supporter: 'community', event: 'community', contest: 'community',
+};
+/** 這枚徽章放在哪一卷、哪個系列（活動與比賽的徽章由管理員新增，歸「活動與比賽」；其他沒對到的不分系列） */
+export function badgeShelf(badge: { key: string; category: string }): { volume: BadgeVolume; series: string } {
+  const shelf = BADGE_SHELVES.find(s => s.match.test(badge.key));
+  if (shelf) return { volume: shelf.volume, series: shelf.series };
+  return { volume: VOLUME_BY_CATEGORY[badge.category] ?? 'community', series: badge.category === 'event' || badge.category === 'contest' ? 'events' : '' };
+}

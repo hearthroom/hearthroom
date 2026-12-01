@@ -22,15 +22,16 @@ it('retains the selection after failure and supports discard without writing',as
  const reset=[...el.querySelectorAll('button')].find(b=>b.textContent==='Discard changes')!;reset.click();await settle();expect(el.querySelector('[data-feature]')?.getAttribute('aria-pressed')).toBe('false');
 });
 it('does not expose management controls to normal members',()=>{expect(el.querySelector('.badge-manager')).toBeNull();});
-it('groups the catalog under category headings in catalog order',async()=>{
+it('groups the catalog into volumes and series in shelf order',async()=>{
  const badge=(key:string,category:string)=>({key,icon:'star',category,titles:{en:key},descriptions:{en:'How'},state:'locked',earnedAt:null,expiresAt:null});
  app.unmount();mock.request.mockResolvedValue({...wall(),items:[badge('discord_linked','connection'),badge('creator_works_3','creation'),badge('creator_works_10','creation'),badge('player_first_play','play')]});
  const router=createRouter({history:createMemoryHistory(),routes:[{path:'/:pathMatch(.*)*',component:BadgesPage}]});await router.push('/me/badges');app=createApp(BadgesPage).use(router).use(i18n);app.mount(el);await settle();
- const headings=[...el.querySelectorAll('.badge-section__label')].map(h=>h.textContent);
- expect(headings).toEqual(['Connection','Creation','Play']);
- // 自己的頁面在類別名後面接「已取得 / 該類總數」
- expect([...el.querySelectorAll('.badge-section__count')].map(h=>h.textContent)).toEqual(['0 / 1','0 / 2','0 / 1']);
- expect(el.querySelectorAll('.badge-section')[1].querySelectorAll('.badge-tile')).toHaveLength(2);
+ // 卷照 BADGE_VOLUMES、系列照 BADGE_SHELVES，不照伺服器給的順序
+ expect([...el.querySelectorAll('.badge-volume__label')].map(h=>h.textContent)).toEqual(['Dream traveler','Creator','Community']);
+ expect([...el.querySelectorAll('.badge-series__label')].map(h=>h.textContent)).toEqual(['First steps','Published cards','Membership']);
+ // 自己的頁面在卷名與系列名後面接「已取得 / 總數」
+ expect([...el.querySelectorAll('.badge-volume__count')].map(h=>h.textContent)).toEqual(['0 / 1','0 / 2','0 / 1']);
+ expect(el.querySelectorAll('.badge-volume')[1].querySelectorAll('.badge-tile')).toHaveLength(2);
 });
 
 it('never shows management controls here: badge management lives in the community management workspace',async()=>{
@@ -60,8 +61,8 @@ it('says so plainly when an author has no public badges',async()=>{
 });
 it('folds board honors the member has not earned instead of listing all eighteen',async()=>{
  await open('/me/badges',{items:[rank('rank_all_day_1'),rank('rank_clean_day_1'),rank('rank_clean_week_3','locked'),rank('rank_clean_month_10','locked')],featured:[],public:true});
- const section=el.querySelector('.badge-section')!;
- expect([...section.querySelectorAll(':scope > .badge-wall .badge-tile h3')].map(h=>h.textContent)).toEqual(['SFW Daily #1','Overall Daily #1']);
+ const section=el.querySelector('.badge-volume')!;
+ expect([...section.querySelectorAll('.badge-shelf .badge-tile h3')].map(h=>h.textContent)).toEqual(['SFW Daily #1','Overall Daily #1']);
  expect(section.querySelector('details summary')?.textContent).toBe('Board honors not yet earned (2)');
  expect(section.querySelectorAll('details .badge-tile')).toHaveLength(2);
  // 說明句的四個數字都由程式帶入，沒有漏掉的佔位符
@@ -77,10 +78,11 @@ it('treats an author without a member profile as having no public badges',async(
  expect(el.querySelector('[role=alert]')).toBeNull();
  expect(el.querySelector('.badge-empty')?.textContent).toContain('No public badges');
 });
-it('keeps one section per category even when the list is not grouped',async()=>{
+it('keeps board honors and invites in one volume',async()=>{
  const other=(key:string,category:string)=>({key,icon:'star',category,titles:{en:key},descriptions:{en:'How'},state:'earned',earnedAt:1,expiresAt:null});
  await open('/me/badges',{items:[rank('rank_clean_day_1'),other('invite_3','invite'),rank('rank_all_week_3','locked')],featured:[],public:true});
- expect([...el.querySelectorAll('.badge-section__label')].map(h=>h.textContent)).toEqual(['Board honors','Invites']);
+ expect([...el.querySelectorAll('.badge-volume__label')].map(h=>h.textContent)).toEqual(['Boards and invites']);
+ expect([...el.querySelectorAll('.badge-series__label')].map(h=>h.textContent)).toEqual(['Daily boards','Invites']);
 });
 
 it('opens your own author badge page in owner mode and moves the old /me/badges address there',async()=>{
@@ -120,7 +122,13 @@ it('tells the owner that invite and spending numbers arrive with a delay',async(
  const badge=(key:string,category:string)=>({key,icon:'star',category,titles:{en:key},descriptions:{en:'How'},state:'locked',earnedAt:null,expiresAt:null});
  app.unmount();mock.request.mockResolvedValue({...wall(),items:[badge('invite_3','invite'),badge('spend_1','spend')]});
  const router=createRouter({history:createMemoryHistory(),routes:[{path:'/:pathMatch(.*)*',component:BadgesPage}]});await router.push('/me/badges');app=createApp(BadgesPage).use(router).use(i18n);app.mount(el);await settle();
- const hints=[...el.querySelectorAll('.badge-section__hint')].map(h=>h.textContent??'');
+ const hints=[...el.querySelectorAll('.badge-series__note')].map(h=>h.textContent??'');
  expect(hints).toHaveLength(2);
  for(const hint of hints){expect(hint).toContain('3 days');expect(hint).not.toMatch(/[{}]/);}
+});
+
+it('lists a series from the lowest tier up and puts its one-of-a-kind badges last',async()=>{
+ const badge=(key:string)=>({key,icon:'compass',category:'play',titles:{en:key},descriptions:{en:'How'},state:'locked',earnedAt:null,expiresAt:null});
+ await open('/me/badges',{items:[badge('player_explorer_10'),badge('sole_wanderer'),badge('sole_wanderer_pioneer'),badge('player_explorer_100')],featured:[],public:false});
+ expect([...el.querySelectorAll('.badge-shelf .badge-tile h3')].map(h=>h.textContent)).toEqual(['player_explorer_10','player_explorer_100','sole_wanderer','sole_wanderer_pioneer']);
 });

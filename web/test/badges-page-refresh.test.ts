@@ -102,11 +102,11 @@ it('does not paint a reread over a save made while it was in flight',async()=>{
 it('keeps one series together under a heading and shows the paused note on a met wanderer',async()=>{
  mock.request.mockResolvedValue(collection(612));
  await open();
- const play=el.querySelector('.badge-section')!;
- expect(play.querySelectorAll('.badge-series')).toHaveLength(1);
- expect(play.querySelector('.badge-series__title')?.textContent).toBe('Explorer series');
+ const play=el.querySelector('.badge-volume')!;
+ // 探索系列（含千面旅人）排在卷首，其他系列各自一組
+ expect([...play.querySelectorAll('.badge-series__label')].map(h=>h.textContent)).toEqual(['Dream trails','Ratings given','First steps']);
  const order=[...play.querySelectorAll('.badge-tile h3')].map(h=>h.textContent);
- expect(order).toEqual(['player_first_play','player_explorer_10','player_explorer_50','sole_wanderer','player_rater_50']);
+ expect(order).toEqual(['player_explorer_10','player_explorer_50','sole_wanderer','player_rater_50','player_first_play']);
  const wanderer=[...el.querySelectorAll('.badge-tile')].find(t=>t.textContent?.includes('sole_wanderer'))!;
  expect(wanderer.querySelector('.badge-tile__paused')?.textContent).toBe('Condition met; awarding is currently paused');
  expect(wanderer.querySelector('progress')?.getAttribute('value')).toBe('500');
