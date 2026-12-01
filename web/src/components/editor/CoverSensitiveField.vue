@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useId } from "vue";
-import CoverEye from "@/components/CoverEye.vue";
+import CoverEyeGlass from "@/components/CoverEyeGlass.vue";
 import CoverImg from "@/components/CoverImg.vue";
 defineProps<{ cover: string; reviewed: boolean; disabled?: boolean }>();
 const value = defineModel<boolean>({ required: true });
@@ -19,7 +19,7 @@ const id = useId();
     </div>
     <div v-if="cover && (value || reviewed)" class="cover-field__preview" :aria-label="$t('coverSensitive.listPreview')" role="img">
       <CoverImg :src="cover" sensitive />
-      <CoverEye />
+      <CoverEyeGlass />
     </div>
   </div>
 </template>
@@ -31,8 +31,6 @@ const id = useId();
 .cover-field__text { flex: 1; min-width: 0; overflow-wrap: anywhere; padding-top: var(--s-1); }
 .cover-field__text strong { font-size: 14px; }
 .cover-field__text p { margin: var(--s-1) 0 0; font-size: 12px; color: var(--text-2); }
-.cover-field__preview { position: relative; width: 84px; flex: none; aspect-ratio: 3/4; border-radius: var(--r-sm); overflow: hidden; background: var(--surface-2); }
-.cover-field__preview img { width: 100%; height: 100%; object-fit: cover; filter: blur(8.4px); transform: scale(1.16); }
-.cover-field__preview::after { content: ""; position: absolute; inset: 0; background: rgba(16,16,19,.52); }
-.cover-field__preview svg { position: absolute; z-index: 1; inset: 0; margin: auto; width: 16px; color: white; }
+.cover-field__preview { position: relative; container-type: inline-size; width: 84px; flex: none; aspect-ratio: 3/4; border-radius: var(--r-sm); overflow: hidden; background: var(--surface-2); }
+.cover-field__preview img { width: 100%; height: 100%; object-fit: cover; filter: blur(3.5cqw) saturate(1.2); transform: scale(1.06); }
 </style>

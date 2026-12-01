@@ -13,6 +13,7 @@ import { displayName } from "@/lib/display-name";
 import type { CommunityCard } from "@/lib/types";
 import CoverReveal from "./CoverReveal.vue";
 import { useCoverReveal } from "@/lib/cover-reveal";
+import { useCoverTone } from "@/lib/cover-tone";
 import RankBadge from "./RankBadge.vue";
 import { fitCoverHonors } from "@/lib/cover-honor-fit";
 import { coverHonors, HONOR_COLORS } from "@/lib/honors";
@@ -66,6 +67,11 @@ const artSrc = computed(() => {
   if (concealed.value) return cardStill(url);
   return art.value === "thumb" ? cardThumb(url) : art.value === "still" ? cardStill(url) : url;
 });
+// 遮著的時候取樣封面中央亮度，決定提示框用哪一種玻璃（只在載入後、瀏覽器空閒時算一次）
+const { tone: coverTone, sample: sampleTone } = useCoverTone(() => (concealed.value ? artSrc.value : ""));
+function onArtLoad(event: Event) {
+  if (concealed.value) sampleTone(event);
+}
 function onArtError() {
   const url = props.card.avatarUrl;
   if (concealed.value) art.value = "broken";
@@ -151,6 +157,7 @@ const adultLabel = computed(() => ratingName("R", String(locale.value)));
         alt=""
         :loading="eager ? 'eager' : 'lazy'"
         :fetchpriority="eager ? 'high' : undefined"
+        @load="onArtLoad"
         @error="onArtError"
       />
       <div
@@ -160,7 +167,7 @@ const adultLabel = computed(() => ratingName("R", String(locale.value)));
       >
         <span>{{ initial }}</span>
       </div>
-      <CoverReveal v-if="concealed && hasArt" @reveal="revealCover" />
+      <CoverReveal v-if="concealed && hasArt" :tone="coverTone" @reveal="revealCover" />
       <!-- 名次是個小徽章，前三名用慣例的金銀銅；不搶立繪的戲 -->
       <!-- 分級與精選都標在立繪角上：不跟名字搶那兩行的寬度 -->
       <span v-if="card.rating === 'R'" class="card__flag" role="img" :aria-label="adultLabel" :title="adultLabel">R</span>
@@ -264,7 +271,7 @@ const adultLabel = computed(() => ratingName("R", String(locale.value)));
 .card:hover .card__art:not(.card__art--concealed) img, .card:active .card__art:not(.card__art--concealed) img { transform: scale(1.04); }
 /* 圖片內緣一道極淡的線：淺色立繪的邊緣才不會跟白卡糊在一起 */
 .card__art--concealed { z-index: 1; }
-.card .card__art--concealed img { filter: blur(10cqw); transform: scale(1.16); }
+.card .card__art--concealed img { filter: blur(3.5cqw) saturate(1.2); transform: scale(1.06); }
 .card__art::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 1px rgba(16, 16, 24, 0.05); pointer-events: none; }
 .card__void { display: grid; place-items: center; width: 100%; height: 100%; }
 .card__void span { font-size: 40px; font-weight: 600; color: rgba(255, 255, 255, 0.9); }

@@ -30,6 +30,7 @@ import { ApiError } from "@/lib/api";
 import { confirmState, settleConfirm } from "@/lib/confirm";
 import CoverReveal from "@/components/CoverReveal.vue";
 import { useCoverReveal } from "@/lib/cover-reveal";
+import { useCoverTone } from "@/lib/cover-tone";
 import { cardStill, cardThumb } from "@/lib/card-thumb";
 import { renderReadme } from "@/lib/card-readme";
 import { cardWorkshop, isJoined, loadCardWorkshop } from "@/lib/card-workshop";
@@ -171,6 +172,7 @@ const cardArt = computed(() => {
   const url = ext.value?.card.avatarUrl;
   return url ? (cardArtConcealed.value ? cardStill(url) : cardThumb(url)) : "";
 });
+const { tone: cardArtTone, sample: sampleCardArtTone } = useCoverTone(() => (cardArtConcealed.value ? cardArt.value : ""));
 const hostCard = ref<HTMLElement>();
 const revealedCard = ref(false);
 async function showCardArt() {
@@ -278,8 +280,8 @@ const resident = computed(() => {
 
       <div ref="hostCard" class="panel ext__card">
         <div v-if="cardArt && !cardArtFailed" class="ext__card-art ext__card-frame" :class="{ 'ext__card-art--large': ext.card.coverSensitive, 'ext__card-art--concealed':cardArtConcealed }">
-          <img :src="cardArt" alt="" loading="lazy" @error="cardArtFailed = true" />
-          <CoverReveal v-if="cardArtConcealed" @reveal="showCardArt" />
+          <img :src="cardArt" alt="" loading="lazy" @load="cardArtConcealed && sampleCardArtTone($event)" @error="cardArtFailed = true" />
+          <CoverReveal v-if="cardArtConcealed" :tone="cardArtTone" @reveal="showCardArt" />
         </div>
         <span v-else class="mono ext__card-art" :style="{ '--h': hueFrom(ext.card.name || '?') }" aria-hidden="true">{{ [...(cardName || "?")][0] }}</span>
         <RouterLink :to="lp(cardPath)" class="ext__card-text ws-text">{{ $t("workshop.detail.forCard", { card: cardName }) }}</RouterLink>
@@ -395,7 +397,7 @@ const resident = computed(() => {
 .ext__card-frame img { width: 100%; height: 100%; object-fit: cover; }
 .ext__card-art--large { width: 120px; height: 104px; container-type: inline-size; }
 .ext__card-art--concealed { z-index: 1; }
-.ext__card-art--concealed img { filter: blur(10cqw); transform: scale(1.16); }
+.ext__card-art--concealed img { filter: blur(3.5cqw) saturate(1.2); transform: scale(1.06); }
 .ext__card-text::after { content: ""; position: absolute; inset: 0; }
 .ext__card-text { flex: 1; min-width: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
 .ext__card-go { width: 18px; height: 18px; flex: none; color: var(--text-3); }

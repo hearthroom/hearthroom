@@ -195,7 +195,8 @@ watch(() => route.fullPath, () => { if (target.value) closeCardPreview(); });
 .cpv__head { flex: none; display: flex; align-items: flex-start; gap: var(--s-3); padding: var(--s-3) var(--s-4) 0; }
 .cpv__cover { position: relative; flex: none; width: 56px; height: 75px; border-radius: var(--r-sm); overflow: hidden; background: var(--surface-2); }
 .cpv__cover img { width: 100%; height: 100%; object-fit: cover; }
-.cpv__cover--concealed img { filter: blur(7px); transform: scale(1.2); }
+.cpv__cover--concealed { container-type: inline-size; }
+.cpv__cover--concealed img { filter: blur(max(3.5cqw, 4px)) saturate(1.2); transform: scale(1.06); }
 .cpv__void { display: grid; place-items: center; width: 100%; height: 100%; font-size: 22px; font-weight: 600; color: rgba(255, 255, 255, 0.9); }
 .cpv__title { flex: 1; min-width: 0; }
 .cpv__name {

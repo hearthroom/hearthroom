@@ -20,5 +20,5 @@ watch(urls, () => { step.value = 0; });
 </template>
 
 <style scoped>
-.cover-img--sensitive { filter: blur(4px); clip-path: inset(0 round var(--r-sm)); }
+.cover-img--sensitive { filter: blur(4px) saturate(1.2); clip-path: inset(0 round var(--r-sm)); }
 </style>

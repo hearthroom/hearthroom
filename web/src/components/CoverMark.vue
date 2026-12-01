@@ -3,7 +3,7 @@ import { computed, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import type { ReviewerCoverState } from "@/lib/api";
 import CoverImg from "./CoverImg.vue";
-import CoverEye from "./CoverEye.vue";
+import CoverEyeGlass from "./CoverEyeGlass.vue";
 
 const props = defineProps<{
   cover: string | null;
@@ -68,7 +68,7 @@ function again() {
           <figcaption>{{ t("coverSensitive.listAfter") }}</figcaption>
           <div class="cover-mark__art" :class="{ 'cover-mark__art--blurred': effectiveAfter }">
             <CoverImg :src="cover" :sensitive="effectiveAfter" />
-            <CoverEye v-if="effectiveAfter" />
+            <CoverEyeGlass v-if="effectiveAfter" />
           </div>
         </figure>
       </div>
@@ -92,10 +92,8 @@ function again() {
 .cover-mark figure { margin: 0; max-width: 112px; }
 .cover-mark figcaption { font-size: 12px; color: var(--text-2); margin-bottom: var(--s-1); }
 .cover-mark img, .cover-mark__art { display: block; width: 112px; max-width: 100%; aspect-ratio: 3/4; object-fit: cover; border-radius: var(--r-sm); background: var(--surface-2); }
-.cover-mark__art { position: relative; overflow: hidden; }
-.cover-mark__art--blurred img { filter: blur(11.2px); transform: scale(1.16); }
-.cover-mark__art--blurred::after { content: ""; position: absolute; inset: 0; background: rgba(16,16,19,.52); }
-.cover-mark__art svg { position: absolute; inset: 0; margin: auto; z-index: 1; width: 16px; color: white; }
+.cover-mark__art { position: relative; overflow: hidden; container-type: inline-size; }
+.cover-mark__art--blurred img { filter: blur(3.5cqw) saturate(1.2); transform: scale(1.06); }
 .cover-mark__reason { display: grid; gap: var(--s-2); }
 .cover-mark p { margin: 0; }
 .cover-mark > .btn { justify-self: start; }
