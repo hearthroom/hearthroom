@@ -7,7 +7,8 @@ import worker from "../src/index";
 import { ADULT_RATING, GENERAL_RATING, ratingBody, bearer, identities, makeMember, makeReviewer, resetDb, restoreUpstream, role, rolesOnMainSite } from "./helpers";
 import { beginHostedEdit, hostGateway, submitHosted } from "../src/hosting";
 import { claim, pendingSubmissionOf, stamp } from "../src/review";
-import { getCard } from "../src/cards";
+import { getCard, upsertCard } from "../src/cards";
+import { boardKey, verifiedListKey, writeBoardCache } from "../src/board-cache";
 import { upstream } from "../src/upstream";
 import { resolveFandom } from "../src/fandom";
 import { wikidata, type FandomEntity } from "../src/wikidata";
@@ -38,6 +39,69 @@ async function author(roleId: string, f: Parameters<typeof role>[0] = { roleId }
 
 const list = async (query: string) => (await (await SELF.fetch(`https://c.test/v1/cards${query}`)).json()) as { items: { roleId: string; fandom?: string; name: string }[] };
 const roleIds = (b: { items: { roleId: string }[] }) => b.items.map((i) => i.roleId).sort();
+
+const CACHE_BOARD_URL = "https://c.test/v1/cards?zone=zh&sort=hot&limit=24&lang=zh";
+
+async function seedFandomBoard() {
+  const alpha = await upsertCard(env.DB, role({ roleId: "fandom-board-alpha" }), 1);
+  const beta = await upsertCard(env.DB, role({ roleId: "fandom-board-beta" }), 2);
+  await env.DB.batch([
+    env.DB.prepare("UPDATE cards SET fandom='Alpha',fandom_key='wd:Q10001' WHERE id=?").bind(alpha.id),
+    env.DB.prepare("UPDATE cards SET fandom='Beta',fandom_key='wd:Q10002' WHERE id=?").bind(beta.id),
+  ]);
+  return alpha.id;
+}
+
+async function fetchFandomBoard(url: string, responseTtl = "0") {
+  const ctx = createExecutionContext();
+  const response = await worker.fetch(new Request(url), { ...env, PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS: responseTtl }, ctx);
+  await waitOnExecutionContext(ctx);
+  expect(response.status).toBe(200);
+  return { layer: response.headers.get("x-cache-layer"), roles: roleIds(await response.json<{ items: { roleId: string }[] }>()) };
+}
+
+it("keeps warmed fandom results separate from another fandom and the unfiltered board", async () => {
+  await seedFandomBoard();
+  const alpha = CACHE_BOARD_URL + "&fandom=wd%3AQ10001";
+  const beta = CACHE_BOARD_URL + "&fandom=wd%3AQ10002";
+  expect(await fetchFandomBoard(alpha)).toEqual({ layer: "origin", roles: ["fandom-board-alpha"] });
+  const second = await fetchFandomBoard(beta);
+  const unfiltered = await fetchFandomBoard(CACHE_BOARD_URL);
+  expect([second, unfiltered]).toEqual([
+    { layer: "origin", roles: ["fandom-board-beta"] },
+    { layer: "origin", roles: ["fandom-board-alpha", "fandom-board-beta"] },
+  ]);
+  expect(await fetchFandomBoard(beta + "%20")).toEqual({ layer: "edge", roles: ["fandom-board-beta"] });
+  // Hono uses the literal parameter when the URL also has an encoded name.
+  const mixed = CACHE_BOARD_URL + "&%66andom=wd%3AQ10001&fandom=wd%3AQ10002";
+  expect((await fetchFandomBoard(mixed)).roles).toEqual(["fandom-board-beta"]);
+});
+
+it.each(["candidate", "verified"] as const)("skips a contaminated legacy %s key", async (layer) => {
+  const id = await seedFandomBoard();
+  const revision = await env.DB.prepare("SELECT revision FROM moderation_clock WHERE id=1").first<number>("revision") ?? 0;
+  const url = layer === "candidate"
+    ? new URL((await boardKey(CACHE_BOARD_URL, revision, false, "zh")).edge.url)
+    : new URL((await verifiedListKey(CACHE_BOARD_URL, revision, {
+      locale: "zh", sort: "hot", limit: 24, zone: "zh", tagGroups: [],
+    })).edge.url);
+  url.searchParams.delete("_board_candidates_v2");
+  const verifiedScope = url.searchParams.get("_verified_board_v3");
+  if (verifiedScope !== null) {
+    url.searchParams.delete("_verified_board_v3");
+    url.searchParams.set("_verified_board_v2", verifiedScope);
+  }
+  const body = layer === "candidate"
+    ? { version: 1, ids: [id], rawOffset: 0, more: false, total: 1, filtered: true }
+    : { items: [{ roleId: "fandom-board-alpha" }], total: 1, hasNext: false };
+  const ctx = createExecutionContext();
+  await writeBoardCache(env, ctx, { edge: new Request(url), kv: "" }, JSON.stringify(body), { edgeOnly: true });
+  await waitOnExecutionContext(ctx);
+
+  expect(await fetchFandomBoard(CACHE_BOARD_URL, layer === "verified" ? "60" : "0")).toEqual({
+    layer: "origin", roles: ["fandom-board-alpha", "fandom-board-beta"],
+  });
+});
 
 describe("原作欄位", () => {
   it("送審時填的原作，過審後在卡上、可篩（繁簡互通）、搜得到、原作清單列得出", async () => {
