@@ -57,8 +57,8 @@ async function computeBoard(env: Env, board: AchievementBoardKind, period: strin
 
 /**
  * 排程預算（2026-12-01，D1 讀副本降級、讀取全壓到主庫時）：原本請求時 30 分鐘一格快取，一格過期各機房一起重算，
- * 每小時約 160 次、佔主庫讀取約四分之一。現在每分鐘的排程只重算存了超過 30 分鐘的那幾張（作者榜與綜合榜的總榜、本月），
- * 請求只讀 KV（邊緣再快取 5 分鐘）；KV 沒有的（剛部署、查過去月份）才在請求時算一次存起來。
+ * 每小時約 160 次、佔主庫讀取約四分之一。現在每分鐘的排程只重算已存且超過 30 分鐘的那幾張（作者榜與綜合榜的總榜、本月），
+ * 請求只讀 KV（邊緣再快取 5 分鐘）；KV 沒有的（剛部署、新的月份、查過去月份）才在請求時算一次存起來。
  */
 const BOARD_FRESH_MS = 30 * 60000;
 const BOARD_KV_TTL = 40 * 86400;
@@ -74,7 +74,8 @@ export async function refreshAchievementBoards(env: Env, now = Date.now()): Prom
   let refreshed = 0;
   for (const board of ACHIEVEMENT_BOARDS) for (const period of ['all', currentMonth(now)]) {
     const stored = await env.CACHE.get<Stored>(boardKey(board, period), 'json');
-    if (stored && now - stored.computedAt < BOARD_FRESH_MS) continue;
+    // 只更新已經有人讀過的那幾張；沒存過的留給第一次請求算，排程不做冷啟動（每分鐘排程保持輕量）
+    if (!stored || now - stored.computedAt < BOARD_FRESH_MS) continue;
     try { await store(env, board, period, now); } catch (error) { await bumpOp(env.DB, 'achievement_board', 'refresh', 'error'); throw error; }
     refreshed++;
   }

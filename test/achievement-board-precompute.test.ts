@@ -15,22 +15,21 @@ const apOf=async(member:string)=>(await rankedMembers(env,'author','all')).order
 
 it('serves the stored board without recomputing it on requests',async()=>{
  await award(a,'creator_works_10');
- const now=Date.now();
- await refreshAchievementBoards(env,now);
- expect(await apOf(a)).toBe(15);
+ expect(await apOf(a)).toBe(15);              // the first read computes and stores it
  await award(b,'creator_works_30');           // a request must not pick this up by recomputing
  expect(await apOf(b)).toBe(0);
 });
 
-it('recomputes a board only once it is older than thirty minutes',async()=>{
+it('recomputes a stored board only once it is older than thirty minutes, and never cold-starts one',async()=>{
  const now=Date.now();
- await refreshAchievementBoards(env,now);
+ expect(await apOf(a)).toBe(0);               // stores the author all-time board
  await award(a,'creator_works_10');
  expect(await refreshAchievementBoards(env,now+10*60000)).toBe(0);
  expect(await apOf(a)).toBe(0);
- expect(await refreshAchievementBoards(env,now+31*60000)).toBe(4);   // author and all, for all time and this month
+ // only the stored board is refreshed; boards nobody asked for are left to their first request
+ expect(await refreshAchievementBoards(env,now+31*60000)).toBe(1);
  expect(await apOf(a)).toBe(15);
- expect(await opsMetrics(env.DB)).toContain('hearthroom_achievement_board_refreshes_total{operation="refresh",outcome="success"} 8');
+ expect(await opsMetrics(env.DB)).toContain('hearthroom_achievement_board_refreshes_total{operation="refresh",outcome="success"} 1');
 });
 
 it('computes and stores a board nobody has computed yet',async()=>{
