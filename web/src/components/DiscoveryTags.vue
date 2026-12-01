@@ -23,8 +23,9 @@ import { useLocalePath } from "@/lib/use-locale";
  * 選了類型才出現「清除類型」（browse／popover）。搜尋頁的篩選面板自己有清除鈕，不重複畫。
  *
  * counts：每顆籤後面的張數（再加上這一類會剩幾張）；0 張的變灰、點不下去，已選中的照樣點得掉。沒給就不標。
+ * countsShape：張數還沒到時拿來撐寬度的數字（上次看到的）：位置照它留，數字不顯示、也不讓籤變灰，張數到了就換掉。
  */
-const props = withDefaults(defineProps<{ selected: string[]; hidden?: string[]; browse?: boolean; popover?: boolean; counts?: Record<string, number> | null }>(), { hidden: () => [], counts: null });
+const props = withDefaults(defineProps<{ selected: string[]; hidden?: string[]; browse?: boolean; popover?: boolean; counts?: Record<string, number> | null; countsShape?: Record<string, number> | null }>(), { hidden: () => [], counts: null, countsShape: null });
 const emit = defineEmits<{ change: [tags: string[]] }>();
 const { locale, lp } = useLocalePath();
 const matches = (entry: TagEntry, tag: string) => entry.key === tag || Object.values(entry.names).includes(tag);
@@ -99,6 +100,7 @@ onBeforeUnmount(() => { document.removeEventListener("click", onDocClick); docum
             <button v-for="x in g.entries" :key="x.key" type="button" class="tagchip" :class="{ 'is-on': active(x), 'is-empty': empty(x) }" :aria-pressed="active(x)" :disabled="empty(x)" @click="toggle(x)">
               <span class="tagchip__label">{{ tagLabel(x, locale) }}</span>
               <span v-if="counts" class="tagchip__n">{{ counts[x.key] ?? 0 }}</span>
+              <span v-else-if="countsShape" class="tagchip__n tagchip__n--shape" aria-hidden="true">{{ countsShape[x.key] ?? 0 }}</span>
             </button>
           </div>
         </template>
@@ -121,6 +123,7 @@ onBeforeUnmount(() => { document.removeEventListener("click", onDocClick); docum
 .tagchip:hover { border-color: var(--line-strong); color: var(--text); }
 .tagchip.is-on { background: var(--accent-tint); color: var(--accent-text); border-color: var(--accent); }
 .tagchip__n { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+.tagchip__n--shape { visibility: hidden; }
 .tagchip.is-on .tagchip__n { color: inherit; opacity: 0.7; }
 /* 0 張：點下去只會是空榜，變灰、不能點 */
 .tagchip.is-empty, .tagchip.is-empty:hover { opacity: 0.45; border-color: var(--line); color: var(--text-2); cursor: default; }

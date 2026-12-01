@@ -11,14 +11,16 @@ import MascotWelcome from "@/components/MascotWelcome.vue";
 import MascotHome from "@/components/MascotHome.vue";
 import { useMascotWelcome } from "@/lib/mascot-home";
 import { tourState } from "@/lib/coach-tour";
-import { starterFor } from "@/lib/onboarding";
+import { isNewMember, starterFor, tourDone } from "@/lib/onboarding";
+import { signedInHint } from "@/lib/signin-hint";
 import type { CommunityCard } from "@/lib/types";
 import FollowFeed from "@/components/FollowFeed.vue";
 import CardGrid from "@/components/CardGrid.vue";
 import { fetchBoard, fetchCard, fetchTagCounts } from "@/lib/api";
 import { recallStream, rememberStream, prepareBoardScroll } from "@/lib/board-memory";
 import { createBoardStream } from "@/lib/board-stream";
-import { takeInlineBoard } from "@/lib/board-inline";
+import { takeInlineBoard, takeInlineCounts } from "@/lib/board-inline";
+import { recallTagCounts, rememberTagCounts } from "@/lib/tag-counts-memory";
 import { rememberCards } from "@/lib/card-memory";
 import { contentLang, defaultZone } from "@/lib/i18n";
 import DiscoveryTags from "@/components/DiscoveryTags.vue";
@@ -39,16 +41,6 @@ const router = useRouter();
 const { locale, lp } = useLocalePath();
 const session = useSession();
 
-/** 入門卡只在首頁引導期間插入資訊流；開關變更時只採用最後一次請求。 */
-const starterCard = ref<CommunityCard | null>(null);
-let starterRequest = 0;
-watch(() => (tourState.step === "r18" || tourState.step === "card" || tourState.step === "choose") ? `${starterFor(locale.value, !!viewerAdult(session)?.showNsfw) ?? ""}:${contentLang(locale.value)}` : null, (key) => {
-  const request = ++starterRequest;
-  starterCard.value = null;
-  const [num, lang] = key?.split(":") ?? [];
-  if (!num) return;
-  void fetchCard(num, lang, { quiet: true }).then((card) => { if (request === starterRequest) starterCard.value = card; }, () => { if (request === starterRequest) starterCard.value = null; });
-}, { immediate: true });
 const { t } = useI18n();
 
 const stream = createBoardStream(fetchBoard, canLoad);
@@ -109,6 +101,33 @@ const tags = computed(() => selectedTags(route.query.tag));
 const MENU_RATINGS = RATINGS.filter((r) => r !== "R");
 const maxRating = computed<Rating | undefined>(() => (MENU_RATINGS as readonly string[]).includes(String(route.query.rating)) ? route.query.rating as Rating : undefined);
 const offset = computed(() => Number(route.query.offset ?? 0) || 0);
+/**
+ * 入門卡只在首頁引導期間插入資訊流第一格。引導要等身分確認、訪客成人開關讀回才開始，入門卡再晚一步才讀到；
+ * 等到那時才插進第一格，整排卡會往後擠一格（手機看起來像第一排有一張卡不見了）。所以首繪就照引導開始的條件
+ * （CoachTour 的 eligible）先判斷，身分還在確認時照這個瀏覽器上次的登入狀態；會插就先把第一格留好，榜上同一張先拿掉。
+ * 卡等身分確認了才讀：讀的人跟引導本來會讀的是同一群，不多讀。
+ * 猜錯（其實是老成員）或讀卡失敗才收起一次；加入七天內的新成員身分到了才知道，照舊晚一步插進來。
+ */
+const starterSlot = computed<number | null>(() => {
+  const step = tourState.step;
+  const adult = !!viewerAdult(session)?.showNsfw;
+  if (step) return step === "r18" || step === "card" || step === "choose" ? starterFor(locale.value, adult) : null;
+  if (!stageAvailable || offset.value !== 0 || tourDone() || !starterFor(locale.value, false)) return null;
+  const newcomer = !session.ready ? signedInHint() === null : !session.me || (!!session.profile && isNewMember(session.profile.memberSince));
+  return newcomer ? starterFor(locale.value, adult) : null;
+});
+/** 開關變更時只採用最後一次請求。 */
+const starterCard = ref<CommunityCard | null>(null);
+const starterFailed = ref(false);
+let starterRequest = 0;
+watch(() => starterSlot.value && (session.ready || tourState.step) ? `${starterSlot.value}:${contentLang(locale.value)}` : null, (key) => {
+  const request = ++starterRequest;
+  starterCard.value = null;
+  starterFailed.value = false;
+  const [num, lang] = key?.split(":") ?? [];
+  if (!num) return;
+  void fetchCard(num, lang, { quiet: true }).then((card) => { if (request === starterRequest) starterCard.value = card; }, () => { if (request === starterRequest) { starterCard.value = null; starterFailed.value = true; } });
+}, { immediate: true });
 /** Only an untouched landing feed expands the four ranking windows. Explicit tabs keep their current behavior. */
 const defaultFeed = computed(() => route.query.sort === undefined && !tags.value.length && !maxRating.value && offset.value === 0);
 /** 不想看的類型（設定頁勾的）：類型列少畫那幾顆，排尾一顆「已隱藏 N 類」帶去設定頁；清單本身由伺服器過濾。 */
@@ -316,15 +335,31 @@ watch(() => hidden.value.join(","), (now, before) => { if (now !== before && (no
  */
 const tagCounts = ref<Record<string, number> | null>(null);
 const ratingCounts = ref<Record<string, number> | null>(null);
+/**
+ * 張數還沒到時籤的寬度照什麼排：首頁 HTML 帶來的那份（沒登入的人）直接就是張數；沒有的話用這個瀏覽器上次看到的，
+ * 只撐寬度、數字不顯示。兩者都沒有就跟以前一樣讀到才補（桌機籤列會長高一次）。
+ */
+let inlineCounts = takeInlineCounts(zone.value);
+const countsShape = ref<Record<string, number> | null>(inlineCounts ? null : recallTagCounts(zone.value));
 let countsId = 0;
 watch(() => mode.value === "cards" ? JSON.stringify([zone.value, tags.value, maxRating.value, hidden.value, (session.me ? session.profile : viewerAdult(session))?.showNsfw ?? null]) : null, (now) => {
   if (!now) return;
   const id = ++countsId;
+  const plain = !tags.value.length && !maxRating.value && !hidden.value.length;
+  // 首頁 HTML 那份是照這個訪客的開關讀的：開關還不知道、或知道了一樣，就還是這一份，不再讀
+  const nsfw = viewerAdult(session)?.showNsfw;
+  if (inlineCounts && plain && !session.me && (nsfw === undefined || nsfw === inlineCounts.adult)) {
+    tagCounts.value = inlineCounts.counts;
+    ratingCounts.value = inlineCounts.ratings;
+    return;
+  }
+  inlineCounts = null;
   void fetchTagCounts({ zone: zone.value, tag: tags.value, rating: maxRating.value }).then((got) => {
     if (id !== countsId) return;
     tagCounts.value = got.counts;
     ratingCounts.value = got.ratings;
-  }, () => { if (id === countsId) { tagCounts.value = null; ratingCounts.value = null; } });
+    if (!tags.value.length && !maxRating.value) rememberTagCounts(zone.value, got.counts);
+  }, () => { if (id === countsId) { tagCounts.value = null; ratingCounts.value = null; countsShape.value = null; } });
 }, { immediate: true });
 /** 分級選單：數字是累計的（最高到這一級共有幾張），輔15級以下再加上沒標分級的 */
 const ratingOptions = computed(() => {
@@ -372,7 +407,7 @@ const ratingOptions = computed(() => {
       類型列：固定的一排（照魅魔島），鍵進網址、名字跟介面語言走。寬螢幕組名一欄、籤一欄全部攤開；
       窄螢幕收成一顆「類型」鈕放進分級那一列，點開浮層才看全部（站方 2026-11-02）：不另佔一行，首屏多露出卡片。
     -->
-    <DiscoveryTags v-if="mode === 'cards' && !narrow" :selected="tags" :hidden="hidden" :counts="tagCounts" browse @change="navigate({ tag: $event.length ? $event : undefined })" />
+    <DiscoveryTags v-if="mode === 'cards' && !narrow" :selected="tags" :hidden="hidden" :counts="tagCounts" :counts-shape="countsShape" browse @change="navigate({ tag: $event.length ? $event : undefined })" />
 
     <template v-if="mode === 'cards'">
       <div class="count-row" :class="{ 'count-row--tags': narrow }">
@@ -393,6 +428,7 @@ const ratingOptions = computed(() => {
         data-board-list
         :cards="page?.items ?? []"
         :starter="offset === 0 ? starterCard : null"
+        :starter-slot="offset === 0 && !starterFailed ? starterSlot : null"
         :loading="loading && !page"
         :busy="false"
         :ranked="!tags.length"

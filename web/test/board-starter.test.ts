@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, nextTick } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
@@ -48,8 +48,11 @@ it("injects the selected starter into the actual board grid only during the tour
   tourState.step = "choose"; await flush();
   guestAdult.showNsfw = true; await flush();
   expect(starterLink()).toBe("/cards/100076");
+  // 引導結束（走完或略過）會記下這台走完了，再把步驟清掉（CoachTour finish）
+  localStorage.setItem("hr-tour-done", "1");
   tourState.step = null; await flush();
   expect(starterLink()).toBeUndefined();
+  expect(root.querySelector(".ghost--slot")).toBeNull();
 });
 it("ignores a late general response after the viewer enables adult content", async () => {
   const general = deferred();
@@ -59,4 +62,61 @@ it("ignores a late general response after the viewer enables adult content", asy
   expect(starterLink()).toBe("/cards/100076");
   general.resolve(card(100216)); await flush();
   expect(starterLink()).toBe("/cards/100076");
+});
+
+/**
+ * 首頁跳動（2026-12-02）：引導要等身分確認、訪客成人開關讀回才開始，入門卡再晚一步才插進第一格，
+ * 整排卡往後擠一格（正式站手機 CLS 0.21）。首繪就照引導開始的條件留好第一格、先讀卡。
+ */
+describe("引導開始前就留好第一格", () => {
+  const firstTile = () => root.querySelector("[data-board-list]")?.firstElementChild;
+  const links = () => [...root.querySelectorAll("[data-board-list] .card__link")].map(a => a.getAttribute("href"));
+  beforeEach(() => { tourState.step = null; useSession().ready = false; });
+
+  it("身分還在確認、這台沒走完引導：首繪就有佔位；確認是訪客才讀入門卡，卡到了換上，後面的卡不移位", async () => {
+    const starter = deferred();
+    vi.mocked(api.fetchCard).mockImplementation(() => starter.promise);
+    await mount();
+    expect(firstTile()?.classList.contains("ghost--slot")).toBe(true);
+    expect(links()).toEqual(["/cards/1", "/cards/2"]);
+    expect(api.fetchCard).not.toHaveBeenCalled();
+    useSession().ready = true; await flush();
+    expect(api.fetchCard).toHaveBeenCalledWith("100216", expect.anything(), { quiet: true });
+    expect(firstTile()?.classList.contains("ghost--slot")).toBe(true);
+    starter.resolve(card(100216)); await flush();
+    expect(firstTile()?.matches('[data-tour="starter"]')).toBe(true);
+    // 引導真的開始（進到卡片步驟）：同一張卡，不重讀
+    tourState.step = "card"; await flush();
+    expect(api.fetchCard).toHaveBeenCalledTimes(1);
+    expect(links()).toEqual(["/cards/100216", "/cards/1", "/cards/2"]);
+  });
+
+  it("讀入門卡失敗：佔位收起，照原本的榜單", async () => {
+    vi.mocked(api.fetchCard).mockRejectedValue(new Error("offline"));
+    await mount();
+    expect(root.querySelector(".ghost--slot")).not.toBeNull();
+    useSession().ready = true; await flush();
+    expect(root.querySelector(".ghost--slot")).toBeNull();
+    expect(links()).toEqual(["/cards/1", "/cards/2"]);
+  });
+
+  it("這台上次是登入的、或已走完引導、或身分確認是老成員：不留位也不先讀", async () => {
+    localStorage.setItem("hearthroom.signedIn", "7");
+    await mount();
+    expect(root.querySelector(".ghost--slot")).toBeNull();
+    app.unmount(); root.remove();
+    localStorage.clear(); localStorage.setItem("hr-tour-done", "1");
+    await mount();
+    expect(root.querySelector(".ghost--slot")).toBeNull();
+    app.unmount(); root.remove();
+    localStorage.clear();
+    const session = useSession();
+    session.ready = true;
+    session.me = { accountNumId: 7, nickName: "月光", avatar: "" } as never;
+    session.profile = { memberSince: 0, showNsfw: false, ageVerified: false, adultConsent: false, hiddenTags: [] } as never;
+    session.token = { accessToken: "tok", refreshToken: "r", expiresAt: Date.now() + 3_600_000 } as never;
+    await mount();
+    expect(root.querySelector(".ghost--slot")).toBeNull();
+    expect(api.fetchCard).not.toHaveBeenCalled();
+  });
 });

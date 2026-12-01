@@ -2998,6 +2998,7 @@ const LANDING = /^(?:\/(zh-Hans|en|ja|ko))?\/?$/;
 const LANDING_FILTERS = ["sort", "tag", "offset", "mode", "q", "period"];
 const LANDING_BUDGET_MS = 150;
 type LandingBoard = { body: { items: { avatarUrl?: string | null }[] } & Record<string, unknown>; adult: boolean };
+type LandingCounts = { counts: Record<string, number>; ratings: Record<string, number>; adult: boolean };
 
 async function landingPage(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>, url: URL, locale: string): Promise<Response | null> {
   const zone = landingZone(locale);
@@ -3007,17 +3008,25 @@ async function landingPage(c: Context<{ Bindings: Env; Variables: { ev: Pending 
     if (!res.ok) return null;
     return { body: (await res.json()) as LandingBoard["body"], adult: res.headers.get("X-Adult-Content") === "1" };
   };
+  // 類型列每顆籤後面的張數：前端讀到才補上，籤變寬換行，桌機下面的卡整片被推下去（2026-12-02 首頁跳動）。
+  // 只替沒登入的人放：讀的是前端本來就會讀的同一份快取，前端拿到這份就不再讀；登入的人的開關與隱藏類型由前端帶，照舊自己讀。
+  const guest = !cookie.includes("__Host-hr-session=");
+  const readCounts = async (): Promise<LandingCounts | null> => {
+    const res = await app.request(new URL(`/v1/tags/counts?zone=${zone}`, url).toString(), { headers: { Cookie: cookie } }, c.env, c.executionCtx);
+    if (!res.ok) return null;
+    return { ...((await res.json()) as Omit<LandingCounts, "adult">), adult: res.headers.get("X-Adult-Content") === "1" };
+  };
   const reading = read().catch(() => null);
+  const countReading = guest ? readCounts().catch(() => null) : Promise.resolve(null);
   c.executionCtx.waitUntil(reading);
-  const board = await Promise.race([
-    reading,
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), LANDING_BUDGET_MS)),
-  ]);
+  c.executionCtx.waitUntil(countReading);
+  const deadline = new Promise<null>((resolve) => setTimeout(() => resolve(null), LANDING_BUDGET_MS));
+  const [board, counts] = await Promise.all([Promise.race([reading, deadline]), Promise.race([countReading, deadline])]);
   if (!board) return null;
   const shell = await c.env.ASSETS.fetch(new Request(new URL("/", url).toString()));
   if (!shell.ok) return null;
   // 卡名、簡介是作者寫的字：放進 <script> 之前把 < 與兩個 JS 換行字元跳脫，作者寫了 </script> 也關不掉這一段
-  const payload = JSON.stringify({ query: { zone, lang: zone, sort: "day", offset: 0 }, page: { ...board.body, adult: board.adult } })
+  const payload = JSON.stringify({ query: { zone, lang: zone, sort: "day", offset: 0 }, page: { ...board.body, adult: board.adult }, ...(counts ? { counts } : {}) })
     .replace(/</g, "\\u003c").replace(/\u2028/g, "\\u2028").replace(/\u2029/g, "\\u2029");
   const first = board.body.items.find((item) => item.avatarUrl)?.avatarUrl;
   const thumb = first ? cardThumbUrl(PRIMARY_HOST, first) : null;
