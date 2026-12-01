@@ -84,7 +84,7 @@ it('all configured targets are safe local landings with attribution', () => {
     const url = new URL(value, 'https://sukisuki.ai');
     expect(url.origin).toBe('https://sukisuki.ai');
     const authorRef = ['bh-fate-tm', 'bh-fate-fgo', 'bh-limbus'].includes(code) ? 'UVTEJ3N6'
-      : ['bh-trpg-dnd', 'bh-dnd-2206', 'bh-dnd-bg3', 'bh-dnd-indie', 'bh-dnd-trpg-actions-20261113', 'bh-dnd-ai-start-20261118', 'bh-dnd-trpg-explore-20261126', 'cabin-dnd-actions-20261113', 'vocus-dnd-actions-20261113'].includes(code) ? 'H2DG5Q6Y'
+      : ['bh-trpg-dnd', 'bh-dnd-2206', 'bh-dnd-bg3', 'bh-dnd-indie', 'bh-dnd-trpg-actions-20261113', 'bh-dnd-ai-start-20261118', 'bh-dnd-trpg-explore-20261126', 'bh-60603-dnd-20261201', 'cabin-dnd-actions-20261113', 'vocus-dnd-actions-20261113'].includes(code) ? 'H2DG5Q6Y'
       : MALIANG_CODES.includes(code) ? '6M9ZV5FS' : '94A9H94Z';
     if (NOREF_CODES.includes(code)) expect(url.searchParams.has('ref')).toBe(false);
     else expect(url.searchParams.get('ref')).toBe(authorRef);
@@ -257,7 +257,8 @@ it('serves the approved Dcard Fanren first post to the card with the author ref'
 it.each([
   ['cabin-dnd-actions-20261113', 'bahamut', 'forum'],
   ['vocus-dnd-actions-20261113', 'vocus', 'social'],
-])('serves the approved D&D blog campaign %s for GET and HEAD', async (code, source, medium) => {
+  ['bh-60603-dnd-20261201', 'bahamut', 'forum'],
+])('serves the approved D&D campaign %s for GET and HEAD', async (code, source, medium) => {
   for (const method of ['GET', 'HEAD']) {
     const response = await visit(`/go/${code}?ref=ATTACKER&utm_source=override&utm_medium=override&utm_campaign=override&url=https://evil.test`, method);
     expect(response.status).toBe(302);

@@ -27,7 +27,7 @@ it('every configured landing sends the original campaign and saves the referral'
     if (NOREF_CODES.includes(code)) { expect(url.searchParams.has('ref')).toBe(false); continue; }
     rememberShareRef(refFromQuery(url.searchParams.get('ref'))!);
     const expectedRef = ['bh-fate-tm', 'bh-fate-fgo', 'bh-limbus'].includes(code) ? 'UVTEJ3N6'
-      : ['bh-trpg-dnd', 'bh-dnd-2206', 'bh-dnd-bg3', 'bh-dnd-indie', 'bh-dnd-trpg-actions-20261113', 'bh-dnd-ai-start-20261118', 'bh-dnd-trpg-explore-20261126', 'cabin-dnd-actions-20261113', 'vocus-dnd-actions-20261113'].includes(code) ? 'H2DG5Q6Y'
+      : ['bh-trpg-dnd', 'bh-dnd-2206', 'bh-dnd-bg3', 'bh-dnd-indie', 'bh-dnd-trpg-actions-20261113', 'bh-dnd-ai-start-20261118', 'bh-dnd-trpg-explore-20261126', 'bh-60603-dnd-20261201', 'cabin-dnd-actions-20261113', 'vocus-dnd-actions-20261113'].includes(code) ? 'H2DG5Q6Y'
       : MALIANG_CODES.includes(code) ? '6M9ZV5FS' : '94A9H94Z';
     expect(pendingShareRef()?.code).toBe(expectedRef);
   }
@@ -41,6 +41,7 @@ it.each([
   ['cn-player-jinyong-20261127', '6M9ZV5FS', 'cn-player-jinyong-20261127', 'player-share', 'social', '/cards/_'],
   ['bh-dal-f2', '94A9H94Z', 'bh-44201-dal-shiori-f2-20261128', 'bahamut', 'forum', '/cards/_'],
   ['bh-60603-jinyong-20261130', '6M9ZV5FS', 'bh-60603-jinyong-20261130', 'bahamut', 'forum', '/cards/_'],
+  ['bh-60603-dnd-20261201', 'H2DG5Q6Y', 'bh-60603-dnd-20261201', 'bahamut', 'forum', '/cards/_'],
 ])('initializes sanitized GA4 commands for %s after referral cleanup', (code, ref, campaign, source, medium, page) => {
   const landingUrl = 'https://sukisuki.ai' + links[code as keyof typeof links];
   const cleaned = new URL(landingUrl);
