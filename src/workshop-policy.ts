@@ -44,8 +44,8 @@ export async function upsertWorkshopPolicyProjection(db: D1Database, provider: P
 const BACKFILL_TIMEOUT_MS = 3_000;
 
 /**
- * Called on every hosting submission (the only way a card becomes publicly listed),
- * including a retried submission that returns early; the fences make reruns safe.
+ * Called on hosting submissions and when an approved work is restored to public.
+ * A retry reads the current Provider state through the same publication fences.
  * While the card had no community row (or was not listed), the outbox events for the
  * author's switch and DLC publications had nothing to project onto and were acknowledged
  * as deferred. One read of Provider's current state replaces replaying them:

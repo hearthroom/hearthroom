@@ -11,6 +11,7 @@ import {ownerCardSource,readOwnerVisibility} from './work-sharing';
 import {managedWork,parseWorkPolicyReceipt,policyOperationId,workPolicyCommandHash,runWorkPolicyOperation,workPolicyGateway,type WorkPolicyCommand,type WorkPolicyReceipt,type WorkOwnerView} from './work-policy';
 import {bumpOp} from './ops-metrics';
 import {type Env,HttpError} from './types';
+import {projectCurrentWorkshopState} from './workshop-policy';
 
 export interface AuthorOperation {member_id:string;operation_id:string;source_role_id:string;work_id:string;provider_operation_id:string;intent:string;command:string;state:'pending'|'complete'|'conflict'}
 interface AuthorCommand {operationId:string;action:'set_access'|'cancel_review';targetAccess?:'private'|'unlisted'|'public';expectedPolicyRevision:string;expectedApprovalRevision:string}
@@ -117,6 +118,13 @@ async function authorConflict(env:Env,op:AuthorOperation):Promise<'conflict'>{
  await env.DB.prepare("UPDATE author_visibility_operations SET state='conflict',updated_at=? WHERE member_id=? AND operation_id=? AND state='pending'").bind(Date.now(),op.member_id,op.operation_id).run();
  return 'conflict';
 }
+async function projectRestoredWorkshop(env: Env, op: AuthorOperation, token?: string): Promise<void> {
+ const card = await getCard(env.DB, op.source_role_id, 'harbor');
+ if (card?.status === 'approved' && !card.public_blocked) {
+  await projectCurrentWorkshopState(env, 'harbor', String(card.id), op.source_role_id, token);
+ }
+}
+
 // A publication refusal commits no Provider mutation. Clear only the original fence
 // after fresh owner authority and an absent operation receipt prove its old CAS.
 async function settlePublicationRefusal(env:Env,op:AuthorOperation,command:WorkPolicyCommand,token?:string):Promise<AuthorOperation['state']>{
@@ -155,7 +163,12 @@ async function authorConflictResult(env:Env,op:AuthorOperation):Promise<{error:s
 export async function recoverAuthorVisibility(env:Env,op:AuthorOperation,token?:string,options:{allowTransmit?:boolean;onMissingCancelReceipt?:()=>void}={}):Promise<AuthorOperation['state']>{
  await assertNormalMember(env.DB,op.member_id);
  const latest=await findOperation(env,op.member_id,op.operation_id);if(!latest)throw new HttpError(404,'card_not_found');
- if(latest.state!=='pending')return latest.state;
+ if (latest.state !== 'pending') {
+  if (latest.state === 'complete' && (JSON.parse(latest.command) as WorkPolicyCommand).action === 'restore') {
+   await projectRestoredWorkshop(env, latest, token);
+  }
+  return latest.state;
+ }
  const fence=await managedWork(env.DB,'harbor',op.source_role_id);
  if(fence?.sync_operation_id!==op.provider_operation_id||fence.sync_state!=='changing'){
   const again=await findOperation(env,op.member_id,op.operation_id);if(again?.state==='complete')return 'complete';
@@ -193,7 +206,11 @@ export async function recoverAuthorVisibility(env:Env,op:AuthorOperation,token?:
  }
  if(receipt.state!=='complete')return 'pending';
  if(intent?.state!=='complete')await env.DB.prepare("UPDATE visibility_operations SET state='complete',receipt=?,updated_at=? WHERE work_id=? AND operation_id=?").bind(JSON.stringify(receipt),Date.now(),op.work_id,op.provider_operation_id).run();
- try{await finalize(env,op,command,receipt);return 'complete';}
+ try {
+  await finalize(env, op, command, receipt);
+  if (command.action === 'restore') await projectRestoredWorkshop(env, op, token);
+  return 'complete';
+ }
  catch(error){
   if((await findOperation(env,op.member_id,op.operation_id))?.state==='complete')return 'complete';
   if(error instanceof HttpError&&error.status===409)return authorConflict(env,op);
