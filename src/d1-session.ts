@@ -92,7 +92,11 @@ export function withD1Session(request: Request, env: Env): { env: Env; finish(re
     : (bookmarkFrom(request) ?? "first-unconstrained");
   const session = openSession(env.DB, constraint);
   // 工作階段只有 prepare／batch／getBookmark；這個 repo 從不對 DB 呼叫其他方法，所以直接頂替。
-  const scoped = { ...env, DB: session as unknown as D1Database } as Env;
+  const scoped: Env = {
+    ...env,
+    DB: session as unknown as D1Database,
+    observePublicListPlacement: !primary && method === "GET" && path === "/v1/cards",
+  };
   return {
     env: scoped,
     finish(response) {

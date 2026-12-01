@@ -463,10 +463,27 @@ async function startOutageExposure(c: Context<{ Bindings: Env; Variables: { ev: 
   }
 }
 
+type ModerationRevisionRow = {
+  revision: number;
+  outageStartedAt?: number | null;
+  nov20ReexposureStartedAt?: number | null;
+  nov20PartialReexposureStartedAt?: number | null;
+};
+
+async function readModerationWithPlacement(query: D1PreparedStatement): Promise<ModerationRevisionRow | null> {
+  const { results, meta } = await query.all<ModerationRevisionRow>();
+  const { served_by_region, served_by_primary } = meta;
+  if (typeof served_by_primary === "boolean" && typeof served_by_region === "string" && /^[A-Z]{2,6}$/.test(served_by_region)) {
+    console.info({ served_by_region, served_by_primary });
+  }
+  return results[0] ?? null;
+}
+
 /** Read the version that gates cached public data in the caller's D1 session. */
 async function moderationRevision(
   c: Context<{ Bindings: Env; Variables: { ev: Pending } }>,
   nowForOutageExposure?: number,
+  observePlacement = false,
 ): Promise<{ revision: number; timing: string; outageStartedAt: number | null; nov20ReexposureStartedAt: number | null; nov20PartialReexposureStartedAt: number | null }> {
   const started = performance.now();
   const query = nowForOutageExposure === undefined
@@ -474,7 +491,7 @@ async function moderationRevision(
     : c.env.DB.prepare(
         "SELECT revision,(SELECT updated_at FROM community_settings WHERE key=?) AS outageStartedAt,(SELECT updated_at FROM community_settings WHERE key=?) AS nov20ReexposureStartedAt,(SELECT updated_at FROM community_settings WHERE key=?) AS nov20PartialReexposureStartedAt FROM moderation_clock WHERE id=1",
       ).bind(NOV19_OUTAGE_EXPOSURE_SETTING, NOV20_OUTAGE_REEXPOSURE_SETTING, NOV20_OUTAGE_PARTIAL_REEXPOSURE_SETTING);
-  const revision = await query.first<{ revision: number; outageStartedAt?: number | null; nov20ReexposureStartedAt?: number | null; nov20PartialReexposureStartedAt?: number | null }>();
+  const revision = observePlacement ? await readModerationWithPlacement(query) : await query.first<ModerationRevisionRow>();
   let outageStartedAt = revision?.outageStartedAt ?? null;
   let nov20ReexposureStartedAt = revision?.nov20ReexposureStartedAt ?? null;
   let nov20PartialReexposureStartedAt = revision?.nov20PartialReexposureStartedAt ?? null;
@@ -615,7 +632,8 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
     ? { ...memo.value, timing: "moderation;desc=memo" } : null;
   // Viewer access is checked on every request, including cache hits.
   const readModeration = async () => {
-    const value = await moderationRevision(c, dailyRankExtension ? now : undefined);
+    const observePlacement = mode !== "refresh" && c.env.observePublicListPlacement === true;
+    const value = await moderationRevision(c, dailyRankExtension ? now : undefined, observePlacement);
     if (responseTtl) {
       // A different session can land on a slower replica. Keep the highest
       // observed version across all first-page keys in this isolate.

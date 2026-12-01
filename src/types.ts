@@ -7,6 +7,7 @@
 export type Env = Omit<Cloudflare.Env, "EVENTS" | "VISIT_LIMIT" | "AUTH_ROUTE_LIMIT" | "AUTH_SILENT_ENABLED" | "AUTH_MEDIA_GENERATE_ENABLED" | "ANALYTICS_ENABLED" | "GA4_ENABLED" | "REVIEW_ENABLED" | "PUSH_VAPID_PUBLIC_KEY" | "PUSH_VAPID_SUBJECT" | "NOV_20_DAILY_RANK_EXTENSION_MINUTES" | "METRICS_FLUSH_MS" | "CONVERSATION_BADGE_REWARD_FREEZE" | "PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS" | "PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS" | "PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES"> & {
   /** Raw binding for independent primary reads and binding-scoped presentation data. */
   proofShadowDb?: D1Database;
+  observePublicListPlacement?: boolean;
   /** Read-only session snapshot used inside one request. */
   siteSessionRead?: import('./session-read').SiteSessionRead;
   PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES?: string;
