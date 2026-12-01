@@ -61,7 +61,7 @@ const EAGER = 6;
       data-tour="starter"
       eager
     />
-    <div v-else-if="holding" class="ghost ghost--card ghost--slot" aria-hidden="true" />
+    <div v-else-if="holding" class="ghost ghost--card" :class="{ 'ghost--slot': entries.length }" aria-hidden="true" />
     <CardTile
       v-for="({ card, rank }, i) in entries"
       :key="card.id"
@@ -88,7 +88,7 @@ const EAGER = 6;
 @media (min-width: 820px) { .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (min-width: 1080px) { .grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 .ghost--card { aspect-ratio: 3 / 5.3; }
-/* 跟同一排的卡一樣高（卡片高度依名字、簡介行數而定），換成入門卡時那一排不變高 */
+/* 跟同一排的卡一樣高（卡片高度依名字、簡介行數而定），換成入門卡時那一排不變高；那一排沒有別的卡就照卡片比例 */
 .ghost--slot { align-self: stretch; aspect-ratio: auto; }
 
 .empty { padding: var(--s-8) var(--s-5); text-align: center; }

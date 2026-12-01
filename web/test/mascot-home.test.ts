@@ -174,6 +174,21 @@ describe("身分確認前", () => {
     expect(w.member.value).toBe(false);
     expect(w.visible.value).toBe(true);
   });
+
+  it("這台沒記過登入，但首頁 HTML 說這次帶著登入 cookie（新裝置）：一樣先放面板", async () => {
+    const { useMascotWelcome } = await import("../src/lib/mascot-home");
+    const { rememberSignedIn } = await import("../src/lib/signin-hint");
+    const { resetInlineBoardForTest } = await import("../src/lib/board-inline");
+    rememberSignedIn(null);
+    resetInlineBoardForTest();
+    const node = Object.assign(document.createElement("script"), { id: "board-inline", type: "application/json", textContent: JSON.stringify({ query: { zone: "zh", lang: "zh", sort: "day", offset: 0 }, page: { items: [] }, session: true }) });
+    document.head.append(node);
+    setActivePinia(createPinia());
+    const w = useMascotWelcome();
+    expect(w.member.value).toBe(true);
+    expect(w.visible.value).toBe(false);
+    resetInlineBoardForTest();
+  });
   it("面板比身分早掛上：等身分確認完再讀對話，「接著上次的故事」照樣出現", async () => {
     conversations = [chat(1), chat(2)];
     el = document.createElement("div");

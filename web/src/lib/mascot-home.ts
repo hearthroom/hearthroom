@@ -8,7 +8,7 @@
 import { computed, ref } from "vue";
 import { isNewMember, tourDone } from "./onboarding";
 import { useSession } from "./session";
-import { signedInHint } from "./signin-hint";
+import { signedInGuess } from "./signin-hint";
 
 const WELCOME_KEY = "hr.mascotWelcome.dismissed";
 function readDismissed(): boolean {
@@ -23,11 +23,11 @@ const welcomeDismissed = ref(readDismissed());
 export function useMascotWelcome() {
   const session = useSession();
   /**
-   * 是不是登入的成員。身分還在確認時先照這個瀏覽器上次的狀態（signedInHint）：
+   * 是不是登入的成員。身分還在確認時先照這個瀏覽器上次的狀態，或首頁 HTML 說帶著登入 cookie（signedInGuess）：
    * 首頁頂端那一塊從第一次畫就放對，不等身分確認才多出一張、把下面的榜單往下推。
    * 猜錯（在別處登出了）時確認後換一次；剛加入七天內的新成員在身分讀到前先當面板，讀到後換成歡迎橫幅。
    */
-  const member = computed(() => !!session.me || (!session.ready && signedInHint() !== null));
+  const member = computed(() => !!session.me || (!session.ready && signedInGuess()));
   const newcomer = computed(() => !member.value || (!!session.profile && isNewMember(session.profile.memberSince)));
   const visible = computed(() => newcomer.value && !welcomeDismissed.value && !tourDone());
   function dismiss() {
