@@ -10,7 +10,7 @@ interface Key { edge: Request; kv: string }
 /** Only semantic query parameters enter the key; access and moderation are server-derived. */
 export async function boardKey(
   raw: string,
-  revision: number,
+  revision: number | "tag-counts-response-v1",
   adult: boolean,
   locale?: string,
   proofExpiresAt?: number,
@@ -52,6 +52,20 @@ export async function boardKey(
     for (const field of ["lang", "limit", "offset"]) url.searchParams.delete(field);
     url.searchParams.set("_projection", "first-screen-v1");
   }
+  return keyFor(url);
+}
+
+// A finished first page also carries display language and a cursor bound to
+// the exact request filters. Keep its key separate from shared candidate IDs.
+export function verifiedListKey(raw: string, revision: number, locale: string): Promise<Key> {
+  const url = new URL(raw);
+  url.searchParams.sort();
+  url.searchParams.set("_verified_board_locale", locale);
+  url.searchParams.set("_verified_board_revision", String(revision));
+  return keyFor(url);
+}
+
+async function keyFor(url: URL): Promise<Key> {
   // No bearer, cookie or viewer identity is stored in either cache.
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(url.toString()));
   const hash = [...new Uint8Array(digest)].map(n => n.toString(16).padStart(2, "0")).join("");
@@ -65,6 +79,18 @@ export function supportsSharedFirstScreen(requestUrl: string): boolean {
   const params = new URL(requestUrl).searchParams;
   return [...params.keys()].every(name => FIRST_SCREEN_PARAMS.has(name)) &&
     FIRST_SCREEN_SORTS.has(params.get("sort") ?? "hot");
+}
+
+export function publicResponseCacheTtl(raw: string | undefined, max: number): number {
+  const seconds = Number(raw);
+  return Number.isSafeInteger(seconds) && seconds > 0 ? Math.min(seconds, max) : 0;
+}
+
+export function listResponseCacheTtl(requestUrl: string, raw: string | undefined): number {
+  const ttl = publicResponseCacheTtl(raw, 60);
+  if (!ttl || !supportsSharedFirstScreen(requestUrl)) return 0;
+  const offset = new URL(requestUrl).searchParams.get("offset");
+  return offset === null || offset === "0" ? ttl : 0;
 }
 
 function live(value: unknown): value is Entry {
@@ -104,13 +130,14 @@ export async function readBoardCache(env: Env, ctx: Pick<ExecutionContext, "wait
  * opts.edgeOnly：只進邊緣快取、不寫 KV。打字時的建議與候選查詢幾乎每個前綴都是一次 miss，
  * 每次都寫 KV 會把寫入額度燒在沒人會再讀的鍵上；邊緣快取夠擋住同一個人連打的重複請求。
  */
-export function writeBoardCache(env: Env, ctx: Pick<ExecutionContext, "waitUntil">, key: Key, body: string, opts: { edgeOnly?: boolean; expiresAt?: number } = {}): void {
-  const expiresAt = Math.min(Date.now() + BOARD_TTL * 1000, opts.expiresAt ?? Infinity);
+export function writeBoardCache(env: Env, ctx: Pick<ExecutionContext, "waitUntil">, key: Key, body: string, opts: { edgeOnly?: boolean; expiresAt?: number; ttlSeconds?: number } = {}): void {
+  const ttlSeconds = opts.ttlSeconds ?? BOARD_TTL;
+  const expiresAt = Math.min(Date.now() + ttlSeconds * 1000, opts.expiresAt ?? Infinity);
   const entry: Entry = { body, expiresAt };
   ctx.waitUntil(Promise.all([
     storeEdge(key, entry).catch(() => { console.warn("Board edge cache write unavailable"); }),
     ...(opts.edgeOnly ? [] : [writePublicKv(env.CACHE, key.kv, {
-      content: body, payload: JSON.stringify(entry), expiresAt: entry.expiresAt, expirationTtl: BOARD_TTL,
+      content: body, payload: JSON.stringify(entry), expiresAt: entry.expiresAt, expirationTtl: Math.max(60, ttlSeconds),
     })
       .catch(() => { console.warn("Board KV cache write unavailable"); })]),
   ]).then(() => {}));

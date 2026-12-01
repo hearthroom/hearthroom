@@ -1,4 +1,5 @@
 import { getPath } from "hono/utils/url";
+import { listResponseCacheTtl } from "./board-cache";
 import type { Env } from "./types";
 
 /**
@@ -83,11 +84,16 @@ export function withD1Session(request: Request, env: Env): { env: Env; finish(re
   if (typeof env.DB?.withSession !== "function") return { env, finish: (response) => response };
   const url = new URL(request.url);
   const method = request.method.toUpperCase();
-  const primary = startsAtPrimary(method, url.pathname) || isPublicAggregatePath(getPath(request));
+  const path = getPath(request);
+  // The revision and the rows used to populate a response must use the same
+  // session, so a replica behind the latest moderation change cannot seed it.
+  const verifiedList = (method === "GET" || method === "HEAD") && path === "/v1/cards" &&
+    listResponseCacheTtl(request.url, env.PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS) > 0;
+  const primary = verifiedList || startsAtPrimary(method, url.pathname) || isPublicAggregatePath(path);
   const constraint = primary
     ? "first-primary"
     : (bookmarkFrom(request) ?? "first-unconstrained");
-  const session = openSession(env.DB, constraint);
+  const session = verifiedList ? env.DB.withSession("first-primary") : openSession(env.DB, constraint);
   // 工作階段只有 prepare／batch／getBookmark；這個 repo 從不對 DB 呼叫其他方法，所以直接頂替。
   const scoped = { ...env, DB: session as unknown as D1Database } as Env;
   return {

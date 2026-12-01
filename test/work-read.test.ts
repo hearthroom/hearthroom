@@ -389,6 +389,51 @@ it('invalidates warm tag counts immediately when the local visibility revision c
  expect(await response.json()).toMatchObject({counts:{story:0},ratings:{none:0}});
 });
 
+it.each(['private','delete','expiry'] as const)('reuses a verified public first screen and invalidates it on %s',async change=>{
+ const {source,work}=await managedFixture();
+ const {current,network}=providerFixture('public');
+ const started=Date.now();
+ const clock=vi.spyOn(Date,'now').mockReturnValue(started);
+ const url='https://verified-board.test/v1/cards?zone=zh&limit=5';
+ const vars={PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS:'60'};
+ const fetchList=()=>request(url,undefined,{},env.DB,vars);
+ const response=await fetchList();
+ expect(response.status).toBe(200);
+ const original=await response.json();
+ expect(original).toMatchObject({items:[{name:'Stale managed work'}]});
+ expect(network).toHaveBeenCalledTimes(1);
+ current.access='private';
+ expect(await (await fetchList()).json()).toEqual(original);
+ expect(network).toHaveBeenCalledTimes(1);
+ expect((await request('/v1/cards/'+source,undefined,{},env.DB,vars)).status).toBe(404);
+ if(change==='private'){
+  await env.DB.prepare("UPDATE managed_work_access SET access='private' WHERE work_id=?").bind(work).run();
+ }else if(change==='delete'){
+  await env.DB.prepare('DELETE FROM cards WHERE source_role_id=?').bind(source).run();
+ }else{
+  clock.mockReturnValue(started+60_000);
+ }
+ expect(await (await fetchList()).json()).toMatchObject({items:[]});
+});
+
+it('serves tag counts across visibility changes until their own TTL, then proves again',async()=>{
+ await aggregateFixture(1);
+ const {current,network}=providerFixture('public');
+ const started=Date.now();
+ const clock=vi.spyOn(Date,'now').mockReturnValue(started);
+ const path='https://response-counts.test/v1/tags/counts?zone=zh';
+ const fetchCounts=()=>request(path,undefined,{},env.DB,{PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS:'1800'});
+ expect(await (await fetchCounts()).json()).toMatchObject({counts:{story:1}});
+ expect(network).toHaveBeenCalledTimes(1);
+ current.access='private';
+ await env.DB.prepare("UPDATE managed_work_access SET access='private'").run();
+ clock.mockReturnValue(started+1799_000);
+ expect(await (await fetchCounts()).json()).toMatchObject({counts:{story:1}});
+ expect(network).toHaveBeenCalledTimes(1);
+ clock.mockReturnValue(started+1800_000);
+ expect(await (await fetchCounts()).json()).toMatchObject({counts:{story:0}});
+});
+
 it('rejects a cold aggregate when the local permission changes while authority is in flight',async()=>{
  await aggregateFixture(1);
  const {network}=providerFixture('public');
