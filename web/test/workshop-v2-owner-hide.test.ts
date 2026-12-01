@@ -70,17 +70,26 @@ async function mountWindow(value: ConversationMods) {
   return dialog!;
 }
 
-it("turns off the author's DLC from its trial conversation", async () => {
+it.each([undefined, true] as const)("offers the trial DLC toggle only when the Provider advertises it (%s)", async (canToggleTrialDlc) => {
   const before = view();
-  ws.fetchConversationMods.mockResolvedValueOnce(view({ items: [before.items[0]] }));
-  ws.applyConversationMod.mockResolvedValue(view({
-    version: "trial-rev2", items: [{ ...before.items[0], enabled: false, status: "disabled" }],
-  }));
+  ws.fetchConversationMods.mockResolvedValueOnce(view({ items: [before.items[0]], canToggleTrialDlc }));
   await mount(PlayModWindow, {
     open: true, conversationId: "trial-save", trialWorkshopId: "d", token: async () => "tok",
     acceptedTurn: 0, settingsChanged: 0, browseHref: "",
   });
-  document.querySelector<HTMLButtonElement>('dialog [role="switch"][aria-checked="true"]')?.click();
+  const toggle = document.querySelector<HTMLButtonElement>('dialog [role="switch"][aria-checked="true"]');
+  if (!canToggleTrialDlc) {
+    expect(toggle).toBeNull();
+    expect(document.querySelector("dialog")?.textContent).toContain("雨夜篇");
+    expect(ws.applyConversationMod).not.toHaveBeenCalled();
+    return;
+  }
+  ws.applyConversationMod.mockResolvedValueOnce(view({
+    version: "trial-rev2", items: [{ ...before.items[0], enabled: false, status: "disabled" }],
+    canToggleTrialDlc,
+  }));
+  expect(toggle).not.toBeNull();
+  toggle?.click();
   await settle();
   expect(ws.applyConversationMod).toHaveBeenCalledWith("trial-save", "rev1", {
     action: "toggle", workshopId: "d", enabled: false,

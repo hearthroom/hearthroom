@@ -31,6 +31,7 @@ export interface ConversationMods {
   availableCount: number;
   triggeredCount: number;
   workshopClosed: boolean;
+  canToggleTrialDlc?: boolean;
   openingName?: string;
   privateEntryCount: number;
   activePrivateEntryCount: number;

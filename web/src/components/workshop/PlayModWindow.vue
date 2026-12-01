@@ -189,7 +189,8 @@ function togglePack(item: ConversationMod, pack: ModPack) {
 
 async function mutate(action: ModAction, row: string, version = view.value?.version) {
   const trial = props.trialWorkshopId;
-  if (!version || busy.value || loading.value || (trial && action.action !== "packs" && action.action !== "toggle")) return false;
+  const trialToggle = action.action === "toggle" && view.value?.canToggleTrialDlc === true;
+  if (!version || busy.value || loading.value || (trial && action.action !== "packs" && !trialToggle)) return false;
   const id = props.conversationId;
   const sameScope = () => id === props.conversationId && trial === props.trialWorkshopId;
   const accepted = props.acceptedTurn;
@@ -463,7 +464,7 @@ async function saveNotice() {
                     {{ t("workshop.defaultAttach.ageAction") }}
                   </button>
                   <button
-                    v-else-if="item.status !== 'removed'" class="mod-window__switch" role="switch" type="button" :aria-checked="item.enabled"
+                    v-else-if="item.status !== 'removed' && (!trialWorkshopId || view.canToggleTrialDlc)" class="mod-window__switch" role="switch" type="button" :aria-checked="item.enabled"
                     :aria-label="tr('a11y.toggle', { name: item.name })" :disabled="busy || loading || view.workshopClosed"
                     @click="mutate({ action: 'toggle', workshopId: item.workshopId, enabled: !item.enabled }, item.workshopId)"
                   ><span /></button>
