@@ -111,12 +111,6 @@ describe("榜單權限與快取", () => {
     await waitOnExecutionContext(warm);
     const { queries, db } = recordD1(env.DB);
     const measured = { ...env, DB: db };
-    // The proxy is a new database binding: warm its one-time schema check too.
-    await worker.fetch(new Request('https://c.test/v1/providers'), measured, createExecutionContext());
-    expect(queries).toHaveLength(2);
-    expect(queries[0]).toContain('community_settings');
-    expect(queries[1]).toContain('pragma_table_info');
-    queries.length = 0;
     const identity = vi.spyOn(upstream, "fetchMe");
     const ctx = createExecutionContext();
     resetMaintenanceMemo(); // 量測的這個請求照舊讀一次維護開關（開關在實例內共用 5 秒）

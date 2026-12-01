@@ -86,6 +86,26 @@ it('keeps pages and APIs available when the primary maintenance read fails', asy
   await setState({enabled: false});
   expect((await SELF.fetch('https://sukisuki.ai/v1/health')).status).toBe(200);
 });
+
+it('does not turn an obsolete cold-isolate schema probe into site maintenance', async () => {
+  const probe = vi.fn(() => { throw new Error('D1_ERROR: D1 DB is overloaded (7429)'); });
+  const db = new Proxy(env.DB, {
+    get(binding, key) {
+      if (key === 'prepare') {
+        return (sql: string) => sql.includes('pragma_table_info') ? probe() : binding.prepare(sql);
+      }
+      const value = Reflect.get(binding, key);
+      return typeof value === 'function' ? value.bind(binding) : value;
+    },
+  });
+  const ctx = createExecutionContext();
+  const list = await worker.fetch(new Request('https://sukisuki.ai/v1/cards?zone=zh&limit=5'), {...env, DB: db}, ctx);
+  await waitOnExecutionContext(ctx);
+  expect(list.status).toBe(200);
+  expect(await list.json()).toMatchObject({items:[]});
+  expect(probe).not.toHaveBeenCalled();
+});
+
 it('shows an auto-recovering shell on browser auth pages while holding machine auth operations',async()=>{
  await setState({enabled:true});
  const assets=async()=>new Response('<html><head></head><body><div id="app"></div></body></html>',{headers:{'Content-Type':'text/html'}});

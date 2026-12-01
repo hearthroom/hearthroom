@@ -3102,19 +3102,6 @@ app.get("*", async (c) => {
   return res;
 });
 
-// One successful check per isolate. A legacy schema is never cached as ready:
-// the cutover Worker holds traffic until D1 commits the numeric migration.
-const numericDatabases = new WeakSet<D1Database>();
-async function numericSchemaReady(db: D1Database): Promise<boolean> {
-  if (numericDatabases.has(db)) return true;
-  try {
-    const column = await db.prepare("SELECT type FROM pragma_table_info('cards') WHERE name='id'").first<{type:string}>();
-    if (column?.type.toUpperCase() !== 'INTEGER') return false;
-    numericDatabases.add(db);
-    return true;
-  } catch { return false; }
-}
-
 export default {
   async fetch(request: Request, env: Env, ctx: ExecutionContext) {
     const metricsFlushMs = parseMetricsFlushMs(env.METRICS_FLUSH_MS);
@@ -3131,9 +3118,6 @@ export default {
       ctx.waitUntil(bumpHarborProxy(scopedEnv.DB, request, response.status));
       return response;
     }
-    if (!(await numericSchemaReady(env.DB))) return Response.json({error:'maintenance'}, {
-      status:503, headers:{'Retry-After':'30','Cache-Control':'no-store'},
-    });
     // The maintenance controller reads through its own primary session.
     // A generic request session has no withSession API and must not replace its binding.
     if (path === "/internal/community/draft-transfer-gate" || path === CARD_REWARD_PUBLICATION_PATH) {
@@ -3167,7 +3151,6 @@ export default {
     };
     try { if ((await readMaintenance(cronEnv.DB)).enabled) return; }
     catch { console.warn("Maintenance status unavailable; scheduled work held"); return; }
-    if (!(await numericSchemaReady(env.DB))) return;
     if(event.cron===RANK_CRON){
       run(rankMaintenance(cronEnv,event.scheduledTime).catch(async()=>{await bumpOp(cronEnv.DB,'rank_settlement','run','error');}));
       // Daily cleanup of expired site notifications (moved off Discord pending polling).

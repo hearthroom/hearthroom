@@ -30,7 +30,7 @@
     },
     {
       "path": "scripts/card-cutover.mjs",
-      "sha256": "19d65b0ca0f182239177c0790ccd60f41dac7588eb1338f51dbe3d3e829c3f09"
+      "sha256": "3612d5cc59ae97a6cf21f23757c126bffd5070819da025903618551254c5ad24"
     },
     {
       "path": "scripts/copy-sandbox.mjs",
@@ -124,7 +124,7 @@
     {"path": "scripts/android/release-scope.test.mjs", "sha256": "55bfebe8879122bec260538956b910df0d644515191ebc2fdf60793f36aa3733", "disposition": "not-run", "reason": "Outside the existing root npm test command and not audited for this limited scope; not executed."},
     {"path": "scripts/android/release.test.mjs", "sha256": "4c37542fe61832107a6a85f18ec24f0a3dd132d70d8e61f05e3ee8550b61a13e", "disposition": "not-run", "reason": "Outside the existing root npm test command and not audited for this limited scope; not executed."},
     {"path": "scripts/blog-translation-migration.test.mjs", "sha256": "ba5a163761ea5faa4373604e2005a41f808355ae1ad025c7749d4b92ba524fc8", "disposition": "not-run", "reason": "This Node migration fixture inserts members; excluded before the test module is imported."},
-    {"path": "scripts/card-cutover.test.mjs", "sha256": "bd3e74ac10500d716a5b89feb7805fe6b5fb9e066629f479e730c9ace54a089b", "disposition": "run-node", "reason": "Audited: calls needsCardCutover with in-memory schema responses; remote CLI main guard is not entered."},
+    {"path": "scripts/card-cutover.test.mjs", "sha256": "b1581e23373333989db2307c6ca57b9b667559e0c4a572b69eb360d2edef0651", "disposition": "run-node", "reason": "Audited: calls requireNumericCardSchema with in-memory schema responses; remote CLI main guard is not entered."},
     {"path": "scripts/card-identity-migration.test.mjs", "sha256": "41396c06735c585eed69945a7680be444ba6f639f4db0cb815087d59130277c3", "disposition": "not-run", "reason": "This Node migration fixture inserts members; excluded before the test module is imported."},
     {"path": "scripts/deploy-workflow.test.mjs", "sha256": "2ee95051c7672abbe0348322099b52acb9f3ee9ce0ed538e2dec8be17786cc09", "disposition": "run-node", "reason": "Audited: reads workflow, config and router text; performs source assertions only."},
     {"path": "scripts/maintenance-mode.test.mjs", "sha256": "5cdbb6b65db11d714e12fecce5368cb5ca01c60c03db9fa684a644efd4f0168a", "disposition": "run-node", "reason": "Audited: validates SQL and executes only community_settings SQL in a separate temporary local D1 database; no member schema or upstream request."},

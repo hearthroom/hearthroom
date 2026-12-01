@@ -1,23 +1,18 @@
 import { env } from 'cloudflare:test';
-import { expect, it, vi } from 'vitest';
-import worker from '../src/index';
+import { expect, it } from 'vitest';
+import { requireNumericCardSchema } from '../scripts/card-cutover.mjs';
 
-it('holds HTTP and cron on the legacy schema and resumes after the atomic migration', async () => {
-  // Worker modules share the readiness cache across test files, while each file
-  // has isolated D1 storage. Give this database a distinct binding identity.
-  const gateEnv = {...env, DB: {prepare:env.DB.prepare.bind(env.DB)} as D1Database};
+it('blocks deployment on the legacy database and accepts the numeric schema', async () => {
+  const schema = async () => [await env.DB.prepare("SELECT type FROM pragma_table_info('cards') WHERE name='id'").all()];
   await env.DB.prepare('ALTER TABLE cards RENAME TO cards_gate_fixture').run();
   await env.DB.prepare('CREATE TABLE cards (id TEXT PRIMARY KEY)').run();
-  const ctx = { waitUntil: vi.fn(), passThroughOnException: vi.fn() } as unknown as ExecutionContext;
   try {
-    const response = await worker.fetch(new Request('https://c.test/v1/providers'), gateEnv, ctx);
-    expect(response.status).toBe(503);
-    expect(response.headers.get('Retry-After')).toBe('30');
-    await worker.scheduled({} as ScheduledController, gateEnv, ctx);
-    expect(ctx.waitUntil).not.toHaveBeenCalled();
+    const legacy = await schema();
+    expect(() => requireNumericCardSchema(legacy)).toThrow(/legacy-compatible cutover/);
   } finally {
     await env.DB.prepare('DROP TABLE cards').run();
     await env.DB.prepare('ALTER TABLE cards_gate_fixture RENAME TO cards').run();
   }
-  expect((await worker.fetch(new Request('https://c.test/v1/providers'), gateEnv, ctx)).status).toBe(200);
+  const migrated = await schema();
+  expect(() => requireNumericCardSchema(migrated)).not.toThrow();
 });
