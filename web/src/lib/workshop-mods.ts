@@ -12,6 +12,8 @@ export interface ConversationMod {
   kind: "dlc" | "lorebook" | "universal";
   name: string;
   coverUrl?: string;
+  defaultAttached?: boolean;
+  requiresAdultConfirmation?: boolean;
   status: "resident" | "triggered" | "disabled" | "removed";
   reason?: string;
   enabled: boolean;
@@ -38,7 +40,7 @@ export type ModAction =
   | { action: "toggle"; workshopId: string; enabled: boolean }
   | { action: "packs"; packs: Array<{ workshopId: string; packId: string; enabled: boolean }> }
   | { action: "order"; order: string[] }
-  | { action: "remove"; workshopId: string }
+  | { action: "remove" | "confirm_default"; workshopId: string }
   | { action: "add" }
   | { action: "join_universal"; workshopId: string }
   | { action: "private_entry"; entryId: string; enabled: boolean };

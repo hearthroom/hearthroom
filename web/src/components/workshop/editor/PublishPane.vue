@@ -11,6 +11,7 @@
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import type { ChecklistItem, ExtensionLayer, OwnerState, PublishState, WorkshopDraft } from "@/lib/workshop";
+import DefaultAttachPanel from "./DefaultAttachPanel.vue";
 import { UPDATE_NOTE_MAX } from "@/lib/workshop";
 
 const props = defineProps<{
@@ -22,9 +23,15 @@ const props = defineProps<{
   /** 原卡作者關了這張卡的工坊：不能發布，已發布的暫停套用 */
   workshopClosed: boolean;
   busy: boolean;
+  defaultAttach?: boolean;
+  ratedAboveCard?: boolean;
+  residentChars?: number;
+  packSummary?: { enabled: number; total: number };
 }>();
 const emit = defineEmits<{
   "update:note": [string];
+  "update:defaultAttach": [boolean];
+  editWorld: [];
   publish: [];
   unpublish: [];
   discard: [];
@@ -86,6 +93,11 @@ const canPublish = computed(() => props.state !== "live" && !props.workshopClose
         </li>
       </ul>
     </div>
+
+    <DefaultAttachPanel v-if="own && kind === 'dlc'" :enabled="!!defaultAttach" :busy="busy"
+      :rated-above-card="!!ratedAboveCard" :resident-chars="residentChars ?? 0" :pack-summary="packSummary"
+      :pending-publication="!!draft.published && !!draft.published.defaultAttach !== !!defaultAttach"
+      @toggle="emit('update:defaultAttach', $event)" @edit-world="emit('editWorld')" />
 
     <div v-if="state === 'livechg'" class="field">
       <label for="ws-update-note">{{ $t("workshop.publish.note.label") }}</label>

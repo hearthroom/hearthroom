@@ -1,10 +1,11 @@
+import { isRating } from "../shared/content-rating";
 import { saveWorkshopPolicy } from './workshop-policy';
 import { workshopOwnerAction } from './workshop-owner';
 import { publishWorkshop,workshopCreatorAction } from "./workshop-publication";
 import { Hono, type Context } from "hono";
 import { countTop, listReplies, listTop, postComment, sortOf, type Viewer } from "./comments";
 import { queuePush } from "./community/push";
-import { isHumanReviewer, requireMember } from "./members";
+import { isHumanReviewer, libraryAllowsNsfw, memberNsfw, requireMember } from "./members";
 import { HttpError, type Env } from "./types";
 import {
   applyWorkshopEvents,
@@ -12,6 +13,8 @@ import {
   commentWorkshopAt,
   drainProviderWorkshopOutbox,
   getWorkshopDetail,
+  findMemberIdByExternal,
+  resolveCardForWork,
   listCardWorkshops,
   listMyWorkshopCards,
   listMyWorkshops,
@@ -53,6 +56,28 @@ function assertHostingServiceKey(c: Context<{ Bindings: Env }>): void {
 }
 
 export const workshopRoutes = new Hono<{ Bindings: Env }>();
+
+workshopRoutes.get("/internal/workshop/default-attach-access", async (c) => {
+  c.header("Cache-Control", "private, no-store");
+  assertHostingServiceKey(c);
+  const roleId = c.req.query("roleId") ?? "";
+  const rawAccount = c.req.query("accountNumId") ?? "";
+  const accountNumId = Number(rawAccount);
+  if (!roleId || !/^[1-9]\d*$/.test(rawAccount) || !Number.isSafeInteger(accountNumId)) {
+    throw new HttpError(404, "not_found");
+  }
+  const [work, member] = await Promise.all([
+    resolveCardForWork(c.env.DB, "harbor", undefined, roleId),
+    findMemberIdByExternal(c.env.DB, "harbor", accountNumId),
+  ]);
+  if (!work || work.card.status !== "approved" || work.card.public_blocked || !isRating(work.card.rating)) {
+    throw new HttpError(404, "not_found");
+  }
+  const access = member ? await memberNsfw(c.env.DB, member) : null;
+  const adultGate = !access || !access.countryRegion || access.countryRegion === "CN" ? "unavailable"
+    : libraryAllowsNsfw(access) ? "confirmed" : "confirmation_required";
+  return c.json({ roleId, accountNumId, rating: work.card.rating, adultGate });
+});
 
 workshopRoutes.post('/v1/workshops/:id/owner-action', async c => {
   c.header('Cache-Control','private, no-store');

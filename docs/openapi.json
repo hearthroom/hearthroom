@@ -21970,6 +21970,10 @@
                       },
                       "description": "Optional package definitions for an original author’s DLC."
                     },
+                    "defaultAttach": {
+                      "type": "boolean",
+                      "description": "Author DLC only. Attach to new conversations after publication. Omission preserves the existing setting when saving."
+                    },
                     "scriptCanSwitchPacks": {
                       "type": "boolean",
                       "description": "The original author’s opt-in for the card script to change package selection. Defaults to off."
@@ -22043,6 +22047,10 @@
                       "$ref": "#/components/schemas/WorkshopLorePackDraft"
                     },
                     "description": "Optional package definitions for an original author’s DLC."
+                  },
+                  "defaultAttach": {
+                    "type": "boolean",
+                    "description": "Author DLC only. Attach to new conversations after publication. Omission preserves the existing setting when saving."
                   },
                   "scriptCanSwitchPacks": {
                     "type": "boolean",
@@ -22247,7 +22255,7 @@
             }
           },
           "422": {
-            "description": "`entry_content_limit`: an author DLC Lorebook entry exceeds the source card language limit. `detail` includes the one-based `index`, `actual`, `max`, and `unit: chars`.",
+            "description": "`entry_content_limit`: an author DLC Lorebook entry exceeds the source card language limit. `detail` includes the one-based `index`, `actual`, `max`, and `unit: chars`. default_attach_limit rejects publications above 3000 entries or 1048576 sealed JSON bytes across the agent configuration defaults. detail contains actual, max, and unit (entries or bytes).",
             "content": {
               "application/json": {
                 "schema": {
@@ -22918,6 +22926,7 @@
                     "type": "string",
                     "enum": [
                       "toggle",
+                      "confirm_default",
                       "order",
                       "remove",
                       "add",

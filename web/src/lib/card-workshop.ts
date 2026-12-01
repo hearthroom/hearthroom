@@ -37,7 +37,12 @@ export function forgetCardWorkshops(): void { states.clear(); }
 
 /** 已加入且啟用、還能用的件數（「開始對話會套用 N 個擴充」）；工坊關閉時不算 */
 export function activeCount(s: CardWorkshopState): number {
-  return s.selection?.items?.filter((i) => i.enabled && i.availability !== "removed" && i.availability !== "closed").length ?? 0;
+  const ids = new Set((s.selection?.defaultItems ?? []).map(item => item.workshopId));
+  const managed = new Set(s.selection?.defaultManagedIds ?? []);
+  for (const item of s.selection?.items ?? []) {
+    if (!managed.has(item.workshopId) && item.enabled && item.availability !== "removed" && item.availability !== "closed") ids.add(item.workshopId);
+  }
+  return ids.size;
 }
 export function isJoined(s: CardWorkshopState, workshopId: string): boolean {
   return !!s.selection?.items?.some((i) => i.workshopId === workshopId);
@@ -66,7 +71,12 @@ export async function loadCardWorkshop(s: CardWorkshopState, token: string): Pro
 async function write(s: CardWorkshopState, token: string, run: () => Promise<Selection>): Promise<void> {
   s.busy = true;
   try {
-    s.selection = await run();
+    const next = await run();
+    s.selection = {
+      ...next,
+      defaultItems: next.defaultItems ?? s.selection?.defaultItems,
+      defaultManagedIds: next.defaultManagedIds ?? s.selection?.defaultManagedIds,
+    };
     await refreshUsage(s, token);
   } finally {
     s.busy = false;

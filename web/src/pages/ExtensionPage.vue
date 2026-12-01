@@ -297,7 +297,11 @@ const resident = computed(() => {
       </p>
 
       <div class="ext__actions" :data-ext-mode="mode">
-        <template v-if="mode === 'join'">
+        <template v-if="ext.defaultAttach && (mode === 'join' || mode === 'joined')">
+          <span class="chip">{{ $t("workshop.defaultAttach.publicChip") }}</span>
+          <p class="subtle">{{ $t("workshop.defaultAttach.newChats") }}</p>
+        </template>
+        <template v-else-if="mode === 'join'">
           <button type="button" class="btn btn--primary btn--lg ext__primary" data-ext-join :disabled="busy" :aria-busy="busy || undefined" @click="join">{{ $t("workshop.detail.join") }}</button>
         </template>
         <template v-else-if="mode === 'joined'">

@@ -1,0 +1,20 @@
+{
+  "tier": "feature",
+  "audience": "authors",
+  "try": "/mine",
+  "draft": true,
+  "title": {
+    "zh-Hant": "作者可以讓 DLC 預設加入新對話。",
+    "zh-Hans": "作者可以让 DLC 默认加入新对话。",
+    "en": "Authors can make DLC available by default in new chats.",
+    "ja": "作者は新しい会話に DLC を既定で追加できます。",
+    "ko": "작가는 새 대화에 DLC를 기본으로 추가할 수 있습니다."
+  },
+  "body": {
+    "zh-Hant": "玩家可以在對話中的擴充視窗關閉。",
+    "zh-Hans": "玩家可以在对话的扩展包窗口关闭。",
+    "en": "Players can turn it off from the extensions panel in each chat.",
+    "ja": "プレイヤーは会話の拡張パネルからオフにできます。",
+    "ko": "플레이어는 대화의 확장팩 창에서 끌 수 있습니다."
+  }
+}

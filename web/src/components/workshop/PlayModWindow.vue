@@ -1,6 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import AdultConsentDialog from "@/components/AdultConsentDialog.vue";
+import { confirmDialog } from "@/lib/confirm";
+import { needsAdultConsent, underageLocked, viewerAdult } from "@/lib/adult-consent";
+import { useSession } from "@/lib/session";
 import ExtensionCover from "./ExtensionCover.vue";
 import WorkshopIcon from "./WorkshopIcon.vue";
 import PlayWorkshopPackList from "./PlayWorkshopPackList.vue";
@@ -22,6 +26,8 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ close: []; changed: [view: ConversationMods]; capacity: [] }>();
 const { t, n } = useI18n();
+const session = useSession();
+const adultConsentItem = ref<string>();
 const { lp } = useLocalePath();
 const tr = (key: string, params: Record<string, string | number> = {}) => t("workshop.window." + key, params);
 const dialog = ref<HTMLDialogElement | null>(null);
@@ -110,6 +116,7 @@ watch(() => [props.conversationId, props.trialWorkshopId], () => {
   failure.value = undefined;
   busy.value = false;
   pendingRow.value = "";
+  adultConsentItem.value = undefined;
 });
 watch(() => props.open, async open => {
   if (open) {
@@ -233,6 +240,37 @@ async function mutate(action: ModAction, row: string, version = view.value?.vers
     }
   }
 }
+function reopenModDialog() {
+  if (props.open && dialog.value && !dialog.value.open) dialog.value.showModal();
+}
+async function confirmDefault(item: ConversationMod) {
+  if (busy.value || loading.value || underageLocked()) return;
+  const conversation = props.conversationId;
+  dialog.value?.close();
+  if (needsAdultConsent(viewerAdult(session))) {
+    adultConsentItem.value = item.workshopId;
+    return;
+  }
+  const accepted = await confirmDialog({
+    title: t("workshop.defaultAttach.ageTitle"),
+    message: t("workshop.defaultAttach.ageActionHint"),
+    confirmText: t("workshop.defaultAttach.ageAction"),
+  });
+  reopenModDialog();
+  if (accepted && props.conversationId === conversation && props.open) {
+    await mutate({ action: "confirm_default", workshopId: item.workshopId }, item.workshopId);
+  }
+}
+async function closeAdultConsent(accepted: boolean) {
+  const id = adultConsentItem.value;
+  adultConsentItem.value = undefined;
+  await nextTick();
+  reopenModDialog();
+  if (accepted && id && props.open && items.value.some(item => item.workshopId === id && item.requiresAdultConfirmation)) {
+    await mutate({ action: "confirm_default", workshopId: id }, id);
+  }
+}
+
 function move(index: number, direction: number) {
   const order = items.value.map(item => item.workshopId);
   const from = order[index];
@@ -401,10 +439,12 @@ async function saveNotice() {
                   <span v-else class="mod-window__expand-space" aria-hidden="true" />
                   <ExtensionCover class="mod-window__cover" :src="item.coverUrl ?? ''" :name="item.name" square />
                   <div class="mod-window__row-copy">
-                    <strong>{{ item.name }}</strong>
+                    <strong>{{ item.name || (item.requiresAdultConfirmation ? t("workshop.defaultAttach.ageTitle") : "") }}</strong>
                     <div class="mod-window__meta">
                       <span class="chip">{{ tr(item.kind === "dlc" ? "layer.dlc" : item.kind === "universal" ? "layer.universal" : "layer.ext") }}</span>
-                      <span v-if="item.status === 'removed'">{{ tr("row.removedChip") }} · {{ tr("row.removedSub") }}</span>
+                      <span v-if="item.defaultAttached" class="chip">{{ t("workshop.defaultAttach.authorChip") }}</span>
+                      <span v-if="item.requiresAdultConfirmation">{{ t("workshop.defaultAttach.ageActionHint") }}</span>
+                      <span v-else-if="item.status === 'removed'">{{ tr("row.removedChip") }} · {{ tr("row.removedSub") }}</span>
                       <span v-else-if="view.workshopClosed || !item.enabled">{{ tr(item.enabled ? "row.pausedChip" : "row.offChip") }}</span>
                       <template v-else>
                         <span v-if="item.status === 'triggered'">{{ tr("row.demoted") }}</span>
@@ -418,11 +458,15 @@ async function saveNotice() {
                     <button class="btn btn--ghost mod-window__icon" type="button" :aria-label="tr('a11y.moveDown', { name: item.name })" :disabled="busy || loading || index === items.length - 1" @click="move(index, 1)">↓</button>
                   </template>
                   <button
-                    v-else-if="!trialWorkshopId && item.status === 'removed'" class="btn btn--ghost" type="button" :disabled="busy || loading || view.workshopClosed"
+                    v-else-if="!trialWorkshopId && item.status === 'removed' && !item.defaultAttached" class="btn btn--ghost" type="button" :disabled="busy || loading || view.workshopClosed"
                     @click="mutate({ action: 'remove', workshopId: item.workshopId }, item.workshopId)"
                   >{{ tr("row.removeAction") }}</button>
+                  <button v-else-if="item.requiresAdultConfirmation" class="btn" type="button"
+                    :disabled="busy || loading || view.workshopClosed || underageLocked()" @click="confirmDefault(item)">
+                    {{ t("workshop.defaultAttach.ageAction") }}
+                  </button>
                   <button
-                    v-else-if="!trialWorkshopId" class="mod-window__switch" role="switch" type="button" :aria-checked="item.enabled"
+                    v-else-if="!trialWorkshopId && item.status !== 'removed'" class="mod-window__switch" role="switch" type="button" :aria-checked="item.enabled"
                     :aria-label="tr('a11y.toggle', { name: item.name })" :disabled="busy || loading || view.workshopClosed"
                     @click="mutate({ action: 'toggle', workshopId: item.workshopId, enabled: !item.enabled }, item.workshopId)"
                   ><span /></button>
@@ -488,6 +532,7 @@ async function saveNotice() {
       </section>
     </dialog>
   </Teleport>
+  <AdultConsentDialog v-if="open && adultConsentItem" @close="closeAdultConsent(false)" @done="closeAdultConsent(true)" />
 </template>
 
 <style scoped>

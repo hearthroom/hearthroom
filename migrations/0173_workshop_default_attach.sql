@@ -1,0 +1,1 @@
+ALTER TABLE workshops ADD COLUMN default_attach INTEGER NOT NULL DEFAULT 0;

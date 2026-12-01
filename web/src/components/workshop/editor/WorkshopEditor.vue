@@ -29,7 +29,7 @@ import { fallbackLimits, type WorldbookEntryDraft } from "@/lib/role-draft";
 import { worldbookToExport } from "@/lib/tavern";
 import { downloadBlob, safeFileName } from "@/lib/save-file";
 import { askRating, rate, usable } from "@/lib/rating";
-import { isRating, type RatingAnswers } from "../../../../../shared/content-rating";
+import { isRating, RATINGS, type RatingAnswers } from "../../../../../shared/content-rating";
 import { confirmDialog } from "@/lib/confirm";
 import { compact } from "@/lib/format";
 import { useSession } from "@/lib/session";
@@ -112,7 +112,7 @@ function writable(d: WorkshopDraft): DraftWrite {
     name: d.name, summary: d.summary, readme: d.readme, coverUrl: d.coverUrl, rating: d.rating, ratingAnswers: d.ratingAnswers,
     worldbook: d.worldbook, updateNote: d.updateNote,
   };
-  return d.kind === "dlc" ? { ...base, rules: d.rules, opening: d.opening, lorePacks: d.lorePacks ?? [], scriptCanSwitchPacks: d.scriptCanSwitchPacks ?? false } : base;
+  return d.kind === "dlc" ? { ...base, rules: d.rules, opening: d.opening, lorePacks: d.lorePacks ?? [], scriptCanSwitchPacks: d.scriptCanSwitchPacks ?? false, defaultAttach: d.defaultAttach ?? false } : base;
 }
 const dirty = computed(() => Boolean(draft.value) && JSON.stringify(writable(draft.value!)) !== baseline.value);
 
@@ -128,6 +128,7 @@ function apply(d: WorkshopDraft) {
     })),
     lorePacks: (d.lorePacks ?? []).map(pack => ({ ...pack, defaultEnabled: pack.defaultEnabled !== false })),
     scriptCanSwitchPacks: d.scriptCanSwitchPacks ?? false,
+    defaultAttach: d.defaultAttach ?? false,
     rules: d.rules ?? emptyRuleSet(),
     opening: {
       mode: d.opening?.mode ?? "greeting", welcome: d.opening?.welcome ?? "", alternates: d.opening?.alternates ?? [],
@@ -299,10 +300,31 @@ const residentUsed = computed(() => (draft.value ? constantChars(draft.value.wor
 // 跟伺服器同口徑（啟用＋常駐條目的字元數），存檔回的 constant_char_limit 不另外記：改少之後要立刻轉綠
 const residentMax = computed(() => workshopResidentLimit(draft.value?.kind ?? "lorebook"));
 const residentOver = computed(() => residentUsed.value > residentMax.value);
+const ratedAboveCard = computed(() => {
+  const base = draft.value?.card.rating;
+  const rating = draft.value?.rating;
+  return isRating(base) && isRating(rating) && RATINGS.indexOf(rating) > RATINGS.indexOf(base);
+});
+const defaultPackSummary = computed(() => {
+  const packs = draft.value?.lorePacks ?? [];
+  return { enabled: packs.filter(pack => pack.defaultEnabled !== false).length, total: packs.length };
+});
+const defaultResidentChars = computed(() => {
+  const off = new Set((draft.value?.lorePacks ?? []).filter(pack => pack.defaultEnabled === false).map(pack => pack.id));
+  return constantChars((draft.value?.worldbook ?? []).filter(entry => !entry.packId || !off.has(entry.packId)));
+});
+
 
 function publishError(err: unknown): string {
   const code = err instanceof ApiError ? err.code : "";
   switch (code) {
+    case "default_attach_limit": {
+      const detail = err instanceof ApiError ? err.limitDetail : undefined;
+      if (!detail) return t("workshop.defaultAttach.limit");
+      return t(detail.unit === "entries" ? "workshop.defaultAttach.limitEntries" : "workshop.defaultAttach.limitBytes", {
+        amount: numberFmt.value.format(detail.actual - detail.max), max: numberFmt.value.format(detail.max),
+      });
+    }
     case "rating_required": return t("workshop.editor.error.rating");
     case "content_required": return t(isDlc.value ? "workshop.editor.error.content" : "workshop.editor.error.contentLore");
     case "constant_char_limit": return t("workshop.editor.resident.over", { max: numberFmt.value.format(residentMax.value) });
@@ -688,7 +710,9 @@ watch(error, async (text) => {
           <section v-else-if="isDlc" class="pane" data-section="publish">
             <h2 class="pane__title">{{ $t("editor.section.publish") }}</h2>
             <PublishPane :state="pubState" :kind="draft.kind" :draft="draft" :checklist="checklist" :owner-state="ownerState"
-                         :workshop-closed="workshopClosed" :busy="busy || saving || stale" v-model:note="draft.updateNote"
+                         :workshop-closed="workshopClosed" :busy="busy || saving || stale" v-model:note="draft.updateNote" :default-attach="draft.defaultAttach" :rated-above-card="ratedAboveCard"
+                         :resident-chars="defaultResidentChars" :pack-summary="defaultPackSummary"
+                         @update:default-attach="draft.defaultAttach = $event" @edit-world="go('world')"
                          @publish="publish" @unpublish="unpublish" @discard="discard" @delete="remove" />
           </section>
           <section v-else class="pane" data-section="share">

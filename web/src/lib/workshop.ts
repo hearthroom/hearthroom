@@ -28,6 +28,7 @@ export const WORKSHOP_KINDS: WorkshopKind[] = ["lore", "display", "opening"];
 
 export interface ExtensionAuthor { handle: string | null; name: string; avatar?: string }
 export interface ExtensionSummary {
+  defaultAttach?: boolean;
   id: string; cardId: string; name: string; summary: string;
   /** 橫式 16:9；草稿可能沒有，畫面用名稱算出的底色代替 */
   coverUrl: string;
@@ -105,7 +106,7 @@ export interface SelectionItem {
   kind?: ExtensionLayer;
   kinds: WorkshopKind[]; residentChars: number; availability: SelectionAvailability;
 }
-export interface Selection { revision: number; items: SelectionItem[] }
+export interface Selection { revision: number; items: SelectionItem[]; defaultItems?: SelectionItem[]; defaultManagedIds?: string[] }
 
 export interface UsageSummary {
   baseConstantChars: number;
@@ -133,20 +134,21 @@ export interface WorkshopDraft {
   workshopId: string; revision: number;
   kind: ExtensionLayer;
   playerShare?: PlayerShare;
-  card: { roleId: string; cardId: string; num: number; name: string; ownerIsMe: boolean; entryContentMax?: number };
+  card: { roleId: string; cardId: string; num: number; name: string; ownerIsMe: boolean; entryContentMax?: number; rating?: string };
   name: string; summary: string; readme: string; coverUrl: string;
   rating: string | null; ratingAnswers: Record<string, unknown> | null;
   worldbook: WorldbookEntryDraft[];
   lorePacks?: LorePackDraft[];
   scriptCanSwitchPacks?: boolean;
+  defaultAttach?: boolean;
   rules: RegexRuleSet;
   opening: WorkshopOpening;
   updateNote: string;
-  published: { version: number } | null;
+  published: { version: number; defaultAttach?: boolean } | null;
   changedSincePublish: boolean;
 }
 /** 玩家擴充不送 rules／opening（伺服器拒收非空的正則與開場）；作者 DLC 一律帶 */
-export type DraftWrite = Pick<WorkshopDraft, "name" | "summary" | "readme" | "coverUrl" | "rating" | "ratingAnswers" | "worldbook" | "updateNote"> & Partial<Pick<WorkshopDraft, "rules" | "opening" | "lorePacks" | "scriptCanSwitchPacks">>;
+export type DraftWrite = Pick<WorkshopDraft, "name" | "summary" | "readme" | "coverUrl" | "rating" | "ratingAnswers" | "worldbook" | "updateNote"> & Partial<Pick<WorkshopDraft, "rules" | "opening" | "lorePacks" | "scriptCanSwitchPacks" | "defaultAttach">>;
 export interface DraftError { code: string; actual?: number; max?: number; unit?: string }
 
 // ---- 請求 ------------------------------------------------------------------

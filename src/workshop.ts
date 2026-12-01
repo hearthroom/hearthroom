@@ -46,6 +46,7 @@ export interface WorkshopRow {
   version_no: number;
   approved_release_id: string | null;
   content_hash: string;
+  default_attach?: number;
   resident_chars: number;
   lore_count: number;
   rule_count: number;
@@ -244,7 +245,7 @@ interface AuthorInfo {
 type WorkshopListingRow = Pick<WorkshopRow,
   "id" | "card_id" | "provider" | "author_num_id" | "name" | "summary" | "readme" | "cover_url" |
   "kinds" | "rating" | "version_no" | "resident_chars" | "lore_count" | "rule_count" | "opening_count" |
-  "install_count" | "moderation_state" | "owner_state" | "first_published_at" | "published_at" | "created_at" | "updated_at"
+  "install_count" | "moderation_state" | "owner_state" | "first_published_at" | "published_at" | "created_at" | "updated_at" | "default_attach"
 > & AuthorInfo;
 
 function formatExtensionSummary(
@@ -277,6 +278,8 @@ function formatExtensionSummary(
     kinds: parseJsonArray<WorkshopKind>(row.kinds),
     rating: (isRating(row.rating) ? row.rating : null) as Rating | null,
     adult: wsAdult && !cardAdult,
+    ...(row.owner_state === "visible" && row.moderation_state === "approved" && row.default_attach === 1 &&
+        row.provider === card.provider && row.author_num_id === card.author_num_id ? { defaultAttach: true } : {}),
     ...(opts.joined !== undefined ? { joined: opts.joined } : {}),
     ...(opts.includeOwnerState ? { ownerState: normalizeWireOwnerState(row.owner_state) } : {}),
   };

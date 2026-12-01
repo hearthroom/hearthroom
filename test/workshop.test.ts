@@ -124,3 +124,28 @@ describe('Workshop v2 retained comment and staff paths',()=>{
   expect((await env.DB.prepare('SELECT COUNT(*) n FROM workshop_appeals').first<{n:number}>())?.n).toBe(0);
  });
 });
+
+it("returns only the authoritative rating and consent state to the Workshop service", async () => {
+  const options = { ...env, HOSTING_SERVICE_KEY: "fixture-key" };
+  const { default: worker } = await import("../src/index");
+  const { createExecutionContext } = await import("cloudflare:test");
+  const { ADULT_CONSENT_VERSION } = await import("../shared/adult-consent");
+  const check = (key: string, role = "role-base") => worker.fetch(
+    new Request(`https://c.test/internal/workshop/default-attach-access?roleId=${role}&accountNumId=${NEW_PLAYER}`, {
+      headers: { "X-Hosting-Key": key },
+    }), options, createExecutionContext(),
+  );
+  expect((await check("untrusted")).status).toBe(401);
+  expect((await check("fixture-key", "other-role")).status).toBe(404);
+  const member = memberOf(NEW_PLAYER);
+  await env.DB.prepare("UPDATE members SET country_region='TW' WHERE id=?").bind(member).run();
+  const pending = await check("fixture-key");
+  expect(pending.status).toBe(200);
+  expect(pending.headers.get("Cache-Control")).toBe("private, no-store");
+  expect(await pending.json()).toEqual({ roleId: "role-base", accountNumId: NEW_PLAYER, rating: "G", adultGate: "confirmation_required" });
+  await env.DB.prepare("UPDATE members SET age_verified_at=?,adult_consent_version=? WHERE id=?")
+    .bind(Date.now(), ADULT_CONSENT_VERSION, member).run();
+  expect((await json(await check("fixture-key"))).adultGate).toBe("confirmed");
+  await env.DB.prepare("UPDATE members SET country_region='CN' WHERE id=?").bind(member).run();
+  expect((await json(await check("fixture-key"))).adultGate).toBe("unavailable");
+});
