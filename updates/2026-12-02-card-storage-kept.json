@@ -1,0 +1,11 @@
+{
+  "tier": "fix",
+  "audience": "everyone",
+  "title": {
+    "zh-Hant": "作者更新卡片後，卡裡替你記住的東西（例如存下的圖片）不會再不見。",
+    "zh-Hans": "作者更新卡片后，卡里替你记住的东西（例如存下的图片）不会再不见。",
+    "en": "When an author updates a card, what the card kept for you, such as saved pictures, is no longer lost.",
+    "ja": "作者がカードを更新しても、カードが覚えていたもの（保存した画像など）は消えなくなりました。",
+    "ko": "작가가 카드를 업데이트해도 카드가 기억해 둔 것(저장한 이미지 등)이 더 이상 사라지지 않아요."
+  }
+}

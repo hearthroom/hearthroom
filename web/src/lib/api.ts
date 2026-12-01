@@ -1052,6 +1052,14 @@ export async function fetchCardSaves(roleId: string, token: string, provider: Pr
   return body.saves ?? {};
 }
 
+/** 這位玩家玩過這張卡的哪些版本（沙箱殼搬舊網址資料用），新到舊；只回同一張卡的。 */
+export async function fetchSandboxSources(roleId: string, token: string, provider: ProviderId = currentProvider()): Promise<string[]> {
+  const body = await json<{ roleIds?: unknown }>(
+    await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/sandbox-sources`, { headers: { ...from(), "X-Provider": provider, ...authHeaders(token) } }),
+  );
+  return Array.isArray(body.roleIds) ? body.roleIds.filter((v): v is string => typeof v === "string") : [];
+}
+
 export async function putCardSave(roleId: string, key: string, value: unknown, token: string, provider: ProviderId = currentProvider()): Promise<void> {
   await json(
     await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/saves/${encodeURIComponent(key)}`, {

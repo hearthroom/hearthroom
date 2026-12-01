@@ -19,6 +19,7 @@ import { currentProvider, apiBaseOf, type ProviderId } from '@/lib/provider';
 import { platformPath } from '@/lib/distribution';
 import { ensurePlayAuthorization } from "@/lib/play-authorization";
 import { ensureStage, preloadStage, remergeStageMessages, stageToasts } from "@/lib/stage-host";
+import { setSandboxCard } from "@/lib/sandbox-card";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 import { contentLang, pageTitle } from "@/lib/i18n";
@@ -154,6 +155,8 @@ async function adopt(resolved: Awaited<ReturnType<typeof resolvePlayCard>>, prov
   historyBootstrap.value = {conversationId:resolved.conversationId,readOnly:resolved.readOnly,reason:resolved.reason,title:resolved.title};
   if (resolved.card && !intro.value) intro.value = { name: displayName(resolved.card.name ?? "", locale.value), art: resolved.card.avatarUrl ?? "", backdrop: resolved.card.landscapeUrl ?? "" };
   roleId.value = resolved.roleId;
+  // 沙箱殼的網址跟著卡號（換版不換）；只認這一組伺服器解析出的 roleId→卡號
+  setSandboxCard({ roleId: resolved.roleId, number: resolved.number });
   // 作者本人試玩（擁有權已驗過）才讓舞台開 ?sdkDebug=1 的除錯面板
   setAuthorPlaytest(resolved.authorSource ? resolved.roleId : null);
   // 頁首的收藏與卡片資訊只給上架中的公開卡：作者試玩的是草稿、審核的還沒上架，都不登記。
@@ -211,7 +214,7 @@ function startShareRef(profileReady: Promise<unknown>) {
 let generation = 0;
 let canonicalNavigation = "";
 let playerProvider = "";
-onBeforeUnmount(() => { generation++; registerPlayCard(null); setPlayShare(null); setPlayModScope(""); });
+onBeforeUnmount(() => { generation++; registerPlayCard(null); setPlayShare(null); setPlayModScope(""); setSandboxCard(null); });
 onMounted(() => {
   const app = getCurrentInstance()?.appContext.app;
   if (!app) return;
@@ -233,6 +236,7 @@ onMounted(() => {
     backToReview.value = false;
     registerPlayCard(null);
     setPlayModScope("");
+    setSandboxCard(null);
     workshopAllowed.value = false;
     workshopCard.value = "";
     setPlayShare(null);

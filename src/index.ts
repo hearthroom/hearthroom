@@ -135,7 +135,7 @@ import { reviewTimeline } from "./review-timeline";
 import { parseReviewReasons } from "../shared/review-reasons";
 import { type Env, HttpError } from "./types";
 import { serveSandbox } from "./sandbox";
-import { listSaves, putSave, removeSave } from "./saves";
+import { listSaves, putSave, removeSave, sandboxSources } from "./saves";
 import { commentCard, countTop, deleteComment, listReplies, listTop, postComment, setLike, sortOf, type CommentTarget, type Viewer } from "./comments";
 import { livePost, publicPostById } from "./blog";
 import { reportComment } from "./comment-moderation";
@@ -1670,6 +1670,17 @@ app.get("/v1/me/cards/:roleId/saves", async (c) => {
   const member = await requireMember(c);
   const saves = await listSaves(c.env.DB, await saveMemberId(c.env.DB, member), c.req.param("roleId"));
   return c.json({ saves }, 200, { "Cache-Control": "no-store" });
+});
+
+/**
+ * 沙箱卡的殼網址改成每張卡一個之後，舊網址（每版一個）上的 localStorage 要搬過來：
+ * 回這位玩家玩過這張卡的哪些版本，舞台只開這些舊網址。
+ */
+app.get("/v1/me/cards/:roleId/sandbox-sources", async (c) => {
+  const member = await requireMember(c);
+  const roleIds = await sandboxSources(c.env.DB, member.id, member.provider, c.req.param("roleId"));
+  note(c, { event: "sandbox_sources", detail: roleIds.length ? "found" : "none" });
+  return c.json({ roleIds }, 200, { "Cache-Control": "private, no-store" });
 });
 
 app.put("/v1/me/cards/:roleId/saves/:key", async (c) => {

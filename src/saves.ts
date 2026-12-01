@@ -84,3 +84,18 @@ export async function removeSave(db: D1Database, memberId: string, roleId: strin
   const scope = await saveScope(db, roleId);
   await db.prepare(`DELETE FROM card_saves WHERE member_id = ? AND role_id IN (${inList(scope.ids.length)}) AND key = ?`).bind(memberId, ...scope.ids, key).run();
 }
+
+/**
+ * 沙箱殼搬舊網址資料用：這位成員玩過這張卡的哪些版本（含原稿與副本），最近玩的在前。
+ * 只回這張卡自己的 roleId（從 roleId 對回卡再取交集），別張卡的紀錄進不來。
+ */
+export async function sandboxSources(db: D1Database, memberId: string, provider: string, roleId: string): Promise<string[]> {
+  const scope = await saveScope(db, roleId);
+  // 存檔寫入的那一份是 card:<卡號>，不是 roleId；沒登記的卡 key 就是 roleId 本身，要留著
+  const ids = scope.ids.filter((id) => !id.startsWith("card:"));
+  const rows = await db
+    .prepare(`SELECT role_id AS id FROM member_conversations WHERE member_id = ? AND provider = ? AND role_id IN (${inList(ids.length)}) ORDER BY updated_at DESC LIMIT 8`)
+    .bind(memberId, provider, ...ids)
+    .all<{ id: string }>();
+  return rows.results.map((r) => r.id);
+}

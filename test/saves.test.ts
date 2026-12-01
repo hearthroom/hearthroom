@@ -89,3 +89,39 @@ describe("/v1/me/cards/:roleId/saves", () => {
     expect(await read("rev-1")).toEqual({});
   });
 });
+
+describe("/v1/me/cards/:roleId/sandbox-sources", () => {
+  const record = (roleId: string, token = "a-token") => SELF.fetch("https://c.test/v1/me/conversations", {
+    method: "PUT", headers: { "Content-Type": "application/json", ...bearer(token) }, body: JSON.stringify({ roleId, conversationId: `conv-${roleId}` }),
+  });
+  const sources = async (roleId: string, token = "a-token") => {
+    const res = await SELF.fetch(`https://c.test/v1/me/cards/${roleId}/sandbox-sources`, { headers: bearer(token) });
+    return { status: res.status, body: (await res.json()) as { roleIds: string[] } };
+  };
+
+  it("只回這位玩家玩過的、這張卡的版本，最近玩的在前；別張卡、別人的紀錄不出現", async () => {
+    expect((await SELF.fetch("https://c.test/v1/me/cards/rev-2/sandbox-sources")).status).toBe(401);
+    const now = Date.now();
+    await env.DB.prepare("INSERT INTO cards (id, source_role_id, author_num_id, registered_at, last_synced_at, provider, approved_hosted_role_id) VALUES (100077, 'src-1', 1, ?, ?, 'harbor', 'rev-3')").bind(now, now).run();
+    await env.DB.prepare("INSERT INTO cards (id, source_role_id, author_num_id, registered_at, last_synced_at, provider, approved_hosted_role_id) VALUES (100078, 'src-9', 1, ?, ?, 'harbor', 'other-1')").bind(now, now).run();
+    for (const [v, rev, card, state] of [["v1", "rev-1", 100077, "superseded"], ["v2", "rev-2", 100077, "superseded"], ["v3", "rev-3", 100077, "approved"], ["o1", "other-1", 100078, "approved"]] as const) {
+      await env.DB.prepare("INSERT INTO hosting_versions (version_id, work_id, member_id, operation_id, source_role_id, provider, hosted_revision_id, card_id, state, created_at) VALUES (?, 'w', 'm', ?, 'src', 'harbor', ?, ?, ?, ?)").bind(v, v, rev, card, state, now).run();
+    }
+    for (const rid of ["rev-1", "other-1", "src-1", "rev-2"]) {
+      expect((await record(rid)).status).toBe(200);
+      await env.DB.prepare("UPDATE member_conversations SET updated_at = ? WHERE role_id = ?").bind(now + ["rev-1", "other-1", "src-1", "rev-2"].indexOf(rid), rid).run();
+    }
+    expect((await record("rev-1", "b-token")).status).toBe(200);
+    const got = await sources("rev-3");
+    expect(got.status).toBe(200);
+    expect(got.body.roleIds).toEqual(["rev-2", "src-1", "rev-1"]);
+    expect((await sources("rev-3", "b-token")).body.roleIds).toEqual(["rev-1"]);
+    expect((await sources("other-1")).body.roleIds).toEqual(["other-1"]);
+  });
+
+  it("還沒登記的草稿：只有它自己", async () => {
+    expect((await record("draft-1")).status).toBe(200);
+    expect((await sources("draft-1")).body.roleIds).toEqual(["draft-1"]);
+    expect((await sources("draft-2")).body.roleIds).toEqual([]);
+  });
+});

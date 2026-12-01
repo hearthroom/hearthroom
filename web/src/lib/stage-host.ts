@@ -20,7 +20,7 @@ import { recordConversation } from '@/lib/library';
 import { apiBaseOf, can, currentProvider, type ProviderId } from '@/lib/provider';
 import type { Me } from '@/lib/api';
 import { UPSTREAM_API } from "@/lib/config";
-import { deleteCardSave, fetchCardSaves, putCardSave } from "@/lib/api";
+import { deleteCardSave, fetchCardSaves, fetchSandboxSources, putCardSave } from "@/lib/api";
 import { confirmDialog } from "@/lib/confirm";
 import { useAppearance } from "@/lib/appearance";
 import { loginPath } from "@/lib/login-return";
@@ -31,6 +31,7 @@ import { applyLocale, contentLang, i18n } from "@/lib/i18n";
 import { isPlayHost, mainSiteLinks, communityHost as communityHostForHistory } from "@/lib/site";
 import { isStandalone } from "@/lib/pwa";
 import { onStageSignOut, stageStorageScope } from "@/lib/stage-storage";
+import { playingCardOf } from "@/lib/sandbox-card";
 import { openPlayModWindow, playModWindow, setPlayModScope } from "@/lib/play-mod-window";
 import { playSocialHost } from "@/lib/play-social";
 import { playShareHost } from "@/lib/play-share";
@@ -106,12 +107,32 @@ export async function recoverRejectedToken(provider: ProviderId, accessToken: ()
   return !!fresh && !!rejected && fresh !== rejected;
 }
 
+/** 殼網址要用的卡號：只認遊玩頁從伺服器解析出的那一組 roleId→卡號，對不上就回 null。 */
+export interface SandboxCardOf { (roleId: string): string | null }
+
+/** 問伺服器玩過哪些版本最多等這麼久；等不到就只搬這一版（hello 在等它）。 */
+const SOURCES_TIMEOUT_MS = 3000;
+
+/** 這張卡哪些舊網址的資料搬過了（記在本站，按供應商與卡號）。 */
+const MOVED_KEY = (provider: ProviderId, card: string) => `hearthroom-sandbox-moved:${provider}:${card}`;
+function movedOrigins(provider: ProviderId, card: string): Set<string> {
+  try {
+    const list = JSON.parse(localStorage.getItem(MOVED_KEY(provider, card)) ?? "[]");
+    return new Set(Array.isArray(list) ? list.filter((v): v is string => typeof v === "string") : []);
+  } catch { return new Set(); }
+}
+
 /**
- * 新版沙箱卡的殼在哪裡。正式站每張卡一個子網域 `c<roleId>.hearthroom.club`（Worker 出殼頁、
- * 補 CSP）；本機開發或別的主機上沒有那些子網域，退回不透明 origin 載同源的 /sandbox/index.html
+ * 新版沙箱卡的殼在哪裡。正式站每張卡一個子網域 `c<卡號>.hearthroom.club`（Worker 出殼頁、補 CSP）：
+ * 草稿試玩、審核與各公開版共用，過審換版不換網址，作者存在 localStorage 的東西才留得住。
+ * 卡與卡仍各自一個網址。對不到卡號（還在解析、唯讀紀錄只剩 roleId）就退回舊的 `c<roleId>`，一樣只給這一版用。
+ * 本機開發或別的主機上沒有那些子網域，退回不透明 origin 載同源的 /sandbox/index.html
  * （前端 build 會把上游的殼複製到 web/public/sandbox/）。
+ *
+ * 以前每一版一個 `c<roleId>`：legacy 列出這張卡、這位玩家玩過的舊版網址，舞台在掛殼前把那邊的
+ * localStorage 搬過來（只搬新網址還沒有的 key），搬過的記下不再開。
  */
-export function sandboxOptions(hostname: string, session: Pick<Session, 'accessToken'>, provider: ProviderId = currentProvider(), guest = false, review = false) {
+export function sandboxOptions(hostname: string, session: Pick<Session, 'accessToken'>, provider: ProviderId = currentProvider(), guest = false, review = false, cardOf: SandboxCardOf = () => null) {
   // 卡片 App 網域（play.<站台>）也在同一個 zone 底下，殼子網域一樣用得到
   const root = siteRootOf(hostname);
   const production = !!root;
@@ -144,11 +165,49 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
     const l = String(roleId).toLowerCase();
     return production && /^[a-z0-9-]{1,62}$/.test(l) ? l : null;
   };
+  // 卡號標籤只收純數字：託管 roleId 是 36 字的 UUID，跟卡號的標籤長得不一樣，舊網址不會撞到別張卡的新網址。
+  const cardNumber = (roleId: string): string | null => {
+    const n = cardOf(roleId);
+    return production && n && /^[1-9]\d{0,15}$/.test(n) ? n : null;
+  };
+  const stable = (roleId: string): string | null => cardNumber(roleId) ?? label(roleId);
+  const shellOf = (l: string) => `https://c${l}.${root}/sandbox/`;
+  const originOf = (l: string) => `https://c${l}.${root}`;
   const reviewSaves=new Map<string,Record<string,unknown>>();
   return {
     prefetch: review ? async (_roleId:string)=>{} : prefetch,
-    shellUrl: (roleId: string) => { const l = label(roleId); return l ? `https://c${l}.${root}/sandbox/` : "/sandbox/"; },
-    origin: (roleId: string) => { const l = label(roleId); return l ? `https://c${l}.${root}` : "null"; },
+    shellUrl: (roleId: string) => { const l = stable(roleId); return l ? shellOf(l) : "/sandbox/"; },
+    origin: (roleId: string) => { const l = stable(roleId); return l ? originOf(l) : "null"; },
+    // 審核員不搬（候選版的資料不帶進玩家的網址）。登入的玩家問伺服器他玩過這張卡的哪些版本（新到舊），
+    // 再加上這一版自己的舊網址：玩過的紀錄可能沒記成（記錄請求失敗、當時是遊客），這一版的舊網址最常有資料。
+    // 換成卡號網址之後才出的版本，它的舊網址是空的，只會多開一次（搬過就記下不再開）。
+    legacy: async (roleId: string): Promise<{ shellUrl: string; origin: string }[]> => {
+      const card = cardNumber(roleId);
+      if (review || !card) return [];
+      let played: string[] | null = null;
+      if (!guest) {
+        try {
+          const t = await token();
+          if (t) {
+            let timer: ReturnType<typeof setTimeout> | undefined;
+            played = await Promise.race([
+              fetchSandboxSources(roleId, t, provider),
+              new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), SOURCES_TIMEOUT_MS); }),
+            ]).finally(() => clearTimeout(timer));
+          }
+        } catch { /* 問不到就只搬這一版的 */ }
+      }
+      const moved = movedOrigins(provider, card);
+      const labels = [...new Set([...(played ?? []), roleId])].map(label).filter((l): l is string => !!l && l !== card);
+      return [...new Set(labels)].map(l => ({ shellUrl: shellOf(l), origin: originOf(l) })).filter(s => !moved.has(s.origin));
+    },
+    legacyDone: (roleId: string, origins: string[]) => {
+      const card = cardNumber(roleId);
+      if (!card || !origins.length) return;
+      const moved = movedOrigins(provider, card);
+      for (const o of origins) moved.add(o);
+      try { localStorage.setItem(MOVED_KEY(provider, card), JSON.stringify([...moved].slice(-50))); } catch { /* 記不下：下次再搬一次，只寫沒有的 key */ }
+    },
     // 遊客沒有存檔：讀到的是空的、寫的不留（沙箱卡照樣能從頭玩），不當錯誤丟給作者腳本。
     saves: review ? {
       load: async (roleId:string)=>structuredClone(reviewSaves.get(roleId)??{}),
@@ -183,7 +242,8 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
   stagePromise = (async () => {
     const provider = deps.provider ?? currentProvider();
     const accessToken = deps.accessToken ?? (() => deps.session.accessToken());
-    const sandbox = sandboxOptions(window.location.hostname, { accessToken }, provider, !!deps.guest, !!deps.reviewId);
+    // 卡號只認遊玩頁現在這張卡（lib/sandbox-card）；換卡途中對不上就退回 roleId 網址
+    const sandbox = sandboxOptions(window.location.hostname, { accessToken }, provider, !!deps.guest, !!deps.reviewId, playingCardOf);
     let recovering = false;
     const initialRoleId = deps.currentRoleId?.();
     if (initialRoleId) void sandbox.prefetch(initialRoleId);

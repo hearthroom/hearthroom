@@ -1523,7 +1523,7 @@
       "scripts": "script-src https:: <script src>, <script type=\"module\" src>, import()"
     },
     "links": "http(s) links in author HTML are intercepted and opened by the host in a new tab",
-    "localStorage": "available, scoped to the card subdomain; author rule output is cached in IndexedDB keyed by storageScope"
+    "localStorage": "available, scoped to the card subdomain: one subdomain per card number, shared by drafts, review and every approved version, so it survives updates. Each card is still isolated from every other card. Keys left under the older per-version subdomains are copied over once, before the card script first runs, without overwriting keys already present; the platform records which ones it copied under its own key lt-sandbox-imported (leave it alone). IndexedDB is not copied. Use sdk.save for data that must follow the player across devices. Author rule output is cached in IndexedDB keyed by storageScope"
   },
   "provider": {
     "replaceMaxBytes": 524288,
@@ -1623,5 +1623,5 @@
       ]
     }
   },
-  "stageCommit": "548984d73c27c42f847ffba8d45a2820ac07e4b9"
+  "stageCommit": "29a86288f3d3de50f6a1519ca910a799852d3807"
 }

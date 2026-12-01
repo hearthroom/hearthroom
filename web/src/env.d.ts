@@ -82,6 +82,9 @@ declare module "moonstage/stage" {
           set(roleId: string, key: string, value: unknown): Promise<void>;
           remove(roleId: string, key: string): Promise<void>;
         };
+        /** 這張卡以前用過的殼（舊網址的 localStorage 要搬過來），新到舊。 */
+        legacy?(roleId: string): Promise<{ shellUrl: string; origin: string }[]>;
+        legacyDone?(roleId: string, origins: string[]): void;
       };
     },
   ): Promise<void>;
