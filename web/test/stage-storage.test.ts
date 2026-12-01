@@ -44,13 +44,17 @@ it('signing out deletes the player rule cache and runs the embedded player clean
   expect(hook).toHaveBeenCalledOnce();
 });
 
-it('signing out clears the host tab composer draft when Stage is not mounted', async () => {
+it('signing out clears every unsent composer draft on this device when Stage is not mounted', async () => {
   const { factory } = fakeIdb();
   vi.stubGlobal('indexedDB', factory);
   const { clearStageStorage } = await import('../src/lib/stage-storage');
-  sessionStorage.setItem('moonstage-composer-draft', 'unsent text');
+  localStorage.setItem('moonstage-composer-draft:["a","card-1","c1"]', '{"text":"unsent","savedAt":1}');
+  localStorage.setItem('moonstage-composer-draft:["a","card-2",""]', '{"text":"opening","savedAt":2}');
+  localStorage.setItem('other-setting', 'kept');
+  sessionStorage.setItem('moonstage-composer-draft', 'older tab-only draft');
   sessionStorage.setItem('other-tab-setting', 'kept');
   await clearStageStorage();
+  expect(Object.keys(localStorage)).toEqual(['other-setting']);
   expect(sessionStorage.getItem('moonstage-composer-draft')).toBeNull();
   expect(sessionStorage.getItem('other-tab-setting')).toBe('kept');
 });

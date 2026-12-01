@@ -8,6 +8,12 @@
  * 這個屬性會繼承，寫在 html 一條就蓋到整站與一般模式的遊玩畫布；按下的回饋改由各控件自己的 :active 給。
  */
 html { background: var(--hr-page-bg); -webkit-tap-highlight-color: transparent; }
+/*
+ * 遊玩頁（含卡片 App 網域、沙箱卡）擋掉瀏覽器的下拉重新整理（2026-12-01 玩家回報：打開局時手指往下滑，
+ * 整頁重整、打好的字全沒了）。畫布裡的捲動區各自有 contain，但手指落在捲不動的那一層（開場、短對話、
+ * 沙箱卡的 iframe）時，手勢會一路傳到根元素，只有寫在根上才擋得住。其他頁照常可以下拉重整。
+ */
+html:has(.play), html:has(.play) body { overscroll-behavior-y: none; }
 body {
   margin: 0;
   font-family: var(--font);

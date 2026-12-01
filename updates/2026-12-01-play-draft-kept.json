@@ -1,0 +1,11 @@
+{
+  "tier": "fix",
+  "audience": "everyone",
+  "title": {
+    "zh-Hant": "在對話頁往下滑不會再整頁重新整理，打到一半的字關掉分頁再回來也還在。",
+    "zh-Hans": "在对话页往下滑不会再整页刷新，打到一半的字关掉页面再回来也还在。",
+    "en": "Swiping down in a chat no longer reloads the page, and unsent text is still there after you close the tab and come back.",
+    "ja": "会話画面で下にスワイプしても再読み込みされず、書きかけの文はタブを閉じて戻っても残ります。",
+    "ko": "대화 화면에서 아래로 쓸어도 새로 고침되지 않고, 쓰다 만 글은 탭을 닫았다 돌아와도 남아 있어요."
+  }
+}
