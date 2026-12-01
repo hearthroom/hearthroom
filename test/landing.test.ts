@@ -44,6 +44,15 @@ it("首頁的 HTML 帶著第一屏的榜單與第一張縮圖的 preload；沒�
   expect(html).toContain('<div id="app"></div>');
 });
 
+it("沒登入的人一併帶類型張數（跟前端自己讀的同一份），首繪就是最終寬度、前端不必再讀", async () => {
+  const { html } = await page("https://hearthroom.club/");
+  const data = inline(html);
+  const direct = await worker.fetch(new Request("https://hearthroom.club/v1/tags/counts?zone=zh"), testEnv, createExecutionContext());
+  const { counts, ratings } = await direct.json() as { counts: Record<string, number>; ratings: Record<string, number> };
+  expect(data.counts).toEqual({ counts, ratings, adult: false });
+  expect(Object.keys(data.counts.counts).length).toBeGreaterThan(0);
+});
+
 it("作者寫的 </script> 關不掉那一段：原樣留在資料裡，HTML 裡找不到它", async () => {
   const { html } = await page("https://hearthroom.club/");
   const block = /<script id="board-inline"[\s\S]*?<\/script>/.exec(html)![0];

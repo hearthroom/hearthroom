@@ -8,6 +8,8 @@ const props = defineProps<{
   cards: CommunityCard[];
   /** 僅新手引導時插入第一格，與榜單共用尺寸，不改寫榜單資料與名次。 */
   starter?: CommunityCard | null;
+  /** 入門卡還在讀時先留第一格（卡號，用來把榜上同一張先拿掉），讀到再換成卡片，後面的卡不用往後擠。 */
+  starterSlot?: number | null;
   /** 完全沒東西可畫時才是 loading（骨架屏）；手上有舊資料時用 busy，舊卡留在原地變淡 */
   loading?: boolean;
   busy?: boolean;
@@ -25,7 +27,12 @@ const props = defineProps<{
 const entries = computed(() => props.cards.map((card, i) => ({
   card,
   rank: props.ranked ? (props.rankOffset ?? 0) + i + 1 : undefined,
-})).filter(({ card }) => !props.starter || (card.num && props.starter.num ? card.num !== props.starter.num : card.id !== props.starter.id)));
+})).filter(({ card }) => {
+  if (props.starter) return card.num && props.starter.num ? card.num !== props.starter.num : card.id !== props.starter.id;
+  return !props.starterSlot || card.num !== props.starterSlot;
+}));
+/** 第一格留著但卡還沒到；榜單本身是空的就不留（照空榜單畫） */
+const holding = computed(() => !props.starter && !!props.starterSlot && props.cards.length > 0);
 
 /** 首屏一排的張數上限：這幾張立刻載，其餘懶載入 */
 const EAGER = 6;
@@ -54,6 +61,7 @@ const EAGER = 6;
       data-tour="starter"
       eager
     />
+    <div v-else-if="holding" class="ghost ghost--card ghost--slot" aria-hidden="true" />
     <CardTile
       v-for="({ card, rank }, i) in entries"
       :key="card.id"
@@ -80,6 +88,8 @@ const EAGER = 6;
 @media (min-width: 820px) { .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 @media (min-width: 1080px) { .grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 .ghost--card { aspect-ratio: 3 / 5.3; }
+/* 跟同一排的卡一樣高（卡片高度依名字、簡介行數而定），換成入門卡時那一排不變高 */
+.ghost--slot { align-self: stretch; aspect-ratio: auto; }
 
 .empty { padding: var(--s-8) var(--s-5); text-align: center; }
 .empty__title { font-size: 16px; font-weight: 600; margin-bottom: var(--s-2); }
