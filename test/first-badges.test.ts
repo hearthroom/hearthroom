@@ -20,13 +20,16 @@ it('rates and pays the one-of-a-kind badges as designed',()=>{
  expect(badgeReward({key:'sole_lighthouse',category:'invite'})).toBe(100000);
  expect(badgeReward({key:'sole_starlight',category:'spend'})).toBe(0);
  expect(badgeReward({key:'sole_starlight_pioneer',category:'spend'})).toBe(0);
- expect(badgeReward({key:'invite_paid_10',category:'invite'})).toBe(2000);
+ // 修訂表以外的一般舊成就已停止發放（2026-12-02）
+ expect(badgeReward({key:'invite_paid_10',category:'invite'})).toBe(0);
 });
 
-it('awards the paid-friends milestone from the Harbor count',async()=>{
+it('no longer awards the retired paid-friends milestone, though Harbor still counts paid invites',async()=>{
  await applyBadgeStats(env,members[0],stats(1,{paidInvites:10}),base);
  await sweepMilestones(env);
- expect((await badgeCollection(env,members[0])).items.find(b=>b.key==='invite_paid_10')).toMatchObject({state:'earned'});
+ // 修訂表以外的一般舊成就已停止發放（2026-12-02）
+ expect((await badgeCollection(env,members[0])).items.find(b=>b.key==='invite_paid_10')).toBeUndefined();
+ expect(await env.DB.prepare('SELECT paid_invites FROM badge_qualifications WHERE member_id=?').bind(members[0]).first('paid_invites')).toBe(10);
 });
 
 it('crowns whoever crossed first, not whoever was read first, once the hold has passed',async()=>{

@@ -35,25 +35,26 @@ it('ships a catalog with every locale, an allowlisted icon and a known category'
 });
 it('awards milestones on the owner read, shows progress toward the next tier and persists the award',async()=>{
  await conversations(member,10);
- expect(await find(member,'player_first_play')).toMatchObject({state:'earned'});
+ // 修訂表以外的一般舊成就已停止發放（2026-12-02）：沒拿到的不顯示、也不再發
+ expect(await find(member,'player_first_play')).toBeUndefined();
  // 開過的對話只算「初次見面」；探險家要 Harbor 驗證過的角色數。
  expect(await find(member,'player_explorer_10')).toMatchObject({state:'locked',progress:{value:0,target:10}});
  await explored(member,10);
  expect(await find(member,'player_explorer_10')).toMatchObject({state:'earned',progress:{value:10,target:10}});
  expect(await find(member,'player_explorer_50')).toMatchObject({state:'locked',progress:{value:10,target:50}});
  const rows=(await env.DB.prepare("SELECT badge,source FROM community_awards WHERE member_id=? ORDER BY badge").bind(member).all()).results;
- expect(rows).toEqual([{badge:'player_explorer_10',source:'metric-v1'},{badge:'player_explorer_3',source:'metric-v1'},{badge:'player_first_play',source:'metric-v1'}]);
+ expect(rows).toEqual([{badge:'player_explorer_10',source:'metric-v1'},{badge:'player_explorer_3',source:'metric-v1'}]);
  await env.DB.prepare('DELETE FROM member_conversations').run();await explored(member,0);
  // Earned milestones are one-way: losing the counter never revokes them.
  expect(await find(member,'player_explorer_10')).toMatchObject({state:'earned'});
 });
 it('never evaluates counters on a public read; the hourly sweep awards without any owner visit',async()=>{
  await env.DB.prepare('INSERT INTO community_preferences(member_id,public_badges) VALUES (?,1)').bind(member).run();
- await conversations(member,1);
- expect(await find(member,'player_first_play',true)).toBeUndefined();
+ await env.DB.prepare("INSERT INTO comments(id,card_id,member_id,content,created_at) VALUES ('p0',100001,?,?,1)").bind(member,LONG).run();
+ expect(await find(member,'player_commenter_1',true)).toBeUndefined();
  expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM community_awards').first<{n:number}>())!.n).toBe(0);
  await communityMaintenance(env);
- expect(await find(member,'player_first_play',true)).toMatchObject({state:'earned'});
+ expect(await find(member,'player_commenter_1',true)).toMatchObject({state:'earned'});
  const wall=await badgeCollection(env,member,true);
  expect(wall.items.every(b=>b.state==='earned'&&!('progress' in b))).toBe(true);
 });
@@ -70,7 +71,8 @@ it('counts creator milestones by listed, owned, non-copy cards and featured pick
  await env.DB.prepare('INSERT INTO member_follows VALUES (?,?,1)').bind(member,author).run();
  expect(await find(author,'creator_works_3')).toMatchObject({state:'earned',progress:{value:3,target:3}});
  expect(await find(author,'creator_works_10')).toMatchObject({state:'locked',progress:{value:3,target:10}});
- expect(await find(author,'creator_featured')).toMatchObject({state:'earned'});
+ // 修訂表以外的一般舊成就已停止發放（2026-12-02）：沒拿到的不顯示、也不再發
+ expect(await find(author,'creator_featured')).toBeUndefined();
  expect(await find(author,'creator_favorited_10')).toMatchObject({state:'locked',progress:{value:2,target:10}});
  expect(await find(author,'creator_followers_10')).toMatchObject({state:'locked',progress:{value:1,target:10}});
  // 關注作者、收藏卡片已停止發放（2026-12-01），沒拿到的不顯示
@@ -122,28 +124,20 @@ it('reads social, profile and tenure milestones from their own tables',async()=>
  expect(await find(member,'player_commenter_1')).toMatchObject({state:'earned'});
  expect(await find(member,'player_commenter_10')).toMatchObject({state:'locked',progress:{value:2,target:10}});
  expect(await find(member,'player_liked_10')).toMatchObject({state:'locked',progress:{value:8,target:10}});
- expect(await find(member,'member_profile')).toMatchObject({state:'locked'});
- expect((await find(member,'member_profile'))!.progress).toBeUndefined();
- await env.DB.prepare('UPDATE members SET profile_edited_at=1 WHERE id=?').bind(member).run();
- expect(await find(member,'member_profile')).toMatchObject({state:'earned'});
- expect(await find(member,'beta_veteran')).toMatchObject({state:'locked'});
- await env.DB.prepare('UPDATE members SET created_at=? WHERE id=?').bind(FOUNDER_CUTOFF-1,member).run();
- expect(await find(member,'beta_veteran')).toMatchObject({state:'earned'});
- expect(await find(member,'member_anniversary')).toMatchObject({state:'locked',progress:{target:365,unit:'days'}});
- await env.DB.prepare('UPDATE members SET created_at=? WHERE id=?').bind(Date.now()-366*86400000,member).run();
- expect(await find(member,'member_anniversary')).toMatchObject({state:'earned'});
+ // 修訂表以外的一般舊成就已停止發放（2026-12-02）：沒拿到的不顯示、也不再發
+ await env.DB.prepare('UPDATE members SET profile_edited_at=1,created_at=? WHERE id=?').bind(FOUNDER_CUTOFF-1,member).run();
+ for(const key of ['member_profile','beta_veteran','member_anniversary'])expect(await find(member,key)).toBeUndefined();
  expect(await find(member,'community_level_5')).toMatchObject({state:'locked',progress:{value:0,target:250,unit:'xp'}});
 });
 it('lets members feature up to five earned badges',async()=>{
  await conversations(member,1);await explored(member,50);
  await env.DB.prepare("INSERT INTO comments(id,card_id,member_id,content,created_at) VALUES ('d0',100001,?,?,1)").bind(member,LONG).run();
- await env.DB.prepare('UPDATE members SET profile_edited_at=1 WHERE id=?').bind(member).run();
+ await explored(member,100);
  await badgeCollection(env,member);
- const five=['player_first_play','player_explorer_3','player_explorer_10','player_explorer_50','player_commenter_1'];
+ const five=['player_explorer_3','player_explorer_10','player_explorer_50','player_explorer_100','player_commenter_1'];
  await setFeaturedBadges(env,member,five);
  expect((await badgeCollection(env,member)).featured).toEqual(five);
- expect((await find(member,'member_profile'))!.state).toBe('earned');
- await expect(setFeaturedBadges(env,member,[...five,'member_profile'])).rejects.toThrow('community_badge_selection');
+ await expect(setFeaturedBadges(env,member,[...five,'player_explorer_300'])).rejects.toThrow('community_badge_selection');
 });
 it('the hourly sweep evaluates every metric and agrees with the owner read',async()=>{
  const fans:string[]=[];for(let i=0;i<10;i++)fans.push(await makeMember(100+i));
@@ -166,8 +160,8 @@ it('the hourly sweep evaluates every metric and agrees with the owner read',asyn
  await env.DB.prepare("INSERT INTO community_xp VALUES ('e1','123456789012345678',1,250,'chat-v1')").run();
  await communityMaintenance(env);
  const awarded=async(who:string)=>(await env.DB.prepare('SELECT badge FROM community_awards WHERE member_id=? ORDER BY badge').bind(who).all<{badge:string}>()).results.map(r=>r.badge);
- expect(await awarded(author)).toEqual(['creator_favorited_10','creator_featured','creator_followers_10','creator_works_3','first_work']);
- expect(await awarded(member)).toEqual(['community_level_5','member_anniversary','beta_veteran','opening_veteran','member_profile','player_commenter_1','player_explorer_10','player_explorer_3','player_first_play','player_liked_10','player_liked_5','player_saver'].sort());
+ expect(await awarded(author)).toEqual(['creator_favorited_10','creator_followers_10','creator_works_3','first_work']);
+ expect(await awarded(member)).toEqual(['community_level_5','player_commenter_1','player_explorer_10','player_explorer_3','player_liked_10','player_liked_5'].sort());
  // The owner read measures the same tables, so it finds nothing new to award.
  const before=(await env.DB.prepare('SELECT COUNT(*) AS n FROM community_awards').first<{n:number}>())!.n;
  // Live badges (Discord link, booster) are never awards, so they are left out of the comparison.

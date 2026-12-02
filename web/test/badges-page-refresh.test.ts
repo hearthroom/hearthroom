@@ -10,10 +10,10 @@ import BadgesPage from '../src/pages/BadgesPage.vue';
 let app:App|undefined,el:HTMLDivElement,router:Router;
 const badge=(key:string,extra:Record<string,unknown>={})=>({key,icon:'compass',category:'play',titles:{en:key},descriptions:{en:'How'},state:'locked',earnedAt:null,expiresAt:null,...extra});
 const collection=(explored:number,extra:Record<string,unknown>={})=>({featured:[],public:false,...extra,items:[
- badge('player_first_play',{state:'earned',earnedAt:1}),
+ badge('player_turns_50',{state:'earned',earnedAt:1}),
  badge('player_explorer_10',{state:'earned',earnedAt:1,series:'explorer',progress:{value:10,target:10}}),
  badge('player_explorer_50',{series:'explorer',progress:{value:explored,target:50}}),
- badge('player_rater_50'),
+ badge('player_devoted_30'),
  badge('sole_wanderer',{series:'explorer',progress:{value:Math.min(explored,500),target:500},...(explored>=500?{pausedMet:true}:{})}),
 ]});
 /** 伺服器的樣子：只有成就頁帶 ?refresh=1 的那一次回 refreshing，之後的讀取回 next() */
@@ -104,9 +104,9 @@ it('keeps one series together under a heading and shows the paused note on a met
  await open();
  const play=el.querySelector('.badge-volume')!;
  // 探索系列（含千面旅人）排在卷首，其他系列各自一組
- expect([...play.querySelectorAll('.badge-series__label')].map(h=>h.textContent)).toEqual(['Dream trails','Ratings given','First steps']);
+ expect([...play.querySelectorAll('.badge-series__label')].map(h=>h.textContent)).toEqual(['Dream trails','Rounds chatted','Rounds with one card']);
  const order=[...play.querySelectorAll('.badge-tile h3')].map(h=>h.textContent);
- expect(order).toEqual(['player_explorer_10','player_explorer_50','sole_wanderer','player_rater_50','player_first_play']);
+ expect(order).toEqual(['player_explorer_10','player_explorer_50','sole_wanderer','player_turns_50','player_devoted_30']);
  const wanderer=[...el.querySelectorAll('.badge-tile')].find(t=>t.textContent?.includes('sole_wanderer'))!;
  expect(wanderer.querySelector('.badge-tile__paused')?.textContent).toBe('Condition met; awarding is currently paused');
  expect(wanderer.querySelector('progress')?.getAttribute('value')).toBe('500');

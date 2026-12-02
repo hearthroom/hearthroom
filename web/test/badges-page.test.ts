@@ -24,11 +24,11 @@ it('retains the selection after failure and supports discard without writing',as
 it('does not expose management controls to normal members',()=>{expect(el.querySelector('.badge-manager')).toBeNull();});
 it('groups the catalog into volumes and series in shelf order',async()=>{
  const badge=(key:string,category:string)=>({key,icon:'star',category,titles:{en:key},descriptions:{en:'How'},state:'locked',earnedAt:null,expiresAt:null});
- app.unmount();mock.request.mockResolvedValue({...wall(),items:[badge('discord_linked','connection'),badge('creator_works_3','creation'),badge('creator_works_10','creation'),badge('player_first_play','play')]});
+ app.unmount();mock.request.mockResolvedValue({...wall(),items:[badge('discord_linked','connection'),badge('creator_works_3','creation'),badge('creator_works_10','creation'),badge('player_turns_50','play')]});
  const router=createRouter({history:createMemoryHistory(),routes:[{path:'/:pathMatch(.*)*',component:BadgesPage}]});await router.push('/me/badges');app=createApp(BadgesPage).use(router).use(i18n);app.mount(el);await settle();
  // 卷照 BADGE_VOLUMES、系列照 BADGE_SHELVES，不照伺服器給的順序
  expect([...el.querySelectorAll('.badge-volume__label')].map(h=>h.textContent)).toEqual(['Dream traveler','Creator','Community']);
- expect([...el.querySelectorAll('.badge-series__label')].map(h=>h.textContent)).toEqual(['First steps','Published cards','Membership']);
+ expect([...el.querySelectorAll('.badge-series__label')].map(h=>h.textContent)).toEqual(['Rounds chatted','Published cards','Membership']);
  // 自己的頁面在卷名與系列名後面接「已取得 / 總數」
  expect([...el.querySelectorAll('.badge-volume__count')].map(h=>h.textContent)).toEqual(['0 / 1','0 / 2','0 / 1']);
  expect(el.querySelectorAll('.badge-volume')[1].querySelectorAll('.badge-tile')).toHaveLength(2);
@@ -80,7 +80,7 @@ it('treats an author without a member profile as having no public badges',async(
 });
 it('keeps board honors and invites in one volume',async()=>{
  const other=(key:string,category:string)=>({key,icon:'star',category,titles:{en:key},descriptions:{en:'How'},state:'earned',earnedAt:1,expiresAt:null});
- await open('/me/badges',{items:[rank('rank_clean_day_1'),other('invite_3','invite'),rank('rank_all_week_3','locked')],featured:[],public:true});
+ await open('/me/badges',{items:[rank('rank_clean_day_1'),other('sole_lighthouse','invite'),rank('rank_all_week_3','locked')],featured:[],public:true});
  expect([...el.querySelectorAll('.badge-volume__label')].map(h=>h.textContent)).toEqual(['Boards and invites']);
  expect([...el.querySelectorAll('.badge-series__label')].map(h=>h.textContent)).toEqual(['Daily boards','Invites']);
 });
@@ -120,7 +120,7 @@ it('says a one-of-a-kind badge is taken and by whom, without breaking the wall',
 });
 it('tells the owner that invite and spending numbers arrive with a delay',async()=>{
  const badge=(key:string,category:string)=>({key,icon:'star',category,titles:{en:key},descriptions:{en:'How'},state:'locked',earnedAt:null,expiresAt:null});
- app.unmount();mock.request.mockResolvedValue({...wall(),items:[badge('invite_3','invite'),badge('spend_1','spend')]});
+ app.unmount();mock.request.mockResolvedValue({...wall(),items:[badge('sole_lighthouse','invite'),badge('spend_1','spend')]});
  const router=createRouter({history:createMemoryHistory(),routes:[{path:'/:pathMatch(.*)*',component:BadgesPage}]});await router.push('/me/badges');app=createApp(BadgesPage).use(router).use(i18n);app.mount(el);await settle();
  const hints=[...el.querySelectorAll('.badge-series__note')].map(h=>h.textContent??'');
  expect(hints).toHaveLength(2);

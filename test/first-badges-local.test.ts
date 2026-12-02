@@ -36,7 +36,8 @@ it('keeps conversation explorer and wanderer badges earnable by rarity while fre
   expect(badgeReward({key,category:'play'}),key).toBe(0);
  }
  // Lower tiers stay unchanged until Harbor paid-turn counting lands.
- expect(badgeReward({key:'player_first_play',category:'play'})).toBe(100);
+ // 修訂表以外的一般舊成就已停止發放（2026-12-02），不再發積分
+ expect(badgeReward({key:'player_first_play',category:'play'})).toBe(0);
  expect(badgeReward({key:'player_explorer_10',category:'play'})).toBe(100);
 
  // Cutoff mode: pre-cutoff earned non-excluded keeps original reward; post-cutoff, locked, excluded, or malformed config fail closed to 0.
@@ -106,7 +107,7 @@ it('crowns the author of the first card saved 1,000 times',async()=>{
  expect(await holders('sole_treasured')).toEqual([{member_id:b,created_at:6000}]);
 });
 
-it('counts talent spotting and ratings for the new player ladders',async()=>{
+it('no longer shows or awards the retired talent-spotting and rating ladders',async()=>{
  for(const cid of [700001,700002,700003])await card(cid,cid===700003?11:33);
  await env.DB.batch([
   env.DB.prepare("INSERT INTO member_favorites(member_id,card_id,created_at) VALUES(?,'700001',10),(?,'700002',500),(?,'700003',10)").bind(b,b,a),
@@ -118,9 +119,10 @@ it('counts talent spotting and ratings for the new player ladders',async()=>{
   await env.DB.prepare(`INSERT INTO rank_awards(id,card_id,zone,window,period,rank,band,member_id,account_no,amount,awarded_at,status) VALUES(?,?,'all','day','2026-10-01',1,1,?,11,1000,100,'paid')`).bind(`s${cid}`,cid,member).run();
  const wall=await badgeCollection(env,b);
  // 700001 在拿名次前收藏（算），700002 收藏時已經上榜（不算）；a 收藏自己的 700003 不算
- expect(wall.items.find(x=>x.key==='player_scout_1')).toMatchObject({state:'earned',progress:{value:1,target:1}});
- expect(wall.items.find(x=>x.key==='player_rater_10')?.progress).toMatchObject({value:1,target:10});
- expect((await badgeCollection(env,a)).items.find(x=>x.key==='player_scout_1')?.state).toBe('locked');
+ // 修訂表以外的一般舊成就已停止發放（2026-12-02）：條件滿足也不發、沒拿到的不顯示
+ expect(wall.items.find(x=>x.key==='player_scout_1')).toBeUndefined();
+ expect(wall.items.find(x=>x.key==='player_rater_10')).toBeUndefined();
+ expect((await badgeCollection(env,a)).items.find(x=>x.key==='player_scout_1')).toBeUndefined();
 });
 
 it('tells everyone else that a one-of-a-kind badge is taken, naming the holder only if they show their badges',async()=>{

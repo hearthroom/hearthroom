@@ -32,6 +32,10 @@ export const privateByDefault = (key: string) => /^(spend_|sole_starlight|suppor
 export const RETIRED_BADGES: ReadonlySet<string> = new Set([
   'player_follows_5', 'player_follows_20', 'player_follows_50',
   'player_favorites_10', 'player_favorites_50', 'player_favorites_100',
+  // 2026-12-02 修訂表以外的一般舊成就（owner 決定；全服唯一、年度、Discord 與社群等級不動）
+  'player_scout_1', 'player_scout_5', 'player_scout_20', 'player_rater_10', 'player_rater_50',
+  'player_first_play', 'player_saver', 'member_profile', 'member_anniversary', 'creator_featured',
+  'invite_3', 'invite_10', 'invite_30', 'invite_100', 'invite_paid_10', 'opening_veteran', 'beta_veteran',
 ]);
 
 /**
@@ -76,6 +80,8 @@ const VOLUME_BY_CATEGORY: Record<string, BadgeVolume> = {
 };
 /** 這枚徽章放在哪一卷、哪個系列（活動與比賽的徽章由管理員新增，歸「活動與比賽」；其他沒對到的不分系列） */
 export function badgeShelf(badge: { key: string; category: string }): { volume: BadgeVolume; series: string } {
+  // 停止發放的統一收在社群足跡卷的「已停止發放」，不散在原系列裡
+  if (RETIRED_BADGES.has(badge.key)) return { volume: 'community', series: 'retired' };
   const shelf = BADGE_SHELVES.find(s => s.match.test(badge.key));
   if (shelf) return { volume: shelf.volume, series: shelf.series };
   return { volume: VOLUME_BY_CATEGORY[badge.category] ?? 'community', series: badge.category === 'event' || badge.category === 'contest' ? 'events' : '' };

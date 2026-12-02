@@ -1,0 +1,17 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "整理成就表後，一部分舊徽章停止發放。",
+    "zh-Hans": "整理成就表后，一部分旧徽章停止发放。",
+    "en": "After a review of the badge list, some older badges are no longer awarded.",
+    "ja": "バッジ一覧の見直しにあわせて、一部の古いバッジの配布を終了しました。",
+    "ko": "배지 목록을 정리하면서 일부 예전 배지는 더 이상 지급하지 않아요."
+  },
+  "body": {
+    "zh-Hant": "停發的有慧眼系列、評分、初次見面、存檔點、自我介紹、老朋友、精選作者、邀請系列與開站和內測元老，已經拿到的會保留並標示「已停止發放」，已領的積分也不會收回。",
+    "zh-Hans": "停发的有慧眼系列、评分、初次见面、存档点、自我介绍、老朋友、精选作者、邀请系列与开站和内测元老，已经拿到的会保留并标示「已停止发放」，已领的积分也不会收回。",
+    "en": "Badges you already earned stay on your wall marked as no longer awarded, and credits you claimed stay with you.",
+    "ja": "獲得済みのバッジは「配布終了」と表示して残り、受け取ったポイントもそのままです。",
+    "ko": "이미 받은 배지는 '지급 종료'로 표시해 그대로 남고, 받은 포인트도 그대로예요."
+  }
+}

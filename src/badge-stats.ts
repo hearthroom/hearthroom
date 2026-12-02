@@ -1,3 +1,4 @@
+import { RETIRED_BADGES } from '../shared/community-badges';
 import type {Env} from './types';
 import {HttpError} from './types';
 import {bumpOp} from './ops-metrics';
@@ -31,7 +32,8 @@ export async function applyBadgeStats(env:Env,member:string,value:BadgeStats,now
  CASE WHEN ? THEN ? ELSE ${previous('consumed_credits')} END,? WHERE ${guard}
  ON CONFLICT(member_id) DO UPDATE SET account_no=excluded.account_no,effective_invites=excluded.effective_invites,net_topup_usd_micros=excluded.net_topup_usd_micros,consumed_credits=excluded.consumed_credits,verified_at=excluded.verified_at`)
  .bind(member,value.accountNo,Number(invitesComplete),value.effectiveInvites,member,Number(spendingComplete),value.netTopupUsdMicros,member,Number(spendingComplete),value.consumedCredits,member,now,...guardArgs)];
- const checks=[...(invitesComplete?[3,10,30,100].map(n=>({key:`invite_${n}`,earned:value.effectiveInvites>=n})):[]),...(spendingComplete?[5,50,200,1000].map((usd,i)=>({key:`spend_${i+1}`,earned:value.netTopupUsdMicros>=usd*1000000&&value.consumedCredits>=usd*6000})):[])];
+ // 邀請階梯已停止發放（2026-12-02）：不再發、也不再因人數下降而收回已拿到的
+ const checks=[...(invitesComplete?[3,10,30,100].map(n=>({key:`invite_${n}`,earned:value.effectiveInvites>=n})):[]),...(spendingComplete?[5,50,200,1000].map((usd,i)=>({key:`spend_${i+1}`,earned:value.netTopupUsdMicros>=usd*1000000&&value.consumedCredits>=usd*6000})):[])].filter(check=>!RETIRED_BADGES.has(check.key));
  for(const check of checks)writes.push(check.earned?
   env.DB.prepare(`INSERT INTO community_awards(member_id,badge,source,created_at) SELECT ?,?,'badge-stats-v1',? WHERE ${guard} ON CONFLICT(member_id,badge) DO UPDATE SET revoked_at=NULL,created_at=CASE WHEN community_awards.revoked_at IS NOT NULL THEN excluded.created_at ELSE community_awards.created_at END`).bind(member,check.key,now,...guardArgs):
   env.DB.prepare(`UPDATE community_awards SET revoked_at=? WHERE member_id=? AND badge=? AND revoked_at IS NULL AND ${guard}`).bind(now,member,check.key,...guardArgs));

@@ -1,3 +1,4 @@
+import { RETIRED_BADGES } from './community-badges';
 /**
  * 徽章稀有度（設計檔位）與它決定的兩個數：成就點（AP）、可領的積分。
  * 依「拿到有多難」分五階：普通、稀有、史詩、傳說、全服唯一。檔位由設計者指定，不跟持有人數變動；
@@ -145,7 +146,7 @@ export function badgeReward(
   context?: BadgeRewardContext,
 ): number {
   if (badge.key in REWARD_BY_KEY) return REWARD_BY_KEY[badge.key];
-  if (NO_REWARD_CATEGORIES.has(badge.category) || NO_REWARD_KEYS.has(badge.key)) return 0;
+  if (NO_REWARD_CATEGORIES.has(badge.category) || NO_REWARD_KEYS.has(badge.key) || RETIRED_BADGES.has(badge.key)) return 0;
   if (CONVERSATION_REWARD_FROZEN_KEYS.has(badge.key)) {
     const freeze = context?.freeze ?? { mode: 'all' };
     if (freeze.mode === 'all') return 0;

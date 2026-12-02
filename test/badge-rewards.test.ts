@@ -24,17 +24,17 @@ const settled=async()=>{for(let i=0;i<50;i++){if(!(await env.DB.prepare("SELECT 
 const claim=(key:string)=>SELF.fetch(`https://c.test/v1/me/community/badges/${key}/claim`,{method:'POST',headers:bearer('valid')});
 
 it('pays an earned badge once from the activity pool with the amount the server decides',async()=>{
- await award('member_profile');whoAmI(11);
- const before=(await badgeCollection(env,member)).items.find(b=>b.key==='member_profile');
+ await award('first_work');whoAmI(11);
+ const before=(await badgeCollection(env,member)).items.find(b=>b.key==='first_work');
  expect(before).toMatchObject({reward:100});expect(before).not.toHaveProperty('claim');
- const res=await claim('member_profile');expect(res.status).toBe(200);
+ const res=await claim('first_work');expect(res.status).toBe(200);
  const body=await res.json<{items:{key:string;claim?:string}[]}>();
  // 回應不等發點：記下就回「發放中」，發點在回應之後背景進行
- expect(['pending','paid']).toContain(body.items.find(b=>b.key==='member_profile')?.claim);
+ expect(['pending','paid']).toContain(body.items.find(b=>b.key==='first_work')?.claim);
  await settled();
- expect(paid).toHaveLength(1);expect(paid[0]).toMatchObject({accountNo:11,amount:100,campaignRef:'badges-v1',contentRef:'badge:member_profile'});
+ expect(paid).toHaveLength(1);expect(paid[0]).toMatchObject({accountNo:11,amount:100,campaignRef:'badges-v1',contentRef:'badge:first_work'});
  expect(paid[0].key).toMatch(/^badge-[0-9a-f]{32}$/);
- expect((await claim('member_profile')).status).toBe(200);await settled();expect(paid).toHaveLength(1);
+ expect((await claim('first_work')).status).toBe(200);await settled();expect(paid).toHaveLength(1);
  expect(await opsMetrics(env.DB)).toContain('hearthroom_badge_rewards_total{operation="payout",outcome="success"} 1');
 });
 
@@ -44,42 +44,42 @@ it('refuses badges that pay nothing or are not earned, and members without a pay
  for(const key of ['opening_veteran','spend_1','rank_clean_day_1','creator_works_30','no_such_badge'])expect((await claim(key)).status,key).toBe(409);
  expect((await badgeCollection(env,member)).items.find(b=>b.key==='opening_veteran')).not.toHaveProperty('reward');
  await env.DB.prepare("INSERT INTO members(id,handle,created_at) VALUES('loose','loosehdl',0)").run();
- await award('member_profile','loose');
- await expect(claimBadgeReward(env,'loose','member_profile',100)).rejects.toThrow('badge_reward_unlinked');
- await env.DB.prepare("UPDATE members SET account_class='test' WHERE id=?").bind(member).run();await award('member_profile');
- await expect(claimBadgeReward(env,member,'member_profile',100)).rejects.toThrow('badge_reward_unavailable');
+ await award('first_work','loose');
+ await expect(claimBadgeReward(env,'loose','first_work',100)).rejects.toThrow('badge_reward_unlinked');
+ await env.DB.prepare("UPDATE members SET account_class='test' WHERE id=?").bind(member).run();await award('first_work');
+ await expect(claimBadgeReward(env,member,'first_work',100)).rejects.toThrow('badge_reward_unavailable');
  expect(paid).toHaveLength(0);
 });
 
 it('retries an unconfirmed payout with the same key and voids it if the badge is revoked first',async()=>{
- await award('member_profile');await award('player_saver');
+ await award('first_work');await award('creator_works_3');
  next='unknown';
- expect(await claimBadgeReward(env,member,'member_profile',100,1000)).toBe('pending');
- expect(await claimBadgeReward(env,member,'player_saver',100,1000)).toBe('pending');
+ expect(await claimBadgeReward(env,member,'first_work',100,1000)).toBe('pending');
+ expect(await claimBadgeReward(env,member,'creator_works_3',100,1000)).toBe('pending');
  next='paid';
- await env.DB.prepare("UPDATE community_awards SET revoked_at=2 WHERE member_id=? AND badge='player_saver'").bind(member).run();
+ await env.DB.prepare("UPDATE community_awards SET revoked_at=2 WHERE member_id=? AND badge='creator_works_3'").bind(member).run();
  await badgeRewardMaintenance(env,1000+60000);
  const rows=(await env.DB.prepare('SELECT badge,status FROM badge_reward_claims ORDER BY badge').all()).results;
- expect(rows).toEqual([{badge:'member_profile',status:'paid'},{badge:'player_saver',status:'void'}]);
- expect(paid.filter(p=>p.contentRef==='badge:member_profile').map(p=>p.key)).toEqual([paid[0].key,paid[0].key]);
+ expect(rows).toEqual([{badge:'creator_works_3',status:'void'},{badge:'first_work',status:'paid'}]);
+ expect(paid.filter(p=>p.contentRef==='badge:first_work').map(p=>p.key)).toEqual([paid[0].key,paid[0].key]);
 });
 
 it('records a provider refusal instead of retrying forever',async()=>{
- await award('member_profile');next='rejected';
- expect(await claimBadgeReward(env,member,'member_profile',100)).toBe('rejected');
+ await award('first_work');next='rejected';
+ expect(await claimBadgeReward(env,member,'first_work',100)).toBe('rejected');
  expect(await env.DB.prepare('SELECT error FROM badge_reward_claims').first('error')).toBe('pool_max_payout');
  await badgeRewardMaintenance(env,Date.now()+3600000);expect(paid).toHaveLength(1);
 });
 
 it('claims every claimable badge in one request and pays them all with one token',async()=>{
- await award('member_profile');await award('player_saver');await award('player_explorer_10');await award('spend_1');whoAmI(11);
+ await award('first_work');await award('creator_works_3');await award('player_explorer_10');await award('spend_1');whoAmI(11);
  let tokens=0;cardRewardTransport.token=async()=>{tokens++;return 'service-only';};
  const res=await SELF.fetch('https://c.test/v1/me/community/badges/claim',{method:'POST',headers:{...bearer('valid'),'Content-Type':'application/json'},body:'{}'});
  expect(res.status).toBe(200);
  const body=await res.json<{items:{key:string;claim?:string}[]}>();
- expect(body.items.filter(b=>b.claim).map(b=>b.key).sort()).toEqual(['member_profile','player_explorer_10','player_saver']);
+ expect(body.items.filter(b=>b.claim).map(b=>b.key).sort()).toEqual(['creator_works_3','first_work','player_explorer_10']);
  await settled();
- expect(paid.map(p=>p.contentRef).sort()).toEqual(['badge:member_profile','badge:player_explorer_10','badge:player_saver']);
+ expect(paid.map(p=>p.contentRef).sort()).toEqual(['badge:creator_works_3','badge:first_work','badge:player_explorer_10']);
  expect(tokens).toBe(1);
  // 再按一次：沒有可領的，照樣回收藏，不重複付
  expect((await SELF.fetch('https://c.test/v1/me/community/badges/claim',{method:'POST',headers:{...bearer('valid'),'Content-Type':'application/json'},body:'{}'})).status).toBe(200);
@@ -92,7 +92,7 @@ it('freezes credit claims on the five conversation badges without revoking earne
  const frozen=['player_explorer_50','player_explorer_100','player_explorer_300','sole_wanderer','sole_wanderer_pioneer'];
  const afterCutoff=Date.parse(env.CONVERSATION_BADGE_REWARD_FREEZE)+1000;
  for(const key of frozen)await env.DB.prepare("INSERT INTO community_awards(member_id,badge,source,created_at) VALUES(?,?,'test',?)").bind(member,key,afterCutoff).run();
- await award('member_profile');
+ await award('first_work');
  // 既已領取的不追回
  await env.DB.prepare("INSERT INTO badge_reward_claims(id,member_id,badge,amount,account_no,status,claimed_at,paid_at) VALUES('already1',?,'player_explorer_50',500,11,'paid',1,2)").bind(member).run();
  whoAmI(11);
@@ -108,11 +108,11 @@ it('freezes credit claims on the five conversation badges without revoking earne
  for(const key of frozen.slice(1))expect((await claim(key)).status,key).toBe(409);
  // 單枚重送已領過的：保持冪等 200、不重付也不改紀錄
  expect((await claim('player_explorer_50')).status).toBe(200);
- // 全部領取：只領未凍結的 member_profile，跳過五枚凍結徽章
+ // 全部領取：只領未凍結的 first_work，跳過五枚凍結徽章
  const allRes=await SELF.fetch('https://c.test/v1/me/community/badges/claim',{method:'POST',headers:{...bearer('valid'),'Content-Type':'application/json'},body:'{}'});
  expect(allRes.status).toBe(200);
  await settled();
- expect(paid.map(p=>p.contentRef)).toEqual(['badge:member_profile']);
+ expect(paid.map(p=>p.contentRef)).toEqual(['badge:first_work']);
  expect(await env.DB.prepare("SELECT status,amount FROM badge_reward_claims WHERE id='already1'").first()).toEqual({status:'paid',amount:500});
  // 保留「全部歸零」開關：即使早於截止時間，設為 all 也一律歸零
  const allFreezeEnv={...env,CONVERSATION_BADGE_REWARD_FREEZE:'all'};

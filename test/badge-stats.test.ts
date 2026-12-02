@@ -6,9 +6,9 @@ const stats={accountNo:11,effectiveInvites:10,netTopupUsdMicros:50000000,consume
 it('requires both spending thresholds, revokes after refund and never treats incomplete reads as zero',async()=>{
  await applyBadgeStats(env,member,{...stats,consumedCredits:299999});
  let wall=await badgeCollection(env,member);expect(wall.items.find(b=>b.key==='spend_1')?.state).toBe('earned');expect(wall.items.find(b=>b.key==='spend_2')?.state).toBe('locked');
- await applyBadgeStats(env,member,stats);wall=await badgeCollection(env,member);expect(wall.items.find(b=>b.key==='spend_2')?.state).toBe('earned');expect(wall.items.find(b=>b.key==='invite_10')?.state).toBe('earned');
+ await applyBadgeStats(env,member,stats);wall=await badgeCollection(env,member);expect(wall.items.find(b=>b.key==='spend_2')?.state).toBe('earned');expect(wall.items.find(b=>b.key==='invite_10')).toBeUndefined(); // 邀請階梯已停止發放（2026-12-02）
  await applyBadgeStats(env,member,{...stats,netTopupUsdMicros:0,consumedCredits:0,effectiveInvites:0,complete:false});expect((await badgeCollection(env,member)).items.find(b=>b.key==='spend_2')?.state).toBe('earned');
- await applyBadgeStats(env,member,{...stats,netTopupUsdMicros:4000000,effectiveInvites:2});wall=await badgeCollection(env,member);expect(wall.items.find(b=>b.key==='spend_1')?.state).toBe('revoked');expect(wall.items.find(b=>b.key==='invite_3')?.state).toBe('revoked');
+ await applyBadgeStats(env,member,{...stats,netTopupUsdMicros:4000000,effectiveInvites:2});wall=await badgeCollection(env,member);expect(wall.items.find(b=>b.key==='spend_1')?.state).toBe('revoked');
  await applyBadgeStats(env,member,stats);expect((await badgeCollection(env,member)).items.find(b=>b.key==='spend_2')?.state).toBe('earned');
 });
 it('reports missing qualifications as pending and does not overwrite a newer refresh receipt',async()=>{
@@ -33,7 +33,9 @@ it('updates complete invitation totals while incomplete currency totals preserve
  await applyBadgeStats(env,member,stats);
  await applyBadgeStats(env,member,{...stats,effectiveInvites:2,netTopupUsdMicros:0,consumedCredits:0,complete:false,invitesComplete:true,spendingComplete:false});
  const wall=await badgeCollection(env,member);
- expect(wall.items.find(b=>b.key==='invite_3')?.state).toBe('revoked');
+ // 邀請階梯已停止發放：不發不收，人數照樣更新
+ expect(await env.DB.prepare('SELECT effective_invites FROM badge_qualifications WHERE member_id=?').bind(member).first('effective_invites')).toBe(2);
+ expect(wall.items.find(b=>b.key==='invite_3')).toBeUndefined();
  expect(wall.items.find(b=>b.key==='spend_2')?.state).toBe('earned');
  expect(await env.DB.prepare('SELECT net_topup_usd_micros FROM badge_qualifications WHERE member_id=?').bind(member).first('net_topup_usd_micros')).toBe(50000000);
 });

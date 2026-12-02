@@ -15,7 +15,8 @@ it('recomputes zero and absent caches once, preserving earned dates and completi
  await badgeStatsBackfill(env,100);await badgeStatsBackfill(env,200);
  expect(reads).toBe(1);
  expect((await env.DB.prepare('SELECT effective_invites FROM badge_qualifications ORDER BY account_no').all()).results).toEqual([{effective_invites:10},{effective_invites:10}]);
- expect(await env.DB.prepare("SELECT COUNT(*) n FROM community_awards WHERE badge IN('invite_3','invite_10') AND created_at=100").first('n')).toBe(4);
+ // 邀請階梯已停止發放（2026-12-02）：補算照樣更新人數，不再發徽章
+ expect(await env.DB.prepare("SELECT COUNT(*) n FROM community_awards WHERE badge IN('invite_3','invite_10')").first('n')).toBe(0);
  expect(await env.DB.prepare("SELECT completed_at FROM badge_stats_backfill_runs WHERE job_key='invite-source-v2'").first('completed_at')).toBe(100);
  expect(await opsMetrics(env.DB)).toContain('hearthroom_badge_stats_total{operation="backfill",outcome="success"} 1');
 });
