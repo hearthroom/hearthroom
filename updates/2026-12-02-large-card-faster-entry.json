@@ -1,0 +1,11 @@
+{
+  "tier": "fix",
+  "audience": "everyone",
+  "title": {
+    "zh-Hant": "內容很多的卡，再次進入對話更快了；開新對話也不會再空等十秒才出現畫面。",
+    "zh-Hans": "内容很多的卡，再次进入对话更快了；开新对话也不会再空等十秒才出现画面。",
+    "en": "Content-heavy cards now reopen faster, and a new chat no longer sits blank for ten seconds first.",
+    "ja": "内容の多いカードは会話に戻るのが速くなり、新しい会話でも10秒待たされることがなくなりました。",
+    "ko": "내용이 많은 카드는 대화에 다시 들어갈 때 더 빨라졌고, 새 대화도 10초씩 빈 화면으로 기다리지 않아요."
+  }
+}
