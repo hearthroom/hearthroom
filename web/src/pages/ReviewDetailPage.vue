@@ -16,6 +16,8 @@
  * 照 AI 或改了再定案都是一步。不受理、冷凍、重新審核、改判單照舊。
  */
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from "vue";
+import { fetchAlternateCover } from "@/lib/api";
+import { currentProvider } from "@/lib/provider";
 import {formatReviewLength} from "@/lib/review-length";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -62,6 +64,16 @@ const session = useSession();
 
 const id = computed(() => String(route.params.id || ""));
 const data = ref<ReviewDetail | null>(null);
+const alternatePreview = ref('');
+const alternateImageFailed = ref(false);
+const alternateImageLoaded = ref(false);
+const alternateApprovalBlocked = computed(() => data.value?.card.hasAlternateCover && !alternateImageLoaded.value);
+function releaseAlternatePreview() {
+  if (alternatePreview.value) URL.revokeObjectURL(alternatePreview.value);
+  alternatePreview.value = '';
+  alternateImageLoaded.value = false;
+}
+onBeforeUnmount(releaseAlternatePreview);
 const coverMarkOpen = ref(false);
 const coverMarkDialog = ref<HTMLDialogElement>();
 async function openCoverMark() {
@@ -630,9 +642,19 @@ async function load() {
   loading.value = !data.value;
   try {
     needsClaim.value=false;
-    const result=await fetchReviewDetail(target, await token());
+    const reviewToken = await token();
+    const result=await fetchReviewDetail(target, reviewToken);
     if(!active||seq!==loadSequence||target!==id.value)return;
     data.value=result;
+    releaseAlternatePreview();
+    alternateImageFailed.value = false;
+    if (result.card.hasAlternateCover) {
+      void fetchAlternateCover(target,reviewToken,currentProvider(),true).then(blob => {
+        if (active && seq === loadSequence && target === id.value) alternatePreview.value = URL.createObjectURL(blob);
+      }).catch(() => {
+        if (active && seq === loadSequence && target === id.value) alternateImageFailed.value = true;
+      });
+    }
     // AI 為主：待審的一般單進來就讀 AI 的建議（讀過就不重讀，AI 還沒審完由輪詢接手）；
     // 回頭看我定的單也讀一次，結果卡上的「AI 判斷不準確」要照記下的狀態
     if((aiFirst.value||aiMarkable.value)&&!aiState.value&&!aiLoadFailed.value)void refreshAi();
@@ -813,6 +835,7 @@ async function withdraw() {
 async function stampReopen(verdict: "approve" | "reject") {
   if(busy.value||!data.value||data.value.submission.id!==id.value||!reopen.value)return;
   if (hold.value) return;
+  if (verdict === "approve" && alternateApprovalBlocked.value) return;
   if (verdict === "reject" && rejectLocked.value) return;
   if (!claimedByMe.value) {
     error.value = t("review.claimFirst");
@@ -923,7 +946,7 @@ async function decide(verdict: "approve" | "reject") {
   const review = data.value;
   if (busy.value || !review || review.submission.id !== id.value || hold.value || reopen.value) return;
   if (!claimedByMe.value) { error.value = t("review.claimFirst"); return; }
-  if (verdict === "approve" && approveBlocked.value) return;
+  if (verdict === "approve" && (approveBlocked.value || alternateApprovalBlocked.value)) return;
   decideError.value = ""; decideUnknown.value = false; error.value = ""; noteGuard.value = null;
   const built = decisionBody(verdict);
   if ('error' in built) { decideError.value = built.error; return; }
@@ -1301,7 +1324,16 @@ onMounted(() => { void load(); });
         </div>
         <div v-if="doc.roleBackground || doc.roleAvatar" class="field">
           <label>{{ $t("editor.section.media") }}</label>
-          <div class="review-cover"><img class="art" :src="doc.roleBackground || doc.roleAvatar" alt="" /><CoverEye v-if="data?.coverMark?.coverSensitive" /></div>
+          <div class="review-cover__pair">
+            <div class="review-cover"><img class="art" :src="doc.roleBackground || doc.roleAvatar" :alt="$t('editor.background')" /><CoverEye v-if="data?.coverMark?.coverSensitive" /></div>
+            <figure v-if="data?.card.hasAlternateCover" class="review-cover__alternate">
+              <figcaption>{{ $t('coverAlternate.label') }}</figcaption>
+              <img v-if="alternatePreview" class="art" :src="alternatePreview" alt=""
+                @load="alternateImageLoaded = true" @error="alternateImageFailed = true; alternateImageLoaded = false" />
+              <div v-else-if="!alternateImageFailed" class="ghost review-cover__loading" aria-hidden="true" />
+              <button v-if="alternateImageFailed" type="button" class="btn btn--sm" @click="load">{{ $t('home.retry') }}</button>
+            </figure>
+          </div>
           <template v-if="data?.coverMark">
             <div class="review-cover__actions">
               <span class="chip">{{ $t("coverSensitive.authorState", {status:$t(data.coverMark.coverAuthorSensitive ? "coverSensitive.on" : "coverSensitive.off")}) }}</span>
@@ -1634,6 +1666,10 @@ onMounted(() => { void load(); });
           <p v-else-if="rejectLocked && claimedByMe" class="subtle" data-reject-locked>{{ $t(publicReopen ? "review.reopen.frozenDecide" : "review.reopen.rejectManager") }}</p>
           <p v-if="approveBlocked" id="approve-blocked" class="notice blocked" data-approve-blocked>{{ $t("review.decide.approveBlocked", { total: lengthParams.total, gap: lengthParams.remaining }) }}</p>
           <p v-else-if="!length && !decided" id="approve-blocked" class="subtle">{{ $t("review.decide.lengthUnknown") }}</p>
+          <p v-if="alternateApprovalBlocked && !decided" id="alternate-approval-blocked" class="notice blocked" role="status">
+            {{ $t('coverAlternate.reviewLoading') }}
+            <button v-if="alternateImageFailed" type="button" class="btn btn--sm" @click="load">{{ $t('home.retry') }}</button>
+          </p>
           <!-- 已經有人蓋過的章（舊單或需要兩章時）。駁回說明可能很長：不能塞進固定高度的 chip -->
           <div v-if="otherStamps.length" class="records" data-other-stamps>
             <p class="subtle records__title">{{ $t("review.stampsList") }}</p>
@@ -1739,12 +1775,12 @@ onMounted(() => { void load(); });
             <button type="button" class="btn btn--ghost verdict__back" @click="backToRead">← {{ $t("review.decide.backToRead") }}</button>
             <template v-if="reopen">
               <button v-if="choice === 'reject' && !publicReopen" class="btn btn--danger btn--lg verdict__btn" :disabled="busy || decided || !claimedByMe || !!hold || rejectLocked || !rejectReady" data-submit-reject @click="stampReopen('reject')">{{ busy ? $t("review.decide.submitting") : $t("review.action.reject") }}</button>
-              <button v-else class="btn btn--primary btn--lg verdict__btn" :disabled="busy || decided || !claimedByMe || !!hold || choice !== 'approve'" data-submit-approve @click="stampReopen('approve')">{{ busy ? $t("review.decide.submitting") : $t("review.action.keep") }}</button>
+              <button v-else class="btn btn--primary btn--lg verdict__btn" :disabled="busy || decided || !claimedByMe || !!hold || alternateApprovalBlocked || choice !== 'approve'" :aria-describedby="alternateApprovalBlocked ? 'alternate-approval-blocked' : undefined" data-submit-approve @click="stampReopen('approve')">{{ busy ? $t("review.decide.submitting") : $t("review.action.keep") }}</button>
             </template>
             <template v-else>
               <button v-if="choice === 'reject'" class="btn btn--danger btn--lg verdict__btn" :disabled="busy || decided || !claimedByMe || !!hold || !rejectReady" data-submit-reject :data-source="decideSource" @click="decide('reject')">{{ busy ? $t("review.decide.submitting") : $t(decideSource === 'ai' ? "reviewAi.first.submitAi.reject" : "reviewAi.first.submit.reject") }}</button>
               <button v-else-if="choice === 'drop'" class="btn btn--primary btn--lg verdict__btn" :disabled="busy || !!hold" data-submit-drop @click="dropCard">{{ busy ? $t("review.decide.submitting") : $t("reviewV2.decide.dropAction") }}</button>
-              <button v-else class="btn btn--primary btn--lg verdict__btn" :disabled="busy || decided || !claimedByMe || !!hold || approveBlocked || choice !== 'approve'" :aria-describedby="approveBlocked || !length ? 'approve-blocked' : undefined" data-submit-approve :data-source="choice === 'approve' ? decideSource : undefined" @click="decide('approve')">{{ busy ? $t("review.decide.submitting") : $t(choice === 'approve' && decideSource === 'ai' ? "reviewAi.first.submitAi.approve" : "reviewAi.first.submit.approve") }}</button>
+              <button v-else class="btn btn--primary btn--lg verdict__btn" :disabled="busy || decided || !claimedByMe || !!hold || approveBlocked || alternateApprovalBlocked || choice !== 'approve'" :aria-describedby="alternateApprovalBlocked ? 'alternate-approval-blocked' : approveBlocked || !length ? 'approve-blocked' : undefined" data-submit-approve :data-source="choice === 'approve' ? decideSource : undefined" @click="decide('approve')">{{ busy ? $t("review.decide.submitting") : $t(choice === 'approve' && decideSource === 'ai' ? "reviewAi.first.submitAi.approve" : "reviewAi.first.submit.approve") }}</button>
             </template>
           </div>
           <!-- 有 AI 的建議時寫明：沒改就是照 AI 定案，改了會記為改了 AI 的建議 -->
@@ -1764,6 +1800,10 @@ onMounted(() => { void load(); });
 
 <style scoped>
 .review-cover { position: relative; width: fit-content; }
+.review-cover__pair { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s-3); }
+.review-cover__alternate { margin: 0; }
+.review-cover__alternate figcaption { margin-block-end: var(--s-1); color: var(--text-2); }
+.review-cover__loading { width: 96px; aspect-ratio: 3 / 4; }
 .review-cover > svg { position: absolute; top: 8px; left: 8px; width: 24px; height: 24px; padding: 4px; border-radius: var(--r-pill); background: rgba(16,16,19,.68); color: white; }
 .review-cover__actions { display: flex; gap: var(--s-2); flex-wrap: wrap; align-items: center; padding-top: var(--s-2); }
 .review-cover__dialog { width: min(calc(100% - 24px), 480px); max-height: 90dvh; padding: 0; overflow: auto; border: 1px solid var(--line); color: var(--text); }

@@ -4,7 +4,7 @@ import type { UpstreamRole, Zone } from "./upstream";
 import { buildSearchBody, buildSearchName, buildSearchText } from "./upstream";
 import { boundedSearchPattern, expandTerm, hanziGlob, searchForm, searchTerms } from "./search-text";
 import { fandomLabel } from "./wikidata";
-import { TAG_CATALOG } from "../shared/tag-catalog";
+import { allowsCoverControls, TAG_CATALOG } from "../shared/tag-catalog";
 import { RATINGS, type Rating } from "../shared/content-rating";
 import { HttpError, type Env, type Localized, pickLocale } from "./types";
 import {managedWork} from './work-policy';
@@ -102,8 +102,9 @@ const UPDATED_AT = `COALESCE((SELECT COALESCE(v.published_at, r.decided_at, v.cr
 const LATEST_ANNOUNCED_UPDATE = `(SELECT MAX(e.published_at) FROM works w JOIN card_update_events e ON e.work_id=w.id AND e.state='published' WHERE w.source_provider=c.provider AND w.source_role_id=c.source_role_id)`;
 const FEED_EVENT_AT = `MAX(c.registered_at, COALESCE(${LATEST_ANNOUNCED_UPDATE}, 0))`;
 
-const cardMetadata = (updateKind: string, updateNote: string, updatedAt: string) => [
+const cardMetadata = (updateKind: string, updateNote: string, updatedAt: string, alternateKey: string) => [
   `cn.cover_author_sensitive, cn.cover_review_sensitive, ${updateKind} AS update_kind, ${updateNote} AS update_note,`,
+  `cn.cover_alternate_enabled, cn.cover_alternate_key, CASE WHEN cn.cover_alternate_enabled=1 THEN ${alternateKey} END AS approved_alternate_key,`,
   `CAST(c.id AS TEXT) AS id, ${updatedAt} AS updated_at, fe.labels AS fandom_labels, am.handle AS author_handle,`,
   "am.is_official AS author_official, am.tip_links AS author_tip_links, am.display_name AS community_name,",
   "CASE WHEN am.display_name IS NOT NULL THEN am.avatar_url END AS community_avatar, cn.num AS num,",
@@ -114,9 +115,11 @@ const CARD_METADATA = cardMetadata(
   "(SELECT update_kind FROM hosting_versions WHERE version_id=c.approved_version_id)",
   "(SELECT update_note FROM hosting_versions WHERE version_id=c.approved_version_id)",
   UPDATED_AT,
+  "(SELECT cover_alternate_key FROM hosting_versions WHERE version_id=c.approved_version_id AND state='approved')",
 );
 const SCOPED_CARD_METADATA = cardMetadata(
   "cv.update_kind", "cv.update_note", "COALESCE(cv.published_at, cr.decided_at, cv.created_at, c.registered_at)",
+  "CASE WHEN cv.state='approved' THEN cv.cover_alternate_key END",
 );
 const QUALITY_JOINS = `LEFT JOIN card_quality_lengths ql ON ql.version_id=c.approved_version_id
   LEFT JOIN card_quality_play qp ON qp.card_id=c.id AND ${FRESH_PLAY_SNAPSHOT}`;
@@ -253,6 +256,25 @@ export function toCard(row: CardRow, lang: string, includeQuality = false, socia
     updateNote: row.update_kind === 'major' ? row.update_note ?? '' : '',
     syncedAt: row.last_synced_at,
   };
+}
+
+export function alternateCoverSelected(card: CardRow, tags: readonly string[]) {
+  return card.cover_alternate_enabled === 1 && allowsCoverControls(tags);
+}
+
+export function approvedAlternateCover(card: CardRow, tags: readonly string[]) {
+  if (card.status !== 'approved' || !alternateCoverSelected(card, tags) ||
+      card.approved_alternate_key !== card.cover_alternate_key) return null;
+  return card.approved_alternate_key ?? null;
+}
+
+export function toDiscoveryCard(row: CardRow, lang: string, includeQuality = false, social?: CardSocial) {
+  const card = toCard(row,lang,includeQuality,social);
+  if (!alternateCoverSelected(row,card.tags)) return card;
+  const key = approvedAlternateCover(row,card.tags);
+  return key
+    ? { ...card, coverAlternateUrl: `/v1/cards/${card.num}/alternate-cover?revision=${key}` }
+    : { ...card, coverAlternatePending: true };
 }
 
 /** Allocate identity independently of publication. Only call after verifying the

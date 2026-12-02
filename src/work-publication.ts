@@ -1,4 +1,5 @@
 import { auditStmtIfChanged } from './audit';
+import { composeApprovedAlternateCover } from './alternate-cover';
 import { serviceRewardOnApproval } from './card-reward-service';
 import { reserveUpdateNotification } from './card-update';
 import {assertPublicSource} from './test-accounts';
@@ -27,11 +28,12 @@ export async function prepareManagedPublication(env:Env,provider:ProviderId,sour
 interface Publication {
  version_id:string;work_id:string;provider:ProviderId;source_role_id:string;hosted_revision_id:string;
  operation_id:string;state:string;card_id:string;status:string;content_hash:string;kind:string;decided_at:number;
+ cover_alternate_key:string|null;
 }
 export async function finalizeManagedReview(env:Env,submission:string,path:'stamp'|'recovery'='recovery'):Promise<void>{
  const db=env.DB;
  const row=await db.prepare(`SELECT v.version_id,v.work_id,v.provider,v.source_role_id,v.hosted_revision_id,
- g.operation_id,g.state,s.card_id,s.status,s.content_hash,s.kind,d.decided_at
+ g.operation_id,g.state,s.card_id,s.status,s.content_hash,s.kind,d.decided_at,v.cover_alternate_key
  FROM hosting_versions v JOIN work_publication_permits g ON g.version_id=v.version_id
  JOIN review_submissions s ON s.id=v.submission_id JOIN work_review_decisions d ON d.submission_id=s.id
  WHERE s.id=?`).bind(submission).first<Publication>();
@@ -108,5 +110,6 @@ export async function finalizeManagedReview(env:Env,submission:string,path:'stam
  if(!final[3].meta.changes)throw new HttpError(409,'visibility_operation_conflict');
  await bumpOp(db,'work_access','publish','success');
  if(await db.prepare('SELECT 1 FROM review_submissions WHERE id=? AND flip_of IS NOT NULL').bind(submission).first())await bumpOp(db,'review_flip','approve','success');
+ if(row.cover_alternate_key)await composeApprovedAlternateCover(env,row.cover_alternate_key);
  await serviceRewardOnApproval(env,Number(row.card_id),path);
 }

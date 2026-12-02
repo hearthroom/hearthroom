@@ -405,7 +405,11 @@ export async function fetchFandomLookup(q: string): Promise<{ id: string; label:
   return res.items;
 }
 
-export interface Suggestions { tags: { tag: string; n: number }[]; fandoms: FandomItem[]; cards: { num: number; name: string; avatarUrl: string | null; coverSensitive?: boolean }[] }
+export interface Suggestions {
+  tags: { tag: string; n: number }[];
+  fandoms: FandomItem[];
+  cards: { num: number; name: string; avatarUrl: string | null; coverSensitive?: boolean; coverAlternateUrl?: string; coverAlternatePending?: boolean }[];
+}
 /** 搜尋框打字時的建議。只有一般內容；看的人藏起來的類型照榜單的規則排除。 */
 export async function fetchSuggest(zone: Zone | "all", q: string, lang?: string): Promise<Suggestions> {
   const params = new URLSearchParams({ zone, q });
@@ -768,7 +772,7 @@ export interface ReviewDetail {
   /** 定案後內容與查重保留到什麼時候（毫秒）；過期是 null（只剩公開資料）；待審單與舊版伺服器不帶 */
   retainUntil?: number | null;
   /** tags：榜上會用的那一份（審核人可能改過）；舊版伺服器不帶就退回作者勾的。fandom：作者宣告或審核人改過的原作。 */
-  card: { id: string; roleId: string; tags?: string[]; fandom?: string; fandomId?: string };
+  card: { id: string; roleId: string; tags?: string[]; fandom?: string; fandomId?: string; hasAlternateCover?: boolean };
   detail: {
     partial?: boolean;
     /** 已定案：私有設定已刪，只剩公開資料 */
@@ -1092,6 +1096,8 @@ export interface AuthorCoverState {
   coverAuthorSensitive: boolean;
   coverReviewSensitive: boolean;
   coverSensitive: boolean;
+  coverAlternateEnabled?: boolean;
+  coverAlternateHasImage?: boolean;
 }
 export interface ReviewerCoverState extends AuthorCoverState { coverChanged: boolean }
 
@@ -1101,10 +1107,29 @@ export async function fetchAuthorCover(roleId: string, token: string, provider: 
   }));
 }
 
-export async function registerCardIdentity(roleId: string, token: string, provider: ProviderId = currentProvider(), coverSensitive?: boolean): Promise<AuthorCoverState & {id:string;num:number;provider:ProviderId;sourceRoleId:string}> {
+export async function registerCardIdentity(roleId: string, token: string, provider: ProviderId = currentProvider(), coverSensitive?: boolean, coverAlternate?: boolean): Promise<AuthorCoverState & {id:string;num:number;provider:ProviderId;sourceRoleId:string}> {
   return json(await fetch(`${COMMUNITY_API}/me/card-identities`, {
-    method:'POST', headers:{...from(),'X-Provider':provider,...authHeaders(token),'Content-Type':'application/json'}, body:JSON.stringify({roleId,coverSensitive}),
+    method:'POST', headers:{...from(),'X-Provider':provider,...authHeaders(token),'Content-Type':'application/json'}, body:JSON.stringify({roleId,coverSensitive,coverAlternate}),
   }));
+}
+
+export async function fetchAlternateCover(id: string, token: string, provider: ProviderId, review = false): Promise<Blob> {
+  const ownerPath = `/me/cards/${encodeURIComponent(id)}/cover-alternate`;
+  const reviewPath = `/review/${encodeURIComponent(id)}/cover-alternate`;
+  const response = await fetch(COMMUNITY_API + (review ? reviewPath : ownerPath),{
+    headers:{...from(),'X-Provider':provider,...authHeaders(token)}, cache:'no-store',
+  });
+  if (!response.ok) await json(response);
+  return response.blob();
+}
+
+export async function saveAlternateCover(roleId: string, token: string, provider: ProviderId, file: File | null): Promise<void> {
+  const response = await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/cover-alternate`,{
+    method:file ? 'PUT' : 'DELETE',
+    headers:{...from(),'X-Provider':provider,...authHeaders(token),...(file ? {'Content-Type':file.type} : {})},
+    ...(file ? {body:file} : {}),
+  });
+  if (!response.ok) await json(response);
 }
 
 /** 卡片頁給作者本人的草稿狀態（GET /v1/me/cards/:roleId/draft）：草稿有沒有改了還沒送審、新版在不在審。 */

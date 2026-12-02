@@ -226,6 +226,7 @@ watch(q, (v) => { draft.value = v; });
 
       <template v-if="kind === 'cards'">
         <CardGrid
+          discovery
           :cards="cards?.items ?? []"
           :loading="loading && !cards"
           :busy="loading"
@@ -241,7 +242,7 @@ watch(q, (v) => { draft.value = v; });
         </nav>
         <section v-if="sparse && hotShown.length" class="also">
           <h2 class="also__title">{{ $t("search.alsoHot") }}</h2>
-          <CardGrid :cards="hotShown" />
+          <CardGrid :cards="hotShown" discovery />
         </section>
       </template>
       <template v-else-if="kind === 'authors'">
@@ -288,7 +289,7 @@ watch(q, (v) => { draft.value = v; });
       </section>
       <section v-if="hot.length" class="also">
         <h2 class="also__title">{{ $t("search.alsoHot") }}</h2>
-        <CardGrid :cards="hot" />
+        <CardGrid :cards="hot" discovery />
       </section>
       <p v-if="!tags.length && !fandoms.length && !hot.length" class="muted search__hint">{{ $t("search.hint") }}</p>
     </template>

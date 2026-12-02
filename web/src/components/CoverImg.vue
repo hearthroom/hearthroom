@@ -8,14 +8,18 @@
 import { computed, ref, watch } from "vue";
 import { cardStill, thumbChain } from "@/lib/card-thumb";
 
-const props = defineProps<{ src: string; sensitive?: boolean }>();
-const urls = computed(() => props.sensitive ? (props.src ? [cardStill(props.src)] : []) : thumbChain(props.src));
+const props = defineProps<{ src: string; sensitive?: boolean; alternate?: string; alternatePending?: boolean }>();
+const mustBlur = computed(() => props.sensitive || !!props.alternate || props.alternatePending);
+const urls = computed(() => {
+  const originals = mustBlur.value ? (props.src ? [cardStill(props.src)] : []) : thumbChain(props.src);
+  return props.alternate ? [props.alternate,...originals] : originals;
+});
 const step = ref(0);
 watch(urls, () => { step.value = 0; });
 </script>
 
 <template>
-  <img v-if="step < urls.length" :key="urls[step]" :src="urls[step]" :class="{ 'cover-img--sensitive': sensitive }" alt="" @error="step += 1" />
+  <img v-if="step < urls.length" :key="urls[step]" :src="urls[step]" :class="{ 'cover-img--sensitive': mustBlur && (!alternate || step > 0) }" alt="" @error="step += 1" />
   <span v-else />
 </template>
 

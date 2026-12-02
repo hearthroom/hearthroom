@@ -425,6 +425,15 @@ describe('內容指紋', () => {
     expect(await fp(settings(), draft, '{"q":1}')).not.toBe(base);
   });
 
+  it('以封存替代圖的內容辨認只換圖的重送，相同內容保留原指紋', async () => {
+    const withAlternate = (alternateCoverDigest: string) =>
+      contentFingerprint(settings(),draft,{ratingAnswers:'{}',fandomKey:'',alternateCoverDigest});
+    const original = await withAlternate('same-image-content');
+    expect(original).not.toBe(await fp(settings()));
+    expect(await withAlternate('new-image-content')).not.toBe(original);
+    expect(await withAlternate('same-image-content')).toBe(original);
+  });
+
   it('讀不到設定就算不出來', async () => {
     expect(await fp({})).toBeNull();
   });

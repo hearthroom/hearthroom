@@ -6,6 +6,9 @@ export interface CoverFlags {
   cover_author_sensitive?: number | null;
   cover_review_sensitive?: number | null;
   cover_review_url?: string | null;
+  cover_alternate_enabled?: number | null;
+  cover_alternate_key?: string | null;
+  approved_alternate_key?: string | null;
 }
 
 export function effectiveCover(flags: CoverFlags, cover: string | null | undefined) {
@@ -21,16 +24,42 @@ export function coverState(flags: CoverFlags, cover: string | null | undefined) 
   };
 }
 
+export function authorCoverState(flags: CoverFlags, cover: string | null | undefined) {
+  const { coverChanged: _coverChanged, ...state } = coverState(flags, cover);
+  return {
+    ...state,
+    coverAlternateEnabled: flags.cover_alternate_enabled === 1,
+    coverAlternateHasImage: !!flags.cover_alternate_key,
+  };
+}
+
+export const COVER_FLAG_COLUMNS = 'cover_author_sensitive,cover_review_sensitive,cover_review_url,cover_alternate_enabled,cover_alternate_key';
+
 export async function readCoverFlags(db: D1Database, cardId: string | number) {
-  return (await db.prepare('SELECT cover_author_sensitive,cover_review_sensitive,cover_review_url FROM card_numbers WHERE num=?')
+  return (await db.prepare(`SELECT ${COVER_FLAG_COLUMNS} FROM card_numbers WHERE num=?`)
     .bind(cardId).first<CoverFlags>()) ?? {};
 }
 
-export async function saveAuthorCover(db: D1Database, cardId: number, sensitive: boolean) {
-  const next = Number(sensitive);
-  const changed = await db.prepare('UPDATE card_numbers SET cover_author_sensitive=?1 WHERE num=?2 AND cover_author_sensitive<>?1')
-    .bind(next,cardId).run();
-  if (changed.meta.changes) await bumpOp(db,'cover_sensitive','author',sensitive ? 'set' : 'clear');
+export type AuthorCoverChange = { eligible: boolean; sensitive?: boolean; alternate?: boolean };
+
+export async function saveAuthorCover(db: D1Database, cardId: number, change: AuthorCoverChange) {
+  const sensitive = !change.eligible || change.alternate ? 0 : change.sensitive === undefined ? null : Number(change.sensitive);
+  const alternate = !change.eligible || change.sensitive ? 0 : change.alternate === undefined ? null : Number(change.alternate);
+  const results = await db.batch<CoverFlags>([
+    db.prepare(`INSERT INTO ops_metrics(metric,operation,outcome,value)
+      SELECT 'cover_sensitive','author',CASE WHEN ?1=1 THEN 'set' ELSE 'clear' END,1
+      FROM card_numbers WHERE num=?2 AND cover_author_sensitive<>?1
+      ON CONFLICT(metric,operation,outcome) DO UPDATE SET value=value+excluded.value`).bind(sensitive,cardId),
+    db.prepare(`INSERT INTO ops_metrics(metric,operation,outcome,value)
+      SELECT 'cover_alternate','mode',CASE WHEN ?1=1 THEN 'set' ELSE 'clear' END,1
+      FROM card_numbers WHERE num=?2 AND cover_alternate_enabled<>?1
+      ON CONFLICT(metric,operation,outcome) DO UPDATE SET value=value+excluded.value`).bind(alternate,cardId),
+    db.prepare(`UPDATE card_numbers
+      SET cover_author_sensitive=COALESCE(?1,cover_author_sensitive), cover_alternate_enabled=COALESCE(?2,cover_alternate_enabled)
+      WHERE num=?3 AND (cover_author_sensitive<>?1 OR cover_alternate_enabled<>?2)
+      RETURNING ${COVER_FLAG_COLUMNS}`).bind(sensitive,alternate,cardId),
+  ]);
+  return results[2]?.results[0];
 }
 
 export async function saveReviewerCover(db: D1Database, cardId: string, actor: string, cover: string | null, body: unknown, claim?: { id: string; generation: string }) {

@@ -18,6 +18,7 @@ const props = defineProps<{
   rankOffset?: number;
   /** 跨語區的清單（作者主頁）在卡片上標語言而不是作者。 */
   showZone?: boolean;
+  discovery?: boolean;
   emptyTitle?: string;
   emptyHint?: string;
   /** 空的時候讓看板娘出來說一句（只給站台自己的頁面，例如搜尋；作者頁不給） */
@@ -58,6 +59,7 @@ const EAGER = 6;
     <CardTile
       v-if="starter"
       :card="starter"
+      :discovery="discovery"
       data-tour="starter"
       eager
     />
@@ -68,6 +70,7 @@ const EAGER = 6;
       :card="card"
       :rank="rank"
       :show-zone="showZone"
+      :discovery="discovery"
       :eager="i < EAGER"
     />
   </div>

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import CoverSensitiveField from "@/components/editor/CoverSensitiveField.vue";
+import CoverAlternateField from "@/components/editor/CoverAlternateField.vue";
 /**
  * 角色卡編輯器。建立與編輯共用同一頁——兩者的差別只有「有沒有 roleId」。
  *
@@ -42,6 +43,8 @@ import {
   fetchEditorCardReference,
   fetchFandomLookup,
   registerCardIdentity,
+  fetchAlternateCover,
+  saveAlternateCover,
   fetchAuthorCover,
   deleteRole,
   fetchCardDeletion,
@@ -141,7 +144,7 @@ import { CARD_CSS_MAX_BYTES } from "@/lib/card-appearance";
 import { stateChanged, stateEmpty, stateLimitParams, statePayload, stateProblem } from "@/lib/card-state";
 import { readStateTable } from "@/lib/card-state-table";
 import TagPicker from "@/components/editor/TagPicker.vue";
-import { countPresetTags } from "../../../shared/tag-catalog";
+import { allowsCoverControls, countPresetTags } from "../../../shared/tag-catalog";
 import ShowcaseGuide from "@/components/editor/ShowcaseGuide.vue";
 import ReadmeView from "@/components/ReadmeView.vue";
 
@@ -593,7 +596,7 @@ function onScroll() {
 const otherEdits = computed(
   () =>
     Boolean(pendingRevert.value) ||
-    JSON.stringify({ ...draft.value, coverSensitive: undefined }) !== JSON.stringify({ ...(original.value ?? pristine.value), coverSensitive: undefined }) ||
+    JSON.stringify({ ...draft.value, coverSensitive: undefined, coverAlternate: undefined }) !== JSON.stringify({ ...(original.value ?? pristine.value), coverSensitive: undefined, coverAlternate: undefined }) ||
     wb.dirty() ||
     memberBooksDirty() ||
     presentationDirty.value,
@@ -602,8 +605,55 @@ const otherEdits = computed(
 
 const coverFlagLoaded = ref(true);
 const reviewerCoverMark = ref(false);
-const coverFlagDirty = computed(() => draft.value.coverSensitive !== (original.value ?? pristine.value)?.coverSensitive);
+const coverEligible = computed(() => allowsCoverControls(draft.value.roleTag));
+const pendingAlternate = ref<File | null>();
+const alternatePreview = ref('');
+const savedAlternateHasImage = ref(false);
+const coverImageDirty = computed(() => pendingAlternate.value !== undefined && (coverEligible.value || pendingAlternate.value === null));
+const coverFlagDirty = computed(() => {
+  const saved = original.value ?? pristine.value;
+  return coverImageDirty.value || draft.value.coverSensitive !== saved?.coverSensitive
+    || !!draft.value.coverAlternate !== !!saved?.coverAlternate;
+});
 const dirty = computed(() => otherEdits.value || coverFlagDirty.value);
+
+function showAlternatePreview(blob?: Blob) {
+  if (alternatePreview.value) URL.revokeObjectURL(alternatePreview.value);
+  alternatePreview.value = blob ? URL.createObjectURL(blob) : '';
+}
+onBeforeUnmount(() => showAlternatePreview());
+
+function chooseAlternateCover(file: File) {
+  if (!['image/jpeg','image/png','image/webp'].includes(file.type) || file.size > 5 * 1024 * 1024 || !file.size) {
+    error.value = t('coverAlternate.invalid');
+    return;
+  }
+  error.value = '';
+  pendingAlternate.value = file;
+  showAlternatePreview(file);
+}
+
+function setCoverSensitive(value: boolean) {
+  draft.value.coverSensitive = value;
+  if (value && draft.value.coverAlternate) {
+    draft.value.coverAlternate = false;
+    coverModeNotice.value = t('coverAlternate.switchedToBlur');
+  }
+}
+function setCoverAlternate(value: boolean) {
+  draft.value.coverAlternate = value;
+  if (value && draft.value.coverSensitive) {
+    draft.value.coverSensitive = false;
+    coverModeNotice.value = t('coverAlternate.switchedToAlternate');
+  }
+}
+const coverModeNotice = ref('');
+watch(coverEligible, (eligible) => {
+  if (eligible || loading.value || (!draft.value.coverSensitive && !draft.value.coverAlternate)) return;
+  draft.value.coverSensitive = false;
+  draft.value.coverAlternate = false;
+  flash(t('coverAlternate.labelsRemoved'));
+});
 
 const coverAlerted = ref(false);
 const serverCoverRejected = ref(false);
@@ -1131,6 +1181,16 @@ onMounted(async () => {
     roleVisibility.value = String((raw as { roleVisibility?: unknown }).roleVisibility ?? "");
     draft.value = draftFromRoleDetail(raw, locale.value);
     draft.value.coverSensitive = coverFlags?.coverAuthorSensitive === true;
+    draft.value.coverAlternate = coverFlags?.coverAlternateEnabled === true;
+    savedAlternateHasImage.value = coverFlags?.coverAlternateHasImage === true;
+    pendingAlternate.value = undefined;
+    showAlternatePreview();
+    if (savedAlternateHasImage.value) {
+      const source = roleId.value;
+      void fetchAlternateCover(source,token,editorProvider.value).then(blob => {
+        if (roleId.value === source && pendingAlternate.value === undefined) showAlternatePreview(blob);
+      }).catch(() => {});
+    }
     tagsText.value = formatTags(draft.value.roleTag);
     creationPending.value = (raw as { provisioning?: boolean }).provisioning === true;
     if (!creationPending.value) clearProvisionCompletion();
@@ -1639,6 +1699,7 @@ async function readEditorSnapshot(source:string,token:string){
  if(book.loadFailed)throw new Error(t('state.loadFailed'));
  const next=draftFromRoleDetail(raw,locale.value);
  next.coverSensitive=original.value?.coverSensitive ?? draft.value.coverSensitive;
+ next.coverAlternate=original.value?.coverAlternate ?? draft.value.coverAlternate;
  const members=await Promise.all((next.world?.characters??[]).map(async c=>{
   const member=useWorldbookDraft({untitled:()=>t('wb.entry.untitled'),fallbackName:()=>c.name,language:()=>next.language});
   if(c.lorebookId)await member.load(token,c.lorebookId);
@@ -1768,26 +1829,50 @@ function validatePresentationBeforeSave(snapshot: RegexRuleSet | null): boolean 
   return true;
 }
 
+async function commitCoverSettings(source: string, token: string, sent: RoleDraft, file: File | null | undefined) {
+  const provider = editorProvider.value;
+  if (file !== undefined && (file === null || allowsCoverControls(sent.roleTag))) {
+    try {
+      await saveAlternateCover(source,token,provider,file);
+    } catch (err) {
+      if (err instanceof ApiError && err.code === 'cover_alternate_invalid') throw new Error(t('coverAlternate.invalid'));
+      throw new Error(t('coverAlternate.uploadFailed'));
+    }
+    savedAlternateHasImage.value = !!file;
+    if (pendingAlternate.value === file) pendingAlternate.value = undefined;
+  }
+  const changed = coverFlagLoaded.value && (sent.coverSensitive !== (original.value?.coverSensitive ?? false)
+    || !!sent.coverAlternate !== !!original.value?.coverAlternate);
+  const saved = await registerCardIdentity(source,token,provider,changed ? sent.coverSensitive : undefined,changed ? !!sent.coverAlternate : undefined);
+  if (draft.value.coverSensitive === sent.coverSensitive) draft.value.coverSensitive = saved.coverAuthorSensitive;
+  if (draft.value.coverAlternate === sent.coverAlternate) draft.value.coverAlternate = saved.coverAlternateEnabled === true;
+  sent.coverSensitive = saved.coverAuthorSensitive;
+  sent.coverAlternate = saved.coverAlternateEnabled === true;
+  coverFlagLoaded.value = typeof saved.coverAuthorSensitive === 'boolean';
+  savedAlternateHasImage.value = saved.coverAlternateHasImage === true;
+  return saved;
+}
+
 async function saveCoverFlagOnly() {
   const source = roleId.value;
   const originalDraft = original.value;
   if (!source || !originalDraft) return;
-  const sensitive = draft.value.coverSensitive;
+  const sent = cloneDraft(draft.value);
   saving.value = true;
   error.value = "";
   saved.value = false;
   try {
     const token = await session.accessToken();
     if (!token) throw new Error(t("auth.expired"));
-    const result = await registerCardIdentity(source,token,editorProvider.value,sensitive);
+    const result = await commitCoverSettings(source,token,sent,pendingAlternate.value);
     if (original.value !== originalDraft || roleId.value !== source) return;
     cardNumber.value = result.num;
     reviewerCoverMark.value = result.coverReviewSensitive;
-    original.value = { ...originalDraft, coverSensitive: sensitive };
+    original.value = { ...originalDraft, coverSensitive: sent.coverSensitive, coverAlternate: sent.coverAlternate };
     saved.value = true;
     flash(t("edit.saved"));
-  } catch {
-    error.value = t("state.saveFailed");
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : t('state.saveFailed');
   } finally {
     saving.value = false;
   }
@@ -1925,6 +2010,7 @@ async function save() {
     // 存完拿快照當「上次存的內容」，中途進來的改動才會留在未儲存狀態、下次存得到；
     // 用當下的草稿當基準，那張頭像就會靜默消失（2026-09-15 匯入 V3 範例卡時發生）。
     const sent = cloneDraft(draft.value);
+    const alternateFile = pendingAlternate.value;
     // 用預檢時的開局模式；等待建卡期間切換的模式留給下次儲存。
     const welcomeBeforeClearing = sent.roleWelcome;
     const alternatesBeforeClearing = JSON.stringify(sent.alternates);
@@ -2004,18 +2090,9 @@ async function save() {
       }
       await completeRoleProvision(targetRoleId, { roleName: sent.roleName.trim(), language: sent.language, visibility: newCardVisibility.value }, token);
     }
-    const coverFlag = (sent.coverSensitive !== (original.value?.coverSensitive ?? false)) && coverFlagLoaded.value
-      ? sent.coverSensitive : undefined;
-    const registered = coverFlag === undefined
-      ? await registerCardIdentity(targetRoleId, token, editorProvider.value)
-      : await registerCardIdentity(targetRoleId, token, editorProvider.value, coverFlag);
+    const registered = await commitCoverSettings(targetRoleId,token,sent,alternateFile);
     cardNumber.value = registered.num;
     reviewerCoverMark.value = registered.coverReviewSensitive === true;
-    coverFlagLoaded.value = typeof registered.coverAuthorSensitive === "boolean";
-    if (coverFlag === undefined && coverFlagLoaded.value) {
-      if (draft.value.coverSensitive === sent.coverSensitive) draft.value.coverSensitive = registered.coverAuthorSensitive;
-      sent.coverSensitive = registered.coverAuthorSensitive;
-    }
     if (openingMode.value === mode) {
       if (clearGreeting && draft.value.roleWelcome === welcomeBeforeClearing) draft.value.roleWelcome = "";
       if (clearGreeting && JSON.stringify(draft.value.alternates) === alternatesBeforeClearing) draft.value.alternates = [];
@@ -2457,8 +2534,15 @@ async function exportCard(format: "png" | "json") {
                         :clear-label="$t('editor.image.clear')" :library-label="$t('editor.image.library')"
                         :uploading="$t('editor.image.uploading')" ratio="tall" safe-zone :imported-file="importedPortrait" @pending="imagePending('roleBackground', $event)" @busy="imageBusy('roleBackground', $event)" @pick="onPickImage" @adopt="onAdoptImage" :ready="!!draft.roleName.trim()" @needs-name="requireImageName"
                         :generate-label="genLabel('roleBackground')" @generate="openGenerate('roleBackground')" />
-            <CoverSensitiveField v-model="draft.coverSensitive" :cover="draft.roleBackground"
-              :reviewed="reviewerCoverMark" :disabled="saving || !coverFlagLoaded" />
+            <div v-if="coverEligible">
+              <CoverSensitiveField :model-value="draft.coverSensitive" :cover="draft.roleBackground"
+                :reviewed="reviewerCoverMark" :disabled="saving || !coverFlagLoaded" @update:model-value="setCoverSensitive" />
+              <CoverAlternateField :model-value="draft.coverAlternate" :preview="alternatePreview"
+                :has-image="pendingAlternate === undefined ? savedAlternateHasImage : !!pendingAlternate"
+                :disabled="saving || !coverFlagLoaded" @update:model-value="setCoverAlternate"
+                @choose="chooseAlternateCover" @remove="pendingAlternate = null; showAlternatePreview()" />
+            </div>
+            <span class="sr-only" role="status">{{ coverModeNotice }}</span>
             <button type="button" class="disclosure" :aria-expanded="mediaMoreOpen" aria-controls="media-more" @click="mediaMoreOpen = !mediaMoreOpen">
               <svg class="disclosure__chev" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4l4 4-4 4" /></svg>
               <span class="disclosure__label">{{ $t("editor.media.more") }}</span>

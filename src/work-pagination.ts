@@ -1,4 +1,4 @@
-import {listCardRowsByIds,decorateCardRows,listCardIds,toCard,type CardRow,type ListOptions} from './cards';
+import {listCardRowsByIds,decorateCardRows,listCardIds,toDiscoveryCard,type CardRow,type ListOptions} from './cards';
 import {listCardSocial} from './card-quality';
 import {hostingKey} from './hosting';
 import {type Env,HttpError} from './types';
@@ -106,6 +106,6 @@ export async function publicCandidatePage(env:Env,candidates:PublicCandidates,po
  const previousCursor=position.trail.length?await encode(env,{...common,raw:position.trail.at(-1)!,rank:Math.max(0,opts.offset-opts.limit),trail:position.trail.slice(0,-1)}):undefined;
  const presented=await decorateCardRows(env.DB,rows);
  const social=await listCardSocial(env,presented,opts);
- return {items:presented.map(r=>toCard(r,opts.lang,true,social?.[String(r.id)])),total:managed||candidates.filtered&&hasNext?null:candidates.total,hasNext,limit:opts.limit,offset:opts.offset,...(batch.partial?{partial:true}:{}),...(nextCursor?{nextCursor}:{}),...(previousCursor?{previousCursor}:{})};
+ return {items:presented.map(r=>toDiscoveryCard(r,opts.lang,true,social?.[String(r.id)])),total:managed||candidates.filtered&&hasNext?null:candidates.total,hasNext,limit:opts.limit,offset:opts.offset,...(batch.partial?{partial:true}:{}),...(nextCursor?{nextCursor}:{}),...(previousCursor?{previousCursor}:{})};
 }
 

@@ -26,6 +26,7 @@ const props = defineProps<{
   rank?: number;
   showZone?: boolean;
   selectOnly?: boolean;
+  discovery?: boolean;
   /** 首屏那幾張不要懶載入：它們就是最大內容繪製 */
   eager?: boolean;
 }>();
@@ -45,11 +46,16 @@ const href = computed(() => lp(`/cards/${props.card.num ?? props.card.id}`));
  * 先用縮到卡片大小的圖（動圖照樣會動，見 card-thumb）；動圖太大轉不了就用縮好的第一格（不動）；
  * 那也拿不到才用原圖；原圖也掛了（上游換圖、刪圖）就當沒圖：退回單字佔位，不留一個破圖
  */
+const alternate = computed(() => props.discovery && (!!props.card.coverAlternateUrl || props.card.coverAlternatePending === true));
+const alternateFailed = ref(false);
+watch(() => props.card.coverAlternateUrl, () => { alternateFailed.value = false; }, { flush: 'sync' });
 const { concealed, reveal } = useCoverReveal(
-  () => String(props.card.num ?? props.card.id),
-  () => props.card.avatarUrl ?? "",
-  () => props.card.coverSensitive === true,
+  () => (alternate.value ? 'alternate:' : '') + String(props.card.num ?? props.card.id),
+  () => alternate.value ? `${props.card.coverAlternateUrl ?? ''}|${props.card.avatarUrl ?? ''}` : props.card.avatarUrl ?? "",
+  () => alternate.value || props.card.coverSensitive === true,
 );
+const showAlternate = computed(() => alternate.value && concealed.value && !!props.card.coverAlternateUrl && !alternateFailed.value);
+const blurCover = computed(() => concealed.value && !showAlternate.value);
 const cardElement = ref<HTMLElement>();
 const announced = ref(false);
 async function revealCover() {
@@ -60,11 +66,12 @@ async function revealCover() {
   else cardElement.value?.querySelector<HTMLElement>(".card__link")?.focus({ preventScroll: true });
 }
 const art = ref<"thumb" | "still" | "original" | "broken">("thumb");
-watch([() => props.card.avatarUrl, concealed], () => { art.value = "thumb"; announced.value = false; }, { flush: "sync" });
-const hasArt = computed(() => !!props.card.avatarUrl && art.value !== "broken");
+watch([() => props.card.avatarUrl, concealed, showAlternate], () => { art.value = "thumb"; announced.value = false; }, { flush: "sync" });
+const hasArt = computed(() => showAlternate.value || (!!props.card.avatarUrl && art.value !== "broken"));
 const artSrc = computed(() => {
+  if (showAlternate.value) return props.card.coverAlternateUrl!;
   const url = props.card.avatarUrl ?? "";
-  if (concealed.value) return cardStill(url);
+  if (blurCover.value) return cardStill(url);
   return art.value === "thumb" ? cardThumb(url) : art.value === "still" ? cardStill(url) : url;
 });
 // 遮著的時候取樣封面中央亮度，決定提示框用哪一種玻璃（只在載入後、瀏覽器空閒時算一次）
@@ -74,7 +81,8 @@ function onArtLoad(event: Event) {
 }
 function onArtError() {
   const url = props.card.avatarUrl;
-  if (concealed.value) art.value = "broken";
+  if (showAlternate.value) alternateFailed.value = true;
+  else if (blurCover.value) art.value = "broken";
   else if (art.value === "thumb" && artSrc.value !== url) art.value = "still";
   else if (art.value === "still" && artSrc.value !== url) art.value = "original";
   else art.value = "broken";
@@ -150,9 +158,10 @@ const adultLabel = computed(() => ratingName("R", String(locale.value)));
   -->
   <!-- 進場用 settle 不用 rise：卡片就是首屏最大的內容，要一出現就看得見（見 base.css） -->
   <article ref="cardElement" class="card settle" :class="{ 'card--previewing': previewOpen }">
-    <div class="card__art" :class="{ 'card__art--concealed': concealed && hasArt }">
+    <div class="card__art" :class="{ 'card__art--concealed': blurCover && hasArt, 'card__art--alternate': showAlternate }">
       <img
         v-if="hasArt"
+        :key="artSrc"
         :src="artSrc"
         alt=""
         :loading="eager ? 'eager' : 'lazy'"
@@ -167,7 +176,7 @@ const adultLabel = computed(() => ratingName("R", String(locale.value)));
       >
         <span>{{ initial }}</span>
       </div>
-      <CoverReveal v-if="concealed && hasArt" :tone="coverTone" @reveal="revealCover" />
+      <CoverReveal v-if="concealed && hasArt" :tone="coverTone" :alternate="showAlternate" @reveal="revealCover" />
       <!-- 名次是個小徽章，前三名用慣例的金銀銅；不搶立繪的戲 -->
       <!-- 分級與精選都標在立繪角上：不跟名字搶那兩行的寬度 -->
       <span v-if="card.rating === 'R'" class="card__flag" role="img" :aria-label="adultLabel" :title="adultLabel">R</span>
@@ -271,6 +280,8 @@ const adultLabel = computed(() => ratingName("R", String(locale.value)));
 .card:hover .card__art:not(.card__art--concealed) img, .card:active .card__art:not(.card__art--concealed) img { transform: scale(1.04); }
 /* 圖片內緣一道極淡的線：淺色立繪的邊緣才不會跟白卡糊在一起 */
 .card__art--concealed { z-index: 1; }
+.card__art--alternate { z-index: 1; }
+.card__art--alternate .card__corner { translate: 0 -24px; }
 .card .card__art--concealed img { filter: blur(3.5cqw) saturate(1.2); transform: scale(1.06); }
 .card__art::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 1px rgba(16, 16, 24, 0.05); pointer-events: none; }
 .card__void { display: grid; place-items: center; width: 100%; height: 100%; }

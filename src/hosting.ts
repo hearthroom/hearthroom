@@ -28,7 +28,7 @@ import { buildSearchBody, buildSearchName, buildSearchText, projectRole, upstrea
 import { resolveFandom, type ResolvedFandom } from './fandom';
 import { evaluateRating, type RatingAnswers, type RatingResult } from '../shared/content-rating';
 import { applyRatingFloor, ratingFloorOf, RATING_RANK_SQL } from './rating-correction';
-import { hasPresetTag, PRESET_TAG_CATALOG } from '../shared/tag-catalog';
+import { allowsCoverControls, hasPresetTag, PRESET_TAG_CATALOG } from '../shared/tag-catalog';
 
 interface Receipt { workId: string; versionId: string; hostedRevisionId: string }
 interface VersionRow {
@@ -218,7 +218,12 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
  const submissionId=crypto.randomUUID();
  const privateDoc=(settings.document??{}) as Record<string,unknown>;
  // 審卡 V2：送審特徵與內容指紋（不受理後原樣重送會自動回到不受理，見 review-v2.ts）
- const fingerprint=await contentFingerprint(settings,input.role,{ratingAnswers:answers,fandomKey:fandom.key});
+ const alternateCover = allowsCoverControls(sealed.tags)
+  ? await db.prepare(`SELECT cover_alternate_key AS key, cover_alternate_digest AS digest FROM card_numbers
+    WHERE provider=? AND source_role_id=? AND cover_alternate_enabled=1 AND cover_alternate_key IS NOT NULL`)
+    .bind(provider,input.role.roleId).first<{key:string;digest:string|null}>()
+  : null;
+ const fingerprint=await contentFingerprint(settings,input.role,{ratingAnswers:answers,fandomKey:fandom.key,alternateCoverDigest:alternateCover?.digest});
  const features=submissionFeatures(settings,{hasFandom:!!fandom.key,lengthExempt:await reviewLengthExempt(db,provider,input.role.roleId)});
  const dropCase=await dropCaseForSubmission(db,{cardId:existing?String(existing.id):null,memberId:input.memberId,fingerprint});
  // Validate size before any registry write. Snapshot creation joins the submission
@@ -228,7 +233,9 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
  const snapshot=db.prepare('INSERT INTO review_snapshots(submission_id,detail,created_at) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM review_submissions WHERE id=?)').bind(submissionId,packedSnapshot,input.now,submissionId);
  const finalize=(cardId:string):D1PreparedStatement[]=>[
    firstRegistrationStatement(db,{provider,account:input.account,source:input.role.roleId,now:input.now,packId:input.packId,deviceHash:input.deviceHash}),
-   db.prepare("UPDATE hosting_versions SET hosted_revision_id=?,card_id=?,submission_id=?,public_role=?,state='pending' WHERE version_id=? AND submission_id IS NULL").bind(receipt.hostedRevisionId,cardId,submissionId,JSON.stringify({...sealed,fandom:fandom.fandom,fandomQid:fandom.qid,fandomKey:fandom.key,fandomSearch:fandom.search,searchName:buildSearchName({...sealed,fandom:fandom.fandom,fandomSearch:fandom.search}),searchText:buildSearchText(sealed),searchBody:buildSearchBody(sealed)}),version!.version_id),
+   db.prepare(`UPDATE hosting_versions SET hosted_revision_id=?1,card_id=?2,submission_id=?3,public_role=?4,state='pending',
+    cover_alternate_key=?5
+    WHERE version_id=?6 AND submission_id IS NULL`).bind(receipt.hostedRevisionId,cardId,submissionId,JSON.stringify({...sealed,fandom:fandom.fandom,fandomQid:fandom.qid,fandomKey:fandom.key,fandomSearch:fandom.search,searchName:buildSearchName({...sealed,fandom:fandom.fandom,fandomSearch:fandom.search}),searchText:buildSearchText(sealed),searchBody:buildSearchBody(sealed)}),alternateCover?.key??null,version!.version_id),
    db.prepare("INSERT INTO review_submissions(id,card_id,provider,source_role_id,kind,status,content_hash,submitted_at,rating,rating_descriptors,rating_answers,review_length_total,review_worldbook_entries,review_regex_rules,reward_features) SELECT ?,?,?,?,?,'pending',?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM hosting_versions WHERE version_id=? AND submission_id=?)")
     .bind(submissionId,cardId,provider,receipt.hostedRevisionId,existing?.approved_version_id?'re':'first','version:'+receipt.versionId,input.now,input.rating.rating,JSON.stringify(input.rating.descriptors),answers,length.total,counts.worldbookEntries,counts.regexRules,existing?.approved_version_id ? null : cardRewardFeatures(settings),version!.version_id,submissionId),
    db.prepare("INSERT OR IGNORE INTO hosting_replicas(version_id,provider,source_role_id,hosted_revision_id,state,created_at) SELECT version_id,provider,source_role_id,hosted_revision_id,'ready',created_at FROM hosting_versions WHERE version_id=? AND submission_id=?").bind(version!.version_id,submissionId),

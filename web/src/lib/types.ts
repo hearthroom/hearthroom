@@ -32,6 +32,8 @@ export interface CommunityCard {
   summaries: Localized;
   avatarUrl: string | null;
   coverSensitive?: boolean;
+  coverAlternateUrl?: string;
+  coverAlternatePending?: boolean;
   backgroundUrl: string | null;
   /** 作者畫的分享圖（1.91:1，連結預覽用）；null 或不帶＝沒有 */
   shareImageUrl?: string | null;

@@ -129,6 +129,11 @@ export function noticeText(n: CommunityNotice): string {
   const actor = n.actor?.name ?? "";
   const extra = n.extra ?? {};
   const count = Number(extra.count ?? 1);
+  if (n.kind === 'cover_tag_rule') {
+    return count === 1 && card
+      ? t('community.noticeText.cover_tag_rule_single', { card })
+      : t('community.noticeText.cover_tag_rule_many', { count });
+  }
   if (n.kind === "enforcement_notice") return t("enforcement.notification.title");
   if (n.kind === "enforcement_result") return t(extra.decision === "revoked" ? "enforcement.result.subject.revoked" : "enforcement.result.subject.maintained");
   if(n.kind==='review_result'&&extra.correction===true){

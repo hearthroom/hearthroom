@@ -1,0 +1,20 @@
+{
+  "tier": "feature",
+  "audience": "authors",
+  "try": "/mine",
+  "draft": true,
+  "title": {
+    "zh-Hant": "R18G 或重口味卡片現在可以設定替代圖。",
+    "zh-Hans": "带 R18G 或重口味标签的卡片现在可以设置替代图。",
+    "en": "Cards tagged R18G or Hardcore can now use an alternate cover.",
+    "ja": "R18G またはハードのタグが付いたカードに代替画像を設定できます。",
+    "ko": "R18G 또는 하드코어 태그가 붙은 카드에 대체 표지를 설정할 수 있어요."
+  },
+  "body": {
+    "zh-Hant": "審核通過後，榜單、搜尋、首頁和分享預覽會先顯示替代圖，讀者可在卡片列表點擊查看真實封面。",
+    "zh-Hans": "审核通过后，榜单、搜索、首页和分享预览会先显示替代图，读者可以在卡片列表点击查看真实封面。",
+    "en": "Once approved, the alternate appears in rankings, search, on the homepage and in link previews, with a reveal action on card tiles.",
+    "ja": "審査を通過するとランキング、検索、ホームとリンクのプレビューに代替画像が表示され、カード一覧ではタップして元の表紙を確認できます。",
+    "ko": "심사를 통과하면 순위, 검색, 홈과 공유 미리보기에 대체 표지가 표시되고, 카드 목록에서 누르면 원본 표지를 볼 수 있어요."
+  }
+}

@@ -429,6 +429,7 @@ const ratingOptions = computed(() => {
       <CardGrid
         v-if="page?.items.length || starterCard || (loading && !page)"
         data-board-list
+        discovery
         :cards="page?.items ?? []"
         :starter="offset === 0 ? starterCard : null"
         :starter-slot="offset === 0 && !starterFailed ? starterSlot : null"
@@ -442,7 +443,7 @@ const ratingOptions = computed(() => {
       <section v-for="part in continuations" :key="part.sort" class="more" data-board-more :data-board-segment="part.sort">
         <p class="subtle">{{ $t(part.endKey) }}</p>
         <h2 class="more__title">{{ $t(`board.sort.${part.sort}`) }}</h2>
-        <CardGrid v-if="part.items.length" data-board-list :cards="part.items" />
+        <CardGrid v-if="part.items.length" data-board-list :cards="part.items" discovery />
       </section>
       <div ref="sentinel" class="stream-tail" data-board-tail>
         <div v-if="feed.error" class="notice notice--error" role="alert">

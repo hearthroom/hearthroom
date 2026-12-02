@@ -143,3 +143,11 @@ export function countPresetTags(tags: readonly string[]): number {
 export function hasPresetTag(tags: readonly string[]): boolean {
   return countPresetTags(tags) > 0;
 }
+
+const COVER_CONTROL_TAGS = new Set(
+  ['r18g', 'hardcore'].flatMap((key) => tagNamesFor(key) ?? []).map((name) => name.toLowerCase()),
+);
+
+export function allowsCoverControls(tags: readonly string[]): boolean {
+  return [...candidateStoredTags(tags)].some((name) => COVER_CONTROL_TAGS.has(name.toLowerCase()));
+}

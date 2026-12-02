@@ -9,7 +9,7 @@ import type { CoverTone } from "@/lib/cover-tone";
  * 未知或混合用加深玻璃——白字在純白底上也有約 4.7:1，取樣前與取不到像素時都用它。
  * 圖片上的玻璃與字色是固定值，不跟主題走：它們壓在封面上，主題色靠不住。
  */
-defineProps<{ tone?: CoverTone }>();
+defineProps<{ tone?: CoverTone; alternate?: boolean }>();
 const emit = defineEmits<{ reveal: [] }>();
 </script>
 
@@ -17,11 +17,12 @@ const emit = defineEmits<{ reveal: [] }>();
   <button
     type="button"
     class="cover-reveal"
-    :class="{ 'cover-reveal--light': tone === 'light', 'cover-reveal--dark': tone === 'dark' }"
-    :aria-label="$t('coverSensitive.revealLabel')"
+    :class="{ 'cover-reveal--light': tone === 'light', 'cover-reveal--dark': tone === 'dark', 'cover-reveal--alternate': alternate }"
+    :aria-label="$t(alternate ? 'coverAlternate.reveal' : 'coverSensitive.revealLabel')"
     @click.stop.prevent="emit('reveal')"
   >
-    <span class="cover-reveal__content" aria-hidden="true">
+    <span v-if="alternate" class="cover-reveal__content cover-reveal__banner" aria-hidden="true">{{ $t('coverAlternate.reveal') }}</span>
+    <span v-else class="cover-reveal__content" aria-hidden="true">
       <span class="cover-reveal__label"><CoverEye />{{ $t("coverSensitive.label") }}</span>
       <span class="cover-reveal__pill">{{ $t("coverSensitive.show") }}</span>
     </span>
@@ -88,6 +89,11 @@ const emit = defineEmits<{ reveal: [] }>();
   padding: 4px 11px; border: 1px solid var(--cr-pill-edge);
   border-radius: var(--r-pill); background: var(--cr-pill-bg);
   font-size: 12px; line-height: 1.3;
+}
+.cover-reveal.cover-reveal--alternate { align-items: end; padding: 0; }
+.cover-reveal__content.cover-reveal__banner {
+  width: 100%; max-width: none; padding: 4px 2px; border-radius: 0;
+  white-space: nowrap; font-size: 12px; line-height: 16px; font-weight: 600;
 }
 @media (hover: hover) {
   .cover-reveal:hover .cover-reveal__pill { background: var(--cr-pill-hover); border-color: var(--cr-pill-hover-edge); }

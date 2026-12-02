@@ -49,7 +49,7 @@ const SEALED_MEDIA_FIELDS = ['roleBackground', 'roleBackgroundLandscape', 'roleS
 export async function contentFingerprint(
   settings: Record<string, unknown>,
   draft: Pick<UpstreamRole, 'backgroundUrl' | 'backgroundLandscapeUrl' | 'shareImageUrl'>,
-  extra: { ratingAnswers: string; fandomKey: string },
+  extra: { ratingAnswers: string; fandomKey: string; alternateCoverDigest?: string | null },
 ): Promise<string | null> {
   const document = record(settings.document);
   if (!('roleDetailDesc' in document)) return null;
@@ -65,7 +65,10 @@ export async function contentFingerprint(
     greetings: record(settings.greetings),
     worldbooks: books,
     authorAsset: asset,
-    media: { background: draft.backgroundUrl ?? '', landscape: draft.backgroundLandscapeUrl ?? '', share: draft.shareImageUrl ?? '' },
+    media: {
+      background: draft.backgroundUrl ?? '', landscape: draft.backgroundLandscapeUrl ?? '', share: draft.shareImageUrl ?? '',
+      ...(extra.alternateCoverDigest ? { alternate: extra.alternateCoverDigest } : {}),
+    },
     ratingAnswers: extra.ratingAnswers,
     fandom: extra.fandomKey,
   };

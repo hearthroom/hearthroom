@@ -66,8 +66,9 @@ it('concurrent allocations and different provider namespaces remain stable and s
 
 it('updates the author cover flag immediately, preserving it on an ordinary save', async () => {
   const writeGrant = vi.spyOn(workPolicyGateway,'owner').mockResolvedValue({} as Awaited<ReturnType<typeof workPolicyGateway.owner>>);
-  rolesOnProviders({ harbor: [{ roleId: 'marked-draft', authorNumId: 10001 }] });
-  const saved = await upsertCard(env.DB, role({ roleId: 'marked-draft', authorNumId: 10001 }), Date.now());
+  const marked = { roleId: 'marked-draft', authorNumId: 10001, tags: ['ハード'] };
+  rolesOnProviders({ harbor: [marked] });
+  const saved = await upsertCard(env.DB, role(marked), Date.now());
   const board = () => SELF.fetch('https://c.test/v1/cards?sort=new').then(r => r.json()) as Promise<{items:{coverSensitive:boolean; coverAuthorSensitive?:boolean}[]}>;
   const save = (extra: object) => SELF.fetch('https://c.test/v1/me/card-identities', {
     method:'POST', headers:{...bearer(),'Content-Type':'application/json'}, body:JSON.stringify({roleId:'marked-draft',...extra}),
@@ -81,7 +82,7 @@ it('updates the author cover flag immediately, preserving it on an ordinary save
   expect((await board()).items[0]).toMatchObject({coverSensitive:true});
   expect((await board()).items[0]).not.toHaveProperty('coverAuthorSensitive');
   const owner = await SELF.fetch('https://c.test/v1/me/cards/marked-draft/cover',{headers:bearer()});
-  expect(await owner.json()).toEqual({coverAuthorSensitive:true,coverReviewSensitive:false,coverSensitive:true});
+  expect(await owner.json()).toEqual({coverAuthorSensitive:true,coverReviewSensitive:false,coverSensitive:true,coverAlternateEnabled:false,coverAlternateHasImage:false});
   expect((await save({})).status).toBe(200);
   expect((await read(saved.id).then(r=>r.json()))).toMatchObject({coverSensitive:true});
   whoAmI(20002);
@@ -90,4 +91,49 @@ it('updates the author cover flag immediately, preserving it on an ordinary save
   expect((await save({ coverSensitive: 'false' })).status).toBe(400);
   expect((await save({ coverSensitive: false })).status).toBe(200);
   expect((await board()).items[0]?.coverSensitive).toBe(false);
+});
+
+it('normalizes ineligible author cover flags on a direct write and after a draft removes its qualifying tag', async () => {
+  vi.spyOn(workPolicyGateway,'owner').mockResolvedValue({} as Awaited<ReturnType<typeof workPolicyGateway.owner>>);
+  const setTags = (tags: string[]) => rolesOnProviders({ harbor: [{ roleId: 'changing-tags', tags }] });
+  const save = async (flags: object) => {
+    const res = await SELF.fetch('https://c.test/v1/me/card-identities', {
+      method:'POST', headers:{...bearer(),'Content-Type':'application/json'}, body:JSON.stringify({roleId:'changing-tags',...flags}),
+    });
+    expect(res.status).toBe(200);
+    return res.json();
+  };
+  setTags(['R16','Hardcore mystery']);
+  expect(await save({coverSensitive:true})).toMatchObject({coverAuthorSensitive:false});
+  setTags(['하드코어']);
+  expect(await save({coverSensitive:true})).toMatchObject({coverAuthorSensitive:true});
+  setTags(['R16']);
+  expect(await save({})).toMatchObject({coverAuthorSensitive:false});
+  setTags(['R18G']);
+  expect(await save({})).toMatchObject({coverAuthorSensitive:false});
+});
+
+it('keeps the author modes mutually exclusive and blurs only discovery cards while no alternate image is approved', async () => {
+  vi.spyOn(workPolicyGateway,'owner').mockResolvedValue({} as Awaited<ReturnType<typeof workPolicyGateway.owner>>);
+  const fixture = { roleId: 'cover-modes', tags: ['R18G'] };
+  rolesOnProviders({ harbor: [fixture] });
+  const card = await upsertCard(env.DB, role(fixture), Date.now());
+  const save = async (settings: object) => {
+    const response = await SELF.fetch('https://c.test/v1/me/card-identities', {
+      method:'POST', headers:{...bearer(),'Content-Type':'application/json'},
+      body:JSON.stringify({roleId:fixture.roleId,...settings}),
+    });
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+  expect(await save({coverSensitive:true})).toMatchObject({coverAuthorSensitive:true,coverAlternateEnabled:false});
+  expect(await save({coverAlternate:true})).toMatchObject({coverAuthorSensitive:false,coverAlternateEnabled:true,coverAlternateHasImage:false});
+  const list = await SELF.fetch('https://c.test/v1/cards?sort=new').then(r => r.json()) as {items: object[]};
+  expect(list.items[0]).toMatchObject({coverSensitive:false,coverAlternatePending:true});
+  const detail = await read(card.id).then(r => r.json());
+  expect(detail).toMatchObject({coverSensitive:false});
+  expect(detail).not.toHaveProperty('coverAlternatePending');
+  expect(await save({coverSensitive:true})).toMatchObject({coverAuthorSensitive:true,coverAlternateEnabled:false});
+  rolesOnProviders({ harbor: [{...fixture,tags:[]}] });
+  expect(await save({coverAlternate:true})).toMatchObject({coverAuthorSensitive:false,coverAlternateEnabled:false});
 });

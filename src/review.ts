@@ -1,4 +1,5 @@
 import {effectiveCover,type CoverFlags} from "./cover-sensitive";
+import { composeApprovedAlternateCover, reviewAlternateCoverKey } from './alternate-cover';
 import { RATING_RANK_SQL } from "./rating-correction";
 import { guardAuthorNote } from "./author-note-guard";
 import { auditStmtIfChanged } from './audit';
@@ -680,7 +681,11 @@ export async function stamp(
   }
   const finalCard = await db.prepare("SELECT status FROM cards WHERE id=?").bind(row.card_id).first<{status:CardStatus}>();
   if (flipAdopted && !managed) await bumpOp(db, "review_flip", "approve", "success");
-  if(!managed&&env&&input.verdict==='approve'&&approvals>=required&&finalCard?.status==='approved') await serviceRewardOnApproval(env,Number(row.card_id),'stamp');
+  if(!managed&&env&&input.verdict==='approve'&&approvals>=required&&finalCard?.status==='approved'){
+   const key=await reviewAlternateCoverKey(db,row);
+   if(key)await composeApprovedAlternateCover(env,key);
+   await serviceRewardOnApproval(env,Number(row.card_id),'stamp');
+  }
   return { submission: await getSubmission(db, row.id), cardStatus:finalCard?.status ?? cardStatus, approvals, required };
 }
 

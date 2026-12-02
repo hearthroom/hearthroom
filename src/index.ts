@@ -42,7 +42,8 @@ import { cardLink, linkPreview } from './card-link';
 import { AUTHOR_SHARED_STATE_PATH, cardStateRoutes } from './card-state-routes';
 import { boardKey, listResponseCacheTtl, publicResponseCacheTtl, readBoardCache, supportsSharedFirstScreen, verifiedListKey, writeBoardCache } from "./board-cache";
 export { boardCache } from "./board-cache";
-import { coverState, readCoverFlags, saveAuthorCover, saveReviewerCover } from "./cover-sensitive";
+import { authorCoverState, COVER_FLAG_COLUMNS, coverState, readCoverFlags, saveAuthorCover, saveReviewerCover, type CoverFlags } from "./cover-sensitive";
+import { ALTERNATE_COVER_KEY, ALTERNATE_COVER_MAX_BYTES, alternateCoverImage, hasAlternateCoverShare, reviewAlternateCoverKey, uploadAlternateCover } from "./alternate-cover";
 import { moderationRoutes, normalizeTags, reviewSummary } from "./moderation";
 import { listReviewDecisions, correctReview, correctionEligibility } from './review-correction';
 import { flipDetail, startFlip, withdrawFlip } from './review-flip';
@@ -107,7 +108,7 @@ import { aliasTarget, HOST, canonicalUrl, isPlayHost } from "./site";
 import { cardThumbUrl, landingZone } from "../shared/card-thumb";
 import { PRIMARY_HOST, siteRootOf } from "../shared/site-hosts";
 import { draftStateOf, loadMine, type MineAccess, type MineFilter } from "./mine";
-import { PRESET_TAG_CATALOG, TAG_GROUPS, tagNamesFor } from "../shared/tag-catalog";
+import { allowsCoverControls, PRESET_TAG_CATALOG, TAG_GROUPS, tagNamesFor } from "../shared/tag-catalog";
 import { bearerOf, blogWriterHint } from "./community-admin";
 import {reconcileWorkAccess} from './work-reconcile';
 import {workPolicyGateway} from "./work-policy";
@@ -124,7 +125,7 @@ import {
   release as releaseSubmission, stamp as stampSubmission, FLIP_HIDDEN, REVIEW_NOTE_MAX, submissionHistory, recordReviewLengthStatement, hold as holdSubmission, unhold as unholdSubmission, holdOf, reopenCard, PUBLIC_REOPEN_SOURCE, withdrawReopen, recordReviewCountsStatement, reviewCounts,
 } from "./review";
 import { authorCards, reviewAuthor, submissionType } from "./review-author";
-import { isAdult, setCardFeatured } from "./cards";
+import { alternateCoverSelected, approvedAlternateCover, isAdult, setCardFeatured, toDiscoveryCard } from "./cards";
 import { loadSnapshot, type PublicReopenSnapshot } from "./review-snapshot";
 import { purgeRetainedSnapshots, retainedUntil } from "./review";
 import { originalityReport } from "./originality";
@@ -923,7 +924,13 @@ app.get("/v1/suggest", async (c) => {
       topFandoms(c.env.DB, zone, 5, q, 0, l),
       listCards(c.env.DB, { zone, q, excludeTags, sort: "relevance", limit: 5, offset: 0, allowNsfw: false }),
     ]);
-    const items = cards.rows.map((r) => { const card = toCard(r, l); return { num: card.num, name: card.name, avatarUrl: card.avatarUrl, coverSensitive: card.coverSensitive }; });
+    const items = cards.rows.map((r) => {
+      const { num, name, avatarUrl, coverSensitive, ...card } = toDiscoveryCard(r,l);
+      return { num, name, avatarUrl, coverSensitive,
+        ...('coverAlternateUrl' in card ? { coverAlternateUrl: card.coverAlternateUrl } : {}),
+        ...('coverAlternatePending' in card ? { coverAlternatePending: card.coverAlternatePending } : {}),
+      };
+    });
     // 建議有沒有幫上忙，看的是空結果率有沒有跟著降：記成自己的事件，跟搜尋分開數
     note(c, { resultCount: tags.length + fandoms.length + items.length, outcome: tags.length + fandoms.length + items.length ? "ok" : "empty" });
     return { tags, fandoms, cards: items };
@@ -1039,6 +1046,25 @@ app.get('/v1/cards/:id/quality', async c => {
     return { rating: score.sufficient && score.average !== null ? { average: score.average, count: score.count } : null, comments };
   }, c.executionCtx);
   return c.json({ ...quality, ...signals.value });
+});
+
+app.get('/v1/cards/:id/alternate-cover', async c => {
+  c.header('Cache-Control','private, no-store');
+  const revision = c.req.query('revision');
+  const id = c.req.param('id');
+  if (!revision || !ALTERNATE_COVER_KEY.test(revision) || !/^\d{6,}$/.test(id)) throw new HttpError(404,'card not found');
+  const row = await getCard(c.env.DB,id);
+  if (!row || row.public_blocked || row.board_hidden || approvedAlternateCover(row,JSON.parse(row.tags)) !== revision) {
+    throw new HttpError(404,'card not found');
+  }
+  const access = await checkedCardAccess(c,row,'metadata');
+  if (!access.indexable || access.access !== 'public') throw new HttpError(404,'card not found');
+  await assertRegionCard(c,row);
+  const share = c.req.query('variant') === 'share';
+  const image = await alternateCoverImage(c.env,revision,share ? 'share' : 'list');
+  if (image) return image;
+  if (share) return c.redirect(siteOgImage('default',c.req.query('locale') ?? 'zh-Hant'),302);
+  throw new HttpError(404,'cover not found');
 });
 
 app.get("/v1/cards/:id", async (c) => {
@@ -1230,31 +1256,66 @@ async function ownedCardIdentity(c: Context<{ Bindings: Env; Variables: { ev: Pe
   const work = await workFor(c.env.DB,provider,role.roleId);
   const sourceProvider = work?.source_provider ?? provider;
   const sourceRoleId = work?.source_role_id ?? role.roleId;
-  return {sourceProvider,sourceRoleId,cover:role.backgroundUrl || role.avatarUrl};
+  return {sourceProvider,sourceRoleId,cover:role.backgroundUrl || role.avatarUrl,eligible:allowsCoverControls(role.tags)};
 }
 
 app.get('/v1/me/cards/:roleId/cover', async c => {
   const {sourceProvider,sourceRoleId,cover} = await ownedCardIdentity(c,c.req.param('roleId'));
-  const row = await c.env.DB.prepare('SELECT num,cover_author_sensitive,cover_review_sensitive FROM card_numbers WHERE provider=? AND source_role_id=?')
-    .bind(sourceProvider,sourceRoleId).first<{num:number;cover_author_sensitive:number;cover_review_sensitive:number}>();
-  const {coverChanged:_coverChanged,...flags} = coverState(row ?? {},cover);
-  return c.json(flags,200,{'Cache-Control':'private, no-store'});
+  const row = await c.env.DB.prepare(`SELECT ${COVER_FLAG_COLUMNS} FROM card_numbers WHERE provider=? AND source_role_id=?`)
+    .bind(sourceProvider,sourceRoleId).first<CoverFlags>();
+  return c.json(authorCoverState(row ?? {},cover),200,{'Cache-Control':'private, no-store'});
+});
+
+app.get('/v1/me/cards/:roleId/cover-alternate', async c => {
+  const {sourceProvider,sourceRoleId} = await ownedCardIdentity(c,c.req.param('roleId'));
+  const row = await c.env.DB.prepare('SELECT cover_alternate_key FROM card_numbers WHERE provider=? AND source_role_id=?')
+    .bind(sourceProvider,sourceRoleId).first<CoverFlags>();
+  const image = await alternateCoverImage(c.env,row?.cover_alternate_key,'original');
+  if (!image) throw new HttpError(404,'cover not found');
+  return image;
+});
+
+app.put('/v1/me/cards/:roleId/cover-alternate', bodyLimit({
+  maxSize:ALTERNATE_COVER_MAX_BYTES, onError:c=>c.json({error:'cover_alternate_invalid'},400),
+}), async c => {
+  const {sourceProvider,sourceRoleId,cover,eligible} = await ownedCardIdentity(c,c.req.param('roleId'));
+  await workPolicyGateway.owner(c.env,sourceProvider,sourceRoleId,c.req.header('Authorization')!.slice(7),true);
+  if (!eligible) throw new HttpError(409,'cover_alternate_tags_required');
+  const num = await ensureCardNumber(c.env.DB,sourceProvider,sourceRoleId);
+  const stored = await readCoverFlags(c.env.DB,num);
+  await uploadAlternateCover(c.env,num,stored.cover_alternate_key ?? null,c.req.raw);
+  return c.json({num,...authorCoverState(await readCoverFlags(c.env.DB,num),cover)},200,{'Cache-Control':'private, no-store'});
+});
+
+app.delete('/v1/me/cards/:roleId/cover-alternate', async c => {
+  const {sourceProvider,sourceRoleId} = await ownedCardIdentity(c,c.req.param('roleId'));
+  await workPolicyGateway.owner(c.env,sourceProvider,sourceRoleId,c.req.header('Authorization')!.slice(7),true);
+  await c.env.DB.prepare('UPDATE card_numbers SET cover_alternate_key=NULL,cover_alternate_digest=NULL WHERE provider=? AND source_role_id=? AND cover_alternate_key IS NOT NULL')
+    .bind(sourceProvider,sourceRoleId).run();
+  return c.body(null,204,{'Cache-Control':'private, no-store'});
 });
 
 app.post('/v1/me/card-identities', async c => {
-  const body = await c.req.json().catch(() => null) as {roleId?:unknown;coverSensitive?:unknown}|null;
+  const body = await c.req.json().catch(() => null) as {roleId?:unknown;coverSensitive?:unknown;coverAlternate?:unknown}|null;
   if (typeof body?.roleId !== 'string' || !body.roleId || body.roleId.length > 128) throw new HttpError(400,'invalid_arguments');
-  if (body.coverSensitive !== undefined && typeof body.coverSensitive !== 'boolean') throw new HttpError(400,'invalid_arguments');
-  const {sourceProvider,sourceRoleId,cover} = await ownedCardIdentity(c,body.roleId);
-  if (typeof body.coverSensitive === 'boolean') {
-    const token = c.req.header('Authorization')!.slice(7);
-    await workPolicyGateway.owner(c.env,sourceProvider,sourceRoleId,token,true);
-    if (body.coverSensitive && !cover) throw new HttpError(409,'cover_mark_missing');
+  const sensitive = body.coverSensitive;
+  const alternate = body.coverAlternate;
+  if ((sensitive !== undefined && typeof sensitive !== 'boolean') ||
+      (alternate !== undefined && typeof alternate !== 'boolean') || (sensitive === true && alternate === true)) {
+    throw new HttpError(400,'invalid_arguments');
   }
+  const {sourceProvider,sourceRoleId,cover,eligible} = await ownedCardIdentity(c,body.roleId);
+  const token = c.req.header('Authorization')!.slice(7);
+  const explicit = sensitive !== undefined || alternate !== undefined;
+  if (explicit) await workPolicyGateway.owner(c.env,sourceProvider,sourceRoleId,token,true);
+  if (eligible && sensitive && !cover) throw new HttpError(409,'cover_mark_missing');
   const num = await ensureCardNumber(c.env.DB,sourceProvider,sourceRoleId);
-  if (typeof body.coverSensitive === 'boolean') await saveAuthorCover(c.env.DB,num,body.coverSensitive);
-  const {coverChanged:_coverChanged,...flags} = coverState(await readCoverFlags(c.env.DB,num),cover);
-  return c.json({id:String(num),num,provider:sourceProvider,sourceRoleId,...flags},200,{'Cache-Control':'private, no-store'});
+  let stored = await readCoverFlags(c.env.DB,num);
+  if (explicit || (!eligible && (stored.cover_author_sensitive === 1 || stored.cover_alternate_enabled === 1))) {
+    if (!explicit) await workPolicyGateway.owner(c.env,sourceProvider,sourceRoleId,token,true);
+    stored = await saveAuthorCover(c.env.DB,num,{eligible,sensitive,alternate}) ?? await readCoverFlags(c.env.DB,num);
+  }
+  return c.json({id:String(num),num,provider:sourceProvider,sourceRoleId,...authorCoverState(stored,cover)},200,{'Cache-Control':'private, no-store'});
 });
 
 app.get("/v1/me/cards", async (c) => {
@@ -2624,6 +2685,14 @@ app.post("/v1/review/:id/cover", async c => {
   return c.json(await saveReviewerCover(c.env.DB,String(s.card_id),member.id,row?.cover??null,body,{id:s.id,generation:s.claim_generation}),200,{'Cache-Control':'private, no-store'});
 });
 
+app.get('/v1/review/:id/cover-alternate', async c => {
+  const {s} = await claimedSubmission(c);
+  if (s.status !== 'pending' && !await retainedUntil(c.env.DB,s.id,Date.now())) throw new HttpError(404,'cover not found');
+  const image = await alternateCoverImage(c.env,await reviewAlternateCoverKey(c.env.DB,s),'original');
+  if (!image) throw new HttpError(404,'cover not found');
+  return image;
+});
+
 app.get("/v1/review/:id/detail", async (c) => {
   const { member, s, stampedByMe, droppedNow } = await claimedSubmission(c);
   const retainUntil = s.status === 'pending' ? null : await retainedUntil(c.env.DB, s.id, Date.now());
@@ -2728,7 +2797,9 @@ app.get("/v1/review/:id/detail", async (c) => {
       },
       ratingCorrection,
       // 審核人可能改過這一版的標籤（見 /v1/review/:id/tags）：審核頁看的是過審時會上榜的那一份
-      card: { id: String(s.card_id), roleId: s.source_role_id, ...(await versionMeta(c.env.DB, s.id)) },
+      card: { id: String(s.card_id), roleId: s.source_role_id, ...(await versionMeta(c.env.DB, s.id)),
+        ...((s.status === 'pending' || retainUntil) && await reviewAlternateCoverKey(c.env.DB,s) ? { hasAlternateCover:true } : {}),
+      },
       coverMark: {
         ...coverState(await readCoverFlags(c.env.DB,s.card_id),reviewCoverOf(detail.document)),
         canMark: !droppedNow && await canMarkReviewCover(c.env.DB,s,member.id),
@@ -3271,16 +3342,26 @@ app.get("*", async (c) => {
       res.headers.set('X-Robots-Tag','noindex, nofollow');
       return res;
     }
-    // 成人內容不做分享預覽（抓取器沒有身分）：回沒有卡片資訊的殼，讓前端畫登入／驗年齡的門
+    const tags = JSON.parse(row.tags) as string[];
+    const alternate = alternateCoverSelected(row,tags);
+    const approvedKey = access?.indexable ? approvedAlternateCover(row,tags) : null;
+    const shareAlternate = approvedKey && await hasAlternateCoverShare(c.env,approvedKey)
+      ? new URL(`/v1/cards/${row.id}/alternate-cover?revision=${approvedKey}&variant=share&locale=${locale}`,self).href
+      : null;
+    // 成人卡的標題、簡介與真實封面維持年齡門。審查過的替代圖可單獨用於連結預覽。
     if (isAdult(row)) {
       const card = toCard(row, l);
       // 開了成人內容的人（本站登入 cookie 認得出來）：跟一般卡一樣，卡片圖一進 HTML 就開始下載。
       // 只加這一行，不放標題與分享資訊；這份因人而異，任何快取都不能留。
       const preload = cardArtPreloads(card);
-      if (preload && await viewerAllowsNsfw(c, { card: true })) {
-        const res = new HTMLRewriter()
-          .on("head", { element(e) { e.append(preload, { html: true }); } })
-          .transform(shell);
+      const canPreload = preload && await viewerAllowsNsfw(c, { card: true });
+      if (canPreload || shareAlternate) {
+        const rewriter = new HTMLRewriter();
+        if (canPreload) rewriter.on("head", { element(e) { e.append(preload, { html: true }); } });
+        if (shareAlternate) rewriter
+          .on('meta[property="og:image"]', { element(e) { e.setAttribute('content',shareAlternate); } })
+          .on('meta[name="twitter:image"]', { element(e) { e.setAttribute('content',shareAlternate); } });
+        const res = rewriter.transform(shell);
         res.headers.set("Cache-Control", "private, no-store");
         res.headers.set("Vary", "Cookie");
         res.headers.delete("etag");
@@ -3296,8 +3377,9 @@ app.get("*", async (c) => {
     // 所以排最後。只有分享圖註明尺寸（作者照 1200×630 畫的）；兩張背景的尺寸不知道，就不寫。
     const res = renderHead(shell, {
       lang: locale, title: `${card.name} · ${siteName(locale)}`, description: card.summary, url: canonical, type: "profile",
-      image: card.coverSensitive ? siteOgImage("default",locale) : card.shareImageUrl || card.landscapeUrl || card.avatarUrl,
-      ...(card.coverSensitive || card.shareImageUrl ? { imageSize: { width: 1200, height: 630 } } : {}),
+      image: alternate ? shareAlternate ?? siteOgImage("default",locale)
+        : card.coverSensitive ? siteOgImage("default",locale) : card.shareImageUrl || card.landscapeUrl || card.avatarUrl,
+      ...(alternate || card.coverSensitive || card.shareImageUrl ? { imageSize: { width: 1200, height: 630 } } : {}),
       preload: cardArtPreloads(card),
     });
     res.headers.set("Cache-Control", access?.managed ? "private, no-store" : "no-store");
