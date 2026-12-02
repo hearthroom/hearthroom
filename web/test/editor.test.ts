@@ -4062,7 +4062,7 @@ describe("還原上架版：大開場網頁", () => {
 
 it("saves the author's cover mark alone without superseding a card review", async () => {
   api.fetchRoleDetail.mockResolvedValueOnce({
-    roleName:"Synthetic cover",roleBackground:"https://fixture.test/cover.webp",roleDetailDesc:"Synthetic setting",language:"zh-Hant",
+    roleName:"Synthetic cover",roleBackground:"https://fixture.test/cover.webp",roleDetailDesc:"Synthetic setting",language:"zh-Hant",roleTag:["R18G"],
   });
   api.fetchRoleWorldbooks.mockResolvedValueOnce([]);
   await mount("/cards/r1/edit");
@@ -4072,7 +4072,7 @@ it("saves the author's cover mark alone without superseding a card review", asyn
   await nextTick();
   expect(root.querySelector(".cover-field__preview")).not.toBeNull();
   await submit();
-  expect(api.registerCardIdentity).toHaveBeenCalledWith("r1","tok","harbor",true);
+  expect(api.registerCardIdentity).toHaveBeenCalledWith("r1","tok","harbor",true,false);
   expect(api.beginCardEdit).not.toHaveBeenCalled();
   expect(api.patchRoleDocument).not.toHaveBeenCalled();
 });
