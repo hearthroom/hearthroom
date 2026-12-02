@@ -4,7 +4,7 @@
 import { env, SELF, createScheduledController, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { ADULT_RATING, GENERAL_RATING, ratingBody, bearer, identities, makeMember, makeReviewer, resetDb, restoreUpstream, role, rolesOnMainSite } from "./helpers";
+import { makeAdultReviewer, ADULT_RATING, GENERAL_RATING, ratingBody, bearer, identities, makeMember, makeReviewer, resetDb, restoreUpstream, role, rolesOnMainSite } from "./helpers";
 import { beginHostedEdit, hostGateway, submitHosted } from "../src/hosting";
 import { claim, pendingSubmissionOf, stamp } from "../src/review";
 import { getCard, upsertCard } from "../src/cards";
@@ -29,7 +29,8 @@ async function author(roleId: string, f: Parameters<typeof role>[0] = { roleId }
   const pending = async () => (await pendingSubmissionOf(env.DB, (await getCard(env.DB, roleId, "harbor"))!.id))!;
   const approve = async () => {
     const s = await pending();
-    for (const reviewer of s.kind === "first" ? ["a", "b"] : ["c"]) {
+    for (const account of s.kind === "first" ? [9959001, 9959002] : [9959003]) {
+      const reviewer = await makeAdultReviewer(account);
       await claim(env.DB, s.id, reviewer, Date.now());
       if ((await stamp(env.DB, { submissionId: s.id, memberId: reviewer, verdict: "approve", note: "", now: Date.now() })).submission.status !== "pending") break;
     }

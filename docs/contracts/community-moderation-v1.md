@@ -58,3 +58,13 @@ HearthRoom 首頁與手機帳號選單統一使用「社群管理」入口，顯
 HTTP／MCP：本次修正既有社群站務介面，沿用上述不適用作者 MCP 的決策；Provider API、MCP、Moonloom 及返點結算均未修改。
 
 可觀測性：Worker 只擴充既有管理讀取 projection，不增加寫入路徑或權限分支。沿用 `hearthroom_moderation_requests_total{operation="read",outcome="success"}` 和現有 featured 寫入路徑；不新增沒有額外診斷價值的計數器。發布以 CI、正式靜態資源、唯讀權限回應與 `/metrics` 驗證。
+
+## 2026-12-02 分級更正與重新審核
+
+真人審核員可從作品管理更正已發布、自己以外的卡片。審核詳情只在待審單由本人有效領取時顯示調整入口。呼叫 `POST /v1/moderation/cards/:id/rating` 時，詳情多帶 `reviewId`、`claimGeneration`。Worker 在寫入當下核對領取、卡片與年齡條件。作品管理保留原有 URL 與操作識別。已有 R18 分級或要設成 R18 的作品需要驗齡。升為 R18 時，受影響的普通待審單會放回未驗齡審核員的領取，防止舊頁繼續定案。改判單沿用改判發起人與接手規則。
+
+更正同時寫入卡片分級、上架版本、分級下限和稽核。低於下限的待審單與保存版本一併提級，問卷原答保留。重試相同操作識別會讀回原本結果。作者可以在編輯器讀到分級下限；更正本身沒有通知。
+
+`POST /v1/moderation/cards/:id/reopen` 對已發布的舊同步卡也能開重審單，理由必填。舊卡的待審副本凍結當時的公開名稱、介紹、封面及標籤。匿名開場只有公開指紋吻合才納入。新發布版本或公開指紋變更會作廢對應舊單並清掉副本。舊同步卡可以更正分級或維持通過。停止公開走既有暫停公開傳播流程。
+
+兩項操作限站務內部，作者 MCP 與公開 CLI 不適用。`/metrics` 可讀 `hearthroom_rating_correction_total{operation="correct",outcome=…}` 的 applied、unchanged、denied、conflict、error，以及 `hearthroom_review_reopens_total{operation="open_public",outcome="success"}`。重審失敗沿用 operation=open 的 denied、conflict、error。兩個 counter 的標籤均不含卡片或成員識別。

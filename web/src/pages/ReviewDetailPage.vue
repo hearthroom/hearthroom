@@ -48,8 +48,9 @@ import { REVIEW_REASONS, reasonKey } from '@/lib/review-reasons';
 import { REVIEW_DECISION_MARKS } from '../../../shared/review-reasons';
 import { submissionTypeKey, submissionTypeOf } from '@/lib/review-type';
 import ReviewLengthExemptionControl from '@/components/ReviewLengthExemptionControl.vue';
-import { ratingLocale } from "@/lib/rating";
-import { RATING_OTHER, RATING_TOPICS } from "../../../shared/content-rating";
+import { ratingLocale, ratingName } from "@/lib/rating";
+import RatingCorrection from "@/components/RatingCorrection.vue";
+import { evaluateRating, RATING_OTHER, RATING_TOPICS } from "../../../shared/content-rating";
 import { OPENING_ALLOW, OPENING_SANDBOX, createFrameSizer, openingSrcdoc, parseOpeningMessage } from "stage-common/opening-page";
 import { openingModeOf, ruleSetFromAuthorAsset } from "@/lib/regex-rules";
 
@@ -260,6 +261,40 @@ async function saveTags() {
     tagsBusy.value = false;
   }
 }
+const ratingCorrection = computed(() => data.value?.ratingCorrection ?? null);
+const ratingAdjusted = computed(() => ratingCorrection.value?.adjusted === true);
+const ratingDifference = computed(() => {
+  const submission = data.value?.submission;
+  if (!ratingAdjusted.value || !submission?.rating || !submission.ratingAnswers) return null;
+  try {
+    const original = evaluateRating(submission.ratingAnswers).rating;
+    if (original === submission.rating) return null;
+    return { from: ratingName(original, String(locale.value)), to: ratingName(submission.rating, String(locale.value)) };
+  } catch { return null; }
+});
+const ratingOpen = ref(false);
+const ratingOpened = ref(false);
+const ratingReasonFocused = ref(false);
+const ratingSummary = ref<HTMLButtonElement>();
+const ratingForm = ref<InstanceType<typeof RatingCorrection>>();
+let ratingOpener: HTMLElement | null = null;
+watch(id, () => { ratingOpen.value = false; ratingOpened.value = false; ratingReasonFocused.value = false; ratingOpener = null; });
+async function openRating(event: MouseEvent) {
+  ratingOpener = event.currentTarget as HTMLElement;
+  section.value = "rating";
+  ratingOpen.value = true;
+  ratingOpened.value = true;
+  await nextTick();
+  ratingForm.value?.focusRating();
+}
+async function toggleRating(event: MouseEvent) {
+  if (!ratingOpen.value) return openRating(event);
+  ratingOpen.value = false;
+  ratingReasonFocused.value = false;
+  await nextTick();
+  if (ratingOpener?.isConnected) ratingOpener.focus();
+  else ratingSummary.value?.focus();
+}
 const decided = computed(() => !!data.value && data.value.submission.status !== "pending");
 
 /** 字數：伺服器算的那一份；partial（同步開的重審單）沒有，就是「無法計算」，不當成達標也不當成未達標 */
@@ -281,7 +316,8 @@ const holdReason = ref("");
 const reopen = computed(() => !!data.value?.submission.reopen);
 const submissionType = computed(() => (data.value ? submissionTypeOf({ ...data.value.submission, reopen: reopen.value }) : "first"));
 const manager = computed(() => !!data.value?.submission.manager);
-const rejectLocked = computed(() => reopen.value && !manager.value);
+const publicReopen = computed(() => data.value?.submission.reopenSource === "public");
+const rejectLocked = computed(() => reopen.value && (publicReopen.value || !manager.value));
 const withdrawOpen = ref(false);
 const withdrawReason = ref("");
 const withdrawError = ref("");
@@ -1086,12 +1122,18 @@ onMounted(() => { void load(); });
           <ReviewAuthorProfile v-if="data.authorProfile" :submission-id="data.submission.id" :profile="data.authorProfile" :manager="manager"
             :can-mark="claimedByMe && !decided" @changed="data.authorProfile = $event" @batched="load" />
           <!-- 作者的分級放最上面：審核人第一件事就是對照內容跟它符不符；問卷在「分級問卷」分頁 -->
-          <p class="rating">
-            {{ $t("review.rating.declared") }}
+          <div class="rating">
+            <span>{{ $t(ratingAdjusted ? "review.rating.current" : "review.rating.declared") }}</span>
             <RatingMark v-if="data.submission.rating" :rating="data.submission.rating" variant="chip" />
             <strong v-else>{{ $t("review.rating.sfw") }}</strong>
-            · {{ $t("review.rating.hint") }}
-          </p>
+            <span v-if="ratingAdjusted" class="chip rating__adjusted">{{ $t("review.rating.adjustedChip") }}</span>
+            <template v-else>
+              <span v-if="ratingCorrection || !publicReopen">· {{ $t(ratingCorrection ? (publicReopen ? "review.rating.hintPublic" : "review.rating.hintAdjust") : "review.rating.hint") }}</span>
+              <span v-if="ratingCorrection" class="rating__action">
+                <button class="btn btn--sm" type="button" data-adjust-rating :disabled="busy" @click="openRating">{{ $t("review.rating.adjust") }}</button>
+              </span>
+            </template>
+          </div>
           <!-- 冷凍並討論：放在卡名下面，進來第一眼就看得到為什麼不能決定、誰能解凍 -->
           <div v-if="hold" class="hold" role="status" data-hold-notice>
             <p class="hold__text">{{ hold.byMe ? $t("review.hold.noticeMine") : $t("review.hold.noticeOther", { name: hold.holder || $t("review.hold.someone") }) }}</p>
@@ -1284,8 +1326,24 @@ onMounted(() => { void load(); });
       </section>
 
       <section v-show="section === 'rating'" class="pane panel" data-rating-answers>
+        <div v-if="ratingCorrection && data.submission.claimGeneration" class="rating-edit">
+          <button ref="ratingSummary" class="btn rating-edit__summary" type="button" :disabled="busy" :aria-expanded="ratingOpen" aria-controls="review-rating-form" data-rating-toggle @click="toggleRating">
+            <strong>{{ $t("review.rating.adjust") }}</strong>
+            <span class="rating-edit__support">
+              <span class="subtle">{{ $t("review.rating.adjustSummaryHint") }}</span>
+              <svg class="rating-edit__chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+            </span>
+          </button>
+          <div v-show="ratingOpen" id="review-rating-form">
+            <RatingCorrection v-if="ratingOpened" :key="data.submission.id" ref="ratingForm"
+              :card="ratingCorrection" :token="token" :disabled="busy"
+              :review="{ id: data.submission.id, generation: data.submission.claimGeneration, hasPublishedVersion: ratingCorrection.hasPublishedVersion, reload: load }"
+              @busy="v => busy = v" @reason-focus="v => ratingReasonFocused = v" />
+          </div>
+        </div>
         <template v-if="data.submission.rating && data.submission.ratingAnswers">
           <RatingMark :rating="data.submission.rating" :descriptors="data.submission.ratingDescriptors ?? []" />
+          <p v-if="ratingDifference" class="subtle small-note" data-rating-difference>{{ $t("review.rating.changedLine", ratingDifference) }}</p>
           <p class="subtle small-note">{{ $t("review.rating.answersHint") }}</p>
           <dl class="answers">
             <template v-for="row in ratingRows" :key="row.id">
@@ -1573,7 +1631,7 @@ onMounted(() => { void load(); });
           </div>
           <ReviewAuthorNoteGuard v-if="noteGuard?.at === 'top'" :hits="noteGuard.hits" :final="noteGuard.final" />
           <p v-if="hold" class="notice blocked" data-hold-blocked>{{ $t("review.hold.decideBlocked") }}</p>
-          <p v-else-if="rejectLocked && claimedByMe" class="subtle" data-reject-locked>{{ $t("review.reopen.rejectManager") }}</p>
+          <p v-else-if="rejectLocked && claimedByMe" class="subtle" data-reject-locked>{{ $t(publicReopen ? "review.reopen.frozenDecide" : "review.reopen.rejectManager") }}</p>
           <p v-if="approveBlocked" id="approve-blocked" class="notice blocked" data-approve-blocked>{{ $t("review.decide.approveBlocked", { total: lengthParams.total, gap: lengthParams.remaining }) }}</p>
           <p v-else-if="!length && !decided" id="approve-blocked" class="subtle">{{ $t("review.decide.lengthUnknown") }}</p>
           <!-- 已經有人蓋過的章（舊單或需要兩章時）。駁回說明可能很長：不能塞進固定高度的 chip -->
@@ -1603,9 +1661,9 @@ onMounted(() => { void load(); });
             <label class="choice" :class="{ 'choice--on': choice === 'approve', 'choice--off': approveBlocked || !claimedByMe || !!hold }">
               <input v-model="choice" type="radio" name="decide" value="approve" :disabled="busy || !claimedByMe || !!hold || approveBlocked" />
               <span class="choice__name">{{ $t(reopen ? "review.action.keep" : "reviewV2.decide.approve") }}<span v-if="aiFirst && aiVerdict === 'approve'" class="chip choice__ai" data-ai-option>{{ $t("reviewAi.first.optionChip") }}</span></span>
-              <span class="choice__hint">{{ approveBlocked ? $t("reviewV2.decide.lengthGap", { gap: lengthParams.remaining }, Number(data.detail.reviewLength?.remaining ?? 0)) : !claimedByMe ? $t("reviewV2.decide.claimFirst") : $t("reviewV2.decide.approveHint") }}</span>
+              <span class="choice__hint">{{ approveBlocked ? $t("reviewV2.decide.lengthGap", { gap: lengthParams.remaining }, Number(data.detail.reviewLength?.remaining ?? 0)) : !claimedByMe ? $t("reviewV2.decide.claimFirst") : $t(reopen ? "review.reopen.keepBody" : "reviewV2.decide.approveHint") }}</span>
             </label>
-            <label v-if="!flip" class="choice" :class="{ 'choice--on': choice === 'reject', 'choice--off': !claimedByMe || !!hold || rejectLocked }">
+            <label v-if="!flip && !publicReopen" class="choice" :class="{ 'choice--on': choice === 'reject', 'choice--off': !claimedByMe || !!hold || rejectLocked }">
               <input v-model="choice" type="radio" name="decide" value="reject" :disabled="busy || !claimedByMe || !!hold || rejectLocked" />
               <span class="choice__name">{{ $t("reviewV2.decide.reject") }}<span v-if="aiFirst && aiVerdict === 'reject'" class="chip choice__ai" data-ai-option>{{ $t("reviewAi.first.optionChip") }}</span></span>
               <span class="choice__hint">{{ !claimedByMe ? $t("reviewV2.decide.claimFirst") : $t("reviewV2.decide.rejectHint") }}</span>
@@ -1680,7 +1738,7 @@ onMounted(() => { void load(); });
           <div class="verdict__acts">
             <button type="button" class="btn btn--ghost verdict__back" @click="backToRead">← {{ $t("review.decide.backToRead") }}</button>
             <template v-if="reopen">
-              <button v-if="choice === 'reject'" class="btn btn--danger btn--lg verdict__btn" :disabled="busy || decided || !claimedByMe || !!hold || rejectLocked || !rejectReady" data-submit-reject @click="stampReopen('reject')">{{ busy ? $t("review.decide.submitting") : $t("review.action.reject") }}</button>
+              <button v-if="choice === 'reject' && !publicReopen" class="btn btn--danger btn--lg verdict__btn" :disabled="busy || decided || !claimedByMe || !!hold || rejectLocked || !rejectReady" data-submit-reject @click="stampReopen('reject')">{{ busy ? $t("review.decide.submitting") : $t("review.action.reject") }}</button>
               <button v-else class="btn btn--primary btn--lg verdict__btn" :disabled="busy || decided || !claimedByMe || !!hold || choice !== 'approve'" data-submit-approve @click="stampReopen('approve')">{{ busy ? $t("review.decide.submitting") : $t("review.action.keep") }}</button>
             </template>
             <template v-else>
@@ -1697,7 +1755,7 @@ onMounted(() => { void load(); });
     </div>
 
     <!-- 手機底部固定列：試玩與前往決定。只在還能決定、決定區還沒進畫面時出現；打字時也收起，免得蓋住說明欄 -->
-    <div v-if="data && doc && !loading && canDecide && !decideVisible && !noteFocused" class="dock">
+    <div v-if="data && doc && !loading && canDecide && !decideVisible && !noteFocused && !ratingReasonFocused" class="dock">
       <RouterLink class="btn btn--lg dock__play" :to="lp(`/play/${data.card.id}?review=${encodeURIComponent(id)}`)" target="_blank">{{ $t("review.action.play") }}</RouterLink>
       <button type="button" class="btn btn--primary btn--lg dock__main" @click="goDecide">{{ $t("review.action.toDecide") }}</button>
     </div>
@@ -1925,6 +1983,16 @@ onMounted(() => { void load(); });
 .record__note { max-height: 240px; overflow-y: auto; font-size: 13px; }
 .chip--reject { background: color-mix(in srgb, var(--danger) 12%, var(--surface)); color: var(--danger); }
 .rating { margin: 6px 0 0; font-size: 13px; color: var(--text-2); display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.rating-edit { display: grid; gap: var(--s-3); margin-bottom: var(--s-4); padding-bottom: var(--s-3); border-bottom: 1px solid var(--line); }
+.rating-edit__summary { width: 100%; height: auto; min-height: var(--h-md); padding-block: var(--s-2); gap: var(--s-2); justify-content: space-between; text-align: start; white-space: normal; }
+.rating__adjusted { border: 1px solid var(--border); }
+.rating-edit__support { display: inline-flex; align-items: center; gap: var(--s-2); text-align: end; }
+.rating-edit__chevron { flex: none; width: 16px; height: 16px; transition: transform var(--dur) var(--ease); }
+.rating-edit__summary[aria-expanded="true"] .rating-edit__chevron { transform: rotate(180deg); }
+@media (max-width: 760px) {
+  .rating__action { flex-basis: 100%; }
+  .rating__action .btn, .rating-edit__summary { min-height: var(--h-lg); }
+}
 .answers { display: grid; grid-template-columns: max-content 1fr; gap: 10px var(--s-4); margin: 0; font-size: 14px; line-height: 1.5; }
 .answers dt { color: var(--text-2); }
 .answers dd { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

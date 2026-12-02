@@ -722,6 +722,10 @@ export interface ReviewHold { holder: string; at: number; byMe: boolean; canRele
 /** 送審當下本站替這張單存的整份設定（快照）。作者身分不在快照裡，另放在 author。partial＝同步開的重審單，只有公開資料。 */
 export interface ReviewDetail {
   coverMark?: ReviewerCoverState & { canMark: boolean };
+  ratingCorrection?: {
+    id: string; cardNumber: number; name: string; rating: Rating | null; ratingFloor: Rating | null;
+    hasPublishedVersion: boolean; adjusted: boolean;
+  } | null;
   submission: {
     lengthExempt?:boolean;
     id: string; kind: "first" | "re"; status: string; contentHash: string; submittedAt: number;
@@ -737,7 +741,7 @@ export interface ReviewDetail {
     claimGeneration?: string; required: number;
     hold?: ReviewHold | null;
     /** 重新審核：已發布的卡回到待審；reopenReason 是發起理由（只給審核員） */
-    reopen?: boolean; reopenReason?: string;
+    reopen?: boolean; reopenReason?: string; reopenSource?: "sealed" | "public";
     /** mine＝我蓋的那一章；舊版伺服器不帶 */
     /** finalSource：兩段式定案實際記下的來源（只在我蓋的那一章；無 AI 對照但 AI 剛好判完會記成 modified；舊的定案可能是 blind） */
     stamps: { verdict: "approve" | "reject"; note: string; at: number; mine?: boolean; finalSource?: ReviewFinalSource | null }[];

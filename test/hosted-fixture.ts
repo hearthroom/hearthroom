@@ -1,3 +1,4 @@
+import {makeAdultReviewer} from './helpers';
 import {restoreLegacyPolicyFixture} from './work-policy-fixture';
 import {env} from 'cloudflare:test';
 import {hostGateway} from '../src/hosting';
@@ -31,9 +32,10 @@ export async function approveFixtureResponse(response:Response):Promise<Response
  const data=await response.clone().json() as {versionId?:string};
  if(!data.versionId)return response;
  const sub=await env.DB.prepare("SELECT s.id FROM review_submissions s JOIN hosting_versions v ON v.submission_id=s.id WHERE v.version_id=? AND s.status='pending'").bind(data.versionId).first<{id:string}>();
- if(sub)for(const reviewer of ['fixture-reviewer-one','fixture-reviewer-two']){
+ if(sub)for(const account of [9959001,9959002]){
   const pending=await env.DB.prepare("SELECT status FROM review_submissions WHERE id=?").bind(sub.id).first<{status:string}>();
   if(pending?.status!=='pending')break;
+  const reviewer=await makeAdultReviewer(account);
   await claim(env.DB,sub.id,reviewer,Date.now());await stamp(env.DB,{submissionId:sub.id,memberId:reviewer,verdict:'approve',note:'',now:Date.now()},env);
  }
  return response;

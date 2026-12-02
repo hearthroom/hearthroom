@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { requireReviewer, reviewerRole } from "./members";
 import { bumpOp } from "./ops-metrics";
-import { getSubmission, type SubmissionRow } from "./review";
+import { PUBLIC_REOPEN_SOURCE, getSubmission, type SubmissionRow } from "./review";
 import { currentCriteria, setCurrentCriteria, AI_FLAGS, AI_HANDOFF_CAUSES, AI_HANDOFF_REASONS, AI_REASONS, AI_VERDICTS, aiCardInput, aiOpeningText, aiPhaseOf, aiReadPhase, aiReport, aiSubmissionMeta, AI_BACKFILL_WINDOW_MS, canReveal, parseSuggestion, saveSuggestion, suggestionsOf, UNSURE_REASON_ERROR } from "./review-ai";
 import { loadSnapshot } from "./review-snapshot";
 import { originalityReport } from "./originality";
@@ -77,7 +77,7 @@ reviewAiRoutes.get("/v1/review-ai/queue", (c) => counted(c, "queue", async () =>
   const limit = Math.min(Math.max(Math.floor(Number(c.req.query("limit") ?? 50)) || 50, 1), 200);
   const now = Date.now();
   const where = `FROM review_submissions s
-    WHERE (s.status='pending' OR (?1='recent' AND s.status IN ('approved','rejected'))) AND s.flip_of IS NULL
+    WHERE (s.status='pending' OR (?1='recent' AND s.status IN ('approved','rejected'))) AND s.flip_of IS NULL AND s.reopen_of IS NOT '${PUBLIC_REOPEN_SOURCE}'
       AND (?1='pending' OR s.submitted_at>=?2)
       AND (?3=0 OR NOT EXISTS (SELECT 1 FROM review_ai_suggestions a WHERE a.submission_id=s.id AND a.agent_member_id=?4 AND a.verdict IS NOT NULL AND (?5 IS NULL OR a.criteria_version=?5)))`;
   const args = [scope, now - AI_BACKFILL_WINDOW_MS, unshadowed ? 1 : 0, agent.id, criteria];
@@ -148,6 +148,7 @@ async function aiUpdateDiff(env: Env, s: SubmissionRow, cacheSummary = true) {
 }
 
 async function readContent(env: Env, s: SubmissionRow): Promise<Record<string, unknown>> {
+  if (s.reopen_of === PUBLIC_REOPEN_SOURCE) throw new HttpError(404, "content_unavailable");
   if (s.status === "pending") {
     const snap = await loadSnapshot(env.DB, s.id);
     if (snap && !snap.slim && !snap.partial) return snap;

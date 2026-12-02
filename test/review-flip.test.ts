@@ -183,6 +183,9 @@ describe("改判為通過：發起", () => {
     const { id } = (await res.json()) as { id: string };
     generations.set(id + "rev-a", (await env.DB.prepare("SELECT claim_generation FROM review_submissions WHERE id=?").bind(id).first<{ claim_generation: string }>())!.claim_generation);
     expect((await rate("R")).status).toBe(200);
+    // 模擬升級前已通過入口檢查、升級後才抵達 D1 的定案寫入。
+    await expect(env.DB.prepare("INSERT INTO review_stamps(submission_id,member_id,verdict,note,created_at,claim_generation) VALUES(?,?,'approve','',?,?)")
+      .bind(id,"member-20001",Date.now(),generations.get(id+"rev-a")!).run()).rejects.toThrow("age_verification_required");
     expect(await code(await approveTwoStage(id, "rev-a"))).toBe("age_verification_required");
     expect((await queue("mgr")).find((item) => item.id === id)?.flip.canTakeOver).toBe(true);
     await env.DB.prepare("UPDATE members SET age_verified_at=? WHERE id='member-20001'").bind(Date.now()).run();

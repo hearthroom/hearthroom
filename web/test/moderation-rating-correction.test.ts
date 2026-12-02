@@ -1,4 +1,4 @@
-// 作品管理「更正分級」（管理員直接生效，owner 2026-11-24；UI 稿 ui-rating-correction.md v15：含只鎖定分級下限）
+// 作品管理「更正分級」及分級下限。
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { createApp, nextTick, reactive, type App } from 'vue';
 import { createPinia } from 'pinia';
@@ -14,8 +14,9 @@ import Page from '../src/pages/ModerationPage.vue';
 let session:{me:{accountNumId:number}|null;accessToken:()=>Promise<string>};
 let reviewer:typeof mock.reviewer;
 let app:App,el:HTMLElement;
+let canCorrectRating=true;
 let rating='PG15',floor:string|null=null,events:{action:string;reason:string;beforeValue:string;afterValue:string;at:number}[]=[];
-const detail=()=>({card:{id:'card1',provider:'harbor',name:'Sample card',tags:[],status:'approved',boardHidden:false,publicBlocked:false,version:'v1',featured:false,rating,cardNumber:100021,ratingFloor:floor},cases:[],events,reviews:[]});
+const detail=()=>({card:{id:'card1',provider:'harbor',name:'Sample card',tags:[],status:'approved',boardHidden:false,publicBlocked:false,version:'v1',featured:false,rating,cardNumber:100021,ratingFloor:floor,canCorrectRating},cases:[],events,reviews:[]});
 const $=<T extends Element=HTMLElement>(s:string)=>el.querySelector<T>(s);
 const flush=async()=>{for(let i=0;i<6;i++)await nextTick();};
 function input(sel:string,value:string){const x=$<HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement>(sel)!;x.value=value;x.dispatchEvent(new Event(x instanceof HTMLSelectElement?'change':'input'));}
@@ -26,7 +27,7 @@ async function open(){
 async function chooseRating(){input('#case-action','rating');await flush();}
 const posts=()=>mock.request.mock.calls.filter(c=>String(c[0]).endsWith('/rating'));
 beforeEach(async()=>{
- rating='PG15';floor=null;events=[];
+ rating='PG15';floor=null;events=[];canCorrectRating=true;
  session=reactive({accessToken:async()=>'manager',me:{accountNumId:2}});
  reviewer=reactive({...mock.reviewer,role:'manager'});
  mock.request.mockImplementation(async(path:string,_t:string,body?:{rating:string;reason:string})=>{
@@ -46,11 +47,17 @@ beforeEach(async()=>{
 });
 afterEach(()=>{app?.unmount();el?.remove();vi.clearAllMocks();});
 
-it('is not offered to reviewers who are not managers',async()=>{
+it('offers rating correction to ordinary reviewers when the card permits it',async()=>{
  reviewer.role='reviewer';await flush();
  await open();
- const values=[...$<HTMLSelectElement>('#case-action')!.options].map(o=>o.value);
- expect(values).not.toContain('rating');
+ expect([...$<HTMLSelectElement>('#case-action')!.options].map(o=>o.value)).toContain('rating');
+ await chooseRating();
+ expect($('[data-rating-correction]')).not.toBeNull();
+});
+it('hides rating correction when the card belongs to the reviewer',async()=>{
+ canCorrectRating=false;
+ await open();
+ expect([...$<HTMLSelectElement>('#case-action')!.options].map(o=>o.value)).not.toContain('rating');
  expect($('[data-rating-correction]')).toBeNull();
 });
 

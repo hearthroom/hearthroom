@@ -1,3 +1,4 @@
+import { isRatingClaimActive } from "./rating-correction";
 import {setCardCommentPin} from './card-comment-pin';
 import {parseCountryRegion, updateCountryRegion} from './country-region';
 import { promoCampaign, promoRoutes } from './promo-attribution';
@@ -120,11 +121,11 @@ import { weeklyLimitAt, weeklyUsageForMember, openPack, needsFirstRegistration }
 import { hashDeviceToken, recordRewardDevice, trimRewardDevices } from "./reward-device";
 import {
   CLAIM_TTL_MS, STAMPS_REQUIRED, NOT_WITHDRAWING, assertReviewNotWithdrawn, claimIsLive, claim as claimSubmission, getSubmission, hasStamped, listQueue, queueCounts,
-  release as releaseSubmission, stamp as stampSubmission, FLIP_HIDDEN, REVIEW_NOTE_MAX, submissionHistory, recordReviewLengthStatement, hold as holdSubmission, unhold as unholdSubmission, holdOf, reopenCard, withdrawReopen, recordReviewCountsStatement, reviewCounts,
+  release as releaseSubmission, stamp as stampSubmission, FLIP_HIDDEN, REVIEW_NOTE_MAX, submissionHistory, recordReviewLengthStatement, hold as holdSubmission, unhold as unholdSubmission, holdOf, reopenCard, PUBLIC_REOPEN_SOURCE, withdrawReopen, recordReviewCountsStatement, reviewCounts,
 } from "./review";
 import { authorCards, reviewAuthor, submissionType } from "./review-author";
 import { isAdult, setCardFeatured } from "./cards";
-import { loadSnapshot } from "./review-snapshot";
+import { loadSnapshot, type PublicReopenSnapshot } from "./review-snapshot";
 import { purgeRetainedSnapshots, retainedUntil } from "./review";
 import { originalityReport } from "./originality";
 import { dropBatch, dropSubmission, groupItems, groupSubmissionIds, isDropped, listDropped, restoreBatch, restoreSubmission, type DroppedFilter, type GroupScope } from "./review-drop";
@@ -2308,11 +2309,6 @@ app.post("/v1/review/restore-batch", async (c) => {
 
 app.post("/v1/review/:id/claim", async (c) => {
   const member = await requireReviewer(c);
-  // 審核人也是人：宣告為成人內容的單，要驗過年齡才能領。看的是驗證，不是展示開關——審核是職責，不是偏好。
-  const pending = await getSubmission(c.env.DB, c.req.param("id"));
-  if (pending.rating === "R" && (await memberNsfw(c.env.DB, member.id)).ageVerifiedAt === null) {
-    throw new HttpError(403, "age_verification_required");
-  }
   const s = await claimSubmission(c.env.DB, c.req.param("id"), member.id, Date.now());
   note(c, { event: "review_claim", subject: s.source_role_id });
   return c.json({ id: s.id, claimedAt: s.claimed_at, generation:s.claim_generation });
@@ -2389,16 +2385,18 @@ app.post("/v1/review/:id/hold", async (c) => {
  * 規則見 src/review.ts reopenCard／withdrawReopen；決定走一般的 stamp（重審單另有分支）。
  */
 app.post("/v1/moderation/cards/:id/reopen", async (c) => {
-  const member = await requireReviewer(c);
-  const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown };
   try {
-    const result = await reopenCard(c.env.DB, { cardId: c.req.param("id"), memberId: member.id, reason: typeof body.reason === "string" ? body.reason : "", now: Date.now() });
+    const member = await requireReviewer(c);
+    const body = (await c.req.json<{ reason?: unknown }>().catch(() => null)) ?? {};
+    const { id, source } = await reopenCard(c.env, { cardId: c.req.param("id"), memberId: member.id, reason: typeof body.reason === "string" ? body.reason : "", now: Date.now() });
     await bumpOp(c.env.DB, "review_reopen", "open", "success");
+    if (source === "public") await bumpOp(c.env.DB, "review_reopen", "open_public", "success");
     note(c, { event: "review_reopen", detail: "open" });
     queuePush(c);
-    return c.json(result, 201, { "Cache-Control": "private, no-store" });
+    return c.json({ id }, 201, { "Cache-Control": "private, no-store" });
   } catch (error) {
-    if (error instanceof HttpError) await bumpOp(c.env.DB, "review_reopen", "open", error.status === 409 ? "conflict" : "denied");
+    const outcome = error instanceof HttpError && error.status < 500 ? (error.status === 409 ? "conflict" : "denied") : "error";
+    await bumpOp(c.env.DB, "review_reopen", "open", outcome);
     throw error;
   }
 });
@@ -2493,17 +2491,16 @@ async function versionMeta(db: D1Database, submissionId: string): Promise<{ tags
   return { tags: JSON.parse(row.tags) as string[], fandom: row.fandom ?? "", ...(row.fandom_qid ? { fandomId: row.fandom_qid } : {}) };
 }
 
-/** 定案後的審核頁內容：只放登記的公開欄位，不帶作者（盲審），跟重審的 partial 同一個形狀。 */
-function closedDetail(card: ReturnType<typeof toCard>, contentHash: string) {
+/** 審核頁的公開欄位投影。 */
+function publicReviewDetail(card: Pick<ReturnType<typeof toCard>, "name" | "summary" | "avatarUrl" | "backgroundUrl" | "tags">, contentHash: string, welcome = "") {
   return {
     partial: true,
-    closed: true,
     document: {
       roleName: card.name, roleDesc: card.summary,
       roleAvatar: card.avatarUrl ?? "", roleBackground: card.backgroundUrl ?? "", roleTag: JSON.stringify(card.tags),
       userName: "", roleDetailDesc: "", roleType: "", roleSex: "", roleSpeech: "", language: "", talkExample: "", roleOutputContract: "",
     },
-    greetings: { welcome: "", alternates: [], prologue: [] },
+    greetings: { welcome, alternates: [], prologue: [] },
     worldbook: null, worldbookAvailable: false,
     authorAsset: { rules: [], mountTrigger: "", mountLayer: "", pageMode: "classic", status: "", version: 0 },
     hashes: { card: "", welcome: "", worldbook: "", authorAsset: "", content: contentHash },
@@ -2632,6 +2629,17 @@ app.get("/v1/review/:id/detail", async (c) => {
   const retainUntil = s.status === 'pending' ? null : await retainedUntil(c.env.DB, s.id, Date.now());
   // 已定案、保留期過了：快照即使排程還沒刪掉也不再給
   let detail = s.status === 'pending' || retainUntil ? await loadSnapshot(c.env.DB, s.id) : null;
+  const publicReopen = s.reopen_of === PUBLIC_REOPEN_SOURCE;
+  if (publicReopen && s.status === "pending") {
+    const snapshot = detail?.publicReopen as PublicReopenSnapshot | undefined;
+    if (!snapshot) throw new HttpError(404, "snapshot not found");
+    const card = {
+      name: pickLocale(JSON.parse(snapshot.names), lang(c)),
+      summary: pickLocale(JSON.parse(snapshot.summaries), lang(c)),
+      avatarUrl: snapshot.cover, backgroundUrl: snapshot.cover, tags: JSON.parse(snapshot.tags) as string[],
+    };
+    detail = publicReviewDetail(card, s.content_hash, snapshot.welcome);
+  }
   // 本站只留了查重原文：完整設定向 Harbor 讀作者送審的那一版。定案後只在保留期內讀（owner 2026-11-24：
   // 審核員要能回頭複核與仲裁；7 天，與 AI 不一致未仲裁最長 14 天），過期只給公開資料
   if (detail?.slim) detail = s.status === 'pending' || retainUntil ? await upstream.readSealedForReview(c.env, s.source_role_id, s.provider as ProviderId).catch((e) => { if (s.status === 'pending') throw e; return null; }) : null;
@@ -2639,6 +2647,9 @@ app.get("/v1/review/:id/detail", async (c) => {
     // 定案時快照已刪（本站不留私有設定）：回頭看的審核人只拿得到社群登記的公開資料。
     const row = await getCard(c.env.DB, String(s.card_id));
     if (!row) throw new HttpError(404, 'card not found');
+    if (publicReopen && row.rating === "R" && (await memberNsfw(c.env.DB, member.id)).ageVerifiedAt === null) {
+      throw new HttpError(403, "age_verification_required");
+    }
     const card = toCard(row, lang(c));
     const version=await c.env.DB.prepare('SELECT public_role FROM hosting_versions WHERE submission_id=?').bind(s.id).first<{public_role:string}>();
     if(version){
@@ -2646,7 +2657,7 @@ app.get("/v1/review/:id/detail", async (c) => {
      card.name=pickLocale(publicRole.names,lang(c));card.summary=pickLocale(publicRole.summaries,lang(c));
      card.tags=publicRole.tags;card.backgroundUrl=publicRole.backgroundUrl??publicRole.avatarUrl??null;
     }
-    detail = closedDetail(card, s.content_hash);
+    detail = { ...publicReviewDetail(card, s.content_hash), closed: true };
   }
   if(!detail&&s.content_hash.startsWith('version:'))throw new HttpError(404,'snapshot not found');
   if (!detail) {
@@ -2674,6 +2685,16 @@ app.get("/v1/review/:id/detail", async (c) => {
   }
   // 作者另外從卡片登記列給（reviewAuthor），審核單種類都一樣；快照裡的不用
   delete detail.authorNumId;
+  const ratingCard = s.status === "pending" && !stampedByMe && s.claimed_by === member.id &&
+    await isRatingClaimActive(c.env.DB, s.card_id, member.id, { reviewId: s.id, generation: s.claim_generation }, Date.now())
+    ? await c.env.DB.prepare("SELECT c.names,c.rating,c.status,c.approved_version_id,f.rating AS rating_floor,f.set_at AS floor_set_at FROM cards c LEFT JOIN review_rating_floors f ON f.card_id=c.id WHERE c.id=?").bind(s.card_id).first<{ names: string; rating: string | null; status: string; approved_version_id: string | null; rating_floor: string | null; floor_set_at: number | null }>()
+    : null;
+  const ratingCorrection = ratingCard ? {
+    id: String(s.card_id), cardNumber: Number(s.card_id), name: pickLocale(JSON.parse(ratingCard.names), lang(c)),
+    rating: ratingCard.rating, ratingFloor: ratingCard.rating_floor,
+    hasPublishedVersion: !!ratingCard.approved_version_id || ratingCard.status === "approved",
+    adjusted: ratingCard.floor_set_at !== null && ratingCard.floor_set_at >= s.submitted_at,
+  } : null;
   const history = await submissionHistory(c.env.DB, s.id);
   // 我這一章是怎麼定案的（照 AI／改了 AI／無 AI 對照；舊資料可能是 blind）；只回給本人
   const myFinalSource = (await c.env.DB.prepare("SELECT final_source FROM review_events WHERE event_key=?").bind(`stamp:${s.id}:${member.id}`).first<{ final_source: string | null }>())?.final_source ?? null;
@@ -2692,7 +2713,7 @@ app.get("/v1/review/:id/detail", async (c) => {
         claimedByMe: s.claimed_by === member.id, stampedByMe, claimGeneration:s.claim_generation, required: STAMPS_REQUIRED[s.kind],
         hold: s.status === 'pending' ? await holdOf(c.env.DB, s.card_id, member.id) : null,
         // 重新審核：發起理由只給審核員看
-        ...(s.reopen_of ? { reopen: true, reopenReason: s.reopen_reason } : {}),
+        ...(s.reopen_of ? { reopen: true, reopenSource: publicReopen ? "public" : "sealed", reopenReason: s.reopen_reason } : {}),
         // 同一張卡第幾次送審、上一次的結果與說明：審核人不必靠記憶認出「被退後重送」的卡
         ...history,
         type: submissionType({ reopen_of: s.reopen_of, kind: s.kind, previous: history.previous?.status ?? null }),
@@ -2705,6 +2726,7 @@ app.get("/v1/review/:id/detail", async (c) => {
         // 駁回改判為通過：這張是改判單就帶改判說明；是駁回單就帶能不能改判、作者有沒有改稿重送
         ...(await flipDetail(c.env.DB, s, member.id)),
       },
+      ratingCorrection,
       // 審核人可能改過這一版的標籤（見 /v1/review/:id/tags）：審核頁看的是過審時會上榜的那一份
       card: { id: String(s.card_id), roleId: s.source_role_id, ...(await versionMeta(c.env.DB, s.id)) },
       coverMark: {

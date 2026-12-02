@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 作品管理「更正分級」（管理員，owner 2026-11-24；UI 稿 ui-rating-correction.md v13）。
+ * 作品管理與審核詳情共用的分級更正表單。
  *
  * 直接生效、不走提出→投票：改卡片、上架版本與待審單的分級，並把新分級鎖成分級下限
  * （作者之後送審不能低於它）。可升可降，下限跟著走；不通知作者。
@@ -11,7 +11,7 @@
  * 一次「嘗試」一個 operationId：失敗後按重試沿用同一個，伺服器靠它去重；改了分級或理由就換新的。
  * 成功後不重載清單（那會把選取清掉、看不到結果），改成頁內成功卡，並請頁面換上新的卡片詳情。
  */
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RATINGS, isRating, type Rating } from "../../../shared/content-rating";
 import { ApiError } from "@/lib/api";
@@ -20,8 +20,13 @@ import { moderationRequest, type CardHistory } from "@/lib/moderation";
 import { ratingName } from "@/lib/rating";
 import RatingMark from "./RatingMark.vue";
 
-const props = defineProps<{ card: CardHistory["card"]; token: () => Promise<string>; disabled?: boolean }>();
-const emit = defineEmits<{ busy: [value: boolean]; updated: [fresh: CardHistory]; again: [] }>();
+const props = defineProps<{
+  card: Pick<CardHistory["card"], "id" | "name" | "rating" | "ratingFloor" | "cardNumber">;
+  token: () => Promise<string>;
+  disabled?: boolean;
+  review?: { id: string; generation: string; hasPublishedVersion: boolean; reload: () => Promise<unknown> };
+}>();
+const emit = defineEmits<{ busy: [value: boolean]; updated: [fresh: CardHistory]; again: []; reasonFocus: [focused: boolean] }>();
 const { t, locale } = useI18n();
 
 const REASON_MAX = 500;
@@ -33,6 +38,9 @@ const busy = ref(false);
 const failed = ref("");
 const retryable = ref(false);
 const notice = ref("");
+const blockedRating = ref<Rating | null>(null);
+const doneElement = ref<HTMLElement>();
+const selectElement = ref<HTMLSelectElement>();
 const done = ref<{ from: Rating | null; to: Rating; lockOnly: boolean; floorFrom: Rating | null } | null>(null);
 let operation = crypto.randomUUID();
 let alive = true;
@@ -44,26 +52,48 @@ const sameRating = computed(() => !!next.value && next.value === current.value);
 // 分級一樣但下限不同（含沒有下限）：只鎖定下限；兩者都一樣才不需要動
 const lockOnly = computed(() => sameRating.value && floor.value !== next.value);
 const unchanged = computed(() => sameRating.value && floor.value === next.value);
-const canSubmit = computed(() => !busy.value && !props.disabled && !!next.value && !unchanged.value && !!reason.value.trim());
-const adult = computed(() => next.value === "R" && current.value !== "R");
+const canSubmit = computed(() => !busy.value && !props.disabled && !!next.value && next.value !== blockedRating.value && !unchanged.value && !!reason.value.trim());
+const firstReview = computed(() => props.review?.hasPublishedVersion === false);
+const adult = computed(() => !firstReview.value && next.value === "R" && current.value !== "R");
 
 // 作者動了分級或理由，就是新的一次嘗試（只看使用者的輸入；詳情重讀帶動的選單變化不算）
-function changed() { operation = crypto.randomUUID(); failed.value = ""; retryable.value = false; notice.value = ""; }
+function changed() {
+  operation = crypto.randomUUID();
+  if (next.value !== blockedRating.value) {
+    blockedRating.value = null;
+    failed.value = "";
+  }
+  retryable.value = false;
+  notice.value = "";
+}
 // 卡片詳情更新了（例如分級沒變時重讀），選單回到目前分級
 watch(current, (r) => { if (!done.value) next.value = r ?? ""; });
 watch(busy, (value) => emit("busy", value));
-onBeforeUnmount(() => { alive = false; if (ownConfirmation) settleConfirm(false); });
+onBeforeUnmount(() => {
+  alive = false;
+  if (busy.value) emit("busy", false);
+  emit("reasonFocus", false);
+  if (ownConfirmation) settleConfirm(false);
+});
+defineExpose({ focusRating: () => selectElement.value?.focus(), focusResult: () => doneElement.value?.focus() });
 
 function effects(to: Rating): string[] {
-  const list = [t("moderation.ratingCorrection.effect.floor", { to: name(to) }), t("moderation.ratingCorrection.effect.noNotice")];
+  const list = [
+    t(firstReview.value ? "review.rating.effectFloorFirst" : "moderation.ratingCorrection.effect.floor", { to: name(to) }),
+    t("moderation.ratingCorrection.effect.noNotice"),
+  ];
   // 只有限制級擋未成年人：進出限制級時「誰看得到」會變，這條最重要，放第一。其他分級之間沒有年齡門檻，
   // 降級不另寫誰看得到（稿 v18，PM 2026-11-24）；限制級改成非限制級才寫（PM 2026-11-26）
-  if (to === "R" && current.value !== "R") list.unshift(t("moderation.ratingCorrection.effect.hideMinors"));
-  else if (current.value === "R" && to !== "R") list.unshift(t("moderation.ratingCorrection.effect.showMore"));
+  if (to === "R" && !firstReview.value && current.value !== "R") list.unshift(t("moderation.ratingCorrection.effect.hideMinors"));
+  else if (!firstReview.value && current.value === "R" && to !== "R") list.unshift(t("moderation.ratingCorrection.effect.showMore"));
   return list;
 }
 
 async function refresh(access: string) {
+  if (props.review) {
+    await props.review.reload();
+    return;
+  }
   const fresh = await moderationRequest<CardHistory>(`/cards/${props.card.id}?lang=${locale.value}`, access);
   if (alive) emit("updated", fresh);
 }
@@ -72,7 +102,11 @@ async function send(to: Rating, from: Rating | null, floorFrom: Rating | null, t
   busy.value = true; failed.value = ""; retryable.value = false; notice.value = "";
   try {
     const access = await props.token(); if (!alive) return;
-    const result = await moderationRequest<{ before: { rating: string | null; floor?: string | null }; rating: string; lockOnly?: boolean }>(`/cards/${props.card.id}/rating`, access, { rating: to, reason: text, operationId: operation });
+    const review = props.review;
+    const result = await moderationRequest<{ before: { rating: string | null; floor?: string | null }; rating: string; lockOnly?: boolean }>(`/cards/${props.card.id}/rating`, access, {
+      rating: to, reason: text, operationId: operation,
+      ...(review ? { reviewId: review.id, claimGeneration: review.generation } : {}),
+    });
     if (!alive) return;
     // 結果照伺服器說的：表單可能過時（別人剛改過），以實際做了什麼為準
     const before = result.before ?? { rating: null };
@@ -84,6 +118,8 @@ async function send(to: Rating, from: Rating | null, floorFrom: Rating | null, t
     };
     operation = crypto.randomUUID();
     await refresh(access).catch(() => {});
+    await nextTick();
+    if (alive) doneElement.value?.focus();
   } catch (e) {
     if (!alive) return;
     const code = e instanceof ApiError ? e.code ?? "" : "";
@@ -93,7 +129,8 @@ async function send(to: Rating, from: Rating | null, floorFrom: Rating | null, t
       if (alive) notice.value = t("moderation.ratingCorrection.alreadyRated", { to: name(to) });
       return;
     }
-    const denied = ["review_manager_required", "moderation_self_review", "age_verification_required"].includes(code);
+    if (code === "age_verification_required") blockedRating.value = to;
+    const denied = ["review_rating_claim_required", "moderation_self_review", "age_verification_required", "not a reviewer", "agent_not_allowed"].includes(code);
     failed.value = denied ? (e as Error).message : t("moderation.ratingCorrection.failed");
     retryable.value = !denied;
   } finally {
@@ -131,15 +168,19 @@ function retry() {
   void send(next.value, current.value, floor.value, reason.value.trim());
 }
 
-function again() {
+async function again() {
   done.value = null; reason.value = ""; next.value = current.value ?? "";
-  emit("again");
+  changed();
+  if (props.review) {
+    await nextTick();
+    selectElement.value?.focus();
+  } else emit("again");
 }
 </script>
 
 <template>
   <section class="rc" data-rating-correction>
-    <div v-if="done" class="panel rc__done" role="status" data-rating-done>
+    <div v-if="done" ref="doneElement" class="panel rc__done" role="status" tabindex="-1" data-rating-done>
       <template v-if="done.lockOnly">
         <strong>{{ $t("moderation.ratingCorrection.lockDoneTitle") }}</strong>
         <p>{{ $t("moderation.ratingCorrection.ratingKept", { rating: name(done.to) }) }}</p>
@@ -151,10 +192,10 @@ function again() {
         <p>{{ $t("moderation.ratingCorrection.doneFloor", { to: name(done.to) }) }}</p>
       </template>
       <p class="subtle">{{ $t("moderation.ratingCorrection.doneNotice") }}</p>
-      <button type="button" class="btn" data-rating-again @click="again">{{ $t("moderation.ratingCorrection.again") }}</button>
+      <button type="button" class="btn" data-rating-again @click="again">{{ $t(review ? "review.rating.again" : "moderation.ratingCorrection.again") }}</button>
     </div>
     <template v-else>
-      <p class="subtle" data-rating-proposal>{{ lockOnly && next ? $t("moderation.ratingCorrection.lockProposal", { to: name(next) }) : $t("moderation.proposal.rating") }}</p>
+      <p class="subtle" data-rating-proposal>{{ lockOnly && next ? $t("moderation.ratingCorrection.lockProposal", { to: name(next) }) : $t(firstReview ? "review.rating.proposalFirst" : "moderation.proposal.rating") }}</p>
       <div class="rc__row">
         <span class="rc__pair">
           <span class="rc__label">{{ $t("moderation.ratingCorrection.current") }}</span>
@@ -168,7 +209,7 @@ function again() {
         </span>
         <span class="rc__arrow" aria-hidden="true">→</span>
         <label class="rc__label" for="rating-next">{{ $t("moderation.ratingCorrection.next") }}</label>
-        <select id="rating-next" v-model="next" class="input rc__select" :disabled="busy || disabled" data-rating-next @change="changed">
+        <select id="rating-next" ref="selectElement" v-model="next" class="input rc__select" :disabled="busy || disabled" data-rating-next @change="changed">
           <option v-if="!current" value="" disabled>{{ $t("moderation.ratingCorrection.pick") }}</option>
           <option v-for="r in RATINGS" :key="r" :value="r">{{ name(r) }}</option>
         </select>
@@ -176,7 +217,7 @@ function again() {
       <p v-if="unchanged && next" class="subtle" data-rating-unchanged>{{ $t("moderation.ratingCorrection.unchanged", { to: name(next) }) }}</p>
       <p v-if="adult" class="notice rc__warn" data-rating-adult>{{ $t("moderation.ratingCorrection.adultWarning") }}</p>
       <label for="rating-reason">{{ $t("moderation.reason") }}</label>
-      <textarea id="rating-reason" v-model="reason" autocomplete="off" class="input" rows="4" :maxlength="REASON_MAX" :disabled="busy || disabled" data-rating-reason @input="changed" />
+      <textarea id="rating-reason" v-model="reason" autocomplete="off" class="input" rows="4" :maxlength="REASON_MAX" :disabled="busy || disabled" data-rating-reason @input="changed" @focus="emit('reasonFocus', true)" @blur="emit('reasonFocus', false)" />
       <p v-if="notice" class="notice" role="status" data-rating-notice>{{ notice }}</p>
       <p v-if="failed" class="notice notice--error rc__failed" role="alert" data-rating-failed>
         <span>{{ failed }}</span>

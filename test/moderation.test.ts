@@ -2,7 +2,7 @@ import {workPolicyGateway,type WorkPolicyReceipt} from '../src/work-policy';
 import { createExecutionContext, env, SELF, waitOnExecutionContext } from 'cloudflare:test';
 import worker from '../src/index';
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
-import { GENERAL_RATING, resetDb, makeMember, makeReviewer, role, identities, bearer, restoreUpstream, appAdmins } from './helpers';
+import { GENERAL_RATING, resetDb, makeMember, makeReviewer, makeAgent, role, identities, bearer, restoreUpstream, appAdmins } from './helpers';
 import { upsertCard } from '../src/cards';
 
 let card: string;
@@ -329,10 +329,36 @@ it('fences a managed delist before reporting success and projects link access fo
   expect(await readOwner().then(r=>r.json())).toMatchObject({workVisibility:{restriction:'delisted',effectiveAccess:'link',syncState:'complete'}});
 });
 
+it('allows a verified human reviewer to correct a rating and keeps author, agent and age denials', async () => {
+ const path=`/cards/${card}/rating`;
+ const body={rating:'R',reason:'Synthetic correction',operationId:crypto.randomUUID()};
+ await env.DB.prepare("UPDATE cards SET rating='PG12' WHERE id=?").bind(card).run();
+ identities({author:10001,r1:2,r2:3,agent:5,outsider:6});
+ await makeAgent(5);
+ await makeReviewer(10001);
+ await env.DB.prepare("UPDATE members SET age_verified_at=? WHERE id IN ('member-5','member-10001')").bind(Date.now()).run();
+ for(const [token,error] of [['r1','age_verification_required'],['author','moderation_self_review'],['agent','agent_not_allowed'],['outsider','not a reviewer']]){
+  const res=await request(path,token,body);
+  expect(res.status).toBe(403);
+  expect(await res.json()).toMatchObject({error});
+ }
+ expect(await env.DB.prepare("SELECT count(*) AS n FROM audit_log WHERE action='rating_correction'").first()).toEqual({n:0});
+ await env.DB.prepare("UPDATE members SET age_verified_at=? WHERE id='member-2'").bind(Date.now()).run();
+ const applied=await request(path,'r1',body);
+ expect(applied.status).toBe(200);
+ expect(await applied.json()).toMatchObject({rating:'R',floor:'R',before:{rating:'PG12'}});
+ const downgrade=await request(path,'r2',{...body,rating:'PG15',operationId:crypto.randomUUID()});
+ expect(downgrade.status).toBe(403);
+ expect(await downgrade.json()).toMatchObject({error:'age_verification_required'});
+ expect(await env.DB.prepare("SELECT actor_member_id FROM audit_log WHERE action='rating_correction'").all().then(r=>r.results)).toEqual([{actor_member_id:'member-2'}]);
+ const metrics=await SELF.fetch('https://c.test/metrics').then(r=>r.text());
+ expect(metrics).toContain('hearthroom_rating_correction_total{operation="correct",outcome="applied"} 1');
+ expect(metrics).toContain('hearthroom_rating_correction_total{operation="correct",outcome="denied"} 5');
+});
+
 it('manager rating correction applies directly, audits, records history and sets a floor', async () => {
  const b={rating:'PG15',reason:'分級不符',operationId:crypto.randomUUID()};
  await env.DB.prepare("UPDATE cards SET rating='PG12' WHERE id=?").bind(card).run();
- expect((await request(`/cards/${card}/rating`,'r1',b)).status).toBe(403);
  await env.DB.prepare("UPDATE reviewers SET role='manager' WHERE member_id='member-4'").run();
  expect((await request(`/cards/${card}/rating`,'manager',{...b,reason:' '})).status).toBe(400);
  expect((await request(`/cards/${card}/rating`,'manager',{...b,rating:'X'})).status).toBe(400);

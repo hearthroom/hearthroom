@@ -352,6 +352,14 @@ export async function viewerAllowsNsfw(
   }
 }
 
+/** 卡片目前對應的作者身分，供審核權限使用。 */
+export const cardAuthorMemberSql = (card: string) => `COALESCE(
+  (SELECT w.member_id FROM works w WHERE w.source_provider=${card}.provider AND w.source_role_id=${card}.source_role_id),
+  (SELECT mc.owner_member_id FROM member_connections mc WHERE mc.provider=${card}.provider AND mc.external_id=CAST(${card}.author_num_id AS TEXT)),
+  (SELECT mi.member_id FROM member_identities mi WHERE mi.provider=${card}.provider AND mi.external_id=CAST(${card}.author_num_id AS TEXT)),
+  ''
+)`;
+
 export async function isReviewer(db: D1Database, memberId: string): Promise<boolean> {
   return (await reviewerRole(db, memberId)) !== null;
 }

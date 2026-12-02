@@ -107,7 +107,7 @@ it('keeps the new operation busy and owns its confirmation when an earlier tab r
 
 // 重新審核（審核員 2026-11-08）：已發布的卡從管理頁送回待審清單，跟處置案件分開走
 it('a published card can be sent back for re-review with a reason; a card already in re-review cannot',async()=>{
- const history=(reviews:unknown[])=>({card:{id:'card1',name:'Card one',tags:[],status:'approved',boardHidden:false,publicBlocked:false},cases:[],events:[],reviews});
+ const history=(reviews:unknown[])=>({card:{id:'card1',name:'Card one',tags:[],status:'approved',boardHidden:false,publicBlocked:false,reopen:{state:reviews.length?'in_progress':'available',pendingId:null,frozenOnly:false}},cases:[],events:[],reviews});
  let reviews:unknown[]=[];
  mock.request.mockImplementation(async(path:string)=>path.startsWith('/cards?')?{items:[{id:'card1',name:'Card one'}]}:path==='/cards/card1/reopen'?{id:'r1'}:path.startsWith('/cards/card1')?history(reviews):{items:[]});
  await router.push('/review/cards');await vi.waitFor(()=>expect(el.textContent).toContain('Card one'));
@@ -124,7 +124,7 @@ it('a published card can be sent back for re-review with a reason; a card alread
  await router.push('/review/cases');await router.push('/review/cards');await vi.waitFor(()=>expect(el.textContent).toContain('Card one'));
  el.querySelector<HTMLButtonElement>('.work-item')!.click();await vi.waitFor(()=>expect(el.querySelector('#case-action')).not.toBeNull());
  expect([...el.querySelector<HTMLSelectElement>('#case-action')!.options].map(o=>o.value)).not.toContain('reopen');
- expect(el.textContent).toContain(i18n.global.t('moderation.reReview'));
+ expect(el.querySelector('[data-reopen-state]')?.textContent).toContain(i18n.global.t('moderation.reopen.state.in_progress'));
 });
 // 審核頁「這位作者的卡」連到作品管理時帶卡號：一打開就是那張卡（2026-11-08）
 it('opens the works tab already searching the card number from the link',async()=>{

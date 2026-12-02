@@ -215,7 +215,7 @@ async function approve(env: Env, submissionId: string, trigger: { suggestionId: 
     || ai.suggestion.id !== trigger.suggestionId || ai.suggestion.at !== trigger.at) return no("ineligible_verdict");
   let generation: string;
   try {
-    generation = (await claim(db, submissionId, FAST_TRACK_ACTOR, now - CLAIM_TTL_MS + SYSTEM_CLAIM_WINDOW_MS)).claim_generation;
+    generation = (await claim(db, submissionId, FAST_TRACK_ACTOR, now - CLAIM_TTL_MS + SYSTEM_CLAIM_WINDOW_MS, true)).claim_generation;
   } catch (error) {
     if (error instanceof HttpError && error.status === 409) return no("skipped_decided");
     throw error;

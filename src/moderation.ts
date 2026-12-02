@@ -2,7 +2,7 @@ import {managedWork} from './work-policy';
 import {syncManagedRestriction} from './work-fence';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
-import { requireReviewer, requireMember, isReviewer, memberNsfw, memberByHandle, memberProfile, reviewerRole } from './members';
+import { requireReviewer, requireMember, isReviewer, memberNsfw, memberByHandle, memberProfile, reviewerRole, cardAuthorMemberSql } from './members';
 import { coverState, saveReviewerCover, type CoverFlags } from './cover-sensitive';
 import { correctRating, floorForCard } from './rating-correction';
 import { badgeCollection } from './community/badges';
@@ -15,18 +15,15 @@ import { resolveFandom } from './fandom';
 import { buildSearchName } from './upstream';
 import { boundedSearchPattern } from './search-text';
 import { FLIP_COLUMNS, flipState, type FlipColumns } from './review-flip';
-import { NOT_WITHDRAWING } from './review';
+import { NOT_WITHDRAWING, reviewReopenTarget } from './review';
 
 export const moderationRoutes = new Hono<{ Bindings: Env }>();
 type Action = 'delist' | 'suspend' | 'restore_listing' | 'restore_public';
 type StaffRole = 'reviewer' | 'manager' | 'owner';
 interface CaseRow { card_number:number;rating:string|null;public_evidence:string;id:string; provider:string; source_role_id:string; version_id:string; title:string; author_member_id:string; action:Action; reason:string; created_by:string; status:string; created_at:number; decided_at:number|null; resolution:string|null;resolved_by:string|null }
 interface ManagedCard extends CoverFlags { fandom:string;fandom_qid:string|null;featured_at:number|null; summaries:string;background_url:string|null;search_text:string;card_number:number;id:string; provider:string; source_role_id:string; approved_version_id:string|null; reviewed_hash:string; names:string; tags:string; status:string; board_hidden:number; public_blocked:number; rating:string|null; author_member_id:string }
-const CARD = `SELECT c.*,cn.cover_author_sensitive,cn.cover_review_sensitive,cn.cover_review_url,(SELECT num FROM card_numbers WHERE provider=c.provider AND source_role_id=c.source_role_id) AS card_number,COALESCE(w.member_id,ac.owner_member_id,ai.member_id,'') AS author_member_id FROM cards c
- LEFT JOIN card_numbers cn ON cn.num=c.id
- LEFT JOIN works w ON w.source_provider=c.provider AND w.source_role_id=c.source_role_id
- LEFT JOIN member_connections ac ON ac.provider=c.provider AND ac.external_id=CAST(c.author_num_id AS TEXT)
- LEFT JOIN member_identities ai ON ai.provider=c.provider AND ai.external_id=CAST(c.author_num_id AS TEXT)`;
+const CARD = `SELECT c.*,cn.cover_author_sensitive,cn.cover_review_sensitive,cn.cover_review_url,(SELECT num FROM card_numbers WHERE provider=c.provider AND source_role_id=c.source_role_id) AS card_number,${cardAuthorMemberSql('c')} AS author_member_id FROM cards c
+ LEFT JOIN card_numbers cn ON cn.num=c.id`;
 const reasonOf = (v:unknown) => { if(typeof v!=='string'||!v.trim()||v.length>2000)throw new HttpError(400,'moderation_reason_required');return v.trim(); };
 export const operationOf = (v:unknown) => { if(typeof v!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(v))throw new HttpError(400,'invalid_arguments');return v; };
 async function roleOf(db:D1Database,id:string):Promise<StaffRole>{return (await db.prepare('SELECT role FROM reviewers WHERE member_id=? AND revoked_at IS NULL').bind(id).first<{role:StaffRole}>())?.role ?? 'reviewer';}
@@ -110,6 +107,9 @@ moderationRoutes.get('/v1/moderation/cards',async c=>{
 moderationRoutes.get('/v1/moderation/cards/:id',async c=>{
  const member=await requireReviewer(c);const db=c.env.DB;const card=await cardOf(db,c.req.param('id'));
  if(card.rating==='R'&&(await memberNsfw(db,member.id)).ageVerifiedAt===null)throw new HttpError(403,'age_verification_required');
+ const target=await reviewReopenTarget(db,String(card.id),member.id);
+ const reopen={state:target.unavailable==='already_pending'?'in_progress':target.unavailable??'available',
+  pendingId:target.unavailable==='already_pending'?target.card.pending_reopen:null, frozenOnly:target.source==='public'};
  const cases=await db.prepare('SELECT * FROM moderation_cases WHERE provider=? AND source_role_id=? ORDER BY created_at DESC LIMIT 100').bind(card.provider,card.source_role_id).all<CaseRow>();
  const events=await db.prepare(`SELECT e.action,e.reason,e.before_value AS beforeValue,e.after_value AS afterValue,e.created_at AS at,COALESCE(NULLIF(m.display_name,''),m.handle) AS actor FROM moderation_events e LEFT JOIN members m ON m.id=e.actor WHERE e.provider=? AND e.source_role_id=? AND (e.action<>'cover_mark' OR ?) ORDER BY e.created_at DESC LIMIT 100`).bind(card.provider,card.source_role_id,Number(card.status==='approved')).all();
  const manager=['manager','owner'].includes(String(await reviewerRole(db,member.id)));
@@ -117,12 +117,8 @@ moderationRoutes.get('/v1/moderation/cards/:id',async c=>{
   FROM review_submissions s WHERE s.card_id=?1 ORDER BY s.submitted_at DESC LIMIT 100`).bind(card.id,manager?1:0,member.id).all<{id:string;status:string;reopen:number}&FlipColumns&Record<string,unknown>>();
  const reviews={results:reviewRows.results.map(({flip_pending_id,flip_approved_id,flip_version_rejected,flip_actor_allowed,...r})=>({...r,reopen:!!r.reopen,flip:flipState({flip_pending_id,flip_approved_id,flip_version_rejected,flip_actor_allowed,status:r.status,reopen:r.reopen})}))};
  const author=card.author_member_id?await db.prepare('SELECT handle FROM members WHERE id=?').bind(card.author_member_id).first<{handle:string}>():null;
- return c.json({card:{...projection(card,c.req.query('lang')||'zh-Hant'),authorHandle:author?.handle??null,ratingFloor:await floorForCard(db,card.id)},cases:cases.results.map(r=>publicCase(r,member.id)),events:events.results,reviews:reviews.results});
+ return c.json({card:{...projection(card,c.req.query('lang')||'zh-Hant'),authorHandle:author?.handle??null,ratingFloor:await floorForCard(db,card.id),canCorrectRating:card.author_member_id!==member.id&&(card.status==='approved'||manager),reopen},cases:cases.results.map(r=>publicCase(r,member.id)),events:events.results,reviews:reviews.results});
 });
-/**
- * 更正分級（owner 2026-11-24）：管理員直接生效、不走提案投票。改卡片、上架版本與待審單的分級，
- * 寫稽核與卡片歷程，並設成分級下限（作者之後送審不會低於它）。可升可降；不通知作者。
- */
 moderationRoutes.post('/v1/moderation/cards/:id/cover',async c=>{
  const member=await requireReviewer(c);const db=c.env.DB;
  const card=await cardOf(db,c.req.param('id'));await guardCard(db,card,member.id);
@@ -131,13 +127,34 @@ moderationRoutes.post('/v1/moderation/cards/:id/cover',async c=>{
  return c.json(await mutate(()=>saveReviewerCover(db,String(card.id),member.id,card.background_url,body)),200,{'Cache-Control':'private, no-store'});
 });
 
+/**
+ * 真人審核員可直接更正分級。與作品管理共用這個入口及稽核；
+ * 不能改自己的卡，調高至限制級或變更已是限制級的卡，須先驗證年齡。
+ */
 moderationRoutes.post('/v1/moderation/cards/:id/rating',async c=>{
- const member=await requireReviewer(c);const db=c.env.DB;
- const role=await reviewerRole(db,member.id);if(role!=='manager'&&role!=='owner')throw new HttpError(403,'review_manager_required');
- const card=await cardOf(db,c.req.param('id'));await guardCard(db,card,member.id);
- const body=await c.req.json<Record<string,unknown>>().catch(()=>({} as Record<string,unknown>));
- if(body.rating==='R'&&(await memberNsfw(db,member.id)).ageVerifiedAt===null)throw new HttpError(403,'age_verification_required');
- return c.json(await mutate(()=>correctRating(db,{cardId:Number(card.id),rating:body.rating,reason:body.reason,memberId:member.id,operationId:typeof body.operationId==='string'?body.operationId:'',now:Date.now()})),200,{'Cache-Control':'private, no-store'});
+ const db=c.env.DB;
+ try{
+  const member=await requireReviewer(c);
+  const card=await cardOf(db,c.req.param('id'));await guardCard(db,card,member.id);
+  const body=(await c.req.json<Record<string,unknown>>().catch(()=>null))??{};
+  const hasContext=body.reviewId!==undefined||body.claimGeneration!==undefined;
+  const claim=typeof body.reviewId==='string'&&typeof body.claimGeneration==='string'&&body.reviewId&&body.claimGeneration
+   ? {reviewId:body.reviewId,generation:body.claimGeneration}:undefined;
+  const role=await reviewerRole(db,member.id);
+  if(!role)throw new HttpError(403,'not a reviewer');
+  const requirePublished=!claim&&role==='reviewer';
+  if((hasContext&&!claim)||(requirePublished&&card.status!=='approved')){
+   throw new HttpError(409,'review_rating_claim_required');
+  }
+  if(body.rating==='R'&&card.rating!=='R'&&(await memberNsfw(db,member.id)).ageVerifiedAt===null)throw new HttpError(403,'age_verification_required');
+  return c.json(await mutate(()=>correctRating(db,{cardId:Number(card.id),rating:body.rating,reason:body.reason,memberId:member.id,operationId:typeof body.operationId==='string'?body.operationId:'',now:Date.now(),claim,requirePublished})),200,{'Cache-Control':'private, no-store'});
+ }catch(error){
+  if(!(error instanceof HttpError)||error.message!=='rating_unchanged'){
+   const outcome=error instanceof HttpError&&error.status<500?(error.status===409?'conflict':'denied'):'error';
+   await bumpOp(db,'rating_correction','correct',outcome);
+  }
+  throw error;
+ }
 });
 moderationRoutes.get('/v1/moderation/cases/:id/evidence',async c=>{
  const member=await requireReviewer(c);const row=await caseOf(c.env.DB,c.req.param('id'));

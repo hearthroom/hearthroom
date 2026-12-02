@@ -260,7 +260,15 @@ function toBase64(bytes: Uint8Array): string {
 async function pipe(bytes: Uint8Array, stream: CompressionStream | DecompressionStream): Promise<Uint8Array> {
   return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
 }
-export async function encodeSnapshot(detail: ReviewSettings): Promise<string> {
+export interface PublicReopenSnapshot {
+  names: string;
+  summaries: string;
+  tags: string;
+  cover: string | null;
+  welcome: string;
+}
+
+export async function encodeSnapshot(detail: ReviewSettings | { publicReopen: PublicReopenSnapshot }): Promise<string> {
   const packed = GZ_PREFIX + toBase64(await pipe(new TextEncoder().encode(JSON.stringify(detail)), new CompressionStream("gzip")));
   if (packed.length > SNAPSHOT_MAX_BYTES) throw new HttpError(400, "card_too_large_for_review");
   return packed;

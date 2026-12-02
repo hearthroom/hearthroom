@@ -135,6 +135,13 @@ export async function makeReviewer(accountNumId: number): Promise<string> {
   return id;
 }
 
+/** 需要審限制級合成卡時，建立一位有驗齡資料的真人審核員。 */
+export async function makeAdultReviewer(accountNumId: number): Promise<string> {
+  const id = await makeReviewer(accountNumId);
+  await env.DB.prepare("UPDATE members SET age_verified_at=? WHERE id=?").bind(Date.now(), id).run();
+  return id;
+}
+
 /** AI 審核帳號：審核人＋代理標記。 */
 export async function makeAgent(accountNumId: number): Promise<string> {
   const id = await makeReviewer(accountNumId);

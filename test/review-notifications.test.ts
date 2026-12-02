@@ -3,7 +3,7 @@ import { env, createExecutionContext } from 'cloudflare:test';
 import { beforeEach, expect, it } from 'vitest';
 import app from '../src/index';
 import { sign } from '../src/community/crypto';
-import { resetDb, makeReviewer } from './helpers';
+import {makeAdultReviewer, resetDb, makeReviewer } from './helpers';
 import { claim, stamp } from '../src/review';
 import type { Env } from '../src/types';
 const settings=()=>({...env,COMMUNITY_ENABLED:'true',COMMUNITY_SITE_URL:'https://hearthroom.club',COMMUNITY_GUILD_ID:'123456789012345678',COMMUNITY_BRIDGE_KEY:'a'.repeat(64)}) as Env;
@@ -61,7 +61,7 @@ it('reminders are one per live generation and disappear from delivery after comp
  expect((await bridge('notification',{id:notes.results[0].id})).status).toBe(404);
 });
 it('expired and revoked claims are released without generating reminders; adult titles stay private',async()=>{
- await submission('adult',Date.now(),'R');const m=await makeReviewer(2),now=Date.now();
+ await submission('adult',Date.now(),'R');const m=await makeAdultReviewer(2),now=Date.now();
  await claim(env.DB,'adult',m,now-46*60000);await maintainReviewNotifications(env.DB,now);
  const p=await leaseReviewDelivery(env.DB,'review:adult','223456789012345678','zh-Hant',now);
  expect(p.projection).toMatchObject({adult:true,title:'',claimant:null,expiresAt:null});

@@ -33,9 +33,13 @@ const exemptionNumber=ref(''),exemptionTarget=ref(''),exemptionAttempt=ref(0);
 function findExemption(){exemptionTarget.value=exemptionNumber.value.trim();exemptionAttempt.value++;}
 watch(()=>[session.me?.accountNumId,reviewer.canManageLengthExemptions,tab.value],()=>{exemptionTarget.value='';exemptionNumber.value='';});
 // 重新審核：已發布、還沒在重審的卡才有；它不是處置案件，送到審核清單（伺服器另一支端點）
-const reopening=computed(()=>!!history.value?.reviews.some(r=>!!r.reopen&&r.status==='pending'));
-const actions=computed(()=>history.value?[history.value.card.boardHidden?'restore_listing':'delist',history.value.card.publicBlocked?'restore_public':'suspend',...(history.value.card.status==='approved'&&!reopening.value?['reopen']:[]),...((history.value.card.coverUrl || history.value.card.coverReviewSensitive)?['cover_mark']:[]),...(isManager.value?['rating']:[])]:[]);
+const reopenState=computed(()=>history.value?.card.reopen);
+const canReopen=computed(()=>reopenState.value?.state==='available');
+const canCorrectRating=computed(()=>history.value?.card.canCorrectRating??false);
+const reopenChip=computed(()=>reopenState.value?.state==='available'?'available':reopenState.value?.state==='in_progress'?'in_progress':'blocked');
+const actions=computed(()=>history.value?[history.value.card.boardHidden?'restore_listing':'delist',history.value.card.publicBlocked?'restore_public':'suspend',...(canReopen.value?['reopen']:[]),...((history.value.card.coverUrl || history.value.card.coverReviewSensitive)?['cover_mark']:[]),...(canCorrectRating.value?['rating']:[])]:[]);
 const operation=ref(crypto.randomUUID());
+const actionProposal=computed(()=>action.value==='reopen'&&reopenState.value?.frozenOnly?'moderation.proposal.reopenFrozen':`moderation.proposal.${action.value}`);
 const identity=()=>`${currentProvider()}:${session.me?.accountNumId??''}`;
 let generation=0, selectionGeneration=0, alive=true;
 let ownConfirmation=false;
@@ -92,7 +96,7 @@ async function toggleFeatured(){
   }
  }finally{if(valid()){ownConfirmation=false;busy.value=false;}}
 }
-async function perform(path:string,body:unknown,label:string,effect:string,expectConfirmedDelist=false){
+async function perform(path:string,body:unknown,label:string,effect:string,options:{expectConfirmedDelist?:boolean;keepCard?:boolean}={}){
  if(busy.value||!reason.value.trim())return;
  const origin=document.activeElement as HTMLElement|null;const who=identity(),gen=selectionGeneration;busy.value=true;ownConfirmation=true;
  try{
@@ -101,19 +105,27 @@ async function perform(path:string,body:unknown,label:string,effect:string,expec
  const access=await token();if(!alive||who!==identity()||gen!==selectionGeneration)return;
  error.value='';done.value='';const result=await moderationRequest<ModerationCase|undefined>(path,access,body);
  if(!alive||who!==identity()||gen!==selectionGeneration)return;
- if(expectConfirmedDelist&&result?.status!=='confirmed')throw new Error(t('moderation.error.delistRefresh'));
- done.value=t('moderation.saved');operation.value=crypto.randomUUID();clearSelection();busy.value=false;await load();await reviewer.refresh();
+ if(options.expectConfirmedDelist&&result?.status!=='confirmed')throw new Error(t('moderation.error.delistRefresh'));
+ done.value=t('moderation.saved');operation.value=crypto.randomUUID();
+ if(options.keepCard&&history.value){
+  const fresh=await moderationRequest<CardHistory>(`/cards/${history.value.card.id}?lang=${locale.value}`,access);
+  if(!alive||who!==identity()||gen!==selectionGeneration)return;
+  ratingUpdated(fresh);action.value=actions.value[0]??'delist';reason.value='';
+  await nextTick();document.getElementById('case-action')?.focus();
+ }else{clearSelection();busy.value=false;await load();}
+ await reviewer.refresh();
  }catch(e){if(who===identity()&&gen===selectionGeneration)error.value=e instanceof Error?e.message:t('moderation.error.retry');}finally{if(alive&&who===identity()&&gen===selectionGeneration){ownConfirmation=false;busy.value=false;await nextTick();if(alive&&gen===selectionGeneration)origin?.focus();}}}
 function vote(vote:'confirm'|'oppose'){if(!selected.value)return;return perform(`/cases/${selected.value.id}/vote`,{vote,reason:reason.value.trim()},t(`moderation.${vote}`),t(vote==='confirm'?`moderation.effect.${selected.value.action}`:'moderation.oppositionEffect'));}
 function resolve(decision:'confirm'|'dismiss'){if(!selected.value)return;return perform(`/cases/${selected.value.id}/resolve`,{decision,reason:reason.value.trim()},t(`moderation.${decision}`),t(decision==='confirm'?`moderation.effect.${selected.value.action}`:'moderation.dismissEffect'));}
 function propose(){
  if(!history.value)return;
- if(action.value==='reopen')return perform(`/cards/${history.value.card.id}/reopen`,{reason:reason.value.trim()},t('moderation.action.reopen'),t('moderation.effect.reopen'));
+ if(action.value==='reopen'&&canReopen.value)return perform(`/cards/${history.value.card.id}/reopen`,{reason:reason.value.trim()},
+  t('moderation.action.reopen'),t(reopenState.value?.frozenOnly?'moderation.proposal.reopenFrozen':'moderation.effect.reopen'),{keepCard:true});
  const delist=action.value==='delist';
  return perform('/cases',{
   cardId:history.value.card.id,action:action.value,reason:reason.value.trim(),operationId:operation.value,
   ...(delist?{confirmImmediateDelist:true}:{}),
- },t(`moderation.action.${action.value}`),t(`moderation.proposal.${action.value}`),delist);
+ },t(`moderation.action.${action.value}`),t(`moderation.proposal.${action.value}`),{expectConfirmedDelist:delist});
 }
 function adjust(kind:'tags'|'compensation'|'fandom'){if(!history.value)return;const body=kind==='tags'?{tags:tagText.value.split(/[,，\n]/).map(s=>s.trim()).filter(Boolean)}:kind==='fandom'?{fandom:fandomPick.value.label.trim(),...(fandomPick.value.id?{fandomId:fandomPick.value.id}:{})}:{board:board.value,hours:hours.value};return perform(`/cards/${history.value.card.id}/${kind}`,{reason:reason.value.trim(),operationId:operation.value,...body},t(`moderation.${kind}`),kind==='compensation'?`${t('moderation.compensationEffect')} ${t(`moderation.board.${board.value}`)} · ${t('moderation.hours')}: ${hours.value}`:t(`moderation.${kind}Effect`));}
 function page(delta:number){if(busy.value)return;offset.value=Math.max(0,offset.value+delta*30);selected.value=null;history.value=null;void load();}
@@ -179,6 +191,12 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
     </template>
     <template v-else-if="history">
      <h2>{{history.card.name}}</h2><p class="notice">{{t(history.card.publicBlocked?'moderation.blocked':history.card.boardHidden?'moderation.unlisted':'moderation.listed')}}</p>
+     <div v-if="reopenState" class="work-reopen" data-reopen-state>
+      <strong>{{t('moderation.action.reopen')}}</strong>
+      <span class="chip">{{t(`moderation.reopen.state.${reopenChip}`)}}</span>
+      <span class="subtle">{{t(`moderation.reopen.reason.${reopenState.state}`)}}</span>
+      <RouterLink v-if="reopenState.pendingId" class="link" :to="lp('/review/'+reopenState.pendingId)">{{t('moderation.reopen.open')}}</RouterLink>
+     </div>
      <RouterLink v-if="history.card.authorHandle" data-author-link class="btn btn--sm work-author" :to="lp('/review/members/'+history.card.authorHandle)">{{t('moderation.members.author')}} · @{{history.card.authorHandle}}</RouterLink>
      <section v-if="canFeature" class="work-featured" :aria-label="t('moderation.featuredManage')">
       <h3>{{t('moderation.featuredManage')}}</h3>
@@ -190,9 +208,9 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
      <label for="case-action">{{t('moderation.chooseAction')}}</label><select id="case-action" v-model="action" class="input" :disabled="busy"><option v-for="value in actions" :key="value" :value="value">{{t(value==='cover_mark'?(history.card.coverReviewSensitive?'coverSensitive.unmark':'coverSensitive.mark'):`moderation.action.${value}`)}}</option></select>
      <CoverMark v-if="action==='cover_mark'" :key="'cover-'+history.card.id" :state="coverState" :cover="history.card.coverUrl ?? null"
        :disabled="!reviewer.reviewer || (!!history.card.authorHandle && history.card.authorHandle===session.profile?.handle)" :submit="setCover" @busy="v=>busy=v" />
-     <RatingCorrection v-else-if="action==='rating'&&isManager" :key="history.card.id" :card="history.card" :token="token" :disabled="busy" @busy="v=>busy=v" @updated="ratingUpdated" @again="ratingAgain" />
+     <RatingCorrection v-else-if="action==='rating'&&canCorrectRating" :key="history.card.id" :card="history.card" :token="token" :disabled="busy" @busy="v=>busy=v" @updated="ratingUpdated" @again="ratingAgain" />
      <template v-else>
-     <p class="subtle">{{t(`moderation.proposal.${action}`)}}</p><label for="card-reason">{{t('moderation.reason')}}</label><textarea autocomplete="off" id="card-reason" v-model="reason" class="input" rows="4" maxlength="2000" :disabled="busy"/>
+     <p class="subtle">{{t(actionProposal)}}</p><label for="card-reason">{{t('moderation.reason')}}</label><textarea autocomplete="off" id="card-reason" v-model="reason" class="input" rows="4" maxlength="2000" :disabled="busy"/>
      <button class="btn btn--danger work-submit" :disabled="busy||!reason.trim()" @click="propose">{{t(`moderation.action.${action}`)}}</button>
      </template>
      <details v-if="isManager" class="work-tools"><summary>{{t('moderation.tools')}}</summary><label for="card-tags">{{t('moderation.tagsLabel')}}</label><input id="card-tags" v-model="tagText" class="input" :disabled="busy"/><button class="btn" :disabled="busy||!reason.trim()" @click="adjust('tags')">{{t('moderation.tags')}}</button><label for="card-fandom">{{t('moderation.fandomLabel')}}</label><LookupField v-model="fandomPick" input-id="card-fandom" :lookup="(q)=>fetchFandomLookup(q)" :disabled="busy" :placeholder="t('editor.fandom.placeholder')" /><button class="btn" :disabled="busy||!reason.trim()" @click="adjust('fandom')">{{t('moderation.fandom')}}</button><p class="subtle">{{t('moderation.fandomEffect')}}</p><label for="comp-board">{{t('moderation.board')}}</label><select id="comp-board" v-model="board" class="input"><option v-for="value in ['day','week','month']" :key="value" :value="value">{{t(`moderation.board.${value}`)}}</option></select><label for="comp-hours">{{t('moderation.hours')}}</label><input id="comp-hours" v-model.number="hours" class="input" type="number" min="0.25" max="720" step="0.25"/><button class="btn" :disabled="busy||!reason.trim()||!hours" @click="adjust('compensation')">{{t('moderation.compensation')}}</button><p class="subtle">{{t('moderation.compensationEffect')}}</p></details>
@@ -207,6 +225,7 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
 </template>
 <style scoped>
 .work-featured{display:grid;gap:var(--s-3);padding-block:var(--s-3);border-bottom:1px solid var(--line);}.work-featured h3{margin-top:0;}.work-featured .btn{justify-self:start;}
+.work-reopen{display:flex;align-items:center;gap:var(--s-2);flex-wrap:wrap;}.work-reopen .link{min-height:var(--h-sm);display:inline-flex;align-items:center;}
 .work-actions,.work-search,.work-pager{display:flex;gap:var(--s-2);flex-wrap:wrap;align-items:center;}
 .exemption-search{padding:var(--s-4);margin-bottom:var(--s-4);display:grid;gap:var(--s-3);}
 .exemption-search .field{flex:1;min-width:0;margin:0;}

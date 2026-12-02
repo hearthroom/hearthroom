@@ -2,12 +2,14 @@ import {effectiveCover,type CoverFlags} from "./cover-sensitive";
 import { RATING_RANK_SQL } from "./rating-correction";
 import { guardAuthorNote } from "./author-note-guard";
 import { auditStmtIfChanged } from './audit';
-import { reviewerRole } from './members';
+import { cardAuthorMemberSql, memberNsfw, reviewerRole } from './members';
 import { serviceRewardOnApproval } from './card-reward-service';
 import { reserveUpdateNotification } from './card-update';
 import {finalizeManagedReview} from './work-publication';
-import { dropSnapshotStatement, encodeSnapshot, loadSnapshot } from "./review-snapshot";
+import { dropSnapshotStatement, encodeSnapshot, loadSnapshot, publicHash, PUBLIC_HASH_PREFIX, type PublicReopenSnapshot } from "./review-snapshot";
 import { correctReview } from "./review-correction";
+import { upstream } from "./upstream";
+import type { ProviderId } from "./providers";
 import { bumpOp } from "./ops-metrics";
 import { reviewLengthStatus, type ReviewLengthStatus } from "../shared/review-length";
 import { reviewLength } from "./review-length";
@@ -68,7 +70,7 @@ export interface SubmissionRow {
   /** 世界書條目數、正規表示式規則數（0100 起，全部含停用）；NULL＝不知道 */
   review_worldbook_entries: number | null;
   review_regex_rules: number | null;
-  /** 重新審核（0114 起）：重審的是哪一張已通過的單、誰發起、為什麼。作者自己送的單是 NULL */
+  /** 重審來源：過審單 ID，或舊卡的公開副本標記。作者自己送的單是 NULL。 */
   reopen_of: string | null;
   reopened_by: string | null;
   reopen_reason: string;
@@ -445,7 +447,7 @@ export async function hasStamped(db: D1Database, submissionId: string, memberId:
 }
 
 /** 領取。別人領著且沒逾時 → 409；自己蓋過章的不能再領。 */
-export async function claim(db: D1Database, submissionId: string, memberId: string, now: number): Promise<SubmissionRow> {
+export async function claim(db: D1Database, submissionId: string, memberId: string, now: number, system = false): Promise<SubmissionRow> {
   const row = await getSubmission(db, submissionId);
   await assertReviewNotWithdrawn(db, row.id);
   if (row.status !== "pending") throw new HttpError(409, "submission already decided");
@@ -455,6 +457,9 @@ export async function claim(db: D1Database, submissionId: string, memberId: stri
   if (takeOver && (await flipInitiatorActive(db, row.id) || !isManager(await reviewerRole(db, memberId)))) throw new HttpError(409, "review_flip_initiator_only");
   if (row.flip_of && !takeOver && !await hasFlipPermission(db, memberId, row.flip_of)) throw new HttpError(403, "review_flip_manager_required");
   if (row.flip_of) await requireFlipReviewAge(db, row.id, memberId);
+  if (!system && row.rating === "R" && (await memberNsfw(db, memberId)).ageVerifiedAt === null) {
+    throw new HttpError(403, "age_verification_required");
+  }
   if (!takeOver && claimIsLive(row, now) && row.claimed_by !== memberId) throw new HttpError(409, "claimed by another reviewer");
   // 不受理中的單不在佇列裡：要審就先復原
   if (await db.prepare("SELECT 1 FROM review_drops WHERE submission_id=? AND restored_at IS NULL").bind(submissionId).first()) throw new HttpError(409, "review_dropped");
@@ -463,13 +468,17 @@ export async function claim(db: D1Database, submissionId: string, memberId: stri
     AND ${NOT_WITHDRAWING}
     AND NOT EXISTS(SELECT 1 FROM review_drops d WHERE d.submission_id=s.id AND d.restored_at IS NULL)
     AND (claimed_by IS NULL OR claimed_at<=?6 OR claimed_by=?1 OR ?7)
+    AND (?9 OR s.rating IS NOT 'R' OR EXISTS(SELECT 1 FROM members m WHERE m.id=?1 AND m.age_verified_at IS NOT NULL))
     AND (flip_by IS NULL OR (flip_by=?1 AND ${flipInitiatorEligible("s", "?1")})
       OR (?7 AND flip_by=?8 AND NOT ${flipInitiatorEligible("s", "?8")} AND ${flipReviewAgeAllowed("s", "?1")}
         AND EXISTS (SELECT 1 FROM reviewers r WHERE r.member_id=?1 AND r.role IN ('manager','owner') AND r.revoked_at IS NULL)))
     AND NOT EXISTS(SELECT 1 FROM review_stamps WHERE submission_id=?4 AND member_id=?1) RETURNING *`)
-    .bind(memberId,now,crypto.randomUUID(),submissionId,row.claim_generation,now-CLAIM_TTL_MS,takeOver?1:0,row.flip_by??null).first<SubmissionRow>();
+    .bind(memberId,now,crypto.randomUUID(),submissionId,row.claim_generation,now-CLAIM_TTL_MS,takeOver?1:0,row.flip_by??null,Number(system)).first<SubmissionRow>();
   if(!result){
     await assertReviewNotWithdrawn(db, row.id);
+    if (!system && (await getSubmission(db, row.id)).rating === "R" && (await memberNsfw(db, memberId)).ageVerifiedAt === null) {
+      throw new HttpError(403, "age_verification_required");
+    }
     throw new HttpError(409,'claim changed');
   }
   return result;
@@ -511,8 +520,11 @@ const retainStatement = (db: D1Database, submissionId: string, now: number, reta
     .bind(submissionId, now, now + retainMs, submissionId);
 
 /** 定案前的守門：待審、沒冷凍、沒不受理、自己領著、還沒蓋過章。 */
-async function guardDecision(db: D1Database, row: SubmissionRow, input: DecisionInput): Promise<void> {
+async function guardDecision(db: D1Database, row: SubmissionRow, input: DecisionInput, system: boolean): Promise<void> {
   if (row.status !== "pending") throw new HttpError(409, "submission already decided");
+  if (!system && row.rating === "R" && (await memberNsfw(db, input.memberId)).ageVerifiedAt === null) {
+    throw new HttpError(403, "age_verification_required");
+  }
   // 冷凍中誰都不能定案（資料庫的 trigger 也會擋）。放在領取檢查前：冷凍的單不該被說成「請先領取」
   if (await db.prepare("SELECT 1 FROM review_holds WHERE card_id = ?").bind(row.card_id).first()) throw new HttpError(409, "review_held");
   // 不受理中的單要先復原才能定案（資料庫的 trigger 也會擋）
@@ -574,12 +586,12 @@ export async function stamp(
    return {submission:await getSubmission(db,row.id),cardStatus:'approved',approvals:count?.n??0,required:STAMPS_REQUIRED[row.kind]};
   }
 
-  await guardDecision(db, row, input);
+  const system = !!input.final?.system;
+  await guardDecision(db, row, input, system);
   if (row.reopen_of) return stampReopen(db, row, input, env);
   // 改判單只有通過或撤回改判兩條路；撤回走 /flip/withdraw（不通知作者、維持原本的駁回）
   if (row.flip_of && input.verdict === "reject") throw new HttpError(409, "review_flip_use_withdraw");
   const { note, rejection, marks, suggestions, coaching } = await normalizeDecision(db, row, input);
-  const system = !!input.final?.system;
   const required = system ? 1 : STAMPS_REQUIRED[row.kind];
   const writes: D1PreparedStatement[] = [
     db
@@ -654,6 +666,7 @@ export async function stamp(
       await assertReviewNotWithdrawn(db, row.id);
       throw new HttpError(409, 'claim changed');
     }
+    if(error instanceof Error && error.message.includes('age_verification_required')) throw new HttpError(403,'age_verification_required');
     if(error instanceof Error && error.message.includes('claim changed')) throw new HttpError(409,'claim changed');
     if(error instanceof Error && error.message.includes('review_held')) throw new HttpError(409,'review_held');
     if(error instanceof Error && error.message.includes('review_dropped')) throw new HttpError(409,'review_dropped');
@@ -827,38 +840,100 @@ export function needsReviewStatements(
  * 領取、冷凍照舊。卡片在重審期間照常公開；要立刻止血另按「暫停公開」。理由只給審核員看。
  */
 export const REOPEN_REASON_MAX = REVIEW_NOTE_MAX;
-export async function reopenCard(db: D1Database, input: { cardId: string; memberId: string; reason: string; now: number }): Promise<{ id: string }> {
+export const PUBLIC_REOPEN_SOURCE = "public-card";
+
+interface ReopenCardRow {
+  id: number;
+  status: string;
+  approved_version_id: string | null;
+  original_id: string | null;
+  pending_reopen: string | null;
+  author_member_id: string | null;
+  provider: ProviderId;
+  source_role_id: string;
+  reviewed_hash: string;
+  rating: string | null;
+  rating_descriptors: string;
+  names: string;
+  summaries: string;
+  tags: string;
+  background_url: string | null;
+}
+
+export async function reviewReopenTarget(db: D1Database, cardId: string, memberId: string) {
+  const card = await db.prepare(`SELECT c.id,c.status,c.approved_version_id,c.provider,c.source_role_id,
+    c.reviewed_hash,c.rating,c.rating_descriptors,c.names,c.summaries,c.tags,c.background_url,
+    (SELECT s.id FROM hosting_versions v JOIN review_submissions s ON s.id=v.submission_id
+      WHERE v.version_id=c.approved_version_id AND s.status='approved') AS original_id,
+    (SELECT s.id FROM review_submissions s INDEXED BY idx_submissions_card WHERE s.card_id=c.id AND s.status='pending' AND s.reopen_of IS NOT NULL ORDER BY s.submitted_at DESC LIMIT 1) AS pending_reopen,
+    ${cardAuthorMemberSql("c")} AS author_member_id
+    FROM cards c
+    WHERE c.id=?`).bind(cardId).first<ReopenCardRow>();
+  if (!card) throw new HttpError(404, "card not found");
+  const unavailable = card.author_member_id === memberId ? "own"
+    : card.status !== "approved" ? "not_published"
+    : card.pending_reopen ? "already_pending"
+    : card.approved_version_id && !card.original_id ? "version_unavailable"
+    : null;
+  return { card, unavailable, source: card.approved_version_id ? "sealed" as const : "public" as const };
+}
+
+async function publicReopenSnapshot(env: Env, card: ReopenCardRow): Promise<PublicReopenSnapshot> {
+  let welcome = "";
+  if (card.reviewed_hash.startsWith(PUBLIC_HASH_PREFIX)) {
+    // 此端點匿名，只有確認同一個已發布指紋才採用開場。
+    const role = await upstream.fetchRole(env, card.source_role_id, card.provider).catch(() => null);
+    if (role?.roleId === card.source_role_id && await publicHash(role) === card.reviewed_hash) welcome = role.welcome;
+  }
+  return { names: card.names, summaries: card.summaries, tags: card.tags, cover: card.background_url, welcome };
+}
+
+export async function reopenCard(env: Env, input: { cardId: string; memberId: string; reason: string; now: number }) {
+  const db = env.DB;
   const reason = input.reason.trim();
   if (!reason) throw new HttpError(400, "review_reopen_reason_required");
   if (reason.length > REOPEN_REASON_MAX) throw new HttpError(400, "note_too_long");
-  const card = await db.prepare("SELECT id, status, approved_version_id FROM cards WHERE id = ?").bind(input.cardId).first<{ id: number; status: string; approved_version_id: string | null }>();
-  if (!card) throw new HttpError(404, "card not found");
-  // 只有託管版本才有封存內容可讀、才能改判；同步來的舊卡沒有版本
-  const original = card.status === "approved" && card.approved_version_id
-    ? await db.prepare("SELECT s.* FROM hosting_versions v JOIN review_submissions s ON s.id = v.submission_id WHERE v.version_id = ? AND s.status = 'approved'").bind(card.approved_version_id).first<SubmissionRow>()
-    : null;
-  if (!original) throw new HttpError(409, "review_reopen_not_published");
-  if (await db.prepare("SELECT 1 FROM review_submissions WHERE card_id = ? AND status = 'pending' AND reopen_of IS NOT NULL").bind(card.id).first()) throw new HttpError(409, "review_reopen_exists");
+  const { card, unavailable, source } = await reviewReopenTarget(db, input.cardId, input.memberId);
+  if (unavailable === "own") throw new HttpError(403, "moderation_self_review");
+  if (unavailable === "already_pending") throw new HttpError(409, "review_reopen_exists");
+  if (unavailable) throw new HttpError(409, "review_reopen_not_published");
+  const verified = (await memberNsfw(db, input.memberId)).ageVerifiedAt !== null;
+  if (card.rating === "R" && !verified) throw new HttpError(403, "age_verification_required");
   const id = crypto.randomUUID();
-  // 審核頁看「精簡副本」就會去讀 Harbor 封存版（跟作者送審時一樣）；這裡不抄任何私有設定
-  const snapshot = await encodeSnapshot({ slim: true, document: { roleName: "", userName: "", roleDetailDesc: "" } } as never);
+  const snapshot = source === "public"
+    ? await encodeSnapshot({ publicReopen: await publicReopenSnapshot(env, card) })
+    : await encodeSnapshot({ slim: true, document: { roleName: "", userName: "", roleDetailDesc: "" } } as never);
+  const current = `c.id=? AND c.status='approved' AND c.approved_version_id IS ? AND c.reviewed_hash=?
+    AND (c.rating IS NOT 'R' OR ?)
+    AND ${cardAuthorMemberSql("c")}<>?
+    AND NOT EXISTS (SELECT 1 FROM review_submissions p WHERE p.card_id=c.id AND p.status='pending' AND p.reopen_of IS NOT NULL)`;
+  const insert = source === "public"
+    ? db.prepare(`INSERT INTO review_submissions (id,card_id,provider,source_role_id,kind,status,content_hash,submitted_at,rating,rating_descriptors,reopen_of,reopened_by,reopen_reason)
+        SELECT ?,c.id,c.provider,c.source_role_id,'re','pending',c.reviewed_hash,?,c.rating,c.rating_descriptors,?,?,?
+        FROM cards c WHERE ${current}`).bind(id, input.now, PUBLIC_REOPEN_SOURCE, input.memberId, reason, card.id, card.approved_version_id, card.reviewed_hash, Number(verified), input.memberId)
+    : db.prepare(`INSERT INTO review_submissions (id,card_id,provider,source_role_id,kind,status,content_hash,submitted_at,rating,rating_descriptors,rating_answers,
+        review_length_total,review_worldbook_entries,review_regex_rules,reopen_of,reopened_by,reopen_reason)
+        SELECT ?,o.card_id,o.provider,o.source_role_id,'re','pending',o.content_hash,?,
+          CASE WHEN ${RATING_RANK_SQL("c.rating")} > ${RATING_RANK_SQL("o.rating")} THEN c.rating ELSE o.rating END,
+          o.rating_descriptors,o.rating_answers,o.review_length_total,o.review_worldbook_entries,o.review_regex_rules,o.id,?,?
+        FROM cards c JOIN hosting_versions v ON v.version_id=c.approved_version_id
+        JOIN review_submissions o ON o.id=v.submission_id
+        WHERE o.id=? AND o.status='approved' AND ${current}`)
+      .bind(id, input.now, input.memberId, reason, card.original_id, card.id, card.approved_version_id, card.reviewed_hash, Number(verified), input.memberId);
   const batch = await db.batch([
-    db.prepare(`INSERT INTO review_submissions (id, card_id, provider, source_role_id, kind, status, content_hash, submitted_at, rating, rating_descriptors, rating_answers,
-        review_length_total, review_worldbook_entries, review_regex_rules, reopen_of, reopened_by, reopen_reason)
-      SELECT ?, card_id, provider, source_role_id, 're', 'pending', content_hash, ?,
-        -- 管理員更正過分級的卡：重開的審核單分級不低於下限（審核員的年齡門檻看這一欄）
-        COALESCE((SELECT f.rating FROM review_rating_floors f WHERE f.card_id = o.card_id AND ${RATING_RANK_SQL("f.rating")} > ${RATING_RANK_SQL("o.rating")}), rating),
-        rating_descriptors, rating_answers,
-        review_length_total, review_worldbook_entries, review_regex_rules, id, ?, ?
-      FROM review_submissions o WHERE o.id = ? AND o.status = 'approved'
-      AND NOT EXISTS (SELECT 1 FROM review_submissions p WHERE p.card_id = o.card_id AND p.status = 'pending' AND p.reopen_of IS NOT NULL)`)
-      .bind(id, input.now, input.memberId, reason, original.id),
-    auditStmtIfChanged(db, { subjectKind: "review_reopen", subjectId: id, actorMemberId: input.memberId, actorKind: "human", action: "open", reason, after: { cardId: Number(card.id), reopenOf: original.id }, operationId: crypto.randomUUID(), now: input.now }),
+    insert,
+    auditStmtIfChanged(db, { subjectKind: "review_reopen", subjectId: id, actorMemberId: input.memberId, actorKind: "human", action: "open", reason,
+      after: { cardId: card.id, reopenOf: card.original_id, ...(source === "public" ? { source, publicHash: card.reviewed_hash } : {}) }, operationId: crypto.randomUUID(), now: input.now }),
     reviewEventStatement(db, { key: "reopen:" + id, submissionId: id, cardId: card.id, at: input.now, action: "reopen", to: "pending", actorKind: "reviewer", actorMemberId: input.memberId, requireSubmission: true }),
     db.prepare("INSERT INTO review_snapshots (submission_id, detail, created_at) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM review_submissions WHERE id = ?)").bind(id, snapshot, input.now, id),
   ]);
-  if (!batch[0]?.meta.changes) throw new HttpError(409, "review_reopen_exists");
-  return { id };
+  if (!batch[0]?.meta.changes) {
+    const latest = await reviewReopenTarget(db, input.cardId, input.memberId);
+    if (latest.unavailable === "own") throw new HttpError(403, "moderation_self_review");
+    if (latest.card.rating === "R" && !verified) throw new HttpError(403, "age_verification_required");
+    throw new HttpError(409, latest.unavailable === "already_pending" ? "review_reopen_exists" : "review_reopen_stale");
+  }
+  return { id, source };
 }
 
 /** 撤銷重新審核：限管理員，要寫理由（例如確認是誤會）。卡片完全不動。 */
@@ -888,31 +963,39 @@ async function stampReopen(
   input: { submissionId: string; memberId: string; verdict: "approve" | "reject"; note: string; now: number },
   env?: Env,
 ): Promise<StampResult> {
-  const original = await getSubmission(db, row.reopen_of!);
   const note = input.note.trim();
   if (note.length > REVIEW_NOTE_MAX) throw new HttpError(400, "note_too_long");
-  // 這張重審單已經在駁回（改判進行中或已完成）：只能接續同一次駁回，不能改成維持通過
-  const rejecting = await db.prepare("SELECT 1 FROM review_corrections WHERE operation_id = ? AND state <> 'conflict'").bind(row.id).first();
-  if (rejecting) {
-    if (input.verdict === "approve") { await bumpOp(db, "review_reopen", "keep", "conflict"); throw new HttpError(409, "review_reopen_rejecting"); }
-    return rejectReopen(db, row, original, input, note, env);
+  const operation = input.verdict === "approve" ? "keep" : "reject";
+  const publicOnly = row.reopen_of === PUBLIC_REOPEN_SOURCE;
+  let current: boolean;
+  if (publicOnly) {
+    if (input.verdict === "reject") {
+      await bumpOp(db, "review_reopen", operation, "denied");
+      throw new HttpError(409, "review_reopen_public_only");
+    }
+    current = !!await db.prepare(`SELECT 1 FROM cards WHERE id=? AND status='approved' AND approved_version_id IS NULL AND reviewed_hash=?`)
+      .bind(row.card_id, row.content_hash).first();
+  } else {
+    const original = await getSubmission(db, row.reopen_of!);
+    // 已在駁回時只能接續同一次改判；原單有進行中的改判時也不能維持通過。
+    const rejecting = await db.prepare("SELECT 1 FROM review_corrections WHERE operation_id = ? AND state <> 'conflict'").bind(row.id).first();
+    if (rejecting && input.verdict === "reject") return rejectReopen(db, row, original, input, note, env);
+    if (input.verdict === "approve" && (rejecting || await db.prepare("SELECT 1 FROM review_corrections WHERE submission_id = ? AND state IN ('pending', 'applying')").bind(original.id).first())) {
+      await bumpOp(db, "review_reopen", operation, "conflict");
+      throw new HttpError(409, "review_reopen_rejecting");
+    }
+    const published = await db.prepare("SELECT v.submission_id FROM cards c JOIN hosting_versions v ON v.version_id = c.approved_version_id WHERE c.id = ?").bind(row.card_id).first<{ submission_id: string }>();
+    current = original.status === "approved" && published?.submission_id === original.id;
+    if (current && input.verdict === "reject") return rejectReopen(db, row, original, input, note, env);
   }
-  // 原單正在被一般改判：結果出來前不能維持通過
-  if (input.verdict === "approve" && await db.prepare("SELECT 1 FROM review_corrections WHERE submission_id = ? AND state IN ('pending', 'applying')").bind(original.id).first()) {
-    await bumpOp(db, "review_reopen", "keep", "conflict");
-    throw new HttpError(409, "review_reopen_rejecting");
-  }
-  const current = await db.prepare("SELECT v.submission_id FROM cards c JOIN hosting_versions v ON v.version_id = c.approved_version_id WHERE c.id = ?").bind(row.card_id).first<{ submission_id: string }>();
-  if (original.status !== "approved" || current?.submission_id !== original.id) {
-    // 重審的那一版已經不是公開版：這張單沒有意義了
+  if (!current) {
     await db.batch([
       db.prepare("UPDATE review_submissions SET status = 'superseded', claimed_by = NULL, claimed_at = NULL, claim_generation = '', decided_at = ? WHERE id = ? AND status = 'pending'").bind(input.now, row.id),
       dropSnapshotStatement(db, row.id),
     ]);
-    await bumpOp(db, "review_reopen", input.verdict === "approve" ? "keep" : "reject", "conflict");
+    await bumpOp(db, "review_reopen", operation, "conflict");
     throw new HttpError(409, "review_reopen_stale");
   }
-  if (input.verdict === "reject") return rejectReopen(db, row, original, input, note, env);
   try {
     await db.batch([
       db.prepare("INSERT INTO review_stamps (submission_id, member_id, verdict, note, created_at, claim_generation) VALUES (?, ?, 'approve', ?, ?, ?)")
@@ -922,6 +1005,7 @@ async function stampReopen(
       dropSnapshotStatement(db, row.id),
     ]);
   } catch (error) {
+    if (error instanceof Error && error.message.includes("age_verification_required")) throw new HttpError(403, "age_verification_required");
     if (error instanceof Error && error.message.includes("claim changed")) throw new HttpError(409, "claim changed");
     if (error instanceof Error && error.message.includes("review_held")) throw new HttpError(409, "review_held");
     throw error;

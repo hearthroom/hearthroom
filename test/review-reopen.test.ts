@@ -1,10 +1,12 @@
 import { SELF, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { legacyPolicyFixture } from "./work-policy-fixture";
-import { bearer, identities, makeReviewer, makeAgent, ratingBody, resetDb, restoreUpstream, reviewOff, reviewOn, reviewUpstream, rolesOnMainSite, sealedReads } from "./helpers";
+import { bearer, identities, role, makeReviewer, makeAgent, ratingBody, resetDb, restoreUpstream, reviewOff, reviewOn, reviewUpstream, rolesOnMainSite, sealedReads } from "./helpers";
 import { pendingSubmissionOf, statusAmong } from "../src/review";
 import { workPolicyGateway } from "../src/work-policy";
-import { finishManagedWithdrawal } from "../src/cards";
+import { finishManagedWithdrawal, upsertCard } from "../src/cards";
+import { publicHash } from "../src/review-snapshot";
+import { upstream } from "../src/upstream";
 import { correctionEligibility, listReviewDecisions } from "../src/review-correction";
 
 // 重新審核（審核員 2026-11-08，卡 100855）：已通過的卡由一位審核員發起，回到待審清單重審。
@@ -21,7 +23,7 @@ beforeEach(async () => {
   const mgr = await makeReviewer(MANAGER);
   await env.DB.prepare("UPDATE reviewers SET role='manager' WHERE member_id=?").bind(mgr).run();
 });
-afterEach(() => { restoreUpstream(); reviewOff(); });
+afterEach(() => { restoreUpstream(); reviewOff(); delete (env as { REVIEW_AGENT_CONFIG?: string }).REVIEW_AGENT_CONFIG; });
 
 const json = { "Content-Type": "application/json" };
 const generations = new Map<string, string>();
@@ -69,6 +71,8 @@ describe("重新審核：發起", () => {
     const { cardId, original, card } = await published();
     expect((await reopen(cardId, "rev-a", "  ")).status).toBe(400);
     expect((await reopen(cardId, "author")).status).toBe(403);
+    await env.DB.prepare("INSERT INTO reviewers(member_id,granted_at,granted_by) SELECT member_id,?,'test' FROM member_identities WHERE provider='harbor' AND external_id=?").bind(Date.now(), String(AUTHOR)).run();
+    expect(await code(await reopen(cardId, "author"))).toBe("moderation_self_review");
     expect((await reopen(cardId, "agent")).status).toBe(403);
     const res = await reopen(cardId, "rev-a");
     expect(res.status).toBe(201);
@@ -99,6 +103,127 @@ describe("重新審核：發起", () => {
     const cardId = String((await env.DB.prepare("SELECT id FROM cards").first<{ id: number }>())!.id);
     expect(await code(await reopen(cardId, "rev-a"))).toBe("review_reopen_not_published");
     expect((await reopen("999999", "rev-a")).status).toBe(404);
+  });
+});
+
+describe("舊同步卡重新審核", () => {
+  async function legacyCard(rating: "G" | "R", matchingWelcome = true) {
+    const publicCard = role({ roleId: "role-1", authorNumId: AUTHOR, name: "公開名稱", welcome: "公開開場" });
+    const { id } = await upsertCard(env.DB, publicCard, Date.now(), { status: "approved" });
+    const hash = await publicHash(publicCard);
+    await env.DB.prepare("UPDATE cards SET rating=?,reviewed_hash=? WHERE id=?").bind(rating, hash, id).run();
+    upstream.fetchRole = async () => matchingWelcome ? publicCard : { ...publicCard, welcome: "後來的開場" };
+    return { id, hash };
+  }
+
+  it("一般審核員可重開已發布的同步卡，只凍結已確認的公開資料", async () => {
+    const { id, hash } = await legacyCard("G");
+    const res = await reopen(id, "rev-a");
+    expect(res.status).toBe(201);
+    const { id: reviewId } = await res.json() as { id: string };
+    expect(await code(await reopen(id, "rev-b"))).toBe("review_reopen_exists");
+    expect((await queue("rev-b")).find(i => i.id === reviewId)).toMatchObject({ reopen: true });
+    expect(await env.DB.prepare("SELECT content_hash FROM review_submissions WHERE id=?").bind(reviewId).first()).toEqual({ content_hash: hash });
+    const audit = await env.DB.prepare("SELECT action, reason, actor_member_id FROM audit_log WHERE subject_id=?").bind(reviewId).first();
+    expect(audit).toMatchObject({ action: "open", actor_member_id: `member-${REVIEWER_A}`, reason: "疑似盜用他人設定" });
+    await env.DB.prepare("UPDATE cards SET names=? WHERE id=?").bind(JSON.stringify({ zh: "之後才改的名稱" }), id).run();
+    expect((await act(reviewId, "claim", "mgr")).status).toBe(200);
+    sealedReads.length = 0;
+    const detail = await SELF.fetch(`https://c.test/v1/review/${reviewId}/detail`, { headers: bearer("mgr") }).then(r => r.json());
+    expect(detail).toMatchObject({
+      submission: { reopen: true, reopenSource: "public" },
+      detail: { partial: true, document: { roleName: "公開名稱", roleDetailDesc: "" }, greetings: { welcome: "公開開場" }, worldbook: null },
+    });
+    // 必須走真正的審卡員金鑰入口。一般 AI 審核帳號在認證階段就會被拒。
+    const migration = (env as unknown as { TEST_MIGRATIONS: { name: string; queries: string[] }[] }).TEST_MIGRATIONS.find(m => m.name.endsWith("_review_ai.sql"))!;
+    for (const sql of migration.queries.filter(sql => /_review_agent_identity_guard|system-review-agent/.test(sql))) await env.DB.prepare(sql).run();
+    const key = "a".repeat(64);
+    const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+    const keySha256 = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("");
+    (env as { REVIEW_AGENT_CONFIG?: string }).REVIEW_AGENT_CONFIG = JSON.stringify({ memberId: "system-review-agent", keySha256 });
+    const agentHeaders = { "X-Review-Agent-Key": key };
+    expect(await code(await SELF.fetch(`https://c.test/v1/review-ai/submissions/${reviewId}`, { headers: agentHeaders }))).toBe("content_unavailable");
+    expect(await SELF.fetch("https://c.test/v1/review-ai/queue?count=1", { headers: agentHeaders }).then(r => r.json())).toEqual({ count: 0 });
+    expect(sealedReads).toHaveLength(0);
+    expect(await code(await act(reviewId, "stamp", "mgr", { verdict: "reject", note: "需另案處置" }))).toBe("review_reopen_public_only");
+    expect((await act(reviewId, "stamp", "mgr", { verdict: "approve" })).status).toBe(200);
+    expect(await cardRow()).toMatchObject({ status: "approved", reviewed_hash: hash, approved_version_id: null });
+    const exposition = await SELF.fetch("https://c.test/metrics").then(r => r.text());
+    expect(exposition).toContain('hearthroom_review_reopens_total{operation="open_public",outcome="success"} 1');
+  });
+
+  it("已結案的舊卡重審不會讓未驗齡的人讀到後來改為限制級的公開資料", async () => {
+    const { id } = await legacyCard("G");
+    const opened = await reopen(id, "rev-a");
+    const { id: reviewId } = await opened.json() as { id: string };
+    expect((await act(reviewId, "claim", "rev-b")).status).toBe(200);
+    expect((await act(reviewId, "stamp", "rev-b", { verdict: "approve" })).status).toBe(200);
+    await env.DB.prepare("UPDATE cards SET rating='R' WHERE id=?").bind(id).run();
+    expect(await code(await SELF.fetch(`https://c.test/v1/review/${reviewId}/detail`, { headers: bearer("rev-b") })))
+      .toBe("age_verification_required");
+  });
+
+  it("既有領取人在他人升為限制級後必須驗齡，不能用舊領取定案", async () => {
+    const { id } = await legacyCard("G");
+    const opened = await reopen(id, "rev-a");
+    expect(opened.status).toBe(201);
+    const { id: reviewId } = await opened.json() as { id: string };
+    expect((await act(reviewId, "claim", "rev-b")).status).toBe(200);
+    await env.DB.prepare("UPDATE members SET age_verified_at=? WHERE id=?").bind(Date.now(), `member-${REVIEWER_A}`).run();
+    const raised = await SELF.fetch(`https://c.test/v1/moderation/cards/${id}/rating`, {
+      method: "POST", headers: { ...json, ...bearer("rev-a") },
+      body: JSON.stringify({ rating: "R", reason: "Synthetic rating correction", operationId: crypto.randomUUID() }),
+    });
+    expect(raised.status).toBe(200);
+    expect(await code(await act(reviewId, "stamp", "rev-b", { verdict: "approve" }))).toBe("age_verification_required");
+    expect(await env.DB.prepare("SELECT status,claimed_by FROM review_submissions WHERE id=?").bind(reviewId).first())
+      .toEqual({ status: "pending", claimed_by: null });
+    expect((await act(reviewId, "claim", "rev-a")).status).toBe(200);
+    expect((await act(reviewId, "stamp", "rev-a", { verdict: "approve" })).status).toBe(200);
+  });
+
+  it("舊卡的開場只有公開指紋相符才收入，R18 重審及讀取均需驗齡", async () => {
+    const { id } = await legacyCard("R", false);
+    expect(await code(await reopen(id, "rev-a"))).toBe("age_verification_required");
+    await env.DB.prepare("UPDATE members SET age_verified_at=? WHERE id=?").bind(Date.now(), `member-${REVIEWER_A}`).run();
+    const res = await reopen(id, "rev-a");
+    expect(res.status).toBe(201);
+    const { id: reviewId } = await res.json() as { id: string };
+    expect(await code(await act(reviewId, "claim", "rev-b"))).toBe("age_verification_required");
+    expect((await act(reviewId, "claim", "rev-a")).status).toBe(200);
+    const detail = await SELF.fetch(`https://c.test/v1/review/${reviewId}/detail`, { headers: bearer("rev-a") }).then(r => r.json());
+    expect(detail).toMatchObject({ detail: { greetings: { welcome: "" } } });
+    await env.DB.prepare("UPDATE cards SET reviewed_hash='pub1:changed' WHERE id=?").bind(id).run();
+    expect(await env.DB.prepare("SELECT status FROM review_submissions WHERE id=?").bind(reviewId).first()).toEqual({ status: "superseded" });
+    expect(await env.DB.prepare("SELECT 1 FROM review_snapshots WHERE submission_id=?").bind(reviewId).first()).toBeNull();
+    expect((await reopen(id, "rev-a")).status).toBe(201);
+  });
+});
+
+describe("審核中的分級更正", () => {
+  it("只有本人有效領取的待審單可由詳情更正，重新讀回與上架採用新下限", async () => {
+    await submit();
+    const id = await latestAuthorSubmission();
+    const cardId = String((await env.DB.prepare("SELECT card_id FROM review_submissions WHERE id=?").bind(id).first<{ card_id: number }>())!.card_id);
+    const rate = (token: string, context: object = {}) => SELF.fetch(`https://c.test/v1/moderation/cards/${cardId}/rating`, {
+      method: "POST", headers: { ...json, ...bearer(token) },
+      body: JSON.stringify({ rating: "R", reason: "Synthetic rating correction", operationId: crypto.randomUUID(), ...context }),
+    });
+    expect(await code(await rate("rev-a"))).toBe("review_rating_claim_required");
+    await env.DB.prepare("UPDATE members SET age_verified_at=? WHERE id IN (?,?)").bind(Date.now(), `member-${REVIEWER_A}`, `member-${REVIEWER_B}`).run();
+    expect((await act(id, "claim", "rev-a")).status).toBe(200);
+    const reviewContext = { reviewId: id, claimGeneration: generations.get(id + "rev-a") };
+    expect(await code(await rate("rev-a", { ...reviewContext, claimGeneration: "stale" }))).toBe("review_rating_claim_required");
+    expect(await code(await rate("rev-b", reviewContext))).toBe("review_rating_claim_required");
+    const read = () => SELF.fetch(`https://c.test/v1/review/${id}/detail`, { headers: bearer("rev-a") }).then(r => r.json());
+    expect(await read()).toMatchObject({ ratingCorrection: { id: cardId, ratingFloor: null } });
+    expect((await rate("rev-a", reviewContext)).status).toBe(200);
+    expect(await read()).toMatchObject({ ratingCorrection: { id: cardId, rating: "R", ratingFloor: "R" }, submission: { rating: "R" } });
+    expect(await env.DB.prepare("SELECT rating FROM hosting_versions WHERE submission_id=?").bind(id).first()).toEqual({ rating: "R" });
+    expect((await act(id, "stamp", "rev-a", { verdict: "approve" })).status).toBe(200);
+    expect(await code(await rate("rev-a", reviewContext))).toBe("review_rating_claim_required");
+    expect(await env.DB.prepare("SELECT rating FROM cards WHERE id=?").bind(cardId).first()).toEqual({ rating: "R" });
+    expect(await env.DB.prepare("SELECT count(*) AS n FROM audit_log WHERE action='rating_correction'").first()).toEqual({ n: 1 });
   });
 });
 

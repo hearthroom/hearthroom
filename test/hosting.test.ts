@@ -1,6 +1,6 @@
 import { env, SELF } from 'cloudflare:test';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
-import { GENERAL_RATING, ADULT_RATING, ratingBody, resetDb, role, makeMember, reviewOn, reviewOff } from './helpers';
+import { GENERAL_RATING, ADULT_RATING, ratingBody, resetDb, role, makeMember, makeReviewer, reviewOn, reviewOff } from './helpers';
 import { submitHosted, hostingDecision, hostGateway } from '../src/hosting';
 import { claim, stamp, statusAmong } from '../src/review';
 import { getCard } from '../src/cards';
@@ -36,8 +36,10 @@ it('reviews the sealed revision once, keeps published version during updates, an
  expect((await getCard(env.DB,'draft','harbor'))?.status).toBe('approved');
  expect((await hostingDecision(env.DB,first.versionId)).status).toBe('approved');
  const update=await env.DB.prepare("SELECT id FROM review_submissions WHERE status='pending'").first<{id:string}>();
- await claim(env.DB,update!.id,'third',Date.now());
- await stamp(env.DB,{submissionId:update!.id,memberId:'third',verdict:'reject',note:'revise',now:Date.now()});
+ const adultReviewer = await makeReviewer(20003);
+ await env.DB.prepare("UPDATE members SET age_verified_at=? WHERE id=?").bind(Date.now(),adultReviewer).run();
+ await claim(env.DB,update!.id,adultReviewer,Date.now());
+ await stamp(env.DB,{submissionId:update!.id,memberId:adultReviewer,verdict:'reject',note:'revise',now:Date.now()});
  expect((await hostingDecision(env.DB,first.versionId)).status).toBe('approved');
  expect((await hostingDecision(env.DB,second.versionId)).status).toBe('rejected');
  expect((await getCard(env.DB,'draft','harbor'))?.rating).toBe('G');
@@ -155,13 +157,13 @@ it('a manager correction reaches a pending hosted submission and survives approv
  await submitHosted(env,{memberId,account:10001,role:me,token:'author',rating:GENERAL_RATING,operationId:crypto.randomUUID(),now:Date.now()});
  const sub=await env.DB.prepare('SELECT id,card_id FROM review_submissions').first<{id:string;card_id:number}>();
  const {correctRating}=await import('../src/rating-correction');
- await correctRating(env.DB,{cardId:sub!.card_id,rating:'R',reason:'分級不符',memberId:'manager',operationId:crypto.randomUUID(),now:Date.now()});
+ const reviewer = await makeReviewer(20001);
+ await env.DB.prepare("UPDATE members SET age_verified_at=? WHERE id=?").bind(Date.now(),reviewer).run();
+ await correctRating(env.DB,{cardId:sub!.card_id,rating:'R',reason:'分級不符',memberId:reviewer,operationId:crypto.randomUUID(),now:Date.now(),requirePublished:false});
  // 待審單提到下限，審核員的年齡門檻看得到
  expect((await env.DB.prepare('SELECT rating FROM review_submissions WHERE id=?').bind(sub!.id).first<any>()).rating).toBe('R');
- for (const reviewer of ['first','second']){
-  await claim(env.DB,sub!.id,reviewer,Date.now());
-  if((await stamp(env.DB,{submissionId:sub!.id,memberId:reviewer,verdict:'approve',note:'',now:Date.now()})).submission.status!=='pending')break;
- }
+ await claim(env.DB,sub!.id,reviewer,Date.now());
+ await stamp(env.DB,{submissionId:sub!.id,memberId:reviewer,verdict:'approve',note:'',now:Date.now()});
  expect((await getCard(env.DB,'draft','harbor'))?.rating).toBe('R');
  // 任何路徑把卡片分級寫低，都會被提回下限
  await env.DB.prepare("UPDATE cards SET rating='G' WHERE id=?").bind(sub!.card_id).run();

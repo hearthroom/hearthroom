@@ -1,6 +1,6 @@
 import { env, SELF } from 'cloudflare:test';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
-import { ADULT_RATING, GENERAL_RATING, ratingBody, resetDb, role, makeMember } from './helpers';
+import { ADULT_RATING, GENERAL_RATING, ratingBody, resetDb, role, makeMember, makeAdultReviewer } from './helpers';
 import { submitHosted, hostingDecision, hostGateway, beginHostedEdit } from '../src/hosting';
 import { syncBatch } from '../src/index';
 import { claim, stamp, pendingSubmissionOf } from '../src/review';
@@ -17,17 +17,18 @@ async function setup() {
  vi.spyOn(upstream,'readForReview').mockResolvedValue({document:{roleName:"Fixture",roleTag:["Roleplay"],roleDetailDesc:'fixture'.repeat(600)},greetings:{welcome:"Welcome",alternates:[],prologue:[]},hashes:{card:'',welcome:'',worldbook:'',authorAsset:'',content:''}});
  const submit = (adult=false) => submitHosted(env,{memberId,account:10001,role:draft,token:'fixture',rating:adult?ADULT_RATING:GENERAL_RATING,operationId:crypto.randomUUID(),now:Date.now()});
  const pending = async () => (await pendingSubmissionOf(env.DB,(await getCard(env.DB,'draft','harbor'))!.id))!;
- const approve = async () => { const s=await pending(); for(const memberId of s.kind==='first'?['a','b']:['c']) {await claim(env.DB,s.id,memberId,Date.now());if((await stamp(env.DB,{submissionId:s.id,memberId,verdict:'approve',note:'',now:Date.now()})).submission.status!=='pending')break;} };
+ const approve = async () => { const s=await pending(); for(const account of s.kind==='first'?[9959001,9959002]:[9959003]) {const memberId=await makeAdultReviewer(account);await claim(env.DB,s.id,memberId,Date.now());if((await stamp(env.DB,{submissionId:s.id,memberId,verdict:'approve',note:'',now:Date.now()})).submission.status!=='pending')break;} };
  return {memberId,draft,submit,pending,approve};
 }
 it('editing a pending update retires its review, preserves A, and a fresh review promotes B',async()=>{
  const f=await setup();const a=await f.submit();await f.approve();
  f.draft.names.en='B';const b=await f.submit(true);const old=await f.pending();
- await claim(env.DB,old.id,'old-reviewer',Date.now());
+ const oldReviewer=await makeAdultReviewer(9959004);
+ await claim(env.DB,old.id,oldReviewer,Date.now());
  expect(await beginHostedEdit(env.DB,f.memberId,'draft',Date.now())).toEqual({resubmit:true,...ratingBody(true)});
  expect((await hostingDecision(env.DB,a.versionId)).status).toBe('approved');
  expect((await hostingDecision(env.DB,b.versionId)).status).toBe('superseded');
- await expect(stamp(env.DB,{submissionId:old.id,memberId:'old-reviewer',verdict:'approve',note:'',now:Date.now()})).rejects.toThrow('already decided');
+ await expect(stamp(env.DB,{submissionId:old.id,memberId:oldReviewer,verdict:'approve',note:'',now:Date.now()})).rejects.toThrow('already decided');
  expect(await env.DB.prepare('SELECT 1 FROM review_snapshots WHERE submission_id=?').bind(old.id).first()).toBeNull();
  // A failed or interrupted save can resume without losing the re-review obligation.
  expect(await beginHostedEdit(env.DB,f.memberId,'draft',Date.now())).toEqual({resubmit:true,...ratingBody(true)});
