@@ -89,9 +89,11 @@ export async function composeApprovedAlternateCover(env: Env, id: string) {
       .output({format:'image/jpeg',quality:84,anim:false});
     const list = await images.input(source()).transform({width:384,height:512,fit:'cover'})
       .output({format:'image/jpeg',quality:86,anim:false});
+    // Images responds with a stream whose length may be unknown to R2.
+    const [listBytes,shareBytes] = await Promise.all([list.response().arrayBuffer(),preview.response().arrayBuffer()]);
     const httpMetadata = {contentType:'image/jpeg'};
-    await bucket.put(objectKey(id,'list'),list.response().body,{httpMetadata});
-    await bucket.put(objectKey(id,'share'),preview.response().body,{httpMetadata});
+    await bucket.put(objectKey(id,'list'),listBytes,{httpMetadata});
+    await bucket.put(objectKey(id,'share'),shareBytes,{httpMetadata});
     await bumpOp(env.DB,'cover_alternate','compose','success');
   } catch {
     // A failed derivative cannot leak the author's draft or change a review verdict.

@@ -11,8 +11,9 @@ import { bearer, resetDb, restoreUpstream, role, rolesOnProviders, whoAmI } from
 
 const objects = new Map<string, ArrayBuffer>();
 const bucket = {
-  put: vi.fn(async (key: string, bytes: ArrayBuffer | ReadableStream<Uint8Array>) => {
-    objects.set(key,await new Response(bytes).arrayBuffer());
+  put: vi.fn(async (key: string, bytes: ArrayBuffer) => {
+    if (!(bytes instanceof ArrayBuffer)) throw new TypeError('R2 requires a known body length');
+    objects.set(key,bytes);
   }),
   head: vi.fn(async (key: string) => objects.has(key) ? {} : null),
   get: vi.fn(async (key: string) => objects.has(key)
