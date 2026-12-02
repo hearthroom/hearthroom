@@ -59,6 +59,9 @@ export async function fenceManagedWork(env:Env,provider:ProviderId,source:string
  // Cancel the local pending review before releasing the projection fence. Old
  // reviewers can no longer finalize their stored decision or emit first awards.
  const current=await managedWork(db,provider,source);
+ // A concurrent owner read may already have replayed this completed cancel
+ // (recoverCompletedFence), including the review retirement below.
+ if(action==='cancel'&&current?.sync_state==='complete'&&current.sync_operation_id===null&&current.epoch>=receipt.epoch)return receipt;
  if(current?.sync_operation_id!==operation)throw new HttpError(409,'visibility_operation_conflict');
  if(command.permitId)await db.batch([
   db.prepare(`UPDATE review_submissions SET status='superseded',claimed_by=NULL,claimed_at=NULL,decided_at=? WHERE status='pending'

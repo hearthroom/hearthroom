@@ -13,8 +13,8 @@ beforeEach(resetDb);afterEach(()=>vi.restoreAllMocks());
 // Production shape: an edit cancelled a pending update at Harbor (receipt epoch N+1),
 // the review and permit were retired locally, but the request ended before the
 // projection released the fence. The work stays 'changing' at epoch N.
-async function interruptedEditCancel(){
- const memberId=await makeMember(10001),draft=role({roleId:'edit-cancel-fixture',authorNumId:10001});
+async function interruptedEditCancel(account=10001,roleId='edit-cancel-fixture'){
+ const memberId=await makeMember(account),draft=role({roleId,authorNumId:account});
  const work=crypto.randomUUID(),version=crypto.randomUUID(),approvedVersion=crypto.randomUUID(),permit=crypto.randomUUID(),submission=crypto.randomUUID();
  const now=Date.now();
  await env.DB.prepare('INSERT INTO works VALUES(?,?,?,?,?)').bind(work,memberId,'harbor',draft.roleId,now).run();
@@ -60,10 +60,14 @@ function harborAt(x:{work:string;draft:{roleId:string}},epoch:number){
 }
 const fence=(work:string)=>env.DB.prepare('SELECT epoch,sync_state,sync_operation_id FROM managed_work_access WHERE work_id=?').bind(work).first();
 
-it('a later save releases the fence the interrupted save left behind',async()=>{
+it('a later save releases the fence the interrupted save left behind, and only that card',async()=>{
+ const other=await interruptedEditCancel(10002,'other-author-card');
  const x=await interruptedEditCancel();harborAt(x,177);
  await beginHostedEdit(env.DB,x.memberId,x.draft.roleId,Date.now(),'harbor',{...env,HOSTING_SERVICE_KEY:'fixture-issuer'});
  expect(await fence(x.work)).toEqual({epoch:177,sync_state:'complete',sync_operation_id:null});
+ expect(await fence(other.work)).toMatchObject({epoch:176,sync_state:'changing'});
+ await readOwnerVisibility({...env,HOSTING_SERVICE_KEY:'fixture-issuer'},x.draft.roleId,'author',await getCard(env.DB,x.draft.roleId,'harbor'));
+ expect(await fence(other.work)).toMatchObject({epoch:176,sync_state:'changing'});
 });
 
 it('the author sees submit_update again on a reward-locked public card',async()=>{
