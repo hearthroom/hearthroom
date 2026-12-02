@@ -365,10 +365,11 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
     const startedConversations = new Set<string>();
     if (host.workshopWindow) {
       const scope = (payload: unknown) => {
-        const target = payload as { roleId?: unknown; conversationId?: unknown; showCapacity?: unknown } | null;
+        const target = payload as { roleId?: unknown; conversationId?: unknown; trialWorkshopId?: unknown; showCapacity?: unknown } | null;
         if (!target || target.roleId !== deps.currentRoleId?.() || typeof target.conversationId !== "string") return null;
         return {
           id: target.conversationId,
+          trialWorkshopId: typeof target.trialWorkshopId === "string" ? target.trialWorkshopId : "",
           showCapacity: typeof target.showCapacity === "function" ? target.showCapacity as () => void : undefined,
         };
       };
@@ -378,7 +379,7 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
       });
       host.events.on("workshopWindowOpen", event => {
         const target = scope(event);
-        if (target) openPlayModWindow(target.id, target.showCapacity);
+        if (target) openPlayModWindow(target.id, target.trialWorkshopId, target.showCapacity);
       });
       host.events.on("workshopTurnAccepted", event => {
         if (scope(event)?.id === playModWindow.conversationId) playModWindow.acceptedTurn++;
