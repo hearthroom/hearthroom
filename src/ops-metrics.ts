@@ -110,7 +110,7 @@ const METRICS = {
     name:'hearthroom_visibility_operations_total',
     help:'Durable work policy requests and publication finalization outcomes.',
     label:'operation',
-    operations:['bind','private','unlisted','restore','prepare','cancel','restrict','publish','reconcile'],
+    operations:['bind','private','unlisted','restore','prepare','cancel','restrict','publish','reconcile','fence_recovery'],
     outcomes:['success','confirmed','replay','pending','conflict','error'],
   },
   ga4_session: {

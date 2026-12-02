@@ -11,6 +11,7 @@ import {assertNormalMember} from './test-accounts';
 import {managedWork,enrollWorkAccess,policyOperationId,workPolicyGateway,type WorkAccess} from './work-policy';
 import {readOwnerVisibility} from './work-sharing';
 import {fenceManagedEdit} from './work-fence';
+import {recoverCompletedFence} from './work-reconcile';
 import {prepareManagedPublication} from './work-publication';
 import {firstRegistrationStatement} from './quota';
 import { isTransferHeld } from './draft-transfer-gate';
@@ -93,6 +94,7 @@ export async function beginHostedEdit(db:D1Database,memberId:string,roleId:strin
  const unfinished=await db.prepare("SELECT 1 FROM hosting_versions WHERE work_id=? AND submission_id IS NULL AND state IN ('preparing','cancelling','failed')").bind(work.id).first();
  if(unfinished||await managedWork(db,provider,roleId)){
   if(!env)throw new HttpError(503,'visibility_sync_pending');
+  await recoverCompletedFence(env,provider,roleId);
   await fenceManagedEdit(env,provider,roleId);
  }
  await db.batch([

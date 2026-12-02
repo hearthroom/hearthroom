@@ -11,17 +11,18 @@ import {refreshWorkAccess} from './work-refresh';
 
 // Bounded recovery of persisted intent. No identity or bearer is stored. A lost
 // author command is read back, but never newly authorized by the scheduler.
-export async function reconcileWorkAccess(env:Env,limit=10):Promise<{complete:number;pending:number}>{
+export async function reconcileWorkAccess(env:Env,limit=10,onlyWork?:string):Promise<{complete:number;pending:number}>{
  // The review decision can commit before the first publication attempt takes
  // its fence. The prepared permit is already durable, so recover that gap too.
  const rows=await env.DB.prepare(`SELECT p.work_id AS work_id,p.provider,p.source_role_id,p.sync_operation_id,p.epoch,p.moderation_revision,p.confirmed_moderation_revision,o.command,o.root_operation_id,o.state AS operation_state,p.reconcile_at AS due,0 AS prepare_only,NULL AS unfenced_submission
  FROM managed_work_access p LEFT JOIN visibility_operations o ON o.work_id=p.work_id AND o.operation_id=p.sync_operation_id
- WHERE (p.sync_state='changing' AND NOT EXISTS(SELECT 1 FROM author_visibility_operations a WHERE a.work_id=p.work_id AND a.provider_operation_id=p.sync_operation_id AND a.state='conflict')) OR p.moderation_revision>p.confirmed_moderation_revision
+ WHERE ((p.sync_state='changing' AND NOT EXISTS(SELECT 1 FROM author_visibility_operations a WHERE a.work_id=p.work_id AND a.provider_operation_id=p.sync_operation_id AND a.state='conflict')) OR p.moderation_revision>p.confirmed_moderation_revision)
+ AND (?2 IS NULL OR p.work_id=?2)
  UNION ALL
  SELECT p.work_id AS work_id,p.provider,p.source_role_id,o.operation_id,p.epoch,p.moderation_revision,p.confirmed_moderation_revision,o.command,o.root_operation_id,o.state,o.updated_at AS due,1 AS prepare_only,NULL
  FROM visibility_operations o JOIN managed_work_access p ON p.work_id=o.work_id
  WHERE o.state IN ('intent','pending') AND json_extract(o.command,'$.action')='prepare' AND p.sync_state='complete'
- AND p.moderation_revision=p.confirmed_moderation_revision AND p.sync_operation_id IS NOT o.operation_id
+ AND p.moderation_revision=p.confirmed_moderation_revision AND p.sync_operation_id IS NOT o.operation_id AND (?2 IS NULL OR p.work_id=?2)
  UNION ALL
  SELECT p.work_id,p.provider,p.source_role_id,g.operation_id,p.epoch,p.moderation_revision,p.confirmed_moderation_revision,NULL,NULL,NULL,p.reconcile_at,0,s.id
  FROM review_submissions s JOIN work_review_decisions d ON d.submission_id=s.id
@@ -29,9 +30,9 @@ export async function reconcileWorkAccess(env:Env,limit=10):Promise<{complete:nu
  JOIN work_publication_permits g ON g.version_id=v.version_id AND g.state='prepared'
  JOIN managed_work_access p ON p.work_id=v.work_id AND g.epoch>=p.epoch
  WHERE s.status='pending' AND p.sync_state='complete' AND p.sync_operation_id IS NULL
- AND p.moderation_revision=p.confirmed_moderation_revision AND p.restriction<>'suspended'
- ORDER BY due,work_id LIMIT ?`)
- .bind(Math.max(1,Math.min(10,limit))).all<{work_id:string;provider:ProviderId;source_role_id:string;sync_operation_id:string;epoch:number;moderation_revision:number;confirmed_moderation_revision:number;command:string|null;root_operation_id:string|null;operation_state:string|null;prepare_only:number;unfenced_submission:string|null}>();
+ AND p.moderation_revision=p.confirmed_moderation_revision AND p.restriction<>'suspended' AND (?2 IS NULL OR p.work_id=?2)
+ ORDER BY due,work_id LIMIT ?1`)
+ .bind(Math.max(1,Math.min(10,limit)),onlyWork??null).all<{work_id:string;provider:ProviderId;source_role_id:string;sync_operation_id:string;epoch:number;moderation_revision:number;confirmed_moderation_revision:number;command:string|null;root_operation_id:string|null;operation_state:string|null;prepare_only:number;unfenced_submission:string|null}>();
  let complete=0,pending=0;
  for(const row of rows.results){
   try{
@@ -106,6 +107,26 @@ export async function reconcileWorkAccess(env:Env,limit=10):Promise<{complete:nu
    pending++;await bumpOp(env.DB,'work_access','reconcile',error instanceof HttpError&&error.status===409?'conflict':'pending');
   }
  }
+ if(onlyWork)return {complete,pending};
  const refreshed=await refreshWorkAccess(env,Math.max(0,Math.min(10,limit)-rows.results.length),rows.results.map(row=>row.work_id));
  return {complete:complete+refreshed.complete,pending:pending+refreshed.pending};
+}
+
+/** A request that already confirmed its Harbor receipt can end before the local
+ * projection releases the fence (client gone, isolate stopped). The scheduler
+ * would replay it later; an author touching the card replays it now, so the
+ * card does not sit in "changing" with no actions. Only a completed cancel
+ * qualifies: its effect is already settled at Harbor. A publication or an
+ * unknown/pending command stays with its own recovery, so an edit still
+ * retires an in-flight approval instead of finishing it. */
+export async function recoverCompletedFence(env:Env,provider:ProviderId,source:string):Promise<boolean>{
+ const stuck=await env.DB.prepare(`SELECT p.work_id FROM managed_work_access p JOIN visibility_operations o ON o.work_id=p.work_id AND o.operation_id=p.sync_operation_id
+  WHERE p.provider=? AND p.source_role_id=? AND p.sync_state='changing' AND p.epoch>0 AND o.state='complete' AND o.receipt IS NOT NULL
+  AND json_extract(o.command,'$.action')='cancel'
+  AND NOT EXISTS(SELECT 1 FROM author_visibility_operations a WHERE a.work_id=p.work_id AND a.provider_operation_id=p.sync_operation_id)`)
+  .bind(provider,source).first<{work_id:string}>();
+ if(!stuck)return false;
+ const result=await reconcileWorkAccess(env,1,stuck.work_id);
+ await bumpOp(env.DB,'work_access','fence_recovery',result.complete?'success':'pending');
+ return result.complete>0;
 }

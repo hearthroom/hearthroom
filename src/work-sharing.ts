@@ -7,6 +7,7 @@ import {requireMember} from './members';
 import {managedWork,workPolicyGateway,type WorkAccess,type WorkOwnerView,type ManagedWork} from './work-policy';
 import {type Env,HttpError} from './types';
 import {refreshWorkAccess} from './work-refresh';
+import {recoverCompletedFence} from './work-reconcile';
 import {readLocalHarborPolicies,WORK_READ_BUDGET} from './work-read';
 import {bumpOp} from './ops-metrics';
 import {needsFirstRegistration} from './quota';
@@ -55,6 +56,11 @@ export async function readOwnerVisibility(env:Env,source:string,token:string,row
  let provider=await workPolicyGateway.owner(env,'harbor',source,token,requireWrite);
  let local=await managedWork(env.DB,'harbor',source);
  if(local&&(!provider.managed||provider.workId!==local.work_id))throw new HttpError(503,'visibility_provider_unavailable');
+ if(local?.sync_state==='changing'&&await recoverCompletedFence(env,'harbor',source)){
+  provider=await workPolicyGateway.owner(env,'harbor',source,token,requireWrite);
+  local=await managedWork(env.DB,'harbor',source);row=await getCard(env.DB,source,'harbor');
+  if(local&&(!provider.managed||provider.workId!==local.work_id))throw new HttpError(503,'visibility_provider_unavailable');
+ }
  if(savedEpochAdvanced(provider,local)){
   await refreshWorkAccess(env,1,[],[local!.work_id]);
   // A save or command may race the issuer read. Re-read current authority and
