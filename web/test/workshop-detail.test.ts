@@ -18,6 +18,7 @@ const api = vi.hoisted(() => ({
   installWorkshop: vi.fn(),
   uninstallWorkshop: vi.fn(),
   confirm: vi.fn(),
+  fetchSiteMe: vi.fn(),
 }));
 const fake = vi.hoisted(() => ({ session: null as null | Record<string, unknown> }));
 
@@ -33,7 +34,7 @@ vi.mock("../src/lib/workshop", async (original) => ({
 vi.mock("../src/lib/confirm", async (original) => ({ ...(await original<typeof import("../src/lib/confirm")>()), confirmDialog: api.confirm }));
 vi.mock("../src/lib/session", () => ({ useSession: () => fake.session }));
 // 頁面的站方區塊會問 /review/me；不換掉就真的去連本機伺服器，印一串 ECONNREFUSED。這裡一律當一般玩家
-vi.mock("../src/lib/api", async (original) => ({ ...(await original<object>()), fetchReviewMe: async () => ({ reviewer: false }) }));
+vi.mock("../src/lib/api", async (original) => ({ ...(await original<object>()), fetchSiteMe: api.fetchSiteMe, fetchReviewMe: async () => ({ reviewer: false }) }));
 vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "card", setSurface: () => {} }));
 vi.mock("../src/components/CommentPanel.vue", async () => {
   const { defineComponent: dc, h: hh, onMounted } = await import("vue");
@@ -108,6 +109,7 @@ beforeEach(() => {
   api.installWorkshop.mockResolvedValue(selection(["w1"]));
   api.uninstallWorkshop.mockResolvedValue(selection([]));
   api.confirm.mockResolvedValue(false);
+  api.fetchSiteMe.mockImplementation(async () => fake.session?.profile);
 });
 afterEach(() => {
   app?.unmount();
@@ -129,7 +131,7 @@ describe("主按鈕列", () => {
     expect(root.querySelectorAll(".btn--primary")).toHaveLength(1);
     join.click();
     await settle();
-    expect(api.installWorkshop).toHaveBeenCalledWith("role-1", "w1", "tok");
+    expect(api.installWorkshop).toHaveBeenCalledWith("role-1", "w1", "tok", undefined);
     expect(mode(root)).toBe("joined");
     expect(document.body.textContent).toContain("已加入「霧鐘鎮」");
   });
@@ -226,6 +228,77 @@ describe("成人擴充", () => {
     expect(api.confirm.mock.calls[0]![0]).toMatchObject({ focusCancel: true });
     expect(api.installWorkshop).not.toHaveBeenCalled();
     expect(mode(root)).toBe("join");
+  });
+
+  it("已開成人內容：同意這個擴充後帶確認直接加入", async () => {
+    signIn();
+    api.fetchWorkshop.mockResolvedValue({ ...DETAIL, adult: true });
+    api.confirm.mockResolvedValue(true);
+    const root = await mount();
+    root.querySelector<HTMLButtonElement>("[data-ext-join]")!.click();
+    await settle();
+    expect(api.confirm).toHaveBeenCalledTimes(1);
+    expect(api.installWorkshop).toHaveBeenCalledWith("role-1", "w1", "tok", true);
+    expect(document.querySelector("[data-adult-consent]")).toBeNull();
+    expect(mode(root)).toBe("joined");
+  });
+
+  it("已開成人內容的玩家在 R 級卡加入同級 DLC 時不重問", async () => {
+    signIn();
+    api.fetchWorkshop.mockResolvedValue({ ...DETAIL, rating: "R", adult: false });
+    const root = await mount();
+    root.querySelector<HTMLButtonElement>("[data-ext-join]")!.click();
+    await settle();
+    expect(api.confirm).not.toHaveBeenCalled();
+    expect(api.installWorkshop).toHaveBeenCalledWith("role-1", "w1", "tok", true);
+    expect(document.querySelector("[data-adult-consent]")).toBeNull();
+    expect(mode(root)).toBe("joined");
+  });
+
+  it("已開成人內容的頁面遇到伺服器地區變更，不送出 DLC 安裝", async () => {
+    signIn();
+    api.fetchWorkshop.mockResolvedValue({ ...DETAIL, rating: "R", adult: false });
+    api.fetchSiteMe.mockResolvedValue({ showNsfw: false, ageVerified: true, adultConsent: true, countryRegion: "CN" });
+    const root = await mount();
+    root.querySelector<HTMLButtonElement>("[data-ext-join]")!.click();
+    await settle();
+
+    expect(api.installWorkshop).not.toHaveBeenCalled();
+    expect(document.querySelector("[data-adult-consent]")).toBeNull();
+    expect(document.body.textContent).toContain(i18n.global.t("region.unavailable.title"));
+  });
+
+  it("離開後再回到原擴充，不會復活較高分級的舊確認", async () => {
+    signIn();
+    api.fetchWorkshop.mockImplementation(async (id: string) => ({ ...DETAIL, id, rating: "R", adult: true }));
+    let resolve: (accepted: boolean) => void = () => {};
+    api.confirm.mockReturnValue(new Promise<boolean>((done) => { resolve = done; }));
+    const root = await mount();
+    root.querySelector<HTMLButtonElement>("[data-ext-join]")!.click();
+    await settle();
+    expect(api.confirm).toHaveBeenCalledTimes(1);
+
+    await router.push("/workshops/w2");
+    await settle();
+    await router.push("/workshops/w1");
+    await settle();
+    resolve(true);
+    await settle();
+    expect(api.installWorkshop).not.toHaveBeenCalled();
+  });
+
+  it("確認期間切到同一張卡的另一件擴充會取消原本的加入意圖", async () => {
+    signIn({ showNsfw: false, ageVerified: true, adultConsent: false });
+    api.fetchWorkshop.mockImplementation(async (id: string) => ({ ...DETAIL, id, adult: true }));
+    const root = await mount();
+    root.querySelector<HTMLButtonElement>("[data-ext-join]")!.click();
+    await settle();
+    expect(document.querySelector("[data-adult-consent]")).not.toBeNull();
+
+    await router.push("/workshops/w2");
+    await settle();
+    expect(document.querySelector("[data-adult-consent]")).toBeNull();
+    expect(api.installWorkshop).not.toHaveBeenCalled();
   });
 });
 
