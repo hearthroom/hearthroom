@@ -93,6 +93,7 @@ it('all configured targets are safe local landings with attribution', () => {
         'bh-60603-dnd-20261201', 'cabin-dnd-actions-20261113', 'vocus-dnd-actions-20261113',
         'bh-hut-dnd-20261201', 'vc-dnd-20261201',
       ].includes(code) ? 'H2DG5Q6Y'
+      : code === 'bh-72822-feixiao-20261202' ? 'R8P7JNNH'
       : MALIANG_CODES.includes(code) ? '6M9ZV5FS' : '94A9H94Z';
     if (NOREF_CODES.includes(code)) expect(url.searchParams.has('ref')).toBe(false);
     else expect(url.searchParams.get('ref')).toBe(authorRef);
@@ -119,6 +120,14 @@ it.each([
     expect(response.headers.get('location')).toBe(`/cards/101602?ref=6M9ZV5FS&utm_source=${source}&utm_medium=${medium}&utm_campaign=${campaign}`);
     expect(response.headers.get('cache-control')).toBe('no-store');
   }
+});
+
+it.each(['GET', 'HEAD'])('serves the approved Feixiao forum short link for %s', async method => {
+  const response = await visit('/go/bh-72822-feixiao-20261202?ref=OVERRIDE&utm_source=override&utm_medium=override&utm_campaign=override', method);
+  expect(response.status).toBe(302);
+  expect(response.headers.get('location')).toBe('/cards/103393?ref=R8P7JNNH&utm_source=bahamut&utm_medium=forum&utm_campaign=bh-72822-feixiao-20261202');
+  expect(response.headers.get('cache-control')).toBe('no-store');
+  expect(await opsMetrics(env.DB)).toContain('hearthroom_promo_redirects_total{operation="redirect",outcome="success"} 1');
 });
 
 it.each([
