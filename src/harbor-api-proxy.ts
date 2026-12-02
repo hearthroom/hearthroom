@@ -37,6 +37,20 @@ function openingPageUploadBody(request: Request, path: string): { body: Readable
   return { body: request.body.pipeThrough(new FixedLengthStream(length)), length };
 }
 
+// 作者資產（顯示規則）一份可達十幾 MB。Provider 對它回 `private, no-cache`＋ETag：瀏覽器自己存、每次帶 If-None-Match
+// 回來驗證，內容沒變就是 304。這裡若一律改成 no-store，瀏覽器不存，第二次進對話照樣整份重下（2026-12-02 正式站
+// 4 小時約 5,000 次 serve、0 次 304）。只放行這一支 GET，且上游必須同時宣告 private、no-cache 並帶 ETag；
+// 其餘回應照舊 `private, no-store`，任何情況都不讓共享快取存（不會出現 public）。
+const REVALIDATED_GET = /^\/open\/v1\/role\/author-asset\/serve$/;
+export function proxyCacheControl(method: string, path: string, upstream: Response): string {
+  const cc = (upstream.headers.get('Cache-Control') || '').toLowerCase();
+  const directives = new Set(cc.split(',').map(d => d.trim().split('=')[0]));
+  const revalidate = method === 'GET' && REVALIDATED_GET.test(path) && (upstream.status === 200 || upstream.status === 304)
+    && directives.has('private') && directives.has('no-cache') && !directives.has('public') && !directives.has('no-store')
+    && upstream.headers.has('ETag');
+  return revalidate ? 'private, no-cache' : 'private, no-store';
+}
+
 export function proxyRoute(path: string): ProxyRoute {
   path=reviewTarget(path)?.path??path;
   if (path === '/oauth/token' || path === '/oauth/revoke') return 'oauth';
@@ -98,7 +112,7 @@ export async function proxyHarborApi(request: Request, env: Env): Promise<Respon
     }));
     const responseHeaders = new Headers(upstream.headers);
     responseHeaders.delete('Set-Cookie');
-    responseHeaders.set('Cache-Control', 'private, no-store');
+    responseHeaders.set('Cache-Control', review ? 'private, no-store' : proxyCacheControl(request.method, path, upstream));
     // Keep the stream and upgrade object intact; neither direction is buffered.
     return new Response(upstream.body, {
       status: upstream.status, statusText: upstream.statusText, headers: responseHeaders,

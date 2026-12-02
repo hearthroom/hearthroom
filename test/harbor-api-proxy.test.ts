@@ -243,3 +243,48 @@ describe('opening page raw upload', () => {
     expect(upstream).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('author asset revalidation', () => {
+  const serve = '/open/v1/role/author-asset/serve?roleId=synthetic&includeFeatures=cardContexts';
+  const upstream = (status: number, cacheControl: string, etag: string | null = '"synthetic-etag"') => vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(status === 304 ? null : '{"rules":[]}', {
+    status, headers: { 'Cache-Control': cacheControl, Vary: 'Authorization', ...(etag ? { ETag: etag } : {}) },
+  }));
+
+  it('keeps the browser revalidation the upstream allows, so a repeat entry gets 304', async () => {
+    const mock = upstream(200, 'private, no-cache');
+    const res = await proxyHarborApi(request(serve, { headers: { Authorization: 'Bearer synthetic' } }), options);
+    expect(res.headers.get('Cache-Control')).toBe('private, no-cache');
+    expect(res.headers.get('ETag')).toBe('"synthetic-etag"');
+    expect(res.headers.get('Vary')).toBe('Authorization');
+    mock.mockRestore();
+    const again = vi.spyOn(globalThis, 'fetch').mockImplementation(async input => {
+      expect((input as Request).headers.get('If-None-Match')).toBe('"synthetic-etag"');
+      return new Response(null, { status: 304, headers: { 'Cache-Control': 'private, no-cache', ETag: '"synthetic-etag"' } });
+    });
+    const revalidated = await proxyHarborApi(request(serve, { headers: { Authorization: 'Bearer synthetic', 'If-None-Match': '"synthetic-etag"' } }), options);
+    expect(again).toHaveBeenCalledTimes(1);
+    expect(revalidated.status).toBe(304);
+    expect(revalidated.headers.get('Cache-Control')).toBe('private, no-cache');
+  });
+
+  it('stays no-store when the upstream did not ask for private revalidation', async () => {
+    for (const [cc, etag] of [['public, max-age=60', '"e"'], ['private, no-store', '"e"'], ['no-cache', '"e"'], ['private, no-cache', null]] as const) {
+      upstream(200, cc, etag);
+      const res = await proxyHarborApi(request(serve), options);
+      expect(res.headers.get('Cache-Control'), cc).toBe('private, no-store');
+      vi.restoreAllMocks();
+    }
+  });
+
+  it('keeps every other route and the review path no-store', async () => {
+    for (const path of ['/open/v1/me', '/open/v1/role/author-asset/opening?roleId=synthetic', '/reviews/00000000-0000-4000-8000-000000000000/open/v1/role/author-asset/serve?roleId=synthetic']) {
+      upstream(200, 'private, no-cache');
+      const res = await proxyHarborApi(request(path), options);
+      expect(res.headers.get('Cache-Control'), path).toBe('private, no-store');
+      vi.restoreAllMocks();
+    }
+    upstream(200, 'private, no-cache');
+    const post = await proxyHarborApi(request('/open/v1/role/author-asset/serve?roleId=synthetic', { method: 'POST', body: '{}' }), options);
+    expect(post.headers.get('Cache-Control')).toBe('private, no-store');
+  });
+});
