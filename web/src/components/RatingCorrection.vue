@@ -150,7 +150,10 @@ async function submit() {
     message: lock
       ? `${t("moderation.ratingCorrection.ratingKept", { rating: name(to) })}\n${t("moderation.ratingCorrection.floorChange", { from: floorName(floorFrom), to: name(to) })}\n${reasonLine}`
       : `${t("moderation.ratingCorrection.change", { from: name(from), to: name(to) })}\n${reasonLine}`,
-    consequences: lock ? [t("moderation.ratingCorrection.effect.lockOnly", { to: name(to) }), t("moderation.ratingCorrection.effect.noNotice")] : effects(to),
+    consequences: lock
+      ? [t(firstReview.value ? "review.rating.effectFloorFirst" : "moderation.ratingCorrection.effect.lockOnly", { to: name(to) }),
+        t("moderation.ratingCorrection.effect.noNotice")]
+      : effects(to),
     // 「可以再更正一次」講的是改分級；只鎖下限時稿子沒有這一行
     ...(lock ? {} : { hint: t("moderation.ratingCorrection.history") }),
     confirmText: t(lock ? "moderation.ratingCorrection.lockFloor" : "moderation.action.rating"),
