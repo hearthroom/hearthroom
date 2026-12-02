@@ -83,8 +83,8 @@ async function write(s: CardWorkshopState, token: string, run: () => Promise<Sel
   }
 }
 
-export function joinExtension(s: CardWorkshopState, workshopId: string, token: string): Promise<void> {
-  return write(s, token, () => installWorkshop(s.roleId, workshopId, token));
+export function joinExtension(s: CardWorkshopState, workshopId: string, token: string, adultConfirmed?: boolean): Promise<void> {
+  return write(s, token, () => installWorkshop(s.roleId, workshopId, token, adultConfirmed));
 }
 export function leaveExtension(s: CardWorkshopState, workshopId: string, token: string): Promise<void> {
   return write(s, token, () => uninstallWorkshop(s.roleId, workshopId, token));

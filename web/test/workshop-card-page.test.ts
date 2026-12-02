@@ -195,3 +195,56 @@ it("discards the previous viewer's workshop entries while the next viewer's requ
   expect(root.textContent).not.toContain(ownerOnlyName);
   expect(root.textContent).toContain("工坊載入失敗");
 });
+
+it.each([200, 403])("passes reconfirmed adult consent to the DLC install and settles after Provider %s", async (status) => {
+  workshop = () => page({ items: [DLC] });
+  const root = await mount("/cards/abc?tab=workshop", true);
+  const session = useSession();
+  session.profile = {
+    handle: "player", memberSince: 0, reviewer: false, identities: [], hiddenTags: [], countryRegion: "TW",
+    ageVerified: true, adultConsent: false, showNsfw: false,
+  };
+  const requests: { path: string; body: Record<string, unknown>; status: number }[] = [];
+  // The visible release can have an older rating than the sealed DLC at the Provider.
+  vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.endsWith("/v1/me/settings")) {
+      requests.push({ path: "settings", body: JSON.parse(String(init?.body)), status: 200 });
+      return json({ ageVerified: true, adultConsent: true, showNsfw: true, hiddenTags: [], countryRegion: "TW" });
+    }
+    if (url.endsWith("/workshop/install")) {
+      const body = JSON.parse(String(init?.body));
+      const response = body.adultConfirmed === true ? status : 403;
+      requests.push({ path: "install", body, status: response });
+      if (response === 403) return json({ error: "adult_content" }, 403);
+      selection = [{ workshopId: DLC.id, name: DLC.name, coverUrl: "", enabled: true, kinds: ["lore"], residentChars: 0, availability: "open" }];
+      return json({ revision: 1, items: selection });
+    }
+    return fakeFetch(input);
+  });
+
+  root.querySelector<HTMLButtonElement>(".ext-tile__join")!.click();
+  await flush();
+  expect(requests).toEqual([{ path: "install", body: { roleId: CARD.roleId, workshopId: DLC.id }, status: 403 }]);
+  const dialog = document.querySelector("#adult-consent-title")?.closest("form");
+  expect(dialog?.textContent).toContain(i18n.global.t("adultConsent.reconfirm"));
+  expect(dialog?.querySelector('[autocomplete="bday-year"]')).toBeNull();
+  dialog!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+  await nextTick();
+  dialog!.querySelector<HTMLButtonElement>('button[type="submit"]')!.click();
+  await flush();
+
+  expect(session.profile).toMatchObject({ ageVerified: true, adultConsent: true, showNsfw: true });
+  expect(requests).toEqual([
+    { path: "install", body: { roleId: CARD.roleId, workshopId: DLC.id }, status: 403 },
+    { path: "settings", body: { showNsfw: true, consentVersion: expect.any(Number) }, status: 200 },
+    { path: "install", body: { roleId: CARD.roleId, workshopId: DLC.id, adultConfirmed: true }, status },
+  ]);
+  expect(document.querySelector("#adult-consent-title")).toBeNull();
+  if (status === 200) {
+    expect(root.querySelector(".ext-tile__joined")?.textContent).toContain("已加入");
+  } else {
+    expect(root.querySelector(".ext-tile__joined")).toBeNull();
+    expect(document.body.textContent).toContain(i18n.global.t("card.gate.title"));
+  }
+});
