@@ -1,0 +1,11 @@
+{
+  "tier": "fix",
+  "audience": "everyone",
+  "title": {
+    "zh-Hant": "對話裡括號、$ 和底線中的字不再自動變成灰色斜體，括號與符號照原文顯示。",
+    "zh-Hans": "对话里括号、$ 和下划线中的字不再自动变成灰色斜体，括号与符号照原文显示。",
+    "en": "Text in brackets, $ signs or underscores in chats is no longer grey and italic; brackets and symbols stay as written.",
+    "ja": "会話の括弧・$・下線内の文字が灰色の斜体にならず、括弧や記号も書いたとおりに表示されます。",
+    "ko": "대화 속 괄호, $, 밑줄 안의 글자가 회색 기울임꼴로 바뀌지 않고 괄호와 기호도 그대로 보여요."
+  }
+}
