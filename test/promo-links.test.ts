@@ -96,6 +96,7 @@ it('all configured targets are safe local landings with attribution', () => {
       : code === 'bh-72822-feixiao-20261202' ? 'R8P7JNNH'
       : code === 'bh-74604-endfield-20261203' ? 'PD9GXFUC'
       : code === 'bh-78342-delta-20261203' ? 'C3HWHRFQ'
+      : code === 'bh-31066-honkai3-20261204' ? 'XSQ2BTYU'
       : MALIANG_CODES.includes(code) ? '6M9ZV5FS' : '94A9H94Z';
     if (NOREF_CODES.includes(code)) expect(url.searchParams.has('ref')).toBe(false);
     else expect(url.searchParams.get('ref')).toBe(authorRef);
@@ -137,6 +138,21 @@ it.each([
   ['bh-78342-delta-20261203', '/cards/101036', 'C3HWHRFQ'],
 ])('serves the approved December 3 forum short link %s for GET and HEAD', async (code, path, ref) => {
   const expected = `${path}?ref=${ref}&utm_source=bahamut&utm_medium=forum&utm_campaign=${code}`;
+  for (const method of ['GET', 'HEAD']) {
+    const response = await visit(`/go/${code}?ref=OVERRIDE&utm_source=override&utm_medium=override&utm_campaign=override`, method);
+    expect(response.status).toBe(302);
+    expect(response.headers.get('location')).toBe(expected);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+  }
+  expect(await opsMetrics(env.DB)).toContain('hearthroom_promo_redirects_total{operation="redirect",outcome="success"} 2');
+});
+
+it.each([
+  ['bh-hut-starter-20261203', '/', '94A9H94Z', 'bahamut', 'cabin'],
+  ['vc-starter-20261203', '/', '94A9H94Z', 'vocus', 'blog'],
+  ['bh-31066-honkai3-20261204', '/cards/102871', 'XSQ2BTYU', 'bahamut', 'forum'],
+])('serves the approved promotion short link %s for GET and HEAD', async (code, path, ref, source, medium) => {
+  const expected = `${path}?ref=${ref}&utm_source=${source}&utm_medium=${medium}&utm_campaign=${code}`;
   for (const method of ['GET', 'HEAD']) {
     const response = await visit(`/go/${code}?ref=OVERRIDE&utm_source=override&utm_medium=override&utm_campaign=override`, method);
     expect(response.status).toBe(302);

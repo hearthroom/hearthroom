@@ -39,6 +39,7 @@ it('every configured landing sends the original campaign and saves the referral'
       : code === 'bh-72822-feixiao-20261202' ? 'R8P7JNNH'
       : code === 'bh-74604-endfield-20261203' ? 'PD9GXFUC'
       : code === 'bh-78342-delta-20261203' ? 'C3HWHRFQ'
+      : code === 'bh-31066-honkai3-20261204' ? 'XSQ2BTYU'
       : MALIANG_CODES.includes(code) ? '6M9ZV5FS' : '94A9H94Z';
     expect(pendingShareRef()?.code).toBe(expectedRef);
   }
@@ -56,6 +57,9 @@ it.each([
   ['bh-72822-feixiao-20261202', 'R8P7JNNH', 'bh-72822-feixiao-20261202', 'bahamut', 'forum', '/cards/_'],
   ['bh-74604-endfield-20261203', 'PD9GXFUC', 'bh-74604-endfield-20261203', 'bahamut', 'forum', '/cards/_'],
   ['bh-78342-delta-20261203', 'C3HWHRFQ', 'bh-78342-delta-20261203', 'bahamut', 'forum', '/cards/_'],
+  ['bh-hut-starter-20261203', '94A9H94Z', 'bh-hut-starter-20261203', 'bahamut', 'cabin', '/'],
+  ['vc-starter-20261203', '94A9H94Z', 'vc-starter-20261203', 'vocus', 'blog', '/'],
+  ['bh-31066-honkai3-20261204', 'XSQ2BTYU', 'bh-31066-honkai3-20261204', 'bahamut', 'forum', '/cards/_'],
   // Each platform owns the traffic for its own year-end links.
   ['bh-hut-fate-20261201', 'UVTEJ3N6', 'bh-hut-fate-20261201', 'bahamut', 'cabin', '/cards/_'],
   ['vc-fate-20261201', 'UVTEJ3N6', 'vc-fate-20261201', 'vocus', 'blog', '/cards/_'],
