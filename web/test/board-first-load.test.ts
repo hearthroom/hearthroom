@@ -24,7 +24,7 @@ import { forgetBoards } from "../src/lib/board-memory";
 import { resetInlineBoardForTest } from "../src/lib/board-inline";
 import { recallCard } from "../src/lib/card-memory";
 
-const PROFILE = { handle: "abcdefgh", memberSince: 0, reviewer: false, identities: [], showNsfw: true, ageVerified: true, adultConsent: true, hiddenTags: [] };
+const PROFILE = { handle: "abcdefgh", memberSince: 0, reviewer: false, identities: [], showNsfw: true, ageVerified: true, adultConsent: true, hiddenTags: [] as string[] };
 const card = (id: string, name: string) => ({
   id, roleId: `role-${id}`, num: 0, zone: "zh", name, summary: "", names: { zh: name, en: "", ja: "", ko: "" }, summaries: { zh: "", en: "", ja: "", ko: "" },
   avatarUrl: null, backgroundUrl: null, slug: null, tags: [], author: { handle: null, accountNumId: 7, name: "月光", avatar: "" },
@@ -51,8 +51,12 @@ function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
   if (url.includes("/v1/cards?")) {
     boardCalls.push(url + (auth ? " [auth]" : ""));
     const adult = auth ? url.includes("nsfw=1") : cookieAdult;
-    const sort = new URL(url, "https://x").searchParams.get("sort") ?? "hot";
+    const query = new URL(url, "https://x").searchParams;
+    const sort = query.get("sort") ?? "hot";
     const items = empty.has(sort) ? [] : [card(`${sort}-1`, `${sort}${adult ? "（成人版）" : ""}`)];
+    if (sort === "day" && PROFILE.hiddenTags.includes("story") && !query.get("hide")?.split(",").includes("story")) {
+      items.push({ ...card("story", "劇情卡對照"), tags: ["Story"] });
+    }
     if (sort === "hot" && hotIncludesDay) items.unshift(card("day-1", "day"));
     return later(boardDelay, () => json({ items, total: items.length, hasNext: false, limit: 20, offset: 0, sort }, { "X-Adult-Content": adult ? "1" : "0" }));
   }
@@ -62,8 +66,8 @@ function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
 let app: App | null = null;
 let el: HTMLElement | null = null;
 let router: Router;
-beforeEach(() => { resetManagedAuthForTest(true); forgetBoards(); resetInlineBoardForTest(); document.getElementById("board-inline")?.remove(); vi.stubGlobal("fetch", fakeFetch); boardCalls.length = 0; boardDelay = 10; cookieAdult = true; empty = new Set(); hotIncludesDay = false; });
-afterEach(() => { app?.unmount(); el?.remove(); app = null; el = null; vi.unstubAllGlobals(); });
+beforeEach(() => { PROFILE.hiddenTags = []; resetManagedAuthForTest(true); forgetBoards(); resetInlineBoardForTest(); document.getElementById("board-inline")?.remove(); vi.stubGlobal("fetch", fakeFetch); boardCalls.length = 0; boardDelay = 10; cookieAdult = true; empty = new Set(); hotIncludesDay = false; });
+afterEach(() => { app?.unmount(); el?.remove(); app = null; el = null; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 async function open(path = "/", position?: number, state: "loaded" | "loading" = "loaded") {
   el = document.createElement("div");
@@ -248,6 +252,33 @@ describe("首頁 HTML 裡已經放好第一屏的榜單", () => {
     await open();
     expect(el!.textContent).toContain("day（成人版）");
     expect(landingCalls()).toHaveLength(1);
+  });
+
+  it("登入偏好到達後重讀日榜，返回首頁時復原套好偏好的清單", async () => {
+    PROFILE.hiddenTags = ["story"];
+    // A full first screen leaves the stream tail below the fold.
+    const measure = HTMLElement.prototype.getBoundingClientRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      return this.hasAttribute("data-board-tail") ? new DOMRect(0, 3000, 600, 0) : measure.call(this);
+    });
+    plant({ ...inlinePage("day", "劇情卡對照"), hasNext: true });
+    await open();
+    expect(landingCalls()).toEqual([expect.stringContaining("hide=story")]);
+    expect(el!.textContent).toContain("day（成人版）");
+    expect(el!.textContent).not.toContain("劇情卡對照");
+
+    await router.push("/cards/day-1");
+    router.back();
+    await vi.waitFor(() => expect(el!.textContent).toContain("day（成人版）"));
+    expect(el!.textContent).not.toContain("劇情卡對照");
+    expect(landingCalls()).toHaveLength(1);
+
+    const session = useSession();
+    session.profile!.hiddenTags = [];
+    await vi.waitFor(() => expect(el!.textContent).toContain("劇情卡對照"));
+    session.profile!.hiddenTags = ["story"];
+    await vi.waitFor(() => expect(el!.textContent, landingCalls().join("\n")).not.toContain("劇情卡對照"));
+    expect(el!.textContent).toContain("day（成人版）");
   });
 });
 

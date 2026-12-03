@@ -64,6 +64,26 @@ it("ignores a late general response after the viewer enables adult content", asy
   expect(starterLink()).toBe("/cards/100076");
 });
 
+it("removes a hidden starter and its slot when preferences change, without rereading the card", async () => {
+  const session = useSession();
+  session.me = { accountNumId: 7 } as never;
+  session.profile = { hiddenTags: [], showNsfw: false } as never;
+  vi.mocked(api.fetchCard).mockResolvedValue({ ...card(100216), tags: ["ストーリー"] });
+  await mount();
+  expect(starterLink()).toBe("/cards/100216");
+
+  session.profile!.hiddenTags = ["story"];
+  await flush();
+  expect(starterLink()).toBeUndefined();
+  expect(root.querySelector(".ghost--slot")).toBeNull();
+  expect(root.querySelector("[data-board-list] .card__link")?.getAttribute("href")).toBe("/cards/1");
+
+  session.profile!.hiddenTags = [];
+  await flush();
+  expect(starterLink()).toBe("/cards/100216");
+  expect(api.fetchCard).toHaveBeenCalledTimes(1);
+});
+
 /**
  * 首頁跳動（2026-12-02）：引導要等身分確認、訪客成人開關讀回才開始，入門卡再晚一步才插進第一格，
  * 整排卡往後擠一格（正式站手機 CLS 0.21）。首繪就照引導開始的條件留好第一格、先讀卡。
