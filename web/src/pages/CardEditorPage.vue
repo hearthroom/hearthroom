@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { clearEditorDraft, readEditorDraft, writeEditorDraft } from "../lib/editor-draft-storage";
 import CoverSensitiveField from "@/components/editor/CoverSensitiveField.vue";
 import CoverAlternateField from "@/components/editor/CoverAlternateField.vue";
 /**
@@ -506,7 +507,7 @@ const saveLabel = computed(() => {
 const remoteLimits = ref<FieldLimits | null>(null);
 const limits = computed(() => resolveLimits(remoteLimits.value, draft.value.language));
 const blockers = ref<string[]>([]);
-const loading = ref(!!roleId.value);
+const loading = ref(true);
 const initializationFailed = ref(false);
 const saving = ref(false);
 /** 世界書分段送出時的進度；沒在送就是 null。 */
@@ -862,14 +863,17 @@ watch(tagsText, (raw) => {
  * 存成功之後就刪——那份已經在上游了。
  */
 const DRAFT_KEY = "hearthroom.draft.create";
+const PROVISION_RECEIPT = "hearthroomDraftProvision";
 const restoredDraft = ref(false);
 interface PendingCreate { roleId?: string; operationId?: string; provider?: string; actor?: string; roleName?: string; language?: string; completionAttempted?: boolean }
 const pendingCreate = ref<PendingCreate | null>(null);
+interface ProvisionReceipt { intent: PendingCreate; visibility: "private" | "unlisted" }
 interface StoredDraft {
   draft: RoleDraft;
   tagsText: string;
   worldbook: { name: string; format?: "tavern"; entries: WorldbookEntryDraft[] } | null;
   savedAt: number;
+  owner?: string;
   pendingCreate?: PendingCreate;
   visibility?: "private" | "unlisted";
   authorAsset?: {
@@ -888,15 +892,50 @@ function provisionCompletionKey() {
 }
 const provisionImageFields = ["roleBackground", "roleBackgroundLandscape", "roleShareImage"] as const;
 type ProvisionImages = Pick<RoleDraft, typeof provisionImageFields[number]>;
+interface ProvisionSnapshot {
+  savedAt?: number;
+  completionAttempted?: boolean;
+  images?: ProvisionImages;
+  authorAsset?: StoredDraft["authorAsset"];
+}
 function matchesPendingCard(pending?: PendingCreate) {
   return pending?.roleId === roleId.value && pending.provider === editorProvider.value && pending.actor === visibilityActor.value;
 }
+function createDraftOwner() {
+  return `${editorProvider.value}.${session.me?.accountNumId ?? ""}`;
+}
+function createDraftStorage() {
+  const owner = createDraftOwner();
+  return { overflowKey: `${DRAFT_KEY}.${owner}`, matches: (stored: StoredDraft) => !stored.owner || stored.owner === owner };
+}
+function clearCreateDraft() {
+  return clearEditorDraft(DRAFT_KEY, createDraftStorage());
+}
+function setProvisionReceipt(intent: PendingCreate | null) {
+  // Keep the small idempotency receipt in this history entry even when neither
+  // browser store can hold the full draft. Never put card content in the URL.
+  if (!intent && !window.history.state?.[PROVISION_RECEIPT]) return;
+  const receipt: ProvisionReceipt | null = intent?.actor && intent.operationId
+    ? { intent: { ...intent }, visibility: newCardVisibility.value }
+    : null;
+  try { window.history.replaceState({ ...window.history.state, [PROVISION_RECEIPT]: receipt }, ""); }
+  catch { /* The current editor still has the exact intent for retry. */ }
+}
+function readProvisionReceipt(): ProvisionReceipt | null {
+  const receipt = window.history.state?.[PROVISION_RECEIPT] as ProvisionReceipt | null;
+  return receipt?.intent?.operationId && receipt.intent.provider === editorProvider.value &&
+    receipt.intent.actor === visibilityActor.value ? receipt : null;
+}
 function clearProvisionCompletion() {
-  try {
-    localStorage.removeItem(provisionCompletionKey());
-    const stored = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null") as StoredDraft | null;
-    if (matchesPendingCard(stored?.pendingCreate)) localStorage.removeItem(DRAFT_KEY);
-  } catch { /* best effort */ }
+  const target = { roleId: roleId.value, provider: editorProvider.value, actor: visibilityActor.value };
+  return Promise.all([
+    clearEditorDraft(provisionCompletionKey()),
+    clearEditorDraft<StoredDraft>(DRAFT_KEY, {
+      ...createDraftStorage(),
+      matches: ({ pendingCreate }) => pendingCreate?.roleId === target.roleId &&
+        pendingCreate.provider === target.provider && pendingCreate.actor === target.actor,
+    }),
+  ]);
 }
 function authorAssetDraft(): NonNullable<StoredDraft["authorAsset"]> {
   const set = regexSet.value;
@@ -928,114 +967,103 @@ function restoreAuthorAssetDraft(asset: StoredDraft["authorAsset"]) {
     : pending ?? null;
   return true;
 }
-function resumeProvisionCompletion() {
-  let local: { completionAttempted?: boolean; images?: ProvisionImages; authorAsset?: StoredDraft["authorAsset"] } | null = null;
-  try { local = JSON.parse(localStorage.getItem(provisionCompletionKey()) || "null"); } catch { /* ignore invalid local metadata */ }
+async function resumeProvisionCompletion(createSnapshot?: StoredDraft) {
+  const local = await readEditorDraft<ProvisionSnapshot>(provisionCompletionKey());
   const intent = matchesPendingCard(pendingCreate.value ?? undefined) ? pendingCreate.value : null;
   pendingCreate.value = { ...intent, roleId: roleId.value, provider: editorProvider.value, actor: visibilityActor.value, completionAttempted: local?.completionAttempted === true || intent?.completionAttempted === true };
   let images = local?.images;
   let asset = local?.authorAsset;
   if (!images || !asset) {
     // Existing create-page drafts predate the per-card image snapshot.
-    try {
-      const stored = JSON.parse(localStorage.getItem(DRAFT_KEY) || "null") as StoredDraft | null;
-      if (matchesPendingCard(stored?.pendingCreate)) { images ??= stored?.draft; asset ??= stored?.authorAsset; }
-    } catch { /* keep the remote skeleton if local storage is unreadable */ }
+    const stored = createSnapshot ?? await readEditorDraft(DRAFT_KEY, createDraftStorage());
+    if (matchesPendingCard(stored?.pendingCreate)) { images ??= stored?.draft; asset ??= stored?.authorAsset; }
   }
   if (images && provisionImageFields.every(field => typeof images[field] === "string")) {
     for (const field of provisionImageFields) draft.value[field] = images[field];
   }
   restoreAuthorAssetDraft(asset);
 }
-function storeDraft() {
+async function storeDraft() {
   storeApprovedLocalDraft();
-  // 成功存檔後只換了 history URL，Vue route 仍可能是 /create。
-  // original 已存在表示建卡已完成，後續修改不能再冒充新卡草稿。
-  if (original.value) return false;
-  if (pendingCreate.value?.provider && (pendingCreate.value.provider !== editorProvider.value || pendingCreate.value.actor !== visibilityActor.value)) return false;
-  try {
-    const authorAsset = authorAssetDraft();
-    // Both /create and a reopened unfinished card need the same card-scoped
-    // image snapshot. Another create-page draft must not replace its pictures.
-    if (creationPending.value && roleId.value && pendingCreate.value) {
-      const images = Object.fromEntries(provisionImageFields.map(field => [field, draft.value[field]]));
-      localStorage.setItem(provisionCompletionKey(), JSON.stringify({ completionAttempted: pendingCreate.value.completionAttempted === true, images, authorAsset }));
-    }
-    if (!onCreatePage.value) return creationPending.value && !!roleId.value && !!pendingCreate.value;
-    // 新卡預設的沙箱模式仍須首次寫入，但不是作者已輸入的草稿；清空後也不能自行復活。
+  // After a successful create, the router can still report /create.
+  if (loading.value || original.value) return;
+  if (pendingCreate.value?.provider && (pendingCreate.value.provider !== editorProvider.value || pendingCreate.value.actor !== visibilityActor.value)) return;
+  const savedAt = Date.now();
+  const authorAsset = authorAssetDraft();
+  const writes: Promise<void>[] = [];
+  // An unfinished card reopened through My Cards needs its own images and rule version.
+  if (creationPending.value && roleId.value && pendingCreate.value) {
+    const images = Object.fromEntries(provisionImageFields.map(field => [field, draft.value[field]]));
+    writes.push(writeEditorDraft(provisionCompletionKey(), { savedAt, completionAttempted: pendingCreate.value.completionAttempted === true, images, authorAsset }));
+  }
+  if (onCreatePage.value) {
     const defaultsOnly = !roleId.value && !pendingRegexRead.value && !pendingRegexWrite.value &&
       newCardVisibility.value === "unlisted" &&
       JSON.stringify(draft.value) === JSON.stringify(makeDraft(locale.value)) &&
       !wb.dirty() && !memberBooksDirty() &&
       regexWriteKey(regexSet.value) === regexWriteKey({ ...emptyRuleSet(), pageMode: "sandbox" });
     if (!pendingCreate.value && (!dirty.value || defaultsOnly)) {
-      localStorage.removeItem(DRAFT_KEY);
-      return true;
+      writes.push(clearCreateDraft());
+    } else {
+      const stored: StoredDraft = {
+        draft: draft.value,
+        visibility: newCardVisibility.value,
+        tagsText: tagsText.value,
+        worldbook: wb.stored(),
+        authorAsset,
+        savedAt,
+        owner: createDraftOwner(),
+        // Build retries must use the same operation and target.
+        ...(pendingCreate.value ? { pendingCreate: { ...pendingCreate.value, ...(roleId.value ? { roleId: roleId.value } : {}) } } : {}),
+      };
+      writes.push(writeEditorDraft(DRAFT_KEY, stored, createDraftStorage().overflowKey));
     }
-    const stored: StoredDraft = {
-      draft: draft.value,
-      visibility: newCardVisibility.value,
-      tagsText: tagsText.value,
-      worldbook: wb.stored(),
-      authorAsset,
-      savedAt: Date.now(),
-      // 建好但沒存完的卡：把編號一起記下來，下一次存回同一張
-      ...(pendingCreate.value ? { pendingCreate: { ...pendingCreate.value, ...(roleId.value ? { roleId: roleId.value } : {}) } } : {}),
-    };
-    localStorage.setItem(DRAFT_KEY, JSON.stringify(stored));
-    return true;
-  } catch {
-    return false;
-    /* 隱私模式寫不進去：那就沒有這層保護，功能照常 */
   }
+  await Promise.all(writes);
 }
-function restoreDraft() {
+async function restoreDraft(receipt: ProvisionReceipt | null) {
   if (!onCreatePage.value) return;
-  try {
-    const raw = localStorage.getItem(DRAFT_KEY);
-    if (!raw) return;
-    const stored = JSON.parse(raw) as StoredDraft;
-    if (!stored?.draft) return;
-    if (!stored.pendingCreate && !stored.draft.roleName && !stored.draft.roleDetailDesc && !stored.draft.roleWelcome &&
-      !stored.authorAsset?.set.rules.length && !stored.authorAsset?.set.openingPage && !stored.authorAsset?.set.statusbar &&
-      !stored.authorAsset?.set.cardCss) return;
-    draft.value = { ...makeDraft(stored.draft.language || locale.value), ...stored.draft };
-    tagsText.value = stored.tagsText ?? formatTags(draft.value.roleTag);
-    newCardVisibility.value = stored.visibility === "private" ? "private" : "unlisted";
-    // 舊格式的 roleId 也可能來自已成功儲存的卡，無法證明是建卡未完成。
-    // 舊草稿只恢復內容；只有明確的 partial-create 記錄才允許續存原目標。
-    if (stored.pendingCreate) {
-      pendingCreate.value = stored.pendingCreate;
-      if (typeof stored.pendingCreate.roleId === "string") {
-        roleId.value = stored.pendingCreate.roleId;
-        // Pre-upgrade partial creates used the ordinary role endpoint and have
-        // no provisioning receipt to complete. Preserve their existing edit path.
-        if (!stored.pendingCreate.operationId) creationPending.value = false;
-      }
+  const stored = await readEditorDraft(DRAFT_KEY, createDraftStorage());
+  if (!stored?.draft || (receipt && stored.pendingCreate?.operationId !== receipt.intent.operationId)) return;
+  const pending = stored.pendingCreate;
+  if (pending?.provider && (pending.provider !== editorProvider.value || pending.actor !== visibilityActor.value)) return;
+  if (!pending && !stored.draft.roleName && !stored.draft.roleDetailDesc && !stored.draft.roleWelcome &&
+    !stored.authorAsset?.set.rules.length && !stored.authorAsset?.set.openingPage && !stored.authorAsset?.set.statusbar &&
+    !stored.authorAsset?.set.cardCss && !stored.worldbook?.entries.length) return;
+  draft.value = { ...makeDraft(stored.draft.language || locale.value), ...stored.draft };
+  tagsText.value = stored.tagsText ?? formatTags(draft.value.roleTag);
+  newCardVisibility.value = stored.visibility === "private" ? "private" : "unlisted";
+  // Legacy drafts with only a top-level roleId restore content, never the target.
+  if (pending) {
+    const intent = receipt?.intent ?? pending;
+    pendingCreate.value = intent;
+    if (typeof intent.roleId === "string") {
+      roleId.value = intent.roleId;
+      if (!intent.operationId) creationPending.value = false;
     }
-    if (!restoreAuthorAssetDraft(stored.authorAsset)) pendingRegexRead.value = Boolean(roleId.value);
-    if (creationPending.value && matchesPendingCard(pendingCreate.value ?? undefined)) resumeProvisionCompletion();
-    wb.restore(stored.worldbook);
-    // 本機草稿裡已經寫了世界成員的，照樣給它看，不然存的時候會悄悄送出一份看不見的設定
-    worldShown.value = Boolean(draft.value.world);
-    settleDisclosures();
-    restoredDraft.value = true;
-  } catch {
-    localStorage.removeItem(DRAFT_KEY);
   }
+  if (!restoreAuthorAssetDraft(stored.authorAsset)) pendingRegexRead.value = Boolean(roleId.value);
+  if (creationPending.value && matchesPendingCard(pendingCreate.value ?? undefined)) await resumeProvisionCompletion(stored);
+  wb.restore(stored.worldbook);
+  worldShown.value = Boolean(draft.value.world);
+  settleDisclosures();
+  restoredDraft.value = true;
 }
 // A committed completion may lose its HTTP reply. Read the authoritative
 // state before another completion or a destructive unfinished-draft action.
-async function reconcileCompletedProvision(token: string) {
-  if (!pendingCreate.value?.completionAttempted || !roleId.value) return false;
+async function reconcileCompletedProvision(token: string, beforeDiscard = false) {
+  if (!creationPending.value || !roleId.value) return false;
   const raw = await fetchRoleDetail(roleId.value, token, draft.value.language, editorProvider.value);
-  if (raw.provisioning !== false) return false;
+  if (raw.provisioning !== false) {
+    if (beforeDiscard && raw.provisioning !== true) throw new Error(t("editor.image.pageOutdated"));
+    return false;
+  }
   const remote = draftFromRoleDetail(raw, locale.value);
   original.value = cloneDraft(remote);
   creationPending.value = false;
-  clearProvisionCompletion();
+  await clearProvisionCompletion();
   pendingCreate.value = null;
-  if (onCreatePage.value) localStorage.removeItem(DRAFT_KEY);
+  if (onCreatePage.value) await clearCreateDraft();
   // The first completed save fixed the original language. Keep all local text.
   if (draft.value.language !== remote.language && !(["zh-Hant", "zh-Hans"].includes(draft.value.language) && ["zh-Hant", "zh-Hans"].includes(remote.language))) {
     draft.value.language = remote.language;
@@ -1057,16 +1085,18 @@ async function discardDraft() {
     try {
       const token = await session.accessToken();
       if (!token) throw new Error(t("auth.expired"));
-      if (await reconcileCompletedProvision(token)) {
+      const source = roleId.value || await ensureCardDraft(token);
+      if (await reconcileCompletedProvision(token, true)) {
         error.value = t("editor.image.pageOutdated");
         return;
       }
-      const source = roleId.value || await ensureCardDraft(token);
       await deleteRole(source, token);
     } catch (err) { error.value = err instanceof Error ? err.message : t("state.actionFailed"); return; }
   }
-  clearProvisionCompletion();
+  clearTimeout(draftTimer);
+  await clearProvisionCompletion();
   pendingCreate.value = null;
+  setProvisionReceipt(null);
   importedPortrait.value = null;
   imageEpoch.value++;
   pendingImages.value = new Set();
@@ -1090,7 +1120,7 @@ async function discardDraft() {
   wb.reset();
   worldShown.value = false;
   restoredDraft.value = false;
-  if (onCreatePage.value) localStorage.removeItem(DRAFT_KEY);
+  if (onCreatePage.value) await clearCreateDraft();
   if (!onCreatePage.value) {
     pristine.value = cloneDraft(draft.value);
     await router.replace(platformPath(lp("/create"), editorProvider.value));
@@ -1145,20 +1175,34 @@ async function applyRouteDeepLink() {
 
 onMounted(async () => {
   if (!roleId.value) {
-    restoreDraft();
-    if (pendingRegexRead.value || pendingRegexWrite.value) {
-      loading.value = true;
-      try {
+    const receipt = readProvisionReceipt();
+    try {
+      await restoreDraft(receipt);
+      if (!restoredDraft.value && receipt) {
+        pendingCreate.value = receipt.intent;
+        newCardVisibility.value = receipt.visibility;
+        if (receipt.intent.roleId) roleId.value = receipt.intent.roleId;
+        else {
+          draft.value.roleName = receipt.intent.roleName ?? "";
+          draft.value.language = receipt.intent.language ?? locale.value;
+        }
+      }
+      if (pendingRegexRead.value || pendingRegexWrite.value) {
         const token = await session.accessToken();
         if (!token || (pendingRegexRead.value && !(await recoverPendingRegex(token))) ||
           (pendingRegexWrite.value && !(await reconcilePendingRegexWrite(token)))) error.value = t("state.loadFailed");
-      } catch {
-        error.value = t("state.loadFailed");
-      } finally { loading.value = false; }
+      }
+    } catch {
+      error.value = t("state.loadFailed");
     }
-    defaultChatPageForNew();
-    await applyRouteDeepLink();
-    return;
+    // If browser storage kept only the receipt, load the known card and any
+    // content already written to it instead of saving defaults over it.
+    if (!roleId.value || restoredDraft.value) {
+      loading.value = false;
+      defaultChatPageForNew();
+      await applyRouteDeepLink();
+      return;
+    }
   }
   try {
     const token = await session.accessToken();
@@ -1193,7 +1237,7 @@ onMounted(async () => {
     }
     tagsText.value = formatTags(draft.value.roleTag);
     creationPending.value = (raw as { provisioning?: boolean }).provisioning === true;
-    if (!creationPending.value) clearProvisionCompletion();
+    if (!creationPending.value) await clearProvisionCompletion();
     original.value = creationPending.value ? null : cloneDraft(draft.value);
     pristine.value = cloneDraft(draft.value);
     worldShown.value = Boolean(draft.value.world);
@@ -1209,7 +1253,7 @@ onMounted(async () => {
       const assetsReady=await loadRegexRules(token);
       restoreApprovedLocalDraft(assetsReady);
     }
-    if (creationPending.value) { resumeProvisionCompletion(); settleDisclosures(); }
+    if (creationPending.value) { await resumeProvisionCompletion(); settleDisclosures(); }
     void loadValidation();
     void visibilityControl.value?.reload();
     void refreshLegacyState();
@@ -1304,14 +1348,21 @@ async function ensureCardDraft(token: string): Promise<string> {
   if (provisionInFlight) return provisionInFlight;
   if (!intent && !draft.value.roleName.trim()) { requireImageName(); throw new Error(t("editor.image.generateNeedsName")); }
   pendingCreate.value ??= { operationId: crypto.randomUUID(), provider: editorProvider.value, actor, roleName: draft.value.roleName.trim(), language: draft.value.language };
-  // Persist the exact immutable intent before the first network attempt.
-  if (!storeDraft()) throw new Error(t("editor.image.draftStorageUnavailable"));
   const request = pendingCreate.value;
   provisionInFlight = (async () => {
+    setProvisionReceipt(request);
+    // Preserve the immutable operation for recovery where possible. If the
+    // browser denies storage, explicit saves still use the same in-memory intent.
+    await storeDraft();
     const created = await provisionRole({ operationId: request.operationId!, roleName: request.roleName!, language: request.language! }, token);
     if (!created.roleId) throw new Error(t("state.createFailed"));
     roleId.value = created.roleId;
-    pendingCreate.value = { ...request, roleId: created.roleId };
+    pendingCreate.value = {
+      ...request,
+      roleId: created.roleId,
+      ...(created.provisioning === false ? { completionAttempted: true } : {}),
+    };
+    setProvisionReceipt(pendingCreate.value);
     storeDraft();
     return created.roleId;
   })();
@@ -1978,6 +2029,7 @@ async function save() {
     reviewResubmitted.value = !!review.resubmit;
     if (!targetRoleId) {
       targetRoleId = await ensureCardDraft(token);
+      if (pendingCreate.value?.completionAttempted) throw new Error(t("editor.image.pageOutdated"));
       track("card_create", { subject: targetRoleId });
     }
 
@@ -2083,11 +2135,8 @@ async function save() {
     if (wasNew) {
       if (!pendingCreate.value) throw new Error(t("editor.image.pageOutdated"));
       pendingCreate.value.completionAttempted = true;
-      if (!storeDraft()) {
-        track("card_create", { ok: false });
-        error.value = t("editor.image.draftStorageUnavailable");
-        return;
-      }
+      setProvisionReceipt(pendingCreate.value);
+      await storeDraft();
       await completeRoleProvision(targetRoleId, { roleName: sent.roleName.trim(), language: sent.language, visibility: newCardVisibility.value }, token);
     }
     const registered = await commitCoverSettings(targetRoleId,token,sent,alternateFile);
@@ -2101,12 +2150,13 @@ async function save() {
     }
     savedOpening.value = mode;
     creationPending.value = false;
-    clearProvisionCompletion();
-    pendingCreate.value = null;
     original.value = sent;
+    await clearProvisionCompletion();
+    pendingCreate.value = null;
     saved.value = true;
     restoredDraft.value = false;
-    if (onCreatePage.value) localStorage.removeItem(DRAFT_KEY);
+    setProvisionReceipt(null);
+    if (onCreatePage.value) await clearCreateDraft();
     flash(t("edit.saved"));
     track("card_edit", { subject: targetRoleId });
     void loadValidation();

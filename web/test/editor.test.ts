@@ -384,6 +384,7 @@ beforeEach(() => {
   ratingState.current = null;
   localStorage.clear();
   sessionStorage.clear();
+  window.history.replaceState(null, "");
   platforms.profile=undefined; platforms.saveCopies.mockClear();
   gen.probe.mockReset();
   for (const fn of Object.values(api)) fn.mockClear();
@@ -1738,6 +1739,7 @@ describe("匯入酒館卡 → 建立 → 編輯", () => {
     root.remove();
 
     await mount("/create");
+    api.fetchRoleDetail.mockResolvedValueOnce({ provisioning: true });
     byText("清空重來").click();
     await flush();
     expect(confirmState.current?.danger).toBe(true); settleConfirm(true); await flush();
@@ -3335,11 +3337,14 @@ it.each([null, 507, 503])('keeps the card image and classifies optional library 
  } finally {gen.imageGen=null;gen.create.mockReset();gen.save.mockReset();}
 });
 
-it("explains a browser draft write failure and finishes the same card after storage becomes available", async () => {
+it("saves a large MMD import to the server when browser draft storage is full", async () => {
+  const draftKey = "hearthroom.draft.create";
+  const capacity = 5 * 1024 * 1024;
   const storage = localStorage;
-  let blocked = true;
+  let rejected = 0;
   const setItem = (key: string, value: string) => {
-    if (blocked && key.startsWith("hearthroom.draft.") && value.includes('"completionAttempted":true')) {
+    if (key === draftKey && 2 * (key.length + value.length) > capacity) {
+      rejected++;
       throw new DOMException("Storage is full", "QuotaExceededError");
     }
     storage.setItem(key, value);
@@ -3347,22 +3352,120 @@ it("explains a browser draft write failure and finishes the same card after stor
   vi.stubGlobal("localStorage", new Proxy(storage, {
     get: (target, property) => property === "setItem" ? setItem : Reflect.get(target, property),
   }));
+  vi.stubGlobal("indexedDB", undefined);
+  try {
+    const definition = "角色設定";
+    const entries = Array.from({ length: 728 }, (_, i) => ({
+      key: JSON.stringify([`條目 ${i}`]),
+      content: "字".repeat(i === 8 ? 599 : 3_800),
+      constant: i < 9,
+    }));
+    await mount("/create");
+    byText(i18n.global.t("import.kind.mmd")).click();
+    await flush();
+    await pickFile($(".import input[type=file]"),
+      new File([JSON.stringify({ name: "合成世界", entries })], "book.json"),
+      new File([definition], "合成大卡.txt"));
+    byText("套用到表單").click();
+    await flush();
+    await submit();
+
+    expect(rejected).toBeGreaterThan(0);
+    expect(api.provisionRole).toHaveBeenCalledTimes(1);
+    expect(api.patchRoleDocument).toHaveBeenCalledWith("r1", expect.objectContaining({ roleDetailDesc: definition }), "tok");
+    expect(api.patchWorldbookDocument).toHaveBeenCalledTimes(8);
+    expect(api.completeRoleProvision).toHaveBeenCalledTimes(1);
+    expect(root.querySelector(".body__scroll > [role=alert]")).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+}, 15_000);
+
+it("finishes the same server card when browser storage rejects the completion snapshot", async () => {
+  const storage = localStorage;
+  const setItem = (key: string, value: string) => {
+    if (key.startsWith("hearthroom.draft.") && value.includes('"completionAttempted":true')) {
+      throw new DOMException("Storage is full", "QuotaExceededError");
+    }
+    storage.setItem(key, value);
+  };
+  vi.stubGlobal("localStorage", new Proxy(storage, {
+    get: (target, property) => property === "setItem" ? setItem : Reflect.get(target, property),
+  }));
+  vi.stubGlobal("indexedDB", undefined);
   try {
     await mount("/create");
     await type($("#f-name"), "Synthetic draft");
     await submit();
 
     expect(api.patchRoleDocument).toHaveBeenCalled();
-    expect(api.completeRoleProvision).not.toHaveBeenCalled();
-    const alert = root.querySelector(".body__scroll > [role=alert]")?.textContent;
-    expect(alert).toContain(i18n.global.t("editor.image.draftStorageUnavailable"));
-    expect(alert).not.toContain(i18n.global.t("state.saveFailed"));
-    expect($<HTMLInputElement>("#f-name").value).toBe("Synthetic draft");
-
-    blocked = false;
-    await submit();
     expect(api.provisionRole).toHaveBeenCalledTimes(1);
     expect(api.completeRoleProvision).toHaveBeenCalledWith("r1", expect.objectContaining({ roleName: "Synthetic draft" }), "tok");
+    expect(root.querySelector(".body__scroll > [role=alert]")).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("reuses the first provision operation after a reload when both draft stores refuse writes", async () => {
+  const storage = localStorage;
+  vi.stubGlobal("localStorage", new Proxy(storage, {
+    get: (target, property) => property === "setItem" ? (key: string, value: string) => {
+      if (key.startsWith("hearthroom.draft.")) throw new DOMException("Denied", "SecurityError");
+      storage.setItem(key, value);
+    } : Reflect.get(target, property),
+  }));
+  vi.stubGlobal("indexedDB", undefined);
+  api.provisionRole.mockRejectedValueOnce(new Error("First provision reply lost"));
+  try {
+    await mount("/create");
+    await type($("#f-name"), "Recoverable provision");
+    await submit();
+    expect(api.provisionRole).toHaveBeenCalledTimes(1);
+    const firstIntent = api.provisionRole.mock.calls[0];
+
+    app!.unmount(); root.remove(); app = null;
+    await mount("/create");
+    expect($<HTMLInputElement>("#f-name").value).toBe("Recoverable provision");
+    await submit();
+    expect(api.provisionRole.mock.calls[1]).toEqual(firstIntent);
+    expect(api.completeRoleProvision).toHaveBeenCalledTimes(1);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(["discard", "save"])("reads completed state before %s when the browser lost the completion receipt", async action => {
+  const storage = localStorage;
+  vi.stubGlobal("localStorage", new Proxy(storage, {
+    get: (target, property) => property === "setItem" ? (key: string, value: string) => {
+      if (value.includes('"completionAttempted":true')) throw new DOMException("Denied", "QuotaExceededError");
+      storage.setItem(key, value);
+    } : Reflect.get(target, property),
+  }));
+  vi.stubGlobal("indexedDB", undefined);
+  api.completeRoleProvision.mockRejectedValueOnce(new Error("Completion reply lost"));
+  try {
+    await mount("/create");
+    await type($("#f-name"), "Already completed remotely");
+    await submit();
+    expect(api.completeRoleProvision).toHaveBeenCalledTimes(1);
+    app!.unmount(); root.remove(); app = null;
+    window.history.replaceState(null, "");
+
+    await mount("/create");
+    api.fetchRoleDetail.mockResolvedValueOnce({ roleName: "Already completed remotely", provisioning: false });
+    if (action === "discard") {
+      byText("清空重來").click(); await flush();
+      settleConfirm(true); await flush();
+      expect(api.deleteRole).not.toHaveBeenCalled();
+    } else {
+      await type($("#f-name"), "Edit the completed card");
+      await submit();
+      expect(api.beginCardEdit).toHaveBeenCalledWith("r1", "tok", "harbor");
+      expect(api.completeRoleProvision).toHaveBeenCalledTimes(1);
+    }
+    expect(api.fetchRoleDetail).toHaveBeenCalledWith("r1", "tok", "zh-Hant", "harbor");
   } finally {
     vi.unstubAllGlobals();
   }
