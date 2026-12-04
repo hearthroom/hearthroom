@@ -63,7 +63,10 @@ describe('llms docs emitted at build', () => {
     for (const step of ['claude plugin install hearthroom@hearthroom-skills', 'codex plugin add hearthroom@hearthroom-skills', 'hearthroom auth login', 'hearthroom version']) {
       expect(setup.content, step).toContain(step);
     }
-    expect(setup.content).toContain('api.harperharbor.com');
+    expect(setup.content).toContain('api.arkolink.com');
+    expect(setup.content).toContain('console.arkolink.com');
+    expect(setup.content).toContain('the API origin that issued them');
+    expect(setup.content).not.toContain('api.harperharbor.com');
     expect(setup.content.replaceAll('harperharbor.com', '')).not.toMatch(/HarperHarbor|\bHarbor\b|LunaTalk|owner/i);
     expect(llms).toContain('(https://sukisuki.ai/agent-setup.md)');
   });
