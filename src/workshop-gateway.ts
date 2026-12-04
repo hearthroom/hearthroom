@@ -1,6 +1,6 @@
 import type { Rating } from "../shared/content-rating";
 import { hostingKey } from "./hosting";
-import { apiBaseOf, type ProviderId } from "./providers";
+import { openApiBaseOf, type ProviderId } from "./providers";
 import { HttpError, type Env } from "./types";
 
 export type WorkshopKind = "lore" | "display" | "opening";
@@ -168,7 +168,7 @@ async function callHosting<T>(
   const key = hostingKey(env, provider);
   if (!key) throw new HttpError(503, "hosting_unavailable");
   const method = options.method ?? (options.body === undefined ? "GET" : "POST");
-  const response = await fetch(`${apiBaseOf(env, provider)}/open/v1/hosting/workshop${path}`, {
+  const response = await fetch(`${openApiBaseOf(env, provider)}/open/v1/hosting/workshop${path}`, {
     method,
     headers: {
       "X-Hosting-Key": key,
@@ -212,7 +212,7 @@ export interface WorkshopPublicationReceipt {
 }
 
 async function callCreator<T>(env:Env,token:string,path:string,body:unknown,provider:ProviderId):Promise<T>{
- const response=await fetch(`${apiBaseOf(env,provider)}/open/v1/workshop${path}`,{method:body===undefined?'GET':'POST',headers:{Authorization:`Bearer ${token}`,...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'manual',signal:AbortSignal.timeout(20_000)});
+ const response=await fetch(`${openApiBaseOf(env,provider)}/open/v1/workshop${path}`,{method:body===undefined?'GET':'POST',headers:{Authorization:`Bearer ${token}`,...(body===undefined?{}:{'Content-Type':'application/json'})},...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'manual',signal:AbortSignal.timeout(20_000)});
  return workshopResponse<T>(response);
 }
 const realUpstream = {
@@ -221,11 +221,11 @@ draftMetadata:(env:Env,token:string,workshopId:string,provider:ProviderId='harbo
 policyGet:(env:Env,token:string,roleId:string,provider:ProviderId='harbor')=>callCreator<Record<string,unknown>>(env,token,`/policy?roleId=${encodeURIComponent(roleId)}`,undefined,provider),
 policySave:(env:Env,token:string,input:{roleId:string;allowNew:boolean;expectedRevision:number},provider:ProviderId='harbor')=>callCreator<Record<string,unknown>>(env,token,'/policy/save',input,provider),
 creatorAction:async(env:Env,token:string,input:{workshopId:string;operationId:string;expectedRevision:number},action:'unpublish'|'discard-changes',provider:ProviderId='harbor')=>{
- const response=await fetch(`${apiBaseOf(env,provider)}/open/v1/workshop/${action}`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(input),redirect:'manual',signal:AbortSignal.timeout(20_000)});
+ const response=await fetch(`${openApiBaseOf(env,provider)}/open/v1/workshop/${action}`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(input),redirect:'manual',signal:AbortSignal.timeout(20_000)});
  return workshopResponse<Record<string,unknown>>(response);
  },
 publish: async(env:Env,token:string,input:{workshopId:string;operationId:string;expectedRevision:number},provider:ProviderId="harbor")=>{
-  const response=await fetch(`${apiBaseOf(env,provider)}/open/v1/workshop/publish`,{method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},body:JSON.stringify(input),redirect:"manual",signal:AbortSignal.timeout(20_000)});
+  const response=await fetch(`${openApiBaseOf(env,provider)}/open/v1/workshop/publish`,{method:"POST",headers:{Authorization:`Bearer ${token}`,"Content-Type":"application/json"},body:JSON.stringify(input),redirect:"manual",signal:AbortSignal.timeout(20_000)});
   return workshopResponse<WorkshopPublicationReceipt>(response);
  },
 mine: (env: Env, token: string, provider: ProviderId = "harbor") =>

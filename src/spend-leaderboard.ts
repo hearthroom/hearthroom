@@ -9,7 +9,7 @@ import {bearerOf} from './staff';
 import {currentCardAccess} from './work-read';
 import {requireMember,viewerAllowsNsfw,providerOf,assertRegionCard,viewerAllowsAdultContent,type Member} from './members';
 import {type Env,HttpError} from './types';
-import {apiBaseOf} from './providers';
+import { openApiBaseOf } from './providers';
 import {hostingKey} from './hosting';
 import {bumpOp} from './ops-metrics';
 import {effectiveAnonymous,projectPlayer,readPrivacy,readPrivacyOperation,savePrivacy,type PrivacyRequest} from './leaderboard-privacy';
@@ -20,7 +20,7 @@ type RawBoard={list:RawPlayer[];self:RawPlayer|null;total:number;updatedAt?:stri
 export const spendGateway={
  async read(env:Env,input:{roleId:string;limit:number;offset:number},token?:string):Promise<RawBoard>{
   const key=hostingKey(env,'harbor');if(!key)throw new HttpError(503,'leaderboard_unavailable');
-  const res=await fetch(`${apiBaseOf(env,'harbor')}/open/v1/hosting/spend-leaderboard`,{method:'POST',headers:{'Content-Type':'application/json','X-Hosting-Key':key,...(token?{Authorization:`Bearer ${token}`}:{})},body:JSON.stringify(input),redirect:'manual',signal:AbortSignal.timeout(7000)});
+  const res=await fetch(`${openApiBaseOf(env,'harbor')}/open/v1/hosting/spend-leaderboard`,{method:'POST',headers:{'Content-Type':'application/json','X-Hosting-Key':key,...(token?{Authorization:`Bearer ${token}`}:{})},body:JSON.stringify(input),redirect:'manual',signal:AbortSignal.timeout(7000)});
   if(!res.ok)throw new HttpError(res.status===404?404:503,'leaderboard_unavailable');
   const body=await res.json() as RawBoard;
   const valid=(p:RawPlayer)=>p&&Number.isSafeInteger(p.accountNumId)&&p.accountNumId>0&&Number.isSafeInteger(p.rank)&&p.rank>0&&typeof p.credits==='string'&&/^[1-9]\d*$/.test(p.credits);

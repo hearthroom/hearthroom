@@ -1,4 +1,4 @@
-import { apiBaseOf, DEFAULT_PROVIDER, type ProviderId } from "./providers";
+import { openApiBaseOf, DEFAULT_PROVIDER, type ProviderId } from "./providers";
 import { readForReview, readSealedForReview } from "./review-snapshot";
 import { searchForm } from "./search-text";
 import { type Env, HttpError, type Localized } from "./types";
@@ -15,7 +15,7 @@ import { type Env, HttpError, type Localized } from "./types";
  */
 
 // 位址依供應商挑：同一支程式對兩家說同一套公開契約，只是各自的家在不同網域。
-const apiUrl = (env: Env, provider: ProviderId, path: string) => `${apiBaseOf(env, provider)}${path}`;
+const apiUrl = (env: Env, provider: ProviderId, path: string) => `${openApiBaseOf(env, provider)}${path}`;
 
 /**
  * 明確表明身分。上游擋在 CDN 的 bot 防護後面，沒有 User-Agent 的自動請求容易被

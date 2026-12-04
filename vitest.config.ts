@@ -25,6 +25,8 @@ export default defineConfig({
           // 在那裡加上位址就等於直接對線上開放這一家。
           PROVIDER_API_BASE_HARBOR: "https://api.harperharbor.com",
           HARBOR_AUTHORIZATION_ORIGIN: "",
+          // 正式設定按比例把開放 API 分到 Arkolink；測試固定全走 Harbor，要分流的測試自己帶比例。
+          ARKOLINK_OPEN_API_PERCENT: "0",
           // 測試預設不審核（大多數測試走登記即上榜）；審核測試自己打開。
           REVIEW_ENABLED: "false",
           // 正式發布可開啟 GA；測試明確預設停用，需要時由個案開啟。

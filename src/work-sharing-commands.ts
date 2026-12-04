@@ -1,6 +1,6 @@
 import { upstream } from './upstream';
 import { isPublicationRefusal, publicationRefusalDetail } from '../shared/publication-fields';
-import {apiBaseOf} from './providers';
+import { openApiBaseOf } from './providers';
 import {assertNormalMember} from './test-accounts';
 import {Hono} from 'hono';
 import {bodyLimit} from 'hono/body-limit';
@@ -325,7 +325,7 @@ workSharingCommandRoutes.post('/v1/me/cards/:id/delete',bodyLimit({maxSize:1024}
  if(pending.state==='complete')return c.json({message:'success'});
  if(pending.state==='pending'){
   let response:Response;
-  try{response=await fetch(`${apiBaseOf(c.env,'harbor')}/open/v1/role/${encodeURIComponent(source)}`,{method:'DELETE',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({rewardRecoveryCredits:credits}),redirect:'manual',signal:AbortSignal.timeout(20000)});}
+  try{response=await fetch(`${openApiBaseOf(c.env,'harbor')}/open/v1/role/${encodeURIComponent(source)}`,{method:'DELETE',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify({rewardRecoveryCredits:credits}),redirect:'manual',signal:AbortSignal.timeout(20000)});}
   catch{throw new HttpError(503,'temporarily_unavailable');}
   const result=await response.json().catch(()=>null) as Record<string,unknown>|null;
   if(response.status===409&&typeof result?.error==='string'&&['card_reward_recovery_required','card_reward_recovery_insufficient'].includes(result.error)){

@@ -13,7 +13,7 @@ import type { CardQualityLength } from '../shared/card-quality';
  * 它也不會出現在榜單上；作者想讓審核人看新版，重新送審即可。
  */
 import { canonicalAsset, readBooks, type TransferCall } from "./card-transfer-resources";
-import { apiBaseOf, type ProviderId } from "./providers";
+import { openApiBaseOf, type ProviderId } from "./providers";
 import { type Env, HttpError } from "./types";
 import type { UpstreamRole } from "./upstream";
 
@@ -94,7 +94,7 @@ export interface ReviewSettings extends Record<string, unknown> {
  */
 export async function readForReview(env: Env, bearer: string, roleId: string, provider: ProviderId, includeQuality = false): Promise<ReviewSettings> {
   const call: TransferCall = async (path) => {
-    const res = await fetch(`${apiBaseOf(env, provider)}/open/v1${path}`, {
+    const res = await fetch(`${openApiBaseOf(env, provider)}/open/v1${path}`, {
       headers: { Authorization: `Bearer ${bearer}`, language: "zh-Hans", "User-Agent": UA },
       redirect: "manual",
       signal: AbortSignal.timeout(20000),
@@ -119,7 +119,7 @@ export async function readSealedForReview(env: Env, roleId: string, provider: Pr
 
 async function sealedReviewCall(env: Env, roleId: string, provider: ProviderId, timeout = 30_000): Promise<TransferCall> {
   if (!env.HOSTING_SERVICE_KEY) throw new HttpError(503, "hosting_unavailable");
-  const res = await fetch(`${apiBaseOf(env, provider)}/open/v1/hosting/revisions/${encodeURIComponent(roleId)}/review`, {
+  const res = await fetch(`${openApiBaseOf(env, provider)}/open/v1/hosting/revisions/${encodeURIComponent(roleId)}/review`, {
     headers: { "X-Hosting-Key": env.HOSTING_SERVICE_KEY, "User-Agent": UA },
     redirect: "manual",
     signal: AbortSignal.timeout(timeout),

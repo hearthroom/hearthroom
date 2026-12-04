@@ -1,4 +1,4 @@
-import { apiBaseOf } from './providers';
+import { openApiBaseOf } from './providers';
 import type { Env } from './types';
 
 export interface OwnedHistoryCapability {
@@ -8,7 +8,7 @@ export interface OwnedHistoryCapability {
 /** Authenticated policy reads are neither shared nor cached with hostedTitle. */
 async function read(env:Env, token:string, conversationId:string):Promise<OwnedHistoryCapability|null>{
  try {
-  const result=await fetch(`${apiBaseOf(env,'harbor')}/open/v1/conversation/owned?conversationId=${encodeURIComponent(conversationId)}`,{
+  const result=await fetch(`${openApiBaseOf(env,'harbor')}/open/v1/conversation/owned?conversationId=${encodeURIComponent(conversationId)}`,{
    headers:{Authorization:`Bearer ${token}`},cache:'no-store',signal:AbortSignal.timeout(5000),
   });
   if(!result.ok)return null;

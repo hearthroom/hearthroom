@@ -1,6 +1,6 @@
 import {previewCard,type CardRow} from './cards';
 import {bumpOp} from './ops-metrics';
-import {apiBaseOf} from './providers';
+import { openApiBaseOf } from './providers';
 import {projectRole,upstream,type UpstreamRole} from './upstream';
 import {type Env,HttpError} from './types';
 import {managedWork} from './work-policy';
@@ -8,7 +8,7 @@ import {managedWork} from './work-policy';
 /** Provider authorization, rather than a community pointer, proves past play. */
 async function readTarget(env:Env,row:CardRow,target:string,token:string):Promise<UpstreamRole|null>{
  try{
-  const response=await fetch(`${apiBaseOf(env,'harbor')}/open/v1/role/detail?roleId=${encodeURIComponent(target)}`,{
+  const response=await fetch(`${openApiBaseOf(env,'harbor')}/open/v1/role/detail?roleId=${encodeURIComponent(target)}`,{
    headers:{Authorization:`Bearer ${token}`},cache:'no-store',redirect:'manual',signal:AbortSignal.timeout(5000),
   });
   if([401,403,404].includes(response.status))return null;

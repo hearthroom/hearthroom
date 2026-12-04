@@ -1,3 +1,4 @@
+import { openApiBaseOf } from './providers';
 import {assertNormalMember,isTestHarborAccount,testCardIds} from './test-accounts';
 /**
  * 綺夢社伺服器上報給 Harbor 應用獎勵的事件（AppRewards 技術設計 §10.3）。
@@ -242,7 +243,7 @@ export const rewardTransport = {
     return cached.token;
   },
   async send(env: Env, token: string, events: RewardEvent[]): Promise<SendResult> {
-    const res = await fetch(`${env.PROVIDER_API_BASE_HARBOR}/open/v1/app/rewards/events`, {
+    const res = await fetch(`${openApiBaseOf(env)}/open/v1/app/rewards/events`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify({ events }),

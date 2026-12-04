@@ -1,6 +1,6 @@
 import { QUALITY_MIN_PLAYERS } from '../shared/card-quality';
 import { bumpOp } from './ops-metrics';
-import { apiBaseOf } from './providers';
+import { openApiBaseOf } from './providers';
 import type { Env } from './types';
 
 const PAGE_SIZE = 100;
@@ -12,7 +12,7 @@ type Snapshot = Record<string, Play | null>;
 type Card = { id: number; role: string; version: string | null };
 
 async function readPlay(env: Env, roles: string[]): Promise<Snapshot> {
-  const response = await fetch(`${apiBaseOf(env, 'harbor')}/open/v1/hosting/card-quality/play`, {
+  const response = await fetch(`${openApiBaseOf(env, 'harbor')}/open/v1/hosting/card-quality/play`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Hosting-Key': env.HOSTING_SERVICE_KEY ?? '' },
     body: JSON.stringify({ roleIds: roles }),

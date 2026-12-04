@@ -2,7 +2,7 @@
 
 import {excludedAuthorKeys,testCardIdsForRows} from './test-accounts';
 import type {CardRow} from './cards';
-import {apiBaseOf} from './providers';
+import { openApiBaseOf } from './providers';
 import {hostingKey} from './hosting';
 import {type Env,HttpError} from './types';
 import type {ManagedWork,WorkAccess,WorkRestriction} from './work-policy';
@@ -40,7 +40,7 @@ function transportFailure(error:unknown):ReadFailure{
 async function policyAttempt(env:Env,key:string,items:WorkReadIdentity[]):Promise<CurrentWorkRead[]>{
  let response:Response;
  try{
-  response=await fetch(`${apiBaseOf(env,'harbor')}/open/v1/hosting/work-access/batch`,{
+  response=await fetch(`${openApiBaseOf(env,'harbor')}/open/v1/hosting/work-access/batch`,{
    method:'POST',headers:{'X-Hosting-Key':key,'Content-Type':'application/json'},body:JSON.stringify({items}),
    redirect:'manual',signal:AbortSignal.timeout(3000),
   });
