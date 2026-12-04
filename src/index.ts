@@ -97,7 +97,7 @@ import {
   registeredAmong,
 } from "./cards";
 import {
-  BEACON_DETAILS, BEACON_EVENTS, clientKind, emit, note, refHostOf, safeSubject, shapeTerm, surfaceOf,
+  BEACON_DETAILS, BEACON_EVENTS, chatDraftLocation, clientKind, emit, note, refHostOf, safeSubject, shapeTerm, surfaceOf,
   type EventFields, type Pending,
 } from "./analytics";
 import { blogGroupUrl, blogIndexMeta, blogUrl, postMeta } from "./blog-head";
@@ -2905,6 +2905,7 @@ app.post("/v1/e", async (c) => {
       detail: draftRestored || BEACON_DETAILS.has(detail) ? detail : "",
       outcome: draftRestored || item.ok === false ? "error" : "ok",
       client: client === "bot" ? "bot" : "beacon",
+      ...(draftRestored ? { chatDraftLocation: chatDraftLocation(c.req.raw) } : {}),
     });
   }
   return c.body(null, 204);

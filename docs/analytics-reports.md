@@ -25,6 +25,7 @@ Dataset: `hearthroom_events` (the `EVENTS` binding in `wrangler.toml`). One data
 | `blob14` | detail: for `blog_share`, one of `share_web`, `share_clipboard`, `share_abort` |
 | `blob15` | client: `server`, `beacon` or `bot` |
 | `blob16` | registered promotional `utm_campaign` on a successful GET HTML response; otherwise empty. Added after blob15 so old queries keep their layout. |
+| `blob17..19` | For `chat_draft_restored` only: official page hostname, allowlisted province-level region for China, and three-letter Cloudflare data center code. Older events have no values in these columns. |
 | `double1..4` | duration ms, result count, offset, HTTP status (all 0 for beacon events) |
 | `double5` | `talk_updated`: rows whose talk count changed in a successful `heat_sync` batch; 0 for other events. `resultCount` counts rows with either counter changed. |
 
@@ -207,16 +208,33 @@ Measurement starts when this release went live; earlier posts have no sign-up ro
 warning. The fixed reason in `blob14` distinguishes local payload validation, ticket
 HTTP/authentication, WebSocket open/ready, dispatch, and stored draft recovery. The event
 has no route, subject, message, account, card, conversation, credential, or exception data.
-It counts displayed warnings, including reload recovery, and has no attempt denominator.
+The Worker derives the official hostname and geography from the request URL and Cloudflare
+metadata. It records country in `blob6`, official host in `blob17`, allowlisted China region in
+`blob18`, and Cloudflare colo in `blob19`. These values describe the request reaching the
+Worker and can reflect a proxy. Empty values indicate lack of a recognized field. It counts
+displayed warnings, including reload recovery, and has no attempt denominator.
 
 ```sql
-SELECT toStartOfFiveMinute(timestamp) AS bucket, blob2 AS surface, blob14 AS reason,
+SELECT toStartOfFiveMinutes(timestamp) AS bucket, blob2 AS surface, blob14 AS reason,
        SUM(_sample_interval) AS warnings
 FROM hearthroom_events
 WHERE timestamp > NOW() - INTERVAL '1' HOUR
   AND blob1 = 'chat_draft_restored' AND blob15 = 'beacon'
 GROUP BY bucket, surface, reason
 ORDER BY bucket, surface, reason
+FORMAT JSON
+```
+
+To compare failure stages across the official hosts and edge locations, use:
+
+```sql
+SELECT blob6 AS country, blob17 AS host, blob18 AS region, blob19 AS colo,
+       blob14 AS reason, SUM(_sample_interval) AS warnings
+FROM hearthroom_events
+WHERE timestamp > NOW() - INTERVAL '30' MINUTE
+  AND blob1 = 'chat_draft_restored' AND blob15 = 'beacon'
+GROUP BY country, host, region, colo, reason
+ORDER BY warnings DESC
 FORMAT JSON
 ```
 

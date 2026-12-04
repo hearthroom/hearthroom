@@ -219,6 +219,54 @@ describe("beacon 端點", () => {
     expect(rows[0]).toMatchObject({ from: "play", detail: "ticket_unauthorized", route: "", subject: "", locale: "", outcome: "error", client: "beacon" });
   });
 
+  it("草稿復原從官方請求取主機、省、節點，只追加到該類事件", async () => {
+    const context = createExecutionContext();
+    const response = await worker.fetch(new Request("https://play.sukisuki.ai/v1/e", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Origin: "https://play.sukisuki.ai" },
+      cf: { country: "CN", region: "Inner Mongolia Autonomous Region", colo: "HKG" },
+      body: JSON.stringify([
+        { event: "chat_draft_restored", from: "play", detail: "socket_closed_before_open", host: "wrong", region: "wrong", colo: "wrong", asn: 12345 },
+        { event: "cta", from: "play" },
+      ]),
+    }), env, context);
+    expect(response.status).toBe(204);
+    await waitOnExecutionContext(context);
+    expect(points.find(point => point.indexes[0] === "chat_draft_restored")?.blobs.slice(16))
+      .toEqual(["play.sukisuki.ai", "inner mongolia", "HKG"]);
+    expect(points.find(point => point.indexes[0] === "cta")?.blobs).toHaveLength(16);
+  });
+
+  it("草稿復原忽略非官方主機和無法辨識的地區或節點", async () => {
+    const context = createExecutionContext();
+    const response = await worker.fetch(new Request("https://unlisted.example/v1/e", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cf: { country: "CN", region: "private-value@example.test", colo: "0.0.0.0" },
+      body: JSON.stringify([{ event: "chat_draft_restored", detail: "socket_closed_before_open" }]),
+    }), env, context);
+    expect(response.status).toBe(204);
+    await waitOnExecutionContext(context);
+    expect(points.find(point => point.indexes[0] === "chat_draft_restored")?.blobs.slice(16)).toEqual(["", "", ""]);
+  });
+
+  it.each([
+    ["CN", "Guangdong Sheng", "guangdong"],
+    ["CN", "Nei Mongol Zizhiqu", "inner mongolia"],
+    ["CN", "Xinjiang Uygur Zizhiqu", "xinjiang"],
+    ["TW", "Guangdong Sheng", ""],
+  ])("草稿復原正規化 %s 的地區名稱 %s", async (country, region, expected) => {
+    const context = createExecutionContext();
+    await worker.fetch(new Request("https://sukisuki.ai/v1/e", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cf: { country, region },
+      body: JSON.stringify([{ event: "chat_draft_restored", detail: "socket_closed_before_open" }]),
+    }), env, context);
+    await waitOnExecutionContext(context);
+    expect(points.find(point => point.indexes[0] === "chat_draft_restored")?.blobs[17]).toBe(expected);
+  });
+
   it("白名單外的事件直接丟掉，不記成 unknown", async () => {
     await post([{ event: "刷榜", subject: "r-1" }, { event: "cta" }]);
     expect(points).toHaveLength(1);

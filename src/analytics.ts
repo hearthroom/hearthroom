@@ -1,4 +1,5 @@
 import { isSelfHost } from "./site";
+import { siteRootOf } from "../shared/site-hosts";
 import type { Env } from "./types";
 
 /**
@@ -47,6 +48,8 @@ export interface EventFields {
   client?: string;
   /** Registered promotional campaign only; appended to preserve blob1..15. */
   campaign?: string;
+  /** Trusted request dimensions for chat_draft_restored only, appended after blob16. */
+  chatDraftLocation?: { host: string; region: string; colo: string };
   durationMs?: number;
   resultCount?: number;
   offset?: number;
@@ -61,6 +64,32 @@ const BLOBS: (keyof EventFields)[] = [
   "sortKey", "tag", "term", "subject", "outcome", "cache", "detail", "client",
   "campaign",
 ];
+const CN_DRAFT_REGIONS = new Set([
+  "anhui", "beijing", "chongqing", "fujian", "gansu", "guangdong", "guangxi", "guizhou", "hainan",
+  "hebei", "heilongjiang", "henan", "hubei", "hunan", "inner mongolia", "jiangsu", "jiangxi", "jilin",
+  "liaoning", "ningxia", "qinghai", "shaanxi", "shandong", "shanghai", "shanxi", "sichuan",
+  "tianjin", "tibet", "xinjiang", "yunnan", "zhejiang",
+]);
+const CN_DRAFT_REGION_ALIASES = new Map([
+  ["guangxi zhuang", "guangxi"], ["guangxi zhuangzu", "guangxi"],
+  ["nei mongol", "inner mongolia"], ["ningxia hui", "ningxia"], ["ningxia huizu", "ningxia"],
+  ["xinjiang uygur", "xinjiang"], ["xinjiang uyghur", "xinjiang"], ["xizang", "tibet"],
+]);
+
+export function chatDraftLocation(request: Request): NonNullable<EventFields["chatDraftLocation"]> {
+  const host = new URL(request.url).hostname;
+  const { country, region, colo } = request.cf ?? {};
+  const name = country === "CN" && typeof region === "string"
+    ? region.toLowerCase().trim().replace(/ (?:province|municipality|autonomous region|sheng|shi|zizhiqu)$/, "")
+    : "";
+  const canonical = CN_DRAFT_REGION_ALIASES.get(name) ?? name;
+  return {
+    host: siteRootOf(host) ? host : "",
+    region: CN_DRAFT_REGIONS.has(canonical) ? canonical : "",
+    colo: typeof colo === "string" && /^[A-Z]{3}$/.test(colo) ? colo : "",
+  };
+}
+
 const DOUBLES: (keyof EventFields)[] = ["durationMs", "resultCount", "offset", "status", "talk_updated"];
 
 /** 单个 blob 的长度上限。AE 限制是一个数据点所有 blob 合计 5120 字节，逐个截断就不可能超。 */
@@ -85,6 +114,10 @@ export function emit(env: Env, ctx: { waitUntil(p: Promise<unknown>): void } | u
       blobs: BLOBS.map((k) => str(fields[k])),
       doubles: DOUBLES.map((k) => num(fields[k])),
     };
+    if (fields.chatDraftLocation) {
+      const { host, region, colo } = fields.chatDraftLocation;
+      point.blobs.push(host, region, colo);
+    }
     const write = () => dataset.writeDataPoint(point);
     if (ctx) ctx.waitUntil(Promise.resolve().then(write));
     else write();
