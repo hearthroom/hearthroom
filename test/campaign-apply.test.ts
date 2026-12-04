@@ -260,6 +260,26 @@ describe("補件重送", () => {
 });
 
 describe("我的申請", () => {
+  it("已下架的活動仍保留本人申請、活動名稱、補件期限與時區", async () => {
+    const { placementId } = await json(await submit(form()));
+    await env.DB.prepare("UPDATE campaigns SET status = 'ended' WHERE id = ?").bind(campaignId).run();
+    await env.DB.prepare("UPDATE share_placements SET review_status = 'needs_info' WHERE id = ?").bind(placementId).run();
+    await env.DB.prepare("INSERT INTO community_settings (key, value, updated_at) VALUES ('hidden_share_campaign:launch', 'true', 1)").run();
+
+    expect(await code(await submit(form()))).toBe("409 campaign_not_open");
+    const personal = await mine();
+    expect(personal.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(await json(personal)).toMatchObject({
+      items: [{ placements: [{ id: placementId, reviewStatus: "needs_info" }] }],
+      hiddenCampaigns: { launch: {
+        title: { "zh-Hant": "開站分享" }, submitDeadline: expect.any(Number), timezone: "Asia/Taipei",
+        tiers: { light: 500, original: 3000, guide: 5000, video: 10000 },
+      } },
+    });
+    expect(await json(await mine("other"))).toEqual({ items: [] });
+    expect((await resubmit(placementId, { note: "補充資料" })).status).toBe(200);
+  });
+
   it("只看得到自己的；不回點數池、審核員、Provider 錯誤；理由只在補件／駁回時回；刪除的截圖不列", async () => {
     const shots = await evidence(owner, 2);
     const a = await json(await submit(form({ evidenceIds: shots })));

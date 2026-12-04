@@ -5,6 +5,7 @@ import { PRIMARY_HOST } from "../shared/site-hosts";
 import { SITE_NAME } from "../shared/site-name";
 import { UPDATE_LOCALES, pickUpdateText, type UpdateEntry, type UpdateItem, type UpdateLocale, type UpdateState, type UpdatesResponse } from "../shared/updates";
 import { requireMember } from "./members";
+import { hiddenCampaignDetails } from "./campaign";
 import { HttpError, type Env } from "./types";
 
 /**
@@ -152,6 +153,16 @@ export async function listUpdates(env: Env, locale: UpdateLocale, view: "summary
   const live = await liveUpdates(env, now);
   const recent = live.filter((e) => e.first_live_at > now - STATS_WINDOW);
   const items = (view === "summary" ? live.filter((e) => e.announced_at > now - SUMMARY_WINDOW) : live).map((e) => toItem(e, locale, view === "full"));
+  const campaignLinks = items.flatMap((item) => {
+    const slug = item.try?.match(/^\/(?:(?:zh-Hans|en|ja|ko)\/)?campaign\/([a-z0-9-]{1,40})\/?(?:[?#].*)?$/)?.[1];
+    return slug ? [{ item, slug }] : [];
+  });
+  if (campaignLinks.length) {
+    const hidden = await hiddenCampaignDetails(env.DB, [...new Set(campaignLinks.map(({ slug }) => slug))]);
+    for (const { item, slug } of campaignLinks) {
+      if (Object.hasOwn(hidden, slug)) item.try = null;
+    }
+  }
   return {
     items,
     stats: { features: recent.filter((e) => e.tier !== "fix").length, fixes: recent.filter((e) => e.tier === "fix").length, days: STATS_WINDOW / DAY },

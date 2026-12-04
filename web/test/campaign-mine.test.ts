@@ -36,6 +36,7 @@ let calls: Call[];
 let details: Record<string, ReturnType<typeof detail>>;
 let list: ReturnType<typeof detail>[];
 let contents: ReturnType<typeof content>[];
+let hiddenCampaigns: Record<string, Pick<ReturnType<typeof detail>, "title" | "timezone" | "submitDeadline" | "tiers">>;
 let putReplies: { status: number; body: unknown }[];
 let evSeq: number;
 /** 這些活動下一次讀詳情回 500 */
@@ -44,7 +45,7 @@ const origCreate = URL.createObjectURL, origRevoke = URL.revokeObjectURL;
 
 beforeEach(() => {
   i18n.global.locale.value = "zh-Hant";
-  calls = []; details = { launch: detail("launch") }; list = []; contents = []; putReplies = []; evSeq = 0; failOnce = new Set();
+  calls = []; details = { launch: detail("launch") }; list = []; contents = []; hiddenCampaigns = {}; putReplies = []; evSeq = 0; failOnce = new Set();
   session.me = { accountNumId: 7 };
   URL.createObjectURL = vi.fn(() => "blob:mock") as typeof URL.createObjectURL;
   URL.revokeObjectURL = vi.fn();
@@ -53,7 +54,7 @@ beforeEach(() => {
     const body = typeof init.body === "string" ? JSON.parse(init.body) : null;
     calls.push({ method, path: url, body });
     const json = (status: number, b: unknown) => new Response(JSON.stringify(b), { status, headers: { "Content-Type": "application/json" } });
-    if (url === "/v1/me/campaign/contents") return json(200, { items: contents });
+    if (url === "/v1/me/campaign/contents") return json(200, { items: contents, hiddenCampaigns });
     if (url === "/v1/campaigns" && method === "GET") return json(200, { items: list });
     const slug = /^\/v1\/campaigns\/([^/]+)$/.exec(url)?.[1];
     if (slug && method === "GET" && failOnce.delete(slug)) return json(500, { error: "boom" });
@@ -106,6 +107,23 @@ async function pick(files: File[]) {
 const puts = () => calls.filter((c) => c.method === "PUT");
 const needsInfo = (extra: Record<string, unknown> = {}) =>
   content("c1", { placements: [placement("p1", { reviewStatus: "needs_info", reviewReason: "截圖看不清楚", evidence: [{ id: "ev-old" }], ...extra })] });
+
+it("keeps the participant's title, deadline and editable posting time after the public campaign is hidden", async () => {
+  contents = [needsInfo()];
+  hiddenCampaigns.launch = {
+    title: { "zh-Hant": "分享活動" }, timezone: "Asia/Taipei",
+    submitDeadline: Date.now() + DAY, tiers: { light: 50, original: 3_000, guide: 300 },
+  };
+  delete details.launch;
+  await mount();
+
+  expect(text("#mine-g-launch")).toContain("分享活動");
+  expect($("#mine-g-launch a")).toBeNull();
+  expect(text(".mine-share__deadline")).toContain(t("campaign.field.submitDeadline"));
+  await click('[data-action="resubmit"]');
+  expect($('[data-field="publishedAt"] input:not(:disabled)')).not.toBeNull();
+  expect(calls.some((c) => c.path === "/v1/campaigns/launch")).toBe(false);
+});
 
 it("shows approved and paid out in two separate columns", async () => {
   contents = [content("c1", { approvedTier: "original", approvedAmount: 3000, paidTotal: 0, payoutState: "awaiting" })];

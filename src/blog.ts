@@ -1,5 +1,6 @@
 import { auditStmt, auditStmtIfChanged, type ActorKind } from "./audit";
 import { campaignPhase, type CampaignStatus } from "./campaign";
+import { PUBLIC_SHARE_CAMPAIGN } from "./campaign-visibility";
 import { languageRank, translationListCte } from "./blog-translations";
 import { bumpOp } from "./ops-metrics";
 import { HttpError, type Env } from "./types";
@@ -93,11 +94,11 @@ type ColumnRow = { id: string; slug: string; name: string; description: string; 
 
 const POST_SELECT = "SELECT p.*, col.slug AS column_slug, g.source_locale AS group_source_locale, g.version AS group_version, (SELECT MAX(r.created_at) FROM blog_post_revisions r WHERE r.post_id = p.id) AS content_updated_at FROM blog_posts p JOIN blog_columns col ON col.id = p.column_id LEFT JOIN blog_translation_groups g ON g.id=p.translation_group_id";
 // ponytail: 卡片要算閱讀時長，所以連內文一起讀（一頁 12 篇）；嫌重時改成儲存時算好存一欄。
-// 關聯活動用 LEFT JOIN 一起讀（列表不逐篇查）；草稿活動當作沒有。
+// 關聯活動用 LEFT JOIN 一起讀（列表不逐篇查）；只投影公開活動。
 const CAMPAIGN_COLUMNS = "cmp.slug AS cmp_slug, cmp.title AS cmp_title, cmp.status AS cmp_status, cmp.starts_at AS cmp_starts_at, cmp.ends_at AS cmp_ends_at, cmp.timezone AS cmp_timezone";
 const CARD_FIELDS = `p.translation_group_id, p.id, col.slug AS column_slug, p.slug, p.title, p.excerpt, p.cover_key, p.locale, p.first_published_at, p.pinned, p.body_md, ${CAMPAIGN_COLUMNS},
   (SELECT COUNT(*) FROM comments c WHERE c.post_id = p.id AND c.root_id IS NULL AND c.deleted_at IS NULL AND c.status = 'visible') AS comment_count`;
-const CARD_FROM = `FROM blog_posts p JOIN blog_columns col ON col.id = p.column_id LEFT JOIN campaigns cmp ON cmp.id = p.campaign_id AND cmp.status <> 'draft'`;
+const CARD_FROM = `FROM blog_posts p JOIN blog_columns col ON col.id = p.column_id LEFT JOIN campaigns cmp ON cmp.id = p.campaign_id AND ${PUBLIC_SHARE_CAMPAIGN}`;
 const CARD_SELECT = `SELECT ${CARD_FIELDS} ${CARD_FROM}`;
 const CHOSEN_CARDS = `SELECT ${CARD_FIELDS}, chosen.source_locale, chosen.group_pinned, chosen.group_published_at, ?2 AS viewer_locale ${CARD_FROM} JOIN chosen ON chosen.id=p.id`;
 /** 已公開（?1 是現在）。欄目啟不啟用另外判斷：列表要看，單篇與前後篇不看。 */
@@ -602,7 +603,7 @@ export async function resolveArticleRoute(db:D1Database,opts:{columnSlug?:string
 
 /** 公開回應不帶成員 id、原始 key 與原始活動 id：作者一律是官方，活動換成摘要（草稿活動是 null）。 */
 export async function publicView(db: D1Database, { authorMemberId: _a, coverKey: _c, shareCoverKey: _s, wasPublic:_w, groupVersion:_g, campaignId, ...p }: Post, now: number) {
-  const r = campaignId ? await db.prepare(`SELECT ${CAMPAIGN_COLUMNS} FROM campaigns cmp WHERE cmp.id = ?`).bind(campaignId).first<CampaignRow>() : null;
+  const r = campaignId ? await db.prepare(`SELECT ${CAMPAIGN_COLUMNS} FROM campaigns cmp WHERE cmp.id = ? AND ${PUBLIC_SHARE_CAMPAIGN}`).bind(campaignId).first<CampaignRow>() : null;
   return { ...p, official: true as const, readMinutes: readMinutes(p.bodyMd), campaign: r ? toBrief(r, now) : null };
 }
 

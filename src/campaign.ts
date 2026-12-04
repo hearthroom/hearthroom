@@ -1,4 +1,5 @@
 import { cleanPosters, posterUrls, type Posters } from "./campaign-posters";
+import { HIDDEN_SHARE_CAMPAIGN, PUBLIC_SHARE_CAMPAIGN } from "./campaign-visibility";
 import { auditStmt, auditStmtIfChanged, type ActorKind } from "./audit";
 import { cleanLocalized, IMAGE_KEY, imageUrl, type Localized } from "./blog";
 import { bumpOp } from "./ops-metrics";
@@ -201,6 +202,27 @@ async function mustCampaign(db: D1Database, id: string): Promise<Campaign> {
 export async function listCampaigns(db: D1Database, opts: { includeDraft: boolean }): Promise<Campaign[]> {
   const rows = await db.prepare(`SELECT * FROM campaigns ${opts.includeDraft ? "" : "WHERE status != 'draft'"} ORDER BY created_at DESC, id`).all<Row>();
   return rows.results.map(toCampaign);
+}
+
+export async function getPublicCampaign(db: D1Database, slug: string): Promise<Campaign | null> {
+  const row = await db.prepare(`SELECT cmp.* FROM campaigns cmp WHERE cmp.slug = ? AND ${PUBLIC_SHARE_CAMPAIGN}`).bind(slug).first<Row>();
+  return row ? toCampaign(row) : null;
+}
+
+export async function listPublicCampaigns(db: D1Database): Promise<Campaign[]> {
+  const rows = await db.prepare(`SELECT cmp.* FROM campaigns cmp WHERE ${PUBLIC_SHARE_CAMPAIGN} ORDER BY cmp.created_at DESC, cmp.id`).all<Row>();
+  return rows.results.map(toCampaign);
+}
+
+export async function hiddenCampaignDetails(db: D1Database, slugs: string[]) {
+  const rows = await db.prepare(
+    `SELECT cmp.slug, cmp.title, cmp.timezone, cmp.submit_deadline, cmp.tiers FROM campaigns cmp
+     WHERE cmp.slug IN (SELECT value FROM json_each(?)) AND ${HIDDEN_SHARE_CAMPAIGN}`,
+  ).bind(JSON.stringify(slugs)).all<Pick<Row, "slug" | "title" | "timezone" | "submit_deadline" | "tiers">>();
+  return Object.fromEntries(rows.results.map((c) => [c.slug, {
+    title: JSON.parse(c.title) as Campaign["title"], timezone: c.timezone,
+    submitDeadline: c.submit_deadline, tiers: JSON.parse(c.tiers) as Campaign["tiers"],
+  }]));
 }
 
 // ---- 驗證 ---------------------------------------------------------------------

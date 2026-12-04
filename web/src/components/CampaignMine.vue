@@ -3,8 +3,8 @@
  * 活動中心「我參加的」（/campaigns?tab=mine）：自己送出的分享，依活動分組。每份內容一張卡：分享連結、「已核准」與「已入帳」兩欄
  * （spec §3.2 要分開，免得把核准的金額當成已經拿到）、每個位置的審核狀態，理由只在需要補件或未通過時顯示。
  * 需要補件的位置可以補充資料：平台不能改，送出時只帶改過的欄位與新截圖；同樣的內容失敗後重按沿用同一個 operationId。
- * 補件截止（活動公開資料的 submitDeadline）後不給重送；伺服器回 campaign_submit_closed 也一樣收起。
- * 活動讀不到（例如改回草稿）就只顯示代號，不顯示截止，補件交給伺服器把關。
+ * 依活動資料的補件截止時間控制重送；伺服器回 campaign_submit_closed 時收起。
+ * 下架的活動仍以本人申請回傳的活動資料顯示名稱、期限與補件時間。
  * 這裡不顯示點數池、餘額、審核人與發放錯誤碼。沒登入的人看到一句說明和登入按鈕，登入後回到這個頁籤。
  */
 import { computed, reactive, ref, watch } from "vue";
@@ -17,7 +17,7 @@ import EvidenceViewer from "@/components/EvidenceViewer.vue";
 import {
   CampaignError, DEFAULT_TIMEZONE, TIERS, campaignErrorText, epochToZoned, fetchCampaign, fetchMyContents, fetchPublicCampaigns, fieldLabel, formatPoints,
   isWebUrl, localized, resubmitPlacement, zonedToEpoch, zoneName,
-  type CampaignSummary, type ContentView, type PlacementView, type PublicCampaign, type ResubmitBody, type Tier,
+  type CampaignSummary, type ContentView, type ParticipantCampaign, type PlacementView, type PublicCampaign, type ResubmitBody, type Tier,
 } from "@/lib/campaign";
 import { ApiError } from "@/lib/api";
 import { loginPath } from "@/lib/login-return";
@@ -39,6 +39,9 @@ const contents = ref<ContentView[] | null>(null);
 const loadError = ref("");
 /** 活動公開資料；null 是 404（不存在或改回草稿）。其他失敗不記，下次重新讀。 */
 const campaigns = ref<Record<string, PublicCampaign | null>>({});
+const hidden = ref<Record<string, ParticipantCampaign>>({});
+const isHidden = (slug: string) => Object.hasOwn(hidden.value, slug);
+const campaignOf = (slug: string) => isHidden(slug) ? hidden.value[slug] : campaigns.value[slug] ?? null;
 const openCampaign = ref<CampaignSummary | null>(null);
 const now = ref(Date.now());
 
@@ -47,14 +50,16 @@ async function load() {
   const mine = ++seq;
   loadError.value = "";
   try {
-    const { items } = await fetchMyContents(await token());
-    const missing = [...new Set(items.map((c) => c.campaignSlug))].filter((s) => !(s in campaigns.value));
+    const { items, hiddenCampaigns = {} } = await fetchMyContents(await token());
+    const missing = [...new Set(items.map((c) => c.campaignSlug))]
+      .filter((s) => !Object.hasOwn(hiddenCampaigns, s) && !Object.hasOwn(campaigns.value, s));
     // 活動資料先到再畫，補件按鈕才不會在截止後先閃一下
     const read = await Promise.all(missing.map((s) => fetchCampaign(s).catch((e) => (e instanceof ApiError && e.status === 404 ? null : undefined))));
     if (!items.length && !openCampaign.value) openCampaign.value = (await fetchPublicCampaigns().catch(() => ({ items: [] }))).items.find((c) => c.phase === "open" && c.kind !== "card_reward") ?? null;
     if (mine !== seq) return;
     // 這裡的 slug 都來自分享申請，一定是分享活動
     missing.forEach((s, i) => { if (read[i] !== undefined) campaigns.value[s] = read[i] as PublicCampaign | null; });
+    hidden.value = hiddenCampaigns;
     now.value = Date.now();
     contents.value = items;
   } catch {
@@ -67,12 +72,15 @@ const groups = computed(() => {
   const by = new Map<string, ContentView[]>();
   for (const c of (session.me ? contents.value : null) ?? []) by.set(c.campaignSlug, [...(by.get(c.campaignSlug) ?? []), c]);
   return [...by].map(([slug, items]) => {
-    const campaign = campaigns.value[slug] ?? null;
+    const campaign = campaignOf(slug);
     return { slug, campaign, items, title: campaign ? localized(campaign.title, locale.value) || slug : slug };
   });
 });
 /** 活動讀不到就不知道它的時區：回 null，不猜。 */
-const tzOf = (slug: string) => (campaigns.value[slug] ? campaigns.value[slug]!.timezone || DEFAULT_TIMEZONE : null);
+const tzOf = (slug: string) => {
+  const campaign = campaignOf(slug);
+  return campaign ? campaign.timezone || DEFAULT_TIMEZONE : null;
+};
 /** 時區不明時用看的人自己的時區顯示，時刻本身還是對的。 */
 const at = (ms: number, slug: string) => new Intl.DateTimeFormat(locale.value, { timeZone: tzOf(slug) ?? undefined, dateStyle: "medium", timeStyle: "short" }).format(ms);
 const points = formatPoints;
@@ -81,7 +89,7 @@ const hasReason = (p: PlacementView) => !!p.reviewReason && (p.reviewStatus === 
 /** 伺服器說補件截止了的活動 */
 const closed = ref<string[]>([]);
 function isClosed(slug: string) {
-  const deadline = campaigns.value[slug]?.submitDeadline ?? null;
+  const deadline = campaignOf(slug)?.submitDeadline ?? null;
   return closed.value.includes(slug) || (deadline !== null && now.value >= deadline);
 }
 
@@ -111,7 +119,7 @@ const reviewing = (c: ContentView) => c.placements.some((p) => p.reviewStatus ==
 
 /** 活動讀得到就只列有金額的檔位（目前申請的一定在）；讀不到就全列。 */
 function tierOptions(slug: string, current: Tier) {
-  const c = campaigns.value[slug];
+  const c = campaignOf(slug);
   return c ? TIERS.filter((k) => k === current || typeof c.tiers[k] === "number") : [...TIERS];
 }
 
@@ -194,8 +202,8 @@ async function send() {
     <section v-for="g in groups" :key="g.slug" class="mine-share__group" :data-campaign-group="g.slug" :aria-labelledby="`mine-g-${g.slug}`">
       <header class="mine-share__group-head">
         <h2 :id="`mine-g-${g.slug}`" class="mine-share__h2">
-          <RouterLink v-if="g.campaign" :to="lp(`/campaign/${g.slug}`)">{{ g.title }}</RouterLink>
-          <template v-else>{{ g.slug }}</template>
+          <RouterLink v-if="g.campaign && !isHidden(g.slug)" :to="lp(`/campaign/${g.slug}`)">{{ g.title }}</RouterLink>
+          <template v-else>{{ g.title }}</template>
         </h2>
         <dl v-if="g.campaign && g.campaign.submitDeadline !== null" class="mine-share__deadline">
           <dt>{{ t("campaign.field.submitDeadline") }}</dt><dd>{{ at(g.campaign.submitDeadline, g.slug) }}</dd>

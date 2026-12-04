@@ -86,6 +86,27 @@ describe("活動頁分享資訊", () => {
       expect(text, path).not.toContain('property="og:title"');
     }
   });
+
+  it("下架的已結束分享活動不會出現在公開清單、活動詳情或網站地圖", async () => {
+    await env.DB.prepare("UPDATE campaigns SET status = 'ended' WHERE slug IN ('share-season', 'plain')").run();
+    await env.DB.prepare("INSERT INTO community_settings (key, value, updated_at) VALUES ('hidden_share_campaign:share-season', 'true', 1)").run();
+
+    const listing = JSON.parse((await get("/v1/campaigns")).text) as { items: { slug: string; phase: string }[] };
+    expect(listing.items).toContainEqual(expect.objectContaining({ slug: "plain", phase: "ended" }));
+    expect(listing.items.map((x) => x.slug)).not.toContain("share-season");
+    expect((await get("/v1/campaigns/share-season")).status).toBe(404);
+    expect((await get("/v1/campaigns/plain")).status).toBe(200);
+    for (const path of ["/campaign/share-season", "/en/campaign/share-season/"]) {
+      const page = await get(path);
+      expect(page.status).toBe(404);
+      expect(page.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
+      expect(page.text).not.toContain('property="og:title"');
+    }
+    const sitemap = await get("/sitemap.xml", undefined, PRIMARY_HOST);
+    expect(sitemap.status).toBe(200);
+    expect(sitemap.text).toContain("/campaign/plain</loc>");
+    expect(sitemap.text).not.toContain("/campaign/share-season</loc>");
+  });
 });
 
 describe("創作季（發卡獎勵活動）的分享資訊", () => {

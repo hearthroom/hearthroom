@@ -82,6 +82,17 @@ describe("上線登記", () => {
 });
 
 describe("GET /v1/updates", () => {
+  it("retains the history of a hidden campaign without sending visitors to the retired page", async () => {
+    use(entry("2026-10-05-a", { body: text("歷史活動"), try: "/campaign/share-season" }),
+      entry("2026-10-05-b", { try: "/campaign/creator-season" }));
+    await env.DB.prepare(`INSERT INTO campaigns (id, slug, title, status, created_by, created_at, updated_at)
+      VALUES ('share-fixture', 'share-season', '{"zh-Hant":"分享季"}', 'ended', 'test', 1, 1)`).run();
+    await env.DB.prepare("INSERT INTO community_settings (key,value,updated_at) VALUES ('hidden_share_campaign:share-season','true',1)").run();
+    const full = await json(await get("/v1/updates?view=full"));
+    expect(full.items).toContainEqual(expect.objectContaining({ id: "2026-10-05-a", body: "歷史活動", try: null }));
+    expect(full.items).toContainEqual(expect.objectContaining({ id: "2026-10-05-b", try: "/campaign/creator-season" }));
+  });
+
   it("摘要只給最近兩週、不帶說明；完整版帶說明；文字照語言；可以公開快取", async () => {
     use(entry("2026-10-05-a", { body: text("說明") }), entry("2026-09-01-old", { live: "2026-09-01", tier: "fix", try: null }));
     const summary = await get("/v1/updates?lang=ja");

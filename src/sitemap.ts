@@ -1,7 +1,7 @@
 import { PRIMARY_HOST } from "../shared/site-hosts";
 import { columnTree, matchesBlogLocale, LOCALES, recentPosts, type Post } from "./blog";
 import { blogGroupUrl, blogUrl } from "./blog-head";
-import { listCampaigns } from "./campaign";
+import { listPublicCampaigns } from "./campaign";
 
 /**
  * /sitemap.xml（HearthroomBlogEngagement_TechnicalDesign_20261016_V0.1.md §6）：首頁、更新頁、部落格（首頁、分組、欄目、文章）
@@ -15,7 +15,7 @@ const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
 const entry = (loc: string, lastmod?: number | null, translations: Post[] = []) => `<url><loc>${esc(loc)}</loc>${lastmod ? `<lastmod>${new Date(lastmod).toISOString()}</lastmod>` : ""}${translations.map(p=>`<xhtml:link rel="alternate" hreflang="${p.locale}" href="${esc(blogUrl(p.locale,p.columnSlug,p.slug))}"/>`).join("")}</url>`;
 
 export async function sitemapXml(db: D1Database, now: number): Promise<string> {
-  const [tree, posts, campaigns] = await Promise.all([columnTree(db, { admin: false }), recentPosts(db, now, POST_LIMIT), listCampaigns(db, { includeDraft: false })]);
+  const [tree, posts, campaigns] = await Promise.all([columnTree(db, { admin: false }), recentPosts(db, now, POST_LIMIT), listPublicCampaigns(db)]);
   const newest = (keep: (p: Post) => boolean) => Math.max(0, ...posts.filter(keep).map((p) => p.contentUpdatedAt)) || null;
   const out: string[] = [];
   for (const l of LOCALES) {

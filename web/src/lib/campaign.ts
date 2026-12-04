@@ -371,10 +371,13 @@ export type SubmitBody = PlacementFields & { platform: Platform; operationId: st
 /** 補件重送：平台不能改，沒給的欄位不變；url 給 null 是拿掉連結。 */
 export type ResubmitBody = Partial<PlacementFields> & { operationId: string };
 export type ApplyResult = { placementId: string; content: ContentView };
+export type ParticipantCampaign = Pick<PublicCampaign, "title" | "timezone" | "submitDeadline" | "tiers">;
 
 export const submitPlacement = (token: string, slug: string, body: SubmitBody) => request<ApplyResult>(token, `/campaigns/${enc(slug)}/placements`, "POST", body);
 export const resubmitPlacement = (token: string, id: string, body: ResubmitBody) => request<ApplyResult>(token, `/campaign/placements/${enc(id)}`, "PUT", body);
-export const fetchMyContents = (token: string, slug?: string) => request<{ items: ContentView[] }>(token, `/me/campaign/contents${query({ campaign: slug })}`);
+export const fetchMyContents = (token: string, slug?: string) => request<{
+  items: ContentView[]; hiddenCampaigns?: Record<string, ParticipantCampaign>;
+}>(token, `/me/campaign/contents${query({ campaign: slug })}`);
 
 export function uploadEvidence(token: string, file: File) {
   const form = new FormData();

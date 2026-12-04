@@ -8,7 +8,7 @@ import { contentDetail, decidePlacement, reviewQueue } from "./campaign-review";
 import { campaignStats } from "./campaign-stats";
 import { autoPayout, BATCH_MAX, batchPayout, cancelPayout, checkPayout, listPayable, listPayouts, reconcilePayouts, requestPayout, retryPayout, type Payer } from "./campaign-payout";
 import { queuePush } from "./community/push";
-import { campaignPhase, getCampaign, listCampaigns, saveCampaign, setCampaignStatus, type Actor, type Campaign, type CampaignInput } from "./campaign";
+import { campaignPhase, getCampaign, getPublicCampaign, hiddenCampaignDetails, listCampaigns, listPublicCampaigns, saveCampaign, setCampaignStatus, type Actor, type Campaign, type CampaignInput } from "./campaign";
 import { providerOf, requireMember } from "./members";
 import { operationOf } from "./moderation";
 import { bumpOp } from "./ops-metrics";
@@ -67,7 +67,7 @@ const detailView = (c: Campaign, now: number) => ({
 campaignRoutes.get("/v1/campaigns", async (c) => {
   const now = Date.now();
   const [shares, ranks, rewards] = await Promise.all([
-    listCampaigns(c.env.DB, { includeDraft: false }),
+    listPublicCampaigns(c.env.DB),
     c.env.DB.prepare("SELECT slug, featured_rank FROM campaigns WHERE featured_rank IS NOT NULL").all<{ slug: string; featured_rank: number }>(),
     listRewardCampaigns(c.env.DB),
   ]);
@@ -82,9 +82,9 @@ campaignRoutes.get("/v1/campaigns", async (c) => {
 
 campaignRoutes.get("/v1/campaigns/:slug", async (c) => {
   const slug = c.req.param("slug");
-  const campaign = await getCampaign(c.env.DB, slug);
-  // getCampaign 也認 id；公開網址只認 slug。分享活動沒有這個 slug 就找發卡獎勵活動。
-  if (!campaign || campaign.slug !== slug || campaign.status === "draft") {
+  const campaign = await getPublicCampaign(c.env.DB, slug);
+  // 公開網址只認 slug。沒有公開的分享活動就找發卡獎勵活動。
+  if (!campaign) {
     const reward = await getRewardCampaign(c.env.DB, slug);
     if (reward?.status === "active") {
       const policy = await deviceCapPolicy(c.env.DB);
@@ -151,7 +151,10 @@ campaignRoutes.put("/v1/campaign/placements/:id", applyMetric("resubmit"), apply
 
 campaignRoutes.get("/v1/me/campaign/contents", async (c) => {
   const member = await requireMember(c);
-  return c.json({ items: await myContents(c.env.DB, member.id, { slug: c.req.query("campaign") || undefined }) }, 200, PRIVATE);
+  const items = await myContents(c.env.DB, member.id, { slug: c.req.query("campaign") || undefined });
+  if (!items.length) return c.json({ items }, 200, PRIVATE);
+  const hiddenCampaigns = await hiddenCampaignDetails(c.env.DB, [...new Set(items.map((item) => item.campaignSlug))]);
+  return c.json({ items, ...(Object.keys(hiddenCampaigns).length ? { hiddenCampaigns } : {}) }, 200, PRIVATE);
 });
 
 // ---- 歸因 ---------------------------------------------------------------------

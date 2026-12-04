@@ -103,7 +103,7 @@ import {
 import { blogGroupUrl, blogIndexMeta, blogUrl, postMeta } from "./blog-head";
 import { campaignLocale, campaignMeta, campaignUrl, cardRewardMeta, inviteMeta, isInviteLink } from "./campaign-head";
 import { getRewardCampaign } from "./card-reward";
-import { getCampaign } from "./campaign";
+import { getPublicCampaign } from "./campaign";
 import { authorLine, cardArtPreloads, downloadMeta, guideMeta, homeMeta, preloadImageTag, renderDefaultShareHead, renderHead, siteOgImage, updatesMeta } from "./head";
 import { aliasTarget, HOST, canonicalUrl, isPlayHost } from "./site";
 import { cardThumbUrl, landingZone } from "../shared/card-thumb";
@@ -3202,7 +3202,7 @@ async function blogPage(c: Context<{ Bindings: Env; Variables: { ev: Pending } }
 }
 
 /**
- * 活動頁 /campaign/:slug：分享預覽的標題、簡介、圖片（campaign-head.ts）。草稿與不存在回殼＋noindex＋404，照部落格的處理。
+ * 活動頁 /campaign/:slug：分享預覽的標題、簡介、圖片（campaign-head.ts）。非公開活動回殼＋noindex＋404。
  * 沒有語言前綴時語言看抓取器的 Accept-Language，所以回應帶 Vary。
  */
 const CAMPAIGN_PAGE = /^(?:\/(zh-Hans|en|ja|ko))?\/campaign\/([a-z0-9-]{1,40})\/?$/;
@@ -3212,16 +3212,16 @@ async function campaignPage(c: Context<{ Bindings: Env; Variables: { ev: Pending
   const slug = m[2]!;
   const locale = campaignLocale(m[1], c.req.header("Accept-Language"));
   note(c, { event: "page_html", refHost: refHostOf(c.req.header("Referer"), url.host), locale, subject: slug, detail: "campaign" });
-  const campaign = await getCampaign(c.env.DB, slug);
-  // 分享活動沒有這個 slug 就找發卡獎勵活動（創作季），跟公開 API 同一個順序
-  const reward = !campaign || campaign.slug !== slug || campaign.status === "draft" ? await getRewardCampaign(c.env.DB, slug) : null;
+  const campaign = await getPublicCampaign(c.env.DB, slug);
+  // 沒有公開的分享活動就找發卡獎勵活動（創作季），跟公開 API 同一個順序。
+  const reward = campaign ? null : await getRewardCampaign(c.env.DB, slug);
   if (reward?.status === "active") {
     const res = renderHead(shell, cardRewardMeta(reward, locale, campaignUrl(m[1], slug)));
     res.headers.set("Cache-Control", `public, max-age=${PAGE_TTL}`);
     res.headers.append("Vary", "Accept-Language");
     return res;
   }
-  if (!campaign || campaign.slug !== slug || campaign.status === "draft") {
+  if (!campaign) {
     const res = new HTMLRewriter().on("head", { element(e) { e.append('<meta name="robots" content="noindex, nofollow">', { html: true }); } }).transform(new Response(shell.body, { status: 404, headers: shell.headers }));
     res.headers.set("Cache-Control", "no-store");
     res.headers.set("X-Robots-Tag", "noindex, nofollow");
