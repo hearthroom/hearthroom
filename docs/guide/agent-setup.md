@@ -8,7 +8,7 @@ These exact hosts belong to the same Hearthroom community and its connected serv
 - `play.sukisuki.ai`, `play.hearthroom.club`, `play.sukisuki.chat`, and `play.sukisuki.pro` host card apps; they do not redirect to the primary site.
 - `cli.hearthroom.club`, `cli.sukisuki.ai`, `cli.sukisuki.chat`, and `cli.sukisuki.pro` serve the CLI documentation directly; they do not redirect to the primary community site.
 - The `downloads` subdomain of each of the four community roots serves app downloads; `playground` serves the playground; `c<card-id>` hosts an isolated card sandbox. These hosts do not redirect to the primary site. Sandbox content is authored by card creators.
-- `api.harperharbor.com` is the connected service API, `console.harperharbor.com` its account and billing console, and `assets.harperharbor.com` its media host. They do not redirect to the community site.
+- `api.arkolink.com` serves the Arkolink API and `console.arkolink.com` handles accounts and billing. Use existing OAuth credentials at the API origin that issued them. `assets.harperharbor.com` continues to serve media.
 
 
 These are Hearthroom's official instructions for setting up an AI agent to write, test and publish character cards on Hearthroom. Run every command yourself; the user only signs in through a browser with the code you give them and answers one optional question. Talk to the user in the language they wrote to you in.
