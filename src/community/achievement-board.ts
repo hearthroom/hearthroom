@@ -35,7 +35,12 @@ async function computeBoard(env: Env, board: AchievementBoardKind, period: strin
     const categories = board === 'author' ? AUTHOR_CATEGORIES : null;
     const categoryFilter = categories ? ` AND d.category IN (${categories.map(() => '?').join(',')})` : ` AND d.category NOT IN (${UNRANKED_CATEGORIES.map(() => '?').join(',')})`;
     const categoryArgs = categories ?? UNRANKED_CATEGORIES;
-    const awards = env.DB.prepare(`SELECT a.member_id,a.badge,d.category,1 AS n FROM community_awards a JOIN community_badge_definitions d ON d.key=a.badge JOIN members m ON m.id=a.member_id
+    // The author board can seek by its small category set. The overall board
+    // keeps the planner free to filter members by their privacy preferences first.
+    const awardSource = categories
+      ? 'community_badge_definitions d CROSS JOIN community_awards a ON a.badge=d.key CROSS JOIN members m ON m.id=a.member_id'
+      : 'community_awards a JOIN community_badge_definitions d ON d.key=a.badge JOIN members m ON m.id=a.member_id';
+    const awards = env.DB.prepare(`SELECT a.member_id,a.badge,d.category,1 AS n FROM ${awardSource}
       WHERE a.revoked_at IS NULL AND (a.expires_at IS NULL OR a.expires_at>?) AND a.badge NOT LIKE 'rank\\_%' ESCAPE '\\' AND a.badge NOT LIKE 'creator\\_earned\\_%' ESCAPE '\\' AND ${memberFilter}${categoryFilter}${window}`)
       .bind(now, ...categoryArgs, ...(range ? [range.start, range.end] : []));
     const honors = env.DB.prepare(`SELECT r.member_id,'rank_'||r.zone||'_'||r.window||'_'||r.band AS badge,'rank' AS category,COUNT(*) AS n FROM rank_awards r JOIN members m ON m.id=r.member_id

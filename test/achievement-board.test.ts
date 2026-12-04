@@ -34,6 +34,57 @@ it('ranks authors by creation and board honors only, counting every repeat and k
  expect(october.items.map(i=>[i.author.handle,i.ap])).toEqual([[testHandle(11),15],[testHandle(22),15]]);
 });
 
+it('reads author achievement awards through the badge index without scanning unrelated awards', async () => {
+  await env.DB.batch([
+    env.DB.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<1000)
+      INSERT INTO members(id,handle,created_at) SELECT 'board-fixture-'||n,'board-fixture-'||n,1 FROM seq`),
+    env.DB.prepare(`INSERT INTO community_awards(member_id,badge,source,created_at)
+      SELECT id,'player_commenter_100','test',? FROM members WHERE id LIKE 'board-fixture-%'`).bind(oct),
+  ]);
+  await award(a, 'creator_works_10');
+  await award(b, 'creator_works_10', nov);
+  await award(c, 'creator_works_10');
+  await env.DB.prepare('UPDATE community_awards SET revoked_at=? WHERE member_id=?').bind(nov, c).run();
+  await env.DB.prepare('ANALYZE').run();
+  let reads = 0;
+  let awardQuery: D1PreparedStatement | undefined;
+  let previousAwardQuery: D1PreparedStatement | undefined;
+  const db = {
+    prepare(sql: string) {
+      if (!sql.includes('d.category,1 AS n')) return env.DB.prepare(sql);
+      return { bind(...values: unknown[]) {
+        awardQuery = env.DB.prepare('EXPLAIN QUERY PLAN ' + sql).bind(...values);
+        const previous = sql.replace(
+          'community_badge_definitions d CROSS JOIN community_awards a ON a.badge=d.key CROSS JOIN members m ON m.id=a.member_id',
+          'community_awards a JOIN community_badge_definitions d ON d.key=a.badge JOIN members m ON m.id=a.member_id',
+        );
+        previousAwardQuery = env.DB.prepare(previous).bind(...values);
+        return env.DB.prepare(sql).bind(...values);
+      } };
+    },
+    async batch(statements: D1PreparedStatement[]) {
+      const results = await env.DB.batch(statements);
+      reads = results[0].meta.rows_read;
+      return results;
+    },
+  } as unknown as D1Database;
+  const board = await achievementBoard({ ...env, DB: db }, 'author', '2026-10');
+  expect(board.items.map(item => [item.author.handle, item.ap])).toEqual([[testHandle(11), 15]]);
+  const monthlyPlan = (await awardQuery!.all<{detail: string}>()).results.map(row => row.detail).join("\n");
+  expect(monthlyPlan).toContain('community_awards_badge_time (badge=? AND created_at>? AND created_at<?)');
+  expect(reads, monthlyPlan).toBeLessThan(250);
+  const total = await achievementBoard({ ...env, DB: db }, 'author', 'all');
+  expect(total.items.map(item => [item.author.handle, item.ap])).toEqual([[testHandle(11), 15], [testHandle(22), 15]]);
+  const allTimePlan = (await awardQuery!.all<{detail: string}>()).results.map(row => row.detail);
+  const awardsSeek = allTimePlan.findIndex(step => step.includes('SEARCH a USING INDEX community_awards_badge_time'));
+  expect(awardsSeek).toBeGreaterThanOrEqual(0);
+  expect(allTimePlan.findIndex(step => step.startsWith('SEARCH m USING INDEX'))).toBeGreaterThan(awardsSeek);
+  // ANALYZE can add a member bloom filter. Compare the actual cost to the old
+  // award scan under the same statistics, including that filter's setup reads.
+  const previousReads = (await previousAwardQuery!.all()).meta.rows_read;
+  expect(reads, allTimePlan.join("\n")).toBeLessThan(previousReads * 0.65);
+});
+
 it('lists only members who made their badges public and did not choose to stay anonymous on the overall board',async()=>{
  await award(a,'player_commenter_100');await award(b,'member_profile');await award(c,'creator_works_30');
  await env.DB.batch([a,b,c].map(m=>env.DB.prepare('INSERT INTO community_preferences(member_id,public_badges) VALUES(?,?)').bind(m,m===b?0:1)));

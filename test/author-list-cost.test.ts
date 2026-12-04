@@ -112,7 +112,8 @@ it("preserves author ranking rows and bounds D1 reads on cold list and name sear
   }
   console.log("D1 author-list rows_read", JSON.stringify(observed), "\n" + searchPlan.join("\n"));
   expect(searchPlan).toContain("SCAN members USING COVERING INDEX idx_members_test_ids");
-  expect(searchPlan.filter(step => step.includes("CORRELATED SCALAR SUBQUERY"))).toHaveLength(2);
+  expect(searchPlan.filter(step => step.includes("CORRELATED SCALAR SUBQUERY"))).toHaveLength(4);
+  expect(observed[0].candidate).toBeLessThan(13_173);
   expect(observed[0].candidate).toBeLessThan(observed[0].previous * 0.85);
   expect(observed[2].candidate).toBeLessThan(observed[2].previous * 0.85);
   for (const { previous, candidate } of observed) expect(candidate).toBeLessThanOrEqual(previous);

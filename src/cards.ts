@@ -1265,13 +1265,20 @@ export async function listAuthors(
   }
   const orderBy =
     opts.sort === "cards" ? "card_count DESC, talk_total DESC" : opts.sort === "hot" ? "trending DESC, talk_total DESC" : "talk_total DESC, card_count DESC";
+  // The display owner prefers the connection. Short-circuit the legacy identity
+  // lookup when there is a connection. The exclusion CTE still checks both owners.
   const rows = await db
     .prepare(
       `WITH ${EXCLUDED_AUTHOR_CTES}
        SELECT am.handle AS handle, MAX(am.is_official) AS is_official, c.author_num_id, MAX(COALESCE(am.display_name,c.author_name)) AS author_name, MAX(CASE WHEN am.display_name IS NOT NULL THEN am.avatar_url ELSE c.author_avatar END) AS author_avatar,
               COUNT(*) AS card_count, SUM(c.talk_num) AS talk_total, SUM(MAX(c.hot_score, 0)) AS trending,
               MIN(c.registered_at) AS joined_at
-       FROM cards c ${AUTHOR_IDENTITY_JOIN} WHERE ${where.join(" AND ")}
+       FROM cards c
+       LEFT JOIN members am ON am.id=COALESCE(
+         (SELECT owner_member_id FROM member_connections WHERE provider=c.provider AND external_id=CAST(c.author_num_id AS TEXT)),
+         (SELECT member_id FROM member_identities WHERE provider=c.provider AND external_id=CAST(c.author_num_id AS TEXT))
+       )
+       WHERE ${where.join(" AND ")}
        GROUP BY COALESCE(am.id, c.provider || ':' || c.author_num_id) ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
     )
     .bind(...binds, opts.limit + 1, opts.offset)
