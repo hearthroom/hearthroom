@@ -40,6 +40,7 @@ let cookieAdult = true;
 let empty = new Set<string>();
 /** 最熱的第一頁也有日榜那張卡：補位時要去掉重複 */
 let hotIncludesDay = false;
+let includeStoryCard = false;
 
 const later = <T,>(ms: number, value: () => T) => new Promise<T>((r) => setTimeout(() => r(value()), ms));
 function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
@@ -54,7 +55,7 @@ function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
     const query = new URL(url, "https://x").searchParams;
     const sort = query.get("sort") ?? "hot";
     const items = empty.has(sort) ? [] : [card(`${sort}-1`, `${sort}${adult ? "（成人版）" : ""}`)];
-    if (sort === "day" && PROFILE.hiddenTags.includes("story") && !query.get("hide")?.split(",").includes("story")) {
+    if (sort === "day" && includeStoryCard && !query.get("hide")?.split(",").includes("story")) {
       items.push({ ...card("story", "劇情卡對照"), tags: ["Story"] });
     }
     if (sort === "hot" && hotIncludesDay) items.unshift(card("day-1", "day"));
@@ -66,8 +67,8 @@ function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
 let app: App | null = null;
 let el: HTMLElement | null = null;
 let router: Router;
-beforeEach(() => { PROFILE.hiddenTags = []; resetManagedAuthForTest(true); forgetBoards(); resetInlineBoardForTest(); document.getElementById("board-inline")?.remove(); vi.stubGlobal("fetch", fakeFetch); boardCalls.length = 0; boardDelay = 10; cookieAdult = true; empty = new Set(); hotIncludesDay = false; });
-afterEach(() => { app?.unmount(); el?.remove(); app = null; el = null; vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+beforeEach(() => { PROFILE.hiddenTags = []; resetManagedAuthForTest(true); forgetBoards(); resetInlineBoardForTest(); document.getElementById("board-inline")?.remove(); vi.stubGlobal("fetch", fakeFetch); boardCalls.length = 0; boardDelay = 10; cookieAdult = true; empty = new Set(); hotIncludesDay = false; includeStoryCard = false; });
+afterEach(() => { app?.unmount(); el?.remove(); app = null; el = null; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 async function open(path = "/", position?: number, state: "loaded" | "loading" = "loaded") {
   el = document.createElement("div");
@@ -82,7 +83,8 @@ async function open(path = "/", position?: number, state: "loaded" | "loading" =
   app.provide(boardListEndKey, listEndAllowed);
   app.mount(el);
   // 跟正式站一樣：頁面先開始讀榜，身分之後才到
-  await useSession().restore();
+  const session = useSession(pinia);
+  await session.restore();
   // A restored identity can trigger another board load. Observe its real loading
   // state; the individual tests still decide whether the returned cards are right.
   await vi.waitUntil(async () => {
@@ -90,6 +92,7 @@ async function open(path = "/", position?: number, state: "loaded" | "loading" =
     const loading = !!el!.querySelector('[data-board-tail] > .sr-only[role="status"]');
     return loading === (state === "loading");
   }, { timeout: 4000, interval: 10 });
+  return session;
 }
 
 describe("首頁第一次讀榜", () => {
@@ -255,30 +258,42 @@ describe("首頁 HTML 裡已經放好第一屏的榜單", () => {
   });
 
   it("登入偏好到達後重讀日榜，返回首頁時復原套好偏好的清單", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-04T14:58:35Z"));
     PROFILE.hiddenTags = ["story"];
+    includeStoryCard = true;
+    const boardTitles = () => [...el!.querySelectorAll("[data-board-list] .card__link")].map(link => link.textContent);
     // A full first screen leaves the stream tail below the fold.
     const measure = HTMLElement.prototype.getBoundingClientRect;
     vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
       return this.hasAttribute("data-board-tail") ? new DOMRect(0, 3000, 600, 0) : measure.call(this);
     });
     plant({ ...inlinePage("day", "劇情卡對照"), hasNext: true });
-    await open();
+    const session = await open();
     expect(landingCalls()).toEqual([expect.stringContaining("hide=story")]);
-    expect(el!.textContent).toContain("day（成人版）");
-    expect(el!.textContent).not.toContain("劇情卡對照");
+    expect(boardTitles()).toContain("day（成人版）");
+    expect(boardTitles()).not.toContain("劇情卡對照");
 
     await router.push("/cards/day-1");
+    await nextTick();
+    expect(boardTitles()).toEqual([]);
     router.back();
-    await vi.waitFor(() => expect(el!.textContent).toContain("day（成人版）"));
-    expect(el!.textContent).not.toContain("劇情卡對照");
+    await vi.waitFor(() => {
+      expect(router.currentRoute.value.path).toBe("/");
+      expect(boardTitles()).toContain("day（成人版）");
+    });
+    expect(boardTitles()).not.toContain("劇情卡對照");
     expect(landingCalls()).toHaveLength(1);
 
-    const session = useSession();
     session.profile!.hiddenTags = [];
-    await vi.waitFor(() => expect(el!.textContent).toContain("劇情卡對照"));
+    await vi.waitFor(() => expect(boardTitles(), landingCalls().join("\n")).toContain("劇情卡對照"));
+    expect(landingCalls()).toHaveLength(2);
+    expect(landingCalls()[1]).not.toContain("hide=");
     session.profile!.hiddenTags = ["story"];
-    await vi.waitFor(() => expect(el!.textContent, landingCalls().join("\n")).not.toContain("劇情卡對照"));
-    expect(el!.textContent).toContain("day（成人版）");
+    await vi.waitFor(() => {
+      expect(boardTitles()).toContain("day（成人版）");
+      expect(boardTitles()).not.toContain("劇情卡對照");
+    });
   });
 });
 
