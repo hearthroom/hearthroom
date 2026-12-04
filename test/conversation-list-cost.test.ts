@@ -83,7 +83,7 @@ it.each([false, true])('reads one saved conversation through bounded card lookup
   await seedHistory();
   if (analyzed) await env.DB.exec('ANALYZE');
   const samples: Sample[] = [];
-  const response = await readLibrary('/conversation-cost-revision-7-4?provider=harbor', samples, 'SELECT r.provider,r.role_id AS roleId');
+  const response = await readLibrary('/conversation-cost-revision-7-4?provider=harbor', samples, 'WITH resume_rows');
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({
     provider: 'harbor', roleId: 'cost-revision-7-4', cardNumber: 100007, canResumeExact: false,
@@ -97,6 +97,7 @@ it.each([false, true])('reads one saved conversation through bounded card lookup
   expect(plan).toContain('SEARCH c USING INTEGER PRIMARY KEY');
   expect(plan).toContain('uniq_cards_provider_role');
   expect(plan).toContain('idx_cards_approved_hosted_role');
+  expect(plan).toContain('MATERIALIZE resume_rows');
 });
 
 it.each([false, true])('seeks matching cards and preserves pages with analyzed statistics=%s', async analyzed => {
@@ -146,6 +147,19 @@ it('keeps the original card in a hosted collision and deduplicates a double matc
   const missing = await resume('unknown');
   expect(missing.status).toBe(200);
   expect(await missing.json()).toMatchObject({ roleId: 'unknown', cardNumber: null });
+});
+
+it('keeps the saved-conversation row budget ahead of Provider ownership checks', async () => {
+  whoAmI(11);
+  const member = await makeMember(11);
+  await env.DB.prepare(`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<220)
+    INSERT INTO member_conversations(member_id,provider,role_id,conversation_id,created_at,updated_at)
+    SELECT ?,'harbor','over-budget-'||x,'over-budget',1,1 FROM n`).bind(member).run();
+  const read = vi.spyOn(ownedHistory, 'read');
+  const response = await readLibrary('/over-budget?provider=harbor');
+  expect(response.status).toBe(503);
+  expect(await response.json()).toMatchObject({ error: 'conversation_read_budget_exceeded' });
+  expect(read).not.toHaveBeenCalled();
 });
 
 it('keeps every source/hosted collision, deduplicates a double match and retains an unknown role', async () => {

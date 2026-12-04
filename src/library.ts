@@ -293,23 +293,27 @@ libraryRoutes.get('/v1/me/conversations/:conversationId', async c => {
   const member = await requireMember(c);
   const provider = c.req.query('provider');
   if (provider !== 'harbor') throw new HttpError(400, 'invalid_provider');
-  // Retain the old production traversal order if a locator matches multiple cards.
-  const rows = await c.env.DB.prepare(`SELECT r.provider,r.role_id AS roleId,cn.num AS cardNumber,c.rating,c.approved_hosted_role_id AS approvedRoleId,
-    CASE WHEN p.access='private' AND p.restriction<>'suspended' AND p.sync_state='complete'
-      AND p.moderation_revision=p.confirmed_moderation_revision
-      AND coalesce(c.public_blocked,1)=0 AND coalesce(ms.public_blocked,0)=0 THEN 1 ELSE 0 END AS canResumeExact
-    FROM member_conversations r
-    LEFT JOIN work_copies cp ON cp.provider=r.provider AND cp.role_id=r.role_id
-    LEFT JOIN hosting_replicas hr ON hr.provider=r.provider AND hr.hosted_revision_id=r.role_id
-    LEFT JOIN hosting_versions hv ON hv.version_id=hr.version_id
-    LEFT JOIN works w ON w.id=COALESCE(hv.work_id,cp.work_id)
-    ${conversationCardJoin}
-    LEFT JOIN card_numbers cn ON cn.provider=COALESCE(w.source_provider,r.provider) AND cn.source_role_id=COALESCE(w.source_role_id,c.source_role_id,r.role_id)
-    LEFT JOIN managed_work_access p ON p.provider=COALESCE(w.source_provider,r.provider) AND p.source_role_id=COALESCE(w.source_role_id,c.source_role_id,r.role_id)
-    LEFT JOIN moderation_state ms ON ms.provider=COALESCE(w.source_provider,r.provider) AND ms.source_role_id=COALESCE(w.source_role_id,c.source_role_id,r.role_id)
-    WHERE r.member_id=? AND r.provider=? AND r.conversation_id=?
-    ORDER BY r.role_id,c.zone,c.registered_at DESC,c.id
-    LIMIT 201`)
+  // Cap the rows before preserving the old production traversal order for collisions.
+  const rows = await c.env.DB.prepare(`WITH resume_rows AS MATERIALIZED (
+      SELECT r.provider,r.role_id AS roleId,cn.num AS cardNumber,c.rating,c.approved_hosted_role_id AS approvedRoleId,
+        CASE WHEN p.access='private' AND p.restriction<>'suspended' AND p.sync_state='complete'
+          AND p.moderation_revision=p.confirmed_moderation_revision
+          AND coalesce(c.public_blocked,1)=0 AND coalesce(ms.public_blocked,0)=0 THEN 1 ELSE 0 END AS canResumeExact,
+        c.zone AS cardZone,c.registered_at AS cardRegisteredAt,c.id AS cardId
+      FROM member_conversations r
+      LEFT JOIN work_copies cp ON cp.provider=r.provider AND cp.role_id=r.role_id
+      LEFT JOIN hosting_replicas hr ON hr.provider=r.provider AND hr.hosted_revision_id=r.role_id
+      LEFT JOIN hosting_versions hv ON hv.version_id=hr.version_id
+      LEFT JOIN works w ON w.id=COALESCE(hv.work_id,cp.work_id)
+      ${conversationCardJoin}
+      LEFT JOIN card_numbers cn ON cn.provider=COALESCE(w.source_provider,r.provider) AND cn.source_role_id=COALESCE(w.source_role_id,c.source_role_id,r.role_id)
+      LEFT JOIN managed_work_access p ON p.provider=COALESCE(w.source_provider,r.provider) AND p.source_role_id=COALESCE(w.source_role_id,c.source_role_id,r.role_id)
+      LEFT JOIN moderation_state ms ON ms.provider=COALESCE(w.source_provider,r.provider) AND ms.source_role_id=COALESCE(w.source_role_id,c.source_role_id,r.role_id)
+      WHERE r.member_id=? AND r.provider=? AND r.conversation_id=?
+      LIMIT 201
+    )
+    SELECT provider,roleId,cardNumber,rating,approvedRoleId,canResumeExact FROM resume_rows
+    ORDER BY roleId,cardZone,cardRegisteredAt DESC,cardId`)
     .bind(member.id,provider,c.req.param('conversationId')).all<{provider:string;roleId:string;cardNumber:number|null;rating:string|null;approvedRoleId:string|null;canResumeExact:number}>();
   if (!rows.results.length) throw new HttpError(404, 'not_found');
   if(rows.results.length>200)throw new HttpError(503,'conversation_read_budget_exceeded');
