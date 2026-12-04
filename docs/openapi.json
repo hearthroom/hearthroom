@@ -33678,6 +33678,36 @@
           "compilerVersion": {
             "type": "integer"
           },
+          "presetDisplayRules": {
+            "type": "array",
+            "description": "Ordered preset response formatting rules for displayed assistant replies. Apply to plain text before agent configuration rules, preserving HTML and code and leaving the original conversation messages intact.",
+            "items": {
+              "type": "object",
+              "required": [
+                "find",
+                "replace",
+                "langFilter"
+              ],
+              "properties": {
+                "find": {
+                  "type": "string",
+                  "description": "A literal string or a JavaScript regex in /pattern/flags form."
+                },
+                "replace": {
+                  "type": "string",
+                  "description": "Text replacement, with regex capture references supported."
+                },
+                "langFilter": {
+                  "type": "string",
+                  "enum": [
+                    "all",
+                    "zh-Hans",
+                    "zh-Hant"
+                  ]
+                }
+              }
+            }
+          },
           "overrides": {
             "$ref": "#/components/schemas/ResponsePreferences"
           },

@@ -25984,6 +25984,33 @@
           "compilerVersion": {
             "type": "integer"
           },
+          "presetDisplayRules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "find",
+                "replace",
+                "langFilter"
+              ],
+              "properties": {
+                "find": {
+                  "type": "string"
+                },
+                "replace": {
+                  "type": "string"
+                },
+                "langFilter": {
+                  "type": "string",
+                  "enum": [
+                    "all",
+                    "zh-Hans",
+                    "zh-Hant"
+                  ]
+                }
+              }
+            }
+          },
           "overrides": {
             "$ref": "#/components/schemas/ResponsePreferences"
           },
