@@ -201,6 +201,25 @@ times only); reconcile with an aggregate only, for example
 `SELECT campaign, COUNT(*) AS signups, COUNT(first_play_at) AS first_chats FROM promo_attributions GROUP BY campaign`.
 Measurement starts when this release went live; earlier posts have no sign-up rows.
 
+## Play Stage saved-draft warning
+
+`chat_draft_restored` is emitted once when Play Stage displays the generic saved-draft
+warning. The fixed reason in `blob14` distinguishes local payload validation, ticket
+HTTP/authentication, WebSocket open/ready, dispatch, and stored draft recovery. The event
+has no route, subject, message, account, card, conversation, credential, or exception data.
+It counts displayed warnings, including reload recovery, and has no attempt denominator.
+
+```sql
+SELECT toStartOfFiveMinute(timestamp) AS bucket, blob2 AS surface, blob14 AS reason,
+       SUM(_sample_interval) AS warnings
+FROM hearthroom_events
+WHERE timestamp > NOW() - INTERVAL '1' HOUR
+  AND blob1 = 'chat_draft_restored' AND blob15 = 'beacon'
+GROUP BY bucket, surface, reason
+ORDER BY bucket, surface, reason
+FORMAT JSON
+```
+
 ## Running the queries
 
 Use the account-level Analytics Engine SQL API:

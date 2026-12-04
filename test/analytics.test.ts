@@ -209,6 +209,16 @@ describe("beacon 端點", () => {
     expect(seen("share_context").map((e) => [e.detail, e.subject])).toEqual([["delivered", "r-1"], ["invalid", "r-1"], ["disabled", "r-1"]]);
   });
 
+  it("只收畫布草稿復原的固定原因，不寫入任意路徑或識別碼", async () => {
+    await post([
+      { event: "chat_draft_restored", from: "play", detail: "ticket_unauthorized", route: "/private", subject: "player-id", locale: "raw-value" },
+      { event: "chat_draft_restored", from: "play", detail: "clicked", subject: "freeform" },
+    ]);
+    const rows = seen("chat_draft_restored");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ from: "play", detail: "ticket_unauthorized", route: "", subject: "", locale: "", outcome: "error", client: "beacon" });
+  });
+
   it("白名單外的事件直接丟掉，不記成 unknown", async () => {
     await post([{ event: "刷榜", subject: "r-1" }, { event: "cta" }]);
     expect(points).toHaveLength(1);

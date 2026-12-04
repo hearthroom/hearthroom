@@ -1,3 +1,4 @@
+import { chatDraftRestoreReason } from "../shared/chat-draft-restore";
 import { isRatingClaimActive } from "./rating-correction";
 import {setCardCommentPin} from './card-comment-pin';
 import {parseCountryRegion, updateCountryRegion} from './country-region';
@@ -2891,16 +2892,18 @@ app.post("/v1/e", async (c) => {
     const item = (raw ?? {}) as Record<string, unknown>;
     const event = String(item.event ?? "");
     if (!BEACON_EVENTS.has(event)) continue;
-    const detail = String(item.detail ?? "");
+    const draftRestored = event === "chat_draft_restored";
+    const detail = draftRestored ? chatDraftRestoreReason(item.detail) : String(item.detail ?? "");
+    if (draftRestored && !detail) continue;
     emit(c.env, c.executionCtx, {
       event,
       from: surfaceOf(typeof item.from === "string" ? item.from : undefined),
-      route: typeof item.route === "string" ? item.route : "",
-      locale: typeof item.locale === "string" ? item.locale.slice(0, 16) : "",
+      route: !draftRestored && typeof item.route === "string" ? item.route : "",
+      locale: !draftRestored && typeof item.locale === "string" ? item.locale.slice(0, 16) : "",
       country,
-      subject: safeSubject(item.subject),
-      detail: BEACON_DETAILS.has(detail) ? detail : "",
-      outcome: item.ok === false ? "error" : "ok",
+      subject: draftRestored ? "" : safeSubject(item.subject),
+      detail: draftRestored || BEACON_DETAILS.has(detail) ? detail : "",
+      outcome: draftRestored || item.ok === false ? "error" : "ok",
       client: client === "bot" ? "bot" : "beacon",
     });
   }

@@ -180,6 +180,7 @@ export const BEACON_EVENTS = new Set([
   // 遊玩畫布「積分不夠」：卡片顯示一次記一次；兩條路的點擊在落地頁記（detail 是 checkin／plan）。
   // 卡片是畫布畫的，宿主只給字和連結，所以只能這樣數；不帶任何帳號、卡或對話的識別
   "credits_shortfall_shown", "credits_shortfall_click",
+  "chat_draft_restored",
   // 線路（換網域）：慢的時候的提示卡（detail 是 shown／switch／all／dismissed）、線路清單（opened／switched／failed）、
   // 換手過場頁（arrived／issue_failed／complete_failed）。subject 只放線路編號 1–4，不放任何帳號或網址
   "routes_prompt", "routes_dialog", "routes_handoff",

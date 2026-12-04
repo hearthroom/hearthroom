@@ -1,3 +1,4 @@
+import { chatDraftRestoreReason } from "../../../shared/chat-draft-restore";
 import { siteRootOf } from '../../../shared/site-hosts';
 import { track } from "./track";
 import { deviceToken } from "./reward-device";
@@ -386,6 +387,12 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
       });
       host.events.on("workshopSettingsChanged", event => {
         if (scope(event)?.id === playModWindow.conversationId) playModWindow.settingsChanged++;
+      });
+    }
+    if (!deps.guest && !deps.reviewId) {
+      host.events.on("chatDraftRestored", (payload: unknown) => {
+        const detail = chatDraftRestoreReason(payload);
+        if (detail) track("chat_draft_restored", { detail, ok: false });
       });
     }
     host.events.on('conversationActivity', async (payload: unknown) => {
