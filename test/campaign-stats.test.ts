@@ -9,6 +9,8 @@ import { appAdmins, bearer, identities, makeAgent, makeMember, makeReviewer, res
 // 兩份內容（A 有卡、兩個平台；B 沒卡、一個平台）、十個位置、幾筆發放、四個歸因成員與活躍日，外加另一個活動當干擾。
 const ADMIN = 66001, MOD = 66002, AGENT = 66003, OWNER = 66005;
 const M = [66011, 66012, 66013, 66014];
+// A legitimate content ID can contain the same digits as a payout account.
+const CONTENT_ID_WITH_OWNER_DIGITS = "a66005ab-0000-4000-8000-000000000001";
 const DAY = 86_400_000, HOUR = 3_600_000;
 const NOW = Date.now();
 const day = (ms: number) => Math.floor(ms / DAY);
@@ -35,7 +37,7 @@ async function campaign(slug: string) {
   return id;
 }
 async function content(cId: string, title: string, code: string, cardId: number | null = null) {
-  const id = crypto.randomUUID();
+  const id = code === CODE_A ? CONTENT_ID_WITH_OWNER_DIGITS : crypto.randomUUID();
   await run("INSERT INTO share_contents (id, campaign_id, member_id, recipient_account_no, card_id, title, share_code, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
     id, cId, owner, OWNER, cardId, title, code, NOW - 25 * DAY, NOW - 25 * DAY);
   return id;
@@ -292,11 +294,21 @@ describe("活動統計", () => {
   });
 
   it("不含成員 id、收款帳號與分享碼", async () => {
-    const { generatedAt: _, ...body } = await json(await stats("admin")); // 時間戳的數字可能碰巧含帳號
-    const text = JSON.stringify(body);
-    for (const id of [owner, ...members]) expect(text).not.toContain(id);
-    for (const n of [OWNER, ...M]) expect(text).not.toContain(String(n));
-    for (const code of [CODE_A, CODE_B, CODE_X]) expect(text).not.toContain(code);
+    const body = await json(await stats("admin"));
+    expect(body.effect.topContents).toContainEqual(expect.objectContaining({contentId: CONTENT_ID_WITH_OWNER_DIGITS}));
+    const privateFields = new Set(["memberId", "member_id", "recipientAccountNo", "recipient_account_no", "shareCode", "share_code"]);
+    const privateValues = new Set<unknown>([owner, ...members, OWNER, ...M, ...[OWNER, ...M].map(String), CODE_A, CODE_B, CODE_X]);
+    const assertAggregate = (value: unknown): void => {
+      if (value === null || typeof value !== "object") {
+        expect(privateValues.has(value)).toBe(false);
+        return;
+      }
+      for (const [field, child] of Object.entries(value)) {
+        expect(privateFields.has(field), field).toBe(false);
+        assertAggregate(child);
+      }
+    };
+    assertAggregate(body);
   });
 
   it("活動不存在或沒給是 404；不是審核員是 403", async () => {
