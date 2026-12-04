@@ -415,7 +415,9 @@ app.get("/v1/image", async (c) => {
   } catch {
     throw new HttpError(400, "invalid image url");
   }
-  if (target.protocol !== "https:" || !IMAGE_PROXY_DOMAINS.some((domain) => target.hostname === domain || target.hostname.endsWith(`.${domain}`))) throw new HttpError(403, "image host not allowed");
+  const allowed = target.hostname === "assets.arkolink.com"
+    || IMAGE_PROXY_DOMAINS.some((domain) => target.hostname === domain || target.hostname.endsWith(`.${domain}`));
+  if (target.protocol !== "https:" || !allowed) throw new HttpError(403, "image host not allowed");
 
   const cache = await caches.open(imageCache.namespace);
   const key = new Request(target.toString());
@@ -1470,8 +1472,10 @@ app.get('/v1/me/card-copies/:roleId',async(c)=>{
  * 縮圖只在主網域轉一次、邊緣快取後所有網域共用：每個網域各轉一次就各收一次錢（owner 2026-09-26）。
  * 來源放在自己的網域上，轉換設定的「來源」只需允許本網域。只轉發白名單上的來源與路徑形狀，而且必須是圖。
  */
-const ART_SOURCES: Record<string, { origin: string; path: RegExp }> = {
-  harbor: { origin: "https://assets.harperharbor.com", path: /^(?:(?:versions|media)\/[A-Za-z0-9-]{1,80}|card-media\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i },
+const HARBOR_ART_PATH = /^(?:(?:versions|media)\/[A-Za-z0-9-]{1,80}|card-media\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+const ART_SOURCES: Record<string, { origin: string; path: RegExp; harborPreview?: boolean }> = {
+  harbor: { origin: "https://assets.harperharbor.com", path: HARBOR_ART_PATH, harborPreview: true },
+  arkolink: { origin: "https://assets.arkolink.com", path: HARBOR_ART_PATH, harborPreview: true },
   lunatalk: { origin: "https://objects.lunatalk.ai", path: /^hosting\/[A-Za-z0-9-]{1,80}$/ },
 };
 app.get("/v1/art/:source/*", async (c) => {
@@ -1485,7 +1489,7 @@ app.get("/v1/art/:source/*", async (c) => {
   if (!type.startsWith("image/")) throw new HttpError(404, "not found");
   const art = (body: BodyInit | null, contentType: string, cache = "public, max-age=31536000, immutable") =>
     new Response(body, { headers: { "Content-Type": contentType, "Cache-Control": cache, "X-Content-Type-Options": "nosniff" } });
-  if (c.req.param("source") !== "harbor" || type !== "image/webp" || raw) return art(upstream.body, type);
+  if (!source.harborPreview || type !== "image/webp" || raw) return art(upstream.body, type);
   // 動圖所有格子加起來超過 Cloudflare 轉換的上限就轉不了（連動的縮圖都出不來），改向 Harbor 要一份縮小、
   // 照樣會動的（見 Harbor media.Service.Preview）。Harbor 還沒縮好（正在縮別張、出錯）就先給原圖、只快取十分鐘，之後再來要。
   const bytes = new Uint8Array(await upstream.arrayBuffer());

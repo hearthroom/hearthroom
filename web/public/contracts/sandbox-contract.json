@@ -1508,7 +1508,7 @@
       "send/continue/assist/favorite/rewrite/system-card buttons ignore synthetic clicks"
     ],
     "csp": {
-      "connectSrc": "'self' https://assets.harperharbor.com",
+      "connectSrc": "'self' https://assets.harperharbor.com https://assets.arkolink.com",
       "frameSrc": "'self' about: blob:",
       "scriptSrc": "'self' 'unsafe-inline' 'unsafe-eval' https:",
       "styleSrc": "'self' 'unsafe-inline' https:",
@@ -1519,6 +1519,10 @@
     },
     "assetsLibrary": {
       "origin": "https://assets.harperharbor.com",
+      "origins": [
+        "https://assets.harperharbor.com",
+        "https://assets.arkolink.com"
+      ],
       "fetch": "connect-src: fetch JSON, WASM (WebAssembly.instantiateStreaming) and other files",
       "scripts": "script-src https:: <script src>, <script type=\"module\" src>, import()"
     },
@@ -1623,5 +1627,5 @@
       ]
     }
   },
-  "stageCommit": "69feba906a577b39d77d626c4b4c0f8c7f81d437"
+  "stageCommit": "23756beba2049faf38358e9061d727a86e3c8164"
 }

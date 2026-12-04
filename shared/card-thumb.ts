@@ -7,6 +7,7 @@
  */
 export const THUMB_SOURCES: Readonly<Record<string, string>> = {
   "assets.harperharbor.com": "harbor",
+  "assets.arkolink.com": "arkolink",
   "objects.lunatalk.ai": "lunatalk",
 };
 

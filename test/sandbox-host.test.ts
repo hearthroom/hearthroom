@@ -44,7 +44,7 @@ describe("沙箱子網域", () => {
     expect((await get("https://c1.hearthroom.club/sandbox/index.html")).status).toBe(200);
     expect(await page.text()).toContain("<title>chat sandbox</title>");
     const csp = page.headers.get("content-security-policy") ?? "";
-    expect(csp).toContain("connect-src 'self' https://assets.harperharbor.com;");
+    expect(csp).toContain("connect-src 'self' https://assets.harperharbor.com https://assets.arkolink.com;");
     // Safari 的開場 Blob 會沿用殼的 frame-ancestors，包含它的直屬上層（這張卡的殼）。
     expect(csp.split("; ").find(directive => directive.startsWith("frame-ancestors ")))
       .toBe(`frame-ancestors 'self' ${SANDBOX_PARENT_ORIGINS.join(" ")}`);

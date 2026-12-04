@@ -23,6 +23,7 @@ describe("縮圖網址", () => {
     }
     vi.stubGlobal("location", { hostname: "hearthroom.club" });
     expect(cardThumb("https://assets.harperharbor.com/media/abc?raw=1")).toContain("/v1/art/harbor/media/abc?raw=1");
+    expect(cardThumb("https://assets.arkolink.com/versions/abc")).toContain("/v1/art/arkolink/versions/abc");
     expect(cardThumb("https://objects.lunatalk.ai/hosting/abc")).toContain("/v1/art/lunatalk/hosting/abc");
   });
   it("靜態縮圖：同一個尺寸，只取第一格", () => {

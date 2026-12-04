@@ -30,7 +30,7 @@ export function sandboxRoleIdOf(host: string): string | null {
 
 /**
  * 殼頁的 CSP：嵌入來源限站台與該卡的沙箱來源（frame-ancestors）；作者外鏈腳本（含模組腳本、import()）與樣式走 https:。
- * connect-src 另外只放行媒體素材庫（https://assets.harperharbor.com）：卡片 fetch 自己的 JSON、WASM（WASM 編譯由
+ * connect-src 另外只放行媒體素材庫（https://assets.harperharbor.com、https://assets.arkolink.com）：卡片 fetch 自己的 JSON、WASM（WASM 編譯由
  * 'unsafe-eval' 涵蓋），別的外站連不到。worker-src 不加素材庫：跨源網址本來就起不了 Worker，函式庫用 blob: 起執行緒、
  * 在裡面從素材庫 import／fetch，受 script-src／connect-src 管。
  * frame-src 放行同源／srcdoc／blob：前端區塊協議（上游 common/frontend-block）把圍欄裡的整份 HTML 文件掛成各自的
@@ -45,7 +45,7 @@ export const SANDBOX_CSP = [
   "img-src 'self' data: blob: https:",
   "media-src 'self' data: blob: https:",
   "font-src 'self' data: https:",
-  "connect-src 'self' https://assets.harperharbor.com",
+  "connect-src 'self' https://assets.harperharbor.com https://assets.arkolink.com",
   "worker-src 'self' blob:",
   "frame-src 'self' about: blob:",
   "form-action 'none'",

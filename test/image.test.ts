@@ -19,7 +19,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe("圖片代抓（匯出 PNG 卡用）", () => {
   it.each([
-    "harperharbor.com", "assets.harperharbor.com", "new.cdn.harperharbor.com",
+    "harperharbor.com", "assets.harperharbor.com", "new.cdn.harperharbor.com", "assets.arkolink.com",
     "assets.lunatalk.ai", "objects.lunatalk.ai", "cdn.lunatalk.ai",
   ])("產品網域 %s：可匯出且保留 PNG 位元組", async (host) => {
     const fetchSpy = vi.fn(async () => new Response(PNG, { headers: { "content-type": "image/png" } }));
@@ -31,7 +31,7 @@ describe("圖片代抓（匯出 PNG 卡用）", () => {
     expect(fetchSpy).toHaveBeenCalledWith(url, expect.any(Object));
   });
 
-  it.each(["assets.lunatalk.ai", "objects.lunatalk.ai", "cdn.lunatalk.ai"])("Harper 卡保留既有 %s 圖片參照與安裝圖示", (host) => {
+  it.each(["assets.harperharbor.com", "assets.arkolink.com", "assets.lunatalk.ai", "objects.lunatalk.ai", "cdn.lunatalk.ai"])("Harper 卡保留既有 %s 圖片參照與安裝圖示", (host) => {
     const url = `https://${host}/existing/portrait.png`;
     expect(imageReference(env, "harbor", url)).toBe(url);
     expect(allowedImageUrl(url)?.href).toBe(url);
