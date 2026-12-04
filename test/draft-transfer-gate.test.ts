@@ -137,6 +137,9 @@ it('freezes reverse aliases and every retained version state, including writes f
  }
  await expect(db.prepare("INSERT INTO moderation_blocked_versions(version_id,case_id) VALUES('alias-version','unrelated-case')").run()).rejects.toThrow('draft_transfer_held');
  await expect(db.prepare("UPDATE works SET source_role_id='escape' WHERE id='alias-work'").run()).rejects.toThrow('draft_transfer_held');
+ await expect(db.prepare("UPDATE review_submissions SET status='rejected' WHERE id='alias-submission'").run()).rejects.toThrow('draft_transfer_held');
+ expect(await db.prepare("SELECT status FROM review_submissions WHERE id='alias-submission'").first()).toEqual({status:'pending'});
+ expect(await db.prepare("SELECT hash FROM originality_prints WHERE hash=123").first()).toEqual({hash:123});
  await expect(db.prepare("INSERT INTO review_stamps(submission_id,member_id,verdict,note,created_at) VALUES('alias-submission','reviewer','approve','',0)").run()).rejects.toThrow();
 });
 

@@ -127,6 +127,32 @@ describe("查重", () => {
     expect(again).toMatchObject({ similarity: 0, sources: [] });
   });
 
+  it("駁回含千筆指紋的送審單時，查重索引仍同步清掉且讀列有界", async () => {
+    writes("甲", prose(45));
+    const submission = await submit("bob-1", "bob");
+    const textId = await env.DB.prepare("SELECT id FROM originality_texts WHERE submission_id=?")
+      .bind(submission.id).first<number>("id");
+    expect(textId).not.toBeNull();
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO card_numbers(num,provider,source_role_id) VALUES(9002100,'harbor','unrelated-released-gate')"),
+      env.DB.prepare(`INSERT INTO draft_transfer_gate_events(
+        request_id,scope,provider,source_role_id,card_num,operation,generation,phase,baseline_digest,receipt_hash,evidence_hash,payload,created_at
+      ) VALUES
+        ('reject-cost-held','test-db','harbor','unrelated-released-gate',9002100,'reject-cost',1,'held','','','','{}',1),
+        ('reject-cost-prepared','test-db','harbor','unrelated-released-gate',9002100,'reject-cost',1,'prepared',?,'','','{}',2),
+        ('reject-cost-released','test-db','harbor','unrelated-released-gate',9002100,'reject-cost',1,'released',?,?,?,'{}',3)
+      `).bind("a".repeat(64), "a".repeat(64), "b".repeat(64), "c".repeat(64)),
+      env.DB.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<1100)
+        INSERT INTO originality_prints(hash,text_id) SELECT 100000000000+n,? FROM seq`).bind(textId),
+    ]);
+    const stmt = env.DB.prepare("UPDATE review_submissions SET status = 'rejected', decided_at = ?, note = ?, reject_reasons = ?, reason_version = ?, reject_coaching = ? WHERE id = ?");
+    const result = await stmt.bind(100, "fixture", '["other"]', 1, 0, submission.id).run();
+    expect(await env.DB.prepare("SELECT id FROM originality_texts WHERE id=?").bind(textId).first()).toBeNull();
+    expect(await env.DB.prepare("SELECT hash FROM originality_prints WHERE text_id=? LIMIT 1").bind(textId).first()).toBeNull();
+    expect(result.meta.rows_written).toBeGreaterThan(1100);
+    expect(result.meta.rows_read).toBeLessThan(6000);
+  });
+
   it("跟審核頁同一道門：要領著才看得到，非審核人擋掉", async () => {
     writes("甲", prose(6));
     const s = await submit("bob-1", "bob");
