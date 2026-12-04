@@ -60,12 +60,12 @@ describe("買卡", () => {
   // 帳單頁直接開月卡分頁，付完可以回原頁。
   const payPage = (link: string) => { const u = new URL(link); return { page: u.origin + u.pathname, plan: u.searchParams.get("plan"), back: u.searchParams.get("back") }; };
   it("連結去綺夢社的付款頁月卡分頁，付完回到這一頁", () => {
-    expect(payPage(purchaseLink(offer))).toEqual({ page: "https://console.arkolink.com/me/billing", plan: "month", back: location.href });
+    expect(payPage(purchaseLink(offer))).toEqual({ page: "https://console.arkolink.com/pay/hearthroom", plan: "month", back: location.href });
     expect(payPage(purchaseLink(offer, "https://sukisuki.ai/")).back).toBe("https://sukisuki.ai/");
   });
 
   it("拿不到方案時一樣去付款頁的月卡分頁", () => {
-    expect(payPage(purchaseLink(null))).toEqual({ page: "https://console.arkolink.com/me/billing", plan: "month", back: location.href });
+    expect(payPage(purchaseLink(null))).toEqual({ page: "https://console.arkolink.com/pay/hearthroom", plan: "month", back: location.href });
   });
 
   it("第一張每天的量是每日加上加倍的那一份", () => {

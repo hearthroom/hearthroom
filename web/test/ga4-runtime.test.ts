@@ -152,7 +152,7 @@ describe("GA4 runtime", () => {
     const pay = new URL(ga.checkoutUrl("https://console.harperharbor.com/pay/hearthroom?back=https%3A%2F%2Fsukisuki.ai%2F"));
     expect(pay.searchParams.get("ga_client_id")).toBe("1234.5678");
     expect(pay.searchParams.get("back")).toBe("https://sukisuki.ai/");
-    const cutover = new URL(ga.checkoutUrl("https://console.arkolink.com/me/billing?plan=month#top-up"));
+    const cutover = new URL(ga.checkoutUrl("https://console.arkolink.com/pay/hearthroom?plan=month#top-up"));
     expect(cutover.searchParams.get("ga_client_id")).toBe("1234.5678");
     expect(cutover.searchParams.get("plan")).toBe("month");
     expect(cutover.hash).toBe("#top-up");

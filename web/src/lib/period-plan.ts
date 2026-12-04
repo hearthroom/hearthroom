@@ -42,7 +42,6 @@ export function todayLine(plan: MyPeriodPlan | null | undefined, ctx: TodayConte
   return { kind: "withCheckin", ...amount, missed: false };
 }
 
-/** 連到 Console 帳單頁的月卡分段。網址照方案給的用，不加來源參數：Console 不提也不回連任何應用（ui.md v1.2 §4.4）。 */
 /** 買卡去綺夢社自己的付款頁（月卡分頁），付完回到 back；拿不到方案清單時就是 month（ui.md §4.4）。 */
 export const purchaseLink = (plan: Pick<PeriodPlan, "id"> | null | undefined, back?: string): string => planUrl(plan?.id ?? "month", back);
 

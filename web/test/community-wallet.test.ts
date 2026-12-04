@@ -127,7 +127,7 @@ it('統計讀不到：圖和最近消耗不顯示，流水照常', async () => {
 });
 
 
-it.each(['zh-Hant', 'zh-Hans', 'en', 'ja', 'ko'] as const)('top up opens Console billing directly in %s', async (locale) => {
+it.each(['zh-Hant', 'zh-Hans', 'en', 'ja', 'ko'] as const)('top up opens the dedicated Console payment page in %s', async (locale) => {
   const previousLocale = i18n.global.locale.value;
   try {
     await loadLocale(locale);
@@ -137,7 +137,7 @@ it.each(['zh-Hant', 'zh-Hans', 'en', 'ja', 'ko'] as const)('top up opens Console
     const topUp = page.querySelector<HTMLAnchorElement>('.balance__cta')!;
     expect(topUp.textContent).toContain(t('wallet.topUp'));
     const pay = new URL(topUp.href);
-    expect(pay.origin + pay.pathname).toBe('https://console.arkolink.com/me/billing');
+    expect(pay.origin + pay.pathname).toBe('https://console.arkolink.com/pay/hearthroom');
     expect(pay.hash).toBe('#top-up');
     expect(pay.searchParams.get('back')).toBe(location.href);
     expect(topUp.target).toBe('_blank');

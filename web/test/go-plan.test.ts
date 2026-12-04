@@ -38,7 +38,7 @@ async function visit(path: string) {
 }
 
 // 帳單頁開月卡分頁，付完可以回綺夢社首頁。
-const planPage = () => { const u = new URL("https://console.arkolink.com/me/billing"); u.searchParams.set("plan", "month"); u.searchParams.set("back", `${location.origin}/`); return u.href; };
+const planPage = () => { const u = new URL("https://console.arkolink.com/pay/hearthroom"); u.searchParams.set("plan", "month"); u.searchParams.set("back", `${location.origin}/`); return u.href; };
 it("從積分不夠那張卡來：先送出點擊，再轉去月卡的購買頁", async () => {
   const { order, spy } = await visit("/go/plan?from=canvas_shortfall");
   expect(order).toEqual(["beacon", `replace:${planPage()}`]);
@@ -62,7 +62,7 @@ it("waits for bounded analytics readiness before sending and redirecting", async
 it("top-up shortfall landing records topup and decorates the Console destination", async () => {
   const {spy, replace} = await visit("/go/topup?from=canvas_shortfall");
   expect(JSON.parse(await beacons(spy)[0]!.text())[0]).toMatchObject({event:"credits_shortfall_click", detail:"topup"});
-  const payPage = `https://console.arkolink.com/me/billing?back=${encodeURIComponent(`${location.origin}/`)}#top-up`;
+  const payPage = `https://console.arkolink.com/pay/hearthroom?back=${encodeURIComponent(`${location.origin}/`)}#top-up`;
   expect(ga.checkout).toHaveBeenCalledWith(payPage);
   expect(replace).toHaveBeenCalledWith(payPage);
 });

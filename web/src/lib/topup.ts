@@ -1,5 +1,5 @@
 export const CONSOLE_ORIGIN = "https://console.arkolink.com";
-export const PAY_PAGE = CONSOLE_ORIGIN + "/me/billing";
+export const PAY_PAGE = CONSOLE_ORIGIN + "/pay/hearthroom";
 
 /** 兌換碼與收支明細使用同一個錢包入口。 */
 export const WALLET_PAGE = CONSOLE_ORIGIN + "/me/wallet";
@@ -11,7 +11,7 @@ export function topUpUrl(back: string = location.href): string {
   return url.href;
 }
 
-/** 帳單頁以 plan 開啟月卡分頁。 */
+/** 綺夢社付款頁以 plan 開啟月卡分頁。 */
 export function planUrl(plan: string, back: string = location.href): string {
   const url = new URL(PAY_PAGE);
   url.searchParams.set("plan", plan);

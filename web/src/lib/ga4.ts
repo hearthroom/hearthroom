@@ -194,7 +194,7 @@ export function createGa4() {
       try {
         const url = new URL(href);
         const destination = url.origin + url.pathname;
-        if (destination !== PAY_PAGE && destination !== "https://console.harperharbor.com/me/billing" && destination !== "https://console.harperharbor.com/pay/hearthroom") return href;
+        if (destination !== PAY_PAGE && destination !== "https://console.arkolink.com/me/billing" && destination !== "https://console.harperharbor.com/me/billing" && destination !== "https://console.harperharbor.com/pay/hearthroom") return href;
         url.searchParams.delete("ga_client_id"); url.searchParams.delete("ga_source_app");
         url.searchParams.delete("ga_session_id");
         if (allowed() && clientId) {
