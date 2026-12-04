@@ -1,6 +1,7 @@
 import { createExecutionContext, env, waitOnExecutionContext } from 'cloudflare:test';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { libraryRoutes } from '../src/library';
+import worker from '../src/index';
 import { ownedHistory } from '../src/owned-history';
 import { upstream } from '../src/upstream';
 import type { Env } from '../src/types';
@@ -44,33 +45,59 @@ async function seedHistory() {
 }
 
 type Sample = { sql: string; values: unknown[]; reads: number };
-async function readPage(page: number, samples: Sample[]) {
-  const db = new Proxy(env.DB, { get(target, key) {
+async function readLibrary(path: string, samples?: Sample[], queryPrefix = '') {
+  const db = samples ? new Proxy(env.DB, { get(target, key) {
     if (key !== 'prepare') {
       const value = Reflect.get(target, key);
       return typeof value === 'function' ? value.bind(target) : value;
     }
     return (sql: string) => {
       const stmt = target.prepare(sql);
-      if (!sql.startsWith('SELECT * FROM (SELECT c.*')) return stmt;
+      if (!sql.startsWith(queryPrefix)) return stmt;
       return { bind: (...values: unknown[]) => ({ all: async () => {
         const result = await stmt.bind(...values).all();
         samples.push({ sql, values, reads: result.meta.rows_read });
         return result;
       } }) };
     };
-  } }) as D1Database;
+  } }) as D1Database : env.DB;
   const context = createExecutionContext();
-  const response = await libraryRoutes.fetch(new Request(`https://c.test/v1/me/conversations?pageNum=${page}`, {
+  const app = samples ? libraryRoutes : worker;
+  const response = await app.fetch(new Request(`https://c.test/v1/me/conversations${path}`, {
     headers: bearer(),
   }), { ...env, DB: db } as Env, context);
   await waitOnExecutionContext(context);
+  return response;
+}
+
+async function readPage(page: number, samples: Sample[]) {
+  const response = await readLibrary(`?pageNum=${page}`, samples, 'SELECT * FROM (SELECT c.*');
   expect(response.status).toBe(200);
   return await response.json() as {
     conversations: { cardNumber: number; conversationRoleId: string; conversationId: string }[];
     hasNextPage: boolean;
   };
 }
+
+it.each([false, true])('reads one saved conversation through bounded card lookups with analyzed statistics=%s', async analyzed => {
+  await seedHistory();
+  if (analyzed) await env.DB.exec('ANALYZE');
+  const samples: Sample[] = [];
+  const response = await readLibrary('/conversation-cost-revision-7-4?provider=harbor', samples, 'SELECT r.provider,r.role_id AS roleId');
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({
+    provider: 'harbor', roleId: 'cost-revision-7-4', cardNumber: 100007, canResumeExact: false,
+  });
+  expect(samples).toHaveLength(1);
+  const [sample] = samples;
+  const plan = (await env.DB.prepare('EXPLAIN QUERY PLAN ' + sample.sql)
+    .bind(...sample.values).all<{ detail: string }>()).results.map(row => row.detail).join('\n');
+  console.log('conversation-resume card lookup', JSON.stringify({ reads: sample.reads, plan }));
+  expect(sample.reads).toBeLessThan(250);
+  expect(plan).toContain('SEARCH c USING INTEGER PRIMARY KEY');
+  expect(plan).toContain('uniq_cards_provider_role');
+  expect(plan).toContain('idx_cards_approved_hosted_role');
+});
 
 it.each([false, true])('seeks matching cards and preserves pages with analyzed statistics=%s', async analyzed => {
   await seedHistory();
@@ -89,6 +116,36 @@ it.each([false, true])('seeks matching cards and preserves pages with analyzed s
   console.log('conversation-list card lookup', JSON.stringify({ reads: samples.map(s => s.reads), plan }));
   for (const sample of samples) expect(sample.reads).toBeLessThan(5000);
   expect(plan).toContain('SEARCH c USING INTEGER PRIMARY KEY');
+});
+
+it('keeps the original card in a hosted collision and deduplicates a double match on resume', async () => {
+  whoAmI(11);
+  const member = await makeMember(11);
+  await env.DB.prepare(`INSERT INTO cards(id,provider,source_role_id,approved_hosted_role_id,author_num_id,registered_at,last_synced_at)
+    VALUES (100002,'harbor','shared','current',11,2,1),
+           (100001,'harbor','aaa-hosted','shared',11,1,1),
+           (100003,'harbor','self','self',11,1,1),
+           (100004,'lunatalk','aaa-other-provider','shared',11,1,1)`).run();
+  await env.DB.prepare('INSERT INTO card_numbers(num,provider,source_role_id) SELECT id,provider,source_role_id FROM cards').run();
+  await env.DB.prepare(`INSERT INTO member_conversations(member_id,provider,role_id,conversation_id,created_at,updated_at)
+    VALUES (?,'harbor','shared','conversation-shared',1,1),
+           (?,'harbor','self','conversation-self',1,1),
+           (?,'harbor','unknown','conversation-unknown',1,1)`).bind(member, member, member).run();
+  const read = vi.spyOn(ownedHistory, 'read').mockResolvedValue(null);
+  const resume = (name: string) => readLibrary(`/conversation-${name}?provider=harbor`);
+  const ambiguous = await resume('shared');
+  expect(ambiguous.status).toBe(503);
+  expect(await ambiguous.json()).toMatchObject({ error: 'conversation_binding_unavailable' });
+  read.mockResolvedValueOnce({ conversationId: 'conversation-shared', roleId: 'shared', canGenerate: true });
+  const qualified = await resume('shared');
+  expect(qualified.status).toBe(200);
+  expect(await qualified.json()).toMatchObject({ roleId: 'shared', cardNumber: 100002 });
+  const double = await resume('self');
+  expect(double.status).toBe(200);
+  expect(await double.json()).toMatchObject({ roleId: 'self', cardNumber: 100003 });
+  const missing = await resume('unknown');
+  expect(missing.status).toBe(200);
+  expect(await missing.json()).toMatchObject({ roleId: 'unknown', cardNumber: null });
 });
 
 it('keeps every source/hosted collision, deduplicates a double match and retains an unknown role', async () => {
