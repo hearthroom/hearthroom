@@ -268,6 +268,15 @@ async function exchange(env:Env,provider:ProviderId,clientId:string,body:Record<
   if(!data.access_token||!data.refresh_token||!Number.isFinite(data.expires_in)||data.expires_in!<=0)throw new HttpError(503,'auth_provider_unavailable');
   return {accessToken:data.access_token,refreshToken:data.refresh_token,clientId,expiresAt:Date.now()+Math.max(0,data.expires_in!-60)*1000};
 }
+function authorizationOrigin(env:Env,provider:ProviderId):string {
+  const configured=env.HARBOR_AUTHORIZATION_ORIGIN?.trim();
+  if(!configured)return apiBaseOf(env,provider);
+  const url=URL.parse(configured);
+  if(!env.HARBOR_CLIENT_ID?.trim()||url?.protocol!=='https:'||url.origin!==configured){
+    throw new HttpError(503,'auth_configuration_unavailable');
+  }
+  return url.origin;
+}
 // 客戶端決定授權與建的卡歸哪個應用。動態註冊一律落在開放生態，而且每個網域註冊出來都是
 // 另一個應用（2026-09-24：加了 sukisuki 兩個網域後，授權多出好幾張、卡片全掉進 open）。
 // 設了 HARBOR_CLIENT_ID 就只用它，任何網域都一樣，絕不退回註冊；新網域加在它的回呼網址上。
@@ -499,6 +508,7 @@ accountAuthRoutes.post('/v1/auth/start',async c=>{
   const body=await authBody(c),provider=providerOf(body.provider,c.env),origin=originOf(c);
   if(body.linkFrom)throw new HttpError(410,'service_retired');
   if(body.silent===true&&c.env.AUTH_SILENT_ENABLED!=='true')throw new HttpError(503,'auth_silent_not_enabled');
+  const url=new URL(authorizationOrigin(c.env,provider)+'/oauth/authorize');
   const browser=random(),state=random(),stateHash=await hash(state),verifier=random();
   const clientId=await registeredClient(c,provider,origin),redirectUri=origin+'/auth/callback';
   // Keep the chosen UI language across the provider redirect and callback.
@@ -506,7 +516,6 @@ accountAuthRoutes.post('/v1/auth/start',async c=>{
   const flow:Flow={verifier,clientId,redirectUri,returnTo:safePath(body.returnTo),...(locale?{locale}:{}),...(body.silent===true?{silent:true}:{})};
   await c.env.DB.prepare('INSERT INTO account_auth_attempts VALUES(?,?,?,?,?,?,?,?)').bind(stateHash,await hash(browser),origin,provider,null,await sealAuth(c.env,'attempt:'+stateHash,flow),'code',Date.now()+ATTEMPT_TTL).run();
   writeCookie(c,FLOW,browser,ATTEMPT_TTL/1000);
-  const url=new URL(apiBaseOf(c.env,provider)+'/oauth/authorize');
   // 玩家在這裡用的介面語言：Harbor 的登入／同意頁用它，也記成成員的語言。只收像語言標籤的值。
   url.search=new URLSearchParams({response_type:'code',client_id:clientId,redirect_uri:redirectUri,state,code_challenge:await hash(verifier),code_challenge_method:'S256',resource:apiBaseOf(c.env,provider)+'/open/v1',...(scopeFor(c.env,provider)?{scope:scopeFor(c.env,provider)}:{}),...(locale?{ui_locales:locale}:{})}).toString();
   if(flow.silent)url.searchParams.set('prompt','none');

@@ -85,7 +85,7 @@ it('reaches members who turned site notifications off, and pushes it with the pl
  const sent:{title:string;body:string;path:string}[]=[];
  const send:PushSender=async(_s,data)=>{sent.push(data);return 201;};
  expect(await dispatchPush(configured,send)).toBe(1);
- expect(sent).toEqual([expect.objectContaining({title:'HarperHarbor 帳號處置通知',body:'你的推薦碼出現異常，我們已採取處置。2026-11-29 23:59（台北時間）前可以申訴。',path:'/me/notifications'})]);
+ expect(sent).toEqual([expect.objectContaining({title:'Arkolink 帳號處置通知',body:'你的推薦碼出現異常，我們已採取處置。2026-11-29 23:59（台北時間）前可以申訴。',path:'/me/notifications'})]);
 });
 
 it('keeps test accounts out',async()=>{
@@ -101,7 +101,7 @@ it('words the notice and the result in every language, with the deadline exactly
  expect(pushLine(n,'en')).toBe('We found unusual activity on your referral code and took action. You can appeal until 2026-11-29 23:59 (UTC+8).');
  expect(pushLine(n,'ja')).toBe('紹介コードに異常が見つかり、対応を行いました。2026-11-29 23:59（UTC+8）まで異議を申し立てられます。');
  expect(pushLine(n,'ko')).toBe('추천 코드에서 이상 징후를 발견해 조치했어요. 2026-11-29 23:59 (UTC+8)까지 이의를 신청할 수 있어요.');
- expect(pushTitle(n,'en')).toBe('HarperHarbor account action notice');
+ expect(pushTitle(n,'en')).toBe('Arkolink account action notice');
  const r=(decision:string)=>({kind:'enforcement_result',extra:JSON.stringify({decision}),actor_name:null,actor_handle:null,card_names:null});
  expect(pushTitle(r('maintained'),'zh-Hant')).toBe('申訴結果：維持原處置');
  expect(pushTitle(r('revoked'),'ko')).toBe('이의 신청 결과: 조치 취소');

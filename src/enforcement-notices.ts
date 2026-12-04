@@ -5,9 +5,8 @@ import {bumpOp} from './ops-metrics';
 import {queuePush} from './community/push';
 import {isEnforcementKind} from '../shared/enforcement-notice';
 
-/** The appeal page lives on the HarperHarbor console; a notice may point nowhere else. */
-const CONSOLE_HOST='console.harperharbor.com';
-const consoleOrigins=(env:Env)=>new Set([`https://${CONSOLE_HOST}`,...(env.ENFORCEMENT_CONSOLE_ORIGINS??'').split(',').map(s=>s.trim()).filter(Boolean)]);
+/** Accept new appeals and links already delivered from the original console. */
+const consoleOrigins=(env:Env)=>new Set(['https://console.arkolink.com','https://console.harperharbor.com',...(env.ENFORCEMENT_CONSOLE_ORIGINS??'').split(',').map(s=>s.trim()).filter(Boolean)]);
 
 const parseUrl=(value:unknown)=>{if(typeof value!=='string')return null;try{return new URL(value);}catch{return null;}};
 

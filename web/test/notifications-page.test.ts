@@ -78,7 +78,7 @@ it('tells linked members whether Discord reminders are on and sends them to the 
   expect(el.textContent).toContain(i18n.global.t('notifications.discordOff'));
 });
 
-it('shows a HarperHarbor account notice on top with its deadline and action, leaving for the console in the same tab', async () => {
+it('shows a Arkolink account notice on top with its deadline and action, leaving for the console in the same tab', async () => {
   const appeal = 'https://console.harperharbor.com/appeal/n0123456789abcdef0123';
   items.push({ id: 'p1', kind: 'enforcement_notice', path: appeal, created_at: 1600000000000, read_at: null, actor: null, card: null, extra: { deadline: '2026-11-29T15:59:59.000Z' } });
   await useNotifications().load('zh-Hant'); await settle();
@@ -86,7 +86,7 @@ it('shows a HarperHarbor account notice on top with its deadline and action, lea
   expect(first.getAttribute('href')).toBe(appeal);
   expect(first.getAttribute('rel')).toBe('noopener');
   expect(first.classList.contains('notices__item--pinned')).toBe(true);
-  expect(first.querySelector('.notices__title')!.textContent).toBe('HarperHarbor 帳號處置通知');
+  expect(first.querySelector('.notices__title')!.textContent).toBe('Arkolink 帳號處置通知');
   expect(first.querySelector('.notices__body')!.textContent).toBe('你的推薦碼出現異常，我們已採取處置。2026-11-29 23:59（台北時間）前可以申訴。');
   expect(first.querySelector('.notices__cta')!.textContent).toBe('查看處置');
   const to = vi.spyOn(leave, 'to').mockImplementation(() => {});

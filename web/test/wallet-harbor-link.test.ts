@@ -1,4 +1,4 @@
-// 「積分與會員」HarperHarbor 標題列右側的錢包入口（任務 2026-11-19-wallet-harbor-link）：兌換碼、收支、API 都從 HarperHarbor 錢包頁走。
+// 「積分與會員」Arkolink 標題列右側的錢包入口（任務 2026-11-19-wallet-harbor-link）：兌換碼、收支、API 都從 Arkolink 錢包頁走。
 // 入口是純連結，錢包讀不到時也要在。
 import { afterEach, expect, it, vi } from "vitest";
 import { createApp, nextTick } from "vue";
@@ -26,11 +26,11 @@ async function mount() {
   return root;
 }
 
-it("標題列右側有開到 HarperHarbor 錢包頁的入口，新分頁開、記一筆點擊；錢包讀不到時照常顯示", async () => {
+it("標題列右側有開到 Arkolink 錢包頁的入口，新分頁開、記一筆點擊；錢包讀不到時照常顯示", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
   const root = await mount();
   const head = root.querySelector(".wallet__head")!;
-  expect(head.querySelector("h2")?.textContent).toBe("HarperHarbor");
+  expect(head.querySelector("h2")?.textContent).toBe("Arkolink");
   const link = head.querySelector<HTMLAnchorElement>("a[data-testid=wallet-harbor-link]")!;
   expect(link.getAttribute("href")).toBe(WALLET_PAGE);
   expect(link.getAttribute("target")).toBe("_blank");

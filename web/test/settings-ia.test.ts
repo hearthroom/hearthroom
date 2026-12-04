@@ -256,7 +256,7 @@ describe("各區的設定都還在", () => {
   it("連結與授權：Discord 社群與登入授權", async () => {
     const { el } = await mount("/settings/links");
     expect(el.querySelector('a[href="/me/community"]')).not.toBeNull();
-    expect(el.querySelector("#account")?.textContent).toContain("HarperHarbor");
+    expect(el.querySelector("#account")?.textContent).toContain("Arkolink");
   });
 
   it("疑難排解：叫她出來會把關掉的蘇綺開回來；有線路時顯示目前線路", async () => {

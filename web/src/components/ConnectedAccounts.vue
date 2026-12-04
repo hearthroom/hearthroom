@@ -20,7 +20,7 @@ import { connectionMessage } from "@/lib/connection-ui";
 import { useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { useLocalePath } from "@/lib/use-locale";
-import { WALLET_PAGE } from "@/lib/topup";
+import { topUpUrl } from "@/lib/topup";
 const session = useSession();
 const route=useRoute();
 const { t } = useI18n();
@@ -114,7 +114,11 @@ async function connect(provider: ProviderId) {
     <div class="accounts__list">
       <div v-for="p in providers" :key="p.id" class="account" :class="{'account--connected':isConnected(p.id)}">
         <div class="account__identity">
-          <span class="account__mark" :class="{'account__mark--harbor':p.id==='harbor'}" aria-hidden="true">H</span>
+          <span class="account__mark" aria-hidden="true">
+            <svg width="24" height="24" viewBox="0 0 24 24">
+              <path fill="currentColor" d="M2,22l4.38,-10.95l4.5,0l-4.38,10.95zM10,2h4l3.48,8.7l-4.5,0l-0.98,-2.44l0.83,-2.06l-4.51,0zM22,22h-4.5l-2.58,-6.45l4.5,0zM2,10.88c0,-1.86 1.51,-3.37 3.38,-3.37l6.63,0v2.25h-6.62c-0.62,0 -1.12,0.5 -1.12,1.13c0,0.4 0.21,0.75 0.52,0.95l-0.84,2.1c-1.14,-0.54 -1.93,-1.7 -1.93,-3.05zM18.63,7.5c1.86,0 3.38,1.51 3.38,3.38c0,1.86 -1.51,3.38 -3.37,3.38h-7.72l0.9,-2.25h6.82c0.62,0 1.13,-0.5 1.13,-1.12c0,-0.62 -0.5,-1.12 -1.12,-1.12h-0.22l-0.9,-2.25z" />
+            </svg>
+          </span>
           <div class="account__text">
             <h3>{{ providerName(p.id) }}</h3>
             <p v-if="!isConnected(p.id)">{{ $t('linked.notConnected') }}</p>
@@ -127,7 +131,7 @@ async function connect(provider: ProviderId) {
         </div>
         <div class="account__actions" v-if="isConnected(p.id)">
           <a v-if="accountPage(p.id)" class="account__action" :href="accountPage(p.id)!" :aria-label="$t('linked.manage',{name:providerName(p.id)})" target="_blank" rel="noopener">{{ $t('services.manage') }}<AccountIcon name="external" /></a>
-          <a class="account__action" :href="WALLET_PAGE" target="_blank" rel="noopener">{{ $t('services.billing') }}<AccountIcon name="external" /></a>
+          <a class="account__action" :href="topUpUrl()" target="_blank" rel="noopener">{{ $t('services.billing') }}<AccountIcon name="external" /></a>
           <button v-if="states[p.id]==='expired' || (managed && states[p.id]==='unavailable') || (states[p.id]==='ready' && !emails[p.id])" class="btn account__connect" :disabled="busy || !session.profile" @click="connect(p.id)">{{ $t('me.reauthorize') }}</button>
           <button v-if="managed && states[p.id]!=='expired'" class="btn btn--ghost" :disabled="busy" @click="disconnect(p.id)">{{ $t('authorization.disconnect') }}</button>
           <button v-if="states[p.id]==='unavailable'" class="btn account__connect" :disabled="busy" @click="loadEmails">{{ $t('linked.retry') }}</button>
@@ -139,9 +143,6 @@ async function connect(provider: ProviderId) {
   </section>
 </template>
 <style scoped>
-/* Same Fraunces italic H and brand colors as HarperHarbor's official wordmark.
-   The local subset contains only H; its OFL license lives beside the font. */
-@font-face {font-family:'HarperHarbor Mark';font-style:italic;font-weight:500;font-display:swap;src:url('../assets/harperharbor-h.ttf') format('truetype')}
 .accounts {display:grid;gap:var(--s-4);min-width:0}
 .accounts__heading {display:grid;gap:var(--s-2)}
 h2,h3,p {margin:0}
@@ -152,8 +153,8 @@ h2 {font-size:18px;font-weight:650;letter-spacing:-.015em}
 .account + .account {border-top:1px solid var(--line)}
 .account__identity {display:flex;align-items:center;gap:var(--s-3);min-width:0;flex:1;flex-wrap:wrap}
 .account__mark {width:40px;height:40px;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface-2);color:var(--text-2);font-size:20px;font-weight:650;flex:none}
-.account--connected .account__mark {background:var(--accent-tint);color:var(--accent-text);border-color:transparent}
-.account .account__mark--harbor {background:#F2B84B;color:#1A1204;border-color:transparent;font-family:'HarperHarbor Mark',Georgia,serif;font-style:italic;font-weight:500;font-size:26px}
+.account--connected .account__mark {background:#F6F5FB;color:#5B3DF5;border-color:transparent}
+:global([data-mode="dark"]) .account--connected .account__mark {background:#0D0B1E;color:#A99BFF}
 .account__text {min-width:0;flex:1 1 120px}
 h3 {font-size:15px;font-weight:600;line-height:1.5}
 .account__text p {font-size:13px;line-height:1.6;color:var(--text-2);overflow-wrap:anywhere;margin-top:var(--s-1)}

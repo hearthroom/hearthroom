@@ -205,6 +205,38 @@ async function expire(provider='harbor'){
   await env.DB.prepare('UPDATE account_credentials SET expires_at=0,payload=? WHERE generation=?').bind(await sealAuth(authEnv(),purpose,pair),row.generation).run();
   return row;
 }
+
+it('moves the managed login page to Arkolink while existing and new grants refresh at their original issuer', async () => {
+  const { network } = providers();
+  const original = 'https://api.harperharbor.com';
+  const arkolink = 'https://api.arkolink.com';
+  const resource = original + '/open/v1';
+  envOverride.HARBOR_CLIENT_ID = 'hearthroom-fixed-client';
+  await login('harbor', 22);
+  const session = cookies['__Host-hr-session'];
+  expect(session).toBeTruthy();
+  envOverride.HARBOR_AUTHORIZATION_ORIGIN = arkolink;
+
+  await expire();
+  expect((await request('token', { provider: 'harbor' })).status).toBe(200);
+  const refreshed = await request('session', {});
+  expect(refreshed.status).toBe(200);
+  expect(cookies['__Host-hr-session']).toBe(session);
+
+  const start = await request('start', { provider: 'harbor' });
+  expect(start.status).toBe(200);
+  const authorize = new URL((await start.json() as { url: string }).url);
+  expect(authorize.origin + authorize.pathname).toBe(arkolink + '/oauth/authorize');
+  expect(authorize.searchParams.get('resource')).toBe(resource);
+  expect((await request('complete', { state: authorize.searchParams.get('state'), code: '22' })).status).toBe(200);
+  await expire();
+  expect((await request('token', { provider: 'harbor' })).status).toBe(200);
+
+  const tokenCalls = network.mock.calls.filter(([target]) => String(target).endsWith('/oauth/token'));
+  expect(tokenCalls.map(([target, options]) => [target, new URLSearchParams(String(options?.body)).get('resource')]))
+    .toEqual(Array.from({ length: 4 }, () => [original + '/oauth/token', resource]));
+  expect(await env.DB.prepare('SELECT count(*) AS n FROM members').first()).toMatchObject({ n: 1 });
+});
 it('uses edge-supported non-following requests for registration, exchange, refresh and revoke',async()=>{
   const p=providers();await login('harbor',22);await expire();
   expect((await request('token',{provider:'harbor'})).status).toBe(200);

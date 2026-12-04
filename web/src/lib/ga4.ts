@@ -2,6 +2,7 @@ import { appShell, gaCampaign, gaEvent, gaPage } from "./ga4-payload";
 import { analyticsIdentity, validClientId, type AnalyticsIdentity } from "../../../shared/ga4";
 import { SITE_HOSTS } from "../../../shared/site-hosts";
 import { captureGa4Source, ga4SignupVia } from "./ga4-attribution";
+import { PAY_PAGE } from "./topup";
 
 const MEASUREMENT_ID = "G-K82Q2QC7P4";
 type Command = IArguments;
@@ -99,7 +100,7 @@ export function createGa4() {
     send("config", MEASUREMENT_ID, { ...page, ...gaCampaign(landingUrl || location.href), ...(clientId && !linked ? { client_id: clientId } : {}), send_page_view: false,
       cookie_expires: 390 * 86400, cookie_update: false, cookie_domain: "none", cookie_flags: "SameSite=Lax;Secure",
       ...(import.meta.env.DEV && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) && new URL(landingUrl || location.href).searchParams.get("ga_debug") === "1" ? { debug_mode: true } : {}),
-      ignore_referrer: /https:\/\/console\.harperharbor\.com\//.test(document.referrer),
+      ignore_referrer: /^https:\/\/console\.(?:arkolink|harperharbor)\.com\//.test(document.referrer),
       allow_google_signals: false, allow_ad_personalization_signals: false });
     let onScriptLoad: (() => void) | undefined;
     let onScriptError: (() => void) | undefined;
@@ -192,7 +193,8 @@ export function createGa4() {
     checkoutUrl(href: string): string {
       try {
         const url = new URL(href);
-        if (url.origin !== "https://console.harperharbor.com" || !["/me/billing", "/pay/hearthroom"].includes(url.pathname)) return href;
+        const destination = url.origin + url.pathname;
+        if (destination !== PAY_PAGE && destination !== "https://console.harperharbor.com/me/billing" && destination !== "https://console.harperharbor.com/pay/hearthroom") return href;
         url.searchParams.delete("ga_client_id"); url.searchParams.delete("ga_source_app");
         url.searchParams.delete("ga_session_id");
         if (allowed() && clientId) {

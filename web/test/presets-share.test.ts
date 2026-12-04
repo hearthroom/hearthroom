@@ -360,7 +360,7 @@ describe("我的：公開與改回私人", () => {
     expect(decl.previousElementSibling).toBe(sheet.querySelector("[data-testid=publish-confirm]"));
     const link = decl.querySelector("a")!;
     expect(link.textContent).toBe(t("login.terms"));
-    expect(link.getAttribute("href")).toBe("https://www.harperharbor.com/zh-Hant/legal/terms/");
+    expect(link.getAttribute("href")).toBe("https://arkolink.com/zh-Hant/legal/terms/");
     expect(decl.textContent).toBe(t("preset.publish.declaration", { terms: t("login.terms") }));
     expect([...sheet.querySelectorAll("button")].map((b) => b.textContent?.trim())).not.toContain(t("dialog.cancel"));
     // 原本標的模型帶進來；來源選填

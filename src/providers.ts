@@ -4,7 +4,7 @@ import { HttpError } from "./types";
 export type ProviderId = "harbor" | "lunatalk";
 export const PROVIDER_IDS = ["harbor"] as const;
 export const DEFAULT_PROVIDER: ProviderId = "harbor";
-export const PROVIDER_NAMES: Partial<Record<ProviderId,string>> = {harbor:"HarperHarbor"};
+export const PROVIDER_NAMES: Partial<Record<ProviderId,string>> = {harbor:"Arkolink"};
 export interface ProviderEnv { PROVIDER_API_BASE_HARBOR?: string }
 export function parseProvider(header: string | undefined | null): ProviderId {
  const raw=(header??"harbor").trim().toLowerCase()||"harbor";

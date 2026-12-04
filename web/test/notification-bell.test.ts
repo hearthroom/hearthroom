@@ -92,10 +92,10 @@ it('says whether it was an update, what the reviewer wrote, how many listings an
 
 const APPEAL = 'https://console.harperharbor.com/appeal/n0123456789abcdef0123';
 const platform = (over: Partial<CommunityNotice> = {}): CommunityNotice => ({ id: 'p1', kind: 'enforcement_notice', path: APPEAL, created_at: 1600000000000, read_at: null, actor: null, card: null, extra: { deadline: '2026-11-29T15:59:59.000Z' }, ...over });
-it('words HarperHarbor account notices with the email deadline in every language', async () => {
+it('words Arkolink account notices with the email deadline in every language', async () => {
   const result = (decision: string) => platform({ kind: 'enforcement_result', extra: { decision } });
   await applyLocale('zh-Hant');
-  expect(noticeText(platform())).toBe('HarperHarbor 帳號處置通知');
+  expect(noticeText(platform())).toBe('Arkolink 帳號處置通知');
   expect(noticeDetail(platform())).toEqual({ body: '你的推薦碼出現異常，我們已採取處置。2026-11-29 23:59（台北時間）前可以申訴。', cta: '查看處置' });
   expect(noticeText(result('maintained'))).toBe('申訴結果：維持原處置');
   expect(noticeDetail(result('maintained'))).toEqual({ body: '點開查看我們的回覆。', cta: '' });
@@ -110,7 +110,7 @@ it('words HarperHarbor account notices with the email deadline in every language
   expect(noticeDetail(platform())!.body).toBe('추천 코드에서 이상 징후를 발견해 조치했어요. 2026-11-29 23:59 (UTC+8)까지 이의를 신청할 수 있어요.');
   expect(noticeText(result('revoked'))).toBe('이의 신청 결과: 조치 취소');
 });
-it('pins an unread HarperHarbor notice on top, links it off-site and marks it read before leaving', async () => {
+it('pins an unread Arkolink notice on top, links it off-site and marks it read before leaving', async () => {
   const to = vi.spyOn(leave, 'to').mockImplementation(() => {});
   items.push(platform());
   el.querySelector<HTMLButtonElement>('.bell__btn')!.click(); await settle();
@@ -129,7 +129,7 @@ it('pins an unread HarperHarbor notice on top, links it off-site and marks it re
   expect(router.currentRoute.value.path).toBe('/');
   to.mockRestore();
 });
-it('treats a read HarperHarbor notice like any other, by time and without the stripe', async () => {
+it('treats a read Arkolink notice like any other, by time and without the stripe', async () => {
   items.push(platform({ read_at: 9 }));
   el.querySelector<HTMLButtonElement>('.bell__btn')!.click(); await settle();
   const links = [...el.querySelectorAll<HTMLAnchorElement>('.bell__item')];

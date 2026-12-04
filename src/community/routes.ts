@@ -742,7 +742,7 @@ app.post("/internal/community/:operation", async (c) => {
     // stays bilingual, as the bot's DMs always were. Adult card titles reach Discord only for
     // the card's author (review result) and its claiming reviewer, who are adults by policy;
     // followers and commenters are not guaranteed to be.
-    // A HarperHarbor account notice names its sender first; its link is off-site, so the bot falls back to the notification list.
+    // A Arkolink account notice names its sender first; its link is off-site, so the bot falls back to the notification list.
     const line = (l: ReturnType<typeof pushLocale>) => (isEnforcementKind(n.kind) ? pushTitle(n, l) + "\n" + pushLine(n, l) : pushLine(n, l));
     const text = n.locale ? line(pushLocale(n.locale)) : line("zh-Hant") + " / " + line("en");
     return c.json({ kind: n.kind, path: n.path, discord_id: n.discord_id, locale: n.locale, text });

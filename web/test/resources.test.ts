@@ -181,7 +181,7 @@ describe("provider resource library", () => {
   });
   it("auto-selects the only linked provider and exposes inline preview", async () => {
     await mount();
-    expect(root.textContent).toContain("HarperHarbor");
+    expect(root.textContent).toContain("Arkolink");
     expect(root.querySelector("[data-provider]")).toBeNull();
     expect(mocks.list.mock.calls[0][0]).toBe("harbor");
     root.querySelector<HTMLButtonElement>("[data-preview]")!.click();

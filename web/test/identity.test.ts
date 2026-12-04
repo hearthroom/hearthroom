@@ -65,12 +65,12 @@ async function mount(component: unknown, path: string): Promise<{ el: HTMLElemen
 afterEach(() => { app?.unmount(); el?.remove(); app = null; el = null; session.login.mockClear(); });
 
 describe("登入頁", () => {
-  it("沒登入：一顆「使用 HarperHarbor 帳號繼續」按鈕；只有一家時不講換平台、不堆授權說明；按下才開始向供應商授權", async () => {
+  it("沒登入：一顆「使用 Arkolink 帳號繼續」按鈕；只有一家時不講換平台、不堆授權說明；按下才開始向供應商授權", async () => {
     session.me = null;
     const { el } = await mount(LoginPage, "/login?returnTo=%2Fplay%2Fr1");
     const btn = el.querySelector<HTMLButtonElement>("button.login__provider")!;
     expect(btn).not.toBeNull();
-    expect(btn.textContent?.trim()).toBe(i18n.global.t("login.continueWith", { provider: "HarperHarbor" }));
+    expect(btn.textContent?.trim()).toBe(i18n.global.t("login.continueWith", { provider: "Arkolink" }));
     expect(el.textContent).toContain(i18n.global.t("login.headline"));
     expect(el.querySelectorAll(".login__features li").length).toBe(3);
     // 換平台的提醒只在有第二家可選時才有對象；授權怎麼保存、怎麼停止講在「我的」頁。
@@ -116,7 +116,8 @@ describe("設定頁的登入與授權", () => {
     session.me = { accountNumId: 7, nickName: "月光", avatar: "" };
     // 改版後登入與授權在「連結與授權」區（settings-ia 2026-11-03）
     const { el } = await mount(SettingsPage, "/settings/links");
-    expect(el.textContent).toContain("HarperHarbor");
+    expect(el.querySelector(".account__text h3")?.textContent).toBe("Arkolink");
+    expect(el.querySelector(".account__text")?.textContent).not.toContain("HarperHarbor");
     expect(el.textContent).toContain(i18n.global.t("services.emailUnavailable"));
     const btn = [...el.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.trim() === i18n.global.t("me.reauthorize"))!;
     btn.click();

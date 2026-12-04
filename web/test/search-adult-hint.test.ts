@@ -90,7 +90,7 @@ describe("搜尋頁", () => {
     expect(cardCalls().some((c) => c.includes("q="))).toBe(false);
     const notice = document.querySelector(".search__voucher");
     expect(notice?.textContent).toContain(i18n.global.t("search.voucher"));
-    expect(notice?.querySelector("a")?.getAttribute("href")).toContain("console.harperharbor.com");
+    expect(notice?.querySelector("a")?.getAttribute("href")).toContain("console.arkolink.com");
   });
 
   it("只符合一部分的結果上方說清楚", async () => {

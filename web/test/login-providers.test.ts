@@ -5,7 +5,7 @@ beforeEach(()=>{localStorage.clear();sessionStorage.clear();setProvider('harbor'
 afterEach(()=>vi.unstubAllGlobals());
 it('ignores Luna even if an older server still advertises it',async()=>{
  vi.stubGlobal('fetch',async()=>Response.json({providers:[{id:'lunatalk'},{id:'harbor'},{id:'unknown'}]}));
- expect(await availableProviders()).toEqual([{id:'harbor',name:'HarperHarbor'}]);
+ expect(await availableProviders()).toEqual([{id:'harbor',name:'Arkolink'}]);
 });
 it('offers Harper when discovery is unavailable',async()=>{
  vi.stubGlobal('fetch',async()=>{throw Error('offline')});

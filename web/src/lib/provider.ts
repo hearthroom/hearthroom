@@ -1,4 +1,5 @@
 import { stageAvailable } from "@stage-site";
+import { CONSOLE_ORIGIN } from "./topup";
 
 /** Active platform, capabilities and issuer-scoped credential compatibility. */
 export type ProviderId = "harbor";
@@ -6,7 +7,7 @@ export type ProviderId = "harbor";
 /** 名稱是專有名詞，各語言都一樣，不進翻譯檔。 */
 /* i18n-ignore */
 export const PROVIDERS: { id: ProviderId; name: string }[] = [
-  { id: "harbor", name: "HarperHarbor" },
+  { id: "harbor", name: "Arkolink" },
 ];
 
 /** 預設那家。沒選過就是它，地區閘道也只作用在它身上。 */
@@ -25,7 +26,7 @@ const CREDENTIAL_KEYS = [
 
 /** 那一家自己的帳號頁。使用者要改密碼、換信箱、換綁第三方，都只能回它家做。 */
 export const ACCOUNT_PAGE: Record<ProviderId, string | null> = {
-  harbor: "https://console.harperharbor.com/me/account",
+  harbor: CONSOLE_ORIGIN + "/me/account",
 };
 
 /**
@@ -33,7 +34,7 @@ export const ACCOUNT_PAGE: Record<ProviderId, string | null> = {
  * 兩邊語言代碼一致（zh-Hant / zh-Hans / en / ja / ko），直接帶目前語言；那邊沒翻的語言會自己退回英文。
  */
 export function legalPage(provider: ProviderId, slug: "terms" | "privacy", locale: string): string {
-  const base: Record<ProviderId, string> = { harbor: "https://www.harperharbor.com" };
+  const base: Record<ProviderId, string> = { harbor: "https://arkolink.com" };
   return `${base[provider]}/${locale}/legal/${slug}/`;
 }
 

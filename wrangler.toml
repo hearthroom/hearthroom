@@ -132,8 +132,9 @@ AUTH_SILENT_ENABLED = "false"
 AUTH_MEDIA_GENERATE_ENABLED = "true"
 # Preserve AUTH_ALLOWED_ORIGINS and add only the new domain's three app origins.
 AUTH_ADDITIONAL_ORIGINS = "https://sukisuki.pro,https://www.sukisuki.pro,https://play.sukisuki.pro"
-# HarperHarbor is the sole account, hosting and play service.
+# Keep the existing OAuth resource and token endpoint for active credentials.
 PROVIDER_API_BASE_HARBOR = "https://api.harperharbor.com"
+HARBOR_AUTHORIZATION_ORIGIN = "https://api.arkolink.com"
 # Hearthroom 在 Harbor 的固定 OAuth 客戶端（hearthroom 應用底下；公開識別，不是密鑰）。
 # 每個網域都用它登入，授權與建的卡才都歸 Hearthroom。新網域：在 Console 替它加回呼網址。
 HARBOR_CLIENT_ID = "hh_client_-NKwAmvtBNqnFCGm5rFv9AGkiVShUem80nkRoy3GIco"

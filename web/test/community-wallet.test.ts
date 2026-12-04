@@ -137,7 +137,8 @@ it.each(['zh-Hant', 'zh-Hans', 'en', 'ja', 'ko'] as const)('top up opens Console
     const topUp = page.querySelector<HTMLAnchorElement>('.balance__cta')!;
     expect(topUp.textContent).toContain(t('wallet.topUp'));
     const pay = new URL(topUp.href);
-    expect(pay.origin + pay.pathname).toBe('https://console.harperharbor.com/pay/hearthroom');
+    expect(pay.origin + pay.pathname).toBe('https://console.arkolink.com/me/billing');
+    expect(pay.hash).toBe('#top-up');
     expect(pay.searchParams.get('back')).toBe(location.href);
     expect(topUp.target).toBe('_blank');
     expect(topUp.relList.contains('noopener')).toBe(true);

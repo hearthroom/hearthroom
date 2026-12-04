@@ -10,7 +10,7 @@ beforeEach(resetDb);
 describe('Harper-only service boundary',()=>{
  it('advertises only Harper and uses it by default',async()=>{
   const response=await SELF.fetch('https://c.test/v1/providers');
-  expect((await response.json() as any).providers).toEqual([{id:'harbor',name:'HarperHarbor'}]);
+  expect((await response.json() as any).providers).toEqual([{id:'harbor',name:'Arkolink'}]);
   expect(parseProvider(undefined)).toBe('harbor');
  });
  it('rejects retired identities rather than forwarding their tokens',async()=>{
