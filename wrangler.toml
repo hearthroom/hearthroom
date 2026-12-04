@@ -137,7 +137,7 @@ PROVIDER_API_BASE_HARBOR = "https://api.harperharbor.com"
 HARBOR_AUTHORIZATION_ORIGIN = "https://api.arkolink.com"
 # 開放 API（/open/v1、WS、審閱）分到 Arkolink 主機的百分比，0–100。權杖端點與 resource 不受影響，
 # 調回 0 就全部回 Harbor，不會登出任何人。逐步放大：10 → 讀回 → 100。
-ARKOLINK_OPEN_API_PERCENT = "10"
+ARKOLINK_OPEN_API_PERCENT = "50"
 # Hearthroom 在 Harbor 的固定 OAuth 客戶端（hearthroom 應用底下；公開識別，不是密鑰）。
 # 每個網域都用它登入，授權與建的卡才都歸 Hearthroom。新網域：在 Console 替它加回呼網址。
 HARBOR_CLIENT_ID = "hh_client_-NKwAmvtBNqnFCGm5rFv9AGkiVShUem80nkRoy3GIco"
