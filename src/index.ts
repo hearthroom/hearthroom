@@ -72,7 +72,7 @@ import { siteName } from "../shared/site-name";
 import { readTipLinks } from "../shared/tip-links";
 import { bodyLimit } from "hono/body-limit";
 import { authoringSource, copiesFor, workFor, worksFor } from "./card-sync";
-import { apiBaseOf as providerApiBase } from "./providers";
+import { openApiBaseOf } from "./providers";
 import { connectedMemberId } from './connections';
 import { saveMemberId } from './members';
 import { type Context, Hono } from "hono";
@@ -1458,7 +1458,7 @@ app.post('/v1/me/card-sync', () => {throw new HttpError(410,'service_retired')})
 app.get('/v1/me/card-copies/:roleId',async(c)=>{
  const member=await requireMember(c);const provider=providerOf(c);const bearer=c.req.header('Authorization')!.slice(7);
  // Ownership is checked by the upstream even for a card not registered in the community.
- const r=await fetch(`${providerApiBase(c.env,provider)}/open/v1/role/detail?roleId=${encodeURIComponent(c.req.param('roleId'))}`,{headers:{Authorization:`Bearer ${bearer}`},signal:AbortSignal.timeout(20000)});
+ const r=await fetch(`${openApiBaseOf(c.env,provider)}/open/v1/role/detail?roleId=${encodeURIComponent(c.req.param('roleId'))}`,{headers:{Authorization:`Bearer ${bearer}`},signal:AbortSignal.timeout(20000)});
  if(!r.ok)throw new HttpError(404,'card not found');const role=await r.json() as {accountNumId:number};
  if(role.accountNumId!==member.externalId)throw new HttpError(403,'not the author of this card');
  // A saved draft gets its works row only on first submission; the editor's chat test

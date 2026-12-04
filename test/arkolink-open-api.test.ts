@@ -64,9 +64,14 @@ describe('call sites', () => {
   const lines = Object.entries(sources).flatMap(([file, text]) =>
     text.split('\n').map((line, i) => ({ where: `${file.replace('../', '')}:${i + 1}`, line })));
 
-  it('never send OAuth requests to the open API host', () => {
-    const wrong = lines.filter(({ line }) => /openApiBaseOf\([^)]*\)[^\n]*\/oauth\//.test(line));
+  it('never send OAuth requests or the OAuth resource to the open API host', () => {
+    const wrong = lines.filter(({ line }) => /(openApiBaseOf|openApiOrigin|apiUrl)\(/.test(line) && /\/oauth\/|resource\s*:/.test(line));
     expect(wrong.map(w => w.where)).toEqual([]);
+  });
+
+  it('never import the issuer helper under another name, which would hide it from these checks', () => {
+    const aliased = lines.filter(({ line }) => /\b(open)?[aA]piBaseOf\s+as\s+\w+/.test(line));
+    expect(aliased.map(w => w.where)).toEqual([]);
   });
 
   it('never build an open API URL from the issuer', () => {
