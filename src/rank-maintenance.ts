@@ -1,6 +1,6 @@
 import type {Env} from './types';
 import type {RankZone} from '../shared/rank-honors';
-import {reviewEnabled} from './providers';
+import {openApiBaseOf,reviewEnabled} from './providers';
 import {REVIEW_ERA_START} from './card-reward';
 import {cardRewardTransport} from './card-reward-service';
 import {cohortOf,getsNov20OutageScoreExtension,heatFormulaOf,nov20RankExtension,rankScoreWindow,RANK_WINDOWS} from './rank-settlement';
@@ -20,11 +20,11 @@ export const RANK_CRON='23 16 * * *';
 export const RANK_RETRY_CRON='* * * * *';
 export const rankTransport={
  async heats(env:Env,windows:RequestWindow[]):Promise<((RequestWindow&{heat:number;complete:boolean})[]&{unavailable?:RequestWindow[]})>{
-  const r=await fetch(`${env.PROVIDER_API_BASE_HARBOR}/open/v1/role/heat/windows`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({windows}),signal:AbortSignal.timeout(10000)});
+  const r=await fetch(`${openApiBaseOf(env)}/open/v1/role/heat/windows`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({windows}),signal:AbortSignal.timeout(10000)});
   if(!r.ok)throw new Error('rank_heat_unavailable');const data=await r.json<{heat:unknown;unavailable?:RequestWindow[]}>();if(!Array.isArray(data.heat)||(data.unavailable!==undefined&&!Array.isArray(data.unavailable)))throw new Error('rank_heat_invalid');return Object.assign(data.heat,{unavailable:data.unavailable});
  },
  async pay(env:Env,token:string,input:Payment):Promise<{key:string;accountNo:number;amount:number}>{
-  const r=await fetch(`${env.PROVIDER_API_BASE_HARBOR}/open/v1/campaign-pools/leaderboard/payouts`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(input),signal:AbortSignal.timeout(10000)});
+  const r=await fetch(`${openApiBaseOf(env)}/open/v1/campaign-pools/leaderboard/payouts`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(input),signal:AbortSignal.timeout(10000)});
   if(!r.ok)throw new Error('rank_payment_pending');const result=await r.json<{key:string;accountNo:number;amount:number;poolKey?:string}>();if(result.poolKey!=='leaderboard')throw new Error('rank_payment_wrong_pool');return result;
  }
 };

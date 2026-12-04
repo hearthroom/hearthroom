@@ -1,3 +1,4 @@
+import { openApiBaseOf } from './providers';
 import { RETIRED_BADGES } from '../shared/community-badges';
 import type {Env} from './types';
 import {HttpError} from './types';
@@ -9,7 +10,7 @@ export const badgeStatsTransport={async read(env:Env,accounts:number[]):Promise<
  if(!env.HARBOR_BADGES_CLIENT_ID||!env.HARBOR_BADGES_CLIENT_SECRET)throw new Error('badge_stats_unconfigured');
  const tokenResponse=await fetch(`${env.PROVIDER_API_BASE_HARBOR}/oauth/token`,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({grant_type:'client_credentials',client_id:env.HARBOR_BADGES_CLIENT_ID,client_secret:env.HARBOR_BADGES_CLIENT_SECRET,scope:'community.badges.read'}),signal:AbortSignal.timeout(5000)});
  if(!tokenResponse.ok)throw new Error('badge_stats_token_unavailable');const token=await tokenResponse.json<{access_token?:string}>();if(!token.access_token)throw new Error('badge_stats_token_unavailable');
- const response=await fetch(`${env.PROVIDER_API_BASE_HARBOR}/open/v1/community/badges/metrics`,{method:'POST',headers:{Authorization:`Bearer ${token.access_token}`,'Content-Type':'application/json'},body:JSON.stringify({accountNos:accounts}),signal:AbortSignal.timeout(10000)});
+ const response=await fetch(`${openApiBaseOf(env)}/open/v1/community/badges/metrics`,{method:'POST',headers:{Authorization:`Bearer ${token.access_token}`,'Content-Type':'application/json'},body:JSON.stringify({accountNos:accounts}),signal:AbortSignal.timeout(10000)});
  if(!response.ok)throw new Error('badge_stats_unavailable');const result=await response.json<{items:BadgeStats[]}>();if(!Array.isArray(result.items))throw new Error('badge_stats_invalid');return result.items;
 }};
 export async function applyBadgeStats(env:Env,member:string,value:BadgeStats,now=Date.now(),refreshReceipt?:string):Promise<boolean>{

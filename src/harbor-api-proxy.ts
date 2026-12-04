@@ -1,7 +1,9 @@
 import { siteRootOf } from '../shared/site-hosts';
 import type { Env } from './types';
+import { openApiOrigin } from './providers';
 
 export const HARBOR_PROXY_PREFIX = '/hh-api';
+// OAuth（續期、撤銷）永遠打 Harbor issuer；其餘依 ARKOLINK_OPEN_API_PERCENT 分到 Arkolink（見 providers.ts）。
 const HARBOR_ORIGIN = 'https://api.harperharbor.com';
 export const PROXY_ROUTES = ['conversation', 'media', 'profile', 'wallet', 'oauth', 'other'] as const;
 export type ProxyRoute = typeof PROXY_ROUTES[number];
@@ -87,8 +89,8 @@ export async function proxyHarborApi(request: Request, env: Env): Promise<Respon
   }
   const upload = openingPageUploadBody(request, path);
   if (upload instanceof Response) return upload;
-  const target = new URL(HARBOR_ORIGIN);
   const review=reviewTarget(path);
+  const target = new URL(proxyRoute(path) === 'oauth' ? HARBOR_ORIGIN : openApiOrigin(env, HARBOR_ORIGIN));
   target.pathname = review?.path??path;
   target.search = incoming.search;
   // Only documented browser/public-API headers cross this boundary. Site cookies,

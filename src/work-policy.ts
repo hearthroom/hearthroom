@@ -1,7 +1,7 @@
 import { isPublicationRefusal, publicationRefusalDetail } from '../shared/publication-fields';
 import {assertPublicSource} from './test-accounts';
 import {type Env,HttpError} from './types';
-import {apiBaseOf,type ProviderId} from './providers';
+import { openApiBaseOf,type ProviderId } from './providers';
 import {hostingKey} from './hosting';
 import {bumpOp} from './ops-metrics';
 
@@ -42,7 +42,7 @@ export function parseWorkPolicyReceipt(value:string,source:string,work:string,op
 }
 async function call(env:Env,provider:ProviderId,source:string,suffix:string,body?:unknown,token?:string,preserveAuth=false):Promise<unknown|null>{
  const key=hostingKey(env,provider);if(!key)throw new HttpError(503,'hosting_unavailable');
- const response=await fetch(`${apiBaseOf(env,provider)}/open/v1/hosting/work-access/${encodeURIComponent(source)}${suffix}`,{
+ const response=await fetch(`${openApiBaseOf(env,provider)}/open/v1/hosting/work-access/${encodeURIComponent(source)}${suffix}`,{
   method:body===undefined?'GET':'POST',headers:{'X-Hosting-Key':key,...(token?{Authorization:`Bearer ${token}`}:{}) ,'Content-Type':'application/json'},
   ...(body===undefined?{}:{body:JSON.stringify(body)}),redirect:'manual',signal:AbortSignal.timeout(20000),
  });
@@ -71,7 +71,7 @@ export const workPolicyGateway={
   if(sources.length>200||new Set(sources).size!==sources.length)throw new HttpError(503,'visibility_read_budget_exceeded');
   const key=hostingKey(env,provider);if(!key)throw new HttpError(503,'visibility_provider_unavailable');
   try{
-   const response=await fetch(`${apiBaseOf(env,provider)}/open/v1/hosting/work-access/owner-batch`,{
+   const response=await fetch(`${openApiBaseOf(env,provider)}/open/v1/hosting/work-access/owner-batch`,{
     method:'POST',headers:{'X-Hosting-Key':key,Authorization:`Bearer ${token}`,'Content-Type':'application/json'},
     body:JSON.stringify({sourceRoleIds:sources}),redirect:'manual',signal:AbortSignal.timeout(20000),
    });

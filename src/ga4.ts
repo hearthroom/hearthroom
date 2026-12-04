@@ -6,7 +6,7 @@ import { siteRootOf } from "../shared/site-hosts";
 import { bumpOp } from "./ops-metrics";
 import type { Env } from "./types";
 import { requireMember } from "./members";
-import { apiBaseOf } from "./providers";
+import { openApiBaseOf } from "./providers";
 import { bodyLimit } from "hono/body-limit";
 
 export const analyticsRoutes = new Hono<{ Bindings: Env }>();
@@ -25,7 +25,7 @@ analyticsRoutes.post("/v1/analytics/signup", async c => {
   if (c.env.GA4_ENABLED !== "true" || c.req.header("Sec-GPC") === "1") return c.json({ first: false });
   const member = await requireMember(c);
   if(isQABrowser(c.env)||member.accountClass==='test')return c.json({first:false});
-  const response = await fetch(apiBaseOf(c.env, member.provider) + "/open/v1/me/referral", {
+  const response = await fetch(openApiBaseOf(c.env, member.provider) + "/open/v1/me/referral", {
     headers: { Authorization: c.req.header("Authorization")! }, signal: AbortSignal.timeout(3000),
   });
   if (!response.ok) return c.json({ first: false });

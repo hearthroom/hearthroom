@@ -16,7 +16,7 @@ import {prepareManagedPublication} from './work-publication';
 import {firstRegistrationStatement} from './quota';
 import { isTransferHeld } from './draft-transfer-gate';
 import { type Env, HttpError } from './types';
-import { apiBaseOf, type ProviderId } from './providers';
+import { apiBaseOf, openApiBaseOf, type ProviderId } from './providers';
 import { getCard, upsertCard } from './cards';
 import { projectCurrentWorkshopState } from './workshop-policy';
 import { adoptRetiredWork } from './card-sync';
@@ -48,7 +48,7 @@ export const hostGateway = {
  async seal(env:Env,token:string,roleId:string,workId:string,versionId:string,provider:ProviderId='harbor'):Promise<Receipt> {
   const key=hostingKey(env,provider);
   if(!key)throw new HttpError(503,'hosting_unavailable');
-  const res=await fetch(`${apiBaseOf(env,provider)}/open/v1/hosting/seal`,{
+  const res=await fetch(`${openApiBaseOf(env,provider)}/open/v1/hosting/seal`,{
    method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json','X-Hosting-Key':key},
    body:JSON.stringify({roleId,workId,versionId}),redirect:'manual',signal:AbortSignal.timeout(60000),
   });
@@ -74,7 +74,7 @@ export const hostGateway = {
   if(r.workId!==workId||r.versionId!==versionId||r.hostedRevisionId!==roleId)throw new HttpError(502,'hosting_receipt_invalid');return r as unknown as Receipt;
  },
  async read(env:Env,token:string,id:string,provider:ProviderId='harbor'):Promise<UpstreamRole>{
-  const res=await fetch(`${apiBaseOf(env,provider)}/open/v1/role/detail?roleId=${encodeURIComponent(id)}`,{
+  const res=await fetch(`${openApiBaseOf(env,provider)}/open/v1/role/detail?roleId=${encodeURIComponent(id)}`,{
    headers:{Authorization:`Bearer ${token}`},redirect:'manual',signal:AbortSignal.timeout(20000),
   });
   if(!res.ok)throw new HttpError(502,'hosting_read_failed');
@@ -298,7 +298,7 @@ export async function hostingDecision(db:D1Database,versionId:string){
 async function hostingCall(env:Env,provider:ProviderId,token:string,operation:string,body:unknown):Promise<Record<string,string>>{
  const key=hostingKey(env,provider);
   if(!key)throw new HttpError(503,'hosting_unavailable');
- const response=await fetch(`${apiBaseOf(env,provider)}/open/v1/hosting/${operation}`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'X-Hosting-Key':key,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'manual',signal:AbortSignal.timeout(60000)});
+ const response=await fetch(`${openApiBaseOf(env,provider)}/open/v1/hosting/${operation}`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'X-Hosting-Key':key,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'manual',signal:AbortSignal.timeout(60000)});
  if(!response.ok)throw new HttpError(502,'hosting_'+operation+'_failed');
  return await response.json() as Record<string,string>;
 }

@@ -1,7 +1,7 @@
 import { getCard } from './cards';
 import type { CommentCard } from './comments';
 import { hostingKey } from './hosting';
-import { apiBaseOf } from './providers';
+import { openApiBaseOf } from './providers';
 import { currentCardAccess } from './work-read';
 import { HttpError, type Env } from './types';
 
@@ -20,7 +20,7 @@ export const scoreGateway = {
     const key = hostingKey(env, 'harbor');
     if (!key) throw new HttpError(503, 'score_eligibility_unavailable');
     try {
-      const res = await fetch(`${apiBaseOf(env, 'harbor')}/open/v1/hosting/score-eligibility`, {
+      const res = await fetch(`${openApiBaseOf(env, 'harbor')}/open/v1/hosting/score-eligibility`, {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Hosting-Key': key, Authorization: `Bearer ${token}` },
         body: JSON.stringify({ roleId }), redirect: 'manual', signal: AbortSignal.timeout(7000),
       });

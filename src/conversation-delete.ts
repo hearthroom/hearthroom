@@ -1,14 +1,14 @@
 import {Hono} from 'hono';
 import {bodyLimit} from 'hono/body-limit';
 import {requireMember} from './members';
-import {apiBaseOf} from './providers';
+import { openApiBaseOf } from './providers';
 import {bindOwnedHistory} from './owned-history';
 import {HttpError,type Env} from './types';
 
 const valid=(v:unknown):v is string=>typeof v==='string'&&/^[A-Za-z0-9_-]{1,128}$/.test(v);
 const headers=(token:string)=>({Authorization:`Bearer ${token}`,'Content-Type':'application/json'});
 async function owned(env:Env,token:string,id:string):Promise<{roleId:string}|null>{
- const r=await fetch(`${apiBaseOf(env,'harbor')}/open/v1/conversation/owned?conversationId=${encodeURIComponent(id)}`,{headers:headers(token),cache:'no-store',signal:AbortSignal.timeout(12000)});
+ const r=await fetch(`${openApiBaseOf(env,'harbor')}/open/v1/conversation/owned?conversationId=${encodeURIComponent(id)}`,{headers:headers(token),cache:'no-store',signal:AbortSignal.timeout(12000)});
  if(r.status===404)return null;
  if(!r.ok)throw new HttpError(503,'conversation_delete_unavailable');
  const b=await r.json() as {roleId:string;conversationId:string};
@@ -16,7 +16,7 @@ async function owned(env:Env,token:string,id:string):Promise<{roleId:string}|nul
  return {roleId:b.roleId};
 }
 async function archives(env:Env,token:string,role:string):Promise<string[]>{
- const r=await fetch(`${apiBaseOf(env,'harbor')}/open/v1/conversation/archives?roleId=${encodeURIComponent(role)}`,{headers:headers(token),cache:'no-store',signal:AbortSignal.timeout(12000)});
+ const r=await fetch(`${openApiBaseOf(env,'harbor')}/open/v1/conversation/archives?roleId=${encodeURIComponent(role)}`,{headers:headers(token),cache:'no-store',signal:AbortSignal.timeout(12000)});
  if(!r.ok)throw new HttpError(503,'conversation_delete_unavailable');
  const b=await r.json() as {count:number;archives:{conversationId:string}[]};
  if(!Array.isArray(b.archives)||b.count!==b.archives.length||b.count>500||b.archives.some(v=>!valid(v.conversationId)))throw new HttpError(503,'conversation_delete_unavailable');
@@ -25,7 +25,7 @@ async function archives(env:Env,token:string,role:string):Promise<string[]>{
  return ids;
 }
 async function remove(env:Env,token:string,id:string):Promise<void>{
- const r=await fetch(`${apiBaseOf(env,'harbor')}/open/v1/conversation/delete`,{method:'POST',headers:headers(token),body:JSON.stringify({conversationId:id}),signal:AbortSignal.timeout(15000)});
+ const r=await fetch(`${openApiBaseOf(env,'harbor')}/open/v1/conversation/delete`,{method:'POST',headers:headers(token),body:JSON.stringify({conversationId:id}),signal:AbortSignal.timeout(15000)});
  if(!r.ok){const b=await r.json().catch(()=>({})) as {error?:string};throw new Error(r.status===409&&/busy|progress/.test(b.error??'')?'busy':'delete_failed');}
  // A 200 is intentionally also a no-op. Verify the owned read no longer exposes it.
  if(await conversationDeletion.owned(env,token,id))throw new Error('delete_failed');
