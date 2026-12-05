@@ -116,6 +116,39 @@ it('continues a cookie-derived first page when the client adds the redundant nsf
  expect(ids).toHaveLength(5);expect(new Set(ids).size).toBe(5);
 });
 
+it('continues a legacy regional heat cursor across an all/zh tie', async () => {
+ const {ids} = await fixture(6, ['heat-z-a','heat-all-a','heat-z-b','heat-all-b','heat-z-c','heat-en']);
+ await env.DB.prepare("UPDATE cards SET heat=7,talk_num=5,registered_at=1000,zone=CASE WHEN source_role_id LIKE 'heat-all-%' THEN 'all' WHEN source_role_id='heat-en' THEN 'en' ELSE 'zh' END").run();
+ const url = 'https://c.test/v1/cards?zone=zh&sort=hot&limit=2';
+ const source = {zone:'zh',allowNsfw:false,sort:'hot',limit:2,offset:0} as const;
+ const legacyDb = new Proxy(env.DB, {
+  get(target,key){
+   if(key==='prepare')return (sql:string)=>target.prepare(sql.replace('FROM cards c LEFT JOIN','FROM cards c INDEXED BY idx_cards_provider_zone LEFT JOIN'));
+   const value=Reflect.get(target,key);
+   return typeof value==='function'?value.bind(target):value;
+  },
+ });
+ const config = testEnv();
+ const legacy = await publicCandidates({...config,DB:legacyDb},{...source,provider:'harbor'},0);
+ const first = await publicCandidatePage(config,legacy,await publicPosition(config,url,0,false),{limit:2,offset:0,lang:'zh',allowNsfw:false},source);
+ expect(first.items.map(row=>row.sourceRoleId)).toEqual([ids[1],ids[3]]);
+ expect(first.nextCursor).toEqual(expect.any(String));
+ async function read(query:string){
+  const ctx=createExecutionContext();
+  const response=await worker.fetch(new Request(url+query),config,ctx);
+  await waitOnExecutionContext(ctx);
+  expect(response.status).toBe(200);
+  return response.json<{items:{sourceRoleId:string}[];hasNext:boolean;nextCursor:string;previousCursor:string}>();
+ }
+ const second=await read('&offset=2&cursor='+encodeURIComponent(first.nextCursor!));
+ expect(second.items.map(row=>row.sourceRoleId)).toEqual([ids[0],ids[2]]);
+ const third=await read('&offset=4&cursor='+encodeURIComponent(second.nextCursor));
+ expect(third.items.map(row=>row.sourceRoleId)).toEqual([ids[4]]);
+ expect(third.hasNext).toBe(false);
+ const previous=await read('&cursor='+encodeURIComponent(second.previousCursor));
+ expect(previous.items.map(row=>row.sourceRoleId)).toEqual([ids[1],ids[3]]);
+});
+
 it.each([true, false])('keeps an old author heat cursor across a complete tie (adult=%s)', async allowNsfw => {
  const { ids } = await fixture(5, ['heat-e','heat-d','heat-c','heat-b','heat-a']);
  await env.DB.prepare('UPDATE cards SET heat=7,talk_num=5,registered_at=1000').run();
