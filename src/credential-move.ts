@@ -9,7 +9,7 @@ import type { Env } from './types';
  * 這些人下一次自然續期就會換過去。
  *
  * 開關與速率由運營寫在 community_settings 的 credential_audience_batch（JSON），預設不存在＝關：
- *   {"enabled":true,"perMinute":50,"concurrency":1,"budget":50}
+ *   {"enabled":true,"perRun":50,"concurrency":1,"budget":50}
  * budget 是累計上限：做到這麼多筆就停，要放大就把它改大。暫停就是把 enabled 改成 false，不用部署。
  * 進度（游標、累計筆數、暫停原因）由這裡寫在 credential_audience_batch_state。
  *
@@ -18,24 +18,25 @@ import type { Env } from './types';
  * - 一輪的失敗率超過 2%（不含搶不到鎖、非固定客戶端）；
  * - 跟這次打開時相比：已換到 Arkolink 的 uncertain 變多、卡住超過 30 秒的認領變多
  *   （有一輪在換發途中被中止）、或自然續期的 denied 變多（有人被登出）。
- * 每輪最多跑 RUN_DEADLINE_MS 就不再取新列，留時間寫回進度；每分鐘的上限受單次執行的子請求額度限制。
+ * 每兩分鐘一輪；每輪最多跑 RUN_DEADLINE_MS 就不再取新列，留時間寫回進度；每輪的上限受單次執行的子請求額度限制。
  * Provider 端 refresh 失敗率由讀回盯，Worker 讀不到。
  */
-/** 每分鐘一次，跟 '* * * * *' 分開成另一支排程（wrangler.toml）。 */
-export const CREDENTIAL_MOVE_CRON = '*/1 * * * *';
+// 奇數分鐘各一輪，自己一支排程（wrangler.toml）。Cloudflare 會把觸發時間相同的排程併成一支：
+// 寫成「每 1 分鐘」會被併進 '* * * * *'，這裡永遠收不到（部署測試會擋）。
+export const CREDENTIAL_MOVE_CRON = '1-59/2 * * * *';
 const CONFIG_KEY = 'credential_audience_batch';
 const STATE_KEY = 'credential_audience_batch_state';
 /** 剛更新過的列先不碰：玩家可能正在用、或自然續期剛做完。 */
 const QUIET_MS = 5 * 60_000;
 // 一列約 3 次 D1 加 1 次供應商請求；D1 每次執行上限 1000 次查詢，100 列約 300 次，留足餘裕。
-const MAX_PER_MINUTE = 100;
+const MAX_PER_RUN = 100;
 const RUN_DEADLINE_MS = 20_000;
 /** 認領超過這麼久還沒放掉，就是換發途中被中止的（與自然續期的 REFRESH_CLAIM_MS 相同）。 */
 const STALE_CLAIM_MS = 30_000;
 const MAX_CONCURRENCY = 8;
 const MAX_FAILURE_RATE = 0.02;
 
-interface Config { enabled: boolean; perMinute: number; concurrency: number; budget: number }
+interface Config { enabled: boolean; perRun: number; concurrency: number; budget: number }
 interface Baseline { denied: number; movedUncertain: number; staleClaims: number }
 interface State { cursor: { updatedAt: number; generation: string }; processed: number; base: Baseline; paused?: string; pausedAt?: number }
 const FAILURES: ReadonlySet<MoveOutcome> = new Set(['invalid_grant', 'client_error', 'ambiguous', 'lost']);
@@ -53,7 +54,7 @@ async function readConfig(env: Env): Promise<Config | null> {
   if (!raw || raw.enabled !== true) return null;
   return {
     enabled: true,
-    perMinute: clampInt(raw.perMinute, 1, MAX_PER_MINUTE, 50),
+    perRun: clampInt(raw.perRun, 1, MAX_PER_RUN, 50),
     concurrency: clampInt(raw.concurrency, 1, MAX_CONCURRENCY, 1),
     budget: clampInt(raw.budget, 0, Number.MAX_SAFE_INTEGER, 0),
   };
@@ -96,7 +97,7 @@ export async function runCredentialMove(env: Env, now = Date.now(), deadlineMs =
     : current.denied > state.base.denied ? 'refresh_denied' : undefined;
   if (reasonBefore) { await pause(env, state, reasonBefore, now); return { outcomes: {}, paused: reasonBefore }; }
 
-  const limit = Math.min(config.perMinute, config.budget - state.processed);
+  const limit = Math.min(config.perRun, config.budget - state.processed);
   if (limit <= 0) { await writeJson(env, STATE_KEY, state, now); return { outcomes: {} }; }
   const { cursor } = state;
   const rows = (await env.DB.prepare(`SELECT * FROM account_credentials

@@ -5,7 +5,33 @@ import { readFileSync } from 'node:fs';
 test('deployed heat cron runs every ten minutes separately from existing maintenance', () => {
   const config = readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8');
   const crons = /^crons\s*=\s*(\[[^\n]+\])/m.exec(config)?.[1];
-  assert.deepEqual(JSON.parse(crons ?? '[]'), ['17 * * * *', '2-59/10 * * * *', '*/5 * * * *', '23 16 * * *', '* * * * *', '*/1 * * * *']);
+  assert.deepEqual(JSON.parse(crons ?? '[]'), ['17 * * * *', '2-59/10 * * * *', '*/5 * * * *', '23 16 * * *', '* * * * *', '1-59/2 * * * *']);
+});
+
+// Cloudflare runs one trigger per distinct schedule: two strings that fire at the same times
+// (for example '* * * * *' and '*/1 * * * *') become one trigger, and the handler only ever
+// sees the first string. Every cron in wrangler.toml must fire on a different set of times.
+function expandField(field, min, max) {
+  const values = new Set();
+  for (const part of field.split(',')) {
+    const [range, stepText] = part.split('/');
+    const step = stepText ? Number(stepText) : 1;
+    const [from, to] = range === '*' ? [min, max] : range.includes('-') ? range.split('-').map(Number) : [Number(range), stepText ? max : Number(range)];
+    for (let v = from; v <= to; v += step) values.add(v);
+  }
+  return [...values].sort((a, b) => a - b).join(',');
+}
+const schedule = (cron) => cron.split(/\s+/).map((field, i) => expandField(field, ...[[0, 59], [0, 23], [1, 31], [1, 12], [0, 6]][i])).join(' ');
+
+test('every cron trigger fires on its own set of times', () => {
+  const config = readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8');
+  const crons = JSON.parse(/^crons\s*=\s*(\[[^\n]+\])/m.exec(config)?.[1] ?? '[]');
+  assert.equal(schedule('*/1 * * * *'), schedule('* * * * *'));
+  const seen = new Map();
+  for (const cron of crons) {
+    assert.ok(!seen.has(schedule(cron)), `${cron} fires at the same times as ${seen.get(schedule(cron))}`);
+    seen.set(schedule(cron), cron);
+  }
 });
 
 test('Harbor proxy requests reach the Worker instead of the static SPA', () => {

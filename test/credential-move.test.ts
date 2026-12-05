@@ -54,7 +54,7 @@ it('does nothing until the batch is configured and enabled', async () => {
   const calls = provider();
   await credential(1, OLD);
   expect(await runCredentialMove(batchEnv(), NOW)).toBeNull();
-  await configure({ enabled: false, perMinute: 50, concurrency: 1, budget: 50 });
+  await configure({ enabled: false, perRun: 50, concurrency: 1, budget: 50 });
   expect(await runCredentialMove(batchEnv(), NOW)).toBeNull();
   expect(calls).toEqual([]);
   expect((await row(1)).audience).toBe('harbor');
@@ -63,7 +63,7 @@ it('does nothing until the batch is configured and enabled', async () => {
 it('waits while the site still refreshes sign-ins at Harbor', async () => {
   const calls = provider();
   await credential(1, OLD);
-  await configure({ enabled: true, perMinute: 50, concurrency: 1, budget: 50 });
+  await configure({ enabled: true, perRun: 50, concurrency: 1, budget: 50 });
   await runCredentialMove(batchEnv({ CREDENTIAL_AUDIENCE_TARGET: 'harbor' }), NOW);
   expect(calls).toEqual([]);
 });
@@ -71,7 +71,7 @@ it('waits while the site still refreshes sign-ins at Harbor', async () => {
 it('moves the oldest sign-ins first at the configured rate and stops at the budget', async () => {
   const calls = provider();
   for (let id = 1; id <= 5; id++) await credential(id, OLD + id);
-  await configure({ enabled: true, perMinute: 2, concurrency: 1, budget: 3 });
+  await configure({ enabled: true, perRun: 2, concurrency: 1, budget: 3 });
   expect((await runCredentialMove(batchEnv(), NOW))?.outcomes).toEqual({ moved: 2 });
   expect(calls.map(c => [c.host, c.resource, c.token])).toEqual([
     [ARKOLINK, ARKOLINK + '/open/v1', 'refresh-1'], [ARKOLINK, ARKOLINK + '/open/v1', 'refresh-2']]);
@@ -95,7 +95,7 @@ it('skips claimed, in-use, recently updated, moved and other-client sign-ins wit
   // A valid access token means the player is using it; natural refresh moves them later.
   await credential(7, OLD + 4, { expiresAt: NOW + 600_000 });
   await credential(6, OLD + 6);
-  await configure({ enabled: true, perMinute: 2, concurrency: 1, budget: 50 });
+  await configure({ enabled: true, perRun: 2, concurrency: 1, budget: 50 });
   expect((await runCredentialMove(batchEnv(), NOW))?.outcomes).toEqual({ other_client: 1, moved: 1 });
   expect(calls.map(c => c.token)).toEqual(['refresh-6']);
   // The other-client row is passed over, not retried at the head of every run: the next
@@ -109,7 +109,7 @@ it('leaves a refused sign-in exactly as it was', async () => {
   provider(() => Response.json({ error: 'invalid_grant' }, { status: 400 }));
   await credential(1, OLD);
   const before = await row(1);
-  await configure({ enabled: true, perMinute: 50, concurrency: 1, budget: 50 });
+  await configure({ enabled: true, perRun: 50, concurrency: 1, budget: 50 });
   const run = await runCredentialMove(batchEnv(), NOW);
   expect(run?.outcomes).toEqual({ invalid_grant: 1 });
   expect(await row(1)).toEqual(before);
@@ -122,11 +122,11 @@ it('pauses on a refusal rate above 2% and keeps every row', async () => {
   let n = 0;
   provider((token) => ++n === 3 ? Response.json({ error: 'invalid_client' }, { status: 401 }) : Response.json({ access_token: `a-${token}`, refresh_token: `r-${token}`, expires_in: 3600 }));
   for (let id = 1; id <= 10; id++) await credential(id, OLD + id);
-  await configure({ enabled: true, perMinute: 10, concurrency: 2, budget: 50 });
+  await configure({ enabled: true, perRun: 10, concurrency: 2, budget: 50 });
   const run = await runCredentialMove(batchEnv(), NOW);
   expect(run?.outcomes).toEqual({ moved: 9, client_error: 1 });
   expect(run?.paused).toBe('failure_rate');
-  expect(await config()).toMatchObject({ enabled: false, perMinute: 10, concurrency: 2, budget: 50 });
+  expect(await config()).toMatchObject({ enabled: false, perRun: 10, concurrency: 2, budget: 50 });
   const rows = (await env.DB.prepare("SELECT audience, state, refresh_started FROM account_credentials").all<any>()).results;
   expect(rows.filter(r => r.state === 'active' && r.refresh_started === null)).toHaveLength(10);
 });
@@ -134,7 +134,7 @@ it('pauses on a refusal rate above 2% and keeps every row', async () => {
 it('stops at the first move that got no answer', async () => {
   const calls = provider((token) => { if (token === 'refresh-2') throw new TypeError('network unavailable'); return Response.json({ access_token: 'a', refresh_token: 'r', expires_in: 3600 }); });
   for (let id = 1; id <= 4; id++) await credential(id, OLD + id);
-  await configure({ enabled: true, perMinute: 4, concurrency: 1, budget: 50 });
+  await configure({ enabled: true, perRun: 4, concurrency: 1, budget: 50 });
   const run = await runCredentialMove(batchEnv(), NOW);
   expect(run).toEqual({ outcomes: { moved: 1, ambiguous: 1 }, paused: 'ambiguous' });
   expect(calls.map(c => c.token)).toEqual(['refresh-1', 'refresh-2']);
@@ -147,7 +147,7 @@ it('stops at the first move that got no answer', async () => {
 it('treats a gateway error as a move that may have happened and stops', async () => {
   provider((token) => token === 'refresh-2' ? new Response('bad gateway', { status: 502 }) : Response.json({ access_token: 'a', refresh_token: 'r', expires_in: 3600 }));
   for (let id = 1; id <= 3; id++) await credential(id, OLD + id);
-  await configure({ enabled: true, perMinute: 3, concurrency: 1, budget: 50 });
+  await configure({ enabled: true, perRun: 3, concurrency: 1, budget: 50 });
   expect(await runCredentialMove(batchEnv(), NOW)).toEqual({ outcomes: { moved: 1, ambiguous: 1 }, paused: 'ambiguous' });
   expect(await row(2)).toMatchObject({ state: 'active', audience: 'harbor', refresh_started: null });
 });
@@ -155,7 +155,7 @@ it('treats a gateway error as a move that may have happened and stops', async ()
 it('stops taking rows at the run deadline and resumes where it stopped', async () => {
   const calls = provider();
   for (let id = 1; id <= 3; id++) await credential(id, OLD + id);
-  await configure({ enabled: true, perMinute: 3, concurrency: 1, budget: 50 });
+  await configure({ enabled: true, perRun: 3, concurrency: 1, budget: 50 });
   expect((await runCredentialMove(batchEnv(), NOW, 0))?.outcomes).toEqual({});
   expect((await runCredentialMove(batchEnv(), NOW))?.outcomes).toEqual({ moved: 3 });
   expect(calls.map(c => c.token)).toEqual(['refresh-1', 'refresh-2', 'refresh-3']);
@@ -165,7 +165,7 @@ it('pauses when sign-ins get stuck mid-refresh, compared with when it was enable
   provider();
   await credential(1, OLD + 1);
   await credential(8, OLD, { claimed: NOW - 120_000 });
-  await configure({ enabled: true, perMinute: 50, concurrency: 1, budget: 50 });
+  await configure({ enabled: true, perRun: 50, concurrency: 1, budget: 50 });
   expect((await runCredentialMove(batchEnv(), NOW))?.paused).toBeUndefined();
   await credential(9, OLD, { claimed: NOW - 60_000 });
   expect((await runCredentialMove(batchEnv(), NOW))?.paused).toBe('stale_claim');
@@ -176,14 +176,14 @@ it('pauses when a moved sign-in turns uncertain or natural refresh starts denyin
   await credential(1, OLD + 1);
   await credential(2, OLD + 2);
   await credential(8, OLD, { audience: 'arkolink', state: 'uncertain' });
-  await configure({ enabled: true, perMinute: 1, concurrency: 1, budget: 50 });
+  await configure({ enabled: true, perRun: 1, concurrency: 1, budget: 50 });
   // Uncertain rows from before the batch was enabled do not stop it.
   expect((await runCredentialMove(batchEnv(), NOW))?.outcomes).toEqual({ moved: 1 });
   await credential(9, OLD, { audience: 'arkolink', state: 'uncertain' });
   expect((await runCredentialMove(batchEnv(), NOW))?.paused).toBe('moved_uncertain');
 
   await env.DB.prepare("DELETE FROM account_credentials WHERE external_id IN ('8','9')").run();
-  await configure({ enabled: true, perMinute: 50, concurrency: 1, budget: 50 });
+  await configure({ enabled: true, perRun: 50, concurrency: 1, budget: 50 });
   await env.DB.prepare("INSERT INTO account_auth_metrics(operation,provider,outcome,value) VALUES('refresh','harbor','denied',4) ON CONFLICT DO UPDATE SET value=4").run();
   expect((await runCredentialMove(batchEnv(), NOW))?.paused).toBeUndefined();
   await env.DB.prepare("UPDATE account_auth_metrics SET value=5 WHERE operation='refresh' AND provider='harbor' AND outcome='denied'").run();
@@ -204,7 +204,7 @@ it('skips a sign-in that natural refresh claimed after the batch picked it', asy
 it('runs on its own schedule and not on the shared minute schedule', async () => {
   const calls = provider();
   await credential(1, OLD);
-  await configure({ enabled: true, perMinute: 50, concurrency: 1, budget: 50 });
+  await configure({ enabled: true, perRun: 50, concurrency: 1, budget: 50 });
   const tick = async (cron: string) => {
     const pending: Promise<unknown>[] = [];
     await worker.scheduled({ cron, scheduledTime: NOW, noRetry() {} } as ScheduledController, batchEnv(),

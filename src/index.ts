@@ -3490,7 +3490,7 @@ export default {
     try { if ((await readMaintenance(cronEnv.DB)).enabled) return; }
     catch { console.warn("Maintenance status unavailable; scheduled work held"); return; }
     // 品牌遷移的批次換發：開關在 community_settings，預設關（credential-move.ts）。自己一支排程，
-    // D1 每次執行 1000 次查詢的額度不跟每分鐘那支的其他工作分。
+    // D1 每次執行 1000 次查詢的額度不跟每分鐘那支的其他工作分；排程字串的限制見 CREDENTIAL_MOVE_CRON。
     if(event.cron===CREDENTIAL_MOVE_CRON){
       run(runCredentialMove(cronEnv,event.scheduledTime).catch(()=>{console.warn('Credential audience batch unavailable');}));
       finish();
