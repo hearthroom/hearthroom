@@ -161,14 +161,53 @@ it('stops taking rows at the run deadline and resumes where it stopped', async (
   expect(calls.map(c => c.token)).toEqual(['refresh-1', 'refresh-2', 'refresh-3']);
 });
 
-it('pauses when sign-ins get stuck mid-refresh, compared with when it was enabled', async () => {
+it('keeps going when natural refresh leaves sign-ins stuck mid-refresh', async () => {
+  // A player's own refresh that dies halfway leaves a claim behind; that happens a few times a
+  // day without the batch and is no sign that the batch was cut off.
   provider();
   await credential(1, OLD + 1);
+  await credential(2, OLD + 2);
   await credential(8, OLD, { claimed: NOW - 120_000 });
-  await configure({ enabled: true, perRun: 50, concurrency: 1, budget: 50 });
+  await configure({ enabled: true, perRun: 1, concurrency: 1, budget: 50 });
   expect((await runCredentialMove(batchEnv(), NOW))?.paused).toBeUndefined();
   await credential(9, OLD, { claimed: NOW - 60_000 });
-  expect((await runCredentialMove(batchEnv(), NOW))?.paused).toBe('stale_claim');
+  expect(await runCredentialMove(batchEnv(), NOW)).toEqual({ outcomes: { moved: 1 } });
+});
+
+it('marks each run while it works and stops after a run that was cut off', async () => {
+  let during: any;
+  const calls = provider(async (token) => {
+    during = await state();
+    return Response.json({ access_token: `a-${token}`, refresh_token: `r-${token}`, expires_in: 3600 });
+  });
+  await credential(1, OLD + 1);
+  await credential(2, OLD + 2);
+  await configure({ enabled: true, perRun: 1, concurrency: 1, budget: 50 });
+  expect((await runCredentialMove(batchEnv(), NOW))?.outcomes).toEqual({ moved: 1 });
+  expect(during.running).toBe(NOW);
+  expect((await state()).running).toBeUndefined();
+
+  // A run that never finished leaves its mark: the next run stops before touching anything.
+  await env.DB.prepare("UPDATE community_settings SET value=json_set(value,'$.running',?) WHERE key='credential_audience_batch_state'").bind(NOW).run();
+  expect(await runCredentialMove(batchEnv(), NOW + 120_000)).toEqual({ outcomes: {}, paused: 'interrupted' });
+  expect(calls).toHaveLength(1);
+  expect((await config()).enabled).toBe(false);
+  expect(await state()).toMatchObject({ paused: 'interrupted' });
+  expect((await state()).running).toBeUndefined();
+
+  // Switching it back on starts clean.
+  await configure({ enabled: true, perRun: 1, concurrency: 1, budget: 50 });
+  expect((await runCredentialMove(batchEnv(), NOW + 240_000))?.outcomes).toEqual({ moved: 1 });
+});
+
+it('does not mark a run that has nothing left in its budget', async () => {
+  provider();
+  await credential(1, OLD);
+  await configure({ enabled: true, perRun: 1, concurrency: 1, budget: 1 });
+  await runCredentialMove(batchEnv(), NOW);
+  await runCredentialMove(batchEnv(), NOW + 120_000);
+  expect((await state()).running).toBeUndefined();
+  expect((await state()).paused).toBeUndefined();
 });
 
 it('pauses when a moved sign-in turns uncertain or natural refresh starts denying', async () => {
