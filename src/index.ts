@@ -36,6 +36,7 @@ import { bumpOp, bumpHarborProxy } from './ops-metrics';
 import { bindMetricsDb, flushMetricsWithRetry, parseMetricsFlushMs } from './metrics-buffer';
 import { HARBOR_PROXY_PREFIX, proxyHarborApi } from './harbor-api-proxy';
 import { accountAuthRoutes, accountAuthMaintenance, canReadSiteSession, siteSessionCookie, syncNickname } from './account-auth';
+import { runCredentialMove } from './credential-move';
 import { snapshot } from './snapshot-cache';
 import { readCardQuality } from './card-quality';
 import { backfillCardQualityLengths } from './card-quality-backfill';
@@ -3512,6 +3513,8 @@ export default {
       if(phase===1)run(badgeRewardMaintenance(cronEnv,event.scheduledTime).catch(async()=>{console.warn('Badge reward retry unavailable');await bumpOp(cronEnv.DB,'badge_reward','payout','error');}));
       // 工坊同步每分鐘拉一批（作者開關、發布、隱藏要盡快出現在卡片頁）；跟排行各自 waitUntil、各自接錯，互不阻擋。
       // 只在這裡拉，每小時那輪不再拉，同一分鐘不會有兩輪重疊。
+      // 品牌遷移的批次換發：開關在 community_settings，預設關（credential-move.ts）。
+      run(runCredentialMove(cronEnv,event.scheduledTime).catch(()=>{console.warn('Credential audience batch unavailable');}));
       run(drainProviderWorkshopOutbox(cronEnv,'harbor',WORKSHOP_OUTBOX_MINUTE_BATCH).then((r)=>(r.applied>0?dispatchPush(cronEnv):0)).catch(()=>{console.warn('Workshop outbox sync unavailable');}));
       finish();
       return;
