@@ -310,7 +310,8 @@ async function credentialStatements(env:Env,provider:ProviderId,externalId:numbe
   const gate=guard?` AND EXISTS(SELECT 1 FROM account_auth_attempts WHERE state_hash=? AND phase=? AND expires_at>?)${guard.session?' AND EXISTS(SELECT 1 FROM account_sessions WHERE token_hash=? AND member_id=? AND expires_at>?)':''}`:'';
   const gateArgs=guard?[guard.attempt.state_hash,guard.phase??'confirm',Date.now(),...(guard.session?[guard.session.token_hash,guard.session.member_id,Date.now()]:[])]:[];
   // A NOT NULL failure rolls the whole link+promotion transaction back when a concurrent grant won.
-  statements.push(env.DB.prepare(`INSERT INTO account_credentials VALUES(?,?,
+  // Columns are named so a later column (with a default) can be added before this code ships.
+  statements.push(env.DB.prepare(`INSERT INTO account_credentials(provider,external_id,generation,payload,state,expires_at,refresh_started,updated_at) VALUES(?,?,
     CASE WHEN COALESCE((SELECT generation FROM account_credentials WHERE provider=? AND external_id=?),'')=?${gate} THEN ? ELSE NULL END,
     ?,'active',?,NULL,?) ON CONFLICT(provider,external_id) DO UPDATE SET generation=excluded.generation,payload=excluded.payload,state='active',expires_at=excluded.expires_at,refresh_started=NULL,updated_at=excluded.updated_at`)
     .bind(provider,id,provider,id,old?.generation??'',...gateArgs,generation,await sealAuth(env,credentialPurpose(provider,id,generation),pair),pair.expiresAt,Date.now()));

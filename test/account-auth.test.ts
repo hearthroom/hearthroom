@@ -702,3 +702,14 @@ it('never replaces a manually chosen CN region when completing another login flo
  const metrics=await(await worker.fetch(new Request(origin+'/metrics'),authEnv(),context)).text();
  expect(metrics).toContain('hearthroom_country_region_operations_total{operation="initialize",outcome="success"} 1');
 });
+
+// D1 migrations can land before the Worker that uses them. Storing a sign-in must keep
+// working when the credentials table gains a column with a default.
+it('stores sign-ins after the credentials table gains a column',async()=>{
+  providers();
+  await env.DB.prepare("ALTER TABLE account_credentials ADD COLUMN later_column TEXT NOT NULL DEFAULT 'x'").run();
+  await login('harbor',22);
+  await expire();
+  expect((await request('token',{provider:'harbor'})).status).toBe(200);
+  expect(await env.DB.prepare("SELECT state, later_column FROM account_credentials WHERE provider='harbor'").first()).toEqual({state:'active',later_column:'x'});
+});
