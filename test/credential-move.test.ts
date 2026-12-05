@@ -16,9 +16,10 @@ const batchEnv = (extra: Record<string, string> = {}) => ({ ...env,
   AUTH_KEYRING: JSON.stringify({ active: 'test', keys: { test: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' } }),
   HARBOR_CLIENT_ID: FIXED, CREDENTIAL_AUDIENCE_TARGET: 'arkolink', ...extra }) as any;
 
-async function credential(id: number, updatedAt: number, options: { clientId?: string; audience?: string; state?: string; claimed?: number } = {}) {
+async function credential(id: number, updatedAt: number, options: { clientId?: string; audience?: string; state?: string; claimed?: number; expiresAt?: number } = {}) {
   const generation = `gen-${String(id).padStart(4, '0')}`;
-  const pair = { accessToken: `access-${id}`, refreshToken: `refresh-${id}`, clientId: options.clientId ?? FIXED, expiresAt: NOW + 600_000 };
+  // Idle sign-ins: the access token has expired, so nobody is using this credential right now.
+  const pair = { accessToken: `access-${id}`, refreshToken: `refresh-${id}`, clientId: options.clientId ?? FIXED, expiresAt: options.expiresAt ?? NOW - 1000 };
   await env.DB.prepare(`INSERT INTO account_credentials(provider,external_id,generation,payload,state,expires_at,refresh_started,updated_at,audience)
     VALUES('harbor',?,?,?,?,?,?,?,?)`).bind(String(id), generation, await sealAuth(batchEnv(), `credential:harbor:${id}:${generation}`, pair),
     options.state ?? 'active', pair.expiresAt, options.claimed ?? null, updatedAt, options.audience ?? 'harbor').run();
@@ -83,13 +84,15 @@ it('moves the oldest sign-ins first at the configured rate and stops at the budg
   expect(await state()).toMatchObject({ processed: 3 });
 });
 
-it('skips claimed, recently updated, moved and other-client sign-ins without blocking the queue', async () => {
+it('skips claimed, in-use, recently updated, moved and other-client sign-ins without blocking the queue', async () => {
   const calls = provider();
   await credential(1, OLD + 1, { clientId: 'old-dynamic-client' });
   await credential(2, OLD + 2, { claimed: NOW - 1000 });
   await credential(3, OLD + 3, { audience: 'arkolink' });
   await credential(4, NOW - 60_000);
   await credential(5, OLD + 5, { state: 'uncertain' });
+  // A valid access token means the player is using it; natural refresh moves them later.
+  await credential(7, OLD + 4, { expiresAt: NOW + 600_000 });
   await credential(6, OLD + 6);
   await configure({ enabled: true, perMinute: 2, concurrency: 1, budget: 50 });
   expect((await runCredentialMove(batchEnv(), NOW))?.outcomes).toEqual({ other_client: 1, moved: 1 });
@@ -114,13 +117,13 @@ it('leaves a refused sign-in exactly as it was', async () => {
   expect((await config()).enabled).toBe(false);
 });
 
-it('pauses on a provider error rate above 2% and keeps every row', async () => {
+it('pauses on a refusal rate above 2% and keeps every row', async () => {
   let n = 0;
-  provider((token) => ++n === 3 ? new Response('busy', { status: 503 }) : Response.json({ access_token: `a-${token}`, refresh_token: `r-${token}`, expires_in: 3600 }));
+  provider((token) => ++n === 3 ? Response.json({ error: 'invalid_client' }, { status: 401 }) : Response.json({ access_token: `a-${token}`, refresh_token: `r-${token}`, expires_in: 3600 }));
   for (let id = 1; id <= 10; id++) await credential(id, OLD + id);
   await configure({ enabled: true, perMinute: 10, concurrency: 2, budget: 50 });
   const run = await runCredentialMove(batchEnv(), NOW);
-  expect(run?.outcomes).toEqual({ moved: 9, server_error: 1 });
+  expect(run?.outcomes).toEqual({ moved: 9, client_error: 1 });
   expect(run?.paused).toBe('failure_rate');
   expect(await config()).toMatchObject({ enabled: false, perMinute: 10, concurrency: 2, budget: 50 });
   const rows = (await env.DB.prepare("SELECT audience, state, refresh_started FROM account_credentials").all<any>()).results;
@@ -140,14 +143,45 @@ it('stops at the first move that got no answer', async () => {
   expect(await runCredentialMove(batchEnv(), NOW)).toBeNull();
 });
 
+it('treats a gateway error as a move that may have happened and stops', async () => {
+  provider((token) => token === 'refresh-2' ? new Response('bad gateway', { status: 502 }) : Response.json({ access_token: 'a', refresh_token: 'r', expires_in: 3600 }));
+  for (let id = 1; id <= 3; id++) await credential(id, OLD + id);
+  await configure({ enabled: true, perMinute: 3, concurrency: 1, budget: 50 });
+  expect(await runCredentialMove(batchEnv(), NOW)).toEqual({ outcomes: { moved: 1, ambiguous: 1 }, paused: 'ambiguous' });
+  expect(await row(2)).toMatchObject({ state: 'active', audience: 'harbor', refresh_started: null });
+});
+
+it('stops taking rows at the run deadline and resumes where it stopped', async () => {
+  const calls = provider();
+  for (let id = 1; id <= 3; id++) await credential(id, OLD + id);
+  await configure({ enabled: true, perMinute: 3, concurrency: 1, budget: 50 });
+  expect((await runCredentialMove(batchEnv(), NOW, 0))?.outcomes).toEqual({});
+  expect((await runCredentialMove(batchEnv(), NOW))?.outcomes).toEqual({ moved: 3 });
+  expect(calls.map(c => c.token)).toEqual(['refresh-1', 'refresh-2', 'refresh-3']);
+});
+
+it('pauses when sign-ins get stuck mid-refresh, compared with when it was enabled', async () => {
+  provider();
+  await credential(1, OLD + 1);
+  await credential(8, OLD, { claimed: NOW - 120_000 });
+  await configure({ enabled: true, perMinute: 50, concurrency: 1, budget: 50 });
+  expect((await runCredentialMove(batchEnv(), NOW))?.paused).toBeUndefined();
+  await credential(9, OLD, { claimed: NOW - 60_000 });
+  expect((await runCredentialMove(batchEnv(), NOW))?.paused).toBe('stale_claim');
+});
+
 it('pauses when a moved sign-in turns uncertain or natural refresh starts denying', async () => {
   provider();
-  await credential(1, OLD);
-  await configure({ enabled: true, perMinute: 50, concurrency: 1, budget: 50 });
+  await credential(1, OLD + 1);
+  await credential(2, OLD + 2);
+  await credential(8, OLD, { audience: 'arkolink', state: 'uncertain' });
+  await configure({ enabled: true, perMinute: 1, concurrency: 1, budget: 50 });
+  // Uncertain rows from before the batch was enabled do not stop it.
+  expect((await runCredentialMove(batchEnv(), NOW))?.outcomes).toEqual({ moved: 1 });
   await credential(9, OLD, { audience: 'arkolink', state: 'uncertain' });
   expect((await runCredentialMove(batchEnv(), NOW))?.paused).toBe('moved_uncertain');
 
-  await env.DB.prepare("DELETE FROM account_credentials WHERE external_id='9'").run();
+  await env.DB.prepare("DELETE FROM account_credentials WHERE external_id IN ('8','9')").run();
   await configure({ enabled: true, perMinute: 50, concurrency: 1, budget: 50 });
   await env.DB.prepare("INSERT INTO account_auth_metrics(operation,provider,outcome,value) VALUES('refresh','harbor','denied',4) ON CONFLICT DO UPDATE SET value=4").run();
   expect((await runCredentialMove(batchEnv(), NOW))?.paused).toBeUndefined();
