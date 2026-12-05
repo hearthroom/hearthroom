@@ -921,6 +921,15 @@
       "host",
       "shell"
     ],
+    "standardHeader": {
+      "headerExtra": {
+        "selector": "[data-slot=\"header-extra\"]",
+        "within": ".topTabbar .header-box",
+        "after": "[data-lt=\"title\"]",
+        "before": "[data-lt=\"header-actions\"]",
+        "preservedAcrossUpdates": true
+      }
+    },
     "legacySelectorsAlsoPresent": [
       ".mes",
       ".mes_text",
@@ -1627,5 +1636,5 @@
       ]
     }
   },
-  "stageCommit": "f9fd9343e72d330e2aafce886437d4d1179b01ea"
+  "stageCommit": "478da132a4efdd99f90b8141be7461e4a572f75a"
 }
