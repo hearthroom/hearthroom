@@ -826,7 +826,7 @@ function movableClient(env:Env,provider:ProviderId,clientId:string):boolean{
   return fixed!==''&&clientId===fixed;
 }
 /** 批次換發一筆的結果；分類見 credential-move.ts。 */
-export type MoveOutcome='moved'|'other_client'|'busy'|'lost'|'invalid_grant'|'client_error'|'server_error'|'ambiguous';
+export type MoveOutcome='moved'|'other_client'|'busy'|'lost'|'invalid_grant'|'client_error'|'ambiguous';
 /**
  * 批次換發：把一份還在 Harbor audience 的登入提早換到 Arkolink。跟自然續期用同一把認領鎖，搶不到就跳過，
  * 不會兩邊同時拿同一顆 refresh token 去換（那會觸發重放撤族）。失敗一律放鎖、原列不動，留給自然續期；
@@ -843,7 +843,9 @@ export async function moveCredentialAudience(env:Env,row:Credential):Promise<Mov
   try{next=await exchange(env,'harbor',pair.clientId,{grant_type:'refresh_token',refresh_token:pair.refreshToken},'arkolink');}
   catch(e){
     await release();
-    if(e instanceof ProviderAnswerError)return e.answer==='none'||e.answer==='body'?'ambiguous':e.answer==='server'?'server_error':'client_error';
+    // 只有明確的拒絕（invalid_grant、其他 4xx）確定沒用掉 refresh token。5xx 可能是閘道在供應商提交之後才失敗，
+    // 跟沒拿到回應一樣當成 ambiguous。
+    if(e instanceof ProviderAnswerError)return e.answer==='client'?'client_error':'ambiguous';
     if(e instanceof HttpError&&e.status===401)return 'invalid_grant';
     return 'ambiguous';
   }
