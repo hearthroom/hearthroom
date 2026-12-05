@@ -36,6 +36,7 @@ it('every configured landing sends the original campaign and saves the referral'
         'bh-dnd-trpg-actions-20261113', 'bh-dnd-ai-start-20261118', 'bh-dnd-trpg-explore-20261126',
         'bh-60603-dnd-20261201', 'cabin-dnd-actions-20261113', 'vocus-dnd-actions-20261113',
         'bh-hut-dnd-20261201', 'vc-dnd-20261201',
+        'bh-2206-dnd-update-20261206',
       ].includes(code) ? 'H2DG5Q6Y'
       : code === 'bh-72822-feixiao-20261202' ? 'R8P7JNNH'
       : code === 'bh-74604-endfield-20261203' ? 'PD9GXFUC'
@@ -62,6 +63,8 @@ it.each([
   ['vc-starter-20261203', '94A9H94Z', 'vc-starter-20261203', 'vocus', 'blog', '/'],
   ['bh-31066-honkai3-20261204', 'XSQ2BTYU', 'bh-31066-honkai3-20261204', 'bahamut', 'forum', '/cards/_'],
   ['bh-9009-fate-pool-20261205', 'UVTEJ3N6', 'bh-9009-fate-pool-20261205', 'bahamut', 'forum', '/cards/_'],
+  ['bh-2206-dnd-update-20261206', 'H2DG5Q6Y', 'bh-2206-dnd-update-20261206', 'bahamut', 'forum', '/cards/_'],
+  ['bh-44201-dal-shiori-20261206', '94A9H94Z', 'bh-44201-dal-shiori-20261206', 'bahamut', 'forum', '/cards/_'],
   // Each platform owns the traffic for its own year-end links.
   ['bh-hut-fate-20261201', 'UVTEJ3N6', 'bh-hut-fate-20261201', 'bahamut', 'cabin', '/cards/_'],
   ['vc-fate-20261201', 'UVTEJ3N6', 'vc-fate-20261201', 'vocus', 'blog', '/cards/_'],

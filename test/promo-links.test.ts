@@ -93,6 +93,7 @@ it('all configured targets are safe local landings with attribution', () => {
         'bh-dnd-trpg-actions-20261113', 'bh-dnd-ai-start-20261118', 'bh-dnd-trpg-explore-20261126',
         'bh-60603-dnd-20261201', 'cabin-dnd-actions-20261113', 'vocus-dnd-actions-20261113',
         'bh-hut-dnd-20261201', 'vc-dnd-20261201',
+        'bh-2206-dnd-update-20261206',
       ].includes(code) ? 'H2DG5Q6Y'
       : code === 'bh-72822-feixiao-20261202' ? 'R8P7JNNH'
       : code === 'bh-74604-endfield-20261203' ? 'PD9GXFUC'
@@ -153,6 +154,8 @@ it.each([
   ['vc-starter-20261203', '/', '94A9H94Z', 'vocus', 'blog'],
   ['bh-31066-honkai3-20261204', '/cards/102871', 'XSQ2BTYU', 'bahamut', 'forum'],
   ['bh-9009-fate-pool-20261205', '/cards/100376', 'UVTEJ3N6', 'bahamut', 'forum'],
+  ['bh-2206-dnd-update-20261206', '/cards/100192', 'H2DG5Q6Y', 'bahamut', 'forum'],
+  ['bh-44201-dal-shiori-20261206', '/cards/100194', '94A9H94Z', 'bahamut', 'forum'],
 ])('serves the approved promotion short link %s for GET and HEAD', async (code, path, ref, source, medium) => {
   const expected = `${path}?ref=${ref}&utm_source=${source}&utm_medium=${medium}&utm_campaign=${code}`;
   for (const method of ['GET', 'HEAD']) {
