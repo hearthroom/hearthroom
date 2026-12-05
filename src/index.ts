@@ -1519,10 +1519,20 @@ function animatedArea(b: Uint8Array): number {
 }
 
 app.get('/v1/cards/:roleId/platforms',async(c)=>{
- const link=await cardLink(c.env,c.req.param('roleId'),providerOf(c));
+ const requestedRole=c.req.param('roleId');
+ const requestedProvider=providerOf(c);
+ const revisionCheck=c.req.query('revisionCheck')==='1';
+ const link=await cardLink(c.env,requestedRole,requestedProvider);
  const base=link.row;
+ if(revisionCheck){
+  c.header('Cache-Control','private, no-store');
+  if(requestedProvider!=='harbor'||!base||base.status!=='approved'||base.approved_hosted_role_id!==requestedRole)
+   throw new HttpError(503,'play_revision_unconfirmed');
+ }
  if(base){
   const access=await checkedCardAccess(c,base,'metadata');
+  if(revisionCheck&&access.managed&&(!access.reachable||access.access!=='public'||access.shareRoleId!==requestedRole))
+   throw new HttpError(503,'play_revision_unconfirmed');
   if(access.managed||base.status==='unlisted'){
    c.header('Cache-Control','private, no-store');
    if(!access.reachable){
@@ -1538,12 +1548,13 @@ app.get('/v1/cards/:roleId/platforms',async(c)=>{
    if(access.access==='unlisted')c.header('X-Robots-Tag','noindex');
    // Current work authority already validated this exact target; no unrelated
    // copies or old approval pointers may be advertised as playable.
-   return c.json({platforms:[{provider:'harbor',roleId:access.shareRoleId,playable:hasChat('harbor')}]});
+   return c.json({platforms:[{provider:'harbor',roleId:access.shareRoleId,playable:hasChat('harbor')}],...(revisionCheck?{revisionChecked:true}:{})});
   }
  }
  if(base)await assertRegionCard(c,base);
  if(base?.approved_version_id && base.status!=='approved')throw new HttpError(404,'card not found');
  if(base && isAdult(base) && !await viewerAllowsNsfw(c, { card: true }))throw new HttpError(403,'nsfw_gated');
+ if(revisionCheck)return c.json({platforms:[{provider:'harbor',roleId:requestedRole,playable:hasChat('harbor')}],revisionChecked:true});
  let source=link.source;
  if(!base || base.status!=='approved') {
   const preview=await linkPreview(c.env,c.req.param('roleId'),link,lang(c));
@@ -1561,13 +1572,19 @@ app.get('/v1/cards/:roleId/platforms',async(c)=>{
   const decision=await hostingDecision(c.env.DB,base.approved_version_id);
   const replicas=decision.status==='approved'?await c.env.DB.prepare("SELECT provider,hosted_revision_id FROM hosting_replicas WHERE version_id=? AND provider='harbor' AND state='ready' ORDER BY provider=? DESC,provider").bind(base.approved_version_id,base.provider).all<{provider:ProviderId;hosted_revision_id:string}>():{results:[]};
   const available=await Promise.all(replicas.results.map(async r=>{
-   try{await upstream.fetchRole(c.env,r.hosted_revision_id,r.provider);return {provider:r.provider,roleId:r.hosted_revision_id,playable:hasChat(r.provider)}}catch{return null}
+   try{await upstream.fetchRole(c.env,r.hosted_revision_id,r.provider);return {provider:r.provider,roleId:r.hosted_revision_id,playable:hasChat(r.provider)}}
+   catch(error){if(error instanceof HttpError&&(error.status===403||error.status===404))return null;throw error}
   }));
   return c.json({platforms:available.filter(r=>r!==null)},200,{'Cache-Control':'no-store'});
  }
  const candidates=[{provider,roleId},...(await copiesFor(c.env.DB,provider,roleId)).filter(x=>x.roleId && ['source','synced','pending','published'].includes(x.status)).map(x=>({provider:x.provider as ProviderId,roleId:x.roleId as string}))];
  const platforms=[];
- for(const x of candidates.filter((x,i,all)=>all.findIndex(y=>y.provider===x.provider&&y.roleId===x.roleId)===i)) {try {await upstream.fetchRole(c.env,x.roleId,x.provider);platforms.push({...x,playable:hasChat(x.provider)});}catch{ /* Never advertise an inaccessible copy as playable. */ }}
+ let lookupUnavailable=false;
+ for(const x of candidates.filter((x,i,all)=>all.findIndex(y=>y.provider===x.provider&&y.roleId===x.roleId)===i)) {
+  try{await upstream.fetchRole(c.env,x.roleId,x.provider);platforms.push({...x,playable:hasChat(x.provider)});}
+  catch(error){if(!(error instanceof HttpError&&(error.status===403||error.status===404)))lookupUnavailable=true;}
+ }
+ if(!platforms.length&&lookupUnavailable)throw new HttpError(503,'play_platforms_unavailable');
  return c.json({platforms},200,{'Cache-Control':'no-store'});
 });
 

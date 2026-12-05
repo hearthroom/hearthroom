@@ -85,6 +85,22 @@ it('CN blocks direct detail, source/share aliases and platform links with region
   expect((await request(`/v1/cards/${adultId}`)).status).toBe(200);
 });
 
+it('confirms only the current recorded seal for an automatic revision change', async () => {
+  const check = (id: string) => request(`/v1/cards/${id}/platforms?revisionCheck=1`);
+  await region('CN');
+  await unavailable('/v1/cards/region-adult/platforms?revisionCheck=1');
+  const missing = await check('unconfirmed-seal');
+  expect(missing.status).toBe(503);
+  expect(await missing.json()).not.toHaveProperty('revisionChecked');
+  const general = await check('region-general');
+  expect(general.status).toBe(200);
+  expect(await general.json()).toMatchObject({revisionChecked: true, platforms: [{roleId: 'region-general', playable: true}]});
+  await region('TW');
+  const adult = await check('region-adult');
+  expect(adult.status).toBe(200);
+  expect(await adult.json()).toMatchObject({revisionChecked: true});
+});
+
 it('CN denies legacy owner fallback for R cards rather than exposing unlisted previews', async () => {
   await env.DB.prepare("UPDATE cards SET status='rejected' WHERE id=?").bind(adultId).run();
   await region('CN', 'author-token');

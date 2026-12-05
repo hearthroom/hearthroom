@@ -4,6 +4,7 @@ import { GENERAL_RATING, resetDb, role, makeMember } from './helpers';
 import { submitHosted, hostGateway } from '../src/hosting';
 import { upstream } from '../src/upstream';
 import { claim, stamp } from '../src/review';
+import { HttpError } from '../src/types';
 
 beforeEach(async()=>{await resetDb();vi.spyOn(upstream,'fetchRole').mockImplementation(async(_env,id)=>role({roleId:id}));});
 afterEach(()=>vi.restoreAllMocks());
@@ -54,4 +55,22 @@ it('omits an immutable replica after its provider removes access',async()=>{
  vi.mocked(upstream.fetchRole).mockImplementation(async(_env,id)=>{if(id==='gone')throw new Error('unavailable');return role({roleId:id})});
  const response=await SELF.fetch('https://c.test/v1/cards/draft/platforms');
  expect(await response.json()).toEqual({platforms:[{provider:'harbor',roleId:receipt.hostedRevisionId,playable:true}]});
+});
+
+it('keeps an unavailable approved replica lookup distinct from a missing replica', async () => {
+ const receipt = await approved('harbor');
+ const path = 'https://c.test/v1/cards/draft/platforms';
+ const read = vi.mocked(upstream.fetchRole);
+ read.mockImplementation(async (_env, id) => {
+   if (id === receipt.hostedRevisionId) throw new HttpError(503, 'unavailable');
+   return role({roleId:id});
+ });
+ expect((await SELF.fetch(path)).status).toBe(503);
+ read.mockImplementation(async (_env, id) => {
+   if (id === receipt.hostedRevisionId) throw new HttpError(404, 'not found');
+   return role({roleId:id});
+ });
+ const missing = await SELF.fetch(path);
+ expect(missing.status).toBe(200);
+ expect(await missing.json()).toEqual({platforms: []});
 });
