@@ -86,6 +86,7 @@ it('all configured targets are safe local landings with attribution', () => {
     expect(url.origin).toBe('https://sukisuki.ai');
     const authorRef = [
       'bh-fate-tm', 'bh-fate-fgo', 'bh-limbus', 'bh-hut-fate-20261201', 'vc-fate-20261201',
+      'bh-9009-fate-pool-20261205',
     ].includes(code) ? 'UVTEJ3N6'
       : [
         'bh-trpg-dnd', 'bh-dnd-2206', 'bh-dnd-bg3', 'bh-dnd-indie',
@@ -151,6 +152,7 @@ it.each([
   ['bh-hut-starter-20261203', '/', '94A9H94Z', 'bahamut', 'cabin'],
   ['vc-starter-20261203', '/', '94A9H94Z', 'vocus', 'blog'],
   ['bh-31066-honkai3-20261204', '/cards/102871', 'XSQ2BTYU', 'bahamut', 'forum'],
+  ['bh-9009-fate-pool-20261205', '/cards/100376', 'UVTEJ3N6', 'bahamut', 'forum'],
 ])('serves the approved promotion short link %s for GET and HEAD', async (code, path, ref, source, medium) => {
   const expected = `${path}?ref=${ref}&utm_source=${source}&utm_medium=${medium}&utm_campaign=${code}`;
   for (const method of ['GET', 'HEAD']) {

@@ -29,6 +29,7 @@ it('every configured landing sends the original campaign and saves the referral'
     rememberShareRef(refFromQuery(url.searchParams.get('ref'))!);
     const expectedRef = [
       'bh-fate-tm', 'bh-fate-fgo', 'bh-limbus', 'bh-hut-fate-20261201', 'vc-fate-20261201',
+      'bh-9009-fate-pool-20261205',
     ].includes(code) ? 'UVTEJ3N6'
       : [
         'bh-trpg-dnd', 'bh-dnd-2206', 'bh-dnd-bg3', 'bh-dnd-indie',
@@ -60,6 +61,7 @@ it.each([
   ['bh-hut-starter-20261203', '94A9H94Z', 'bh-hut-starter-20261203', 'bahamut', 'cabin', '/'],
   ['vc-starter-20261203', '94A9H94Z', 'vc-starter-20261203', 'vocus', 'blog', '/'],
   ['bh-31066-honkai3-20261204', 'XSQ2BTYU', 'bh-31066-honkai3-20261204', 'bahamut', 'forum', '/cards/_'],
+  ['bh-9009-fate-pool-20261205', 'UVTEJ3N6', 'bh-9009-fate-pool-20261205', 'bahamut', 'forum', '/cards/_'],
   // Each platform owns the traffic for its own year-end links.
   ['bh-hut-fate-20261201', 'UVTEJ3N6', 'bh-hut-fate-20261201', 'bahamut', 'cabin', '/cards/_'],
   ['vc-fate-20261201', 'UVTEJ3N6', 'vc-fate-20261201', 'vocus', 'blog', '/cards/_'],
