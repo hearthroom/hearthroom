@@ -16,8 +16,9 @@ import type { Env } from './types';
  * 自動暫停（把 enabled 改成 false，原因寫進 state，並記 audience_batch_paused 指標）：
  * - 任何一筆 ambiguous（沒拿到回應、5xx 或回應內容不對：refresh token 可能已被用掉）；
  * - 一輪的失敗率超過 2%（不含搶不到鎖、非固定客戶端）；
- * - 跟這次打開時相比：已換到 Arkolink 的 uncertain 變多、卡住超過 30 秒的認領變多
- *   （有一輪在換發途中被中止）、或自然續期的 denied 變多（有人被登出）。
+ * - 上一輪的「進行中」標記還在：那一輪在換發途中被中止，可能留下認領卡住、refresh token 用掉沒存的列；
+ * - 跟這次打開時相比：已換到 Arkolink 的 uncertain 變多，或自然續期的 denied 變多（有人被登出）。
+ * 卡住的認領不看：玩家自己的續期半路斷掉也會留下，每天都有幾個，跟批次無關。
  * 每兩分鐘一輪；每輪最多跑 RUN_DEADLINE_MS 就不再取新列，留時間寫回進度；每輪的上限受單次執行的子請求額度限制。
  * Provider 端 refresh 失敗率由讀回盯，Worker 讀不到。
  */
@@ -38,14 +39,13 @@ const REFRESH_LIFETIME_MS = 29 * 86_400_000;
 // 一列約 3 次 D1 加 1 次供應商請求；D1 每次執行上限 1000 次查詢，100 列約 300 次，留足餘裕。
 const MAX_PER_RUN = 100;
 const RUN_DEADLINE_MS = 20_000;
-/** 認領超過這麼久還沒放掉，就是換發途中被中止的（與自然續期的 REFRESH_CLAIM_MS 相同）。 */
-const STALE_CLAIM_MS = 30_000;
 const MAX_CONCURRENCY = 8;
 const MAX_FAILURE_RATE = 0.02;
 
 interface Config { enabled: boolean; perRun: number; concurrency: number; budget: number }
-interface Baseline { denied: number; movedUncertain: number; staleClaims: number }
-interface State { cursor: { updatedAt: number; generation: string }; processed: number; base: Baseline; paused?: string; pausedAt?: number }
+interface Baseline { denied: number; movedUncertain: number }
+/** running：這一輪開始的時間，做完才清掉；下一輪還看得到，就是這一輪沒做完。 */
+interface State { cursor: { updatedAt: number; generation: string }; processed: number; base: Baseline; running?: number; paused?: string; pausedAt?: number }
 const FAILURES: ReadonlySet<MoveOutcome> = new Set(['invalid_grant', 'client_error', 'ambiguous', 'lost']);
 
 function clampInt(value: unknown, min: number, max: number, fallback: number): number {
@@ -70,18 +70,18 @@ async function writeJson(env: Env, key: string, value: unknown, now: number) {
   await env.DB.prepare("INSERT INTO community_settings (key, value, updated_by, updated_at) VALUES (?, ?, 'credential-move', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_by=excluded.updated_by, updated_at=excluded.updated_at")
     .bind(key, JSON.stringify(value), now).run();
 }
-async function baseline(env: Env, now: number): Promise<Baseline> {
+async function baseline(env: Env): Promise<Baseline> {
   const [denied, counts] = await Promise.all([
     env.DB.prepare("SELECT value FROM account_auth_metrics WHERE operation='refresh' AND provider='harbor' AND outcome='denied'").first<{ value: number }>(),
-    env.DB.prepare(`SELECT sum(audience='arkolink' AND state='uncertain') AS uncertain, sum(refresh_started IS NOT NULL AND refresh_started<?) AS stale
-      FROM account_credentials WHERE provider='harbor'`).bind(now - STALE_CLAIM_MS).first<{ uncertain: number | null; stale: number | null }>(),
+    env.DB.prepare("SELECT count(*) AS uncertain FROM account_credentials WHERE provider='harbor' AND audience='arkolink' AND state='uncertain'").first<{ uncertain: number }>(),
   ]);
-  return { denied: denied?.value ?? 0, movedUncertain: counts?.uncertain ?? 0, staleClaims: counts?.stale ?? 0 };
+  return { denied: denied?.value ?? 0, movedUncertain: counts?.uncertain ?? 0 };
 }
 async function pause(env: Env, state: State, reason: string, now: number) {
   // 只關開關，其餘設定原樣留著，讀回與重開都看得到上次用的速率。
   await env.DB.prepare("UPDATE community_settings SET value=json_set(value,'$.enabled',json('false')), updated_by='credential-move', updated_at=? WHERE key=?").bind(now, CONFIG_KEY).run();
-  await writeJson(env, STATE_KEY, { ...state, paused: reason, pausedAt: now }, now);
+  const { running: _running, ...rest } = state;
+  await writeJson(env, STATE_KEY, { ...rest, paused: reason, pausedAt: now }, now);
   await metric(env, 'audience_batch_paused', 'harbor', reason);
 }
 
@@ -93,20 +93,21 @@ export async function runCredentialMove(env: Env, now = Date.now(), deadlineMs =
   if (!config) return null;
   // 網站續期還停在 Harbor 時換過去，下一次自然續期又會換回來：不做。
   if (env.CREDENTIAL_AUDIENCE_TARGET !== 'arkolink') { await metric(env, 'audience_batch', 'harbor', 'held'); return { outcomes: {} }; }
-  const current = await baseline(env, now);
+  const current = await baseline(env);
   const saved = await readJson<State>(env, STATE_KEY);
   // 每次重新打開都以這一刻為基準（暫停原因清掉）；游標與累計筆數保留。
   const state: State = saved?.base && !saved.paused
     ? saved
     : { cursor: saved?.cursor ?? { updatedAt: 0, generation: '' }, processed: saved?.processed ?? 0, base: current };
-  const reasonBefore = current.movedUncertain > state.base.movedUncertain ? 'moved_uncertain'
-    : current.staleClaims > state.base.staleClaims ? 'stale_claim'
+  const reasonBefore = state.running !== undefined ? 'interrupted'
+    : current.movedUncertain > state.base.movedUncertain ? 'moved_uncertain'
     : current.denied > state.base.denied ? 'refresh_denied' : undefined;
   if (reasonBefore) { await pause(env, state, reasonBefore, now); return { outcomes: {}, paused: reasonBefore }; }
 
   const limit = Math.min(config.perRun, config.budget - state.processed);
   if (limit <= 0) { await writeJson(env, STATE_KEY, state, now); return { outcomes: {} }; }
   const { cursor } = state;
+  await writeJson(env, STATE_KEY, { ...state, running: now }, now);
   const rows = (await env.DB.prepare(`SELECT * FROM account_credentials
     WHERE provider='harbor' AND state='active' AND audience='harbor' AND refresh_started IS NULL AND updated_at<? AND updated_at>=? AND expires_at<=?
       AND (updated_at>? OR (updated_at=? AND generation>?))
