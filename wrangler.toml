@@ -140,7 +140,7 @@ HARBOR_AUTHORIZATION_ORIGIN = "https://api.arkolink.com"
 ARKOLINK_OPEN_API_PERCENT = "100"
 # 已存的登入在續期時要放在哪個主機的 audience：harbor（不換）或 arkolink（固定客戶端的登入續期時換到 Arkolink）。
 # 換過去之後改回 harbor，下一次續期就換回來；Provider 拒絕換時會在原主機照常續期，不會登出任何人。
-CREDENTIAL_AUDIENCE_TARGET = "harbor"
+CREDENTIAL_AUDIENCE_TARGET = "arkolink"
 # Hearthroom 在 Harbor 的固定 OAuth 客戶端（hearthroom 應用底下；公開識別，不是密鑰）。
 # 每個網域都用它登入，授權與建的卡才都歸 Hearthroom。新網域：在 Console 替它加回呼網址。
 HARBOR_CLIENT_ID = "hh_client_-NKwAmvtBNqnFCGm5rFv9AGkiVShUem80nkRoy3GIco"

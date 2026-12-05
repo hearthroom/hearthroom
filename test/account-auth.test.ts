@@ -212,6 +212,8 @@ it('moves the managed login page to Arkolink while existing and new grants refre
   const arkolink = 'https://api.arkolink.com';
   const resource = original + '/open/v1';
   envOverride.HARBOR_CLIENT_ID = 'hearthroom-fixed-client';
+  // Stored sign-ins stay on their issuer's audience here; moving them is covered in credential-audience.test.ts.
+  envOverride.CREDENTIAL_AUDIENCE_TARGET = 'harbor';
   await login('harbor', 22);
   const session = cookies['__Host-hr-session'];
   expect(session).toBeTruthy();
