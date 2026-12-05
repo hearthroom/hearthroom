@@ -21,11 +21,13 @@ import type { Env } from './types';
  * 每輪最多跑 RUN_DEADLINE_MS 就不再取新列，留時間寫回進度；每分鐘的上限受單次執行的子請求額度限制。
  * Provider 端 refresh 失敗率由讀回盯，Worker 讀不到。
  */
+/** 每分鐘一次，跟 '* * * * *' 分開成另一支排程（wrangler.toml）。 */
+export const CREDENTIAL_MOVE_CRON = '*/1 * * * *';
 const CONFIG_KEY = 'credential_audience_batch';
 const STATE_KEY = 'credential_audience_batch_state';
 /** 剛更新過的列先不碰：玩家可能正在用、或自然續期剛做完。 */
 const QUIET_MS = 5 * 60_000;
-// 一列約 3 次 D1 加 1 次供應商請求；這支排程跟其他每分鐘的工作共用一次執行的子請求額度。
+// 一列約 3 次 D1 加 1 次供應商請求；D1 每次執行上限 1000 次查詢，100 列約 300 次，留足餘裕。
 const MAX_PER_MINUTE = 100;
 const RUN_DEADLINE_MS = 20_000;
 /** 認領超過這麼久還沒放掉，就是換發途中被中止的（與自然續期的 REFRESH_CLAIM_MS 相同）。 */
