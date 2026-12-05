@@ -159,6 +159,67 @@ describe("D1 read optimization (Batch 2)", () => {
     }
   });
 
+  it.each([true, false])("bounds regional hot candidates and preserves public filtering and sequence (adult=%s)", async (allowNsfw) => {
+    const author = await makeMember(4011);
+    const testAuthor = await makeMember(4012);
+    await env.DB.batch([
+      env.DB.prepare("UPDATE members SET account_class='test' WHERE id=?").bind(testAuthor),
+      env.DB.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<12000)
+        INSERT INTO cards(id,provider,source_role_id,zone,author_num_id,author_name,heat,talk_num,registered_at,last_synced_at,status)
+        SELECT 200000+n,'harbor','heat-'||n,
+          CASE WHEN n%10=0 THEN 'all' WHEN n%10<7 THEN 'zh' WHEN n%10<9 THEN 'en' ELSE 'ja' END,
+          4011,'Author',n%1100,n%7,n,n,'approved' FROM seq`),
+      env.DB.prepare(`INSERT INTO cards(id,provider,source_role_id,zone,author_num_id,author_name,heat,talk_num,registered_at,last_synced_at,status,rating,board_hidden,public_blocked)
+        VALUES (100021,'harbor','tied-zh-1','zh',4011,'Author',2000,100,5000,5000,'approved','G',0,0),
+               (100023,'harbor','tied-all','all',4011,'Author',2000,100,5000,5000,'approved','G',0,0),
+               (100022,'harbor','tied-zh-2','zh',4011,'Author',2000,100,5000,5000,'approved','G',0,0),
+               (100025,'harbor','adult','all',4011,'Author',2500,100,5000,5000,'approved','R',0,0),
+               (100026,'harbor','hidden','zh',4011,'Author',2500,100,5000,5000,'approved','G',1,0),
+               (100027,'harbor','blocked','zh',4011,'Author',2500,100,5000,5000,'approved','G',0,1),
+               (100028,'harbor','pending','zh',4011,'Author',2500,100,5000,5000,'pending','G',0,0),
+               (100029,'harbor','test-account','zh',4012,'Test',2500,100,5000,5000,'approved','G',0,0),
+               (100030,'harbor','private','zh',4011,'Author',2500,100,5000,5000,'approved','G',0,0),
+               (100031,'harbor','copy','zh',4011,'Author',2500,100,5000,5000,'approved','G',0,0)`),
+      env.DB.prepare("UPDATE cards SET board_hidden=1 WHERE id=100026"),
+      env.DB.prepare("UPDATE cards SET public_blocked=1 WHERE id=100027"),
+      env.DB.prepare("INSERT INTO works(id,member_id,source_provider,source_role_id,created_at) VALUES('hot-private',?,'harbor','private',1)").bind(author),
+      env.DB.prepare(`INSERT INTO managed_work_access(work_id,provider,source_role_id,access,epoch,restriction,sync_state,moderation_revision,confirmed_moderation_revision)
+        VALUES('hot-private','harbor','private','private',1,'none','complete',1,1)`),
+      env.DB.prepare("INSERT INTO work_copies(work_id,provider,external_id,role_id,updated_at) VALUES('hot-private','harbor',4011,'copy',1)"),
+    ]);
+    const { db, log } = instrumentReadsWrites(env.DB, true);
+    // The redundant provider predicate keeps this call on the prior candidate shape.
+    // Pin the serving plan seen in production for equal-key order on the legacy side.
+    const legacyDb = new Proxy(db, {
+      get(target, key) {
+        if (key === "prepare") return (sql: string) => target.prepare(
+          sql.replace("FROM cards c LEFT JOIN", "FROM cards c INDEXED BY idx_cards_provider_zone LEFT JOIN"),
+        );
+        return Reflect.get(target, key);
+      },
+    });
+    for (const zone of ["zh", "en", "ko"] as const) {
+      const opts = { zone, allowNsfw, sort: "hot", limit: 200, offset: 0, skipCount: true } as const;
+      const legacy = await listCardIds(legacyDb, { ...opts, provider: "harbor" });
+      const baseline = log.at(-1)!;
+      const candidate = await listCardIds(db, opts);
+      const optimized = log.at(-1)!;
+      console.log("zoned heat candidate reads", { zone, allowNsfw, baseline: baseline.reads, candidate: optimized.reads });
+      expect(candidate).toEqual(legacy);
+      if (zone === "zh") {
+        expect(candidate.rows.slice(0, allowNsfw ? 4 : 3).map(({ id }) => id)).toEqual([
+          ...(allowNsfw ? ["100025"] : []), "100023", "100021", "100022",
+        ]);
+      }
+      expect(optimized.plan.filter(step => step.includes("idx_cards_zone_heat (zone=?)"))).toHaveLength(2);
+      expect(optimized.reads).toBeLessThan(baseline.reads * (zone === "ko" ? 0.8 : 0.35));
+      for (const offset of [1, 200, 12020]) {
+        const page = { ...opts, offset, limit: 2 };
+        expect(await listCardIds(db, page)).toEqual(await listCardIds(legacyDb, { ...page, provider: "harbor" }));
+      }
+    }
+  });
+
   it("#2 comments index: eliminates full table scan for COUNT and newest pagination on normal and hot cards while preserving removed-with-replies and pinned semantics", async () => {
     const author = await makeMember(1001);
     const fan = await makeMember(2001);

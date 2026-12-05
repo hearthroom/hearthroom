@@ -757,6 +757,31 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
   // 舊的 hot_score（同步窗口增量）不當排序鍵，只留在 API 的 trending 欄位。
   const run = async (mode: "and" | "any") => {
     const search = searchClause(mode);
+    const zonedHeat = columns === CARD_ID_COLUMN && !opts.anyStatus && opts.sort === "hot" &&
+      opts.zone && where.length === publicClauseCount + 1 && !search &&
+      opts.offset >= 0 && opts.limit >= 0 && Number.isSafeInteger(opts.offset + opts.limit + 1);
+    if (zonedHeat) {
+      // Neither zone can contribute more than offset + limit + 1 eligible cards
+      // to the merged page. Keep every visibility predicate before that limit.
+      const publicScope = where.slice(0, publicClauseCount).join(" AND ");
+      const topInZone = (zoneCondition: string) => `
+        SELECT c.id, c.zone, c.heat, c.talk_num, c.registered_at
+        FROM cards c INDEXED BY idx_cards_zone_heat
+        WHERE ${zoneCondition} AND ${publicScope}
+        ORDER BY c.heat DESC, c.talk_num DESC, c.registered_at DESC, c.id
+        LIMIT ?2`;
+      // The old provider/zone scan visits complete ties by zone, then row ID.
+      return db.prepare(`
+        SELECT CAST(r.id AS TEXT) AS id FROM (
+          SELECT * FROM (${topInZone("c.zone = ?1")})
+          UNION ALL
+          SELECT * FROM (${topInZone("c.zone = 'all' AND ?1 <> 'all'")})
+        ) r
+        ORDER BY r.heat DESC, r.talk_num DESC, r.registered_at DESC, r.zone, r.id
+        LIMIT ?3 OFFSET ?4`)
+        .bind(opts.zone, opts.offset + opts.limit + 1, opts.limit + 1, opts.offset)
+        .all<T>();
+    }
     const authorHeat = columns === CARD_ID_COLUMN && !opts.anyStatus &&
       opts.sort === "hot" && opts.authorMemberId !== undefined && where.length === publicClauseCount + 1 && !search;
     const from = authorHeat ? "cards c INDEXED BY idx_cards_author" : (search?.from ?? "cards c");
