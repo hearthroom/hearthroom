@@ -2,7 +2,8 @@ import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { resetDb } from './helpers';
 import { moveCredentialAudience, openAuth, sealAuth } from '../src/account-auth';
-import { runCredentialMove } from '../src/credential-move';
+import { CREDENTIAL_MOVE_CRON, runCredentialMove } from '../src/credential-move';
+import worker from '../src/index';
 
 // The batch moves stored sign-ins to the Arkolink audience ahead of natural refresh.
 // It must never sign anyone out: every failure leaves the row as it was for natural
@@ -198,4 +199,20 @@ it('skips a sign-in that natural refresh claimed after the batch picked it', asy
   expect(await moveCredentialAudience(batchEnv(), picked)).toBe('busy');
   expect(calls).toEqual([]);
   expect(await row(1)).toMatchObject({ refresh_started: NOW, audience: 'harbor' });
+});
+
+it('runs on its own schedule and not on the shared minute schedule', async () => {
+  const calls = provider();
+  await credential(1, OLD);
+  await configure({ enabled: true, perMinute: 50, concurrency: 1, budget: 50 });
+  const tick = async (cron: string) => {
+    const pending: Promise<unknown>[] = [];
+    await worker.scheduled({ cron, scheduledTime: NOW, noRetry() {} } as ScheduledController, batchEnv(),
+      { waitUntil: (p: Promise<unknown>) => { pending.push(p); }, passThroughOnException() {} } as unknown as ExecutionContext);
+    await Promise.allSettled(pending);
+  };
+  await tick('* * * * *');
+  expect(calls.filter(c => c.host === ARKOLINK)).toEqual([]);
+  await tick(CREDENTIAL_MOVE_CRON);
+  expect((await row(1)).audience).toBe('arkolink');
 });
