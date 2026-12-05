@@ -75,7 +75,8 @@ it('keeps refreshing on Harbor until the move is switched on', async () => {
   const calls = provider();
   await signIn();
   for (const value of [undefined, '', 'harbor', 'ARKOLINK', 'other']) {
-    if (value === undefined) delete envOverride.CREDENTIAL_AUDIENCE_TARGET; else envOverride.CREDENTIAL_AUDIENCE_TARGET = value;
+    // undefined: the variable is absent, whatever wrangler.toml currently sets.
+    (envOverride as Record<string, string | undefined>).CREDENTIAL_AUDIENCE_TARGET = value;
     await expire();
     expect((await request('token', { provider: 'harbor' })).status).toBe(200);
   }
