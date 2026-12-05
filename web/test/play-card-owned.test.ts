@@ -25,6 +25,13 @@ it('does not infer private from an unknown capability failure',async()=>{
  await expect(resolvePlayCard('100076','harbor','zh',false,undefined,{id:'conv',token:'t'})).rejects.toThrow('network');
  expect(card).not.toHaveBeenCalled();
 });
+it('preserves the community adult gate on an owned save whose new seal is denied', async () => {
+ owned.mockRejectedValue(Object.assign(new Error('denied'), { status: 403 }));
+ const gate = Object.assign(new Error('adult gate'), { status: 403, code: 'adult_content' });
+ card.mockRejectedValue(gate);
+ await expect(resolvePlayCard('100076','harbor','en',false,undefined,{id:'conv',token:'t'})).rejects.toBe(gate);
+ expect(platforms).not.toHaveBeenCalled();
+});
 it('validates the provider conversation and revision binding',async()=>{
  owned.mockResolvedValue({conversationId:'other',roleId:'new',canGenerate:false,reason:'author_private'});
  await expect(resolvePlayCard('100076','harbor','zh',false,undefined,{id:'conv',token:'t'})).rejects.toThrow('conversation_card_mismatch');
@@ -48,7 +55,7 @@ it('resumes the verified exact private revision after a gated community 404',asy
  owned.mockResolvedValue({conversationId:'conv',roleId:'old',canGenerate:true});
  card.mockRejectedValue(Object.assign(new Error('not found'),{status:404}));
  const result=await resolvePlayCard('100076','harbor','en',false,undefined,{id:'conv',token:'t'});
- expect(result).toEqual({card:null,number:'100076',roleId:'old'});
+ expect(result).toEqual({card:null,number:'100076',roleId:'old',resumeConversationId:'conv'});
  expect(result.readOnly).toBeUndefined();
 });
 it.each([false,undefined])('does not bypass a missing or denied community exact-play gate (%s)',async canResumeExact=>{
@@ -62,6 +69,23 @@ it('does not turn an unavailable community response into exact-version permissio
  owned.mockResolvedValue({conversationId:'conv',roleId:'old',canGenerate:true});
  card.mockRejectedValue(Object.assign(new Error('unavailable'),{status:503}));
  await expect(resolvePlayCard('100076','harbor','en',false,undefined,{id:'conv',token:'t'})).rejects.toThrow('unavailable');
+});
+
+it('keeps the selected save when its playable card has a current approved revision', async () => {
+ owned.mockResolvedValue({conversationId:'conv',roleId:'old',newSaveRoleId:'approved',canGenerate:false});
+ card.mockResolvedValue({id:100076,num:100076,provider:'harbor',status:'approved'});
+ platforms.mockResolvedValue([{provider:'harbor',roleId:'approved',playable:true}]);
+ const result = await resolvePlayCard('100076','harbor','en',false,undefined,{id:'conv',token:'t'});
+ expect(result).toMatchObject({roleId:'approved',resumeConversationId:'conv'});
+ expect(result.readOnly).toBeUndefined();
+});
+
+it('does not downgrade to the old seal when reading the current platform fails', async () => {
+ owned.mockResolvedValue({conversationId:'conv',roleId:'old',canGenerate:true});
+ card.mockResolvedValue({id:100076,num:100076,provider:'harbor',status:'approved'});
+ const failure = Object.assign(new Error('platform proof unavailable'),{status:503});
+ platforms.mockRejectedValue(failure);
+ await expect(resolvePlayCard('100076','harbor','en',false,undefined,{id:'conv',token:'t'})).rejects.toBe(failure);
 });
 
 it.each(['pointer','owned'])('classifies a missing %s as an unavailable conversation before public reads',async location=>{
