@@ -37,14 +37,11 @@ it("resumes a conversation on the card's current version, after validating owned
 });
 
 it("resumes on the recorded version when the card has no playable current version", async () => {
-  for (const next of [async () => [], async () => { throw new Error("unavailable"); }]) {
-    started.length = 0;
-    platforms = next;
-    const done = resolvePlayCard("100076", "arkolink", "zh", false, undefined, { id: "conv-1", token: "t" });
-    await vi.waitFor(()=>expect(started).toContain("card:100076"));
-    releaseCard();
-    expect(await done).toMatchObject({ number: "100076", roleId: "resumed-role" });
-  }
+  platforms = async () => [];
+  const done = resolvePlayCard("100076", "arkolink", "zh", false, undefined, { id: "conv-1", token: "t" });
+  await vi.waitFor(()=>expect(started).toContain("card:100076"));
+  releaseCard();
+  expect(await done).toMatchObject({ number: "100076", roleId: "resumed-role", resumeConversationId: "conv-1" });
 });
 
 it("asks again with the card's own number when the link used a different one", async () => {

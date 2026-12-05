@@ -5,13 +5,14 @@ export type HistoryAccessReason = 'author_private' | 'restricted' | 'unavailable
 export interface OwnedHistory {
   conversationId: string;
   roleId: string;
+  newSaveRoleId?: string;
   title: string;
   canGenerate: boolean;
   reason?: HistoryAccessReason;
 }
 /** Credentials go only to the selected, configured issuer. Never cache policy. */
-export async function fetchOwnedHistory(provider: ProviderId, conversationId: string, token: string): Promise<OwnedHistory> {
-  const response = await fetch(`${apiBaseOf(provider)}/open/v1/conversation/owned?conversationId=${encodeURIComponent(conversationId)}`, {
+export async function fetchOwnedHistory(provider: ProviderId, conversationId: string, token: string, resolvePlayTarget = false): Promise<OwnedHistory> {
+  const response = await fetch(`${apiBaseOf(provider)}/open/v1/conversation/owned?conversationId=${encodeURIComponent(conversationId)}${resolvePlayTarget ? '&startNew=1' : ''}`, {
     headers: { Authorization: `Bearer ${token}` }, cache: 'no-store',
   });
   if (!response.ok) throw new ApiError(response.status, describeApiError(response.status, ''));

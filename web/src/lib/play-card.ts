@@ -2,7 +2,7 @@ import { fetchCard, fetchCardPlatforms, fetchReviewDetail } from './api';
 import { copies } from './distribution';
 import { libraryRequest } from './library';
 import { providerFromAlias, type ProviderId } from './provider';
-import { fetchOwnedHistory, type HistoryAccessReason } from './owned-history';
+import { fetchOwnedHistory, type HistoryAccessReason, type OwnedHistory } from './owned-history';
 
 /** A 404 from the private resume reads, distinct from a missing public card. */
 export class PlayConversationNotFound extends Error {
@@ -18,7 +18,7 @@ async function resumeRead<T>(read: Promise<T>): Promise<T> {
 
 interface PlayCardResolved {
  card: Awaited<ReturnType<typeof fetchCard>> | null; number: string; roleId: string;
- conversationId?: string; readOnly?: boolean; reason?: HistoryAccessReason; title?: string;
+ conversationId?: string; resumeConversationId?: string; readOnly?: boolean; reason?: HistoryAccessReason; title?: string;
  /** 作者試玩：擁有權已由 copies() 驗過（lib/play-author）。 */
  authorSource?: true;
 }
@@ -33,11 +33,19 @@ export async function resolvePlayCard(id: string, provider: ProviderId, language
   // Verify the private pointer and actual Provider ownership before any public read.
   const previous = resume ? await resumeRead(libraryRequest<{cardNumber:number;provider:ProviderId;roleId:string;canResumeExact?:boolean}>(
     `conversations/${encodeURIComponent(resume.id)}?provider=${provider}`, resume.token)) : null;
+ let owned: OwnedHistory | null = null;
   if (previous && resume) {
     if ((String(previous.cardNumber) !== id && previous.roleId !== id) || providerFromAlias(previous.provider) !== provider) throw new Error('conversation_card_mismatch');
-    const owned = await resumeRead(fetchOwnedHistory(provider, resume.id, resume.providerToken ?? resume.token));
+    try {
+      owned = await resumeRead(fetchOwnedHistory(provider, resume.id, resume.providerToken ?? resume.token, true));
+    } catch (error) {
+      // The Provider can deny the approved replacement without giving the UI a
+      // reason. Let the card's public adult/region gate present its usual state.
+      if ((error as {status?:unknown})?.status === 403) await fetchCard(id, language, { quiet: true });
+      throw error;
+    }
     if (owned.conversationId !== resume.id || owned.roleId !== previous.roleId) throw new Error('conversation_card_mismatch');
-    if (!owned.canGenerate) return {card:null,number:String(previous.cardNumber ?? previous.roleId),roleId:owned.roleId,
+    if (!owned.canGenerate && (!owned.newSaveRoleId || owned.newSaveRoleId === owned.roleId)) return {card:null,number:String(previous.cardNumber ?? previous.roleId),roleId:owned.roleId,
       conversationId:owned.conversationId,readOnly:true,reason:owned.reason ?? 'unavailable',title:owned.title};
   }
   const early = /^[1-9]\d*$/.test(id);
@@ -49,19 +57,25 @@ export async function resolvePlayCard(id: string, provider: ProviderId, language
     // A playable owned revision can outlive the current share target. Keep the
     // community moderation/sync fence as well as Provider ownership: a generic
     // 404 alone must never revive a locally suspended work.
-    if(previous?.canResumeExact===true&&(error as {status?:unknown})?.status===404)
-      return {card:null,number:String(previous.cardNumber??previous.roleId),roleId:previous.roleId};
+    if(previous?.canResumeExact===true&&owned?.canGenerate&&(error as {status?:unknown})?.status===404)
+      return {card:null,number:String(previous.cardNumber??previous.roleId),roleId:previous.roleId,resumeConversationId:owned.conversationId};
     throw error;
   }
   const number = String(card.num ?? card.id);
   if (!/^[1-9]\d*$/.test(number)) throw new Error('card_number_unavailable');
-  if (previous) {
+  if (previous && owned) {
     if (String(previous.cardNumber) !== number || providerFromAlias(previous.provider) !== provider) throw new Error('conversation_card_mismatch');
     // 紀錄記的是當時玩的版本；作者更新後改開目前上架的版本，伺服器開局時會把舊版上的對話接過來，
     // 像遊戲更新一樣接著玩。卡片下架或這個平台暫時不能玩時，才回到紀錄上的版本。
-    const current = await (platformRequest && number === id ? platformRequest : fetchCardPlatforms(number)).catch(() => []);
+    const current = await (platformRequest && number === id ? platformRequest : fetchCardPlatforms(number)).catch(error => {
+      if (owned?.canGenerate && previous.canResumeExact === true && (error as {status?:unknown})?.status === 404) return [];
+      throw error;
+    });
     const copy = current.find(p => providerFromAlias(p.provider) === provider && p.playable && p.roleId);
-    return {card, number, roleId: copy?.roleId || previous.roleId};
+    if (copy) return {card, number, roleId: copy.roleId, resumeConversationId:owned.conversationId};
+    if (owned.canGenerate)
+      return {card, number, roleId:previous.roleId,resumeConversationId:owned.conversationId};
+    throw new Error('card_host_unavailable');
   }
   // Author playtests use the saved source, not the approved snapshot. This API
   // verifies source ownership before returning any draft copy.
