@@ -1,0 +1,167 @@
+import { env } from 'cloudflare:test';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { resetDb } from './helpers';
+import { moveCredentialAudience, openAuth, sealAuth } from '../src/account-auth';
+import { runCredentialMove } from '../src/credential-move';
+
+// The batch moves stored sign-ins to the Arkolink audience ahead of natural refresh.
+// It must never sign anyone out: every failure leaves the row as it was for natural
+// refresh to handle, and anything that hints at lost sign-ins stops the whole batch.
+const HARBOR = 'https://api.harperharbor.com';
+const ARKOLINK = 'https://api.arkolink.com';
+const FIXED = 'hearthroom-fixed-client';
+const NOW = 1_800_000_000_000;
+const OLD = NOW - 60 * 60_000;
+const batchEnv = (extra: Record<string, string> = {}) => ({ ...env,
+  AUTH_KEYRING: JSON.stringify({ active: 'test', keys: { test: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' } }),
+  HARBOR_CLIENT_ID: FIXED, CREDENTIAL_AUDIENCE_TARGET: 'arkolink', ...extra }) as any;
+
+async function credential(id: number, updatedAt: number, options: { clientId?: string; audience?: string; state?: string; claimed?: number } = {}) {
+  const generation = `gen-${String(id).padStart(4, '0')}`;
+  const pair = { accessToken: `access-${id}`, refreshToken: `refresh-${id}`, clientId: options.clientId ?? FIXED, expiresAt: NOW + 600_000 };
+  await env.DB.prepare(`INSERT INTO account_credentials(provider,external_id,generation,payload,state,expires_at,refresh_started,updated_at,audience)
+    VALUES('harbor',?,?,?,?,?,?,?,?)`).bind(String(id), generation, await sealAuth(batchEnv(), `credential:harbor:${id}:${generation}`, pair),
+    options.state ?? 'active', pair.expiresAt, options.claimed ?? null, updatedAt, options.audience ?? 'harbor').run();
+}
+const row = (id: number) => env.DB.prepare("SELECT * FROM account_credentials WHERE provider='harbor' AND external_id=?").bind(String(id)).first<any>();
+async function configure(value: Record<string, unknown>) {
+  await env.DB.prepare("INSERT INTO community_settings(key,value,updated_by,updated_at) VALUES('credential_audience_batch',?,'test',0) ON CONFLICT(key) DO UPDATE SET value=excluded.value")
+    .bind(JSON.stringify(value)).run();
+}
+const config = () => env.DB.prepare("SELECT value FROM community_settings WHERE key='credential_audience_batch'").first<{ value: string }>().then(r => r && JSON.parse(r.value));
+const state = () => env.DB.prepare("SELECT value FROM community_settings WHERE key='credential_audience_batch_state'").first<{ value: string }>().then(r => r && JSON.parse(r.value));
+
+type Answer = (refreshToken: string) => Response | Promise<Response>;
+function provider(answer: Answer = (token) => Response.json({ access_token: `new-${token}`, refresh_token: `next-${token}`, expires_in: 3600 })) {
+  const calls: Array<{ host: string; resource: string | null; token: string | null }> = [];
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const url = new URL(String(input));
+    if (url.pathname === '/oauth/revoke') return new Response('');
+    if (url.pathname !== '/oauth/token') throw new Error('unexpected upstream ' + url);
+    const body = new URLSearchParams(String(init?.body));
+    calls.push({ host: url.origin, resource: body.get('resource'), token: body.get('refresh_token') });
+    return answer(body.get('refresh_token') ?? '');
+  });
+  return calls;
+}
+
+beforeEach(async () => { await resetDb(); });
+afterEach(() => vi.restoreAllMocks());
+
+it('does nothing until the batch is configured and enabled', async () => {
+  const calls = provider();
+  await credential(1, OLD);
+  expect(await runCredentialMove(batchEnv(), NOW)).toBeNull();
+  await configure({ enabled: false, perMinute: 50, concurrency: 1, budget: 50 });
+  expect(await runCredentialMove(batchEnv(), NOW)).toBeNull();
+  expect(calls).toEqual([]);
+  expect((await row(1)).audience).toBe('harbor');
+});
+
+it('waits while the site still refreshes sign-ins at Harbor', async () => {
+  const calls = provider();
+  await credential(1, OLD);
+  await configure({ enabled: true, perMinute: 50, concurrency: 1, budget: 50 });
+  await runCredentialMove(batchEnv({ CREDENTIAL_AUDIENCE_TARGET: 'harbor' }), NOW);
+  expect(calls).toEqual([]);
+});
+
+it('moves the oldest sign-ins first at the configured rate and stops at the budget', async () => {
+  const calls = provider();
+  for (let id = 1; id <= 5; id++) await credential(id, OLD + id);
+  await configure({ enabled: true, perMinute: 2, concurrency: 1, budget: 3 });
+  expect((await runCredentialMove(batchEnv(), NOW))?.outcomes).toEqual({ moved: 2 });
+  expect(calls.map(c => [c.host, c.resource, c.token])).toEqual([
+    [ARKOLINK, ARKOLINK + '/open/v1', 'refresh-1'], [ARKOLINK, ARKOLINK + '/open/v1', 'refresh-2']]);
+  expect((await runCredentialMove(batchEnv(), NOW))?.outcomes).toEqual({ moved: 1 });
+  expect((await runCredentialMove(batchEnv(), NOW))?.outcomes).toEqual({});
+  const moved = await row(1);
+  expect(moved).toMatchObject({ audience: 'arkolink', state: 'active', refresh_started: null });
+  const pair = await openAuth<any>(batchEnv(), `credential:harbor:1:${moved.generation}`, moved.payload);
+  expect(pair).toMatchObject({ accessToken: 'new-refresh-1', refreshToken: 'next-refresh-1', clientId: FIXED });
+  expect((await row(4)).audience).toBe('harbor');
+  expect(await state()).toMatchObject({ processed: 3 });
+});
+
+it('skips claimed, recently updated, moved and other-client sign-ins without blocking the queue', async () => {
+  const calls = provider();
+  await credential(1, OLD + 1, { clientId: 'old-dynamic-client' });
+  await credential(2, OLD + 2, { claimed: NOW - 1000 });
+  await credential(3, OLD + 3, { audience: 'arkolink' });
+  await credential(4, NOW - 60_000);
+  await credential(5, OLD + 5, { state: 'uncertain' });
+  await credential(6, OLD + 6);
+  await configure({ enabled: true, perMinute: 2, concurrency: 1, budget: 50 });
+  expect((await runCredentialMove(batchEnv(), NOW))?.outcomes).toEqual({ other_client: 1, moved: 1 });
+  expect(calls.map(c => c.token)).toEqual(['refresh-6']);
+  // The other-client row is passed over, not retried at the head of every run: the next
+  // run reaches the end of the table, and only the pass after that meets it again.
+  expect((await runCredentialMove(batchEnv(), NOW))?.outcomes).toEqual({});
+  expect((await runCredentialMove(batchEnv(), NOW))?.outcomes).toEqual({ other_client: 1 });
+  expect((await row(1)).audience).toBe('harbor');
+});
+
+it('leaves a refused sign-in exactly as it was', async () => {
+  provider(() => Response.json({ error: 'invalid_grant' }, { status: 400 }));
+  await credential(1, OLD);
+  const before = await row(1);
+  await configure({ enabled: true, perMinute: 50, concurrency: 1, budget: 50 });
+  const run = await runCredentialMove(batchEnv(), NOW);
+  expect(run?.outcomes).toEqual({ invalid_grant: 1 });
+  expect(await row(1)).toEqual(before);
+  // One refusal out of one is over 2%: the batch pauses itself.
+  expect(run?.paused).toBe('failure_rate');
+  expect((await config()).enabled).toBe(false);
+});
+
+it('pauses on a provider error rate above 2% and keeps every row', async () => {
+  let n = 0;
+  provider((token) => ++n === 3 ? new Response('busy', { status: 503 }) : Response.json({ access_token: `a-${token}`, refresh_token: `r-${token}`, expires_in: 3600 }));
+  for (let id = 1; id <= 10; id++) await credential(id, OLD + id);
+  await configure({ enabled: true, perMinute: 10, concurrency: 2, budget: 50 });
+  const run = await runCredentialMove(batchEnv(), NOW);
+  expect(run?.outcomes).toEqual({ moved: 9, server_error: 1 });
+  expect(run?.paused).toBe('failure_rate');
+  expect(await config()).toMatchObject({ enabled: false, perMinute: 10, concurrency: 2, budget: 50 });
+  const rows = (await env.DB.prepare("SELECT audience, state, refresh_started FROM account_credentials").all<any>()).results;
+  expect(rows.filter(r => r.state === 'active' && r.refresh_started === null)).toHaveLength(10);
+});
+
+it('stops at the first move that got no answer', async () => {
+  const calls = provider((token) => { if (token === 'refresh-2') throw new TypeError('network unavailable'); return Response.json({ access_token: 'a', refresh_token: 'r', expires_in: 3600 }); });
+  for (let id = 1; id <= 4; id++) await credential(id, OLD + id);
+  await configure({ enabled: true, perMinute: 4, concurrency: 1, budget: 50 });
+  const run = await runCredentialMove(batchEnv(), NOW);
+  expect(run).toEqual({ outcomes: { moved: 1, ambiguous: 1 }, paused: 'ambiguous' });
+  expect(calls.map(c => c.token)).toEqual(['refresh-1', 'refresh-2']);
+  // The row is released, never deleted or marked uncertain by the batch.
+  expect(await row(2)).toMatchObject({ state: 'active', audience: 'harbor', refresh_started: null });
+  expect(await state()).toMatchObject({ paused: 'ambiguous' });
+  expect(await runCredentialMove(batchEnv(), NOW)).toBeNull();
+});
+
+it('pauses when a moved sign-in turns uncertain or natural refresh starts denying', async () => {
+  provider();
+  await credential(1, OLD);
+  await configure({ enabled: true, perMinute: 50, concurrency: 1, budget: 50 });
+  await credential(9, OLD, { audience: 'arkolink', state: 'uncertain' });
+  expect((await runCredentialMove(batchEnv(), NOW))?.paused).toBe('moved_uncertain');
+
+  await env.DB.prepare("DELETE FROM account_credentials WHERE external_id='9'").run();
+  await configure({ enabled: true, perMinute: 50, concurrency: 1, budget: 50 });
+  await env.DB.prepare("INSERT INTO account_auth_metrics(operation,provider,outcome,value) VALUES('refresh','harbor','denied',4) ON CONFLICT DO UPDATE SET value=4").run();
+  expect((await runCredentialMove(batchEnv(), NOW))?.paused).toBeUndefined();
+  await env.DB.prepare("UPDATE account_auth_metrics SET value=5 WHERE operation='refresh' AND provider='harbor' AND outcome='denied'").run();
+  expect((await runCredentialMove(batchEnv(), NOW))?.paused).toBe('refresh_denied');
+  expect((await config()).enabled).toBe(false);
+});
+
+it('skips a sign-in that natural refresh claimed after the batch picked it', async () => {
+  const calls = provider();
+  await credential(1, OLD);
+  const picked = await row(1);
+  await env.DB.prepare("UPDATE account_credentials SET refresh_started=? WHERE external_id='1'").bind(NOW).run();
+  expect(await moveCredentialAudience(batchEnv(), picked)).toBe('busy');
+  expect(calls).toEqual([]);
+  expect(await row(1)).toMatchObject({ refresh_started: NOW, audience: 'harbor' });
+});

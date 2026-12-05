@@ -1,0 +1,115 @@
+import { metric, moveCredentialAudience, type Credential, type MoveOutcome } from './account-auth';
+import type { Env } from './types';
+
+/**
+ * 批次換發（品牌遷移 3c）：把還在 Harbor audience 的登入，提早換到 Arkolink。自然續期也會換
+ * （CREDENTIAL_AUDIENCE_TARGET=arkolink），批次只是不等玩家回來。
+ *
+ * 開關與速率由運營寫在 community_settings 的 credential_audience_batch（JSON），預設不存在＝關：
+ *   {"enabled":true,"perMinute":50,"concurrency":1,"budget":50}
+ * budget 是累計上限：做到這麼多筆就停，要放大就把它改大。暫停就是把 enabled 改成 false，不用部署。
+ * 進度（游標、累計筆數、暫停原因）由這裡寫在 credential_audience_batch_state。
+ *
+ * 自動暫停（把 enabled 改成 false，原因寫進 state，並記 audience_batch_paused 指標）：
+ * - 任何一筆 ambiguous（沒拿到回應，refresh token 可能已被用掉）；
+ * - 一輪的失敗率超過 2%（不含搶不到鎖、非固定客戶端）；
+ * - 已換到 Arkolink 的登入出現 uncertain，或自然續期的 denied 比開始時多（有人被登出）。
+ * Provider 端 refresh 失敗率由讀回盯，Worker 讀不到。
+ */
+const CONFIG_KEY = 'credential_audience_batch';
+const STATE_KEY = 'credential_audience_batch_state';
+/** 剛更新過的列先不碰：玩家可能正在用、或自然續期剛做完。 */
+const QUIET_MS = 5 * 60_000;
+const MAX_PER_MINUTE = 200;
+const MAX_CONCURRENCY = 8;
+const MAX_FAILURE_RATE = 0.02;
+
+interface Config { enabled: boolean; perMinute: number; concurrency: number; budget: number }
+interface State { cursor: { updatedAt: number; generation: string }; processed: number; deniedBase: number; paused?: string; pausedAt?: number }
+const FAILURES: ReadonlySet<MoveOutcome> = new Set(['invalid_grant', 'client_error', 'server_error', 'ambiguous', 'lost']);
+
+function clampInt(value: unknown, min: number, max: number, fallback: number): number {
+  return Number.isInteger(value) ? Math.min(max, Math.max(min, value as number)) : fallback;
+}
+async function readJson<T>(env: Env, key: string): Promise<T | null> {
+  const row = await env.DB.prepare('SELECT value FROM community_settings WHERE key=?').bind(key).first<{ value: string }>();
+  if (!row) return null;
+  try { return JSON.parse(row.value) as T; } catch { return null; }
+}
+async function readConfig(env: Env): Promise<Config | null> {
+  const raw = await readJson<Partial<Config>>(env, CONFIG_KEY);
+  if (!raw || raw.enabled !== true) return null;
+  return {
+    enabled: true,
+    perMinute: clampInt(raw.perMinute, 1, MAX_PER_MINUTE, 50),
+    concurrency: clampInt(raw.concurrency, 1, MAX_CONCURRENCY, 1),
+    budget: clampInt(raw.budget, 0, Number.MAX_SAFE_INTEGER, 0),
+  };
+}
+async function writeJson(env: Env, key: string, value: unknown, now: number) {
+  await env.DB.prepare("INSERT INTO community_settings (key, value, updated_by, updated_at) VALUES (?, ?, 'credential-move', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_by=excluded.updated_by, updated_at=excluded.updated_at")
+    .bind(key, JSON.stringify(value), now).run();
+}
+async function refreshDenied(env: Env): Promise<number> {
+  const row = await env.DB.prepare("SELECT value FROM account_auth_metrics WHERE operation='refresh' AND provider='harbor' AND outcome='denied'").first<{ value: number }>();
+  return row?.value ?? 0;
+}
+async function pause(env: Env, state: State, reason: string, now: number) {
+  // 只關開關，其餘設定原樣留著，讀回與重開都看得到上次用的速率。
+  await env.DB.prepare("UPDATE community_settings SET value=json_set(value,'$.enabled',json('false')), updated_by='credential-move', updated_at=? WHERE key=?").bind(now, CONFIG_KEY).run();
+  await writeJson(env, STATE_KEY, { ...state, paused: reason, pausedAt: now }, now);
+  await metric(env, 'audience_batch_paused', 'harbor', reason);
+}
+
+export interface MoveRun { outcomes: Partial<Record<MoveOutcome, number>>; paused?: string }
+
+export async function runCredentialMove(env: Env, now = Date.now()): Promise<MoveRun | null> {
+  const config = await readConfig(env);
+  if (!config) return null;
+  // 網站續期還停在 Harbor 時換過去，下一次自然續期又會換回來：不做。
+  if (env.CREDENTIAL_AUDIENCE_TARGET !== 'arkolink') { await metric(env, 'audience_batch', 'harbor', 'held'); return { outcomes: {} }; }
+  const denied = await refreshDenied(env);
+  const saved = await readJson<State>(env, STATE_KEY);
+  // 每次重新打開都從這一刻的 denied 算起；暫停原因清掉。
+  const state: State = saved && !saved.paused
+    ? saved
+    : { cursor: saved?.cursor ?? { updatedAt: 0, generation: '' }, processed: saved?.processed ?? 0, deniedBase: denied };
+
+  const uncertain = await env.DB.prepare("SELECT count(*) AS n FROM account_credentials WHERE provider='harbor' AND audience='arkolink' AND state='uncertain'").first<{ n: number }>();
+  if ((uncertain?.n ?? 0) > 0) { await pause(env, state, 'moved_uncertain', now); return { outcomes: {}, paused: 'moved_uncertain' }; }
+  if (denied > state.deniedBase) { await pause(env, state, 'refresh_denied', now); return { outcomes: {}, paused: 'refresh_denied' }; }
+
+  const limit = Math.min(config.perMinute, config.budget - state.processed);
+  if (limit <= 0) { await writeJson(env, STATE_KEY, state, now); return { outcomes: {} }; }
+  const { cursor } = state;
+  const rows = (await env.DB.prepare(`SELECT * FROM account_credentials
+    WHERE provider='harbor' AND state='active' AND audience='harbor' AND refresh_started IS NULL AND updated_at<?
+      AND (updated_at>? OR (updated_at=? AND generation>?))
+    ORDER BY updated_at, generation LIMIT ?`).bind(now - QUIET_MS, cursor.updatedAt, cursor.updatedAt, cursor.generation, limit).all<Credential>()).results;
+
+  const outcomes: Partial<Record<MoveOutcome, number>> = {};
+  let next = 0;
+  let stop = false;
+  const worker = async () => {
+    while (!stop && next < rows.length) {
+      const row = rows[next++];
+      const outcome = await moveCredentialAudience(env, row).catch((): MoveOutcome => 'ambiguous');
+      outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
+      await metric(env, 'audience_batch', 'harbor', outcome);
+      if (outcome === 'ambiguous') stop = true;
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(config.concurrency, rows.length) }, worker));
+  // 游標停在依序取到的最後一列（每條取到的都已做完）；並發時完成順序不等於取用順序。
+  if (next > 0) state.cursor = { updatedAt: rows[next - 1].updated_at, generation: rows[next - 1].generation };
+  // 走到表尾就從頭再走一遍：被跳過的（鎖被佔用、剛更新、失敗）下一輪還有機會。
+  if (rows.length < limit && !stop) state.cursor = { updatedAt: 0, generation: '' };
+  const attempted = Object.entries(outcomes).filter(([k]) => k !== 'busy' && k !== 'other_client').reduce((n, [, v]) => n + v, 0);
+  const failed = Object.entries(outcomes).filter(([k]) => FAILURES.has(k as MoveOutcome)).reduce((n, [, v]) => n + v, 0);
+  state.processed += attempted;
+
+  const reason = outcomes.ambiguous ? 'ambiguous' : attempted > 0 && failed / attempted > MAX_FAILURE_RATE ? 'failure_rate' : undefined;
+  if (reason) { await pause(env, state, reason, now); return { outcomes, paused: reason }; }
+  await writeJson(env, STATE_KEY, state, now);
+  return { outcomes };
+}

@@ -38,7 +38,7 @@ const scopeFor=(env:Env,provider:ProviderId)=>{
 };
 type Pair={accessToken:string;refreshToken:string;clientId:string;expiresAt:number};
 type Attempt={state_hash:string;browser_hash:string;origin:string;provider:ProviderId;source_session:string|null;payload:string;phase:string;expires_at:number};
-type Credential={provider:ProviderId;external_id:string;generation:string;payload:string;state:string;expires_at:number;refresh_started:number|null;updated_at:number;audience:string};
+export type Credential={provider:ProviderId;external_id:string;generation:string;payload:string;state:string;expires_at:number;refresh_started:number|null;updated_at:number;audience:string};
 type Flow={verifier:string;clientId:string;redirectUri:string;returnTo:string;locale?:string;silent?:boolean;linkFrom?:ProviderId;pair?:Pair;externalId?:number;resultSession?:string};
 const SILENT_ERRORS=new Set(['login_required','consent_required','interaction_required','account_selection_required']);
 const bytes=(s:string)=>new TextEncoder().encode(s);
@@ -255,18 +255,25 @@ async function readSession(c:C,required=true):Promise<Session|null>{
 async function upstreamPost(env:Env,provider:ProviderId,path:string,body:Record<string,string>,base=apiBaseOf(env,provider)):Promise<Response>{
   return fetch(base+path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body),redirect:'manual',signal:AbortSignal.timeout(15000)});
 }
+/**
+ * 供應商這次怎麼沒給出新權杖。回應本體與狀態碼跟一般 503 相同，只多帶分類給批次換發判斷：
+ * none＝沒拿到回應（可能已用掉 refresh token）、client／server＝拿到 4xx／5xx、body＝200 但內容不對（已用掉）。
+ */
+export class ProviderAnswerError extends HttpError {
+  constructor(readonly answer:'none'|'client'|'server'|'body'){super(503,'auth_provider_unavailable');}
+}
 async function exchange(env:Env,provider:ProviderId,clientId:string,body:Record<string,string>,audience:CredentialAudience='harbor'):Promise<Pair>{
   const base=credentialBaseOf(env,provider,audience);
   let response:Response;
   try{response=await upstreamPost(env,provider,'/oauth/token',{...body,client_id:clientId,resource:base+'/open/v1'},base);}
-  catch{throw new HttpError(503,'auth_provider_unavailable');}
+  catch{throw new ProviderAnswerError('none');}
   if(!response.ok){
     const error=await response.json().catch(()=>({})) as {error?:string};
     if(response.status===400&&error.error==='invalid_grant')throw new HttpError(401,'auth_reauthorization_required');
-    throw new HttpError(503,'auth_provider_unavailable');
+    throw new ProviderAnswerError(response.status>=500?'server':'client');
   }
-  const data=await response.json() as {access_token?:string;refresh_token?:string;expires_in?:number};
-  if(!data.access_token||!data.refresh_token||!Number.isFinite(data.expires_in)||data.expires_in!<=0)throw new HttpError(503,'auth_provider_unavailable');
+  const data=await response.json().catch(()=>({})) as {access_token?:string;refresh_token?:string;expires_in?:number};
+  if(!data.access_token||!data.refresh_token||!Number.isFinite(data.expires_in)||data.expires_in!<=0)throw new ProviderAnswerError('body');
   return {accessToken:data.access_token,refreshToken:data.refresh_token,clientId,expiresAt:Date.now()+Math.max(0,data.expires_in!-60)*1000};
 }
 function authorizationOrigin(env:Env,provider:ProviderId):string {
@@ -811,8 +818,38 @@ export function syncNickname(c:{env:Env;executionCtx:{waitUntil(p:Promise<unknow
  * 換到 Arkolink 主機（Provider 只讓固定客戶端換）；其他值一律 harbor，已換過去的會在續期時換回來。
  */
 function credentialTarget(env:Env,provider:ProviderId,clientId:string):CredentialAudience{
+  return env.CREDENTIAL_AUDIENCE_TARGET==='arkolink'&&movableClient(env,provider,clientId)?'arkolink':'harbor';
+}
+/** 只有固定客戶端的登入能在兩個品牌主機間換（Provider 只讓它換）。 */
+function movableClient(env:Env,provider:ProviderId,clientId:string):boolean{
   const fixed=provider==='harbor'?(env.HARBOR_CLIENT_ID??'').trim():'';
-  return env.CREDENTIAL_AUDIENCE_TARGET==='arkolink'&&fixed!==''&&clientId===fixed?'arkolink':'harbor';
+  return fixed!==''&&clientId===fixed;
+}
+/** 批次換發一筆的結果；分類見 credential-move.ts。 */
+export type MoveOutcome='moved'|'other_client'|'busy'|'lost'|'invalid_grant'|'client_error'|'server_error'|'ambiguous';
+/**
+ * 批次換發：把一份還在 Harbor audience 的登入提早換到 Arkolink。跟自然續期用同一把認領鎖，搶不到就跳過，
+ * 不會兩邊同時拿同一顆 refresh token 去換（那會觸發重放撤族）。失敗一律放鎖、原列不動，留給自然續期；
+ * 從不刪列、從不標 uncertain。沒拿到回應時 refresh token 可能已被用掉，回 ambiguous 交給呼叫端暫停整批。
+ */
+export async function moveCredentialAudience(env:Env,row:Credential):Promise<MoveOutcome>{
+  const id=row.external_id;
+  const pair=await openAuth<Pair>(env,credentialPurpose('harbor',id,row.generation),row.payload);
+  if(!movableClient(env,'harbor',pair.clientId))return 'other_client';
+  const claimed=await env.DB.prepare("UPDATE account_credentials SET refresh_started=? WHERE provider='harbor' AND external_id=? AND generation=? AND state='active' AND audience='harbor' AND refresh_started IS NULL AND expires_at=? RETURNING generation").bind(Date.now(),id,row.generation,row.expires_at).first();
+  if(!claimed)return 'busy';
+  const release=()=>env.DB.prepare("UPDATE account_credentials SET refresh_started=NULL WHERE provider='harbor' AND external_id=? AND generation=? AND audience='harbor'").bind(id,row.generation).run();
+  let next:Pair;
+  try{next=await exchange(env,'harbor',pair.clientId,{grant_type:'refresh_token',refresh_token:pair.refreshToken},'arkolink');}
+  catch(e){
+    await release();
+    if(e instanceof ProviderAnswerError)return e.answer==='none'||e.answer==='body'?'ambiguous':e.answer==='server'?'server_error':'client_error';
+    if(e instanceof HttpError&&e.status===401)return 'invalid_grant';
+    return 'ambiguous';
+  }
+  const saved=await env.DB.prepare("UPDATE account_credentials SET payload=?,expires_at=?,audience='arkolink',refresh_started=NULL,updated_at=? WHERE provider='harbor' AND external_id=? AND generation=? AND state='active' RETURNING generation").bind(await sealAuth(env,credentialPurpose('harbor',id,row.generation),next),next.expiresAt,Date.now(),id,row.generation).first();
+  if(!saved){await queueRevocation(env,'harbor',next,random());return 'lost';}
+  return 'moved';
 }
 /** 一次換發最久要多久；認領超過這個時間還沒放掉，就當那個請求已經死了。 */
 const REFRESH_CLAIM_MS=30_000;
