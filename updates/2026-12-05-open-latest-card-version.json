@@ -1,0 +1,18 @@
+{
+  "tier": "feature",
+  "try": "/",
+  "title": {
+    "zh-Hant": "開卡會使用目前可玩的最新版本。",
+    "zh-Hans": "打开卡片时会使用当前可玩的最新版本。",
+    "en": "Cards now open with the latest playable version.",
+    "ja": "カードを開くと、プレイできる最新のバージョンが使われます。",
+    "ko": "카드를 열면 플레이할 수 있는 최신 버전이 적용돼요."
+  },
+  "body": {
+    "zh-Hant": "續玩會接著原本的劇情，另開新存檔會使用目前的開場白。",
+    "zh-Hans": "继续玩时会接着原来的剧情，新存档会使用当前版本的开场白。",
+    "en": "Continuing a save keeps your story, and starting a new one uses the current opening.",
+    "ja": "続きから遊ぶと物語はそのまま残り、新しいセーブでは現在のオープニングから始まります。",
+    "ko": "이어서 플레이하면 기존 이야기가 유지되고, 새로 시작하면 현재 버전의 첫인사로 시작해요."
+  }
+}
