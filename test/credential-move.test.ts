@@ -216,3 +216,14 @@ it('runs on its own schedule and not on the shared minute schedule', async () =>
   await tick(CREDENTIAL_MOVE_CRON);
   expect((await row(1)).audience).toBe('arkolink');
 });
+
+it('skips sign-ins whose refresh token has already lapsed', async () => {
+  // Refresh tokens last 30 days from the last refresh; older rows can only be refused.
+  const calls = provider();
+  await credential(1, NOW - 31 * 86_400_000);
+  await credential(2, NOW - 29.5 * 86_400_000);
+  await credential(3, NOW - 10 * 86_400_000);
+  await configure({ enabled: true, perRun: 50, concurrency: 1, budget: 50 });
+  expect((await runCredentialMove(batchEnv(), NOW))?.outcomes).toEqual({ moved: 1 });
+  expect(calls.map(c => c.token)).toEqual(['refresh-3']);
+});

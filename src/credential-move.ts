@@ -30,6 +30,11 @@ const CONFIG_KEY = 'credential_audience_batch';
 const STATE_KEY = 'credential_audience_batch_state';
 /** 剛更新過的列先不碰：玩家可能正在用、或自然續期剛做完。 */
 const QUIET_MS = 5 * 60_000;
+/**
+ * Provider 的 refresh token 從上次續期起算 30 天有效。超過的列一定被拒（invalid_grant），挑了只會
+ * 拉高失敗率讓批次停下；留一天緩衝，只挑 29 天內續期過的。過期的列等玩家回來時重新登入。
+ */
+const REFRESH_LIFETIME_MS = 29 * 86_400_000;
 // 一列約 3 次 D1 加 1 次供應商請求；D1 每次執行上限 1000 次查詢，100 列約 300 次，留足餘裕。
 const MAX_PER_RUN = 100;
 const RUN_DEADLINE_MS = 20_000;
@@ -103,9 +108,9 @@ export async function runCredentialMove(env: Env, now = Date.now(), deadlineMs =
   if (limit <= 0) { await writeJson(env, STATE_KEY, state, now); return { outcomes: {} }; }
   const { cursor } = state;
   const rows = (await env.DB.prepare(`SELECT * FROM account_credentials
-    WHERE provider='harbor' AND state='active' AND audience='harbor' AND refresh_started IS NULL AND updated_at<? AND expires_at<=?
+    WHERE provider='harbor' AND state='active' AND audience='harbor' AND refresh_started IS NULL AND updated_at<? AND updated_at>=? AND expires_at<=?
       AND (updated_at>? OR (updated_at=? AND generation>?))
-    ORDER BY updated_at, generation LIMIT ?`).bind(now - QUIET_MS, now, cursor.updatedAt, cursor.updatedAt, cursor.generation, limit).all<Credential>()).results;
+    ORDER BY updated_at, generation LIMIT ?`).bind(now - QUIET_MS, now - REFRESH_LIFETIME_MS, now, cursor.updatedAt, cursor.updatedAt, cursor.generation, limit).all<Credential>()).results;
 
   const outcomes: Partial<Record<MoveOutcome, number>> = {};
   let next = 0;
