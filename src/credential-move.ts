@@ -21,8 +21,10 @@ import type { Env } from './types';
  * 每兩分鐘一輪；每輪最多跑 RUN_DEADLINE_MS 就不再取新列，留時間寫回進度；每輪的上限受單次執行的子請求額度限制。
  * Provider 端 refresh 失敗率由讀回盯，Worker 讀不到。
  */
-// 奇數分鐘各一輪，自己一支排程（wrangler.toml）。Cloudflare 會把觸發時間相同的排程併成一支：
-// 寫成「每 1 分鐘」會被併進 '* * * * *'，這裡永遠收不到（部署測試會擋）。
+// 奇數分鐘各一輪，自己一支排程（wrangler.toml）。改這個字串要注意：Cloudflare 換排程要等幾分鐘
+// 才生效，這段時間舊字串還會觸發；scheduled() 認不得的字串會掉進最後那支每小時的維護。
+// 2026-12-05 由 '*/1' 改成這個時，每小時的維護因此每分鐘跑了約 15 分鐘（都是到期佇列，沒有副作用）。
+// 下次改字串，先讓新舊兩個字串都走這裡，生效後再拿掉舊的。
 export const CREDENTIAL_MOVE_CRON = '1-59/2 * * * *';
 const CONFIG_KEY = 'credential_audience_batch';
 const STATE_KEY = 'credential_audience_batch_state';

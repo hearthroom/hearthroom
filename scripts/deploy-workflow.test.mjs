@@ -8,9 +8,9 @@ test('deployed heat cron runs every ten minutes separately from existing mainten
   assert.deepEqual(JSON.parse(crons ?? '[]'), ['17 * * * *', '2-59/10 * * * *', '*/5 * * * *', '23 16 * * *', '* * * * *', '1-59/2 * * * *']);
 });
 
-// Cloudflare runs one trigger per distinct schedule: two strings that fire at the same times
-// (for example '* * * * *' and '*/1 * * * *') become one trigger, and the handler only ever
-// sees the first string. Every cron in wrangler.toml must fire on a different set of times.
+// scheduled() routes by the exact cron string. Two strings that fire at the same times (for
+// example '* * * * *' and '*/1 * * * *') would run two invocations every minute and make the
+// split between them depend on string matching alone, so every cron here fires at different times.
 function expandField(field, min, max) {
   const values = new Set();
   for (const part of field.split(',')) {
