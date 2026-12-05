@@ -1,7 +1,7 @@
 import { env } from 'cloudflare:test';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { proxyHarborApi } from '../src/harbor-api-proxy';
-import { openApiBaseOf } from '../src/providers';
+import { credentialBaseOf, openApiBaseOf } from '../src/providers';
 
 // Moving the community site's open API traffic to the Arkolink host must not touch
 // sign-in: the token endpoint and the OAuth resource stay on the Harbor issuer, so
@@ -54,6 +54,9 @@ describe('server-side open API calls', () => {
 
   it('leave self-hosted and test upstreams where they are', () => {
     expect(openApiBaseOf({ PROVIDER_API_BASE_HARBOR: 'http://127.0.0.1:8899', ARKOLINK_OPEN_API_PERCENT: '100' })).toBe('http://127.0.0.1:8899');
+    expect(credentialBaseOf({ PROVIDER_API_BASE_HARBOR: 'http://127.0.0.1:8899' }, 'harbor', 'arkolink')).toBe('http://127.0.0.1:8899');
+    expect(credentialBaseOf(base, 'harbor', 'arkolink')).toBe(ARKOLINK);
+    expect(credentialBaseOf(base, 'harbor', 'harbor')).toBe(HARBOR);
   });
 });
 

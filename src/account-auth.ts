@@ -7,7 +7,7 @@ import { getCookie, setCookie } from 'hono/cookie';
 import { countAuthStep, type AuthFunnelDimensions } from './auth-funnel';
 import { bodyLimit } from 'hono/body-limit';
 import { HttpError, type Env } from './types';
-import { apiBaseOf, parseProvider, requireConfigured, type ProviderId } from './providers';
+import { apiBaseOf, credentialBaseOf, parseProvider, requireConfigured, type CredentialAudience, type ProviderId } from './providers';
 import { connectedMemberId } from './connections';
 import { currentSession, hashSession as hash, requestSiteSession, SITE_SESSION_COOKIE, siteSessionCookie, type Session } from './session-read';
 import { confirmAdult, memberProfile, resolveMember, reviewerRole } from './members';
@@ -38,7 +38,7 @@ const scopeFor=(env:Env,provider:ProviderId)=>{
 };
 type Pair={accessToken:string;refreshToken:string;clientId:string;expiresAt:number};
 type Attempt={state_hash:string;browser_hash:string;origin:string;provider:ProviderId;source_session:string|null;payload:string;phase:string;expires_at:number};
-type Credential={provider:ProviderId;external_id:string;generation:string;payload:string;state:string;expires_at:number;refresh_started:number|null;updated_at:number};
+type Credential={provider:ProviderId;external_id:string;generation:string;payload:string;state:string;expires_at:number;refresh_started:number|null;updated_at:number;audience:string};
 type Flow={verifier:string;clientId:string;redirectUri:string;returnTo:string;locale?:string;silent?:boolean;linkFrom?:ProviderId;pair?:Pair;externalId?:number;resultSession?:string};
 const SILENT_ERRORS=new Set(['login_required','consent_required','interaction_required','account_selection_required']);
 const bytes=(s:string)=>new TextEncoder().encode(s);
@@ -252,12 +252,13 @@ async function readSession(c:C,required=true):Promise<Session|null>{
   return row;
 }
 // Workers supports manual redirects; callers reject non-2xx without forwarding credentials.
-async function upstreamPost(env:Env,provider:ProviderId,path:string,body:Record<string,string>):Promise<Response>{
-  return fetch(apiBaseOf(env,provider)+path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body),redirect:'manual',signal:AbortSignal.timeout(15000)});
+async function upstreamPost(env:Env,provider:ProviderId,path:string,body:Record<string,string>,base=apiBaseOf(env,provider)):Promise<Response>{
+  return fetch(base+path,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams(body),redirect:'manual',signal:AbortSignal.timeout(15000)});
 }
-async function exchange(env:Env,provider:ProviderId,clientId:string,body:Record<string,string>):Promise<Pair>{
+async function exchange(env:Env,provider:ProviderId,clientId:string,body:Record<string,string>,audience:CredentialAudience='harbor'):Promise<Pair>{
+  const base=credentialBaseOf(env,provider,audience);
   let response:Response;
-  try{response=await upstreamPost(env,provider,'/oauth/token',{...body,client_id:clientId,resource:apiBaseOf(env,provider)+'/open/v1'});}
+  try{response=await upstreamPost(env,provider,'/oauth/token',{...body,client_id:clientId,resource:base+'/open/v1'},base);}
   catch{throw new HttpError(503,'auth_provider_unavailable');}
   if(!response.ok){
     const error=await response.json().catch(()=>({})) as {error?:string};
@@ -311,9 +312,10 @@ async function credentialStatements(env:Env,provider:ProviderId,externalId:numbe
   const gateArgs=guard?[guard.attempt.state_hash,guard.phase??'confirm',Date.now(),...(guard.session?[guard.session.token_hash,guard.session.member_id,Date.now()]:[])]:[];
   // A NOT NULL failure rolls the whole link+promotion transaction back when a concurrent grant won.
   // Columns are named so a later column (with a default) can be added before this code ships.
-  statements.push(env.DB.prepare(`INSERT INTO account_credentials(provider,external_id,generation,payload,state,expires_at,refresh_started,updated_at) VALUES(?,?,
+  // New sign-ins are exchanged at the Harbor issuer, so a re-connect resets the audience to harbor.
+  statements.push(env.DB.prepare(`INSERT INTO account_credentials(provider,external_id,generation,payload,state,expires_at,refresh_started,updated_at,audience) VALUES(?,?,
     CASE WHEN COALESCE((SELECT generation FROM account_credentials WHERE provider=? AND external_id=?),'')=?${gate} THEN ? ELSE NULL END,
-    ?,'active',?,NULL,?) ON CONFLICT(provider,external_id) DO UPDATE SET generation=excluded.generation,payload=excluded.payload,state='active',expires_at=excluded.expires_at,refresh_started=NULL,updated_at=excluded.updated_at`)
+    ?,'active',?,NULL,?,'harbor') ON CONFLICT(provider,external_id) DO UPDATE SET generation=excluded.generation,payload=excluded.payload,state='active',expires_at=excluded.expires_at,refresh_started=NULL,updated_at=excluded.updated_at,audience=excluded.audience`)
     .bind(provider,id,provider,id,old?.generation??'',...gateArgs,generation,await sealAuth(env,credentialPurpose(provider,id,generation),pair),pair.expiresAt,Date.now()));
   if(guard)statements.push(env.DB.prepare("UPDATE account_auth_attempts SET phase='committed' WHERE state_hash=?").bind(guard.attempt.state_hash));
   return statements;
@@ -804,6 +806,14 @@ export function syncNickname(c:{env:Env;executionCtx:{waitUntil(p:Promise<unknow
   try{c.executionCtx.waitUntil(done);}catch{/* 沒有執行環境（測試）就讓它自己跑完 */}
 }
 
+/**
+ * 續期要把這份登入放在哪個 audience。CREDENTIAL_AUDIENCE_TARGET=arkolink 時，固定客戶端的登入在續期時
+ * 換到 Arkolink 主機（Provider 只讓固定客戶端換）；其他值一律 harbor，已換過去的會在續期時換回來。
+ */
+function credentialTarget(env:Env,provider:ProviderId,clientId:string):CredentialAudience{
+  const fixed=provider==='harbor'?(env.HARBOR_CLIENT_ID??'').trim():'';
+  return env.CREDENTIAL_AUDIENCE_TARGET==='arkolink'&&fixed!==''&&clientId===fixed?'arkolink':'harbor';
+}
 /** 一次換發最久要多久；認領超過這個時間還沒放掉，就當那個請求已經死了。 */
 const REFRESH_CLAIM_MS=30_000;
 export async function delegatedAccess(env:Env,provider:ProviderId,externalId:number,memberId:string){
@@ -842,11 +852,24 @@ export async function delegatedAccess(env:Env,provider:ProviderId,externalId:num
     if(!claimed)throw new HttpError(503,'auth_provider_unavailable');
   }
   if(pair.expiresAt<=Date.now()){
+    const from:CredentialAudience=row.audience==='arkolink'?'arkolink':'harbor';
+    const to=credentialTarget(env,provider,pair.clientId);
+    const grant={grant_type:'refresh_token',refresh_token:pair.refreshToken};
+    let audience=to;
     try{
-      pair=await exchange(env,provider,pair.clientId,{grant_type:'refresh_token',refresh_token:pair.refreshToken});
-      const saved=await env.DB.prepare("UPDATE account_credentials SET payload=?,expires_at=?,refresh_started=NULL,updated_at=? WHERE provider=? AND external_id=? AND generation=? AND state='active' RETURNING generation").bind(await sealAuth(env,credentialPurpose(provider,id,row.generation),pair),pair.expiresAt,Date.now(),provider,id,row.generation).first();
+      try{pair=await exchange(env,provider,pair.clientId,grant,to);}
+      catch(e){
+        // 換 audience 被明確拒絕時，供應商沒有用掉這顆 refresh token：回原主機、用原 audience 再續一次，
+        // 兩邊都拒才算失效。沒拿到回應（可能已用掉）就不換主機重送，照下面的 uncertain 處理。
+        if(to===from||!(e instanceof HttpError&&e.status===401))throw e;
+        await metric(env,'audience_move',provider,'refused');
+        audience=from;
+        pair=await exchange(env,provider,pair.clientId,grant,from);
+      }
+      const saved=await env.DB.prepare("UPDATE account_credentials SET payload=?,expires_at=?,audience=?,refresh_started=NULL,updated_at=? WHERE provider=? AND external_id=? AND generation=? AND state='active' RETURNING generation").bind(await sealAuth(env,credentialPurpose(provider,id,row.generation),pair),pair.expiresAt,audience,Date.now(),provider,id,row.generation).first();
       if(!saved){await queueRevocation(env,provider,pair,random());throw new HttpError(401,'auth_reauthorization_required');}
       await metric(env,'refresh',provider,'ok');
+      if(audience!==from)await metric(env,'audience_move',provider,audience);
     }catch(e){
       const denied=e instanceof HttpError&&e.status===401;
       if(denied)await env.DB.prepare('DELETE FROM account_credentials WHERE generation=?').bind(row.generation).run();
