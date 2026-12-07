@@ -138,3 +138,21 @@ it('switch: ownership is the only gate; off, unknown, preview and on all let own
     expect(await stored()).toMatchObject({ frame: 'none', tag: 'none' });
   }
 });
+
+it('the owner reads their own worn look even with public appearance off; others see nothing', async () => {
+  identities({ player: 21 });
+  await own('frame_xmas_ruby_a', 'tag_xmas_star');
+  await saveAppearance(config(), member, { ...base, publicAppearance: false, frame: 'frame_xmas_ruby_a', tag: 'tag_xmas_star' });
+  const read = async (headers: Record<string, string>) => {
+    const ctx = createExecutionContext();
+    const res = await app.fetch(new Request('https://c.test/v1/me/community/appearance', { headers }), config(), ctx);
+    await waitOnExecutionContext(ctx);
+    return res;
+  };
+  const res = await read(bearer('player'));
+  expect(res.status).toBe(200);
+  expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+  expect(await res.json()).toMatchObject({ frame: 'frame_xmas_ruby_a', tag: 'tag_xmas_star' });
+  expect((await publicCommunityView(config(), member)).appearance).toBeUndefined();
+  expect((await read({})).status).toBe(401);
+});

@@ -8,7 +8,7 @@ import { publicIdentities } from './public-cache';
 import { badgeCollection, setFeaturedBadges, createEventBadge, changeBadgeAward, badgeManagement } from './badges';
 import { claimBadgeRewards } from './badge-rewards';
 import { claimSelfRefresh, runSelfRefresh } from '../badge-stats';
-import { syncAppearance, saveAppearance, appearanceMedia } from './appearance';
+import { syncAppearance, saveAppearance, appearanceMedia, ownAppearance } from './appearance';
 import { requirePassAccess, readPass, syncPass } from './pass';
 import { xmas2026Mode } from '../../shared/xmas-2026';
 import { Hono, type Context } from "hono";
@@ -183,6 +183,10 @@ app.post('/v1/me/community/badges/manage/awards',async c=>{
 app.get('/v1/community/members/:handle/badges',async c=>{
  c.header('Cache-Control','no-store');const member=await memberByHandle(c.env.DB,c.req.param('handle'));if(!member)throw new HttpError(404,'community_member_missing');return c.json(await badgeCollection(c.env,member,true));
 });
+/** 本人戴著的外觀（公開開關關著也照戴）：頂欄自己的頭像用，比整份社群檢視輕 */
+app.get("/v1/me/community/appearance", async c =>
+  c.json((await ownAppearance(c.env, (await requireMember(c)).id)).effective),
+);
 app.patch("/v1/me/community/appearance", async c => {
   enabled(c.env);
   const member = await requireMember(c);

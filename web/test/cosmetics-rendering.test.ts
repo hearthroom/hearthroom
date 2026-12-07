@@ -122,6 +122,41 @@ it('name card marks the standard pass from worn static items and shows no tier f
  await mount(NameCard,{handle:'free',name:'F',anchor:anchor()});
  expect(document.querySelector('.name-card')).not.toBeNull();expect(document.querySelector('[data-pass-tier]')).toBeNull();
 });
+it('name card flips above an opener near the bottom of the screen and stays inside it',async()=>{
+ vi.stubGlobal('innerHeight',768);
+ Object.defineProperty(document.documentElement,'clientWidth',{configurable:true,value:1024});
+ vi.spyOn(HTMLElement.prototype,'offsetHeight','get').mockReturnValue(300);
+ vi.spyOn(HTMLElement.prototype,'offsetWidth','get').mockReturnValue(300);
+ const low=anchor();low.getBoundingClientRect=()=>({top:700,bottom:720,left:2000,right:2040,width:40,height:20,x:2000,y:700,toJSON(){}});
+ await mount(NameCard,{handle:'writer01',name:'W',anchor:low});
+ const style=(document.querySelector('.name-card') as HTMLElement).style;
+ expect(style.top).toBe('392px');
+ expect(style.left).toBe('712px');
+ app!.unmount();document.body.innerHTML='';host=document.createElement('div');document.body.append(host);
+ const high=anchor();high.getBoundingClientRect=()=>({top:100,bottom:120,left:40,right:80,width:40,height:20,x:40,y:100,toJSON(){}});
+ await mount(NameCard,{handle:'writer01',name:'W',anchor:high});
+ expect((document.querySelector('.name-card') as HTMLElement).style.top).toBe('128px');
+ vi.restoreAllMocks();delete (document.documentElement as {clientWidth?:number}).clientWidth;
+});
+it('name card retries a failed read on the next open instead of keeping it',async()=>{
+ const ok=api.request.getMockImplementation()!;
+ api.request.mockImplementation(async(path:string)=>{if(path.endsWith('/badges'))throw new Error('down');return ok(path);});
+ await mount(NameCard,{handle:'writer01',name:'W',anchor:anchor()});
+ const badgeReads=()=>api.request.mock.calls.filter(([p])=>String(p).endsWith('/badges')).length;
+ expect(badgeReads()).toBe(1);
+ app!.unmount();host.innerHTML='';
+ api.request.mockImplementation(ok);
+ await mount(NameCard,{handle:'writer01',name:'W',anchor:anchor()});
+ expect(badgeReads()).toBe(2);
+});
+it('name card keeps Tab inside the phone sheet',async()=>{
+ vi.stubGlobal('matchMedia',(q:string)=>({matches:q.includes('max-width'),media:q,addEventListener(){},removeEventListener(){}}));
+ await mount(NameCard,{handle:'writer01',name:'W',anchor:anchor()});
+ const link=document.querySelector<HTMLElement>('.name-card--sheet a')!;
+ expect(document.activeElement).toBe(link);
+ const tab=new KeyboardEvent('keydown',{key:'Tab',cancelable:true});document.dispatchEvent(tab);
+ expect(tab.defaultPrevented).toBe(true);expect(document.activeElement).toBe(link);
+});
 it('name card closes on Escape',async()=>{
  const onClose=vi.fn();
  await mount(NameCard,{handle:'writer01',name:'W',anchor:anchor(),onClose});
@@ -148,12 +183,6 @@ it('achievements board wears the appearance',async()=>{
 it('follower list wears the appearance',async()=>{
  api.list.mockResolvedValue({total:1,items:[author],hasNext:false,offset:0,limit:20,unlisted:0});
  await mount(FollowListDialog,{kind:'followers',handle:'someone',total:1});worn(document.body);
-});
-it('the top bar avatar and the comment authors read the public appearance; the comment name opens the name card',()=>{
- const menu=readFileSync('src/components/AccountMenu.vue','utf8');
- expect(menu.match(/<CommunityAvatar :handle="session\.profile\?\.handle"/g)).toHaveLength(2);
- const comments=readFileSync('src/components/CommentPanel.vue','utf8');
- expect(comments).toContain('<NameCard v-if="card"');expect(comments.match(/@click="openCard\(/g)!.length).toBe(4);
 });
 it('moderation and management pages render no cosmetics',()=>{
  const files=['src/pages/','src/components/'].flatMap(d=>readdirSync(d).filter(f=>/^(Moderation|Review|Members|BadgeManager)/.test(f)).map(f=>d+f));

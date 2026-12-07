@@ -7,6 +7,7 @@ import { RouterLink } from "vue-router";
 import { compact, whole } from "@/lib/format";
 import { useLocalePath } from "@/lib/use-locale";
 import { useSession } from "@/lib/session";
+import { useOwnAppearance } from "@/lib/community-appearance";
 import { can } from "@/lib/provider";
 import { useReviewer } from "@/lib/review";
 import { logoutWithRoutes } from "@/lib/logout";
@@ -25,6 +26,8 @@ const language = ref<InstanceType<typeof LocaleSwitch> | null>(null);
 const menu = ref<HTMLElement | null>(null);
 const menuTop = ref(0);
 const session = useSession();
+// 頂欄是自己的頭像：照本人戴著的外觀畫，公開開關關著也一樣
+const ownLook = useOwnAppearance(() => session.profile?.handle, () => session.accessToken());
 const { pendingCount: workshopPending, hasWorkshopCards, refreshPending: refreshWorkshopPending } = useWorkshopSharePending();
 // 窄螢幕把頁首那排導覽整排藏起來，這個選單就是手機上唯一的路——審核入口也得在這裡有一份。
 const reviewerStore = useReviewer();
@@ -86,13 +89,13 @@ onBeforeUnmount(() => { document.removeEventListener("click", onDocClick); docum
     <button class="acct__btn" :aria-label="$t('nav.menu')" aria-haspopup="menu" :aria-expanded="open" @click="open = !open">
       <ReviewBadge dot />
       <span v-if="checkin.canCheckIn && !reviewDot" class="acct__dot"><span class="sr-only">{{ $t("nav.checkin.dot") }}</span></span>
-      <CommunityAvatar :handle="session.profile?.handle" :src="session.avatarUrl" :name="session.displayName" class="acct__face" />
+      <CommunityAvatar :appearance="ownLook" :src="session.avatarUrl" :name="session.displayName" class="acct__face" />
     </button>
 
     <!-- 項目一多就分組：人先找組、再找項目。頁首已有入口的（通知有鈴鐺、對話與收藏有頂部分頁）不在這裡重複。 -->
     <div v-if="open" ref="menu" class="menu panel" :class="{ 'menu--compact': props.compact }" data-discovery-overlay role="menu" :style="{ '--menu-top': `${menuTop}px` }" @click="menuClick" @focusout="focusOut">
       <RouterLink :to="lp('/me')" class="menu__head" role="menuitem">
-        <CommunityAvatar :handle="session.profile?.handle" :src="session.avatarUrl" :name="session.displayName" class="menu__face" />
+        <CommunityAvatar :appearance="ownLook" :src="session.avatarUrl" :name="session.displayName" class="menu__face" />
         <span class="menu__who">
           <strong class="menu__name">{{ session.displayName }}</strong>
           <span class="menu__sub">{{ $t("nav.me") }}</span>

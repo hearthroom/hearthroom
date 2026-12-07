@@ -202,6 +202,21 @@ it("shows a removed top-level comment as one line without its author or actions,
   expect(buttons(item, t("comment.delete"))).toHaveLength(0);
 });
 
+it("opens the author's name card from the comment name or avatar, and closes it with Escape", async () => {
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(String(url).endsWith("/badges") ? { items: [], featured: [] } : { members: {} }), { status: 200, headers: { "Content-Type": "application/json" } })));
+  api.list = [comment("a"), comment("anon", { handle: "" })];
+  await mount();
+  expect(host.querySelectorAll(".cmt__who")).toHaveLength(1);
+  host.querySelector<HTMLButtonElement>(".cmt__who")!.click();
+  await vi.waitFor(() => expect(document.querySelector(".name-card")?.getAttribute("aria-label")).toBe("name a 的名片"));
+  expect(document.querySelector(".name-card a")?.getAttribute("href")).toBe("/authors/ha");
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+  await nextTick();
+  expect(document.querySelector(".name-card")).toBeNull();
+  host.querySelector<HTMLElement>(".cmt__face")!.click();
+  await vi.waitFor(() => expect(document.querySelector(".name-card")).not.toBeNull());
+});
+
 it("reports someone else's comment with the chosen reason", async () => {
   api.list = [comment("c1"), comment("mine", { isOwner: true, canDelete: true })];
   await mount();

@@ -7,7 +7,15 @@ const cache=new Map<string,{expires:number;promise:Promise<Card>}>();
 /** The card reads the existing public identity and public badge collection, kept 5 minutes per handle. */
 function loadCard(handle:string):Promise<Card>{
  const hit=cache.get(handle);if(hit&&hit.expires>Date.now())return hit.promise;
- const promise=Promise.all([publicIdentity(handle).catch(()=>({badges:[]})),communityRequest<BadgeCollection>(`/community/members/${encodeURIComponent(handle)}/badges`).catch(()=>null)]).then(([identity,badges])=>({identity,badges}));
+ let failed=false;
+ const promise:Promise<Card>=Promise.all([
+  publicIdentity(handle).catch(()=>{failed=true;return {badges:[]};}),
+  communityRequest<BadgeCollection>(`/community/members/${encodeURIComponent(handle)}/badges`).catch(()=>{failed=true;return null;}),
+ ]).then(([identity,badges])=>{
+  // A failed read shows what loaded now and is tried again on the next open, not kept for 5 minutes.
+  if(failed&&cache.get(handle)?.promise===promise)cache.delete(handle);
+  return {identity,badges};
+ });
  cache.set(handle,{expires:Date.now()+300000,promise});
  if(cache.size>100)cache.delete(cache.keys().next().value!);
  return promise;
@@ -24,6 +32,7 @@ import {computed,nextTick,onBeforeUnmount,onMounted,ref,watch} from 'vue';
 import {RouterLink} from 'vue-router';
 import {useI18n} from 'vue-i18n';
 import {useLocalePath} from '@/lib/use-locale';
+import {wrapTab} from '@/lib/focus-trap';
 import {passTier} from '@/lib/community-appearance';
 import {badgeText} from '../../../shared/community-badges';
 import CommunityAvatar from './CommunityAvatar.vue';
@@ -48,12 +57,27 @@ const share=computed(()=>{
 });
 const sheet=typeof matchMedia==='function'&&matchMedia('(max-width: 480px)').matches;
 const box=props.anchor.getBoundingClientRect();
-const place=sheet?undefined:{top:`${box.bottom+8}px`,left:`${Math.max(12,Math.min(box.left,document.documentElement.clientWidth-312))}px`};
 const layer=ref<HTMLElement|null>(null);
+const place=ref<{top:string;left:string}|undefined>(sheet?undefined:{top:`${box.bottom+8}px`,left:`${Math.max(12,box.left)}px`});
+/** Below the opener when it fits, otherwise above it; always kept 12px inside the viewport. Re-run once the card's content loads. */
+function position(){
+ const el=layer.value;if(sheet||!el)return;
+ const h=el.offsetHeight,w=el.offsetWidth||300,gap=12;
+ let top=box.bottom+8;
+ if(top+h>innerHeight-gap)top=box.top-8-h;
+ top=Math.max(gap,Math.min(top,innerHeight-gap-h));
+ place.value={top:`${top}px`,left:`${Math.max(gap,Math.min(box.left,document.documentElement.clientWidth-w-gap))}px`};
+}
+watch(card,()=>nextTick(position),{flush:'post'});
 function close(){emit('close');if(props.anchor.isConnected)props.anchor.focus({preventScroll:true});}
-function onKey(e:KeyboardEvent){if(e.key==='Escape')close();}
+const STOPS='a[href],button:not(:disabled)';
+function onKey(e:KeyboardEvent){if(e.key==='Escape')close();else if(sheet)wrapTab(e,layer.value,STOPS);}
 function onScroll(){if(!sheet)close();}
-onMounted(()=>{document.addEventListener('keydown',onKey);addEventListener('scroll',onScroll,{passive:true});void nextTick(()=>layer.value?.focus({preventScroll:true}));});
+onMounted(()=>{
+ document.addEventListener('keydown',onKey);addEventListener('scroll',onScroll,{passive:true});position();
+ // The phone sheet is modal: focus starts on its link so Tab stays inside; the desktop popover focuses itself.
+ void nextTick(()=>((sheet&&layer.value?.querySelector<HTMLElement>(STOPS))||layer.value)?.focus({preventScroll:true}));
+});
 onBeforeUnmount(()=>{document.removeEventListener('keydown',onKey);removeEventListener('scroll',onScroll);});
 </script>
 <template>

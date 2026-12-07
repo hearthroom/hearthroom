@@ -22,10 +22,12 @@ vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "boa
 import AccountMenu from "../src/components/AccountMenu.vue";
 import { useSession } from "../src/lib/session";
 import { petMenuKey, siteLinksKey } from "../src/lib/site-links";
+import { clearAppearanceCache } from "../src/lib/community-appearance";
 
 function fakeFetch(input: RequestInfo | URL): Promise<Response> {
   const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
   const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
+  if (url.includes("/me/community/appearance")) return ownLook ? json(ownLook) : json({ error: "not_found" }, 404);
   if (url.includes("/open/v1/me/rewards")) return rewards ? json(rewards) : json({ error: "rewards_disabled" }, 404);
   if (url.includes("/open/v1/me")) return json({ accountNumId: 7, nickName: "月光", avatar: "" });
   if (url.endsWith("/v1/me")) return json({ handle: "abcdefgh", memberSince: 0, reviewer: false, identities: [], hiddenTags: [], showNsfw: false, ageVerified: false, adultConsent: false });
@@ -33,6 +35,7 @@ function fakeFetch(input: RequestInfo | URL): Promise<Response> {
 }
 
 let rewards: unknown = null;
+let ownLook: unknown = null;
 let routeLine: { name: string } | null = null;
 const panel = (todayClaimed: boolean) => ({ serverNow: "2026-10-20T10:00:00+08:00", businessDay: "2026-10-20", nextResetAt: "2026-10-21T04:00:00+08:00", weekResetAt: "2026-10-26T04:00:00+08:00", planVersion: 1,
   checkin: { streak: 3, todayClaimed, todayChests: todayClaimed ? [] : ["daily"], fallback: null, track: [], nextMilestone: null, makeup: { left: 0, repairableDays: [] } },
@@ -64,10 +67,19 @@ async function openMenu(compact = false) {
 
 const hrefs = (root: Element) => [...root.querySelectorAll<HTMLAnchorElement>("a")].map((a) => a.getAttribute("href"));
 
-beforeEach(() => { vi.stubGlobal("fetch", fakeFetch); setActivePinia(createPinia()); });
+beforeEach(() => { vi.stubGlobal("fetch", fakeFetch); setActivePinia(createPinia()); clearAppearanceCache(); ownLook = null; });
 afterEach(() => { rewards = null; routeLine = null; app?.unmount(); el?.remove(); app = null; el = null; document.body.innerHTML = ""; vi.unstubAllGlobals(); });
 
 describe("頭像選單分組", () => {
+  it("頂欄自己的頭像照本人戴著的外觀畫，公開開關關著也一樣", async () => {
+    ownLook = { avatarUrl: null, decorationUrl: null, nameStyle: "none", frame: "frame_xmas_candy", avatar: "avatar_xmas_chuchu" };
+    const menu = await openMenu();
+    for (const face of [document.querySelector(".acct__btn .community-avatar")!, menu.querySelector(".menu__head .community-avatar")!]) {
+      expect(face.querySelector(".community-avatar__frame")?.getAttribute("src")).toBe("/cosmetics/xmas2026/frame_xmas_candy.webp");
+      expect(face.querySelector("img")?.getAttribute("src")).toBe("/cosmetics/xmas2026/avatar_xmas_chuchu.webp");
+    }
+  });
+
   it("名字那一塊就是「我的」的入口，不再另列一行", async () => {
     const menu = await openMenu();
     const head = menu.querySelector<HTMLAnchorElement>("a.menu__head");

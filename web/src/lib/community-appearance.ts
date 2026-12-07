@@ -8,10 +8,13 @@ export interface EffectiveAppearance {avatarUrl:string|null;decorationUrl:string
 export interface AppearanceView {preferences:AppearancePreferences;supporter:{active:boolean;boostingSince:number|null;verifiedAt:number|null;stale:boolean};available:{discordAvatar?:string;guildAvatar?:string;discordDecoration?:string;guildDecoration?:string};effective:EffectiveAppearance}
 interface PublicIdentity {badges:string[];level?:number;appearance?:EffectiveAppearance}
 const cache=new Map<string,{expires:number;promise:Promise<PublicIdentity>}>();
+/** The member's own worn look (shown even with public appearance off); dropped whenever the appearance cache is cleared after a save. */
+let own:{handle:string;promise:Promise<EffectiveAppearance|null>}|null=null;
+const ownVersion=ref(0);
 type Pending = {handle:string;resolve:(v:PublicIdentity)=>void;reject:(e:unknown)=>void};
 let pending:Pending[]=[];
 let scheduled=false;
-export function clearAppearanceCache(handle?:string){if(handle)cache.delete(handle);else cache.clear();}
+export function clearAppearanceCache(handle?:string){if(handle)cache.delete(handle);else cache.clear();own=null;ownVersion.value++;}
 async function flushIdentities() {
  scheduled=false;const requests=pending;pending=[];
  for(let offset=0;offset<requests.length;offset+=50) {
@@ -41,7 +44,7 @@ export function usePublicAppearance(handle:()=>string|undefined) {
  },{immediate:true});
  onBeforeUnmount(()=>{sequence++;});return value;
 }
-/** Animated cosmetics fall back to their still art when the reader asked for less motion (read once per component). */
+/** Animated cosmetics fall back to their still art when the reader asked for less motion (checked on each render of the item). */
 const reducedMotion=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** Worn catalog item that moves; false when reduced motion is on. */
 export const animatedItem=(key:string|undefined|null)=>cosmetic(key)?.motion==='animated'&&!reducedMotion();
@@ -52,4 +55,15 @@ const PASS_BADGES:Record<string,'basic'|'plus'>={event_xmas_2026_t1:'basic',even
 export function passTier(appearance:EffectiveAppearance|null|undefined,badges:string[]):'basic'|'plus'|null{
  const rows=[...[appearance?.frame,appearance?.avatar,appearance?.banner,appearance?.nameStyle,appearance?.tag,appearance?.theme].map(k=>cosmetic(k)?.source.row),...badges.map(b=>PASS_BADGES[b])];
  return rows.includes('plus')?'plus':rows.includes('basic')?'basic':null;
+}
+/** Own worn look for the signed-in member's top-bar avatar; one read per session, refreshed after an appearance save. */
+export function useOwnAppearance(handle:()=>string|undefined,token:()=>Promise<string|null|undefined>) {
+ const value:Ref<EffectiveAppearance|null>=ref(null);let sequence=0;
+ watch([handle,ownVersion],async([h])=>{
+  const current=++sequence;value.value=null;if(!h)return;
+  if(own?.handle!==h)own={handle:h,promise:token().then(t=>t?communityRequest<EffectiveAppearance>('/me/community/appearance',t):null)};
+  const pending=own.promise;
+  try{const result=await pending;if(sequence===current)value.value=result;}catch{if(own?.promise===pending)own=null;/* Plain avatar remains usable. */}
+ },{immediate:true});
+ onBeforeUnmount(()=>{sequence++;});return value;
 }
