@@ -84,6 +84,12 @@ it('a lapsed Discord boost greys out sponsor perks but not Christmas items; spon
   // The dormant sponsor frame may be kept while changing a Christmas slot.
   await saveAppearance(config(), member, { ...base, frame: 'hearth', nameStyle: 'none', tag: 'tag_xmas_season' });
   expect(await stored()).toMatchObject({ frame: 'hearth', name_style: 'none', tag: 'tag_xmas_season' });
+  // The cosmetic metric counts Christmas items only: the hearth equip and the glow denial are not in it.
+  const metrics = await opsMetrics(env.DB);
+  expect(metrics).toContain('hearthroom_cosmetic_equip_total{slot="name",motion="static",outcome="success"} 1');
+  expect(metrics).toContain('hearthroom_cosmetic_equip_total{slot="tag",motion="static",outcome="success"} 1');
+  expect(metrics).not.toContain('hearthroom_cosmetic_equip_total{slot="frame"');
+  expect(metrics).not.toContain('hearthroom_cosmetic_equip_total{slot="name",motion="static",outcome="denied"}');
 });
 
 it('public projection stays plain while publicAppearance is off', async () => {
@@ -121,15 +127,14 @@ it('a save normalises a refunded item even when the client leaves the slot out',
   expect(await stored()).toMatchObject({ avatar: 'none', theme: 'theme_xmas_night' });
 });
 
-it('switch: off refuses new Christmas equips but keeps already equipped items showing; preview and on allow owners', async () => {
+it('switch: ownership is the only gate; off, unknown, preview and on all let owners equip and refuse non-owners', async () => {
   await own('frame_xmas_candy', 'tag_xmas_season');
-  expect(await failure(saveAppearance(config('off'), member, { ...base, frame: 'frame_xmas_candy' }))).toEqual({ status: 403, code: 'cosmetic_not_owned' });
-  expect(await failure(saveAppearance(config('bogus'), member, { ...base, frame: 'frame_xmas_candy' }))).toEqual({ status: 403, code: 'cosmetic_not_owned' });
-  await saveAppearance(config('preview'), member, { ...base, frame: 'frame_xmas_candy' });
-  await saveAppearance(config('on'), member, { ...base, frame: 'frame_xmas_candy', tag: 'tag_xmas_season' });
-  // After the event the switch goes off: owned items stay on, and unrelated saves still work.
-  expect((await appearanceView(config('off'), member)).effective).toMatchObject({ frame: 'frame_xmas_candy', tag: 'tag_xmas_season' });
-  expect((await publicCommunityView(config('off'), member)).appearance).toMatchObject({ frame: 'frame_xmas_candy', tag: 'tag_xmas_season' });
-  await saveAppearance(config('off'), member, { ...base, frame: 'frame_xmas_candy', tag: 'none' });
-  expect(await stored()).toMatchObject({ frame: 'frame_xmas_candy', tag: 'none' });
+  for (const mode of ['off', 'bogus', 'preview', 'on']) {
+    expect(await failure(saveAppearance(config(mode), member, { ...base, frame: 'frame_xmas_snow' }))).toEqual({ status: 403, code: 'cosmetic_not_owned' });
+    await saveAppearance(config(mode), member, { ...base, frame: 'frame_xmas_candy', tag: 'tag_xmas_season' });
+    expect((await appearanceView(config(mode), member)).effective).toMatchObject({ frame: 'frame_xmas_candy', tag: 'tag_xmas_season' });
+    expect((await publicCommunityView(config(mode), member)).appearance).toMatchObject({ frame: 'frame_xmas_candy', tag: 'tag_xmas_season' });
+    await saveAppearance(config(mode), member, { ...base, tag: 'none' });
+    expect(await stored()).toMatchObject({ frame: 'none', tag: 'none' });
+  }
 });

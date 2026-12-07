@@ -292,7 +292,7 @@ export async function opsMetrics(db: D1Database, proxyMetricKey = DEFAULT_PROXY_
       out.push(`hearthroom_api_proxy_requests_total{route="${route}",status_class="${r.outcome}",websocket="${ws}"} ${r.value}`);
     }
   }
-  out.push('# HELP hearthroom_cosmetic_equip_total Appearance saves that put on a catalog cosmetic; denied means not owned, boost lapsed or the Christmas switch is off.', '# TYPE hearthroom_cosmetic_equip_total counter');
+  out.push('# HELP hearthroom_cosmetic_equip_total Appearance saves that put on a Christmas 2026 cosmetic (sponsor perks excluded); denied means not owned.', '# TYPE hearthroom_cosmetic_equip_total counter');
   for (const r of rows.results) {
     const [slot, motion] = r.operation.split(':');
     if (r.metric === 'cosmetic_equip' && /^(theme|frame|avatar|banner|name|tag):(static|animated)$/.test(r.operation) && /^(success|denied)$/.test(r.outcome)) {
