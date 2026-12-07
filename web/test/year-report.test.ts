@@ -1,0 +1,192 @@
+/**
+ * 2026 年報：年度稱號規則；海報資料不帶私人卡名、不放成人卡、不帶任何 ID；窗外寫開放或結束的日期；
+ * 沒有對話的帳號看到新手版；Harbor 還沒好是「還在準備」，不是錯誤頁；活動沒開（404）回首頁；
+ * 海報畫不出來時寫重試並記一筆失敗。首頁入口只在年報窗內、開關開著時出現。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createApp, nextTick, type App } from "vue";
+import { createMemoryHistory, createRouter, type Router } from "vue-router";
+import { i18n, applyLocale } from "../src/lib/i18n";
+import { setOwned, setXmasMode } from "../src/lib/appearance";
+import { posterData, yearReportEntryOn, type YearReport } from "../src/lib/year-report";
+import { yearTitle } from "../../shared/year-titles";
+import YearReportPage from "../src/pages/YearReportPage.vue";
+
+const session = vi.hoisted(() => ({ me: { accountNumId: 7 } as { accountNumId: number } | null }));
+vi.mock("../src/lib/session", () => ({
+  useSession: () => ({ get me() { return session.me; }, displayName: "Member", avatarUrl: "", profile: { handle: "member" }, accessToken: async () => (session.me ? "test" : null) }),
+}));
+
+const report = (over: Partial<YearReport> = {}): YearReport => ({
+  firstChatDay: "2026-09-20", turns: 120, cards: 4, latestChatAt: "2026-11-02T03:30:00+08:00", checkinDays: 30, longestCheckinStreak: 9, badges: 6, author: null,
+  topCards: [
+    { name: "Moon Inn", turns: 70, private: false, adult: false },
+    { name: null, turns: 20, private: true, adult: false },
+    { name: "Velvet Night", turns: 10, private: false, adult: true },
+  ],
+  ...over,
+});
+
+describe("年度稱號", () => {
+  const base = { turns: 100, cards: 5, topCards: [{ turns: 40 }], latestChatAt: "2026-11-02T22:10:00+08:00" };
+  it("沒有對話是新手；凌晨 0 點到 4 點前聊過是夜貓子；一張卡超過一半是長情派；20 張卡以上是探險家；其餘是常客", () => {
+    expect(yearTitle({ ...base, turns: 0, topCards: [], latestChatAt: null })).toBe("newcomer");
+    expect(yearTitle({ ...base, latestChatAt: "2026-11-02T03:30:00+08:00" })).toBe("night_owl");
+    expect(yearTitle({ ...base, latestChatAt: "2026-11-02T00:00:00+08:00" })).toBe("night_owl");
+    expect(yearTitle({ ...base, latestChatAt: "2026-11-02T04:00:00+08:00" })).toBe("regular");
+    // 同一刻寫成 UTC 也照台北時間算
+    expect(yearTitle({ ...base, latestChatAt: "2026-11-01T17:30:00Z" })).toBe("night_owl");
+    expect(yearTitle({ ...base, topCards: [{ turns: 51 }] })).toBe("devoted");
+    expect(yearTitle({ ...base, topCards: [{ turns: 50 }] })).toBe("regular");
+    expect(yearTitle({ ...base, cards: 20 })).toBe("explorer");
+    expect(yearTitle({ ...base, cards: 19 })).toBe("regular");
+  });
+});
+
+describe("海報資料", () => {
+  it("私人卡只寫一張私人卡、成人卡不上海報、不帶任何 ID", () => {
+    const data = posterData(report(), "AB12CD");
+    expect(data.top).toEqual([{ name: "Moon Inn", turns: 70 }, { name: null, turns: 20 }]);
+    const text = JSON.stringify(data);
+    expect(text).not.toContain("Velvet Night");
+    expect(text).not.toMatch(/workId|accountNumId|"id"/);
+    expect(data).toMatchObject({ title: "night_owl", turns: 120, cards: 4, latest: "03:30", invite: "AB12CD" });
+  });
+  it("前三張都是成人卡時海報沒有卡片清單", () => {
+    expect(posterData(report({ topCards: [{ name: null, turns: 3, private: false, adult: true }] }), null).top).toEqual([]);
+  });
+});
+
+describe("首頁入口", () => {
+  const at = (iso: string) => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(iso)); };
+  afterEach(() => { vi.useRealTimers(); });
+  it("年報窗內、開關開著才出現", () => {
+    setXmasMode("on");
+    at("2026-12-31T03:59:00+08:00");
+    expect(yearReportEntryOn()).toBe(false);
+    at("2026-12-31T04:00:00+08:00");
+    expect(yearReportEntryOn()).toBe(true);
+    at("2027-01-31T04:00:00+08:00");
+    expect(yearReportEntryOn()).toBe(false);
+    at("2027-01-10T12:00:00+08:00");
+    setXmasMode("off");
+    expect(yearReportEntryOn()).toBe(false);
+    setXmasMode("preview");
+    setOwned([], false);
+    expect(yearReportEntryOn()).toBe(false);
+    setOwned([], true);
+    expect(yearReportEntryOn()).toBe(true);
+  });
+});
+
+let reply: () => Response;
+const calls: { method: string; path: string; body?: string }[] = [];
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const url = new URL(String(input), "https://x.test"), path = url.pathname.replace(/^.*\/v1/, "");
+  calls.push({ method: init?.method ?? "GET", path, body: typeof init?.body === "string" ? init.body : undefined });
+  if (path === "/me/year-report") return reply();
+  if (path === "/me/year-report/poster") return json({});
+  if (path === "/open/v1/me/referral") return json({ enabled: true, code: "AB12CD" });
+  return json({ error: "not_found" }, 404);
+}
+
+let app: App | null = null;
+let router: Router;
+let el: HTMLElement;
+const flush = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); await nextTick(); };
+async function mount() {
+  el = document.createElement("div");
+  document.body.append(el);
+  router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/2026", component: YearReportPage }, { path: "/:pathMatch(.*)*", component: { template: "<p>home</p>" } }] });
+  await router.push("/2026");
+  await router.isReady();
+  app = createApp({ template: "<RouterView />" }).use(router).use(i18n);
+  app.mount(el);
+  await flush();
+}
+const text = () => el.textContent ?? "";
+const at = (iso: string) => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(iso)); };
+
+describe("年報頁", () => {
+  beforeEach(async () => {
+    await applyLocale("en");
+    vi.stubGlobal("fetch", fakeFetch);
+    calls.length = 0;
+    session.me = { accountNumId: 7 };
+    reply = () => json({ report: report() });
+    setXmasMode("on");
+    at("2027-01-02T12:00:00+08:00");
+  });
+  afterEach(() => { app?.unmount(); app = null; el?.remove(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+  it("數字、稱號與最常聊的卡；私人卡與成人卡不寫卡名（成人卡名只有本人開了成人內容才有）", async () => {
+    reply = () => json({ report: report({ topCards: [...report().topCards.slice(0, 2), { name: null, turns: 10, private: false, adult: true }] }) });
+    await mount();
+    expect(calls[0]).toMatchObject({ method: "GET", path: "/me/year-report" });
+    expect(el.querySelector("[data-title]")?.textContent).toContain("Night owl");
+    expect(text()).toContain("120 times");
+    expect(text()).toContain("03:30");
+    const top = [...el.querySelectorAll("[data-top] li")].map((li) => li.textContent ?? "");
+    expect(top[0]).toContain("Moon Inn");
+    expect(top[1]).toContain("A private card");
+    expect(top[2]).toContain("An R18 card");
+    expect(el.querySelector("[data-poster]")).not.toBeNull();
+    expect(el.querySelector("[data-newcomer]")).toBeNull();
+  });
+
+  it("作者看到自己發布的卡與被聊的輪數", async () => {
+    reply = () => json({ report: report({ author: { published: 2, turns: 4321 } }) });
+    await mount();
+    expect(el.querySelector("[data-author]")?.textContent).toContain("4,321");
+  });
+
+  it("沒有對話的帳號看到新手版，不出海報", async () => {
+    reply = () => json({ report: report({ turns: 0, cards: 0, topCards: [], firstChatDay: null, latestChatAt: null, checkinDays: 0, longestCheckinStreak: 0, badges: 0 }) });
+    await mount();
+    expect(el.querySelector("[data-newcomer]")).not.toBeNull();
+    expect(el.querySelector("[data-title]")?.textContent).toContain("Newcomer");
+    expect(el.querySelector("[data-poster]")).toBeNull();
+    expect(el.querySelector("[data-top]")).toBeNull();
+  });
+
+  it("窗外 404：開放前寫開放日期，結束後寫結束日期", async () => {
+    reply = () => json({ error: "not_open" }, 404);
+    at("2026-12-30T12:00:00+08:00");
+    await mount();
+    expect(el.querySelector("[data-opens]")?.textContent).toContain("12/31");
+    app?.unmount(); el.remove();
+    at("2027-02-02T12:00:00+08:00");
+    await mount();
+    expect(el.querySelector("[data-closed]")?.textContent).toContain("1/31");
+    expect(router.currentRoute.value.path).toBe("/2026");
+  });
+
+  it("活動沒開或沒有預覽資格（404）回首頁", async () => {
+    reply = () => json({ error: "not_found" }, 404);
+    await mount();
+    expect(router.currentRoute.value.path).toBe("/");
+  });
+
+  it("Harbor 還沒好：寫還在準備，不是錯誤", async () => {
+    reply = () => json({ report: null, unavailable: true });
+    await mount();
+    expect(el.querySelector('[data-not-ready][role="status"]')).not.toBeNull();
+    expect(el.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it("海報畫不出來：寫重試、記一筆失敗，不帶任何內容", async () => {
+    const original = HTMLCanvasElement.prototype.getContext;
+    HTMLCanvasElement.prototype.getContext = (() => null) as typeof original;
+    try {
+      await mount();
+      el.querySelector<HTMLButtonElement>("[data-poster] button")!.click();
+      await flush();
+      expect(el.querySelector("[data-poster-failed]")).not.toBeNull();
+      const report = calls.find((c) => c.path === "/me/year-report/poster");
+      expect(report).toMatchObject({ method: "POST", body: JSON.stringify({ ok: false }) });
+    } finally {
+      HTMLCanvasElement.prototype.getContext = original;
+    }
+  });
+});

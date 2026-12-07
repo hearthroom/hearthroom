@@ -83,3 +83,14 @@ it("讀開關逾時就放行（照一般需要登入的頁走），不卡住導�
   await nav;
   expect(router.currentRoute.value.path).toBe("/en/login");
 });
+
+it("年報頁（/2026）跟通行證同一個開關：關著或預覽時沒登入回首頁；開著要登入", async () => {
+  mode = "off";
+  expect((await go("/en/2026")).path).toBe("/en");
+  vi.resetModules();
+  mode = "preview";
+  expect((await go("/en/2026")).path).toBe("/en");
+  vi.resetModules();
+  mode = "on";
+  expect((await go("/en/2026")).path).toBe("/en/login");
+});

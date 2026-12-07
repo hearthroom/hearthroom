@@ -2805,5 +2805,20 @@
   "decb59f8ddba5": "Credits granted.",
   "daf69198c599f": "Item keys granted.",
   "d5aa119131204": "`held`: a free-row payout waits for the app's campaign pool; the items are granted already.",
-  "d04be77896968": "Cells granted by this call; empty when nothing new was reached."
+  "d04be77896968": "Cells granted by this call; empty when nothing new was reached.",
+  "dbf0aae3c3cc0": "Read the caller's year report numbers",
+  "d05864eaa8447": "Returns the caller's numbers for the year in this app: first chat day, turns, how many cards they chatted with, the three most-played works, the latest clock time of a chat, check-in days and the longest check-in streak. Counts data from 2026-09-17 up to the cutoff (2026-12-31 04:00 Asia/Taipei for 2026). It holds only counts, dates, times and public work ids, never conversation text. Business days start at 04:00 Asia/Taipei. Open from the cutoff until 2027-01-31 04:00 Asia/Taipei. Requires the `chat.play` scope and an OAuth token issued to an app; personal API keys are refused. Shares the 30-a-minute limit with reward claims.",
+  "dd9aa00a53e82": "The report year; only the configured year is open.",
+  "dcb09dfe232ae": "The caller's year numbers.",
+  "d1d9088987394": "`not_enabled` — the year report is switched off on this server; show it as unavailable. `not_open` — outside the open window, or another year; show when it opens or that it has closed.",
+  "dfdae1be71dd8": "`rate_limited` — more than 30 year report, pass or reward-claim calls in a minute; retry shortly.",
+  "d96b1496fb295": "Data counts up to this time (exclusive), in +08:00.",
+  "d5bd0c7904f24": "Business day (04:00 Asia/Taipei) of the first chat; null without chats.",
+  "d2570890e5c1e": "Generated replies, regenerations included, as the app's reward tasks count them.",
+  "db18565ba5bd7": "Distinct works chatted with.",
+  "df6c4123c20f5": "Most-played works, most turns first; ties by work id. Empty without chats.",
+  "da90a2909f7df": "The chat with the latest Asia/Taipei clock time on the 04:00 business-day clock (03:30 is later than 23:59), in +08:00; null without chats.",
+  "d2d4fd9ebeee3": "Business days checked in or made up (claims refused by risk review excluded).",
+  "d6438208324fb": "Longest run of consecutive check-in days.",
+  "dd517a401e956": "Public work id (the hosted work, or the role for unhosted cards)."
 }

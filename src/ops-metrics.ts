@@ -174,11 +174,11 @@ const METRICS = {
   },
   campaign: {
     name: "hearthroom_campaign_operations_total",
-    help: "Share-reward campaign: settings, submissions, review decisions, payouts, reconciliation and evidence screenshots; Christmas pass mirror syncs (pass_sync).",
+    help: "Share-reward campaign: settings, submissions, review decisions, payouts, reconciliation and evidence screenshots; Christmas pass mirror syncs (pass_sync); 2026 year report opens (year_report_open) and posters made (year_poster).",
     label: "operation",
-    operations: ["settings", "submit", "resubmit", "decide", "payout", "reconcile", "evidence_upload", "evidence_view", "purge", "pass_sync"],
-    // insufficient：點數池餘額不足，發放排隊（只有發錢的指標有）；unavailable：Harbor 讀不到，照鏡像回（pass_sync）
-    outcomes: ["success", "denied", "error", "insufficient", "unavailable"],
+    operations: ["settings", "submit", "resubmit", "decide", "payout", "reconcile", "evidence_upload", "evidence_view", "purge", "pass_sync", "year_report_open", "year_poster"],
+    // insufficient：點數池餘額不足，發放排隊（只有發錢的指標有）；unavailable：Harbor 讀不到，照鏡像回（pass_sync）或年報還沒好；not_open：年報窗外
+    outcomes: ["success", "denied", "error", "insufficient", "unavailable", "not_open"],
   },
   card_reward: {
     name: "hearthroom_card_reward_operations_total",

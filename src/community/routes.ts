@@ -12,6 +12,8 @@ import { syncAppearance, saveAppearance, appearanceMedia, ownAppearance } from '
 import { passWall, requirePassAccess, previewAccess, readPass, syncPass } from './pass';
 import { xmas2026Mode } from '../../shared/xmas-2026';
 import { PICK_AT, pickShowcase } from '../xmas-pick';
+import { requireYearReportOpen, yearReport } from '../year-report';
+import { bumpOp } from '../ops-metrics';
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HttpError, pickLocale, type Env } from "../types";
@@ -141,6 +143,19 @@ app.post("/v1/me/pass/sync", async c => {
 app.get("/v1/community/pass/wall", async c => {
   await requirePassAccess(c);
   return c.json(await passWall(c), 200, { "Cache-Control": "private, no-store" });
+});
+/** 2026 年報：只有本人讀得到；XMAS2026 關著 404，年報窗外 404 not_open，都不打 Harbor。見 ../year-report.ts */
+app.get("/v1/me/year-report", async c => {
+  const member = await requirePassAccess(c);
+  return c.json(await yearReport(c, member), 200, { "Cache-Control": "private, no-store" });
+});
+/** 海報做好或做失敗：只記次數（成功、失敗兩種），不帶任何內容 */
+app.post("/v1/me/year-report/poster", async c => {
+  await requirePassAccess(c);
+  requireYearReportOpen();
+  const body = await c.req.json<{ ok?: unknown }>().catch(() => ({ ok: false }));
+  await bumpOp(c.env.DB, "campaign", "year_poster", body.ok === true ? "success" : "error");
+  return c.json({});
 });
 /**
  * 首頁的聖誕精選：XMAS2026 關著 404；預覽時只有管理員與內部帳號看得到。收件開始到展示結束之外 404。

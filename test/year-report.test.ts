@@ -1,0 +1,161 @@
+import { SELF, env } from 'cloudflare:test';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { appAdmins, bearer, identities, makeMember, resetDb, restoreUpstream } from './helpers';
+import { opsMetrics } from '../src/ops-metrics';
+import { yearReportCache } from '../src/year-report';
+import { XMAS_2026 } from '../shared/xmas-2026';
+import { ADULT_CONSENT_VERSION } from '../shared/adult-consent';
+
+const settings = env as unknown as { XMAS2026?: string };
+const saved = settings.XMAS2026;
+const START = Date.parse(XMAS_2026.yearReport.start), END = Date.parse(XMAS_2026.yearReport.end);
+const HOSTED_WORK = '7d7c3a52-1b1e-4f5a-9d55-0c2b7c1f0001';
+type Harbor = { status: number; body: unknown; down?: boolean };
+let harbor: Harbor;
+let calls: { path: string; token: string | null }[];
+let member: string;
+let generation = 0;
+
+const summary = (over: Record<string, unknown> = {}) => ({
+  year: 2026, cutoff: '2026-12-31T04:00:00+08:00', firstChatDay: '2026-09-20', turns: 120, cards: 4,
+  topCards: [{ workId: 'role-public', turns: 70 }, { workId: 'role-private', turns: 20 }, { workId: 'role-adult', turns: 10 }],
+  latestChatAt: '2026-11-02T03:30:00+08:00', checkinDays: 30, longestCheckinStreak: 9, ...over,
+});
+
+async function card(id: number, roleId: string, opts: { status?: string; rating?: string; author?: number } = {}) {
+  await env.DB.prepare("INSERT INTO cards(id,source_role_id,author_num_id,names,summaries,registered_at,last_synced_at,status,provider,rating) VALUES(?,?,?,?,'{}',1,1,?,'harbor',?)")
+    .bind(id, roleId, opts.author ?? 30, JSON.stringify({ zh: `卡${id}`, en: `Card ${id}` }), opts.status ?? 'approved', opts.rating ?? 'G').run();
+}
+
+beforeEach(async () => {
+  await resetDb();
+  yearReportCache.name = `year-report-test-${++generation}-${Date.now()}`;
+  member = await makeMember(11); await makeMember(12); await makeMember(13);
+  identities({ player: 11, admin: 12, other: 13, foreign: 11 });
+  appAdmins('admin');
+  settings.XMAS2026 = 'on';
+  harbor = { status: 200, body: summary() };
+  calls = [];
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(START + 3600_000);
+  await card(100001, 'role-public');
+  await card(100002, 'role-private', { status: 'unlisted' });
+  await card(100003, 'role-adult', { rating: 'R' });
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const req = new Request(input, init), url = new URL(req.url), token = req.headers.get('Authorization');
+    calls.push({ path: url.pathname + url.search, token });
+    if (token === 'Bearer foreign') return Response.json({ error: 'forbidden' }, { status: 403 });
+    if (harbor.down) throw new TypeError('network down');
+    if (url.pathname === '/open/v1/me/year-summary') return Response.json(harbor.body, { status: harbor.status });
+    throw new Error('Unexpected fixture request ' + url.pathname);
+  });
+});
+afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); restoreUpstream(); settings.XMAS2026 = saved; });
+
+const read = (token = 'player', lang = 'en') => SELF.fetch(`https://c.test/v1/me/year-report?lang=${lang}`, { headers: bearer(token) });
+const poster = (ok: boolean, token = 'player') => SELF.fetch('https://c.test/v1/me/year-report/poster', { method: 'POST', headers: { ...bearer(token), 'Content-Type': 'application/json' }, body: JSON.stringify({ ok }) });
+const metric = async (operation: string, outcome: string) => {
+  const line = (await opsMetrics(env.DB)).split('\n').find(l => l.startsWith(`hearthroom_campaign_operations_total{operation="${operation}",outcome="${outcome}"}`));
+  return Number(line?.split(' ').pop() ?? 0);
+};
+
+it('switch off: 404 before identity or Harbor, also for the poster count', async () => {
+  settings.XMAS2026 = undefined;
+  expect((await read()).status).toBe(404);
+  expect((await poster(true)).status).toBe(404);
+  expect(calls).toEqual([]);
+});
+
+it('preview: only admins and internal accounts read it', async () => {
+  settings.XMAS2026 = 'preview';
+  expect((await read('player')).status).toBe(404);
+  expect(calls).toEqual([]);
+  const res = await read('admin');
+  expect(res.status).toBe(200);
+  expect(calls).toEqual([{ path: '/open/v1/me/year-summary?year=2026', token: 'Bearer admin' }]);
+});
+
+it('outside the report window: 404 not_open without asking Harbor', async () => {
+  for (const at of [START - 1, END]) {
+    vi.setSystemTime(at);
+    const res = await read();
+    expect(res.status).toBe(404);
+    expect(await res.json()).toMatchObject({ error: 'not_open' });
+    expect((await poster(true)).status).toBe(404);
+  }
+  expect(calls).toEqual([]);
+  expect(await metric('year_report_open', 'not_open')).toBe(2);
+});
+
+it('names only public cards; private ones carry no name, adult names only for members who turned adult content on; no ids', async () => {
+  const res = await read();
+  expect(res.status).toBe(200);
+  expect(res.headers.get('Cache-Control')).toContain('no-store');
+  const body = await res.json<{ report: Record<string, unknown> }>();
+  expect(body.report).toMatchObject({
+    firstChatDay: '2026-09-20', turns: 120, cards: 4, latestChatAt: '2026-11-02T03:30:00+08:00', checkinDays: 30, longestCheckinStreak: 9, author: null,
+    topCards: [
+      { name: 'Card 100001', turns: 70, private: false, adult: false },
+      { name: null, turns: 20, private: true, adult: false },
+      { name: null, turns: 10, private: false, adult: true },
+    ],
+  });
+  expect(typeof body.report.badges).toBe('number');
+  const text = JSON.stringify(body);
+  for (const leak of ['role-', 'workId', '100002', '100003', member]) expect(text).not.toContain(leak);
+});
+
+it('adult card names show on the private page once the member turned adult content on', async () => {
+  await env.DB.prepare('UPDATE members SET show_nsfw=1, adult_consent_version=? WHERE id=?').bind(ADULT_CONSENT_VERSION, member).run();
+  const body = await (await read()).json<{ report: { topCards: unknown[] } }>();
+  expect(body.report.topCards[2]).toEqual({ name: 'Card 100003', turns: 10, private: false, adult: true });
+});
+
+it('a hosted work maps to its card through the work; an unknown role is a private card', async () => {
+  await env.DB.prepare("INSERT INTO works(id,member_id,source_provider,source_role_id,created_at) VALUES(?,?,'harbor','role-public',1)").bind(HOSTED_WORK, 'member-13').run();
+  harbor.body = summary({ topCards: [{ workId: HOSTED_WORK, turns: 5 }, { workId: '00000000-0000-4000-8000-000000000009', turns: 2 }] });
+  const body = await (await read('player', 'zh-Hant')).json<{ report: { topCards: unknown[] } }>();
+  expect(body.report.topCards).toEqual([{ name: '卡100001', turns: 5, private: false, adult: false }, { name: null, turns: 2, private: true, adult: false }]);
+});
+
+it('authors see their published cards and how much they were chatted with', async () => {
+  await card(100010, 'role-mine-1', { author: 11 });
+  await card(100011, 'role-mine-2', { author: 11 });
+  await card(100012, 'role-mine-draft', { author: 11, status: 'needs_review' });
+  await env.DB.prepare('INSERT INTO badge_qualifications(member_id,account_no,effective_invites,net_topup_usd_micros,consumed_credits,verified_at,author_turns) VALUES(?,11,0,0,0,1,4321)').bind(member).run();
+  const body = await (await read()).json<{ report: { author: unknown } }>();
+  expect(body.report.author).toEqual({ published: 2, turns: 4321 });
+});
+
+it('Harbor switched off, closed or down reads as not ready yet; a refused token is pass_denied', async () => {
+  for (const h of [{ status: 404, body: { error: 'not_enabled' } }, { status: 404, body: { error: 'not_open' } }, { status: 503, body: {} }, { status: 200, body: { turns: 'x' } }, { status: 200, body: summary(), down: true }]) {
+    harbor = h;
+    const res = await read();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ report: null, unavailable: true });
+  }
+  const denied = await read('foreign');
+  expect(denied.status).toBe(403);
+  expect(await denied.json()).toMatchObject({ error: 'pass_denied' });
+  expect(await metric('year_report_open', 'unavailable')).toBe(5);
+  expect(await metric('year_report_open', 'denied')).toBe(1);
+});
+
+it('a second visit within minutes reuses the composed report instead of asking Harbor again', async () => {
+  expect((await read()).status).toBe(200);
+  expect((await read()).status).toBe(200);
+  expect(calls).toHaveLength(1);
+  expect(await metric('year_report_open', 'success')).toBe(2);
+  // another member is never served this one
+  harbor.body = summary({ turns: 1 });
+  const other = await (await read('other')).json<{ report: { turns: number } }>();
+  expect(other.report.turns).toBe(1);
+});
+
+it('counts poster results with a two-value outcome', async () => {
+  expect((await poster(true)).status).toBe(200);
+  expect((await poster(false)).status).toBe(200);
+  expect((await poster(true)).status).toBe(200);
+  expect(await metric('year_poster', 'success')).toBe(2);
+  expect(await metric('year_poster', 'error')).toBe(1);
+});

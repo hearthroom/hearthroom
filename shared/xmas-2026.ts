@@ -10,7 +10,8 @@ export const XMAS_2026 = {
   doubleDays: ['2026-12-29', '2026-12-30'],
   /** Homepage banner and Christmas mascot stay until this instant. */
   festiveEnd: '2027-01-03T04:00:00+08:00',
-  yearReport: { start: '2026-12-31T04:00:00+08:00', end: '2027-01-31T04:00:00+08:00' },
+  /** Year report page (/2026): open [start, end); Harbor's year summary counts up to start. */
+  yearReport: { year: 2026, start: '2026-12-31T04:00:00+08:00', end: '2027-01-31T04:00:00+08:00' },
   /**
    * Christmas pick: cards first published in [publish.start, publish.end) are ranked once, at settle, by heat over
    * heatDays after publication (shares the week board's score cache, so heatDays stays 7). Top 10 by band get

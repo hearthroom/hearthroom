@@ -41,7 +41,7 @@ export async function ownedCosmetics(db: D1Database, member: string): Promise<st
 }
 
 /** The player's own token, 8 s budget. Token refused → 403; anything else unusable → null (unavailable). */
-async function harbor(c: Ctx, path: string, method = 'GET'): Promise<Record<string, unknown> | null> {
+export async function harbor(c: Ctx, path: string, method = 'GET'): Promise<Record<string, unknown> | null> {
   let res: Response;
   try {
     res = await fetch(openApiBaseOf(c.env, providerOf(c)) + path, { method, headers: { Authorization: `Bearer ${bearerOf(c)}`, 'User-Agent': UA }, signal: AbortSignal.timeout(8000) });

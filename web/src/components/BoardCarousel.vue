@@ -33,6 +33,7 @@ import { activeAnnouncements, HOME_ANNOUNCEMENTS } from "@/lib/home-announcement
 import { useLocalePath } from "@/lib/use-locale";
 import { festiveOn, useAppearance } from "@/lib/appearance";
 import { XMAS_2026 } from "../../../shared/xmas-2026";
+import { YEAR, YEAR_END, YEAR_START, yearReportEntryOn } from "@/lib/year-report";
 
 const props = defineProps<{ hero: boolean; campaigns: boolean; tourHero?: boolean }>();
 const { t } = useI18n();
@@ -98,11 +99,18 @@ const xmasSlide = computed(() => {
   const period = new Intl.DateTimeFormat(locale.value, { month: "numeric", day: "numeric", timeZone: "Asia/Taipei" }).formatRange(SALE.start, SALE.end - 86_400_000);
   return [{ slug: "xmas2026", to: "/pass", phase: now < SALE.start ? "upcoming" as const : now < SALE.end ? "open" as const : "ended" as const, bannerUrl: `/skins/xmas/${skin.value ?? "red"}/kv.webp`, poster: undefined, title, parts: [title], period }];
 });
+/** 2026 年報：年報窗內、開關開著時排在最前面 */
+const yearSlide = computed(() => {
+  if (!props.campaigns || !yearReportEntryOn()) return [];
+  const title = t("yearReport.banner", { year: YEAR });
+  const period = new Intl.DateTimeFormat(locale.value, { month: "numeric", day: "numeric", timeZone: "Asia/Taipei" }).formatRange(YEAR_START, YEAR_END - 86_400_000);
+  return [{ slug: `year${YEAR}`, to: `/${YEAR}`, phase: "open" as const, bannerUrl: `/skins/xmas/${skin.value ?? "red"}/kv.webp`, poster: undefined, title, parts: [title], period }];
+});
 const slides = computed(() => {
   const m = lib.value;
   const noticeSlides = notices.value.map((n) => { const alt = t(`announcement.${n.id}.alt`); return { slug: `notice:${n.id}`, to: n.path, phase: "open" as const, bannerUrl: null, poster: { url: n.src, alt }, title: alt, parts: [alt], period: "" }; });
-  if (!m || !props.campaigns) return [...xmasSlide.value, ...noticeSlides];
-  return [...xmasSlide.value, ...featured.value.map((c) => {
+  if (!m || !props.campaigns) return [...yearSlide.value, ...xmasSlide.value, ...noticeSlides];
+  return [...yearSlide.value, ...xmasSlide.value, ...featured.value.map((c) => {
     const title = m.localized(c.title, locale.value) || c.slug;
     return { slug: c.slug, to: `/campaign/${c.slug}`, phase: c.phase, bannerUrl: c.bannerUrl, poster: c.posterUrls?.[locale.value], title, parts: titleParts(title), period: m.formatShortPeriod(c, locale.value) };
   }), ...noticeSlides];

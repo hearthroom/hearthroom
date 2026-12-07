@@ -57,6 +57,7 @@ const pages: RouteRecordRaw[] = [
   { path: "style", component: () => import("./pages/StylePage.vue"), meta: { auth: true } },
   // 聖誕通行證：活動沒開時頁面自己回首頁（伺服器 404 為準）
   { path: "pass", component: () => import("./pages/PassPage.vue"), meta: { auth: true, xmas2026: true } },
+  { path: "2026", component: () => import("./pages/YearReportPage.vue"), meta: { auth: true, xmas2026: true } },
   { path: "me/notifications", component: () => import("./pages/NotificationsPage.vue"), meta: { auth: true } },
   { path: "me/referral", component: () => import("./pages/ReferralPage.vue"), meta: { auth: true } },
   // 我的預設：私人資產的管理頁。哪張卡用哪個預設在遊玩畫布裡選，不在這裡
@@ -347,7 +348,7 @@ router.beforeEach(async (to) => {
     }
   }
 
-  // 聖誕通行證：開關關著，或預覽模式下看起來沒登入（身分、這個瀏覽器的記錄、首頁說帶著登入 cookie 都沒有），直接回首頁，
+  // 聖誕通行證與 2026 年報：開關關著，或預覽模式下看起來沒登入（身分、這個瀏覽器的記錄、首頁說帶著登入 cookie 都沒有），直接回首頁，
   // 不先要人登入（登入了但沒有預覽資格的，頁面拿到 404 再回首頁）
   if (to.meta.xmas2026) {
     const mode = await xmasSwitch();

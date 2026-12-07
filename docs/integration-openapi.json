@@ -13035,6 +13035,95 @@
         }
       }
     },
+    "/open/v1/me/year-summary": {
+      "get": {
+        "operationId": "getMyYearSummary",
+        "tags": [
+          "Rewards"
+        ],
+        "summary": "Read the caller's year report numbers",
+        "description": "Returns the caller's numbers for the year in this app: first chat day, turns, how many cards they chatted with, the three most-played works, the latest clock time of a chat, check-in days and the longest check-in streak. Counts data from 2026-09-17 up to the cutoff (2026-12-31 04:00 Asia/Taipei for 2026). It holds only counts, dates, times and public work ids, never conversation text. Business days start at 04:00 Asia/Taipei. Open from the cutoff until 2027-01-31 04:00 Asia/Taipei. Requires the `chat.play` scope and an OAuth token issued to an app; personal API keys are refused. Shares the 30-a-minute limit with reward claims.",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "year",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "example": 2026
+            },
+            "description": "The report year; only the configured year is open."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller's year numbers.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/YearSummary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden` — the token was not granted `chat.play`, or it is a personal API key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_enabled` — the year report is switched off on this server; show it as unavailable. `not_open` — outside the open window, or another year; show when it opens or that it has closed.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited` — more than 30 year report, pass or reward-claim calls in a minute; retry shortly.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`temporarily_unavailable` — retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/open/v1/me/plans": {
       "get": {
         "operationId": "listMyPlans",
@@ -29017,6 +29106,89 @@
               "$ref": "#/components/schemas/SeasonPassGrant"
             },
             "description": "Cells granted by this call; empty when nothing new was reached."
+          }
+        }
+      },
+      "YearSummary": {
+        "type": "object",
+        "required": [
+          "year",
+          "cutoff",
+          "firstChatDay",
+          "turns",
+          "cards",
+          "topCards",
+          "latestChatAt",
+          "checkinDays",
+          "longestCheckinStreak"
+        ],
+        "properties": {
+          "year": {
+            "type": "integer",
+            "example": 2026
+          },
+          "cutoff": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Data counts up to this time (exclusive), in +08:00.",
+            "example": "2026-12-31T04:00:00+08:00"
+          },
+          "firstChatDay": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Business day (04:00 Asia/Taipei) of the first chat; null without chats."
+          },
+          "turns": {
+            "type": "integer",
+            "description": "Generated replies, regenerations included, as the app's reward tasks count them."
+          },
+          "cards": {
+            "type": "integer",
+            "description": "Distinct works chatted with."
+          },
+          "topCards": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+              "$ref": "#/components/schemas/YearSummaryCard"
+            },
+            "description": "Most-played works, most turns first; ties by work id. Empty without chats."
+          },
+          "latestChatAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "The chat with the latest Asia/Taipei clock time on the 04:00 business-day clock (03:30 is later than 23:59), in +08:00; null without chats."
+          },
+          "checkinDays": {
+            "type": "integer",
+            "description": "Business days checked in or made up (claims refused by risk review excluded)."
+          },
+          "longestCheckinStreak": {
+            "type": "integer",
+            "description": "Longest run of consecutive check-in days."
+          }
+        }
+      },
+      "YearSummaryCard": {
+        "type": "object",
+        "required": [
+          "workId",
+          "turns"
+        ],
+        "properties": {
+          "workId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Public work id (the hosted work, or the role for unhosted cards)."
+          },
+          "turns": {
+            "type": "integer"
           }
         }
       },
