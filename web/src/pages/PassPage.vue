@@ -34,21 +34,23 @@ const route = useRoute();
 const router = useRouter();
 const session = useSession();
 const { lp } = useLocalePath();
-const { skin } = useAppearance();
+const { skin, xmasOpen } = useAppearance();
 
 const view = ref<PassView | null>(null);
 const wall = ref<Wall | null>(null);
 const failed = ref(false);
 const now = Date.now();
 const inWindow = saleOpenAt(now);
+/** 頁首：站台設定說開著才先畫；讀開關失敗時守衛放行，等這頁自己的通行證回應（沒開就 404 回首頁）再畫 */
+const heroOn = computed(() => xmasOpen.value || (!!view.value && view.value.state !== "gone"));
 
 async function load() {
   failed.value = false;
   const id = session.me?.accountNumId;
-  if (!id) return;
   try {
-    const token = await session.accessToken();
-    if (!token) return;
+    const token = id ? await session.accessToken() : null;
+    // 有身分卻拿不到令牌＝登入過期：寫重新登入，不停在載入中
+    if (!id || !token) { view.value = { state: "denied" }; return; }
     const v = await loadPass(token, String(id));
     if (v?.state === "gone") { void router.replace(lp("/")); return; }
     view.value = v;
@@ -126,7 +128,7 @@ const thumb = (key: string) => (cosmetic(key)?.slot === "theme" ? `/skins/xmas/$
 
 <template>
   <div v-if="session.me" class="page pass-page">
-    <header class="pass-hero">
+    <header v-if="heroOn" class="pass-hero">
       <img class="pass-hero__art" :src="`/skins/xmas/${skin ?? 'red'}/kv.webp`" alt="" decoding="async" />
       <p class="eyebrow pass-hero__eyebrow"><span data-dates>{{ dates }}</span><template v-if="inWindow"> · {{ $t("pass.daysLeft", { n: daysLeft }, daysLeft) }}</template></p>
       <h1 class="display pass-hero__title">{{ $t("pass.title") }}</h1>

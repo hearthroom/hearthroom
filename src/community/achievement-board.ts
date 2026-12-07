@@ -1,7 +1,7 @@
 import type { Env } from '../types';
 import { snapshotNamespace } from '../snapshot-cache';
 import { bumpOp } from '../ops-metrics';
-import { badgeAp } from '../../shared/badge-rarity';
+import { PAID_BADGES, badgeAp } from '../../shared/badge-rarity';
 import { ACHIEVEMENT_BOARDS, AUTHOR_CATEGORIES, UNRANKED_CATEGORIES, levelOf, type AchievementBoard, type AchievementBoardKind } from '../../shared/achievements';
 
 type Row = { member_id: string; badge: string; category: string; n: number };
@@ -37,6 +37,7 @@ async function computeBoard(env: Env, board: AchievementBoardKind, period: strin
     const categories = board === 'author' ? AUTHOR_CATEGORIES : null;
     const categoryFilter = categories ? ` AND d.category IN (${categories.map(() => '?').join(',')})` : ` AND d.category NOT IN (${UNRANKED_CATEGORIES.map(() => '?').join(',')})`;
     const categoryArgs = categories ?? UNRANKED_CATEGORIES;
+    // Paid-only badges (PAID_BADGES) never rank: paying buys appearance, not a place.
     // The author board can seek by category. The overall lifetime board starts
     // from opted-in members to avoid reading private award history.
     const awardSource = categories
@@ -46,8 +47,8 @@ async function computeBoard(env: Env, board: AchievementBoardKind, period: strin
         : 'community_awards a JOIN community_badge_definitions d ON d.key=a.badge JOIN members m ON m.id=a.member_id';
     const awardMemberFilter = memberFilter(publicLifetime ? 'p.public_badges=1' : publicBadges);
     const awards = env.DB.prepare(`SELECT a.member_id,a.badge,d.category,1 AS n FROM ${awardSource}
-      WHERE a.revoked_at IS NULL AND (a.expires_at IS NULL OR a.expires_at>?) AND a.badge NOT LIKE 'rank\\_%' ESCAPE '\\' AND a.badge NOT LIKE 'creator\\_earned\\_%' ESCAPE '\\' AND ${awardMemberFilter}${categoryFilter}${window}`)
-      .bind(now, ...categoryArgs, ...(range ? [range.start, range.end] : []));
+      WHERE a.revoked_at IS NULL AND (a.expires_at IS NULL OR a.expires_at>?) AND a.badge NOT IN (${PAID_BADGES.map(() => '?').join(',')}) AND a.badge NOT LIKE 'rank\\_%' ESCAPE '\\' AND a.badge NOT LIKE 'creator\\_earned\\_%' ESCAPE '\\' AND ${awardMemberFilter}${categoryFilter}${window}`)
+      .bind(now, ...PAID_BADGES, ...categoryArgs, ...(range ? [range.start, range.end] : []));
     const honors = env.DB.prepare(`SELECT r.member_id,'rank_'||r.zone||'_'||r.window||'_'||r.band AS badge,'rank' AS category,COUNT(*) AS n FROM rank_awards r JOIN members m ON m.id=r.member_id
       WHERE ${memberFilter(publicBadges)}${rankWindow} GROUP BY r.member_id,r.zone,r.window,r.band`).bind(...(range ? [range.start, range.end] : []));
     const [a, h] = await env.DB.batch<Row>([awards, honors]);

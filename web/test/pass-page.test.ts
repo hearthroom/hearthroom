@@ -14,9 +14,9 @@ import PassPage from "../src/pages/PassPage.vue";
 import PassLevelUp from "../src/components/pass/PassLevelUp.vue";
 import PassEntry from "../src/components/pass/PassEntry.vue";
 
-const session = vi.hoisted(() => ({ me: { accountNumId: 7 } as { accountNumId: number } | null }));
+const session = vi.hoisted(() => ({ me: { accountNumId: 7 } as { accountNumId: number } | null, token: "test" as string | null }));
 vi.mock("../src/lib/session", () => ({
-  useSession: () => ({ get me() { return session.me; }, displayName: "Member", avatarUrl: "", profile: { handle: "member" }, accessToken: async () => (session.me ? "test" : null) }),
+  useSession: () => ({ get me() { return session.me; }, displayName: "Member", avatarUrl: "", profile: { handle: "member" }, accessToken: async () => (session.me ? session.token : null) }),
 }));
 
 type Tier = "free" | "basic" | "plus";
@@ -44,7 +44,7 @@ const passOf = (tier: Tier, level: number, over: Record<string, unknown> = {}) =
   projectedMaxOn: "2026-12-27", rows: reach(level), offers: offersOf(tier, over.saleOpen !== false), ...over,
 });
 
-let reply: () => Response;
+let reply: () => Response | Promise<Response>;
 let wallMore = false;
 const calls: { method: string; path: string }[] = [];
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -80,6 +80,7 @@ beforeEach(async () => {
   calls.length = 0;
   wallMore = false;
   session.me = { accountNumId: 7 };
+  session.token = "test";
   reply = () => json({ pass: passOf("free", 3, { stars: 7 }), owned: ["theme_xmas_red", "avatar_xmas_chuchu"] });
   setXmasMode("on");
   setOwned([]);
@@ -281,6 +282,31 @@ describe("通行證頁", () => {
     expect(text()).not.toMatch(/days? left/);
     expect(el.querySelector("[data-today]")).toBeNull();
     expect(el.querySelector("[data-buy]")).toBeNull();
+  });
+
+  it("有身分但拿不到令牌：寫重新登入，不一直轉圈", async () => {
+    session.token = null;
+    await mount();
+    expect(text()).toContain(i18n.global.t("pass.denied"));
+    expect(text()).not.toContain(i18n.global.t("state.loading"));
+    expect(calls).toEqual([]);
+  });
+
+  it("開關沒讀到（守衛放行）：等通行證回了才畫頁首，活動沒開就直接回首頁", async () => {
+    // 讀開關失敗時頁面不知道活動開沒開；setXmasMode("off") 跟「還不知道」一樣不算開著
+    setXmasMode("off");
+    let answer!: (r: Response) => void;
+    reply = () => new Promise<Response>((r) => { answer = r; });
+    await mount();
+    expect(el.querySelector(".pass-hero")).toBeNull();
+    expect(text()).toContain(i18n.global.t("state.loading"));
+    answer(json({ error: "not_found" }, 404));
+    await flush();
+    expect(router.currentRoute.value.path).toBe("/");
+    app?.unmount(); el.remove(); localStorage.clear();
+    reply = () => json({ pass: passOf("free", 3, { stars: 7 }), owned: [] });
+    await mount();
+    expect(el.querySelector(".pass-hero")).not.toBeNull();
   });
 
   it("活動沒開（404）回首頁；令牌被拒寫重新登入", async () => {

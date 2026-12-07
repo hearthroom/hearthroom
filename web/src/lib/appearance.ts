@@ -176,6 +176,8 @@ export function useAppearance() {
       apply();
     },
     skin: computed(() => skin.value),
+    /** 站台設定讀到了，而且活動開著（預覽也算）；讀不到或還沒讀到是 false */
+    xmasOpen: computed(() => xmasMode.value === "on" || xmasMode.value === "preview"),
     fx: fxActive,
     /** 沒擁有的不套；null＝回到一般主題 */
     setSkin(s: Skin | null) {

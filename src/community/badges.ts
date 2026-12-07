@@ -5,6 +5,7 @@ import { appearanceView } from './appearance';
 import { badgeAp, badgeReward, parseConversationRewardFreeze } from '../../shared/badge-rarity';
 import { claimSummaries } from './badge-rewards';
 import { levelOf } from '../../shared/achievements';
+import { xmas2026Mode } from '../../shared/xmas-2026';
 import { authorRankOf } from './achievement-board';
 import { MIN_SCORE_COUNT } from '../../shared/card-score';
 import { BADGE_ICONS, BADGE_CATEGORIES, privateByDefault, RETIRED_BADGES, FEATURED_LIMIT, type BadgeDefinition, type BadgeCollection, type CollectedBadge, type BadgeProgress, type BadgeSeries } from '../../shared/community-badges';
@@ -248,7 +249,9 @@ export async function badgeCollection(env:Env,member:string,publicOnly=false):Pr
   }
   return item;
  });
- items=items.filter(b=>!b.retired||b.state==='earned');
+ // 聖誕徽章在 XMAS2026 開之前（關著或預覽）不上牆：還沒拿到的不列、不算總數，拿到的照列。預覽身分要另查一次，徽章牆不分，預覽也當關著。
+ const xmasHidden=xmas2026Mode(env.XMAS2026)!=='on';
+ items=items.filter(b=>(!b.retired||b.state==='earned')&&!(xmasHidden&&b.state==='locked'&&b.key.startsWith('event_xmas_2026_')));
  if(crossed.length)await env.DB.batch(crossed.map(key=>env.DB.prepare("INSERT OR IGNORE INTO community_awards(member_id,badge,source,created_at) VALUES (?,?,'metric-v1',?)").bind(member,key,now)));
  const active=items.filter(b=>b.state==='earned').map(b=>b.key);
  const apOf=(list:CollectedBadge[])=>list.filter(b=>b.state==='earned').reduce((sum,b)=>sum+(b.ap??0)*Math.max(1,b.count??1),0);

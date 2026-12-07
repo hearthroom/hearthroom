@@ -33,3 +33,13 @@ it('stops retrying after both Discord and site images fail',async()=>{
  el.querySelector('img')!.dispatchEvent(new Event('error'));await settle();
  expect(el.querySelector('img')).toBeNull();expect(el.textContent).toContain('M');
 });
+
+it('does not keep a signed-out own-look read, so the next call with a token fetches ownership',async()=>{
+ const {ownLook,clearAppearanceCache}=await import('../src/lib/community-appearance');
+ clearAppearanceCache();
+ api.request.mockResolvedValue({avatarUrl:null,decorationUrl:null,nameStyle:'none',frame:'none',owned:['theme_xmas_red']});
+ expect(await ownLook('member',async()=>null)).toBeNull();
+ expect(api.request).not.toHaveBeenCalled();
+ expect((await ownLook('member',async()=>'test'))?.owned).toEqual(['theme_xmas_red']);
+ expect(api.request).toHaveBeenCalledTimes(1);
+});

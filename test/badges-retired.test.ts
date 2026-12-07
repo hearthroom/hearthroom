@@ -5,6 +5,7 @@ import {badgeCollection,sweepMilestones} from '../src/community/badges';
 import {badgeReward} from '../shared/badge-rarity';
 import {RETIRED_BADGES,badgeShelf} from '../shared/community-badges';
 import {applyBadgeStats} from '../src/badge-stats';
+import {snapshotCache} from '../src/snapshot-cache';
 
 // 下架（owner 2026-12-01）：關注作者、收藏卡片兩組零成本、沒有上限，停止發放；已拿到的保留、不收回，沒領的積分歸零。
 // 2026-12-02 再下架修訂表以外的一般舊成就：慧眼系列、評分、新手（初次見面、存檔點、自我介紹）、老朋友、精選作者、邀請階梯、開站與內測元老。
@@ -66,4 +67,18 @@ it('stops the invite ladder in the stats refresh without taking back the ones al
  const held=(await badgeCollection(env,member)).items.find(b=>b.key==='invite_3');
  expect(held).toMatchObject({state:'earned',retired:true});            // 人數掉下來也不收回
  expect(held).not.toHaveProperty('reward');
+});
+
+// 聖誕徽章：XMAS2026 關著（含預覽，徽章牆不分預覽身分）時，還沒拿到的聖誕徽章不上牆、不算進總數；拿到的照列。
+it('hides locked Christmas badges unless XMAS2026 is on, keeping owned ones',async()=>{
+ const settings=env as unknown as {XMAS2026?:string};const saved=settings.XMAS2026;
+ const xmas=async()=>(await badgeCollection(env,member)).items.filter(b=>b.key.startsWith('event_xmas_2026_')).map(b=>[b.key,b.state]);
+ for(const sql of env.TEST_MIGRATIONS.find(m=>m.name.startsWith('0188_'))!.queries)await env.DB.prepare(sql).run();
+ snapshotCache.namespace=`badges-retired-xmas-${Date.now()}`;
+ try{
+  for(const mode of [undefined,'off','preview']){settings.XMAS2026=mode;expect(await xmas()).toEqual([]);}
+  settings.XMAS2026='on';expect((await xmas()).length).toBe(6);
+  await env.DB.prepare("INSERT INTO community_awards(member_id,badge,source,created_at) VALUES(?,'event_xmas_2026_pick','xmas_pick',1)").bind(member).run();
+  settings.XMAS2026='off';expect(await xmas()).toEqual([['event_xmas_2026_pick','earned']]);
+ }finally{settings.XMAS2026=saved;}
 });

@@ -5,6 +5,8 @@ import {achievementBoard} from '../src/community/achievement-board';
 import {badgeCollection} from '../src/community/badges';
 import {levelOf,levelThreshold} from '../shared/achievements';
 import {snapshotCache} from '../src/snapshot-cache';
+import {BADGE_AP} from '../shared/badge-rarity';
+const BADGE_EVENT_AP=BADGE_AP.epic;
 
 let a:string,b:string,c:string;let generation=0;
 const oct=Date.parse('2026-10-10T12:00:00+08:00'),nov=Date.parse('2026-11-10T12:00:00+08:00');
@@ -159,4 +161,25 @@ it('caches each board, period and year separately',async()=>{
  expect((await get('board=author&period=2026-10')).period).toBe('2026-10');
  const annual=await (await SELF.fetch('https://c.test/v1/rankings/annual?zone=all&year=2026')).json<{year:number}>();
  expect(annual.year).toBe(2026);
+});
+
+// 聖誕活動：付費才拿得到的通行證徽章（t1–t5）只算外觀，不進成就點、等級與任何成就榜；聖誕精選（pick）照一般活動徽章算。
+const PAID_PASS=['event_xmas_2026_t1','event_xmas_2026_t2','event_xmas_2026_t3','event_xmas_2026_t4','event_xmas_2026_t5'];
+it('paid pass badges give no points, level or board place; the merit pick badge still counts',async()=>{
+ for(const sql of env.TEST_MIGRATIONS.find(m=>m.name.startsWith('0188_'))!.queries)await env.DB.prepare(sql).run();
+ await env.DB.prepare("INSERT INTO community_preferences(member_id,public_badges) VALUES (?,1),(?,1)").bind(a,b).run();
+ await award(a,'creator_works_10');await award(b,'creator_works_10');
+ const before=await achievementBoard(env,'all','all');
+ const wallBefore=await badgeCollection(env,a);
+ snapshotCache.namespace=`achievement-board-${++generation}`;
+ for(const key of PAID_PASS)await award(a,key);
+ await award(b,'event_xmas_2026_pick');
+ const board=await achievementBoard(env,'all','all');
+ const row=(h:string)=>board.items.find(i=>i.author.handle===h);
+ expect(row(testHandle(11))).toMatchObject({ap:before.items.find(i=>i.author.handle===testHandle(11))!.ap});
+ expect(row(testHandle(22))!.ap).toBe(15+BADGE_EVENT_AP);
+ const wall=await badgeCollection(env,a);
+ expect([wall.ap,wall.level]).toEqual([wallBefore.ap,wallBefore.level]);
+ expect(wall.items.filter(x=>PAID_PASS.includes(x.key)).map(x=>[x.state,x.ap])).toEqual(PAID_PASS.map(()=>['earned',0]));
+ expect((await badgeCollection(env,b)).items.find(x=>x.key==='event_xmas_2026_pick')).toMatchObject({state:'earned',ap:BADGE_EVENT_AP});
 });

@@ -67,7 +67,9 @@ export function passTier(appearance:EffectiveAppearance|null|undefined,badges:st
 export function ownLook(handle:string,token:()=>Promise<string|null|undefined>):Promise<OwnLook|null>{
  if(own?.handle!==handle)own={handle,promise:token().then(t=>t?communityRequest<OwnLook>('/me/community/appearance',t):null)};
  const pending=own.promise;
- pending.catch(()=>{if(own?.promise===pending)own=null;});
+ const drop=()=>{if(own?.promise===pending)own=null;};
+ // A signed-out read (no token yet) is not kept: the next call once the token exists reads ownership.
+ pending.then(look=>{if(look===null)drop();},drop);
  return pending;
 }
 export function useOwnAppearance(handle:()=>string|undefined,token:()=>Promise<string|null|undefined>) {

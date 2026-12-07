@@ -12,9 +12,9 @@ import { posterData, yearReportEntryOn, type YearReport } from "../src/lib/year-
 import { yearTitle } from "../../shared/year-titles";
 import YearReportPage from "../src/pages/YearReportPage.vue";
 
-const session = vi.hoisted(() => ({ me: { accountNumId: 7 } as { accountNumId: number } | null }));
+const session = vi.hoisted(() => ({ me: { accountNumId: 7 } as { accountNumId: number } | null, token: "test" as string | null }));
 vi.mock("../src/lib/session", () => ({
-  useSession: () => ({ get me() { return session.me; }, displayName: "Member", avatarUrl: "", profile: { handle: "member" }, accessToken: async () => (session.me ? "test" : null) }),
+  useSession: () => ({ get me() { return session.me; }, displayName: "Member", avatarUrl: "", profile: { handle: "member" }, accessToken: async () => (session.me ? session.token : null) }),
 }));
 
 const report = (over: Partial<YearReport> = {}): YearReport => ({
@@ -114,6 +114,7 @@ describe("年報頁", () => {
     vi.stubGlobal("fetch", fakeFetch);
     calls.length = 0;
     session.me = { accountNumId: 7 };
+    session.token = "test";
     reply = () => json({ report: report() });
     setXmasMode("on");
     at("2027-01-02T12:00:00+08:00");
@@ -139,6 +140,28 @@ describe("年報頁", () => {
     reply = () => json({ report: report({ author: { published: 2, turns: 4321 } }) });
     await mount();
     expect(el.querySelector("[data-author]")?.textContent).toContain("4,321");
+  });
+
+  it("徽章與作者的數字是到現在的累計，跟「數字算到」那一行分開寫", async () => {
+    reply = () => json({ report: report({ author: { published: 2, turns: 4321 } }) });
+    for (const lang of ["zh-Hant", "zh-Hans", "en", "ja", "ko"]) {
+      await applyLocale(lang);
+      await mount();
+      const so = { "zh-Hant": "累計", "zh-Hans": "累计", en: "so far", ja: "これまで", ko: "지금까지" }[lang]!;
+      expect(el.querySelector('[data-stat="badges"] dt')?.textContent).toContain(so);
+      for (const dt of el.querySelectorAll("[data-author] dt")) expect(dt.textContent).toContain(so);
+      // 這一年的數字（回覆、卡片）不寫累計
+      expect(el.querySelector('[data-stat="replies"] dt')?.textContent).not.toContain(so);
+      app?.unmount(); el.remove();
+    }
+    app = null;
+  });
+
+  it("有身分但拿不到令牌：寫重新登入，不一直轉圈", async () => {
+    session.token = null;
+    await mount();
+    expect(text()).toContain(i18n.global.t("yearReport.denied"));
+    expect(text()).not.toContain(i18n.global.t("state.loading"));
   });
 
   it("沒有對話的帳號看到新手版，不出海報", async () => {

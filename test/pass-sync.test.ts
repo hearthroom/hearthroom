@@ -246,3 +246,16 @@ it('counts unexpected sync failures as errors', async () => {
     await env.DB.prepare('CREATE TRIGGER snapshot_community_cosmetic_grants_insert AFTER INSERT ON community_cosmetic_grants BEGIN UPDATE members SET public_cache_revision=lower(hex(randomblob(16))) WHERE id=NEW.member_id; END').run();
   }
 });
+
+// 0189 的 Discord 同意回填會寫到每個公開外觀的人；停用帳號（legacy_account_fence）的寫入觸發會 ABORT，整支 migration 就失敗。
+it('0189 consent backfill skips the fenced legacy account so the migration applies on production data', async () => {
+  await env.DB.prepare("INSERT INTO community_appearance_preferences(member_id,avatar_source,name_style,frame,public_enabled) VALUES (?,'site','none','none',1)").bind(member).run();
+  await env.DB.prepare("INSERT INTO members(id,handle,created_at) VALUES('legacy','cccccccc',1)").run();
+  await env.DB.prepare("INSERT INTO community_appearance_preferences(member_id,avatar_source,name_style,frame,public_enabled) VALUES ('legacy','site','none','none',1)").run();
+  await env.DB.prepare("INSERT INTO legacy_account_fence(public_no,member_id,handle,request_id,created_at) VALUES(279,'legacy','cccccccc','fixture-fence',1)").run();
+  const backfill = env.TEST_MIGRATIONS.find(m => m.name.startsWith('0189_'))!.queries.filter(q => /^\s*(--[^\n]*\n\s*)*UPDATE community_appearance_preferences/.test(q));
+  expect(backfill).toHaveLength(1);
+  await env.DB.prepare(backfill[0]).run();
+  const rows = (await env.DB.prepare('SELECT member_id,public_discord FROM community_appearance_preferences ORDER BY member_id').all<{ member_id: string; public_discord: number }>()).results;
+  expect(rows).toEqual([{ member_id: 'legacy', public_discord: 0 }, { member_id: member, public_discord: 1 }].sort((x, y) => x.member_id.localeCompare(y.member_id)));
+});

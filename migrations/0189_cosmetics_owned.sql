@@ -12,7 +12,8 @@ CREATE TABLE member_cosmetics (
 ALTER TABLE community_appearance_preferences ADD COLUMN pass_public_applied INTEGER NOT NULL DEFAULT 0;
 -- Discord 頭像與裝飾只在玩家自己存過「公開」時才公開；自動公開不算同意（owner 12/07）。既有公開的人保留原狀。
 ALTER TABLE community_appearance_preferences ADD COLUMN public_discord INTEGER NOT NULL DEFAULT 0;
-UPDATE community_appearance_preferences SET public_discord=1 WHERE public_enabled=1;
+-- 停用帳號（legacy_account_fence）的寫入觸發會 RAISE(ABORT)，略過它們，否則整個 migration 中止（同 0103）。
+UPDATE community_appearance_preferences SET public_discord=1 WHERE public_enabled=1 AND member_id NOT IN (SELECT member_id FROM legacy_account_fence WHERE member_id IS NOT NULL);
 -- 公開外觀快取跟著擁有變動失效（同 0032）。
 CREATE TRIGGER snapshot_community_cosmetic_grants_insert AFTER INSERT ON community_cosmetic_grants BEGIN
  UPDATE members SET public_cache_revision=lower(hex(randomblob(16))) WHERE id=NEW.member_id;

@@ -38,7 +38,8 @@ async function load() {
   failed.value = false;
   try {
     const token = await session.accessToken();
-    if (!token) return;
+    // 有身分卻拿不到令牌＝登入過期：寫重新登入，不停在載入中
+    if (!token) { view.value = { state: "denied" }; return; }
     const v = await loadYearReport(token, contentLang(locale.value));
     if (v.state === "gone") { void router.replace(lp("/")); return; }
     view.value = v;

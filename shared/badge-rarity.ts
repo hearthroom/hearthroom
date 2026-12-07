@@ -1,4 +1,5 @@
 import { RETIRED_BADGES } from './community-badges';
+import { XMAS_2026_BADGES } from './xmas-2026';
 /**
  * 徽章稀有度（設計檔位）與它決定的兩個數：成就點（AP）、可領的積分。
  * 依「拿到有多難」分五階：普通、稀有、史詩、傳說、全服唯一。檔位由設計者指定，不跟持有人數變動；
@@ -59,7 +60,12 @@ export function badgeRarity(badge: { key: string; category: string }): BadgeRari
   }
   return BY_KEY[badge.key] ?? BY_CATEGORY[badge.category] ?? 'common';
 }
-export const badgeAp = (badge: { key: string; category: string }) => BADGE_AP[badgeRarity(badge)];
+/**
+ * 付費才拿得到的徽章（聖誕 2026 通行證 t1–t5，只從付費那兩排發）：付費只買外觀，不買名次與等級，
+ * 所以 0 成就點、不進任何成就榜（achievement-board.ts 的 SQL 也排除）。聖誕精選（event_xmas_2026_pick）是憑作品拿的，照一般活動徽章算。
+ */
+export const PAID_BADGES: readonly string[] = XMAS_2026_BADGES.map(b => b.badge);
+export const badgeAp = (badge: { key: string; category: string }) => PAID_BADGES.includes(badge.key) ? 0 : BADGE_AP[badgeRarity(badge)];
 
 /**
  * 每枚徽章可領一次的積分（活動點數池，7,200 積分約 1 美元）。依稀有度：普通 100、稀有 500、史詩 2,000、傳說 6,000；
