@@ -1,0 +1,91 @@
+import type { Context } from 'hono';
+import { COSMETICS } from '../../shared/cosmetics';
+import { XMAS_2026_BADGES, xmas2026Mode } from '../../shared/xmas-2026';
+import { bearerOf, communityAdmin } from '../staff';
+import { providerOf, requireMember, type Member } from '../members';
+import { openApiBaseOf } from '../providers';
+import { UA } from '../upstream';
+import { bumpOp } from '../ops-metrics';
+import { HttpError, type Env } from '../types';
+
+/**
+ * Christmas pass on hearthroom: a mirror of the pass cosmetics Harbor granted, so other people keep
+ * seeing a player's appearance while Harbor is unreachable. Harbor stays the authority: a sync only
+ * adds what Harbor lists and only removes pass items Harbor no longer lists (refund). Items hearthroom
+ * grants itself (member_cosmetics) are never touched here.
+ */
+type Ctx = Context<{ Bindings: Env }>;
+type Pass = Record<string, unknown> & { tier: 'free' | 'basic' | 'plus'; level: number };
+const PASS_KEYS = COSMETICS.filter(c => c.source.kind === 'pass').map(c => c.key);
+const BADGE_SOURCE = 'xmas2026_pass';
+
+/** XMAS2026 off → 404 before any identity or Harbor call; preview → app admins and internal test accounts only. */
+export async function requirePassAccess(c: Ctx): Promise<Member> {
+  const mode = xmas2026Mode(c.env.XMAS2026);
+  if (mode === 'off') throw new HttpError(404, 'not_found');
+  const member = await requireMember(c);
+  if (mode === 'preview' && member.accountClass !== 'test' && !(await communityAdmin(c))) throw new HttpError(404, 'not_found');
+  return member;
+}
+
+/** Owned = Harbor mirror ∪ hearthroom grants; both are primary-key prefix reads. */
+export async function ownedCosmetics(db: D1Database, member: string): Promise<string[]> {
+  const rows = await db.prepare('SELECT item_key FROM community_cosmetic_grants WHERE member_id=? UNION SELECT item_key FROM member_cosmetics WHERE member_id=?').bind(member, member).all<{ item_key: string }>();
+  return rows.results.map(r => r.item_key);
+}
+
+/** The player's own token, 8 s budget. Token refused → 403; anything else unusable → null (unavailable). */
+async function harbor(c: Ctx, path: string, method = 'GET'): Promise<Record<string, unknown> | null> {
+  let res: Response;
+  try {
+    res = await fetch(openApiBaseOf(c.env, providerOf(c)) + path, { method, headers: { Authorization: `Bearer ${bearerOf(c)}`, 'User-Agent': UA }, signal: AbortSignal.timeout(8000) });
+  } catch { return null; }
+  if (res.status === 401 || res.status === 403) throw new HttpError(403, 'pass_denied');
+  if (!res.ok) return null;
+  return res.json<Record<string, unknown>>().catch(() => null);
+}
+
+function validPass(body: Record<string, unknown> | null): Pass | null {
+  const pass = body?.pass as Pass | undefined;
+  return pass && ['free', 'basic', 'plus'].includes(pass.tier) && Number.isSafeInteger(pass.level) && pass.level >= 0 ? pass : null;
+}
+
+const unavailable = async (c: Ctx, member: string) => ({ pass: null, owned: await ownedCosmetics(c.env.DB, member), unavailable: true as const });
+
+/** Read only: the pass page's numbers and the owned set (theme ownership reads this). */
+export async function readPass(c: Ctx, member: string) {
+  const pass = validPass(await harbor(c, '/open/v1/me/pass'));
+  return pass ? { pass, owned: await ownedCosmetics(c.env.DB, member) } : unavailable(c, member);
+}
+
+export async function syncPass(c: Ctx, member: string) {
+  try {
+    const settled = await harbor(c, '/open/v1/me/pass/settle', 'POST');
+    const pass = validPass(settled);
+    const items = pass && (await harbor(c, '/open/v1/me/rewards/items'))?.items;
+    if (!pass || !Array.isArray(items)) {
+      await bumpOp(c.env.DB, 'campaign', 'pass_sync', 'unavailable');
+      return unavailable(c, member);
+    }
+    const now = Date.now(), db = c.env.DB;
+    const granted = new Map<string, number>();
+    for (const it of items as { key?: unknown; grantedAt?: unknown }[])
+      if (typeof it?.key === 'string' && PASS_KEYS.includes(it.key)) granted.set(it.key, Date.parse(String(it.grantedAt)) || now);
+    const removed = PASS_KEYS.filter(k => !granted.has(k));
+    const rows = { free: true, basic: pass.tier !== 'free', plus: pass.tier === 'plus' };
+    // One transaction; every statement is a no-op when nothing changed, so repeat syncs write no rows.
+    await db.batch([
+      ...[...granted].map(([key, at]) => db.prepare('INSERT OR IGNORE INTO community_cosmetic_grants(member_id,item_key,granted_at) VALUES(?,?,?)').bind(member, key, at)),
+      db.prepare(`DELETE FROM community_cosmetic_grants WHERE member_id=? AND item_key IN (${removed.map(() => '?').join(',')})`).bind(member, ...removed),
+      ...XMAS_2026_BADGES.map(b => rows[b.row] && pass.level >= b.level
+        ? db.prepare('INSERT INTO community_awards(member_id,badge,source,created_at) VALUES(?,?,?,?) ON CONFLICT(member_id,badge) DO UPDATE SET revoked_at=NULL,created_at=excluded.created_at WHERE community_awards.source=excluded.source AND community_awards.revoked_at IS NOT NULL').bind(member, b.badge, BADGE_SOURCE, now)
+        : db.prepare('UPDATE community_awards SET revoked_at=? WHERE member_id=? AND badge=? AND source=? AND revoked_at IS NULL').bind(now, member, b.badge, BADGE_SOURCE)),
+      ...(granted.size ? [db.prepare('INSERT INTO community_appearance_preferences(member_id,public_enabled,pass_public_applied) VALUES(?,1,1) ON CONFLICT(member_id) DO UPDATE SET public_enabled=1,pass_public_applied=1 WHERE community_appearance_preferences.pass_public_applied=0').bind(member)] : []),
+    ]);
+    await bumpOp(db, 'campaign', 'pass_sync', 'success');
+    return { pass, owned: await ownedCosmetics(db, member), ...(Array.isArray(settled?.granted) ? { granted: settled.granted } : {}) };
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 403) await bumpOp(c.env.DB, 'campaign', 'pass_sync', 'denied');
+    throw error;
+  }
+}

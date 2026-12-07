@@ -1,0 +1,25 @@
+-- 裝扮擁有：community_cosmetic_grants 是 Harbor 通行證道具的鏡像（同步時寫入、退款收回時刪除）；
+-- member_cosmetics 是綺夢社自己發的（聖誕精選榜），同步永遠不碰。擁有＝兩張表的聯集。
+CREATE TABLE community_cosmetic_grants (
+ member_id TEXT NOT NULL REFERENCES members(id), item_key TEXT NOT NULL, granted_at INTEGER NOT NULL,
+ PRIMARY KEY(member_id,item_key)
+);
+CREATE TABLE member_cosmetics (
+ member_id TEXT NOT NULL REFERENCES members(id), item_key TEXT NOT NULL, source TEXT NOT NULL, granted_at INTEGER NOT NULL,
+ PRIMARY KEY(member_id,item_key)
+);
+-- 第一次拿到通行證裝扮時自動公開外觀，只做一次；之後玩家關掉就不再打開。
+ALTER TABLE community_appearance_preferences ADD COLUMN pass_public_applied INTEGER NOT NULL DEFAULT 0;
+-- 公開外觀快取跟著擁有變動失效（同 0032）。
+CREATE TRIGGER snapshot_community_cosmetic_grants_insert AFTER INSERT ON community_cosmetic_grants BEGIN
+ UPDATE members SET public_cache_revision=lower(hex(randomblob(16))) WHERE id=NEW.member_id;
+END;
+CREATE TRIGGER snapshot_community_cosmetic_grants_delete AFTER DELETE ON community_cosmetic_grants BEGIN
+ UPDATE members SET public_cache_revision=lower(hex(randomblob(16))) WHERE id=OLD.member_id;
+END;
+CREATE TRIGGER snapshot_member_cosmetics_insert AFTER INSERT ON member_cosmetics BEGIN
+ UPDATE members SET public_cache_revision=lower(hex(randomblob(16))) WHERE id=NEW.member_id;
+END;
+CREATE TRIGGER snapshot_member_cosmetics_delete AFTER DELETE ON member_cosmetics BEGIN
+ UPDATE members SET public_cache_revision=lower(hex(randomblob(16))) WHERE id=OLD.member_id;
+END;

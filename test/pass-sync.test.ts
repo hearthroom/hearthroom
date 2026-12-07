@@ -1,0 +1,167 @@
+import { SELF, env } from 'cloudflare:test';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { appAdmins, bearer, identities, makeMember, resetDb, restoreUpstream } from './helpers';
+import { opsMetrics } from '../src/ops-metrics';
+import { saveAppearance } from '../src/community/appearance';
+import { COSMETICS } from '../shared/cosmetics';
+import type { Env } from '../src/types';
+
+const settings = env as unknown as { XMAS2026?: string };
+const saved = settings.XMAS2026;
+type Harbor = { tier: 'free' | 'basic' | 'plus'; level: number; items: { key: string; grantedAt: string }[]; down: '' | 'settle' | 'items' | 'all'; deny: string[] };
+let harbor: Harbor;
+let calls: { method: string; path: string; token: string | null }[];
+let member: string;
+
+beforeEach(async () => {
+  await resetDb();
+  member = await makeMember(11); await makeMember(12);
+  identities({ player: 11, admin: 12, foreign: 11 });
+  appAdmins('admin');
+  settings.XMAS2026 = 'on';
+  harbor = { tier: 'free', level: 0, items: [], down: '', deny: ['foreign'] };
+  calls = [];
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    const req = new Request(input, init), path = new URL(req.url).pathname, token = req.headers.get('Authorization');
+    calls.push({ method: req.method, path, token });
+    if (harbor.deny.some(t => token === `Bearer ${t}`)) return Response.json({ error: 'forbidden' }, { status: 403 });
+    if (harbor.down === 'all') throw new TypeError('network down');
+    const pass = { key: 'xmas2026', tier: harbor.tier, level: harbor.level, stars: 3, saleOpen: true };
+    if (path === '/open/v1/me/pass/settle' && req.method === 'POST') return harbor.down === 'settle' ? new Response('', { status: 503 }) : Response.json({ pass, granted: [] });
+    if (path === '/open/v1/me/pass' && req.method === 'GET') return Response.json({ pass });
+    if (path === '/open/v1/me/rewards/items') return harbor.down === 'items' ? new Response('', { status: 500 }) : Response.json({ items: harbor.items });
+    throw new Error('Unexpected fixture request ' + path);
+  });
+});
+afterEach(() => { vi.restoreAllMocks(); restoreUpstream(); settings.XMAS2026 = saved; });
+
+const sync = (token = 'player') => SELF.fetch('https://c.test/v1/me/pass/sync', { method: 'POST', headers: bearer(token) });
+const read = (token = 'player') => SELF.fetch('https://c.test/v1/me/pass', { headers: bearer(token) });
+const item = (key: string) => ({ key, grantedAt: '2026-12-21T00:00:00Z' });
+const mirror = async () => (await env.DB.prepare('SELECT item_key FROM community_cosmetic_grants WHERE member_id=? ORDER BY item_key').bind(member).all<{ item_key: string }>()).results.map(r => r.item_key);
+const badges = async () => (await env.DB.prepare("SELECT badge FROM community_awards WHERE member_id=? AND revoked_at IS NULL AND badge LIKE 'event_xmas_2026_%' ORDER BY badge").bind(member).all<{ badge: string }>()).results.map(r => r.badge);
+const publicFlag = async () => (await env.DB.prepare('SELECT public_enabled FROM community_appearance_preferences WHERE member_id=?').bind(member).first<number>('public_enabled')) ?? 0;
+
+it('catalog holds every plan key once, with the appearance-design row and level for pass items', () => {
+  const keys = COSMETICS.map(c => c.key);
+  expect(new Set(keys).size).toBe(keys.length);
+  expect(keys.filter(k => k.includes('_xmas_')).sort()).toEqual([
+    'theme_xmas_red', 'theme_xmas_night', 'theme_xmas_warm', 'theme_xmas_red_a', 'theme_xmas_night_a', 'theme_xmas_warm_a',
+    'frame_xmas_candy', 'frame_xmas_snow', 'frame_xmas_holly', 'frame_xmas_snow_a', 'frame_xmas_ruby_a', 'frame_xmas_crystal_a',
+    'avatar_xmas_chuchu', 'avatar_xmas_cat', 'avatar_xmas_suki', 'avatar_xmas_cat_a', 'avatar_xmas_suki_a',
+    'banner_xmas_snowtown', 'banner_xmas_snowtown_a', 'banner_xmas_goldsatin_a',
+    'name_xmas_frost', 'name_xmas_holly', 'name_xmas_radiant_a', 'name_xmas_holly_a',
+    'tag_xmas_season', 'tag_xmas_star', 'tag_xmas_pick',
+  ].sort());
+  const by = Object.fromEntries(COSMETICS.map(c => [c.key, c]));
+  expect(by.theme_xmas_red.source).toEqual({ kind: 'pass', row: 'free', level: 1 });
+  expect(by.frame_xmas_candy.source).toEqual({ kind: 'pass', row: 'free', level: 10 });
+  expect(by.frame_xmas_ruby_a.source).toEqual({ kind: 'pass', row: 'plus', level: 8 });
+  expect(by.avatar_xmas_suki.source).toEqual({ kind: 'pass', row: 'basic', level: 9 });
+  expect(by.frame_xmas_crystal_a.source).toEqual({ kind: 'rank' });
+  expect(by.tag_xmas_pick.source).toEqual({ kind: 'rank' });
+  for (const c of COSMETICS) expect(c.motion === 'animated').toBe(c.key.endsWith('_a'));
+  expect(COSMETICS.filter(c => c.series === 'sponsor').map(c => c.key).sort()).toEqual(['aurora', 'ember', 'glow', 'hearth']);
+});
+
+it('switch off: pass routes are 404 without contacting Harbor and config reports off', async () => {
+  settings.XMAS2026 = undefined;
+  expect((await sync()).status).toBe(404);
+  expect((await read()).status).toBe(404);
+  expect(calls).toEqual([]);
+  expect(await (await SELF.fetch('https://c.test/v1/community/config')).json()).toMatchObject({ xmas2026: 'off' });
+  settings.XMAS2026 = 'bogus';
+  expect((await read()).status).toBe(404);
+});
+
+it('switch preview: only app admins reach the pass routes', async () => {
+  settings.XMAS2026 = 'preview';
+  expect(await (await SELF.fetch('https://c.test/v1/community/config')).json()).toMatchObject({ xmas2026: 'preview' });
+  expect((await sync('player')).status).toBe(404);
+  expect(calls.filter(c => c.path.startsWith('/open/v1/me/pass'))).toEqual([]);
+  expect((await sync('admin')).status).toBe(200);
+  expect((await read('admin')).status).toBe(200);
+});
+
+it('switch on: mirrors pass items with the player token, ignores unknown and rank keys, and is idempotent', async () => {
+  expect(await (await SELF.fetch('https://c.test/v1/community/config')).json()).toMatchObject({ xmas2026: 'on' });
+  harbor = { ...harbor, tier: 'basic', level: 5, items: [item('theme_xmas_red'), item('theme_xmas_night'), item('avatar_xmas_cat'), item('unknown_key'), item('frame_xmas_crystal_a'), item('gold_frame')] };
+  const res = await sync();
+  expect(res.status).toBe(200);
+  expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+  const body = await res.json<{ pass: { tier: string }; owned: string[]; unavailable?: boolean }>();
+  expect(body.pass.tier).toBe('basic');
+  expect(body.unavailable).toBeUndefined();
+  expect(body.owned.sort()).toEqual(['avatar_xmas_cat', 'theme_xmas_night', 'theme_xmas_red']);
+  expect(calls.map(c => `${c.method} ${c.path} ${c.token}`)).toEqual(['POST /open/v1/me/pass/settle Bearer player', 'GET /open/v1/me/rewards/items Bearer player']);
+  expect(await mirror()).toEqual(['avatar_xmas_cat', 'theme_xmas_night', 'theme_xmas_red']);
+  expect(await badges()).toEqual(['event_xmas_2026_t1', 'event_xmas_2026_t2']);
+  const revision = await env.DB.prepare('SELECT public_cache_revision FROM members WHERE id=?').bind(member).first<string>('public_cache_revision');
+  expect((await sync()).status).toBe(200);
+  expect(await mirror()).toEqual(['avatar_xmas_cat', 'theme_xmas_night', 'theme_xmas_red']);
+  expect(await badges()).toEqual(['event_xmas_2026_t1', 'event_xmas_2026_t2']);
+  expect(await env.DB.prepare('SELECT public_cache_revision FROM members WHERE id=?').bind(member).first<string>('public_cache_revision')).toBe(revision);
+  expect(await opsMetrics(env.DB)).toContain('hearthroom_campaign_operations_total{operation="pass_sync",outcome="success"} 2');
+});
+
+it('plus Lv10 earns all five pass badges; a refund removes mirror rows and badges but keeps ranking cosmetics', async () => {
+  await env.DB.prepare("INSERT INTO member_cosmetics(member_id,item_key,source,granted_at) VALUES(?,'frame_xmas_crystal_a','xmas_pick',1)").bind(member).run();
+  harbor = { ...harbor, tier: 'plus', level: 10, items: [item('theme_xmas_red'), item('theme_xmas_red_a'), item('banner_xmas_goldsatin_a')] };
+  await sync();
+  expect(await badges()).toEqual(['event_xmas_2026_t1', 'event_xmas_2026_t2', 'event_xmas_2026_t3', 'event_xmas_2026_t4', 'event_xmas_2026_t5']);
+  harbor = { ...harbor, tier: 'free', items: [item('theme_xmas_red')] };
+  const body = await (await sync()).json<{ owned: string[] }>();
+  expect(await mirror()).toEqual(['theme_xmas_red']);
+  expect(await badges()).toEqual([]);
+  expect(body.owned.sort()).toEqual(['frame_xmas_crystal_a', 'theme_xmas_red']);
+  // An admin-granted copy of a pass badge (different source) is not revoked by sync.
+  await env.DB.prepare("INSERT INTO community_awards(member_id,badge,source,created_at) VALUES(?,'event_xmas_2026_t5','event',1) ON CONFLICT(member_id,badge) DO UPDATE SET source='event',revoked_at=NULL").bind(member).run();
+  await sync();
+  expect(await badges()).toEqual(['event_xmas_2026_t5']);
+});
+
+it('the first pass cosmetic turns public appearance on once; a later opt-out sticks', async () => {
+  harbor = { ...harbor, level: 1 };
+  await sync();
+  expect(await publicFlag()).toBe(0);
+  harbor = { ...harbor, items: [item('theme_xmas_red')] };
+  await sync();
+  expect(await publicFlag()).toBe(1);
+  await saveAppearance(env as Env, member, { avatarSource: 'site', nameStyle: 'none', frame: 'none', publicAppearance: false });
+  harbor = { ...harbor, level: 3, items: [item('theme_xmas_red'), item('avatar_xmas_chuchu')] };
+  await sync();
+  expect(await publicFlag()).toBe(0);
+});
+
+it.each(['all', 'settle', 'items'] as const)('Harbor %s failure returns the mirror as unavailable and changes nothing', async down => {
+  harbor = { ...harbor, tier: 'basic', level: 1, items: [item('theme_xmas_red'), item('theme_xmas_night')] };
+  await sync();
+  harbor = { ...harbor, tier: 'free', items: [], down };
+  const res = await sync();
+  expect(res.status).toBe(200);
+  expect(await res.json()).toEqual({ pass: null, owned: ['theme_xmas_night', 'theme_xmas_red'], unavailable: true });
+  expect(await mirror()).toEqual(['theme_xmas_night', 'theme_xmas_red']);
+  expect(await badges()).toEqual(['event_xmas_2026_t1']);
+  expect(await opsMetrics(env.DB)).toContain('hearthroom_campaign_operations_total{operation="pass_sync",outcome="unavailable"} 1');
+});
+
+it('GET reads the pass and owned set without writing; unavailable falls back to the mirror', async () => {
+  harbor = { ...harbor, tier: 'basic', level: 2, items: [item('avatar_xmas_cat')] };
+  const first = await (await read()).json<{ pass: { level: number }; owned: string[] }>();
+  expect(first).toMatchObject({ pass: { level: 2 }, owned: [] });
+  expect(calls.map(c => `${c.method} ${c.path}`)).toEqual(['GET /open/v1/me/pass']);
+  await sync();
+  harbor.down = 'all';
+  expect(await (await read()).json()).toEqual({ pass: null, owned: ['avatar_xmas_cat'], unavailable: true });
+});
+
+it('a token Harbor refuses is 403 and leaves the mirror alone', async () => {
+  harbor = { ...harbor, items: [item('theme_xmas_red')] };
+  await sync();
+  const res = await sync('foreign');
+  expect(res.status).toBe(403);
+  expect(await res.json()).toEqual({ error: 'pass_denied' });
+  expect((await read('foreign')).status).toBe(403);
+  expect(await mirror()).toEqual(['theme_xmas_red']);
+  expect(await opsMetrics(env.DB)).toContain('hearthroom_campaign_operations_total{operation="pass_sync",outcome="denied"} 1');
+});

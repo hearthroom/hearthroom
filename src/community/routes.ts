@@ -9,6 +9,8 @@ import { badgeCollection, setFeaturedBadges, createEventBadge, changeBadgeAward,
 import { claimBadgeRewards } from './badge-rewards';
 import { claimSelfRefresh, runSelfRefresh } from '../badge-stats';
 import { syncAppearance, saveAppearance, appearanceMedia } from './appearance';
+import { requirePassAccess, readPass, syncPass } from './pass';
+import { xmas2026Mode } from '../../shared/xmas-2026';
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HttpError, pickLocale, type Env } from "../types";
@@ -122,8 +124,18 @@ app.get("/v1/community/config", (c) =>
   c.json({
     enabled: c.env.COMMUNITY_ENABLED === "true",
     invite: invite(c.env),
+    xmas2026: xmas2026Mode(c.env.XMAS2026),
   }),
 );
+/** 聖誕通行證：XMAS2026 關著時 404；鏡像與徽章見 ./pass.ts。前端 10 分鐘內不重打 sync。 */
+app.get("/v1/me/pass", async c => {
+  const member = await requirePassAccess(c);
+  return c.json(await readPass(c, member.id), 200, { "Cache-Control": "private, no-store" });
+});
+app.post("/v1/me/pass/sync", async c => {
+  const member = await requirePassAccess(c);
+  return c.json(await syncPass(c, member.id), 200, { "Cache-Control": "private, no-store" });
+});
 app.get("/v1/me/community", async (c) =>
   c.json(await communityView(c.env, (await requireMember(c)).id)),
 );

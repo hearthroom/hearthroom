@@ -23,7 +23,7 @@ const apiUrl = (env: Env, provider: ProviderId, path: string) => `${openApiBaseO
  * 攔成挑戰頁；而排程同步被擋掉不會報錯，只會讓榜單悄悄停在登記當下的快照——
  * 那種失效要很久才會被發現。順帶讓對方看得出這些流量是誰發的。
  */
-const UA = "Personae/0.1 (open-source role-card community client)";
+export const UA = "Personae/0.1 (open-source role-card community client)";
 
 async function readJson(res: Response, what: string): Promise<Record<string, unknown>> {
   if (res.status === 401 || res.status === 403) throw new HttpError(401, `upstream rejected the token`);

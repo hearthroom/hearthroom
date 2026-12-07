@@ -174,11 +174,11 @@ const METRICS = {
   },
   campaign: {
     name: "hearthroom_campaign_operations_total",
-    help: "Share-reward campaign: settings, submissions, review decisions, payouts, reconciliation and evidence screenshots.",
+    help: "Share-reward campaign: settings, submissions, review decisions, payouts, reconciliation and evidence screenshots; Christmas pass mirror syncs (pass_sync).",
     label: "operation",
-    operations: ["settings", "submit", "resubmit", "decide", "payout", "reconcile", "evidence_upload", "evidence_view", "purge"],
-    // insufficient：點數池餘額不足，發放排隊（只有發錢的指標有）
-    outcomes: ["success", "denied", "error", "insufficient"],
+    operations: ["settings", "submit", "resubmit", "decide", "payout", "reconcile", "evidence_upload", "evidence_view", "purge", "pass_sync"],
+    // insufficient：點數池餘額不足，發放排隊（只有發錢的指標有）；unavailable：Harbor 讀不到，照鏡像回（pass_sync）
+    outcomes: ["success", "denied", "error", "insufficient", "unavailable"],
   },
   card_reward: {
     name: "hearthroom_card_reward_operations_total",
