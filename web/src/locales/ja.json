@@ -3143,6 +3143,7 @@
   "me.checkin.streak.none": "毎日チェックインで宝箱がもらえます",
   "me.checkin.streak.none.xmas": "毎日チェックインでプレゼントがもらえます",
   "me.checkin.todo": "宝箱あり",
+  "me.checkin.todo.xmas": "プレゼントあり",
   "me.checkin.done": "今日の宝箱：+{amount} ポイント",
   "me.checkin.doneCosmetic": "今日の宝箱：{name}",
   "me.checkin.tasks": "・受け取れるミッション {n}件",

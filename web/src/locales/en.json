@@ -3143,6 +3143,7 @@
   "me.checkin.streak.none": "A chest every day you check in",
   "me.checkin.streak.none.xmas": "A gift every day you check in",
   "me.checkin.todo": "Chest ready",
+  "me.checkin.todo.xmas": "Gift ready",
   "me.checkin.done": "Today: +{amount} credits",
   "me.checkin.doneCosmetic": "Today: {name}",
   "me.checkin.tasks": "· {n} task to claim | · {n} tasks to claim",

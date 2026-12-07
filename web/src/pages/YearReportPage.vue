@@ -32,6 +32,8 @@ const { skin } = useAppearance();
 
 const view = ref<YearView | null>(null);
 const failed = ref(false);
+/** 主視覺讀不到就整張拿掉，只留深色底，不露出破圖示 */
+const heroArtFailed = ref(false);
 const now = Date.now();
 
 async function load() {
@@ -123,7 +125,7 @@ onBeforeUnmount(() => { if (posterUrl.value) URL.revokeObjectURL(posterUrl.value
 <template>
   <div v-if="session.me" class="page year-page">
     <header class="year-hero">
-      <img class="year-hero__art" :src="`/skins/xmas/${skin ?? 'red'}/kv.webp`" alt="" decoding="async" />
+      <img v-if="!heroArtFailed" class="year-hero__art" :src="`/skins/xmas/${skin ?? 'red'}/kv.webp`" alt="" decoding="async" @error="heroArtFailed = true" />
       <p class="eyebrow year-hero__eyebrow">{{ until }}</p>
       <h1 class="display year-hero__title">{{ $t("yearReport.title", { year: YEAR }) }}</h1>
       <p class="year-hero__lead">{{ $t("yearReport.lead") }}</p>

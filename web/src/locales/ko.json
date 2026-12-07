@@ -3143,6 +3143,7 @@
   "me.checkin.streak.none": "매일 출석하면 상자를 열 수 있어요",
   "me.checkin.streak.none.xmas": "매일 출석하면 선물을 열 수 있어요",
   "me.checkin.todo": "상자 도착",
+  "me.checkin.todo.xmas": "선물 도착",
   "me.checkin.done": "오늘 받은 포인트 +{amount}",
   "me.checkin.doneCosmetic": "오늘 받은 보상: {name}",
   "me.checkin.tasks": "· 받을 수 있는 미션 {n}개",

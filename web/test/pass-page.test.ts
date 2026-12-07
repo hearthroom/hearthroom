@@ -317,6 +317,23 @@ describe("通行證頁", () => {
     expect(still).not.toContain(i18n.global.t("style.motion.animated"));
   });
 
+  it("我的聖誕裝扮：主題用主視覺當縮圖，名字與稱號牌直接畫出效果", async () => {
+    reply = () => json({ pass: passOf("plus", 10), owned: ["theme_xmas_night", "name_xmas_frost", "tag_xmas_season"] });
+    await mount();
+    expect(el.querySelector('[data-owned="theme_xmas_night"] img')?.getAttribute("src")).toBe("/skins/xmas/night/kv.webp");
+    expect(el.querySelector('[data-owned="name_xmas_frost"] .community-name--name_xmas_frost')?.textContent).toBe(i18n.global.t("cosmetics.name.name_xmas_frost"));
+    expect(el.querySelector('[data-owned="tag_xmas_season"] .community-tag')?.textContent).toContain(i18n.global.t("cosmetics.tag.tag_xmas_season"));
+  });
+
+  it("主視覺讀不到：拿掉圖，只留深色底，不露出破圖示", async () => {
+    await mount();
+    const art = () => el.querySelector(".pass-hero__art");
+    art()!.dispatchEvent(new Event("error"));
+    await flush();
+    expect(art()).toBeNull();
+    expect(el.querySelector(".pass-hero")).not.toBeNull();
+  });
+
   it("活動沒開（404）回首頁；令牌被拒寫重新登入", async () => {
     reply = () => json({ error: "not_found" }, 404);
     await mount();

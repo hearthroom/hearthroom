@@ -12,7 +12,7 @@ import AccountIcon from "@/components/AccountIcon.vue";
 import CommunityAvatar from "@/components/CommunityAvatar.vue";
 import CommunityName from "@/components/CommunityName.vue";
 import { communityRequest } from "@/lib/community";
-import { skinOf } from "@/lib/community-appearance";
+import { skinOf, type EffectiveAppearance } from "@/lib/community-appearance";
 import { useAppearance } from "@/lib/appearance";
 import { relativeTime, whole } from "@/lib/format";
 import { pageTitle } from "@/lib/i18n";
@@ -42,6 +42,8 @@ const failed = ref(false);
 const now = Date.now();
 const inWindow = saleOpenAt(now);
 /** 頁首：站台設定說開著才先畫；讀開關失敗時守衛放行，等這頁自己的通行證回應（沒開就 404 回首頁）再畫 */
+/** 主視覺讀不到就整張拿掉，只留深色底，不露出破圖示 */
+const heroArtFailed = ref(false);
 const heroOn = computed(() => xmasOpen.value || (!!view.value && view.value.state !== "gone"));
 
 async function load() {
@@ -123,13 +125,15 @@ const totals = computed(() => {
   return { free: rowCredits(rows?.free), basic, plus };
 });
 /** 縮圖：主題用它的底圖，頭像、頭像框、橫幅用道具圖；名字與稱號牌只寫字 */
-const thumb = (key: string) => (cosmetic(key)?.slot === "theme" ? `/skins/xmas/${skinOf(key)}/bg.webp` : cosmetic(key)?.asset || "");
+const thumb = (key: string) => (cosmetic(key)?.slot === "theme" ? `/skins/xmas/${skinOf(key)}/kv.webp` : cosmetic(key)?.asset || "");
+/** 名字與稱號牌沒有圖：照衣櫃的做法，直接用那個效果畫出來 */
+const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorationUrl: null, nameStyle: cosmetic(key)?.slot === "name" ? key : "none", frame: "none", ...(cosmetic(key)?.slot === "tag" ? { tag: key } : {}) });
 </script>
 
 <template>
   <div v-if="session.me" class="page pass-page">
     <header v-if="heroOn" class="pass-hero">
-      <img class="pass-hero__art" :src="`/skins/xmas/${skin ?? 'red'}/kv.webp`" alt="" decoding="async" />
+      <img v-if="!heroArtFailed" class="pass-hero__art" :src="`/skins/xmas/${skin ?? 'red'}/kv.webp`" alt="" decoding="async" @error="heroArtFailed = true" />
       <p class="eyebrow pass-hero__eyebrow"><span data-dates>{{ dates }}</span><template v-if="inWindow"> · {{ $t("pass.daysLeft", { n: daysLeft }, daysLeft) }}</template></p>
       <h1 class="display pass-hero__title">{{ $t("pass.title") }}</h1>
       <p class="pass-hero__lead">{{ $t("pass.lead") }}</p>
@@ -249,7 +253,7 @@ const thumb = (key: string) => (cosmetic(key)?.slot === "theme" ? `/skins/xmas/$
           <ul v-if="owned.length" class="pass-owned">
             <li v-for="k in owned" :key="k" :data-owned="k">
               <img v-if="thumb(k)" :src="thumb(k)" alt="" loading="lazy" decoding="async" />
-              <span>{{ cosmeticName(t, k) }}<small v-if="cosmetic(k)?.motion === 'animated'" class="pass-owned__motion">{{ $t("style.motion.animated") }}</small></span>
+              <span><CommunityName v-if="cosmetic(k)?.slot === 'name' || cosmetic(k)?.slot === 'tag'" :name="cosmetic(k)?.slot === 'name' ? cosmeticName(t, k) : ''" :appearance="lookOf(k)" /><template v-else>{{ cosmeticName(t, k) }}</template><small v-if="cosmetic(k)?.motion === 'animated'" class="pass-owned__motion">{{ $t("style.motion.animated") }}</small></span>
             </li>
           </ul>
           <p v-else class="subtle">{{ $t("pass.style.empty") }}</p>

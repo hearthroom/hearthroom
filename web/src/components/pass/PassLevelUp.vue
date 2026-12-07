@@ -40,6 +40,7 @@ const onPass = computed(() => route.path === lp("/pass"));
 .pass-levelup__title { font-weight: 700; font-size: 16px; }
 .pass-levelup__body .muted { font-size: 13px; }
 .pass-levelup__actions { display: flex; gap: var(--s-2); }
+@media (pointer: coarse) { .pass-levelup__actions .btn { height: var(--h-lg); } }
 .pass-levelup--anim { animation: pass-levelup-in var(--dur-slow) var(--ease) both; }
 .pass-levelup--anim .pass-levelup__art { transform-origin: 50% 90%; animation: pass-levelup-pop 0.9s var(--ease) 0.2s both; }
 @keyframes pass-levelup-in { from { opacity: 0; transform: translate(-50%, 12px); } to { opacity: 1; transform: translate(-50%, 0); } }

@@ -3143,6 +3143,7 @@
   "me.checkin.streak.none": "每天签到开宝箱",
   "me.checkin.streak.none.xmas": "每天签到拆礼物",
   "me.checkin.todo": "今天可以开一个宝箱",
+  "me.checkin.todo.xmas": "今天可以拆一份礼物",
   "me.checkin.done": "今天开出 +{amount} 积分",
   "me.checkin.doneCosmetic": "今天开出了{name}",
   "me.checkin.tasks": "· {n} 个任务可领取",

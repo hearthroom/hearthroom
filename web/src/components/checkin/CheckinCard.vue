@@ -13,6 +13,9 @@ import { whole } from "@/lib/format";
 import { useLocalePath } from "@/lib/use-locale";
 import { festiveOn } from "@/lib/appearance";
 
+/** 節日期間寶箱換成禮盒圖，字也說禮物 */
+const todo = () => (festiveOn() ? "me.checkin.todo.xmas" : "me.checkin.todo");
+
 const store = useCheckin();
 const { t } = useI18n();
 const { lp } = useLocalePath();
@@ -27,9 +30,9 @@ const status = computed(() => {
   const nc = newcomerView(panel);
   // 新手七日期間，第二行換成今天的目標
   if (nc && !nc.todayDone) return t(`newcomer.goal.${nc.day}`, { n: panel.newcomer!.today.target }, panel.newcomer!.today.target);
-  if (!panel.checkin.todayClaimed) return t("me.checkin.todo");
+  if (!panel.checkin.todayClaimed) return t(todo());
   const credits = panel.today.claims.filter((c) => c.status === "granted").reduce((s, c) => s + (c.item && !c.duplicate ? 0 : c.credits ?? 0), 0);
-  return credits ? t("me.checkin.done", { amount: whole(credits) }) : t("me.checkin.todo");
+  return credits ? t("me.checkin.done", { amount: whole(credits) }) : t(todo());
 });
 /** 持卡時狀態行後面的半句（任務 2026-10-19-month-card-surfaces ui.md §5.1）：今天已領寫已領，否則寫剩幾天；放不下整段省略 */
 const plan = computed(() => {

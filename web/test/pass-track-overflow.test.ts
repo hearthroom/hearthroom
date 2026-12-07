@@ -32,3 +32,26 @@ it('keeps the phone pass page at the viewport width while the reward grid scroll
     expect(row.page).toBeLessThanOrEqual(390);
   } finally { if (clean) rmSync(dir, { recursive: true, force: true }); }
 }, 60000);
+
+// 聖誕主題右下角的「今日禮物」：en、ja 的標籤比禮盒寬，手機上要往左長，右緣不出螢幕（ui-sim-test W-2）
+it('keeps the long gift label inside a 390px phone screen', async () => {
+  const chrome = process.env.CHROME_BIN || ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/usr/bin/google-chrome', '/usr/bin/chromium'].find(existsSync);
+  expect(chrome, 'Chrome is required for responsive geometry').toBeTruthy();
+  const gift = readFileSync('src/components/skin/SkinGiftEntry.vue', 'utf8');
+  const styles = [readFileSync('src/styles/tokens.css', 'utf8'), readFileSync('src/styles/base.css', 'utf8'), ...[...gift.matchAll(/<style[^>]*>([\s\S]*?)<\/style>/g)].map(m => m[1])].join('\n');
+  const content = `<!doctype html><meta name="viewport" content="width=device-width"><style>${styles}</style><a class="skin-gift"><img width="72" height="67" alt=""><span class="skin-gift__label">Today's gift</span></a><pre id="result"></pre><script>const r=document.querySelector('.skin-gift__label').getBoundingClientRect();document.querySelector('#result').textContent=JSON.stringify({left:r.left,right:r.right,width:r.width,view:innerWidth});</script>`;
+  const dir = mkdtempSync(join(tmpdir(), 'gift-label-'));
+  let clean = false;
+  try {
+    const file = join(dir, 'fixture.html');
+    writeFileSync(file, `<iframe style="width:390px;height:844px;border:0"></iframe><pre id="result"></pre><script>const f=document.querySelector('iframe');f.contentDocument.open();f.contentDocument.write(${JSON.stringify(content).replaceAll('</script>', '<\\/script>')});f.contentDocument.close();document.querySelector('#result').textContent=f.contentDocument.querySelector('#result').textContent;</script>`);
+    const run = await readNativeFixture(chrome!, file, { profile: join(dir, 'profile'), ready: "!!document.querySelector('#result')?.textContent", timeout: 20000, windowSize: '390,900' });
+    clean = true;
+    expect(run.error, run.stderr).toBeUndefined();
+    expect(run.status, run.stderr).toBe(0);
+    const row = JSON.parse(run.stdout.match(/<pre id="result">([^<]+)<\/pre>/)![1]);
+    // 標籤真的比 70px 的禮盒寬，這個檢查才有意義
+    expect(row.width).toBeGreaterThan(70);
+    expect(row.right, JSON.stringify(row)).toBeLessThanOrEqual(row.view);
+  } finally { if (clean) rmSync(dir, { recursive: true, force: true }); }
+}, 60000);
