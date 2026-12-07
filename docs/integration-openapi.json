@@ -23438,6 +23438,7 @@
                     "purchase",
                     "plan_daily",
                     "plan_bonus",
+                    "pass",
                     "checkin",
                     "task",
                     "newcomer",
@@ -28973,7 +28974,7 @@
               "upgrade_instead",
               null
             ],
-            "description": "Why not: `not_on_sale` (outside the sale window or sales stopped), `owned` (the caller already holds this tier or a higher one), `needs_basic` (the upgrade needs basic first), `upgrade_instead` (a basic holder buys the upgrade, not plus). Null when buyable."
+            "description": "Why not: `not_on_sale` (outside the sale window, sales stopped, or checkout is not open to the caller), `owned` (the caller already holds this tier or a higher one), `needs_basic` (the upgrade needs basic first), `upgrade_instead` (a basic holder buys the upgrade, not plus). Null when buyable."
           }
         }
       },

@@ -2792,7 +2792,7 @@
   "d52198ad9dc83": "Price in millionths of a US dollar.",
   "dd5a978217db7": "Credits added at once on payment; the rest comes with levels.",
   "d3ead09ad78be": "Whether the caller can buy it now.",
-  "df558c146a898": "Why not: `not_on_sale` (outside the sale window or sales stopped), `owned` (the caller already holds this tier or a higher one), `needs_basic` (the upgrade needs basic first), `upgrade_instead` (a basic holder buys the upgrade, not plus). Null when buyable.",
+  "df558c146a898": "Why not: `not_on_sale` (outside the sale window, sales stopped, or checkout is not open to the caller), `owned` (the caller already holds this tier or a higher one), `needs_basic` (the upgrade needs basic first), `upgrade_instead` (a basic holder buys the upgrade, not plus). Null when buyable.",
   "d5e0c2f8f1d92": "Progress today; equals `target` once claimed.",
   "dee917e1e83f0": "Goal from the app's daily task: 1 for the check-in, 5 and 15 rounds for the chat tasks, and today's rule for the rotating task.",
   "dd464489e5ffa": "The task is claimed today and counts toward stars.",
