@@ -67,8 +67,9 @@ it("預覽模式：新裝置第一次開站（本機沒記錄，但首頁說帶�
   const inline = document.createElement("script");
   inline.id = "board-inline"; inline.type = "application/json"; inline.textContent = JSON.stringify({ session: true });
   document.body.append(inline);
-  session.me = { accountNumId: 7 };
-  expect((await go("/en/pass")).path).toBe("/en/pass");
+  // 身分還沒確認（session.me 還是空的），只靠首頁說帶著登入 cookie：不回首頁，照一般需要登入的頁走
+  session.me = null;
+  expect((await go("/en/pass")).path).toBe("/en/login");
 });
 
 it("讀開關逾時就放行（照一般需要登入的頁走），不卡住導航", async () => {

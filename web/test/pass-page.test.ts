@@ -146,6 +146,37 @@ describe("通行證頁", () => {
     }
   });
 
+  it("高級卡：該改買升級、升級卻也不能買時，寫升級不能買的原因", async () => {
+    const offers = { basic: offer(5, 15000, "owned"), plus: offer(20, 60000, "upgrade_instead"), upgrade: offer(15, 45000, "not_on_sale") };
+    reply = () => json({ pass: passOf("basic", 6, { offers }), owned: [] });
+    await mount();
+    expect(el.querySelector('[data-buy]')).toBeNull();
+    expect(el.querySelector('[data-blocked="plus"]')?.textContent).toBe("Not on sale right now");
+  });
+
+  describe("「每天簽到就能拿回本金」只在從現在起每天簽到還到得了時寫", () => {
+    const PAYBACK = "Check in every day to reach Lv5 and earn back what you paid";
+    const show = async (iso: string, stars: number, claimed: boolean) => {
+      at(iso);
+      const today = { ...passOf("free", 0).today, checkin: { progress: claimed ? 1 : 0, target: 1, claimed } };
+      reply = () => json({ pass: passOf("free", 0, { stars, today }), owned: [] });
+      await mount();
+      const shown = text().includes(PAYBACK);
+      app?.unmount(); app = null; el.remove(); localStorage.clear();
+      return shown;
+    };
+    // Lv5 要 12 顆；12/20–12/30 共 11 個營業日，12/29、12/30 加倍
+    it("第一天 0 顆：寫", async () => expect(await show("2026-12-20T12:00:00+08:00", 0, false)).toBe(true));
+    it("12/24 還是 0 顆：不寫", async () => expect(await show("2026-12-24T12:00:00+08:00", 0, false)).toBe(false));
+    it("漏簽兩天：不寫", async () => expect(await show("2026-12-22T12:00:00+08:00", 0, false)).toBe(false));
+    it("加倍日照算：12/21 0 顆還來得及", async () => expect(await show("2026-12-21T12:00:00+08:00", 0, false)).toBe(true));
+    it("今天簽過了不重複算今天", async () => {
+      expect(await show("2026-12-21T12:00:00+08:00", 1, true)).toBe(true);
+      expect(await show("2026-12-22T12:00:00+08:00", 1, true)).toBe(false);
+    });
+    it("凌晨 04:00 前還算前一個營業日", async () => expect(await show("2026-12-22T03:00:00+08:00", 0, false)).toBe(true));
+  });
+
   it("獎勵格的欄頭寫每一級要的累計星星", async () => {
     await mount();
     const cols = [...el.querySelectorAll("[data-col] [aria-hidden]")].map((n) => n.textContent);

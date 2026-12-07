@@ -81,7 +81,9 @@ const offer = (x: Product) => pass.value!.offers[x];
 const price = (x: Product) => planPrice({ priceMicro: offer(x).usdMicro, currency: "USD" }, locale.value);
 /** 不能買的原因（not_on_sale、owned、needs_basic、upgrade_instead）；不認得的當作不在販售期間 */
 const BLOCKED = ["not_on_sale", "owned", "needs_basic", "upgrade_instead"];
-const blocked = (x: Product) => `pass.blocked.${BLOCKED.includes(offer(x).blockedReason ?? "") ? offer(x).blockedReason : "not_on_sale"}`;
+const reason = (x: Product) => (BLOCKED.includes(offer(x).blockedReason ?? "") ? offer(x).blockedReason! : "not_on_sale");
+/** 高級卡：Harbor 說改買升級、升級卻也買不了時，寫升級不能買的原因，不叫人去按不存在的按鈕 */
+const plusReason = () => (reason("plus") === "upgrade_instead" ? reason("upgrade") : reason("plus"));
 const tierName = (tier: Tier) => t(`pass.tier.${tier}`);
 
 const toNext = computed(() => (pass.value?.nextThreshold != null ? Math.max(0, pass.value.nextThreshold - pass.value.stars) : null));
@@ -102,7 +104,7 @@ const tasks = computed(() => TASKS.map((k) => ({ k, ...task(pass.value?.today?.[
 const rowOpen = (row: Tier) => row === "free" || (row === "basic" ? pass.value?.tier !== "free" : pass.value?.tier === "plus");
 const levels = computed(() => Array.from({ length: Math.max(0, ...TIERS.map((r) => pass.value?.rows[r]?.length ?? 0)) }, (_, i) => i + 1));
 const upgrade = computed(() => (pass.value ? upgradeCredits(pass.value) : 0));
-const payback = computed(() => (pass.value ? paybackLevel(pass.value) : null));
+const payback = computed(() => (pass.value ? paybackLevel(pass.value, now) : null));
 const itemList = (keys: string[]) => new Intl.ListFormat(locale.value, { type: "conjunction" }).format(keys.map((k) => cosmeticName(t, k)));
 /** 一排送的裝扮，靜態與動態分開列（動態版與靜態版同名） */
 function looks(row: Tier) {
@@ -218,7 +220,7 @@ const thumb = (key: string) => (cosmetic(key)?.slot === "theme" ? `/skins/xmas/$
               </ul>
               <p class="pass-card__foot">
                 <a v-if="offer('basic').buyable" class="btn btn--primary btn--sm" data-buy="basic" :href="passCheckout('basic')" target="_blank" rel="noopener">{{ $t("pass.card.buyBasic") }}</a>
-                <span v-else :class="offer('basic').blockedReason === 'owned' ? 'pass-card__ok' : 'subtle'" data-blocked="basic">{{ $t(blocked("basic")) }}</span>
+                <span v-else :class="reason('basic') === 'owned' ? 'pass-card__ok' : 'subtle'" data-blocked="basic">{{ $t(`pass.blocked.${reason("basic")}`) }}</span>
               </p>
             </section>
             <section class="panel pass-card" :class="{ 'pass-card--mine': pass.tier === 'plus' }">
@@ -232,7 +234,7 @@ const thumb = (key: string) => (cosmetic(key)?.slot === "theme" ? `/skins/xmas/$
               <p class="pass-card__foot">
                 <a v-if="offer('plus').buyable" class="btn btn--primary btn--sm" data-buy="plus" :href="passCheckout('plus')" target="_blank" rel="noopener">{{ $t("pass.card.buyPlus") }}</a>
                 <a v-else-if="offer('plus').blockedReason === 'upgrade_instead' && offer('upgrade').buyable" class="btn btn--primary btn--sm" data-buy="upgrade" :href="passCheckout('upgrade')" target="_blank" rel="noopener">{{ $t("pass.upgrade.button", { price: price("upgrade") }) }}</a>
-                <span v-else :class="offer('plus').blockedReason === 'owned' ? 'pass-card__ok' : 'subtle'" data-blocked="plus">{{ $t(blocked("plus")) }}</span>
+                <span v-else :class="plusReason() === 'owned' ? 'pass-card__ok' : 'subtle'" data-blocked="plus">{{ $t(`pass.blocked.${plusReason()}`) }}</span>
               </p>
             </section>
           </div>

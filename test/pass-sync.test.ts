@@ -10,7 +10,7 @@ import type { Env } from '../src/types';
 
 const settings = env as unknown as { XMAS2026?: string; COMMUNITY_ENABLED?: string };
 const saved = settings.XMAS2026, savedCommunity = settings.COMMUNITY_ENABLED;
-type Harbor = { tier: 'free' | 'basic' | 'plus'; level: number; items: { key: string; grantedAt: string }[]; down: '' | 'settle' | 'items' | 'all'; deny: string[] };
+type Harbor = { tier: 'free' | 'basic' | 'plus'; level: number; items: { key: string; grantedAt: string }[]; down: '' | 'settle' | 'items' | 'all'; deny: string[]; drop?: string };
 let harbor: Harbor;
 let calls: { method: string; path: string; token: string | null }[];
 let member: string;
@@ -28,7 +28,9 @@ beforeEach(async () => {
     calls.push({ method: req.method, path, token });
     if (harbor.deny.some(t => token === `Bearer ${t}`)) return Response.json({ error: 'forbidden' }, { status: 403 });
     if (harbor.down === 'all') throw new TypeError('network down');
-    const pass = { key: 'xmas2026', tier: harbor.tier, level: harbor.level, stars: 3, saleOpen: true };
+    const offer = { usdMicro: 5_000_000, credits: 15000, buyable: true, blockedReason: null };
+    const pass: Record<string, unknown> = { key: 'xmas2026', tier: harbor.tier, level: harbor.level, stars: 3, saleOpen: true, thresholds: [2, 4, 6, 9, 12, 16, 20, 24, 28, 32], rows: { free: [], basic: [], plus: [] }, offers: { basic: offer, plus: offer, upgrade: offer } };
+    if (harbor.drop) delete pass[harbor.drop];
     if (path === '/open/v1/me/pass/settle' && req.method === 'POST') return harbor.down === 'settle' ? new Response('', { status: 503 }) : Response.json({ pass, granted: [] });
     if (path === '/open/v1/me/pass' && req.method === 'GET') return Response.json({ pass });
     if (path === '/open/v1/me/rewards/items') return harbor.down === 'items' ? new Response('', { status: 500 }) : Response.json({ items: harbor.items });
@@ -150,6 +152,12 @@ it.each(['all', 'settle', 'items'] as const)('Harbor %s failure returns the mirr
   expect(await mirror()).toEqual(['theme_xmas_night', 'theme_xmas_red']);
   expect(await badges()).toEqual(['event_xmas_2026_t1']);
   expect(await opsMetrics(env.DB)).toContain('hearthroom_campaign_operations_total{operation="pass_sync",outcome="unavailable"} 1');
+});
+
+it.each(['offers', 'thresholds', 'rows'])('a pass without %s reads as unavailable, not a blank page', async drop => {
+  harbor = { ...harbor, drop };
+  expect(await (await read()).json()).toEqual({ pass: null, owned: [], unavailable: true });
+  expect(await (await sync()).json()).toEqual({ pass: null, owned: [], unavailable: true });
 });
 
 it('GET reads the pass and owned set without writing; unavailable falls back to the mirror', async () => {

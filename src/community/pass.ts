@@ -51,9 +51,14 @@ async function harbor(c: Ctx, path: string, method = 'GET'): Promise<Record<stri
   return res.json<Record<string, unknown>>().catch(() => null);
 }
 
+const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+/** The page needs tier, level, thresholds, rows and the three offers; anything less reads as unavailable. */
 function validPass(body: Record<string, unknown> | null): Pass | null {
   const pass = body?.pass as Pass | undefined;
-  return pass && ['free', 'basic', 'plus'].includes(pass.tier) && Number.isSafeInteger(pass.level) && pass.level >= 0 ? pass : null;
+  if (!pass || !['free', 'basic', 'plus'].includes(pass.tier) || !Number.isSafeInteger(pass.level) || pass.level < 0) return null;
+  const offers = pass.offers;
+  if (!Array.isArray(pass.thresholds) || !isObject(pass.rows) || !isObject(offers) || !['basic', 'plus', 'upgrade'].every(k => isObject(offers[k]))) return null;
+  return pass;
 }
 
 const unavailable = async (c: Ctx, member: string) => ({ pass: null, owned: await ownedCosmetics(c.env.DB, member), unavailable: true as const });
