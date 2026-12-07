@@ -292,6 +292,13 @@ export async function opsMetrics(db: D1Database, proxyMetricKey = DEFAULT_PROXY_
       out.push(`hearthroom_api_proxy_requests_total{route="${route}",status_class="${r.outcome}",websocket="${ws}"} ${r.value}`);
     }
   }
+  out.push('# HELP hearthroom_cosmetic_equip_total Appearance saves that put on a catalog cosmetic; denied means not owned, boost lapsed or the Christmas switch is off.', '# TYPE hearthroom_cosmetic_equip_total counter');
+  for (const r of rows.results) {
+    const [slot, motion] = r.operation.split(':');
+    if (r.metric === 'cosmetic_equip' && /^(theme|frame|avatar|banner|name|tag):(static|animated)$/.test(r.operation) && /^(success|denied)$/.test(r.outcome)) {
+      out.push(`hearthroom_cosmetic_equip_total{slot="${slot}",motion="${motion}",outcome="${r.outcome}"} ${r.value}`);
+    }
+  }
   const rewards = await cardRewardBacklog(db);
   out.push("# HELP hearthroom_card_reward_due_cards Unpaid eligible or in-flight card grants.", "# TYPE hearthroom_card_reward_due_cards gauge", `hearthroom_card_reward_due_cards ${rewards.total}`,
     "# HELP hearthroom_card_reward_due_overdue_cards Unpaid card grants outstanding for at least one hour.", "# TYPE hearthroom_card_reward_due_overdue_cards gauge", `hearthroom_card_reward_due_overdue_cards ${rewards.overdue}`);
@@ -311,4 +318,9 @@ export async function bumpApiProxy(db: D1Database, request: Request, status: num
   const websocket = request.headers.get('Upgrade')?.toLowerCase() === 'websocket';
   const statusClass = `${Math.floor(status / 100)}xx`;
   await recordOpsMetric(db, proxyMetricKey, `${route}:${websocket}`, statusClass, weight, 'API proxy metric unavailable');
+}
+
+/** One count per slot actually changed to a catalog cosmetic; labels are the six slots and two motions only. */
+export async function bumpCosmeticEquip(db: D1Database, slot: string, motion: string, outcome: 'success' | 'denied'): Promise<void> {
+  await recordOpsMetric(db, 'cosmetic_equip', `${slot}:${motion}`, outcome, 1, 'Cosmetic equip metric unavailable');
 }

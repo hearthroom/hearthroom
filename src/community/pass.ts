@@ -28,9 +28,10 @@ export async function requirePassAccess(c: Ctx): Promise<Member> {
   return member;
 }
 
-/** Owned = Harbor mirror ∪ hearthroom grants; both are primary-key prefix reads. */
+/** Owned = Harbor mirror ∪ hearthroom grants; both are primary-key prefix reads. `member` is `?` or a correlated column. */
+export const ownedSql = (member: string) => `SELECT item_key FROM community_cosmetic_grants WHERE member_id=${member} UNION SELECT item_key FROM member_cosmetics WHERE member_id=${member}`;
 export async function ownedCosmetics(db: D1Database, member: string): Promise<string[]> {
-  const rows = await db.prepare('SELECT item_key FROM community_cosmetic_grants WHERE member_id=? UNION SELECT item_key FROM member_cosmetics WHERE member_id=?').bind(member, member).all<{ item_key: string }>();
+  const rows = await db.prepare(ownedSql('?')).bind(member, member).all<{ item_key: string }>();
   return rows.results.map(r => r.item_key);
 }
 

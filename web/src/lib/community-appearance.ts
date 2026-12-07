@@ -1,7 +1,9 @@
 import {ref,watch,onBeforeUnmount,type Ref} from 'vue';
 import {communityRequest} from './community';
-export interface AppearancePreferences {avatarSource:'site'|'discord'|'guild';nameStyle:'none'|'ember'|'aurora'|'glow';frame:'none'|'hearth'|'discord';publicAppearance:boolean}
-export interface EffectiveAppearance {avatarUrl:string|null;decorationUrl:string|null;nameStyle:AppearancePreferences['nameStyle'];frame:AppearancePreferences['frame']}
+/** Slot values are cosmetic catalog keys (shared/cosmetics.ts) or 'none'; frame also takes 'discord'. The four newer slots are optional when saving. */
+export interface AppearancePreferences {avatarSource:'site'|'discord'|'guild';nameStyle:string;frame:string;avatar?:string;banner?:string;tag?:string;theme?:string;publicAppearance:boolean}
+/** avatar, banner, tag and theme are present only while worn and owned. */
+export interface EffectiveAppearance {avatarUrl:string|null;decorationUrl:string|null;nameStyle:string;frame:string;avatar?:string;banner?:string;tag?:string;theme?:string}
 export interface AppearanceView {preferences:AppearancePreferences;supporter:{active:boolean;boostingSince:number|null;verifiedAt:number|null;stale:boolean};available:{discordAvatar?:string;guildAvatar?:string;discordDecoration?:string;guildDecoration?:string};effective:EffectiveAppearance}
 interface PublicIdentity {badges:string[];level?:number;appearance?:EffectiveAppearance}
 const cache=new Map<string,{expires:number;promise:Promise<PublicIdentity>}>();

@@ -1,38 +1,73 @@
 import {assertNormalMember} from '../test-accounts';
 import { HttpError, type Env } from '../types';
 import { digest } from './crypto';
+import { COSMETICS, type Slot } from '../../shared/cosmetics';
+import { xmas2026Mode } from '../../shared/xmas-2026';
+import { bumpCosmeticEquip } from '../ops-metrics';
+import { ownedCosmetics } from './pass';
 
-export type NameStyle = 'none' | 'ember' | 'aurora' | 'glow';
-export interface AppearancePreferences { avatarSource: 'site'|'discord'|'guild'; nameStyle: NameStyle; frame:'none'|'hearth'|'discord'; publicAppearance:boolean }
-const defaults: AppearancePreferences = {avatarSource:'site',nameStyle:'none',frame:'none',publicAppearance:false};
-const plain = () => ({avatarUrl:null as string|null,decorationUrl:null as string|null,nameStyle:'none' as NameStyle,frame:'none' as AppearancePreferences['frame']});
+/** Preference field → catalog slot and column. Values are catalog keys or 'none'; frame also takes 'discord' (the live Discord decoration). */
+const SLOTS = {frame:['frame','frame'],nameStyle:['name','name_style'],avatar:['avatar','avatar'],banner:['banner','banner'],tag:['tag','tag'],theme:['theme','theme']} as const satisfies Record<string,readonly [Slot,string]>;
+type SlotField = keyof typeof SLOTS;
+const FIELDS = Object.keys(SLOTS) as SlotField[];
+const CATALOG = new Map(COSMETICS.map(c=>[c.key,c]));
+/** Discord-boost perks (the live decoration and the sponsor series) follow the boost; Christmas items follow ownership. */
+const sponsored = (v:string) => v==='discord' || CATALOG.get(v)?.series==='sponsor';
+const ownable = (v:string) => CATALOG.get(v)?.series==='xmas2026';
+const validFor = (f:SlotField,v:unknown) => typeof v==='string' && (v==='none' || (f==='frame'&&v==='discord') || CATALOG.get(v)?.slot===SLOTS[f][0]);
+
+export interface AppearancePreferences { avatarSource:'site'|'discord'|'guild'; nameStyle:string; frame:string; avatar:string; banner:string; tag:string; theme:string; publicAppearance:boolean }
+const defaults: AppearancePreferences = {avatarSource:'site',nameStyle:'none',frame:'none',avatar:'none',banner:'none',tag:'none',theme:'none',publicAppearance:false};
+/** The four newer slots appear only when worn, so plain projections keep their historical shape. */
+type Effective = {avatarUrl:string|null;decorationUrl:string|null;nameStyle:string;frame:string;avatar?:string;banner?:string;tag?:string;theme?:string};
+const plain = ():Effective => ({avatarUrl:null,decorationUrl:null,nameStyle:'none',frame:'none'});
 type Assets = {discordAvatar?:string;guildAvatar?:string;discordDecoration?:string;guildDecoration?:string};
-type PreferenceRow={avatar_source:AppearancePreferences['avatarSource'];name_style:NameStyle;frame:AppearancePreferences['frame'];public_enabled:number;public_discord?:number|null};
+type PreferenceRow={avatar_source:AppearancePreferences['avatarSource'];name_style:string;frame:string;avatar:string;banner:string;tag:string;theme:string;public_enabled:number;public_discord?:number|null};
 type AppearanceRow={verified_at:number;boosting_since:number|null;assets:string};
-export async function appearanceView(env:Env, member:string, publicOnly=false) {
- const [pref,row]=await Promise.all([
+const stored = (pref:PreferenceRow):AppearancePreferences => ({avatarSource:pref.avatar_source,nameStyle:pref.name_style,frame:pref.frame,avatar:pref.avatar,banner:pref.banner,tag:pref.tag,theme:pref.theme,publicAppearance:!!pref.public_enabled});
+
+async function readAppearance(env:Env, member:string) {
+ const [pref,row,owned]=await Promise.all([
   env.DB.prepare('SELECT * FROM community_appearance_preferences WHERE member_id=?').bind(member).first<PreferenceRow>(),
   env.DB.prepare(`SELECT a.* FROM community_discord_appearance a JOIN discord_links l ON l.member_id=a.member_id AND l.version=a.link_version AND l.state='active' WHERE a.member_id=?`).bind(member).first<AppearanceRow>(),
+  ownedCosmetics(env.DB,member),
  ]);
- return projectAppearance(env,pref,row,publicOnly);
+ return {pref,row,owned};
+}
+export async function appearanceView(env:Env, member:string, publicOnly=false) {
+ const {pref,row,owned}=await readAppearance(env,member);
+ return projectAppearance(env,pref,row,publicOnly,owned);
+}
+/** The player's own read also writes back slots a refund emptied, so buying the item again later starts unequipped. */
+export async function ownAppearance(env:Env, member:string) {
+ const {pref,row,owned}=await readAppearance(env,member);
+ const view=projectAppearance(env,pref,row,false,owned);
+ const before=pref&&stored(pref);
+ const emptied=before?FIELDS.filter(f=>before[f]!==view.preferences[f]):[];
+ if(emptied.length)await env.DB.batch(emptied.map(f=>env.DB.prepare(`UPDATE community_appearance_preferences SET ${SLOTS[f][1]}='none' WHERE member_id=? AND ${SLOTS[f][1]}=?`).bind(member,before![f])));
+ return view;
 }
 // A short outage preserves the last confirmed status, bounded to one day.
-export function projectAppearance(env:Pick<Env,'COMMUNITY_ENABLED'>,pref:PreferenceRow|null,row:AppearanceRow|null,publicOnly=false) {
- const preferences:AppearancePreferences=pref?{avatarSource:pref.avatar_source,nameStyle:pref.name_style,frame:pref.frame,publicAppearance:!!pref.public_enabled}:{...defaults};
+// Christmas items count only while owned (the mirror loses them on refund); the switch does not hide them, owned items are permanent.
+export function projectAppearance(env:Pick<Env,'COMMUNITY_ENABLED'>,pref:PreferenceRow|null,row:AppearanceRow|null,publicOnly=false,owned:readonly string[]=[]) {
+ const preferences:AppearancePreferences=pref?stored(pref):{...defaults};
+ for(const f of FIELDS)if(ownable(preferences[f])&&!owned.includes(preferences[f]))preferences[f]='none';
  const fresh=!!row && row.verified_at>=Date.now()-86400000 && env.COMMUNITY_ENABLED==='true';
  const available:Assets=fresh?JSON.parse(row!.assets):{};
  const active=fresh && row!.boosting_since!==null;
  const effective=plain();
  if(!publicOnly || preferences.publicAppearance) {
   effective.avatarUrl=preferences.avatarSource==='site'?null:preferences.avatarSource==='guild'?(available.guildAvatar??available.discordAvatar??null):(available.discordAvatar??null);
-  if(active) {
-   effective.nameStyle=preferences.nameStyle;
+  const worn=(v:string)=>sponsored(v)?active:ownable(v);
+  if(worn(preferences.nameStyle))effective.nameStyle=preferences.nameStyle;
+  if(worn(preferences.frame)) {
    effective.frame=preferences.frame;
    if(preferences.frame==='discord') {
     effective.decorationUrl=(preferences.avatarSource==='guild'?available.guildDecoration:undefined)??available.discordDecoration??null;
     if(!effective.decorationUrl)effective.frame='hearth';
    }
   }
+  for(const f of ['avatar','banner','tag','theme'] as const)if(worn(preferences[f]))effective[f]=preferences[f];
   // Discord assets go public only on the player's own public save, never on the pass auto-public.
   if(publicOnly && !pref?.public_discord) {
    effective.avatarUrl=null;
@@ -42,14 +77,22 @@ export function projectAppearance(env:Pick<Env,'COMMUNITY_ENABLED'>,pref:Prefere
  return {preferences,supporter:{active,boostingSince:active?row!.boosting_since:null,verifiedAt:row?.verified_at??null,stale:!!row&&!fresh},available,effective};
 }
 
+const equipMetric=(env:Env,key:string,outcome:'success'|'denied')=>{const c=CATALOG.get(key);return c?bumpCosmeticEquip(env.DB,c.slot,c.motion,outcome):undefined;};
 export async function saveAppearance(env:Env,member:string,input:Record<string,unknown>) {
- if(!input||Object.keys(input).some(k=>!Object.keys(defaults).includes(k)) ||
- !['site','discord','guild'].includes(String(input.avatarSource)) || !['none','ember','aurora','glow'].includes(String(input.nameStyle)) || !['none','hearth','discord'].includes(String(input.frame)) || typeof input.publicAppearance!=='boolean')throw new HttpError(400,'community_input');
- const current=await appearanceView(env,member);
+ // The four newer slots are optional so older clients keep working; omitted slots keep their current value.
+ if(!input||typeof input!=='object'||Object.keys(input).some(k=>!Object.keys(defaults).includes(k)) ||
+ !['site','discord','guild'].includes(String(input.avatarSource)) || !('nameStyle' in input) || !('frame' in input) || FIELDS.some(f=>f in input&&!validFor(f,input[f])) || typeof input.publicAppearance!=='boolean')throw new HttpError(400,'community_input');
+ const {pref,row,owned}=await readAppearance(env,member);
+ const current=projectAppearance(env,pref,row,false,owned);
+ const next={...current.preferences,...input} as AppearancePreferences;
+ const changed=FIELDS.filter(f=>next[f]!=='none'&&next[f]!==current.preferences[f]);
  // Revoked users can retain a dormant selection or turn it off, but cannot acquire a new perk.
- if(!current.supporter.active && ((input.nameStyle!=='none'&&input.nameStyle!==current.preferences.nameStyle)||(input.frame!=='none'&&input.frame!==current.preferences.frame)))throw new HttpError(403,'community_supporter_required');
+ // Christmas items need ownership, and new ones are not put on while the event switch is off.
+ const refused=changed.find(f=>sponsored(next[f])?!current.supporter.active:xmas2026Mode(env.XMAS2026)==='off'||!owned.includes(next[f]));
+ if(refused){await equipMetric(env,next[refused],'denied');throw new HttpError(403,sponsored(next[refused])?'community_supporter_required':'cosmetic_not_owned');}
  if(input.avatarSource!=='site'&&input.avatarSource!==current.preferences.avatarSource&&!await env.DB.prepare("SELECT 1 FROM discord_links WHERE member_id=? AND state='active'").bind(member).first())throw new HttpError(403,'community_link_required');
- await env.DB.prepare(`INSERT INTO community_appearance_preferences(member_id,avatar_source,name_style,frame,public_enabled,public_discord) VALUES(?,?,?,?,?,?) ON CONFLICT(member_id) DO UPDATE SET avatar_source=excluded.avatar_source,name_style=excluded.name_style,frame=excluded.frame,public_enabled=excluded.public_enabled,public_discord=excluded.public_discord`).bind(member,input.avatarSource,input.nameStyle,input.frame,input.publicAppearance?1:0,input.publicAppearance?1:0).run();
+ await env.DB.prepare(`INSERT INTO community_appearance_preferences(member_id,avatar_source,name_style,frame,avatar,banner,tag,theme,public_enabled,public_discord) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(member_id) DO UPDATE SET avatar_source=excluded.avatar_source,name_style=excluded.name_style,frame=excluded.frame,avatar=excluded.avatar,banner=excluded.banner,tag=excluded.tag,theme=excluded.theme,public_enabled=excluded.public_enabled,public_discord=excluded.public_discord`).bind(member,next.avatarSource,next.nameStyle,next.frame,next.avatar,next.banner,next.tag,next.theme,next.publicAppearance?1:0,next.publicAppearance?1:0).run();
+ for(const f of changed)await equipMetric(env,next[f],'success');
  return appearanceView(env,member);
 }
 
