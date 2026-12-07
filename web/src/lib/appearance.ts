@@ -79,11 +79,11 @@ export const fxActive = computed(() => !!skin.value && fxPref.value && ownsTheme
 
 /**
  * 所有人都看得到的節日元素（首頁活動橫幅、聖誕蘇綺、簽到禮盒）：XMAS2026 開著（預覽時只有內部帳號），
- * 而且還沒到收起的時間。跟擁有無關。
+ * 而且還沒到收起的時間（until，預設是節日元素收起的時刻；聖誕精選的展示另有自己的結束時刻）。跟擁有無關。
  */
-export function festiveOn(now = Date.now()): boolean {
+export function festiveOn(now = Date.now(), until = FESTIVE_END): boolean {
   void festiveTick.value;
-  return (xmasMode.value === "on" || (xmasMode.value === "preview" && passPreview.value)) && now < FESTIVE_END;
+  return (xmasMode.value === "on" || (xmasMode.value === "preview" && passPreview.value)) && now < until;
 }
 let festiveTimer = false;
 function armFestiveEnd(): void {

@@ -8,6 +8,7 @@ import {rankOutageExposureKey} from './rank-outage-exposure';
 import {periodOf,rankSnapshot,settleRankSnapshot,supplementRankSnapshot,type AwardEntrant} from './rank-awards';
 import {bumpOp} from './ops-metrics';
 import {annualMaintenance,annualPaymentMaintenance} from './annual-honors';
+import {xmasPickMaintenance,xmasPickPaymentMaintenance} from './xmas-pick';
 type RequestWindow={roleId:string;from:string;to:string;formula?:'v2'};
 type Payment={key:string;accountNo:number;amount:number;campaignRef:string;contentRef:string};
 type EligibleRow={id:number;hosted:string;published_at:number;registered_at:number;talk_num:number;rating:string|null;author_num_id:number;member_id:string|null};
@@ -39,12 +40,14 @@ async function capturePublications(env:Env,now:number){
  FROM cards c WHERE c.provider='${DEFAULT_PROVIDER}' AND c.status='approved'
   AND NOT EXISTS(SELECT 1 FROM rank_publications p WHERE p.card_id=c.id)) WHERE published_at IS NOT NULL`).bind(now).run();
 }
+/** The community member who receives a Harbor account's honors: a normal, unfenced member linked by connection or identity. */
+export const honorOwnerSql=(accountNo:string)=>`(SELECT m.id FROM members m WHERE m.id=COALESCE(
+  (SELECT owner_member_id FROM member_connections WHERE provider='${DEFAULT_PROVIDER}' AND external_id=CAST(${accountNo} AS TEXT)),
+  (SELECT member_id FROM member_identities WHERE provider='${DEFAULT_PROVIDER}' AND external_id=CAST(${accountNo} AS TEXT)))
+  AND m.account_class='normal' AND NOT EXISTS(SELECT 1 FROM legacy_account_fence f WHERE f.member_id=m.id))`;
 /** Late community linking never changes payment ownership or an already assigned honor. */
 async function linkUnassignedHonors(env:Env){
- const owner=`(SELECT m.id FROM members m WHERE m.id=COALESCE(
-  (SELECT owner_member_id FROM member_connections WHERE provider='${DEFAULT_PROVIDER}' AND external_id=CAST(rank_awards.account_no AS TEXT)),
-  (SELECT member_id FROM member_identities WHERE provider='${DEFAULT_PROVIDER}' AND external_id=CAST(rank_awards.account_no AS TEXT)))
-  AND m.account_class='normal' AND NOT EXISTS(SELECT 1 FROM legacy_account_fence f WHERE f.member_id=m.id))`;
+ const owner=honorOwnerSql('rank_awards.account_no');
  const linked=(await env.DB.prepare(`UPDATE rank_awards SET member_id=${owner} WHERE id IN
   (SELECT id FROM rank_awards WHERE member_id IS NULL AND ${owner} IS NOT NULL LIMIT 200) RETURNING member_id`).all<{member_id:string}>()).results;
  if(!linked.length)return;
@@ -295,6 +298,7 @@ export async function rankMaintenance(env:Env,now=Date.now(),heatBatchBudget=10)
  // By annual maturity on Feb 1, the prior year's last publications are past
  // their ordinary maturity on every board. Any unsettled ones were read above.
  await annualMaintenance(env,now,rows);
+ await xmasPickMaintenance(env,now,rows);
 }
 /**
  * Pre-reserved idempotent one-time step to release held pre-10/17 rank payouts once owner-approved.
@@ -335,6 +339,7 @@ export async function releaseHeldRankPayouts(env:Env,now=Date.now(),releaseKey=P
 export async function rankPaymentMaintenance(env:Env,now=Date.now()):Promise<void>{
  if(env.RANK_PRE_LAUNCH_PAYOUTS_ENABLED==='true')await releaseHeldRankPayouts(env,now);
  await annualPaymentMaintenance(env,now);
+ await xmasPickPaymentMaintenance(env,now);
  const rows=(await env.DB.prepare(`SELECT id,account_no,amount,card_id,zone,window,period,attempted_at FROM rank_awards WHERE status='pending' AND payout_hold=0
   AND (attempted_at IS NULL OR attempted_at+MIN(3600000,60000*(1<<MIN(MAX(attempts-1,0),6)))<=?) ORDER BY attempted_at IS NOT NULL,attempted_at,awarded_at,id LIMIT 5`).bind(now)
   .all<{id:string;account_no:number;amount:number;card_id:number;zone:string;window:string;period:string;attempted_at:number|null}>()).results;

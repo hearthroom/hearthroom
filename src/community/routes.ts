@@ -11,6 +11,7 @@ import { claimSelfRefresh, runSelfRefresh } from '../badge-stats';
 import { syncAppearance, saveAppearance, appearanceMedia, ownAppearance } from './appearance';
 import { passWall, requirePassAccess, previewAccess, readPass, syncPass } from './pass';
 import { xmas2026Mode } from '../../shared/xmas-2026';
+import { PICK_AT, pickShowcase } from '../xmas-pick';
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { HttpError, pickLocale, type Env } from "../types";
@@ -140,6 +141,19 @@ app.post("/v1/me/pass/sync", async c => {
 app.get("/v1/community/pass/wall", async c => {
   await requirePassAccess(c);
   return c.json(await passWall(c), 200, { "Cache-Control": "private, no-store" });
+});
+/**
+ * 首頁的聖誕精選：XMAS2026 關著 404；預覽時只有管理員與內部帳號看得到。收件開始到展示結束之外 404。
+ * 不分讀者的同一份（限制級一律不上），跟著榜單可見度版本走、10 分鐘快照，見 ../xmas-pick.ts。
+ */
+app.get("/v1/xmas2026/pick", async c => {
+  const mode = xmas2026Mode(c.env.XMAS2026);
+  if (mode !== "on") await requirePassAccess(c);
+  const now = Date.now();
+  if (now < PICK_AT.start || now >= PICK_AT.showcaseEnd) throw new HttpError(404, "not_found");
+  const revision = await c.env.DB.prepare("SELECT revision FROM moderation_clock WHERE id=1").first<number>("revision") ?? 0;
+  const lang = c.req.query("lang") ?? "";
+  return c.json(await pickShowcase(c.env, revision, ["en", "ja", "ko"].includes(lang) ? lang : "zh", c.executionCtx), 200, { "Cache-Control": mode === "on" ? "no-store" : "private, no-store" });
 });
 app.get("/v1/me/community", async (c) =>
   c.json(await communityView(c.env, (await requireMember(c)).id)),

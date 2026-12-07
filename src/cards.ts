@@ -186,7 +186,7 @@ const approvedOnBoard = (alias: string) =>
 const managedWorkListable = (alias: string) =>
   `NOT EXISTS(SELECT 1 FROM managed_work_access policy WHERE policy.provider=${alias}.provider AND policy.source_role_id=${alias}.source_role_id
  AND (policy.access<>'public' OR policy.restriction<>'none' OR policy.sync_state<>'complete' OR policy.moderation_revision<>policy.confirmed_moderation_revision))`;
-const listed = (allowNsfw:boolean,alias='c') => `${approvedOnBoard(alias)}
+export const listed = (allowNsfw:boolean,alias='c') => `${approvedOnBoard(alias)}
  AND NOT EXISTS(SELECT 1 FROM members qm WHERE (qm.account_class='test' OR EXISTS(SELECT 1 FROM legacy_account_fence qf WHERE qf.member_id=qm.id)) AND qm.id IN(
   (SELECT owner_member_id FROM member_connections WHERE provider=${alias}.provider AND external_id=CAST(${alias}.author_num_id AS TEXT)),
   (SELECT member_id FROM member_identities WHERE provider=${alias}.provider AND external_id=CAST(${alias}.author_num_id AS TEXT))))
@@ -451,7 +451,7 @@ function boardWindowCondition(
  * 搬到另一家的副本（work_copies.role_id）不上榜：榜上只列來源那張，卡片頁的「用哪家玩」
  * 才列副本。副本若被作者在那家提交登記，會有自己的 cards 列——這條把它藏起來。
  */
-const NOT_A_COPY = (table: string) =>
+export const NOT_A_COPY = (table: string) =>
   `NOT EXISTS (SELECT 1 FROM work_copies w WHERE w.provider = ${table}.provider AND w.role_id = ${table}.source_role_id)`;
 
 const inList = (table: string) => `EXISTS (SELECT 1 FROM json_each(${table}.tags) WHERE json_each.value IN (SELECT value FROM json_each(?)))`;
