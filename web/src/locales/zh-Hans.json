@@ -6672,7 +6672,7 @@
   "pass.how": "每领一项任务奖励 +1 颗星，每天最多 4 颗",
   "pass.doubleToday": "今天星星 ×2",
   "pass.doubleDays": "{dates} 星星 ×2",
-  "pass.deadline": "{time} 之后不再累积星星，已达到的等级奖励会自动送到。",
+  "pass.deadline": "{time}（北京时间）之后不再累积星星，已达到的等级奖励会自动送到。",
   "pass.yourTier": "你的通行证：{tier}",
   "pass.tier.free": "免费",
   "pass.tier.basic": "标准",
@@ -6715,5 +6715,7 @@
   "pass.levelUp.close": "知道了",
   "pass.entry": "圣诞通行证",
   "pass.entry.new": "圣诞通行证：升级了",
-  "wallet.reason.pass": "通行证等级奖励"
+  "wallet.reason.pass": "通行证等级奖励",
+  "pass.task.done": "已完成",
+  "pass.wall.capped": "只列出最早满级的 {n} 位"
 }

@@ -2,16 +2,16 @@
  * 聖誕通行證的用戶端：數字一律照 Harbor 回的表（等級、星星、每級積分與道具），這裡不寫任何門檻。
  *
  * 讀取：同一個帳號 10 分鐘內最多同步（POST /me/pass/sync，會在 Harbor 結算並更新裝扮鏡像）一次，
- * 其他時候只讀（GET /me/pass）。沒登入不打。404＝活動沒開（或預覽模式下沒有資格），頁面就不顯示；
+ * 不論結果；Harbor 讀不到時 2 分鐘後再試。其他時候只讀（GET /me/pass）。沒登入不打。404＝活動沒開（或預覽模式下沒有資格），頁面就不顯示；
  * pass_denied＝Harbor 不認這個登入；unavailable＝Harbor 暫時讀不到，擁有的裝扮照列。
  */
 import { computed, ref } from "vue";
 import { communityRequest } from "./community";
 import { ApiError } from "./api";
 import { planUrl } from "./topup";
-import { refreshOwned } from "./appearance";
+import { refreshOwned, setXmasMode } from "./appearance";
 import { skinOf } from "./community-appearance";
-import { XMAS_2026 } from "../../../shared/xmas-2026";
+import { XMAS_2026, xmas2026Mode, type Xmas2026Mode } from "../../../shared/xmas-2026";
 import { cosmetic } from "../../../shared/cosmetics";
 
 export type Tier = "free" | "basic" | "plus";
@@ -42,7 +42,10 @@ export type PassView =
   | { state: "gone" };
 
 export const SYNC_EVERY = 10 * 60_000;
-const SYNC_KEY = (member: string) => `hearthroom.pass.sync.${member}`;
+/** Harbor 讀不到時下次同步的間隔：比 10 分鐘短，但有上限，Harbor 出事時不會每次開站都打 */
+export const SYNC_RETRY = 2 * 60_000;
+/** 這個帳號下次可以同步的時刻；每一次嘗試（成功、讀不到、被拒、出錯）都先記下 */
+const SYNC_KEY = (member: string) => `hearthroom.pass.syncAfter.${member}`;
 const SEEN_KEY = (member: string) => `hearthroom.pass.seen.${member}`;
 const read = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const write = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* 無痕模式：這次不記 */ } };
@@ -57,15 +60,17 @@ const seen = ref(0);
  */
 export async function loadPass(token: string, member: string, fresh = true): Promise<PassView | null> {
   if (current.value?.member !== member) { current.value = null; seen.value = Number(read(SEEN_KEY(member))) || 0; }
-  const due = Date.now() - (Number(read(SYNC_KEY(member))) || 0) >= SYNC_EVERY;
+  const due = Date.now() >= (Number(read(SYNC_KEY(member))) || 0);
   if (!due && !fresh) return current.value?.view ?? null;
+  // 送出前就記：出錯、被拒、逾時也算一次，10 分鐘內不再同步
+  if (due) write(SYNC_KEY(member), String(Date.now() + SYNC_EVERY));
   let view: PassView;
   try {
     const r = await communityRequest<{ pass: Pass | null; owned?: string[]; unavailable?: boolean }>(due ? "/me/pass/sync" : "/me/pass", token, due ? "POST" : "GET");
     const owned = Array.isArray(r.owned) ? r.owned : [];
     view = r.pass && !r.unavailable ? { state: "ok", pass: r.pass, owned } : { state: "unavailable", owned };
-    // 讀不到 Harbor 的那次不算數，下次再同步
-    if (due && view.state === "ok") write(SYNC_KEY(member), String(Date.now()));
+    // Harbor 讀不到：過一小段時間再試同步，期間只讀
+    if (due && view.state === "unavailable") write(SYNC_KEY(member), String(Date.now() + SYNC_RETRY));
     if (due) refreshOwned(owned);
   } catch (e) {
     if (!(e instanceof ApiError) || (e.status !== 404 && e.code !== "pass_denied")) throw e;
@@ -97,6 +102,14 @@ export function paybackLevel(p: Pass): number | null {
   let sum = 0;
   for (const [i, row] of (p.rows.basic ?? []).entries()) if ((sum += Number(row.credits) || 0) >= XMAS_2026.tiers.basic.credits) return i + 1;
   return null;
+}
+
+/** 站台設定裡的 XMAS2026 開關（同一次開站只讀一次）；讀不到就放行，交給頁面的 404 判斷 */
+let switchRead: Promise<Xmas2026Mode> | null = null;
+export function xmasSwitch(): Promise<Xmas2026Mode> {
+  return switchRead ??= communityRequest<{ xmas2026?: string }>("/community/config")
+    .then((r) => { setXmasMode(r.xmas2026); return xmas2026Mode(r.xmas2026); })
+    .catch(() => { switchRead = null; return "on" as const; });
 }
 
 export const SALE_START = Date.parse(XMAS_2026.sale.start);

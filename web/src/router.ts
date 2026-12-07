@@ -10,6 +10,7 @@ import { LOCALE_CODES, SOURCE_LOCALE, applyLocale, detectLocale, pageTitle, upda
 import { useSession } from "./lib/session";
 import { signedInHint } from "./lib/signin-hint";
 import { can } from "./lib/provider";
+import { xmasSwitch } from "./lib/pass";
 import { updateMarkdownTwin } from "./lib/markdown-twin";
 import { isPlayHost } from "./lib/site";
 import { setSurface } from "./lib/track";
@@ -55,7 +56,7 @@ const pages: RouteRecordRaw[] = [
   // 外觀（衣櫃）：六類裝扮換上與預覽；入口在個人頁「編輯外觀」與頭像選單
   { path: "style", component: () => import("./pages/StylePage.vue"), meta: { auth: true } },
   // 聖誕通行證：活動沒開時頁面自己回首頁（伺服器 404 為準）
-  { path: "pass", component: () => import("./pages/PassPage.vue"), meta: { auth: true } },
+  { path: "pass", component: () => import("./pages/PassPage.vue"), meta: { auth: true, xmas2026: true } },
   { path: "me/notifications", component: () => import("./pages/NotificationsPage.vue"), meta: { auth: true } },
   { path: "me/referral", component: () => import("./pages/ReferralPage.vue"), meta: { auth: true } },
   // 我的預設：私人資產的管理頁。哪張卡用哪個預設在遊玩畫布裡選，不在這裡
@@ -344,6 +345,12 @@ router.beforeEach(async (to) => {
         return { path: to.path, query: { ...query, ...(kept.length ? { tag: kept } : {}) }, hash: to.hash, replace: true };
       }
     }
+  }
+
+  // 聖誕通行證：開關關著，或預覽模式下這個瀏覽器沒登入過，直接回首頁，不先要人登入（登入了但沒有預覽資格的，頁面拿到 404 再回首頁）
+  if (to.meta.xmas2026) {
+    const mode = await xmasSwitch();
+    if (mode === "off" || (mode === "preview" && signedInHint() === null)) return { path: withLocale("/", locale), replace: true };
   }
 
   if (!to.meta.auth) return true;

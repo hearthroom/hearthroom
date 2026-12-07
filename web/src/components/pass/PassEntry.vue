@@ -10,6 +10,8 @@ import { levelUp, loadPass } from "@/lib/pass";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 
+/** compact：頁首擠的時候（手機、窄桌機）不放圖示，跟外觀、語言一樣；同步與升級提示照常 */
+defineProps<{ compact?: boolean }>();
 const route = useRoute();
 const session = useSession();
 const { lp } = useLocalePath();
@@ -21,7 +23,7 @@ watch(() => [session.me?.accountNumId, route.path === lp("/")] as const, async (
 </script>
 
 <template>
-  <RouterLink :to="lp('/pass')" class="gh pass-entry" :aria-label="$t(levelUp ? 'pass.entry.new' : 'pass.entry')" :title="$t('pass.entry')">
+  <RouterLink v-if="!compact" :to="lp('/pass')" class="gh pass-entry" :aria-label="$t(levelUp ? 'pass.entry.new' : 'pass.entry')" :title="$t('pass.entry')">
     <AccountIcon name="gift" />
     <span v-if="levelUp" class="pass-entry__star" aria-hidden="true">★</span>
   </RouterLink>

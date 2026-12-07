@@ -14,7 +14,7 @@ import CommunityName from "@/components/CommunityName.vue";
 import { communityRequest } from "@/lib/community";
 import { skinOf } from "@/lib/community-appearance";
 import { useAppearance } from "@/lib/appearance";
-import { monthDayTime, relativeTime, whole } from "@/lib/format";
+import { relativeTime, whole } from "@/lib/format";
 import { pageTitle } from "@/lib/i18n";
 import { loginPath } from "@/lib/login-return";
 import { planDate, planPrice } from "@/lib/period-plan";
@@ -27,7 +27,7 @@ import { useLocalePath } from "@/lib/use-locale";
 import { cosmetic } from "../../../shared/cosmetics";
 import { XMAS_2026 } from "../../../shared/xmas-2026";
 
-type Wall = { stars: { handle: string; name: string | null }[]; recent: { handle: string; name: string | null; item: string; at: number }[] };
+type Wall = { stars: { handle: string; name: string | null }[]; more?: boolean; recent: { handle: string; name: string | null; item: string; at: number }[] };
 
 const { t, locale } = useI18n();
 const route = useRoute();
@@ -74,7 +74,9 @@ const doubleDays = computed(() => {
   const d = XMAS_2026.doubleDays.map((s) => Date.parse(`${s}T12:00:00+08:00`));
   return t("pass.dates", { start: day(d[0]), end: day(d[d.length - 1]) });
 });
-const deadline = computed(() => monthDayTime(SALE_END));
+/** 停止累積的時刻：台北時間（簡中寫北京时间、英文寫 UTC+8，字串裡帶著）；日文、韓文換成當地時間 */
+const deadlineZone = computed(() => ({ ja: "Asia/Tokyo", ko: "Asia/Seoul" } as Record<string, string>)[locale.value] ?? "Asia/Taipei");
+const deadline = computed(() => new Intl.DateTimeFormat(locale.value, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: deadlineZone.value }).format(SALE_END));
 const price = (usd: number) => planPrice({ priceMicro: usd * 1_000_000, currency: "USD" }, locale.value);
 const tierName = (tier: Tier) => t(`pass.tier.${tier}`);
 
@@ -133,7 +135,7 @@ const thumb = (key: string) => (cosmetic(key)?.slot === "theme" ? `/skins/xmas/$
             <template v-if="inWindow">
               <h2 class="sr-only">{{ $t("pass.today") }}</h2>
               <ul class="pass-me__today" data-today>
-                <li v-for="x in tasks" :key="x.k" :class="{ 'is-done': x.done }"><span class="pass-me__check" aria-hidden="true">{{ x.done ? "✓" : "" }}</span>{{ $t(`pass.task.${x.k}`) }}<small v-if="x.progress">{{ x.progress }}</small></li>
+                <li v-for="x in tasks" :key="x.k" :class="{ 'is-done': x.done }"><span class="pass-me__check" aria-hidden="true">{{ x.done ? "✓" : "" }}</span>{{ $t(`pass.task.${x.k}`) }}<span v-if="x.done" class="sr-only">{{ $t("pass.task.done") }}</span><small v-if="x.progress">{{ x.progress }}</small></li>
               </ul>
             </template>
             <p class="pass-me__how">
@@ -157,7 +159,7 @@ const thumb = (key: string) => (cosmetic(key)?.slot === "theme" ? `/skins/xmas/$
           <p class="pass-page__sub">{{ $t("pass.rewards.sub") }}</p>
           <section class="panel pass-track">
             <div class="pass-grid" :style="{ '--cols': levels.length }">
-              <div />
+              <div class="pass-grid__corner" />
               <div v-for="n in levels" :key="n" class="pass-grid__col" :class="{ 'is-now': n === pass.level }">Lv{{ n }}</div>
               <template v-for="r in TIERS" :key="r">
                 <div class="pass-grid__rowh">{{ tierName(r) }}</div>
@@ -239,6 +241,7 @@ const thumb = (key: string) => (cosmetic(key)?.slot === "theme" ? `/skins/xmas/$
             <li v-for="p in wall.stars" :key="p.handle"><RouterLink :to="lp(`/authors/${p.handle}`)" class="pass-people__who"><CommunityAvatar :handle="p.handle" :name="p.name || p.handle" /><CommunityName :handle="p.handle" :name="p.name || p.handle" /></RouterLink></li>
           </ul>
           <p v-else class="subtle">{{ $t("pass.wall.empty") }}</p>
+          <p v-if="wall.more" class="subtle" data-wall-capped>{{ $t("pass.wall.capped", { n: whole(wall.stars.length) }) }}</p>
         </section>
         <section v-if="wall?.recent.length" class="panel pass-side">
           <h2>{{ $t("pass.recent") }}</h2>
@@ -290,9 +293,11 @@ const thumb = (key: string) => (cosmetic(key)?.slot === "theme" ? `/skins/xmas/$
 @media (max-width: 560px) { .pass-me { grid-template-columns: minmax(0, 1fr); } }
 
 .pass-track { overflow-x: auto; padding: var(--s-4); }
-.pass-grid { display: grid; grid-template-columns: 56px repeat(var(--cols), minmax(68px, 1fr)); gap: 6px; min-width: 760px; }
+.pass-grid { display: grid; grid-template-columns: 72px repeat(var(--cols), minmax(68px, 1fr)); gap: 6px; min-width: 760px; }
 .pass-grid__col { text-align: center; font-size: 12.5px; font-weight: 600; color: var(--text-2); }
 .pass-grid__col.is-now { color: var(--accent-text); }
+/* 窄螢幕橫向捲動時，左欄的排名（免費、標準、高級）留在原地 */
+.pass-grid__rowh, .pass-grid__corner { position: sticky; left: 0; z-index: 1; background: var(--surface); }
 .pass-grid__rowh { display: flex; align-items: center; font-size: 12px; font-weight: 700; color: var(--text-2); }
 .pass-cell { position: relative; display: grid; justify-items: center; align-content: center; gap: 4px; min-height: 92px; padding: var(--s-2) 4px; border-radius: var(--r-sm); background: var(--surface-2); text-align: center; }
 .pass-cell--plus { background: color-mix(in srgb, var(--accent) 12%, var(--surface-2)); }

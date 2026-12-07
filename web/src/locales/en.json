@@ -6672,7 +6672,7 @@
   "pass.how": "Each task reward you claim adds 1 star, up to 4 a day",
   "pass.doubleToday": "Stars count ×2 today",
   "pass.doubleDays": "Stars count ×2 on {dates}",
-  "pass.deadline": "Stars stop counting at {time}. Rewards for levels you've reached arrive on their own.",
+  "pass.deadline": "Stars stop counting at {time} (UTC+8). Rewards for levels you've reached arrive on their own.",
   "pass.yourTier": "Your pass: {tier}",
   "pass.tier.free": "Free",
   "pass.tier.basic": "Standard",
@@ -6715,5 +6715,7 @@
   "pass.levelUp.close": "Got it",
   "pass.entry": "Christmas Pass",
   "pass.entry.new": "Christmas Pass: new level reached",
-  "wallet.reason.pass": "Pass level reward"
+  "wallet.reason.pass": "Pass level reward",
+  "pass.task.done": "Done",
+  "pass.wall.capped": "Showing the first {n} players to reach max level"
 }

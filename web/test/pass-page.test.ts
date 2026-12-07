@@ -8,10 +8,11 @@ import { createApp, nextTick, type App } from "vue";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";
 import { i18n, applyLocale } from "../src/lib/i18n";
 import { setOwned, setXmasMode } from "../src/lib/appearance";
-import { levelUp, loadPass, markLevelSeen } from "../src/lib/pass";
+import { levelUp, loadPass, markLevelSeen, SYNC_RETRY } from "../src/lib/pass";
 import { ledgerParts } from "../src/lib/ledger-parts";
 import PassPage from "../src/pages/PassPage.vue";
 import PassLevelUp from "../src/components/pass/PassLevelUp.vue";
+import PassEntry from "../src/components/pass/PassEntry.vue";
 
 const session = vi.hoisted(() => ({ me: { accountNumId: 7 } as { accountNumId: number } | null }));
 vi.mock("../src/lib/session", () => ({
@@ -32,12 +33,13 @@ const passOf = (tier: Tier, level: number, over: Record<string, unknown> = {}) =
 });
 
 let reply: () => Response;
+let wallMore = false;
 const calls: { method: string; path: string }[] = [];
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const path = new URL(String(input), "https://x.test").pathname.replace(/^.*\/v1/, "");
   if (path.startsWith("/me/pass")) { calls.push({ method: init?.method ?? "GET", path }); return reply(); }
-  if (path === "/community/pass/wall") return json({ stars: [{ handle: "starone", name: "Star One" }], recent: [{ handle: "starone", name: "Star One", item: "frame_xmas_snow", at: Date.now() - 60_000 }] });
+  if (path === "/community/pass/wall") return json({ stars: [{ handle: "starone", name: "Star One" }], more: wallMore, recent: [{ handle: "starone", name: "Star One", item: "frame_xmas_snow", at: Date.now() - 60_000 }] });
   if (path === "/community/members") return json({ members: {} });
   return json({ error: "not_found" }, 404);
 }
@@ -64,6 +66,7 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", fakeFetch);
   localStorage.clear();
   calls.length = 0;
+  wallMore = false;
   session.me = { accountNumId: 7 };
   reply = () => json({ pass: passOf("free", 3), owned: ["theme_xmas_red", "avatar_xmas_chuchu"] });
   setXmasMode("on");
@@ -98,6 +101,13 @@ describe("通行證頁", () => {
     // 數字照 Harbor 回的表：免費排總和
     expect(text()).toContain("5,000 credits over 10 levels");
     expect(text()).toContain("2 more stars to Lv4");
+    expect(el.querySelector("[data-wall-capped]")).toBeNull();
+  });
+
+  it("聖誕之星牆被截斷時寫明只列前面幾位", async () => {
+    wallMore = true;
+    await mount();
+    expect(el.querySelector("[data-wall-capped]")?.textContent).toBe("Showing the first 1 players to reach max level");
   });
 
   it("標準玩家：補差價升級，補發高級排已達等級的總和", async () => {
@@ -121,7 +131,23 @@ describe("通行證頁", () => {
   it("星星在領取任務獎勵時才算，寫出停止累積的時間", async () => {
     await mount();
     expect(text()).toContain("Each task reward you claim adds 1 star");
-    expect(el.querySelector("[data-deadline]")?.textContent).toMatch(/12\/3[01]/);
+    // 台北時間 12/31 04:00，跟讀者電腦的時區無關
+    expect(el.querySelector("[data-deadline]")?.textContent).toContain("Stars stop counting at 12/31, 04:00 (UTC+8).");
+    // 完成的任務不只靠打勾的符號
+    expect([...el.querySelectorAll("[data-today] li.is-done .sr-only")].map((n) => n.textContent)).toEqual(["Done", "Done"]);
+  });
+
+  it("Harbor 讀不到或出錯也算一次同步：讀不到 2 分鐘後再試，出錯 10 分鐘內不再同步", async () => {
+    reply = () => json({ pass: null, owned: [], unavailable: true });
+    expect((await loadPass("t", "7"))?.state).toBe("unavailable");
+    expect(await loadPass("t", "7", false)).not.toBeNull();
+    await loadPass("t", "7");
+    vi.setSystemTime(Date.now() + SYNC_RETRY);
+    reply = () => json({ error: "boom" }, 500);
+    await expect(loadPass("t", "7")).rejects.toThrow();
+    await expect(loadPass("t", "7")).rejects.toThrow();
+    expect(await loadPass("t", "7", false)).not.toBeNull();
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /me/pass/sync", "GET /me/pass", "POST /me/pass/sync", "GET /me/pass"]);
   });
 
   it("Harbor 讀不到：數字寫讀不到，擁有的裝扮照列", async () => {
@@ -151,6 +177,20 @@ describe("通行證頁", () => {
     reply = () => json({ error: "pass_denied" }, 403);
     await mount();
     expect(text()).toContain(i18n.global.t("pass.denied"));
+  });
+});
+
+describe("頁首入口", () => {
+  it("頁首擠的時候不放圖示，同步照常（10 分鐘內只一次）", async () => {
+    el = document.createElement("div");
+    document.body.append(el);
+    router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:pathMatch(.*)*", component: { template: "<p />" } }] });
+    await router.push("/");
+    app = createApp(PassEntry, { compact: true }).use(router).use(i18n);
+    app.mount(el);
+    await flush();
+    expect(el.querySelector("a")).toBeNull();
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /me/pass/sync"]);
   });
 });
 

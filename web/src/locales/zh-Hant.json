@@ -6672,7 +6672,7 @@
   "pass.how": "每領一項任務獎勵 +1 顆星，每天最多 4 顆",
   "pass.doubleToday": "今天星星 ×2",
   "pass.doubleDays": "{dates} 星星 ×2",
-  "pass.deadline": "{time} 之後不再累積星星，已達到的等級獎勵會自動送到。",
+  "pass.deadline": "{time}（台北時間）之後不再累積星星，已達到的等級獎勵會自動送到。",
   "pass.yourTier": "你的通行證：{tier}",
   "pass.tier.free": "免費",
   "pass.tier.basic": "標準",
@@ -6715,5 +6715,7 @@
   "pass.levelUp.close": "知道了",
   "pass.entry": "聖誕通行證",
   "pass.entry.new": "聖誕通行證：升級了",
-  "wallet.reason.pass": "通行證等級獎勵"
+  "wallet.reason.pass": "通行證等級獎勵",
+  "pass.task.done": "已完成",
+  "pass.wall.capped": "只列出最早滿級的 {n} 位"
 }

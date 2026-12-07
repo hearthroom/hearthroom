@@ -6672,7 +6672,7 @@
   "pass.how": "ミッション報酬を受け取るごとにスター +1、1 日最大 4 個",
   "pass.doubleToday": "今日はスター ×2",
   "pass.doubleDays": "{dates} はスター ×2",
-  "pass.deadline": "{time} 以降はスターがたまりません。到達したレベルの報酬は自動で届きます。",
+  "pass.deadline": "{time}（日本時間）以降はスターがたまりません。到達したレベルの報酬は自動で届きます。",
   "pass.yourTier": "あなたのパス：{tier}",
   "pass.tier.free": "無料",
   "pass.tier.basic": "スタンダード",
@@ -6715,5 +6715,7 @@
   "pass.levelUp.close": "閉じる",
   "pass.entry": "クリスマスパス",
   "pass.entry.new": "クリスマスパス：レベルアップしました",
-  "wallet.reason.pass": "パスのレベル報酬"
+  "wallet.reason.pass": "パスのレベル報酬",
+  "pass.task.done": "完了",
+  "pass.wall.capped": "最大レベルに早く到達した {n} 人だけを表示しています"
 }

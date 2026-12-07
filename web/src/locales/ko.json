@@ -6672,7 +6672,7 @@
   "pass.how": "미션 보상을 받을 때마다 별 +1, 하루 최대 4개",
   "pass.doubleToday": "오늘은 별 ×2",
   "pass.doubleDays": "{dates} 별 ×2",
-  "pass.deadline": "{time} 이후에는 별이 쌓이지 않아요. 달성한 레벨 보상은 자동으로 지급돼요.",
+  "pass.deadline": "{time}(한국 시간) 이후에는 별이 쌓이지 않아요. 달성한 레벨 보상은 자동으로 지급돼요.",
   "pass.yourTier": "내 패스: {tier}",
   "pass.tier.free": "무료",
   "pass.tier.basic": "스탠다드",
@@ -6715,5 +6715,7 @@
   "pass.levelUp.close": "확인",
   "pass.entry": "크리스마스 패스",
   "pass.entry.new": "크리스마스 패스: 레벨업",
-  "wallet.reason.pass": "패스 레벨 보상"
+  "wallet.reason.pass": "패스 레벨 보상",
+  "pass.task.done": "완료",
+  "pass.wall.capped": "최대 레벨에 먼저 도달한 {n}명만 표시돼요"
 }

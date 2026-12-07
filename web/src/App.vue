@@ -362,7 +362,7 @@ onMounted(() => document.addEventListener("keydown", onSlash));
         </a>
         <AppearanceMenu v-if="!compactHeader" />
         <LocaleSwitch v-if="!compactHeader" />
-        <PassEntry v-if="session.me && festiveOn() && !isPlayHost()" />
+        <PassEntry v-if="session.me && festiveOn() && !isPlayHost()" :compact="compactHeader" />
         <NotificationBell v-if="session.me" />
         <AccountMenu v-if="session.me" :compact="compactHeader" />
         <button v-else-if="session.restoreError && !route.meta.auth" type="button" class="btn btn--lg" :disabled="!session.ready" :aria-busy="!session.ready" :title="$t('state.serverBusy')" @click="session.retryRestore()">{{ $t('linked.retry') }}</button>

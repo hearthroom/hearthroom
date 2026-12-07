@@ -102,16 +102,18 @@ const TOP_ITEM = COSMETICS.find(c => c.source.kind === 'pass' && c.source.row ==
 const WALL_FROM = `FROM community_cosmetic_grants g JOIN members m ON m.id=g.member_id
  JOIN community_appearance_preferences p ON p.member_id=g.member_id AND p.public_enabled=1
  WHERE m.account_class='normal' AND NOT EXISTS(SELECT 1 FROM legacy_account_fence f WHERE f.member_id=m.id)`;
-export type PassWall = { stars: { handle: string; name: string | null }[]; recent: { handle: string; name: string | null; item: string; at: number }[] };
+export type PassWall = { stars: { handle: string; name: string | null }[]; more: boolean; recent: { handle: string; name: string | null; item: string; at: number }[] };
+/** The wall lists the first players to reach max level; more says it was cut. */
+const WALL_MAX = 60;
 /** Read only; one aggregate for everyone, cached 10 minutes at the edge and in KV. */
 export async function passWall(c: Ctx): Promise<PassWall> {
   const db = c.env.DB;
   const { value } = await snapshot(c.env, ['xmas2026-pass-wall-v1'], 600, async () => {
     const [stars, recent] = await db.batch<Record<string, unknown>>([
-      db.prepare(`SELECT m.handle, m.display_name AS name ${WALL_FROM} AND g.item_key=? ORDER BY g.granted_at LIMIT 60`).bind(TOP_ITEM),
+      db.prepare(`SELECT m.handle, m.display_name AS name ${WALL_FROM} AND g.item_key=? ORDER BY g.granted_at LIMIT ${WALL_MAX + 1}`).bind(TOP_ITEM),
       db.prepare(`SELECT m.handle, m.display_name AS name, g.item_key AS item, g.granted_at AS at ${WALL_FROM} ORDER BY g.granted_at DESC LIMIT 8`),
     ]);
-    return { stars: stars.results, recent: recent.results } as PassWall;
+    return { stars: stars.results.slice(0, WALL_MAX), more: stars.results.length > WALL_MAX, recent: recent.results } as PassWall;
   }, c.executionCtx);
   return value;
 }

@@ -54,6 +54,15 @@ it('lists max-level premium players and recent unlocks, public normal members on
     [await handle(11), 'banner_xmas_goldsatin_a', 1000], [await handle(11), 'theme_xmas_red', 900],
   ]);
   expect(JSON.stringify(body)).not.toContain('member-');
+  expect(body).toMatchObject({ more: false });
+});
+
+it('caps the wall at 60 and says so', async () => {
+  for (let n = 100; n < 161; n++) { await makeMember(n); await publicLook(n, true); await grant(n, 'banner_xmas_goldsatin_a', n); }
+  const body = await (await wall()).json<{ stars: { handle: string }[]; more: boolean }>();
+  expect(body.stars).toHaveLength(60);
+  expect(body.stars[0].handle).toBe(await handle(100));
+  expect(body.more).toBe(true);
 });
 
 it('serves the cached aggregate for 10 minutes', async () => {
