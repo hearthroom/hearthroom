@@ -2,12 +2,14 @@ import { SELF, env } from 'cloudflare:test';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { appAdmins, bearer, identities, makeMember, resetDb, restoreUpstream } from './helpers';
 import { opsMetrics } from '../src/ops-metrics';
-import { saveAppearance } from '../src/community/appearance';
+import { saveAppearance, appearanceView } from '../src/community/appearance';
+import { publicCommunityView } from '../src/community/service';
+import { upstream } from '../src/upstream';
 import { COSMETICS } from '../shared/cosmetics';
 import type { Env } from '../src/types';
 
-const settings = env as unknown as { XMAS2026?: string };
-const saved = settings.XMAS2026;
+const settings = env as unknown as { XMAS2026?: string; COMMUNITY_ENABLED?: string };
+const saved = settings.XMAS2026, savedCommunity = settings.COMMUNITY_ENABLED;
 type Harbor = { tier: 'free' | 'basic' | 'plus'; level: number; items: { key: string; grantedAt: string }[]; down: '' | 'settle' | 'items' | 'all'; deny: string[] };
 let harbor: Harbor;
 let calls: { method: string; path: string; token: string | null }[];
@@ -33,7 +35,7 @@ beforeEach(async () => {
     throw new Error('Unexpected fixture request ' + path);
   });
 });
-afterEach(() => { vi.restoreAllMocks(); restoreUpstream(); settings.XMAS2026 = saved; });
+afterEach(() => { vi.restoreAllMocks(); restoreUpstream(); settings.XMAS2026 = saved; settings.COMMUNITY_ENABLED = savedCommunity; });
 
 const sync = (token = 'player') => SELF.fetch('https://c.test/v1/me/pass/sync', { method: 'POST', headers: bearer(token) });
 const read = (token = 'player') => SELF.fetch('https://c.test/v1/me/pass', { headers: bearer(token) });
@@ -81,6 +83,11 @@ it('switch preview: only app admins reach the pass routes', async () => {
   expect(calls.filter(c => c.path.startsWith('/open/v1/me/pass'))).toEqual([]);
   expect((await sync('admin')).status).toBe(200);
   expect((await read('admin')).status).toBe(200);
+  // Internal QA accounts also see the preview.
+  const realMe = upstream.fetchMe;
+  upstream.fetchMe = async (e, token, provider) => token === 'qa' ? { accountNumId: 80001, accountClass: 'test', testState: 'active', testGeneration: 1 } : realMe(e, token, provider);
+  expect((await sync('qa')).status).toBe(200);
+  expect((await read('qa')).status).toBe(200);
 });
 
 it('switch on: mirrors pass items with the player token, ignores unknown and rank keys, and is idempotent', async () => {
@@ -164,4 +171,38 @@ it('a token Harbor refuses is 403 and leaves the mirror alone', async () => {
   expect((await read('foreign')).status).toBe(403);
   expect(await mirror()).toEqual(['theme_xmas_red']);
   expect(await opsMetrics(env.DB)).toContain('hearthroom_campaign_operations_total{operation="pass_sync",outcome="denied"} 1');
+});
+
+it('auto-public never publishes Discord avatars or decorations; only the player\'s own public save does', async () => {
+  settings.COMMUNITY_ENABLED = 'true';
+  const now = Date.now();
+  await env.DB.prepare("INSERT INTO community_subjects(discord_id) VALUES ('123456789012345678')").run();
+  await env.DB.prepare("INSERT INTO discord_links VALUES (?,'123456789012345678','name','v1','active',1)").bind(member).run();
+  await env.DB.prepare("INSERT INTO community_discord_appearance VALUES (?,'v1','sync',?,?,1,?)").bind(member, now, now, JSON.stringify({ discordAvatar: '/v1/community/media/a', discordDecoration: '/v1/community/media/d' })).run();
+  await env.DB.prepare("INSERT INTO community_appearance_preferences(member_id,avatar_source,name_style,frame,public_enabled) VALUES (?,'discord','glow','discord',0)").bind(member).run();
+  harbor = { ...harbor, level: 1, items: [item('theme_xmas_red')] };
+  await sync();
+  expect(await publicFlag()).toBe(1);
+  const pub = (await appearanceView(env as Env, member, true)).effective;
+  expect(pub).toMatchObject({ avatarUrl: null, decorationUrl: null, nameStyle: 'glow' });
+  expect(pub.frame).not.toBe('discord');
+  expect(JSON.stringify(await publicCommunityView(env as Env, member))).not.toContain('/v1/community/media/');
+  // The player's own view is unchanged.
+  expect((await appearanceView(env as Env, member)).effective).toMatchObject({ avatarUrl: '/v1/community/media/a', decorationUrl: '/v1/community/media/d' });
+  await saveAppearance(env as Env, member, { avatarSource: 'discord', nameStyle: 'glow', frame: 'discord', publicAppearance: true });
+  expect((await appearanceView(env as Env, member, true)).effective).toMatchObject({ avatarUrl: '/v1/community/media/a', decorationUrl: '/v1/community/media/d', frame: 'discord' });
+});
+
+it('counts unexpected sync failures as errors', async () => {
+  harbor = { ...harbor, items: [item('theme_xmas_red')] };
+  await env.DB.prepare('DROP TRIGGER snapshot_community_cosmetic_grants_insert').run();
+  await env.DB.prepare("CREATE TRIGGER snapshot_community_cosmetic_grants_insert AFTER INSERT ON community_cosmetic_grants BEGIN SELECT RAISE(ABORT,'boom'); END").run();
+  try {
+    expect((await sync()).status).toBe(503);
+    expect(await mirror()).toEqual([]);
+    expect(await opsMetrics(env.DB)).toContain('hearthroom_campaign_operations_total{operation="pass_sync",outcome="error"} 1');
+  } finally {
+    await env.DB.prepare('DROP TRIGGER snapshot_community_cosmetic_grants_insert').run();
+    await env.DB.prepare('CREATE TRIGGER snapshot_community_cosmetic_grants_insert AFTER INSERT ON community_cosmetic_grants BEGIN UPDATE members SET public_cache_revision=lower(hex(randomblob(16))) WHERE id=NEW.member_id; END').run();
+  }
 });

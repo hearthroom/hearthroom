@@ -89,7 +89,7 @@ it('invalidates warm public identity on revoke, unlink, expiry and appearance op
  await env.DB.prepare('INSERT INTO community_preferences(member_id,public_badges,public_level) VALUES (?,1,1)').bind(member).run();
  await env.DB.prepare("INSERT INTO community_subjects(discord_id) VALUES ('123456789012345678')").run();
  await env.DB.prepare("INSERT INTO discord_links VALUES (?,'123456789012345678','name','v1','active',1)").bind(member).run();
- await env.DB.prepare("INSERT INTO community_appearance_preferences(member_id,avatar_source,name_style,frame,public_enabled) VALUES (?,'discord','glow','hearth',1)").bind(member).run();
+ await env.DB.prepare("INSERT INTO community_appearance_preferences(member_id,avatar_source,name_style,frame,public_enabled,public_discord) VALUES (?,'discord','glow','hearth',1,1)").bind(member).run();
  await env.DB.prepare("INSERT INTO community_discord_appearance VALUES (?,'v1','sync',?,?,1,?)").bind(member,now,now,JSON.stringify({discordAvatar:'/v1/community/media/test'})).run();
  await env.DB.prepare("INSERT INTO community_awards(member_id,badge,source,created_at,expires_at) VALUES (?,'first_work','work',1,?)").bind(member,now+10000).run();
  const path='/v1/community/members/'+testHandle(11);

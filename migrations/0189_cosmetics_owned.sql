@@ -10,6 +10,9 @@ CREATE TABLE member_cosmetics (
 );
 -- 第一次拿到通行證裝扮時自動公開外觀，只做一次；之後玩家關掉就不再打開。
 ALTER TABLE community_appearance_preferences ADD COLUMN pass_public_applied INTEGER NOT NULL DEFAULT 0;
+-- Discord 頭像與裝飾只在玩家自己存過「公開」時才公開；自動公開不算同意（owner 12/07）。既有公開的人保留原狀。
+ALTER TABLE community_appearance_preferences ADD COLUMN public_discord INTEGER NOT NULL DEFAULT 0;
+UPDATE community_appearance_preferences SET public_discord=1 WHERE public_enabled=1;
 -- 公開外觀快取跟著擁有變動失效（同 0032）。
 CREATE TRIGGER snapshot_community_cosmetic_grants_insert AFTER INSERT ON community_cosmetic_grants BEGIN
  UPDATE members SET public_cache_revision=lower(hex(randomblob(16))) WHERE id=NEW.member_id;

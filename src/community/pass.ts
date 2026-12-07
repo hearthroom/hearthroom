@@ -85,7 +85,7 @@ export async function syncPass(c: Ctx, member: string) {
     await bumpOp(db, 'campaign', 'pass_sync', 'success');
     return { pass, owned: await ownedCosmetics(db, member), ...(Array.isArray(settled?.granted) ? { granted: settled.granted } : {}) };
   } catch (error) {
-    if (error instanceof HttpError && error.status === 403) await bumpOp(c.env.DB, 'campaign', 'pass_sync', 'denied');
+    await bumpOp(c.env.DB, 'campaign', 'pass_sync', error instanceof HttpError && error.status === 403 ? 'denied' : 'error');
     throw error;
   }
 }

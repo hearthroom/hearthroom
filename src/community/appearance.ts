@@ -7,7 +7,7 @@ export interface AppearancePreferences { avatarSource: 'site'|'discord'|'guild';
 const defaults: AppearancePreferences = {avatarSource:'site',nameStyle:'none',frame:'none',publicAppearance:false};
 const plain = () => ({avatarUrl:null as string|null,decorationUrl:null as string|null,nameStyle:'none' as NameStyle,frame:'none' as AppearancePreferences['frame']});
 type Assets = {discordAvatar?:string;guildAvatar?:string;discordDecoration?:string;guildDecoration?:string};
-type PreferenceRow={avatar_source:AppearancePreferences['avatarSource'];name_style:NameStyle;frame:AppearancePreferences['frame'];public_enabled:number};
+type PreferenceRow={avatar_source:AppearancePreferences['avatarSource'];name_style:NameStyle;frame:AppearancePreferences['frame'];public_enabled:number;public_discord?:number|null};
 type AppearanceRow={verified_at:number;boosting_since:number|null;assets:string};
 export async function appearanceView(env:Env, member:string, publicOnly=false) {
  const [pref,row]=await Promise.all([
@@ -33,6 +33,11 @@ export function projectAppearance(env:Pick<Env,'COMMUNITY_ENABLED'>,pref:Prefere
     if(!effective.decorationUrl)effective.frame='hearth';
    }
   }
+  // Discord assets go public only on the player's own public save, never on the pass auto-public.
+  if(publicOnly && !pref?.public_discord) {
+   effective.avatarUrl=null;
+   if(effective.decorationUrl){effective.decorationUrl=null;effective.frame='none';}
+  }
  }
  return {preferences,supporter:{active,boostingSince:active?row!.boosting_since:null,verifiedAt:row?.verified_at??null,stale:!!row&&!fresh},available,effective};
 }
@@ -44,7 +49,7 @@ export async function saveAppearance(env:Env,member:string,input:Record<string,u
  // Revoked users can retain a dormant selection or turn it off, but cannot acquire a new perk.
  if(!current.supporter.active && ((input.nameStyle!=='none'&&input.nameStyle!==current.preferences.nameStyle)||(input.frame!=='none'&&input.frame!==current.preferences.frame)))throw new HttpError(403,'community_supporter_required');
  if(input.avatarSource!=='site'&&input.avatarSource!==current.preferences.avatarSource&&!await env.DB.prepare("SELECT 1 FROM discord_links WHERE member_id=? AND state='active'").bind(member).first())throw new HttpError(403,'community_link_required');
- await env.DB.prepare(`INSERT INTO community_appearance_preferences(member_id,avatar_source,name_style,frame,public_enabled) VALUES(?,?,?,?,?) ON CONFLICT(member_id) DO UPDATE SET avatar_source=excluded.avatar_source,name_style=excluded.name_style,frame=excluded.frame,public_enabled=excluded.public_enabled`).bind(member,input.avatarSource,input.nameStyle,input.frame,input.publicAppearance?1:0).run();
+ await env.DB.prepare(`INSERT INTO community_appearance_preferences(member_id,avatar_source,name_style,frame,public_enabled,public_discord) VALUES(?,?,?,?,?,?) ON CONFLICT(member_id) DO UPDATE SET avatar_source=excluded.avatar_source,name_style=excluded.name_style,frame=excluded.frame,public_enabled=excluded.public_enabled,public_discord=excluded.public_discord`).bind(member,input.avatarSource,input.nameStyle,input.frame,input.publicAppearance?1:0,input.publicAppearance?1:0).run();
  return appearanceView(env,member);
 }
 
