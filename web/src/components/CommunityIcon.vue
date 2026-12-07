@@ -13,6 +13,7 @@ const tier = computed(() => Number(props.name.split("-")[1]) || 0);
     <path v-else-if="name === 'flame'" d="M12 3c1 5-5 6-5 11a5 5 0 0 0 10 0c0-2-1-4-3-6 0 3-2 4-2 4s2-5 0-9Z"/>
     <template v-else-if="name === 'lantern'"><path d="M9.5 6V5a2.5 2.5 0 0 1 5 0v1M7.5 6h9l1.8 4-1.8 9h-9L5.7 10ZM5.7 10h12.6M8 21h8"/><path d="m12 12 1.8 2.5L12 17l-1.8-2.5Z"/></template>
     <path v-else-if="name === 'star'" d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z"/>
+    <path v-else-if="name.startsWith('xmas-')" d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-3-5.6 3 1.1-6.2L3 9.6l6.2-.9Z"/>
     <template v-else-if="name === 'crown'"><path d="m3 7 4.5 4L12 4l4.5 7L21 7l-2 11H5ZM6.5 21h11"/><circle cx="12" cy="14" r="1"/></template>
     <template v-else-if="name === 'award'"><circle cx="12" cy="9.5" r="5.7"/><path d="m9.6 9.7 1.6 1.6 3.2-3.4M8.7 14.1 7.4 21l4.6-2.7 4.6 2.7-1.3-6.9"/></template>
     <template v-else-if="name === 'book'"><path d="M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2Z"/><path d="M4 19a2 2 0 0 0 2 2h13M8 7h7"/></template>
