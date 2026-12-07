@@ -6,6 +6,7 @@ import { useSession } from '@/lib/session';
 import { useLocalePath } from '@/lib/use-locale';
 import { headerOverlaysKey } from '@/lib/site-links';
 import { useMediaQuery } from '@/lib/use-media';
+import { festiveOn } from '@/lib/appearance';
 const checkin = useCheckin(), session = useSession(), { lp } = useLocalePath();
 const overlays = inject(headerOverlaysKey, new Set<symbol>());
 const narrow = useMediaQuery('(max-width: 700px)');
@@ -46,7 +47,7 @@ onBeforeUnmount(() => { clearTimeout(timer); window.removeEventListener('resize'
 <template>
   <div class="checkin-hint-slot" :class="{ 'checkin-hint-slot--reserved': reserved }">
     <aside v-if="visible" class="checkin-hint panel" :style="narrow ? undefined : placement" data-checkin-hint>
-      <RouterLink :to="lp('/checkin')" @click="close">{{ $t('home.checkinHint') }}</RouterLink>
+      <RouterLink :to="lp('/checkin')" @click="close">{{ $t(festiveOn() ? 'home.checkinHint.xmas' : 'home.checkinHint') }}</RouterLink>
       <button type="button" class="btn btn--ghost btn--icon btn--sm" :aria-label="$t('home.checkinHintDismiss')" @click="close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg></button>
     </aside>
   </div>

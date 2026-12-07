@@ -11,6 +11,7 @@ import { usePeriodPlans } from "@/lib/period-plan-store";
 import { newcomerView } from "@/lib/checkin";
 import { whole } from "@/lib/format";
 import { useLocalePath } from "@/lib/use-locale";
+import { festiveOn } from "@/lib/appearance";
 
 const store = useCheckin();
 const { t } = useI18n();
@@ -19,7 +20,7 @@ const plans = usePeriodPlans();
 onMounted(() => { if (!store.panel && !store.disabled) void store.load(); if (!plans.loaded) void plans.load(); });
 
 const p = computed(() => store.panel);
-const firstLine = computed(() => (p.value && p.value.checkin.streak > 0 ? t("me.checkin.streak", { n: p.value.checkin.streak }) : t("me.checkin.streak.none")));
+const firstLine = computed(() => (p.value && p.value.checkin.streak > 0 ? t("me.checkin.streak", { n: p.value.checkin.streak }) : t(festiveOn() ? "me.checkin.streak.none.xmas" : "me.checkin.streak.none")));
 const status = computed(() => {
   const panel = p.value;
   if (!panel) return "";

@@ -196,7 +196,8 @@ onBeforeUnmount(() => { if (posterUrl.value) URL.revokeObjectURL(posterUrl.value
 
 <style scoped>
 .year-page { max-width: 960px; }
-.year-hero { position: relative; overflow: hidden; isolation: isolate; display: grid; gap: var(--s-2); padding: var(--s-6) var(--s-5); margin-bottom: var(--s-5); border-radius: var(--r-lg); background: var(--surface-2); color: #fff; }
+/* 底色是深色：白字平常壓在主視覺上，圖沒載入時也讀得到 */
+.year-hero { position: relative; overflow: hidden; isolation: isolate; display: grid; gap: var(--s-2); padding: var(--s-6) var(--s-5); margin-bottom: var(--s-5); border-radius: var(--r-lg); background: #17171c; color: #fff; }
 .year-hero__art { position: absolute; inset: -1px; z-index: -2; width: calc(100% + 2px); height: calc(100% + 2px); object-fit: cover; }
 .year-hero::before { content: ""; position: absolute; inset: -1px; z-index: -1; background: linear-gradient(90deg, rgba(0, 0, 0, 0.66), rgba(0, 0, 0, 0.18) 75%); }
 .year-hero__eyebrow, .year-hero__lead { margin: 0; color: rgba(255, 255, 255, 0.86); }

@@ -309,6 +309,14 @@ describe("通行證頁", () => {
     expect(el.querySelector(".pass-hero")).not.toBeNull();
   });
 
+  it("我的聖誕裝扮：動態版標「動態」，跟同名的靜態版分得開", async () => {
+    reply = () => json({ pass: passOf("plus", 10), owned: ["avatar_xmas_cat", "avatar_xmas_cat_a"] });
+    await mount();
+    const still = el.querySelector('[data-owned="avatar_xmas_cat"]')!.textContent!, moving = el.querySelector('[data-owned="avatar_xmas_cat_a"]')!.textContent!;
+    expect(moving).toContain(i18n.global.t("style.motion.animated"));
+    expect(still).not.toContain(i18n.global.t("style.motion.animated"));
+  });
+
   it("活動沒開（404）回首頁；令牌被拒寫重新登入", async () => {
     reply = () => json({ error: "not_found" }, 404);
     await mount();

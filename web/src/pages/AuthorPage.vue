@@ -166,6 +166,8 @@ watch(() => session.profile?.showNsfw, (now, before) => { if (now !== before && 
 </template>
 
 <style scoped>
+/* 作者的主題：底色鋪滿整個視窗（左右用陰影延伸、上下切齊，下方用最小高度補滿），不在內容下面或兩側露出看的人自己的紙色 */
+.page[data-skin] { min-height: 100dvh; box-shadow: 0 0 0 100vmax var(--hr-page-bg); clip-path: inset(0 -100vmax); }
 .who {
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-5);
   padding: var(--s-5); margin-bottom: var(--s-5);

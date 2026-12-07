@@ -51,7 +51,7 @@ const checkinChip = computed(() => {
   if (!session.me || !p) return null;
   const nc = newcomerView(p);
   if (nc && !nc.todayDone) return { to: "/checkin#newcomer", text: t("mascot.home.checkin.newcomer", { goal: t(`newcomer.goal.${nc.day}`, { n: p.newcomer!.today.target }, p.newcomer!.today.target) }) };
-  if (!p.checkin.todayClaimed) return { to: "/checkin", text: t("mascot.home.checkin.todo") };
+  if (!p.checkin.todayClaimed) return { to: "/checkin", text: t(festiveOn() ? "mascot.home.checkin.todo.xmas" : "mascot.home.checkin.todo") };
   if (checkin.claimableTasks) return { to: "/checkin#tasks", text: t("mascot.home.checkin.claimable", { n: checkin.claimableTasks }, checkin.claimableTasks) };
   return null;
 });

@@ -73,3 +73,12 @@ it('holds the slot on a new device when the home page says this visit carries a 
  await mount();expect(root.querySelector('.checkin-hint-slot--reserved')).not.toBeNull();
  resetInlineBoardForTest();
 });
+// 節日期間寶箱換成禮盒圖，提示的字也跟著說禮物；關著照平常
+it('says gift instead of chest while the festive art is on',async()=>{
+ const {setXmasMode}=await import('../src/lib/appearance');
+ const store=useCheckin();store.panel={checkin:{todayClaimed:false}} as any;
+ try{
+  setXmasMode('off');await mount();expect(root.querySelector('[data-checkin-hint] a')?.textContent).toBe(i18n.global.t('home.checkinHint'));
+  setXmasMode('on');await nextTick();expect(root.querySelector('[data-checkin-hint] a')?.textContent).toBe(i18n.global.t('home.checkinHint.xmas'));
+ }finally{setXmasMode('off');}
+});

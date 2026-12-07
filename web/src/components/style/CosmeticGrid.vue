@@ -54,7 +54,7 @@ const motion = (value: string) => cosmetic(value)?.series === "xmas2026" ? cosme
       <span v-if="worn === item.value" class="cos-tile__worn">{{ $t("style.worn") }}</span>
       <svg v-if="!pickable(item)" class="cos-tile__lock" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="5.2" width="7" height="5" rx="1.2" /><path d="M4 5.2V4a2 2 0 0 1 4 0v1.2" /></svg>
       <span class="cos-tile__art" aria-hidden="true">
-        <span v-if="slot === 'theme'" class="cos-tile__theme" :style="item.value === 'none' ? undefined : { backgroundImage: `url(/skins/xmas/${skinOf(item.value)}/bg.webp)` }" />
+        <span v-if="slot === 'theme'" class="cos-tile__theme" :style="item.value === 'none' ? undefined : { backgroundImage: `url(/skins/xmas/${skinOf(item.value)}/kv.webp)` }" />
         <CosmeticBanner v-else-if="slot === 'banner' && item.value !== 'none'" :item="item.value" class="cos-tile__banner" />
         <span v-else-if="slot === 'banner'" class="cos-tile__banner cos-tile__banner--plain" />
         <CommunityName v-else-if="slot === 'name' || slot === 'tag'" :name="name" :appearance="lookFor(item.value)" />

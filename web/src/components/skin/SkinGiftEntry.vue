@@ -47,6 +47,8 @@ const shown = computed(() => checkin.canCheckIn && !route.path.startsWith(lp("/c
 @media (max-width: 700px) {
   .skin-gift { right: 8px; bottom: calc(62px + env(safe-area-inset-bottom, 0px)); width: 70px; }
   .skin-gift img { width: 58px; }
+  /* 標籤比禮盒寬（en、ja）：靠右對齊往左長，不超出螢幕右緣 */
+  .skin-gift__label { justify-self: end; }
 }
 @media (prefers-reduced-motion: reduce) { .skin-gift::before, .skin-gift img { animation: none !important; } }
 </style>

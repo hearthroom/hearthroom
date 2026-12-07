@@ -249,7 +249,7 @@ const thumb = (key: string) => (cosmetic(key)?.slot === "theme" ? `/skins/xmas/$
           <ul v-if="owned.length" class="pass-owned">
             <li v-for="k in owned" :key="k" :data-owned="k">
               <img v-if="thumb(k)" :src="thumb(k)" alt="" loading="lazy" decoding="async" />
-              <span>{{ cosmeticName(t, k) }}</span>
+              <span>{{ cosmeticName(t, k) }}<small v-if="cosmetic(k)?.motion === 'animated'" class="pass-owned__motion">{{ $t("style.motion.animated") }}</small></span>
             </li>
           </ul>
           <p v-else class="subtle">{{ $t("pass.style.empty") }}</p>
@@ -282,7 +282,8 @@ const thumb = (key: string) => (cosmetic(key)?.slot === "theme" ? `/skins/xmas/$
 
 <style scoped>
 .pass-page { max-width: 1240px; }
-.pass-hero { position: relative; overflow: hidden; isolation: isolate; display: grid; gap: var(--s-2); padding: var(--s-6) var(--s-5); margin-bottom: var(--s-5); border-radius: var(--r-lg); background: var(--surface-2); color: #fff; }
+/* 底色是深色：白字平常壓在主視覺上，圖沒載入時也讀得到 */
+.pass-hero { position: relative; overflow: hidden; isolation: isolate; display: grid; gap: var(--s-2); padding: var(--s-6) var(--s-5); margin-bottom: var(--s-5); border-radius: var(--r-lg); background: #17171c; color: #fff; }
 .pass-hero__art { position: absolute; inset: -1px; z-index: -2; width: calc(100% + 2px); height: calc(100% + 2px); object-fit: cover; }
 .pass-hero::before { content: ""; position: absolute; inset: -1px; z-index: -1; background: linear-gradient(90deg, rgba(0, 0, 0, 0.66), rgba(0, 0, 0, 0.18) 75%); }
 .pass-hero__eyebrow, .pass-hero__lead { margin: 0; color: rgba(255, 255, 255, 0.86); }
@@ -313,7 +314,8 @@ const thumb = (key: string) => (cosmetic(key)?.slot === "theme" ? `/skins/xmas/$
 .pass-me__upgrade p { flex: 1 1 22rem; margin: 0; font-size: 13.5px; }
 @media (max-width: 560px) { .pass-me { grid-template-columns: minmax(0, 1fr); } }
 
-.pass-track { overflow-x: auto; padding: var(--s-4); }
+/* position：格子裡的 .sr-only 是絕對定位，包含塊要落在捲動框裡，不然會逃出來把手機整頁撐寬 */
+.pass-track { position: relative; overflow-x: auto; padding: var(--s-4); }
 .pass-grid { display: grid; grid-template-columns: 72px repeat(var(--cols), minmax(68px, 1fr)); gap: 6px; min-width: 760px; }
 .pass-grid__col { display: grid; justify-items: center; font-size: 11.5px; font-weight: 500; color: var(--text-2); }
 .pass-grid__col b { font-size: 12.5px; }
@@ -346,8 +348,10 @@ const thumb = (key: string) => (cosmetic(key)?.slot === "theme" ? `/skins/xmas/$
 .pass-side h2 { margin: 0; font-size: 15px; }
 .pass-side p { margin: 0; }
 .pass-side > .btn { justify-self: start; }
+@media (pointer: coarse) { .pass-card .btn, .pass-side > .btn, .pass-me__upgrade .btn { height: var(--h-lg); } }
 .pass-owned { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: var(--s-2); margin: 0; padding: 0; }
 .pass-owned li { display: flex; align-items: center; gap: var(--s-2); min-width: 0; font-size: 12.5px; }
+.pass-owned__motion { display: block; color: var(--accent-text); font-size: 11px; }
 .pass-owned img { width: 32px; height: 32px; flex: none; border-radius: var(--r-sm); object-fit: cover; }
 .pass-people { list-style: none; display: grid; gap: var(--s-2); margin: 0; padding: 0; font-size: 13px; }
 .pass-people li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--s-2); min-width: 0; }

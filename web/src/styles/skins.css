@@ -21,6 +21,8 @@
 }
 /* 別的元素上（作者頁）：外面的字色與紙色是看的人自己的，這一塊自己塗上 */
 :is([data-skin="red"], [data-skin="night"], [data-skin="warm"]):not(:root) { color: var(--text); background: var(--hr-page-bg); }
+/* 單字頭像與 @handle 膠囊照深色那組（base.css 的 .mono 只認 data-mode） */
+:is([data-skin="red"], [data-skin="night"], [data-skin="warm"]) .mono { background: hsl(var(--h, 220) 40% 26%); color: hsl(var(--h, 220) 70% 85%); }
 
 /* 正紅配金 */
 :root[data-skin="red"], [data-skin="red"] {

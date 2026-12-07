@@ -164,7 +164,9 @@ describe("外觀頁", () => {
     tab("theme").click();
     await flush();
     expect(tile("theme_xmas_red")!.getAttribute("aria-disabled")).toBe("true");
-    expect(tile("theme_xmas_red")!.textContent).toContain("Pass Lv1");
+    // 鎖住的寫法跟通行證頁的排名同名：免費／標準／高級
+    expect(tile("theme_xmas_red")!.textContent).toContain("Free Lv1");
+    expect(tile("theme_xmas_red")!.querySelector<HTMLElement>(".cos-tile__theme")!.style.backgroundImage).toContain("/skins/xmas/red/kv.webp");
     tile("theme_xmas_night")!.click();
     await flush();
     expect(patches.at(-1)?.theme).toBe("theme_xmas_night");
