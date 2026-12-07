@@ -6625,7 +6625,7 @@
   "style.group.xmas2026Note": "限定款，活动结束后就拿不到了",
   "style.group.sponsor": "赞助",
   "style.worn": "佩戴中",
-  "style.locked": "尚未拥有：",
+  "style.locked": "尚未拥有",
   "style.motion.static": "静态",
   "style.motion.animated": "动态",
   "style.preview": "预览",
@@ -6649,5 +6649,6 @@
   "cosmetics.name.name_xmas_holly": "冬青",
   "cosmetics.name.name_xmas_radiant_a": "璀璨流金",
   "cosmetics.name.banner_xmas_snowtown": "雪夜小镇",
-  "cosmetics.name.banner_xmas_goldsatin_a": "金缎星雨"
+  "cosmetics.name.banner_xmas_goldsatin_a": "金缎星雨",
+  "style.trial": "预览试穿，只套用在这台设备"
 }

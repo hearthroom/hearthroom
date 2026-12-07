@@ -6625,7 +6625,7 @@
   "style.group.xmas2026Note": "限定アイテム。イベント終了後は手に入りません",
   "style.group.sponsor": "サポーター",
   "style.worn": "着用中",
-  "style.locked": "未所持：",
+  "style.locked": "未所持",
   "style.motion.static": "静止",
   "style.motion.animated": "アニメ",
   "style.preview": "プレビュー",
@@ -6649,5 +6649,6 @@
   "cosmetics.name.name_xmas_holly": "ヒイラギ",
   "cosmetics.name.name_xmas_radiant_a": "きらめく金",
   "cosmetics.name.banner_xmas_snowtown": "雪夜の町",
-  "cosmetics.name.banner_xmas_goldsatin_a": "金の星降り"
+  "cosmetics.name.banner_xmas_goldsatin_a": "金の星降り",
+  "style.trial": "プレビュー：この端末だけで試せます"
 }

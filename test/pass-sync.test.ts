@@ -189,8 +189,40 @@ it('auto-public never publishes Discord avatars or decorations; only the player\
   expect(JSON.stringify(await publicCommunityView(env as Env, member))).not.toContain('/v1/community/media/');
   // The player's own view is unchanged.
   expect((await appearanceView(env as Env, member)).effective).toMatchObject({ avatarUrl: '/v1/community/media/a', decorationUrl: '/v1/community/media/d' });
+  // Consent is the player's own act on the public switch: turning it off and on again publishes the Discord media.
+  await saveAppearance(env as Env, member, { avatarSource: 'discord', nameStyle: 'glow', frame: 'discord', publicAppearance: false });
   await saveAppearance(env as Env, member, { avatarSource: 'discord', nameStyle: 'glow', frame: 'discord', publicAppearance: true });
   expect((await appearanceView(env as Env, member, true)).effective).toMatchObject({ avatarUrl: '/v1/community/media/a', decorationUrl: '/v1/community/media/d', frame: 'discord' });
+});
+
+it('a wardrobe pick after auto-public keeps Discord media private; flipping the switch or newly choosing Discord while public consents', async () => {
+  settings.COMMUNITY_ENABLED = 'true';
+  const now = Date.now();
+  await env.DB.prepare("INSERT INTO community_subjects(discord_id) VALUES ('123456789012345678')").run();
+  await env.DB.prepare("INSERT INTO discord_links VALUES (?,'123456789012345678','name','v1','active',1)").bind(member).run();
+  await env.DB.prepare("INSERT INTO community_discord_appearance VALUES (?,'v1','sync',?,?,1,?)").bind(member, now, now, JSON.stringify({ discordAvatar: '/v1/community/media/a', discordDecoration: '/v1/community/media/d' })).run();
+  await env.DB.prepare("INSERT INTO community_appearance_preferences(member_id,avatar_source,name_style,frame,public_enabled) VALUES (?,'discord','none','discord',0)").bind(member).run();
+  harbor = { ...harbor, level: 10, items: [item('theme_xmas_red'), item('frame_xmas_candy')] };
+  await sync();
+  expect(await publicFlag()).toBe(1);
+  const consent = () => env.DB.prepare('SELECT public_discord FROM community_appearance_preferences WHERE member_id=?').bind(member).first<number>('public_discord');
+  const wardrobe = { avatarSource: 'discord', nameStyle: 'none', frame: 'discord', avatar: 'none', banner: 'none', tag: 'none', theme: 'none', publicAppearance: true };
+  // The wardrobe sends the whole set with every pick; a Christmas frame is not consent to show the Discord avatar.
+  await saveAppearance(env as Env, member, { ...wardrobe, frame: 'frame_xmas_candy' });
+  expect(await consent()).toBe(0);
+  expect((await appearanceView(env as Env, member, true)).effective).toMatchObject({ avatarUrl: null, decorationUrl: null, frame: 'frame_xmas_candy' });
+  expect(JSON.stringify(await publicCommunityView(env as Env, member))).not.toContain('/v1/community/media/');
+  // Off then on again: consent follows the switch.
+  await saveAppearance(env as Env, member, { ...wardrobe, frame: 'frame_xmas_candy', publicAppearance: false });
+  expect(await consent()).toBe(0);
+  await saveAppearance(env as Env, member, { ...wardrobe, frame: 'frame_xmas_candy', publicAppearance: true });
+  expect(await consent()).toBe(1);
+  expect((await appearanceView(env as Env, member, true)).effective).toMatchObject({ avatarUrl: '/v1/community/media/a' });
+  // Newly choosing the Discord avatar while public is consent too.
+  await env.DB.prepare("UPDATE community_appearance_preferences SET avatar_source='site',public_discord=0 WHERE member_id=?").bind(member).run();
+  await saveAppearance(env as Env, member, { ...wardrobe, frame: 'frame_xmas_candy', avatarSource: 'discord' });
+  expect(await consent()).toBe(1);
+  expect((await appearanceView(env as Env, member, true)).effective).toMatchObject({ avatarUrl: '/v1/community/media/a', frame: 'frame_xmas_candy' });
 });
 
 it('counts unexpected sync failures as errors', async () => {

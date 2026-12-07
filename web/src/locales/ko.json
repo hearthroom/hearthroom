@@ -6625,7 +6625,7 @@
   "style.group.xmas2026Note": "한정 아이템이에요. 이벤트가 끝나면 받을 수 없어요",
   "style.group.sponsor": "후원",
   "style.worn": "착용 중",
-  "style.locked": "미보유: ",
+  "style.locked": "미보유",
   "style.motion.static": "정적",
   "style.motion.animated": "애니메이션",
   "style.preview": "미리보기",
@@ -6649,5 +6649,6 @@
   "cosmetics.name.name_xmas_holly": "호랑가시",
   "cosmetics.name.name_xmas_radiant_a": "찬란한 금빛",
   "cosmetics.name.banner_xmas_snowtown": "눈 내린 마을",
-  "cosmetics.name.banner_xmas_goldsatin_a": "금빛 별비"
+  "cosmetics.name.banner_xmas_goldsatin_a": "금빛 별비",
+  "style.trial": "미리보기: 이 기기에서만 적용돼요"
 }

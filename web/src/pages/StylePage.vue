@@ -34,7 +34,9 @@ const draft = reactive<Prefs>({ avatarSource: "site", nameStyle: "none", frame: 
 const appearance = computed(() => view.value?.appearance);
 const supporter = computed(() => !!appearance.value?.supporter.active);
 const linked = computed(() => !!view.value?.link && view.value.link.state !== "cleanup");
-const owns = (key: string) => !!appearance.value?.owned?.includes(key) || (cosmetic(key)?.slot === "theme" && ownsTheme(key));
+const owns = (key: string) => !!appearance.value?.owned?.includes(key);
+/** 預覽模式下內部帳號可以試穿沒擁有的網站主題：只套在這台裝置，不存檔 */
+const trial = (key: string) => cosmetic(key)?.slot === "theme" && !owns(key) && ownsTheme(key);
 /** 這一件現在能不能戴：贊助的看 Discord 助力，聖誕的看擁有 */
 const usable = (value: string) => value === "none" || (value.startsWith("src:") ? linked.value
   : value === "discord" || cosmetic(value)?.series === "sponsor" ? supporter.value : owns(value));
@@ -70,7 +72,7 @@ const worn = computed(() => slot.value === "avatar" && draft.avatar === "none" &
 
 const groups = computed(() => {
   const s = slot.value;
-  const tiles = (values: string[]) => values.map((value) => ({ value, owned: usable(value) }));
+  const tiles = (values: string[]) => values.map((value) => ({ value, owned: usable(value), trial: trial(value) }));
   const xmas = COSMETICS.filter((c) => c.slot === s && c.series === "xmas2026" && (owns(c.key) || festiveOn())).map((c) => c.key);
   const sponsor = [...COSMETICS.filter((c) => c.slot === s && c.series === "sponsor").map((c) => c.key), ...(s === "frame" && linked.value ? ["discord"] : [])];
   return [
@@ -81,16 +83,27 @@ const groups = computed(() => {
   ].filter((g) => g.items.length);
 });
 
-async function load() {
-  failed.value = false;
+/** quiet：存檔失敗後重讀最新狀態（例如助力剛到期），讀不到也不蓋掉整頁 */
+async function load(quiet = false) {
+  if (!quiet) failed.value = false;
   try {
     const token = await session.accessToken();
     if (!token) throw new Error(t("auth.expired"));
     view.value = await communityRequest<CommunityView>("/me/community", token);
     if (view.value.appearance) Object.assign(draft, view.value.appearance.preferences);
   } catch {
-    failed.value = true;
+    if (!quiet) failed.value = true;
   }
+}
+/** 網站主題套到這台裝置：動態版開落雪與彩燈，靜態版關掉 */
+function applyTheme(key: string) {
+  setSkin((skinOf(key) as Parameters<typeof setSkin>[0]) ?? null);
+  if (key !== "none") setFx(cosmetic(key)?.motion === "animated");
+}
+/** 戴著的主題再點一次、或預覽試穿：只在這台裝置套用，不存檔 */
+function pick(value: string) {
+  if (slot.value === "theme" && (value === worn.value || trial(value))) return applyTheme(value);
+  if (value !== worn.value) void save(change(slot.value, value));
 }
 /** 先換上（預覽立刻跟著變）再存；存不了就整份退回 */
 async function save(patch: Partial<Prefs>) {
@@ -106,14 +119,11 @@ async function save(patch: Partial<Prefs>) {
     if (view.value.appearance) Object.assign(draft, view.value.appearance.preferences);
     clearAppearanceCache(session.profile?.handle);
     clearNameCards();
-    // 網站主題也套到這台裝置：動態版開落雪與彩燈，靜態版關掉
-    if ("theme" in patch) {
-      setSkin((skinOf(draft.theme) as Parameters<typeof setSkin>[0]) ?? null);
-      if (draft.theme !== "none") setFx(cosmetic(draft.theme)?.motion === "animated");
-    }
+    if ("theme" in patch) applyTheme(draft.theme);
   } catch (e) {
     Object.assign(draft, before);
     error.value = e instanceof Error ? e.message : t("community.failed");
+    await load(true);
   } finally {
     busy.value = false;
   }
@@ -130,7 +140,7 @@ onMounted(() => {
   <div v-if="session.me" class="page style-page">
     <h1 class="display style-page__title">{{ $t("style.title") }}</h1>
     <p class="muted style-page__lead">{{ $t("style.lead") }}</p>
-    <p v-if="failed" class="notice notice--error" role="alert">{{ $t("community.failed") }} <button type="button" class="btn btn--sm" @click="load">{{ $t("linked.retry") }}</button></p>
+    <p v-if="failed" class="notice notice--error" role="alert">{{ $t("community.failed") }} <button type="button" class="btn btn--sm" @click="load()">{{ $t("linked.retry") }}</button></p>
     <p v-else-if="!view" class="muted" role="status">{{ $t("state.loading") }}</p>
     <p v-else-if="!view.enabled || !appearance" class="notice" role="status">{{ $t("community.unavailable") }}</p>
     <div v-else class="style-page__body">
@@ -144,7 +154,7 @@ onMounted(() => {
               <h2>{{ $t(`style.group.${group.id}`) }}</h2>
               <span v-if="group.id === 'xmas2026'" class="subtle">{{ $t("style.group.xmas2026Note") }}</span>
             </div>
-            <CosmeticGrid :slot="slot" :items="group.items" :worn="worn" :name="session.displayName" :src="session.avatarUrl" :busy="busy" :look-for="lookFor" @pick="save(change(slot, $event))" />
+            <CosmeticGrid :slot="slot" :items="group.items" :worn="worn" :name="session.displayName" :src="session.avatarUrl" :busy="busy" :look-for="lookFor" @pick="pick" />
           </section>
         </div>
       </div>

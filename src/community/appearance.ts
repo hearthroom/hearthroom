@@ -91,7 +91,12 @@ export async function saveAppearance(env:Env,member:string,input:Record<string,u
  const refused=changed.find(f=>sponsored(next[f])?!current.supporter.active:!owned.includes(next[f]));
  if(refused){await equipMetric(env,next[refused],'denied');throw new HttpError(403,sponsored(next[refused])?'community_supporter_required':'cosmetic_not_owned');}
  if(input.avatarSource!=='site'&&input.avatarSource!==current.preferences.avatarSource&&!await env.DB.prepare("SELECT 1 FROM discord_links WHERE member_id=? AND state='active'").bind(member).first())throw new HttpError(403,'community_link_required');
- await env.DB.prepare(`INSERT INTO community_appearance_preferences(member_id,avatar_source,name_style,frame,avatar,banner,tag,theme,public_enabled,public_discord) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(member_id) DO UPDATE SET avatar_source=excluded.avatar_source,name_style=excluded.name_style,frame=excluded.frame,avatar=excluded.avatar,banner=excluded.banner,tag=excluded.tag,theme=excluded.theme,public_enabled=excluded.public_enabled,public_discord=excluded.public_discord`).bind(member,next.avatarSource,next.nameStyle,next.frame,next.avatar,next.banner,next.tag,next.theme,next.publicAppearance?1:0,next.publicAppearance?1:0).run();
+ // Discord media goes public only with consent: flipping the public switch sets it to the new value, and newly choosing a
+ // Discord avatar or decoration while public grants it. Any other save (a Christmas pick, say) keeps the stored consent.
+ const flipped=next.publicAppearance!==current.preferences.publicAppearance;
+ const chosen=(next.avatarSource!=='site'&&next.avatarSource!==current.preferences.avatarSource)||(next.frame==='discord'&&current.preferences.frame!=='discord');
+ const consent=flipped||(chosen&&next.publicAppearance)?(next.publicAppearance?1:0):(pref?.public_discord?1:0);
+ await env.DB.prepare(`INSERT INTO community_appearance_preferences(member_id,avatar_source,name_style,frame,avatar,banner,tag,theme,public_enabled,public_discord) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(member_id) DO UPDATE SET avatar_source=excluded.avatar_source,name_style=excluded.name_style,frame=excluded.frame,avatar=excluded.avatar,banner=excluded.banner,tag=excluded.tag,theme=excluded.theme,public_enabled=excluded.public_enabled,public_discord=excluded.public_discord`).bind(member,next.avatarSource,next.nameStyle,next.frame,next.avatar,next.banner,next.tag,next.theme,next.publicAppearance?1:0,consent).run();
  for(const f of changed)await equipMetric(env,next[f],'success');
  return appearanceView(env,member);
 }

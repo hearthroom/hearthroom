@@ -9,6 +9,7 @@ import { i18n, applyLocale } from "../src/lib/i18n";
 import { setOwned, setXmasMode } from "../src/lib/appearance";
 import { clearAppearanceCache } from "../src/lib/community-appearance";
 import StylePage from "../src/pages/StylePage.vue";
+import CosmeticGrid from "../src/components/style/CosmeticGrid.vue";
 
 vi.mock("../src/lib/session", () => ({
   useSession: () => ({ me: { id: 1 }, displayName: "Member", avatarUrl: "/original.png", profile: { handle: "member" }, accessToken: async () => "test" }),
@@ -22,6 +23,7 @@ let link: { name: string; state: string } | null = null;
 let stored = prefs();
 let patch: (body: Prefs) => Promise<Response> | Response;
 const patches: Prefs[] = [];
+let reads = 0;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 const view = () => ({
   enabled: true, invite: null, link, xp: 0, level: 0, badges: [], xpEnabled: true,
@@ -35,7 +37,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     patches.push(body);
     return patch(body);
   }
-  if (url.endsWith("/me/community")) return json(view());
+  if (url.endsWith("/me/community")) { reads++; return json(view()); }
   return json({ error: "not_found" }, 404);
 }
 
@@ -65,6 +67,7 @@ beforeEach(async () => {
   link = null;
   stored = prefs({ frame: "frame_xmas_candy" });
   patches.length = 0;
+  reads = 0;
   patch = (body) => { stored = body; return json(view()); };
   setXmasMode("on");
   setOwned(owned);
@@ -125,6 +128,8 @@ describe("外觀頁", () => {
     expect(previewFrame()).toBe("/cosmetics/xmas2026/frame_xmas_candy.webp");
     expect(tile("frame_xmas_candy")!.getAttribute("aria-pressed")).toBe("true");
     expect(el.querySelector('[role="alert"]')?.textContent).toBe(i18n.global.t("community.cosmeticNotOwned"));
+    // 存不了就重讀一次最新狀態（例如助力剛到期）
+    expect(reads).toBe(2);
   });
 
   it("公開開關關掉時，預覽標「只有你看得到」", async () => {
@@ -212,5 +217,47 @@ describe("外觀頁", () => {
     await flush();
     expect(tile("src:discord")).toBeNull();
     expect(tile("none")).not.toBeNull();
+  });
+
+  it("預覽模式：沒擁有的主題可以試穿，只套在這台裝置、不存檔", async () => {
+    owned = [];
+    setXmasMode("preview");
+    setOwned([], true);
+    localStorage.setItem("hearthroom.skin.preview", "1");
+    await mount();
+    tab("theme").click();
+    await flush();
+    const red = tile("theme_xmas_red_a")!;
+    expect(red.getAttribute("aria-disabled")).toBeNull();
+    expect(red.textContent).toContain(i18n.global.t("style.trial"));
+    expect(red.textContent).not.toContain("Premium Lv1");
+    red.click();
+    await flush();
+    expect(patches).toHaveLength(0);
+    expect(document.documentElement.dataset.skin).toBe("red");
+    expect(tile("none")!.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("戴著的主題再點一次：這台裝置沒套就重新套上，不存檔", async () => {
+    owned = ["theme_xmas_night"];
+    setOwned(owned);
+    stored = prefs({ theme: "theme_xmas_night" });
+    await mount();
+    tab("theme").click();
+    await flush();
+    expect(document.documentElement.dataset.skin).toBeUndefined();
+    tile("theme_xmas_night")!.click();
+    await flush();
+    expect(patches).toHaveLength(0);
+    expect(document.documentElement.dataset.skin).toBe("night");
+  });
+
+  it("鎖著但來源不明的格子只寫「尚未擁有」", async () => {
+    app = createApp(CosmeticGrid, { slot: "avatar", items: [{ value: "src:discord", owned: false }], worn: "none", name: "Member", lookFor: () => ({ avatarUrl: null, decorationUrl: null, nameStyle: "none", frame: "none" }) }).use(i18n);
+    el = document.createElement("div");
+    document.body.append(el);
+    app.mount(el);
+    await nextTick();
+    expect(tile("src:discord")!.querySelector(".cos-tile__how")!.textContent).toBe(i18n.global.t("style.locked"));
   });
 });

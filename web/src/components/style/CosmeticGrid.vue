@@ -11,7 +11,7 @@ import CosmeticBanner from "@/components/CosmeticBanner.vue";
 import { skinOf, type EffectiveAppearance } from "@/lib/community-appearance";
 import { cosmetic, type Cosmetic, type Slot } from "../../../../shared/cosmetics";
 
-defineProps<{ slot: Slot; items: { value: string; owned: boolean }[]; worn: string; name: string; src?: string; busy?: boolean; lookFor: (value: string) => EffectiveAppearance }>();
+defineProps<{ slot: Slot; items: { value: string; owned: boolean; trial?: boolean }[]; worn: string; name: string; src?: string; busy?: boolean; lookFor: (value: string) => EffectiveAppearance }>();
 const emit = defineEmits<{ pick: [value: string] }>();
 const { t } = useI18n();
 
@@ -28,12 +28,15 @@ function label(slot: Slot, value: string): string {
   const still = value.replace(/_a$/, "");
   return t(`cosmetics.name.${cosmetic(still) ? still : value}`);
 }
-function lock(value: string): string {
+/** 怎麼拿；來源不明時回 null，畫面只寫「尚未擁有」 */
+function lock(value: string): string | null {
   const source: Cosmetic["source"] | undefined = value === "discord" ? { kind: "sponsor" } : cosmetic(value)?.source;
   if (source?.kind === "sponsor") return t("appearance.xmas.lock.sponsor");
   if (source?.kind === "rank") return t("appearance.xmas.lock.rank");
-  return t(`appearance.xmas.lock.${source?.row ?? "free"}`, { n: source?.level });
+  if (source?.kind === "pass" && source.row && source.level) return t(`appearance.xmas.lock.${source.row}`, { n: source.level });
+  return null;
 }
+const pickable = (item: { owned: boolean; trial?: boolean }) => item.owned || !!item.trial;
 const motion = (value: string) => cosmetic(value)?.series === "xmas2026" ? cosmetic(value)!.motion : null;
 </script>
 
@@ -44,14 +47,14 @@ const motion = (value: string) => cosmetic(value)?.series === "xmas2026" ? cosme
       :key="item.value"
       type="button"
       class="cos-tile"
-      :class="{ 'cos-tile--on': worn === item.value, 'cos-tile--lock': !item.owned }"
+      :class="{ 'cos-tile--on': worn === item.value, 'cos-tile--lock': !pickable(item) }"
       :data-item="item.value"
       :aria-pressed="worn === item.value"
-      :aria-disabled="item.owned && !busy ? undefined : 'true'"
-      @click="item.owned && !busy && worn !== item.value && emit('pick', item.value)"
+      :aria-disabled="pickable(item) && !busy ? undefined : 'true'"
+      @click="pickable(item) && !busy && emit('pick', item.value)"
     >
       <span v-if="worn === item.value" class="cos-tile__worn">{{ $t("style.worn") }}</span>
-      <svg v-if="!item.owned" class="cos-tile__lock" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="5.2" width="7" height="5" rx="1.2" /><path d="M4 5.2V4a2 2 0 0 1 4 0v1.2" /></svg>
+      <svg v-if="!pickable(item)" class="cos-tile__lock" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.5" y="5.2" width="7" height="5" rx="1.2" /><path d="M4 5.2V4a2 2 0 0 1 4 0v1.2" /></svg>
       <span class="cos-tile__art" aria-hidden="true">
         <span v-if="slot === 'theme'" class="cos-tile__theme" :style="item.value === 'none' ? undefined : { backgroundImage: `url(/skins/xmas/${skinOf(item.value)}/bg.webp)` }" />
         <CosmeticBanner v-else-if="slot === 'banner' && item.value !== 'none'" :item="item.value" class="cos-tile__banner" />
@@ -61,7 +64,8 @@ const motion = (value: string) => cosmetic(value)?.series === "xmas2026" ? cosme
       </span>
       <span class="cos-tile__name">{{ label(slot, item.value) }}</span>
       <span v-if="motion(item.value)" class="cos-tile__motion">{{ $t(`style.motion.${motion(item.value)}`) }}</span>
-      <span v-if="!item.owned" class="cos-tile__how"><span class="sr-only">{{ $t("style.locked") }}</span>{{ lock(item.value) }}</span>
+      <span v-if="item.trial" class="cos-tile__how">{{ $t("style.trial") }}</span>
+      <span v-else-if="!item.owned" class="cos-tile__how"><template v-if="lock(item.value)"><span class="sr-only">{{ $t("style.locked") }} </span>{{ lock(item.value) }}</template><template v-else>{{ $t("style.locked") }}</template></span>
     </button>
   </div>
 </template>

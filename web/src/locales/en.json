@@ -6625,7 +6625,7 @@
   "style.group.xmas2026Note": "Limited edition, gone after the event",
   "style.group.sponsor": "Supporter",
   "style.worn": "Wearing",
-  "style.locked": "Not owned: ",
+  "style.locked": "Not owned",
   "style.motion.static": "Static",
   "style.motion.animated": "Animated",
   "style.preview": "Preview",
@@ -6649,5 +6649,6 @@
   "cosmetics.name.name_xmas_holly": "Holly",
   "cosmetics.name.name_xmas_radiant_a": "Radiant Gold",
   "cosmetics.name.banner_xmas_snowtown": "Snowy Town",
-  "cosmetics.name.banner_xmas_goldsatin_a": "Gold Satin Starfall"
+  "cosmetics.name.banner_xmas_goldsatin_a": "Gold Satin Starfall",
+  "style.trial": "Preview on this device only"
 }
