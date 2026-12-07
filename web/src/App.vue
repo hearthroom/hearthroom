@@ -23,12 +23,15 @@ import CardPreview from "@/components/CardPreview.vue";
 import RatingDialog from "@/components/RatingDialog.vue";
 import InstallToast from "@/components/InstallToast.vue";
 import LocaleSwitch from "@/components/LocaleSwitch.vue";
-import { setOwned, setXmasMode, useAppearance } from "@/lib/appearance";
+import { festiveOn, setOwned, setXmasMode, useAppearance } from "@/lib/appearance";
 import { ownLook } from "@/lib/community-appearance";
 import SkinGarland from "@/components/skin/SkinGarland.vue";
 // 動效畫布與禮物入口只給套著聖誕主題的人：各自獨立一塊，平常不下載
 const SkinFx = defineAsyncComponent(() => import("@/components/skin/SkinFx.vue"));
 const SkinGiftEntry = defineAsyncComponent(() => import("@/components/skin/SkinGiftEntry.vue"));
+// 聖誕通行證：頁首的禮物入口（升級後加星星角標）與回到首頁、通行證頁時的升級提示；活動開著才載入
+const PassEntry = defineAsyncComponent(() => import("@/components/pass/PassEntry.vue"));
+const PassLevelUp = defineAsyncComponent(() => import("@/components/pass/PassLevelUp.vue"));
 import { useLocalePath } from "@/lib/use-locale";
 import { useReviewer } from "@/lib/review";
 import { useSession } from "@/lib/session";
@@ -359,6 +362,7 @@ onMounted(() => document.addEventListener("keydown", onSlash));
         </a>
         <AppearanceMenu v-if="!compactHeader" />
         <LocaleSwitch v-if="!compactHeader" />
+        <PassEntry v-if="session.me && festiveOn() && !isPlayHost()" />
         <NotificationBell v-if="session.me" />
         <AccountMenu v-if="session.me" :compact="compactHeader" />
         <button v-else-if="session.restoreError && !route.meta.auth" type="button" class="btn btn--lg" :disabled="!session.ready" :aria-busy="!session.ready" :title="$t('state.serverBusy')" @click="session.retryRestore()">{{ $t('linked.retry') }}</button>
@@ -386,6 +390,7 @@ onMounted(() => document.addEventListener("keydown", onSlash));
     <SkinGiftEntry v-if="session.me && !isPlayHost()" :inert="headerOverlays.size > 0" />
   </template>
   <CheckinHint v-if="onBoardPage && likelyMember && !route.meta.bare" />
+  <PassLevelUp v-if="session.me && festiveOn() && !isPlayHost() && (onBoardPage || route.path === lp('/pass'))" />
   <RouteArrivalNotice v-if="routesOn && !route.meta.bare" />
   <main id="main" ref="mainElement" tabindex="-1" :inert="headerOverlays.size > 0" :class="{ 'site-main': !route.meta.bare, 'site-main--workspace': route.meta.workspace, 'main--bare': route.meta.bare }"><SessionConnectionGate><RouterView /></SessionConnectionGate></main>
   <CoachTour v-if="stageAvailable" />

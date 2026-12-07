@@ -9,6 +9,7 @@ import CommunityAvatar from "@/components/CommunityAvatar.vue";
 import CommunityName from "@/components/CommunityName.vue";
 import CosmeticBanner from "@/components/CosmeticBanner.vue";
 import { skinOf, type EffectiveAppearance } from "@/lib/community-appearance";
+import { cosmeticName } from "@/lib/pass";
 import { cosmetic, type Cosmetic, type Slot } from "../../../../shared/cosmetics";
 
 defineProps<{ slot: Slot; items: { value: string; owned: boolean; trial?: boolean }[]; worn: string; name: string; src?: string; busy?: boolean; lookFor: (value: string) => EffectiveAppearance }>();
@@ -22,11 +23,8 @@ function label(slot: Slot, value: string): string {
   if (value === "discord" || value === "hearth") return t(`communityAppearance.frames.${value}`);
   const item = cosmetic(value);
   if (item?.series === "sponsor") return t(`communityAppearance.styles.${value}`);
-  if (slot === "theme") return t(`appearance.xmas.${skinOf(value)}`);
-  if (slot === "tag") return t(`cosmetics.tag.${value}`);
   // 動態版跟靜態版同名，差別寫在「動態」標籤上
-  const still = value.replace(/_a$/, "");
-  return t(`cosmetics.name.${cosmetic(still) ? still : value}`);
+  return cosmeticName(t, value);
 }
 /** 怎麼拿；來源不明時回 null，畫面只寫「尚未擁有」 */
 function lock(value: string): string | null {

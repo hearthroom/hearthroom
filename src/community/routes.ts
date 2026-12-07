@@ -9,7 +9,7 @@ import { badgeCollection, setFeaturedBadges, createEventBadge, changeBadgeAward,
 import { claimBadgeRewards } from './badge-rewards';
 import { claimSelfRefresh, runSelfRefresh } from '../badge-stats';
 import { syncAppearance, saveAppearance, appearanceMedia, ownAppearance } from './appearance';
-import { requirePassAccess, previewAccess, readPass, syncPass } from './pass';
+import { passWall, requirePassAccess, previewAccess, readPass, syncPass } from './pass';
 import { xmas2026Mode } from '../../shared/xmas-2026';
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -135,6 +135,11 @@ app.get("/v1/me/pass", async c => {
 app.post("/v1/me/pass/sync", async c => {
   const member = await requirePassAccess(c);
   return c.json(await syncPass(c, member.id), 200, { "Cache-Control": "private, no-store" });
+});
+/** 通行證頁的聖誕之星牆與最近解鎖：只讀、10 分鐘快取，只列公開外觀的人。 */
+app.get("/v1/community/pass/wall", async c => {
+  await requirePassAccess(c);
+  return c.json(await passWall(c), 200, { "Cache-Control": "private, no-store" });
 });
 app.get("/v1/me/community", async (c) =>
   c.json(await communityView(c.env, (await requireMember(c)).id)),

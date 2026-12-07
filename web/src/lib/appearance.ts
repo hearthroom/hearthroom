@@ -113,6 +113,8 @@ function revalidate(): void {
 }
 /** 擁有清單與預覽資格一起設（同一份本人外觀回應），不會先拿到一半就把預覽主題退掉 */
 export function setOwned(list: readonly string[], preview = false): void { owned.value = [...list]; passPreview.value = preview; revalidate(); }
+/** 通行證同步後的最新擁有清單（剛升級拿到的主題不用重新整理就能套）；預覽資格不變 */
+export function refreshOwned(list: readonly string[]): void { owned.value = [...list]; revalidate(); }
 export function setXmasMode(raw: unknown): void {
   xmasMode.value = xmas2026Mode(raw);
   if (!festiveTimer) armFestiveEnd();

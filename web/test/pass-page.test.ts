@@ -1,0 +1,184 @@
+/**
+ * 聖誕通行證頁：數字照 Harbor 回的表；沒登入不打同步；10 分鐘內只同步一次；免費玩家兩排鎖著；
+ * 標準玩家看到補差價升級與補發金額；加倍日 ×2；Harbor 讀不到時數字寫讀不到、擁有的裝扮照列（審查焦點 6）；
+ * 活動窗外只寫日期；404 回首頁；令牌被拒寫重新登入。升級提示在減少動態時是靜態的。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createApp, nextTick, type App } from "vue";
+import { createMemoryHistory, createRouter, type Router } from "vue-router";
+import { i18n, applyLocale } from "../src/lib/i18n";
+import { setOwned, setXmasMode } from "../src/lib/appearance";
+import { levelUp, loadPass, markLevelSeen } from "../src/lib/pass";
+import { ledgerParts } from "../src/lib/ledger-parts";
+import PassPage from "../src/pages/PassPage.vue";
+import PassLevelUp from "../src/components/pass/PassLevelUp.vue";
+
+const session = vi.hoisted(() => ({ me: { accountNumId: 7 } as { accountNumId: number } | null }));
+vi.mock("../src/lib/session", () => ({
+  useSession: () => ({ get me() { return session.me; }, displayName: "Member", avatarUrl: "", profile: { handle: "member" }, accessToken: async () => (session.me ? "test" : null) }),
+}));
+
+type Tier = "free" | "basic" | "plus";
+const row = (credits: number[], items: string[][]) => credits.map((c, i) => ({ credits: c, items: items[i] ?? [], claimed: false, reachable: false }));
+const ROWS = {
+  free: row([200, 200, 300, 300, 400, 400, 500, 600, 800, 1300], [["theme_xmas_red"], [], ["avatar_xmas_chuchu"], [], [], ["tag_xmas_season"], [], [], [], ["frame_xmas_candy"]]),
+  basic: row([3000, 3000, 3000, 3000, 3000, 2000, 2500, 3000, 3000, 4500], [["theme_xmas_night"], ["avatar_xmas_cat"], ["frame_xmas_snow"], ["theme_xmas_warm"], ["name_xmas_frost"], ["banner_xmas_snowtown"], ["name_xmas_holly"], ["frame_xmas_holly"], ["avatar_xmas_suki"], ["tag_xmas_star"]]),
+  plus: row([9000, 9000, 9000, 9000, 9000, 8000, 10000, 11000, 12000, 16000], [["theme_xmas_red_a", "theme_xmas_night_a"], ["avatar_xmas_cat_a"], ["frame_xmas_snow_a"], ["theme_xmas_warm_a"], ["name_xmas_radiant_a"], ["banner_xmas_snowtown_a"], ["name_xmas_holly_a"], ["frame_xmas_ruby_a"], ["avatar_xmas_suki_a"], ["banner_xmas_goldsatin_a"]]),
+};
+const passOf = (tier: Tier, level: number, over: Record<string, unknown> = {}) => ({
+  key: "xmas2026", saleOpen: true, tier, stars: 18, level, nextThreshold: 20, doubleToday: false, saleEndsAt: "2026-12-31T04:00:00+08:00",
+  today: { checkin: true, chat5: true, chat15: { progress: 9, target: 15 }, rotation: false }, projectedMaxOn: "2026-12-27",
+  rows: ROWS, ...over,
+});
+
+let reply: () => Response;
+const calls: { method: string; path: string }[] = [];
+const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const path = new URL(String(input), "https://x.test").pathname.replace(/^.*\/v1/, "");
+  if (path.startsWith("/me/pass")) { calls.push({ method: init?.method ?? "GET", path }); return reply(); }
+  if (path === "/community/pass/wall") return json({ stars: [{ handle: "starone", name: "Star One" }], recent: [{ handle: "starone", name: "Star One", item: "frame_xmas_snow", at: Date.now() - 60_000 }] });
+  if (path === "/community/members") return json({ members: {} });
+  return json({ error: "not_found" }, 404);
+}
+
+let app: App | null = null;
+let router: Router;
+let el: HTMLElement;
+const flush = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setTimeout(r, 0)); await nextTick(); };
+async function mount() {
+  el = document.createElement("div");
+  document.body.append(el);
+  router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/pass", component: PassPage }, { path: "/:pathMatch(.*)*", component: { template: "<p>home</p>" } }] });
+  await router.push("/pass");
+  await router.isReady();
+  app = createApp({ template: "<RouterView />" }).use(router).use(i18n);
+  app.mount(el);
+  await flush();
+}
+const text = () => el.textContent ?? "";
+const at = (iso: string) => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(iso)); };
+
+beforeEach(async () => {
+  await applyLocale("en");
+  vi.stubGlobal("fetch", fakeFetch);
+  localStorage.clear();
+  calls.length = 0;
+  session.me = { accountNumId: 7 };
+  reply = () => json({ pass: passOf("free", 3), owned: ["theme_xmas_red", "avatar_xmas_chuchu"] });
+  setXmasMode("on");
+  setOwned([]);
+  at("2026-12-26T12:00:00+08:00");
+});
+afterEach(() => { app?.unmount(); app = null; el?.remove(); vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+describe("通行證頁", () => {
+  it("沒登入不打同步", async () => {
+    session.me = null;
+    await mount();
+    expect(calls).toEqual([]);
+  });
+
+  it("10 分鐘內只同步一次，其他時候唯讀", async () => {
+    expect((await loadPass("t", "7"))?.state).toBe("ok");
+    await loadPass("t", "7");
+    expect(await loadPass("t", "7", false)).not.toBeNull();
+    vi.setSystemTime(Date.now() + 10 * 60_000);
+    await loadPass("t", "7");
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /me/pass/sync", "GET /me/pass", "POST /me/pass/sync"]);
+  });
+
+  it("免費玩家：兩排鎖著，標準卡寫每天簽到就能拿回本金", async () => {
+    await mount();
+    expect(el.querySelectorAll('[data-row="basic"][data-locked]').length).toBe(10);
+    expect(el.querySelectorAll('[data-row="plus"][data-locked]').length).toBe(10);
+    expect(el.querySelectorAll('[data-row="free"][data-locked]').length).toBe(0);
+    expect(text()).toContain("Check in every day to reach Lv5 and earn back what you paid");
+    expect(el.querySelector<HTMLAnchorElement>('[data-buy="basic"]')!.href).toContain("pass_xmas2026_basic");
+    // 數字照 Harbor 回的表：免費排總和
+    expect(text()).toContain("5,000 credits over 10 levels");
+    expect(text()).toContain("2 more stars to Lv4");
+  });
+
+  it("標準玩家：補差價升級，補發高級排已達等級的總和", async () => {
+    reply = () => json({ pass: passOf("basic", 6), owned: [] });
+    await mount();
+    expect(text()).toContain("53,000 credits for the 6 Premium levels");
+    expect(text()).toContain("45,000 credits right away");
+    const upgrade = el.querySelector<HTMLAnchorElement>('[data-buy="upgrade"]')!;
+    expect(upgrade.href).toContain("pass_xmas2026_upgrade");
+    expect(upgrade.textContent).toContain("$15");
+    expect(el.querySelector('[data-buy="basic"]')).toBeNull();
+    expect(el.querySelectorAll('[data-row="basic"][data-locked]').length).toBe(0);
+  });
+
+  it("加倍日顯示 ×2", async () => {
+    reply = () => json({ pass: passOf("free", 3, { doubleToday: true }), owned: [] });
+    await mount();
+    expect(text()).toContain("Stars count ×2 today");
+  });
+
+  it("星星在領取任務獎勵時才算，寫出停止累積的時間", async () => {
+    await mount();
+    expect(text()).toContain("Each task reward you claim adds 1 star");
+    expect(el.querySelector("[data-deadline]")?.textContent).toMatch(/12\/3[01]/);
+  });
+
+  it("Harbor 讀不到：數字寫讀不到，擁有的裝扮照列", async () => {
+    reply = () => json({ pass: null, owned: ["theme_xmas_red", "avatar_xmas_chuchu"], unavailable: true });
+    await mount();
+    expect(text()).toContain(i18n.global.t("pass.unavailable"));
+    expect(el.querySelector("[data-row]")).toBeNull();
+    const owned = [...el.querySelectorAll("[data-owned]")].map((n) => n.getAttribute("data-owned"));
+    expect(owned).toEqual(["theme_xmas_red", "avatar_xmas_chuchu"]);
+  });
+
+  it("活動窗外只顯示日期", async () => {
+    at("2026-12-31T10:00:00+08:00");
+    reply = () => json({ pass: passOf("basic", 6, { saleOpen: false }), owned: [] });
+    await mount();
+    expect(el.querySelector("[data-dates]")?.textContent).toMatch(/12\/20.+12\/30/);
+    expect(text()).not.toMatch(/days? left/);
+    expect(el.querySelector("[data-today]")).toBeNull();
+    expect(el.querySelector("[data-buy]")).toBeNull();
+  });
+
+  it("活動沒開（404）回首頁；令牌被拒寫重新登入", async () => {
+    reply = () => json({ error: "not_found" }, 404);
+    await mount();
+    expect(router.currentRoute.value.path).toBe("/");
+    app?.unmount(); el.remove(); localStorage.clear();
+    reply = () => json({ error: "pass_denied" }, 403);
+    await mount();
+    expect(text()).toContain(i18n.global.t("pass.denied"));
+  });
+});
+
+describe("升級提示", () => {
+  it("減少動態時是靜態提示，看過就收起", async () => {
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("reduce"), addEventListener() {}, removeEventListener() {} }));
+    await loadPass("t", "7");
+    expect(levelUp.value).toBe(3);
+    el = document.createElement("div");
+    document.body.append(el);
+    router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:pathMatch(.*)*", component: { template: "<p />" } }] });
+    await router.push("/");
+    app = createApp(PassLevelUp).use(router).use(i18n);
+    app.mount(el);
+    await flush();
+    const notice = el.querySelector(".pass-levelup")!;
+    expect(notice.textContent).toContain("Lv3");
+    expect(notice.classList.contains("pass-levelup--anim")).toBe(false);
+    markLevelSeen();
+    await flush();
+    expect(el.querySelector(".pass-levelup")).toBeNull();
+  });
+});
+
+it("錢包流水的通行證等級獎勵五語都有名字", async () => {
+  for (const l of ["zh-Hant", "zh-Hans", "en", "ja", "ko"]) {
+    await applyLocale(l as Parameters<typeof applyLocale>[0]);
+    expect(i18n.global.te("wallet.reason.pass")).toBe(true);
+  }
+  expect(ledgerParts([{ source: "pass", amount: 5 }, { source: "purchase", amount: 5 }], 10)?.map((r) => r.key)).toContain("wallet.reason.pass");
+});

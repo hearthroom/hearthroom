@@ -11,6 +11,12 @@ export const XMAS_2026 = {
   /** Homepage banner and Christmas mascot stay until this instant. */
   festiveEnd: '2027-01-03T04:00:00+08:00',
   yearReport: { start: '2026-12-31T04:00:00+08:00', end: '2027-01-31T04:00:00+08:00' },
+  /**
+   * Pass prices (US$) and the credits a purchase adds at once, as in Harbor's season-pass config
+   * (provider/deploy/season-pass/xmas2026.json): Harbor's pass response carries no prices. Per-level credits
+   * always come from Harbor's rows. Change both together.
+   */
+  tiers: { basic: { usd: 5, credits: 15000 }, plus: { usd: 20, credits: 60000 }, upgrade: { usd: 15, credits: 45000 } },
 } as const;
 
 /** Pass badges: t1–t3 follow the basic row level, t4–t5 the plus row level, as Harbor reports them. */

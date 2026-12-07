@@ -14,6 +14,7 @@ const NAME: Record<string, string> = {
   purchase: "wallet.source.purchase",
   plan_daily: "wallet.reason.planDaily",
   plan_bonus: "wallet.reason.planBonus",
+  pass: "wallet.reason.pass",
   checkin: "wallet.reason.checkin",
   task: "wallet.reason.task",
   newcomer: "wallet.reason.newcomer",
@@ -26,7 +27,7 @@ const NAME: Record<string, string> = {
 };
 const OTHER = "wallet.source.other";
 /** 同額時的固定順序（ui.md §3.4），其他來源永遠最後 */
-const ORDER = ["purchase", "plan_daily", "plan_bonus", "checkin", "task", "newcomer", "referral", "signup", "campaign", "grant", "redeem", "rebate"].map((s) => NAME[s]!).concat(OTHER);
+const ORDER = ["purchase", "plan_daily", "plan_bonus", "pass", "checkin", "task", "newcomer", "referral", "signup", "campaign", "grant", "redeem", "rebate"].map((s) => NAME[s]!).concat(OTHER);
 
 export function ledgerParts(parts: readonly LedgerPart[] | undefined, total: number): LedgerPartRow[] | null {
   if (!parts?.length) return null;
