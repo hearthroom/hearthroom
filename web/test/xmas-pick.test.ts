@@ -74,6 +74,20 @@ it("results phase with nothing skipped, and an empty live list guides instead of
   expect(host.textContent).toContain("有了熱度，就會排在這裡");
 });
 
+it("preview: only a preview member (admin or internal account) loads it, signed in", async () => {
+  setXmasMode("preview");
+  session.me = { id: "member" };
+  setOwned([], false);
+  await mount();
+  expect(fetchMock).not.toHaveBeenCalled();
+  app!.unmount(); host.remove();
+  setOwned([], true);
+  body = { phase: "live", items: [{ rank: 1, card: card(100001) }] };
+  await mount();
+  expect((fetchMock.mock.calls[0]![1]!.headers as Record<string, string>).Authorization).toBe("Bearer test");
+  expect(host.querySelector("h2")?.textContent).toBe("聖誕精選");
+});
+
 it("hidden after the showcase ends, and only on the board's first page", async () => {
   setXmasMode("on");
   vi.setSystemTime(new Date("2027-01-15T04:00:00+08:00"));

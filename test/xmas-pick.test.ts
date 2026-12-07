@@ -92,10 +92,28 @@ it('does not settle while the switch is off or in preview, nor before every entr
   await rankMaintenance(on, SETTLE);
   expect(await env.DB.prepare("SELECT value FROM ops_metrics WHERE metric='rank_settlement' AND operation='pick' AND outcome='pending'").first('value')).toBe(1);
   rankTransport.heats = async (_env, windows) => windows.map(w => ({ ...w, heat: 1, complete: true }));
+  const held = () => env.DB.prepare("SELECT value FROM ops_metrics WHERE metric='rank_settlement' AND operation='pick' AND outcome='held'").first('value');
+  await rankMaintenance({ ...env, XMAS2026: 'off' } as Env, SETTLE - 1);
+  expect(await held()).toBeNull();
   await rankMaintenance({ ...env, XMAS2026: 'off' } as Env, SETTLE);
   await rankMaintenance({ ...env, XMAS2026: 'preview' } as Env, SETTLE);
   expect(await awards()).toEqual([]);
-  expect(await env.DB.prepare('SELECT COUNT(*) n FROM event_pick_settlements').first('n')).toBe(0);
+  // Due but held by the switch: visible, not silent.
+  expect(await held()).toBe(2);
+  // Once on, it settles; a settled cohort is no longer reported as held.
+  await rankMaintenance(on, SETTLE);
+  expect(await env.DB.prepare('SELECT COUNT(*) n FROM event_pick_settlements').first('n')).toBe(1);
+  await rankMaintenance({ ...env, XMAS2026: 'off' } as Env, SETTLE + 60_000);
+  expect(await held()).toBe(2);
+});
+
+it('pays the full table even with fewer than ten entrants', async () => {
+  await card(100001, START, 300);
+  await card(100002, START + 1, 200);
+  await card(100003, START + 2, 100);
+  await card(100004, START + 3, 0);
+  await rankMaintenance(on, SETTLE);
+  expect((await awards()).map(a => [a.card_id, a.rank, a.amount])).toEqual([[100001, 1, 50000], [100002, 2, 25000], [100003, 3, 25000]]);
 });
 
 it('grants the badge and looks when a winner links a community account later', async () => {

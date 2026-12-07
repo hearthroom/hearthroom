@@ -63,8 +63,9 @@ const skipped = computed(() => !!pick.value?.items.some((item, i) => item.rank !
 <style scoped>
 .xmas-pick { margin-bottom: var(--s-5); }
 .xmas-pick__head { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; }
-.xmas-pick__title { margin: 0; font-size: 17px; font-weight: 700; }
-.xmas-pick__rule { margin: var(--s-1) 0 var(--s-3); font-size: 14px; }
+/* 字級跟頁面本文同一套（body），不另訂數字：這個網站沒有字級 token */
+.xmas-pick__title { margin: 0; font-size: inherit; font-weight: 700; }
+.xmas-pick__rule { margin: var(--s-1) 0 var(--s-3); }
 /* 一排橫捲，每張跟下面榜單的一欄一樣寬（--board-columns 由首頁給） */
 .xmas-pick__rail {
   --cols: var(--board-columns, 2);

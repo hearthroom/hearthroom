@@ -30,6 +30,57 @@ export const rankTransport={
   if(!r.ok)throw new Error('rank_payment_pending');const result=await r.json<{key:string;accountNo:number;amount:number;poolKey?:string}>();if(result.poolKey!=='leaderboard')throw new Error('rank_payment_wrong_pool');return result;
  }
 };
+/** Stores fetched window scores; the extended Nov 20 day window appends its own conflict rule. */
+const SCORE_INSERT=`INSERT OR IGNORE INTO rank_window_scores(card_id,window,from_at,to_at,heat,scored_at,excluded)
+      SELECT json_extract(value,'$.id'),?,json_extract(value,'$.from'),json_extract(value,'$.to'),json_extract(value,'$.heat'),?,json_extract(value,'$.excluded') FROM json_each(?)`;
+export type ScoreRequest={r:{id:number;published_at:number};to:number;expected:RequestWindow};
+export type WindowScore={id:number;from:number;to:number;heat:number;excluded:0|1};
+/**
+ * Fetches heat for windows that have no stored score: 200 per request, one request per budget unit (spent even when
+ * the request fails), each chunk stored before the next request. Throws when any window is incomplete. An answer
+ * without the requested formula (a Provider before heat v2) is not a score for that window; an unavailable window
+ * scores 0 and is excluded.
+ */
+export async function fetchWindowScores(env:Env,window:string,now:number,missing:ScoreRequest[],budget:{left:number},onScore:(score:WindowScore)=>void,store?:(payload:string)=>Promise<unknown>):Promise<void>{
+ const same=(a:RequestWindow,e:RequestWindow)=>a.roleId===e.roleId&&Date.parse(a.from)===Date.parse(e.from)&&Date.parse(a.to)===Date.parse(e.to)&&a.formula===e.formula;
+ for(let i=0;i<missing.length&&budget.left>0;i+=200){
+  budget.left--;const chunk=missing.slice(i,i+200),scores=await rankTransport.heats(env,chunk.map(c=>c.expected));
+  const completed:WindowScore[]=[];
+  for(const {r,to,expected}of chunk){
+   const score=scores.find(s=>same(s,expected));
+   let result:WindowScore;
+   if(!score&&scores.unavailable?.some(w=>same(w,expected)))result={id:r.id,from:r.published_at,to,heat:0,excluded:1};
+   else if(score?.complete!==true||!Number.isSafeInteger(score.heat)||score.heat<0)throw new Error('rank_incomplete');
+   else result={id:r.id,from:r.published_at,to,heat:score.heat,excluded:0};
+   completed.push(result);onScore(result);
+  }
+  const payload=JSON.stringify(completed);
+  await (store?store(payload):env.DB.prepare(SCORE_INSERT).bind(window,now,payload).run());
+ }
+}
+type PayableAward={id:string;account_no:number;amount:number;attempted_at:number|null};
+/**
+ * Pays one award table's pending rows through the leaderboard pool with the dedicated service bearer: claim with
+ * backoff (one row, one attempt per tick), durable payment key, recipient and amount echoed back, paid only then.
+ * `payable` narrows both the pick and the claim (rank holds).
+ */
+export async function payPendingAwards<R extends PayableAward>(env:Env,now:number,award:{table:'rank_awards'|'annual_awards'|'event_pick_awards';columns:string;payable?:string;order:string;limit:number;payment:(row:R)=>Pick<Payment,'key'|'campaignRef'|'contentRef'>}):Promise<void>{
+ const {table,payable=''}=award;
+ const rows=(await env.DB.prepare(`SELECT ${award.columns} FROM ${table} WHERE status='pending'${payable}
+  AND (attempted_at IS NULL OR attempted_at+MIN(3600000,60000*(1<<MIN(MAX(attempts-1,0),6)))<=?) ORDER BY ${award.order} LIMIT ${award.limit}`).bind(now).all<R>()).results;
+ if(!rows.length)return;
+ let token:string;try{token=await cardRewardTransport.token(env)}catch{await bumpOp(env.DB,'rank_settlement','payout','pending');return;}
+ for(const row of rows){
+  const claim=await env.DB.prepare(`UPDATE ${table} SET attempts=attempts+1,attempted_at=? WHERE id=? AND status='pending'${payable} AND attempted_at IS ?`).bind(now,row.id,row.attempted_at).run();if(!claim.meta.changes)continue;
+  try{
+   const {key,campaignRef,contentRef}=award.payment(row);
+   const paid=await rankTransport.pay(env,token,{key,accountNo:row.account_no,amount:row.amount,campaignRef,contentRef});
+   if(paid.key!==key||paid.accountNo!==row.account_no||paid.amount!==row.amount)throw new Error('award_payment_mismatch');
+   const saved=await env.DB.prepare(`UPDATE ${table} SET status='paid',paid_at=? WHERE id=? AND status='pending'`).bind(now,row.id).run();
+   if(saved.meta.changes)await bumpOp(env.DB,'rank_settlement','payout','success');
+  }catch{await bumpOp(env.DB,'rank_settlement','payout','pending');}
+ }
+}
 /** Persist original first publication; re-review never updates an existing row. */
 async function capturePublications(env:Env,now:number){
  const first="(SELECT MIN(COALESCE((SELECT x.original_decided_at FROM review_corrections x WHERE x.submission_id=s.id AND x.state='complete'),s.decided_at)) FROM review_submissions s WHERE s.card_id=c.id AND s.kind='first' AND (s.status='approved' OR EXISTS(SELECT 1 FROM review_corrections x WHERE x.submission_id=s.id AND x.state='complete')))";
@@ -167,7 +218,7 @@ async function readScoreExposureHistory(env: Env, now: number) {
 }
 export async function rankMaintenance(env:Env,now=Date.now(),heatBatchBudget=10):Promise<void>{
  await linkUnassignedHonors(env);
- let remaining=Math.max(1,Math.min(10,Math.trunc(heatBatchBudget)));
+ const budget={left:Math.max(1,Math.min(10,Math.trunc(heatBatchBudget)))};
  await capturePublications(env,now);
  // Without the original date we cannot even know which cohort is incomplete.
  // Hold rather than silently dropping an otherwise eligible entrant.
@@ -262,26 +313,9 @@ export async function rankMaintenance(env:Env,now=Date.now(),heatBatchBudget=10)
     await bumpOp(env.DB,'rank_settlement',window,'pending');continue;
    }
    try{
-    for(let i=0;i<missing.length&&remaining>0;i+=200){
-     remaining--;const chunk=missing.slice(i,i+200),scores=await rankTransport.heats(env,chunk.map(c=>c.expected));
-     const completed=[];
-     for(const {r,to,expected}of chunk){
-      // An answer without the requested formula (a Provider before heat v2) is not a score for this window.
-      const score=scores.find(s=>s.roleId===expected.roleId&&Date.parse(s.from)===Date.parse(expected.from)&&Date.parse(s.to)===Date.parse(expected.to)&&s.formula===expected.formula);
-      const unavailable=scores.unavailable?.some(w=>w.roleId===expected.roleId&&Date.parse(w.from)===Date.parse(expected.from)&&Date.parse(w.to)===Date.parse(expected.to)&&w.formula===expected.formula);
-      if(!score&&unavailable){completed.push({id:r.id,from:r.published_at,to,heat:0,excluded:1});scoresByCard.set(r.id,0);excluded.add(r.id);continue;}
-      if(score?.complete!==true||!Number.isSafeInteger(score.heat)||score.heat<0)throw new Error('rank_incomplete');
-      completed.push({id:r.id,from:r.published_at,to,heat:score.heat,excluded:0});scoresByCard.set(r.id,score.heat);
-     }
-     const insert=`INSERT OR IGNORE INTO rank_window_scores(card_id,window,from_at,to_at,heat,scored_at,excluded)
-      SELECT json_extract(value,'$.id'),?,json_extract(value,'$.from'),json_extract(value,'$.to'),json_extract(value,'$.heat'),?,json_extract(value,'$.excluded') FROM json_each(?)`;
-     const payload=JSON.stringify(completed);
-     if(extended){
-      await env.DB.prepare(`${insert} WHERE NOT EXISTS(SELECT 1 FROM rank_settlements WHERE window=? AND period=? AND zone IN ('clean','all'))
+    await fetchWindowScores(env,window,now,missing,budget,s=>{scoresByCard.set(s.id,s.heat);if(s.excluded)excluded.add(s.id);},extended?payload=>env.DB.prepare(`${SCORE_INSERT} WHERE NOT EXISTS(SELECT 1 FROM rank_settlements WHERE window=? AND period=? AND zone IN ('clean','all'))
        ON CONFLICT(card_id,window) DO UPDATE SET from_at=excluded.from_at,to_at=excluded.to_at,heat=excluded.heat,scored_at=excluded.scored_at,excluded=excluded.excluded
-       WHERE rank_window_scores.from_at<>excluded.from_at OR rank_window_scores.to_at<>excluded.to_at`).bind(window,now,payload,window,period).run();
-     }else await env.DB.prepare(insert).bind(window,now,payload).run();
-    }
+       WHERE rank_window_scores.from_at<>excluded.from_at OR rank_window_scores.to_at<>excluded.to_at`).bind(window,now,payload,window,period).run():undefined);
     if(extended&&missing.length)await readScores();
    }catch{await bumpOp(env.DB,'rank_settlement',window,'pending');continue;}
    if(scoresByCard.size!==entries.length){await bumpOp(env.DB,'rank_settlement',window,'pending');continue;}
@@ -340,18 +374,8 @@ export async function rankPaymentMaintenance(env:Env,now=Date.now()):Promise<voi
  if(env.RANK_PRE_LAUNCH_PAYOUTS_ENABLED==='true')await releaseHeldRankPayouts(env,now);
  await annualPaymentMaintenance(env,now);
  await xmasPickPaymentMaintenance(env,now);
- const rows=(await env.DB.prepare(`SELECT id,account_no,amount,card_id,zone,window,period,attempted_at FROM rank_awards WHERE status='pending' AND payout_hold=0
-  AND (attempted_at IS NULL OR attempted_at+MIN(3600000,60000*(1<<MIN(MAX(attempts-1,0),6)))<=?) ORDER BY attempted_at IS NOT NULL,attempted_at,awarded_at,id LIMIT 5`).bind(now)
-  .all<{id:string;account_no:number;amount:number;card_id:number;zone:string;window:string;period:string;attempted_at:number|null}>()).results;
- if(!rows.length)return;
- let token:string;try{token=await cardRewardTransport.token(env)}catch{await bumpOp(env.DB,'rank_settlement','payout','pending');return;}
- for(const row of rows){
-  const claim=await env.DB.prepare("UPDATE rank_awards SET attempts=attempts+1,attempted_at=? WHERE id=? AND status='pending' AND payout_hold=0 AND attempted_at IS ?").bind(now,row.id,row.attempted_at).run();if(!claim.meta.changes)continue;
-  try{
-   const paid=await rankTransport.pay(env,token,{key:row.id,accountNo:row.account_no,amount:row.amount,campaignRef:`rank:${row.zone}:${row.window}:${row.period}`,contentRef:String(row.card_id)});
-   if(paid.key!==row.id||paid.accountNo!==row.account_no||paid.amount!==row.amount)throw new Error('rank_payment_mismatch');
-   const saved=await env.DB.prepare("UPDATE rank_awards SET status='paid',paid_at=? WHERE id=? AND status='pending'").bind(now,row.id).run();
-   if(saved.meta.changes)await bumpOp(env.DB,'rank_settlement','payout','success');
-  }catch{await bumpOp(env.DB,'rank_settlement','payout','pending');}
- }
+ await payPendingAwards<{id:string;account_no:number;amount:number;card_id:number;zone:string;window:string;period:string;attempted_at:number|null}>(env,now,{
+  table:'rank_awards',columns:'id,account_no,amount,card_id,zone,window,period,attempted_at',payable:' AND payout_hold=0',order:'attempted_at IS NOT NULL,attempted_at,awarded_at,id',limit:5,
+  payment:row=>({key:row.id,campaignRef:`rank:${row.zone}:${row.window}:${row.period}`,contentRef:String(row.card_id)}),
+ });
 }

@@ -93,9 +93,10 @@ export function rankScoreWindow(publishedAt: number, window: RankWindow, nov20Ex
   return { to, due: Math.max(cohort.due, to), extended: to > base };
 }
 export interface RankEntrant {id:number;heat:number;talkNum:number;registeredAt:number;adult:boolean}
-export function rankCohort<T extends RankEntrant>(cards:T[],zone:RankZone):(T&{rank:number;band:RankBand})[] {
+/** Boards award only 1st when fewer than 10 cards have heat; a caller with its own table passes `top`. */
+export function rankCohort<T extends RankEntrant>(cards:T[],zone:RankZone,top?:number):(T&{rank:number;band:RankBand})[] {
  const entrants=cards.filter(c=>c.heat>0&&(zone==='all'||!c.adult));
- const limit=entrants.length<10?1:10;
+ const limit=top??(entrants.length<10?1:10);
  return entrants.filter(c=>c.heat>0).sort((a,b)=>b.heat-a.heat||b.talkNum-a.talkNum||b.registeredAt-a.registeredAt||b.id-a.id)
   .slice(0,limit).map((c,i)=>({...c,rank:i+1,band:i===0?1:i<3?3:10}));
 }

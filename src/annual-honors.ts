@@ -4,7 +4,6 @@ import {ANNUAL_CROWN_REWARD,ANNUAL_FIRST_YEAR,ANNUAL_POINTS,ANNUAL_TOP,annualBad
 import {cohortOf,RANK_WINDOWS} from './rank-settlement';
 import {periodOf} from './rank-awards';
 import {bumpOp} from './ops-metrics';
-import {cardRewardTransport} from './card-reward-service';
 
 export interface AnnualRow extends AnnualStanding {memberId:string|null;accountNo:number;reachedAt:number}
 type AwardRow={member_id:string|null;account_no:number;window:'day'|'week'|'month';band:1|3|10;awarded_at:number;handle:string|null;display_name:string|null;avatar_url:string|null;author_name:string|null;author_avatar:string|null};
@@ -90,20 +89,9 @@ export async function annualMaintenance(env:Env,now:number,published:{published_
 
 /** 年冠獎金走榜單獎池，鍵固定（annual-<zone>-<year>），重試只會入帳一次。 */
 export async function annualPaymentMaintenance(env:Env,now=Date.now()):Promise<void>{
- const rows=(await env.DB.prepare(`SELECT id,year,zone,account_no,amount,attempted_at FROM annual_awards WHERE status='pending'
-  AND (attempted_at IS NULL OR attempted_at+MIN(3600000,60000*(1<<MIN(MAX(attempts-1,0),6)))<=?) ORDER BY attempted_at IS NOT NULL,attempted_at,id LIMIT 2`).bind(now)
-  .all<{id:string;year:number;zone:RankZone;account_no:number;amount:number;attempted_at:number|null}>()).results;
- if(!rows.length)return;
- const {rankTransport}=await import('./rank-maintenance');
- let token:string;try{token=await cardRewardTransport.token(env)}catch{await bumpOp(env.DB,'rank_settlement','payout','pending');return;}
- for(const row of rows){
-  const claim=await env.DB.prepare("UPDATE annual_awards SET attempts=attempts+1,attempted_at=? WHERE id=? AND status='pending' AND attempted_at IS ?").bind(now,row.id,row.attempted_at).run();if(!claim.meta.changes)continue;
-  const key=`annual-${row.zone}-${row.year}`;
-  try{
-   const paid=await rankTransport.pay(env,token,{key,accountNo:row.account_no,amount:row.amount,campaignRef:`annual:${row.zone}:${row.year}`,contentRef:`year:${row.year}`});
-   if(paid.key!==key||paid.accountNo!==row.account_no||paid.amount!==row.amount)throw new Error('annual_payment_mismatch');
-   const saved=await env.DB.prepare("UPDATE annual_awards SET status='paid',paid_at=? WHERE id=? AND status='pending'").bind(now,row.id).run();
-   if(saved.meta.changes)await bumpOp(env.DB,'rank_settlement','payout','success');
-  }catch{await bumpOp(env.DB,'rank_settlement','payout','pending');}
- }
+ const {payPendingAwards}=await import('./rank-maintenance');
+ await payPendingAwards<{id:string;year:number;zone:RankZone;account_no:number;amount:number;attempted_at:number|null}>(env,now,{
+  table:'annual_awards',columns:'id,year,zone,account_no,amount,attempted_at',order:'attempted_at IS NOT NULL,attempted_at,id',limit:2,
+  payment:row=>({key:`annual-${row.zone}-${row.year}`,campaignRef:`annual:${row.zone}:${row.year}`,contentRef:`year:${row.year}`}),
+ });
 }
