@@ -152,7 +152,10 @@ it('the owner reads their own worn look even with public appearance off; others 
   const res = await read(bearer('player'));
   expect(res.status).toBe(200);
   expect(res.headers.get('Cache-Control')).toBe('private, no-store');
-  expect(await res.json()).toMatchObject({ frame: 'frame_xmas_ruby_a', tag: 'tag_xmas_star' });
+  const body = await res.json<{ owned: string[] }>();
+  expect(body).toMatchObject({ frame: 'frame_xmas_ruby_a', tag: 'tag_xmas_star' });
+  // The owned list rides along so the web can offer owned site themes even when XMAS2026 is off.
+  expect([...body.owned].sort()).toEqual(['frame_xmas_ruby_a', 'tag_xmas_star']);
   expect((await publicCommunityView(config(), member)).appearance).toBeUndefined();
   expect((await read({})).status).toBe(401);
 });

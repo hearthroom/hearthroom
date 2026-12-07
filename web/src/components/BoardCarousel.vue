@@ -3,7 +3,8 @@
  * 首頁看板頂端的輪播：推薦到首頁的活動在前，原本的蘇綺（插槽，內容不動）固定排最後。
  * 一開始停在第一個活動：活動比歡迎卡重要（owner 2026-10-17：分享季 → 創作季 → 蘇綺卡）。
  * 分享季排第一張是刻意的：使用者先看到它才會去分享，越往後看效果越少（owner 2026-11-04：先看分享季，再看創作季，最後看榜單有獎）。
- * 順序：活動 → 限時公告 → 置頂文章 → 蘇綺。
+ * 順序：聖誕季 → 活動 → 限時公告 → 置頂文章 → 蘇綺。
+ * 聖誕季這一張所有人都有（不看擁有主題），XMAS2026 開著、收起時間之前才出現；套著聖誕主題時換成那一套的主視覺。
  *
  * 活動從公開列表挑：推薦到首頁、進行中或即將開始，照活動設定的排序值，最多三個（featuredCampaigns）。
  * 一個都沒有就只畫插槽，外層全部 display: contents，跟沒有輪播時一模一樣；活動的程式碼等首頁畫好才下載。
@@ -30,6 +31,8 @@ import type { CampaignSummary } from "@/lib/campaign";
 import { track } from "@/lib/track";
 import { activeAnnouncements, HOME_ANNOUNCEMENTS } from "@/lib/home-announcements";
 import { useLocalePath } from "@/lib/use-locale";
+import { festiveOn, useAppearance } from "@/lib/appearance";
+import { XMAS_2026 } from "../../../shared/xmas-2026";
 
 const props = defineProps<{ hero: boolean; campaigns: boolean; tourHero?: boolean }>();
 const { t } = useI18n();
@@ -86,11 +89,20 @@ const postPath = ref("");
 
 /** 限時公告：和活動同一個開關（看板以外的列表不放），活動讀不到也照樣出現 */
 const notices = computed(() => props.campaigns ? activeAnnouncements(HOME_ANNOUNCEMENTS, Date.now(), locale.value) : []);
+const { skin } = useAppearance();
+const SALE = { start: Date.parse(XMAS_2026.sale.start), end: Date.parse(XMAS_2026.sale.end) };
+/** 聖誕季：期間只到月日，台北時間；一天從 04:00 算起，結束時刻往前推一天才是最後一個營業日 */
+const xmasSlide = computed(() => {
+  if (!props.campaigns || !festiveOn()) return [];
+  const now = Date.now(), title = t("xmas.banner.title");
+  const period = new Intl.DateTimeFormat(locale.value, { month: "numeric", day: "numeric", timeZone: "Asia/Taipei" }).formatRange(SALE.start, SALE.end - 86_400_000);
+  return [{ slug: "xmas2026", to: "/pass", phase: now < SALE.start ? "upcoming" as const : now < SALE.end ? "open" as const : "ended" as const, bannerUrl: `/skins/xmas/${skin.value ?? "red"}/kv.webp`, poster: undefined, title, parts: [title], period }];
+});
 const slides = computed(() => {
   const m = lib.value;
   const noticeSlides = notices.value.map((n) => { const alt = t(`announcement.${n.id}.alt`); return { slug: `notice:${n.id}`, to: n.path, phase: "open" as const, bannerUrl: null, poster: { url: n.src, alt }, title: alt, parts: [alt], period: "" }; });
-  if (!m || !props.campaigns) return noticeSlides;
-  return [...featured.value.map((c) => {
+  if (!m || !props.campaigns) return [...xmasSlide.value, ...noticeSlides];
+  return [...xmasSlide.value, ...featured.value.map((c) => {
     const title = m.localized(c.title, locale.value) || c.slug;
     return { slug: c.slug, to: `/campaign/${c.slug}`, phase: c.phase, bannerUrl: c.bannerUrl, poster: c.posterUrls?.[locale.value], title, parts: titleParts(title), period: m.formatShortPeriod(c, locale.value) };
   }), ...noticeSlides];

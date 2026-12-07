@@ -183,10 +183,11 @@ app.post('/v1/me/community/badges/manage/awards',async c=>{
 app.get('/v1/community/members/:handle/badges',async c=>{
  c.header('Cache-Control','no-store');const member=await memberByHandle(c.env.DB,c.req.param('handle'));if(!member)throw new HttpError(404,'community_member_missing');return c.json(await badgeCollection(c.env,member,true));
 });
-/** 本人戴著的外觀（公開開關關著也照戴）：頂欄自己的頭像用，比整份社群檢視輕 */
-app.get("/v1/me/community/appearance", async c =>
-  c.json((await ownAppearance(c.env, (await requireMember(c)).id)).effective),
-);
+/** 本人戴著的外觀（公開開關關著也照戴）：頂欄自己的頭像用，比整份社群檢視輕。owned 給網頁列出擁有的網站主題（不看 XMAS2026 開關） */
+app.get("/v1/me/community/appearance", async c => {
+  const view = await ownAppearance(c.env, (await requireMember(c)).id);
+  return c.json({ ...view.effective, owned: view.owned });
+});
 app.patch("/v1/me/community/appearance", async c => {
   enabled(c.env);
   const member = await requireMember(c);

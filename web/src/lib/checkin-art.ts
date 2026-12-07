@@ -7,6 +7,7 @@
  * 白天的「開心抱金幣」沿用活動頁的 pose-got-points。寢物語是 22:00–06:00。
  */
 import { isNight } from "./mascot-home";
+import { festiveOn } from "./appearance";
 
 export type CheckinPose = "carry" | "miss" | "cheer" | "coins" | "wave";
 export type BoxKind = "day" | "day3" | "day7" | "milestone";
@@ -38,7 +39,10 @@ export function boxKindOf(chest: string): BoxKind {
   return "day";
 }
 export const boxLayer = (kind: BoxKind, layer: "body" | "interior" | "lid"): string => `${DIR}/box-${kind}-${layer}.webp`;
-export const boxThumb = (kind: BoxKind): string => `${DIR}/box-${kind}-64.webp`;
+/** 聖誕季（XMAS2026 開著、收起之前）所有人的寶箱都換成禮盒，不看擁有主題 */
+export const XMAS_GIFT = "/skins/xmas/gift.webp";
+export const festiveGift = (): string | null => (festiveOn() ? XMAS_GIFT : null);
+export const boxThumb = (kind: BoxKind): string => festiveGift() ?? `${DIR}/box-${kind}-64.webp`;
 export const NEWCOMER_BADGE = `${DIR}/badge-newcomer-96.webp`;
 
 /** 白天捧箱畫布的寬高比；舞台與 Hero 的蘇綺方框都用它，寶箱分層與手指層才對得上。 */
@@ -70,7 +74,7 @@ export function preloadPoses(kinds: BoxKind[] = ["day"], now = new Date()): Prom
   const urls = [
     ...(["carry", "miss", "cheer", "coins"] as const).map((p) => poseUrl(p, now)),
     fingersUrl(now),
-    ...kinds.flatMap((k) => (["body", "interior", "lid"] as const).map((l) => boxLayer(k, l))),
+    ...(festiveGift() ? [XMAS_GIFT] : kinds.flatMap((k) => (["body", "interior", "lid"] as const).map((l) => boxLayer(k, l)))),
   ];
   return Promise.all(urls.map((src) => new Promise<void>((done) => {
     const img = new Image();

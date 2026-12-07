@@ -261,6 +261,8 @@ function frame(now: number) {
     fired.result = true;
     playStop(stopSoundOf(r));
     buzz(r.track.tier >= 5 ? [40, 50, 40, 50, 120] : 25);
+    // 套著有動效的聖誕主題時撒一陣彩紙（SkinFx 在聽；沒掛就沒人接）
+    if (!r.reduced) dispatchEvent(new CustomEvent("skin:burst", { detail: { x: innerWidth / 2, y: innerHeight * 0.42 } }));
     done.value = [...done.value, idx.value];
     void nextTick(() => { mainBtn.value?.focus(); measureResult(); });
   }

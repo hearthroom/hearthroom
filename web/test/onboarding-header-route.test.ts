@@ -10,7 +10,7 @@ vi.mock("../src/lib/session", async () => { const { reactive } = await import("v
 vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "board", setSurface: () => {} }));
 vi.mock("../src/lib/notifications", () => ({ useNotifications: () => ({ refresh: async () => {} }) }));
 vi.mock("../src/lib/review", () => ({ useReviewer: () => ({ refresh: async () => {} }) }));
-vi.mock("../src/lib/appearance", () => ({ useAppearance: () => ({ init: () => {} }) }));
+vi.mock("../src/lib/appearance", () => ({ useAppearance: () => ({ init: () => {}, skin: null, fx: false }), setOwned: () => {}, setPassPreview: () => {}, setXmasMode: () => {} }));
 vi.mock("../src/lib/updates", () => ({ useUpdates: () => ({ load: async () => {}, visited: () => {} }) }));
 vi.mock("../src/lib/share-ref", () => ({ watchShareRefBinding: () => {}, watchCampaignShareBinding: () => {}, campaignShareFromQuery: () => null }));
 vi.mock("../src/lib/community", () => ({ communityRequest: async () => ({ invite: null }) }));

@@ -1,5 +1,6 @@
 @import "./tokens.css";
 @import "./themes.css";
+@import "./skins.css";
 
 *, *::before, *::after { box-sizing: border-box; }
 

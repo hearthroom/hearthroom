@@ -11,6 +11,8 @@ import { stageAvailable } from "@stage-site";
  *   - 提筆寫新卡：自己最近的一張卡接著寫，或另起一張；這家供應商不能寫卡就不出
  * 她說的話要跟畫面一致：說「這幾個」就列出那幾個，擲骰子只出一張。
  * 配色跟著場景（白天淺底深字、晚上深底淺字），不吃站台主題。
+ * 套著聖誕主題時場景換成那一套的主視覺，深底淺字、遮罩用主題的顏色；
+ * 聖誕季（XMAS2026 開著、收起之前）所有人看到的蘇綺都換成聖誕裝（docs/design/hearthroom-mascot；圖待 owner 過目）。
  */
 import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -31,6 +33,7 @@ import CoverImg from "@/components/CoverImg.vue";
 import { useCheckin, useCheckinFreshOnShow } from "@/lib/checkin-store";
 import { newcomerView } from "@/lib/checkin";
 import { signedInHint } from "@/lib/signin-hint";
+import { festiveOn, useAppearance } from "@/lib/appearance";
 
 const emit = defineEmits<{ discover: [] }>();
 const session = useSession();
@@ -57,7 +60,9 @@ const now = new Date();
 const slot = slotOf(now);
 const night = isNight(now);
 const scene = sceneOf(now);
-const dark = scene.night;
+const { skin } = useAppearance();
+const dark = computed(() => scene.night || !!skin.value);
+const sceneSrc = computed(() => skin.value ? `/skins/xmas/${skin.value}/kv.webp` : `/mascot/home/scene-${scene.id}.webp`);
 
 const chats = ref<ConversationSummary[] | null>(null);
 const intent = ref<HomeIntent>("discover");
@@ -80,7 +85,7 @@ const name = computed(() => session.me?.nickName?.trim() || t("mascot.home.you")
 const greeting = computed(() => t(`mascot.home.greet.${greetingOf(now)}`, { name: name.value }));
 const label = (k: HomeIntent) => k === "resume" ? t(`mascot.home.intent.resume.${night ? "night" : "day"}`) : t(`mascot.home.intent.${k}`);
 /** 骰子沒擲到（榜上沒卡或讀不到）時換成撲空的那張，話跟表情對得上 */
-const pose = computed(() => `/mascot/home/pose-${intent.value === "roll" && (rollState.value === "empty" || rollState.value === "failed") ? "fail" : poseOf(intent.value, now)}.webp`);
+const pose = computed(() => festiveOn() ? "/skins/xmas/suki.webp" : `/mascot/home/pose-${intent.value === "roll" && (rollState.value === "empty" || rollState.value === "failed") ? "fail" : poseOf(intent.value, now)}.webp`);
 
 const line = computed(() => {
   switch (intent.value) {
@@ -186,9 +191,9 @@ watch(() => session.me?.accountNumId, (now, before) => { if (before !== undefine
 </script>
 
 <template>
-  <section ref="root" class="home" :class="{ 'home--dark': dark }" :style="holdStyle" :aria-label="$t('mascot.name')" data-pet-stays>
+  <section ref="root" class="home" :class="{ 'home--dark': dark, [`home--skin home--skin-${skin}`]: !!skin }" :style="holdStyle" :aria-label="$t('mascot.name')" data-pet-stays>
     <!-- data-pet-stays：首頁面板在的時候桌寵也不躲（owner 2026-10-13，見 pet/suki-art.ts） -->
-    <img class="home__scene" :src="`/mascot/home/scene-${scene.id}.webp`" alt="" decoding="async" />
+    <img class="home__scene" :src="sceneSrc" alt="" decoding="async" />
     <div class="home__veil" aria-hidden="true" />
 
     <div class="home__lead">
@@ -265,7 +270,18 @@ watch(() => session.me?.accountNumId, (now, before) => { if (before !== undefine
   --veil: linear-gradient(90deg, rgba(8, 16, 44, 0.86) 0%, rgba(8, 16, 44, 0.66) 32%, rgba(8, 16, 44, 0) 46%);
   background: #141a33;
 }
+/* 聖誕主題：遮罩與字色用主題的（styles/skins.css 的 --skin-veil），主視覺各套的取景不同 */
+.home--skin {
+  --fg: #fff6ec; --sub: rgba(255, 246, 236, 0.78); --chip: rgba(255, 255, 255, 0.15); --chip-on: var(--accent-btn); --chip-on-fg: var(--on-accent);
+  --veil: var(--skin-veil); background: var(--surface); box-shadow: 0 0 0 1px var(--line-strong);
+}
 .home__scene { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; object-position: 70% 50%; }
+.home--skin-red .home__scene { object-position: 100% 50%; }
+.home--skin-night .home__scene { object-position: 50% 36%; }
+.home--skin-warm .home__scene { object-position: 50% 20%; }
+:root.fx-on .home--skin .home__scene { animation: home-kv-zoom 18s ease-in-out infinite alternate; }
+@keyframes home-kv-zoom { from { transform: scale(1); } to { transform: scale(1.1); } }
+@media (prefers-reduced-motion: reduce) { :root.fx-on .home--skin .home__scene { animation: none; } }
 .home__veil { position: absolute; inset: 0; z-index: -1; background: var(--veil); }
 
 .home__lead { position: absolute; left: 3.5%; top: 50%; transform: translateY(-50%); width: min(360px, 34%); display: grid; gap: var(--s-3); }
@@ -341,6 +357,7 @@ watch(() => session.me?.accountNumId, (now, before) => { if (before !== undefine
 @media (max-width: 760px) {
   .home { height: auto; padding: 12px; display: flex; flex-direction: column; gap: var(--s-2); }
   .home--dark .home__veil { background: linear-gradient(180deg, rgba(8, 16, 44, 0.7), rgba(8, 16, 44, 0.35)); }
+  .home--skin .home__veil { background: var(--skin-veil-m); }
   .home:not(.home--dark) .home__veil { background: linear-gradient(180deg, rgba(255, 247, 242, 0.86), rgba(255, 247, 242, 0.5)); }
   .home__lead { display: contents; }
   .home__greet, .home__ask { display: none; }

@@ -44,7 +44,7 @@ export async function ownAppearance(env:Env, member:string) {
  const before=pref&&stored(pref);
  const emptied=before?FIELDS.filter(f=>before[f]!==view.preferences[f]):[];
  if(emptied.length)await env.DB.batch(emptied.map(f=>env.DB.prepare(`UPDATE community_appearance_preferences SET ${SLOTS[f][1]}='none' WHERE member_id=? AND ${SLOTS[f][1]}=?`).bind(member,before![f])));
- return view;
+ return {...view,owned};
 }
 // A short outage preserves the last confirmed status, bounded to one day.
 // Christmas items count only while owned (the mirror loses them on refund); the switch does not hide them, owned items are permanent.

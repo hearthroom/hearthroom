@@ -1,0 +1,94 @@
+/*
+ * 聖誕主題（data-skin）：三套深色配色，數值照原型 christmas-skins.html。
+ *
+ * 跟 themes.css 一樣只換變數、元件一行不改；聖誕主題連中性色一起換（跟「紙」一樣，要的是整張紙不同），
+ * 固定深色。套在 <html> 上是看的人自己的主題（lib/appearance.ts）；套在其他元素上是作者頁用作者的主題配色，
+ * 那裡只換顏色，花環、暗底與動效只跟著 <html>。
+ *
+ * :root 那一條要壓過 :root[data-mode] 的深淺變數（同權重、這個檔排在後面）；套主題時 data-theme 會拿掉。
+ * --accent-soft 與 --accent-tint 由 --accent 算出來，在別的元素上要重算一次，不然吃到的是外面那層的顏色。
+ * 只認三個值：卡片作者的 HTML 也可能用 data-skin，別的值不碰。
+ */
+:root:is([data-skin="red"], [data-skin="night"], [data-skin="warm"]), :is([data-skin="red"], [data-skin="night"], [data-skin="warm"]) {
+  color-scheme: dark;
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 12px 32px -8px rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --success: #7fe0a8; --success-soft: rgba(127, 224, 168, 0.16);
+  --danger: #ff8f8a; --on-danger: #17171c; --warning-text: #f2c86b;
+  --gold-soft: rgba(242, 176, 30, 0.2); --prize-gold: #f2c14e; --discord: #a9b0ff;
+  --accent-soft: color-mix(in srgb, var(--accent) 12%, transparent);
+  --accent-tint: color-mix(in srgb, var(--accent) 10%, var(--surface));
+}
+/* 別的元素上（作者頁）：外面的字色與紙色是看的人自己的，這一塊自己塗上 */
+:is([data-skin="red"], [data-skin="night"], [data-skin="warm"]):not(:root) { color: var(--text); background: var(--hr-page-bg); }
+
+/* 正紅配金 */
+:root[data-skin="red"], [data-skin="red"] {
+  --hr-page-bg: #3a0710; --surface: #4e0c18; --surface-2: #641321; --border: #7b2231; --border-strong: #993546;
+  --line: rgba(255, 224, 212, 0.13); --line-strong: rgba(255, 224, 212, 0.24); --modal-scrim: rgba(20, 2, 6, 0.6);
+  --text: #fff4ec; --text-2: #f2cbc4; --text-3: #dfaaa5;
+  --accent: #e8c98a; --accent-deep: #d4ad66; --accent-text: #f5dcaa; --accent-btn: #ecd096; --on-accent: #3a0710;
+  --accent-grad: linear-gradient(180deg, #f4dfae 0%, #d6ae66 100%);
+  --ambient-1: rgba(232, 201, 138, 0.16); --ambient-2: rgba(255, 110, 110, 0.12); --ambient-3: rgba(90, 6, 20, 0.4);
+  --skin-veil: linear-gradient(90deg, rgba(74, 8, 18, 0.9) 0%, rgba(74, 8, 18, 0.66) 32%, rgba(74, 8, 18, 0) 50%);
+  --skin-veil-m: linear-gradient(180deg, rgba(74, 8, 18, 0.72), rgba(74, 8, 18, 0.3));
+}
+/* 雪夜藍金 */
+:root[data-skin="night"], [data-skin="night"] {
+  --hr-page-bg: #0a1230; --surface: #111c44; --surface-2: #192759; --border: #26366f; --border-strong: #354a8e;
+  --line: rgba(214, 226, 255, 0.12); --line-strong: rgba(214, 226, 255, 0.22); --modal-scrim: rgba(4, 8, 24, 0.62);
+  --text: #eef2ff; --text-2: #bdc7ea; --text-3: #97a4d2;
+  --accent: #e8c98a; --accent-deep: #d4ad66; --accent-text: #f1d8a2; --accent-btn: #ecd096; --on-accent: #0a1230;
+  --accent-grad: linear-gradient(180deg, #f4dfae 0%, #d6ae66 100%);
+  --ambient-1: rgba(232, 201, 138, 0.13); --ambient-2: rgba(120, 160, 255, 0.14); --ambient-3: rgba(20, 40, 110, 0.4);
+  --skin-veil: linear-gradient(90deg, rgba(9, 17, 46, 0.88) 0%, rgba(9, 17, 46, 0.62) 32%, rgba(9, 17, 46, 0) 50%);
+  --skin-veil-m: linear-gradient(180deg, rgba(9, 17, 46, 0.7), rgba(9, 17, 46, 0.3));
+}
+/* 暖光吊球 */
+:root[data-skin="warm"], [data-skin="warm"] {
+  --hr-page-bg: #170d07; --surface: #24160c; --surface-2: #332013; --border: #4a321d; --border-strong: #65452a;
+  --line: rgba(255, 232, 200, 0.12); --line-strong: rgba(255, 232, 200, 0.22); --modal-scrim: rgba(10, 5, 2, 0.62);
+  --text: #fff2e0; --text-2: #e0c8a7; --text-3: #bba182;
+  --accent: #e6b85a; --accent-deep: #c9983c; --accent-text: #f2cf86; --accent-btn: #e9c06a; --on-accent: #201006;
+  --accent-grad: linear-gradient(180deg, #f3d58f 0%, #cf9f42 100%);
+  --ambient-1: rgba(230, 184, 90, 0.16); --ambient-2: rgba(200, 60, 40, 0.12); --ambient-3: rgba(60, 30, 10, 0.4);
+  --skin-veil: linear-gradient(90deg, rgba(26, 13, 6, 0.9) 0%, rgba(26, 13, 6, 0.64) 32%, rgba(26, 13, 6, 0) 50%);
+  --skin-veil-m: linear-gradient(180deg, rgba(26, 13, 6, 0.72), rgba(26, 13, 6, 0.3));
+}
+
+/* ── 以下只跟著 <html>：看的人自己選的主題才有 ── */
+:root[data-skin="red"] { --skin-garland: url("/skins/xmas/red/garland.webp"); --skin-bg: url("/skins/xmas/red/bg.webp"); }
+:root[data-skin="night"] { --skin-garland: url("/skins/xmas/night/garland.webp"); --skin-bg: url("/skins/xmas/night/bg.webp"); }
+:root[data-skin="warm"] { --skin-garland: url("/skins/xmas/warm/garland.webp"); --skin-bg: url("/skins/xmas/warm/bg.webp"); }
+
+/* 頁面暗底：主視覺重度虛化的一層光，在氛圍層底下 */
+.skin-bg { position: fixed; inset: 0; z-index: -2; pointer-events: none; background: var(--skin-bg) center / cover no-repeat; }
+/* 頁首下緣一條金色髮絲線 */
+:root[data-skin] .header { box-shadow: 0 1px 0 color-mix(in srgb, var(--accent) 38%, transparent); }
+
+/* 頁首花環：掛在頁首下緣跟著黏住，鏡像拼接過，橫向平鋪沒有接縫；往下捲之後收窄 */
+.skin-garland { position: absolute; left: 0; right: 0; top: 100%; height: 112px; pointer-events: none; transition: height var(--dur-slow) var(--ease); }
+/* 圖和陰影放在 ::before：燈光畫布每格都在變，濾鏡不能罩著它，不然整條陰影每格重算 */
+.skin-garland::before { content: ""; position: absolute; inset: 0; background: var(--skin-garland) center top / auto 100% repeat-x; filter: drop-shadow(0 8px 14px rgba(0, 0, 0, 0.4)); }
+.skin-garland canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+:root.skin-scrolled .skin-garland { height: 46px; }
+/* 正紅：平鋪的松枝不帶蝴蝶結，正中掛一個 */
+:root[data-skin="red"] .skin-garland::after {
+  content: ""; position: absolute; left: 50%; top: 0; height: 100%; aspect-ratio: 1; transform: translateX(-50%);
+  background: url("/skins/xmas/bow.webp") center / contain no-repeat;
+}
+:root[data-skin="red"].fx-on .skin-garland::after { transform-origin: 50% 10%; animation: skin-bow 3.2s ease-in-out infinite alternate; }
+@keyframes skin-bow { from { transform: translateX(-50%) rotate(-4deg); } to { transform: translateX(-50%) rotate(4deg); } }
+/* 花環蓋住的高度留給內容；工作區（編輯器）不掛花環 */
+:root[data-skin] .site-main:not(.site-main--workspace) { padding-top: 78px; }
+.mobile-library-nav .skin-garland { display: none; }
+@media (max-width: 700px) {
+  .skin-garland { height: 68px; }
+  :root.skin-scrolled .skin-garland { height: 34px; }
+  :root[data-skin] .site-main:not(.site-main--workspace) { padding-top: 50px; }
+  /* 手機第二排分頁在頁首外面：花環改掛在它下面 */
+  :root[data-skin] .mobile-library-nav { position: relative; }
+  :root[data-skin] .mobile-library-nav .skin-garland { display: block; }
+  :root[data-skin] .header:has(~ .mobile-library-nav) .skin-garland { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .skin-garland, :root[data-skin] .skin-garland::after { transition: none; animation: none; } }

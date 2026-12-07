@@ -8,8 +8,10 @@ export interface EffectiveAppearance {avatarUrl:string|null;decorationUrl:string
 export interface AppearanceView {preferences:AppearancePreferences;supporter:{active:boolean;boostingSince:number|null;verifiedAt:number|null;stale:boolean};available:{discordAvatar?:string;guildAvatar?:string;discordDecoration?:string;guildDecoration?:string};effective:EffectiveAppearance}
 interface PublicIdentity {badges:string[];level?:number;appearance?:EffectiveAppearance}
 const cache=new Map<string,{expires:number;promise:Promise<PublicIdentity>}>();
+/** The member's own worn look plus the keys they own; owned lets the site offer owned themes whatever the XMAS2026 switch says. */
+export type OwnLook=EffectiveAppearance&{owned?:string[]};
 /** The member's own worn look (shown even with public appearance off); dropped whenever the appearance cache is cleared after a save. */
-let own:{handle:string;promise:Promise<EffectiveAppearance|null>}|null=null;
+let own:{handle:string;promise:Promise<OwnLook|null>}|null=null;
 const ownVersion=ref(0);
 type Pending = {handle:string;resolve:(v:PublicIdentity)=>void;reject:(e:unknown)=>void};
 let pending:Pending[]=[];
@@ -57,13 +59,18 @@ export function passTier(appearance:EffectiveAppearance|null|undefined,badges:st
  return rows.includes('plus')?'plus':rows.includes('basic')?'basic':null;
 }
 /** Own worn look for the signed-in member's top-bar avatar; one read per session, refreshed after an appearance save. */
+/** One read per session and handle, shared by the top bar and the site theme picker; a failed read is retried next time. */
+export function ownLook(handle:string,token:()=>Promise<string|null|undefined>):Promise<OwnLook|null>{
+ if(own?.handle!==handle)own={handle,promise:token().then(t=>t?communityRequest<OwnLook>('/me/community/appearance',t):null)};
+ const pending=own.promise;
+ pending.catch(()=>{if(own?.promise===pending)own=null;});
+ return pending;
+}
 export function useOwnAppearance(handle:()=>string|undefined,token:()=>Promise<string|null|undefined>) {
  const value:Ref<EffectiveAppearance|null>=ref(null);let sequence=0;
  watch([handle,ownVersion],async([h])=>{
   const current=++sequence;value.value=null;if(!h)return;
-  if(own?.handle!==h)own={handle:h,promise:token().then(t=>t?communityRequest<EffectiveAppearance>('/me/community/appearance',t):null)};
-  const pending=own.promise;
-  try{const result=await pending;if(sequence===current)value.value=result;}catch{if(own?.promise===pending)own=null;/* Plain avatar remains usable. */}
+  try{const result=await ownLook(h,token);if(sequence===current)value.value=result;}catch{/* Plain avatar remains usable. */}
  },{immediate:true});
  onBeforeUnmount(()=>{sequence++;});return value;
 }

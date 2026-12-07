@@ -1,4 +1,6 @@
 import { computed, ref } from "vue";
+import { XMAS_2026, xmas2026Mode, type Xmas2026Mode } from "../../../shared/xmas-2026";
+import { cosmetic } from "../../../shared/cosmetics";
 
 /**
  * 外觀：深淺模式與主題。
@@ -27,8 +29,22 @@ export const THEMES: { id: string; swatch: string; swatchDark: string }[] = [
 ];
 export const DEFAULT_THEME = "coral";
 
+/**
+ * 聖誕主題（data-skin）：擁有 theme_xmas_<id> 才能套，擁有 theme_xmas_<id>_a 才有落雪與彩燈。
+ * 配色在 styles/skins.css；套上時固定深色。擁有永久有效，不看 XMAS2026 開關。
+ * level 是解鎖它的通行證排與等級（給鎖住時的標籤）。
+ */
+export type Skin = "red" | "night" | "warm";
+export const THEMES_XMAS: { id: Skin; key: string; source: { row?: string; level?: number } }[] = (["red", "night", "warm"] as const)
+  .map((id) => ({ id, key: `theme_xmas_${id}`, source: cosmetic(`theme_xmas_${id}`)!.source }));
+
 const MODE_KEY = "hearthroom.mode";
 const THEME_KEY = "hearthroom.theme";
+const SKIN_KEY = "hearthroom.skin";
+const FX_KEY = "hearthroom.fx";
+/** 線上驗收用：內部帳號（預覽模式下讀得到通行證）設了這個鍵，三套主題都能試 */
+const PREVIEW_KEY = "hearthroom.skin.preview";
+const FESTIVE_END = Date.parse(XMAS_2026.festiveEnd);
 
 const read = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const write = (k: string, v: string | null) => {
@@ -37,18 +53,55 @@ const write = (k: string, v: string | null) => {
 
 const isMode = (v: unknown): v is Mode => v === "system" || v === "light" || v === "dark";
 const isTheme = (v: unknown): v is string => THEMES.some((t) => t.id === v);
+const isSkin = (v: unknown): v is Skin => THEMES_XMAS.some((t) => t.id === v);
 
 const mode = ref<Mode>(isMode(read(MODE_KEY)) ? (read(MODE_KEY) as Mode) : "system");
 const theme = ref<string>(isTheme(read(THEME_KEY)) ? (read(THEME_KEY) as string) : DEFAULT_THEME);
+/** index.html 已經照本機鍵先套上；擁有清單讀到後沒擁有就退回原本的主題 */
+const skin = ref<Skin | null>(isSkin(read(SKIN_KEY)) ? (read(SKIN_KEY) as Skin) : null);
+const reducedMotion = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+/** 沒選過就照系統：要求減少動態的人預設關 */
+const fxPref = ref(read(FX_KEY) === null ? !reducedMotion : read(FX_KEY) === "1");
+/** 這個帳號擁有的裝扮鍵；null＝還不知道（沒登入、還沒讀到），這時不動已套的主題 */
+const owned = ref<readonly string[] | null>(null);
+const xmasMode = ref<Xmas2026Mode>("off");
+/** 預覽模式下通行證讀得到：這個帳號是內部帳號 */
+const passPreview = ref(false);
+
+const previewAll = () => xmasMode.value === "preview" && passPreview.value && read(PREVIEW_KEY) === "1";
+export const ownsTheme = (key: string): boolean => previewAll() || !!owned.value?.includes(key);
+const ownsSkin = (id: Skin) => ownsTheme(`theme_xmas_${id}`) || ownsTheme(`theme_xmas_${id}_a`);
+/** 動效：選了主題、擁有它的動態版、而且沒關掉 */
+export const fxActive = computed(() => !!skin.value && fxPref.value && ownsTheme(`theme_xmas_${skin.value}_a`));
+
+/**
+ * 所有人都看得到的節日元素（首頁活動橫幅、聖誕蘇綺、簽到禮盒）：XMAS2026 開著（預覽時只有內部帳號），
+ * 而且還沒到收起的時間。跟擁有無關。
+ */
+export function festiveOn(now = Date.now()): boolean {
+  return (xmasMode.value === "on" || (xmasMode.value === "preview" && passPreview.value)) && now < FESTIVE_END;
+}
 
 const media = typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : null;
 const systemDark = ref(media?.matches ?? false);
 media?.addEventListener("change", (e) => { systemDark.value = e.matches; apply(); });
 
-/** 實際生效的深或淺。 */
+/** 實際生效的深或淺。聖誕主題固定深色。 */
 export const resolvedMode = computed<"light" | "dark">(() =>
-  mode.value === "system" ? (systemDark.value ? "dark" : "light") : mode.value,
+  skin.value ? "dark" : mode.value === "system" ? (systemDark.value ? "dark" : "light") : mode.value,
 );
+
+/** 擁有清單或預覽資格變了：套著的主題沒擁有就拿掉（退款之後下次載入就回到原本的主題） */
+function revalidate(): void {
+  if (owned.value !== null && skin.value && !ownsSkin(skin.value)) {
+    skin.value = null;
+    write(SKIN_KEY, null);
+  }
+  apply();
+}
+export function setOwned(list: readonly string[]): void { owned.value = [...list]; revalidate(); }
+export function setXmasMode(raw: unknown): void { xmasMode.value = xmas2026Mode(raw); revalidate(); }
+export function setPassPreview(ok: boolean): void { passPreview.value = ok; revalidate(); }
 
 /** 對話頁把系統狀態列塗成卡片頂欄色的期間，站台的深淺切換不能把它蓋回紙色。 */
 let chromeOverride: string | null = null;
@@ -56,8 +109,12 @@ let chromeOverride: string | null = null;
 function apply(): void {
   const d = document.documentElement;
   d.dataset.mode = resolvedMode.value;
-  if (theme.value === DEFAULT_THEME) delete d.dataset.theme;
+  if (skin.value) d.dataset.skin = skin.value;
+  else delete d.dataset.skin;
+  // 聖誕主題蓋掉一般主題：兩組變數不疊
+  if (theme.value === DEFAULT_THEME || skin.value) delete d.dataset.theme;
   else d.dataset.theme = theme.value;
+  d.classList.toggle("fx-on", fxActive.value);
   // 瀏覽器的視窗外框（手機的網址列）跟著紙的顏色走，不然深色頁面頂著一條白；對話頁上跟卡片頂欄走。
   const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   const color = chromeOverride || getComputedStyle(d).getPropertyValue("--hr-page-bg").trim() || meta?.content || "";
@@ -95,6 +152,23 @@ export function useAppearance() {
       if (!isTheme(t)) return;
       theme.value = t;
       write(THEME_KEY, t === DEFAULT_THEME ? null : t);
+      // 選一般主題＝離開聖誕主題
+      skin.value = null;
+      write(SKIN_KEY, null);
+      apply();
+    },
+    skin: computed(() => skin.value),
+    fx: fxActive,
+    /** 沒擁有的不套；null＝回到一般主題 */
+    setSkin(s: Skin | null) {
+      if (s !== null && !(isSkin(s) && ownsSkin(s))) return;
+      skin.value = s;
+      write(SKIN_KEY, s);
+      apply();
+    },
+    setFx(on: boolean) {
+      fxPref.value = on;
+      write(FX_KEY, on ? "1" : "0");
       apply();
     },
     /** 掛載時呼叫一次：inline script 已經寫過屬性，這裡補 theme-color 與系統監聽。 */

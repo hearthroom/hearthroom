@@ -5,7 +5,7 @@ import SessionConnectionGate from "@/components/SessionConnectionGate.vue";
 import { communityRequest } from "./lib/community";
 import CommunityIcon from "@/components/CommunityIcon.vue";
 import ReviewBadge from "@/components/ReviewBadge.vue";
-import { computed, provide, reactive, onMounted, onBeforeUnmount, nextTick, ref, watch } from "vue";
+import { computed, defineAsyncComponent, provide, reactive, onMounted, onBeforeUnmount, nextTick, ref, watch } from "vue";
 import { RouterLink, RouterView, useRoute, useRouter } from "vue-router";
 import CheckinHint from "@/components/CheckinHint.vue";
 import SiteLink from "@/components/SiteLink.vue";
@@ -23,7 +23,12 @@ import CardPreview from "@/components/CardPreview.vue";
 import RatingDialog from "@/components/RatingDialog.vue";
 import InstallToast from "@/components/InstallToast.vue";
 import LocaleSwitch from "@/components/LocaleSwitch.vue";
-import { useAppearance } from "@/lib/appearance";
+import { setOwned, setPassPreview, setXmasMode, useAppearance } from "@/lib/appearance";
+import { ownLook } from "@/lib/community-appearance";
+import SkinGarland from "@/components/skin/SkinGarland.vue";
+// 動效畫布與禮物入口只給套著聖誕主題的人：各自獨立一塊，平常不下載
+const SkinFx = defineAsyncComponent(() => import("@/components/skin/SkinFx.vue"));
+const SkinGiftEntry = defineAsyncComponent(() => import("@/components/skin/SkinGiftEntry.vue"));
 import { useLocalePath } from "@/lib/use-locale";
 import { useReviewer } from "@/lib/review";
 import { useSession } from "@/lib/session";
@@ -186,7 +191,24 @@ onMounted(() => {
 });
 onBeforeUnmount(() => { window.removeEventListener('resize', measureHeader); headerObserver?.disconnect(); });
 const supportNav = computed(() => footerSupport(footerCtx.value));
-onMounted(()=>{void communityRequest<{invite:string|null}>("/community/config").then(r=>{discordInvite.value=r.invite;}).catch(()=>{});});
+const xmasConfig = ref<string>("off");
+onMounted(()=>{void communityRequest<{invite:string|null;xmas2026?:string}>("/community/config").then(r=>{discordInvite.value=r.invite;xmasConfig.value=r.xmas2026??"off";setXmasMode(xmasConfig.value);}).catch(()=>{});});
+/**
+ * 聖誕主題：擁有清單跟頂欄頭像同一次讀取（本人外觀），讀到就把沒擁有的主題退掉；登出了就什麼都沒擁有。
+ * 恢復登入失敗（網路）時不動，免得斷線一下主題就被拿掉。
+ */
+const { skin, fx } = useAppearance();
+watch(() => [session.ready, session.me?.accountNumId ?? null, session.profile?.handle ?? null] as const, ([ready, id, handle]) => {
+  if (!ready) return;
+  if (!id) { if (!session.restoreError) setOwned([]); return; }
+  if (handle) void ownLook(handle, () => session.accessToken()).then((look) => { if (Array.isArray(look?.owned)) setOwned(look.owned); }).catch(() => {});
+}, { immediate: true });
+// 預覽模式：通行證讀得到的就是內部帳號，節日元素與預覽鍵只對他們開
+watch(() => [xmasConfig.value, session.me?.accountNumId ?? null] as const, async ([m, id]) => {
+  if (m !== "preview" || !id) { setPassPreview(false); return; }
+  const token = await session.accessToken().catch(() => null);
+  if (token) void communityRequest("/me/pass", token).then(() => setPassPreview(true), () => setPassPreview(false));
+});
 const notifications = useNotifications();
 // 更新說明的摘要：首頁提示列與「新」標記用。閒置時才讀，不跟第一屏搶；換語言重讀。
 const updates = useUpdates();
@@ -350,6 +372,7 @@ onMounted(() => document.addEventListener("keydown", onSlash));
         <SiteMenu v-if="!session.me" />
       </div>
     </div>
+    <SkinGarland v-if="skin && !route.meta.workspace" />
   </header>
 
   <nav v-if="!route.meta.bare && onTabPage" class="mobile-library-nav" :inert="headerOverlays.size > 0" :aria-label="$t('library.navigation')">
@@ -357,9 +380,15 @@ onMounted(() => document.addEventListener("keydown", onSlash));
     <RouterLink :to="lp('/library')" data-tour="library" :aria-current="route.path === lp('/library') ? 'page' : undefined">{{ $t('library.title') }}</RouterLink>
     <RouterLink :to="lp('/mine')" :aria-current="route.path === lp('/mine') ? 'page' : undefined">{{ $t('nav.mine') }}</RouterLink>
     <RouterLink :to="lp('/studio')" :aria-current="route.path === lp('/studio') ? 'page' : undefined">{{ $t('nav.studio') }}</RouterLink>
+    <SkinGarland v-if="skin" />
   </nav>
   <SiteNotice v-if="visibleNotice" :notice="visibleNotice.notice" :text="visibleNotice.message.text" :lang="visibleNotice.message.locale"
     :mode="noticeMode" :inert="headerOverlays.size > 0" @height="noticeHeight = $event" @dismiss="dismissNotice" @follow="followNotice" />
+  <template v-if="skin && !route.meta.bare">
+    <div class="skin-bg" aria-hidden="true" />
+    <SkinFx v-if="fx" />
+    <SkinGiftEntry v-if="session.me && !isPlayHost()" :inert="headerOverlays.size > 0" />
+  </template>
   <CheckinHint v-if="onBoardPage && likelyMember && !route.meta.bare" />
   <RouteArrivalNotice v-if="routesOn && !route.meta.bare" />
   <main id="main" ref="mainElement" tabindex="-1" :inert="headerOverlays.size > 0" :class="{ 'site-main': !route.meta.bare, 'site-main--workspace': route.meta.workspace, 'main--bare': route.meta.bare }"><SessionConnectionGate><RouterView /></SessionConnectionGate></main>
