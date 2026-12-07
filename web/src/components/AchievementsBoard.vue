@@ -9,7 +9,8 @@ import { RouterLink, useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { fetchAchievementBoard } from "@/lib/api";
 import { useLocalePath } from "@/lib/use-locale";
-import { hueFrom } from "@/lib/format";
+import CommunityAvatar from "@/components/CommunityAvatar.vue";
+import CommunityName from "@/components/CommunityName.vue";
 import type { AchievementBoard } from "../../../shared/achievements";
 const AnnualBoard = defineAsyncComponent(() => import("./AnnualBoard.vue"));
 
@@ -64,9 +65,8 @@ const points = (n: number) => t("achievements.points", { n: new Intl.NumberForma
         <li v-for="item in board.items" :key="item.author.handle" class="achievements__row">
           <span class="achievements__rank" :class="item.rank <= 3 ? `achievements__rank--${item.rank}` : ''">{{ item.rank }}</span>
           <RouterLink :to="lp(`/authors/${item.author.handle}/badges`)" class="achievements__who">
-            <img v-if="item.author.avatar" :src="item.author.avatar" alt="" class="achievements__face" />
-            <span v-else class="achievements__face mono" :style="{ '--h': hueFrom(item.author.name) }" aria-hidden="true">{{ [...(item.author.name || "?")][0] }}</span>
-            <span class="achievements__name">{{ item.author.name }}</span>
+            <CommunityAvatar :handle="item.author.handle" :src="item.author.avatar" :name="item.author.name" class="achievements__face" />
+            <CommunityName :handle="item.author.handle" :name="item.author.name" class="achievements__name" />
           </RouterLink>
           <span class="achievements__level">{{ t("achievements.level", { n: item.level }) }}</span>
           <strong class="achievements__points">{{ points(item.ap) }}</strong>
@@ -91,7 +91,9 @@ const points = (n: number) => t("achievements.points", { n: new Intl.NumberForma
 .achievements__rank--3 { background: color-mix(in srgb, var(--bronze) 30%, transparent); }
 .achievements__who { display: flex; align-items: center; gap: var(--s-3); min-width: 0; min-height: 44px; color: inherit; text-decoration: none; }
 .achievements__face { width: 36px; height: 36px; flex: none; border-radius: var(--r-pill); object-fit: cover; font-size: 15px; }
-.achievements__name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.achievements__name { font-weight: 600; white-space: nowrap; }
+/* 省略號加在名字文字那一層（CommunityName 外層是 flex） */
+.achievements__name > :deep(span:first-child) { overflow: hidden; text-overflow: ellipsis; }
 .achievements__level { font-size: 12px; font-weight: 700; color: var(--accent-text); background: var(--accent-tint); padding: 2px 8px; border-radius: var(--r-pill); white-space: nowrap; }
 .achievements__points { font-size: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .achievements__intro:lang(ko) { word-break: keep-all; }

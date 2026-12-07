@@ -3,7 +3,8 @@ import CommunityAvatar from "@/components/CommunityAvatar.vue";
 import CommunityName from "@/components/CommunityName.vue";
 import CommunityBadgeList from "@/components/CommunityBadgeList.vue";
 import WornBadges from "@/components/WornBadges.vue";
-import { usePublicAppearance } from "@/lib/community-appearance";
+import { skinOf, usePublicAppearance } from "@/lib/community-appearance";
+import CosmeticBanner from "@/components/CosmeticBanner.vue";
 import LibraryToggle from "@/components/LibraryToggle.vue";
 import TipPlatformIcon from "@/components/TipPlatformIcon.vue";
 import AccountIcon from "@/components/AccountIcon.vue";
@@ -39,6 +40,8 @@ const LIMIT = 24;
 /** 社群等級（綁了 Discord 才有）：放在名字下面那一行，跟展示徽章分開 */
 const identity = usePublicAppearance(() => author.value?.handle ?? undefined);
 const level = computed(() => identity.value?.level ?? null);
+/** 作者戴的橫幅取代封面；作者的網站主題只套在這一頁（data-skin 的配色由主題樣式提供） */
+const look = computed(() => identity.value?.appearance);
 
 async function load() {
   loading.value = !page.value;
@@ -85,12 +88,13 @@ watch(() => session.profile?.showNsfw, (now, before) => { if (now !== before && 
 <template>
   <NotFoundPage v-if="missing" :title="$t('author.notFound.title')" :hint="$t('author.notFound.hint')" />
 
-  <div v-else class="page">
+  <div v-else class="page" :data-skin="skinOf(look?.theme)">
     <p v-if="error" class="notice notice--error" role="alert">{{ error }}</p>
 
     <!-- 作者選的主頁封面（站內場景圖），往下淡出成同色系，跟「我的」主頁同一張臉 -->
     <div v-if="author && !error" class="cover" :style="{ '--hue': profileCover(author.cover).hue }" aria-hidden="true">
-      <img :src="profileCoverUrl(author.cover)" alt="" />
+      <CosmeticBanner v-if="look?.banner" :item="look.banner" class="cover__banner" />
+      <img v-else :src="profileCoverUrl(author.cover)" alt="" />
     </div>
     <header v-if="!error && author" class="who panel rise">
       <CommunityAvatar :handle="author.handle ?? undefined" :src="author.avatar" :name="author.name" class="who__face" />
@@ -199,6 +203,7 @@ watch(() => session.profile?.showNsfw, (now, before) => { if (now !== before && 
 .cover::after { content: ""; position: absolute; inset: 0; background: linear-gradient(180deg, transparent 40%, color-mix(in srgb, hsl(var(--hue) 44% 89%) 85%, transparent) 90%, hsl(var(--hue) 44% 89%)); }
 :root[data-mode="dark"] .cover::after { background: linear-gradient(180deg, transparent 40%, color-mix(in srgb, hsl(var(--hue) 24% 19%) 85%, transparent) 90%, hsl(var(--hue) 24% 19%)); }
 .cover + .who { position: relative; }
+.cover__banner { height: 100%; }
 @media (max-width: 640px) {
   .cover { height: 96px; }
   /* 手機：頭像｜名字＋@handle，其下展示列、簡介、關注、數字各佔滿一列；「作者」小標省掉 */

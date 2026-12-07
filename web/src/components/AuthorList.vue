@@ -6,7 +6,9 @@
  */
 import { RouterLink } from "vue-router";
 import AccountIcon from "@/components/AccountIcon.vue";
-import { hueFrom, statCount } from "@/lib/format";
+import CommunityAvatar from "@/components/CommunityAvatar.vue";
+import CommunityName from "@/components/CommunityName.vue";
+import { statCount } from "@/lib/format";
 import { useLocalePath } from "@/lib/use-locale";
 import type { Author } from "@/lib/types";
 
@@ -18,10 +20,9 @@ const { lp } = useLocalePath();
   <ol class="al">
     <li v-for="a in authors" :key="a.handle ?? a.accountNumId">
       <component :is="a.handle ? RouterLink : 'div'" :to="a.handle ? lp(`/authors/${a.handle}`) : undefined" class="al__row">
-        <img v-if="a.avatar" :src="a.avatar" alt="" class="al__face" />
-        <span v-else class="al__face mono" :style="{ '--h': hueFrom(a.name) }">{{ [...a.name][0] }}</span>
+        <CommunityAvatar :handle="a.handle ?? undefined" :src="a.avatar" :name="a.name" class="al__face" />
         <span class="al__who">
-          <strong class="al__name">{{ a.name }}</strong>
+          <strong class="al__name"><CommunityName :handle="a.handle ?? undefined" :name="a.name" /></strong>
           <span v-if="a.handle" class="al__id">@{{ a.handle }}</span>
         </span>
         <span class="al__nums">
@@ -52,7 +53,9 @@ const { lp } = useLocalePath();
 .al__row:hover { box-shadow: 0 0 0 1px var(--line-strong), var(--shadow-md); transform: translateY(-1px); }
 .al__face { width: 40px; height: 40px; border-radius: var(--r-pill); object-fit: cover; font-size: 16px; }
 .al__who { display: grid; min-width: 0; line-height: 1.35; }
-.al__name { font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.al__name { font-size: 14.5px; overflow: hidden; white-space: nowrap; }
+/* 省略號加在名字文字那一層（CommunityName 外層是 flex） */
+.al__name :deep(.community-name > span:first-child) { overflow: hidden; text-overflow: ellipsis; }
 .al__id { font-size: 13px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .al__nums { display: flex; gap: var(--s-4); }
 .al__num { display: grid; justify-items: end; text-align: right; line-height: 1.3; min-width: 4.5em; }

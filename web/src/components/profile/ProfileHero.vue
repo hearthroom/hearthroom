@@ -13,6 +13,7 @@ import { RouterLink, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router'
 import AccountIcon from '@/components/AccountIcon.vue';
 import CommunityAvatar from '@/components/CommunityAvatar.vue';
 import CommunityName from '@/components/CommunityName.vue';
+import CosmeticBanner from '@/components/CosmeticBanner.vue';
 import CommunityIcon from '@/components/CommunityIcon.vue';
 import TipLinksField, { type TipRow } from '@/components/TipLinksField.vue';
 import WornBadges from '@/components/WornBadges.vue';
@@ -202,8 +203,12 @@ defineExpose({ begin });
 <template>
   <section class="hero panel" :class="{ 'hero--editing': editing }" :style="{ '--hue': cover.hue }" :aria-label="$t('me.title')">
     <div class="hero__cover">
-      <img class="hero__cover-img" :src="profileCoverUrl(coverId)" alt="" />
-      <img class="hero__cover-img hero__cover-blur" :src="profileCoverUrl(coverId)" alt="" aria-hidden="true" />
+      <!-- 戴著橫幅時橫幅取代封面；編輯時照舊預覽選的封面 -->
+      <CosmeticBanner v-if="!editing && appearance?.banner" :item="appearance.banner" class="hero__cover-img" />
+      <template v-else>
+        <img class="hero__cover-img" :src="profileCoverUrl(coverId)" alt="" />
+        <img class="hero__cover-img hero__cover-blur" :src="profileCoverUrl(coverId)" alt="" aria-hidden="true" />
+      </template>
       <span class="hero__haze" aria-hidden="true" />
       <div v-if="editing" class="hero__covers" role="radiogroup" :aria-label="$t('profile.coverLabel')">
         <button v-for="(c, i) in PROFILE_COVERS" :key="c.id" type="button" role="radio" class="hero__cover-pick" :class="{ 'hero__cover-pick--on': cover.id === c.id }" :data-cover="c.id" :aria-checked="cover.id === c.id" :aria-label="`${$t('profile.coverLabel')} ${i + 1}`" @click="draftCover = c.id"><img :src="profileCoverUrl(c.id)" alt="" /></button>

@@ -29,7 +29,7 @@ vi.mock("../src/lib/session", async () => {
   const session = reactive({ me: { accountNumId: 7, avatar: "" }, ready: true, authExpired: false, accessToken: tokenFixture.accessToken });
   return { useSession: () => session };
 });
-vi.mock("../src/lib/community-appearance", () => ({ usePublicAppearance: () => ref(null) }));
+vi.mock("../src/lib/community-appearance", async (original) => ({ ...(await original<object>()), usePublicAppearance: () => ref(null) }));
 vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "web" }));
 const staff = vi.hoisted(() => ({ reviewer: false as boolean | null, role: "reviewer" as string, blogWriter: false, setPostState: vi.fn(async () => ({})) }));
 vi.mock("../src/lib/review", () => ({ useReviewer: () => staff }));

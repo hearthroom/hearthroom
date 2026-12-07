@@ -10,9 +10,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { RouterLink } from 'vue-router';
 import AccountIcon from '@/components/AccountIcon.vue';
+import CommunityAvatar from '@/components/CommunityAvatar.vue';
+import CommunityName from '@/components/CommunityName.vue';
 import { ApiError, fetchFollowList, fetchOwnFollowList } from '@/lib/api';
 import { wrapTab } from '@/lib/focus-trap';
-import { hueFrom } from '@/lib/format';
 import { useSession } from '@/lib/session';
 import { useLocalePath } from '@/lib/use-locale';
 import type { FollowListPage } from '@/lib/types';
@@ -154,9 +155,8 @@ onBeforeUnmount(() => {
             <ul ref="list" class="fl__list">
               <li v-for="p in items" :key="p.handle">
                 <RouterLink :to="lp(`/authors/${p.handle}`)" replace class="fl__row" @click="follow">
-                  <img v-if="p.avatar" :src="p.avatar" alt="" class="fl__face" loading="lazy" />
-                  <span v-else class="fl__face mono" :style="{ '--h': hueFrom(p.name) }" aria-hidden="true">{{ [...p.name][0] }}</span>
-                  <span class="fl__who"><strong>{{ p.name }}</strong><span>@{{ p.handle }}</span></span>
+                  <CommunityAvatar :handle="p.handle" :src="p.avatar" :name="p.name" class="fl__face" />
+                  <span class="fl__who"><strong><CommunityName :handle="p.handle" :name="p.name" /></strong><span>@{{ p.handle }}</span></span>
                   <svg class="fl__arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
                 </RouterLink>
               </li>
@@ -198,7 +198,8 @@ onBeforeUnmount(() => {
 .fl__face { width: 40px; height: 40px; border-radius: var(--r-pill); object-fit: cover; font-size: 16px; }
 .fl__who { display: grid; min-width: 0; line-height: 1.4; }
 .fl__who strong { font-size: 14.5px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fl__who span { font-size: 13px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl__who strong :deep(.community-name > span:first-child) { overflow: hidden; text-overflow: ellipsis; }
+.fl__who > span { font-size: 13px; color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fl__arrow { width: 12px; height: 12px; color: var(--text-3); }
 .fl__ghost { display: grid; grid-template-columns: 40px minmax(0, 1fr); align-items: center; gap: var(--s-3); min-height: 56px; padding: var(--s-2) var(--s-5); }
 .fl__ghost-face { width: 40px; height: 40px; border-radius: var(--r-pill); }

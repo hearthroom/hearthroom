@@ -7,7 +7,7 @@ vi.mock('../src/lib/library',()=>({libraryRequest:f.request,isUnavailableFavorit
 vi.mock('../src/lib/session',()=>({useSession:()=>f.session}));
 vi.mock('../src/lib/display-name',()=>({displayName:(name:string)=>name}));
 vi.mock('../src/lib/use-locale',()=>({useLocalePath:()=>({locale:ref('zh-Hant'),lp:(path:string)=>path})}));
-vi.mock('../src/lib/community-appearance',()=>({usePublicAppearance:()=>ref(null)}));
+vi.mock('../src/lib/community-appearance',async original=>({...(await original<object>()),usePublicAppearance:()=>ref(null)}));
 import FavoriteGrid from '../src/components/FavoriteGrid.vue';
 let app:App,el:HTMLDivElement;
 const settle=async()=>{await nextTick();await new Promise(r=>setTimeout(r,0));};

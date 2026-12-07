@@ -1,5 +1,6 @@
 import {ref,watch,onBeforeUnmount,type Ref} from 'vue';
 import {communityRequest} from './community';
+import {cosmetic} from '../../../shared/cosmetics';
 /** Slot values are cosmetic catalog keys (shared/cosmetics.ts) or 'none'; frame also takes 'discord'. The four newer slots are optional when saving. */
 export interface AppearancePreferences {avatarSource:'site'|'discord'|'guild';nameStyle:string;frame:string;avatar?:string;banner?:string;tag?:string;theme?:string;publicAppearance:boolean}
 /** avatar, banner, tag and theme are present only while worn and owned. */
@@ -39,4 +40,16 @@ export function usePublicAppearance(handle:()=>string|undefined) {
   try{const result=await publicIdentity(h);if(sequence===current)value.value=result;}catch{/* Plain profile remains usable. */}
  },{immediate:true});
  onBeforeUnmount(()=>{sequence++;});return value;
+}
+/** Animated cosmetics fall back to their still art when the reader asked for less motion (read once per component). */
+const reducedMotion=()=>typeof matchMedia==='function'&&matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** Worn catalog item that moves; false when reduced motion is on. */
+export const animatedItem=(key:string|undefined|null)=>cosmetic(key)?.motion==='animated'&&!reducedMotion();
+/** Site skin a worn theme stands for (theme_xmas_red_a → red); B5 owns the token sets. */
+export const skinOf=(theme?:string)=>cosmetic(theme)?.slot==='theme'?theme!.replace(/^theme_xmas_|_a$/g,''):undefined;
+const PASS_BADGES:Record<string,'basic'|'plus'>={event_xmas_2026_t1:'basic',event_xmas_2026_t2:'basic',event_xmas_2026_t3:'basic',event_xmas_2026_t4:'plus',event_xmas_2026_t5:'plus'};
+/** Highest paid pass row visible in public data: worn pass items plus earned pass badges; free and unknown give null. */
+export function passTier(appearance:EffectiveAppearance|null|undefined,badges:string[]):'basic'|'plus'|null{
+ const rows=[...[appearance?.frame,appearance?.avatar,appearance?.banner,appearance?.nameStyle,appearance?.tag,appearance?.theme].map(k=>cosmetic(k)?.source.row),...badges.map(b=>PASS_BADGES[b])];
+ return rows.includes('plus')?'plus':rows.includes('basic')?'basic':null;
 }

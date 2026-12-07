@@ -2,6 +2,7 @@
 import { CARD_PIN_LIMIT } from "../../../shared/card-comment-pin";
 import CommunityAvatar from "@/components/CommunityAvatar.vue";
 import CommunityName from "@/components/CommunityName.vue";
+import NameCard from "@/components/NameCard.vue";
 import ReportCommentDialog from "@/components/ReportCommentDialog.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
@@ -46,6 +47,11 @@ onMounted(async () => {
 });
 
 const comments = ref<Comment[]>([]);
+// 點留言者的頭像或名字開名片卡；同一時間只開一張
+const card = ref<{ handle: string; name: string; src: string; anchor: HTMLElement } | null>(null);
+function openCard(c: Comment, e: Event) {
+  if (c.handle) card.value = { handle: c.handle, name: c.accountNickName, src: c.accountAvatar, anchor: e.currentTarget as HTMLElement };
+}
 const total = ref(0);
 const page = ref(1);
 const loading = ref(true);
@@ -349,13 +355,14 @@ watch([targetKey, () => session.ready, () => session.me?.accountNumId, () => ses
 
       <ul v-else class="cmt__list">
         <li v-for="c in comments" :key="c.commentId" class="cmt__item" :class="{ 'cmt__item--pinned': on.kind === 'card' && c.isPinned }">
-          <CommunityAvatar v-if="!c.removed" :handle="c.handle" :src="c.accountAvatar" :name="c.accountNickName" class="cmt__face" />
+          <CommunityAvatar v-if="!c.removed" :handle="c.handle" :src="c.accountAvatar" :name="c.accountNickName" class="cmt__face" :class="{ 'cmt__card': c.handle }" @click="openCard(c, $event)" />
           <div class="cmt__body">
             <!-- 被移除的頂層只留一行說明；底下的回覆照常 -->
             <p v-if="c.removed" class="cmt__removed">{{ $t("comment.removed") }}</p>
             <template v-else>
             <div class="cmt__head">
-              <CommunityName :handle="c.handle" :name="c.accountNickName" class="cmt__name" />
+              <button v-if="c.handle" type="button" class="cmt__who" aria-haspopup="dialog" @click="openCard(c, $event)"><CommunityName :handle="c.handle" :name="c.accountNickName" class="cmt__name" /></button>
+              <CommunityName v-else :name="c.accountNickName" class="cmt__name" />
               <span v-if="c.isCreator" class="cmt__badge">{{ $t("comment.creator") }}</span>
               <span v-if="c.official" class="cmt__badge">{{ $t("comment.official") }}</span>
               <span v-if="on.kind === 'card' && c.isPinned" class="cmt__badge cmt__badge--author-pin"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="m15 3 6 6-3 1-4 4v4l-2 2-3-5-5-3 2-2h4l4-4 1-3Z"/><path d="m8 16-5 5"/></svg>{{ $t("comment.authorPinned") }}</span>
@@ -378,10 +385,11 @@ watch([targetKey, () => session.ready, () => session.me?.accountNumId, () => ses
 
             <ul v-if="repliesOf(c).length" class="cmt__replies">
               <li v-for="r in repliesOf(c)" :key="r.commentId" class="cmt__reply">
-                <CommunityAvatar :handle="r.handle" :src="r.accountAvatar" :name="r.accountNickName" class="cmt__face cmt__face--sm" />
+                <CommunityAvatar :handle="r.handle" :src="r.accountAvatar" :name="r.accountNickName" class="cmt__face cmt__face--sm" :class="{ 'cmt__card': r.handle }" @click="openCard(r, $event)" />
                 <div class="cmt__body">
                   <div class="cmt__head">
-                    <CommunityName :handle="r.handle" :name="r.accountNickName" class="cmt__name" />
+                    <button v-if="r.handle" type="button" class="cmt__who" aria-haspopup="dialog" @click="openCard(r, $event)"><CommunityName :handle="r.handle" :name="r.accountNickName" class="cmt__name" /></button>
+                    <CommunityName v-else :name="r.accountNickName" class="cmt__name" />
                     <span v-if="r.isCreator" class="cmt__badge">{{ $t("comment.creator") }}</span>
                     <span v-if="r.official" class="cmt__badge">{{ $t("comment.official") }}</span>
                     <span class="subtle">{{ relativeTime(Date.parse(r.createTime)) }}</span>
@@ -414,6 +422,7 @@ watch([targetKey, () => session.ready, () => session.me?.accountNumId, () => ses
       </ul>
 
       <button v-if="hasMore && !loading" class="btn btn--sm cmt__load" @click="more()">{{ $t("comment.loadMore") }}</button>
+      <NameCard v-if="card" :handle="card.handle" :name="card.name" :src="card.src" :anchor="card.anchor" @close="card = null" />
       <ReportCommentDialog v-if="reporting" :comment-id="reporting.commentId" @close="reporting = null" @reported="reported" />
       <div class="toast" role="status" :hidden="!toast">{{ toast }}</div>
     </template>
@@ -452,6 +461,10 @@ watch([targetKey, () => session.ready, () => session.me?.accountNumId, () => ses
 .cmt__body { flex: 1; min-width: 0; display: grid; gap: 4px; }
 .cmt__head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .cmt__name { font-size: 13.5px; font-weight: 600; }
+/* 名字是開名片卡的按鈕，外觀維持純文字 */
+.cmt__who { display: inline-flex; min-width: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.cmt__who:hover .cmt__name { text-decoration: underline; }
+.cmt__card { cursor: pointer; }
 a.cmt__name:hover { color: var(--accent-text); }
 .cmt__badge { padding: 1px 6px; border-radius: 5px; font-size: 11px; font-weight: 600; background: var(--accent-tint); color: var(--accent-text); }
 .cmt__badge--pin { background: var(--surface-2); color: var(--text-2); }

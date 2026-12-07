@@ -8,7 +8,8 @@ import { RouterLink } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { fetchAnnualBoard } from "@/lib/api";
 import { useLocalePath } from "@/lib/use-locale";
-import { hueFrom } from "@/lib/format";
+import CommunityAvatar from "@/components/CommunityAvatar.vue";
+import CommunityName from "@/components/CommunityName.vue";
 import { ANNUAL_CROWN_REWARD, ANNUAL_FIRST_YEAR, ANNUAL_POINTS, annualYearOf, type AnnualBoard } from "../../../shared/annual-honors";
 
 const { t, locale } = useI18n();
@@ -58,9 +59,8 @@ const bands = [1, 3, 10] as const;
       <li v-for="item in board.items" :key="item.rank" class="annual__row" :class="{ 'annual__row--crown': item.rank === 1 }">
         <span class="annual__rank" :class="item.rank <= 3 ? `annual__rank--${item.rank}` : ''">{{ item.rank }}</span>
         <component :is="item.author.handle ? RouterLink : 'span'" :to="item.author.handle ? lp(`/authors/${item.author.handle}`) : undefined" class="annual__who">
-          <img v-if="item.author.avatar" :src="item.author.avatar" alt="" class="annual__face" />
-          <span v-else class="annual__face mono" :style="{ '--h': hueFrom(item.author.name) }" aria-hidden="true">{{ [...(item.author.name || "?")][0] }}</span>
-          <span class="annual__name">{{ item.author.name }}</span>
+          <CommunityAvatar :handle="item.author.handle ?? undefined" :src="item.author.avatar" :name="item.author.name" class="annual__face" />
+          <CommunityName :handle="item.author.handle ?? undefined" :name="item.author.name" class="annual__name" />
         </component>
         <span class="annual__detail">{{ t("annual.detail", { firsts: item.firsts, top3: item.top3 }) }}</span>
         <strong class="annual__points">{{ t("annual.points", { n: item.points }) }}</strong>
@@ -97,7 +97,9 @@ const bands = [1, 3, 10] as const;
 .annual__rank--3 { background: color-mix(in srgb, var(--bronze) 30%, transparent); }
 .annual__who { display: flex; align-items: center; gap: var(--s-3); min-width: 0; min-height: 44px; color: inherit; text-decoration: none; }
 .annual__face { width: 36px; height: 36px; flex: none; border-radius: var(--r-pill); object-fit: cover; font-size: 15px; }
-.annual__name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.annual__name { font-weight: 600; white-space: nowrap; }
+/* 省略號加在名字文字那一層（CommunityName 外層是 flex） */
+.annual__name > :deep(span:first-child) { overflow: hidden; text-overflow: ellipsis; }
 .annual__detail { font-size: 13px; color: var(--text-3); white-space: nowrap; }
 .annual__points { font-size: 15px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .annual__rules summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; font-weight: 600; color: var(--text-2); }

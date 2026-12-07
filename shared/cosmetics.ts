@@ -12,14 +12,14 @@ export interface Cosmetic {
 }
 
 const art = (key: string) => `/cosmetics/xmas2026/${key}.webp`;
-/** Names and tags are CSS styles, so they carry no image. */
-const assetFor = (slot: Slot, key: string) => slot === 'name' || slot === 'tag' ? '' : art(key);
+/** Names, tags and themes are CSS (themes are data-skin token sets), so they carry no image. */
+const assetFor = (slot: Slot, key: string) => slot === 'name' || slot === 'tag' || slot === 'theme' ? '' : art(key);
 const RARITY = { free: 'common', basic: 'rare', plus: 'epic' } as const;
 const xmas = (key: string, slot: Slot, source: Cosmetic['source'], rarity?: Cosmetic['rarity']): Cosmetic => ({
   key, slot, motion: key.endsWith('_a') ? 'animated' : 'static', rarity: rarity ?? RARITY[source.row!], series: 'xmas2026', asset: assetFor(slot, key), source,
 });
 const pass = (row: 'free' | 'basic' | 'plus', level: number) => ({ kind: 'pass' as const, row, level });
-const sponsor = (key: string, slot: Slot): Cosmetic => ({ key, slot, motion: 'static', rarity: 'rare', series: 'sponsor', asset: '', source: { kind: 'sponsor' } });
+const sponsor = (key: string, slot: Slot): Cosmetic => ({ key, slot, motion: 'static', rarity: 'rare', series: 'sponsor', asset: slot === 'frame' ? art(key) : '', source: { kind: 'sponsor' } });
 
 const LIST: Cosmetic[] = [
   // Free row (common)
@@ -59,8 +59,13 @@ const LIST: Cosmetic[] = [
   sponsor('aurora', 'name'),
   sponsor('glow', 'name'),
 ];
-/** Animated items with a separately drawn still point at it for prefers-reduced-motion. */
+/**
+ * Animated items with a static twin reuse the twin's art: the motion is a CSS layer drawn over it
+ * (design §3), so asset and staticAsset are the same file.
+ */
 export const COSMETICS: readonly Cosmetic[] = LIST.map(c => {
   const still = c.key.slice(0, -2);
-  return c.motion === 'animated' && c.asset && LIST.some(s => s.key === still) ? { ...c, staticAsset: art(still) } : c;
+  return c.motion === 'animated' && c.asset && LIST.some(s => s.key === still) ? { ...c, asset: art(still), staticAsset: art(still) } : c;
 });
+const BY_KEY = new Map(COSMETICS.map(c => [c.key, c]));
+export const cosmetic = (key: string | null | undefined): Cosmetic | undefined => key ? BY_KEY.get(key) : undefined;

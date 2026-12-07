@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import AccountIcon from "@/components/AccountIcon.vue";
+import CommunityAvatar from "@/components/CommunityAvatar.vue";
 import ReviewBadge from "@/components/ReviewBadge.vue";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
-import { compact, hueFrom, whole } from "@/lib/format";
+import { compact, whole } from "@/lib/format";
 import { useLocalePath } from "@/lib/use-locale";
 import { useSession } from "@/lib/session";
 import { can } from "@/lib/provider";
@@ -85,15 +86,13 @@ onBeforeUnmount(() => { document.removeEventListener("click", onDocClick); docum
     <button class="acct__btn" :aria-label="$t('nav.menu')" aria-haspopup="menu" :aria-expanded="open" @click="open = !open">
       <ReviewBadge dot />
       <span v-if="checkin.canCheckIn && !reviewDot" class="acct__dot"><span class="sr-only">{{ $t("nav.checkin.dot") }}</span></span>
-      <img v-if="session.avatarUrl" :src="session.avatarUrl" alt="" class="acct__face" />
-      <span v-else class="acct__face mono" :style="{ '--h': hueFrom(session.displayName) }">{{ [...session.displayName][0] }}</span>
+      <CommunityAvatar :handle="session.profile?.handle" :src="session.avatarUrl" :name="session.displayName" class="acct__face" />
     </button>
 
     <!-- 項目一多就分組：人先找組、再找項目。頁首已有入口的（通知有鈴鐺、對話與收藏有頂部分頁）不在這裡重複。 -->
     <div v-if="open" ref="menu" class="menu panel" :class="{ 'menu--compact': props.compact }" data-discovery-overlay role="menu" :style="{ '--menu-top': `${menuTop}px` }" @click="menuClick" @focusout="focusOut">
       <RouterLink :to="lp('/me')" class="menu__head" role="menuitem">
-        <img v-if="session.avatarUrl" :src="session.avatarUrl" alt="" class="menu__face" />
-        <span v-else class="menu__face mono" :style="{ '--h': hueFrom(session.displayName) }">{{ [...session.displayName][0] }}</span>
+        <CommunityAvatar :handle="session.profile?.handle" :src="session.avatarUrl" :name="session.displayName" class="menu__face" />
         <span class="menu__who">
           <strong class="menu__name">{{ session.displayName }}</strong>
           <span class="menu__sub">{{ $t("nav.me") }}</span>
