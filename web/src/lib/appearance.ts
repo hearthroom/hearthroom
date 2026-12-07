@@ -64,9 +64,12 @@ const reducedMotion = typeof matchMedia === "function" && matchMedia("(prefers-r
 const fxPref = ref(read(FX_KEY) === null ? !reducedMotion : read(FX_KEY) === "1");
 /** 這個帳號擁有的裝扮鍵；null＝還不知道（沒登入、還沒讀到），這時不動已套的主題 */
 const owned = ref<readonly string[] | null>(null);
-const xmasMode = ref<Xmas2026Mode>("off");
-/** 預覽模式下通行證讀得到：這個帳號是內部帳號 */
+/** null＝站台設定還沒讀到，這時不動已套的主題 */
+const xmasMode = ref<Xmas2026Mode | null>(null);
+/** 伺服器說這個帳號看得到預覽（預覽模式下的管理員與內部測試帳號），跟擁有清單同一份回應到 */
 const passPreview = ref(false);
+/** 到了收起時間就跳一下，開著的分頁也會收掉節日元素 */
+const festiveTick = ref(0);
 
 const previewAll = () => xmasMode.value === "preview" && passPreview.value && read(PREVIEW_KEY) === "1";
 export const ownsTheme = (key: string): boolean => previewAll() || !!owned.value?.includes(key);
@@ -79,7 +82,16 @@ export const fxActive = computed(() => !!skin.value && fxPref.value && ownsTheme
  * 而且還沒到收起的時間。跟擁有無關。
  */
 export function festiveOn(now = Date.now()): boolean {
+  void festiveTick.value;
   return (xmasMode.value === "on" || (xmasMode.value === "preview" && passPreview.value)) && now < FESTIVE_END;
+}
+let festiveTimer = false;
+function armFestiveEnd(): void {
+  const left = FESTIVE_END - Date.now();
+  if (left <= 0) { festiveTimer = false; return; }
+  festiveTimer = true;
+  // setTimeout 最多約 24.8 天，超過就分段等
+  setTimeout(() => { festiveTick.value++; armFestiveEnd(); }, Math.min(left, 2 ** 31 - 1));
 }
 
 const media = typeof matchMedia === "function" ? matchMedia("(prefers-color-scheme: dark)") : null;
@@ -91,17 +103,21 @@ export const resolvedMode = computed<"light" | "dark">(() =>
   skin.value ? "dark" : mode.value === "system" ? (systemDark.value ? "dark" : "light") : mode.value,
 );
 
-/** 擁有清單或預覽資格變了：套著的主題沒擁有就拿掉（退款之後下次載入就回到原本的主題） */
+/** 擁有清單或站台設定變了：套著的主題沒擁有就拿掉（退款之後下次載入就回到原本的主題）。兩樣有一樣還不知道就先不動 */
 function revalidate(): void {
-  if (owned.value !== null && skin.value && !ownsSkin(skin.value)) {
+  if (owned.value !== null && xmasMode.value !== null && skin.value && !ownsSkin(skin.value)) {
     skin.value = null;
     write(SKIN_KEY, null);
   }
   apply();
 }
-export function setOwned(list: readonly string[]): void { owned.value = [...list]; revalidate(); }
-export function setXmasMode(raw: unknown): void { xmasMode.value = xmas2026Mode(raw); revalidate(); }
-export function setPassPreview(ok: boolean): void { passPreview.value = ok; revalidate(); }
+/** 擁有清單與預覽資格一起設（同一份本人外觀回應），不會先拿到一半就把預覽主題退掉 */
+export function setOwned(list: readonly string[], preview = false): void { owned.value = [...list]; passPreview.value = preview; revalidate(); }
+export function setXmasMode(raw: unknown): void {
+  xmasMode.value = xmas2026Mode(raw);
+  if (!festiveTimer) armFestiveEnd();
+  revalidate();
+}
 
 /** 對話頁把系統狀態列塗成卡片頂欄色的期間，站台的深淺切換不能把它蓋回紙色。 */
 let chromeOverride: string | null = null;

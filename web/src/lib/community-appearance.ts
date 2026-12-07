@@ -8,8 +8,11 @@ export interface EffectiveAppearance {avatarUrl:string|null;decorationUrl:string
 export interface AppearanceView {preferences:AppearancePreferences;supporter:{active:boolean;boostingSince:number|null;verifiedAt:number|null;stale:boolean};available:{discordAvatar?:string;guildAvatar?:string;discordDecoration?:string;guildDecoration?:string};effective:EffectiveAppearance}
 interface PublicIdentity {badges:string[];level?:number;appearance?:EffectiveAppearance}
 const cache=new Map<string,{expires:number;promise:Promise<PublicIdentity>}>();
-/** The member's own worn look plus the keys they own; owned lets the site offer owned themes whatever the XMAS2026 switch says. */
-export type OwnLook=EffectiveAppearance&{owned?:string[]};
+/**
+ * The member's own worn look plus the keys they own; owned lets the site offer owned themes whatever the XMAS2026 switch says.
+ * xmasPreview: preview mode and this member may see it (admin or internal test account); it arrives with owned so neither races the other.
+ */
+export type OwnLook=EffectiveAppearance&{owned?:string[];xmasPreview?:boolean};
 /** The member's own worn look (shown even with public appearance off); dropped whenever the appearance cache is cleared after a save. */
 let own:{handle:string;promise:Promise<OwnLook|null>}|null=null;
 const ownVersion=ref(0);

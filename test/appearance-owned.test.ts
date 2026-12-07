@@ -1,7 +1,8 @@
 import { createExecutionContext, env, waitOnExecutionContext } from 'cloudflare:test';
 import app from '../src/index';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { bearer, identities, makeMember, resetDb, restoreUpstream } from './helpers';
+import { appAdmins, bearer, identities, makeMember, resetDb, restoreUpstream } from './helpers';
+import { upstream } from '../src/upstream';
 import { beginLink, acceptIdentity, communityView, completeLink, projection, publicCommunityView } from '../src/community/service';
 import { appearanceView, saveAppearance, syncAppearance } from '../src/community/appearance';
 import { opsMetrics } from '../src/ops-metrics';
@@ -137,6 +138,25 @@ it('switch: ownership is the only gate; off, unknown, preview and on all let own
     await saveAppearance(config(mode), member, { ...base, tag: 'none' });
     expect(await stored()).toMatchObject({ frame: 'none', tag: 'none' });
   }
+});
+
+it('xmasPreview rides on the own look: true only in preview mode for app admins and test accounts', async () => {
+  await makeMember(22);
+  identities({ player: 21, admin: 22 });
+  appAdmins('admin');
+  const realMe = upstream.fetchMe;
+  upstream.fetchMe = async (e, token, provider) => token === 'qa' ? { accountNumId: 80001, accountClass: 'test', testState: 'active', testGeneration: 1 } : realMe(e, token, provider);
+  const preview = async (who: string, mode: string) => {
+    const ctx = createExecutionContext();
+    const res = await app.fetch(new Request('https://c.test/v1/me/community/appearance', { headers: bearer(who) }), config(mode), ctx);
+    await waitOnExecutionContext(ctx);
+    expect(res.status).toBe(200);
+    return (await res.json<{ xmasPreview: boolean }>()).xmasPreview;
+  };
+  expect(await preview('admin', 'preview')).toBe(true);
+  expect(await preview('qa', 'preview')).toBe(true);
+  expect(await preview('player', 'preview')).toBe(false);
+  for (const mode of ['on', 'off']) for (const who of ['admin', 'qa', 'player']) expect(await preview(who, mode)).toBe(false);
 });
 
 it('the owner reads their own worn look even with public appearance off; others see nothing', async () => {

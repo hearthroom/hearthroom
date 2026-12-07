@@ -9,7 +9,7 @@ import { badgeCollection, setFeaturedBadges, createEventBadge, changeBadgeAward,
 import { claimBadgeRewards } from './badge-rewards';
 import { claimSelfRefresh, runSelfRefresh } from '../badge-stats';
 import { syncAppearance, saveAppearance, appearanceMedia, ownAppearance } from './appearance';
-import { requirePassAccess, readPass, syncPass } from './pass';
+import { requirePassAccess, previewAccess, readPass, syncPass } from './pass';
 import { xmas2026Mode } from '../../shared/xmas-2026';
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -183,10 +183,15 @@ app.post('/v1/me/community/badges/manage/awards',async c=>{
 app.get('/v1/community/members/:handle/badges',async c=>{
  c.header('Cache-Control','no-store');const member=await memberByHandle(c.env.DB,c.req.param('handle'));if(!member)throw new HttpError(404,'community_member_missing');return c.json(await badgeCollection(c.env,member,true));
 });
-/** 本人戴著的外觀（公開開關關著也照戴）：頂欄自己的頭像用，比整份社群檢視輕。owned 給網頁列出擁有的網站主題（不看 XMAS2026 開關） */
+/**
+ * 本人戴著的外觀（公開開關關著也照戴）：頂欄自己的頭像用，比整份社群檢視輕。
+ * owned 給網頁列出擁有的網站主題（不看 XMAS2026 開關）；xmasPreview＝預覽模式下這個帳號看得到節日預覽，跟 owned 同一次到，免得兩個訊號互相搶先。
+ */
 app.get("/v1/me/community/appearance", async c => {
-  const view = await ownAppearance(c.env, (await requireMember(c)).id);
-  return c.json({ ...view.effective, owned: view.owned });
+  const member = await requireMember(c);
+  const view = await ownAppearance(c.env, member.id);
+  const xmasPreview = xmas2026Mode(c.env.XMAS2026) === 'preview' && await previewAccess(c, member);
+  return c.json({ ...view.effective, owned: view.owned, xmasPreview });
 });
 app.patch("/v1/me/community/appearance", async c => {
   enabled(c.env);

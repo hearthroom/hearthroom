@@ -23,7 +23,7 @@ import CardPreview from "@/components/CardPreview.vue";
 import RatingDialog from "@/components/RatingDialog.vue";
 import InstallToast from "@/components/InstallToast.vue";
 import LocaleSwitch from "@/components/LocaleSwitch.vue";
-import { setOwned, setPassPreview, setXmasMode, useAppearance } from "@/lib/appearance";
+import { setOwned, setXmasMode, useAppearance } from "@/lib/appearance";
 import { ownLook } from "@/lib/community-appearance";
 import SkinGarland from "@/components/skin/SkinGarland.vue";
 // 動效畫布與禮物入口只給套著聖誕主題的人：各自獨立一塊，平常不下載
@@ -191,24 +191,20 @@ onMounted(() => {
 });
 onBeforeUnmount(() => { window.removeEventListener('resize', measureHeader); headerObserver?.disconnect(); });
 const supportNav = computed(() => footerSupport(footerCtx.value));
-const xmasConfig = ref<string>("off");
-onMounted(()=>{void communityRequest<{invite:string|null;xmas2026?:string}>("/community/config").then(r=>{discordInvite.value=r.invite;xmasConfig.value=r.xmas2026??"off";setXmasMode(xmasConfig.value);}).catch(()=>{});});
+onMounted(()=>{void communityRequest<{invite:string|null;xmas2026?:string}>("/community/config").then(r=>{discordInvite.value=r.invite;setXmasMode(r.xmas2026);}).catch(()=>{});});
 /**
- * 聖誕主題：擁有清單跟頂欄頭像同一次讀取（本人外觀），讀到就把沒擁有的主題退掉；登出了就什麼都沒擁有。
- * 恢復登入失敗（網路）時不動，免得斷線一下主題就被拿掉。
+ * 聖誕主題：擁有清單與預覽資格跟頂欄頭像同一次讀取（本人外觀），讀到就把沒擁有的主題退掉；登出了就什麼都沒擁有。
+ * 登入了但本站身分沒有 handle（還沒建社群身分）也是什麼都沒擁有，免得沿用上一個帳號留在本機的主題。
+ * 恢復登入失敗（網路）或本站身分還沒載到時不動，免得斷線一下主題就被拿掉。
  */
 const { skin, fx } = useAppearance();
-watch(() => [session.ready, session.me?.accountNumId ?? null, session.profile?.handle ?? null] as const, ([ready, id, handle]) => {
+watch(() => [session.ready, session.me?.accountNumId ?? null, session.profile] as const, ([ready, id, profile]) => {
   if (!ready) return;
   if (!id) { if (!session.restoreError) setOwned([]); return; }
-  if (handle) void ownLook(handle, () => session.accessToken()).then((look) => { if (Array.isArray(look?.owned)) setOwned(look.owned); }).catch(() => {});
+  if (!profile) return;
+  if (!profile.handle) { setOwned([]); return; }
+  void ownLook(profile.handle, () => session.accessToken()).then((look) => { if (Array.isArray(look?.owned)) setOwned(look.owned, look.xmasPreview === true); }).catch(() => {});
 }, { immediate: true });
-// 預覽模式：通行證讀得到的就是內部帳號，節日元素與預覽鍵只對他們開
-watch(() => [xmasConfig.value, session.me?.accountNumId ?? null] as const, async ([m, id]) => {
-  if (m !== "preview" || !id) { setPassPreview(false); return; }
-  const token = await session.accessToken().catch(() => null);
-  if (token) void communityRequest("/me/pass", token).then(() => setPassPreview(true), () => setPassPreview(false));
-});
 const notifications = useNotifications();
 // 更新說明的摘要：首頁提示列與「新」標記用。閒置時才讀，不跟第一屏搶；換語言重讀。
 const updates = useUpdates();

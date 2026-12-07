@@ -85,9 +85,13 @@ function burst(e: Event) {
     if (i % 2) parts.push(paper(x, y, vx, vy, 1.6 + Math.random() * 1.6, i, cfg.paper));
     else parts.push({ x, y, vx: vx * 0.8, vy: vy * 0.8, life: 0, ttl: 0.8 + Math.random() * 0.9, r: 2 + Math.random() * 5, sp: gl[i % 3], star: i % 8 === 0 });
   }
-  for (let i = 0; i < n * 0.6; i++) timers.push(setTimeout(() => parts.push(paper(Math.random() * W, -12, (Math.random() - 0.5) * 120, 60 + Math.random() * 160, 3.2 + Math.random() * 2, i, cfg.paper)), Math.random() * 1400));
+  for (let i = 0; i < n * 0.6; i++) {
+    // 觸發後自己從清單拿掉，連續簽到不會越積越多
+    const t = setTimeout(() => { timers.delete(t); parts.push(paper(Math.random() * W, -12, (Math.random() - 0.5) * 120, 60 + Math.random() * 160, 3.2 + Math.random() * 2, i, cfg.paper)); }, Math.random() * 1400);
+    timers.add(t);
+  }
 }
-let timers: ReturnType<typeof setTimeout>[] = [];
+const timers = new Set<ReturnType<typeof setTimeout>>();
 const hash = (n: number) => { const s = Math.sin(n * 127.1) * 43758.5453; return s - Math.floor(s); };
 /** 彩燈四種節奏輪流：各自閃、跑馬、交替、一起呼吸 */
 function bulbV(mode: number, i: number, px: number, t: number, h: number) {
@@ -194,7 +198,7 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(raf);
   removeEventListener("resize", reseed);
   removeEventListener("skin:burst", burst);
-  timers.forEach(clearTimeout); timers = [];
+  timers.forEach(clearTimeout); timers.clear();
   parts = []; rings = []; glints = []; meteor = null; seeded = null;
 });
 </script>

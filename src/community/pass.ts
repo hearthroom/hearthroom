@@ -24,8 +24,12 @@ export async function requirePassAccess(c: Ctx): Promise<Member> {
   const mode = xmas2026Mode(c.env.XMAS2026);
   if (mode === 'off') throw new HttpError(404, 'not_found');
   const member = await requireMember(c);
-  if (mode === 'preview' && member.accountClass !== 'test' && !(await communityAdmin(c))) throw new HttpError(404, 'not_found');
+  if (mode === 'preview' && !(await previewAccess(c, member))) throw new HttpError(404, 'not_found');
   return member;
+}
+/** Who sees the XMAS2026 preview: app admins and internal test accounts. */
+export async function previewAccess(c: Ctx, member: Member): Promise<boolean> {
+  return member.accountClass === 'test' || await communityAdmin(c);
 }
 
 /** Owned = Harbor mirror ∪ hearthroom grants; both are primary-key prefix reads. `member` is `?` or a correlated column. */

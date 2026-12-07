@@ -9,7 +9,7 @@ import { useAppearance } from "@/lib/appearance";
 const { fx } = useAppearance();
 const onScroll = () => document.documentElement.classList.toggle("skin-scrolled", scrollY > 40);
 onMounted(() => { onScroll(); addEventListener("scroll", onScroll, { passive: true }); });
-onBeforeUnmount(() => removeEventListener("scroll", onScroll));
+onBeforeUnmount(() => { removeEventListener("scroll", onScroll); document.documentElement.classList.remove("skin-scrolled"); });
 </script>
 
 <template>

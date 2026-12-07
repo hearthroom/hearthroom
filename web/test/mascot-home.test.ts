@@ -20,6 +20,7 @@ import { clearLibraryCache } from "../src/lib/library";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { POSES, SCENES, isNight, poseOf, sceneOf, slotOf, type Slot } from "../src/lib/mascot-home";
+import { setXmasMode } from "../src/lib/appearance";
 
 const BASE_PROFILE = { handle: "abcdefgh", memberSince: 0, reviewer: false, identities: [], showNsfw: false, ageVerified: false, adultConsent: false, hiddenTags: [] };
 const chat = (n: number) => ({ provider: "arkolink", conversationId: `c${n}`, conversationRoleId: `r${n}`, cardNumber: n, conversationTitle: null, roleName: `角色${n}`, roleAvatar: "", lastChatTime: new Date(Date.now() - n * 3_600_000).toISOString() });
@@ -65,6 +66,19 @@ beforeEach(() => { resetManagedAuthForTest(true); clearLibraryCache(); vi.stubGl
 afterEach(() => { app?.unmount(); el?.remove(); app = null; el = null; vi.unstubAllGlobals(); });
 
 describe("蘇綺面板", () => {
+  it("聖誕節日元素開著才換聖誕蘇綺，關著是平常的姿勢", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-24T12:00:00+08:00"));
+    onTestFinished(() => { setXmasMode("off"); vi.useRealTimers(); });
+    setXmasMode("off");
+    await open();
+    const suki = () => el!.querySelector<HTMLImageElement>(".home__suki")!.getAttribute("src");
+    expect(suki()).toMatch(/^\/mascot\/home\/pose-/);
+    setXmasMode("on");
+    await nextTick();
+    expect(suki()).toBe("/skins/xmas/suki.webp");
+  });
+
   it("有對話時先列自己最近的三段，點了接回那段對話", async () => {
     conversations = [chat(1), chat(2), chat(3), chat(4)];
     await open();

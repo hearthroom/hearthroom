@@ -74,6 +74,8 @@ describe("聖誕主題", () => {
     // 擁有清單還沒讀到：先照本機套著（index.html 首繪前也是這樣）
     expect(root.dataset.skin).toBe("red");
     expect(root.dataset.theme).toBeUndefined();
+    a.setXmasMode("off");
+    expect(root.dataset.skin).toBe("red");
     a.setOwned(["avatar_xmas_chuchu"]);
     expect(root.dataset.skin).toBeUndefined();
     expect(root.dataset.theme).toBe("ocean");
@@ -91,21 +93,47 @@ describe("聖誕主題", () => {
     expect(ap.fx.value).toBe(true);
   });
 
-  it("預覽鍵只給預覽模式下讀得到通行證的內部帳號", async () => {
+  it("預覽鍵只給預覽模式下伺服器說看得到預覽的帳號", async () => {
     localStorage.setItem("hearthroom.skin.preview", "1");
     const a = await load();
-    a.setOwned([]);
     const ap = a.useAppearance();
     a.setXmasMode("on");
-    a.setPassPreview(true);
+    a.setOwned([], true);
     ap.setSkin("warm");
     expect(root.dataset.skin).toBeUndefined();
     a.setXmasMode("preview");
     ap.setSkin("warm");
     expect(root.dataset.skin).toBe("warm");
     // 預覽資格沒了：沒擁有的主題退掉
-    a.setPassPreview(false);
+    a.setOwned([], false);
     expect(root.dataset.skin).toBeUndefined();
+  });
+
+  it("重新載入：預覽主題在擁有清單、預覽資格與站台設定都到齊前不會被退掉", async () => {
+    localStorage.setItem("hearthroom.skin.preview", "1");
+    localStorage.setItem("hearthroom.skin", "warm");
+    const a = await load();
+    a.useAppearance().init();
+    // 站台設定還沒到：先來的空擁有清單（還沒有預覽資格）不動本機主題
+    a.setOwned([]);
+    expect(root.dataset.skin).toBe("warm");
+    expect(localStorage.getItem("hearthroom.skin")).toBe("warm");
+    // 本人外觀帶著預覽資格到了，再來站台設定
+    a.setOwned([], true);
+    a.setXmasMode("preview");
+    expect(root.dataset.skin).toBe("warm");
+    expect(localStorage.getItem("hearthroom.skin")).toBe("warm");
+  });
+
+  it("站台設定先到、擁有清單還沒到：也不動本機主題", async () => {
+    localStorage.setItem("hearthroom.skin.preview", "1");
+    localStorage.setItem("hearthroom.skin", "night");
+    const a = await load();
+    a.useAppearance().init();
+    a.setXmasMode("preview");
+    expect(root.dataset.skin).toBe("night");
+    a.setOwned([], true);
+    expect(localStorage.getItem("hearthroom.skin")).toBe("night");
   });
 
   it("擁有永久有效：XMAS2026 關著也能套", async () => {
@@ -138,13 +166,25 @@ describe("所有人的節日元素", () => {
     expect(art.festiveGift()).toBeNull();
   });
 
-  it("預覽模式：只有讀得到通行證的內部帳號看得到", async () => {
+  it("預覽模式：只有伺服器說看得到預覽的帳號看得到", async () => {
     at("2026-12-20T05:00:00+08:00");
     const a = await load();
     a.setXmasMode("preview");
     expect(a.festiveOn()).toBe(false);
-    a.setPassPreview(true);
+    a.setOwned([], true);
     expect(a.festiveOn()).toBe(true);
+  });
+
+  it("開著的分頁到了收起時間也會收掉節日元素", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout"] });
+    vi.setSystemTime(new Date("2027-01-03T03:59:00+08:00"));
+    const a = await load();
+    const { computed } = await import("vue");
+    const on = computed(() => a.festiveOn());
+    a.setXmasMode("on");
+    expect(on.value).toBe(true);
+    vi.advanceTimersByTime(61_000);
+    expect(on.value).toBe(false);
   });
 
   describe("首頁輪播的活動橫幅", () => {
