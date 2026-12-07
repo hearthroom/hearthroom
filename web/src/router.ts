@@ -8,7 +8,7 @@ import { stageSite } from "@stage-site";
 import { createRouter, createWebHistory, START_LOCATION, type LocationQuery, type RouteLocationNormalized, type RouteRecordRaw } from "vue-router";
 import { LOCALE_CODES, SOURCE_LOCALE, applyLocale, detectLocale, pageTitle, updateHreflang } from "./lib/i18n";
 import { useSession } from "./lib/session";
-import { signedInHint } from "./lib/signin-hint";
+import { signedInGuess, signedInHint } from "./lib/signin-hint";
 import { can } from "./lib/provider";
 import { xmasSwitch } from "./lib/pass";
 import { updateMarkdownTwin } from "./lib/markdown-twin";
@@ -347,10 +347,11 @@ router.beforeEach(async (to) => {
     }
   }
 
-  // 聖誕通行證：開關關著，或預覽模式下這個瀏覽器沒登入過，直接回首頁，不先要人登入（登入了但沒有預覽資格的，頁面拿到 404 再回首頁）
+  // 聖誕通行證：開關關著，或預覽模式下看起來沒登入（身分、這個瀏覽器的記錄、首頁說帶著登入 cookie 都沒有），直接回首頁，
+  // 不先要人登入（登入了但沒有預覽資格的，頁面拿到 404 再回首頁）
   if (to.meta.xmas2026) {
     const mode = await xmasSwitch();
-    if (mode === "off" || (mode === "preview" && signedInHint() === null)) return { path: withLocale("/", locale), replace: true };
+    if (mode === "off" || (mode === "preview" && !useSession().me && !signedInGuess())) return { path: withLocale("/", locale), replace: true };
   }
 
   if (!to.meta.auth) return true;

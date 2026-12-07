@@ -11,19 +11,26 @@ vi.mock("../src/pages/PlayPage.vue", () => ({ default: { template: "<div />" } }
 vi.mock("../src/lib/stage-preload", () => ({ preloadStage: async () => undefined }));
 
 let mode = "off";
+let configHangs = false;
 const configReads: string[] = [];
 beforeEach(() => {
   vi.resetModules();
   localStorage.clear();
+  document.getElementById("board-inline")?.remove();
   session.me = null;
+  configHangs = false;
   configReads.length = 0;
-  vi.stubGlobal("fetch", async (input: RequestInfo | URL) => {
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input);
+    if (url.endsWith("/community/config") && configHangs) {
+      configReads.push(url);
+      return new Promise<Response>((_, reject) => init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError"))));
+    }
     if (url.endsWith("/community/config")) { configReads.push(url); return new Response(JSON.stringify({ invite: null, xmas2026: mode }), { headers: { "Content-Type": "application/json" } }); }
     return new Response("{}", { status: 404, headers: { "Content-Type": "application/json" } });
   });
 });
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 async function go(path: string) {
   const { router } = await import("../src/router");
@@ -53,4 +60,25 @@ it("開著：沒登入送去登入頁，帶上 returnTo；開關只讀一次", a
   expect(route.path).toBe("/en/login");
   expect(route.query.returnTo).toBe("/en/pass");
   expect(configReads).toHaveLength(1);
+});
+
+it("預覽模式：新裝置第一次開站（本機沒記錄，但首頁說帶著登入 cookie）不被擋回首頁", async () => {
+  mode = "preview";
+  const inline = document.createElement("script");
+  inline.id = "board-inline"; inline.type = "application/json"; inline.textContent = JSON.stringify({ session: true });
+  document.body.append(inline);
+  session.me = { accountNumId: 7 };
+  expect((await go("/en/pass")).path).toBe("/en/pass");
+});
+
+it("讀開關逾時就放行（照一般需要登入的頁走），不卡住導航", async () => {
+  configHangs = true;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const { router } = await import("../src/router");
+  const { SWITCH_TIMEOUT } = await import("../src/lib/pass");
+  const nav = router.push("/en/pass");
+  await vi.waitFor(() => expect(configReads).toHaveLength(1));
+  await vi.advanceTimersByTimeAsync(SWITCH_TIMEOUT);
+  await nav;
+  expect(router.currentRoute.value.path).toBe("/en/login");
 });

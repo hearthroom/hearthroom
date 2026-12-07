@@ -12749,6 +12749,160 @@
         }
       }
     },
+    "/open/v1/me/pass": {
+      "get": {
+        "operationId": "getMySeasonPass",
+        "tags": [
+          "Rewards"
+        ],
+        "summary": "Read the caller's season pass",
+        "description": "Returns the caller's season pass in this app: the tier bought, stars, level and the level thresholds, today's star tasks with their progress, the free, basic and plus reward rows with each level's credits, items and whether it is claimed or reached, and each purchase's price, credits and whether the caller can buy it now. It reads only; use `POST /me/pass/settle` to receive reached levels. Buy a tier through the usual checkout with the pack id `pass_<key>_basic`, `pass_<key>_plus` or `pass_<key>_upgrade`. Requires the `chat.play` scope and an OAuth token issued to an app; personal API keys are refused. Shares the 30-a-minute limit with reward claims.",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The caller's season pass.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeasonPassRead"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden` — the token was not granted `chat.play`, or it is a personal API key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_enabled` — the season pass is switched off on this server; show it as unavailable. `not_found` — the app this token belongs to has no season pass.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited` — more than 30 pass or reward-claim calls in a minute; retry shortly.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`temporarily_unavailable` — retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/v1/me/pass/settle": {
+      "post": {
+        "operationId": "settleMySeasonPass",
+        "tags": [
+          "Rewards"
+        ],
+        "summary": "Receive reached season pass levels",
+        "description": "Grants every reached level the caller has not received yet, in each row the caller owns (everyone owns the free row; basic and plus come with the tier bought), then returns the pass and the cells this call granted. Calling it again grants nothing new, so it is safe on every visit. A free-row payout the app's campaign pool cannot make now is `held` and released later. Requires the `chat.play` scope and an OAuth token issued to an app; personal API keys are refused. Shares the 30-a-minute limit with reward claims.",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The pass after settlement and the cells granted by this call.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeasonPassSettle"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`forbidden` — the token was not granted `chat.play`, or it is a personal API key.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_enabled` — the season pass is switched off on this server; show it as unavailable. `not_found` — the app this token belongs to has no season pass.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "`rate_limited` — more than 30 pass or reward-claim calls in a minute; retry shortly.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`temporarily_unavailable` — retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/open/v1/app/rewards/events": {
       "post": {
         "operationId": "reportAppRewardEvents",
@@ -28530,6 +28684,339 @@
           "nextCursor": {
             "type": "string",
             "description": "Opaque cursor for the next page; empty string when there is none."
+          }
+        }
+      },
+      "SeasonPass": {
+        "type": "object",
+        "required": [
+          "key",
+          "saleOpen",
+          "tier",
+          "stars",
+          "level",
+          "thresholds",
+          "nextThreshold",
+          "today",
+          "doubleToday",
+          "saleEndsAt",
+          "rows",
+          "offers",
+          "projectedMaxOn"
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "description": "Pass key, e.g. `xmas2026`; part of the checkout pack id."
+          },
+          "saleOpen": {
+            "type": "boolean",
+            "description": "Whether a tier can be bought right now."
+          },
+          "tier": {
+            "type": "string",
+            "enum": [
+              "free",
+              "basic",
+              "plus"
+            ],
+            "description": "The tier the caller holds; `free` when none was bought."
+          },
+          "stars": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Stars earned during the pass window."
+          },
+          "level": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10,
+            "description": "Levels reached."
+          },
+          "thresholds": {
+            "type": "array",
+            "minItems": 10,
+            "maxItems": 10,
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "description": "Cumulative stars each level needs, levels 1 to 10."
+          },
+          "nextThreshold": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Total stars the next level needs; null at level 10."
+          },
+          "today": {
+            "type": "object",
+            "required": [
+              "checkin",
+              "chat5",
+              "chat15",
+              "rotation"
+            ],
+            "description": "The four star tasks of the current business day; each earns one star (two on a double day).",
+            "properties": {
+              "checkin": {
+                "$ref": "#/components/schemas/SeasonPassTask"
+              },
+              "chat5": {
+                "$ref": "#/components/schemas/SeasonPassTask"
+              },
+              "chat15": {
+                "$ref": "#/components/schemas/SeasonPassTask"
+              },
+              "rotation": {
+                "$ref": "#/components/schemas/SeasonPassTask"
+              }
+            }
+          },
+          "doubleToday": {
+            "type": "boolean",
+            "description": "Whether today's stars count double."
+          },
+          "saleEndsAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When sales and star earning end."
+          },
+          "rows": {
+            "type": "object",
+            "required": [
+              "free",
+              "basic",
+              "plus"
+            ],
+            "description": "The three reward rows.",
+            "properties": {
+              "free": {
+                "type": "array",
+                "minItems": 10,
+                "maxItems": 10,
+                "items": {
+                  "$ref": "#/components/schemas/SeasonPassCell"
+                },
+                "description": "Levels 1 to 10 in order."
+              },
+              "basic": {
+                "type": "array",
+                "minItems": 10,
+                "maxItems": 10,
+                "items": {
+                  "$ref": "#/components/schemas/SeasonPassCell"
+                },
+                "description": "Levels 1 to 10 in order."
+              },
+              "plus": {
+                "type": "array",
+                "minItems": 10,
+                "maxItems": 10,
+                "items": {
+                  "$ref": "#/components/schemas/SeasonPassCell"
+                },
+                "description": "Levels 1 to 10 in order."
+              }
+            }
+          },
+          "offers": {
+            "type": "object",
+            "required": [
+              "basic",
+              "plus",
+              "upgrade"
+            ],
+            "description": "The three purchases, priced from the pass configuration. Show these numbers; do not keep a price copy.",
+            "properties": {
+              "basic": {
+                "$ref": "#/components/schemas/SeasonPassOffer"
+              },
+              "plus": {
+                "$ref": "#/components/schemas/SeasonPassOffer"
+              },
+              "upgrade": {
+                "$ref": "#/components/schemas/SeasonPassOffer"
+              }
+            }
+          },
+          "projectedMaxOn": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date",
+            "description": "Business day the caller would reach level 10 at the star rate of the last three business days; null when that rate is zero, at level 10, or outside the pass window."
+          }
+        }
+      },
+      "SeasonPassOffer": {
+        "type": "object",
+        "required": [
+          "usdMicro",
+          "credits",
+          "buyable",
+          "blockedReason"
+        ],
+        "properties": {
+          "usdMicro": {
+            "type": "integer",
+            "description": "Price in millionths of a US dollar."
+          },
+          "credits": {
+            "type": "integer",
+            "description": "Credits added at once on payment; the rest comes with levels."
+          },
+          "buyable": {
+            "type": "boolean",
+            "description": "Whether the caller can buy it now."
+          },
+          "blockedReason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "not_on_sale",
+              "owned",
+              "needs_basic",
+              "upgrade_instead",
+              null
+            ],
+            "description": "Why not: `not_on_sale` (outside the sale window or sales stopped), `owned` (the caller already holds this tier or a higher one), `needs_basic` (the upgrade needs basic first), `upgrade_instead` (a basic holder buys the upgrade, not plus). Null when buyable."
+          }
+        }
+      },
+      "SeasonPassTask": {
+        "type": "object",
+        "required": [
+          "progress",
+          "target",
+          "claimed"
+        ],
+        "properties": {
+          "progress": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Progress today; equals `target` once claimed."
+          },
+          "target": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Goal from the app's daily task: 1 for the check-in, 5 and 15 rounds for the chat tasks, and today's rule for the rotating task."
+          },
+          "claimed": {
+            "type": "boolean",
+            "description": "The task is claimed today and counts toward stars."
+          }
+        }
+      },
+      "SeasonPassCell": {
+        "type": "object",
+        "required": [
+          "credits",
+          "items",
+          "claimed",
+          "reachable"
+        ],
+        "properties": {
+          "credits": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Credits this level grants."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Item keys this level grants; map each to your own name and artwork."
+          },
+          "claimed": {
+            "type": "boolean",
+            "description": "Already received (and not taken back by a refund)."
+          },
+          "reachable": {
+            "type": "boolean",
+            "description": "The caller's stars have reached this level. In a row the caller does not own, it is reached but locked."
+          }
+        }
+      },
+      "SeasonPassGrant": {
+        "type": "object",
+        "required": [
+          "row",
+          "level",
+          "credits",
+          "items",
+          "outcome"
+        ],
+        "properties": {
+          "row": {
+            "type": "string",
+            "enum": [
+              "free",
+              "basic",
+              "plus"
+            ],
+            "description": "Row of the granted cell."
+          },
+          "level": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 10,
+            "description": "Level of the granted cell."
+          },
+          "credits": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Credits granted."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Item keys granted."
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "granted",
+              "held"
+            ],
+            "description": "`held`: a free-row payout waits for the app's campaign pool; the items are granted already."
+          }
+        }
+      },
+      "SeasonPassRead": {
+        "type": "object",
+        "required": [
+          "pass"
+        ],
+        "properties": {
+          "pass": {
+            "$ref": "#/components/schemas/SeasonPass"
+          }
+        }
+      },
+      "SeasonPassSettle": {
+        "type": "object",
+        "required": [
+          "pass",
+          "granted"
+        ],
+        "properties": {
+          "pass": {
+            "$ref": "#/components/schemas/SeasonPass"
+          },
+          "granted": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SeasonPassGrant"
+            },
+            "description": "Cells granted by this call; empty when nothing new was reached."
           }
         }
       },

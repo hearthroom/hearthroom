@@ -17,8 +17,11 @@ import { cosmetic } from "../../../shared/cosmetics";
 export type Tier = "free" | "basic" | "plus";
 export const TIERS: Tier[] = ["free", "basic", "plus"];
 export interface PassRow { credits: number; items: string[]; claimed: boolean; reachable: boolean }
-/** 今日任務：Harbor 可能只回完成與否，也可能帶進度 */
-export type TaskState = boolean | { progress?: number; target?: number; done?: boolean; claimed?: boolean };
+/** 今日任務：進度、目標，領了獎勵才算星星 */
+export interface TaskState { progress: number; target: number; claimed: boolean }
+export type Product = "basic" | "plus" | "upgrade";
+/** 一種購買：價格（百萬分之一美元）、付款就到帳的積分、現在能不能買與不能買的原因（not_on_sale、owned、needs_basic、upgrade_instead） */
+export interface Offer { usdMicro: number; credits: number; buyable: boolean; blockedReason: string | null }
 export const TASKS = ["checkin", "chat5", "chat15", "rotation"] as const;
 export interface Pass {
   key: string;
@@ -26,13 +29,16 @@ export interface Pass {
   tier: Tier;
   stars: number;
   level: number;
+  /** 每一級要的累計星星，第 1 到 10 級 */
+  thresholds: number[];
   /** 下一級要幾顆星；滿級時沒有 */
   nextThreshold?: number | null;
-  today?: Partial<Record<(typeof TASKS)[number], TaskState>>;
+  today: Record<(typeof TASKS)[number], TaskState>;
   doubleToday?: boolean;
   saleEndsAt?: string;
   rows: Record<Tier, PassRow[]>;
-  /** 照近 3 天的速度推算的滿級日（YYYY-MM-DD）；推不出來時沒有 */
+  offers: Record<Product, Offer>;
+  /** 照近 3 天的速度推算的滿級營業日（YYYY-MM-DD），可能落在活動結束之後；推不出來時沒有 */
   projectedMaxOn?: string | null;
 }
 export type PassView =
@@ -53,6 +59,8 @@ const write = (k: string, v: string) => { try { localStorage.setItem(k, v); } ca
 /** 最近一次讀到的結果（頁首的星星角標與升級提示共用），換帳號就清掉 */
 const current = ref<{ member: string; view: PassView } | null>(null);
 const seen = ref(0);
+/** 正在路上的那一次：頁首與通行證頁同時要時共用，不多打一次（Harbor 的每分鐘 30 次跟簽到共用） */
+let inflight: { member: string; promise: Promise<PassView> } | null = null;
 
 /**
  * fresh：同步不到期時要不要改用唯讀取一份新的（通行證頁要，頁首只在到期時才打）。
@@ -61,9 +69,16 @@ const seen = ref(0);
 export async function loadPass(token: string, member: string, fresh = true): Promise<PassView | null> {
   if (current.value?.member !== member) { current.value = null; seen.value = Number(read(SEEN_KEY(member))) || 0; }
   const due = Date.now() >= (Number(read(SYNC_KEY(member))) || 0);
+  if (inflight?.member === member) return inflight.promise;
   if (!due && !fresh) return current.value?.view ?? null;
   // 送出前就記：出錯、被拒、逾時也算一次，10 分鐘內不再同步
   if (due) write(SYNC_KEY(member), String(Date.now() + SYNC_EVERY));
+  const promise = fetchPass(token, member, due).finally(() => { if (inflight?.promise === promise) inflight = null; });
+  inflight = { member, promise };
+  return promise;
+}
+
+async function fetchPass(token: string, member: string, due: boolean): Promise<PassView> {
   let view: PassView;
   try {
     const r = await communityRequest<{ pass: Pass | null; owned?: string[]; unavailable?: boolean }>(due ? "/me/pass/sync" : "/me/pass", token, due ? "POST" : "GET");
@@ -97,19 +112,31 @@ export const rowCredits = (rows: PassRow[] | undefined, upTo = Infinity): number
   (rows ?? []).slice(0, upTo).reduce((n, r) => n + (Number(r.credits) || 0), 0);
 /** 標準升高級時補發的：高級那排已達等級的積分 */
 export const upgradeCredits = (p: Pass): number => rowCredits(p.rows.plus, p.level);
-/** 標準那排累積到幾級，等級積分就追上買標準時立刻收到的積分；追不上回 null */
+/** 標準那排累積到幾級，等級積分就追上買標準付款就到帳的積分；追不上回 null */
 export function paybackLevel(p: Pass): number | null {
   let sum = 0;
-  for (const [i, row] of (p.rows.basic ?? []).entries()) if ((sum += Number(row.credits) || 0) >= XMAS_2026.tiers.basic.credits) return i + 1;
+  for (const [i, row] of (p.rows.basic ?? []).entries()) if ((sum += Number(row.credits) || 0) >= p.offers.basic.credits) return i + 1;
   return null;
 }
+/** 推算的滿級日在活動結束（停止累積星星）之後：照這個速度趕不上 */
+export function projectedTooLate(p: Pass): boolean {
+  if (!p.projectedMaxOn) return false;
+  // 營業日從當天 04:00（台北）開始，見 shared/xmas-2026.ts
+  return Date.parse(`${p.projectedMaxOn}T04:00:00+08:00`) >= Date.parse(p.saleEndsAt ?? XMAS_2026.sale.end);
+}
 
-/** 站台設定裡的 XMAS2026 開關（同一次開站只讀一次）；讀不到就放行，交給頁面的 404 判斷 */
+/** 讀開關最多等這麼久；逾時當作讀不到 */
+export const SWITCH_TIMEOUT = 3000;
+/** 站台設定裡的 XMAS2026 開關（同一次開站只讀一次）；讀不到或逾時就放行，交給頁面的 404 判斷 */
 let switchRead: Promise<Xmas2026Mode> | null = null;
 export function xmasSwitch(): Promise<Xmas2026Mode> {
-  return switchRead ??= communityRequest<{ xmas2026?: string }>("/community/config")
+  if (switchRead) return switchRead;
+  const abort = new AbortController();
+  const timer = setTimeout(() => abort.abort(), SWITCH_TIMEOUT);
+  return switchRead = communityRequest<{ xmas2026?: string }>("/community/config", null, "GET", undefined, abort.signal)
     .then((r) => { setXmasMode(r.xmas2026); return xmas2026Mode(r.xmas2026); })
-    .catch(() => { switchRead = null; return "on" as const; });
+    .catch(() => { switchRead = null; return "on" as const; })
+    .finally(() => clearTimeout(timer));
 }
 
 export const SALE_START = Date.parse(XMAS_2026.sale.start);
@@ -119,7 +146,7 @@ export const saleOpenAt = (now: number): boolean => now >= SALE_START && now < S
 export const SALE_LAST_DAY = SALE_END - 86_400_000;
 
 /** 付款沿用月卡的付款頁：商品代號 pass_xmas2026_basic|plus|upgrade */
-export const passCheckout = (product: "basic" | "plus" | "upgrade", back?: string): string => planUrl(`pass_${XMAS_2026.pass}_${product}`, back);
+export const passCheckout = (product: Product, back?: string): string => planUrl(`pass_${XMAS_2026.pass}_${product}`, back);
 
 /** 裝扮的名字：主題用主題名，稱號牌用牌名，動態版與靜態版同名 */
 export function cosmeticName(t: (key: string) => string, key: string): string {

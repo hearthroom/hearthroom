@@ -1,8 +1,8 @@
 <script setup lang="ts">
 /**
  * 聖誕通行證頁（原型 #red-pass）：主視覺、等級與星星、今日任務、三排十級獎勵、三張通行證、我的聖誕裝扮、
- * 聖誕之星牆與最近解鎖。每一個數字（等級、星星、每級積分與道具、補發金額）都照 Harbor 回的表；
- * 價格與買了立刻收到的積分在 shared/xmas-2026.ts。
+ * 聖誕之星牆與最近解鎖。每一個數字（等級門檻、星星、每級積分與道具、價格與付款就到帳的積分、能不能買）
+ * 都照 Harbor 回的表，這裡不留價格。一次掛載只讀一次（頁首到期時的同步若正在路上就共用），不輪詢。
  * 活動沒開（404）就回首頁；Harbor 讀不到時數字寫讀不到，擁有的裝扮照列；令牌被拒請他重新登入。
  */
 import { computed, onMounted, ref } from "vue";
@@ -19,8 +19,8 @@ import { pageTitle } from "@/lib/i18n";
 import { loginPath } from "@/lib/login-return";
 import { planDate, planPrice } from "@/lib/period-plan";
 import {
-  cosmeticName, loadPass, passCheckout, paybackLevel, rowCredits, saleOpenAt, SALE_END, SALE_LAST_DAY, SALE_START,
-  TASKS, TIERS, upgradeCredits, type PassView, type TaskState, type Tier,
+  cosmeticName, loadPass, passCheckout, paybackLevel, projectedTooLate, rowCredits, saleOpenAt, SALE_END, SALE_LAST_DAY, SALE_START,
+  TASKS, TIERS, upgradeCredits, type PassView, type Product, type TaskState, type Tier,
 } from "@/lib/pass";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
@@ -77,17 +77,25 @@ const doubleDays = computed(() => {
 /** 停止累積的時刻：台北時間（簡中寫北京时间、英文寫 UTC+8，字串裡帶著）；日文、韓文換成當地時間 */
 const deadlineZone = computed(() => ({ ja: "Asia/Tokyo", ko: "Asia/Seoul" } as Record<string, string>)[locale.value] ?? "Asia/Taipei");
 const deadline = computed(() => new Intl.DateTimeFormat(locale.value, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: deadlineZone.value }).format(SALE_END));
-const price = (usd: number) => planPrice({ priceMicro: usd * 1_000_000, currency: "USD" }, locale.value);
+const offer = (x: Product) => pass.value!.offers[x];
+const price = (x: Product) => planPrice({ priceMicro: offer(x).usdMicro, currency: "USD" }, locale.value);
+/** 不能買的原因（not_on_sale、owned、needs_basic、upgrade_instead）；不認得的當作不在販售期間 */
+const BLOCKED = ["not_on_sale", "owned", "needs_basic", "upgrade_instead"];
+const blocked = (x: Product) => `pass.blocked.${BLOCKED.includes(offer(x).blockedReason ?? "") ? offer(x).blockedReason : "not_on_sale"}`;
 const tierName = (tier: Tier) => t(`pass.tier.${tier}`);
 
 const toNext = computed(() => (pass.value?.nextThreshold != null ? Math.max(0, pass.value.nextThreshold - pass.value.stars) : null));
 const meter = computed(() => (pass.value?.nextThreshold ? Math.min(1, pass.value.stars / pass.value.nextThreshold) : 1));
-const projected = computed(() => (pass.value?.projectedMaxOn ? planDate(pass.value.projectedMaxOn, locale.value) : ""));
-/** 任務狀態：領了獎勵才算完成（星星跟著領取算）；有進度就寫出來 */
+/** 推算的滿級日；落在活動結束之後就改說照這個速度趕不上 */
+const projected = computed(() => {
+  const p = pass.value;
+  if (!p?.projectedMaxOn) return "";
+  return projectedTooLate(p) ? t("pass.projectedLate") : t("pass.projected", { date: planDate(p.projectedMaxOn, locale.value) });
+});
+/** 任務狀態：領了獎勵才算完成（星星跟著領取算）；沒完成就寫進度 */
 function task(state: TaskState | undefined) {
-  if (typeof state === "boolean" || state === undefined) return { done: state === true, progress: "" };
-  const done = !!(state.claimed ?? state.done);
-  return { done, progress: !done && state.target ? `${whole(state.progress ?? 0)} / ${whole(state.target)}` : "" };
+  const done = !!state?.claimed;
+  return { done, progress: state && !done && state.target ? `${whole(state.progress)} / ${whole(state.target)}` : "" };
 }
 const tasks = computed(() => TASKS.map((k) => ({ k, ...task(pass.value?.today?.[k]) })));
 
@@ -96,7 +104,15 @@ const levels = computed(() => Array.from({ length: Math.max(0, ...TIERS.map((r) 
 const upgrade = computed(() => (pass.value ? upgradeCredits(pass.value) : 0));
 const payback = computed(() => (pass.value ? paybackLevel(pass.value) : null));
 const itemList = (keys: string[]) => new Intl.ListFormat(locale.value, { type: "conjunction" }).format(keys.map((k) => cosmeticName(t, k)));
-const freeItems = computed(() => itemList(pass.value?.rows.free.flatMap((r) => r.items) ?? []));
+/** 一排送的裝扮，靜態與動態分開列（動態版與靜態版同名） */
+function looks(row: Tier) {
+  const keys = pass.value?.rows[row]?.flatMap((r) => r.items) ?? [];
+  const animated = keys.filter((k) => cosmetic(k)?.motion === "animated"), still = keys.filter((k) => !animated.includes(k));
+  return [
+    ...(still.length ? [t("pass.card.items", { items: itemList(still) })] : []),
+    ...(animated.length ? [t("pass.card.itemsAnimated", { items: itemList(animated) })] : []),
+  ];
+}
 const totals = computed(() => {
   const rows = pass.value?.rows;
   const basic = rowCredits(rows?.basic), plus = basic + rowCredits(rows?.plus);
@@ -128,7 +144,7 @@ const thumb = (key: string) => (cosmetic(key)?.slot === "theme" ? `/skins/xmas/$
           <div class="pass-me__info">
             <div class="pass-me__xp">
               <b>★ {{ $t("pass.stars", { n: whole(pass.stars) }, pass.stars) }}</b>
-              <span v-if="toNext !== null">{{ $t("pass.next", { n: whole(toNext), level: pass.level + 1 }, toNext) }}<template v-if="projected && inWindow"> · {{ $t("pass.projected", { date: projected }) }}</template></span>
+              <span v-if="toNext !== null">{{ $t("pass.next", { n: whole(toNext), level: pass.level + 1 }, toNext) }}<template v-if="projected && inWindow"> · <span data-projected>{{ projected }}</span></template></span>
               <span v-else>{{ $t("pass.maxed") }}</span>
             </div>
             <div class="meter" role="progressbar" aria-valuemin="0" :aria-valuemax="pass.nextThreshold ?? pass.stars" :aria-valuenow="pass.stars" :aria-label="$t('pass.starsLabel')"><i :style="{ '--v': meter }" /></div>
@@ -146,11 +162,11 @@ const thumb = (key: string) => (cosmetic(key)?.slot === "theme" ? `/skins/xmas/$
             </p>
             <p class="subtle pass-me__deadline" data-deadline>{{ $t("pass.deadline", { time: deadline }) }}</p>
           </div>
-          <div v-if="pass.tier === 'basic' && pass.saleOpen" class="pass-me__upgrade">
+          <div v-if="offer('upgrade').buyable" class="pass-me__upgrade">
             <p>{{ pass.level > 0
-              ? $t("pass.upgrade.text", { price: price(XMAS_2026.tiers.upgrade.usd), now: whole(XMAS_2026.tiers.upgrade.credits), credits: whole(upgrade), levels: pass.level }, pass.level)
-              : $t("pass.upgrade.textNone", { price: price(XMAS_2026.tiers.upgrade.usd), now: whole(XMAS_2026.tiers.upgrade.credits) }) }}</p>
-            <a class="btn btn--primary" data-buy="upgrade" :href="passCheckout('upgrade')" target="_blank" rel="noopener">{{ $t("pass.upgrade.button", { price: price(XMAS_2026.tiers.upgrade.usd) }) }}</a>
+              ? $t("pass.upgrade.text", { price: price('upgrade'), now: whole(offer('upgrade').credits), credits: whole(upgrade), levels: pass.level }, pass.level)
+              : $t("pass.upgrade.textNone", { price: price('upgrade'), now: whole(offer('upgrade').credits) }) }}</p>
+            <a class="btn btn--primary" data-buy="upgrade" :href="passCheckout('upgrade')" target="_blank" rel="noopener">{{ $t("pass.upgrade.button", { price: price('upgrade') }) }}</a>
           </div>
         </section>
 
@@ -160,11 +176,14 @@ const thumb = (key: string) => (cosmetic(key)?.slot === "theme" ? `/skins/xmas/$
           <section class="panel pass-track">
             <div class="pass-grid" :style="{ '--cols': levels.length }">
               <div class="pass-grid__corner" />
-              <div v-for="n in levels" :key="n" class="pass-grid__col" :class="{ 'is-now': n === pass.level }">Lv{{ n }}</div>
+              <div v-for="n in levels" :key="n" class="pass-grid__col" :class="{ 'is-now': n === pass.level }" data-col>
+                <b>Lv{{ n }}</b>
+                <template v-if="pass.thresholds?.[n - 1] != null"><span aria-hidden="true">★{{ whole(pass.thresholds[n - 1]) }}</span><span class="sr-only">{{ $t("pass.stars", { n: whole(pass.thresholds[n - 1]) }, pass.thresholds[n - 1]) }}</span></template>
+              </div>
               <template v-for="r in TIERS" :key="r">
                 <div class="pass-grid__rowh">{{ tierName(r) }}</div>
                 <div v-for="(cell, i) in pass.rows[r]" :key="i" class="pass-cell" :data-row="r" :data-locked="rowOpen(r) ? undefined : ''"
-                  :class="{ 'pass-cell--got': rowOpen(r) && cell.claimed, 'pass-cell--future': i >= pass.level, [`pass-cell--${r}`]: true }">
+                  :class="{ 'pass-cell--got': rowOpen(r) && cell.claimed, 'pass-cell--future': !cell.reachable, [`pass-cell--${r}`]: true }">
                   <span v-if="!rowOpen(r)" class="pass-cell__lock"><AccountIcon name="lock" /><span class="sr-only">{{ $t("pass.cell.locked") }}</span></span>
                   <span v-else-if="cell.claimed" class="pass-cell__got" aria-hidden="true">✓</span>
                   <span v-if="cell.claimed && rowOpen(r)" class="sr-only">{{ $t("pass.cell.claimed") }}</span>
@@ -183,39 +202,37 @@ const thumb = (key: string) => (cosmetic(key)?.slot === "theme" ? `/skins/xmas/$
               <p class="pass-card__price">{{ $t("pass.card.everyone") }}</p>
               <h3>{{ tierName("free") }}</h3>
               <ul>
-                <li>{{ $t("pass.card.total", { credits: whole(totals.free) }) }}</li>
-                <li v-if="freeItems">{{ $t("pass.card.items", { items: freeItems }) }}</li>
+                <li>{{ $t("pass.card.total", { credits: whole(totals.free), levels: pass.rows.free.length }, pass.rows.free.length) }}</li>
+                <li v-for="line in looks('free')" :key="line">{{ line }}</li>
               </ul>
               <p class="pass-card__foot"><span class="pass-card__ok">{{ $t("pass.card.joined") }}</span></p>
             </section>
             <section class="panel pass-card" :class="{ 'pass-card--mine': pass.tier !== 'free' }">
-              <p class="pass-card__price">{{ price(XMAS_2026.tiers.basic.usd) }}</p>
+              <p class="pass-card__price">{{ price("basic") }}</p>
               <h3>{{ tierName("basic") }}</h3>
               <ul>
-                <li>{{ $t("pass.card.now", { now: whole(XMAS_2026.tiers.basic.credits), levels: whole(totals.basic) }) }}</li>
-                <li>{{ $t("pass.card.grand", { credits: whole(XMAS_2026.tiers.basic.credits + totals.basic) }) }}</li>
+                <li>{{ $t("pass.card.now", { now: whole(offer("basic").credits), levels: whole(totals.basic) }) }}</li>
+                <li>{{ $t("pass.card.grand", { credits: whole(offer("basic").credits + totals.basic) }) }}</li>
                 <li v-if="pass.tier === 'free' && payback">{{ $t("pass.card.payback", { n: payback }) }}</li>
-                <li>{{ $t("pass.card.basicPerk") }}</li>
+                <li v-for="line in looks('basic')" :key="line">{{ line }}</li>
               </ul>
               <p class="pass-card__foot">
-                <span v-if="pass.tier !== 'free'" class="pass-card__ok">{{ $t("pass.card.owned") }}</span>
-                <a v-else-if="pass.saleOpen" class="btn btn--primary btn--sm" data-buy="basic" :href="passCheckout('basic')" target="_blank" rel="noopener">{{ $t("pass.card.buyBasic") }}</a>
-                <span v-else class="subtle">{{ $t("pass.card.closed") }}</span>
+                <a v-if="offer('basic').buyable" class="btn btn--primary btn--sm" data-buy="basic" :href="passCheckout('basic')" target="_blank" rel="noopener">{{ $t("pass.card.buyBasic") }}</a>
+                <span v-else :class="offer('basic').blockedReason === 'owned' ? 'pass-card__ok' : 'subtle'" data-blocked="basic">{{ $t(blocked("basic")) }}</span>
               </p>
             </section>
             <section class="panel pass-card" :class="{ 'pass-card--mine': pass.tier === 'plus' }">
-              <p class="pass-card__price">{{ price(XMAS_2026.tiers.plus.usd) }}</p>
+              <p class="pass-card__price">{{ price("plus") }}</p>
               <h3>{{ tierName("plus") }}</h3>
               <ul>
-                <li>{{ $t("pass.card.now", { now: whole(XMAS_2026.tiers.plus.credits), levels: whole(totals.plus) }) }}</li>
-                <li>{{ $t("pass.card.grand", { credits: whole(XMAS_2026.tiers.plus.credits + totals.plus) }) }}</li>
-                <li>{{ $t("pass.card.plusPerk") }}</li>
+                <li>{{ $t("pass.card.now", { now: whole(offer("plus").credits), levels: whole(totals.plus) }) }}</li>
+                <li>{{ $t("pass.card.grand", { credits: whole(offer("plus").credits + totals.plus) }) }}</li>
+                <li v-for="line in looks('plus')" :key="line">{{ line }}</li>
               </ul>
               <p class="pass-card__foot">
-                <span v-if="pass.tier === 'plus'" class="pass-card__ok">{{ $t("pass.card.owned") }}</span>
-                <span v-else-if="!pass.saleOpen" class="subtle">{{ $t("pass.card.closed") }}</span>
-                <a v-else-if="pass.tier === 'basic'" class="btn btn--primary btn--sm" data-buy="upgrade" :href="passCheckout('upgrade')" target="_blank" rel="noopener">{{ $t("pass.upgrade.button", { price: price(XMAS_2026.tiers.upgrade.usd) }) }}</a>
-                <a v-else class="btn btn--primary btn--sm" data-buy="plus" :href="passCheckout('plus')" target="_blank" rel="noopener">{{ $t("pass.card.buyPlus") }}</a>
+                <a v-if="offer('plus').buyable" class="btn btn--primary btn--sm" data-buy="plus" :href="passCheckout('plus')" target="_blank" rel="noopener">{{ $t("pass.card.buyPlus") }}</a>
+                <a v-else-if="offer('plus').blockedReason === 'upgrade_instead' && offer('upgrade').buyable" class="btn btn--primary btn--sm" data-buy="upgrade" :href="passCheckout('upgrade')" target="_blank" rel="noopener">{{ $t("pass.upgrade.button", { price: price("upgrade") }) }}</a>
+                <span v-else :class="offer('plus').blockedReason === 'owned' ? 'pass-card__ok' : 'subtle'" data-blocked="plus">{{ $t(blocked("plus")) }}</span>
               </p>
             </section>
           </div>
@@ -294,7 +311,8 @@ const thumb = (key: string) => (cosmetic(key)?.slot === "theme" ? `/skins/xmas/$
 
 .pass-track { overflow-x: auto; padding: var(--s-4); }
 .pass-grid { display: grid; grid-template-columns: 72px repeat(var(--cols), minmax(68px, 1fr)); gap: 6px; min-width: 760px; }
-.pass-grid__col { text-align: center; font-size: 12.5px; font-weight: 600; color: var(--text-2); }
+.pass-grid__col { display: grid; justify-items: center; font-size: 11.5px; font-weight: 500; color: var(--text-2); }
+.pass-grid__col b { font-size: 12.5px; }
 .pass-grid__col.is-now { color: var(--accent-text); }
 /* 窄螢幕橫向捲動時，左欄的排名（免費、標準、高級）留在原地 */
 .pass-grid__rowh, .pass-grid__corner { position: sticky; left: 0; z-index: 1; background: var(--surface); }

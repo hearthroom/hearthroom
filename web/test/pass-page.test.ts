@@ -26,10 +26,22 @@ const ROWS = {
   basic: row([3000, 3000, 3000, 3000, 3000, 2000, 2500, 3000, 3000, 4500], [["theme_xmas_night"], ["avatar_xmas_cat"], ["frame_xmas_snow"], ["theme_xmas_warm"], ["name_xmas_frost"], ["banner_xmas_snowtown"], ["name_xmas_holly"], ["frame_xmas_holly"], ["avatar_xmas_suki"], ["tag_xmas_star"]]),
   plus: row([9000, 9000, 9000, 9000, 9000, 8000, 10000, 11000, 12000, 16000], [["theme_xmas_red_a", "theme_xmas_night_a"], ["avatar_xmas_cat_a"], ["frame_xmas_snow_a"], ["theme_xmas_warm_a"], ["name_xmas_radiant_a"], ["banner_xmas_snowtown_a"], ["name_xmas_holly_a"], ["frame_xmas_ruby_a"], ["avatar_xmas_suki_a"], ["banner_xmas_goldsatin_a"]]),
 };
+const THRESHOLDS = [2, 4, 6, 9, 12, 16, 20, 24, 28, 32];
+const reach = (level: number) => Object.fromEntries(Object.entries(ROWS).map(([k, cells]) => [k, cells.map((c, i) => ({ ...c, reachable: i < level }))]));
+const offer = (usd: number, credits: number, blockedReason: string | null = null) => ({ usdMicro: usd * 1_000_000, credits, buyable: blockedReason === null, blockedReason });
+/** 跟 Harbor 的 purchaseBlock 一樣：免費玩家可買標準、高級；標準玩家買升級；高級全都有了 */
+const offersOf = (tier: Tier, saleOpen = true) => {
+  const no = (why: string) => (saleOpen ? why : "not_on_sale");
+  return {
+    basic: offer(5, 15000, tier === "free" ? (saleOpen ? null : "not_on_sale") : "owned"),
+    plus: offer(20, 60000, tier === "plus" ? "owned" : tier === "basic" ? no("upgrade_instead") : saleOpen ? null : "not_on_sale"),
+    upgrade: offer(15, 45000, tier === "plus" ? "owned" : tier === "free" ? no("needs_basic") : saleOpen ? null : "not_on_sale"),
+  };
+};
 const passOf = (tier: Tier, level: number, over: Record<string, unknown> = {}) => ({
-  key: "xmas2026", saleOpen: true, tier, stars: 18, level, nextThreshold: 20, doubleToday: false, saleEndsAt: "2026-12-31T04:00:00+08:00",
-  today: { checkin: true, chat5: true, chat15: { progress: 9, target: 15 }, rotation: false }, projectedMaxOn: "2026-12-27",
-  rows: ROWS, ...over,
+  key: "xmas2026", saleOpen: true, tier, stars: 18, level, thresholds: THRESHOLDS, nextThreshold: THRESHOLDS[level] ?? null, doubleToday: false, saleEndsAt: "2026-12-31T04:00:00+08:00",
+  today: { checkin: { progress: 1, target: 1, claimed: true }, chat5: { progress: 5, target: 5, claimed: true }, chat15: { progress: 9, target: 15, claimed: false }, rotation: { progress: 0, target: 3, claimed: false } },
+  projectedMaxOn: "2026-12-27", rows: reach(level), offers: offersOf(tier, over.saleOpen !== false), ...over,
 });
 
 let reply: () => Response;
@@ -68,7 +80,7 @@ beforeEach(async () => {
   calls.length = 0;
   wallMore = false;
   session.me = { accountNumId: 7 };
-  reply = () => json({ pass: passOf("free", 3), owned: ["theme_xmas_red", "avatar_xmas_chuchu"] });
+  reply = () => json({ pass: passOf("free", 3, { stars: 7 }), owned: ["theme_xmas_red", "avatar_xmas_chuchu"] });
   setXmasMode("on");
   setOwned([]);
   at("2026-12-26T12:00:00+08:00");
@@ -102,6 +114,71 @@ describe("通行證頁", () => {
     expect(text()).toContain("5,000 credits over 10 levels");
     expect(text()).toContain("2 more stars to Lv4");
     expect(el.querySelector("[data-wall-capped]")).toBeNull();
+    // 標準玩家才有的升級鈕不出現（Harbor 說 needs_basic）
+    expect(el.querySelector('[data-buy="upgrade"]')).toBeNull();
+    expect(el.querySelector<HTMLAnchorElement>('[data-buy="plus"]')!.href).toContain("pass_xmas2026_plus");
+  });
+
+  it("價格與付款就到帳的積分照 Harbor 的 offers，不用本地抄的", async () => {
+    const offers = { ...offersOf("free"), basic: offer(6, 12000), plus: offer(25, 70000) };
+    reply = () => json({ pass: passOf("free", 3, { stars: 7, offers }), owned: [] });
+    await mount();
+    expect(text()).toContain("$6");
+    expect(text()).toContain("$25");
+    expect(text()).toContain("12,000 credits right away");
+    expect(text()).toContain("70,000 credits right away");
+    // 標準排前 4 級 3,000×4＝12,000，追上付款就到帳的積分
+    expect(text()).toContain("Check in every day to reach Lv4 and earn back what you paid");
+  });
+
+  it("買不買得到照 offers[x].buyable，不能買時寫原因", async () => {
+    // 活動窗內但 Harbor 停售
+    const offers = { basic: offer(5, 15000, "not_on_sale"), plus: offer(20, 60000, "not_on_sale"), upgrade: offer(15, 45000, "needs_basic") };
+    reply = () => json({ pass: passOf("free", 3, { stars: 7, offers }), owned: [] });
+    await mount();
+    expect(el.querySelector("[data-buy]")).toBeNull();
+    expect(el.querySelector('[data-blocked="basic"]')?.textContent).toBe("Not on sale right now");
+    expect(el.querySelector('[data-blocked="plus"]')?.textContent).toBe("Not on sale right now");
+    for (const [why, copy] of [["owned", "Purchased"], ["needs_basic", "Buy Standard first"], ["upgrade_instead", "You have Standard: upgrade to Premium instead"]]) expect(i18n.global.t(`pass.blocked.${why}`)).toBe(copy);
+    for (const l of ["zh-Hant", "zh-Hans", "ja", "ko"]) {
+      await applyLocale(l as Parameters<typeof applyLocale>[0]);
+      for (const k of ["pass.blocked.not_on_sale", "pass.blocked.owned", "pass.blocked.needs_basic", "pass.blocked.upgrade_instead", "pass.projectedLate"]) expect(i18n.global.te(k), `${l} ${k}`).toBe(true);
+    }
+  });
+
+  it("獎勵格的欄頭寫每一級要的累計星星", async () => {
+    await mount();
+    const cols = [...el.querySelectorAll("[data-col] [aria-hidden]")].map((n) => n.textContent);
+    expect(cols).toEqual(THRESHOLDS.map((n) => `★${n}`));
+    expect(el.querySelector("[data-col] .sr-only")?.textContent).toBe("2 Christmas stars");
+  });
+
+  it("推算的滿級日落在活動結束之後：寫照這個速度趕不上，不寫日期", async () => {
+    reply = () => json({ pass: passOf("free", 3, { stars: 7, projectedMaxOn: "2026-12-31" }), owned: [] });
+    await mount();
+    expect(el.querySelector("[data-projected]")?.textContent).toBe("At this pace you won't reach max level before the event ends");
+    app?.unmount(); el.remove(); localStorage.clear();
+    reply = () => json({ pass: passOf("free", 3, { stars: 7, projectedMaxOn: "2026-12-30" }), owned: [] });
+    await mount();
+    expect(el.querySelector("[data-projected]")?.textContent).toMatch(/max level on 12\/30/);
+  });
+
+  it("一次掛載只打一次：頁首同時同步時共用，回到分頁、過幾分鐘都不再讀", async () => {
+    el = document.createElement("div");
+    document.body.append(el);
+    router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/pass", component: PassPage }, { path: "/:pathMatch(.*)*", component: { template: "<p />" } }] });
+    await router.push("/pass");
+    await router.isReady();
+    app = createApp({ components: { PassEntry }, template: "<PassEntry /><RouterView />" }).use(router).use(i18n);
+    app.mount(el);
+    await flush();
+    expect(el.querySelector("[data-col]")).not.toBeNull();
+    window.dispatchEvent(new Event("focus"));
+    document.dispatchEvent(new Event("visibilitychange"));
+    vi.setSystemTime(Date.now() + 5 * 60_000);
+    window.dispatchEvent(new Event("focus"));
+    await flush();
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /me/pass/sync"]);
   });
 
   it("聖誕之星牆被截斷時寫明只列前面幾位", async () => {
@@ -119,6 +196,10 @@ describe("通行證頁", () => {
     expect(upgrade.href).toContain("pass_xmas2026_upgrade");
     expect(upgrade.textContent).toContain("$15");
     expect(el.querySelector('[data-buy="basic"]')).toBeNull();
+    expect(el.querySelector('[data-blocked="basic"]')?.textContent).toBe("Purchased");
+    // 高級卡：Harbor 說 upgrade_instead，按鈕換成補差價升級
+    expect(el.querySelectorAll('[data-buy="upgrade"]').length).toBe(2);
+    expect(el.querySelector('[data-buy="plus"]')).toBeNull();
     expect(el.querySelectorAll('[data-row="basic"][data-locked]').length).toBe(0);
   });
 
@@ -135,6 +216,8 @@ describe("通行證頁", () => {
     expect(el.querySelector("[data-deadline]")?.textContent).toContain("Stars stop counting at 12/31, 04:00 (UTC+8).");
     // 完成的任務不只靠打勾的符號
     expect([...el.querySelectorAll("[data-today] li.is-done .sr-only")].map((n) => n.textContent)).toEqual(["Done", "Done"]);
+    // 沒領的寫進度
+    expect([...el.querySelectorAll("[data-today] li:not(.is-done) small")].map((n) => n.textContent)).toEqual(["9 / 15", "0 / 3"]);
   });
 
   it("Harbor 讀不到或出錯也算一次同步：讀不到 2 分鐘後再試，出錯 10 分鐘內不再同步", async () => {
