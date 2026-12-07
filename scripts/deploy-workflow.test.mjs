@@ -72,7 +72,7 @@ test('all site page entrypoints reach the Worker for the initial localized manif
   const patterns = [...routes.matchAll(/"([^"]+)"/g)].map(match => match[1]);
   const router = readFileSync(new URL('../web/src/router.ts', import.meta.url), 'utf8');
   const pages = router.slice(router.indexOf('const pages:'), router.indexOf('const playAppPages'));
-  const paths = new Set(['/', ...[...pages.matchAll(/^  (?:\.\.\.\(stageSite \? \[)?\{ path: "([a-z][^"]*)"/gm)].map(match => `/${match[1].replace(/:[^/]+/g, "example")}`)]);
+  const paths = new Set(['/', ...[...pages.matchAll(/^  (?:\.\.\.\(stageSite \? \[)?\{ path: "([a-z0-9][^"]*)"/gm)].map(match => `/${match[1].replace(/:[^/]+/g, "example")}`)]);
   for (const path of paths) {
     assert.ok(patterns.some(pattern => pattern.endsWith('*') ? path.startsWith(pattern.slice(0, -1)) : path === pattern), `${path} bypasses manifest localization`);
   }

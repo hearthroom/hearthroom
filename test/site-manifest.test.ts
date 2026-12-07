@@ -26,7 +26,7 @@ describe("initial site manifest", () => {
     ["", "zh-Hant"], ["/zh-Hans", "zh-Hans"], ["/en", "en"], ["/ja", "ja"], ["/ko", "ko"],
   ])("%s serves the correct manifest before JavaScript, on every HTML path", async (prefix, locale) => {
     const href = locale.startsWith("zh-") ? `/manifest.${locale}.webmanifest` : "/manifest.webmanifest";
-    for (const path of ["/", "/search", "/library", "/login", "/me", "/checkin", "/campaigns", "/play/100001", "/cards/missing", "/blog/missing/post", "/download"]) {
+    for (const path of ["/", "/search", "/library", "/login", "/me", "/checkin", "/style", "/pass", "/2026", "/campaigns", "/play/100001", "/cards/missing", "/blog/missing/post", "/download"]) {
       const { html, response } = await page(`${prefix}${path}`, prefix ? "zh-CN" : "zh-TW");
       expect(html, `${prefix}${path}`).toContain(`<link rel="manifest" href="${href}">`);
       expect(html).toContain(`<meta name="apple-mobile-web-app-title" content="${siteName(locale)}">`);
