@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import CommunityAppearance from "./CommunityAppearance.vue";
-import { clearAppearanceCache, type AppearancePreferences, type EffectiveAppearance } from "@/lib/community-appearance";
+import { type EffectiveAppearance } from "@/lib/community-appearance";
 import CommunityBadgeList from "./CommunityBadgeList.vue";
 import BadgeShowcase from "./BadgeShowcase.vue";
 import CommunityIcon from "./CommunityIcon.vue";
@@ -141,13 +141,6 @@ async function preference(key: string, value: boolean) {
     }
     await load();
   });
-}
-async function saveAppearance(preferences: AppearancePreferences) {
- await run(async()=>{
-  try { data.value=await request<CommunityView>("/appearance","PATCH",preferences); }
-  catch (error) { await load().catch(()=>{}); throw error; }
-  clearAppearanceCache(session.profile?.handle);
- });
 }
 async function retry() {
   await run(async () => {
@@ -330,7 +323,7 @@ onBeforeUnmount(() => {
         <!-- The badge strip only knows the three legacy keys; the showcase carries catalog metadata for every milestone and links to the full collection. -->
         <BadgeShowcase v-if="session.profile?.handle" :key="session.profile.handle" :handle="session.profile.handle" own />
         <CommunityBadgeList v-else :badges="data.badges" />
-        <CommunityAppearance v-if="data.appearance" :appearance="data.appearance" :linked="linked" :busy="busy" :error="error" @save="saveAppearance" />
+        <CommunityAppearance v-if="data.appearance" :appearance="data.appearance" />
         <details>
           <summary>{{ t("community.preferences") }}</summary>
           <div class="community__preferences">

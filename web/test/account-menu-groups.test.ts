@@ -103,6 +103,8 @@ describe("頭像選單分組", () => {
     expect(hrefs(groups[0])).toEqual(["/wallet", "/checkin", "/me/referral"]);
     expect(hrefs(groups[1])).toContain("/mine");
     expect(hrefs(groups[1])).toContain("/me/badges");
+    // 外觀頁（衣櫃）跟徽章同組：都是「我收集到的東西」
+    expect(hrefs(groups[1])).toContain("/style");
     // 更新紀錄、部落格、活動中心跟設定、開發者文件同一組：都是「關於這個站」而不是「我的東西」
     expect(hrefs(menu.querySelector('[data-menu-section="preferences"]')!)).toContain('/settings');
     expect(hrefs(menu.querySelector('[data-menu-section="community"]')!)).toEqual(['/guide','/campaigns','/blog','/updates?from=menu']);

@@ -52,6 +52,8 @@ const pages: RouteRecordRaw[] = [
   { path: "library", component: () => import("./pages/LibraryPage.vue"), meta: { auth: true } },
   { path: "me/badges", component: () => import("./pages/BadgesPage.vue"), meta: { auth: true } },
   { path: "me/community", component: () => import("./pages/CommunityPage.vue"), meta: { auth: true } },
+  // 外觀（衣櫃）：六類裝扮換上與預覽；入口在個人頁「編輯外觀」與頭像選單
+  { path: "style", component: () => import("./pages/StylePage.vue"), meta: { auth: true } },
   { path: "me/notifications", component: () => import("./pages/NotificationsPage.vue"), meta: { auth: true } },
   { path: "me/referral", component: () => import("./pages/ReferralPage.vue"), meta: { auth: true } },
   // 我的預設：私人資產的管理頁。哪張卡用哪個預設在遊玩畫布裡選，不在這裡

@@ -1,5 +1,6 @@
 import {beforeEach,afterEach,expect,it,vi} from 'vitest';
 import {createApp,nextTick,type App} from 'vue';
+import {createMemoryHistory,createRouter} from 'vue-router';
 import {i18n,applyLocale} from '../src/lib/i18n';
 import CommunityAppearance from '../src/components/CommunityAppearance.vue';
 import CommunityAvatar from '../src/components/CommunityAvatar.vue';
@@ -12,20 +13,12 @@ const settle=async()=>{await nextTick();await new Promise(r=>setTimeout(r,0));};
 const appearance=()=>({preferences:{avatarSource:'site',nameStyle:'none',frame:'none',publicAppearance:false},supporter:{active:true,verifiedAt:Date.now(),boostingSince:1,stale:false},available:{discordAvatar:'/discord.png',discordDecoration:'/frame.png'},effective:{avatarUrl:null,decorationUrl:null,nameStyle:'none',frame:'none'}});
 beforeEach(async()=>{vi.resetAllMocks();el=document.createElement('div');document.body.append(el);await applyLocale('en');});
 afterEach(()=>{app?.unmount();el.remove();});
-it('previews choices without saving and restores them on cancel',async()=>{
- app=createApp(CommunityAppearance,{appearance:appearance(),linked:true,onSave:api.request}).use(i18n);app.mount(el);await settle();
- (el.querySelector('[data-action="edit-appearance"]') as HTMLButtonElement).click();await settle();
- const select=el.querySelector('[name="avatarSource"]') as HTMLSelectElement;select.value='discord';select.dispatchEvent(new Event('change'));await settle();
- expect(el.querySelector('.appearance-preview img')?.getAttribute('src')).toBe('/discord.png');expect(api.request).not.toHaveBeenCalled();
- (el.querySelector('[data-action="cancel-appearance"]') as HTMLButtonElement).click();await settle();
- (el.querySelector('[data-action="edit-appearance"]') as HTMLButtonElement).click();await settle();
- expect((el.querySelector('[name="avatarSource"]') as HTMLSelectElement).value).toBe('site');
-});
-it('disables supporter choices for non supporters but leaves linked avatar choice available',async()=>{
- const a=appearance();a.supporter.active=false;app=createApp(CommunityAppearance,{appearance:a,linked:true}).use(i18n);app.mount(el);await settle();
- (el.querySelector('[data-action="edit-appearance"]') as HTMLButtonElement).click();await settle();
- expect((el.querySelector('[name="nameStyle"]') as HTMLSelectElement).disabled).toBe(true);
- expect((el.querySelector('[name="avatarSource"]') as HTMLSelectElement).disabled).toBe(false);
+it('links to the wardrobe page instead of editing in place',async()=>{
+ const router=createRouter({history:createMemoryHistory(),routes:[{path:'/:p(.*)*',component:{template:'<div />'}}]});await router.push('/');await router.isReady();
+ const a=appearance();a.supporter.stale=true;
+ app=createApp(CommunityAppearance,{appearance:a}).use(router).use(i18n);app.mount(el);await settle();
+ expect(el.querySelector('[data-action="edit-appearance"]')?.getAttribute('href')).toBe('/style');
+ expect(el.querySelector('select')).toBeNull();expect(el.textContent).toContain(i18n.global.t('communityAppearance.stale'));
 });
 it('renders supporter badge with an icon and labels it accurately',async()=>{
  app=createApp(CommunityBadgeList,{badges:['server_booster']}).use(i18n);app.mount(el);await settle();expect(el.textContent).toContain('Server supporter');expect(el.querySelector('svg')).not.toBeNull();
@@ -39,13 +32,4 @@ it('stops retrying after both Discord and site images fail',async()=>{
  el.querySelector('img')!.dispatchEvent(new Event('error'));await settle();
  el.querySelector('img')!.dispatchEvent(new Event('error'));await settle();
  expect(el.querySelector('img')).toBeNull();expect(el.textContent).toContain('M');
-});
-it('lets an unlinked member restore the site avatar without resetting other preferences',async()=>{
- const a=appearance();a.preferences.avatarSource='discord';a.supporter.active=false;
- app=createApp(CommunityAppearance,{appearance:a,linked:false}).use(i18n);app.mount(el);await settle();
- (el.querySelector('[data-action="edit-appearance"]') as HTMLButtonElement).click();await settle();
- const select=el.querySelector('[name="avatarSource"]') as HTMLSelectElement;expect(select.disabled).toBe(false);
- expect((select.querySelector('[value="discord"]') as HTMLOptionElement).disabled).toBe(true);
- select.value='site';select.dispatchEvent(new Event('change'));await settle();
- expect(el.querySelector('.appearance-preview img')?.getAttribute('src')).toBe('/original.png');
 });

@@ -5,7 +5,8 @@ import {cosmetic} from '../../../shared/cosmetics';
 export interface AppearancePreferences {avatarSource:'site'|'discord'|'guild';nameStyle:string;frame:string;avatar?:string;banner?:string;tag?:string;theme?:string;publicAppearance:boolean}
 /** avatar, banner, tag and theme are present only while worn and owned. */
 export interface EffectiveAppearance {avatarUrl:string|null;decorationUrl:string|null;nameStyle:string;frame:string;avatar?:string;banner?:string;tag?:string;theme?:string}
-export interface AppearanceView {preferences:AppearancePreferences;supporter:{active:boolean;boostingSince:number|null;verifiedAt:number|null;stale:boolean};available:{discordAvatar?:string;guildAvatar?:string;discordDecoration?:string;guildDecoration?:string};effective:EffectiveAppearance}
+/** owned: catalog keys the member owns (own view only). */
+export interface AppearanceView {preferences:AppearancePreferences;supporter:{active:boolean;boostingSince:number|null;verifiedAt:number|null;stale:boolean};available:{discordAvatar?:string;guildAvatar?:string;discordDecoration?:string;guildDecoration?:string};effective:EffectiveAppearance;owned?:string[]}
 interface PublicIdentity {badges:string[];level?:number;appearance?:EffectiveAppearance}
 const cache=new Map<string,{expires:number;promise:Promise<PublicIdentity>}>();
 /**

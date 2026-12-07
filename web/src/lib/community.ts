@@ -81,6 +81,7 @@ export async function communityRequest<T>(
     const code = typeof result.error === "string" ? result.error : "";
     const key =
       code === "community_supporter_required" ? "supporterRequired"
+      : code === "cosmetic_not_owned" ? "cosmeticNotOwned"
       : code === "community_link_required" ? "linkRequired"
       : code === "community_link_conflict"
         ? "conflict"

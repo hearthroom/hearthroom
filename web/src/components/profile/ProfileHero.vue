@@ -232,6 +232,7 @@ defineExpose({ begin });
         </div>
         <div v-else class="hero__actions">
           <button type="button" class="btn" @click="begin()"><AccountIcon name="edit" />{{ $t('profile.editProfile') }}</button>
+          <RouterLink :to="lp('/style')" class="btn" data-action="edit-look"><AccountIcon name="spark" />{{ $t('style.edit') }}</RouterLink>
           <button type="button" class="btn hero__share" :aria-label="shared ? $t('profile.shareCopied') : $t('profile.share')" @click="share"><AccountIcon :name="shared ? 'check' : 'share'" /><span class="hero__btn-text">{{ shared ? $t('profile.shareCopied') : $t('profile.share') }}</span></button>
           <RouterLink v-if="handle" :to="lp(`/authors/${handle}`)" class="btn btn--icon" :aria-label="$t('profile.preview')" :title="$t('profile.preview')"><AccountIcon name="eye" /></RouterLink>
           <RouterLink :to="lp('/settings')" class="btn btn--icon" :aria-label="$t('nav.settings')" :title="$t('nav.settings')"><AccountIcon name="settings" /></RouterLink>
@@ -248,7 +249,7 @@ defineExpose({ begin });
           <TipLinksField v-model="tips" :disabled="busy" compact />
           <div class="hero__edit-links">
             <button v-if="hasAvatar" type="button" class="btn btn--ghost btn--sm" :disabled="busy" @click="remove">{{ $t('community.removeAvatar') }}</button>
-            <RouterLink :to="lp('/me/community')" class="hero__link">{{ $t('profile.appearanceLink') }} <AccountIcon name="arrow" /></RouterLink>
+            <RouterLink :to="lp('/style')" class="hero__link">{{ $t('profile.appearanceLink') }} <AccountIcon name="arrow" /></RouterLink>
           </div>
           <p v-if="animatedNote" class="subtle">{{ $t('profile.crop.animated') }}</p>
           <p class="subtle">{{ $t('profile.publicHint') }}</p>
