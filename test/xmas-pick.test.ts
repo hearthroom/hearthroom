@@ -78,12 +78,15 @@ it('settles once on the settle date: only cards first published in the window, a
   expect(await awards()).toEqual(won);
   expect(await env.DB.prepare('SELECT COUNT(*) n FROM event_pick_settlements').first('n')).toBe(1);
   const paid: { key: string; amount: number; accountNo: number; campaignRef: string }[] = [];
-  rankTransport.pay = async (_env, bearerToken, input) => { expect(bearerToken).toBe('service-only'); if (input.key.startsWith('pick-')) paid.push(input); return input; };
+  const pools = new Set<string | undefined>();
+  rankTransport.pay = async (_env, bearerToken, input, pool) => { expect(bearerToken).toBe('service-only'); if (input.key.startsWith('pick-')) { paid.push(input); pools.add(pool); } return input; };
   for (let i = 0; i < 4; i++) await rankPaymentMaintenance(on, SETTLE + i * 3600_000);
   expect(paid.map(p => p.amount).sort((a, b) => b - a)).toEqual(won.map(a => a.amount));
   expect(new Set(paid.map(p => p.key)).size).toBe(10);
   expect(paid.find(p => p.amount === 50000)).toMatchObject({ accountNo: 12, campaignRef: 'pick:xmas2026' });
   expect((await awards()).every(a => a.status === 'paid')).toBe(true);
+  // The pick is the event's own spend: it comes out of the event (default) pool, never the leaderboard pool.
+  expect([...pools]).toEqual(['default']);
 });
 
 it('does not settle while the switch is off or in preview, nor before every entrant is scored', async () => {

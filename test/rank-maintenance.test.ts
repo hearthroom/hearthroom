@@ -184,6 +184,13 @@ it('uses a new payment path that old Providers reject and verifies the returned 
  await expect(rankTransport.pay(env,'service-only',{key:'rank-fixture',accountNo:11,amount:5000,campaignRef:'rank:fixture',contentRef:'100001'})).rejects.toThrow('rank_payment_wrong_pool');
  expect(String(fetch.mock.calls[0][0])).toContain('/open/v1/campaign-pools/leaderboard/payouts');
 });
+it('pays an event award from the default pool and refuses a leaderboard answer for it',async()=>{
+ const fetch=vi.spyOn(globalThis,'fetch').mockResolvedValue(new Response(JSON.stringify({poolKey:'leaderboard',key:'pick-fixture',accountNo:11,amount:5000}),{status:200}));
+ await expect(rankTransport.pay(env,'service-only',{key:'pick-fixture',accountNo:11,amount:5000,campaignRef:'pick:fixture',contentRef:'100001'},'default')).rejects.toThrow('rank_payment_wrong_pool');
+ expect(String(fetch.mock.calls[0][0])).toContain('/open/v1/campaign-pools/default/payouts');
+ fetch.mockResolvedValue(new Response(JSON.stringify({poolKey:'default',key:'pick-fixture',accountNo:11,amount:5000}),{status:200}));
+ await expect(rankTransport.pay(env,'service-only',{key:'pick-fixture',accountNo:11,amount:5000,campaignRef:'pick:fixture',contentRef:'100001'},'default')).resolves.toMatchObject({key:'pick-fixture'});
+});
 it('holds settlement when an approved possible entrant has no original publication proof',async()=>{
  await card();await env.DB.prepare("INSERT INTO cards(id,source_role_id,author_num_id,names,summaries,registered_at,last_synced_at,status,provider) VALUES(100002,'unknown-first',11,'{}','{}',?,1,'approved','arkolink')").bind(at+2000).run();
  rankTransport.heats=async(_env,windows)=>windows.map(w=>({...w,heat:100,complete:true}));

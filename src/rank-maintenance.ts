@@ -11,6 +11,8 @@ import {annualMaintenance,annualPaymentMaintenance} from './annual-honors';
 import {xmasPickMaintenance,xmasPickPaymentMaintenance} from './xmas-pick';
 type RequestWindow={roleId:string;from:string;to:string;formula?:'v2'};
 type Payment={key:string;accountNo:number;amount:number;campaignRef:string;contentRef:string};
+/** Rank boards pay from the leaderboard pool; event awards (the Christmas pick) from the event's default pool. */
+type PoolKey='leaderboard'|'default';
 type EligibleRow={id:number;hosted:string;published_at:number;registered_at:number;talk_num:number;rating:string|null;author_num_id:number;member_id:string|null};
 type CachedScore={card_id:number;from_at:number;to_at:number;heat:number;excluded:number};
 export type PayoutReleaseResult={status:'settlement_incomplete'}|{status:'released'|'already_released';awardCount:number;totalAmount:number};
@@ -25,9 +27,9 @@ export const rankTransport={
   const r=await fetch(`${openApiBaseOf(env)}/open/v1/role/heat/windows`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({windows}),signal:AbortSignal.timeout(10000)});
   if(!r.ok)throw new Error('rank_heat_unavailable');const data=await r.json<{heat:unknown;unavailable?:RequestWindow[]}>();if(!Array.isArray(data.heat)||(data.unavailable!==undefined&&!Array.isArray(data.unavailable)))throw new Error('rank_heat_invalid');return Object.assign(data.heat,{unavailable:data.unavailable});
  },
- async pay(env:Env,token:string,input:Payment):Promise<{key:string;accountNo:number;amount:number}>{
-  const r=await fetch(`${openApiBaseOf(env)}/open/v1/campaign-pools/leaderboard/payouts`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(input),signal:AbortSignal.timeout(10000)});
-  if(!r.ok)throw new Error('rank_payment_pending');const result=await r.json<{key:string;accountNo:number;amount:number;poolKey?:string}>();if(result.poolKey!=='leaderboard')throw new Error('rank_payment_wrong_pool');return result;
+ async pay(env:Env,token:string,input:Payment,pool:PoolKey='leaderboard'):Promise<{key:string;accountNo:number;amount:number}>{
+  const r=await fetch(`${openApiBaseOf(env)}/open/v1/campaign-pools/${pool}/payouts`,{method:'POST',headers:{Authorization:`Bearer ${token}`,'Content-Type':'application/json'},body:JSON.stringify(input),signal:AbortSignal.timeout(10000)});
+  if(!r.ok)throw new Error('rank_payment_pending');const result=await r.json<{key:string;accountNo:number;amount:number;poolKey?:string}>();if(result.poolKey!==pool)throw new Error('rank_payment_wrong_pool');return result;
  }
 };
 /** Stores fetched window scores; the extended Nov 20 day window appends its own conflict rule. */
@@ -60,11 +62,11 @@ export async function fetchWindowScores(env:Env,window:string,now:number,missing
 }
 type PayableAward={id:string;account_no:number;amount:number;attempted_at:number|null};
 /**
- * Pays one award table's pending rows through the leaderboard pool with the dedicated service bearer: claim with
+ * Pays one award table's pending rows through the named pool (leaderboard unless the table says otherwise) with the dedicated service bearer: claim with
  * backoff (one row, one attempt per tick), durable payment key, recipient and amount echoed back, paid only then.
  * `payable` narrows both the pick and the claim (rank holds).
  */
-export async function payPendingAwards<R extends PayableAward>(env:Env,now:number,award:{table:'rank_awards'|'annual_awards'|'event_pick_awards';columns:string;payable?:string;order:string;limit:number;payment:(row:R)=>Pick<Payment,'key'|'campaignRef'|'contentRef'>}):Promise<void>{
+export async function payPendingAwards<R extends PayableAward>(env:Env,now:number,award:{table:'rank_awards'|'annual_awards'|'event_pick_awards';pool?:PoolKey;columns:string;payable?:string;order:string;limit:number;payment:(row:R)=>Pick<Payment,'key'|'campaignRef'|'contentRef'>}):Promise<void>{
  const {table,payable=''}=award;
  const rows=(await env.DB.prepare(`SELECT ${award.columns} FROM ${table} WHERE status='pending'${payable}
   AND (attempted_at IS NULL OR attempted_at+MIN(3600000,60000*(1<<MIN(MAX(attempts-1,0),6)))<=?) ORDER BY ${award.order} LIMIT ${award.limit}`).bind(now).all<R>()).results;
@@ -74,7 +76,7 @@ export async function payPendingAwards<R extends PayableAward>(env:Env,now:numbe
   const claim=await env.DB.prepare(`UPDATE ${table} SET attempts=attempts+1,attempted_at=? WHERE id=? AND status='pending'${payable} AND attempted_at IS ?`).bind(now,row.id,row.attempted_at).run();if(!claim.meta.changes)continue;
   try{
    const {key,campaignRef,contentRef}=award.payment(row);
-   const paid=await rankTransport.pay(env,token,{key,accountNo:row.account_no,amount:row.amount,campaignRef,contentRef});
+   const paid=await rankTransport.pay(env,token,{key,accountNo:row.account_no,amount:row.amount,campaignRef,contentRef},award.pool);
    if(paid.key!==key||paid.accountNo!==row.account_no||paid.amount!==row.amount)throw new Error('award_payment_mismatch');
    const saved=await env.DB.prepare(`UPDATE ${table} SET status='paid',paid_at=? WHERE id=? AND status='pending'`).bind(now,row.id).run();
    if(saved.meta.changes)await bumpOp(env.DB,'rank_settlement','payout','success');

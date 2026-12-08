@@ -11,7 +11,8 @@ import {bumpOp} from './ops-metrics';
 /**
  * Christmas pick: one cohort of cards first published inside the event window, ranked once at the settle date by
  * heat over the days after publication (the week board's window, so its score cache is shared both ways). Credits
- * go through the leaderboard pool with the award id as the payment key; badge and looks follow the awards table.
+ * come out of the event's default pool (the event budget, not the leaderboard pool) with the award id as the payment key;
+ * badge and looks follow the awards table.
  * Adult cards rank and get paid like any other; only the homepage slot leaves them out.
  */
 const PICK=XMAS_2026.pick,EVENT=XMAS_2026.pass;
@@ -68,10 +69,14 @@ export async function xmasPickMaintenance(env:Env,now:number,rows:PickRow[]):Pro
  if(saved.meta.changes)await bumpOp(db,'rank_settlement','pick','success');
 }
 
-/** Same pool, backoff and key discipline as the rank boards: a retry after a lost response pays once. */
+/**
+ * Same backoff and key discipline as the rank boards (a retry after a lost response pays once), but from the default
+ * pool. The award id `pick-xmas2026-<card>` is already namespaced: Harbor keys allow only [A-Za-z0-9_-], and the
+ * other default-pool payers use UUIDs (card rewards, campaign payouts) or `badge-<id>`.
+ */
 export async function xmasPickPaymentMaintenance(env:Env,now:number):Promise<void>{
  await payPendingAwards<{id:string;event:string;card_id:number;account_no:number;amount:number;attempted_at:number|null}>(env,now,{
-  table:'event_pick_awards',columns:'id,event,card_id,account_no,amount,attempted_at',order:'attempted_at IS NOT NULL,attempted_at,id',limit:5,
+  table:'event_pick_awards',pool:'default',columns:'id,event,card_id,account_no,amount,attempted_at',order:'attempted_at IS NOT NULL,attempted_at,id',limit:5,
   payment:row=>({key:row.id,campaignRef:`pick:${row.event}`,contentRef:String(row.card_id)}),
  });
 }
