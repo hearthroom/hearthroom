@@ -6705,7 +6705,7 @@
   "pass.card.itemsAnimated": "動態版：{items}",
   "pass.card.now": "買了立刻收到 {now} 積分，升級再領 {levels} 積分",
   "pass.card.grand": "共 {credits} 積分",
-  "pass.card.payback": "每天簽到就能到 Lv{n}，拿回買通行證的錢",
+  "pass.card.levels": "等級靠每天領任務獎勵拿到的聖誕星提升",
   "pass.card.joined": "已參加",
   "pass.blocked.not_on_sale": "現在不在販售期間",
   "pass.blocked.owned": "已購買",

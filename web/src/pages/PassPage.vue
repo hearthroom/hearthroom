@@ -19,7 +19,7 @@ import { pageTitle } from "@/lib/i18n";
 import { loginPath } from "@/lib/login-return";
 import { planDate, planPrice } from "@/lib/period-plan";
 import {
-  cosmeticName, loadPass, passCheckout, paybackLevel, projectedTooLate, rowCredits, saleOpenAt, SALE_END, SALE_LAST_DAY, SALE_START,
+  cosmeticName, loadPass, passCheckout, projectedTooLate, rowCredits, saleOpenAt, SALE_END, SALE_LAST_DAY, SALE_START,
   TASKS, TIERS, upgradeCredits, type PassView, type Product, type TaskState, type Tier,
 } from "@/lib/pass";
 import { useSession } from "@/lib/session";
@@ -108,7 +108,6 @@ const tasks = computed(() => TASKS.map((k) => ({ k, ...task(pass.value?.today?.[
 const rowOpen = (row: Tier) => row === "free" || (row === "basic" ? pass.value?.tier !== "free" : pass.value?.tier === "plus");
 const levels = computed(() => Array.from({ length: Math.max(0, ...TIERS.map((r) => pass.value?.rows[r]?.length ?? 0)) }, (_, i) => i + 1));
 const upgrade = computed(() => (pass.value ? upgradeCredits(pass.value) : 0));
-const payback = computed(() => (pass.value ? paybackLevel(pass.value, now) : null));
 const itemList = (keys: string[]) => new Intl.ListFormat(locale.value, { type: "conjunction" }).format(keys.map((k) => cosmeticName(t, k)));
 /** 一排送的裝扮，靜態與動態分開列（動態版與靜態版同名） */
 function looks(row: Tier) {
@@ -220,8 +219,8 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
               <h3>{{ tierName("basic") }}</h3>
               <ul>
                 <li>{{ $t("pass.card.now", { now: whole(offer("basic").credits), levels: whole(totals.basic) }) }}</li>
+                <li>{{ $t("pass.card.levels") }}</li>
                 <li>{{ $t("pass.card.grand", { credits: whole(offer("basic").credits + totals.basic) }) }}</li>
-                <li v-if="pass.tier === 'free' && payback">{{ $t("pass.card.payback", { n: payback }) }}</li>
                 <li v-for="line in looks('basic')" :key="line">{{ line }}</li>
               </ul>
               <p class="pass-card__foot">
@@ -234,6 +233,7 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
               <h3>{{ tierName("plus") }}</h3>
               <ul>
                 <li>{{ $t("pass.card.now", { now: whole(offer("plus").credits), levels: whole(totals.plus) }) }}</li>
+                <li>{{ $t("pass.card.levels") }}</li>
                 <li>{{ $t("pass.card.grand", { credits: whole(offer("plus").credits + totals.plus) }) }}</li>
                 <li v-for="line in looks('plus')" :key="line">{{ line }}</li>
               </ul>

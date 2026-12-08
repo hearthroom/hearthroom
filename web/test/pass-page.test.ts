@@ -104,12 +104,14 @@ describe("通行證頁", () => {
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /me/pass/sync", "GET /me/pass", "POST /me/pass/sync"]);
   });
 
-  it("免費玩家：兩排鎖著，標準卡寫每天簽到就能拿回本金", async () => {
+  it("免費玩家：兩排鎖著；付費卡寫付款就到帳的積分與升級怎麼來，不承諾回本", async () => {
     await mount();
     expect(el.querySelectorAll('[data-row="basic"][data-locked]').length).toBe(10);
     expect(el.querySelectorAll('[data-row="plus"][data-locked]').length).toBe(10);
     expect(el.querySelectorAll('[data-row="free"][data-locked]').length).toBe(0);
-    expect(text()).toContain("Check in every day to reach Lv5 and earn back what you paid");
+    // owner 2026-12-08：活動說清楚就好，不承諾每天簽到拿回本金
+    expect(text()).not.toMatch(/earn back|what you paid/);
+    expect(el.querySelectorAll(".pass-card li")).toSatisfy((items: NodeListOf<Element>) => [...items].filter((li) => li.textContent === i18n.global.t("pass.card.levels")).length === 2);
     expect(el.querySelector<HTMLAnchorElement>('[data-buy="basic"]')!.href).toContain("pass_xmas2026_basic");
     // 數字照 Harbor 回的表：免費排總和
     expect(text()).toContain("5,000 credits over 10 levels");
@@ -128,8 +130,6 @@ describe("通行證頁", () => {
     expect(text()).toContain("$25");
     expect(text()).toContain("12,000 credits right away");
     expect(text()).toContain("70,000 credits right away");
-    // 標準排前 4 級 3,000×4＝12,000，追上付款就到帳的積分
-    expect(text()).toContain("Check in every day to reach Lv4 and earn back what you paid");
   });
 
   it("買不買得到照 offers[x].buyable，不能買時寫原因", async () => {
@@ -153,29 +153,6 @@ describe("通行證頁", () => {
     await mount();
     expect(el.querySelector('[data-buy]')).toBeNull();
     expect(el.querySelector('[data-blocked="plus"]')?.textContent).toBe("Not on sale right now");
-  });
-
-  describe("「每天簽到就能拿回本金」只在從現在起每天簽到還到得了時寫", () => {
-    const PAYBACK = "Check in every day to reach Lv5 and earn back what you paid";
-    const show = async (iso: string, stars: number, claimed: boolean) => {
-      at(iso);
-      const today = { ...passOf("free", 0).today, checkin: { progress: claimed ? 1 : 0, target: 1, claimed } };
-      reply = () => json({ pass: passOf("free", 0, { stars, today }), owned: [] });
-      await mount();
-      const shown = text().includes(PAYBACK);
-      app?.unmount(); app = null; el.remove(); localStorage.clear();
-      return shown;
-    };
-    // Lv5 要 12 顆；12/20–12/30 共 11 個營業日，12/29、12/30 加倍
-    it("第一天 0 顆：寫", async () => expect(await show("2026-12-20T12:00:00+08:00", 0, false)).toBe(true));
-    it("12/24 還是 0 顆：不寫", async () => expect(await show("2026-12-24T12:00:00+08:00", 0, false)).toBe(false));
-    it("漏簽兩天：不寫", async () => expect(await show("2026-12-22T12:00:00+08:00", 0, false)).toBe(false));
-    it("加倍日照算：12/21 0 顆還來得及", async () => expect(await show("2026-12-21T12:00:00+08:00", 0, false)).toBe(true));
-    it("今天簽過了不重複算今天", async () => {
-      expect(await show("2026-12-21T12:00:00+08:00", 1, true)).toBe(true);
-      expect(await show("2026-12-22T12:00:00+08:00", 1, true)).toBe(false);
-    });
-    it("凌晨 04:00 前還算前一個營業日", async () => expect(await show("2026-12-22T03:00:00+08:00", 0, false)).toBe(true));
   });
 
   it("獎勵格的欄頭寫每一級要的累計星星", async () => {

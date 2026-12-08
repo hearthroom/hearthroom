@@ -6705,7 +6705,7 @@
   "pass.card.itemsAnimated": "움직이는 버전: {items}",
   "pass.card.now": "구매 즉시 {now}포인트, 레벨업으로 {levels}포인트 더",
   "pass.card.grand": "합계 {credits}포인트",
-  "pass.card.payback": "매일 출석 체크만 해도 Lv{n}에서 낸 금액만큼 돌려받아요",
+  "pass.card.levels": "레벨은 매일 미션 보상으로 받는 크리스마스 별로 올라가요",
   "pass.card.joined": "참여 중",
   "pass.blocked.not_on_sale": "지금은 판매 기간이 아니에요",
   "pass.blocked.owned": "구매 완료",

@@ -6705,7 +6705,7 @@
   "pass.card.itemsAnimated": "動く版：{items}",
   "pass.card.now": "購入するとすぐに {now} ポイント、レベルアップでさらに {levels} ポイント",
   "pass.card.grand": "合計 {credits} ポイント",
-  "pass.card.payback": "毎日チェックインすれば Lv{n} で支払った分を取り戻せます",
+  "pass.card.levels": "レベルは毎日のミッション報酬でもらえるクリスマススターで上がります",
   "pass.card.joined": "参加中",
   "pass.blocked.not_on_sale": "現在は販売期間外です",
   "pass.blocked.owned": "購入済み",

@@ -112,29 +112,6 @@ export const rowCredits = (rows: PassRow[] | undefined, upTo = Infinity): number
   (rows ?? []).slice(0, upTo).reduce((n, r) => n + (Number(r.credits) || 0), 0);
 /** 標準升高級時補發的：高級那排已達等級的積分 */
 export const upgradeCredits = (p: Pass): number => rowCredits(p.rows.plus, p.level);
-/**
- * 標準那排累積到幾級，等級積分就追上買標準付款就到帳的積分。
- * 只在「從現在起每天簽到」還到得了那一級時回傳（「每天簽到就能拿回本金」才是真的）；否則回 null。
- */
-export function paybackLevel(p: Pass, now: number): number | null {
-  let sum = 0, level = 0;
-  for (const [i, row] of (p.rows.basic ?? []).entries()) if ((sum += Number(row.credits) || 0) >= p.offers.basic.credits) { level = i + 1; break; }
-  const need = p.thresholds?.[level - 1];
-  return level && need != null && p.stars + checkinStarsLeft(p, now) >= need ? level : null;
-}
-
-/** 從現在到停止累積還能靠簽到拿的星星：剩下的每個營業日 1 顆，加倍日 2 顆；今天簽過了就不算今天 */
-export function checkinStarsLeft(p: Pass, now: number): number {
-  const end = Date.parse(p.saleEndsAt ?? XMAS_2026.sale.end);
-  let stars = 0;
-  for (let t = Math.max(now, SALE_START); t < end; t += 86_400_000) {
-    if (t === now && p.today?.checkin?.claimed) continue;
-    // 營業日：台北 04:00 換日
-    const day = new Date(t + 4 * 3_600_000).toISOString().slice(0, 10);
-    stars += (XMAS_2026.doubleDays as readonly string[]).includes(day) ? 2 : 1;
-  }
-  return stars;
-}
 /** 推算的滿級日在活動結束（停止累積星星）之後：照這個速度趕不上 */
 export function projectedTooLate(p: Pass): boolean {
   if (!p.projectedMaxOn) return false;

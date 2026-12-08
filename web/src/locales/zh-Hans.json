@@ -6705,7 +6705,7 @@
   "pass.card.itemsAnimated": "动态版：{items}",
   "pass.card.now": "买了立刻到账 {now} 积分，升级再领 {levels} 积分",
   "pass.card.grand": "共 {credits} 积分",
-  "pass.card.payback": "每天签到就能到 Lv{n}，拿回买通行证的钱",
+  "pass.card.levels": "等级靠每天领任务奖励拿到的圣诞星提升",
   "pass.card.joined": "已参加",
   "pass.blocked.not_on_sale": "现在不在销售期间",
   "pass.blocked.owned": "已购买",
