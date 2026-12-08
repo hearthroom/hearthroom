@@ -152,7 +152,7 @@
   "d61161c6362c9": "`errorCode` 为下列之一：`rollback_operation_missing`、`rollback_outcome_invalid`（`status:\"failed\"`）、`rollback_repair_state_failed`、`rollback_complete_failed`（`status:\"repair_pending\"`，附带 `operationID`／`supportCode`）。",
   "d99601e553a1e": "删除对话及其所有消息",
   "d43e4f2f0e0de": "删除调用者拥有的对话及其内容。找不到对话或对话属于他人时，返回与重复删除相同的成功结果。",
-  "d2e7b0c6f419a": "本次请求在同一游玩情境中设为当前的存档。这次未设置接手存档时返回 `null`。旧版服务供应商可能省略此字段。",
+  "d2e7b0c6f419a": "本次请求在同一游玩情境中设为当前的存档。这次未设置接手存档时返回 null。旧版服务供应商可能省略此字段。",
   "db74296595e55": "已删除（或无数据可删）。",
   "d622e01ad1cc8": "JSON 格式错误、`missing conversationId`，或数据库错误（`error` = 文本）。",
   "da0d3d681a123": "删除对话中的一则消息",

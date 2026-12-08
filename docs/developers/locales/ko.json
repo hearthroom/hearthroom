@@ -152,7 +152,7 @@
   "d61161c6362c9": "`errorCode`는 `rollback_operation_missing`, `rollback_outcome_invalid`(`status:\"failed\"`), `rollback_repair_state_failed`, `rollback_complete_failed`(`status:\"repair_pending\"`, `operationID`/`supportCode` 포함) 중 하나입니다.",
   "d99601e553a1e": "대화 및 모든 메시지 삭제",
   "d43e4f2f0e0de": "호출자가 소유한 대화와 해당 내용을 삭제합니다. 대화를 찾을 수 없거나 다른 사용자가 소유한 경우에도 삭제를 반복할 때와 같은 성공 응답을 반환합니다.",
-  "d2e7b0c6f419a": "이 요청으로 동일한 플레이 맥락에서 현재 저장으로 지정된 대화입니다. 현재 저장을 지정하지 않았다면 `null`입니다. 이전 버전의 서비스 제공자는 이 필드를 생략할 수 있습니다.",
+  "d2e7b0c6f419a": "이 요청으로 동일한 플레이 맥락에서 현재 저장으로 지정된 대화입니다. 현재 저장을 지정하지 않았다면 null입니다. 이전 버전의 서비스 제공자는 이 필드를 생략할 수 있습니다.",
   "db74296595e55": "삭제되었거나 삭제할 항목이 없습니다.",
   "d622e01ad1cc8": "잘못된 JSON, `missing conversationId` 또는 데이터베이스 오류(`error` = 텍스트)입니다.",
   "da0d3d681a123": "대화의 메시지 하나 삭제",
