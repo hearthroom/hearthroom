@@ -213,6 +213,17 @@ function startShareRef(profileReady: Promise<unknown>) {
 
 let generation = 0;
 let canonicalNavigation = "";
+async function replaceDeletedResume({ conversationId, successorId }: { conversationId: string; successorId: string | null }) {
+  if (route.query.resume !== conversationId) return;
+  const destination = { path: route.path, query: { ...route.query, resume: successorId ?? undefined }, hash: route.hash };
+  const expectedPath = router.resolve(destination).fullPath;
+  canonicalNavigation = expectedPath;
+  try {
+    await router.replace(destination);
+  } finally {
+    if (canonicalNavigation === expectedPath) canonicalNavigation = "";
+  }
+}
 let playerProvider = "";
 onBeforeUnmount(() => { generation++; registerPlayCard(null); setPlayShare(null); setPlayModScope(""); setSandboxCard(null); });
 onMounted(() => {
@@ -360,7 +371,7 @@ watch(locale, () => { void remergeStageMessages(); });
 
 <template>
   <div class="play" tabindex="-1">
-    <component :is="Stage" v-if="Stage" :key="roleId" :role-id="roleId" :conversation-id="historyBootstrap.conversationId" :resume-conversation-id="historyBootstrap.resumeConversationId" :read-only="historyBootstrap.readOnly" :access-reason="historyBootstrap.reason" :history-title="historyBootstrap.title" :ws-capacity="workshopProps.wsCapacity" :ws-trial="workshopProps.wsTrial" :ws-opening="workshopProps.wsOpening" @opening-progress="openingProgress = $event" />
+    <component :is="Stage" v-if="Stage" :key="roleId" :role-id="roleId" :conversation-id="historyBootstrap.conversationId" :resume-conversation-id="historyBootstrap.resumeConversationId" :read-only="historyBootstrap.readOnly" :access-reason="historyBootstrap.reason" :history-title="historyBootstrap.title" :ws-capacity="workshopProps.wsCapacity" :ws-trial="workshopProps.wsTrial" :ws-opening="workshopProps.wsOpening" @opening-progress="openingProgress = $event" @archive-deleted="replaceDeletedResume" />
     <RegionUnavailable v-else-if="regionBlocked" :href="playApp ? homeUrl : undefined" />
     <div v-else-if="error || gated" class="play__state" :class="{ 'play__state--author': authorDraftHref }">
       <AdultGate v-if="gated" :unrated="gateUnrated" @enabled="gated && retry++" />

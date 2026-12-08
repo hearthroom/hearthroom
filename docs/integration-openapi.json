@@ -849,7 +849,7 @@
           "Conversation"
         ],
         "summary": "Delete a conversation and all of its messages",
-        "description": "Deletes the conversation row owned by the caller together with its messages, prompt ledger, memory store and pin record. Idempotent: if no conversation matches (unknown id or not owned) nothing is deleted and the response is still `200 {\"success\":\"ok\"}`.",
+        "description": "Deletes the owned conversation and its content. Unmatched and non-owned IDs return the same success as a repeated deletion.",
         "security": [
           {
             "userToken": []
@@ -880,7 +880,7 @@
                     "successorConversationId": {
                       "type": ["string", "null"],
                       "format": "uuid",
-                      "description": "The conversation made current in the same play context. Null means the current conversation was deleted and no eligible archive remains. The field is omitted when no current conversation was deleted."
+                      "description": "The conversation made current in the same play context by this request, or null when this request did not promote an archive. Older providers may omit this field."
                     }
                   }
                 }

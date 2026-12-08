@@ -7,11 +7,13 @@ import { useSession } from '../src/lib/session';
 import { setProvider } from '../src/lib/provider';
 import PlayPage from '../src/pages/PlayPage.vue';
 
-const mocks=vi.hoisted(()=>({card:vi.fn(),platforms:vi.fn(),copies:vi.fn(),stage:vi.fn(),playApp:false,managed:true}));
+const mocks=vi.hoisted(()=>({card:vi.fn(),platforms:vi.fn(),copies:vi.fn(),stage:vi.fn(),library:vi.fn(),owned:vi.fn(),playApp:false,managed:true}));
 vi.mock('../src/lib/managed-auth',async original=>({...await original<typeof import('../src/lib/managed-auth')>(),isManagedAuth:()=>mocks.managed}));
 vi.mock('../src/lib/stage-host',()=>({ensureStage:mocks.stage,preloadStage:async()=>{},remergeStageMessages:vi.fn(),stageToasts:{list:[]}}));
 vi.mock('../src/lib/play-authorization',()=>({ensurePlayAuthorization:async()=>true}));
 vi.mock('../src/lib/connections',()=>({accountToken:async()=>'fixture-token',connectAccount:vi.fn()}));
+vi.mock('../src/lib/library',async original=>({...await original<typeof import('../src/lib/library')>(),libraryRequest:mocks.library}));
+vi.mock('../src/lib/owned-history',async original=>({...await original<typeof import('../src/lib/owned-history')>(),fetchOwnedHistory:mocks.owned}));
 vi.mock('../src/lib/distribution',async original=>({...await original<typeof import('../src/lib/distribution')>(),copies:mocks.copies}));
 vi.mock('../src/lib/site',async original=>({...await original<typeof import('../src/lib/site')>(),isPlayHost:()=>mocks.playApp}));
 vi.mock('../src/lib/api',async original=>({...await original<typeof import('../src/lib/api')>(),fetchCard:mocks.card,fetchCardPlatforms:mocks.platforms}));
@@ -75,6 +77,24 @@ it('keeps the original failure when the draft itself cannot load',async()=>{
 it('does not probe on successful public play',async()=>{
  mocks.platforms.mockResolvedValue([{provider:'arkolink',roleId:'fixture-public',playable:true}]);await mount();
  expect(mocks.stage).toHaveBeenCalledTimes(1);expect(mocks.copies).not.toHaveBeenCalled();
+});
+
+it.each(['successor', null])('keeps the play route valid after deleting the linked save (%s)', async successor => {
+ mocks.library.mockResolvedValue({cardNumber:490001,provider:'harbor',roleId:'fixture-public'});
+ mocks.owned.mockResolvedValue({conversationId:'from-link',roleId:'fixture-public',canGenerate:true});
+ mocks.platforms.mockResolvedValue([{provider:'harbor',roleId:'fixture-public',playable:true}]);
+ mocks.stage.mockResolvedValue({
+  emits:['archive-deleted'],
+  data:()=>({successor}),
+  template:`<button class="fixture-delete" @click="$emit('archive-deleted', { conversationId: 'from-link', successorId: successor })">Delete</button>`,
+ });
+ const router=await mount('/play/490001?provider=harbor&resume=from-link#scene');
+ root.querySelector<HTMLButtonElement>('.fixture-delete')!.click();
+ await settle();
+ expect(router.currentRoute.value.query.resume).toBe(successor ?? undefined);
+ expect(router.currentRoute.value.query.provider).toBe('harbor');
+ expect(router.currentRoute.value.hash).toBe('#scene');
+ expect(mocks.stage).toHaveBeenCalledTimes(1);
 });
 
 it('keeps the original loading cover until authorship settles and ignores a late result after changing cards',async()=>{
