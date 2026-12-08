@@ -15,7 +15,7 @@ export const XMAS_2026 = {
   /**
    * Christmas pick: cards first published in [publish.start, publish.end) are ranked once, at settle, by heat over
    * heatDays after publication (shares the week board's score cache, so heatDays stays 7). Top 10 by band get
-   * rewards (credits, leaderboard pool). The homepage slot shows live standings from publish.start, then the result
+   * rewards (credits from the event's default pool, not the leaderboard pool). The homepage slot shows live standings from publish.start, then the result
    * until showcaseEnd.
    */
   pick: {
