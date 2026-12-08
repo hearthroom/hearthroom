@@ -25,3 +25,13 @@ it('keeps the existing first_work badge common while sole_ badges are one of a k
   expect(badgeRarity({ key: 'sole_grand_slam', category: 'creation' })).toBe('unique');
   expect(badgeRarity({ key: 'sole_grand_slam_pioneer', category: 'creation' })).toBe('epic');
 });
+
+it('grades the Christmas pass badges by how hard the level is, still worth no AP', async () => {
+  const { badgeAp } = await import('../src/lib/badge-rarity');
+  const r = (key: string) => badgeRarity({ key, category: 'event' });
+  // Standard row (Lv1/5/10) and premium Lv5 are epic; only the premium row's top level is legendary.
+  expect(['t1', 't2', 't3', 't4', 't5'].map(t => r(`event_xmas_2026_${t}`))).toEqual(['epic', 'epic', 'epic', 'epic', 'legendary']);
+  // Paying buys looks only: the grade is display, never achievement points.
+  expect(['t1', 't2', 't3', 't4', 't5'].map(t => badgeAp({ key: `event_xmas_2026_${t}`, category: 'event' }))).toEqual([0, 0, 0, 0, 0]);
+  expect(r('event_xmas_2026_pick')).toBe('epic');
+});

@@ -45,3 +45,11 @@ it('omits claim buttons and credit copy when a badge has no credit reward, while
  expect(tiles[1].textContent).not.toContain('credits');
  expect(tiles[2].textContent).not.toContain('credits');
 });
+it('draws the escalating tier for each Christmas pass badge grade',()=>{
+ const xmas=(n:number)=>({...item(`event_xmas_2026_t${n}`),icon:`xmas-${n}`});
+ app=createApp(BadgeWall,{items:[1,2,3,4,5].map(xmas)}).use(i18n);app.mount(el);
+ const tiles=[...el.querySelectorAll<HTMLElement>('.badge-tile')];
+ expect(tiles.map(t=>[...t.classList].find(c=>/^badge-tile--(common|rare|epic|legendary|unique)$/.test(c)))).toEqual(['badge-tile--epic','badge-tile--epic','badge-tile--epic','badge-tile--epic','badge-tile--legendary']);
+ expect(tiles[4].querySelector('.badge-tile__rarity')?.textContent).toBe(i18n.global.t('badgeWall.rarity.legendary'));
+ expect(['medal-epic','aura-epic','medal-legendary','aura-legendary'].filter(f=>!existsSync(`public/badges/${f}.webp`))).toEqual([]);
+});

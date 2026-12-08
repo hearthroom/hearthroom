@@ -38,6 +38,8 @@ const BY_KEY: Record<string, BadgeRarity> = {
   creator_earned_50k: 'rare', creator_earned_200k: 'epic', creator_earned_600k: 'legendary',
   supporter_month_3: 'rare', supporter_month_12: 'epic',
   modder_featured_3: 'rare', modder_featured_10: 'epic',
+  // 聖誕 2026 通行證（只是顯示的檔位，付費徽章照樣 0 成就點、不上榜）：標準排與高級 Lv5 史詩，高級滿級傳說
+  event_xmas_2026_t1: 'epic', event_xmas_2026_t2: 'epic', event_xmas_2026_t3: 'epic', event_xmas_2026_t4: 'epic', event_xmas_2026_t5: 'legendary',
 };
 /** 管理員發的活動、比賽徽章是限時限量的；unique 類別是全服唯一。 */
 const BY_CATEGORY: Record<string, BadgeRarity> = { event: 'epic', contest: 'epic', unique: 'unique' };
