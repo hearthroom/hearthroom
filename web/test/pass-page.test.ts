@@ -323,15 +323,16 @@ describe("通行證頁", () => {
 });
 
 describe("頁首入口", () => {
-  it("頁首擠的時候不放圖示，同步照常（10 分鐘內只一次）", async () => {
+  // 手機上照放（owner 2026-12-08）：放不放由寬度決定（CSS，見 pass-entry-header-fit.test.ts），元件一律出入口
+  it("手機的精簡頁首也放入口，同步照常（10 分鐘內只一次）", async () => {
     el = document.createElement("div");
     document.body.append(el);
     router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:pathMatch(.*)*", component: { template: "<p />" } }] });
     await router.push("/");
-    app = createApp(PassEntry, { compact: true }).use(router).use(i18n);
+    app = createApp(PassEntry).use(router).use(i18n);
     app.mount(el);
     await flush();
-    expect(el.querySelector("a")).toBeNull();
+    expect(el.querySelector("a.pass-entry")?.getAttribute("href")).toBe("/pass");
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /me/pass/sync"]);
   });
 });

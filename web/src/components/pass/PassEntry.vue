@@ -10,8 +10,6 @@ import { levelUp, loadPass } from "@/lib/pass";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 
-/** compact：頁首擠的時候（手機、窄桌機）不放圖示，跟外觀、語言一樣；同步與升級提示照常 */
-defineProps<{ compact?: boolean }>();
 const route = useRoute();
 const session = useSession();
 const { lp } = useLocalePath();
@@ -23,7 +21,7 @@ watch(() => [session.me?.accountNumId, route.path === lp("/")] as const, async (
 </script>
 
 <template>
-  <RouterLink v-if="!compact" :to="lp('/pass')" class="gh pass-entry" :aria-label="$t(levelUp ? 'pass.entry.new' : 'pass.entry')" :title="$t('pass.entry')">
+  <RouterLink :to="lp('/pass')" class="gh pass-entry" :aria-label="$t(levelUp ? 'pass.entry.new' : 'pass.entry')" :title="$t('pass.entry')">
     <AccountIcon name="gift" />
     <span v-if="levelUp" class="pass-entry__star" aria-hidden="true">★</span>
   </RouterLink>
@@ -31,6 +29,10 @@ watch(() => [session.me?.accountNumId, route.path === lp("/")] as const, async (
 
 <style scoped>
 .pass-entry { position: relative; }
+/* 手機上手指點得到：44px（頁首其他圖示維持 34px）。.gh.pass-entry 蓋過 App 的 .gh 尺寸，不看樣式表先後 */
+@media (pointer: coarse) { .gh.pass-entry { width: var(--h-lg); height: var(--h-lg); } }
+/* 320 寬放不下：首頁多一顆 R18 開關時字標會被截（實測 2026-12-08），360 以上才放；更窄的手機從首頁活動輪播進通行證 */
+@media (max-width: 359px) { .gh.pass-entry { display: none; } }
 .pass-entry__star {
   position: absolute; top: 1px; right: 0; display: flex; align-items: center; justify-content: center;
   width: 15px; height: 15px; border-radius: var(--r-pill); background: var(--accent-grad); color: var(--on-accent);

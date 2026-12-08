@@ -362,7 +362,7 @@ onMounted(() => document.addEventListener("keydown", onSlash));
         </a>
         <AppearanceMenu v-if="!compactHeader" />
         <LocaleSwitch v-if="!compactHeader" />
-        <PassEntry v-if="session.me && festiveOn() && !isPlayHost()" :compact="compactHeader" />
+        <PassEntry v-if="session.me && festiveOn() && !isPlayHost()" />
         <NotificationBell v-if="session.me" />
         <AccountMenu v-if="session.me" :compact="compactHeader" />
         <button v-else-if="session.restoreError && !route.meta.auth" type="button" class="btn btn--lg" :disabled="!session.ready" :aria-busy="!session.ready" :title="$t('state.serverBusy')" @click="session.retryRestore()">{{ $t('linked.retry') }}</button>
@@ -563,9 +563,9 @@ onMounted(() => document.addEventListener("keydown", onSlash));
   .account > * { flex: none; }
 }
 /* 頁首擠的時候誰先讓位（owner 2026-10-11）：社群連結（現在是 Discord）第一個走——頁尾每頁都有同一條連結，少它不少功能。
-   平板以下就收起來，把位置留給導覽與餘額。 */
+   平板以下就收起來，把位置留給導覽與餘額。聖誕通行證入口例外：手機 360 以上照放（窄於 360 由它自己收）。 */
 @media (max-width: 860px) {
-  .gh:not(.route-signal) { display: none; }
+  .gh:not(.route-signal):not(.pass-entry) { display: none; }
 }
 /* 再擠才輪到餘額（帳號選單與積分頁都還看得到它）。門檻由實測定：字標＋搜尋、外觀、語言、
    五位數餘額、頭像一排要 418px，六位數多 8px；百萬以上已縮寫，不會更寬。 */
