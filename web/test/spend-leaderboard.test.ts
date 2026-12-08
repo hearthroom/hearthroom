@@ -91,7 +91,7 @@ it('shows the author their own spend beside the board without a rank',async()=>{
  expect(mine.querySelector('span')?.textContent).toContain(formatCredits('1234',i18n.global.locale.value));
  expect(document.querySelectorAll('.spend-sheet .spend-list>li')).toHaveLength(1);
 });
-it('keeps the rank on the hourly board while the footer shows the viewer\'s live spend',async()=>{
+it('keeps the rank on the saved board while the footer shows the viewer\'s live spend',async()=>{
  vi.stubGlobal('ResizeObserver',class {observe(){}disconnect(){}});
  const loc=i18n.global.locale.value,points=(v:string)=>i18n.global.t('spendBoard.pointsAmount',{points:formatCredits(v,loc)});
  const at=new Date();at.setHours(14,17,0,0);
@@ -101,7 +101,7 @@ it('keeps the rank on the hourly board while the footer shows the viewer\'s live
  app=createApp(CardSpendLeaderboard,{cardId:'fixture'});app.use(i18n);app.mount(host);await flush();
  const time=hourMinute(at.toISOString());
  expect(time).toBe('14:17');
- expect(host.querySelector('.spend-hourly')?.textContent).toBe(i18n.global.t('spendBoard.updated',{time}));
+ expect(host.querySelector('.spend-updated')?.textContent).toBe(i18n.global.t('spendBoard.updated',{time}));
  expect(host.querySelector('.spend-summary__live')?.textContent).toContain(points('1350'));
  expect(host.querySelector('.spend-mobile__mine')?.textContent).toBe(i18n.global.t('spendBoard.myRank',{rank:2}));
  host.querySelector<HTMLButtonElement>('.spend-mobile button')!.click();await flush();
@@ -113,7 +113,7 @@ it('keeps the rank on the hourly board while the footer shows the viewer\'s live
  expect(document.querySelector('.spend-sheet .spend-list')?.textContent).toContain(points('900'));
  expect(document.querySelector('.spend-meta')?.textContent).toContain(i18n.global.t('spendBoard.updated',{time}));
 });
-it('tells an unranked spender they join at the next update, shows zero plainly, and dates a board from another day',async()=>{
+it('tells an unranked spender they join at the next update, shows zero plainly, and only shows a known update time',async()=>{
  vi.stubGlobal('ResizeObserver',class {observe(){}disconnect(){}});
  const at=new Date(Date.now()-2*86400000);
  const open=async(viewerCredits:string,updatedAt?:string)=>{
@@ -124,13 +124,14 @@ it('tells an unranked spender they join at the next update, shows zero plainly, 
   return host;
  };
  const host=await open('180',at.toISOString());
- expect(host.querySelector('.spend-hourly')?.textContent).toBe(i18n.global.t('spendBoard.updated',{time:monthDayTime(at.toISOString())}));
+ expect(host.querySelector('.spend-updated')?.textContent).toBe(i18n.global.t('spendBoard.updated',{time:monthDayTime(at.toISOString())}));
  expect(document.querySelector('.spend-mine p')?.textContent).toBe(i18n.global.t('spendBoard.shortUnranked'));
  expect(document.querySelector('.spend-mine__hint')?.textContent).toBe(i18n.global.t('spendBoard.pending'));
  expect(document.querySelector('.spend-empty p')?.textContent).toBe(i18n.global.t('spendBoard.pending'));
  app?.unmount();document.body.innerHTML='';
  const zero=await open('0');
- expect(zero.querySelector('.spend-hourly')?.textContent).toBe(i18n.global.t('spendBoard.updatedBare'));
+ expect(zero.querySelector('.spend-updated')).toBeNull();
+ expect(document.querySelector('.spend-meta span')).toBeNull();
  expect(document.querySelector('.spend-mine__live')?.textContent).toContain(i18n.global.t('spendBoard.pointsAmount',{points:'0'}));
  expect(document.querySelector('.spend-mine__hint')).toBeNull();
  expect(document.querySelector('.spend-empty p')?.textContent).toBe(i18n.global.t('spendBoard.emptyDesc'));
