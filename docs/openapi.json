@@ -1023,7 +1023,18 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SuccessOk"
+                  "type": "object",
+                  "required": ["success"],
+                  "properties": {
+                    "success": {
+                      "const": "ok"
+                    },
+                    "successorConversationId": {
+                      "type": ["string", "null"],
+                      "format": "uuid",
+                      "description": "The conversation made current in the same play context. Null means the current conversation was deleted and no eligible archive remains. The field is omitted when no current conversation was deleted."
+                    }
+                  }
                 }
               }
             }
