@@ -1,0 +1,461 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "HearthRoom immutable hosting protocol",
+    "version": "1.1.0",
+    "description": "HearthRoom issues immutable review versions. Arkolink and LunaTalk support source sealing and staged cross-provider replication; only verified immutable candidates may bind the shared version identity."
+  },
+  "paths": {
+    "/open/v1/hosting/seal": {
+      "post": {
+        "operationId": "sealHostedRevision",
+        "description": "Backend issuer key plus author OAuth role.read and role.write. Copies the agent configuration, all locales, Lorebooks, presentation rules and retained uploads atomically. External mutable media is rejected. Repeating a version/work/source binding returns its original receipt.",
+        "security": [
+          {
+            "AuthorBearer": [],
+            "HostingIssuerKey": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "roleId",
+                  "workId",
+                  "versionId"
+                ],
+                "properties": {
+                  "roleId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "workId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "versionId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Committed immutable revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid issuer or OAuth credential"
+          },
+          "403": {
+            "description": "Wrong owner or missing scope"
+          },
+          "409": {
+            "description": "hosting_version_conflict or hosting_requires_uploaded_media"
+          },
+          "503": {
+            "description": "hosting_unavailable"
+          }
+        }
+      }
+    },
+    "/v1/hosting/versions/{versionId}/decision": {
+      "get": {
+        "operationId": "readHostingDecision",
+        "description": "Read only from the configured HearthRoom HTTPS authority, reject redirects and fail closed. No caching or approval assertions. Contains no private configuration. An approved revision remains authorized until withdrawal or takedown even after a later version is approved.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "versionId",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current decision; Cache-Control: no-store",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "workId",
+                    "versionId",
+                    "hostedRevisionId",
+                    "status"
+                  ],
+                  "properties": {
+                    "workId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "versionId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "hostedRevisionId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "status": {
+                      "enum": [
+                        "pending",
+                        "approved",
+                        "rejected",
+                        "revoked",
+                        "superseded"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown or incomplete version; must deny play"
+          }
+        }
+      }
+    },
+    "/v1/cards/{roleId}/edit": {
+      "post": {
+        "operationId": "beginHostedDraftEdit",
+        "description": "HearthRoom author endpoint. Call before changing a Harbor draft. Retires a pending review and its private snapshot without withdrawing the published version. After the complete save, resubmit with a fresh operationId when resubmit is true. Repeated calls retain that obligation across interrupted saves. Direct authoring clients must use this sequence too.",
+        "security": [
+          {
+            "AuthorBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "roleId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "X-Provider",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "const": "harbor"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Published version is unchanged; resubmit indicates a fresh review is required after saving.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "resubmit"
+                  ],
+                  "properties": {
+                    "resubmit": {
+                      "type": "boolean"
+                    },
+                    "nsfw": {
+                      "type": "boolean",
+                      "description": "The retired submission rating; present when resubmit is true."
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Author authentication required"
+          },
+          "403": {
+            "description": "The work belongs to another community member"
+          },
+          "503": {
+            "description": "Immutable hosting is not configured"
+          }
+        }
+      }
+    },
+    "/open/v1/hosting/draft": {
+      "post": {
+        "operationId": "createHostedTransferDraft",
+        "description": "Issuer key and target author authorization create an idempotent private transfer draft. operationId is retained across retries. No public version is assigned.",
+        "security": [
+          {
+            "AuthorBearer": [],
+            "HostingIssuerKey": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "workId",
+                  "operationId",
+                  "name",
+                  "language"
+                ],
+                "properties": {
+                  "workId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "operationId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "language": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Committed immutable revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "workId",
+                    "roleId"
+                  ],
+                  "properties": {
+                    "workId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "roleId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid issuer or OAuth credential"
+          },
+          "403": {
+            "description": "Wrong owner or missing scope"
+          },
+          "409": {
+            "description": "hosting_version_conflict or hosting_requires_uploaded_media"
+          },
+          "503": {
+            "description": "hosting_unavailable"
+          }
+        }
+      }
+    },
+    "/open/v1/hosting/stage": {
+      "post": {
+        "operationId": "stageHostedRevision",
+        "description": "Freeze a complete transfer candidate under an internal operationId. Returns only workId and hostedRevisionId; the official version is bound after issuer readback verification. Index dependencies must be ready.",
+        "security": [
+          {
+            "AuthorBearer": [],
+            "HostingIssuerKey": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "roleId",
+                  "workId",
+                  "operationId"
+                ],
+                "properties": {
+                  "roleId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "workId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "operationId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Committed immutable revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "workId",
+                    "hostedRevisionId"
+                  ],
+                  "properties": {
+                    "workId": {
+                      "type": "string",
+                      "format": "uuid"
+                    },
+                    "hostedRevisionId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid issuer or OAuth credential"
+          },
+          "403": {
+            "description": "Wrong owner or missing scope"
+          },
+          "409": {
+            "description": "hosting_version_conflict or hosting_requires_uploaded_media"
+          },
+          "503": {
+            "description": "hosting_unavailable"
+          }
+        }
+      }
+    },
+    "/open/v1/hosting/promote": {
+      "post": {
+        "operationId": "promoteHostedRevision",
+        "description": "Bind a staged immutable candidate to the source versionId after issuer comparison of content and media bytes. Repeating the same binding is idempotent; conflicting work, owner or finalized version is rejected.",
+        "security": [
+          {
+            "AuthorBearer": [],
+            "HostingIssuerKey": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "roleId",
+                  "workId",
+                  "versionId"
+                ],
+                "properties": {
+                  "roleId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "workId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "versionId": {
+                    "type": "string",
+                    "format": "uuid"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Committed immutable revision",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Receipt"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid issuer or OAuth credential"
+          },
+          "403": {
+            "description": "Wrong owner or missing scope"
+          },
+          "409": {
+            "description": "hosting_version_conflict or hosting_requires_uploaded_media"
+          },
+          "503": {
+            "description": "hosting_unavailable"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "AuthorBearer": {
+        "type": "http",
+        "scheme": "bearer"
+      },
+      "HostingIssuerKey": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "X-Hosting-Key"
+      }
+    },
+    "schemas": {
+      "Receipt": {
+        "type": "object",
+        "required": [
+          "workId",
+          "versionId",
+          "hostedRevisionId"
+        ],
+        "properties": {
+          "workId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "versionId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "hostedRevisionId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

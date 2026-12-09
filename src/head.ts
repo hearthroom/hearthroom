@@ -1,0 +1,129 @@
+import { PRIMARY_HOST } from "../shared/site-hosts";
+import { siteLockup, siteName } from "../shared/site-name";
+/**
+ * 分享預覽：把下載頁／卡片／作者的標題、簡介、圖片寫進 HTML 的 <head>。
+ *
+ * 這是個 SPA，Discord、LINE、X 的抓取器不跑 JS——它們看到的是 index.html 裡那幾行
+ * 寫死的 meta，於是每一張卡分享出去長得一模一樣。這裡在邊緣把那幾行換掉；其餘的
+ * HTML 原封不動，前端接手之後照常渲染。
+ *
+ * 只處理 <head> 裡已經存在的標籤與 <html lang>；沒有 SSR、不碰 <body>。
+ */
+
+export interface PageMeta {
+  /** BCP 47，寫進 <html lang> 與 og:locale */
+  lang: string;
+  title: string;
+  description: string;
+  image?: string | null;
+  url: string;
+  type: "profile" | "website";
+  /**
+   * 頁面主圖一進 HTML 就開始下載。卡片頁最大的那張就是這張圖，
+   * 不先講的話要等 JS 跑完、卡片資料回來才知道網址（實測 LCP 的載入延遲約 0.5 s）。
+   */
+  preloadImage?: boolean;
+}
+
+const esc = (s: string) =>
+  s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
+
+/** 簡介壓成一行、截到抓取器會顯示的長度；多的只是浪費位元組 */
+export const oneLine = (s: string, max = 200) => {
+  const t = s.replace(/\s+/g, " ").trim();
+  return t.length > max ? `${t.slice(0, max - 1)}…` : t;
+};
+
+/** 作者頁的一句簡介。Worker 端沒有翻譯檔，這幾個字就地寫；數字用該語言的千分位 */
+const AUTHOR_LINE: Record<string, (cards: string, talks: string) => string> = {
+  "zh-Hant": (c, t) => `${c} 張作品 · ${t} 次對話`,
+  "zh-Hans": (c, t) => `${c} 张作品 · ${t} 次对话`,
+  en: (c, t) => `${c} cards · ${t} chats`,
+  ja: (c, t) => `作品 ${c} · 会話 ${t}`,
+  ko: (c, t) => `작품 ${c} · 대화 ${t}`,
+};
+export function authorLine(lang: string, cards: number, talks: number): string {
+  const fmt = new Intl.NumberFormat(lang);
+  return (AUTHOR_LINE[lang] ?? AUTHOR_LINE.en!)(fmt.format(cards), fmt.format(talks));
+}
+
+const OG_LOCALE: Record<string, string> = { "zh-Hant": "zh_TW", "zh-Hans": "zh_CN", en: "en_US", ja: "ja_JP", ko: "ko_KR" };
+
+/** 頁面主圖一進 HTML 就開始下載（見 PageMeta.preloadImage）。 */
+export function preloadImageTag(url: string, priority: "high" | "auto" = "high"): string {
+  return `<link rel="preload" as="image" href="${esc(url)}"${priority === "high" ? ' fetchpriority="high"' : ""}>`;
+}
+
+export function renderHead(page: Response, meta: PageMeta): Response {
+  const description = oneLine(meta.description);
+  const tags = [
+    `<link rel="canonical" href="${esc(meta.url)}">`,
+    `<meta property="og:type" content="${meta.type}">`,
+    `<meta property="og:title" content="${esc(meta.title)}">`,
+    `<meta property="og:description" content="${esc(description)}">`,
+    `<meta property="og:url" content="${esc(meta.url)}">`,
+    `<meta property="og:locale" content="${OG_LOCALE[meta.lang] ?? "en_US"}">`,
+    meta.image ? `<meta property="og:image" content="${esc(meta.image)}">` : "",
+    meta.image && meta.preloadImage ? preloadImageTag(meta.image) : "",
+    `<meta name="twitter:card" content="${meta.image ? "summary_large_image" : "summary"}">`,
+    `<meta name="twitter:title" content="${esc(meta.title)}">`,
+    `<meta name="twitter:description" content="${esc(description)}">`,
+    meta.image ? `<meta name="twitter:image" content="${esc(meta.image)}">` : "",
+  ].filter(Boolean).join("");
+
+  const res = new HTMLRewriter()
+    .on("html", { element: (e) => { e.setAttribute("lang", meta.lang); } })
+    .on("title", { element: (e) => { e.setInnerContent(meta.title); } })
+    .on('meta[name="description"]', { element: (e) => { e.setAttribute("content", description); } })
+    .on("head", { element: (e) => { e.append(tags, { html: true }); } })
+    .transform(page);
+  // 殼的 ETag／Last-Modified 代表的是 index.html，不是改寫後這一份；留著會讓下游用錯的驗證器重驗
+  res.headers.delete("etag");
+  res.headers.delete("last-modified");
+  return res;
+}
+
+/** Public download copy belongs in the initial HTML, before any client JS runs. */
+const DOWNLOAD_COPY: Record<string, {title:string;description:string}> = {
+  "zh-Hant": {title:"下載綺夢社",description:"綺夢社的 Android App 與瀏覽器安裝指南：下載最新版 APK，查看手機安裝步驟與 App 更新方式。"},
+  "zh-Hans": {title:"下载绮梦社",description:"绮梦社的 Android App 与浏览器安装指南：下载最新版 APK，查看手机安装步骤与 App 更新方式。"},
+  en: {title:"Download Hearthroom",description:"Get the latest Hearthroom Android APK, follow the installation guide, and learn how app updates work. Browser installation options are included."},
+  ja: {title:"Hearthroom をダウンロード",description:"Hearthroom の最新 Android APK とインストールガイド。スマートフォンへの導入、アプリの更新、ブラウザからの利用方法を確認できます。"},
+  ko: {title:"Hearthroom 다운로드",description:"Hearthroom 최신 Android APK와 설치 가이드입니다. 휴대폰 설치 단계, 앱 업데이트 및 브라우저 설치 방법을 확인하세요."},
+};
+export function downloadMeta(lang:string,url:string):PageMeta {
+  return {lang,...(DOWNLOAD_COPY[lang] ?? DOWNLOAD_COPY.en!),url,type:"website",image:`https://${PRIMARY_HOST}/icons/icon-512.png`};
+}
+
+/** 更新頁的分享預覽：說明這一頁是什麼，不列內容（內容每天在變）。 */
+const UPDATES_COPY: Record<string, {title:string;description:string}> = {
+  "zh-Hant": {title:"綺夢社更新紀錄",description:"綺夢社每次上線了什麼新功能、修好了哪些問題，都記在這裡，每一項都附上去哪裡試。"},
+  "zh-Hans": {title:"绮梦社更新记录",description:"绮梦社每次上线了什么新功能、修好了哪些问题，都记在这里，每一项都附上去哪里试。"},
+  en: {title:"Hearthroom updates",description:"Every new feature and fix that went live on Hearthroom, with a link to try each one."},
+  ja: {title:"Hearthroom の更新履歴",description:"Hearthroom に追加された新機能と修正の一覧です。それぞれ試せる場所へのリンクも載せています。"},
+  ko: {title:"Hearthroom 업데이트 기록",description:"Hearthroom에 새로 추가된 기능과 수정 사항을 모았습니다. 항목마다 바로 써 볼 수 있는 링크가 있습니다."},
+};
+export function updatesMeta(lang:string,url:string):PageMeta {
+  return {lang,...(UPDATES_COPY[lang] ?? UPDATES_COPY.en!),url,type:"website",image:`https://${PRIMARY_HOST}/icons/icon-512.png`};
+}
+
+/**
+ * 首頁的 <head>：不跑 JS 的爬蟲與連結預覽只看得到這份，前端 pageTitle() 跑起來之後會再寫一次同樣的字。
+ * 中文的標題是品牌全名（shared/site-name.ts）；其他語言是站名接標語，跟前端 locales 的 site.tagline 同字。
+ */
+const HOME_TAGLINE: Record<string, string> = {
+  en: "Character Board",
+  ja: "キャラクターカード ランキング",
+  ko: "캐릭터 카드 랭킹",
+};
+const HOME_DESCRIPTION: Record<string, string> = {
+  "zh-Hant": "角色卡的開放社群：榜單、搜尋與作者頁。",
+  "zh-Hans": "角色卡的开放社区：榜单、搜索与作者页。",
+  en: "An open community for character cards: rankings, search, and creator pages.",
+  ja: "キャラクターカードのオープンコミュニティ：ランキング、検索、作者ページ。",
+  ko: "캐릭터 카드의 오픈 커뮤니티: 랭킹, 검색, 작성자 페이지.",
+};
+export function homeMeta(lang:string,url:string):PageMeta {
+  const title = siteLockup(lang) ?? `${siteName(lang)} · ${HOME_TAGLINE[lang] ?? HOME_TAGLINE.en!}`;
+  return {lang,title,description:HOME_DESCRIPTION[lang] ?? HOME_DESCRIPTION.en!,url,type:"website",image:`https://${PRIMARY_HOST}/icons/icon-512.png`};
+}
