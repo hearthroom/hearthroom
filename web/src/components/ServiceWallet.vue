@@ -1,16 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
 import { fetchScoreRecords, fetchScoreSummary, fetchWallet, type Wallet, type ScoreDay, type ScoreRecord } from "@/lib/api";
 import { dayLabel, glueUnits, hourMinute, localDate, monthDayOf, monthDayTime, taipeiHourSlot, whole } from "@/lib/format";
 import ExpiryStrip from "@/components/checkin/ExpiryStrip.vue";
 import { accountToken } from "@/lib/connections";
-import { providerName, type ProviderId } from "@/lib/provider";
+import { DEFAULT_PROVIDER, providerName, type ProviderId } from "@/lib/provider";
 import { track } from "@/lib/track";
 import { byWeek, lastDays, spentTotals } from "@/lib/score-usage";
 import UsageChart from "@/components/UsageChart.vue";
 import WalletInvite from "@/components/WalletInvite.vue";
+import WalletValidity from "@/components/WalletValidity.vue";
 import PlanToday from "@/components/checkin/PlanToday.vue";
 import { useCheckin } from "@/lib/checkin-store";
 import { usePeriodPlans } from "@/lib/period-plan-store";
@@ -118,7 +119,18 @@ function subOf(r: ScoreRecord): { text: string; off: boolean } | null {
   return null;
 }
 const expiries = computed(() => wallet.value?.expiries ?? []);
+const hasExpiries = computed(() => !!wallet.value?.tempScore && expiries.value.length > 0);
 const detailOpen = ref(false);
+const expiryToggle = ref<HTMLButtonElement | null>(null);
+
+async function showExpiryDetails() {
+  detailOpen.value = true;
+  await nextTick();
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const toggle = expiryToggle.value;
+  toggle?.scrollIntoView({ block: "center", behavior: reducedMotion ? "instant" : "smooth" });
+  toggle?.focus({ preventScroll: true });
+}
 
 /**
  * 最近 84 天的每日收支（剛好十二週）：上面的數字、長條圖，以及流水每一天的小計都從這裡來。
@@ -239,12 +251,12 @@ watch(() => [props.provider, props.externalId, locale.value], () => load(true), 
         </p>
         <p v-if="wallet?.imageCreditsAvailable !== undefined" class="subtle balance__image">{{ $t("wallet.imageCredits", { n: whole(wallet.imageCreditsAvailable) }) }}</p>
         <p v-if="wallet?.tempScore" class="subtle">{{ $t("wallet.temp", { n: whole(wallet.tempScore) }) }}</p>
-        <p v-if="wallet?.tempScore && expiries.length" class="subtle">{{ $t("wallet.tempEarliest", { datetime: monthDayTime(expiries[0].expiresAt) }) }}</p>
+        <p v-if="hasExpiries" class="subtle">{{ $t("wallet.tempEarliest", { datetime: monthDayTime(expiries[0].expiresAt) }) }}</p>
         <!-- 限時積分明細：每一筆的金額、來源、到期時間（owner 2026-10-19，跟 Console 一致）；預設收起 -->
-        <div v-if="wallet?.tempScore && expiries.length" class="expiring">
+        <div v-if="hasExpiries" class="expiring">
           <div class="expiring__head">
             <span class="expiring__title">{{ $t("wallet.expiring.title") }}</span>
-            <button type="button" class="btn btn--ghost btn--sm" :aria-expanded="detailOpen" @click="detailOpen = !detailOpen">{{ detailOpen ? $t("wallet.expiring.hide") : $t("wallet.expiring.show") }}</button>
+            <button ref="expiryToggle" type="button" class="btn btn--ghost btn--sm" :aria-expanded="detailOpen" @click="detailOpen = !detailOpen">{{ detailOpen ? $t("wallet.expiring.hide") : $t("wallet.expiring.show") }}</button>
           </div>
           <ul v-if="detailOpen" class="expiring__list">
             <li v-for="(e, i) in expiries" :key="`${e.expiresAt}-${i}`">
@@ -283,6 +295,12 @@ watch(() => [props.provider, props.externalId, locale.value], () => load(true), 
         <p class="spent__note subtle">{{ $t("wallet.usage.scope", { provider: providerName(provider) }) }}</p>
       </section>
     </div>
+
+    <WalletValidity
+      v-if="provider === DEFAULT_PROVIDER && plans.loaded && !plans.unavailable"
+      :has-expiries="hasExpiries"
+      @show-expiries="showExpiryDetails"
+    />
 
     <section v-if="days" class="panel usage">
       <div class="panel__head">

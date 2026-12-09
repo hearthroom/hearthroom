@@ -19,6 +19,7 @@ export const usePeriodPlans = defineStore("periodPlans", () => {
   const loaded = ref(false);
   const failed = ref(false);
   const unauthorized = ref(false);
+  const unavailable = ref(false);
   /** 這次簽到回來的代領結果 */
   const outcome = shallowRef<PeriodPlanOutcome | null>(null);
   /** 簽到回應帶回來、還沒揭曉的結果：開箱舞台關掉（settle）才放進 outcome，月卡列不搶在舞台前更新 */
@@ -46,8 +47,10 @@ export const usePeriodPlans = defineStore("periodPlans", () => {
         mine.value = next;
         failed.value = false;
         unauthorized.value = false;
+        unavailable.value = !next;
       } else {
         if (isRewardsUnauthorized(own.reason)) unauthorized.value = true;
+        if (own.reason instanceof RewardsError && own.reason.status === 404) unavailable.value = true;
         // 讀過一次之後的重讀失敗（限流、斷網）：留著畫面上那一份，不讓月卡整塊消失（P7 只管一開始就讀不到）
         failed.value = true;
       }
@@ -115,8 +118,8 @@ export const usePeriodPlans = defineStore("periodPlans", () => {
   const line = (checkedIn: boolean | null): TodayLine => todayLine(mine.value, { checkedIn, outcome: outcome.value, missed: missed.value, retrying: retrying.value });
 
   /** 換帳號或登出：上一個人的卡與簽到結果都不能留著 */
-  function reset() { mine.value = null; loaded.value = false; failed.value = false; unauthorized.value = false; outcome.value = null; missed.value = false; retried = false; pending = null; }
+  function reset() { mine.value = null; loaded.value = false; failed.value = false; unauthorized.value = false; unavailable.value = false; outcome.value = null; missed.value = false; retried = false; pending = null; }
   watch(() => session.me, (now, before) => { if (before && now !== before) reset(); });
 
-  return { offer, mine, loaded, failed, unauthorized, outcome, missed, claiming, retrying, load, noteCheckin, settle, claim, line, reset };
+  return { offer, mine, loaded, failed, unauthorized, unavailable, outcome, missed, claiming, retrying, load, noteCheckin, settle, claim, line, reset };
 });

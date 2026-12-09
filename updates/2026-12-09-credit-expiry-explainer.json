@@ -1,0 +1,12 @@
+{
+  "tier": "feature",
+  "draft": true,
+  "try": "/wallet",
+  "title": {
+    "zh-Hant": "在積分明細可以查看哪些積分會過期。",
+    "zh-Hans": "在积分明细可以查看哪些积分会过期。",
+    "en": "Your wallet now explains which credits expire.",
+    "ja": "ポイント画面で、どのポイントに期限があるか確認できます。",
+    "ko": "포인트 화면에서 어떤 포인트에 유효 기간이 있는지 확인할 수 있어요."
+  }
+}

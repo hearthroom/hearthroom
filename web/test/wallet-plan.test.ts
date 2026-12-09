@@ -29,28 +29,98 @@ const records = [
 ];
 
 let app: ReturnType<typeof createApp> | undefined;
+let host: HTMLElement | undefined;
 let mine: unknown = holder;
+let planStatus: number;
+let pendingPlan: Promise<void> | undefined;
+let walletStatus: number;
+let expiring: number;
 beforeEach(() => {
   forgetPeriodPlans();
+  planStatus = 200;
+  pendingPlan = undefined;
+  walletStatus = 200;
+  expiring = 0;
   vi.stubGlobal("fetch", vi.fn(async (url: string) => {
     if (url.endsWith("/open/v1/plans")) return json({ list: [offer] });
-    if (url.endsWith("/open/v1/me/plans")) return json({ serverNow: "x", list: [mine] });
-    if (url.endsWith("/open/v1/me/wallet")) return json({ available: 40000, expiring: 0, expiries: [] });
+    if (url.endsWith("/open/v1/me/plans")) {
+      await pendingPlan;
+      return json({ serverNow: "x", list: [mine] }, planStatus);
+    }
+    if (url.endsWith("/open/v1/me/wallet")) {
+      const expiries = expiring ? [{ amount: expiring, expiresAt: "2099-01-01T20:00:00Z", kind: "checkin" }] : [];
+      return json({ available: 40000, expiring, expiries }, walletStatus);
+    }
     if (url.includes("/score/records")) return json({ total: records.length, size: records.length, pages: 1, hasNextPage: false, records });
     return json({ error: "not_found" }, 404);
   }));
 });
-afterEach(() => { app?.unmount(); vi.unstubAllGlobals(); });
+afterEach(() => { app?.unmount(); host?.remove(); vi.unstubAllGlobals(); });
 
 async function mount() {
   i18n.global.locale.value = "zh-Hant";
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:p(.*)*", component: { template: "<div />" } }] });
   await router.push("/");
   app = createApp(ServiceWallet, { provider: "arkolink", externalId: 1 }).use(createPinia()).use(router).use(i18n);
-  const root = document.createElement("div"); app.mount(root);
+  const root = document.createElement("div");
+  host = root;
+  document.body.append(root);
+  app.mount(root);
   for (let i = 0; i < 8; i++) { await new Promise((r) => setTimeout(r, 0)); await nextTick(); }
   return root;
 }
+
+it("有效期說明先收合，查看限時明細會展開餘額卡並把焦點移到收起按鈕", async () => {
+  mine = holder;
+  expiring = 90;
+  const root = await mount();
+  const panel = root.querySelector("[data-testid=wallet-validity]")!;
+  const toggle = panel.querySelector("button")!;
+  const content = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+  expect(toggle.getAttribute("aria-expanded")).toBe("false");
+  expect(content.hidden).toBe(true);
+  toggle.focus();
+  toggle.click();
+  await nextTick();
+  expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  expect(content.hidden).toBe(false);
+  expect(document.activeElement).toBe(toggle);
+
+  const details = root.querySelector<HTMLButtonElement>(".expiring button")!;
+  expect(details.getAttribute("aria-expanded")).toBe("false");
+  content.querySelector("button")!.click();
+  await nextTick();
+  expect(details.getAttribute("aria-expanded")).toBe("true");
+  expect(document.activeElement).toBe(details);
+});
+
+it("讀不到餘額仍有通用說明；月卡介面回 404 時不出現", async () => {
+  mine = none;
+  walletStatus = 503;
+  const root = await mount();
+  const panel = root.querySelector("[data-testid=wallet-validity]")!;
+  panel.querySelector("button")!.click();
+  await nextTick();
+  expect(panel.querySelectorAll("h3")).toHaveLength(2);
+  expect(panel.querySelectorAll("button")).toHaveLength(1);
+
+  planStatus = 404;
+  const refreshed = new Event("focus");
+  window.dispatchEvent(refreshed);
+  await vi.waitFor(() => expect(root.querySelector("[data-testid=wallet-validity]")).toBeNull());
+});
+
+it("冷進錢包時，月卡介面回 404 前不會先顯示再消失", async () => {
+  planStatus = 404;
+  const response = Promise.withResolvers<void>();
+  pendingPlan = response.promise;
+  try {
+    const root = await mount();
+    expect(root.querySelector("[data-testid=wallet-validity]")).toBeNull();
+  } finally {
+    response.resolve();
+  }
+});
 
 it("持卡：剩幾天、最後一天、今天已領的總數、首張加贈、再買一張連到 Console", async () => {
   mine = holder;
