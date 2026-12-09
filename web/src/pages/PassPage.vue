@@ -38,6 +38,8 @@ const { skin, xmasOpen } = useAppearance();
 
 const view = ref<PassView | null>(null);
 const wall = ref<Wall | null>(null);
+/** 最近解鎖：同一人的靜態版與動態版同名，只列一次 */
+const recent = computed(() => (wall.value?.recent ?? []).filter((r, i, all) => all.findIndex((o) => o.handle === r.handle && o.item.replace(/_a$/, "") === r.item.replace(/_a$/, "")) === i));
 const failed = ref(false);
 const now = Date.now();
 const inWindow = saleOpenAt(now);
@@ -271,7 +273,7 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
         <section v-if="wall?.recent.length" class="panel pass-side">
           <h2>{{ $t("pass.recent") }}</h2>
           <ul class="pass-people">
-            <li v-for="r in wall.recent" :key="`${r.handle}:${r.item}`">
+            <li v-for="r in recent" :key="`${r.handle}:${r.item}`">
               <RouterLink :to="lp(`/authors/${r.handle}`)" class="pass-people__who"><CommunityAvatar :handle="r.handle" :name="r.name || r.handle" /><CommunityName :handle="r.handle" :name="r.name || r.handle" /></RouterLink>
               <span class="pass-people__what">{{ $t("pass.recent.item", { item: cosmeticName(t, r.item) }) }}</span>
               <time class="subtle">{{ relativeTime(r.at) }}</time>

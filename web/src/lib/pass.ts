@@ -2,7 +2,7 @@
  * 聖誕通行證的用戶端：數字一律照 Harbor 回的表（等級、星星、每級積分與道具），這裡不寫任何門檻。
  *
  * 讀取：同一個帳號 10 分鐘內最多同步（POST /me/pass/sync，會在 Harbor 結算並更新裝扮鏡像）一次，
- * 不論結果；Harbor 讀不到時 2 分鐘後再試。其他時候只讀（GET /me/pass）。沒登入不打。404＝活動沒開（或預覽模式下沒有資格），頁面就不顯示；
+ * 不論結果；Harbor 讀不到時 2 分鐘後再試；唯讀讀到比上次同步更高的等級時立刻補同步一次（升級提示要等結算完）。其他時候只讀（GET /me/pass）。沒登入不打。404＝活動沒開（或預覽模式下沒有資格），頁面就不顯示；
  * pass_denied＝Harbor 不認這個登入；unavailable＝Harbor 暫時讀不到，擁有的裝扮照列。
  */
 import { computed, ref } from "vue";
@@ -53,6 +53,8 @@ export const SYNC_RETRY = 2 * 60_000;
 /** 這個帳號下次可以同步的時刻；每一次嘗試（成功、讀不到、被拒、出錯）都先記下 */
 const SYNC_KEY = (member: string) => `hearthroom.pass.syncAfter.${member}`;
 const SEEN_KEY = (member: string) => `hearthroom.pass.seen.${member}`;
+/** 上次同步（結算）時的等級：唯讀讀到更高的等級，表示新一級還沒入帳 */
+const SYNCED_KEY = (member: string) => `hearthroom.pass.syncedLevel.${member}`;
 const read = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const write = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* 無痕模式：這次不記 */ } };
 
@@ -90,6 +92,14 @@ async function fetchPass(token: string, member: string, due: boolean): Promise<P
   } catch (e) {
     if (!(e instanceof ApiError) || (e.status !== 404 && e.code !== "pass_denied")) throw e;
     view = e.status === 404 ? { state: "gone" } : { state: "denied" };
+  }
+  if (view.state === "ok") {
+    if (due) write(SYNCED_KEY(member), String(view.pass.level));
+    // 唯讀讀到新等級：升級提示說獎勵已送到，所以先同步結算這一級再顯示（每升一級最多多打一次）
+    else if (view.pass.level > (Number(read(SYNCED_KEY(member))) || 0)) {
+      write(SYNC_KEY(member), String(Date.now() + SYNC_EVERY));
+      return fetchPass(token, member, true);
+    }
   }
   current.value = { member, view };
   return view;

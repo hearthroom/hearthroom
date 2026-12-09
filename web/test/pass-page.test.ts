@@ -46,12 +46,13 @@ const passOf = (tier: Tier, level: number, over: Record<string, unknown> = {}) =
 
 let reply: () => Response | Promise<Response>;
 let wallMore = false;
+let wallRecent: unknown[] = [];
 const calls: { method: string; path: string }[] = [];
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const path = new URL(String(input), "https://x.test").pathname.replace(/^.*\/v1/, "");
   if (path.startsWith("/me/pass")) { calls.push({ method: init?.method ?? "GET", path }); return reply(); }
-  if (path === "/community/pass/wall") return json({ stars: [{ handle: "starone", name: "Star One" }], more: wallMore, recent: [{ handle: "starone", name: "Star One", item: "frame_xmas_snow", at: Date.now() - 60_000 }] });
+  if (path === "/community/pass/wall") return json({ stars: [{ handle: "starone", name: "Star One" }], more: wallMore, recent: wallRecent });
   if (path === "/community/members") return json({ members: {} });
   return json({ error: "not_found" }, 404);
 }
@@ -79,6 +80,7 @@ beforeEach(async () => {
   localStorage.clear();
   calls.length = 0;
   wallMore = false;
+  wallRecent = [{ handle: "starone", name: "Star One", item: "frame_xmas_snow", at: Date.now() - 60_000 }];
   session.me = { accountNumId: 7 };
   session.token = "test";
   reply = () => json({ pass: passOf("free", 3, { stars: 7 }), owned: ["theme_xmas_red", "avatar_xmas_chuchu"] });
@@ -302,6 +304,16 @@ describe("通行證頁", () => {
     expect(el.querySelector('[data-owned="tag_xmas_season"] .community-tag')?.textContent).toContain(i18n.global.t("cosmetics.tag.tag_xmas_season"));
   });
 
+  it("最近解鎖：同一人同時拿到靜態版與動態版只列一次", async () => {
+    wallRecent = [
+      { handle: "starone", name: "Star One", item: "frame_xmas_snow_a", at: Date.now() - 60_000 },
+      { handle: "starone", name: "Star One", item: "frame_xmas_snow", at: Date.now() - 60_000 },
+    ];
+    await mount();
+    const name = i18n.global.t("cosmetics.name.frame_xmas_snow");
+    expect([...el.querySelectorAll(".pass-people__what")].filter((n) => n.textContent!.includes(name)).length).toBe(1);
+  });
+
   it("主視覺讀不到：拿掉圖，只留深色底，不露出破圖示", async () => {
     await mount();
     const art = () => el.querySelector(".pass-hero__art");
@@ -338,6 +350,16 @@ describe("頁首入口", () => {
 });
 
 describe("升級提示", () => {
+  it("唯讀時看到比上次同步更高的等級：先補同步（結算）再提示，不在沒入帳時說已送到", async () => {
+    await loadPass("t", "7");
+    reply = () => json({ pass: passOf("free", 4, { stars: 9 }), owned: [] });
+    await loadPass("t", "7");
+    expect(levelUp.value).toBe(4);
+    // 同一級不再多打：之後照常唯讀
+    await loadPass("t", "7");
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /me/pass/sync", "GET /me/pass", "POST /me/pass/sync", "GET /me/pass"]);
+  });
+
   it("減少動態時是靜態提示，看過就收起", async () => {
     vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("reduce"), addEventListener() {}, removeEventListener() {} }));
     await loadPass("t", "7");
