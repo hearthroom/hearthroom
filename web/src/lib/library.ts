@@ -1,0 +1,56 @@
+import { COMMUNITY_API } from './config';
+import { currentProvider, type ProviderId } from './provider';
+import { ApiError, describeApiError } from './api';
+
+async function read<T>(response: Response): Promise<T> {
+  if (!response.ok) throw new ApiError(response.status, describeApiError(response.status, ''));
+  return response.json() as Promise<T>;
+}
+// Per-tab, per-credential memory only. No private response enters a shared/persistent cache.
+const privateReads=new Map<string,{expires:number;promise:Promise<unknown>}>();
+let activeCredential='',activeProvider='';
+export function clearLibraryCache(){privateReads.clear();activeCredential='';activeProvider='';}
+export async function libraryRequest<T>(path: string, token: string, method = 'GET'): Promise<T> {
+  const provider=currentProvider();
+  if(activeCredential!==token||activeProvider!==provider){clearLibraryCache();activeCredential=token;activeProvider=provider;}
+  if(method!=='GET')privateReads.clear();
+  const cached=privateReads.get(path);
+  if(method==='GET'&&cached&&cached.expires>Date.now())return cached.promise as Promise<T>;
+  const promise=(async()=>{
+    try {return await read<T>(await fetch(`${COMMUNITY_API}/me/${path}`, {
+      method, cache: 'no-store', headers: { Authorization: `Bearer ${token}`, 'X-Provider': provider },
+    }));} finally {if(method!=='GET')privateReads.clear();}
+  })();
+  if(method==='GET'){
+    privateReads.set(path,{expires:Date.now()+30000,promise});
+    if(privateReads.size>100)privateReads.delete(privateReads.keys().next().value!);
+    void promise.catch(()=>{if(privateReads.get(path)?.promise===promise)privateReads.delete(path);});
+  }
+  return promise;
+}
+export interface ConversationSummary {
+  provider: ProviderId;
+  conversationId: string;
+  conversationRoleId: string;
+  cardNumber?: number | null;
+  /** 成人卡：清單照收藏區規則照列，首頁面板要自己照開關藏 */
+  adult?: boolean;
+  conversationTitle: string | null;
+  roleName: string;
+  roleAvatar: string;
+  lastChat?: string;
+  lastChatTime?: string;
+  createTime?: string;
+}
+export async function fetchConversations(token: string, language: string, page = 1) {
+  return libraryRequest<{ conversations: ConversationSummary[]; hasNextPage: boolean }>(
+    `conversations?pageNum=${page}&lang=${encodeURIComponent(language)}`, token);
+}
+
+export async function recordConversation(token: string, provider: ProviderId, roleId: string, conversationId: string): Promise<void> {
+  clearLibraryCache();
+  try { await read(await fetch(`${COMMUNITY_API}/me/conversations`, {
+    method: 'PUT', headers: { Authorization: `Bearer ${token}`, 'X-Provider': provider, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ roleId, conversationId }),
+  })); } finally { clearLibraryCache(); }
+}

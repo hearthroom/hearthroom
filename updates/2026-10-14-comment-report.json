@@ -1,0 +1,19 @@
+{
+  "tier": "feature",
+  "audience": "everyone",
+  "try": "/",
+  "title": {
+    "zh-Hant": "留言可以檢舉了",
+    "zh-Hans": "留言可以举报了",
+    "en": "You can now report comments",
+    "ja": "コメントを通報できるようになりました",
+    "ko": "이제 댓글을 신고할 수 있어요"
+  },
+  "body": {
+    "zh-Hant": "看到廣告、騷擾或洩露個資的留言，按留言旁的「檢舉」，管理員會盡快處理。",
+    "zh-Hans": "看到广告、骚扰或泄露个人信息的留言，点留言旁的“举报”，管理员会尽快处理。",
+    "en": "If a comment is an ad, harassment or shares someone's personal info, tap Report next to it and a moderator will look at it soon.",
+    "ja": "広告や嫌がらせ、個人情報をさらすコメントは、横の「通報」を押すと管理者がすぐに確認します。",
+    "ko": "광고나 괴롭힘, 개인정보를 드러내는 댓글은 옆의 '신고'를 누르면 관리자가 빠르게 확인해요."
+  }
+}
