@@ -1,0 +1,1338 @@
+import { snapshot } from './snapshot-cache';
+import { cardLink, linkPreview } from './card-link';
+import { boardKey, readBoardCache, writeBoardCache } from "./board-cache";
+export { boardCache } from "./board-cache";
+import { moderationRoutes, reviewSummary } from "./moderation";
+import { communityMaintenance } from "./community/service";
+import { communityRoutes } from "./community/routes";
+import { libraryRoutes } from "./library";
+import { hostGateway, hostingKey, submitHosted, hostingDecision, beginHostedEdit } from "./hosting";
+import { distributeHosted, distributeWorkVersions, seedSavedHostingTargets } from "./hosting-distribution";
+import { saveCommunityProfile, cleanAvatars } from "./community-profile";
+import { AVATAR_MAX_BYTES } from '../shared/avatar';
+import { bodyLimit } from "hono/body-limit";
+import { syncCard, copiesFor, workFor, publishedCopiesFor, type DistributeTarget } from "./card-sync";
+import { apiBaseOf as providerApiBase } from "./providers";
+import { linkIdentity, unlinkIdentity, connectedMemberId, emptyCommunity } from './connections';
+import { saveMemberId } from './members';
+import { type Context, Hono } from "hono";
+import {
+  CARD_NUMBER,
+  syncStatement,
+  dueForSync,
+  getAuthor,
+  getCard,
+  getPublicCard,
+  previewCard,
+  listAuthors,
+  listCards,
+  toAuthor,
+  toCard,
+  topTags,
+  unregister,
+  upsertCard,
+  registeredAmong,
+} from "./cards";
+import {
+  BEACON_DETAILS, BEACON_EVENTS, clientKind, emit, note, refHostOf, safeSubject, shapeTerm, surfaceOf,
+  type EventFields, type Pending,
+} from "./analytics";
+import { authorLine, downloadMeta, renderHead } from "./head";
+import { aliasTarget, HOST, canonicalUrl, isPlayHost } from "./site";
+import { loadMine, type MineFilter } from "./mine";
+import { tagNamesFor } from "../shared/tag-catalog";
+import { providerOf, isReviewer, memberByHandle, memberNsfw, memberProfile, missingMemberStatements, requireMember, requireReviewer, resolveMember, updateMemberNsfw, viewerAllowsNsfw, memberHiddenTags, updateMemberHiddenTags } from "./members";
+import { configuredProviders, hasChat, parseProvider, requireConfigured, DEFAULT_PROVIDER, PROVIDER_NAMES, type ProviderId, reviewEnabled } from "./providers";
+import { providerApiBaseFor } from "./providers";
+import { WEEKLY_LIMIT, registeredThisWeek } from "./quota";
+import {
+  CLAIM_TTL_MS, STAMPS_REQUIRED, claim as claimSubmission, getSubmission, listQueue,
+  release as releaseSubmission, stamp as stampSubmission,
+} from "./review";
+import { setCardFeatured } from "./cards";
+import { loadSnapshot } from "./review-snapshot";
+import { type Env, HttpError } from "./types";
+import { gameRoutes } from "./game";
+import { serveSandbox } from "./sandbox";
+import { listSaves, putSave, removeSave } from "./saves";
+import { commentCard, countTop, deleteComment, listReplies, listTop, postComment, setLike, type Viewer } from "./comments";
+import { IMAGE_HOSTS, SVG_WRAP_LIMIT, TOUCH_ICON_SIZE, allowedImageUrl, cardManifest, iconSize, signShortcutKey, svgWrap, verifyShortcutKey } from "./shortcut";
+import { upstream, ZONES, type Zone, CREATION_METHOD, type CommunityStatus } from "./upstream";
+
+const app = new Hono<{ Bindings: Env; Variables: { ev: Pending } }>();
+
+/**
+ * 埋點：一個請求發一個數據點。
+ *
+ * 中間件先掛一份空的在 context 上，handler 往裡填只有它知道的東西（結果數、排序鍵、卡片 id），
+ * 回來之後補上路由、狀態、耗時、快取命中再發出去。這樣不會重複計數，也拿得到 handler 手上的語義；
+ * handler 拋例外時 onError 已經把回應寫好了，這裡照樣發得出去。
+ */
+app.use("*", async (c, next) => {
+  const started = Date.now();
+  const ev: Pending = {};
+  c.set("ev", ev);
+  await next();
+  if (/^\/v1\/(cards|tags|authors)(?:\/|$)/.test(c.req.path) || /^\/(?:zh-Hant\/|zh-Hans\/|en\/|ja\/|ko\/)?cards\//.test(c.req.path)) c.header('Cache-Control',c.res.headers.get('Cache-Control')?.includes('private')?'private, no-store':'no-store');
+  // beacon 端點自己發事件；健康檢查沒有分析價值
+  const path = new URL(c.req.url).pathname;
+  if (path === "/v1/e" || path === "/v1/health" || path === "/v1/region") return;
+  emit(c.env, c.executionCtx, {
+    event: ev.event ?? "api",
+    from: surfaceOf(c.req.header("X-From")),
+    route: c.req.routePath,
+    locale: c.req.query("lang") ?? "",
+    country: (c.req.raw.cf?.country as string) ?? "",
+    client: clientKind(c.req.header("User-Agent")),
+    cache: c.res.headers.get("X-Cache") ?? "",
+    status: c.res.status,
+    durationMs: Date.now() - started,
+    outcome: ev.outcome ?? (c.res.status < 400 ? "ok" : "error"),
+    ...ev,
+  } as EventFields);
+});
+
+/**
+ * 別名主機（www、搬家前的舊網域）來的一律 301 到正本，路徑與查詢字串原樣帶過去。
+ *
+ * 掛在埋點中間件之後，所以這些請求照樣進報表（`host_redirect`，`detail` 是來源主機），
+ * 看得出還有多少人走舊網址進來——那個數字降到零之前，舊網域不能拔。
+ *
+ * 用 301 而不是 302：搜尋引擎才會把累積的排名轉過來，瀏覽器與抓取器也才會記住。
+ */
+/**
+ * 沙箱子網域（c<roleId>.hearthroom.club）：只出殼頁與它的 js/css，其餘 404（src/sandbox.ts）。
+ * 掛在別名轉向之前：這些主機不是別名，也不該落到主站的路由。
+ */
+app.use("*", async (c, next) => {
+  const served = await serveSandbox(c);
+  if (served) {
+    note(c, { event: "sandbox_shell", detail: served.status === 200 ? "ok" : String(served.status) });
+    return served;
+  }
+  return next();
+});
+
+app.use("*", async (c, next) => {
+  const url = new URL(c.req.url);
+  const target = aliasTarget(url.host);
+  if (!target) return next();
+  note(c, { event: "host_redirect", detail: url.host, refHost: c.req.header("Referer") ? new URL(c.req.header("Referer")!).host : "" });
+  url.host = target;
+  url.port = "";
+  return c.redirect(url.toString(), 301);
+});
+
+app.route("/", moderationRoutes);
+
+app.onError((err, c) => {
+  const ev = c.get("ev") as Pending | undefined;
+  if (err instanceof HttpError) {
+    if(c.req.path==='/v1/me/card-sync')console.error('card_sync_failed',{code:err.message.startsWith('sync_')?err.message:'sync_identity_failed',...err.detail});
+    if (ev) ev.outcome = err.status === 404 ? "not_found" : err.status === 403 ? "forbidden" : err.status === 502 ? "upstream_error" : "rejected";
+    return c.json({ error: err.message, ...(err.detail ? {detail:err.detail} : {}) }, err.status);
+  }
+  if (ev) ev.outcome = "internal";
+  console.error("unhandled error", err);
+  return c.json({ error: "internal error" }, 500);
+});
+
+const lang = (c: { req: { query: (k: string) => string | undefined; header: (k: string) => string | undefined } }) =>
+  c.req.query("lang") || c.req.header("Accept-Language")?.split(",")[0] || "zh";
+
+const clamp = (raw: string | undefined, fallback: number, max: number) => {
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? Math.min(Math.floor(n), max) : fallback;
+};
+
+/** 轉發作者自己的 token 問上游「你是誰」。用完即棄：不落庫、不進日誌、不進快取。 */
+async function requireAuthor(c: { env: Env; req: { header: (k: string) => string | undefined } }) {
+  const bearer = c.req.header("Authorization")?.match(/^Bearer\s+(\S+)$/)?.[1];
+  if (!bearer) throw new HttpError(401, "missing bearer token");
+  return await upstream.fetchMe(c.env, bearer, providerOf(c));
+}
+
+app.get("/v1/health", (c) => c.json({ ok: true }));
+
+// 遊戲模式：作者替自己的卡存一份世界配置（src/game.ts）
+gameRoutes(app);
+
+/**
+ * 前端開頁時問一次「供應商該打哪個網址」。有些地區連不上供應商的主網域，那邊的人改走
+ * 對應的閘道（PROVIDER_API_GATEWAYS）；國別是 Cloudflare 邊緣看連線來源判的（`cf.country`；
+ * 沒有就看它塞的標頭，測試環境走這條）。回應依來源而異，不能被任何一層快取。
+ */
+app.get("/v1/region", (c) => {
+  const country = ((c.req.raw.cf?.country as string) || c.req.header("cf-ipcountry") || "").toUpperCase();
+  const apiBase = providerApiBaseFor(c.env, country);
+  return c.json({ country, apiBase }, 200, { "Cache-Control": "no-store" });
+});
+
+/**
+ * 這個部署接了哪幾家供應商。登入頁照這個列按鈕——前端寫死的話，沒配第二家的部署
+ * （包括自架的人）也會看到那顆按鈕，按下去每個請求都 400。
+ * 不需要登入：登入頁本來就還沒有身分。
+ */
+app.get("/v1/providers", (c) =>
+  c.json(
+    { providers: configuredProviders(c.env).map((id) => ({ id, name: PROVIDER_NAMES[id] })) },
+    200,
+    { "Cache-Control": "public, max-age=300" },
+  ),
+);
+
+/**
+ * 圖片代抓，只給「匯出成 PNG 卡」用。
+ *
+ * 匯出要把設定寫進頭像那張 PNG 的 tEXt，所以前端得拿到圖的位元組；而上游的圖片主機沒開
+ * CORS，瀏覽器直接 fetch 會被擋，前端只能退回存 JSON。走同源的這條路就沒有 CORS 問題。
+ *
+ * 只放行上游的圖片主機，不然這就是一個開放代理。回應用 Cache API 快取一天：同一張頭像
+ * 被反覆匯出時不必每次都回上游拿。
+ */
+export const IMAGE_PROXY_HOSTS = IMAGE_HOSTS;
+export const imageCache = { namespace: "image" };
+
+app.get("/v1/image", async (c) => {
+  const raw = c.req.query("u") ?? "";
+  let target: URL;
+  try {
+    target = new URL(raw);
+  } catch {
+    throw new HttpError(400, "invalid image url");
+  }
+  if (target.protocol !== "https:" || !IMAGE_PROXY_HOSTS.has(target.hostname)) throw new HttpError(403, "image host not allowed");
+
+  const cache = await caches.open(imageCache.namespace);
+  const key = new Request(target.toString());
+  const hit = await cache.match(key);
+  if (hit) return hit;
+
+  const res = await fetch(target.toString(), { headers: { "User-Agent": "Hearthroom/0.1 (image export)" } });
+  if (!res.ok) throw new HttpError(502, `image fetch failed with ${res.status}`);
+  const type = res.headers.get("content-type") ?? "";
+  if (!type.startsWith("image/")) throw new HttpError(502, "not an image");
+  const out = new Response(res.body, {
+    status: 200,
+    headers: {
+      "content-type": type,
+      "cache-control": "public, max-age=86400",
+      "x-content-type-options": "nosniff",
+    },
+  });
+  c.executionCtx.waitUntil(cache.put(key, out.clone()));
+  return out;
+});
+
+/** zone 參數：四區之一、all（不分區）、或沒帶（中文）。 */
+function parseZone(raw: string | undefined): Zone | undefined {
+  if (raw === "all") return undefined;
+  return (ZONES as readonly string[]).includes(raw ?? "") ? (raw as Zone) : "zh";
+}
+
+/** Keep moderation authoritative: a removal changes the key immediately, including KV hits. */
+async function moderationRevision(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>): Promise<{ revision: number; timing: string }> {
+  const started = performance.now();
+  const revision = await c.env.DB.prepare("SELECT revision FROM moderation_clock WHERE id=1").first<{ revision: number }>();
+  return { revision: revision?.revision ?? 0, timing: `moderation;dur=${(performance.now() - started).toFixed(1)}` };
+}
+
+function boardResponse(body: string, adult: boolean, layer: "edge" | "kv" | "origin", timing: string): Response {
+  return new Response(body, { headers: {
+    "Content-Type": "application/json; charset=UTF-8",
+    "Cache-Control": adult ? "private, no-store" : "no-store",
+    "X-Cache": layer === "origin" ? "miss" : "hit",
+    "X-Cache-Layer": layer,
+    "Server-Timing": timing,
+  } });
+}
+
+/** Public author/tag lists share the same five-minute internal cache. */
+async function cachedJson(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>, compute: () => Promise<unknown>) {
+  const moderation = await moderationRevision(c);
+  const key = await boardKey(c.req.url, moderation.revision, false);
+  const started = performance.now();
+  const hit = await readBoardCache(c.env, c.executionCtx, key);
+  const cacheTiming = `${moderation.timing}, cache;dur=${(performance.now() - started).toFixed(1)}`;
+  if (hit) return boardResponse(hit.body, false, hit.layer, cacheTiming);
+  const queryStarted = performance.now();
+  const body = JSON.stringify(await compute());
+  writeBoardCache(c.env, c.executionCtx, key, body);
+  return boardResponse(body, false, "origin", `${cacheTiming}, query;dur=${(performance.now() - queryStarted).toFixed(1)}`);
+}
+
+/** 榜單與搜尋。匿名可讀。 */
+/** 榜的種類與各自的窗口。day／week／month 是「上榜時間在窗口內」，hot／new／random 不開窗。top 是 hot 的舊名字。 */
+const BOARD_WINDOW: Record<string, number> = { day: 86_400_000, week: 7 * 86_400_000, month: 30 * 86_400_000 };
+function parseBoardSort(raw: string | undefined): { sort: "hot" | "new" | "random" | "relevance"; since?: number; key: string } {
+  if (raw && raw in BOARD_WINDOW) return { sort: "hot", since: Date.now() - BOARD_WINDOW[raw], key: raw };
+  if (raw === "new" || raw === "random" || raw === "relevance") return { sort: raw, key: raw };
+  return { sort: "hot", key: "hot" };
+}
+
+app.get("/v1/cards", async (c) => {
+  // Permission is never cached. Authentication and the moderation clock are independent reads.
+  const accessStarted = performance.now();
+  let accessMs = 0;
+  const [allowNsfw, moderation] = await Promise.all([
+    viewerAllowsNsfw(c).then(value => { accessMs = performance.now() - accessStarted; return value; }),
+    moderationRevision(c),
+  ]);
+  const cacheKey = await boardKey(c.req.url, moderation.revision, allowNsfw, lang(c));
+  const cacheStarted = performance.now();
+  const hit = c.req.query("sort") === "random" ? null : await readBoardCache(c.env, c.executionCtx, cacheKey);
+  const timing = `${moderation.timing}, access;dur=${accessMs.toFixed(1)}, cache;dur=${(performance.now() - cacheStarted).toFixed(1)}`;
+  if (hit) {
+    // 快取命中一樣是一次瀏覽行為，只是結果數這種東西這條路上沒有
+    const q0 = c.req.query("q")?.trim();
+    note(c, {
+      event: q0 ? "search" : "list",
+      sortKey: c.req.query("sort") ?? "hot",
+      tag: c.req.query("tag")?.trim() ?? "",
+      term: q0 ? shapeTerm(q0) : "",
+      subject: c.req.query("author") ?? "",
+      zoneScope: c.req.query("zone") === "all" ? "all" : "current",
+      offset: clamp(c.req.query("offset"), 0, 10_000),
+    });
+    return boardResponse(hit.body, allowNsfw, hit.layer, timing);
+  }
+  const queryStarted = performance.now();
+  const { sort, since: sortSince, key: sortKey } = parseBoardSort(c.req.query("sort"));
+  const periods: Record<string, number> = { week: 7, month: 30, quarter: 90, year: 365 };
+  const period = c.req.query("period");
+  const since = period && Object.hasOwn(periods, period) ? Date.now() - periods[period] * 86_400_000 : sortSince;
+  const offset = clamp(c.req.query("offset"), 0, 10_000);
+  const limit = Math.max(1, clamp(c.req.query("limit"), 24, 100));
+  // author 是作者的本站公開 ID（members.handle），不是上游的數字 ID。沒這個人就是空榜。
+  const author = c.req.query("author");
+  // 語區是榜單的必要條件，不帶就給中文——不做「全部語言混在一起」的總榜。
+  // 兩個例外：作者主頁（看一個人的作品時語言不是篩選條件）、搜尋頁明說 zone=all。
+  const zone = author ? undefined : parseZone(c.req.query("zone"));
+  const authorMemberId = author ? ((await memberByHandle(c.env.DB, author)) ?? "") : undefined;
+
+  const selectedTags = [...new Set((c.req.queries("tag") ?? []).map(t => t.trim()).filter(Boolean))];
+  if (selectedTags.length > 60) return c.json({ error: "too_many_tags" }, 400);
+  const tagGroups = selectedTags.map(tag => tagNamesFor(tag) ?? [tag]);
+  // 看的人不想看的類型（?hide=鍵,鍵）：鍵展開成五語名字後排除；不是鍵的忽略。
+  // 明確點了要看的類型（?tag=）永遠贏——分享來的連結、榜單上點的籤，不能因為在隱藏名單裡就變成空榜。
+  // 這是查詢字串的一部分，所以回應照常進公開快取（同一組隱藏名單共用一份）。
+  const excludeTags = (() => {
+    const raw = c.req.query("hide")?.trim();
+    if (!raw) return undefined;
+    const names = new Set(raw.split(",").flatMap((k) => tagNamesFor(k.trim()) ?? []));
+    for (const name of tagGroups.flat()) names.delete(name);
+    return names.size ? [...names] : undefined;
+  })();
+  const { rows, total, hasNext } = await listCards(c.env.DB, {
+    zone,
+    q: c.req.query("q")?.trim() || undefined,
+    tagGroups,
+    excludeTags,
+    authorMemberId,
+    allowNsfw,
+    sort,
+    since,
+    boardWindow: period ? undefined : c.req.query("sort"),
+    limit,
+    offset,
+  });
+  const l = lang(c);
+  const q = c.req.query("q")?.trim();
+  // 搜尋與榜單是兩種行為，分開記；結果數只有這裡拿得到（total 有篩選時是 null，中間件讀不到）
+  note(c, {
+    event: q ? "search" : "list",
+    sortKey,
+    tag: c.req.query("tag")?.trim() ?? "",
+    term: q ? shapeTerm(q) : "",
+    subject: author ?? "",
+    zoneScope: c.req.query("zone") === "all" ? "all" : "current",
+    resultCount: total ?? rows.length,
+    offset,
+    outcome: rows.length ? "ok" : "empty",
+  });
+  const body = JSON.stringify({ items: rows.map((r) => toCard(r, l)), total, hasNext, limit, offset, sort: sortKey });
+  if (sort !== "random") writeBoardCache(c.env, c.executionCtx, cacheKey, body);
+  return boardResponse(body, allowNsfw, "origin", `${timing}, query;dur=${(performance.now() - queryStarted).toFixed(1)}`);
+});
+
+/** 這一區最常見的標籤，給榜單的類型篩選列。標籤分佈變得慢，快取久一點。 */
+app.get("/v1/tags", (c) =>
+  cachedJson(c, async () => {
+    const limit = Math.max(1, clamp(c.req.query("limit"), 24, 60));
+    const offset = clamp(c.req.query("offset"), 0, 10_000);
+    const rows = await topTags(c.env.DB, parseZone(c.req.query("zone")), limit + 1, c.req.query("q")?.trim(), offset);
+    return { items: rows.slice(0, limit), hasNext: rows.length > limit, limit, offset };
+  }),
+);
+
+/** 作者榜：按作品在本站的合計排。 */
+app.get("/v1/authors", (c) =>
+  cachedJson(c, async () => {
+    const sortParam = c.req.query("sort");
+    const sort = sortParam === "cards" || sortParam === "hot" ? sortParam : "talk";
+    const limit = Math.max(1, clamp(c.req.query("limit"), 24, 100));
+    const offset = clamp(c.req.query("offset"), 0, 10_000);
+    const { rows, hasNext } = await listAuthors(c.env.DB, {
+      zone: parseZone(c.req.query("zone")),
+      q: c.req.query("q")?.trim() || undefined,
+      sort, limit, offset,
+    });
+    return { items: rows.map(toAuthor), hasNext, limit, offset, sort };
+  }),
+);
+
+/** Owner fallback for host-private legacy assets; never forwards credentials to a guessed provider. */
+async function ownCardView(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>, id: string, row: Awaited<ReturnType<typeof getCard>>) {
+  const bearer = c.req.header("Authorization")?.match(/^Bearer\s+(\S+)$/)?.[1];
+  if (!bearer) return null;
+  const provider = providerOf(c);
+  const me = await upstream.fetchMe(c.env, bearer, provider).catch(() => null);
+  if (!me) return null;
+  if (row) return row.provider === provider && row.author_num_id === me.accountNumId ? { ...toCard(row, lang(c)), status: row.status } : null;
+  // 卡號查不到就是沒這張卡；只有上游的卡片 ID 才值得去上游問
+  if (CARD_NUMBER.test(id)) return null;
+  const role = await (provider==='harbor'?hostGateway.read(c.env,bearer,id):upstream.fetchRole(c.env,id,provider)).catch(() => null);
+  if (!role || role.authorNumId !== me.accountNumId) return null;
+  return previewCard(role, lang(c), provider);
+}
+
+app.get("/v1/cards/:id", async (c) => {
+  const link = await cardLink(c.env, c.req.param('id'), providerOf(c));
+  const row = link.row;
+  // 榜單審核與連結存取分開；公開資料仍由來源平台授權。
+  if (!row || row.status !== 'approved') {
+    if (row?.nsfw === 1 && !(await viewerAllowsNsfw(c))) throw new HttpError(403,'adult_content');
+    const preview = await linkPreview(c.env,c.req.param('id'),link,lang(c));
+    if (preview) return c.json(preview,200,{'Cache-Control':'private, no-store'});
+    const own = await ownCardView(c, link.source?.roleId ?? c.req.param('id'), row);
+    if (own) return c.json(own, 200, { "Cache-Control": "private, no-store" });
+    throw new HttpError(404, "card not found");
+  }
+  // 成人內容：沒開（或沒登入、沒驗年齡）的人拿不到內容，但要知道「這是成人內容、要登入／驗年齡」
+  // 才能引導（owner 2026-09-08 改成 Steam 式的門，不是 404）。403 只透露這一件事，內容一個欄位都不給。
+  const allowNsfw = row.nsfw === 1 ? await viewerAllowsNsfw(c) : false;
+  if (row.nsfw === 1 && !allowNsfw) throw new HttpError(403, "adult_content");
+  // 卡片瀏覽只在這裡記一次。HTML 殼那條路（page_html）多半是抓取器，卡片頁替作者發的
+  // 「其他作品」副請求則是 /v1/cards?author=，兩者都不算一次瀏覽，否則分母會被灌水三倍。
+  // 對話頁為了換 manifest 也讀這一條（view=0）：那不是一次瀏覽，卡片頁已經記過、從主畫面圖示直接進來的更不是
+  if (c.req.query("view") !== "0") note(c, { event: "card_view", subject: row.source_role_id, zoneScope: "current" });
+  // 過了成人門的人拿一把「加到主畫面」的鑰匙：manifest 與圖示是瀏覽器抓的，帶不了登入（src/shortcut.ts）
+  const secret = c.env.SHORTCUT_SECRET;
+  const shortcutKey = allowNsfw && secret ? await signShortcutKey(secret, row.id) : undefined;
+  return c.json({ ...toCard(row, lang(c)), ...(shortcutKey ? { shortcutKey } : {}) }, 200, allowNsfw ? { "Cache-Control": "private, no-store" } : {});
+});
+
+/**
+ * 把一張卡加到主畫面：卡片專屬的 manifest 與圖示。設計見 src/shortcut.ts。
+ *
+ * 兩條路都是瀏覽器自己抓的（沒有 Authorization）：不在榜一律 404；成人內容要帶有效的鑰匙（?k=），
+ * 沒有就 404。快取期短：名字與頭像每小時同步一次，圖示另有自己的 Cache API 快取。
+ */
+async function shortcutCard(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>) {
+  const row = await getCard(c.env.DB, c.req.param("id") ?? "");
+  if (!row || row.status !== "approved" || row.public_blocked) throw new HttpError(404, "card not found");
+  const key = c.req.query("k");
+  if (row.nsfw === 1 && !(await verifyShortcutKey(c.env.SHORTCUT_SECRET, row.id, key))) throw new HttpError(404, "card not found");
+  return { row, key: row.nsfw === 1 ? key : undefined };
+}
+
+app.get("/v1/cards/:id/manifest.webmanifest", async (c) => {
+  const { row, key } = await shortcutCard(c);
+  return c.json(cardManifest(row, lang(c), key, { playApp: isPlayHost(requestHost(c)) }), 200, {
+    "Content-Type": "application/manifest+json; charset=utf-8",
+    // 快取期要短：瀏覽器安裝與更新檢查都讀這份，改了顯示模式（例如全螢幕）拿到一小時前的舊版就裝錯
+    "Cache-Control": key ? "private, no-store" : "public, max-age=60",
+  });
+});
+
+/**
+ * 請求打到哪個主機。注意本機 wrangler dev 會把網址與 Host 都改寫成第一條路由的主機（hearthroom.club），
+ * 要驗卡片 App 網域得另起一個 `wrangler dev --host play.hearthroom.club` 的實例。
+ */
+const requestHost = (c: { req: { url: string; header: (k: string) => string | undefined } }): string =>
+  c.req.header("host") ?? new URL(c.req.url).host;
+
+/**
+ * 站台自己的 manifest 在卡片 App 網域上不存在：那裡若裝得了範圍是「/」的站台 App，所有卡片 App
+ * 就又被它罩住（Android 的已安裝判定看範圍）。主站照舊由資源層出檔。
+ */
+app.get("/manifest.webmanifest", async (c) => {
+  if (isPlayHost(requestHost(c))) throw new HttpError(404, "not on this host");
+  return c.env.ASSETS.fetch(c.req.raw);
+});
+
+export const iconCache = { namespace: "card-icon" };
+
+// icon-192.png／icon-512.png 給 manifest（退路可以是 SVG）；touch-icon.png 給 iOS（退路是原圖）
+app.get("/v1/cards/:id/:file{(icon-[0-9]+|touch-icon)\\.png}", async (c) => {
+  const { row } = await shortcutCard(c);
+  const file = c.req.param("file");
+  const raster = file === "touch-icon.png";
+  const size = raster ? TOUCH_ICON_SIZE : iconSize(file.slice("icon-".length, -".png".length));
+  const src = allowedImageUrl(row.avatar_url);
+  // 沒頭像（或頭像不在放行主機上）：退回站台自己的圖示，至少還裝得起來
+  const siteIcon = () => c.redirect(new URL(`/icons/icon-${size >= 512 ? 512 : 192}.png`, c.req.url).toString(), 302);
+  if (!src) return siteIcon();
+
+  const cache = await caches.open(iconCache.namespace);
+  const key = new Request(`https://icon.invalid/${row.id}/${size}/${raster ? "raw" : "any"}?src=${encodeURIComponent(src.toString())}`);
+  const hit = await cache.match(key);
+  if (hit) return hit;
+
+  const res = await fetch(src.toString(), { headers: { "User-Agent": "Hearthroom/0.1 (home screen icon)" } });
+  if (!res.ok) return siteIcon();
+  const type = (res.headers.get("content-type") ?? "").split(";")[0].trim();
+  if (!type.startsWith("image/")) return siteIcon();
+  const bytes = await res.arrayBuffer();
+
+  const headers = { "cache-control": "public, max-age=86400", "x-content-type-options": "nosniff" };
+  let out: Response | null = null;
+  // 1. Images 綁定：裁成正方形、轉 PNG。帳號沒開 Images 時這裡會丟錯，往下退。
+  if (c.env.IMAGES) {
+    try {
+      const png = await c.env.IMAGES.input(new Blob([bytes]).stream()).transform({ width: size, height: size, fit: "cover" }).output({ format: "image/png" });
+      out = new Response(await png.response().arrayBuffer(), { status: 200, headers: { ...headers, "content-type": "image/png" } });
+    } catch { out = null; }
+  }
+  // 2. 本來就是 PNG：原樣給。3. 其他格式：包一層 SVG（要原圖的 raster=1 除外）。
+  if (!out && (type === "image/png" || raster)) out = new Response(bytes, { status: 200, headers: { ...headers, "content-type": type } });
+  if (!out && bytes.byteLength <= SVG_WRAP_LIMIT) out = new Response(svgWrap(bytes, type, size), { status: 200, headers: { ...headers, "content-type": "image/svg+xml" } });
+  if (!out) return siteIcon();
+  c.executionCtx.waitUntil(cache.put(key, out.clone()));
+  return out;
+});
+
+/**
+ * 作者自己的卡片清單（含尚未登記的）。
+ *
+ * 這條路刻意收到伺服器端而不是讓前端直接打上游：只有在這裡才有地方放邊緣快取，
+ * 也才能把回應裁成畫面真的需要的欄位。細節見 src/mine.ts。
+ */
+app.get("/v1/me/cards", async (c) => {
+  const bearer = c.req.header("Authorization")?.match(/^Bearer\s+(\S+)$/)?.[1];
+  if (!bearer) throw new HttpError(401, "missing bearer token");
+
+  const page = Math.max(1, clamp(c.req.query("page"), 1, 500));
+  const pageSize = Math.max(1, clamp(c.req.query("pageSize"), 24, 100));
+  // 前端改過卡之後會帶 fresh=1：它知道自己剛寫過，比任何 TTL 都準。
+  const fresh = c.req.query("fresh") === "1";
+  const filterParam = c.req.query("filter");
+  const filter: MineFilter = filterParam === "listed" || filterParam === "unlisted" ? filterParam : "all";
+
+  const provider = providerOf(c);
+  const me = await upstream.fetchMe(c.env, bearer, provider);
+  const { body, source } = await loadMine(c.env, bearer, me.accountNumId, { page, pageSize, fresh, filter, provider });
+
+  note(c, { event: "mine_view", resultCount: body.items.length, offset: (page - 1) * pageSize, detail: filter });
+  c.header("X-Cache", source);
+  // 這是私人資料：可以放進使用者自己的瀏覽器，但任何共用快取都不准碰。
+  c.header("Cache-Control", "private, no-store");
+  const items = await Promise.all(body.items.map(async item => {
+    const work = await workFor(c.env.DB, provider, item.roleId);
+    const registered = item.registered ? await getCard(c.env.DB,item.roleId,provider) : null;
+    return {...item, detailId:registered?.id, provider, workId:work?.id, sourceProvider:work?.source_provider, sourceRoleId:work?.source_role_id};
+  }));
+  return c.json({...body, items});
+});
+
+/** 作者主頁。這裡只認得他登記過的卡——本站看不到、也不該看到他的其他作品。 */
+/**
+ * 公開作者頁：網址是本站的公開 ID，不是上游的數字 ID。
+ * 一個成員之後可能把卡關聯到多家供應商，作者頁把各家的卡合在一起看，並說明支援哪些供應商。
+ * 不是「由哪家提供」——卡是作者的，供應商只是能玩它的地方（owner 2026-09-08）。
+ */
+app.get("/v1/authors/:handle", async (c) => {
+  const handle = c.req.param("handle");
+  const [member,allowNsfw,moderation]=await Promise.all([
+    c.env.DB.prepare('SELECT id,public_cache_revision FROM members WHERE handle=?').bind(handle).first<{id:string;public_cache_revision:string}>(),
+    viewerAllowsNsfw(c),moderationRevision(c),
+  ]);
+  c.header('Cache-Control',allowNsfw?'private, no-store':'no-store');
+  const result=await snapshot(c.env,['author',member?.id,handle,member?.public_cache_revision,moderation.revision,allowNsfw],300,()=>member?getAuthor(c.env.DB,member.id,allowNsfw):Promise.resolve(null),c.executionCtx);
+  c.header('X-Cache',result.layer==='origin'?'miss':'hit');c.header('X-Cache-Layer',result.layer);
+  const author=result.value;
+  if (!author) throw new HttpError(404, "author has no registered cards");
+  note(c, { event: "author_view", subject: handle, resultCount: author.card_count });
+  if (allowNsfw) c.header("Cache-Control", "private, no-store");
+  return c.json({
+    handle: author.handle,
+    name: author.author_name,
+    avatar: author.author_avatar,
+    bio: author.bio,
+    cardCount: author.card_count,
+    talkTotal: author.talk_total ?? 0,
+    joinedAt: author.joined_at,
+    providers: author.providers,
+  });
+});
+
+/**
+ * 登入者在本站的身分：公開 ID、加入時間、連結了哪些供應商帳號、是不是審核人。
+ * 第一次呼叫就建成員——所以登入後前端立刻問一次，「我的」頁才有 ID 可顯示。
+ */
+app.post('/v1/me/card-sync', async (c) => {
+ const member=await requireMember(c);
+ const b=await c.req.json<{sourceProvider:string;sourceRoleId:string;sourceToken:string;targetProvider:string;targetToken:string;publish?:boolean;updatePublished?:boolean;recreateMissing?:boolean}>();
+ if(!b || typeof b.sourceProvider!=='string' || !b.sourceProvider.trim() || typeof b.targetProvider!=='string' || !b.targetProvider.trim() || typeof b.sourceRoleId!=='string' || !b.sourceRoleId || b.sourceRoleId.length>200 || [b.sourceToken,b.targetToken].some(t=>typeof t!=='string'||!t||t.length>16384) || (b.publish!==undefined && typeof b.publish!=='boolean') || (b.updatePublished!==undefined && typeof b.updatePublished!=='boolean') || (b.recreateMissing!==undefined && typeof b.recreateMissing!=='boolean'))throw new HttpError(400,'sync_proof_required');
+ const sourceProvider=requireConfigured(c.env,parseProvider(b.sourceProvider));
+ const targetProvider=requireConfigured(c.env,parseProvider(b.targetProvider));
+ const profile=await memberProfile(c.env.DB,member.id);
+ const identity=async(provider:ProviderId,token:string)=> {
+  try{return await upstream.fetchMe(c.env,token,provider);}
+  catch(e){throw new HttpError(e instanceof HttpError?e.status:502,e instanceof HttpError&&e.status===401?'sync_authorization_expired':'sync_identity_failed',{provider,step:'identity'});}
+ };
+ const source=await identity(sourceProvider,b.sourceToken);
+ const target=await identity(targetProvider,b.targetToken);
+ for(const [provider,account] of [[sourceProvider,source.accountNumId],[targetProvider,target.accountNumId]] as const) {
+  if(!profile?.identities.some(x=>x.provider===provider&&x.externalId===account))throw new HttpError(403,'sync_account_not_connected');
+ }
+ // Both operations have their own durable status. A changed mutable copy must
+ // not prevent the approved immutable version from reaching the same destination.
+ const [draft,version]=await Promise.allSettled([
+  syncCard(c.env,{memberId:member.id,sourceProvider,sourceRoleId:b.sourceRoleId,sourceAccount:source.accountNumId,sourceToken:b.sourceToken,targetProvider,targetAccount:target.accountNumId,targetToken:b.targetToken,publish:false,updatePublished:b.updatePublished===true,recreateMissing:b.recreateMissing===true}),
+  distributeWorkVersions(c.env,{memberId:member.id,sourceProvider,sourceRoleId:b.sourceRoleId,sourceAccount:source.accountNumId,sourceToken:b.sourceToken,targetProvider,targetAccount:target.accountNumId,targetToken:b.targetToken}),
+ ]);
+ if(version.status==='rejected')throw version.reason;
+ if(draft.status==='rejected')throw draft.reason;
+ const result=draft.value;
+ note(c,{event:'card_sync',detail:result.status});
+ return c.json(result,200,{'Cache-Control':'no-store'});
+});
+app.get('/v1/me/card-copies/:roleId',async(c)=>{
+ const member=await requireMember(c);const provider=providerOf(c);const bearer=c.req.header('Authorization')!.slice(7);
+ // Ownership is checked by the upstream even for a card not registered in the community.
+ const r=await fetch(`${providerApiBase(c.env,provider)}/open/v1/role/detail?roleId=${encodeURIComponent(c.req.param('roleId'))}`,{headers:{Authorization:`Bearer ${bearer}`},signal:AbortSignal.timeout(20000)});
+ if(!r.ok)throw new HttpError(404,'card not found');const role=await r.json() as {accountNumId:number};
+ if(role.accountNumId!==member.externalId)throw new HttpError(403,'not the author of this card');
+ return c.json({copies:await copiesFor(c.env.DB,provider,c.req.param('roleId'))},200,{'Cache-Control':'no-store'});
+});
+app.get('/v1/cards/:roleId/platforms',async(c)=>{
+ const link=await cardLink(c.env,c.req.param('roleId'),providerOf(c));
+ const base=link.row;
+ if(base?.approved_version_id && base.status!=='approved')throw new HttpError(404,'card not found');
+ if(base?.nsfw && !await viewerAllowsNsfw(c))throw new HttpError(403,'nsfw_gated');
+ let source=link.source;
+ if(!base || base.status!=='approved') {
+  const preview=await linkPreview(c.env,c.req.param('roleId'),link,lang(c));
+  if(preview) source={provider:preview.provider,roleId:preview.sourceRoleId};
+  else {
+   const own=await ownCardView(c,source?.roleId ?? c.req.param('roleId'),base);
+   if(!own)throw new HttpError(404,'card not found');
+   source={provider:own.provider as ProviderId,roleId:source?.roleId ?? own.roleId};
+   return c.json({platforms:[{...source,playable:hasChat(source.provider)}]},200,{'Cache-Control':'private, no-store'});
+  }
+ }
+ if(!source)throw new HttpError(404,'card not found');
+ const {provider,roleId}=source;
+ if(base?.status==='approved' && base.approved_version_id && base.approved_hosted_role_id) {
+  const decision=await hostingDecision(c.env.DB,base.approved_version_id);
+  const replicas=decision.status==='approved'?await c.env.DB.prepare("SELECT provider,hosted_revision_id FROM hosting_replicas WHERE version_id=? AND state='ready' ORDER BY provider=? DESC,provider").bind(base.approved_version_id,base.provider).all<{provider:ProviderId;hosted_revision_id:string}>():{results:[]};
+  const available=await Promise.all(replicas.results.map(async r=>{
+   try{await upstream.fetchRole(c.env,r.hosted_revision_id,r.provider);return {provider:r.provider,roleId:r.hosted_revision_id,playable:hasChat(r.provider)}}catch{return null}
+  }));
+  return c.json({platforms:available.filter(r=>r!==null)},200,{'Cache-Control':'no-store'});
+ }
+ const candidates=[{provider,roleId},...(await copiesFor(c.env.DB,provider,roleId)).filter(x=>x.roleId && ['source','synced','pending','published'].includes(x.status)).map(x=>({provider:x.provider as ProviderId,roleId:x.roleId as string}))];
+ const platforms=[];
+ for(const x of candidates.filter((x,i,all)=>all.findIndex(y=>y.provider===x.provider&&y.roleId===x.roleId)===i)) {try {await upstream.fetchRole(c.env,x.roleId,x.provider);platforms.push({...x,playable:hasChat(x.provider)});}catch{ /* Never advertise an inaccessible copy as playable. */ }}
+ return c.json({platforms},200,{'Cache-Control':'no-store'});
+});
+
+app.post('/v1/me/connections/preview', async (c) => {
+  const member = await requireMember(c);
+  const body = await c.req.json<{provider?: string; token?: string}>();
+  if (!body || typeof body.provider !== 'string' || !body.provider.trim() || typeof body.token !== 'string' || !body.token || body.token.length > 16384) throw new HttpError(400, 'connection_proof_required');
+  const provider = requireConfigured(c.env, parseProvider(body.provider));
+  const target = await upstream.fetchMe(c.env, body.token, provider);
+  const targetId = await connectedMemberId(c.env.DB, provider, target.accountNumId);
+  const sourceProfile = (await memberProfile(c.env.DB, member.id))!;
+  const targetProfile = targetId ? await memberProfile(c.env.DB, targetId) : null;
+  if (targetId && targetId !== member.id) {
+    if (!await emptyCommunity(c.env.DB,targetId)) throw new HttpError(409,'connection_target_not_empty');
+    const drafts=await upstream.fetchMyRoles(c.env,body.token,1,1,provider);
+    if (drafts.items.length || drafts.hasNext) throw new HttpError(409,'connection_target_not_empty');
+  }
+  const summary = (profile: typeof targetProfile) => profile ? {handle: profile.handle, memberSince: profile.memberSince} : null;
+  return c.json({
+    source: {...summary(sourceProfile), provider: member.provider, name: sourceProfile.displayName},
+    target: {...summary(targetProfile), provider, name: target.nickName || PROVIDER_NAMES[provider]},
+  }, 200, {'Cache-Control': 'no-store'});
+});
+app.post("/v1/me/connections", async (c) => {
+  const member = await requireMember(c);
+  const body = await c.req.json<{ provider?: string; token?: string; keepHandle?: string; sourceHandle?: string; targetHandle?: string | null }>();
+  if (!body || typeof body.provider !== 'string' || !body.provider.trim() || typeof body.token !== 'string' || !body.token || body.token.length > 16384) throw new HttpError(400, 'connection_proof_required');
+  const provider = requireConfigured(c.env, parseProvider(body.provider));
+  const target = await upstream.fetchMe(c.env, body.token, provider);
+  const targetId = await connectedMemberId(c.env.DB, provider, target.accountNumId);
+  const sourceProfile = (await memberProfile(c.env.DB, member.id))!;
+  const targetProfile = targetId ? await memberProfile(c.env.DB, targetId) : null;
+  if (targetProfile && targetId !== member.id && !body.keepHandle) throw new HttpError(409, 'connection_choice_required');
+  if (body.keepHandle && (body.sourceHandle !== sourceProfile.handle || body.targetHandle !== (targetProfile?.handle ?? null))) throw new HttpError(409, 'connection_preview_changed');
+  if (body.keepHandle && body.keepHandle !== sourceProfile.handle) throw new HttpError(400, 'connection_choice_invalid');
+  if(targetId && targetId!==member.id) {
+    if(!await emptyCommunity(c.env.DB,targetId))throw new HttpError(409,'connection_target_not_empty');
+    const drafts=await upstream.fetchMyRoles(c.env,body.token,1,1,provider);
+    if(drafts.items.length || drafts.hasNext)throw new HttpError(409,'connection_target_not_empty');
+  }
+  await linkIdentity(c.env.DB, member, provider, target.accountNumId, Date.now());
+  return c.json(await memberProfile(c.env.DB, member.id), 200, { 'Cache-Control': 'no-store' });
+});
+app.delete('/v1/me/connections/:provider', async (c) => {
+  const member = await requireMember(c);
+  await unlinkIdentity(c.env.DB, member, parseProvider(c.req.param('provider')));
+  return c.json(await memberProfile(c.env.DB, member.id), 200, { 'Cache-Control': 'no-store' });
+});
+
+app.put("/v1/me/profile", bodyLimit({maxSize: AVATAR_MAX_BYTES + 16384, onError: c => c.json({error:"avatar_invalid"},400)}), async c => {
+  const member = await requireMember(c);
+  const profile = await saveCommunityProfile(c.env, member.id, c.req.raw);
+  return c.json({...profile, reviewer: await isReviewer(c.env.DB, member.id)}, 200, {"Cache-Control":"no-store"});
+});
+
+app.get('/v1/avatars/:handle/:file',async c=>{
+ const handle=c.req.param('handle'), file=c.req.param('file');
+ if(!/^[a-z]{8}$/.test(handle)||!/^[-a-f0-9]{36}\.(webp|gif|png)$/.test(file))throw new HttpError(404,'avatar not found');
+ const key=`${handle}/${file}`;
+ if(!await c.env.DB.prepare('SELECT 1 FROM members WHERE handle=? AND avatar_key=?').bind(handle,key).first())throw new HttpError(404,'avatar not found');
+ const image=await c.env.AVATARS?.get(key);
+ if(!image)throw new HttpError(404,'avatar not found');
+ const contentType=file.endsWith('.gif')?'image/gif':file.endsWith('.png')?'image/png':'image/webp';
+ return new Response(image.body,{headers:{'Content-Type':contentType,'Cache-Control':'public, max-age=300','X-Content-Type-Options':'nosniff'}});
+});
+
+app.route("/", communityRoutes);
+app.route("/", libraryRoutes);
+
+app.get("/v1/me", async (c) => {
+  const timings: string[] = [];
+  const member = await requireMember(c, (phase, duration) => timings.push(`${phase};dur=${duration.toFixed(1)}`));
+  const started = performance.now();
+  const [profile, reviewer] = await Promise.all([memberProfile(c.env.DB, member.id), isReviewer(c.env.DB, member.id)]);
+  if (!profile) throw new HttpError(404, "member not found");
+  timings.push(`profile;dur=${(performance.now() - started).toFixed(1)}`);
+  return c.json({ ...profile, reviewer }, 200, { "Cache-Control": "no-store", "Server-Timing": timings.join(", ") });
+});
+
+/**
+ * 本站的個人設定，兩樣，各自可單獨送：
+ *   - showNsfw 成人內容開關。開要驗年齡：沒驗過要帶生日（YYYY-MM-DD）且滿 18；生日只看一眼、不落庫、不寫日誌。
+ *     未滿 18 回 403 underage，什麼都不存。關只關開關，驗證留著。
+ *   - hiddenTags 不想看的類型：完整清單（目錄鍵），整份換掉。
+ * 兩樣都沒給回 400。已部署的舊客戶端只送 showNsfw，照樣能用。回應永遠是三樣齊的現況。
+ */
+app.post("/v1/me/settings", async (c) => {
+  const member = await requireMember(c);
+  const body = (await c.req.json().catch(() => ({}))) as { showNsfw?: unknown; birthdate?: unknown; hiddenTags?: unknown };
+  if (typeof body.showNsfw !== "boolean" && body.hiddenTags === undefined) throw new HttpError(400, "showNsfw_required");
+  let hiddenTags: string[];
+  if (body.hiddenTags !== undefined) {
+    hiddenTags = await updateMemberHiddenTags(c.env.DB, member.id, body.hiddenTags);
+    note(c, { event: "settings", detail: "hidden_tags" });
+  } else {
+    hiddenTags = await memberHiddenTags(c.env.DB, member.id);
+  }
+  let nsfw: { showNsfw: boolean; ageVerified: boolean };
+  if (typeof body.showNsfw === "boolean") {
+    const birthdate = typeof body.birthdate === "string" ? body.birthdate : undefined;
+    nsfw = await updateMemberNsfw(c.env.DB, member.id, { showNsfw: body.showNsfw, birthdate }, Date.now());
+    note(c, { event: "settings", detail: nsfw.showNsfw ? "nsfw_on" : "nsfw_off" });
+  } else {
+    const current = await memberNsfw(c.env.DB, member.id);
+    nsfw = { showNsfw: current.showNsfw && current.ageVerifiedAt !== null, ageVerified: current.ageVerifiedAt !== null };
+  }
+  return c.json({ ...nsfw, hiddenTags }, 200, { "Cache-Control": "no-store" });
+});
+
+/**
+ * 沙箱卡的存檔（sdk.save.*）：舞台代作者腳本讀寫，每個成員每張卡最多 10 個 key、單值 64 KB。
+ * 讀回整包（殼進頁時預載）；寫與刪各一個 key。錯誤碼：key_invalid、value_too_large、saves_full。
+ */
+app.get("/v1/me/cards/:roleId/saves", async (c) => {
+  const member = await requireMember(c);
+  const saves = await listSaves(c.env.DB, await saveMemberId(c.env.DB, member), c.req.param("roleId"));
+  return c.json({ saves }, 200, { "Cache-Control": "no-store" });
+});
+
+app.put("/v1/me/cards/:roleId/saves/:key", async (c) => {
+  const member = await requireMember(c);
+  const body = (await c.req.json().catch(() => null)) as { value?: unknown } | null;
+  if (!body || typeof body !== "object" || !("value" in body)) throw new HttpError(400, "value_required");
+  await putSave(c.env.DB, await saveMemberId(c.env.DB, member), c.req.param("roleId"), c.req.param("key"), body.value, Date.now());
+  note(c, { event: "card_save", detail: "set" });
+  return c.json({ ok: true }, 200, { "Cache-Control": "no-store" });
+});
+
+app.delete("/v1/me/cards/:roleId/saves/:key", async (c) => {
+  const member = await requireMember(c);
+  await removeSave(c.env.DB, await saveMemberId(c.env.DB, member), c.req.param("roleId"), c.req.param("key"));
+  note(c, { event: "card_save", detail: "remove" });
+  return c.json({ ok: true }, 200, { "Cache-Control": "no-store" });
+});
+
+/**
+ * 留言：本站自己的資料（src/comments.ts）。供應商不參與——哪一家登入的都是本站成員，
+ * 同一張卡底下是同一串留言。讀不用登入；寫、讚、刪要登入。
+ *
+ * 成人內容的卡：留言區跟卡片頁同一道門，沒過門的人連留言也讀不到。
+ */
+async function commentViewer(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>): Promise<Viewer> {
+  if (!c.req.header("Authorization")) return { memberId: null, moderator: false };
+  try {
+    const member = await requireMember(c);
+    return { memberId: member.id, moderator: await isReviewer(c.env.DB, member.id) };
+  } catch (err) {
+    // 讀留言不該因為 token 過期就整個失敗：當成訪客
+    if (err instanceof HttpError && err.status === 401) return { memberId: null, moderator: false };
+    throw err;
+  }
+}
+async function commentCardFor(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>) {
+  const card = await commentCard(c.env.DB, c.req.param("id") ?? "");
+  if (card.nsfw && !(await viewerAllowsNsfw(c))) throw new HttpError(403, "adult_content");
+  return card;
+}
+const pageOf = (raw: string | undefined) => Math.min(500, Math.max(1, Math.floor(Number(raw)) || 1));
+
+app.get("/v1/cards/:id/comments", async (c) => {
+  const card = await commentCardFor(c);
+  const res = await listTop(c.env.DB, card, await commentViewer(c), pageOf(c.req.query("page")));
+  return c.json(res, 200, { "Cache-Control": "private, no-store" });
+});
+
+app.get("/v1/cards/:id/comments/count", async (c) => {
+  const card = await commentCardFor(c);
+  const revision=await c.env.DB.prepare('SELECT comment_revision FROM cards WHERE id=?').bind(card.id).first<{comment_revision:string}>();
+  const result=await snapshot(c.env,['comment-count',card.id,revision?.comment_revision],30,()=>countTop(c.env.DB,card.id),c.executionCtx);
+  c.header('X-Cache',result.layer==='origin'?'miss':'hit');
+  return c.json({ count: result.value }, 200, { "Cache-Control": "private, no-store" });
+});
+
+app.get("/v1/cards/:id/comments/:rootId/replies", async (c) => {
+  const card = await commentCardFor(c);
+  const res = await listReplies(c.env.DB, card, c.req.param("rootId"), await commentViewer(c), pageOf(c.req.query("page")));
+  return c.json(res, 200, { "Cache-Control": "private, no-store" });
+});
+
+app.post("/v1/cards/:id/comments", async (c) => {
+  const member = await requireMember(c);
+  const card = await commentCardFor(c);
+  const body = (await c.req.json().catch(() => ({}))) as { content?: unknown; parentId?: unknown; rootId?: unknown };
+  const created = await postComment(c.env.DB, { card, memberId: member.id, content: body.content, parentId: body.parentId, rootId: body.rootId, now: Date.now() });
+  note(c, { event: "comment_create", subject: card.id, detail: body.rootId || body.parentId ? "reply" : "root" });
+  return c.json(created, 201);
+});
+
+app.delete("/v1/comments/:id", async (c) => {
+  const member = await requireMember(c);
+  await deleteComment(c.env.DB, c.req.param("id"), { memberId: member.id, moderator: await isReviewer(c.env.DB, member.id) }, Date.now());
+  return c.body(null, 204);
+});
+
+app.put("/v1/comments/:id/like", async (c) => {
+  const member = await requireMember(c);
+  await setLike(c.env.DB, c.req.param("id"), member.id, true, Date.now());
+  return c.body(null, 204);
+});
+
+app.delete("/v1/comments/:id/like", async (c) => {
+  const member = await requireMember(c);
+  await setLike(c.env.DB, c.req.param("id"), member.id, false, Date.now());
+  return c.body(null, 204);
+});
+
+/**
+ * 登記一張卡。
+ *
+ * 作者只送 roleId，內容一概不收——先確認這張卡真是他的，再由公開資料填滿所有欄位。
+ *
+ * 為什麼非得問上游一次：「這張卡是我寫的」這個事實只存在於上游，本地怎麼算都變不
+ * 出來，任何在客戶端推導的方案都可偽造。但這不需要特權，轉發使用者自己授權的
+ * token 就夠。
+ */
+app.post("/v1/cards", async (c) => {
+  const bearer = c.req.header("Authorization")?.match(/^Bearer\s+(\S+)$/)?.[1] ?? "";
+  const me = await requireAuthor(c);
+  const body = (await c.req.json().catch(() => ({}))) as { roleId?: unknown; nsfw?: unknown; distribute?: unknown; operationId?: unknown };
+  const roleId = typeof body.roleId === "string" ? body.roleId.trim() : "";
+  if (!roleId) throw new HttpError(400, "roleId is required");
+  // 作者提交時必須宣告是不是成人內容（owner 2026-09-08）；沒宣告不收
+  if (typeof body.nsfw !== "boolean") throw new HttpError(400, "nsfw_required");
+  const nsfw = body.nsfw;
+
+  const provider = providerOf(c);
+  if(!hostingKey(c.env,provider))throw new HttpError(503,"hosting_unavailable");
+  const role = await hostGateway.read(c.env,bearer,roleId,provider);
+  if (role.authorNumId !== me.accountNumId) throw new HttpError(403, "not the author of this card");
+  // 登記的人一定是成員：作者頁與卡片上的作者連結都靠成員的公開 ID
+  const memberId = await resolveMember(c.env.DB, provider, me.accountNumId, Date.now());
+  // 登記即分發：其他已登入渠道的 token 隨登記一起送來，登記成功後在背景同步過去（不等它）。
+  const distribute: DistributeTarget[] = [];
+  for (const item of Array.isArray(body.distribute) ? body.distribute : []) {
+    const target = item as { provider?: unknown; token?: unknown };
+    if (typeof target?.provider !== "string" || typeof target?.token !== "string" || !target.token || target.token.length > 16384) throw new HttpError(400, "sync_proof_required");
+    const targetProvider = requireConfigured(c.env, parseProvider(target.provider));
+    if (targetProvider !== provider) distribute.push({ provider: targetProvider, token: target.token });
+  }
+  // 榜單只收在本站建的卡。作者在主站建的卡不是這裡的東西——「我的卡片」也不會列它，
+  // 這條是防直接打 API 的那一手。
+  if (role.creationMethod !== CREATION_METHOD) throw new HttpError(403, "only cards created on this site can be listed");
+
+  const mapped = await workFor(c.env.DB, provider, roleId);
+  if (mapped && (mapped.source_provider !== provider || mapped.source_role_id !== roleId)) throw new HttpError(409, 'publication_use_original');
+
+  // 每週額度（見 quota.ts）。已經在榜上的卡再送一次是「刷新」，不佔額度；
+  // 這週登記過又撤掉的同一張卡再登也不佔——它已經算過了。
+  const now = Date.now();
+  const existing = await getCard(c.env.DB, roleId, provider);
+  if (!existing) {
+    const thisWeek = await registeredThisWeek(c.env.DB, me.accountNumId, now, provider);
+    if (!thisWeek.has(`${provider}:${roleId}`) && thisWeek.size >= WEEKLY_LIMIT) {
+      note(c, { event: "register", subject: roleId, detail: "quota" });
+      throw new HttpError(403, "weekly_quota_exceeded");
+    }
+  }
+
+  {
+    if (!reviewEnabled(c.env)) throw new HttpError(503,"hosting_review_required");
+    const operationId=typeof body.operationId==='string'?body.operationId:'';
+    if(!/^[0-9a-f-]{36}$/i.test(operationId))throw new HttpError(400,'hosting_operation_required');
+    const targets=[];
+    const profile=await memberProfile(c.env.DB,memberId);
+    for(const target of distribute){
+      const identity=await upstream.fetchMe(c.env,target.token,target.provider);
+      if(!profile?.identities.some(x=>x.provider===target.provider&&x.externalId===identity.accountNumId))throw new HttpError(403,'sync_account_not_connected');
+      targets.push({...target,account:identity.accountNumId});
+    }
+    const receipt=await submitHosted(c.env,{provider,memberId,account:me.accountNumId,role,token:bearer,nsfw,operationId,now});
+    await seedSavedHostingTargets(c.env,memberId,receipt.versionId,targets.map(t=>t.provider));
+    if(targets.length)c.executionCtx.waitUntil(Promise.allSettled(targets.map(target=>distributeHosted(c.env,{memberId,versionId:receipt.versionId,sourceToken:bearer,sourceAccount:me.accountNumId,targetProvider:target.provider,targetToken:target.token,targetAccount:target.account}))));
+    const row=(await getCard(c.env.DB,roleId,provider))!;
+    note(c,{event:"register",detail:"submitted"});
+    return c.json({...toCard(row,lang(c)),status:row.status,versionId:receipt.versionId},existing?200:201,{'Cache-Control':'private, no-store'});
+  }
+
+
+});
+
+app.post('/v1/cards/:roleId/edit',async(c)=>{
+ const me=await requireAuthor(c);
+ const provider=providerOf(c);
+ if(!hostingKey(c.env,provider))throw new HttpError(503,'hosting_unavailable');
+ const memberId=await resolveMember(c.env.DB,provider,me.accountNumId,Date.now());
+ const result=await beginHostedEdit(c.env.DB,memberId,c.req.param('roleId'),Date.now(),provider);
+ note(c,{event:'register',detail:result.resubmit?'review_superseded':'draft_edit'});
+ return c.json(result,200,{'Cache-Control':'private, no-store'});
+});
+
+app.get('/v1/hosting/versions/:versionId/decision',async(c)=>{
+ c.header('Cache-Control','no-store');
+ return c.json(await hostingDecision(c.env.DB,c.req.param('versionId')));
+});
+
+// ---- 社群審核 ----------------------------------------------------------------
+//
+// 共享佇列、領取、蓋章。誰能審由 reviewers 表決定（初期站方手動登記，見 scripts/grant-reviewer.mjs）。
+// 佇列與詳情都不帶作者身分（盲審）。詳情是作者送審當下本站替這張單存的快照，定案就刪；
+// 同步開的重審單沒有快照（那時手上沒有作者的 token），審核人看的是變動後的公開資料。
+
+app.get("/v1/review/me", async (c) => {
+  const member = await requireMember(c);
+  const summary = await reviewSummary(c.env.DB, member);
+  // 精選開關要不要出現：問供應商「這個人能不能代表本站」。只對審核人問——別人不會看到管理面板。
+  let featured: CommunityStatus | null = null;
+  if (summary.reviewer) {
+    const bearer = c.req.header("Authorization")?.match(/^Bearer\s+(\S+)$/)?.[1] ?? "";
+    try {
+      featured = await upstream.fetchCommunityStatus(c.env, bearer, providerOf(c));
+    } catch {
+      featured = null;
+    }
+  }
+  return c.json({ ...summary, featured }, 200, { "Cache-Control": "private, no-store" });
+});
+
+/**
+ * HearthRoom 精選卡（owner 2026-09-22）：審核人裡在供應商那邊是本站管理員的人，替社群把一張在榜的卡
+ * 標成精選。標記先用他自己的令牌送到供應商（那邊決定作者的返點等級並管配額），成功了本站才記時間畫徽章。
+ */
+app.post("/v1/review/cards/:id/featured", async (c) => {
+  await requireReviewer(c);
+  const bearer = c.req.header("Authorization")?.match(/^Bearer\s+(\S+)$/)?.[1] ?? "";
+  const body = (await c.req.json().catch(() => ({}))) as { featured?: unknown };
+  if (typeof body.featured !== "boolean") throw new HttpError(400, "featured must be a boolean");
+  // 卡屬於哪家供應商就用那家的令牌去標：令牌與卡不同家，供應商那邊本來就認不得這張卡。
+  const provider = providerOf(c);
+  const row = await getCard(c.env.DB, c.req.param("id"), provider);
+  if (!row || row.status !== "approved" || row.provider !== provider) throw new HttpError(404, "card not found");
+  await upstream.setFeatured(c.env, bearer, row.source_role_id, body.featured, provider);
+  const featuredAt = body.featured ? Date.now() : null;
+  await setCardFeatured(c.env.DB, row.id, featuredAt);
+  note(c, { event: "card_featured", subject: row.source_role_id, detail: body.featured ? "on" : "off" });
+  return c.json({ id: row.id, featured: body.featured, featuredAt });
+});
+
+app.get("/v1/review/queue", async (c) => {
+  const member = await requireReviewer(c);
+  const items = await listQueue(c.env.DB, member.id, Date.now(), lang(c));
+  note(c, { event: "review_queue", resultCount: items.length });
+  return c.json({ items, claimTtlMs: 45 * 60 * 1000 }, 200, { "Cache-Control": "private, no-store" });
+});
+
+app.post("/v1/review/:id/claim", async (c) => {
+  const member = await requireReviewer(c);
+  // 審核人也是人：宣告為成人內容的單，要驗過年齡才能領。看的是驗證，不是展示開關——審核是職責，不是偏好。
+  const pending = await getSubmission(c.env.DB, c.req.param("id"));
+  if (pending.nsfw === 1 && (await memberNsfw(c.env.DB, member.id)).ageVerifiedAt === null) {
+    throw new HttpError(403, "age_verification_required");
+  }
+  const s = await claimSubmission(c.env.DB, c.req.param("id"), member.id, Date.now());
+  note(c, { event: "review_claim", subject: s.source_role_id });
+  return c.json({ id: s.id, claimedAt: s.claimed_at, generation:s.claim_generation });
+});
+
+app.post("/v1/review/:id/release", async (c) => {
+  const member = await requireReviewer(c);
+  const body=await c.req.json().catch(()=>({})) as {generation?:unknown};
+  if(typeof body.generation!=='string'||!body.generation)throw new HttpError(409,'claim changed');
+  await releaseSubmission(c.env.DB, c.req.param("id"), member.id,body.generation);
+  return c.body(null, 204);
+});
+
+app.post("/v1/review/:id/stamp", async (c) => {
+  const member = await requireReviewer(c);
+  const body = (await c.req.json().catch(() => ({}))) as { verdict?: unknown; note?: unknown; generation?:unknown };
+  const verdict = body.verdict === "approve" || body.verdict === "reject" ? body.verdict : null;
+  if (!verdict) throw new HttpError(400, "verdict must be approve or reject");
+  const noteText = typeof body.note === "string" ? body.note : "";
+  if (verdict === "reject" && !noteText.trim()) throw new HttpError(400, "a rejection needs a note for the author");
+  if(typeof body.generation!=='string'||!body.generation)throw new HttpError(409,'claim changed');
+  const result = await stampSubmission(c.env.DB, { submissionId: c.req.param("id"), memberId: member.id, verdict, note: noteText, now: Date.now(), generation:body.generation });
+  note(c, { event: "review_stamp", subject: result.submission.source_role_id, detail: verdict === "reject" ? "reject" : result.cardStatus === "approved" ? "approved" : "approve" });
+  return c.json({
+    id: result.submission.id,
+    status: result.submission.status,
+    cardStatus: result.cardStatus,
+    stamps: { approve: result.approvals, required: result.required },
+  });
+});
+
+/** 審核人讀整份設定。要先領著這張單：沒領就沒在看，不該讀得到別人的卡。 */
+app.get("/v1/review/:id/detail", async (c) => {
+  const member = await requireReviewer(c);
+  const s = await getSubmission(c.env.DB, c.req.param("id"));
+
+  if(s.status!=='pending')throw new HttpError(410,'review no longer active');
+  if(s.claimed_by!==member.id||s.claimed_at===null||Date.now()-s.claimed_at>=CLAIM_TTL_MS)throw new HttpError(409,'claim this submission first');
+  if(s.nsfw===1&&(await memberNsfw(c.env.DB,member.id)).ageVerifiedAt===null)throw new HttpError(403,'age_verification_required');
+  let detail = await loadSnapshot(c.env.DB, s.id);
+  if(!detail&&s.content_hash.startsWith('version:'))throw new HttpError(404,'snapshot not found');
+  if (!detail) {
+    // 沒有快照：同步發現公開資料變了而開的重審單。變的就是公開資料，審核人看現在的公開版本。
+    const role = await upstream.fetchRole(c.env, s.source_role_id, s.provider as ProviderId);
+    detail = {
+      partial: true,
+      document: {
+        roleName: role.names.zh || role.names.en || role.names.ja || role.names.ko, roleDesc: role.summaries.zh || role.summaries.en || role.summaries.ja || role.summaries.ko,
+        roleAvatar: role.avatarUrl ?? "", roleBackground: role.backgroundUrl ?? "", roleTag: JSON.stringify(role.tags),
+        userName: "", roleDetailDesc: "", roleType: "", roleSex: "", roleSpeech: "", language: "", talkExample: "", roleOutputContract: "",
+      },
+      greetings: { welcome: role.welcome, alternates: [], prologue: [] },
+      worldbook: null, worldbookAvailable: false,
+      authorAsset: { rules: [], mountTrigger: "", mountLayer: "", pageMode: "classic", status: "", version: 0 },
+      hashes: { card: "", welcome: "", worldbook: "", authorAsset: "", content: s.content_hash },
+      costProfile: { personaChars: 0, worldbookEntryCount: 0, worldbookEnabledCount: 0, worldbookConstantCount: 0, worldbookChars: 0, worldbookConstantChars: 0, estimatedConstantTokens: 0, estimatedMaxTokens: 0 },
+    };
+  }
+  // 盲審：作者的公開 ID 不進審核頁。快照本來就不含，這裡再擋一次——組快照的那一層換了實作也不會漏。
+  delete detail.authorNumId;
+  const stamps = await c.env.DB
+    .prepare("SELECT verdict, note, created_at FROM review_stamps WHERE submission_id = ? ORDER BY created_at ASC")
+    .bind(s.id)
+    .all<{ verdict: string; note: string; created_at: number }>();
+  note(c, { event: "review_detail", subject: s.source_role_id, detail: s.kind });
+  return c.json(
+    {
+      submission: {
+        id: s.id, kind: s.kind, status: s.status, contentHash: s.content_hash, submittedAt: s.submitted_at,
+        nsfw: s.nsfw === 1,
+        claimedByMe: s.claimed_by === member.id, claimGeneration:s.claim_generation, required: STAMPS_REQUIRED[s.kind],
+        stamps: stamps.results.map((st) => ({ verdict: st.verdict, note: st.note, at: st.created_at })),
+      },
+      card: { id: s.card_id, roleId: s.source_role_id },
+      detail,
+    },
+    200,
+    { "Cache-Control": "private, no-store" },
+  );
+});
+
+/** 作者自己撤銷登記。這是作品離開榜單的唯一途徑。 */
+app.delete("/v1/cards/:id", async (c) => {
+  const me = await requireAuthor(c);
+  await unregister(c.env.DB, c.req.param("id"), me.accountNumId, providerOf(c));
+  note(c, { event: "unregister", subject: c.req.param("id") });
+  return c.body(null, 204);
+});
+
+/**
+ * 前端的事件回報。
+ *
+ * 只收服務端看不到的那幾件事：外連 CTA 點擊、分享走了哪條路、登入流程、前端錯誤。
+ * 頁面瀏覽不走這裡——看榜單就會打 /v1/cards、看卡片就會打 /v1/cards/:id，那才是行為信號。
+ *
+ * 這是全站唯一不需要登入就能寫入的端點，所以三道門：同源、事件白名單、批量上限。
+ * 任何一道沒過都靜默回 204——不給刷的人任何「我被擋了」的回饋，也不佔回應體頻寬。
+ * 這裡的數字天生可偽造，只能看趨勢，永遠不進排序、榜單或結算。
+ */
+const BEACON_MAX = 20;
+
+app.post("/v1/e", async (c) => {
+  const origin = c.req.header("Origin");
+  if (origin) {
+    try {
+      if (new URL(origin).host !== new URL(c.req.url).host) return c.body(null, 204);
+    } catch {
+      return c.body(null, 204);
+    }
+  }
+  const body = (await c.req.json().catch(() => null)) as unknown;
+  if (!Array.isArray(body)) return c.body(null, 204);
+  const country = (c.req.raw.cf?.country as string) ?? "";
+  const client = clientKind(c.req.header("User-Agent"));
+  for (const raw of body.slice(0, BEACON_MAX)) {
+    const item = (raw ?? {}) as Record<string, unknown>;
+    const event = String(item.event ?? "");
+    if (!BEACON_EVENTS.has(event)) continue;
+    const detail = String(item.detail ?? "");
+    emit(c.env, c.executionCtx, {
+      event,
+      from: surfaceOf(typeof item.from === "string" ? item.from : undefined),
+      route: typeof item.route === "string" ? item.route : "",
+      locale: typeof item.locale === "string" ? item.locale.slice(0, 16) : "",
+      country,
+      subject: safeSubject(item.subject),
+      detail: BEACON_DETAILS.has(detail) ? detail : "",
+      outcome: item.ok === false ? "error" : "ok",
+      client: client === "bot" ? "bot" : "beacon",
+    });
+  }
+  return c.body(null, 204);
+});
+
+/**
+ * 有界並發。
+ *
+ * 開 limit 個工作者共用一個游標，各自取下一筆做完再取——所以慢的那幾筆不會拖住
+ * 其他人，總時間趨近「總量 ÷ 並發數」而不是總量的線性和。
+ *
+ * 游標的 cursor++ 在 JS 的單執行緒事件迴圈裡是原子的，不需要鎖。
+ */
+async function pooled<T>(items: T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
+  let cursor = 0;
+  const workers = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      await work(items[cursor++]!);
+    }
+  });
+  await Promise.all(workers);
+}
+
+/**
+ * 每小時同步一批：名稱、封面、作者資料與熱度信號都重新拉一次。
+ * 作者在上游改了卡或換了圖，這裡下一輪自動跟上，不必回來重新登記。
+ *
+ * 並發而不是串行：每張卡要一次跨網域往返，串起來跑的話總時間隨卡量線性成長，
+ * 撞到 Worker 的執行時間上限之後，那一批後面的卡整輪都不會同步——而且不會報錯，
+ * 只是榜單悄悄停在舊值。並發上限刻意壓在個位數：目標是「明顯更快」，
+ * 不是把上游打滿。
+ */
+/** Worker 一次執行最多 50 個對外請求（見 wrangler.toml SYNC_BATCH_SIZE 的說明）；留兩個餘裕。 */
+const SUBREQUEST_BUDGET = 48;
+
+export async function syncBatch(env: Env): Promise<{ ok: number; failed: number; delisted: number; ms: number }> {
+  const started = Date.now();
+  let spent = 0; // 這一輪已經用掉的子請求
+  // 只讀取目前已核准的封存版本；草稿改動不觸發版本切換或重審。
+  const limit = Math.max(1, Math.min(Number(env.SYNC_BATCH_SIZE) || 50, SUBREQUEST_BUDGET));
+  const batch = await dueForSync(env.DB, limit);
+  // 已發布到另一家的副本：熱度加總（owner 2026-09-17）。一次查完整批，D1 也算子請求。
+  const copies = await publishedCopiesFor(env.DB, batch);
+  const concurrency = Math.max(1, Number(env.SYNC_CONCURRENCY) || 6);
+  let ok = 0;
+  let failed = 0;
+  let delisted = 0;
+  const now = Date.now();
+
+  const writes: D1PreparedStatement[] = [];
+  const authorsSeen = new Map<string, { provider: ProviderId; externalId: number }>();
+
+  await pooled(batch, concurrency, async (row) => {
+    try {
+      const provider = row.provider as ProviderId;
+      spent++;
+      if(!row.approved_hosted_role_id){
+        writes.push(env.DB.prepare('UPDATE cards SET last_synced_at=? WHERE id=?').bind(now,row.id));return;
+      }
+      const role = { ...(await upstream.fetchRole(env, row.approved_hosted_role_id, provider)) };
+      // 副本的對話數加進來；預算內才抓，抓不到就這一輪少算它（下一輪再補）。
+      for (const copy of copies.get(`${provider}:${row.source_role_id}`) ?? []) {
+        if (spent >= SUBREQUEST_BUDGET) break;
+        spent++;
+        try {
+          const twin = await upstream.fetchRole(env, copy.roleId, copy.provider);
+          role.talkNum += twin.talkNum;
+          role.followNum += twin.followNum;
+        } catch {
+          /* 副本暫時讀不到：來源的數字照樣寫 */
+        }
+      }
+      writes.push(syncStatement(env.DB, row.id, row.talk_num, role, now));
+      // 作者一定要有成員列（公開 ID 從那裡來）。0005 之前登記、之後沒再登入過的作者會缺——
+      // 先記下來，迴圈外一次查、缺的併進同一批寫入（D1 呼叫也算子請求，迴圈裡逐張查會吃掉上游的額度）。
+      authorsSeen.set(`${row.provider}:${role.authorNumId}`, { provider: row.provider as ProviderId, externalId: role.authorNumId });
+      ok++;
+    } catch (err) {
+      // 單張卡失敗不能拖垮整批（上游可能剛好在重啟）。下一輪它仍排在最前面。
+      // 讀不到一律當成暫時性的（服務重啟、網路抖動都會這樣）：保留，下一輪重試。
+      // 不因為一次讀不到就刪掉作者的登記——那個代價遠大於榜單短暫顯示舊資料。
+      failed++;
+      console.error("sync failed", { provider:row.provider });
+    }
+  });
+
+  // 缺成員列的作者補上（一次查詢；id 與公開 ID 在這裡產生，寫入併進下面那一批）。
+  writes.push(...(await missingMemberStatements(env.DB, [...authorsSeen.values()], now)));
+
+  // 一次寫完而不是邊抓邊寫：D1 是單寫者，一筆一個往返的話寫入會蓋掉並發抓取的收益。
+  // 代價是整批一起成功或一起失敗——對同步來說可以接受，下一輪本來就會重跑。
+  if (writes.length) await env.DB.batch(writes);
+
+  return { ok, failed, delisted, ms: Date.now() - started };
+}
+
+/**
+ * 下載頁、卡片頁與作者頁的 HTML：把分享預覽寫進 <head>，其餘照 SPA 的 index.html。
+ *
+ * 只有 wrangler.toml 裡 run_worker_first 列出的路徑會進到這裡；其他路徑直接由
+ * 靜態資源層回應，不經過 Worker。找不到的卡回 404 狀態，但內容仍是 index.html——
+ * 前端會畫自己的 404 頁，而抓取器與搜尋引擎得到正確的狀態碼。
+ */
+const PAGE = /^(?:\/(zh-Hans|en|ja|ko))?\/(download|cards|authors)(?:\/([^/]+))?\/?$/;
+const SITE_NAME = "Hearthroom";
+const PAGE_TTL = 60;
+
+/**
+ * 靜態檔：先問資源層（當前版），找不到才回退到 ASSET_ARCHIVE（舊部署的 hash 檔，deploy 時歸檔、30 天到期）。
+ *
+ * 為什麼要有這一層：頁面按路由懶載入，每次部署 hash 都變，資源層只留當前版。部署前就開著的分頁
+ * 點到還沒載入的頁面就拿到 404，路由靜默失敗，使用者看到的是「按鈕沒反應」。hash 檔的內容永遠不變，
+ * 把舊的給舊頁面是安全的；index.html 不進歸檔，新開與重新整理永遠是當前版。
+ */
+app.get("/assets/*", async (c) => {
+  const current = await c.env.ASSETS.fetch(c.req.raw);
+  // 資源層配了 single-page-application：找不到檔不是 404，是 200 的 index.html。對 /assets/* 來說
+  // 那就是「找不到」——一份 HTML 冒充 JS 正是瀏覽器報 dynamically imported module 失敗的原因。
+  const missing = current.status === 404 || (current.headers.get("content-type") ?? "").includes("text/html");
+  const key = new URL(c.req.url).pathname;
+  if (!missing) {
+    // Vite emits an eight-character content hash. Mutable names and errors must revalidate.
+    if ((current.status === 200 || current.status === 304) && /-[A-Za-z0-9_-]{8}\.[a-z0-9]+$/.test(key)) {
+      const headers = new Headers(current.headers);
+      headers.set("Cache-Control", "public, max-age=31536000, immutable");
+      return new Response(current.body, { status: current.status, headers });
+    }
+    return current;
+  }
+  const archived = await c.env.ASSET_ARCHIVE.getWithMetadata<{ contentType?: string }>(key, "arrayBuffer");
+  // 兩邊都沒有：回真正的 404，別再把 index.html 當 JS 交出去
+  if (!archived.value) return new Response("not found", { status: 404 });
+  note(c, { event: "asset_archive_hit" });
+  return new Response(archived.value, {
+    headers: {
+      "content-type": archived.metadata?.contentType ?? "application/octet-stream",
+      "cache-control": "public, max-age=31536000, immutable",
+    },
+  });
+});
+
+app.get("*", async (c) => {
+  const url = new URL(c.req.url);
+  const m = url.pathname.match(PAGE);
+  // 不是要注入的頁面就原樣交回資源層——靜態檔給檔案本身，其餘走它的 SPA 回退。
+  // 一律回殼的話，/assets/x.js 會拿到一份 HTML，整站直接掛。
+  if (!m || (m[2] === "download" ? m[3] !== undefined : !m[3])) {
+    const passthrough = await c.env.ASSETS.fetch(c.req.raw);
+    note(c, { event: "page_html", refHost: refHostOf(c.req.header("Referer"), url.host), detail: "page" });
+    return passthrough;
+  }
+  // 用 "/" 而不是 "/index.html"：資源層預設會把後者 301 到前者。
+  // 不轉發原請求的 headers：If-None-Match 是對 /cards/x 那份內容的驗證器，拿去驗殼會拿到 304，
+  // 卡改了名字也永遠回「沒變」。
+  const shell = await c.env.ASSETS.fetch(new Request(new URL("/", url).toString()));
+  if (!shell.ok) return shell;
+  const locale = m[1] ?? "zh-Hant";
+  const l = locale.startsWith("zh") ? "zh" : locale;
+  const normalized = new URL(url);
+  normalized.pathname = normalized.pathname.replace(/\/$/, "");
+  const self = canonicalUrl(normalized);
+
+  note(c, {
+    event: "page_html",
+    refHost: refHostOf(c.req.header("Referer"), url.host),
+    locale,
+    subject: m[3] ?? "",
+    detail: m[2],
+  });
+  if (m[2] === "download") {
+    const res = renderHead(shell, downloadMeta(locale, self));
+    res.headers.set("Cache-Control", `public, max-age=${PAGE_TTL}`);
+    return res;
+  }
+  if (m[2] === "cards") {
+    let id: string;
+    try { id = decodeURIComponent(m[3]!); } catch { return new Response(shell.body, { status: 404, headers: shell.headers }); }
+    const link = await cardLink(c.env,id,DEFAULT_PROVIDER);
+    const row=link.row;
+    if (!row || row.status !== 'approved') {
+      const preview = row?.nsfw ? null : await linkPreview(c.env,id,link,l);
+      if (!preview && !row) return new Response(shell.body,{status:404,headers:shell.headers});
+      const res=new HTMLRewriter().on('head',{element(e){e.append('<meta name="robots" content="noindex, nofollow">',{html:true});}}).transform(shell);
+      res.headers.set('Cache-Control','private, no-store');
+      res.headers.set('X-Robots-Tag','noindex, nofollow');
+      return res;
+    }
+    // 成人內容不做分享預覽（抓取器沒有身分）：回沒有卡片資訊的殼，讓前端畫登入／驗年齡的門
+    if (row.nsfw === 1) return new Response(shell.body, { status: 200, headers: shell.headers });
+    const card = toCard(row, l);
+    // Canonical uses the community-wide ID: provider-local IDs can collide.
+    const canonical = canonicalUrl(new URL(normalized.pathname.replace(/[^/]+$/, encodeURIComponent(row.id)), url));
+    const res = renderHead(shell, {
+      lang: locale, title: `${card.name} · ${SITE_NAME}`, description: card.summary, image: card.avatarUrl, url: canonical, type: "profile",
+    });
+    res.headers.set("Cache-Control", `public, max-age=${PAGE_TTL}`);
+    return res;
+  }
+  const memberId = await memberByHandle(c.env.DB, m[3]!);
+  const author = memberId ? await getAuthor(c.env.DB, memberId) : null;
+  if (!author) return new Response(shell.body, { status: 404, headers: shell.headers });
+  const res = renderHead(shell, {
+    lang: locale, title: `${author.author_name} · ${SITE_NAME}`, description: authorLine(locale, author.card_count, author.talk_total ?? 0), image: author.author_avatar || null, url: self, type: "profile",
+  });
+  res.headers.set("Cache-Control", `public, max-age=${PAGE_TTL}`);
+  return res;
+});
+
+export default {
+  fetch: app.fetch,
+  async scheduled(_event: ScheduledController, env: Env, ctx: ExecutionContext) {
+    ctx.waitUntil(communityMaintenance(env).catch(() => { console.warn("Community maintenance unavailable"); }));
+    ctx.waitUntil(cleanAvatars(env));
+    ctx.waitUntil(
+      syncBatch(env).then((r) => {
+        console.log("sync done", r);
+        emit(env, ctx, { event: "sync", resultCount: r.ok, status: r.failed, durationMs: r.ms, client: "server", outcome: r.failed ? "partial" : "ok" });
+      }),
+    );
+  },
+};
