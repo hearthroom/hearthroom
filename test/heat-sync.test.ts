@@ -5,6 +5,7 @@ import { upsertCard } from "../src/cards";
 import { HEAT_CRON, syncHeat } from "../src/heat";
 import worker from "../src/index";
 import { opsMetrics } from "../src/ops-metrics";
+import { DEFAULT_PROVIDER } from "../src/providers";
 import { upstream } from "../src/upstream";
 import { HttpError } from "../src/types";
 
@@ -90,7 +91,12 @@ describe("熱度同步", () => {
     expect(asked).toEqual([["h-scheduled"]]);
     expect(await heatOf("scheduled")).toBe(80);
     expect(detailReads).toBe(0);
-    expect(points.find((p) => p.indexes[0] === "heat_sync")?.doubles[4]).toBe(1);
+    const run = points.find((p) => p.indexes[0] === "heat_sync");
+    expect(run?.doubles[4]).toBe(1);
+    expect(run?.doubles[2]).toBe(1);
+    const cycle = points.find((p) => p.indexes[0] === "heat_sync_cycle");
+    expect(cycle?.doubles[1]).toBe(1);
+    expect(cycle?.doubles[3]).toBe(0);
     expect(await opsMetrics(env.DB)).toContain('hearthroom_card_heat_sync_total{operation="batch",outcome="success"} 1');
   });
 
@@ -126,6 +132,10 @@ describe("熱度同步", () => {
     const metrics = await opsMetrics(env.DB);
     expect(metrics).toContain('hearthroom_card_heat_sync_total{operation="batch",outcome="success"} 2');
     expect(metrics).toContain('hearthroom_card_heat_sync_total{operation="batch",outcome="error"} 1');
+    upstream.fetchHeats = async (_env, ids) => ({ heat: Object.fromEntries(ids.map(id => [id, 50])), talkNum: {} });
+    expect(await syncHeat(env, 2)).toMatchObject({ failed: 0, updated: 2, cycle: { scanned: 5, failed: 0 } });
+    expect(await heatOf("c")).toBe(50);
+    expect(await heatOf("d")).toBe(50);
   });
 
   it("上千張一起變動也寫得進去（每批一句更新，不是每張卡一句）", async () => {
@@ -152,13 +162,78 @@ describe("熱度同步", () => {
       return typeof value === "function" ? value.bind(target) : value;
     } }) };
     expect(await syncHeat(measured)).toMatchObject({ batches: 6, failed: 0, updated: 1100, talk_updated: 1100 });
-    expect(commits).toEqual([3, 3, 3, 3, 3, 3]);
+    // Three counter updates and their checkpoint per commit.
+    expect(commits).toEqual([4, 4, 4, 4, 4, 4]);
     // Three indexed passes plus changed-column index maintenance remain linear;
     // a provider-wide or nested JSON scan exceeds this bound by orders of magnitude.
     expect(rowsRead).toBeLessThan(25000);
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM cards WHERE heat=7").first<{ n: number }>())!.n).toBe(1100);
     // 沒變的不再寫
     expect(await syncHeat(env)).toMatchObject({ updated: 0 });
+  });
+
+  it("continues beyond the first 8,800 approved cards and then starts a new sweep", async () => {
+    await env.DB.prepare(`WITH RECURSIVE ids(n) AS (
+      VALUES(1) UNION ALL SELECT n+1 FROM ids WHERE n<8802
+    )
+    INSERT INTO card_numbers(provider,source_role_id) SELECT ?,'cursor-'||n FROM ids`).bind(DEFAULT_PROVIDER).run();
+    await env.DB.prepare(`INSERT INTO cards(id,source_role_id,author_num_id,registered_at,last_synced_at,zone,provider,status,approved_hosted_role_id)
+      SELECT num,source_role_id,1,0,0,'zh',provider,'approved','h-'||source_role_id
+      FROM card_numbers WHERE provider=? AND source_role_id LIKE 'cursor-%'`).bind(DEFAULT_PROVIDER).run();
+    const asked: string[] = [];
+    upstream.fetchHeats = async (_env, ids) => {
+      asked.push(...ids);
+      return { heat: Object.fromEntries(ids.map(id => [id, 9])), talkNum: {} };
+    };
+    expect(await syncHeat(env)).toMatchObject({ scanned: 8800, batches: 44 });
+    expect(asked).toHaveLength(8800);
+    expect(await heatOf("cursor-1")).toBe(9);
+    expect(await heatOf("cursor-8801")).toBe(0);
+    asked.length = 0;
+    expect(await syncHeat(env)).toMatchObject({ scanned: 2, batches: 1, cycle: { scanned: 8802, failed: 0 } });
+    expect(asked).toHaveLength(2);
+    expect(asked).toEqual(["h-cursor-8801", "h-cursor-8802"]);
+    expect(await heatOf("cursor-8801")).toBe(9);
+    expect(await heatOf("cursor-8802")).toBe(9);
+    asked.length = 0;
+    await syncHeat(env);
+    expect(asked[0]).toBe("h-cursor-1");
+  }, 20_000);
+
+  it("keeps a competing invocation from reusing or replacing the holder's page", async () => {
+    await card("leased", "h-leased", 3);
+    let release!: () => void;
+    const proceed = new Promise<void>((resolve) => { release = resolve; });
+    let readStarted!: () => void;
+    const reading = new Promise<void>((resolve) => { readStarted = resolve; });
+    upstream.fetchHeats = async () => {
+      readStarted();
+      await proceed;
+      return {heat: {"h-leased": 7}, talkNum: {}};
+    };
+    const first = syncHeat(env);
+    await reading;
+    try {
+      expect(await syncHeat(env)).toMatchObject({ busy: true, batches: 0 });
+      expect(await heatOf("leased")).toBe(3);
+    } finally {
+      release();
+    }
+    expect(await first).toMatchObject({ busy: false, updated: 1, cycle: { scanned: 1, failed: 0 } });
+    expect(await heatOf("leased")).toBe(7);
+  });
+
+  it("blocks stale writes if a later worker took the lease while fetching", async () => {
+    await card("expired", "h-expired", 3);
+    upstream.fetchHeats = async () => {
+      await env.DB.prepare("UPDATE card_heat_sync_cursor SET lease='new-worker',lease_until=? WHERE singleton=1")
+        .bind(Date.now() + 120_000).run();
+      return {heat: {"h-expired": 7}, talkNum: {}};
+    };
+    await expect(syncHeat(env)).rejects.toThrow("heat sync lease expired");
+    expect(await heatOf("expired")).toBe(3);
+    const state = await env.DB.prepare("SELECT last_id,lease FROM card_heat_sync_cursor WHERE singleton=1").first();
+    expect(state).toEqual({ last_id: 0, lease: "new-worker" });
   });
 
   it("只同步已過審的卡", async () => {
@@ -188,13 +263,39 @@ it('budgets writes with upstream calls and commits before asking for later batch
     const value = Reflect.get(target, key);
     return typeof value === "function" ? value.bind(target) : value;
   } });
-  expect(await syncHeat({...env, DB: db}, 1)).toMatchObject({batches: 44, updated: 44, skipped: 1});
+  expect(await syncHeat({...env, DB: db}, 1)).toMatchObject({batches: 44, updated: 44, scanned: 44});
   expect(fetches + commits.length).toBeLessThanOrEqual(45);
+  // Finish the open sweep before measuring the next (smaller) catalog.
+  expect(await syncHeat(env, 1)).toMatchObject({scanned: 1, cycle: {scanned: 45}});
   await env.DB.prepare("DELETE FROM cards WHERE id NOT IN (SELECT id FROM cards ORDER BY id LIMIT 29)").run();
   fetches = 0;
   commits.length = 0;
-  expect(await syncHeat({...env, DB: db}, 1)).toMatchObject({batches: 29, skipped: 0});
+  expect(await syncHeat({...env, DB: db}, 1)).toMatchObject({batches: 29, cycle: {scanned: 29}});
   expect(commits[0]).toBe(2);
   expect(commits.at(-1)).toBe(29);
   expect(fetches + commits.length).toBeLessThanOrEqual(45);
+});
+
+it("resumes at the first uncommitted group after a D1 write failure", async () => {
+  for (const id of ["a","b","c"]) await card(id, "h-" + id);
+  const asked: string[] = [];
+  upstream.fetchHeats = async (_env, ids) => {
+    asked.push(...ids);
+    return { heat: Object.fromEntries(ids.map(id => [id, 5])), talkNum: {} };
+  };
+  let commits = 0;
+  const db = new Proxy(env.DB, { get(target, key) {
+    if (key === "batch") return (statements: D1PreparedStatement[]) => {
+      if (++commits === 2) throw new Error("D1 unavailable");
+      return target.batch(statements);
+    };
+    const value = Reflect.get(target, key);
+    return typeof value === "function" ? value.bind(target) : value;
+  } });
+  await expect(syncHeat({...env, DB: db}, 1)).rejects.toThrow("D1 unavailable");
+  expect(await heatOf("a")).toBe(5);
+  expect(await heatOf("b")).toBe(0);
+  asked.length = 0;
+  expect(await syncHeat(env, 1)).toMatchObject({updated: 2, cycle: {scanned: 3, failed: 0}});
+  expect(asked).toEqual(["h-b", "h-c"]);
 });

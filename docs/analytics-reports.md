@@ -31,6 +31,10 @@ Dataset: `hearthroom_events` (the `EVENTS` binding in `wrangler.toml`). One data
 | `double6..8` | On tag counts with blob18, milliseconds for parallel viewer access and revision, aggregate proof, and response cache lookup. A revision retry records the last attempt here. Total duration still covers both attempts. |
 | `double5` | `talk_updated`: rows whose talk count changed in a successful `heat_sync` batch; 0 for other events. `resultCount` counts rows with either counter changed. |
 
+A `heat_sync` event records each scheduled run. Double2 is the count of cards with changed counters, double3 is the count scanned, and double4 is the count of failed Harbor batches. `busy` means a prior run still held the lease.
+
+A `heat_sync_cycle` event records a completed pass through the catalog. Double1 measures elapsed time across scheduled runs, double2 counts scanned cards, and double4 totals failed Harbor batches. A partial cycle kept the last value for failed batches and will revisit them during the next pass.
+
 The blog and campaign events are beacon events (`POST /v1/e`): they are fired by the browser,
 so `blob15` is `beacon`, or `bot` if the user agent looks like a crawler. Beacon numbers can be
 forged by anyone, so use them for trends and comparisons, not for billing or ranking.

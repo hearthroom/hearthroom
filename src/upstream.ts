@@ -362,11 +362,12 @@ async function fetchRole(env: Env, roleId: string, provider: ProviderId = DEFAUL
  * 沒回的就是讀不到（私有、已刪、下架），呼叫端保留原值，下榜由逐張同步決定。
  */
 export interface HeatBatch { heat: Record<string, number>; talkNum: Record<string, number> }
-async function fetchHeats(env: Env, roleIds: string[], provider: ProviderId = DEFAULT_PROVIDER): Promise<HeatBatch> {
+async function fetchHeats(env: Env, roleIds: string[], provider: ProviderId = DEFAULT_PROVIDER, signal?: AbortSignal): Promise<HeatBatch> {
   const res = await fetch(apiUrl(env, provider, "/open/v1/role/heat"), {
     method: "POST",
     headers: { "User-Agent": UA, "Content-Type": "application/json" },
     body: JSON.stringify({ roleIds }),
+    signal,
   });
   const body = await readJson(res, "role heat");
   const out: Record<string, number> = {};

@@ -4239,7 +4239,10 @@ export default {
       run(
         syncHeat(cronEnv).then((r) => {
           console.log("heat sync done", r);
-          emit(cronEnv, ctx, { event: "heat_sync", resultCount: r.updated, talk_updated: r.talk_updated, status: r.failed, durationMs: r.ms, client: "server", outcome: r.failed || r.skipped ? "partial" : "ok" });
+          emit(cronEnv, ctx, { event: "heat_sync", resultCount: r.updated, talk_updated: r.talk_updated, status: r.failed, offset: r.scanned, durationMs: r.ms, client: "server", outcome: r.busy ? "busy" : r.failed ? "partial" : "ok" });
+          if (r.cycle) {
+            emit(cronEnv, ctx, { event: "heat_sync_cycle", resultCount: r.cycle.scanned, status: r.cycle.failed, durationMs: r.cycle.ms, client: "server", outcome: r.cycle.failed ? "partial" : "ok" });
+          }
         }).catch(() => {
           console.warn("heat sync unavailable");
           emit(cronEnv, ctx, { event: "heat_sync", client: "server", outcome: "error" });
