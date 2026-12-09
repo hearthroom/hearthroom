@@ -37,7 +37,7 @@ afterEach(() => { vi.useRealTimers(); Object.assign(rankTransport, real); cardRe
 async function card(id: number, publishedAt: number, heat: number, opts: { author?: number; rating?: string } = {}) {
   const role = `pick-${id}`;
   heats.set(role, heat);
-  await env.DB.prepare("INSERT INTO cards(id,source_role_id,author_num_id,names,summaries,registered_at,last_synced_at,status,provider,rating,heat,talk_num) VALUES(?,?,?,?,'{}',?,1,'approved','harbor',?,?,0)")
+  await env.DB.prepare("INSERT INTO cards(id,source_role_id,author_num_id,names,summaries,registered_at,last_synced_at,status,provider,rating,heat,talk_num) VALUES(?,?,?,?,'{}',?,1,'approved','arkolink',?,?,0)")
     .bind(id, role, opts.author ?? 11, JSON.stringify({ zh: `卡${id}` }), publishedAt, opts.rating ?? 'G', heat).run();
   await env.DB.prepare('INSERT INTO rank_publications(card_id,published_at,captured_at) VALUES(?,?,?)').bind(id, publishedAt, publishedAt).run();
 }

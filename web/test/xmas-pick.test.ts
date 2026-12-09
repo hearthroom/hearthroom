@@ -20,7 +20,7 @@ const settle = async () => { for (let i = 0; i < 6; i++) { await nextTick(); awa
 const card = (num: number) => ({
   id: String(num), roleId: `role-${num}`, num, zone: "zh", name: `卡${num}`, summary: "", names: { zh: `卡${num}`, en: "", ja: "", ko: "" }, summaries: { zh: "", en: "", ja: "", ko: "" },
   avatarUrl: null, backgroundUrl: null, slug: null, tags: [], author: { handle: null, accountNumId: 7, name: "月光", avatar: "" },
-  talkNum: 0, followNum: 0, trending: 0, registeredAt: 0, syncedAt: 0, provider: "harbor", rating: null,
+  talkNum: 0, followNum: 0, trending: 0, registeredAt: 0, syncedAt: 0, provider: "arkolink", rating: null,
 });
 
 beforeEach(() => {

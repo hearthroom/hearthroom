@@ -23,7 +23,7 @@ const summary = (over: Record<string, unknown> = {}) => ({
 });
 
 async function card(id: number, roleId: string, opts: { status?: string; rating?: string; author?: number } = {}) {
-  await env.DB.prepare("INSERT INTO cards(id,source_role_id,author_num_id,names,summaries,registered_at,last_synced_at,status,provider,rating) VALUES(?,?,?,?,'{}',1,1,?,'harbor',?)")
+  await env.DB.prepare("INSERT INTO cards(id,source_role_id,author_num_id,names,summaries,registered_at,last_synced_at,status,provider,rating) VALUES(?,?,?,?,'{}',1,1,?,'arkolink',?)")
     .bind(id, roleId, opts.author ?? 30, JSON.stringify({ zh: `卡${id}`, en: `Card ${id}` }), opts.status ?? 'approved', opts.rating ?? 'G').run();
 }
 
@@ -112,7 +112,7 @@ it('adult card names show on the private page once the member turned adult conte
 });
 
 it('a hosted work maps to its card through the work; an unknown role is a private card', async () => {
-  await env.DB.prepare("INSERT INTO works(id,member_id,source_provider,source_role_id,created_at) VALUES(?,?,'harbor','role-public',1)").bind(HOSTED_WORK, 'member-13').run();
+  await env.DB.prepare("INSERT INTO works(id,member_id,source_provider,source_role_id,created_at) VALUES(?,?,'arkolink','role-public',1)").bind(HOSTED_WORK, 'member-13').run();
   harbor.body = summary({ topCards: [{ workId: HOSTED_WORK, turns: 5 }, { workId: '00000000-0000-4000-8000-000000000009', turns: 2 }] });
   const body = await (await read('player', 'zh-Hant')).json<{ report: { topCards: unknown[] } }>();
   expect(body.report.topCards).toEqual([{ name: '卡100001', turns: 5, private: false, adult: false }, { name: null, turns: 2, private: true, adult: false }]);
