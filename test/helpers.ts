@@ -25,6 +25,7 @@ export async function resetDb(): Promise<void> {
   statements.push(...["card_report_alerts", "card_reports", "card_report_groups"].map(table => env.DB.prepare(`DELETE FROM ${table}`)));
   statements.push(env.DB.prepare("UPDATE card_report_sla SET hours=CASE reason WHEN 'minor' THEN 12 ELSE 72 END"));
   statements.push(env.DB.prepare('DELETE FROM public_aggregate_proof'));
+  statements.push(env.DB.prepare("UPDATE card_heat_sync_cursor SET last_id=0,high_water=0,started_at=0,scanned=0,failed_batches=0,lease='',lease_until=0 WHERE singleton=1"));
   statements.push(env.DB.prepare('DELETE FROM review_length_exemptions'));
   statements.push(env.DB.prepare('DELETE FROM quota_device_exemptions'));
   statements.push(env.DB.prepare('DELETE FROM reward_devices'));
