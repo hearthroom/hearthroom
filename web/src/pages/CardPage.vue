@@ -1,0 +1,478 @@
+<script setup lang="ts">
+import CommunityAvatar from "@/components/CommunityAvatar.vue";
+import CommunityName from "@/components/CommunityName.vue";
+import LibraryToggle from "@/components/LibraryToggle.vue";
+import { computed, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import { RouterLink, useRoute } from "vue-router";
+import CardGrid from "@/components/CardGrid.vue";
+import CommentPanel from "@/components/CommentPanel.vue";
+import NotFoundPage from "@/pages/NotFoundPage.vue";
+import AdultGate from "@/components/AdultGate.vue";
+import PreviewDoc from "@/components/preview/PreviewDoc.vue";
+import HtmlCardFrame from "@/components/HtmlCardFrame.vue";
+import { ApiError, fetchBoard, fetchCard, fetchPlayerAsset, fetchPreviewPage, fetchRoleDetail } from "@/lib/api";
+import { renderWelcome } from "@/lib/welcome-render";
+import { recallCard } from "@/lib/card-memory";
+import { accountToken } from "@/lib/connections";
+import { currentProvider, type ProviderId } from "@/lib/provider";
+import CardOwnerActions from "@/components/CardOwnerActions.vue";
+import CardPlatforms from "@/components/CardPlatforms.vue";
+import { useSession } from "@/lib/session";
+import { contentLang, pageTitle, zoneLabel } from "@/lib/i18n";
+import { useLocalePath } from "@/lib/use-locale";
+import { compact, dateOnly, dateTime, hueFrom, plainText } from "@/lib/format";
+import { confirmDialog } from "@/lib/confirm";
+import { track } from "@/lib/track";
+import { canInstall } from "@/lib/pwa";
+import { playAppUrl } from "@/lib/site";
+import type { CommunityCard } from "@/lib/types";
+
+const route = useRoute();
+const { locale, lp } = useLocalePath();
+const { t } = useI18n();
+
+const card = ref<CommunityCard | null>(null);
+const loading = ref(true);
+/** 手上有卡、在背景換語言重抓：舊卡留著變淡，不退回骨架 */
+const revalidating = ref(false);
+const missing = ref(false);
+/** 成人內容、而看的人沒登入或沒開：畫門，不畫 404 */
+const gated = ref(false);
+const error = ref("");
+
+/** 來源端的公開詳情：開場白、有沒有裝修主頁、作者有沒有關掉評論。 */
+const welcome = ref("");
+/** 開場白照對話頁畫出來的 HTML（作者的正則規則 → HTML／markdown）；純文字的開場白這裡是空字串。 */
+const welcomeHtml = ref("");
+/** 這張卡能不能用遊戲模式玩（有精修世界，或開場白照 zzroles 協定寫） */
+const session = useSession();
+// 這一家有沒有評論這件事：Harbor 那邊沒有這條 API，掛上去只會對著空氣轉圈。
+// 留言是本站自己的功能，不看供應商；只有作者在裝修頁關掉時才收起來
+const showComments = ref(true);
+const previewDoc = ref<unknown>(null);
+const previewSkin = ref("");
+const commentCount = ref<number | null>(null);
+/** 同一位作者的其他作品：看完一張想接著看，不必先繞去作者頁 */
+const more = ref<CommunityCard[]>([]);
+const copied = ref(false);
+/** 剛複製的是連結還是卡號：同一個小提示，字不一樣 */
+const copiedWhat = ref<"link" | "id">("link");
+/**
+ * 作者最後一次改內容的時間（來源端的資料，對話次數之類的統計不會動它）。
+ * 玩家靠它判斷「這張卡有沒有更新」（玩家回報 2026-09-17）；很早期建的卡沒有這個值，就不顯示。
+ */
+const editedAt = ref<number | null>(null);
+
+type Tab = "home" | "comments";
+const tab = ref<Tab>("home");
+const commentsOpened = ref(false);
+watch(tab, value => { if (value === "comments") commentsOpened.value = true; }, { flush: "sync" });
+/** tab 的鍵盤慣例：左右鍵切換並把焦點帶過去 */
+function onTabKey(e: KeyboardEvent) {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  e.preventDefault();
+  tab.value = tab.value === "home" && showComments.value ? "comments" : "home";
+  (e.currentTarget as HTMLElement).querySelector<HTMLElement>(`#tab-${tab.value}`)?.focus();
+}
+
+const hue = computed(() => hueFrom(card.value?.name ?? ""));
+const broken = ref(false);
+const hasArt = computed(() => !!card.value?.avatarUrl && !broken.value);
+
+/**
+ * 主頁其餘的資料：開場白、作者裝修的版面、同一位作者的其他作品。
+ * 讀不到只是少一塊，不擋整頁；跟卡片本身分開，手上一有卡就可以開始拿。
+ */
+function loadDetails(roleId: string, authorHandle: string | null, lang: string, provider: ProviderId) {
+  void fetchRoleDetail(roleId, undefined, lang, provider)
+    .then((raw) => {
+      const rawWelcome = String(raw.roleWelcome ?? "");
+      const charName = card.value?.name ?? "";
+      const edited = Date.parse(String(raw.contentLastEditedAt ?? ""));
+      editedAt.value = Number.isFinite(edited) ? edited : null;
+      welcome.value = plainText(rawWelcome, charName, t("card.you"));
+      // 開場白照對話頁的方式畫：先套作者的正則規則（酒館／MMD 卡靠它把標記換成版面），
+      // 再交給沙盒 iframe 用同一套元件庫畫（HtmlCardFrame）。功能欄那份整頁美化不放（見 welcome-render）。規則要登入才拿得到，
+      // 遊客與沒規則的卡就只畫 HTML／markdown 本身；純文字的開場白照舊走氣泡。
+      void accountToken(provider).catch(() => null)
+        .then((token) => fetchPlayerAsset(roleId, token || undefined, provider).catch(() => null))
+        .then((asset) => {
+          if (card.value?.roleId !== roleId) return;
+          const out = renderWelcome(rawWelcome, { charName, userName: t("card.you"), asset });
+          welcomeHtml.value = out.html;
+        });
+      showComments.value = (!card.value?.status || card.value.status === "approved") && raw.previewShowComments !== false;
+      if (raw.hasPreviewPage === true) {
+        return fetchPreviewPage(roleId, provider).then((p) => {
+          previewDoc.value = p.doc ?? null;
+          previewSkin.value = p.skinId ?? "";
+        });
+      }
+    })
+    .catch(() => { /* 預設版面照樣能看 */ });
+  // 「其他作品」要作者的本站公開 ID；作者還沒成為成員（很早期登記過、之後沒再登入）就不列
+  if (authorHandle) {
+    void fetchBoard({ author: authorHandle, sort: "hot", limit: 9, lang })
+      .then((b) => { more.value = b.items.filter((c) => c.roleId !== roleId).slice(0, 8); })
+      .catch(() => { more.value = []; });
+  } else {
+    more.value = [];
+  }
+}
+
+/** 標題與描述跟著手上這份卡走；先畫的那份就先寫，伺服器那份回來再寫一次。 */
+function applyHead(c: { name: string; summary: string }) {
+  document.title = pageTitle(c.name);
+  document.querySelector<HTMLMetaElement>('meta[name="description"]')?.setAttribute("content", c.summary);
+}
+
+async function load() {
+  // 換語言時手上還有卡：留著變淡，資料到了再換，不退回骨架
+  revalidating.value = !!card.value;
+  const id = route.params.id as string;
+  const lang = contentLang(locale.value);
+  // 剛才那一屏（榜單／搜尋／作者頁）看過這張卡：立刻整頁畫出來，不變淡也能點，
+  // 伺服器那一份在背景更新。點一張卡要等一秒黑畫面的就是這一次往返（玩家回報 2026-09-17）。
+  if (!card.value) card.value = recallCard(id);
+  loading.value = !card.value;
+  missing.value = false;
+  gated.value = false;
+  error.value = "";
+  const shown = card.value;
+  if (shown) {
+    applyHead(shown);
+    loadDetails(shown.roleId, shown.author.handle, lang, (shown.provider as ProviderId) ?? currentProvider());
+  }
+  try {
+    card.value = await fetchCard(id, lang);
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) missing.value = true;
+    else if (err instanceof ApiError && err.status === 403 && err.code === "adult_content") { gated.value = true; card.value = null; }
+    else if (!shown) error.value = err instanceof Error ? err.message : t("state.loadFailed");
+    // 手上那份是剛才那一屏帶過來的：背景更新失敗就讓它繼續顯示，不要把已經畫好的頁面換成錯誤
+    loading.value = false;
+    revalidating.value = false;
+    return;
+  }
+  loading.value = false;
+  revalidating.value = false;
+  applyHead(card.value);
+  if (!shown) loadDetails(card.value.roleId, card.value.author.handle, lang, (card.value.provider as ProviderId) ?? currentProvider());
+}
+
+// 卡號是本站發的短數字（登記過的卡才有）：作者對外報卡、玩家在不能貼連結的地方靠它找卡
+//（作者回報 2026-09-16 要 ID；2026-09-17 嫌一長串，改成短號）。搜尋框輸入卡號就會開這張卡。
+// 拿不到剪貼簿就把它攤開讓人自己選。
+async function copyId() {
+  const id = card.value?.num ? String(card.value.num) : "";
+  if (!id) return;
+  try {
+    await navigator.clipboard.writeText(id);
+    copiedWhat.value = "id";
+    copied.value = true;
+    setTimeout(() => { copied.value = false; }, 1800);
+  } catch {
+    await confirmDialog({ title: t("card.id"), message: t("card.copyIdManual"), detail: id, single: true });
+  }
+}
+
+async function share() {
+  const url = new URL(lp(`/cards/${card.value?.id ?? route.params.id}`),location.origin).href;
+  const title = card.value?.name ?? "";
+  const subject = card.value?.roleId ?? "";
+  if (typeof navigator.share === "function") {
+    try { await navigator.share({ title, url }); track("share", { detail: "share_web", subject }); return; }
+    catch (e) {
+      // 使用者按了取消：什麼都不做。其他錯誤（這個環境其實不能分享）才退回複製
+      if ((e as DOMException).name === "AbortError") { track("share", { detail: "share_abort", subject }); return; }
+    }
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    copiedWhat.value = "link";
+    copied.value = true;
+    track("share", { detail: "share_clipboard", subject });
+    setTimeout(() => { copied.value = false; }, 1800);
+  } catch {
+    // 拿不到剪貼簿：把網址攤在使用者面前讓他自己複製，總比按了沒反應好
+    // 這條分支的出現頻率就是「分享按鈕在多少環境下是壞的」，值得單獨記一個值
+    track("share", { detail: "share_manual", subject, ok: false });
+    await confirmDialog({ title: t("card.share"), message: t("card.copyLink"), detail: url, single: true });
+  }
+}
+
+watch(() => route.params.id, () => {
+  card.value = null; welcome.value = ""; welcomeHtml.value = ""; previewDoc.value = null; more.value = []; broken.value = false; tab.value = "home"; editedAt.value = null;
+  commentCount.value = null; showComments.value = true; commentsOpened.value = false;
+  load();
+}, { immediate: true });
+watch(locale, load);
+
+// 加到主畫面：每張卡在卡片 App 網域上各自是一個 App（lib/site.ts），安裝要在那個網域的頁面上做，
+// 所以按下去先過去那張卡的對話頁（帶 install=1，那邊會把提示卡拿出來）。
+const installable = canInstall();
+function addToHome() {
+  const c = card.value;
+  if (!c) return;
+  track("pwa_card_install_click", { subject: c.roleId });
+  location.assign(playAppUrl(c.roleId, locale.value, { install: true }));
+}
+// 開關剛載好（或改了）：成人內容的卡在那之前會是 404，重讀一次
+// 開關改了要重讀；身分剛載好、發現本來就開著（undefined → true）也要——第一次讀多半比身分早到
+watch(() => session.profile?.showNsfw, (now, before) => { if (now !== before && (now === true || before !== undefined)) load(); });
+</script>
+
+<template>
+  <NotFoundPage v-if="missing" :title="$t('card.notFound.title')" :hint="$t('card.notFound.hint')" />
+  <div v-else-if="gated" class="page"><AdultGate /></div>
+
+  <div v-else class="page role">
+    <!-- 骨架照著真的版面畫：左邊一張身分證、右邊一塊面板，資料來了不跳版 -->
+    <div v-if="loading" class="role__layout" aria-hidden="true">
+      <div class="role__side role__side--ghost">
+        <div class="ghost role__art" />
+        <div class="ghost" style="height: 26px; width: 60%" />
+        <div class="ghost" style="height: 48px" />
+        <div class="ghost" style="height: 44px" />
+      </div>
+      <div class="role__main">
+        <div class="ghost" style="height: 36px; width: 140px; border-radius: 999px" />
+        <div class="ghost" style="height: 220px; border-radius: 16px" />
+      </div>
+    </div>
+    <p v-else-if="error" class="notice notice--error" role="alert">{{ error }}</p>
+
+    <template v-else-if="card">
+      <!-- 背景圖只當氛圍：糊掉、壓淡，讓整頁有這張卡自己的色調 -->
+      <div class="role__ambient" :style="{ backgroundImage: `url(${card.backgroundUrl || card.avatarUrl || ''})` }" aria-hidden="true" />
+
+      <!-- 社群審核影響榜單收錄，詳情連結仍可分享。 -->
+      <p v-if="card.status && card.status !== 'approved'" class="notice role__own" role="status">
+        {{ $t(`card.own.${card.status}`) }}
+      </p>
+
+      <div class="role__layout" :aria-busy="revalidating || undefined">
+        <aside class="role__side panel rise">
+          <div class="role__art">
+            <img v-if="hasArt" :src="card.avatarUrl!" alt="" fetchpriority="high" @error="broken = true" />
+            <div v-else class="role__void" :style="{ background: `linear-gradient(160deg, hsl(${hue} 45% 78%), hsl(${(hue + 40) % 360} 40% 62%))` }">
+              <span>{{ [...card.name][0] }}</span>
+            </div>
+          </div>
+
+          <div class="role__id">
+            <h1 class="role__name display">
+              <span v-if="card.featured" class="featured-badge" :title="$t('card.featuredHint')">{{ $t("card.featured") }}</span>
+              <span v-if="card.nsfw" class="nsfw-badge" :title="$t('card.nsfwHint')">{{ $t("card.nsfw") }}</span>
+              {{ card.name }}
+            </h1>
+            <!-- 作者是一張可點的名片，不只是一行灰字 -->
+            <component :is="card.author.handle ? RouterLink : 'div'" :to="card.author.handle ? lp(`/authors/${card.author.handle}`) : undefined" class="role__by">
+              <CommunityAvatar :handle="card.author.handle ?? undefined" :src="card.author.avatar" :name="card.author.name" class="role__by-avatar" />
+              <span class="role__by-text">
+                <strong><CommunityName :handle="card.author.handle ?? undefined" :name="card.author.name" /></strong>
+                <span v-if="card.author.handle" class="subtle">{{ $t("card.authorPage") }}</span>
+              </span>
+              <svg v-if="card.author.handle" class="role__by-arrow" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </component>
+            <button v-if="card.num" type="button" class="role__cid" :title="$t('card.copyId')" @click="copyId">
+              <span class="role__cid-label">{{ $t("card.id") }}</span>
+              <code class="role__cid-value mono">#{{ card.num }}</code>
+              <svg viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4" /><path d="M10.5 5.5V3.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2" fill="none" stroke="currentColor" stroke-width="1.4" /></svg>
+            </button>
+            <p class="subtle role__foot">
+              {{ zoneLabel(card.zone) }}<template v-if="editedAt"> · <span :title="dateTime(editedAt)">{{ $t("card.updated", { date: dateOnly(Math.floor(editedAt / 1000)) }) }}</span></template>
+            </p>
+          </div>
+
+          <dl class="role__stats">
+            <div class="stat"><dt>{{ $t("card.stat.talk") }}</dt><dd>{{ compact(card.talkNum) }}</dd></div>
+            <div class="stat"><dt>{{ $t("card.stat.follow") }}</dt><dd>{{ compact(card.favoriteCount ?? 0) }}</dd></div>
+            <div class="stat"><dt>{{ $t("card.stat.trending") }}</dt><dd :class="{ up: card.trending > 0 }">{{ card.trending > 0 ? `+${compact(card.trending)}` : "—" }}</dd></div>
+          </dl>
+
+          <ul v-if="card.tags.length" class="role__tags">
+            <li v-for="tag in card.tags" :key="tag">
+              <RouterLink :to="{ path: lp('/'), query: { tag } }" class="chip">#{{ tag }}</RouterLink>
+            </li>
+          </ul>
+
+          <div class="role__actions">
+            <RouterLink :to="lp(`/me?reportCard=${encodeURIComponent(String(card.num || card.id))}`)" class="btn">{{$t("community.reportCard")}}</RouterLink>
+            <!-- 站內玩：/play/:roleId 由舞台（stage/）整頁接管 -->
+            <CardPlatforms :card-id="card.id" :provider="card.provider" />
+            <button class="btn btn--lg btn--icon role__share" :aria-label="$t('card.share')" :title="$t('card.share')" @click="share">
+              <svg viewBox="0 0 20 20" aria-hidden="true">
+                <path d="M10 12.5V3.5M6.5 7 10 3.5 13.5 7M4 11v4.5a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V11" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+          </div>
+          <CardOwnerActions :card="card" @submitted="load" />
+          <LibraryToggle v-if="!card.status || card.status === 'approved'" kind="favorites" :target="card.id" @count="card.favoriteCount = $event" />
+          <!-- 加到主畫面：能裝網頁的瀏覽器才出現；成人卡要過了門（有鑰匙）才有 -->
+          <button v-if="installable && (!card.nsfw || card.shortcutKey)" type="button" class="btn btn--sm btn--ghost role__install" @click="addToHome">
+            <svg viewBox="0 0 20 20" aria-hidden="true">
+              <rect x="3" y="3" width="14" height="14" rx="3" fill="none" stroke="currentColor" stroke-width="1.6" />
+              <path d="M10 6.5v7M6.5 10h7" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" />
+            </svg>
+            {{ $t("card.addHome") }}
+          </button>
+        </aside>
+
+        <section class="role__main">
+          <div class="seg role__tabs" role="tablist" @keydown="onTabKey">
+            <button id="tab-home" class="seg__item" :class="{ 'seg__item--on': tab === 'home' }" role="tab" aria-controls="panel-home" :aria-selected="tab === 'home'" :tabindex="tab === 'home' ? 0 : -1" @click="tab = 'home'">{{ $t("card.tab.home") }}</button>
+            <button v-if="showComments" id="tab-comments" class="seg__item" :class="{ 'seg__item--on': tab === 'comments' }" role="tab" aria-controls="panel-comments" :aria-selected="tab === 'comments'" :tabindex="tab === 'comments' ? 0 : -1" @click="tab = 'comments'; track('comment_tab', { subject: card.roleId })">
+              {{ $t("card.tab.comments") }}<span v-if="commentCount" class="role__tab-n">{{ commentCount }}</span>
+            </button>
+          </div>
+
+          <!-- 主頁：作者裝修過就照他的版面；沒有就是簡介＋開場白 -->
+          <div v-show="tab === 'home'" id="panel-home" class="panel role__home rise" role="tabpanel" aria-labelledby="tab-home">
+            <PreviewDoc v-if="previewDoc" :doc="previewDoc" :skin-id="previewSkin" @fallback="previewDoc = null" />
+            <template v-else>
+              <section class="role__block">
+                <h2 class="eyebrow">{{ $t("card.about") }}</h2>
+                <p class="role__text">{{ card.summary || $t("card.noSummary") }}</p>
+              </section>
+              <section v-if="welcome" class="role__block">
+                <h2 class="eyebrow">{{ $t("card.welcome") }}</h2>
+                <!-- 開場白是角色開口說的第一句：畫成它在說話，跟作者裝修頁的氣泡同一種語言 -->
+                <div class="role__welcome">
+                  <img v-if="hasArt" :src="card.avatarUrl!" alt="" class="role__welcome-face" />
+                  <span v-else class="role__welcome-face mono" :style="{ '--h': hue }">{{ [...card.name][0] }}</span>
+                  <HtmlCardFrame v-if="welcomeHtml" class="role__bubble role__bubble--card" :html="welcomeHtml" :title="$t('card.welcome')" />
+                  <blockquote v-else class="role__bubble">{{ welcome }}</blockquote>
+                </div>
+              </section>
+            </template>
+          </div>
+
+          <!-- 評論首次開啟才載入，之後以 v-show 保留；作者關掉評論就整個不掛 -->
+          <div v-if="showComments" v-show="tab === 'comments'" id="panel-comments" class="panel role__comments" role="tabpanel" aria-labelledby="tab-comments">
+            <CommentPanel v-if="commentsOpened" :card-id="card.id" :role-id="card.roleId" @count="commentCount = $event" />
+          </div>
+
+          <section v-if="more.length" class="role__more">
+            <h2 class="role__more-title">
+              <RouterLink v-if="card.author.handle" :to="lp(`/authors/${card.author.handle}`)">{{ $t("card.moreBy", { name: card.author.name }) }}</RouterLink>
+              <template v-else>{{ $t("card.moreBy", { name: card.author.name }) }}</template>
+            </h2>
+            <CardGrid :cards="more" show-zone />
+          </section>
+        </section>
+      </div>
+    </template>
+
+    <!-- live region 要先存在再改內容，讀屏器才會唸；所以常駐、用 hidden 切 -->
+    <div class="toast" role="status" :hidden="!copied">{{ copied ? $t(copiedWhat === "id" ? "card.idCopied" : "card.copied") : "" }}</div>
+  </div>
+</template>
+
+<style scoped>
+.role { position: relative; }
+
+.role__ambient {
+  position: absolute; inset: 0 -50vw auto -50vw; height: 50vh; z-index: 0;
+  background-size: cover; background-position: center 30%;
+  opacity: 0.28; filter: blur(64px) saturate(1.2);
+  mask-image: linear-gradient(to bottom, #000 20%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, #000 20%, transparent);
+  pointer-events: none;
+}
+
+.role__layout {
+  position: relative; z-index: 1;
+  display: grid; grid-template-columns: 300px minmax(0, 1fr); gap: var(--s-5);
+  align-items: start;
+}
+
+/* 左欄：這張卡的「身分證」——貼著頁首捲動時留在原地 */
+.role__side {
+  position: sticky; top: calc(var(--header-h) + var(--s-4));
+  display: grid; gap: var(--s-4); padding: var(--s-4);
+  background: color-mix(in srgb, var(--surface) 90%, transparent);
+  backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px);
+}
+.role__side--ghost { background: transparent; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.role__art { aspect-ratio: 3 / 4; border-radius: var(--r-md); overflow: hidden; background: var(--surface-2); box-shadow: 0 0 0 1px var(--line); }
+.role__art img { width: 100%; height: 100%; object-fit: cover; }
+.role__void { display: grid; place-items: center; height: 100%; }
+.role__void span { font-size: 80px; font-weight: 600; color: rgba(255, 255, 255, 0.9); }
+
+.role__id { display: grid; gap: 6px; }
+.role__name { font-size: 22px; line-height: 1.25; }
+.role__by {
+  display: flex; align-items: center; gap: 10px;
+  margin-top: 4px; padding: 8px 10px; border-radius: var(--r-md);
+  background: var(--surface-2);
+  transition: background var(--dur) var(--ease);
+}
+.role__by:hover { background: var(--accent-soft); }
+.role__by img, .role__by-void { width: 32px; height: 32px; border-radius: var(--r-pill); object-fit: cover; flex: none; font-size: 13px; }
+.role__by-text { display: grid; line-height: 1.3; min-width: 0; }
+.role__by-text strong { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.role__by-arrow { width: 16px; height: 16px; margin-left: auto; color: var(--text-3); flex: none; transition: transform var(--dur) var(--ease), color var(--dur) var(--ease); }
+.role__by:hover .role__by-arrow { transform: translateX(3px); color: var(--accent-text); }
+
+/* 卡片 ID：一整列可按，按了複製。字用等寬、可換行，手機上 UUID 才不會撐破側欄 */
+.role__cid {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0;
+  margin: 0; padding: 6px 10px; border: 0; border-radius: var(--r-md);
+  background: transparent; color: var(--text-2); font: inherit; text-align: left; cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.role__cid:hover { background: var(--surface-2); color: var(--text); }
+.role__cid-label { flex: none; font-size: 12px; color: var(--text-3); }
+.role__cid-value { flex: 1; min-width: 0; font-size: 12px; overflow-wrap: anywhere; line-height: 1.4; }
+.role__cid svg { width: 14px; height: 14px; flex: none; color: var(--text-3); }
+.role__cid:hover svg { color: var(--accent-text); }
+.role__own { position: relative; z-index: 1; margin-bottom: var(--s-4); display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-3); align-items: center; }
+.role__own a { color: var(--accent-text); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
+
+.role__stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--s-2); padding: var(--s-3) 0; box-shadow: 0 1px 0 var(--line), 0 -1px 0 var(--line); }
+.role__stats .stat dd { font-size: 16px; }
+.role__stats .stat dd.up { color: var(--accent-text); }
+
+.role__tags { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.role__actions { display: grid; grid-template-columns: 1fr auto; gap: var(--s-3); }
+.role__actions > .platforms { grid-column: 1 / -1; grid-row: 1; }
+.role__cta { flex: 1; min-width: 0; }
+.role__via { margin: 6px 0 0; }
+.role__install { justify-self: start; gap: 6px; margin-top: 2px; }
+.role__install svg { width: 16px; height: 16px; }
+.role__share { width: var(--h-lg); flex: none; }
+.role__share svg { width: 18px; height: 18px; }
+.role__foot { margin: 2px 0 0; line-height: 1.5; }
+
+.role__main { display: grid; gap: var(--s-3); min-width: 0; align-content: start; }
+.role__tabs { width: fit-content; }
+.role__tab-n { margin-left: 5px; font-size: 11.5px; color: var(--text-3); font-variant-numeric: tabular-nums; }
+
+.role__home { display: grid; gap: var(--s-5); padding: var(--s-5); }
+.role__block { display: grid; gap: var(--s-2); }
+.role__text { max-width: 64ch; font-size: 14.5px; line-height: 1.8; white-space: pre-wrap; }
+.role__welcome { display: flex; gap: 10px; align-items: flex-start; max-width: 64ch; }
+.role__welcome-face { width: 34px; height: 34px; border-radius: var(--r-pill); object-fit: cover; flex: none; font-size: 14px; }
+.role__bubble {
+  margin: 0; padding: var(--s-3) var(--s-4); min-width: 0;
+  border-radius: 4px 16px 16px 16px; background: var(--surface-2);
+  font-size: 14.5px; line-height: 1.8; white-space: pre-wrap;
+}
+/* HTML 卡自己帶底色與內距，氣泡只留形狀 */
+.role__bubble--card { padding: 0; background: transparent; white-space: normal; overflow: hidden; }
+.role__comments { padding: var(--s-5); }
+
+.role__more { display: grid; gap: var(--s-3); margin-top: var(--s-3); }
+.role__more-title { font-size: 14px; font-weight: 600; }
+.role__more-title a:hover { color: var(--accent-text); }
+
+@media (max-width: 820px) {
+  .role__layout { grid-template-columns: 1fr; }
+  .role__side { position: static; grid-template-columns: 132px minmax(0, 1fr); align-items: start; column-gap: var(--s-4); }
+  .role__art { grid-row: 1 / span 3; }
+  .role__stats, .role__tags, .role__actions, .role__install, .role__side > .library-toggle { grid-column: 1 / -1; }
+  .role__home, .role__comments { padding: var(--s-4); }
+}
+</style>
