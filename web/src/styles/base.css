@@ -1,0 +1,394 @@
+@import "./tokens.css";
+@import "./themes.css";
+
+*, *::before, *::after { box-sizing: border-box; }
+
+html { background: var(--bg); }
+body {
+  margin: 0;
+  font-family: var(--font);
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--text);
+  /* 底色畫在 html 上：body 保持透明，下面那層氛圍才露得出來 */
+  background: transparent;
+  -webkit-font-smoothing: antialiased;
+}
+/*
+ * 橫向溢出在 main 這一層剪掉。clip 不會建立捲動容器，所以 sticky 側欄照常；
+ * 放在 body 上的 overflow-x: hidden 只藏捲軸不縮文件寬，iOS 還是拖得動。
+ */
+main { display: block; overflow-x: clip; }
+main:focus { outline: none; }
+
+/*
+ * 氛圍層：三團很淡的色暈，一分鐘漂一個來回。
+ * 只動 transform（合成層，不重排）；不接受動效的人看到的是靜止的一幀。
+ * 濃度壓在 10% 左右——它是紙的質地，不是背景圖。顏色跟著主題走。
+ */
+body::before {
+  content: ""; position: fixed; inset: -25%; z-index: -1; pointer-events: none;
+  background:
+    radial-gradient(38% 34% at 18% 22%, var(--ambient-1), transparent 70%),
+    radial-gradient(34% 34% at 82% 26%, var(--ambient-2), transparent 70%),
+    radial-gradient(44% 40% at 58% 88%, var(--ambient-3), transparent 70%);
+  animation: ambient 64s ease-in-out infinite alternate;
+  will-change: transform;
+}
+@keyframes ambient {
+  from { transform: translate3d(0, 0, 0) scale(1); }
+  to { transform: translate3d(-3%, 2.5%, 0) scale(1.07); }
+}
+
+a { color: inherit; text-decoration: none; }
+/* 內文裡的超連結：站內連結預設不帶樣式（導覽、卡片整塊可點），嵌在句子裡的字要看得出能點 */
+.link { color: var(--accent); text-decoration: underline; text-underline-offset: 0.18em; text-decoration-thickness: 1px; }
+.link:hover { color: var(--accent-deep); }
+img { display: block; }
+/* 圖片寬度上限只給站台自己的頁面。/play 裡的圖一律不碰：
+
+   - 作者資產的圖常常把尺寸寫死，圖上的標記再用同一套座標定位。壓成容器寬之後標記
+     還留在原座標，地圖上的點就整批跑到圖外面（owner 2026-09-10「大地圖顯示不全」）。
+   - 但「不碰」得用不套規則來做，不能用一條更強的 `max-width: none` 去蓋——那條的
+     特異性比作者自己的 class 規則高，會把作者寫的上限也一起蓋掉：分區地圖的
+     `.lsb-modal-img{max-width:min(90vw,80vh)}` 被蓋成 none，手機上圖以 80vh 撐開、
+     右半邊被切（owner 2026-09-12 截圖；桌機 80vh 比視窗窄所以看不出來）。
+
+   :where() 把選擇器的特異性歸零，站台其他頁面上任何 class 規則照舊贏過它，
+   跟原本那條裸 `img` 的行為一樣。 */
+:where(body:not(:has(.play))) img { max-width: 100%; }
+/* /play 不套站台的寬度上限之後，訊息正文裡沒寫尺寸的裸 <img>（開場白／AI 回覆直接貼
+   一張圖）就沒有人給它寬度，會以原圖像素撐開氣泡，手機上只看得到圖的一角（owner
+   2026-09-11 截圖）。舞台自己也有一條 .mes_text img{max-width:100%}，這裡再保一層。 */
+body:has(.play) .mes_text img:not([width]):not([height]):not([style*="width"]):not([style*="height"]) { max-width: 100%; }
+button { font: inherit; color: inherit; }
+h1, h2, h3, p, dl, dd { margin: 0; }
+
+::selection { background: var(--accent-soft); }
+/* 舞台（/play）裡的東西不套站台的焦點框：畫布有自己的一套，而這條會打到它的輸入框——
+   2px 的框畫在輸入框盒子外面，比圓角容器還寬，看起來像輸入框變形（owner 2026-09-07 截圖）。
+   :where() 讓 :not 不加特異度，下面 .input:focus 那條照舊贏。 */
+:focus-visible:where(:not(.ms-stage *)) { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.page { max-width: var(--page); margin: 0 auto; padding: var(--s-5) var(--s-5) var(--s-8); }
+.page--narrow { max-width: 640px; }
+@media (max-width: 640px) { .page { padding: var(--s-4) var(--s-4) var(--s-7); } }
+
+/* 只給螢幕閱讀器與搜尋引擎看的文字：頁面的 h1 在視覺上由版面本身承擔 */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px;
+  overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0;
+}
+/* 跳到內容：平常藏著，鍵盤 Tab 到它才浮出來 */
+/*
+   內容不夠長時頁尾要沉到視窗底部，而不是跟在最後一張卡下面、上下都空一大片
+   （owner 2026-09-08：手機上榜單只有一張卡時特別明顯）。
+
+   dvh 而不是 vh：手機瀏覽器的網址列會收合，100vh 是「網址列收起來之後」的高度，
+   用它會讓頁面一進來就比視窗高一截，底部多出一條捲動。dvh 跟著實際可見高度走；
+   前面那條 100vh 是不認得 dvh 的瀏覽器的墊底值。
+
+   #app 的實際子元素只有頁首、main、頁尾——略過連結是 fixed，確認框走 Teleport。
+*/
+#app {
+  min-height: 100vh;
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+}
+#app > main { flex: 1 0 auto; }
+#app > .footer { flex: none; }
+
+.skip {
+  position: fixed; top: 8px; left: 8px; z-index: 100;
+  padding: 8px 14px; border-radius: var(--r-pill);
+  background: var(--text); color: var(--surface); font-weight: 600;
+  transform: translateY(-200%); transition: transform var(--dur) var(--ease);
+}
+.skip:focus { transform: none; }
+
+/* ---- 文字 ---------------------------------------------------------------- */
+
+.display { font-weight: 700; letter-spacing: -0.01em; line-height: 1.25; }
+.eyebrow { font-size: 12px; font-weight: 500; color: var(--text-3); }
+.muted { color: var(--text-2); }
+.subtle { color: var(--text-3); font-size: 12.5px; }
+
+/* ---- 面板：白色的一塊，所有內容區的基本容器 --------------------------------- */
+
+.panel {
+  background: var(--surface);
+  border-radius: var(--r-lg);
+  box-shadow: 0 0 0 1px var(--line), var(--shadow-sm);
+}
+
+/* ---- 細進度條：簽到、任務、新手七日、保底、里程碑共用（ui.md §2，美術總監 art.md §10 同意新增） ----
+ * 進行中用 accent；完成與已領一律中性（不用綠色，一屏只有一個強調色的重心）。
+ * 寬度只動 transform，aria 由用的地方加 role="progressbar"。
+ */
+.meter {
+  position: relative; overflow: hidden; height: 6px; border-radius: var(--r-pill);
+  background: var(--surface-2);
+}
+.panel .meter { background: color-mix(in srgb, var(--line-strong) 40%, var(--surface-2)); }
+.meter > i {
+  position: absolute; inset: 0; border-radius: inherit; background: var(--accent-btn);
+  transform-origin: left center; transform: scaleX(var(--v, 0));
+  transition: transform var(--dur-slow) var(--ease);
+}
+.meter--done > i { background: color-mix(in srgb, var(--text-3) 60%, transparent); }
+
+/* ---- 控件 ---------------------------------------------------------------- */
+
+.btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--s-2);
+  height: var(--h-md); padding: 0 var(--s-4);
+  white-space: nowrap;
+  font-size: 14px; font-weight: 500;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong); border-radius: var(--r-pill);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.btn:hover { background: var(--surface-2); }
+.btn:active { transform: translateY(1px); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; transform: none; }
+.btn svg { width: 16px; height: 16px; flex: none; }
+
+.btn--primary {
+  background: var(--accent-grad); border-color: transparent; color: var(--on-accent);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 1px 2px color-mix(in srgb, var(--accent-deep) 40%, transparent);
+}
+/*
+ * 實心變體的 hover 要把自己的底色再說一次：上面的 .btn:hover 是兩個選擇器，壓得過只有一個
+ * 選擇器的 .btn--primary，不重述的話懸浮時漸層底會被換成灰色的 --surface-2，白字留在上面就看不見了。
+ * 七套主題、深淺兩模都一樣，因為換的是那條規則，不是顏色。
+ */
+.btn--primary:hover { background: var(--accent-grad); filter: brightness(0.95); }
+.btn--primary:active { background: var(--accent-grad); filter: brightness(0.9); }
+.btn--ghost { background: transparent; border-color: transparent; color: var(--text-2); }
+.btn--ghost:hover { background: var(--surface-2); color: var(--text); }
+.btn--danger:hover { border-color: var(--danger); color: var(--danger); background: transparent; }
+/* 破壞性動作的確認鍵：實心警示色，只在確認彈窗裡用 */
+.btn--danger-solid { background: var(--danger); border-color: transparent; color: var(--on-danger); }
+.btn--danger-solid:hover { background: var(--danger); filter: brightness(0.92); }
+.btn--sm { height: var(--h-sm); padding: 0 var(--s-3); font-size: 13px; }
+.btn--lg { height: var(--h-lg); padding: 0 var(--s-5); font-size: 15px; }
+/* 只有 icon 的圓鈕 */
+.btn--icon { width: var(--h-md); padding: 0; }
+.btn--icon.btn--sm { width: var(--h-sm); }
+
+.input {
+  width: 100%; height: var(--h-md); padding: 0 var(--s-3);
+  font: inherit; font-size: 14px;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong); border-radius: var(--r-sm);
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+.input::placeholder { color: var(--text-3); }
+.input:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+textarea.input, select.input { height: auto; }
+textarea.input { min-height: 140px; padding: var(--s-3); resize: vertical; line-height: 1.7; }
+select.input { height: var(--h-md); }
+
+/*
+ * 下拉選單（owner 2026-10-18）：系統的藍色清單不跟網站的主題，改用可定制 select 畫成站內浮層
+ * （跟 AccountMenu 的 .menu 同一套）。只給滑鼠：手機的系統選擇器本來就順手；
+ * 還不支援的瀏覽器（Safari、Firefox）照用系統清單。
+ */
+@supports (appearance: base-select) {
+  @media (hover: hover) and (pointer: fine) {
+    select, ::picker(select) { appearance: base-select; }
+    /* 新外觀的按鈕是 flex，預設不置中：文字會貼著上緣 */
+    select { align-items: center; }
+    /* 箭頭跟搜尋頁的一樣是細線折角，不用預設的實心三角 */
+    select::picker-icon {
+      content: ""; align-self: center; width: 6px; height: 6px; color: var(--text-3);
+      border-inline-end: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor;
+      translate: 0 -2px; rotate: 45deg; transition: rotate var(--dur) var(--ease), translate var(--dur) var(--ease);
+    }
+    select:open::picker-icon { translate: 0 1px; rotate: 225deg; }
+    ::picker(select) {
+      margin-block: 6px; padding: 4px;
+      color: var(--text); background: var(--surface);
+      border: 0; border-radius: var(--r-md);
+      box-shadow: 0 0 0 1px var(--line), var(--shadow-md);
+    }
+    /* 清單寬度盡量貼著按鈕：留白收緊、字級跟按鈕一樣 */
+    select option {
+      gap: 6px; padding: 7px 10px 7px 8px; border-radius: var(--r-sm);
+      font-size: 13px; color: var(--text); cursor: pointer;
+    }
+    select option:hover, select option:focus-visible { background: var(--surface-2); outline: none; }
+    select option:checked { font-weight: 600; }
+    select option::checkmark { color: var(--accent); }
+    select option:disabled { color: var(--text-3); cursor: default; }
+  }
+}
+
+.field { display: grid; gap: var(--s-2); margin-bottom: var(--s-5); }
+.field > label { font-size: 13px; font-weight: 600; }
+.field__foot { display: flex; justify-content: space-between; gap: var(--s-3); }
+
+/* 分段控制：同一組互斥的選項（排序、篩選）。選中的那格浮起來 */
+.seg {
+  display: inline-flex; padding: 3px; gap: 2px;
+  background: var(--surface-2); border-radius: var(--r-pill);
+}
+.seg__item {
+  height: var(--h-sm); padding: 0 14px;
+  background: transparent; border: 0; border-radius: var(--r-pill);
+  font-size: 13px; font-weight: 500; color: var(--text-2);
+  white-space: nowrap; cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+.seg__item:hover { color: var(--text); }
+.seg__item--on { background: var(--surface); color: var(--text); box-shadow: 0 0 0 1px var(--line), var(--shadow-sm); }
+
+.chip {
+  display: inline-flex; align-items: center; gap: 4px;
+  height: 26px; padding: 0 10px;
+  font-size: 12px; color: var(--text-2);
+  background: var(--surface-2); border: 0; border-radius: var(--r-pill);
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+}
+.chip:hover { color: var(--text); background: var(--border); }
+
+.notice {
+  padding: var(--s-3) var(--s-4);
+  background: var(--surface-2); border-radius: var(--r-sm);
+  color: var(--text-2); font-size: 13.5px;
+}
+.notice--error { background: color-mix(in srgb, var(--danger) 10%, var(--surface)); color: var(--danger); }
+
+/* ---- 單字頭像：沒有圖的人／角色，用名字算一個穩定的色相，彼此才分得開 ---------- */
+
+.mono {
+  display: inline-grid; place-items: center; flex: none;
+  border-radius: var(--r-pill);
+  /* 前景亮度 28%：黃橙那段色相在 32% 時對比掉到 4.2:1 */
+  background: hsl(var(--h, 220) 60% 88%); color: hsl(var(--h, 220) 45% 28%);
+  font-weight: 600; line-height: 1;
+}
+:root[data-mode="dark"] .mono { background: hsl(var(--h, 220) 40% 26%); color: hsl(var(--h, 220) 70% 85%); }
+
+/* ---- 名次徽章：前三名用慣例的金銀銅，其餘是深色小圓 -------------------------- */
+
+.medal {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-width: 22px; height: 22px; padding: 0 7px;
+  border-radius: var(--r-pill);
+  background: rgba(20, 20, 28, 0.55); color: #fff;
+  font-size: 11.5px; font-weight: 700; font-variant-numeric: tabular-nums;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18);
+  backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
+}
+.medal--1 { background: linear-gradient(180deg, var(--gold-light), var(--gold-dark)); color: #3b2a00; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 1px 3px rgba(120, 80, 0, 0.35); }
+.medal--2 { background: linear-gradient(180deg, #d8dde3, var(--silver)); color: #1f2429; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6), 0 1px 3px rgba(40, 50, 60, 0.3); }
+.medal--3 { background: linear-gradient(180deg, #e2a878, #c27f45); color: #3a2208; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4), 0 1px 3px rgba(90, 50, 10, 0.35); }
+
+/* ---- 統計：小標在上、數字在下 --------------------------------------------- */
+
+.stat dt { font-size: 12px; color: var(--text-3); }
+.stat dd { font-size: 18px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+
+/* ---- 分頁 ---------------------------------------------------------------- */
+
+.pager {
+  display: flex; align-items: center; justify-content: center; gap: var(--s-4);
+  margin-top: var(--s-6);
+}
+
+/* ---- 骨架屏：光帶只動 transform，十幾張一起跑也不重繪 ----------------------- */
+
+.ghost {
+  position: relative; overflow: hidden;
+  border-radius: var(--r-md);
+  background: var(--surface-2);
+}
+.ghost::after {
+  content: ""; position: absolute; inset: 0;
+  transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent 20%, var(--border) 50%, transparent 80%);
+  animation: sweep 1.4s var(--ease) infinite;
+}
+/* 深色下骨架屏要看得出來是「在載入」，不是「頁面壞了」。
+   surface-2 (#24242b) 貼著紙 (#101013) 只差一階，掃過的光又用 border 色，整頁看起來就是一片黑
+   （玩家回報 2026-09-17：點進卡片頁黑屏一兩秒）。塊體抬高一階、光帶換成白的半透明。
+   只動 .ghost：surface-2 還兼著 hover 底色與封面底色，動它會波及一整排元件。 */
+:root[data-mode="dark"] .ghost { background: #2a2a32; }
+:root[data-mode="dark"] .ghost::after {
+  background: linear-gradient(90deg, transparent 20%, rgba(255, 255, 255, 0.07) 50%, transparent 80%);
+}
+@keyframes sweep { to { transform: translateX(100%); } }
+
+/* ---- 進場：一次淡入，不做錯落——內容社群的列表要的是「馬上可用」不是「表演」 ---- */
+
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
+.rise { animation: fade var(--dur-slow) var(--ease) backwards; }
+/*
+ * 首屏主要內容（卡片、卡片頁的兩塊面板）的進場：一出現就看得見（六成不透明），再輕輕落定。
+ * 從全透明淡入的話，首屏在那 0.36 s 裡其實是看不見的，實測首屏晚約 0.4 s 才算畫好；
+ * 完全不動又顯得生硬（owner 2026-09-26）。這個版本跟不動畫只差約 0.02–0.05 s。
+ */
+@keyframes settle { from { opacity: 0.6; transform: translateY(4px); } }
+.settle { animation: settle var(--dur) var(--ease) backwards; }
+
+/* 換頁時舊內容留在原地變淡，新內容到了再換——不退回骨架，版面不跳 */
+[aria-busy="true"] { opacity: 0.55; transition: opacity var(--dur) var(--ease); pointer-events: none; }
+
+/* ---- 提示：右下角一小條，說完就走 ------------------------------------------- */
+
+.toast {
+  position: fixed; left: 50%; bottom: calc(var(--s-5) + env(safe-area-inset-bottom)); z-index: 90;
+  transform: translateX(-50%);
+  padding: 10px 16px; border-radius: var(--r-pill);
+  background: var(--text); color: var(--surface);
+  font-size: 13.5px; font-weight: 500;
+  box-shadow: var(--shadow-md);
+}
+.toast:not([hidden]) { animation: toast var(--dur-slow) var(--ease) both; }
+@keyframes toast { from { opacity: 0; transform: translate(-50%, 8px); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+/* ---- 帶表單的對話框（檢舉留言、移除原因、禁言）：跟確認框同一個樣子，窄螢幕從底部升起 ---- */
+
+.modal-backdrop {
+  position: fixed; inset: 0; z-index: 105;
+  display: grid; place-items: center; padding: var(--s-5);
+  background: rgba(16, 16, 24, 0.45);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  animation: fade var(--dur) var(--ease);
+}
+.modal {
+  width: min(420px, 100%); max-height: calc(100dvh - 2 * var(--s-5)); overflow-y: auto;
+  padding: var(--s-5) var(--s-5) var(--s-4);
+  display: grid; gap: var(--s-3);
+  box-shadow: 0 0 0 1px var(--line), var(--shadow-md);
+}
+.modal__title { font-size: 16px; font-weight: 600; line-height: 1.4; }
+.modal__actions { display: flex; justify-content: flex-end; gap: var(--s-2); margin-top: var(--s-1); }
+.modal .input { width: 100%; }
+.modal textarea.input { resize: vertical; min-height: 72px; padding: 10px 12px; line-height: 1.6; }
+@media (max-width: 480px) {
+  .modal-backdrop { place-items: end center; padding: var(--s-3); padding-bottom: calc(var(--s-3) + env(safe-area-inset-bottom)); }
+  .modal__actions { flex-direction: column-reverse; }
+  .modal__actions .btn { width: 100%; height: var(--h-lg); }
+}
+
+/* 頁首的選單（帳號、語言）開著時桌寵讓位：桌寵（45）疊在頁首（30）的整個堆疊之上，
+   會蓋住選單項目、連「登出」都點不到（QA 2026-10-22）。跟它走開時同一個樣子 */
+body:has(.header [role="menu"]) .suki-pet { opacity: 0; pointer-events: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 1ms !important;
+  }
+  /* 無限循環的動畫縮到 1ms 會變成每幀閃一下，那正是這群人最受不了的——直接關掉 */
+  body::before, .ghost::after { animation: none !important; }
+}
+

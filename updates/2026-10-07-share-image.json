@@ -1,0 +1,19 @@
+{
+  "tier": "feature",
+  "audience": "authors",
+  "try": "/create",
+  "title": {
+    "zh-Hant": "作者可以替卡片放一張分享圖，連結貼出去時預覽大圖就用它。",
+    "zh-Hans": "作者可以为卡片放一张分享图，链接发出去时预览大图就用它。",
+    "en": "Authors can add a share image that card links show as their preview.",
+    "ja": "作者はカードにシェア画像を設定でき、リンクのプレビューに使われます。",
+    "ko": "작가는 카드에 공유 이미지를 넣을 수 있고, 링크 미리보기에 그 이미지가 쓰입니다."
+  },
+  "body": {
+    "zh-Hant": "在寫卡的形象區放 1200×630、標題與主角在中間的圖；沒放就用橫式背景，再沒有才用直式背景。",
+    "zh-Hans": "在写卡的形象区放 1200×630、标题与主角在中间的图；没放就用横版背景，再没有才用竖版背景。",
+    "en": "Add a 1200×630 image under Images in the card editor with the title and main character in the middle, or previews use the landscape background and then the portrait background.",
+    "ja": "カード編集のビジュアル欄でタイトルとキャラクターを中央にした 1200×630 の画像を設定でき、未設定なら横向き背景、それもなければ縦の背景を使います。",
+    "ko": "카드 편집의 이미지 칸에 제목과 캐릭터를 가운데에 둔 1200×630 이미지를 넣을 수 있고, 없으면 가로 배경을, 그것도 없으면 세로 배경을 씁니다."
+  }
+}

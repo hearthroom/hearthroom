@@ -1,0 +1,303 @@
+{
+ "size": [
+  1024,
+  1536
+ ],
+ "nodes": [
+  {
+   "id": "hold",
+   "pivot": [
+    447.0,
+    79
+   ],
+   "rotate": {
+    "Dangle": 1
+   }
+  },
+  {
+   "id": "root",
+   "parent": "hold",
+   "pivot": [
+    459.0,
+    1481
+   ],
+   "moveY": {
+    "Jump": 1
+   },
+   "scaleY": {
+    "Squash": 1
+   }
+  },
+  {
+   "id": "body",
+   "parent": "root",
+   "pivot": [
+    454.0,
+    897
+   ],
+   "rotate": {
+    "BodyZ": 1
+   },
+   "scaleY": {
+    "Breath": 0.0
+   }
+  },
+  {
+   "id": "head",
+   "parent": "body",
+   "pivot": [
+    447.0,
+    529.2
+   ],
+   "rotate": {
+    "AngleZ": 1
+   },
+   "moveY": {
+    "Breath": -2
+   }
+  },
+  {
+   "id": "armR",
+   "parent": "body",
+   "pivot": [
+    323.3,
+    616.0
+   ],
+   "rotate": {
+    "ArmR": 1,
+    "Breath": -1
+   }
+  },
+  {
+   "id": "armR_lo",
+   "parent": "armR",
+   "pivot": [
+    268.6,
+    789.5
+   ],
+   "rotate": {
+    "ElbowR": 1
+   }
+  },
+  {
+   "id": "handR",
+   "parent": "armR_lo",
+   "pivot": [
+    177.0,
+    954.5
+   ],
+   "rotate": {
+    "WristR": 1
+   }
+  },
+  {
+   "id": "propR",
+   "parent": "handR",
+   "pivot": [
+    163.2,
+    978.1
+   ],
+   "rotate": {
+    "PropR": 1
+   }
+  },
+  {
+   "id": "armL",
+   "parent": "body",
+   "pivot": [
+    591.1,
+    616.0
+   ],
+   "rotate": {
+    "ArmL": 1,
+    "Breath": 1
+   }
+  },
+  {
+   "id": "armL_lo",
+   "parent": "armL",
+   "pivot": [
+    642.0,
+    789.5
+   ],
+   "rotate": {
+    "ElbowL": 1
+   }
+  },
+  {
+   "id": "handL",
+   "parent": "armL_lo",
+   "pivot": [
+    730.5,
+    954.5
+   ],
+   "rotate": {
+    "WristL": 1
+   }
+  },
+  {
+   "id": "propL",
+   "parent": "handL",
+   "pivot": [
+    743.6,
+    977.8
+   ],
+   "rotate": {
+    "PropL": 1
+   }
+  },
+  {
+   "id": "legR",
+   "parent": "root",
+   "pivot": [
+    361.8,
+    942.0
+   ],
+   "rotate": {
+    "LegR": 1
+   }
+  },
+  {
+   "id": "legR_lo",
+   "parent": "legR",
+   "pivot": [
+    391.1,
+    1119.5
+   ],
+   "rotate": {
+    "KneeR": 1
+   }
+  },
+  {
+   "id": "legL",
+   "parent": "root",
+   "pivot": [
+    538.6,
+    943.4
+   ],
+   "rotate": {
+    "LegL": 1
+   }
+  },
+  {
+   "id": "legL_lo",
+   "parent": "legL",
+   "pivot": [
+    524.7,
+    1119.5
+   ],
+   "rotate": {
+    "KneeL": 1
+   }
+  },
+  {
+   "id": "die",
+   "parent": "body",
+   "pivot": [
+    523.0,
+    728
+   ],
+   "rotate": {
+    "Die": 1
+   }
+  }
+ ],
+ "physics": [
+  {
+   "param": "Ponytail",
+   "drive": {
+    "AngleX": 1.5,
+    "AngleZ": -2,
+    "BodyZ": -3,
+    "Dangle": -1.4
+   },
+   "stiffness": 30,
+   "damping": 4,
+   "limit": 14
+  },
+  {
+   "param": "HairFront",
+   "drive": {
+    "AngleX": -0.4,
+    "AngleZ": -0.6
+   },
+   "stiffness": 60,
+   "damping": 7,
+   "limit": 4
+  },
+  {
+   "param": "HairBack",
+   "drive": {
+    "AngleZ": -1,
+    "BodyZ": -1.5,
+    "Dangle": -0.6
+   },
+   "stiffness": 40,
+   "damping": 5,
+   "limit": 6
+  },
+  {
+   "param": "Skirt",
+   "drive": {
+    "BodyZ": -2,
+    "Dangle": -0.8
+   },
+   "stiffness": 50,
+   "damping": 6,
+   "limit": 5
+  },
+  {
+   "param": "Ears",
+   "drive": {
+    "AngleX": 1.2,
+    "AngleZ": -2,
+    "Dangle": -1
+   },
+   "stiffness": 35,
+   "damping": 4,
+   "limit": 12
+  },
+  {
+   "param": "Tail",
+   "drive": {
+    "BodyZ": -4,
+    "Dangle": -1.5
+   },
+   "stiffness": 18,
+   "damping": 2.5,
+   "limit": 22
+  },
+  {
+   "param": "Die",
+   "drive": {
+    "BodyZ": -6,
+    "AngleZ": -2,
+    "Dangle": -2
+   },
+   "stiffness": 25,
+   "damping": 3,
+   "limit": 25
+  }
+ ],
+ "regions": [
+  "fronthair",
+  "backhair",
+  "ponytail",
+  "bow",
+  "clip",
+  "face",
+  "eyes",
+  "mouth",
+  "neck",
+  "torso",
+  "armR",
+  "armL",
+  "skirt",
+  "legs",
+  "die",
+  "hood",
+  "horns",
+  "tail",
+  "collar"
+ ]
+}

@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /auth/
+Disallow: /mine
+Disallow: /wallet
+Disallow: /create
+Sitemap: https://sukisuki.ai/sitemap.xml

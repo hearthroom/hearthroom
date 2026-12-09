@@ -1,0 +1,13 @@
+{
+  "tier": "feature",
+  "audience": "everyone",
+  "try": "/",
+  "draft": true,
+  "title": {
+    "zh-Hant": "「線路」清單可測速並切換網域，切換時也能保持登入。",
+    "zh-Hans": "“线路”列表支持测速和切换站点，切换时也能保持登录。",
+    "en": "Routes now lets you test connections and switch sites while staying signed in.",
+    "ja": "「ルート」で各サイトへの接続を計測し、ログインを保ったまま切り替えられます。",
+    "ko": "‘회선’에서 각 사이트의 연결을 측정하고 로그인 상태로 다른 회선을 선택할 수 있어요."
+  }
+}
