@@ -1,0 +1,5632 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Hearthroom Community API",
+    "version": "1",
+    "description": "Community browsing and member social features. Schemas describe the documented fields; responses may include additional fields."
+  },
+  "servers": [
+    {
+      "url": "https://hearthroom.club",
+      "description": "Hearthroom"
+    }
+  ],
+  "tags": [
+    {
+      "name": "Service"
+    },
+    {
+      "name": "Cards"
+    },
+    {
+      "name": "Authors"
+    },
+    {
+      "name": "Members"
+    },
+    {
+      "name": "Comments"
+    },
+    {
+      "name": "Library"
+    },
+    {
+      "name": "Notifications"
+    },
+    {
+      "name": "Updates"
+    }
+  ],
+  "paths": {
+    "/v1/health": {
+      "get": {
+        "tags": [
+          "Service"
+        ],
+        "summary": "Check service health",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "ok"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/cards": {
+      "get": {
+        "tags": [
+          "Cards"
+        ],
+        "summary": "Browse and search cards",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Card"
+                      }
+                    },
+                    "partial": {
+                      "type": "boolean"
+                    },
+                    "hasNext": {
+                      "type": "boolean"
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "offset": {
+                      "type": "integer"
+                    },
+                    "total": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "sort": {
+                      "type": "string"
+                    },
+                    "nextCursor": {
+                      "type": "string"
+                    },
+                    "previousCursor": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Current access unavailable or bounded candidate budget insufficient to prove a complete page."
+          }
+        },
+        "description": "Anonymous results exclude adult content. Authenticated visibility follows member settings. total may be null; use hasNext. Current policy is revalidated on cache hits. total may be null to avoid leaking filtered counts. Only verified visible results establish hasNext. Opaque cursors expire after one hour.",
+        "parameters": [
+          {
+            "name": "zone",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "zh",
+                "en",
+                "ja",
+                "ko",
+                "all"
+              ],
+              "default": "zh"
+            },
+            "description": "Content language filter."
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Display language; falls back to Accept-Language, then Chinese."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Search text."
+          },
+          {
+            "name": "fandom",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Fandom filter: a fandom key from the fandoms list, or a title in any language or spelling."
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "hot",
+                "top",
+                "new",
+                "random",
+                "relevance",
+                "day",
+                "week",
+                "month"
+              ],
+              "default": "hot"
+            },
+            "description": ""
+          },
+          {
+            "name": "period",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "week",
+                "month",
+                "quarter",
+                "year"
+              ]
+            },
+            "description": "Restrict listing age; overrides the sort window."
+          },
+          {
+            "name": "author",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Public author handle; ignores zone."
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            },
+            "description": "Repeat this parameter to require every selected tag group; at most 60 distinct tags.",
+            "style": "form",
+            "explode": true
+          },
+          {
+            "name": "hide",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated hidden category keys; selected tags take precedence."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 24
+            },
+            "description": "Entries per page."
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000,
+              "default": 0
+            },
+            "description": "Pagination offset."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 8192
+            },
+            "description": "Opaque nextCursor/previousCursor from this query and viewer context. Keep offset in sync. Reset both on filter or viewer changes."
+          }
+        ]
+      },
+      "post": {
+        "summary": "Submit a card for review",
+        "tags": [
+          "Cards"
+        ],
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "roleId": {
+                    "type": "string"
+                  },
+                  "operationId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "expectedPolicyRevision": {
+                    "type": "string",
+                    "minLength": 16,
+                    "maxLength": 128
+                  },
+                  "expectedApprovalRevision": {
+                    "type": "string",
+                    "minLength": 16,
+                    "maxLength": 128
+                  },
+                  "ratingAnswers": {
+                    "type": "object",
+                    "additionalProperties": true
+                  },
+                  "updateKind": {
+                    "type": "string",
+                    "enum": [
+                      "minor",
+                      "major"
+                    ],
+                    "default": "minor",
+                    "description": "minor is a silent content update. major explicitly requests notifications after the approved version becomes public."
+                  },
+                  "updateNote": {
+                    "type": "string",
+                    "maxLength": 500,
+                    "description": "Public changelog. Required with major: at least 10 non-White_Space Unicode code points, at most 500 code points in the whole normalized text. Normalize CRLF/CR to LF and trim Unicode White_Space. minor accepts only an empty note."
+                  }
+                },
+                "required": [
+                  "roleId",
+                  "ratingAnswers"
+                ],
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "updateKind": {
+                          "const": "major"
+                        }
+                      },
+                      "required": [
+                        "updateKind"
+                      ]
+                    },
+                    "then": {
+                      "required": [
+                        "updateNote"
+                      ],
+                      "properties": {
+                        "updateNote": {
+                          "minLength": 10
+                        }
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Existing card submission accepted. rating and ratingDescriptors describe the submitted questionnaire, not the currently published version. status remains the listing status; acceptance does not mean review approval. The public card keeps its previous rating until this submission is approved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Card"
+                }
+              }
+            }
+          },
+          "201": {
+            "description": "First card submission accepted. rating and ratingDescriptors describe the submitted questionnaire. Acceptance does not mean review approval; the public rating changes only after approval.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Card"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Actual author role.read required; mutations additionally require role.write."
+          },
+          "404": {
+            "description": "card_not_found or owned operation not found."
+          },
+          "409": {
+            "description": "visibility_operation_conflict, visibility_restricted, review_required or visibility_disabled. update_notification_cooldown includes nextMajorUpdateAt (UTC milliseconds)."
+          },
+          "503": {
+            "description": "Current authority unavailable or operation outcome unknown; read the original key before retrying."
+          },
+          "400": {
+            "description": "Invalid input, update type or changelog (major requires a previously published card), rating_required, review_length_insufficient, or preset_tag_required (public publication requires at least one preset tag display name from GET /v1/tags/catalog in roleTag).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                },
+                "examples": {
+                  "reviewLengthInsufficient": {
+                    "value": {
+                      "error": "review_length_insufficient",
+                      "detail": {
+                        "reviewLength": {
+                          "persona": 2000,
+                          "constantWorldbook": 1000,
+                          "total": 3000,
+                          "required": 3001,
+                          "remaining": 1,
+                          "eligible": false,
+                          "welcome": 100
+                        }
+                      }
+                    }
+                  },
+                  "presetTagRequired": {
+                    "value": {
+                      "error": "preset_tag_required",
+                      "detail": {
+                        "field": "roleTag",
+                        "hint": "Public publication requires at least one platform preset category or play-style tag in roleTag (custom tags do not count). Add a preset tag's display name from names (not its URL key); see GET /v1/tags/catalog.",
+                        "catalogEndpoint": "/v1/tags/catalog",
+                        "presets": [
+                          {
+                            "key": "roleplay",
+                            "group": "play",
+                            "names": {
+                              "zh-Hans": "角色扮演",
+                              "zh-Hant": "角色扮演",
+                              "en": "Roleplay",
+                              "ja": "ロールプレイ",
+                              "ko": "롤플레이"
+                            }
+                          }
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "description": "The optional policy/approval CAS pair must be supplied together and requires workVisibility enabled. New clients persist original operationId, intent and CAS. After unknown, read the original publication operation before retrying; never silently rebase. Legacy clients without CAS retain the existing protocol. Submission acceptance does not make a card public before approval. Updates default to silent. Explicit major intent and its changelog are part of operation identity; changing them requires a new operation after a definitive refusal. Notifications go once to the follower/favorite union only after publication, respecting notification settings. A work can publish a notification event once per 3 days; pending, rejected and withdrawn versions do not consume the interval. An unknown result must resume the same original intent.",
+        "x-review-length": {
+          "minimum": 3001,
+          "countedFields": [
+            "roleDetailDesc",
+            "worldbooks.entries.content"
+          ],
+          "entryFilter": {
+            "isConstant": true,
+            "isEnabled": true
+          },
+          "errorCode": "review_length_insufficient",
+          "errorDetail": "detail.reviewLength",
+          "checks": [
+            "draft",
+            "sealed"
+          ],
+          "retrospective": false
+        }
+      }
+    },
+    "/v1/cards/{id}": {
+      "get": {
+        "tags": [
+          "Cards"
+        ],
+        "summary": "Read a card",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Card"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Returns a listed card or an accessible direct-link preview. Additional preview fields may be present. A preview does not imply review approval.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Public card ID."
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Display language; falls back to Accept-Language, then Chinese."
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "0"
+              ]
+            },
+            "description": "Use 0 to avoid counting a card-detail view."
+          }
+        ]
+      }
+    },
+    "/v1/tags/catalog": {
+      "get": {
+        "tags": [
+          "Cards"
+        ],
+        "summary": "List platform preset category and play-style tags",
+        "description": "Returns the fixed catalog of preset category and play-style tags grouped by category. Public card publication requires at least one tag whose localized display name in names appears in the card's tags (custom tags do not count; store a display name from names, not the URL key).",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "groups",
+                    "items"
+                  ],
+                  "properties": {
+                    "groups": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "play",
+                          "setting",
+                          "character",
+                          "kink"
+                        ]
+                      }
+                    },
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "key",
+                          "group",
+                          "names"
+                        ],
+                        "properties": {
+                          "key": {
+                            "type": "string"
+                          },
+                          "group": {
+                            "type": "string"
+                          },
+                          "names": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/tags": {
+      "get": {
+        "tags": [
+          "Cards"
+        ],
+        "summary": "Find community tags",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "tag": {
+                            "type": "string"
+                          },
+                          "n": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "hasNext": {
+                      "type": "boolean"
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "offset": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "zone",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "zh",
+                "en",
+                "ja",
+                "ko",
+                "all"
+              ],
+              "default": "zh"
+            },
+            "description": "Content language filter."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Tag search text."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 60,
+              "default": 24
+            },
+            "description": ""
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000,
+              "default": 0
+            },
+            "description": "Pagination offset."
+          }
+        ]
+      }
+    },
+    "/v1/authors": {
+      "get": {
+        "tags": [
+          "Authors"
+        ],
+        "summary": "Browse authors",
+        "description": "Returns authors with registered cards visible to the caller.",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Author"
+                      }
+                    },
+                    "hasNext": {
+                      "type": "boolean"
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "offset": {
+                      "type": "integer"
+                    },
+                    "sort": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "nsfw",
+            "in": "query",
+            "required": false,
+            "schema": { "type": "string", "enum": ["1"] },
+            "description": "Requires the existing authenticated adult consent gate."
+          },
+          {
+            "name": "zone",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "zh",
+                "en",
+                "ja",
+                "ko",
+                "all"
+              ],
+              "default": "zh"
+            },
+            "description": "Content language filter."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Author search text."
+          },
+          {
+            "name": "sort",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "talk",
+                "cards",
+                "hot"
+              ],
+              "default": "talk"
+            },
+            "description": ""
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 24
+            },
+            "description": "Entries per page."
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000,
+              "default": 0
+            },
+            "description": "Pagination offset."
+          }
+        ]
+      }
+    },
+    "/v1/authors/{handle}": {
+      "get": {
+        "tags": [
+          "Authors"
+        ],
+        "summary": "Read an author profile",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuthorProfile"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Returns authors with registered cards visible to the caller.",
+        "parameters": [
+          {
+            "name": "handle",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Resource identifier."
+          }
+        ]
+      }
+    },
+    "/v1/me": {
+      "get": {
+        "tags": [
+          "Members"
+        ],
+        "summary": "Read your community profile",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Member"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/cards/{id}/comments": {
+      "get": {
+        "tags": [
+          "Comments"
+        ],
+        "summary": "Read top-level comments",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
+                      "type": "integer"
+                    },
+                    "comments": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Comment"
+                      }
+                    },
+                    "isRoleCreator": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Listed cards only. Includes up to three preview replies per comment. Optional authentication supplies viewer permissions and liked state.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Public card ID."
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 1
+            },
+            "description": "Page number; page size is 20."
+          }
+        ]
+      },
+      "post": {
+        "tags": [
+          "Comments"
+        ],
+        "summary": "Post a comment or reply",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "responses": {
+          "201": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "commentId": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Rate limit exceeded.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "At most six comments per member per minute. Replies must belong to the same card and thread.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Public card ID."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "content": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 500,
+                    "description": "Trimmed before validation; limit counts Unicode characters."
+                  },
+                  "rootId": {
+                    "type": "string",
+                    "description": "Top-level comment ID when replying."
+                  },
+                  "parentId": {
+                    "type": "string",
+                    "description": "Comment being replied to in that thread. For a reply to a top-level comment, parentId alone is sufficient."
+                  }
+                },
+                "required": [
+                  "content"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/cards/{id}/comments/count": {
+      "get": {
+        "tags": [
+          "Comments"
+        ],
+        "summary": "Count top-level comments",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "count": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Public card ID."
+          }
+        ]
+      }
+    },
+    "/v1/cards/{id}/comments/{rootId}/replies": {
+      "get": {
+        "tags": [
+          "Comments"
+        ],
+        "summary": "Read a comment thread",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "total": {
+                      "type": "integer"
+                    },
+                    "replies": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Comment"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Public card ID."
+          },
+          {
+            "name": "rootId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Resource identifier."
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 1
+            },
+            "description": "Page number; page size is 20."
+          }
+        ]
+      }
+    },
+    "/v1/cards/{id}/score": {
+      "get": {
+        "tags": [
+          "Comments"
+        ],
+        "summary": "Read a card's ratings",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardScore"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Public aggregates remain readable without sign-in. An authenticated viewer also receives their own private eligibility progress, or {unavailable:true} if it cannot be verified. Responses are private, no-store.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Public card ID."
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Comments"
+        ],
+        "summary": "Rate a card",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "score"
+                ],
+                "properties": {
+                  "score": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 5,
+                    "description": "Rating from 1 to 5 stars."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Success; no response body."
+          },
+          "400": {
+            "description": "Invalid input.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "One rating per member and card; rating again replaces the previous value. Authors cannot rate their own cards (`own_card`). `score` must be an integer from 1 to 5 (`score_invalid`). A new or changed rating requires at least 6 verified successful AI replies, or 3 successful replies and 500 net credits spent on the same work across saves. Regeneration of a turn counts once; failures and blank replies do not count. Insufficient play returns 403 `score_play_required` with private `eligibility` progress; unavailable verification returns 503 `score_eligibility_unavailable`. Existing scores remain and DELETE can withdraw them without this play requirement. Comments have no play requirement.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Public card ID."
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Comments"
+        ],
+        "summary": "Remove your rating",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success; no response body."
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Idempotent: removing a rating that does not exist succeeds.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Public card ID."
+          }
+        ]
+      }
+    },
+    "/v1/comments/{id}": {
+      "delete": {
+        "tags": [
+          "Comments"
+        ],
+        "summary": "Delete a comment",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success; no response body."
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Access denied.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Allowed for the comment author, card author or authorized moderator. Deleting a top-level comment also hides its replies.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Resource identifier."
+          }
+        ]
+      }
+    },
+    "/v1/comments/{id}/like": {
+      "put": {
+        "tags": [
+          "Comments"
+        ],
+        "summary": "Like a comment",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success; no response body."
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Idempotent: repeating the request does not add another vote.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Resource identifier."
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Comments"
+        ],
+        "summary": "Remove a comment like",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Success; no response body."
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Idempotent: repeating the request does not add another vote.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Resource identifier."
+          }
+        ]
+      }
+    },
+    "/v1/me/favorites/{target}": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "Read a favorite",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "target is the card's public id.",
+        "parameters": [
+          {
+            "name": "target",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Resource identifier."
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "Add a favorite",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "target is the card's public id.",
+        "parameters": [
+          {
+            "name": "target",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Resource identifier."
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "Remove a favorite",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "target is the card's public id.",
+        "parameters": [
+          {
+            "name": "target",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Resource identifier."
+          }
+        ]
+      }
+    },
+    "/v1/me/following/{target}": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "Read a follow",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "target is the author's public handle.",
+        "parameters": [
+          {
+            "name": "target",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Resource identifier."
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "Add a follow",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "target is the author's public handle.",
+        "parameters": [
+          {
+            "name": "target",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Resource identifier."
+          }
+        ]
+      },
+      "delete": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "Remove a follow",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MembershipState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "target is the author's public handle.",
+        "parameters": [
+          {
+            "name": "target",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Resource identifier."
+          }
+        ]
+      }
+    },
+    "/v1/me/favorites": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "List your favorite cards",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "oneOf": [
+                          {
+                            "$ref": "#/components/schemas/Card"
+                          },
+                          {
+                            "type": "object",
+                            "properties": {
+                              "unavailable": {
+                                "type": "boolean",
+                                "const": true
+                              },
+                              "bookmarkId": {
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "unavailable",
+                              "bookmarkId"
+                            ]
+                          }
+                        ]
+                      }
+                    },
+                    "hasNext": {
+                      "type": "boolean"
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "offset": {
+                      "type": "integer"
+                    },
+                    "total": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Returns up to 24 cards, filtered by your visibility and hidden-category settings. lang defaults to zh-Hant. Private bookmarks are retained as generic unavailable placeholders, without current private metadata. Only the owner can remove their bookmark. Reopening restores its original identity.",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000,
+              "default": 0
+            },
+            "description": "Pagination offset; page size is 24."
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Display language; defaults to zh-Hant."
+          }
+        ]
+      }
+    },
+    "/v1/me/cards": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "List your own cards",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "description": "Your cards on the connected service, one page at a time, with their community listing state and this week's submission quota. `filter=all` and `filter=unlisted` read your cards from the service (`q` is matched there); `filter=listed` reads the cards you have listed on this site. `q` searches card names and descriptions, case-insensitively, with Traditional and Simplified Chinese matching each other; surrounding spaces are ignored and only the first 100 characters are used. `total` counts every card matching the filter and keyword, so `ceil(total / pageSize)` is the number of pages. Responses are private and never shared-cached; add `fresh=1` right after changing a card to skip this site's short cache of the service list. When workVisibility is enabled, items contain owner-only current metadata. listed/registered means submission history, not merely an existing link-sharing row.",
+        "parameters": [
+          {
+            "name": "page",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 1
+            },
+            "description": "1-based page number."
+          },
+          {
+            "name": "pageSize",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 24
+            },
+            "description": "Cards per page."
+          },
+          {
+            "name": "filter",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "all",
+                "listed",
+                "unlisted"
+              ],
+              "default": "all"
+            },
+            "description": "Which cards: all of them, those listed on this site, or those not listed. `unlisted` is applied within the page read from the service."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 100
+            },
+            "description": "Keyword for card names and descriptions; Traditional and Simplified Chinese interchangeable. Empty = no keyword filter."
+          },
+          {
+            "name": "fresh",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            },
+            "description": "`1` skips this site's short cache of the service list."
+          },
+          {
+            "name": "X-Provider",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Which connected service the bearer token belongs to."
+          },
+          {
+            "name": "access",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "private",
+                "unlisted",
+                "public"
+              ]
+            },
+            "description": "Optional capability-gated access filter, applied before pagination to a bounded inventory of at most 200 sources. Disabled capability returns 409; over budget returns 503. Ordinary unfiltered inventory pagination has no 200-source limit."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyCardPage"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/feed": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "Read your followed-author feed",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "allOf": [
+                          {
+                            "$ref": "#/components/schemas/Card"
+                          },
+                          {
+                            "type": "object",
+                            "required": [
+                              "feedEvent"
+                            ],
+                            "properties": {
+                              "feedEvent": {
+                                "type": "object",
+                                "description": "The card's latest event. kind is new (at = when it was listed) or update (at = when the announced update went public; note is its changelog, empty when that version is adult content you have not enabled).",
+                                "required": [
+                                  "kind",
+                                  "at"
+                                ],
+                                "properties": {
+                                  "kind": {
+                                    "type": "string",
+                                    "enum": [
+                                      "new",
+                                      "update"
+                                    ]
+                                  },
+                                  "at": {
+                                    "type": "integer"
+                                  },
+                                  "note": {
+                                    "type": "string"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        ]
+                      }
+                    },
+                    "hasNext": {
+                      "type": "boolean"
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "offset": {
+                      "type": "integer"
+                    },
+                    "total": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "nextCursor": {
+                      "type": "string"
+                    },
+                    "previousCursor": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Current access unavailable or bounded candidate budget insufficient to prove a complete page."
+          }
+        },
+        "description": "Returns up to 24 public cards from creators you follow, ordered by each card's latest event, newest first: publication, or an update its creator chose to announce. Silent updates are not events. Filtered by your visibility and hidden-category settings. lang defaults to zh-Hant. Current policy is revalidated on cache hits. total may be null to avoid leaking filtered counts. Only verified visible results establish hasNext. Opaque cursors expire after one hour.",
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000,
+              "default": 0
+            },
+            "description": "Pagination offset; page size is 24."
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Display language; defaults to zh-Hant."
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 8192
+            },
+            "description": "Opaque nextCursor/previousCursor from this query and viewer context. Keep offset in sync. Reset both on filter or viewer changes."
+          }
+        ]
+      }
+    },
+    "/v1/me/following": {
+      "get": {
+        "tags": [
+          "Library"
+        ],
+        "summary": "List authors you follow",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "handle": {
+                            "type": "string",
+                            "description": "Public member handle."
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "avatar": {
+                            "type": "string"
+                          },
+                          "bio": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "hasNext": {
+                      "type": "boolean"
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "offset": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 100000,
+              "default": 0
+            },
+            "description": "Pagination offset; page size is 24."
+          }
+        ]
+      }
+    },
+    "/v1/me/community/notifications": {
+      "get": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Read your notifications",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Notification"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Latest 50 notifications, newest first. Expired review reminders use a generic destination.",
+        "parameters": [
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Display language; falls back to Accept-Language, then Chinese."
+          }
+        ]
+      }
+    },
+    "/v1/me/community/notifications/read": {
+      "post": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Mark a notification read",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Only a notification owned by the caller can be updated. A missing or unowned ID makes no change.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "description": "Notification ID from your own notification list."
+                  }
+                },
+                "required": [
+                  "id"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/community/notifications/read-all": {
+      "post": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Mark all notifications read",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Marks every unread notification of the caller read."
+      }
+    },
+    "/v1/me/community/notifications/summary": {
+      "get": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Count unread notifications",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Interface language to remember for Discord reminders."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "unread": {
+                      "type": "integer",
+                      "description": "Unread notifications."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Unread count for the header; also records the member interface language so Discord reminders use it."
+      }
+    },
+    "/v1/push/config": {
+      "get": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Read the browser push key",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "publicKey": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "VAPID public key to subscribe with, or null while push is off."
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "description": "Public. Browser push is off until the site is configured for it."
+      }
+    },
+    "/v1/me/push/subscription": {
+      "get": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Check a browser subscription",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "endpoint",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "The push endpoint this browser holds."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "subscribed": {
+                      "type": "boolean",
+                      "description": "Whether that endpoint is registered to the caller."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Tells a browser whether its current subscription still belongs to the signed-in member."
+      },
+      "put": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Register a browser subscription",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "endpoint",
+                  "keys"
+                ],
+                "properties": {
+                  "endpoint": {
+                    "type": "string",
+                    "description": "The https push endpoint the browser issued."
+                  },
+                  "keys": {
+                    "type": "object",
+                    "properties": {
+                      "p256dh": {
+                        "type": "string"
+                      },
+                      "auth": {
+                        "type": "string"
+                      }
+                    },
+                    "description": "The subscription keys exactly as the browser serialised them."
+                  },
+                  "locale": {
+                    "type": "string",
+                    "description": "Interface language for the pushed text: zh-Hant, zh-Hans, en, ja or ko."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Binds the browser subscription to the caller; an endpoint already registered to someone else moves to the caller."
+      },
+      "delete": {
+        "tags": [
+          "Notifications"
+        ],
+        "summary": "Remove a browser subscription",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "endpoint"
+                ],
+                "properties": {
+                  "endpoint": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        },
+        "description": "Stops pushes to that endpoint for the caller."
+      }
+    },
+    "/v1/fandoms": {
+      "get": {
+        "tags": [
+          "Cards"
+        ],
+        "summary": "List community fandoms",
+        "security": [],
+        "parameters": [
+          {
+            "name": "zone",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "zh",
+                "en",
+                "ja",
+                "ko",
+                "all"
+              ],
+              "default": "zh"
+            },
+            "description": "Content language filter."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Fandom search text."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 60,
+              "default": 24
+            },
+            "description": ""
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000,
+              "default": 0
+            },
+            "description": "Pagination offset."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "key": {
+                            "type": "string"
+                          },
+                          "fandom": {
+                            "type": "string"
+                          },
+                          "labels": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "string"
+                            }
+                          },
+                          "n": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "hasNext": {
+                      "type": "boolean"
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "offset": {
+                      "type": "integer"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/suggest": {
+      "get": {
+        "tags": [
+          "Cards"
+        ],
+        "summary": "Suggest search completions",
+        "security": [],
+        "parameters": [
+          {
+            "name": "zone",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "zh",
+                "en",
+                "ja",
+                "ko",
+                "all"
+              ],
+              "default": "zh"
+            },
+            "description": "Content language filter."
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Partial search text."
+          },
+          {
+            "name": "hide",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Comma-separated tag keys to exclude."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tags, fandoms and cards matching the text. Adult content is never included.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "tags": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "tag": {
+                            "type": "string"
+                          },
+                          "n": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "fandoms": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "key": {
+                            "type": "string"
+                          },
+                          "fandom": {
+                            "type": "string"
+                          },
+                          "labels": {
+                            "type": "object",
+                            "additionalProperties": {
+                              "type": "string"
+                            }
+                          },
+                          "n": {
+                            "type": "integer"
+                          }
+                        }
+                      }
+                    },
+                    "cards": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "num": {
+                            "type": "integer"
+                          },
+                          "name": {
+                            "type": "string"
+                          },
+                          "avatarUrl": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/fandom-lookup": {
+      "get": {
+        "tags": [
+          "Cards"
+        ],
+        "summary": "Look up fandom candidates",
+        "security": [],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Partial work title in any language."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matching works from Wikidata: id, label and a short description. Pass the id as fandomId when submitting.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "label": {
+                            "type": "string"
+                          },
+                          "description": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/updates": {
+      "get": {
+        "tags": [
+          "Updates"
+        ],
+        "summary": "List update notes",
+        "description": "Notes about changes that went live on the community site, newest first. Each note says what changed in one sentence and where to try it.",
+        "parameters": [
+          {
+            "name": "lang",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "zh-Hant",
+                "zh-Hans",
+                "en",
+                "ja",
+                "ko"
+              ]
+            },
+            "description": "Language of the note text."
+          },
+          {
+            "name": "view",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "enum": [
+                "summary",
+                "full"
+              ],
+              "default": "summary"
+            },
+            "description": "summary returns the last 14 days without descriptions; full returns every published note."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/UpdateItem"
+                      }
+                    },
+                    "stats": {
+                      "type": "object",
+                      "description": "Counts over the counting window.",
+                      "properties": {
+                        "features": {
+                          "type": "integer",
+                          "description": "Highlights and features that went live."
+                        },
+                        "fixes": {
+                          "type": "integer",
+                          "description": "Fixes that went live."
+                        },
+                        "days": {
+                          "type": "integer",
+                          "description": "Length of the counting window in days."
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/updates/state": {
+      "get": {
+        "tags": [
+          "Updates"
+        ],
+        "summary": "Read update read state",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "description": "Which update notes the member has seen, kept in sync across devices.",
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/UpdateState"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Saved read state, or null before the first save."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Updates"
+        ],
+        "summary": "Save update read state",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "description": "Merges with the stored state: times keep the later value and used entry points are combined.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateState"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "state": {
+                      "oneOf": [
+                        {
+                          "$ref": "#/components/schemas/UpdateState"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "description": "Saved read state, or null before the first save."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid input.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required or expired.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/providers": {
+      "get": {
+        "summary": "Read connected-service capabilities",
+        "tags": [
+          "Cards"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "providers": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string"
+                          },
+                          "name": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "capabilities": {
+                      "type": "object",
+                      "properties": {
+                        "workVisibility": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "description": "Only capabilities.workVisibility=true advertises the new author workflow; absence or any other value disables it."
+      }
+    },
+    "/v1/me/cards/{id}/visibility": {
+      "get": {
+        "summary": "Read owner visibility",
+        "tags": [
+          "Library"
+        ],
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": ""
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "workVisibility": {
+                      "$ref": "#/components/schemas/WorkVisibility"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Actual author role.read required; mutations additionally require role.write."
+          },
+          "404": {
+            "description": "card_not_found or owned operation not found."
+          },
+          "409": {
+            "description": "visibility_operation_conflict, visibility_restricted, review_required or visibility_disabled."
+          },
+          "503": {
+            "description": "Current authority unavailable or operation outcome unknown; read the original key before retrying."
+          }
+        },
+        "description": "Private, no-store, primary D1 read with bookmark. Always validates actual source ownership and role.read. No enrollment or new command on GET."
+      },
+      "post": {
+        "summary": "Change visibility or cancel a pending submission",
+        "tags": [
+          "Library"
+        ],
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": ""
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "operation": {
+                      "$ref": "#/components/schemas/AuthorOperation"
+                    },
+                    "workVisibility": {
+                      "$ref": "#/components/schemas/WorkVisibility"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid command or preset_tag_required when restoring public access for a version without any preset tag from GET /v1/tags/catalog."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Actual author role.read required; mutations additionally require role.write."
+          },
+          "404": {
+            "description": "card_not_found or owned operation not found."
+          },
+          "409": {
+            "description": "visibility_operation_conflict, visibility_restricted, review_required or visibility_disabled. card_reward_public_locked includes publicUntil, publicDays and requiredCredits; private and unlisted options remain unavailable until the deadline."
+          },
+          "503": {
+            "description": "Current authority unavailable or operation outcome unknown; read the original key before retrying."
+          },
+          "202": {
+            "description": "Accepted; read original operation until resolved.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "operation": {
+                      "$ref": "#/components/schemas/AuthorOperation"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "description": "Requires the advertised capability, actual author role.read/role.write, and original policy/approval CAS. Default action is set_access. cancel_review must omit targetAccess. First private/link sharing creates stable identity without a review, quota usage or reward. Restoring public requires unchanged approved content. Unknown results remain pending; read original operation before retrying. Same key and different intent conflicts.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VisibilityCommand"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/cards/{id}/visibility/operations/{operationId}": {
+      "get": {
+        "summary": "Read original visibility operation",
+        "tags": [
+          "Library"
+        ],
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": ""
+          },
+          {
+            "name": "operationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": ""
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "workVisibility": {
+                      "$ref": "#/components/schemas/WorkVisibility"
+                    },
+                    "operation": {
+                      "$ref": "#/components/schemas/AuthorOperation"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Actual author role.read required; mutations additionally require role.write."
+          },
+          "404": {
+            "description": "visibility_operation_not_found is distinct from card_not_found. Only an explicit missing original key plus matching original CAS and available action permits same-key/same-intent continuation; never replace CAS after unknown."
+          },
+          "409": {
+            "description": "visibility_operation_conflict, visibility_restricted, review_required or visibility_disabled."
+          },
+          "503": {
+            "description": "Current authority unavailable or operation outcome unknown; read the original key before retrying."
+          },
+          "202": {
+            "description": "Accepted; aggregate not complete.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "workVisibility": {
+                      "$ref": "#/components/schemas/WorkVisibility"
+                    },
+                    "operation": {
+                      "$ref": "#/components/schemas/AuthorOperation"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "description": "Private, no-store, primary D1 read with bookmark. Always validates actual source ownership and role.read. No enrollment or new command on GET. Pending returns 202; conflict returns 409."
+      }
+    },
+    "/v1/me/cards/{id}/publication/operations/{operationId}": {
+      "get": {
+        "summary": "Read original publication operation",
+        "tags": [
+          "Library"
+        ],
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": ""
+          },
+          {
+            "name": "operationId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": ""
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "workVisibility": {
+                      "$ref": "#/components/schemas/WorkVisibility"
+                    },
+                    "operation": {
+                      "$ref": "#/components/schemas/AuthorOperation"
+                    },
+                    "card": {
+                      "$ref": "#/components/schemas/Card"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Actual author role.read required; mutations additionally require role.write."
+          },
+          "404": {
+            "description": "publication_operation_not_found with latest workVisibility is distinct from card_not_found. Only an explicit missing original key plus matching original CAS and available action permits same-key/same-intent continuation; never replace CAS after unknown."
+          },
+          "409": {
+            "description": "visibility_operation_conflict, visibility_restricted, review_required or visibility_disabled."
+          },
+          "503": {
+            "description": "Current authority unavailable or operation outcome unknown; read the original key before retrying."
+          }
+        },
+        "description": "Private, no-store, primary D1 read with bookmark. Always validates actual source ownership and role.read. No enrollment or new command on GET. Publication complete means submission accepted, not public access."
+      }
+    },
+    "/v1/me/cards/{id}/delete": {
+      "post": {
+        "summary": "Delete an owned card and confirm any reward return",
+        "tags": [
+          "Library"
+        ],
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": ""
+          }
+        ],
+        "description": "Persists the authenticated author's explicit recovery amount before contacting the service. An unknown reply keeps that original intent; read it with GET and retry with the same amount. Confirmed deletion is saved before local cleanup, and completion and listing withdrawal commit together. Rejections and unknown outcomes do not withdraw a still-existing card.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "rewardRecoveryCredits": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "Actual amount read from the owner visibility projection and explicitly confirmed by the author; use zero without an active obligation."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Deletion confirmed, with any full reward recovery, and local listing withdrawn."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Actual author role.write required."
+          },
+          "404": {
+            "description": "card_not_found."
+          },
+          "409": {
+            "description": "card_reward_recovery_required or card_reward_recovery_insufficient. No deletion or partial recovery occurs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "string"
+                    },
+                    "publicUntil": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Exact end of the public retention obligation. Display in the reader's timezone."
+                    },
+                    "publicDays": {
+                      "type": "integer",
+                      "description": "Saved retention duration of the award."
+                    },
+                    "requiredCredits": {
+                      "type": "integer",
+                      "format": "int64",
+                      "description": "Actual reward amount that must be recovered before author deletion."
+                    },
+                    "availableCredits": {
+                      "type": "integer",
+                      "format": "int64",
+                      "description": "Eligible unexpired and unreserved credits available at the failed recovery attempt."
+                    },
+                    "shortfallCredits": {
+                      "type": "integer",
+                      "format": "int64",
+                      "description": "Additional eligible credits needed for full recovery."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Authority unavailable or outcome unconfirmed; the local listing is preserved."
+          }
+        }
+      },
+      "get": {
+        "summary": "Read an owned pending or completed deletion",
+        "tags": [
+          "Library"
+        ],
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": ""
+          }
+        ],
+        "description": "Private, no-store read of this member's durable deletion consent. Read this before fetching a source that may already have been deleted. A rejected operation returns deletion:null; pending and confirmed operations retain their original amount for safe completion.",
+        "responses": {
+          "200": {
+            "description": "The member-owned deletion state or null.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "deletion": {
+                      "oneOf": [
+                        {
+                          "type": "null"
+                        },
+                        {
+                          "type": "object",
+                          "required": [
+                            "sourceRoleId",
+                            "rewardRecoveryCredits",
+                            "state"
+                          ],
+                          "properties": {
+                            "sourceRoleId": {
+                              "type": "string"
+                            },
+                            "rewardRecoveryCredits": {
+                              "type": "integer",
+                              "minimum": 0
+                            },
+                            "state": {
+                              "type": "string",
+                              "enum": [
+                                "pending",
+                                "confirmed",
+                                "complete"
+                              ]
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "The source card belongs to another author."
+          }
+        }
+      }
+    },
+    "/v1/cards/{id}/versions": {
+      "get": {
+        "summary": "Read published version history",
+        "tags": [
+          "Cards"
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "page",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 1
+            }
+          },
+          {
+            "name": "target",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "maxLength": 128
+            },
+            "description": "Return this same-card published revision as target even when it is outside the requested page; null if absent or not visible."
+          },
+          {
+            "name": "nsfw",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "enum": [
+                1
+              ]
+            },
+            "description": "Requires the existing authenticated adult consent gate."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Twenty visible published records per page, newest first. No drafts or private configuration data.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "page",
+                    "hasMore"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "maxItems": 20,
+                      "items": {
+                        "$ref": "#/components/schemas/CardVersion"
+                      }
+                    },
+                    "page": {
+                      "type": "integer"
+                    },
+                    "hasMore": {
+                      "type": "boolean"
+                    },
+                    "target": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/CardVersion"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Adult content gate not satisfied."
+          },
+          "404": {
+            "description": "Card not currently reachable."
+          },
+          "503": {
+            "description": "Current authority unavailable; fail closed."
+          }
+        },
+        "description": "Current card access and individual historical adult ratings apply. Cache-Control is private, no-store. Timestamps labelled review are approval dates, not asserted exact publication instants; unknown is null, never created_at. target uses the same visibility checks and does not scan client-side pages."
+      }
+    },
+    "/v1/cards/{id}/leaderboard": {
+      "get": {
+        "tags": [
+          "Rankings"
+        ],
+        "operationId": "cardSpendLeaderboard",
+        "summary": "Read the lifetime conversation ranking",
+        "description": "Ranks actual net ordinary and Agent conversation-turn debits across all credit sources, with no publication-date cutoff. The original card, unpublished working drafts and every version of the same work share one ranking. Authors, test accounts, review trials, memory processing and suggested replies are excluded. A card that can be read without signing in can be ranked without a bearer; a private card requires a valid bearer from a player who can open it, and a bearer that is sent but invalid is rejected rather than treated as anonymous. Anonymous rows contain rank, credits, anonymous and isSelf only; no nickname, avatar, profile link or public account number. A valid bearer also adds the viewer rank and privacy settings. Exact whole-credit amounts are decimal strings. Identity projections are read from the primary database and never cached.",
+        "security": [
+          {},
+          {
+            "memberToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 1000000,
+              "default": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current result; responses are private, no-store.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "list",
+                    "self",
+                    "total",
+                    "offset",
+                    "nextOffset",
+                    "selfState"
+                  ],
+                  "properties": {
+                    "list": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "required": [
+                          "rank",
+                          "credits",
+                          "anonymous",
+                          "isSelf"
+                        ],
+                        "properties": {
+                          "rank": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "credits": {
+                            "type": "string",
+                            "pattern": "^[1-9][0-9]*$"
+                          },
+                          "anonymous": {
+                            "type": "boolean"
+                          },
+                          "isSelf": {
+                            "type": "boolean"
+                          },
+                          "accountNumId": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "nickname": {
+                            "type": "string"
+                          },
+                          "avatarUrl": {
+                            "type": "string"
+                          },
+                          "handle": {
+                            "type": "string"
+                          }
+                        }
+                      }
+                    },
+                    "self": {
+                      "oneOf": [
+                        {
+                          "type": "object",
+                          "required": [
+                            "rank",
+                            "credits",
+                            "anonymous",
+                            "isSelf"
+                          ],
+                          "properties": {
+                            "rank": {
+                              "type": "integer",
+                              "minimum": 1
+                            },
+                            "credits": {
+                              "type": "string",
+                              "pattern": "^[1-9][0-9]*$"
+                            },
+                            "anonymous": {
+                              "type": "boolean"
+                            },
+                            "isSelf": {
+                              "type": "boolean"
+                            },
+                            "accountNumId": {
+                              "type": "integer",
+                              "minimum": 1
+                            },
+                            "nickname": {
+                              "type": "string"
+                            },
+                            "avatarUrl": {
+                              "type": "string"
+                            },
+                            "handle": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "total": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "offset": {
+                      "type": "integer"
+                    },
+                    "nextOffset": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "selfState": {
+                      "type": "string",
+                      "enum": [
+                        "guest",
+                        "ranked",
+                        "unranked",
+                        "author",
+                        "test"
+                      ]
+                    },
+                    "updatedAt": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "authorCredits": {
+                      "type": "string",
+                      "pattern": "^(0|[1-9][0-9]*)$",
+                      "description": "Present only when selfState is author: the author’s own spend on this card, measured like player totals. It is not ranked and does not change ranks or the count."
+                    },
+                    "privacy": {
+                      "type": "object",
+                      "required": [
+                        "anonymous",
+                        "mode",
+                        "revision"
+                      ],
+                      "properties": {
+                        "anonymous": {
+                          "type": "boolean",
+                          "description": "Site-wide default, initially false."
+                        },
+                        "mode": {
+                          "type": "string",
+                          "enum": [
+                            "inherit",
+                            "anonymous",
+                            "public"
+                          ],
+                          "description": "This card’s override; inherit follows future site-default changes."
+                        },
+                        "revision": {
+                          "type": "integer",
+                          "minimum": 0
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Card is not currently accessible"
+          },
+          "503": {
+            "description": "Ranking could not be confirmed; do not infer an empty ranking or default privacy."
+          }
+        }
+      }
+    },
+    "/v1/me/leaderboard-privacy": {
+      "get": {
+        "tags": [
+          "Rankings"
+        ],
+        "operationId": "myLeaderboardPrivacy",
+        "summary": "Read ranking privacy",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "cardId",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current result; responses are private, no-store.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "anonymous",
+                    "mode",
+                    "revision"
+                  ],
+                  "properties": {
+                    "anonymous": {
+                      "type": "boolean",
+                      "description": "Site-wide default, initially false."
+                    },
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "inherit",
+                        "anonymous",
+                        "public"
+                      ],
+                      "description": "This card’s override; inherit follows future site-default changes."
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "tags": [
+          "Rankings"
+        ],
+        "operationId": "saveLeaderboardPrivacy",
+        "summary": "Atomically save site-wide and card-specific ranking privacy settings",
+        "description": "Only the authenticated member’s settings are updated. A card-specific choice survives site-default changes and published card revisions. Settings apply to past rankings. Changing from anonymous to showing a nickname and avatar requires confirmed=true. The revision is an optimistic concurrency check: a conflict commits none of the request. The requestId is an idempotency key; replaying the same payload returns its durable receipt, while a different payload using that key conflicts. After a lost response, query the operation receipt and, if necessary, retry the identical operation; do not send a new requestId while the result is unknown.",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "requestId",
+                  "revision",
+                  "anonymous"
+                ],
+                "properties": {
+                  "requestId": {
+                    "type": "string",
+                    "format": "uuid"
+                  },
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "anonymous": {
+                    "type": "boolean"
+                  },
+                  "cardId": {
+                    "type": "string"
+                  },
+                  "mode": {
+                    "type": "string",
+                    "enum": [
+                      "inherit",
+                      "anonymous",
+                      "public"
+                    ]
+                  },
+                  "confirmed": {
+                    "type": "boolean"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Current result; responses are private, no-store.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "anonymous",
+                    "mode",
+                    "revision"
+                  ],
+                  "properties": {
+                    "anonymous": {
+                      "type": "boolean",
+                      "description": "Site-wide default, initially false."
+                    },
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "inherit",
+                        "anonymous",
+                        "public"
+                      ],
+                      "description": "This card’s override; inherit follows future site-default changes."
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "privacy_conflict, privacy_request_conflict or privacy_confirmation_required. No new save is committed."
+          }
+        }
+      }
+    },
+    "/v1/me/leaderboard-privacy/operations/{requestId}": {
+      "get": {
+        "tags": [
+          "Rankings"
+        ],
+        "operationId": "leaderboardPrivacyOperation",
+        "summary": "Read a committed privacy save receipt",
+        "description": "Owner-scoped durable receipt. A 404 means no receipt was observed at this instant; it does not prove that an in-flight request cannot commit. A receipt reflects that operation, so reread current preferences after recovery when other devices may have saved later.",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "requestId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current result; responses are private, no-store.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "anonymous",
+                    "mode",
+                    "revision"
+                  ],
+                  "properties": {
+                    "anonymous": {
+                      "type": "boolean",
+                      "description": "Site-wide default, initially false."
+                    },
+                    "mode": {
+                      "type": "string",
+                      "enum": [
+                        "inherit",
+                        "anonymous",
+                        "public"
+                      ],
+                      "description": "This card’s override; inherit follows future site-default changes."
+                    },
+                    "revision": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Receipt has not been observed."
+          }
+        }
+      }
+    },
+    "/v1/cards/{id}/honors": {
+      "get": {
+        "tags": [
+          "Cards"
+        ],
+        "summary": "Read permanent card honors",
+        "description": "Uses the same card visibility and adult-content permissions as card detail. Returns complete settled history, newest award first; never provisional positions.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/RankHonor"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Adult-content permission required."
+          },
+          "404": {
+            "description": "Card unavailable."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "memberToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Current access token from an authorized Hearthroom sign-in. Cookie authentication alone is not accepted by these endpoints."
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "error"
+        ]
+      },
+      "Card": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Public card ID. Use this for card detail, comments and favorites."
+          },
+          "num": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "names": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "summaries": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "zone": {
+            "type": "string"
+          },
+          "rating": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "G",
+              "P",
+              "PG12",
+              "PG15",
+              "R",
+              null
+            ]
+          },
+          "ratingDescriptors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "featured": {
+            "type": "boolean"
+          },
+          "avatarUrl": {
+            "type": "string"
+          },
+          "backgroundUrl": {
+            "type": "string"
+          },
+          "slug": {
+            "type": "string"
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "author": {
+            "type": "object",
+            "properties": {
+              "handle": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "name": {
+                "type": "string"
+              },
+              "avatar": {
+                "type": "string"
+              },
+              "tips": {
+                "type": "array",
+                "description": "Only included when reading a single card.",
+                "items": {
+                  "$ref": "#/components/schemas/TipLink"
+                }
+              }
+            }
+          },
+          "talkNum": {
+            "type": "integer"
+          },
+          "followNum": {
+            "type": "integer"
+          },
+          "heat": {
+            "type": "integer",
+            "description": "Popularity of this card, summed across all published versions. Each paid use by someone other than the author adds heat, weighted by the model's price and never less than the credits charged. Heat only increases. Refreshed about every 10 minutes."
+          },
+          "favoriteCount": {
+            "type": "integer"
+          },
+          "trending": {
+            "type": "number"
+          },
+          "registeredAt": {
+            "type": "integer",
+            "description": "Unix milliseconds."
+          },
+          "syncedAt": {
+            "type": "integer",
+            "description": "Unix milliseconds."
+          },
+          "fandom": {
+            "type": "string"
+          },
+          "fandomKey": {
+            "type": "string"
+          },
+          "fandomLabels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "canInteract": {
+            "type": "boolean"
+          },
+          "listed": {
+            "type": "boolean"
+          },
+          "updateKind": {
+            "type": "string",
+            "enum": [
+              "minor",
+              "major"
+            ]
+          },
+          "updateNote": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Current approved-version changelog; empty for a silent version."
+          },
+          "honors": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+              "$ref": "#/components/schemas/RankHonorMark"
+            },
+            "description": "Settled honors only, one best band per day/week/month window. Clean wins equal-band ties."
+          }
+        }
+      },
+      "Author": {
+        "type": "object",
+        "properties": {
+          "handle": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "avatar": {
+            "type": "string"
+          },
+          "cardCount": {
+            "type": "integer"
+          },
+          "talkTotal": {
+            "type": "integer"
+          },
+          "trending": {
+            "type": "number"
+          },
+          "joinedAt": {
+            "type": "integer",
+            "description": "Unix milliseconds."
+          }
+        }
+      },
+      "AuthorProfile": {
+        "type": "object",
+        "properties": {
+          "handle": {
+            "type": "string",
+            "description": "Public member handle."
+          },
+          "name": {
+            "type": "string"
+          },
+          "avatar": {
+            "type": "string"
+          },
+          "bio": {
+            "type": "string"
+          },
+          "cardCount": {
+            "type": "integer"
+          },
+          "talkTotal": {
+            "type": "integer"
+          },
+          "joinedAt": {
+            "type": "integer",
+            "description": "Unix milliseconds."
+          },
+          "tips": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TipLink"
+            }
+          },
+          "cover": {
+            "type": "string",
+            "description": "Profile cover scene id; empty means the default scene."
+          }
+        }
+      },
+      "Comment": {
+        "type": "object",
+        "properties": {
+          "commentId": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "parentId": {
+            "type": "string"
+          },
+          "rootId": {
+            "type": "string"
+          },
+          "replyToNickName": {
+            "type": "string"
+          },
+          "likeCount": {
+            "type": "integer"
+          },
+          "replyCount": {
+            "type": "integer"
+          },
+          "createTime": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "accountNickName": {
+            "type": "string"
+          },
+          "accountAvatar": {
+            "type": "string"
+          },
+          "handle": {
+            "type": "string",
+            "description": "Public member handle."
+          },
+          "isLiked": {
+            "type": "boolean"
+          },
+          "isOwner": {
+            "type": "boolean"
+          },
+          "isCreator": {
+            "type": "boolean"
+          },
+          "canDelete": {
+            "type": "boolean"
+          },
+          "replies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Comment"
+            }
+          },
+          "score": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 5,
+            "description": "The commenter's rating of this card; null when the commenter has not rated it."
+          }
+        }
+      },
+      "Notification": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "review_result, comment_reply, comment_like, followed_work, registration_pack, review_reminder or review_reminder_expired."
+          },
+          "path": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "integer",
+            "description": "Unix milliseconds."
+          },
+          "read_at": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Unix milliseconds, or null when unread."
+          },
+          "actor": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "handle": {
+                "type": "string",
+                "description": "Public member handle."
+              },
+              "name": {
+                "type": "string",
+                "description": "Display name, or the handle when none is set."
+              }
+            },
+            "description": "Who did it, when the event has a person behind it."
+          },
+          "card": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer",
+                "description": "Card number."
+              },
+              "name": {
+                "type": "string",
+                "description": "Card name in the requested language."
+              }
+            },
+            "description": "The card involved."
+          },
+          "extra": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "Kind-specific detail: review verdict (status), first review or update (kind: first or re), reviewer's note on a rejection (note), new work or update (event: new or update), like count (count), comment id (comment), listings granted (granted)."
+          }
+        }
+      },
+      "Member": {
+        "type": "object",
+        "properties": {
+          "handle": {
+            "type": "string",
+            "description": "Public member handle."
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "avatarUrl": {
+            "type": "string"
+          },
+          "bio": {
+            "type": "string"
+          },
+          "memberSince": {
+            "type": "integer",
+            "description": "Unix milliseconds."
+          },
+          "showNsfw": {
+            "type": "boolean"
+          },
+          "ageVerified": {
+            "type": "boolean"
+          },
+          "hiddenTags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reviewer": {
+            "type": "boolean"
+          },
+          "tipLinks": {
+            "type": "array",
+            "description": "The author's tip page URLs, in canonical form.",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cover": {
+            "type": "string",
+            "description": "Profile cover scene id from the built-in catalog (shared/profile-covers.ts); empty means the default scene."
+          },
+          "showStats": {
+            "type": "boolean",
+            "description": "Whether the member's own profile shows works, chats, followers and following. Off by default."
+          },
+          "followers": {
+            "type": "integer",
+            "description": "Members following this member."
+          },
+          "following": {
+            "type": "integer",
+            "description": "Authors this member follows."
+          }
+        }
+      },
+      "MembershipState": {
+        "type": "object",
+        "properties": {
+          "active": {
+            "type": "boolean"
+          },
+          "count": {
+            "type": "integer",
+            "description": "Present for favorites; total favorites for the card."
+          }
+        },
+        "required": [
+          "active"
+        ]
+      },
+      "MyCard": {
+        "type": "object",
+        "required": [
+          "roleId",
+          "zone",
+          "name",
+          "summary",
+          "avatarUrl",
+          "visibility",
+          "talkNum",
+          "registered",
+          "num",
+          "detailId",
+          "provider"
+        ],
+        "properties": {
+          "roleId": {
+            "type": "string",
+            "description": "Card id on the connected service."
+          },
+          "num": {
+            "type": "integer",
+            "description": "This site's card number."
+          },
+          "detailId": {
+            "type": "string",
+            "description": "Id for this site's card page (`/cards/{detailId}`)."
+          },
+          "provider": {
+            "type": "string"
+          },
+          "workId": {
+            "type": "string",
+            "description": "The work this card belongs to, when it has one."
+          },
+          "sourceProvider": {
+            "type": "string",
+            "description": "Service holding the work's original, when different."
+          },
+          "sourceRoleId": {
+            "type": "string"
+          },
+          "zone": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "avatarUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "backgroundUrl": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "visibility": {
+            "type": "string",
+            "description": "Visibility on the service; empty for `filter=listed`."
+          },
+          "talkNum": {
+            "type": "integer"
+          },
+          "registered": {
+            "type": "boolean",
+            "description": "Whether the card is submitted to or listed on this site."
+          },
+          "status": {
+            "type": "string",
+            "description": "Review state on this site; only when registered."
+          },
+          "updateStatus": {
+            "type": "string",
+            "description": "Review state of a pending update to a listed card."
+          },
+          "note": {
+            "type": "string",
+            "description": "The latest rejection note."
+          },
+          "rating": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "G",
+              "P",
+              "PG12",
+              "PG15",
+              "R",
+              null
+            ],
+            "description": "The rating you declared; only when registered."
+          },
+          "draftChanged": {
+            "type": "boolean",
+            "description": "Present and true when the card is published but its draft has edits that have not been submitted for review: the draft's content version differs from the approved one. Edits to the Lorebook or presentation rules alone are not detected."
+          },
+          "workVisibility": {
+            "$ref": "#/components/schemas/WorkVisibility"
+          }
+        }
+      },
+      "MyCardPage": {
+        "type": "object",
+        "required": [
+          "items",
+          "total",
+          "registeredTotal",
+          "quota",
+          "page",
+          "pageSize",
+          "hasNext"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MyCard"
+            }
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Cards matching the filter and keyword across all pages."
+          },
+          "registeredTotal": {
+            "type": "integer",
+            "description": "How many of your cards are submitted to or listed on this site, overall."
+          },
+          "quota": {
+            "type": "object",
+            "required": [
+              "limit",
+              "used",
+              "weekStart",
+              "weekEnd"
+            ],
+            "properties": {
+              "limit": {
+                "type": "integer"
+              },
+              "used": {
+                "type": "integer"
+              },
+              "weekStart": {
+                "type": "integer",
+                "description": "Milliseconds; UTC Monday."
+              },
+              "weekEnd": {
+                "type": "integer",
+                "description": "Milliseconds; the next UTC Monday."
+              }
+            }
+          },
+          "page": {
+            "type": "integer"
+          },
+          "pageSize": {
+            "type": "integer"
+          },
+          "hasNext": {
+            "type": "boolean"
+          }
+        }
+      },
+      "UpdateItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable note identifier; also the anchor on the updates page."
+          },
+          "tier": {
+            "type": "string",
+            "enum": [
+              "highlight",
+              "feature",
+              "fix"
+            ],
+            "description": "How prominent the change is."
+          },
+          "audience": {
+            "type": "string",
+            "enum": [
+              "everyone",
+              "authors"
+            ],
+            "description": "Who the change is for."
+          },
+          "liveAt": {
+            "type": "integer",
+            "description": "When the note first went live, in milliseconds."
+          },
+          "announcedAt": {
+            "type": "integer",
+            "description": "When the note was last announced, in milliseconds."
+          },
+          "title": {
+            "type": "string",
+            "description": "One-sentence title in the requested language."
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Optional one-sentence description; null in the summary view."
+          },
+          "try": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Site path where the change can be tried."
+          },
+          "spotlight": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Interface entry points marked as new."
+          }
+        }
+      },
+      "UpdateState": {
+        "type": "object",
+        "properties": {
+          "seenThrough": {
+            "type": "integer",
+            "description": "Notes announced at or before this time count as seen."
+          },
+          "stripClosedAt": {
+            "type": "integer",
+            "description": "When the home update hint was last closed or followed."
+          },
+          "stripDays": {
+            "type": "integer",
+            "description": "Days the home update hint has shown without being used."
+          },
+          "stripDay": {
+            "type": "string",
+            "description": "Local date of the last counted day, as YYYY-MM-DD."
+          },
+          "spotlights": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Entry points the member has already used."
+          }
+        }
+      },
+      "CardScore": {
+        "type": "object",
+        "properties": {
+          "average": {
+            "type": [
+              "number",
+              "null"
+            ],
+            "description": "Average rating rounded to one decimal place; null when nobody has rated the card."
+          },
+          "count": {
+            "type": "integer"
+          },
+          "sufficient": {
+            "type": "boolean"
+          },
+          "histogram": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "minItems": 5,
+            "maxItems": 5,
+            "description": "Number of ratings for 1 to 5 stars, in that order."
+          },
+          "mine": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 5,
+            "description": "The viewer's own rating; null for guests or when the viewer has not rated the card."
+          },
+          "eligibility": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScoreEligibility"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "unavailable"
+                ],
+                "properties": {
+                  "unavailable": {
+                    "const": true
+                  }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "TipLink": {
+        "type": "object",
+        "description": "An author's tip page on an external platform; the reader pays there.",
+        "properties": {
+          "platform": {
+            "type": "string",
+            "enum": [
+              "fanbox",
+              "onlyfans",
+              "patreon",
+              "fantia",
+              "kofi",
+              "buymeacoffee",
+              "subscribestar"
+            ]
+          },
+          "handle": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "WorkVisibility": {
+        "type": "object",
+        "properties": {
+          "access": {
+            "type": "string",
+            "enum": [
+              "private",
+              "unlisted",
+              "public"
+            ]
+          },
+          "effectiveAccess": {
+            "type": "string",
+            "enum": [
+              "owner",
+              "link",
+              "public",
+              "denied",
+              "unavailable"
+            ]
+          },
+          "review": {
+            "type": "string",
+            "enum": [
+              "none",
+              "pending",
+              "rejected",
+              "needs_review",
+              "revoked"
+            ]
+          },
+          "update": {
+            "type": "string",
+            "enum": [
+              "none",
+              "pending",
+              "rejected"
+            ]
+          },
+          "everPublic": {
+            "type": "boolean"
+          },
+          "revisionState": {
+            "type": "string",
+            "enum": [
+              "same",
+              "changed",
+              "unknown"
+            ]
+          },
+          "restorable": {
+            "type": "boolean"
+          },
+          "restoreReason": {
+            "type": "string",
+            "enum": [
+              "none",
+              "no_approval",
+              "content_changed",
+              "revision_unknown",
+              "restricted",
+              "unavailable"
+            ]
+          },
+          "draftChanged": {
+            "type": "boolean"
+          },
+          "restriction": {
+            "type": "string",
+            "enum": [
+              "none",
+              "delisted",
+              "suspended",
+              "takedown"
+            ]
+          },
+          "reviewNote": {
+            "type": "string"
+          },
+          "restrictionNote": {
+            "type": "string"
+          },
+          "policyRevision": {
+            "type": "string"
+          },
+          "approvalRevision": {
+            "type": "string"
+          },
+          "actions": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "set_private",
+                "set_unlisted",
+                "restore_public",
+                "submit_review",
+                "submit_update",
+                "cancel_review"
+              ]
+            }
+          },
+          "syncState": {
+            "type": "string",
+            "enum": [
+              "complete",
+              "changing",
+              "unavailable"
+            ]
+          },
+          "rewardRetention": {
+            "$ref": "#/components/schemas/RewardRetention"
+          },
+          "nextMajorUpdateAt": {
+            "type": "integer",
+            "description": "Earliest next notified-update time (UTC ms), zero if no previous notified update. Private author readback."
+          }
+        },
+        "required": [
+          "access",
+          "effectiveAccess",
+          "review",
+          "update",
+          "everPublic",
+          "revisionState",
+          "restorable",
+          "restoreReason",
+          "draftChanged",
+          "restriction",
+          "policyRevision",
+          "approvalRevision",
+          "actions",
+          "syncState"
+        ]
+      },
+      "VisibilityCommand": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "set_access",
+              "cancel_review"
+            ]
+          },
+          "targetAccess": {
+            "type": "string",
+            "enum": [
+              "private",
+              "unlisted",
+              "public"
+            ]
+          },
+          "expectedPolicyRevision": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          },
+          "expectedApprovalRevision": {
+            "type": "string",
+            "minLength": 16,
+            "maxLength": 128
+          }
+        },
+        "required": [
+          "operationId",
+          "expectedPolicyRevision",
+          "expectedApprovalRevision"
+        ]
+      },
+      "AuthorOperation": {
+        "type": "object",
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "complete",
+              "conflict"
+            ]
+          }
+        },
+        "required": [
+          "operationId",
+          "state"
+        ]
+      },
+      "RewardRetention": {
+        "type": "object",
+        "required": [
+          "publicUntil",
+          "days",
+          "recoveryCredits"
+        ],
+        "properties": {
+          "publicUntil": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Exact end of the saved public retention obligation; display in the reader's timezone."
+          },
+          "days": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Public retention duration saved with the original reward."
+          },
+          "recoveryCredits": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Actual credits to return for author deletion before publicUntil."
+          }
+        }
+      },
+      "CardVersion": {
+        "type": "object",
+        "required": [
+          "versionId",
+          "publishedAt",
+          "publicationTimeSource",
+          "updateKind",
+          "updateNote"
+        ],
+        "properties": {
+          "versionId": {
+            "type": "string"
+          },
+          "publishedAt": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Actual publication time for new versions, legacy review time if available, otherwise null."
+          },
+          "publicationTimeSource": {
+            "type": "string",
+            "enum": [
+              "published",
+              "review",
+              "unknown"
+            ]
+          },
+          "updateKind": {
+            "type": "string",
+            "enum": [
+              "minor",
+              "major"
+            ],
+            "description": "Legacy versions without a recorded intent are minor."
+          },
+          "updateNote": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "Frozen public changelog for a major revision, empty for minor."
+          }
+        }
+      },
+      "RankHonorMark": {
+        "type": "object",
+        "required": [
+          "zone",
+          "window",
+          "band"
+        ],
+        "properties": {
+          "zone": {
+            "type": "string",
+            "enum": [
+              "clean",
+              "all"
+            ]
+          },
+          "window": {
+            "type": "string",
+            "enum": [
+              "day",
+              "week",
+              "month"
+            ]
+          },
+          "band": {
+            "type": "integer",
+            "enum": [
+              1,
+              3,
+              10
+            ]
+          }
+        }
+      },
+      "RankHonor": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/RankHonorMark"
+          },
+          {
+            "type": "object",
+            "required": [
+              "period",
+              "at",
+              "rank"
+            ],
+            "properties": {
+              "period": {
+                "type": "string",
+                "format": "date",
+                "description": "Taipei cohort start date: day, Monday, or first day of the month; historical backfill preserves this date."
+              },
+              "at": {
+                "type": "integer",
+                "description": "Actual award time in Unix milliseconds."
+              },
+              "rank": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 10
+              }
+            }
+          }
+        ]
+      },
+      "ScoreEligibility": {
+        "type": "object",
+        "required": [
+          "eligible",
+          "turns",
+          "credits",
+          "requiredTurns",
+          "paidTurns",
+          "requiredCredits"
+        ],
+        "properties": {
+          "eligible": {
+            "type": "boolean"
+          },
+          "turns": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "credits": {
+            "type": "string",
+            "pattern": "^(0|[1-9][0-9]*)$"
+          },
+          "requiredTurns": {
+            "type": "integer",
+            "const": 6
+          },
+          "paidTurns": {
+            "type": "integer",
+            "const": 3
+          },
+          "requiredCredits": {
+            "type": "string",
+            "const": "500"
+          }
+        }
+      }
+    }
+  }
+}

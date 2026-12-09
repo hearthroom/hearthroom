@@ -1,0 +1,19 @@
+{
+  "tier": "feature",
+  "audience": "everyone",
+  "try": "/me/presets",
+  "title": {
+    "zh-Hant": "自訂預設改成套用到整張卡",
+    "zh-Hans": "自定义预设改成应用到整张卡",
+    "en": "Custom presets now apply to the whole card",
+    "ja": "カスタムプリセットはカード全体に適用されるようになりました",
+    "ko": "사용자 지정 프리셋이 카드 전체에 적용됩니다"
+  },
+  "body": {
+    "zh-Hant": "在回覆偏好的「自訂預設」套用後，這張卡的所有存檔從下一次回覆開始都照它走，文風、視角和劇情節奏由預設決定，篇幅仍可自己調。",
+    "zh-Hans": "在回复偏好的「自定义预设」应用后，这张卡的所有存档从下一次回复开始都照它走，文风、视角和剧情节奏由预设决定，篇幅仍可自己调。",
+    "en": "Apply a preset under Custom preset in Response preferences and every conversation with that card follows it from the next reply, with style, perspective and story pace set by the preset and length still yours to adjust.",
+    "ja": "返信の好みの「カスタムプリセット」で適用すると、そのカードの全会話で次の返信からその設定に従い、文体・視点・物語のテンポはプリセットが決め、文章量は調整できます。",
+    "ko": "답변 취향의 '사용자 지정 프리셋'에서 적용하면 그 카드의 모든 대화가 다음 답변부터 따르고, 문체·시점·이야기 속도는 프리셋이 정하며 분량은 계속 조절할 수 있어요."
+  }
+}

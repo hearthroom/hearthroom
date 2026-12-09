@@ -1,0 +1,12 @@
+{
+  "tier": "fix",
+  "audience": "authors",
+  "draft": false,
+  "title": {
+    "zh-Hant": "新建卡片時修改自動恢復的舊草稿，儲存不再覆寫原本的卡。",
+    "zh-Hans": "新建卡片时修改自动恢复的旧草稿，保存不再覆盖原来的卡。",
+    "en": "Editing an old draft restored when creating a new card no longer overwrites the original card when saved.",
+    "ja": "新規作成で復元した古い下書きを編集して保存しても、元のカードを上書きしなくなりました。",
+    "ko": "새 카드 작성 중 복원된 이전 초안을 수정해 저장해도 기존 카드를 덮어쓰지 않아요."
+  }
+}

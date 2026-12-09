@@ -1,0 +1,966 @@
+import type { ProviderId } from "./providers";
+import type { UpstreamRole, Zone } from "./upstream";
+import { buildSearchBody, buildSearchName, buildSearchText } from "./upstream";
+import { boundedSearchPattern, expandTerm, hanziGlob, searchForm, searchTerms } from "./search-text";
+import { fandomLabel } from "./wikidata";
+import { TAG_CATALOG } from "../shared/tag-catalog";
+import { RATINGS, type Rating } from "../shared/content-rating";
+import { HttpError, type Env, type Localized, pickLocale } from "./types";
+import {managedWork} from './work-policy';
+import {fenceManagedWork} from './work-fence';
+import {COVER_HONORS} from './rank-honors';
+import type {RankHonor} from '../shared/rank-honors';
+
+export interface CardRow {
+  honors?:string;
+  update_kind?: 'minor'|'major';
+  update_note?: string;
+  favorite_count?: number;
+  updated_at?: number;
+  approved_version_id: string | null;
+  approved_hosted_role_id: string | null;
+  id: string;
+  source_role_id: string;
+  zone: string;
+  author_num_id: number;
+  author_name: string;
+  author_avatar: string;
+  names: string;
+  summaries: string;
+  background_url: string | null;
+  /** 作者畫的分享圖（0054 起）：連結預覽的 og:image 先用它。NULL＝沒有，改用橫式背景或直式背景。 */
+  share_image_url?: string | null;
+  /** 橫式背景（0054 起）：連結預覽沒有分享圖時先用它。NULL＝沒有。 */
+  landscape_url?: string | null;
+  slug: string | null;
+  tags: string;
+  talk_num: number;
+  follow_num: number;
+  talk_num_prev: number;
+  hot_score: number;
+  /** 熱度（0074 起）：作者以外的人在這張卡上扣掉的點數，每 10 分鐘從 Harbor 批次同步。 */
+  heat: number;
+  registered_at: number;
+  board_hidden: number;
+  public_blocked: number;
+  last_synced_at: number;
+  /** 供應商代號（0004 起）。目前只接受 harbor。 */
+  provider: string;
+  /** 審核狀態（0004 起）：pending / approved / rejected / needs_review / unshared。榜單只算 approved。 */
+  status: string;
+  /** 過審時綁上的內容雜湊；空字串＝過審前登記的舊卡，同步時第一次看到就綁上。 */
+  reviewed_hash: string;
+  /** HearthRoom 精選卡（0010 起）：社群代表標記的時間；NULL＝不是精選。 */
+  featured_at: number | null;
+  /** 作者的本站公開 ID（members.handle，0005 起），從身分表接上來的；作者還沒成為成員時是 null。 */
+  author_handle?: string | null;
+  author_official?: number | null;
+  /** 作者的打賞連結（members.tip_links 原文）；只有單卡頁輸出，見 cardTips */
+  author_tip_links?: string | null;
+  community_name?: string | null;
+  community_avatar?: string | null;
+  /** 分級（0056 起）：G／P／PG12／PG15／R；NULL＝評級缺失（這之前上架的一般卡，不是成人卡）。限制級＝成人內容，預設不展示。 */
+  rating: string | null;
+  /** 情節名稱（JSON 陣列），照級別由高到低 */
+  rating_descriptors?: string | null;
+  /** 永久卡號，從 100001 起跳。私有卡也會分配，發布或撤銷不換號；0037 起同時是 cards 主鍵。 */
+  num?: number | null;
+  /** 原作（0045 起）：作者宣告、審核人可改的作品名；fandom_key 是篩選與分組用的鍵（對到 Wikidata 的是 wd:Q…，自由文字是正規形）。 */
+  fandom?: string;
+  fandom_key?: string;
+  /** 對到的 Wikidata 編號與它各語言的名字（0046 起，JOIN fandom_entities 帶出來） */
+  fandom_qid?: string | null;
+  fandom_labels?: string | null;
+}
+
+/**
+ * 卡片列表與單卡都把作者的本站公開 ID 接上來：對外的作者連結用它，不用上游的數字 ID。
+ * LEFT JOIN——作者還沒有成員列（只在很早期登記過、還沒再登入）時 handle 是 null，前端把名字畫成純文字。
+ */
+const AUTHOR_JOIN = `LEFT JOIN member_identities ai ON ai.provider = c.provider AND ai.external_id = CAST(c.author_num_id AS TEXT)
+  LEFT JOIN member_connections ac ON ac.provider=c.provider AND ac.external_id=CAST(c.author_num_id AS TEXT)
+  LEFT JOIN members am ON am.id = COALESCE(ac.owner_member_id,ai.member_id)
+  LEFT JOIN card_numbers cn ON cn.provider = c.provider AND cn.source_role_id = c.source_role_id
+  LEFT JOIN fandom_entities fe ON fe.qid = c.fandom_qid`;
+/**
+ * 最近更新的時間（「更新」那個榜的排序鍵，也是卡片上的「幾天前更新」）：目前上線那一版審核通過的時刻——作者改了卡、新版過審，玩家才看得到新內容。
+ * 沒有審核紀錄（早期直接上線的版本）退回那一版建立的時間；沒有版本退回上榜時間。兩次查找都走主鍵。
+ */
+const UPDATED_AT = `COALESCE((SELECT COALESCE(v.published_at, r.decided_at, v.created_at) FROM hosting_versions v LEFT JOIN review_submissions r ON r.id = v.submission_id WHERE v.version_id = c.approved_version_id), c.registered_at)`;
+
+/**
+ * 關注動態的事件時間：上榜時間，或作者選擇「更新並通知」的那一版公開的時刻，取較晚的。
+ * 靜默更新不寫 card_update_events，所以不會把卡推上來——作者說不通知，動態就不列。
+ */
+const LATEST_ANNOUNCED_UPDATE = `(SELECT MAX(e.published_at) FROM works w JOIN card_update_events e ON e.work_id=w.id AND e.state='published' WHERE w.source_provider=c.provider AND w.source_role_id=c.source_role_id)`;
+const FEED_EVENT_AT = `MAX(c.registered_at, COALESCE(${LATEST_ANNOUNCED_UPDATE}, 0))`;
+
+const CARD_COLUMNS = COVER_HONORS+" AS honors, c.*, (SELECT update_kind FROM hosting_versions WHERE version_id=c.approved_version_id) AS update_kind, (SELECT update_note FROM hosting_versions WHERE version_id=c.approved_version_id) AS update_note, CAST(c.id AS TEXT) AS id, " + UPDATED_AT + " AS updated_at, fe.labels AS fandom_labels, am.handle AS author_handle, am.is_official AS author_official, am.tip_links AS author_tip_links, am.display_name AS community_name, CASE WHEN am.display_name IS NOT NULL THEN am.avatar_url END AS community_avatar, cn.num AS num, (SELECT COUNT(*) FROM member_favorites mf WHERE mf.card_id=c.id) AS favorite_count";
+
+/** Presentation rows only; callers must apply current access before returning. */
+export async function cardsByIds(db:D1Database,ids:string[]):Promise<CardRow[]>{
+ if(!ids.length)return [];
+ return (await db.prepare(`SELECT ${CARD_COLUMNS} FROM cards c ${AUTHOR_JOIN} WHERE c.id IN(SELECT value FROM json_each(?))`).bind(JSON.stringify(ids)).all<CardRow>()).results;
+}
+
+/** 卡號長什麼樣：純數字。網址與搜尋框裡看到這種形狀就當卡號查，其餘當上游的卡片 ID。 */
+export const CARD_NUMBER = /^[1-9]\d{0,11}$/;
+
+/** 成人內容＝限制級（0056 起取代舊的 nsfw 旗標）。評級缺失（NULL）的舊一般卡不是成人內容。 */
+export const isAdult = (row: { rating?: string | null }) => row.rating === "R";
+/** 同一件事的 SQL 版；IS NOT 讓 NULL 也算「不是成人內容」。 */
+export const NOT_ADULT = "rating IS NOT 'R'";
+
+/** 對外露出的卡片只有在榜的。榜單、標籤、作者榜、卡片頁都走這個條件。 */
+/**
+ * 加上成人內容的門：沒開啟（或沒登入）的人只看得到一般內容。
+ * 標籤列只算一般內容；卡片與作者清單依讀者偏好篩選，內部快取按成人存取權分開。
+ */
+const listed = (allowNsfw:boolean,alias='c') => `${alias}.status='approved' AND ${alias}.board_hidden=0 AND ${alias}.public_blocked=0
+ AND NOT EXISTS(SELECT 1 FROM members qm WHERE (qm.account_class='test' OR EXISTS(SELECT 1 FROM legacy_account_fence qf WHERE qf.member_id=qm.id)) AND qm.id IN(
+  (SELECT owner_member_id FROM member_connections WHERE provider=${alias}.provider AND external_id=CAST(${alias}.author_num_id AS TEXT)),
+  (SELECT member_id FROM member_identities WHERE provider=${alias}.provider AND external_id=CAST(${alias}.author_num_id AS TEXT))))
+ AND NOT EXISTS(SELECT 1 FROM managed_work_access policy WHERE policy.provider=${alias}.provider AND policy.source_role_id=${alias}.source_role_id
+ AND (policy.access<>'public' OR policy.restriction<>'none' OR policy.sync_state<>'complete' OR policy.moderation_revision<>policy.confirmed_moderation_revision))
+ ${allowNsfw?'':`AND ${alias}.${NOT_ADULT}`}`;
+
+/** 回應按請求語言解析好名稱與簡介，同時附上原始多語，讓客戶端能自己切換。 */
+export function toCard(row: CardRow, lang: string) {
+  const names = JSON.parse(row.names) as Localized;
+  const summaries = JSON.parse(row.summaries) as Localized;
+  return {
+    id: String(row.id),
+    roleId: row.approved_hosted_role_id ?? row.source_role_id,
+    sourceRoleId: row.source_role_id,
+    /** 本站卡號：短、能唸出來、能在不准貼連結的地方報。撤銷再登記不換號（card_numbers）。 */
+    num: row.num ?? Number(row.id),
+    zone: row.zone,
+    /** 這張卡支援哪家供應商（拿那家的帳號、用那家的 AI 服務在本站玩）。不是來源、不是由誰提供——卡是作者的。 */
+    provider: row.provider,
+    /** 台灣遊戲分級五級之一；null＝不顯示評級（例如未公開卡）；存取另按公開範圍檢查。R＝已分類的成人內容 */
+    rating: row.status === 'unlisted' ? null : row.rating ?? null,
+    /** 法規第 12 條的情節名稱（性、暴力⋯⋯的代號），照級別由高到低 */
+    ratingDescriptors: row.status !== 'unlisted' && row.rating_descriptors ? (JSON.parse(row.rating_descriptors) as string[]) : [],
+    /** HearthRoom 精選卡：社群代表標的，供應商那邊據此給作者較高的返點 */
+    featured: row.featured_at !== null && row.featured_at !== undefined,
+    name: pickLocale(names, lang),
+    summary: pickLocale(summaries, lang),
+    names,
+    summaries,
+    avatarUrl: row.background_url,
+    backgroundUrl: row.background_url,
+    /** 作者畫的分享圖（1.91:1）；null＝沒有 */
+    shareImageUrl: row.share_image_url ?? null,
+    /** 橫式背景（16:9）；null＝沒有 */
+    landscapeUrl: row.landscape_url ?? null,
+    slug: row.slug,
+    tags: JSON.parse(row.tags) as string[],
+    /** 原作：改編或致敬的作品名，照看的人的語言出（對到 Wikidata 的才有多語）；空字串＝沒有 */
+    fandom: row.fandom_qid && row.fandom_labels ? fandomLabel(JSON.parse(row.fandom_labels) as Record<string, string>, lang) || row.fandom || "" : row.fandom ?? "",
+    /** 原作的篩選鍵（?fandom= 帶它）；fandomLabels 是各語言的名字，前端照介面語言挑 */
+    fandomKey: row.fandom_key || undefined,
+    fandomLabels: row.fandom_qid && row.fandom_labels ? (JSON.parse(row.fandom_labels) as Record<string, string>) : undefined,
+    author: {
+      handle: row.author_handle ?? null,
+      official: row.author_official === 1,
+      accountNumId: row.author_num_id,
+      name: row.community_name ?? row.author_name,
+      avatar: row.community_avatar ?? row.author_avatar,
+    },
+    talkNum: row.talk_num,
+    followNum: row.follow_num,
+    favoriteCount: row.favorite_count ?? 0,
+    trending: Math.max(0, row.hot_score),
+    heat: row.heat ?? 0,
+    honors:row.honors?(JSON.parse(row.honors) as RankHonor[]).sort((a,b)=>['day','week','month'].indexOf(a.window)-['day','week','month'].indexOf(b.window)):[],
+    registeredAt: row.registered_at,
+    updatedAt: row.updated_at ?? row.registered_at,
+    updateKind: row.update_kind ?? 'minor',
+    updateNote: row.update_kind === 'major' ? row.update_note ?? '' : '',
+    syncedAt: row.last_synced_at,
+  };
+}
+
+/** Allocate identity independently of publication. Only call after verifying the
+ * provider returned the role or its authenticated owner inventory. */
+export async function ensureCardNumber(db: D1Database, provider: ProviderId, roleId: string): Promise<number> {
+  const existing = await db.prepare("SELECT num FROM card_numbers WHERE provider=? AND source_role_id=?").bind(provider, roleId).first<{num:number}>();
+  if (existing) return existing.num;
+  await db.prepare("INSERT OR IGNORE INTO card_numbers(provider,source_role_id) VALUES (?,?)").bind(provider,roleId).run();
+  const row = await db.prepare("SELECT num FROM card_numbers WHERE provider=? AND source_role_id=?").bind(provider,roleId).first<{num:number}>();
+  if (!row) throw new HttpError(503,"card_identity_unavailable");
+  return row.num;
+}
+
+/**
+ * ensureCardNumber 的整頁版：已經發過的卡號每家供應商一趟查完，還沒發過的（第一次被看到）才逐張發。
+ * 鍵是 `${provider}\n${roleId}`。
+ */
+export async function ensureCardNumbers(db: D1Database, pairs: readonly { provider: ProviderId; roleId: string }[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  const byProvider = new Map<ProviderId, string[]>();
+  for (const { provider, roleId } of pairs) byProvider.set(provider, [...(byProvider.get(provider) ?? []), roleId]);
+  for (const [provider, roleIds] of byProvider) {
+    const { results } = await db.prepare("SELECT source_role_id, num FROM card_numbers WHERE provider=? AND source_role_id IN (SELECT value FROM json_each(?))")
+      .bind(provider, JSON.stringify(roleIds)).all<{ source_role_id: string; num: number }>();
+    for (const row of results) out.set(`${provider}\n${row.source_role_id}`, row.num);
+  }
+  for (const { provider, roleId } of pairs) {
+    const key = `${provider}\n${roleId}`;
+    if (!out.has(key)) out.set(key, await ensureCardNumber(db, provider, roleId));
+  }
+  return out;
+}
+
+/** trigram 至少要 3 個字元才有 token 可比；有任何一個詞更短，整個查詢就只能掃 LIKE。 */
+const FTS_MIN_CHARS = 3;
+/** 包成 phrase，順便讓使用者輸入的 AND/OR/NEAR/* 失去 FTS 語法意義。 */
+const ftsPhrase = (q: string) => `"${q.replace(/"/g, '""')}"`;
+const likeTerm = (q: string) => `%${q.replace(/[\\%_]/g, (ch) => `\\${ch}`)}%`;
+/** 三欄的 bm25 權重：名稱、簡介／標籤／作者名、開場白（1）。bm25 越小越相關，權重大的欄位命中就更靠前。 */
+const FTS_NAME_WEIGHT = 10;
+const FTS_TEXT_WEIGHT = 3;
+
+export interface ListOptions {
+  /**
+   * 只有作者看自己的清單才帶（anyStatus）：上游的卡片 ID 與作者數字 ID 在兩家各自編號，
+   * 「我的」一定要鎖在一家。公開的榜單與搜尋不帶——兩家的卡列在同一個榜上（owner 2026-09-17）。
+   */
+  provider?: ProviderId;
+  /** 語區。榜單永遠帶著；作者主頁不帶，列他所有語言的作品。 */
+  zone?: Zone;
+  q?: string;
+  /** 標籤名字們（類型鍵展開後）；任一命中都算。 */
+  tags?: string[];
+  /** 每組代表一個類型；組內任一名稱命中，組與組取交集。 */
+  tagGroups?: string[][];
+  /** 看的人不想看的標籤名字們（類型鍵展開後）；任一命中就不列。 */
+  excludeTags?: string[];
+  /** 原作：寫法不拘（繁簡、大小寫、別名都算同一個） */
+  fandom?: string;
+  /** 作者頁：這個成員（本站 id）的卡 */
+  authorMemberId?: string;
+  favoritedBy?: string;
+  followedBy?: string;
+  /** relevance 只在有搜尋字時有意義；沒有搜尋字或走 LIKE 時退回 hot。 */
+  /** 上榜時間下限（毫秒），日／週／月榜用。 */
+  since?: number;
+  boardWindow?: string;
+  /** feed＝關注動態：依每張卡最近一次事件（新卡或通知過的更新）排，見 FEED_EVENT_AT。 */
+  sort: "hot" | "new" | "random" | "relevance" | "score" | "favorites" | "updated" | "feed";
+  /** Internal seed keeps random candidate batches in one ordering. */
+  randomSeed?: number;
+  /** 分級最高到這一級（見 ratingClause）；不給就不篩 */
+  maxRating?: Rating;
+  limit: number;
+  offset: number;
+  /** 不論審核狀態全列。只有作者看自己的「已登記」那一組用；對外的榜單永遠只列在榜的。 */
+  anyStatus?: boolean;
+  submittedOnly?: boolean;
+  /** 看的人開了成人內容（且驗過年齡）；沒開就只列一般內容 */
+  allowNsfw?: boolean;
+}
+
+export interface ListResult {
+  rows: CardRow[];
+  hasNext: boolean;
+  /**
+   * 未篩選時才給精確總數。
+   *
+   * 有篩選時 COUNT(*) 得把整組結果算出來才知道有幾筆——FTS MATCH 與 json_each 的
+   * tag 過濾尤其貴，常常比排序本身還慢，而使用者其實只需要知道「還有沒有下一頁」。
+   * 未篩選的那次是掃一個小索引，便宜，而那也正是「共 N 張」最有意義的場合。
+   */
+  total: number | null;
+  /** 幾個詞全部命中的沒有、改列任一命中的：畫面要說清楚這不是全部符合。 */
+  partial?: boolean;
+}
+
+/**
+ * 名單整份當一個 JSON 陣列綁進去，用 json_each 展開比對，而不是一個名字綁一個 `?`：
+ * 類型鍵展開成五種語言的名字，藏三十種類型就是一百五十個變數，超過 D1 一條語句 100 個的上限，
+ * 整個榜單直接 500（2026-09-15 實測）。
+ */
+/**
+ * 搬到另一家的副本（work_copies.role_id）不上榜：榜上只列來源那張，卡片頁的「用哪家玩」
+ * 才列副本。副本若被作者在那家提交登記，會有自己的 cards 列——這條把它藏起來。
+ */
+const NOT_A_COPY = (table: string) =>
+  `NOT EXISTS (SELECT 1 FROM work_copies w WHERE w.provider = ${table}.provider AND w.role_id = ${table}.source_role_id)`;
+
+const inList = (table: string) => `EXISTS (SELECT 1 FROM json_each(${table}.tags) WHERE json_each.value IN (SELECT value FROM json_each(?)))`;
+/** 「卡片標籤裡沒有任何一個在名單裡」：跟 tags 的 EXISTS 同一個形狀，反過來。 */
+const excludeClause = (table: string) => `NOT ${inList(table)}`;
+
+/**
+ * 類型列每顆籤後面的張數：跟 listCards 同一組範圍條件（在榜、不是副本、本站、語區、已選類型、不想看的類型、成人門），
+ * 每個類型再加上「有這一類」——選了調教，劇情那顆的數字就是兩個都有的卡。沒有命中的類型是 0。
+ * 目錄的五語名字整份當一個 JSON 綁進去，理由同 inList（D1 一條語句 100 個變數的上限）。
+ * 先彙總相同的原始標籤組合，再依目錄累計；別名只在程式中展開，不讓 D1 逐卡讀目錄。
+ */
+type CountScope = { zone?: string; tagGroups?: string[][]; excludeTags?: string[]; allowNsfw: boolean; maxRating?: Rating };
+/** 數量用的範圍條件：跟 listCards 同一組（在榜、不是副本、本站、語區、已選類型、不想看的類型、分級、成人門） */
+function countScope(opts: CountScope) {
+  const where = [listed(opts.allowNsfw), NOT_A_COPY("c"), "c.provider = 'harbor'"];
+  const binds: unknown[] = [];
+  if (opts.zone) { where.push("c.zone IN (?, 'all')"); binds.push(opts.zone); }
+  for (const group of opts.tagGroups ?? []) { where.push(inList("c")); binds.push(JSON.stringify(group)); }
+  if (opts.excludeTags?.length) { where.push(excludeClause("c")); binds.push(JSON.stringify(opts.excludeTags)); }
+  const rating = ratingClause(opts.maxRating);
+  if (rating) { where.push(rating.sql); binds.push(rating.bind); }
+  return { where, binds };
+}
+
+/**
+ * 分級篩選是「最高到這一級」：想看安全內容的人要的是「不超過 X」，不是一級一級勾。
+ * 沒標分級的舊卡只知道不是限制級（分級問卷之前的一般卡），具體幾級不知道：只算進「輔15級以下」。
+ * 限制級（或不給）＝不篩；限制級本來就由成人內容的門管。
+ */
+export function ratingClause(max: Rating | undefined): { sql: string; bind: string } | null {
+  if (!max || max === "R") return null;
+  const levels = RATINGS.slice(0, RATINGS.indexOf(max) + 1);
+  return { sql: `(c.rating IN (SELECT value FROM json_each(?))${max === "PG15" ? " OR c.rating IS NULL" : ""})`, bind: JSON.stringify(levels) };
+}
+
+/** 各級的張數（沒標分級的算 none），給分級選單標數字。條件跟類型數量一樣，只是不套分級本身。 */
+export async function ratingCounts(db: D1Database, opts: CountScope): Promise<Record<Rating | "none", number>> {
+  const { where, binds } = countScope({ ...opts, maxRating: undefined });
+  const { results } = await db.prepare(`SELECT COALESCE(c.rating, 'none') AS r, COUNT(*) AS n FROM cards c WHERE ${where.join(" AND ")} GROUP BY r`).bind(...binds).all<{ r: string; n: number }>();
+  const counts = Object.fromEntries([...RATINGS, "none"].map((r) => [r, 0])) as Record<Rating | "none", number>;
+  for (const row of results) if (row.r in counts) counts[row.r as Rating | "none"] = row.n;
+  return counts;
+}
+
+export async function catalogTagCounts(db: D1Database, opts: CountScope): Promise<Record<string, number>> {
+  const { where, binds } = countScope(opts);
+  const { results } = await db.prepare(
+    `SELECT c.tags, COUNT(*) AS n FROM cards c WHERE ${where.join(" AND ")} GROUP BY c.tags`,
+  ).bind(...binds).all<{ tags: string; n: number }>();
+  const counts: Record<string, number> = Object.fromEntries(TAG_CATALOG.map((e) => [e.key, 0]));
+  const keysByName = new Map<string, string[]>();
+  for (const entry of TAG_CATALOG) for (const name of new Set(Object.values(entry.names))) {
+    keysByName.set(name, [...(keysByName.get(name) ?? []), entry.key]);
+  }
+  for (const row of results) {
+    let tags: unknown;
+    try { tags = JSON.parse(row.tags); } catch { /* Preserve SQLite JSON support for legacy values below. */ }
+    // Normal writes store arrays. Delegate legacy JSON objects/scalars to the same
+    // json_each semantics as before (including duplicate object keys and invalid JSON errors).
+    if (!Array.isArray(tags)) tags = (await db.prepare('SELECT value FROM json_each(?)').bind(row.tags).all<{ value: unknown }>()).results.map(r => r.value);
+    const keys = new Set<string>();
+    for (const tag of tags as unknown[]) if (typeof tag === 'string') {
+      for (const key of keysByName.get(tag) ?? []) keys.add(key);
+    }
+    for (const key of keys) counts[key] += row.n;
+  }
+  return counts;
+}
+
+/**
+ * 評分最高的排序鍵：貝氏平均，先驗是每張卡先有 PRIOR_VOTES 票 PRIOR_MEAN 星。一票 5 星贏過沒人評的，
+ * 滿 MIN_SCORE_COUNT 人評分才算貝氏平均；未滿門檻或沒人評的全是先驗均值，再照累積對話數排，榜不會空。
+ * 0112 已把評分卡號正規化為整數字串；轉換外層卡號以使用評分主鍵索引，與 readScore 相同。
+ */
+import { MIN_SCORE_COUNT } from "../shared/card-score";
+const PRIOR_VOTES = MIN_SCORE_COUNT;
+const PRIOR_MEAN = 3;
+const BAYES_SCORE = `(SELECT CASE WHEN COUNT(*) >= ${MIN_SCORE_COUNT} THEN (${PRIOR_VOTES * PRIOR_MEAN} + COALESCE(SUM(s.score), 0)) * 1.0 / (${PRIOR_VOTES} + COUNT(*)) ELSE ${PRIOR_MEAN} END FROM card_scores s WHERE s.card_id = CAST(c.id AS TEXT) AND EXISTS(SELECT 1 FROM members m WHERE m.id=s.member_id AND m.account_class='normal'))`;
+
+export async function listCards(db: D1Database, opts: ListOptions) {
+  const where: string[] = opts.anyStatus ? ["1=1"] : [listed(!!opts.allowNsfw), NOT_A_COPY("c"), "c.provider = 'harbor'"];
+  if(opts.submittedOnly)where.push(SUBMITTED_CARD);
+  const binds: unknown[] = [];
+  if (opts.provider) {
+    where.push("c.provider = ?");
+    binds.push(opts.provider);
+  }
+  if (opts.zone) {
+    where.push("c.zone IN (?, 'all')");
+    binds.push(opts.zone);
+  }
+  // 查詢字串先正規化、按空白拆詞，每個詞再展開別名：一個詞＝一組寫法，組內任一命中就算這個詞命中。
+  const groups = opts.q ? searchTerms(opts.q).map(expandTerm) : [];
+  // 整串都是標點：什麼都不會命中，但也不該整個榜吐出來
+  if (opts.q && groups.length === 0) where.push("0");
+  // trigram 要每個寫法都 >= 3 字元才有 token；有一個更短就整個走 LIKE
+  const allLong = groups.every((g) => g.every((t) => [...t].length >= FTS_MIN_CHARS));
+  if (!allLong && groups.some((g) => g.some((t) => boundedSearchPattern(likeTerm(t)) === null))) {
+    return { rows: [], hasNext: false, total: 0, partial: false };
+  }
+  /**
+   * 搜尋條件與相關度鍵。and：每個詞都要命中；any：任一個詞命中（全部命中沒結果時退一步用）。
+   * 相關度：FTS 是三欄加權的 bm25（越小越相關）；LIKE 是名字命中幾個詞乘 4 加簡介命中幾個詞，取負數同樣越小越前。
+   */
+  const searchClause = (mode: "and" | "any") => {
+    if (!groups.length) return null;
+    if (allLong) {
+      const phrases = groups.map((g) => `(${g.map(ftsPhrase).join(" OR ")})`);
+      return {
+        from: "cards_fts JOIN cards c ON c.rowid = cards_fts.rowid",
+        where: "cards_fts MATCH ?",
+        binds: [phrases.join(mode === "and" ? " AND " : " OR ")],
+        relevance: { sql: `bm25(cards_fts, ${FTS_NAME_WEIGHT}, ${FTS_TEXT_WEIGHT}, 1)`, binds: [] as unknown[] },
+      };
+    }
+    const hit = (col: string) => `(c.${col} LIKE ? ESCAPE '\\')`;
+    const anyColumn = `(${hit("search_name")} OR ${hit("search_text")} OR ${hit("search_body")})`;
+    return {
+      from: "cards c",
+      where: groups.map((g) => `(${g.map(() => anyColumn).join(" OR ")})`).join(mode === "and" ? " AND " : " OR "),
+      binds: groups.flatMap((g) => g.flatMap((t) => [likeTerm(t), likeTerm(t), likeTerm(t)])),
+      relevance: {
+        sql: `-(${groups.flatMap((g) => g.map(() => `${hit("search_name")} * 4 + ${hit("search_text")}`)).join(" + ")})`,
+        binds: groups.flatMap((g) => g.flatMap((t) => [likeTerm(t), likeTerm(t)])),
+      },
+    };
+  };
+  if (opts.tags?.length) {
+    // 類型鍵展開成幾種語言的名字，任一命中都算；字面標籤就是一個名字
+    where.push(inList("c"));
+    binds.push(JSON.stringify(opts.tags));
+  }
+  for (const group of opts.tagGroups ?? []) {
+    where.push(inList("c"));
+    binds.push(JSON.stringify(group));
+  }
+  const rating = ratingClause(opts.maxRating);
+  if (rating) {
+    where.push(rating.sql);
+    binds.push(rating.bind);
+  }
+  if (opts.excludeTags?.length) {
+    where.push(excludeClause("c"));
+    binds.push(JSON.stringify(opts.excludeTags));
+  }
+  if (opts.fandom) {
+    if (opts.fandom.startsWith("wd:")) {
+      // 鍵本身（卡片頁與清單帶的）
+      where.push("c.fandom_key = ?");
+      binds.push(opts.fandom);
+    } else {
+      // 打的字：自由文字的鍵直接比；對到 Wikidata 的作品用它的名字與別名比（「星铁」「HSR」都落到同一個作品）
+      const forms = expandTerm(searchForm(opts.fandom));
+      if (forms.some((f) => boundedSearchPattern(`% ${f} %`) === null)) {
+        return { rows: [], hasNext: false, total: 0, partial: false };
+      }
+      where.push(`(c.fandom_key IN (SELECT value FROM json_each(?)) OR c.fandom_qid IN (SELECT qid FROM fandom_entities WHERE ${forms.map(() => "(' ' || search_text || ' ') LIKE ?").join(" OR ")}))`);
+      binds.push(JSON.stringify(forms), ...forms.map((f) => `% ${f.replace(/[\\%_]/g, (ch) => `\\${ch}`)} %`));
+    }
+  }
+  if (opts.since !== undefined) {
+    // 日／週／月榜：只看上榜時間在窗口內的卡（owner 2026-09-07：時間是卡片上榜的那一刻）
+    where.push("c.registered_at + COALESCE((SELECT SUM(milliseconds) FROM moderation_compensation mc WHERE mc.provider=c.provider AND mc.source_role_id=c.source_role_id AND mc.board=?),0) >= ?");
+    binds.push(opts.boardWindow ?? "", opts.since);
+  }
+  if (opts.authorMemberId !== undefined) {
+    // 作者＝這個成員在任一家供應商上的身分
+    where.push("am.id = ?");
+    binds.push(opts.authorMemberId);
+  }
+
+  if (opts.favoritedBy !== undefined) {
+    where.push("EXISTS (SELECT 1 FROM member_favorites f WHERE f.card_id=c.id AND f.member_id=?)");
+    binds.push(opts.favoritedBy);
+  }
+  if (opts.followedBy !== undefined) {
+    where.push("EXISTS (SELECT 1 FROM member_follows f WHERE f.author_id=am.id AND f.member_id=?)");
+    binds.push(opts.followedBy);
+  }
+  const filtered = Boolean(opts.favoritedBy !== undefined || opts.followedBy !== undefined || opts.q || opts.fandom || opts.tags?.length || opts.tagGroups?.length || opts.authorMemberId !== undefined || opts.since !== undefined || !!rating);
+
+  // 日／週／月榜與最熱都按累計熱度（owner 2026-10-18；窗口由 since 決定），一樣多比對話數、再比上榜時間；
+  // 最新按上榜時間，推薦隨機。相關度見 searchClause；沒有搜尋字就退回熱度。
+  // 舊的 hot_score（同步窗口增量）不當排序鍵，只留在 API 的 trending 欄位。
+  const run = async (mode: "and" | "any") => {
+    const search = searchClause(mode);
+    const whereSql = (search ? [...where, search.where] : where).join(" AND ");
+    const orderBinds: unknown[] = [];
+    let orderBy: string;
+    if (opts.sort === "new") orderBy = "c.registered_at DESC, c.id DESC";
+    else if (opts.sort === "score") orderBy = `${BAYES_SCORE} DESC, c.talk_num DESC, c.registered_at DESC`;
+    else if (opts.sort === "feed") orderBy = `${FEED_EVENT_AT} DESC, c.id DESC`;
+    else if (opts.sort === "updated") orderBy = `${UPDATED_AT} DESC, c.id DESC`;
+    else if (opts.sort === "favorites") orderBy = "(SELECT COUNT(*) FROM member_favorites mf WHERE mf.card_id=c.id) DESC, c.talk_num DESC, c.registered_at DESC";
+    else if (opts.sort === "random") {
+      if(opts.randomSeed!==undefined){orderBy="((c.id * ?) % 2147483647), c.id";orderBinds.push(opts.randomSeed);}
+      else orderBy = "RANDOM()";
+    }
+    else if (opts.sort === "relevance" && search) {
+      orderBy = `${search.relevance.sql}, c.talk_num DESC, c.follow_num DESC, c.registered_at DESC`;
+      orderBinds.push(...search.relevance.binds);
+    } else orderBy = "c.heat DESC, c.talk_num DESC, c.registered_at DESC";
+    // 多撈一筆就知道還有沒有下一頁，不必數完整組結果。
+    return db
+      .prepare(`SELECT ${CARD_COLUMNS} FROM ${search?.from ?? "cards c"} ${AUTHOR_JOIN} WHERE ${whereSql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`)
+      .bind(...binds, ...(search?.binds ?? []), ...orderBinds, opts.limit + 1, opts.offset)
+      .all<CardRow>();
+  };
+  let probe = await run("and");
+  // 幾個詞全部命中的一張也沒有：退一步列任一命中的，並標 partial 讓畫面說清楚這不是全部符合。
+  // 只給一頁：翻頁的請求帶著 offset 回來時走的是「全部命中」那條，第二頁會是空的；一頁就夠人換個詞了。
+  let partial = false;
+  if (groups.length > 1 && opts.offset === 0 && probe.results.length === 0) {
+    probe = await run("any");
+    partial = probe.results.length > 0;
+  }
+
+  const hasNext = !partial && probe.results.length > opts.limit;
+  const rows = probe.results.length > opts.limit ? probe.results.slice(0, opts.limit) : probe.results;
+
+  let total: number | null = null;
+  if (!filtered) {
+    // 語區條件走索引，數起來便宜；只有搜尋與標籤過濾才貴到不值得數。
+    // 「不想看的類型」不算篩選：它是這個人的常態視角，「共 N 張」要照他看得到的數，所以數的時候一起排除。
+    const countWhere = [listed(!!opts.allowNsfw,'cards'), NOT_A_COPY("cards"), "provider = 'harbor'"];
+    const countBinds: unknown[] = [];
+    if (opts.provider) { countWhere.push("provider = ?"); countBinds.push(opts.provider); }
+    if (opts.zone) { countWhere.push("zone IN (?, 'all')"); countBinds.push(opts.zone); }
+    if (opts.excludeTags?.length) { countWhere.push(excludeClause("cards")); countBinds.push(JSON.stringify(opts.excludeTags)); }
+    const counted = await db.prepare(`SELECT COUNT(*) AS n FROM cards WHERE ${countWhere.join(" AND ")}`).bind(...countBinds).first<{ n: number }>();
+    total = counted?.n ?? 0;
+  } else if (!hasNext) {
+    // 已經翻到最後一頁，總數就是走過的量，不必再問一次資料庫。
+    total = opts.offset + rows.length;
+  }
+
+  return { rows, hasNext, total, partial };
+}
+
+/**
+ * 登記／更新一張卡。呼叫者的擁有關係由 index.ts 先跟上游確認過。
+ *
+ * 內容全部來自同步結果，作者送不進任何欄位——這是「登記完再偷換成別的東西」
+ * 在結構上不可能發生的原因。
+ */
+export async function upsertCard(db: D1Database, role: UpstreamRole, now: number, opts: { status?: string; provider?: ProviderId; recordRegistration?: boolean; /** 這次登記扣哪個補充包（見 quota.ts openPack）；沒帶就走週額度 */ packId?: string | null; preserveExisting?: boolean; additionalWrites?: (id:string)=>D1PreparedStatement[] } = {}) {
+  const provider: ProviderId = opts.provider ?? "harbor";
+  const existing = await db
+    .prepare("SELECT CAST(id AS TEXT) AS id, talk_num FROM cards WHERE provider = ? AND source_role_id = ?")
+    .bind(provider, role.roleId)
+    .first<{ id: string; talk_num: number }>();
+
+  const shared = [
+    role.zone,
+    role.authorNumId,
+    role.authorName,
+    role.authorAvatar,
+    JSON.stringify(role.names),
+    JSON.stringify(role.summaries),
+    role.backgroundUrl || role.avatarUrl,
+    role.shareImageUrl || null,
+    role.backgroundLandscapeUrl || null,
+    role.slug,
+    JSON.stringify(role.tags),
+    role.talkNum,
+    role.followNum,
+    buildSearchName(role),
+    buildSearchText(role),
+    buildSearchBody(role),
+    now,
+  ];
+
+  if (existing) {
+    if(opts.preserveExisting){
+      if(opts.additionalWrites)await db.batch(opts.additionalWrites(existing.id));
+      return {id:existing.id,created:false};
+    }
+    await db
+      .prepare(
+        `UPDATE cards SET zone=?, author_num_id=?, author_name=?, author_avatar=?, names=?, summaries=?,
+           background_url=?, share_image_url=?, landscape_url=?, slug=?, tags=?, talk_num=?, follow_num=?, search_name=?, search_text=?, search_body=?,
+           last_synced_at=?, talk_num_prev=?
+         WHERE id=?`,
+      )
+      .bind(...shared, existing.talk_num, existing.id)
+      .run();
+    return { id: existing.id, created: false };
+  }
+
+  const id = String(await ensureCardNumber(db, provider, role.roleId));
+  const insert = db
+    .prepare(
+      `INSERT INTO cards (id, source_role_id, zone, author_num_id, author_name, author_avatar, names, summaries,
+         background_url, share_image_url, landscape_url, slug, tags, talk_num, follow_num, search_name, search_text, search_body, last_synced_at,
+         talk_num_prev, registered_at, provider, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    // 首次登記把 prev 設成當前值 → trending 從 0 起算。
+    // 不這樣的話一張老熱卡剛登記就會用累積總量霸榜。
+    .bind(id, role.roleId, ...shared, role.talkNum, now, opts.provider ?? "harbor", opts.status ?? "approved");
+  try {
+    await db.batch([
+      ...(opts.recordRegistration ? [db.prepare("INSERT INTO card_registrations(provider,author_num_id,source_role_id,registered_at,pack_id) VALUES (?,?,?,?,?)").bind(provider,role.authorNumId,role.roleId,now,opts.packId??null)] : []),
+      insert,
+      ...(opts.additionalWrites?.(id) ?? []),
+    ]);
+  } catch (error) {
+    // 補充包在同一瞬間被另一個請求扣掉：對作者來說一樣是「這週不能再登」，用同一個錯誤碼
+    if (/weekly_quota_exceeded|registration_pack_unavailable/.test(String(error))) throw new HttpError(403,'weekly_quota_exceeded');
+    throw error;
+  }
+  return { id, created: true };
+}
+
+/** 改審核狀態。只有審核流程（index.ts 的提交、review.ts 的蓋章、同步的比對）會叫它。 */
+export async function setCardStatus(db: D1Database, id: string, status: string): Promise<void> {
+  await db.prepare("UPDATE cards SET status = ? WHERE id = ?").bind(status, id).run();
+}
+
+/** 標記或取消精選。供應商那邊先成功了才會走到這裡，所以這裡只是記時間。 */
+export async function setCardFeatured(db: D1Database, cardId: string, featuredAt: number | null): Promise<void> {
+  await db.prepare("UPDATE cards SET featured_at = ? WHERE id = ?").bind(featuredAt, cardId).run();
+}
+
+// Collect only IDs, then hydrate each match by primary key. CROSS JOIN keeps
+// SQLite from starting at cards (or at the provider-wide index) again.
+const CARD_ID_MATCHES = `SELECT id FROM cards WHERE id = ?1
+  UNION SELECT id FROM cards WHERE source_role_id = ?1
+  UNION SELECT id FROM cards WHERE approved_hosted_role_id = ?1`;
+
+/**
+ * 找一張卡：卡號（純數字）、上游的卡片 ID、或本站列的 id 都認。
+ * 卡號是站內唯一的，不看供應商；另外兩種在兩家會撞號，要帶供應商。
+ */
+export async function getCard(db: D1Database, id: string, provider: ProviderId = "harbor") {
+  if (CARD_NUMBER.test(id)) {
+    return await db
+      .prepare(`SELECT ${CARD_COLUMNS} FROM cards c ${AUTHOR_JOIN} WHERE c.id = ?`)
+      .bind(Number(id))
+      .first<CardRow>();
+  }
+  // Preserve the former provider/zone index order if different identifier types collide.
+  return await db
+    .prepare(`SELECT ${CARD_COLUMNS} FROM (
+      ${CARD_ID_MATCHES}
+      UNION SELECT card_id FROM hosting_versions WHERE hosted_revision_id = ?1 AND state = 'approved'
+    ) matches CROSS JOIN cards c ON c.id = matches.id ${AUTHOR_JOIN}
+    WHERE c.provider = ?2
+    ORDER BY c.zone, c.registered_at DESC, c.id LIMIT 1`)
+    .bind(id, provider)
+    .first<CardRow>();
+}
+
+/**
+ * 公開卡片入口不受訪客的登入平台限制。本站 ID／卡號全站唯一；舊上游 ID
+ * 撞號時才以 provider 消歧。呼叫端仍須檢查審核、封鎖、成人內容與作者權限。
+ * 身分綁定的編輯／登記路徑繼續使用 getCard，不可改用這個跨平台查詢。
+ */
+export async function getPublicCard(db: D1Database, id: string, provider: ProviderId = "harbor") {
+  if (CARD_NUMBER.test(id)) return getCard(db, id, provider);
+  return await db
+    .prepare(`SELECT ${CARD_COLUMNS} FROM (
+      ${CARD_ID_MATCHES}
+      UNION SELECT v.card_id FROM hosting_replicas r JOIN hosting_versions v ON v.version_id = r.version_id
+      WHERE r.hosted_revision_id = ?1 AND r.state = 'ready' AND v.state = 'approved'
+    ) matches CROSS JOIN cards c ON c.id = matches.id ${AUTHOR_JOIN}
+    ORDER BY (c.id = ?1) DESC, (c.provider = ?2) DESC, c.id LIMIT 1`)
+    .bind(id, provider)
+    .first<CardRow>();
+}
+
+/**
+ * 尚未登記或過審的卡，從來源平台允許讀取的公開資料組成詳情。
+ *
+ * 卡號在第一次使用時分配，沒有登記時間，`status: "unlisted"` 讓前端知道這是預覽而不是在榜的卡。
+ */
+export function previewCard(role: UpstreamRole, lang: string, provider: ProviderId, num: number) {
+  return {
+    id: String(num),
+    num,
+    roleId: role.roleId,
+    sourceRoleId: role.roleId,
+    zone: role.zone,
+    provider,
+    rating: null,
+    ratingDescriptors: [] as string[],
+    name: pickLocale(role.names, lang),
+    summary: pickLocale(role.summaries, lang),
+    names: role.names,
+    summaries: role.summaries,
+    avatarUrl: role.backgroundUrl || role.avatarUrl,
+    backgroundUrl: role.backgroundUrl,
+    shareImageUrl: role.shareImageUrl || null,
+    landscapeUrl: role.backgroundLandscapeUrl || null,
+    slug: role.slug,
+    tags: role.tags,
+    author: { handle: null as string | null, official: false, accountNumId: role.authorNumId, name: role.authorName, avatar: role.authorAvatar },
+    talkNum: role.talkNum,
+    followNum: role.followNum,
+    trending: 0,
+    registeredAt: 0,
+    syncedAt: 0,
+    status: "unlisted" as const,
+  };
+}
+
+/** 一個成員的公開作者頁：把他在各家供應商上、登記在本站且在榜的卡彙總。沒有在榜的卡就是 null。 */
+export async function getAuthor(db: D1Database, memberId: string, allowNsfw = false, provider: ProviderId = "harbor") {
+  const row = await db
+    .prepare(
+      `SELECT am.handle AS handle, MAX(COALESCE(am.display_name,c.author_name)) AS author_name, MAX(CASE WHEN am.display_name IS NOT NULL THEN am.avatar_url ELSE c.author_avatar END) AS author_avatar,
+              MAX(am.is_official) AS is_official, MAX(am.bio) AS bio, MAX(am.cover) AS cover, MAX(am.tip_links) AS tip_links, COUNT(*) AS card_count, SUM(c.talk_num) AS talk_total, MIN(c.registered_at) AS joined_at,
+              GROUP_CONCAT(DISTINCT c.provider) AS providers
+       FROM cards c ${AUTHOR_JOIN}
+       WHERE am.id = ? AND ${NOT_A_COPY("c")} AND ${listed(allowNsfw)} AND c.provider='harbor'`,
+    )
+    .bind(memberId)
+    .first<{
+      handle: string | null;
+      is_official: number;
+      bio: string;
+      cover: string;
+      tip_links: string | null;
+      author_name: string;
+      author_avatar: string;
+      card_count: number;
+      talk_total: number;
+      joined_at: number;
+      providers: string | null;
+    }>();
+  if (!row || !row.card_count) {
+    const member=await db.prepare("SELECT handle,display_name AS author_name,avatar_url AS author_avatar,is_official,bio,cover,tip_links,created_at FROM members WHERE id=?").bind(memberId).first<{handle:string;author_name:string;author_avatar:string;is_official:number;bio:string;cover:string;tip_links:string;created_at:number}>();
+    return member?{...member,card_count:0,talk_total:0,joined_at:member.created_at,providers:[] as string[]}:null;
+  }
+  return { ...row, providers: (row.providers ?? "").split(",").filter(Boolean) };
+}
+
+export async function unregister(db: D1Database, roleId: string, authorNumId: number, provider: ProviderId = "harbor", env?:Env, token?:string) {
+  const row = await db
+    .prepare("SELECT id, source_role_id, author_num_id FROM cards WHERE provider = ? AND (source_role_id = ? OR id = ?)")
+    .bind(provider, roleId, roleId)
+    .first<{ id: string; source_role_id:string; author_num_id: number }>();
+  if (!row) throw new HttpError(404, "card not registered");
+  if (row.author_num_id !== authorNumId) throw new HttpError(403, "not the author of this card");
+  if(provider==='harbor'){
+    const authorPending=await db.prepare("SELECT 1 FROM author_visibility_operations WHERE source_role_id=? AND state='pending' AND json_extract(intent,'$.targetAccess')='private' LIMIT 1").bind(row.source_role_id).first();
+    const p=await managedWork(db,provider,row.source_role_id);
+    if(!p||authorPending){
+      if(!env||!token)throw new HttpError(503,'visibility_sync_pending');
+      const {withdrawLegacyVisibility}=await import('./work-sharing-commands');
+      await withdrawLegacyVisibility(env,(await getCard(db,row.id,provider))!,authorNumId,token);
+      return;
+    }
+  }
+  const managed=await managedWork(db,provider,row.source_role_id);
+  if(managed){
+    if(!env||!token)throw new HttpError(503,'visibility_sync_pending');
+    // Even an already-private work may have a prepared publication in flight.
+    await fenceManagedWork(env,provider,row.source_role_id,'withdraw:'+managed.epoch,'private',{token});
+    await finishManagedWithdrawal(db,row.id);
+    return;
+  }
+  // 還在排隊的審核單一併作廢；蓋過章的紀錄留著（那是審核人做過的事，不隨卡片消失）。
+  await db.batch([
+    db.prepare("DELETE FROM review_snapshots WHERE submission_id IN (SELECT id FROM review_submissions WHERE card_id = ?)").bind(row.id),
+    db.prepare("DELETE FROM review_submissions WHERE card_id = ? AND status = 'pending'").bind(row.id),
+    db.prepare("DELETE FROM cards WHERE id = ?").bind(row.id),
+  ]);
+}
+
+/** Only after a confirmed private receipt; never grants or changes PG access. */
+export async function finishManagedWithdrawal(db:D1Database,cardId:string,completion:D1PreparedStatement[]=[]):Promise<void>{
+ await db.batch([
+  // 審核員發起的重新審核留著：作者收回後再公開同一版，重審還在
+  db.prepare("UPDATE review_submissions SET status='superseded',claimed_by=NULL,claimed_at=NULL WHERE card_id=? AND status='pending' AND reopen_of IS NULL").bind(cardId),
+  db.prepare("DELETE FROM review_snapshots WHERE submission_id IN(SELECT id FROM review_submissions WHERE card_id=? AND status='superseded')").bind(cardId),
+  db.prepare("UPDATE cards SET status='unshared' WHERE id=?").bind(cardId),
+  ...completion,
+ ]);
+}
+
+/** 排程同步挑最久沒更新的一批。帶著審核狀態與已過審的內容版本，同步順手比對內容有沒有變。 */
+export async function dueForSync(db: D1Database, limit: number) {
+  const rows = await db
+    .prepare("SELECT c.id, c.source_role_id, c.talk_num, c.provider, c.status, c.reviewed_hash, c.approved_version_id, c.approved_hosted_role_id, c.fandom, COALESCE(fe.search_text, c.fandom_key) AS fandom_search FROM cards c LEFT JOIN fandom_entities fe ON fe.qid=c.fandom_qid WHERE c.provider='harbor' ORDER BY c.last_synced_at ASC LIMIT ?")
+    .bind(limit)
+    .all<{ id: string; source_role_id: string; talk_num: number; provider: string; status: string; reviewed_hash: string; approved_version_id: string|null; approved_hosted_role_id: string|null; fandom: string; fandom_search: string }>();
+  return rows.results;
+}
+
+/**
+ * 同步回寫的語句：把上一輪的 talk_num 挪進 prev，趨勢窗口因此等於一個同步周期。
+ *
+ * 回傳語句而不是直接執行，呼叫端才能把整批塞進一次 db.batch()——D1 是單寫者，
+ * 一筆一個往返的話寫入會變成整個同步的瓶頸（並發抓取反而幫不上忙）。
+ */
+export function syncStatement(db: D1Database, id: string, prevTalkNum: number, role: UpstreamRole, now: number) {
+  return db
+    .prepare(
+      // approved_content_hash：讀的是過審的封存版時順手記下它的內容版本（0052）；0052 之前過審的卡靠這裡補齊。
+      // 只在讀的確實是過審那一份時寫，供應商沒回版本就保留原值。approved_revision_hash 同理（0055，含作者規則與世界書）。
+      `UPDATE cards SET zone=?, author_name=?, author_avatar=?, names=?, summaries=?, background_url=?, share_image_url=?, landscape_url=?,
+         slug=?, tags=?, talk_num=?, follow_num=?, search_name=?, search_text=?, search_body=?, talk_num_prev=?, last_synced_at=?,
+         approved_content_hash=CASE WHEN approved_hosted_role_id=? THEN COALESCE(?, approved_content_hash) ELSE approved_content_hash END,
+         approved_revision_hash=CASE WHEN approved_hosted_role_id=? THEN COALESCE(?, approved_revision_hash) ELSE approved_revision_hash END
+       WHERE id=? AND (approved_hosted_role_id IS NULL OR approved_hosted_role_id=?)`,
+    )
+    .bind(
+      role.zone,
+      role.authorName,
+      role.authorAvatar,
+      JSON.stringify(role.names),
+      JSON.stringify(role.summaries),
+      role.backgroundUrl || role.avatarUrl,
+      role.shareImageUrl || null,
+      role.backgroundLandscapeUrl || null,
+      role.slug,
+      JSON.stringify(role.tags),
+      role.talkNum,
+      role.followNum,
+      buildSearchName(role),
+      buildSearchText(role),
+      buildSearchBody(role),
+      prevTalkNum,
+      now,
+      role.roleId,
+      role.contentHash ?? null,
+      role.roleId,
+      role.revisionHash ?? null,
+      id,
+      role.roleId,
+    );
+}
+
+
+/**
+ * 這位作者一共登記了幾張。
+ *
+ * 「已登記」不能靠掃上游那一頁來數：作者可能有一百多張卡，一頁只看得到二十幾張，
+ * 數出來的是「這一頁裡有幾張」而不是「一共有幾張」。本站的 D1 才是登記這件事的權威。
+ */
+export const SUBMITTED_CARD = `(c.registered_at>0 OR c.approved_version_id IS NOT NULL
+ OR EXISTS(SELECT 1 FROM card_registrations r WHERE r.provider=c.provider AND r.source_role_id=c.source_role_id)
+ OR EXISTS(SELECT 1 FROM review_submissions s WHERE s.provider=c.provider AND s.card_id=c.id))`;
+
+export async function countByAuthor(db: D1Database, authorNumId: number, provider: ProviderId = "harbor"): Promise<number> {
+  const row = await db
+    .prepare(`SELECT COUNT(*) AS n FROM cards c WHERE c.provider = ? AND c.author_num_id = ? AND ${SUBMITTED_CARD}`)
+    .bind(provider, authorNumId)
+    .first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+/** 這批 roleId 裡，哪些已經登記在本站。永遠直接查庫，不快取——見 src/mine.ts 的說明。 */
+export async function registeredAmong(db: D1Database, roleIds: string[], provider: ProviderId = "harbor"): Promise<Set<string>> {
+  if (!roleIds.length) return new Set();
+  const rows = await db
+    .prepare(`SELECT source_role_id FROM cards c WHERE c.provider = ? AND c.source_role_id IN (SELECT value FROM json_each(?)) AND ${SUBMITTED_CARD}`)
+    .bind(provider, JSON.stringify(roleIds))
+    .all<{ source_role_id: string }>();
+  return new Set(rows.results.map((r) => r.source_role_id));
+}
+
+/**
+ * 這一區最常見的標籤。榜單用它做「按類型看」的篩選列——標籤是作者自己打的，
+ * 沒有固定分類表，所以「類型」就是大家實際在用的那些詞。
+ */
+export async function topTags(db: D1Database, zone: Zone | undefined, limit: number, q?: string, offset = 0) {
+  let where = zone
+    ? `WHERE ${listed(false)} AND c.provider='harbor' AND ${NOT_A_COPY("c")} AND c.zone IN (?, 'all')`
+    : `WHERE ${listed(false)} AND c.provider='harbor' AND ${NOT_A_COPY("c")}`;
+  const binds: unknown[] = zone ? [zone] : [];
+  // 標籤名存的是作者寫的原文，沒有正規化欄位：用繁簡、大小寫展開的 GLOB 比，一樣互通
+  if (q) {
+    const pattern = hanziGlob(q);
+    if (pattern === null) return [];
+    where += " AND j.value GLOB ?"; binds.push(pattern);
+  }
+  binds.push(limit, offset);
+  const rows = await db
+    .prepare(
+      `SELECT j.value AS tag, COUNT(*) AS n FROM cards c, json_each(c.tags) j ${where}
+       GROUP BY j.value ORDER BY n DESC, tag LIMIT ? OFFSET ?`,
+    )
+    .bind(...binds)
+    .all<{ tag: string; n: number }>();
+  return rows.results;
+}
+
+/**
+ * 原作清單：按鍵分組（繁簡、標點不同的寫法算同一個），每組的名字用最多人寫的那一種。
+ * 只算一般內容、只算這一區；q 比的是鍵（已正規化），所以查詢字串也先正規化。
+ */
+export async function topFandoms(db: D1Database, zone: Zone | undefined, limit: number, q?: string, offset = 0, lang = "zh") {
+  const where = [listed(false), "c.provider='harbor'", NOT_A_COPY("c"), "c.fandom_key <> ''"];
+  const binds: unknown[] = [];
+  if (zone) { where.push("c.zone IN (?, 'all')"); binds.push(zone); }
+  // q 比的是索引字：對到 Wikidata 的作品是所有語言的名字與別名，自由文字是它的正規形
+  if (q) {
+    const pattern = boundedSearchPattern(likeTerm(searchForm(q)));
+    if (pattern === null) return [];
+    where.push(`COALESCE(fe.search_text, c.fandom_key) LIKE ? ESCAPE '\\'`); binds.push(pattern);
+  }
+  const rows = await db
+    // 自由文字同一個鍵有幾種寫法時用最多人寫的那種，平手用最早上榜的那種——清單上的名字才不會隨機跳
+    .prepare(`SELECT c.fandom_key AS key, c.fandom AS fandom, fe.labels AS labels, COUNT(*) AS n, MIN(c.registered_at) AS first FROM cards c LEFT JOIN fandom_entities fe ON fe.qid=c.fandom_qid WHERE ${where.join(" AND ")} GROUP BY c.fandom_key, c.fandom ORDER BY n DESC, first ASC`)
+    .bind(...binds)
+    .all<{ key: string; fandom: string; labels: string | null; n: number; first: number }>();
+  const byKey = new Map<string, { key: string; fandom: string; labels?: Record<string, string>; n: number; top: number; first: number }>();
+  for (const r of rows.results) {
+    const g = byKey.get(r.key);
+    if (!g) byKey.set(r.key, { key: r.key, fandom: r.fandom, labels: r.labels ? (JSON.parse(r.labels) as Record<string, string>) : undefined, n: r.n, top: r.n, first: r.first });
+    else { g.n += r.n; g.first = Math.min(g.first, r.first); if (r.n > g.top) { g.top = r.n; g.fandom = r.fandom; } }
+  }
+  // 張數一樣多的，先上榜的在前：清單順序才穩定
+  return [...byKey.values()]
+    .sort((a, b) => b.n - a.n || a.first - b.first)
+    .slice(offset, offset + limit)
+    .map(({ key, fandom, labels, n }) => ({ key, fandom: labels ? fandomLabel(labels, lang) || fandom : fandom, labels, n }));
+}
+
+export interface AuthorRow {
+  is_official?: number;
+  handle: string | null;
+  author_num_id: number;
+  author_name: string;
+  author_avatar: string;
+  card_count: number;
+  talk_total: number;
+  trending: number;
+  joined_at: number;
+}
+
+/**
+ * 作者榜：把這一區的卡按作者彙總，兩家一起。
+ * 數字都是他登記在本站的作品加總，不是他在來源那邊的全部——本站看不到、也不該看到其他的。
+ * 一個成員綁了兩家身分就合成一列（am.id）；沒成員列的照「哪家＋數字 ID」分開，兩家撞號不能混。
+ */
+export async function listAuthors(
+  db: D1Database,
+  opts: { zone?: Zone; q?: string; sort: "talk" | "cards" | "hot"; limit: number; offset: number; allowNsfw?: boolean },
+) {
+  const where: string[] = [listed(opts.allowNsfw ?? false), NOT_A_COPY("c"), "c.provider = 'harbor'"];
+  const binds: unknown[] = [];
+  if (opts.zone) { where.push("c.zone IN (?, 'all')"); binds.push(opts.zone); }
+  if (opts.q) {
+    const pattern = hanziGlob(opts.q);
+    if (pattern === null) return { rows: [], hasNext: false };
+    where.push("COALESCE(am.display_name,c.author_name) GLOB ?"); binds.push(pattern);
+  }
+  const orderBy =
+    opts.sort === "cards" ? "card_count DESC, talk_total DESC" : opts.sort === "hot" ? "trending DESC, talk_total DESC" : "talk_total DESC, card_count DESC";
+  const rows = await db
+    .prepare(
+      `SELECT am.handle AS handle, MAX(am.is_official) AS is_official, c.author_num_id, MAX(COALESCE(am.display_name,c.author_name)) AS author_name, MAX(CASE WHEN am.display_name IS NOT NULL THEN am.avatar_url ELSE c.author_avatar END) AS author_avatar,
+              COUNT(*) AS card_count, SUM(c.talk_num) AS talk_total, SUM(MAX(c.hot_score, 0)) AS trending,
+              MIN(c.registered_at) AS joined_at
+       FROM cards c ${AUTHOR_JOIN} WHERE ${where.join(" AND ")}
+       GROUP BY COALESCE(am.id, c.provider || ':' || c.author_num_id) ORDER BY ${orderBy} LIMIT ? OFFSET ?`,
+    )
+    .bind(...binds, opts.limit + 1, opts.offset)
+    .all<AuthorRow>();
+  const hasNext = rows.results.length > opts.limit;
+  return { rows: hasNext ? rows.results.slice(0, opts.limit) : rows.results, hasNext };
+}
+
+export const toAuthor = (a: AuthorRow) => ({
+  handle: a.handle ?? null,
+  official: a.is_official === 1,
+  accountNumId: a.author_num_id,
+  name: a.author_name,
+  avatar: a.author_avatar,
+  cardCount: a.card_count,
+  talkTotal: a.talk_total ?? 0,
+  trending: a.trending ?? 0,
+  joinedAt: a.joined_at,
+});

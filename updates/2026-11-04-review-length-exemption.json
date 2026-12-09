@@ -1,0 +1,13 @@
+{
+  "tier": "feature",
+  "audience": "authors",
+  "draft": true,
+  "try": "/mine",
+  "title": {
+    "zh-Hant": "站方可以為特殊卡片個別免除送審字數的下限。",
+    "zh-Hans": "站方可以为特殊卡片单独免除送审字数的下限。",
+    "en": "Staff can waive the review character minimum for individual special-format cards.",
+    "ja": "特殊なカードは、運営により審査の最低文字数を個別に免除できます。",
+    "ko": "특수한 카드의 심사 최소 글자 수는 운영팀에서 개별적으로 면제할 수 있어요."
+  }
+}

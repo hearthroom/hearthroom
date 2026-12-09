@@ -1,0 +1,19 @@
+{
+  "tier": "highlight",
+  "audience": "everyone",
+  "try": "/campaign/share-season",
+  "title": {
+    "zh-Hant": "綺夢分享季 10 月 17 日開跑，介紹綺夢社或分享喜歡的卡都能拿積分。",
+    "zh-Hans": "绮梦分享季 10 月 17 日开跑，介绍绮梦社或分享喜欢的卡都能拿积分。",
+    "en": "SukiSuki Share Season starts on October 17, so telling people about SukiSuki or a card you love earns you credits.",
+    "ja": "シェアシーズンが10月17日開幕、サイトや好きなカードの紹介でポイントがもらえます。",
+    "ko": "SukiSuki 공유 시즌 10월 17일 시작, 사이트나 카드를 소개하면 포인트를 받아요."
+  },
+  "body": {
+    "zh-Hant": "朋友用你的專屬連結註冊後，他第一年每筆儲值你都有分成；分享後在活動頁交上連結或截圖，審核通過後點數入帳。",
+    "zh-Hans": "朋友用你的专属链接注册后，他第一年每笔充值你都有分成；分享后在活动页交上链接或截图，审核通过后点数到账。",
+    "en": "Friends who sign up through your invite link earn you a share of each top-up in their first year, and share credits arrive once the link or screenshot you submit is approved.",
+    "ja": "専用リンクから登録した友だちが1年以内にチャージするたびに分配があり、シェアのポイントは提出したリンクかスクリーンショットの審査後に届きます。",
+    "ko": "내 전용 링크로 가입한 친구가 첫 1년 동안 충전할 때마다 보상을 나눠 받고, 공유 포인트는 제출한 링크나 스크린샷이 승인되면 들어와요."
+  }
+}

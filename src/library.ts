@@ -1,0 +1,305 @@
+import {conversationDeleteRoutes} from './conversation-delete';
+import { readMaintenance } from './maintenance';
+import { authFunnelMetrics } from './auth-funnel';
+import {publicPosition,publicCandidates,publicCandidatePage} from './work-pagination';
+import { ownedHistory, bindOwnedHistory } from "./owned-history";
+import { moderationMetrics } from "./moderation";
+import { opsMetrics } from "./ops-metrics";
+import { bodyLimit } from "hono/body-limit";
+import { Hono } from "hono";
+import { getCard,cardsByIds,listCards, toCard, type CardRow } from "./cards";
+import {currentCardAccess,currentCardsAccess,filterPublicRows,unlistedCardRow} from './work-read';
+import { upstream } from "./upstream";
+import { assertRegionCard, libraryAllowsNsfw, memberByHandle, memberHiddenTags, memberNsfw, requireMember } from "./members";
+import { tagNamesFor } from "../shared/tag-catalog";
+import { HttpError, pickLocale, type Env, type Localized } from "./types";
+
+export const libraryRoutes = new Hono<{ Bindings: Env }>();
+libraryRoutes.use('/v1/me/*', async (c, next) => {
+  const match = /^\/v1\/me\/(favorites|following|feed|conversations)(?:\/[^/]+)?$/.exec(c.req.path);
+  if (!match || !['GET', 'PUT', 'DELETE'].includes(c.req.method)) return next();
+  c.header('Cache-Control', 'private, no-store');
+  await next();
+  const operation = `${match[1]}_${c.req.method.toLowerCase()}`;
+  const outcome = c.res.status === 207 ? 'error' : c.res.status < 400 ? 'success' : c.res.status < 500 ? 'denied' : 'error';
+  c.executionCtx.waitUntil(c.env.DB.prepare('INSERT INTO library_metrics(operation,outcome,value) VALUES(?,?,1) ON CONFLICT(operation,outcome) DO UPDATE SET value=value+1').bind(operation,outcome).run().catch(() => { console.warn('Library request metric unavailable'); }));
+});
+
+libraryRoutes.get('/metrics', async c => {
+  const rows = await c.env.DB.prepare('SELECT operation,outcome,value FROM library_metrics ORDER BY operation,outcome').all<{ operation: string; outcome: string; value: number }>();
+  const maintenance = await readMaintenance(c.env.DB);
+  const lines = rows.results.filter(r => /^(favorites|following|feed|conversations)_(get|put|delete)$/.test(r.operation) && /^(success|denied|error)$/.test(r.outcome))
+    .map(r => `hearthroom_library_requests_total{operation="${r.operation}",outcome="${r.outcome}"} ${r.value}`);
+  const community = await c.env.DB.prepare('SELECT operation,outcome,value FROM community_metrics').all<{operation:string;outcome:string;value:number}>();
+  const communityLines=community.results.filter(r=>/^(member|bridge|oauth|media|badge_read|badge_write|badge_admin|official_admin)$/.test(r.operation)&&/^(success|denied|error)$/.test(r.outcome)).map(r=>`hearthroom_community_requests_total{operation="${r.operation}",outcome="${r.outcome}"} ${r.value}`);
+  lines.push('# HELP hearthroom_maintenance_enabled Whether site maintenance is enabled.','# TYPE hearthroom_maintenance_enabled gauge',`hearthroom_maintenance_enabled ${maintenance.enabled?1:0}`);
+  lines.push('# HELP hearthroom_community_requests_total Community integration requests.','# TYPE hearthroom_community_requests_total counter',...communityLines);
+  const updates = await c.env.DB.prepare('SELECT operation,outcome,value FROM update_metrics ORDER BY operation,outcome').all<{operation:string;outcome:string;value:number}>();
+  lines.push('# HELP hearthroom_updates_operations_total Update announcement work: registering a build, building the daily digest, digest delivery acks, reporter notices, read-state writes.','# TYPE hearthroom_updates_operations_total counter',
+    ...updates.results.filter(r=>/^(register|digest_build|delivery_ack|report_notify|state_write)$/.test(r.operation)&&/^(success|error)$/.test(r.outcome)).map(r=>`hearthroom_updates_operations_total{operation="${r.operation}",outcome="${r.outcome}"} ${r.value}`));
+  const suki = await c.env.DB.prepare('SELECT operation,outcome,value FROM suki_metrics ORDER BY operation,outcome').all<{operation:string;outcome:string;value:number}>().catch(() => ({ results: [] as {operation:string;outcome:string;value:number}[] }));
+  lines.push('# HELP hearthroom_suki_operations_total Desk pet Suki: visits, recall opt-in changes, recall notices written, cravings met.','# TYPE hearthroom_suki_operations_total counter',
+    ...suki.results.filter(r=>/^(visit|recall_on|recall_off|recall|craving)$/.test(r.operation)&&/^(success|sent|card_error|met|error)$/.test(r.outcome)).map(r=>`hearthroom_suki_operations_total{operation="${r.operation}",outcome="${r.outcome}"} ${r.value}`));
+  return c.text('# HELP hearthroom_library_requests_total Community library requests.\n# TYPE hearthroom_library_requests_total counter\n' + lines.join('\n') + '\n' + await moderationMetrics(c.env.DB) + await opsMetrics(c.env.DB) + await authFunnelMetrics(c.env.DB).catch(() => ''), 200, { 'Content-Type': 'text/plain; version=0.0.4', 'Cache-Control': 'no-store' });
+});
+libraryRoutes.route('/',conversationDeleteRoutes);
+const kinds = ["favorites", "following"] as const;
+const offsetOf = (raw?: string) => Math.min(100000, Math.max(0, Math.floor(Number(raw) || 0)));
+
+/** Current card rating and exact historical snapshot rating are independent fences. */
+async function knownRegionAdultRole(db:D1Database,roleId:string):Promise<boolean>{
+  return !!await db.prepare(`WITH target_work(work_id) AS (
+    SELECT id FROM works WHERE source_provider='harbor' AND source_role_id=?
+    UNION SELECT work_id FROM work_copies WHERE provider='harbor' AND role_id=?
+    UNION SELECT work_id FROM hosting_versions WHERE provider='harbor' AND hosted_revision_id=?
+    UNION SELECT v.work_id FROM hosting_replicas r JOIN hosting_versions v ON v.version_id=r.version_id WHERE r.provider='harbor' AND r.hosted_revision_id=?
+  ) SELECT 1 FROM cards c WHERE c.provider='harbor' AND c.rating='R' AND (
+    c.source_role_id=? OR c.approved_hosted_role_id=? OR EXISTS(SELECT 1 FROM works w WHERE w.source_provider=c.provider AND w.source_role_id=c.source_role_id AND w.id IN (SELECT work_id FROM target_work)))
+    UNION SELECT 1 FROM hosting_versions WHERE provider='harbor' AND hosted_revision_id=? AND rating='R'
+    UNION SELECT 1 FROM hosting_replicas r JOIN hosting_versions v ON v.version_id=r.version_id WHERE r.provider='harbor' AND r.hosted_revision_id=? AND v.rating='R' LIMIT 1`)
+    .bind(roleId,roleId,roleId,roleId,roleId,roleId,roleId,roleId).first();
+}
+
+for (const kind of kinds) {
+  const table = kind === "favorites" ? "member_favorites" : "member_follows";
+  const column = kind === "favorites" ? "card_id" : "author_id";
+  libraryRoutes.on(["GET", "PUT", "DELETE"], `/v1/me/${kind}/:target`, async c => {
+    c.header("Cache-Control", "private, no-store");
+    const member = await requireMember(c);
+    const raw = c.req.param("target")!;
+    const target = kind === "favorites" ? raw : await memberByHandle(c.env.DB, raw);
+    if (!target) throw new HttpError(404, "not_found");
+    if (c.req.method !== "DELETE" && kind === "favorites") {
+      const card = await getCard(c.env.DB,target);
+      const current=card?await currentCardAccess(c.env,card,'library'):null;
+      const access = await memberNsfw(c.env.DB, member.id);
+      // 看自己已經收藏的那一張照收藏區的規則；新收藏還是要現在開著成人內容才行（卡片頁本身也要）
+      const allowed = c.req.method === "GET" ? libraryAllowsNsfw(access) : access.showNsfw && !!access.ageVerifiedAt;
+      if (!card || !current?.reachable || ((current.access==='unlisted'||card.rating === 'R') && !allowed)) throw new HttpError(404, "not_found");
+    }
+    if (c.req.method === "PUT") {
+      await c.env.DB.prepare(`INSERT OR IGNORE INTO ${table}(member_id,${column},created_at) VALUES(?,?,?)`).bind(member.id, target, Date.now()).run();
+    } else if (c.req.method === "DELETE") {
+      await c.env.DB.prepare(`DELETE FROM ${table} WHERE member_id=? AND ${column}=?`).bind(member.id, target).run();
+      if(kind==='favorites')return c.json({active:false});
+    }
+    const row = await c.env.DB.prepare(`SELECT 1 FROM ${table} WHERE member_id=? AND ${column}=?`).bind(member.id, target).first();
+    const count = kind === "favorites" ? await c.env.DB.prepare("SELECT COUNT(*) AS n FROM member_favorites WHERE card_id=?").bind(target).first<{ n: number }>() : null;
+    return c.json({ active: !!row, ...(count ? { count: count.n } : {}) });
+  });
+}
+
+for (const kind of ["favorites", "feed"] as const) {
+  libraryRoutes.get(`/v1/me/${kind}`, async c => {
+    c.header("Cache-Control", "private, no-store");
+    const member = await requireMember(c);
+    const access = await memberNsfw(c.env.DB, member.id);
+    const hidden = await memberHiddenTags(c.env.DB, member.id);
+    const offset = offsetOf(c.req.query("offset"));
+    const limit = 24;
+    if(kind==='favorites'){
+      const favorites=await c.env.DB.prepare("SELECT c.* FROM member_favorites f JOIN cards c ON c.id=f.card_id WHERE f.member_id=? AND (?=0 OR c.rating IS NOT 'R') ORDER BY f.created_at DESC,f.card_id DESC LIMIT 25 OFFSET ?").bind(member.id,access.countryRegion==='CN'?1:0,offset).all<CardRow>();
+      const displayRows=await cardsByIds(c.env.DB,favorites.results.slice(0,limit).map(r=>String(r.id)));
+      const displayMap=new Map(displayRows.map(r=>[String(r.id),r]));
+      const rows=favorites.results.slice(0,limit).map(r=>displayMap.get(String(r.id))!).filter(Boolean),policies=await currentCardsAccess(c.env,rows,'library');
+      const allowAdult=libraryAllowsNsfw(access),hiddenNames=new Set(hidden.flatMap(k=>tagNamesFor(k)??[]));
+      const items=[];
+      for(const row of rows){
+        const current=policies.get(String(row.id))!;
+        if(!current.reachable){
+          if(current.managed)items.push({unavailable:true,bookmarkId:String(row.id)});
+          continue;
+        }
+        if((row.rating==='R'||current.access==='unlisted')&&!allowAdult)continue;
+        const visible=current.access==='unlisted'?await unlistedCardRow(c.env,row):row;
+        if((JSON.parse(visible.tags) as string[]).some(tag=>hiddenNames.has(tag)))continue;
+        items.push(toCard(visible,c.req.query('lang')||'zh-Hant'));
+      }
+      return c.json({items,hasNext:favorites.results.length>limit,total:null,offset,limit});
+    }
+    const allowNsfw=access.showNsfw&&!!access.ageVerifiedAt;
+    const position=await publicPosition(c.env,c.req.url,offset,allowNsfw,member.id);
+    const source={followedBy:member.id,sort:'feed' as const,limit,offset,allowNsfw,excludeTags:hidden.flatMap(k=>tagNamesFor(k)??[])};
+    const candidates=await publicCandidates(c.env,source,position.raw);
+    const result=await publicCandidatePage(c.env,candidates,position,{limit,offset,lang:c.req.query('lang')||'zh-Hant',allowNsfw,surface:'library'},source);
+    const events=await feedEvents(c.env.DB,result.items.map(card=>card.id),allowNsfw);
+    return c.json({...result,items:result.items.map(card=>({...card,feedEvent:events.get(card.id)}))});
+  });
+}
+
+type FeedEvent = { kind: 'new' | 'update'; at: number; note?: string };
+/**
+ * 關注動態每張卡的事件，口徑跟排序（cards.ts FEED_EVENT_AT）一致：上榜算「新卡」，
+ * 之後作者選擇通知的更新算「更新」，只取最近一次。更新日誌跟版本歷史一樣照那一版的分級擋。
+ */
+async function feedEvents(db: D1Database, ids: string[], allowAdult: boolean): Promise<Map<string, FeedEvent>> {
+  if (!ids.length) return new Map();
+  const rows = await db.prepare(`SELECT CAST(c.id AS TEXT) AS id, c.registered_at AS registeredAt, e.published_at AS updatedAt, v.update_note AS note, v.rating AS rating
+    FROM cards c
+    LEFT JOIN works w ON w.source_provider=c.provider AND w.source_role_id=c.source_role_id
+    LEFT JOIN card_update_events e ON e.work_id=w.id AND e.state='published'
+      AND e.published_at=(SELECT MAX(x.published_at) FROM card_update_events x WHERE x.work_id=w.id AND x.state='published')
+    LEFT JOIN hosting_versions v ON v.version_id=e.version_id
+    WHERE c.id IN (SELECT value FROM json_each(?))`).bind(JSON.stringify(ids))
+    .all<{ id: string; registeredAt: number; updatedAt: number | null; note: string | null; rating: string | null }>();
+  const events = new Map<string, FeedEvent>();
+  for (const row of rows.results) {
+    if (events.has(row.id)) continue;
+    const update = row.updatedAt !== null && row.updatedAt > row.registeredAt;
+    events.set(row.id, update
+      ? { kind: 'update', at: row.updatedAt!, note: row.rating === 'R' && !allowAdult ? '' : row.note ?? '' }
+      : { kind: 'new', at: row.registeredAt });
+  }
+  return events;
+}
+
+libraryRoutes.get("/v1/me/following", async c => {
+  c.header("Cache-Control", "private, no-store");
+  const member = await requireMember(c);
+  const offset = offsetOf(c.req.query("offset"));
+  const result = await c.env.DB.prepare(`SELECT m.handle, COALESCE(m.display_name,m.handle) AS name, m.avatar_url AS avatar, m.bio
+    FROM member_follows f JOIN members m ON m.id=f.author_id WHERE f.member_id=? ORDER BY f.created_at DESC,m.handle LIMIT 25 OFFSET ?`).bind(member.id, offset).all();
+  return c.json({ items: result.results.slice(0,24), hasNext: result.results.length > 24, offset, limit: 24 });
+});
+
+// The caller records a session only after the player opens it successfully. These
+// are private pointers owned by the community member, never imported chat bodies.
+libraryRoutes.put('/v1/me/conversations', bodyLimit({ maxSize: 2048 }), async c => {
+  const member = await requireMember(c);
+  const body = await c.req.json().catch(() => null) as { roleId?: unknown; conversationId?: unknown } | null;
+  const valid = (value: unknown): value is string => typeof value === 'string' && /^[A-Za-z0-9_-]{1,128}$/.test(value);
+  if (!valid(body?.roleId) || !valid(body?.conversationId)) throw new HttpError(400, 'invalid_arguments');
+  const now = Date.now();
+  // 一次往返：原本的 upsert，加上活動歸因的首玩時間與當天活躍日。沒有歸因的人兩條都不寫列
+  // （UPDATE 比不到列；INSERT 的 EXISTS 為假）。日序 = UTC 日序，見 campaign_active_days。
+  const db = c.env.DB;
+  // 測試帳號仍保存私人續玩指標，但不產生首玩分析或活動成效；資料庫護欄保持啟用。
+  const publicActivity = member.accountClass === 'test' ? 0 : 1;
+  const results = await db.batch([
+    db.prepare("INSERT OR IGNORE INTO analytics_milestones(member_id,event,created_at) SELECT ?, 'first_chat', ? WHERE ?=1 AND NOT EXISTS (SELECT 1 FROM member_conversations WHERE member_id=?)")
+      .bind(member.id, now, publicActivity, member.id),
+    db.prepare(`INSERT INTO member_conversations(member_id,provider,role_id,conversation_id,created_at,updated_at)
+      VALUES(?,?,?,?,?,?) ON CONFLICT(member_id,provider,role_id) DO UPDATE SET conversation_id=excluded.conversation_id,updated_at=excluded.updated_at`)
+      .bind(member.id, member.provider, body.roleId, body.conversationId, now, now),
+    db.prepare("UPDATE campaign_attributions SET first_play_at = ? WHERE member_id = ? AND first_play_at IS NULL AND ?=1").bind(now, member.id, publicActivity),
+    db.prepare("INSERT OR IGNORE INTO campaign_active_days (member_id, day) SELECT ?, ? WHERE ?=1 AND EXISTS (SELECT 1 FROM campaign_attributions WHERE member_id = ?)")
+      .bind(member.id, Math.floor(now / 86_400_000), publicActivity, member.id),
+  ]);
+  return c.json({ saved: true, first: results[0].meta.changes === 1 });
+});
+
+libraryRoutes.get('/v1/me/conversations', async c => {
+  const member = await requireMember(c);
+  const access = await memberNsfw(c.env.DB, member.id);
+  const page = Math.min(4000, Math.max(1, Math.floor(Number(c.req.query('pageNum')) || 1)));
+  // 紀錄一個版本一列；作者更新後玩家玩到新版，同一張卡就有好幾列。續玩一律開目前的版本，
+  // 所以每張卡只列最近的那一列。對不到卡號的紀錄各自成一列。
+  // 分開來源／封存版的索引查找，再按卡片主鍵回讀，避免 OR JOIN 只按 provider 掃卡。
+  // UNION 保留定位碰撞時的所有卡片，同一張卡同時符合兩條件則只保留一次。
+  const rows = await c.env.DB.prepare(`SELECT * FROM (SELECT c.*, cn.num AS cardNumber, r.provider AS conversationProvider, r.role_id AS conversationRoleId,
+    r.conversation_id AS conversationId, r.created_at AS createdAt, r.updated_at AS updatedAt,
+    COALESCE(w.source_role_id,c.source_role_id,r.role_id) AS hostRoleId, ms.public_blocked AS moderationBlocked,
+    ROW_NUMBER() OVER (PARTITION BY COALESCE('n'||cn.num,'r'||r.role_id) ORDER BY r.updated_at DESC,r.role_id) AS cardRank FROM member_conversations r
+    LEFT JOIN work_copies cp ON cp.provider=r.provider AND cp.role_id=r.role_id
+    LEFT JOIN hosting_replicas hr ON hr.provider=r.provider AND hr.hosted_revision_id=r.role_id
+    LEFT JOIN hosting_versions hv ON hv.version_id=hr.version_id
+    LEFT JOIN works w ON w.id=COALESCE(hv.work_id,cp.work_id)
+    LEFT JOIN cards c ON c.id IN (
+      SELECT source_match.id FROM cards source_match
+      WHERE source_match.provider=COALESCE(w.source_provider,r.provider) AND source_match.source_role_id=COALESCE(w.source_role_id,r.role_id)
+      UNION
+      SELECT hosted_match.id FROM cards hosted_match
+      WHERE hosted_match.provider=COALESCE(w.source_provider,r.provider) AND hosted_match.approved_hosted_role_id=r.role_id
+    )
+    LEFT JOIN card_numbers cn ON cn.provider=COALESCE(w.source_provider,r.provider)
+      AND cn.source_role_id=COALESCE(w.source_role_id,c.source_role_id,r.role_id)
+    LEFT JOIN moderation_state ms ON ms.provider=COALESCE(w.source_provider,r.provider)
+      AND ms.source_role_id=COALESCE(w.source_role_id,c.source_role_id,r.role_id)
+    WHERE r.member_id=? AND r.provider='harbor' AND (?=0 OR (c.rating IS NOT 'R' AND hv.rating IS NOT 'R'
+      AND NOT EXISTS(SELECT 1 FROM hosting_versions rv WHERE rv.provider=r.provider AND rv.hosted_revision_id=r.role_id AND rv.rating='R')))) WHERE cardRank=1 ORDER BY updatedAt DESC,conversationRoleId LIMIT 25 OFFSET ?`)
+    .bind(member.id, access.countryRegion==='CN'?1:0, (page - 1) * 24).all<CardRow & { cardNumber: number | null; conversationProvider: string; conversationRoleId: string; conversationId: string; createdAt: number; updatedAt: number; hostRoleId: string; moderationBlocked: number | null }>();
+  const lang = c.req.query('lang') || 'zh-Hant';
+  const conversations=await Promise.all(rows.results.slice(0,24).map(async row => {
+    const token = c.req.header('Authorization')?.match(/^Bearer\s+(\S+)$/)?.[1] || '';
+    const raw = await ownedHistory.read(c.env, token, row.conversationId);
+    const capability = await bindOwnedHistory(c.env,row.conversationRoleId,row.conversationId,raw);
+    if(access.countryRegion==='CN'&&capability&&await knownRegionAdultRole(c.env.DB,capability.roleId))return null;
+    const binding = capability!==null;
+    const canGenerate = binding && capability?.canGenerate === true;
+    const reason = canGenerate ? undefined : binding && ['author_private','restricted','unavailable'].includes(capability?.reason || '') ? capability!.reason : 'unavailable';
+    const historyVisible = !row.public_blocked && !row.moderationBlocked && (row.rating !== 'R' || libraryAllowsNsfw(access));
+    const visible = canGenerate && historyVisible;
+    const card = row.id && row.status === 'approved' && visible ? toCard(row, lang) : null;
+    // 不在榜上的卡（只靠分享連結玩、還在審、沒登記）這裡只有卡號，名字跟卡片頁一樣去託管平台拿
+    const hosted = !card && visible ? await hostedTitle(c.env, row.hostRoleId) : null;
+    // 首頁面板是發現面，要照開關藏成人卡；清單本身照上面的收藏區規則，所以把等級一起給前端
+    return { provider: row.conversationProvider, cardNumber: row.cardNumber, conversationRoleId: capability?.roleId??row.conversationRoleId, conversationId: row.conversationId, adult: row.rating === 'R',
+      canGenerate, reason, conversationTitle: binding ? capability?.title || null : null,
+      roleName: card?.name || (hosted ? pickLocale(hosted.names, lang) : historyVisible && (visible || (binding && reason === 'author_private')) ? capability?.roleName || '' : ''), roleAvatar: card?.avatarUrl || hosted?.avatarUrl || '',
+      lastChatTime: new Date(Number(row.updatedAt)).toISOString(), createTime: new Date(Number(row.createdAt)).toISOString() };
+  }));
+  return c.json({conversations:conversations.filter(row=>row!==null),hasNextPage:rows.results.length>24});
+});
+
+/**
+ * 不在榜上的卡的名字與封面，從託管平台讀。每張卡快取十分鐘：清單每次開都要列，
+ * 不必每次都問上游；作者改名晚幾分鐘出現沒關係。讀不到（刪了、上游掛了）就留空，
+ * 前端顯示「未命名對話」，整張清單不跟著失敗。
+ */
+async function hostedTitle(env: Env, roleId: string): Promise<{ names: Localized; avatarUrl: string } | null> {
+  const key = new Request(`https://library-title.internal/harbor/${encodeURIComponent(roleId)}`);
+  try {
+    const cache = await caches.open('library-titles');
+    const hit = await cache.match(key);
+    if (hit) return await hit.json();
+    const role = await upstream.fetchRole(env, roleId, 'harbor');
+    const title = { names: role.names, avatarUrl: role.backgroundUrl || role.avatarUrl || '' };
+    await cache.put(key, new Response(JSON.stringify(title), { headers: { 'Content-Type': 'application/json', 'Cache-Control': 'max-age=600' } }));
+    return title;
+  } catch {
+    return null;
+  }
+}
+
+/** Resume the member's recorded host revision after public URLs switch to card numbers. */
+libraryRoutes.get('/v1/me/conversations/:conversationId', async c => {
+  const member = await requireMember(c);
+  const provider = c.req.query('provider');
+  if (provider !== 'harbor') throw new HttpError(400, 'invalid_provider');
+  const rows = await c.env.DB.prepare(`SELECT r.provider,r.role_id AS roleId,cn.num AS cardNumber,c.rating,c.approved_hosted_role_id AS approvedRoleId,
+    CASE WHEN p.access='private' AND p.restriction<>'suspended' AND p.sync_state='complete'
+      AND p.moderation_revision=p.confirmed_moderation_revision
+      AND coalesce(c.public_blocked,1)=0 AND coalesce(ms.public_blocked,0)=0 THEN 1 ELSE 0 END AS canResumeExact
+    FROM member_conversations r
+    LEFT JOIN work_copies cp ON cp.provider=r.provider AND cp.role_id=r.role_id
+    LEFT JOIN hosting_replicas hr ON hr.provider=r.provider AND hr.hosted_revision_id=r.role_id
+    LEFT JOIN hosting_versions hv ON hv.version_id=hr.version_id
+    LEFT JOIN works w ON w.id=COALESCE(hv.work_id,cp.work_id)
+    LEFT JOIN cards c ON c.provider=COALESCE(w.source_provider,r.provider) AND (c.source_role_id=COALESCE(w.source_role_id,r.role_id) OR c.approved_hosted_role_id=r.role_id)
+    LEFT JOIN card_numbers cn ON cn.provider=COALESCE(w.source_provider,r.provider) AND cn.source_role_id=COALESCE(w.source_role_id,c.source_role_id,r.role_id)
+    LEFT JOIN managed_work_access p ON p.provider=COALESCE(w.source_provider,r.provider) AND p.source_role_id=COALESCE(w.source_role_id,c.source_role_id,r.role_id)
+    LEFT JOIN moderation_state ms ON ms.provider=COALESCE(w.source_provider,r.provider) AND ms.source_role_id=COALESCE(w.source_role_id,c.source_role_id,r.role_id)
+    WHERE r.member_id=? AND r.provider=? AND r.conversation_id=? LIMIT 201`)
+    .bind(member.id,provider,c.req.param('conversationId')).all<{provider:string;roleId:string;cardNumber:number|null;rating:string|null;approvedRoleId:string|null;canResumeExact:number}>();
+  if (!rows.results.length) throw new HttpError(404, 'not_found');
+  if(rows.results.length>200)throw new HttpError(503,'conversation_read_budget_exceeded');
+  const access=await memberNsfw(c.env.DB,member.id);
+  if(access.countryRegion==='CN'){
+    for(const row of rows.results)if(row.rating==='R'||await knownRegionAdultRole(c.env.DB,row.roleId))await assertRegionCard(c,{rating:'R'});
+  }
+  const token=c.req.header('Authorization')?.match(/^Bearer\s+(\S+)$/)?.[1]||'';
+  const capability=await ownedHistory.read(c.env,token,c.req.param('conversationId'));
+  if(!capability&&rows.results.length>1)throw new HttpError(503,'conversation_binding_unavailable');
+  if(capability){
+    const bindings=await Promise.all(rows.results.map(row=>bindOwnedHistory(c.env,row.roleId,c.req.param('conversationId'),capability)));
+    if(bindings.some(binding=>!binding))throw new HttpError(404,'conversation_card_mismatch');
+  }
+  const row=rows.results.find(row=>row.roleId===capability?.roleId)??rows.results[0];
+  const roleId=capability?.roleId??row.roleId;
+  if(access.countryRegion==='CN'&&await knownRegionAdultRole(c.env.DB,roleId))await assertRegionCard(c,{rating:'R'});
+  // This is a local fence, never proof of play. The client must additionally
+  // verify actual Provider ownership and canGenerate for this exact revision.
+  const needsAdult=row.rating==='R'||roleId!==row.approvedRoleId;
+  const adultAllowed=!needsAdult||libraryAllowsNsfw(access);
+  return c.json({provider:row.provider,roleId,cardNumber:row.cardNumber,canResumeExact:row.canResumeExact===1&&adultAllowed});
+});

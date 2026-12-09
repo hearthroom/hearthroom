@@ -1,0 +1,282 @@
+import {managedWork} from './work-policy';
+import {syncManagedRestriction} from './work-fence';
+import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
+import { requireReviewer, requireMember, isReviewer, memberNsfw, memberByHandle, memberProfile } from './members';
+import { badgeCollection } from './community/badges';
+import { quotaForMember, PACK_MAX } from './quota';
+import { pickLocale, HttpError, type Env, type Localized } from './types';
+import { communityAdmin } from './staff';
+import { resolveFandom } from './fandom';
+import { buildSearchName } from './upstream';
+import { boundedSearchPattern } from './search-text';
+
+export const moderationRoutes = new Hono<{ Bindings: Env }>();
+type Action = 'delist' | 'suspend' | 'restore_listing' | 'restore_public';
+type StaffRole = 'reviewer' | 'manager' | 'owner';
+interface CaseRow { card_number:number;rating:string|null;public_evidence:string;id:string; provider:string; source_role_id:string; version_id:string; title:string; author_member_id:string; action:Action; reason:string; created_by:string; status:string; created_at:number; decided_at:number|null; resolution:string|null;resolved_by:string|null }
+interface ManagedCard { fandom:string;fandom_qid:string|null;featured_at:number|null; summaries:string;background_url:string|null;search_text:string;card_number:number;id:string; provider:string; source_role_id:string; approved_version_id:string|null; reviewed_hash:string; names:string; tags:string; status:string; board_hidden:number; public_blocked:number; rating:string|null; author_member_id:string }
+const CARD = `SELECT c.*,(SELECT num FROM card_numbers WHERE provider=c.provider AND source_role_id=c.source_role_id) AS card_number,COALESCE(w.member_id,ac.owner_member_id,ai.member_id,'') AS author_member_id FROM cards c
+ LEFT JOIN works w ON w.source_provider=c.provider AND w.source_role_id=c.source_role_id
+ LEFT JOIN member_connections ac ON ac.provider=c.provider AND ac.external_id=CAST(c.author_num_id AS TEXT)
+ LEFT JOIN member_identities ai ON ai.provider=c.provider AND ai.external_id=CAST(c.author_num_id AS TEXT)`;
+const reasonOf = (v:unknown) => { if(typeof v!=='string'||!v.trim()||v.length>2000)throw new HttpError(400,'moderation_reason_required');return v.trim(); };
+export const operationOf = (v:unknown) => { if(typeof v!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(v))throw new HttpError(400,'invalid_arguments');return v; };
+async function roleOf(db:D1Database,id:string):Promise<StaffRole>{return (await db.prepare('SELECT role FROM reviewers WHERE member_id=? AND revoked_at IS NULL').bind(id).first<{role:StaffRole}>())?.role ?? 'reviewer';}
+async function manager(db:D1Database,id:string){if(await roleOf(db,id)==='reviewer')throw new HttpError(403,'moderation_manager_required');}
+async function cardOf(db:D1Database,id:string){const row=await db.prepare(CARD+' WHERE c.id=?').bind(id).first<ManagedCard>();if(!row)throw new HttpError(404,'card not found');return row;}
+async function caseOf(db:D1Database,id:string){const row=await db.prepare('SELECT * FROM moderation_cases WHERE id=?').bind(id).first<CaseRow>();if(!row)throw new HttpError(404,'not_found');return row;}
+async function guardCard(db:D1Database,card:ManagedCard,memberId:string){
+ if(card.author_member_id===memberId)throw new HttpError(403,'moderation_self_review');
+ if(card.rating==='R'&&(await memberNsfw(db,memberId)).ageVerifiedAt===null)throw new HttpError(403,'age_verification_required');
+}
+async function guardCase(db:D1Database,row:CaseRow,memberId:string){
+ if(row.rating==='R'&&(await memberNsfw(db,memberId)).ageVerifiedAt===null)throw new HttpError(403,'age_verification_required');
+ if(row.author_member_id===memberId)throw new HttpError(403,'moderation_self_review');
+ const card=await db.prepare(CARD+' WHERE c.provider=? AND c.source_role_id=?').bind(row.provider,row.source_role_id).first<ManagedCard>();
+ if(card)await guardCard(db,card,memberId);
+}
+async function syncCase(env:Env,row:CaseRow){
+ if(row.provider==='harbor')await syncManagedRestriction(env,row.provider,row.source_role_id,'moderation:'+row.id+':'+row.status);
+}
+async function managedCase(db:D1Database,row:CaseRow){return row.provider==='harbor'&&await managedWork(db,row.provider,row.source_role_id);}
+const publicCase=(r:CaseRow,memberId:string)=>({id:r.id,cardNumber:r.card_number,action:r.action,title:r.title,reason:r.reason,status:r.status,createdAt:r.created_at,decidedAt:r.decided_at,version:r.version_id,createdByMe:r.created_by===memberId,resolution:r.resolution});
+const projection=(r:ManagedCard,lang:string)=>({id:String(r.id),provider:r.provider,featured:r.featured_at!=null,name:pickLocale(JSON.parse(r.names) as Localized,lang),tags:JSON.parse(r.tags) as string[],fandom:r.fandom??'',fandomId:r.fandom_qid??null,status:r.status,boardHidden:!!r.board_hidden,publicBlocked:!!r.public_blocked,version:r.approved_version_id||r.reviewed_hash});
+async function mutate<T>(run:()=>Promise<T>):Promise<T>{try{return await run();}catch(e){if(e instanceof HttpError)throw e;if(/moderation_conflict|UNIQUE constraint/.test(String(e)))throw new HttpError(409,'moderation_conflict');throw e;}}
+
+// 只有分享活動的設定路由（五語介紹、橫幅上傳）超過 16 KB，上限在 campaign-routes.ts 自己設；其他活動審核路由照樣受這個上限。
+const moderationBodyLimit=bodyLimit({maxSize:16000});
+moderationRoutes.use('/v1/moderation/*',(c,next)=>/^\/v1\/moderation\/campaigns(?:\/|$)/.test(c.req.path)?next():moderationBodyLimit(c,next));
+moderationRoutes.use('/v1/moderation/*',async(c,next)=>{
+ c.header('Cache-Control','private, no-store');
+ await next();
+ // 留言審核、分享活動與工坊審理有自己的計數。
+ if(/^\/v1\/moderation\/(comment|settings$|members\/[^/]+\/comment-mute$|campaign|workshop)/.test(c.req.path))return;
+ const op=c.req.path.endsWith('/vote')?'vote':c.req.path.endsWith('/resolve')?'resolve':c.req.path.endsWith('/tags')?'tags':c.req.path.endsWith('/fandom')?'fandom':c.req.path.endsWith('/compensation')?'compensation':c.req.path.endsWith('/staff')?'staff':c.req.method==='POST'&&c.req.path.endsWith('/packs')?'packs':c.req.method==='POST'?'propose':'read';
+ const outcome=c.res.status<400?'success':c.res.status<500?'denied':'error';
+ try{await c.env.DB.prepare('INSERT INTO moderation_metrics VALUES(?,?,1) ON CONFLICT(operation,outcome) DO UPDATE SET value=value+1').bind(op,outcome).run();}catch{console.warn('Moderation request metric unavailable');}
+});
+export async function reviewSummary(db:D1Database,member:{id:string},isAdmin=false){
+ if(!await isReviewer(db,member.id))return {reviewer:false,pending:0,cases:0,reviews:0,comments:0};
+ const role=await roleOf(db,member.id);const nsfw=await memberNsfw(db,member.id);const age=nsfw.ageVerifiedAt!==null;const wsAdult=nsfw.countryRegion!=='CN'&&age;
+ const cases=await db.prepare(`SELECT count(*) n FROM moderation_cases k
+ LEFT JOIN cards c ON c.provider=k.provider AND c.source_role_id=k.source_role_id
+ WHERE k.author_member_id<>? AND (k.rating IS NOT 'R' OR ?) AND k.created_by<>?
+ AND NOT EXISTS(SELECT 1 FROM moderation_votes v WHERE v.case_id=k.id AND v.member_id=?)
+ AND (k.status='pending' OR (k.status='disputed' AND ?))`).bind(member.id,Number(age),member.id,member.id,Number(role!=='reviewer')).first<{n:number}>();
+ const cutoff=Date.now()-45*60*1000;
+ const reviews=await db.prepare(`SELECT count(*) n FROM review_submissions s JOIN cards c ON c.id=s.card_id
+ WHERE s.status='pending' AND (s.rating IS NOT 'R' OR ?) AND (s.claimed_by IS NULL OR s.claimed_by=? OR s.claimed_at<?)
+ AND NOT EXISTS(SELECT 1 FROM review_stamps st WHERE st.submission_id=s.id AND st.member_id=?)
+ AND NOT EXISTS(SELECT 1 FROM member_identities i WHERE i.member_id=? AND i.provider=c.provider AND i.external_id=CAST(c.author_num_id AS TEXT))
+ AND NOT EXISTS(SELECT 1 FROM member_connections i WHERE i.owner_member_id=? AND i.provider=c.provider AND i.external_id=CAST(c.author_num_id AS TEXT))`).bind(Number(age),member.id,cutoff,member.id,member.id,member.id).first<{n:number}>();
+ const comments=await db.prepare(`SELECT count(*) n FROM comments c
+ LEFT JOIN cards k ON k.id=c.card_id
+ LEFT JOIN workshops w ON w.id=c.workshop_id
+ LEFT JOIN cards wk ON wk.id=w.card_id
+ WHERE c.status='visible' AND c.hold_reason IS NOT NULL AND c.member_id<>?1
+ AND (k.id IS NOT NULL OR c.post_id IS NOT NULL OR w.id IS NOT NULL)
+ AND (c.post_id IS NOT NULL OR ?2 OR (k.rating IS NOT 'R' AND w.rating IS NOT 'R' AND wk.rating IS NOT 'R'))`).bind(member.id,Number(wsAdult)).first<{n:number}>();
+ const totalReviews=reviews?.n??0;
+ return {reviewer:true,role,cases:cases?.n??0,reviews:totalReviews,pending:(cases?.n??0)+totalReviews,comments:comments?.n??0};
+}
+moderationRoutes.get('/v1/moderation/summary',async c=>c.json(await reviewSummary(c.env.DB,await requireMember(c),await communityAdmin(c))));
+moderationRoutes.get('/v1/moderation/cases',async c=>{
+ const member=await requireReviewer(c);const role=await roleOf(c.env.DB,member.id);const age=(await memberNsfw(c.env.DB,member.id)).ageVerifiedAt!==null;
+ const history=c.req.query('history')==='1';const offset=Math.max(0,Math.floor(Number(c.req.query('offset'))||0));
+ const rows=await c.env.DB.prepare(`SELECT * FROM moderation_cases WHERE (rating IS NOT 'R' OR ?) AND ${history?"status IN ('confirmed','dismissed')":"status IN ('pending','disputed')"} ORDER BY (action='suspend') DESC,created_at DESC LIMIT 31 OFFSET ?`).bind(Number(age),offset).all<CaseRow>();
+ const items=await Promise.all(rows.results.slice(0,30).map(async r=>({...publicCase(r,member.id),
+   canVote:r.status==='pending'&&r.author_member_id!==member.id&&!await c.env.DB.prepare('SELECT 1 FROM moderation_votes WHERE case_id=? AND member_id=?').bind(r.id,member.id).first(),
+   canResolve:role!=='reviewer'&&r.status==='disputed'&&r.author_member_id!==member.id&&r.created_by!==member.id&&!await c.env.DB.prepare('SELECT 1 FROM moderation_votes WHERE case_id=? AND member_id=?').bind(r.id,member.id).first(),
+   votes:(await c.env.DB.prepare('SELECT vote,reason,created_at AS at FROM moderation_votes WHERE case_id=? ORDER BY created_at').bind(r.id).all()).results,
+ })));
+ return c.json({items,hasNext:rows.results.length>30});
+});
+moderationRoutes.get('/v1/moderation/cards',async c=>{
+ const member=await requireReviewer(c);const age=(await memberNsfw(c.env.DB,member.id)).ageVerifiedAt!==null;const q=(c.req.query('q')??'').trim().slice(0,100);const offset=Math.max(0,Math.floor(Number(c.req.query('offset'))||0));
+ const pattern=boundedSearchPattern('%'+q.replace(/[\\%_]/g,'\\$&')+'%');
+ if(pattern===null)return c.json({items:[],hasNext:false});
+ const rows=await c.env.DB.prepare(CARD+` WHERE c.status='approved' AND (c.rating IS NOT 'R' OR ?) AND (?='' OR c.names LIKE ? ESCAPE '\\' OR c.id=? OR EXISTS(SELECT 1 FROM card_numbers n WHERE n.provider=c.provider AND n.source_role_id=c.source_role_id AND CAST(n.num AS TEXT)=?)) ORDER BY c.registered_at DESC LIMIT 31 OFFSET ?`).bind(Number(age),q,pattern,q,q,offset).all<ManagedCard>();
+ return c.json({items:rows.results.slice(0,30).map(r=>projection(r,c.req.query('lang')||'zh-Hant')),hasNext:rows.results.length>30});
+});
+moderationRoutes.get('/v1/moderation/cards/:id',async c=>{
+ const member=await requireReviewer(c);const db=c.env.DB;const card=await cardOf(db,c.req.param('id'));
+ if(card.rating==='R'&&(await memberNsfw(db,member.id)).ageVerifiedAt===null)throw new HttpError(403,'age_verification_required');
+ const cases=await db.prepare('SELECT * FROM moderation_cases WHERE provider=? AND source_role_id=? ORDER BY created_at DESC LIMIT 100').bind(card.provider,card.source_role_id).all<CaseRow>();
+ const events=await db.prepare('SELECT action,reason,before_value AS beforeValue,after_value AS afterValue,created_at AS at FROM moderation_events WHERE provider=? AND source_role_id=? ORDER BY created_at DESC LIMIT 100').bind(card.provider,card.source_role_id).all();
+ const reviews=await db.prepare("SELECT id,kind,status,submitted_at AS submittedAt,decided_at AS decidedAt,COALESCE(NULLIF(note,''),reopen_reason) AS note,content_hash AS version,reopen_of IS NOT NULL AS reopen FROM review_submissions WHERE card_id=? ORDER BY submitted_at DESC LIMIT 100").bind(card.id).all();
+ const author=card.author_member_id?await db.prepare('SELECT handle FROM members WHERE id=?').bind(card.author_member_id).first<{handle:string}>():null;
+ return c.json({card:{...projection(card,c.req.query('lang')||'zh-Hant'),authorHandle:author?.handle??null},cases:cases.results.map(r=>publicCase(r,member.id)),events:events.results,reviews:reviews.results});
+});
+moderationRoutes.get('/v1/moderation/cases/:id/evidence',async c=>{
+ const member=await requireReviewer(c);const row=await caseOf(c.env.DB,c.req.param('id'));
+ if(row.rating==='R'&&(await memberNsfw(c.env.DB,member.id)).ageVerifiedAt===null)throw new HttpError(403,'age_verification_required');
+ return c.json({...JSON.parse(row.public_evidence),cardNumber:row.card_number,version:row.version_id});
+});
+moderationRoutes.post('/v1/moderation/cases',async c=>{
+ const member=await requireReviewer(c);const db=c.env.DB;const body=await c.req.json<Record<string,unknown>>();
+ const reason=reasonOf(body.reason);const op=operationOf(body.operationId);const action=body.action as Action;
+ if(!['delist','suspend','restore_listing','restore_public'].includes(action))throw new HttpError(400,'invalid_arguments');
+ const card=await cardOf(db,String(body.cardId));await guardCard(db,card,member.id);
+ const existing=await db.prepare('SELECT * FROM moderation_cases WHERE created_by=? AND operation_id=?').bind(member.id,op).first<CaseRow>();
+ if(existing){if(existing.provider!==card.provider||existing.source_role_id!==card.source_role_id||existing.action!==action||existing.reason!==reason)throw new HttpError(409,'moderation_conflict');await syncCase(c.env,existing);return c.json(publicCase(existing,member.id));}
+ if(card.status!=='approved'||(action==='delist'&&card.board_hidden)||(action==='suspend'&&card.public_blocked)||(action==='restore_listing'&&!card.board_hidden)||(action==='restore_public'&&!card.public_blocked))throw new HttpError(409,'moderation_conflict');
+ const frozen=card.approved_version_id?await db.prepare('SELECT public_role FROM hosting_versions WHERE version_id=?').bind(card.approved_version_id).first<{public_role:string}>():null;
+ const published=frozen?JSON.parse(frozen.public_role):null;
+ const evidence=JSON.stringify({names:JSON.parse(card.names),summaries:JSON.parse(card.summaries),tags:JSON.parse(card.tags),avatarUrl:card.background_url,rating:card.rating,welcome:published?.welcome??'',searchText:card.search_text??''});
+ const id=crypto.randomUUID();const now=Date.now();
+ await mutate(()=>db.batch([
+  db.prepare('INSERT OR IGNORE INTO moderation_state(provider,source_role_id) VALUES(?,?)').bind(card.provider,card.source_role_id),
+  ... (action==='suspend'?[db.prepare("UPDATE moderation_cases SET status='dismissed',decided_at=?,resolution='Superseded by urgent suspension' WHERE provider=? AND source_role_id=? AND status IN ('pending','disputed') AND action IN ('delist','restore_listing')").bind(now,card.provider,card.source_role_id)]:[]),
+   db.prepare('INSERT INTO moderation_cases(id,provider,source_role_id,version_id,title,author_member_id,action,reason,created_by,operation_id,created_at,card_number,rating,public_evidence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(id,card.provider,card.source_role_id,card.approved_version_id||card.reviewed_hash,pickLocale(JSON.parse(card.names),'zh-Hant'),card.author_member_id,action,reason,member.id,op,now,card.card_number,card.rating,evidence),
+  db.prepare("INSERT INTO moderation_votes VALUES(?,?,'confirm',?,?)").bind(id,member.id,reason,now),
+ ]));
+ const created=await caseOf(db,id);await syncCase(c.env,created);
+ return c.json(publicCase(created,member.id),201);
+});
+moderationRoutes.post('/v1/moderation/cases/:id/vote',async c=>{
+ const member=await requireReviewer(c);const db=c.env.DB;const row=await caseOf(db,c.req.param('id'));await guardCase(db,row,member.id);
+ const b=await c.req.json<Record<string,unknown>>();const reason=reasonOf(b.reason);
+ if(b.vote!=='confirm'&&b.vote!=='oppose')throw new HttpError(400,'invalid_arguments');
+ const prior=await db.prepare('SELECT vote,reason FROM moderation_votes WHERE case_id=? AND member_id=?').bind(row.id,member.id).first<{vote:string;reason:string}>();
+ if(prior&&await managedCase(db,row)){
+  if(prior.vote!==b.vote||prior.reason!==reason)throw new HttpError(409,'moderation_conflict');
+  await syncCase(c.env,row);return c.json(publicCase(row,member.id));
+ }
+
+ await mutate(()=>db.prepare('INSERT INTO moderation_votes VALUES(?,?,?,?,?)').bind(row.id,member.id,b.vote,reason,Date.now()).run());
+ const decided=await caseOf(db,row.id);await syncCase(c.env,decided);
+ return c.json(publicCase(decided,member.id));
+});
+moderationRoutes.post('/v1/moderation/cases/:id/resolve',async c=>{
+ const member=await requireReviewer(c);const db=c.env.DB;await manager(db,member.id);
+ const row=await caseOf(db,c.req.param('id'));await guardCase(db,row,member.id);
+ if(row.created_by===member.id||await db.prepare('SELECT 1 FROM moderation_votes WHERE case_id=? AND member_id=?').bind(row.id,member.id).first())throw new HttpError(403,'moderation_independent_required');
+ const b=await c.req.json<Record<string,unknown>>();const reason=reasonOf(b.reason);
+ if(b.decision!=='confirm'&&b.decision!=='dismiss')throw new HttpError(400,'invalid_arguments');
+ if(row.status===(b.decision==='confirm'?'confirmed':'dismissed')&&row.resolved_by===member.id&&row.resolution===reason&&await managedCase(db,row)){
+  await syncCase(c.env,row);return c.json(publicCase(row,member.id));
+ }
+
+ const result=await mutate(()=>db.prepare("UPDATE moderation_cases SET status=?,resolution=?,resolved_by=?,decided_at=? WHERE id=? AND status='disputed'").bind(b.decision==='confirm'?'confirmed':'dismissed',reason,member.id,Date.now(),row.id).run());
+ if(!result.meta.changes)throw new HttpError(409,'moderation_conflict');
+ const decided=await caseOf(db,row.id);await syncCase(c.env,decided);
+ return c.json(publicCase(decided,member.id));
+});
+
+export async function moderationMetrics(db:D1Database):Promise<string>{
+ const rows=await db.prepare('SELECT operation,outcome,value FROM moderation_metrics ORDER BY operation,outcome').all<{operation:string;outcome:string;value:number}>();
+ return '# HELP hearthroom_moderation_requests_total Community moderation requests.\n# TYPE hearthroom_moderation_requests_total counter\n'+rows.results.filter(r=>/^(read|propose|vote|resolve|tags|fandom|compensation|staff|packs)$/.test(r.operation)&&/^(success|denied|error)$/.test(r.outcome)).map(r=>`hearthroom_moderation_requests_total{operation="${r.operation}",outcome="${r.outcome}"} ${r.value}`).join('\n')+'\n';
+}
+
+for(const action of ['tags','compensation'] as const)moderationRoutes.post(`/v1/moderation/cards/:id/${action}`,async c=>{
+ const member=await requireReviewer(c);const db=c.env.DB;await manager(db,member.id);
+ const card=await cardOf(db,c.req.param('id'));await guardCard(db,card,member.id);
+ const b=await c.req.json<Record<string,unknown>>();const reason=reasonOf(b.reason);const op=operationOf(b.operationId);
+ let after:string;
+ if(action==='tags'){
+  after=JSON.stringify(normalizeTags(b.tags));
+ }else{
+  if(!['day','week','month'].includes(String(b.board))||typeof b.hours!=='number'||!Number.isFinite(b.hours)||b.hours<=0||b.hours>720)throw new HttpError(400,'invalid_arguments');
+  after=JSON.stringify({board:b.board,milliseconds:Math.round(b.hours*3600000)});
+ }
+ const existing=await db.prepare('SELECT * FROM moderation_events WHERE actor=? AND operation_id=?').bind(member.id,op).first<{action:string;provider:string;source_role_id:string;after_value:string;reason:string}>();
+ if(existing){if(existing.action!==action||existing.provider!==card.provider||existing.source_role_id!==card.source_role_id||existing.after_value!==after||existing.reason!==reason)throw new HttpError(409,'moderation_conflict');return c.json({ok:true});}
+ const id=crypto.randomUUID();const statements=[
+  db.prepare('INSERT OR IGNORE INTO moderation_state(provider,source_role_id) VALUES(?,?)').bind(card.provider,card.source_role_id),
+  db.prepare('INSERT INTO moderation_events(id,provider,source_role_id,actor,action,reason,before_value,after_value,created_at,operation_id) SELECT ?,provider,source_role_id,?,?,?,tags,?,?,? FROM cards WHERE id=?').bind(id,member.id,action,reason,after,Date.now(),op,card.id),
+ ];
+ if(action==='tags')statements.push(db.prepare('UPDATE moderation_state SET tags_override=? WHERE provider=? AND source_role_id=?').bind(after,card.provider,card.source_role_id));
+ else{const comp=JSON.parse(after) as {board:string;milliseconds:number};statements.push(db.prepare('INSERT INTO moderation_compensation VALUES(?,?,?,?,?)').bind(id,card.provider,card.source_role_id,comp.board,comp.milliseconds));}
+ await mutate(()=>db.batch(statements));return c.json({ok:true});
+});
+
+/**
+ * 站方過審後改原作（owner 2026-10-03）：既有的卡沒填原作、或作者填錯，管理員直接對上去，不必作者重送。
+ * 寫進 moderation_state.fandom_override（再過審時優先於作者那一版）並直接改卡；名稱欄索引一併重算。
+ */
+moderationRoutes.post('/v1/moderation/cards/:id/fandom',async c=>{
+ const member=await requireReviewer(c);const db=c.env.DB;await manager(db,member.id);
+ const card=await cardOf(db,c.req.param('id'));await guardCard(db,card,member.id);
+ const b=await c.req.json<Record<string,unknown>>();const reason=reasonOf(b.reason);const op=operationOf(b.operationId);
+ const resolved=await resolveFandom(db,b);
+ if(!resolved)throw new HttpError(400,'invalid_arguments');
+ const after=JSON.stringify(resolved);
+ const existing=await db.prepare('SELECT * FROM moderation_events WHERE actor=? AND operation_id=?').bind(member.id,op).first<{action:string;provider:string;source_role_id:string;after_value:string;reason:string}>();
+ if(existing){if(existing.action!=='fandom'||existing.provider!==card.provider||existing.source_role_id!==card.source_role_id||existing.after_value!==after||existing.reason!==reason)throw new HttpError(409,'moderation_conflict');return c.json({ok:true});}
+ const names=JSON.parse(card.names) as Localized;
+ const searchName=buildSearchName({names,fandom:resolved.fandom,fandomSearch:resolved.search} as Parameters<typeof buildSearchName>[0]);
+ await mutate(()=>db.batch([
+  db.prepare('INSERT OR IGNORE INTO moderation_state(provider,source_role_id) VALUES(?,?)').bind(card.provider,card.source_role_id),
+  db.prepare('INSERT INTO moderation_events(id,provider,source_role_id,actor,action,reason,before_value,after_value,created_at,operation_id) SELECT ?,provider,source_role_id,?,?,?,fandom,?,?,? FROM cards WHERE id=?').bind(crypto.randomUUID(),member.id,'fandom',reason,after,Date.now(),op,card.id),
+  db.prepare('UPDATE moderation_state SET fandom_override=? WHERE provider=? AND source_role_id=?').bind(after,card.provider,card.source_role_id),
+  db.prepare('UPDATE cards SET fandom=?,fandom_qid=?,fandom_key=?,search_name=? WHERE id=?').bind(resolved.fandom,resolved.qid,resolved.key,searchName,card.id),
+ ]));
+ return c.json({ok:true,fandom:resolved.fandom,fandomId:resolved.qid??undefined});
+});
+
+/** 站方改標籤的輸入：字串陣列、去頭尾空白、去重。空的或過長的整批不收。 */
+export function normalizeTags(raw:unknown):string[]{
+ if(!Array.isArray(raw)||raw.length>30||raw.some(t=>typeof t!=='string'||!t.trim()||t.length>60))throw new HttpError(400,'invalid_arguments');
+ return [...new Set((raw as string[]).map(t=>t.trim()))];
+}
+
+
+// ---- 成員 ----------------------------------------------------------------
+//
+// 上面的處置全部對「作品」；補充包這類是發給「人」的，走這一組。發補充包跟審卡是同一個權限等級
+// （owner 2026-09-29）：能審卡的人都能發；每一筆都留發的人、理由與操作 ID（同一個操作重送不會多發一包）。
+// 徽章管理仍是 manager/owner（community/badges.ts）。
+const PACK=`SELECT p.id,p.granted,p.granted-(SELECT COUNT(*) FROM card_registrations r WHERE r.pack_id=p.id) AS remaining,p.reason,p.created_at,m.handle AS member,g.handle AS granted_by
+ FROM registration_packs p JOIN members m ON m.id=p.member_id JOIN members g ON g.id=p.granted_by`;
+interface PackRow{id:string;granted:number;remaining:number;reason:string;created_at:number;member:string;granted_by:string}
+const publicPack=(p:PackRow)=>({id:p.id,member:p.member,granted:p.granted,remaining:p.remaining,reason:p.reason,grantedBy:p.granted_by,at:p.created_at});
+async function targetOf(c:{env:Env;req:{param(k:'handle'):string}},actor:string){
+ const id=await memberByHandle(c.env.DB,c.req.param('handle').replace(/^@/,''));
+ if(!id)throw new HttpError(404,'community_member_missing');
+ if(id===actor)throw new HttpError(403,'moderation_self_review');
+ return id;
+}
+async function memberDetail(env:Env,memberId:string){
+ const db=env.DB;const profile=await memberProfile(db,memberId);if(!profile)throw new HttpError(404,'community_member_missing');
+ const [quota,packs,staff,badges,badgeAudit]=await Promise.all([
+  quotaForMember(db,memberId,Date.now()),
+  db.prepare(PACK+' WHERE p.member_id=? ORDER BY p.created_at DESC,p.id LIMIT 100').bind(memberId).all<PackRow>(),
+  db.prepare('SELECT role FROM reviewers WHERE member_id=? AND revoked_at IS NULL').bind(memberId).first<{role:StaffRole}>(),
+  badgeCollection(env,memberId),
+  db.prepare('SELECT a.request_id AS id,a.badge,d.titles,a.action,a.reason,a.created_at AS at,m.handle AS actor FROM community_badge_audit a JOIN members m ON m.id=a.actor LEFT JOIN community_badge_definitions d ON d.key=a.badge WHERE a.member_id=? ORDER BY a.created_at DESC LIMIT 100').bind(memberId).all<{id:string;badge:string;titles:string|null;action:string;reason:string;at:number;actor:string}>(),
+ ]);
+ return {
+  member:{handle:profile.handle,displayName:profile.displayName,avatarUrl:profile.avatarUrl,memberSince:profile.memberSince,providers:[...new Set(profile.identities.map(i=>i.provider))],role:staff?.role??null},
+  quota,packs:packs.results.map(publicPack),
+  badges:badges.items.filter(b=>b.state==='earned').map(b=>({key:b.key,icon:b.icon,titles:b.titles,earnedAt:b.earnedAt,expiresAt:b.expiresAt})),
+  badgeAudit:badgeAudit.results.map(a=>({...a,titles:a.titles?JSON.parse(a.titles) as Record<string,string>:null})),
+ };
+}
+moderationRoutes.get('/v1/moderation/members/:handle',async c=>{
+ await requireReviewer(c);
+ const id=await memberByHandle(c.env.DB,c.req.param('handle').replace(/^@/,''));if(!id)throw new HttpError(404,'community_member_missing');
+ return c.json(await memberDetail(c.env,id));
+});
+moderationRoutes.get('/v1/moderation/packs',async c=>{
+ await requireReviewer(c);const offset=Math.max(0,Math.floor(Number(c.req.query('offset'))||0));
+ const rows=await c.env.DB.prepare(PACK+' ORDER BY p.created_at DESC,p.id LIMIT 31 OFFSET ?').bind(offset).all<PackRow>();
+ return c.json({items:rows.results.slice(0,30).map(publicPack),hasNext:rows.results.length>30});
+});
+moderationRoutes.post('/v1/moderation/members/:handle/packs',async c=>{
+ const member=await requireReviewer(c);const db=c.env.DB;
+ const target=await targetOf(c,member.id);
+ const b=await c.req.json<Record<string,unknown>>();const reason=reasonOf(b.reason);const op=operationOf(b.operationId);const granted=b.granted;
+ if(typeof granted!=='number'||!Number.isInteger(granted)||granted<1||granted>PACK_MAX)throw new HttpError(400,'invalid_arguments');
+ const existing=await db.prepare('SELECT member_id,granted,reason FROM registration_packs WHERE granted_by=? AND operation_id=?').bind(member.id,op).first<{member_id:string;granted:number;reason:string}>();
+ if(existing){if(existing.member_id!==target||existing.granted!==granted||existing.reason!==reason)throw new HttpError(409,'moderation_conflict');return c.json(await memberDetail(c.env,target));}
+ const id=crypto.randomUUID();const now=Date.now();
+ await mutate(()=>db.batch([
+  db.prepare('INSERT INTO registration_packs(id,member_id,granted,reason,granted_by,operation_id,created_at) VALUES(?,?,?,?,?,?,?)').bind(id,target,granted,reason,member.id,op,now),
+  // 通知跟其他社群通知一樣尊重「要不要收通知」；帶他去「我的卡片」看額度
+  // 站內通知預設開（migration 0047）：只有明確關閉的人不收。
+  // 通知只說幾次；發放原因是寫給社管看的紀錄，不給作者。
+  db.prepare("INSERT OR IGNORE INTO community_notifications(event_key,member_id,kind,path,created_at,extra) SELECT ?,?,'registration_pack','/mine',?,json_object('granted',?) WHERE NOT EXISTS (SELECT 1 FROM community_preferences p WHERE p.member_id=? AND p.notifications=0)").bind('pack:'+id,target,now,granted,target),
+ ]));
+ return c.json(await memberDetail(c.env,target),201);
+});

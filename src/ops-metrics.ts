@@ -1,0 +1,204 @@
+import { cardRewardBacklog } from "./card-reward-service";
+import { allowedHarborProxyRequest, PROXY_ROUTES, proxyRoute } from './harbor-api-proxy';
+
+/**
+ * 各功能的操作計數，共用一張表、依 metric 分開輸出。每個 metric 列舉自己的合法值，
+ * 表裡多出來的列（舊版本、手動寫入）不會變成 Prometheus 標籤。
+ */
+const METRICS = {
+  promo_redirect: {name:'hearthroom_promo_redirects_total',help:'Temporary promotion redirects by bounded outcome; no campaign or referral identifiers.',label:'operation',operations:['redirect'],outcomes:['success','unknown','invalid']},
+  score_admission: {name:'hearthroom_score_admissions_total',help:'Verified card rating qualification before score writes.',label:'operation',operations:['set'],outcomes:['allowed','denied','unavailable']},
+  country_region:{name:'hearthroom_country_region_operations_total',help:'First country/region defaults, settings saves and region policy denials.',label:'operation',operations:['initialize','save','admission'],outcomes:['success','denied','error']},
+  badge_stats:{name:'hearthroom_badge_stats_total',help:'Private badge qualification refresh outcomes.',label:'operation',operations:['refresh','backfill'],outcomes:['success','pending','error']},
+  rank_settlement:{name:'hearthroom_rank_settlements_total',help:'Durable rank cohort settlement and award payment outcomes.',label:'operation',operations:['day','week','month','payout','run'],outcomes:['success','pending','error']},
+  card_reward_publication:{name:'hearthroom_card_reward_publication_checks_total',help:'Fresh legacy community publication checks for retained reward payments.',label:'operation',operations:['admission'],outcomes:['allow','denied','unavailable']},
+  card_reward_auto: {name:"hearthroom_card_reward_auto_total",help:"Automatic service payment attempts after approval and scheduled retry.",label:"operation",operations:["approval","retry"],outcomes:["paid","pending","unavailable"]},
+  spend_leaderboard:{name:'hearthroom_spend_leaderboard_total',help:'Card spend ranking reads and atomic privacy saves.',label:'operation',operations:['read','save'],outcomes:['success','conflict','error']},
+  review_length: {name:'hearthroom_review_length_checks_total',help:'Effective publication length checks against the draft preflight, sealed revision, and reviewer approval (unknown: no recorded length).',label:'phase',operations:['draft','sealed','stamp'],outcomes:['eligible','insufficient','unknown','exempt']},
+  preset_tag: {name:'hearthroom_preset_tag_checks_total',help:'Preset category tag admission checks on draft submission, sealed revision, and public restoration.',label:'phase',operations:['draft','sealed','restore'],outcomes:['eligible','missing']},
+  review_length_exemption:{name:'hearthroom_review_length_exemption_operations_total',help:'Manager publication length exception operations.',label:'operation',operations:['enable','disable','read'],outcomes:['success','replay','denied','conflict','error']},
+  review_hold:{name:'hearthroom_review_holds_total',help:'Reviewer hold (freeze for discussion) operations: hold places one, release lifts it (holder or manager).',label:'operation',operations:['hold','release'],outcomes:['success','denied','conflict']},
+  review_reopen:{name:'hearthroom_review_reopens_total',help:'Re-reviews of published cards: open (any reviewer), withdraw (manager), keep (still approved), reject (manager, via correction).',label:'operation',operations:['open','withdraw','keep','reject'],outcomes:['success','denied','conflict']},
+  review_correction:{name:'hearthroom_review_corrections_total',help:'Durable review correction outcomes; success counts completed corrections.',label:'operation',operations:['correct'],outcomes:['success','replay','denied','conflict','pending','error']},
+  publication_recovery: {
+    name:'hearthroom_publication_recovery_total',
+    help:'Publication readback, occupied submission admission and author-initiated cancellation outcomes.',
+    label:'operation', operations:['read','submit','cancel'], outcomes:['complete','pending','conflict','error'],
+  },
+  review_play: {name:'hearthroom_review_play_checks_total',help:'Fresh issuer review playback authorization checks.',label:'operation',operations:['admission'],outcomes:['allow','denied','unavailable']},
+  enforcement_notice: {name:'hearthroom_enforcement_notices_total',help:'Harbor platform account notices (account action, appeal result) dropped into member notifications; dry_run is the language lookup.',label:'operation',operations:['notice','result','dry_run'],outcomes:['delivered','duplicate','no_member','dry_run','denied','invalid','error']},
+  card_update: {
+    name:'hearthroom_card_update_notifications_total',
+    help:'Card update publication events and notification cooldown admission blocks; queued counts events, not device delivery.',
+    label:'operation', operations:['publish','admission'], outcomes:['queued','minor','cooldown','error'],
+  },
+  maintenance: {
+    name:'hearthroom_maintenance_requests_total',
+    help:'Site maintenance admission blocks and status read failures.',
+    label:'surface', operations:['page','api','status'], outcomes:['blocked','error'],
+  },
+  visibility_read: {
+    name:'hearthroom_visibility_reads_total',
+    help:'Current work policy checks before returning data; adult and social rules apply separately.',
+    label:'surface',
+    operations:['list','detail','social','library','metadata','aggregate','private_detail','private_metadata'],
+    outcomes:['allow','denied','unavailable'],
+  },
+  visibility_provider_failure: {
+    name:'hearthroom_visibility_provider_failures_total',help:'Failed current public policy read attempts by bounded cause; no work identities.',
+    label:'attempt',operations:['initial','retry'],outcomes:['timeout','transport','http_5xx','http_4xx','http_429','http_other','invalid_response','missing_key'],
+  },
+  visibility_provider_retry: {
+    name:'hearthroom_visibility_provider_retries_total',help:'One bounded fresh authority retry; recovered includes a valid denial.',
+    label:'operation',operations:['public_batch'],outcomes:['recovered','exhausted'],
+  },
+  work_access: {
+    name:'hearthroom_visibility_operations_total',
+    help:'Durable work policy requests and publication finalization outcomes.',
+    label:'operation',
+    operations:['bind','private','unlisted','restore','prepare','cancel','restrict','publish','reconcile'],
+    outcomes:['success','confirmed','replay','pending','conflict','error'],
+  },
+  ga4_session: {
+    name: "hearthroom_ga4_session_total",
+    help: "First-party analytics session IDs issued, reused, or suppressed by GPC.",
+    label: "operation",
+    operations: ["session"],
+    outcomes: ["issued", "reused", "opted_out"],
+  },
+  draft_transfer_gate: {
+    name: "hearthroom_draft_transfer_gate_total",
+    help: "Durable scoped transfer barrier transitions and rejected admission.",
+    label: "operation",
+    operations: ["transition", "admission"],
+    outcomes: ["success", "denied", "error"],
+  },
+  comment_moderation: {
+    name: "hearthroom_comment_moderation_total",
+    help: "Comment moderation: flags (rules, report threshold, AI; comments stay public), releases, removals, mutes, reports, keyword and settings changes.",
+    label: "action",
+    operations: ["release", "remove", "mute", "unmute", "report", "flag", "dismiss", "keyword", "settings"],
+    outcomes: ["success", "denied", "error"],
+  },
+  blog_publisher: {
+    name: "hearthroom_blog_publisher_admissions_total",
+    help: "Private blog publisher credential admission; no member identifiers or secrets.",
+    label: "operation", operations: ["admission"], outcomes: ["allow", "denied", "error"],
+  },
+  blog: {
+    name: "hearthroom_blog_operations_total",
+    help: "Official blog: saves, publishing, pinning, comment switch, restores, column changes, image uploads and reader likes.",
+    label: "operation",
+    operations: ["save", "publish", "unpublish", "pin", "comments", "restore", "column", "image", "like", "unlike", "translation"],
+    outcomes: ["success", "denied", "error"],
+  },
+  campaign: {
+    name: "hearthroom_campaign_operations_total",
+    help: "Share-reward campaign: settings, submissions, review decisions, payouts, reconciliation and evidence screenshots.",
+    label: "operation",
+    operations: ["settings", "submit", "resubmit", "decide", "payout", "reconcile", "evidence_upload", "evidence_view", "purge"],
+    // insufficient：點數池餘額不足，發放排隊（只有發錢的指標有）
+    outcomes: ["success", "denied", "error", "insufficient"],
+  },
+  card_reward: {
+    name: "hearthroom_card_reward_operations_total",
+    help: "Card-publish reward campaign: payouts to authors of approved cards and reconciliation with the provider.",
+    label: "operation",
+    operations: ["payout", "reconcile", "topup_request", "topup"],
+    // insufficient：點數池餘額不足，發放排隊
+    outcomes: ["success", "denied", "error", "insufficient"],
+  },
+  card_heat: {
+    name: "hearthroom_card_heat_sync_total",
+    help: "Card heat sync every ten minutes: batch reads from the provider.",
+    label: "operation",
+    operations: ["batch"],
+    outcomes: ["success", "error"],
+  },
+  card_state: {
+    name: "hearthroom_card_state_total",
+    help: "Card shared state (polls, co-op counters, leaderboards): player writes, author switches and resets. Reads are counted in Analytics Engine.",
+    label: "operation",
+    operations: ["vote", "add", "share_mint", "share_respond", "author_toggle", "reset", "draft_clear"],
+    // limited：限速或上限；ineligible：沒玩過這張卡；disabled：平台或作者關掉；invalid：沒宣告或值不合規則
+    outcomes: ["ok", "limited", "invalid", "denied", "disabled", "ineligible", "error"],
+  },
+  reward_events: {
+    name: "hearthroom_reward_events_total",
+    help: "App reward events reported to Harbor: queued, sent, rejected, retried (error), expired, or dropped (bots, repeat visitors).",
+    label: "type",
+    operations: ["share_open", "share_link_created", "comment_posted", "comment_removed", "author_reply", "rating_set"],
+    outcomes: ["queued", "sent", "rejected", "error", "expired", "dropped"],
+  },
+  workshop_comment: {
+    name: "hearthroom_workshop_comment_total",
+    help: "Workshop extension comment writes, reports and moderation decisions.",
+    label: "action",
+    operations: ["create", "reply", "report", "moderate"],
+    outcomes: ["success", "rejected", "error"],
+  },
+  workshop: {
+    name: "hearthroom_workshop_operations_total",
+    help: "Workshop direct publication, creator actions, takedown, outbox sync and author-policy backfill on card submission.",
+    label: "operation",
+    operations: ["publish", "unpublish", "discard", "owner_action", "revoke", "sync", "policy_backfill"],
+    outcomes: ["success", "denied", "conflict", "error", "rejected", "deferred", "noop"],
+  },
+} as const;
+export type OpsMetric = keyof typeof METRICS;
+
+/** outcome 由各指標自己的 outcomes 推出：insufficient 只在發錢的指標合法。 */
+export async function bumpOp<M extends OpsMetric>(db: D1Database, metric: M, operation: string, outcome: (typeof METRICS)[M]["outcomes"][number], by = 1): Promise<void> {
+  try {
+    await db.prepare("INSERT INTO ops_metrics VALUES (?1, ?2, ?3, ?4) ON CONFLICT(metric, operation, outcome) DO UPDATE SET value = value + ?4").bind(metric, operation, outcome, by).run();
+  } catch {
+    console.warn("Ops metric unavailable");
+  }
+}
+
+export async function opsMetrics(db: D1Database): Promise<string> {
+  const rows = await db.prepare("SELECT metric, operation, outcome, value FROM ops_metrics ORDER BY metric, operation, outcome").all<{ metric: string; operation: string; outcome: string; value: number }>();
+  const out: string[] = [];
+  for (const [key, m] of Object.entries(METRICS)) {
+    out.push(`# HELP ${m.name} ${m.help}`, `# TYPE ${m.name} counter`);
+    for (const r of rows.results) {
+      if (r.metric === key && (m.operations as readonly string[]).includes(r.operation) && (m.outcomes as readonly string[]).includes(r.outcome)) {
+        out.push(`${m.name}{${m.label}="${r.operation}",outcome="${r.outcome}"} ${r.value}`);
+      }
+    }
+  }
+  const ungrouped=await db.prepare("SELECT COUNT(*) AS n FROM blog_posts WHERE translation_group_id IS NULL").first<{n:number}>();
+  out.push("# HELP hearthroom_blog_ungrouped_posts Posts pending translation-group backfill.","# TYPE hearthroom_blog_ungrouped_posts gauge",`hearthroom_blog_ungrouped_posts ${ungrouped?.n??0}`);
+  const pending=await db.prepare("SELECT count(*) AS n FROM (SELECT operation_id FROM visibility_operations WHERE state IN ('intent','pending') UNION SELECT coalesce(sync_operation_id,work_id) FROM managed_work_access WHERE sync_state='changing' OR moderation_revision>confirmed_moderation_revision)").first<{n:number}>();
+  out.push('# HELP hearthroom_visibility_pending_operations Work projections awaiting confirmed Provider state.',
+    '# TYPE hearthroom_visibility_pending_operations gauge',`hearthroom_visibility_pending_operations ${pending?.n??0}`);
+  out.push('# HELP hearthroom_harbor_proxy_requests_total Estimated proxy responses: 1 percent successful responses weighted by 100, all other upstream responses and valid-path errors counted.', '# TYPE hearthroom_harbor_proxy_requests_total counter');
+  for (const r of rows.results) {
+    const [route, ws] = r.operation.split(':');
+    if (r.metric === 'harbor_proxy' && (PROXY_ROUTES as readonly string[]).includes(route)
+      && /^(true|false)$/.test(ws ?? '') && r.operation === `${route}:${ws}` && /^[1-5]xx$/.test(r.outcome)) {
+      out.push(`hearthroom_harbor_proxy_requests_total{route="${route}",status_class="${r.outcome}",websocket="${ws}"} ${r.value}`);
+    }
+  }
+  const rewards = await cardRewardBacklog(db);
+  out.push("# HELP hearthroom_card_reward_due_cards Unpaid eligible or in-flight card grants.", "# TYPE hearthroom_card_reward_due_cards gauge", `hearthroom_card_reward_due_cards ${rewards.total}`,
+    "# HELP hearthroom_card_reward_due_overdue_cards Unpaid card grants outstanding for at least one hour.", "# TYPE hearthroom_card_reward_due_overdue_cards gauge", `hearthroom_card_reward_due_overdue_cards ${rewards.overdue}`);
+  return out.join("\n") + "\n";
+}
+
+/** Persist after headers/upgrade arrive; never wait for a long-lived stream to close. */
+export async function bumpHarborProxy(db: D1Database, request: Request, status: number): Promise<void> {
+  // Local path/host refusals are not upstream attempts. Successful streams and
+  // reads use a weighted 1% sample to avoid a D1 write for every API request.
+  if (!allowedHarborProxyRequest(request)) return;
+  const success = status >= 200 && status < 300;
+  if (success && Math.random() >= 0.01) return;
+  const weight = success ? 100 : 1;
+  const route = proxyRoute(new URL(request.url).pathname.slice('/hh-api'.length));
+  const websocket = request.headers.get('Upgrade')?.toLowerCase() === 'websocket';
+  const statusClass = `${Math.floor(status / 100)}xx`;
+  try {
+    await db.prepare('INSERT INTO ops_metrics VALUES (?1, ?2, ?3, ?4) ON CONFLICT(metric, operation, outcome) DO UPDATE SET value = value + ?4')
+      .bind('harbor_proxy', `${route}:${websocket}`, statusClass, weight).run();
+  } catch { console.warn('Harbor proxy metric unavailable'); }
+}
