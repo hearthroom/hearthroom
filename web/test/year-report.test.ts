@@ -8,7 +8,7 @@ import { createApp, nextTick, type App } from "vue";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";
 import { i18n, applyLocale } from "../src/lib/i18n";
 import { setOwned, setXmasMode } from "../src/lib/appearance";
-import { posterData, yearReportEntryOn, type YearReport } from "../src/lib/year-report";
+import { latestClock, posterData, yearReportEntryOn, type YearReport } from "../src/lib/year-report";
 import { yearTitle } from "../../shared/year-titles";
 import YearReportPage from "../src/pages/YearReportPage.vue";
 
@@ -52,6 +52,12 @@ describe("海報資料", () => {
     expect(text).not.toMatch(/workId|accountNumId|"id"/);
     expect(data).toMatchObject({ title: "night_owl", turns: 120, cards: 4, latest: "03:30", invite: "AB12CD" });
   });
+  it("最晚聊到的時刻照讀者的時區：日文東京、韓文首爾，其他台北（跟頁面上「數字算到」同一個時區）", () => {
+    expect(latestClock("2026-06-01T15:30:00Z")).toBe("23:30");
+    expect(latestClock("2026-06-01T15:30:00Z", "Asia/Tokyo")).toBe("00:30");
+    expect(posterData(report(), null, "Asia/Seoul").latest).toBe(latestClock(report().latestChatAt, "Asia/Seoul"));
+    expect(posterData(report(), null, "Asia/Seoul").latest).not.toBe(posterData(report(), null).latest);
+  });
   it("前三張都是成人卡時海報沒有卡片清單", () => {
     expect(posterData(report({ topCards: [{ name: null, turns: 3, private: false, adult: true }] }), null).top).toEqual([]);
   });
@@ -62,9 +68,10 @@ describe("首頁入口", () => {
   afterEach(() => { vi.useRealTimers(); });
   it("年報窗內、開關開著才出現", () => {
     setXmasMode("on");
-    at("2026-12-31T03:59:00+08:00");
+    // 數字算到 04:00，頁面 08:00 才開：中間是 Harbor 批次把每個人的年報先算好放進表的時間
+    at("2026-12-31T07:59:00+08:00");
     expect(yearReportEntryOn()).toBe(false);
-    at("2026-12-31T04:00:00+08:00");
+    at("2026-12-31T08:00:00+08:00");
     expect(yearReportEntryOn()).toBe(true);
     at("2027-01-31T04:00:00+08:00");
     expect(yearReportEntryOn()).toBe(false);
@@ -125,13 +132,13 @@ describe("年報頁", () => {
     reply = () => json({ report: report({ topCards: [...report().topCards.slice(0, 2), { name: null, turns: 10, private: false, adult: true }] }) });
     await mount();
     expect(calls[0]).toMatchObject({ method: "GET", path: "/me/year-report" });
-    expect(el.querySelector("[data-title]")?.textContent).toContain("Night owl");
+    expect(el.querySelector("[data-title]")?.textContent).toContain("Night Owl");
     expect(text()).toContain("120 times");
     expect(text()).toContain("03:30");
     const top = [...el.querySelectorAll("[data-top] li")].map((li) => li.textContent ?? "");
     expect(top[0]).toContain("Moon Inn");
     expect(top[1]).toContain("A private card");
-    expect(top[2]).toContain("An R18 card");
+    expect(top[2]).toContain("An adult card");
     expect(el.querySelector("[data-poster]")).not.toBeNull();
     expect(el.querySelector("[data-newcomer]")).toBeNull();
   });
@@ -140,6 +147,13 @@ describe("年報頁", () => {
     reply = () => json({ report: report({ author: { published: 2, turns: 4321 } }) });
     await mount();
     expect(el.querySelector("[data-author]")?.textContent).toContain("4,321");
+  });
+
+  it("「數字算到」寫資料截止的 04:00，不是頁面開放的 08:00", async () => {
+    await mount();
+    expect(text()).toContain("12/31");
+    expect(text()).toContain("04:00");
+    expect(text()).not.toContain("08:00");
   });
 
   it("徽章與作者的數字是到現在的累計，跟「數字算到」那一行分開寫", async () => {
@@ -178,6 +192,7 @@ describe("年報頁", () => {
     at("2026-12-30T12:00:00+08:00");
     await mount();
     expect(el.querySelector("[data-opens]")?.textContent).toContain("12/31");
+    expect(el.querySelector("[data-opens]")?.textContent).toContain("08:00");
     app?.unmount(); el.remove();
     at("2027-02-02T12:00:00+08:00");
     await mount();
@@ -196,6 +211,12 @@ describe("年報頁", () => {
     await mount();
     expect(el.querySelector('[data-not-ready][role="status"]')).not.toBeNull();
     expect(el.querySelector('[role="alert"]')).toBeNull();
+    // 有重試：按一下再讀一次，好了就直接顯示
+    reply = () => json({ report: report() });
+    (el.querySelector("[data-not-ready] button") as HTMLButtonElement).click();
+    await flush();
+    expect(el.querySelector("[data-not-ready]")).toBeNull();
+    expect(el.querySelector("[data-title]")).not.toBeNull();
   });
 
   it("海報畫不出來：寫重試、記一筆失敗，不帶任何內容", async () => {

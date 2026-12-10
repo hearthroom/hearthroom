@@ -105,6 +105,20 @@ it('names only public cards; private ones carry no name, adult names only for me
   for (const leak of ['role-', 'workId', '100002', '100003', member]) expect(text).not.toContain(leak);
 });
 
+it('the badge count is the badge wall rule in one indexed read: each defined badge once, revoked, expired and unknown ones left out', async () => {
+  const now = Date.now();
+  for (const key of ['event_xmas_2026_t1', 'event_xmas_2026_t2', 'event_xmas_2026_t3', 'event_xmas_2026_t4'])
+    await env.DB.prepare("INSERT OR IGNORE INTO community_badge_definitions(key,icon,category,titles,descriptions,created_at) VALUES(?,'xmas-1','event','{}','{}',0)").bind(key).run();
+  const award = (badge: string, extra = '') => env.DB.prepare(`INSERT INTO community_awards(member_id,badge,source,created_at${extra ? ',' + extra : ''}) VALUES(?,?,'test',?${extra ? ',?' : ''})`);
+  await award('event_xmas_2026_t1').bind(member, 'event_xmas_2026_t1', now).run();
+  await award('event_xmas_2026_t2', 'revoked_at').bind(member, 'event_xmas_2026_t2', now, now).run();
+  await award('event_xmas_2026_t3', 'expires_at').bind(member, 'event_xmas_2026_t3', now, now - 1).run();
+  await award('event_xmas_2026_t4', 'expires_at').bind(member, 'event_xmas_2026_t4', now, now + 86_400_000).run();
+  await award('no_such_badge').bind(member, 'no_such_badge', now).run();
+  const body = await (await read()).json<{ report: { badges: number } }>();
+  expect(body.report.badges).toBe(2);
+});
+
 it('adult card names show on the private page once the member turned adult content on', async () => {
   await env.DB.prepare('UPDATE members SET show_nsfw=1, adult_consent_version=? WHERE id=?').bind(ADULT_CONSENT_VERSION, member).run();
   const body = await (await read()).json<{ report: { topCards: unknown[] } }>();

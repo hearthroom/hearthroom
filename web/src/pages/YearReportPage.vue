@@ -17,7 +17,7 @@ import { downloadBlob, safeFileName } from "@/lib/save-file";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 import {
-  drawPoster, latestClock, loadYearReport, posterData, recordPoster, YEAR, YEAR_END, YEAR_START,
+  drawPoster, latestClock, loadYearReport, posterData, recordPoster, YEAR, YEAR_CUTOFF, YEAR_END, YEAR_START,
   type PosterCopy, type PosterData, type YearView,
 } from "@/lib/year-report";
 import { siteName } from "../../../shared/site-name";
@@ -56,12 +56,12 @@ onMounted(() => {
 
 const report = computed(() => (view.value?.state === "ok" ? view.value.report : null));
 const title = computed<YearTitle>(() => (report.value ? yearTitle(report.value) : "newcomer"));
-const latest = computed(() => latestClock(report.value?.latestChatAt ?? null));
+const latest = computed(() => latestClock(report.value?.latestChatAt ?? null, zone.value));
 
 /** 開放、結束、算到的時刻：台北時間（簡中寫北京时间、英文寫 UTC+8 的地方照字串）；日文、韓文換成當地時間 */
 const zone = computed(() => ({ ja: "Asia/Tokyo", ko: "Asia/Seoul" } as Record<string, string>)[locale.value] ?? "Asia/Taipei");
 const time = (ms: number) => new Intl.DateTimeFormat(locale.value, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: zone.value }).format(ms);
-const until = computed(() => t("yearReport.until", { time: time(YEAR_START) }));
+const until = computed(() => t("yearReport.until", { time: time(YEAR_CUTOFF) }));
 
 const why = (key: YearTitle) => t(`yearReport.titles.${key}.why`, { time: latest.value ?? "", n: whole(report.value?.cards ?? 0) });
 const days = (n: number) => t("yearReport.unit.days", { n: whole(n) }, n);
@@ -108,7 +108,7 @@ async function makePoster() {
   const token = await session.accessToken().catch(() => null);
   try {
     const invite = token ? await fetchReferral(token).then((x) => (x.enabled && x.code ? x.code : null)).catch(() => null) : null;
-    const blob = await drawPoster(copyOf(posterData(r, invite)), skin.value ?? "red");
+    const blob = await drawPoster(copyOf(posterData(r, invite, zone.value)), skin.value ?? "red");
     if (posterUrl.value) URL.revokeObjectURL(posterUrl.value);
     posterUrl.value = URL.createObjectURL(blob);
     downloadBlob(blob, `${safeFileName(`${siteName(locale.value)} ${YEAR}`, "year-report")}.png`);
@@ -134,7 +134,7 @@ onBeforeUnmount(() => { if (posterUrl.value) URL.revokeObjectURL(posterUrl.value
     <p v-if="failed" class="notice notice--error" role="alert">{{ $t("community.failed") }} <button type="button" class="btn btn--sm" @click="load()">{{ $t("linked.retry") }}</button></p>
     <p v-else-if="!view" class="muted" role="status">{{ $t("state.loading") }}</p>
     <p v-else-if="view.state === 'denied'" class="notice" role="alert">{{ $t("yearReport.denied") }} <RouterLink class="btn btn--sm" :to="lp(loginPath(route.fullPath))">{{ $t("pass.signIn") }}</RouterLink></p>
-    <p v-else-if="view.state === 'not_ready'" class="notice" role="status" data-not-ready>{{ $t("yearReport.notReady") }}</p>
+    <p v-else-if="view.state === 'not_ready'" class="notice" role="status" data-not-ready>{{ $t("yearReport.notReady") }} <button type="button" class="btn btn--sm" @click="load()">{{ $t("linked.retry") }}</button></p>
     <template v-else-if="view.state === 'not_open'">
       <p v-if="now < YEAR_START" class="notice" role="status" data-opens>{{ $t("yearReport.opens", { time: time(YEAR_START) }) }}</p>
       <p v-else class="notice" role="status" data-closed>{{ $t("yearReport.closed", { year: YEAR, time: time(YEAR_END) }) }}</p>

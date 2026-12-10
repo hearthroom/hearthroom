@@ -13,6 +13,8 @@ import { yearTitle, type YearTitle } from "../../../shared/year-titles";
 
 export const YEAR = XMAS_2026.yearReport.year;
 export const YEAR_START = Date.parse(XMAS_2026.yearReport.start);
+/** 數字算到的時刻（Harbor 的截止），頁面在 YEAR_START 才開 */
+export const YEAR_CUTOFF = Date.parse(XMAS_2026.yearReport.cutoff);
 export const YEAR_END = Date.parse(XMAS_2026.yearReport.end);
 
 /** 最常聊的卡：name 為 null＝不寫卡名（private＝不在公開榜上；adult＝限制級，本人沒開成人內容） */
@@ -53,10 +55,10 @@ export async function loadYearReport(token: string, lang: string): Promise<YearV
 /** 首頁入口：開關開著（預覽時只有看得到預覽的帳號），而且在年報窗內 */
 export const yearReportEntryOn = (now = Date.now()): boolean => festiveOn(now, YEAR_END) && now >= YEAR_START;
 
-/** 最晚那一次的鐘面時刻（台北時間，HH:MM）；稱號的夜貓子也照這個鐘面算 */
-export function latestClock(iso: string | null): string | null {
+/** 最晚那一次的鐘面時刻（HH:MM），照讀者的時區（頁面上 ja 東京、ko 首爾，其他台北）；稱號的夜貓子由 Harbor 照台北鐘面算 */
+export function latestClock(iso: string | null, timeZone = "Asia/Taipei"): string | null {
   const ms = iso ? Date.parse(iso) : NaN;
-  return Number.isFinite(ms) ? new Date(ms + 8 * 3_600_000).toISOString().slice(11, 16) : null;
+  return Number.isFinite(ms) ? new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(ms) : null;
 }
 
 export interface PosterData {
@@ -71,9 +73,9 @@ export interface PosterData {
   invite: string | null;
 }
 /** 海報上的東西：只有數字、公開卡的卡名與邀請碼 */
-export function posterData(r: YearReport, invite: string | null): PosterData {
+export function posterData(r: YearReport, invite: string | null, timeZone?: string): PosterData {
   return {
-    title: yearTitle(r), turns: r.turns, cards: r.cards, latest: latestClock(r.latestChatAt), checkinDays: r.checkinDays, badges: r.badges,
+    title: yearTitle(r), turns: r.turns, cards: r.cards, latest: latestClock(r.latestChatAt, timeZone), checkinDays: r.checkinDays, badges: r.badges,
     top: r.topCards.filter((c) => !c.adult).map((c) => ({ name: c.private ? null : c.name, turns: c.turns })),
     invite,
   };

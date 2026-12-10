@@ -1,7 +1,6 @@
 import type { Context } from 'hono';
 import { XMAS_2026 } from '../shared/xmas-2026';
 import { harbor } from './community/pass';
-import { badgeCollection } from './community/badges';
 import { listed, isAdult } from './cards';
 import { memberNsfw, type Member } from './members';
 import { bumpOp } from './ops-metrics';
@@ -46,6 +45,18 @@ const CARDS_OF_WORKS = `SELECT m.work_id, c.names, c.rating, (${listed(true, 'c'
   SELECT j.value, c.id FROM json_each(?2) j CROSS JOIN works w ON w.id=j.value CROSS JOIN cards c ON c.provider=w.source_provider AND c.source_role_id=w.source_role_id
 ) m CROSS JOIN cards c ON c.id=m.card_id`;
 
+/**
+ * Earned badges, counted the way the badge wall counts them (each defined badge once: active awards, rank badges,
+ * a live Discord link) in one read on the per-member indexes. The wall itself (badgeCollection) runs a dozen
+ * statements including the metric sweep; a year-report open must not cost that at the 12/31 spike. A server boost
+ * and a metric threshold crossed since the last hourly sweep are the only things the wall shows that this misses.
+ */
+const EARNED_BADGES = `SELECT COUNT(*) AS n FROM (
+  SELECT badge AS k FROM community_awards WHERE member_id=?1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?2)
+  UNION SELECT 'rank_'||zone||'_'||window||'_'||band FROM rank_awards WHERE member_id=?1
+  UNION SELECT 'discord_linked' FROM discord_links WHERE member_id=?1 AND state='active'
+) u JOIN community_badge_definitions d ON d.key=u.k`;
+
 async function compose(c: Ctx, member: Member, s: Summary, lang: string): Promise<YearReport> {
   const db = c.env.DB;
   const [cards, published, author, nsfw, badges] = await Promise.all([
@@ -55,7 +66,7 @@ async function compose(c: Ctx, member: Member, s: Summary, lang: string): Promis
     db.prepare("SELECT COUNT(*) AS n FROM cards WHERE author_num_id=? AND provider=? AND status='approved'").bind(member.externalId, member.provider).first<number>('n'),
     db.prepare('SELECT author_turns FROM badge_qualifications WHERE member_id=?').bind(member.id).first<number>('author_turns'),
     memberNsfw(db, member.id),
-    badgeCollection(c.env, member.id),
+    db.prepare(EARNED_BADGES).bind(member.id, Date.now()).first<number>('n'),
   ]);
   const byWork = new Map<string, { names: string; rating: string | null; listed: number }>();
   for (const r of cards.results) if (!byWork.has(r.work_id)) byWork.set(r.work_id, r);
@@ -68,14 +79,14 @@ async function compose(c: Ctx, member: Member, s: Summary, lang: string): Promis
   return {
     firstChatDay: s.firstChatDay, turns: s.turns, cards: s.cards, topCards, latestChatAt: s.latestChatAt,
     checkinDays: s.checkinDays, longestCheckinStreak: s.longestCheckinStreak,
-    badges: badges.items.filter(b => b.state === 'earned').length,
+    badges: badges ?? 0,
     author: published ? { published, turns: author ?? 0 } : null,
   };
 }
 
-/** Composed reports live 5 minutes per member and language in this colo's cache (a reload does not ask Harbor again). */
+/** Composed reports live an hour per member and language in this colo's cache: Harbor's numbers are frozen at the cutoff, so only card names and the badge count can move, and an hour is fine for those. */
 export const yearReportCache = { name: 'year-report-v1' };
-const CACHE_SECONDS = 300;
+const CACHE_SECONDS = 3600;
 
 export async function yearReport(c: Ctx, member: Member): Promise<{ report: YearReport } | { report: null; unavailable: true }> {
   try {
