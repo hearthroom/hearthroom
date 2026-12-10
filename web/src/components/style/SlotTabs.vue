@@ -2,8 +2,10 @@
 /** 外觀頁的六個類別分頁：左右鍵、Home、End 換分頁（同 PlayInfoPanel 的分頁）。 */
 import { nextTick } from "vue";
 import type { Slot } from "../../../../shared/cosmetics";
-const SLOTS: Slot[] = ["theme", "frame", "avatar", "banner", "name", "tag"];
-const slot = defineModel<Slot>({ required: true });
+/** 桌寵的聖誕裝不用選：領到就自動穿，不在這裡 */
+type Equip = Exclude<Slot, "pet">;
+const SLOTS: Equip[] = ["theme", "frame", "avatar", "banner", "name", "tag"];
+const slot = defineModel<Equip>({ required: true });
 function onKey(e: KeyboardEvent) {
   const at = SLOTS.indexOf(slot.value);
   const next = e.key === "ArrowRight" ? SLOTS[(at + 1) % SLOTS.length]

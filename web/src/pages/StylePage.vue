@@ -19,8 +19,9 @@ import { festiveOn, ownsTheme, useAppearance } from "@/lib/appearance";
 import { COSMETICS, cosmetic, type Slot } from "../../../shared/cosmetics";
 
 type Prefs = Required<AppearancePreferences>;
-const FIELD: Record<Slot, keyof Prefs> = { theme: "theme", frame: "frame", avatar: "avatar", banner: "banner", name: "nameStyle", tag: "tag" };
-const SLOTS = Object.keys(FIELD) as Slot[];
+type Equip = Exclude<Slot, "pet">;
+const FIELD: Record<Equip, keyof Prefs> = { theme: "theme", frame: "frame", avatar: "avatar", banner: "banner", name: "nameStyle", tag: "tag" };
+const SLOTS = Object.keys(FIELD) as Equip[];
 
 const { t } = useI18n();
 const route = useRoute();
@@ -28,7 +29,7 @@ const session = useSession();
 const { setSkin, setFx } = useAppearance();
 const view = ref<CommunityView | null>(null);
 const failed = ref(false), busy = ref(false), error = ref("");
-const slot = ref<Slot>(SLOTS.includes(route.query.slot as Slot) ? (route.query.slot as Slot) : "theme");
+const slot = ref<Equip>(SLOTS.includes(route.query.slot as Equip) ? (route.query.slot as Equip) : "theme");
 const draft = reactive<Prefs>({ avatarSource: "site", nameStyle: "none", frame: "none", avatar: "none", banner: "none", tag: "none", theme: "none", publicAppearance: false });
 
 const appearance = computed(() => view.value?.appearance);
@@ -61,7 +62,7 @@ function lookOf(p: Prefs, shown?: string): EffectiveAppearance {
 const look = computed(() => lookOf(draft));
 
 /** 每一格要換上的欄位：頭像分頁另有「來源」三格（本站、Discord、社群專用） */
-function change(s: Slot, value: string): Partial<Prefs> {
+function change(s: Equip, value: string): Partial<Prefs> {
   if (s !== "avatar") return { [FIELD[s]]: value };
   if (value === "none") return { avatar: "none", avatarSource: "site" };
   if (value.startsWith("src:")) return { avatar: "none", avatarSource: value.slice(4) as Prefs["avatarSource"] };

@@ -15,7 +15,7 @@ import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 import { useNotifications, noticeText } from "@/lib/notifications";
 import { useReviewer } from "@/lib/review";
-import { festiveOn, resolvedMode } from "@/lib/appearance";
+import { festiveOn, ownsCosmetic, resolvedMode } from "@/lib/appearance";
 import { viewerAdult } from "@/lib/adult-consent";
 import { fetchConversations } from "@/lib/library";
 import { communityRequest } from "@/lib/community";
@@ -32,7 +32,7 @@ import {homePhoneMode,homePhoneObstacles,type PhoneClearance} from "@/pet/home-c
 import {phoneControls} from "@/pet/standby-clearance";
 import {sukiArtInView} from "@/pet/suki-art";
 import { pageAway, petEnabled, takeSummon } from "@/pet/enabled";
-import { petOutfit } from "@/pet/outfit";
+import { petOutfit, wearsXmas } from "@/pet/outfit";
 import type { MenuItem, PageGuide, SukiPet as Pet } from "@/pet/pet-ui";
 
 const props = withDefaults(defineProps<{ listEndAllowed?: boolean }>(), { listEndAllowed: true });
@@ -102,9 +102,9 @@ function dailyTag() {
   return { label: tagLabel(entry, locale.value), run: () => router.push({ path: lp("/"), query: { tag: entry.key } }) };
 }
 
-/** 穿哪一套：見 pet/outfit.ts（深色是睡衣、18+ 是小惡魔、聖誕季換聖誕裝） */
+/** 穿哪一套：見 pet/outfit.ts（深色是睡衣、18+ 是小惡魔、聖誕季領到通行證獎勵就換聖誕裝） */
 function skinNow(): string {
-  return petOutfit({ dark: resolvedMode.value === "dark", imp: !!viewerAdult(session)?.showNsfw, festive: festiveOn() });
+  return petOutfit({ dark: resolvedMode.value === "dark", imp: !!viewerAdult(session)?.showNsfw, xmas: wearsXmas(festiveOn(), ownsCosmetic) });
 }
 
 function guide(path: string): PageGuide | null {
@@ -245,9 +245,9 @@ watch(() => pageAway.value > 0, (away) => { pet.value?.on({ type: "away", on: ro
 // 她是寵物，一直都在（owner 2026-10-13）：只有玩卡頁與沙盒不出現（那兩頁根本不掛這個元件），
 // 首頁面板、歡迎橫幅、新手引導在的時候也不躲。
 
-// 網站的開關直接帶動她：深色主題、18+、聖誕季換衣服，語言
+// 網站的開關直接帶動她：深色主題、18+、領到聖誕裝（剛升級領到也馬上換）、語言
 watch(skinNow, (s) => { void pet.value?.setSkin(s); });
-// 「換睡衣了」只在真的換了才說：聖誕季深淺色都穿聖誕裝
+// 「換睡衣了」只在真的換了才說：穿聖誕裝時深淺色都是同一套
 watch(resolvedMode, (m) => { if (skinNow() !== "xmas") pet.value?.on({ type: "theme", dark: m === "dark" }); });
 watch(() => viewerAdult(session)?.showNsfw ?? false, (on, before) => { if (before !== undefined) pet.value?.on({ type: "adult", on }); });
 watch(locale, (l) => pet.value?.on({ type: "locale", lang: String(l) }));

@@ -72,7 +72,9 @@ const passPreview = ref(false);
 const festiveTick = ref(0);
 
 const previewAll = () => xmasMode.value === "preview" && passPreview.value && read(PREVIEW_KEY) === "1";
-export const ownsTheme = (key: string): boolean => previewAll() || !!owned.value?.includes(key);
+/** 擁有這件裝扮（主題、桌寵聖誕裝…）；預覽模式下的內部帳號全部算擁有 */
+export const ownsCosmetic = (key: string): boolean => previewAll() || !!owned.value?.includes(key);
+export const ownsTheme = ownsCosmetic;
 const ownsSkin = (id: Skin) => ownsTheme(`theme_xmas_${id}`) || ownsTheme(`theme_xmas_${id}_a`);
 /** 動效：選了主題、擁有它的動態版、而且沒關掉 */
 export const fxActive = computed(() => !!skin.value && fxPref.value && ownsTheme(`theme_xmas_${skin.value}_a`));

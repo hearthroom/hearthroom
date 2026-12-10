@@ -12,7 +12,7 @@ import { compose, Rig, type PetSkeleton, type PetSkin } from "../src/pet/puppet"
 import { feed, levelOf, LEVELS, visit } from "../../shared/suki-care";
 import { GUIDES, guideFor } from "../src/pet/guides";
 import { exprTargets } from "../src/pet/pet-ui";
-import { petOutfit } from "../src/pet/outfit";
+import { petOutfit, wearsXmas } from "../src/pet/outfit";
 
 const dir = resolve("public/mascot/pet");
 const skeleton: PetSkeleton = JSON.parse(readFileSync(resolve(dir, "skeleton.json"), "utf8"));
@@ -94,13 +94,20 @@ describe("骨架與部件", () => {
 describe("聖誕裝", () => {
   const xmas: PetSkin = JSON.parse(readFileSync(resolve(dir, "skin-xmas.json"), "utf8"));
 
-  it("聖誕季白天、晚上都穿聖誕裝；18+ 的小惡魔兩套照舊；季節過了回到白天／睡衣", () => {
-    expect(petOutfit({ dark: false, imp: false, festive: true })).toBe("xmas");
-    expect(petOutfit({ dark: true, imp: false, festive: true })).toBe("xmas");
-    expect(petOutfit({ dark: false, imp: true, festive: true })).toBe("imp");
-    expect(petOutfit({ dark: true, imp: true, festive: true })).toBe("night-imp");
-    expect(petOutfit({ dark: false, imp: false, festive: false })).toBe("day");
-    expect(petOutfit({ dark: true, imp: false, festive: false })).toBe("night");
+  it("聖誕裝是通行證獎勵：聖誕季裡領到了才穿（白天晚上都穿）；18+ 的小惡魔兩套照舊；沒領到或季節過了回到白天／睡衣", () => {
+    expect(petOutfit({ dark: false, imp: false, xmas: true })).toBe("xmas");
+    expect(petOutfit({ dark: true, imp: false, xmas: true })).toBe("xmas");
+    expect(petOutfit({ dark: false, imp: true, xmas: true })).toBe("imp");
+    expect(petOutfit({ dark: true, imp: true, xmas: true })).toBe("night-imp");
+    expect(petOutfit({ dark: false, imp: false, xmas: false })).toBe("day");
+    expect(petOutfit({ dark: true, imp: false, xmas: false })).toBe("night");
+  });
+
+  it("聖誕裝要聖誕季開著而且擁有 pet_xmas_suki", () => {
+    const has = (...keys: string[]) => (k: string) => keys.includes(k);
+    expect(wearsXmas(true, has("avatar_xmas_cat", "pet_xmas_suki"))).toBe(true);
+    expect(wearsXmas(true, has("avatar_xmas_cat"))).toBe(false);
+    expect(wearsXmas(false, has("pet_xmas_suki"))).toBe(false);
   });
 
   it("只換衣服：day 的每個部件都在，頭上的（頭髮、眼睛、表情、嘴）直接用 day 的圖", () => {

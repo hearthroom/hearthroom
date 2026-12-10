@@ -4,7 +4,8 @@
  * ranking items are granted by hearthroom itself (member_cosmetics); sponsor items keep their
  * historical preference values as keys so stored selections stay valid.
  */
-export type Slot = 'theme' | 'frame' | 'avatar' | 'banner' | 'name' | 'tag';
+/** pet is the desk pet's outfit: worn automatically while owned in season, never an equip choice. */
+export type Slot = 'theme' | 'frame' | 'avatar' | 'banner' | 'name' | 'tag' | 'pet';
 export interface Cosmetic {
   key: string; slot: Slot; motion: 'static' | 'animated'; rarity: 'common' | 'rare' | 'epic' | 'legendary' | 'unique';
   series: 'xmas2026' | 'sponsor'; asset: string; staticAsset?: string;
@@ -30,6 +31,7 @@ const LIST: Cosmetic[] = [
   // Basic row (static)
   xmas('theme_xmas_night', 'theme', pass('basic', 1)),
   xmas('avatar_xmas_cat', 'avatar', pass('basic', 2)),
+  xmas('pet_xmas_suki', 'pet', pass('basic', 2)),
   xmas('frame_xmas_snow', 'frame', pass('basic', 3)),
   xmas('theme_xmas_warm', 'theme', pass('basic', 4)),
   xmas('name_xmas_frost', 'name', pass('basic', 5)),

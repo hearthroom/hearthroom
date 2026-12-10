@@ -55,13 +55,15 @@ it('catalog holds every plan key once, with the appearance-design row and level 
     'avatar_xmas_chuchu', 'avatar_xmas_cat', 'avatar_xmas_suki', 'avatar_xmas_cat_a', 'avatar_xmas_suki_a',
     'banner_xmas_snowtown', 'banner_xmas_snowtown_a', 'banner_xmas_goldsatin_a',
     'name_xmas_frost', 'name_xmas_holly', 'name_xmas_radiant_a', 'name_xmas_holly_a',
-    'tag_xmas_season', 'tag_xmas_star', 'tag_xmas_pick',
+    'tag_xmas_season', 'tag_xmas_star', 'tag_xmas_pick', 'pet_xmas_suki',
   ].sort());
   const by = Object.fromEntries(COSMETICS.map(c => [c.key, c]));
   expect(by.theme_xmas_red.source).toEqual({ kind: 'pass', row: 'free', level: 1 });
   expect(by.frame_xmas_candy.source).toEqual({ kind: 'pass', row: 'free', level: 10 });
   expect(by.frame_xmas_ruby_a.source).toEqual({ kind: 'pass', row: 'plus', level: 8 });
   expect(by.avatar_xmas_suki.source).toEqual({ kind: 'pass', row: 'basic', level: 9 });
+  // 聖誕桌寵：標準排 Lv2（高級含標準排，一樣拿得到）
+  expect(by.pet_xmas_suki).toMatchObject({ slot: 'pet', source: { kind: 'pass', row: 'basic', level: 2 }, asset: '/cosmetics/xmas2026/pet_xmas_suki.webp' });
   expect(by.frame_xmas_crystal_a.source).toEqual({ kind: 'rank' });
   expect(by.tag_xmas_pick.source).toEqual({ kind: 'rank' });
   for (const c of COSMETICS) expect(c.motion === 'animated').toBe(c.key.endsWith('_a'));
