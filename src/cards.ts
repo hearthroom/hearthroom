@@ -848,12 +848,13 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
         .bind(opts.zone, opts.offset + opts.limit + 1, opts.limit + 1, opts.offset)
         .all<T>();
     }
-    const authorHeat = columns === CARD_ID_COLUMN && !opts.anyStatus &&
-      opts.sort === "hot" && opts.authorMemberId !== undefined && where.length === publicClauseCount + 1 && !search;
-    const from = authorHeat ? "cards c INDEXED BY idx_cards_author" : (search?.from ?? "cards c");
+    const authorSeek = columns === CARD_ID_COLUMN && !opts.anyStatus &&
+      (opts.sort === "hot" || opts.sort === "new") && opts.authorMemberId !== undefined &&
+      where.length === publicClauseCount + 1 && !search;
+    const from = authorSeek ? "cards c INDEXED BY idx_cards_author" : (search?.from ?? "cards c");
     // Keep am.id as the ownership check. The index probe also finds identities
     // now overridden by a connection and spellings that share INTEGER affinity.
-    const whereSql = [...where, ...(search ? [search.where] : []), ...(authorHeat ? [AUTHOR_CANDIDATES] : [])].join(" AND ");
+    const whereSql = [...where, ...(search ? [search.where] : []), ...(authorSeek ? [AUTHOR_CANDIDATES] : [])].join(" AND ");
     const orderBinds: unknown[] = [];
     let orderBy: string;
     if (opts.sort === "new") orderBy = "c.registered_at DESC, c.id DESC";
@@ -872,12 +873,12 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
       orderBy = "c.heat DESC, c.talk_num DESC, c.registered_at DESC";
       // The previous production plan traversed uniq_cards_provider_role for
       // this exact query. Keep its order for complete ties across old cursors.
-      if (authorHeat) orderBy += ", c.source_role_id ASC";
+      if (authorSeek) orderBy += ", c.source_role_id ASC";
     }
     // 多撈一筆就知道還有沒有下一頁，不必數完整組結果。
     return db
       .prepare(`SELECT ${columns} FROM ${from} ${AUTHOR_JOIN} ${columns === CARD_COLUMNS ? QUALITY_JOINS : ""} WHERE ${whereSql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`)
-      .bind(...binds, ...(search?.binds ?? []), ...(authorHeat ? [opts.authorMemberId, opts.authorMemberId] : []), ...orderBinds, opts.limit + 1, opts.offset)
+      .bind(...binds, ...(search?.binds ?? []), ...(authorSeek ? [opts.authorMemberId, opts.authorMemberId] : []), ...orderBinds, opts.limit + 1, opts.offset)
       .all<T>();
   };
   let probe = await run("and");

@@ -225,6 +225,42 @@ describe("D1 read optimization (Batch 2)", () => {
     }
   });
 
+  it.each([true, false])("seeks author cards before sorting by newest (adult=%s)", async (allowNsfw) => {
+    const author = await makeMember(51);
+    const linkedFrom = await makeMember(52);
+    const aliasMember = await makeMember(53);
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO member_connections VALUES ('arkolink','52',?,1)").bind(author),
+      env.DB.prepare("UPDATE member_identities SET external_id='0051' WHERE member_id=?").bind(aliasMember),
+      env.DB.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<12000)
+        INSERT INTO cards(id,provider,source_role_id,author_num_id,registered_at,last_synced_at,status)
+        SELECT 200000+n,'arkolink','other-'||n,999,n,n,'approved' FROM seq`),
+      env.DB.prepare(`INSERT INTO cards(id,provider,source_role_id,zone,author_num_id,registered_at,last_synced_at,status,rating)
+        VALUES (100051,'arkolink','original','zh',51,300,1,'approved','G'),
+               (100052,'arkolink','linked','en',52,300,1,'approved','G'),
+               (100053,'arkolink','adult','ja',52,400,1,'approved','R'),
+               (100054,'arkolink','older','zh',51,200,1,'approved','G'),
+               (100055,'arkolink','draft','zh',51,500,1,'draft','G'),
+               (100056,'arkolink','blocked','zh',51,600,1,'approved','G')`),
+      env.DB.prepare("UPDATE cards SET public_blocked=1 WHERE id=100056"),
+    ]);
+    const tracked = instrumentReadsWrites(env.DB, true);
+    const source = { authorMemberId: author, allowNsfw, sort: "new", offset: 0, limit: 2 } as const;
+    const scope = { ...env, DB: tracked.db };
+    const first = await publicCandidates(scope, source, 0);
+    expect(first.ids).toEqual(allowNsfw ? ["100053", "100052", "100051", "100054"] : ["100052", "100051", "100054"]);
+    const later = await publicCandidates(scope, source, 1);
+    expect(later.ids).toEqual(first.ids.slice(1));
+    for (const member of [linkedFrom, aliasMember, "unknown-author"]) {
+      expect((await publicCandidates(scope, { ...source, authorMemberId: member }, 0)).ids).toEqual([]);
+    }
+    console.log("author newest candidate reads", tracked.log.map(probe => probe.reads));
+    for (const probe of tracked.log) {
+      expect(probe.reads).toBeLessThan(100);
+      expect(probe.plan).toContainEqual(expect.stringContaining("idx_cards_author (author_num_id=?)"));
+    }
+  });
+
   it.each([true, false])("bounds regional hot candidates and preserves public filtering and sequence (adult=%s)", async (allowNsfw) => {
     const author = await makeMember(4011);
     const testAuthor = await makeMember(4012);
