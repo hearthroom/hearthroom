@@ -166,7 +166,7 @@ it('caches each board, period and year separately',async()=>{
 // 聖誕活動：付費才拿得到的通行證徽章（t1–t5）只算外觀，不進成就點、等級與任何成就榜；聖誕精選（pick）照一般活動徽章算。
 const PAID_PASS=['event_xmas_2026_t1','event_xmas_2026_t2','event_xmas_2026_t3','event_xmas_2026_t4','event_xmas_2026_t5'];
 it('paid pass badges give no points, level or board place; the merit pick badge still counts',async()=>{
- for(const sql of env.TEST_MIGRATIONS.find(m=>m.name.startsWith('0188_'))!.queries)await env.DB.prepare(sql).run();
+ for(const sql of env.TEST_MIGRATIONS.find(m=>m.name.includes('_xmas2026_badges'))!.queries)await env.DB.prepare(sql).run();
  await env.DB.prepare("INSERT INTO community_preferences(member_id,public_badges) VALUES (?,1),(?,1)").bind(a,b).run();
  await award(a,'creator_works_10');await award(b,'creator_works_10');
  const before=await achievementBoard(env,'all','all');

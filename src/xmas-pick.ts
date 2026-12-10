@@ -34,8 +34,8 @@ const grants=(db:D1Database)=>[
   SELECT a.member_id,k.value,?,MIN(a.awarded_at) FROM event_pick_awards a,json_each(?) k WHERE a.event=? AND a.member_id IS NOT NULL GROUP BY a.member_id,k.value`).bind(SOURCE,JSON.stringify(LOOKS),EVENT),
 ];
 
-/** Runs inside rank maintenance with its eligible rows. Settles only while XMAS2026 is on and the settle date has come. */
-export async function xmasPickMaintenance(env:Env,now:number,rows:PickRow[]):Promise<void>{
+/** Runs inside rank maintenance; load reads the eligible publications of the pick window only once it is due. Settles only while XMAS2026 is on and the settle date has come. */
+export async function xmasPickMaintenance(env:Env,now:number,load:()=>Promise<PickRow[]>):Promise<void>{
  if(now<PICK_AT.settle)return;
  const db=env.DB;
  const settled=await db.prepare('SELECT 1 FROM event_pick_settlements WHERE event=?').bind(EVENT).first();
@@ -47,7 +47,7 @@ export async function xmasPickMaintenance(env:Env,now:number,rows:PickRow[]):Pro
   if(linked.meta.changes)await db.batch(grants(db));
   return;
  }
- const entries=rows.filter(r=>r.published_at>=PICK_AT.start&&r.published_at<PICK_AT.end);
+ const entries=(await load()).filter(r=>r.published_at>=PICK_AT.start&&r.published_at<PICK_AT.end);
  const windows=new Map(entries.map(r=>{
   const formula=heatFormulaOf(r.published_at,'week');
   return [r.id,{r,to:r.published_at+HEAT_MS,expected:{roleId:r.hosted,from:new Date(r.published_at).toISOString(),to:new Date(r.published_at+HEAT_MS).toISOString(),...(formula?{formula}:{})}}];

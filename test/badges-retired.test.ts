@@ -73,7 +73,7 @@ it('stops the invite ladder in the stats refresh without taking back the ones al
 it('hides locked Christmas badges unless XMAS2026 is on, keeping owned ones',async()=>{
  const settings=env as unknown as {XMAS2026?:string};const saved=settings.XMAS2026;
  const xmas=async()=>(await badgeCollection(env,member)).items.filter(b=>b.key.startsWith('event_xmas_2026_')).map(b=>[b.key,b.state]);
- for(const sql of env.TEST_MIGRATIONS.find(m=>m.name.startsWith('0188_'))!.queries)await env.DB.prepare(sql).run();
+ for(const sql of env.TEST_MIGRATIONS.find(m=>m.name.includes('_xmas2026_badges'))!.queries)await env.DB.prepare(sql).run();
  snapshotCache.namespace=`badges-retired-xmas-${Date.now()}`;
  try{
   for(const mode of [undefined,'off','preview']){settings.XMAS2026=mode;expect(await xmas()).toEqual([]);}

@@ -8,7 +8,7 @@ import {rankOutageExposureKey} from './rank-outage-exposure';
 import {periodOf,rankSnapshot,settleRankSnapshot,supplementRankSnapshot,type AwardEntrant} from './rank-awards';
 import {bumpOp} from './ops-metrics';
 import {annualMaintenance,annualPaymentMaintenance} from './annual-honors';
-import {xmasPickMaintenance,xmasPickPaymentMaintenance} from './xmas-pick';
+import {PICK_AT,xmasPickMaintenance,xmasPickPaymentMaintenance} from './xmas-pick';
 type RequestWindow={roleId:string;from:string;to:string;formula?:'v2'};
 type Payment={key:string;accountNo:number;amount:number;campaignRef:string;contentRef:string};
 /** Rank boards pay from the leaderboard pool; event awards (the Christmas pick) from the event's default pool. */
@@ -334,7 +334,8 @@ export async function rankMaintenance(env:Env,now=Date.now(),heatBatchBudget=10)
  // By annual maturity on Feb 1, the prior year's last publications are past
  // their ordinary maturity on every board. Any unsettled ones were read above.
  await annualMaintenance(env,now,rows);
- await xmasPickMaintenance(env,now,rows);
+ // The pick reads its own publication window: the board rows above skip cohorts every board already settled.
+ await xmasPickMaintenance(env,now,()=>eligibleRankRows(env,[[PICK_AT.start,PICK_AT.end]]));
 }
 /**
  * Pre-reserved idempotent one-time step to release held pre-10/17 rank payouts once owner-approved.
