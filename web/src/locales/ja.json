@@ -228,6 +228,7 @@
   "mascot.pet.notice.rejected": "元気出してね～",
   "mascot.pet.reviewQueue": "審査待ちが {n} 枚あるよ。",
   "mascot.pet.planEnding": "プランの期限がもうすぐだよ。確認する？",
+  "mascot.pet.yearReport": "{year}年の年間レポートができたよ～いっしょに見てみる？",
   "mascot.pet.care.fed": "ごちそうさま！お話おいしかった～",
   "mascot.pet.care.craved": "これこれ、食べたかった味！大満足～",
   "mascot.pet.care.fed_2": "おなかいっぱい！さっきの場面、わたしも聞いてたよ。",
@@ -6807,5 +6808,9 @@
   "yearReport.story.summary.topLabel": "いちばん話した",
   "yearReport.story.summary.together": "いっしょに過ごした日数",
   "yearReport.story.summary.again": "もう一度見る",
-  "yearReport.poster.saved": "保存しました"
+  "yearReport.poster.saved": "保存しました",
+  "yearReport.card.title": "{year}年の年間レポートができました",
+  "yearReport.card.body": "どれだけ話したか、いちばん戻ってきたカード、今年の称号がわかります。",
+  "yearReport.card.open": "開く",
+  "yearReport.card.dismiss": "年間レポートのお知らせを表示しない"
 }

@@ -228,6 +228,7 @@
   "mascot.pet.notice.rejected": "Don't give up~",
   "mascot.pet.reviewQueue": "{n} cards are waiting in the review queue.",
   "mascot.pet.planEnding": "Your plan is about to expire. Want to check it?",
+  "mascot.pet.yearReport": "Your {year} in review is ready~ Want to flip through it with me?",
   "mascot.pet.care.fed": "Thanks for the treat! That story was yummy~",
   "mascot.pet.care.craved": "That's the flavor I wanted! So satisfied~",
   "mascot.pet.care.fed_2": "I'm full! I was listening to that part too.",
@@ -6807,5 +6808,9 @@
   "yearReport.story.summary.topLabel": "Chatted most with",
   "yearReport.story.summary.together": "Days together",
   "yearReport.story.summary.again": "Watch again",
-  "yearReport.poster.saved": "Poster saved"
+  "yearReport.poster.saved": "Poster saved",
+  "yearReport.card.title": "Your {year} in review is ready",
+  "yearReport.card.body": "How much you chatted, the card you kept coming back to, and your title for the year.",
+  "yearReport.card.open": "Open",
+  "yearReport.card.dismiss": "Stop showing the year in review reminder"
 }

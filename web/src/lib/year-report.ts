@@ -58,6 +58,17 @@ export async function loadYearReport(token: string, lang: string): Promise<YearV
 /** 首頁入口：開關開著（預覽時只有看得到預覽的帳號），而且在年報窗內 */
 export const yearReportEntryOn = (now = Date.now()): boolean => festiveOn(now, YEAR_END) && now >= YEAR_START;
 
+const SEEN_KEY = `hearthroom.year-report.${YEAR}`;
+/** 讀到過年報，或關掉了「我的」頁那張卡：這台裝置上兩個提醒入口都收起（首頁輪播照常） */
+export function yearReportSeen(): boolean {
+  try { return !!localStorage.getItem(SEEN_KEY); } catch { return false; }
+}
+export function markYearReportSeen(): void {
+  try { localStorage.setItem(SEEN_KEY, "1"); } catch { /* 存不了：下次再提醒一次 */ }
+}
+/** 「我的」頁那張卡與蘇綺的提醒：年報開著、還沒看過 */
+export const yearReportNudge = (now = Date.now()): boolean => yearReportEntryOn(now) && !yearReportSeen();
+
 /** 最晚那一次的鐘面時刻（HH:MM），照讀者的時區（頁面上 ja 東京、ko 首爾，其他台北）；稱號的夜貓子由 Harbor 照台北鐘面算 */
 export function latestClock(iso: string | null, timeZone = "Asia/Taipei"): string | null {
   const ms = iso ? Date.parse(iso) : NaN;

@@ -19,7 +19,7 @@ import { petSpeaking, type SukiEvent } from "./events";
 
 type Expr = "happy" | "surprised" | "pout" | "shy" | "sleepy" | "dizzy" | "wink" | "peek";
 
-interface Act { showIf?: () => boolean; expr?: Expr; say?: string; ms?: number; hop?: boolean; talk?: boolean; action?: MenuItem }
+interface Act { showIf?: () => boolean; expr?: Expr; say?: string; ms?: number; hop?: boolean; talk?: boolean; action?: MenuItem; /** 泡泡真的出現在畫面上時 */ onShown?: () => void }
 
 /** 選單的一項：她能直接幫你做的事 */
 export interface MenuItem { label: string; run: () => unknown }
@@ -525,6 +525,9 @@ export class SukiPet {
     try { if (localStorage.getItem(`suki.${key}`) === day) return false; localStorage.setItem(`suki.${key}`, day); } catch { /* 存不了：每次都算第一次 */ }
     return true;
   }
+  private spokenEver(key: string): boolean {
+    try { return !!localStorage.getItem(`suki.${key}`); } catch { return false; }
+  }
   private onceEver(key: string): boolean {
     try { if (localStorage.getItem(`suki.${key}`)) return false; localStorage.setItem(`suki.${key}`, "1"); } catch { /* 同上 */ }
     return true;
@@ -547,7 +550,12 @@ export class SukiPet {
         return this.act({ expr: e.mood === "party" ? "happy" : e.mood === "comfort" ? "shy" : "surprised", say: e.text, hop: e.mood === "party", ms: 5000, action: e.action });
       case "away": return this.hide(e.on, "page");
       case "cheer": return this.act({ expr: e.mood === "miss" ? "pout" : "happy", hop: e.mood === "win", ms: 2400 });
-      case "daily": if(e.showIf?.()===false)return; if (this.onceToday(`d.${e.key}`)) this.act({ expr: "wink", say: e.text, ms: 4500, action: e.action, showIf:e.showIf }); return;
+      case "daily": {
+        if (e.showIf?.() === false) return;
+        // 整段期間一次的提醒：泡泡真的出現才記下（手機貼邊時她不主動說話、排隊的話換頁會清掉，下次再說）
+        if (e.once) { if (!this.spokenEver(`d.${e.key}`)) this.act({ expr: "wink", say: e.text, ms: 4500, action: e.action, showIf: e.showIf, onShown: () => this.onceEver(`d.${e.key}`) }); return; }
+        if (this.onceToday(`d.${e.key}`)) this.act({ expr: "wink", say: e.text, ms: 4500, action: e.action, showIf:e.showIf }); return;
+      }
       case "hint": if (!this.said.has(`hint:${e.text}`)) { this.said.add(`hint:${e.text}`); this.act({ expr: "wink", say: e.text, ms: 4500, action: e.action }); } return;
       case "adult": return this.act({ expr: e.on ? "wink" : "shy", say: this.line(e.on ? "adultOn" : "adultOff") });
       case "theme": return this.act({ expr: e.dark ? "sleepy" : "happy", say: this.line(e.dark ? "night" : "day") });
@@ -578,7 +586,7 @@ export class SukiPet {
     if (urgent) this.queue = [];
     if (a.expr) { for (const k of EXPRS) this.exprTarget[k] = 0; this.exprTarget[a.expr] = 1; }
     this.actUntil = now + (a.ms ?? 1800);
-    if (a.say) this.speak(a.say, a.ms, a.action, showIf);
+    if (a.say && this.speak(a.say, a.ms, a.action, showIf)) a.onShown?.();
     if (a.hop) this.hop();
     if (a.talk || a.say) { this.driver.state.talking = true; setTimeout(() => { this.driver.state.talking = false; }, Math.min(1600, (a.say?.length ?? 6) * 90)); }
   }
@@ -614,9 +622,9 @@ export class SukiPet {
 
   /** 網站直接要她說一句（例如選單動作找不到東西時） */
   say(text: string) { if (text) this.act({ say: text, talk: true }, true); }
-  private speak(text: string, ms = 2600, action?: MenuItem, showIf?: () => boolean) {
+  private speak(text: string, ms = 2600, action?: MenuItem, showIf?: () => boolean): boolean {
     const condition = showIf ?? (this.opts.quietReading ? () => !this.opts.quietReading!() : undefined);
-    if (condition?.() === false) return;
+    if (condition?.() === false) return false;
     this.bubbleCondition = condition;
     this.bubble.textContent = text;
     if (action) {
@@ -631,6 +639,7 @@ export class SukiPet {
     this.bubble.classList.remove("suki-pet__bubble--in"); void this.bubble.offsetWidth; this.bubble.classList.add("suki-pet__bubble--in");
     // 沒人理她的話，最長十秒就收起來
     this.bubbleUntil = performance.now() + Math.min(10_000, Math.max(ms, 1400 + text.length * 70));
+    return true;
   }
   private line(key: string, params?: Record<string, string | number>): string { return this.opts.line(key, params); }
 

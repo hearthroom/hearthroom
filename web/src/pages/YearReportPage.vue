@@ -21,7 +21,7 @@ import { downloadBlob, safeFileName } from "@/lib/save-file";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 import {
-  clockHands, daysTogether, drawPoster, latestClock, loadYearReport, posterData, POSTER_ART, POSTER_MASCOT, recordPoster, replyPace,
+  clockHands, daysTogether, drawPoster, latestClock, loadYearReport, markYearReportSeen, posterData, POSTER_ART, POSTER_MASCOT, recordPoster, replyPace,
   shareLabel, storySlides, YEAR, YEAR_CUTOFF, YEAR_END, YEAR_START, type PosterCopy, type Slide, type YearCard, type YearView,
 } from "@/lib/year-report";
 import { siteName } from "../../../shared/site-name";
@@ -45,6 +45,7 @@ async function load() {
     const v = await loadYearReport(token, contentLang(locale.value));
     if (v.state === "gone") { void router.replace(lp("/")); return; }
     view.value = v;
+    if (v.state === "ok") markYearReportSeen();
   } catch {
     failed.value = true;
   }

@@ -228,6 +228,7 @@
   "mascot.pet.notice.rejected": "别灰心～",
   "mascot.pet.reviewQueue": "审核队列里有 {n} 张在等哦。",
   "mascot.pet.planEnding": "你的套餐快到期了，要看一下吗？",
+  "mascot.pet.yearReport": "你的 {year} 年报做好了～要我陪你翻一遍吗？",
   "mascot.pet.care.fed": "谢谢款待！故事好好吃～",
   "mascot.pet.care.craved": "就是这个口味！今天吃到想吃的了～",
   "mascot.pet.care.fed_2": "吃饱啦！刚才那段我也有在听哦。",
@@ -6807,5 +6808,9 @@
   "yearReport.story.summary.topLabel": "最常聊",
   "yearReport.story.summary.together": "一起度过的天数",
   "yearReport.story.summary.again": "再看一遍",
-  "yearReport.poster.saved": "海报已保存"
+  "yearReport.poster.saved": "海报已保存",
+  "yearReport.card.title": "你的 {year} 年报好了",
+  "yearReport.card.body": "聊了多少、最常回去哪张卡、拿到什么称号，都在里面。",
+  "yearReport.card.open": "打开年报",
+  "yearReport.card.dismiss": "不再显示年报提醒"
 }

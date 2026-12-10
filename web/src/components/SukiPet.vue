@@ -27,6 +27,7 @@ import { platformPath } from "@/lib/connection-ui";
 import { can } from "@/lib/provider";
 import { TAG_CATALOG, tagLabel } from "../../../shared/tag-catalog";
 import { guideFor } from "@/pet/guides";
+import { YEAR, yearReportNudge, yearReportSeen } from "@/lib/year-report";
 import {rankingClearance} from '@/pet/ranking-clearance';
 import {homePhoneMode,homePhoneObstacles,type PhoneClearance} from "@/pet/home-clearance";
 import {phoneControls} from "@/pet/standby-clearance";
@@ -289,6 +290,12 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden && ba
 // 審核員：佇列有卡在等，一天說一次
 watch(() => [reviewer.pending, pet.value, onReviewPages.value] as const, ([n, p, reading]) => {
   if (p && n > 0 && !reading) p.on({ type: "daily", key: "review", text: line("reviewQueue", { n }), showIf:()=>!onReviewPages.value, action: { label: line("go.look"), run: () => router.push(lp("/review")) } });
+}, { immediate: true });
+
+// 年報開了、這台裝置還沒看過：整個年報期間說一次；看過年報後還排著的那句就不說了
+watch(() => [session.me, pet.value] as const, ([me, p]) => {
+  if (!me || !p || !yearReportNudge()) return;
+  p.on({ type: "daily", key: `year-report-${YEAR}`, once: true, text: line("yearReport", { year: YEAR }), showIf: () => !yearReportSeen(), action: { label: line("go.look"), run: () => router.push(lp(`/${YEAR}`)) } });
 }, { immediate: true });
 
 // 方案三天內到期：提醒一次

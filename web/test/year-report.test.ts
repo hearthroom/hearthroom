@@ -9,7 +9,7 @@ import { createApp, nextTick, type App } from "vue";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";
 import { i18n, applyLocale } from "../src/lib/i18n";
 import { setOwned, setXmasMode } from "../src/lib/appearance";
-import { clockHands, daysTogether, latestClock, posterData, replyPace, shareLabel, storySlides, yearReportEntryOn, type YearReport } from "../src/lib/year-report";
+import { clockHands, daysTogether, latestClock, posterData, replyPace, shareLabel, storySlides, yearReportEntryOn, yearReportSeen, type YearReport } from "../src/lib/year-report";
 import YearReportPage from "../src/pages/YearReportPage.vue";
 
 const session = vi.hoisted(() => ({ me: { accountNumId: 7 } as { accountNumId: number } | null, token: "test" as string | null }));
@@ -270,6 +270,17 @@ describe("年報頁", () => {
       app?.unmount(); el.remove();
     }
     app = null;
+  });
+
+  it("讀到年報才算看過（「我的」頁那張卡與蘇綺的提醒跟著收起）；讀不到不算", async () => {
+    localStorage.clear();
+    session.token = null;
+    await mount();
+    expect(yearReportSeen()).toBe(false);
+    app?.unmount(); el.remove();
+    session.token = "test";
+    await mount();
+    expect(yearReportSeen()).toBe(true);
   });
 
   it("有身分但拿不到令牌：寫重新登入，不一直轉圈", async () => {

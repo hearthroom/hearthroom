@@ -228,6 +228,7 @@
   "mascot.pet.notice.rejected": "別灰心～",
   "mascot.pet.reviewQueue": "審核佇列有 {n} 張在等喔。",
   "mascot.pet.planEnding": "你的方案快到期了，要看一下嗎？",
+  "mascot.pet.yearReport": "你的 {year} 年報做好了～要我陪你翻一遍嗎？",
   "mascot.pet.care.fed": "謝謝招待！故事好好吃～",
   "mascot.pet.care.craved": "就是這個口味！今天吃到想吃的了～",
   "mascot.pet.care.fed_2": "吃飽了！剛剛那段我也有在聽喔。",
@@ -6807,5 +6808,9 @@
   "yearReport.story.summary.topLabel": "最常聊",
   "yearReport.story.summary.together": "一起度過的天數",
   "yearReport.story.summary.again": "再看一遍",
-  "yearReport.poster.saved": "海報已儲存"
+  "yearReport.poster.saved": "海報已儲存",
+  "yearReport.card.title": "你的 {year} 年報好了",
+  "yearReport.card.body": "聊了多少、最常回去哪張卡、拿到什麼稱號，都在裡面。",
+  "yearReport.card.open": "打開年報",
+  "yearReport.card.dismiss": "不再顯示年報提醒"
 }
