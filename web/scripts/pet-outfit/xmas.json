@@ -1,0 +1,91 @@
+{
+  "_doc": "聖誕裝（2026 聖誕活動）：owner 選定的紅裙 Q 版蘇綺 F（xmas-look.webp）。座標都在 day 的畫布上（1024×1536），對著 cut 輸出的 aligned-rest.png 量。",
+  "base": "day",
+  "look": "xmas-look.webp",
+  "hip": 940,
+  "waist": 795,
+  "knee": 1112,
+  "shoulder": 600,
+  "center": 450,
+  "die": {
+    "box": [
+      515,
+      795,
+      605,
+      902
+    ],
+    "pivot": [
+      544,
+      802
+    ]
+  },
+  "cape": {
+    "box": [
+      140,
+      515,
+      675,
+      735
+    ],
+    "root": [
+      447,
+      560
+    ]
+  },
+  "physics": [
+    {
+      "param": "Cape",
+      "drive": {
+        "BodyZ": -2.5,
+        "AngleZ": -0.4,
+        "Dangle": -1
+      },
+      "stiffness": 45,
+      "damping": 5,
+      "limit": 5
+    }
+  ],
+  "prompts": {
+    "outfit": [
+      "- deep crimson velvet SLEEVELESS dress with white cross lacing on the bodice, full knee-length skirt with a wide fluffy white fur hem decorated with small crimson velvet bows, white frilled petticoat peeking below;",
+      "- short crimson velvet capelet with fluffy white fur edges over the shoulders, tied at the neck with a crimson velvet bow and a small gold bell;",
+      "- bare arms (no sleeves) under the capelet;",
+      "- a small red-and-white six-sided die charm hanging on a cord at her left waist (viewer's right);",
+      "- white lace knee socks with small crimson bows; glossy crimson strap Mary Jane shoes."
+    ],
+    "rest": [
+      "Image 1 is a desk-pet rig mother image: a 2-head-tall chibi girl standing straight, arms hanging slightly away from the body, legs straight. Image 2 is the SAME girl in her approved Christmas outfit.",
+      "Redraw IMAGE 1 EXACTLY: same canvas framing, same position and size of the figure, same head, face, eyes, expression, hair, ahoge, side ponytail, red hair bow, white speech-bubble hair clip, same straight standing pose, same arm angles and hand positions, same leg and foot positions. Do NOT change pose, do NOT wave, do NOT move the head.",
+      "ONLY change the clothes to the Christmas outfit from image 2:",
+      "{outfit}",
+      "Do not draw the floating ghost mascot. Same cel-shaded anime style and line art as image 1. Transparent background, no white sticker outline, no shadow on the ground."
+    ],
+    "nocape": [
+      "Edit this image of a chibi girl. Keep EVERYTHING pixel-identical (same framing, head, hair, face, pose, arms, hands, legs, dress, skirt, socks, shoes) EXCEPT:",
+      "1. Remove the short crimson velvet capelet with white fur edges and its neck bow and gold bell completely. Underneath it she wears the sleeveless crimson velvet dress: show the bare shoulders and the full bare upper arms, the dress bodice with thin velvet shoulder straps and a simple neckline, the white cross lacing continuing on the bodice.",
+      "2. Remove the small red-and-white die charm and its cord; show the velvet dress behind it.",
+      "Same cel-shaded anime style and line art. Transparent background, no white outline."
+    ],
+    "noarms": [
+      "Edit this image of a chibi girl. Keep EVERYTHING pixel-identical (same framing, head, hair, face, legs, skirt, socks, shoes) EXCEPT:",
+      "1. Remove the capelet (crimson velvet with white fur edges), its neck bow and gold bell, and the die charm with its cord.",
+      "2. Remove BOTH ARMS AND HANDS completely, as if she were a dress-form mannequin: no arms, no hands, no sleeves. Draw the complete sleeveless crimson velvet dress bodice with thin shoulder straps, bare round shoulders ending in a smooth curve where the arms would start, the white cross lacing, the full skirt with the white fur hem and small crimson bows and the frilled petticoat, fully visible on both sides where the arms and hands used to cover them.",
+      "Same cel-shaded anime style and line art. Transparent background, no white outline."
+    ],
+    "set": [
+      "Image 1 is a desk-pet pose frame: a 2-head-tall chibi girl, {pose}. Image 2 is the SAME girl wearing her approved Christmas outfit, image 3 is the outfit reference.",
+      "Redraw IMAGE 1 EXACTLY: same canvas framing, same position and size, same head, face, eyes, expression, hair, ahoge, side ponytail, red hair bow, white speech-bubble hair clip, same pose with the same arm, hand, leg and foot positions, same props (keep any book, mug or telescope exactly as in image 1). Do NOT change the pose or move the head.",
+      "ONLY change the clothes to the Christmas outfit from image 2:",
+      "{outfit}",
+      "Do not draw any floating mascot. Same cel-shaded anime style and line art as image 1. Transparent background, no white sticker outline, no ground shadow."
+    ],
+    "poses": {
+      "book": "holding an open picture book in both hands in front of her chest",
+      "mug": "holding a mug of hot cocoa in both hands in front of her chest",
+      "hips": "both hands on her hips",
+      "scope": "looking through a brass telescope held up to her eye with her right hand",
+      "wave": "waving with her raised right hand, left arm relaxed down",
+      "sit": "sitting on the floor with knees bent sideways, hands resting on her knees. She is SEATED ON THE FLOOR: her shoes rest exactly where they are in image 1, and the empty bottom part of the canvas below her stays empty and transparent. Do not make her taller or stand her up",
+      "doze": "sitting on the floor hugging her bent knees close to her chest, knees up in front of her body, shoes on the floor right under her knees. She is SEATED ON THE FLOOR: her shoes rest exactly where they are in image 1, and the empty bottom part of the canvas below her stays empty and transparent. Do not make her legs longer, do not seat her on a chair"
+    }
+  }
+}

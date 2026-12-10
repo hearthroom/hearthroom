@@ -1,6 +1,6 @@
 /**
  * 桌寵蘇綺（設定集「桌寵」各節，2026-10-13）：
- *   - 骨架：四套造型共用一副，後面疊上的同名部件取代前面的；頭轉、頭髮彎、眼珠夾在眼白裡都是頂點算出來的
+ *   - 骨架：五套造型（含聖誕裝）共用一副，後面疊上的同名部件取代前面的；頭轉、頭髮彎、眼珠夾在眼白裡都是頂點算出來的
  *   - 照顧：故事是她的飯——在別處聊過天就算餵過；一天最多加一次好感；連續天數；她不會死、不會走（算法在 shared/，排程也用同一份）
  *   - 嚮導：除了玩卡與沙盒每頁都有用途；語言前綴不影響對到哪一頁；每一頁的文案五種語言都齊
  *   - 圖：綁定檔裡列到的每一張貼圖都在
@@ -12,15 +12,16 @@ import { compose, Rig, type PetSkeleton, type PetSkin } from "../src/pet/puppet"
 import { feed, levelOf, LEVELS, visit } from "../../shared/suki-care";
 import { GUIDES, guideFor } from "../src/pet/guides";
 import { exprTargets } from "../src/pet/pet-ui";
+import { petOutfit } from "../src/pet/outfit";
 
 const dir = resolve("public/mascot/pet");
 const skeleton: PetSkeleton = JSON.parse(readFileSync(resolve(dir, "skeleton.json"), "utf8"));
 const day: PetSkin = JSON.parse(readFileSync(resolve(dir, "skin-day.json"), "utf8"));
 
 describe("骨架與部件", () => {
-  it("四套造型（白天、晚上、小惡魔、晚上小惡魔）綁定檔列到的貼圖都在", () => {
+  it("五套造型（白天、晚上、小惡魔、晚上小惡魔、聖誕）綁定檔列到的貼圖都在", () => {
     expect(day.parts.filter((p) => !existsSync(resolve(dir, p.tex))).map((p) => p.tex)).toEqual([]);
-    for (const skin of ["day", "night", "imp", "night-imp"]) {
+    for (const skin of ["day", "night", "imp", "night-imp", "xmas"]) {
       const parts: PetSkin = JSON.parse(readFileSync(resolve(dir, `skin-${skin}.json`), "utf8"));
       expect(parts.parts.filter((p) => !existsSync(resolve(dir, p.tex))).map((p) => p.tex), skin).toEqual([]);
       expect(existsSync(resolve(dir, `hit-${skin}.png`)), skin).toBe(true);
@@ -80,13 +81,44 @@ describe("骨架與部件", () => {
   });
 
   it("閉眼時眼白、眼珠、眼線收起來，只剩閉眼那層（底下是乾淨皮膚，眼角才不會露出睜眼的碎片）", () => {
-    for (const name of ["day", "night", "imp", "night-imp"]) {
+    for (const name of ["day", "night", "imp", "night-imp", "xmas"]) {
       const rig = new Rig(compose(skeleton, JSON.parse(readFileSync(resolve(dir, `skin-${name}.json`), "utf8")) as PetSkin));
       const op = (id: string) => rig.opacity(rig.model.parts.find((p) => p.id === id)!);
       expect(["eyewhite", "iris", "eyeline", "eyeclosed"].map(op), name).toEqual([1, 1, 1, 0]);
       rig.params.EyeOpen = 0;
       expect(["eyewhite", "iris", "eyeline", "eyeclosed"].map(op), name).toEqual([0, 0, 0, 1]);
     }
+  });
+});
+
+describe("聖誕裝", () => {
+  const xmas: PetSkin = JSON.parse(readFileSync(resolve(dir, "skin-xmas.json"), "utf8"));
+
+  it("聖誕季白天、晚上都穿聖誕裝；18+ 的小惡魔兩套照舊；季節過了回到白天／睡衣", () => {
+    expect(petOutfit({ dark: false, imp: false, festive: true })).toBe("xmas");
+    expect(petOutfit({ dark: true, imp: false, festive: true })).toBe("xmas");
+    expect(petOutfit({ dark: false, imp: true, festive: true })).toBe("imp");
+    expect(petOutfit({ dark: true, imp: true, festive: true })).toBe("night-imp");
+    expect(petOutfit({ dark: false, imp: false, festive: false })).toBe("day");
+    expect(petOutfit({ dark: true, imp: false, festive: false })).toBe("night");
+  });
+
+  it("只換衣服：day 的每個部件都在，頭上的（頭髮、眼睛、表情、嘴）直接用 day 的圖", () => {
+    const ids = new Set(xmas.parts.map((p) => p.id));
+    expect(day.parts.filter((p) => !ids.has(p.id)).map((p) => p.id)).toEqual([]);
+    const dayTex = new Map(day.parts.map((p) => [p.id, p.tex]));
+    const own = xmas.parts.filter((p) => p.node === "head" && p.tex !== dayTex.get(p.id)).map((p) => p.id);
+    expect(own).toEqual(["face"]);
+  });
+
+  it("披肩是鐘擺：身體一轉就甩、會擺回來；閉眼照樣收得起來", () => {
+    const rig = new Rig(compose(skeleton, xmas));
+    expect(rig.model.parts.find((p) => p.id === "cape")!.bend!.angle).toEqual({ Cape: 1 });
+    rig.kick("Cape", 60);
+    let peak = 0;
+    for (let i = 0; i < 600; i++) { rig.step(1 / 60); peak = Math.max(peak, Math.abs(rig.params.Cape)); }
+    expect(peak).toBeGreaterThan(0.5);
+    expect(Math.abs(rig.params.Cape)).toBeLessThan(0.3);
   });
 });
 
