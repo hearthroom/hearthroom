@@ -1,15 +1,15 @@
 /**
- * 2026 年報的用戶端：數字照 Worker 回的（Harbor 的年度彙總加上本站的卡名、徽章、作者數字），這裡只做
- * 稱號、海報資料與畫海報。只有本人讀得到；卡片的 ID 不會到前端。
+ * 2026 年報的用戶端：數字、稱號與稱號占比照 Worker 回的（Harbor 的年度彙總與批次數好的占比，加上本站的卡名、
+ * 封面、徽章、作者數字），這裡只排故事頁、組海報資料與畫海報。只有本人讀得到；卡片的 ID 不會到前端。
  *
- * 海報（1080×1920）：只放數字、公開卡的卡名（私人卡寫「一張私人卡」）、邀請碼與網址；成人卡不上海報，
- * 也不放對話內容。背景、主視覺與蘇綺用站上現成的聖誕美術，不在畫布上自己畫裝飾。
+ * 海報（1080×1920，跟故事最後一頁的總結卡同一個樣子）：只放數字、公開卡的卡名與封面（私人卡寫「一張私人卡」、
+ * 沒有封面）、邀請碼與網址；成人卡不上海報，也不放對話內容。背景、蝴蝶結與蘇綺用站上現成的聖誕美術。
  */
 import { ApiError } from "./api";
 import { communityRequest } from "./community";
 import { festiveOn } from "./appearance";
 import { XMAS_2026 } from "../../../shared/xmas-2026";
-import { yearTitle, type YearTitle } from "../../../shared/year-titles";
+import type { YearTitle } from "../../../shared/year-titles";
 
 export const YEAR = XMAS_2026.yearReport.year;
 export const YEAR_START = Date.parse(XMAS_2026.yearReport.start);
@@ -17,8 +17,8 @@ export const YEAR_START = Date.parse(XMAS_2026.yearReport.start);
 export const YEAR_CUTOFF = Date.parse(XMAS_2026.yearReport.cutoff);
 export const YEAR_END = Date.parse(XMAS_2026.yearReport.end);
 
-/** 最常聊的卡：name 為 null＝不寫卡名（private＝不在公開榜上；adult＝限制級，本人沒開成人內容） */
-export interface YearCard { name: string | null; turns: number; private: boolean; adult: boolean }
+/** 最常聊的卡：name 為 null＝不寫卡名（private＝不在公開榜上；adult＝限制級，本人沒開成人內容）；cover 跟著卡名走，標了敏感的封面也是 null */
+export interface YearCard { name: string | null; turns: number; private: boolean; adult: boolean; cover: string | null }
 export interface YearReport {
   firstChatDay: string | null;
   /** AI 回覆的次數，重新生成也算一次（跟成就頁的輪數算法不同，畫面上不放在一起比） */
@@ -32,6 +32,9 @@ export interface YearReport {
   badges: number;
   /** 作者：發布的卡數與那些卡被聊的輪數；沒發布過卡是 null */
   author: { published: number; turns: number } | null;
+  /** 年度稱號（規則只在 Harbor）與全站拿到同一個稱號的比例（0–1）；批次還沒數好是 null */
+  title: YearTitle;
+  titleShare: number | null;
 }
 export type YearView =
   | { state: "ok"; report: YearReport }
@@ -61,6 +64,43 @@ export function latestClock(iso: string | null, timeZone = "Asia/Taipei"): strin
   return Number.isFinite(ms) ? new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone }).format(ms) : null;
 }
 
+/** 故事頁：照原型的順序，沒有資料的那一頁不出（新朋友另走新朋友那一頁，不進故事） */
+export type Slide = "cover" | "firstDay" | "replies" | "cards" | "top" | "latest" | "checkin" | "badges" | "author" | "title" | "summary";
+export function storySlides(r: YearReport): Slide[] {
+  const has: Record<Slide, boolean> = {
+    cover: true, firstDay: !!r.firstChatDay, replies: r.turns > 0, cards: r.cards > 0, top: r.topCards.length > 0,
+    latest: !!r.latestChatAt, checkin: r.checkinDays > 0, badges: r.badges > 0, author: !!r.author && r.author.turns > 0,
+    title: true, summary: true,
+  };
+  return (Object.keys(has) as Slide[]).filter((k) => has[k]);
+}
+
+/** 第一次聊天到數字截止那天（不含）共幾天：9/17 到 12/31 是 105 天 */
+export function daysTogether(firstChatDay: string | null): number {
+  const from = firstChatDay ? Date.parse(`${firstChatDay}T00:00:00Z`) : NaN;
+  const to = Date.parse(`${XMAS_2026.yearReport.cutoff.slice(0, 10)}T00:00:00Z`);
+  return Number.isFinite(from) ? Math.max(1, Math.round((to - from) / 86_400_000)) : 0;
+}
+
+/** 平均每天幾次（≥1，取整數），不到一天一次時改成每幾天一次；只回數字，句子在語系檔 */
+export function replyPace(turns: number, days: number): { perDay: number } | { everyDays: number } | null {
+  if (turns <= 0 || days <= 0) return null;
+  return turns >= days ? { perDay: Math.round(turns / days) } : { everyDays: Math.round(days / turns) };
+}
+
+/** 稱號占比：不到 1% 寫 <1%，其他四捨五入到整數百分比；稀有（≤25%）用「只有」的說法 */
+export function shareLabel(share: number | null, locale: string): { text: string; rare: boolean } | null {
+  if (share === null || !Number.isFinite(share)) return null;
+  const pct = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
+  return { text: share > 0 && share < 0.01 ? `<${pct.format(0.01)}` : pct.format(share), rare: share <= 0.25 };
+}
+
+/** 時鐘的指針角度：時針照時刻，分針多轉四圈再停到分鐘 */
+export function clockHands(hhmm: string): { hour: number; minute: number } {
+  const [h, m] = hhmm.split(":").map(Number);
+  return { hour: ((h % 12) + m / 60) * 30, minute: 1440 + m * 6 };
+}
+
 export interface PosterData {
   title: YearTitle;
   turns: number;
@@ -68,38 +108,45 @@ export interface PosterData {
   latest: string | null;
   checkinDays: number;
   badges: number;
-  /** 成人卡已拿掉；name 為 null＝寫「一張私人卡」 */
-  top: { name: string | null; turns: number }[];
+  /** 成人卡已拿掉；name 為 null＝寫「一張私人卡」，那時也不帶封面 */
+  top: { name: string | null; turns: number; cover: string | null }[];
   invite: string | null;
 }
-/** 海報上的東西：只有數字、公開卡的卡名與邀請碼 */
+/** 海報上的東西：只有數字、公開卡的卡名與封面、邀請碼 */
 export function posterData(r: YearReport, invite: string | null, timeZone?: string): PosterData {
   return {
-    title: yearTitle(r), turns: r.turns, cards: r.cards, latest: latestClock(r.latestChatAt, timeZone), checkinDays: r.checkinDays, badges: r.badges,
-    top: r.topCards.filter((c) => !c.adult).map((c) => ({ name: c.private ? null : c.name, turns: c.turns })),
+    title: r.title, turns: r.turns, cards: r.cards, latest: latestClock(r.latestChatAt, timeZone), checkinDays: r.checkinDays, badges: r.badges,
+    top: r.topCards.filter((c) => !c.adult).map((c) => ({ name: c.private ? null : c.name, turns: c.turns, cover: c.private ? null : c.cover })),
     invite,
   };
 }
 
+/** 海報與總結卡上的蘇綺：換圖只改這一行 */
+export const POSTER_MASCOT = "/skins/xmas/suki.webp";
+/** 總結卡與海報的背景 */
+export const POSTER_ART = { kv: "/skins/xmas/red/kv.webp", bow: "/skins/xmas/bow.webp" } as const;
+
 /** 海報上的字，頁面照介面語言組好再交給畫布 */
 export interface PosterCopy {
-  site: string;
-  heading: string;
-  titleLabel: string;
+  brand: string;
+  kicker: string;
   title: string;
   why: string;
+  /** 最多六格，兩欄三列 */
   stats: { label: string; value: string }[];
-  topHeading: string;
-  top: { name: string; value: string }[];
-  invite: string | null;
-  host: string;
+  topLabel: string;
+  top: { name: string; cover: string | null; others: string } | null;
+  footer: string;
 }
+/** 畫布用的字體（CSS font-family 字串，含後備） */
+export interface PosterFonts { serif: string; sans: string; numerals: string }
 
 export const POSTER = { width: 1080, height: 1920 } as const;
 
-function image(src: string): Promise<HTMLImageElement> {
+function image(src: string, cors = false): Promise<HTMLImageElement> {
   return new Promise((resolve, reject) => {
     const img = new Image();
+    if (cors) img.crossOrigin = "anonymous";
     img.decoding = "async";
     img.onload = () => resolve(img);
     img.onerror = () => reject(new Error("poster_art_unavailable"));
@@ -107,22 +154,39 @@ function image(src: string): Promise<HTMLImageElement> {
   });
 }
 
-/** 畫 1080×1920 的海報；畫布、字體或美術任何一樣不行就丟錯，頁面寫重試 */
-export async function drawPoster(copy: PosterCopy, skin: string): Promise<Blob> {
-  const { width: W, height: H } = POSTER, pad = 80;
+function rounded(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
+}
+
+/** 畫 1080×1920 的海報（總結卡的樣子）；畫布、字體或美術任何一樣不行就丟錯，頁面寫重試。封面讀不到就不放封面。 */
+export async function drawPoster(copy: PosterCopy, fonts: PosterFonts): Promise<Blob> {
+  const { width: W, height: H } = POSTER;
   const canvas = document.createElement("canvas");
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("poster_canvas_unavailable");
-  // 系統字型也要等字型表就緒，否則第一次畫可能落在後備字型
+  // 自帶的字型要先載好，否則第一次畫會落在後備字型
+  const sample = [copy.brand, copy.kicker, copy.title, copy.why, copy.topLabel, copy.top?.name ?? "", ...copy.stats.map((s) => s.label)].join("");
+  await Promise.all([
+    document.fonts?.load(`900 120px ${fonts.serif}`, sample),
+    document.fonts?.load(`italic 800 88px ${fonts.numerals}`, "0123456789:,."),
+  ].map((p) => Promise.resolve(p).catch(() => undefined)));
   await document.fonts?.ready;
-  const [bg, kv, suki] = await Promise.all([image(`/skins/xmas/${skin}/bg.webp`), image(`/skins/xmas/${skin}/kv.webp`), image("/skins/xmas/suki.webp")]);
-  const family = getComputedStyle(document.documentElement).getPropertyValue("--font").trim() || "sans-serif";
-  const font = (weight: number, size: number) => { ctx.font = `${weight} ${size}px ${family}`; };
+  const [kv, bow, suki, cover] = await Promise.all([
+    image(POSTER_ART.kv), image(POSTER_ART.bow), image(POSTER_MASCOT),
+    copy.top?.cover ? image(copy.top.cover, true).catch(() => null) : Promise.resolve(null),
+  ]);
+  const font = (spec: string) => { ctx.font = spec; };
   /** 一行放不下就縮字，最小到 min */
-  const fit = (text: string, weight: number, size: number, max: number, min = 28) => {
-    for (font(weight, size); size > min && ctx.measureText(text).width > max; size -= 2) font(weight, size - 2);
+  const fit = (text: string, make: (size: number) => string, size: number, max: number, min: number) => {
+    for (font(make(size)); size > min && ctx.measureText(text).width > max; size -= 2) font(make(size - 2));
   };
   /** 還是放不下就截斷加刪節號 */
   const clip = (text: string, max: number) => {
@@ -131,88 +195,115 @@ export async function drawPoster(copy: PosterCopy, skin: string): Promise<Blob> 
     while (chars.length && ctx.measureText(chars.join("") + "…").width > max) chars.pop();
     return chars.join("") + "…";
   };
+  const cream = "#fff4de", soft = "rgba(255,244,222,0.78)", gold = "#ffe3a0";
 
-  const cover = Math.max(W / bg.width, H / bg.height);
-  ctx.drawImage(bg, (W - bg.width * cover) / 2, (H - bg.height * cover) / 2, bg.width * cover, bg.height * cover);
-  // 主視覺下緣淡出到背景，不留一條硬邊
-  const kvH = (W * kv.height) / kv.width;
-  const art = document.createElement("canvas");
-  art.width = W;
-  art.height = kvH;
-  const a = art.getContext("2d");
-  if (!a) throw new Error("poster_canvas_unavailable");
-  a.drawImage(kv, 0, 0, W, kvH);
-  a.globalCompositeOperation = "destination-in";
-  const fade = a.createLinearGradient(0, kvH * 0.55, 0, kvH);
-  fade.addColorStop(0, "#000");
-  fade.addColorStop(1, "rgba(0,0,0,0)");
-  a.fillStyle = fade;
-  a.fillRect(0, 0, W, kvH);
-  ctx.drawImage(art, 0, 0);
-  // 壓暗讓白字讀得清楚
-  const shade = ctx.createLinearGradient(0, 0, 0, H);
-  shade.addColorStop(0, "rgba(0,0,0,0.12)");
-  shade.addColorStop(0.32, "rgba(0,0,0,0.42)");
-  shade.addColorStop(1, "rgba(0,0,0,0.66)");
-  ctx.fillStyle = shade;
+  // 背景：紅色主視覺鋪滿，壓暗
+  const cover0 = Math.max(W / kv.width, H / kv.height);
+  ctx.drawImage(kv, W * 0.5 - kv.width * cover0 * 0.72, (H - kv.height * cover0) / 2, kv.width * cover0, kv.height * cover0);
+  ctx.fillStyle = "rgba(10,4,4,0.5)";
   ctx.fillRect(0, 0, W, H);
-  const sukiH = 420, sukiW = (sukiH * suki.width) / suki.height;
-  ctx.drawImage(suki, W - sukiW - 24, H - sukiH, sukiW, sukiH);
 
-  const inner = W - pad * 2;
-  ctx.fillStyle = "#fff";
   ctx.textBaseline = "alphabetic";
-  font(600, 36);
-  ctx.globalAlpha = 0.86;
-  ctx.fillText(clip(copy.site, inner), pad, 140);
-  ctx.globalAlpha = 1;
-  fit(copy.heading, 800, 84, inner, 48);
-  ctx.fillText(clip(copy.heading, inner), pad, 236);
+  ctx.fillStyle = "rgba(255,244,222,0.9)";
+  font(`700 34px ${fonts.sans}`);
+  ctx.fillText(clip(copy.brand, W - 120), 60, 110);
 
-  font(600, 34);
-  ctx.globalAlpha = 0.86;
-  ctx.fillText(clip(copy.titleLabel, inner), pad, 470);
-  ctx.globalAlpha = 1;
-  fit(copy.title, 800, 124, inner, 56);
-  ctx.fillText(clip(copy.title, inner), pad, 600);
-  font(500, 38);
-  ctx.fillText(clip(copy.why, inner), pad, 666);
+  // 總結卡
+  const x = 54, y = 160, w = W - 108, h = H - 300, r = 56, pad = 64, inner = w - pad * 2;
+  ctx.save();
+  ctx.shadowColor = "rgba(0,0,0,0.55)";
+  ctx.shadowBlur = 80;
+  ctx.shadowOffsetY = 30;
+  rounded(ctx, x, y, w, h, r);
+  const sheet = ctx.createLinearGradient(x, y, x + w * 0.35, y + h);
+  sheet.addColorStop(0, "#8e1424");
+  sheet.addColorStop(0.6, "#5a0b16");
+  sheet.addColorStop(1, "#3a0710");
+  ctx.fillStyle = sheet;
+  ctx.fill();
+  ctx.restore();
+  ctx.save();
+  rounded(ctx, x, y, w, h, r);
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = "rgba(246,207,115,0.45)";
+  ctx.stroke();
+  ctx.clip();
+  ctx.translate(x + w - 120, y + 110);
+  ctx.rotate((18 * Math.PI) / 180);
+  ctx.drawImage(bow, -230, -230, 460, 460);
+  ctx.restore();
+
+  ctx.fillStyle = "#ffb7c5";
+  font(`500 40px ${fonts.sans}`);
+  ctx.fillText(clip(copy.kicker, inner - 260), x + pad, y + 130);
+  fit(copy.title, (s) => `900 ${s}px ${fonts.serif}`, 128, inner - 200, 64);
+  const titleGold = ctx.createLinearGradient(0, y + 160, 0, y + 290);
+  titleGold.addColorStop(0, "#fff1c1");
+  titleGold.addColorStop(0.45, "#f6cf73");
+  titleGold.addColorStop(1, "#c98a2b");
+  ctx.fillStyle = titleGold;
+  ctx.fillText(clip(copy.title, inner - 200), x + pad, y + 280);
+  ctx.fillStyle = soft;
+  fit(copy.why, (s) => `500 ${s}px ${fonts.sans}`, 36, inner, 26);
+  ctx.fillText(clip(copy.why, inner), x + pad, y + 350);
 
   const colW = inner / 2;
   copy.stats.slice(0, 6).forEach((s, i) => {
-    const x = pad + (i % 2) * colW, y = 760 + Math.floor(i / 2) * 150;
-    fit(s.value, 800, 72, colW - 24, 40);
-    ctx.fillText(clip(s.value, colW - 24), x, y + 70);
-    font(500, 32);
-    ctx.globalAlpha = 0.86;
-    ctx.fillText(clip(s.label, colW - 24), x, y + 120);
-    ctx.globalAlpha = 1;
+    const cx = x + pad + (i % 2) * colW, cy = y + 450 + Math.floor(i / 2) * 170;
+    ctx.fillStyle = gold;
+    fit(s.value, (n) => `italic 800 ${n}px ${fonts.numerals}`, 92, colW - 30, 48);
+    ctx.fillText(clip(s.value, colW - 30), cx, cy + 80);
+    ctx.fillStyle = soft;
+    font(`500 32px ${fonts.sans}`);
+    ctx.fillText(clip(s.label, colW - 30), cx, cy + 128);
   });
 
-  if (copy.top.length) {
-    font(700, 36);
-    ctx.fillText(clip(copy.topHeading, inner), pad, 1270);
-    copy.top.slice(0, 3).forEach((c, i) => {
-      const y = 1340 + i * 64;
-      font(500, 36);
-      const value = c.value, valueW = ctx.measureText(value).width;
-      ctx.textAlign = "right";
-      ctx.fillText(value, W - pad, y);
-      ctx.textAlign = "left";
-      font(700, 40);
-      ctx.fillText(clip(`${i + 1}  ${c.name}`, inner - valueW - 32), pad, y);
-    });
+  const sukiW = w * 0.44, sukiH = (sukiW * suki.height) / suki.width;
+  const sukiX = x + w - sukiW + 14, sukiY = y + h - sukiH + 18;
+  /** 落到蘇綺高度的那幾行，寬度只到她左邊 */
+  const beside = (left: number, base: number, full: number) => (base - 30 > sukiY ? Math.min(full, sukiX + sukiW * 0.18 - left) : full);
+  if (copy.top) {
+    const ty = y + 1000;
+    let tx = x + pad;
+    if (cover) {
+      const cw = 150, ch = 200;
+      ctx.save();
+      rounded(ctx, tx, ty, cw, ch, 20);
+      ctx.clip();
+      const s = Math.max(cw / cover.width, ch / cover.height);
+      ctx.drawImage(cover, tx + (cw - cover.width * s) / 2, ty + (ch - cover.height * s) / 2, cover.width * s, cover.height * s);
+      ctx.restore();
+      rounded(ctx, tx, ty, cw, ch, 20);
+      ctx.lineWidth = 5;
+      ctx.strokeStyle = "#f6cf73";
+      ctx.stroke();
+      tx += cw + 36;
+    }
+    const tw = x + w - pad - tx;
+    ctx.fillStyle = gold;
+    font(`700 34px ${fonts.sans}`);
+    ctx.fillText(clip(copy.topLabel, tw), tx, ty + 60);
+    ctx.fillStyle = cream;
+    fit(copy.top.name, (s) => `900 ${s}px ${fonts.serif}`, 56, tw, 36);
+    ctx.fillText(clip(copy.top.name, tw), tx, ty + 130);
+    if (copy.top.others) {
+      ctx.fillStyle = soft;
+      font(`500 30px ${fonts.sans}`);
+      ctx.fillText(clip(copy.top.others, beside(tx, ty + 182, tw)), tx, ty + 182);
+    }
   }
 
-  const footW = W - sukiW - pad - 40;
-  if (copy.invite) {
-    fit(copy.invite, 800, 48, footW, 30);
-    ctx.fillText(clip(copy.invite, footW), pad, H - 180);
-  }
-  font(600, 36);
-  ctx.globalAlpha = 0.86;
-  ctx.fillText(clip(copy.host, footW), pad, H - 120);
-  ctx.globalAlpha = 1;
+  ctx.fillStyle = soft;
+  font(`500 32px ${fonts.sans}`);
+  ctx.fillText(clip(copy.footer, w - pad - sukiW), x + pad, y + h - 70);
+  ctx.save();
+  rounded(ctx, x, y, w, h, r);
+  ctx.clip();
+  ctx.shadowColor = "rgba(0,0,0,0.4)";
+  ctx.shadowBlur = 40;
+  ctx.shadowOffsetY = 20;
+  ctx.drawImage(suki, sukiX, sukiY, sukiW, sukiH);
+  ctx.restore();
 
   return new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("poster_export_failed"))), "image/png"));
 }

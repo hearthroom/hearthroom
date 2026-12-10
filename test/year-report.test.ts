@@ -19,12 +19,14 @@ let generation = 0;
 const summary = (over: Record<string, unknown> = {}) => ({
   year: 2026, cutoff: '2026-12-31T04:00:00+08:00', firstChatDay: '2026-09-20', turns: 120, cards: 4,
   topCards: [{ workId: 'role-public', turns: 70 }, { workId: 'role-private', turns: 20 }, { workId: 'role-adult', turns: 10 }],
-  latestChatAt: '2026-11-02T03:30:00+08:00', checkinDays: 30, longestCheckinStreak: 9, ...over,
+  latestChatAt: '2026-11-02T03:30:00+08:00', checkinDays: 30, longestCheckinStreak: 9, title: 'night_owl', titleShare: 0.12, ...over,
 });
 
+const cover = (id: number) => `https://img.test/${id}.webp`;
 async function card(id: number, roleId: string, opts: { status?: string; rating?: string; author?: number } = {}) {
-  await env.DB.prepare("INSERT INTO cards(id,source_role_id,author_num_id,names,summaries,registered_at,last_synced_at,status,provider,rating) VALUES(?,?,?,?,'{}',1,1,?,'arkolink',?)")
-    .bind(id, roleId, opts.author ?? 30, JSON.stringify({ zh: `卡${id}`, en: `Card ${id}` }), opts.status ?? 'approved', opts.rating ?? 'G').run();
+  await env.DB.prepare("INSERT INTO cards(id,source_role_id,author_num_id,names,summaries,registered_at,last_synced_at,status,provider,rating,background_url) VALUES(?,?,?,?,'{}',1,1,?,'arkolink',?,?)")
+    .bind(id, roleId, opts.author ?? 30, JSON.stringify({ zh: `卡${id}`, en: `Card ${id}` }), opts.status ?? 'approved', opts.rating ?? 'G', cover(id)).run();
+  await env.DB.prepare("INSERT OR IGNORE INTO card_numbers(provider,source_role_id) VALUES('arkolink',?)").bind(roleId).run();
 }
 
 beforeEach(async () => {
@@ -87,17 +89,18 @@ it('outside the report window: 404 not_open without asking Harbor', async () => 
   expect(await metric('year_report_open', 'not_open')).toBe(2);
 });
 
-it('names only public cards; private ones carry no name, adult names only for members who turned adult content on; no ids', async () => {
+it('names and covers only public cards; private ones carry neither, adult ones only for members who turned adult content on; no ids', async () => {
   const res = await read();
   expect(res.status).toBe(200);
   expect(res.headers.get('Cache-Control')).toContain('no-store');
   const body = await res.json<{ report: Record<string, unknown> }>();
   expect(body.report).toMatchObject({
     firstChatDay: '2026-09-20', turns: 120, cards: 4, latestChatAt: '2026-11-02T03:30:00+08:00', checkinDays: 30, longestCheckinStreak: 9, author: null,
+    title: 'night_owl', titleShare: 0.12,
     topCards: [
-      { name: 'Card 100001', turns: 70, private: false, adult: false },
-      { name: null, turns: 20, private: true, adult: false },
-      { name: null, turns: 10, private: false, adult: true },
+      { name: 'Card 100001', turns: 70, private: false, adult: false, cover: cover(100001) },
+      { name: null, turns: 20, private: true, adult: false, cover: null },
+      { name: null, turns: 10, private: false, adult: true, cover: null },
     ],
   });
   expect(typeof body.report.badges).toBe('number');
@@ -122,14 +125,30 @@ it('the badge count is the badge wall rule in one indexed read: each defined bad
 it('adult card names show on the private page once the member turned adult content on', async () => {
   await env.DB.prepare('UPDATE members SET show_nsfw=1, adult_consent_version=? WHERE id=?').bind(ADULT_CONSENT_VERSION, member).run();
   const body = await (await read()).json<{ report: { topCards: unknown[] } }>();
-  expect(body.report.topCards[2]).toEqual({ name: 'Card 100003', turns: 10, private: false, adult: true });
+  expect(body.report.topCards[2]).toEqual({ name: 'Card 100003', turns: 10, private: false, adult: true, cover: cover(100003) });
+});
+
+it('a cover the author or a reviewer marked sensitive is left out even when the name shows', async () => {
+  await env.DB.prepare("UPDATE card_numbers SET cover_review_sensitive=1 WHERE source_role_id='role-public'").run();
+  const body = await (await read()).json<{ report: { topCards: { name: string | null; cover: string | null }[] } }>();
+  expect(body.report.topCards[0]).toMatchObject({ name: 'Card 100001', cover: null });
+});
+
+it('the title and its share come from Harbor; an unknown share stays null, a missing or unknown title is not ready', async () => {
+  harbor.body = summary({ titleShare: null });
+  expect((await (await read()).json<{ report: { title: string; titleShare: unknown } }>()).report).toMatchObject({ title: 'night_owl', titleShare: null });
+  for (const bad of [{ title: undefined }, { title: 'king' }, { titleShare: 2 }]) {
+    yearReportCache.name = `year-report-test-${++generation}-${Date.now()}`;
+    harbor.body = summary(bad);
+    expect(await (await read()).json()).toEqual({ report: null, unavailable: true });
+  }
 });
 
 it('a hosted work maps to its card through the work; an unknown role is a private card', async () => {
   await env.DB.prepare("INSERT INTO works(id,member_id,source_provider,source_role_id,created_at) VALUES(?,?,'arkolink','role-public',1)").bind(HOSTED_WORK, 'member-13').run();
   harbor.body = summary({ topCards: [{ workId: HOSTED_WORK, turns: 5 }, { workId: '00000000-0000-4000-8000-000000000009', turns: 2 }] });
   const body = await (await read('player', 'zh-Hant')).json<{ report: { topCards: unknown[] } }>();
-  expect(body.report.topCards).toEqual([{ name: '卡100001', turns: 5, private: false, adult: false }, { name: null, turns: 2, private: true, adult: false }]);
+  expect(body.report.topCards).toEqual([{ name: '卡100001', turns: 5, private: false, adult: false, cover: cover(100001) }, { name: null, turns: 2, private: true, adult: false, cover: null }]);
 });
 
 it('authors see their published cards and how much they were chatted with', async () => {

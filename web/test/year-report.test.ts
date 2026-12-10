@@ -1,6 +1,7 @@
 /**
- * 2026 年報：年度稱號規則；海報資料不帶私人卡名、不放成人卡、不帶任何 ID；窗外寫開放或結束的日期；
- * 沒有對話的帳號看到新手版；Harbor 還沒好是「還在準備」，不是錯誤頁；活動沒開（404）回首頁；
+ * 2026 年報：故事頁照原型的順序、沒有資料的那一頁不出；翻頁、暫停、自動往下、減少動態不自動翻、分頁在背景時暫停；
+ * 稱號與占比照 Worker 回的（規則只在 Harbor）；海報資料不帶私人卡名與封面、不放成人卡、不帶任何 ID；窗外寫開放或結束的日期；
+ * 沒有對話的帳號看到新朋友那一頁；Harbor 還沒好是「還在準備」，不是錯誤頁；活動沒開（404）回首頁；
  * 海報畫不出來時寫重試並記一筆失敗。首頁入口只在年報窗內、開關開著時出現。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,8 +9,7 @@ import { createApp, nextTick, type App } from "vue";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";
 import { i18n, applyLocale } from "../src/lib/i18n";
 import { setOwned, setXmasMode } from "../src/lib/appearance";
-import { latestClock, posterData, yearReportEntryOn, type YearReport } from "../src/lib/year-report";
-import { yearTitle } from "../../shared/year-titles";
+import { clockHands, daysTogether, latestClock, posterData, replyPace, shareLabel, storySlides, yearReportEntryOn, type YearReport } from "../src/lib/year-report";
 import YearReportPage from "../src/pages/YearReportPage.vue";
 
 const session = vi.hoisted(() => ({ me: { accountNumId: 7 } as { accountNumId: number } | null, token: "test" as string | null }));
@@ -20,35 +20,48 @@ vi.mock("../src/lib/session", () => ({
 const report = (over: Partial<YearReport> = {}): YearReport => ({
   firstChatDay: "2026-09-20", turns: 120, cards: 4, latestChatAt: "2026-11-02T03:30:00+08:00", checkinDays: 30, longestCheckinStreak: 9, badges: 6, author: null,
   topCards: [
-    { name: "Moon Inn", turns: 70, private: false, adult: false },
-    { name: null, turns: 20, private: true, adult: false },
-    { name: "Velvet Night", turns: 10, private: false, adult: true },
+    { name: "Moon Inn", turns: 70, private: false, adult: false, cover: "https://assets.test/moon.webp" },
+    { name: null, turns: 20, private: true, adult: false, cover: null },
+    { name: "Velvet Night", turns: 10, private: false, adult: true, cover: "https://assets.test/velvet.webp" },
   ],
+  title: "night_owl", titleShare: 0.12,
   ...over,
 });
 
-describe("年度稱號", () => {
-  const base = { turns: 100, cards: 5, topCards: [{ turns: 40 }], latestChatAt: "2026-11-02T22:10:00+08:00" };
-  it("沒有對話是新手；凌晨 0 點到 4 點前聊過是夜貓子；一張卡超過一半是長情派；20 張卡以上是探險家；其餘是常客", () => {
-    expect(yearTitle({ ...base, turns: 0, topCards: [], latestChatAt: null })).toBe("newcomer");
-    expect(yearTitle({ ...base, latestChatAt: "2026-11-02T03:30:00+08:00" })).toBe("night_owl");
-    expect(yearTitle({ ...base, latestChatAt: "2026-11-02T00:00:00+08:00" })).toBe("night_owl");
-    expect(yearTitle({ ...base, latestChatAt: "2026-11-02T04:00:00+08:00" })).toBe("regular");
-    // 同一刻寫成 UTC 也照台北時間算
-    expect(yearTitle({ ...base, latestChatAt: "2026-11-01T17:30:00Z" })).toBe("night_owl");
-    expect(yearTitle({ ...base, topCards: [{ turns: 51 }] })).toBe("devoted");
-    expect(yearTitle({ ...base, topCards: [{ turns: 50 }] })).toBe("regular");
-    expect(yearTitle({ ...base, cards: 20 })).toBe("explorer");
-    expect(yearTitle({ ...base, cards: 19 })).toBe("regular");
+describe("故事頁的頁序", () => {
+  it("照原型的順序；沒有資料的那一頁不出", () => {
+    expect(storySlides(report())).toEqual(["cover", "firstDay", "replies", "cards", "top", "latest", "checkin", "badges", "title", "summary"]);
+    expect(storySlides(report({ author: { published: 2, turns: 30 } }))).toContain("author");
+    expect(storySlides(report({ author: { published: 1, turns: 0 } }))).not.toContain("author");
+    expect(storySlides(report({ checkinDays: 0, longestCheckinStreak: 0, badges: 0, topCards: [], latestChatAt: null }))).toEqual(["cover", "firstDay", "replies", "cards", "title", "summary"]);
+  });
+  it("一起過的天數算到數字截止那天（不含）；平均每天幾次，不到一天一次改成每幾天一次", () => {
+    expect(daysTogether("2026-09-17")).toBe(105);
+    expect(daysTogether("2026-12-30")).toBe(1);
+    expect(daysTogether(null)).toBe(0);
+    expect(replyPace(213, 105)).toEqual({ perDay: 2 });
+    expect(replyPace(30, 105)).toEqual({ everyDays: 4 });
+    expect(replyPace(0, 105)).toBeNull();
+  });
+  it("稱號占比：整數百分比，不到 1% 寫 <1%，25% 以下算稀有；不知道就是 null", () => {
+    expect(shareLabel(0.12, "en")).toEqual({ text: "12%", rare: true });
+    expect(shareLabel(0.6, "en")).toEqual({ text: "60%", rare: false });
+    expect(shareLabel(0.004, "en")?.text).toBe("<1%");
+    expect(shareLabel(null, "en")).toBeNull();
+  });
+  it("時鐘：時針照時刻，分針多轉四圈停在分鐘", () => {
+    expect(clockHands("02:41")).toEqual({ hour: (2 + 41 / 60) * 30, minute: 1440 + 246 });
+    expect(clockHands("14:00").hour).toBe(60);
   });
 });
 
 describe("海報資料", () => {
-  it("私人卡只寫一張私人卡、成人卡不上海報、不帶任何 ID", () => {
+  it("私人卡只寫一張私人卡、沒有封面；成人卡不上海報；不帶任何 ID", () => {
     const data = posterData(report(), "AB12CD");
-    expect(data.top).toEqual([{ name: "Moon Inn", turns: 70 }, { name: null, turns: 20 }]);
+    expect(data.top).toEqual([{ name: "Moon Inn", turns: 70, cover: "https://assets.test/moon.webp" }, { name: null, turns: 20, cover: null }]);
     const text = JSON.stringify(data);
     expect(text).not.toContain("Velvet Night");
+    expect(text).not.toContain("velvet");
     expect(text).not.toMatch(/workId|accountNumId|"id"/);
     expect(data).toMatchObject({ title: "night_owl", turns: 120, cards: 4, latest: "03:30", invite: "AB12CD" });
   });
@@ -59,7 +72,7 @@ describe("海報資料", () => {
     expect(posterData(report(), null, "Asia/Seoul").latest).not.toBe(posterData(report(), null).latest);
   });
   it("前三張都是成人卡時海報沒有卡片清單", () => {
-    expect(posterData(report({ topCards: [{ name: null, turns: 3, private: false, adult: true }] }), null).top).toEqual([]);
+    expect(posterData(report({ topCards: [{ name: null, turns: 3, private: false, adult: true, cover: null }] }), null).top).toEqual([]);
   });
 });
 
@@ -114,11 +127,20 @@ async function mount() {
 }
 const text = () => el.textContent ?? "";
 const at = (iso: string) => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(iso)); };
+/** 目前這一頁（離場動畫還在的那一頁不算） */
+const current = () => [...el.querySelectorAll<HTMLElement>("[data-slide]")].pop()?.dataset.slide;
+const key = async (k: string) => { window.dispatchEvent(new KeyboardEvent("keydown", { key: k })); await nextTick(); await nextTick(); };
+async function goTo(slide: string) {
+  for (let i = 0; i < 12 && current() !== slide; i++) await key("ArrowRight");
+  expect(current()).toBe(slide);
+}
+const reduceMotion = (on: boolean) => vi.stubGlobal("matchMedia", (q: string) => ({ matches: on && q.includes("reduce"), media: q, addEventListener() {}, removeEventListener() {} }));
 
 describe("年報頁", () => {
   beforeEach(async () => {
     await applyLocale("en");
     vi.stubGlobal("fetch", fakeFetch);
+    reduceMotion(false);
     calls.length = 0;
     session.me = { accountNumId: 7 };
     session.token = "test";
@@ -128,25 +150,103 @@ describe("年報頁", () => {
   });
   afterEach(() => { app?.unmount(); app = null; el?.remove(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-  it("數字、稱號與最常聊的卡；私人卡與成人卡不寫卡名（成人卡名只有本人開了成人內容才有）", async () => {
-    reply = () => json({ report: report({ topCards: [...report().topCards.slice(0, 2), { name: null, turns: 10, private: false, adult: true }] }) });
+  it("從封面開始，一頁一頁往下：數字、最常聊的卡（私人卡與成人卡不寫卡名）、稱號與占比、總結卡", async () => {
+    reply = () => json({ report: report({ topCards: [...report().topCards.slice(0, 2), { name: null, turns: 10, private: false, adult: true, cover: null }] }) });
     await mount();
     expect(calls[0]).toMatchObject({ method: "GET", path: "/me/year-report" });
-    expect(el.querySelector("[data-title]")?.textContent).toContain("Night Owl");
-    expect(text()).toContain("120 times");
-    expect(text()).toContain("03:30");
+    expect(current()).toBe("cover");
+    expect(el.querySelector("[aria-live]")?.textContent).toContain("Page 1 of 10");
+    await goTo("replies");
+    expect(el.querySelector('[data-stat="replies"]')?.textContent).toContain("120");
+    await goTo("top");
     const top = [...el.querySelectorAll("[data-top] li")].map((li) => li.textContent ?? "");
     expect(top[0]).toContain("Moon Inn");
     expect(top[1]).toContain("A private card");
     expect(top[2]).toContain("An adult card");
+    expect(el.querySelector("[data-top] img")?.getAttribute("src")).toContain("moon.webp");
+    await goTo("latest");
+    expect(text()).toContain("03:30");
+    await goTo("title");
+    expect(el.querySelector("[data-title]")?.textContent).toContain("Night Owl");
+    expect(el.querySelector("[data-share]")?.textContent).toContain("Only 12%");
+    await goTo("summary");
     expect(el.querySelector("[data-poster]")).not.toBeNull();
-    expect(el.querySelector("[data-newcomer]")).toBeNull();
+    await key("ArrowLeft");
+    expect(current()).toBe("title");
   });
 
-  it("作者看到自己發布的卡與被聊的輪數", async () => {
+  it("沒有資料的頁不出：沒簽到、沒徽章、沒有作者數字就直接跳過", async () => {
+    reply = () => json({ report: report({ checkinDays: 0, longestCheckinStreak: 0, badges: 0, author: null }) });
+    await mount();
+    await goTo("latest");
+    await key("ArrowRight");
+    expect(current()).toBe("title");
+  });
+
+  it("作者看到自己的卡被聊的輪數", async () => {
     reply = () => json({ report: report({ author: { published: 2, turns: 4321 } }) });
     await mount();
+    await goTo("author");
     expect(el.querySelector("[data-author]")?.textContent).toContain("4,321");
+  });
+
+  it("占比還不知道：寫不帶數字的那一句", async () => {
+    reply = () => json({ report: report({ titleShare: null }) });
+    await mount();
+    await goTo("title");
+    expect(el.querySelector("[data-share]")?.textContent).toBe(i18n.global.t("yearReport.story.title.shareUnknown"));
+  });
+
+  it("自動往下翻；空白鍵暫停；分頁切到背景時也暫停", async () => {
+    await mount();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance", "Date"] });
+    vi.setSystemTime(new Date("2027-01-02T12:00:00+08:00"));
+    await key("ArrowRight");
+    expect(current()).toBe("firstDay");
+    vi.advanceTimersByTime(6600);
+    await nextTick();
+    expect(current()).toBe("replies");
+    await key(" ");
+    vi.advanceTimersByTime(20_000);
+    await nextTick();
+    expect(current()).toBe("replies");
+    await key(" ");
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await nextTick();
+    vi.advanceTimersByTime(20_000);
+    await nextTick();
+    expect(current()).toBe("replies");
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => false });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await nextTick();
+    vi.advanceTimersByTime(6600);
+    await nextTick();
+    expect(current()).toBe("cards");
+  });
+
+  it("減少動態：不自動往下翻，也不下雪", async () => {
+    reduceMotion(true);
+    await mount();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    await key("ArrowRight");
+    vi.advanceTimersByTime(30_000);
+    await nextTick();
+    expect(current()).toBe("firstDay");
+    expect(el.querySelector(".yr__snow")).toBeNull();
+  });
+
+  it("點左邊回上一頁、點右邊下一頁；按鈕有名字", async () => {
+    await mount();
+    const [prev, next] = el.querySelectorAll<HTMLButtonElement>(".yr__zones button");
+    expect(prev.getAttribute("aria-label")).toBe("Previous");
+    expect(next.getAttribute("aria-label")).toBe("Next");
+    next.click();
+    await flush();
+    expect(current()).toBe("firstDay");
+    prev.click();
+    await flush();
+    expect(current()).toBe("cover");
   });
 
   it("「數字算到」寫資料截止的 04:00，不是頁面開放的 08:00", async () => {
@@ -156,16 +256,17 @@ describe("年報頁", () => {
     expect(text()).not.toContain("08:00");
   });
 
-  it("徽章與作者的數字是到現在的累計，跟「數字算到」那一行分開寫", async () => {
-    reply = () => json({ report: report({ author: { published: 2, turns: 4321 } }) });
+  it("總結卡：徽章寫到現在的累計，跟這一年的數字分開寫；成人卡不上總結卡", async () => {
+    reply = () => json({ report: report({ topCards: [report().topCards[2], report().topCards[0]] }) });
     for (const lang of ["zh-Hant", "zh-Hans", "en", "ja", "ko"]) {
       await applyLocale(lang);
       await mount();
+      await goTo("summary");
       const so = { "zh-Hant": "累計", "zh-Hans": "累计", en: "so far", ja: "これまで", ko: "지금까지" }[lang]!;
-      expect(el.querySelector('[data-stat="badges"] dt')?.textContent).toContain(so);
-      for (const dt of el.querySelectorAll("[data-author] dt")) expect(dt.textContent).toContain(so);
-      // 這一年的數字（回覆、卡片）不寫累計
-      expect(el.querySelector('[data-stat="replies"] dt')?.textContent).not.toContain(so);
+      expect(el.querySelector('[data-summary] [data-stat="badges"] dt')?.textContent).toContain(so);
+      expect(el.querySelector('[data-summary] [data-stat="replies"] dt')?.textContent).not.toContain(so);
+      expect(el.querySelector("[data-summary]")?.textContent).not.toContain("Velvet Night");
+      expect(el.querySelector("[data-summary]")?.textContent).toContain("Moon Inn");
       app?.unmount(); el.remove();
     }
     app = null;
@@ -178,13 +279,13 @@ describe("年報頁", () => {
     expect(text()).not.toContain(i18n.global.t("state.loading"));
   });
 
-  it("沒有對話的帳號看到新手版，不出海報", async () => {
-    reply = () => json({ report: report({ turns: 0, cards: 0, topCards: [], firstChatDay: null, latestChatAt: null, checkinDays: 0, longestCheckinStreak: 0, badges: 0 }) });
+  it("沒有對話的帳號看到新朋友那一頁，不進故事、不出海報", async () => {
+    reply = () => json({ report: report({ turns: 0, cards: 0, topCards: [], firstChatDay: null, latestChatAt: null, checkinDays: 0, longestCheckinStreak: 0, badges: 0, title: "newcomer" }) });
     await mount();
     expect(el.querySelector("[data-newcomer]")).not.toBeNull();
     expect(el.querySelector("[data-title]")?.textContent).toContain("Newcomer");
     expect(el.querySelector("[data-poster]")).toBeNull();
-    expect(el.querySelector("[data-top]")).toBeNull();
+    expect(el.querySelector(".yr__zones")).toBeNull();
   });
 
   it("窗外 404：開放前寫開放日期，結束後寫結束日期", async () => {
@@ -206,17 +307,16 @@ describe("年報頁", () => {
     expect(router.currentRoute.value.path).toBe("/");
   });
 
-  it("Harbor 還沒好：寫還在準備，不是錯誤", async () => {
+  it("Harbor 還沒好：寫還在準備，不是錯誤；按重試好了就從封面開始", async () => {
     reply = () => json({ report: null, unavailable: true });
     await mount();
     expect(el.querySelector('[data-not-ready][role="status"]')).not.toBeNull();
     expect(el.querySelector('[role="alert"]')).toBeNull();
-    // 有重試：按一下再讀一次，好了就直接顯示
     reply = () => json({ report: report() });
-    (el.querySelector("[data-not-ready] button") as HTMLButtonElement).click();
+    (el.querySelector("[data-retry]") as HTMLButtonElement).click();
     await flush();
     expect(el.querySelector("[data-not-ready]")).toBeNull();
-    expect(el.querySelector("[data-title]")).not.toBeNull();
+    expect(current()).toBe("cover");
   });
 
   it("海報畫不出來：寫重試、記一筆失敗，不帶任何內容", async () => {
@@ -224,7 +324,8 @@ describe("年報頁", () => {
     HTMLCanvasElement.prototype.getContext = (() => null) as typeof original;
     try {
       await mount();
-      el.querySelector<HTMLButtonElement>("[data-poster] button")!.click();
+      await goTo("summary");
+      el.querySelectorAll<HTMLButtonElement>("[data-poster] button")[1].click();
       await flush();
       expect(el.querySelector("[data-poster-failed]")).not.toBeNull();
       const report = calls.find((c) => c.path === "/me/year-report/poster");
