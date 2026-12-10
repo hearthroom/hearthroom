@@ -1,6 +1,8 @@
 export const ALGORITHM = "wn1";
 
-// This threshold is applied to a single version's overlap, before rounding.
+// Apply the threshold to a single version's overlap, before rounding.
+// Keep the fingerprint lookups outermost. Starting with approved submissions
+// makes SQLite retry every target hash for every published source.
 export function reviewDuplicateQuery(candidatesSql: string, publicationPredicate: string, evidence = true): string {
   return `WITH candidates AS (${candidatesSql}),
     targets AS MATERIALIZED (
@@ -12,13 +14,13 @@ export function reviewDuplicateQuery(candidatesSql: string, publicationPredicate
     SELECT ${evidence ? `target.submission_id, source.card_id, published.published_at, target.total, COUNT(*) AS shared,
       COUNT(*) OVER (PARTITION BY target.submission_id) AS source_count` : "1"}
     FROM targets target
-    JOIN originality_prints candidate_print ON candidate_print.text_id=target.text_id
-    JOIN originality_prints source_print ON source_print.hash=candidate_print.hash
-    JOIN originality_texts source ON source.id=source_print.text_id
+    CROSS JOIN originality_prints candidate_print ON candidate_print.text_id=target.text_id
+    CROSS JOIN originality_prints source_print ON source_print.hash=candidate_print.hash
+    CROSS JOIN originality_texts source ON source.id=source_print.text_id
       AND source.algorithm='${ALGORITHM}' AND source.member_id<>target.member_id AND source.card_id<>CAST(target.card_id AS TEXT)
       AND source.created_at<target.submitted_at
-    JOIN review_submissions earlier ON earlier.id=source.submission_id
-    JOIN hosting_versions published ON published.submission_id=source.submission_id
+    CROSS JOIN review_submissions earlier ON earlier.id=source.submission_id
+    CROSS JOIN hosting_versions published ON published.submission_id=source.submission_id
     WHERE ${publicationPredicate}
     GROUP BY target.submission_id, source.id
     HAVING COUNT(*) * 2 >= target.total
