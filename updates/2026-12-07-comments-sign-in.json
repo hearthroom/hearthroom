@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "卡片、部落格和工坊的留言現在需登入才能查看。",
+    "zh-Hans": "现在需要登录才能查看卡片、博客和工坊的留言。",
+    "en": "Sign in to read comments on cards, blog posts, and Workshop extensions.",
+    "ja": "カード、ブログ、工房のコメントを見るにはログインが必要になりました。",
+    "ko": "이제 카드, 블로그, 공방의 댓글을 보려면 로그인해야 해요."
+  }
+}

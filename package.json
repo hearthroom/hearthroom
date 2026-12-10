@@ -1,0 +1,52 @@
+{
+  "name": "hearthroom",
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "private": true,
+  "description": "Open role-card community: registry, search and ranking (Cloudflare Workers + D1)",
+  "type": "module",
+  "scripts": {
+    "dev": "npm run updates:build && wrangler dev",
+    "dev:web": "npm run dev -w web",
+    "types": "wrangler types",
+    "typecheck": "npm run updates:build && wrangler types && tsc --noEmit && npm run typecheck -w web",
+    "test": "npm run updates:build && node --test scripts/blog-publisher-identity.test.mjs scripts/blog-publisher.test.mjs scripts/maintenance-mode.test.mjs scripts/site-notice.test.mjs scripts/card-identity-migration.test.mjs scripts/card-update-cooldown-migration.test.mjs scripts/blog-translation-migration.test.mjs scripts/card-cutover.test.mjs scripts/catalog-count-groups.test.mjs scripts/catalog-release-config.test.mjs scripts/deploy-workflow.test.mjs scripts/public-ci.test.mjs scripts/test-scope.test.mjs scripts/provider-value-cutover.test.mjs scripts/self-host-migrations.test.mjs scripts/updates/entries.test.mjs scripts/updates/check-commits.test.mjs scripts/mock-presets.test.mjs && vitest run && npm run test -w web",
+    "test:api": "npm run updates:build && vitest run",
+    "test:no-accounts": "node scripts/test-scope.mjs --scope no-accounts",
+    "test:public": "node --test scripts/public-sandbox-contract.test.mjs && npm exec -w web -- vitest run --mode public-site test/stage-site-build.test.ts test/workshop-card-page.test.ts -t self-host",
+    "build:public": "npm run updates:build && npm run typecheck -w web && npm exec -w web -- vite build --mode public-site",
+    "dev:public": "wrangler dev --local --assets ./web/dist-public",
+    "build": "npm run updates:build && npm run build:stage && npm run build -w web",
+    "updates:build": "node scripts/updates/build.mjs",
+    "migrate:local": "wrangler d1 migrations apply DB --local",
+    "migrate:remote": "wrangler d1 migrations apply DB --remote",
+    "migrate:self-host": "node scripts/self-host-migrations.mjs",
+    "preflight": "node scripts/deploy-preflight.mjs",
+    "build:web": "npm run build -w web",
+    "predeploy": "npm run preflight && npm run typecheck && npm run build:stage && npm run test && npm run build:web",
+    "archive:assets": "node scripts/archive-assets.mjs",
+    "deploy": "npm run archive:assets && wrangler deploy",
+    "build:stage": "npm --prefix stage ci --no-audit --no-fund && npm --prefix stage run build:stage && npm --prefix stage run build:sandbox && node scripts/copy-sandbox.mjs",
+    "sync:stage": "node scripts/sync-stage.mjs",
+    "prepare": "git config core.hooksPath .githooks 2>/dev/null || true"
+  },
+  "dependencies": {
+    "@block65/webcrypto-web-push": "^2.0.0",
+    "entities": "^7.0.1",
+    "hono": "^4.13.5",
+    "jose": "^6.2.10",
+    "markdown-it": "^14.3.3",
+    "parse5": "8.0.1",
+    "re2js": "2.10.0"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-pool-workers": "^0.22.0",
+    "@types/markdown-it": "^14.2.0",
+    "typescript": "^5.9.0",
+    "vitest": "^4.1.0",
+    "wrangler": "^4.128.0"
+  },
+  "workspaces": [
+    "web"
+  ]
+}

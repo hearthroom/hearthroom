@@ -1,0 +1,11 @@
+{
+  "tier": "fix",
+  "audience": "authors",
+  "title": {
+    "zh-Hant": "重新匯入沒指定聊天頁的規則檔時，不再改掉你選好的聊天頁。",
+    "zh-Hans": "重新导入没指定聊天页的规则文件时，不再改掉你选好的聊天页。",
+    "en": "Reimporting a rules file that doesn't name a chat page no longer changes the chat page you picked.",
+    "ja": "チャットページを指定していないルールファイルを読み込み直しても、選んだページは変わりません。",
+    "ko": "채팅 페이지를 지정하지 않은 규칙 파일을 다시 가져와도 고른 채팅 페이지가 바뀌지 않아요."
+  }
+}

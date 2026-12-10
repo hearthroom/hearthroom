@@ -1,0 +1,164 @@
+name: Android APK
+on:
+  push:
+    branches: [main]
+    paths: ['android/**', 'scripts/android/**', '.github/workflows/android.yml']
+  pull_request:
+    paths: ['android/**', 'scripts/android/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: android-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'stable' }}
+  cancel-in-progress: false
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    outputs:
+      release-needed: ${{ steps.scope.outputs.release-needed }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@v4
+      - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - run: npm ci --no-audit --no-fund
+      - run: node --test scripts/android/*.test.mjs
+      - name: Determine whether the native app changed
+        id: scope
+        if: github.event_name != 'pull_request'
+        run: node scripts/android/release-scope.mjs
+      - name: Verify Android app
+        run: ./android/gradlew -p android testDebugUnitTest lintDebug assembleDebug --console=plain
+      - name: Enable emulator acceleration
+        run: sudo chmod a+rw /dev/kvm
+      - name: Verify real WebView without Chrome
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: |
+            mkdir -p android/diagnostics
+            adb shell dumpsys webviewupdate > android/diagnostics/webview-provider.txt
+            adb shell getprop ro.build.fingerprint > android/diagnostics/device.txt
+            if adb shell pm path com.android.chrome | grep -q package:; then adb shell pm disable-user --user 0 com.android.chrome; fi
+            ./android/gradlew -p android connectedDebugAndroidTest --console=plain
+      - name: Save Android test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-test-evidence
+          path: |
+            android/diagnostics/
+            android/app/build/outputs/androidTest-results/
+            android/app/build/reports/androidTests/
+          retention-days: 7
+      - name: Save test APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: hearthroom-android-debug
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 7
+  release:
+    needs: verify
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.verify.outputs.release-needed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - uses: gradle/actions/setup-gradle@v4
+      - run: sdkmanager 'platforms;android-36' 'build-tools;35.0.0'
+      - run: npm ci --no-audit --no-fund
+      - name: Resolve release version
+        id: version
+        run: node scripts/android/release-version.mjs
+      - name: Build signed release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEY_ALIAS: hearthroom
+          ANDROID_VERSION_CODE: ${{ steps.version.outputs.code }}
+          ANDROID_VERSION_NAME: ${{ steps.version.outputs.name }}
+        run: |
+          test -n "$ANDROID_KEYSTORE_BASE64"
+          export ANDROID_KEYSTORE="$RUNNER_TEMP/hearthroom-release.jks"
+          trap 'rm -f "$ANDROID_KEYSTORE"' EXIT
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$ANDROID_KEYSTORE"
+          chmod 600 "$ANDROID_KEYSTORE"
+          ./android/gradlew -p android assembleRelease lintRelease -PreleaseCode="$ANDROID_VERSION_CODE" -PreleaseName="$ANDROID_VERSION_NAME" --console=plain
+          bash scripts/android/verify-apk.sh android/app/build/outputs/apk/release/app-release.apk
+      - name: Prepare or reuse GitHub release
+        id: release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/android/prepare-release.mjs
+      - name: Verify selected APK
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        run: bash scripts/android/verify-apk.sh android/dist/latest.apk
+      - name: Verify live website signing association
+        run: node scripts/android/verify-origin.mjs
+      - name: Publish latest to R2 and read back
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.ANDROID_R2_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.ANDROID_CF_ACCOUNT_ID }}
+        run: node scripts/android/publish-release.mjs
+      - name: Make verified GitHub release public
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.release.outputs.tag }}
+        run: gh release edit "$RELEASE_TAG" --draft=false --latest=false
+  routes:
+    # verify runs the app's unit test that parses android/routes.json; publishing is a no-op when unchanged.
+    needs: verify
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - name: Publish route list to R2 and read back from every download host
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.ANDROID_R2_API_TOKEN || secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ vars.ANDROID_CF_ACCOUNT_ID }}
+        run: node scripts/android/publish-routes.mjs

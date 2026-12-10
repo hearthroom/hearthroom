@@ -1,0 +1,18 @@
+{
+  "tier": "feature",
+  "try": "/",
+  "title": {
+    "zh-Hant": "維護預告和臨時公告會出現在頁面頂端。",
+    "zh-Hans": "维护预告和临时公告会显示在页面顶部。",
+    "en": "Maintenance alerts and other announcements appear at the top of the page.",
+    "ja": "メンテナンスの予定や臨時のお知らせをページ上部で確認できます。",
+    "ko": "점검 일정과 새 공지를 페이지 상단에서 볼 수 있어요."
+  },
+  "body": {
+    "zh-Hant": "遊玩時也看得到，讀過的公告可以關閉。",
+    "zh-Hans": "聊天时也能看到，看完可以关闭。",
+    "en": "You can see announcements while chatting and dismiss them after reading.",
+    "ja": "チャット中にも確認でき、読み終わったお知らせは閉じられます。",
+    "ko": "대화 중에도 볼 수 있고, 다 읽은 공지는 닫을 수 있어요."
+  }
+}

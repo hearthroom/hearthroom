@@ -1,0 +1,151 @@
+/**
+ * 綁定型別由 `npm run types`（wrangler types）從 wrangler.toml 產生，不要手寫。
+ *
+ * 兩處放寬：埋點的資料集綁定是可選的（分叉的人多半不會配，那時 env.EVENTS 就是 undefined，
+ * 型別上就逼呼叫端判空，而不是等執行期炸），開關是任意字串（產生器把它縮成了字面值 "true"）。
+ */
+export type Env = Omit<Cloudflare.Env, "EVENTS" | "VISIT_LIMIT" | "AUTH_ROUTE_LIMIT" | "AUTH_SILENT_ENABLED" | "AUTH_MEDIA_GENERATE_ENABLED" | "ANALYTICS_ENABLED" | "GA4_ENABLED" | "REVIEW_ENABLED" | "PUSH_VAPID_PUBLIC_KEY" | "PUSH_VAPID_SUBJECT" | "NOV_20_DAILY_RANK_EXTENSION_MINUTES" | "RANK_OUTAGE_EXPOSURE_ENABLED" | "METRICS_FLUSH_MS" | "CONVERSATION_BADGE_REWARD_FREEZE" | "PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS" | "PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS" | "PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES" | "PUBLIC_CATALOG" | "PUBLIC_CATALOG_SYNC_ENABLED" | "PUBLIC_CATALOG_COUNTS_ENABLED" | "PUBLIC_CATALOG_TAGS_ENABLED" | "ARKOLINK_OPEN_API_PERCENT" | "CREDENTIAL_AUDIENCE_TARGET" | "CREDENTIAL_ENVELOPE_V2" | "ARKOLINK_CLIENT_ID" | "ARKOLINK_AUTHORIZATION_ORIGIN" | "ARKOLINK_API_BASE"> & {
+  /** Raw binding for independent primary reads and binding-scoped presentation data. */
+  proofShadowDb?: D1Database;
+  observePublicListPlacement?: boolean;
+  /** Read-only session snapshot used inside one request. */
+  siteSessionRead?: import('./session-read').SiteSessionRead;
+  PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES?: string;
+  PUBLIC_CATALOG?: D1Database;
+  PUBLIC_CATALOG_SYNC_ENABLED?: string;
+  PUBLIC_CATALOG_COUNTS_ENABLED?: string;
+  PUBLIC_CATALOG_TAGS_ENABLED?: string;
+  /** 開始對話類五枚徽章的積分凍結模式："all"（全部歸零，預設 fail-closed）、ISO/ms 截止時間（截止前已得且未排除者仍可領），或 "off"。 */
+  CONVERSATION_BADGE_REWARD_FREEZE?: string;
+  /** Worker secret：逗號分隔的 member_id 排除名單，在截止時間制下即使早於截止時間也不發這五枚徽章積分。 */
+  CONVERSATION_BADGE_FREEZE_EXCLUDED?: string;
+  /** Isolate telemetry counter coalescing window in ms ("0" = direct per-event write). */
+  METRICS_FLUSH_MS?: string;
+  /** Worker secret JSON: fixed audit memberId and SHA-256 of the private blog-only key. Unset disables it. */
+  BLOG_PUBLISHER_CONFIG?: string;
+  /** 審卡員固定金鑰：{"memberId","keySha256"}。空或沒設＝金鑰一律無效（撤銷就清空它）。 */
+  REVIEW_AGENT_CONFIG?: string;
+  /** Enable expanded AI publication only for this active criteria version. */
+  REVIEW_AI_AUTO_APPROVE_CRITERIA?: string;
+  ARKOLINK_BADGES_CLIENT_ID?:string;
+  ARKOLINK_BADGES_CLIENT_SECRET?:string;
+  QA_BROWSER_CONTEXT_KEY?: string;
+  QA_PREVIOUS_CONTEXT_COOKIE?: string;
+ QA_ACCOUNT_CONTROL_KEY?: string;
+  TEST_ACCOUNTS_ENABLED?: string;
+  DRAFT_TRANSFER_CONTROL_SECRET?: string;
+  /** Worker secret shared with the Provider edge verifier. */
+  ARKOLINK_EDGE_SECRET?: string;
+  DRAFT_TRANSFER_CONTROL_SCOPE?: string;
+  DRAFT_TRANSFER_CONTROL_CARD_NUM?: string;
+  AUTH_ENABLED?: string;
+  AUTH_PROVIDER_CUTOVER_REQUIRED?: string;
+  AUTH_PREVIOUS_PROVIDER_NAMESPACE?: string;
+  AUTH_BROWSER_LEGACY_ORIGIN?: string;
+  PREVIOUS_PROVIDER_API_ORIGIN?: string;
+  PREVIOUS_CREDENTIAL_AUDIENCE?: string;
+  PREVIOUS_PROVIDER_BINDING_PREFIX?: string;
+  PREVIOUS_MEDIA_ART_ALIAS?: string;
+  PREVIOUS_OBJECTS_ART_ALIAS?: string;
+  PUBLIC_SNAPSHOT_CACHE_NAMESPACE?: string;
+  API_PROXY_METRIC_KEY?: string;
+  /** Enable only after Harbor prompt=none has deployed and passed live readback. */
+  AUTH_SILENT_ENABLED?: string;
+  /** Request media.generate only after Harbor's fixed client allows it (otherwise every sign-in fails). */
+  AUTH_MEDIA_GENERATE_ENABLED?: string;
+  AUTH_ROUTE_LIMIT?: RateLimit;
+  SHORT_LINKS_LOCAL_TEST?: string;
+  SHORT_MINT_LIMIT?: RateLimit;
+  AUTH_ALLOWED_ORIGINS?: string;
+  /** Add explicit serving origins without replacing the existing encrypted allowlist. */
+  AUTH_ADDITIONAL_ORIGINS?: string;
+  AUTH_KEYRING?: string;
+  CREDENTIAL_ENVELOPE_V2?: string;
+  AUTH_METRICS_SECRET?: string;
+  COMMUNITY_ENABLED?: string;
+  /** Request-scoped value loaded with the primary maintenance check. */
+  PUBLIC_CANDIDATE_PROJECTION_ACTIVE?: boolean;
+  PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS?: string;
+  PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS?: string;
+  COMMUNITY_GUILD_ID?: string;
+  COMMUNITY_SITE_URL?: string;
+  COMMUNITY_INVITE_URL?: string;
+  COMMUNITY_BRIDGE_KEY?: string;
+  COMMUNITY_XP_CHANNELS?: string;
+  DISCORD_CLIENT_ID?: string;
+  DISCORD_CLIENT_SECRET?: string;
+  /** Web Push (VAPID): public key and subject are plain vars, the private key is a secret; unset = feature off. */
+  PUSH_VAPID_PUBLIC_KEY?: string;
+  PUSH_VAPID_PRIVATE_KEY?: string;
+  PUSH_VAPID_SUBJECT?: string;
+  EVENTS?: AnalyticsEngineDataset;
+  /** 分享碼訪客計數的限流（wrangler.toml [[ratelimits]]）；沒綁就不限。 */
+  VISIT_LIMIT?: RateLimit;
+  /** Hearthroom → Harbor issuer credential. */
+  HOSTING_SERVICE_KEY?: string;
+  /** Private list of additional HTTPS consoles that can submit account notice links. */
+  ENFORCEMENT_CONSOLE_ORIGINS?: string;
+  /** Author controls remain off until the complete visibility release is approved. */
+  WORK_SHARING_ENABLED?: string;
+  CARD_QUALITY_UI_ACTIVE?: boolean;
+  WORK_LEGACY_BIND_RECOVERY_ENABLED?: string;
+  /** 卡片分享情境（?share=）的平台總開關："true" 才轉送給卡片；其他值一律關（卡片拿到 null、分享鈕照常）。 */
+  SHARE_CONTEXT_ENABLED?: string;
+  /** "true"：登入時多要 preset.read／preset.write（Harbor 固定客戶端允許之後才開） */
+  PRESET_SCOPES_ENABLED?: string;
+  /** 卡片共用狀態（投票、共鬥計數器、排行榜）的平台總開關："true" 才開。 */
+  CARD_STATE_ENABLED?: string;
+  /** 共用狀態寫入的限流：每位會員（全部卡合計）與每張卡（wrangler.toml [[ratelimits]]）；沒綁就不限。 */
+  CARD_STATE_MEMBER_LIMIT?: RateLimit;
+  CARD_STATE_CARD_LIMIT?: RateLimit;
+  /** 共用狀態讀取的限流（每個連線 IP），遊客也算。 */
+  CARD_STATE_READ_LIMIT?: RateLimit;
+  /** Hearthroom 在 Harbor 的固定 OAuth 客戶端（公開識別，非密鑰）；設了就不再動態註冊。 */
+  ARKOLINK_CLIENT_ID?: string;
+  /** Optional managed OAuth authorization UI origin. Token exchange follows the flow or stored audience. */
+  ARKOLINK_AUTHORIZATION_ORIGIN?: string;
+  /** 綺夢社開放 API 流量分到 Arkolink 主機的百分比（0–100 整數）；OAuth 不受影響。 */
+  ARKOLINK_OPEN_API_PERCENT?: string;
+  CREDENTIAL_AUDIENCE_TARGET?: string;
+  /** 應用獎勵上報用的機密客戶端（client_credentials，只有 rewards.report）；沒設就不送，事件留在待送清單 */
+  ARKOLINK_REWARDS_CLIENT_ID?: string;
+  ARKOLINK_REWARDS_CLIENT_SECRET?: string;
+  ARKOLINK_CARD_REWARDS_CLIENT_ID?: string;
+  ARKOLINK_CARD_REWARDS_CLIENT_SECRET?: string;
+  ARKOLINK_API_BASE?: string;
+  /** "true" 才放行 10/17 以前舊卡榜單補發榮譽的積分撥款（預設關閉，只發榮譽徽章）。 */
+  RANK_PRE_LAUNCH_PAYOUTS_ENABLED?: string;
+  NOV_20_DAILY_RANK_EXTENSION_MINUTES?: string;
+  RANK_OUTAGE_EXPOSURE_ENABLED?: string;
+  /** 分享連結訪客雜湊的鑰匙（每週由它衍生一把）；沒設就用 isolate 內的隨機鑰匙 */
+  SHARE_VISITOR_SECRET?: string;
+  /** 裝置安裝識別（X-Device-Token）HMAC 雜湊金鑰（`wrangler secret put REWARD_DEVICE_SECRET`）；未設則退回帳號計。 */
+  REWARD_DEVICE_SECRET?: string;
+  ANALYTICS_ENABLED?: string;
+  /** GA4 is off until its resource settings and privacy notice are approved. */
+  GA4_ENABLED?: string;
+  /** 社群審核開關："true" 才審；其餘退回「登記即上榜」，見 src/providers.ts。 */
+  REVIEW_ENABLED?: string;
+  /** 成人卡「加到主畫面」鑰匙的簽章密鑰（`wrangler secret put SHORTCUT_SECRET`）。沒設就不發鑰匙，見 src/shortcut.ts。 */
+  SHORTCUT_SECRET?: string;
+};
+
+export class HttpError extends Error {
+  constructor(
+    readonly status: 400 | 401 | 403 | 404 | 409 | 410 | 422 | 429 | 502 | 503,
+    message: string,
+    readonly detail?: import("./sync-error").SyncDetail | Record<string, unknown>,
+    /** 跟 error 並列放進回應本體的欄位（例如禁言的到期時間）。 */
+    readonly extra?: Record<string, unknown>,
+  ) {
+    super(message);
+  }
+}
+
+/** 一張卡自帶四個語言版本。缺的語言回退到 zh。 */
+export type Localized = { zh: string; en: string; ja: string; ko: string };
+
+export const pickLocale = (v: Localized, lang: string): string => {
+  const key = lang.startsWith("en") ? "en" : lang.startsWith("ja") ? "ja" : lang.startsWith("ko") ? "ko" : "zh";
+  return v[key] || v.zh;
+};

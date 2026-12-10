@@ -1,0 +1,19 @@
+{
+  "tier": "feature",
+  "audience": "authors",
+  "try": "/me",
+  "title": {
+    "zh-Hant": "個人主頁多了私密分區，還沒公開的卡片都在這裡。",
+    "zh-Hans": "个人主页新增私密分区，还没公开的卡片都在这里。",
+    "en": "Your profile has a new Private tab that shows the cards you haven’t made public yet.",
+    "ja": "プロフィールに非公開タブができ、まだ公開していないカードをまとめて見られます。",
+    "ko": "프로필에 비공개 탭이 생겨 아직 공개하지 않은 카드를 한곳에서 볼 수 있어요."
+  },
+  "body": {
+    "zh-Hant": "點上方的關注人數，就會列出你關注的作者。",
+    "zh-Hans": "点上方的关注人数，就能看到你关注的作者。",
+    "en": "Tap your following count at the top to see the authors you follow.",
+    "ja": "上部のフォロー数をタップすると、フォロー中の作者が一覧で表示されます。",
+    "ko": "위쪽의 팔로잉 수를 누르면 팔로우 중인 작가 목록이 나와요."
+  }
+}

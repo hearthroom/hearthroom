@@ -1,0 +1,18 @@
+{
+  "tier": "fix",
+  "audience": "authors",
+  "title": {
+    "zh-Hant": "改卡保存時連線中斷，送審按鈕不會再消失。",
+    "zh-Hans": "改卡保存时连线中断，送审按钮不会再消失。",
+    "en": "If the connection drops while you save an edit, the submit button no longer disappears.",
+    "ja": "編集の保存中に接続が切れても、審査へ進むボタンが消えなくなりました。",
+    "ko": "수정 내용을 저장하는 중에 연결이 끊겨도 심사 요청 버튼이 사라지지 않아요."
+  },
+  "body": {
+    "zh-Hant": "可見範圍一直顯示「目前還無法確認」、試玩打不開的卡，再打開編輯頁或可見範圍就會恢復。",
+    "zh-Hans": "可见范围一直显示「目前还无法确认」、试玩打不开的卡，再打开编辑页或可见范围就会恢复。",
+    "en": "Cards stuck on \"We can't confirm yet\" in visibility, with test play not opening, recover when you open the editor or the visibility panel again.",
+    "ja": "公開範囲が「まだ確認できません」のままで試遊も開けなかったカードは、編集ページか公開範囲をもう一度開くと元に戻ります。",
+    "ko": "공개 범위가 '아직 확인할 수 없어요'에 머물고 테스트 플레이가 열리지 않던 카드는 편집 페이지나 공개 범위를 다시 열면 원래대로 돌아와요."
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "tier": "feature",
+  "audience": "authors",
+  "try": "/mine",
+  "title": {
+    "zh-Hant": "審核員送出決定前會多一次確認，也能在 24 小時內改正自己誤判的通過。",
+    "zh-Hans": "审核员提交决定前会多一次确认，也能在 24 小时内改正自己误判的通过。",
+    "en": "Reviewers now confirm before deciding and can fix their own mistaken approvals within 24 hours.",
+    "ja": "審査担当者は決定前に確認が入り、自分の誤った承認を24時間以内なら訂正できます。",
+    "ko": "심사자는 결정 전에 한 번 더 확인하고, 잘못 승인한 건을 24시간 안에 바로잡을 수 있어요."
+  },
+  "body": {
+    "zh-Hant": "作者可以看到完整理由，審核員能查看自己的處理紀錄，超過 24 小時或他人的審核由管理員處理。",
+    "zh-Hans": "作者可以看到完整理由，审核员能查看自己的处理记录，超过 24 小时或他人的审核由管理员处理。",
+    "en": "Authors can read the full reason for a decision, reviewers can see their own history, and older reviews or other reviewers' decisions go to an administrator.",
+    "ja": "作者は理由の全文を読め、審査担当者は自分の履歴を見られ、24時間を過ぎたものや他の人の審査は管理者が対応します。",
+    "ko": "작가는 사유 전체를 볼 수 있고 심사자는 자기 기록을 볼 수 있으며, 24시간이 지났거나 다른 사람의 심사는 관리자가 처리해요."
+  }
+}

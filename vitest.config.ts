@@ -1,0 +1,62 @@
+import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-pool-workers";
+import { defineConfig } from "vitest/config";
+
+const migrations = await readD1Migrations("./migrations");
+const catalogMigrations = await readD1Migrations("./catalog-migrations");
+
+export default defineConfig({
+  plugins: [
+    cloudflareTest({
+      wrangler: { configPath: "./wrangler.toml" },
+      miniflare: {
+        d1Databases: ["TEST_PUBLIC_CATALOG"],
+        bindings: {
+          TEST_MIGRATIONS: migrations,
+          TEST_CATALOG_MIGRATIONS: catalogMigrations,
+          SHORTCUT_SECRET: "test-shortcut-secret",
+          SHARE_VISITOR_SECRET: "test-share-visitor-secret",
+          REWARD_DEVICE_SECRET: "test-reward-device-secret",
+          // 本機 .dev.vars 可能放了接真 Harbor 用的應用憑證與託管金鑰；測試一律當沒設，要的測試自己帶
+          ARKOLINK_REWARDS_CLIENT_ID: "",
+          ARKOLINK_REWARDS_CLIENT_SECRET: "",
+          HOSTING_SERVICE_KEY: "",
+          BLOG_PUBLISHER_CONFIG: "",
+          // 第二家供應商只在測試裡設定：wrangler.toml 是正式部署的設定檔，
+          // 在那裡加上位址就等於直接對線上開放這一家。
+          ARKOLINK_API_BASE: "https://api.previous-provider.test",
+          PREVIOUS_PROVIDER_API_ORIGIN: "https://api.previous-provider.test",
+          PREVIOUS_CREDENTIAL_AUDIENCE: "harbor",
+          AUTH_PREVIOUS_PROVIDER_NAMESPACE: process.env.HEARTHROOM_TEST_PREVIOUS_NAMESPACE ?? "harbor",
+          PREVIOUS_MEDIA_ART_ALIAS: "previous-media",
+          PREVIOUS_OBJECTS_ART_ALIAS: "previous-objects",
+          ARKOLINK_AUTHORIZATION_ORIGIN: "",
+          CREDENTIAL_ENVELOPE_V2: "false",
+          // 正式設定按比例把開放 API 分到 Arkolink；測試固定全走 Harbor，要分流的測試自己帶比例。
+          ARKOLINK_OPEN_API_PERCENT: "0",
+          // 測試預設不審核（大多數測試走登記即上榜）；審核測試自己打開。
+          REVIEW_ENABLED: "false",
+          // 正式發布可開啟 GA；測試明確預設停用，需要時由個案開啟。
+          GA4_ENABLED: "false",
+          // Keep unaffected fixtures independent of the one-time production duration.
+          NOV_20_DAILY_RANK_EXTENSION_MINUTES: "0",
+          RANK_OUTAGE_EXPOSURE_ENABLED: "false",
+          // Keep existing tests synchronous unless a test explicitly enables metrics batching.
+          METRICS_FLUSH_MS: "0",
+          // Visibility tests explicitly opt into the short response cache when relevant.
+          PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS: "0",
+          PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS: "0",
+          PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES: "0",
+          PUBLIC_CATALOG_SYNC_ENABLED: "false",
+        },
+      },
+    }),
+  ],
+  test: {
+    // 只跑 Worker 自己的測試。前端在 web/ 有自己的 vitest（環境與別名都不同），
+    // 不限定範圍的話這裡會把它掃進來，然後在 workerd 裡解不開 @/ 別名而爆掉。
+    include: ["test/**/*.test.ts"],
+    setupFiles: ["./test/apply-migrations.ts"],
+    // 私倉 Linux runner 的跨路由與排名維護整合測試曾超過 5 秒。
+    ...(process.env.HEARTHROOM_PRIVATE_RELEASE_TESTS === "1" ? { testTimeout: 15_000 } : {}),
+  },
+});

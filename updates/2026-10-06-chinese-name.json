@@ -1,0 +1,12 @@
+{
+  "tier": "feature",
+  "audience": "everyone",
+  "try": "/",
+  "title": {
+    "zh-Hant": "網站現在有了中文名字：綺夢社。",
+    "zh-Hans": "网站现在有了中文名字：绮梦社。",
+    "en": "The site now has a Chinese name: 綺夢社.",
+    "ja": "サイトに中国語名「綺夢社」が付きました。",
+    "ko": "사이트에 중국어 이름 綺夢社가 생겼습니다."
+  }
+}

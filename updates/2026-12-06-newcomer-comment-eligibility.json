@@ -1,0 +1,13 @@
+{
+  "tier": "fix",
+  "audience": "everyone",
+  "try": "/checkin",
+  "draft": true,
+  "title": {
+    "zh-Hant": "新手任務會檢查留言字數與近期是否重複。",
+    "zh-Hans": "新手任务会检查评论字数以及近期是否重复。",
+    "en": "The newcomer task checks comment length and whether you've posted it recently.",
+    "ja": "初心者ミッションではコメントの文字数と直近の重複を確認します。",
+    "ko": "신규 이용자 미션은 댓글의 글자 수와 최근에 같은 댓글을 남겼는지 확인해요."
+  }
+}

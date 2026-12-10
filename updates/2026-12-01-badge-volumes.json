@@ -1,0 +1,18 @@
+{
+  "tier": "feature",
+  "try": "/me/badges",
+  "title": {
+    "zh-Hant": "徽章牆改成按卷、按系列排，一眼看出每個系列收集到哪一檔。",
+    "zh-Hans": "徽章墙改成按卷、按系列排，一眼看出每个系列收集到哪一档。",
+    "en": "The badge wall is now grouped into volumes and series, so you can see how far each series has gone.",
+    "ja": "バッジは巻とシリーズごとに並ぶようになり、各シリーズの進み具合がひと目でわかります。",
+    "ko": "배지 벽이 권과 시리즈별로 정리되어 시리즈마다 어디까지 모았는지 한눈에 보여요."
+  },
+  "body": {
+    "zh-Hant": "五卷分別是入夢旅人、流光契約、造夢巨匠、星海風雲和社群足跡，每個系列從低到高排成一列，並顯示已取得與總數。",
+    "zh-Hans": "五卷分别是入梦旅人、流光契约、造梦巨匠、星海风云和社区足迹，每个系列从低到高排成一列，并显示已获得与总数。",
+    "en": "The five volumes cover play, support, creating, boards and invites, and community, and each series runs from its lowest tier up with how many you have so far.",
+    "ja": "プレイ・応援・作り手・ランキングと招待・コミュニティの 5 巻に分かれ、各シリーズは低い段階から順に並び、獲得数も表示されます。",
+    "ko": "플레이·후원·창작자·랭킹과 초대·커뮤니티 다섯 권으로 나뉘고, 시리즈마다 낮은 단계부터 차례로 놓이며 모은 개수도 보여요."
+  }
+}

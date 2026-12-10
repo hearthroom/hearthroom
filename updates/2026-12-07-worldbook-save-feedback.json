@@ -1,0 +1,18 @@
+{
+  "tier": "fix",
+  "audience": "authors",
+  "title": {
+    "zh-Hant": "世界書條目編輯完按「編好了」，會先儲存再關閉視窗。",
+    "zh-Hans": "编辑完世界书条目后，点击「编好了」会先保存再关闭窗口。",
+    "en": "Selecting Done in the worldbook entry editor saves your changes before closing it.",
+    "ja": "世界書の項目編集で「完了」を押すと、変更を保存してから画面が閉じます。",
+    "ko": "월드북 항목 편집에서 ‘완료’를 누르면 변경 사항이 저장된 뒤 창이 닫혀요."
+  },
+  "body": {
+    "zh-Hant": "儲存失敗時，視窗會保留修改並顯示原因。",
+    "zh-Hans": "保存失败时，窗口会保留修改并显示原因。",
+    "en": "If saving fails, the editor stays open with your edits and shows what happened.",
+    "ja": "保存できなかった場合は、編集内容を残したまま理由を表示します。",
+    "ko": "저장에 실패하면 창을 열어 둔 채 수정한 내용과 실패 이유를 보여 줘요."
+  }
+}

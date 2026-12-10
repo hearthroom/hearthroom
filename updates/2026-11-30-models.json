@@ -1,0 +1,20 @@
+{
+  "tier": "feature",
+  "audience": "everyone",
+  "try": "/library",
+  "title": {
+    "zh-Hant": "1017 現稱 V4.1 Flash，初版稱 0910。",
+    "zh-Hans": "1017 现称 V4.1 Flash，初版称 0910。",
+    "en": "V4.1 Flash 1017 is now V4.1 Flash, and the first release is V4.1 Flash 0910.",
+    "ja": "1017 は V4.1 Flash、初版は 0910 になりました。",
+    "ko": "1017은 V4.1 Flash로, 첫 버전은 0910으로 표시돼요."
+  },
+  "body": {
+    "zh-Hant": "V4.1 Flash 的曙光新增 Lite、Pro、官方直連與按次，V4 Flash 新增曙光・Pro，V4 Pro 新增曙光・按次。",
+    "zh-Hans": "V4.1 Flash 的曙光新增 Lite、Pro、官方直连和按次，V4 Flash 新增曙光・Pro，V4 Pro 新增曙光・按次。",
+    "en": "V4.1 Flash adds Dawn Lite, Pro, Official Direct, and Per Turn, V4 Flash adds Dawn Pro, and V4 Pro adds Dawn · Per Turn.",
+    "ja": "V4.1 Flash に曙光の Lite、Pro、公式直結、按次が、V4 Flash に曙光・Pro が、V4 Pro に曙光・按次が加わりました。",
+    "ko": "V4.1 Flash에는 여명 Lite, Pro, 공식 직결, 회차당이, V4 Flash에는 여명 · Pro가, V4 Pro에는 여명 · 회차당이 추가됐어요."
+  },
+  "announce": 2
+}

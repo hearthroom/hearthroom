@@ -1,0 +1,20 @@
+{
+  "tier": "feature",
+  "audience": "authors",
+  "draft": false,
+  "try": "/guide",
+  "title": {
+    "zh-Hant": "作者可讓道具與進度跟著對話更新",
+    "zh-Hans": "作者可让道具与进度随对话更新",
+    "en": "Authors can update items and progress as conversations change",
+    "ja": "作者が会話の変更に合わせてアイテムや進行状況を更新できます",
+    "ko": "작성자가 대화에 맞춰 아이템과 진행 상황을 바꿀 수 있어요"
+  },
+  "body": {
+    "zh-Hant": "作者更新卡片腳本後，可在玩家刪除、回溯或改寫對話時，重新計算道具數量與任務進度。",
+    "zh-Hans": "作者更新卡片脚本后，可在玩家删除、回溯或改写对话时，重新计算道具数量与任务进度。",
+    "en": "After updating their card scripts, authors can recalculate item counts and quest progress when players delete, roll back or rewrite a conversation.",
+    "ja": "作者がカードのスクリプトを更新すると、プレイヤーが会話を削除・巻き戻し・書き換えたときに、アイテム数やクエストの進行状況を再計算できます。",
+    "ko": "작성자가 카드 스크립트를 업데이트하면, 플레이어가 대화를 삭제하거나 되돌리거나 수정할 때 아이템 수와 퀘스트 진행 상황을 다시 계산할 수 있어요."
+  }
+}

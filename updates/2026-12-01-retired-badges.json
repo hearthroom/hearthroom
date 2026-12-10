@@ -1,0 +1,17 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "「關注作者」和「收藏卡片」兩組徽章停止發放。",
+    "zh-Hans": "「关注作者」和「收藏卡片」两组徽章停止发放。",
+    "en": "The follow-authors and favorite-cards badges are no longer awarded.",
+    "ja": "「作者をフォロー」と「カードをお気に入り」のバッジは配布を終了しました。",
+    "ko": "'작가 팔로우'와 '카드 즐겨찾기' 배지는 더 이상 지급하지 않아요."
+  },
+  "body": {
+    "zh-Hant": "這兩組不必花心力就能拿滿，看不出投入的差別，已經拿到的會保留並標示「已停止發放」。",
+    "zh-Hans": "这两组不必花心力就能拿满，看不出投入的差别，已经拿到的会保留并标示「已停止发放」。",
+    "en": "Both could be filled without any effort, so they said nothing about how much you play, and badges you already earned stay on your wall marked as no longer awarded.",
+    "ja": "どちらも手間なく満たせて差が出ないため終了しますが、獲得済みのバッジは「配布終了」と表示して残ります。",
+    "ko": "두 배지 모두 별다른 노력 없이 채울 수 있어 차이가 드러나지 않았고, 이미 받은 배지는 '지급 종료'로 표시해 그대로 남겨요."
+  }
+}

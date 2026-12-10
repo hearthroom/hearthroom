@@ -1,0 +1,19 @@
+{
+  "tier": "feature",
+  "audience": "authors",
+  "try": "/create",
+  "title": {
+    "zh-Hant": "風月卡的介面美化會照樣出現",
+    "zh-Hans": "风月卡的界面美化会照样出现",
+    "en": "Fengyue chat-page styling now carries over",
+    "ja": "風月カードの画面デザインがそのまま反映されるように",
+    "ko": "풍월 카드의 화면 꾸미기가 그대로 나와요"
+  },
+  "body": {
+    "zh-Hant": "從風月匯入的內置 CSS 會套到這裡對應的氣泡、輸入框與按鈕，作者也能在卡片樣式中繼續修改，不必選擇樣式來源。",
+    "zh-Hans": "从风月导入的内置 CSS 会应用到这里对应的气泡、输入框与按钮，作者也能在卡片样式中继续修改，不必选择样式来源。",
+    "en": "Built-in CSS from Fengyue cards styles the matching bubbles, input box and buttons here, and authors can edit it in Card styles without choosing a source.",
+    "ja": "風月から読み込んだ内蔵 CSS は対応する吹き出しや入力欄、ボタンに適用され、作者はスタイルの出所を選ばずにカードのスタイルで編集できます。",
+    "ko": "풍월에서 가져온 내장 CSS는 말풍선, 입력창, 버튼의 해당 위치에 적용되며, 작성자는 출처를 고르지 않고 카드 스타일에서 수정할 수 있어요."
+  }
+}

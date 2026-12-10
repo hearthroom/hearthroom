@@ -1,0 +1,12 @@
+{
+  "tier": "feature",
+  "audience": "everyone",
+  "try": "/achievements",
+  "title": {
+    "zh-Hant": "新的「成就榜」按成就點排出作者與成員，徽章頁也會顯示你的成就等級。",
+    "zh-Hans": "新的「成就榜」按成就点排出作者与成员，徽章页也会显示你的成就等级。",
+    "en": "The new Achievements page ranks authors and members by achievement points, and the badge page shows your level.",
+    "ja": "新しい「実績ランキング」で作者とメンバーを実績ポイント順に並べ、バッジページにレベルも表示します。",
+    "ko": "새 '업적 랭킹'에서 작가와 멤버를 업적 점수순으로 보여 주고, 배지 페이지에 레벨도 표시해요."
+  }
+}

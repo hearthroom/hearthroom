@@ -1,0 +1,12 @@
+{
+  "ref": "media_noindex",
+  "description": "Exclude hosted media from search indexes",
+  "expression": "(http.host in {\"assets.arkolink.com\" \"assets.harperharbor.com\"})",
+  "action": "rewrite",
+  "action_parameters": {
+    "headers": {
+      "x-robots-tag": { "operation": "set", "value": "noindex, noimageindex" }
+    }
+  },
+  "enabled": true
+}

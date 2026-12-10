@@ -1,0 +1,11 @@
+{
+  "tier": "fix",
+  "audience": "authors",
+  "title": {
+    "zh-Hant": "匯入大卡後，即使瀏覽器放不下草稿，仍可按「儲存」。",
+    "zh-Hans": "导入内容较多的卡片后，即使浏览器存不下草稿，也可以点「保存」。",
+    "en": "After importing a large card, you can save it even if your browser runs out of space for drafts.",
+    "ja": "容量の大きいカードを読み込んだあと、ブラウザーに下書きを残せない場合でもカードを保存できます。",
+    "ko": "내용이 많은 카드를 가져온 뒤 브라우저에 초안을 보관할 공간이 부족해도 카드를 저장할 수 있어요."
+  }
+}

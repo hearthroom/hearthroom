@@ -1,0 +1,222 @@
+name = "hearthroom"
+main = "src/index.ts"
+compatibility_date = "2026-08-22"
+
+# 自訂網域。workers.dev 在部分地區被 DNS 污染（實測解析到非 Cloudflare 的 IP），
+# 綁自己的 zone 才連得上。OAuth 的 redirect_uri 取自 location.origin，會自動跟著換。
+# 只掛本站自己的網域；www 只做 301 到正本（見 src/site.ts）。
+routes = [
+  { pattern = "hearthroom.club", custom_domain = true },
+  { pattern = "www.hearthroom.club", custom_domain = true },
+  { pattern = "sukisuki.ai", custom_domain = true },
+  { pattern = "www.sukisuki.ai", custom_domain = true },
+  # Experimental preferred ingress: DNS-only CNAMEs are managed in the zone.
+  { pattern = "sukisuki.chat/*", zone_name = "sukisuki.chat" },
+  { pattern = "sukisuki.pro/*", zone_name = "sukisuki.pro" },
+  { pattern = "qimengchat.com/*", zone_name = "qimengchat.com" },
+  { pattern = "*.sukisuki.ai/*", zone_name = "sukisuki.ai" },
+  { pattern = "*.sukisuki.chat/*", zone_name = "sukisuki.chat" },
+  { pattern = "*.sukisuki.pro/*", zone_name = "sukisuki.pro" },
+  { pattern = "*.qimengchat.com/*", zone_name = "qimengchat.com" },
+  # 新版沙箱卡的殼：每張卡一個子網域 c<roleId>.hearthroom.club（src/sandbox.ts）。萬用網域不能當
+  # custom_domain，走 zone 路由；DNS 另外要一筆代理的萬用記錄（`* AAAA 100::`，Proxied），
+  # wrangler 不會替路由建 DNS。Universal SSL 蓋得到一層的 *.hearthroom.club。
+  { pattern = "*.hearthroom.club/*", zone_name = "hearthroom.club" }
+]
+
+[observability]
+enabled = true
+redact_query_string = true
+
+[observability.logs]
+enabled = true
+head_sampling_rate = 0.05
+invocation_logs = false
+
+[observability.traces]
+enabled = false
+
+# 同一個 Worker 服務 API 與前端：/v1/* 走 Hono，其餘落到打包好的 SPA。
+# 同源 = 前端不用處理 CORS，也只有一個部署目標。
+[assets]
+directory = "./web/dist"
+binding = "ASSETS"
+# 找不到對應檔案時回 index.html，前端路由自己接手（/cards/xxx 這種深連結才進得去）。
+not_found_handling = "single-page-application"
+# 但 /v1/* 要先給 Worker，否則 SPA fallback 會把 API 請求也變成 index.html。
+# 頁面路徑全部先過 Worker：卡片與作者頁要注入分享預覽，其餘只是原樣交回資源層。
+# 為什麼連 / 和 /search 也列進來：搬家時舊網域要能把每一條路徑都轉走，而這個清單是
+# 「Worker 跑不跑得到」的唯一開關；漏掉的路徑在舊網域上會變成一個還能用的鏡像站。
+# 靜態檔在 /assets/ 底下，不在這個清單裡，所以不會多付一次 Worker 呼叫。
+run_worker_first = [
+  "/arkolink-api", "/arkolink-api/*",
+  # QA bootstrap must reach its blank Worker document before any SPA loads.
+  "/internal/qa/*",
+  "/", "/metrics", "/library*", "/v1/*", "/search*", "/mine*", "/wallet*", "/create*", "/auth/*",
+  # Numeric play entrypoints also require the current-policy HTML gate.
+  "/1*", "/2*", "/3*", "/4*", "/5*", "/6*", "/7*", "/8*", "/9*",
+  # These SPA entrypoints also need the localized manifest in their initial HTML.
+  "/me", "/me/*", "/presets*", "/preset-library*", "/login*", "/checkin*", "/go/*", "/resources*", "/studio*", "/settings*", "/developers*", "/campaigns*", "/play*",
+  "/guide", "/guide/", "/privacy", "/privacy/", "/download", "/download/", "/updates", "/updates/", "/updates.atom", "/blog", "/blog/*", "/blog.atom", "/campaign/*", "/sitemap.xml", "/cards/*", "/workshops/*", "/authors/*", "/achievements*", "/review*", "/internal/community/*", "/internal/auth/*", "/internal/review/*", "/internal/enforcement/*", "/internal/workshop/*",
+  # 站台 manifest 在卡片 App 網域（play.）上要 404，得先過 Worker（src/index.ts）
+  "/manifest.webmanifest",
+  # 各語言的首頁有兩種寫法：/en/ 進得了下面的萬用字元，/en（hreflang 給搜尋引擎的那個）進不了——
+  # 不列出來的話，爬蟲拿到的是資源層的靜態殼，沒有 src/head.ts 寫進去的站名與分享預覽（2026-10-07 線上實測）。
+  "/zh-Hans", "/en", "/ja", "/ko",
+  "/zh-Hans/*", "/en/*", "/ja/*", "/ko/*",
+  # /assets/* 也過 Worker：資源層找不到（舊部署的 hash 檔）時回退到 ASSET_ARCHIVE。這些檔帶 immutable
+  # 快取頭，邊緣命中時不會真的進 Worker，只有 miss 才付一次呼叫。
+  "/assets/*",
+  # 沙箱殼頁與它的 js/css：只在 c<roleId>.hearthroom.club 子網域上有意義，Worker 補 CSP／frame-ancestors
+  # 標頭再出（資源層直接出的話沒有這些標頭）；主站網域上的同源殼也進 Worker，補不透明源的 sandbox 標頭。
+  "/sandbox/*",
+]
+
+# 行為埋點。CF Web Analytics 管「有多少人來」，這個資料集管「他們做了什麼」。
+#
+# 帳號要先在面板啟用 Analytics Engine（Workers → Analytics Engine），否則 wrangler 會拒絕
+# 整個 deploy。資料集不必手動建，第一次寫入時自動出現。
+# 分叉的人沒配這一段也能跑：emit() 判空後靜默跳過，端點、X-From、beacon 照常運作。
+# 主畫面圖示：把頭像裁成正方形 PNG（src/shortcut.ts）。帳號沒開 Images 時呼叫會失敗，程式會退回原圖。
+[images]
+binding = "IMAGES"
+
+[[analytics_engine_datasets]]
+binding = "EVENTS"
+dataset = "hearthroom_events"
+
+# 分享碼訪客計數（/v1/campaign/visits）不需登入，以連線 IP 為鍵限流，超過就靜默不計。
+# namespace_id 是帳號內自選的整數，跟同帳號其他 Worker 的限流器不能撞號。
+[[ratelimits]]
+name = "VISIT_LIMIT"
+namespace_id = "6401"
+simple = { limit = 30, period = 60 }
+
+# All four transfer phases share one per-IP budget; blocked requests do not write D1.
+[[ratelimits]]
+name = "AUTH_ROUTE_LIMIT"
+namespace_id = "6402"
+simple = { limit = 120, period = 60 }
+
+# 卡片共用狀態（投票、共鬥計數器）的寫入：每位會員所有卡合計每分鐘 30 次；每張卡每 10 秒 200 次，
+# 保護全站共用的 D1 主庫（熱門卡打滿就回 RATE_LIMITED，卡片稍後再試）。
+[[ratelimits]]
+name = "CARD_STATE_MEMBER_LIMIT"
+namespace_id = "6403"
+simple = { limit = 30, period = 60 }
+
+[[ratelimits]]
+name = "CARD_STATE_CARD_LIMIT"
+namespace_id = "6404"
+simple = { limit = 200, period = 10 }
+
+# 共用狀態的讀取（含遊客）：每個連線 IP 每分鐘 120 次；殼端本來就每 10 秒最多讀一次。
+[[ratelimits]]
+name = "CARD_STATE_READ_LIMIT"
+namespace_id = "6405"
+simple = { limit = 120, period = 60 }
+
+[[ratelimits]]
+name = "SHORT_MINT_LIMIT"
+namespace_id = "6407"
+simple = { limit = 30, period = 60 }
+
+[vars]
+# 卡內分享情境（?share=，sdk.share／stage.share）。關掉（改成 "false"）時卡片讀到的情境碼一律是 null，
+# 分享鈕照常能用。2026-10-25 owner 批准上線。
+SHARE_CONTEXT_ENABLED = "true"
+# 我的預設：登入時多要 preset.read／preset.write。要等 Harbor 允許綺夢社固定客戶端申請這兩項才能開（否則整個登入被拒）；
+# 關掉（"false"）就回到原本的授權範圍。2026-10-29 owner 批准上線（任務 2026-10-29-preset-library）。
+PRESET_SCOPES_ENABLED = "true"
+# 卡片的投票、共鬥計數、排行榜與分享回流（sdk.shared／stage.shared、share.tallyLink…）。關掉（改成 "false"）時
+# 卡片讀寫都回 SHARED_DISABLED、編輯頁的「玩家投票與計數」整塊不顯示，已存的數字不刪。2026-10-25 owner 批准上線。
+CARD_STATE_ENABLED = "true"
+# Keep off until Harbor prompt=none is deployed and independently verified.
+AUTH_SILENT_ENABLED = "false"
+# 資源頁「生成圖片」要的 media.generate 授權。Harbor 的固定客戶端（ARKOLINK_CLIENT_ID）登記這項之前打開，
+# 每一次登入都會被回 invalid_scope。2026-10-30 Harbor 已登記（allowed_scopes 讀回含 media.generate）、
+# 生圖端點已上線，owner 批准打開；關掉（"false"）就回到原本的授權範圍。
+AUTH_MEDIA_GENERATE_ENABLED = "true"
+# Exact app origins added alongside the existing encrypted allowlist.
+AUTH_ADDITIONAL_ORIGINS = "https://sukisuki.pro,https://www.sukisuki.pro,https://play.sukisuki.pro,https://qimengchat.com,https://www.qimengchat.com,https://play.qimengchat.com"
+# New sign-ins and existing grant renewals use Arkolink.
+ARKOLINK_API_BASE = "https://api.arkolink.com"
+ARKOLINK_AUTHORIZATION_ORIGIN = "https://api.arkolink.com"
+# 開放 API 分流比例供回退使用。
+ARKOLINK_OPEN_API_PERCENT = "100"
+# 批次憑證換發的目標受眾。
+CREDENTIAL_AUDIENCE_TARGET = "arkolink"
+CREDENTIAL_ENVELOPE_V2 = "true"
+# 部署透過 ARKOLINK_CLIENT_ID 綁定既有站台 OAuth 客戶端。新網域使用同一 client 的回呼清單。
+# 每輪排程同步幾張卡。Worker 一次執行最多 50 個對外請求（實測 2026-09-07：批量 200 只成功 50 張，
+# 其餘全部失敗保留），所以一輪最多 50，留一點餘裕給其他請求。
+SYNC_BATCH_SIZE = "45"
+# 同步的並發上限。目標是明顯更快，不是把上游打滿——個位數就夠。
+SYNC_CONCURRENCY = "6"
+# 埋點總開關。設成 "false" 就一行事件都不發，分叉或本機除錯時用。
+ANALYTICS_ENABLED = "true"
+# Release GA4 separately after the disabled deployment is read back.
+GA4_ENABLED = "true"
+# 社群審核開關。"true"＝作者提交後要經審核人蓋章才上榜：本站用作者自己的 token 讀一次整份設定
+# 存成審核單的快照，定案就刪（src/review-snapshot.ts）。其餘值退回「登記即上榜」，分叉自架不想審核的人用。
+REVIEW_ENABLED = "true"
+# One-time compensation for cards on the daily board when the Nov 20 outage began.
+NOV_20_DAILY_RANK_EXTENSION_MINUTES = "360"
+RANK_OUTAGE_EXPOSURE_ENABLED = "true"
+# 遙測計數器（ops/community/library/account_auth_metrics）isolate 內合批落庫間隔（毫秒）。
+# "0"＝逐筆直寫（緊急回退）；正式預設 "10000"（10 秒，scrape 前會先刷本執行個體緩衝）。
+METRICS_FLUSH_MS = "10000"
+# D1 事故：用已驗證的公開首屏與標籤統計減少即時查詢；任一設為 "0" 立即在下一版停用。
+PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS = "300"
+PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS = "1800"
+PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES = "5"
+PUBLIC_CATALOG_SYNC_ENABLED = "true"
+PUBLIC_CATALOG_COUNTS_ENABLED = "true"
+PUBLIC_CATALOG_TAGS_ENABLED = "true"
+# 開始對話類五枚徽章（player_explorer_50/100/300、sole_wanderer、sole_wanderer_pioneer）的積分凍結模式：
+# 採截止時間制（2026-11-22 owner 定案）：早於此 UTC 時刻已取得且不在 secret CONVERSATION_BADGE_FREEZE_EXCLUDED 名單者仍可領原積分，其餘為 0；
+# 設為 "all" 可一鍵改為全部未領歸零（未設或格式無效亦 fail-closed 視同 "all"）。
+CONVERSATION_BADGE_REWARD_FREEZE = "2026-11-22T06:30:00Z"
+# 瀏覽器推播（Web Push）的 VAPID 公鑰與聯絡人；私鑰是 secret `PUSH_VAPID_PRIVATE_KEY`（wrangler secret put）。
+# 三者缺一推播就關：/v1/push/config 回 enabled:false，站上不會出現推播開關。公鑰不是密鑰，換鑰要三者一起換。
+PUSH_VAPID_PUBLIC_KEY = "BPtnWqq9-GEcvvu8iLFiek-R2e0irBqzECbuvs8OeAYhRAk832IDbJh2f10ssltIXg5-Bb26zvc4R6JwK_Si0ro"
+PUSH_VAPID_SUBJECT = "mailto:contact@hearthroom.club"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "Hearthroom"
+database_id = "d75ecd5d-335a-42b9-8fee-db391a1cdf19"
+migrations_dir = "migrations"
+
+# The private release job provides the ID of the existing catalog database.
+[[d1_databases]]
+binding = "PUBLIC_CATALOG"
+database_name = "Hearthroom-Public-Catalog"
+migrations_dir = "catalog-migrations"
+
+[[kv_namespaces]]
+binding = "CACHE"
+id = "179537be15bb4fbc8d42b99728142d25"
+
+# 舊部署的 hash 檔。每次 deploy 把 web/dist/assets/* 寫進來（scripts/archive-assets.mjs，30 天到期），
+# 部署前就開著的分頁懶載入時才拿得到自己那一版的區塊，不會 404。index.html 不進來，永遠拿當前版。
+[[kv_namespaces]]
+binding = "ASSET_ARCHIVE"
+id = "cf47eb790d1f4f4a9d563a596b268c5a"
+
+# 17 分：每小時同步一批卡片的名稱、封面與對話數，以及其他維護。
+# 每 10 分鐘（:02 起）：整批讀所有卡片的熱度（src/heat.ts），避開 :17 與每 5 分鐘的排程。
+# 每 5 分鐘：只重試創作季發獎，不執行其他同步。
+[triggers]
+crons = ["17 * * * *", "2-59/10 * * * *", "*/5 * * * *", "23 16 * * *", "* * * * *", "1-59/2 * * * *"]
+
+# Community-owned avatars; provision this bucket before deploying this revision.
+[[r2_buckets]]
+binding = "AVATARS"
+bucket_name = "hearthroom-avatars"
+
+# 分享活動的截圖（src/campaign-evidence.ts）。私有 bucket：只經 /v1/campaign/evidence/:id 給上傳者本人與審核員讀。
+# 絕不能加公開路由、自訂網域或開 r2.dev。部署前要先建好這個 bucket（已於 2026-10-15 建立）。
+[[r2_buckets]]
+binding = "EVIDENCE"
+bucket_name = "hearthroom-campaign-evidence"

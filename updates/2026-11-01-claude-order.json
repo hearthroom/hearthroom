@@ -1,0 +1,18 @@
+{
+  "tier": "fix",
+  "audience": "everyone",
+  "title": {
+    "zh-Hant": "Claude 預設選單依 Opus、Sonnet、Haiku 排列",
+    "zh-Hans": "Claude 默认菜单按 Opus、Sonnet、Haiku 排列",
+    "en": "The Claude menu lists Opus, Sonnet, then Haiku by default",
+    "ja": "Claude の初期表示が Opus、Sonnet、Haiku の順になりました",
+    "ko": "Claude 메뉴가 기본으로 Opus, Sonnet, Haiku 순으로 표시돼요"
+  },
+  "body": {
+    "zh-Hant": "同系列的新版本排在前面，新的線路也統一叫白露。",
+    "zh-Hans": "同系列的新版本排在前面，新的线路也统一叫白露。",
+    "en": "Newer versions appear first within each series, and the new routes are simply named Dew.",
+    "ja": "同じシリーズでは新しいバージョンが先に並び、新しいルートは白露という名前にそろえました。",
+    "ko": "각 시리즈에서 새 버전이 먼저 표시되고, 새 회선의 이름도 이슬로 통일했어요."
+  }
+}

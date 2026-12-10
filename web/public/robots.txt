@@ -1,0 +1,24 @@
+# Public pages may be crawled for search, including AI search and retrieval.
+User-agent: *
+User-agent: OAI-SearchBot
+User-agent: ChatGPT-User
+User-agent: PerplexityBot
+User-agent: Perplexity-User
+User-agent: Claude-SearchBot
+User-agent: Claude-User
+Allow: /
+Disallow: /auth/
+Disallow: /mine
+Disallow: /wallet
+Disallow: /create
+
+# Training crawlers may not crawl the site.
+User-agent: GPTBot
+User-agent: ClaudeBot
+User-agent: Google-Extended
+User-agent: Applebot-Extended
+User-agent: CCBot
+User-agent: Bytespider
+Disallow: /
+
+Sitemap: https://sukisuki.ai/sitemap.xml

@@ -1,0 +1,2 @@
+export const NEWCOMER_COMMENT_MIN_UNITS = 12;
+export const NEWCOMER_COMMENT_REPEAT_DAYS = 7;

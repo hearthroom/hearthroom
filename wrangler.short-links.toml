@@ -1,0 +1,27 @@
+name = "hearthroom-short-links"
+main = "src/short-link-worker.ts"
+compatibility_date = "2026-08-22"
+workers_dev = false
+preview_urls = false
+
+# Attach domains operationally. KV controls issuance preference and active redirect destinations.
+[observability]
+enabled = false
+
+[vars]
+METRICS_FLUSH_MS = "10000"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "Hearthroom"
+database_id = "d75ecd5d-335a-42b9-8fee-db391a1cdf19"
+migrations_dir = "migrations"
+
+[[kv_namespaces]]
+binding = "CACHE"
+id = "179537be15bb4fbc8d42b99728142d25"
+
+[[ratelimits]]
+name = "SHORT_LOOKUP_LIMIT"
+namespace_id = "6406"
+simple = { limit = 60, period = 60 }

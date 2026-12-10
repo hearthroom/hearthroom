@@ -1,0 +1,15 @@
+{
+  "7b3fa2375110507dba0e0a672293ef18e6a6b63c": {
+    "publishedTag": "android-1.0.18",
+    "replacementSha": "2d279db755e9e6e62ca2b0085fa4ddd09b02a7c7",
+    "treeSha": "e88b4927e41fb06a0bd5fd1ffc99fc806aca7009"
+  },
+  "996640d1ef46fd395959eff53cf8200065582227": {
+    "replacementSha": "61820f9337c01b61f59d200094379176cc847f1c",
+    "treeSha": "4e708d1b4907e6327a1da25dde9495beb6b8b4be"
+  },
+  "d16019fa57c341cf2501cdd6beb8159b237f919b": {
+    "replacementSha": "74f83918cafca89a1b5ad186ab6cfca91e893d7a",
+    "treeSha": "d00951a245fa4fd1a9c04cf146060edeb19a0579"
+  }
+}

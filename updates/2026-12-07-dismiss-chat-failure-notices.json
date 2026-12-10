@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "對話中的模型失敗提示可以關閉，已顯示的回覆會保留。",
+    "zh-Hans": "对话中的模型失败提示可以关闭，已经显示的回复会保留。",
+    "en": "You can dismiss model error notices in chat and keep the reply already shown.",
+    "ja": "チャットのモデルエラー通知を閉じても、表示済みの返信は残ります。",
+    "ko": "채팅에서 모델 오류 알림을 닫아도 이미 표시된 답변은 남아요."
+  }
+}

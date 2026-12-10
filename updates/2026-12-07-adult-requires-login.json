@@ -1,0 +1,18 @@
+{
+  "tier": "feature",
+  "try": "/",
+  "title": {
+    "zh-Hant": "登入後才能開啟成人內容",
+    "zh-Hans": "登录后才能开启成人内容",
+    "en": "Sign in to turn on adult content",
+    "ja": "ログイン後に成人向けコンテンツをオンにできます",
+    "ko": "로그인 후에 성인 콘텐츠를 켤 수 있어요"
+  },
+  "body": {
+    "zh-Hant": "登入並確認年滿 18 歲後，榜單、搜尋和卡片頁就會顯示成人內容。",
+    "zh-Hans": "登录并确认年满 18 岁后，榜单、搜索和卡片页就会显示成人内容。",
+    "en": "Once you sign in and confirm you're 18 or older, adult content shows up on the board, in search and on card pages.",
+    "ja": "ログインして 18 歳以上であることを確認すると、ランキング・検索・カードページに成人向けコンテンツが表示されます。",
+    "ko": "로그인하고 만 18세 이상임을 확인하면 랭킹, 검색, 카드 페이지에 성인 콘텐츠가 표시돼요."
+  }
+}

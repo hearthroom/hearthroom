@@ -1,0 +1,11 @@
+{
+  "tier": "fix",
+  "audience": "everyone",
+  "title": {
+    "zh-Hant": "用戶人設關閉後再開，現在會顯示上次儲存的內容。",
+    "zh-Hans": "现在重新打开用户人设时，会显示上次保存的内容。",
+    "en": "Reopening your persona now shows the last saved settings.",
+    "ja": "「あなたの設定」を開き直すと、前回保存した内容が表示されます。",
+    "ko": "내 설정을 다시 열면 마지막으로 저장한 내용이 표시돼요."
+  }
+}
