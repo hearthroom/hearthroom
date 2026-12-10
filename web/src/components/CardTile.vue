@@ -455,6 +455,10 @@ a.tag:hover { background: var(--accent-soft); color: var(--accent-text); }
 /* 窄卡片放不下稱號牌：牌子不縮，名字會被擠到只剩一兩個字，所以窄時只留名字。容器是 .card__body，量的是扣掉左右 padding 的內文寬：
    手機兩欄（≤430）約 147–169px 藏；桌機 1280／1366／1440／1536／1920 實測 196／216／179／197／215px 顯示 */
 @container (max-width: 172px) { .card__author :deep(.community-tag) { display: none; } }
+/* 桌機也可能放不下（英文稱號牌約 110px，是中文的一倍半）：名字保底 4 個字寬，其餘才給牌子；排不下時牌子換到第二行，
+   被一行高裁掉。不靠語言或稱號長度另設門檻 */
+.card__author { flex-wrap: wrap; max-height: 20px; align-content: flex-start; }
+.card__author > :deep(span:first-child) { flex: 1 1 4em; max-width: max-content; }
 /* 立繪右下角的更新時間：半透明深底白字，任何立繪上都讀得到 */
 .card__updated {
   flex: none; margin-left: auto;
