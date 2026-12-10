@@ -4,7 +4,7 @@
  * 兩種樣子：有原生安裝框的（Chromium 系）給「安裝／以後再說」；iOS Safari 沒有 API，給步驟與「知道了」。
  * 對象是卡片（卡片頁按了「加到主畫面」）時標題換成卡名；步驟一樣。
  */
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { acceptInstall, dismissInstall, installPrompt } from "@/lib/pwa";
 import { isPlayHost } from "@/lib/site";
 import { track } from "@/lib/track";
@@ -25,6 +25,8 @@ const guiding = computed(() => newcomerPrompt.showing || tourState.step !== null
 const appeared = ref(false);
 const showing = computed(() => installPrompt.visible && !props.defer && !guiding.value && (appeared.value || !petSpeaking.value));
 watch(showing, (v) => { if (v) appeared.value = true; });
+watch(showing, (v) => { installPrompt.onScreen = v; }, { immediate: true });
+onUnmounted(() => { installPrompt.onScreen = false; });
 
 /**
  * 卡片 App 網域上，提示卡要壓過舞台與作者卡片的所有浮層——作者的樣式可以把 z-index 開到任意大，

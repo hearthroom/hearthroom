@@ -4,7 +4,7 @@
  * 活動窗外只寫日期；404 回首頁；令牌被拒寫重新登入。升級提示在減少動態時是靜態的。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createApp, nextTick, type App } from "vue";
+import { createApp, h, nextTick, ref, type App } from "vue";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";
 import { i18n, applyLocale } from "../src/lib/i18n";
 import { setOwned, setXmasMode } from "../src/lib/appearance";
@@ -14,6 +14,7 @@ import { installPrompt } from "../src/lib/pwa";
 import PassPage from "../src/pages/PassPage.vue";
 import PassLevelUp from "../src/components/pass/PassLevelUp.vue";
 import PassEntry from "../src/components/pass/PassEntry.vue";
+import InstallToast from "../src/components/InstallToast.vue";
 
 const session = vi.hoisted(() => ({ me: { accountNumId: 7 } as { accountNumId: number } | null, token: "test" as string | null }));
 vi.mock("../src/lib/session", () => ({
@@ -380,17 +381,24 @@ describe("升級提示", () => {
     expect(el.querySelector(".pass-levelup")).toBeNull();
   });
 
-  it("「加到主畫面」提示在畫面上時，升級提示先等它收起（兩張都貼底，會疊在一起）", async () => {
+  it("「加到主畫面」提示真的在畫面上時，升級提示先等它收起（兩張都貼底，會疊在一起）；提示被延後沒畫出來時照常顯示", async () => {
     await loadPass("t", "8");
     expect(levelUp.value).toBe(3);
     el = document.createElement("div");
     document.body.append(el);
     router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:pathMatch(.*)*", component: { template: "<p />" } }] });
     await router.push("/");
-    installPrompt.visible = true;
-    app = createApp(PassLevelUp).use(router).use(i18n);
+    const deferred = ref(true);
+    app = createApp({ render: () => [h(InstallToast, { defer: deferred.value }), h(PassLevelUp)] }).use(router).use(i18n);
     app.mount(el);
+    installPrompt.visible = true;
     await flush();
+    // 延後中：安裝提示沒畫出來，升級提示不能跟著消失
+    expect(el.querySelector(".install")).toBeNull();
+    expect(el.querySelector(".pass-levelup")?.textContent).toContain("Lv3");
+    deferred.value = false;
+    await flush();
+    expect(el.querySelector(".install")).not.toBeNull();
     expect(el.querySelector(".pass-levelup")).toBeNull();
     installPrompt.visible = false;
     await flush();

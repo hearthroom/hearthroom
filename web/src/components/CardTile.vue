@@ -452,8 +452,8 @@ a.tag:hover { background: var(--accent-soft); color: var(--accent-text); }
 .card__author { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 省略號要加在名字文字那一層（CommunityName 外層是 flex，自己不會出現「…」） */
 .card__author > :deep(span:first-child) { overflow: hidden; text-overflow: ellipsis; }
-/* 窄卡片（手機兩欄）放不下稱號牌：牌子不縮，名字會被擠到只剩一兩個字，所以窄時只留名字 */
-@container (max-width: 220px) { .card__author :deep(.community-tag) { display: none; } }
+/* 窄卡片（手機兩欄，內文約 155–195px）放不下稱號牌；桌機 1280 的卡片內文 220px 放得下：牌子不縮，名字會被擠到只剩一兩個字，所以窄時只留名字 */
+@container (max-width: 200px) { .card__author :deep(.community-tag) { display: none; } }
 /* 立繪右下角的更新時間：半透明深底白字，任何立繪上都讀得到 */
 .card__updated {
   flex: none; margin-left: auto;

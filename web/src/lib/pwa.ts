@@ -103,6 +103,8 @@ export function readDismissCount(store: Storage | null): number {
 export const installPrompt = reactive({
   /** 提示卡要不要畫出來。 */
   visible: false,
+  /** 提示卡此刻真的畫在畫面上（visible 之外還要過延後、導覽、桌寵說話）。由 InstallToast 回報，同樣貼底的升級提示看它讓位。 */
+  onScreen: false,
   /** "native"＝有原生安裝框可以按；"ios"／"menu"＝只能給步驟（Safari 的分享／瀏覽器選單）。 */
   kind: "native" as "native" | "ios" | "menu",
   /** 安裝入口要不要顯示：有原生安裝框、或是 iOS Safari，且不在已安裝的視窗裡。指的是目前的 target。 */
