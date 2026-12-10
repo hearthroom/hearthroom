@@ -119,7 +119,7 @@ describe("通行證頁", () => {
     expect(el.querySelector<HTMLAnchorElement>('[data-buy="basic"]')!.href).toContain("pass_xmas2026_basic");
     // 數字照 Harbor 回的表：免費排總和
     expect(text()).toContain("5,000 credits over 10 levels");
-    expect(text()).toContain("2 more stars to Lv4");
+    expect(text()).toContain("2 more stars to Lv.4");
     expect(el.querySelector("[data-wall-capped]")).toBeNull();
     // 標準玩家才有的升級鈕不出現（Harbor 說 needs_basic）
     expect(el.querySelector('[data-buy="upgrade"]')).toBeNull();
@@ -144,7 +144,7 @@ describe("通行證頁", () => {
     expect(el.querySelector("[data-buy]")).toBeNull();
     expect(el.querySelector('[data-blocked="basic"]')?.textContent).toBe("Not on sale right now");
     expect(el.querySelector('[data-blocked="plus"]')?.textContent).toBe("Not on sale right now");
-    for (const [why, copy] of [["owned", "Purchased"], ["needs_basic", "Buy Standard first"], ["upgrade_instead", "You have Standard: upgrade to Premium instead"]]) expect(i18n.global.t(`pass.blocked.${why}`)).toBe(copy);
+    for (const [why, copy] of [["owned", "Purchased"], ["needs_basic", "Buy Standard first"], ["upgrade_instead", "You have Standard, so just pay the difference to upgrade"]]) expect(i18n.global.t(`pass.blocked.${why}`)).toBe(copy);
     for (const l of ["zh-Hant", "zh-Hans", "ja", "ko"]) {
       await applyLocale(l as Parameters<typeof applyLocale>[0]);
       for (const k of ["pass.blocked.not_on_sale", "pass.blocked.owned", "pass.blocked.needs_basic", "pass.blocked.upgrade_instead", "pass.projectedLate"]) expect(i18n.global.te(k), `${l} ${k}`).toBe(true);
@@ -219,7 +219,7 @@ describe("通行證頁", () => {
   it("加倍日顯示 ×2", async () => {
     reply = () => json({ pass: passOf("free", 3, { doubleToday: true }), owned: [] });
     await mount();
-    expect(text()).toContain("Stars count ×2 today");
+    expect(text()).toContain("Double stars today");
   });
 
   it("星星在領取任務獎勵時才算，寫出停止累積的時間", async () => {
@@ -374,7 +374,7 @@ describe("升級提示", () => {
     app.mount(el);
     await flush();
     const notice = el.querySelector(".pass-levelup")!;
-    expect(notice.textContent).toContain("Lv3");
+    expect(notice.textContent).toContain("Lv.3");
     expect(notice.classList.contains("pass-levelup--anim")).toBe(false);
     markLevelSeen();
     await flush();
@@ -395,14 +395,14 @@ describe("升級提示", () => {
     await flush();
     // 延後中：安裝提示沒畫出來，升級提示不能跟著消失
     expect(el.querySelector(".install")).toBeNull();
-    expect(el.querySelector(".pass-levelup")?.textContent).toContain("Lv3");
+    expect(el.querySelector(".pass-levelup")?.textContent).toContain("Lv.3");
     deferred.value = false;
     await flush();
     expect(el.querySelector(".install")).not.toBeNull();
     expect(el.querySelector(".pass-levelup")).toBeNull();
     installPrompt.visible = false;
     await flush();
-    expect(el.querySelector(".pass-levelup")?.textContent).toContain("Lv3");
+    expect(el.querySelector(".pass-levelup")?.textContent).toContain("Lv.3");
   });
 });
 

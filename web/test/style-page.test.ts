@@ -83,11 +83,11 @@ describe("外觀頁", () => {
     await flush();
     const ruby = tile("frame_xmas_ruby_a")!;
     expect(ruby.getAttribute("aria-disabled")).toBe("true");
-    expect(ruby.textContent).toContain("Premium Lv8");
+    expect(ruby.textContent).toContain("Premium Lv.8");
     // 鎖著的也畫出戴上的樣子
     expect(ruby.querySelector(".community-avatar__frame")?.getAttribute("src")).toBe("/cosmetics/xmas2026/frame_xmas_ruby_a.webp");
     expect(tile("frame_xmas_crystal_a")!.textContent).toContain(i18n.global.t("appearance.xmas.lock.rank"));
-    expect(tile("frame_xmas_holly")!.textContent).toContain("Standard Lv8");
+    expect(tile("frame_xmas_holly")!.textContent).toContain("Standard Lv.8");
     // 贊助：沒有在 Discord 助力就鎖著
     expect(tile("hearth")!.getAttribute("aria-disabled")).toBe("true");
     expect(tile("hearth")!.textContent).toContain(i18n.global.t("appearance.xmas.lock.sponsor"));
@@ -165,7 +165,7 @@ describe("外觀頁", () => {
     await flush();
     expect(tile("theme_xmas_red")!.getAttribute("aria-disabled")).toBe("true");
     // 鎖住的寫法跟通行證頁的排名同名：免費／標準／高級
-    expect(tile("theme_xmas_red")!.textContent).toContain("Free Lv1");
+    expect(tile("theme_xmas_red")!.textContent).toContain("Free Lv.1");
     expect(tile("theme_xmas_red")!.querySelector<HTMLElement>(".cos-tile__theme")!.style.backgroundImage).toContain("/skins/xmas/red/kv.webp");
     tile("theme_xmas_night")!.click();
     await flush();
@@ -232,7 +232,7 @@ describe("外觀頁", () => {
     const red = tile("theme_xmas_red_a")!;
     expect(red.getAttribute("aria-disabled")).toBeNull();
     expect(red.textContent).toContain(i18n.global.t("style.trial"));
-    expect(red.textContent).not.toContain("Premium Lv1");
+    expect(red.textContent).not.toContain("Premium Lv.1");
     red.click();
     await flush();
     expect(patches).toHaveLength(0);
