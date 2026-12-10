@@ -23,11 +23,13 @@ async function setup() {
 it('editing a pending update retires its review, preserves A, and a fresh review promotes B',async()=>{
  const f=await setup();const a=await f.submit();await f.approve();
  f.draft.names.en='B';const b=await f.submit(true);const old=await f.pending();
+ f.draft.roleId='other-draft';const unrelated=await f.submit();f.draft.roleId='draft';
  const oldReviewer=await makeAdultReviewer(9959004);
  await claim(env.DB,old.id,oldReviewer,Date.now());
  expect(await beginHostedEdit(env.DB,f.memberId,'draft',Date.now())).toEqual({resubmit:true,...ratingBody(true)});
  expect((await hostingDecision(env.DB,a.versionId)).status).toBe('approved');
  expect((await hostingDecision(env.DB,b.versionId)).status).toBe('superseded');
+ expect((await hostingDecision(env.DB,unrelated.versionId)).status).toBe('pending');
  await expect(stamp(env.DB,{submissionId:old.id,memberId:oldReviewer,verdict:'approve',note:'',now:Date.now()})).rejects.toThrow('already decided');
  expect(await env.DB.prepare('SELECT 1 FROM review_snapshots WHERE submission_id=?').bind(old.id).first()).toBeNull();
  // A failed or interrupted save can resume without losing the re-review obligation.
@@ -40,6 +42,54 @@ it('editing a pending update retires its review, preserves A, and a fresh review
  expect((await env.DB.prepare('SELECT search_name FROM cards WHERE id=?').bind(card.id).first<{search_name:string}>())?.search_name).toContain('b revised');
  expect((await getCard(env.DB,a.hostedRevisionId,'arkolink'))?.approved_version_id).toBe(next.versionId);
  expect((await hostingDecision(env.DB,a.versionId)).status).toBe('approved');
+});
+
+it('limits the pending-review UPDATE to the edited work at representative D1 volume', async () => {
+ const f = await setup();
+ await f.submit();
+ f.draft.roleId = 'other-draft';
+ const unrelated = await f.submit();
+ f.draft.roleId = 'draft';
+ await env.DB.prepare(`WITH RECURSIVE fixture(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM fixture WHERE n<5808)
+   INSERT INTO hosting_versions(version_id,work_id,member_id,operation_id,source_role_id,provider,state,created_at)
+   SELECT 'other-v-'||n,'other-w-'||n,'other-member-'||(n%2100),'other-op-'||n,'other-r-'||n,'arkolink','approved',0 FROM fixture`).run();
+ await env.DB.prepare('ANALYZE').run();
+
+ let update: { sql: string; values: unknown[]; statement: D1PreparedStatement } | undefined;
+ const samples: { reads: number; writes: number }[] = [];
+ const db = new Proxy(env.DB, { get(target, key) {
+  if (key === 'prepare') return (sql: string) => {
+   const prepared = target.prepare(sql);
+   if (!sql.startsWith("UPDATE review_submissions SET status='superseded'")) return prepared;
+   return { bind(...values: unknown[]) {
+    const statement = prepared.bind(...values);
+    update = { sql, values, statement };
+    return statement;
+   } };
+  };
+  if (key === 'batch') return async (statements: D1PreparedStatement[]) => {
+   const results = await target.batch(statements);
+   const result = results.find((_result, i) => statements[i] === update?.statement);
+   if (result) samples.push({ reads: result.meta.rows_read, writes: result.meta.rows_written });
+   return results;
+  };
+  const value = Reflect.get(target, key);
+  return typeof value === 'function' ? value.bind(target) : value;
+ } });
+
+ expect(await beginHostedEdit(db, f.memberId, 'draft', Date.now())).toMatchObject({ resubmit: true });
+ expect(await beginHostedEdit(db, f.memberId, 'draft', Date.now())).toMatchObject({ resubmit: true });
+ const { sql, values } = update!;
+ const plan = (await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...values).all<{ detail: string }>())
+  .results.map(row => row.detail);
+ console.log('Hosted edit UPDATE rows and plan', samples, plan);
+ expect(samples).toHaveLength(2);
+ expect(samples[0].writes).toBeGreaterThan(0);
+ expect(samples[0].reads).toBeLessThan(100);
+ expect(samples[1].writes).toBe(0);
+ expect(samples[1].reads).toBeLessThan(20);
+ expect((await hostingDecision(env.DB, unrelated.versionId)).status).toBe('pending');
+ expect(plan).toContain('SEARCH hosting_versions USING COVERING INDEX idx_hosting_versions_work_submission (work_id=?)');
 });
 // 過審那一版的內容版本記在卡上（0052）：「我的卡片」拿它跟草稿現在的比，看得出作者改了沒送審。
 // 新版還在審時不動，新版過審才換成新那一版的。
