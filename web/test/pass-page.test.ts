@@ -10,6 +10,7 @@ import { i18n, applyLocale } from "../src/lib/i18n";
 import { setOwned, setXmasMode } from "../src/lib/appearance";
 import { levelUp, loadPass, markLevelSeen, SYNC_RETRY } from "../src/lib/pass";
 import { ledgerParts } from "../src/lib/ledger-parts";
+import { installPrompt } from "../src/lib/pwa";
 import PassPage from "../src/pages/PassPage.vue";
 import PassLevelUp from "../src/components/pass/PassLevelUp.vue";
 import PassEntry from "../src/components/pass/PassEntry.vue";
@@ -377,6 +378,23 @@ describe("升級提示", () => {
     markLevelSeen();
     await flush();
     expect(el.querySelector(".pass-levelup")).toBeNull();
+  });
+
+  it("「加到主畫面」提示在畫面上時，升級提示先等它收起（兩張都貼底，會疊在一起）", async () => {
+    await loadPass("t", "8");
+    expect(levelUp.value).toBe(3);
+    el = document.createElement("div");
+    document.body.append(el);
+    router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:pathMatch(.*)*", component: { template: "<p />" } }] });
+    await router.push("/");
+    installPrompt.visible = true;
+    app = createApp(PassLevelUp).use(router).use(i18n);
+    app.mount(el);
+    await flush();
+    expect(el.querySelector(".pass-levelup")).toBeNull();
+    installPrompt.visible = false;
+    await flush();
+    expect(el.querySelector(".pass-levelup")?.textContent).toContain("Lv3");
   });
 });
 

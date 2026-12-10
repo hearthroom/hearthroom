@@ -360,8 +360,9 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
 .pass-owned__motion { display: block; color: var(--accent-text); font-size: 11px; }
 .pass-owned img { width: 32px; height: 32px; flex: none; border-radius: var(--r-sm); object-fit: cover; }
 .pass-people { list-style: none; display: grid; gap: var(--s-2); margin: 0; padding: 0; font-size: 13px; }
-.pass-people li { display: flex; flex-wrap: wrap; align-items: center; gap: 2px var(--s-2); min-width: 0; }
+/* 名字一列、時間靠右，拿到什麼固定在第二列：有沒有稱號牌，每列高度都一樣 */
+.pass-people li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px var(--s-2); min-width: 0; }
 .pass-people__who { display: inline-flex; align-items: center; gap: var(--s-2); min-width: 0; color: var(--text); text-decoration: none; }
-.pass-people__what { color: var(--text-2); }
-.pass-people time { margin-left: auto; }
+.pass-people__what { grid-column: 1 / -1; grid-row: 2; color: var(--text-2); }
+.pass-people time { grid-column: 2; grid-row: 1; }
 </style>

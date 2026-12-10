@@ -2,11 +2,13 @@
 /**
  * 通行證升級提示：回到首頁或通行證頁時，上次看過之後升了級就出現一次。對話頁不出現（App 只在這兩頁掛它）。
  * 禮盒彈一下、星星閃一下；要求減少動態的人看到的是同樣內容的靜態提示。
+ * 「加到主畫面」提示也貼在底部，它在畫面上時這張先等它收起；z-index 49 壓過看板娘（45–48）、讓給一般提示（90）。
  */
 import { computed } from "vue";
 import { useRoute } from "vue-router";
 import { levelUp, markLevelSeen } from "@/lib/pass";
 import { useLocalePath } from "@/lib/use-locale";
+import { installPrompt } from "@/lib/pwa";
 
 const route = useRoute();
 const { lp } = useLocalePath();
@@ -15,7 +17,7 @@ const onPass = computed(() => route.path === lp("/pass"));
 </script>
 
 <template>
-  <div v-if="levelUp" class="pass-levelup panel" :class="{ 'pass-levelup--anim': !still }" role="status">
+  <div v-if="levelUp && !installPrompt.visible" class="pass-levelup panel" :class="{ 'pass-levelup--anim': !still }" role="status">
     <img class="pass-levelup__art" src="/skins/xmas/gift.webp" alt="" width="56" height="52" decoding="async" />
     <div class="pass-levelup__body">
       <p class="pass-levelup__title">{{ $t("pass.levelUp.title", { n: levelUp }) }}</p>
@@ -30,7 +32,7 @@ const onPass = computed(() => route.path === lp("/pass"));
 
 <style scoped>
 .pass-levelup {
-  position: fixed; left: 50%; bottom: calc(var(--s-5) + env(safe-area-inset-bottom, 0px)); z-index: 40; transform: translateX(-50%);
+  position: fixed; left: 50%; bottom: calc(var(--s-5) + env(safe-area-inset-bottom, 0px)); z-index: 49; transform: translateX(-50%);
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); width: min(460px, calc(100% - 2 * var(--s-3)));
   padding: var(--s-3) var(--s-4); box-shadow: var(--shadow-md);
 }
