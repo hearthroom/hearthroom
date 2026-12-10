@@ -392,8 +392,11 @@ export class SukiPet {
       }
     }, () => undefined);
     let last = performance.now();
+    // 設定集「桌寵」：手機鎖 30fps（物理與參數照實際經過的時間算，只是少畫一半）
+    const minGap = this.opts.mobile ? 1000 / 30 - 4 : 0;
     const loop = (now: number) => {
       if (this.stopped) return;
+      if (now - last < minGap) { requestAnimationFrame(loop); return; }
       const dt = Math.min(0.05, (now - last) / 1000); last = now;
       if (!document.hidden) this.frame(dt, now);
       requestAnimationFrame(loop);

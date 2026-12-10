@@ -5,13 +5,14 @@
  */
 import {computed} from 'vue';
 import {animatedItem} from '@/lib/community-appearance';
+import {vPauseOffscreen} from '@/lib/pause-offscreen';
 import {cosmetic} from '../../../shared/cosmetics';
 const props=defineProps<{item?:string}>();
 const art=computed(()=>{const c=cosmetic(props.item);return c?.slot==='banner'?c.asset:'';});
 const moves=computed(()=>animatedItem(props.item));
 </script>
 <template>
- <div v-if="art" class="cosmetic-banner" :class="{'cosmetic-banner--anim':moves,'cosmetic-banner--stars':moves&&item==='banner_xmas_goldsatin_a'}" aria-hidden="true">
+ <div v-if="art" v-pause-offscreen="moves" class="cosmetic-banner" :class="{'cosmetic-banner--anim':moves,'cosmetic-banner--stars':moves&&item==='banner_xmas_goldsatin_a'}" aria-hidden="true">
   <img :src="art" alt="" class="cosmetic-banner__art" decoding="async" />
   <span v-if="moves" class="cosmetic-banner__fall" />
  </div>

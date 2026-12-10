@@ -8,7 +8,7 @@ import { onBeforeUnmount, onMounted, ref } from "vue";
 import { useAppearance, type Skin } from "@/lib/appearance";
 import { SKIN_BULBS } from "@/lib/skin-bulbs";
 
-type Glow = HTMLCanvasElement;
+type Glow = HTMLCanvasElement | ImageBitmap;
 const FXCFG: Record<Skin, { snow: number; bulbs: string[]; paper: string[]; bokeh: [string, string] }> = {
   red: { snow: 0.85, bulbs: ["gold", "red", "green", "gold", "blue", "white"], paper: ["#f4dfae", "#e23b4e", "#2fa866", "#ffffff", "#d6ae66"], bokeh: ["gold", "rose"] },
   night: { snow: 1.25, bulbs: ["white", "ice", "gold", "ice", "white", "blue"], paper: ["#e8c98a", "#9fc4ff", "#ffffff", "#5b8cff", "#f4dfae"], bokeh: ["ice", "gold"] },
@@ -39,6 +39,15 @@ function sprites() {
   const arm = (rot: number, len: number, th: number) => { x.save(); x.translate(64, 64); x.rotate(rot); x.scale(len, th); x.drawImage(GLOW.white, -64, -64, 128, 128); x.restore(); };
   arm(0, 1, 0.07); arm(Math.PI / 2, 1, 0.07); arm(Math.PI / 4, 0.5, 0.05); arm(-Math.PI / 4, 0.5, 0.05); arm(0, 0.3, 0.3);
 }
+/** 貼圖轉成 ImageBitmap：畫的時候不用每次從 canvas 取像素（低階手機上 drawImage 是最大宗） */
+async function bitmaps() {
+  if (typeof createImageBitmap !== "function") return;
+  const keys = Object.keys(GLOW);
+  const [snow, near, star, ...rest] = await Promise.all([SP_SNOW, SP_NEAR, SP_STAR, ...keys.map((k) => GLOW[k])].map((c) => createImageBitmap(c)));
+  SP_SNOW = snow; SP_NEAR = near; SP_STAR = star; keys.forEach((k, i) => { GLOW[k] = rest[i]; });
+  // 光斑記著舊的貼圖，重撒一次
+  seeded = null;
+}
 /** 四種真實冰晶，一條 4×1 */
 const flakeImg = new Image();
 
@@ -66,7 +75,7 @@ function reseed() {
   cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
   const cfg = skin.value && FXCFG[skin.value];
   if (!cfg) { flakes = []; bokeh = []; return; }
-  flakes = Array.from({ length: Math.min(380, Math.round((W * H / 4000) * cfg.snow)) }, () => mkFlake(true));
+  flakes = Array.from({ length: Math.min(380, Math.round((W * H / 4000) * cfg.snow * density)) }, () => mkFlake(true));
   bokeh = Array.from({ length: W < 700 ? 6 : 14 }, (_, i) => ({ x: Math.random() * W, y: Math.random() * H, r: 40 + Math.random() * 80, a: 0.05 + Math.random() * 0.08, vx: (Math.random() - 0.5) * 10, vy: -(4 + Math.random() * 10), ph: Math.random() * 6.28, sp: GLOW[cfg.bokeh[i % 2]] }));
 }
 function paper(x: number, y: number, vx: number, vy: number, ttl: number, i: number, pal: string[]): Part {
@@ -100,9 +109,19 @@ function bulbV(mode: number, i: number, px: number, t: number, h: number) {
   if (mode === 2) { const a = 0.5 + 0.5 * Math.sin(t * 4.2 + i * Math.PI); return a * a; }
   return 0.5 + 0.5 * Math.sin(t * 2.6);
 }
-function drawGarland(el: HTMLElement, t: number, s: Skin) {
-  const cv = el.querySelector("canvas"); if (!cv || el.offsetParent === null) return;
-  const cw = el.clientWidth, ch = el.clientHeight; if (!cw || !ch) return;
+/** 花環：尺寸與是否在畫面上交給觀察者記著，每格不去讀版面（每格讀會逼瀏覽器重排） */
+const garlands = new Map<HTMLElement, { cv: HTMLCanvasElement; cw: number; ch: number; on: boolean }>();
+let sizeObs: ResizeObserver | null = null, viewObs: IntersectionObserver | null = null, garlandScan = -Infinity;
+function scanGarlands(now: number) {
+  if (now - garlandScan < 1000) return; garlandScan = now;
+  for (const el of garlands.keys()) if (!el.isConnected) { sizeObs?.unobserve(el); viewObs?.unobserve(el); garlands.delete(el); }
+  for (const el of document.querySelectorAll<HTMLElement>(".skin-garland")) {
+    const cv = el.querySelector("canvas"); if (!cv || garlands.has(el)) continue;
+    garlands.set(el, { cv, cw: el.clientWidth, ch: el.clientHeight, on: false }); sizeObs?.observe(el); viewObs?.observe(el);
+  }
+}
+function drawGarland(gl: { cv: HTMLCanvasElement; cw: number; ch: number; on: boolean }, t: number, s: Skin) {
+  const { cv, cw, ch } = gl; if (!gl.on || !cw || !ch) return;
   if (cv.width !== Math.round(cw * DPR) || cv.height !== Math.round(ch * DPR)) { cv.width = Math.round(cw * DPR); cv.height = Math.round(ch * DPR); }
   const g = cv.getContext("2d")!; g.setTransform(DPR, 0, 0, DPR, 0, 0); g.clearRect(0, 0, cw, ch); g.globalCompositeOperation = "lighter";
   const tile = SKIN_BULBS[s], pal = FXCFG[s].bulbs, tw = (ch * tile.w) / tile.h;
@@ -119,8 +138,18 @@ function drawGarland(el: HTMLElement, t: number, s: Skin) {
 }
 
 let raf = 0, last = 0, seeded: Skin | null = null;
+/** 手機（粗指標或窄螢幕）跑 30 fps：雪與彩燈看不出差別，主執行緒省一半 */
+let minGap = 0;
+/** 雪量倍率：低階裝置一開始就減半；每格畫太久（平均超過 6ms）再減半，最少到 1/4 */
+let density = 1, cost = 0;
+function budget(ms: number) {
+  cost = cost * 0.95 + ms * 0.05;
+  if (cost > 6 && density > 0.25) { density /= 2; cost = 0; seeded = null; }
+}
 function frame(now: number) {
   raf = requestAnimationFrame(frame);
+  if (now - last < minGap) return;
+  const t0 = performance.now();
   const dt = Math.min(0.05, (now - last) / 1000), t = now / 1000; last = now;
   const s = skin.value, c = canvas.value?.getContext("2d");
   if (!s || !c) return;
@@ -180,14 +209,22 @@ function frame(now: number) {
     const R = r.r * 0.9 * (0.4 + e); c.globalAlpha = (1 - k) * (1 - k) * 0.8; c.drawImage(GLOW.white, r.x - R, r.y - R, R * 2, R * 2);
   }
   c.globalAlpha = 1; c.globalCompositeOperation = "source-over";
-  for (const el of document.querySelectorAll<HTMLElement>(".skin-garland")) drawGarland(el, t, s);
+  scanGarlands(now);
+  for (const gl of garlands.values()) drawGarland(gl, t, s);
+  budget(performance.now() - t0);
 }
 
 onMounted(() => {
   // 無 2D canvas（停用硬體加速或測試環境）時直接不畫
   if (!document.createElement("canvas").getContext("2d")) return;
   sprites();
+  void bitmaps().catch(() => undefined);
   flakeImg.src = "/skins/xmas/flakes.webp";
+  minGap = matchMedia("(pointer: coarse)").matches || innerWidth < 700 ? 1000 / 30 - 4 : 0;
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  density = (navigator.hardwareConcurrency || 8) <= 4 || (nav.deviceMemory ?? 8) <= 4 ? 0.5 : 1;
+  if (typeof ResizeObserver === "function") sizeObs = new ResizeObserver((es) => { for (const e of es) { const g = garlands.get(e.target as HTMLElement); if (g) { g.cw = (e.target as HTMLElement).clientWidth; g.ch = (e.target as HTMLElement).clientHeight; } } });
+  if (typeof IntersectionObserver === "function") viewObs = new IntersectionObserver((es) => { for (const e of es) { const g = garlands.get(e.target as HTMLElement); if (g) g.on = e.isIntersecting; } });
   last = performance.now();
   reseed();
   addEventListener("resize", reseed);
@@ -199,6 +236,7 @@ onBeforeUnmount(() => {
   removeEventListener("resize", reseed);
   removeEventListener("skin:burst", burst);
   timers.forEach(clearTimeout); timers.clear();
+  sizeObs?.disconnect(); viewObs?.disconnect(); sizeObs = viewObs = null; garlands.clear(); garlandScan = -Infinity;
   parts = []; rings = []; glints = []; meteor = null; seeded = null;
 });
 </script>

@@ -431,3 +431,6 @@ body:has(.header [role="menu"]) .suki-pet { opacity: 0; pointer-events: none; }
   body::before, .ghost::after { animation: none !important; }
 }
 
+
+/* v-pause-offscreen（lib/pause-offscreen.ts）：捲出畫面的裝飾動畫暫停 */
+.is-offscreen, .is-offscreen * { animation-play-state: paused !important; }

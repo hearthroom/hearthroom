@@ -2,6 +2,7 @@
 import {computed} from 'vue';
 import OfficialBadge from './OfficialBadge.vue';
 import CommunityIcon from './CommunityIcon.vue';
+import {vPauseOffscreen} from '@/lib/pause-offscreen';
 import {usePublicAppearance,animatedItem,type EffectiveAppearance} from '@/lib/community-appearance';
 import {cosmetic} from '../../../shared/cosmetics';
 import type {BadgeIcon} from '../../../shared/community-badges';
@@ -15,7 +16,7 @@ const badge=computed(()=>props.supporter??identity.value?.badges.includes('serve
 const TAG_ICONS:Record<string,BadgeIcon>={tag_xmas_season:'xmas-1',tag_xmas_star:'xmas-3',tag_xmas_pick:'xmas-pick'};
 const tag=computed(()=>{const item=cosmetic(visual.value?.tag);return item?.slot==='tag'?item:undefined;});
 </script>
-<template><span class="community-name"><span :class="['community-name--'+style,{'community-name--anim':moves}]">{{ name }}</span><span v-if="tag" class="community-tag" :class="'community-tag--'+tag.rarity"><CommunityIcon :name="TAG_ICONS[tag.key]??'star'" />{{ $t('cosmetics.tag.'+tag.key) }}</span><span v-if="badge" class="community-name__supporter" :aria-label="$t('community.badges.server_booster')" :title="$t('community.badges.server_booster')" role="img"><CommunityIcon name="flame" /></span><OfficialBadge v-if="official === true" /></span></template>
+<template><span class="community-name"><span v-pause-offscreen="moves" :class="['community-name--'+style,{'community-name--anim':moves}]">{{ name }}</span><span v-if="tag" class="community-tag" :class="'community-tag--'+tag.rarity"><CommunityIcon :name="TAG_ICONS[tag.key]??'star'" />{{ $t('cosmetics.tag.'+tag.key) }}</span><span v-if="badge" class="community-name__supporter" :aria-label="$t('community.badges.server_booster')" :title="$t('community.badges.server_booster')" role="img"><CommunityIcon name="flame" /></span><OfficialBadge v-if="official === true" /></span></template>
 <style scoped>
 .community-name{display:inline-flex;align-items:center;gap:var(--s-1);max-width:100%;min-width:0;vertical-align:baseline}
 .community-name>span:first-child{min-width:0;overflow-wrap:anywhere}

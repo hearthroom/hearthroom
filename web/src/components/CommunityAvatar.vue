@@ -2,6 +2,7 @@
 import {computed,ref,watch} from 'vue';
 import {usePublicAppearance,animatedItem,type EffectiveAppearance} from '@/lib/community-appearance';
 import {hueFrom} from '@/lib/format';
+import {vPauseOffscreen} from '@/lib/pause-offscreen';
 import {cosmetic} from '../../../shared/cosmetics';
 const props=defineProps<{handle?:string;src?:string|null;name?:string;appearance?:EffectiveAppearance|null}>();
 const identity=usePublicAppearance(()=>props.appearance===undefined?props.handle:undefined);
@@ -19,7 +20,7 @@ const frameMoves=computed(()=>animatedItem(frameKey.value));
 const avatarMoves=computed(()=>!!drawn.value&&source.value===drawn.value&&animatedItem(visual.value?.avatar));
 </script>
 <template>
- <span class="community-avatar" :class="{'community-avatar--hearth':frameKey==='hearth','community-avatar--anim':frameMoves||avatarMoves}">
+ <span v-pause-offscreen="frameMoves||avatarMoves" class="community-avatar" :class="{'community-avatar--hearth':frameKey==='hearth','community-avatar--anim':frameMoves||avatarMoves}">
   <img v-if="source" :src="source" alt="" class="community-avatar__image" @error="failed.push(source)" />
   <span v-else class="community-avatar__initial mono" :style="{'--h':hueFrom(name||'?')}" aria-hidden="true">{{ [...(name||'?')][0] }}</span>
   <span v-if="avatarMoves" class="community-avatar__snow" aria-hidden="true" />

@@ -376,11 +376,12 @@ const clicked = (slug: string) => track("cta", { detail: "carousel", subject: sl
 .carousel__dot { position: relative; width: 36px; height: 24px; padding: 0; display: grid; place-items: center; border: 0; background: transparent; cursor: pointer; }
 .carousel__dot::before { content: ""; width: 28px; height: 4px; border-radius: var(--r-pill); background: var(--border-strong); transition: background var(--dur) var(--ease); }
 .carousel__dot:hover::before { background: var(--text-3); }
-.carousel__bar { position: absolute; top: 50%; left: 4px; width: 0; height: 4px; border-radius: var(--r-pill); background: var(--accent); transform: translateY(-50%); pointer-events: none; }
-.carousel__dot--seen .carousel__bar, .carousel__dot--on .carousel__bar { width: 28px; }
+/* 進度條動 transform 不動 width：交給合成器，每格不必重排版面 */
+.carousel__bar { position: absolute; top: 50%; left: 4px; width: 28px; height: 4px; border-radius: var(--r-pill); background: var(--accent); transform: translateY(-50%) scaleX(0); transform-origin: left center; pointer-events: none; }
+.carousel__dot--seen .carousel__bar, .carousel__dot--on .carousel__bar { transform: translateY(-50%) scaleX(1); }
 .carousel__dots--auto .carousel__dot--on .carousel__bar { animation: carousel-fill 7s linear forwards; }
 .carousel__dots--paused .carousel__dot--on .carousel__bar { animation-play-state: paused; }
-@keyframes carousel-fill { from { width: 0; } to { width: 28px; } }
+@keyframes carousel-fill { from { transform: translateY(-50%) scaleX(0); } to { transform: translateY(-50%) scaleX(1); } }
 
 /* 手機：跟蘇綺面板同一個斷點。字縮一階，左右鍵收起來（用滑的） */
 @media (prefers-reduced-motion: reduce) { .carousel__dots--auto .carousel__dot--on .carousel__bar { animation: none; } }
