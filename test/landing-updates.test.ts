@@ -1,0 +1,55 @@
+import { SELF } from "cloudflare:test";
+import { afterEach, expect, it } from "vitest";
+import { UPDATES } from "../src/generated/updates";
+import { allAges } from "../src/landing-updates";
+import { restoreUpdates } from "../src/updates";
+import { LANDING_UPDATE_LIMIT, LANDING_UPDATE_TERMS } from "../shared/landing-updates";
+import { UPDATE_LOCALES } from "../shared/updates";
+import { resetDb } from "./helpers";
+
+afterEach(async () => {
+  restoreUpdates();
+  await resetDb();
+});
+
+type Item = { id: string; title: string; body: string | null; liveAt: number };
+const fetchItems = async (locale: string) => {
+  const res = await SELF.fetch(`https://x/v1/landing/updates?locale=${locale}`);
+  expect(res.status).toBe(200);
+  expect(res.headers.get("Cache-Control")).toBe("public, max-age=300");
+  return ((await res.json()) as { items: Item[] }).items;
+};
+
+it("lists the site's own updates newest first, in every language, without a single all-ages word out of place", async () => {
+  for (const locale of UPDATE_LOCALES) {
+    const items = await fetchItems(locale);
+    expect(items.length).toBeGreaterThan(0);
+    expect(items.length).toBeLessThanOrEqual(LANDING_UPDATE_LIMIT);
+    expect(items.map((i) => i.liveAt)).toEqual([...items.map((i) => i.liveAt)].sort((a, b) => b - a));
+    for (const item of items) {
+      const text = `${item.title}\n${item.body ?? ""}`.toLowerCase();
+      for (const term of LANDING_UPDATE_TERMS) expect(text, `${locale} ${item.id}`).not.toContain(term.toLowerCase());
+    }
+  }
+});
+
+it("drops an update everywhere when any of its languages mentions an excluded word", () => {
+  const entry = (id: string) => UPDATES.find((e) => e.id === id)!;
+  // 韓文標題只寫 R18，其他語言才寫成人內容：照樣整則不出
+  expect(allAges(entry("2026-12-07-adult-requires-login"))).toBe(false);
+  expect(allAges(entry("2026-10-02-home-phone-layout"))).toBe(false);
+  // 只有日文、韓文寫到分級的那則
+  expect(allAges(entry("2026-11-05-unlisted-no-rating"))).toBe(false);
+  // 清單刻意不收的詞不會誤殺：「累計成年度積分」、韓文的徽章等級
+  expect(allAges(entry("2026-11-08-badge-rarity"))).toBe(true);
+  expect(allAges({ title: { ...entry("2026-11-08-badge-rarity").title, "zh-Hant": "榜單名次現在會累計成年度積分" }, body: null })).toBe(true);
+});
+
+it("leaves out fixes, drafts and author-only notes", async () => {
+  for (const { id } of await fetchItems("ko")) {
+    const entry = UPDATES.find((e) => e.id === id)!;
+    expect(entry.draft).toBe(false);
+    expect(entry.audience).toBe("everyone");
+    expect(entry.tier).not.toBe("fix");
+  }
+});

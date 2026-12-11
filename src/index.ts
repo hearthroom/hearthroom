@@ -25,6 +25,7 @@ import {allCardHonors} from './rank-honors';
 import {rankMaintenance,rankPaymentMaintenance,RANK_CRON,RANK_RETRY_CRON} from './rank-maintenance';
 import { BOARD_QUERY_KEYS, LANDING_AT_ROOT } from "../shared/landing-switch";
 import { landingPosts } from "./landing-posts";
+import { landingUpdates } from "./landing-updates";
 import { LANDING_EDGE_TTL, landingEdgeKey, landingShowcase, refreshLandingList } from "./landing";
 import {RANK_OUTAGES,RANK_DURATION,NOV_20_COMPENSATION_DEPLOYED_AT,nov20RankExtension,type RankOutage} from './rank-settlement';
 import {badgeStatsMaintenance} from './badge-stats';
@@ -78,7 +79,7 @@ import {publicPosition,publicCandidates,publicCandidatePage,parsePublicCandidate
 import { sukiRoutes, sukiRecall } from "./suki";
 import { rewardRoutes } from "./rewards";
 import { rewardEventRoutes, reportComment as reportRewardComment, reportCommentRemoved, reportRating, rewardEventMaintenance, flushRewardEvents } from "./reward-events";
-import { maintainUpdates, updatesRoutes } from "./updates";
+import { maintainUpdates, updateLocale, updatesRoutes } from "./updates";
 import { hostGateway, hostingKey, submitHosted, hostingDecision, beginHostedEdit } from "./hosting";
 import { saveCommunityProfile, cleanAvatars } from "./community-profile";
 import { AVATAR_MAX_BYTES } from '../shared/avatar';
@@ -714,16 +715,22 @@ function refreshPublicBoard(c: PublicBoardContext, key: string): void {
 
 app.get("/v1/cards", c => publicBoard(c, boardRefreshEnvs.has(c.env) ? "refresh" : "normal"));
 
-/**
- * 介紹頁的卡牆（landing.ts）：月榜前段的全年齡卡，只給卡號、卡名、封面。
- * 結果在邊緣停留 LANDING_EDGE_TTL 秒：沒登入的訪客全都先打這一支，不能每次都到 D1。
- */
 /** 介紹頁的置頂文章（shared/landing-posts.ts）：清單空就回空陣列，前端整區不畫 */
 app.get("/v1/landing/posts", async (c) => {
   const items = await landingPosts(c.env.DB, c.req.query("locale") ?? "zh-Hant", Date.now());
   return c.json({ items }, 200, { "Cache-Control": "public, max-age=300" });
 });
 
+/** 介紹頁的更新日誌橫滑列（shared/landing-updates.ts）：已上線、對所有人、全年齡的新功能，最新在前 */
+app.get("/v1/landing/updates", async (c) => {
+  const items = await landingUpdates(c.env, updateLocale(c.req.query("locale")), Date.now());
+  return c.json({ items }, 200, { "Cache-Control": "public, max-age=300" });
+});
+
+/**
+ * 介紹頁的卡牆（landing.ts）：月榜與總榜交錯的全年齡卡，只給卡號、卡名、封面。
+ * 結果在邊緣停留 LANDING_EDGE_TTL 秒：沒登入的訪客全都先打這一支，不能每次都到 D1。
+ */
 app.get("/v1/landing/cards", async (c) => {
   const zone = parseZone(c.req.query("zone")) ?? "zh";
   const name = (ZONES as readonly string[]).includes(c.req.query("lang") ?? "") ? (c.req.query("lang") as Zone) : zone;
