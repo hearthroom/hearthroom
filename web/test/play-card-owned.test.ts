@@ -56,7 +56,7 @@ it('resumes the verified exact private revision after a gated community 404',asy
  owned.mockResolvedValue({conversationId:'conv',roleId:'old',canGenerate:true});
  card.mockRejectedValue(Object.assign(new Error('not found'),{status:404}));
  const result=await resolvePlayCard('100076','arkolink','en',false,undefined,{id:'conv',token:'t'});
- expect(result).toEqual({card:null,number:'100076',roleId:'old',resumeConversationId:'conv'});
+ expect(result).toEqual({card:null,number:'100076',roleId:'old',resumeConversationId:'conv',pointerRoleId:'old'});
  expect(result.readOnly).toBeUndefined();
 });
 it.each([false,undefined])('does not bypass a missing or denied community exact-play gate (%s)',async canResumeExact=>{

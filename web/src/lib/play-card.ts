@@ -18,21 +18,22 @@ async function resumeRead<T>(read: Promise<T>): Promise<T> {
 
 interface PlayCardResolved {
  card: Awaited<ReturnType<typeof fetchCard>> | null; number: string; roleId: string;
- conversationId?: string; resumeConversationId?: string; readOnly?: boolean; reason?: HistoryAccessReason; title?: string;
+ conversationId?: string; resumeConversationId?: string; pointerRoleId?: string; readOnly?: boolean; reason?: HistoryAccessReason; title?: string;
  /** 作者試玩：擁有權已由 copies() 驗過（lib/play-author）。 */
  authorSource?: true;
 }
 
 /** Public URLs identify the work; only the selected host's role ID reaches Stage. */
-export async function resolvePlayCard(id: string, provider: ProviderId, language: string, source = false, review?: { id: string; token: string }, resume?: { id: string; token: string; providerToken?: string }): Promise<PlayCardResolved> {
+export async function resolvePlayCard(id: string, provider: ProviderId, language: string, source = false, review?: { id: string; token: string }, resume?: { id: string; token: string; providerToken?: string; resumeFromRole?: string }): Promise<PlayCardResolved> {
   if (review) {
     const detail = await fetchReviewDetail(review.id, review.token);
     if (String(detail.card.id) !== id) throw new Error('review_card_mismatch');
     return { card: null, number: String(detail.card.id), roleId: detail.card.roleId };
   }
   // Verify the private pointer and actual Provider ownership before any public read.
-  const previous = resume ? await resumeRead(libraryRequest<{cardNumber:number;provider:ProviderId;roleId:string;canResumeExact?:boolean}>(
-    `conversations/${encodeURIComponent(resume.id)}?provider=${provider}`, resume.token)) : null;
+  const priorPointer = resume?.resumeFromRole ? `&resumeFromRole=${encodeURIComponent(resume.resumeFromRole)}` : '';
+  const previous = resume ? await resumeRead(libraryRequest<{cardNumber:number;provider:ProviderId;roleId:string;pointerRoleId?:string;canResumeExact?:boolean}>(
+    `conversations/${encodeURIComponent(resume.id)}?provider=${provider}${priorPointer}`, resume.token)) : null;
  let owned: OwnedHistory | null = null;
   if (previous && resume) {
     if ((String(previous.cardNumber) !== id && previous.roleId !== id) || providerFromAlias(previous.provider) !== provider) throw new Error('conversation_card_mismatch');
@@ -58,7 +59,8 @@ export async function resolvePlayCard(id: string, provider: ProviderId, language
     // community moderation/sync fence as well as Provider ownership: a generic
     // 404 alone must never revive a locally suspended work.
     if(previous?.canResumeExact===true&&owned?.canGenerate&&(error as {status?:unknown})?.status===404)
-      return {card:null,number:String(previous.cardNumber??previous.roleId),roleId:previous.roleId,resumeConversationId:owned.conversationId};
+      return {card:null,number:String(previous.cardNumber??previous.roleId),roleId:previous.roleId,
+        resumeConversationId:owned.conversationId,pointerRoleId:previous.pointerRoleId ?? previous.roleId};
     throw error;
   }
   const number = String(card.num ?? card.id);
@@ -72,9 +74,10 @@ export async function resolvePlayCard(id: string, provider: ProviderId, language
       throw error;
     });
     const copy = current.find(p => providerFromAlias(p.provider) === provider && p.playable && p.roleId);
-    if (copy) return {card, number, roleId: copy.roleId, resumeConversationId:owned.conversationId};
+    const resumeTarget = { resumeConversationId: owned.conversationId, pointerRoleId: previous.pointerRoleId ?? previous.roleId };
+    if (copy) return {card, number, roleId: copy.roleId, ...resumeTarget};
     if (owned.canGenerate)
-      return {card, number, roleId:previous.roleId,resumeConversationId:owned.conversationId};
+      return {card, number, roleId:previous.roleId, ...resumeTarget};
     throw new Error('card_host_unavailable');
   }
   // Author playtests use the saved source, not the approved snapshot. This API

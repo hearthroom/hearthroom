@@ -80,12 +80,17 @@ it('does not probe on successful public play',async()=>{
 });
 
 it.each([
- ['archive-deleted', { conversationId: 'from-link', successorId: 'empty-successor' }],
- ['archive-deleted', { conversationId: 'from-link', successorId: null }],
- ['archive-changed', 'from-link'],
-] as const)('keeps the play route valid after %s even when the current save has no library pointer', async (event, payload) => {
- mocks.library.mockReset().mockResolvedValueOnce({cardNumber:490001,provider:'arkolink',roleId:'fixture-public'});
- mocks.owned.mockResolvedValue({conversationId:'from-link',roleId:'fixture-public',canGenerate:true});
+ ['archive-changed', { previousId: 'from-link', conversationId: 'next-save' }, 'fixture-source', false],
+ ['archive-deleted', { conversationId: 'from-link', successorId: 'next-save' }, 'fixture-public', true],
+] as const)('reopens the committed save after %s without borrowing a different current save', async (event, payload, nextRole, exactPrivate) => {
+ const pointer = {cardNumber:490001,provider:'arkolink',roleId:'fixture-public',pointerRoleId:'fixture-public',canResumeExact:exactPrivate};
+ mocks.library.mockReset().mockResolvedValueOnce(pointer);
+ mocks.library.mockImplementation(async (path: string) => {
+   if (path !== 'conversations/next-save?provider=arkolink&resumeFromRole=fixture-public') throw Object.assign(new Error('missing pointer'), {status:404});
+   return {...pointer, roleId:nextRole};
+ });
+ mocks.owned.mockImplementation(async (_provider, id) => ({conversationId:id,roleId:id === 'from-link' ? 'fixture-public' : nextRole,canGenerate:true}));
+ if (exactPrivate) mocks.card.mockRejectedValue({status:404});
  mocks.platforms.mockResolvedValue([{provider:'arkolink',roleId:'fixture-public',playable:true}]);
  mocks.stage.mockResolvedValue({
   emits:[event],
@@ -95,18 +100,19 @@ it.each([
  const router=await mount('/play/490001?provider=arkolink&resume=from-link#scene');
  root.querySelector<HTMLButtonElement>('.fixture-change')!.click();
  await settle();
- expect(router.currentRoute.value.query.resume).toBeUndefined();
+ expect(router.currentRoute.value.query.resume).toBe('next-save');
+ expect(router.currentRoute.value.query.resumeFromRole).toBe('fixture-public');
  expect(router.currentRoute.value.query.provider).toBe('arkolink');
  expect(router.currentRoute.value.hash).toBe('#scene');
  expect(mocks.stage).toHaveBeenCalledTimes(1);
- // Simulate a fresh mount on the replacement URL. An empty save has no pointer,
- // so the card's plain entrance must start with the committed current save.
+ // Reload the replacement URL. The new save has no recent pointer of its own.
  const reload = router.currentRoute.value.fullPath;
  app?.unmount();
  root.remove();
  await mount(reload);
  expect(root.querySelector('.fixture-change')).not.toBeNull();
- expect(mocks.library).toHaveBeenCalledTimes(1);
+ expect(mocks.library).toHaveBeenCalledTimes(2);
+ expect(mocks.owned).toHaveBeenLastCalledWith('arkolink','next-save','fixture-token',true);
 });
 
 it('keeps the original loading cover until authorship settles and ignores a late result after changing cards',async()=>{

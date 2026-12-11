@@ -297,8 +297,9 @@ libraryRoutes.get('/v1/me/conversations/:conversationId', async c => {
   const requestedProvider = c.req.query('provider');
   if (!isCurrentProviderAlias(requestedProvider)) throw new HttpError(400, 'invalid_provider');
   const provider = DEFAULT_PROVIDER;
+  const conversationId = c.req.param('conversationId');
   // Cap the rows before preserving the old production traversal order for collisions.
-  const rows = await c.env.DB.prepare(`WITH resume_rows AS MATERIALIZED (
+  const lookup = (pointerId: string, byRole = false) => c.env.DB.prepare(`WITH resume_rows AS MATERIALIZED (
       SELECT r.provider,r.role_id AS roleId,cn.num AS cardNumber,c.rating,c.approved_hosted_role_id AS approvedRoleId,
         CASE WHEN p.access='private' AND p.restriction<>'suspended' AND p.sync_state='complete'
           AND p.moderation_revision=p.confirmed_moderation_revision
@@ -313,12 +314,19 @@ libraryRoutes.get('/v1/me/conversations/:conversationId', async c => {
       LEFT JOIN card_numbers cn ON cn.provider=COALESCE(w.source_provider,r.provider) AND cn.source_role_id=COALESCE(w.source_role_id,c.source_role_id,r.role_id)
       LEFT JOIN managed_work_access p ON p.provider=COALESCE(w.source_provider,r.provider) AND p.source_role_id=COALESCE(w.source_role_id,c.source_role_id,r.role_id)
       LEFT JOIN moderation_state ms ON ms.provider=COALESCE(w.source_provider,r.provider) AND ms.source_role_id=COALESCE(w.source_role_id,c.source_role_id,r.role_id)
-      WHERE r.member_id=? AND r.provider=? AND r.conversation_id=?
+      WHERE r.member_id=? AND r.provider=? AND ${byRole ? 'r.role_id' : 'r.conversation_id'}=?
       LIMIT 201
     )
     SELECT provider,roleId,cardNumber,rating,approvedRoleId,canResumeExact FROM resume_rows
     ORDER BY roleId,cardZone,cardRegisteredAt DESC,cardId`)
-    .bind(member.id,provider,c.req.param('conversationId')).all<{provider:string;roleId:string;cardNumber:number|null;rating:string|null;approvedRoleId:string|null;canResumeExact:number}>();
+    .bind(member.id,provider,pointerId).all<{provider:string;roleId:string;cardNumber:number|null;rating:string|null;approvedRoleId:string|null;canResumeExact:number}>();
+  let rows = await lookup(conversationId);
+  const resumeFromRole = c.req.query('resumeFromRole');
+  // An empty save may not have a recent entry. The original member pointer
+  // supplies the community work binding, never proof of owning the new save.
+  const usesPriorPointer = !rows.results.length && resumeFromRole !== undefined
+    && /^[A-Za-z0-9_-]{1,128}$/.test(resumeFromRole);
+  if (usesPriorPointer) rows = await lookup(resumeFromRole, true);
   if (!rows.results.length) throw new HttpError(404, 'not_found');
   if(rows.results.length>200)throw new HttpError(503,'conversation_read_budget_exceeded');
   const access=await memberNsfw(c.env.DB,member.id);
@@ -326,10 +334,11 @@ libraryRoutes.get('/v1/me/conversations/:conversationId', async c => {
     for(const row of rows.results)if(row.rating==='R'||await knownRegionAdultRole(c.env.DB,row.roleId))await assertRegionCard(c,{rating:'R'});
   }
   const token=c.req.header('Authorization')?.match(/^Bearer\s+(\S+)$/)?.[1]||'';
-  const capability=await ownedHistory.read(c.env,token,c.req.param('conversationId'));
+  const capability=await ownedHistory.read(c.env,token,conversationId);
+  if (usesPriorPointer && !capability?.canGenerate) throw new HttpError(404,'not_found');
   if(!capability&&rows.results.length>1)throw new HttpError(503,'conversation_binding_unavailable');
   if(capability){
-    const bindings=await Promise.all(rows.results.map(row=>bindOwnedHistory(c.env,row.roleId,c.req.param('conversationId'),capability)));
+    const bindings=await Promise.all(rows.results.map(row=>bindOwnedHistory(c.env,row.roleId,conversationId,capability)));
     if(bindings.some(binding=>!binding))throw new HttpError(404,'conversation_card_mismatch');
   }
   const row=rows.results.find(row=>row.roleId===capability?.roleId)??rows.results[0];
@@ -339,5 +348,11 @@ libraryRoutes.get('/v1/me/conversations/:conversationId', async c => {
   // verify actual Provider ownership and canGenerate for this exact revision.
   const needsAdult=row.rating==='R'||roleId!==row.approvedRoleId;
   const adultAllowed=!needsAdult||libraryAllowsNsfw(access);
-  return c.json({provider:responseProvider(row.provider,requestedProvider),roleId,cardNumber:row.cardNumber,canResumeExact:row.canResumeExact===1&&adultAllowed},200,{'Cache-Control':'private, no-store'});
+  return c.json({
+    provider: responseProvider(row.provider, requestedProvider),
+    roleId,
+    pointerRoleId: row.roleId,
+    cardNumber: row.cardNumber,
+    canResumeExact: row.canResumeExact === 1 && adultAllowed,
+  }, 200, {'Cache-Control':'private, no-store'});
 });

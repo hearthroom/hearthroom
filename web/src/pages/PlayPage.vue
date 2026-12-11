@@ -69,7 +69,7 @@ function showWorkshopCapacity() {
   playModWindow.open = false;
   playModWindow.showCapacity?.();
 }
-const historyBootstrap = shallowRef<{conversationId?:string;resumeConversationId?:string;readOnly?:boolean;reason?:string;title?:string}>({});
+const historyBootstrap = shallowRef<{conversationId?:string;resumeConversationId?:string;pointerRoleId?:string;readOnly?:boolean;reason?:string;title?:string}>({});
 /**
  * 卡片工坊交給畫布的三個參數（interface-stage.md §6；畫布不讀網址）：
  *   wsCapacity=trigger  卡片頁放不下時選了「照樣開始」，畫布對這次進頁的對話寫一次容量選擇
@@ -83,7 +83,7 @@ const Stage = shallowRef<Component | null>(null);
 const error = shallowRef("");
 const authorDraftHref = shallowRef("");
 const conversationMissing = shallowRef(false);
-const reopenCard = computed(() => ({ path: route.path, query: { ...route.query, resume: undefined }, hash: route.hash }));
+const reopenCard = computed(() => ({ path: route.path, query: { ...route.query, resume: undefined, resumeFromRole: undefined }, hash: route.hash }));
 const errorLoginHref = computed(() => lp(loginPath(route.fullPath)));
 /** 審核試玩打不開是因為沒領著（含領取過了時效）或這輪已結束：回審核頁就能處理，不是舞台壞了 */
 const backToReview = shallowRef(false);
@@ -152,7 +152,7 @@ if (playApp) {
  */
 async function adopt(resolved: Awaited<ReturnType<typeof resolvePlayCard>>, provider: ReturnType<typeof playProvider>, stale: () => boolean, token: () => Promise<string | null>): Promise<boolean> {
   cardNumber.value = resolved.number;
-  historyBootstrap.value = {conversationId:resolved.conversationId,resumeConversationId:resolved.resumeConversationId,readOnly:resolved.readOnly,reason:resolved.reason,title:resolved.title};
+  historyBootstrap.value = {conversationId:resolved.conversationId,resumeConversationId:resolved.resumeConversationId,pointerRoleId:resolved.pointerRoleId,readOnly:resolved.readOnly,reason:resolved.reason,title:resolved.title};
   if (resolved.card && !intro.value) intro.value = { name: displayName(resolved.card.name ?? "", locale.value), art: resolved.card.avatarUrl ?? "", backdrop: resolved.card.landscapeUrl ?? "" };
   roleId.value = resolved.roleId;
   // 沙箱殼的網址跟著卡號（換版不換）；只認這一組伺服器解析出的 roleId→卡號
@@ -213,11 +213,14 @@ function startShareRef(profileReady: Promise<unknown>) {
 
 let generation = 0;
 let canonicalNavigation = "";
-async function clearLinkedResume(conversationId: string) {
+async function replaceLinkedResume(conversationId: string, successorId: string | null) {
   if (route.query.resume !== conversationId) return;
-  // The provider already committed the current save. A new or greeting-only
-  // successor may not have a library pointer yet.
-  const destination = { path: route.path, query: { ...route.query, resume: undefined }, hash: route.hash };
+  // A new or greeting-only successor may not have its own library pointer.
+  const destination = {
+    path: route.path,
+    query: { ...route.query, resume: successorId ?? undefined, resumeFromRole: successorId ? historyBootstrap.value.pointerRoleId : undefined },
+    hash: route.hash,
+  };
   const expectedPath = router.resolve(destination).fullPath;
   if (canonicalNavigation === expectedPath) return;
   canonicalNavigation = expectedPath;
@@ -232,7 +235,7 @@ onBeforeUnmount(() => { generation++; registerPlayCard(null); setPlayShare(null)
 onMounted(() => {
   const app = getCurrentInstance()?.appContext.app;
   if (!app) return;
-  watch([routeId, () => route.query.provider, () => route.query.mode, () => route.query.review, () => route.query.resume, retry], async () => {
+  watch([routeId, () => route.query.provider, () => route.query.mode, () => route.query.review, () => route.query.resume, () => route.query.resumeFromRole, retry], async () => {
     if (route.fullPath === canonicalNavigation) return;
     const request = ++generation;
     const stale = () => request !== generation;
@@ -308,7 +311,10 @@ onMounted(() => {
       const authorization = ensurePlayAuthorization(token, returnTo, provider, cardGate);
       authorization.catch(() => {});
       const cardRead = resolvePlayCard(routeId.value, provider, contentLang(locale.value), route.query.mode === "source", typeof route.query.review === "string" ? {id:route.query.review,token} : undefined,
-        typeof route.query.resume === "string" ? {id:route.query.resume,token:await session.accessToken() ?? "",providerToken:token} : undefined);
+        typeof route.query.resume === "string" ? {
+          id: route.query.resume, token: await session.accessToken() ?? "", providerToken: token,
+          ...(typeof route.query.resumeFromRole === 'string' ? { resumeFromRole: route.query.resumeFromRole } : {}),
+        } : undefined);
       cardSettled(cardRead);
       const [authorized, , resolved] = await Promise.all([authorization, profileReady, cardRead]);
       if (!authorized || stale()) return;
@@ -374,7 +380,7 @@ watch(locale, () => { void remergeStageMessages(); });
 
 <template>
   <div class="play" tabindex="-1">
-    <component :is="Stage" v-if="Stage" :key="roleId" :role-id="roleId" :conversation-id="historyBootstrap.conversationId" :resume-conversation-id="historyBootstrap.resumeConversationId" :read-only="historyBootstrap.readOnly" :access-reason="historyBootstrap.reason" :history-title="historyBootstrap.title" :ws-capacity="workshopProps.wsCapacity" :ws-trial="workshopProps.wsTrial" :ws-opening="workshopProps.wsOpening" @opening-progress="openingProgress = $event" @archive-deleted="clearLinkedResume($event.conversationId)" @archive-changed="clearLinkedResume" />
+    <component :is="Stage" v-if="Stage" :key="roleId" :role-id="roleId" :conversation-id="historyBootstrap.conversationId" :resume-conversation-id="historyBootstrap.resumeConversationId" :read-only="historyBootstrap.readOnly" :access-reason="historyBootstrap.reason" :history-title="historyBootstrap.title" :ws-capacity="workshopProps.wsCapacity" :ws-trial="workshopProps.wsTrial" :ws-opening="workshopProps.wsOpening" @opening-progress="openingProgress = $event" @archive-deleted="replaceLinkedResume($event.conversationId, $event.successorId)" @archive-changed="replaceLinkedResume($event.previousId, $event.conversationId)" />
     <RegionUnavailable v-else-if="regionBlocked" :href="playApp ? homeUrl : undefined" />
     <div v-else-if="error || gated" class="play__state" :class="{ 'play__state--author': authorDraftHref }">
       <AdultGate v-if="gated" :unrated="gateUnrated" @enabled="gated && retry++" />

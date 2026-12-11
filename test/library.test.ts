@@ -116,6 +116,62 @@ it('resumes a conversation only for its member and exact provider', async () => 
   expect((await request('me/conversations/resume-fixture?provider=harbor','other')).status).toBe(404);
 });
 
+it('binds a new draft save without a recent pointer to the member’s existing published save on the same work', async () => {
+  const previous = crypto.randomUUID();
+  const next = crypto.randomUUID();
+  const published = await env.DB.prepare('SELECT approved_hosted_role_id AS roleId FROM cards WHERE id=?')
+    .bind(cardId).first<{ roleId: string }>();
+  const put = await SELF.fetch('https://c.test/v1/me/conversations', {
+    method: 'PUT',
+    headers: { ...bearer('author'), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ roleId: published!.roleId, conversationId: previous }),
+  });
+  expect(put.status).toBe(200);
+  let roleId = 'library-role';
+  let canGenerate = true;
+  ownedHistory.read = async (_env, token, id) =>
+    id === next && token === 'author' ? { conversationId: next, roleId, canGenerate } : null;
+  const path = `me/conversations/${next}?provider=arkolink&resumeFromRole=${published!.roleId}`;
+  const response = await request(path, 'author');
+  expect(response.status).toBe(200);
+  expect(await body(response)).toMatchObject({ cardNumber: expect.any(Number), roleId: 'library-role', pointerRoleId: published!.roleId });
+  await env.DB.prepare('UPDATE member_conversations SET conversation_id=? WHERE conversation_id=?')
+    .bind(crypto.randomUUID(), previous).run();
+  expect((await request(path, 'author')).status).toBe(200);
+  expect((await request(path, 'other')).status).toBe(404);
+  roleId = 'other-work';
+  expect((await request(path, 'author')).status).toBe(404);
+  roleId = 'library-role';
+  canGenerate = false;
+  expect((await request(path, 'author')).status).toBe(404);
+  expect(await env.DB.prepare('SELECT 1 FROM member_conversations WHERE conversation_id=?').bind(next).first()).toBeNull();
+});
+
+it('requires the original private-card fences before allowing exact resume without a recent pointer', async () => {
+  const next = crypto.randomUUID();
+  const published = await env.DB.prepare('SELECT approved_hosted_role_id AS roleId FROM cards WHERE id=?')
+    .bind(cardId).first<{ roleId: string }>();
+  await env.DB.prepare(`INSERT INTO managed_work_access(work_id,provider,source_role_id,access,epoch,restriction,approved_role_id)
+    SELECT id,source_provider,source_role_id,'private',1,'none',? FROM works WHERE source_role_id='library-role'
+    ON CONFLICT(work_id) DO UPDATE SET access='private'`).bind(published!.roleId).run();
+  const put = await SELF.fetch('https://c.test/v1/me/conversations', {
+    method: 'PUT',
+    headers: { ...bearer('fan'), 'Content-Type': 'application/json' },
+    body: JSON.stringify({ roleId: published!.roleId, conversationId: crypto.randomUUID() }),
+  });
+  expect(put.status).toBe(200);
+  ownedHistory.read = async (_env, token, id) =>
+    id === next && token === 'fan' ? { conversationId: next, roleId: published!.roleId, canGenerate: true } : null;
+  const path = `me/conversations/${next}?provider=arkolink&resumeFromRole=${published!.roleId}`;
+  const playable = await request(path);
+  expect(playable.status).toBe(200);
+  expect(await body(playable)).toMatchObject({ canResumeExact: true });
+  await env.DB.prepare("UPDATE cards SET rating='R' WHERE id=?").bind(cardId).run();
+  expect(await body(await request(path))).toMatchObject({ canResumeExact: false });
+  await env.DB.prepare("UPDATE cards SET rating='PG15',public_blocked=1 WHERE id=?").bind(cardId).run();
+  expect(await body(await request(path))).toMatchObject({ canResumeExact: false });
+});
+
 it('lists one row per card after the member played more than one approved version of it', async () => {
   const put = (roleId: string, conversationId: string) => SELF.fetch('https://c.test/v1/me/conversations', {
     method: 'PUT', headers: { ...bearer('fan'), 'Content-Type': 'application/json' }, body: JSON.stringify({ roleId, conversationId }),
