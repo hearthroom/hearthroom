@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from 'vitest';
 const api = vi.hoisted(() => ({entries:vi.fn(), bindings:vi.fn(), mine:vi.fn(), write:vi.fn(), unbind:vi.fn(), create:vi.fn()}));
-vi.mock('../src/lib/api', async original => ({...await original<typeof import('../src/lib/api')>(),fetchWorldbookEntries:api.entries,fetchRoleWorldbooks:api.bindings,fetchMyWorldbooks:api.mine,patchWorldbookDocument:api.write,unbindWorldbook:api.unbind,createWorldbook:api.create}));
+vi.mock('../src/lib/api', async original => ({...await original<typeof import('../src/lib/api')>(),fetchWorldbookEntries:api.entries,fetchRoleWorldbooks:api.bindings,fetchMyWorldbooks:api.mine,patchWorldbookDocument:api.write,unbindWorldbook:api.unbind,createWorldbook:api.create,findWorldbookByName:async()=>null}));
 import { useWorldbookDraft } from '../src/lib/worldbook-draft';
 const entry = {entryId:'entry',name:'Secret',content:'Reveal later.',keywords:['reveal'],secondaryKeywords:[],isEnabled:true,isConstant:false,semanticRecall:false};
 beforeEach(() => {
