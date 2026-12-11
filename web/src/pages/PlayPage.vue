@@ -32,10 +32,13 @@ import { isManagedAuth } from "@/lib/managed-auth";
 import { applyCardHead } from "@/lib/card-manifest";
 import { requestInstallToast } from "@/lib/pwa";
 import { communityHost, isPlayHost, mainSiteLinks } from "@/lib/site";
-import { registerPlayCard } from "@/lib/play-social";
+import { playReportEntry, registerPlayCard } from "@/lib/play-social";
 import { resolveShareToken, setPlayShare, setPlayShareRef, shareContextOf, shareTokenOf } from "@/lib/play-share";
 import { setAuthorPlaytest } from "@/lib/play-author";
 import { currentReferralCode } from "@/lib/share-ref";
+import CardReportControl from "@/components/CardReportControl.vue";
+import { reportTarget } from "@/lib/card-reports";
+import type { CommunityCard } from "@/lib/types";
 import PlayInfoPanel from "@/components/PlayInfoPanel.vue";
 import PlayModWindow from "@/components/workshop/PlayModWindow.vue";
 import { playModWindow, recordPlayModDefaultNotice, setPlayModScope } from "@/lib/play-mod-window";
@@ -57,6 +60,16 @@ const { t } = useI18n();
 
 const routeId = computed(() => String(route.params.roleId || ""));
 const roleId = shallowRef("");
+const reportCard = shallowRef<CommunityCard | null>(null);
+const reportControl = shallowRef<InstanceType<typeof CardReportControl> | null>(null);
+const reportOwn = computed(() => !!session.profile?.handle && session.profile.handle === reportCard.value?.author.handle);
+watch(() => {
+  const control = reportControl.value;
+  return roleId.value && control?.visible ? {
+    roleId: roleId.value, label: control.entryLabel, disabled: control.allReported, open: () => { void control.open(); },
+  } : null;
+}, (entry) => { playReportEntry.value = entry; }, { flush: "sync" });
+
 const workshopAllowed = shallowRef(false);
 const workshopCard = shallowRef("");
 const workshopToken = shallowRef<() => Promise<string | null>>(async () => null);
@@ -155,6 +168,8 @@ async function adopt(resolved: Awaited<ReturnType<typeof resolvePlayCard>>, prov
   historyBootstrap.value = {conversationId:resolved.conversationId,resumeConversationId:resolved.resumeConversationId,pointerRoleId:resolved.pointerRoleId,readOnly:resolved.readOnly,reason:resolved.reason,title:resolved.title};
   if (resolved.card && !intro.value) intro.value = { name: displayName(resolved.card.name ?? "", locale.value), art: resolved.card.avatarUrl ?? "", backdrop: resolved.card.landscapeUrl ?? "" };
   roleId.value = resolved.roleId;
+  reportCard.value = resolved.authorSource || route.query.mode === "source" || typeof route.query.review === "string"
+    ? null : resolved.card ?? null;
   // 沙箱殼的網址跟著卡號（換版不換）；只認這一組伺服器解析出的 roleId→卡號
   setSandboxCard({ roleId: resolved.roleId, number: resolved.number });
   // 作者本人試玩（擁有權已驗過）才讓舞台開 ?sdkDebug=1 的除錯面板
@@ -233,7 +248,7 @@ async function replaceLinkedResume(conversationId: string, successorId: string |
   }
 }
 let playerProvider = "";
-onBeforeUnmount(() => { generation++; registerPlayCard(null); setPlayShare(null); setPlayModScope(""); setSandboxCard(null); });
+onBeforeUnmount(() => { generation++; playReportEntry.value = null; registerPlayCard(null); setPlayShare(null); setPlayModScope(""); setSandboxCard(null); });
 onMounted(() => {
   const app = getCurrentInstance()?.appContext.app;
   if (!app) return;
@@ -254,6 +269,7 @@ onMounted(() => {
     gated.value = false; gateUnrated.value = false;
     regionBlocked.value = false;
     backToReview.value = false;
+    reportCard.value = null;
     registerPlayCard(null);
     setPlayModScope("");
     setSandboxCard(null);
@@ -407,6 +423,7 @@ watch(locale, () => { void remergeStageMessages(); });
          transition. Once loading ends, remove the input-blocking cover directly. -->
     <PlayLoading v-if="covering" :name="intro?.name" :art="intro?.art" :backdrop="intro?.backdrop" :opening-progress="openingProgress" />
     <PlayInfoPanel />
+    <CardReportControl ref="reportControl" :card-id="reportTarget(reportCard)" :own="reportOwn" embedded />
     <PlayModWindow
       :open="playModWindow.open" :conversation-id="playModWindow.conversationId" :token="workshopToken"
       :trial-workshop-id="playModWindow.trialWorkshopId"

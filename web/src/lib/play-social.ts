@@ -8,7 +8,7 @@
  * 只有上架中的公開卡才有：作者試玩（mode=source）、審核、找不到卡都不登記，兩顆就不畫。
  * 作者在卡片主頁關掉留言區時，入口照樣在，只是面板裡沒有評論分頁（跟卡片頁整塊不放一致）。
  */
-import { reactive, watch, type InjectionKey } from "vue";
+import { reactive, shallowRef, watch, type InjectionKey } from "vue";
 import { fetchRoleDetail } from "@/lib/api";
 import { libraryRequest } from "@/lib/library";
 import type { ProviderId } from "@/lib/provider";
@@ -69,6 +69,10 @@ export function reloadPlayDetail(lang: string): Promise<void> {
   return card ? loadDetail(card, lang) : Promise.resolve();
 }
 
+export const playReportEntry = shallowRef<{
+  roleId: string; label: string; disabled: boolean; open: () => void;
+} | null>(null);
+
 export interface PlaySocialDeps {
   /** 本站登入的成員；沒登入不能收藏（評論區自己會帶去登入）。 */
   signedIn: () => boolean;
@@ -106,6 +110,17 @@ export function playSocialHost(deps: PlaySocialDeps) {
     /** 同一顆鍵開也收（桌機面板沒有遮罩，頁首入口一直按得到）。 */
     toggleInfo(roleId: string) {
       if (current(roleId)) playSocial.open = !playSocial.open;
+    },
+    reportEntry(roleId: string) {
+      const entry = playReportEntry.value;
+      return entry?.roleId === roleId ? { label: entry.label, disabled: entry.disabled } : null;
+    },
+    openReport(roleId: string) {
+      const entry = playReportEntry.value;
+      if (entry?.roleId === roleId && !entry.disabled) {
+        playSocial.open = false;
+        entry.open();
+      }
     },
     onInfoChange(fn: (open: boolean) => void): () => void {
       return watch(() => playSocial.open, fn);

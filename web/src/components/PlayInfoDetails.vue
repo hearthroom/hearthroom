@@ -24,6 +24,7 @@ import { zoneLabel } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { adultTagsVisible } from "@/lib/adult-consent";
 import { visibleCardTags } from "../../../shared/tag-catalog";
+import { playReportEntry, playSocial } from "@/lib/play-social";
 import { mainSiteLinks } from "@/lib/site";
 import { useLocalePath } from "@/lib/use-locale";
 import type { CommunityCard } from "@/lib/types";
@@ -76,7 +77,11 @@ watch(() => props.card, () => { void loadScore(); }, { immediate: true });
 const links = computed(() => mainSiteLinks({ locale: String(locale.value), lp }));
 const cardRef = computed(() => String(props.card.num ?? props.card.id));
 const cardPageUrl = computed(() => `${links.value.origin}${links.value.lp(`/cards/${encodeURIComponent(cardRef.value)}`)}`);
-const reportUrl = computed(() => `${links.value.origin}${links.value.lp(`/me?reportCard=${encodeURIComponent(cardRef.value)}`)}`);
+function openReport() {
+  if (!playReportEntry.value || playReportEntry.value.disabled) return;
+  playSocial.open = false;
+  playReportEntry.value.open();
+}
 
 // 卡號：跟卡片頁一樣按了就複製；拿不到剪貼簿就攤開讓人自己選
 const copied = ref(false);
@@ -171,7 +176,7 @@ onBeforeUnmount(() => { introObserver?.disconnect(); clearTimeout(copiedTimer); 
     </dl>
 
     <footer class="pip-info__foot">
-      <a class="pip-info__report" :href="reportUrl" target="_blank" rel="noopener noreferrer">{{ t("community.reportCard") }}<span class="sr-only">（{{ t("play.info.newTab") }}）</span></a>
+      <button v-if="playReportEntry" type="button" class="btn btn--ghost pip-info__report" :disabled="playReportEntry.disabled" @click="openReport">{{ playReportEntry.label }}</button>
       <a class="btn pip-info__open" :href="cardPageUrl" target="_blank" rel="noopener noreferrer">{{ t("play.info.openCardPage") }}<span aria-hidden="true">↗</span><span class="sr-only">（{{ t("play.info.newTab") }}）</span></a>
     </footer>
   </div>

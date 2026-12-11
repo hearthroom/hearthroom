@@ -57,7 +57,7 @@ moderationRoutes.use('/v1/moderation/*',async(c,next)=>{
  c.header('Cache-Control','private, no-store');
  await next();
  // 留言審核、分享活動與工坊審理有自己的計數。
- if(/^\/v1\/moderation\/(comment|settings$|members\/[^/]+\/comment-mute$|campaign|workshop)/.test(c.req.path))return;
+ if(/^\/v1\/moderation\/(comment|settings$|members\/[^/]+\/comment-mute$|campaign|workshop|card-reports)/.test(c.req.path))return;
  const op=c.req.path.endsWith('/vote')?'vote':c.req.path.endsWith('/resolve')?'resolve':c.req.path.endsWith('/tags')?'tags':c.req.path.endsWith('/fandom')?'fandom':c.req.path.endsWith('/compensation')?'compensation':c.req.path.endsWith('/staff')?'staff':c.req.method==='POST'&&c.req.path.endsWith('/packs')?'packs':c.req.method==='POST'?'propose':'read';
  const outcome=c.res.status<400?'success':c.res.status<500?'denied':'error';
  try{await c.env.DB.prepare('INSERT INTO moderation_metrics VALUES(?,?,1) ON CONFLICT(operation,outcome) DO UPDATE SET value=value+1').bind(op,outcome).run();}catch{console.warn('Moderation request metric unavailable');}

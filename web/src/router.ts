@@ -80,6 +80,7 @@ const pages: RouteRecordRaw[] = [
   { path: "login", component: () => import("./pages/LoginPage.vue"), meta: { adultLogin: "login" } },
   // optimisticAuth：這個瀏覽器上次是登入的，就先開頁（畫上次那份）、身分在背景確認（見下面的守衛）
   { path: "mine", component: () => import("./pages/MyCardsPage.vue"), meta: { auth: true, optimisticAuth: true, petQuietOnPhone: true } },
+  { path: "mine/reports", component: () => import("./pages/MyCardsPage.vue"), meta: { auth: true, optimisticAuth: true, petQuietOnPhone: true } },
   // petQuietOnPhone：手機上桌寵進來不說招呼，泡泡才不會蓋住第一張理由卡（審卡 V2 視覺簽核）
   { path: 'mine/reviews/:id',component:()=>import('./pages/AuthorReviewResultPage.vue'),meta:{auth:true,petQuietOnPhone:true}},
   // 建立與編輯擴充是同一頁（new 帶 ?card=）
@@ -145,6 +146,7 @@ const pages: RouteRecordRaw[] = [
       { path: "dropped", component: () => import("./pages/ReviewDroppedPage.vue"), meta: { managementTab: "reviews", petQuietOnPhone: true } },
       { path: "cases", component: () => import("./pages/ModerationPage.vue"), meta: { managementTab: "cases" } },
       { path: "cards", component: () => import("./pages/ModerationPage.vue"), meta: { managementTab: "cards" } },
+      { path: "card-reports", component: () => import("./pages/ReviewCardReportsPage.vue"), meta: { managementTab: "reports" } },
       { path: "history", component: () => import("./pages/ModerationPage.vue"), meta: { managementTab: "history" } },
       {path:'decisions',component:()=>import('./pages/ReviewDecisionsPage.vue'),meta:{managementTab:'reviews',petQuietOnPhone:true}},
       // 審核統計（審卡 V2，管理員）：要在 :id 之前，不然 stats 會被當成審核編號

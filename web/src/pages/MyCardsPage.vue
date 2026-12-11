@@ -1,5 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
+import MyCardReports from "@/components/MyCardReports.vue";
+import { REPORTS_PATH } from "@/lib/card-reports";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { ApiError, fetchMyCards, fetchRatingDraft, saveRatingDraft, registerCard, fetchFandomLookup, type MyCard, type MyCardPage } from "@/lib/api";
@@ -41,8 +43,9 @@ const visibilityEnabled=useWorkVisibilityCapability();
  * 卡片分頁照舊，也不多打任何請求：擴充分頁第一次打開才掛上（之後用 v-show 留著，切回來不重讀），
  * 分頁標籤上的數字由它讀完回報；還沒打開過時標籤只寫「擴充」。
  */
-type MineTab = "cards" | "workshops" | "workshop-management";
+type MineTab = "cards" | "workshops" | "workshop-management" | "reports";
 const tab = computed<MineTab>(() => {
+  if (route.path.endsWith(REPORTS_PATH)) return "reports";
   if (route.query.tab === "workshops" || route.query.tab === "workshop-management") return route.query.tab;
   return "cards";
 });
@@ -54,13 +57,15 @@ watch(tab, (value) => { if (value === "workshops") workshopsOpened.value = true;
 const mineTabs = computed(() => [
   { key: "cards" as const, label: t("workshop.mine.tab.cards") },
   { key: "workshops" as const, label: extensionCount.value === null ? t("workshop.mine.tab.extensionsIdle") : t("workshop.mine.tab.extensions", { n: extensionCount.value }) },
+  { key: "reports" as const, label: t("cardReports.mine") },
   ...(tab.value === "workshop-management" || hasWorkshopCards.value ? [
     { key: "workshop-management" as const, label: t("workshop.managePage.nav"), dotLabel: pendingCount.value ? t("workshop.managePage.dotSr") : undefined },
   ] : []),
 ]);
 function setTab(next: MineTab) {
   if (next === tab.value) return;
-  void router.push({ query: { ...route.query, tab: next === "cards" ? undefined : next, card: undefined } });
+  if (next === "reports") { void router.push(lp(REPORTS_PATH)); return; }
+  void router.push({ path: lp("/mine"), query: { ...route.query, tab: next === "cards" ? undefined : next, card: undefined } });
 }
 const rows = ref<Partial<Record<ProviderId, MyCard[]>>>({});
 /** 符合目前搜尋與篩選的張數（每家各算） */
@@ -280,6 +285,7 @@ watch(()=>route.query.fresh, fresh=>{
       <WorkshopManagement />
     </section>
 
+    <section v-if="tab === 'reports'" id="mine-panel" role="tabpanel" aria-labelledby="mine-tab-reports"><MyCardReports /></section>
     <section v-if="tab === 'cards'" id="mine-panel" role="tabpanel" aria-labelledby="mine-tab-cards">
     <!-- 找卡：搜尋卡名或簡介（繁簡互通）、全部／已提交（含審核中、未通過）／未提交 -->
     <div class="tools">

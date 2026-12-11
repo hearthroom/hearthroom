@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CardReportCase from "@/components/CardReportCase.vue";
 import { computed, onMounted, onBeforeUnmount, nextTick, ref, watch } from 'vue';
 import { useRoute, RouterLink } from 'vue-router';
 import { useI18n } from 'vue-i18n';
@@ -23,6 +24,8 @@ import { ratingName } from '@/lib/rating';
 const {t,locale}=useI18n();const route=useRoute();const session=useSession();const reviewer=useReviewer();const {lp}=useLocalePath();
 const featuredQuota=computed(()=>reviewer.featured?.admin&&reviewer.featuredProvider===currentProvider()?reviewer.featured:null);
 const tab=computed(() => route.meta.managementTab === 'cards' ? 'cards' : route.meta.managementTab === 'history' ? 'history' : 'cases');const cases=ref<ModerationCase[]>([]);const cards=ref<ManagedCard[]>([]);
+const reportGroup = computed(() => typeof route.query.report === "string" ? route.query.report : undefined);
+const numericSearch = () => /^[1-9]\d{0,11}$/.test(q.value);
 const selected=ref<ModerationCase|null>(null);const history=ref<CardHistory|null>(null);const q=ref(typeof route.query.q==='string'?route.query.q.slice(0,100):'');const offset=ref(0);const hasNext=ref(false);
 const loading=ref(false);const busy=ref(false);const error=ref('');const done=ref('');const reason=ref('');
 const action=ref('delist');const tagText=ref('');const fandomPick=ref<LookupValue>({label:''});const hours=ref(1);const board=ref('day');
@@ -54,7 +57,9 @@ async function load(){if(busy.value)return;const gen=++generation,who=identity()
  const data=await moderationRequest<{items:ModerationCase[]|ManagedCard[];hasNext:boolean}>(path,access);
  if(!alive||gen!==generation||who!==identity())return;
  if(requestTab==='cards')cards.value=data.items as ManagedCard[];else cases.value=data.items as ModerationCase[];hasNext.value=data.hasNext;
+ if(requestTab==='cards' && numericSearch() && offset.value === 0) await selectCard({ id: q.value }, !reportGroup.value);
  }catch(e){if(gen===generation&&who===identity())error.value=e instanceof Error?e.message:t('state.loadFailed');}finally{if(gen===generation)loading.value=false;}}
+watch(() => route.query.q, next => { if (tab.value === 'cards' && typeof next === 'string') { q.value = next.slice(0, 100); offset.value = 0; void load(); } });
 watch(tab,()=>{invalidate();offset.value=0;document.title=pageTitle(t('moderation.title'));void load();},{flush:'sync'});
 function selectCase(item:ModerationCase){if(busy.value)return;clearSelection();selected.value=item;done.value='';}
 const evidence=ref<{cardNumber:number;version:string;names:Record<string,string>;summaries:Record<string,string>;tags:string[];welcome:string;searchText:string;avatarUrl:string|null;rating?:string|null}|null>(null);
@@ -63,12 +68,12 @@ async function readEvidence(){if(!selected.value||busy.value)return;const gen=se
  const data=await moderationRequest<NonNullable<typeof evidence.value>>(`/cases/${id}/evidence`,access);
  if(alive&&gen===selectionGeneration&&who===identity())evidence.value=data;
  }catch(e){if(gen===selectionGeneration)error.value=e instanceof Error?e.message:t('state.loadFailed');}}
-async function selectCard(item:ManagedCard){if(busy.value)return;clearSelection();const gen=selectionGeneration,who=identity();done.value='';loading.value=true;try{
+async function selectCard(item:Pick<ManagedCard, "id">, showError = true){if(busy.value)return;clearSelection();const gen=selectionGeneration,who=identity();done.value='';loading.value=true;try{
  const access=await token();if(gen!==selectionGeneration||who!==identity())return;
  const data=await moderationRequest<CardHistory>(`/cards/${item.id}?lang=${locale.value}`,access);
  if(!alive||gen!==selectionGeneration||who!==identity())return;
  history.value=data;tagText.value=data.card.tags.join(', ');fandomPick.value={label:data.card.fandom??'',...(data.card.fandomId?{id:data.card.fandomId}:{})};action.value=data.card.boardHidden?'restore_listing':'delist';operation.value=crypto.randomUUID();
- }catch(e){if(gen===selectionGeneration)error.value=e instanceof Error?e.message:t('state.loadFailed');}finally{if(gen===selectionGeneration)loading.value=false;}}
+ }catch(e){if(showError&&gen===selectionGeneration)error.value=e instanceof Error?e.message:t('state.loadFailed');}finally{if(gen===selectionGeneration)loading.value=false;}}
 async function toggleFeatured(){
  if(busy.value||!canFeature.value||!history.value)return;
  const card=history.value.card, next=!card.featured;
@@ -195,8 +200,12 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
      <template v-if="selected.canVote||selected.canResolve"><label for="case-reason">{{t('moderation.reason')}}</label><textarea autocomplete="off" id="case-reason" v-model="reason" class="input" rows="4" maxlength="2000" :disabled="busy"/><div class="work-actions"><template v-if="selected.canVote"><button data-vote="oppose" class="btn" :disabled="busy||!reason.trim()" @click="vote('oppose')">{{t('moderation.oppose')}}</button><button data-vote="confirm" class="btn btn--danger" :disabled="busy||!reason.trim()" @click="vote('confirm')">{{t('moderation.confirm')}}</button></template><template v-else><button class="btn" :disabled="busy||!reason.trim()" @click="resolve('dismiss')">{{t('moderation.dismiss')}}</button><button class="btn btn--danger" :disabled="busy||!reason.trim()" @click="resolve('confirm')">{{t('moderation.confirm')}}</button></template></div></template>
      <p v-else class="subtle">{{t('moderation.waitPeer')}}</p>
     </template>
-    <template v-else-if="history">
-     <h2>{{history.card.name}}</h2><p class="notice">{{t(history.card.publicBlocked?'moderation.blocked':history.card.boardHidden?'moderation.unlisted':'moderation.listed')}}</p>
+    <template v-else-if="history || (tab === 'cards' && reportGroup && numericSearch())">
+     <h2 v-if="history">{{history.card.name}}</h2>
+     <CardReportCase :card-id="history?.card.id ?? q" :group-id="reportGroup"
+       :action-state="history" :loading-action="busy" v-slot="{ readOnly }">
+     <template v-if="history">
+     <p class="notice">{{t(history.card.publicBlocked?'moderation.blocked':history.card.boardHidden?'moderation.unlisted':'moderation.listed')}}</p>
      <div v-if="reopenState" class="work-reopen" data-reopen-state>
       <strong>{{t('moderation.action.reopen')}}</strong>
       <span class="chip">{{t(`moderation.reopen.state.${reopenChip}`)}}</span>
@@ -204,6 +213,7 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
       <RouterLink v-if="reopenState.pendingId" class="link" :to="lp('/review/'+reopenState.pendingId)">{{t('moderation.reopen.open')}}</RouterLink>
      </div>
      <RouterLink v-if="history.card.authorHandle" data-author-link class="btn btn--sm work-author" :to="lp('/review/members/'+history.card.authorHandle)">{{t('moderation.members.author')}} · @{{history.card.authorHandle}}</RouterLink>
+     <template v-if="!readOnly">
      <section v-if="canFeature" class="work-featured" :aria-label="t('moderation.featuredManage')">
       <h3>{{t('moderation.featuredManage')}}</h3>
       <p class="subtle">{{t('moderation.featureIntro')}}</p>
@@ -220,9 +230,12 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
      <button class="btn btn--danger work-submit" :disabled="busy||!reason.trim()" @click="propose">{{t(`moderation.action.${action}`)}}</button>
      </template>
      <details v-if="isManager" class="work-tools"><summary>{{t('moderation.tools')}}</summary><label for="card-tags">{{t('moderation.tagsLabel')}}</label><input id="card-tags" v-model="tagText" class="input" :disabled="busy"/><button class="btn" :disabled="busy||!reason.trim()" @click="adjust('tags')">{{t('moderation.tags')}}</button><label for="card-fandom">{{t('moderation.fandomLabel')}}</label><LookupField v-model="fandomPick" input-id="card-fandom" :lookup="(q)=>fetchFandomLookup(q)" :disabled="busy" :placeholder="t('editor.fandom.placeholder')" /><button class="btn" :disabled="busy||!reason.trim()" @click="adjust('fandom')">{{t('moderation.fandom')}}</button><p class="subtle">{{t('moderation.fandomEffect')}}</p><label for="comp-board">{{t('moderation.board')}}</label><select id="comp-board" v-model="board" class="input"><option v-for="value in ['day','week','month']" :key="value" :value="value">{{t(`moderation.board.${value}`)}}</option></select><label for="comp-hours">{{t('moderation.hours')}}</label><input id="comp-hours" v-model.number="hours" class="input" type="number" min="0.25" max="720" step="0.25"/><button class="btn" :disabled="busy||!reason.trim()||!hours" @click="adjust('compensation')">{{t('moderation.compensation')}}</button><p class="subtle">{{t('moderation.compensationEffect')}}</p></details>
+     </template>
      <h3>{{t('moderation.tab.history')}}</h3><ol class="work-timeline"><li v-for="item in history.cases" :key="item.id"><strong>{{t(`moderation.action.${item.action}`)}}</strong> · {{t(`moderation.status.${item.status}`)}}<p>{{item.reason}}</p><time>{{dateTime(item.createdAt)}}</time></li><li v-for="item in history.reviews" :key="item.id" :data-history-review="item.id"><strong>{{t(item.reopen?'moderation.reReview':item.flipOf?'review.flipApprove.detailChip':'moderation.reviewQueue')}}</strong> · {{reviewHistoryStatus(item)}}<p>{{item.note}}</p><time>{{dateTime(item.submittedAt)}}</time>
       <!-- 駁回改判為通過（限管理員）：到審核詳情的結果卡填理由（ui-flip-approve.md） -->
       <RouterLink v-if="item.flip?.canStart" class="btn btn--sm" data-flip-entry :to="lp(`/review/${item.id}?flip=1`)">{{t('review.flipApprove.action')}}</RouterLink></li><li v-for="(item,i) in history.events" :key="i"><strong>{{eventTitle(item)}}</strong><p>{{item.reason}}</p><p class="subtle">{{eventValue(item)}}</p><p v-if="item.actor" class="subtle">{{item.actor}}</p><time>{{dateTime(item.at)}}</time></li></ol><p v-if="!history.cases.length&&!history.reviews.length&&!history.events.length" class="subtle">{{t('moderation.noHistory')}}</p>
+     </template>
+     </CardReportCase>
     </template>
     <div v-else class="work-empty"><h2>{{t('moderation.select')}}</h2><p class="subtle">{{t('moderation.selectHint')}}</p></div>
    </section>

@@ -8,6 +8,8 @@ import { useLocalePath } from '@/lib/use-locale';
 import { useI18n } from 'vue-i18n';
 import { siteName } from '../../../shared/site-name';
 import ReviewBadge from '@/components/ReviewBadge.vue';
+import { REPORT_QUEUE_API } from '@/lib/card-reports';
+import { communityRequest } from '@/lib/community';
 import { revealInScroller } from '@/lib/scroll-reveal';
 const route = useRoute();
 const reviewer = useReviewer();
@@ -22,6 +24,7 @@ const { lp } = useLocalePath();
  */
 const sections = [
   { key: 'reviews', path: '/review' },
+  { key: 'reports', path: '/review/card-reports' },
   { key: 'cases', path: '/review/cases' },
   { key: 'cards', path: '/review/cards' },
   { key: 'comments', path: '/review/comments' },
@@ -31,6 +34,17 @@ const sections = [
   { key: 'settings', path: '/review/settings' },
 ] as const;
 const canPay = ref(false);
+const pendingReports = ref<number | null>(null);
+watch([() => route.path, () => reviewer.reviewer, () => session.me?.accountNumId], async () => {
+  if (!reviewer.reviewer) return;
+  const routeKey = route.path;
+  const account = session.me?.accountNumId;
+  try {
+    const token = await session.accessToken();
+    const result = token && await communityRequest<{ pending: number }>(REPORT_QUEUE_API + '/count', token);
+    if (result && routeKey === route.path && account === session.me?.accountNumId) pendingReports.value = result.pending;
+  } catch { /* The queue can still be opened. */ }
+}, { immediate: true });
 onMounted(async () => {
   try { const token = await session.accessToken(); if (token) canPay.value = (await campaignsCached(token)).canEdit; } catch { /* 讀不到就不顯示發放分頁 */ }
 });
@@ -84,6 +98,7 @@ onBeforeUnmount(() => navObserver?.disconnect());
         <a :href="href" class="management-nav__item" :class="{ 'management-nav__item--active': route.meta.managementTab === section.key }" :aria-current="route.meta.managementTab === section.key ? 'page' : undefined" @click="navigate">
           {{ $t(`moderation.tab.${section.key}`) }}
           <ReviewBadge v-if="section.key === 'reviews'" :count="reviewer.pendingReviews" />
+          <ReviewBadge v-if="section.key === 'reports'" :count="pendingReports ?? 0" />
           <ReviewBadge v-if="section.key === 'cases'" :count="reviewer.pendingCases" />
           <ReviewBadge v-if="section.key === 'comments'" :count="reviewer.pendingComments" />
         </a>

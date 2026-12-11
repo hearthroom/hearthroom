@@ -1,0 +1,140 @@
+import { upstream } from "../src/upstream";
+import { env, SELF } from "cloudflare:test";
+import { afterEach, beforeEach, expect, it } from "vitest";
+import { approveFixtureResponse } from "./hosted-fixture";
+import { bearer, identities, makeAgent, makeReviewer, ratingBody, resetDb, restoreUpstream, rolesOnMainSite } from "./helpers";
+
+let cardId: string;
+const url = "https://c.test";
+const request = (path: string, token = "", body?: object) => SELF.fetch(url + path, {
+  method: body ? "POST" : "GET",
+  headers: { ...(token ? bearer(token) : {}), "Content-Type": "application/json" },
+  ...(body ? { body: JSON.stringify(body) } : {}),
+});
+const report = (reason: string, token = "player", operationId = crypto.randomUUID()) =>
+  request(`/v1/cards/${cardId}/reports`, token, { reason, operationId, note: "Private evidence" });
+
+beforeEach(async () => {
+  await resetDb();
+  identities({ author: 10001, player: 20001, other: 20002, reviewer: 30001, reviewer2: 30002, agent: 30003 });
+  rolesOnMainSite({ roleId: "report-fixture", authorNumId: 10001 });
+  upstream.fetchCommunityStatus = async () => ({ admin: false, featuredUsed: 0, featuredQuota: 50 });
+  await makeReviewer(10001);
+  await makeReviewer(30001);
+  await makeReviewer(30002);
+  await makeAgent(30003);
+  const posted = await approveFixtureResponse(await request("/v1/cards", "author", {
+    roleId: "report-fixture", operationId: crypto.randomUUID(), ...ratingBody(false),
+  }));
+  expect([200, 201]).toContain(posted.status);
+  cardId = ((await posted.json()) as { id: string }).id;
+});
+afterEach(restoreUpstream);
+
+it("enforces player admission, cover reasons, and duplicates per reason and public version", async () => {
+  expect((await report("tags", "")).status).toBe(401);
+  expect((await report("tags", "author")).status).toBe(403);
+  expect((await report("cover")).status).toBe(400);
+  const op = crypto.randomUUID();
+  expect((await report("tags", "player", op)).status).toBe(201);
+  expect((await report("tags", "player", op)).status).toBe(200);
+  expect((await report("tags")).status).toBe(409);
+  expect((await report("rating")).status).toBe(201);
+  const mine = await (await request("/v1/me/card-reports", "player")).text();
+  expect(mine).toContain('"reason":"tags"');
+  expect(mine).not.toContain("Private evidence");
+  expect(await (await request("/v1/me/card-reports", "other")).json()).toMatchObject({ items: [] });
+});
+
+it("groups and prioritizes reports, fences claim and closure, and keeps results private", async () => {
+  expect((await report("minor")).status).toBe(201);
+  expect((await report("tags", "other")).status).toBe(201);
+  const root = "/v1/moderation/card-reports";
+  expect((await request(root, "agent")).status).toBe(403);
+  expect((await request(root, "player")).status).toBe(403);
+  const { items: [group] } = await (await request(root, "reviewer")).json() as {
+    items: { id: string; count: number; priority: boolean }[];
+  };
+  expect(group).toMatchObject({ count: 2, priority: true });
+  const path = root + "/" + group.id;
+  expect(await (await request(root, "author")).json()).toMatchObject({ items: [] });
+  expect((await request(path, "author")).status).toBe(404);
+  const claimed = await (await request(path + "/claim", "reviewer", { operationId: crypto.randomUUID() })).json() as { revision: number };
+  expect(Number.isInteger(claimed.revision)).toBe(true);
+  expect((await request(path + "/claim", "reviewer2", { operationId: crypto.randomUUID() })).status).toBe(409);
+  const close = { operationId: crypto.randomUUID(), revision: claimed.revision, result: "dismissed", note: "Internal only" };
+  expect((await request(path + "/close", "reviewer2", close)).status).toBe(409);
+  expect((await request(path + "/close", "reviewer", close)).status).toBe(200);
+  expect((await request(path + "/close", "reviewer", close)).status).toBe(200);
+  const mine = await (await request("/v1/me/card-reports", "player")).text();
+  expect(mine).toContain('"result":"dismissed"');
+  expect(mine).not.toContain("Internal only");
+  const notices = await env.DB.prepare("SELECT kind, path FROM community_notifications WHERE kind='card_report_result'").all();
+  expect(notices.results).toEqual(Array(2).fill({ kind: "card_report_result", path: "/mine/reports" }));
+  const metrics = await (await request("/metrics")).text();
+  expect(metrics).toContain('hearthroom_card_reports_total{reason="minor",outcome="created"} 1');
+  expect(metrics).toContain('hearthroom_card_reports_total{reason="minor",outcome="closed"} 1');
+});
+
+it("reopens the same reason after publication changes and counts each overdue receipt once", async () => {
+  expect((await report("tags")).status).toBe(201);
+  await env.DB.prepare("UPDATE cards SET approved_version_id=? WHERE id=?").bind("published-fixture-v2", cardId).run();
+  expect((await report("tags")).status).toBe(201);
+  const { markCardReportsOverdue } = await import("../src/card-reports");
+  const later = Date.now() + 73 * 3_600_000;
+  await markCardReportsOverdue(env.DB, later);
+  await markCardReportsOverdue(env.DB, later);
+  expect(await (await request("/metrics")).text()).toContain('hearthroom_card_reports_total{reason="tags",outcome="overdue"} 2');
+});
+
+it("exports closed reports without free-text notes and checks privileges for reporter codes", async () => {
+  expect((await report("minor")).status).toBe(201);
+  const root = "/v1/moderation/card-reports";
+  const { items: [group] } = await (await request(root, "reviewer")).json() as { items: { id: string }[] };
+  const path = root + "/" + group.id;
+  const { revision } = await (await request(path + "/claim", "reviewer", { operationId: crypto.randomUUID() })).json() as { revision: number };
+  expect((await request(path + "/close", "reviewer", { operationId: crypto.randomUUID(), revision, result: "upheld", note: "Never export this" })).status).toBe(200);
+  const bounds = { from: Date.now() - 60_000, to: Date.now() + 60_000 };
+  const exported = await request(root + "/export", "reviewer", bounds);
+  expect(exported.status).toBe(200);
+  const csv = await exported.text();
+  expect(csv).toContain('"minor"');
+  expect(csv).not.toMatch(/Never export this|Private evidence|reporter_code/);
+  expect((await request(root + "/export", "reviewer", { ...bounds, includeCode: true })).status).toBe(403);
+});
+
+it("queues one priority reminder per open group and retries unsuccessful delivery", async () => {
+  expect((await report("minor")).status).toBe(201);
+  expect((await report("minor", "other")).status).toBe(201);
+  const { deliverCardReportAlerts } = await import("../src/card-report-alerts");
+  const now = Date.now();
+  const sent: string[] = [];
+  const send = async (url: string, init: RequestInit) => {
+    sent.push(String(init.body));
+    expect(url).toBe("https://discord.com/api/webhooks/123/test-key");
+    return new Response(null, { status: sent.length === 1 ? 503 : 204 });
+  };
+  await deliverCardReportAlerts(env.DB, undefined, now, send);
+  expect(sent).toHaveLength(0);
+  await deliverCardReportAlerts(env.DB, "https://discord.com/api/webhooks/123/test-key", now, send);
+  await deliverCardReportAlerts(env.DB, "https://discord.com/api/webhooks/123/test-key", now + 1000, send);
+  expect(sent).toHaveLength(1);
+  await deliverCardReportAlerts(env.DB, "https://discord.com/api/webhooks/123/test-key", now + 600_001, send);
+  await deliverCardReportAlerts(env.DB, "https://discord.com/api/webhooks/123/test-key", now + 900_000, send);
+  expect(sent).toHaveLength(2);
+  expect(sent.every(message => message.includes("review/cards") && !message.includes("Private evidence"))).toBe(true);
+});
+
+it("requires a fresh revision if another report arrives after the reviewer saw the case", async () => {
+  expect((await report("tags")).status).toBe(201);
+  const root = "/v1/moderation/card-reports";
+  const { items: [group] } = await (await request(root, "reviewer")).json() as { items: { id: string }[] };
+  const path = root + "/" + group.id;
+  const { revision } = await (await request(path + "/claim", "reviewer", { operationId: crypto.randomUUID() })).json() as { revision: number };
+  expect((await report("minor", "other")).status).toBe(201);
+  const close = { operationId: crypto.randomUUID(), revision, result: "dismissed", note: "Reviewed" };
+  expect((await request(path + "/close", "reviewer", close)).status).toBe(409);
+  const fresh = await (await request(path, "reviewer")).json() as { revision: number; count: number };
+  expect(fresh.count).toBe(2);
+  expect((await request(path + "/close", "reviewer", { ...close, revision: fresh.revision })).status).toBe(200);
+});

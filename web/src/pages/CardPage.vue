@@ -48,6 +48,8 @@ import { currentReferralCode, withShareRef } from "@/lib/share-ref";
 import { shortShareLink } from "@/lib/short-share-link";
 import TipMenu from "@/components/TipMenu.vue";
 import { useSession } from "@/lib/session";
+import CardReportControl from "@/components/CardReportControl.vue";
+import { reportTarget } from "@/lib/card-reports";
 import { adultTagsVisible } from "@/lib/adult-consent";
 import { visibleCardTags } from "../../../shared/tag-catalog";
 import { contentLang, pageTitle, zoneLabel } from "@/lib/i18n";
@@ -708,7 +710,7 @@ watch(
               <dt>{{ $t("card.language") }}</dt><dd>{{ zoneLabel(card.zone) }}</dd>
             </dl>
             <div class="role__links">
-              <RouterLink :to="lp(`/me?reportCard=${encodeURIComponent(String(card.num || card.id))}`)">{{ $t("community.reportCard") }}</RouterLink>
+              <CardReportControl :card-id="reportTarget(card)" :own="own" />
               <!-- 加到主畫面：能裝網頁的瀏覽器才出現；成人卡要過了門（有鑰匙）才有 -->
               <button v-if="installable && ((card.rating !== 'R' && card.status !== 'unlisted' && card.status !== 'private') || card.shortcutKey)" type="button" @click="addToHome">{{ $t("card.addHome") }}</button>
             </div>

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import CardReportSettings from "@/components/CardReportSettings.vue";
 /**
  * 社群管理的「運營設定」：每個審核人都看得到現在的設定，只有應用管理員能改（canEdit 由服務端判）。
  * 每一格留空＝那條規則不啟用；程式不替站方選預設數字。活動設定在 CampaignSettingsPanel，自己讀自己的權限。
@@ -75,6 +76,7 @@ onMounted(() => { document.title = pageTitle(t('moderation.title')); void load()
       </div>
       <button v-if="canEdit" class="btn btn--primary settings-save" :disabled="saving">{{ t('settings.save') }}</button>
     </form>
+    <CardReportSettings class="settings-main" />
   </section>
 </template>
 

@@ -421,7 +421,7 @@ export async function requireMember(c: Ctx, timing?: (phase: "identity" | "membe
   if(me.accountClass==='test'){
    c.env=excludeQABrowser(c.env);
    const path=c.req.url?new URL(c.req.url).pathname:'';
-   if(c.req.method&&!['GET','HEAD','OPTIONS'].includes(c.req.method)&&/^\/v1\/(?:cards\/[^/]+\/(?:comments|ratings|rating|score|workshop\/interest)|workshops\/[^/]+\/comments|comments(?:\/|$)|blog\/posts\/[^/]+\/comments|me\/(?:favorites|following|community|push|campaign|workshops)(?:\/|$)|campaigns?(?:\/|$))/.test(path))throw new HttpError(403,'test_account_operation_not_allowed');
+   if(c.req.method&&!['GET','HEAD','OPTIONS'].includes(c.req.method)&&/^\/v1\/(?:cards\/[^/]+\/(?:comments|ratings|rating|score|reports|workshop\/interest)|workshops\/[^/]+\/comments|comments(?:\/|$)|blog\/posts\/[^/]+\/comments|me\/(?:favorites|following|community|push|campaign|workshops)(?:\/|$)|campaigns?(?:\/|$))/.test(path))throw new HttpError(403,'test_account_operation_not_allowed');
   }
   const site = sessionIdentities.get(me);
   if(site?.resolvedMemberId){

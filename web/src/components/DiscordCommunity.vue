@@ -190,6 +190,7 @@ async function openCase(c: CommunityCase) {
   });
 }
 async function submitCase() {
+  if (category.value === "card_report") return;
   await run(async () => {
     selected.value = await caseRequest<CommunityCase>({
       action: "create",
@@ -422,6 +423,7 @@ onBeforeUnmount(() => {
               >
                 {{ t("community.submit") }}
               </button>
+              </template>
             </form>
             <p v-if="caseLoaded && !cases.length" class="subtle">
               {{ t("community.noCases") }}

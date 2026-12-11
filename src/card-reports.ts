@@ -1,0 +1,227 @@
+import { CARD_REPORT_REASONS, type CardReportReason } from "../shared/card-reports";
+import { auditStmtIfChanged } from "./audit";
+import { cardAuthorMemberSql } from "./members";
+import { HttpError } from "./types";
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+const DAILY_LIMIT = 10;
+const PAGE = 30;
+
+export interface ReportCard {
+  id: number;
+  names: string;
+  artwork: string;
+  version: string;
+  approvedVersion: string | null;
+  status: string;
+  reasons: readonly CardReportReason[];
+}
+
+type Receipt = { id: string; createdAt: number; reason: CardReportReason };
+type Group = {
+  id: string; card_id: number; names: string; artwork: string; created_at: number; due_at: number;
+  priority: number; count: number; revision: number; assigned_to: string | null; claimed_at: number | null;
+  closed_at: number | null; result: string | null; disposition: string | null; internal_note: string | null;
+  public_message: string | null; operation_id: string | null; assignee?: string | null;
+};
+type ReportDetail = {
+  id: string; reason: CardReportReason; note: string; reporterCode: string; source: string; createdAt: number; dueAt: number;
+};
+
+const nameOf = (raw: string): Record<string, string> => JSON.parse(raw);
+const receipt = ({ id, createdAt, reason }: Receipt): Receipt => ({ id, createdAt, reason });
+
+export async function reportOptions(db: D1Database, card: ReportCard, actorId: string | null) {
+  const { results } = actorId ? await db.prepare(`SELECT id, reason, created_at AS createdAt FROM card_reports
+    WHERE reporter=? AND card_id=? AND version=? ORDER BY created_at DESC`)
+    .bind(actorId, card.id, card.version).all<Receipt>() : { results: [] };
+  return { reasons: card.reasons, reported: results };
+}
+
+export async function submitCardReport(db: D1Database, input: {
+  card: ReportCard; actorId: string; reason: CardReportReason; note: string; operationId: string; now: number;
+}) {
+  const { card, actorId, reason, note, operationId, now } = input;
+  const byOperation = () => db.prepare(`SELECT id, card_id, reason, note, created_at AS createdAt FROM card_reports WHERE reporter=? AND operation_id=?`)
+    .bind(actorId, operationId).first<Receipt & { card_id: number; note: string }>();
+  const replay = (row: Awaited<ReturnType<typeof byOperation>>) => {
+    if (!row) return null;
+    if (row.card_id !== card.id || row.reason !== reason || row.note !== note) throw new HttpError(409, "card_report_operation_conflict");
+    return { ...receipt(row), replay: true };
+  };
+  const recorded = replay(await byOperation());
+  if (recorded) return recorded;
+  if (!card.reasons.includes(reason)) throw new HttpError(400, "card_report_reason_unavailable");
+
+  const groupId = crypto.randomUUID();
+  const reportId = crypto.randomUUID();
+  // A statement and its trigger commit together, including the receipt and the SLA snapshot.
+  const admission = `EXISTS(SELECT 1 FROM cards WHERE id=?1 AND status=?2 AND approved_version_id IS ?3 AND public_blocked=0)
+    AND NOT EXISTS(SELECT 1 FROM card_reports WHERE reporter=?4 AND card_id=?1 AND version=?5 AND reason=?6)
+    AND NOT EXISTS(SELECT 1 FROM card_reports WHERE reporter=?4 AND operation_id=?7)
+    AND NOT EXISTS(SELECT 1 FROM card_reports WHERE reporter=?4 AND created_at>?8 LIMIT 1 OFFSET ${DAILY_LIMIT - 1})`;
+  const guard = [card.id, card.status, card.approvedVersion, actorId, card.version, reason, operationId, now - DAY] as const;
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("card-report-code:" + actorId));
+  const code = Array.from(new Uint8Array(bytes).slice(0, 8), b => b.toString(16).padStart(2, "0")).join("");
+  const [, insert] = await db.batch<Receipt>([
+    db.prepare(`INSERT INTO card_report_groups(id,card_id,provider,source_role_id,author_num_id,names,artwork,created_at,due_at)
+      SELECT ?9,?1,c.provider,c.source_role_id,c.author_num_id,?10,?11,?12,?12+(SELECT hours FROM card_report_sla WHERE reason=?13)*${HOUR}
+      FROM cards c WHERE c.id=?1 AND ${admission} ON CONFLICT(card_id) WHERE closed_at IS NULL DO NOTHING`)
+      .bind(...guard, groupId, card.names, card.artwork, now, reason === "minor" ? "minor" : "other"),
+    db.prepare(`INSERT INTO card_reports(id,group_id,card_id,reporter,operation_id,reporter_code,version,reason,note,created_at,due_at)
+      SELECT ?9,g.id,?1,?4,?7,?10,?5,?6,?11,?12,?12+(SELECT hours FROM card_report_sla WHERE reason=?13)*${HOUR}
+      FROM card_report_groups g WHERE g.card_id=?1 AND g.closed_at IS NULL AND ${admission}
+      RETURNING id, reason, created_at AS createdAt`)
+      .bind(...guard, reportId, code, note, now, reason === "minor" ? "minor" : "other"),
+  ]);
+  if (insert.results[0]) return { ...receipt(insert.results[0]), replay: false };
+  const concurrent = replay(await byOperation());
+  if (concurrent) return concurrent;
+  if ((await reportOptions(db, card, actorId)).reported.some(r => r.reason === reason)) {
+    throw new HttpError(409, "card_report_duplicate");
+  }
+  if (await db.prepare("SELECT 1 FROM card_reports WHERE reporter=? AND created_at>? LIMIT 1 OFFSET ?")
+    .bind(actorId, now - DAY, DAILY_LIMIT - 1).first()) throw new HttpError(429, "card_report_rate_limited");
+  throw new HttpError(409, "card_report_card_changed");
+}
+
+export async function myCardReports(db: D1Database, actorId: string, offset: number) {
+  const { results } = await db.prepare(`SELECT r.id,r.card_id AS cardId,r.reason,r.created_at AS createdAt,
+    g.names,g.result,g.closed_at AS closedAt,g.public_message AS message
+    FROM card_reports r CROSS JOIN card_report_groups g ON g.id=r.group_id
+    WHERE r.reporter=? ORDER BY r.created_at DESC,r.id LIMIT ? OFFSET ?`)
+    .bind(actorId, PAGE + 1, offset).all<{ names: string } & Record<string, unknown>>();
+  return { items: results.slice(0, PAGE).map(row => ({ ...row, names: nameOf(row.names) })), hasNext: results.length > PAGE };
+}
+
+function groupSummary(g: Group, actorId: string) {
+  return {
+    id: g.id, cardId: g.card_id, names: nameOf(g.names), artwork: g.artwork, count: g.count,
+    createdAt: g.created_at, dueAt: g.due_at, priority: Boolean(g.priority), revision: g.revision,
+    claimedAt: g.claimed_at, closedAt: g.closed_at, result: g.result, disposition: g.disposition,
+    assignee: g.assignee ?? null, assigned: g.assigned_to !== null, mine: g.assigned_to === actorId,
+  };
+}
+export const reportReviewerMayRead = `COALESCE(${cardAuthorMemberSql("g")},'')<>?`;
+const staffProjection = `SELECT g.*,m.handle AS assignee FROM card_report_groups g LEFT JOIN members m ON m.id=g.assigned_to`;
+
+export async function cardReportQueue(db: D1Database, actorId: string, input: {
+  tab: string; sort: string; reason: CardReportReason | null; now: number; offset: number;
+}) {
+  const { tab, sort, reason, now, offset } = input;
+  const state = tab === "closed" ? "g.closed_at IS NOT NULL"
+    : tab === "mine" ? "g.closed_at IS NULL AND g.assigned_to=?" : "g.closed_at IS NULL";
+  const filter = reason ? "AND EXISTS(SELECT 1 FROM card_reports r WHERE r.group_id=g.id AND reason=?)" : "";
+  const sortBy = tab === "closed" ? "g.closed_at DESC, g.id"
+    : sort === "count" ? "g.priority DESC, g.count DESC, g.created_at, g.id"
+    : sort === "received" ? "g.priority DESC, g.created_at, g.id"
+    : "g.priority DESC, (g.due_at<=?) DESC, g.count DESC, g.created_at, g.id";
+  const { results } = await db.prepare(`${staffProjection} WHERE ${state} AND ${reportReviewerMayRead} ${filter} ORDER BY ${sortBy} LIMIT ? OFFSET ?`)
+    .bind(...(tab === "mine" ? [actorId] : []), actorId, ...(reason ? [reason] : []), ...(sortBy.includes("?") ? [now] : []), PAGE + 1, offset)
+    .all<Group>();
+  const groups = results.slice(0, PAGE);
+  const breakdown = groups.length ? (await db.prepare(`SELECT group_id,reason,COUNT(*) AS count,
+    (SELECT COUNT(DISTINCT reporter) FROM card_reports other WHERE other.group_id=r.group_id) AS players
+    FROM card_reports r WHERE group_id IN (SELECT value FROM json_each(?)) GROUP BY group_id,reason`)
+    .bind(JSON.stringify(groups.map(g => g.id))).all<{ group_id: string; reason: CardReportReason; count: number; players: number }>()).results : [];
+  return {
+    items: groups.map(g => {
+      const reasons = breakdown.filter(row => row.group_id === g.id);
+      return { ...groupSummary(g, actorId), players: reasons[0]?.players ?? 0, reasons: reasons.map(({ reason, count }) => ({ reason, count })) };
+    }),
+    hasNext: results.length > PAGE,
+  };
+}
+
+export async function cardReportStats(db: D1Database, actorId: string, now: number) {
+  const [open, recent] = await Promise.all([
+    db.prepare(`SELECT COUNT(*) AS pending,COALESCE(SUM(priority),0) AS priority,
+      COALESCE(SUM(due_at>?1 AND due_at<=?2),0) AS dueSoon,COALESCE(SUM(due_at<=?1),0) AS overdue
+      FROM card_report_groups g WHERE closed_at IS NULL AND ${reportReviewerMayRead}`).bind(now, now + 2 * HOUR, actorId).first(),
+    db.prepare(`WITH durations AS (
+      SELECT closed_at-created_at AS duration, ROW_NUMBER() OVER(ORDER BY closed_at-created_at) AS pos,
+        COUNT(*) OVER() AS total FROM card_report_groups g WHERE closed_at>=? AND ${reportReviewerMayRead}
+      ) SELECT COALESCE(MAX(total),0) AS closed,AVG(duration) AS medianMs
+      FROM durations WHERE pos IN ((total+1)/2,(total+2)/2)`).bind(now - 7 * DAY, actorId).first(),
+  ]);
+  return { ...open, ...recent };
+}
+
+export async function cardReportDetail(db: D1Database, actorId: string, key: { groupId: string } | { cardId: number }, offset = 0) {
+  const group = await db.prepare(`${staffProjection} WHERE ${"groupId" in key ? "g.id=?" : "g.card_id=? AND g.closed_at IS NULL"} AND ${reportReviewerMayRead}`)
+    .bind("groupId" in key ? key.groupId : key.cardId, actorId).first<Group>();
+  if (!group) return null;
+  const [reports, players, events] = await db.batch<{ n?: number } & Record<string, unknown>>([
+    db.prepare(`SELECT id,reason,note,reporter_code AS reporterCode,source,created_at AS createdAt,due_at AS dueAt
+      FROM card_reports WHERE group_id=? ORDER BY created_at,id LIMIT ? OFFSET ?`).bind(group.id, PAGE + 1, offset),
+    db.prepare("SELECT COUNT(DISTINCT reporter) AS n FROM card_reports WHERE group_id=?").bind(group.id),
+    db.prepare(`SELECT action,created_at AS at FROM audit_log
+      WHERE subject_kind='card_report' AND subject_id=? AND action<>'received' ORDER BY created_at LIMIT 100`).bind(group.id),
+  ]);
+  return {
+    ...groupSummary(group, actorId), actions: await reportDispositions(db, group), players: Number(players.results[0]?.n ?? 0),
+    reports: reports.results.slice(0, PAGE) as unknown as ReportDetail[], hasNext: reports.results.length > PAGE,
+    events: events.results, internalNote: group.internal_note, message: group.public_message,
+  };
+}
+
+export async function claimCardReports(db: D1Database, groupId: string, actorId: string, operationId: string, now: number) {
+  await db.batch([
+    db.prepare(`UPDATE card_report_groups AS g SET assigned_to=?,claimed_at=? WHERE id=? AND closed_at IS NULL AND assigned_to IS NULL
+      AND ${reportReviewerMayRead} AND NOT EXISTS(SELECT 1 FROM audit_log WHERE actor_member_id=? AND operation_id=?)`).bind(actorId, now, groupId, actorId, actorId, operationId),
+    auditStmtIfChanged(db, { subjectKind: "card_report", subjectId: groupId, actorMemberId: actorId, actorKind: "human", action: "claimed", operationId, now }),
+  ]);
+  const group = await cardReportDetail(db, actorId, { groupId });
+  if (!group) throw new HttpError(404, "card_report_not_found");
+  if (!group.mine || group.closedAt) throw new HttpError(409, "card_report_claim_conflict");
+  return group;
+}
+
+async function reportDispositions(db: D1Database, group: Group) {
+  if (!group.assigned_to || group.claimed_at === null) return [];
+  const end = group.closed_at ?? Date.now();
+  const range = [group.assigned_to, group.claimed_at, end] as const;
+  const result = await db.prepare(`SELECT
+    EXISTS(SELECT 1 FROM moderation_cases WHERE card_number=?1 AND created_by=?2 AND created_at BETWEEN ?3 AND ?4
+      AND (status='confirmed' OR (action='suspend' AND status IN ('pending','disputed')))) AS visibility,
+    EXISTS(SELECT 1 FROM review_submissions WHERE card_id=?1 AND reopened_by=?2 AND submitted_at BETWEEN ?3 AND ?4 AND reopen_of IS NOT NULL) AS rereview,
+    EXISTS(SELECT 1 FROM audit_log WHERE subject_kind='card' AND subject_id=CAST(?1 AS TEXT) AND actor_member_id=?2 AND created_at BETWEEN ?3 AND ?4 AND action='rating_correction') AS rating`)
+    .bind(group.card_id, ...range).first<Record<string, number>>();
+  return ["visibility", "rereview", "rating"].filter(action => result?.[action] === 1);
+}
+
+export async function closeCardReports(db: D1Database, input: {
+  groupId: string; actorId: string; operationId: string; now: number; revision: number;
+  result: "upheld" | "dismissed"; note: string; message: string;
+}) {
+  const { groupId, actorId, operationId, now, revision, result, note, message } = input;
+  const find = () => db.prepare(`SELECT * FROM card_report_groups g WHERE id=? AND ${reportReviewerMayRead}`).bind(groupId, actorId).first<Group>();
+  const before = await find();
+  if (!before) throw new HttpError(404, "card_report_not_found");
+  if (!before.closed_at && before.assigned_to === actorId && before.revision === revision) {
+    const actions = await reportDispositions(db, before);
+    const disposition = actions.length > 1 ? "multiple" : actions[0] ?? "none";
+    await db.prepare(`UPDATE card_report_groups AS g SET closed_at=?,result=?,disposition=?,internal_note=?,public_message=?,operation_id=?
+      WHERE id=? AND assigned_to=? AND revision=? AND closed_at IS NULL AND ${reportReviewerMayRead}
+      AND NOT EXISTS(SELECT 1 FROM audit_log WHERE actor_member_id=? AND operation_id=?)`)
+      .bind(now, result, disposition, note, message, operationId, groupId, actorId, revision, actorId, actorId, operationId).run();
+  }
+  const row = await find();
+  if (!row) throw new HttpError(404, "card_report_not_found");
+  if (row.operation_id !== operationId || row.assigned_to !== actorId || row.revision !== revision ||
+    row.result !== result || row.internal_note !== note || row.public_message !== message) {
+    throw new HttpError(409, "card_report_close_conflict");
+  }
+  return cardReportDetail(db, actorId, { groupId });
+}
+
+export async function markCardReportsOverdue(db: D1Database, now: number) {
+  await db.prepare(`UPDATE card_reports SET overdue_at=?1 WHERE id IN (
+    SELECT id FROM card_reports WHERE closed_at IS NULL AND overdue_at IS NULL AND due_at<=?1 ORDER BY due_at LIMIT 100
+  )`).bind(now).run();
+}
+
+export function configuredReportReasons(cover: boolean) {
+  return CARD_REPORT_REASONS.filter(reason => reason !== "cover" || cover);
+}

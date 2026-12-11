@@ -39,9 +39,9 @@ const badges = ref<BadgeCollection | null>(null);
 const author = ref<Author | null>(null);
 const hero = ref<InstanceType<typeof ProfileHero> | null>(null);
 
-// 舊的回報卡片連結（/me?reportCard=）一律帶到 Discord 社區頁的回報表單
+// Old card report links enter the card page flow.
 watch(() => route.query.reportCard, (value) => {
-  if (typeof value === 'string' && value) void router.replace({ path: lp('/me/community'), query: route.query });
+  if (typeof value === 'string' && value) void router.replace({ path: lp(`/cards/${encodeURIComponent(value)}`), query: { reportCardIssue: '1' } });
 }, { immediate: true });
 
 async function loadCommunity() {

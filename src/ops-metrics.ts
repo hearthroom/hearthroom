@@ -1,3 +1,4 @@
+import { CARD_REPORT_REASONS } from "../shared/card-reports";
 import { cardRewardBacklog } from "./card-reward-service";
 import { allowedApiProxyRequest, PROXY_ROUTES, proxyRoute } from './api-proxy';
 import { flushMetrics, recordOpsMetric } from "./metrics-buffer";
@@ -7,6 +8,11 @@ import { flushMetrics, recordOpsMetric } from "./metrics-buffer";
  * 表裡多出來的列（舊版本、手動寫入）不會變成 Prometheus 標籤。
  */
 const METRICS = {
+  card_reports: {
+    name: "hearthroom_card_reports_total",
+    help: "Committed reports, closure and first SLA breach by reason.",
+    label: "reason", operations: CARD_REPORT_REASONS, outcomes: ["created", "closed", "overdue"],
+  },
   discovery_cache: {
     name: "hearthroom_discovery_cache_requests_total",
     help: "Visibility-verified public discovery cache lookups and shared fills.",

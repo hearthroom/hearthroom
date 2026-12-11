@@ -98,6 +98,10 @@ export function orderNotices(list: CommunityNotice[]): CommunityNotice[] {
 /** The line under the title and the call to action, for notices that have them. */
 export function noticeDetail(n: CommunityNotice): { body: string; cta: string } | null {
   const t = i18n.global.t;
+  if (n.kind === "card_report_result") {
+    const result = t(n.extra?.result === "upheld" ? "cardReports.result.upheld" : "cardReports.result.dismissed");
+    return { body: t("cardReports.noticeBody", { result }), cta: t("cardReports.viewMine") };
+  }
   if (n.kind === "enforcement_notice") {
     const deadline = enforcementDeadline(n.extra?.deadline);
     return { body: deadline ? t("enforcement.reason.referral_abuse.notification", { deadline: deadline + t("enforcement.deadlineZone") }) : "", cta: t("enforcement.notification.cta") };
@@ -134,6 +138,7 @@ export function noticeText(n: CommunityNotice): string {
       ? t('community.noticeText.cover_tag_rule_single', { card })
       : t('community.noticeText.cover_tag_rule_many', { count });
   }
+  if (n.kind === "card_report_result") return t("cardReports.noticeTitle");
   if (n.kind === "enforcement_notice") return t("enforcement.notification.title");
   if (n.kind === "enforcement_result") return t(extra.decision === "revoked" ? "enforcement.result.subject.revoked" : "enforcement.result.subject.maintained");
   if(n.kind==='review_result'&&extra.correction===true){

@@ -1,3 +1,6 @@
+import { deliverCardReportAlerts } from "./card-report-alerts";
+import { cardReportRoutes } from "./card-report-routes";
+import { markCardReportsOverdue } from "./card-reports";
 import { CHAT_BODY_MISSING, chatBodyObservation } from "../shared/chat-body-observation";
 import { nextRankOutageExpiry, rankOutageExposureKey, type RankOutageExposure } from './rank-outage-exposure';
 import { reopenMetadataView, stageReopenMetadata, cardForReopen } from "./review-reopen-metadata";
@@ -321,6 +324,7 @@ app.route('/',enforcementNoticeRoutes());
 app.route('/',cardRewardPublicationRoutes);
 app.route("/", moderationRoutes);
 app.route("/", commentModerationRoutes);
+app.route("/", cardReportRoutes);
 app.route("/", reviewAiRoutes);
 app.use('/v1/*',async(c,next)=>{
   if(c.req.header('X-Provider'))parseProvider(c.req.header('X-Provider'));
@@ -3740,6 +3744,8 @@ export default {
       return;
     }
     if(event.cron===RANK_RETRY_CRON){
+      run(deliverCardReportAlerts(cronEnv.DB,cronEnv.CARD_REPORT_DISCORD_WEBHOOK,event.scheduledTime,fetch,cronEnv.COMMUNITY_SITE_URL).catch(() => console.warn("Card report reminder delivery unavailable")));
+      run(markCardReportsOverdue(cronEnv.DB,event.scheduledTime).catch(() => console.warn("Card report SLA sweep unavailable")));
       run(refreshPublicCatalogProof(env,'cron'));
       if (cronEnv.PUBLIC_CATALOG_SYNC_ENABLED === "true") run(maintainCatalogCounts(cronEnv,event.scheduledTime).catch(() => console.warn('Public catalog counts sync unavailable')));
       run(backfillCardQualityLengths(cronEnv, event.scheduledTime).catch(() => { console.warn('Card quality length backfill unavailable'); }));
