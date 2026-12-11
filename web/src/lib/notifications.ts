@@ -6,6 +6,8 @@ import { useSession } from "./session";
 import { noticeNote } from "../../../shared/notice-note";
 import { enforcementDeadline, isEnforcementKind } from "../../../shared/enforcement-notice";
 import { reasonSummary } from "./review-reasons";
+import { reportCardName } from "./card-reports";
+import { isCardModerationAction, PROVIDER_TAKEDOWN_REASONS } from "../../../shared/card-moderation-notice";
 import { currentProvider } from "./provider";
 
 export function fetchNotificationSummary(token: string, locale: string, signal?: AbortSignal) {
@@ -98,6 +100,19 @@ export function orderNotices(list: CommunityNotice[]): CommunityNotice[] {
 /** The line under the title and the call to action, for notices that have them. */
 export function noticeDetail(n: CommunityNotice): { body: string; cta: string } | null {
   const t = i18n.global.t;
+  if (n.kind === "card_moderation") {
+    const action = n.extra?.action;
+    if (!isCardModerationAction(action)) return null;
+    const raw = typeof n.extra?.reason === "string" ? n.extra.reason.trim() : "";
+    const reason = action === "provider_takedown" && (PROVIDER_TAKEDOWN_REASONS as readonly string[]).includes(raw)
+      ? t(`cardModeration.providerReason.${raw}`) : raw;
+    const restored = action === "restore_public" || action === "restore_listing" || action === "provider_restore";
+    const next = restored ? t("cardModeration.restored")
+      : action === "suspend" || action === "provider_takedown" ? t("cardModeration.appeal") : t("cardModeration.edit");
+    const description = reason ? t("cardModeration.reason", { reason })
+      : action === "review_metadata" ? t("cardModeration.metadata") : "";
+    return { body: [description,next].filter(Boolean).join(" "),cta:t("cardModeration.view") };
+  }
   if (n.kind === "card_report_result") {
     const result = t(n.extra?.result === "upheld" ? "cardReports.result.upheld" : "cardReports.result.dismissed");
     return { body: t("cardReports.noticeBody", { result }), cta: t("cardReports.viewMine") };
@@ -137,6 +152,14 @@ export function noticeText(n: CommunityNotice): string {
     return count === 1 && card
       ? t('community.noticeText.cover_tag_rule_single', { card })
       : t('community.noticeText.cover_tag_rule_many', { count });
+  }
+  if (n.kind === "card_moderation") {
+    const action = n.extra?.action;
+    const names = extra.names as Record<string,string> | undefined;
+    const name = names && reportCardName(names,locale);
+    return name && isCardModerationAction(action)
+      ? t("cardModeration.title", {card:quote(locale,name),action:t(`cardModeration.action.${action}`)})
+      : t("community.notices.card_moderation");
   }
   if (n.kind === "card_report_result") return t("cardReports.noticeTitle");
   if (n.kind === "enforcement_notice") return t("enforcement.notification.title");
