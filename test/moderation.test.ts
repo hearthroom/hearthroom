@@ -387,6 +387,15 @@ it('manager rating correction applies directly, audits, records history and sets
  expect((await request(`/cards/${card}/rating`,'manager',{...b,rating:'P',operationId:crypto.randomUUID()})).status).toBe(200);
  expect((await env.DB.prepare('SELECT rating FROM review_rating_floors WHERE card_id=?').bind(card).first<any>()).rating).toBe('P');
 });
+it('a backfill cannot overwrite a moderation decision made after preview', async () => {
+ await env.DB.prepare("UPDATE cards SET rating='G' WHERE id=?").bind(card).run();
+ await env.DB.prepare("UPDATE reviewers SET role='manager' WHERE member_id='member-4'").run();
+ const expected={rating:'PG12',floor:null,floorSetAt:null,status:'approved',approvedVersionId:null};
+ const res=await request(`/cards/${card}/rating`,'manager',{rating:'PG15',reason:'合成回溯',operationId:crypto.randomUUID(),expected});
+ expect(res.status).toBe(409);
+ expect(await res.json()).toMatchObject({error:'moderation_conflict'});
+ expect(await env.DB.prepare("SELECT rating FROM cards WHERE id=?").bind(card).first()).toEqual({rating:'G'});
+});
 it('a manager can lock the current rating as a floor without changing the card', async () => {
  await env.DB.prepare("UPDATE reviewers SET role='manager' WHERE member_id='member-4'").run();
  await env.DB.prepare("UPDATE cards SET rating='PG15' WHERE id=?").bind(card).run();

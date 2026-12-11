@@ -126,7 +126,7 @@ The provider must resolve `{{user}}` (and how the character addresses the player
 
 ## Adult content
 
-Content rating is the **site's own** decision and is never read from the provider. Authors declare a rating when they submit; reviewers compare it with the content and reject mismatches; cards marked adult are hidden from everyone who has not opted in and confirmed their age. None of this is part of the provider contract.
+The community calculates content ratings from author questionnaires. Saving a rating draft (`PUT /v1/cards/:roleId/rating-draft`) or submitting a card (`POST /v1/cards`) returns HTTP 409 `rating_r18_locked` when the author tries to lower an existing R18 rating. The response includes a localized `message` and `reason` (`author` or `reviewer`). The owner's draft read may also return `ratingLock` with the same reason. Reviewers can still correct ratings through the moderation interface. Provider draft and asset updates do not accept community ratings; clients publish through the community API.
 
 ## Arkolink configuration
 

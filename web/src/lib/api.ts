@@ -4,12 +4,13 @@ import {parseUpdateIntent,type UpdateIntent} from '../../../shared/card-update';
 import {publicationOperationStorage,notePublicationOperation} from './publication-operation';
 import {retentionParams} from './reward-retention';
 import { deviceToken } from "./reward-device";
-import { isRating, type Rating, type RatingAnswers, type Topic } from "../../../shared/content-rating";
+import { isRating, isRatingLock, R18_LOCK_ERROR, R18_LOCK_MESSAGES, type Rating, type RatingAnswers, type RatingLock, type Topic } from "../../../shared/content-rating";
 import { COMMUNITY_API, UPSTREAM_API } from "./config";
 import { apiBaseOf, oauthBaseOf, currentProvider, type ProviderId } from "./provider";
 import { hideParam } from "./hidden-tags";
 import { currentSurface } from "./track";
 import { i18n } from "./i18n";
+import { ratingLocale } from "./rating";
 import { dateTime } from "./format";
 import { canonicalType } from "./media-type";
 import { stateLimitParams, type StatePayload } from "./card-state";
@@ -223,6 +224,7 @@ export async function json<T>(res: Response): Promise<T> {
     const said = retained&&raw==='card_reward_recovery_insufficient'&&body.availableCredits!==undefined&&body.shortfallCredits!==undefined ? i18n.global.t('rewardRetention.delete.insufficient',retentionParams(retained,body.availableCredits,body.shortfallCredits))+' '+i18n.global.t('rewardRetention.delete.insufficientLater',retentionParams(retained))
       :retained&&raw==='card_reward_recovery_required'?i18n.global.t('rewardRetention.delete.reward',retentionParams(retained))+' '+i18n.global.t('rewardRetention.delete.later',retentionParams(retained))
       :retained&&raw==='card_reward_public_locked'?i18n.global.t('rewardRetention.lock.error',retentionParams(retained))
+      : raw === R18_LOCK_ERROR ? R18_LOCK_MESSAGES[body.reason === "reviewer" ? "reviewer" : "author"][ratingLocale(String(i18n.global.locale.value))]
       : raw === "weekly_quota_exceeded"
       ? i18n.global.t(body.reason === "device_shared" ? "mine.quota.exceededDevice" : "mine.quota.exceeded")
       : raw === "comment_muted" && body.until !== undefined
@@ -572,7 +574,7 @@ export async function registerCard(
     }),
   );
   }catch(error){
-    if(error instanceof ApiError&&['publication_fields_required','cover_required','preset_tag_required','review_length_insufficient','update_notification_cooldown','update_note_invalid','update_kind_invalid','update_notification_unavailable'].includes(error.code)&&publicationOperations.get(storage.key)===operationId)clearPublicationOperation(storage);
+    if(error instanceof ApiError&&[R18_LOCK_ERROR,'publication_fields_required','cover_required','preset_tag_required','review_length_insufficient','update_notification_cooldown','update_note_invalid','update_kind_invalid','update_notification_unavailable'].includes(error.code)&&publicationOperations.get(storage.key)===operationId)clearPublicationOperation(storage);
     throw error;
   }
   clearPublicationOperation(storage);
@@ -580,32 +582,37 @@ export async function registerCard(
 }
 
 /** 改卡前先通知本站：resubmit＝存完要重新送審；ratingAnswers＝上一版的分級問卷（沒有就要作者重填）；ratingFloor＝管理員更正分級後的分級下限。 */
-export async function beginCardEdit(roleId:string,token:string,provider:ProviderId):Promise<{resubmit:boolean;ratingAnswers?:RatingAnswers;fandom?:string;fandomId?:string;ratingFloor?:string}> {
-  const result=await json<{resubmit:boolean;ratingAnswers?:RatingAnswers;fandom?:string;fandomId?:string;ratingFloor?:string}>(await fetch(`${COMMUNITY_API}/cards/${encodeURIComponent(roleId)}/edit`, {
+export async function beginCardEdit(roleId:string,token:string,provider:ProviderId):Promise<{resubmit:boolean;ratingAnswers?:RatingAnswers;fandom?:string;fandomId?:string;ratingFloor?:string;ratingLock?:RatingLock}> {
+  const result=await json<{resubmit:boolean;ratingAnswers?:RatingAnswers;fandom?:string;fandomId?:string;ratingFloor?:string;ratingLock?:RatingLock}>(await fetch(`${COMMUNITY_API}/cards/${encodeURIComponent(roleId)}/edit`, {
     method:'POST',headers:{...from(),'X-Provider':provider,...authHeaders(token)},
   }));
   clearPublicationOperation(publicationOperationStorage(provider,roleId));
   return result;
 }
 
-export interface RatingDraft { answers: RatingAnswers | null; ratingFloor: Rating | null }
+
+type RatingDraftResponse = { answers: RatingAnswers | null; ratingFloor?: string; ratingLock?: string };
+export interface RatingDraft { answers: RatingAnswers | null; ratingFloor: Rating | null; ratingLock: RatingLock | null }
+function ratingDraftOf(res: RatingDraftResponse): RatingDraft {
+  return { answers: res.answers ?? null, ratingFloor: isRating(res.ratingFloor) ? res.ratingFloor : null, ratingLock: isRatingLock(res.ratingLock) ? res.ratingLock : null };
+}
 /**
  * 作者先存著的分級評測（每位作者、每張卡一份）；問卷改版後的舊草稿 answers 回 null。
  * ratingFloor＝管理員更正分級後這張卡的分級下限（只回給卡片作者），開問卷前就能停用較低的選項。
  */
 export async function fetchRatingDraft(roleId: string, token: string, provider: ProviderId = currentProvider()): Promise<RatingDraft> {
-  const res = await json<{ answers: RatingAnswers | null; ratingFloor?: string }>(await fetch(`${COMMUNITY_API}/cards/${encodeURIComponent(roleId)}/rating-draft`, {
+  const res = await json<RatingDraftResponse>(await fetch(`${COMMUNITY_API}/cards/${encodeURIComponent(roleId)}/rating-draft`, {
     headers: { ...from(), "X-Provider": provider, ...authHeaders(token) },
   }));
-  return { answers: res.answers ?? null, ratingFloor: isRating(res.ratingFloor) ? res.ratingFloor : null };
+  return ratingDraftOf(res);
 }
 
-export async function saveRatingDraft(roleId: string, answers: RatingAnswers, token: string, provider: ProviderId = currentProvider()): Promise<void> {
-  await json(await fetch(`${COMMUNITY_API}/cards/${encodeURIComponent(roleId)}/rating-draft`, {
+export async function saveRatingDraft(roleId: string, answers: RatingAnswers, token: string, provider: ProviderId = currentProvider()): Promise<RatingDraft> {
+  return ratingDraftOf(await json<RatingDraftResponse>(await fetch(`${COMMUNITY_API}/cards/${encodeURIComponent(roleId)}/rating-draft`, {
     method: "PUT",
     headers: { "Content-Type": "application/json", ...from(), "X-Provider": provider, ...authHeaders(token) },
     body: JSON.stringify(answers),
-  }));
+  })));
 }
 
 export async function unregisterCard(roleId: string, token: string, provider: ProviderId = currentProvider()): Promise<void> {

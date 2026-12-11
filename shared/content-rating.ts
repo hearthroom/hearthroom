@@ -23,6 +23,30 @@ export const LOCALES = ["zh-Hant", "zh-Hans", "en", "ja", "ko"] as const;
 export type RatingLocale = (typeof LOCALES)[number];
 export type Text = Record<RatingLocale, string>;
 
+export const R18_LOCK_ERROR = "rating_r18_locked";
+export type RatingLock = "reviewer" | "author";
+
+export function isRatingLock(value: unknown): value is RatingLock {
+  return value === "reviewer" || value === "author";
+}
+
+export const R18_LOCK_MESSAGES: Record<RatingLock, Text> = {
+  reviewer: {
+    "zh-Hant": "分級已由審核調整，無法調低",
+    "zh-Hans": "分级已由审核调整，无法调低",
+    en: "A reviewer set this rating. You can’t lower it.",
+    ja: "審査で変更されたレーティングは引き下げられません",
+    ko: "심사에서 조정된 등급은 낮출 수 없습니다",
+  },
+  author: {
+    "zh-Hant": "設為 R18 後無法調低",
+    "zh-Hans": "设为 R18 后无法调低",
+    en: "You can’t lower the rating once it’s set to 18+.",
+    ja: "18歳以上に設定したレーティングは引き下げられません",
+    ko: "청소년 이용불가로 설정한 등급은 낮출 수 없습니다",
+  },
+};
+
 /** 第 12 條要標示的七種情節，加上第 7 條第 4 款的戀愛交友（只計分，不算情節名稱）。 */
 export const TOPICS = ["sex", "violence", "horror", "tobacco_alcohol", "drugs", "language", "antisocial", "romance"] as const;
 export type Topic = (typeof TOPICS)[number];

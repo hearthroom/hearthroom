@@ -13,7 +13,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { RATING_INTRO, RATING_OTHER, RATING_PICK_RULE, RATING_QUESTIONNAIRE_VERSION, RATING_TOPICS, type RatingAnswers, type Topic } from "../../../shared/content-rating";
+import { RATING_INTRO, RATING_OTHER, RATING_PICK_RULE, RATING_QUESTIONNAIRE_VERSION, RATING_TOPICS, R18_LOCK_MESSAGES, type RatingAnswers, type Topic } from "../../../shared/content-rating";
 import { belowFloor, descriptorList, markSrc, rate, ratingLocale, ratingName, ratingState, withFloor } from "@/lib/rating";
 import RatingMark from "./RatingMark.vue";
 
@@ -29,7 +29,8 @@ const missing = ref(false);
 const box = ref<HTMLElement | null>(null);
 const body = ref<HTMLElement | null>(null);
 
-const floor = computed(() => ratingState.current?.floor ?? null);
+const lock = computed(() => ratingState.current?.lock ?? null);
+const floor = computed(() => lock.value ? "R" : ratingState.current?.floor ?? null);
 const floorName = computed(() => (floor.value ? ratingName(floor.value, String(locale.value)) : ""));
 const off = (r: Parameters<typeof belowFloor>[0]) => belowFloor(r, floor.value);
 /** 這一類每個選項都低於分級下限：不列選項、作者不必選 */
@@ -50,6 +51,7 @@ const answers = computed<RatingAnswers>(() => ({
 }));
 const result = computed(() => rate(answers.value));
 const shown = computed(() => (result.value ? withFloor(result.value.rating, floor.value) : null));
+const canConfirm = computed(() => !!result.value && (!lock.value || result.value.rating === "R"));
 const byFloor = computed(() => !!result.value && shown.value !== result.value.rating);
 const topicsShown = computed(() => RATING_TOPICS.filter((x) => picked.value.includes(x.id)));
 const stepIndex = computed(() => (["pick", "detail", "other", "result"] as Step[]).filter((s) => s !== "detail" || picked.value.length).indexOf(step.value) + 1);
@@ -90,7 +92,7 @@ function next() {
     if (picked.value.some((id) => !options.value[id] && !allOff(id))) { missing.value = true; return; }
     step.value = "other";
   } else if (step.value === "other") {
-    if (!other.value) { missing.value = true; return; }
+    if (!other.value || (lock.value && !canConfirm.value)) { missing.value = true; return; }
     step.value = "result";
   }
   body.value?.scrollTo?.({ top: 0 });
@@ -99,7 +101,7 @@ function back() {
   step.value = step.value === "other" ? (picked.value.length ? "detail" : "pick") : "pick";
 }
 function confirm() {
-  if (result.value) ratingState.current?.resolve(result.value.answers);
+  if (result.value && canConfirm.value) ratingState.current?.resolve(result.value.answers);
 }
 const cancel = () => ratingState.current?.resolve(null);
 
@@ -119,7 +121,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
           <div class="rating-dlg__title-row">
             <div class="rating-dlg__title-group">
               <h2 id="rating-title" class="rating-dlg__title">{{ $t("rating.title") }}</h2>
-              <span v-if="floor" class="chip" data-rating-floor>{{ $t("rating.floor", { name: floorName }) }}</span>
+              <span v-if="floor && !lock" class="chip" data-rating-floor>{{ $t("rating.floor", { name: floorName }) }}</span>
             </div>
             <span class="rating-dlg__step">{{ $t("rating.step", { n: stepIndex, total: stepTotal }) }}</span>
           </div>
@@ -165,9 +167,10 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
           <template v-else-if="step === 'other'">
             <fieldset class="rating-dlg__group">
               <legend class="rating-dlg__q">{{ RATING_OTHER.title[l] }}</legend>
-              <!-- 必答題不停用：停用低於下限的選項等於逼作者聲稱「不適合未滿 18 歲」。結果照樣取問卷與下限較高者並標「依分級下限」 -->
-              <label v-for="opt in RATING_OTHER.options" :key="opt.id" class="choice" :class="{ 'choice--on': other === opt.id }">
-                <input v-model="other" class="sr-only" type="radio" name="rating-other" :value="opt.id" :data-option="opt.id" />
+              <label v-for="opt in RATING_OTHER.options" :key="opt.id" class="choice"
+                :class="{ 'choice--on': other === opt.id, 'choice--off': lock && off(opt.rating) }">
+                <input v-model="other" class="sr-only" type="radio" name="rating-other" :value="opt.id"
+                  :data-option="opt.id" :disabled="!!lock && off(opt.rating)" />
                 <span class="choice__dot" aria-hidden="true" />
                 <span class="choice__text">{{ opt.text[l] }}</span>
                 <RatingMark v-if="opt.rating !== 'G'" :rating="opt.rating" variant="chip" class="choice__level" />
@@ -183,11 +186,12 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
               <span v-if="byFloor" class="chip" data-by-floor>{{ $t("rating.byFloor") }}</span>
             </span>
             <span v-if="result.descriptors.length" class="result__contains">{{ $t("rating.contains", { list: descriptorList(result.descriptors, String(locale)) }) }}</span>
-            <p v-if="byFloor" class="result__floor" data-floor-note>{{ $t(none ? "rating.floorNoteNone" : "rating.floorNote") }}</p>
+            <p v-if="byFloor && !lock" class="result__floor" data-floor-note>{{ $t(none ? "rating.floorNoteNone" : "rating.floorNote") }}</p>
             <p class="result__note">{{ $t("rating.policy") }}</p>
           </div>
 
-          <p v-if="missing" class="rating-dlg__missing" role="alert">{{ $t(step === "pick" ? "rating.missingPick" : "rating.missingOption") }}</p>
+          <p v-if="lock" class="result__note" data-rating-lock>{{ R18_LOCK_MESSAGES[lock][l] }}</p>
+          <p v-if="missing && !(lock && step === 'other' && other)" class="rating-dlg__missing" role="alert">{{ $t(step === "pick" ? "rating.missingPick" : "rating.missingOption") }}</p>
         </div>
 
         <footer class="rating-dlg__actions">
@@ -196,7 +200,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
           <button v-else-if="step === 'result'" class="btn" data-back @click="step = 'pick'">{{ $t("rating.edit") }}</button>
           <button v-else class="btn" data-back @click="back">{{ $t("rating.back") }}</button>
           <button v-if="step !== 'result'" class="btn btn--primary" data-next @click="next">{{ $t("rating.next") }}</button>
-          <button v-else class="btn btn--primary" data-confirm :disabled="!result" @click="confirm">{{ $t("rating.confirm") }}</button>
+          <button v-else class="btn btn--primary" data-confirm :disabled="!canConfirm" @click="confirm">{{ $t("rating.confirm") }}</button>
         </footer>
       </div>
     </div>

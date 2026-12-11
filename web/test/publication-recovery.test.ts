@@ -95,3 +95,24 @@ it('translates preset_tag_required and clears the operation fence so retry after
  await expect(submit('preset-tag-refusal','revised')).rejects.toMatchObject({code:'preset_tag_required'});
  expect(posts).toHaveLength(2);expect(posts[0]).not.toBe(posts[1]);
 });
+
+
+it('starts a fresh publication operation after a concurrent R18 downgrade rejection', async () => {
+ const posts:string[]=[];
+ vi.stubGlobal('fetch',vi.fn(async(_url:string,init:RequestInit)=>{
+  expect(init.method).toBe('POST');
+  posts.push(JSON.parse(String(init.body)).operationId);
+  return posts.length===1
+   ? Response.json({error:'rating_r18_locked',reason:'reviewer'},{status:409})
+   : Response.json({id:'123456',status:'pending'});
+ }));
+ const role='r18-blocked';
+ const general={version:1,topics:{},other:'other.none'};
+ const adult={...general,other:'other.under18'};
+ const register=(answers:typeof general)=>registerCard(role,'fixture',answers,[],'arkolink',undefined,undefined,expected);
+ await expect(register(general)).rejects.toMatchObject({status:409,code:'rating_r18_locked',reason:'reviewer'});
+ expect(localStorage.getItem('hearthroom:publication:arkolink:'+role)).toBeNull();
+ await expect(register(adult)).resolves.toMatchObject({status:'pending'});
+ expect(posts).toHaveLength(2);
+ expect(posts[0]).not.toBe(posts[1]);
+});

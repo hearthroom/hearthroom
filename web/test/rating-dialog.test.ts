@@ -159,3 +159,21 @@ it("result equals the higher of the questionnaire and the floor", async () => {
   expect($("[data-by-floor]")).toBeNull();
   expect($("[data-floor-note]")).toBeNull();
 });
+
+
+it.each([
+  ["reviewer", "分級已由審核調整，無法調低"],
+  ["author", "設為 R18 後無法調低"],
+] as const)("prevents lowering a locked R18 rating (%s)", async (lock, message) => {
+  const result = askRating({ version: 1, topics: {}, other: "other.none" }, null, lock);
+  await tick();
+  expect($("[data-rating-lock]")?.textContent).toBe(message);
+  expect($<HTMLButtonElement>("[data-confirm]")?.disabled).toBe(true);
+  await click("[data-back]");
+  await click("[data-next]");
+  expect($<HTMLInputElement>('[data-option="other.none"]')?.disabled).toBe(true);
+  await click('[data-option="other.under18"]');
+  await click("[data-next]");
+  await click("[data-confirm]");
+  expect(await result).toEqual({ version: 1, topics: {}, other: "other.under18" });
+});

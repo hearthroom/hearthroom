@@ -1,5 +1,6 @@
 import { RATINGS, isRating, type Rating } from "../shared/content-rating";
 import { HttpError } from "./types";
+import { clearAuthorR18Draft } from "./author-rating";
 import { bumpOp } from "./ops-metrics";
 import { CLAIM_TTL_MS, NOT_WITHDRAWING } from "./review";
 import { cardAuthorMemberSql } from "./members";
@@ -7,7 +8,7 @@ import { NOT_DROPPED } from "./review-drop";
 
 /**
  * 審核員更正分級：作者自填分級不符時改成正確分級，寫稽核，並設成這張卡的分級下限。
- * 作者之後送審時，問卷算出的分級比下限低就提到下限（submitHosted 套用）。不通知作者。
+ * R18 下限拒絕作者調低。其他下限沿用送審自動提級。
  */
 const rank = (r: string) => RATINGS.indexOf(r as Rating);
 
@@ -19,13 +20,25 @@ export function applyRatingFloor(rating: Rating, floor: string | null): Rating {
   return floor && isRating(floor) && rank(floor) > rank(rating) ? floor : rating;
 }
 
-export async function floorForCard(db: D1Database, cardId: number | string): Promise<string | null> {
-  return (await db.prepare("SELECT rating FROM review_rating_floors WHERE card_id=?").bind(cardId).first<{ rating: string }>())?.rating ?? null;
+interface RatingFloor {
+  rating: string;
+  setAt: number;
 }
 
-export async function ratingFloorOf(db: D1Database, provider: string, roleId: string): Promise<string | null> {
-  const row = await db.prepare("SELECT f.rating FROM review_rating_floors f JOIN cards c ON c.id=f.card_id WHERE c.provider=? AND c.source_role_id=?").bind(provider, roleId).first<{ rating: string }>();
-  return row?.rating ?? null;
+async function readFloor(db: D1Database, cardId: number | string) {
+  return db.prepare("SELECT rating,set_at AS setAt FROM review_rating_floors WHERE card_id=?").bind(cardId).first<RatingFloor>();
+}
+
+export async function floorForCard(db: D1Database, cardId: number | string): Promise<string | null> {
+  return (await readFloor(db, cardId))?.rating ?? null;
+}
+
+interface ExpectedRating {
+  rating: unknown;
+  status: unknown;
+  approvedVersionId: unknown;
+  floor: unknown;
+  floorSetAt: unknown;
 }
 
 interface RatingClaim {
@@ -53,7 +66,7 @@ export async function isRatingClaimActive(db: D1Database, cardId: string | numbe
   return !!await db.prepare(`SELECT 1 WHERE ${guard.sql}`).bind(...guard.values).first();
 }
 
-type CorrectionInput = { cardId: number; rating: unknown; reason: unknown; memberId: string; operationId: string; now: number; claim?: RatingClaim; requirePublished: boolean };
+type CorrectionInput = { cardId: number; rating: unknown; reason: unknown; memberId: string; operationId: string; now: number; claim?: RatingClaim; requirePublished: boolean; expected?: ExpectedRating };
 
 async function completedRating(db: D1Database, input: CorrectionInput, rating: Rating) {
   const done = await db.prepare("SELECT before_json,after_json,subject_id,action FROM audit_log WHERE actor_member_id=? AND operation_id=?")
@@ -79,7 +92,14 @@ export async function correctRating(db: D1Database, input: CorrectionInput) {
   if (input.claim && !await isRatingClaimActive(db, card.id, input.memberId, input.claim, input.now)) {
     throw new HttpError(409, "review_rating_claim_required");
   }
-  const floor = await floorForCard(db, card.id);
+  const prior = await readFloor(db, card.id);
+  const floor = prior?.rating ?? null;
+  const floorSetAt = prior?.setAt ?? null;
+  const expected = input.expected;
+  if (expected && (expected.rating !== card.rating || expected.status !== card.status
+    || expected.approvedVersionId !== card.approved_version_id || expected.floor !== floor || expected.floorSetAt !== floorSetAt)) {
+    throw new HttpError(409, "moderation_conflict");
+  }
   // 分級和下限都已經是這一級才算沒變；分級一樣但下限不同（含沒有下限）＝只鎖定下限，卡片分級不動
   if (card.rating === input.rating && floor === input.rating) {
     await bumpOp(db, "rating_correction", "correct", "unchanged");
@@ -98,12 +118,15 @@ export async function correctRating(db: D1Database, input: CorrectionInput) {
       SELECT ?, 'card', ?, ?, 'human', 'rating_correction', ?, ?, ?, ?, ? FROM cards c
       WHERE c.id=? AND c.status=? AND c.approved_version_id IS ? AND c.rating IS ?
         AND (SELECT f.rating FROM review_rating_floors f WHERE f.card_id=c.id) IS ?
+        AND (SELECT f.set_at FROM review_rating_floors f WHERE f.card_id=c.id) IS ?
         AND ${cardAuthorMemberSql("c")}<>?
-        AND (? IS NOT 'R' AND c.rating IS NOT 'R' OR EXISTS(SELECT 1 FROM members WHERE id=? AND age_verified_at IS NOT NULL))
+        AND (? IS NOT 'R' AND c.rating IS NOT 'R'
+          AND NOT EXISTS(SELECT 1 FROM review_submissions s WHERE s.card_id=c.id AND s.status='pending' AND s.rating='R')
+          OR EXISTS(SELECT 1 FROM members WHERE id=? AND age_verified_at IS NOT NULL))
         ${claim ? `AND ${claim.sql}` : ""}
       ON CONFLICT(actor_member_id, operation_id) DO NOTHING`)
       .bind(auditId, String(card.id), input.memberId, reason, JSON.stringify(before), JSON.stringify(after), input.operationId, input.now,
-        card.id, card.status, card.approved_version_id, card.rating, floor, input.memberId, input.rating, input.memberId, ...(claim?.values ?? [])),
+        card.id, card.status, card.approved_version_id, card.rating, floor, floorSetAt, input.memberId, input.rating, input.memberId, ...(claim?.values ?? [])),
     // 作品管理的卡片歷程看得到這次更正
     db.prepare(`INSERT INTO moderation_events(id,provider,source_role_id,actor,action,reason,before_value,after_value,created_at,operation_id)
       SELECT ?,provider,source_role_id,?,?,?,?,?,?,? FROM cards WHERE id=? AND ${mine} ON CONFLICT(actor,operation_id) DO NOTHING`)
@@ -112,16 +135,20 @@ export async function correctRating(db: D1Database, input: CorrectionInput) {
     db.prepare(`INSERT INTO review_rating_floors (card_id, rating, reason, set_by, set_at) SELECT ?,?,?,?,? WHERE ${mine}
       ON CONFLICT(card_id) DO UPDATE SET rating=excluded.rating, reason=excluded.reason, set_by=excluded.set_by, set_at=excluded.set_at`)
       .bind(card.id, input.rating, reason, input.memberId, input.now, auditId),
+    clearAuthorR18Draft(db, Number(card.id), input.rating, auditId),
     db.prepare(`UPDATE cards SET rating=? WHERE id=? AND ${mine}`).bind(input.rating, card.id, auditId),
     db.prepare(`UPDATE hosting_versions SET rating=? WHERE version_id=? AND ${mine}`).bind(input.rating, card.approved_version_id, auditId),
     // 這張卡其他版本（舊的上架版本、還沒送審完的版本）低於下限的也提上來，退回舊版時才不會帶回低分級
     db.prepare(`UPDATE hosting_versions SET rating=? WHERE card_id=? AND ${sqlRank("rating")} < ${sqlRank("?")} AND ${mine}`).bind(input.rating, String(card.id), input.rating, auditId),
-    // 還在待審的單只往上提到下限（作者自己填得更高就不動），審核員看到的分級與年齡門檻才對
+    // R18 由審核員調低時，待審版本也一起調整，避免核准時把 R18 寫回。
+    db.prepare(`UPDATE hosting_versions SET rating=?1 WHERE card_id=?2 AND rating='R' AND ?1<>'R'
+      AND submission_id IN (SELECT id FROM review_submissions WHERE card_id=?2 AND status='pending' AND rating='R') AND ${mine}`)
+      .bind(input.rating, String(card.id), auditId),
     db.prepare(`WITH rating_update AS (
       SELECT s.id, (?1='R' AND s.flip_of IS NULL AND s.claimed_by IS NOT NULL AND NOT EXISTS (
         SELECT 1 FROM members m WHERE m.id=s.claimed_by AND m.age_verified_at IS NOT NULL
       )) AS clear_claim
-      FROM review_submissions s WHERE s.card_id=?2 AND s.status='pending' AND ${sqlRank("s.rating")} < ${sqlRank("?1")} AND ${mine}
+      FROM review_submissions s WHERE s.card_id=?2 AND s.status='pending' AND (${sqlRank("s.rating")} < ${sqlRank("?1")} OR (s.rating='R' AND ?1<>'R')) AND ${mine}
     )
     UPDATE review_submissions AS s SET rating=?1,
       claimed_by=CASE WHEN u.clear_claim THEN NULL ELSE s.claimed_by END,

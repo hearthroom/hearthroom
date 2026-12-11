@@ -185,8 +185,11 @@ moderationRoutes.post('/v1/moderation/cards/:id/rating',async c=>{
   if((hasContext&&!claim)||(requirePublished&&card.status!=='approved')){
    throw new HttpError(409,'review_rating_claim_required');
   }
-  if(body.rating==='R'&&card.rating!=='R'&&(await memberNsfw(db,member.id)).ageVerifiedAt===null)throw new HttpError(403,'age_verification_required');
-  return c.json(await mutate(()=>correctRating(db,{cardId:Number(card.id),rating:body.rating,reason:body.reason,memberId:member.id,operationId:typeof body.operationId==='string'?body.operationId:'',now:Date.now(),claim,requirePublished})),200,{'Cache-Control':'private, no-store'});
+  if((body.rating==='R'||await db.prepare("SELECT 1 FROM review_submissions WHERE card_id=? AND status='pending' AND rating='R' LIMIT 1").bind(card.id).first())
+    &&(await memberNsfw(db,member.id)).ageVerifiedAt===null)throw new HttpError(403,'age_verification_required');
+  const expected=body.expected;
+  if(expected!==undefined&&(typeof expected!=='object'||expected===null||Array.isArray(expected)))throw new HttpError(400,'invalid_arguments');
+  return c.json(await mutate(()=>correctRating(db,{cardId:Number(card.id),rating:body.rating,reason:body.reason,memberId:member.id,operationId:typeof body.operationId==='string'?body.operationId:'',now:Date.now(),claim,requirePublished,expected:expected as Parameters<typeof correctRating>[1]["expected"]})),200,{'Cache-Control':'private, no-store'});
  }catch(error){
   if(!(error instanceof HttpError)||error.message!=='rating_unchanged'){
    const outcome=error instanceof HttpError&&error.status<500?(error.status===409?'conflict':'denied'):'error';

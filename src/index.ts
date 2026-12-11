@@ -164,7 +164,7 @@ import { commentModerationRoutes } from "./comment-moderation-routes";
 import { reviewAiRoutes } from "./review-ai-routes";
 import { finalize as finalizeTwoStage } from "./review-two-stage";
 import { authorActivity } from "./review-ai";
-import { ratingFloorOf } from "./rating-correction";
+import { assertAuthorSubmissionRating, authorRatingFields, authorRatingState, writeAuthorRatingDraft } from "./author-rating";
 import { fastTrackDuplicateOf, FAST_TRACK_ACTOR, FAST_TRACK_SOURCE } from "./review-fast-track";
 import { blogRoutes } from "./blog-routes";
 import { sitemapXml } from "./sitemap";
@@ -178,7 +178,7 @@ import { clearScore, readScore, setScore } from "./card-scores";
 import { IMAGE_HOSTS, SVG_WRAP_LIMIT, TOUCH_ICON_SIZE, allowedImageUrl, cardManifest, iconSize, signShortcutKey, svgWrap, verifyShortcutKey } from "./shortcut";
 import { buildSearchName, buildSearchText, RoleGone, upstream, ZONES, type Zone, CREATION_METHOD, type CommunityStatus, type UpstreamRole } from "./upstream";
 import { resolveFandom } from "./fandom";
-import { evaluateRating, questionnaireFor, RATINGS, RatingAnswersError, type Rating, type RatingResult } from "../shared/content-rating";
+import { evaluateRating, questionnaireFor, RATINGS, R18_LOCK_ERROR, R18_LOCK_MESSAGES, RatingAnswersError, type Rating, type RatingResult } from "../shared/content-rating";
 import { fandomPage, rankedFandoms, topFandoms } from "./cards";
 import { wikidata } from "./wikidata";
 import { bookmarkFrom, isPublicAggregatePath, withD1Session } from "./d1-session";
@@ -357,6 +357,13 @@ app.onError(async (err, c) => {
   }
   const ev = c.get("ev") as Pending | undefined;
   if (err instanceof HttpError) {
+    if (err.message === R18_LOCK_ERROR) {
+      const reason = err.extra?.reason === "reviewer" ? "reviewer" : "author";
+      const locale = questionnaireFor(c.req.header("Accept-Language") ? lang(c) : c.req.query("lang") ?? "en").locale;
+      c.header("Cache-Control", "private, no-store");
+      if (ev) ev.outcome = "rejected";
+      return c.json({ error: R18_LOCK_ERROR, reason, message: R18_LOCK_MESSAGES[reason][locale] }, 409);
+    }
     if(err.message==='region_unavailable'){c.header('Cache-Control','private, no-store');await bumpOp(c.env.DB,'country_region',c.req.path==='/v1/me/settings'?'save':'admission','denied');}
     if(c.req.path==='/v1/me/card-sync')console.error('card_sync_failed',{status:err.status});
     if (ev) {
@@ -2188,18 +2195,11 @@ app.post("/v1/rating/evaluate", async (c) => {
 app.get("/v1/cards/:roleId/rating-draft", async (c) => {
   const member = await requireMember(c);
   c.header("Cache-Control", "private, no-store");
-  const [row, owned] = await Promise.all([
-    c.env.DB.prepare("SELECT answers FROM rating_drafts WHERE member_id = ? AND provider = ? AND role_id = ?")
-      .bind(member.id, providerOf(c), c.req.param("roleId")).first<{ answers: string }>(),
-    c.env.DB.prepare("SELECT 1 FROM works WHERE source_provider = ? AND source_role_id = ? AND member_id = ?")
-      .bind(providerOf(c), c.req.param("roleId"), member.id).first(),
-  ]);
-  // 管理員更正過分級的卡：載入編輯器時就讓作者看到分級下限（只回給這張卡的作者）
-  const floor = owned ? await ratingFloorOf(c.env.DB, providerOf(c), c.req.param("roleId")) : null;
-  const extra = floor ? { ratingFloor: floor } : {};
-  if (!row) return c.json({ answers: null, ...extra });
+  const state = await authorRatingState(c.env.DB, member.id, providerOf(c), c.req.param("roleId"));
+  const extra = authorRatingFields(state);
+  if (!state.answers) return c.json({ answers: null, ...extra });
   try {
-    return c.json({ ...evaluateRating(JSON.parse(row.answers)), ...extra });
+    return c.json({ ...evaluateRating(JSON.parse(state.answers)), ...extra });
   } catch {
     // 問卷改版後的舊草稿不能直接用：當作沒有，讓作者重填
     return c.json({ answers: null, ...extra });
@@ -2209,11 +2209,8 @@ app.get("/v1/cards/:roleId/rating-draft", async (c) => {
 app.put("/v1/cards/:roleId/rating-draft", async (c) => {
   const member = await requireMember(c);
   const result = rate(await c.req.json().catch(() => null));
-  await c.env.DB.prepare(
-    `INSERT INTO rating_drafts (member_id, provider, role_id, answers, updated_at) VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT (member_id, provider, role_id) DO UPDATE SET answers = excluded.answers, updated_at = excluded.updated_at`,
-  ).bind(member.id, providerOf(c), c.req.param("roleId"), JSON.stringify(result.answers), Date.now()).run();
-  return c.json(result, 200, { "Cache-Control": "private, no-store" });
+  const stored = await writeAuthorRatingDraft(c.env.DB, member.id, providerOf(c), c.req.param("roleId"), result, Date.now());
+  return c.json(stored, 200, { "Cache-Control": "private, no-store" });
 });
 
 /**
@@ -2258,6 +2255,11 @@ app.post("/v1/cards", async (c) => {
   const original = mapped ? authoringSource(mapped, provider, roleId) : null;
   if (original && (original.provider !== provider || original.roleId !== roleId)) throw new HttpError(409, 'publication_use_original');
 
+  if (!reviewEnabled(c.env)) throw new HttpError(503,"hosting_review_required");
+  const operationId=typeof body.operationId==='string'?body.operationId:'';
+  if(!/^[0-9a-f-]{36}$/i.test(operationId))throw new HttpError(400,'hosting_operation_required');
+  if (rating.rating !== "R") await assertAuthorSubmissionRating(c.env.DB, memberId, provider, roleId, rating.rating, operationId);
+
   // 每週額度（見 quota.ts）。已經在榜上的卡再送一次是「刷新」，不佔額度；
   // 這週登記過又撤掉的同一張卡再登也不佔——它已經算過了。
   // 免費額度用完，有補充包就扣一個包；扣包跟登記同一批寫入，資料庫的 trigger 再驗一次。
@@ -2289,9 +2291,6 @@ app.post("/v1/cards", async (c) => {
   }
 
   {
-    if (!reviewEnabled(c.env)) throw new HttpError(503,"hosting_review_required");
-    const operationId=typeof body.operationId==='string'?body.operationId:'';
-    if(!/^[0-9a-f-]{36}$/i.test(operationId))throw new HttpError(400,'hosting_operation_required');
     let receipt: Awaited<ReturnType<typeof submitHosted>>;
     try {
       receipt=await submitHosted(c.env,{provider,memberId,account:me.accountNumId,role,token:bearer,rating,fandom,operationId,now,packId,deviceHash,updateKind:body.updateKind,updateNote:body.updateNote,...(hasConsent?{expectedVisibility:{policyRevision:body.expectedPolicyRevision as string,approvalRevision:body.expectedApprovalRevision as string}}:{})});

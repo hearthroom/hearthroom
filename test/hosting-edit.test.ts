@@ -26,14 +26,14 @@ it('editing a pending update retires its review, preserves A, and a fresh review
  f.draft.roleId='other-draft';const unrelated=await f.submit();f.draft.roleId='draft';
  const oldReviewer=await makeAdultReviewer(9959004);
  await claim(env.DB,old.id,oldReviewer,Date.now());
- expect(await beginHostedEdit(env.DB,f.memberId,'draft',Date.now())).toEqual({resubmit:true,...ratingBody(true)});
+ expect(await beginHostedEdit(env.DB,f.memberId,'draft',Date.now())).toEqual({resubmit:true,...ratingBody(true),ratingLock:"author"});
  expect((await hostingDecision(env.DB,a.versionId)).status).toBe('approved');
  expect((await hostingDecision(env.DB,b.versionId)).status).toBe('superseded');
  expect((await hostingDecision(env.DB,unrelated.versionId)).status).toBe('pending');
  await expect(stamp(env.DB,{submissionId:old.id,memberId:oldReviewer,verdict:'approve',note:'',now:Date.now()})).rejects.toThrow('already decided');
  expect(await env.DB.prepare('SELECT 1 FROM review_snapshots WHERE submission_id=?').bind(old.id).first()).toBeNull();
  // A failed or interrupted save can resume without losing the re-review obligation.
- expect(await beginHostedEdit(env.DB,f.memberId,'draft',Date.now())).toEqual({resubmit:true,...ratingBody(true)});
+ expect(await beginHostedEdit(env.DB,f.memberId,'draft',Date.now())).toEqual({resubmit:true,...ratingBody(true),ratingLock:"author"});
  f.draft.names.en='B revised';const next=await f.submit(true);await f.approve();
  const card=(await getCard(env.DB,'draft','arkolink'))!;
  expect(card.approved_version_id).toBe(next.versionId);

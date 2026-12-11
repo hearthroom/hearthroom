@@ -28,8 +28,9 @@ import { contentFingerprint, dropCaseForSubmission, submissionFeatures, submissi
 import { diffBaseStatement } from './review-diff-store';
 import { buildSearchBody, buildSearchName, buildSearchText, projectRole, upstream, type UpstreamRole } from './upstream';
 import { resolveFandom, type ResolvedFandom } from './fandom';
-import { evaluateRating, type RatingAnswers, type RatingResult } from '../shared/content-rating';
-import { applyRatingFloor, ratingFloorOf, RATING_RANK_SQL } from './rating-correction';
+import { evaluateRating, type RatingAnswers, type RatingLock, type RatingResult } from '../shared/content-rating';
+import { applyRatingFloor, RATING_RANK_SQL } from './rating-correction';
+import { assertAuthorSubmissionRating, authorRatingFields, authorRatingState, authorRatingStateSql, rejectRatingDowngrade, rememberSubmittedR18 } from './author-rating';
 import { allowsCoverControls, hasPresetTag, PRESET_TAG_CATALOG } from '../shared/tag-catalog';
 
 interface Receipt { workId: string; versionId: string; hostedRevisionId: string }
@@ -87,10 +88,10 @@ const receiptOf=(r:VersionRow):Receipt=>({workId:r.work_id,versionId:r.version_i
 // Called before the editor writes any part of a draft. Retire the old review
 // first so a reviewer holding its snapshot cannot publish it during the save.
 // Keep the obligation durable across partial saves and browser/network failures.
-export async function beginHostedEdit(db:D1Database,memberId:string,roleId:string,now:number,provider:ProviderId=DEFAULT_PROVIDER,env?:Env):Promise<{resubmit:boolean;ratingAnswers?:RatingAnswers;fandom?:string;fandomId?:string;ratingFloor?:string}> {
+export async function beginHostedEdit(db:D1Database,memberId:string,roleId:string,now:number,provider:ProviderId=DEFAULT_PROVIDER,env?:Env):Promise<{resubmit:boolean;ratingAnswers?:RatingAnswers;fandom?:string;fandomId?:string;ratingFloor?:string;ratingLock?:RatingLock}> {
  await adoptRetiredWork(db,provider,roleId);
  const work=await db.prepare("SELECT id,member_id FROM works WHERE source_provider=? AND source_role_id=?").bind(provider,roleId).first<{id:string;member_id:string}>();
- if(!work)return {resubmit:false};
+ if(!work)return {resubmit:false,...authorRatingFields(await authorRatingState(db,memberId,provider,roleId))};
  if(work.member_id!==memberId)throw new HttpError(403,'not the author of this card');
  const unfinished=await db.prepare("SELECT 1 FROM hosting_versions WHERE work_id=? AND submission_id IS NULL AND state IN ('preparing','cancelling','failed')").bind(work.id).first();
  if(unfinished||await managedWork(db,provider,roleId)){
@@ -105,8 +106,7 @@ export async function beginHostedEdit(db:D1Database,memberId:string,roleId:strin
  ]);
  const latest=await db.prepare("SELECT state,rating_answers,COALESCE(json_extract(public_role,'$.fandom'),'') AS fandom,json_extract(public_role,'$.fandomQid') AS fandom_qid FROM hosting_versions WHERE work_id=? AND submission_id IS NOT NULL ORDER BY created_at DESC,rowid DESC LIMIT 1").bind(work.id).first<{state:string;rating_answers:string|null;fandom:string;fandom_qid:string|null}>();
  // 原作與分級問卷跟著上一版走：作者改卡重送時不必再填一次。問卷改版了或上一版沒填（問卷上線前送的），就不帶，作者得重填
- // 管理員更正過分級的卡：問卷分級低於下限時送審會自動提到下限，編輯器據此停用較低的分級
- const floor=await ratingFloorOf(db,provider,roleId);const extra=floor?{ratingFloor:floor}:{};
+ const extra=authorRatingFields(await authorRatingState(db,memberId,provider,roleId));
  return latest?.state==='superseded'?{resubmit:true,...currentAnswers(latest.rating_answers),...(latest.fandom?{fandom:latest.fandom}:{}),...(latest.fandom_qid?{fandomId:latest.fandom_qid}:{}),...extra}:{resubmit:false,...extra};
 }
 
@@ -118,8 +118,6 @@ function currentAnswers(stored:string|null):{ratingAnswers?:RatingAnswers}{
 // Persist the issuer's operation before contacting the host: a lost HTTP reply can
 // resume the same seal without reading a later draft or creating another version.
 export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:string;account:number;role:UpstreamRole;token:string;/** 作者問卷計分後的結果（限制級＝成人內容） */rating:RatingResult;/** 原作（已解析）；沒給＝沒有。同一個 operation 重試時以第一次送的為準。 */fandom?:ResolvedFandom;operationId:string;now:number;updateKind?:unknown;updateNote?:unknown;packId?:string|null;deviceHash?:string|null;expectedVisibility?:{policyRevision:string;approvalRevision:string}}):Promise<Receipt>{
- // 管理員更正過分級的卡：作者問卷算出的分級比這張卡的分級下限低，就提到下限（rating-correction.ts）
- {const floor=await ratingFloorOf(env.DB,input.provider??DEFAULT_PROVIDER,input.role.roleId);const raised=applyRatingFloor(input.rating.rating,floor);if(raised!==input.rating.rating){input={...input,rating:{...input.rating,rating:raised}};await bumpOp(env.DB,'rating_correction','floor','raised');}}
  const db=env.DB;
  await assertNotPermanentlyRemoved(db,input.provider??DEFAULT_PROVIDER,input.role.roleId);
  const intent=updateIntent(input);
@@ -140,15 +138,22 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
   return saved;
  };
  let consent=checkVersion(version);
- // 中斷後續跑的送審：版本列在設下限之前就建好了，分級提到下限，與這次送審單一致
- if(version)await db.prepare(`UPDATE hosting_versions SET rating=?1 WHERE version_id=?2 AND ${RATING_RANK_SQL('rating')}<${RATING_RANK_SQL('?1')}`).bind(input.rating.rating,version.version_id).run();
- if(version&&version.rating_answers===null&&!version.submission_id){
-  await db.prepare('UPDATE hosting_versions SET rating_answers=?,rating=? WHERE version_id=? AND rating_answers IS NULL').bind(answers,input.rating.rating,version.version_id).run();
- }
  if(version?.submission_id){
   if(consent){const previous=await db.prepare('SELECT status FROM review_submissions WHERE id=?').bind(version.submission_id).first<{status:string}>();if(!previous||previous.status==='superseded')throw new HttpError(409,'visibility_operation_conflict');}
   if(version.card_id)await projectCurrentWorkshopState(env,provider,version.card_id,input.role.roleId,input.token);
   return receiptOf(version);
+ }
+ const submittedAsR18=input.rating.rating==='R';
+ const ratingState=await assertAuthorSubmissionRating(db,input.memberId,provider,input.role.roleId,input.rating.rating);
+ const raised=applyRatingFloor(input.rating.rating,ratingState.ratingFloor);
+ if(raised!==input.rating.rating){
+  input={...input,rating:{...input.rating,rating:raised}};
+  await bumpOp(db,'rating_correction','floor','raised');
+ }
+ // 中斷後續跑的送審：版本列在設下限之前就建好了，分級提到下限，與這次送審單一致
+ if(version)await db.prepare(`UPDATE hosting_versions SET rating=?1 WHERE version_id=?2 AND ${RATING_RANK_SQL('rating')}<${RATING_RANK_SQL('?1')}`).bind(input.rating.rating,version.version_id).run();
+ if(version&&version.rating_answers===null&&!version.submission_id){
+  await db.prepare('UPDATE hosting_versions SET rating_answers=?,rating=? WHERE version_id=? AND rating_answers IS NULL').bind(answers,input.rating.rating,version.version_id).run();
  }
  const existing=await getCard(db,input.role.roleId,provider);
  if(!version&&input.expectedVisibility){
@@ -243,8 +248,14 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
    db.prepare(`UPDATE hosting_versions SET hosted_revision_id=?1,card_id=?2,submission_id=?3,public_role=?4,state='pending',
     cover_alternate_key=?5
     WHERE version_id=?6 AND submission_id IS NULL`).bind(receipt.hostedRevisionId,cardId,submissionId,JSON.stringify({...sealed,fandom:fandom.fandom,fandomQid:fandom.qid,fandomKey:fandom.key,fandomSearch:fandom.search,searchName:buildSearchName({...sealed,fandom:fandom.fandom,fandomSearch:fandom.search}),searchText:buildSearchText(sealed),searchBody:buildSearchBody(sealed)}),alternateCover?.key??null,version!.version_id),
-   db.prepare("INSERT INTO review_submissions(id,card_id,provider,source_role_id,kind,status,content_hash,submitted_at,rating,rating_descriptors,rating_answers,review_length_total,review_worldbook_entries,review_regex_rules,reward_features) SELECT ?,?,?,?,?,'pending',?,?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM hosting_versions WHERE version_id=? AND submission_id=?)")
-    .bind(submissionId,cardId,provider,receipt.hostedRevisionId,existing?.approved_version_id?'re':'first','version:'+receipt.versionId,input.now,input.rating.rating,JSON.stringify(input.rating.descriptors),answers,length.total,counts.worldbookEntries,counts.regexRules,existing?.approved_version_id ? null : cardRewardFeatures(settings),version!.version_id,submissionId),
+   // The final batch also checks the lock. A concurrent R18 save or moderation correction
+   // must roll back the quota charge and the version projection together.
+   db.prepare(`INSERT INTO review_submissions(id,card_id,provider,source_role_id,kind,status,content_hash,submitted_at,rating,rating_descriptors,rating_answers,review_length_total,review_worldbook_entries,review_regex_rules,reward_features)
+    SELECT ?1,CASE WHEN ?17 OR (SELECT ratingLock FROM (${authorRatingStateSql("?18","?3","?19")})) IS NULL THEN ?2 END,
+    ?3,?4,?5,'pending',?6,?7,?8,?9,?10,?11,?12,?13,?14
+    WHERE EXISTS(SELECT 1 FROM hosting_versions WHERE version_id=?15 AND submission_id=?16)`)
+    .bind(submissionId,cardId,provider,receipt.hostedRevisionId,existing?.approved_version_id?'re':'first','version:'+receipt.versionId,input.now,input.rating.rating,JSON.stringify(input.rating.descriptors),answers,length.total,counts.worldbookEntries,counts.regexRules,existing?.approved_version_id ? null : cardRewardFeatures(settings),version!.version_id,submissionId,submittedAsR18,input.memberId,input.role.roleId),
+   ...(submittedAsR18?[rememberSubmittedR18(db,input.memberId,provider,input.role.roleId,input.rating,submissionId,input.now)]:[]),
    db.prepare("INSERT OR IGNORE INTO hosting_replicas(version_id,provider,source_role_id,hosted_revision_id,state,created_at) SELECT version_id,provider,source_role_id,hosted_revision_id,'ready',created_at FROM hosting_versions WHERE version_id=? AND submission_id=?").bind(version!.version_id,submissionId),
    // 作者改稿重送：管理員對舊版開的改判單作廢（審核以最新版為準；作者本來就看不到改判單）
    db.prepare("UPDATE review_submissions SET status='superseded',claimed_by=NULL,claimed_at=NULL,claim_generation='',decided_at=? WHERE card_id=? AND status='pending' AND flip_of IS NOT NULL AND EXISTS(SELECT 1 FROM review_submissions WHERE id=?)").bind(input.now,cardId,submissionId),
@@ -285,6 +296,10 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
     await bumpOp(db,'publication_recovery','submit','seal_timeout');
     throw new HttpError(503,'visibility_sync_pending',undefined,{reason:'submission_not_sent'});
    }
+  }
+  if(!submittedAsR18&&String(error).includes('NOT NULL constraint failed: review_submissions.card_id')){
+   const current=await authorRatingState(db,input.memberId,provider,input.role.roleId);
+   await rejectRatingDowngrade(db,'submit',current.ratingLock??'author');
   }
   if(/weekly_quota_exceeded|registration_pack_unavailable/.test(String(error)))throw new HttpError(403,'weekly_quota_exceeded');
   if(String(error).includes('hosting_operation_conflict'))throw new HttpError(409,'hosting_operation_conflict');

@@ -1,7 +1,7 @@
 import { reactive } from "vue";
 import {
   LOCALES, RATINGS, RATING_NAMES, RATING_TOPICS, evaluateRating,
-  type Rating, type RatingAnswers, type RatingLocale, type RatingResult, type Topic,
+  type Rating, type RatingAnswers, type RatingLocale, type RatingLock, type RatingResult, type Topic,
 } from "../../../shared/content-rating";
 
 /**
@@ -9,17 +9,17 @@ import {
  * 伺服器用同一份重算，這裡算出的結果只是給作者先看。
  */
 
-interface Pending { initial: RatingAnswers | null; floor: Rating | null; resolve: (answers: RatingAnswers | null) => void }
+interface Pending { initial: RatingAnswers | null; floor: Rating | null; lock: RatingLock | null; resolve: (answers: RatingAnswers | null) => void }
 export const ratingState = reactive<{ current: Pending | null }>({ current: null });
 
 /**
  * 打開問卷：有上一份答案就先給作者看結果，確認回答案，取消回 null。
  * floor＝管理員更正分級後這張卡的分級下限：低於它的選項停用，結果顯示不低於它（送審時伺服器也會提到下限）。
  */
-export function askRating(initial: RatingAnswers | null, floor: Rating | null = null): Promise<RatingAnswers | null> {
+export function askRating(initial: RatingAnswers | null, floor: Rating | null = null, lock: RatingLock | null = null): Promise<RatingAnswers | null> {
   ratingState.current?.resolve(null);
   return new Promise((resolve) => {
-    ratingState.current = { initial: usable(initial), floor, resolve: (a) => { ratingState.current = null; resolve(a); } };
+    ratingState.current = { initial: usable(initial), floor, lock, resolve: (a) => { ratingState.current = null; resolve(a); } };
   });
 }
 

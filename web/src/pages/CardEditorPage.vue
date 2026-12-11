@@ -129,9 +129,9 @@ import { useLocalePath } from "@/lib/use-locale";
 import { useSession } from "@/lib/session";
 import { confirmDialog, confirmForm, confirmPublication } from "@/lib/confirm";
 import { wrapTab } from "@/lib/focus-trap";
-import { askRating, rate, ratingName, usable, withFloor } from "@/lib/rating";
+import { askRating, rate, ratingLocale, ratingName, usable, withFloor } from "@/lib/rating";
 import RatingMark from "@/components/RatingMark.vue";
-import { isRating, type Rating, type RatingAnswers } from "../../../shared/content-rating";
+import { isRating, isRatingLock, R18_LOCK_ERROR, R18_LOCK_MESSAGES, type Rating, type RatingAnswers, type RatingLock } from "../../../shared/content-rating";
 import { track } from "@/lib/track";
 import FieldText from "@/components/editor/FieldText.vue";
 import ListEditor from "@/components/editor/ListEditor.vue";
@@ -170,10 +170,13 @@ const cardFandomId = ref("");
 const ratingAnswers = ref<RatingAnswers | null>(null);
 // 分級下限：管理員更正過分級的卡才有，載入時由評測草稿帶回、存檔時由改卡通知更新；送審的分級＝問卷結果與下限取高者
 const ratingFloor = ref<Rating | null>(null);
+const ratingLock = ref<RatingLock | null>(null);
+const ratingSaveError = ref("");
 const ratingResult = computed(() => {
   const r = ratingAnswers.value ? rate(ratingAnswers.value) : null;
   return r ? { ...r, rating: withFloor(r.rating, ratingFloor.value) } : null;
 });
+const savedRating = computed(() => ratingLock.value ? "R" : ratingResult.value?.rating ?? null);
 /** 存完要重送審，但上一版沒有可沿用的分級問卷（問卷上線前送的）：作者得先補 */
 const ratingNeeded = ref(false);
 const creationPending = ref(!roleId.value);
@@ -1106,6 +1109,8 @@ async function discardDraft() {
   // 本機草稿可能帶著上次建好、尚未存完的卡號；清空必須連儲存目標一起放掉。
   roleId.value = "";
   ratingFloor.value = null;
+  ratingLock.value = null;
+  ratingSaveError.value = "";
   regexSet.value = emptyRuleSet();
   regexOriginal.value = emptyRuleSet();
   regexVersion.value = 0;
@@ -1246,7 +1251,7 @@ onMounted(async () => {
     if (token) {
       // 提前做好的評測：讀不到不擋編輯，送審時再填
       // 分級下限也從這裡來：載入時就讓作者看到，存檔時改卡通知帶回的值再更新它
-      if (!isNew.value) fetchRatingDraft(roleId.value, token, editorProvider.value).then((d) => { ratingAnswers.value = usable(d.answers); ratingFloor.value = d.ratingFloor; }).catch(() => {});
+      if (!isNew.value) fetchRatingDraft(roleId.value, token, editorProvider.value).then((d) => { ratingAnswers.value = usable(d.answers); ratingFloor.value = d.ratingFloor; ratingLock.value = d.ratingLock; }).catch(() => {});
       await wb.loadBound(token, roleId.value);
       for (const c of draft.value.world?.characters ?? []) {
         if (c.lorebookId) await memberBook(c).load(token, c.lorebookId).catch(() => {});
@@ -2056,7 +2061,10 @@ async function save(keepFocus = false): Promise<SaveOutcome> {
     reviewRetry.value = false;
     ratingNeeded.value = false;
     if (review.ratingAnswers && !ratingAnswers.value) ratingAnswers.value = usable(review.ratingAnswers);
-    if (!wasNew) ratingFloor.value = "ratingFloor" in review && isRating(review.ratingFloor) ? review.ratingFloor : null;
+    if (!wasNew) {
+      ratingFloor.value = "ratingFloor" in review && isRating(review.ratingFloor) ? review.ratingFloor : null;
+      ratingLock.value = "ratingLock" in review && isRatingLock(review.ratingLock) ? review.ratingLock : null;
+    }
     reviewResubmitted.value = !!review.resubmit;
     if (!targetRoleId) {
       targetRoleId = await ensureCardDraft(token);
@@ -2273,14 +2281,29 @@ async function remove() {
 
 /** 填或改分級問卷；已建立的卡順手存成草稿，下次送審直接帶出來。 */
 async function editRating(): Promise<RatingAnswers | null> {
-  const answers = await askRating(ratingAnswers.value, ratingFloor.value);
-  if (!answers) return null;
-  ratingAnswers.value = answers;
-  if (roleId.value && !isNew.value) {
+  const source = roleId.value;
+  const provider = editorProvider.value;
+  const actor = session.me?.accountNumId;
+  const valid = () => roleId.value === source && editorProvider.value === provider && session.me?.accountNumId === actor;
+  ratingSaveError.value = "";
+  const answers = await askRating(ratingAnswers.value, ratingFloor.value, ratingLock.value);
+  if (!answers || !valid()) return null;
+  try {
     const token = await session.accessToken();
-    if (token) await saveRatingDraft(roleId.value, answers, token, editorProvider.value).catch(() => {});
+    if (!valid()) return null;
+    if (!token) throw new Error(t("auth.expired"));
+    const stored = await saveRatingDraft(source, answers, token, provider);
+    if (!valid()) return null;
+    ratingAnswers.value = usable(stored.answers);
+    ratingFloor.value = stored.ratingFloor;
+    ratingLock.value = stored.ratingLock;
+    return answers;
+  } catch (err) {
+    if (!valid()) return null;
+    if (err instanceof ApiError && err.code === R18_LOCK_ERROR && isRatingLock(err.reason)) ratingLock.value = err.reason;
+    ratingSaveError.value = err instanceof Error ? err.message : t("state.actionFailed");
+    return null;
   }
-  return answers;
 }
 
 async function publish(expected:WorkVisibility) {
@@ -2306,6 +2329,7 @@ async function publish(expected:WorkVisibility) {
       if(valid()&&e instanceof ApiError&&e.code==='cover_required'){missingCover=true;return;}
       if(valid()&&e instanceof ApiError&&e.code==='preset_tag_required'){missingPresetTag=true;return;}
       if(valid()&&e instanceof ApiError&&e.code==='review_length_insufficient')error.value=e.message;
+      if(valid()&&e instanceof ApiError&&e.code===R18_LOCK_ERROR&&isRatingLock(e.reason))ratingLock.value=e.reason;
       throw e;
     }finally{if(valid())saving.value=false;}
   };
@@ -2951,14 +2975,16 @@ async function exportCard(format: "png" | "json") {
           <div class="panel rating-panel" data-rating-panel>
             <h2>{{ $t("rating.title") }}</h2>
             <p class="muted">{{ $t("editor.rating.hint") }}</p>
-            <div v-if="ratingResult || ratingFloor" class="rating-panel__current">
-              <RatingMark v-if="ratingResult" :rating="ratingResult.rating" :descriptors="ratingResult.descriptors" />
-              <span v-if="ratingFloor" class="chip" data-rating-floor>{{ $t("rating.floor", { name: ratingName(ratingFloor, String(locale)) }) }}</span>
+            <div v-if="savedRating || ratingFloor" class="rating-panel__current">
+              <RatingMark v-if="savedRating" :rating="savedRating" :descriptors="ratingResult?.descriptors" />
+              <span v-if="ratingFloor && !ratingLock" class="chip" data-rating-floor>{{ $t("rating.floor", { name: ratingName(ratingFloor, String(locale)) }) }}</span>
             </div>
             <p v-if="!ratingResult && isNew" class="subtle">{{ $t("editor.rating.saveFirst") }}</p>
-            <p v-else-if="!ratingResult" class="subtle">{{ $t("editor.rating.empty") }}</p>
+            <p v-else-if="!savedRating" class="subtle">{{ $t("editor.rating.empty") }}</p>
+            <p v-if="ratingLock" class="subtle" data-rating-lock>{{ R18_LOCK_MESSAGES[ratingLock][ratingLocale(String(locale))] }}</p>
+            <p v-if="ratingSaveError" class="notice notice--error" role="alert">{{ ratingSaveError }}</p>
             <button type="button" class="btn" :disabled="isNew || saving" @click="editRating">
-              {{ ratingResult ? $t("editor.rating.change") : $t("editor.rating.start") }}
+              {{ savedRating ? $t("editor.rating.change") : $t("editor.rating.start") }}
             </button>
           </div>
 

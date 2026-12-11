@@ -38,6 +38,7 @@ export async function resetDb(): Promise<void> {
   statements.push(env.DB.prepare('DELETE FROM leaderboard_privacy'));
   frozenFixtureRoles.clear();hostedFixture();
   statements.push(...['qa_session_exclusion','legacy_account_fence','qa_account_operation','qa_session_generation','qa_browser_nonce','qa_browser_receipt'].map(table=>env.DB.prepare(`DELETE FROM ${table}`)));
+  statements.push(env.DB.prepare('DELETE FROM rating_drafts'));
   statements.push(env.DB.prepare('DELETE FROM author_card_deletions'));
   statements.push(env.DB.prepare('DELETE FROM review_corrections'));
   statements.push(...['review_ai_persuasion','review_ai_author_notes','review_rating_floors','review_blind_judgments','review_snapshot_retention','review_ai_arbitrations','review_ai_suggestions','review_submission_diffs','review_events','review_drops','review_drop_cases','review_submission_features','review_submission_devices','review_author_marks'].map(t=>env.DB.prepare(`DELETE FROM ${t}`)));

@@ -123,7 +123,7 @@ describe("送審與上架", () => {
     expect(await card("role-1")).toMatchObject({ rating: null, status: "pending" });
   });
 
-  it.each([[ADULT, GENERAL], [GENERAL, ADULT], [ADULT, TEEN]])("更新送審與重試回覆新分級，公開版本仍保留舊分級 (%j → %j)", async (previous, answers) => {
+  it.each([[TEEN, GENERAL], [GENERAL, ADULT], [ADULT, ADULT]])("更新送審與重試回覆新分級，公開版本仍保留舊分級 (%j → %j)", async (previous, answers) => {
     await post({ roleId: "role-1", ratingAnswers: previous });
     await approve("role-1");
     const operationId = crypto.randomUUID();
@@ -138,6 +138,64 @@ describe("送審與上架", () => {
     expect(submitted?.rating).toBe(expected.rating);
     expect(JSON.parse(submitted!.rating_answers)).toEqual(expected.answers);
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM review_submissions WHERE status='pending'").first<{ n: number }>())?.n).toBe(1);
+  });
+
+  it("拒絕作者調低已公開的 R18 卡，保留分級與既有送審紀錄", async () => {
+    await post({ roleId: "role-1", ratingAnswers: ADULT });
+    await approve("role-1");
+    const operationId = crypto.randomUUID();
+    const result = await post({ roleId: "role-1", ratingAnswers: TEEN, operationId });
+    expect(result.status).toBe(409);
+    expect(await result.json()).toMatchObject({ error: "rating_r18_locked", reason: "author" });
+    expect(await card("role-1")).toMatchObject({ rating: "R", status: "approved" });
+    expect(await env.DB.prepare("SELECT 1 FROM hosting_versions WHERE operation_id=?").bind(operationId).first()).toBeNull();
+  });
+
+  it("已保存的 R18 草稿不能再調低，送審也不能繞過", async () => {
+    const draft = (answers: typeof GENERAL) => SELF.fetch("https://c.test/v1/cards/role-1/rating-draft", {
+      method: "PUT", headers: { "Content-Type": "application/json", ...bearer() }, body: JSON.stringify(answers),
+    });
+    expect((await draft(ADULT)).status).toBe(200);
+    const declined = await draft(GENERAL);
+    expect(declined.status).toBe(409);
+    expect(await declined.json()).toMatchObject({ error: "rating_r18_locked", reason: "author" });
+    const mine = await SELF.fetch("https://c.test/v1/cards/role-1/rating-draft", { headers: bearer() });
+    expect(await mine.json()).toMatchObject({ rating: "R", ratingLock: "author", answers: ADULT });
+    expect((await post({ roleId: "role-1", ratingAnswers: GENERAL })).status).toBe(409);
+    expect((await post({ roleId: "role-1", ratingAnswers: ADULT })).status).toBe(201);
+    const metrics = await SELF.fetch("https://c.test/metrics").then(response => response.text());
+    expect(metrics).toContain('hearthroom_rating_correction_total{operation="draft",outcome="denied"} 1');
+    expect(metrics).toContain('hearthroom_rating_correction_total{operation="submit",outcome="denied"} 1');
+  });
+
+  it("只有分享年齡閘門的暫存 R 不會鎖住第一份問卷", async () => {
+    const { upsertCard } = await import("../src/cards");
+    const { role } = await import("./helpers");
+    const placeholder = { ...role({ roleId: "role-1", authorNumId: AUTHOR }), creationMethod: "hearthroom" };
+    await upsertCard(env.DB, placeholder, 0, { status: "unlisted" });
+    await env.DB.prepare("UPDATE cards SET rating='R' WHERE source_role_id='role-1'").run();
+    const mine = await SELF.fetch("https://c.test/v1/cards/role-1/rating-draft", { headers: bearer() });
+    expect(await mine.json()).toEqual({ answers: null });
+    expect((await post({ roleId: "role-1", ratingAnswers: GENERAL })).status).toBe(200);
+    await approve("role-1");
+    expect(await card("role-1")).toMatchObject({ rating: "G" });
+  });
+
+  it("審核員調低 R18 待審單後可以核准較低分級，作者也能提交較低級別", async () => {
+    await post({ roleId: "role-1", ratingAnswers: ADULT });
+    const reviewer = await makeReviewer(20001);
+    await env.DB.prepare("UPDATE members SET age_verified_at=1 WHERE id=?").bind(reviewer).run();
+    await env.DB.prepare("UPDATE reviewers SET role='manager' WHERE member_id=?").bind(reviewer).run();
+    const row = await env.DB.prepare("SELECT id FROM cards WHERE source_role_id='role-1'").first<{ id: number }>();
+    const correction = await SELF.fetch(`https://c.test/v1/moderation/cards/${row!.id}/rating`, {
+      method: "POST", headers: { "Content-Type": "application/json", ...bearer("rev-a") },
+      body: JSON.stringify({ rating: "PG15", reason: "合成卡更正分級", operationId: crypto.randomUUID() }),
+    });
+    expect(correction.status).toBe(200);
+    expect(await env.DB.prepare("SELECT rating FROM review_submissions WHERE card_id=?").bind(row!.id).first()).toEqual({ rating: "PG15" });
+    await approve("role-1");
+    expect(await card("role-1")).toMatchObject({ rating: "PG15" });
+    expect((await post({ roleId: "role-1", ratingAnswers: TEEN })).status).toBe(200);
   });
 
   it("限制級就是成人卡：一般區看不到", async () => {
@@ -196,7 +254,7 @@ describe("送審與上架", () => {
     await approve("role-1");
     await env.DB.prepare("INSERT INTO review_rating_floors(card_id,rating,reason,set_by,set_at) SELECT id,'R','t','m',0 FROM cards WHERE source_role_id='role-1'").run();
     const mine = (await (await SELF.fetch("https://c.test/v1/cards/role-1/rating-draft", { headers: bearer() })).json()) as any;
-    expect(mine).toMatchObject({ answers: null, ratingFloor: "R" });
+    expect(mine).toMatchObject({ answers: null, ratingFloor: "R", ratingLock: "reviewer" });
     const other = (await (await SELF.fetch("https://c.test/v1/cards/role-1/rating-draft", { headers: bearer("stranger") })).json()) as any;
     expect(other).toEqual({ answers: null });
   });
