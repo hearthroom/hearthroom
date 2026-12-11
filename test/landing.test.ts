@@ -3,7 +3,7 @@ import worker from "../src/index";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { ensureCardNumber } from "../src/cards";
 import { buildSearchBody, buildSearchName, buildSearchText } from "../src/upstream";
-import { dropLandingEdge } from "../src/landing";
+import { dropLandingEdge, eligibleLandingIds, landingDay } from "../src/landing";
 import { BEACON_DETAILS, BEACON_EVENTS, surfaceOf } from "../src/analytics";
 import { bearer, envWithAssets, makeReviewer, resetDb, restoreUpstream, role, rolesOnMainSite, whoAmI } from "./helpers";
 
@@ -166,4 +166,19 @@ it("accepts landing button beacons from the about surface", () => {
   expect(BEACON_EVENTS.has("landing")).toBe(true);
   for (const detail of ["start", "browse", "home"]) expect(BEACON_DETAILS.has(detail)).toBe(true);
   expect(surfaceOf("about")).toBe("about");
+});
+
+it("keeps yesterday's list until the daily job writes today's", async () => {
+  await twelveGood();
+  const yesterday = landingDay(Date.now() - DAY);
+  await env.CACHE.put(`landing:showcase:v1:zh:${yesterday}`, JSON.stringify(["good5", "good2", "good7", "good1"].map((l) => String(numbers.get(l)))));
+  expect(names(await wall())).toEqual(["good5", "good2", "good7", "good1"]);
+});
+
+it("rechecks rating and cover flags on every read", async () => {
+  await twelveGood();
+  const ids = ["good0", "good1", "good2"].map((l) => String(numbers.get(l)));
+  await env.DB.prepare("UPDATE cards SET rating='PG12' WHERE id=?").bind(numbers.get("good0")).run();
+  await env.DB.prepare("UPDATE card_numbers SET cover_author_sensitive=1 WHERE num=?").bind(numbers.get("good1")).run();
+  expect(await eligibleLandingIds(env.DB, ids)).toEqual([ids[2]]);
 });

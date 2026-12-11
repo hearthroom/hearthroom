@@ -46,13 +46,17 @@ const LANDING_ELIGIBLE = `c.rating = 'G'
  AND NOT EXISTS (SELECT 1 FROM moderation_cases m WHERE m.provider = c.provider AND m.source_role_id = c.source_role_id AND m.status IN ('pending', 'disputed'))
  AND NOT EXISTS (SELECT 1 FROM landing_exclusions x WHERE x.card_id = c.id)`;
 
-/** 依序保留仍然符合資格的卡號（候選順序不變） */
+/**
+ * 依序保留仍然符合資格的卡號（候選順序不變）。
+ * 卡號轉成整數、供應商條件前加 `+`：不然查詢規劃會改走供應商索引把整個供應商的卡掃一遍，
+ * 這樣才是逐張按卡號找（EXPLAIN QUERY PLAN：idx_cards_status (status=? AND rowid=?)）。
+ */
 export async function eligibleLandingIds(db: D1Database, ids: string[]): Promise<string[]> {
   if (!ids.length) return [];
   const { results } = await db.prepare(
     `SELECT CAST(c.id AS TEXT) AS id FROM cards c
-     WHERE c.id IN (SELECT value FROM json_each(?))
-     AND ${listed(false)} AND ${NOT_A_COPY("c")} AND c.provider = '${DEFAULT_PROVIDER}'
+     WHERE c.id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))
+     AND ${listed(false)} AND ${NOT_A_COPY("c")} AND +c.provider = '${DEFAULT_PROVIDER}'
      AND ${LANDING_ELIGIBLE}`,
   ).bind(JSON.stringify(ids), JSON.stringify(adultTagNames())).all<{ id: string }>();
   const ok = new Set(results.map((r) => r.id));
@@ -73,14 +77,22 @@ export async function buildLandingList(env: Env, zone: Zone, now: number): Promi
   return { ids: ids.slice(0, LANDING_KEEP), filled };
 }
 
+function parseList(saved: string | null): string[] | null {
+  if (!saved) return null;
+  try {
+    const ids = JSON.parse(saved) as unknown;
+    return Array.isArray(ids) && ids.every((id) => typeof id === "string") ? ids : null;
+  } catch { return null; }
+}
+
+/**
+ * 今天的名單；每日排程（台北 00:23，榜單結算之後）還沒寫好時先沿用昨天那份，
+ * 一天只換一次，也不讓第一位訪客拿結算前的資料去建。兩份都沒有才當場建。
+ */
 async function readList(env: Env, zone: Zone, now: number): Promise<string[]> {
-  const key = listKey(zone, landingDay(now));
-  const saved = await env.CACHE.get(key).catch(() => null);
-  if (saved) {
-    try {
-      const ids = JSON.parse(saved) as unknown;
-      if (Array.isArray(ids) && ids.every((id) => typeof id === "string")) return ids;
-    } catch { /* 壞掉的名單當沒有，重建 */ }
+  for (const day of [landingDay(now), landingDay(now - DAY_MS)]) {
+    const ids = parseList(await env.CACHE.get(listKey(zone, day)).catch(() => null));
+    if (ids) return ids;
   }
   return refreshLandingList(env, zone, now);
 }
