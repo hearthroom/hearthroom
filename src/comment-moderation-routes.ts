@@ -1,4 +1,5 @@
 import { Hono, type Context } from "hono";
+import { previewCommentBulkRemoval, removeMemberComments } from "./comment-bulk-removal";
 import { memberByHandle } from "./members";
 import { readSettings, writeSettings, type CommunitySettings } from "./community-settings";
 import { addKeyword, clearMute, conflictOnDuplicate, decide, FLAG_REASONS, listKeywords, moderationQueue, moderationStats, removeKeyword, setMute, type Decision, type FlagReason } from "./comment-moderation";
@@ -21,9 +22,10 @@ async function operationFor(c: Ctx): Promise<string | null> {
   const path = c.req.path;
   // 只認留言的決定路由：分享活動也有 /decision，由它自己的指標記。
   if (path.startsWith("/v1/moderation/comments/") && path.endsWith("/decision")) {
-    const action = ((await c.req.json().catch(() => ({}))) as { action?: unknown }).action;
+    const action = (await bodyOf(c)).action;
     return typeof action === "string" && DECISIONS.includes(action) ? action : null;
   }
+  if (path.endsWith("/comment-bulk-remove") && c.req.method === "POST") return "bulk_remove";
   if (path.endsWith("/comment-mute")) return c.req.method === "PUT" ? "mute" : "unmute";
   if (path.startsWith("/v1/moderation/comment-keywords") && c.req.method !== "GET") return "keyword";
   if (path === "/v1/moderation/settings" && c.req.method === "PUT") return "settings";
@@ -38,7 +40,10 @@ commentModerationRoutes.use("/v1/moderation/*", async (c, next) => {
   if (op) await bumpOp(c.env.DB, "comment_moderation", op, c.res.status < 500 ? "denied" : "error");
 });
 
-const bodyOf = async (c: Ctx) => (await c.req.json().catch(() => ({}))) as Record<string, unknown>;
+const bodyOf = async (c: Ctx): Promise<Record<string, unknown>> => {
+  const value: unknown = await c.req.json().catch(() => null);
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
+};
 const reasonOf = (v: unknown) => (typeof v === "string" ? v.trim().slice(0, 2000) : "");
 function requiredReason(v: unknown): string {
   const reason = reasonOf(v);
@@ -57,7 +62,8 @@ commentModerationRoutes.get("/v1/moderation/comments", async (c) => {
   if (tab !== "held" && tab !== "reported" && tab !== "removed") throw new HttpError(400, "invalid_arguments");
   const reason = c.req.query("reason") || null;
   if (reason !== null && !(FLAG_REASONS as readonly string[]).includes(reason)) throw new HttpError(400, "invalid_arguments");
-  return c.json(await moderationQueue(c.env.DB, s.member.id, tab, Math.max(1, Math.floor(Number(c.req.query("page")) || 1)), reason as FlagReason | null));
+  const queue = await moderationQueue(c.env.DB, s.member.id, tab, Math.max(1, Math.floor(Number(c.req.query("page")) || 1)), reason as FlagReason | null);
+  return c.json({ ...queue, canModerateAccounts: !s.agent });
 });
 
 commentModerationRoutes.get("/v1/moderation/comments/stats", async (c) => {
@@ -74,6 +80,29 @@ commentModerationRoutes.post("/v1/moderation/comments/:id/decision", async (c) =
   if (!s.agent && action === "flag") throw new HttpError(400, "invalid_arguments");
   const reason = action === "release" ? reasonOf(b.reason) : requiredReason(b.reason);
   return c.json(await decide(c.env.DB, { commentId: c.req.param("id"), actorId: s.member.id, actorKind: s.kind, action, reason, operationId: operationOf(b.operationId), now: Date.now() }));
+});
+
+const bulkRemovalPath = "/v1/moderation/members/:handle/comment-bulk-remove";
+async function bulkRemovalTarget(c: Ctx) {
+  const s = await staff(c);
+  humanOnly(s.agent);
+  const memberId = await targetOf(c);
+  if (memberId === s.member.id) throw new HttpError(403, "moderation_self_review");
+  return { memberId, actorId: s.member.id };
+}
+
+commentModerationRoutes.get(bulkRemovalPath, async (c) => {
+  const { memberId, actorId } = await bulkRemovalTarget(c);
+  return c.json(await previewCommentBulkRemoval(c.env.DB, memberId, actorId, Date.now()));
+});
+
+commentModerationRoutes.post(bulkRemovalPath, async (c) => {
+  const target = await bulkRemovalTarget(c);
+  const b = await bodyOf(c);
+  if (b.days !== 7 && b.days !== 30 && b.days !== null) throw new HttpError(400, "invalid_arguments");
+  return c.json(await removeMemberComments(c.env.DB, {
+    ...target, days: b.days, reason: requiredReason(b.reason), operationId: operationOf(b.operationId), now: Date.now(),
+  }));
 });
 
 commentModerationRoutes.put("/v1/moderation/members/:handle/comment-mute", async (c) => {

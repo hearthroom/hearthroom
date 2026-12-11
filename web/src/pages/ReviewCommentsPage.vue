@@ -10,11 +10,11 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import { ApiError, COMMENT_FLAG_REASONS, addKeyword, decideComment, fetchCommentQueue, fetchCommentStats, fetchKeywords, muteMember, removeKeyword, type CommentFlagReason, type CommentKeyword, type CommentQueueTab, type CommentStats, type QueuedComment } from '@/lib/api';
+import { ApiError, COMMENT_FLAG_REASONS, addKeyword, bulkRemoveMemberComments, decideComment, fetchCommentQueue, fetchCommentStats, fetchKeywords, muteMember, previewCommentBulkRemoval, removeKeyword, type CommentBulkPreview, type CommentFlagReason, type CommentKeyword, type CommentQueueTab, type CommentStats, type QueuedComment } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { useReviewer } from '@/lib/review';
 import { useLocalePath } from '@/lib/use-locale';
-import { dateTime } from '@/lib/format';
+import { dateTime, whole } from '@/lib/format';
 import { pageTitle } from '@/lib/i18n';
 import { wrapTab } from '@/lib/focus-trap';
 
@@ -37,6 +37,7 @@ const loading = ref(true);
 const error = ref('');
 const done = ref('');
 const agent = ref(false);
+const canModerateAccounts = ref(false);
 const keywords = ref<CommentKeyword[] | null>(null);
 const keywordDraft = ref('');
 const keywordBusy = ref(false);
@@ -46,19 +47,41 @@ const releaseOps = new Map<string, string>();
 const busyId = ref('');
 let generation = 0, alive = true;
 
-type DialogKind = 'remove' | 'dismiss' | 'mute';
+type DialogKind = 'remove' | 'dismiss' | 'mute' | 'bulk';
 const dialogBox = ref<HTMLElement | null>(null);
 const listBox = ref<HTMLElement | null>(null);
 const tabsBox = ref<HTMLElement | null>(null);
 /** 打開對話框的那顆鍵：怎麼關（完成、取消、Esc、點背景）焦點都還給它 */
 let opener: HTMLElement | null = null;
-const dialog = ref<{ kind: DialogKind; item: QueuedComment; reason: string; days: 7 | 30 | null; operationId: string; busy: boolean; error: string } | null>(null);
+type Dialog = { item: QueuedComment; reason: string; days: 7 | 30 | null; operationId: string; busy: boolean; error: string }
+  & ({ kind: 'bulk'; preview: CommentBulkPreview | null; previewError: string } | { kind: Exclude<DialogKind, 'bulk'> });
+const dialog = ref<Dialog | null>(null);
+const isOther = (item: QueuedComment) => item.author.handle !== session.profile?.handle;
+const humanActions = computed(() => canModerateAccounts.value && !agent.value);
+
+const bulk = computed(() => dialog.value?.kind === 'bulk' ? dialog.value : null);
+const emptyBulk = computed(() => bulk.value?.preview?.total === 0);
+const bulkConfirm = computed(() => bulk.value?.preview
+  ? t('moderation.comments.bulk.confirm', { n: whole(bulk.value.preview.total) })
+  : t('moderation.comments.bulk.action'));
+const bulkTargets = computed(() => {
+  const p = bulk.value?.preview;
+  if (!p) return '';
+  const replies = whole(p.replies);
+  if (p.workshops) return t('moderation.comments.bulk.places', { replies, n: whole(p.cards + p.posts + p.workshops) });
+  if (p.posts) return t('moderation.comments.bulk.cardsPosts', { replies, n: whole(p.cards + p.posts) });
+  return t('moderation.comments.bulk.cards', { replies, n: whole(p.cards) });
+});
 
 const hasNext = computed(() => page.value * PAGE < total.value);
 const codeOf = (e: unknown) => (e instanceof ApiError ? e.code : '');
 const message = (e: unknown, fallback: string) => (e instanceof Error ? e.message : t(fallback));
 /** 處理一則留言時撞到衝突：別人先處理了。共用的衝突碼對應的是卡片審核的說法，這裡換成留言的。 */
 const decisionMessage = (e: unknown) => (codeOf(e) === 'moderation_conflict' ? t('moderation.comments.conflict') : message(e, 'moderation.error.retry'));
+function bulkMessage(e: unknown, fallback: string) {
+  if (codeOf(e) === 'age_verification_required') return t('moderation.comments.bulk.verifyAge');
+  return e instanceof ApiError && e.status < 500 ? e.message : t(fallback);
+}
 
 async function token() {
   const value = await session.accessToken();
@@ -73,13 +96,14 @@ async function load() {
     const [queue, numbers] = await Promise.all([fetchCommentQueue(tab.value, page.value, access, tab.value === 'held' ? reason.value : null), fetchCommentStats(access)]);
     if (!alive || gen !== generation) return;
     items.value = queue.items; total.value = queue.total; stats.value = numbers;
+    canModerateAccounts.value = queue.canModerateAccounts;
   } catch (e) { if (gen === generation) error.value = message(e, 'state.loadFailed'); } finally { if (gen === generation) loading.value = false; }
 }
 async function loadKeywords() {
   try { keywords.value = (await fetchKeywords(await token())).items; } catch (e) { if (codeOf(e) === 'agent_not_allowed') agent.value = true; }
 }
-async function afterDecision() {
-  done.value = t('moderation.saved');
+async function afterDecision(notice = t('moderation.saved')) {
+  done.value = notice;
   await load();
   await reviewer.refresh();
 }
@@ -113,12 +137,37 @@ async function release(item: QueuedComment, e: Event) {
 }
 
 async function open(kind: DialogKind, item: QueuedComment, e: Event) {
+  if (dialog.value) return;
   done.value = '';
   // 從點擊本身拿：macOS 的 Safari、Firefox 用滑鼠點按鈕不會讓它取得焦點
   opener = e.currentTarget as HTMLElement | null;
-  dialog.value = { kind, item, reason: '', days: 7, operationId: crypto.randomUUID(), busy: false, error: '' };
+  const fields = { item, reason: '', days: 7 as const, operationId: crypto.randomUUID(), busy: false, error: '' };
+  dialog.value = kind === 'bulk'
+    ? { ...fields, kind, reason: t('moderation.comments.bulk.defaultReason'), preview: null, previewError: '' }
+    : { ...fields, kind };
   await nextTick();
-  dialogBox.value?.querySelector<HTMLElement>('textarea')?.focus();
+  if (kind === 'bulk') {
+    dialogBox.value?.querySelector<HTMLElement>('[data-action="cancel-dialog"]')?.focus();
+    await loadBulkPreview();
+  } else dialogBox.value?.querySelector<HTMLElement>('textarea')?.focus();
+}
+async function loadBulkPreview() {
+  const d = bulk.value;
+  if (!d) return;
+  d.preview = null;
+  d.previewError = '';
+  void nextTick(() => {
+    if (dialog.value === d && !dialogBox.value?.contains(document.activeElement)) {
+      dialogBox.value?.querySelector<HTMLElement>('[data-action="cancel-dialog"]')?.focus();
+    }
+  });
+  try {
+    d.preview = await previewCommentBulkRemoval(d.item.author.handle, await token());
+    if (d.preview.mutedUntil === null) d.days = null;
+  } catch (e) {
+    if (codeOf(e) === 'agent_not_allowed') agent.value = true;
+    d.previewError = bulkMessage(e, 'moderation.comments.bulk.previewFailed');
+  }
 }
 async function close() {
   dialog.value = null;
@@ -129,30 +178,47 @@ async function close() {
 const dialogTitle = computed(() => {
   const d = dialog.value;
   if (!d) return '';
+  if (d.kind === 'bulk') return t('moderation.comments.bulk.title', { name: d.item.author.displayName });
   return d.kind === 'remove' ? t('moderation.comments.removeTitle') : d.kind === 'mute' ? t('moderation.comments.muteTitle', { name: d.item.author.displayName }) : t('moderation.comments.dismiss');
 });
-async function confirmDialog() {
+async function confirmDialog(explicitBulk = false) {
   const d = dialog.value;
   if (!d || d.busy || !d.reason.trim()) return;
-  d.busy = true; d.error = '';
+  if (d.kind === 'bulk' && (!explicitBulk || !d.preview?.total)) return;
+  d.busy = true;
+  d.error = '';
+  if (d.kind === 'bulk') dialogBox.value?.focus();
+  let notice: string | undefined;
   try {
     const access = await token();
     const reason = d.reason.trim();
-    if (d.kind === 'mute') await muteMember(d.item.author.handle, { days: d.days, reason, operationId: d.operationId }, access);
-    else await decideComment(d.item.id, { action: d.kind, reason, operationId: d.operationId }, access);
-    const origin = opener, index = rowOf(d.item);
-    await close();
-    await afterDecision();
-    await refocus(origin, index);
+    if (d.kind === 'bulk') {
+      const { removed } = await bulkRemoveMemberComments(d.item.author.handle, { days: d.days, reason, operationId: d.operationId }, access);
+      notice = t('moderation.comments.bulk.saved', { handle: `@${d.item.author.handle}`, n: whole(removed) });
+    } else if (d.kind === 'mute') {
+      await muteMember(d.item.author.handle, { days: d.days, reason, operationId: d.operationId }, access);
+    } else await decideComment(d.item.id, { action: d.kind, reason, operationId: d.operationId }, access);
   } catch (e) {
     if (codeOf(e) === 'agent_not_allowed') agent.value = true;
-    d.error = d.kind === 'mute' ? message(e, 'moderation.error.retry') : decisionMessage(e);
+    if (d.kind === 'bulk') {
+      if (codeOf(e) === 'comment_bulk_empty') await loadBulkPreview();
+      else d.error = bulkMessage(e, 'moderation.comments.bulk.submitUnknown');
+      d.busy = false;
+      await nextTick();
+      dialogBox.value?.querySelector<HTMLElement>('[data-action="cancel-dialog"]')?.focus();
+    } else d.error = d.kind === 'mute' ? message(e, 'moderation.error.retry') : decisionMessage(e);
+    return;
   } finally { d.busy = false; }
+  const origin = opener, index = rowOf(d.item);
+  await close();
+  await afterDecision(notice);
+  await refocus(origin, index);
 }
 function onKey(e: KeyboardEvent) {
   if (!dialog.value) return;
   if (e.key === 'Escape') { if (!dialog.value.busy) void close(); return; }
-  wrapTab(e, dialogBox.value);
+  if (dialog.value.busy && e.key === 'Tab' && dialog.value.kind === 'bulk') e.preventDefault();
+  else wrapTab(e, dialogBox.value);
 }
 
 async function add() {
@@ -191,7 +257,7 @@ onBeforeUnmount(() => { alive = false; document.removeEventListener('keydown', o
 </script>
 
 <template>
-  <section class="cmod" :aria-label="t('moderation.tab.comments')">
+  <section class="cmod" :inert="!!bulk" :aria-label="t('moderation.tab.comments')">
     <dl v-if="stats" class="cmod-stats panel">
       <div class="stat"><dt>{{ t('moderation.comments.stats.held') }}</dt><dd>{{ stats.held }}</dd></div>
       <div class="stat"><dt>{{ t('moderation.comments.stats.openReports') }}</dt><dd>{{ stats.openReports }}</dd></div>
@@ -232,13 +298,18 @@ onBeforeUnmount(() => { alive = false; document.removeEventListener('keydown', o
         </div>
         <!-- AI 標記時寫的理由；已移除的留言是審核人寫的移除原因 -->
         <p v-if="item.moderationReason && (item.suggestedBy === 'ai' || tab === 'removed')" class="notice cmod-item__reason">{{ item.moderationReason }}</p>
-        <div v-if="tab !== 'removed'" class="cmod-item__actions">
-          <button v-if="tab === 'held'" data-action="release" class="btn btn--sm btn--primary" :disabled="!!busyId" @click="release(item, $event)">{{ t('moderation.comments.release') }}</button>
-          <template v-if="!agent">
-            <button v-if="tab === 'reported'" data-action="dismiss" class="btn btn--sm" :disabled="!!busyId" @click="open('dismiss', item, $event)">{{ t('moderation.comments.dismiss') }}</button>
-            <button data-action="remove" class="btn btn--sm btn--danger" :disabled="!!busyId" @click="open('remove', item, $event)">{{ t('moderation.comments.remove') }}</button>
-            <button data-action="mute" class="btn btn--sm btn--ghost" :disabled="!!busyId" @click="open('mute', item, $event)">{{ t('moderation.comments.mute') }}</button>
-          </template>
+        <div class="cmod-item__actions">
+          <div v-if="tab !== 'removed'" class="cmod-item__comment-actions">
+            <button v-if="tab === 'held'" data-action="release" class="btn btn--sm btn--primary" :disabled="!!busyId" @click="release(item, $event)">{{ t('moderation.comments.release') }}</button>
+            <template v-if="humanActions">
+              <button v-if="tab === 'reported'" data-action="dismiss" class="btn btn--sm" :disabled="!!busyId" @click="open('dismiss', item, $event)">{{ t('moderation.comments.dismiss') }}</button>
+              <button data-action="remove" class="btn btn--sm btn--danger" :disabled="!!busyId" @click="open('remove', item, $event)">{{ t('moderation.comments.remove') }}</button>
+            </template>
+          </div>
+          <div v-if="humanActions && isOther(item)" class="cmod-item__account-actions">
+            <button v-if="tab !== 'removed'" data-action="mute" class="btn btn--sm btn--ghost" :disabled="!!busyId" @click="open('mute', item, $event)">{{ t('moderation.comments.mute') }}</button>
+            <button data-action="bulk-remove" class="btn btn--sm btn--ghost" :disabled="!!busyId" @click="open('bulk', item, $event)">{{ t('moderation.comments.bulk.action') }}</button>
+          </div>
         </div>
       </article>
     </div>
@@ -264,20 +335,45 @@ onBeforeUnmount(() => { alive = false; document.removeEventListener('keydown', o
 
     <Teleport to="body">
       <div v-if="dialog" class="modal-backdrop" @click.self="!dialog.busy && close()">
-        <form ref="dialogBox" class="modal panel" role="dialog" aria-modal="true" aria-labelledby="cmod-dialog-title" @submit.prevent="confirmDialog">
+        <form ref="dialogBox" class="modal panel" role="dialog" aria-modal="true" aria-labelledby="cmod-dialog-title" :tabindex="bulk ? -1 : undefined" :aria-busy="dialog.busy" @submit.prevent="confirmDialog()">
           <h2 id="cmod-dialog-title" class="modal__title">{{ dialogTitle }}</h2>
           <p class="cmod-dialog__quote">{{ dialog.item.content }}</p>
-          <div v-if="dialog.kind === 'mute'" class="seg">
-            <button v-for="d in ([7, 30, null] as const)" :key="String(d)" type="button" class="seg__item" :class="{ 'seg__item--on': dialog.days === d }" :aria-pressed="dialog.days === d" @click="dialog.days = d">{{ t(d === 7 ? 'moderation.comments.mute7' : d === 30 ? 'moderation.comments.mute30' : 'moderation.comments.muteForever') }}</button>
+          <template v-if="bulk">
+            <div v-if="bulk.previewError" class="notice notice--error cmod-bulk-error">
+              <span role="alert">{{ bulk.previewError }}</span>
+              <button type="button" class="btn btn--sm" @click="loadBulkPreview">{{ t('moderation.comments.bulk.retry') }}</button>
+            </div>
+            <div v-else-if="!bulk.preview" class="ghost cmod-bulk-skeleton" role="status" :aria-label="t('moderation.comments.bulk.loading')" />
+            <p v-else-if="emptyBulk" class="notice" role="status">{{ t('moderation.comments.bulk.empty') }}</p>
+            <template v-else>
+              <div class="cmod-bulk-counts" role="status">
+                <strong>{{ t('moderation.comments.bulk.total', { n: whole(bulk.preview.total) }) }}</strong>
+                <span class="subtle">{{ bulkTargets }}</span>
+              </div>
+              <p v-if="bulk.preview.mutedUntil !== false" class="cmod-bulk-warning">
+                {{ bulk.preview.mutedUntil === null
+                  ? t('moderation.comments.bulk.alreadyPermanent')
+                  : t('moderation.comments.bulk.alreadyMuted', { date: dateTime(bulk.preview.mutedUntil) }) }}
+              </p>
+            </template>
+          </template>
+          <div v-if="dialog.kind === 'mute' || bulk?.preview?.total" class="seg">
+            <button v-for="d in ([7, 30, null] as const)" :key="String(d)" type="button" class="seg__item" :class="{ 'seg__item--on': dialog.days === d }" :aria-pressed="dialog.days === d" :disabled="dialog.busy" @click="dialog.days = d">{{ t(d === 7 ? 'moderation.comments.mute7' : d === 30 ? 'moderation.comments.mute30' : 'moderation.comments.muteForever') }}</button>
           </div>
-          <label class="cmod-dialog__field">
-            <span class="subtle">{{ t(dialog.kind === 'remove' ? 'moderation.comments.removeReason' : 'moderation.reason') }}</span>
-            <textarea autocomplete="off" v-model="dialog.reason" class="input" rows="3" maxlength="2000" :disabled="dialog.busy" />
+          <label v-if="!bulk || bulk.preview?.total" class="cmod-dialog__field">
+            <span class="subtle">{{ t((dialog.kind === 'remove' || bulk) ? 'moderation.comments.removeReason' : 'moderation.reason') }}</span>
+            <textarea autocomplete="off" v-model="dialog.reason" class="input" :rows="bulk ? 2 : 3" maxlength="2000" :disabled="dialog.busy" />
           </label>
+          <p v-if="bulk?.preview?.total" class="subtle cmod-bulk-effect">{{ t('moderation.comments.bulk.effect') }}</p>
           <p v-if="dialog.error" class="notice notice--error" role="alert">{{ dialog.error }}</p>
           <div class="modal__actions">
-            <button type="button" class="btn" :disabled="dialog.busy" @click="close">{{ t('dialog.cancel') }}</button>
-            <button type="submit" class="btn" :class="dialog.kind === 'dismiss' ? 'btn--primary' : 'btn--danger-solid'" :disabled="dialog.busy || !dialog.reason.trim()">{{ t(`moderation.comments.${dialog.kind}`) }}</button>
+            <button type="button" data-action="cancel-dialog" class="btn" :disabled="dialog.busy" @click="close">{{ t(emptyBulk ? 'dialog.close' : 'dialog.cancel') }}</button>
+            <button v-if="!bulk" type="submit" class="btn" :class="dialog.kind === 'dismiss' ? 'btn--primary' : 'btn--danger-solid'" :disabled="dialog.busy || !dialog.reason.trim()">{{ t(`moderation.comments.${dialog.kind}`) }}</button>
+            <button v-else-if="!emptyBulk" type="button" data-action="confirm-bulk" class="btn btn--danger-solid cmod-bulk-confirm"
+              :disabled="bulk.busy || !bulk.preview || !bulk.reason.trim()" @click="confirmDialog(true)">
+              <span :class="{ 'cmod-bulk-confirm__width': bulk.busy }" :aria-hidden="bulk.busy">{{ bulkConfirm }}</span>
+              <span v-if="bulk.busy">{{ t('moderation.comments.bulk.processing') }}</span>
+            </button>
           </div>
         </form>
       </div>
@@ -309,7 +405,22 @@ onBeforeUnmount(() => { alive = false; document.removeEventListener('keydown', o
 .cmod-chip--ai { background: var(--accent-tint); color: var(--accent-text); }
 .cmod-item__reason { margin: 0; white-space: pre-wrap; }
 .cmod-item__actions { display: flex; flex-wrap: wrap; gap: var(--s-2); }
-.cmod-item__actions:empty { display: none; }
+.cmod-item__actions:empty, .cmod-item__comment-actions:empty { display: none; }
+.cmod-item__comment-actions, .cmod-item__account-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.cmod-item__account-actions { margin-inline-start: auto; }
+.cmod-item__comment-actions:not(:empty) + .cmod-item__account-actions { border-inline-start: 1px solid var(--line); padding-inline-start: var(--s-2); }
+.cmod-item__account-actions .btn { white-space: normal; text-align: center; }
+#cmod-dialog-title { overflow-wrap: anywhere; }
+.cmod-bulk-skeleton { height: var(--h-lg); }
+.cmod-bulk-confirm { display: inline-grid; place-items: center; }
+.cmod-bulk-confirm > span { grid-area: 1 / 1; }
+.cmod-bulk-confirm__width { visibility: hidden; }
+.cmod-bulk-counts { display: grid; gap: var(--s-1); padding: var(--s-3); border-radius: var(--r-sm); background: var(--surface-2); }
+.cmod-bulk-error { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2); }
+.cmod-bulk-effect, .cmod-bulk-warning { margin: 0; }
+.cmod-bulk-warning { color: var(--warning-text); }
+:lang(ko) .cmod-item__account-actions, :lang(ko) .modal { word-break: keep-all; }
+:lang(ja) .cmod-item__account-actions, :lang(ja) .modal { word-break: auto-phrase; }
 .cmod-pager { display: flex; gap: var(--s-2); justify-content: center; }
 .cmod-keywords { padding: var(--s-4) var(--s-5); display: grid; gap: var(--s-3); }
 .cmod-keywords h2 { font-size: 17px; }
@@ -322,6 +433,10 @@ onBeforeUnmount(() => { alive = false; document.removeEventListener('keydown', o
 @media (max-width: 760px) {
   .cmod-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: var(--s-4); }
   .cmod-item__actions .btn, .cmod-keywords .btn, .cmod-keywords .input { min-height: 44px; }
+  .cmod-item__actions { display: grid; }
+  .cmod-item__comment-actions:not(:empty) + .cmod-item__account-actions { border: 0; padding: 0; }
+  .cmod-item__account-actions { margin: 0; }
   .cmod-item__actions .btn { flex: 1; }
+  .cmod-item__account-actions .btn { flex-basis: 0; min-width: 0; }
 }
 </style>

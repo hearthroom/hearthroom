@@ -23,7 +23,7 @@ export interface AuditEntry {
   now: number;
 }
 
-const AUDIT_COLUMNS = "(id, subject_kind, subject_id, actor_member_id, actor_kind, action, reason, before_json, after_json, operation_id, created_at)";
+export const auditColumns = "(id, subject_kind, subject_id, actor_member_id, actor_kind, action, reason, before_json, after_json, operation_id, created_at)";
 
 function auditValues(e: AuditEntry): unknown[] {
   if (!(AUDIT_SUBJECTS as readonly string[]).includes(e.subjectKind)) throw new Error(`unknown audit subject: ${e.subjectKind}`);
@@ -31,10 +31,10 @@ function auditValues(e: AuditEntry): unknown[] {
 }
 
 export function auditStmt(db: D1Database, e: AuditEntry): D1PreparedStatement {
-  return db.prepare(`INSERT INTO audit_log ${AUDIT_COLUMNS} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(...auditValues(e));
+  return db.prepare(`INSERT INTO audit_log ${auditColumns} VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).bind(...auditValues(e));
 }
 
 /** 只在同一個 batch 裡前一條語句真的改到列時才寫（SQLite changes()）；條件式更新輸了，稽核就不留。 */
 export function auditStmtIfChanged(db: D1Database, e: AuditEntry): D1PreparedStatement {
-  return db.prepare(`INSERT INTO audit_log ${AUDIT_COLUMNS} SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() > 0`).bind(...auditValues(e));
+  return db.prepare(`INSERT INTO audit_log ${auditColumns} SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE changes() > 0`).bind(...auditValues(e));
 }

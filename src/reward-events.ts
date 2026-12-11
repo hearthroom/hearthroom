@@ -1,6 +1,6 @@
 import { rewardReportingCredentials } from './transport-settings';
 import { DEFAULT_PROVIDER, apiBaseOf, openApiBaseOf } from './providers';
-import {assertNormalMember,isTestUpstreamAccount,testCardIds} from './test-accounts';
+import {assertNormalMember,EXCLUDED_AUTHOR_CTES,isTestUpstreamAccount,testCardIds} from './test-accounts';
 import { NEWCOMER_COMMENT_MIN_UNITS, NEWCOMER_COMMENT_REPEAT_DAYS } from "../shared/reward-comment-policy";
 /**
  * 綺夢社伺服器上報給 Arkolink 應用獎勵的事件（AppRewards 技術設計 §10.3）。
@@ -70,15 +70,16 @@ export async function enqueueRewardEvent(db: D1Database, ev: RewardEvent, now: n
   }
 }
 
-/** 成員在 Arkolink 的公開數字帳號；沒有 Arkolink 身分就是 null（那就不是 Arkolink 的玩家，不報）。 */
-export async function upstreamAccountNo(db: D1Database, memberId: string): Promise<number | null> {
-  // Connections select the current owner, while founding identities are retained.
-  // Match connectedMemberId: do not attribute an identity moved to another member.
-  const row = await db.prepare(`SELECT COALESCE(
+// Connections select the current owner, while founding identities are retained.
+const upstreamAccountSql = (memberParameter = "?") => `SELECT COALESCE(
     (SELECT external_id FROM member_connections WHERE owner_member_id=m.id AND provider='${DEFAULT_PROVIDER}'),
     (SELECT i.external_id FROM member_identities i WHERE i.member_id=m.id AND i.provider='${DEFAULT_PROVIDER}'
       AND NOT EXISTS(SELECT 1 FROM member_connections c WHERE c.provider=i.provider AND c.external_id=i.external_id))
-  ) AS external_id FROM members m WHERE m.id=? AND m.account_class='normal'`).bind(memberId).first<{ external_id: string | null }>();
+  ) AS external_id FROM members m WHERE m.id=${memberParameter} AND m.account_class='normal'`;
+
+/** 成員在 Arkolink 的公開數字帳號；沒有 Arkolink 身分就是 null（那就不是 Arkolink 的玩家，不報）。 */
+export async function upstreamAccountNo(db: D1Database, memberId: string): Promise<number | null> {
+  const row = await db.prepare(upstreamAccountSql()).bind(memberId).first<{ external_id: string | null }>();
   const n = Number(row?.external_id);
   return Number.isSafeInteger(n) && n > 0 ? n : null;
 }
@@ -177,6 +178,43 @@ export async function reportCommentRemoved(db: D1Database, input: { cardId: stri
     if (!accountNo || !workRoleId) return;
     await enqueueRewardEvent(db, { eventId: `comment_removed:${input.commentId}`, type: "comment_removed", accountNo, workRoleId, occurredAt: new Date(input.now).toISOString(), attrs: { commentId: input.commentId } }, input.now);
   });
+}
+
+/** 保留單則移除的上報規則；批次在同一筆交易寫待送清單，避免逐則呼叫 D1。 */
+export function commentRemovalOutbox(
+  db: D1Database, targetSql: string, batchId: string, actorId: string, memberId: string, now: number,
+): D1PreparedStatement {
+  // targetSql is the server-owned selection of comment IDs for this transaction.
+  return db.prepare(`WITH ${EXCLUDED_AUTHOR_CTES},
+    recipient AS MATERIALIZED (${upstreamAccountSql("?3")}),
+    eligible AS MATERIALIZED (
+      SELECT CAST(external_id AS INTEGER) AS accountNo FROM recipient r
+      WHERE CAST(external_id AS INTEGER) BETWEEN 1 AND 9007199254740991
+        AND CAST(CAST(external_id AS INTEGER) AS TEXT) = external_id
+        AND NOT EXISTS (SELECT 1 FROM legacy_account_fence WHERE public_no = CAST(r.external_id AS INTEGER))
+        AND NOT EXISTS (SELECT 1 FROM excluded_authors e WHERE e.provider = '${DEFAULT_PROVIDER}' AND e.external_id = r.external_id)
+    ),
+    removed AS MATERIALIZED (
+      SELECT c.id, k.source_role_id AS roleId FROM (${targetSql}) a CROSS JOIN comments c ON c.id = a.id
+      CROSS JOIN cards k ON k.id = c.card_id
+      WHERE c.post_id IS NULL AND c.workshop_id IS NULL AND k.provider = '${DEFAULT_PROVIDER}'
+    ),
+    roles AS MATERIALIZED (
+      SELECT DISTINCT roleId FROM removed
+    ),
+    eligible_roles AS MATERIALIZED (
+      SELECT roleId FROM roles r WHERE NOT EXISTS (
+        SELECT 1 FROM cards k
+        WHERE (k.source_role_id = r.roleId OR k.approved_hosted_role_id = r.roleId)
+          AND (k.provider, CAST(k.author_num_id AS TEXT)) IN (SELECT provider, external_id FROM excluded_authors)
+      )
+    )
+    INSERT OR IGNORE INTO reward_event_outbox (event_id, type, body, created_at, next_at)
+    SELECT 'comment_removed:' || c.id, 'comment_removed',
+      json_object('eventId', 'comment_removed:' || c.id, 'type', 'comment_removed',
+        'accountNo', e.accountNo, 'workRoleId', c.roleId, 'occurredAt', ?4, 'attrs', json_object('commentId', c.id)), ?5, ?5
+    FROM eligible e CROSS JOIN removed c WHERE c.roleId IN (SELECT roleId FROM eligible_roles)`)
+    .bind(batchId, actorId, memberId, new Date(now).toISOString(), now);
 }
 
 export async function reportRating(db: D1Database, input: { cardId: string; memberId: string; now: number }): Promise<void> {
