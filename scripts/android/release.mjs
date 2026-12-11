@@ -5,7 +5,7 @@ export const needsNativeRelease=paths=>paths.some(path=>/^android\/(app\/|gradle
 export const locales = ['en','zh-Hant','zh-Hans','ja','ko'];
 export const downloadBase = 'https://downloads.hearthroom.club';
 /** Every official site family has a download host on the same bucket; the app tries them in turn. */
-export const downloadHosts = ['sukisuki.ai','hearthroom.club','sukisuki.chat','sukisuki.pro','qimengchat.com'].map(root=>`downloads.${root}`);
+export const downloadHosts = ['sukisuki.ai','hearthroom.club','sukisuki.chat','sukisuki.pro','qimengchat.com','qimengchat1.com'].map(root=>`downloads.${root}`);
 export function buildNotes(fragments) {
   if (!fragments.length) throw Error('Add an Android release-note fragment before publishing.');
   const result = Object.fromEntries(locales.map(locale => [locale, []]));

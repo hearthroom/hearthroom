@@ -26,7 +26,7 @@ import {
 import { useSession } from "@/lib/session";
 import { track } from "@/lib/track";
 import { useLocalePath } from "@/lib/use-locale";
-import { appNavigationUrl } from "@/lib/route-lines";
+import { appNavigationUrl, formerWebLine, lineByOrigin } from "@/lib/route-lines";
 
 const route = useRoute();
 const router = useRouter();
@@ -46,7 +46,14 @@ const pending = mode === "issue" ? pendingSwitch() : null;
 /** 這次要去的線路：原站看出發前記下的，目的站就是自己 */
 const target = computed<Line | undefined>(() => (mode === "issue" ? lineByNumber(pending?.target) : here));
 /** 目的站：從哪條線路來、原本在哪一頁（原站接在 # 後面帶過來） */
-const from = mode === "complete" ? lineByNumber(fragment.get("from")) : here;
+function sourceLine(): Line | undefined {
+  const origin = fragment.get("fromOrigin");
+  if (origin !== null) return origin === formerWebLine.origin ? formerWebLine : lineByOrigin(origin);
+  // Older handoffs carry only the number, so line two still refers to the former host.
+  const number = fragment.get("from");
+  return number === String(formerWebLine.n) ? formerWebLine : lineByNumber(number);
+}
+const from = mode === "complete" ? sourceLine() : here;
 /*
  * 「回哪一頁」放在 # 裡要經過一次語言轉址：vue-router 會把 # 解碼再原樣放回，%26 變回 &，
  * 查詢字串就被切斷。所以這一項用 base64url 包起來（只含 [A-Za-z0-9_-]，怎麼解碼都不變）。
@@ -75,7 +82,13 @@ async function issue() {
   const { url } = await authRequest<{ url: string }>("route-issue", { request });
   if (typeof url !== "string" || !url.startsWith(`${target.value.origin}/auth/route/complete#`)) throw new Error("route_target_invalid");
   clearPendingSwitch();
-  const extra = new URLSearchParams({ ...(here ? { from: String(here.n) } : {}), to: packPath(returnTo) });
+  const extra = new URLSearchParams();
+  if (here) {
+    // An older destination understands the number but still maps line two to the former host.
+    if (here.n !== formerWebLine.n || here.origin === formerWebLine.origin) extra.set("from", String(here.n));
+    extra.set("fromOrigin", here.origin);
+  }
+  extra.set("to", packPath(returnTo));
   if (!abandoned) location.replace(appNavigationUrl(`${url}&${extra}`));
 }
 

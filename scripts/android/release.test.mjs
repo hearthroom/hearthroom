@@ -68,7 +68,7 @@ test('route list is published once and read back from every download host',async
  const io=hosts(null);assert.equal(await publishRoutes(routes,io),true);
  assert.deepEqual(io.calls.filter(c=>c.startsWith('write')),['write:routes.json']);
  assert.deepEqual(io.calls.slice(-downloadHosts.length),downloadHosts.map(h=>`read:${h}/routes.json`));
- assert.deepEqual(downloadHosts,['downloads.sukisuki.ai','downloads.hearthroom.club','downloads.sukisuki.chat','downloads.sukisuki.pro','downloads.qimengchat.com']);
+ assert.deepEqual(downloadHosts,['downloads.sukisuki.ai','downloads.hearthroom.club','downloads.sukisuki.chat','downloads.sukisuki.pro','downloads.qimengchat.com','downloads.qimengchat1.com']);
 });
 test('an unchanged route list is not rewritten',async()=>{
  const io=hosts(routes);assert.equal(await publishRoutes(routes,io),false);

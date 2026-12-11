@@ -37,6 +37,17 @@ it("asks first, defaulting to all routes in this browser, and lists them by name
   expect(s.logout).toHaveBeenCalledWith({ allRoutes: true });
 });
 
+it("still offers group logout when only the former web route is signed in elsewhere", async () => {
+  vi.stubGlobal("location", { hostname: "sukisuki.ai", origin: "https://sukisuki.ai" });
+  const s = fakeSession(["https://hearthroom.club"]);
+  const done = logoutWithRoutes(s);
+  await Promise.resolve();
+  expect(confirmState.current?.check).toMatchObject({ initial: true, hint: i18n.global.t("routes.logout.scope") });
+  settleConfirm(true, "", "", undefined, true);
+  await done;
+  expect(s.logout).toHaveBeenCalledWith({ allRoutes: true });
+});
+
 it("never lists the route being signed out, and goes back to one tap if nothing else is left", async () => {
   vi.stubGlobal("location", { hostname: "sukisuki.ai", host: "sukisuki.ai", origin: "https://sukisuki.ai" });
   const s = fakeSession(["https://sukisuki.ai"]);

@@ -22,7 +22,7 @@ interface __BaseEnv_Env {
 	CARD_STATE_ENABLED: "true";
 	AUTH_SILENT_ENABLED: "false";
 	AUTH_MEDIA_GENERATE_ENABLED: "true";
-	AUTH_ADDITIONAL_ORIGINS: "https://sukisuki.pro,https://www.sukisuki.pro,https://play.sukisuki.pro,https://qimengchat.com,https://www.qimengchat.com,https://play.qimengchat.com";
+	AUTH_ADDITIONAL_ORIGINS: "https://sukisuki.pro,https://www.sukisuki.pro,https://play.sukisuki.pro,https://qimengchat.com,https://www.qimengchat.com,https://play.qimengchat.com,https://qimengchat1.com,https://www.qimengchat1.com,https://play.qimengchat1.com";
 	ARKOLINK_API_BASE: "https://api.arkolink.com";
 	ARKOLINK_AUTHORIZATION_ORIGIN: "https://api.arkolink.com";
 	ARKOLINK_OPEN_API_PERCENT: "100";

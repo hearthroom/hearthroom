@@ -14,10 +14,12 @@ routes = [
   { pattern = "sukisuki.chat/*", zone_name = "sukisuki.chat" },
   { pattern = "sukisuki.pro/*", zone_name = "sukisuki.pro" },
   { pattern = "qimengchat.com/*", zone_name = "qimengchat.com" },
+  { pattern = "qimengchat1.com/*", zone_name = "qimengchat1.com" },
   { pattern = "*.sukisuki.ai/*", zone_name = "sukisuki.ai" },
   { pattern = "*.sukisuki.chat/*", zone_name = "sukisuki.chat" },
   { pattern = "*.sukisuki.pro/*", zone_name = "sukisuki.pro" },
   { pattern = "*.qimengchat.com/*", zone_name = "qimengchat.com" },
+  { pattern = "*.qimengchat1.com/*", zone_name = "qimengchat1.com" },
   # 新版沙箱卡的殼：每張卡一個子網域 c<roleId>.hearthroom.club（src/sandbox.ts）。萬用網域不能當
   # custom_domain，走 zone 路由；DNS 另外要一筆代理的萬用記錄（`* AAAA 100::`，Proxied），
   # wrangler 不會替路由建 DNS。Universal SSL 蓋得到一層的 *.hearthroom.club。
@@ -138,7 +140,7 @@ AUTH_SILENT_ENABLED = "false"
 # 生圖端點已上線，owner 批准打開；關掉（"false"）就回到原本的授權範圍。
 AUTH_MEDIA_GENERATE_ENABLED = "true"
 # Exact app origins added alongside the existing encrypted allowlist.
-AUTH_ADDITIONAL_ORIGINS = "https://sukisuki.pro,https://www.sukisuki.pro,https://play.sukisuki.pro,https://qimengchat.com,https://www.qimengchat.com,https://play.qimengchat.com"
+AUTH_ADDITIONAL_ORIGINS = "https://sukisuki.pro,https://www.sukisuki.pro,https://play.sukisuki.pro,https://qimengchat.com,https://www.qimengchat.com,https://play.qimengchat.com,https://qimengchat1.com,https://www.qimengchat1.com,https://play.qimengchat1.com"
 # New sign-ins and existing grant renewals use Arkolink.
 ARKOLINK_API_BASE = "https://api.arkolink.com"
 ARKOLINK_AUTHORIZATION_ORIGIN = "https://api.arkolink.com"
