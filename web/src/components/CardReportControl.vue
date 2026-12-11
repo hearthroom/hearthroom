@@ -86,7 +86,7 @@ function clearReturnFlag() {
 }
 
 async function open() {
-  if (!visible.value || allReported.value) return;
+  if (!visible.value || (!props.embedded && allReported.value)) return;
   if (!session.me) {
     if (props.embedded) signIn.value = true;
     else await router.push(lp(loginPath(openOnLogin.value)));
@@ -186,7 +186,7 @@ async function submit() {
 }
 function close() { if (!busy.value) { dialog.value = false; chooser.value = false; } }
 
-defineExpose({ open, visible, entryLabel, allReported });
+defineExpose({ open, visible, entryLabel });
 </script>
 
 <template>
@@ -203,6 +203,11 @@ defineExpose({ open, visible, entryLabel, allReported });
       <p>{{ t("cardReports.receivedBody") }} <a :href="mine" :target="embedded ? '_blank' : undefined" :rel="embedded ? 'noopener' : undefined">{{ t("cardReports.viewMine") }}</a></p>
       <p class="subtle">{{ dateTime(received.createdAt) }} · {{ t(`cardReports.reason.${received.reason}`) }}</p>
       <button class="btn btn--primary" type="button" data-testid="card-report-receipt-action" @click="close">{{ t(embedded ? "cardReports.returnPlay" : "cardReports.returnCard") }}</button>
+    </template>
+    <template v-else-if="allReported && !refreshing && !error">
+      <p>{{ t("cardReports.allReported") }}</p>
+      <p v-if="lastReport" class="subtle">{{ t("cardReports.receivedAt") }} {{ dateTime(lastReport.createdAt) }}</p>
+      <a class="btn btn--primary" :href="mine" :target="embedded ? '_blank' : undefined" :rel="embedded ? 'noopener' : undefined">{{ t("cardReports.viewMine") }}</a>
     </template>
     <form v-else class="card-report-form" @submit.prevent="submit">
       <label for="card-report-reason">{{ t("cardReports.reasonLabel") }}</label>
@@ -232,13 +237,13 @@ defineExpose({ open, visible, entryLabel, allReported });
       <p v-if="reason" class="card-report-form__description" role="status">{{ t(`cardReports.description.${reason}`) }}</p>
       <p v-if="lastReport" class="subtle">{{ t(allReported ? "cardReports.allReported" : "cardReports.repeats") }}</p>
       <label for="card-report-note">{{ t(reason === 'other' ? "cardReports.requiredNote" : "cardReports.noteLabel") }}</label>
-      <textarea id="card-report-note" v-model="note" class="input" rows="4" maxlength="500" :placeholder="t('cardReports.notePlaceholder')" :disabled="busy || hidden" :required="reason === 'other'" />
+      <textarea autocomplete="off" id="card-report-note" v-model="note" class="input" rows="4" maxlength="500" :placeholder="t('cardReports.notePlaceholder')" :disabled="busy || hidden" :required="reason === 'other'" />
       <small class="subtle card-report-form__count">{{ note.length }} / 500</small>
       <p class="subtle">{{ t("cardReports.privacy") }}</p>
       <p v-if="!lastReport" class="subtle">{{ t("cardReports.repeats") }}</p>
       <p v-if="error" class="card-report-form__error" role="alert">{{ error }}</p>
       <button v-if="error" type="button" class="btn btn--sm" :disabled="busy" @click="error = ''; reload()">{{ t("cardReports.reloadReasons") }}</button>
-      <div class="card-report-form__actions">
+      <div class="modal__actions card-report-form__actions">
         <button class="btn" type="button" :disabled="busy" @click="close">{{ t("cardReports.cancel") }}</button>
         <button class="btn btn--primary" type="submit" :disabled="busy || hidden || !canSend">{{ t(busy ? "cardReports.sending" : "cardReports.submit") }}</button>
       </div>
@@ -260,9 +265,9 @@ defineExpose({ open, visible, entryLabel, allReported });
 .reason-picker__button svg { flex: none; }
 .reason-picker__list { position: absolute; z-index: 1; inset: 100% 0 auto; margin: var(--s-1) 0 0; padding: var(--s-1); list-style: none; box-shadow: var(--shadow-md); max-height: min(36dvh, 320px); overflow: auto; }
 .reason-picker__row { position: relative; }
-.reason-picker__option { display: block; width: 100%; min-height: var(--h-lg); padding: var(--s-2); text-align: start; border-radius: var(--r-sm); overflow-wrap: anywhere; }
+.reason-picker__option { display: block; width: 100%; min-height: var(--h-lg); padding: var(--s-2); text-align: start; border: 0; border-radius: var(--r-sm); color: var(--text); background: transparent; font: inherit; appearance: none; cursor: pointer; overflow-wrap: anywhere; }
 .reason-picker__time { display: block; }
-.reason-picker__option:disabled { opacity: .55; }
+.reason-picker__option:disabled { color: var(--text-3); cursor: not-allowed; }
 .reason-picker__option:hover, .reason-picker__option:focus-visible { background: var(--surface-2); }
 .reason-picker__tooltip { position: fixed; z-index: 120; width: 240px; padding: var(--s-3); box-shadow: var(--shadow-md); pointer-events: none; }
 @media (max-width: 760px), (hover: none) {

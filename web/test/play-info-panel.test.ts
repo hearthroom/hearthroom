@@ -1,14 +1,14 @@
 /**
  * 對話頁的卡片資訊面板（任務 2026-11-06-play-info-panel，規格 2026-11-04-play-info-panel-design/ui.md）：
  * 三個分頁（資訊預設、評論、榜單），疊在畫布上；第一次打開才掛，關掉只藏起來，草稿與分頁都留著；
- * 作者關評論就沒有評論分頁；面板裡只有兩個連結，都開新分頁；榜單只列拿到的榮譽，沒有就不畫那一塊。
+ * 作者關評論就沒有評論分頁；投訴在宿主開表單，卡片頁連結另開新分頁；榜單只列拿到的榮譽，沒有就不畫那一塊。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, defineComponent, h, inject, nextTick, ref, type App } from "vue";
 import { createPinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { i18n, applyLocale } from "../src/lib/i18n";
-import { PLAY_PANEL_LINKS, playSocial, registerPlayCard } from "../src/lib/play-social";
+import { PLAY_PANEL_LINKS, playReportEntry, playSocial, registerPlayCard } from "../src/lib/play-social";
 import type { CommunityCard } from "../src/lib/types";
 
 vi.mock("../src/lib/oauth", () => ({ restorePersisted: () => null, refresh: async () => null, persist: () => {}, revokeSession: async () => {}, beginLogin: async () => {} }));
@@ -145,17 +145,24 @@ describe("PlayInfoPanel", () => {
     expect(playSocial.tab).toBe("rankings");
   });
 
-  it("offers only two links, both in a new tab, so the play page is never replaced", async () => {
+  it("opens the card page in a new tab and the report form without leaving play", async () => {
     await mount({ tags: ["推理"], fandom: "福爾摩斯" });
-    playSocial.open = true;
-    await flush();
-    const links = [...dialog()!.querySelectorAll<HTMLAnchorElement>("a[href]")];
-    expect(links).toHaveLength(2);
-    for (const a of links) { expect(a.target).toBe("_blank"); expect(a.rel).toContain("noopener"); }
-    expect(links.map(a => new URL(a.href).pathname)).toEqual(["/me", "/cards/100021"]);
-    // Tags and the fandom are plain chips here, not search links.
-    expect(dialog()!.querySelector(".pip-info__chips a")).toBeNull();
-    expect(dialog()!.querySelector(".pip-info__chips")?.textContent).toContain("#推理");
+    const open = vi.fn();
+    playReportEntry.value = { roleId: "role-1", label: "Card report", open };
+    try {
+      playSocial.open = true;
+      await flush();
+      const links = [...dialog()!.querySelectorAll<HTMLAnchorElement>("a[href]")];
+      expect(links).toHaveLength(1);
+      expect(links[0].target).toBe("_blank");
+      expect(links[0].rel).toContain("noopener");
+      expect(new URL(links[0].href).pathname).toBe("/cards/100021");
+      expect(dialog()!.querySelector(".pip-info__chips a")).toBeNull();
+      expect(dialog()!.querySelector(".pip-info__chips")?.textContent).toContain("#推理");
+      dialog()!.querySelector<HTMLButtonElement>("button.pip-info__report")!.click();
+      expect(open).toHaveBeenCalledOnce();
+      expect(playSocial.open).toBe(false);
+    } finally { playReportEntry.value = null; }
   });
 
   it("shows one line when the card has no honors and no kindred-spirit board", async () => {

@@ -5,6 +5,7 @@ import { createRouter, createMemoryHistory, type Router } from 'vue-router';
 import { i18n } from '../src/lib/i18n';
 const mock=vi.hoisted(()=>({request:vi.fn(),confirm:vi.fn(async()=>true)}));
 vi.mock('../src/lib/moderation',()=>({moderationRequest:mock.request}));
+vi.mock('../src/lib/community',async original=>({...await original<object>(),communityRequest:async()=>null}));
 let session:ReturnType<typeof reactive<{me:{accountNumId:number}|null;accessToken:()=>Promise<string>}>>;
 vi.mock('../src/lib/session',()=>({useSession:()=>session}));
 vi.mock('../src/lib/review',()=>({useReviewer:()=>({refresh:vi.fn(),role:'reviewer',pending:1})}));

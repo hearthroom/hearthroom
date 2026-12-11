@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { nextTick } from "vue";
 import { fetchRoleDetail } from "../src/lib/api";
 import { libraryRequest } from "../src/lib/library";
-import { playSocial, playSocialHost, registerPlayCard, reloadPlayDetail } from "../src/lib/play-social";
+import { playReportEntry, playSocial, playSocialHost, registerPlayCard, reloadPlayDetail } from "../src/lib/play-social";
 
 vi.mock("../src/lib/api", () => ({ fetchRoleDetail: vi.fn() }));
 vi.mock("../src/lib/library", () => ({ libraryRequest: vi.fn() }));
@@ -15,7 +15,20 @@ vi.mock("../src/lib/library", () => ({ libraryRequest: vi.fn() }));
 const deps = (signedIn = true) => ({ signedIn: () => signedIn, token: async () => "t", lang: () => "zh-Hant" });
 
 describe("playSocialHost", () => {
-  beforeEach(() => { vi.resetAllMocks(); registerPlayCard(null); });
+  beforeEach(() => { vi.resetAllMocks(); registerPlayCard(null); playReportEntry.value = null; });
+
+
+  it("shares only a static report label with the Stage and keeps receipt status in the host", () => {
+    const host = playSocialHost(deps());
+    const open = vi.fn();
+    playReportEntry.value = Object.assign({ roleId: "role", label: "Report a card", open }, { disabled: true });
+    expect(host.reportEntry("role")).toEqual({ label: "Report a card" });
+    expect(host.reportEntry("another")).toBeNull();
+    host.openReport("another");
+    expect(open).not.toHaveBeenCalled();
+    host.openReport("role");
+    expect(open).toHaveBeenCalledOnce();
+  });
 
   it("has nothing for a card the page did not register", async () => {
     await expect(playSocialHost(deps()).social("role")).resolves.toBeNull();

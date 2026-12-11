@@ -158,8 +158,8 @@ async function close() {
         </label>
       </fieldset>
       <p v-if="outcome === 'upheld' && !actionList.length" class="notice">{{ t("cardReports.noActionWarning") }}</p>
-      <label>{{ t("cardReports.internalNote") }} <textarea v-model="internal" class="input" rows="3" maxlength="2000" required :disabled="busy" /></label>
-      <label>{{ t("cardReports.message") }} <textarea v-model="message" class="input" rows="2" maxlength="180" :disabled="busy" /></label>
+      <label>{{ t("cardReports.internalNote") }} <textarea autocomplete="off" v-model="internal" class="input" rows="3" maxlength="2000" required :disabled="busy" /></label>
+      <label>{{ t("cardReports.message") }} <textarea autocomplete="off" v-model="message" class="input" rows="2" maxlength="180" :disabled="busy" /></label>
       <small class="subtle">{{ message.length }} / 180</small>
       <p class="subtle">{{ t("cardReports.messageHint") }} {{ t("cardReports.messageDefault") }}</p>
       <button type="submit" class="btn btn--primary" :disabled="busy || loading || props.loadingAction || !outcome || !internal.trim()">{{ t("cardReports.close") }}</button>

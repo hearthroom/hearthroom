@@ -69,8 +69,9 @@ export function reloadPlayDetail(lang: string): Promise<void> {
   return card ? loadDetail(card, lang) : Promise.resolve();
 }
 
+// Stage serializes menu items to the canvas shell. The host keeps per-player report status.
 export const playReportEntry = shallowRef<{
-  roleId: string; label: string; disabled: boolean; open: () => void;
+  roleId: string; label: string; open: () => void;
 } | null>(null);
 
 export interface PlaySocialDeps {
@@ -113,11 +114,11 @@ export function playSocialHost(deps: PlaySocialDeps) {
     },
     reportEntry(roleId: string) {
       const entry = playReportEntry.value;
-      return entry?.roleId === roleId ? { label: entry.label, disabled: entry.disabled } : null;
+      return entry?.roleId === roleId ? { label: entry.label } : null;
     },
     openReport(roleId: string) {
       const entry = playReportEntry.value;
-      if (entry?.roleId === roleId && !entry.disabled) {
+      if (entry?.roleId === roleId) {
         playSocial.open = false;
         entry.open();
       }

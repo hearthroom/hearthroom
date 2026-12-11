@@ -71,7 +71,7 @@ async function readEvidence(){if(!selected.value||busy.value)return;const gen=se
 async function selectCard(item:Pick<ManagedCard, "id">, showError = true){if(busy.value)return;clearSelection();const gen=selectionGeneration,who=identity();done.value='';loading.value=true;try{
  const access=await token();if(gen!==selectionGeneration||who!==identity())return;
  const data=await moderationRequest<CardHistory>(`/cards/${item.id}?lang=${locale.value}`,access);
- if(!alive||gen!==selectionGeneration||who!==identity())return;
+ if(!alive||gen!==selectionGeneration||who!==identity()||!data.card)return;
  history.value=data;tagText.value=data.card.tags.join(', ');fandomPick.value={label:data.card.fandom??'',...(data.card.fandomId?{id:data.card.fandomId}:{})};action.value=data.card.boardHidden?'restore_listing':'delist';operation.value=crypto.randomUUID();
  }catch(e){if(showError&&gen===selectionGeneration)error.value=e instanceof Error?e.message:t('state.loadFailed');}finally{if(gen===selectionGeneration)loading.value=false;}}
 async function toggleFeatured(){

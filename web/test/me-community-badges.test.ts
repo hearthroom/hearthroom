@@ -26,7 +26,7 @@ beforeEach(async()=>{
   if(method==='DELETE')view={...view,link:null as any,badges:['first_work']};
   return view;
  });
- router=createRouter({history:createMemoryHistory(),routes:[{path:'/me',component:MePage},{path:'/me/community',component:CommunityPage}]});await router.push('/me');
+ router=createRouter({history:createMemoryHistory(),routes:[{path:'/me',component:MePage},{path:'/me/community',component:CommunityPage},{path:'/cards/:id',component:{template:'<h2>Card report destination</h2>'}}]});await router.push('/me');
  el=document.createElement('div');document.body.append(el);app=createApp(RouterView).use(router).use(i18n).use(createPinia());app.mount(el);await settle();
 });
 afterEach(()=>{app?.unmount();el.remove();});
@@ -68,6 +68,6 @@ it('guides unlinked members to connect first',async()=>{
 });
 it('preserves legacy card-report entry points and their context',async()=>{
  await router.push('/me?reportCard=example');await settle();await settle();
- expect(router.currentRoute.value.fullPath).toBe('/me/community?reportCard=example');
- expect(el.textContent).toContain(i18n.global.t('community.newCase'));
+ expect(router.currentRoute.value.fullPath).toBe('/cards/example?reportCardIssue=1');
+ expect(el.textContent).toContain('Card report destination');
 });

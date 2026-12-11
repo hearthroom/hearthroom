@@ -78,7 +78,7 @@ const links = computed(() => mainSiteLinks({ locale: String(locale.value), lp })
 const cardRef = computed(() => String(props.card.num ?? props.card.id));
 const cardPageUrl = computed(() => `${links.value.origin}${links.value.lp(`/cards/${encodeURIComponent(cardRef.value)}`)}`);
 function openReport() {
-  if (!playReportEntry.value || playReportEntry.value.disabled) return;
+  if (!playReportEntry.value) return;
   playSocial.open = false;
   playReportEntry.value.open();
 }
@@ -176,7 +176,7 @@ onBeforeUnmount(() => { introObserver?.disconnect(); clearTimeout(copiedTimer); 
     </dl>
 
     <footer class="pip-info__foot">
-      <button v-if="playReportEntry" type="button" class="btn btn--ghost pip-info__report" :disabled="playReportEntry.disabled" @click="openReport">{{ playReportEntry.label }}</button>
+      <button v-if="playReportEntry" type="button" class="btn btn--ghost pip-info__report" @click="openReport">{{ playReportEntry.label }}</button>
       <a class="btn pip-info__open" :href="cardPageUrl" target="_blank" rel="noopener noreferrer">{{ t("play.info.openCardPage") }}<span aria-hidden="true">↗</span><span class="sr-only">（{{ t("play.info.newTab") }}）</span></a>
     </footer>
   </div>

@@ -62,11 +62,11 @@ const routeId = computed(() => String(route.params.roleId || ""));
 const roleId = shallowRef("");
 const reportCard = shallowRef<CommunityCard | null>(null);
 const reportControl = shallowRef<InstanceType<typeof CardReportControl> | null>(null);
-const reportOwn = computed(() => !!session.profile?.handle && session.profile.handle === reportCard.value?.author.handle);
+const reportOwn = computed(() => !!session.profile?.handle && session.profile.handle === reportCard.value?.author?.handle);
 watch(() => {
   const control = reportControl.value;
   return roleId.value && control?.visible ? {
-    roleId: roleId.value, label: control.entryLabel, disabled: control.allReported, open: () => { void control.open(); },
+    roleId: roleId.value, label: control.entryLabel, open: () => { void control.open(); },
   } : null;
 }, (entry) => { playReportEntry.value = entry; }, { flush: "sync" });
 
