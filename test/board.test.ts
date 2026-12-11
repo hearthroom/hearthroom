@@ -213,7 +213,7 @@ it("extends public day exposure only for cards eligible at outage start, includi
       await seed({ id, registeredAt });
       await env.DB.prepare("INSERT INTO rank_publications SELECT id,?,? FROM cards WHERE source_role_id=?").bind(publishedAt,publishedAt,`role-${id}`).run();
     }
-    await env.DB.prepare("INSERT INTO moderation_events VALUES('fixture-compensation','arkolink','role-moderated','moderator','compensation','fixture','{}','{}',?,'one')").bind(now()).run();
+    await env.DB.prepare("INSERT INTO moderation_events(id,provider,source_role_id,actor,action,reason,before_value,after_value,created_at,operation_id) VALUES('fixture-compensation','arkolink','role-moderated','moderator','compensation','fixture','{}','{}',?,'one')").bind(now()).run();
     await env.DB.prepare("INSERT INTO moderation_compensation VALUES('fixture-compensation','arkolink','role-moderated','day',7200000)").run();
     const configured = {...env, NOV_20_DAILY_RANK_EXTENSION_MINUTES:"360"};
     async function board(binding: Env, query = "sort=day") {
@@ -288,9 +288,9 @@ it("re-exposes Nov 20 cards whose exposure ended or lost time before the Nov 21 
       await env.DB.prepare("INSERT INTO rank_publications SELECT id,?,? FROM cards WHERE source_role_id=?").bind(publishedAt, publishedAt, `role-${id}`).run();
     }
     // 2h moderation compensation pushes normalExpiry to 11:00:00 (owed 1h 27m 09s); 4h pushes it to 13:00:00 (owed 0).
-    await env.DB.prepare("INSERT INTO moderation_events VALUES('fixture-mc-partial','arkolink','role-moderated-partial','moderator','compensation','fixture','{}','{}',?,'one')").bind(deployAt).run();
+    await env.DB.prepare("INSERT INTO moderation_events(id,provider,source_role_id,actor,action,reason,before_value,after_value,created_at,operation_id) VALUES('fixture-mc-partial','arkolink','role-moderated-partial','moderator','compensation','fixture','{}','{}',?,'one')").bind(deployAt).run();
     await env.DB.prepare("INSERT INTO moderation_compensation VALUES('fixture-mc-partial','arkolink','role-moderated-partial','day',?)").bind(2 * 3600_000).run();
-    await env.DB.prepare("INSERT INTO moderation_events VALUES('fixture-mc-full','arkolink','role-moderated-full','moderator','compensation','fixture','{}','{}',?,'two')").bind(deployAt).run();
+    await env.DB.prepare("INSERT INTO moderation_events(id,provider,source_role_id,actor,action,reason,before_value,after_value,created_at,operation_id) VALUES('fixture-mc-full','arkolink','role-moderated-full','moderator','compensation','fixture','{}','{}',?,'two')").bind(deployAt).run();
     await env.DB.prepare("INSERT INTO moderation_compensation VALUES('fixture-mc-full','arkolink','role-moderated-full','day',?)").bind(4 * 3600_000).run();
     const adultMember = await makeMember(20001);
     await env.DB.prepare("UPDATE members SET show_nsfw=1, age_verified_at=?, adult_consent_version=?, country_region='TW' WHERE id=?").bind(deployAt, ADULT_CONSENT_VERSION, adultMember).run();

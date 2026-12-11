@@ -94,6 +94,12 @@ test('Harbor account notice callback reaches the Worker instead of the asset lay
  assert.ok(patterns.some(p=>p.endsWith('*')?path.startsWith(p.slice(0,-1)):path===p),'enforcement notice POST is swallowed by static assets (405)');
 });
 
+test('Provider moderation webhook reaches the Worker instead of the asset layer',()=>{
+ const config=readFileSync(new URL('../wrangler.toml',import.meta.url),'utf8');
+ const routes=/run_worker_first\s*=\s*\[([\s\S]*?)\]/.exec(config)?.[1]??'';
+ assert.match(routes,/["]\/internal\/provider\/moderation-webhook["]/);
+});
+
 test('Workshop internal sync callbacks and public detail entrypoints reach the Worker instead of static assets',()=>{
  const config=readFileSync(new URL('../wrangler.toml',import.meta.url),'utf8');
  const routes=/run_worker_first\s*=\s*\[([\s\S]*?)\]/.exec(config)?.[1]??'';
