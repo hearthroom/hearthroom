@@ -79,7 +79,7 @@ export async function readOwnerVisibility(env:Env,source:string,token:string,row
   env.DB.prepare(`${OWNER_REVIEW_MATCHES}
     SELECT EXISTS(SELECT 1 FROM matching m CROSS JOIN review_submissions s ON s.rowid=m.row_id
       WHERE s.status='approved') AS ever_public`).bind(source).first<{ever_public:number}>(),
-  env.DB.prepare(`SELECT reason FROM moderation_events WHERE provider='${DEFAULT_PROVIDER}' AND source_role_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1`).bind(source).first<{reason:string}>(),
+  env.DB.prepare(`SELECT reason FROM moderation_events WHERE provider='${DEFAULT_PROVIDER}' AND source_role_id=? AND action<>'landing' ORDER BY created_at DESC,rowid DESC LIMIT 1`).bind(source).first<{reason:string}>(),
   needsFirstRegistration(env.DB,DEFAULT_PROVIDER,source),
  ]);
  const times=await sourceUpdateEligibility(env.DB,[source]);
@@ -91,6 +91,7 @@ function savedEpochAdvanced(provider:WorkOwnerView,local:ManagedWork|null):boole
   &&provider.epoch>local.epoch&&provider.access===local.access&&provider.restriction===local.restriction;
 }
 
+// 介紹頁展示開關（action='landing'）不寫理由、也不是對作者的處置：取作者看到的說明時跳過，不然會把前一筆處置理由蓋掉
 async function projectOwnerVisibility(provider:WorkOwnerView,local:ManagedWork|null,row:CardRow|null,reviews:ReviewRow|null,everPublic:boolean,moderation:{reason:string}|null):Promise<WorkVisibility>{
  const access:WorkAccess=provider.managed?provider.access:row?.status==='approved'?'public':provider.access==='private'?'private':'unlisted';
  const restriction=provider.providerRestriction==='takedown'?'takedown':row?.public_blocked?'suspended':row?.board_hidden?'delisted':provider.restriction;
@@ -171,7 +172,7 @@ async function ownerVisibilityBatch(env:Env,sources:string[],token:string,allowU
     WHERE NOT ${FLIP_HIDDEN('s')}
    ) WHERE n=1`).bind(ids).all<ReviewRow&{source:string;ever_public:number}>(),
   env.DB.prepare(`SELECT * FROM(SELECT source_role_id,reason,ROW_NUMBER() OVER(PARTITION BY source_role_id ORDER BY created_at DESC,rowid DESC) AS n
-   FROM moderation_events WHERE provider='${DEFAULT_PROVIDER}' AND source_role_id IN(SELECT value FROM json_each(?))) WHERE n=1`).bind(ids).all<{source_role_id:string;reason:string}>(),
+   FROM moderation_events WHERE provider='${DEFAULT_PROVIDER}' AND source_role_id IN(SELECT value FROM json_each(?)) AND action<>'landing') WHERE n=1`).bind(ids).all<{source_role_id:string;reason:string}>(),
  ]);
  const cardMap=new Map(cards.results.map(r=>[r.source_role_id,r]));
  const reviewMap=new Map(reviews.results.map(r=>[r.source,r])),moderationMap=new Map(moderation.results.map(r=>[r.source_role_id,r]));

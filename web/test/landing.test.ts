@@ -30,6 +30,7 @@ describe("root split switch", () => {
     expect(routes.every((r) => r.meta?.board)).toBe(true);
     expect(surfaceOf("/discover")).toBe("board");
     expect(surfaceOf("/en/discover")).toBe("board");
+    expect(gaPage("https://sukisuki.ai/en/discover")).toMatchObject({ page_type: "board", page_location: "https://sukisuki.ai/en/discover" });
   });
 
   it("shows the landing page only to guests in a browser tab without board parameters", () => {

@@ -327,6 +327,11 @@ it('fences a managed delist before reporting success and projects link access fo
   expect(change).toHaveBeenCalledTimes(1);
   expect(receipt.restriction).toBe('delisted');
   expect(await readOwner().then(r=>r.json())).toMatchObject({workVisibility:{restriction:'delisted',effectiveAccess:'link',syncState:'complete'}});
+  // 作者看到的說明取最近一筆有理由的處置紀錄；之後再切介紹頁展示（沒有理由的後台開關）不能把它蓋掉
+  await env.DB.prepare(`INSERT INTO moderation_events(id,provider,source_role_id,actor,action,reason,before_value,after_value,created_at,operation_id) VALUES(?,'arkolink','reviewed','member-2','tags','A specific review reason','[]','[]',?,?)`).bind(crypto.randomUUID(),Date.now()+500,crypto.randomUUID()).run();
+  expect(await readOwner().then(r=>r.json())).toMatchObject({workVisibility:{restrictionNote:'A specific review reason'}});
+  await env.DB.prepare(`INSERT INTO moderation_events(id,provider,source_role_id,actor,action,reason,before_value,after_value,created_at,operation_id) VALUES(?,'arkolink','reviewed','member-2','landing','','shown','hidden',?,?)`).bind(crypto.randomUUID(),Date.now()+1000,crypto.randomUUID()).run();
+  expect(await readOwner().then(r=>r.json())).toMatchObject({workVisibility:{restrictionNote:'A specific review reason'}});
 });
 
 it('allows a verified human reviewer to correct a rating and keeps author, agent and age denials', async () => {

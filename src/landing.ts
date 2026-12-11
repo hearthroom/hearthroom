@@ -34,13 +34,15 @@ const listKey = (zone: Zone, day: string) => `landing:showcase:v1:${zone}:${day}
 
 /** 成人類型（含 R18G、重口味）的五語名字：有其中任何一個標籤的卡都不上介紹頁 */
 const adultTagNames = () => [...new Set([...ADULT_TAG_KEYS].flatMap((key) => tagNamesFor(key) ?? []))];
+/** 資格查詢用的小寫版：作者自訂標籤只去頭尾空白、不改大小寫，比對時兩邊都轉小寫 */
+const adultTagNamesLower = () => [...new Set(adultTagNames().map((name) => name.trim().toLowerCase()))];
 
 /**
  * 介紹頁的資格（除了「在榜、公開、不是測試作者、託管作品可列」這組榜單本身的條件）：
  * 全年齡、沒有成人類型標籤、封面沒有敏感標記、沒有未結的檢舉、沒有未結的處置案、沒有被後台排除。
  */
 const LANDING_ELIGIBLE = `c.rating = 'G'
- AND NOT EXISTS (SELECT 1 FROM json_each(c.tags) t WHERE t.value IN (SELECT value FROM json_each(?)))
+ AND NOT EXISTS (SELECT 1 FROM json_each(c.tags) t WHERE lower(trim(t.value)) IN (SELECT value FROM json_each(?)))
  AND NOT EXISTS (SELECT 1 FROM card_numbers n WHERE n.num = c.id AND (n.cover_author_sensitive = 1 OR n.cover_review_sensitive = 1))
  AND NOT EXISTS (SELECT 1 FROM card_report_groups g WHERE g.card_id = c.id AND g.closed_at IS NULL)
  AND NOT EXISTS (SELECT 1 FROM moderation_cases m WHERE m.provider = c.provider AND m.source_role_id = c.source_role_id AND m.status IN ('pending', 'disputed'))`;
@@ -58,7 +60,7 @@ export async function eligibleLandingIds(db: D1Database, ids: string[], opts: { 
      WHERE c.id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))
      AND ${listed(false)} AND ${NOT_A_COPY("c")} AND +c.provider = '${DEFAULT_PROVIDER}'
      AND ${LANDING_ELIGIBLE}${opts.ignoreExclusion ? "" : ` AND ${NOT_EXCLUDED}`}`,
-  ).bind(JSON.stringify(ids), JSON.stringify(adultTagNames())).all<{ id: string }>();
+  ).bind(JSON.stringify(ids), JSON.stringify(adultTagNamesLower())).all<{ id: string }>();
   const ok = new Set(results.map((r) => r.id));
   return ids.filter((id) => ok.has(id));
 }

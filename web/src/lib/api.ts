@@ -300,6 +300,13 @@ export async function fetchLandingCards(zone: string, lang: string): Promise<Lan
   return (await json<{ items: LandingCard[] }>(res)).items;
 }
 
+/** 介紹頁的置頂文章（最多 3 篇，空陣列就整區不畫） */
+export interface LandingPost { title: string; coverUrl: string | null; url: string; publishedAt: number | null; locale: string }
+export async function fetchLandingPosts(locale: string): Promise<LandingPost[]> {
+  const res = await fetch(`${COMMUNITY_API}/landing/posts?${new URLSearchParams({ locale })}`, { headers: from() });
+  return (await json<{ items: LandingPost[] }>(res)).items;
+}
+
 export async function fetchBoard(query: BoardQuery = {}): Promise<CardPage> {
   const params = new URLSearchParams();
   for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== "") {

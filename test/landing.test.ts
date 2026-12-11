@@ -223,3 +223,19 @@ describe("root split on the server", () => {
     }
   });
 });
+
+it("keeps the 300 s copy at the edge only, so browsers never add their own delay", async () => {
+  await twelveGood();
+  for (let i = 0; i < 2; i++) {
+    const res = await SELF.fetch("https://c.test/v1/landing/cards?zone=zh&lang=zh");
+    expect(res.headers.get("Cache-Control"), `request ${i}`).toBe("no-store");
+    await res.body?.cancel();
+  }
+});
+
+it("matches adult tag names regardless of case or spacing", async () => {
+  const a = await seed("lower", { heat: 5, tags: ["r18g"] });
+  const b = await seed("mixed", { heat: 4, tags: ["HardCore "] });
+  const c = await seed("clean", { heat: 3, tags: ["SFW"] });
+  expect(await eligibleLandingIds(env.DB, [a, b, c].map(String))).toEqual([String(c)]);
+});

@@ -23,7 +23,8 @@ import {commentWorkshopAt, drainProviderWorkshopOutbox, WORKSHOP_OUTBOX_MINUTE_B
 import type { RankWindow } from '../shared/rank-honors';
 import {allCardHonors} from './rank-honors';
 import {rankMaintenance,rankPaymentMaintenance,RANK_CRON,RANK_RETRY_CRON} from './rank-maintenance';
-import { LANDING_AT_ROOT } from "../shared/landing-switch";
+import { BOARD_QUERY_KEYS, LANDING_AT_ROOT } from "../shared/landing-switch";
+import { landingPosts } from "./landing-posts";
 import { LANDING_EDGE_TTL, landingEdgeKey, landingShowcase, refreshLandingList } from "./landing";
 import {RANK_OUTAGES,RANK_DURATION,NOV_20_COMPENSATION_DEPLOYED_AT,nov20RankExtension,type RankOutage} from './rank-settlement';
 import {badgeStatsMaintenance} from './badge-stats';
@@ -717,20 +718,28 @@ app.get("/v1/cards", c => publicBoard(c, boardRefreshEnvs.has(c.env) ? "refresh"
  * 介紹頁的卡牆（landing.ts）：月榜前段的全年齡卡，只給卡號、卡名、封面。
  * 結果在邊緣停留 LANDING_EDGE_TTL 秒：沒登入的訪客全都先打這一支，不能每次都到 D1。
  */
+/** 介紹頁的置頂文章（shared/landing-posts.ts）：清單空就回空陣列，前端整區不畫 */
+app.get("/v1/landing/posts", async (c) => {
+  const items = await landingPosts(c.env.DB, c.req.query("locale") ?? "zh-Hant", Date.now());
+  return c.json({ items }, 200, { "Cache-Control": "public, max-age=300" });
+});
+
 app.get("/v1/landing/cards", async (c) => {
   const zone = parseZone(c.req.query("zone")) ?? "zh";
   const name = (ZONES as readonly string[]).includes(c.req.query("lang") ?? "") ? (c.req.query("lang") as Zone) : zone;
   const now = Date.now();
   const edgeKey = landingEdgeKey(zone, name, now);
   const cache = await caches.open("landing");
+  // 邊緣那份留 LANDING_EDGE_TTL 秒；給瀏覽器的一律 no-store，下架或排除最遲就是邊緣那 5 分鐘，不再疊上瀏覽器自己的快取
+  const toBrowser = (body: BodyInit | null) => new Response(body, { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
   const hit = await cache.match(edgeKey).catch(() => undefined);
-  if (hit) return new Response(hit.body, hit);
+  if (hit) return toBrowser(hit.body);
   const items = await landingShowcase(c.env, zone, name, now);
-  const res = new Response(JSON.stringify({ items }), {
+  const body = JSON.stringify({ items });
+  c.executionCtx.waitUntil(cache.put(edgeKey, new Response(body, {
     headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${LANDING_EDGE_TTL}` },
-  });
-  c.executionCtx.waitUntil(cache.put(edgeKey, res.clone()).catch(() => {}));
-  return res;
+  })).catch(() => {}));
+  return toBrowser(body);
 });
 
 async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revision" | "refresh"): Promise<Response> {
@@ -3534,7 +3543,9 @@ app.get("*", async (c) => {
     const locale = invite ? campaignLocale(landing[1], c.req.header("Accept-Language")) : landing[1] ?? "zh-Hant";
     const home = new URL(landing[1] ? `/${landing[1]}` : "/", `https://${PRIMARY_HOST}`).toString();
     const filtered = LANDING_FILTERS.some((key) => url.searchParams.has(key));
-    const plan = rootHtml(LANDING_AT_ROOT, { discover, invite, filtered, signedIn: (c.req.header("Cookie") ?? "").includes("__Host-hr-session=") });
+    // 分流用的榜單參數跟前端同一份（BOARD_QUERY_KEYS）；LANDING_FILTERS 只管要不要塞榜單，照舊
+    const boardQuery = BOARD_QUERY_KEYS.some((key) => url.searchParams.has(key));
+    const plan = rootHtml(LANDING_AT_ROOT, { discover, invite, filtered: boardQuery, signedIn: (c.req.header("Cookie") ?? "").includes("__Host-hr-session=") });
     // 首頁的 canonical 跟分流之前一樣（/、/en⋯⋯）；/discover 指自己
     const prefix = locale === "zh-Hant" ? "" : `/${locale}`;
     const canonical = new URL(discover ? `${prefix}/discover` : prefix || "/", `https://${PRIMARY_HOST}`).toString();
@@ -3789,11 +3800,12 @@ export default {
       return;
     }
     if(event.cron===RANK_CRON){
-      run(rankMaintenance(cronEnv,event.scheduledTime).catch(async()=>{await bumpOp(cronEnv.DB,'rank_settlement','run','error');}));
+      const settled=rankMaintenance(cronEnv,event.scheduledTime).catch(async()=>{await bumpOp(cronEnv.DB,'rank_settlement','run','error');});
+      run(settled);
       // Daily cleanup of expired site notifications (moved off Discord pending polling).
       run(purgeExpiredCommunityNotifications(cronEnv, event.scheduledTime).catch(() => { console.warn("Expired notification cleanup unavailable"); }));
-      // 介紹頁卡牆的每日名單：結算後重建各語區（讀取時缺了也會自己補建）
-      for (const zone of ZONES) run(refreshLandingList(cronEnv, zone, event.scheduledTime).catch(() => { console.warn("Landing showcase list unavailable"); }));
+      // 介紹頁卡牆的每日名單：等榜單結算跑完再建各語區（結算失敗也照建，月榜熱度不靠結算）；在那之前讀取沿用昨天那份
+      run(settled.then(() => Promise.all(ZONES.map((zone) => refreshLandingList(cronEnv, zone, event.scheduledTime).catch(() => { console.warn("Landing showcase list unavailable"); })))));
       finish();
       return;
     }

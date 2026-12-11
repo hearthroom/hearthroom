@@ -25,7 +25,7 @@ function route(url: URL): { path: string; type: string } | null {
   ];
   for (const [pattern, path, type] of masked) if (pattern.test(bare)) return { path: prefix + path, type };
   const fixed: Record<string, string> = {
-    "/": "board", "/search": "search", "/library": "library", "/me": "me", "/mine": "mine",
+    "/": "board", "/discover": "board", "/search": "search", "/library": "library", "/me": "me", "/mine": "mine",
     "/me/badges": "me", "/me/community": "me", "/me/notifications": "me", "/me/referral": "me",
     "/create": "editor", "/wallet": "wallet", "/checkin": "checkin", "/go/plan": "plan", "/go/topup": "wallet",
     "/resources": "resources", "/settings": "settings", "/developers": "developers", "/download": "download",

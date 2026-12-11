@@ -557,6 +557,12 @@ export async function postBySlug(db: D1Database, columnSlug: string, slug: strin
 }
 
 /** 公開的那一篇（依 id）；未公開或不存在是 null。 */
+/** 任何狀態的文章（不判公開）；要不要給人看由呼叫端用 resolveArticleRoute 決定 */
+export async function postById(db: D1Database, id: string): Promise<Post | null> {
+  const r = await postRow(db, id);
+  return r ? toPost(r) : null;
+}
+
 export async function livePost(db: D1Database, id: string, now: number): Promise<Post | null> {
   const r = await postRow(db, id);
   return r && isPublic({ status: r.status, publishAt: r.publish_at }, now) ? toPost(r) : null;
