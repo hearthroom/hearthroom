@@ -101,6 +101,23 @@ async function toggleFeatured(){
   }
  }finally{if(valid()){ownConfirmation=false;busy.value=false;}}
 }
+// 介紹頁卡牆的人工排除（ui.md §12）：可逆，不另外確認
+async function toggleLanding(){
+ if(busy.value||!history.value)return;
+ const card=history.value.card,next=!card.landingExcluded;
+ const gen=selectionGeneration,who=identity();busy.value=true;error.value='';done.value='';
+ const valid=()=>alive&&gen===selectionGeneration&&who===identity();
+ try{
+  const access=await token();if(!valid())return;
+  await moderationRequest(`/cards/${card.id}/landing`,access,{excluded:next});
+  if(!valid())return;
+  const fresh=await moderationRequest<CardHistory>(`/cards/${card.id}?lang=${locale.value}`,access);
+  if(!valid())return;
+  history.value=fresh;cards.value=cards.value.map(item=>item.id===card.id?{...item,landingExcluded:fresh.card.landingExcluded}:item);
+  done.value=t(next?'moderation.landingExcludedDone':'moderation.landingIncludedDone');
+ }catch{if(valid())error.value=t('moderation.landingFailed');}
+ finally{if(valid())busy.value=false;}
+}
 async function perform(path:string,body:unknown,label:string,effect:string,options:{expectConfirmedDelist?:boolean;keepCard?:boolean}={}){
  if(busy.value||!reason.value.trim())return;
  const origin=document.activeElement as HTMLElement|null;const who=identity(),gen=selectionGeneration;busy.value=true;ownConfirmation=true;
@@ -146,6 +163,7 @@ function eventValue(item:CardHistory['events'][number]){
  // 更正分級的歷程存的是級別代號本身（不是 JSON）；只鎖下限時 before 是原本的下限，空字串＝沒有下限
  const name=(r:string)=>isRating(r)?ratingName(r,String(locale.value)):(r||'—');
  if(item.action==='cover_mark')return t(item.afterValue==='1'?'coverSensitive.marked':'coverSensitive.cleared');
+ if(item.action==='landing')return t(item.afterValue==='hidden'?'moderation.landingChip':'moderation.landingEventShown');
  if(item.action==='rating')return `${name(item.beforeValue)} → ${name(item.afterValue)}`;
  if(item.action==='rating_floor')return t('moderation.ratingCorrection.floorChange',{from:item.beforeValue?name(item.beforeValue):t('moderation.ratingCorrection.noFloor'),to:name(item.afterValue)});
  try{const after=JSON.parse(item.afterValue);if(item.action==='fandom')return `${item.beforeValue||'—'} → ${after.fandom||'—'}`;if(item.action==='tags')return `${JSON.parse(item.beforeValue).join(', ')} → ${after.join(', ')}`;return `${t(`moderation.board.${after.board}`)} · ${t('moderation.hours')}: ${after.milliseconds/3600000}`;}catch{return '';}}
@@ -185,7 +203,7 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
   <div class="work-grid">
    <section class="work-list" :aria-busy="loading">
     <template v-if="loading"><div v-for="n in 3" :key="n" class="ghost work-ghost"/></template>
-    <template v-else-if="tab==='cards'"><button v-for="card in cards" :key="card.id" class="work-item panel" :disabled="busy" @click="selectCard(card)"><strong>{{card.name}}</strong><span v-if="card.featured" class="chip">{{t('card.featured')}}</span><span class="subtle">{{t(card.publicBlocked?'moderation.blocked':card.boardHidden?'moderation.unlisted':'moderation.listed')}}</span></button></template>
+    <template v-else-if="tab==='cards'"><button v-for="card in cards" :key="card.id" class="work-item panel" :disabled="busy" @click="selectCard(card)"><strong>{{card.name}}</strong><span v-if="card.featured" class="chip">{{t('card.featured')}}</span><span v-if="card.landingExcluded" class="chip" data-landing-chip>{{t('moderation.landingChip')}}</span><span class="subtle">{{t(card.publicBlocked?'moderation.blocked':card.boardHidden?'moderation.unlisted':'moderation.listed')}}</span></button></template>
     <template v-else><button v-for="item in cases" :key="item.id" :data-case="item.id" :disabled="busy" class="work-item panel" :class="{'work-item--urgent':item.action==='suspend'&&item.status==='pending'}" @click="selectCase(item)"><span class="work-line"><strong>{{item.title}}</strong><span class="chip">{{t(`moderation.status.${item.status}`)}}</span></span><span>{{t(`moderation.action.${item.action}`)}}</span><span class="subtle">{{dateTime(item.createdAt)}}</span></button></template>
     <div v-if="!loading&&!(tab==='cards'?cards.length:cases.length)" class="panel work-empty"><p>{{t(tab==='cards'?'moderation.noCards':'moderation.noCases')}}</p><button class="btn btn--sm" @click="q='';offset=0;load()">{{t('review.refresh')}}</button></div>
     <div class="work-pager"><button class="btn btn--sm" :disabled="offset===0||loading||busy" @click="page(-1)">{{t('moderation.previous')}}</button><button class="btn btn--sm" :disabled="!hasNext||loading||busy" @click="page(1)">{{t('moderation.next')}}</button></div>
@@ -221,6 +239,11 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
       <button data-feature-card class="btn" :disabled="busy||(!history.card.featured&&featureFull)" @click="toggleFeatured">{{t(history.card.featured?'card.unfeatureAction':'card.featureAction')}}</button>
       <p v-if="!history.card.featured&&featureFull" class="subtle">{{t('card.featureQuotaFull')}}</p>
      </section>
+     <section class="work-intro-exclude" data-landing-exclude :aria-label="t('moderation.landing')">
+      <h3>{{t('moderation.landing')}}</h3>
+      <p class="subtle">{{t(history.card.landingExcluded?'moderation.landingHidden':history.card.landingEligible===false?'moderation.landingIneligible':'moderation.landingShown')}}</p>
+      <button data-landing-toggle class="btn" :disabled="busy" @click="toggleLanding">{{t(history.card.landingExcluded?'moderation.landingInclude':'moderation.landingExclude')}}</button>
+     </section>
      <label for="case-action">{{t('moderation.chooseAction')}}</label><select id="case-action" v-model="action" class="input" :disabled="busy"><option v-for="value in actions" :key="value" :value="value">{{t(value==='cover_mark'?(history.card.coverReviewSensitive?'coverSensitive.unmark':'coverSensitive.mark'):`moderation.action.${value}`)}}</option></select>
      <CoverMark v-if="action==='cover_mark'" :key="'cover-'+history.card.id" :state="coverState" :cover="history.card.coverUrl ?? null"
        :disabled="!reviewer.reviewer || (!!history.card.authorHandle && history.card.authorHandle===session.profile?.handle)" :submit="setCover" @busy="v=>busy=v" />
@@ -244,6 +267,7 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
 </template>
 <style scoped>
 .work-featured{display:grid;gap:var(--s-3);padding-block:var(--s-3);border-bottom:1px solid var(--line);}.work-featured h3{margin-top:0;}.work-featured .btn{justify-self:start;}
+.work-intro-exclude{display:grid;gap:var(--s-3);padding-block:var(--s-3);border-bottom:1px solid var(--line);}.work-intro-exclude h3{margin-top:0;}.work-intro-exclude p{margin:0;}.work-intro-exclude .btn{justify-self:start;}
 .work-reopen{display:flex;align-items:center;gap:var(--s-2);flex-wrap:wrap;}.work-reopen .link{min-height:var(--h-sm);display:inline-flex;align-items:center;}
 .work-actions,.work-search,.work-pager{display:flex;gap:var(--s-2);flex-wrap:wrap;align-items:center;}
 .exemption-search{padding:var(--s-4);margin-bottom:var(--s-4);display:grid;gap:var(--s-3);}

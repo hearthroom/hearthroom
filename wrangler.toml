@@ -57,6 +57,8 @@ run_worker_first = [
   "/1*", "/2*", "/3*", "/4*", "/5*", "/6*", "/7*", "/8*", "/9*",
   # These SPA entrypoints also need the localized manifest in their initial HTML.
   "/me", "/me/*", "/presets*", "/preset-library*", "/login*", "/checkin*", "/style*", "/pass*", "/go/*", "/resources*", "/studio*", "/settings*", "/developers*", "/campaigns*", "/play*",
+  # 介紹頁預覽要由 Worker 補 noindex；/discover 只在根網址分流打開後存在（shared/landing-switch.ts）
+  "/about", "/about/", "/discover", "/discover/",
   "/guide", "/guide/", "/privacy", "/privacy/", "/download", "/download/", "/updates", "/updates/", "/updates.atom", "/blog", "/blog/*", "/blog.atom", "/campaign/*", "/sitemap.xml", "/cards/*", "/workshops/*", "/authors/*", "/achievements*", "/review*", "/internal/community/*", "/internal/auth/*", "/internal/review/*", "/internal/enforcement/*", "/internal/workshop/*",
   # 站台 manifest 在卡片 App 網域（play.）上要 404，得先過 Worker（src/index.ts）
   "/manifest.webmanifest",

@@ -7039,5 +7039,16 @@
   "landing.hero.lead": "Authors write each card's character and opening. Open one to chat, and your history saves automatically.",
   "landing.start": "Get started",
   "landing.browse": "Browse cards",
-  "landing.home": "Back to home"
+  "landing.home": "Back to home",
+  "moderation.landing": "Landing page",
+  "moderation.landingShown": "Can appear on the landing page.",
+  "moderation.landingHidden": "Excluded. It will not appear on the landing page.",
+  "moderation.landingIneligible": "Does not meet the landing page requirements right now.",
+  "moderation.landingExclude": "Exclude from landing page",
+  "moderation.landingInclude": "Show again",
+  "moderation.landingExcludedDone": "Excluded. Takes effect at the next landing page refresh.",
+  "moderation.landingIncludedDone": "Restored. Takes effect at the next landing page refresh.",
+  "moderation.landingFailed": "Not saved. Try again.",
+  "moderation.landingChip": "Off landing page",
+  "moderation.landingEventShown": "Shown"
 }

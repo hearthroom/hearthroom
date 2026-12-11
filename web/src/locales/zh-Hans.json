@@ -7039,5 +7039,16 @@
   "landing.hero.lead": "角色卡是作者写好的角色与开场。打开就能开聊，对话会自动保存。",
   "landing.start": "立即开始",
   "landing.browse": "先逛逛卡片",
-  "landing.home": "回到首页"
+  "landing.home": "回到首页",
+  "moderation.landing": "介绍页展示",
+  "moderation.landingShown": "目前可出现在介绍页。",
+  "moderation.landingHidden": "已排除，不会出现在介绍页。",
+  "moderation.landingIneligible": "目前不符合介绍页展示条件。",
+  "moderation.landingExclude": "从介绍页排除",
+  "moderation.landingInclude": "恢复展示",
+  "moderation.landingExcludedDone": "已排除，介绍页下次更新后生效。",
+  "moderation.landingIncludedDone": "已恢复，介绍页下次更新后生效。",
+  "moderation.landingFailed": "这次没有保存，请重试。",
+  "moderation.landingChip": "介绍页已排除",
+  "moderation.landingEventShown": "可展示"
 }

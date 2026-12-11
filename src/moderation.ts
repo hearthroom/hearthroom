@@ -18,7 +18,7 @@ import { boundedSearchPattern } from './search-text';
 import { FLIP_COLUMNS, flipState, type FlipColumns } from './review-flip';
 import { NOT_WITHDRAWING, reviewReopenTarget } from './review';
 import { DEFAULT_PROVIDER } from './providers';
-import { dropLandingEdge } from './landing';
+import { dropLandingEdge, eligibleLandingIds } from './landing';
 
 
 export const moderationRoutes = new Hono<{ Bindings: Env }>();
@@ -128,7 +128,9 @@ moderationRoutes.get('/v1/moderation/cards/:id',async c=>{
   flip:flipState({flip_pending_id,flip_approved_id,flip_version_rejected,flip_actor_allowed,status:r.status,reopen:r.reopen}),
  }))};
  const author=card.author_member_id?await db.prepare('SELECT handle FROM members WHERE id=?').bind(card.author_member_id).first<{handle:string}>():null;
- return c.json({card:{...projection(card,c.req.query('lang')||'zh-Hant'),authorHandle:author?.handle??null,ratingFloor:await floorForCard(db,card.id),canCorrectRating:card.author_member_id!==member.id&&(card.status==='approved'||manager),reopen},cases:cases.results.map(r=>publicCase(r,member.id)),events:events.results,reviews:reviews.results});
+ // 介紹頁的自動條件（分級、標籤、封面、檢舉、公開狀態⋯⋯），不算人工排除：後台照實說這張卡現在能不能上介紹頁
+ const landingEligible=(await eligibleLandingIds(db,[String(card.id)],{ignoreExclusion:true})).length>0;
+ return c.json({card:{...projection(card,c.req.query('lang')||'zh-Hant'),landingEligible,authorHandle:author?.handle??null,ratingFloor:await floorForCard(db,card.id),canCorrectRating:card.author_member_id!==member.id&&(card.status==='approved'||manager),reopen},cases:cases.results.map(r=>publicCase(r,member.id)),events:events.results,reviews:reviews.results});
 });
 moderationRoutes.post('/v1/moderation/cards/:id/cover',async c=>{
  const member=await requireReviewer(c);const db=c.env.DB;

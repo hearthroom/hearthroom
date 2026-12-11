@@ -235,6 +235,21 @@ export function defaultMeta(lang: string): { title: string; description: string;
   const title = siteLockup(lang) ?? `${siteName(lang)} · ${HOME_TAGLINE[lang] ?? HOME_TAGLINE.en!}`;
   return { title, description: HOME_DESCRIPTION[lang] ?? HOME_DESCRIPTION.en!, image: siteOgImage("default", lang) };
 }
+/**
+ * 介紹頁的分享預覽（任務 2026-12-11-landing-page，文案 copy.md META）：對第一次來的人說明能做什麼，全年齡。
+ * 根網址分流打開後 `/` 用這份，關著時只有 /about（noindex）用得到。
+ */
+const LANDING_COPY: Record<string, { title: string; description: string }> = {
+  "zh-Hant": { title: "和 AI 角色聊故事、用 CLI 寫角色卡", description: "挑一張角色卡就能和 AI 角色聊故事，對話自動保存；也能用 Hearthroom CLI 與官方寫卡技能起草、試玩並發布自己的卡。" },
+  "zh-Hans": { title: "和 AI 角色聊故事、用 CLI 写角色卡", description: "挑一张角色卡就能和 AI 角色聊故事，对话自动保存；也能用 Hearthroom CLI 和官方写卡技能起草、试玩并发布自己的卡。" },
+  en: { title: "Chat with AI characters and build cards with CLI", description: "Pick a character card to chat stories with AI and auto-saved history, or draft, test, and publish your own cards with Hearthroom CLI." },
+  ja: { title: "AIキャラとの会話と CLI でのカード作成", description: "カードを選んでAIキャラと物語を楽しみ、履歴も自動保存。Hearthroom CLI と公式スキルで自分のカードを作成・試遊・公開できます。" },
+  ko: { title: "AI 캐릭터 대화와 CLI 카드 제작", description: "카드를 골라 AI 캐릭터와 이야기를 나누고 기록을 자동 저장하세요. Hearthroom CLI와 공식 스킬로 내 카드를 쓰고 테스트해 공개할 수 있어요." },
+};
+export function landingMeta(lang: string, url: string): PageMeta {
+  const copy = LANDING_COPY[lang] ?? LANDING_COPY.en!;
+  return { lang, title: `${siteName(lang)} · ${copy.title}`, description: copy.description, url, type: "website", image: siteOgImage("default", lang), imageSize: { width: 1200, height: 630 } };
+}
 export function homeMeta(lang:string,url:string):PageMeta {
   return {lang,...defaultMeta(lang),url,type:"website",imageSize:{width:1200,height:630}};
 }

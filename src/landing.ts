@@ -43,21 +43,21 @@ const LANDING_ELIGIBLE = `c.rating = 'G'
  AND NOT EXISTS (SELECT 1 FROM json_each(c.tags) t WHERE t.value IN (SELECT value FROM json_each(?)))
  AND NOT EXISTS (SELECT 1 FROM card_numbers n WHERE n.num = c.id AND (n.cover_author_sensitive = 1 OR n.cover_review_sensitive = 1))
  AND NOT EXISTS (SELECT 1 FROM card_report_groups g WHERE g.card_id = c.id AND g.closed_at IS NULL)
- AND NOT EXISTS (SELECT 1 FROM moderation_cases m WHERE m.provider = c.provider AND m.source_role_id = c.source_role_id AND m.status IN ('pending', 'disputed'))
- AND NOT EXISTS (SELECT 1 FROM landing_exclusions x WHERE x.card_id = c.id)`;
+ AND NOT EXISTS (SELECT 1 FROM moderation_cases m WHERE m.provider = c.provider AND m.source_role_id = c.source_role_id AND m.status IN ('pending', 'disputed'))`;
+const NOT_EXCLUDED = `NOT EXISTS (SELECT 1 FROM landing_exclusions x WHERE x.card_id = c.id)`;
 
 /**
  * 依序保留仍然符合資格的卡號（候選順序不變）。
  * 卡號轉成整數、供應商條件前加 `+`：不然查詢規劃會改走供應商索引把整個供應商的卡掃一遍，
  * 這樣才是逐張按卡號找（EXPLAIN QUERY PLAN：idx_cards_status (status=? AND rowid=?)）。
  */
-export async function eligibleLandingIds(db: D1Database, ids: string[]): Promise<string[]> {
+export async function eligibleLandingIds(db: D1Database, ids: string[], opts: { ignoreExclusion?: boolean } = {}): Promise<string[]> {
   if (!ids.length) return [];
   const { results } = await db.prepare(
     `SELECT CAST(c.id AS TEXT) AS id FROM cards c
      WHERE c.id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))
      AND ${listed(false)} AND ${NOT_A_COPY("c")} AND +c.provider = '${DEFAULT_PROVIDER}'
-     AND ${LANDING_ELIGIBLE}`,
+     AND ${LANDING_ELIGIBLE}${opts.ignoreExclusion ? "" : ` AND ${NOT_EXCLUDED}`}`,
   ).bind(JSON.stringify(ids), JSON.stringify(adultTagNames())).all<{ id: string }>();
   const ok = new Set(results.map((r) => r.id));
   return ids.filter((id) => ok.has(id));

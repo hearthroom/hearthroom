@@ -23,6 +23,7 @@ import {commentWorkshopAt, drainProviderWorkshopOutbox, WORKSHOP_OUTBOX_MINUTE_B
 import type { RankWindow } from '../shared/rank-honors';
 import {allCardHonors} from './rank-honors';
 import {rankMaintenance,rankPaymentMaintenance,RANK_CRON,RANK_RETRY_CRON} from './rank-maintenance';
+import { LANDING_AT_ROOT } from "../shared/landing-switch";
 import { LANDING_EDGE_TTL, landingEdgeKey, landingShowcase, refreshLandingList } from "./landing";
 import {RANK_OUTAGES,RANK_DURATION,NOV_20_COMPENSATION_DEPLOYED_AT,nov20RankExtension,type RankOutage} from './rank-settlement';
 import {badgeStatsMaintenance} from './badge-stats';
@@ -116,7 +117,7 @@ import { blogGroupUrl, blogIndexMeta, blogUrl, postMeta } from "./blog-head";
 import { campaignLocale, campaignMeta, campaignUrl, cardRewardMeta, inviteMeta, isInviteLink } from "./campaign-head";
 import { getRewardCampaign } from "./card-reward";
 import { getPublicCampaign } from "./campaign";
-import { authorLine, cardArtPreloads, downloadMeta, guideMeta, homeMeta, preloadImageTag, renderDefaultShareHead, renderHead, siteOgImage, updatesMeta } from "./head";
+import { authorLine, cardArtPreloads, downloadMeta, guideMeta, homeMeta, landingMeta, preloadImageTag, renderDefaultShareHead, renderHead, siteOgImage, updatesMeta } from "./head";
 import { aliasTarget, HOST, canonicalUrl, isPlayHost } from "./site";
 import { cardThumbUrl, landingZone } from "../shared/card-thumb";
 import { PRIMARY_HOST, siteRootOf } from "../shared/site-hosts";
@@ -3378,6 +3379,18 @@ app.get("/assets/*", async (c) => {
  * 而且沒趕上的那次讀取照樣在背景跑完、填進快取，前端緊接著自己讀時就是命中。
  */
 const LANDING = /^(?:\/(zh-Hans|en|ja|ko))?\/?$/;
+/** 根網址分流打開後的榜單（shared/landing-switch.ts）；關著時這條路不存在 */
+const DISCOVER = /^(?:\/(zh-Hans|en|ja|ko))?\/discover\/?$/;
+
+/**
+ * 根網址與 /discover 的 HTML 要哪一種（跟前端 lib/root-view.ts 同一套規則，伺服器只看得到 cookie 與參數）。
+ * 分流關著時一律是今天的首頁；打開後 `/` 對沒登入、沒帶榜單參數、不是邀請連結的人是介紹頁，
+ * /discover 接手今天首頁的榜單與分享預覽。
+ */
+export function rootHtml(on: boolean, req: { discover: boolean; invite: boolean; filtered: boolean; signedIn: boolean }): "board" | "landing" {
+  if (!on || req.discover || req.invite || req.filtered || req.signedIn) return "board";
+  return "landing";
+}
 const LANDING_FILTERS = ["sort", "tag", "offset", "mode", "q", "period"];
 const LANDING_BUDGET_MS = 150;
 const LANDING_COUNTS_GRACE_MS = 20;
@@ -3513,15 +3526,29 @@ app.get("*", async (c) => {
   if (/^\/v1\/moderation\/workshop-appeals(?:\/|$)/.test(url.pathname)) return c.json({error:"not_found"},404,{"Cache-Control":"private, no-store"});
   const campaignMatch = url.pathname.match(CAMPAIGN_PAGE);
   if (campaignMatch) return campaignPage(c, url, campaignMatch);
-  const landing = url.pathname.match(LANDING);
+  const landing = url.pathname.match(LANDING) ?? (LANDING_AT_ROOT ? url.pathname.match(DISCOVER) : null);
   if (landing && siteRootOf(url.hostname) && !isPlayHost(url.host)) {
+    const discover = DISCOVER.test(url.pathname);
     // 專屬連結（?ref=）給沒來過的朋友看：換成邀請版預覽，語言照活動頁的規則（沒有前綴時看 Accept-Language，分不出來用簡體）
-    const invite = isInviteLink(url);
+    const invite = !discover && isInviteLink(url);
     const locale = invite ? campaignLocale(landing[1], c.req.header("Accept-Language")) : landing[1] ?? "zh-Hant";
     const home = new URL(landing[1] ? `/${landing[1]}` : "/", `https://${PRIMARY_HOST}`).toString();
-    // 首頁的標題與分享預覽在這裡就寫進 <head>：不跑 JS 的爬蟲與連結預覽只看得到這份（src/head.ts）。
-    const meta = invite ? inviteMeta(locale as Parameters<typeof inviteMeta>[0], home) : homeMeta(locale, new URL(locale === "zh-Hant" ? "/" : `/${locale}`, `https://${PRIMARY_HOST}`).toString());
     const filtered = LANDING_FILTERS.some((key) => url.searchParams.has(key));
+    const plan = rootHtml(LANDING_AT_ROOT, { discover, invite, filtered, signedIn: (c.req.header("Cookie") ?? "").includes("__Host-hr-session=") });
+    // 首頁的 canonical 跟分流之前一樣（/、/en⋯⋯）；/discover 指自己
+    const prefix = locale === "zh-Hant" ? "" : `/${locale}`;
+    const canonical = new URL(discover ? `${prefix}/discover` : prefix || "/", `https://${PRIMARY_HOST}`).toString();
+    if (plan === "landing") {
+      // 分流打開後沒登入的訪客：前端畫介紹頁，分享預覽也換成介紹頁那份；不塞榜單
+      note(c, { event: "page_html", refHost: refHostOf(c.req.header("Referer"), url.host), detail: "page" });
+      const shell = await c.env.ASSETS.fetch(new Request(new URL("/", url).toString()));
+      if (!shell.ok) return shell;
+      const res = renderHead(shell, landingMeta(locale, canonical));
+      res.headers.set("Cache-Control", "no-store");
+      return res;
+    }
+    // 首頁的標題與分享預覽在這裡就寫進 <head>：不跑 JS 的爬蟲與連結預覽只看得到這份（src/head.ts）。
+    const meta = invite ? inviteMeta(locale as Parameters<typeof inviteMeta>[0], home) : homeMeta(locale, canonical);
     const page = filtered ? null : await landingPage(c, url, locale);
     note(c, { event: "page_html", refHost: refHostOf(c.req.header("Referer"), url.host), detail: page ? "landing" : "page" });
     const vary = (r: Response) => { if (invite) r.headers.append("Vary", "Accept-Language"); return r; };

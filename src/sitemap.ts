@@ -4,6 +4,7 @@ import { blogGroupUrl, blogUrl } from "./blog-head";
 import { listPublicCampaigns } from "./campaign";
 import { listRewardCampaigns } from "./card-reward";
 import { campaignUrl } from "./campaign-head";
+import { LANDING_AT_ROOT } from "../shared/landing-switch";
 
 /**
  * /sitemap.xml：首頁、成就榜、更新頁、部落格（首頁、分組、欄目、文章）、活動總覽
@@ -16,7 +17,7 @@ const POST_LIMIT = 5000;
 const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;");
 const entry = (loc: string, lastmod?: number | null, translations: Post[] = []) => `<url><loc>${esc(loc)}</loc>${lastmod ? `<lastmod>${new Date(lastmod).toISOString()}</lastmod>` : ""}${translations.map(p=>`<xhtml:link rel="alternate" hreflang="${p.locale}" href="${esc(blogUrl(p.locale,p.columnSlug,p.slug))}"/>`).join("")}</url>`;
 
-export async function sitemapXml(db: D1Database, now: number): Promise<string> {
+export async function sitemapXml(db: D1Database, now: number, landingAtRoot = LANDING_AT_ROOT): Promise<string> {
   const [tree, posts, campaigns, rewardCampaigns] = await Promise.all([
     columnTree(db, { admin: false }), recentPosts(db, now, POST_LIMIT), listPublicCampaigns(db), listRewardCampaigns(db),
   ]);
@@ -26,6 +27,8 @@ export async function sitemapXml(db: D1Database, now: number): Promise<string> {
     const base = `${origin}${prefix(l)}`;
     out.push(entry(prefix(l) ? base : `${base}/`), entry(`${base}/updates`),
       entry(`${base}/campaigns`), entry(`${base}/achievements`), entry(blogUrl(l), newest(p => matchesBlogLocale(p, l))));
+    // 根網址分流打開後榜單在 /discover（shared/landing-switch.ts）
+    if (landingAtRoot) out.push(entry(`${base}/discover`));
     for (const g of tree) {
       const inGroup = new Set(g.columns.map((c) => c.slug));
       out.push(entry(blogGroupUrl(l, g.slug), newest((p) => matchesBlogLocale(p, l) && inGroup.has(p.columnSlug))));

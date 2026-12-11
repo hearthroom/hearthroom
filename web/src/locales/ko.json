@@ -7039,5 +7039,16 @@
   "landing.hero.lead": "작가가 쓴 캐릭터와 첫 장면이 카드에 담겨 있어요. 열면 바로 대화하고 기록도 자동 저장돼요.",
   "landing.start": "바로 시작",
   "landing.browse": "카드 둘러보기",
-  "landing.home": "홈으로 가기"
+  "landing.home": "홈으로 가기",
+  "moderation.landing": "소개 페이지",
+  "moderation.landingShown": "소개 페이지에 표시될 수 있습니다.",
+  "moderation.landingHidden": "제외됨. 소개 페이지에 표시되지 않습니다.",
+  "moderation.landingIneligible": "현재 소개 페이지 노출 조건에 맞지 않습니다.",
+  "moderation.landingExclude": "소개 페이지에서 제외",
+  "moderation.landingInclude": "다시 표시",
+  "moderation.landingExcludedDone": "제외했습니다. 소개 페이지 다음 갱신 때 반영됩니다.",
+  "moderation.landingIncludedDone": "되돌렸습니다. 소개 페이지 다음 갱신 때 반영됩니다.",
+  "moderation.landingFailed": "저장되지 않았습니다. 다시 시도해 주세요.",
+  "moderation.landingChip": "소개 페이지 제외",
+  "moderation.landingEventShown": "표시"
 }

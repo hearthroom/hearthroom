@@ -7039,5 +7039,16 @@
   "landing.hero.lead": "作者が書いたキャラと冒頭がカードになっています。開けばすぐ話せて、履歴も自動で残ります。",
   "landing.start": "はじめる",
   "landing.browse": "カードを見る",
-  "landing.home": "ホームへ"
+  "landing.home": "ホームへ",
+  "moderation.landing": "紹介ページ",
+  "moderation.landingShown": "紹介ページに表示できます。",
+  "moderation.landingHidden": "除外済み。紹介ページには表示されません。",
+  "moderation.landingIneligible": "現在は紹介ページの掲載条件を満たしていません。",
+  "moderation.landingExclude": "紹介ページから除外",
+  "moderation.landingInclude": "表示を戻す",
+  "moderation.landingExcludedDone": "除外しました。紹介ページの次回更新で反映されます。",
+  "moderation.landingIncludedDone": "戻しました。紹介ページの次回更新で反映されます。",
+  "moderation.landingFailed": "保存できませんでした。もう一度お試しください。",
+  "moderation.landingChip": "紹介ページ除外",
+  "moderation.landingEventShown": "表示"
 }

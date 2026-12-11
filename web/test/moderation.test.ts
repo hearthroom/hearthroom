@@ -181,3 +181,28 @@ it('card history distinguishes a withdrawn re-review from one replaced by a new 
  expect(el.querySelector('[data-history-review="withdrawn"]')?.textContent).toContain('已撤銷');
  expect(el.querySelector('[data-history-review="replaced"]')?.textContent).toContain('已由新版取代');
 });
+it('toggles the landing exclusion, says why a card is off the landing page, and marks the list',async()=>{
+ let excluded=false;const eligible={value:true};
+ mock.request.mockImplementation(async(path:string,_token:string,body?:{excluded:boolean})=>{
+  if(path.startsWith('/cards?'))return {items:[{id:'card1',name:'Card one',tags:[],landingExcluded:excluded}]};
+  if(path==='/cards/card1/landing'){excluded=body!.excluded;return {id:'card1',landingExcluded:excluded};}
+  if(path.startsWith('/cards/card1'))return {card:{id:'card1',name:'Card one',tags:[],status:'approved',boardHidden:false,publicBlocked:false,landingExcluded:excluded,landingEligible:eligible.value},cases:[],events:[],reviews:[]};
+  return {items:[]};
+ });
+ await router.push('/review/cards');await vi.waitFor(()=>expect(el.textContent).toContain('Card one'));
+ el.querySelector<HTMLButtonElement>('.work-item')!.click();
+ await vi.waitFor(()=>expect(el.querySelector('[data-landing-toggle]')).not.toBeNull());
+ const block=()=>el.querySelector('[data-landing-exclude]')!.textContent!;
+ expect(block()).toContain(i18n.global.t('moderation.landingShown'));
+ el.querySelector<HTMLButtonElement>('[data-landing-toggle]')!.click();
+ await vi.waitFor(()=>expect(mock.request).toHaveBeenCalledWith('/cards/card1/landing','reviewer',{excluded:true}));
+ await vi.waitFor(()=>expect(block()).toContain(i18n.global.t('moderation.landingHidden')));
+ expect(mock.confirm).not.toHaveBeenCalled();
+ expect(el.querySelector('[data-landing-chip]')).not.toBeNull();
+ expect(el.querySelector<HTMLButtonElement>('[data-landing-toggle]')!.textContent).toContain(i18n.global.t('moderation.landingInclude'));
+ el.querySelector<HTMLButtonElement>('[data-landing-toggle]')!.click();
+ await vi.waitFor(()=>expect(el.querySelector('[data-landing-chip]')).toBeNull());
+ eligible.value=false;await router.push('/review/cases');await router.push('/review/cards');
+ await vi.waitFor(()=>expect(el.textContent).toContain('Card one'));el.querySelector<HTMLButtonElement>('.work-item')!.click();
+ await vi.waitFor(()=>expect(block()).toContain(i18n.global.t('moderation.landingIneligible')));
+});

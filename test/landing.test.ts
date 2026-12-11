@@ -1,10 +1,14 @@
 import { SELF, createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import worker from "../src/index";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ensureCardNumber } from "../src/cards";
 import { buildSearchBody, buildSearchName, buildSearchText } from "../src/upstream";
 import { dropLandingEdge, eligibleLandingIds, landingDay } from "../src/landing";
 import { BEACON_DETAILS, BEACON_EVENTS, surfaceOf } from "../src/analytics";
+import { rootHtml } from "../src/index";
+import { landingMeta } from "../src/head";
+import { sitemapXml } from "../src/sitemap";
+import { LANDING_AT_ROOT } from "../shared/landing-switch";
 import { bearer, envWithAssets, makeReviewer, resetDb, restoreUpstream, role, rolesOnMainSite, whoAmI } from "./helpers";
 
 const DAY = 86_400_000;
@@ -138,10 +142,18 @@ it("lets a reviewer exclude a card from the landing page and put it back", async
   whoAmI(20001);
   const detail = (await SELF.fetch(`https://c.test/v1/moderation/cards/${card}`, { headers: bearer("reviewer-20001") }).then((r) => r.json())) as any;
   expect(detail.card.landingExcluded).toBe(true);
+  expect(detail.card.landingEligible).toBe(true);
   expect(detail.events[0]).toMatchObject({ action: "landing", beforeValue: "shown", afterValue: "hidden" });
   // 榜單本身不受影響
   const board = (await SELF.fetch("https://c.test/v1/cards?zone=zh&sort=month").then((r) => r.json())) as any;
   expect(board.items.map((i: any) => labels.get(i.id))).toContain("good3");
+
+  // 自動條件不符時照實說（人工排除另計）
+  await env.DB.prepare("UPDATE cards SET rating='PG12' WHERE id=?").bind(card).run();
+  whoAmI(20001);
+  const pg = (await SELF.fetch(`https://c.test/v1/moderation/cards/${card}`, { headers: bearer("reviewer-20001") }).then((r) => r.json())) as any;
+  expect(pg.card.landingEligible).toBe(false);
+  await env.DB.prepare("UPDATE cards SET rating='G' WHERE id=?").bind(card).run();
 
   expect((await toggle(false)).status).toBe(200);
   expect(names(await wall())).toContain("good3");
@@ -181,4 +193,33 @@ it("rechecks rating and cover flags on every read", async () => {
   await env.DB.prepare("UPDATE cards SET rating='PG12' WHERE id=?").bind(numbers.get("good0")).run();
   await env.DB.prepare("UPDATE card_numbers SET cover_author_sensitive=1 WHERE num=?").bind(numbers.get("good1")).run();
   expect(await eligibleLandingIds(env.DB, ids)).toEqual([ids[2]]);
+});
+
+describe("root split on the server", () => {
+  const guest = { discover: false, invite: false, filtered: false, signedIn: false };
+  it("keeps / as today's home while the switch is off", async () => {
+    expect(LANDING_AT_ROOT).toBe(false);
+    expect(rootHtml(false, guest)).toBe("board");
+    const ctx = createExecutionContext();
+    const res = await worker.fetch(new Request("https://sukisuki.ai/discover"), envWithAssets(), ctx);
+    await waitOnExecutionContext(ctx);
+    expect(await res.text()).not.toContain('href="https://sukisuki.ai/discover"');
+    expect(await sitemapXml(env.DB, Date.now())).not.toContain("/discover");
+  });
+
+  it("serves the landing preview to guests at / once on, and the board everywhere else", async () => {
+    expect(rootHtml(true, guest)).toBe("landing");
+    for (const k of ["discover", "invite", "filtered", "signedIn"] as const) expect(rootHtml(true, { ...guest, [k]: true }), k).toBe("board");
+    const sitemap = await sitemapXml(env.DB, Date.now(), true);
+    expect(sitemap).toContain("<loc>https://sukisuki.ai/discover</loc>");
+    expect(sitemap).toContain("<loc>https://sukisuki.ai/en/discover</loc>");
+  });
+
+  it("describes the site to newcomers without adult wording", () => {
+    for (const lang of ["zh-Hant", "zh-Hans", "en", "ja", "ko"]) {
+      const meta = landingMeta(lang, "https://sukisuki.ai/");
+      expect(meta.title, lang).toMatch(/CLI/);
+      expect(`${meta.title} ${meta.description}`, lang).not.toMatch(/成人|成年|18|NSFW|R18|아동|성인|アダルト|adult/i);
+    }
+  });
 });
