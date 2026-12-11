@@ -194,6 +194,8 @@ async function start() {
   try { await p.start(document.body); } catch { return; /* 沒有 WebGL 之類：她就不出來 */ }
   if (disposed) { p.stop(); return; }
   pet.value = p;
+  // 她在載入時服裝可能已經變了（擁有清單比她先到、切了深色）：watch(skinNow) 那時還沒有 pet，這裡再對一次
+  void p.setSkin(skinNow());
   // 開發時方便在主控台看她的參數
   if (import.meta.env.DEV) (window as unknown as { __suki: Pet }).__suki = p;
   enter(route.path);
