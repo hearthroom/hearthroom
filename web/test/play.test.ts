@@ -27,8 +27,8 @@ const installMoonStage = vi.fn(async () => {});
 const mergeStageMessages = vi.fn();
 const MoonStage = defineComponent({
   name: "MoonStage",
-  props: { roleId: { type: String, default: "" } },
-  setup: (props) => () => h("div", { class: "stage-stub", "data-role": props.roleId }, "stage"),
+  props: { roleId: { type: String, default: "" }, resumeConversationId: String },
+  setup: (props) => () => h("div", { class: "stage-stub", "data-role": props.roleId, "data-resume": props.resumeConversationId }, "stage"),
 });
 vi.mock("moonstage/stage", () => ({
   installMoonStage,
@@ -180,6 +180,20 @@ describe("/play/:roleId", () => {
       expect(root.querySelector('.stage-stub')).toBe(player);
     },
   );
+  it('passes the exact verified save to the player on each re-entry and clears it for a plain card link', async () => {
+    await mount('/play/100009?resume=selected-save');
+    const stage = () => root.querySelector<HTMLElement>('.stage-stub');
+    expect(stage()?.dataset.resume).toBe('selected-save');
+    await router.push('/');
+    await router.push('/play/100009?resume=selected-save');
+    await waitForStage('role-9');
+    expect(stage()?.dataset.resume).toBe('selected-save');
+    await router.push('/play/100009');
+    await vi.waitFor(() => {
+      expect(stage()).not.toBeNull();
+      expect(stage()?.dataset.resume).toBeUndefined();
+    });
+  });
   it('mounts a polite toast region before messages arrive and marks errors as alerts', async () => {
     await mount('/play/100221');
     expect(root.querySelector('.play__toasts')?.getAttribute('aria-live')).toBe('polite');

@@ -79,22 +79,34 @@ it('does not probe on successful public play',async()=>{
  expect(mocks.stage).toHaveBeenCalledTimes(1);expect(mocks.copies).not.toHaveBeenCalled();
 });
 
-it.each(['successor', null])('keeps the play route valid after deleting the linked save (%s)', async successor => {
- mocks.library.mockResolvedValue({cardNumber:490001,provider:'harbor',roleId:'fixture-public'});
+it.each([
+ ['archive-deleted', { conversationId: 'from-link', successorId: 'empty-successor' }],
+ ['archive-deleted', { conversationId: 'from-link', successorId: null }],
+ ['archive-changed', 'from-link'],
+] as const)('keeps the play route valid after %s even when the current save has no library pointer', async (event, payload) => {
+ mocks.library.mockReset().mockResolvedValueOnce({cardNumber:490001,provider:'arkolink',roleId:'fixture-public'});
  mocks.owned.mockResolvedValue({conversationId:'from-link',roleId:'fixture-public',canGenerate:true});
- mocks.platforms.mockResolvedValue([{provider:'harbor',roleId:'fixture-public',playable:true}]);
+ mocks.platforms.mockResolvedValue([{provider:'arkolink',roleId:'fixture-public',playable:true}]);
  mocks.stage.mockResolvedValue({
-  emits:['archive-deleted'],
-  data:()=>({successor}),
-  template:`<button class="fixture-delete" @click="$emit('archive-deleted', { conversationId: 'from-link', successorId: successor })">Delete</button>`,
+  emits:[event],
+  data:()=>({event, payload}),
+  template:`<button class="fixture-change" @click="$emit(event, payload)">Change</button>`,
  });
- const router=await mount('/play/490001?provider=harbor&resume=from-link#scene');
- root.querySelector<HTMLButtonElement>('.fixture-delete')!.click();
+ const router=await mount('/play/490001?provider=arkolink&resume=from-link#scene');
+ root.querySelector<HTMLButtonElement>('.fixture-change')!.click();
  await settle();
- expect(router.currentRoute.value.query.resume).toBe(successor ?? undefined);
- expect(router.currentRoute.value.query.provider).toBe('harbor');
+ expect(router.currentRoute.value.query.resume).toBeUndefined();
+ expect(router.currentRoute.value.query.provider).toBe('arkolink');
  expect(router.currentRoute.value.hash).toBe('#scene');
  expect(mocks.stage).toHaveBeenCalledTimes(1);
+ // Simulate a fresh mount on the replacement URL. An empty save has no pointer,
+ // so the card's plain entrance must start with the committed current save.
+ const reload = router.currentRoute.value.fullPath;
+ app?.unmount();
+ root.remove();
+ await mount(reload);
+ expect(root.querySelector('.fixture-change')).not.toBeNull();
+ expect(mocks.library).toHaveBeenCalledTimes(1);
 });
 
 it('keeps the original loading cover until authorship settles and ignores a late result after changing cards',async()=>{

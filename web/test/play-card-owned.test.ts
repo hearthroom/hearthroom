@@ -43,6 +43,7 @@ it('keeps a qualified private player on the full playable bootstrap instead of r
  const result=await resolvePlayCard('100076','arkolink','zh-Hant',false,undefined,{id:'conv',token:'t'});
  expect(result).toMatchObject({number:'100076',roleId:'retained-approved',card:{status:'private',canInteract:false,listed:false}});
  expect(result.readOnly).toBeUndefined();expect(result.conversationId).toBeUndefined();
+ expect(result.resumeConversationId).toBe('conv');
 });
 it('opens the qualified private target for a new conversation from its card link',async()=>{
  card.mockResolvedValue({id:'100076',num:100076,provider:'arkolink',roleId:'played-source',status:'private',canInteract:false,listed:false});

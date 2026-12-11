@@ -213,10 +213,13 @@ function startShareRef(profileReady: Promise<unknown>) {
 
 let generation = 0;
 let canonicalNavigation = "";
-async function replaceDeletedResume({ conversationId, successorId }: { conversationId: string; successorId: string | null }) {
+async function clearLinkedResume(conversationId: string) {
   if (route.query.resume !== conversationId) return;
-  const destination = { path: route.path, query: { ...route.query, resume: successorId ?? undefined }, hash: route.hash };
+  // The provider already committed the current save. A new or greeting-only
+  // successor may not have a library pointer yet.
+  const destination = { path: route.path, query: { ...route.query, resume: undefined }, hash: route.hash };
   const expectedPath = router.resolve(destination).fullPath;
+  if (canonicalNavigation === expectedPath) return;
   canonicalNavigation = expectedPath;
   try {
     await router.replace(destination);
@@ -371,7 +374,7 @@ watch(locale, () => { void remergeStageMessages(); });
 
 <template>
   <div class="play" tabindex="-1">
-    <component :is="Stage" v-if="Stage" :key="roleId" :role-id="roleId" :conversation-id="historyBootstrap.conversationId" :resume-conversation-id="historyBootstrap.resumeConversationId" :read-only="historyBootstrap.readOnly" :access-reason="historyBootstrap.reason" :history-title="historyBootstrap.title" :ws-capacity="workshopProps.wsCapacity" :ws-trial="workshopProps.wsTrial" :ws-opening="workshopProps.wsOpening" @opening-progress="openingProgress = $event" @archive-deleted="replaceDeletedResume" />
+    <component :is="Stage" v-if="Stage" :key="roleId" :role-id="roleId" :conversation-id="historyBootstrap.conversationId" :resume-conversation-id="historyBootstrap.resumeConversationId" :read-only="historyBootstrap.readOnly" :access-reason="historyBootstrap.reason" :history-title="historyBootstrap.title" :ws-capacity="workshopProps.wsCapacity" :ws-trial="workshopProps.wsTrial" :ws-opening="workshopProps.wsOpening" @opening-progress="openingProgress = $event" @archive-deleted="clearLinkedResume($event.conversationId)" @archive-changed="clearLinkedResume" />
     <RegionUnavailable v-else-if="regionBlocked" :href="playApp ? homeUrl : undefined" />
     <div v-else-if="error || gated" class="play__state" :class="{ 'play__state--author': authorDraftHref }">
       <AdultGate v-if="gated" :unrated="gateUnrated" @enabled="gated && retry++" />

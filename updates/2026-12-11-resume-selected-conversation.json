@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "從首頁或對話列表續玩時，會接回你選的存檔。",
+    "zh-Hans": "从首页或对话列表继续时，会打开你选中的存档。",
+    "en": "Continuing from the homepage or conversation list now opens the save you selected.",
+    "ja": "ホームや会話一覧から再開すると、選んだセーブデータが開きます。",
+    "ko": "홈이나 대화 목록에서 이어 하면 선택한 저장본이 열려요."
+  }
+}
