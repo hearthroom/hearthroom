@@ -1,101 +1,146 @@
-/**
- * 首頁把第一屏的榜單放進 HTML（新訪客冷開原本要等主程式跑完再讀榜，約多 0.5 s），
- * 第一張卡的縮圖也先叫瀏覽器下載。作者寫的字要跳脫，關不掉 <script>。
- */
-import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
+import { SELF, env } from "cloudflare:test";
 import { afterEach, beforeEach, expect, it } from "vitest";
-import worker, { boardCache } from "../src/index";
-import { envWithAssets, resetDb, restoreUpstream, rolesOnProviders, role } from "./helpers";
-import { upsertCard } from "../src/cards";
-import { cardThumbUrl } from "../shared/card-thumb";
-import { PRIMARY_HOST } from "../shared/site-hosts";
+import { ensureCardNumber } from "../src/cards";
+import { buildSearchBody, buildSearchName, buildSearchText } from "../src/upstream";
+import { dropLandingEdge } from "../src/landing";
+import { bearer, makeReviewer, resetDb, restoreUpstream, role, rolesOnMainSite, whoAmI } from "./helpers";
 
-const testEnv = envWithAssets({});
-async function page(url: string, headers: Record<string, string> = {}) {
-  const ctx = createExecutionContext();
-  const res = await worker.fetch(new Request(url, { headers }), testEnv, ctx);
-  await waitOnExecutionContext(ctx);
-  return { res, html: await res.text() };
+const DAY = 86_400_000;
+const labels = new Map<string, string>();
+const numbers = new Map<string, number>();
+
+/** 合成卡：直接寫庫，才控制得了分級、上榜時間與熱度 */
+async function seed(label: string, f: { rating?: string | null; heat: number; daysAgo?: number; tags?: string[]; zone?: "zh" | "en" } = { heat: 0 }) {
+  const r = role({ roleId: `role-${label}`, name: `合成卡 ${label}`, tags: f.tags ?? ["SFW"], zone: f.zone ?? "zh" });
+  const num = await ensureCardNumber(env.DB, "arkolink", r.roleId);
+  labels.set(String(num), label);
+  numbers.set(label, num);
+  await env.DB.prepare(
+    `INSERT INTO cards (id, source_role_id, zone, author_num_id, author_name, author_avatar, names, summaries,
+       background_url, slug, tags, talk_num, follow_num, talk_num_prev, search_name, search_text, search_body,
+       registered_at, last_synced_at, provider)
+     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,'arkolink')`,
+  ).bind(
+    num, r.roleId, r.zone, r.authorNumId, r.authorName, r.authorAvatar, JSON.stringify(r.names), JSON.stringify(r.summaries),
+    `https://img.test/${label}.png`, r.slug, JSON.stringify(r.tags), r.talkNum, r.followNum, r.talkNum,
+    buildSearchName(r), buildSearchText(r), buildSearchBody(r), Date.now() - (f.daysAgo ?? 1) * DAY, 0,
+  ).run();
+  await env.DB.prepare("UPDATE cards SET approved_hosted_role_id=?, heat=?, rating=? WHERE id=?")
+    .bind(r.roleId, f.heat, f.rating === undefined ? "G" : f.rating, num).run();
+  return num;
 }
-const inline = (html: string) => {
-  const m = /<script id="board-inline" type="application\/json">([\s\S]*?)<\/script>/.exec(html);
-  return m ? JSON.parse(m[1]!) : null;
-};
+
+async function wall(lang = "zh-Hant", zone = "zh") {
+  const res = await SELF.fetch(`https://c.test/v1/landing/cards?zone=${zone}&lang=${lang}`);
+  expect(res.status).toBe(200);
+  const body = (await res.json()) as { items: { id: string; name: string; cover: string }[] };
+  return body.items;
+}
+const names = (items: { id: string }[]) => items.map((i) => labels.get(i.id));
+
+/** 十二張符合資格的月榜卡（熱度 100…89），月榜自己就夠，不會去補總榜 */
+async function twelveGood() {
+  for (let i = 0; i < 12; i++) await seed(`good${i}`, { heat: 100 - i });
+}
 
 beforeEach(async () => {
   await resetDb();
-  rolesOnProviders({});
-  await upsertCard(env.DB, role({ roleId: "r-1", name: "夜行偵探", desc: "雨夜的上海。</script><script>alert(1)</script>", authorNumId: 7, authorName: "月光" }), Date.now());
+  labels.clear();
+  numbers.clear();
+  rolesOnMainSite();
+  const listed = await env.CACHE.list({ prefix: "landing:" });
+  await Promise.all(listed.keys.map((k) => env.CACHE.delete(k.name)));
+  await dropLandingEdge(Date.now());
 });
 afterEach(restoreUpstream);
 
-it("首頁的 HTML 帶著第一屏的榜單與第一張縮圖的 preload；沒有 cookie 就是一般版本、不進快取", async () => {
-  const { res, html } = await page("https://hearthroom.club/");
+it("shows only all-ages monthly cards without adult tags, flagged covers, open reports, open cases or exclusions", async () => {
+  await twelveGood();
+  await seed("pg12", { heat: 500, rating: "PG12" });
+  await seed("unrated", { heat: 500, rating: null });
+  await seed("adult", { heat: 500, rating: "R" });
+  await seed("r18g-tag", { heat: 500, tags: ["SFW", "R18G"] });
+  await seed("hardcore-tag", { heat: 500, tags: ["重口味"] });
+  const cover = await seed("flagged-cover", { heat: 500 });
+  await env.DB.prepare("UPDATE card_numbers SET cover_review_sensitive=1 WHERE num=?").bind(cover).run();
+  const reported = await seed("reported", { heat: 500 });
+  await env.DB.prepare(`INSERT INTO card_report_groups(id,card_id,provider,source_role_id,author_num_id,names,created_at,due_at)
+    VALUES('g1',?,'arkolink','role-reported',1,'{}',?,?)`).bind(reported, Date.now(), Date.now() + DAY).run();
+  await seed("old-closed-report", { heat: 400 });
+  await env.DB.prepare(`INSERT INTO card_report_groups(id,card_id,provider,source_role_id,author_num_id,names,created_at,due_at,closed_at,result)
+    VALUES('g2',?,'arkolink','role-old-closed-report',1,'{}',?,?,?,'dismissed')`).bind(numbers.get("old-closed-report"), Date.now(), Date.now() + DAY, Date.now()).run();
+  const cased = await seed("open-case", { heat: 500 });
+  await env.DB.prepare(`INSERT INTO moderation_cases
+    (id,provider,source_role_id,version_id,title,author_member_id,action,reason,created_by,operation_id,created_at,card_number,rating,public_evidence)
+    VALUES('k1','arkolink','role-open-case','v','Synthetic','member-x','delist','r','member-y','op-landing-case-0001',?,?,'G','{}')`).bind(Date.now(), cased).run();
+  const excluded = await seed("excluded", { heat: 500 });
+  await env.DB.prepare("INSERT INTO landing_exclusions(card_id,excluded_by,excluded_at) VALUES(?,'m',?)").bind(excluded, Date.now()).run();
+  await seed("last-quarter", { heat: 900, daysAgo: 60 });
+
+  const items = await wall();
+  expect(names(items)).toEqual(["old-closed-report", ...Array.from({ length: 12 }, (_, i) => `good${i}`)]);
+  // 只給畫卡牆要的三個欄位
+  expect(Object.keys(items[0]).sort()).toEqual(["cover", "id", "name"]);
+  expect(items[0]).toMatchObject({ name: "合成卡 old-closed-report", cover: "https://img.test/old-closed-report.png" });
+});
+
+it("fills from the all-time board when the month has fewer than twelve cards, and caps at eighteen", async () => {
+  for (let i = 0; i < 3; i++) await seed(`month${i}`, { heat: 50 - i });
+  for (let i = 0; i < 20; i++) await seed(`classic${i}`, { heat: 1000 - i, daysAgo: 90 });
+  const items = await wall();
+  expect(items).toHaveLength(18);
+  expect(names(items).slice(0, 3)).toEqual(["month0", "month1", "month2"]);
+  expect(names(items).slice(3, 5)).toEqual(["classic0", "classic1"]);
+});
+
+it("keeps one list per day but drops a card that stops qualifying", async () => {
+  await twelveGood();
+  expect(names(await wall("zh-Hant"))[0]).toBe("good0");
+  // 當天新冒出來的熱門卡要等明天的名單
+  await seed("newcomer", { heat: 999 });
+  // 下架的卡讀取時就不再出現（換一個介面語言，繞過這一份的邊緣快取）
+  await env.DB.prepare("UPDATE cards SET board_hidden=1 WHERE id=?").bind(numbers.get("good0")).run();
+  // 分級改了、封面被標敏感，也是讀取時就拿掉
+  await env.DB.prepare("UPDATE cards SET rating='PG12' WHERE id=?").bind(numbers.get("good1")).run();
+  await env.DB.prepare("UPDATE card_numbers SET cover_author_sensitive=1 WHERE num=?").bind(numbers.get("good2")).run();
+  const later = names(await wall("en"));
+  expect(later).not.toContain("newcomer");
+  expect(later).toEqual(Array.from({ length: 9 }, (_, i) => `good${i + 3}`));
+});
+
+it("keeps zones apart", async () => {
+  await twelveGood();
+  for (let i = 0; i < 4; i++) await seed(`en${i}`, { heat: 10 - i, zone: "en" });
+  expect(names(await wall("en", "en"))).toEqual(["en0", "en1", "en2", "en3"]);
+});
+
+it("lets a reviewer exclude a card from the landing page and put it back", async () => {
+  await twelveGood();
+  await makeReviewer(20001);
+  const card = numbers.get("good3")!;
+  const toggle = (excluded: unknown, who = 20001) => {
+    whoAmI(who);
+    return SELF.fetch(`https://c.test/v1/moderation/cards/${card}/landing`, {
+      method: "POST", headers: { ...bearer(`reviewer-${who}`), "Content-Type": "application/json" }, body: JSON.stringify({ excluded }),
+    });
+  };
+  expect(names(await wall())).toContain("good3");
+
+  expect((await toggle(true, 30001)).status).toBe(403);
+  expect((await toggle("yes")).status).toBe(400);
+  const res = await toggle(true);
   expect(res.status).toBe(200);
-  const data = inline(html);
-  expect(data.query).toEqual({ zone: "zh", lang: "zh", sort: "day", offset: 0 });
-  expect(data.page.items.map((i: { name: string }) => i.name)).toEqual(["夜行偵探"]);
-  expect(data.page.adult).toBe(false);
-  const thumb = cardThumbUrl(PRIMARY_HOST, data.page.items[0].avatarUrl);
-  expect(thumb).not.toBeNull();
-  // 先下載但不搶主程式的頻寬（慢網路上動圖可能上 MB）
-  expect(html).toContain(`<link rel="preload" as="image" href="${thumb}">`);
-  expect(res.headers.get("Cache-Control")).toBe("no-store");
-  expect(html).toContain('<div id="app"></div>');
-});
+  expect(await res.json()).toEqual({ id: String(card), landingExcluded: true });
+  expect(names(await wall())).not.toContain("good3");
 
-it("沒登入的人一併帶類型張數（跟前端自己讀的同一份），首繪就是最終寬度、前端不必再讀", async () => {
-  const { html } = await page("https://hearthroom.club/");
-  const data = inline(html);
-  const direct = await worker.fetch(new Request("https://hearthroom.club/v1/tags/counts?zone=zh"), testEnv, createExecutionContext());
-  const { counts, ratings } = await direct.json() as { counts: Record<string, number>; ratings: Record<string, number> };
-  expect(data.counts).toEqual({ counts, ratings, adult: false });
-  expect(Object.keys(data.counts.counts).length).toBeGreaterThan(0);
-  expect(data.session).toBeUndefined();
-});
+  whoAmI(20001);
+  const detail = (await SELF.fetch(`https://c.test/v1/moderation/cards/${card}`, { headers: bearer("reviewer-20001") }).then((r) => r.json())) as any;
+  expect(detail.card.landingExcluded).toBe(true);
+  expect(detail.events[0]).toMatchObject({ action: "landing", beforeValue: "shown", afterValue: "hidden" });
+  // 榜單本身不受影響
+  const board = (await SELF.fetch("https://c.test/v1/cards?zone=zh&sort=month").then((r) => r.json())) as any;
+  expect(board.items.map((i: any) => labels.get(i.id))).toContain("good3");
 
-it("作者寫的 </script> 關不掉那一段：原樣留在資料裡，HTML 裡找不到它", async () => {
-  const { html } = await page("https://hearthroom.club/");
-  const block = /<script id="board-inline"[\s\S]*?<\/script>/.exec(html)![0];
-  expect(block).not.toContain("<script>alert");
-  expect(html.match(/<script>alert/g)).toBeNull();
-  expect(inline(html).page.items[0].summary).toContain("</script><script>alert(1)</script>");
-});
-
-it("其他語言用自己的語區；帶了篩選、不是正式網域、或卡片 App 網域：不放", async () => {
-  expect(inline((await page("https://sukisuki.ai/en/")).html).query).toEqual({ zone: "en", lang: "en", sort: "day", offset: 0 });
-  for (const url of ["https://hearthroom.club/?sort=week", "https://hearthroom.club/?tag=x", "https://hearthroom.club/?mode=following", "https://c.test/", "https://play.hearthroom.club/"]) {
-    expect(inline((await page(url)).html), url).toBeNull();
-  }
-});
-
-it("讀榜趕不上（快取沒命中）：馬上回純殼，但那次讀取照樣在背景跑完、填進快取", async () => {
-  const slow = (db: D1Database): D1Database => new Proxy(db, { get(target, prop) {
-    if (prop === "prepare") return (sql: string) => {
-      const statement = target.prepare(sql);
-      return new Proxy(statement, { get(st, p) {
-        const value = Reflect.get(st, p);
-        if (p === "bind") return (...args: unknown[]) => slowStatement((value as (...a: unknown[]) => D1PreparedStatement).apply(st, args));
-        return typeof value === "function" ? value.bind(st) : value;
-      } });
-    };
-    if (prop === "withSession") return (c?: string) => slow(target.withSession(c as never) as unknown as D1Database);
-    const value = Reflect.get(target, prop);
-    return typeof value === "function" ? value.bind(target) : value;
-  } });
-  const slowStatement = (st: D1PreparedStatement): D1PreparedStatement => new Proxy(st, { get(t, p) {
-    const value = Reflect.get(t, p);
-    if (p === "all" || p === "first") return async (...args: unknown[]) => { await new Promise((r) => setTimeout(r, 400)); return (value as (...a: unknown[]) => unknown).apply(t, args); };
-    return typeof value === "function" ? value.bind(t) : value;
-  } });
-  boardCache.namespace = `board-${Math.random()}`;
-  const ctx = createExecutionContext();
-  const started = Date.now();
-  const res = await worker.fetch(new Request("https://hearthroom.club/"), { ...testEnv, DB: slow(env.DB) }, ctx);
-  const html = await res.text();
-  expect(Date.now() - started).toBeLessThan(1000);
-  expect(inline(html)).toBeNull();
-  await waitOnExecutionContext(ctx);
-  // 背景那次填好了快取：下一個人的 HTML 就帶得到
-  expect(inline((await page("https://hearthroom.club/")).html)?.page.items.length).toBe(1);
+  expect((await toggle(false)).status).toBe(200);
+  expect(names(await wall())).toContain("good3");
 });

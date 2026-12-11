@@ -18,14 +18,15 @@ import { boundedSearchPattern } from './search-text';
 import { FLIP_COLUMNS, flipState, type FlipColumns } from './review-flip';
 import { NOT_WITHDRAWING, reviewReopenTarget } from './review';
 import { DEFAULT_PROVIDER } from './providers';
+import { dropLandingEdge } from './landing';
 
 
 export const moderationRoutes = new Hono<{ Bindings: Env }>();
 type Action = 'delist' | 'suspend' | 'restore_listing' | 'restore_public';
 type StaffRole = 'reviewer' | 'manager' | 'owner';
 interface CaseRow { card_number:number;rating:string|null;public_evidence:string;id:string; provider:string; source_role_id:string; version_id:string; title:string; author_member_id:string; action:Action; reason:string; created_by:string; status:string; created_at:number; decided_at:number|null; resolution:string|null;resolved_by:string|null }
-interface ManagedCard extends CoverFlags { fandom:string;fandom_qid:string|null;featured_at:number|null; summaries:string;background_url:string|null;search_text:string;card_number:number;id:string; provider:string; source_role_id:string; approved_version_id:string|null; reviewed_hash:string; names:string; tags:string; status:string; board_hidden:number; public_blocked:number; rating:string|null; author_member_id:string }
-const CARD = `SELECT c.*,cn.cover_author_sensitive,cn.cover_review_sensitive,cn.cover_review_url,(SELECT num FROM card_numbers WHERE provider=c.provider AND source_role_id=c.source_role_id) AS card_number,${cardAuthorMemberSql('c')} AS author_member_id FROM cards c
+interface ManagedCard extends CoverFlags { landing_excluded?:number; fandom:string;fandom_qid:string|null;featured_at:number|null; summaries:string;background_url:string|null;search_text:string;card_number:number;id:string; provider:string; source_role_id:string; approved_version_id:string|null; reviewed_hash:string; names:string; tags:string; status:string; board_hidden:number; public_blocked:number; rating:string|null; author_member_id:string }
+const CARD = `SELECT c.*,cn.cover_author_sensitive,cn.cover_review_sensitive,cn.cover_review_url,(SELECT num FROM card_numbers WHERE provider=c.provider AND source_role_id=c.source_role_id) AS card_number,EXISTS(SELECT 1 FROM landing_exclusions x WHERE x.card_id=c.id) AS landing_excluded,${cardAuthorMemberSql('c')} AS author_member_id FROM cards c
  LEFT JOIN card_numbers cn ON cn.num=c.id`;
 const reasonOf = (v:unknown) => { if(typeof v!=='string'||!v.trim()||v.length>2000)throw new HttpError(400,'moderation_reason_required');return v.trim(); };
 export const operationOf = (v:unknown) => { if(typeof v!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(v))throw new HttpError(400,'invalid_arguments');return v; };
@@ -48,7 +49,7 @@ async function syncCase(env:Env,row:CaseRow){
 }
 async function managedCase(db:D1Database,row:CaseRow){return row.provider===DEFAULT_PROVIDER&&await managedWork(db,row.provider,row.source_role_id);}
 const publicCase=(r:CaseRow,memberId:string)=>({id:r.id,cardNumber:r.card_number,action:r.action,title:r.title,reason:r.reason,status:r.status,createdAt:r.created_at,decidedAt:r.decided_at,version:r.version_id,createdByMe:r.created_by===memberId,resolution:r.resolution});
-const projection=(r:ManagedCard,lang:string)=>({id:String(r.id),provider:r.provider,featured:r.featured_at!=null,name:pickLocale(JSON.parse(r.names) as Localized,lang),tags:JSON.parse(r.tags) as string[],fandom:r.fandom??'',fandomId:r.fandom_qid??null,status:r.status,boardHidden:!!r.board_hidden,publicBlocked:!!r.public_blocked,version:r.approved_version_id||r.reviewed_hash,rating:r.rating??null,cardNumber:r.card_number??null,...(r.status==='approved'?{coverUrl:r.background_url,...coverState(r,r.background_url)}:{})});
+const projection=(r:ManagedCard,lang:string)=>({id:String(r.id),provider:r.provider,featured:r.featured_at!=null,name:pickLocale(JSON.parse(r.names) as Localized,lang),tags:JSON.parse(r.tags) as string[],fandom:r.fandom??'',fandomId:r.fandom_qid??null,status:r.status,boardHidden:!!r.board_hidden,publicBlocked:!!r.public_blocked,landingExcluded:!!r.landing_excluded,version:r.approved_version_id||r.reviewed_hash,rating:r.rating??null,cardNumber:r.card_number??null,...(r.status==='approved'?{coverUrl:r.background_url,...coverState(r,r.background_url)}:{})});
 async function mutate<T>(run:()=>Promise<T>):Promise<T>{try{return await run();}catch(e){if(e instanceof HttpError)throw e;if(/moderation_conflict|UNIQUE constraint/.test(String(e)))throw new HttpError(409,'moderation_conflict');throw e;}}
 
 // 只有分享活動的設定路由（五語介紹、橫幅上傳）超過 16 KB，上限在 campaign-routes.ts 自己設；其他活動審核路由照樣受這個上限。
@@ -135,6 +136,31 @@ moderationRoutes.post('/v1/moderation/cards/:id/cover',async c=>{
  if(card.status!=='approved')throw new HttpError(404,'not_found');
  const body=await c.req.json<Record<string,unknown>>().catch(()=>({}));
  return c.json(await mutate(()=>saveReviewerCover(db,String(card.id),member.id,card.background_url,body)),200,{'Cache-Control':'private, no-store'});
+});
+
+/**
+ * 介紹頁卡牆的人工排除（2026-12-11 landing-page）：審核員一鍵把這張卡從介紹頁拿掉，或放回來。
+ * 只影響介紹頁；卡牆每次讀取都重判，本機邊緣的那份順手清掉，其他機房最遲 LANDING_EDGE_TTL 秒後生效。
+ */
+moderationRoutes.post('/v1/moderation/cards/:id/landing',async c=>{
+ const member=await requireReviewer(c);const db=c.env.DB;
+ const card=await cardOf(db,c.req.param('id'));await guardCard(db,card,member.id);
+ const body=await c.req.json<{excluded?:unknown}>().catch(()=>({} as {excluded?:unknown}));
+ if(typeof body.excluded!=='boolean')throw new HttpError(400,'invalid_arguments');
+ const before=!!card.landing_excluded;
+ if(before!==body.excluded){
+  const now=Date.now();
+  await db.batch([
+   body.excluded
+    ?db.prepare('INSERT OR IGNORE INTO landing_exclusions(card_id,excluded_by,excluded_at) VALUES(?,?,?)').bind(card.id,member.id,now)
+    :db.prepare('DELETE FROM landing_exclusions WHERE card_id=?').bind(card.id),
+   db.prepare(`INSERT INTO moderation_events(id,provider,source_role_id,actor,action,reason,before_value,after_value,created_at,operation_id) VALUES(?,?,?,?,'landing','',?,?,?,?)`)
+    .bind(crypto.randomUUID(),card.provider,card.source_role_id,member.id,before?'hidden':'shown',body.excluded?'hidden':'shown',now,crypto.randomUUID()),
+  ]);
+  await bumpOp(db,'landing_showcase',body.excluded?'exclude':'include','success');
+  c.executionCtx.waitUntil(dropLandingEdge(Date.now()).catch(()=>{}));
+ }
+ return c.json({id:String(card.id),landingExcluded:body.excluded});
 });
 
 /**
