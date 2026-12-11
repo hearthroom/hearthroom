@@ -5,9 +5,11 @@
  * 元件只負責量尺寸與把數值寫上去，所以捲回去會倒退，降低動態時直接給終態。
  *
  * 兩層：
- * 1. 節奏（pace）：捲動進度先換成場景進度。每一步動畫跑完後留一段靜止區（owner 12/11 第十次意見：
- *    長出來的東西剛出現就被頂掉，看不完整），停留比例是 HOLD。要調快慢改步驟邊界或 HOLD，不動下面的表。
- * 2. 表（PLAY、CREATE）：場景進度上每個效果的起訖，數值取自 ui.md 與原型 setP／setC。
+ * 1. 停留段（dwell）：捲動進度先經一張分段線性表換成場景進度 q。每一步有「移動量」（q 往前走）與
+ *    「停留量」（q 不動，完整畫面定格），單位是視窗高（owner 12/11 第十次意見：剛長出來就被頂掉）。
+ *    表是 ui.md v8 §4.4／§4.5 的兩個常數；調快慢只改表，不改下面的轉場。
+ * 2. 轉場表（PLAY、CREATE）：場景進度上每個效果的起訖。每個淡入都在下一個停留點之前完成、
+ *    淡出在停留點之後才開始，所以任一停留點的畫面都沒有半透明殘影（測試逐點檢查）。
  */
 
 export type Range = readonly [number, number];
@@ -20,30 +22,46 @@ export const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 
 export const window01 = (p: number, inR: Range, outR: Range) => seg(p, inR) * (1 - seg(p, outR));
 const shift = ([a, b]: Range, d: number): Range => [a + d, b + d];
 
-/** 每一步的捲動段裡，後面這一段比例停住不動 */
-export const HOLD = 0.45;
+/** 停留段表：stops 是每個停留點的 q（遞增、最後是 1）；move／hold 是到達該點的捲動量與停住的捲動量（視窗高） */
+export interface Dwell {
+  stops: readonly number[];
+  move: readonly number[];
+  hold: readonly number[];
+}
 
-/**
- * 捲動進度 → 場景進度。steps 是場景進度上每一步的結束點（遞增、最後是 1）。
- * 每一步分到的捲動長度與它在場景上的長度成正比；前 (1 − hold) 跑動畫，後 hold 停在該步終點。
- */
-export function pace(p: number, steps: readonly number[], hold = HOLD): number {
-  const x = clamp01(p);
+/** 遊玩（ui.md v8 §4.4）：規模與年表／關係圖／開局地圖／莉亞／悠真與檢定／三個選項／新場景與結局 */
+export const PLAY_DWELL: Dwell = {
+  stops: [0.235, 0.42, 0.525, 0.6, 0.665, 0.785, 1],
+  move: [0.55, 0.4, 0.22, 0.16, 0.14, 0.26, 0.45],
+  hold: [0.45, 0.45, 0.35, 0.45, 0.45, 0.5, 0.55],
+};
+
+/** 創作（ui.md v8 §4.5）：五步各停在該步完成，最後收成卡片後定格 */
+export const CREATE_DWELL: Dwell = {
+  stops: [0.172, 0.344, 0.516, 0.688, 0.86, 1],
+  move: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5],
+  hold: [0.38, 0.38, 0.38, 0.38, 0.42, 0.4],
+};
+
+/** 場景要捲的距離（視窗高）；場景本身的高度 = 這個數 + 1 個視窗高 */
+export const dwellRun = (d: Dwell) => d.move.reduce((a, b) => a + b, 0) + d.hold.reduce((a, b) => a + b, 0);
+
+/** 捲動進度 p（0–1）→ 場景進度 q */
+export function dwell(p: number, d: Dwell): number {
+  let left = clamp01(p) * dwellRun(d);
   let from = 0;
-  for (const end of steps) {
-    if (x <= end) {
-      const local = (x - from) / (end - from);
-      return from + (end - from) * clamp01(local / (1 - hold));
-    }
-    from = end;
+  for (let i = 0; i < d.stops.length; i++) {
+    const to = d.stops[i];
+    if (left <= d.move[i]) return from + (to - from) * (left / d.move[i]);
+    left -= d.move[i];
+    if (left <= d.hold[i]) return to;
+    left -= d.hold[i];
+    from = to;
   }
   return 1;
 }
 
 /* ───────────────────────── 遊玩：走進一個活的世界（§4.4） ───────────────────────── */
-
-/** 遊玩場景每一步在場景進度上的終點：推進卡 → 規模與年表 → 人物關係 → 開局地圖 → 對話 → 選擇 → 結局 */
-export const PLAY_STEPS = [0.16, 0.34, 0.47, 0.58, 0.8, 0.9, 1] as const;
 
 export const PLAY = {
   hint: [0, 0.03],
@@ -53,19 +71,19 @@ export const PLAY = {
   coverBlur: [0.07, 0.14],
   coverFade: [0.08, 0.15],
   scene1In: [0.08, 0.16],
-  scene1Settle: [0.08, 0.4],
+  scene1Settle: [0.08, 0.23],
   statIn: [0.12, 0.17],
   statOut: [0.42, 0.48],
-  count128: [0.13, 0.26],
-  count312: [0.14, 0.28],
+  count128: [0.13, 0.22],
+  count312: [0.14, 0.23],
   fan: [0.11, 0.19],
-  fanStagger: 0.006,
+  fanStagger: 0.005,
   fanOut: [0.24, 0.3],
   histIn: [0.16, 0.19],
   histOut: [0.3, 0.34],
   histLine: [0.16, 0.22],
-  histNode: [0.17, 0.21],
-  histStagger: 0.008,
+  histNode: [0.17, 0.205],
+  histStagger: 0.006,
   relIn: [0.26, 0.29],
   relOut: [0.43, 0.47],
   relNode: [0.26, 0.31],
@@ -77,8 +95,8 @@ export const PLAY = {
   mapIn: [0.46, 0.5],
   mapOut: [0.54, 0.58],
   mapPick: 0.52,
-  bar: [0.48, 0.52],
-  scroll: [0.5, 0.55],
+  bar: [0.45, 0.51],
+  scroll: [0.45, 0.51],
   standIn: [0.54, 0.58],
   standOut: [0.8, 0.84],
   speakerSwap: [0.62, 0.65],
@@ -91,7 +109,7 @@ export const PLAY = {
   sweep: [0.8, 0.9],
   end: [0.92, 0.96],
   /** 狀態列與故事換第幾組字的門檻 */
-  states: [0.52, 0.62, 0.84],
+  states: [0.565, 0.62, 0.84],
 } as const;
 
 export interface PlaySize {
@@ -187,7 +205,6 @@ export type PlayFrame = ReturnType<typeof playFrame>;
 
 /** 五步的打字與長世界佔場景進度 0–BUILD_END，之後收成一張卡 */
 export const BUILD_END = 0.86;
-export const CREATE_STEPS = [0.172, 0.344, 0.516, 0.688, BUILD_END, 1] as const;
 
 export const CREATE = {
   title: { in: [0.3, 0.6], out: [0.1, 0.4] },

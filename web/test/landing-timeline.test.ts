@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BUILD_END, CREATE_STEPS, HOLD, PLAY_STEPS, STILL, artBox, createFrame, pace, playFrame, type TermLine } from "../src/lib/landing-timeline";
+import { BUILD_END, CREATE_DWELL, PLAY_DWELL, STILL, artBox, createFrame, dwell, dwellRun, playFrame, type Dwell, type TermLine } from "../src/lib/landing-timeline";
 
 const PLAY_SIZE = { W: 1280, H: 800, cardH: 368, fan: 9, hist: 5, relNodes: 6, relLines: 7, options: 3 };
 const LINES: TermLine[] = [
@@ -8,25 +8,76 @@ const LINES: TermLine[] = [
 const CREATE_SIZE = { W: 1280, H: 800, lines: LINES, people: 24, factions: 5, towns: 8, rels: 18, routes: 3 };
 const grid = (n: number) => Array.from({ length: n + 1 }, (_, i) => i / n);
 
-describe("pace", () => {
+describe("dwell", () => {
+  it("matches the scroll lengths in ui.md v8: play 5.38 and create 5.34 viewport heights", () => {
+    expect(dwellRun(PLAY_DWELL)).toBeCloseTo(5.38, 5);
+    expect(dwellRun(CREATE_DWELL)).toBeCloseTo(5.34, 5);
+  });
+
   it("runs from 0 to 1 and never goes backwards", () => {
-    for (const steps of [PLAY_STEPS, CREATE_STEPS]) {
-      expect(pace(0, steps)).toBe(0);
-      expect(pace(1, steps)).toBe(1);
-      const xs = grid(400).map((p) => pace(p, steps));
+    for (const d of [PLAY_DWELL, CREATE_DWELL]) {
+      expect(dwell(0, d)).toBe(0);
+      expect(dwell(1, d)).toBe(1);
+      const xs = grid(600).map((p) => dwell(p, d));
       xs.slice(1).forEach((x, i) => expect(x).toBeGreaterThanOrEqual(xs[i]));
     }
   });
 
-  it("holds every step at its end for the last share of that step's scroll, so what just grew stays on screen", () => {
-    let from = 0;
-    for (const end of PLAY_STEPS) {
-      const holdStart = from + (end - from) * (1 - HOLD);
-      expect(pace(holdStart + 1e-6, PLAY_STEPS)).toBeCloseTo(end, 5);
-      expect(pace(end, PLAY_STEPS)).toBeCloseTo(end, 5);
-      // 停住之前還在動
-      expect(pace(from + (end - from) * (1 - HOLD) * 0.5, PLAY_STEPS)).toBeLessThan(end);
-      from = end;
+  it("stands still at every stop for exactly its hold, then moves on", () => {
+    for (const d of [PLAY_DWELL, CREATE_DWELL]) {
+      const run = dwellRun(d);
+      let at = 0;
+      d.stops.forEach((stop, i) => {
+        at += d.move[i];
+        expect(dwell(at / run, d)).toBeCloseTo(stop, 9);
+        expect(dwell((at + d.hold[i] * 0.5) / run, d)).toBeCloseTo(stop, 9);
+        expect(dwell((at + d.hold[i]) / run, d)).toBeCloseTo(stop, 9);
+        if (i < d.stops.length - 1) expect(dwell((at + d.hold[i] + 0.01) / run, d)).toBeGreaterThan(stop);
+        at += d.hold[i];
+      });
+    }
+  });
+});
+
+/** 停留點的畫面：所有不透明度、畫線、展開都是 0 或 1（或刻意的常數，例如變暗的選項 .45），沒有半透明殘影 */
+const settled = (value: number, allowed: number[] = []) => [0, 1, ...allowed].some((v) => Math.abs(value - v) < 1e-9);
+
+describe("no half-faded leftovers at any stop", () => {
+  it("play", () => {
+    for (const q of PLAY_DWELL.stops) {
+      const f = playFrame(q, PLAY_SIZE);
+      const values: [string, number, number[]?][] = [
+        ["hint", f.hint], ["cover", f.cover.opacity], ["scene1", f.scene1.opacity], ["stat", f.stat.opacity],
+        ["fan", f.fan.opacity], ...f.fan.cards.map((c, i) => [`fan${i}`, c.opacity] as [string, number]),
+        ["hist", f.hist.opacity], ["histLine", f.hist.line], ...f.hist.nodes.map((n, i) => [`hist${i}`, n] as [string, number]),
+        ["rel", f.rel.opacity], ...f.rel.nodes.map((n, i) => [`relNode${i}`, n.opacity] as [string, number]),
+        ...f.rel.lines.flatMap((l, i) => [[`relLine${i}`, l.dash], [`relLabel${i}`, l.label]] as [string, number][]),
+        ["map", f.map.opacity], ["bar", f.bar], ["scroll", f.scroll], ["stand", f.stand.opacity],
+        ["speaker1", f.stand.first.opacity], ["speaker2", f.stand.second.opacity], ["check", f.check],
+        ...f.options.map((o, i) => [`option${i}`, o.opacity, [0.45]] as [string, number, number[]]),
+        ["dawn", f.dawn.opacity], ["end", f.end], ...f.ring.map((r, i) => [`ring${i}`, r.opacity, [0.85]] as [string, number, number[]]),
+      ];
+      for (const [name, value, allowed] of values) expect(settled(value, allowed), `q=${q} ${name}=${value}`).toBe(true);
+      if (q >= 0.235) expect(f.stat.roles === 128 || f.stat.opacity === 0, `q=${q} count`).toBe(true);
+    }
+  });
+
+  it("create", () => {
+    const people = Array.from({ length: 24 }, (_, i) => ({ x: 8 + i * 3.5, y: 60 }));
+    for (const q of CREATE_DWELL.stops) {
+      const f = createFrame(q, CREATE_SIZE, people);
+      expect(f.cursor, `q=${q} still typing`).toBe(-1);
+      const values: [string, number][] = [
+        ...f.lines.map((l, i) => [`line${i}`, l.progress] as [string, number]),
+        ...f.layers.map((v, i) => [`layer${i}`, v] as [string, number]),
+        ["title", f.title], ["legend", f.legend], ["gold", f.gold], ["ui", f.ui], ["final", f.final], ["frame", f.fold.frame],
+        ...f.people.map((m, i) => [`person${i}`, m.opacity] as [string, number]),
+        ...f.rels.map((v, i) => [`rel${i}`, v] as [string, number]),
+        ...f.towns.map((v, i) => [`town${i}`, v] as [string, number]),
+        ...f.routes.map((v, i) => [`route${i}`, v] as [string, number]),
+      ];
+      for (const [name, value] of values) expect(settled(value), `q=${q} ${name}=${value}`).toBe(true);
+      f.factions.forEach((v, i) => expect(settled(v, [0.9]), `q=${q} faction${i}=${v}`).toBe(true));
     }
   });
 });
