@@ -94,6 +94,27 @@ it("shows only all-ages board cards without rating descriptors, adult tags, flag
   expect(items[0]).toMatchObject({ name: "合成卡 old-closed-report", cover: "https://img.test/old-closed-report.png" });
 });
 
+it("keeps cards whose title carries explicit sexual wording off the wall, in any language", async () => {
+  await twelveGood();
+  const rename = async (label: string, n: Record<string, string>) => {
+    const id = await seed(label, { heat: 500 });
+    await env.DB.prepare("UPDATE cards SET names=? WHERE id=?").bind(JSON.stringify({ zh: "合成卡", en: "Synthetic", ja: "合成", ko: "합성", ...n }), id).run();
+  };
+  await rename("crude-zh", { zh: "开局天赋：仙子通通变成母猪" });
+  await rename("crude-hant", { zh: "合成卡", ja: "肉便器の合成" });
+  await rename("crude-en", { en: "A Lewd Synthetic Adventure" });
+  // 剛好含有敏感字片段的正常標題要留著
+  const innocent = { "innocent-en": { en: "Cucumber Sussex Tavern" }, "innocent-water": { zh: "水乳交融的江湖" }, "innocent-road": { zh: "路口交通事故调查" },
+    "innocent-emerge": { zh: "从中出现的神秘门" }, "innocent-range": { zh: "室內射擊場的少女" }, "innocent-ko": { ko: "용사가 해야한다" } };
+  for (const [label, n] of Object.entries(innocent)) await rename(label, n);
+
+  const shown = names(await wall());
+  for (const label of Object.keys(innocent)) expect(shown).toContain(label);
+  expect(shown).not.toContain("crude-zh");
+  expect(shown).not.toContain("crude-hant");
+  expect(shown).not.toContain("crude-en");
+});
+
 it("interleaves the monthly and all-time boards half and half without repeats, up to thirty", async () => {
   for (let i = 0; i < 3; i++) await seed(`month${i}`, { heat: 50 - i });
   for (let i = 0; i < 40; i++) await seed(`classic${i}`, { heat: 1000 - i, daysAgo: 90 });

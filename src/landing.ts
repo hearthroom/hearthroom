@@ -2,6 +2,7 @@ import { NOT_A_COPY, decorateCardRows, listCardIds, listCardRowsByIds, listed, t
 import { filterPublicRows } from "./work-read";
 import { bumpOp } from "./ops-metrics";
 import { ADULT_TAG_KEYS, tagNamesFor } from "../shared/tag-catalog";
+import { LANDING_TITLE_WORDS } from "../shared/landing-title-words";
 import { DEFAULT_PROVIDER } from "./providers";
 import { ZONES, type Zone } from "./upstream";
 import type { Env } from "./types";
@@ -40,11 +41,13 @@ const adultTagNamesLower = () => [...new Set(adultTagNames().map((name) => name.
 
 /**
  * 介紹頁的資格（除了「在榜、公開、不是測試作者、託管作品可列」這組榜單本身的條件）：
- * 全年齡且沒有分級描述（情節標示）、沒有成人類型標籤、封面沒有敏感標記、沒有未結的檢舉、沒有未結的處置案、沒有被後台排除。
+ * 全年齡且沒有分級描述（情節標示）、沒有成人類型標籤、卡名（任一語）不含露骨字眼、封面沒有敏感標記、沒有未結的檢舉、沒有未結的處置案、沒有被後台排除。
+ * 卡名用 json_each 取值再比對，JSON 裡若存成 \u 跳脫也解得開；lower() 只轉 ASCII，字表本身已是小寫。
  */
 const LANDING_ELIGIBLE = `c.rating = 'G'
  AND (c.rating_descriptors IS NULL OR c.rating_descriptors IN ('', '[]'))
  AND NOT EXISTS (SELECT 1 FROM json_each(c.tags) t WHERE lower(trim(t.value)) IN (SELECT value FROM json_each(?)))
+ AND NOT EXISTS (SELECT 1 FROM json_each(CASE WHEN json_valid(c.names) THEN c.names ELSE '{}' END) nm, json_each(?) w WHERE instr(lower(nm.value), w.value) > 0)
  AND NOT EXISTS (SELECT 1 FROM card_numbers n WHERE n.num = c.id AND (n.cover_author_sensitive = 1 OR n.cover_review_sensitive = 1))
  AND NOT EXISTS (SELECT 1 FROM card_report_groups g WHERE g.card_id = c.id AND g.closed_at IS NULL)
  AND NOT EXISTS (SELECT 1 FROM moderation_cases m WHERE m.provider = c.provider AND m.source_role_id = c.source_role_id AND m.status IN ('pending', 'disputed'))`;
@@ -62,7 +65,7 @@ export async function eligibleLandingIds(db: D1Database, ids: string[], opts: { 
      WHERE c.id IN (SELECT CAST(value AS INTEGER) FROM json_each(?))
      AND ${listed(false)} AND ${NOT_A_COPY("c")} AND +c.provider = '${DEFAULT_PROVIDER}'
      AND ${LANDING_ELIGIBLE}${opts.ignoreExclusion ? "" : ` AND ${NOT_EXCLUDED}`}`,
-  ).bind(JSON.stringify(ids), JSON.stringify(adultTagNamesLower())).all<{ id: string }>();
+  ).bind(JSON.stringify(ids), JSON.stringify(adultTagNamesLower()), JSON.stringify(LANDING_TITLE_WORDS)).all<{ id: string }>();
   const ok = new Set(results.map((r) => r.id));
   return ids.filter((id) => ok.has(id));
 }
