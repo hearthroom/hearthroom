@@ -279,7 +279,7 @@ defineExpose({ open, visible, entryLabel });
 .reason-picker__option:disabled { color: var(--text-3); cursor: not-allowed; }
 .reason-picker__option:hover, .reason-picker__option:focus-visible { background: var(--surface-2); }
 .reason-picker__tooltip { position: fixed; z-index: 120; width: 240px; padding: var(--s-3); box-shadow: var(--shadow-md); pointer-events: none; }
-:is(.reason-picker__button, .reason-picker__option, .reason-picker__tooltip, .card-report-form__description):lang(ko) {
+:is(.card-report-form, .reason-picker__button, .reason-picker__option, .reason-picker__tooltip):lang(ko) {
   word-break: keep-all;
   overflow-wrap: break-word;
 }
