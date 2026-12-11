@@ -10,7 +10,7 @@ import zhHant from "../src/locales/zh-Hant.json";
 
 // 這兩條講的是 Hearthroom CLI 這個工具，工具名不跟站名走。
 // CLI 是工具名，不是站名：shared/site-name.ts 列明 CLI 的名字仍叫 Hearthroom
-const TOOL_NAME_KEYS = new Set(["guide.start.agent.lead", "guide.start.agent.cli", "landing.hero.makeCta", "landing.make.cli", "landing.faq.q5", "landing.faq.a5"]);
+const TOOL_NAME_KEYS = new Set(["guide.start.agent.lead", "guide.start.agent.cli", "landing.hero.makeCta", "landing.make.cli", "landing.faq.q5", "landing.faq.a5", "landing.meta.description"]);
 
 describe("外語介面的站名只從 shared/site-name.ts 來", () => {
   it.each([["zh-Hant", zhHant], ["zh-Hans", zhHans], ["en", en], ["ja", ja], ["ko", ko]] as const)("%s 的字串不寫死舊站名", (_code, messages) => {

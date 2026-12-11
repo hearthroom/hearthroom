@@ -51,7 +51,7 @@ it("leaves out drafts and author-only notes, and anything about prices, credits 
   // 付款頁那則一個點數字眼都沒有，靠儲值／付款／退款擋下
   expect(allAges(UPDATES.find((e) => e.id === "2026-11-16-pay-page")!)).toBe(false);
   // 只擋「分級」意義的 rating，不擋 generating 這類字
-  expect(allAges({ title: { "zh-Hant": "圖片生成更快", en: "Image generating is faster" }, body: null })).toBe(true);
+  expect(allAges({ title: { "zh-Hant": "圖片生成更快", "zh-Hans": "图片生成更快", en: "Image generating is faster", ja: "画像生成が速く", ko: "이미지 생성이 빨라져요" }, body: null })).toBe(true);
   for (const item of await fetchItems("ko")) {
     const entry = UPDATES.find((e) => e.id === item.id)!;
     expect(entry.draft).toBe(false);

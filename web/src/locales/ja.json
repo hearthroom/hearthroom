@@ -7153,5 +7153,7 @@
   "moderation.landingIncludedDone": "戻しました。紹介ページの次回更新で反映されます。",
   "moderation.landingFailed": "保存できませんでした。もう一度お試しください。",
   "moderation.landingChip": "紹介ページ除外",
-  "moderation.landingEventShown": "表示"
+  "moderation.landingEventShown": "表示",
+  "landing.meta.title": "カードを開けば、別の世界へ",
+  "landing.meta.description": "世界観・ステータス欄・選択肢・独自画面を備えたカードを開けば、別の世界へ。Hearthroom CLI とAIで自分の世界も作れます。"
 }

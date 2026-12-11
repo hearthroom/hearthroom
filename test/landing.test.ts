@@ -222,7 +222,7 @@ describe("root split on the server", () => {
   it("describes the site to newcomers without adult wording", () => {
     for (const lang of ["zh-Hant", "zh-Hans", "en", "ja", "ko"]) {
       const meta = landingMeta(lang, "https://sukisuki.ai/");
-      expect(meta.title, lang).toMatch(/CLI/);
+      expect(meta.jsonLd, lang).toMatchObject({ "@type": "FAQPage" });
       expect(`${meta.title} ${meta.description}`, lang).not.toMatch(/成人|成年|18|NSFW|R18|아동|성인|アダルト|adult/i);
     }
   });

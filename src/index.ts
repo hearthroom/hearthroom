@@ -24,6 +24,7 @@ import type { RankWindow } from '../shared/rank-honors';
 import {allCardHonors} from './rank-honors';
 import {rankMaintenance,rankPaymentMaintenance,RANK_CRON,RANK_RETRY_CRON} from './rank-maintenance';
 import { BOARD_QUERY_KEYS, LANDING_AT_ROOT } from "../shared/landing-switch";
+import { aboutPlan, landingRootPage } from "./landing-ssr";
 import { landingPosts } from "./landing-posts";
 import { landingUpdates } from "./landing-updates";
 import { LANDING_EDGE_TTL, landingEdgeKey, landingShowcase, refreshLandingList } from "./landing";
@@ -3559,10 +3560,13 @@ app.get("*", async (c) => {
     if (plan === "landing") {
       // 分流打開後沒登入的訪客：前端畫介紹頁，分享預覽也換成介紹頁那份；不塞榜單
       note(c, { event: "page_html", refHost: refHostOf(c.req.header("Referer"), url.host), detail: "page" });
+      // 正文、FAQ 與結構化資料都在 HTML 裡（src/landing-ssr.ts），不跑 JS 的爬蟲也讀得到
       const shell = await c.env.ASSETS.fetch(new Request(new URL("/", url).toString()));
       if (!shell.ok) return shell;
-      const res = renderHead(shell, landingMeta(locale, canonical));
+      const res = landingRootPage(shell, locale, canonical);
       res.headers.set("Cache-Control", "no-store");
+      // 同一個網址，有沒有登入看到的不同：任何中間快取都要分開存
+      res.headers.append("Vary", "Cookie");
       return res;
     }
     // 首頁的標題與分享預覽在這裡就寫進 <head>：不跑 JS 的爬蟲與連結預覽只看得到這份（src/head.ts）。
@@ -3576,10 +3580,19 @@ app.get("*", async (c) => {
     if (!shell.ok) return shell;
     return vary(renderHead(shell, meta));
   }
-  // 介紹頁預覽（2026-12-11 landing-page）：還沒對外，整頁 noindex、不進 sitemap、站上沒有入口
-  if (/^(?:\/(?:zh-Hans|en|ja|ko))?\/about\/?$/.test(url.pathname) && siteRootOf(url.hostname) && !isPlayHost(url.host)) {
+  // 介紹頁 /about（2026-12-11 landing-page）：開關關著是預覽（noindex、不進 sitemap、站上沒有入口）；
+  // 打開後訪客（含爬蟲）301 到 /，已登入的人照常看、canonical 指 /（src/landing-ssr.ts aboutPlan）
+  const about = url.pathname.match(/^(?:\/(zh-Hans|en|ja|ko))?\/about\/?$/);
+  if (about && siteRootOf(url.hostname) && !isPlayHost(url.host)) {
+    const plan = aboutPlan(LANDING_AT_ROOT, (c.req.header("Cookie") ?? "").includes("__Host-hr-session="));
+    const root = about[1] ? `/${about[1]}` : "/";
+    if (plan === "redirect") return new Response(null, { status: 301, headers: { Location: `${root}${url.search}`, "Cache-Control": "no-store", Vary: "Cookie" } });
     const shell = await c.env.ASSETS.fetch(new Request(new URL("/", url).toString()));
-    return shell.ok ? noindexShell(shell) : shell;
+    if (!shell.ok || plan === "preview") return shell.ok ? noindexShell(shell) : shell;
+    const res = renderHead(shell, landingMeta(about[1] ?? "zh-Hant", new URL(root, `https://${PRIMARY_HOST}`).toString()));
+    res.headers.set("Cache-Control", "private, no-store");
+    res.headers.append("Vary", "Cookie");
+    return res;
   }
   const blog = url.pathname.match(BLOG_PAGE);
   if (blog) return blogPage(c, url, blog);

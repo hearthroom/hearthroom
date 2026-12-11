@@ -46,6 +46,12 @@
           var skinBg = { red: "#3a0710", night: "#0a1230", warm: "#170d07" };
           // 介紹頁固定淺色（lib/appearance.ts holdLightPage）：深色與聖誕主題在這頁先不套，不然頁首會先閃一下深色
           var lightPage = /^\/(?:[A-Za-z]{2}(?:-[A-Za-z]+)?\/)?about\/?$/.test(location.pathname);
+          // 根網址：伺服器給了介紹頁（<html data-landing="root">，src/landing-ssr.ts）。App、主畫面版與這台瀏覽器記過登入的人
+          // 前端會改畫榜單（lib/root-view.ts），先把伺服器寫的介紹頁正文藏起來、外觀照舊；其餘訪客首屏就是淺色介紹頁
+          if (d.dataset.landing === "root") {
+            var app = /\bHearthroomApp\/|; wv\)/.test(navigator.userAgent) || matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches || !!localStorage.getItem("hearthroom.signedIn");
+            if (app) d.setAttribute("data-ssr-off", ""); else lightPage = true;
+          }
           if (lightPage) { dark = false; skin = null; }
           if (/^(red|night|warm)$/.test(skin || "")) { d.dataset.skin = skin; dark = true; theme = null; }
           d.dataset.mode = dark ? "dark" : "light";

@@ -7153,5 +7153,7 @@
   "moderation.landingIncludedDone": "已恢复，介绍页下次更新后生效。",
   "moderation.landingFailed": "这次没有保存，请重试。",
   "moderation.landingChip": "介绍页已排除",
-  "moderation.landingEventShown": "可展示"
+  "moderation.landingEventShown": "可展示",
+  "landing.meta.title": "翻开一张卡，走进另一个世界",
+  "landing.meta.description": "每张卡都带着世界观、状态栏、选项按钮和专属画面。打开就能走进别人造好的世界，也能用 Hearthroom CLI 和 AI 助手亲手造出自己的世界。"
 }

@@ -7153,5 +7153,7 @@
   "moderation.landingIncludedDone": "已恢復，介紹頁下次更新後生效。",
   "moderation.landingFailed": "這次沒有儲存，請重試。",
   "moderation.landingChip": "介紹頁已排除",
-  "moderation.landingEventShown": "可展示"
+  "moderation.landingEventShown": "可展示",
+  "landing.meta.title": "翻開一張卡，走進另一個世界",
+  "landing.meta.description": "每張卡都帶著世界觀、狀態欄、選項按鈕與專屬畫面。打開就能走進別人造好的世界，也能用 Hearthroom CLI 與 AI 助手親手造出自己的世界。"
 }

@@ -1,6 +1,7 @@
 import { PRIMARY_HOST } from "../shared/site-hosts";
 import { BANNER_THUMB_WIDTH, cardThumbUrl } from "../shared/card-thumb";
 import { SITE_NAME, siteLockup, siteName } from "../shared/site-name";
+import { landingCopy } from "../shared/landing-seo";
 /**
  * 分享預覽：把下載頁／卡片／作者的標題、簡介、圖片寫進 HTML 的 <head>。
  *
@@ -31,9 +32,13 @@ export interface PageMeta {
    */
   preload?: string;
   alternates?: {lang:string;url:string}[];
+  /** 頁面自己的結構化資料（例如介紹頁的 FAQPage），內容須與頁面上看得到的字一致 */
+  jsonLd?: unknown;
+  /** 寫在 <html> 上的 data-* 記號（開頁腳本在框架載入前讀） */
+  htmlData?: Record<string, string>;
 }
 
-const esc = (s: string) =>
+export const esc = (s: string) =>
   s.replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]!);
 
 /** JSON-LD 放進 <script>：< 與兩個 JS 換行字元跳脫，標題寫了 </script> 也關不掉這一段。 */
@@ -127,6 +132,7 @@ export function renderHead(page: Response, meta: PageMeta): Response {
     meta.preload ?? "",
     meta.article ? `<meta property="article:published_time" content="${esc(meta.article.published)}"><meta property="article:modified_time" content="${esc(meta.article.modified)}">` : "",
     meta.article ? `<script type="application/ld+json">${jsonLdText(meta.article.jsonLd)}</script>` : "",
+    meta.jsonLd ? `<script type="application/ld+json">${jsonLdText(meta.jsonLd)}</script>` : "",
     `<meta name="twitter:card" content="${meta.image ? "summary_large_image" : "summary"}">`,
     `<meta name="twitter:title" content="${esc(meta.title)}">`,
     `<meta name="twitter:description" content="${esc(description)}">`,
@@ -135,7 +141,10 @@ export function renderHead(page: Response, meta: PageMeta): Response {
 
   const res = stripShareTags(new HTMLRewriter())
     .on('link[rel="canonical"],link[hreflang]', { element:e=>{e.remove();} })
-    .on("html", { element: (e) => { e.setAttribute("lang", meta.lang); } })
+    .on("html", { element: (e) => {
+      e.setAttribute("lang", meta.lang);
+      for (const [k, v] of Object.entries(meta.htmlData ?? {})) e.setAttribute(`data-${k}`, v);
+    } })
     .on("title", { element: (e) => { e.setInnerContent(meta.title); } })
     .on('meta[name="description"]', { element: (e) => { e.setAttribute("content", description); } })
     .on("head", { element: (e) => { e.append(tags, { html: true }); } })
@@ -236,19 +245,19 @@ export function defaultMeta(lang: string): { title: string; description: string;
   return { title, description: HOME_DESCRIPTION[lang] ?? HOME_DESCRIPTION.en!, image: siteOgImage("default", lang) };
 }
 /**
- * 介紹頁的分享預覽（任務 2026-12-11-landing-page，文案 copy.md META）：對第一次來的人說明能做什麼，全年齡。
- * 根網址分流打開後 `/` 用這份，關著時只有 /about（noindex）用得到。
+ * 介紹頁的標題、說明與 FAQ 結構化資料（任務 2026-12-11-landing-page，文案 copy.md META／FAQ）。
+ * 字從介面字串抽出（shared/landing-seo-copy.json），與頁面上看得到的同一份；全年齡。
  */
-const LANDING_COPY: Record<string, { title: string; description: string }> = {
-  "zh-Hant": { title: "和 AI 角色聊故事、用 CLI 寫角色卡", description: "挑一張角色卡就能和 AI 角色聊故事，對話自動保存；也能用 Hearthroom CLI 與官方寫卡技能起草、試玩並發布自己的卡。" },
-  "zh-Hans": { title: "和 AI 角色聊故事、用 CLI 写角色卡", description: "挑一张角色卡就能和 AI 角色聊故事，对话自动保存；也能用 Hearthroom CLI 和官方写卡技能起草、试玩并发布自己的卡。" },
-  en: { title: "Chat with AI characters and build cards with CLI", description: "Pick a character card to chat stories with AI and auto-saved history, or draft, test, and publish your own cards with Hearthroom CLI." },
-  ja: { title: "AIキャラとの会話と CLI でのカード作成", description: "カードを選んでAIキャラと物語を楽しみ、履歴も自動保存。Hearthroom CLI と公式スキルで自分のカードを作成・試遊・公開できます。" },
-  ko: { title: "AI 캐릭터 대화와 CLI 카드 제작", description: "카드를 골라 AI 캐릭터와 이야기를 나누고 기록을 자동 저장하세요. Hearthroom CLI와 공식 스킬로 내 카드를 쓰고 테스트해 공개할 수 있어요." },
-};
 export function landingMeta(lang: string, url: string): PageMeta {
-  const copy = LANDING_COPY[lang] ?? LANDING_COPY.en!;
-  return { lang, title: `${siteName(lang)} · ${copy.title}`, description: copy.description, url, type: "website", image: siteOgImage("default", lang), imageSize: { width: 1200, height: 630 } };
+  const t = landingCopy(lang);
+  return {
+    lang, title: `${siteLockup(lang) ?? siteName(lang)} · ${t("meta.title")}`, description: t("meta.description"), url, type: "website",
+    image: siteOgImage("default", lang), imageSize: { width: 1200, height: 630 },
+    jsonLd: {
+      "@context": "https://schema.org", "@type": "FAQPage",
+      mainEntity: [1, 2, 3, 4, 5].map((n) => ({ "@type": "Question", name: t(`faq.q${n}`), acceptedAnswer: { "@type": "Answer", text: t(`faq.a${n}`) } })),
+    },
+  };
 }
 export function homeMeta(lang:string,url:string):PageMeta {
   return {lang,...defaultMeta(lang),url,type:"website",imageSize:{width:1200,height:630}};

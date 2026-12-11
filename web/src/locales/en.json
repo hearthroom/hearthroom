@@ -7153,5 +7153,7 @@
   "moderation.landingIncludedDone": "Restored. Takes effect at the next landing page refresh.",
   "moderation.landingFailed": "Not saved. Try again.",
   "moderation.landingChip": "Off landing page",
-  "moderation.landingEventShown": "Shown"
+  "moderation.landingEventShown": "Shown",
+  "landing.meta.title": "Open a card, enter another world",
+  "landing.meta.description": "Every card carries lore, status bars, choices, and custom layouts. Step into worlds built by others, or craft your own with Hearthroom CLI and AI."
 }
