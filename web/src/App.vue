@@ -34,8 +34,7 @@ const PassEntry = defineAsyncComponent(() => import("@/components/pass/PassEntry
 const PassLevelUp = defineAsyncComponent(() => import("@/components/pass/PassLevelUp.vue"));
 import { useLocalePath } from "@/lib/use-locale";
 import { BOARD_PATH } from "@/lib/board-path";
-import { useRootView } from "@/lib/use-root-view";
-import { LANDING_AT_ROOT } from "../../shared/landing-switch";
+import { useOnBoardPage } from "@/lib/use-board-page";
 import { useReviewer } from "@/lib/review";
 import { useSession } from "@/lib/session";
 import { signedInGuess } from "@/lib/signin-hint";
@@ -111,13 +110,8 @@ const boardEnded = ref(false);
 provide(boardEndKey, boardEnded);
 const boardListEnd = ref(false);
 provide(boardListEndKey, boardListEnd);
-// 榜單在哪：分流關著是 `/`；打開後是 `/discover`，以及會員、App 看到的 `/`（lib/root-view.ts）
-const rootShows = useRootView(computed(() => route.query));
-const onBoardPage = computed(() => {
-  const here = route.path.replace(/\/+$/, '');
-  if (here === lp(BOARD_PATH).replace(/\/+$/, '')) return true;
-  return LANDING_AT_ROOT && here === lp('/').replace(/\/+$/, '') && rootShows.value === 'board';
-});
+// 榜單在哪：分流關著是 `/`；打開後是 `/discover`，以及會員、App 看到的 `/`（lib/use-board-page.ts）
+const onBoardPage = useOnBoardPage();
 /** 首頁的簽到提示：身分還在確認時，看起來是登入的（上次登入過，或這次開頁帶著登入 cookie）就先放（手機上它要先留好位置，榜單才不會晚一步被往下推） */
 const likelyMember = computed(() => !!session.me || (!session.ready && signedInGuess()));
 const headerWidth = ref(window.innerWidth);

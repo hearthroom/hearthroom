@@ -41,12 +41,13 @@ beforeEach(() => {
 afterEach(() => { app?.unmount(); root?.remove(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 async function mount(path: string, locale: "zh-Hant" | "zh-Hans") {
   i18n.global.locale.value = locale;
-  router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:locale(zh-Hans)?", children: [{ path: "", component: Home }, { path: "cards/:id", component: Card }, { path: ":pathMatch(.*)*", component: { template: "<div />" } }] }] });
+  router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:locale(zh-Hans)?", children: [{ path: "", component: Home }, { path: "discover", component: Home }, { path: "cards/:id", component: Card }, { path: ":pathMatch(.*)*", component: { template: "<div />" } }] }] });
   await router.push(path);
   root = document.createElement("div"); document.body.append(root);
   app = createApp(App).use(router).use(i18n); app.mount(root); await settle();
 }
-it.each(["/", "/zh-Hans", "/zh-Hans/"])("%s keeps the real header adult target and SFW tour reachable", async path => {
+// 根網址分流打開後，訪客的榜單在 /discover（`/` 是介紹頁，頁首不放 R18 開關）
+it.each(["/discover", "/zh-Hans/discover", "/zh-Hans/discover/"])("%s keeps the real header adult target and SFW tour reachable", async path => {
   await mount(path, path.startsWith("/zh-Hans") ? "zh-Hans" : "zh-Hant");
   expect(root.querySelector('button.r18[role="switch"]')).not.toBeNull();
   const next = () => [...root.querySelectorAll<HTMLButtonElement>(".coach button")].find(b => b.textContent?.trim() === i18n.global.t("tour.next"))!;

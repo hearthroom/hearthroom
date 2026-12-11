@@ -57,8 +57,11 @@ const Card = defineComponent({ render: () => h("div", [
 ]) });
 const Play = defineComponent({ render: () => sandboxPlay ? h("iframe", { "data-lt": "sandbox-frame" }) : h("div", [h("div", { "data-lt": "message" }, "opening"), h("div", { "data-lt": "prologue" }, "options")]) });
 
-async function mount(path = "/") {
-  router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/", component: Home }, { path: "/cards/:id", component: Card }, { path: "/play/:id", component: Play }] });
+// 根網址分流打開後榜單在 /discover（訪客的 `/` 是介紹頁）；會員的 `/` 也是榜單
+const BOARD = "/discover";
+const Landing = defineComponent({ render: () => h("div", "landing") });
+async function mount(path = BOARD, rootIsBoard = false) {
+  router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/", component: rootIsBoard ? Home : Landing }, { path: BOARD, component: Home }, { path: "/cards/:id", component: Card }, { path: "/play/:id", component: Play }] });
   await router.push(path);
   root = document.createElement("div"); document.body.append(root);
   app = createApp(defineComponent({ render: () => [h(RouterView), h(CoachTour)] })).use(router).use(i18n);
@@ -83,6 +86,17 @@ beforeEach(() => {
 afterEach(() => { app?.unmount(); root?.remove(); app = undefined; vi.restoreAllMocks(); });
 
 describe("走一遍", () => {
+  it("新成員登入後落在 `/`（會員看到的是榜單）：導覽一樣開始", async () => {
+    session.me = { accountNumId: 7 }; session.profile = { memberSince: Date.now(), showNsfw: false };
+    await mount("/", true);
+    expect(title()).toBe("入門卡");
+  });
+
+  it("訪客的 `/` 是介紹頁：不在那裡開始導覽", async () => {
+    await mount("/");
+    expect(title()).toBeNull();
+  });
+
   it("未啟用導覽時不輪詢 DOM，也不在 scroll／resize 做量測", async () => {
     await mount("/play/100999");
     const query = vi.spyOn(document, "querySelector");
@@ -100,7 +114,7 @@ describe("走一遍", () => {
     window.dispatchEvent(new Event("scroll"));
     expect(query).not.toHaveBeenCalled();
     query.mockRestore();
-    await router.push("/"); await settle();
+    await router.push(BOARD); await settle();
     expect(title()).toBe(t("tour.card.title"));
   });
 
@@ -132,13 +146,13 @@ describe("走一遍", () => {
     await mount();
     expect(title()).toBe(t("tour.card.title"));
     await press("tour.next");
-    expect(router.currentRoute.value.path).toBe("/");
+    expect(router.currentRoute.value.path).toBe(BOARD);
     expect(title()).toBe(t("tour.r18.title"));
     (document.querySelector(".coach__close") as HTMLButtonElement).click();
     await settle();
     expect(title()).toBe(t("tour.card.title"));
     expect(localStorage.getItem("hr-tour-done")).toBeNull();
-    expect(router.currentRoute.value.path).toBe("/");
+    expect(router.currentRoute.value.path).toBe(BOARD);
     await press("tour.next");
     expect(router.currentRoute.value.path).toBe("/cards/100001");
   });
@@ -163,7 +177,7 @@ describe("走一遍", () => {
     viewerAdult(session as never)!.showNsfw = true;
     await settle();
     expect(title()).toBe(t("tour.card.title"));
-    expect(router.currentRoute.value.path).toBe("/");
+    expect(router.currentRoute.value.path).toBe(BOARD);
     await router.push("/cards/100002"); await settle();
     expect(title()).toBe(t("tour.grade.title"));
     expect(tourState.card).toBe(100002);
@@ -176,7 +190,7 @@ describe("走一遍", () => {
     await press("tour.next");
     await press("tour.prev");
     expect(title()).toBe(t("tour.card.title"));
-    expect(router.currentRoute.value.path).toBe("/");
+    expect(router.currentRoute.value.path).toBe(BOARD);
   });
 
   it("同層卡：對話頁只剩一步，按完成就結束", async () => {
@@ -202,7 +216,7 @@ describe("走一遍", () => {
     await press("tour.next");
     expect(title()).toBe(t("tour.score.title"));
     await press("tour.prev");
-    expect(router.currentRoute.value.path).toBe("/");
+    expect(router.currentRoute.value.path).toBe(BOARD);
     expect(title()).toBe(t("tour.card.title"));
   });
 
@@ -210,7 +224,7 @@ describe("走一遍", () => {
     await mount();
     await press("tour.next");
     await press("tour.prev");
-    expect(router.currentRoute.value.path).toBe("/");
+    expect(router.currentRoute.value.path).toBe(BOARD);
     expect(title()).toBe(t("tour.card.title"));
   });
 

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { BOARD_PATH } from "@/lib/board-path";
+import { useOnBoardPage } from "@/lib/use-board-page";
 /**
  * 新手引導（owner 2026-10-10，照魅魔島）：一頁一頁框出要點的地方，按「下一步」自動跳頁，
  * 從首頁一路帶到入門卡的對話頁。步驟見 lib/coach-tour.ts，誰看得到見 lib/onboarding.ts。
@@ -24,6 +25,8 @@ const session = useSession();
 const route = useRoute();
 const router = useRouter();
 const { lp } = useLocalePath();
+// 會員登入後落在 `/`，分流打開後那也是榜單：只比 /discover 的話新手導覽不會開始
+const onBoard = useOnBoardPage();
 const { locale } = useI18n();
 
 const shape = reactive({ adult: false, sandbox: null as boolean | null, prologue: false, missing: [] as TourStep[] });
@@ -37,7 +40,7 @@ function persist() {
 /** 現在在哪一頁；卡片頁與對話頁要是入門卡那一張才算。 */
 const page = computed<TourPage | null>(() => {
   const path = route.path.replace(/\/+$/, "");
-  if (path === lp(BOARD_PATH).replace(/\/+$/, "")) return "home";
+  if (onBoard.value) return "home";
   const card = /\/cards\/(\d+)$/.exec(path)?.[1];
   if (card && Number(card) === tourState.card) return "card";
   const play = /\/play\/(\d+)$/.exec(path)?.[1];
@@ -102,7 +105,8 @@ function prev() {
   if (!before) return;
   go(before);
   if (PAGE_OF[before] !== PAGE_OF[step]) {
-    void router.push(lp(PAGE_OF[before] === "home" ? "/" : `/cards/${tourState.card}`));
+    // 回首頁＝回榜單：分流打開後訪客的 `/` 是介紹頁，榜單在 /discover（會員兩邊都是榜單）
+    void router.push(lp(PAGE_OF[before] === "home" ? BOARD_PATH : `/cards/${tourState.card}`));
   }
 }
 
