@@ -17,9 +17,12 @@ const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(pre
 export function useSceneProgress(el: Ref<HTMLElement | null>) {
   const progress = ref(0);
   const active = ref(false);
+  /** 場景離視窗不到一個半視窗高時變 true（之後不再變回）：素材從這時才開始載入 */
+  const near = ref(false);
   const still = ref(reducedMotion());
   let frame = 0;
   let io: IntersectionObserver | null = null;
+  let farIo: IntersectionObserver | null = null;
   let mq: MediaQueryList | null = null;
 
   const measure = () => {
@@ -57,18 +60,28 @@ export function useSceneProgress(el: Ref<HTMLElement | null>) {
     }
     measure();
     if (typeof IntersectionObserver !== "function") {
+      near.value = true;
       listen(true);
       return;
     }
     io = new IntersectionObserver(([entry]) => listen(entry.isIntersecting), { rootMargin: "20% 0px" });
-    if (el.value) io.observe(el.value);
+    farIo = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      near.value = true;
+      farIo?.disconnect();
+    }, { rootMargin: "150% 0px" });
+    if (el.value) {
+      io.observe(el.value);
+      farIo.observe(el.value);
+    }
   });
   onBeforeUnmount(() => {
     io?.disconnect();
+    farIo?.disconnect();
     mq?.removeEventListener?.("change", onMotion);
     listen(false);
     if (frame) cancelAnimationFrame(frame);
   });
 
-  return { progress, active, still };
+  return { progress, active, still, near };
 }
