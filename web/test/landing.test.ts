@@ -10,17 +10,15 @@ import { BOARD_QUERY_KEYS, LANDING_AT_ROOT } from "../../shared/landing-switch";
 const visitor = { on: true, member: false, app: false, query: {} };
 
 describe("root split switch", () => {
-  it("stays off until the owner approves the live page", () => {
-    expect(LANDING_AT_ROOT).toBe(false);
-    expect(BOARD_PATH).toBe("/");
+  it("is on since the owner approved the live page (12/11): the board lives at /discover", () => {
+    expect(LANDING_AT_ROOT).toBe(true);
+    expect(BOARD_PATH).toBe("/discover");
+    expect(router.resolve("/discover").matched.at(-1)?.components?.default).toBe(BoardPage);
+    expect(router.resolve("/").matched.at(-1)?.components?.default).toBe(RootPage);
   });
 
-  it("leaves / exactly as the board while off", () => {
+  it("would leave / exactly as the board if switched off again", () => {
     expect(rootRoutes(false)).toEqual([{ path: "", component: BoardPage, meta: { board: true } }]);
-    expect(router.getRoutes().some((r) => /\/discover$/.test(r.path))).toBe(false);
-    const home = router.resolve("/");
-    expect(home.matched.at(-1)?.components?.default).toBe(BoardPage);
-    expect(home.meta.board).toBe(true);
     for (const query of [{}, { ref: "abc" }]) expect(rootView({ ...visitor, on: false, query })).toBe("board");
   });
 
