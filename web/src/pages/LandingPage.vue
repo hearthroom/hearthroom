@@ -337,12 +337,17 @@ onBeforeUnmount(() => {
 .sec__lead { margin: 0; max-width: 38em; font-size: clamp(15px, 1.4cqw, 18px); line-height: 1.65; color: var(--lp-ink-2); text-wrap: balance; }
 .wall-sec { position: relative; height: clamp(720px, 80cqw, 940px); overflow: hidden; }
 .wall-sec__head {
-  position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; max-width: none; padding: clamp(150px, 16cqw, 240px) 20px clamp(40px, 5cqw, 64px);
+  --wall-fade: clamp(150px, 16cqw, 240px);
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; max-width: none; padding: var(--wall-fade) 20px clamp(40px, 5cqw, 64px);
   background: linear-gradient(rgba(249, 244, 234, 0), rgba(249, 244, 234, .82) 40%, var(--lp-bg) 70%);
+  /* 上段淡出區還看得到封面，點擊要穿過去到封面；從膠囊起的不透明區才擋住後面的磚（::before 是全寬的擋板） */
+  pointer-events: none;
 }
-.wall-sec__head > * { max-width: 760px; }
+.wall-sec__head::before { content: ""; position: absolute; inset: var(--wall-fade) 0 0; pointer-events: auto; }
+.wall-sec__head > * { position: relative; max-width: 760px; pointer-events: auto; }
 .wall-sec--bare { height: auto; padding-top: clamp(64px, 9cqw, 120px); }
-.wall-sec--bare .wall-sec__head { position: static; padding-top: 0; background: none; }
+.wall-sec--bare .wall-sec__head { position: static; padding-top: 0; background: none; pointer-events: auto; }
+.wall-sec--bare .wall-sec__head::before { content: none; }
 .make-sec { padding-bottom: clamp(40px, 5cqw, 64px); }
 
 /* 5 CLI */
@@ -427,7 +432,7 @@ onBeforeUnmount(() => {
   .sec { width: calc(100% - 32px); }
   .wall-sec { height: clamp(560px, 150cqw, 700px); }
   .wall-sec--bare { height: auto; }
-  .wall-sec__head { padding: 140px 16px 32px; }
+  .wall-sec__head { --wall-fade: 140px; padding: var(--wall-fade) 16px 32px; }
   .posts__grid { grid-template-columns: 1fr; }
   .cli__btns { display: grid; width: 100%; }
   .dock {
