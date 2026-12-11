@@ -35,6 +35,7 @@ const note = ref("");
 const received = ref<ReportReceipt | null>(null);
 const chooser = ref(false);
 const chooserButton = ref<HTMLButtonElement | null>(null);
+const noteInput = ref<HTMLTextAreaElement | null>(null);
 const active = ref(0);
 const reasonList = ref<HTMLElement | null>(null);
 const help = ref<{ key: CardReportReason; top: number; left: number } | null>(null);
@@ -140,6 +141,11 @@ function onChooserKey(event: KeyboardEvent) {
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
     void move(event.key === "ArrowDown" ? 1 : -1);
+  } else if (event.key === "Tab" && chooser.value) {
+    event.preventDefault();
+    event.stopPropagation();
+    chooser.value = false;
+    void nextTick(() => (event.shiftKey ? chooserButton.value : noteInput.value)?.focus());
   } else if (event.key === "Escape" && chooser.value) {
     event.preventDefault();
     event.stopPropagation();
@@ -234,19 +240,21 @@ defineExpose({ open, visible, entryLabel });
           {{ t(`cardReports.description.${help.key}`) }}
         </span></Teleport>
       </div>
-      <p v-if="reason" class="card-report-form__description" role="status">{{ t(`cardReports.description.${reason}`) }}</p>
-      <p v-if="lastReport" class="subtle">{{ t(allReported ? "cardReports.allReported" : "cardReports.repeats") }}</p>
-      <label for="card-report-note">{{ t(reason === 'other' ? "cardReports.requiredNote" : "cardReports.noteLabel") }}</label>
-      <textarea autocomplete="off" id="card-report-note" v-model="note" class="input" rows="4" maxlength="500" :placeholder="t('cardReports.notePlaceholder')" :disabled="busy || hidden" :required="reason === 'other'" />
-      <small class="subtle card-report-form__count">{{ note.length }} / 500</small>
-      <p class="subtle">{{ t("cardReports.privacy") }}</p>
-      <p v-if="!lastReport" class="subtle">{{ t("cardReports.repeats") }}</p>
-      <p v-if="error" class="card-report-form__error" role="alert">{{ error }}</p>
-      <button v-if="error" type="button" class="btn btn--sm" :disabled="busy" @click="error = ''; reload()">{{ t("cardReports.reloadReasons") }}</button>
-      <div class="modal__actions card-report-form__actions">
-        <button class="btn" type="button" :disabled="busy" @click="close">{{ t("cardReports.cancel") }}</button>
-        <button class="btn btn--primary" type="submit" :disabled="busy || hidden || !canSend">{{ t(busy ? "cardReports.sending" : "cardReports.submit") }}</button>
-      </div>
+      <fieldset class="card-report-form__fields" :disabled="chooser" :inert="chooser">
+        <p v-if="reason" class="card-report-form__description" role="status">{{ t(`cardReports.description.${reason}`) }}</p>
+        <p v-if="lastReport" class="subtle">{{ t(allReported ? "cardReports.allReported" : "cardReports.repeats") }}</p>
+        <label for="card-report-note">{{ t(reason === 'other' ? "cardReports.requiredNote" : "cardReports.noteLabel") }}</label>
+        <textarea autocomplete="off" id="card-report-note" ref="noteInput" v-model="note" class="input" rows="4" maxlength="500" :placeholder="t('cardReports.notePlaceholder')" :disabled="busy || hidden" :required="reason === 'other'" />
+        <small class="subtle card-report-form__count">{{ note.length }} / 500</small>
+        <p class="subtle">{{ t("cardReports.privacy") }}</p>
+        <p v-if="!lastReport" class="subtle">{{ t("cardReports.repeats") }}</p>
+        <p v-if="error" class="card-report-form__error" role="alert">{{ error }}</p>
+        <button v-if="error" type="button" class="btn btn--sm" :disabled="busy" @click="error = ''; reload()">{{ t("cardReports.reloadReasons") }}</button>
+        <div class="modal__actions card-report-form__actions">
+          <button class="btn" type="button" :disabled="busy" @click="close">{{ t("cardReports.cancel") }}</button>
+          <button class="btn btn--primary" type="submit" :disabled="busy || hidden || !canSend">{{ t(busy ? "cardReports.sending" : "cardReports.submit") }}</button>
+        </div>
+      </fieldset>
     </form>
   </PresetSheet>
 </template>
@@ -254,7 +262,8 @@ defineExpose({ open, visible, entryLabel });
 <style scoped>
 .card-report-entry { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
 .card-report-entry__button { min-height: var(--h-sm); }
-.card-report-form { display: grid; gap: var(--s-2); min-width: 0; }
+.card-report-form, .card-report-form__fields { display: grid; gap: var(--s-2); min-width: 0; }
+.card-report-form__fields { margin: 0; padding: 0; border: 0; }
 .card-report-form :is(textarea, .input) { width: 100%; }
 .card-report-form__count { justify-self: end; }
 .card-report-form__description { background: var(--surface-2); border-radius: var(--r-sm); padding: var(--s-2); }
