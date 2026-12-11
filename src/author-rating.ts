@@ -17,7 +17,7 @@ interface AuthorRatingState {
 }
 
 // Look only at this owner's draft, community card and most recent committed submission.
-// Unrated, unregistered share placeholders carry an R solely for the reader's age gate.
+// Unapproved share placeholders, including withdrawn first submissions, carry an R for the reader's age gate.
 export function authorRatingStateSql(member: string, provider: string, role: string): string {
   return `WITH owner_work AS (
     SELECT id FROM works WHERE source_provider=${provider} AND source_role_id=${role} AND member_id=${member}
@@ -36,7 +36,8 @@ export function authorRatingStateSql(member: string, provider: string, role: str
     f.rating AS ratingFloor,
     CASE
       WHEN f.rating='R' THEN 'reviewer'
-      WHEN c.rating='R' AND (c.registered_at>0 OR c.approved_version_id IS NOT NULL OR c.status='approved') THEN 'author'
+      WHEN c.rating='R' AND (c.approved_version_id IS NOT NULL OR c.status='approved'
+        OR (c.registered_at>0 AND (l.rating IS NULL OR l.rating='R'))) THEN 'author'
       WHEN l.rating='R' AND (l.status='pending' OR l.created_at>COALESCE(f.set_at,-1)) THEN 'author'
       WHEN d.adult AND NOT COALESCE(d.cleared,0) AND (d.confirmedR18 OR d.updated_at>COALESCE(f.set_at,-1)) THEN 'author'
     END AS ratingLock

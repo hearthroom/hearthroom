@@ -5,7 +5,7 @@ import { ratingBody, bearer, identities, makeReviewer, resetDb, restoreUpstream,
 import { upstream } from "../src/upstream";
 
 // 審卡 V2 第二批：更新差異讀的是舊版的私有設定。舊版是限制級時，未驗年齡的審核員不能讀，
-// 就算這次送審改成一般分級、領得到這張單也一樣（code-review 2026-11-23）。
+// 上線前以較低分級重新送審的單，領得到也不能讀取舊版差異。
 const AUTHOR = 10001, REVIEWER = 20001;
 beforeEach(async () => {
   await resetDb(); legacyPolicyFixture();
@@ -22,12 +22,14 @@ const act = async (id: string, action: string, body: Record<string, unknown> = {
 it("舊版是限制級：未驗年齡的審核員讀不到差異；驗過年齡就讀得到", async () => {
   const reviewerId = await makeReviewer(REVIEWER);
   await env.DB.prepare("UPDATE members SET age_verified_at=? WHERE id=?").bind(Date.now(), reviewerId).run();
-  expect((await submit(true)).status).toBe(201);
+  expect((await submit(false)).status).toBe(201);
   const first = await pendingId();
   const g = ((await (await act(first, "claim")).json()) as { generation: string }).generation;
   expect((await act(first, "stamp", { verdict: "approve", generation: g })).status).toBe(200);
-  // 更新改成一般分級
   expect([200, 201]).toContain((await submit(false)).status);
+  // 重建規則上線前可存在的舊單：待審版本為 G，它的差異基準為已核准的 R18 封存版。
+  await env.DB.prepare("UPDATE hosting_versions SET rating='R' WHERE submission_id=?").bind(first).run();
+  await env.DB.prepare("UPDATE cards SET rating='R' WHERE source_role_id='role-1'").run();
   const update = await pendingId();
   expect(update).not.toBe(first);
   await env.DB.prepare("UPDATE members SET age_verified_at=NULL WHERE id=?").bind(reviewerId).run();

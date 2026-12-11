@@ -287,14 +287,14 @@ describe("審核", () => {
   });
 
   it("內容分級跟著版本；待審版本不可改寫，已公開分級保留到新版本核准", async () => {
-    const first=await submit("role-safe",{...ratingBody(true)}); expect(first.status).toBe(201);
-    expect((await submit("role-safe",{...ratingBody(false)})).status).toBe(409);
+    const first=await submit("role-safe",{...ratingBody(false)}); expect(first.status).toBe(201);
+    expect((await submit("role-safe",{...ratingBody(true)})).status).toBe(409);
     await approveFixtureResponse(first);
-    const res=await submit("role-safe",{...ratingBody(false)});expect(res.status).toBe(200);
-    expect(await env.DB.prepare("SELECT status,rating FROM cards WHERE source_role_id='role-safe'").first()).toEqual({status:'approved',rating:'R'});
-    expect(await env.DB.prepare("SELECT kind,rating FROM review_submissions WHERE status='pending'").first()).toEqual({kind:'re',rating:'G'});
-    await approveFixtureResponse(res);
+    const res=await submit("role-safe",{...ratingBody(true)});expect(res.status).toBe(200);
     expect(await env.DB.prepare("SELECT status,rating FROM cards WHERE source_role_id='role-safe'").first()).toEqual({status:'approved',rating:'G'});
+    expect(await env.DB.prepare("SELECT kind,rating FROM review_submissions WHERE status='pending'").first()).toEqual({kind:'re',rating:'R'});
+    await approveFixtureResponse(res);
+    expect(await env.DB.prepare("SELECT status,rating FROM cards WHERE source_role_id='role-safe'").first()).toEqual({status:'approved',rating:'R'});
   });
 });
 
