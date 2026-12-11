@@ -232,11 +232,15 @@ export interface CreateSize {
 }
 
 /** 世界畫格是 1344×756 的 cover 框：所有疊層都放在這個框裡用百分比定位 */
+/** 手機（< 760）把圖面這個位置（公會主塔）對齊畫面中心（ui.md v9 §4.5） */
+const PHONE_FOCUS = 0.72;
+
 export function artBox(W: number, H: number) {
   const s = Math.max(W / 1344, H / 756);
   const w = 1344 * s;
   const h = 756 * s;
-  return { w, h, x: (W - w) * 0.5, y: (H - h) * 0.6 };
+  const x = W < 760 ? Math.min(0, Math.max(W - w, W / 2 - w * PHONE_FOCUS)) : (W - w) * 0.5;
+  return { w, h, x, y: (H - h) * 0.6 };
 }
 
 /** 人物牌從這裡飛進世界（畫格框的百分比） */

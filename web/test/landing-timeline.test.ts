@@ -162,10 +162,20 @@ describe("create scene", () => {
     expect(after.people.every((m) => m.opacity === 1 && Math.abs(m.x) < 1e-9 && Math.abs(m.y) < 1e-9)).toBe(true);
   });
 
-  it("fits the 1344×756 frame like cover, centred across and 60% down", () => {
+  it("fits the 1344×756 frame like cover, centred across on desktop and 60% down", () => {
     expect(artBox(1344, 756)).toEqual({ w: 1344, h: 756, x: 0, y: 0 });
+    const wide = artBox(1280, 900);
+    expect(wide.x).toBeCloseTo((1280 - wide.w) / 2, 5);
+    expect(wide.y).toBeCloseTo((900 - wide.h) * 0.6, 5);
+  });
+
+  it("puts the guild tower (72% across the frame) in the middle of a phone screen without leaving a gap", () => {
     const tall = artBox(390, 844);
     expect(tall.h).toBeCloseTo(844, 5);
-    expect(tall.x).toBeCloseTo((390 - tall.w) / 2, 5);
+    expect(tall.x + tall.w * 0.72).toBeCloseTo(195, 5);
+    // 夾在邊界內：畫格右緣不會露出空白
+    const narrowTall = artBox(700, 400);
+    expect(narrowTall.x + narrowTall.w).toBeGreaterThanOrEqual(700 - 1e-9);
+    expect(narrowTall.x).toBeLessThanOrEqual(0);
   });
 });

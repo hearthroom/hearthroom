@@ -348,15 +348,16 @@ onBeforeUnmount(() => {
 .cli__install .btn { flex: none; }
 
 /* 6 收尾 */
-.closing { position: relative; display: grid; place-items: center; min-height: clamp(420px, 52cqw, 640px); margin-top: clamp(64px, 9cqw, 120px); overflow: hidden; text-align: center; }
+.closing { position: relative; display: grid; place-items: center; min-height: clamp(420px, 52cqw, 640px); overflow: hidden; text-align: center; }
+/* 滿版圖上下 26% 漸隱到頁面底色，與前後區塊沒有接縫（ui.md v9 §4.6、§5.1） */
 .closing__art {
-  position: absolute; inset: 0; background: var(--art) center / cover no-repeat; filter: saturate(1.15);
-  -webkit-mask-image: linear-gradient(transparent, #000 18%, #000 82%, transparent); mask-image: linear-gradient(transparent, #000 18%, #000 82%, transparent);
+  position: absolute; inset: 0; background: var(--art) center / cover no-repeat; filter: saturate(1.05) brightness(1.02);
+  -webkit-mask-image: linear-gradient(transparent, #000 26%, #000 74%, transparent); mask-image: linear-gradient(transparent, #000 26%, #000 74%, transparent);
   animation: lp-kenburns 40s ease-in-out infinite alternate;
 }
-.closing::after { content: ""; position: absolute; inset: 0; background: radial-gradient(50% 45% at 50% 50%, rgba(249, 244, 234, .78), rgba(249, 244, 234, 0) 100%); pointer-events: none; }
+.closing::after { content: ""; position: absolute; inset: 0; background: radial-gradient(46% 42% at 50% 50%, rgba(249, 244, 234, .72), rgba(249, 244, 234, 0) 100%); pointer-events: none; }
 .closing__body { position: relative; z-index: 1; display: grid; justify-items: center; gap: 22px; padding: 0 20px; }
-.closing__title { margin: 0; font: 700 clamp(30px, 4.6cqw, 58px)/1.22 var(--lp-serif); color: var(--lp-ink); text-wrap: balance; text-shadow: 0 0 24px rgba(255, 252, 246, .9); }
+.closing__title { margin: 0; font: 700 clamp(30px, 4.6cqw, 58px)/1.22 var(--lp-serif); color: #231f3a; text-wrap: balance; text-shadow: 0 0 18px rgba(255, 255, 255, .9), 0 0 4px rgba(255, 255, 255, .8); }
 @keyframes lp-kenburns { from { transform: scale(1); } to { transform: scale(1.08) translate(-1%, -1%); } }
 
 /* 7 常見問題 */

@@ -9,13 +9,14 @@ import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
 import { artVars } from "@/lib/landing-art";
 import { CREATE_DWELL, STILL, createFrame, dwell, dwellRun, type TermLine } from "@/lib/landing-timeline";
-import { useSceneProgress } from "@/lib/use-scene-progress";
+import { edgeMask, useSceneProgress } from "@/lib/use-scene-progress";
 
 const props = defineProps<{ playTo: string }>();
 const emit = defineEmits<{ seen: []; play: [] }>();
 const { t } = useI18n();
 const root = ref<HTMLElement | null>(null);
-const { progress, active, still, near } = useSceneProgress(root);
+const { progress, active, still, near, edges } = useSceneProgress(root);
+const pinMask = computed(() => edgeMask(still.value ? { top: true, bottom: true } : edges.value));
 
 /** 示範卡的代號（真指令裡的卡名；不翻譯） */
 const CMD = "$ hearthroom card push starlight-guild --validate";
@@ -28,12 +29,9 @@ const LINES: (TermLine & { key?: string; text?: string })[] = [
   { step: 4, kind: "cmd", text: CMD },
   { step: 4, kind: "ok", key: "landing.make.ok" },
 ];
-/** 24 位人物落點（畫格框百分比）與名冊格位 */
-const PEOPLE = [
-  [8, 62, 2, 0], [14, 70, 3, 1], [20, 58, 0, 3], [26, 68, 1, 0], [32, 60, 2, 1], [38, 72, 3, 2], [44, 64, 0, 0], [50, 58, 1, 1],
-  [56, 70, 2, 2], [62, 76, 3, 3], [68, 68, 0, 1], [74, 78, 1, 2], [80, 70, 2, 3], [86, 62, 3, 0], [92, 72, 0, 2], [18, 48, 1, 3],
-  [28, 50, 2, 0], [40, 52, 3, 1], [52, 50, 0, 3], [64, 56, 1, 0], [76, 54, 2, 1], [88, 50, 3, 2], [12, 80, 0, 0], [46, 82, 1, 1],
-].map(([x, y, c, r]) => ({ x, y, c, r }));
+/** 人物落點（畫格框百分比）。名冊目前 13 位（PM 12/11），一人一張不重複，格位依序取名冊的前 13 格 */
+const SPOTS = [[8, 62], [20, 58], [32, 60], [44, 64], [56, 70], [68, 68], [80, 70], [92, 72], [18, 48], [40, 52], [64, 56], [88, 50], [46, 82]];
+const PEOPLE = SPOTS.map(([x, y], i) => ({ x, y, c: i % 4, r: Math.floor(i / 4) }));
 type Kind = "ally" | "foe" | "mentor";
 const RELS: { d: string; kind: Kind }[] = [
   ["M107 468 L268 438", "ally"], ["M268 438 L430 453", "foe"], ["M188 529 L349 514", "mentor"], ["M430 453 L672 438", "ally"],
@@ -98,12 +96,12 @@ const stage = computed(() => {
 <template>
   <section id="make-scene" ref="root" class="scn" :class="{ 'scn--still': still, 'scn--live': active }" :style="{ height }" data-landing-scene="make">
     <p class="sr-only">{{ t("landing.make.sr") }}</p>
-    <div class="pin" :style="near ? { '--roster': 'url(/landing/p-roster-768.webp)' } : {}">
+    <div class="pin" :style="{ ...(near ? { '--roster': 'url(/landing/p-roster-768.webp)' } : {}), ...pinMask }">
       <div class="backdrop" aria-hidden="true" :style="{ ...artVars('world-6', near), opacity: f.fold.backdrop }" />
       <div class="stars" aria-hidden="true" :style="{ opacity: f.fold.backdrop }" />
       <div class="stage" aria-hidden="true" :style="stage">
         <div class="art" :style="{ '--aw': px(f.box.w), '--ah': px(f.box.h), '--ax': px(f.box.x), '--ay': px(f.box.y) }">
-          <div v-for="(o, i) in f.layers" :key="i" class="layer" :style="{ ...artVars(`world-${i + 1}` as 'world-1', near), opacity: o }" />
+          <div v-for="(o, i) in f.layers" :key="i" class="layer" :class="{ 'layer--bloom': i === 1 && !still }" :style="{ ...artVars(`world-${i + 1}` as 'world-1', near), ...(i === 1 && !still ? { opacity: o > 0 ? 1 : 0, '--bloom': o.toFixed(3) } : { opacity: o }) }" />
           <div v-for="(o, i) in f.factions" :key="`f${i}`" class="faction" :style="{ left: `${FACTIONS[i].x}%`, top: `${FACTIONS[i].y}%`, width: `${FACTIONS[i].w}%`, height: `${FACTIONS[i].h}%`, background: `radial-gradient(closest-side, ${FACTIONS[i].color}, transparent)`, opacity: o }" />
           <i v-for="(o, i) in f.towns" :key="`t${i}`" class="town" :style="{ left: `${TOWNS[i][0]}%`, top: `${TOWNS[i][1]}%`, opacity: o }" />
           <svg class="lines" viewBox="0 0 1344 756">
@@ -162,6 +160,11 @@ const stage = computed(() => {
 .stage { position: absolute; inset: 0; z-index: 1; }
 .art { position: absolute; left: var(--ax, 0); top: var(--ay, 0); width: var(--aw, 100%); height: var(--ah, 100%); }
 .layer { position: absolute; inset: 0; background: var(--art) center / 100% 100% no-repeat; opacity: 0; }
+/* 第 1→2 格（深藍藍圖→淡色地形）差太多，整片淡入很突兀：改由主塔位置向外的圓形綻放，邊緣羽化 30%（ui.md v9 §4.5） */
+.layer--bloom {
+  -webkit-mask-image: radial-gradient(circle at 66% 56%, #000 calc(var(--bloom, 0) * 130% - 30%), transparent calc(var(--bloom, 0) * 130%));
+  mask-image: radial-gradient(circle at 66% 56%, #000 calc(var(--bloom, 0) * 130% - 30%), transparent calc(var(--bloom, 0) * 130%));
+}
 .faction { position: absolute; border-radius: 50%; filter: blur(8px); }
 .town { position: absolute; width: 12px; height: 12px; margin: -6px 0 0 -6px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 3px rgba(224, 71, 106, .45), 0 0 16px #fff; }
 .lines { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }

@@ -15,6 +15,14 @@ export function sceneEdges(top: number, bottom: number, viewport: number): { top
   return { top: top > 0, bottom: bottom < viewport };
 }
 
+/** 接縫的遮罩：要漸隱的那一邊留 130px 漸層，其餘不遮（降低動態時兩邊都遮，遮罩不是動態） */
+export function edgeMask(e: { top: boolean; bottom: boolean }): Record<string, string> {
+  if (!e.top && !e.bottom) return {};
+  const stops = [e.top ? "transparent, #000 130px" : "#000", e.bottom ? "#000 calc(100% - 130px), transparent" : "#000"].join(", ");
+  const image = `linear-gradient(${stops})`;
+  return { maskImage: image, WebkitMaskImage: image };
+}
+
 const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /**

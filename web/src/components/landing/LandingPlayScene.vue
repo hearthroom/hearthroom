@@ -7,15 +7,16 @@ import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { artVars, portraitUrl } from "@/lib/landing-art";
 import { PLAY_DWELL, STILL, dwell, dwellRun, playFrame } from "@/lib/landing-timeline";
-import { useSceneProgress } from "@/lib/use-scene-progress";
+import { edgeMask, useSceneProgress } from "@/lib/use-scene-progress";
 
 const emit = defineEmits<{ seen: [] }>();
 const { t } = useI18n();
 const root = ref<HTMLElement | null>(null);
-const { progress, active, still, near } = useSceneProgress(root);
+const { progress, active, still, near, edges } = useSceneProgress(root);
+const pinMask = computed(() => edgeMask(still.value ? { top: true, bottom: true } : edges.value));
 
-/** 扇形 9 張、關係圖 6 人（名冊格位 [欄, 列]） */
-const FAN = [[1, 0], [0, 1], [3, 1], [2, 2], [1, 3], [0, 0], [3, 0], [2, 1], [1, 2]] as const;
+/** 扇形 9 張、關係圖 6 人（名冊格位 [欄, 列]；名冊 13 位只用前 13 格，其餘是填位） */
+const FAN = [[1, 0], [0, 1], [3, 1], [2, 2], [0, 3], [0, 0], [3, 0], [2, 1], [1, 2]] as const;
 const REL_NODES = [
   { c: 1, r: 0, x: 20, y: 31 }, { c: 0, r: 0, x: 52, y: 20 }, { c: 2, r: 0, x: 82, y: 37 },
   { c: 3, r: 0, x: 14, y: 80 }, { c: 1, r: 1, x: 50, y: 82 }, { c: 2, r: 1, x: 84, y: 85 },
@@ -77,7 +78,7 @@ const cell = (c: number, r: number) => ({ "--c": c, "--r": r });
 <template>
   <section id="play" ref="root" class="scn" :class="{ 'scn--still': still, 'scn--live': active }" :style="{ height }" data-landing-scene="play">
     <p class="sr-only">{{ t("landing.play.sr") }}</p>
-    <div class="pin" aria-hidden="true" :style="near ? { '--roster': 'url(/landing/p-roster-768.webp)' } : {}">
+    <div class="pin" aria-hidden="true" :style="{ ...(near ? { '--roster': 'url(/landing/p-roster-768.webp)' } : {}), ...pinMask }">
       <div class="ring">
         <i v-for="(r, i) in f.ring" :key="i" class="ring__card" :class="`ring__card--${i + 1}`" :style="{ ...artVars('p-cover', near), opacity: r.opacity, translate: `${px(r.x)} ${px(r.y)}` }" />
       </div>
@@ -110,7 +111,7 @@ const cell = (c: number, r: number) => ({ "--c": c, "--r": r });
       </div>
 
       <div class="map" :style="{ ...artVars('p-map', near), opacity: f.map.opacity, transform: `translateX(${f.map.x.toFixed(0)}px)` }">
-        <em v-for="(k, i) in ['a', 'b', 'c']" :key="k" class="map__pin" :class="[`map__pin--${k}`, { 'map__pin--on': i === 1 && f.map.picked }]" />
+        <em v-for="(k, i) in ['a', 'b', 'c']" :key="k" class="map__pin" :class="[`map__pin--${k}`, { 'map__pin--on': i === 0 && f.map.picked }]" />
         <span class="map__cap">{{ t("landing.play.mapCaption") }}</span>
       </div>
 
@@ -173,7 +174,7 @@ const cell = (c: number, r: number) => ({ "--c": c, "--r": r });
 }
 
 .glass-row { display: flex; flex-wrap: wrap; gap: 8px; }
-.glass-row > span { padding: 6px 12px; border-radius: 999px; background: var(--lp-glass); box-shadow: var(--lp-glass-edge); color: var(--lp-ink); font-size: 13px; font-weight: 600; }
+.glass-row > span { white-space: nowrap; padding: 6px 12px; border-radius: 999px; background: var(--lp-glass); box-shadow: var(--lp-glass-edge); color: var(--lp-ink); font-size: 13px; font-weight: 600; }
 .stat { position: absolute; z-index: 3; left: clamp(20px, 5cqw, 72px); top: 84px; opacity: 0; }
 .stat b { font-family: var(--lp-serif); font-size: 20px; margin-right: 6px; color: var(--lp-coral); }
 .fan { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; height: 60%; pointer-events: none; }
@@ -203,11 +204,12 @@ const cell = (c: number, r: number) => ({ "--c": c, "--r": r });
 .rel__cap { position: absolute; left: 4%; right: 4%; bottom: -52px; padding: 8px 12px; border-radius: 12px; text-align: center; font-size: 14px; line-height: 1.5; color: var(--lp-ink); background: var(--lp-glass); box-shadow: var(--lp-glass-edge); }
 
 .map {
-  position: absolute; z-index: 3; right: 5cqw; top: 16%; width: min(44cqw, 560px); aspect-ratio: 16 / 10; border-radius: 12px; overflow: hidden;
+  position: absolute; z-index: 3; right: 5cqw; top: 16%; width: min(44cqw, 560px); aspect-ratio: 16 / 9; border-radius: 12px; overflow: hidden;
   background: var(--art) center / cover no-repeat, var(--lp-cream-2); box-shadow: 0 0 0 3px #fff, var(--lp-soft);
 }
 .map__pin { position: absolute; width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: var(--lp-coral); box-shadow: 0 0 0 3px #fff, 0 0 14px var(--lp-coral); }
-.map__pin--a { left: 29%; top: 76%; } .map__pin--b { left: 72%; top: 36%; } .map__pin--c { left: 31%; top: 28%; }
+/* 白風空港／星光市集／翡翠浮空島（座標取自地圖；開場在白風空港，亮的是它） */
+.map__pin--a { left: 18%; top: 54%; } .map__pin--b { left: 60%; top: 31%; } .map__pin--c { left: 79%; top: 64%; }
 .map__pin--on { width: 22px; height: 22px; margin: -11px 0 0 -11px; background: var(--lp-honey); box-shadow: 0 0 0 4px #fff, 0 0 24px var(--lp-honey); }
 .map__cap { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); white-space: nowrap; padding: 4px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; color: var(--lp-ink); background: var(--lp-glass); box-shadow: var(--lp-glass-edge); }
 
@@ -252,12 +254,12 @@ const cell = (c: number, r: number) => ({ "--c": c, "--r": r });
   .cover { height: 40%; margin-top: -20%; }
   .hud { left: 16px; right: 16px; width: auto; bottom: 20px; }
   .stat { top: 66px; left: 12px; right: 12px; gap: 6px; } .glass-row > span { padding: 4px 10px; font-size: 12px; } .stat b { font-size: 15px; margin-right: 4px; }
-  /* 窄螢幕的年表改直向：一列一個年代，說明最多兩行 */
-  .hist { top: 150px; left: 12px; right: 12px; width: auto; transform: none; flex-direction: column; gap: 6px; }
-  .hist__line { display: none; }
-  .hist__node { flex-direction: row; align-items: flex-start; gap: 6px; width: auto; }
-  .hist__node u { flex: none; width: 10px; height: 10px; margin-top: 6px; }
-  .hist__node b { flex: none; font-size: 12px; }
+  /* 窄螢幕的年表改直向（UI/UX 12/11）：01→100 由上到下，左側一條細線加圓點，年代與一句說明各佔一行、說明最多兩行 */
+  .hist { top: 150px; left: 12px; right: 12px; width: auto; transform: none; flex-direction: column; gap: 8px; padding-left: 22px; }
+  .hist__line { left: 5px; right: auto; top: 8px; bottom: 8px; width: 2px; height: auto; background: linear-gradient(var(--lp-coral), rgba(224, 71, 106, .2)); transform-origin: top; transform: scaleY(var(--hl, 0)); }
+  .hist__node { align-items: flex-start; gap: 3px; width: auto; }
+  .hist__node u { position: absolute; left: -22px; top: 5px; width: 10px; height: 10px; }
+  .hist__node b { font-size: 12px; }
   .hist__node span { font-size: 12px; text-align: left; border-radius: 10px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .rel { left: 4cqw; right: 4cqw; width: auto; top: 14%; }
   .rel__node { width: 20%; }

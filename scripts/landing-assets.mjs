@@ -8,8 +8,8 @@
  * 品質由高往下試到檔案小於預算為止。原檔不進倉庫，只放轉好的圖；換一批新素材時
  * 用同樣的檔名放好再跑一次即可。找不到的原檔列出來並以非零結束，不會半套輸出。
  *
- * 每項可列多個來源，取第一個存在的（v8 新畫風優先，還沒交的暫用 v6）。
- * 人物名冊 p-roster 由 roster-01…16（各 432×576、去背）拼成 4×4 一張；不足 16 張時循環補位。
+ * 每項可列多個來源，取第一個存在的。素材目錄是 private/landing-assets（世界畫格與地圖在 codex/v8，其餘在 antigravity/v8）。
+ * 人物名冊 p-roster 由 roster-01…13（各 432×576、去背；PM 12/11 定 13 位）拼進 4×4 的前 13 格，其餘格循環補位、不上畫面。
  */
 import { mkdir, stat } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -19,17 +19,20 @@ import sharp from "sharp";
 const OUT = resolve(fileURLToPath(new URL("../web/public/landing", import.meta.url)));
 
 /** 名稱、原檔（相對素材目錄）、輸出寬度、每份預算（KB）、是否保留透明 */
+/** 名冊人數（PM 12/11：13 位）。改這裡要一併改創作場景的人物數 */
+export const ROSTER = 13;
+
 export const LANDING_ASSETS = [
-  { name: "hero-play", src: ["v8/hero-play.png"], widths: [864, 540], kb: 80 },
-  { name: "hero-create", src: ["v8/hero-create.png"], widths: [864, 540], kb: 80 },
-  { name: "p-cover", src: ["v8/p-cover.png"], widths: [864, 540], kb: 90 },
-  { name: "p-scene-1", src: ["v8/p-scene-1.png"], widths: [1344, 800], kb: 110 },
-  { name: "p-scene-2", src: ["v8/p-scene-2.png"], widths: [1344, 800], kb: 110 },
-  { name: "p-map", src: ["v8/p-map.png", "v6/p-map.png"], widths: [960, 640], kb: 100 },
+  { name: "hero-play", src: ["antigravity/v8/hero-play.png"], widths: [864, 540], kb: 80 },
+  { name: "hero-create", src: ["antigravity/v8/hero-create.png"], widths: [864, 540], kb: 80 },
+  { name: "p-cover", src: ["antigravity/v8/p-cover.png"], widths: [864, 540], kb: 90 },
+  { name: "p-scene-1", src: ["antigravity/v8/p-scene-1.png"], widths: [1344, 800], kb: 110 },
+  { name: "p-scene-2", src: ["antigravity/v8/p-scene-2.png"], widths: [1344, 800], kb: 110 },
+  { name: "p-map", src: ["codex/v8/p-map.png"], widths: [960, 640], kb: 100 },
   // 名冊只給小尺寸用（扇形、關係圖、人物牌，每格 192×256）；對話的大立繪用下面的單張
-  { name: "p-roster", roster: ["v8", "v6"], widths: [768], kb: 170, alpha: true },
-  ...Array.from({ length: 16 }, (_, i) => String(i + 1).padStart(2, "0")).map((n) => ({ name: `roster-${n}`, src: [`v8/roster-${n}.png`, `v8/roster-${String(((+n - 1) % 14) + 1).padStart(2, "0")}.png`, `v6/roster-${n}.png`], widths: [432], kb: 60, alpha: true })),
-  ...[1, 2, 3, 4, 5, 6].map((i) => ({ name: `world-${i}`, src: [`v8/world-${i}.png`, `v6/world-${i}.png`], widths: [1344, 800], kb: 75 })),
+  { name: "p-roster", roster: ["antigravity/v8"], widths: [768], kb: 170, alpha: true },
+  ...Array.from({ length: ROSTER }, (_, i) => String(i + 1).padStart(2, "0")).map((n) => ({ name: `roster-${n}`, src: [`antigravity/v8/roster-${n}.png`], widths: [432], kb: 60, alpha: true })),
+  ...[1, 2, 3, 4, 5, 6].map((i) => ({ name: `world-${i}`, src: [`codex/v8/world-${i}.png`], widths: [1344, 800], kb: 75 })),
 ];
 
 const exists = (path) => stat(path).then(() => true, () => false);
@@ -43,7 +46,7 @@ async function firstOf(root, list) {
 async function rosterSheet(root, dirs) {
   for (const dir of dirs) {
     const files = [];
-    for (let i = 1; i <= 16; i++) {
+    for (let i = 1; i <= ROSTER; i++) {
       const path = join(root, dir, `roster-${String(i).padStart(2, "0")}.png`);
       if (await exists(path)) files.push(path);
     }
