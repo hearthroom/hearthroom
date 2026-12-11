@@ -38,9 +38,10 @@ const adultTagNamesLower = () => [...new Set(adultTagNames().map((name) => name.
 
 /**
  * 介紹頁的資格（除了「在榜、公開、不是測試作者、託管作品可列」這組榜單本身的條件）：
- * 全年齡、沒有成人類型標籤、封面沒有敏感標記、沒有未結的檢舉、沒有未結的處置案、沒有被後台排除。
+ * 全年齡且沒有分級描述（情節標示）、沒有成人類型標籤、封面沒有敏感標記、沒有未結的檢舉、沒有未結的處置案、沒有被後台排除。
  */
 const LANDING_ELIGIBLE = `c.rating = 'G'
+ AND (c.rating_descriptors IS NULL OR c.rating_descriptors IN ('', '[]'))
  AND NOT EXISTS (SELECT 1 FROM json_each(c.tags) t WHERE lower(trim(t.value)) IN (SELECT value FROM json_each(?)))
  AND NOT EXISTS (SELECT 1 FROM card_numbers n WHERE n.num = c.id AND (n.cover_author_sensitive = 1 OR n.cover_review_sensitive = 1))
  AND NOT EXISTS (SELECT 1 FROM card_report_groups g WHERE g.card_id = c.id AND g.closed_at IS NULL)

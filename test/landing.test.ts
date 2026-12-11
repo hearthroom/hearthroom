@@ -60,13 +60,15 @@ beforeEach(async () => {
 });
 afterEach(restoreUpstream);
 
-it("shows only all-ages board cards without adult tags, flagged covers, open reports, open cases or exclusions", async () => {
+it("shows only all-ages board cards without rating descriptors, adult tags, flagged covers, open reports, open cases or exclusions", async () => {
   await twelveGood();
   await seed("pg12", { heat: 500, rating: "PG12" });
   await seed("unrated", { heat: 500, rating: null });
   await seed("adult", { heat: 500, rating: "R" });
   await seed("r18g-tag", { heat: 500, tags: ["SFW", "R18G"] });
   await seed("hardcore-tag", { heat: 500, tags: ["重口味"] });
+  const described = await seed("g-with-descriptors", { heat: 500 });
+  await env.DB.prepare(`UPDATE cards SET rating_descriptors='["violence"]' WHERE id=?`).bind(described).run();
   const cover = await seed("flagged-cover", { heat: 500 });
   await env.DB.prepare("UPDATE card_numbers SET cover_review_sensitive=1 WHERE num=?").bind(cover).run();
   const reported = await seed("reported", { heat: 500 });
