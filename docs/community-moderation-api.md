@@ -42,7 +42,7 @@ Every write takes `operationId`, a string matching `^[a-zA-Z0-9-]{16,80}$` (a UU
 
 Cards' comments and blog post comments are in one queue. Your own comments never appear in it, and comments on adult-rated cards are hidden from reviewers without age verification.
 
-Comments are published first and reviewed afterwards. A comment that matches a rule (keyword, links, recent removal), reaches the report threshold, or is flagged by the AI stays public; it only gets a `holdReason` and appears in the `held` (pending) tab. `release` clears that reason. Only `remove` takes a comment down, and a comment nobody handles stays public.
+Matches for general keywords, contact details, and existing rules stay public and enter the pending queue. Advertising keyword matches enter the same queue in `held` status. Until approved, they are visible only to the author and eligible reviewers. Approving clears the reason and publishes an advertising hold. Three advertising matches in a rolling 24-hour window mute the account's comments for seven days. An approved match drops out of that window's count.
 
 The recent removal rule applies after a human violation removal brings the account to at least 3 such removals within 30 days. New comments enter the pending tab for 7 days from each qualifying removal. Reports can flag the reported comment itself. System batch removals and reports are excluded from the account's removal count. Expiry applies to future comments.
 
@@ -54,10 +54,10 @@ The recent removal rule applies after a human violation removal brings the accou
 { total: number, items: {
     id: string,
     target: { kind: "card", id, title, cardNumber: number|null } | { kind: "post", id, title, column, slug },
-    author: { handle, displayName },
+    author: { handle, displayName, mutedUntil: number|null|false },
     content: string,
-    status: "visible"|"removed",
-    holdReason: "keyword"|"new_account_link"|"too_many_links"|"recent_removal"|"reports"|"ai"|null,
+    status: "visible"|"held"|"removed",
+    holdReason: "keyword"|"advertising_keyword"|"contact_info"|"new_account_link"|"too_many_links"|"recent_removal"|"reports"|"ai"|null,
     reports: { total: number, byReason: Record<string, number> },
     createdAt: number, moderatedAt: number|null,
     moderationReason: string|null,   // the removal reason, or the AI's flag reason while pending
@@ -65,13 +65,13 @@ The recent removal rule applies after a human violation removal brings the accou
   }[] }
 ```
 
-`held` is visible comments with a `holdReason`, newest first; `reported` is visible comments without a `holdReason` that have open reports, most reports first; `removed` is most recently removed first.
+`held` lists flagged public comments and advertising holds, newest first. `reported` lists public comments with open reports and no flag, most reports first. `removed` lists the most recently removed comments first. A mute expiry is in milliseconds. `false` means inactive and `null` means permanent.
 
 ### `GET /v1/moderation/comments/stats`
 
 ```ts
 { held, openReports, removed7d: number, medianHandleMs7d: number|null,
-  holdReasons7d: Record<"keyword"|"new_account_link"|"too_many_links"|"recent_removal"|"reports"|"ai", number>,
+  holdReasons7d: Record<"keyword"|"advertising_keyword"|"contact_info"|"new_account_link"|"too_many_links"|"recent_removal"|"reports"|"ai", number>,
   holdRate7d: number|null, reports7d: number }
 ```
 
@@ -79,12 +79,12 @@ The recent removal rule applies after a human violation removal brings the accou
 
 ### `POST /v1/moderation/comments/:id/decision`
 
-Body: `{ action: "release"|"remove"|"dismiss"|"flag", reason?: string, operationId }`. Response: `{ id, status: "visible"|"removed" }`.
+Body is `{ action: "release"|"remove"|"dismiss"|"flag", reason?: string, operationId }`. Response is `{ id, status: "visible"|"held"|"removed" }`.
 
 | action | Who | Effect | `reason` |
 |---|---|---|---|
-| `release` | human, AI | clears a pending comment's `holdReason` and closes its open reports; 409 on a comment that is not pending | optional |
-| `remove` | human | visible comment becomes removed; the author is notified with the reason | required |
+| `release` | human, AI | clears the flag, closes open reports, and publishes an advertising hold | optional |
+| `remove` | human | removes a public or held comment and notifies its author with the reason | required |
 | `dismiss` | human | closes the open reports; a comment pending because of reports also loses that `holdReason` | required |
 | `flag` | AI only | a visible comment without a `holdReason` gets hold reason `ai` and stays public; on a comment that is already pending or removed it only records the AI's opinion and changes nothing else | required |
 
@@ -108,7 +108,7 @@ All of these return 403 `agent_not_allowed` for the AI account. Each takes `oper
 - `POST /v1/moderation/members/:handle/comment-bulk-remove` takes `{ days: 7|30|null, reason, operationId }`. It recomputes the scope and commits the mute, removals, report resolutions, reply counts, per-comment and batch audit entries, and one summary notification in one transaction. Returns `{ removed, until }`. The same operation ID for the same reviewer and target returns the original result. An empty scope gives 409 `comment_bulk_empty`. Both methods require a human reviewer, reject self-targeting, and require age verification if any affected comment is on a restricted target.
 - `PUT /v1/moderation/members/:handle/comment-mute`: body `{ days: 7|30|null, reason, operationId }` (`null` is permanent). Returns `{ until: number|null }`. Unknown handle gives 404 `community_member_missing`.
 - `DELETE /v1/moderation/members/:handle/comment-mute`: body `{ reason, operationId }`. Returns 204.
-- `GET /v1/moderation/comment-keywords` returns `{ items: { id, pattern, createdAt }[] }`. `POST` takes `{ pattern, operationId }` (1 to 100 characters) and `DELETE /v1/moderation/comment-keywords/:id` takes `{ operationId }`. Both return the updated list.
+- `GET /v1/moderation/comment-keywords` returns `{ items: { id, pattern, category, createdAt }[] }`. `POST` takes `{ pattern, category?, operationId }` with a 1–100 character pattern. Category defaults to `general` and can be `advertising`. Adding a pattern that already belongs to the other category gives 409 `comment_keyword_category_conflict`. Delete the existing pattern before adding it under the new category. `DELETE /v1/moderation/comment-keywords/:id` takes `{ operationId }`. Both writes return the updated list.
 - `GET /v1/moderation/settings` returns `{ settings, canEdit }` for any reviewer. `PUT` takes `{ settings: <partial>, operationId }` and needs a human community admin (403 `community_admin_required` otherwise).
 - The removal rule uses `commentRemovalThreshold` (1–100), `commentRemovalWindowDays` (1–365), and `commentRemovalReviewDays` (1–365). All three must be configured for the rule to apply.
 

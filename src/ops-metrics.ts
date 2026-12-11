@@ -154,9 +154,9 @@ const METRICS = {
   },
   comment_moderation: {
     name: "hearthroom_comment_moderation_total",
-    help: "Comment moderation: flags (rules, report threshold, AI; comments stay public), releases, removals, mutes, reports, keyword and settings changes.",
+    help: "Comment moderation: flags, advertising holds, releases, removals, manual and automatic mutes, reports, keyword and settings changes.",
     label: "action",
-    operations: ["release", "remove", "bulk_remove", "mute", "unmute", "report", "flag", "dismiss", "keyword", "settings"],
+    operations: ["release", "remove", "bulk_remove", "mute", "unmute", "report", "flag", "dismiss", "keyword", "settings", "hide_advertising", "auto_mute"],
     outcomes: ["success", "denied", "error"],
   },
   comment_bulk_removed: {

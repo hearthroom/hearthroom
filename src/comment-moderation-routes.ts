@@ -1,10 +1,13 @@
 import { Hono, type Context } from "hono";
 import { previewCommentBulkRemoval, removeMemberComments } from "./comment-bulk-removal";
+import { commentCard } from "./comments";
+import { queuePush } from "./community/push";
 import { memberByHandle } from "./members";
 import { readSettings, writeSettings, type CommunitySettings } from "./community-settings";
 import { addKeyword, clearMute, conflictOnDuplicate, decide, FLAG_REASONS, listKeywords, moderationQueue, moderationStats, removeKeyword, setMute, type Decision, type FlagReason } from "./comment-moderation";
 import { operationOf } from "./moderation";
 import { bumpOp } from "./ops-metrics";
+import { flushRewardEvents } from "./reward-events";
 import { communityAdmin, humanOnly, staff } from "./staff";
 import { HttpError, type Env } from "./types";
 
@@ -79,7 +82,23 @@ commentModerationRoutes.post("/v1/moderation/comments/:id/decision", async (c) =
   if (s.agent && action !== "release" && action !== "flag") throw new HttpError(403, "agent_not_allowed");
   if (!s.agent && action === "flag") throw new HttpError(400, "invalid_arguments");
   const reason = action === "release" ? reasonOf(b.reason) : requiredReason(b.reason);
-  return c.json(await decide(c.env.DB, { commentId: c.req.param("id"), actorId: s.member.id, actorKind: s.kind, action, reason, operationId: operationOf(b.operationId), now: Date.now() }));
+  const now = Date.now();
+  const result = await decide(c.env.DB, {
+    commentId: c.req.param("id"), actorId: s.member.id, actorKind: s.kind, action, reason, operationId: operationOf(b.operationId), now,
+    async canRewardCard(cardId) {
+      try {
+        return (await commentCard(c.env, cardId)).rewardEligible === true;
+      } catch (error) {
+        if (!(error instanceof HttpError && error.status === 404)) await bumpOp(c.env.DB, "reward_events", "comment_posted", "error");
+        return false;
+      }
+    },
+  });
+  if (result.published) {
+    queuePush(c);
+    c.executionCtx.waitUntil(flushRewardEvents(c.env, now).catch(() => undefined));
+  }
+  return c.json({ id: result.id, status: result.status });
 });
 
 const bulkRemovalPath = "/v1/moderation/members/:handle/comment-bulk-remove";
@@ -133,7 +152,7 @@ commentModerationRoutes.post("/v1/moderation/comment-keywords", async (c) => {
   const s = await staff(c);
   humanOnly(s.agent);
   const b = await bodyOf(c);
-  await addKeyword(c.env.DB, { pattern: b.pattern, actorId: s.member.id, operationId: operationOf(b.operationId), now: Date.now() });
+  await addKeyword(c.env.DB, { pattern: b.pattern, category: b.category, actorId: s.member.id, operationId: operationOf(b.operationId), now: Date.now() });
   return c.json({ items: await listKeywords(c.env.DB) });
 });
 commentModerationRoutes.delete("/v1/moderation/comment-keywords/:id", async (c) => {

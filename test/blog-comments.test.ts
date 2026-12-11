@@ -138,7 +138,7 @@ describe("文章留言", () => {
 
   it("命中關鍵詞的文章留言照常公開、進待審，佇列標出文章；被回覆的人立刻收到指向文章的通知", async () => {
     const root = await say("fan", "頂層");
-    await env.DB.prepare("INSERT INTO comment_keywords VALUES ('k1','違禁','test',1)").run();
+    await env.DB.prepare("INSERT INTO comment_keywords (id, pattern, created_by, created_at) VALUES ('k1','違禁','test',1)").run();
     const flagged = await json(await post("other", { content: "違禁回覆", rootId: root, parentId: root }));
     expect(flagged.status).toBe("visible");
     const queue = await json(await send("/v1/moderation/comments?tab=held", "mod"));
@@ -151,7 +151,7 @@ describe("文章留言", () => {
 
   it("待審的文章留言算進其他審核人的徽章數，自己的不算", async () => {
     const summary = async (token: string) => (await json(await send("/v1/moderation/summary", token))).comments;
-    await env.DB.prepare("INSERT INTO comment_keywords VALUES ('k1','違禁','test',1)").run();
+    await env.DB.prepare("INSERT INTO comment_keywords (id, pattern, created_by, created_at) VALUES ('k1','違禁','test',1)").run();
     expect((await json(await post("fan", { content: "違禁一" }))).status).toBe("visible");
     expect(await summary("mod")).toBe(1);
     expect((await json(await post("mod", { content: "違禁二" }))).status).toBe("visible");

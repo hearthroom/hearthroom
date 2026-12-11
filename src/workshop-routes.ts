@@ -165,7 +165,7 @@ workshopRoutes.post("/v1/workshops/:id/comments", async (c) => {
     now: Date.now(),
   });
   queuePush(c);
-  return c.json(created, 201, { "Cache-Control": "private, no-store" });
+  return c.json({ commentId: created.commentId, status: created.status }, 201, { "Cache-Control": "private, no-store" });
 });
 
 workshopRoutes.get("/v1/me/workshops", async (c) => {

@@ -8,7 +8,7 @@
  *   - 兩層：頂層留言與其回覆。回覆可以回頂層、也可以回同一串裡的另一則回覆（顯示成 @對方）。
  *   - 內容 1–500 字；每個成員一分鐘最多 6 則（429 comment_rate_limited）。
  *   - 刪除：留言者本人、這張卡的作者、站方審核人。軟刪；刪頂層連同底下的回覆一起消失。
- *   - 審核：status = visible／removed（被移除，頂層有回覆時留佔位）／deleted（刪除）。命中風險規則照常公開，只記 hold_reason 進待審。
+ *   - 審核：一般標記仍公開，廣告詞為 held。移除後有回覆的頂層留言留佔位。
  *   - 讚：一人一則一票，重複按不重複算。
  *   - 納管作品依目前 reachable；未納管舊卡維持 approved 規則。
  *
@@ -18,7 +18,7 @@
 import type { ProviderId } from "./providers";
 import { auditStmtIfChanged } from "./audit";
 import { officialSql } from "./blog";
-import { holdReason, mutedUntil } from "./comment-moderation";
+import { autoMuteAdvertising, holdReason, mutedUntil } from "./comment-moderation";
 import { readSettings } from "./community-settings";
 import { bumpOp } from "./ops-metrics";
 import { HttpError,type Env } from "./types";
@@ -121,14 +121,18 @@ function view(r: Row, viewer: Viewer, authorMemberId: string | null, post: boole
     /** 留言者給這張卡的星數（card_scores）；沒評過是 null */
     score: removed ? null : r.score ?? null,
     canDelete: !removed && (mine || (!post && (viewer.moderator || (!!viewer.memberId && viewer.memberId === authorMemberId)))),
-    ...(card && { isPinned: !removed && r.pinned_at != null, canPin: !removed && !r.root_id && !r.parent_id && !!viewer.memberId && viewer.memberId === authorMemberId }),
+    ...(card && { isPinned: !removed && r.pinned_at != null, canPin: r.status === "visible" && !r.root_id && !r.parent_id && !!viewer.memberId && viewer.memberId === authorMemberId }),
     /** 文章留言：留言者有寫作權限（官方） */
     ...(post && { official: !removed && r.official === 1 }),
   };
 }
 export type CommentView = ReturnType<typeof view> & { replies?: ReturnType<typeof view>[] };
 
-const selectFor = (t: CommentTarget) => `SELECT c.id, c.card_id, c.member_id, c.parent_id, c.root_id, c.content, c.reply_to_name, c.like_count, c.reply_count, c.created_at, c.status, c.pinned_at,
+const selectFor = (t: CommentTarget) => `SELECT c.id, c.card_id, c.member_id, c.parent_id, c.root_id, c.content, c.reply_to_name, c.like_count,
+  c.reply_count + CASE WHEN c.root_id IS NULL THEN (
+    SELECT COUNT(*) FROM comments own WHERE own.root_id = c.id AND own.member_id = ?1 AND own.status = 'held' AND own.deleted_at IS NULL
+  ) ELSE 0 END AS reply_count,
+  c.created_at, c.status, c.pinned_at,
   m.handle, m.display_name, m.avatar_url,
   EXISTS (SELECT 1 FROM comment_likes l WHERE l.comment_id = c.id AND l.member_id = ?1) AS liked,
   ${
@@ -140,9 +144,10 @@ const selectFor = (t: CommentTarget) => `SELECT c.id, c.card_id, c.member_id, c.
   }
   FROM comments c JOIN members m ON m.id = c.member_id`;
 
-/** 看得到的留言：公開的（被標記待審的也是）；頂層被移除但還有回覆時留佔位。 */
+/** 未公開留言只回傳給留言者本人。?1 在留言查詢中是登入會員。 */
 const SHOWN = "(c.deleted_at IS NULL AND c.status = 'visible')";
-const TOP_SHOWN = "((c.deleted_at IS NULL AND c.status = 'visible') OR (c.status = 'removed' AND c.reply_count > 0))";
+const VIEWABLE = "(c.deleted_at IS NULL AND (c.status = 'visible' OR (c.status = 'held' AND c.member_id = ?1)))";
+const TOP_SHOWN = `(${VIEWABLE} OR (c.status = 'removed' AND c.reply_count > 0))`;
 
 export async function listTop(
   db: D1Database, target: CommentTarget, viewer: Viewer, page: number, sort: CommentSort = "new",
@@ -168,7 +173,7 @@ export async function listTop(
   const excluded = target.kind === "card" ? "c.pinned_at IS NULL" : "c.id <> ?5";
   const isRoleCreator = !!viewer.memberId && viewer.memberId === author;
   const [count, tops] = await db.batch<Row & { n: number }>([
-    db.prepare(`SELECT COUNT(*) AS n FROM comments WHERE ${col} = ? AND root_id IS NULL AND ((deleted_at IS NULL AND status = 'visible') OR (status = 'removed' AND reply_count > 0))`).bind(id),
+    db.prepare(`SELECT COUNT(*) AS n FROM comments c WHERE c.${col} = ?2 AND c.root_id IS NULL AND ${TOP_SHOWN}`).bind(me, id),
     db.prepare(`${SELECT} WHERE c.${col} = ?2 AND c.root_id IS NULL AND ${TOP_SHOWN} AND ${excluded} ORDER BY ${ORDER[sort]} LIMIT ?3 OFFSET ?4`)
       .bind(me, id, COMMENT_PAGE_SIZE - (p === 1 ? shift : 0), Math.max(0, (p - 1) * COMMENT_PAGE_SIZE - shift), ...(target.kind === "card" ? [] : [pin?.id ?? ""])),
     ...(target.kind === "card" && isRoleCreator && viewer.memberId
@@ -183,7 +188,7 @@ export async function listTop(
   if (withReplies.length) {
     const holes = withReplies.map((_, i) => `?${i + 2}`).join(",");
     const replies = await db
-      .prepare(`${SELECT} WHERE c.root_id IN (${holes}) AND ${SHOWN} ORDER BY c.like_count DESC, c.created_at ASC, c.id ASC`)
+      .prepare(`${SELECT} WHERE c.root_id IN (${holes}) AND ${VIEWABLE} ORDER BY c.like_count DESC, c.created_at ASC, c.id ASC`)
       .bind(me, ...withReplies)
       .all<Row>();
     for (const c of comments) {
@@ -208,8 +213,8 @@ export async function listReplies(db: D1Database, target: CommentTarget, rootId:
   const { col, id } = targetOf(target);
   const offset = (Math.max(1, page) - 1) * COMMENT_PAGE_SIZE;
   const [count, rows] = await db.batch<Row & { n: number }>([
-    db.prepare(`SELECT COUNT(*) AS n FROM comments WHERE ${col} = ? AND root_id = ? AND deleted_at IS NULL AND status = 'visible'`).bind(id, rootId),
-    db.prepare(`${selectFor(target)} WHERE c.${col} = ?2 AND c.root_id = ?3 AND ${SHOWN} ORDER BY c.created_at ASC, c.id ASC LIMIT ?4 OFFSET ?5`)
+    db.prepare(`SELECT COUNT(*) AS n FROM comments c WHERE c.${col} = ?2 AND c.root_id = ?3 AND ${VIEWABLE}`).bind(viewer.memberId ?? "", id, rootId),
+    db.prepare(`${selectFor(target)} WHERE c.${col} = ?2 AND c.root_id = ?3 AND ${VIEWABLE} ORDER BY c.created_at ASC, c.id ASC LIMIT ?4 OFFSET ?5`)
       .bind(viewer.memberId ?? "", id, rootId, COMMENT_PAGE_SIZE, offset),
   ]);
   return { total: (count!.results[0] as { n: number }).n, replies: (rows!.results as Row[]).map((r) => view(r, viewer, author, target.kind === "post", target.kind === "card")) };
@@ -224,7 +229,7 @@ export async function countTop(db: D1Database, target: CommentTarget): Promise<n
 export async function postComment(
   db: D1Database,
   input: { target: CommentTarget; memberId: string; content: unknown; parentId?: unknown; rootId?: unknown; now: number },
-): Promise<{ commentId: string; status: "visible" }> {
+): Promise<{ commentId: string; status: "visible"; published: boolean }> {
   const { target } = input;
   const rawRoot = typeof input.rootId === "string" ? input.rootId : "";
   const rawParent = typeof input.parentId === "string" ? input.parentId : "";
@@ -268,8 +273,9 @@ export async function postComment(
     }
 
     const id = crypto.randomUUID();
-    // 先發布、後審核：命中規則只記原因進待審，留言照常公開（comment-moderation.ts）。
     const reason = await holdReason(db, { memberId: input.memberId, content, now: input.now }, await readSettings(db));
+    const published = reason !== "advertising_keyword";
+    const status = published ? "visible" : "held";
     const postId = target.kind === "post" ? target.post.id : null;
     const workshopId = target.kind === "workshop" ? target.workshop.id : null;
     const writes = [
@@ -277,10 +283,11 @@ export async function postComment(
         `INSERT INTO comments (id, card_id, post_id, workshop_id, member_id, parent_id, root_id, content, reply_to_name, created_at, status, hold_reason)
          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12 WHERE (?3 IS NULL OR EXISTS (SELECT 1 FROM blog_posts WHERE id = ?3 AND comments_closed = 0))
            AND NOT EXISTS (SELECT 1 FROM comment_mutes WHERE member_id = ?5 AND (until IS NULL OR until > ?10))`,
-      ).bind(id, target.kind === "card" ? target.card.id : 0, postId, workshopId, input.memberId, parentId, rootId, content, replyToName, input.now, "visible", reason),
+      ).bind(id, target.kind === "card" ? target.card.id : 0, postId, workshopId, input.memberId, parentId, rootId, content, replyToName, input.now, status, reason),
     ];
-    if (rootId) writes.push(db.prepare("UPDATE comments SET reply_count = reply_count + 1 WHERE id = ? AND changes() > 0").bind(rootId));
-    if (reason) writes.push(auditStmtIfChanged(db, { subjectKind: "comment", subjectId: id, actorMemberId: null, actorKind: "system", action: "flag", reason, after: { status: "visible", holdReason: reason }, operationId: `hold:${id}`, now: input.now }));
+    if (reason) writes.push(auditStmtIfChanged(db, { subjectKind: "comment", subjectId: id, actorMemberId: null, actorKind: "system", action: "flag", reason, after: { status, holdReason: reason }, operationId: `hold:${id}`, now: input.now }));
+    if (published && rootId) writes.push(db.prepare("UPDATE comments SET reply_count = reply_count + 1 WHERE id = ? AND EXISTS (SELECT 1 FROM comments WHERE id = ?)").bind(rootId, id));
+    if (!published) writes.push(...autoMuteAdvertising(db, { memberId: input.memberId, commentId: id, now: input.now }));
     const results = await db.batch(writes);
     if (!results[0].meta.changes) {
       const currentMute = await mutedUntil(db, input.memberId, input.now);
@@ -289,8 +296,12 @@ export async function postComment(
     }
     await bumpOp(db, "comment_removal_review", reason === "recent_removal" ? "recent_removals" : "none", "success");
     if (reason) await bumpOp(db, "comment_moderation", "flag", "success");
+    if (!published) {
+      await bumpOp(db, "comment_moderation", "hide_advertising", "success");
+      if (results.at(-1)?.meta.changes) await bumpOp(db, "comment_moderation", "auto_mute", "success");
+    }
     if (isWorkshop) await bumpOp(db, "workshop_comment", wsAction, "success");
-    return { commentId: id, status: "visible" };
+    return { commentId: id, status: "visible", published };
   } catch (err) {
     if (isWorkshop) {
       await bumpOp(db, "workshop_comment", wsAction, err instanceof HttpError && err.status < 500 ? "rejected" : "error");
@@ -299,7 +310,7 @@ export async function postComment(
   }
 }
 
-export async function deleteComment(db: D1Database, commentId: string, viewer: Viewer, now: number): Promise<void> {
+export async function deleteComment(db: D1Database, commentId: string, viewer: Viewer, now: number) {
   const row = await db
     .prepare(
       `SELECT c.id, c.member_id, c.root_id, c.status, c.post_id, c.workshop_id,
@@ -327,6 +338,7 @@ export async function deleteComment(db: D1Database, commentId: string, viewer: V
     }>();
   if (!row) throw new HttpError(404, "comment not found");
   const isOwner = viewer.memberId === row.member_id;
+  if (row.status === "held" && !isOwner) throw new HttpError(404, "comment not found");
   // 文章留言只有本人能刪；職員要拿掉別人的留言走審核移除（有理由、有通知）。
   if (row.post_id && !isOwner) throw new HttpError(403, "not allowed to delete this comment");
   let isAuthor = false;
@@ -351,15 +363,22 @@ export async function deleteComment(db: D1Database, commentId: string, viewer: V
   if (!viewer.moderator && !isOwner && !isAuthor) throw new HttpError(403, "not allowed to delete this comment");
   const targetKind = row.post_id ? "post" : row.workshop_id ? "workshop" : "card";
   const writes = [
-    db.prepare("UPDATE comment_reports SET resolved_at = ?1, resolution = 'deleted', resolved_by = ?2 WHERE target_kind = ?4 AND resolved_at IS NULL AND comment_id IN (SELECT id FROM comments WHERE id = ?3 OR root_id = ?3)").bind(now, viewer.memberId, row.id, targetKind),
-    db.prepare("UPDATE comments SET deleted_at = ?1, status = 'deleted' WHERE (id = ?2 OR root_id = ?2) AND deleted_at IS NULL").bind(now, row.id),
+    db.prepare(`UPDATE comment_reports SET resolved_at = ?1, resolution = 'deleted', resolved_by = ?2
+      WHERE target_kind = ?4 AND resolved_at IS NULL AND comment_id IN (SELECT id FROM comments WHERE id = ?3 OR root_id = ?3)
+        AND EXISTS (SELECT 1 FROM comments WHERE id = ?3 AND status = ?5 AND deleted_at IS NULL)`)
+      .bind(now, viewer.memberId, row.id, targetKind, row.status),
+    db.prepare(`WITH matched AS MATERIALIZED (SELECT id FROM comments WHERE id = ?2 AND status = ?3 AND deleted_at IS NULL)
+        UPDATE comments SET deleted_at = ?1, status = 'deleted'
+        WHERE (id = ?2 OR root_id = ?2) AND deleted_at IS NULL AND EXISTS (SELECT 1 FROM matched)`)
+      .bind(now, row.id, row.status),
   ];
   if (!isOwner) {
     writes.push(auditStmtIfChanged(db, { subjectKind: "comment", subjectId: row.id, actorMemberId: viewer.memberId, actorKind: "human", action: viewer.moderator ? "delete_by_moderator" : "delete_by_author", before: { status: row.status }, after: { status: "deleted" }, operationId: `delete:${row.id}`, now }));
   }
   if (row.root_id && row.status === "visible") writes.push(db.prepare("UPDATE comments SET reply_count = MAX(0, reply_count - 1) WHERE id = ? AND changes() > 0").bind(row.root_id));
   const results = await db.batch(writes);
-  if (!results[1].meta.changes && !isOwner) throw new HttpError(409, "comment already deleted");
+  if (!results[1].meta.changes) throw new HttpError(409, "comment_changed");
+  return row.status === "visible" && targetKind === "card" ? { memberId: row.member_id, cardId: row.card_id } : null;
 }
 
 /** 讚／收回讚。重複按不重複算：計數只在那一票真的新增或真的刪掉時才動。 */

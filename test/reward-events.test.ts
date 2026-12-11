@@ -265,7 +265,7 @@ describe("被標記待審的留言", () => {
   it("發表時就報（先發布、後審核）；放行不再報第二次；移除另報一筆", async () => {
     await makeMember(20001); await makeMember(20002); await makeReviewer(30001);
     await harborCard("200001", "role-1", 20002);
-    await env.DB.prepare("INSERT INTO comment_keywords VALUES ('k1','違禁','test',1)").run();
+    await env.DB.prepare("INSERT INTO comment_keywords (id, pattern, created_by, created_at) VALUES ('k1','違禁','test',1)").run();
     const created = await json(await SELF.fetch("https://c.test/v1/cards/200001/comments", { method: "POST", headers: { ...bearer("fan"), "Content-Type": "application/json" }, body: JSON.stringify({ content: "違禁的留言" }) }));
     expect(created.status).toBe("visible");
     const posted = (await outbox()).filter((r) => r.type === "comment_posted");

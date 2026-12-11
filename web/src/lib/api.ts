@@ -158,6 +158,7 @@ const SITE_CODE_KEY: Record<string, string> = {
   // 留言審核（/v1/moderation 底下的留言佇列、禁言、關鍵詞、運營設定）
   moderation_reason_required: "moderation.error.moderation_reason_required",
   moderation_conflict: "moderation.error.moderation_conflict",
+  comment_changed: "moderation.comments.conflict",
   moderation_self_review: "moderation.error.moderation_self_review",
   agent_not_allowed: "moderation.error.agent_not_allowed",
   community_admin_required: "moderation.settings.readOnly",
@@ -1370,16 +1371,16 @@ export async function reportComment(commentId: string, body: { reason: ReportRea
 
 // ---- 留言審核：審核人（含 AI 審核帳號）處理留言；權限由服務端判 ----------------------
 
-/** held＝待審：公開、被規則／檢舉／AI 標記的留言；放行清掉標記，移除才撤下。 */
+/** 待審包含公開標記與未公開廣告詞。 */
 export type CommentQueueTab = "held" | "reported" | "removed";
 /** 待審的原因（comment-moderation.ts 的 FLAG_REASONS） */
-export const COMMENT_FLAG_REASONS = ["keyword", "new_account_link", "too_many_links", "recent_removal", "reports", "ai"] as const;
+export const COMMENT_FLAG_REASONS = ["keyword", "advertising_keyword", "contact_info", "new_account_link", "too_many_links", "recent_removal", "reports", "ai"] as const;
 export type CommentFlagReason = (typeof COMMENT_FLAG_REASONS)[number];
 export interface QueuedComment {
   id: string;
   /** 卡片底下的留言，或部落格文章底下的留言（文章連到短網址 /blog/p/<id>）。 */
   target: { kind: "card"; id: string; title: string; cardNumber: number | null } | { kind: "post"; id: string; title: string; column: string; slug: string };
-  author: { handle: string; displayName: string };
+  author: { handle: string; displayName: string; mutedUntil?: number | null | false };
   content: string;
   status: string;
   holdReason: string | null;
@@ -1393,7 +1394,8 @@ export interface QueuedComment {
 export interface CommentStats { held: number; openReports: number; removed7d: number; medianHandleMs7d: number | null; holdReasons7d: Record<string, number>; holdRate7d: number | null; reports7d: number }
 /** 沒設（null）＝那條規則不啟用。 */
 export interface CommentSettings { commentNewAccountDays: number | null; commentMaxLinks: number | null; commentReportFoldThreshold: number | null }
-export interface CommentKeyword { id: string; pattern: string; createdAt: number }
+export type CommentKeywordCategory = "general" | "advertising";
+export interface CommentKeyword { id: string; pattern: string; createdAt: number; category?: CommentKeywordCategory }
 
 async function staffRequest<T>(path: string, token: string, method = "GET", body?: unknown): Promise<T> {
   const res = await fetch(`${COMMUNITY_API}/moderation${path}`, {
@@ -1421,8 +1423,8 @@ export const bulkRemoveMemberComments = (handle: string, body: { days: 7 | 30 | 
 export const unmuteMember = (handle: string, body: { reason: string; operationId: string }, token: string) =>
   staffRequest<void>(`/members/${encodeURIComponent(handle)}/comment-mute`, token, "DELETE", body);
 export const fetchKeywords = (token: string) => staffRequest<{ items: CommentKeyword[] }>("/comment-keywords", token);
-export const addKeyword = (pattern: string, operationId: string, token: string) =>
-  staffRequest<{ items: CommentKeyword[] }>("/comment-keywords", token, "POST", { pattern, operationId });
+export const addKeyword = (pattern: string, category: CommentKeywordCategory, operationId: string, token: string) =>
+  staffRequest<{ items: CommentKeyword[] }>("/comment-keywords", token, "POST", { pattern, category, operationId });
 export const removeKeyword = (id: string, operationId: string, token: string) =>
   staffRequest<{ items: CommentKeyword[] }>(`/comment-keywords/${encodeURIComponent(id)}`, token, "DELETE", { operationId });
 export const fetchSettings = (token: string) => staffRequest<{ settings: CommentSettings; canEdit: boolean }>("/settings", token);

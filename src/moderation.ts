@@ -8,6 +8,7 @@ import { correctRating, floorForCard } from './rating-correction';
 import { badgeCollection } from './community/badges';
 import { quotaForMember, PACK_MAX } from './quota';
 import { auditStmt } from './audit';
+import { FLAGGED } from './comment-moderation';
 import { bumpOp } from './ops-metrics';
 import { pickLocale, HttpError, type Env, type Localized } from './types';
 import { communityAdmin } from './staff';
@@ -81,7 +82,7 @@ export async function reviewSummary(db:D1Database,member:{id:string},isAdmin=fal
  LEFT JOIN cards k ON k.id=c.card_id
  LEFT JOIN workshops w ON w.id=c.workshop_id
  LEFT JOIN cards wk ON wk.id=w.card_id
- WHERE c.status='visible' AND c.hold_reason IS NOT NULL AND c.member_id<>?1
+ WHERE ${FLAGGED} AND c.member_id<>?1
  AND (k.id IS NOT NULL OR c.post_id IS NOT NULL OR w.id IS NOT NULL)
  AND (c.post_id IS NOT NULL OR ?2 OR (k.rating IS NOT 'R' AND w.rating IS NOT 'R' AND wk.rating IS NOT 'R'))`).bind(member.id,Number(wsAdult)).first<{n:number}>();
  const totalReviews=reviews?.n??0;

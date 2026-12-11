@@ -17,6 +17,7 @@ const mocks = vi.hoisted(() => ({
   previewBulk: vi.fn(),
   submitBulk: vi.fn(),
   decide: vi.fn(),
+  unmute: vi.fn(),
   keywords: vi.fn(),
   settings: vi.fn(),
   save: vi.fn(),
@@ -32,6 +33,7 @@ vi.mock('../src/lib/api', async (original) => {
     fetchCommentStats: async () => ({ held: 4, openReports: 1, removed7d: 2, medianHandleMs7d: 30 * 60_000, holdReasons7d: {} }),
     fetchKeywords: mocks.keywords,
     decideComment: mocks.decide,
+    unmuteMember: mocks.unmute,
     previewCommentBulkRemoval: mocks.previewBulk,
     bulkRemoveMemberComments: mocks.submitBulk,
     fetchSettings: mocks.settings,
@@ -53,6 +55,7 @@ beforeEach(() => {
   i18n.global.locale.value = 'zh-Hant';
   mocks.keywords.mockReset().mockResolvedValue({ items: [{ id: 'k1', pattern: 'buy now', createdAt: 1 }] });
   mocks.decide.mockReset();
+  mocks.unmute.mockReset();
   mocks.previewBulk.mockReset();
   mocks.submitBulk.mockReset();
   mocks.fetchQueue.mockReset();
@@ -186,7 +189,7 @@ it('saves blank settings as off and keeps the page read-only for non-admins', as
   expect(host.querySelector('button.settings-save')).toBeNull();
 });
 
-it('says pending comments stay visible, and filters the pending queue by flag reason', async () => {
+it('explains pending visibility and filters the pending queue by flag reason', async () => {
   await mount('/review/comments');
   await vi.waitFor(() => expect(host.querySelector('[data-comment="c1"]')).not.toBeNull());
   expect(host.textContent).toContain(t('moderation.comments.heldNote'));
@@ -199,6 +202,39 @@ it('says pending comments stay visible, and filters the pending queue by flag re
   expect(host.querySelector('[data-reason="duplicate"]')).toBeNull();
   host.querySelector<HTMLButtonElement>('[data-reason="all"]')!.click();
   await vi.waitFor(() => expect(mocks.fetchQueue).toHaveBeenLastCalledWith('held', 1, 'synthetic', null));
+});
+
+it('marks hidden ads, requires a reason for unmuting and refreshes every row for that account', async () => {
+  const author = { ...held.author, mutedUntil: null };
+  mocks.queue = [
+    { ...held, author, status: 'held', holdReason: 'advertising_keyword' },
+    { ...held, author, id: 'c2', holdReason: 'contact_info' },
+  ];
+  mocks.unmute.mockRejectedValueOnce(new Error('offline')).mockImplementationOnce(async () => {
+    mocks.queue = [{ ...held }, { ...held, id: 'c2', holdReason: 'contact_info' }];
+  });
+  await mount('/review/comments');
+  await vi.waitFor(() => expect(host.querySelectorAll('[data-action="unmute"]')).toHaveLength(2));
+  expect(host.querySelector('[data-comment="c1"]')?.textContent).toContain(t('moderation.comments.ads.hidden'));
+  expect(host.querySelector('[data-comment="c2"]')?.textContent).not.toContain(t('moderation.comments.ads.hidden'));
+
+  host.querySelector<HTMLButtonElement>('[data-action="unmute"]')!.click();
+  await nextTick();
+  const dialog = document.querySelector<HTMLFormElement>('[role=dialog]')!;
+  const reason = dialog.querySelector('textarea')!;
+  expect(document.activeElement).toBe(reason);
+  expect(dialog.querySelector<HTMLButtonElement>('button[type=submit]')!.disabled).toBe(true);
+  reason.value = '誤判';
+  reason.dispatchEvent(new Event('input'));
+  await nextTick();
+  dialog.requestSubmit();
+  await vi.waitFor(() => expect(dialog.textContent).toContain(t('moderation.comments.ads.unmuteRetry')));
+  expect(reason.value).toBe('誤判');
+  dialog.requestSubmit();
+  await vi.waitFor(() => expect(host.querySelectorAll('[data-action="unmute"]')).toHaveLength(0));
+  expect(host.querySelectorAll('[data-action="mute"]')).toHaveLength(2);
+  expect(mocks.unmute).toHaveBeenCalledTimes(2);
+  expect(mocks.unmute.mock.calls[0]).toEqual(mocks.unmute.mock.calls[1]);
 });
 
 it('waits for a bulk preview, focuses Cancel, and retries a failed confirmation with the same operation', async () => {

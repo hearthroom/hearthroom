@@ -1817,7 +1817,7 @@ app.post("/v1/blog/posts/:postId/comments", async (c) => {
   const created = await postComment(c.env.DB, { target, memberId: member.id, content: body.content, parentId: body.parentId, rootId: body.rootId, now: Date.now() });
   note(c, { event: "comment_create", subject: c.req.param("postId"), detail: body.rootId || body.parentId ? "reply" : "root" });
   queuePush(c);
-  return c.json(created, 201);
+  return c.json({ commentId: created.commentId, status: created.status }, 201);
 });
 
 app.route("/", communityRoutes);
@@ -1975,7 +1975,7 @@ async function commentCardAt(c:Context<{Bindings:Env;Variables:{ev:Pending}}>,id
   return card;
 }
 async function commentTargetAccess(c:Context<{Bindings:Env;Variables:{ev:Pending}}>){
-  const target=await c.env.DB.prepare('SELECT card_id,post_id,workshop_id FROM comments WHERE id=? AND deleted_at IS NULL')
+  const target=await c.env.DB.prepare("SELECT card_id,post_id,workshop_id FROM comments WHERE id=? AND deleted_at IS NULL AND status='visible'")
     .bind(c.req.param('id')).first<{card_id:string;post_id:string|null;workshop_id:string|null}>();
   if(!target)throw new HttpError(404,'comment not found');
   if(target.workshop_id){
@@ -2043,22 +2043,21 @@ app.post("/v1/cards/:id/comments", async (c) => {
   const now = Date.now();
   const created = await postComment(c.env.DB, { target: { kind: "card", card }, memberId: member.id, content: body.content, parentId: body.parentId, rootId: body.rootId, now });
   note(c, { event: "comment_create", subject: card.id, detail: body.rootId || body.parentId ? "reply" : "root" });
-  // 應用獎勵：留言一發表就公開，就報（被標記待審的也算，先發布、後審核）；作者在自己的卡下回覆另報一筆，Harbor 會再核對
-  if (card.rewardEligible && typeof body.content === "string") {
+  // 公開留言才上報獎勵，廣告詞待審留言在放行後才上報。
+  if (created.published && card.rewardEligible && typeof body.content === "string") {
     await reportRewardComment(c.env.DB, { cardId: String(card.id), memberId: member.id, commentId: created.commentId, content: body.content, reply: !!(body.rootId || body.parentId), now });
     c.executionCtx.waitUntil(flushRewardEvents(c.env, now).catch(() => undefined));
   }
   queuePush(c);
-  return c.json(created, 201);
+  return c.json({ commentId: created.commentId, status: created.status }, 201);
 });
 
 app.delete("/v1/comments/:id", async (c) => {
   const member = await requireMember(c);
-  const target = await c.env.DB.prepare("SELECT member_id, card_id, post_id, workshop_id FROM comments WHERE id = ? AND deleted_at IS NULL").bind(c.req.param("id")).first<{ member_id: string; card_id: string; post_id: string | null; workshop_id: string | null }>();
   const now = Date.now();
-  await deleteComment(c.env.DB, c.req.param("id"), { memberId: member.id, moderator: await isHumanReviewer(c.env.DB, member.id) }, now);
-  if (target && !target.post_id && !target.workshop_id) {
-    await reportCommentRemoved(c.env.DB, { cardId: String(target.card_id), memberId: target.member_id, commentId: c.req.param("id"), now });
+  const removed = await deleteComment(c.env.DB, c.req.param("id"), { memberId: member.id, moderator: await isHumanReviewer(c.env.DB, member.id) }, now);
+  if (removed?.cardId) {
+    await reportCommentRemoved(c.env.DB, { cardId: String(removed.cardId), memberId: removed.memberId, commentId: c.req.param("id"), now });
     c.executionCtx.waitUntil(flushRewardEvents(c.env, now).catch(() => undefined));
   }
   return c.body(null, 204);

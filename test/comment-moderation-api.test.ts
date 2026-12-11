@@ -42,7 +42,7 @@ const count = async (sql: string, ...binds: unknown[]) => (await env.DB.prepare(
 describe("處理", () => {
   it("放行：清掉標記、離開待審；留言一直公開，回覆數與通知不重複；留稽核", async () => {
     const root = await say("fan", "頂層");
-    await env.DB.prepare("INSERT INTO comment_keywords VALUES ('k1','違禁','test',1)").run();
+    await env.DB.prepare("INSERT INTO comment_keywords (id, pattern, created_by, created_at) VALUES ('k1','違禁','test',1)").run();
     const reply = (await json(await post("other", { content: "違禁回覆", rootId: root, parentId: root }))).commentId;
     const summary = async () => (await json(await SELF.fetch("https://c.test/v1/moderation/summary", { headers: bearer("mod") }))).comments;
     expect(await summary()).toBe(1);
@@ -66,7 +66,7 @@ describe("處理", () => {
 
   it("兩個人同時放行同一則：一個成功一個衝突，回覆數、稽核、通知都只有一次", async () => {
     const root = await say("fan", "頂層");
-    await env.DB.prepare("INSERT INTO comment_keywords VALUES ('k1','違禁','test',1)").run();
+    await env.DB.prepare("INSERT INTO comment_keywords (id, pattern, created_by, created_at) VALUES ('k1','違禁','test',1)").run();
     const reply = (await json(await post("other", { content: "違禁回覆", rootId: root, parentId: root }))).commentId;
     const codes = (await Promise.all([decide("mod", reply, "release"), decide("mod", reply, "release")])).map((r) => r.status).sort();
     expect(codes).toEqual([200, 409]);
@@ -77,7 +77,7 @@ describe("處理", () => {
 
   // 兩個請求是否真的交錯取決於排程，所以多跑幾輪；正確的實作每一輪都過。
   it("同一個操作編號連點放行：只生效一次，第二次什麼都不寫", async () => {
-    await env.DB.prepare("INSERT INTO comment_keywords VALUES ('k1','違禁','test',1)").run();
+    await env.DB.prepare("INSERT INTO comment_keywords (id, pattern, created_by, created_at) VALUES ('k1','違禁','test',1)").run();
     for (let round = 1; round <= 4; round++) {
       const root = await say("fan", "頂層 " + round);
       const reply = (await json(await post("other", { content: "違禁回覆 " + round, rootId: root, parentId: root }))).commentId;
@@ -237,7 +237,7 @@ describe("運營設定", () => {
 
 describe("統計與指標", () => {
   it("統計算得出待審與處理時間；/metrics 有固定標籤", async () => {
-    await env.DB.prepare("INSERT INTO comment_keywords VALUES ('k1','違禁','test',1)").run();
+    await env.DB.prepare("INSERT INTO comment_keywords (id, pattern, created_by, created_at) VALUES ('k1','違禁','test',1)").run();
     const id = (await json(await post("fan", { content: "違禁" }))).commentId;
     let s = await json(await SELF.fetch("https://c.test/v1/moderation/comments/stats", { headers: bearer("mod") }));
     expect(s.held).toBe(1);
@@ -254,7 +254,7 @@ describe("統計與指標", () => {
   it("標記率：近 7 天新留言中曾被標記的比例（放行過的也算）；近 7 天檢舉數", async () => {
     const stats = async () => json(await SELF.fetch("https://c.test/v1/moderation/comments/stats", { headers: bearer("mod") }));
     expect(await stats()).toMatchObject({ holdRate7d: null, reports7d: 0 });
-    await env.DB.prepare("INSERT INTO comment_keywords VALUES ('k1','違禁','test',1)").run();
+    await env.DB.prepare("INSERT INTO comment_keywords (id, pattern, created_by, created_at) VALUES ('k1','違禁','test',1)").run();
     const released = (await json(await post("fan", { content: "違禁一" }))).commentId;
     await decide("mod", released, "release"); // 放行後 hold_reason 清空，仍算曾被標記
     const plain = await say("fan", "普通");
@@ -267,7 +267,7 @@ describe("統計與指標", () => {
   });
 
   it("AI 對已移除的留言再標記一次：已移除分頁不顯示 AI 建議，留著原本的原因", async () => {
-    await env.DB.prepare("INSERT INTO comment_keywords VALUES ('k1','違禁','test',1)").run();
+    await env.DB.prepare("INSERT INTO comment_keywords (id, pattern, created_by, created_at) VALUES ('k1','違禁','test',1)").run();
     const id = (await json(await post("fan", { content: "違禁" }))).commentId;
     expect((await decide("mod", id, "remove", "廣告")).status).toBe(200);
     expect((await decide("agent", id, "flag", "像是廣告")).status).toBe(200);
@@ -287,6 +287,97 @@ describe("統計與指標", () => {
 const del = (token: string, id: string) => SELF.fetch(`https://c.test/v1/comments/${id}`, { method: "DELETE", headers: bearer(token) });
 const queue = async (tab: string) => (await json(await SELF.fetch(`https://c.test/v1/moderation/comments?tab=${tab}`, { headers: bearer("mod") }))).items as any[];
 const rowOf = (id: string) => env.DB.prepare("SELECT status, deleted_at, hold_reason, moderation_reason FROM comments WHERE id=?").bind(id).first<any>();
+
+describe("留言廣告詞", () => {
+  const addKeyword = (pattern: string, category: string) =>
+    SELF.fetch("https://c.test/v1/moderation/comment-keywords", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...bearer("mod") },
+      body: JSON.stringify({ pattern, category, operationId: crypto.randomUUID() }),
+    });
+  const replies = (root: string, token?: string) =>
+    SELF.fetch(`https://c.test/v1/cards/${cardId}/comments/${root}/replies`, { headers: token ? bearer(token) : {} });
+
+  it("比對等價的關鍵詞不能同時在一般與廣告詞類別", async () => {
+    expect((await addKeyword("Synthetic Ads", "general")).status).toBe(200);
+    const conflict = await addKeyword("ＳＹＮＴＨＥＴＩＣ ＡＤＳ", "advertising");
+    expect(conflict.status).toBe(409);
+    expect(await json(conflict)).toMatchObject({ error: "comment_keyword_category_conflict" });
+    const visible = await say("fan", "Synthetic Ads");
+    expect(await rowOf(visible)).toMatchObject({ status: "visible", hold_reason: "keyword" });
+  });
+
+  it("廣告詞的留言及回覆僅作者可讀，放行才公開並增加一次回覆數", async () => {
+    await addKeyword("測試廣告", "advertising");
+    const root = await say("other", "公開根留言");
+    const hiddenTop = await say("fan", "測試廣告主文");
+    const hiddenReply = await say("fan", "測試廣告回覆", { rootId: root, parentId: root });
+
+    const other = await json(await list("other"));
+    expect(other.total).toBe(1);
+    expect(other.comments.map((c: { commentId: string }) => c.commentId)).toEqual([root]);
+    expect(other.comments[0].replyCount).toBe(0);
+    expect((await json(await replies(root, "other"))).replies).toEqual([]);
+    const own = await json(await list("fan"));
+    expect(own.comments.map((c: { commentId: string }) => c.commentId)).toContain(hiddenTop);
+    expect((await json(await replies(root, "fan"))).replies).toEqual([
+      expect.objectContaining({ commentId: hiddenReply, status: "visible" }),
+    ]);
+    expect((await report("other", hiddenTop, { reason: "spam" })).status).toBe(404);
+    expect((await queue("held")).map((r) => [r.id, r.holdReason])).toEqual(expect.arrayContaining([
+      [hiddenTop, "advertising_keyword"], [hiddenReply, "advertising_keyword"],
+    ]));
+
+    const outcomes = await Promise.all([decide("mod", hiddenReply, "release"), decide("mod", hiddenReply, "release")]);
+    expect(outcomes.map((r) => r.status).sort()).toEqual([200, 409]);
+    expect((await json(await list("other"))).comments[0].replyCount).toBe(1);
+    expect((await json(await replies(root, "other"))).replies.map((r: { commentId: string }) => r.commentId)).toEqual([hiddenReply]);
+    expect(await count("SELECT COUNT(*) AS n FROM community_notifications WHERE kind='comment_reply'")).toBe(1);
+  });
+
+  it("本人刪除與放行同時送出時，公開回覆數仍正確", async () => {
+    await addKeyword("測試廣告", "advertising");
+    const root = await say("other", "公開留言");
+    const reply = await say("fan", "測試廣告回覆", { rootId: root });
+    const remove = () => SELF.fetch(`https://c.test/v1/comments/${reply}`, { method: "DELETE", headers: bearer("fan") });
+    const [release, deletion] = await Promise.all([decide("mod", reply, "release"), remove()]);
+    expect([200, 404, 409]).toContain(release.status);
+    expect([204, 409]).toContain(deletion.status);
+    if (deletion.status === 409) expect((await remove()).status).toBe(204);
+    expect((await json(await list("other"))).comments[0].replyCount).toBe(0);
+    expect(await rowOf(reply)).toMatchObject({ status: "deleted" });
+  });
+
+  it("聯絡方式照常公開，放行扣除廣告詞命中，第三次有效命中才禁言", async () => {
+    await addKeyword("測試廣告", "advertising");
+    const contact = await say("fan", "VX 12345678");
+    expect(await rowOf(contact)).toMatchObject({ status: "visible", hold_reason: "contact_info" });
+    const falsePositive = await say("fan", "測試廣告誤判");
+    const second = await say("fan", "測試廣告一");
+    expect((await decide("mod", falsePositive, "release")).status).toBe(200);
+    await say("fan", "測試廣告二");
+    expect(await count("SELECT COUNT(*) AS n FROM comment_mutes")).toBe(0);
+
+    const beforeMute = Date.now();
+    const third = await post("fan", { content: "測試廣告三" });
+    expect(third.status).toBe(201);
+    const muted = await post("fan", { content: "下一則" });
+    expect(muted.status).toBe(403);
+    const until = (await json(muted)).until;
+    expect(until).toBeGreaterThanOrEqual(beforeMute + 7 * 86_400_000);
+    expect(until).toBeLessThanOrEqual(Date.now() + 7 * 86_400_000);
+    expect((await queue("held")).find((r) => r.id === second).author.mutedUntil).toBe(until);
+    expect(await count("SELECT COUNT(*) AS n FROM audit_log WHERE subject_kind='member' AND actor_kind='system' AND action='mute'")).toBe(1);
+    const unmute = await SELF.fetch(`https://c.test/v1/moderation/members/${testHandle(FAN)}/comment-mute`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json", ...bearer("mod") },
+      body: JSON.stringify({ reason: "已確認誤判", operationId: crypto.randomUUID() }),
+    });
+    expect(unmute.status).toBe(204);
+    expect((await queue("held")).find((r) => r.id === second).author.mutedUntil).toBe(false);
+    expect((await post("fan", { content: "解除禁言後的留言" })).status).toBe(201);
+  });
+});
 
 describe("AI 審核帳號只有留言審核的權限", () => {
   it("不能刪別人的留言；看留言時也沒有刪除鍵", async () => {
@@ -309,7 +400,7 @@ describe("AI 審核帳號只有留言審核的權限", () => {
       expect(res.status).toBe(403);
       expect((await json(res)).error).toBe("agent_not_allowed");
     }
-    await env.DB.prepare("INSERT INTO comment_keywords VALUES ('k1','違禁','test',1)").run();
+    await env.DB.prepare("INSERT INTO comment_keywords (id, pattern, created_by, created_at) VALUES ('k1','違禁','test',1)").run();
     const held = (await json(await post("fan", { content: "違禁" }))).commentId;
     expect((await decide("agent", held, "release")).status).toBe(200);
     const id = await say("fan", "看起來可疑");
@@ -320,7 +411,7 @@ describe("AI 審核帳號只有留言審核的權限", () => {
 
 describe("AI 的建議只在待審時出現", () => {
   it("AI 標記一則已經被規則標記的留言：待審佇列看得到 AI 建議與理由，原本的標記原因保留", async () => {
-    await env.DB.prepare("INSERT INTO comment_keywords VALUES ('k1','違禁','test',1)").run();
+    await env.DB.prepare("INSERT INTO comment_keywords (id, pattern, created_by, created_at) VALUES ('k1','違禁','test',1)").run();
     const id = (await json(await post("fan", { content: "違禁" }))).commentId;
     expect(await json(await decide("agent", id, "flag", "像是廣告"))).toEqual({ id, status: "visible" });
     expect((await queue("held"))[0]).toMatchObject({ id, holdReason: "keyword", suggestedBy: "ai", moderationReason: "像是廣告" });
@@ -378,7 +469,7 @@ describe("刪除只生效一次", () => {
 describe("被標記的回覆的通知", () => {
   it("發表時就通知；放行不再通知第二次", async () => {
     const root = await say("fan", "頂層");
-    await env.DB.prepare("INSERT INTO comment_keywords VALUES ('k1','違禁','test',1)").run();
+    await env.DB.prepare("INSERT INTO comment_keywords (id, pattern, created_by, created_at) VALUES ('k1','違禁','test',1)").run();
     const reply = (await json(await post("other", { content: "違禁回覆", rootId: root, parentId: root }))).commentId;
     const created = await count("SELECT created_at AS n FROM comments WHERE id=?", reply);
     expect(await count("SELECT created_at AS n FROM community_notifications WHERE kind='comment_reply'")).toBe(created);
@@ -418,7 +509,7 @@ describe("留言列表告訴被禁言的人", () => {
 describe("待審分頁", () => {
   it("依原因篩選；不認得的原因 400", async () => {
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO comment_keywords VALUES ('k1','違禁','test',1)"),
+      env.DB.prepare("INSERT INTO comment_keywords (id, pattern, created_by, created_at) VALUES ('k1','違禁','test',1)"),
       env.DB.prepare("INSERT INTO community_settings VALUES ('commentMaxLinks','0',NULL,1)"),
     ]);
     const keyword = await say("fan", "違禁");
@@ -431,7 +522,7 @@ describe("待審分頁", () => {
   });
 
   it("有標記又被檢舉的留言只在待審出現，被檢舉分頁不重複列", async () => {
-    await env.DB.prepare("INSERT INTO comment_keywords VALUES ('k1','違禁','test',1)").run();
+    await env.DB.prepare("INSERT INTO comment_keywords (id, pattern, created_by, created_at) VALUES ('k1','違禁','test',1)").run();
     const flagged = await say("fan", "違禁");
     const plain = await say("fan", "普通");
     await report("other", flagged, { reason: "spam" });

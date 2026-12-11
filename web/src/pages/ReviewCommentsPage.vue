@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 社群管理的「留言」分頁：待審、被檢舉、最近移除三個佇列，加上頂部的統計與底部的關鍵詞。
- * 先發布、後審核：待審的留言照常公開，放行清掉標記，移除才撤下。待審分頁可以依標記原因篩選。
+ * 待審可按原因篩選。廣告詞僅發言者與審核員可見，放行後公開。
  *
  * 移除、駁回檢舉、禁言都要理由，在對話框裡填；每開一次對話框配一個操作編號，送失敗重按沿用同一個，
  * 服務端靠它認出重送。放行不用理由，按一下就送，同樣一則留言重按沿用上一次的編號。
@@ -10,7 +10,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { RouterLink } from 'vue-router';
 import { useI18n } from 'vue-i18n';
-import { ApiError, COMMENT_FLAG_REASONS, addKeyword, bulkRemoveMemberComments, decideComment, fetchCommentQueue, fetchCommentStats, fetchKeywords, muteMember, previewCommentBulkRemoval, removeKeyword, type CommentBulkPreview, type CommentFlagReason, type CommentKeyword, type CommentQueueTab, type CommentStats, type QueuedComment } from '@/lib/api';
+import { ApiError, COMMENT_FLAG_REASONS, addKeyword, bulkRemoveMemberComments, decideComment, fetchCommentQueue, fetchCommentStats, fetchKeywords, muteMember, previewCommentBulkRemoval, removeKeyword, unmuteMember, type CommentBulkPreview, type CommentFlagReason, type CommentKeyword, type CommentKeywordCategory, type CommentQueueTab, type CommentStats, type QueuedComment } from '@/lib/api';
 import { useSession } from '@/lib/session';
 import { useReviewer } from '@/lib/review';
 import { useLocalePath } from '@/lib/use-locale';
@@ -40,6 +40,10 @@ const agent = ref(false);
 const canModerateAccounts = ref(false);
 const keywords = ref<CommentKeyword[] | null>(null);
 const keywordDraft = ref('');
+const keywordCategory = ref<CommentKeywordCategory>('general');
+const keywordGroups = computed(() => (['advertising', 'general'] as const)
+  .map((category) => ({ category, items: keywords.value?.filter((k) => (k.category ?? 'general') === category) ?? [] }))
+  .filter((group) => group.items.length));
 const keywordBusy = ref(false);
 let keywordOperation = crypto.randomUUID();
 /** 放行沒有對話框：同一則重按沿用編號，成功後丟掉 */
@@ -47,7 +51,7 @@ const releaseOps = new Map<string, string>();
 const busyId = ref('');
 let generation = 0, alive = true;
 
-type DialogKind = 'remove' | 'dismiss' | 'mute' | 'bulk';
+type DialogKind = 'remove' | 'dismiss' | 'mute' | 'unmute' | 'bulk';
 const dialogBox = ref<HTMLElement | null>(null);
 const listBox = ref<HTMLElement | null>(null);
 const tabsBox = ref<HTMLElement | null>(null);
@@ -58,6 +62,10 @@ type Dialog = { item: QueuedComment; reason: string; days: 7 | 30 | null; operat
 const dialog = ref<Dialog | null>(null);
 const isOther = (item: QueuedComment) => item.author.handle !== session.profile?.handle;
 const humanActions = computed(() => canModerateAccounts.value && !agent.value);
+const isMuted = (item: QueuedComment) => item.author.mutedUntil !== undefined && item.author.mutedUntil !== false;
+const muteLabel = (item: QueuedComment) => typeof item.author.mutedUntil === 'number'
+  ? t('moderation.comments.ads.mutedUntil', { date: dateTime(item.author.mutedUntil) })
+  : t('moderation.comments.ads.mutedPermanent');
 
 const bulk = computed(() => dialog.value?.kind === 'bulk' ? dialog.value : null);
 const emptyBulk = computed(() => bulk.value?.preview?.total === 0);
@@ -130,7 +138,7 @@ async function release(item: QueuedComment, e: Event) {
   try {
     await decideComment(item.id, { action: 'release', reason: '', operationId }, await token());
     releaseOps.delete(item.id);
-    await afterDecision();
+    await afterDecision(item.status === 'held' ? t('moderation.comments.ads.published') : undefined);
     ok = true;
   } catch (e) { error.value = decisionMessage(e); } finally { busyId.value = ''; }
   if (ok) await refocus(origin, index);
@@ -179,6 +187,7 @@ const dialogTitle = computed(() => {
   const d = dialog.value;
   if (!d) return '';
   if (d.kind === 'bulk') return t('moderation.comments.bulk.title', { name: d.item.author.displayName });
+  if (d.kind === 'unmute') return t('moderation.comments.ads.unmuteTitle', { name: d.item.author.displayName });
   return d.kind === 'remove' ? t('moderation.comments.removeTitle') : d.kind === 'mute' ? t('moderation.comments.muteTitle', { name: d.item.author.displayName }) : t('moderation.comments.dismiss');
 });
 async function confirmDialog(explicitBulk = false) {
@@ -197,6 +206,9 @@ async function confirmDialog(explicitBulk = false) {
       notice = t('moderation.comments.bulk.saved', { handle: `@${d.item.author.handle}`, n: whole(removed) });
     } else if (d.kind === 'mute') {
       await muteMember(d.item.author.handle, { days: d.days, reason, operationId: d.operationId }, access);
+    } else if (d.kind === 'unmute') {
+      await unmuteMember(d.item.author.handle, { reason, operationId: d.operationId }, access);
+      notice = t('moderation.comments.ads.unmuted', { handle: `@${d.item.author.handle}` });
     } else await decideComment(d.item.id, { action: d.kind, reason, operationId: d.operationId }, access);
   } catch (e) {
     if (codeOf(e) === 'agent_not_allowed') agent.value = true;
@@ -206,6 +218,8 @@ async function confirmDialog(explicitBulk = false) {
       d.busy = false;
       await nextTick();
       dialogBox.value?.querySelector<HTMLElement>('[data-action="cancel-dialog"]')?.focus();
+    } else if (d.kind === 'unmute') {
+      d.error = t('moderation.comments.ads.unmuteRetry');
     } else d.error = d.kind === 'mute' ? message(e, 'moderation.error.retry') : decisionMessage(e);
     return;
   } finally { d.busy = false; }
@@ -226,9 +240,13 @@ async function add() {
   if (!pattern || keywordBusy.value) return;
   keywordBusy.value = true; error.value = '';
   try {
-    keywords.value = (await addKeyword(pattern, keywordOperation, await token())).items;
+    keywords.value = (await addKeyword(pattern, keywordCategory.value, keywordOperation, await token())).items;
     keywordDraft.value = ''; keywordOperation = crypto.randomUUID();
-  } catch (e) { error.value = message(e, 'moderation.error.retry'); } finally { keywordBusy.value = false; }
+  } catch (e) {
+    error.value = codeOf(e) === 'comment_keyword_category_conflict'
+      ? t('moderation.comments.ads.categoryConflict', { pattern })
+      : message(e, 'moderation.error.retry');
+  } finally { keywordBusy.value = false; }
 }
 async function drop(k: CommentKeyword) {
   if (keywordBusy.value) return;
@@ -289,11 +307,15 @@ onBeforeUnmount(() => { alive = false; document.removeEventListener('keydown', o
           <RouterLink class="cmod-item__card" :to="lp(item.target.kind === 'post' ? `/blog/p/${item.target.id}` : `/cards/${item.target.id}`)">{{ item.target.title }}</RouterLink>
           <time class="subtle">{{ dateTime(item.createdAt) }}</time>
         </div>
-        <RouterLink class="subtle cmod-item__author" :to="lp(`/review/members/${item.author.handle}`)">{{ item.author.displayName }} · @{{ item.author.handle }}</RouterLink>
+        <div class="cmod-item__account">
+          <RouterLink class="subtle cmod-item__author" :to="lp(`/review/members/${item.author.handle}`)">{{ item.author.displayName }} · @{{ item.author.handle }}</RouterLink>
+          <span v-if="isMuted(item)" class="chip cmod-chip--warning">{{ muteLabel(item) }}</span>
+        </div>
         <p class="cmod-item__text">{{ item.content }}</p>
         <div class="cmod-item__chips">
           <span v-if="item.suggestedBy === 'ai'" class="chip cmod-chip--ai">{{ t('moderation.comments.aiSuggested') }}</span>
           <span v-else-if="item.holdReason" class="chip">{{ t(`moderation.comments.holdReason.${item.holdReason}`) }}</span>
+          <span v-if="item.status === 'held'" class="chip cmod-chip--warning">{{ t('moderation.comments.ads.hidden') }}</span>
           <span v-for="(n, r) in item.reports.byReason" :key="r" class="chip">{{ t('moderation.comments.reportItem', { reason: t(`comment.reportReason.${r}`), n }) }}</span>
         </div>
         <!-- AI 標記時寫的理由；已移除的留言是審核人寫的移除原因 -->
@@ -307,7 +329,8 @@ onBeforeUnmount(() => { alive = false; document.removeEventListener('keydown', o
             </template>
           </div>
           <div v-if="humanActions && isOther(item)" class="cmod-item__account-actions">
-            <button v-if="tab !== 'removed'" data-action="mute" class="btn btn--sm btn--ghost" :disabled="!!busyId" @click="open('mute', item, $event)">{{ t('moderation.comments.mute') }}</button>
+            <button v-if="isMuted(item)" data-action="unmute" class="btn btn--sm btn--ghost" :disabled="!!busyId" @click="open('unmute', item, $event)">{{ t('moderation.comments.unmute') }}</button>
+            <button v-else data-action="mute" class="btn btn--sm btn--ghost" :disabled="!!busyId" @click="open('mute', item, $event)">{{ t('moderation.comments.mute') }}</button>
             <button data-action="bulk-remove" class="btn btn--sm btn--ghost" :disabled="!!busyId" @click="open('bulk', item, $event)">{{ t('moderation.comments.bulk.action') }}</button>
           </div>
         </div>
@@ -322,22 +345,32 @@ onBeforeUnmount(() => { alive = false; document.removeEventListener('keydown', o
       <h2>{{ t('moderation.comments.keywords') }}</h2>
       <form class="cmod-keywords__add" @submit.prevent="add">
         <input v-model="keywordDraft" class="input" maxlength="100" :aria-label="t('moderation.comments.keywordAdd')" :disabled="keywordBusy" />
+        <select v-model="keywordCategory" class="input" :aria-label="t('moderation.comments.ads.category')" :disabled="keywordBusy">
+          <option value="general">{{ t('moderation.comments.ads.general') }}</option>
+          <option value="advertising">{{ t('moderation.comments.ads.advertising') }}</option>
+        </select>
         <button class="btn btn--sm" :disabled="keywordBusy || !keywordDraft.trim()">{{ t('moderation.comments.keywordAdd') }}</button>
       </form>
+      <p class="subtle cmod-note">{{ t(`moderation.comments.ads.hint.${keywordCategory}`) }}</p>
       <p v-if="!keywords.length" class="subtle">{{ t('moderation.comments.keywordsEmpty') }}</p>
-      <ul v-else class="cmod-keywords__list">
-        <li v-for="k in keywords" :key="k.id" :data-keyword="k.id">
-          <span>{{ k.pattern }}</span>
-          <button class="btn btn--sm btn--ghost" :disabled="keywordBusy" :aria-label="t('moderation.comments.keywordRemove', { pattern: k.pattern })" @click="drop(k)">{{ t('dialog.delete') }}</button>
-        </li>
-      </ul>
+      <div v-for="group in keywordGroups" :key="group.category" class="cmod-keywords__group">
+        <h3>{{ t(`moderation.comments.ads.${group.category}`) }} · {{ whole(group.items.length) }}</h3>
+        <ul class="cmod-keywords__list">
+          <li v-for="k in group.items" :key="k.id" :data-keyword="k.id">
+            <span>{{ k.pattern }}</span>
+            <button class="btn btn--sm btn--ghost" :disabled="keywordBusy" :aria-label="t('moderation.comments.keywordRemove', { pattern: k.pattern })" @click="drop(k)">{{ t('dialog.delete') }}</button>
+          </li>
+        </ul>
+      </div>
+      <p class="subtle cmod-note">{{ t('moderation.comments.ads.contactHint') }}</p>
     </section>
 
     <Teleport to="body">
       <div v-if="dialog" class="modal-backdrop" @click.self="!dialog.busy && close()">
         <form ref="dialogBox" class="modal panel" role="dialog" aria-modal="true" aria-labelledby="cmod-dialog-title" :tabindex="bulk ? -1 : undefined" :aria-busy="dialog.busy" @submit.prevent="confirmDialog()">
           <h2 id="cmod-dialog-title" class="modal__title">{{ dialogTitle }}</h2>
-          <p class="cmod-dialog__quote">{{ dialog.item.content }}</p>
+          <p v-if="dialog.kind === 'unmute'" class="subtle cmod-note">{{ muteLabel(dialog.item) }}</p>
+          <p v-else class="cmod-dialog__quote">{{ dialog.item.content }}</p>
           <template v-if="bulk">
             <div v-if="bulk.previewError" class="notice notice--error cmod-bulk-error">
               <span role="alert">{{ bulk.previewError }}</span>
@@ -368,7 +401,7 @@ onBeforeUnmount(() => { alive = false; document.removeEventListener('keydown', o
           <p v-if="dialog.error" class="notice notice--error" role="alert">{{ dialog.error }}</p>
           <div class="modal__actions">
             <button type="button" data-action="cancel-dialog" class="btn" :disabled="dialog.busy" @click="close">{{ t(emptyBulk ? 'dialog.close' : 'dialog.cancel') }}</button>
-            <button v-if="!bulk" type="submit" class="btn" :class="dialog.kind === 'dismiss' ? 'btn--primary' : 'btn--danger-solid'" :disabled="dialog.busy || !dialog.reason.trim()">{{ t(`moderation.comments.${dialog.kind}`) }}</button>
+            <button v-if="!bulk" type="submit" class="btn" :class="dialog.kind === 'dismiss' || dialog.kind === 'unmute' ? 'btn--primary' : 'btn--danger-solid'" :disabled="dialog.busy || !dialog.reason.trim()">{{ t(`moderation.comments.${dialog.kind}`) }}</button>
             <button v-else-if="!emptyBulk" type="button" data-action="confirm-bulk" class="btn btn--danger-solid cmod-bulk-confirm"
               :disabled="bulk.busy || !bulk.preview || !bulk.reason.trim()" @click="confirmDialog(true)">
               <span :class="{ 'cmod-bulk-confirm__width': bulk.busy }" :aria-hidden="bulk.busy">{{ bulkConfirm }}</span>
@@ -398,6 +431,8 @@ onBeforeUnmount(() => { alive = false; document.removeEventListener('keydown', o
 .cmod-item__card { font-weight: 600; color: var(--text); }
 .cmod-item__card:hover, .cmod-item__author:hover { color: var(--accent-text); }
 .cmod-item__author { justify-self: start; }
+.cmod-item__account { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.cmod-chip--warning { color: var(--warning-text); font-weight: 600; }
 .cmod-item__text { margin: 0; font-size: 14px; line-height: 1.65; white-space: pre-wrap; }
 .cmod-item__chips { display: flex; flex-wrap: wrap; gap: var(--s-2); }
 .cmod-item__chips:empty { display: none; }
@@ -424,8 +459,9 @@ onBeforeUnmount(() => { alive = false; document.removeEventListener('keydown', o
 .cmod-pager { display: flex; gap: var(--s-2); justify-content: center; }
 .cmod-keywords { padding: var(--s-4) var(--s-5); display: grid; gap: var(--s-3); }
 .cmod-keywords h2 { font-size: 17px; }
-.cmod-keywords__add { display: flex; gap: var(--s-2); flex-wrap: wrap; }
-.cmod-keywords__add .input { flex: 1; min-width: 160px; }
+.cmod-keywords__add { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: var(--s-2); }
+.cmod-keywords__group { display: grid; gap: var(--s-2); }
+.cmod-keywords__group h3 { margin: 0; font-size: 14px; }
 .cmod-keywords__list { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s-2); }
 .cmod-keywords__list li { display: inline-flex; align-items: center; gap: var(--s-1); padding-inline-start: var(--s-3); border-radius: var(--r-pill); background: var(--surface-2); font-size: 13px; }
 .cmod-dialog__quote { margin: 0; padding: var(--s-3); border-radius: var(--r-sm); background: var(--surface-2); font-size: 13.5px; line-height: 1.6; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow-y: auto; }
@@ -434,6 +470,8 @@ onBeforeUnmount(() => { alive = false; document.removeEventListener('keydown', o
   .cmod-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: var(--s-4); }
   .cmod-item__actions .btn, .cmod-keywords .btn, .cmod-keywords .input { min-height: 44px; }
   .cmod-item__actions { display: grid; }
+  .cmod-item__account { display: grid; justify-items: start; }
+  .cmod-keywords__add { grid-template-columns: minmax(0, 1fr); }
   .cmod-item__comment-actions:not(:empty) + .cmod-item__account-actions { border: 0; padding: 0; }
   .cmod-item__account-actions { margin: 0; }
   .cmod-item__actions .btn { flex: 1; }

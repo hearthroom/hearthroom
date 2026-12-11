@@ -46,7 +46,7 @@ describe("發表時命中規則：照常公開、標記待審", () => {
   });
 
   it("命中關鍵詞照常顯示、登入會員看得到；只在後台留下原因", async () => {
-    await env.DB.prepare("INSERT INTO comment_keywords VALUES ('k1','加群領錢','test',1)").run();
+    await env.DB.prepare("INSERT INTO comment_keywords (id, pattern, created_by, created_at) VALUES ('k1','加群領錢','test',1)").run();
     const body = await json(await post("fan", { content: "快來加群領錢" }));
     expect(body.status).toBe("visible");
     expect(await rowOf(body.commentId)).toEqual({ status: "visible", hold_reason: "keyword" });
@@ -120,7 +120,7 @@ describe("發表時命中規則：照常公開、標記待審", () => {
   });
 
   it("標記時寫稽核與計數", async () => {
-    await env.DB.prepare("INSERT INTO comment_keywords VALUES ('k1','違禁','test',1)").run();
+    await env.DB.prepare("INSERT INTO comment_keywords (id, pattern, created_by, created_at) VALUES ('k1','違禁','test',1)").run();
     const id = (await json(await post("fan", { content: "違禁" }))).commentId;
     const a = await env.DB.prepare("SELECT actor_kind, action, reason FROM audit_log WHERE subject_id=?").bind(id).first();
     expect(a).toEqual({ actor_kind: "system", action: "flag", reason: "keyword" });
@@ -132,7 +132,7 @@ describe("發表時命中規則：照常公開、標記待審", () => {
 describe("被標記的回覆", () => {
   it("被標記的回覆立刻通知被回覆者、計入回覆數，別人看得到", async () => {
     const root = await say("fan", "頂層");
-    await env.DB.prepare("INSERT INTO comment_keywords VALUES ('k1','違禁','test',1)").run();
+    await env.DB.prepare("INSERT INTO comment_keywords (id, pattern, created_by, created_at) VALUES ('k1','違禁','test',1)").run();
     await post("other", { content: "違禁回覆", rootId: root, parentId: root });
     const n = await env.DB.prepare("SELECT COUNT(*) AS n FROM community_notifications WHERE kind='comment_reply'").first<{ n: number }>();
     expect(n!.n).toBe(1);
@@ -144,7 +144,7 @@ describe("被標記的回覆", () => {
   });
 
   it("可以回覆被標記的留言；不能回覆被移除的留言", async () => {
-    await env.DB.prepare("INSERT INTO comment_keywords VALUES ('k1','違禁','test',1)").run();
+    await env.DB.prepare("INSERT INTO comment_keywords (id, pattern, created_by, created_at) VALUES ('k1','違禁','test',1)").run();
     const flagged = (await json(await post("fan", { content: "違禁" }))).commentId;
     expect((await post("other", { content: "回你", rootId: flagged })).status).toBe(201);
     await env.DB.prepare("UPDATE comments SET status='removed', deleted_at=? WHERE id=?").bind(Date.now(), flagged).run();
@@ -174,7 +174,7 @@ describe("移除與刪除", () => {
   });
 
   it("本人刪除照舊連同回覆一起消失；被標記的留言本人也能刪", async () => {
-    await env.DB.prepare("INSERT INTO comment_keywords VALUES ('k1','違禁','test',1)").run();
+    await env.DB.prepare("INSERT INTO comment_keywords (id, pattern, created_by, created_at) VALUES ('k1','違禁','test',1)").run();
     const flagged = (await json(await post("fan", { content: "違禁" }))).commentId;
     expect((await del("fan", flagged)).status).toBe(204);
     expect((await json(await list("fan"))).comments).toHaveLength(0);
@@ -183,7 +183,7 @@ describe("移除與刪除", () => {
   });
 
   it("被標記的留言照常能按讚；被移除的不能", async () => {
-    await env.DB.prepare("INSERT INTO comment_keywords VALUES ('k1','違禁','test',1)").run();
+    await env.DB.prepare("INSERT INTO comment_keywords (id, pattern, created_by, created_at) VALUES ('k1','違禁','test',1)").run();
     const flagged = (await json(await post("fan", { content: "違禁" }))).commentId;
     expect((await like("other", flagged)).status).toBe(204);
     await env.DB.prepare("UPDATE comments SET status='removed', deleted_at=? WHERE id=?").bind(Date.now(), flagged).run();
@@ -202,7 +202,7 @@ describe("移除與刪除", () => {
     const own = await say("other", "我的回覆", { rootId: root });
     expect((await del("other", own)).status).toBe(204);
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE subject_id=?").bind(own).first<{ n: number }>())!.n).toBe(0);
-    await env.DB.prepare("INSERT INTO comment_keywords VALUES ('k1','違禁','test',1)").run();
+    await env.DB.prepare("INSERT INTO comment_keywords (id, pattern, created_by, created_at) VALUES ('k1','違禁','test',1)").run();
     const flagged = (await json(await post("other", { content: "違禁", rootId: root }))).commentId;
     expect((await json(await list("other"))).comments[0].replyCount).toBe(1);
     await del("other", flagged);
