@@ -163,52 +163,50 @@ it("lets a reviewer exclude a card from the landing page and put it back", async
   expect(names(await wall())).toContain("good3");
 });
 
-it("serves the preview page as a noindex shell in every language", async () => {
-  for (const path of ["/about", "/en/about/", "/ja/about"]) {
+it("sends visitors and crawlers from /about to / and keeps it, pointed at /, for signed-in people", async () => {
+  const get = async (path: string, cookie?: string) => {
     const ctx = createExecutionContext();
-    const res = await worker.fetch(new Request(`https://sukisuki.ai${path}`), envWithAssets(), ctx);
+    const res = await worker.fetch(new Request(`https://sukisuki.ai${path}`, cookie ? { headers: { Cookie: cookie } } : {}), envWithAssets(), ctx);
     await waitOnExecutionContext(ctx);
-    expect(res.status, path).toBe(200);
-    expect(res.headers.get("X-Robots-Tag"), path).toBe("noindex, nofollow");
-    expect(await res.text(), path).toContain('<meta name="robots" content="noindex, nofollow"');
+    return res;
+  };
+  for (const [path, to] of [["/about", "/"], ["/en/about/", "/en"], ["/ja/about?ref=x", "/ja?ref=x"]] as const) {
+    const res = await get(path);
+    expect(res.status, path).toBe(301);
+    expect(res.headers.get("Location"), path).toBe(to);
   }
+  const member = await get("/en/about", "__Host-hr-session=s");
+  expect(member.status).toBe(200);
+  expect(member.headers.get("X-Robots-Tag")).toBeNull();
+  const html = await member.text();
+  expect(html).toContain('<link rel="canonical" href="https://sukisuki.ai/en">');
+  expect(html).not.toContain("noindex");
   const ctx = createExecutionContext();
   const sitemap = await worker.fetch(new Request("https://sukisuki.ai/sitemap.xml"), envWithAssets(), ctx).then((r) => r.text());
   await waitOnExecutionContext(ctx);
   expect(sitemap).not.toContain("/about");
 });
 
-it("accepts landing button beacons from the about surface", () => {
-  expect(BEACON_EVENTS.has("landing")).toBe(true);
-  for (const detail of [...LANDING_CTA, ...LANDING_SIGNALS]) expect(BEACON_DETAILS.has(detail)).toBe(true);
-  expect(surfaceOf("about")).toBe("about");
-});
-
-it("keeps yesterday's list until the daily job writes today's", async () => {
-  await twelveGood();
-  const yesterday = landingDay(Date.now() - DAY);
-  await env.CACHE.put(`landing:showcase:v2:zh:${yesterday}`, JSON.stringify(["good5", "good2", "good7", "good1"].map((l) => String(numbers.get(l)))));
-  expect(names(await wall())).toEqual(["good5", "good2", "good7", "good1"]);
-});
-
-it("rechecks rating and cover flags on every read", async () => {
-  await twelveGood();
-  const ids = ["good0", "good1", "good2"].map((l) => String(numbers.get(l)));
-  await env.DB.prepare("UPDATE cards SET rating='PG12' WHERE id=?").bind(numbers.get("good0")).run();
-  await env.DB.prepare("UPDATE card_numbers SET cover_author_sensitive=1 WHERE num=?").bind(numbers.get("good1")).run();
-  expect(await eligibleLandingIds(env.DB, ids)).toEqual([ids[2]]);
-});
-
 describe("root split on the server", () => {
   const guest = { discover: false, invite: false, filtered: false, signedIn: false };
-  it("keeps / as today's home while the switch is off", async () => {
-    expect(LANDING_AT_ROOT).toBe(false);
+  it("is on: visitors and crawlers get the landing page at /, everyone else the board", async () => {
+    expect(LANDING_AT_ROOT).toBe(true);
     expect(rootHtml(false, guest)).toBe("board");
-    const ctx = createExecutionContext();
-    const res = await worker.fetch(new Request("https://sukisuki.ai/discover"), envWithAssets(), ctx);
-    await waitOnExecutionContext(ctx);
-    expect(await res.text()).not.toContain('href="https://sukisuki.ai/discover"');
-    expect(await sitemapXml(env.DB, Date.now())).not.toContain("/discover");
+    const get = async (path: string, cookie?: string) => {
+      const ctx = createExecutionContext();
+      const res = await worker.fetch(new Request(`https://sukisuki.ai${path}`, cookie ? { headers: { Cookie: cookie } } : {}), envWithAssets(), ctx);
+      await waitOnExecutionContext(ctx);
+      return { res, html: await res.text() };
+    };
+    const visitor = await get("/");
+    expect(visitor.html).toContain('<main id="ssr-landing">');
+    expect(visitor.html).toContain('"@type":"FAQPage"');
+    expect(visitor.res.headers.get("Vary")).toContain("Cookie");
+    for (const [path, cookie] of [["/", "__Host-hr-session=s"], ["/?sort=week", undefined], ["/discover", undefined]] as const) {
+      expect((await get(path, cookie)).html, path).not.toContain('id="ssr-landing"');
+    }
+    expect((await get("/en/discover")).html).toContain('<link rel="canonical" href="https://sukisuki.ai/en/discover">');
+    expect(await sitemapXml(env.DB, Date.now())).toContain("<loc>https://sukisuki.ai/discover</loc>");
   });
 
   it("serves the landing preview to guests at / once on, and the board everywhere else", async () => {

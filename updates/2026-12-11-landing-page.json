@@ -1,0 +1,19 @@
+{
+  "tier": "feature",
+  "audience": "everyone",
+  "try": "/about",
+  "title": {
+    "zh-Hant": "網站有了新的介紹頁，第一次來的朋友能先看看在這裡可以玩什麼、寫什麼。",
+    "zh-Hans": "网站有了新的介绍页，第一次来的朋友能先看看在这里可以玩什么、写什么。",
+    "en": "The site has a new welcome page that shows first-time visitors what they can play and create here.",
+    "ja": "初めての方向けの紹介ページができ、ここで遊べることや作れることをひと目で確かめられます。",
+    "ko": "처음 오신 분을 위한 소개 페이지가 생겨, 여기서 즐기고 만들 수 있는 것을 한눈에 볼 수 있어요."
+  },
+  "body": {
+    "zh-Hant": "登入後首頁照舊，榜單也一直在頁首的「榜單」裡。",
+    "zh-Hans": "登录后首页照旧，榜单也一直在页首的「榜单」里。",
+    "en": "Signed-in home stays the same, and the board is always under Board in the header.",
+    "ja": "ログイン後のホームはこれまでどおりで、ランキングはヘッダーの「ランキング」からいつでも開けます。",
+    "ko": "로그인 후 홈은 그대로이고, 랭킹은 상단의 ‘랭킹’에서 언제든 볼 수 있어요."
+  }
+}
