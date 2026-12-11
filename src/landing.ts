@@ -17,6 +17,8 @@ import type { Env } from "./types";
  * 回應只給卡號、卡名、封面：介紹頁是給沒登入的人看的，不需要作者、標籤、統計這些欄位。
  */
 export const LANDING_SHOW = 30;
+/** 少於這麼多張，介紹頁整面牆不畫（ui.md §6）；每日建名單時記成 few */
+export const LANDING_MIN = 12;
 /** 每日名單多留幾張：當天被排除或下架的卡讀取時會被濾掉，留餘量才補得回 30 張 */
 const LANDING_KEEP = 40;
 /** 月榜、總榜各要的候選數；過濾後兩邊加起來通常遠多於 LANDING_KEEP */
@@ -112,7 +114,7 @@ export async function refreshLandingList(env: Env, zone: Zone, now: number): Pro
   try {
     const ids = await buildLandingList(env, zone, now);
     await env.CACHE.put(listKey(zone, landingDay(now)), JSON.stringify(ids), { expirationTtl: LIST_TTL });
-    await bumpOp(env.DB, "landing_showcase", "build", ids.length < 4 ? "few" : "success");
+    await bumpOp(env.DB, "landing_showcase", "build", ids.length < LANDING_MIN ? "few" : "success");
     return ids;
   } catch (error) {
     await bumpOp(env.DB, "landing_showcase", "build", "error");
