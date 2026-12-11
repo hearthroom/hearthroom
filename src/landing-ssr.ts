@@ -27,10 +27,10 @@ function landingBody(lang: string): string {
   const two = (a: string, b: string) => esc(joinHalves(lang, t(a), t(b)));
   const faq = [1, 2, 3, 4, 5].map((n) => `<h3>${esc(t(`faq.q${n}`))}</h3>${p(t(`faq.a${n}`))}`).join("");
   return `<style>${STYLE}</style><main id="ssr-landing">`
-    + `<h1>${esc(t("hero.playTitleA"))}${esc(t("hero.playTitleB"))}</h1>${p(t("hero.playLead"))}`
+    + `<h1>${two("hero.playTitleA", "hero.playTitleB")}</h1>${p(t("hero.playLead"))}`
     + `<p><a href="${prefix}/login">${esc(t("hero.playCta"))}</a>　<a href="${prefix}/discover">${esc(t("nav.board"))}</a></p>${p(t("hero.tagline"))}`
-    + `<h2>${esc(t("wall.titleA"))}${esc(t("wall.titleB"))}</h2>${p(t("wall.lead"))}`
-    + `<h2>${esc(t("hero.makeTitleA"))}${esc(t("hero.makeTitleB"))}</h2>${p(t("hero.makeLead"))}`
+    + `<h2>${two("wall.titleA", "wall.titleB")}</h2>${p(t("wall.lead"))}`
+    + `<h2>${two("hero.makeTitleA", "hero.makeTitleB")}</h2>${p(t("hero.makeLead"))}`
     + `<h2>${esc(t("make.title"))}</h2>${p(t("make.lead"))}<p><a href="https://github.com/hearthroom/cli">${esc(t("hero.makeCta"))}</a></p>`
     + `<h2>${esc(t("faq.title"))}</h2>${faq}`
     + `<h2>${esc(t("end.title"))}</h2><p><a href="${prefix}/login">${esc(t("hero.playCta"))}</a></p>`
