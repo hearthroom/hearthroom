@@ -6,7 +6,7 @@ import { forgetCards } from './card-memory';
 import { clearStageStorage } from './stage-storage';
 import { rememberSignedIn, signedInHint } from './signin-hint';
 import { lastShown } from './mine-memory';
-import { lineByOrigin } from './route-lines';
+import { isHandoffRouteOrigin } from '../../../shared/site-hosts';
 import { markLoggedOut } from './silent-login';
 import { currentProvider, providerFromAlias, setProvider, type ProviderId } from './provider';
 import {useProviderUpstream} from './config';
@@ -148,7 +148,7 @@ export const useSession = defineStore("session", () => {
           // 下面的 refresh() 直接命中，不再另外問伺服器。
           const site=await withTransientRetry(()=>authRequest<{provider:ProviderId;me:Me;profile:SiteMe;token?:TokenPair|null;otherLines?:unknown}>('session',{provider:currentProvider(),token:true}));
           if(expected!==generation)return;
-          otherLines.value=Array.isArray(site.otherLines)?site.otherLines.filter((o):o is string=>typeof o==='string'&&!!lineByOrigin(o)):[];
+          otherLines.value=Array.isArray(site.otherLines)?site.otherLines.filter(isHandoffRouteOrigin):[];
           const provider = providerFromAlias(site.provider) ?? currentProvider();
           if(site.token)rememberManaged(site.token,provider);
           setProvider(provider);useProviderUpstream();

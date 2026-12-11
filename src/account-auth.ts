@@ -13,7 +13,7 @@ import { connectedMemberId } from './connections';
 import { currentSession, hashSession as hash, requestSiteSession, SITE_SESSION_COOKIE, siteSessionCookie, type Session } from './session-read';
 import { memberProfile, resolveMember, reviewerRole } from './members';
 import { upstream } from './upstream';
-import { WEB_ROUTE_HOSTS } from '../shared/site-hosts';
+import { HANDOFF_ROUTE_ORIGINS, isHandoffRouteOrigin } from '../shared/site-hosts';
 import { previousProviderNamespace } from './provider-alias';
 
 export { siteSessionCookie } from './session-read';
@@ -93,8 +93,7 @@ function safePath(raw:unknown):string {
   return typeof raw==='string'&&/^\/(?![\/\\])/.test(raw)&&!/[\x00-\x20\\]/.test(raw)?raw:'/';
 }
 function routeOrigin(raw:unknown,env:Env):string {
-  const official=WEB_ROUTE_HOSTS.some(host=>raw===`https://${host}`);
-  if(!official||typeof raw!=='string'||!origins(env).includes(raw))throw new HttpError(400,'auth_route_denied');
+  if(!isHandoffRouteOrigin(raw)||!origins(env).includes(raw))throw new HttpError(400,'auth_route_denied');
   return raw;
 }
 function routePath(raw:unknown):string {
@@ -754,7 +753,7 @@ accountAuthRoutes.post('/v1/auth/session',async c=>{
         AND s.member_id=? AND s.origin<>? AND s.expires_at>? AND s.created_at>?`)
       .bind(session.token_hash,session.member_id,originOf(c),Date.now(),Date.now()-SESSION_MAX).all<{origin:string}>(),
   ]);
-  const otherLines=WEB_ROUTE_HOSTS.map(host=>`https://${host}`).filter(o=>origins(c.env).includes(o)&&family.results.some(row=>row.origin===o));
+  const otherLines=HANDOFF_ROUTE_ORIGINS.filter(o=>origins(c.env).includes(o)&&family.results.some(row=>row.origin===o));
   phases.push(`profile;dur=${Date.now()-started}`);
   const selected=profile!.identities.find(i=>i.provider===body.provider)??profile!.identities.find(i=>i.provider===session.provider);
   if(!selected)throw new HttpError(401,'site_session_required');

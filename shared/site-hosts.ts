@@ -6,12 +6,19 @@
  */
 import androidRouteManifest from '../android/routes.json';
 
-const WEB_ONLY_ROUTE_HOST = 'qimengchat.com';
-export const SITE_HOSTS = ['sukisuki.ai', 'hearthroom.club', 'sukisuki.chat', 'sukisuki.pro', WEB_ONLY_ROUTE_HOST] as const;
+export const LEGACY_TWA_ROUTE_HOST = 'hearthroom.club';
+export const SITE_HOSTS = ['sukisuki.ai', LEGACY_TWA_ROUTE_HOST, 'sukisuki.chat', 'sukisuki.pro', 'qimengchat.com', 'qimengchat1.com'] as const;
 export const PRIMARY_HOST = SITE_HOSTS[0];
-export const isAndroidRouteHost = (host: string): boolean => androidRouteManifest.routes.some(route => route.host === host);
 // Installed Android versions reject manifests that contain a host they do not know.
-export const WEB_ROUTE_HOSTS = SITE_HOSTS.filter(host => host === WEB_ONLY_ROUTE_HOST || isAndroidRouteHost(host));
+export const ANDROID_ROUTE_HOSTS = androidRouteManifest.routes.map(route => route.host);
+export const isAndroidRouteHost = (host: string): boolean => ANDROID_ROUTE_HOSTS.includes(host);
+// Order determines the route numbers. Serving domains and older Android routes are independent.
+export const WEB_ROUTE_HOSTS = ['sukisuki.ai', 'qimengchat1.com', 'sukisuki.chat', 'sukisuki.pro', 'qimengchat.com'] as const satisfies readonly (typeof SITE_HOSTS[number])[];
+// Installed TWAs still pick this exact host for a manual handoff. Existing route families can sign out together.
+export const HANDOFF_ROUTE_ORIGINS = [...WEB_ROUTE_HOSTS, LEGACY_TWA_ROUTE_HOST].map(host => `https://${host}`);
+export const isHandoffRouteOrigin = (origin: unknown): origin is string =>
+  typeof origin === 'string' && HANDOFF_ROUTE_ORIGINS.includes(origin);
+
 export function siteRootOf(hostname: string): string | undefined {
   return SITE_HOSTS.find(root => [root, `www.${root}`, `play.${root}`].includes(hostname.toLowerCase()));
 }

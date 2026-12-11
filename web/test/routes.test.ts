@@ -9,7 +9,7 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import { i18n } from "@/lib/i18n";
 import { resetManagedAuthForTest } from "@/lib/managed-auth";
 import {
-  LINES, ROUTE_TUNING, SwitchError, backgroundCheck, currentLine, dismissPrompt, formatLatency, lineByNumber,
+  LINES, selectableLines, ROUTE_TUNING, SwitchError, backgroundCheck, currentLine, dismissPrompt, formatLatency, lineByNumber,
   pendingSwitch, prepareSwitch, promptDismissed, recommend, routesAvailable, routesState, signalOf, targetUrl,
 } from "@/lib/routes";
 
@@ -23,18 +23,25 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
-it("keeps the existing route numbers and appends the new browser route as number five", () => {
-  expect(LINES.map((l) => [l.n, l.host])).toEqual([[1, "sukisuki.ai"], [2, "hearthroom.club"], [3, "sukisuki.chat"], [4, "sukisuki.pro"], [5, "qimengchat.com"]]);
+it("replaces only route two for browsers", () => {
+  expect(LINES.map((l) => [l.n, l.host])).toEqual([[1, "sukisuki.ai"], [2, "qimengchat1.com"], [3, "sukisuki.chat"], [4, "sukisuki.pro"], [5, "qimengchat.com"]]);
   expect(currentLine("www.sukisuki.chat")?.n).toBe(3);
   expect(currentLine("play.sukisuki.pro")?.n).toBe(4);
   expect(currentLine("www.qimengchat.com")?.n).toBe(5);
   expect(currentLine("play.qimengchat.com")?.n).toBe(5);
+  expect(currentLine("www.qimengchat1.com")?.n).toBe(2);
+  expect(currentLine("play.qimengchat1.com")?.n).toBe(2);
+  expect(currentLine("hearthroom.club")).toBeUndefined();
   expect(currentLine("localhost")).toBeUndefined();
   expect(currentLine("preview.hearthroom.pages.dev")).toBeUndefined();
 });
 
 it("does not recommend a web-only route inside an Android TWA", () => {
   sessionStorage.setItem("hearthroom.androidApp", "1");
+  expect(selectableLines().map(({ n, host }) => [n, host])).toEqual([
+    [1, "sukisuki.ai"], [2, "hearthroom.club"], [3, "sukisuki.chat"], [4, "sukisuki.pro"],
+  ]);
+  expect(currentLine("hearthroom.club")?.n).toBe(2);
   const slow = new Map([[1, 2500], [5, 100]]);
   expect(recommend(lineByNumber(1)!, slow)).toBeUndefined();
   sessionStorage.removeItem("hearthroom.androidApp");
@@ -156,6 +163,13 @@ it("asks the current line for a handoff when signed in and remembers where it wa
   vi.stubGlobal("fetch", fetch);
   expect(await prepareSwitch(lineByNumber(3)!, { withLogin: true })).toBe("https://sukisuki.chat/auth/route/prepare?request=abc");
   expect(pendingSwitch()).toMatchObject({ target: 3, returnTo: "/cards/42?x=1#c" });
+});
+
+it("does not reuse a pre-release handoff for the former line two", () => {
+  localStorage.setItem("hearthroom.routes.pending", JSON.stringify({ target: 2, returnTo: "/cards/42", at: Date.now() }));
+  expect(pendingSwitch()).toBeNull();
+  localStorage.setItem("hearthroom.routes.pending", JSON.stringify({ target: 3, returnTo: "/cards/42", at: Date.now() }));
+  expect(pendingSwitch()?.target).toBe(3);
 });
 
 it("tells an unreachable current line apart from a refused handoff", async () => {
