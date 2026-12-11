@@ -272,8 +272,9 @@ describe("first screen in the server HTML", () => {
   it("paints the real hero first: same markup and styles as the page, its stylesheet blocking, the rest preloaded", async () => {
     const html = await get("/", { "/landing-head.json": JSON.stringify(HEAD) });
     const head = html.slice(0, html.indexOf("</head>"));
-    expect(head).toContain('<link rel="stylesheet" href="/assets/LandingPage-x.css">');
-    expect(head).toContain('<link rel="preload" as="style" href="/assets/App-y.css">');
+    // 跟 Vite 自己載樣式一樣帶 crossorigin，否則預載的那份對不上、會再抓一次
+    expect(head).toContain('<link rel="stylesheet" crossorigin href="/assets/LandingPage-x.css">');
+    expect(head).toContain('<link rel="preload" as="style" crossorigin href="/assets/App-y.css">');
     expect(head).toContain('<link rel="modulepreload" crossorigin href="/assets/LandingPage-x.js">');
     expect(head).toMatch(/<link rel="preload" as="image" href="\/landing\/hero-play-864\.webp" media="\(min-width: 761px\)"/);
     const body = html.slice(html.indexOf("<body"));
@@ -284,7 +285,11 @@ describe("first screen in the server HTML", () => {
     // 爬蟲讀得到的其餘正文照舊在
     expect(body).toContain('class="ssr-text"');
     expect(body).toContain("<h3>");
-    expect(await get("/?ref=ABCD1234", { "/landing-head.json": JSON.stringify(HEAD) })).toContain("lp-pill lp-pill--warm");
+    // 邀請連結：邀請小標；按鈕在程式載完前就點得到，碼帶在連結上，到了榜單路由守衛照樣記下
+    const invited = await get("/?ref=ABCD1234", { "/landing-head.json": JSON.stringify(HEAD) });
+    expect(invited).toContain("lp-pill lp-pill--warm");
+    // 沒帶語言的邀請連結照分享頁規則落在簡體
+    expect(invited).toContain('href="/zh-Hans/discover?ref=ABCD1234" class="btn btn--lg lp-primary hero__start"');
   });
 
   it("falls back to the text-only page when the build list is missing or malformed", async () => {
@@ -301,7 +306,7 @@ describe("first screen in the server HTML", () => {
     const section = vue.slice(vue.indexOf('<section class="hero">'), vue.indexOf("</section>", vue.indexOf('<section class="hero">')));
     // 模板裡的邀請小標與一般小標二選一（v-if／v-else）；伺服器只寫其中一個
     const fromVue = [...section.matchAll(/ class="([^"]+)"/g)].map((m) => m[1]).filter((c) => c !== "lp-pill lp-pill--warm");
-    const html = heroHtml("zh-Hant", "abcdef12", false, "sukisuki.ai");
+    const html = heroHtml("zh-Hant", "abcdef12", null, "sukisuki.ai");
     const fromServer = [...html.slice(html.indexOf("<section")).matchAll(/ class="([^"]+)"/g)].map((m) => m[1]);
     expect(fromServer).toEqual(fromVue);
   });

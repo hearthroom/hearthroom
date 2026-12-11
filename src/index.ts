@@ -3565,7 +3565,7 @@ app.get("*", async (c) => {
       if (!shell.ok) return shell;
       // 邀請連結：正文是介紹頁（首屏換邀請小標），分享預覽仍是邀請版
       const meta = invite ? inviteMeta(locale as Parameters<typeof inviteMeta>[0], home) : undefined;
-      const res = landingRootPage(shell, locale, canonical, { head: await landingHeadOf(c.env.ASSETS, url.origin), invite, host: url.hostname, meta });
+      const res = landingRootPage(shell, locale, canonical, { head: await landingHeadOf(c.env.ASSETS, url.origin), invite: invite ? (url.searchParams.get("ref") ?? "").trim().toUpperCase() : null, host: url.hostname, meta });
       res.headers.set("Cache-Control", "no-store");
       // 同一個網址，有沒有登入看到的不同：任何中間快取都要分開存
       res.headers.append("Vary", "Cookie");

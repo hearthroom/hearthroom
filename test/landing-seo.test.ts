@@ -11,11 +11,17 @@ const fill = (lang: string, s: string) => s.replaceAll("{site}", siteName(lang))
 const canonicalOf = (lang: string) => `https://sukisuki.ai${lang === "zh-Hant" ? "/" : `/${lang}`}`;
 const htmlText = (s: string) => s.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
 
+// 正式站有建置清單，伺服器會寫出跟元件一樣的首屏；沒有清單時退回純文字。兩種都要讓爬蟲讀到整頁
+const HEAD = { scope: "abcdef12", css: ["/assets/LandingPage-x.css"], preloadCss: [], modules: [] };
+
 describe("landing page at / for visitors and crawlers", () => {
+  for (const [mode, head] of [["text only", null], ["server-drawn hero", HEAD]] as const)
   for (const lang of LANGS) {
-    it(`puts the whole page text in the raw HTML, no JS needed (${lang})`, async () => {
+    it(`puts the whole page text in the raw HTML, no JS needed (${lang}, ${mode})`, async () => {
       const c = (COPY as Record<string, Record<string, string>>)[lang]!;
-      const html = htmlText(await landingRootPage(shell(), lang, canonicalOf(lang)).text());
+      const raw = await landingRootPage(shell(), lang, canonicalOf(lang), { head }).text();
+      // 首屏的大標拆成兩個 span，爬蟲讀到的是去掉標記後的文字
+      const html = htmlText(head ? raw.replace(/<h1([^>]*)>(.*?)<\/h1>/s, (_m, _a, inner: string) => `<h1>${inner.replace(/<[^>]+>/g, "")}</h1>`) : raw);
       const body = html.slice(html.indexOf('<div id="app">'));
       const space = lang === "en" || lang === "ko" ? " " : "";
       expect(body).toContain(`<h1>${c["hero.playTitleA"]}${space}${c["hero.playTitleB"]}</h1>`);
