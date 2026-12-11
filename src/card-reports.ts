@@ -238,9 +238,9 @@ async function reportDispositions(db: D1Database, group: Group) {
       AND s.submitted_at BETWEEN a.starts AND a.ends AND s.reopen_of IS NOT NULL) AS rereview,
     EXISTS(SELECT 1 FROM assignments a CROSS JOIN audit_log e WHERE e.subject_kind='card' AND e.subject_id=CAST(?1 AS TEXT)
       AND e.actor_member_id=a.actor AND e.created_at BETWEEN a.starts AND a.ends AND e.action='rating_correction') AS rating,
-    EXISTS(SELECT 1 FROM assignments a CROSS JOIN audit_log e WHERE e.subject_kind='card' AND e.subject_id=CAST(?1 AS TEXT)
+    EXISTS(SELECT 1 FROM assignments a CROSS JOIN audit_log e WHERE e.subject_kind='card' AND e.subject_id=?4
       AND e.actor_member_id=a.actor AND e.created_at BETWEEN a.starts AND a.ends AND e.action='remove_cover') AS remove_cover`)
-    .bind(group.card_id, group.id, end).first<Record<string, number>>();
+    .bind(group.card_id, group.id, end, String(group.card_id)).first<Record<string, number>>();
   return ["visibility", "rereview", "rating", "remove_cover"].filter(action => result?.[action] === 1);
 }
 
