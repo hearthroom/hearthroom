@@ -9,7 +9,8 @@
  * 但「多久回來」與「有沒有回來」就是我們要的全部。
  */
 import { reactive } from "vue";
-import { LINES, appNavigationUrl, currentLine, inAndroidWebView, lineByNumber, selectableLines, type Line } from "./route-lines";
+import { appNavigationUrl, currentLine, formerWebLine, inAndroidWebView, lineByNumber, selectableLines, type Line } from "./route-lines";
+import { isAndroidRouteHost } from "../../../shared/site-hosts";
 import { confirmDialog } from "./confirm";
 import { i18n } from "./i18n";
 import { authRequest, ManagedAuthUnavailable } from "./managed-auth";
@@ -61,7 +62,7 @@ declare global {
 /** 顯示能力而非授權：原生還會核實 main frame、來源及目前 WebView URL。 */
 export function nativeRoutesAvailable(ua: string = navigator.userAgent): boolean {
   return inAndroidWebView(ua) && window.top === window
-    && LINES.some(line => line.origin === location.origin)
+    && location.origin === `https://${location.hostname}` && isAndroidRouteHost(location.hostname)
     && typeof window.HearthroomRoutes?.postMessage === "function";
 }
 
@@ -286,7 +287,7 @@ export class SwitchError extends Error {
  * 主畫面 App 在瀏覽器新分頁開換手，新分頁讀不到原分頁的 sessionStorage。同網域的分頁共用一份，
  * 同時換兩次的話後一次蓋前一次——伺服器那邊也是後一次取代前一次，兩邊一致。
  */
-interface Pending { target: number; returnTo: string; at: number }
+interface Pending { target: number; targetOrigin?: string; returnTo: string; at: number }
 function rememberPending(p: Pending): void {
   try { localStorage.setItem(PENDING_KEY, JSON.stringify(p)); } catch { /* 過場頁讀不到就只給「回到目前頁」 */ }
 }
@@ -294,7 +295,11 @@ function rememberPending(p: Pending): void {
 export function pendingSwitch(): Pending | null {
   try {
     const p = JSON.parse(localStorage.getItem(PENDING_KEY) || "null") as Pending | null;
-    return p && lineByNumber(p.target) && Date.now() - p.at < 10 * 60_000 ? p : null;
+    if (!p || !(Date.now() - p.at < 10 * 60_000)) return null;
+    const line = lineByNumber(p.target);
+    // Older handoffs stored only the number. Before the replacement, line two was hearthroom.club.
+    const targetOrigin = p.targetOrigin ?? (p.target === formerWebLine.n ? formerWebLine.origin : line?.origin);
+    return line && line.origin === targetOrigin ? p : null;
   } catch { return null; }
 }
 export function clearPendingSwitch(): void {
@@ -306,7 +311,7 @@ export async function startHandoff(line: Line, returnTo: string): Promise<string
   try {
     const { url } = await authRequest<{ url: string }>("route-start", { targetOrigin: line.origin, returnTo });
     if (typeof url !== "string" || !url.startsWith(`${line.origin}/`)) throw new SwitchError("start-denied");
-    rememberPending({ target: line.n, returnTo, at: Date.now() });
+    rememberPending({ target: line.n, targetOrigin: line.origin, returnTo, at: Date.now() });
     return appNavigationUrl(url);
   } catch (e) {
     if (e instanceof SwitchError) throw e;

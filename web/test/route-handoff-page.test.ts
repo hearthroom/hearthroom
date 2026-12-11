@@ -46,6 +46,15 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 
+it("source: the new line two sends no ambiguous line number to an older destination", async () => {
+  at("qimengchat1.com", "/auth/route/issue", "#request=req");
+  localStorage.setItem("hearthroom.routes.pending", JSON.stringify({ target: 3, returnTo: "/en/cards/42", at: Date.now() }));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ url: "https://sukisuki.chat/auth/route/complete#code=xyz" })));
+  const { unmount } = await mount("/auth/route/issue#request=req", "issue");
+  expect(replace).toHaveBeenCalledWith("https://sukisuki.chat/auth/route/complete#code=xyz&fromOrigin=https%3A%2F%2Fqimengchat1.com&to=L2VuL2NhcmRzLzQy");
+  unmount();
+});
+
 it("destination: redeems, restores the new sign-in, then returns to the page with an arrival note", async () => {
   at("sukisuki.chat", "/auth/route/complete", "#code=abc&from=1&to=L2NhcmRzLzQy");
   const replaceState = vi.spyOn(history, "replaceState");
@@ -83,6 +92,21 @@ it("destination: a refused code stays put with sign-in, back, and continue choic
   unmount();
 });
 
+it.each([
+  ["from=2", "https://hearthroom.club"],
+  ["from=2&fromOrigin=https%3A%2F%2Fqimengchat1.com", "https://qimengchat1.com"],
+])("returns to the actual line two source after a refused handoff (%s)", async (source, expected) => {
+  const path = `/auth/route/complete#code=abc&${source}&to=L2NhcmRzLzQy`;
+  at("sukisuki.chat", "/auth/route/complete", path.slice(path.indexOf("#")));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "auth_route_invalid" }, { status: 400 })));
+  const { el, unmount } = await mount(path, "complete");
+  const back = [...el.querySelectorAll("button")].find(b => b.textContent?.trim() === i18n.global.t("routes.handoff.backTo", { line: "線路二" }));
+  expect(back).toBeDefined();
+  back!.click();
+  expect(replace).toHaveBeenCalledWith(`${expected}/cards/42`);
+  unmount();
+});
+
 it("prepare navigation failure: shows choices, clears its marker and can return without redeeming", async () => {
   at("sukisuki.chat", "/auth/route/complete", "#failed=1");
   vi.spyOn(history, "length", "get").mockReturnValue(2);
@@ -112,7 +136,7 @@ it("source: issues the code and heads to the destination, carrying where it came
   const { el, unmount } = await mount("/auth/route/issue#request=req", "issue");
   expect(el.textContent).toContain(i18n.global.t("routes.handoff.going", { line: "線路三" }));
   expect(el.textContent).not.toContain("sukisuki.chat");
-  expect(replace).toHaveBeenCalledWith("https://sukisuki.chat/auth/route/complete#code=xyz&from=1&to=L2VuL2NhcmRzLzQy");
+  expect(replace).toHaveBeenCalledWith("https://sukisuki.chat/auth/route/complete#code=xyz&from=1&fromOrigin=https%3A%2F%2Fsukisuki.ai&to=L2VuL2NhcmRzLzQy");
   expect(localStorage.getItem("hearthroom.routes.pending")).toBeNull();
   unmount();
 });
@@ -123,7 +147,7 @@ it("TWA source: keeps the destination in the same app after the handoff", async 
   localStorage.setItem("hearthroom.routes.pending", JSON.stringify({ target: 3, returnTo: "/en/cards/42", at: Date.now() }));
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ url: "https://sukisuki.chat/auth/route/complete#code=xyz" })));
   const { unmount } = await mount("/auth/route/issue#request=req", "issue");
-  expect(replace).toHaveBeenCalledWith("https://sukisuki.chat/auth/route/complete?_hr_app=twa#code=xyz&from=1&to=L2VuL2NhcmRzLzQy");
+  expect(replace).toHaveBeenCalledWith("https://sukisuki.chat/auth/route/complete?_hr_app=twa#code=xyz&from=1&fromOrigin=https%3A%2F%2Fsukisuki.ai&to=L2VuL2NhcmRzLzQy");
   unmount();
 });
 
