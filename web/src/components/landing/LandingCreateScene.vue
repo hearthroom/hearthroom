@@ -62,9 +62,10 @@ const f = computed(() => {
   }
   return createFrame(q.value, { W: W.value, H: H.value, lines: LINES, people: PEOPLE.length, factions: FACTIONS.length, towns: TOWNS.length, rels: RELS.length, routes: ROUTES.length }, PEOPLE, still.value);
 });
+// 看到終態才記一次；要求場景正在視窗裡，降低動態（不釘住、進度一開始就是 1）時才不會一載入就記
 let seenOnce = false;
-watch(progress, (p) => {
-  if (!seenOnce && p >= 0.9) {
+watch([progress, active], ([p, on]) => {
+  if (!seenOnce && on && p >= 0.9) {
     seenOnce = true;
     emit("seen");
   }

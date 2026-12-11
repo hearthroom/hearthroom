@@ -41,8 +41,8 @@ describe("GA4 outbound privacy boundary", () => {
   it("forwards the landing page actions and names the about page", () => {
     expect(gaEvent("landing", { detail: "start", subject: "about" }, "about"))
       .toEqual({ name: "landing_cta", params: { action: "start", where: "about" } });
-    expect(gaEvent("landing", { detail: "browse", subject: "root" }, "board"))
-      .toEqual({ name: "landing_cta", params: { action: "browse", where: "root" } });
+    expect(gaEvent("landing", { detail: "wall", subject: "root" }, "board"))
+      .toEqual({ name: "landing_cta", params: { action: "wall", where: "root" } });
     expect(gaEvent("landing", { detail: "anything-else", subject: "about" }, "about")).toBeNull();
     expect(gaEvent("landing", { detail: "make_play", subject: "about" }, "about"))
       .toEqual({ name: "landing_cta", params: { action: "make_play", where: "about" } });

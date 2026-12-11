@@ -7,13 +7,13 @@
  */
 export const WALL_MIN = 12;
 export const WALL_PER_COLUMN = 6;
-/** 五欄的寬、漂移週期（秒）、方向、起點延遲（秒）、視差係數 */
+/** 五欄的寬、漂移週期（秒，v9 放慢為 1.3 倍）、方向、起點延遲（秒）、視差係數 */
 export const WALL_COLUMNS = [
-  { width: 190, period: 84, up: true, delay: -11, parallax: -0.06 },
-  { width: 230, period: 100, up: false, delay: -37, parallax: 0.05 },
-  { width: 200, period: 92, up: true, delay: -58, parallax: -0.09 },
-  { width: 230, period: 108, up: false, delay: -23, parallax: 0.07 },
-  { width: 190, period: 76, up: true, delay: -45, parallax: -0.05 },
+  { width: 190, period: 109, up: true, delay: -14, parallax: -0.06 },
+  { width: 230, period: 130, up: false, delay: -48, parallax: 0.05 },
+  { width: 200, period: 120, up: true, delay: -75, parallax: -0.09 },
+  { width: 230, period: 140, up: false, delay: -30, parallax: 0.07 },
+  { width: 190, period: 99, up: true, delay: -58, parallax: -0.05 },
 ] as const;
 /** 手機顯示的欄（0 起算） */
 export const PHONE_COLUMNS = [1, 3] as const;

@@ -48,6 +48,10 @@ it("drops an update everywhere when any of its languages mentions an excluded wo
 it("leaves out drafts and author-only notes, and anything about prices, credits or odds", async () => {
   expect(allAges(UPDATES.find((e) => e.id === "2026-11-03-board-rewards")!)).toBe(false);
   expect(allAges(UPDATES.find((e) => e.id === "2026-10-29-models")!)).toBe(false);
+  // 付款頁那則一個點數字眼都沒有，靠儲值／付款／退款擋下
+  expect(allAges(UPDATES.find((e) => e.id === "2026-11-16-pay-page")!)).toBe(false);
+  // 只擋「分級」意義的 rating，不擋 generating 這類字
+  expect(allAges({ title: { "zh-Hant": "圖片生成更快", en: "Image generating is faster" }, body: null })).toBe(true);
   for (const item of await fetchItems("ko")) {
     const entry = UPDATES.find((e) => e.id === item.id)!;
     expect(entry.draft).toBe(false);

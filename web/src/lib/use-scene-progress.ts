@@ -7,6 +7,14 @@ export function sceneProgress(top: number, height: number, viewport: number): nu
   return run <= 1 ? 1 : clamp01(-top / run);
 }
 
+/**
+ * 釘住區塊與相鄰區塊的接縫（ui.md v9 §5.1）：區塊頂端還在視窗裡＝正在進場，上緣要漸顯；
+ * 區塊底端已進到視窗裡＝正在離場，下緣要漸隱。完全釘住時兩邊都不遮。
+ */
+export function sceneEdges(top: number, bottom: number, viewport: number): { top: boolean; bottom: boolean } {
+  return { top: top > 0, bottom: bottom < viewport };
+}
+
 const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 /**
@@ -19,6 +27,7 @@ export function useSceneProgress(el: Ref<HTMLElement | null>) {
   const active = ref(false);
   /** 場景離視窗不到一個半視窗高時變 true（之後不再變回）：素材從這時才開始載入 */
   const near = ref(false);
+  const edges = ref({ top: true, bottom: false });
   const still = ref(reducedMotion());
   let frame = 0;
   let io: IntersectionObserver | null = null;
@@ -31,6 +40,8 @@ export function useSceneProgress(el: Ref<HTMLElement | null>) {
     if (!node) return;
     const r = node.getBoundingClientRect();
     progress.value = sceneProgress(r.top, r.height, window.innerHeight);
+    const next = sceneEdges(r.top, r.bottom, window.innerHeight);
+    if (next.top !== edges.value.top || next.bottom !== edges.value.bottom) edges.value = next;
   };
   const schedule = () => {
     if (!frame) frame = requestAnimationFrame(measure);
@@ -64,9 +75,9 @@ export function useSceneProgress(el: Ref<HTMLElement | null>) {
       listen(true);
       return;
     }
-    io = new IntersectionObserver(([entry]) => listen(entry.isIntersecting), { rootMargin: "20% 0px" });
-    farIo = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) return;
+    io = new IntersectionObserver((entries) => listen(entries[entries.length - 1].isIntersecting), { rootMargin: "20% 0px" });
+    farIo = new IntersectionObserver((entries) => {
+      if (!entries[entries.length - 1].isIntersecting) return;
       near.value = true;
       farIo?.disconnect();
     }, { rootMargin: "150% 0px" });
@@ -83,5 +94,5 @@ export function useSceneProgress(el: Ref<HTMLElement | null>) {
     if (frame) cancelAnimationFrame(frame);
   });
 
-  return { progress, active, still, near };
+  return { progress, active, still, near, edges };
 }

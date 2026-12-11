@@ -7,7 +7,7 @@
  * 整頁固定「晴空」淺色（[data-tone=sky] 的一組變數只在這裡），不跟系統深色；站台其他頁照舊。
  * 封面牆、文章、更新紀錄各自請求，失敗或為空時只有那一區不輸出。
  */
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
 import LandingCreateScene from "@/components/landing/LandingCreateScene.vue";
@@ -16,10 +16,11 @@ import LandingUpdates from "@/components/landing/LandingUpdates.vue";
 import LandingWall from "@/components/landing/LandingWall.vue";
 import { cliSiteUrl } from "@/lib/agent-setup";
 import { fetchLandingCards, fetchLandingPosts, fetchLandingUpdates, type LandingCard, type LandingPost, type LandingUpdate } from "@/lib/api";
-import { BOARD_PATH } from "@/lib/board-path";
 import { contentLang, defaultZone } from "@/lib/i18n";
 import { holdLightPage } from "@/lib/appearance";
+import { landingShown } from "@/lib/landing-shown";
 import { artVars } from "@/lib/landing-art";
+import { WALL_MIN } from "@/lib/landing-wall";
 import { loginPath } from "@/lib/login-return";
 import { useSession } from "@/lib/session";
 import { signedInGuess } from "@/lib/signin-hint";
@@ -42,14 +43,26 @@ const cliUrl = computed(() => cliSiteUrl());
 const cards = ref<LandingCard[] | null>(null);
 const posts = ref<LandingPost[]>([]);
 const updates = ref<LandingUpdate[]>([]);
+/** 載入中先當作有牆（骨架佔位），資料回來不足 12 張才收掉 */
+const hasWall = computed(() => cards.value === null || cards.value.length >= WALL_MIN);
 // 整頁固定晴空淺色：頁首、頁尾跟著淺，離開就還原使用者自己的外觀
 holdLightPage(true);
-onBeforeUnmount(() => holdLightPage(false));
-onMounted(() => {
-  fetchLandingCards(defaultZone(locale.value), contentLang(locale.value)).then((items) => { cards.value = items; }, () => { cards.value = []; });
-  fetchLandingPosts(locale.value).then((items) => { posts.value = items.slice(0, 3); }, () => { posts.value = []; });
-  fetchLandingUpdates(locale.value).then((items) => { updates.value = items; }, () => { updates.value = []; });
+landingShown.value = props.at;
+onBeforeUnmount(() => {
+  holdLightPage(false);
+  landingShown.value = null;
 });
+// 換語言時同一個頁面元件會被沿用（/about ↔ /ja/about），所以跟著語言重抓；晚回來的舊語言回應丟掉
+let loadSeq = 0;
+function load(lang: string) {
+  const seq = ++loadSeq;
+  const keep = <T,>(target: { value: T }, value: T) => { if (seq === loadSeq) target.value = value; };
+  cards.value = null;
+  fetchLandingCards(defaultZone(lang), contentLang(lang)).then((items) => keep(cards, items), () => keep(cards, []));
+  fetchLandingPosts(lang).then((items) => keep(posts, items.slice(0, 3)), () => keep(posts, []));
+  fetchLandingUpdates(lang).then((items) => keep(updates, items), () => keep(updates, []));
+}
+watch(locale, load, { immediate: true });
 
 // 從介紹頁登入一律落在登入後首頁；已登入的換成「回到首頁」
 const startTo = computed(() => (member.value ? lp("/") : lp(loginPath("/"))));
@@ -73,13 +86,16 @@ async function copyInstall() {
 }
 
 const FAQ = [1, 2, 3, 4, 5];
+/** 每題只記第一次打開（第一題預設就開著，不算） */
+const faqSeen = new Set<number>([1]);
 const onFaq = (n: number, e: Event) => {
-  if ((e.target as HTMLDetailsElement).open && n !== 1) tap("faq", String(n));
+  if (!(e.target as HTMLDetailsElement).open || faqSeen.has(n)) return;
+  faqSeen.add(n);
+  tap("faq", String(n));
 };
 const postDate = (ms: number | null) => (ms ? new Date(ms).toISOString().slice(0, 10) : "");
 
 /** 手機固定動作列：首屏「開始玩」已捲出、收尾還沒進來、兩段釘住場景都不在視窗內；已登入不出現 */
-const heroCta = ref<HTMLElement | null>(null);
 const closing = ref<HTMLElement | null>(null);
 const seen = ref({ hero: true, closing: false, scenes: 0 });
 const dock = computed(() => !member.value && !seen.value.hero && !seen.value.closing && seen.value.scenes === 0);
@@ -117,12 +133,10 @@ onBeforeUnmount(() => {
           <span v-else class="lp-pill">{{ t("landing.hero.playPill") }}</span>
           <h1 class="hero__title"><span>{{ t("landing.hero.playTitleA") }}</span><span class="lp-accent">{{ t("landing.hero.playTitleB") }}</span></h1>
           <p class="hero__lead">{{ t("landing.hero.playLead") }}</p>
-          <p class="hero__note">{{ t("landing.hero.mobileNote") }}</p>
-          <div ref="heroCta" class="hero__cta" data-dock-watch="hero">
+          <div class="hero__cta" data-dock-watch="hero">
             <RouterLink :to="startTo" class="btn btn--lg lp-primary" data-landing-start @click="tapStart('start')">{{ startLabel("landing.hero.playCta") }}</RouterLink>
-            <RouterLink :to="lp(BOARD_PATH)" class="btn btn--lg lp-line hero__browse" data-landing-browse @click="tap('browse')">{{ t("landing.browse") }}</RouterLink>
           </div>
-          <p v-if="!member" class="hero__free">{{ t("landing.hero.free") }}</p>
+          <p class="hero__tagline">{{ t("landing.hero.tagline") }}</p>
         </div>
       </div>
       <div class="hero__half hero__half--make">
@@ -132,7 +146,11 @@ onBeforeUnmount(() => {
           <span class="lp-pill">{{ t("landing.hero.makePill") }}</span>
           <h2 class="hero__title hero__title--make"><span>{{ t("landing.hero.makeTitleA") }}</span><span class="lp-accent">{{ t("landing.hero.makeTitleB") }}</span></h2>
           <p class="hero__lead hero__lead--make">{{ t("landing.hero.makeLead") }}</p>
-          <a :href="cliUrl" target="_blank" rel="noopener" class="btn lp-line hero__make" data-landing-make @click="tap('make')">{{ t("landing.hero.makeCta") }}</a>
+          <div class="hero__cta">
+            <a :href="cliUrl" target="_blank" rel="noopener" class="btn lp-line hero__make" data-landing-make @click="tap('make')">{{ t("landing.hero.makeCta") }}</a>
+          </div>
+          <!-- 與左半的標語同高，兩顆按鈕才會在同一條線上 -->
+          <p class="hero__tagline hero__tagline--spacer" aria-hidden="true">&nbsp;</p>
         </div>
       </div>
       <i class="hero__divider" aria-hidden="true" />
@@ -143,15 +161,15 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
-    <!-- 2 封面牆 -->
-    <section class="sec wall-sec">
-      <header class="sec__head">
+    <!-- 2 封面牆：牆在上，標題疊在牆的下緣（v9）；封面不足時只留標題 -->
+    <section class="wall-sec" :class="{ 'wall-sec--bare': !hasWall }">
+      <LandingWall :cards="cards" :lp="lp" @tap="tap('tile')" />
+      <header class="sec__head wall-sec__head">
         <span class="lp-pill">{{ t("landing.wall.pill") }}</span>
         <h2 class="lp-h2 lp-h2--big"><span>{{ t("landing.wall.titleA") }}</span><span>{{ t("landing.wall.titleB") }}</span></h2>
         <p class="sec__lead">{{ t("landing.wall.lead") }}</p>
         <RouterLink :to="startTo" class="btn btn--lg lp-primary" @click="tapStart('wall')">{{ startLabel("landing.wall.cta") }}</RouterLink>
       </header>
-      <LandingWall :cards="cards" :lp="lp" @tap="tap('tile')" />
     </section>
 
     <!-- 3 遊玩場景 -->
@@ -290,10 +308,11 @@ onBeforeUnmount(() => {
 .hero__title--make { font-size: clamp(22px, 2.7cqw, 34px); }
 .hero__lead { margin: 0; font-size: clamp(15px, 1.4cqw, 18px); line-height: 1.6; color: var(--lp-ink-2); text-wrap: balance; max-width: 30em; }
 .hero__lead--make { font-size: 14px; }
-.hero__note { display: none; margin: 0; font: 600 18px/1.4 var(--lp-serif); color: var(--lp-ink); }
 .hero__cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; }
-.hero__free { margin: 0; font-size: 13px; color: var(--lp-ink-2); }
-.hero__make { justify-self: start; }
+/* 首屏按鈕下的標語；創作半放同高的空行，兩顆按鈕的上下緣才對齊（v9） */
+.hero__tagline { margin: -2px 0 0; font: 400 14px/1.5 var(--lp-serif); color: var(--lp-ink-2); }
+.hero__tagline--spacer { visibility: hidden; }
+.hero__make { height: 44px; padding: 0 22px; font-size: 15px; }
 .hero__divider { position: absolute; left: 60%; top: 0; bottom: 0; width: 2px; transform: translateX(-50%); pointer-events: none; background: linear-gradient(rgba(42, 37, 64, 0) 5%, rgba(42, 37, 64, .18) 50%, rgba(42, 37, 64, 0) 90%); }
 .hero__mline { display: none; }
 @media (hover: hover) {
@@ -307,8 +326,14 @@ onBeforeUnmount(() => {
 .sec__head { display: grid; justify-items: center; gap: 16px; text-align: center; max-width: 760px; margin: 0 auto; }
 .sec__head .lp-pill { justify-self: center; }
 .sec__lead { margin: 0; max-width: 38em; font-size: clamp(15px, 1.4cqw, 18px); line-height: 1.65; color: var(--lp-ink-2); text-wrap: balance; }
-.wall-sec { width: auto; padding-top: clamp(88px, 12cqw, 150px); }
-.wall-sec :deep(.wall) { margin-top: clamp(40px, 5cqw, 72px); }
+.wall-sec { position: relative; height: clamp(720px, 80cqw, 940px); overflow: hidden; }
+.wall-sec__head {
+  position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; max-width: none; padding: clamp(150px, 16cqw, 240px) 20px clamp(40px, 5cqw, 64px);
+  background: linear-gradient(rgba(249, 244, 234, 0), rgba(249, 244, 234, .82) 40%, var(--lp-bg) 70%);
+}
+.wall-sec__head > * { max-width: 760px; }
+.wall-sec--bare { height: auto; padding-top: clamp(64px, 9cqw, 120px); }
+.wall-sec--bare .wall-sec__head { position: static; padding-top: 0; background: none; }
 .make-sec { padding-bottom: clamp(40px, 5cqw, 64px); }
 
 /* 5 CLI */
@@ -371,10 +396,12 @@ onBeforeUnmount(() => {
   .hero__half--play .hero__art { left: 0; background-image: var(--art-m); background-position: 60% 20%; -webkit-mask-image: linear-gradient(#000 45%, transparent 80%); mask-image: linear-gradient(#000 45%, transparent 80%); }
   .hero__half--play .hero__tint { background: linear-gradient(transparent 30%, rgba(249, 244, 234, .9) 62%, var(--lp-bg)); }
   .hero__body { padding: 0 20px 20px; width: 100%; }
-  .hero__note { display: block; }
   .hero__cta { display: grid; }
   .hero__cta .btn { width: 100%; }
-  .hero__browse { display: none; }
+  /* 手機的標語是按鈕上方的引導語 */
+  .hero__half--play .hero__body { display: flex; flex-direction: column; }
+  .hero__tagline { order: 3; margin: 4px 0 0; font-size: 18px; font-weight: 600; color: var(--lp-ink); }
+  .hero__half--play .hero__cta { order: 4; }
   .hero__mline {
     display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 20px; padding: 14px 0 4px;
     border-top: 1px solid var(--lp-line); color: var(--lp-ink);
@@ -382,8 +409,9 @@ onBeforeUnmount(() => {
   .hero__mline span { font: 600 15px/1.4 var(--lp-serif); }
   .hero__mline .btn { flex: none; }
   .sec { width: calc(100% - 32px); }
-  .wall-sec { width: auto; }
-  .wall-sec .sec__head { padding: 0 16px; }
+  .wall-sec { height: clamp(560px, 150cqw, 700px); }
+  .wall-sec--bare { height: auto; }
+  .wall-sec__head { padding: 140px 16px 32px; }
   .posts__grid { grid-template-columns: 1fr; }
   .cli__btns { display: grid; width: 100%; }
   .dock {

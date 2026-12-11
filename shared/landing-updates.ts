@@ -5,11 +5,15 @@
  * 比對不分大小寫、取子字串。寧可多排除：寫新的更新時用了清單外的說法（例如另一種講年齡確認的方式），
  * 把那個詞加進來即可，測試會檢查介紹頁回傳的每一則都不含這些字。
  *
- * 刻意不收的詞：「成年」（會誤中「累計成年度」）、韓文「등급」（也指徽章等級）。
+ * 刻意不收的詞：「成年」（會誤中「累計成年度」）、韓文「등급」（也指徽章等級）、裸的 "rating"（會誤中 generating、operating）。
  */
 export const LANDING_UPDATE_TERMS: readonly string[] = [
   "R18",
+  "R-18",
+  "18+",
   "NSFW",
+  "未成年",
+  "mature",
   "成人",
   "限制級",
   "限制级",
@@ -30,7 +34,9 @@ export const LANDING_UPDATE_TERMS: readonly string[] = [
   "age-verified",
   "age verification",
   "verify your age",
-  "rating",
+  "age rating",
+  "content rating",
+  "rated ",
   "レーティング",
   // 價格、點數、機率（ui.md v8 §4.8b）：介紹頁不談錢
   "價格",
@@ -54,6 +60,27 @@ export const LANDING_UPDATE_TERMS: readonly string[] = [
   "確率",
   "확률",
   "odds",
+  // 儲值、付款、退款、月卡（審查 12/11：付款頁那則沒提點數，照樣不該上介紹頁）
+  "儲值",
+  "充值",
+  "チャージ",
+  "충전",
+  "付款",
+  "支付",
+  "支払",
+  "결제",
+  "退款",
+  "返金",
+  "환불",
+  "月卡",
+  "月額",
+  "월정액",
+  "課金",
+  "과금",
+  "top-up",
+  "payment",
+  "refund",
+  "billing",
 ];
 
 /** 對所有人的更新，三種類別都收（ui.md v8 §4.8b），最多這麼多則，最新在前 */

@@ -61,6 +61,7 @@ import RoutesLayer from "@/components/routes/RoutesLayer.vue";
 import SiteNotice from "@/components/SiteNotice.vue";
 import { createSiteNoticeMonitor, dismissedSiteNotices, recordSiteNoticeDismissal, SITE_NOTICE_STORAGE_KEY, siteNoticeMessage, siteNoticeSuppressesUpdatesKey } from "@/lib/site-notice";
 import type { MaintenanceMonitor } from "@/lib/maintenance";
+import { landingShown } from "@/lib/landing-shown";
 import { track, trackNow } from "@/lib/track";
 import RouteArrivalNotice from "@/components/routes/RouteArrivalNotice.vue";
 import SignalBars from "@/components/routes/SignalBars.vue";
@@ -375,7 +376,7 @@ onMounted(() => document.addEventListener("keydown", onSlash));
         <NotificationBell v-if="session.me" />
         <AccountMenu v-if="session.me" :compact="compactHeader" />
         <button v-else-if="session.restoreError && !route.meta.auth" type="button" class="btn btn--lg" :disabled="!session.ready" :aria-busy="!session.ready" :title="$t('state.serverBusy')" @click="session.retryRestore()">{{ $t('linked.retry') }}</button>
-        <RouterLink v-else-if="session.ready && !session.restoreError" class="btn btn--primary btn--sm" :to="lp(loginPath(route.fullPath))" @click="(route.meta.landing || route.meta.root) && track('landing', { detail: 'login', subject: route.meta.root ? 'root' : 'about' })">
+        <RouterLink v-else-if="session.ready && !session.restoreError" class="btn btn--primary btn--sm" :to="lp(loginPath(route.fullPath))" @click="landingShown && track('landing', { detail: 'login', subject: landingShown })">
           {{ $t("nav.login") }}
         </RouterLink>
         <SiteMenu v-if="!session.me" />
