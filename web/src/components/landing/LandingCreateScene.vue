@@ -199,7 +199,7 @@ const stage = computed(() => {
 .ledger__row.on i { background: var(--lp-coral); border-color: var(--lp-coral); }
 .ledger__legend { display: flex; gap: 10px; padding: 2px 6px; font-size: 12px; font-weight: 700; }
 .ledger__legend span::before { content: ""; display: inline-block; width: 14px; height: 2px; margin-right: 5px; vertical-align: 3px; background: currentColor; }
-.ledger__legend .ally { color: #b57a10; } .ledger__legend .foe { color: var(--lp-rel-foe); } .ledger__legend .mentor { color: var(--lp-rel-mentor); }
+.ledger__legend .ally { color: var(--lp-rel-ally-ink); } .ledger__legend .foe { color: var(--lp-rel-foe-ink); } .ledger__legend .mentor { color: var(--lp-rel-mentor-ink); }
 
 /* 全像終端機：介紹頁唯一的深色元件 */
 .term {

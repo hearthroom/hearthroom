@@ -256,8 +256,11 @@ onBeforeUnmount(() => {
 .lp {
   --lp-bg: #f9f4ea; --lp-cream-2: #f1e8d6;
   --lp-ink: #2a2540; --lp-ink-2: #4a4562; --lp-ink-3: #6a6585;
-  --lp-coral: #e0476a; --lp-sky: #2f6fd6; --lp-honey: #ffd98a; --lp-honey-2: #f6b95a; --lp-amber: #b57a10;
+  --lp-coral: #e0476a; --lp-sky: #2d6bcf; --lp-honey: #ffd98a; --lp-honey-2: #f6b95a; --lp-amber: #b57a10;
   --lp-rel-ally: #f2a516; --lp-rel-foe: #e5486d; --lp-rel-mentor: #3a7be0;
+  /* 小字用的「墨色」：線條、圓點用上面的亮色，13～14px 的字壓暗到米白（含膠囊淡底）上 ≥4.5:1 */
+  --lp-coral-ink: #b53955; --lp-amber-ink: #8d5f0c;
+  --lp-rel-ally-ink: #96650d; --lp-rel-foe-ink: #c23d5c; --lp-rel-mentor-ink: #336dc7;
   --lp-glass: rgba(255, 252, 246, .9); --lp-glass-edge: 0 0 0 1px #fff, 0 8px 20px -10px rgba(60, 80, 140, .5);
   --lp-soft: 0 14px 30px -12px rgba(60, 80, 140, .45);
   --lp-line: rgba(42, 37, 64, .14);
@@ -286,8 +289,8 @@ onBeforeUnmount(() => {
 .lp :deep(.lp-h2) { margin: 0; font: 700 clamp(26px, 3.2cqw, 40px)/1.22 var(--lp-serif); color: var(--lp-ink); text-wrap: balance; }
 .lp :deep(.lp-h2 span) { display: inline-block; }
 .lp-h2--big { font-size: clamp(30px, 4.2cqw, 54px) !important; }
-.lp-pill { justify-self: start; display: inline-block; padding: 5px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; letter-spacing: .06em; color: var(--lp-coral); background: rgba(224, 71, 106, .1); }
-.lp-pill--warm { color: var(--lp-amber); background: rgba(246, 185, 90, .2); }
+.lp-pill { justify-self: start; display: inline-block; padding: 5px 12px; border-radius: 999px; font-size: 13px; font-weight: 600; letter-spacing: .06em; color: var(--lp-coral-ink); background: rgba(224, 71, 106, .1); }
+.lp-pill--warm { color: var(--lp-amber-ink); background: rgba(246, 185, 90, .2); }
 .lp-accent { color: var(--lp-coral); }
 
 /* 1 首屏 */

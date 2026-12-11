@@ -176,7 +176,7 @@ const cell = (c: number, r: number) => ({ "--c": c, "--r": r });
 .glass-row { display: flex; flex-wrap: wrap; gap: 8px; }
 .glass-row > span { white-space: nowrap; padding: 6px 12px; border-radius: 999px; background: var(--lp-glass); box-shadow: var(--lp-glass-edge); color: var(--lp-ink); font-size: 13px; font-weight: 600; }
 .stat { position: absolute; z-index: 3; left: clamp(20px, 5cqw, 72px); top: 84px; opacity: 0; }
-.stat b { font-family: var(--lp-serif); font-size: 20px; margin-right: 6px; color: var(--lp-coral); }
+.stat b { font-family: var(--lp-serif); font-size: 20px; margin-right: 6px; color: var(--lp-coral-ink); }
 .fan { position: absolute; z-index: 2; left: 0; right: 0; bottom: 0; height: 60%; pointer-events: none; }
 .fan__card, .rel__node {
   background-image: var(--roster); background-size: 400% 400%; background-repeat: no-repeat;
@@ -199,7 +199,7 @@ const cell = (c: number, r: number) => ({ "--c": c, "--r": r });
 .rel path { fill: none; stroke-width: 1.3; stroke-linecap: round; stroke-dasharray: 1 1; }
 .rel path.ally { stroke: var(--lp-rel-ally); } .rel path.foe { stroke: var(--lp-rel-foe); } .rel path.mentor { stroke: var(--lp-rel-mentor); }
 .rel__label { position: absolute; transform: translate(-50%, -50%); padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight: 700; background: var(--lp-glass); box-shadow: var(--lp-glass-edge); }
-.rel__label.ally { color: #8a5a06; } .rel__label.foe { color: var(--lp-rel-foe); } .rel__label.mentor { color: var(--lp-rel-mentor); }
+.rel__label.ally { color: #8a5a06; } .rel__label.foe { color: var(--lp-rel-foe-ink); } .rel__label.mentor { color: var(--lp-rel-mentor-ink); }
 .rel__node { position: absolute; width: 17%; aspect-ratio: 3 / 4; margin: -11% 0 0 -8.5%; border-radius: 8px; box-shadow: 0 0 0 2px #fff, var(--lp-soft); }
 .rel__cap { position: absolute; left: 4%; right: 4%; bottom: -52px; padding: 8px 12px; border-radius: 12px; text-align: center; font-size: 14px; line-height: 1.5; color: var(--lp-ink); background: var(--lp-glass); box-shadow: var(--lp-glass-edge); }
 
@@ -217,7 +217,7 @@ const cell = (c: number, r: number) => ({ "--c": c, "--r": r });
 .stand__art { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; object-position: bottom; -webkit-mask-image: linear-gradient(#000 78%, transparent); mask-image: linear-gradient(#000 78%, transparent); }
 .stand__name { position: absolute; left: 0; bottom: 8%; padding: 6px 16px; border-radius: 2px 14px 14px 2px; font: 700 18px/1 var(--lp-serif); color: var(--lp-ink); background: var(--lp-glass); box-shadow: var(--lp-glass-edge); }
 .check { position: absolute; z-index: 4; left: 46%; top: 34%; white-space: nowrap; padding: 8px 16px; border-radius: 999px; font-size: 14px; font-weight: 600; color: var(--lp-ink); background: var(--lp-glass); box-shadow: var(--lp-glass-edge); }
-.check em { font-style: normal; color: #1f8a55; margin-left: 6px; }
+.check em { font-style: normal; color: #1d8451; margin-left: 6px; }
 .end { position: absolute; z-index: 4; left: 50%; top: 84px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .end span { padding: 8px 18px; border-radius: 999px; font-size: 15px; font-weight: 700; color: #2a1c06; background: linear-gradient(90deg, var(--lp-honey), var(--lp-honey-2)); box-shadow: var(--lp-soft); text-align: center; }
 .end__dots { display: flex; gap: 7px; }
