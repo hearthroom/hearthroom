@@ -21,6 +21,8 @@ import { holdLightPage } from "@/lib/appearance";
 import { landingShown } from "@/lib/landing-shown";
 import { artVars } from "@/lib/landing-art";
 import { WALL_MIN } from "@/lib/landing-wall";
+import { joinHalves } from "../../../shared/landing-seo";
+import { siteLockup, siteName } from "../../../shared/site-name";
 import { loginPath } from "@/lib/login-return";
 import { useSession } from "@/lib/session";
 import { signedInGuess } from "@/lib/signin-hint";
@@ -56,6 +58,8 @@ onBeforeUnmount(() => {
 let loadSeq = 0;
 function load(lang: string) {
   const seq = ++loadSeq;
+  // 分頁標題與伺服器寫進 <head> 的同一份（src/head.ts landingMeta）
+  document.title = `${siteLockup(lang) ?? siteName(lang)} · ${t("landing.meta.title")}`;
   const keep = <T,>(target: { value: T }, value: T) => { if (seq === loadSeq) target.value = value; };
   cards.value = null;
   fetchLandingCards(defaultZone(lang), contentLang(lang)).then((items) => keep(cards, items), () => keep(cards, []));
@@ -156,7 +160,7 @@ onBeforeUnmount(() => {
       <i class="hero__divider" aria-hidden="true" />
       <!-- 手機：創作縮成一行 -->
       <div class="hero__mline">
-        <span>{{ t("landing.hero.makeTitleA") }}{{ t("landing.hero.makeTitleB") }}</span>
+        <span>{{ joinHalves(locale, t("landing.hero.makeTitleA"), t("landing.hero.makeTitleB")) }}</span>
         <a :href="cliUrl" target="_blank" rel="noopener" class="btn btn--sm lp-line" @click="tap('make')">{{ t("landing.hero.makeCta") }}</a>
       </div>
     </section>
@@ -247,6 +251,8 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+/* 韓文照詞斷行，不在一個詞中間換行 */
+.lp:lang(ko) { word-break: keep-all; overflow-wrap: anywhere; }
 .lp {
   --lp-bg: #f9f4ea; --lp-cream-2: #f1e8d6;
   --lp-ink: #2a2540; --lp-ink-2: #4a4562; --lp-ink-3: #6a6585;

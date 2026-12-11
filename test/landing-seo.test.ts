@@ -17,7 +17,8 @@ describe("landing page at / for visitors and crawlers", () => {
       const c = (COPY as Record<string, Record<string, string>>)[lang]!;
       const html = htmlText(await landingRootPage(shell(), lang, canonicalOf(lang)).text());
       const body = html.slice(html.indexOf('<div id="app">'));
-      expect(body).toContain(`<h1>${c["hero.playTitleA"]}${c["hero.playTitleB"]}</h1>`);
+      const space = lang === "en" || lang === "ko" ? " " : "";
+      expect(body).toContain(`<h1>${c["hero.playTitleA"]}${space}${c["hero.playTitleB"]}</h1>`);
       expect(body).toContain(c["hero.playTitleB"]);
       expect(body).toContain(fill(lang, c["hero.playLead"]!));
       expect(body).toContain(fill(lang, c["wall.lead"]!));

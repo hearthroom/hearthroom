@@ -10,3 +10,8 @@ export function landingCopy(lang: string): (key: string) => string {
   const name = siteName(lang in COPY ? lang : "zh-Hant");
   return (key) => (table[key] ?? "").replaceAll("{site}", name);
 }
+
+/** 兩行標題寫成一行時怎麼接：英文、韓文詞之間有空格，中日文的前半已帶標點、直接接 */
+export function joinHalves(lang: string, a: string, b: string): string {
+  return /^(?:en|ko)/.test(lang) ? `${a} ${b}` : `${a}${b}`;
+}

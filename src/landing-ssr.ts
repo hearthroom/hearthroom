@@ -1,5 +1,5 @@
 import { esc, landingMeta, renderHead } from "./head";
-import { landingCopy } from "../shared/landing-seo";
+import { joinHalves, landingCopy } from "../shared/landing-seo";
 
 /**
  * 根網址的介紹頁 HTML（任務 2026-12-11-landing-page，owner 12/11 放行上線）。
@@ -24,6 +24,7 @@ function landingBody(lang: string): string {
   const t = landingCopy(lang);
   const prefix = lang === "zh-Hant" ? "" : `/${lang}`;
   const p = (s: string) => `<p>${esc(s)}</p>`;
+  const two = (a: string, b: string) => esc(joinHalves(lang, t(a), t(b)));
   const faq = [1, 2, 3, 4, 5].map((n) => `<h3>${esc(t(`faq.q${n}`))}</h3>${p(t(`faq.a${n}`))}`).join("");
   return `<style>${STYLE}</style><main id="ssr-landing">`
     + `<h1>${esc(t("hero.playTitleA"))}${esc(t("hero.playTitleB"))}</h1>${p(t("hero.playLead"))}`

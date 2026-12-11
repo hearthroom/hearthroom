@@ -371,7 +371,8 @@ onMounted(() => document.addEventListener("keydown", onSlash));
           <CommunityIcon name="discord" />
         </a>
         <AppearanceMenu v-if="!compactHeader" />
-        <LocaleSwitch v-if="!compactHeader" />
+        <!-- 介紹頁的訪客：窄頁首也常駐語言選擇器（≤860 只留地球；owner 12/11、ui.md v9.2 §4.1）。已登入的人在帳號選單裡換 -->
+        <LocaleSwitch v-if="!compactHeader || (landingShown && !session.me)" />
         <PassEntry v-if="session.me && festiveOn() && !isPlayHost()" />
         <NotificationBell v-if="session.me" />
         <AccountMenu v-if="session.me" :compact="compactHeader" />
