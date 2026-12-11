@@ -35,14 +35,15 @@ it("lists only the pinned posts, in order, at most three, skipping unpublished o
   expect(await landingPosts(env.DB, "zh-Hant", 5000, [])).toEqual([]);
 });
 
-it("picks the interface language and falls back to the original", async () => {
+it("shows a post only in languages it has a version in, never falling back", async () => {
   const zh = await post({ slug: "hello", title: "開站了" });
   await post({ slug: "hello-en", locale: "en", title: "We are open", translationOfPostId: zh.id });
   expect((await landingPosts(env.DB, "en", 5000, [zh.id]))[0]).toMatchObject({ title: "We are open", url: "/en/blog/news/hello-en" });
-  expect((await landingPosts(env.DB, "ja", 5000, [zh.id]))[0]).toMatchObject({ title: "開站了", url: "/blog/news/hello" });
+  expect((await landingPosts(env.DB, "zh-Hant", 5000, [zh.id]))[0]).toMatchObject({ title: "開站了", url: "/blog/news/hello" });
+  expect(await landingPosts(env.DB, "ja", 5000, [zh.id])).toEqual([]);
 });
 
-it("serves an empty list while nothing is pinned", async () => {
+it("serves an empty list when none of the pinned posts is live", async () => {
   const res = await SELF.fetch("https://c.test/v1/landing/posts?locale=en");
   expect(res.status).toBe(200);
   expect(await res.json()).toEqual({ items: [] });
