@@ -29,6 +29,7 @@ const mine = computed(() => {
 });
 const error = ref("");
 const busy = ref(false);
+const refreshing = ref(false);
 const reason = ref<CardReportReason | "">("");
 const note = ref("");
 const received = ref<ReportReceipt | null>(null);
@@ -45,11 +46,13 @@ function showHelp(key: CardReportReason, event: Event) {
 watch(chooser, open => { if (!open) help.value = null; });
 
 const hidden = ref(false);
-const available = computed(() => (options.value?.reasons ?? []).filter(item => !options.value?.reported.some(report => report.reason === item)));
+const reasons = computed(() => options.value?.reasons ?? []);
+const recentByReason = computed(() => new Map(options.value?.reported.map(item => [item.reason, item.createdAt])));
+const available = computed(() => reasons.value.filter(item => !recentByReason.value.has(item)));
 const lastReport = computed(() => options.value?.reported[0]);
 const visible = computed(() => !props.own && !!props.cardId && !hidden.value && !!options.value);
 const allReported = computed(() => !!options.value && !available.value.length);
-const canSend = computed(() => !!reason.value && note.value.length <= 500 && (reason.value !== "other" || !!note.value.trim()));
+const canSend = computed(() => !refreshing.value && !!reason.value && note.value.length <= 500 && (reason.value !== "other" || !!note.value.trim()));
 const entryLabel = computed(() => t("cardReports.entry"));
 let generation = 0;
 let operation: { signature: string; id: string } | null = null;
@@ -57,16 +60,25 @@ let operation: { signature: string; id: string } | null = null;
 async function reload() {
   const key = ++generation;
   const id = props.cardId;
-  if (!id || props.own) return;
+  if (!id || props.own) { refreshing.value = false; return; }
+  refreshing.value = true;
   try {
     const token = session.me ? await session.accessToken() : null;
     const data = await reportOptions(id, token);
-    if (key === generation) { options.value = data; hidden.value = false; }
+    if (key === generation) {
+      if (dialog.value && options.value && options.value.versionToken !== data.versionToken) {
+        reason.value = "";
+        chooser.value = false;
+        error.value = t("cardReports.changed");
+      }
+      options.value = data;
+      hidden.value = false;
+    }
   } catch (err) {
     if (key !== generation) return;
     hidden.value = err instanceof ApiError && (err.status === 403 || err.status === 404);
     if (!hidden.value) error.value = t(reportErrorKey(err, "loadFailed"));
-  }
+  } finally { if (key === generation) refreshing.value = false; }
 }
 
 function clearReturnFlag() {
@@ -86,6 +98,7 @@ async function open() {
   await reload();
   if (hidden.value) error.value = t("cardReports.unavailable");
   if (!available.value.includes(reason.value as CardReportReason)) reason.value = "";
+  if (dialog.value && !hidden.value) await nextTick(() => chooserButton.value?.focus());
 }
 
 watch([() => props.cardId, () => props.own, () => session.me?.accountNumId, () => session.ready], async () => {
@@ -105,21 +118,25 @@ watch([() => props.cardId, () => props.own, () => session.me?.accountNumId, () =
 }, { immediate: true });
 
 function choose(value: CardReportReason) {
+  if (refreshing.value || !available.value.includes(value)) return;
   reason.value = value;
   chooser.value = false;
   chooserButton.value?.focus();
 }
 
 async function move(delta: number) {
-  if (!chooser.value) {
-    chooser.value = true;
-    active.value = delta > 0 ? 0 : available.value.length - 1;
-  } else active.value = (active.value + delta + available.value.length) % available.value.length;
+  const enabled = available.value;
+  if (!enabled.length || refreshing.value) return;
+  const old = chooser.value ? enabled.indexOf(reasons.value[active.value]) : -1;
+  const index = old < 0 ? (delta > 0 ? 0 : enabled.length - 1) : (old + delta + enabled.length) % enabled.length;
+  chooser.value = true;
+  active.value = reasons.value.indexOf(enabled[index]);
   await nextTick();
   reasonList.value?.querySelectorAll<HTMLButtonElement>("[role=option]")[active.value]?.focus();
 }
 
 function onChooserKey(event: KeyboardEvent) {
+  if (refreshing.value) return;
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
     void move(event.key === "ArrowDown" ? 1 : -1);
@@ -191,17 +208,21 @@ defineExpose({ open, visible, entryLabel, allReported });
       <label for="card-report-reason">{{ t("cardReports.reasonLabel") }}</label>
       <div class="reason-picker" @keydown="onChooserKey">
         <button id="card-report-reason" ref="chooserButton" data-autofocus type="button" class="input reason-picker__button"
-          aria-haspopup="listbox" :aria-expanded="chooser" aria-controls="card-report-reasons" :disabled="busy || hidden || !available.length"
+          aria-haspopup="listbox" :aria-expanded="chooser" aria-controls="card-report-reasons" :disabled="busy || refreshing || hidden || !available.length"
           @click="chooser ? (chooser = false) : move(1)">
           {{ t(reason ? `cardReports.reason.${reason}` : "cardReports.chooseReason") }}
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
         </button>
         <ul v-if="chooser" id="card-report-reasons" ref="reasonList" class="reason-picker__list panel" role="listbox" :aria-label="t('cardReports.reasonLabel')">
-          <li v-for="(item, index) in available" :key="item" role="presentation" class="reason-picker__row">
+          <li v-for="(item, index) in reasons" :key="item" role="presentation" class="reason-picker__row">
             <button class="reason-picker__option" type="button" role="option" :aria-selected="reason === item" :tabindex="active === index ? 0 : -1"
+              :disabled="recentByReason.has(item)"
               :aria-describedby="`report-help-${item}`" @focus="active = index; showHelp(item, $event)" @blur="help = null" @pointerenter="showHelp(item, $event)"
-              @pointerleave="help = null" @click="choose(item)">{{ t(`cardReports.reason.${item}`) }}</button>
-            <span :id="`report-help-${item}`" class="sr-only">{{ t(`cardReports.description.${item}`) }}</span>
+              @pointerleave="help = null" @click="choose(item)">
+              {{ t(`cardReports.reason.${item}`) }}
+              <small v-if="recentByReason.has(item)" class="subtle reason-picker__time">{{ t("cardReports.receivedAt") }} {{ dateTime(recentByReason.get(item)!) }}</small>
+            </button>
+            <span :id="`report-help-${item}`" class="sr-only">{{ t(recentByReason.has(item) ? "cardReports.duplicate" : `cardReports.description.${item}`) }}</span>
           </li>
         </ul>
         <Teleport to="body"><span v-if="help" class="reason-picker__tooltip panel" role="tooltip" :style="{ top: help.top + 'px', left: help.left + 'px' }">
@@ -240,6 +261,8 @@ defineExpose({ open, visible, entryLabel, allReported });
 .reason-picker__list { position: absolute; z-index: 1; inset: 100% 0 auto; margin: var(--s-1) 0 0; padding: var(--s-1); list-style: none; box-shadow: var(--shadow-md); max-height: min(36dvh, 320px); overflow: auto; }
 .reason-picker__row { position: relative; }
 .reason-picker__option { display: block; width: 100%; min-height: var(--h-lg); padding: var(--s-2); text-align: start; border-radius: var(--r-sm); overflow-wrap: anywhere; }
+.reason-picker__time { display: block; }
+.reason-picker__option:disabled { opacity: .55; }
 .reason-picker__option:hover, .reason-picker__option:focus-visible { background: var(--surface-2); }
 .reason-picker__tooltip { position: fixed; z-index: 120; width: 240px; padding: var(--s-3); box-shadow: var(--shadow-md); pointer-events: none; }
 @media (max-width: 760px), (hover: none) {

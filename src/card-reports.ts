@@ -126,13 +126,15 @@ function groupSummary(g: Group, actorId: string, current?: Presentation, allowAd
   };
 }
 export const reportReviewerMayRead = `${cardAuthorMemberSql("g")}<>?`;
+const restrictedNow = `(g.restricted=1 OR EXISTS(SELECT 1 FROM cards c WHERE c.id=g.card_id AND c.rating='R'))`;
+const ageGate = `(? OR NOT ${restrictedNow})`;
 const activeAssignment = `EXISTS(SELECT 1 FROM reviewers r
   WHERE r.member_id=g.assigned_to AND r.revoked_at IS NULL
     AND r.member_id<>${cardAuthorMemberSql("g")}
-    AND NOT EXISTS(SELECT 1 FROM review_agents a WHERE a.member_id=r.member_id AND a.revoked_at IS NULL))`;
+    AND NOT EXISTS(SELECT 1 FROM review_agents a WHERE a.member_id=r.member_id AND a.revoked_at IS NULL)
+    AND (NOT ${restrictedNow} OR EXISTS(SELECT 1 FROM members m WHERE m.id=r.member_id AND m.age_verified_at IS NOT NULL)))`;
 const staffProjection = `SELECT g.*,m.handle AS assignee,${activeAssignment} AS assigned
   FROM card_report_groups g LEFT JOIN members m ON m.id=g.assigned_to`;
-const ageGate = `(? OR (g.restricted=0 AND NOT EXISTS(SELECT 1 FROM cards c WHERE c.id=g.card_id AND c.rating='R')))`;
 
 export async function cardReportQueue(db: D1Database, actorId: string, input: {
   tab: string; sort: string; reason: CardReportReason | null; now: number; offset: number; allowAdult: boolean;
@@ -178,20 +180,25 @@ export async function cardReportStats(db: D1Database, actorId: string, now: numb
 }
 
 export async function cardReportDetail(db: D1Database, actorId: string, key: { groupId: string } | { cardId: number }, allowAdult: boolean, offset = 0) {
-  const group = await db.prepare(`${staffProjection} WHERE ${"groupId" in key ? "g.id=?" : "g.card_id=? AND g.closed_at IS NULL"} AND ${reportReviewerMayRead}`)
-    .bind("groupId" in key ? key.groupId : key.cardId, actorId).first<Group>();
-  if (!group) return null;
-  const presentation = (await currentCards(db, [group.card_id])).get(group.card_id);
-  if (!allowAdult && isRestricted(group, presentation)) throw new HttpError(403, "age_verification_required");
-  const [reports, players, events] = await db.batch<{ n?: number } & Record<string, unknown>>([
+  const groupId = "groupId" in key ? key.groupId : key.cardId;
+  const target = "groupId" in key ? "g.id=?" : "g.card_id=? AND g.closed_at IS NULL";
+  const scope = `SELECT g.id FROM card_report_groups g WHERE ${target} AND ${reportReviewerMayRead} AND ${ageGate}`;
+  const visibility = [groupId, actorId, Number(allowAdult)] as const;
+  // The same D1 transaction reads the role/rating fence and the selected report revision.
+  const [groups, restrictions, reports, players, events] = await db.batch<Record<string, unknown>>([
+    db.prepare(`${staffProjection} WHERE ${target} AND ${reportReviewerMayRead}`).bind(groupId, actorId),
+    db.prepare(`SELECT ${restrictedNow} AS restricted FROM card_report_groups g WHERE ${target} AND ${reportReviewerMayRead}`).bind(groupId, actorId),
     db.prepare(`SELECT id,reason,note,reporter_code AS reporterCode,source,created_at AS createdAt,due_at AS dueAt
-      FROM card_reports WHERE group_id=? ORDER BY created_at,id LIMIT ? OFFSET ?`).bind(group.id, PAGE + 1, offset),
-    db.prepare("SELECT COUNT(DISTINCT reporter) AS n FROM card_reports WHERE group_id=?").bind(group.id),
+      FROM card_reports WHERE group_id=(${scope}) ORDER BY created_at,id LIMIT ? OFFSET ?`).bind(...visibility, PAGE + 1, offset),
+    db.prepare(`SELECT COUNT(DISTINCT reporter) AS n FROM card_reports WHERE group_id=(${scope})`).bind(...visibility),
     db.prepare(`SELECT action,created_at AS at FROM audit_log
-      WHERE subject_kind='card_report' AND subject_id=? AND action<>'received' ORDER BY created_at LIMIT 100`).bind(group.id),
+      WHERE subject_kind='card_report' AND subject_id=(${scope}) AND action<>'received' ORDER BY created_at LIMIT 100`).bind(...visibility),
   ]);
+  const group = groups.results[0] as unknown as Group | undefined;
+  if (!group) return null;
+  if (!allowAdult && restrictions.results[0]?.restricted) throw new HttpError(403, "age_verification_required");
   return {
-    ...groupSummary(group, actorId, presentation, allowAdult), actions: await reportDispositions(db, group), players: Number(players.results[0]?.n ?? 0),
+    ...groupSummary(group, actorId, undefined, allowAdult), actions: await reportDispositions(db, group), players: Number(players.results[0]?.n ?? 0),
     reports: reports.results.slice(0, PAGE) as unknown as ReportDetail[], hasNext: reports.results.length > PAGE,
     events: events.results, internalNote: group.internal_note, message: group.public_message,
   };
@@ -216,13 +223,18 @@ export async function claimCardReports(db: D1Database, groupId: string, actorId:
 async function reportDispositions(db: D1Database, group: Group) {
   if (!group.assigned_to || group.claimed_at === null) return [];
   const end = group.closed_at ?? Date.now();
-  const range = [group.assigned_to, group.claimed_at, end] as const;
-  const result = await db.prepare(`SELECT
-    EXISTS(SELECT 1 FROM moderation_cases WHERE card_number=?1 AND created_by=?2 AND created_at BETWEEN ?3 AND ?4
-      AND (status='confirmed' OR (action='suspend' AND status IN ('pending','disputed')))) AS visibility,
-    EXISTS(SELECT 1 FROM review_submissions WHERE card_id=?1 AND reopened_by=?2 AND submitted_at BETWEEN ?3 AND ?4 AND reopen_of IS NOT NULL) AS rereview,
-    EXISTS(SELECT 1 FROM audit_log WHERE subject_kind='card' AND subject_id=CAST(?1 AS TEXT) AND actor_member_id=?2 AND created_at BETWEEN ?3 AND ?4 AND action='rating_correction') AS rating`)
-    .bind(group.card_id, ...range).first<Record<string, number>>();
+  const result = await db.prepare(`WITH assignments AS MATERIALIZED (
+      SELECT actor_member_id AS actor,created_at AS starts,
+        LEAD(created_at,1,?3) OVER (ORDER BY created_at,id) AS ends
+      FROM audit_log WHERE subject_kind='card_report' AND subject_id=?2 AND action IN ('claimed','reclaimed')
+    ) SELECT
+    EXISTS(SELECT 1 FROM assignments a CROSS JOIN moderation_cases c WHERE c.card_number=?1 AND c.created_by=a.actor AND c.created_at BETWEEN a.starts AND a.ends
+      AND (c.status='confirmed' OR (c.action='suspend' AND c.status IN ('pending','disputed')))) AS visibility,
+    EXISTS(SELECT 1 FROM assignments a CROSS JOIN review_submissions s WHERE s.card_id=?1 AND s.reopened_by=a.actor
+      AND s.submitted_at BETWEEN a.starts AND a.ends AND s.reopen_of IS NOT NULL) AS rereview,
+    EXISTS(SELECT 1 FROM assignments a CROSS JOIN audit_log e WHERE e.subject_kind='card' AND e.subject_id=CAST(?1 AS TEXT)
+      AND e.actor_member_id=a.actor AND e.created_at BETWEEN a.starts AND a.ends AND e.action='rating_correction') AS rating`)
+    .bind(group.card_id, group.id, end).first<Record<string, number>>();
   return ["visibility", "rereview", "rating"].filter(action => result?.[action] === 1);
 }
 

@@ -195,3 +195,41 @@ it("uses current cover protection when a pending card is marked sensitive", asyn
   const { items: [group] } = await (await request("/v1/moderation/card-reports", "reviewer")).json() as { items: object[] };
   expect(group).toMatchObject({ artwork: "" });
 });
+
+it("lets an age-verified reviewer take over when a claimed card becomes restricted", async () => {
+  expect((await report("minor")).status).toBe(201);
+  const root = "/v1/moderation/card-reports";
+  const { items: [group] } = await (await request(root, "reviewer")).json() as { items: { id: string }[] };
+  const path = root + "/" + group.id;
+  expect((await request(path + "/claim", "reviewer", { operationId: crypto.randomUUID() })).status).toBe(200);
+  await env.DB.prepare("UPDATE cards SET rating='R' WHERE id=?").bind(cardId).run();
+  await env.DB.prepare(`UPDATE members SET age_verified_at=? WHERE id=(
+    SELECT member_id FROM member_identities WHERE external_id='30002'
+  )`).bind(Date.now()).run();
+  const res = await request(path + "/claim", "reviewer2", { operationId: crypto.randomUUID() });
+  expect(res.status).toBe(200);
+  expect(await res.json()).toMatchObject({ assigned: true, mine: true });
+});
+
+it("records dispositions completed by an earlier assignee after the case is taken over", async () => {
+  expect((await report("tags")).status).toBe(201);
+  const root = "/v1/moderation/card-reports";
+  const { items: [group] } = await (await request(root, "reviewer")).json() as { items: { id: string }[] };
+  const path = root + "/" + group.id;
+  expect((await request(path + "/claim", "reviewer", { operationId: crypto.randomUUID() })).status).toBe(200);
+  const action = await request("/v1/moderation/cases", "reviewer", {
+    cardId, action: "delist", confirmImmediateDelist: true, reason: "Confirmed during review", operationId: crypto.randomUUID(),
+  });
+  expect([200, 201]).toContain(action.status);
+  await env.DB.prepare(`UPDATE reviewers SET revoked_at=? WHERE member_id=(
+    SELECT member_id FROM member_identities WHERE external_id='30001'
+  )`).bind(Date.now()).run();
+  const next = await request(path + "/claim", "reviewer2", { operationId: crypto.randomUUID() });
+  expect(next.status).toBe(200);
+  const claimed = await next.json() as { revision: number; actions: string[] };
+  expect(claimed.actions).toEqual(["visibility"]);
+  const closed = await request(path + "/close", "reviewer2", {
+    revision: claimed.revision, result: "upheld", note: "Verified earlier disposition", operationId: crypto.randomUUID(),
+  });
+  expect(await closed.json()).toMatchObject({ disposition: "visibility" });
+});
