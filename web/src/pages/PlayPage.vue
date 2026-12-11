@@ -213,8 +213,10 @@ function startShareRef(profileReady: Promise<unknown>) {
 
 let generation = 0;
 let canonicalNavigation = "";
+let pendingDeletedResume = "";
 async function replaceLinkedResume(conversationId: string, successorId: string | null) {
-  if (route.query.resume !== conversationId) return;
+  if (route.query.resume !== conversationId && pendingDeletedResume !== conversationId) return;
+  pendingDeletedResume = successorId ? '' : conversationId;
   // A new or greeting-only successor may not have its own library pointer.
   const destination = {
     path: route.path,
@@ -237,6 +239,7 @@ onMounted(() => {
   if (!app) return;
   watch([routeId, () => route.query.provider, () => route.query.mode, () => route.query.review, () => route.query.resume, () => route.query.resumeFromRole, retry], async () => {
     if (route.fullPath === canonicalNavigation) return;
+    pendingDeletedResume = "";
     const request = ++generation;
     const stale = () => request !== generation;
     // 換卡（同一個元件實例）：上一張的封面不能留在新卡的載入畫面上

@@ -335,7 +335,7 @@ libraryRoutes.get('/v1/me/conversations/:conversationId', async c => {
   }
   const token=c.req.header('Authorization')?.match(/^Bearer\s+(\S+)$/)?.[1]||'';
   const capability=await ownedHistory.read(c.env,token,conversationId);
-  if (usesPriorPointer && !capability?.canGenerate) throw new HttpError(404,'not_found');
+  if (usesPriorPointer && !capability) throw new HttpError(404,'not_found');
   if(!capability&&rows.results.length>1)throw new HttpError(503,'conversation_binding_unavailable');
   if(capability){
     const bindings=await Promise.all(rows.results.map(row=>bindOwnedHistory(c.env,row.roleId,conversationId,capability)));
@@ -353,6 +353,7 @@ libraryRoutes.get('/v1/me/conversations/:conversationId', async c => {
     roleId,
     pointerRoleId: row.roleId,
     cardNumber: row.cardNumber,
-    canResumeExact: row.canResumeExact === 1 && adultAllowed,
+    canResumeExact: row.canResumeExact === 1 && adultAllowed
+      && (!usesPriorPointer || capability?.canGenerate === true),
   }, 200, {'Cache-Control':'private, no-store'});
 });

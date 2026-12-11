@@ -143,7 +143,9 @@ it('binds a new draft save without a recent pointer to the member’s existing p
   expect((await request(path, 'author')).status).toBe(404);
   roleId = 'library-role';
   canGenerate = false;
-  expect((await request(path, 'author')).status).toBe(404);
+  const readOnly = await request(path, 'author');
+  expect(readOnly.status).toBe(200);
+  expect(await body(readOnly)).toMatchObject({ roleId: 'library-role', canResumeExact: false });
   expect(await env.DB.prepare('SELECT 1 FROM member_conversations WHERE conversation_id=?').bind(next).first()).toBeNull();
 });
 

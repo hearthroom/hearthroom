@@ -115,6 +115,26 @@ it.each([
  expect(mocks.owned).toHaveBeenLastCalledWith('arkolink','next-save','fixture-token',true);
 });
 
+it('retires a deleted URL while its replacement is pending, then adopts the committed replacement without remounting', async () => {
+ mocks.library.mockReset().mockResolvedValue({cardNumber:490001,provider:'arkolink',roleId:'fixture-public'});
+ mocks.owned.mockImplementation(async (_provider, id) => ({conversationId:id,roleId:'fixture-public',canGenerate:true}));
+ mocks.platforms.mockResolvedValue([{provider:'arkolink',roleId:'fixture-public',playable:true}]);
+ mocks.stage.mockResolvedValue({
+  emits:['archive-deleted'],
+  template:`<div><button class="fixture-delete" @click="$emit('archive-deleted', { conversationId: 'from-link', successorId: null })">Delete</button>
+      <button class="fixture-successor" @click="$emit('archive-deleted', { conversationId: 'from-link', successorId: 'later-save' })">Commit successor</button></div>`,
+ });
+ const router=await mount('/play/490001?provider=arkolink&resume=from-link#scene');
+ root.querySelector<HTMLButtonElement>('.fixture-delete')!.click();
+ await settle();
+ expect(router.currentRoute.value.query.resume).toBeUndefined();
+ root.querySelector<HTMLButtonElement>('.fixture-successor')!.click();
+ await settle();
+ expect(router.currentRoute.value.query.resume).toBe('later-save');
+ expect(router.currentRoute.value.query.resumeFromRole).toBe('fixture-public');
+ expect(mocks.stage).toHaveBeenCalledTimes(1);
+});
+
 it('keeps the original loading cover until authorship settles and ignores a late result after changing cards',async()=>{
  let finish!:(value:unknown)=>void;mocks.copies.mockImplementationOnce(()=>new Promise(r=>{finish=r}));
  const router=await mount();expect(root.textContent).not.toContain(i18n.global.t('play.loadFailed'));
