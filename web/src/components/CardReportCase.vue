@@ -177,4 +177,8 @@ async function close() {
 .report-case__result { min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: var(--r-sm); padding: var(--s-2); }
 .report-case__result label { display: flex; align-items: flex-start; gap: var(--s-2); padding: var(--s-2); }
 .report-case > .btn { justify-self: start; }
+.report-context .link { display: inline-flex; align-items: center; color: var(--text); min-height: var(--h-sm); }
+@media (max-width: 760px) {
+  .report-context .link, .report-case .btn { min-height: var(--h-lg); }
+}
 </style>
