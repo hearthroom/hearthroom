@@ -4,7 +4,7 @@
     "zh-Hant": "修正部分卡片切換存檔後，點選行動建議無法填入輸入框的問題。",
     "zh-Hans": "修复部分卡片切换存档后，点击行动建议无法填入输入框的问题。",
     "en": "Fixed an issue on some cards where tapping an action suggestion after switching saves did not fill the message box.",
-    "ja": "一部のカードで、セーブデータを切り替えた後に行動候補を押しても入力欄に反映されない問題を修正しました。",
+    "ja": "一部カードで、セーブ切り替え後に行動候補を押しても入力欄に反映されない問題を修正しました。",
     "ko": "일부 카드에서 저장본을 바꾼 뒤 행동 제안을 눌러도 입력란에 반영되지 않던 문제를 수정했어요."
   }
 }
