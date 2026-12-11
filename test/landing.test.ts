@@ -60,7 +60,7 @@ beforeEach(async () => {
 });
 afterEach(restoreUpstream);
 
-it("shows only all-ages monthly cards without adult tags, flagged covers, open reports, open cases or exclusions", async () => {
+it("shows only all-ages board cards without adult tags, flagged covers, open reports, open cases or exclusions", async () => {
   await twelveGood();
   await seed("pg12", { heat: 500, rating: "PG12" });
   await seed("unrated", { heat: 500, rating: null });
@@ -84,19 +84,20 @@ it("shows only all-ages monthly cards without adult tags, flagged covers, open r
   await seed("last-quarter", { heat: 900, daysAgo: 60 });
 
   const items = await wall();
-  expect(names(items)).toEqual(["old-closed-report", ...Array.from({ length: 12 }, (_, i) => `good${i}`)]);
+  // 月榜與總榜交錯：上季的熱門卡不在月榜但在總榜，排第二
+  expect(names(items)).toEqual(["old-closed-report", "last-quarter", ...Array.from({ length: 12 }, (_, i) => `good${i}`)]);
   // 只給畫卡牆要的三個欄位
   expect(Object.keys(items[0]).sort()).toEqual(["cover", "id", "name"]);
   expect(items[0]).toMatchObject({ name: "合成卡 old-closed-report", cover: "https://img.test/old-closed-report.png" });
 });
 
-it("fills from the all-time board when the month has fewer than twelve cards, and caps at eighteen", async () => {
+it("interleaves the monthly and all-time boards half and half without repeats, up to thirty", async () => {
   for (let i = 0; i < 3; i++) await seed(`month${i}`, { heat: 50 - i });
-  for (let i = 0; i < 20; i++) await seed(`classic${i}`, { heat: 1000 - i, daysAgo: 90 });
+  for (let i = 0; i < 40; i++) await seed(`classic${i}`, { heat: 1000 - i, daysAgo: 90 });
   const items = await wall();
-  expect(items).toHaveLength(18);
-  expect(names(items).slice(0, 3)).toEqual(["month0", "month1", "month2"]);
-  expect(names(items).slice(3, 5)).toEqual(["classic0", "classic1"]);
+  expect(items).toHaveLength(30);
+  expect(names(items).slice(0, 7)).toEqual(["month0", "classic0", "month1", "classic1", "month2", "classic2", "classic3"]);
+  expect(new Set(items.map((i) => i.id)).size).toBe(30);
 });
 
 it("keeps one list per day but drops a card that stops qualifying", async () => {
@@ -183,7 +184,7 @@ it("accepts landing button beacons from the about surface", () => {
 it("keeps yesterday's list until the daily job writes today's", async () => {
   await twelveGood();
   const yesterday = landingDay(Date.now() - DAY);
-  await env.CACHE.put(`landing:showcase:v1:zh:${yesterday}`, JSON.stringify(["good5", "good2", "good7", "good1"].map((l) => String(numbers.get(l)))));
+  await env.CACHE.put(`landing:showcase:v2:zh:${yesterday}`, JSON.stringify(["good5", "good2", "good7", "good1"].map((l) => String(numbers.get(l)))));
   expect(names(await wall())).toEqual(["good5", "good2", "good7", "good1"]);
 });
 

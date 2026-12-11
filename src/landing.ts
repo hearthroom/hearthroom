@@ -9,19 +9,18 @@ import type { Env } from "./types";
 /**
  * 介紹頁的卡牆（任務 2026-12-11-landing-page）。
  *
- * 來源是月榜前段的全年齡卡，不足再補總榜（owner 12/11：沉澱一個月還在頭部的卡，大概率沒有問題）。
+ * 來源是月榜與總榜的全年齡卡，一張月榜、一張總榜交錯、去重（owner 12/11 第五次意見：總榜的封面都不會難看，
+ * 穿插月榜帶進新鮮的；只用封面，不放遊玩畫面）。桌機約 30 張、手機取前 12 張。
  * 一天定一次名單，訪客看到同一批；名單只存卡號，讀取時每張再判一次目前資格，
  * 所以下架、檢舉、封面標記、後台排除都不必等到隔天，也不必清名單。
  *
  * 回應只給卡號、卡名、封面：介紹頁是給沒登入的人看的，不需要作者、標籤、統計這些欄位。
  */
-export const LANDING_SHOW = 18;
-/** 每日名單多留幾張：當天被排除或下架的卡讀取時會被濾掉，留餘量才補得回 18 張 */
-const LANDING_KEEP = 30;
-/** 一次向榜單要的候選數。月榜過濾後通常剩一半以上 */
+export const LANDING_SHOW = 30;
+/** 每日名單多留幾張：當天被排除或下架的卡讀取時會被濾掉，留餘量才補得回 30 張 */
+const LANDING_KEEP = 40;
+/** 月榜、總榜各要的候選數；過濾後兩邊加起來通常遠多於 LANDING_KEEP */
 const CANDIDATES = 80;
-/** 月榜剩下的卡少於這個數才去補總榜 */
-const FILL_BELOW = 12;
 const DAY_MS = 86_400_000;
 /** 名單的日界以台北時間為準（跟榜單結算同一天） */
 const TAIPEI_MS = 8 * 3_600_000;
@@ -30,7 +29,7 @@ const LIST_TTL = 2 * 86_400;
 export const LANDING_EDGE_TTL = 300;
 
 export const landingDay = (now: number) => new Date(now + TAIPEI_MS).toISOString().slice(0, 10);
-const listKey = (zone: Zone, day: string) => `landing:showcase:v1:${zone}:${day}`;
+const listKey = (zone: Zone, day: string) => `landing:showcase:v2:${zone}:${day}`;
 
 /** 成人類型（含 R18G、重口味）的五語名字：有其中任何一個標籤的卡都不上介紹頁 */
 const adultTagNames = () => [...new Set([...ADULT_TAG_KEYS].flatMap((key) => tagNamesFor(key) ?? []))];
@@ -66,17 +65,25 @@ export async function eligibleLandingIds(db: D1Database, ids: string[], opts: { 
 }
 
 /** 今天的名單：月榜（近 30 天上榜、照累計熱度）前段，不足 12 張再接總榜 */
-export async function buildLandingList(env: Env, zone: Zone, now: number): Promise<{ ids: string[]; filled: boolean }> {
+export async function buildLandingList(env: Env, zone: Zone, now: number): Promise<string[]> {
   const base = { sort: "hot" as const, zone, maxRating: "G" as const, excludeTags: adultTagNames(), allowNsfw: false, limit: CANDIDATES, offset: 0, skipCount: true };
-  const month = await listCardIds(env.DB, { ...base, since: now - 30 * DAY_MS, boardWindow: "month" });
-  let ids = await eligibleLandingIds(env.DB, month.rows.map((r) => String(r.id)));
-  const filled = ids.length < FILL_BELOW;
-  if (filled) {
-    const hot = await listCardIds(env.DB, base);
-    const more = await eligibleLandingIds(env.DB, hot.rows.map((r) => String(r.id)).filter((id) => !ids.includes(id)));
-    ids = [...ids, ...more];
+  const [month, all] = await Promise.all([
+    listCardIds(env.DB, { ...base, since: now - 30 * DAY_MS, boardWindow: "month" }),
+    listCardIds(env.DB, base),
+  ]);
+  const [monthIds, allIds] = await Promise.all([
+    eligibleLandingIds(env.DB, month.rows.map((r) => String(r.id))),
+    eligibleLandingIds(env.DB, all.rows.map((r) => String(r.id))),
+  ]);
+  // 月榜一張、總榜一張交錯；已經放過的跳過，一邊用完就接另一邊
+  const ids: string[] = [];
+  const seen = new Set<string>();
+  for (let i = 0; ids.length < LANDING_KEEP && (i < monthIds.length || i < allIds.length); i++) {
+    for (const id of [monthIds[i], allIds[i]]) {
+      if (id && !seen.has(id) && ids.length < LANDING_KEEP) { seen.add(id); ids.push(id); }
+    }
   }
-  return { ids: ids.slice(0, LANDING_KEEP), filled };
+  return ids;
 }
 
 function parseList(saved: string | null): string[] | null {
@@ -102,9 +109,9 @@ async function readList(env: Env, zone: Zone, now: number): Promise<string[]> {
 /** 建今天的名單並存起來（每日排程與名單缺漏時共用） */
 export async function refreshLandingList(env: Env, zone: Zone, now: number): Promise<string[]> {
   try {
-    const { ids, filled } = await buildLandingList(env, zone, now);
+    const ids = await buildLandingList(env, zone, now);
     await env.CACHE.put(listKey(zone, landingDay(now)), JSON.stringify(ids), { expirationTtl: LIST_TTL });
-    await bumpOp(env.DB, "landing_showcase", "build", ids.length < 4 ? "few" : filled ? "filled" : "month");
+    await bumpOp(env.DB, "landing_showcase", "build", ids.length < 4 ? "few" : "success");
     return ids;
   } catch (error) {
     await bumpOp(env.DB, "landing_showcase", "build", "error");
