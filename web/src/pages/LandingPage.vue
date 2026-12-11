@@ -200,7 +200,7 @@ onBeforeUnmount(() => {
 
     <!-- 6 收尾 -->
     <section ref="closing" class="closing" data-dock-watch="closing">
-      <div class="closing__art" :style="artVars('world-6')" aria-hidden="true" />
+      <div class="closing__frame" aria-hidden="true"><div class="closing__art" :style="artVars('world-6')" /></div>
       <div class="closing__body">
         <h2 class="closing__title">{{ t("landing.end.title") }}</h2>
         <RouterLink :to="startTo" class="btn btn--lg lp-primary" @click="tapStart('closing')">{{ startLabel("landing.end.cta") }}</RouterLink>
@@ -349,14 +349,20 @@ onBeforeUnmount(() => {
 
 /* 6 收尾 */
 .closing { position: relative; display: grid; place-items: center; min-height: clamp(420px, 52cqw, 640px); overflow: hidden; text-align: center; }
-/* 滿版圖上下 26% 漸隱到頁面底色，與前後區塊沒有接縫（ui.md v9 §4.6、§5.1） */
+/* 滿版圖上下 26% 漸隱到頁面底色，與前後區塊沒有接縫（ui.md v9 §4.6、§5.1）。
+   不用 mask：慢推的圖在獨立合成層上，裁切捨入會在區塊邊緣多畫一列圖。圖框上下各縮 2px，
+   底色漸層蓋在外層區塊上（蓋得到那 2px） */
+.closing__frame { position: absolute; inset: 2px 0; overflow: hidden; }
+.closing::before {
+  content: ""; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: linear-gradient(var(--lp-bg), rgba(249, 244, 234, 0) 26%, rgba(249, 244, 234, 0) 74%, var(--lp-bg));
+}
 .closing__art {
   position: absolute; inset: 0; background: var(--art) center / cover no-repeat; filter: saturate(1.05) brightness(1.02);
-  -webkit-mask-image: linear-gradient(transparent, #000 26%, #000 74%, transparent); mask-image: linear-gradient(transparent, #000 26%, #000 74%, transparent);
   animation: lp-kenburns 40s ease-in-out infinite alternate;
 }
-.closing::after { content: ""; position: absolute; inset: 0; background: radial-gradient(46% 42% at 50% 50%, rgba(249, 244, 234, .72), rgba(249, 244, 234, 0) 100%); pointer-events: none; }
-.closing__body { position: relative; z-index: 1; display: grid; justify-items: center; gap: 22px; padding: 0 20px; }
+.closing::after { content: ""; position: absolute; inset: 0; z-index: 1; background: radial-gradient(46% 42% at 50% 50%, rgba(249, 244, 234, .72), rgba(249, 244, 234, 0) 100%); pointer-events: none; }
+.closing__body { position: relative; z-index: 2; display: grid; justify-items: center; gap: 22px; padding: 0 20px; }
 .closing__title { margin: 0; font: 700 clamp(30px, 4.6cqw, 58px)/1.22 var(--lp-serif); color: #231f3a; text-wrap: balance; text-shadow: 0 0 18px rgba(255, 255, 255, .9), 0 0 4px rgba(255, 255, 255, .8); }
 @keyframes lp-kenburns { from { transform: scale(1); } to { transform: scale(1.08) translate(-1%, -1%); } }
 
