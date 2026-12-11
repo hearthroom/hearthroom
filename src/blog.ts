@@ -102,7 +102,9 @@ const CARD_FROM = `FROM blog_posts p JOIN blog_columns col ON col.id = p.column_
 const CARD_SELECT = `SELECT ${CARD_FIELDS} ${CARD_FROM}`;
 const CHOSEN_CARDS = `SELECT ${CARD_FIELDS}, chosen.source_locale, chosen.group_pinned, chosen.group_published_at, ?2 AS viewer_locale ${CARD_FROM} JOIN chosen ON chosen.id=p.id`;
 /** 已公開（?1 是現在）。欄目啟不啟用另外判斷：列表要看，單篇與前後篇不看。 */
-const LIVE = "p.status = 'published' AND p.publish_at IS NOT NULL AND p.publish_at <= ?1";
+export const livePostSql = (nowParam = "?1") =>
+  `p.status = 'published' AND p.publish_at IS NOT NULL AND p.publish_at <= ${nowParam}`;
+const LIVE = livePostSql();
 /** 公開列表看得到的欄目（別名 col）：是欄目、自己啟用、所屬分組也啟用。單篇不看這條（舊連結不失效）。 */
 export const VISIBLE_COLUMN = "col.enabled = 1 AND col.parent_id IS NOT NULL AND EXISTS (SELECT 1 FROM blog_columns grp WHERE grp.id = col.parent_id AND grp.enabled = 1)";
 

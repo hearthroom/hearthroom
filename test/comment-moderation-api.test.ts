@@ -440,3 +440,103 @@ describe("待審分頁", () => {
     expect((await queue("reported")).map((i) => i.id)).toEqual([plain]);
   });
 });
+
+describe("帳號留言批次移除", () => {
+  const bulk = (handle: string, token: string, body?: Record<string, unknown>) =>
+    SELF.fetch(`https://c.test/v1/moderation/members/${handle}/comment-bulk-remove`, {
+      method: body ? "POST" : "GET",
+      headers: { ...bearer(token), "Content-Type": "application/json" },
+      body: body && JSON.stringify(body),
+    });
+
+  it("預覽、重新計數、整批禁言及移除；同操作重送回原結果", async () => {
+    const handle = testHandle(FAN);
+    const root = await say("other", "保留頂層");
+    const first = await say("fan", "廣告回覆", { rootId: root, parentId: root });
+    await say("other", "保留回覆", { rootId: root, parentId: root });
+    const second = await say("fan", "廣告主文");
+    const deleted = await say("fan", "自刪留言");
+    await env.DB.prepare("UPDATE comments SET status='deleted', deleted_at=? WHERE id=?").bind(Date.now(), deleted).run();
+    await report("other", second, { reason: "spam" });
+    const preview = await bulk(handle, "mod");
+    expect(preview.status).toBe(200);
+    expect(await json(preview)).toMatchObject({ total: 2, replies: 1, cards: 1, posts: 0, workshops: 0, mutedUntil: false });
+    await say("fan", "預覽後新增");
+    const body = { days: 7, reason: "廣告", operationId: crypto.randomUUID() };
+    const responses = await Promise.all([bulk(handle, "mod", body), bulk(handle, "mod", body)]);
+    expect(responses.map((r) => r.status)).toEqual([200, 200]);
+    const result = await json(responses[0]);
+    expect(result).toMatchObject({ removed: 3, until: expect.any(Number) });
+    expect(await json(responses[1])).toEqual(result);
+    expect(await count("SELECT reply_count AS n FROM comments WHERE id=?", root)).toBe(1);
+    expect(await env.DB.prepare("SELECT status, removal_source FROM comments WHERE id=?").bind(first).first())
+      .toEqual({ status: "removed", removal_source: "system_batch" });
+    expect(await rowOf(deleted)).toMatchObject({ status: "deleted" });
+    expect(await count("SELECT COUNT(*) AS n FROM comment_reports WHERE comment_id=? AND resolution='removed'", second)).toBe(1);
+    expect(await count("SELECT COUNT(*) AS n FROM audit_log WHERE subject_kind='comment' AND action='remove'")).toBe(3);
+    expect(await count("SELECT COUNT(*) AS n FROM audit_log WHERE action='comment_bulk_remove'")).toBe(1);
+    expect(await count("SELECT COUNT(*) AS n FROM reward_event_outbox WHERE type='comment_removed'")).toBe(3);
+    const notes = await json(await SELF.fetch("https://c.test/v1/me/community/notifications", { headers: bearer("fan") }));
+    expect(notes.items.filter((n: { kind: string }) => n.kind === "comment_removed")).toEqual([
+      expect.objectContaining({ extra: { count: 3, reason: "廣告" } }),
+    ]);
+    expect((await post("fan", { content: "禁言後不能留言" })).status).toBe(403);
+    expect(await json(await bulk(handle, "mod"))).toMatchObject({ total: 0, mutedUntil: result.until });
+    expect((await bulk(handle, "mod", { ...body, operationId: crypto.randomUUID() })).status).toBe(409);
+
+    const metrics = await (await SELF.fetch("https://c.test/metrics")).text();
+    expect(metrics).toContain('hearthroom_comment_moderation_total{action="bulk_remove",outcome="success"} 1');
+    expect(metrics).toContain('hearthroom_comment_bulk_removed_total{operation="bulk_remove",outcome="success"} 3');
+  });
+
+  it("保留收回的卡片留言及不可公開的工坊留言", async () => {
+    const visible = await say("fan", "公開卡片");
+    await env.DB.prepare(`INSERT INTO cards (id,source_role_id,provider,author_num_id,registered_at,last_synced_at,status)
+      VALUES (490003,'private-fixture','arkolink',10001,1,1,'unshared')`).run();
+    await env.DB.prepare(`INSERT INTO workshop_policies(provider,work_id,card_id,allow_new,consent_version,revision,updated_at)
+      VALUES('arkolink','work-1',?,1,2,1,1)`).bind(cardId).run();
+    await env.DB.prepare(`INSERT INTO workshops(id,card_id,provider,work_id,source_role_id,author_num_id,
+      version_no,moderation_state,owner_state,created_at,updated_at)
+      VALUES ('public-ws',?1,'arkolink','work-1','role-1',10001,1,'approved','visible',1,1),
+        ('hidden-ws',?1,'arkolink','work-1','role-1',10001,1,'approved','hidden_by_owner',1,1)`).bind(cardId).run();
+    await env.DB.prepare(`INSERT INTO comments(id,card_id,workshop_id,member_id,content,created_at) VALUES
+      ('withdrawn',490003,NULL,'member-20001','收回卡片舊留言',1),
+      ('public-workshop',0,'public-ws','member-20001','公開工坊留言',1),
+      ('hidden-workshop',0,'hidden-ws','member-20001','隱藏工坊舊留言',1)`).run();
+    expect(await json(await bulk(testHandle(FAN), "mod"))).toMatchObject({ total: 2, cards: 1, workshops: 1 });
+    expect(await json(await bulk(testHandle(FAN), "mod", { days: 7, reason: "廣告", operationId: crypto.randomUUID() }))).toMatchObject({ removed: 2 });
+    expect(await rowOf(visible)).toMatchObject({ status: "removed" });
+    expect(await rowOf("public-workshop")).toMatchObject({ status: "removed" });
+    expect(await rowOf("hidden-workshop")).toMatchObject({ status: "visible" });
+    expect(await rowOf("withdrawn")).toMatchObject({ status: "visible" });
+  });
+
+  it("JSON null 不是批次命令", async () => {
+    const res = await SELF.fetch(`https://c.test/v1/moderation/members/${testHandle(FAN)}/comment-bulk-remove`, {
+      method: "POST", headers: { ...bearer("mod"), "Content-Type": "application/json" }, body: "null",
+    });
+    expect(res.status).toBe(400);
+  });
+
+  it("禁止 AI、非審核人及對自己執行；批次失敗回滾所有寫入", async () => {
+    const comment = await say("fan", "公開留言");
+    const handle = testHandle(FAN);
+    const body = { days: null, reason: "廣告", operationId: crypto.randomUUID() };
+    for (const [target, token] of [[handle, "agent"], [handle, "other"], [testHandle(MOD), "mod"]]) {
+      expect((await bulk(target, token)).status).toBe(403);
+      expect((await bulk(target, token, body)).status).toBe(403);
+    }
+    expect((await bulk(handle, "mod", { ...body, reason: " " })).status).toBe(400);
+    await env.DB.prepare("CREATE TRIGGER test_bulk_failure BEFORE INSERT ON community_notifications BEGIN SELECT RAISE(ABORT,'test transaction failure'); END").run();
+    try {
+      expect((await bulk(handle, "mod", body)).status).toBe(500);
+    } finally {
+      await env.DB.prepare("DROP TRIGGER test_bulk_failure").run();
+    }
+    expect(await rowOf(comment)).toMatchObject({ status: "visible" });
+    expect(await count("SELECT COUNT(*) AS n FROM comment_mutes")).toBe(0);
+    expect(await count("SELECT COUNT(*) AS n FROM audit_log WHERE action IN ('comment_bulk_remove','remove')")).toBe(0);
+    expect(await count("SELECT COUNT(*) AS n FROM reward_event_outbox WHERE type='comment_removed'")).toBe(0);
+    expect(await json(await bulk(handle, "mod", body))).toEqual({ removed: 1, until: null });
+  });
+});

@@ -275,13 +275,18 @@ export async function postComment(
     const writes = [
       db.prepare(
         `INSERT INTO comments (id, card_id, post_id, workshop_id, member_id, parent_id, root_id, content, reply_to_name, created_at, status, hold_reason)
-         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12 WHERE ?3 IS NULL OR EXISTS (SELECT 1 FROM blog_posts WHERE id = ?3 AND comments_closed = 0)`,
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12 WHERE (?3 IS NULL OR EXISTS (SELECT 1 FROM blog_posts WHERE id = ?3 AND comments_closed = 0))
+           AND NOT EXISTS (SELECT 1 FROM comment_mutes WHERE member_id = ?5 AND (until IS NULL OR until > ?10))`,
       ).bind(id, target.kind === "card" ? target.card.id : 0, postId, workshopId, input.memberId, parentId, rootId, content, replyToName, input.now, "visible", reason),
     ];
     if (rootId) writes.push(db.prepare("UPDATE comments SET reply_count = reply_count + 1 WHERE id = ? AND changes() > 0").bind(rootId));
     if (reason) writes.push(auditStmtIfChanged(db, { subjectKind: "comment", subjectId: id, actorMemberId: null, actorKind: "system", action: "flag", reason, after: { status: "visible", holdReason: reason }, operationId: `hold:${id}`, now: input.now }));
     const results = await db.batch(writes);
-    if (!results[0].meta.changes) throw new HttpError(403, "blog_comments_closed");
+    if (!results[0].meta.changes) {
+      const currentMute = await mutedUntil(db, input.memberId, input.now);
+      if (currentMute !== false) throw new HttpError(403, "comment_muted", undefined, { until: currentMute });
+      throw new HttpError(403, "blog_comments_closed");
+    }
     await bumpOp(db, "comment_removal_review", reason === "recent_removal" ? "recent_removals" : "none", "success");
     if (reason) await bumpOp(db, "comment_moderation", "flag", "success");
     if (isWorkshop) await bumpOp(db, "workshop_comment", wsAction, "success");

@@ -12,7 +12,10 @@ const held = { id: 'c1', target: { kind: 'card', id: '12', title: '雨夜書店'
 const mocks = vi.hoisted(() => ({
   ApiError: null as unknown as new (s: number, m: string, c: string) => Error,
   queue: [] as unknown[],
+  canModerateAccounts: true,
   fetchQueue: vi.fn(),
+  previewBulk: vi.fn(),
+  submitBulk: vi.fn(),
   decide: vi.fn(),
   keywords: vi.fn(),
   settings: vi.fn(),
@@ -25,10 +28,12 @@ vi.mock('../src/lib/api', async (original) => {
   return {
     ...real,
     fetchReviewMe: async () => ({ reviewer: true, pending: 0, reviews: 0, cases: 0, comments: 4, role: 'reviewer' }),
-    fetchCommentQueue: async (...args: unknown[]) => { mocks.fetchQueue(...args); return { total: mocks.queue.length, items: mocks.queue }; },
+    fetchCommentQueue: async (...args: unknown[]) => { mocks.fetchQueue(...args); return { total: mocks.queue.length, items: mocks.queue, canModerateAccounts: mocks.canModerateAccounts }; },
     fetchCommentStats: async () => ({ held: 4, openReports: 1, removed7d: 2, medianHandleMs7d: 30 * 60_000, holdReasons7d: {} }),
     fetchKeywords: mocks.keywords,
     decideComment: mocks.decide,
+    previewCommentBulkRemoval: mocks.previewBulk,
+    bulkRemoveMemberComments: mocks.submitBulk,
     fetchSettings: mocks.settings,
     saveSettings: mocks.save,
   };
@@ -48,8 +53,11 @@ beforeEach(() => {
   i18n.global.locale.value = 'zh-Hant';
   mocks.keywords.mockReset().mockResolvedValue({ items: [{ id: 'k1', pattern: 'buy now', createdAt: 1 }] });
   mocks.decide.mockReset();
+  mocks.previewBulk.mockReset();
+  mocks.submitBulk.mockReset();
   mocks.fetchQueue.mockReset();
   mocks.queue = [held];
+  mocks.canModerateAccounts = true;
 });
 afterEach(() => { app?.unmount(); document.body.innerHTML = ''; });
 
@@ -137,6 +145,15 @@ it('says the comment was already handled when a release conflicts, not the card-
   expect(host.textContent).not.toContain(t('moderation.error.moderation_conflict'));
 });
 
+it('uses the queue permission before the keyword request finishes', async () => {
+  mocks.canModerateAccounts = false;
+  mocks.keywords.mockImplementationOnce(() => new Promise(() => {}));
+  await mount('/review/comments');
+  await vi.waitFor(() => expect(host.querySelector('[data-action="release"]')).not.toBeNull());
+  expect(host.querySelector('.cmod-item__account-actions')).toBeNull();
+  expect(host.querySelector('[data-action="remove"]')).toBeNull();
+});
+
 it('shows an AI reviewer only the release action', async () => {
   mocks.keywords.mockRejectedValue(new mocks.ApiError(403, 'no', 'agent_not_allowed'));
   mocks.decide.mockResolvedValue({ id: 'c1', status: 'visible' });
@@ -144,6 +161,7 @@ it('shows an AI reviewer only the release action', async () => {
   await vi.waitFor(() => expect(host.querySelector('[data-comment="c1"]')).not.toBeNull());
   await vi.waitFor(() => expect(host.querySelector('[data-action="remove"]')).toBeNull());
   expect(host.querySelector('[data-action="mute"]')).toBeNull();
+  expect(host.querySelector('[data-action="bulk-remove"]')).toBeNull();
   expect(host.querySelector('[data-keyword]')).toBeNull();
   host.querySelector<HTMLButtonElement>('[data-action="release"]')!.click();
   await vi.waitFor(() => expect(mocks.decide).toHaveBeenCalledWith('c1', { action: 'release', reason: '', operationId: expect.any(String) }, 'synthetic'));
@@ -181,4 +199,37 @@ it('says pending comments stay visible, and filters the pending queue by flag re
   expect(host.querySelector('[data-reason="duplicate"]')).toBeNull();
   host.querySelector<HTMLButtonElement>('[data-reason="all"]')!.click();
   await vi.waitFor(() => expect(mocks.fetchQueue).toHaveBeenLastCalledWith('held', 1, 'synthetic', null));
+});
+
+it('waits for a bulk preview, focuses Cancel, and retries a failed confirmation with the same operation', async () => {
+  const preview = { total: 3, replies: 1, cards: 2, posts: 0, workshops: 0, mutedUntil: null };
+  let resolvePreview!: (result: typeof preview) => void;
+  mocks.previewBulk.mockImplementationOnce(() => new Promise(resolve => { resolvePreview = resolve; }));
+  mocks.submitBulk.mockRejectedValueOnce(new Error('offline')).mockImplementationOnce(async () => {
+    mocks.queue = [];
+    return { removed: 4, until: null };
+  });
+  await mount('/review/comments');
+  const opener = () => host.querySelector<HTMLButtonElement>('[data-action="bulk-remove"]')!;
+  await vi.waitFor(() => expect(opener()).not.toBeNull());
+  opener().click();
+  await vi.waitFor(() => expect(mocks.previewBulk).toHaveBeenCalledWith('rainy', 'synthetic'));
+  const modal = document.querySelector<HTMLFormElement>('[role=dialog]')!;
+  const confirm = () => modal.querySelector<HTMLButtonElement>('[data-action="confirm-bulk"]')!;
+  expect(confirm().disabled).toBe(true);
+  expect(document.activeElement?.textContent).toBe(t('dialog.cancel'));
+  resolvePreview(preview);
+  await vi.waitFor(() => expect(confirm().disabled).toBe(false));
+  expect(modal.textContent).toContain(t('moderation.comments.bulk.total', { n: '3' }));
+  expect(modal.querySelector('textarea')?.value).toBe(t('moderation.comments.bulk.defaultReason'));
+  modal.requestSubmit();
+  expect(mocks.submitBulk).not.toHaveBeenCalled();
+  confirm().click();
+  await vi.waitFor(() => expect(modal.querySelector('[role=alert]')).not.toBeNull());
+  confirm().click();
+  await vi.waitFor(() => expect(document.querySelector('[role=dialog]')).toBeNull());
+  const [first, second] = mocks.submitBulk.mock.calls;
+  expect(first![1]).toMatchObject({ days: null, reason: t('moderation.comments.bulk.defaultReason') });
+  expect(second![1]).toEqual(first![1]);
+  expect(host.querySelector('[role=status]')?.textContent).toBe(t('moderation.comments.bulk.saved', { n: '4', handle: '@rainy' }));
 });

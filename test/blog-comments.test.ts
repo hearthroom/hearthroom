@@ -47,6 +47,38 @@ beforeEach(async () => {
 afterEach(() => restoreUpstream());
 
 describe("文章留言", () => {
+  it("帳號批次同時移除卡片和文章留言，遵守限制級審核權限", async () => {
+    const articleComment = await say("fan", "文章廣告");
+    const cardComment = (await json(await send(`/v1/cards/${cardId}/comments`, "fan", "POST", { content: "卡片廣告" }))).commentId;
+    expect((await send(`/v1/comments/${articleComment}/report`, "other", "POST", { reason: "spam" })).status).toBe(200);
+    const { handle } = (await env.DB.prepare("SELECT handle FROM members WHERE id=?").bind(memberOf(FAN)).first<{ handle: string }>())!;
+    const path = `/v1/moderation/members/${handle}/comment-bulk-remove`;
+    const body = { days: 30, reason: "廣告", operationId: op() };
+    await env.DB.prepare("UPDATE cards SET rating='R' WHERE id=?").bind(cardId).run();
+    expect(await json(await send(path, "mod"))).toMatchObject({ error: "age_verification_required" });
+    expect((await send(path, "mod", "POST", body)).status).toBe(403);
+    expect((await json(await list("other"))).total).toBe(1);
+    await env.DB.prepare("UPDATE members SET age_verified_at=1 WHERE id=?").bind(memberOf(MOD)).run();
+    expect(await json(await send(path, "mod"))).toMatchObject({ total: 2, replies: 0, cards: 1, posts: 1 });
+    expect(await json(await send(path, "mod", "POST", body))).toMatchObject({ removed: 2 });
+    expect((await json(await list("other"))).total).toBe(0);
+    expect((await env.DB.prepare("SELECT resolution FROM comment_reports WHERE comment_id=?").bind(articleComment).first())).toEqual({ resolution: "removed" });
+    expect((await env.DB.prepare("SELECT status FROM comments WHERE id=?").bind(cardComment).first())).toEqual({ status: "removed" });
+  });
+
+  it("預覽後下架的文章留言不移除，文章恢復公開後原留言仍可讀", async () => {
+    const article = await say("fan", "應保留的文章留言");
+    const card = (await json(await send(`/v1/cards/${cardId}/comments`, "fan", "POST", { content: "應移除的卡片留言" }))).commentId;
+    const { handle } = (await env.DB.prepare("SELECT handle FROM members WHERE id=?").bind(memberOf(FAN)).first<{ handle: string }>())!;
+    const path = `/v1/moderation/members/${handle}/comment-bulk-remove`;
+    expect(await json(await send(path, "mod"))).toMatchObject({ total: 2, posts: 1 });
+    expect((await state({ status: "unpublished" })).status).toBe(200);
+    expect(await json(await send(path, "mod", "POST", { days: 7, reason: "廣告", operationId: op() }))).toMatchObject({ removed: 1 });
+    expect((await state({ status: "published" })).status).toBe(200);
+    expect((await json(await list("other"))).comments).toContainEqual(expect.objectContaining({ commentId: article, status: "visible" }));
+    expect((await env.DB.prepare("SELECT status FROM comments WHERE id=?").bind(card).first())).toEqual({ status: "removed" });
+  });
+
   it("公開文章可以留言、回覆；回覆通知指向文章；未公開的文章沒有留言區", async () => {
     const root = await say("fan", "第一則");
     const reply = await post("other", { content: "回你", rootId: root, parentId: root });

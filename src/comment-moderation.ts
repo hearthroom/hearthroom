@@ -17,7 +17,7 @@ export type HoldReason = "keyword" | "new_account_link" | "too_many_links" | "re
 
 const DAY = 86_400_000;
 /** 檢舉的目標種類跟著留言本身走：掛在文章上的是 post、工坊擴充是 workshop、其餘是 card。`c` 是 comments 的別名。 */
-const KIND = "IIF(c.post_id IS NOT NULL, 'post', IIF(c.workshop_id IS NOT NULL, 'workshop', 'card'))";
+export const commentKindSql = "IIF(c.post_id IS NOT NULL, 'post', IIF(c.workshop_id IS NOT NULL, 'workshop', 'card'))";
 const LINK = /\bhttps?:\/\/\S+|\bwww\.\S+/gi;
 
 export function countLinks(text: string): number {
@@ -69,15 +69,15 @@ export async function reportComment(
   input: { commentId: string; reporterId: string; reason: unknown; note: unknown; now: number },
   s: CommunitySettings,
 ): Promise<{ flagged: boolean }> {
-  const c = await db.prepare(`SELECT member_id, status, ${KIND} AS kind FROM comments c WHERE id = ? AND deleted_at IS NULL`).bind(input.commentId).first<{ member_id: string; status: string; kind: "card" | "post" | "workshop" }>();
+  const c = await db.prepare(`SELECT member_id, status, ${commentKindSql} AS kind FROM comments c WHERE id = ? AND deleted_at IS NULL`).bind(input.commentId).first<{ member_id: string; status: string; kind: "card" | "post" | "workshop" }>();
   const isWorkshop = c?.kind === "workshop";
   try {
     if (typeof input.reason !== "string" || !(REPORT_REASONS as readonly string[]).includes(input.reason)) throw new HttpError(400, "invalid_report_reason");
     const note = typeof input.note === "string" ? input.note.trim().slice(0, 300) : "";
     if (!c || c.status === "removed") throw new HttpError(404, "comment not found");
     if (c.member_id === input.reporterId) throw new HttpError(403, "cannot_report_own_comment");
-    const res = await db.prepare("INSERT OR IGNORE INTO comment_reports (id, target_kind, comment_id, reporter_member_id, reason, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-      .bind(crypto.randomUUID(), c.kind, input.commentId, input.reporterId, input.reason, note, input.now).run();
+    const res = await db.prepare("INSERT OR IGNORE INTO comment_reports (id, target_kind, comment_id, reporter_member_id, reason, note, created_at) SELECT ?2, ?3, ?1, ?4, ?5, ?6, ?7 WHERE EXISTS (SELECT 1 FROM comments WHERE id = ?1 AND deleted_at IS NULL AND status <> 'removed')")
+      .bind(input.commentId, crypto.randomUUID(), c.kind, input.reporterId, input.reason, note, input.now).run();
     if (!res.meta.changes) return { flagged: false };
     await bumpOp(db, "comment_moderation", "report", "success");
     if (isWorkshop) await bumpOp(db, "workshop_comment", "report", "success");
@@ -129,7 +129,7 @@ export async function decide(
   i: { commentId: string; actorId: string; actorKind: "human" | "ai"; action: Decision; reason: string; operationId: string; now: number },
 ): Promise<{ id: string; status: string }> {
   const c = await db.prepare(`SELECT c.id, c.member_id, c.card_id, c.post_id, c.workshop_id, c.root_id, c.status, c.hold_reason,
-      k.rating, w.rating AS ws_rating, wk.rating AS ws_card_rating, ${KIND} AS kind
+      k.rating, w.rating AS ws_rating, wk.rating AS ws_card_rating, ${commentKindSql} AS kind
     FROM comments c
     LEFT JOIN cards k ON k.id = c.card_id
     LEFT JOIN workshops w ON w.id = c.workshop_id
@@ -200,11 +200,14 @@ export async function decide(
   return { id: c.id, status: next };
 }
 
+export const commentMuteUntil = (days: 7 | 30 | null, now: number) => days === null ? null : now + days * DAY;
+export const muteUpsertSql = "ON CONFLICT(member_id) DO UPDATE SET until = excluded.until, reason = excluded.reason, by_member_id = excluded.by_member_id, created_at = excluded.created_at";
+
 /** 禁言：只禁止留言。days 為 null＝永久。 */
 export async function setMute(db: D1Database, i: { memberId: string; days: 7 | 30 | null; reason: string; actorId: string; operationId: string; now: number }): Promise<{ until: number | null }> {
-  const until = i.days === null ? null : i.now + i.days * DAY;
+  const until = commentMuteUntil(i.days, i.now);
   await conflictOnDuplicate(() => db.batch([
-    db.prepare("INSERT INTO comment_mutes (member_id, until, reason, by_member_id, created_at) VALUES (?, ?, ?, ?, ?) ON CONFLICT(member_id) DO UPDATE SET until = excluded.until, reason = excluded.reason, by_member_id = excluded.by_member_id, created_at = excluded.created_at")
+    db.prepare(`INSERT INTO comment_mutes (member_id, until, reason, by_member_id, created_at) VALUES (?, ?, ?, ?, ?) ${muteUpsertSql}`)
       .bind(i.memberId, until, i.reason, i.actorId, i.now),
     auditStmt(db, { subjectKind: "member", subjectId: i.memberId, actorMemberId: i.actorId, actorKind: "human", action: "mute", reason: i.reason, after: { until }, operationId: i.operationId, now: i.now }),
   ]));
@@ -253,7 +256,7 @@ const QUEUE_PAGE = 20;
 export const FLAGGED = "c.status = 'visible' AND c.hold_reason IS NOT NULL";
 const TABS: Record<QueueTab, { where: string; order: string }> = {
   held: { where: FLAGGED, order: "c.created_at DESC" },
-  reported: { where: `c.status = 'visible' AND c.hold_reason IS NULL AND EXISTS (SELECT 1 FROM comment_reports r WHERE r.target_kind = ${KIND} AND r.comment_id = c.id AND r.resolved_at IS NULL)`, order: "open_reports DESC, c.created_at DESC" },
+  reported: { where: `c.status = 'visible' AND c.hold_reason IS NULL AND EXISTS (SELECT 1 FROM comment_reports r WHERE r.target_kind = ${commentKindSql} AND r.comment_id = c.id AND r.resolved_at IS NULL)`, order: "open_reports DESC, c.created_at DESC" },
   removed: { where: "c.status = 'removed'", order: "c.moderated_at DESC" },
 };
 
@@ -285,7 +288,7 @@ export async function moderationQueue(db: D1Database, viewerId: string, tab: Que
       c.workshop_id, w.name AS workshop_name, w.card_id AS workshop_card_id,
       (SELECT a.reason FROM audit_log a WHERE ${FLAGGED} AND a.subject_kind = 'comment' AND a.subject_id = c.id AND a.action = 'flag' AND a.actor_kind = 'ai' AND a.created_at >= COALESCE(c.moderated_at, c.created_at) ORDER BY a.created_at DESC LIMIT 1) AS ai_reason,
       (SELECT num FROM card_numbers n WHERE n.provider = k.provider AND n.source_role_id = k.source_role_id) AS card_number,
-      (SELECT COUNT(*) FROM comment_reports r WHERE r.target_kind = ${KIND} AND r.comment_id = c.id AND r.resolved_at IS NULL) AS open_reports
+      (SELECT COUNT(*) FROM comment_reports r WHERE r.target_kind = ${commentKindSql} AND r.comment_id = c.id AND r.resolved_at IS NULL) AS open_reports
       ${from} ORDER BY ${t.order} LIMIT ?3 OFFSET ?4`).bind(viewerId, age, QUEUE_PAGE, (page - 1) * QUEUE_PAGE, filter),
   ]);
   type Row = { id: string; card_id: string; content: string; status: string; hold_reason: string | null; created_at: number; moderated_at: number | null; moderation_reason: string | null; ai_reason: string | null; handle: string; display_name: string | null; names: string | null; card_number: number | null;

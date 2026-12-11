@@ -150,8 +150,15 @@ const METRICS = {
     name: "hearthroom_comment_moderation_total",
     help: "Comment moderation: flags (rules, report threshold, AI; comments stay public), releases, removals, mutes, reports, keyword and settings changes.",
     label: "action",
-    operations: ["release", "remove", "mute", "unmute", "report", "flag", "dismiss", "keyword", "settings"],
+    operations: ["release", "remove", "bulk_remove", "mute", "unmute", "report", "flag", "dismiss", "keyword", "settings"],
     outcomes: ["success", "denied", "error"],
+  },
+  comment_bulk_removed: {
+    name: "hearthroom_comment_bulk_removed_total",
+    help: "Public comments removed in committed account-wide moderation batches.",
+    label: "operation",
+    operations: ["bulk_remove"],
+    outcomes: ["success"],
   },
   comment_removal_review: {
     name: "hearthroom_comment_removal_review_total",

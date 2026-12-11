@@ -1406,12 +1406,18 @@ async function staffRequest<T>(path: string, token: string, method = "GET", body
 }
 
 export const fetchCommentQueue = (tab: CommentQueueTab, page: number, token: string, reason: CommentFlagReason | null = null) =>
-  staffRequest<{ total: number; items: QueuedComment[] }>(`/comments?tab=${tab}&page=${page}${reason ? `&reason=${reason}` : ""}`, token);
+  staffRequest<{ total: number; items: QueuedComment[]; canModerateAccounts: boolean }>(`/comments?tab=${tab}&page=${page}${reason ? `&reason=${reason}` : ""}`, token);
 export const fetchCommentStats = (token: string) => staffRequest<CommentStats>("/comments/stats", token);
 export const decideComment = (id: string, body: { action: "release" | "remove" | "dismiss" | "flag"; reason: string; operationId: string }, token: string) =>
   staffRequest<{ id: string; status: string }>(`/comments/${encodeURIComponent(id)}/decision`, token, "POST", body);
 export const muteMember = (handle: string, body: { days: 7 | 30 | null; reason: string; operationId: string }, token: string) =>
   staffRequest<{ until: number | null }>(`/members/${encodeURIComponent(handle)}/comment-mute`, token, "PUT", body);
+export interface CommentBulkPreview { total: number; replies: number; cards: number; posts: number; workshops: number; mutedUntil: number | null | false }
+const commentBulkPath = (handle: string) => `/members/${encodeURIComponent(handle)}/comment-bulk-remove`;
+export const previewCommentBulkRemoval = (handle: string, token: string) =>
+  staffRequest<CommentBulkPreview>(commentBulkPath(handle), token);
+export const bulkRemoveMemberComments = (handle: string, body: { days: 7 | 30 | null; reason: string; operationId: string }, token: string) =>
+  staffRequest<{ removed: number; until: number | null }>(commentBulkPath(handle), token, "POST", body);
 export const unmuteMember = (handle: string, body: { reason: string; operationId: string }, token: string) =>
   staffRequest<void>(`/members/${encodeURIComponent(handle)}/comment-mute`, token, "DELETE", body);
 export const fetchKeywords = (token: string) => staffRequest<{ items: CommentKeyword[] }>("/comment-keywords", token);
