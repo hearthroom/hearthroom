@@ -86,7 +86,8 @@ it.each([false, true])('reads one saved conversation through bounded card lookup
   const response = await readLibrary('/conversation-cost-revision-7-4?provider=arkolink', samples, 'WITH resume_rows');
   expect(response.status).toBe(200);
   expect(await response.json()).toEqual({
-    provider: 'arkolink', roleId: 'cost-revision-7-4', cardNumber: 100007, canResumeExact: false,
+    provider: 'arkolink', roleId: 'cost-revision-7-4', pointerRoleId: 'cost-revision-7-4',
+    cardNumber: 100007, canResumeExact: false,
   });
   expect(samples).toHaveLength(1);
   const [sample] = samples;
