@@ -79,6 +79,32 @@ describe("rank outage query costs", () => {
     }
     expect(selection?.plan.filter(step => /SEARCH p USING INTEGER PRIMARY KEY/.test(step))).toHaveLength(1);
   });
+
+  it("bounds reads for overlapping weekly registration ranges without changing eligibility or ties", async () => {
+    const outage = RANK_OUTAGES[1];
+    const now = outage.end + 2 * RANK_DURATION.day;
+    const since = now - RANK_DURATION.week;
+    await env.DB.batch([
+      env.DB.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<300)
+        INSERT INTO cards(id,provider,source_role_id,author_num_id,zone,registered_at,last_synced_at,status,heat)
+        SELECT 100000+i,'arkolink','current-'||i,11,CASE WHEN i%2=0 THEN 'all' ELSE 'zh' END,?,1,'approved',50 FROM n`).bind(since),
+      env.DB.prepare(`INSERT INTO cards(id,provider,source_role_id,author_num_id,zone,registered_at,last_synced_at,status,heat)
+        VALUES (100301,'arkolink','restored',11,'zh',?,1,'approved',70),
+               (100302,'arkolink','expired',11,'zh',?,1,'approved',100),
+               (100303,'arkolink','unshared',11,'zh',?,1,'unshared',100)`)
+        .bind(since - 6 * 3_600_000, since - RANK_DURATION.week, since),
+      env.DB.prepare("INSERT INTO rank_publications SELECT id,registered_at,registered_at FROM cards"),
+    ]);
+    const tracked = instrumentReadsWrites(env.DB, true);
+    const options = { sort: "hot", zone: "zh", boardWindow: "week", since, limit: 3, offset: 0,
+      rankOutageExposure: [{ ...outage, startedAt: now - 60_000, maxAdjustment: 0 }] } as const;
+    const first = await listCardIds(tracked.db, options);
+    expect(first).toMatchObject({ rows: [{ id: "100301" }, { id: "100002" }, { id: "100004" }], hasNext: true });
+    expect((await listCardIds(tracked.db, { ...options, offset: 3 })).rows)
+      .toEqual([{ id: "100006" }, { id: "100008" }, { id: "100010" }]);
+    const selection = tracked.log.find(query => query.sql.includes("WITH rank_candidates"));
+    expect(selection?.reads).toBeLessThan(2_250);
+  });
 });
 
 const legacyLocalPolicySql =
