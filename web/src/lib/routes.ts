@@ -9,7 +9,7 @@
  * 但「多久回來」與「有沒有回來」就是我們要的全部。
  */
 import { reactive } from "vue";
-import { appNavigationUrl, currentLine, inAndroidWebView, lineByNumber, selectableLines, type Line } from "./route-lines";
+import { appNavigationUrl, currentLine, formerWebLine, inAndroidWebView, lineByNumber, selectableLines, type Line } from "./route-lines";
 import { isAndroidRouteHost } from "../../../shared/site-hosts";
 import { confirmDialog } from "./confirm";
 import { i18n } from "./i18n";
@@ -298,7 +298,7 @@ export function pendingSwitch(): Pending | null {
     if (!p || !(Date.now() - p.at < 10 * 60_000)) return null;
     const line = lineByNumber(p.target);
     // Older handoffs stored only the number. Before the replacement, line two was hearthroom.club.
-    const targetOrigin = p.targetOrigin ?? (p.target === 2 ? "https://hearthroom.club" : line?.origin);
+    const targetOrigin = p.targetOrigin ?? (p.target === formerWebLine.n ? formerWebLine.origin : line?.origin);
     return line && line.origin === targetOrigin ? p : null;
   } catch { return null; }
 }

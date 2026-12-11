@@ -254,18 +254,19 @@ it('retains default route-only logout and records low-cardinality metrics',async
   expect(text).not.toContain(code);expect(text).not.toContain(source);
 });
 
-it('keeps the former route session valid while excluding it from handoff',async()=>{
-  await session(formerRoute);
-  await session(source);
-  expect((await request(formerRoute,'/v1/auth/session',{})).status).toBe(200);
-  for(const [from,to] of [[source,formerRoute],[formerRoute,source]]) {
-    const response=await request(from,'/v1/auth/route-start',{targetOrigin:to,returnTo:'/'});
-    expect(response.status).toBe(400);
-  }
+it('keeps an existing former-route family session discoverable and signs it out with the group',async()=>{
+  const here=await session(source);
+  const there=await session(formerRoute);
+  await env.DB.prepare('INSERT INTO account_route_families VALUES (?, ?), (?, ?)')
+    .bind(here.tokenHash,'prior-family',there.tokenHash,'prior-family').run();
+  const status=await request(source,'/v1/auth/session',{});
+  expect((await status.json() as {otherLines:string[]}).otherLines).toEqual([formerRoute]);
+  expect((await request(source,'/v1/auth/logout',{allRoutes:true})).status).toBe(200);
+  expect((await request(formerRoute,'/v1/auth/session',{})).status).toBe(401);
 });
 
-it('supports every directed pair in the official web route list',async()=>{
-  for(const from of webRoutes)for(const to of webRoutes.filter(o=>o!==from)){
+it('supports every directed pair, including the former route for explicit Android handoffs',async()=>{
+  for(const from of allowed)for(const to of allowed.filter(o=>o!==from)){
     await session(from);const id=await prepare(await start(from,to,'/ja/cards/123?mode=view#last'));
     const issued=await request(from,'/v1/auth/route-issue',{request:id});
     expect(issued.status).toBe(200);
