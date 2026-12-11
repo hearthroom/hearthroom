@@ -82,7 +82,13 @@ async function issue() {
   const { url } = await authRequest<{ url: string }>("route-issue", { request });
   if (typeof url !== "string" || !url.startsWith(`${target.value.origin}/auth/route/complete#`)) throw new Error("route_target_invalid");
   clearPendingSwitch();
-  const extra = new URLSearchParams({ ...(here ? { from: String(here.n), fromOrigin: here.origin } : {}), to: packPath(returnTo) });
+  const extra = new URLSearchParams();
+  if (here) {
+    // An older destination understands the number but still maps line two to the former host.
+    if (here.n !== formerWebLine.n || here.origin === formerWebLine.origin) extra.set("from", String(here.n));
+    extra.set("fromOrigin", here.origin);
+  }
+  extra.set("to", packPath(returnTo));
   if (!abandoned) location.replace(appNavigationUrl(`${url}&${extra}`));
 }
 

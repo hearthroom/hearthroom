@@ -46,6 +46,15 @@ beforeEach(() => {
 });
 afterEach(() => { vi.unstubAllGlobals(); });
 
+it("source: the new line two sends no ambiguous line number to an older destination", async () => {
+  at("qimengchat1.com", "/auth/route/issue", "#request=req");
+  localStorage.setItem("hearthroom.routes.pending", JSON.stringify({ target: 3, returnTo: "/en/cards/42", at: Date.now() }));
+  vi.stubGlobal("fetch", vi.fn(async () => Response.json({ url: "https://sukisuki.chat/auth/route/complete#code=xyz" })));
+  const { unmount } = await mount("/auth/route/issue#request=req", "issue");
+  expect(replace).toHaveBeenCalledWith("https://sukisuki.chat/auth/route/complete#code=xyz&fromOrigin=https%3A%2F%2Fqimengchat1.com&to=L2VuL2NhcmRzLzQy");
+  unmount();
+});
+
 it("destination: redeems, restores the new sign-in, then returns to the page with an arrival note", async () => {
   at("sukisuki.chat", "/auth/route/complete", "#code=abc&from=1&to=L2NhcmRzLzQy");
   const replaceState = vi.spyOn(history, "replaceState");
