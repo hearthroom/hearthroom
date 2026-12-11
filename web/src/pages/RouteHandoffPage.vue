@@ -95,6 +95,9 @@ async function issue() {
 async function complete() {
   const code = fragment.get("code");
   if (!code) throw new Error("route_code_missing");
+  // 初次讀取 session 可能回寫原先的 Cookie。等它完成後再兌換，避免舊回應蓋掉新的登入。
+  await session.restore();
+  if (abandoned) return;
   const done = await authRequest<{ ok: boolean; returnTo: string }>("route-redeem", { code });
   if (abandoned) {
     // 等太久按了「直接進入」，兌換卻在之後成功了：登入其實已經帶過來，照新登入恢復，收掉「沒帶過來」的說明
@@ -102,9 +105,7 @@ async function complete() {
     await session.retryRestore();
     return;
   }
-  // 開頁時的恢復登入是在兌換之前跑的（那時還沒有這個網域的登入）；等它結束再照新的登入恢復一次，
-  // 回到原頁時頁首直接是登入狀態，不閃一下登入鈕。
-  await session.restore();
+  // 用新 Cookie 恢復身分後才回到原頁，避免頁首先顯示訪客。
   await session.retryRestore();
   routesState.arrived = here?.n ?? 0;
   track("routes_handoff", { detail: "arrived", subject: String(here?.n ?? "") });
