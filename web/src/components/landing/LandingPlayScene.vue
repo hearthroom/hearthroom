@@ -181,7 +181,7 @@ const cell = (c: number, r: number) => ({ "--c": c, "--r": r });
   background-position: calc(var(--c) * 33.3333%) calc(var(--r) * 33.3333%); background-color: var(--lp-cream-2);
 }
 .fan__card {
-  position: absolute; left: calc(50% - 8.5cqw); bottom: -8%; width: 17cqw; aspect-ratio: 3 / 4; border-radius: 12px;
+  position: absolute; left: calc(50% - 6.5cqw); bottom: -8%; width: 13cqw; aspect-ratio: 3 / 4; border-radius: 12px;
   transform-origin: 50% 190%; box-shadow: 0 0 0 2px #fff, var(--lp-soft);
 }
 .hist { position: absolute; z-index: 3; left: 50%; top: 150px; transform: translateX(-50%); width: min(760px, 86%); display: flex; justify-content: space-between; pointer-events: none; }
@@ -250,10 +250,17 @@ const cell = (c: number, r: number) => ({ "--c": c, "--r": r });
   .ring__card--1 { left: 4%; top: 10%; } .ring__card--3 { right: 4%; top: 10%; }
   .cover { height: 40%; margin-top: -20%; }
   .hud { left: 16px; right: 16px; width: auto; bottom: 20px; }
-  .stat { top: 70px; left: 16px; right: 16px; } .stat b { font-size: 17px; }
-  .hist { top: 120px; width: 94%; } .hist__node b { font-size: 12px; } .hist__node span { font-size: 11px; }
+  .stat { top: 66px; left: 12px; right: 12px; gap: 6px; } .glass-row > span { padding: 4px 10px; font-size: 12px; } .stat b { font-size: 15px; margin-right: 4px; }
+  /* 窄螢幕的年表改直向：一列一個年代，說明最多兩行 */
+  .hist { top: 150px; left: 12px; right: 12px; width: auto; transform: none; flex-direction: column; gap: 6px; }
+  .hist__line { display: none; }
+  .hist__node { flex-direction: row; align-items: flex-start; gap: 6px; width: auto; }
+  .hist__node u { flex: none; width: 10px; height: 10px; margin-top: 6px; }
+  .hist__node b { flex: none; font-size: 12px; }
+  .hist__node span { font-size: 12px; text-align: left; border-radius: 10px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .rel { left: 4cqw; right: 4cqw; width: auto; top: 14%; }
   .rel__node { width: 20%; }
+  .fan__card { width: 26cqw; left: calc(50% - 13cqw); }
   .map { left: 5cqw; right: 5cqw; width: auto; top: 14%; }
   .stand { height: 52%; right: -4cqw; } .stand__name { font-size: 14px; }
   .check { left: 8%; top: 28%; font-size: 12px; }

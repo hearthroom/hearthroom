@@ -44,6 +44,9 @@
           // 聖誕主題：只有擁有時才存進這個鍵；載入後讀到擁有清單，沒擁有就拿掉（lib/appearance.ts）。固定深色、蓋掉一般主題
           var skin = localStorage.getItem("hearthroom.skin");
           var skinBg = { red: "#3a0710", night: "#0a1230", warm: "#170d07" };
+          // 介紹頁固定淺色（lib/appearance.ts holdLightPage）：深色與聖誕主題在這頁先不套，不然頁首會先閃一下深色
+          var lightPage = /^\/(?:[A-Za-z]{2}(?:-[A-Za-z]+)?\/)?about\/?$/.test(location.pathname);
+          if (lightPage) { dark = false; skin = null; }
           if (/^(red|night|warm)$/.test(skin || "")) { d.dataset.skin = skin; dark = true; theme = null; }
           d.dataset.mode = dark ? "dark" : "light";
           if (theme) d.dataset.theme = theme;

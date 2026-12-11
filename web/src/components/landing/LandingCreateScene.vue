@@ -228,7 +228,7 @@ const stage = computed(() => {
   .layer, .backdrop { background-image: var(--art-m); }
   .ledger { display: none; }
   .title { left: 6%; right: 6%; top: 9%; }
-  .person { width: 7%; margin: -4.6% 0 0 -3.5%; }
+  .person { width: 3.6%; margin: -2.4% 0 0 -1.8%; }
   .term { top: auto; left: 10px; right: 10px; bottom: 10px; width: auto; max-height: 14vh; max-height: 14svh; border-radius: 12px; }
   .term__bar { padding: 6px 10px; font-size: 10px; }
   .term__log { padding: 6px 10px 8px; gap: 2px; font-size: 12px; line-height: 1.5; justify-content: flex-start; }

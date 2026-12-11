@@ -18,6 +18,7 @@ import { cliSiteUrl } from "@/lib/agent-setup";
 import { fetchLandingCards, fetchLandingPosts, fetchLandingUpdates, type LandingCard, type LandingPost, type LandingUpdate } from "@/lib/api";
 import { BOARD_PATH } from "@/lib/board-path";
 import { contentLang, defaultZone } from "@/lib/i18n";
+import { holdLightPage } from "@/lib/appearance";
 import { artVars } from "@/lib/landing-art";
 import { loginPath } from "@/lib/login-return";
 import { useSession } from "@/lib/session";
@@ -41,6 +42,9 @@ const cliUrl = computed(() => cliSiteUrl());
 const cards = ref<LandingCard[] | null>(null);
 const posts = ref<LandingPost[]>([]);
 const updates = ref<LandingUpdate[]>([]);
+// 整頁固定晴空淺色：頁首、頁尾跟著淺，離開就還原使用者自己的外觀
+holdLightPage(true);
+onBeforeUnmount(() => holdLightPage(false));
 onMounted(() => {
   fetchLandingCards(defaultZone(locale.value), contentLang(locale.value)).then((items) => { cards.value = items; }, () => { cards.value = []; });
   fetchLandingPosts(locale.value).then((items) => { posts.value = items.slice(0, 3); }, () => { posts.value = []; });
@@ -102,7 +106,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="lp" data-tone="sky" data-landing>
+  <div class="lp" :class="{ 'lp--member': member }" data-tone="sky" data-landing>
     <!-- 1 首屏：遊玩 6、創作 4 -->
     <section class="hero">
       <div class="hero__half hero__half--play">
@@ -308,7 +312,7 @@ onBeforeUnmount(() => {
 .make-sec { padding-bottom: clamp(40px, 5cqw, 64px); }
 
 /* 5 CLI */
-.cli-sec { display: grid; justify-items: center; gap: 18px; padding-top: clamp(40px, 5cqw, 64px); }
+.cli-sec { display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 18px; padding-top: clamp(40px, 5cqw, 64px); }
 .cli__btns { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; }
 .cli__install {
   display: flex; align-items: center; gap: 10px; width: min(640px, 100%); padding: 8px 8px 8px 14px; border-radius: 12px;
@@ -373,8 +377,9 @@ onBeforeUnmount(() => {
   .hero__browse { display: none; }
   .hero__mline {
     display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 20px; padding: 14px 0 4px;
-    border-top: 1px solid var(--lp-line); font: 600 15px/1.4 var(--lp-serif); color: var(--lp-ink);
+    border-top: 1px solid var(--lp-line); color: var(--lp-ink);
   }
+  .hero__mline span { font: 600 15px/1.4 var(--lp-serif); }
   .hero__mline .btn { flex: none; }
   .sec { width: calc(100% - 32px); }
   .wall-sec { width: auto; }
@@ -388,6 +393,10 @@ onBeforeUnmount(() => {
   }
   .dock--on { transform: none; pointer-events: auto; }
   .dock .btn { width: 100%; }
+}
+/* 動作列蓋住的那一條高度，讓頁尾最後一行捲得出來 */
+@media (max-width: 760px) {
+  .lp:not(.lp--member) { padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
 }
 @media (prefers-reduced-motion: reduce) {
   .closing__art { animation: none; }

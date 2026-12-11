@@ -100,9 +100,19 @@ const media = typeof matchMedia === "function" ? matchMedia("(prefers-color-sche
 const systemDark = ref(media?.matches ?? false);
 media?.addEventListener("change", (e) => { systemDark.value = e.matches; apply(); });
 
-/** 實際生效的深或淺。聖誕主題固定深色。 */
+/**
+ * 介紹頁固定晴空淺色（ui.md v8 §2：素材是白天的插畫，深色頁底會把畫面框成黑洞）。
+ * 在頁上的期間暫時蓋掉使用者的深淺與聖誕主題，離開就還原；使用者的選擇本身不動。
+ */
+const lightPage = ref(false);
+export function holdLightPage(on: boolean): void {
+  lightPage.value = on;
+  apply();
+}
+
+/** 實際生效的深或淺。聖誕主題固定深色；介紹頁期間固定淺色。 */
 export const resolvedMode = computed<"light" | "dark">(() =>
-  skin.value ? "dark" : mode.value === "system" ? (systemDark.value ? "dark" : "light") : mode.value,
+  lightPage.value ? "light" : skin.value ? "dark" : mode.value === "system" ? (systemDark.value ? "dark" : "light") : mode.value,
 );
 
 /** 擁有清單或站台設定變了：套著的主題沒擁有就拿掉（退款之後下次載入就回到原本的主題）。兩樣有一樣還不知道就先不動 */
@@ -129,12 +139,12 @@ let chromeOverride: string | null = null;
 function apply(): void {
   const d = document.documentElement;
   d.dataset.mode = resolvedMode.value;
-  if (skin.value) d.dataset.skin = skin.value;
+  if (skin.value && !lightPage.value) d.dataset.skin = skin.value;
   else delete d.dataset.skin;
   // 聖誕主題蓋掉一般主題：兩組變數不疊
-  if (theme.value === DEFAULT_THEME || skin.value) delete d.dataset.theme;
+  if (theme.value === DEFAULT_THEME || (skin.value && !lightPage.value)) delete d.dataset.theme;
   else d.dataset.theme = theme.value;
-  d.classList.toggle("fx-on", fxActive.value);
+  d.classList.toggle("fx-on", fxActive.value && !lightPage.value);
   // 瀏覽器的視窗外框（手機的網址列）跟著紙的顏色走，不然深色頁面頂著一條白；對話頁上跟卡片頂欄走。
   const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
   const color = chromeOverride || getComputedStyle(d).getPropertyValue("--hr-page-bg").trim() || meta?.content || "";
