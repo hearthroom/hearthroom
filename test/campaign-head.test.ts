@@ -155,7 +155,8 @@ describe("帶推薦碼的首頁分享預覽（專屬連結）", () => {
     expect(hant.text).toContain(`<link rel="canonical" href="https://${PRIMARY_HOST}/">`);
     expect(hant.headers.get("vary")).toContain("Accept-Language");
     expect((await get("/?ref=K7XQ2M", "zh-CN", PRIMARY_HOST)).text).toContain('<meta property="og:title" content="朋友邀你来绮梦社：和 AI 角色一起写故事">');
-    expect((await get("/?ref=K7XQ2M", undefined, PRIMARY_HOST)).text).toContain('<html lang="zh-Hans">');
+    // 邀請連結的正文是介紹頁（PM 12/11），<html> 會多帶介紹頁記號，只看語言
+    expect((await get("/?ref=K7XQ2M", undefined, PRIMARY_HOST)).text).toMatch(/<html lang="zh-Hans"[ >]/);
     expect((await get("/en/?ref=K7XQ2M", "zh-TW", PRIMARY_HOST)).text).toContain("A friend invited you to SukiSuki");
   });
 

@@ -26,9 +26,11 @@ describe("landing page at / for visitors and crawlers", () => {
         expect(body, `q${n}`).toContain(fill(lang, c[`faq.q${n}`]!));
         expect(body, `a${n}`).toContain(fill(lang, c[`faq.a${n}`]!));
       }
-      // 入口是真的連結：爬蟲跟得到榜單，訪客點得到登入
+      // 入口是真的連結：爬蟲與訪客都跟得到榜單
       expect(body).toContain(`href="${lang === "zh-Hant" ? "" : `/${lang}`}/discover"`);
-      expect(body).toMatch(/href="[^"]*\/login/);
+      // 「立即啟程」去榜單，不去登入（owner 12/11 第十三次意見）
+      expect(body).toMatch(/href="[^"]*\/discover"/);
+      expect(body).not.toMatch(/href="[^"]*\/login/);
       // 首屏先畫淺色：開頁腳本靠這個記號，不必猜網址
       expect(html).toMatch(/<html[^>]*data-landing="root"/);
     });
