@@ -92,7 +92,7 @@ const pages: RouteRecordRaw[] = [
   { path: "wallet", component: () => import("./pages/WalletPage.vue"), meta: { auth: true, petQuiet: true } },
   // 簽到相關頁：手機上桌寵不說話，泡泡會壓在軌道與里程碑上（ui.md §6.13）
   // petAway：這一頁的蘇綺是頁面插圖，桌寵整頁退場（美術總監最終 r1 H1）
-  { path: "checkin", component: () => import("./pages/CheckinPage.vue"), meta: { auth: true, petAway: true } },
+  { path: "checkin", component: () => import("./pages/CheckinPage.vue"), meta: { auth: true, petAway: true, ownAuthNotice: true } },
   // 機率公告不必登入：從舞台、簽到頁、錢包都連得到（ui.md §8）
   // 機率公告頁已拿掉（owner 2026-10-20：簽到免費，不是花錢開箱）；舊網址轉回簽到頁
   { path: "checkin/odds", redirect: (to) => ({ path: `${to.params.locale ? `/${String(to.params.locale)}` : ""}/checkin` }) },

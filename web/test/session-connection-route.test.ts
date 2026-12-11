@@ -73,3 +73,42 @@ it('goes to login only when a retry explicitly rejects the saved credential', as
   await vi.waitFor(() => expect(router.currentRoute.value.path).toBe('/login'));
   expect(router.currentRoute.value.query.returnTo).toBe('/me');
 });
+
+it('asks a signed-in player to sign in again when the site lost their authorization, without hiding the page', async () => {
+  resetManagedAuthForTest(true);
+  // 正式站實況：本站 session 還在（200、me 有、token 為 null），換授權卻是 401 auth_reauthorization_required
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => String(url).endsWith('/v1/auth/session')
+    ? Response.json({ provider: 'arkolink', me: { accountNumId: 22, nickName: 'fixture' }, profile: { handle: 'fixture' }, token: null })
+    : String(url).endsWith('/v1/auth/token')
+      ? Response.json({ error: 'auth_reauthorization_required' }, { status: 401 })
+      : Response.json({})));
+  const session = useSession();
+  await session.restore();
+  expect(session.me).not.toBeNull();
+  await router.push('/');
+  await router.push('/zh-Hans/style');
+  expect(await session.accessToken()).toBeNull();
+  expect(session.authExpired).toBe(true);
+  i18n.global.locale.value = 'zh-Hans';
+  const root = mountGate();
+  await nextTick();
+  expect(root.querySelector('[role="alert"]')?.textContent).toContain(i18n.global.t('auth.expired'));
+  expect(root.querySelector('button')?.textContent).toBe(i18n.global.t('auth.retry'));
+  expect(root.querySelector('[data-private-page]')).not.toBeNull();
+  const login = vi.spyOn(session, 'login').mockResolvedValue(undefined as never);
+  root.querySelector('button')!.click();
+  expect(login).toHaveBeenCalledWith('/zh-Hans/style', { provider: 'arkolink' });
+});
+
+it('leaves the notice to pages that show their own sign-in-again panel', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.endsWith('/open/v1/me') ? { accountNumId: 22, nickName: 'fixture' } : {})));
+  await router.push('/');
+  await router.push('/checkin');
+  const session = useSession();
+  session.me = { accountNumId: 22, nickName: 'fixture' } as never;
+  session.authExpired = true;
+  const root = mountGate();
+  await nextTick();
+  expect(root.querySelector('[role="alert"]')).toBeNull();
+  expect(root.querySelector('[data-private-page]')).not.toBeNull();
+});
