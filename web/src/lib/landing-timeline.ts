@@ -1,0 +1,281 @@
+/**
+ * 介紹頁兩段釘住捲動場景的時間軸（ui.md §4.4、§4.5；任務 2026-12-11-landing-page）。
+ *
+ * 全部是純函數：捲動進度 p（0–1）→ 每個畫面元素的數值（不透明度、位移、縮放…）。
+ * 元件只負責量尺寸與把數值寫上去，所以捲回去會倒退，降低動態時直接給終態。
+ *
+ * 兩層：
+ * 1. 節奏（pace）：捲動進度先換成場景進度。每一步動畫跑完後留一段靜止區（owner 12/11 第十次意見：
+ *    長出來的東西剛出現就被頂掉，看不完整），停留比例是 HOLD。要調快慢改步驟邊界或 HOLD，不動下面的表。
+ * 2. 表（PLAY、CREATE）：場景進度上每個效果的起訖，數值取自 ui.md 與原型 setP／setC。
+ */
+
+export type Range = readonly [number, number];
+
+export const clamp01 = (x: number) => Math.max(0, Math.min(1, x));
+/** p 在 [a, b] 之間的進度（0–1） */
+export const seg = (p: number, [a, b]: Range) => clamp01((p - a) / (b - a));
+export const ease = (t: number) => (t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2);
+/** 淡入 in、淡出 out 的乘積：in 結束前漸亮，out 開始後漸暗 */
+export const window01 = (p: number, inR: Range, outR: Range) => seg(p, inR) * (1 - seg(p, outR));
+const shift = ([a, b]: Range, d: number): Range => [a + d, b + d];
+
+/** 每一步的捲動段裡，後面這一段比例停住不動 */
+export const HOLD = 0.45;
+
+/**
+ * 捲動進度 → 場景進度。steps 是場景進度上每一步的結束點（遞增、最後是 1）。
+ * 每一步分到的捲動長度與它在場景上的長度成正比；前 (1 − hold) 跑動畫，後 hold 停在該步終點。
+ */
+export function pace(p: number, steps: readonly number[], hold = HOLD): number {
+  const x = clamp01(p);
+  let from = 0;
+  for (const end of steps) {
+    if (x <= end) {
+      const local = (x - from) / (end - from);
+      return from + (end - from) * clamp01(local / (1 - hold));
+    }
+    from = end;
+  }
+  return 1;
+}
+
+/* ───────────────────────── 遊玩：走進一個活的世界（§4.4） ───────────────────────── */
+
+/** 遊玩場景每一步在場景進度上的終點：推進卡 → 規模與年表 → 人物關係 → 開局地圖 → 對話 → 選擇 → 結局 */
+export const PLAY_STEPS = [0.16, 0.34, 0.47, 0.58, 0.8, 0.9, 1] as const;
+
+export const PLAY = {
+  hint: [0, 0.03],
+  zoom: [0, 0.12],
+  ringOut: [0, 0.08],
+  ringFade: [0, 0.06],
+  coverBlur: [0.07, 0.14],
+  coverFade: [0.08, 0.15],
+  scene1In: [0.08, 0.16],
+  scene1Settle: [0.08, 0.4],
+  statIn: [0.12, 0.17],
+  statOut: [0.42, 0.48],
+  count128: [0.13, 0.26],
+  count312: [0.14, 0.28],
+  fan: [0.11, 0.19],
+  fanStagger: 0.006,
+  fanOut: [0.24, 0.3],
+  histIn: [0.16, 0.19],
+  histOut: [0.3, 0.34],
+  histLine: [0.16, 0.22],
+  histNode: [0.17, 0.21],
+  histStagger: 0.008,
+  relIn: [0.26, 0.29],
+  relOut: [0.43, 0.47],
+  relNode: [0.26, 0.31],
+  relNodeStagger: 0.008,
+  relPath: [0.3, 0.35],
+  relLabel: [0.32, 0.35],
+  relLineStagger: 0.01,
+  relCaption: [0.31, 0.42],
+  mapIn: [0.46, 0.5],
+  mapOut: [0.54, 0.58],
+  mapPick: 0.52,
+  bar: [0.48, 0.52],
+  scroll: [0.5, 0.55],
+  standIn: [0.54, 0.58],
+  standOut: [0.8, 0.84],
+  speakerSwap: [0.62, 0.65],
+  checkIn: [0.64, 0.66],
+  checkOut: [0.74, 0.78],
+  opt: [0.7, 0.75],
+  optStagger: 0.015,
+  optPick: 0.78,
+  optDim: [0.84, 0.9],
+  sweep: [0.8, 0.9],
+  end: [0.92, 0.96],
+  /** 狀態列與故事換第幾組字的門檻 */
+  states: [0.52, 0.62, 0.84],
+} as const;
+
+export interface PlaySize {
+  /** 釘住區的寬高 */
+  W: number;
+  H: number;
+  /** 金框卡目前的高度（卡寬 = 高 × .75） */
+  cardH: number;
+  fan: number;
+  hist: number;
+  relNodes: number;
+  relLines: number;
+  options: number;
+}
+
+/** 外圈小卡飄出的方向 */
+const RING_DX = [-1, -1, 1, 1, -0.5, 0.5];
+const RING_DY = [-0.6, 0.5, -0.6, 0.5, -1, 1];
+
+export function playFrame(p: number, s: PlaySize) {
+  const P = PLAY;
+  const cardW = s.cardH * 0.75;
+  const zoomTo = Math.max((s.H * 1.4) / s.cardH, (s.W * 1.25) / cardW);
+  const sweep = ease(seg(p, P.sweep));
+  const ox = s.W * 0.14;
+  const oy = s.H * 0.88;
+  const sweepR = Math.hypot(Math.max(ox, s.W - ox), Math.max(oy, s.H - oy)) * 1.08 * sweep;
+  const glow = seg(p, P.sweep);
+  const swap = ease(seg(p, P.speakerSwap));
+  return {
+    hint: 1 - seg(p, P.hint),
+    cover: {
+      scale: 1 + ease(seg(p, P.zoom)) * (zoomTo - 1),
+      opacity: 1 - seg(p, P.coverFade),
+      blur: seg(p, P.coverBlur) * 12,
+    },
+    ring: RING_DX.map((dx, i) => {
+      const t = seg(p, P.ringOut);
+      return { opacity: 0.85 * (1 - seg(p, P.ringFade)), x: dx * t * 160, y: RING_DY[i] * t * 120 };
+    }),
+    scene1: { opacity: seg(p, P.scene1In), scale: 1.2 - 0.2 * seg(p, P.scene1Settle) },
+    stat: { opacity: window01(p, P.statIn, P.statOut), roles: Math.round(128 * ease(seg(p, P.count128))), lore: Math.round(312 * ease(seg(p, P.count312))) },
+    fan: {
+      opacity: 1 - seg(p, P.fanOut),
+      cards: Array.from({ length: s.fan }, (_, i) => {
+        const e = ease(seg(p, shift(P.fan, i * P.fanStagger)));
+        return { opacity: e, rotate: (i - (s.fan - 1) / 2) * 11 * e, y: (1 - e) * 140 };
+      }),
+    },
+    hist: {
+      opacity: window01(p, P.histIn, P.histOut),
+      line: seg(p, P.histLine),
+      nodes: Array.from({ length: s.hist }, (_, i) => seg(p, shift(P.histNode, i * P.histStagger))),
+    },
+    rel: {
+      opacity: window01(p, P.relIn, P.relOut),
+      nodes: Array.from({ length: s.relNodes }, (_, i) => {
+        const e = ease(seg(p, shift(P.relNode, i * P.relNodeStagger)));
+        return { opacity: e, scale: 0.4 + 0.6 * e };
+      }),
+      lines: Array.from({ length: s.relLines }, (_, i) => ({
+        dash: 1 - seg(p, shift(P.relPath, i * P.relLineStagger)),
+        label: seg(p, shift(P.relLabel, i * P.relLineStagger)),
+      })),
+      caption: Math.min(2, Math.floor(seg(p, P.relCaption) * 3)),
+    },
+    map: { opacity: window01(p, P.mapIn, P.mapOut), x: (1 - seg(p, P.mapIn)) * 40, picked: p >= P.mapPick },
+    bar: seg(p, P.bar),
+    scroll: ease(seg(p, P.scroll)),
+    stand: {
+      opacity: window01(p, P.standIn, P.standOut),
+      x: (1 - seg(p, P.standIn)) * 70,
+      first: { opacity: 1 - swap, x: -swap * 40 },
+      second: { opacity: swap, x: (1 - swap) * 60 },
+    },
+    check: window01(p, P.checkIn, P.checkOut),
+    options: Array.from({ length: s.options }, (_, i) => {
+      const picked = i === s.options - 1;
+      const o = seg(p, shift(P.opt, i * P.optStagger));
+      return { opacity: picked ? o : o * (1 - 0.55 * seg(p, P.optDim)), on: picked && p >= P.optPick };
+    }),
+    scene2: { visible: sweep > 0, radius: sweepR },
+    dawn: { opacity: glow <= 0 ? 0 : glow < 0.9 ? 1 : (1 - glow) * 10, radius: sweepR },
+    end: seg(p, P.end),
+    /** 狀態列、故事、說話者用第幾組（0–3） */
+    state: P.states.filter((t) => p >= t).length,
+  };
+}
+
+export type PlayFrame = ReturnType<typeof playFrame>;
+
+/* ───────────────────────── 創作：把世界一步一步建起來（§4.5） ───────────────────────── */
+
+/** 五步的打字與長世界佔場景進度 0–BUILD_END，之後收成一張卡 */
+export const BUILD_END = 0.86;
+export const CREATE_STEPS = [0.172, 0.344, 0.516, 0.688, BUILD_END, 1] as const;
+
+export const CREATE = {
+  title: { in: [0.3, 0.6], out: [0.1, 0.4] },
+  fold: [0.88, 1],
+  uiOut: [0.86, 0.94],
+  final: [0.95, 1],
+} as const;
+
+/** 終端機一行：u＝使用者的話（逐字打出），cmd＝真指令（逐字打出），ai／ok＝輸出（整行出現，數字跟著跑） */
+export interface TermLine {
+  step: number;
+  kind: "u" | "cmd" | "ai" | "ok";
+}
+
+export interface CreateSize {
+  W: number;
+  H: number;
+  lines: readonly TermLine[];
+  /** 人物牌、勢力光、據點、關係線、路線的數量 */
+  people: number;
+  factions: number;
+  towns: number;
+  rels: number;
+  routes: number;
+}
+
+/** 世界畫格是 1344×756 的 cover 框：所有疊層都放在這個框裡用百分比定位 */
+export function artBox(W: number, H: number) {
+  const s = Math.max(W / 1344, H / 756);
+  const w = 1344 * s;
+  const h = 756 * s;
+  return { w, h, x: (W - w) * 0.5, y: (H - h) * 0.6 };
+}
+
+/** 人物牌從這裡飛進世界（畫格框的百分比） */
+const PEOPLE_FROM = [-4, 52] as const;
+
+export function createFrame(p: number, s: CreateSize, people: readonly { x: number; y: number }[] = [], still = false) {
+  const mp = Math.min(1, p / BUILD_END);
+  const ti = [0, 1, 2, 3, 4].map((i) => clamp01(mp * 5 - i));
+  const perStep = new Map<number, number>();
+  const lines = s.lines.map((l) => {
+    const n = s.lines.filter((x) => x.step === l.step).length;
+    const i = perStep.get(l.step) ?? 0;
+    perStep.set(l.step, i + 1);
+    const q = clamp01(ti[l.step] * n - i);
+    return { shown: q > 0, progress: q, typing: (l.kind === "u" || l.kind === "cmd") && q > 0 && q < 1 };
+  });
+  const box = artBox(s.W, s.H);
+  const fold = still ? 0 : seg(p, CREATE.fold);
+  const inset = Math.max(0, (s.W - s.H * 0.72) / 2) * ease(seg(fold, [0, 0.5]));
+  const shrink = 1 - 0.5 * ease(seg(fold, [0.4, 1]));
+  const lift = -ease(seg(fold, [0.4, 1])) * 4;
+  const radius = ease(fold) * 26;
+  const ui = still ? 1 : 1 - seg(p, CREATE.uiOut);
+  return {
+    box,
+    lines,
+    /** 第幾行正在打字（游標） */
+    cursor: lines.findIndex((l) => l.typing),
+    layers: [seg(ti[0], [0, 0.4]), seg(ti[0], [0.5, 1]), seg(ti[1], [0, 0.5]), seg(ti[2], [0, 0.5]), seg(ti[3], [0, 0.4]), seg(ti[4], [0, 0.5])],
+    title: seg(ti[0], CREATE.title.in) * (1 - seg(ti[1], CREATE.title.out)),
+    people: Array.from({ length: s.people }, (_, j) => {
+      const e = ease(clamp01((ti[1] - (j / s.people) * 0.88) / 0.14));
+      const at = people[j] ?? { x: 0, y: 0 };
+      return {
+        opacity: e,
+        x: ((PEOPLE_FROM[0] - at.x) * box.w * (1 - e)) / 100,
+        y: ((PEOPLE_FROM[1] - at.y) * box.h * (1 - e)) / 100,
+        scale: 0.45 + 0.55 * e,
+      };
+    }),
+    count: { people: Math.round(128 * ease(seg(ti[1], [0, 0.95]))), rels: Math.round(260 * seg(ti[2], [0, 0.95])), forts: Math.round(18 * seg(ti[3], [0, 0.6])) },
+    rels: Array.from({ length: s.rels }, (_, i) => 1 - seg(ti[2], [i * 0.03, 0.4 + i * 0.03])),
+    legend: seg(ti[2], [0, 0.2]),
+    factions: Array.from({ length: s.factions }, (_, i) => seg(ti[3], [i * 0.07, 0.3 + i * 0.07]) * 0.9),
+    towns: Array.from({ length: s.towns }, (_, i) => seg(ti[3], [0.05 + i * 0.05, 0.25 + i * 0.05])),
+    routes: Array.from({ length: s.routes }, (_, i) => 1 - seg(ti[3], [0.45 + i * 0.1, 0.8 + i * 0.1])),
+    spark: 0.7 * ti[3],
+    gold: ti[4],
+    ledger: [ti[0] > 0.55, ti[1] > 0.9, ti[2] > 0.9, ti[3] > 0.9, ti[4] > 0.5],
+    fold: { on: fold > 0, inset, scale: shrink, lift, radius, backdrop: ease(seg(fold, [0, 0.6])), frame: fold > 0 ? seg(fold, [0.25, 0.75]) : 0 },
+    ui,
+    final: still ? 1 : seg(p, CREATE.final),
+  };
+}
+
+export type CreateFrame = ReturnType<typeof createFrame>;
+
+/** 降低動態或不釘住時用的終態進度：遊玩到底、創作停在收成卡之前（世界完整、終端機全部打完） */
+export const STILL = { play: 1, create: BUILD_END + 0.01 } as const;
