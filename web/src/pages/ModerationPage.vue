@@ -19,6 +19,7 @@ import CoverMark from "@/components/CoverMark.vue";
 import CoverEye from "@/components/CoverEye.vue";
 import type { ReviewerCoverState } from "@/lib/api";
 import RatingCorrection from '@/components/RatingCorrection.vue';
+import { CARD_REPORT_REASONS, type CardReportReason } from '../../../shared/card-reports';
 import { isRating } from '../../../shared/content-rating';
 import { ratingName } from '@/lib/rating';
 const {t,locale}=useI18n();const route=useRoute();const session=useSession();const reviewer=useReviewer();const {lp}=useLocalePath();
@@ -28,7 +29,13 @@ const reportGroup = computed(() => typeof route.query.report === "string" ? rout
 const numericSearch = () => /^[1-9]\d{0,11}$/.test(q.value);
 const selected=ref<ModerationCase|null>(null);const history=ref<CardHistory|null>(null);const q=ref(typeof route.query.q==='string'?route.query.q.slice(0,100):'');const offset=ref(0);const hasNext=ref(false);
 const loading=ref(false);const busy=ref(false);const error=ref('');const done=ref('');const reason=ref('');
-const action=ref('delist');const tagText=ref('');const fandomPick=ref<LookupValue>({label:''});const hours=ref(1);const board=ref('day');
+const action=ref('delist');
+const coverReason=ref<CardReportReason|''>('');
+const canSubmitCoverRemoval=computed(()=>!!coverReason.value&&(coverReason.value!=='other'||!!reason.value.trim()));
+watch(action,(next,previous)=>{
+ if(next==='remove_cover'||previous==='remove_cover'){coverReason.value='';reason.value='';}
+});
+const tagText=ref('');const fandomPick=ref<LookupValue>({label:''});const hours=ref(1);const board=ref('day');
 const canFeature=computed(()=>!!session.me && reviewer.reviewer===true && !!reviewer.featured?.admin && reviewer.featuredProvider===currentProvider() && history.value?.card.provider===currentProvider());
 const featureFull=computed(()=>!!reviewer.featured && reviewer.featured.featuredUsed>=reviewer.featured.featuredQuota);
 const isManager=computed(()=>reviewer.role==='manager'||reviewer.role==='owner');
@@ -40,7 +47,7 @@ const reopenState=computed(()=>history.value?.card.reopen);
 const canReopen=computed(()=>reopenState.value?.state==='available');
 const canCorrectRating=computed(()=>history.value?.card.canCorrectRating??false);
 const reopenChip=computed(()=>reopenState.value?.state==='available'?'available':reopenState.value?.state==='in_progress'?'in_progress':'blocked');
-const actions=computed(()=>history.value?[history.value.card.boardHidden?'restore_listing':'delist',history.value.card.publicBlocked?'restore_public':'suspend',...(canReopen.value?['reopen']:[]),...((history.value.card.coverUrl || history.value.card.coverReviewSensitive)?['cover_mark']:[]),...(canCorrectRating.value?['rating']:[])]:[]);
+const actions=computed(()=>history.value?[history.value.card.boardHidden?'restore_listing':'delist',history.value.card.publicBlocked?'restore_public':'suspend',...(canReopen.value?['reopen']:[]),...(history.value.card.canRemoveCover?['remove_cover']:[]),...((!history.value.card.coverRemoved&&(history.value.card.coverUrl || history.value.card.coverReviewSensitive))?['cover_mark']:[]),...(canCorrectRating.value?['rating']:[])]:[]);
 const operation=ref(crypto.randomUUID());
 const actionProposal=computed(()=>action.value==='reopen'&&reopenState.value?.frozenOnly?'moderation.proposal.reopenFrozen':`moderation.proposal.${action.value}`);
 const identity=()=>`${currentProvider()}:${session.me?.accountNumId??''}`;
@@ -101,8 +108,8 @@ async function toggleFeatured(){
   }
  }finally{if(valid()){ownConfirmation=false;busy.value=false;}}
 }
-async function perform(path:string,body:unknown,label:string,effect:string,options:{expectConfirmedDelist?:boolean;keepCard?:boolean}={}){
- if(busy.value||!reason.value.trim())return;
+async function perform(path:string,body:unknown,label:string,effect:string,options:{expectConfirmedDelist?:boolean;keepCard?:boolean;hasReason?:boolean}={}){
+ if(busy.value||!(options.hasReason??!!reason.value.trim()))return;
  const origin=document.activeElement as HTMLElement|null;const who=identity(),gen=selectionGeneration;busy.value=true;ownConfirmation=true;
  try{
  const ok=await confirmDialog({title:label,message:effect,detail:selected.value?.title??history.value?.card.name,confirmText:label,cancelText:t('moderation.cancel'),danger:true});if(alive&&who===identity()&&gen===selectionGeneration)ownConfirmation=false;
@@ -126,6 +133,13 @@ function propose(){
  if(!history.value)return;
  if(action.value==='reopen'&&canReopen.value)return perform(`/cards/${history.value.card.id}/reopen`,{reason:reason.value.trim()},
   t('moderation.action.reopen'),t(reopenState.value?.frozenOnly?'moderation.proposal.reopenFrozen':'moderation.effect.reopen'),{keepCard:true});
+ if(action.value==='remove_cover'&&history.value.card.canRemoveCover){
+  const {id,version}=history.value.card;
+  return perform(`/cards/${id}/remove-cover`,{
+   operationId:operation.value,version,reason:coverReason.value,confirmed:true,
+   ...(coverReason.value==='other'?{note:reason.value.trim()}:{}),
+  },t('moderation.action.remove_cover'),t('moderation.proposal.remove_cover'),{keepCard:true,hasReason:canSubmitCoverRemoval.value});
+ }
  const delist=action.value==='delist';
  return perform('/cases',{
   cardId:history.value.card.id,action:action.value,reason:reason.value.trim(),operationId:operation.value,
@@ -141,7 +155,12 @@ function reviewHistoryStatus(item: CardHistory['reviews'][number]) {
  if (item.flip?.approvedId) return t('review.history.flippedToApproved');
  return t(`moderation.status.${item.status}`);
 }
-function eventTitle(item:CardHistory['events'][number]){return t(item.action==='cover_mark'?'coverSensitive.mark':item.action==='rating_floor'?'moderation.ratingCorrection.lockDoneTitle':`moderation.${item.action}`);}
+function eventReason(item:CardHistory['events'][number]){
+ if(item.action!=='remove_cover')return item.reason;
+ const {reason:code,note}=JSON.parse(item.afterValue);
+ return note||t(`cardReports.reason.${code}`);
+}
+function eventTitle(item:CardHistory['events'][number]){return t(item.action==='remove_cover'?'moderation.action.remove_cover':item.action==='cover_mark'?'coverSensitive.mark':item.action==='rating_floor'?'moderation.ratingCorrection.lockDoneTitle':`moderation.${item.action}`);}
 function eventValue(item:CardHistory['events'][number]){
  // 更正分級的歷程存的是級別代號本身（不是 JSON）；只鎖下限時 before 是原本的下限，空字串＝沒有下限
  const name=(r:string)=>isRating(r)?ratingName(r,String(locale.value)):(r||'—');
@@ -225,6 +244,18 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
      <CoverMark v-if="action==='cover_mark'" :key="'cover-'+history.card.id" :state="coverState" :cover="history.card.coverUrl ?? null"
        :disabled="!reviewer.reviewer || (!!history.card.authorHandle && history.card.authorHandle===session.profile?.handle)" :submit="setCover" @busy="v=>busy=v" />
      <RatingCorrection v-else-if="action==='rating'&&canCorrectRating" :key="history.card.id" :card="history.card" :token="token" :disabled="busy" @busy="v=>busy=v" @updated="ratingUpdated" @again="ratingAgain" />
+     <template v-else-if="action==='remove_cover'">
+      <label for="cover-removal-reason">{{t('moderation.reason')}}</label>
+      <select id="cover-removal-reason" v-model="coverReason" class="input" :disabled="busy">
+       <option value="" disabled>{{t('cardReports.chooseReason')}}</option>
+       <option v-for="value in CARD_REPORT_REASONS" :key="value" :value="value">{{t(`cardReports.reason.${value}`)}}</option>
+      </select>
+      <template v-if="coverReason==='other'">
+       <label for="cover-removal-note">{{t('moderation.coverRemovalNote')}}</label>
+       <textarea id="cover-removal-note" v-model="reason" class="input" rows="4" maxlength="2000" :disabled="busy"/>
+      </template>
+      <button class="btn btn--danger work-submit" :disabled="busy||!canSubmitCoverRemoval" @click="propose">{{t('moderation.action.remove_cover')}}</button>
+     </template>
      <template v-else>
      <p class="subtle">{{t(actionProposal)}}</p><label for="card-reason">{{t('moderation.reason')}}</label><textarea autocomplete="off" id="card-reason" v-model="reason" class="input" rows="4" maxlength="2000" :disabled="busy"/>
      <button class="btn btn--danger work-submit" :disabled="busy||!reason.trim()" @click="propose">{{t(`moderation.action.${action}`)}}</button>
@@ -233,7 +264,7 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
      </template>
      <h3>{{t('moderation.tab.history')}}</h3><ol class="work-timeline"><li v-for="item in history.cases" :key="item.id"><strong>{{t(`moderation.action.${item.action}`)}}</strong> · {{t(`moderation.status.${item.status}`)}}<p>{{item.reason}}</p><time>{{dateTime(item.createdAt)}}</time></li><li v-for="item in history.reviews" :key="item.id" :data-history-review="item.id"><strong>{{t(item.reopen?'moderation.reReview':item.flipOf?'review.flipApprove.detailChip':'moderation.reviewQueue')}}</strong> · {{reviewHistoryStatus(item)}}<p>{{item.note}}</p><time>{{dateTime(item.submittedAt)}}</time>
       <!-- 駁回改判為通過（限管理員）：到審核詳情的結果卡填理由（ui-flip-approve.md） -->
-      <RouterLink v-if="item.flip?.canStart" class="btn btn--sm" data-flip-entry :to="lp(`/review/${item.id}?flip=1`)">{{t('review.flipApprove.action')}}</RouterLink></li><li v-for="(item,i) in history.events" :key="i"><strong>{{eventTitle(item)}}</strong><p>{{item.reason}}</p><p class="subtle">{{eventValue(item)}}</p><p v-if="item.actor" class="subtle">{{item.actor}}</p><time>{{dateTime(item.at)}}</time></li></ol><p v-if="!history.cases.length&&!history.reviews.length&&!history.events.length" class="subtle">{{t('moderation.noHistory')}}</p>
+      <RouterLink v-if="item.flip?.canStart" class="btn btn--sm" data-flip-entry :to="lp(`/review/${item.id}?flip=1`)">{{t('review.flipApprove.action')}}</RouterLink></li><li v-for="(item,i) in history.events" :key="i"><strong>{{eventTitle(item)}}</strong><p>{{eventReason(item)}}</p><p class="subtle">{{eventValue(item)}}</p><p v-if="item.actor" class="subtle">{{item.actor}}</p><time>{{dateTime(item.at)}}</time></li></ol><p v-if="!history.cases.length&&!history.reviews.length&&!history.events.length" class="subtle">{{t('moderation.noHistory')}}</p>
      </template>
      </CardReportCase>
     </template>

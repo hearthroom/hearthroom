@@ -6,6 +6,8 @@ import { useSession } from "./session";
 import { noticeNote } from "../../../shared/notice-note";
 import { enforcementDeadline, isEnforcementKind } from "../../../shared/enforcement-notice";
 import { reasonSummary } from "./review-reasons";
+import { reportCardName } from "./card-reports";
+import { isCardReportReason } from "../../../shared/card-reports";
 import { currentProvider } from "./provider";
 
 export function fetchNotificationSummary(token: string, locale: string, signal?: AbortSignal) {
@@ -98,6 +100,14 @@ export function orderNotices(list: CommunityNotice[]): CommunityNotice[] {
 /** The line under the title and the call to action, for notices that have them. */
 export function noticeDetail(n: CommunityNotice): { body: string; cta: string } | null {
   const t = i18n.global.t;
+  if (n.kind === "cover_removed") {
+    const extra = n.extra;
+    const names = extra?.names as Record<string, string> | undefined;
+    const card = reportCardName(names ?? {}, i18n.global.locale.value) || t("moderation.coverRemovedCard");
+    const reason = extra?.reason === "other" && typeof extra.note === "string" ? extra.note
+      : t(`cardReports.reason.${isCardReportReason(extra?.reason) ? extra.reason : "other"}`);
+    return { body: t("moderation.coverRemovedNotice", { card, reason }), cta: t("moderation.coverRemovedCta") };
+  }
   if (n.kind === "card_report_result") {
     const result = t(n.extra?.result === "upheld" ? "cardReports.result.upheld" : "cardReports.result.dismissed");
     return { body: t("cardReports.noticeBody", { result }), cta: t("cardReports.viewMine") };
@@ -138,6 +148,7 @@ export function noticeText(n: CommunityNotice): string {
       ? t('community.noticeText.cover_tag_rule_single', { card })
       : t('community.noticeText.cover_tag_rule_many', { count });
   }
+  if (n.kind === "cover_removed") return t("moderation.coverRemovedTitle");
   if (n.kind === "card_report_result") return t("cardReports.noticeTitle");
   if (n.kind === "enforcement_notice") return t("enforcement.notification.title");
   if (n.kind === "enforcement_result") return t(extra.decision === "revoked" ? "enforcement.result.subject.revoked" : "enforcement.result.subject.maintained");

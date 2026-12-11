@@ -1,3 +1,4 @@
+import { MODERATED_COVER_PATH } from '../shared/publication-cover';
 import {previewCard,type CardRow} from './cards';
 import {bumpOp} from './ops-metrics';
 import { DEFAULT_PROVIDER, openApiBaseOf } from './providers';
@@ -41,6 +42,7 @@ export async function privatePlayerCard(env:Env,row:CardRow,token:string|undefin
    const source=target===row.source_role_id;
    if((source||row.rating==='R')&&!await allowsAdult())throw new HttpError(403,'adult_content',undefined,source?{reason:'unrated'}:undefined);
    return {...previewCard(role,language,DEFAULT_PROVIDER,row.num??Number(row.id)),sourceRoleId:row.source_role_id,
+    ...(row.cover_removed_at != null ? {avatarUrl:MODERATED_COVER_PATH,backgroundUrl:MODERATED_COVER_PATH,shareImageUrl:null,landscapeUrl:null,coverSensitive:false} : {}),
     rating:source?null:row.rating,ratingDescriptors:source?[]:row.rating_descriptors?JSON.parse(row.rating_descriptors) as string[]:[],
     status:'private',canInteract:false,listed:false};
   }

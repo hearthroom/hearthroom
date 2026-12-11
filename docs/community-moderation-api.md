@@ -380,3 +380,24 @@ A suggestion may carry `authorNote` (up to 1,500 characters): a draft of the det
 The double-blind step is removed. `GET /v1/review/:id/ai` returns the AI suggestion to any human reviewer while the submission is pending. Finalising via the stamp route with `finalSource`: `ai` takes the AI decision (reasons and its `authorNote`, or an edited `authorNote`); `modified` sends the normal decision body when the reviewer changed anything; `human_no_ai` sends the normal decision body when there is no AI suggestion (recorded as `modified` if a suggestion exists by then). Optional `aiInaccurate: true` marks "the AI's call was inaccurate" (stored as the `ai_inaccurate` note type; it can be changed after the decision with `PUT /v1/review/:id/ai-inaccurate`). Every AI `reject` must carry `authorNote` (`400 author_note_required` otherwise). Reject reasons gain `decline.burst_similar` and `decline.not_ready` (reason version 3), also allowed for the AI. The report's version rows add `inaccurate`; with `finalSource` counts, the share of changed AI calls is `modified / (ai + modified)`. Seeing the AI before deciding is the normal flow, so no decision is excluded from the report or the disagreement list for it.
 
 Approve with suggestions: when an approval carries `suggestions`, its `note` is delivered to the author (stored on the submission and shown on the author's result page `GET /v1/mine/reviews/:id` as the reviewer's note) and goes through the same internal-term check as rejection notes (`400 author_note_internal`); a suggestion of `other` needs a non-empty note (`400 review_other_needs_note`). An approval without suggestions keeps its note on the stamp only.
+
+### Remove the cover from a work
+
+`POST /v1/moderation/cards/:id/remove-cover` accepts
+`{ version, reason, note?, operationId, confirmed: true }`. Use the version
+returned by the work-management detail endpoint, including the empty version
+used for some legacy cards. The reason uses the existing card report codes.
+`other` requires an explanation of up to 2,000 characters, which the author
+receives. Work management exposes `canRemoveCover`.
+
+A human reviewer can remove the public cover from another member's published
+or link-only work. Restricted and link-only work requires age verification.
+The author receives a single in-app notice. The operation and reason appear
+in the work history and count toward the assigned reviewer's complaint
+disposition. A matching replay returns 200 and a new action returns 201.
+A stale version, an already removed cover or a conflicting operation returns 409.
+
+The site shows its default cover until a different portrait from a new
+submission passes review. A correction to a previously removed version
+restores the default cover. The operation is available in the staff workbench
+via the authenticated moderation API.

@@ -1,3 +1,4 @@
+import { MODERATED_COVER_PATH } from '../shared/publication-cover';
 import { rankOutageCandidateBounds, rankOutageExpiry, type RankOutageExposure } from './rank-outage-exposure';
 import { effectiveCover, type CoverFlags } from "./cover-sensitive";
 import { DEFAULT_PROVIDER, type ProviderId } from "./providers";
@@ -35,6 +36,7 @@ export interface CardRow extends CoverFlags, QualityRow {
   names: string;
   summaries: string;
   background_url: string | null;
+  cover_removed_at?: number | null;
   /** 作者畫的分享圖（0054 起）：連結預覽的 og:image 先用它。NULL＝沒有，改用橫式背景或直式背景。 */
   share_image_url?: string | null;
   /** 橫式背景（0054 起）：連結預覽沒有分享圖時先用它。NULL＝沒有。 */
@@ -127,8 +129,8 @@ const QUALITY_JOINS = `LEFT JOIN card_quality_lengths ql ON ql.version_id=c.appr
 const SCOPED_PRESENTATION_JOINS = `LEFT JOIN hosting_versions cv ON cv.version_id=c.approved_version_id
   LEFT JOIN review_submissions cr ON cr.id=cv.submission_id
   ${QUALITY_JOINS}`;
-const CARD_COLUMNS = `${COVER_HONORS} AS honors, c.*, ${CARD_METADATA}, ${QUALITY_COLUMNS}`;
-const SCOPED_CARD_COLUMNS = `${COVER_HONORS} AS honors, c.*, ${SCOPED_CARD_METADATA}, ${QUALITY_COLUMNS}`;
+const CARD_COLUMNS = `${COVER_HONORS} AS honors, c.*, cn.cover_removed_at, ${CARD_METADATA}, ${QUALITY_COLUMNS}`;
+const SCOPED_CARD_COLUMNS = `${COVER_HONORS} AS honors, c.*, cn.cover_removed_at, ${SCOPED_CARD_METADATA}, ${QUALITY_COLUMNS}`;
 // Capture card content and the visibility binding together, without presentation joins.
 const LIST_CARD_COLUMNS = "CAST(c.id AS TEXT) AS id, " + [
   'provider','source_role_id','approved_version_id','approved_hosted_role_id','zone',
@@ -136,7 +138,7 @@ const LIST_CARD_COLUMNS = "CAST(c.id AS TEXT) AS id, " + [
   'share_image_url','landscape_url','slug','tags','talk_num','follow_num','talk_num_prev',
   'hot_score','heat','registered_at','board_hidden','public_blocked','last_synced_at',
   'status','reviewed_hash','featured_at','rating','rating_descriptors','fandom','fandom_key','fandom_qid',
-].map(column => `c.${column}`).join(', ');
+].map(column => `c.${column}`).join(', ') + ', (SELECT cover_removed_at FROM card_numbers WHERE num=c.id) AS cover_removed_at';
 
 export async function listCardRowsByIds(db:D1Database,ids:string[],source?:ListOptions):Promise<CardRow[]>{
  if(!ids.length)return [];
@@ -201,6 +203,8 @@ export const listed = (allowNsfw:boolean,alias='c') => `${approvedOnBoard(alias)
 export function toCard(row: CardRow, lang: string, includeQuality = false, social?: CardSocial) {
   const names = JSON.parse(row.names) as Localized;
   const summaries = JSON.parse(row.summaries) as Localized;
+  const coverRemoved = row.cover_removed_at != null;
+  const portrait = coverRemoved ? MODERATED_COVER_PATH : row.background_url;
   return {
     id: String(row.id),
     ...(includeQuality && row.status === 'approved' ? { qualitySignal: {
@@ -224,13 +228,13 @@ export function toCard(row: CardRow, lang: string, includeQuality = false, socia
     summary: pickLocale(summaries, lang),
     names,
     summaries,
-    avatarUrl: row.background_url,
-    coverSensitive: effectiveCover(row,row.background_url),
-    backgroundUrl: row.background_url,
+    avatarUrl: portrait,
+    coverSensitive: !coverRemoved && effectiveCover(row,portrait),
+    backgroundUrl: portrait,
     /** 作者畫的分享圖（1.91:1）；null＝沒有 */
-    shareImageUrl: row.share_image_url ?? null,
+    shareImageUrl: coverRemoved ? null : row.share_image_url ?? null,
     /** 橫式背景（16:9）；null＝沒有 */
-    landscapeUrl: row.landscape_url ?? null,
+    landscapeUrl: coverRemoved ? null : row.landscape_url ?? null,
     slug: row.slug,
     tags: JSON.parse(row.tags) as string[],
     /** 原作：改編或致敬的作品名，照看的人的語言出（對到 Wikidata 的才有多語）；空字串＝沒有 */
@@ -260,7 +264,7 @@ export function toCard(row: CardRow, lang: string, includeQuality = false, socia
 }
 
 export function alternateCoverSelected(card: CardRow, tags: readonly string[]) {
-  return card.cover_alternate_enabled === 1 && allowsCoverControls(tags);
+  return card.cover_removed_at == null && card.cover_alternate_enabled === 1 && allowsCoverControls(tags);
 }
 
 export function approvedAlternateCover(card: CardRow, tags: readonly string[]) {

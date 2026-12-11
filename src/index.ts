@@ -1,3 +1,4 @@
+import { MODERATED_COVER_PATH } from '../shared/publication-cover';
 import { deliverCardReportAlerts } from "./card-report-alerts";
 import { cardReportRoutes } from "./card-report-routes";
 import { markCardReportsOverdue } from "./card-reports";
@@ -1351,7 +1352,7 @@ app.get("/v1/cards/:id/:file{(icon-[0-9]+|touch-icon)\\.png}", async (c) => {
   const file = c.req.param("file");
   const raster = file === "touch-icon.png";
   const size = raster ? TOUCH_ICON_SIZE : iconSize(file.slice("icon-".length, -".png".length));
-  const src = allowedImageUrl(row.background_url);
+  const src = allowedImageUrl(row.cover_removed_at == null ? row.background_url : null);
   // 沒頭像（或頭像不在放行主機上）：退回站台自己的圖示，至少還裝得起來
   const siteIcon = () => c.redirect(new URL(`/icons/icon-${size >= 512 ? 512 : 192}.png`, c.req.url).toString(), 302);
   if (!src) return siteIcon();
@@ -3607,6 +3608,7 @@ app.get("*", async (c) => {
     const tags = JSON.parse(row.tags) as string[];
     const alternate = alternateCoverSelected(row,tags);
     const approvedKey = access?.indexable ? approvedAlternateCover(row,tags) : null;
+    const removedCover = row.cover_removed_at != null ? `https://${PRIMARY_HOST}${MODERATED_COVER_PATH}` : null;
     const shareAlternate = approvedKey && await hasAlternateCoverShare(c.env,approvedKey)
       ? new URL(`/v1/cards/${row.id}/alternate-cover?revision=${approvedKey}&variant=share&locale=${locale}`,self).href
       : null;
@@ -3617,13 +3619,13 @@ app.get("*", async (c) => {
       // 只加這一行，不放標題與分享資訊；這份因人而異，任何快取都不能留。
       const preload = cardArtPreloads(card);
       const canPreload = preload && !restrictedAdult;
-      if (canPreload || shareAlternate || restrictedAdult) {
+      if (canPreload || shareAlternate || removedCover || restrictedAdult) {
         const rewriter = new HTMLRewriter();
         if (restrictedAdult) robotsNoindex(rewriter, true);
         if (canPreload) rewriter.on("head", { element(e) { e.append(preload, { html: true }); } });
-        if (shareAlternate) rewriter
-          .on('meta[property="og:image"]', { element(e) { e.setAttribute('content',shareAlternate); } })
-          .on('meta[name="twitter:image"]', { element(e) { e.setAttribute('content',shareAlternate); } });
+        if (shareAlternate || removedCover) rewriter
+          .on('meta[property="og:image"]', { element(e) { e.setAttribute('content',(shareAlternate ?? removedCover)!); } })
+          .on('meta[name="twitter:image"]', { element(e) { e.setAttribute('content',(shareAlternate ?? removedCover)!); } });
         const res = rewriter.transform(shell);
         if (restrictedAdult) setNoindexHeader(res, true);
         res.headers.set("Cache-Control", "private, no-store");
@@ -3641,9 +3643,10 @@ app.get("*", async (c) => {
     // 所以排最後。只有分享圖註明尺寸（作者照 1200×630 畫的）；兩張背景的尺寸不知道，就不寫。
     const res = renderHead(shell, {
       lang: locale, title: `${card.name} · ${siteName(locale)}`, description: card.summary, url: canonical, type: "profile",
-      image: alternate ? shareAlternate ?? siteOgImage("default",locale)
-        : card.coverSensitive ? siteOgImage("default",locale) : card.shareImageUrl || card.landscapeUrl || card.avatarUrl,
-      ...(alternate || card.coverSensitive || card.shareImageUrl ? { imageSize: { width: 1200, height: 630 } } : {}),
+      image: removedCover ?? (alternate ? shareAlternate ?? siteOgImage("default",locale)
+        : card.coverSensitive ? siteOgImage("default",locale) : card.shareImageUrl || card.landscapeUrl || card.avatarUrl),
+      ...(removedCover ? { imageSize: { width: 864, height: 1152 } }
+        : alternate || card.coverSensitive || card.shareImageUrl ? { imageSize: { width: 1200, height: 630 } } : {}),
       preload: cardArtPreloads(card),
     });
     res.headers.set("Cache-Control", access?.managed ? "private, no-store" : "no-store");

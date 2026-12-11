@@ -1,3 +1,4 @@
+import { MODERATED_COVER_PATH } from '../shared/publication-cover';
 import { CARD_REPORT_REASONS, type CardReportReason } from "../shared/card-reports";
 import { allowsCoverControls } from "../shared/tag-catalog";
 import { cardAuthorMemberSql } from "./members";
@@ -103,11 +104,11 @@ export async function myCardReports(db: D1Database, actorId: string, offset: num
   return { items: results.slice(0, PAGE).map(row => ({ ...row, names: nameOf(row.names) })), hasNext: results.length > PAGE };
 }
 
-type Presentation = { id: number; rating: string | null; background_url: string | null; tags: string; cover_author_sensitive: number; cover_review_sensitive: number };
+type Presentation = { id: number; rating: string | null; background_url: string | null; tags: string; cover_removed_at: number | null; cover_author_sensitive: number; cover_review_sensitive: number };
 const isRestricted = (group: Group, current?: Presentation) => group.restricted !== 0 || current?.rating === "R";
 async function currentCards(db: D1Database, ids: number[]) {
   const { results } = await db.prepare(`SELECT c.id,c.rating,c.background_url,c.tags,
-    n.cover_author_sensitive,n.cover_review_sensitive
+    n.cover_removed_at,n.cover_author_sensitive,n.cover_review_sensitive
     FROM json_each(?) CROSS JOIN cards c ON c.id=json_each.value
     LEFT JOIN card_numbers n ON n.provider=c.provider AND n.source_role_id=c.source_role_id`).bind(JSON.stringify(ids)).all<Presentation>();
   return new Map(results.map(row => [row.id, row]));
@@ -115,8 +116,11 @@ async function currentCards(db: D1Database, ids: number[]) {
 function groupSummary(g: Group, actorId: string, current?: Presentation, allowAdult = false) {
   const restricted = isRestricted(g, current);
   const display = !restricted || allowAdult;
-  const artwork = display && !restricted && current && !current.cover_author_sensitive && !current.cover_review_sensitive
-    && !allowsCoverControls(JSON.parse(current.tags)) ? current.background_url ?? "" : "";
+  const artwork = display && !restricted && current
+    ? current.cover_removed_at != null ? MODERATED_COVER_PATH
+      : !current.cover_author_sensitive && !current.cover_review_sensitive && !allowsCoverControls(JSON.parse(current.tags))
+        ? current.background_url ?? "" : ""
+    : "";
   const assigned = g.closed_at ? g.assigned_to !== null : g.assigned === 1;
   return {
     id: g.id, cardId: g.card_id, names: display ? nameOf(g.names) : {}, artwork, count: g.count, restricted: !display,
@@ -233,9 +237,11 @@ async function reportDispositions(db: D1Database, group: Group) {
     EXISTS(SELECT 1 FROM assignments a CROSS JOIN review_submissions s WHERE s.card_id=?1 AND s.reopened_by=a.actor
       AND s.submitted_at BETWEEN a.starts AND a.ends AND s.reopen_of IS NOT NULL) AS rereview,
     EXISTS(SELECT 1 FROM assignments a CROSS JOIN audit_log e WHERE e.subject_kind='card' AND e.subject_id=CAST(?1 AS TEXT)
-      AND e.actor_member_id=a.actor AND e.created_at BETWEEN a.starts AND a.ends AND e.action='rating_correction') AS rating`)
+      AND e.actor_member_id=a.actor AND e.created_at BETWEEN a.starts AND a.ends AND e.action='rating_correction') AS rating,
+    EXISTS(SELECT 1 FROM assignments a CROSS JOIN audit_log e WHERE e.subject_kind='card' AND e.subject_id=CAST(?1 AS TEXT)
+      AND e.actor_member_id=a.actor AND e.created_at BETWEEN a.starts AND a.ends AND e.action='remove_cover') AS remove_cover`)
     .bind(group.card_id, group.id, end).first<Record<string, number>>();
-  return ["visibility", "rereview", "rating"].filter(action => result?.[action] === 1);
+  return ["visibility", "rereview", "rating", "remove_cover"].filter(action => result?.[action] === 1);
 }
 
 export async function closeCardReports(db: D1Database, input: {

@@ -1,0 +1,13 @@
+{
+  "tier": "feature",
+  "audience": "authors",
+  "try": "/me/notifications",
+  "draft": true,
+  "title": {
+    "zh-Hant": "作品封面被移除時，作者會收到原因和重新上傳的入口。",
+    "zh-Hans": "作品封面被移除时，作者会收到原因和重新上传的入口。",
+    "en": "If a work's cover is removed, its creator gets the reason and a link to upload a replacement.",
+    "ja": "作品の表紙が削除されると、作者に理由と差し替え用のリンクが届きます。",
+    "ko": "작품 표지가 삭제되면 작성자에게 삭제 사유와 새 표지를 올릴 수 있는 링크가 전달됩니다."
+  }
+}

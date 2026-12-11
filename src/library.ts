@@ -1,3 +1,4 @@
+import { MODERATED_COVER_PATH } from '../shared/publication-cover';
 import {conversationDeleteRoutes} from './conversation-delete';
 import { recentConversationRoutes } from './recent-conversations';
 import { favoriteRestoreRoutes, removeFavorite } from './favorite-restore';
@@ -229,7 +230,7 @@ libraryRoutes.get('/v1/me/conversations', async c => {
   const page = Math.min(4000, Math.max(1, Math.floor(Number(c.req.query('pageNum')) || 1)));
   // 紀錄一個版本一列；作者更新後玩家玩到新版，同一張卡就有好幾列。續玩一律開目前的版本，
   // 所以每張卡只列最近的那一列。對不到卡號的紀錄各自成一列。
-  const rows = await c.env.DB.prepare(`SELECT * FROM (SELECT c.*, cn.num AS cardNumber, r.provider AS conversationProvider, r.role_id AS conversationRoleId,
+  const rows = await c.env.DB.prepare(`SELECT * FROM (SELECT c.*, cn.cover_removed_at, cn.num AS cardNumber, r.provider AS conversationProvider, r.role_id AS conversationRoleId,
     r.conversation_id AS conversationId, r.created_at AS createdAt, r.updated_at AS updatedAt,
     COALESCE(w.source_role_id,c.source_role_id,r.role_id) AS hostRoleId, ms.public_blocked AS moderationBlocked,
     ROW_NUMBER() OVER (PARTITION BY COALESCE('n'||cn.num,'r'||r.role_id) ORDER BY r.updated_at DESC,r.role_id) AS cardRank FROM member_conversations r
@@ -265,7 +266,7 @@ libraryRoutes.get('/v1/me/conversations', async c => {
     // 首頁面板是發現面，要照開關藏成人卡；清單本身照上面的收藏區規則，所以把等級一起給前端
     return { provider: row.conversationProvider, cardNumber: row.cardNumber, conversationRoleId: capability?.roleId??row.conversationRoleId, conversationId: row.conversationId, adult: row.rating === 'R',
       canGenerate, reason, conversationTitle: binding ? capability?.title || null : null,
-      roleName: card?.name || (hosted ? pickLocale(hosted.names, lang) : historyVisible && (visible || (binding && reason === 'author_private')) ? capability?.roleName || '' : ''), roleAvatar: card?.avatarUrl || hosted?.avatarUrl || '',
+      roleName: card?.name || (hosted ? pickLocale(hosted.names, lang) : historyVisible && (visible || (binding && reason === 'author_private')) ? capability?.roleName || '' : ''), roleAvatar: visible && row.cover_removed_at != null ? MODERATED_COVER_PATH : card?.avatarUrl || hosted?.avatarUrl || '',
       lastChatTime: new Date(Number(row.updatedAt)).toISOString(), createTime: new Date(Number(row.createdAt)).toISOString() };
   }));
   return c.json({conversations:conversations.filter(row=>row!==null),hasNextPage:rows.results.length>24});

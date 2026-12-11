@@ -1,3 +1,4 @@
+import { MODERATED_COVER_PATH } from '../shared/publication-cover';
 import { CARD_NUMBER, ensureCardNumber, getCard, getPublicCard, previewCard } from './cards';
 import { DEFAULT_PROVIDER, configuredProviders, type ProviderId } from './providers';
 import { upstream } from './upstream';
@@ -67,9 +68,12 @@ export async function linkPreview(env:Env,id:string,link:Awaited<ReturnType<type
     (SELECT owner_member_id FROM member_connections WHERE provider=? AND external_id=?),
     (SELECT member_id FROM member_identities WHERE provider=? AND external_id=?))`)
     .bind(source.provider,String(role.authorNumId),source.provider,String(role.authorNumId)).first<{handle:string;is_official:number;display_name:string|null;community_avatar:string|null}>();
+  const removal = link.row ?? await env.DB.prepare('SELECT cover_removed_at FROM card_numbers WHERE num=?')
+    .bind(num).first<{cover_removed_at:number|null}>();
   const preview=previewCard(role,lang,source.provider,num);
   return {
     ...preview,
+    ...(removal?.cover_removed_at != null ? {avatarUrl:MODERATED_COVER_PATH,backgroundUrl:MODERATED_COVER_PATH,shareImageUrl:null,landscapeUrl:null,coverSensitive:false} : {}),
     author:{...preview.author,handle:author?.handle??null,official:author?.is_official===1,
       name:author?.display_name??preview.author.name,avatar:author?.community_avatar??preview.author.avatar},
     sourceRoleId:source.roleId,

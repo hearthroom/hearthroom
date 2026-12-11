@@ -1,3 +1,4 @@
+import { MODERATED_COVER_PATH } from '../shared/publication-cover';
 import { effectiveCover } from "./cover-sensitive";
 import { applyWorkshopPublication,applyWorkshopUnpublication,isBaseUnlisted } from "./workshop-publication";
 import { readWorkshopPolicy, upsertWorkshopPolicyProjection } from "./workshop-policy";
@@ -234,7 +235,7 @@ function parseJsonArray<T>(raw: string | null | undefined): T[] {
 }
 
 function cardAvatarOf(card: CardRow): string {
-  return card.background_url || card.landscape_url || card.share_image_url || "";
+  return card.cover_removed_at != null ? MODERATED_COVER_PATH : card.background_url || card.landscape_url || card.share_image_url || "";
 }
 
 export function cardPlayRoleId(card: CardRow): string {
@@ -542,7 +543,7 @@ export async function getWorkshopDetail(c: Ctx, workshopId: string, lang: string
         num: Number(card.id),
         name: pickLocale(JSON.parse(card.names || "{}") as Localized, lang),
         avatarUrl: cardAvatarOf(card),
-      coverSensitive: effectiveCover(card,cardAvatarOf(card)),
+      coverSensitive: card.cover_removed_at == null && effectiveCover(card,cardAvatarOf(card)),
         roleId: cardPlayRoleId(card),
         provider: card.provider,
       },
@@ -580,7 +581,7 @@ export async function getWorkshopDetail(c: Ctx, workshopId: string, lang: string
       num: Number(card.id),
       name: pickLocale(JSON.parse(card.names || "{}") as Localized, lang),
       avatarUrl: cardAvatarOf(card),
-      coverSensitive: effectiveCover(card,cardAvatarOf(card)),
+      coverSensitive: card.cover_removed_at == null && effectiveCover(card,cardAvatarOf(card)),
       roleId: cardPlayRoleId(card),
       provider: card.provider,
     },
