@@ -1,9 +1,11 @@
-import { SELF, env } from "cloudflare:test";
+import { SELF, createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
+import worker from "../src/index";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { ensureCardNumber } from "../src/cards";
 import { buildSearchBody, buildSearchName, buildSearchText } from "../src/upstream";
 import { dropLandingEdge } from "../src/landing";
-import { bearer, makeReviewer, resetDb, restoreUpstream, role, rolesOnMainSite, whoAmI } from "./helpers";
+import { BEACON_DETAILS, BEACON_EVENTS, surfaceOf } from "../src/analytics";
+import { bearer, envWithAssets, makeReviewer, resetDb, restoreUpstream, role, rolesOnMainSite, whoAmI } from "./helpers";
 
 const DAY = 86_400_000;
 const labels = new Map<string, string>();
@@ -30,7 +32,7 @@ async function seed(label: string, f: { rating?: string | null; heat: number; da
   return num;
 }
 
-async function wall(lang = "zh-Hant", zone = "zh") {
+async function wall(lang = "zh", zone = "zh") {
   const res = await SELF.fetch(`https://c.test/v1/landing/cards?zone=${zone}&lang=${lang}`);
   expect(res.status).toBe(200);
   const body = (await res.json()) as { items: { id: string; name: string; cover: string }[] };
@@ -95,7 +97,7 @@ it("fills from the all-time board when the month has fewer than twelve cards, an
 
 it("keeps one list per day but drops a card that stops qualifying", async () => {
   await twelveGood();
-  expect(names(await wall("zh-Hant"))[0]).toBe("good0");
+  expect(names(await wall("zh"))[0]).toBe("good0");
   // 當天新冒出來的熱門卡要等明天的名單
   await seed("newcomer", { heat: 999 });
   // 下架的卡讀取時就不再出現（換一個介面語言，繞過這一份的邊緣快取）
@@ -143,4 +145,25 @@ it("lets a reviewer exclude a card from the landing page and put it back", async
 
   expect((await toggle(false)).status).toBe(200);
   expect(names(await wall())).toContain("good3");
+});
+
+it("serves the preview page as a noindex shell in every language", async () => {
+  for (const path of ["/about", "/en/about/", "/ja/about"]) {
+    const ctx = createExecutionContext();
+    const res = await worker.fetch(new Request(`https://sukisuki.ai${path}`), envWithAssets(), ctx);
+    await waitOnExecutionContext(ctx);
+    expect(res.status, path).toBe(200);
+    expect(res.headers.get("X-Robots-Tag"), path).toBe("noindex, nofollow");
+    expect(await res.text(), path).toContain('<meta name="robots" content="noindex, nofollow"');
+  }
+  const ctx = createExecutionContext();
+  const sitemap = await worker.fetch(new Request("https://sukisuki.ai/sitemap.xml"), envWithAssets(), ctx).then((r) => r.text());
+  await waitOnExecutionContext(ctx);
+  expect(sitemap).not.toContain("/about");
+});
+
+it("accepts landing button beacons from the about surface", () => {
+  expect(BEACON_EVENTS.has("landing")).toBe(true);
+  for (const detail of ["start", "browse", "home"]) expect(BEACON_DETAILS.has(detail)).toBe(true);
+  expect(surfaceOf("about")).toBe("about");
 });

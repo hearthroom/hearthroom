@@ -293,6 +293,13 @@ async function viewerAccess(): Promise<{ param: string; headers: Record<string, 
 
 export interface BoardQuery { zone?: Zone | "all"; q?: string; tag?: string | string[]; /** 原作（寫法不拘，繁簡與別名都算同一個） */ fandom?: string; period?: string; sort?: Sort; /** 作者的本站公開 ID */ author?: string; limit?: number; offset?: number; cursor?:string; lang?: string }
 
+/** 介紹頁卡牆：今天的展示卡（只有卡號、卡名、封面）。訪客都看同一批，不帶任何身分。 */
+export interface LandingCard { id: string; name: string; cover: string }
+export async function fetchLandingCards(zone: string, lang: string): Promise<LandingCard[]> {
+  const res = await fetch(`${COMMUNITY_API}/landing/cards?${new URLSearchParams({ zone, lang })}`, { headers: from() });
+  return (await json<{ items: LandingCard[] }>(res)).items;
+}
+
 export async function fetchBoard(query: BoardQuery = {}): Promise<CardPage> {
   const params = new URLSearchParams();
   for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== "") {

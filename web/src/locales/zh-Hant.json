@@ -7033,5 +7033,11 @@
   "cardReports.download": "下載 CSV",
   "cardReports.exportRange": "這段期間的紀錄太多，可縮短期間後再匯出。",
   "cardReports.exportFailed": "匯出沒有完成，可再試一次。",
-  "moderation.tab.reports": "卡片投訴"
+  "moderation.tab.reports": "卡片投訴",
+  "landing.hero.titleA": "和 AI 角色",
+  "landing.hero.titleB": "把故事聊下去",
+  "landing.hero.lead": "角色卡是作者寫好的角色與開場。打開就能開聊，對話會自動保存。",
+  "landing.start": "立即開始",
+  "landing.browse": "先逛逛卡片",
+  "landing.home": "回到首頁"
 }

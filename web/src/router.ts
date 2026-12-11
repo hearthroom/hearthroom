@@ -41,6 +41,8 @@ const pages: RouteRecordRaw[] = [
   // 九個小檔（合計約 15 KB），實測白白多一波 0.57 s（2026-09-26）。
   { path: "", component: BoardPage, meta: { board: true } },
   { path: "search", component: () => import("./pages/SearchPage.vue"), meta: { search: true } },
+  // 介紹頁預覽（2026-12-11 landing-page）：任何人都能開，伺服器回 noindex，站上沒有入口
+  { path: "about", component: () => import("./pages/LandingPage.vue"), meta: { landing: true, petAway: true } },
   { path: "cards/:id", component: () => import("./pages/CardPage.vue") },
   ...(stageSite ? [{ path: "cards/:roleId/edit", component: stageSite.loadEditor, meta: { auth: true, feature: "editor", workspace: true, petAway: true } }] : []),
   // 卡片工坊：一個擴充的詳情（可分享，跟卡片頁一樣不必登入就看得到）
@@ -407,6 +409,7 @@ export function surfaceOf(path: string): string {
   if (bare.startsWith("/review")) return "review";
   if (bare.startsWith("/updates")) return "updates";
   if (bare.startsWith("/blog")) return "blog";
+  if (bare === "/about" || bare === "/about/") return "about";
   return "404";
 }
 

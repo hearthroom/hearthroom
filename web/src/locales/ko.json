@@ -7033,5 +7033,11 @@
   "cardReports.download": "CSV 다운로드",
   "cardReports.exportRange": "선택한 기간에 기록이 너무 많아요. 기간을 줄여 다시 내보낼 수 있어요.",
   "cardReports.exportFailed": "내보내기를 완료하지 못했어요. 다시 시도할 수 있어요.",
-  "moderation.tab.reports": "카드 신고"
+  "moderation.tab.reports": "카드 신고",
+  "landing.hero.titleA": "AI 캐릭터와",
+  "landing.hero.titleB": "이야기를 이어가요",
+  "landing.hero.lead": "작가가 쓴 캐릭터와 첫 장면이 카드에 담겨 있어요. 열면 바로 대화하고 기록도 자동 저장돼요.",
+  "landing.start": "바로 시작",
+  "landing.browse": "카드 둘러보기",
+  "landing.home": "홈으로 가기"
 }

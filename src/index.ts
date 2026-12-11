@@ -23,7 +23,7 @@ import {commentWorkshopAt, drainProviderWorkshopOutbox, WORKSHOP_OUTBOX_MINUTE_B
 import type { RankWindow } from '../shared/rank-honors';
 import {allCardHonors} from './rank-honors';
 import {rankMaintenance,rankPaymentMaintenance,RANK_CRON,RANK_RETRY_CRON} from './rank-maintenance';
-import { LANDING_EDGE_TTL, LANDING_LOCALES, landingEdgeKey, landingShowcase, refreshLandingList } from "./landing";
+import { LANDING_EDGE_TTL, landingEdgeKey, landingShowcase, refreshLandingList } from "./landing";
 import {RANK_OUTAGES,RANK_DURATION,NOV_20_COMPENSATION_DEPLOYED_AT,nov20RankExtension,type RankOutage} from './rank-settlement';
 import {badgeStatsMaintenance} from './badge-stats';
 import {annualBoard,isAnnualYear} from './annual-honors';
@@ -718,13 +718,13 @@ app.get("/v1/cards", c => publicBoard(c, boardRefreshEnvs.has(c.env) ? "refresh"
  */
 app.get("/v1/landing/cards", async (c) => {
   const zone = parseZone(c.req.query("zone")) ?? "zh";
-  const locale = LANDING_LOCALES.find((l) => l === c.req.query("lang")) ?? "zh-Hant";
+  const name = (ZONES as readonly string[]).includes(c.req.query("lang") ?? "") ? (c.req.query("lang") as Zone) : zone;
   const now = Date.now();
-  const edgeKey = landingEdgeKey(zone, locale, now);
+  const edgeKey = landingEdgeKey(zone, name, now);
   const cache = await caches.open("landing");
   const hit = await cache.match(edgeKey).catch(() => undefined);
   if (hit) return new Response(hit.body, hit);
-  const items = await landingShowcase(c.env, zone, locale, now);
+  const items = await landingShowcase(c.env, zone, name, now);
   const res = new Response(JSON.stringify({ items }), {
     headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${LANDING_EDGE_TTL}` },
   });
@@ -3530,6 +3530,11 @@ app.get("*", async (c) => {
     const shell = await c.env.ASSETS.fetch(new Request(new URL("/", url).toString()));
     if (!shell.ok) return shell;
     return vary(renderHead(shell, meta));
+  }
+  // 介紹頁預覽（2026-12-11 landing-page）：還沒對外，整頁 noindex、不進 sitemap、站上沒有入口
+  if (/^(?:\/(?:zh-Hans|en|ja|ko))?\/about\/?$/.test(url.pathname) && siteRootOf(url.hostname) && !isPlayHost(url.host)) {
+    const shell = await c.env.ASSETS.fetch(new Request(new URL("/", url).toString()));
+    return shell.ok ? noindexShell(shell) : shell;
   }
   const blog = url.pathname.match(BLOG_PAGE);
   if (blog) return blogPage(c, url, blog);

@@ -7033,5 +7033,11 @@
   "cardReports.download": "CSV をダウンロード",
   "cardReports.exportRange": "指定期間の記録が多すぎます。期間を短くすると書き出せます。",
   "cardReports.exportFailed": "書き出しを完了できませんでした。再試行できます。",
-  "moderation.tab.reports": "カード通報"
+  "moderation.tab.reports": "カード通報",
+  "landing.hero.titleA": "AIキャラと",
+  "landing.hero.titleB": "物語をはじめよう",
+  "landing.hero.lead": "作者が書いたキャラと冒頭がカードになっています。開けばすぐ話せて、履歴も自動で残ります。",
+  "landing.start": "はじめる",
+  "landing.browse": "カードを見る",
+  "landing.home": "ホームへ"
 }

@@ -7033,5 +7033,11 @@
   "cardReports.download": "Download CSV",
   "cardReports.exportRange": "There are too many records in this range. Choose a shorter range to export.",
   "cardReports.exportFailed": "The export didn’t finish. Try again.",
-  "moderation.tab.reports": "Card reports"
+  "moderation.tab.reports": "Card reports",
+  "landing.hero.titleA": "Chat with AI characters,",
+  "landing.hero.titleB": "shape the story",
+  "landing.hero.lead": "Authors write each card's character and opening. Open one to chat, and your history saves automatically.",
+  "landing.start": "Get started",
+  "landing.browse": "Browse cards",
+  "landing.home": "Back to home"
 }

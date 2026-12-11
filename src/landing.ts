@@ -16,8 +16,6 @@ import type { Env } from "./types";
  * 回應只給卡號、卡名、封面：介紹頁是給沒登入的人看的，不需要作者、標籤、統計這些欄位。
  */
 export const LANDING_SHOW = 18;
-/** 卡名照介面語言出；邊緣快取依這幾種分開 */
-export const LANDING_LOCALES = ["zh-Hant", "zh-Hans", "en", "ja", "ko"] as const;
 /** 每日名單多留幾張：當天被排除或下架的卡讀取時會被濾掉，留餘量才補得回 18 張 */
 const LANDING_KEEP = 30;
 /** 一次向榜單要的候選數。月榜過濾後通常剩一半以上 */
@@ -116,12 +114,12 @@ export async function landingShowcase(env: Env, zone: Zone, lang: string, now: n
     .map((card) => ({ id: card.id, name: card.name, cover: card.avatarUrl as string }));
 }
 
-/** 邊緣快取的鍵：語區、介面語言、台北日期 */
-export const landingEdgeKey = (zone: Zone, locale: string, now: number) =>
-  new Request(`https://landing.cache/v1/landing/cards?zone=${zone}&lang=${locale}&day=${landingDay(now)}`);
+/** 邊緣快取的鍵：語區、卡名語言（跟榜單一樣是 zh／en／ja／ko）、台北日期 */
+export const landingEdgeKey = (zone: Zone, lang: Zone, now: number) =>
+  new Request(`https://landing.cache/v1/landing/cards?zone=${zone}&lang=${lang}&day=${landingDay(now)}`);
 
 /** 清掉本機房今天的卡牆回應（後台排除或放回時用） */
 export async function dropLandingEdge(now: number): Promise<void> {
   const cache = await caches.open("landing");
-  await Promise.all(ZONES.flatMap((zone) => LANDING_LOCALES.map((locale) => cache.delete(landingEdgeKey(zone, locale, now)))));
+  await Promise.all(ZONES.flatMap((zone) => ZONES.map((lang) => cache.delete(landingEdgeKey(zone, lang, now)))));
 }

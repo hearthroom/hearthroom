@@ -138,7 +138,7 @@ const BOT = /bot|crawler|spider|crawling|facebookexternalhit|slurp|bingpreview|d
 export const clientKind = (ua: string | undefined): "bot" | "server" => (ua && BOT.test(ua) ? "bot" : "server");
 
 /** 前端送来的来源标记。白名单挡住随手塞进来的任意字串。 */
-const SURFACES = new Set(["board", "search", "card", "author", "mine", "create", "wallet", "checkin", "plan", "play", "game", "review", "updates", "blog", "campaign", "direct", "404"]);
+const SURFACES = new Set(["board", "search", "card", "author", "mine", "create", "wallet", "checkin", "plan", "play", "game", "review", "updates", "blog", "campaign", "about", "direct", "404"]);
 export const surfaceOf = (raw: string | undefined) => (raw && SURFACES.has(raw) ? raw : "direct");
 
 /**
@@ -198,6 +198,8 @@ export const BEACON_EVENTS = new Set([
   // 卡內分享情境：從帶 ?share= 的連結開卡（detail 是 delivered／invalid／disabled，subject 是 roleId）。
   // 情境碼本身從不送：那是卡片自訂的字，不進 blob
   "share_context",
+  // 介紹頁的兩顆行動鈕：detail 是 start（立即開始）／browse（逛卡片）／home（已登入回首頁），subject 是 about 或 root（根網址那份）
+  "landing",
 ]);
 
 /** beacon 事件的 detail 小分类。同样白名单，避免自由字串进 blob。 */
@@ -223,6 +225,8 @@ export const BEACON_DETAILS = new Set([
   "switch", "all", "opened", "switched", "failed", "arrived", "issue_failed", "complete_failed",
   // 卡內分享情境：情境碼送到卡片、格式不對沒送、平台開關關著沒送
   "delivered", "invalid", "disabled",
+  // 介紹頁的行動鈕
+  "start", "browse", "home",
 ]);
 
 /**
