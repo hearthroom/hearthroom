@@ -342,7 +342,7 @@ describe("D1 read optimization (Batch 2)", () => {
         .bind(DEFAULT_PROVIDER,since,since,since,since,since-extension,since,since-extension-10,since,since-extension,since,since,since,since,since,since-extension-10,since),
       env.DB.prepare("INSERT INTO rank_publications(card_id,published_at,captured_at) VALUES (100103,?,?),(100105,?,?),(100108,?,?)")
         .bind(NOV_20_DAILY_COHORT_START,since,NOV_20_OUTAGE_START+1,since,NOV_20_OUTAGE_START,since),
-      env.DB.prepare(`INSERT INTO moderation_events VALUES
+      env.DB.prepare(`INSERT INTO moderation_events(id,provider,source_role_id,actor,action,reason,before_value,after_value,created_at,operation_id) VALUES
         ('daily-moderation-a',?1,'moderated','moderator','compensation','fixture','{}','{}',?,'a'),
         ('daily-moderation-b',?1,'both-compensations','moderator','compensation','fixture','{}','{}',?,'b')`).bind(DEFAULT_PROVIDER,since,since),
       env.DB.prepare(`INSERT INTO moderation_compensation VALUES

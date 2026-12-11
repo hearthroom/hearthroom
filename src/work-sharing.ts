@@ -54,6 +54,15 @@ export async function ownerCardSource(env:Env,id:string):Promise<{source:string;
  }
  return {source:id,row:null};
 }
+type OwnerRestrictionReasons = { suspension: string | null; other: string | null };
+const ownerRestrictionReasons = `WITH requested(source) AS MATERIALIZED (SELECT value FROM json_each(?))
+ SELECT requested.source AS source_role_id,
+ (SELECT k.reason FROM moderation_cases k WHERE k.provider='${DEFAULT_PROVIDER}' AND k.source_role_id=requested.source
+  AND k.action='suspend' AND k.status IN ('pending','disputed','confirmed') ORDER BY k.created_at DESC,k.rowid DESC LIMIT 1) AS suspension,
+ (SELECT e.reason FROM moderation_events e WHERE e.provider='${DEFAULT_PROVIDER}' AND e.source_role_id=requested.source
+  ORDER BY e.created_at DESC,e.rowid DESC LIMIT 1) AS other
+ FROM requested`;
+
 export async function readOwnerVisibility(env:Env,source:string,token:string,row:CardRow|null,requireWrite=false):Promise<{workVisibility:WorkVisibility;provider:WorkOwnerView}>{
  let provider=await workPolicyGateway.owner(env,DEFAULT_PROVIDER,source,token,requireWrite);
  let local=await managedWork(env.DB,DEFAULT_PROVIDER,source);
@@ -79,7 +88,7 @@ export async function readOwnerVisibility(env:Env,source:string,token:string,row
   env.DB.prepare(`${OWNER_REVIEW_MATCHES}
     SELECT EXISTS(SELECT 1 FROM matching m CROSS JOIN review_submissions s ON s.rowid=m.row_id
       WHERE s.status='approved') AS ever_public`).bind(source).first<{ever_public:number}>(),
-  env.DB.prepare(`SELECT reason FROM moderation_events WHERE provider='${DEFAULT_PROVIDER}' AND source_role_id=? ORDER BY created_at DESC,rowid DESC LIMIT 1`).bind(source).first<{reason:string}>(),
+  env.DB.prepare(ownerRestrictionReasons).bind(JSON.stringify([source])).first<OwnerRestrictionReasons>(),
   needsFirstRegistration(env.DB,DEFAULT_PROVIDER,source),
  ]);
  const times=await sourceUpdateEligibility(env.DB,[source]);
@@ -91,13 +100,14 @@ function savedEpochAdvanced(provider:WorkOwnerView,local:ManagedWork|null):boole
   &&provider.epoch>local.epoch&&provider.access===local.access&&provider.restriction===local.restriction;
 }
 
-async function projectOwnerVisibility(provider:WorkOwnerView,local:ManagedWork|null,row:CardRow|null,reviews:ReviewRow|null,everPublic:boolean,moderation:{reason:string}|null):Promise<WorkVisibility>{
+async function projectOwnerVisibility(provider:WorkOwnerView,local:ManagedWork|null,row:CardRow|null,reviews:ReviewRow|null,everPublic:boolean,moderation:OwnerRestrictionReasons|null):Promise<WorkVisibility>{
  const access:WorkAccess=provider.managed?provider.access:row?.status==='approved'?'public':provider.access==='private'?'private':'unlisted';
  const restriction=provider.providerRestriction==='takedown'?'takedown':row?.public_blocked?'suspended':row?.board_hidden?'delisted':provider.restriction;
  const syncState:WorkVisibility['syncState']=local&&(local.sync_state!=='complete'||local.epoch!==provider.epoch||local.access!==provider.access||local.restriction!==provider.restriction||local.moderation_revision!==local.confirmed_moderation_revision||provider.approvedRoleId!==(row?.approved_hosted_role_id??'')||provider.approvedRoleId!==(local.approved_role_id??''))?'changing':provider.managed&&!local?'unavailable':'complete';
  const update:WorkVisibility['update']=access==='public'&&reviews&&['pending','rejected'].includes(reviews.status)?reviews.status as 'pending'|'rejected':'none';
  const revoked=provider.managed&&everPublic&&['approval_unavailable','not_approved'].includes(provider.restoreReason);
  const review:WorkVisibility['review']=update!=='none'?'none':reviews?.status==='pending'?'pending':reviews?.status==='rejected'?'rejected':revoked?'revoked':row?.status==='needs_review'?'needs_review':'none';
+ const restrictionNote=restriction==='suspended'?moderation?.suspension:moderation?.other;
  const restorable=provider.restorable&&restriction==='none'&&syncState==='complete';
  const actions:WorkVisibility['actions']=[];
  if(syncState==='complete'&&restriction!=='takedown'){
@@ -118,7 +128,7 @@ async function projectOwnerVisibility(provider:WorkOwnerView,local:ManagedWork|n
   ...(reviews?.status==='pending'?{reviewSince:reviews.submitted_at}:{}),
   // 通過並附改進建議：最近一張是通過且附了建議，作者卡片列與結果頁要用
   ...(reviews?.status==='approved'&&reviews.approve_suggestions?{reviewSuggestions:parseReviewReasons(reviews.approve_suggestions),reviewId:reviews.id}:{}),
-  ...(restriction!=='none'&&moderation?.reason?{restrictionNote:moderation.reason}:{}),
+  ...(restriction!=='none'&&restrictionNote?{restrictionNote}:{}),
   policyRevision:await revision({rewardRetention:provider.rewardRetention??null,provider:provider.policyRevision,local:local?[local.work_id,local.provider,local.source_role_id,local.access,local.epoch,local.restriction,local.approved_role_id,local.sync_state,local.sync_operation_id,local.moderation_revision,local.confirmed_moderation_revision]:null,row:row?[row.status,row.approved_version_id,row.approved_hosted_role_id,row.board_hidden,row.public_blocked]:null,reviews,everPublic}),
   approvalRevision:await revision({provider:provider.approvalRevision,approved:row?.approved_version_id??null,role:row?.approved_hosted_role_id??null,everPublic}),actions,syncState};
  return workVisibility;
@@ -170,8 +180,7 @@ async function ownerVisibilityBatch(env:Env,sources:string[],token:string,allowU
     FROM matching m CROSS JOIN review_submissions s ON s.rowid=m.submission_rowid
     WHERE NOT ${FLIP_HIDDEN('s')}
    ) WHERE n=1`).bind(ids).all<ReviewRow&{source:string;ever_public:number}>(),
-  env.DB.prepare(`SELECT * FROM(SELECT source_role_id,reason,ROW_NUMBER() OVER(PARTITION BY source_role_id ORDER BY created_at DESC,rowid DESC) AS n
-   FROM moderation_events WHERE provider='${DEFAULT_PROVIDER}' AND source_role_id IN(SELECT value FROM json_each(?))) WHERE n=1`).bind(ids).all<{source_role_id:string;reason:string}>(),
+  env.DB.prepare(ownerRestrictionReasons).bind(ids).all<OwnerRestrictionReasons&{source_role_id:string}>(),
  ]);
  const cardMap=new Map(cards.results.map(r=>[r.source_role_id,r]));
  const reviewMap=new Map(reviews.results.map(r=>[r.source,r])),moderationMap=new Map(moderation.results.map(r=>[r.source_role_id,r]));

@@ -136,9 +136,9 @@ export async function reopenApprovalMetadata(db: D1Database, s: ReopenSubmission
   const cardValues: Array<string | null> = [];
   const versionValues: Array<string | null> = [];
   const audit = (action: "tags" | "fandom", before: string, after: string) => db.prepare(`
-    INSERT INTO moderation_events(id,provider,source_role_id,actor,action,reason,before_value,after_value,created_at,operation_id)
-    SELECT ?,provider,source_role_id,?,?,'review',?,?,?,? FROM cards WHERE id=? AND ${guard}
-  `).bind(crypto.randomUUID(), input.memberId, action, before, after, input.now, crypto.randomUUID(), s.card_id, ...receipt);
+    INSERT INTO moderation_events(id,provider,source_role_id,actor,action,reason,before_value,after_value,created_at,operation_id,review_notice_id)
+    SELECT ?,provider,source_role_id,?,?,'review',?,?,?,?,? FROM cards WHERE id=? AND ${guard}
+  `).bind(crypto.randomUUID(), input.memberId, action, before, after, input.now, crypto.randomUUID(), s.id, s.card_id, ...receipt);
 
   if (tags) {
     const raw = JSON.stringify(tags);

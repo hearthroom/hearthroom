@@ -942,9 +942,14 @@ it('offers submission for a delisted public update while keeping restore and sus
  const response=await request('/v1/cards','owner',await submissionBody(card.id,source));expect(response.status,await response.clone().text()).toBe(200);
  expect(await env.DB.prepare('SELECT state FROM work_publication_permits').first()).toEqual({state:'prepared'});
  current.restriction='suspended';await env.DB.prepare("UPDATE managed_work_access SET restriction='suspended' WHERE work_id=?").bind(work).run();
- await env.DB.prepare('UPDATE cards SET public_blocked=1 WHERE id=?').bind(card.id).run();
+ await env.DB.prepare("INSERT OR IGNORE INTO moderation_state(provider,source_role_id) VALUES('arkolink',?)").bind(source).run();
+ await env.DB.prepare(`INSERT INTO moderation_cases(id,provider,source_role_id,version_id,title,author_member_id,action,reason,created_by,operation_id,created_at,card_number,rating,public_evidence)
+  SELECT 'suspend-for-reason',provider,source_role_id,COALESCE(approved_version_id,reviewed_hash),'Fixture','unrelated-member','suspend','Fix the image','reviewer','suspend-for-reason',1,id,rating,'{}' FROM cards WHERE id=?`).bind(card.id).run();
+ await env.DB.prepare(`INSERT INTO moderation_events(id,provider,source_role_id,actor,action,reason,before_value,after_value,created_at,operation_id)
+  VALUES('unrelated-event','arkolink',?,'reviewer','fandom','Wrong reason for suspension','','',2,'unrelated-event')`).bind(source).run();
  const blocked=await(await request(`/v1/me/cards/${card.id}/visibility`)).json() as {workVisibility:{actions:string[]}};
  expect(blocked.workVisibility.actions).not.toContain('submit_update');
+ expect(blocked.workVisibility).toMatchObject({restrictionNote:'Fix the image'});
 });
 
 

@@ -47,14 +47,16 @@ const correct=(id:string,token='reviewer',operationId=crypto.randomUUID(),note='
 
 it('corrects a final approval, retains the stamp, notifies the author, and replays without a second effect',async()=>{
  const id=await approved(),operationId=crypto.randomUUID();
+ await env.DB.prepare("INSERT INTO community_preferences(member_id,notifications) SELECT o.member_id,0 FROM community_card_owners o JOIN review_submissions r ON r.card_id=o.card_id WHERE r.id=? AND o.member_id IS NOT NULL ON CONFLICT(member_id) DO UPDATE SET notifications=0").bind(id).run();
  const response=await correct(id,'reviewer',operationId);
  expect(response.status).toBe(200);
  expect(await response.json()).toMatchObject({status:'rejected',publicVersionId:null,publicState:'unpublished',operationId});
  expect(await env.DB.prepare('SELECT status,note FROM review_submissions WHERE id=?').bind(id).first()).toMatchObject({status:'rejected',note:'insufficient setting'});
  expect(await env.DB.prepare('SELECT verdict,note FROM review_stamps WHERE submission_id=?').bind(id).first()).toEqual({verdict:'approve',note:'original approval'});
  expect(await env.DB.prepare('SELECT status,approved_version_id FROM cards').first()).toEqual({status:'rejected',approved_version_id:null});
- const notices=await env.DB.prepare("SELECT extra FROM community_notifications WHERE event_key=?").bind('review-correction:'+operationId).all<{extra:string}>();
+ const notices=await env.DB.prepare("SELECT extra,delivered,push_at FROM community_notifications WHERE event_key=?").bind('review-correction:'+operationId).all<{extra:string;delivered:number;push_at:number}>();
  expect(notices.results).toHaveLength(1);
+ expect(notices.results[0]).toMatchObject({delivered:1,push_at:expect.any(Number)});
  expect(JSON.parse(notices.results[0].extra)).toMatchObject({correction:true,status:'rejected',note:'insufficient setting'});
  const owner=await SELF.fetch(`https://c.test/v1/mine/reviews/${id}`,{headers:bearer('author')});
  expect(owner.status).toBe(200);
@@ -64,6 +66,25 @@ it('corrects a final approval, retains the stamp, notifies the author, and repla
  expect((await correct(id,'reviewer',operationId,'different reason')).status).toBe(409);
  expect((await env.DB.prepare('SELECT count(*) n FROM review_corrections').first<{n:number}>())!.n).toBe(1);
  expect(await opsMetrics(env.DB)).toContain('hearthroom_review_corrections_total{operation="correct",outcome="success"} 1');
+});
+
+it('does not tell an author that public metadata changed while an update is under review',async()=>{
+ await approved();
+ const edit=await SELF.fetch('https://c.test/v1/cards/role-1/edit',{method:'POST',headers:bearer('author')});
+ expect(edit.status).toBe(200);
+ rolesOnMainSite({roleId:'role-1',authorNumId:10001,name:'Pending update'});
+ const submit=await SELF.fetch('https://c.test/v1/cards',{method:'POST',headers:{...bearer('author'),'Content-Type':'application/json'},body:JSON.stringify({roleId:'role-1',...ratingBody(false),operationId:crypto.randomUUID()})});
+ expect([200,201]).toContain(submit.status);
+ const pending=await env.DB.prepare("SELECT id FROM review_submissions WHERE status='pending'").first<{id:string}>();
+ expect(pending).toBeTruthy();
+ const claim=await SELF.fetch(`https://c.test/v1/review/${pending!.id}/claim`,{method:'POST',headers:bearer('reviewer')});
+ const {generation}=await claim.json() as {generation:string};
+ const metadata=await SELF.fetch(`https://c.test/v1/review/${pending!.id}/tags`,{
+   method:'POST',headers:{...bearer('reviewer'),'Content-Type':'application/json'},body:JSON.stringify({generation,tags:['懸疑'],fandom:'Synthetic fandom'}),
+ });
+ expect(metadata.status).toBe(200);
+ expect(await env.DB.prepare("SELECT count(*) n FROM moderation_events WHERE reason='review'").first()).toEqual({n:2});
+ expect(await env.DB.prepare("SELECT count(*) n FROM community_notifications WHERE kind='card_moderation'").first()).toEqual({n:0});
 });
 
 it('announces a correction explicitly rather than an ordinary rejection in push and Discord copy',()=>{

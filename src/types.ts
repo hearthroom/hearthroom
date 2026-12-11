@@ -38,6 +38,8 @@ export type Env = Omit<Cloudflare.Env, "EVENTS" | "VISIT_LIMIT" | "AUTH_ROUTE_LI
   DRAFT_TRANSFER_CONTROL_SECRET?: string;
   /** Worker secret shared with the Provider edge verifier. */
   ARKOLINK_EDGE_SECRET?: string;
+  /** Signing secret from the Provider application webhook endpoint. */
+  PROVIDER_MODERATION_WEBHOOK_SECRET?: string;
   DRAFT_TRANSFER_CONTROL_SCOPE?: string;
   DRAFT_TRANSFER_CONTROL_CARD_NUM?: string;
   AUTH_ENABLED?: string;

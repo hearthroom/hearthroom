@@ -52,6 +52,7 @@ run_worker_first = [
   "/arkolink-api", "/arkolink-api/*",
   # QA bootstrap must reach its blank Worker document before any SPA loads.
   "/internal/qa/*",
+  "/internal/provider/moderation-webhook",
   "/", "/metrics", "/library*", "/v1/*", "/search*", "/mine*", "/wallet*", "/create*", "/auth/*",
   # Numeric play entrypoints also require the current-policy HTML gate.
   "/1*", "/2*", "/3*", "/4*", "/5*", "/6*", "/7*", "/8*", "/9*",

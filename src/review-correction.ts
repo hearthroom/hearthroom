@@ -155,10 +155,11 @@ export async function correctReview(env:Env,input:{id:string;member:string;opera
   }else writes.push(db.prepare("UPDATE cards SET status='rejected',approved_version_id=NULL,approved_hosted_role_id=NULL,reviewed_hash='' WHERE id=?").bind(s.card_id));
  }
  writes.push(
-  db.prepare(`INSERT OR IGNORE INTO community_notifications(event_key,member_id,kind,path,created_at,card_id,extra)
-   SELECT ?,o.member_id,'review_result',?, ?,o.card_id,? FROM community_card_owners o WHERE o.card_id=? AND o.member_id IS NOT NULL
-   AND NOT EXISTS(SELECT 1 FROM community_preferences p WHERE p.member_id=o.member_id AND p.notifications=0)`)
-   .bind('review-correction:'+x.operation_id,'/mine/reviews/'+s.id,input.now,JSON.stringify({status:'rejected',kind:s.kind,note:x.note.slice(0,500),correction:true,rewardKept:!!command.rewardPayoutEntryIds?.length,versionId:v.version_id}),s.card_id),
+  db.prepare(`INSERT OR IGNORE INTO community_notifications(event_key,member_id,kind,path,created_at,card_id,extra,delivered,push_at)
+   SELECT ?,o.member_id,'review_result',?,?,o.card_id,?,IIF(p.notifications=0,1,0),IIF(p.notifications=0,?,NULL)
+   FROM community_card_owners o LEFT JOIN community_preferences p ON p.member_id=o.member_id
+   WHERE o.card_id=? AND o.member_id IS NOT NULL AND (COALESCE(p.notifications,1)<>0 OR ?)`)
+   .bind('review-correction:'+x.operation_id,'/mine/reviews/'+s.id,input.now,JSON.stringify({status:'rejected',kind:s.kind,note:x.note.slice(0,500),correction:true,rewardKept:!!command.rewardPayoutEntryIds?.length,versionId:v.version_id}),input.now,s.card_id,x.public_state!=='unchanged'?1:0),
   db.prepare("UPDATE review_corrections SET state='complete',completed_at=?,public_state=?,public_version_id=? WHERE operation_id=? AND state='applying'")
    .bind(input.now,receipt.access==='public'&&receipt.restriction!=='suspended'?x.public_state:'unpublished',receipt.access==='public'&&receipt.restriction!=='suspended'?x.public_version_id:null,x.operation_id),
   // AI 快速通道核准的單被改判＝撤回（review-fast-track.ts）：只在這一批真的完成改判時算一次

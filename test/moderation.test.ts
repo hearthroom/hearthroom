@@ -415,3 +415,58 @@ it('records reviewer cover changes once, independently of the author setting', a
   const exposition=await SELF.fetch('https://c.test/metrics').then(r=>r.text());
   expect(exposition).toContain('hearthroom_cover_sensitive_flag_total{source="review",outcome="set"} 1');
 });
+
+it('notifies the author once at suspension and once at restoration using the effective case reasons', async () => {
+  const op = { cardId: card, action: 'suspend', reason: 'Fix the public description.', operationId: crypto.randomUUID() };
+  const created = await request('/cases', 'r1', op);
+  expect(created.status).toBe(201);
+  const c = await created.json() as { id: string };
+  expect((await request('/cases', 'r1', op)).status).toBe(200);
+  const notices = () => env.DB.prepare("SELECT member_id, path, extra FROM community_notifications WHERE kind='card_moderation' ORDER BY created_at").all()
+    .then(r=>r.results.map(n=>({...n,extra:JSON.parse(String(n.extra))})));
+  expect(await notices()).toEqual([{ member_id:'member-10001', path:`/cards/${card}/edit`, extra:{
+    action:'suspend', reason:'Fix the public description.', names:{zh:'Synthetic card',en:'',ja:'',ko:''},
+  }}]);
+  expect((await request(`/cases/${c.id}/vote`, 'r2', {vote:'confirm',reason:'Reviewer ballot only'})).status).toBe(200);
+  expect(await notices()).toHaveLength(1);
+  const restore = await proposal('restore_public').then(r=>r.json()) as {id:string};
+  expect(await notices()).toHaveLength(1);
+  expect((await request(`/cases/${restore.id}/vote`, 'r2', {vote:'confirm',reason:'Reviewed revised version'})).status).toBe(200);
+  expect(await notices()).toEqual([
+    expect.objectContaining({extra:expect.objectContaining({action:'suspend',reason:'Fix the public description.'})}),
+    expect.objectContaining({extra:expect.objectContaining({action:'restore_public',reason:'A specific review reason'})}),
+  ]);
+});
+
+it('sends one author notice for a confirmed delist and none for replay or a denied request', async () => {
+  expect((await proposal('delist','author')).status).toBe(403);
+  const body = {cardId:card,action:'delist',reason:'Wrong discovery tags',operationId:crypto.randomUUID(),confirmImmediateDelist:true};
+  expect((await request('/cases','r1',body)).status).toBe(201);
+  expect((await request('/cases','r1',body)).status).toBe(200);
+  const rows=await env.DB.prepare("SELECT member_id,json_extract(extra,'$.action') action FROM community_notifications WHERE kind='card_moderation'").all();
+  expect(rows.results).toEqual([{member_id:'member-10001',action:'delist'}]);
+});
+
+it('notifies actual public media and metadata changes without copying author preferences or hidden action notes', async () => {
+  await env.DB.prepare("UPDATE cards SET rating='G' WHERE id=?").bind(card).run();
+  await env.DB.prepare("UPDATE reviewers SET role='manager' WHERE member_id='member-4'").run();
+  await env.DB.prepare("INSERT INTO community_preferences(member_id,notifications) VALUES('member-10001',0) ON CONFLICT(member_id) DO UPDATE SET notifications=0").run();
+  const update=(path:string,body:Record<string,unknown>)=>request(`/cards/${card}/`+path,'manager',{
+    operationId:crypto.randomUUID(), reason:'Public moderation explanation', ...body,
+  });
+  expect((await update('tags',{tags:['懸疑']})).status).toBe(200);
+  expect((await update('tags',{tags:['科幻']})).status).toBe(200);
+  expect((await update('cover',{sensitive:true})).status).toBe(200);
+  expect((await update('cover',{sensitive:false})).status).toBe(200);
+  expect((await update('rating',{rating:'G'})).status).toBe(200);
+  expect((await update('rating',{rating:'P'})).status).toBe(200);
+  expect((await update('compensation',{board:'day',hours:2})).status).toBe(200);
+  const notices=await SELF.fetch('https://c.test/v1/me/community/notifications',{headers:bearer('author')}).then(r=>r.json()) as {
+    items:{kind:string;extra:{action:string;reason:string}}[];
+  };
+  expect(notices.items.filter(n=>n.kind==='card_moderation').map(n=>n.extra.action).sort())
+    .toEqual(['compensation','cover_clear','cover_mark','rating','rating_floor','tags']);
+  expect(notices.items.every(n=>n.extra.reason==='Public moderation explanation')).toBe(true);
+  expect(await SELF.fetch('https://c.test/metrics').then(r=>r.text()))
+    .toContain('hearthroom_card_moderation_notices_total{action="cover_mark",outcome="delivered"} 1');
+});

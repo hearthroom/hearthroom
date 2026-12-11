@@ -1,3 +1,4 @@
+import { providerModerationWebhook } from './card-moderation-webhook';
 import { deliverCardReportAlerts } from "./card-report-alerts";
 import { cardReportRoutes } from "./card-report-routes";
 import { markCardReportsOverdue } from "./card-reports";
@@ -321,6 +322,7 @@ app.use('/go/*', async (c, next) => isPromoPurchasePath(c.req.path)
 
 app.route('/',reviewPlayAccessRoutes());
 app.route('/',enforcementNoticeRoutes());
+app.route('/',providerModerationWebhook);
 app.route('/',cardRewardPublicationRoutes);
 app.route("/", moderationRoutes);
 app.route("/", commentModerationRoutes);
@@ -2721,12 +2723,12 @@ app.post("/v1/review/:id/tags", async (c) => {
   const next = { ...role, tags, fandom: fandom.fandom, fandomQid: fandom.qid, fandomKey: fandom.key, fandomSearch: fandom.search, searchName: buildSearchName({ ...role, fandom: fandom.fandom, fandomSearch: fandom.search }), searchText: buildSearchText({ ...role, tags }) };
   const fandomChanged = fandomInput !== undefined && fandomInput.key !== (role.fandomKey ?? "");
   await c.env.DB.batch([
-    ...(fandomChanged ? [c.env.DB.prepare("INSERT INTO moderation_events(id,provider,source_role_id,actor,action,reason,before_value,after_value,created_at,operation_id) SELECT ?,provider,source_role_id,?,'fandom','review',?,?,?,? FROM cards WHERE id=?")
+    ...(fandomChanged ? [c.env.DB.prepare("INSERT INTO moderation_events(id,provider,source_role_id,actor,action,reason,before_value,after_value,created_at,operation_id,public_change) SELECT ?,provider,source_role_id,?,'fandom','review',?,?,?,?,0 FROM cards WHERE id=?")
       .bind(crypto.randomUUID(), member.id, role.fandom ?? "", fandom.fandom, Date.now(), crypto.randomUUID(), s.card_id)] : []),
     c.env.DB.prepare("UPDATE hosting_versions SET public_role = ? WHERE version_id = ? AND submission_id = ? AND state = ?")
       .bind(JSON.stringify(next), version.version_id, owner.id, owner.state),
     // 稽核紀錄跟管理後台改標籤同一張表，卡片的管理頁看得到誰在什麼時候改了什麼
-    c.env.DB.prepare("INSERT INTO moderation_events(id,provider,source_role_id,actor,action,reason,before_value,after_value,created_at,operation_id) SELECT ?,provider,source_role_id,?,'tags','review',?,?,?,? FROM cards WHERE id=?")
+    c.env.DB.prepare("INSERT INTO moderation_events(id,provider,source_role_id,actor,action,reason,before_value,after_value,created_at,operation_id,public_change) SELECT ?,provider,source_role_id,?,'tags','review',?,?,?,?,0 FROM cards WHERE id=?")
       .bind(crypto.randomUUID(), member.id, JSON.stringify(role.tags ?? []), JSON.stringify(tags), Date.now(), crypto.randomUUID(), s.card_id),
   ]);
   note(c, { event: "review_tags", subject: s.source_role_id });

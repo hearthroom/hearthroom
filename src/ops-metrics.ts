@@ -1,3 +1,4 @@
+import { CARD_MODERATION_ACTIONS } from '../shared/card-moderation-notice';
 import { CARD_REPORT_REASONS } from "../shared/card-reports";
 import { cardRewardBacklog } from "./card-reward-service";
 import { allowedApiProxyRequest, PROXY_ROUTES, proxyRoute } from './api-proxy';
@@ -34,6 +35,8 @@ const METRICS = {
     help: 'Total time spent in card length backfill batches that attempted calculation.',
     label: 'operation', operations: ['backfill'], outcomes: ['elapsed'],
   },
+  card_moderation_notice:{name:'hearthroom_card_moderation_notices_total',help:'Effective card moderation actions by author inbox delivery outcome.',label:'action',operations:CARD_MODERATION_ACTIONS,outcomes:['delivered','no_recipient']},
+  card_moderation_webhook:{name:'hearthroom_card_moderation_webhooks_total',help:'Provider card moderation webhook requests by outcome.',label:'operation',operations:['receive'],outcomes:['accepted','ignored','denied','invalid','error']},
   cover_sensitive:{name:'hearthroom_cover_sensitive_flag_total',help:'Committed sensitive cover flag changes.',label:'source',operations:['author','review'],outcomes:['set','clear']},
   cover_alternate:{name:'hearthroom_cover_alternate_total',help:'Alternate cover operations and legacy cover tag migration by bounded outcome.',label:'operation',operations:['mode','upload','compose','migration'],outcomes:['set','clear','success','error']},
   review_status:{name:'hearthroom_review_status_reads_total',help:'Author-only review summary reads.',label:'operation',operations:['read'],outcomes:['success','denied','error']},
