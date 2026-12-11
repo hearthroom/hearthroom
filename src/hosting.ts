@@ -1,3 +1,4 @@
+import { assertNotPermanentlyRemoved } from './permanent-removal';
 import { cardQualityLength } from '../shared/card-quality-length';
 import { qualityLengthStatement } from './card-quality';
 import { hasPublicationCover } from '../shared/publication-cover';
@@ -120,6 +121,7 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
  // 管理員更正過分級的卡：作者問卷算出的分級比這張卡的分級下限低，就提到下限（rating-correction.ts）
  {const floor=await ratingFloorOf(env.DB,input.provider??DEFAULT_PROVIDER,input.role.roleId);const raised=applyRatingFloor(input.rating.rating,floor);if(raised!==input.rating.rating){input={...input,rating:{...input.rating,rating:raised}};await bumpOp(env.DB,'rating_correction','floor','raised');}}
  const db=env.DB;
+ await assertNotPermanentlyRemoved(db,input.provider??DEFAULT_PROVIDER,input.role.roleId);
  const intent=updateIntent(input);
  const fandom:ResolvedFandom=input.fandom??{fandom:'',qid:null,key:'',search:''};
  const provider=input.provider??DEFAULT_PROVIDER;

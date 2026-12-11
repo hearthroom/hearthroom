@@ -4,11 +4,18 @@ import {upstream} from './upstream';
 import {readCurrentWorkPolicies} from './work-read';
 import {type Env,HttpError} from './types';
 import { DEFAULT_PROVIDER } from './providers';
+import { assertNotPermanentlyRemoved } from './permanent-removal';
 
 
 // A legacy public link can acquire a stable social identity without becoming a
 // policy enrollment or a publication. No caller-supplied author/content is used.
 export async function registerLegacyShare(env:Env,source:string,canReadUnreviewed:()=>Promise<boolean>):Promise<CardRow|null>{
+ try {
+  await assertNotPermanentlyRemoved(env.DB,DEFAULT_PROVIDER,source);
+ } catch (error) {
+  if(error instanceof HttpError && error.message==='visibility_restricted')throw new HttpError(404,'card not found');
+  throw error;
+ }
  const [authority]=await readCurrentWorkPolicies(env,[{sourceRoleId:source,workId:'00000000-0000-0000-0000-000000000000',targetRoleId:source}]);
  if(authority.managed)throw new HttpError(503,'visibility_sync_pending');
  // A private source may still be read by its authenticated author. The caller

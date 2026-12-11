@@ -67,6 +67,15 @@ function checkedOwner(value:WorkOwnerView|null,source:string):WorkOwnerView{
  return value!;
 }
 export const workPolicyGateway={
+ async permanentRemoval(env:Env,provider:ProviderId,source:string):Promise<{revision:number;removed:boolean}|null>{
+  try{
+   const state=await call(env,provider,source,'?include=permanent_removal') as {sourceRoleId?:string;revision?:number;removed?:boolean}|null;
+   if(state===null)return null;
+   if(state.sourceRoleId!==source||typeof state.revision!=='number'||!Number.isSafeInteger(state.revision)||state.revision<1||typeof state.removed!=='boolean')
+    throw new HttpError(503,'visibility_provider_unavailable');
+   return {revision:state.revision,removed:state.removed};
+  }catch(error){if(error instanceof HttpError)throw error;throw new HttpError(503,'visibility_provider_unavailable');}
+ },
  async owners(env:Env,provider:ProviderId,sources:string[],token:string):Promise<WorkOwnerView[]>{
   if(!sources.length)return [];
   if(sources.length>200||new Set(sources).size!==sources.length)throw new HttpError(503,'visibility_read_budget_exceeded');

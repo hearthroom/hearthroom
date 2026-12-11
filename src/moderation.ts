@@ -11,7 +11,8 @@ import { auditStmt } from './audit';
 import { FLAGGED } from './comment-moderation';
 import { bumpOp } from './ops-metrics';
 import { pickLocale, HttpError, type Env, type Localized } from './types';
-import { communityAdmin } from './staff';
+import { communityAdmin, requireCommunityAdmin } from './staff';
+import { syncPermanentRemoval } from './permanent-removal';
 import { resolveFandom } from './fandom';
 import { buildSearchName } from './upstream';
 import { boundedSearchPattern } from './search-text';
@@ -198,6 +199,12 @@ moderationRoutes.get('/v1/moderation/cases/:id/evidence',async c=>{
  const member=await requireReviewer(c);const row=await caseOf(c.env.DB,c.req.param('id'));
  if(row.rating==='R'&&(await memberNsfw(c.env.DB,member.id)).ageVerifiedAt===null)throw new HttpError(403,'age_verification_required');
  return c.json({...JSON.parse(row.public_evidence),cardNumber:row.card_number,version:row.version_id});
+});
+moderationRoutes.post('/v1/moderation/cards/:id/permanent-removal/sync',async c=>{
+ const member=await requireMember(c);
+ if(member.provider!==DEFAULT_PROVIDER||member.accountClass==='test')throw new HttpError(403,'community_admin_required');
+ await requireCommunityAdmin(c);
+ return c.json(await syncPermanentRemoval(c.env,c.req.param('id')));
 });
 moderationRoutes.post('/v1/moderation/cases',async c=>{
  const member=await requireReviewer(c);const db=c.env.DB;const body=await c.req.json<Record<string,unknown>>();

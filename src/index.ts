@@ -73,6 +73,7 @@ import {workSharingRoutes} from './work-sharing';
 import {reviewStatusRoutes,submissionReceipt} from './review-status';
 import {reviewStatsRoutes} from './review-stats';
 import {workSharingCommandRoutes} from './work-sharing-commands';
+import { assertNotPermanentlyRemoved } from "./permanent-removal";
 import {workSubmissionRoutes} from './work-submission';
 import {registerLegacyShare} from './work-share-registration';
 import {privatePlayerCard} from './private-player';
@@ -347,6 +348,9 @@ app.route("/", analyticsRoutes);
 app.route("/", transferGateRoutes);
 
 app.onError(async (err, c) => {
+  if (/permanent_removal_restricted/.test(String(err))) {
+    return c.json({error:"visibility_restricted"},409);
+  }
   if(isTransferHeld(err)){
     await bumpOp(c.env.DB,"draft_transfer_gate","admission","denied");
     return c.json({error:"draft_transfer_held"},409);
@@ -2228,6 +2232,7 @@ app.post("/v1/cards", async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as { roleId?: unknown; ratingAnswers?: unknown; fandom?: unknown; fandomId?: unknown; distribute?: unknown; operationId?: unknown;updateKind?:unknown;updateNote?:unknown;expectedPolicyRevision?:unknown;expectedApprovalRevision?:unknown };
   const roleId = typeof body.roleId === "string" ? body.roleId.trim() : "";
   if (!roleId) throw new HttpError(400, "roleId is required");
+  await assertNotPermanentlyRemoved(c.env.DB, providerOf(c), roleId);
   const hasConsent=body.expectedPolicyRevision!==undefined||body.expectedApprovalRevision!==undefined;
   if(hasConsent&&[body.expectedPolicyRevision,body.expectedApprovalRevision].some(v=>typeof v!=='string'||v.length<16||v.length>128))throw new HttpError(400,'invalid_arguments');
   if(hasConsent&&c.env.WORK_SHARING_ENABLED!=='true')throw new HttpError(409,'visibility_disabled');
