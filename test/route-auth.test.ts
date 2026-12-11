@@ -6,7 +6,9 @@ import { resolveMember } from '../src/members';
 import type { Env } from '../src/types';
 
 const source='https://sukisuki.ai', target='https://sukisuki.pro';
-const allowed=[source,target,'https://hearthroom.club','https://sukisuki.chat','https://qimengchat.com'];
+const formerRoute='https://hearthroom.club';
+const webRoutes=[source,target,'https://qimengchat1.com','https://sukisuki.chat','https://qimengchat.com'];
+const allowed=[...webRoutes,formerRoute];
 let routeLimit=vi.fn(async(_input:{key:string})=>({success:true}));
 const authEnv=()=>({...env,AUTH_ENABLED:'true',AUTH_ALLOWED_ORIGINS:allowed.join(','),
   AUTH_ROUTE_LIMIT:{limit:routeLimit},
@@ -252,8 +254,18 @@ it('retains default route-only logout and records low-cardinality metrics',async
   expect(text).not.toContain(code);expect(text).not.toContain(source);
 });
 
+it('keeps the former route session valid while excluding it from handoff',async()=>{
+  await session(formerRoute);
+  await session(source);
+  expect((await request(formerRoute,'/v1/auth/session',{})).status).toBe(200);
+  for(const [from,to] of [[source,formerRoute],[formerRoute,source]]) {
+    const response=await request(from,'/v1/auth/route-start',{targetOrigin:to,returnTo:'/'});
+    expect(response.status).toBe(400);
+  }
+});
+
 it('supports every directed pair in the official web route list',async()=>{
-  for(const from of allowed)for(const to of allowed.filter(o=>o!==from)){
+  for(const from of webRoutes)for(const to of webRoutes.filter(o=>o!==from)){
     await session(from);const id=await prepare(await start(from,to,'/ja/cards/123?mode=view#last'));
     const issued=await request(from,'/v1/auth/route-issue',{request:id});
     expect(issued.status).toBe(200);

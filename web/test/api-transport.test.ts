@@ -61,7 +61,7 @@ it.each(['sukisuki.ai', 'hearthroom.club', 'localhost', 'evil.example', 'c123.su
   expect(oauthBaseOf()).toBe('https://api.arkolink.com');
 });
 
-it.each(['qimengchat.com', 'www.qimengchat.com', 'play.qimengchat.com'])('includes %s in the default proxy rollout', host => {
+it.each(['qimengchat.com', 'www.qimengchat.com', 'play.qimengchat.com', 'qimengchat1.com', 'www.qimengchat1.com', 'play.qimengchat1.com'])('includes %s in the default proxy rollout', host => {
   vi.stubEnv('VITE_ARKOLINK_PROXY_HOSTS', undefined);
   vi.stubGlobal('location', { origin: `https://${host}` });
   expect(apiBaseOf()).toBe(`https://${host}/arkolink-api`);
