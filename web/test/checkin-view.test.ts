@@ -126,6 +126,15 @@ describe("里程碑", () => {
 });
 
 describe("寶箱名稱", () => {
+  it("聖誕大寶箱那天（12/25 04:00 起 24 小時）三種簽到寶箱都叫聖誕大寶箱；其他箱子、其他時間不變", () => {
+    expect(chestTitle("daily", plan, "2026-12-25T04:00:00+08:00")).toEqual({ key: "checkin.box.xmas" });
+    expect(chestTitle("day3", plan, "2026-12-25T12:00:00+08:00")).toEqual({ key: "checkin.box.xmas" });
+    expect(chestTitle("day7", plan, "2026-12-26T03:59:59+08:00")).toEqual({ key: "checkin.box.xmas" });
+    expect(chestTitle("daily", plan, "2026-12-25T03:59:59+08:00")).toEqual({ key: "checkin.box.normal" });
+    expect(chestTitle("daily", plan, "2026-12-26T04:00:00+08:00")).toEqual({ key: "checkin.box.normal" });
+    expect(chestTitle("weekly_active", plan, "2026-12-25T12:00:00+08:00")).toEqual({ key: "checkin.box.weeklyChat" });
+    expect(chestTitle("m28", plan, "2026-12-25T12:00:00+08:00")).toEqual({ key: "checkin.box.milestone", params: { days: 28 } });
+  });
   it("每種箱子對到一個語系鍵；里程碑帶天數", () => {
     expect(chestTitle("daily", plan)).toEqual({ key: "checkin.box.normal" });
     expect(chestTitle("day3", plan)).toEqual({ key: "checkin.box.day3" });

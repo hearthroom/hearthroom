@@ -14,7 +14,7 @@ const emit = defineEmits<{ expand: []; more: []; retry: []; top: [] }>();
 const { t } = useI18n();
 const open = ref(false);
 const shown = computed(() => (open.value ? props.list : props.list.slice(0, 5)));
-const title = (d: DrawRecord) => { const c = chestTitle(d.chest, props.plan); return t(c.key, c.params ?? {}); };
+const title = (d: DrawRecord) => { const c = chestTitle(d.chest, props.plan, d.at); return t(c.key, c.params ?? {}); };
 const tierDot = (tier?: number) => (!tier ? "" : tier >= 5 ? "dot--gold" : tier >= 3 ? "dot--accent" : "dot--plain");
 const right = (d: DrawRecord) => {
   if (d.status === "pending") return d.releaseAt ? t("checkin.done.pending", { date: monthDayOf(d.releaseAt) }) : t("checkin.history.pending");

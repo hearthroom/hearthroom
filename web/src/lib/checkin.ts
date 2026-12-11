@@ -4,6 +4,7 @@
  * 數字一律從面板與獎表來，這裡不寫死 7、14、28、04:00。
  */
 import { stageDone, type NewcomerStage, type RewardPlan, type RewardsPanel, type RewardTask } from "./rewards";
+import { XMAS_2026 } from "../../../shared/xmas-2026";
 
 export type HeroState = "first" | "normal" | "day3" | "day7" | "two" | "done" | "brokenCard" | "brokenNoCard";
 
@@ -121,7 +122,15 @@ const CHEST_KEY: Record<string, string> = {
   newcomer: "checkin.box.newcomerGrand",
 };
 
-export function chestTitle(chest: string, plan: PlanLike): CopyRef {
+/** 聖誕大寶箱那天（at 用伺服器時間或開箱時間）：每日、第 3 天、第 7 天寶箱都換成聖誕大寶箱 */
+const BIG_CHEST = { start: Date.parse(XMAS_2026.bigChest.start), end: Date.parse(XMAS_2026.bigChest.end) };
+export const bigChestAt = (at?: string | null): boolean => {
+  const ms = at ? Date.parse(at) : NaN;
+  return ms >= BIG_CHEST.start && ms < BIG_CHEST.end;
+};
+
+export function chestTitle(chest: string, plan: PlanLike, at?: string | null): CopyRef {
+  if ((chest === "daily" || chest === "day3" || chest === "day7") && bigChestAt(at)) return { key: "checkin.box.xmas" };
   if (CHEST_KEY[chest]) return { key: CHEST_KEY[chest] };
   const days = milestoneDays(chest, plan);
   if (days != null) return { key: "checkin.box.milestone", params: { days } };

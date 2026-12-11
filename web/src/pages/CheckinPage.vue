@@ -305,7 +305,7 @@ onBeforeUnmount(() => { window.clearInterval(ticker); window.clearTimeout(toastT
     <p class="checkin__foot subtle">{{ t("checkin.footer.reset") }}</p>
 
     <CheckinStage
-      v-if="stage" :key="stage.id" :chests="stage.chests" :plan="store.plan" :request="stage.request" :checkin="stage.checkin" :source="stage.source" :makeup-day="stage.makeupDay" :pity="panel?.pityRemaining"
+      v-if="stage" :key="stage.id" :chests="stage.chests" :plan="store.plan" :request="stage.request" :checkin="stage.checkin" :source="stage.source" :makeup-day="stage.makeupDay" :pity="panel?.pityRemaining" :at="panel?.serverNow"
       @settled="(o) => (lastOutcome = o)" @close="closeStage"
     />
     <div class="toast" role="status" :hidden="!toast">{{ toast }}</div>

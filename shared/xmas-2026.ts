@@ -6,6 +6,11 @@ export const XMAS_2026 = {
   pass: 'xmas2026',
   /** Pass sale and star accrual: [start, end). */
   sale: { start: '2026-12-20T04:00:00+08:00', end: '2026-12-31T04:00:00+08:00' },
+  /**
+   * Christmas chest day: Harbor's plan b is active for exactly this business day and turns the daily, day 3 and day 7
+   * chests into the Christmas chest. The plan only changes amounts, so the name follows this window.
+   */
+  bigChest: { start: '2026-12-25T04:00:00+08:00', end: '2026-12-26T04:00:00+08:00' },
   /** Business days that count stars twice. */
   doubleDays: ['2026-12-29', '2026-12-30'],
   /** Homepage banner and Christmas mascot stay until this instant. */

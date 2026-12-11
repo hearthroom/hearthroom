@@ -8,7 +8,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue"
 import { useI18n } from "vue-i18n";
 import CheckinTrack from "./CheckinTrack.vue";
 import CreditIcon from "./CreditIcon.vue";
-import { chestTitle, countdown, heroState, isMilestoneChest, milestoneView, pityView, streakChip, trackNodes } from "@/lib/checkin";
+import { bigChestAt, chestTitle, countdown, heroState, isMilestoneChest, milestoneView, pityView, streakChip, trackNodes } from "@/lib/checkin";
 import { boxKindOf, poseUrl } from "@/lib/checkin-art";
 import SukiCarry from "./SukiCarry.vue";
 import { isNight } from "@/lib/mascot-home";
@@ -34,7 +34,7 @@ const night = computed(() => isNight(new Date(props.now)));
 const broken = computed(() => state.value === "brokenCard" || state.value === "brokenNoCard");
 const fallback = computed(() => props.panel.checkin.fallback);
 const firstChest = computed(() => props.panel.checkin.todayChests[0] ?? "daily");
-const titleOf = (chest: string) => { const c = chestTitle(chest, props.plan); return t(c.key, c.params ?? {}); };
+const titleOf = (chest: string) => { const c = chestTitle(chest, props.plan, props.panel.serverNow); return t(c.key, c.params ?? {}); };
 
 const title = computed(() => {
   switch (state.value) {
@@ -72,12 +72,12 @@ onMounted(() => {
   if (typeof ResizeObserver !== "undefined" && heroEl.value) { heroSize = new ResizeObserver(() => void fitDesc()); heroSize.observe(heroEl.value); }
 });
 onBeforeUnmount(() => heroSize?.disconnect());
+const day7Desc = () => { const max = maxOf("day7"); return max ? t("checkin.box.desc.day7", { max: whole(max) }) : t("checkin.box.desc.day3"); };
 const desc = computed(() => {
   switch (state.value) {
     case "first": return t("checkin.hero.first.desc");
-    case "normal": return t("checkin.box.desc.normal");
-    case "day3": return t("checkin.box.desc.day3");
-    case "day7": { const max = maxOf("day7"); return max ? t("checkin.box.desc.day7", { max: whole(max) }) : t("checkin.box.desc.day3"); }
+    case "normal": case "day3": case "day7": if (bigChestAt(props.panel.serverNow)) return t("checkin.box.desc.xmas");
+      return state.value === "normal" ? t("checkin.box.desc.normal") : state.value === "day3" ? t("checkin.box.desc.day3") : day7Desc();
     case "two": { const [a, b] = props.panel.checkin.todayChests; return t("checkin.hero.two.desc", { box1: titleOf(a), box2: titleOf(b) }); }
     default: return "";
   }

@@ -272,6 +272,17 @@ describe("年報頁", () => {
     app = null;
   });
 
+  it("總結卡：其他幾張都是私人卡時合成一句幾張私人卡，不重複寫同一個名字", async () => {
+    const priv = { name: null, private: true, adult: false, cover: null };
+    reply = () => json({ report: report({ topCards: [{ ...priv, turns: 70 }, { ...priv, turns: 20 }, { ...priv, turns: 5 }] }) });
+    await mount();
+    await goTo("summary");
+    const sheet = el.querySelector("[data-summary]")?.textContent ?? "";
+    const one = i18n.global.t("yearReport.card.private");
+    expect(sheet).not.toContain(`${one} · ${one}`);
+    expect(sheet).toContain(i18n.global.t("yearReport.card.privateMore", { n: 2 }, 2));
+  });
+
   it("讀到年報才算看過（「我的」頁那張卡與蘇綺的提醒跟著收起）；讀不到不算", async () => {
     localStorage.clear();
     session.token = null;

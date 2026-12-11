@@ -82,7 +82,12 @@ const doubleDays = computed(() => {
 });
 /** 停止累積的時刻：台北時間（簡中寫北京时间、英文寫 UTC+8，字串裡帶著）；日文、韓文換成當地時間 */
 const deadlineZone = computed(() => ({ ja: "Asia/Tokyo", ko: "Asia/Seoul" } as Record<string, string>)[locale.value] ?? "Asia/Taipei");
-const deadline = computed(() => new Intl.DateTimeFormat(locale.value, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: deadlineZone.value }).format(SALE_END));
+const clock = (ms: number) => new Intl.DateTimeFormat(locale.value, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: deadlineZone.value }).format(ms);
+const deadline = computed(() => clock(SALE_END));
+/** 開賣前寫幾點開賣；結束後不再列購買卡，停止累積那行換成活動已結束 */
+const beforeSale = now < SALE_START;
+const ended = now >= SALE_END;
+const blockedText = (r: string) => (r === "not_on_sale" && beforeSale ? t("pass.blocked.opensAt", { time: clock(SALE_START) }) : t(`pass.blocked.${r}`));
 const offer = (x: Product) => pass.value!.offers[x];
 const price = (x: Product) => planPrice({ priceMicro: offer(x).usdMicro, currency: "USD" }, locale.value);
 /** 不能買的原因（not_on_sale、owned、needs_basic、upgrade_instead）；不認得的當作不在販售期間 */
@@ -169,7 +174,7 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
               <span v-else-if="inWindow">{{ $t("pass.doubleDays", { dates: doubleDays }) }}</span>
               <span>{{ $t("pass.yourTier", { tier: tierName(pass.tier) }) }}</span>
             </p>
-            <p class="subtle pass-me__deadline" data-deadline>{{ $t("pass.deadline", { time: deadline }) }}</p>
+            <p class="subtle pass-me__deadline" data-deadline>{{ ended ? $t("pass.ended") : $t("pass.deadline", { time: deadline }) }}</p>
           </div>
           <div v-if="offer('upgrade').buyable" class="pass-me__upgrade">
             <p>{{ pass.level > 0
@@ -204,6 +209,7 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
             </div>
           </section>
 
+          <template v-if="!ended">
           <h2 class="pass-page__h2">{{ $t("pass.cards") }}</h2>
           <p class="pass-page__sub">{{ $t("pass.cards.sub") }}</p>
           <div class="pass-cards">
@@ -227,7 +233,7 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
               </ul>
               <p class="pass-card__foot">
                 <a v-if="offer('basic').buyable" class="btn btn--primary btn--sm" data-buy="basic" :href="passCheckout('basic')" target="_blank" rel="noopener">{{ $t("pass.card.buyBasic") }}</a>
-                <span v-else :class="reason('basic') === 'owned' ? 'pass-card__ok' : 'subtle'" data-blocked="basic">{{ $t(`pass.blocked.${reason("basic")}`) }}</span>
+                <span v-else :class="reason('basic') === 'owned' ? 'pass-card__ok' : 'subtle'" data-blocked="basic">{{ blockedText(reason("basic")) }}</span>
               </p>
             </section>
             <section class="panel pass-card" :class="{ 'pass-card--mine': pass.tier === 'plus' }">
@@ -242,10 +248,11 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
               <p class="pass-card__foot">
                 <a v-if="offer('plus').buyable" class="btn btn--primary btn--sm" data-buy="plus" :href="passCheckout('plus')" target="_blank" rel="noopener">{{ $t("pass.card.buyPlus") }}</a>
                 <a v-else-if="offer('plus').blockedReason === 'upgrade_instead' && offer('upgrade').buyable" class="btn btn--primary btn--sm" data-buy="upgrade" :href="passCheckout('upgrade')" target="_blank" rel="noopener">{{ $t("pass.upgrade.button", { price: price("upgrade") }) }}</a>
-                <span v-else :class="plusReason() === 'owned' ? 'pass-card__ok' : 'subtle'" data-blocked="plus">{{ $t(`pass.blocked.${plusReason()}`) }}</span>
+                <span v-else :class="plusReason() === 'owned' ? 'pass-card__ok' : 'subtle'" data-blocked="plus">{{ blockedText(plusReason()) }}</span>
               </p>
             </section>
           </div>
+          </template>
         </template>
       </div>
 

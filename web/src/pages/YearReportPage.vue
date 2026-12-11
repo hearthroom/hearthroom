@@ -250,8 +250,11 @@ const summaryTop = computed(() => {
   if (!r) return null;
   const shown = posterData(r, null, zone.value).top;
   if (!shown.length) return null;
-  const name = (c: { name: string | null }) => c.name ?? t("yearReport.card.private");
-  return { name: name(shown[0]), cover: shown[0].cover ? cardStill(shown[0].cover) : "", others: shown.slice(1).map(name).join(" · ") };
+  const rest = shown.slice(1);
+  const hidden = rest.filter((c) => !c.name).length;
+  /** 其他幾張：公開卡寫卡名，私人卡合成一句「還有幾張私人卡」，不重複寫同一個名字 */
+  const others = [...rest.flatMap((c) => (c.name ? [c.name] : [])), ...(hidden ? [t("yearReport.card.privateMore", { n: hidden }, hidden)] : [])];
+  return { name: shown[0].name ?? t("yearReport.card.private"), cover: shown[0].cover ? cardStill(shown[0].cover) : "", others: others.join(" · ") };
 });
 const host = typeof location === "undefined" ? "" : location.host;
 const invite = ref<string | null>(null);

@@ -265,6 +265,26 @@ describe("通行證頁", () => {
     expect(el.querySelector("[data-buy]")).toBeNull();
   });
 
+  it("開賣前：購買卡寫幾點開賣，不是只說不在販售期間", async () => {
+    at("2026-12-19T22:00:00+08:00");
+    reply = () => json({ pass: passOf("free", 0, { saleOpen: false }), owned: [] });
+    await mount();
+    const blocked = el.querySelector('[data-blocked="basic"]')?.textContent ?? "";
+    expect(blocked).toContain("04:00");
+    expect(blocked).toContain("UTC+8");
+    expect(blocked).not.toBe(i18n.global.t("pass.blocked.not_on_sale"));
+  });
+
+  it("活動結束後：寫活動已結束，不再列購買卡（高級玩家也不會看到不在販售期間）", async () => {
+    at("2026-12-31T10:00:00+08:00");
+    reply = () => json({ pass: passOf("plus", 10, { saleOpen: false, offers: offersOf("plus", false) }), owned: [] });
+    await mount();
+    expect(text()).toContain(i18n.global.t("pass.ended"));
+    expect(el.querySelector("[data-deadline]")?.textContent).not.toMatch(/stop counting at/);
+    expect(el.querySelector("[data-blocked]")).toBeNull();
+    expect(text()).not.toContain(i18n.global.t("pass.cards"));
+  });
+
   it("有身分但拿不到令牌：寫重新登入，不一直轉圈", async () => {
     session.token = null;
     await mount();

@@ -42,6 +42,8 @@ const props = defineProps<{
   source?: "checkin" | "makeup" | "task" | "newcomer";
   makeupDay?: string;
   pity?: number;
+  /** 伺服器時間：聖誕大寶箱那天換箱名 */
+  at?: string;
 }>();
 const emit = defineEmits<{ close: [mood: StageMood | null, seen: boolean]; settled: [outcome: StageOutcome] }>();
 const { t } = useI18n();
@@ -101,7 +103,7 @@ onBeforeUnmount(() => watchResult(null));
 
 const current = computed(() => rounds.value[idx.value] ?? null);
 const chestKey = computed(() => current.value?.chest ?? props.chests[idx.value] ?? props.chests[0] ?? "daily");
-const titleOf = (chest: string) => { const c = chestTitle(chest, props.plan); return t(c.key, c.params ?? {}); };
+const titleOf = (chest: string) => { const c = chestTitle(chest, props.plan, props.at); return t(c.key, c.params ?? {}); };
 const total = computed(() => (rounds.value.length ? rounds.value.length : props.chests.length || 1));
 const busy = computed(() => step.value === "round" && (phase.value === "open" || phase.value === "spin" || phase.value === "hold"));
 const showResult = computed(() => step.value === "round" && phase.value === "result");
