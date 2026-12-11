@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest';
 import { applyLocale, i18n } from '../src/lib/i18n';
-import { noticeText } from '../src/lib/notifications';
+import { CARD_MODERATION_ACTIONS } from "../../shared/card-moderation-notice";
+import { noticeDetail, noticeText } from '../src/lib/notifications';
 import type { CommunityNotice } from '../src/lib/community';
 
 const locales = ['zh-Hant', 'zh-Hans', 'en', 'ja', 'ko'] as const;
@@ -18,7 +19,7 @@ const kinds = [
   'review_result', 'review_reminder', 'review_reminder_expired', 'comment_removed',
   'registration_pack', 'campaign_rule_notice', 'report_shipped', 'suki_recall',
   'share_needs_info', 'share_approved', 'share_rejected', 'share_paid', 'share_queued',
-  'enforcement_notice', 'enforcement_result',
+  'enforcement_notice', 'enforcement_result', 'card_moderation',
 ];
 
 it.each(locales)('has local copy for every audited producer kind in %s', async locale => {
@@ -84,5 +85,18 @@ it('also shields plain and detailed card comment copy missing in every loaded la
     }
   } finally {
     locales.forEach((locale, index) => i18n.global.setLocaleMessage(locale, saved[index]));
+  }
+});
+
+it.each(locales)('renders the card name, reason and recovery steps in %s',async locale=>{
+  await applyLocale(locale);
+  for (const action of CARD_MODERATION_ACTIONS) {
+    const n={...notice('card_moderation'),extra:{action,names:{zh:'合成卡',en:'Fixture card',ja:'検証カード',ko:'검증 카드'},
+      reason:action==='provider_takedown'?'copyright':'QA explanation from the effective decision'}};
+    expect(noticeText(n)).toContain(i18n.global.t(`cardModeration.action.${action}`));
+    const detail=noticeDetail(n);
+    expect(detail?.cta).toBe(i18n.global.t('cardModeration.view'));
+    expect(detail?.body).toContain(action==='provider_takedown'?i18n.global.t('cardModeration.providerReason.copyright'):'QA explanation from the effective decision');
+    if (action==='suspend'||action==='provider_takedown') expect(detail?.body).toContain('Discord');
   }
 });

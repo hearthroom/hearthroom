@@ -1,0 +1,13 @@
+{
+  "tier": "fix",
+  "audience": "authors",
+  "try": "/me/notifications",
+  "draft": true,
+  "title": {
+    "zh-Hant": "作品受到審核處置或恢復公開時，作者會收到站內通知。",
+    "zh-Hans": "作品受到审核处理或恢复公开时，作者会收到站内通知。",
+    "en": "Creators receive an in-app notice when moderation changes a published work or lifts a restriction.",
+    "ja": "公開作品が審査で変更されたり公開制限が解除されたりすると、作者にお知らせが届きます。",
+    "ko": "공개 작품에 검토 조치가 적용되거나 제한이 해제되면 작성자에게 알림이 전달됩니다."
+  }
+}
