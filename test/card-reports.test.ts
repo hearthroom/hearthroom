@@ -11,8 +11,11 @@ const request = (path: string, token = "", body?: object) => SELF.fetch(url + pa
   headers: { ...(token ? bearer(token) : {}), "Content-Type": "application/json" },
   ...(body ? { body: JSON.stringify(body) } : {}),
 });
-const report = (reason: string, token = "player", operationId = crypto.randomUUID()) =>
-  request(`/v1/cards/${cardId}/reports`, token, { reason, operationId, note: "Private evidence" });
+const report = async (reason: string, token = "player", operationId = crypto.randomUUID()) => {
+  const path = `/v1/cards/${cardId}/reports`;
+  const { versionToken } = await (await request(path)).json() as { versionToken: string };
+  return request(path, token, { reason, operationId, versionToken, note: "Private evidence" });
+};
 
 beforeEach(async () => {
   await resetDb();
@@ -137,4 +140,58 @@ it("requires a fresh revision if another report arrives after the reviewer saw t
   const fresh = await (await request(path, "reviewer")).json() as { revision: number; count: number };
   expect(fresh.count).toBe(2);
   expect((await request(path + "/close", "reviewer", { ...close, revision: fresh.revision })).status).toBe(200);
+});
+
+it("rejects a report started before the public version changed", async () => {
+  const path = `/v1/cards/${cardId}/reports`;
+  const options = await (await request(path, "player")).json() as { versionToken: string };
+  expect(options.versionToken).toMatch(/^[a-f0-9]{64}$/);
+  await env.DB.prepare("UPDATE cards SET approved_version_id=? WHERE id=?").bind("published-fixture-v2", cardId).run();
+  const response = await request(path, "player", {
+    reason: "tags", versionToken: options.versionToken, operationId: crypto.randomUUID(),
+  });
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({ error: "card_report_card_changed" });
+  expect((await report("tags")).status).toBe(201);
+});
+
+it("allows a new eligible reviewer to claim when the current reviewer was revoked", async () => {
+  expect((await report("minor")).status).toBe(201);
+  const root = "/v1/moderation/card-reports";
+  const { items: [group] } = await (await request(root, "reviewer")).json() as { items: { id: string }[] };
+  const path = root + "/" + group.id;
+  expect((await request(path + "/claim", "reviewer", { operationId: crypto.randomUUID() })).status).toBe(200);
+  await env.DB.prepare(`UPDATE reviewers SET revoked_at=? WHERE member_id=(
+    SELECT member_id FROM member_identities WHERE external_id='30001'
+  )`).bind(Date.now()).run();
+  expect((await (await request(path, "reviewer2")).json()) as object).toMatchObject({ assigned: false });
+  const claim = await request(path + "/claim", "reviewer2", { operationId: crypto.randomUUID() });
+  expect(claim.status).toBe(200);
+  expect(await claim.json()).toMatchObject({ mine: true });
+  expect(await env.DB.prepare("SELECT action FROM audit_log WHERE subject_id=? AND action='reclaimed'").bind(group.id).first()).not.toBeNull();
+});
+
+it("keeps restricted card names and report text behind the reviewer age gate", async () => {
+  expect((await report("minor")).status).toBe(201);
+  await env.DB.prepare("UPDATE cards SET rating='R' WHERE id=?").bind(cardId).run();
+  const root = "/v1/moderation/card-reports";
+  const { items: [group] } = await (await request(root, "reviewer")).json() as { items: { id: string; names: object }[] };
+  expect(group).toMatchObject({ names: {}, artwork: "" });
+  const res = await request(root + "/" + group.id, "reviewer");
+  expect(res.status).toBe(403);
+  expect(await res.text()).not.toContain("Private evidence");
+  await env.DB.prepare(`UPDATE members SET age_verified_at=? WHERE id=(
+    SELECT member_id FROM member_identities WHERE external_id='30001'
+  )`).bind(Date.now()).run();
+  const allowed = await request(root + "/" + group.id, "reviewer");
+  expect(allowed.status).toBe(200);
+  expect(await allowed.text()).toContain("Private evidence");
+});
+
+it("uses current cover protection when a pending card is marked sensitive", async () => {
+  await env.DB.prepare("UPDATE cards SET background_url='https://assets.example/cover.png' WHERE id=?").bind(cardId).run();
+  expect((await report("tags")).status).toBe(201);
+  await env.DB.prepare(`UPDATE card_numbers SET cover_review_sensitive=1 WHERE num=?`).bind(cardId).run();
+  const { items: [group] } = await (await request("/v1/moderation/card-reports", "reviewer")).json() as { items: object[] };
+  expect(group).toMatchObject({ artwork: "" });
 });

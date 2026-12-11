@@ -10,14 +10,14 @@ import type { CardReportReason, CardReportResult } from "../../../shared/card-re
 export const REPORT_QUEUE_API = "/moderation/card-reports";
 export const REPORTS_PATH = "/mine/reports";
 export type ReportReceipt = { id: string; createdAt: number; reason: CardReportReason };
-export type ReportOptions = { reasons: CardReportReason[]; reported: ReportReceipt[] };
+export type ReportOptions = { versionToken: string; reasons: CardReportReason[]; reported: ReportReceipt[] };
 export type MyReport = ReportReceipt & {
   cardId: number; names: Record<string, string>; result: CardReportResult | null; closedAt: number | null; message: string | null;
 };
 export type ReportGroup = {
   id: string; cardId: number; names: Record<string, string>; artwork: string; count: number; players: number;
   reasons: { reason: CardReportReason; count: number }[];
-  priority: boolean; assigned: boolean; mine: boolean; assignee: string | null; revision: number;
+  priority: boolean; restricted: boolean; assigned: boolean; mine: boolean; assignee: string | null; revision: number;
   createdAt: number; dueAt: number; claimedAt: number | null; closedAt: number | null;
   result: CardReportResult | null; disposition: string | null;
 };
@@ -38,11 +38,12 @@ export function reportTarget(card: CommunityCard | null | undefined) {
 
 export const reportOptions = (cardId: string, token?: string | null) =>
   communityRequest<ReportOptions>(`/cards/${encodeURIComponent(cardId)}/reports`, token);
-export const sendCardReport = (cardId: string, token: string, body: { reason: CardReportReason; note: string; operationId: string }) =>
+export const sendCardReport = (cardId: string, token: string, body: { reason: CardReportReason; note: string; versionToken: string; operationId: string }) =>
   communityRequest<ReportReceipt>(`/cards/${encodeURIComponent(cardId)}/reports`, token, "POST", body);
 
 export function reportErrorKey(error: unknown, fallback = "failed") {
   if (!(error instanceof ApiError)) return "cardReports." + fallback;
+  if (error.code === "age_verification_required") return "moderation.error.age_verification_required";
   const keys: Record<string, string> = {
     card_report_duplicate: "duplicate", card_report_rate_limited: "rateLimited",
     card_report_card_changed: "changed", card_report_unavailable: "unavailable",

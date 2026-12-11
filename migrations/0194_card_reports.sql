@@ -6,7 +6,7 @@ CREATE TABLE card_report_groups (
  source_role_id TEXT NOT NULL,
  author_num_id INTEGER NOT NULL,
  names TEXT NOT NULL,
- artwork TEXT NOT NULL,
+ restricted INTEGER NOT NULL DEFAULT 0 CHECK(restricted IN (0,1)),
  created_at INTEGER NOT NULL,
  due_at INTEGER NOT NULL,
  priority INTEGER NOT NULL DEFAULT 0,

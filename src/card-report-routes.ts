@@ -8,7 +8,7 @@ import {
   configuredReportReasons, myCardReports, submitCardReport, reportOptions, reportReviewerMayRead,
 } from "./card-reports";
 import { CARD_NUMBER, getCard, isAdult } from "./cards";
-import { assertRegionCard, cardAuthorMemberSql, requireMember, requireReviewer, viewerAllowsNsfw, type Member } from "./members";
+import { assertRegionCard, cardAuthorMemberSql, memberNsfw, requireMember, requireReviewer, viewerAllowsNsfw, type Member } from "./members";
 import { operationOf } from "./moderation";
 import { communityAdmin, requireCommunityAdmin } from "./staff";
 import { HttpError, type Env } from "./types";
@@ -48,7 +48,6 @@ async function reportCard(c: Ctx, actor: Member | null) {
 
   let names = row.names;
   let tags = JSON.parse(row.tags) as string[];
-  let artwork = isAdult(row) || allowsCoverControls(tags) ? null : row.background_url;
   let version = "approved:" + (row.approved_version_id ?? (row.reviewed_hash || row.approved_hosted_role_id || row.source_role_id));
   if (access.access === "unlisted") {
     // URL sharing reads the live source. Use the same public view, with no owner credentials.
@@ -59,9 +58,9 @@ async function reportCard(c: Ctx, actor: Member | null) {
     version = "link:" + fingerprint;
     names = JSON.stringify(role.names);
     tags = role.tags;
-    artwork = null;
   }
-  return { id: Number(row.id), names, artwork: artwork ?? "", version, approvedVersion: row.approved_version_id, status: row.status,
+  return { id: Number(row.id), names, restricted: isAdult(row) || access.access === "unlisted", version, approvedVersion: row.approved_version_id,
+    reviewedHash: row.reviewed_hash, status: row.status,
     reasons: configuredReportReasons(allowsCoverControls(tags)) };
 }
 
@@ -94,12 +93,17 @@ cardReportRoutes.post(cardPath, async c => {
   const note = textOf(b.note, 500);
   if (b.reason === "other" && !note) throw new HttpError(400, "card_report_note_required");
   const operationId = operationOf(b.operationId);
+  if (typeof b.versionToken !== "string" || !/^[a-f0-9]{64}$/.test(b.versionToken)) throw new HttpError(400, "invalid_arguments");
   const card = await reportCard(c, member);
-  const result = await submitCardReport(c.env.DB, { card, actorId: member.id, reason: b.reason, note, operationId, now: Date.now() });
+  const result = await submitCardReport(c.env.DB, { card, actorId: member.id, reason: b.reason, note, version: b.versionToken, operationId, now: Date.now() });
   return c.json(result, result.replay ? 200 : 201);
 });
 
 cardReportRoutes.get(minePath, async c => c.json(await myCardReports(c.env.DB, (await requireMember(c)).id, offsetOf(c))));
+
+async function mayReviewRestricted(c: Ctx, actorId: string) {
+  return (await memberNsfw(c.env.DB, actorId)).ageVerifiedAt !== null;
+}
 
 cardReportRoutes.get(staffPath, async c => {
   const actor = await requireReviewer(c);
@@ -108,7 +112,7 @@ cardReportRoutes.get(staffPath, async c => {
   const reason = c.req.query("reason");
   if (!["open", "mine", "closed"].includes(tab) || !["priority", "count", "received"].includes(sort)
     || (reason !== undefined && !isCardReportReason(reason))) throw new HttpError(400, "invalid_arguments");
-  return c.json(await cardReportQueue(c.env.DB, actor.id, { tab, sort, reason: (reason ?? null) as ReturnType<typeof configuredReportReasons>[number] | null, now: Date.now(), offset: offsetOf(c) }));
+  return c.json(await cardReportQueue(c.env.DB, actor.id, { tab, sort, reason: (reason ?? null) as ReturnType<typeof configuredReportReasons>[number] | null, now: Date.now(), offset: offsetOf(c), allowAdult: await mayReviewRestricted(c, actor.id) }));
 });
 
 cardReportRoutes.get(staffPath + "/stats", async c => {
@@ -195,19 +199,19 @@ cardReportRoutes.get(staffPath + "/by-card/:cardId", async c => {
   const actor = await requireReviewer(c);
   const id = c.req.param("cardId") ?? "";
   if (!CARD_NUMBER.test(id)) throw new HttpError(404, "card_report_not_found");
-  return c.json(await cardReportDetail(c.env.DB, actor.id, { cardId: Number(id) }, offsetOf(c)));
+  return c.json(await cardReportDetail(c.env.DB, actor.id, { cardId: Number(id) }, await mayReviewRestricted(c, actor.id), offsetOf(c)));
 });
 
 cardReportRoutes.get(staffPath + "/:id", async c => {
   const actor = await requireReviewer(c);
-  const group = await cardReportDetail(c.env.DB, actor.id, { groupId: c.req.param("id")! }, offsetOf(c));
+  const group = await cardReportDetail(c.env.DB, actor.id, { groupId: c.req.param("id")! }, await mayReviewRestricted(c, actor.id), offsetOf(c));
   if (!group) throw new HttpError(404, "card_report_not_found");
   return c.json(group);
 });
 
 cardReportRoutes.post(staffPath + "/:id/claim", async c => {
   const actor = await requireReviewer(c);
-  return c.json(await claimCardReports(c.env.DB, c.req.param("id")!, actor.id, operationOf((await bodyOf(c)).operationId), Date.now()));
+  return c.json(await claimCardReports(c.env.DB, c.req.param("id")!, actor.id, operationOf((await bodyOf(c)).operationId), Date.now(), await mayReviewRestricted(c, actor.id)));
 });
 
 cardReportRoutes.post(staffPath + "/:id/close", async c => {
@@ -219,6 +223,6 @@ cardReportRoutes.post(staffPath + "/:id/close", async c => {
   if (!note || (result !== "upheld" && result !== "dismissed") || typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1) throw new HttpError(400, "invalid_arguments");
   return c.json(await closeCardReports(c.env.DB, {
     groupId: c.req.param("id")!, actorId: actor.id, operationId: operationOf(b.operationId),
-    now: Date.now(), revision, result, note, message,
+    now: Date.now(), revision, result, note, message, allowAdult: await mayReviewRestricted(c, actor.id),
   }));
 });

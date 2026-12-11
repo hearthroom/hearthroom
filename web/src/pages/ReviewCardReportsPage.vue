@@ -97,7 +97,7 @@ async function open(group: ReportGroup) {
   claiming.value = group.id;
   error.value = "";
   try {
-    if (!group.assigned && !group.closedAt) {
+    if (!group.assigned && !group.closedAt && !group.restricted) {
       await communityRequest(REPORT_QUEUE_API + `/${group.id}/claim`, await token(), "POST", { operationId: crypto.randomUUID() });
     }
     await router.push({ path: lp("/review/cards"), query: {
@@ -146,7 +146,7 @@ async function download() {
       <div v-for="[label, value] in statsRows" :key="label"><dt>{{ label }}</dt><dd>{{ value }}</dd></div>
     </dl>
     <div class="report-queue__toolbar">
-      <div class="segmented" role="group" :aria-label="t('cardReports.outcome')">
+      <div class="seg" role="group" :aria-label="t('cardReports.outcome')">
         <button v-for="item in tabs" :key="item" type="button" class="btn" :aria-pressed="tab === item" @click="filter({ tab: item === 'open' ? undefined : item })">
           {{ t(item === "open" ? "cardReports.pending" : item === "mine" ? "cardReports.mineTab" : "cardReports.closed") }}
         </button>
@@ -176,7 +176,7 @@ async function download() {
       :class="{ 'report-queue__row--urgent': !group.closedAt && (group.priority || group.dueAt <= Date.now()) }" :data-report-group="group.id">
       <img v-if="group.artwork" :src="group.artwork" alt="" loading="lazy" class="report-queue__art" />
       <div class="report-queue__body">
-        <h2>{{ reportCardName(group.names, locale) }} <span class="subtle">#{{ group.cardId }}</span></h2>
+        <h2>{{ reportCardName(group.names, locale) || t("cardReports.cardUnavailable") }} <span class="subtle">#{{ group.cardId }}</span></h2>
         <div class="report-queue__filters">
           <span v-for="item in group.reasons" :key="item.reason" class="chip" :class="{ 'report-queue__critical': item.reason === 'minor' }">{{ reasonLabel(item.reason) }} · {{ item.count }}</span>
           <span v-if="group.result" class="chip">{{ t(`cardReports.result.${group.result}`) }}</span>
@@ -190,8 +190,8 @@ async function download() {
         <span v-if="!group.closedAt" class="chip" :class="{ 'report-queue__critical': group.dueAt <= Date.now() }">
           {{ group.dueAt <= Date.now() ? t("cardReports.overdue") : t("cardReports.remaining", { duration: duration(group.dueAt - Date.now()) }) }}
         </span>
-        <button type="button" class="btn" :class="{ 'btn--primary': !group.closedAt && (!group.assigned || group.mine) }" :disabled="!!claiming" @click="open(group)">
-          {{ t(group.closedAt ? "cardReports.viewClosed" : group.mine ? "cardReports.continue" : group.assigned ? "cardReports.view" : "cardReports.claim") }}
+        <button type="button" class="btn" :class="{ 'btn--primary': !group.closedAt && !group.restricted && (!group.assigned || group.mine) }" :disabled="!!claiming" @click="open(group)">
+          {{ t(group.closedAt ? "cardReports.viewClosed" : group.mine ? "cardReports.continue" : group.assigned || group.restricted ? "cardReports.view" : "cardReports.claim") }}
         </button>
       </div>
     </article>

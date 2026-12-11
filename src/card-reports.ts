@@ -1,5 +1,5 @@
 import { CARD_REPORT_REASONS, type CardReportReason } from "../shared/card-reports";
-import { auditStmtIfChanged } from "./audit";
+import { allowsCoverControls } from "../shared/tag-catalog";
 import { cardAuthorMemberSql } from "./members";
 import { HttpError } from "./types";
 
@@ -11,7 +11,8 @@ const PAGE = 30;
 export interface ReportCard {
   id: number;
   names: string;
-  artwork: string;
+  restricted: boolean;
+  reviewedHash: string;
   version: string;
   approvedVersion: string | null;
   status: string;
@@ -20,10 +21,10 @@ export interface ReportCard {
 
 type Receipt = { id: string; createdAt: number; reason: CardReportReason };
 type Group = {
-  id: string; card_id: number; names: string; artwork: string; created_at: number; due_at: number;
+  id: string; card_id: number; names: string; restricted: number; created_at: number; due_at: number;
   priority: number; count: number; revision: number; assigned_to: string | null; claimed_at: number | null;
   closed_at: number | null; result: string | null; disposition: string | null; internal_note: string | null;
-  public_message: string | null; operation_id: string | null; assignee?: string | null;
+  public_message: string | null; operation_id: string | null; assignee?: string | null; assigned?: number;
 };
 type ReportDetail = {
   id: string; reason: CardReportReason; note: string; reporterCode: string; source: string; createdAt: number; dueAt: number;
@@ -32,15 +33,20 @@ type ReportDetail = {
 const nameOf = (raw: string): Record<string, string> => JSON.parse(raw);
 const receipt = ({ id, createdAt, reason }: Receipt): Receipt => ({ id, createdAt, reason });
 
+async function versionToken(version: string) {
+  const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(version));
+  return Array.from(new Uint8Array(bytes), byte => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export async function reportOptions(db: D1Database, card: ReportCard, actorId: string | null) {
   const { results } = actorId ? await db.prepare(`SELECT id, reason, created_at AS createdAt FROM card_reports
     WHERE reporter=? AND card_id=? AND version=? ORDER BY created_at DESC`)
     .bind(actorId, card.id, card.version).all<Receipt>() : { results: [] };
-  return { reasons: card.reasons, reported: results };
+  return { reasons: card.reasons, reported: results, versionToken: await versionToken(card.version) };
 }
 
 export async function submitCardReport(db: D1Database, input: {
-  card: ReportCard; actorId: string; reason: CardReportReason; note: string; operationId: string; now: number;
+  card: ReportCard; actorId: string; reason: CardReportReason; note: string; version: string; operationId: string; now: number;
 }) {
   const { card, actorId, reason, note, operationId, now } = input;
   const byOperation = () => db.prepare(`SELECT id, card_id, reason, note, created_at AS createdAt FROM card_reports WHERE reporter=? AND operation_id=?`)
@@ -52,12 +58,13 @@ export async function submitCardReport(db: D1Database, input: {
   };
   const recorded = replay(await byOperation());
   if (recorded) return recorded;
+  if (input.version !== await versionToken(card.version)) throw new HttpError(409, "card_report_card_changed");
   if (!card.reasons.includes(reason)) throw new HttpError(400, "card_report_reason_unavailable");
 
   const groupId = crypto.randomUUID();
   const reportId = crypto.randomUUID();
   // A statement and its trigger commit together, including the receipt and the SLA snapshot.
-  const admission = `EXISTS(SELECT 1 FROM cards WHERE id=?1 AND status=?2 AND approved_version_id IS ?3 AND public_blocked=0)
+  const admission = `EXISTS(SELECT 1 FROM cards WHERE id=?1 AND status=?2 AND approved_version_id IS ?3 AND (?3 IS NOT NULL OR reviewed_hash IS ?14) AND public_blocked=0)
     AND NOT EXISTS(SELECT 1 FROM card_reports WHERE reporter=?4 AND card_id=?1 AND version=?5 AND reason=?6)
     AND NOT EXISTS(SELECT 1 FROM card_reports WHERE reporter=?4 AND operation_id=?7)
     AND NOT EXISTS(SELECT 1 FROM card_reports WHERE reporter=?4 AND created_at>?8 LIMIT 1 OFFSET ${DAILY_LIMIT - 1})`;
@@ -65,15 +72,16 @@ export async function submitCardReport(db: D1Database, input: {
   const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode("card-report-code:" + actorId));
   const code = Array.from(new Uint8Array(bytes).slice(0, 8), b => b.toString(16).padStart(2, "0")).join("");
   const [, insert] = await db.batch<Receipt>([
-    db.prepare(`INSERT INTO card_report_groups(id,card_id,provider,source_role_id,author_num_id,names,artwork,created_at,due_at)
+    db.prepare(`INSERT INTO card_report_groups(id,card_id,provider,source_role_id,author_num_id,names,restricted,created_at,due_at)
       SELECT ?9,?1,c.provider,c.source_role_id,c.author_num_id,?10,?11,?12,?12+(SELECT hours FROM card_report_sla WHERE reason=?13)*${HOUR}
-      FROM cards c WHERE c.id=?1 AND ${admission} ON CONFLICT(card_id) WHERE closed_at IS NULL DO NOTHING`)
-      .bind(...guard, groupId, card.names, card.artwork, now, reason === "minor" ? "minor" : "other"),
+      FROM cards c WHERE c.id=?1 AND ${admission} ON CONFLICT(card_id) WHERE closed_at IS NULL
+      DO UPDATE SET restricted=MAX(card_report_groups.restricted,excluded.restricted)`)
+      .bind(...guard, groupId, card.names, Number(card.restricted), now, reason === "minor" ? "minor" : "other", card.reviewedHash),
     db.prepare(`INSERT INTO card_reports(id,group_id,card_id,reporter,operation_id,reporter_code,version,reason,note,created_at,due_at)
       SELECT ?9,g.id,?1,?4,?7,?10,?5,?6,?11,?12,?12+(SELECT hours FROM card_report_sla WHERE reason=?13)*${HOUR}
       FROM card_report_groups g WHERE g.card_id=?1 AND g.closed_at IS NULL AND ${admission}
       RETURNING id, reason, created_at AS createdAt`)
-      .bind(...guard, reportId, code, note, now, reason === "minor" ? "minor" : "other"),
+      .bind(...guard, reportId, code, note, now, reason === "minor" ? "minor" : "other", card.reviewedHash),
   ]);
   if (insert.results[0]) return { ...receipt(insert.results[0]), replay: false };
   const concurrent = replay(await byOperation());
@@ -95,19 +103,39 @@ export async function myCardReports(db: D1Database, actorId: string, offset: num
   return { items: results.slice(0, PAGE).map(row => ({ ...row, names: nameOf(row.names) })), hasNext: results.length > PAGE };
 }
 
-function groupSummary(g: Group, actorId: string) {
+type Presentation = { id: number; rating: string | null; background_url: string | null; tags: string; cover_author_sensitive: number; cover_review_sensitive: number };
+const isRestricted = (group: Group, current?: Presentation) => group.restricted !== 0 || current?.rating === "R";
+async function currentCards(db: D1Database, ids: number[]) {
+  const { results } = await db.prepare(`SELECT c.id,c.rating,c.background_url,c.tags,
+    n.cover_author_sensitive,n.cover_review_sensitive
+    FROM json_each(?) CROSS JOIN cards c ON c.id=json_each.value
+    LEFT JOIN card_numbers n ON n.provider=c.provider AND n.source_role_id=c.source_role_id`).bind(JSON.stringify(ids)).all<Presentation>();
+  return new Map(results.map(row => [row.id, row]));
+}
+function groupSummary(g: Group, actorId: string, current?: Presentation, allowAdult = false) {
+  const restricted = isRestricted(g, current);
+  const display = !restricted || allowAdult;
+  const artwork = display && !restricted && current && !current.cover_author_sensitive && !current.cover_review_sensitive
+    && !allowsCoverControls(JSON.parse(current.tags)) ? current.background_url ?? "" : "";
+  const assigned = g.closed_at ? g.assigned_to !== null : g.assigned === 1;
   return {
-    id: g.id, cardId: g.card_id, names: nameOf(g.names), artwork: g.artwork, count: g.count,
+    id: g.id, cardId: g.card_id, names: display ? nameOf(g.names) : {}, artwork, count: g.count, restricted: !display,
     createdAt: g.created_at, dueAt: g.due_at, priority: Boolean(g.priority), revision: g.revision,
     claimedAt: g.claimed_at, closedAt: g.closed_at, result: g.result, disposition: g.disposition,
-    assignee: g.assignee ?? null, assigned: g.assigned_to !== null, mine: g.assigned_to === actorId,
+    assignee: assigned ? g.assignee ?? null : null, assigned, mine: assigned && g.assigned_to === actorId,
   };
 }
-export const reportReviewerMayRead = `COALESCE(${cardAuthorMemberSql("g")},'')<>?`;
-const staffProjection = `SELECT g.*,m.handle AS assignee FROM card_report_groups g LEFT JOIN members m ON m.id=g.assigned_to`;
+export const reportReviewerMayRead = `${cardAuthorMemberSql("g")}<>?`;
+const activeAssignment = `EXISTS(SELECT 1 FROM reviewers r
+  WHERE r.member_id=g.assigned_to AND r.revoked_at IS NULL
+    AND r.member_id<>${cardAuthorMemberSql("g")}
+    AND NOT EXISTS(SELECT 1 FROM review_agents a WHERE a.member_id=r.member_id AND a.revoked_at IS NULL))`;
+const staffProjection = `SELECT g.*,m.handle AS assignee,${activeAssignment} AS assigned
+  FROM card_report_groups g LEFT JOIN members m ON m.id=g.assigned_to`;
+const ageGate = `(? OR (g.restricted=0 AND NOT EXISTS(SELECT 1 FROM cards c WHERE c.id=g.card_id AND c.rating='R')))`;
 
 export async function cardReportQueue(db: D1Database, actorId: string, input: {
-  tab: string; sort: string; reason: CardReportReason | null; now: number; offset: number;
+  tab: string; sort: string; reason: CardReportReason | null; now: number; offset: number; allowAdult: boolean;
 }) {
   const { tab, sort, reason, now, offset } = input;
   const state = tab === "closed" ? "g.closed_at IS NOT NULL"
@@ -121,6 +149,7 @@ export async function cardReportQueue(db: D1Database, actorId: string, input: {
     .bind(...(tab === "mine" ? [actorId] : []), actorId, ...(reason ? [reason] : []), ...(sortBy.includes("?") ? [now] : []), PAGE + 1, offset)
     .all<Group>();
   const groups = results.slice(0, PAGE);
+  const presentation = groups.length ? await currentCards(db, groups.map(g => g.card_id)) : new Map<number, Presentation>();
   const breakdown = groups.length ? (await db.prepare(`SELECT group_id,reason,COUNT(*) AS count,
     (SELECT COUNT(DISTINCT reporter) FROM card_reports other WHERE other.group_id=r.group_id) AS players
     FROM card_reports r WHERE group_id IN (SELECT value FROM json_each(?)) GROUP BY group_id,reason`)
@@ -128,7 +157,7 @@ export async function cardReportQueue(db: D1Database, actorId: string, input: {
   return {
     items: groups.map(g => {
       const reasons = breakdown.filter(row => row.group_id === g.id);
-      return { ...groupSummary(g, actorId), players: reasons[0]?.players ?? 0, reasons: reasons.map(({ reason, count }) => ({ reason, count })) };
+      return { ...groupSummary(g, actorId, presentation.get(g.card_id), input.allowAdult), players: reasons[0]?.players ?? 0, reasons: reasons.map(({ reason, count }) => ({ reason, count })) };
     }),
     hasNext: results.length > PAGE,
   };
@@ -148,10 +177,12 @@ export async function cardReportStats(db: D1Database, actorId: string, now: numb
   return { ...open, ...recent };
 }
 
-export async function cardReportDetail(db: D1Database, actorId: string, key: { groupId: string } | { cardId: number }, offset = 0) {
+export async function cardReportDetail(db: D1Database, actorId: string, key: { groupId: string } | { cardId: number }, allowAdult: boolean, offset = 0) {
   const group = await db.prepare(`${staffProjection} WHERE ${"groupId" in key ? "g.id=?" : "g.card_id=? AND g.closed_at IS NULL"} AND ${reportReviewerMayRead}`)
     .bind("groupId" in key ? key.groupId : key.cardId, actorId).first<Group>();
   if (!group) return null;
+  const presentation = (await currentCards(db, [group.card_id])).get(group.card_id);
+  if (!allowAdult && isRestricted(group, presentation)) throw new HttpError(403, "age_verification_required");
   const [reports, players, events] = await db.batch<{ n?: number } & Record<string, unknown>>([
     db.prepare(`SELECT id,reason,note,reporter_code AS reporterCode,source,created_at AS createdAt,due_at AS dueAt
       FROM card_reports WHERE group_id=? ORDER BY created_at,id LIMIT ? OFFSET ?`).bind(group.id, PAGE + 1, offset),
@@ -160,19 +191,23 @@ export async function cardReportDetail(db: D1Database, actorId: string, key: { g
       WHERE subject_kind='card_report' AND subject_id=? AND action<>'received' ORDER BY created_at LIMIT 100`).bind(group.id),
   ]);
   return {
-    ...groupSummary(group, actorId), actions: await reportDispositions(db, group), players: Number(players.results[0]?.n ?? 0),
+    ...groupSummary(group, actorId, presentation, allowAdult), actions: await reportDispositions(db, group), players: Number(players.results[0]?.n ?? 0),
     reports: reports.results.slice(0, PAGE) as unknown as ReportDetail[], hasNext: reports.results.length > PAGE,
     events: events.results, internalNote: group.internal_note, message: group.public_message,
   };
 }
 
-export async function claimCardReports(db: D1Database, groupId: string, actorId: string, operationId: string, now: number) {
+export async function claimCardReports(db: D1Database, groupId: string, actorId: string, operationId: string, now: number, allowAdult: boolean) {
+  const auditId = crypto.randomUUID();
   await db.batch([
-    db.prepare(`UPDATE card_report_groups AS g SET assigned_to=?,claimed_at=? WHERE id=? AND closed_at IS NULL AND assigned_to IS NULL
-      AND ${reportReviewerMayRead} AND NOT EXISTS(SELECT 1 FROM audit_log WHERE actor_member_id=? AND operation_id=?)`).bind(actorId, now, groupId, actorId, actorId, operationId),
-    auditStmtIfChanged(db, { subjectKind: "card_report", subjectId: groupId, actorMemberId: actorId, actorKind: "human", action: "claimed", operationId, now }),
+    db.prepare(`INSERT INTO audit_log(id,subject_kind,subject_id,actor_member_id,actor_kind,action,operation_id,created_at,before_json,after_json)
+      SELECT ?,'card_report',g.id,?,'human',IIF(g.assigned_to IS NULL,'claimed','reclaimed'),?,?,json_object('assignedTo',g.assigned_to),json_object('assignedTo',?)
+      FROM card_report_groups g WHERE g.id=? AND g.closed_at IS NULL AND NOT (${activeAssignment}) AND ${reportReviewerMayRead} AND ${ageGate}
+      ON CONFLICT(actor_member_id,operation_id) DO NOTHING`).bind(auditId, actorId, operationId, now, actorId, groupId, actorId, Number(allowAdult)),
+    db.prepare(`UPDATE card_report_groups SET assigned_to=?,claimed_at=?,revision=revision+1 WHERE id=? AND EXISTS(SELECT 1 FROM audit_log WHERE id=?)`)
+      .bind(actorId, now, groupId, auditId),
   ]);
-  const group = await cardReportDetail(db, actorId, { groupId });
+  const group = await cardReportDetail(db, actorId, { groupId }, allowAdult);
   if (!group) throw new HttpError(404, "card_report_not_found");
   if (!group.mine || group.closedAt) throw new HttpError(409, "card_report_claim_conflict");
   return group;
@@ -193,19 +228,22 @@ async function reportDispositions(db: D1Database, group: Group) {
 
 export async function closeCardReports(db: D1Database, input: {
   groupId: string; actorId: string; operationId: string; now: number; revision: number;
-  result: "upheld" | "dismissed"; note: string; message: string;
+  result: "upheld" | "dismissed"; note: string; message: string; allowAdult: boolean;
 }) {
-  const { groupId, actorId, operationId, now, revision, result, note, message } = input;
+  const { groupId, actorId, operationId, now, revision, result, note, message, allowAdult } = input;
   const find = () => db.prepare(`SELECT * FROM card_report_groups g WHERE id=? AND ${reportReviewerMayRead}`).bind(groupId, actorId).first<Group>();
   const before = await find();
   if (!before) throw new HttpError(404, "card_report_not_found");
+  if (!allowAdult && isRestricted(before, (await currentCards(db, [before.card_id])).get(before.card_id))) {
+    throw new HttpError(403, "age_verification_required");
+  }
   if (!before.closed_at && before.assigned_to === actorId && before.revision === revision) {
     const actions = await reportDispositions(db, before);
     const disposition = actions.length > 1 ? "multiple" : actions[0] ?? "none";
     await db.prepare(`UPDATE card_report_groups AS g SET closed_at=?,result=?,disposition=?,internal_note=?,public_message=?,operation_id=?
-      WHERE id=? AND assigned_to=? AND revision=? AND closed_at IS NULL AND ${reportReviewerMayRead}
+      WHERE id=? AND assigned_to=? AND revision=? AND closed_at IS NULL AND ${reportReviewerMayRead} AND ${ageGate}
       AND NOT EXISTS(SELECT 1 FROM audit_log WHERE actor_member_id=? AND operation_id=?)`)
-      .bind(now, result, disposition, note, message, operationId, groupId, actorId, revision, actorId, actorId, operationId).run();
+      .bind(now, result, disposition, note, message, operationId, groupId, actorId, revision, actorId, Number(allowAdult), actorId, operationId).run();
   }
   const row = await find();
   if (!row) throw new HttpError(404, "card_report_not_found");
@@ -213,7 +251,7 @@ export async function closeCardReports(db: D1Database, input: {
     row.result !== result || row.internal_note !== note || row.public_message !== message) {
     throw new HttpError(409, "card_report_close_conflict");
   }
-  return cardReportDetail(db, actorId, { groupId });
+  return cardReportDetail(db, actorId, { groupId }, allowAdult);
 }
 
 export async function markCardReportsOverdue(db: D1Database, now: number) {

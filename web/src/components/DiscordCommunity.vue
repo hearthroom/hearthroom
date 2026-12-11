@@ -395,8 +395,12 @@ onBeforeUnmount(() => {
                   <option v-for="c in categories" :key="c" :value="c">
                     {{ t("community.categories." + c) }}
                   </option>
-                </select></label
-              ><label
+                </select></label>
+              <p v-if="category === 'card_report'" class="notice">
+                {{ t("cardReports.legacyGuide") }}
+                <RouterLink v-if="card" class="link" :to="lp(`/cards/${encodeURIComponent(card)}`)">{{ t("cardReports.returnCard") }}</RouterLink>
+              </p>
+              <template v-else><label
                 >{{ t("community.caseTitle")
                 }}<input
                   :disabled="busy"

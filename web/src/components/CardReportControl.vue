@@ -141,11 +141,12 @@ onUnmounted(() => {
 });
 
 async function submit() {
-  if (!canSend.value || !reason.value || busy.value || hidden.value) return;
+  if (!canSend.value || !reason.value || !options.value || busy.value || hidden.value) return;
   const key = generation;
   const id = props.cardId;
   const selected = reason.value, detail = note.value.trim();
-  const signature = JSON.stringify([id, selected, detail]);
+  const { versionToken } = options.value;
+  const signature = JSON.stringify([id, selected, detail, versionToken]);
   if (operation?.signature !== signature) operation = { signature, id: crypto.randomUUID() };
   const operationId = operation.id;
   busy.value = true;
@@ -153,7 +154,7 @@ async function submit() {
   try {
     const token = await session.accessToken();
     if (!token) throw new Error("session required");
-    const result = await sendCardReport(id, token, { reason: selected, note: detail, operationId });
+    const result = await sendCardReport(id, token, { reason: selected, note: detail, versionToken, operationId });
     if (key !== generation) return;
     received.value = result;
     if (options.value) options.value = { ...options.value, reported: [result, ...options.value.reported.filter(row => row.id !== result.id)] };
