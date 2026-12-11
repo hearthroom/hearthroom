@@ -75,7 +75,7 @@ const api = vi.hoisted(() => ({
   fetchFandoms: vi.fn(async () => []),
   beginCardEdit: vi.fn(async ():Promise<{resubmit:boolean;ratingAnswers?:unknown}> => ({resubmit:false})),
   fetchRatingDraft: vi.fn(async ():Promise<unknown> => ({answers:null,ratingFloor:null})),
-  saveRatingDraft: vi.fn(async () => {}),
+  saveRatingDraft: vi.fn(async (_roleId: string, answers: unknown) => ({ answers, ratingFloor: null, ratingLock: null })),
   deleteRole: vi.fn(async () => {}),
   unregisterCard: vi.fn(async () => {}),
   uploadImage: vi.fn(async () => "https://img.test/avatar.png"),

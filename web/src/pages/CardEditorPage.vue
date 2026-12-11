@@ -2981,8 +2981,8 @@ async function exportCard(format: "png" | "json") {
             </div>
             <p v-if="!ratingResult && isNew" class="subtle">{{ $t("editor.rating.saveFirst") }}</p>
             <p v-else-if="!savedRating" class="subtle">{{ $t("editor.rating.empty") }}</p>
-            <p v-if="ratingLock" class="subtle" data-rating-lock>{{ R18_LOCK_MESSAGES[ratingLock][ratingLocale(String(locale))] }}</p>
             <p v-if="ratingSaveError" class="notice notice--error" role="alert">{{ ratingSaveError }}</p>
+            <p v-else-if="ratingLock" class="subtle" data-rating-lock>{{ R18_LOCK_MESSAGES[ratingLock][ratingLocale(String(locale))] }}</p>
             <button type="button" class="btn" :disabled="isNew || saving" @click="editRating">
               {{ savedRating ? $t("editor.rating.change") : $t("editor.rating.start") }}
             </button>

@@ -155,7 +155,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
             <fieldset v-for="topic in topicsShown" :key="topic.id" class="rating-dlg__group">
               <legend class="rating-dlg__q">{{ topic.title[l] }}</legend>
               <p v-if="allOff(topic.id)" class="rating-dlg__na" data-topic-na>{{ $t("rating.topicBelowFloor") }}</p>
-              <label v-for="opt in allOff(topic.id) ? [] : topic.options" :key="opt.id" class="choice" :class="{ 'choice--on': options[topic.id] === opt.id, 'choice--off': off(opt.rating) }" :aria-disabled="off(opt.rating) || undefined">
+              <label v-for="opt in allOff(topic.id) ? [] : topic.options" :key="opt.id" class="choice" :class="{ 'choice--on': options[topic.id] === opt.id && (!lock || !off(opt.rating)), 'choice--off': off(opt.rating) }" :aria-disabled="off(opt.rating) || undefined">
                 <input v-model="options[topic.id]" class="sr-only" type="radio" :name="`rating-${topic.id}`" :value="opt.id" :data-option="opt.id" :disabled="off(opt.rating)" />
                 <span class="choice__dot" aria-hidden="true" />
                 <span class="choice__text">{{ opt.text[l] }}<small v-if="off(opt.rating)" class="choice__off" data-below-floor>{{ $t("rating.belowFloor") }}</small></span>
@@ -168,7 +168,7 @@ onBeforeUnmount(() => document.removeEventListener("keydown", onKey));
             <fieldset class="rating-dlg__group">
               <legend class="rating-dlg__q">{{ RATING_OTHER.title[l] }}</legend>
               <label v-for="opt in RATING_OTHER.options" :key="opt.id" class="choice"
-                :class="{ 'choice--on': other === opt.id, 'choice--off': lock && off(opt.rating) }">
+                :class="{ 'choice--on': other === opt.id && (!lock || !off(opt.rating)), 'choice--off': lock && off(opt.rating) }">
                 <input v-model="other" class="sr-only" type="radio" name="rating-other" :value="opt.id"
                   :data-option="opt.id" :disabled="!!lock && off(opt.rating)" />
                 <span class="choice__dot" aria-hidden="true" />

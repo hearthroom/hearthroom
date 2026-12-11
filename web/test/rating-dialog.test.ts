@@ -172,6 +172,7 @@ it.each([
   await click("[data-back]");
   await click("[data-next]");
   expect($<HTMLInputElement>('[data-option="other.none"]')?.disabled).toBe(true);
+  expect($<HTMLInputElement>('[data-option="other.none"]')?.closest("label")?.classList.contains("choice--on")).toBe(false);
   await click('[data-option="other.under18"]');
   await click("[data-next]");
   await click("[data-confirm]");
