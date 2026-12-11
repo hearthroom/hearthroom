@@ -7,8 +7,9 @@ import { computed, defineAsyncComponent } from "vue";
 import { useRoute } from "vue-router";
 import BoardPage from "./BoardPage.vue";
 import { useRootView } from "@/lib/use-root-view";
+import { landingLoaded, loadLanding } from "@/lib/landing-module";
 
-const LandingPage = defineAsyncComponent(() => import("./LandingPage.vue"));
+const LandingPage = landingLoaded() ?? defineAsyncComponent(loadLanding);
 const route = useRoute();
 const view = useRootView(computed(() => route.query));
 </script>

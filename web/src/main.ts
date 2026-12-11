@@ -10,6 +10,7 @@ import { applyLocale, detectLocale } from "./lib/i18n";
 import { isPlayHost } from "./lib/site";
 import { useAppearance } from "./lib/appearance";
 import { i18n } from "./lib/i18n";
+import { loadLanding } from "./lib/landing-module";
 
 import { installChunkReload } from "./lib/chunk-reload";
 // 要在任何 await 之前 import：beforeinstallprompt 發得很早，監聽器在模組頂層
@@ -36,7 +37,10 @@ async function startSite() {
   if (started) return;
   started = true;
   if (document.querySelector('meta[name="hearthroom-maintenance-shell"][content="sandbox"]')) { location.reload(); return; }
-  const [{ default: App }, { router }] = await Promise.all([import('./App.vue'), import('./router')]);
+  // 根網址的訪客版：伺服器已畫好介紹頁首屏（src/landing-ssr.ts）。介紹頁區塊先載好再掛載，掛載那一刻直接換成同樣的首屏，
+  // 不會有一格只剩頁首、首屏消失的畫面（RootPage 直接拿已載入的元件，lib/landing-module.ts）
+  const landingFirst = document.documentElement.dataset.landing === 'root' && !document.documentElement.hasAttribute('data-ssr-off');
+  const [{ default: App }, { router }] = await Promise.all([import('./App.vue'), import('./router'), landingFirst ? loadLanding() : null]);
   installChunkReload(router);
   await Promise.all([
     resolveUpstream(),
@@ -45,7 +49,10 @@ async function startSite() {
   void startGa4();
   document.addEventListener("click", decorateGa4Checkout, true);
   document.addEventListener("auxclick", decorateGa4Checkout, true);
-  createApp(App, { maintenance: maintenance.state }).use(createPinia()).use(i18n).use(router).mount("#app");
+  const app = createApp(App, { maintenance: maintenance.state }).use(createPinia()).use(i18n).use(router);
+  // 介紹頁訪客版等第一次導航走完再掛載：不然掛載那一刻路由區是空的，伺服器畫好的首屏會先消失一下（其他頁照舊先掛殼）
+  if (landingFirst) await router.isReady().catch(() => {});
+  app.mount("#app");
   startTracking();
   startInstallPrompt();
 

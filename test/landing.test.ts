@@ -7,6 +7,8 @@ import { dropLandingEdge, eligibleLandingIds, landingDay } from "../src/landing"
 import { BEACON_DETAILS, BEACON_EVENTS, surfaceOf } from "../src/analytics";
 import { rootHtml } from "../src/index";
 import { landingMeta } from "../src/head";
+import { forgetLandingHead, heroHtml } from "../src/landing-ssr";
+import landingVue from "../web/src/pages/LandingPage.vue?raw";
 import { sitemapXml } from "../src/sitemap";
 import { LANDING_AT_ROOT } from "../shared/landing-switch";
 import { bearer, envWithAssets, makeReviewer, resetDb, restoreUpstream, role, rolesOnMainSite, whoAmI } from "./helpers";
@@ -220,9 +222,14 @@ describe("root split on the server", () => {
       return { res, html: await res.text() };
     };
     const visitor = await get("/");
-    expect(visitor.html).toContain('<main id="ssr-landing">');
+    expect(visitor.html).toContain('<div id="ssr-landing">');
     expect(visitor.html).toContain('"@type":"FAQPage"');
     expect(visitor.res.headers.get("Vary")).toContain("Cookie");
+    // 邀請連結也是介紹頁（PM 12/11），分享預覽仍是邀請版
+    const invited = await get("/?ref=ABCD1234");
+    expect(invited.html).toContain('id="ssr-landing"');
+    expect(invited.html).toMatch(/<html[^>]*data-landing="root"/);
+    expect(invited.res.headers.get("Vary")).toContain("Accept-Language");
     for (const [path, cookie] of [["/", "__Host-hr-session=s"], ["/?sort=week", undefined], ["/discover", undefined]] as const) {
       expect((await get(path, cookie)).html, path).not.toContain('id="ssr-landing"');
     }
@@ -235,7 +242,8 @@ describe("root split on the server", () => {
 
   it("serves the landing preview to guests at / once on, and the board everywhere else", async () => {
     expect(rootHtml(true, guest)).toBe("landing");
-    for (const k of ["discover", "invite", "filtered", "signedIn"] as const) expect(rootHtml(true, { ...guest, [k]: true }), k).toBe("board");
+    for (const k of ["discover", "filtered", "signedIn"] as const) expect(rootHtml(true, { ...guest, [k]: true }), k).toBe("board");
+    expect(rootHtml(true, { ...guest, invite: true })).toBe("landing");
     const sitemap = await sitemapXml(env.DB, Date.now(), true);
     expect(sitemap).toContain("<loc>https://sukisuki.ai/discover</loc>");
     expect(sitemap).toContain("<loc>https://sukisuki.ai/en/discover</loc>");
@@ -247,6 +255,55 @@ describe("root split on the server", () => {
       expect(meta.jsonLd, lang).toMatchObject({ "@type": "FAQPage" });
       expect(`${meta.title} ${meta.description}`, lang).not.toMatch(/成人|成年|18|NSFW|R18|아동|성인|アダルト|adult/i);
     }
+  });
+});
+
+describe("first screen in the server HTML", () => {
+  const HEAD = { scope: "abcdef12", css: ["/assets/LandingPage-x.css"], preloadCss: ["/assets/App-y.css"], modules: ["/assets/App-y.js", "/assets/LandingPage-x.js"] };
+  const get = async (path: string, files?: Record<string, string>) => {
+    forgetLandingHead();
+    const ctx = createExecutionContext();
+    const res = await worker.fetch(new Request(`https://sukisuki.ai${path}`), envWithAssets(files), ctx);
+    await waitOnExecutionContext(ctx);
+    forgetLandingHead();
+    return res.text();
+  };
+
+  it("paints the real hero first: same markup and styles as the page, its stylesheet blocking, the rest preloaded", async () => {
+    const html = await get("/", { "/landing-head.json": JSON.stringify(HEAD) });
+    const head = html.slice(0, html.indexOf("</head>"));
+    expect(head).toContain('<link rel="stylesheet" href="/assets/LandingPage-x.css">');
+    expect(head).toContain('<link rel="preload" as="style" href="/assets/App-y.css">');
+    expect(head).toContain('<link rel="modulepreload" crossorigin href="/assets/LandingPage-x.js">');
+    expect(head).toMatch(/<link rel="preload" as="image" href="\/landing\/hero-play-864\.webp" media="\(min-width: 761px\)"/);
+    const body = html.slice(html.indexOf("<body"));
+    expect(body).toContain('<section class="hero" data-v-abcdef12>');
+    expect(body).toContain('class="btn btn--lg lp-primary hero__start" data-v-abcdef12 data-landing-start');
+    expect(body).toContain('href="/discover"');
+    expect(body.match(/<h1/g)).toHaveLength(1);
+    // 爬蟲讀得到的其餘正文照舊在
+    expect(body).toContain('class="ssr-text"');
+    expect(body).toContain("<h3>");
+    expect(await get("/?ref=ABCD1234", { "/landing-head.json": JSON.stringify(HEAD) })).toContain("lp-pill lp-pill--warm");
+  });
+
+  it("falls back to the text-only page when the build list is missing or malformed", async () => {
+    for (const files of [undefined, { "/landing-head.json": JSON.stringify({ ...HEAD, scope: "x" }) }]) {
+      const html = await get("/", files);
+      expect(html).toContain('<main class="ssr-text"><h1>');
+      expect(html).not.toContain("data-v-");
+      expect(html).not.toContain('rel="modulepreload" crossorigin href="/assets/LandingPage');
+    }
+  });
+
+  it("keeps the hero markup in step with LandingPage.vue", () => {
+    const vue = landingVue;
+    const section = vue.slice(vue.indexOf('<section class="hero">'), vue.indexOf("</section>", vue.indexOf('<section class="hero">')));
+    // 模板裡的邀請小標與一般小標二選一（v-if／v-else）；伺服器只寫其中一個
+    const fromVue = [...section.matchAll(/ class="([^"]+)"/g)].map((m) => m[1]).filter((c) => c !== "lp-pill lp-pill--warm");
+    const html = heroHtml("zh-Hant", "abcdef12", false, "sukisuki.ai");
+    const fromServer = [...html.slice(html.indexOf("<section")).matchAll(/ class="([^"]+)"/g)].map((m) => m[1]);
+    expect(fromServer).toEqual(fromVue);
   });
 });
 

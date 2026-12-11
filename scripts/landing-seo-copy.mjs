@@ -10,6 +10,7 @@ export const LANDING_SEO_KEYS = [
   "landing.meta.title", "landing.meta.description",
   "landing.hero.playTitleA", "landing.hero.playTitleB", "landing.hero.playLead", "landing.hero.playCta", "landing.hero.tagline",
   "landing.hero.makeTitleA", "landing.hero.makeTitleB", "landing.hero.makeLead", "landing.hero.makeCta",
+  "landing.hero.playPill", "landing.hero.makePill", "landing.hero.invite",
   "landing.wall.titleA", "landing.wall.titleB", "landing.wall.lead",
   "landing.make.title", "landing.make.lead",
   "landing.end.title", "landing.faq.title", "nav.board",

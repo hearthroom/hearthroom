@@ -24,7 +24,7 @@ import type { RankWindow } from '../shared/rank-honors';
 import {allCardHonors} from './rank-honors';
 import {rankMaintenance,rankPaymentMaintenance,RANK_CRON,RANK_RETRY_CRON} from './rank-maintenance';
 import { BOARD_QUERY_KEYS, LANDING_AT_ROOT } from "../shared/landing-switch";
-import { aboutPlan, landingRootPage } from "./landing-ssr";
+import { aboutPlan, landingHeadOf, landingRootPage } from "./landing-ssr";
 import { landingPosts } from "./landing-posts";
 import { landingUpdates } from "./landing-updates";
 import { LANDING_EDGE_TTL, landingEdgeKey, landingShowcase, refreshLandingList } from "./landing";
@@ -3401,11 +3401,11 @@ const DISCOVER = /^(?:\/(zh-Hans|en|ja|ko))?\/discover\/?$/;
 
 /**
  * 根網址與 /discover 的 HTML 要哪一種（跟前端 lib/root-view.ts 同一套規則，伺服器只看得到 cookie 與參數）。
- * 分流關著時一律是今天的首頁；打開後 `/` 對沒登入、沒帶榜單參數、不是邀請連結的人是介紹頁，
- * /discover 接手今天首頁的榜單與分享預覽。
+ * 分流關著時一律是今天的首頁；打開後 `/` 對沒登入、沒帶榜單參數的人是介紹頁（邀請連結也是，PM 12/11：邀請進站看介紹頁、
+ * 分享預覽仍是邀請版），/discover 接手今天首頁的榜單與分享預覽。
  */
 export function rootHtml(on: boolean, req: { discover: boolean; invite: boolean; filtered: boolean; signedIn: boolean }): "board" | "landing" {
-  if (!on || req.discover || req.invite || req.filtered || req.signedIn) return "board";
+  if (!on || req.discover || req.filtered || req.signedIn) return "board";
   return "landing";
 }
 const LANDING_FILTERS = ["sort", "tag", "offset", "mode", "q", "period"];
@@ -3563,10 +3563,13 @@ app.get("*", async (c) => {
       // 正文、FAQ 與結構化資料都在 HTML 裡（src/landing-ssr.ts），不跑 JS 的爬蟲也讀得到
       const shell = await c.env.ASSETS.fetch(new Request(new URL("/", url).toString()));
       if (!shell.ok) return shell;
-      const res = landingRootPage(shell, locale, canonical);
+      // 邀請連結：正文是介紹頁（首屏換邀請小標），分享預覽仍是邀請版
+      const meta = invite ? inviteMeta(locale as Parameters<typeof inviteMeta>[0], home) : undefined;
+      const res = landingRootPage(shell, locale, canonical, { head: await landingHeadOf(c.env.ASSETS, url.origin), invite, host: url.hostname, meta });
       res.headers.set("Cache-Control", "no-store");
       // 同一個網址，有沒有登入看到的不同：任何中間快取都要分開存
       res.headers.append("Vary", "Cookie");
+      if (invite) res.headers.append("Vary", "Accept-Language");
       return res;
     }
     // 首頁的標題與分享預覽在這裡就寫進 <head>：不跑 JS 的爬蟲與連結預覽只看得到這份（src/head.ts）。
