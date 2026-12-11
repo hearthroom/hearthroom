@@ -33,6 +33,7 @@ const refreshing = ref(false);
 const reason = ref<CardReportReason | "">("");
 const note = ref("");
 const received = ref<ReportReceipt | null>(null);
+const receiptAction = ref<HTMLButtonElement | null>(null);
 const chooser = ref(false);
 const chooserButton = ref<HTMLButtonElement | null>(null);
 const noteInput = ref<HTMLTextAreaElement | null>(null);
@@ -53,10 +54,24 @@ const available = computed(() => reasons.value.filter(item => !recentByReason.va
 const lastReport = computed(() => options.value?.reported[0]);
 const visible = computed(() => !props.own && !!props.cardId && !hidden.value && !!options.value);
 const allReported = computed(() => !!options.value && !available.value.length);
-const canSend = computed(() => !refreshing.value && !!reason.value && note.value.length <= 500 && (reason.value !== "other" || !!note.value.trim()));
+const canSend = computed(() => !refreshing.value && reason.value !== "" && available.value.includes(reason.value)
+  && note.value.length <= 500 && (reason.value !== "other" || !!note.value.trim()));
 const entryLabel = computed(() => t("cardReports.entry"));
 let generation = 0;
 let operation: { signature: string; id: string } | null = null;
+
+function reportSignature(cardId: string, selected: CardReportReason, detail: string, versionToken: string) {
+  return JSON.stringify([cardId, selected, detail, versionToken]);
+}
+
+async function showReceipt(result: ReportReceipt, clearNote: boolean) {
+  received.value = result;
+  if (clearNote) note.value = "";
+  reason.value = "";
+  operation = null;
+  await nextTick();
+  receiptAction.value?.focus();
+}
 
 async function reload() {
   const key = ++generation;
@@ -66,14 +81,21 @@ async function reload() {
   try {
     const token = session.me ? await session.accessToken() : null;
     const data = await reportOptions(id, token);
-    if (key === generation) {
-      if (dialog.value && options.value && options.value.versionToken !== data.versionToken) {
-        reason.value = "";
-        chooser.value = false;
-        error.value = t("cardReports.changed");
-      }
-      options.value = data;
-      hidden.value = false;
+    if (key !== generation) return;
+    const previousOptions = options.value;
+    options.value = data;
+    hidden.value = false;
+    if (!dialog.value || !previousOptions) return;
+    if (previousOptions.versionToken !== data.versionToken) {
+      reason.value = "";
+      chooser.value = false;
+      error.value = t("cardReports.changed");
+      return;
+    }
+    const confirmed = data.reported.find(row => row.reason === reason.value);
+    if (confirmed) {
+      const sameDraft = operation?.signature === reportSignature(id, confirmed.reason, note.value.trim(), data.versionToken);
+      await showReceipt(confirmed, sameDraft);
     }
   } catch (err) {
     if (key !== generation) return;
@@ -99,7 +121,7 @@ async function open() {
   await reload();
   if (hidden.value) error.value = t("cardReports.unavailable");
   if (!available.value.includes(reason.value as CardReportReason)) reason.value = "";
-  if (dialog.value && !hidden.value) await nextTick(() => chooserButton.value?.focus());
+  if (dialog.value && !hidden.value && !received.value) await nextTick(() => chooserButton.value?.focus());
 }
 
 watch([() => props.cardId, () => props.own, () => session.me?.accountNumId, () => session.ready], async () => {
@@ -169,7 +191,7 @@ async function submit() {
   const id = props.cardId;
   const selected = reason.value, detail = note.value.trim();
   const { versionToken } = options.value;
-  const signature = JSON.stringify([id, selected, detail, versionToken]);
+  const signature = reportSignature(id, selected, detail, versionToken);
   if (operation?.signature !== signature) operation = { signature, id: crypto.randomUUID() };
   const operationId = operation.id;
   busy.value = true;
@@ -179,13 +201,8 @@ async function submit() {
     if (!token) throw new Error("session required");
     const result = await sendCardReport(id, token, { reason: selected, note: detail, versionToken, operationId });
     if (key !== generation) return;
-    received.value = result;
     if (options.value) options.value = { ...options.value, reported: [result, ...options.value.reported.filter(row => row.id !== result.id)] };
-    note.value = "";
-    reason.value = "";
-    operation = null;
-    await nextTick();
-    document.querySelector<HTMLElement>('[data-testid="card-report-receipt-action"]')?.focus();
+    await showReceipt(result, true);
   } catch (err) {
     if (key === generation) {
       error.value = t(err instanceof DOMException && err.name === "TimeoutError"
@@ -212,7 +229,7 @@ defineExpose({ open, visible, entryLabel });
     <template v-if="received">
       <p>{{ t("cardReports.receivedBody") }} <a :href="mine" :target="embedded ? '_blank' : undefined" :rel="embedded ? 'noopener' : undefined">{{ t("cardReports.viewMine") }}</a></p>
       <p class="subtle">{{ dateTime(received.createdAt) }} · {{ t(`cardReports.reason.${received.reason}`) }}</p>
-      <button class="btn btn--primary" type="button" data-testid="card-report-receipt-action" @click="close">{{ t(embedded ? "cardReports.returnPlay" : "cardReports.returnCard") }}</button>
+      <button ref="receiptAction" class="btn btn--primary" type="button" data-testid="card-report-receipt-action" @click="close">{{ t(embedded ? "cardReports.returnPlay" : "cardReports.returnCard") }}</button>
     </template>
     <template v-else-if="allReported && !refreshing && !error">
       <p>{{ t("cardReports.allReported") }}</p>
