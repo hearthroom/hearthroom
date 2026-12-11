@@ -23,7 +23,6 @@ import { artVars } from "@/lib/landing-art";
 import { WALL_MIN } from "@/lib/landing-wall";
 import { joinHalves } from "../../../shared/landing-seo";
 import { siteLockup, siteName } from "../../../shared/site-name";
-import { loginPath } from "@/lib/login-return";
 import { useSession } from "@/lib/session";
 import { signedInGuess } from "@/lib/signin-hint";
 import { track } from "@/lib/track";
@@ -68,8 +67,10 @@ function load(lang: string) {
 }
 watch(locale, load, { immediate: true });
 
-// 從介紹頁登入一律落在登入後首頁；已登入的換成「回到首頁」
-const startTo = computed(() => (member.value ? lp("/") : lp(loginPath("/"))));
+// 「立即啟程」一律去榜單，不帶人去登入（owner 12/11 第十三次意見：先看卡，想玩再登入）。
+// 邀請碼進站時已存在這台瀏覽器（lib/share-ref.ts，30 天），之後在榜單或卡片頁註冊照樣綁定，不必帶在網址上。
+// 已登入的換成「回到首頁」
+const startTo = computed(() => (member.value ? lp("/") : lp("/discover")));
 const startLabel = (key: string) => t(member.value ? "landing.home" : key);
 const invited = computed(() => typeof route.query.ref === "string" && route.query.ref !== "");
 const tap = (detail: LandingDetail, subject: string = props.at) => track("landing", { detail, subject });
@@ -138,7 +139,7 @@ onBeforeUnmount(() => {
           <h1 class="hero__title"><span>{{ t("landing.hero.playTitleA") }}</span><span class="lp-accent">{{ t("landing.hero.playTitleB") }}</span></h1>
           <p class="hero__lead">{{ t("landing.hero.playLead") }}</p>
           <div class="hero__cta" data-dock-watch="hero">
-            <RouterLink :to="startTo" class="btn btn--lg lp-primary" data-landing-start @click="tapStart('start')">{{ startLabel("landing.hero.playCta") }}</RouterLink>
+            <RouterLink :to="startTo" class="btn btn--lg lp-primary hero__start" data-landing-start @click="tapStart('start')">{{ startLabel("landing.hero.playCta") }}</RouterLink>
           </div>
           <p class="hero__tagline">{{ t("landing.hero.tagline") }}</p>
         </div>
@@ -317,11 +318,18 @@ onBeforeUnmount(() => {
 .hero__title--make { font-size: clamp(22px, 2.7cqw, 34px); }
 .hero__lead { margin: 0; font-size: clamp(15px, 1.4cqw, 18px); line-height: 1.6; color: var(--lp-ink-2); text-wrap: balance; max-width: 30em; }
 .hero__lead--make { font-size: 14px; }
-.hero__cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 6px; }
-/* 首屏按鈕下的標語；創作半放同高的空行，兩顆按鈕的上下緣才對齊（v9） */
+/* 兩半的按鈕列同高（56）、垂直置中：主按鈕 56、CLI 44，兩顆的中線在同一條水平線（v10.1，取代 v9 的頂底對齊） */
+.hero__cta { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; min-height: 56px; margin-top: 6px; }
+/* 首屏按鈕下的標語；創作半放同高的空行，兩邊按鈕列才在同一高度（v9） */
 .hero__tagline { margin: -2px 0 0; font: 400 14px/1.5 var(--lp-serif); color: var(--lp-ink-2); }
 .hero__tagline--spacer { visibility: hidden; }
 .hero__make { height: 44px; padding: 0 22px; font-size: 15px; }
+/* 首屏主按鈕比其他「立即啟程」大一級（owner 第十三次意見；尺寸照 ui.md v10.1）：手機桌機同為 56 高，五語都不換行 */
+.lp :deep(.hero__start) {
+  flex: none; height: 56px; min-width: 188px; padding: 0 36px; border-radius: 999px; white-space: nowrap;
+  font-size: 17px; font-weight: 700; letter-spacing: .04em;
+  border: 1px solid rgba(181, 122, 16, .5); box-shadow: 0 12px 28px -10px rgba(246, 185, 90, .75);
+}
 .hero__divider { position: absolute; left: 60%; top: 0; bottom: 0; width: 2px; transform: translateX(-50%); pointer-events: none; background: linear-gradient(rgba(42, 37, 64, 0) 5%, rgba(42, 37, 64, .18) 50%, rgba(42, 37, 64, 0) 90%); }
 .hero__mline { display: none; }
 @media (hover: hover) {
@@ -417,7 +425,7 @@ onBeforeUnmount(() => {
   .hero__half--play .hero__art { left: 0; background-image: var(--art-m); background-position: 60% 20%; -webkit-mask-image: linear-gradient(#000 45%, transparent 80%); mask-image: linear-gradient(#000 45%, transparent 80%); }
   .hero__half--play .hero__tint { background: linear-gradient(transparent 30%, rgba(249, 244, 234, .9) 62%, var(--lp-bg)); }
   .hero__body { padding: 0 20px 20px; width: 100%; }
-  .hero__cta { display: grid; }
+  .hero__cta { display: grid; flex: none; }
   .hero__cta .btn { width: 100%; }
   /* 手機的標語是按鈕上方的引導語 */
   .hero__half--play .hero__body { display: flex; flex-direction: column; }
