@@ -52,11 +52,13 @@ const ROUTES = ["M215 499 C403 302 699 302 914 197", "M753 620 C806 469 860 348 
 
 const W = ref(1280);
 const H = ref(800);
+// 畫格照釘住區塊的實際高度算：有系統列安全區時它比視窗矮
+const pinHeight = () => root.value?.querySelector<HTMLElement>(".pin")?.clientHeight || window.innerHeight;
 const q = computed(() => (still.value ? STILL.create : dwell(progress.value, CREATE_DWELL)));
 const f = computed(() => {
   if (active.value && root.value) {
     W.value = root.value.clientWidth;
-    H.value = window.innerHeight;
+    H.value = pinHeight();
   }
   return createFrame(q.value, { W: W.value, H: H.value, lines: LINES, people: PEOPLE.length, factions: FACTIONS.length, towns: TOWNS.length, rels: RELS.length, routes: ROUTES.length }, PEOPLE, still.value);
 });
@@ -147,7 +149,9 @@ const stage = computed(() => {
 
 <style scoped>
 .scn { position: relative; }
-.pin { position: sticky; top: 0; height: 100vh; height: 100svh; overflow: hidden; isolation: isolate; background: var(--lp-bg); container-type: inline-size; }
+.pin { position: sticky; top: env(safe-area-inset-top, 0px); height: 100vh;
+  /* App 全螢幕（edge-to-edge）時系統列疊在網頁上：釘在狀態列下、手勢列上，場景裡的字才不會被蓋住 */
+  height: calc(100svh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); overflow: hidden; isolation: isolate; background: var(--lp-bg); container-type: inline-size; }
 .scn--still .pin { position: relative; }
 .scn--live .stage, .scn--live .layer, .scn--live .person { will-change: transform, opacity; }
 

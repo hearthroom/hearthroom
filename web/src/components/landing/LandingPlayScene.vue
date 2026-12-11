@@ -35,11 +35,13 @@ const SPEAKERS = [1, 2] as const;
 
 const W = ref(1280);
 const H = ref(800);
+// 畫格照釘住區塊的實際高度算：有系統列安全區時它比視窗矮
+const pinHeight = () => root.value?.querySelector<HTMLElement>(".pin")?.clientHeight || window.innerHeight;
 const narrow = computed(() => W.value <= 760);
 watch(active, (on) => {
   if (on && root.value) {
     W.value = root.value.clientWidth;
-    H.value = window.innerHeight;
+    H.value = pinHeight();
   }
 });
 const q = computed(() => (still.value ? STILL.play : dwell(progress.value, PLAY_DWELL)));
@@ -47,7 +49,7 @@ const f = computed(() => {
   // 進度每變一次順便更新尺寸：視窗縮放或手機網址列收合時，下一個畫格就對齊
   if (active.value && root.value) {
     W.value = root.value.clientWidth;
-    H.value = window.innerHeight;
+    H.value = pinHeight();
   }
   return playFrame(q.value, {
     W: W.value, H: H.value, cardH: H.value * (narrow.value ? 0.4 : 0.46),
@@ -143,7 +145,9 @@ const cell = (c: number, r: number) => ({ "--c": c, "--r": r });
 <style scoped>
 .scn { position: relative; }
 .pin {
-  position: sticky; top: 0; height: 100vh; height: 100svh; overflow: hidden; isolation: isolate;
+  position: sticky; top: env(safe-area-inset-top, 0px); height: 100vh;
+  /* App 全螢幕（edge-to-edge）時系統列疊在網頁上：釘在狀態列下、手勢列上，場景裡的字才不會被蓋住 */
+  height: calc(100svh - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)); overflow: hidden; isolation: isolate;
   background: var(--lp-bg); container-type: inline-size;
 }
 .scn--still .pin { position: relative; }

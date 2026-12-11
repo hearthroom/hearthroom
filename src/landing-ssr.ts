@@ -52,11 +52,12 @@ function headLinks(h: LandingHead): string {
 
 // 整塊自帶不透明底色：首繪時頁面根背景未必已畫上，不靠它
 // 首屏高度讀 --site-header-h（App 掛載後才量好寫上）；掛載前用同一個頁首高度 token，手機 52、桌機 60（tokens.css）
-const STYLE = "#ssr-landing{background:#f9f4ea;--site-header-h:var(--header-h,60px)}#ssr-landing .ssr-text{max-width:760px;margin:0 auto;padding:96px 20px 64px;color:#2a2540;font:16px/1.7 system-ui,sans-serif}"
+const STYLE = "#ssr-landing{background:#f9f4ea;--site-header-h:calc(var(--header-h,60px) + env(safe-area-inset-top,0px));padding:0 env(safe-area-inset-right,0px) 0 env(safe-area-inset-left,0px)}#ssr-landing .ssr-text{max-width:760px;margin:0 auto;padding:96px 20px 64px;color:#2a2540;font:16px/1.7 system-ui,sans-serif}"
   + "#ssr-landing .ssr-text h1,#ssr-landing .ssr-text h2{font-family:Georgia,'Noto Serif TC','Songti TC',serif;line-height:1.3}"
   + "#ssr-landing .ssr-text a{color:#c2385a}html[data-ssr-off] #ssr-landing{display:none}"
-  // 頁首底條：與 App 頁首同高（--header-h）、同色（App 是白 84% 疊在 #f5f5f7 上，合起來就是 #fdfdfe）、品牌在 1200 寬內容欄左緣
-  + "#ssr-landing .ssr-bar{position:sticky;top:0;z-index:20;height:var(--header-h,60px);background:#fdfdfe;box-shadow:0 1px 0 rgba(16,16,24,.08)}"
+  // 頁首底條：與 App 頁首同高（--header-h，加上狀態列／瀏海的安全區，App.vue .header 也是這樣讓開）、
+  // 同色（App 是白 84% 疊在 #f5f5f7 上，合起來就是 #fdfdfe）、品牌在 1200 寬內容欄左緣；內容區左右讓開安全區（App.vue .site-main），底條自己撐滿
+  + "#ssr-landing .ssr-bar{position:sticky;top:0;z-index:20;box-sizing:border-box;height:calc(var(--header-h,60px) + env(safe-area-inset-top,0px));padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) 0 env(safe-area-inset-left,0px);margin:0 calc(0px - env(safe-area-inset-right,0px)) 0 calc(0px - env(safe-area-inset-left,0px));background:#fdfdfe;box-shadow:0 1px 0 rgba(16,16,24,.08)}"
   + "#ssr-landing .ssr-bar>span{display:flex;align-items:center;gap:8px;height:100%;max-width:1200px;margin:0 auto;padding:0 24px;box-sizing:border-box;font:700 18px/1.6 system-ui,sans-serif;letter-spacing:-.02em;color:#17171c}"
   + "@media (max-width:700px){#ssr-landing .ssr-bar>span{padding:0 12px}}";
 
