@@ -17,7 +17,7 @@ import { setSurface } from "./lib/track";
 import { ga4PageView } from "./lib/ga4";
 import { captureGa4Source } from "./lib/ga4-attribution";
 import { notePromoPost } from "./lib/promo-post";
-import { campaignShareFromQuery, noteCampaignShare, refFromQuery, rememberShareRef, noteShareOpen } from "./lib/share-ref";
+import { campaignShareFromQuery, noteArrivalWithShareRef, noteCampaignShare, refFromQuery, rememberShareRef, noteShareOpen } from "./lib/share-ref";
 import { rememberAndroidAppLaunch } from "./lib/route-lines";
 import { LEGACY_SETTINGS_HASH, isSettingsSection } from "./lib/settings-sections";
 
@@ -276,6 +276,7 @@ router.beforeEach((to) => {
   const code = refFromQuery(to.query.ref);
   if (code && signedInHint() === null) rememberShareRef(code);
   if (code) noteShareOpen(code, /\/cards\/([^/?#]+)/.exec(to.path)?.[1] ?? null);
+  if (code) noteArrivalWithShareRef();
   if (share) noteCampaignShare(share);
   const { ref: _ref, ...query } = to.query;
   if (share) delete query.s;

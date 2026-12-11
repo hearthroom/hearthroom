@@ -20,6 +20,7 @@ import { contentLang, defaultZone } from "@/lib/i18n";
 import { holdLightPage } from "@/lib/appearance";
 import { landingShown } from "@/lib/landing-shown";
 import { artVars } from "@/lib/landing-art";
+import { arrivedWithShareRef } from "@/lib/share-ref";
 import { WALL_MIN } from "@/lib/landing-wall";
 import { joinHalves } from "../../../shared/landing-seo";
 import { siteLockup, siteName } from "../../../shared/site-name";
@@ -72,7 +73,8 @@ watch(locale, load, { immediate: true });
 // 已登入的換成「回到首頁」
 const startTo = computed(() => (member.value ? lp("/") : lp("/discover")));
 const startLabel = (key: string) => t(member.value ? "landing.home" : key);
-const invited = computed(() => typeof route.query.ref === "string" && route.query.ref !== "");
+// 邀請連結進站：網址上的碼在路由守衛就拿掉了，所以看守衛留下的記號（lib/share-ref.ts）
+const invited = computed(() => arrivedWithShareRef() || (typeof route.query.ref === "string" && route.query.ref !== ""));
 const tap = (detail: LandingDetail, subject: string = props.at) => track("landing", { detail, subject });
 const tapStart = (detail: LandingDetail) => tap(member.value && detail === "start" ? "home" : detail);
 

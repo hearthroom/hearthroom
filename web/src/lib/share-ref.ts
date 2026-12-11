@@ -36,6 +36,14 @@ export function refFromQuery(value: unknown): string | null {
   return CODE.test(code) ? code : null;
 }
 
+/**
+ * 這次開頁是從帶有效 ?ref= 的連結進來的。網址上的碼在路由守衛就拿掉了（router.ts），
+ * 介紹頁靠這個知道要顯示邀請小標（伺服器寫的首屏也照網址顯示同一個小標，掛載前後一致）。
+ */
+let arrivedWithRef = false;
+export const arrivedWithShareRef = (): boolean => arrivedWithRef;
+export function noteArrivalWithShareRef(): void { arrivedWithRef = true; }
+
 /** 記下這次點進來的碼；之前記的（另一個人的）被蓋掉：算最後一個。 */
 export function rememberShareRef(code: string, now = Date.now()): void {
   try { localStorage.setItem(KEY, JSON.stringify({ code, at: now } satisfies Stored)); } catch { /* 存不了就不帶 */ }

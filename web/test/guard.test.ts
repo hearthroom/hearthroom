@@ -63,6 +63,15 @@ describe("分享連結的推薦碼", () => {
     localStorage.clear();
   });
 
+  it("邀請連結進站：網址上的碼拿掉了，介紹頁仍知道這次是被邀請來的（顯示邀請小標）", async () => {
+    localStorage.clear();
+    const { arrivedWithShareRef } = await import("../src/lib/share-ref");
+    await router.push("/en?ref=K7M2Q9XA");
+    expect(router.currentRoute.value.fullPath).toBe("/en");
+    expect(arrivedWithShareRef()).toBe(true);
+    localStorage.clear();
+  });
+
   it("卡內分享的情境碼（?share=）留在網址上：拿掉推薦碼後，卡片頁與遊玩頁還讀得到", async () => {
     localStorage.clear();
     await router.push("/en/cards/14?ref=K7M2Q9XA&share=p1-4.b");
