@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { BOARD_PATH } from "@/lib/board-path";
 import { stageAvailable } from "@stage-site";
 /**
  * 桌寵兼嚮導蘇綺（設定集 docs/design/hearthroom-mascot「桌寵」各節）。
@@ -100,7 +101,7 @@ function dailyTag() {
   const key = cravingKey(localDay(Date.now(), new Date().getTimezoneOffset()));
   const entry = TAG_CATALOG.find((e) => e.key === key);
   if (!entry) return null;
-  return { label: tagLabel(entry, locale.value), run: () => router.push({ path: lp("/"), query: { tag: entry.key } }) };
+  return { label: tagLabel(entry, locale.value), run: () => router.push({ path: lp(BOARD_PATH), query: { tag: entry.key } }) };
 }
 
 /** 穿哪一套：見 pet/outfit.ts（深色是睡衣、18+ 是小惡魔、聖誕季領到通行證獎勵就換聖誕裝） */
@@ -128,7 +129,7 @@ function phoneClearance():PhoneClearance|null {
  if(!petEnabled.value)return null;
  // Read each live rect: async preferences, locale changes and scrolling alter it.
  const ranking=rankingClearance();if(ranking)return withControls(ranking);
- if(!petEnabled.value||!homePhoneMode(innerWidth,matchMedia("(pointer: coarse)").matches)||route.path.replace(/\/+$/,'')!==lp('/').replace(/\/+$/,''))return null;
+ if(!petEnabled.value||!homePhoneMode(innerWidth,matchMedia("(pointer: coarse)").matches)||route.path.replace(/\/+$/,'')!==lp(BOARD_PATH).replace(/\/+$/,''))return null;
  const board=document.querySelector<HTMLElement>('.board-page');
  const header=document.querySelector('.header')?.getBoundingClientRect().bottom??60;
  // The independently mounted/sticky rail can move without changing board height.

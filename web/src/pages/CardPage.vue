@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { BOARD_PATH } from "@/lib/board-path";
 import { stageAvailable } from "@stage-site";
 /**
  * 卡片頁：還沒開始對話之前看到的那一頁（2026-10-11 改版，owner 確認過版面模擬）。
@@ -573,7 +574,7 @@ watch(
       <!-- 社群審核影響榜單收錄，詳情連結仍可分享。 -->
 
       <!-- 桌機的返回鈕：手機有系統返回手勢，版面也留給封面與名字 -->
-      <CardBackLink :to="lp('/')" :entry="cardEntry" class="btn btn--sm role__back" data-card-back>
+      <CardBackLink :to="lp(BOARD_PATH)" :entry="cardEntry" class="btn btn--sm role__back" data-card-back>
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 6-6 6 6 6" /></svg>
         <span>{{ $t("card.back") }}</span>
       </CardBackLink>
@@ -645,7 +646,7 @@ watch(
               <RouterLink :to="{ path: lp('/search'), query: { fandom: card.fandomKey ?? card.fandom } }" class="chip role__fandom">{{ $t("card.fandom") }} {{ cardFandom(card, locale) }}</RouterLink>
             </li>
             <li v-for="tag in shownTags" :key="tag">
-              <RouterLink :to="{ path: lp('/'), query: { tag } }" class="chip">#{{ tag }}</RouterLink>
+              <RouterLink :to="{ path: lp(BOARD_PATH), query: { tag } }" class="chip">#{{ tag }}</RouterLink>
             </li>
           </ul>
         </div>

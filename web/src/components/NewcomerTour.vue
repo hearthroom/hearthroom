@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { BOARD_PATH } from "@/lib/board-path";
 /**
  * 新手七日每天的引導：長相沿用首次引導（CoachSpot），步驟見 lib/newcomer-tour.ts。
  * 掛在 App 上，跨頁接著走；確認框、登入框開著時先收起來。
@@ -86,7 +87,7 @@ async function openCard() {
   const page = await fetchBoard({ zone: defaultZone(locale.value), limit: 1, lang: contentLang(locale.value) }).catch(() => null);
   const card = page?.items[0];
   if (card) void router.push(lp(`/cards/${card.num ?? card.id}`));
-  else void router.push(lp("/"));
+  else void router.push(lp(BOARD_PATH));
 }
 function onNext() {
   if (away.value === "card") return void openCard();

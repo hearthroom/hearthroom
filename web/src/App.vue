@@ -33,6 +33,9 @@ const SkinGiftEntry = defineAsyncComponent(() => import("@/components/skin/SkinG
 const PassEntry = defineAsyncComponent(() => import("@/components/pass/PassEntry.vue"));
 const PassLevelUp = defineAsyncComponent(() => import("@/components/pass/PassLevelUp.vue"));
 import { useLocalePath } from "@/lib/use-locale";
+import { BOARD_PATH } from "@/lib/board-path";
+import { useRootView } from "@/lib/use-root-view";
+import { LANDING_AT_ROOT } from "../../shared/landing-switch";
 import { useReviewer } from "@/lib/review";
 import { useSession } from "@/lib/session";
 import { signedInGuess } from "@/lib/signin-hint";
@@ -107,7 +110,13 @@ const boardEnded = ref(false);
 provide(boardEndKey, boardEnded);
 const boardListEnd = ref(false);
 provide(boardListEndKey, boardListEnd);
-const onBoardPage = computed(() => route.path.replace(/\/+$/, '') === lp('/').replace(/\/+$/, ''));
+// 榜單在哪：分流關著是 `/`；打開後是 `/discover`，以及會員、App 看到的 `/`（lib/root-view.ts）
+const rootShows = useRootView(computed(() => route.query));
+const onBoardPage = computed(() => {
+  const here = route.path.replace(/\/+$/, '');
+  if (here === lp(BOARD_PATH).replace(/\/+$/, '')) return true;
+  return LANDING_AT_ROOT && here === lp('/').replace(/\/+$/, '') && rootShows.value === 'board';
+});
 /** 首頁的簽到提示：身分還在確認時，看起來是登入的（上次登入過，或這次開頁帶著登入 cookie）就先放（手機上它要先留好位置，榜單才不會晚一步被往下推） */
 const likelyMember = computed(() => !!session.me || (!session.ready && signedInGuess()));
 const headerWidth = ref(window.innerWidth);
@@ -290,7 +299,7 @@ const onSearchPage = computed(() => route.path === lp("/search"));
  * 手機的第二排分頁（榜單／對話與收藏／我的卡片／生圖）只在這四頁出現：它是這幾個頂層頁之間的切換，
  * 進到卡片頁、編輯頁這類內頁就不該還掛著（owner 2026-10-11），想回去走返回或品牌鍵，跟桌機一樣。
  */
-const onTabPage = computed(() => [lp("/"), lp("/library"), lp("/mine"), lp("/studio")].map((p) => p.replace(/\/+$/, "")).includes(route.path.replace(/\/+$/, "")));
+const onTabPage = computed(() => onBoardPage.value || [lp("/library"), lp("/mine"), lp("/studio")].map((p) => p.replace(/\/+$/, "")).includes(route.path.replace(/\/+$/, "")));
 watch(() => route.query.q, (v) => { q.value = (v as string) ?? ""; });
 
 function search() {
@@ -324,7 +333,7 @@ onMounted(() => document.addEventListener("keydown", onSlash));
       </RouterLink>
 
       <nav class="nav">
-        <RouterLink :to="lp('/')" class="nav__item" :class="{ 'nav__item--on': route.path === lp('/') }">{{ $t("nav.board") }}</RouterLink>
+        <RouterLink :to="lp(BOARD_PATH)" class="nav__item" :class="{ 'nav__item--on': onBoardPage }">{{ $t("nav.board") }}</RouterLink>
         <RouterLink :to="lp('/library')" data-tour="library" class="nav__item" active-class="nav__item--on">{{ $t("library.title") }}</RouterLink>
         <RouterLink v-if="session.me" :to="lp('/mine')" class="nav__item" active-class="nav__item--on">{{ $t("nav.mine") }}</RouterLink>
         <RouterLink v-if="session.me" :to="lp('/studio')" class="nav__item" active-class="nav__item--on">{{ $t("nav.studio") }}</RouterLink>
@@ -354,7 +363,7 @@ onMounted(() => document.addEventListener("keydown", onSlash));
           <SignalBars :level="1" :down="hereDown" />
         </button>
         <!-- R18 開關只在首頁：它管的是榜單列出什麼，看卡片、寫卡片的時候不該在頁首晃（owner 2026-10-02） -->
-        <AdultToggle v-if="route.path.replace(/\/+$/, '') === lp('/').replace(/\/+$/, '')" />
+        <AdultToggle v-if="onBoardPage" />
         <!-- 頁首放 Discord：玩家要找的是社群，不是程式碼；GitHub 留在頁尾的社群欄（owner 2026-10-17）。
              邀請連結跟頁尾「加入 Discord」同一條，讀不到就不顯示 -->
         <a v-if="discordInvite && !compactHeader" :href="discordInvite" target="_blank" rel="noopener noreferrer" class="gh" data-header-discord :aria-label="$t('community.join')" :title="$t('community.join')">
@@ -376,7 +385,7 @@ onMounted(() => document.addEventListener("keydown", onSlash));
   </header>
 
   <nav v-if="!route.meta.bare && onTabPage" class="mobile-library-nav" :inert="headerOverlays.size > 0" :aria-label="$t('library.navigation')">
-    <RouterLink :to="lp('/')" :aria-current="route.path === lp('/') ? 'page' : undefined">{{ $t('nav.board') }}</RouterLink>
+    <RouterLink :to="lp(BOARD_PATH)" :aria-current="onBoardPage ? 'page' : undefined">{{ $t('nav.board') }}</RouterLink>
     <RouterLink :to="lp('/library')" data-tour="library" :aria-current="route.path === lp('/library') ? 'page' : undefined">{{ $t('library.title') }}</RouterLink>
     <RouterLink :to="lp('/mine')" :aria-current="route.path === lp('/mine') ? 'page' : undefined">{{ $t('nav.mine') }}</RouterLink>
     <RouterLink :to="lp('/studio')" :aria-current="route.path === lp('/studio') ? 'page' : undefined">{{ $t('nav.studio') }}</RouterLink>

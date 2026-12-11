@@ -29,7 +29,7 @@ function route(url: URL): { path: string; type: string } | null {
     "/me/badges": "me", "/me/community": "me", "/me/notifications": "me", "/me/referral": "me",
     "/create": "editor", "/wallet": "wallet", "/checkin": "checkin", "/go/plan": "plan", "/go/topup": "wallet",
     "/resources": "resources", "/settings": "settings", "/developers": "developers", "/download": "download",
-    "/guide": "guide", "/privacy": "privacy", "/updates": "updates", "/campaigns": "campaign", "/login": "login", "/auth/callback": "login",
+    "/guide": "guide", "/about": "about", "/privacy": "privacy", "/updates": "updates", "/campaigns": "campaign", "/login": "login", "/auth/callback": "login",
   };
   return fixed[bare] ? { path: prefix + bare, type: fixed[bare] } : { path: "/404", type: "404" };
 }
@@ -110,6 +110,8 @@ export function gaEvent(event: string, data: EventData, page: string): GaEvent |
     if (event.startsWith("newcomer") && /^[1-7]$/.test(detail)) params.day = Number(detail);
     return make("tutorial_complete", params);
   }
+  // 介紹頁的行動鈕：立即開始／逛卡片／已登入回首頁；where 分 /about 與根網址那份
+  if (event === "landing" && ["start", "browse", "home"].includes(detail)) return make("landing_cta", { action: detail, where: data.subject === "root" ? "root" : "about" });
   if (/^pwa_install_(click|later)$/.test(event)) return make("pwa_install", { outcome: event.slice(12), where: ["card", "play"].includes(page) ? "card" : "site" });
   return null;
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { BOARD_PATH } from "@/lib/board-path";
 /**
  * 新手引導（owner 2026-10-10，照魅魔島）：一頁一頁框出要點的地方，按「下一步」自動跳頁，
  * 從首頁一路帶到入門卡的對話頁。步驟見 lib/coach-tour.ts，誰看得到見 lib/onboarding.ts。
@@ -36,7 +37,7 @@ function persist() {
 /** 現在在哪一頁；卡片頁與對話頁要是入門卡那一張才算。 */
 const page = computed<TourPage | null>(() => {
   const path = route.path.replace(/\/+$/, "");
-  if (path === lp("/").replace(/\/+$/, "")) return "home";
+  if (path === lp(BOARD_PATH).replace(/\/+$/, "")) return "home";
   const card = /\/cards\/(\d+)$/.exec(path)?.[1];
   if (card && Number(card) === tourState.card) return "card";
   const play = /\/play\/(\d+)$/.exec(path)?.[1];

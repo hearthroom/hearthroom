@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { BOARD_PATH } from "@/lib/board-path";
 /**
  * 頁首的聖誕通行證入口：禮物圖示，升了級還沒看就加一顆星星角標。只是角標，對話頁不彈任何東西。
  * 開站與回到首頁時順手同步一次（10 分鐘內同步過就不打），升級提示與角標靠這份結果。
@@ -13,7 +14,7 @@ import { useLocalePath } from "@/lib/use-locale";
 const route = useRoute();
 const session = useSession();
 const { lp } = useLocalePath();
-watch(() => [session.me?.accountNumId, route.path === lp("/")] as const, async ([id, home], before) => {
+watch(() => [session.me?.accountNumId, route.path === lp(BOARD_PATH)] as const, async ([id, home], before) => {
   if (!id || (before && before[0] === id && !home)) return;
   const token = await session.accessToken();
   if (token) await loadPass(token, String(id), false).catch(() => {});

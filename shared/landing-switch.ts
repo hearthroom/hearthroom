@@ -9,3 +9,6 @@
  * owner 看過實站點頭之前不要打開。
  */
 export const LANDING_AT_ROOT = false;
+
+/** 帶著這些參數的 `/` 是在看榜單（排序、類型、分頁、搜尋⋯⋯），分流打開後照樣直達榜單 */
+export const BOARD_QUERY_KEYS = ["sort", "tag", "mode", "offset", "cursor", "zone", "rating", "q", "period"] as const;

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { BOARD_PATH } from "@/lib/board-path";
 import CommunityAvatar from "@/components/CommunityAvatar.vue";
 import CommunityName from "@/components/CommunityName.vue";
 import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from "vue";
@@ -238,7 +239,7 @@ const adultLabel = computed(() => ratingName("R", String(locale.value)));
 
       <ul v-if="tags.length" class="card__tags">
         <li v-for="tag in tags" :key="tag">
-          <RouterLink :to="{ path: lp('/'), query: { tag } }" class="tag">{{ tag }}</RouterLink>
+          <RouterLink :to="{ path: lp(BOARD_PATH), query: { tag } }" class="tag">{{ tag }}</RouterLink>
         </li>
         <li v-if="moreTags" class="tag tag--more">+{{ moreTags }}</li>
       </ul>

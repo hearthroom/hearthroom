@@ -38,6 +38,15 @@ describe("GA4 outbound privacy boundary", () => {
       .toEqual({ name: "checkin_claim", params: { kind: "daily" } });
   });
 
+  it("forwards the landing page actions and names the about page", () => {
+    expect(gaEvent("landing", { detail: "start", subject: "about" }, "about"))
+      .toEqual({ name: "landing_cta", params: { action: "start", where: "about" } });
+    expect(gaEvent("landing", { detail: "browse", subject: "root" }, "board"))
+      .toEqual({ name: "landing_cta", params: { action: "browse", where: "root" } });
+    expect(gaEvent("landing", { detail: "anything-else", subject: "about" }, "about")).toBeNull();
+    expect(gaPage("https://sukisuki.ai/en/about")).toMatchObject({ page_type: "about", page_location: "https://sukisuki.ai/en/about" });
+  });
+
   it("recognizes referral categories without exporting codes and gives UTM precedence", () => {
     expect(gaCampaign("https://sukisuki.ai/cards/123?ref=PRIVATE"))
       .toEqual({ campaign_source: "card_share", campaign_medium: "referral" });

@@ -33,13 +33,27 @@ import { LEGACY_SETTINGS_HASH, isSettingsSection } from "./lib/settings-sections
  * 沒有才看瀏覽器語言；自動偵測結果不寫入 localStorage。
  */
 import BoardPage from "./pages/BoardPage.vue";
+import RootPage from "./pages/RootPage.vue";
+import { LANDING_AT_ROOT } from "../../shared/landing-switch";
 
 const PREFIXED = LOCALE_CODES.filter((c) => c !== SOURCE_LOCALE);
+
+/**
+ * 根網址的路由（shared/landing-switch.ts）。關著時 `/` 就是榜單，跟分流之前一模一樣；
+ * 打開後 `/` 交給 RootPage 依訪客／會員分流，榜單另有 `/discover`。
+ */
+export function rootRoutes(on: boolean): RouteRecordRaw[] {
+  if (!on) return [{ path: "", component: BoardPage, meta: { board: true } }];
+  return [
+    { path: "", component: RootPage, meta: { board: true, root: true } },
+    { path: "discover", component: BoardPage, meta: { board: true } },
+  ];
+}
 
 const pages: RouteRecordRaw[] = [
   // 首頁直接打包進主程式：它是大多數人的第一頁。拆成一包的話，冷開要等主程式跑完才去抓
   // 九個小檔（合計約 15 KB），實測白白多一波 0.57 s（2026-09-26）。
-  { path: "", component: BoardPage, meta: { board: true } },
+  ...rootRoutes(LANDING_AT_ROOT),
   { path: "search", component: () => import("./pages/SearchPage.vue"), meta: { search: true } },
   // 介紹頁預覽（2026-12-11 landing-page）：任何人都能開，伺服器回 noindex，站上沒有入口
   { path: "about", component: () => import("./pages/LandingPage.vue"), meta: { landing: true, petAway: true } },
@@ -387,7 +401,7 @@ router.beforeEach(async (to) => {
 export function surfaceOf(path: string): string {
   if (isPlayHost()) return path.startsWith("/login") || path.startsWith("/auth") ? "login" : "play";
   const bare = "/" + path.replace(/^\/(zh-Hans|en|ja|ko)(?=\/|$)/, "").replace(/^\//, "");
-  if (bare === "/") return "board";
+  if (bare === "/" || bare.startsWith("/discover")) return "board";
   if (bare.startsWith("/search")) return "search";
   if (bare.startsWith("/cards")) return "card";
   if (bare.startsWith("/authors")) return "author";
