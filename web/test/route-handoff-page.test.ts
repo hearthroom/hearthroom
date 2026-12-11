@@ -74,6 +74,26 @@ it("destination: redeems, restores the new sign-in, then returns to the page wit
   unmount();
 });
 
+it("destination: waits for the old session response before redeeming the new session cookie", async () => {
+  at("sukisuki.chat", "/auth/route/complete", "#code=abc&from=1&to=L2NhcmRzLzQy");
+  let finishOldSession!: () => void;
+  session.restore.mockImplementationOnce(() => new Promise<void>((resolve) => { finishOldSession = resolve; }));
+  const fetch = vi.fn(async () => Response.json({ ok: true, returnTo: "/cards/42" }));
+  vi.stubGlobal("fetch", fetch);
+  const { router, unmount } = await mount("/auth/route/complete#code=abc&from=1&to=L2NhcmRzLzQy", "complete");
+  try {
+    expect(session.restore).toHaveBeenCalledOnce();
+    expect(fetch).not.toHaveBeenCalled();
+    finishOldSession();
+    await vi.waitFor(() => expect(router.currentRoute.value.fullPath).toBe("/cards/42"));
+    expect(fetch).toHaveBeenCalledExactlyOnceWith("/v1/auth/route-redeem", expect.anything());
+    expect(session.retryRestore).toHaveBeenCalledOnce();
+  } finally {
+    finishOldSession();
+    unmount();
+  }
+});
+
 it("destination: a refused code stays put with sign-in, back, and continue choices", async () => {
   at("sukisuki.chat", "/auth/route/complete", "#code=abc&from=1&to=L2NhcmRzLzQy");
   vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: "auth_route_invalid" }, { status: 400 })));
