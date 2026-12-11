@@ -775,14 +775,28 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
       // and current registration can differ, and moderation can revive older cards.
       const { earliest, latest } = rankOutageCandidateBounds(board, opts.rankOutageExposure);
       const registeredSource = "cards INDEXED BY idx_cards_provider_zone WHERE provider=? AND zone IN (?, 'all')";
-      const registrationBinds = [DEFAULT_PROVIDER, opts.zone];
+      const extension = opts.dailyRankExtension ?? 0;
+      const ordinaryStart = opts.since - extension;
+      // Two registration ranges that touch or overlap need a single index seek.
+      const separateRanges = ordinaryStart > latest;
+      const startsAtOrdinary = separateRanges || ordinaryStart <= earliest;
+      const registrationStart = startsAtOrdinary ? ordinaryStart : earliest;
+      const earlierRegistrations = separateRanges
+        ? `UNION SELECT id FROM ${registeredSource} AND registered_at>? AND registered_at<?`
+        : "";
       const legacy = opts.nov19OutageExposure || opts.nov20OutageReexposure || opts.nov20PartialReexposureElapsed !== undefined;
       const legacyCandidates = legacy
         ? "UNION SELECT card_id FROM rank_publications WHERE published_at BETWEEN ? AND ?"
         : "";
+      // This branch has only the public scope, zone and window predicates.
+      // At or after since, the ordinary window already passes: compensation is positive.
+      const window = extension >= 0
+        ? [...where.slice(0, -1), `CASE WHEN c.registered_at>=? THEN 1 ELSE ${where.at(-1)} END`]
+        : where;
+      const windowBinds = extension >= 0 ? [binds[0], opts.since, ...binds.slice(1)] : binds;
       return db.prepare(`WITH rank_candidates(id) AS (
-        SELECT id FROM ${registeredSource} AND registered_at>=?
-        UNION SELECT id FROM ${registeredSource} AND registered_at>? AND registered_at<?
+        SELECT id FROM ${registeredSource} AND registered_at${startsAtOrdinary ? ">=" : ">"}?
+        ${earlierRegistrations}
         UNION SELECT card_id FROM rank_publications WHERE published_at>? AND published_at<?
         UNION SELECT c.id FROM moderation_compensation mc CROSS JOIN cards c ON c.provider=mc.provider AND c.source_role_id=mc.source_role_id
           WHERE mc.provider=? AND mc.board=?
@@ -790,13 +804,14 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
       )
       SELECT ${CARD_ID_COLUMN} FROM rank_candidates candidate CROSS JOIN cards c ON c.id=candidate.id
       ${AUTHOR_JOIN}
-      WHERE ${where.join(" AND ")}
+      WHERE ${window.join(" AND ")}
       ORDER BY c.heat DESC, c.talk_num DESC, c.registered_at DESC, c.zone, c.id
       LIMIT ? OFFSET ?`).bind(
-        ...registrationBinds, opts.since - (opts.dailyRankExtension ?? 0),
-        ...registrationBinds, earliest, latest, earliest, latest, DEFAULT_PROVIDER, board,
+        DEFAULT_PROVIDER, opts.zone, registrationStart,
+        ...(separateRanges ? [DEFAULT_PROVIDER, opts.zone, earliest, latest] : []),
+        earliest, latest, DEFAULT_PROVIDER, board,
         ...(legacy ? [NOV_20_OUTAGE_BOARD_SINCE, NOV_20_OUTAGE_START] : []),
-        ...binds, opts.limit + 1, opts.offset,
+        ...windowBinds, opts.limit + 1, opts.offset,
       ).all<T>();
     }
     if (columns === CARD_ID_COLUMN && !opts.anyStatus && opts.sort === "hot" && !search &&
