@@ -16,6 +16,7 @@ import { bearer, identities, makeMember, resetDb, restoreUpstream, role } from "
 import { seal, sign } from "../src/community/crypto";
 import { cravingKey, localDay } from "../shared/suki-care";
 import { tagNamesFor } from "../shared/tag-catalog";
+import { bindOwnedHistory } from "../src/owned-history";
 
 type QueryRecord = { sql: string; reads: number; writes: number; rows: number; plan: string[] };
 
@@ -874,5 +875,32 @@ describe("D1 read optimization (Batch 2)", () => {
       console.log("TAG_COUNTS_SCANS", query, cardsScans.map((q) => ({ reads: q.reads, sql: q.sql.slice(0, 60) })));
       expect(cardsScans).toHaveLength(1);
     }
+  });
+});
+
+describe("owned history lineage reads", () => {
+  beforeEach(resetDb);
+
+  it("avoids walking the work catalog for a migrated pointer and still rejects ambiguous lineage", async () => {
+    await env.DB.batch([
+      env.DB.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<600)
+        INSERT INTO works(id,member_id,source_provider,source_role_id,created_at)
+        SELECT 'work-'||n,'owner','arkolink','source-'||n,1 FROM seq`),
+      env.DB.prepare(`INSERT INTO hosting_versions(version_id,work_id,member_id,operation_id,source_role_id,provider,hosted_revision_id,state,created_at)
+        SELECT 'version-'||id,id,member_id,'op-'||id,source_role_id,source_provider,'legacy-'||id,'pending',1 FROM works`),
+    ]);
+    const tracked = instrumentReadsWrites(env.DB, true);
+    const bindings = { ...env, DB: tracked.db };
+    const migrated = { conversationId: "saved-conversation", roleId: "source-1", canGenerate: true };
+    // Old pending versions can identify a work even when no replica or approved card exists.
+    expect(await bindOwnedHistory(bindings, "legacy-work-1", migrated.conversationId, migrated)).toEqual(migrated);
+    expect(await bindOwnedHistory(bindings, "absent-role", migrated.conversationId, migrated)).toBeNull();
+
+    await env.DB.prepare(`INSERT INTO cards(id,provider,source_role_id,author_num_id,registered_at,last_synced_at,approved_hosted_role_id)
+      VALUES(100501,'arkolink','source-2',11,1,1,'legacy-work-1')`).run();
+    expect(await bindOwnedHistory(bindings, "legacy-work-1", migrated.conversationId, migrated)).toBeNull();
+    const lookups = tracked.log.filter(query => query.sql.includes("WITH identities(work_id)"));
+    expect(lookups).toHaveLength(6);
+    expect(Math.max(...lookups.map(query => query.reads))).toBeLessThan(650);
   });
 });

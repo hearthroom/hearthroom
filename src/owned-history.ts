@@ -21,15 +21,17 @@ export const ownedHistory={read};
 
 /** Union every trusted lineage mapping; contradictory identities fail closed. */
 async function workIdentity(env:Env,roleId:string):Promise<string|null>{
+ // Match the role at each mapping source before checking its work.
+ // Starting from works would traverse the entire provider's catalog for these two branches.
  const rows=await env.DB.prepare(`WITH identities(work_id) AS (
   SELECT id FROM works WHERE source_provider='${DEFAULT_PROVIDER}' AND source_role_id=?
   UNION SELECT v.work_id FROM hosting_replicas r JOIN hosting_versions v ON v.version_id=r.version_id
    JOIN works w ON w.id=v.work_id WHERE r.provider='${DEFAULT_PROVIDER}' AND r.hosted_revision_id=? AND w.source_provider='${DEFAULT_PROVIDER}'
-  UNION SELECT v.work_id FROM hosting_versions v JOIN works w ON w.id=v.work_id
+  UNION SELECT v.work_id FROM hosting_versions v CROSS JOIN works w ON w.id=v.work_id
    WHERE v.provider='${DEFAULT_PROVIDER}' AND v.hosted_revision_id=? AND w.source_provider='${DEFAULT_PROVIDER}'
   UNION SELECT p.work_id FROM work_copies p JOIN works w ON w.id=p.work_id
    WHERE p.provider='${DEFAULT_PROVIDER}' AND p.role_id=? AND w.source_provider='${DEFAULT_PROVIDER}'
-  UNION SELECT w.id FROM cards c JOIN works w ON w.source_provider=c.provider AND w.source_role_id=c.source_role_id
+  UNION SELECT w.id FROM cards c CROSS JOIN works w ON w.source_provider=c.provider AND w.source_role_id=c.source_role_id
    WHERE c.provider='${DEFAULT_PROVIDER}' AND c.approved_hosted_role_id=?
  ) SELECT DISTINCT work_id FROM identities WHERE work_id IS NOT NULL LIMIT 2`)
  .bind(roleId,roleId,roleId,roleId,roleId).all<{work_id:string}>();
