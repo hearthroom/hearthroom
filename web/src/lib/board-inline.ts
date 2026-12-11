@@ -48,7 +48,8 @@ export function takeInlineCounts(zone: string): InlineCounts | null {
 
 /** 首頁 HTML 說這次開頁帶著登入 cookie；可以讀很多次（不是取走） */
 export function inlineSession(): boolean {
-  return read()?.session === true;
+  // 讀榜超時時伺服器回純殼、沒有 board-inline，登入 cookie 的記號改寫在 <html data-session>（src/index.ts）
+  return read()?.session === true || (typeof document !== "undefined" && document.documentElement.dataset.session === "1");
 }
 
 /** 測試用：模擬新開一頁 */

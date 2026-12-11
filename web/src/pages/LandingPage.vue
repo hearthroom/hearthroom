@@ -416,7 +416,7 @@ onBeforeUnmount(() => {
   .hero__tagline { order: 3; margin: 4px 0 0; font-size: 18px; font-weight: 600; color: var(--lp-ink); }
   .hero__half--play .hero__cta { order: 4; }
   .hero__mline {
-    display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 20px; padding: 14px 0 4px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 20px; padding: 14px 0 24px;
     border-top: 1px solid var(--lp-line); color: var(--lp-ink);
   }
   .hero__mline span { font: 600 15px/1.4 var(--lp-serif); }

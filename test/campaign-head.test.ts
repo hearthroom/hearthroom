@@ -163,7 +163,8 @@ describe("帶推薦碼的首頁分享預覽（專屬連結）", () => {
     for (const path of ["/", "/?ref=x"]) {
       const { text } = await get(path, "zh-CN", PRIMARY_HOST);
       expect(text, path).not.toContain("朋友邀你");
-      expect(text, path).toContain('<html lang="zh-Hant">');
+      // 根網址的訪客版會在 <html> 多帶介紹頁記號（data-landing），只看語言
+      expect(text, path).toMatch(/<html lang="zh-Hant"[ >]/);
     }
   });
 });

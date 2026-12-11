@@ -255,9 +255,9 @@ const cell = (c: number, r: number) => ({ "--c": c, "--r": r });
   .hud { left: 16px; right: 16px; width: auto; bottom: 20px; }
   .stat { top: 66px; left: 12px; right: 12px; gap: 6px; } .glass-row > span { padding: 4px 10px; font-size: 12px; } .stat b { font-size: 15px; margin-right: 4px; }
   /* 窄螢幕的年表改直向（UI/UX 12/11）：01→100 由上到下，左側一條細線加圓點，年代與一句說明各佔一行、說明最多兩行 */
-  .hist { top: 150px; left: 12px; right: 12px; width: auto; transform: none; flex-direction: column; gap: 8px; padding-left: 22px; }
+  .hist { top: 150px; left: 12px; right: 12px; width: auto; transform: none; flex-direction: column; gap: 12px; padding-left: 22px; }
   .hist__line { left: 5px; right: auto; top: 8px; bottom: 8px; width: 2px; height: auto; background: linear-gradient(var(--lp-coral), rgba(224, 71, 106, .2)); transform-origin: top; transform: scaleY(var(--hl, 0)); }
-  .hist__node { align-items: flex-start; gap: 3px; width: auto; }
+  .hist__node { align-items: flex-start; gap: 6px; width: auto; }
   .hist__node u { position: absolute; left: -22px; top: 5px; width: 10px; height: 10px; }
   .hist__node b { font-size: 12px; }
   .hist__node span { font-size: 12px; text-align: left; border-radius: 10px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }

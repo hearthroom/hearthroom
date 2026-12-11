@@ -182,9 +182,10 @@ it('does not expose restricted card details to sharing crawlers',async()=>{
 
 
 it.each([
-  ['/', '綺夢社・AI寢物語', 'zh-Hant', 'zh_TW', `https://${PRIMARY_HOST}/`],
-  ['/zh-Hans/', '绮梦社・AI寝物语', 'zh-Hans', 'zh_CN', `https://${PRIMARY_HOST}/zh-Hans`],
-  ['/en/', 'SukiSuki · Character Board', 'en', 'en_US', `https://${PRIMARY_HOST}/en`],
+  // 根網址打開介紹頁後（shared/landing-switch.ts），訪客的 `/` 是介紹頁（test/landing-seo.test.ts），榜單首頁的 <head> 在 /discover
+  ['/discover', '綺夢社・AI寢物語', 'zh-Hant', 'zh_TW', `https://${PRIMARY_HOST}/discover`],
+  ['/zh-Hans/discover/', '绮梦社・AI寝物语', 'zh-Hans', 'zh_CN', `https://${PRIMARY_HOST}/zh-Hans/discover`],
+  ['/en/discover', 'SukiSuki · Character Board', 'en', 'en_US', `https://${PRIMARY_HOST}/en/discover`],
   ['/ja?sort=hot', 'SukiSuki · キャラクターカード ランキング', 'ja', 'ja_JP', `https://${PRIMARY_HOST}/ja`],
 ])('首頁的 <head> 帶著各語言的站名與副標，不跑 JS 的爬蟲也看得到：%s', async (path, title, lang, locale, canonical) => {
   const response = await SELF.fetch(`https://${PRIMARY_HOST}${path}`, { headers: { 'User-Agent': 'bingbot' } });

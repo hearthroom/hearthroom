@@ -206,6 +206,9 @@ describe("root split on the server", () => {
       expect((await get(path, cookie)).html, path).not.toContain('id="ssr-landing"');
     }
     expect((await get("/en/discover")).html).toContain('<link rel="canonical" href="https://sukisuki.ai/en/discover">');
+    // 帶登入 cookie 的榜單 HTML 在 <html> 上留記號：讀榜超時回純殼時，前端也不會先閃介紹頁
+    expect((await get("/", "__Host-hr-session=s")).html).toMatch(/<html[^>]*data-session="1"/);
+    expect(visitor.html).not.toMatch(/data-session=/);
     expect(await sitemapXml(env.DB, Date.now())).toContain("<loc>https://sukisuki.ai/discover</loc>");
   });
 

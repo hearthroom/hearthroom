@@ -3570,7 +3570,10 @@ app.get("*", async (c) => {
       return res;
     }
     // 首頁的標題與分享預覽在這裡就寫進 <head>：不跑 JS 的爬蟲與連結預覽只看得到這份（src/head.ts）。
-    const meta = invite ? inviteMeta(locale as Parameters<typeof inviteMeta>[0], home) : homeMeta(locale, canonical);
+    const baseMeta = invite ? inviteMeta(locale as Parameters<typeof inviteMeta>[0], home) : homeMeta(locale, canonical);
+    // 這次開頁帶著登入 cookie：寫在 <html> 上，讀榜超時回純殼時前端也知道先排榜單，不先閃介紹頁（新裝置還沒有本機登入紀錄時）
+    const signedIn = (c.req.header("Cookie") ?? "").includes("__Host-hr-session=");
+    const meta = signedIn ? { ...baseMeta, htmlData: { session: "1" } } : baseMeta;
     const page = filtered ? null : await landingPage(c, url, locale);
     note(c, { event: "page_html", refHost: refHostOf(c.req.header("Referer"), url.host), detail: page ? "landing" : "page" });
     const vary = (r: Response) => { if (invite) r.headers.append("Vary", "Accept-Language"); return r; };
