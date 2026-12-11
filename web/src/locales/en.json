@@ -6854,6 +6854,7 @@
   "cardReports.unavailable": "This card can’t be reported right now.",
   "cardReports.rateLimited": "Too many reports were sent in a short time. Try again later. The details are still in the form.",
   "cardReports.failed": "The report didn’t go through. The details are still in the form.",
+  "cardReports.unconfirmed": "Couldn't confirm the result. Try again",
   "cardReports.resend": "Try sending again",
   "cardReports.checking": "Checking whether the report was received.",
   "cardReports.legacyGuide": "To report a specific card, open its page and select “Report a card”.",

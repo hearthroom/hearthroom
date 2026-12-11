@@ -1,6 +1,6 @@
 import { upstream } from "../src/upstream";
 import { env, SELF } from "cloudflare:test";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { approveFixtureResponse } from "./hosted-fixture";
 import { bearer, identities, makeAgent, makeReviewer, ratingBody, resetDb, restoreUpstream, rolesOnMainSite } from "./helpers";
 
@@ -39,8 +39,14 @@ it("enforces player admission, cover reasons, and duplicates per reason and publ
   expect((await report("tags", "author")).status).toBe(403);
   expect((await report("cover")).status).toBe(400);
   const op = crypto.randomUUID();
-  expect((await report("tags", "player", op)).status).toBe(201);
-  expect((await report("tags", "player", op)).status).toBe(200);
+  const first = await report("tags", "player", op);
+  expect(first.status).toBe(201);
+  const receipt = await first.json() as { id: string };
+  const replay = await report("tags", "player", op);
+  expect(replay.status).toBe(200);
+  expect(await replay.json()).toMatchObject({ id: receipt.id, replay: true });
+  expect(await env.DB.prepare("SELECT COUNT(*) AS count FROM card_reports WHERE card_id=?").bind(cardId).first())
+    .toEqual({ count: 1 });
   expect((await report("tags")).status).toBe(409);
   expect((await report("rating")).status).toBe(201);
   const mine = await (await request("/v1/me/card-reports", "player")).text();
@@ -126,6 +132,37 @@ it("queues one priority reminder per open group and retries unsuccessful deliver
   await deliverCardReportAlerts(env.DB, "https://discord.com/api/webhooks/123/test-key", now + 900_000, send);
   expect(sent).toHaveLength(2);
   expect(sent.every(message => message.includes("review/cards") && !message.includes("Private evidence"))).toBe(true);
+});
+
+it("keeps a priority reminder queued when the Discord request times out", async () => {
+  expect((await report("minor")).status).toBe(201);
+  const { deliverCardReportAlerts } = await import("../src/card-report-alerts");
+  const now = Date.now();
+  const deadline = new AbortController();
+  const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+  const send = vi.fn(async (_url: string, init: RequestInit) => {
+    if (send.mock.calls.length > 1) return new Response(null, { status: 204 });
+    expect(init.signal).toBe(deadline.signal);
+    return new Promise<Response>((_, reject) => {
+      deadline.signal.addEventListener("abort", () => reject(deadline.signal.reason), { once: true });
+      deadline.abort(new DOMException("Discord request timed out", "TimeoutError"));
+    });
+  });
+  const delivery = (time: number) => deliverCardReportAlerts(env.DB, "https://discord.com/api/webhooks/123/test-key", time, send);
+  const queued = () => env.DB.prepare("SELECT sent_at, next_at FROM card_report_alerts").first();
+  try {
+    await delivery(now);
+    expect(timeout).toHaveBeenCalledWith(8000);
+    expect(deadline.signal.aborted).toBe(true);
+    expect(await queued()).toEqual({ sent_at: null, next_at: now + 600_000 });
+    await delivery(now + 599_999);
+    expect(send).toHaveBeenCalledTimes(1);
+    await delivery(now + 600_000);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(await queued()).toMatchObject({ sent_at: now + 600_000 });
+  } finally {
+    timeout.mockRestore();
+  }
 });
 
 it("requires a fresh revision if another report arrives after the reviewer saw the case", async () => {

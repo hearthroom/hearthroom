@@ -33,6 +33,8 @@ const returnTo = computed(() => ({
 const path = computed(() => props.groupId ? `${REPORT_QUEUE_API}/${encodeURIComponent(props.groupId)}` : `${REPORT_QUEUE_API}/by-card/${encodeURIComponent(props.cardId)}`);
 const actionList = computed(() => detail.value?.actions ?? []);
 let generation = 0;
+// The confirmation restores focus to its opener, which must stay enabled until the request starts.
+let confirming = false;
 let operation: { signature: string; id: string } | null = null;
 
 async function token() {
@@ -81,9 +83,9 @@ async function claim() {
 
 async function close() {
   const group = detail.value;
-  if (!group?.mine || group.closedAt || !outcome.value || !internal.value.trim() || busy.value || loading.value) return;
+  if (!group?.mine || group.closedAt || !outcome.value || !internal.value.trim() || confirming || busy.value || loading.value) return;
   const run = generation;
-  busy.value = true;
+  confirming = true;
   error.value = "";
   try {
     const confirmed = await confirmDialog({
@@ -94,6 +96,7 @@ async function close() {
       danger: true, dangerAppearance: "subdued",
     });
     if (!confirmed || run !== generation) return;
+    busy.value = true;
     const body = { revision: group.revision, result: outcome.value, note: internal.value.trim(), message: message.value.trim() };
     const signature = JSON.stringify([group.id, body]);
     if (operation?.signature !== signature) operation = { signature, id: crypto.randomUUID() };
@@ -103,7 +106,10 @@ async function close() {
     await router.push(returnTo.value);
   } catch (err) {
     if (run === generation) error.value = t(reportErrorKey(err, "closeFailed"));
-  } finally { busy.value = false; }
+  } finally {
+    confirming = false;
+    busy.value = false;
+  }
 }
 </script>
 

@@ -6854,6 +6854,7 @@
   "cardReports.unavailable": "지금은 이 카드를 신고할 수 없어요.",
   "cardReports.rateLimited": "짧은 시간에 제출할 수 있는 신고 횟수를 모두 사용했어요. 잠시 후 다시 시도할 수 있어요. 작성한 설명은 남아 있어요.",
   "cardReports.failed": "신고가 제출되지 않았어요. 작성한 설명은 남아 있어요.",
+  "cardReports.unconfirmed": "결과를 확인하지 못했습니다. 다시 시도해 주세요",
   "cardReports.resend": "다시 제출",
   "cardReports.checking": "신고가 접수됐는지 확인 중이에요.",
   "cardReports.legacyGuide": "카드 페이지의 ‘카드 신고’에서 해당 카드의 문제를 알릴 수 있어요.",

@@ -187,7 +187,11 @@ async function submit() {
     await nextTick();
     document.querySelector<HTMLElement>('[data-testid="card-report-receipt-action"]')?.focus();
   } catch (err) {
-    if (key === generation) error.value = t(reportErrorKey(err));
+    if (key === generation) {
+      error.value = t(err instanceof DOMException && err.name === "TimeoutError"
+        ? "cardReports.unconfirmed"
+        : reportErrorKey(err));
+    }
   } finally { busy.value = false; }
 }
 function close() { if (!busy.value) { dialog.value = false; chooser.value = false; } }

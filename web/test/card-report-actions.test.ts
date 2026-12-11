@@ -1,0 +1,177 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createApp, h, nextTick, type App, type Component } from "vue";
+import { createMemoryHistory, createRouter } from "vue-router";
+import CardReportCase from "../src/components/CardReportCase.vue";
+import CardReportControl from "../src/components/CardReportControl.vue";
+import ConfirmDialog from "../src/components/ConfirmDialog.vue";
+import { ApiError } from "../src/lib/api";
+import { settleConfirm } from "../src/lib/confirm";
+import { i18n } from "../src/lib/i18n";
+
+const { request } = vi.hoisted(() => ({ request: vi.fn() }));
+vi.mock("../src/lib/community", async (original) => ({
+  ...await original<object>(),
+  communityRequest: request,
+}));
+vi.mock("../src/lib/session", () => ({
+  useSession: () => ({ me: { accountNumId: 2 }, ready: true, accessToken: async () => "test-session" }),
+}));
+
+let app: App | undefined;
+let host: HTMLElement | undefined;
+const reportCase = {
+  id: "group", cardId: 123, names: { zh: "測試卡" }, revision: 1,
+  count: 1, players: 1, assigned: true, mine: true, assignee: "Reviewer",
+  dueAt: 1_700_000_000_000, closedAt: null, actions: [], reports: [],
+};
+
+async function mount(component: Component, props: Record<string, unknown>) {
+  host = document.body.appendChild(document.createElement("div"));
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: "/:pathMatch(.*)*", component: { render: () => null } }],
+  });
+  await router.push("/review/cards");
+  app = createApp({ render: () => [h(component, props), h(ConfirmDialog)] });
+  app.use(i18n).use(router).mount(host);
+  return router;
+}
+
+function get<T extends HTMLElement>(selector: string): T {
+  const element = document.querySelector<T>(selector);
+  if (!element) throw new Error(`Missing ${selector}`);
+  return element;
+}
+
+function fill(selector: string, text: string) {
+  const field = get<HTMLTextAreaElement>(selector);
+  field.value = text;
+  field.dispatchEvent(new Event("input"));
+  return field;
+}
+
+const closeSelector = ".report-case button[type=submit]";
+const casePath = "/moderation/card-reports/group";
+const closeCalls = () => request.mock.calls.filter(([path]) => path === casePath + "/close");
+
+async function fillCase() {
+  await vi.waitFor(() => expect(document.querySelector(closeSelector)).not.toBeNull());
+  get<HTMLInputElement>("input[value=upheld]").click();
+  fill(".report-case textarea[required]", "Checked this sample.");
+  await nextTick();
+  return get<HTMLButtonElement>(closeSelector);
+}
+
+afterEach(() => {
+  settleConfirm(false);
+  app?.unmount();
+  host?.remove();
+  request.mockReset();
+  vi.restoreAllMocks();
+});
+
+describe("card report confirmation and retry", () => {
+  it.each(["Escape", "return button"])("restores the close button after %s", async (dismissWith) => {
+    request.mockResolvedValue(reportCase);
+    await mount(CardReportCase, { cardId: "123", groupId: "group" });
+    const close = await fillCase();
+    close.focus();
+    close.click();
+    await vi.waitFor(() => expect(document.activeElement).toBe(get("[data-cancel]")));
+    expect(close.disabled).toBe(false);
+    const dialog = get("[role=alertdialog]");
+    get("form.report-case").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    await nextTick();
+    expect(get("[role=alertdialog]")).toBe(dialog);
+    expect(document.activeElement).toBe(get("[data-cancel]"));
+    if (dismissWith === "Escape") document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    else get("[data-cancel]").click();
+    await vi.waitFor(() => expect(document.activeElement).toBe(close));
+    expect(closeCalls()).toHaveLength(0);
+    expect(get<HTMLTextAreaElement>(".report-case textarea[required]").value).toBe("Checked this sample.");
+  });
+
+  it("unlocks a rejected closure, reloads its revision and confirms again", async () => {
+    let rejectClose!: (error: Error) => void;
+    const pendingClose = new Promise<never>((_, reject) => { rejectClose = reject; });
+    let current = reportCase;
+    request.mockImplementation((path: string, _token: string, method?: string) => {
+      if (method !== "POST") return Promise.resolve(current);
+      if (path !== casePath + "/close") throw new Error(`Unexpected POST ${path}`);
+      if (closeCalls().length === 1) return pendingClose;
+      return Promise.resolve({ ...current, closedAt: 1_700_000_000_001 });
+    });
+    const router = await mount(CardReportCase, { cardId: "123", groupId: "group" });
+    const close = await fillCase();
+    close.click();
+    await vi.waitFor(() => expect(document.querySelector("[data-confirm]")).not.toBeNull());
+    get("[data-confirm]").click();
+    await vi.waitFor(() => expect(closeCalls()).toHaveLength(1));
+    await vi.waitFor(() => expect(close.disabled).toBe(true));
+    get("form.report-case").dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    expect(closeCalls()).toHaveLength(1);
+    expect(closeCalls()[0][3]).toMatchObject({ revision: 1, note: "Checked this sample." });
+
+    current = { ...reportCase, revision: 2, count: 2, players: 2 };
+    rejectClose(new ApiError(409, "", "card_report_close_conflict"));
+    await vi.waitFor(() => expect(close.disabled).toBe(false));
+    expect(get("[role=alert]").textContent).toContain(i18n.global.t("cardReports.closeConflict"));
+    get("[role=alert] button").click();
+    await vi.waitFor(() => expect(get(".report-context").textContent).toContain(i18n.global.t("cardReports.context", { count: 2 }, 2)));
+    await vi.waitFor(() => expect(close.disabled).toBe(false));
+    expect(get<HTMLTextAreaElement>(".report-case textarea[required]").value).toBe("Checked this sample.");
+    close.click();
+    await vi.waitFor(() => expect(document.querySelector("[data-confirm]")).not.toBeNull());
+    get("[data-confirm]").click();
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe("/review/card-reports"));
+    expect(closeCalls()).toHaveLength(2);
+    expect(closeCalls()[1][3]).toMatchObject({ revision: 2, note: "Checked this sample." });
+    expect(closeCalls()[1][3].operationId).not.toBe(closeCalls()[0][3].operationId);
+  });
+
+  it("blocks a second submit while waiting and reuses the operation after a response deadline", async () => {
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValueOnce(deadline.signal);
+    const sends = () => request.mock.calls.filter(([, , method]) => method === "POST");
+    request.mockImplementation((_path: string, _token: string, method?: string, _body?: unknown, signal?: AbortSignal) => {
+      if (method !== "POST") return Promise.resolve({ reasons: ["tags"], reported: [], versionToken: "version" });
+      if (sends().length === 1) return new Promise<never>((_, reject) => {
+        signal?.addEventListener("abort", () => reject(signal.reason), { once: true });
+      });
+      return Promise.resolve({ id: "receipt", createdAt: 1_700_000_000_000, reason: "tags" });
+    });
+    await mount(CardReportControl, { cardId: "123" });
+    const entry = "[data-testid=card-report-entry]";
+    await vi.waitFor(() => expect(document.querySelector(entry)).not.toBeNull());
+    get(entry).click();
+    await vi.waitFor(() => expect(document.querySelector("#card-report-reason")).not.toBeNull());
+    const chooser = get<HTMLButtonElement>("#card-report-reason");
+    await vi.waitFor(() => expect(chooser.disabled).toBe(false));
+    chooser.click();
+    await nextTick();
+    get("[role=option]").click();
+    const note = fill("#card-report-note", "Please check the tags.");
+    const form = get("form.card-report-form");
+    const submit = get<HTMLButtonElement>("form.card-report-form button[type=submit]");
+    await nextTick();
+    submit.click();
+    await vi.waitFor(() => expect(sends()).toHaveLength(1));
+    expect(timeout).toHaveBeenCalledWith(8000);
+    expect(sends()[0][4]).toBe(deadline.signal);
+    expect(submit.disabled).toBe(true);
+    expect(note.disabled).toBe(true);
+    expect(chooser.disabled).toBe(true);
+    expect(submit.textContent).toContain(i18n.global.t("cardReports.sending"));
+    form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
+    expect(sends()).toHaveLength(1);
+
+    deadline.abort(new DOMException("No response", "TimeoutError"));
+    await vi.waitFor(() => expect(submit.disabled).toBe(false));
+    expect(note.value).toBe("Please check the tags.");
+    expect(form.querySelector("[role=alert]")?.textContent).toContain(i18n.global.t("cardReports.unconfirmed"));
+    submit.click();
+    await vi.waitFor(() => expect(document.querySelector("[data-testid=card-report-receipt-action]")).not.toBeNull());
+    expect(sends()).toHaveLength(2);
+    expect(sends()[1][3]).toEqual(sends()[0][3]);
+  });
+});

@@ -39,7 +39,7 @@ export function reportTarget(card: CommunityCard | null | undefined) {
 export const reportOptions = (cardId: string, token?: string | null) =>
   communityRequest<ReportOptions>(`/cards/${encodeURIComponent(cardId)}/reports`, token);
 export const sendCardReport = (cardId: string, token: string, body: { reason: CardReportReason; note: string; versionToken: string; operationId: string }) =>
-  communityRequest<ReportReceipt>(`/cards/${encodeURIComponent(cardId)}/reports`, token, "POST", body);
+  communityRequest<ReportReceipt>(`/cards/${encodeURIComponent(cardId)}/reports`, token, "POST", body, AbortSignal.timeout(8000));
 
 export function reportErrorKey(error: unknown, fallback = "failed") {
   if (!(error instanceof ApiError)) return "cardReports." + fallback;

@@ -6854,6 +6854,7 @@
   "cardReports.unavailable": "このカードは現在通報できません。",
   "cardReports.rateLimited": "短時間の通報回数が上限に達しました。時間をおいて再試行できます。入力内容はフォームに残っています。",
   "cardReports.failed": "通報を送信できませんでした。入力内容はフォームに残っています。",
+  "cardReports.unconfirmed": "結果を確認できませんでした。もう一度お試しください",
   "cardReports.resend": "もう一度送信",
   "cardReports.checking": "通報を受け付けたか確認しています。",
   "cardReports.legacyGuide": "カードの問題は、そのカードのページにある「カードを通報」から送信できます。",

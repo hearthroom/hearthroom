@@ -6854,6 +6854,7 @@
   "cardReports.unavailable": "这张卡片暂时无法投诉。",
   "cardReports.rateLimited": "近期提交的投诉次数已达上限，稍后可以再试。填写的说明还在。",
   "cardReports.failed": "投诉未提交，填写的说明还在。",
+  "cardReports.unconfirmed": "暂时无法确认结果，请再试一次",
   "cardReports.resend": "重新提交",
   "cardReports.checking": "正在确认是否收到投诉。",
   "cardReports.legacyGuide": "投诉某张卡片，可前往该卡片页面选择“卡片投诉”。",

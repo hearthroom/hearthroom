@@ -6854,6 +6854,7 @@
   "cardReports.unavailable": "這張卡目前無法投訴。",
   "cardReports.rateLimited": "這段時間的投訴次數已達上限，稍後可再試。填好的說明還在。",
   "cardReports.failed": "這次沒有送出，填好的說明還在。",
+  "cardReports.unconfirmed": "暫時無法確認結果，請再試一次",
   "cardReports.resend": "再送一次",
   "cardReports.checking": "投訴收件狀態確認中。",
   "cardReports.legacyGuide": "卡片問題可從該卡片頁的「卡片投訴」送出。",
