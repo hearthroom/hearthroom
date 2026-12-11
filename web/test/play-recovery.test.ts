@@ -23,14 +23,15 @@ vi.mock('../src/lib/play-share',()=>({resolveShareToken:async()=>null,setPlaySha
 
 let app:ReturnType<typeof createApp>|undefined,root:HTMLElement;
 const settle=async()=>{for(let i=0;i<12;i++)await new Promise(r=>setTimeout(r,0));await nextTick();};
-async function mount(path='/play/490001',signedIn=true){
+async function mount(path='/play/490001',signedIn=true,accountNumId=11){
  const pinia=createPinia();setActivePinia(pinia);const session=useSession();session.ready=true;
- if(signedIn){session.me={accountNumId:11,nickName:'Fixture author',avatar:''};session.profile={identities:[]} as never;session.token={accessToken:'fixture-token',expiresAt:Date.now()+3600000} as never;}
+ if(signedIn){session.me={accountNumId,nickName:'Fixture author',avatar:''};session.profile={identities:[]} as never;session.token={accessToken:'fixture-token',expiresAt:Date.now()+3600000} as never;}
  const router=createRouter({history:createMemoryHistory(),routes:[{path:'/play/:roleId',component:PlayPage},{path:'/:roleId/',component:PlayPage},{path:'/login',component:{template:'<div />'}}]});
  await router.push(path);root=document.createElement('div');document.body.append(root);app=createApp(PlayPage).use(pinia).use(i18n).use(router);app.mount(root);await settle();return router;
 }
 const trial=()=>root.querySelector<HTMLAnchorElement>('a[href*="mode=source"]');
 beforeEach(()=>{
+ window.history.replaceState(null, '');
  setProvider('arkolink');mocks.playApp=false;mocks.managed=false;
  mocks.card.mockReset().mockResolvedValue({id:'490001',num:490001,roleId:'fixture-source',provider:'arkolink',author:{accountNumId:11},status:'unshared'});
  mocks.platforms.mockReset().mockRejectedValue({status:404,code:'card not found'});
@@ -38,6 +39,35 @@ beforeEach(()=>{
  mocks.stage.mockReset().mockResolvedValue({template:'<div class="fixture-player">Player</div>'});
 });
 afterEach(()=>{app?.unmount();app=undefined;root?.remove();vi.restoreAllMocks();});
+it.each([
+ { variant: 'the same account and an eligible save', accountNumId: 11, deleted: false, expected: 'draft-save' },
+ { variant: 'the same account after the save was removed', accountNumId: 11, deleted: true, expected: '' },
+ { variant: 'another account', accountNumId: 12, deleted: false, expected: '' },
+])('restores an explicit plain-page selection for $variant', async ({ accountNumId, deleted, expected }) => {
+ mocks.owned.mockReset();
+ if (deleted) mocks.owned.mockRejectedValue(Object.assign(new Error('missing save'), { status: 404 }));
+ else mocks.owned.mockResolvedValue({ conversationId: 'draft-save', roleId: 'fixture-draft', canGenerate: true });
+ mocks.platforms.mockResolvedValue([{provider:'arkolink',roleId:'fixture-public',playable:true}]);
+ mocks.stage.mockResolvedValue({
+  emits: ['archive-changed', 'archive-deleted'],
+  props: ['resumeConversationId', 'roleId'],
+  template: `<button class="fixture-change" :data-resume="resumeConversationId || ''" :data-role="roleId"
+    @click="$emit('archive-changed', { previousId: 'public-save', conversationId: 'draft-save' })">Change</button>`,
+ });
+ const path = '/play/490001?provider=arkolink';
+ const router = await mount(path);
+ root.querySelector<HTMLButtonElement>('.fixture-change')!.click();
+ await settle();
+ expect(router.currentRoute.value.fullPath).toBe(path);
+ expect(mocks.stage).toHaveBeenCalledTimes(1);
+ app?.unmount();
+ root.remove();
+ await mount(path, true, accountNumId);
+ expect(root.querySelector('.fixture-change')?.getAttribute('data-resume')).toBe(expected);
+ expect(root.querySelector('.fixture-change')?.getAttribute('data-role')).toBe('fixture-public');
+ expect(mocks.owned).toHaveBeenCalledTimes(accountNumId === 11 ? 1 : 0);
+ if (accountNumId === 11) expect(mocks.owned).toHaveBeenCalledWith('arkolink', 'draft-save', 'fixture-token', true);
+});
 
 it('offers an explicit draft entrance only after backend ownership verification; strips share/install',async()=>{
  const router=await mount('/play/490001?share=context&install=1#scene');

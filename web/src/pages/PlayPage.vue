@@ -26,6 +26,7 @@ import { contentLang, pageTitle } from "@/lib/i18n";
 import { track } from "@/lib/track";
 import { fetchMeAt } from "@/lib/api";
 import { PlayConversationNotFound, resolvePlayCard } from "@/lib/play-card";
+import { fetchOwnedHistory } from "@/lib/owned-history";
 import { authorPlaytest } from "@/lib/play-recovery";
 import { loginPath } from "@/lib/login-return";
 import { isManagedAuth } from "@/lib/managed-auth";
@@ -196,7 +197,7 @@ async function adopt(resolved: Awaited<ReturnType<typeof resolvePlayCard>>, prov
  * 分享連結與「誰打得開」照給。登入者的推薦碼跟舞台一起載，通常在殼握手前就到了。
  */
 async function adoptShare(resolved: Awaited<ReturnType<typeof resolvePlayCard>>, stale: () => boolean, play: { provider: ReturnType<typeof playProvider>; token: () => Promise<string | null> }) {
-  const fresh = typeof route.query.review !== "string" && typeof route.query.resume !== "string";
+  const fresh = typeof route.query.review !== "string" && typeof route.query.resume !== "string" && !resolved.resumeConversationId;
   let raw = fresh && typeof route.query.share === "string" ? route.query.share : null;
   const enabled = resolved.card?.shareContext === true;
   // 平台短碼（分享回流）：先解回情境碼再掛舞台，卡片腳本一跑就讀得到；解不開就當沒有。
@@ -229,6 +230,36 @@ function startShareRef(profileReady: Promise<unknown>) {
 let generation = 0;
 let canonicalNavigation = "";
 let pendingDeletedResume = "";
+
+function rememberedArchive(provider: ProviderId): string | undefined {
+  const saved = window.history.state?.playArchive;
+  if (session.me && saved?.player === session.me.accountNumId && saved.provider === provider && saved.path === route.fullPath &&
+      typeof saved.conversationId === "string" && saved.conversationId) return saved.conversationId;
+}
+
+function rememberArchive(provider: ProviderId, conversationId: string | null) {
+  if (!session.me || typeof route.query.review === "string") return;
+  // This browser entry keeps the explicit selection without changing the shared URL.
+  window.history.replaceState({
+    ...window.history.state,
+    playArchive: conversationId ? { player: session.me.accountNumId, provider, path: route.fullPath, conversationId } : null,
+  }, "");
+}
+
+function onArchiveChanged({ previousId, conversationId }: { previousId: string; conversationId: string }) {
+  if (typeof route.query.resume === "string" || pendingDeletedResume === previousId) {
+    void replaceLinkedResume(previousId, conversationId);
+  } else {
+    rememberArchive(playProvider(route.query.provider), conversationId);
+  }
+}
+
+function onArchiveDeleted({ conversationId, successorId }: { conversationId: string; successorId: string | null }) {
+  const provider = playProvider(route.query.provider);
+  if (rememberedArchive(provider) === conversationId) rememberArchive(provider, successorId);
+  void replaceLinkedResume(conversationId, successorId);
+}
+
 async function replaceLinkedResume(conversationId: string, successorId: string | null) {
   if (route.query.resume !== conversationId && pendingDeletedResume !== conversationId) return;
   pendingDeletedResume = successorId ? '' : conversationId;
@@ -337,6 +368,19 @@ onMounted(() => {
       cardSettled(cardRead);
       const [authorized, , resolved] = await Promise.all([authorization, profileReady, cardRead]);
       if (!authorized || stale()) return;
+      if (!reviewId && typeof route.query.resume !== "string") {
+        const selected = rememberedArchive(provider);
+        if (selected) {
+          const owned = await fetchOwnedHistory(provider, selected, token, true).catch((error: unknown) => {
+            if ((error as { status?: number })?.status === 404) return null;
+            throw error;
+          });
+          if (stale()) return;
+          // Keep the resolved card role so exact start still checks the work binding.
+          if (owned?.canGenerate) resolved.resumeConversationId = selected;
+          else rememberArchive(provider, null);
+        }
+      }
       if (!(await adopt(resolved, provider, stale, accessToken))) return;
       const player = sameProvider ? session.me : await fetchMeAt(apiBaseOf(provider), token);
       if (stale()) return;
@@ -399,7 +443,7 @@ watch(locale, () => { void remergeStageMessages(); });
 
 <template>
   <div class="play" tabindex="-1">
-    <component :is="Stage" v-if="Stage" :key="roleId" :role-id="roleId" :conversation-id="historyBootstrap.conversationId" :resume-conversation-id="historyBootstrap.resumeConversationId" :read-only="historyBootstrap.readOnly" :access-reason="historyBootstrap.reason" :history-title="historyBootstrap.title" :ws-capacity="workshopProps.wsCapacity" :ws-trial="workshopProps.wsTrial" :ws-opening="workshopProps.wsOpening" @opening-progress="openingProgress = $event" @archive-deleted="replaceLinkedResume($event.conversationId, $event.successorId)" @archive-changed="replaceLinkedResume($event.previousId, $event.conversationId)" />
+    <component :is="Stage" v-if="Stage" :key="roleId" :role-id="roleId" :conversation-id="historyBootstrap.conversationId" :resume-conversation-id="historyBootstrap.resumeConversationId" :read-only="historyBootstrap.readOnly" :access-reason="historyBootstrap.reason" :history-title="historyBootstrap.title" :ws-capacity="workshopProps.wsCapacity" :ws-trial="workshopProps.wsTrial" :ws-opening="workshopProps.wsOpening" @opening-progress="openingProgress = $event" @archive-deleted="onArchiveDeleted" @archive-changed="onArchiveChanged" />
     <RegionUnavailable v-else-if="regionBlocked" :href="playApp ? homeUrl : undefined" />
     <div v-else-if="error || gated" class="play__state" :class="{ 'play__state--author': authorDraftHref }">
       <AdultGate v-if="gated" :unrated="gateUnrated" @enabled="gated && retry++" />
