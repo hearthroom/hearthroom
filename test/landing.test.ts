@@ -10,6 +10,7 @@ import { landingMeta } from "../src/head";
 import { sitemapXml } from "../src/sitemap";
 import { LANDING_AT_ROOT } from "../shared/landing-switch";
 import { bearer, envWithAssets, makeReviewer, resetDb, restoreUpstream, role, rolesOnMainSite, whoAmI } from "./helpers";
+import { LANDING_CTA, LANDING_SIGNALS } from "../shared/landing-events";
 
 const DAY = 86_400_000;
 const labels = new Map<string, string>();
@@ -179,7 +180,7 @@ it("serves the preview page as a noindex shell in every language", async () => {
 
 it("accepts landing button beacons from the about surface", () => {
   expect(BEACON_EVENTS.has("landing")).toBe(true);
-  for (const detail of ["start", "browse", "home"]) expect(BEACON_DETAILS.has(detail)).toBe(true);
+  for (const detail of [...LANDING_CTA, ...LANDING_SIGNALS]) expect(BEACON_DETAILS.has(detail)).toBe(true);
   expect(surfaceOf("about")).toBe("about");
 });
 

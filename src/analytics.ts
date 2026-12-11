@@ -1,6 +1,7 @@
 import { CHAT_BODY_MISSING, type chatBodyObservation } from "../shared/chat-body-observation";
 import { isSelfHost } from "./site";
 import type { Env } from "./types";
+import { LANDING_CTA, LANDING_SIGNALS } from "../shared/landing-events";
 
 /**
  * 埋点。
@@ -198,7 +199,8 @@ export const BEACON_EVENTS = new Set([
   // 卡內分享情境：從帶 ?share= 的連結開卡（detail 是 delivered／invalid／disabled，subject 是 roleId）。
   // 情境碼本身從不送：那是卡片自訂的字，不進 blob
   "share_context",
-  // 介紹頁的兩顆行動鈕：detail 是 start（立即開始）／browse（逛卡片）／home（已登入回首頁），subject 是 about 或 root（根網址那份）
+  // 介紹頁：detail 是哪顆按鈕或哪個動作（shared/landing-events.ts）；subject 是 about 或 root（根網址那份），
+  // FAQ 與文章例外，subject 是第幾題／第幾篇（1 起算）
   "landing",
 ]);
 
@@ -225,8 +227,8 @@ export const BEACON_DETAILS = new Set([
   "switch", "all", "opened", "switched", "failed", "arrived", "issue_failed", "complete_failed",
   // 卡內分享情境：情境碼送到卡片、格式不對沒送、平台開關關著沒送
   "delivered", "invalid", "disabled",
-  // 介紹頁的行動鈕
-  "start", "browse", "home",
+  // 介紹頁的行動鈕與閱讀訊號（清單在 shared/landing-events.ts）
+  ...LANDING_CTA, ...LANDING_SIGNALS,
 ]);
 
 /**

@@ -44,6 +44,13 @@ describe("GA4 outbound privacy boundary", () => {
     expect(gaEvent("landing", { detail: "browse", subject: "root" }, "board"))
       .toEqual({ name: "landing_cta", params: { action: "browse", where: "root" } });
     expect(gaEvent("landing", { detail: "anything-else", subject: "about" }, "about")).toBeNull();
+    expect(gaEvent("landing", { detail: "make_play", subject: "about" }, "about"))
+      .toEqual({ name: "landing_cta", params: { action: "make_play", where: "about" } });
+    expect(gaEvent("landing", { detail: "faq", subject: "2" }, "about")).toEqual({ name: "landing_faq", params: { question: 2 } });
+    expect(gaEvent("landing", { detail: "post", subject: "3" }, "about")).toEqual({ name: "landing_post", params: { position: 3 } });
+    expect(gaEvent("landing", { detail: "faq", subject: "abc" }, "about")).toBeNull();
+    expect(gaEvent("landing", { detail: "seen_make", subject: "about" }, "about")).toEqual({ name: "landing_scene_end", params: { scene: "make" } });
+    expect(gaEvent("landing", { detail: "updates_arrow", subject: "about" }, "about")).toEqual({ name: "landing_updates", params: { action: "arrow" } });
     expect(gaPage("https://sukisuki.ai/en/about")).toMatchObject({ page_type: "about", page_location: "https://sukisuki.ai/en/about" });
   });
 

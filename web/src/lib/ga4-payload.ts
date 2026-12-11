@@ -1,4 +1,5 @@
 import { siteRootOf, isCardAppHost } from "../../../shared/site-hosts";
+import { LANDING_CTA } from "../../../shared/landing-events";
 
 type Params = Record<string, string | number>;
 export interface GaEvent { name: string; params: Params }
@@ -78,6 +79,8 @@ export function appShell(input: { userAgent?: string; referrer?: string; twa?: b
 }
 
 /** An allowlist, not a generic parameter forwarder. `subject` is deliberately unused. */
+const LANDING_ACTIONS = new Set<string>(LANDING_CTA);
+
 export function gaEvent(event: string, data: EventData, page: string): GaEvent | null {
   if (data.ok === false) return null;
   const detail = data.detail ?? "";
@@ -110,8 +113,16 @@ export function gaEvent(event: string, data: EventData, page: string): GaEvent |
     if (event.startsWith("newcomer") && /^[1-7]$/.test(detail)) params.day = Number(detail);
     return make("tutorial_complete", params);
   }
-  // 介紹頁的行動鈕：立即開始／逛卡片／已登入回首頁；where 分 /about 與根網址那份
-  if (event === "landing" && ["start", "browse", "home"].includes(detail)) return make("landing_cta", { action: detail, where: data.subject === "root" ? "root" : "about" });
+  // 介紹頁：行動鈕記哪一顆（where 分 /about 與根網址那份）；FAQ／文章記第幾個；場景與更新列記看到或捲動
+  if (event === "landing") {
+    if (LANDING_ACTIONS.has(detail)) return make("landing_cta", { action: detail, where: data.subject === "root" ? "root" : "about" });
+    const n = /^[1-9]$/.test(data.subject ?? "") ? Number(data.subject) : undefined;
+    if (detail === "faq" && n) return make("landing_faq", { question: n });
+    if (detail === "post" && n) return make("landing_post", { position: n });
+    if (detail === "seen_play" || detail === "seen_make") return make("landing_scene_end", { scene: detail.slice(5) });
+    if (detail === "updates_scroll" || detail === "updates_arrow") return make("landing_updates", { action: detail.slice(8) });
+    return null;
+  }
   if (/^pwa_install_(click|later)$/.test(event)) return make("pwa_install", { outcome: event.slice(12), where: ["card", "play"].includes(page) ? "card" : "site" });
   return null;
 }
