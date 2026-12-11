@@ -227,8 +227,8 @@ defineExpose({ open, visible, entryLabel });
   <GuestSignInSheet v-if="signIn" :return-to="openOnLogin" @close="signIn = false" />
   <PresetSheet v-if="dialog" :title="t(received ? 'cardReports.received' : 'cardReports.entry')" testid="card-report-sheet" @close="close">
     <template v-if="received">
-      <p>{{ t("cardReports.receivedBody") }} <a :href="mine" :target="embedded ? '_blank' : undefined" :rel="embedded ? 'noopener' : undefined">{{ t("cardReports.viewMine") }}</a></p>
-      <p class="subtle">{{ dateTime(received.createdAt) }} · {{ t(`cardReports.reason.${received.reason}`) }}</p>
+      <p class="card-report-receipt-text">{{ t("cardReports.receivedBody") }} <a :href="mine" :target="embedded ? '_blank' : undefined" :rel="embedded ? 'noopener' : undefined">{{ t("cardReports.viewMine") }}</a></p>
+      <p class="card-report-receipt-text subtle">{{ dateTime(received.createdAt) }} · {{ t(`cardReports.reason.${received.reason}`) }}</p>
       <button ref="receiptAction" class="btn btn--primary" type="button" data-testid="card-report-receipt-action" @click="close">{{ t(embedded ? "cardReports.returnPlay" : "cardReports.returnCard") }}</button>
     </template>
     <template v-else-if="allReported && !refreshing && !error">
@@ -300,7 +300,7 @@ defineExpose({ open, visible, entryLabel });
 .reason-picker__option:disabled { color: var(--text-3); cursor: not-allowed; }
 .reason-picker__option:hover, .reason-picker__option:focus-visible { background: var(--surface-2); }
 .reason-picker__tooltip { position: fixed; z-index: 120; width: 240px; padding: var(--s-3); box-shadow: var(--shadow-md); pointer-events: none; }
-:is(.card-report-form, .reason-picker__button, .reason-picker__option, .reason-picker__tooltip):lang(ko) {
+:is(.card-report-form, .card-report-receipt-text, .reason-picker__button, .reason-picker__option, .reason-picker__tooltip):lang(ko) {
   word-break: keep-all;
   overflow-wrap: break-word;
 }
