@@ -1659,6 +1659,7 @@
   "moderation.tab.members": "회원",
   "moderation.action.remove_cover": "표지 삭제",
   "moderation.proposal.remove_cover": "삭제하면 기본 표지가 표시되고 작성자에게 알림이 전송됩니다.",
+  "moderation.error.cover_removal_conflict": "표지 상태가 변경되었습니다. 작품을 다시 불러와 확인해 주세요.",
   "moderation.coverRemovalNote": "삭제 사유 상세",
   "moderation.coverRemovedTitle": "표지가 삭제되었습니다",
   "moderation.coverRemovedCard": "내 작품",

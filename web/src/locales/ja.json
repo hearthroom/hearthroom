@@ -1659,6 +1659,7 @@
   "moderation.tab.members": "メンバー",
   "moderation.action.remove_cover": "表紙を削除",
   "moderation.proposal.remove_cover": "削除すると既定の表紙が表示され、作者に通知が届きます。",
+  "moderation.error.cover_removal_conflict": "表紙の状態が変わりました。作品を再読み込みして確認してください。",
   "moderation.coverRemovalNote": "削除理由の詳細",
   "moderation.coverRemovedTitle": "表紙が削除されました",
   "moderation.coverRemovedCard": "あなたの作品",

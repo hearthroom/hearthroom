@@ -1659,6 +1659,7 @@
   "moderation.tab.members": "Members",
   "moderation.action.remove_cover": "Remove cover",
   "moderation.proposal.remove_cover": "The default cover will replace this cover, and the creator will be notified.",
+  "moderation.error.cover_removal_conflict": "The cover has changed. Reload the work to check its current cover.",
   "moderation.coverRemovalNote": "Reason for removal",
   "moderation.coverRemovedTitle": "Cover removed",
   "moderation.coverRemovedCard": "Your work",

@@ -47,7 +47,7 @@ export async function removeCardCover(db: D1Database, input: {
   ]);
   const row = recorded[5].results[0];
   if (row?.subject_kind !== 'card' || row.subject_id !== cardId || row.action !== 'remove_cover' || row.after_json !== after) {
-    throw new HttpError(409, 'moderation_conflict');
+    throw new HttpError(409, 'cover_removal_conflict');
   }
   return { ok: true, replay: row.id !== id };
 }

@@ -139,6 +139,7 @@ moderationRoutes.post('/v1/moderation/cards/:id/remove-cover',async c=>{
  const db=c.env.DB;
  const card=await cardOf(db,c.req.param('id'));
  await guardCard(db,card,member.id);
+ if(card.status==='unlisted'&&card.rating!=='R'&&(await memberNsfw(db,member.id)).ageVerifiedAt===null)throw new HttpError(403,'age_verification_required');
  const body=await c.req.json<Record<string,unknown>>().catch(()=>null);
  if(!body||typeof body!=='object'||Array.isArray(body))throw new HttpError(400,'invalid_arguments');
  const result=await mutate(()=>removeCardCover(db,{

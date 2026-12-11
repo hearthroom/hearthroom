@@ -67,7 +67,9 @@ it('requires confirmation, a reason and reviewer permission; rejects a changed v
   expect((await remove({ confirmed: false })).status).toBe(400);
   expect((await remove({ reason: 'other', note: '  ' })).status).toBe(400);
   expect((await remove({ reason: 'unrecognized' })).status).toBe(400);
-  expect((await remove({ version: 'stale' })).status).toBe(409);
+  const stale = await remove({ version: 'stale' });
+  expect(stale.status).toBe(409);
+  expect(await stale.json()).toMatchObject({error:'cover_removal_conflict'});
   expect((await remove({}, 'author')).status).toBe(403);
   const owned = await upsertCard(env.DB, role({ roleId: 'reviewer-owned', authorNumId: 2 }), Date.now());
   card = owned.id;

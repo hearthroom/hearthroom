@@ -1659,6 +1659,7 @@
   "moderation.tab.members": "成员管理",
   "moderation.action.remove_cover": "删除封面",
   "moderation.proposal.remove_cover": "删除后，作品会显示默认封面，作者也会收到通知。",
+  "moderation.error.cover_removal_conflict": "封面状态已变更，请重新加载作品再确认。",
   "moderation.coverRemovalNote": "移除原因说明",
   "moderation.coverRemovedTitle": "作品封面已移除",
   "moderation.coverRemovedCard": "你的作品",
