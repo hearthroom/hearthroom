@@ -1,11 +1,11 @@
 /**
  * 介紹頁「更新日誌」橫滑列的設定（任務 2026-12-11-landing-page，PM 12/11）。
  *
- * 介紹頁是全年齡頁：一則更新只要**任何一種語言**的標題或說明含下列字眼，整則就不放（五種語言看到同一批）。
+ * 介紹頁是全年齡頁、也不談錢：一則更新只要**任何一種語言**的標題或說明含下列字眼，整則就不放（五種語言看到同一批）。
  * 比對不分大小寫、取子字串。寧可多排除：寫新的更新時用了清單外的說法（例如另一種講年齡確認的方式），
  * 把那個詞加進來即可，測試會檢查介紹頁回傳的每一則都不含這些字。
  *
- * 刻意不收的詞：「成年」（會誤中「累計成年度積分」）、韓文「등급」（也指徽章等級）。
+ * 刻意不收的詞：「成年」（會誤中「累計成年度」）、韓文「등급」（也指徽章等級）。
  */
 export const LANDING_UPDATE_TERMS: readonly string[] = [
   "R18",
@@ -32,8 +32,30 @@ export const LANDING_UPDATE_TERMS: readonly string[] = [
   "verify your age",
   "rating",
   "レーティング",
+  // 價格、點數、機率（ui.md v8 §4.8b）：介紹頁不談錢
+  "價格",
+  "价格",
+  "価格",
+  "가격",
+  "price",
+  "點數",
+  "点数",
+  "積分",
+  "积分",
+  "credit",
+  "ポイント",
+  "クレジット",
+  "포인트",
+  "크레딧",
+  "points",
+  "機率",
+  "概率",
+  "几率",
+  "確率",
+  "확률",
+  "odds",
 ];
 
-/** 只放對所有人、看得到的新功能（不放修正），最多這麼多則，最新在前 */
-export const LANDING_UPDATE_TIERS = ["highlight", "feature"] as const;
-export const LANDING_UPDATE_LIMIT = 20;
+/** 對所有人的更新，三種類別都收（ui.md v8 §4.8b），最多這麼多則，最新在前 */
+export const LANDING_UPDATE_TIERS = ["highlight", "feature", "fix"] as const;
+export const LANDING_UPDATE_LIMIT = 12;

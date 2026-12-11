@@ -12,7 +12,7 @@ afterEach(async () => {
   await resetDb();
 });
 
-type Item = { id: string; title: string; body: string | null; liveAt: number };
+type Item = { id: string; tier: string; title: string; body: string | null; liveAt: number };
 const fetchItems = async (locale: string) => {
   const res = await SELF.fetch(`https://x/v1/landing/updates?locale=${locale}`);
   expect(res.status).toBe(200);
@@ -40,16 +40,18 @@ it("drops an update everywhere when any of its languages mentions an excluded wo
   expect(allAges(entry("2026-10-02-home-phone-layout"))).toBe(false);
   // 只有日文、韓文寫到分級的那則
   expect(allAges(entry("2026-11-05-unlisted-no-rating"))).toBe(false);
-  // 清單刻意不收的詞不會誤殺：「累計成年度積分」、韓文的徽章等級
+  // 清單刻意不收的詞不會誤殺：「累計成年度」的成年、韓文的徽章等級
   expect(allAges(entry("2026-11-08-badge-rarity"))).toBe(true);
-  expect(allAges({ title: { ...entry("2026-11-08-badge-rarity").title, "zh-Hant": "榜單名次現在會累計成年度積分" }, body: null })).toBe(true);
+  expect(allAges({ title: { ...entry("2026-11-08-badge-rarity").title, "zh-Hant": "榜單名次現在會累計成年度排行" }, body: null })).toBe(true);
 });
 
-it("leaves out fixes, drafts and author-only notes", async () => {
-  for (const { id } of await fetchItems("ko")) {
-    const entry = UPDATES.find((e) => e.id === id)!;
+it("leaves out drafts and author-only notes, and anything about prices, credits or odds", async () => {
+  expect(allAges(UPDATES.find((e) => e.id === "2026-11-03-board-rewards")!)).toBe(false);
+  expect(allAges(UPDATES.find((e) => e.id === "2026-10-29-models")!)).toBe(false);
+  for (const item of await fetchItems("ko")) {
+    const entry = UPDATES.find((e) => e.id === item.id)!;
     expect(entry.draft).toBe(false);
     expect(entry.audience).toBe("everyone");
-    expect(entry.tier).not.toBe("fix");
+    expect(item.tier).toBe(entry.tier);
   }
 });

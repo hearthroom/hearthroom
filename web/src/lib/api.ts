@@ -307,8 +307,8 @@ export async function fetchLandingPosts(locale: string): Promise<LandingPost[]> 
   return (await json<{ items: LandingPost[] }>(res)).items;
 }
 
-/** 介紹頁的更新日誌橫滑列：已上線、對所有人、全年齡的新功能，最新在前 */
-export type LandingUpdate = { id: string; title: string; body: string | null; liveAt: number };
+/** 介紹頁的更新日誌橫滑列：已上線、對所有人、全年齡且不談錢，最新在前 */
+export type LandingUpdate = { id: string; tier: "highlight" | "feature" | "fix"; title: string; body: string | null; liveAt: number };
 export async function fetchLandingUpdates(locale: string): Promise<LandingUpdate[]> {
   const res = await fetch(`${COMMUNITY_API}/landing/updates?${new URLSearchParams({ locale })}`, { headers: from() });
   return (await json<{ items: LandingUpdate[] }>(res)).items;

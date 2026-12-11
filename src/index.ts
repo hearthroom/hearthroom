@@ -721,7 +721,7 @@ app.get("/v1/landing/posts", async (c) => {
   return c.json({ items }, 200, { "Cache-Control": "public, max-age=300" });
 });
 
-/** 介紹頁的更新日誌橫滑列（shared/landing-updates.ts）：已上線、對所有人、全年齡的新功能，最新在前 */
+/** 介紹頁的更新日誌橫滑列（shared/landing-updates.ts）：已上線、對所有人、全年齡且不談錢，最新在前 */
 app.get("/v1/landing/updates", async (c) => {
   const items = await landingUpdates(c.env, updateLocale(c.req.query("locale")), Date.now());
   return c.json({ items }, 200, { "Cache-Control": "public, max-age=300" });
