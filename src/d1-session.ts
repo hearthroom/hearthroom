@@ -86,7 +86,11 @@ export function withD1Session(request: Request, env: Env): { env: Env; finish(re
   const path = getPath(request);
   // Public list revisions and their rows share a regular session so replicas
   // can serve the reads and an author's write bookmark can still fence them.
-  const primary = startsAtPrimary(method, url.pathname) || isPublicAggregatePath(path);
+  // CLI commands are separate processes. Their reads must see the preceding
+  // claim, transfer, or review decision without a browser bookmark.
+  const managedReview = url.searchParams.get("lane") === "new" &&
+    (path === "/v1/review/queue" || /^\/v1\/review\/[^/]+\/detail$/.test(path));
+  const primary = startsAtPrimary(method, url.pathname) || isPublicAggregatePath(path) || managedReview;
   const constraint = primary
     ? "first-primary"
     : (bookmarkFrom(request) ?? "first-unconstrained");
