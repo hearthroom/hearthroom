@@ -21,10 +21,15 @@ import { downloadBlob, safeFileName } from "@/lib/save-file";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 import {
-  clockHands, daysTogether, drawPoster, latestClock, loadYearReport, markYearReportSeen, posterData, POSTER_ART, POSTER_MASCOT, recordPoster, replyPace,
-  shareLabel, storySlides, YEAR, YEAR_CUTOFF, YEAR_END, YEAR_START, type PosterCopy, type Slide, type YearCard, type YearView,
+  busiest, clockHands, daysTogether, drawPoster, latestClock, loadYearReport, localHours, markYearReportSeen, posterData, POSTER_ART, POSTER_MASCOT, recordPoster, replyPace,
+  shareLabel, storySlides, titleFacts, topPercent, YEAR, YEAR_CUTOFF, YEAR_END, YEAR_START, type PosterCopy, type Slide, type YearBadge, type YearCard, type YearView,
 } from "@/lib/year-report";
+import RankBadge from "@/components/RankBadge.vue";
+import CommunityIcon from "@/components/CommunityIcon.vue";
+import { honorName, parseHonorKey } from "@/lib/honors";
 import { siteName } from "../../../shared/site-name";
+import { BADGE_ICONS } from "../../../shared/community-badges";
+import { YEAR_TITLE_COUNT } from "../../../shared/year-titles";
 
 const { t, locale } = useI18n();
 const route = useRoute();
@@ -84,15 +89,68 @@ const pace = computed(() => {
     : t("yearReport.story.replies.everyDays", { n: whole(p.everyDays) }, p.everyDays);
 });
 const pct = (part: number, total: number) => new Intl.NumberFormat(locale.value, { style: "percent", maximumFractionDigits: 0 }).format(total ? part / total : 0);
+/** Harbor 給的日期（YYYY-MM-DD，換日在台北 04:00）照語言寫成月日；short＝11/20 這種 */
+const day = (d: string | null | undefined, short = false) => (d ? new Intl.DateTimeFormat(locale.value, short ? { month: "numeric", day: "numeric", timeZone: "UTC" } : { month: "long", day: "numeric", timeZone: "UTC" }).format(Date.parse(`${d}T00:00:00Z`)) : "");
+const titleName = computed(() => (report.value ? t(`yearReport.titles.${report.value.title}.name`) : ""));
 const share = computed(() => shareLabel(report.value?.titleShare ?? null, locale.value));
 const shareLine = computed(() => !share.value ? t("yearReport.story.title.shareUnknown")
-  : t(share.value.rare ? "yearReport.story.title.shareRare" : "yearReport.story.title.share", { pct: share.value.text }));
+  : t(share.value.rare ? "yearReport.story.title.shareRare" : "yearReport.story.title.share", { pct: share.value.text, title: titleName.value }));
+/** 稱號的理由：填進這個人自己的數字（規則在 Harbor，數字從年報來） */
 const why = computed(() => {
   const r = report.value;
-  return r ? t(`yearReport.titles.${r.title}.why`, { time: latest.value ?? "", n: whole(r.cards) }) : "";
+  if (!r) return "";
+  const f = titleFacts(r);
+  return t(`yearReport.titles.${r.title}.why`, {
+    n: whole(f.n ?? 0), pct: pct(f.pct ?? 0, 1), date: day(f.date), card: f.card ? cardName(f.card) : "", cards: whole(f.cards ?? 0), time: latest.value ?? "",
+  }, f.n ?? 1);
 });
 const cardName = (c: Pick<YearCard, "name" | "private" | "adult">) =>
   c.name ?? (c.adult && !c.private ? t("yearReport.card.adult") : t("yearReport.card.private"));
+
+/** 卡那一頁：聊到 10 次以上的幾張、不到 3 次的幾張；舊版年報沒有這兩個數，照舊寫 */
+const cardsLine = computed(() => {
+  const r = report.value;
+  const y = r?.rhythm;
+  if (!r) return "";
+  if (!y || r.cards < 2 || (!y.cardsOver10 && !y.cardsBrief)) return t("yearReport.story.cards.body", { n: whole(r.cards) }, r.cards);
+  const a = whole(y.cardsOver10), b = whole(y.cardsBrief);
+  if (y.cardsOver10 && y.cardsBrief) return t("yearReport.story.cards.split", { a, b }, y.cardsOver10);
+  return y.cardsOver10 ? t("yearReport.story.cards.splitDeep", { a }, y.cardsOver10) : t("yearReport.story.cards.splitBrief", { b }, y.cardsBrief);
+});
+
+/** 「你的 24 小時」：日文、韓文的頁面用當地時間（比台北快一小時） */
+const rhythm = computed(() => {
+  const r = report.value, y = r?.rhythm;
+  if (!r || !y) return null;
+  const hours = localHours(y.hours, locale.value === "ja" || locale.value === "ko" ? 1 : 0);
+  const top = Math.max(1, ...hours), peak = busiest(hours);
+  const facts: { k: string; label: string; value: string; note: string }[] = [];
+  if (y.busiestDay && y.busiestDayTurns > 0)
+    facts.push({ k: "busiest", label: t("yearReport.story.rhythm.busiest.label"), value: day(y.busiestDay), note: t("yearReport.story.rhythm.busiest.note", { n: whole(y.busiestDayTurns) }, y.busiestDayTurns) });
+  if (y.longestChat && y.longestChat.turns > 1)
+    facts.push({ k: "longest", label: t("yearReport.story.rhythm.longest.label"), value: t("yearReport.story.rhythm.longest.value", { n: whole(y.longestChat.turns) }, y.longestChat.turns), note: t("yearReport.story.rhythm.longest.note", { card: cardName(y.longestChat) }) });
+  if (y.longestChatStreak > 1 && y.chatStreakFrom) {
+    const to = new Date(Date.parse(`${y.chatStreakFrom}T00:00:00Z`) + (y.longestChatStreak - 1) * 86_400_000).toISOString().slice(0, 10);
+    facts.push({ k: "streak", label: t("yearReport.story.rhythm.streak.label"), value: t("yearReport.story.rhythm.streak.value", { n: whole(y.longestChatStreak) }, y.longestChatStreak), note: t("yearReport.story.rhythm.streak.note", { from: day(y.chatStreakFrom, true), to: day(to, true) }) });
+  }
+  const above = topPercent(y.turnsAbove);
+  if (above !== null) facts.push({ k: "rank", label: t("yearReport.story.rhythm.rank.label"), value: t("yearReport.story.rhythm.rank.value", { top: `${above}%` }), note: t("yearReport.story.rhythm.rank.note", { pct: pct(y.turnsAbove ?? 0, 1) }) });
+  else facts.push({ k: "days", label: t("yearReport.story.rhythm.days.label"), value: t("yearReport.story.rhythm.days.value", { n: whole(y.activeDays) }, y.activeDays), note: "" });
+  const wd = busiest(y.weekdays);
+  return {
+    bars: hours.map((v, h) => ({ h: v / top, peak: h === peak })),
+    peak: peak < 0 ? "" : t("yearReport.story.rhythm.hour", { h: peak }),
+    facts: facts.slice(0, 4),
+    // 2026-01-05 是星期一；Harbor 的星期幾從星期一數
+    weekday: wd >= 0 && y.activeDays > 1 ? t("yearReport.story.rhythm.weekday", { day: new Intl.DateTimeFormat(locale.value, { weekday: "long", timeZone: "UTC" }).format(Date.UTC(2026, 0, 5 + wd)) }) : "",
+  };
+});
+
+/** 徽章：稀有度底座跟徽章牆同一套；榜單徽章的名稱由榜別、期別、名次組出來 */
+const SHOWN_BADGES = 9;
+const badgeName = (b: YearBadge) => { const h = parseHonorKey(b.key); return h ? honorName(t, h) : b.name; };
+const badgeArt = (b: YearBadge) => (b.icon !== "discord" && (BADGE_ICONS as readonly string[]).includes(b.icon) ? `/badges/icons/${b.icon}.webp` : "");
+const badgesMore = computed(() => Math.max(0, (report.value?.badges ?? 0) - (report.value?.badgeShow.length ?? 0)));
 const coverSrc = (c: YearCard | undefined) => (c?.cover ? cardStill(c.cover) : "");
 const hands = computed(() => clockHands(latest.value ?? "00:00"));
 const streakBars = computed(() => Math.min(14, report.value?.longestCheckinStreak ?? 0));
@@ -114,6 +172,7 @@ const LOOK: Record<Slide | "state", { bg: Bg; pos: string; snow?: boolean; deep?
   cards: { bg: "night", pos: "98% 50%", snow: true, deep: true },
   top: { bg: "warm", pos: "20% 50%" },
   latest: { bg: "night", pos: "7% 50%", snow: true, deep: true },
+  rhythm: { bg: "red", pos: "0% 60%", deep: true },
   checkin: { bg: "red", pos: "100% 40%", snow: true },
   badges: { bg: "night", pos: "60% 50%", deep: true },
   author: { bg: "warm", pos: "85% 50%" },
@@ -122,7 +181,6 @@ const LOOK: Record<Slide | "state", { bg: Bg; pos: string; snow?: boolean; deep?
   state: { bg: "warm", pos: "40% 50%", snow: true },
 };
 const kv = (bg: Bg) => `/skins/xmas/${bg}/kv.webp`;
-const BADGE_ART = [1, 2, 3, 4, 5].map((i) => `/badges/icons/xmas-${i}.webp`);
 
 // ---- 播放 ----
 const DURATION = 6500;
@@ -170,7 +228,7 @@ function imagesOf(s: Slide | undefined): string[] {
   const list = [kv(LOOK[s].bg)];
   if (s === "cards") list.push(...fan.value.map((f) => f.src).filter(Boolean));
   if (s === "top" || s === "summary") list.push(coverSrc(r.topCards[0]));
-  if (s === "badges") list.push(...BADGE_ART);
+  if (s === "badges") list.push(...r.badgeShow.map(badgeArt), ...new Set(r.badgeShow.map((b) => `/badges/medal-${b.rarity === "unique" ? "legendary" : b.rarity}.webp`)));
   if (s === "summary") list.push(POSTER_ART.bow, POSTER_MASCOT);
   if (s === "cover") list.push("/skins/xmas/gift.webp");
   return list.filter(Boolean);
@@ -279,7 +337,7 @@ async function makePoster() {
     const copy: PosterCopy = {
       brand: t("yearReport.story.brand", { year: YEAR }),
       kicker: t("yearReport.title", { year: YEAR }),
-      title: t(`yearReport.titles.${r.title}.name`),
+      title: titleName.value,
       why: why.value,
       stats: stats.value.map(({ label, value }) => ({ label, value })),
       topLabel: t("yearReport.story.summary.topLabel"),
@@ -407,7 +465,7 @@ function again() {
                     <template #n><span class="yr__big yr-gold">{{ whole(report.cards) }}</span></template>
                   </i18n-t>
                 </p>
-                <p class="yr__p yr-a" style="--d: 1.3s">{{ t("yearReport.story.cards.body", { n: whole(report.cards) }, report.cards) }}</p>
+                <p class="yr__p yr-a" style="--d: 1.3s" data-cards-line>{{ cardsLine }}</p>
               </div>
             </template>
 
@@ -434,6 +492,25 @@ function again() {
               </div>
             </template>
 
+            <div v-else-if="slide === 'rhythm' && rhythm" class="yr__flow" data-rhythm>
+              <div>
+                <p class="yr__k yr-a">{{ t("yearReport.story.rhythm.kicker") }}</p>
+                <p v-if="rhythm.peak" class="yr__h yr__h--sm yr-a" style="--d: 0.15s">
+                  <i18n-t keypath="yearReport.story.rhythm.peak" tag="span" scope="global"><template #time><span class="yr-gold">{{ rhythm.peak }}</span></template></i18n-t>
+                </p>
+              </div>
+              <div class="yr__hist" aria-hidden="true">
+                <i v-for="(b, h) in rhythm.bars" :key="h" :class="{ pk: b.peak }" :style="{ '--h': b.h, '--i': h }" />
+              </div>
+              <div class="yr__axis" aria-hidden="true"><span>0</span><span>6</span><span>12</span><span>18</span><span>24</span></div>
+              <dl class="yr__facts">
+                <div v-for="(f, i) in rhythm.facts" :key="f.k" class="yr-a" :style="{ '--d': `${0.9 + i * 0.15}s` }" :data-fact="f.k">
+                  <dt>{{ f.label }}</dt><dd>{{ f.value }}</dd><small v-if="f.note">{{ f.note }}</small>
+                </div>
+              </dl>
+              <p v-if="rhythm.weekday" class="yr__p yr-a" style="--d: 1.6s">{{ rhythm.weekday }}</p>
+            </div>
+
             <div v-else-if="slide === 'checkin'" class="yr__copy">
               <p class="yr__k yr-a">{{ t("yearReport.story.checkin.kicker") }}</p>
               <p class="yr__count yr-a" style="--d: 0.2s; --a: yr-pop">
@@ -447,19 +524,30 @@ function again() {
               </template>
             </div>
 
-            <template v-else-if="slide === 'badges'">
-              <div class="yr__medal" aria-hidden="true"><i /><b class="yr-num">{{ whole(report.badges) }}</b></div>
-              <div class="yr__badges" aria-hidden="true"><img v-for="(src, i) in BADGE_ART" :key="src" :src="src" alt="" decoding="async" :style="{ '--i': i }" /></div>
-              <div class="yr__copy">
+            <div v-else-if="slide === 'badges'" class="yr__flow" data-badges>
+              <ul v-if="report.badgeShow.length" class="yr__medals" :aria-label="t('yearReport.story.badges.kicker')">
+                <li v-for="(b, i) in report.badgeShow.slice(0, SHOWN_BADGES)" :key="b.key" class="yr__m" :class="`yr__m--${b.rarity}`" :style="{ '--i': i }">
+                  <span class="yr__md" aria-hidden="true">
+                    <RankBadge v-if="parseHonorKey(b.key)" :honor="parseHonorKey(b.key)!" decorative />
+                    <span v-else-if="badgeArt(b)" class="yr__md-art" :style="{ backgroundImage: `url(${badgeArt(b)})` }" />
+                    <CommunityIcon v-else-if="b.icon === 'discord'" name="discord" />
+                  </span>
+                  <b>{{ badgeName(b) }}</b>
+                  <em>{{ t(`badgeWall.rarity.${b.rarity}`) }}</em>
+                </li>
+                <li v-if="badgesMore" class="yr__more">{{ t("yearReport.story.badges.more", { n: whole(badgesMore) }, badgesMore) }}</li>
+              </ul>
+              <div class="yr__flow-foot">
                 <p class="yr__k yr__k--ice yr-a" style="--d: 0.6s">{{ t("yearReport.story.badges.kicker") }}</p>
-                <p class="yr__h yr-a" style="--d: 0.8s" data-stat="badges">
-                  <i18n-t keypath="yearReport.story.badges.count" tag="span" scope="global" :plural="report.badges">
+                <p class="yr__h yr__h--sm yr-a" style="--d: 0.8s" data-stat="badges">
+                  <i18n-t :keypath="report.badgeShow.length ? 'yearReport.story.badges.rarest' : 'yearReport.story.badges.count'" tag="span" scope="global" :plural="report.badges">
                     <template #n><span class="yr-gold yr-num">{{ whole(report.badges) }}</span></template>
+                    <template v-if="report.badgeShow.length" #name><span class="yr-gold">{{ badgeName(report.badgeShow[0]) }}</span></template>
                   </i18n-t>
                 </p>
-                <p class="yr__p yr-a" style="--d: 1s">{{ t("yearReport.story.badges.body") }}</p>
+                <p v-if="report.rarestHolders !== null" class="yr__p yr-a" style="--d: 1s">{{ t("yearReport.story.badges.holders", { n: whole(report.rarestHolders) }, report.rarestHolders) }}</p>
               </div>
-            </template>
+            </div>
 
             <template v-else-if="slide === 'author' && report.author">
               <div class="yr__ripple" aria-hidden="true"><i style="--i: 0" /><i style="--i: 1" /><i style="--i: 2" /></div>
@@ -480,12 +568,14 @@ function again() {
                 <div class="yr__face" data-title>
                   <span class="yr__seal">{{ YEAR }}</span>
                   <p class="yr__k yr__k--ice">{{ t("yearReport.titleLabel") }}</p>
-                  <p class="yr__t yr-gold">{{ t(`yearReport.titles.${report.title}.name`) }}</p>
-                  <p class="yr__p">{{ why }}</p>
+                  <p class="yr__t yr-gold">{{ titleName }}</p>
+                  <p class="yr__p" data-why>{{ why }}</p>
+                  <p class="yr__of">{{ t("yearReport.story.title.of", { n: YEAR_TITLE_COUNT }) }}</p>
                 </div>
               </div></div>
               <div class="yr__copy">
-                <p class="yr__h yr-a" style="--d: 2.2s" data-share>{{ shareLine }}</p>
+                <p v-if="share" class="yr__pct yr-gold yr-num yr-a" style="--d: 2.1s; --a: yr-pop" data-share-pct>{{ share.text }}</p>
+                <p class="yr__h yr__h--sm yr-a" style="--d: 2.3s" data-share>{{ shareLine }}</p>
               </div>
             </template>
 
@@ -494,7 +584,7 @@ function again() {
                 <img class="yr__sheet-bow" :src="POSTER_ART.bow" alt="" decoding="async" />
                 <div>
                   <p class="yr__k">{{ t("yearReport.title", { year: YEAR }) }}</p>
-                  <p class="yr__hero yr-gold">{{ t(`yearReport.titles.${report.title}.name`) }}</p>
+                  <p class="yr__hero yr-gold">{{ titleName }}</p>
                 </div>
                 <dl class="yr__grid">
                   <div v-for="s in stats" :key="s.k" :data-stat="s.k"><dt>{{ s.label }}</dt><dd class="yr-num">{{ s.value }}</dd></div>
@@ -653,14 +743,35 @@ function again() {
 .yr__streak b { display: block; height: 100%; background: linear-gradient(90deg, #9be3b5, #f6cf73); transform: scaleX(0); transform-origin: left; animation: yr-fillx 0.35s ease-out calc(1s + var(--i) * 0.12s) forwards; }
 @keyframes yr-fillx { to { transform: scaleX(1); } }
 
-.yr__medal { position: absolute; left: 50%; top: 28%; width: min(50vw, 200px); aspect-ratio: 1; translate: -50% -50%; display: grid; place-items: center; border-radius: 50%; background: conic-gradient(from 0deg, #fff1c1, #c98a2b, #fff1c1, #e3a94a, #fff1c1); box-shadow: 0 0 0 10px rgba(246, 207, 115, 0.18), 0 20px 60px rgba(0, 0, 0, 0.45); animation: yr-pop 0.9s 0.2s both; }
-.yr__medal::before { content: ""; position: absolute; inset: 14px; border-radius: 50%; background: radial-gradient(circle at 35% 30%, #8b1726, #4a0710); }
-.yr__medal b { position: relative; font-size: 72px; color: #ffe7a8; }
-.yr__medal i { position: absolute; inset: -8px; border-radius: 50%; background: conic-gradient(from 0deg, transparent 0 80%, rgba(255, 255, 255, 0.8) 88%, transparent 96%); -webkit-mask: radial-gradient(closest-side, transparent 88%, #000 90%); mask: radial-gradient(closest-side, transparent 88%, #000 90%); animation: yr-sweep 3s linear 1s infinite; }
-@keyframes yr-sweep { to { transform: rotate(1turn); } }
-.yr__badges { position: absolute; left: 0; right: 0; top: 52%; display: flex; justify-content: center; gap: 2px; }
-.yr__badges img { width: 19%; filter: drop-shadow(0 8px 16px rgba(0, 0, 0, 0.5)); animation: yr-drop 0.7s cubic-bezier(0.3, 1.4, 0.5, 1) calc(1.2s + var(--i) * 0.15s) both; }
-@keyframes yr-drop { from { opacity: 0; transform: translateY(-80px) scale(0.6); } to { opacity: 1; transform: none; } }
+/* 徽章：3×3，底座按稀有度（跟徽章牆同一組圖），上面疊圖示或榜單徽章 */
+.yr__medals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 8px; margin: 0; padding: 0; list-style: none; }
+.yr__m { --medal: url(/badges/medal-common.webp); --ink: #7a5a2a; display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; text-align: center; animation: yr-drop 0.7s cubic-bezier(0.3, 1.4, 0.5, 1) calc(0.2s + var(--i) * 0.09s) both; }
+.yr__m--rare { --medal: url(/badges/medal-rare.webp); --ink: #1d5bd6; }
+.yr__m--epic { --medal: url(/badges/medal-epic.webp); --ink: #6d28d9; }
+.yr__m--legendary, .yr__m--unique { --medal: url(/badges/medal-legendary.webp); --ink: #9a5800; }
+.yr__md { position: relative; display: grid; place-items: center; width: min(84px, 9.5dvh); aspect-ratio: 1; background: var(--medal) center / contain no-repeat; color: #ead7b6; filter: drop-shadow(0 6px 12px rgba(0, 0, 0, 0.5)); --rank-badge-h: 26px; }
+.yr__md-art { position: absolute; inset: 22%; background: center / contain no-repeat; }
+.yr__md > svg { width: 26px; height: 26px; }
+.yr__m b { max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; font-size: 12.5px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
+.yr__m em { padding: 1px 8px; border-radius: var(--r-pill); background: rgba(255, 250, 240, 0.9); color: var(--ink); font-size: 11px; font-weight: 700; font-style: normal; line-height: 1.5; white-space: nowrap; }
+.yr__more { grid-column: 1 / -1; font-size: 13px; text-align: center; color: rgba(255, 244, 222, 0.85); }
+@keyframes yr-drop { from { opacity: 0; transform: translateY(-60px) scale(0.6); } to { opacity: 1; transform: none; } }
+
+/* 一頁從上排到下的版面（24 小時、徽章）：頂部讓出進度條與按鈕，底部留安全區 */
+.yr__flow { position: absolute; z-index: 2; inset: calc(max(12px, env(safe-area-inset-top)) + 60px) 0 0; display: flex; flex-direction: column; gap: 12px; padding: 0 24px calc(36px + env(safe-area-inset-bottom)); }
+.yr__flow p { margin: 0; }
+.yr__flow-foot { display: grid; gap: 8px; margin-top: auto; }
+.yr__h--sm { font-size: clamp(22px, 6.4vw, 30px); }
+.yr__hist { flex: 1 1 0; min-height: 70px; max-height: 240px; display: flex; align-items: flex-end; gap: 3px; }
+.yr__hist i { flex: 1; height: calc(max(var(--h), 0.02) * 100%); border-radius: 3px 3px 0 0; background: rgba(255, 244, 222, 0.3); transform-origin: bottom; animation: yr-grow 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) calc(0.3s + var(--i) * 0.025s) both; }
+.yr__hist i.pk { background: linear-gradient(180deg, #fff1c1, #e2a84c); }
+@keyframes yr-grow { from { transform: scaleY(0); } }
+.yr__axis { display: flex; justify-content: space-between; margin-top: -6px; font-size: 11px; color: rgba(255, 244, 222, 0.7); }
+.yr__facts { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
+.yr__facts div { min-width: 0; padding: 10px 12px; border-radius: 14px; background: rgba(255, 244, 222, 0.1); border: 1px solid rgba(255, 244, 222, 0.18); }
+.yr__facts dt { font-size: 12px; color: rgba(255, 244, 222, 0.78); }
+.yr__facts dd { margin: 2px 0 0; font: 900 clamp(18px, 5.4vw, 22px) / 1.2 var(--yr-serif); color: #ffe3a0; overflow-wrap: anywhere; }
+.yr__facts small { display: block; margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 11.5px; color: rgba(255, 244, 222, 0.75); }
 
 .yr__ripple { position: absolute; left: 50%; top: 30%; width: 10px; height: 10px; translate: -50% -50%; }
 .yr__ripple i { position: absolute; inset: -60px; border-radius: 50%; border: 2px solid rgba(246, 207, 115, 0.6); opacity: 0; animation: yr-wave 3s ease-out calc(var(--i) * 0.7s) infinite; }
@@ -673,7 +784,9 @@ function again() {
 .yr__back { transform: rotateY(180deg); background: #8e1424 url(/skins/xmas/bow.webp) center / 70% no-repeat; }
 .yr__face { align-content: center; gap: 10px; background: radial-gradient(circle at 50% 30%, #1d2b5c, #0b1230); box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6), inset 0 0 40px rgba(246, 207, 115, 0.18); }
 .yr__face p { margin: 0; }
-.yr__t { font: 900 clamp(42px, 14vw, 62px) / 1.05 var(--yr-serif); overflow-wrap: anywhere; }
+.yr__t { font: 900 clamp(36px, 12vw, 56px) / 1.08 var(--yr-serif); overflow-wrap: anywhere; text-wrap: balance; }
+.yr__of { font-size: 12px; color: rgba(255, 244, 222, 0.62); }
+.yr__pct { font-size: clamp(56px, 18vw, 84px); line-height: 1; }
 .yr__seal { position: absolute; right: 14px; top: 14px; padding: 6px 10px; border: 2px solid var(--rose); border-radius: 8px; font-size: 13px; font-weight: 700; color: var(--rose); transform: rotate(-6deg); animation: yr-stamp 0.5s 2s both; }
 @keyframes yr-stamp { 0% { opacity: 0; transform: scale(2.6) rotate(-14deg); } 60% { opacity: 1; transform: scale(0.94) rotate(-6deg); } 100% { opacity: 1; transform: rotate(-6deg); } }
 
@@ -705,10 +818,23 @@ function again() {
 .yr__zones button:disabled { cursor: default; }
 [data-slide="summary"] ~ .yr__zones { bottom: calc(100px + env(safe-area-inset-bottom)); }
 
+/* 矮的手機（320×568 這種）：稀有度看底座就知道，小標籤收起來，標題縮一號，讓底下那句留在畫面裡 */
+@media (max-height: 640px) {
+  .yr__medals { gap: 6px; }
+  .yr__m em { display: none; }
+  .yr__flow .yr__h--sm { font-size: 20px; }
+  .yr__reveal { top: 36%; width: 72%; }
+  .yr__face { gap: 6px; padding: 40px 14px 14px; }
+  .yr__face .yr__p { font-size: 13px; line-height: 1.45; }
+  .yr__seal { top: 10px; right: 10px; padding: 3px 7px; font-size: 11px; }
+  .yr__t { font-size: 30px; }
+  .yr__pct { font-size: 48px; }
+}
+
 /* 減少動態：靜態畫面，不自動往下翻（base.css 已關掉全站動畫，這裡把動畫的終點補上） */
-.yr--still .yr-a, .yr--still .yr__fan span, .yr--still .yr__badges img, .yr--still .yr__sheet { animation: none; opacity: 1; transform: none; }
+.yr--still .yr-a, .yr--still .yr__fan span, .yr--still .yr__m, .yr--still .yr__hist i, .yr--still .yr__sheet { animation: none; opacity: 1; transform: none; }
 .yr--still .yr__fan span { transform: rotate(var(--r)); }
 .yr--still .yr__streak b { animation: none; transform: none; }
-.yr--still .yr__clock .hr, .yr--still .yr__clock .mn, .yr--still .yr__reveal > div, .yr--still .yr__bg, .yr--still .yr__gift, .yr--still .yr__medal, .yr--still .yr__seal, .yr--still .yr__tap { animation: none; }
-.yr--still .yr__tap::after, .yr--still .yr__ripple i, .yr--still .yr__medal i { display: none; }
+.yr--still .yr__clock .hr, .yr--still .yr__clock .mn, .yr--still .yr__reveal > div, .yr--still .yr__bg, .yr--still .yr__gift, .yr--still .yr__seal, .yr--still .yr__tap { animation: none; }
+.yr--still .yr__tap::after, .yr--still .yr__ripple i { display: none; }
 </style>

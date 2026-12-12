@@ -10,6 +10,7 @@ import { communityRequest } from "./community";
 import { festiveOn, yearPreviewOn } from "./appearance";
 import { XMAS_2026 } from "../../../shared/xmas-2026";
 import type { YearTitle } from "../../../shared/year-titles";
+import type { BadgeRarity } from "../../../shared/badge-rarity";
 
 export const YEAR = XMAS_2026.yearReport.year;
 export const YEAR_START = Date.parse(XMAS_2026.yearReport.start);
@@ -19,6 +20,18 @@ export const YEAR_END = Date.parse(XMAS_2026.yearReport.end);
 
 /** 最常聊的卡：name 為 null＝不寫卡名（private＝不在公開榜上；adult＝限制級，本人沒開成人內容）；cover 跟著卡名走，標了敏感的封面也是 null */
 export interface YearCard { name: string | null; turns: number; private: boolean; adult: boolean; cover: string | null }
+/**
+ * 這一年的節奏（Harbor 2026-12-12）：台北鐘面每小時、每個星期幾（週一在前）的回覆數，來聊的天數、最多的一天、最長連續天數
+ * 與起點、對話段數與最長的一段（卡名照最常聊的卡的規則），聊到 10 次以上與不到 3 次的卡數，全站比你少的人占多少（只有批次算得出）。
+ * Harbor 舊版存的年報沒有這些，是 null，那幾頁照舊版的寫法。
+ */
+export interface YearRhythm {
+  hours: number[]; weekdays: number[]; activeDays: number; lastChatDay: string | null; busiestDay: string | null; busiestDayTurns: number;
+  longestChatStreak: number; chatStreakFrom: string | null; conversations: number; longestChat: YearCard | null;
+  cardsOver10: number; cardsBrief: number; turnsAbove: number | null;
+}
+/** 拿到的徽章：名稱照讀者的語言，圖示與稀有度跟徽章牆同一套 */
+export interface YearBadge { key: string; name: string; icon: string; rarity: BadgeRarity }
 export interface YearReport {
   firstChatDay: string | null;
   /** AI 回覆的次數，重新生成也算一次（跟成就頁的輪數算法不同，畫面上不放在一起比） */
@@ -30,6 +43,10 @@ export interface YearReport {
   checkinDays: number;
   longestCheckinStreak: number;
   badges: number;
+  /** 最多九枚，最稀有的在前；第一枚有多少人拿過（榜單徽章與普通徽章是 null） */
+  badgeShow: YearBadge[];
+  rarestHolders: number | null;
+  rhythm: YearRhythm | null;
   /** 作者：發布的卡數與那些卡被聊的輪數；沒發布過卡是 null */
   author: { published: number; turns: number } | null;
   /** 年度稱號（規則只在 Harbor）與全站拿到同一個稱號的比例（0–1）；批次還沒數好是 null */
@@ -78,11 +95,11 @@ export function latestClock(iso: string | null, timeZone = "Asia/Taipei"): strin
 }
 
 /** 故事頁：照原型的順序，沒有資料的那一頁不出（新朋友另走新朋友那一頁，不進故事） */
-export type Slide = "cover" | "firstDay" | "replies" | "cards" | "top" | "latest" | "checkin" | "badges" | "author" | "title" | "summary";
+export type Slide = "cover" | "firstDay" | "replies" | "cards" | "top" | "latest" | "rhythm" | "checkin" | "badges" | "author" | "title" | "summary";
 export function storySlides(r: YearReport): Slide[] {
   const has: Record<Slide, boolean> = {
     cover: true, firstDay: !!r.firstChatDay, replies: r.turns > 0, cards: r.cards > 0, top: r.topCards.length > 0,
-    latest: !!r.latestChatAt, checkin: r.checkinDays > 0, badges: r.badges > 0, author: !!r.author && r.author.turns > 0,
+    latest: !!r.latestChatAt, rhythm: !!r.rhythm && r.turns > 0, checkin: r.checkinDays > 0, badges: r.badges > 0, author: !!r.author && r.author.turns > 0,
     title: true, summary: true,
   };
   return (Object.keys(has) as Slide[]).filter((k) => has[k]);
@@ -101,11 +118,54 @@ export function replyPace(turns: number, days: number): { perDay: number } | { e
   return turns >= days ? { perDay: Math.round(turns / days) } : { everyDays: Math.round(days / turns) };
 }
 
-/** 稱號占比：不到 1% 寫 <1%，其他四捨五入到整數百分比；稀有（≤25%）用「只有」的說法 */
+/** 稱號占比：不到 0.1% 寫 <0.1%，不到 10% 留一位小數，其他四捨五入到整數百分比；稀有（≤25%）用「只有」的說法 */
 export function shareLabel(share: number | null, locale: string): { text: string; rare: boolean } | null {
   if (share === null || !Number.isFinite(share)) return null;
-  const pct = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
-  return { text: share > 0 && share < 0.01 ? `<${pct.format(0.01)}` : pct.format(share), rare: share <= 0.25 };
+  const pct = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: share < 0.1 ? 1 : 0 });
+  return { text: share > 0 && share < 0.001 ? `<${pct.format(0.001)}` : pct.format(share), rare: share <= 0.25 };
+}
+
+/**
+ * 稱號的理由裡要填的數（規則在 Harbor，見 shared/year-titles）：次數、比例（0–1）、日期（YYYY-MM-DD）或卡。
+ * 只回原始值，頁面照語言格式化。時段稱號的理由是固定句，不帶數。
+ */
+export interface TitleFacts { n?: number; pct?: number; date?: string | null; card?: YearCard; cards?: number }
+export function titleFacts(r: YearReport): TitleFacts {
+  const y = r.rhythm, hours = (from: number, to: number) => (y ? y.hours.slice(from, to).reduce((a, b) => a + b, 0) : 0);
+  const days = (a: string | null, b: string | null) => (a && b ? Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000) : 0);
+  switch (r.title) {
+    case "marathon": return { n: y?.longestChat?.turns ?? 0 };
+    case "chatterbox": case "one_sitting": return { n: r.turns };
+    case "binge": return { n: y?.busiestDayTurns ?? 0, date: y?.busiestDay ?? null };
+    case "explorer": case "taster": return { n: r.cards };
+    case "devoted": return { pct: r.turns ? (r.topCards[0]?.turns ?? 0) / r.turns : 0, card: r.topCards[0] };
+    case "first_love": return { card: r.topCards[0] };
+    case "attendance": return { n: r.longestCheckinStreak };
+    case "daily": return { n: y?.longestChatStreak ?? 0 };
+    case "night_owl": return { pct: r.turns ? hours(0, 4) / r.turns : 0 };
+    case "early_bird": return { pct: r.turns ? hours(5, 9) / r.turns : 0 };
+    case "restarter": return { n: y?.conversations ?? 0, cards: r.cards };
+    case "weekend": return { pct: r.turns && y ? (y.weekdays[5] + y.weekdays[6]) / r.turns : 0 };
+    case "returner": return { n: days(r.firstChatDay, y?.lastChatDay ?? null) };
+    case "regular": return { n: y?.activeDays ?? 0 };
+    case "pioneer": case "winter_new": return { date: r.firstChatDay };
+    default: return {};
+  }
+}
+
+/** 讀者時區的 24 小時分布：Harbor 照台北鐘面數，日文、韓文的頁面用當地時間（比台北快一小時） */
+export function localHours(hours: number[], shift: number): number[] {
+  return hours.map((_, h) => hours[(h - shift + 24) % 24]);
+}
+/** 最多的那一個（同樣多取前面的）；全是 0 回 -1 */
+export function busiest(list: number[]): number {
+  let at = -1;
+  list.forEach((v, i) => { if (v > 0 && (at < 0 || v > list[at])) at = i; });
+  return at;
+}
+/** 全站排名「前 X%」：比你少的人占 above，取整、至少 1%；不到前一半不寫 */
+export function topPercent(above: number | null): number | null {
+  return above === null || above < 0.5 ? null : Math.max(1, Math.round((1 - above) * 100));
 }
 
 /** 時鐘的指針角度：時針照時刻，分針多轉四圈再停到分鐘 */

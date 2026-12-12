@@ -124,6 +124,7 @@ it('names and covers only public cards; private ones carry neither, adult ones o
     ],
   });
   expect(typeof body.report.badges).toBe('number');
+  expect(body.report.badgeShow).toEqual([]);
   const text = JSON.stringify(body);
   for (const leak of ['role-', 'workId', '100002', '100003', member]) expect(text).not.toContain(leak);
 });
@@ -211,4 +212,56 @@ it('counts poster results with a two-value outcome', async () => {
   expect((await poster(true)).status).toBe(200);
   expect(await metric('year_poster', 'success')).toBe(2);
   expect(await metric('year_poster', 'error')).toBe(1);
+});
+
+const rhythm = (over: Record<string, unknown> = {}) => ({
+  hours: Array.from({ length: 24 }, (_, h) => (h === 22 ? 60 : h === 12 ? 30 : h === 1 ? 30 : 0)), weekdays: [10, 10, 10, 10, 40, 20, 20],
+  activeDays: 12, lastChatDay: '2026-12-20', busiestDay: '2026-11-03', busiestDayTurns: 40, longestChatStreak: 5, chatStreakFrom: '2026-11-01',
+  conversations: 9, longestChat: { workId: 'role-public', turns: 33 }, cardsOver10: 2, cardsBrief: 1, turnsAbove: 0.92, ...over,
+});
+
+it('the rhythm passes through; the longest chat names its card the same way as the top cards; no work ids', async () => {
+  harbor.body = summary({ ...rhythm(), title: 'slot_22', titleShare: 0.046 });
+  const body = await (await read()).json<{ report: Record<string, unknown> }>();
+  expect(body.report).toMatchObject({ title: 'slot_22', titleShare: 0.046 });
+  expect(body.report.rhythm).toEqual({
+    ...rhythm(), longestChat: { name: 'Card 100001', turns: 33, private: false, adult: false, cover: cover(100001) },
+  });
+  expect(JSON.stringify(body)).not.toContain('role-');
+  harbor.body = summary({ ...rhythm({ longestChat: { workId: 'role-private', turns: 8 } }) });
+  yearReportCache.name = `year-report-test-${++generation}-${Date.now()}`;
+  expect((await (await read()).json<{ report: { rhythm: { longestChat: unknown } } }>()).report.rhythm.longestChat)
+    .toEqual({ name: null, turns: 8, private: true, adult: false, cover: null });
+});
+
+it('a summary from before the rhythm still reads with rhythm null; a malformed rhythm is not ready', async () => {
+  expect((await (await read()).json<{ report: { rhythm: unknown } }>()).report.rhythm).toBeNull();
+  for (const bad of [{ hours: [1, 2] }, { weekdays: [1, 2, 3, 4, 5, 6, -1] }, { turnsAbove: 3 }, { longestChat: { workId: 1, turns: 2 } }]) {
+    yearReportCache.name = `year-report-test-${++generation}-${Date.now()}`;
+    harbor.body = summary(rhythm(bad));
+    expect(await (await read()).json()).toEqual({ report: null, unavailable: true });
+  }
+});
+
+it('earned badges come as a list: rarest first, at most nine, named in the reader language, with how many hold the rarest', async () => {
+  // the holder census is a 30-minute snapshot shared with the badge wall: read it in a bucket no earlier test filled
+  vi.setSystemTime(START + 5 * 3600_000);
+  const now = Date.now();
+  const def = (key: string, icon: string, category: string) => env.DB.prepare("INSERT OR IGNORE INTO community_badge_definitions(key,icon,category,titles,descriptions,created_at) VALUES(?,?,?,?,'{}',0)")
+    .bind(key, icon, category, JSON.stringify({ en: `B ${key}`, 'zh-Hans': `徽章 ${key}` })).run();
+  const award = (who: string, badge: string) => env.DB.prepare("INSERT INTO community_awards(member_id,badge,source,created_at) VALUES(?,?,'test',?)").bind(who, badge, now).run();
+  // player_turns_10000 and invite_10 are in the seeded catalog (names in the reader's language)
+  for (let i = 0; i < 10; i++) { await def(`common_${i}`, 'compass', 'play'); await award(member, `common_${i}`); }
+  await award(member, 'player_turns_10000');
+  await award(member, 'invite_10');
+  await award('member-13', 'player_turns_10000');
+  const body = await (await read('player', 'zh-Hans')).json<{ report: { badges: number; badgeShow: { key: string; name: string; icon: string; rarity: string }[]; rarestHolders: number | null } }>();
+  expect(body.report.badges).toBe(12);
+  expect(body.report.badgeShow).toHaveLength(9);
+  expect(body.report.badgeShow.slice(0, 2)).toEqual([
+    { key: 'player_turns_10000', name: '织言筑梦师', icon: 'lantern', rarity: 'legendary' },
+    { key: 'invite_10', name: '引路人', icon: 'invite-2', rarity: 'rare' },
+  ]);
+  expect(body.report.badgeShow[2].rarity).toBe('common');
+  expect(body.report.rarestHolders).toBe(2);
 });

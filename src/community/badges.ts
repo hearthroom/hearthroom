@@ -177,7 +177,7 @@ export async function canManageBadges(env:Env,member:string) {
 }
 async function requireManager(env:Env,member:string) {if(!await canManageBadges(env,member))throw new HttpError(403,'community_manager_required');}
 /** 每枚徽章目前的持有人數與全站成員數；30 分鐘快取，持有率只是參考，不必即時。 */
-async function holderCounts(env:Env):Promise<{members:number;holders:Record<string,number>}>{
+export async function holderCounts(env:Env):Promise<{members:number;holders:Record<string,number>}>{
  const bucket=Math.floor(Date.now()/1800000);
  return (await snapshot(env,['badge-holders-v1',bucket],1800,async()=>{
   const now=Date.now();

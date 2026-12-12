@@ -6,6 +6,9 @@ import { effectiveCover } from './cover-sensitive';
 import { YEAR_TITLES, type YearTitle } from '../shared/year-titles';
 import { memberNsfw, type Member } from './members';
 import { bumpOp } from './ops-metrics';
+import { holderCounts } from './community/badges';
+import { badgeRarity, BADGE_RARITIES, type BadgeRarity } from '../shared/badge-rarity';
+import { badgeText } from '../shared/community-badges';
 import { HttpError, pickLocale, type Env, type Localized } from './types';
 
 /**
@@ -17,15 +20,33 @@ import { HttpError, pickLocale, type Env, type Localized } from './types';
  */
 type Ctx = Context<{ Bindings: Env }>;
 export interface YearCard { name: string | null; turns: number; private: boolean; adult: boolean; cover: string | null }
+/**
+ * The rhythm of the year (Harbor 2026-12-12): turns per Taipei clock hour and per weekday (Monday first), chat days,
+ * the busiest day, the longest run of chat days, conversations and the longest one (named like the top cards), cards
+ * past 10 replies and under 3, and the share of members with fewer replies (batch only). Null for a summary Harbor
+ * stored before these fields.
+ */
+export interface YearRhythm {
+  hours: number[]; weekdays: number[]; activeDays: number; lastChatDay: string | null; busiestDay: string | null; busiestDayTurns: number;
+  longestChatStreak: number; chatStreakFrom: string | null; conversations: number; longestChat: YearCard | null;
+  cardsOver10: number; cardsBrief: number; turnsAbove: number | null;
+}
+/** An earned badge as the year report shows it: name in the reader's language, icon art and the badge wall's rarity. */
+export interface YearBadge { key: string; name: string; icon: string; rarity: BadgeRarity }
 export interface YearReport {
   firstChatDay: string | null; turns: number; cards: number; topCards: YearCard[]; latestChatAt: string | null;
   checkinDays: number; longestCheckinStreak: number; badges: number; author: { published: number; turns: number } | null;
+  /** Up to nine earned badges, rarest first, and how many members hold the first one (null for list badges and common ones). */
+  badgeShow: YearBadge[]; rarestHolders: number | null;
+  rhythm: YearRhythm | null;
   /** Year title and the share of this app's members holding it (0–1; null before Harbor's batch counted it). */
   title: YearTitle; titleShare: number | null;
   /** When Harbor's numbers stop (RFC3339): the cutoff, or today's 04:00 in a preview. */
   cutoff: string;
 }
-type Summary = Omit<YearReport, 'topCards' | 'badges' | 'author'> & { topCards: { workId: string; turns: number }[] };
+type WorkTurns = { workId: string; turns: number };
+type Summary = Omit<YearReport, 'topCards' | 'badges' | 'author' | 'badgeShow' | 'rarestHolders' | 'rhythm'> & { topCards: WorkTurns[]; rhythm: (Omit<YearRhythm, 'longestChat'> & { longestChat: WorkTurns | null }) | null };
+const RHYTHM_KEYS = ['hours', 'weekdays', 'activeDays', 'lastChatDay', 'busiestDay', 'busiestDayTurns', 'longestChatStreak', 'chatStreakFrom', 'conversations', 'longestChat', 'cardsOver10', 'cardsBrief', 'turnsAbove'] as const;
 
 const START = Date.parse(XMAS_2026.yearReport.start), END = Date.parse(XMAS_2026.yearReport.end);
 /** Outside [start, end): 404 not_open before any Harbor call. */
@@ -42,7 +63,20 @@ function validSummary(b: Record<string, unknown> | null): Summary | null {
   if (!YEAR_TITLES.includes(b.title as YearTitle)) return null;
   const share = b.titleShare ?? null;
   if (share !== null && !(typeof share === 'number' && share >= 0 && share <= 1)) return null;
-  return { ...b, titleShare: share } as unknown as Summary;
+  const rhythm = b.hours === undefined ? null : validRhythm(b);
+  if (rhythm === undefined) return null;
+  const base = Object.fromEntries(Object.entries(b).filter(([k]) => !(RHYTHM_KEYS as readonly string[]).includes(k)));
+  return { ...base, titleShare: share, rhythm } as unknown as Summary;
+}
+const counts = (v: unknown, n: number) => Array.isArray(v) && v.length === n && v.every(count);
+const workTurns = (v: unknown) => v === null || (typeof (v as WorkTurns)?.workId === 'string' && count((v as WorkTurns).turns));
+/** undefined = malformed */
+function validRhythm(b: Record<string, unknown>): Summary['rhythm'] | undefined {
+  const above = b.turnsAbove ?? null;
+  if (!counts(b.hours, 24) || !counts(b.weekdays, 7) || ![b.activeDays, b.busiestDayTurns, b.longestChatStreak, b.conversations, b.cardsOver10, b.cardsBrief].every(count)
+    || ![b.lastChatDay ?? null, b.busiestDay ?? null, b.chatStreakFrom ?? null].every(day) || !workTurns(b.longestChat ?? null)
+    || !(above === null || (typeof above === 'number' && above >= 0 && above <= 1))) return undefined;
+  return Object.fromEntries(RHYTHM_KEYS.map(k => [k, b[k] ?? null])) as Summary['rhythm'];
 }
 
 /**
@@ -65,43 +99,67 @@ type CardOfWork = { work_id: string; names: string; rating: string | null; liste
  * statements including the metric sweep; a year-report open must not cost that at the 12/31 spike. A server boost
  * and a metric threshold crossed since the last hourly sweep are the only things the wall shows that this misses.
  */
-const EARNED_BADGES = `SELECT COUNT(*) AS n FROM (
+const EARNED_BADGES = `SELECT d.key, d.icon, d.category, d.titles FROM (
   SELECT badge AS k FROM community_awards WHERE member_id=?1 AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?2)
   UNION SELECT 'rank_'||zone||'_'||window||'_'||band FROM rank_awards WHERE member_id=?1
   UNION SELECT 'discord_linked' FROM discord_links WHERE member_id=?1 AND state='active'
 ) u JOIN community_badge_definitions d ON d.key=u.k`;
+type EarnedRow = { key: string; icon: string; category: string; titles: string };
+const SHOWN_BADGES = 9;
+
+/**
+ * Rarest first: the badge wall's rarity, then fewer holders, then the key. Holder counts are the badge wall's
+ * 30-minute census (one shared snapshot, not a read per report); list badges are not in it.
+ */
+async function badgeShowcase(c: Ctx, rows: EarnedRow[], lang: string): Promise<{ badgeShow: YearBadge[]; rarestHolders: number | null }> {
+  if (!rows.length) return { badgeShow: [], rarestHolders: null };
+  const holders = (await holderCounts(c.env).catch(() => null))?.holders ?? {};
+  const rank = (r: BadgeRarity) => BADGE_RARITIES.indexOf(r);
+  const list = rows.map(r => ({ ...r, rarity: badgeRarity(r), held: holders[r.key] ?? Infinity }))
+    .sort((a, b) => rank(b.rarity) - rank(a.rarity) || a.held - b.held || (a.key < b.key ? -1 : 1));
+  const first = list[0];
+  return {
+    badgeShow: list.slice(0, SHOWN_BADGES).map(b => ({ key: b.key, name: badgeText(JSON.parse(b.titles) as Record<string, string>, lang), icon: b.icon, rarity: b.rarity })),
+    rarestHolders: first.rarity !== 'common' && Number.isFinite(first.held) ? first.held : null,
+  };
+}
 
 async function compose(c: Ctx, member: Member, s: Summary, lang: string): Promise<YearReport> {
   const db = c.env.DB;
-  const [cards, published, author, nsfw, badges] = await Promise.all([
-    s.topCards.length
-      ? db.prepare(CARDS_OF_WORKS).bind(member.provider, JSON.stringify(s.topCards.map(t => t.workId))).all<CardOfWork>()
+  const works = [...new Set([...s.topCards, ...(s.rhythm?.longestChat ? [s.rhythm.longestChat] : [])].map(t => t.workId))];
+  const [cards, published, author, nsfw, earned] = await Promise.all([
+    works.length
+      ? db.prepare(CARDS_OF_WORKS).bind(member.provider, JSON.stringify(works)).all<CardOfWork>()
       : Promise.resolve({ results: [] }),
     db.prepare("SELECT COUNT(*) AS n FROM cards WHERE author_num_id=? AND provider=? AND status='approved'").bind(member.externalId, member.provider).first<number>('n'),
     db.prepare('SELECT author_turns FROM badge_qualifications WHERE member_id=?').bind(member.id).first<number>('author_turns'),
     memberNsfw(db, member.id),
-    db.prepare(EARNED_BADGES).bind(member.id, Date.now()).first<number>('n'),
+    db.prepare(EARNED_BADGES).bind(member.id, Date.now()).all<EarnedRow>(),
   ]);
   const byWork = new Map<string, CardOfWork>();
   for (const r of cards.results) if (!byWork.has(r.work_id)) byWork.set(r.work_id, r);
-  const topCards = s.topCards.map(({ workId, turns }): YearCard => {
+  const named = ({ workId, turns }: WorkTurns): YearCard => {
     const row = byWork.get(workId);
     const adult = !!row && isAdult(row), open = !!row?.listed;
-    const named = open && (!adult || nsfw.showNsfw);
-    const cover = named && row!.background_url && !effectiveCover(row!, row!.background_url) ? row!.background_url : null;
-    return { name: named ? pickLocale(JSON.parse(row!.names) as Localized, lang) : null, turns, private: !open, adult, cover };
-  });
+    const shown = open && (!adult || nsfw.showNsfw);
+    const cover = shown && row!.background_url && !effectiveCover(row!, row!.background_url) ? row!.background_url : null;
+    return { name: shown ? pickLocale(JSON.parse(row!.names) as Localized, lang) : null, turns, private: !open, adult, cover };
+  };
+  const topCards = s.topCards.map(named);
+  const rhythm = s.rhythm && { ...s.rhythm, longestChat: s.rhythm.longestChat && named(s.rhythm.longestChat) };
   return {
     firstChatDay: s.firstChatDay, turns: s.turns, cards: s.cards, topCards, latestChatAt: s.latestChatAt,
     checkinDays: s.checkinDays, longestCheckinStreak: s.longestCheckinStreak,
-    badges: badges ?? 0,
+    badges: earned.results.length,
+    ...(await badgeShowcase(c, earned.results, lang)),
+    rhythm,
     author: published ? { published, turns: author ?? 0 } : null,
     title: s.title, titleShare: s.titleShare, cutoff: s.cutoff,
   };
 }
 
 /** Composed reports live an hour per member and language in this colo's cache: Harbor's numbers are frozen at the cutoff, so only card names and the badge count can move, and an hour is fine for those. */
-export const yearReportCache = { name: 'year-report-v2' };
+export const yearReportCache = { name: 'year-report-v3' };
 const CACHE_SECONDS = 3600;
 
 export async function yearReport(c: Ctx, member: Member): Promise<{ report: YearReport } | { report: null; unavailable: true }> {

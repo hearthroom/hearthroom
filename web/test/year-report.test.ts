@@ -9,7 +9,7 @@ import { createApp, nextTick, type App } from "vue";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";
 import { i18n, applyLocale } from "../src/lib/i18n";
 import { setOwned, setXmasMode } from "../src/lib/appearance";
-import { clockHands, daysTogether, latestClock, posterData, replyPace, shareLabel, storySlides, yearReportEntryOn, yearReportSeen, type YearReport } from "../src/lib/year-report";
+import { busiest, clockHands, daysTogether, latestClock, localHours, posterData, replyPace, shareLabel, storySlides, titleFacts, topPercent, yearReportEntryOn, yearReportSeen, type YearReport, type YearRhythm } from "../src/lib/year-report";
 import YearReportPage from "../src/pages/YearReportPage.vue";
 
 const session = vi.hoisted(() => ({ me: { accountNumId: 7 } as { accountNumId: number } | null, token: "test" as string | null }));
@@ -19,6 +19,7 @@ vi.mock("../src/lib/session", () => ({
 
 const report = (over: Partial<YearReport> = {}): YearReport => ({
   firstChatDay: "2026-09-20", turns: 120, cards: 4, latestChatAt: "2026-11-02T03:30:00+08:00", checkinDays: 30, longestCheckinStreak: 9, badges: 6, author: null,
+  badgeShow: [], rarestHolders: null, rhythm: null,
   topCards: [
     { name: "Moon Inn", turns: 70, private: false, adult: false, cover: "https://assets.test/moon.webp" },
     { name: null, turns: 20, private: true, adult: false, cover: null },
@@ -26,6 +27,12 @@ const report = (over: Partial<YearReport> = {}): YearReport => ({
   ],
   title: "night_owl", titleShare: 0.12, cutoff: "2026-12-31T04:00:00+08:00",
   ...over,
+});
+
+const rhythm = (over: Partial<YearRhythm> = {}): YearRhythm => ({
+  hours: Array.from({ length: 24 }, (_, h) => (h === 22 ? 60 : h === 12 ? 30 : h === 1 ? 30 : 0)), weekdays: [10, 10, 10, 10, 40, 20, 20],
+  activeDays: 12, lastChatDay: "2026-12-20", busiestDay: "2026-11-03", busiestDayTurns: 40, longestChatStreak: 5, chatStreakFrom: "2026-11-01",
+  conversations: 9, longestChat: { name: "Moon Inn", turns: 33, private: false, adult: false, cover: null }, cardsOver10: 2, cardsBrief: 1, turnsAbove: 0.92, ...over,
 });
 
 describe("故事頁的頁序", () => {
@@ -43,11 +50,38 @@ describe("故事頁的頁序", () => {
     expect(replyPace(30, 105)).toEqual({ everyDays: 4 });
     expect(replyPace(0, 105)).toBeNull();
   });
-  it("稱號占比：整數百分比，不到 1% 寫 <1%，25% 以下算稀有；不知道就是 null", () => {
+  it("稱號占比：10% 以下留一位小數，不到 0.1% 寫 <0.1%，25% 以下算稀有；不知道就是 null", () => {
     expect(shareLabel(0.12, "en")).toEqual({ text: "12%", rare: true });
     expect(shareLabel(0.6, "en")).toEqual({ text: "60%", rare: false });
-    expect(shareLabel(0.004, "en")?.text).toBe("<1%");
+    expect(shareLabel(0.004, "en")?.text).toBe("0.4%");
+    expect(shareLabel(0.046, "en")?.text).toBe("4.6%");
+    expect(shareLabel(0.0004, "en")?.text).toBe("<0.1%");
     expect(shareLabel(null, "en")).toBeNull();
+  });
+  it("有節奏資料才出「24 小時」那一頁，排在最後一次之後", () => {
+    expect(storySlides(report({ rhythm: rhythm() }))).toEqual(["cover", "firstDay", "replies", "cards", "top", "latest", "rhythm", "checkin", "badges", "title", "summary"]);
+  });
+  it("稱號理由的數字從這份年報來", () => {
+    const r = report({ rhythm: rhythm() });
+    expect(titleFacts({ ...r, title: "marathon" })).toEqual({ n: 33 });
+    expect(titleFacts({ ...r, title: "binge" })).toEqual({ n: 40, date: "2026-11-03" });
+    expect(titleFacts({ ...r, title: "devoted" })).toMatchObject({ pct: 70 / 120, card: { name: "Moon Inn" } });
+    expect(titleFacts({ ...r, title: "night_owl" }).pct).toBeCloseTo(30 / 120);
+    expect(titleFacts({ ...r, title: "weekend" }).pct).toBeCloseTo(40 / 120);
+    expect(titleFacts({ ...r, title: "returner" })).toEqual({ n: 91 });
+    expect(titleFacts({ ...r, title: "restarter" })).toEqual({ n: 9, cards: 4 });
+    expect(titleFacts({ ...r, title: "slot_22" })).toEqual({});
+  });
+  it("24 小時：日文、韓文往後挪一小時；最多的那一格；全站前幾 %（不到前一半不寫）", () => {
+    const h = Array.from({ length: 24 }, (_, i) => (i === 23 ? 5 : i === 3 ? 2 : 0));
+    expect(localHours(h, 1)[0]).toBe(5);
+    expect(localHours(h, 1)[4]).toBe(2);
+    expect(busiest(h)).toBe(23);
+    expect(busiest(new Array(24).fill(0))).toBe(-1);
+    expect(topPercent(0.92)).toBe(8);
+    expect(topPercent(0.999)).toBe(1);
+    expect(topPercent(0.4)).toBeNull();
+    expect(topPercent(null)).toBeNull();
   });
   it("時鐘：時針照時刻，分針多轉四圈停在分鐘", () => {
     expect(clockHands("02:41")).toEqual({ hour: (2 + 41 / 60) * 30, minute: 1440 + 246 });
@@ -184,6 +218,54 @@ describe("年報頁", () => {
     expect(el.querySelector("[data-poster]")).not.toBeNull();
     await key("ArrowLeft");
     expect(current()).toBe("title");
+  });
+
+  it("V2：卡的分布、你的 24 小時、真正拿到的徽章、稱號的理由用自己的數字、占比放大", async () => {
+    const badgeShow = [
+      { key: "player_turns_10000", name: "Dream Weaver", icon: "lantern", rarity: "legendary" },
+      { key: "invite_10", name: "Guide", icon: "invite-2", rarity: "rare" },
+      { key: "rank_all_day_1", name: "", icon: "award", rarity: "epic" },
+    ];
+    reply = () => json({ report: report({ rhythm: rhythm(), badges: 12, badgeShow, rarestHolders: 2, title: "slot_22", titleShare: 0.046 }) });
+    await mount();
+    await goTo("cards");
+    expect(el.querySelector("[data-cards-line]")?.textContent).toBe("2 of them got 10+ replies, and 1 only a hello.");
+    await goTo("rhythm");
+    const r = el.querySelector("[data-rhythm]")!;
+    expect(r.textContent).toContain("22:00");
+    expect(r.querySelectorAll(".yr__hist i")).toHaveLength(24);
+    expect(r.querySelector(".yr__hist i.pk")).toBe(r.querySelectorAll(".yr__hist i")[22]);
+    expect([...r.querySelectorAll("[data-fact]")].map((f) => (f as HTMLElement).dataset.fact)).toEqual(["busiest", "longest", "streak", "rank"]);
+    expect(r.querySelector('[data-fact="longest"]')?.textContent).toContain("33 turns");
+    expect(r.querySelector('[data-fact="longest"]')?.textContent).toContain("Moon Inn");
+    expect(r.querySelector('[data-fact="streak"]')?.textContent).toContain("11/1 to 11/5");
+    expect(r.querySelector('[data-fact="rank"]')?.textContent).toContain("Top 8%");
+    expect(r.textContent).toContain("Friday was your favorite day");
+    await goTo("badges");
+    const b = el.querySelector("[data-badges]")!;
+    const names = [...b.querySelectorAll(".yr__m b")].map((x) => x.textContent ?? "");
+    expect(names.slice(0, 2)).toEqual(["Dream Weaver", "Guide"]);
+    // 榜單徽章的名稱照徽章牆，由榜別、期別、名次組出來
+    expect(names[2]).toMatch(/\S/);
+    expect(b.querySelector(".yr__m--epic svg, .yr__m--epic [class*=rank]")).not.toBeNull();
+    expect(b.querySelector(".yr__m--legendary .yr__md-art")?.getAttribute("style")).toContain("/badges/icons/lantern.webp");
+    expect(b.querySelector(".yr__more")?.textContent).toContain("9 more");
+    expect(b.textContent).toContain("the rarest is “Dream Weaver”");
+    expect(b.textContent).toContain("Only 2 members have it.");
+    await goTo("title");
+    expect(el.querySelector("[data-why]")?.textContent).toBe("You came by most often between 10 PM and midnight (UTC+8).");
+    expect(el.querySelector("[data-title]")?.textContent).toContain("One of 29 titles");
+    expect(el.querySelector("[data-share-pct]")?.textContent).toBe("4.6%");
+    expect(el.querySelector("[data-share]")?.textContent).toBe("Only 4.6% of members got “Bedtime Story Collector”");
+  });
+
+  it("日文、韓文的 24 小時用當地時間（比台北快一小時）", async () => {
+    await applyLocale("ja");
+    reply = () => json({ report: report({ rhythm: rhythm() }) });
+    await mount();
+    await goTo("rhythm");
+    expect(el.querySelector("[data-rhythm] .yr__h")?.textContent).toContain("23 時");
+    expect(el.querySelectorAll("[data-rhythm] .yr__hist i")[23].classList.contains("pk")).toBe(true);
   });
 
   it("沒有資料的頁不出：沒簽到、沒徽章、沒有作者數字就直接跳過", async () => {
