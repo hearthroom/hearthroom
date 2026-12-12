@@ -86,6 +86,45 @@ function faultD1(query: string, failure: string) {
   return { db, reject };
 }
 
+it('影子佇列與指定單從主庫讀取新卡暫停設定，不沿用舊 bookmark', async () => {
+  const { id } = await submitCard();
+  await env.DB.prepare("INSERT INTO community_settings (key, value, updated_at) VALUES ('review_ai_pause_new_cards','true',?)")
+    .bind(Date.now()).run();
+  const observed: Array<{ constraint: string; firstQuery: boolean }> = [];
+  const db = new Proxy(env.DB, {
+    get(binding, property) {
+      if (property === 'withSession') return (constraint: string) => {
+        const session = binding.withSession(constraint);
+        let prepared = 0;
+        return new Proxy(session, {
+          get(handle, key) {
+            if (key === 'prepare') return (sql: string) => {
+              if (sql.includes("key='review_ai_pause_new_cards'")) observed.push({ constraint, firstQuery: prepared === 0 });
+              prepared++;
+              return handle.prepare(sql);
+            };
+            const value = Reflect.get(handle, key);
+            return typeof value === 'function' ? value.bind(handle) : value;
+          },
+        });
+      };
+      const value = Reflect.get(binding, property);
+      return typeof value === 'function' ? value.bind(binding) : value;
+    },
+  });
+  for (const [path, status] of [['/queue', 200], [`/submissions/${id}`, 409]] as const) {
+    const ctx = createExecutionContext();
+    const request = new Request(`https://c.test/v1/review-ai${path}`, { headers: { ...auth('key'), Cookie: 'hr_d1b=aa-bb' } });
+    const response = await worker.fetch(request, { ...env, DB: db }, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(response.status).toBe(status);
+  }
+  expect(observed).toEqual([
+    { constraint: 'first-primary', firstQuery: true },
+    { constraint: 'first-primary', firstQuery: true },
+  ]);
+});
+
 describe('審卡員讀卡', () => {
   it('只讓審卡員分段讀開場呈現，跳過前一段後仍取得完整結尾', async () => {
     const { id, sealed } = await submitCard();
@@ -258,7 +297,7 @@ describe('審卡員讀卡', () => {
 describe('寫建議', () => {
   it.each([
     ['agent admission', 'FROM review_agents', 'D1_ERROR: database admission failed (7429)', 503],
-    ['submission lookup', 'FROM review_submissions WHERE id = ?', 'D1_ERROR: D1 DB is overloaded. Requests queued for too long.', 503],
+    ['submission lookup', 'AS ai_paused FROM review_submissions s WHERE s.id=?', 'D1_ERROR: D1 DB is overloaded. Requests queued for too long.', 503],
     ['save rejected by queue', 'INSERT INTO review_ai_suggestions', 'D1_ERROR: D1 DB is overloaded. Too many requests queued.', 503],
     ['save without admission evidence', 'INSERT INTO review_ai_suggestions', 'D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window.', 500],
     ['fast-track read after save', 'SELECT s.status, s.kind, s.card_id', 'D1_ERROR: D1 DB is overloaded. Too many requests queued.', 200],

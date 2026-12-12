@@ -208,6 +208,84 @@ describe('快速通道跨作者查重', () => {
   );
 });
 
+async function setNewCardPause(paused: boolean) {
+  await env.DB.prepare(`INSERT INTO community_settings (key, value, updated_at) VALUES ('review_ai_pause_new_cards', ?, ?)
+    ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at`)
+    .bind(JSON.stringify(paused), Date.now()).run();
+}
+
+describe('暫停首次送審的影子審卡與快速通道', () => {
+  const get = (path: string) => SELF.fetch(`https://c.test/v1/review-ai${path}`, { headers: { 'X-Review-Agent-Key': KEY } });
+
+  it('排除 AI 待審清單與張數，擋已取單號的讀寫，回退後可照舊核准', async () => {
+    Object.assign(env, { REVIEW_AI_AUTO_APPROVE_CRITERIA: 'v1' });
+    try {
+      const first = await submit();
+      await setNewCardPause(true);
+      expect(await json(await get('/queue?unshadowed=1'))).toEqual({ items: [] });
+      expect(await json(await get('/queue?count=1&scope=recent'))).toEqual({ count: 0 });
+      for (const suffix of ['', '/opening', '/author-note']) {
+        const response = await get(`/submissions/${first}${suffix}`);
+        expect(response.status).toBe(409);
+        expect(await json(response)).toMatchObject({ error: 'review_ai_new_card_paused' });
+      }
+      expect((await suggest(first)).status).toBe(409);
+      expect((await suggest(first, {}, 'tags')).status).toBe(409);
+      expect((await suggest(first, { note: 'fixture' }, 'author-note')).status).toBe(409);
+      expect(await statusOf(first)).toBe('pending');
+      expect(await env.DB.prepare('SELECT count(*) AS n FROM review_ai_suggestions').first()).toEqual({ n: 0 });
+      expect(await opsMetrics(env.DB)).toContain('hearthroom_review_ai_new_card_pause_total{operation="write",outcome="blocked"} 3');
+      expect(await opsMetrics(env.DB)).toContain('hearthroom_review_ai_new_card_pause_total{operation="read",outcome="blocked"} 3');
+      expect(await json(await SELF.fetch('https://c.test/v1/review/queue?tab=new', { headers: bearer('reviewer') })))
+        .toMatchObject({ items: [{ id: first }] });
+      await setNewCardPause(false);
+      expect((await suggest(first)).status).toBe(200);
+      expect(await statusOf(first)).toBe('approved');
+    } finally {
+      Reflect.deleteProperty(env, 'REVIEW_AI_AUTO_APPROVE_CRITERIA');
+    }
+  });
+
+  it('保留擴大通道的更新核准，包括分級不同的更新', async () => {
+    const { update } = await liveCardWithUpdate({ adultUpdate: true });
+    Object.assign(env, { REVIEW_AI_AUTO_APPROVE_CRITERIA: 'v1' });
+    try {
+      await setNewCardPause(true);
+      expect(await json(await get('/queue'))).toMatchObject({ items: [{ id: update, kind: 're' }] });
+      expect(await json(await get('/queue?count=1'))).toEqual({ count: 1 });
+      expect((await suggest(update)).status).toBe(200);
+      expect(await statusOf(update)).toBe('approved');
+    } finally {
+      Reflect.deleteProperty(env, 'REVIEW_AI_AUTO_APPROVE_CRITERIA');
+    }
+  });
+
+  it('留在更新清單的駁回後重送可取得建議，即使送審類型仍是 first', async () => {
+    const first = await submit();
+    await humanDecide(first, 'reject');
+    rolesOnMainSite({ roleId: 'role-1', authorNumId: 10001, name: 'Revised after rejection' });
+    const resubmission = await submit();
+    await setNewCardPause(true);
+    expect(await json(await get('/queue?scope=recent'))).toMatchObject({ items: [{ id: resubmission, kind: 'first' }] });
+    expect((await suggest(resubmission)).status).toBe(200);
+  });
+
+  it('開關即使在快速通道蓋章前切換，也會阻斷核准並放回領取', async () => {
+    Object.assign(env, { REVIEW_AI_AUTO_APPROVE_CRITERIA: 'v1' });
+    try {
+      const first = await submit();
+      fastTrackSeams.beforeStamp = async () => { await setNewCardPause(true); };
+      expect((await suggest(first)).status).toBe(200);
+      expect(await env.DB.prepare('SELECT status, claimed_by FROM review_submissions WHERE id=?').bind(first).first())
+        .toEqual({ status: 'pending', claimed_by: null });
+      expect(await env.DB.prepare('SELECT 1 FROM review_stamps WHERE submission_id=?').bind(first).first()).toBeNull();
+      expect(await metric('paused_new_card')).toBe(1);
+    } finally {
+      Reflect.deleteProperty(env, 'REVIEW_AI_AUTO_APPROVE_CRITERIA');
+    }
+  });
+});
+
 describe('自動核准', () => {
   it.each(['unmanaged', 'managed'] as const)('擴大通道可以發布榜單已除名的更新，作品仍維持除名（%s）', async (mode) => {
     await humanDecide(await submit(), 'approve');

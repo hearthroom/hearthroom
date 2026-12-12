@@ -3,6 +3,7 @@ import { note, type Pending } from "./analytics";
 import { requireReviewer, reviewerRole } from "./members";
 import { bumpOp } from "./ops-metrics";
 import { PUBLIC_REOPEN_SOURCE, getSubmission, type SubmissionRow } from "./review";
+import { aiPausedFor, NEW_CARD_PAUSED, newCardPausedError } from "./review-ai-pause";
 import { currentCriteria, setCurrentCriteria, AI_FLAGS, AI_HANDOFF_CAUSES, AI_HANDOFF_REASONS, AI_REASONS, AI_VERDICTS, aiCardInput, aiOpeningText, aiPhaseOf, aiReadPhase, aiReport, aiSubmissionMeta, AI_BACKFILL_WINDOW_MS, canReveal, parseSuggestion, saveSuggestion, suggestionsOf, UNSURE_REASON_ERROR } from "./review-ai";
 import { loadSnapshot } from "./review-snapshot";
 import { originalityReport } from "./originality";
@@ -31,6 +32,13 @@ type ReviewAiEnv = { Bindings: Env; Variables: { ev: Pending } };
 export const reviewAiRoutes = new Hono<ReviewAiEnv>();
 type Ctx = Context<ReviewAiEnv>;
 const NO_STORE = { "Cache-Control": "private, no-store" };
+
+// The pause query must be the first query on a fresh primary session. The
+// automated reviewer does not receive the bookmark for an operations write.
+function reviewAiPrimary(env: Env): D1Database | D1DatabaseSession {
+  const raw = env.proofShadowDb ?? env.DB;
+  return typeof raw.withSession === "function" ? raw.withSession("first-primary") : raw;
+}
 
 /**
  * 審卡員只認固定金鑰對應的專用身分（REVIEW_AGENT_CONFIG）。其他 AI 審核帳號（例如留言審核）不能讀卡片私有設定。
@@ -79,6 +87,10 @@ async function counted(c: Ctx, op: Op, run: () => Promise<Response>): Promise<Re
       return c.json({ error: `review_${subject}_unavailable` }, 503, { ...NO_STORE, "Retry-After": "2" });
     }
     const status = error instanceof HttpError ? error.status : 500;
+    if (error instanceof HttpError && error.message === NEW_CARD_PAUSED) {
+      const write = op === "suggest" || op === "tag" || op === "author_note_write";
+      await bumpOp(c.env.DB, "review_ai_new_card_pause", write ? "write" : "read", "blocked");
+    }
     if (op === "suggest" && error instanceof HttpError && error.message === UNSURE_REASON_ERROR) {
       await bumpOp(c.env.DB, "review_ai_unsure", "suggest", "invalid_reason");
     }
@@ -102,14 +114,15 @@ reviewAiRoutes.get("/v1/review-ai/queue", (c) => counted(c, "queue", async () =>
   const now = Date.now();
   const where = `FROM review_submissions s
     WHERE (s.status='pending' OR (?1='recent' AND s.status IN ('approved','rejected'))) AND s.flip_of IS NULL AND s.reopen_of IS NOT '${PUBLIC_REOPEN_SOURCE}'
-      AND (?1='pending' OR s.submitted_at>=?2)
+      AND (?1='pending' OR s.submitted_at>=?2) AND NOT ${aiPausedFor("s")}
       AND (?3=0 OR NOT EXISTS (SELECT 1 FROM review_ai_suggestions a WHERE a.submission_id=s.id AND a.agent_member_id=?4 AND a.verdict IS NOT NULL AND (?5 IS NULL OR a.criteria_version=?5)))`;
   const args = [scope, now - AI_BACKFILL_WINDOW_MS, unshadowed ? 1 : 0, agent.id, criteria];
+  const db = reviewAiPrimary(c.env);
   if (c.req.query("count") === "1" || c.req.query("count") === "true") {
-    const row = await c.env.DB.prepare(`SELECT COUNT(*) AS n ${where}`).bind(...args).first<{ n: number }>();
+    const row = await db.prepare(`SELECT COUNT(*) AS n ${where}`).bind(...args).first<{ n: number }>();
     return c.json({ count: row?.n ?? 0 }, 200, NO_STORE);
   }
-  const rows = await c.env.DB.prepare(`SELECT s.id, s.card_id, s.kind, s.reopen_of, s.submitted_at, s.rating ${where} ORDER BY s.submitted_at ASC LIMIT ${limit}`)
+  const rows = await db.prepare(`SELECT s.id, s.card_id, s.kind, s.reopen_of, s.submitted_at, s.rating ${where} ORDER BY s.submitted_at ASC LIMIT ${limit}`)
     .bind(...args).all<{ id: string; card_id: number; kind: string; reopen_of: string | null; submitted_at: number; rating: string | null }>();
   return c.json({
     items: rows.results.map((r) => ({ id: r.id, cardId: String(r.card_id), kind: r.kind, reopen: !!r.reopen_of, submittedAt: r.submitted_at, rating: r.rating })),
@@ -123,7 +136,7 @@ reviewAiRoutes.get("/v1/review-ai/queue", (c) => counted(c, "queue", async () =>
 reviewAiRoutes.get("/v1/review-ai/submissions/:id", (c) => counted(c, "read", async () => {
   await requireAgent(c);
   const now = Date.now();
-  const s = await getSubmission(c.env.DB, c.req.param("id"));
+  const s = await agentSubmission(c.env, c.req.param("id"));
   const phase = aiReadPhase(s, now);
   const expandedEvidence = c.req.query("evidence") === "1";
   const settings = await readContent(c.env, s);
@@ -192,10 +205,18 @@ async function originalityInput(env: Env, s: SubmissionRow): Promise<Record<stri
   return readContent(env, s);
 }
 
+async function agentSubmission(env: Env, id: string): Promise<SubmissionRow> {
+  const row = await reviewAiPrimary(env).prepare(`SELECT s.*, ${aiPausedFor("s")} AS ai_paused FROM review_submissions s WHERE s.id=?`)
+    .bind(id).first<SubmissionRow & { ai_paused: number }>();
+  if (!row) throw new HttpError(404, "submission not found");
+  if (row.ai_paused) throw newCardPausedError();
+  return row;
+}
+
 /** 審卡員看得到的那幾張單（跟讀卡同一道門）：待審、已定案；被取代、撤回的不給 */
 async function readableSubmission(c: Ctx) {
   await requireAgent(c);
-  const s = await getSubmission(c.env.DB, c.req.param("id")!);
+  const s = await agentSubmission(c.env, c.req.param("id")!);
   aiReadPhase(s, Date.now());
   return s;
 }
@@ -292,7 +313,7 @@ reviewAiRoutes.get("/v1/review-ai/submissions/:id/author-note", (c) => counted(c
 }));
 reviewAiRoutes.put("/v1/review-ai/submissions/:id/author-note", (c) => counted(c, "author_note_write", async () => {
   const agent = await requireAgent(c);
-  const s = await getSubmission(c.env.DB, c.req.param("id"));
+  const s = await agentSubmission(c.env, c.req.param("id"));
   aiReadPhase(s, Date.now());
   const body = (await c.req.json().catch(() => null)) as { note?: unknown } | null;
   return c.json(await putAuthorNote(c.env.DB, s.id, body?.note, agent.id, Date.now()), 200, NO_STORE);
@@ -310,7 +331,7 @@ async function write(c: Ctx, tagsOnly: boolean) {
   };
   const agent = await requireAgent(c).catch(onReadError);
   const now = Date.now();
-  const s = await getSubmission(c.env.DB, c.req.param("id")!).catch(onReadError);
+  const s = await agentSubmission(c.env, c.req.param("id")!).catch(onReadError);
   // 改判單（駁回改判為通過）是管理員對自己判斷的更正，不是一張新的送審：不給 AI 判、不進人機對照
   if (s.flip_of) throw new HttpError(409, "review_flip_not_for_ai");
   const phase = aiPhaseOf(s, now);

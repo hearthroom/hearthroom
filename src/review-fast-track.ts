@@ -1,6 +1,7 @@
 import { claim, CLAIM_TTL_MS, EARLIER_DECIDED, release, RETAIN_MS, stamp } from "./review";
 import { aiStateOf } from "./review-two-stage";
 import { currentCriteria } from "./review-ai";
+import { aiPausedFor } from "./review-ai-pause";
 import { reviewEventStatement } from "./review-v2";
 import { liveReviewDuplicateQuery } from "./review-duplicate-query";
 import { bumpOp } from "./ops-metrics";
@@ -25,7 +26,7 @@ import { HttpError, type Env } from "./types";
 export const FAST_TRACK_ACTOR = "system:ai-fast-track";
 export const FAST_TRACK_SOURCE = "ai_fast_track";
 
-export type FastTrackOutcome = "approved" | "ineligible_status" | "ineligible_rating" | "ineligible_flags" | "ineligible_duplicate" | "ineligible_verdict" | "skipped_decided" | "error";
+export type FastTrackOutcome = "approved" | "ineligible_status" | "ineligible_rating" | "ineligible_flags" | "ineligible_duplicate" | "ineligible_verdict" | "skipped_decided" | "paused_new_card" | "error";
 /** 通過了結構條件（卡片狀態、分級、流程）的結果：報表的自動通過率以它為分母 */
 export const FAST_TRACK_ELIGIBLE: readonly FastTrackOutcome[] = ["approved", "ineligible_verdict", "ineligible_flags", "ineligible_duplicate"];
 
@@ -52,7 +53,7 @@ export async function fastTrackDuplicateOf(db: D1Database, submissionId: string)
 
 interface Row {
   status: string; kind: string; card_id: number; flip_of: string | null; reopen_of: string | null; claimed_by: string | null; claimed_at: number | null;
-  rating: string | null; rating_descriptors: string | null;
+  rating: string | null; rating_descriptors: string | null; ai_paused: number;
   stamped: number; decided: number; held: number; dropped: number; drop_case_open: number; after_drop: number; previous_status: string | null; human_review_history: number;
   card_status: string; approved_version_id: string | null; public_blocked: number; board_hidden: number; live_rating: string | null; live_descriptors: string | null;
   candidate_pending: number; live_state: string | null; live_submission_status: string | null; version_blocked: number; open_case: number; correcting: number; restricted: number; alternate_cover: number;
@@ -102,6 +103,7 @@ async function loadRow(db: D1Database, submissionId: string): Promise<Row | null
       EXISTS(SELECT 1 FROM review_drop_cases k WHERE k.card_id=s.card_id AND k.closed_at IS NULL) AS drop_case_open,
       COALESCE((SELECT f.after_drop FROM review_submission_features f WHERE f.submission_id=s.id), 0) AS after_drop,
       ${previousStatus()} AS previous_status, ${HUMAN_REVIEW_HISTORY} AS human_review_history,
+      ${aiPausedFor("s")} AS ai_paused,
       c.status AS card_status, c.approved_version_id, c.public_blocked, c.board_hidden, c.rating AS live_rating, c.rating_descriptors AS live_descriptors,
       lv.state AS live_state, ls.status AS live_submission_status,
       ${PENDING_PUBLICATION} AND NOT EXISTS(SELECT 1 FROM hosting_versions v JOIN moderation_blocked_versions b
@@ -129,6 +131,7 @@ const sameDescriptors = (a: string | null, b: string | null) => {
 function structural(r: Row, now: number, expanded: boolean, self = false): FastTrackOutcome | null {
   const claimedLive = !!r.claimed_by && r.claimed_at !== null && now - r.claimed_at < CLAIM_TTL_MS && !(self && r.claimed_by === FAST_TRACK_ACTOR);
   if (r.status !== "pending" || r.stamped || r.decided || claimedLive) return "skipped_decided";
+  if (r.ai_paused) return "paused_new_card";
   if (r.flip_of || r.reopen_of || r.held || r.dropped || r.drop_case_open || r.after_drop || r.alternate_cover) return "ineligible_status";
   if (r.public_blocked || (!expanded && r.board_hidden) || r.version_blocked || r.open_case || r.correcting || r.restricted) return "ineligible_status";
   if (expanded ? !r.candidate_pending || !r.rating : r.human_review_history) return "ineligible_status";
@@ -167,7 +170,7 @@ export async function tryFastTrack(env: Env, submissionId: string, trigger: { su
     try {
       const { meta } = await checkEvent(db, submissionId, row.card_id, trigger, outcome, now, duplicate).run();
       duplicateRecorded = !!duplicate && meta.changes > 0;
-      if (expanded && meta.changes && outcome !== "skipped_decided") {
+      if (expanded && meta.changes && outcome !== "skipped_decided" && outcome !== "paused_new_card") {
         await bumpOp(db, "review_ai_auto_approve", row.kind === "first" ? "new_card" : "update", "manual");
       }
     } catch { console.error("AI 快速通道判定事件寫入失敗"); }
@@ -271,7 +274,9 @@ async function approve(env: Env, submissionId: string, trigger: { suggestionId: 
     // 它同時是這一批的守衛：這一刻若不再符合發布資格，actor_kind 寫成不合法的值，
     // CHECK 失敗讓整批（蓋章、核准、上架）一起不寫；D1 的 batch 不能 RAISE，用約束代替
     const audit = db.prepare(`INSERT INTO audit_log (id, subject_kind, subject_id, actor_member_id, actor_kind, action, reason, before_json, after_json, operation_id, created_at)
-      SELECT ?2, 'review_submission', ?1, NULL, CASE WHEN ${eligibleAtWrite()} THEN 'ai' ELSE 'fast_track_guard_changed' END,
+      SELECT ?2, 'review_submission', ?1, NULL, CASE
+        WHEN EXISTS(SELECT 1 FROM review_submissions s WHERE s.id=?1 AND ${aiPausedFor("s")}) THEN 'fast_track_guard_changed'
+        WHEN ${eligibleAtWrite()} THEN 'ai' ELSE 'fast_track_guard_changed' END,
         'review_fast_track_approve', '', json_object('status', 'pending'), ?3, ?2, ?4
       WHERE EXISTS(SELECT 1 FROM review_submissions WHERE id=?1)
       ON CONFLICT(id) DO NOTHING`)

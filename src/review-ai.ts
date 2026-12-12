@@ -3,6 +3,7 @@ import { applyBatchMarks, authorProfiles, deviceSignals } from "./review-profile
 import { weeklyLimitAt, weeklyUsageForMember } from "./quota";
 import { internalTermsIn } from "./author-note-guard";
 import { submissionHistory, type SubmissionRow } from "./review";
+import { aiPausedFor, newCardPausedError } from "./review-ai-pause";
 import { HttpError } from "./types";
 
 /**
@@ -438,12 +439,14 @@ export async function saveSuggestion(db: D1Database, input: SuggestionInput & { 
     // 只打標記不動 updated_at：updated_at 代表結論何時改過（揭曉後「用 AI 的」靠它認出 AI 重判）
     ? "flags=excluded.flags,model=excluded.model"
     : `model=excluded.model,verdict=excluded.verdict,reasons=excluded.reasons,flags=${input.flagsGiven === false ? "review_ai_suggestions.flags" : "excluded.flags"},confidence=excluded.confidence,handoff_cause=excluded.handoff_cause,note=excluded.note,author_note=excluded.author_note,phase=excluded.phase,input_tokens=excluded.input_tokens,output_tokens=excluded.output_tokens,cost_usd=excluded.cost_usd,latency_ms=excluded.latency_ms,updated_at=excluded.updated_at`;
-  const row = await db.prepare(`INSERT INTO review_ai_suggestions (${cols}) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+  const row = await db.prepare(`INSERT INTO review_ai_suggestions (${cols})
+    SELECT ?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM review_submissions s WHERE s.id=?2 AND NOT ${aiPausedFor("s")}
     ON CONFLICT(submission_id,agent_member_id,criteria_version) DO UPDATE SET ${update} RETURNING id, verdict, phase, updated_at`)
     .bind(id, input.submissionId, input.cardId, input.agentId, input.criteriaVersion, input.model, input.verdict, JSON.stringify(input.reasons), JSON.stringify(input.flags),
       input.confidence, input.handoffCause, input.note, input.authorNote, input.phase, input.inputTokens, input.outputTokens, input.costUsd, input.latencyMs, input.now, input.now)
     .first<{ id: string; verdict: string | null; phase: string; updated_at: number }>();
-  return row!;
+  if (!row) throw newCardPausedError();
+  return row;
 }
 
 const CRITERIA_KEY = "review_ai_criteria";
