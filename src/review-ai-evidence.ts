@@ -4,6 +4,7 @@ import { originalityReport, similarityToCards } from "./originality";
 import { agentAuthorCards } from "./review-author";
 import { parseReviewReasons } from "../shared/review-reasons";
 import type { SubmissionRow } from "./review";
+import { aiPausedFor, newCardPausedError } from "./review-ai-pause";
 import type { ProviderId } from "./providers";
 import { upstream } from "./upstream";
 import { HttpError, type Env } from "./types";
@@ -176,11 +177,18 @@ export async function putAuthorNote(db: D1Database, submissionId: string, input:
   const { member_id } = await authorOf(db, submissionId);
   const note = input.trim();
   if (!note) {
-    await db.prepare("DELETE FROM review_ai_author_notes WHERE author_member_id=?").bind(member_id).run();
+    const permitted = `SELECT 1 AS allowed FROM review_submissions s WHERE s.id=?1 AND NOT ${aiPausedFor("s")}`;
+    const [check] = await db.batch<{ allowed: number }>([
+      db.prepare(permitted).bind(submissionId),
+      db.prepare(`DELETE FROM review_ai_author_notes WHERE author_member_id=?2 AND EXISTS(${permitted})`).bind(submissionId, member_id),
+    ]);
+    if (!check.results.length) throw newCardPausedError();
     return { note: "", updatedAt: null };
   }
-  await db.prepare(`INSERT INTO review_ai_author_notes (author_member_id, note, agent_member_id, updated_at) VALUES (?,?,?,?)
+  const { meta } = await db.prepare(`INSERT INTO review_ai_author_notes (author_member_id, note, agent_member_id, updated_at)
+    SELECT ?,?,?,? FROM review_submissions s WHERE s.id=? AND NOT ${aiPausedFor("s")}
     ON CONFLICT(author_member_id) DO UPDATE SET note=excluded.note, agent_member_id=excluded.agent_member_id, updated_at=excluded.updated_at`)
-    .bind(member_id, note, agentId, now).run();
+    .bind(member_id, note, agentId, now, submissionId).run();
+  if (!meta.changes) throw newCardPausedError();
   return { note, updatedAt: now };
 }
