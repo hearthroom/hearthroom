@@ -11,9 +11,10 @@ interface PublicIdentity {badges:string[];level?:number;appearance?:EffectiveApp
 const cache=new Map<string,{expires:number;promise:Promise<PublicIdentity>}>();
 /**
  * The member's own worn look plus the keys they own; owned lets the site offer owned themes whatever the XMAS2026 switch says.
- * xmasPreview: preview mode and this member may see it (admin or internal test account); it arrives with owned so neither races the other.
+ * xmasPreview: preview mode and this member may see it (admin, internal test account or Harbor preview list); it arrives with owned so neither races the other.
+ * yearPreview: on Harbor's preview list and the year report has not opened (home shows its entry early).
  */
-export type OwnLook=EffectiveAppearance&{owned?:string[];xmasPreview?:boolean};
+export type OwnLook=EffectiveAppearance&{owned?:string[];xmasPreview?:boolean;yearPreview?:boolean};
 /** The member's own worn look (shown even with public appearance off); dropped whenever the appearance cache is cleared after a save. */
 let own:{handle:string;promise:Promise<OwnLook|null>}|null=null;
 const ownVersion=ref(0);

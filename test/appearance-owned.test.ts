@@ -7,6 +7,7 @@ import { beginLink, acceptIdentity, communityView, completeLink, projection, pub
 import { appearanceView, saveAppearance, syncAppearance } from '../src/community/appearance';
 import { opsMetrics } from '../src/ops-metrics';
 import type { Env } from '../src/types';
+import { XMAS_2026 } from '../shared/xmas-2026';
 
 const config = (xmas = 'on') => ({ ...env, XMAS2026: xmas, COMMUNITY_ENABLED: 'true', COMMUNITY_GUILD_ID: '123456789012345678', COMMUNITY_BRIDGE_KEY: 'a'.repeat(64), DISCORD_CLIENT_ID: '223456789012345678', DISCORD_CLIENT_SECRET: 'test', COMMUNITY_SITE_URL: 'https://hearthroom.club' }) as Env;
 const base = { avatarSource: 'site', nameStyle: 'none', frame: 'none', publicAppearance: true };
@@ -157,6 +158,32 @@ it('xmasPreview rides on the own look: true only in preview mode for app admins 
   expect(await preview('qa', 'preview')).toBe(true);
   expect(await preview('player', 'preview')).toBe(false);
   for (const mode of ['on', 'off']) for (const who of ['admin', 'qa', 'player']) expect(await preview(who, mode)).toBe(false);
+});
+
+it('Harbor preview list: in preview mode listed accounts see the festive preview, and yearPreview until the year report opens', async () => {
+  await makeMember(22); await makeMember(23);
+  identities({ player: 21, admin: 22, tester: 23 });
+  upstream.fetchCommunityStatus = async (_env, token) => ({ admin: token === 'admin', preview: token === 'tester', featuredUsed: 0, featuredQuota: 50 });
+  const look = async (who: string, mode: string) => {
+    const ctx = createExecutionContext();
+    const res = await app.fetch(new Request('https://c.test/v1/me/community/appearance', { headers: bearer(who) }), config(mode), ctx);
+    await waitOnExecutionContext(ctx);
+    expect(res.status).toBe(200);
+    const body = await res.json<{ xmasPreview: boolean; yearPreview: boolean }>();
+    return [body.xmasPreview, body.yearPreview];
+  };
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(Date.parse(XMAS_2026.yearReport.start) - 86400_000);
+    expect(await look('tester', 'preview')).toEqual([true, true]);
+    expect(await look('admin', 'preview')).toEqual([true, false]);
+    expect(await look('player', 'preview')).toEqual([false, false]);
+    expect(await look('tester', 'on')).toEqual([false, false]);
+    vi.setSystemTime(Date.parse(XMAS_2026.yearReport.start));
+    expect(await look('tester', 'preview')).toEqual([true, false]);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('the owner reads their own worn look even with public appearance off; others see nothing', async () => {

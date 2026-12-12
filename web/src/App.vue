@@ -206,7 +206,7 @@ watch(() => [session.ready, session.me?.accountNumId ?? null, session.profile] a
   if (!id) { if (!session.restoreError) setOwned([]); return; }
   if (!profile) return;
   if (!profile.handle) { setOwned([]); return; }
-  void ownLook(profile.handle, () => session.accessToken()).then((look) => { if (Array.isArray(look?.owned)) setOwned(look.owned, look.xmasPreview === true); }).catch(() => {});
+  void ownLook(profile.handle, () => session.accessToken()).then((look) => { if (Array.isArray(look?.owned)) setOwned(look.owned, look.xmasPreview === true, look.yearPreview === true); }).catch(() => {});
 }, { immediate: true });
 const notifications = useNotifications();
 // 更新說明的摘要：首頁提示列與「新」標記用。閒置時才讀，不跟第一屏搶；換語言重讀。

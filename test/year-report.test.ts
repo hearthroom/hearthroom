@@ -1,6 +1,7 @@
 import { SELF, env } from 'cloudflare:test';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { appAdmins, bearer, identities, makeMember, resetDb, restoreUpstream } from './helpers';
+import { upstream } from '../src/upstream';
 import { opsMetrics } from '../src/ops-metrics';
 import { yearReportCache } from '../src/year-report';
 import { XMAS_2026 } from '../shared/xmas-2026';
@@ -87,6 +88,25 @@ it('outside the report window: 404 not_open without asking Harbor', async () => 
   }
   expect(calls).toEqual([]);
   expect(await metric('year_report_open', 'not_open')).toBe(2);
+});
+
+it('Harbor preview list: before the window a listed member reads a preview with its own cutoff; others stay not_open; the real report is not served from the preview cache', async () => {
+  upstream.fetchCommunityStatus = async (_env, token) => ({ admin: token === 'admin', preview: token === 'player', featuredUsed: 0, featuredQuota: 50 });
+  vi.setSystemTime(START - 86400_000);
+  harbor.body = summary({ cutoff: '2026-12-21T04:00:00+08:00', titleShare: null, turns: 7 });
+  const res = await read('player');
+  expect(res.status).toBe(200);
+  expect((await res.json<{ report: unknown }>()).report).toMatchObject({ turns: 7, cutoff: '2026-12-21T04:00:00+08:00', titleShare: null });
+  for (const who of ['other', 'admin']) {
+    const r = await read(who);
+    expect(r.status).toBe(404);
+    expect(await r.json()).toMatchObject({ error: 'not_open' });
+  }
+  expect(calls).toEqual([{ path: '/open/v1/me/year-summary?year=2026', token: 'Bearer player' }]);
+  vi.setSystemTime(START + 60_000);
+  harbor.body = summary({ turns: 9 });
+  expect((await (await read('player')).json<{ report: { turns: number; cutoff: string } }>()).report).toMatchObject({ turns: 9, cutoff: '2026-12-31T04:00:00+08:00' });
+  expect(calls).toHaveLength(2);
 });
 
 it('names and covers only public cards; private ones carry neither, adult ones only for members who turned adult content on; no ids', async () => {

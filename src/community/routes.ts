@@ -9,8 +9,8 @@ import { badgeCollection, setFeaturedBadges, createEventBadge, changeBadgeAward,
 import { claimBadgeRewards } from './badge-rewards';
 import { claimSelfRefresh, runSelfRefresh } from '../badge-stats';
 import { syncAppearance, saveAppearance, appearanceMedia, ownAppearance } from './appearance';
-import { passWall, requirePassAccess, previewAccess, readPass, syncPass } from './pass';
-import { xmas2026Mode } from '../../shared/xmas-2026';
+import { passWall, requirePassAccess, previewStatus, readPass, syncPass } from './pass';
+import { XMAS_2026, xmas2026Mode } from '../../shared/xmas-2026';
 import { PICK_AT, pickShowcase } from '../xmas-pick';
 import { requireYearReportOpen, yearReport } from '../year-report';
 import { bumpOp } from '../ops-metrics';
@@ -219,13 +219,20 @@ app.get('/v1/community/members/:handle/badges',async c=>{
 });
 /**
  * 本人戴著的外觀（公開開關關著也照戴）：頂欄自己的頭像用，比整份社群檢視輕。
- * owned 給網頁列出擁有的網站主題（不看 XMAS2026 開關）；xmasPreview＝預覽模式下這個帳號看得到節日預覽，跟 owned 同一次到，免得兩個訊號互相搶先。
+ * owned 給網頁列出擁有的網站主題（不看 XMAS2026 開關）；xmasPreview＝預覽模式下這個帳號看得到節日預覽（管理員、內部測試帳號、Harbor 預覽名單），
+ * 跟 owned 同一次到，免得兩個訊號互相搶先；yearPreview 見下。
  */
 app.get("/v1/me/community/appearance", async c => {
   const member = await requireMember(c);
   const view = await ownAppearance(c.env, member.id);
-  const xmasPreview = xmas2026Mode(c.env.XMAS2026) === 'preview' && await previewAccess(c, member);
-  return c.json({ ...view.effective, owned: view.owned, xmasPreview });
+  // 只在預覽模式問 Harbor（正式開放後每次開頁不多一趟）；yearPreview＝在 Harbor 預覽名單上、年報還沒開，首頁放年報入口。
+  let xmasPreview = false, yearPreview = false;
+  if (xmas2026Mode(c.env.XMAS2026) === 'preview') {
+    const s = member.accountClass === 'test' ? { admin: false, listed: false } : await previewStatus(c);
+    xmasPreview = member.accountClass === 'test' || s.admin || s.listed;
+    yearPreview = s.listed && Date.now() < Date.parse(XMAS_2026.yearReport.start);
+  }
+  return c.json({ ...view.effective, owned: view.owned, xmasPreview, yearPreview });
 });
 app.patch("/v1/me/community/appearance", async c => {
   enabled(c.env);
