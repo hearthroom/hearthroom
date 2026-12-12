@@ -50,3 +50,24 @@ it("renders the reset stage3 progress, fourth goal, dots and guide destination t
   (root.querySelector(".nc__cta") as HTMLButtonElement).click();
   expect(guide).toEqual([4]);
 });
+
+it("shows the replacement stage four goal and its partial progress", () => {
+  const panel = fixture(3);
+  Object.assign(panel.newcomer!.today, { goal: "daily_main_turns_per_work", target: 3, progress: 2 });
+  app = createApp(NewcomerCard, { panel, busy: false }).use(i18n);
+  const root = document.createElement("div");
+  app.mount(root);
+  expect(root.querySelector(".nc__text")?.textContent).toBe(glueUnits("在同一張卡聊滿 3 回合"));
+  expect(root.querySelector("[role=progressbar]")?.getAttribute("aria-valuenow")).toBe("2");
+  expect(root.querySelector(".nc__dot--today .nc__bead")?.textContent?.trim()).toBe("4");
+});
+
+it("uses tomorrow's target after the player claims stage three", () => {
+  const panel = fixture(3);
+  Object.assign(panel.newcomer!.today, { stage: 3, status: "claimed" });
+  Object.assign(panel.newcomer!.stages[3], { goal: "daily_main_turns_per_work", target: 3 });
+  app = createApp(NewcomerCard, { panel, busy: false }).use(i18n);
+  const root = document.createElement("div");
+  app.mount(root);
+  expect(root.querySelector(".nc__tomorrow")?.textContent).toContain(glueUnits("在同一張卡聊滿 3 回合"));
+});

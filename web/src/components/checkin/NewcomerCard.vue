@@ -6,7 +6,7 @@ import { stageAvailable } from "@stage-site";
  */
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
-import { newcomerStageDone, newcomerView } from "@/lib/checkin";
+import { newcomerGoalCopy, newcomerStageDone, newcomerView } from "@/lib/checkin";
 import { glueUnits, whole } from "@/lib/format";
 import { NEWCOMER_BADGE } from "@/lib/checkin-art";
 import { type RewardsPanel } from "@/lib/rewards";
@@ -17,7 +17,10 @@ const emit = defineEmits<{ guide: [day: number]; grand: []; claim: [] }>();
 const { t } = useI18n();
 const view = computed(() => newcomerView(props.panel));
 const n = computed(() => props.panel.newcomer!);
-const goalOf = (day: number) => glueUnits(t(`newcomer.goal.${day}`, { n: n.value.today.target }, n.value.today.target));
+const goalOf = (day: number) => {
+  const { key, n: target } = newcomerGoalCopy(n.value, day);
+  return glueUnits(t(key, { n: target }, target));
+};
 const currentGoal = computed(() => view.value?.day === 4 && n.value.today.goal === "comment_or_rating"
   ? glueUnits(t("newcomer.commentRule", { min: NEWCOMER_COMMENT_MIN_UNITS, days: NEWCOMER_COMMENT_REPEAT_DAYS }))
   : goalOf(view.value!.day));

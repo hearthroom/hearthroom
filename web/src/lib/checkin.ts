@@ -3,7 +3,7 @@
  * 規格：任務 2026-10-19-checkin-hearthroom-experience 的 ui.md §3–§7、§10；字的鍵照 copy.md。
  * 數字一律從面板與獎表來，這裡不寫死 7、14、28、04:00。
  */
-import { stageDone, type NewcomerStage, type RewardPlan, type RewardsPanel, type RewardTask } from "./rewards";
+import { stageDone, type Newcomer, type NewcomerStage, type RewardPlan, type RewardsPanel, type RewardTask } from "./rewards";
 import { XMAS_2026 } from "../../../shared/xmas-2026";
 
 export type HeroState = "first" | "normal" | "day3" | "day7" | "two" | "done" | "brokenCard" | "brokenNoCard";
@@ -167,6 +167,26 @@ export function newcomerView(p: RewardsPanel): NewcomerView | null {
   const total = n.stages.length || 7;
   const grand = !todayDone && done === total - 1;
   return { day: Math.min(total, todayDone ? done : done + 1), done, left, todayDone, claimable: !grand && n.today.status === "claimable", grand, finished: done >= total };
+}
+
+function newcomerStageAt(newcomer: Newcomer | null | undefined, day: number) {
+  return newcomer?.today?.stage === day ? newcomer.today : newcomer?.stages.find(stage => stage.stage === day);
+}
+
+export function newcomerPlayGoal(newcomer: Newcomer | null | undefined, day: number): boolean {
+  return newcomerStageAt(newcomer, day)?.goal === "daily_main_turns_per_work";
+}
+
+export function newcomerGoalCopy(newcomer: Newcomer | null | undefined, day: number) {
+  const stage = newcomerStageAt(newcomer, day);
+  return {
+    key: stage?.goal === "daily_main_turns_per_work" ? "newcomer.goal.sameCard" : `newcomer.goal.${day}`,
+    n: stage?.target ?? 1,
+  };
+}
+
+export function newcomerSukiKey(newcomer: Newcomer | null | undefined, day: number): string {
+  return newcomerPlayGoal(newcomer, day) ? "newcomer.suki.4.play" : `newcomer.suki.${day}`;
 }
 
 const dayKey = (ms: number, timeZone: string) =>

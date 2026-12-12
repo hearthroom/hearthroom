@@ -16,7 +16,7 @@ import PlanRow from "@/components/checkin/PlanRow.vue";
 import TaskPanel from "@/components/checkin/TaskPanel.vue";
 import { useCheckin } from "@/lib/checkin-store";
 import { usePeriodPlans } from "@/lib/period-plan-store";
-import { countdown, newcomerView } from "@/lib/checkin";
+import { countdown, newcomerPlayGoal, newcomerView } from "@/lib/checkin";
 import { fetchDraws, isRewardsUnauthorized, RewardsError, withRewardsToken, type DrawRecord, type RewardTask } from "@/lib/rewards";
 import { connectionMessage } from "@/lib/connection-ui";
 import { confirmDialog } from "@/lib/confirm";
@@ -161,7 +161,7 @@ async function copyShareLink() {
 }
 
 // ---- 新手七日 ----
-function guide(day: number) { startNewcomerTour(day, router, lp); }
+function guide(day: number) { startNewcomerTour(day, router, lp, newcomerPlayGoal(store.panel?.newcomer, day)); }
 /** 新手第 1–6 天：目標做到了按「領取」，積分直接入帳，不開舞台（第 7 天才開大箱） */
 const newcomerClaiming = ref(false);
 async function claimNewcomerDay() {

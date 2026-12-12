@@ -8,7 +8,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import CoachSpot from "@/components/CoachSpot.vue";
-import { NEWCOMER_TOUR, awayMode, currentStep, newcomerTour, pageOf, routeFor, stopNewcomerTour } from "@/lib/newcomer-tour";
+import { awayMode, currentStep, newcomerTour, pageOf, routeFor, stopNewcomerTour, tourSteps } from "@/lib/newcomer-tour";
 import { fetchBoard } from "@/lib/api";
 import { contentLang, defaultZone } from "@/lib/i18n";
 import { useLocalePath } from "@/lib/use-locale";
@@ -21,7 +21,7 @@ const { lp } = useLocalePath();
 const { t, te, locale } = useI18n();
 
 const step = computed(() => currentStep());
-const steps = computed(() => NEWCOMER_TOUR[newcomerTour.day] ?? []);
+const steps = computed(tourSteps);
 const here = computed(() => pageOf(route.path));
 const rect = ref<DOMRect | null>(null);
 const clearRect = ref<DOMRect | null>(null);
@@ -78,6 +78,7 @@ const away = computed(() => (step.value ? awayMode(step.value, here.value) : nul
 const ownSuki = computed(() => route.meta.petAway === true);
 const copyKey = computed(() => {
   if (!step.value) return "";
+  if (newcomerTour.playing) return away.value === "card" ? "newcomer.tour.away.sameCard" : "newcomer.tour.1.play";
   // 第 4、6 天有專門的「在卡片頁」說法；其他天（第 1 天最後一步）就用這一步自己的字，按鈕一樣是「打開一張卡」
   const awayKey = `newcomer.tour.away.${newcomerTour.day}`;
   return away.value === "card" && te(`${awayKey}.title`) ? awayKey : `newcomer.tour.${step.value.id}`;

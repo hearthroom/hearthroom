@@ -8,7 +8,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRouter } from "vue-router";
 import { useCheckin } from "@/lib/checkin-store";
-import { newcomerView } from "@/lib/checkin";
+import { newcomerGoalCopy, newcomerPlayGoal, newcomerSukiKey, newcomerView } from "@/lib/checkin";
 import { loadPrompt, markPrompt, newcomerPrompt } from "@/lib/newcomer-prompt";
 import { startNewcomerTour } from "@/lib/newcomer-tour";
 import { firstTourPending } from "@/lib/onboarding";
@@ -27,7 +27,10 @@ const { lp } = useLocalePath();
 
 // 首次導覽在走或還會出現時先等它（導覽優先）；不會出現的語言或裝置不等
 const view = computed(() => (session.me && store.panel && !tourState.step && !firstTourPending(String(locale.value), session.profile?.memberSince) ? newcomerView(store.panel) : null));
-const target = computed(() => store.panel?.newcomer?.today.target ?? 1);
+const goal = computed(() => {
+  const { key, n } = newcomerGoalCopy(store.panel?.newcomer, view.value?.day ?? 0);
+  return view.value ? glueUnits(t(key, { n }, n)) : "";
+});
 // 達標未領也不彈：首頁常駐卡已經有「領取」，只留一個入口
 const due = computed(() => !!view.value && !view.value.todayDone && !view.value.claimable && !view.value.finished && newcomerPrompt.loaded && !newcomerPrompt.shown && !newcomerPrompt.later && !newcomerPrompt.thisVisit);
 const pos = ref<{ right: number; bottom: number; tail?: number } | null>(null);
@@ -69,7 +72,7 @@ onBeforeUnmount(() => { window.clearTimeout(timer); window.clearInterval(follow)
 
 function go() {
   newcomerPrompt.showing = false;
-  if (view.value) startNewcomerTour(view.value.day, router, lp);
+  if (view.value) startNewcomerTour(view.value.day, router, lp, newcomerPlayGoal(store.panel?.newcomer, view.value.day));
 }
 async function later() {
   newcomerPrompt.showing = false;
@@ -86,8 +89,8 @@ function onKey(e: KeyboardEvent) { if (e.key === "Escape") void later(); }
     :aria-label="t('newcomer.prompt.title', { n: view.day })" @keydown="onKey"
   >
     <span class="nudge__title">{{ t("newcomer.prompt.title", { n: view.day }) }}</span>
-    <p class="nudge__line">{{ t(`newcomer.suki.${view.day}`) }}</p>
-    <strong class="nudge__goal">{{ glueUnits(t(`newcomer.goal.${view.day}`, { n: target }, target)) }}</strong>
+    <p class="nudge__line">{{ t(newcomerSukiKey(store.panel?.newcomer, view.day)) }}</p>
+    <strong class="nudge__goal">{{ goal }}</strong>
     <button type="button" class="btn btn--primary nudge__btn" @click="go">{{ t("newcomer.prompt.go") }}</button>
     <button type="button" class="btn btn--ghost nudge__btn" @click="later">{{ t("newcomer.prompt.later") }}</button>
   </section>

@@ -8,7 +8,7 @@ import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
 import { useCheckin } from "@/lib/checkin-store";
 import { usePeriodPlans } from "@/lib/period-plan-store";
-import { newcomerView } from "@/lib/checkin";
+import { newcomerGoalCopy, newcomerView } from "@/lib/checkin";
 import { whole } from "@/lib/format";
 import { useLocalePath } from "@/lib/use-locale";
 import { festiveOn } from "@/lib/appearance";
@@ -29,7 +29,10 @@ const status = computed(() => {
   if (!panel) return "";
   const nc = newcomerView(panel);
   // 新手七日期間，第二行換成今天的目標
-  if (nc && !nc.todayDone) return t(`newcomer.goal.${nc.day}`, { n: panel.newcomer!.today.target }, panel.newcomer!.today.target);
+  if (nc && !nc.todayDone) {
+    const { key, n } = newcomerGoalCopy(panel.newcomer, nc.day);
+    return t(key, { n }, n);
+  }
   if (!panel.checkin.todayClaimed) return t(todo());
   const credits = panel.today.claims.filter((c) => c.status === "granted").reduce((s, c) => s + (c.item && !c.duplicate ? 0 : c.credits ?? 0), 0);
   return credits ? t("me.checkin.done", { amount: whole(credits) }) : t(todo());

@@ -8,7 +8,7 @@ import { watch } from "vue";
 import { getActivePinia } from "pinia";
 import type { Router } from "vue-router";
 import { i18n } from "./i18n";
-import { expiryNotice, newcomerView } from "./checkin";
+import { expiryNotice, newcomerSukiKey, newcomerView } from "./checkin";
 import { useCheckin } from "./checkin-store";
 import { suki } from "../pet/events";
 
@@ -22,7 +22,7 @@ export function watchCheckinNudges(router: Router, lp: (p: string) => string): v
     const go = { label: t("suki.daily.checkin.action"), run: () => { void router.push(lp("/checkin")); } };
     if (!p.checkin.todayClaimed) {
       const nc = newcomerView(p);
-      suki({ type: "daily", key: "checkin-chest", text: nc && !nc.todayDone ? t(`newcomer.suki.${nc.day}`) : t("suki.daily.checkin"), action: go });
+      suki({ type: "daily", key: "checkin-chest", text: nc && !nc.todayDone ? t(newcomerSukiKey(p.newcomer, nc.day)) : t("suki.daily.checkin"), action: go });
     }
     const soon = expiryNotice(p.credits?.expiring ?? [], Date.now());
     if (soon) suki({ type: "daily", key: "credits-expiry", text: t(soon.key === "credits.expiry.today" ? "suki.daily.expiry.today" : "suki.daily.expiry.tomorrow") });

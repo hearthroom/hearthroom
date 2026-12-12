@@ -31,7 +31,7 @@ import { greetingOf, isNight, poseOf, sceneOf, slotOf, type HomeIntent } from "@
 import type { CommunityCard } from "@/lib/types";
 import CoverImg from "@/components/CoverImg.vue";
 import { useCheckin, useCheckinFreshOnShow } from "@/lib/checkin-store";
-import { newcomerView } from "@/lib/checkin";
+import { newcomerGoalCopy, newcomerView } from "@/lib/checkin";
 import { signedInHint } from "@/lib/signin-hint";
 import { festiveOn, useAppearance } from "@/lib/appearance";
 
@@ -50,7 +50,10 @@ const checkinChip = computed(() => {
   const p = checkin.panel;
   if (!session.me || !p) return null;
   const nc = newcomerView(p);
-  if (nc && !nc.todayDone) return { to: "/checkin#newcomer", text: t("mascot.home.checkin.newcomer", { goal: t(`newcomer.goal.${nc.day}`, { n: p.newcomer!.today.target }, p.newcomer!.today.target) }) };
+  if (nc && !nc.todayDone) {
+    const { key, n } = newcomerGoalCopy(p.newcomer, nc.day);
+    return { to: "/checkin#newcomer", text: t("mascot.home.checkin.newcomer", { goal: t(key, { n }, n) }) };
+  }
   if (!p.checkin.todayClaimed) return { to: "/checkin", text: t(festiveOn() ? "mascot.home.checkin.todo.xmas" : "mascot.home.checkin.todo") };
   if (checkin.claimableTasks) return { to: "/checkin#tasks", text: t("mascot.home.checkin.claimable", { n: checkin.claimableTasks }, checkin.claimableTasks) };
   return null;

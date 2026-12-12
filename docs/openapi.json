@@ -35378,15 +35378,21 @@
                         "return_turns",
                         "new_work_turns",
                         "comment_or_rating",
+                        "daily_main_turns_per_work",
                         "customize",
                         "share_link",
                         "final"
                       ],
-                      "description": "Goal of the stage: `turns` (chat a number of turns today), `return_turns` (chat today with a work first opened on an earlier day), `new_work_turns` (chat today with a work first opened today that is not the caller's own), `comment_or_rating` (comment on or rate a work today that is not the caller's own), `customize` (change the chat background or the reply length today), `share_link` (create a share link today) or `final` (every earlier stage done). Map it to your own copy."
+                      "description": "Goal of the stage: `turns` (chat a number of turns today), `return_turns` (chat today with a work first opened on an earlier day), `new_work_turns` (chat today with a work first opened today that is not the caller's own), `comment_or_rating` (comment on or rate a work today that is not the caller's own), `daily_main_turns_per_work` (complete standard send turns with one agent configuration today, starting at `countFrom`), `customize` (change the chat background or the reply length today), `share_link` (create a share link today) or `final` (every earlier stage done). Map it to your own copy."
                     },
                     "target": {
                       "type": "integer",
-                      "description": "Progress needed to finish. Present on `turns`, `return_turns` and `new_work_turns`."
+                      "description": "Progress needed to finish. Present on `turns`, `return_turns`, `new_work_turns` and `daily_main_turns_per_work`."
+                    },
+                    "countFrom": {
+                      "type": "string",
+                      "format": "date-time",
+                      "description": "Earliest accepted turn time for `daily_main_turns_per_work`, in RFC 3339 format."
                     },
                     "reward": {
                       "type": "object",
@@ -36241,6 +36247,7 @@
                   "return_turns",
                   "new_work_turns",
                   "comment_or_rating",
+                  "daily_main_turns_per_work",
                   "customize",
                   "share_link",
                   "final"
@@ -36291,6 +36298,7 @@
                     "return_turns",
                     "new_work_turns",
                     "comment_or_rating",
+                    "daily_main_turns_per_work",
                     "customize",
                     "share_link",
                     "final"

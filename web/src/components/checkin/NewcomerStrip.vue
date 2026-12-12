@@ -7,7 +7,7 @@ import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink, useRouter } from "vue-router";
 import { useCheckin, useCheckinFreshOnShow } from "@/lib/checkin-store";
-import { newcomerView } from "@/lib/checkin";
+import { newcomerGoalCopy, newcomerPlayGoal, newcomerView } from "@/lib/checkin";
 import { newcomerPrompt } from "@/lib/newcomer-prompt";
 import { startNewcomerTour } from "@/lib/newcomer-tour";
 import { firstTourPending } from "@/lib/onboarding";
@@ -25,10 +25,13 @@ const { lp } = useLocalePath();
 
 // 首次導覽在走或還會出現時先等它（導覽優先）；不會出現的語言或裝置不等
 const view = computed(() => (session.me && store.panel && !tourState.step && !firstTourPending(String(locale.value), session.profile?.memberSince) ? newcomerView(store.panel) : null));
-const target = computed(() => store.panel?.newcomer?.today.target ?? 1);
-const goal = computed(() => (view.value ? glueUnits(t(`newcomer.goal.${view.value.day}`, { n: target.value }, target.value)) : ""));
-const tomorrow = computed(() => (view.value && view.value.day < 7 ? t(`newcomer.goal.${view.value.day + 1}`, { n: target.value }, target.value) : ""));
-function go() { if (view.value) startNewcomerTour(view.value.day, router, lp); }
+function goalFor(day: number) {
+  const { key, n } = newcomerGoalCopy(store.panel?.newcomer, day);
+  return glueUnits(t(key, { n }, n));
+}
+const goal = computed(() => view.value ? goalFor(view.value.day) : "");
+const tomorrow = computed(() => view.value && view.value.day < 7 ? goalFor(view.value.day + 1) : "");
+function go() { if (view.value) startNewcomerTour(view.value.day, router, lp, newcomerPlayGoal(store.panel?.newcomer, view.value.day)); }
 </script>
 
 <template>

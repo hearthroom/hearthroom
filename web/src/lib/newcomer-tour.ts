@@ -25,9 +25,13 @@ export const NEWCOMER_TOUR: Record<number, NewcomerStep[]> = {
   7: [{ id: "7.balance", page: "any", target: ".acct__credits" }, { id: "7.temp", page: "wallet", target: '[data-tour="wallet-balance"]' }, { id: "7.records", page: "wallet", target: '[data-tour="wallet-records"]' }],
 };
 
-export const newcomerTour = reactive({ day: 0, index: 0 });
+export const newcomerTour = reactive({ day: 0, index: 0, playing: false });
+export function tourSteps(): NewcomerStep[] {
+  const { day, playing } = newcomerTour;
+  return playing ? [{ ...NEWCOMER_TOUR[1][2], id: `${day}.play` }] : NEWCOMER_TOUR[day] ?? [];
+}
 
-export const currentStep = (): NewcomerStep | null => NEWCOMER_TOUR[newcomerTour.day]?.[newcomerTour.index] ?? null;
+export const currentStep = (): NewcomerStep | null => tourSteps()[newcomerTour.index] ?? null;
 
 /** 這一頁是哪一種：首頁、卡片頁、遊玩畫布、錢包。語言前綴與結尾斜線不影響。 */
 export function pageOf(path: string): NewcomerPage | null {
@@ -57,13 +61,14 @@ export function routeFor(step: NewcomerStep, here: NewcomerPage | null): string 
   return null;
 }
 
-export function startNewcomerTour(day: number, router: Router, localePath: (p: string) => string = (p) => p): void {
+export function startNewcomerTour(day: number, router: Router, localePath: (p: string) => string = (p) => p, playing = false): void {
   if (!NEWCOMER_TOUR[day]) return;
   track("newcomer_tour_begin", { detail: String(day) });
   newcomerTour.day = day;
   newcomerTour.index = 0;
-  const to = routeFor(NEWCOMER_TOUR[day][0], pageOf(router.currentRoute.value.path));
+  newcomerTour.playing = playing;
+  const to = routeFor(tourSteps()[0], pageOf(router.currentRoute.value.path));
   if (to) void router.push(localePath(to));
 }
 
-export function stopNewcomerTour(): void { newcomerTour.day = 0; newcomerTour.index = 0; }
+export function stopNewcomerTour(): void { newcomerTour.day = 0; newcomerTour.index = 0; newcomerTour.playing = false; }
