@@ -158,7 +158,10 @@ function reviewHistoryStatus(item: CardHistory['reviews'][number]) {
  if (item.flip?.approvedId) return t('review.history.flippedToApproved');
  return t(`moderation.status.${item.status}`);
 }
-function eventTitle(item:CardHistory['events'][number]){return t(item.action==='cover_mark'?'coverSensitive.mark':item.action==='rating_floor'?'moderation.ratingCorrection.lockDoneTitle':`moderation.${item.action}`);}
+function eventTitle(item:CardHistory['events'][number]){
+ if(item.action==='review_manual_handover'||item.action==='review_manual_return')return t(`reviewV2.timeline.event.${item.action}`);
+ return t(item.action==='cover_mark'?'coverSensitive.mark':item.action==='rating_floor'?'moderation.ratingCorrection.lockDoneTitle':`moderation.${item.action}`);
+}
 function eventValue(item:CardHistory['events'][number]){
  // 更正分級的歷程存的是級別代號本身（不是 JSON）；只鎖下限時 before 是原本的下限，空字串＝沒有下限
  const name=(r:string)=>isRating(r)?ratingName(r,String(locale.value)):(r||'—');

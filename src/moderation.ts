@@ -18,6 +18,7 @@ import { buildSearchName } from './upstream';
 import { boundedSearchPattern } from './search-text';
 import { FLIP_COLUMNS, flipState, type FlipColumns } from './review-flip';
 import { NOT_WITHDRAWING, reviewReopenTarget } from './review';
+import { manualReviewHistory } from './review-manual';
 import { DEFAULT_PROVIDER } from './providers';
 import { dropLandingEdge, eligibleLandingIds } from './landing';
 
@@ -116,7 +117,11 @@ moderationRoutes.get('/v1/moderation/cards/:id',async c=>{
  const reopen={state:target.unavailable==='already_pending'?'in_progress':target.unavailable??'available',
   pendingId:target.unavailable==='already_pending'?target.card.pending_reopen:null, frozenOnly:target.source==='public'};
  const cases=await db.prepare('SELECT * FROM moderation_cases WHERE provider=? AND source_role_id=? ORDER BY created_at DESC LIMIT 100').bind(card.provider,card.source_role_id).all<CaseRow>();
- const events=await db.prepare(`SELECT e.action,e.reason,e.before_value AS beforeValue,e.after_value AS afterValue,e.created_at AS at,COALESCE(NULLIF(m.display_name,''),m.handle) AS actor FROM moderation_events e LEFT JOIN members m ON m.id=e.actor WHERE e.provider=? AND e.source_role_id=? AND (e.action<>'cover_mark' OR ?) ORDER BY e.created_at DESC LIMIT 100`).bind(card.provider,card.source_role_id,Number(card.status==='approved')).all();
+ const [events,manualEvents]=await Promise.all([
+  db.prepare(`SELECT e.action,e.reason,e.before_value AS beforeValue,e.after_value AS afterValue,e.created_at AS at,COALESCE(NULLIF(m.display_name,''),m.handle) AS actor FROM moderation_events e LEFT JOIN members m ON m.id=e.actor WHERE e.provider=? AND e.source_role_id=? AND (e.action<>'cover_mark' OR ?) ORDER BY e.created_at DESC LIMIT 100`).bind(card.provider,card.source_role_id,Number(card.status==='approved')).all<{at:number}>(),
+  manualReviewHistory(db,card.id,member.id),
+ ]);
+ const historyEvents=[...events.results,...manualEvents].sort((a,b)=>b.at-a.at).slice(0,100);
  const manager=['manager','owner'].includes(String(await reviewerRole(db,member.id)));
  const reviewRows=await db.prepare(`SELECT s.id,s.kind,s.status,s.submitted_at AS submittedAt,s.decided_at AS decidedAt,COALESCE(NULLIF(s.note,''),NULLIF(s.reopen_reason,''),CASE WHEN ?2 THEN s.flip_reason ELSE '' END) AS note,s.content_hash AS version,s.reopen_of IS NOT NULL AS reopen,
   (s.reopen_of IS NOT NULL AND s.status='superseded' AND EXISTS(
@@ -131,7 +136,7 @@ moderationRoutes.get('/v1/moderation/cards/:id',async c=>{
  const author=card.author_member_id?await db.prepare('SELECT handle FROM members WHERE id=?').bind(card.author_member_id).first<{handle:string}>():null;
  // 介紹頁的自動條件（分級、標籤、封面、檢舉、公開狀態⋯⋯），不算人工排除：後台照實說這張卡現在能不能上介紹頁
  const landingEligible=(await eligibleLandingIds(db,[String(card.id)],{ignoreExclusion:true})).length>0;
- return c.json({card:{...projection(card,c.req.query('lang')||'zh-Hant'),landingEligible,authorHandle:author?.handle??null,ratingFloor:await floorForCard(db,card.id),canCorrectRating:card.author_member_id!==member.id&&(card.status==='approved'||manager),reopen},cases:cases.results.map(r=>publicCase(r,member.id)),events:events.results,reviews:reviews.results});
+ return c.json({card:{...projection(card,c.req.query('lang')||'zh-Hant'),landingEligible,authorHandle:author?.handle??null,ratingFloor:await floorForCard(db,card.id),canCorrectRating:card.author_member_id!==member.id&&(card.status==='approved'||manager),reopen},cases:cases.results.map(r=>publicCase(r,member.id)),events:historyEvents,reviews:reviews.results});
 });
 moderationRoutes.post('/v1/moderation/cards/:id/cover',async c=>{
  const member=await requireReviewer(c);const db=c.env.DB;
