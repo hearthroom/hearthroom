@@ -416,6 +416,7 @@ async function fetchCommunityStatus(env: Env, bearer: string, provider: Provider
   const featured = (body.featured ?? {}) as Record<string, unknown>;
   return {
     admin: body.communityAdmin === true,
+    preview: body.preview === true,
     featuredUsed: Number(featured.used ?? 0) || 0,
     featuredQuota: Number(featured.quota ?? 0) || 0,
   };
@@ -423,6 +424,8 @@ async function fetchCommunityStatus(env: Env, bearer: string, provider: Provider
 
 export interface CommunityStatus {
   admin: boolean;
+  /** On Harbor's preview list (HARBOR_PREVIEW_ACCOUNTS): sees the switched-off pass panel and year report early, look only. */
+  preview?: boolean;
   featuredUsed: number;
   featuredQuota: number;
 }

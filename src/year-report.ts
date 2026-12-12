@@ -1,6 +1,6 @@
 import type { Context } from 'hono';
 import { XMAS_2026 } from '../shared/xmas-2026';
-import { harbor } from './community/pass';
+import { harbor, previewStatus } from './community/pass';
 import { listed, isAdult } from './cards';
 import { effectiveCover } from './cover-sensitive';
 import { YEAR_TITLES, type YearTitle } from '../shared/year-titles';
@@ -22,6 +22,8 @@ export interface YearReport {
   checkinDays: number; longestCheckinStreak: number; badges: number; author: { published: number; turns: number } | null;
   /** Year title and the share of this app's members holding it (0–1; null before Harbor's batch counted it). */
   title: YearTitle; titleShare: number | null;
+  /** When Harbor's numbers stop (RFC3339): the cutoff, or today's 04:00 in a preview. */
+  cutoff: string;
 }
 type Summary = Omit<YearReport, 'topCards' | 'badges' | 'author'> & { topCards: { workId: string; turns: number }[] };
 
@@ -34,7 +36,7 @@ export function requireYearReportOpen(now = Date.now()): void {
 const count = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
 const day = (v: unknown) => v === null || typeof v === 'string';
 function validSummary(b: Record<string, unknown> | null): Summary | null {
-  if (!b || ![b.turns, b.cards, b.checkinDays, b.longestCheckinStreak].every(count) || !day(b.firstChatDay) || !day(b.latestChatAt) || !Array.isArray(b.topCards)) return null;
+  if (!b || typeof b.cutoff !== 'string' || Number.isNaN(Date.parse(b.cutoff)) || ![b.turns, b.cards, b.checkinDays, b.longestCheckinStreak].every(count) || !day(b.firstChatDay) || !day(b.latestChatAt) || !Array.isArray(b.topCards)) return null;
   const top = b.topCards as { workId?: unknown; turns?: unknown }[];
   if (!top.every(t => typeof t?.workId === 'string' && count(t.turns))) return null;
   if (!YEAR_TITLES.includes(b.title as YearTitle)) return null;
@@ -94,7 +96,7 @@ async function compose(c: Ctx, member: Member, s: Summary, lang: string): Promis
     checkinDays: s.checkinDays, longestCheckinStreak: s.longestCheckinStreak,
     badges: badges ?? 0,
     author: published ? { published, turns: author ?? 0 } : null,
-    title: s.title, titleShare: s.titleShare,
+    title: s.title, titleShare: s.titleShare, cutoff: s.cutoff,
   };
 }
 
@@ -103,14 +105,16 @@ export const yearReportCache = { name: 'year-report-v2' };
 const CACHE_SECONDS = 3600;
 
 export async function yearReport(c: Ctx, member: Member): Promise<{ report: YearReport } | { report: null; unavailable: true }> {
+  // Before the window only Harbor's preview list reads it (Harbor serves them a preview counted to today's 04:00).
+  const early = Date.now() < START;
   try {
-    requireYearReportOpen();
+    if (!early || !(await previewStatus(c)).listed) requireYearReportOpen();
   } catch (error) {
     await bumpOp(c.env.DB, 'campaign', 'year_report_open', 'not_open');
     throw error;
   }
   const lang = c.req.query('lang') ?? 'zh';
-  const key = new Request(`https://year-report.internal/${encodeURIComponent(member.id)}/${encodeURIComponent(lang)}`);
+  const key = new Request(`https://year-report.internal/${early ? 'preview/' : ''}${encodeURIComponent(member.id)}/${encodeURIComponent(lang)}`);
   const cache = await caches.open(yearReportCache.name).catch(() => null);
   const hit = await cache?.match(key).catch(() => undefined);
   if (hit) {

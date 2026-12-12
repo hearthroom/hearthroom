@@ -1,10 +1,10 @@
 import type { Context } from 'hono';
 import { COSMETICS } from '../../shared/cosmetics';
 import { XMAS_2026_BADGES, xmas2026Mode } from '../../shared/xmas-2026';
-import { bearerOf, communityAdmin } from '../staff';
+import { bearerOf } from '../staff';
+import { UA, upstream } from '../upstream';
 import { providerOf, requireMember, type Member } from '../members';
 import { openApiBaseOf } from '../providers';
-import { UA } from '../upstream';
 import { bumpOp } from '../ops-metrics';
 import { snapshot } from '../snapshot-cache';
 import { HttpError, type Env } from '../types';
@@ -28,9 +28,17 @@ export async function requirePassAccess(c: Ctx): Promise<Member> {
   if (mode === 'preview' && !(await previewAccess(c, member))) throw new HttpError(404, 'not_found');
   return member;
 }
-/** Who sees the XMAS2026 preview: app admins and internal test accounts. */
+/** Who sees the XMAS2026 preview: app admins, internal test accounts and Harbor's preview list. */
 export async function previewAccess(c: Ctx, member: Member): Promise<boolean> {
-  return member.accountClass === 'test' || await communityAdmin(c);
+  if (member.accountClass === 'test') return true;
+  const s = await previewStatus(c);
+  return s.admin || s.listed;
+}
+/** One Harbor read: app admin, and on Harbor's preview list (the only accounts Harbor serves the pass and year report early). */
+export async function previewStatus(c: Ctx): Promise<{ admin: boolean; listed: boolean }> {
+  const bearer = bearerOf(c);
+  const s = bearer ? await upstream.fetchCommunityStatus(c.env, bearer, providerOf(c)).catch(() => null) : null;
+  return { admin: s?.admin === true, listed: s?.preview === true };
 }
 
 /** Owned = Harbor mirror ∪ hearthroom grants; both are primary-key prefix reads. `member` is `?` or a correlated column. */

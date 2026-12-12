@@ -7,7 +7,7 @@
  */
 import { ApiError } from "./api";
 import { communityRequest } from "./community";
-import { festiveOn } from "./appearance";
+import { festiveOn, yearPreviewOn } from "./appearance";
 import { XMAS_2026 } from "../../../shared/xmas-2026";
 import type { YearTitle } from "../../../shared/year-titles";
 
@@ -35,6 +35,8 @@ export interface YearReport {
   /** 年度稱號（規則只在 Harbor）與全站拿到同一個稱號的比例（0–1）；批次還沒數好是 null */
   title: YearTitle;
   titleShare: number | null;
+  /** 數字算到的時刻（RFC3339）：正式年報是 12/31 04:00；預覽名單看的是當天 04:00 */
+  cutoff: string;
 }
 export type YearView =
   | { state: "ok"; report: YearReport }
@@ -55,8 +57,8 @@ export async function loadYearReport(token: string, lang: string): Promise<YearV
   }
 }
 
-/** 首頁入口：開關開著（預覽時只有看得到預覽的帳號），而且在年報窗內 */
-export const yearReportEntryOn = (now = Date.now()): boolean => festiveOn(now, YEAR_END) && now >= YEAR_START;
+/** 首頁入口：開關開著（預覽時只有看得到預覽的帳號），而且在年報窗內；Harbor 預覽名單上的帳號在開放前也有 */
+export const yearReportEntryOn = (now = Date.now()): boolean => (festiveOn(now, YEAR_END) && now >= YEAR_START) || (yearPreviewOn() && now < YEAR_START);
 
 const SEEN_KEY = `hearthroom.year-report.${YEAR}`;
 /** 讀到過年報，或關掉了「我的」頁那張卡：這台裝置上兩個提醒入口都收起（首頁輪播照常） */

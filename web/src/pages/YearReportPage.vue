@@ -69,7 +69,7 @@ const state = computed(() => {
 /** 開放、結束、算到的時刻：台北時間（簡中寫北京时间、英文寫 UTC+8 的地方照字串）；日文、韓文換成當地時間 */
 const zone = computed(() => ({ ja: "Asia/Tokyo", ko: "Asia/Seoul" } as Record<string, string>)[locale.value] ?? "Asia/Taipei");
 const time = (ms: number) => new Intl.DateTimeFormat(locale.value, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: zone.value }).format(ms);
-const until = computed(() => t("yearReport.until", { time: time(YEAR_CUTOFF) }));
+const until = computed(() => t("yearReport.until", { time: time(report.value?.cutoff ? Date.parse(report.value.cutoff) : YEAR_CUTOFF) }));
 
 const latest = computed(() => latestClock(report.value?.latestChatAt ?? null, zone.value));
 const together = computed(() => daysTogether(report.value?.firstChatDay ?? null));

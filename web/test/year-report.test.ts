@@ -24,7 +24,7 @@ const report = (over: Partial<YearReport> = {}): YearReport => ({
     { name: null, turns: 20, private: true, adult: false, cover: null },
     { name: "Velvet Night", turns: 10, private: false, adult: true, cover: "https://assets.test/velvet.webp" },
   ],
-  title: "night_owl", titleShare: 0.12,
+  title: "night_owl", titleShare: 0.12, cutoff: "2026-12-31T04:00:00+08:00",
   ...over,
 });
 
@@ -96,6 +96,17 @@ describe("首頁入口", () => {
     expect(yearReportEntryOn()).toBe(false);
     setOwned([], true);
     expect(yearReportEntryOn()).toBe(true);
+  });
+  it("Harbor 預覽名單：年報開放前就有入口；開放後回到一般規則", () => {
+    setXmasMode("preview");
+    at("2026-12-20T12:00:00+08:00");
+    setOwned([], true, false);
+    expect(yearReportEntryOn()).toBe(false);
+    setOwned([], true, true);
+    expect(yearReportEntryOn()).toBe(true);
+    at("2026-12-31T08:00:00+08:00");
+    setOwned([], false, true);
+    expect(yearReportEntryOn()).toBe(false);
   });
 });
 
@@ -254,6 +265,13 @@ describe("年報頁", () => {
     expect(text()).toContain("12/31");
     expect(text()).toContain("04:00");
     expect(text()).not.toContain("08:00");
+  });
+
+  it("預覽：「數字算到」寫 Harbor 回的截止（當天 04:00），不是 12/31", async () => {
+    reply = () => json({ report: report({ cutoff: "2026-12-21T04:00:00+08:00" }) });
+    await mount();
+    expect(text()).toContain("12/21");
+    expect(text()).not.toContain("12/31");
   });
 
   it("總結卡：徽章寫到現在的累計，跟這一年的數字分開寫；成人卡不上總結卡", async () => {
