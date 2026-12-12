@@ -2163,6 +2163,7 @@
   "db0088b319240": "단계를 완료할 수 있는 영업일 수이며, 계정이 가입한 날부터 셉니다.",
   "d9731c9b35d2b": "마지막 단계와 함께 지급되는 아이템 key입니다.",
   "dd96aa66e61c7": "순서대로 나열한 단계입니다. 영업일마다 한 단계를 받을 수 있습니다.",
+  "bae6ab94d8b25": "월간 패스 출석 체크 보상으로 받은 고정 크레딧의 만료 시각입니다.",
   "dc8f59ec92c8f": "단계 목표입니다. `turns`(오늘 일정 턴 수만큼 채팅), `return_turns`(오늘 이전 날에 처음 연 작품과 채팅), `new_work_turns`(오늘 처음 연, 호출자 자신의 것이 아닌 작품과 오늘 채팅), `comment_or_rating`(오늘 호출자 자신의 것이 아닌 작품에 댓글 또는 평점), `daily_main_turns_per_work`(오늘 같은 에이전트 설정에서 일반 전송 턴을 완료하며 `countFrom`부터 집계), `customize`(오늘 채팅 배경이나 답장 길이를 변경), `share_link`(오늘 공유 링크 생성), `final`(앞의 단계를 모두 완료) 중 하나입니다. 앱의 문구에 대응시키세요.",
   "da1b7b9f56db0": "완료에 필요한 진행도입니다. `turns`, `return_turns`, `new_work_turns`, `daily_main_turns_per_work`에 표시돼요.",
   "cddb71d1047f8": "`daily_main_turns_per_work`에 집계할 전송의 가장 이른 접수 시각이에요. 형식은 RFC 3339예요.",
