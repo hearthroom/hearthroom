@@ -19,7 +19,7 @@ import { stageAvailable } from "@stage-site";
 import { computed, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { ApiError, claimReview, dropReview, fetchReviewQueue, releaseReview, restoreReview, unholdReview, type ReviewBatchGroup, type ReviewQueueCounts, type ReviewQueueItem } from "@/lib/api";
+import { ApiError, claimReview, dropReview, fetchReviewQueue, releaseReview, restoreReview, returnReviewToNew, unholdReview, type ReviewBatchGroup, type ReviewQueueCounts, type ReviewQueueItem, type ReviewQueueTab } from "@/lib/api";
 import { submissionTypeKey, submissionTypeOf } from "@/lib/review-type";
 import { localDate, monthDay, relativeTime } from "@/lib/format";
 import { pageTitle } from "@/lib/i18n";
@@ -40,8 +40,10 @@ const session = useSession();
 const reviewerStore = useReviewer();
 const router = useRouter();
 const route = useRoute();
-/** 新卡／更新兩頁共用這個元件：/review 是新卡，/review/updates 是更新（含駁回後重送、重新審核） */
-const tab = computed<"new" | "updates">(() => (route.meta.reviewTab === "updates" ? "updates" : "new"));
+const tab = computed<ReviewQueueTab>(() => {
+  const reviewTab = route.meta.reviewTab;
+  return reviewTab === "manual" || reviewTab === "updates" ? reviewTab : "new";
+});
 const counts = ref<ReviewQueueCounts | null>(null);
 const batchGroups = ref<ReviewBatchGroup[]>([]);
 const batchOpen = ref<ReviewBatchGroup | null>(null);
@@ -86,22 +88,28 @@ const diffLine = (item: ReviewQueueItem): string => {
 const mine = computed(() => items.value.filter((i) => i.claim === "mine"));
 const others = computed(() => items.value.filter((i) => i.claim !== "mine"));
 
-async function load() {
+let loadSequence = 0;
+async function load(refreshCounts = false) {
+  const sequence = ++loadSequence;
   error.value = "";
   loading.value = !items.value.length;
   try {
     const token = await session.accessToken();
     if (!token) throw new Error(t("auth.expired"));
-    const result = await fetchReviewQueue(token, String(locale.value), tab.value);
+    const result = refreshCounts
+      ? await fetchReviewQueue(token, String(locale.value), tab.value, true)
+      : await fetchReviewQueue(token, String(locale.value), tab.value);
+    if (sequence !== loadSequence) return;
     items.value = result.items;
     counts.value = result.counts ?? null;
     batchGroups.value = result.batchGroups ?? [];
     forbidden.value = false;
   } catch (err) {
+    if (sequence !== loadSequence) return;
     if (err instanceof ApiError && err.status === 403) forbidden.value = true;
     else error.value = err instanceof Error ? err.message : t("state.loadFailed");
   } finally {
-    loading.value = false;
+    if (sequence === loadSequence) loading.value = false;
   }
 }
 
@@ -179,12 +187,33 @@ async function drop(item: ReviewQueueItem) {
     if (!token) throw new Error(t("auth.expired"));
     await dropReview(item.id, token);
     items.value = items.value.filter((i) => i.id !== item.id);
-    if (counts.value) counts.value = { ...counts.value, [tab.value]: Math.max(0, counts.value[tab.value] - 1), dropped: counts.value.dropped + 1 };
+    if (counts.value) counts.value = { ...counts.value, [tab.value]: Math.max(0, (counts.value[tab.value] ?? 0) - 1), dropped: counts.value.dropped + 1 };
     showToast(t("reviewV2.toast.dropped", { card: item.card.name }), t("reviewV2.toast.undo"), () => void undo(item));
     void reviewerStore.refresh();
   } catch (err) {
     rowError.value = { id: item.id, text: err instanceof Error && err.message === t("auth.expired") ? err.message : err instanceof ApiError && err.code === "claimed_by_other" ? t("reviewV2.menu.claimedByOther") : err instanceof ApiError && err.code === "review_held" ? t("reviewV2.menu.held") : t("reviewV2.toast.failed") };
     if (err instanceof ApiError && err.status === 409) void load();
+  } finally {
+    busy.value = null;
+  }
+}
+
+async function returnToNew(item: ReviewQueueItem) {
+  if (busy.value || !item.manualReview) return;
+  busy.value = item.id;
+  rowError.value = null;
+  try {
+    const token = await session.accessToken();
+    if (!token) throw new Error(t("auth.expired"));
+    await returnReviewToNew(item.id, token, item.manualReview.transferId);
+    items.value = items.value.filter((row) => row.id !== item.id);
+    showToast(t("reviewV2.manual.returned", { card: item.card.name }));
+    await load(true);
+    void reviewerStore.refresh();
+  } catch (err) {
+    const conflict = err instanceof ApiError && err.status === 409;
+    rowError.value = { id: item.id, text: t(conflict ? "reviewV2.manual.conflict" : "reviewV2.toast.failed") };
+    if (conflict) void load(true);
   } finally {
     busy.value = null;
   }
@@ -218,12 +247,12 @@ onMounted(() => {
   <section class="review-queue">
     <header class="head">
       <ReviewListTabs :active="tab" :counts="counts" />
-      <button class="btn btn--sm" :disabled="loading" @click="load">{{ $t("review.refresh") }}</button>
+      <button class="btn btn--sm" :disabled="loading" @click="load()">{{ $t("review.refresh") }}</button>
     </header>
 
     <p v-if="error" class="notice notice--error" role="alert">{{ error }}</p>
     <!-- 疑似大量送審（只有管理員收得到）：一次處理一組，處理完下一組補上 -->
-    <div v-if="batchGroups.length" class="notice batch-banner" data-batch-banner>
+    <div v-if="tab !== 'manual' && batchGroups.length" class="notice batch-banner" data-batch-banner>
       <span>{{ $t("reviewV2.batch.banner", { groups: batchGroups.length, n: batchCount }) }}</span>
       <button class="btn btn--sm" @click="batchOpen = batchGroups[0]">{{ $t("reviewV2.batch.view") }}</button>
     </div>
@@ -233,9 +262,9 @@ onMounted(() => {
     <!-- 讀不到就只說讀不到：沒載入成功的清單不能說成「沒有待審的卡」 -->
     <template v-else-if="!items.length">
       <div v-if="!error" class="empty panel">
-        <p class="empty__title">{{ $t("review.empty") }}</p>
-        <p class="subtle">{{ $t("review.emptyHint") }}</p>
-        <p v-if="counts?.dropped"><RouterLink class="link" :to="lp('/review/dropped')">{{ $t("reviewV2.tabs.dropped", { n: counts.dropped }) }}</RouterLink></p>
+        <p class="empty__title">{{ $t(tab === "manual" ? "reviewV2.manual.empty" : "review.empty") }}</p>
+        <p class="subtle">{{ $t(tab === "manual" ? "reviewV2.manual.emptyHint" : "review.emptyHint") }}</p>
+        <p v-if="tab !== 'manual' && counts?.dropped"><RouterLink class="link" :to="lp('/review/dropped')">{{ $t("reviewV2.tabs.dropped", { n: counts.dropped }) }}</RouterLink></p>
       </div>
     </template>
 
@@ -270,6 +299,10 @@ onMounted(() => {
             <p class="row__hook">{{ item.card.summary }}</p>
             <p v-if="diffLine(item)" class="row__diff" data-diff-summary>{{ diffLine(item) }}</p>
             <p class="row__meta">{{ zoneLabel(item.card.zone) }} · {{ relativeTime(item.submittedAt) }}</p>
+            <template v-if="tab === 'manual' && item.manualReview">
+              <p class="row__manual-by" data-manual-by>{{ $t("reviewV2.manual.by", { name: item.manualReview.by || "—", time: relativeTime(item.manualReview.at) }) }}</p>
+              <p class="row__manual-reason" data-manual-reason>{{ $t("reviewV2.manual.reasonLine", { reason: item.manualReview.reason }) }}</p>
+            </template>
             <!-- 改判單：誰發起、何時、原本哪天駁回（ui-flip-approve.md）；只有發起人能處理，別人看到有人在看 -->
             <p v-if="item.flip" class="row__meta" data-flip-by>{{ $t("review.flipApprove.queueSubline", { name: item.flip.by, time: relativeTime(item.flip.at), rejectedAt: item.flip.rejectedAt ? monthDay(localDate(item.flip.rejectedAt)) : "—" }) }}</p>
             <p v-if="item.hold" class="row__meta row__hold" data-hold-by>{{ item.hold.byMe ? $t("review.hold.byMe") : $t("review.hold.by", { name: item.hold.holder || $t("review.hold.someone") }) }} · {{ relativeTime(item.hold.at) }}</p>
@@ -290,7 +323,8 @@ onMounted(() => {
           </div>
           <!-- 重新審核單不是作者送的，不能不受理 -->
           <ReviewRowMenu v-if="!item.reopen && !item.flip" class="row__menu" :name="item.card.name" :busy="busy === item.id"
-            :blocked="item.claim === 'other' ? 'claimed' : item.hold ? 'held' : null" @drop="drop(item)" />
+            :blocked="item.claim === 'other' ? 'claimed' : item.hold ? 'held' : null" :can-return="tab === 'manual' && !!item.manualReview"
+            @drop="drop(item)" @return-to-new="returnToNew(item)" />
         </li>
       </ul>
     </template>
@@ -316,6 +350,11 @@ onMounted(() => {
 .row__name { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
 .row__hook { font-size: 12.5px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row__meta { font-size: 12px; color: var(--text-3); }
+.row__manual-by, .row__manual-reason { margin: 0; font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }
+.row__manual-by { color: var(--accent-text); }
+.row__manual-reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.row__manual-by:lang(ko), .row__manual-reason:lang(ko) { word-break: keep-all; }
+.row__manual-by:lang(ja), .row__manual-reason:lang(ja) { word-break: auto-phrase; }
 .row__diff { font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .row__error { margin: var(--s-1) 0 0; font-size: 13px; }
 .row__acts { display: grid; gap: var(--s-2); }
