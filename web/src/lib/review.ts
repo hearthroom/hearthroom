@@ -32,13 +32,12 @@ export const useReviewer = defineStore("reviewer", () => {
   /** 審核查詢回來前先用登入狀態帶的角色（部落格分頁才不會晚一拍出現），回來之後以查詢為準。 */
   const role = computed(() => (reviewer.value === null ? session.profile?.reviewerRole ?? "reviewer" : checkedRole.value));
   let generation = 0;
-  let queueCountsNeedRefresh = false;
+  const queueCountsRevision = ref(0);
+  let queueChange = 0;
 
-  function invalidateQueueCounts() { queueCountsNeedRefresh = true; }
-  function consumeQueueCountsRefresh() {
-    const refresh = queueCountsNeedRefresh;
-    queueCountsNeedRefresh = false;
-    return refresh;
+  function invalidateQueueCounts() { queueCountsRevision.value = ++queueChange; }
+  function acceptQueueCounts(revision: number) {
+    if (queueCountsRevision.value === revision) queueCountsRevision.value = 0;
   }
 
   function resetCounts() { featured.value = null; featuredProvider.value = null; pending.value = 0; pendingReviews.value = 0; pendingCases.value = 0; pendingComments.value = 0; checkedRole.value = "reviewer"; blogWriter.value = false; canManageLengthExemptions.value = false; }
@@ -79,7 +78,7 @@ export const useReviewer = defineStore("reviewer", () => {
     () => `${currentProvider()}:${session.me?.accountNumId ?? ""}`,
     () => {
       generation++; resetCounts();
-      queueCountsNeedRefresh = false;
+      queueCountsRevision.value = 0;
       if (session.me) void refresh();
       else reviewer.value = null;
     },
@@ -103,5 +102,5 @@ export const useReviewer = defineStore("reviewer", () => {
     else if (ready) rememberLayout(false);
   }, { immediate: true });
 
-  return { reviewer, likely, blogWriter, featured, featuredProvider, pending, pendingReviews, pendingCases, pendingComments, role, refresh, canManageLengthExemptions, invalidateQueueCounts, consumeQueueCountsRefresh };
+  return { reviewer, likely, blogWriter, featured, featuredProvider, pending, pendingReviews, pendingCases, pendingComments, role, refresh, canManageLengthExemptions, invalidateQueueCounts, queueCountsRevision, acceptQueueCounts };
 });

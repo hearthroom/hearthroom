@@ -162,7 +162,7 @@ import { livePost, publicPostById } from "./blog";
 import { reportComment } from "./comment-moderation";
 import { commentModerationRoutes } from "./comment-moderation-routes";
 import { reviewAiRoutes } from "./review-ai-routes";
-import { activeManualReview, assertNewReviewLane, moveManualReview } from "./review-manual";
+import { activeManualReview, assertNewReviewLane, assertNotReviewCardAuthor, moveManualReview } from "./review-manual";
 import { finalize as finalizeTwoStage } from "./review-two-stage";
 import { authorActivity } from "./review-ai";
 import { ratingFloorOf } from "./rating-correction";
@@ -2844,6 +2844,7 @@ async function claimedSubmission(c: Context<{ Bindings: Env; Variables: { ev: Pe
   const member = await requireReviewer(c);
   const s = await getSubmission(c.env.DB, c.req.param("id")!);
   await assertReviewNotWithdrawn(c.env.DB, s.id);
+  if (s.manual_review_id) await assertNotReviewCardAuthor(c.env.DB, s.card_id, member.id);
   if (s.status === "superseded" && s.reopen_of && !await cardForReopen(c.env.DB, s.id)) {
     throw new HttpError(409, "review_reopen_stale");
   }
@@ -2924,7 +2925,7 @@ app.get("/v1/review/:id/diff", async (c) => {
 /** 單卡審核紀錄（審卡 V2 第二批）：跟審核頁同一道門；審核員本人寫的卡看不到（作者不該知道卡被不受理） */
 app.get("/v1/review/:id/timeline", async (c) => {
   const { member, s } = await claimedSubmission(c);
-  if (await c.env.DB.prepare("SELECT 1 FROM hosting_versions v JOIN review_submissions x ON x.id=v.submission_id WHERE x.card_id=? AND v.member_id=?").bind(s.card_id, member.id).first()) throw new HttpError(403, "review_own_card");
+  await assertNotReviewCardAuthor(c.env.DB, s.card_id, member.id);
   return c.json(await reviewTimeline(c.env.DB, s.id, member.id), 200, { "Cache-Control": "private, no-store" });
 });
 
@@ -3102,7 +3103,7 @@ app.get("/v1/review/:id/detail", async (c) => {
         ...(await flipDetail(c.env.DB, s, member.id)),
       },
       ratingCorrection,
-      manualReview: s.status === "pending" && s.manual_review_id ? await activeManualReview(c.env.DB, s.id) : null,
+      manualReview: s.status === "pending" && s.manual_review_id ? await activeManualReview(c.env.DB, s.id, member.id) : null,
       fastTrackDuplicate: await reviewDuplicateDetail(c, s, member.id, s.status === "pending" || !!retainUntil),
       // 審核人可能改過這一版的標籤（見 /v1/review/:id/tags）：審核頁看的是過審時會上榜的那一份
       card: { id: String(s.card_id), roleId: s.source_role_id, ...(s.reopen_of ? await reopenMetadataView(c.env.DB, s) : await versionMeta(c.env.DB, s.id)),
