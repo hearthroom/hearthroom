@@ -19,7 +19,7 @@ import { pageTitle } from "@/lib/i18n";
 import { loginPath } from "@/lib/login-return";
 import { planDate, planPrice } from "@/lib/period-plan";
 import {
-  cosmeticName, loadPass, passCheckout, projectedTooLate, rowCredits, saleOpenAt, SALE_END, SALE_LAST_DAY, SALE_START,
+  cosmeticName, loadPass, packCompare, passCheckout, projectedTooLate, rowCredits, saleOpenAt, SALE_END, SALE_LAST_DAY, SALE_START,
   TASKS, TIERS, upgradeCredits, type PassView, type Product, type TaskState, type Tier,
 } from "@/lib/pass";
 import { useSession } from "@/lib/session";
@@ -116,15 +116,6 @@ const rowOpen = (row: Tier) => row === "free" || (row === "basic" ? pass.value?.
 const levels = computed(() => Array.from({ length: Math.max(0, ...TIERS.map((r) => pass.value?.rows[r]?.length ?? 0)) }, (_, i) => i + 1));
 const upgrade = computed(() => (pass.value ? upgradeCredits(pass.value) : 0));
 const itemList = (keys: string[]) => new Intl.ListFormat(locale.value, { type: "conjunction" }).format(keys.map((k) => cosmeticName(t, k)));
-/** 一排送的裝扮，靜態與動態分開列（動態版與靜態版同名） */
-function looks(row: Tier) {
-  const keys = pass.value?.rows[row]?.flatMap((r) => r.items) ?? [];
-  const animated = keys.filter((k) => cosmetic(k)?.motion === "animated"), still = keys.filter((k) => !animated.includes(k));
-  return [
-    ...(still.length ? [t("pass.card.items", { items: itemList(still) })] : []),
-    ...(animated.length ? [t("pass.card.itemsAnimated", { items: itemList(animated) })] : []),
-  ];
-}
 const totals = computed(() => {
   const rows = pass.value?.rows;
   const basic = rowCredits(rows?.basic), plus = basic + rowCredits(rows?.plus);
@@ -132,6 +123,30 @@ const totals = computed(() => {
 });
 /** 縮圖：主題用它的底圖，頭像、頭像框、橫幅用道具圖；名字與稱號牌只寫字 */
 const thumb = (key: string) => (cosmetic(key)?.slot === "theme" ? `/skins/xmas/${skinOf(key)}/kv.webp` : cosmetic(key)?.asset || "");
+/** 一格的圖：動態版與靜態版共用一張圖，同一張只放一次 */
+const arts = (items: string[]) => [...new Set(items.map(thumb).filter(Boolean))];
+/** 沒有圖的格子（名字樣式、稱號牌）：直接用那個效果畫出來 */
+const styled = (items: string[]) => items.find((k) => cosmetic(k)?.slot === "name" || cosmetic(k)?.slot === "tag");
+const names = (items: string[]) => itemList(items);
+
+/** 三張卡：滿級共得（付費＝付款就到帳＋升級領取）、和同價點數包比、送哪些裝扮（高級含標準那排） */
+const CARD_BANNER: Record<Tier, string> = { free: "/skins/xmas/red/kv.webp", basic: "/cosmetics/xmas2026/banner_xmas_snowtown.webp", plus: "/cosmetics/xmas2026/banner_xmas_goldsatin_a.webp" };
+const times = (n: number) => new Intl.NumberFormat(locale.value, { maximumFractionDigits: 1 }).format(n);
+const cards = computed(() => TIERS.map((x) => {
+  const paid = x === "free" ? 0 : offer(x).credits;
+  const total = paid + totals.value[x];
+  const keys = (x === "plus" ? ["plus", "basic"] as Tier[] : [x]).flatMap((r) => pass.value?.rows[r]?.flatMap((c) => c.items) ?? []);
+  const pics = [...new Set(keys.map(thumb).filter(Boolean))];
+  return {
+    x, paid, total, keys, cost: x === "free" ? "" : price(x), pics: pics.slice(0, 4), more: Math.max(0, pics.length - 4),
+    animated: keys.filter((k) => cosmetic(k)?.motion === "animated").length,
+    vs: x === "free" ? null : packCompare(offer(x).usdMicro, total),
+    mine: x === "free" || (x === "basic" ? pass.value?.tier !== "free" : pass.value?.tier === "plus"),
+  };
+}));
+/** 免費玩家、標準買得到：進度卡上提示買標準，已達到的等級立刻補發 */
+const toCards = () => document.getElementById("pass-cards")?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
+const nudge = computed(() => (pass.value?.tier === "free" && offer("basic").buyable ? rowCredits(pass.value.rows.basic, pass.value.level) : null));
 /** 名字與稱號牌沒有圖：照衣櫃的做法，直接用那個效果畫出來 */
 const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorationUrl: null, nameStyle: cosmetic(key)?.slot === "name" ? key : "none", frame: "none", ...(cosmetic(key)?.slot === "tag" ? { tag: key } : {}) });
 </script>
@@ -157,7 +172,7 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
           <div class="pass-me__lv" role="img" :aria-label="$t('pass.levelLabel', { n: pass.level })"><small aria-hidden="true">LV</small><b aria-hidden="true">{{ pass.level }}</b></div>
           <div class="pass-me__info">
             <div class="pass-me__xp">
-              <b>★ {{ $t("pass.stars", { n: whole(pass.stars) }, pass.stars) }}</b>
+              <span class="pass-me__title"><b>★ {{ $t("pass.stars", { n: whole(pass.stars) }, pass.stars) }}</b><span class="pass-me__tier" :class="`pass-me__tier--${pass.tier}`">{{ $t("pass.yourTier", { tier: tierName(pass.tier) }) }}</span></span>
               <span v-if="toNext !== null">{{ $t("pass.next", { n: whole(toNext), level: pass.level + 1 }, toNext) }}<template v-if="projected && inWindow"> · <span data-projected>{{ projected }}</span></template></span>
               <span v-else>{{ $t("pass.maxed") }}</span>
             </div>
@@ -172,7 +187,6 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
               <span>{{ $t("pass.how") }}</span>
               <span v-if="inWindow && pass.doubleToday" class="pass-me__double">{{ $t("pass.doubleToday") }}</span>
               <span v-else-if="inWindow">{{ $t("pass.doubleDays", { dates: doubleDays }) }}</span>
-              <span>{{ $t("pass.yourTier", { tier: tierName(pass.tier) }) }}</span>
             </p>
             <p class="subtle pass-me__deadline" data-deadline>{{ ended ? $t("pass.ended") : $t("pass.deadline", { time: deadline }) }}</p>
           </div>
@@ -182,6 +196,12 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
               : $t("pass.upgrade.textNone", { price: price('upgrade'), now: whole(offer('upgrade').credits) }) }}</p>
             <a class="btn btn--primary" data-buy="upgrade" :href="passCheckout('upgrade')" target="_blank" rel="noopener">{{ $t("pass.upgrade.button", { price: price('upgrade') }) }}</a>
           </div>
+          <div v-else-if="nudge !== null" class="pass-me__upgrade" data-nudge>
+            <p>{{ pass.level > 0
+              ? $t("pass.nudge.text", { now: whole(offer('basic').credits), credits: whole(nudge), levels: pass.level }, pass.level)
+              : $t("pass.nudge.textNone", { now: whole(offer('basic').credits) }) }}</p>
+            <button type="button" class="btn btn--primary" @click="toCards">{{ $t("pass.cards") }}</button>
+          </div>
         </section>
 
         <template v-if="pass">
@@ -190,19 +210,27 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
           <section class="panel pass-track">
             <div class="pass-grid" :style="{ '--cols': levels.length }">
               <div class="pass-grid__corner" />
-              <div v-for="n in levels" :key="n" class="pass-grid__col" :class="{ 'is-now': n === pass.level }" data-col>
+              <div v-for="n in levels" :key="n" class="pass-grid__col" :class="{ 'is-now': n === pass.level }" :style="{ '--l': n }" data-col>
                 <b>Lv{{ n }}</b>
                 <template v-if="pass.thresholds?.[n - 1] != null"><span aria-hidden="true">★{{ whole(pass.thresholds[n - 1]) }}</span><span class="sr-only">{{ $t("pass.stars", { n: whole(pass.thresholds[n - 1]) }, pass.thresholds[n - 1]) }}</span></template>
               </div>
-              <template v-for="r in TIERS" :key="r">
-                <div class="pass-grid__rowh">{{ tierName(r) }}</div>
-                <div v-for="(cell, i) in pass.rows[r]" :key="i" class="pass-cell" :data-row="r" :data-locked="rowOpen(r) ? undefined : ''"
-                  :class="{ 'pass-cell--got': rowOpen(r) && cell.claimed, 'pass-cell--future': !cell.reachable, [`pass-cell--${r}`]: true }">
-                  <span v-if="!rowOpen(r)" class="pass-cell__lock"><AccountIcon name="lock" /><span class="sr-only">{{ $t("pass.cell.locked") }}</span></span>
-                  <span v-else-if="cell.claimed" class="pass-cell__got" aria-hidden="true">✓</span>
+              <template v-for="(r, ri) in TIERS" :key="r">
+                <div class="pass-grid__rowh" :class="`pass-grid__rowh--${r}`" :style="{ '--t': ri + 1 }">
+                  <b>{{ tierName(r) }}</b>
+                  <small v-if="r !== 'free'">{{ price(r) }}</small>
+                  <AccountIcon v-if="!rowOpen(r)" name="lock" />
+                </div>
+                <div v-for="(cell, i) in pass.rows[r]" :key="i" class="pass-cell" :style="{ '--t': ri + 1, '--l': i + 1 }" :data-row="r" :data-locked="rowOpen(r) ? undefined : ''" :title="cell.items.length ? names(cell.items) : undefined"
+                  :class="{ 'pass-cell--got': rowOpen(r) && cell.claimed, 'is-now': i + 1 === pass.level, [`pass-cell--${r}`]: true }">
+                  <span v-if="!rowOpen(r)" class="pass-cell__mark"><AccountIcon name="lock" /><span class="sr-only">{{ $t("pass.cell.locked") }}</span></span>
+                  <span v-else-if="cell.claimed" class="pass-cell__mark pass-cell__mark--got" aria-hidden="true">✓</span>
                   <span v-if="cell.claimed && rowOpen(r)" class="sr-only">{{ $t("pass.cell.claimed") }}</span>
-                  <img v-for="k in cell.items.filter(thumb)" :key="k" class="pass-cell__art" :src="thumb(k)" alt="" loading="lazy" decoding="async" />
-                  <small v-for="k in cell.items" :key="k" class="pass-cell__name">{{ cosmeticName(t, k) }}</small>
+                  <span class="pass-cell__art" aria-hidden="true">
+                    <img v-for="src in arts(cell.items).slice(0, 2)" :key="src" :src="src" alt="" loading="lazy" decoding="async" />
+                    <CommunityName v-if="!arts(cell.items).length && styled(cell.items)" :name="cosmetic(styled(cell.items)!)?.slot === 'name' ? cosmeticName(t, styled(cell.items)!) : ''" :appearance="lookOf(styled(cell.items)!)" />
+                    <AccountIcon v-if="!cell.items.length" name="gift" class="pass-cell__gift" />
+                  </span>
+                  <small class="pass-cell__name">{{ cell.items.some((k) => cosmetic(k)?.slot === "name") ? "" : names(cell.items) }}</small>
                   <span class="pass-cell__credits">{{ $t("pass.cell.credits", { n: whole(cell.credits) }) }}</span>
                 </div>
               </template>
@@ -212,43 +240,42 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
           <template v-if="!ended">
           <h2 class="pass-page__h2">{{ $t("pass.cards") }}</h2>
           <p class="pass-page__sub">{{ $t("pass.cards.sub") }}</p>
-          <div class="pass-cards">
-            <section class="panel pass-card">
-              <p class="pass-card__price">{{ $t("pass.card.everyone") }}</p>
-              <h3>{{ tierName("free") }}</h3>
-              <ul>
-                <li>{{ $t("pass.card.total", { credits: whole(totals.free), levels: pass.rows.free.length }, pass.rows.free.length) }}</li>
-                <li v-for="line in looks('free')" :key="line">{{ line }}</li>
-              </ul>
-              <p class="pass-card__foot"><span class="pass-card__ok">{{ $t("pass.card.joined") }}</span></p>
-            </section>
-            <section class="panel pass-card" :class="{ 'pass-card--mine': pass.tier !== 'free' }">
-              <p class="pass-card__price">{{ price("basic") }}</p>
-              <h3>{{ tierName("basic") }}</h3>
-              <ul>
-                <li>{{ $t("pass.card.now", { now: whole(offer("basic").credits), levels: whole(totals.basic) }) }}</li>
-                <li>{{ $t("pass.card.levels") }}</li>
-                <li>{{ $t("pass.card.grand", { credits: whole(offer("basic").credits + totals.basic) }) }}</li>
-                <li v-for="line in looks('basic')" :key="line">{{ line }}</li>
-              </ul>
+          <div id="pass-cards" class="pass-cards">
+            <section v-for="c in cards" :key="c.x" class="panel pass-card" :class="[`pass-card--${c.x}`, { 'pass-card--mine': c.x !== 'free' && c.mine }]" :data-card="c.x">
+              <header class="pass-card__head">
+                <img :src="CARD_BANNER[c.x]" alt="" loading="lazy" decoding="async" />
+                <span v-if="c.x === 'plus'" class="pass-card__flag">{{ $t("pass.card.pick") }}</span>
+                <h3>{{ c.cost ? tierName(c.x) : $t("pass.card.everyone") }}</h3>
+                <p class="pass-card__price">{{ c.cost || tierName(c.x) }}</p>
+              </header>
+              <div class="pass-card__value">
+                <p class="pass-card__cap">{{ $t("pass.card.max", { levels: pass.rows[c.x].length }) }}</p>
+                <p class="pass-card__total" data-total>{{ $t("pass.card.credits", { n: whole(c.total) }) }}</p>
+                <p v-if="c.vs" class="pass-card__vs" data-vs><b>{{ $t("pass.card.times", { x: times(c.vs.times) }) }}</b> <span>{{ $t("pass.card.regular", { price: c.cost, credits: whole(c.vs.regular) }) }}</span></p>
+              </div>
+              <dl class="pass-card__parts">
+                <div v-if="c.x !== 'free'"><dt>{{ $t("pass.card.paid") }}</dt><dd data-paid>{{ whole(c.paid) }}</dd></div>
+                <div><dt>{{ $t("pass.card.byLevel") }}</dt><dd>{{ whole(totals[c.x]) }}</dd></div>
+              </dl>
+              <div class="pass-card__looks" data-looks>
+                <p>{{ $t("pass.card.looks", { n: c.keys.length }, c.keys.length) }}<template v-if="c.animated"> · {{ $t("pass.card.looksAnimated", { n: c.animated }, c.animated) }}</template></p>
+                <ul aria-hidden="true">
+                  <li v-for="src in c.pics" :key="src"><img :src="src" alt="" loading="lazy" decoding="async" /></li>
+                  <li v-if="c.more" class="pass-card__more">{{ $t("pass.cell.credits", { n: c.more }) }}</li>
+                </ul>
+                <p class="sr-only">{{ $t("pass.card.items", { items: names(c.keys) }) }}</p>
+              </div>
               <p class="pass-card__foot">
-                <a v-if="offer('basic').buyable" class="btn btn--primary btn--sm" data-buy="basic" :href="passCheckout('basic')" target="_blank" rel="noopener">{{ $t("pass.card.buyBasic") }}</a>
-                <span v-else :class="reason('basic') === 'owned' ? 'pass-card__ok' : 'subtle'" data-blocked="basic">{{ blockedText(reason("basic")) }}</span>
-              </p>
-            </section>
-            <section class="panel pass-card" :class="{ 'pass-card--mine': pass.tier === 'plus' }">
-              <p class="pass-card__price">{{ price("plus") }}</p>
-              <h3>{{ tierName("plus") }}</h3>
-              <ul>
-                <li>{{ $t("pass.card.now", { now: whole(offer("plus").credits), levels: whole(totals.plus) }) }}</li>
-                <li>{{ $t("pass.card.levels") }}</li>
-                <li>{{ $t("pass.card.grand", { credits: whole(offer("plus").credits + totals.plus) }) }}</li>
-                <li v-for="line in looks('plus')" :key="line">{{ line }}</li>
-              </ul>
-              <p class="pass-card__foot">
-                <a v-if="offer('plus').buyable" class="btn btn--primary btn--sm" data-buy="plus" :href="passCheckout('plus')" target="_blank" rel="noopener">{{ $t("pass.card.buyPlus") }}</a>
-                <a v-else-if="offer('plus').blockedReason === 'upgrade_instead' && offer('upgrade').buyable" class="btn btn--primary btn--sm" data-buy="upgrade" :href="passCheckout('upgrade')" target="_blank" rel="noopener">{{ $t("pass.upgrade.button", { price: price("upgrade") }) }}</a>
-                <span v-else :class="plusReason() === 'owned' ? 'pass-card__ok' : 'subtle'" data-blocked="plus">{{ blockedText(plusReason()) }}</span>
+                <span v-if="c.x === 'free'" class="pass-card__ok">{{ $t("pass.card.joined") }}</span>
+                <template v-else-if="c.x === 'basic'">
+                  <a v-if="offer('basic').buyable" class="btn btn--primary" data-buy="basic" :href="passCheckout('basic')" target="_blank" rel="noopener">{{ $t("pass.card.buyBasic") }}</a>
+                  <span v-else :class="reason('basic') === 'owned' ? 'pass-card__ok' : 'pass-card__wait'" data-blocked="basic">{{ blockedText(reason("basic")) }}</span>
+                </template>
+                <template v-else>
+                  <a v-if="offer('plus').buyable" class="btn btn--primary" data-buy="plus" :href="passCheckout('plus')" target="_blank" rel="noopener">{{ $t("pass.card.buyPlus") }}</a>
+                  <a v-else-if="offer('plus').blockedReason === 'upgrade_instead' && offer('upgrade').buyable" class="btn btn--primary" data-buy="upgrade" :href="passCheckout('upgrade')" target="_blank" rel="noopener">{{ $t("pass.upgrade.button", { price: price("upgrade") }) }}</a>
+                  <span v-else :class="plusReason() === 'owned' ? 'pass-card__ok' : 'pass-card__wait'" data-blocked="plus">{{ blockedText(plusReason()) }}</span>
+                </template>
               </p>
             </section>
           </div>
@@ -313,7 +340,10 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
 .pass-me__lv small { font-size: 11px; font-weight: 700; letter-spacing: 0.08em; }
 .pass-me__lv b { font-size: 28px; }
 .pass-me__xp { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: var(--s-1) var(--s-3); margin-bottom: var(--s-2); }
+.pass-me__title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--s-1) var(--s-2); }
 .pass-me__xp b { font-size: 18px; font-variant-numeric: tabular-nums; }
+.pass-me__xp .pass-me__tier { display: inline-flex; align-items: center; height: 22px; padding: 0 var(--s-2); border-radius: var(--r-pill); background: var(--surface-2); font-size: 12px; font-weight: 600; color: var(--text-2); }
+.pass-me__xp .pass-me__tier--basic, .pass-me__xp .pass-me__tier--plus { background: var(--accent-tint); color: var(--accent-text); }
 .pass-me__xp span { font-size: 12.5px; color: var(--text-2); }
 .pass-me__today { list-style: none; display: flex; flex-wrap: wrap; gap: var(--s-2); margin: var(--s-3) 0 0; padding: 0; }
 .pass-me__today li { display: inline-flex; align-items: center; gap: var(--s-1); min-height: 30px; padding: 0 var(--s-3) 0 var(--s-1); border-radius: var(--r-pill); background: var(--surface-2); font-size: 13px; }
@@ -329,33 +359,84 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
 
 /* position：格子裡的 .sr-only 是絕對定位，包含塊要落在捲動框裡，不然會逃出來把手機整頁撐寬 */
 .pass-track { position: relative; overflow-x: auto; padding: var(--s-4); }
-.pass-grid { display: grid; grid-template-columns: 72px repeat(var(--cols), minmax(68px, 1fr)); gap: 6px; min-width: 760px; }
-.pass-grid__col { display: grid; justify-items: center; font-size: 11.5px; font-weight: 500; color: var(--text-2); }
-.pass-grid__col b { font-size: 12.5px; }
+.pass-grid { display: grid; grid-template-columns: 64px repeat(var(--cols), minmax(68px, 1fr)); gap: 6px; min-width: 800px; }
+/* 桌機：等級橫排、三種通行證直排；手機轉過來，一列一個等級、三欄是三種通行證，不用左右滑 */
+.pass-grid__corner { grid-area: 1 / 1; }
+.pass-grid__col { grid-area: 1 / calc(var(--l) + 1); }
+.pass-grid__rowh { grid-area: calc(var(--t) + 1) / 1; }
+.pass-cell { grid-area: calc(var(--t) + 1) / calc(var(--l) + 1); }
+.pass-grid__col { display: grid; justify-items: center; gap: 2px; padding-bottom: 2px; font-size: 11.5px; font-weight: 500; color: var(--text-2); }
+.pass-grid__col b { display: inline-flex; align-items: center; height: 22px; padding: 0 var(--s-2); border-radius: var(--r-pill); font-size: 12.5px; color: var(--text); }
 .pass-grid__col.is-now { color: var(--accent-text); }
+.pass-grid__col.is-now b { background: var(--accent-grad); color: var(--on-accent); }
 /* 窄螢幕橫向捲動時，左欄的排名（免費、標準、高級）留在原地 */
 .pass-grid__rowh, .pass-grid__corner { position: sticky; left: 0; z-index: 1; background: var(--surface); }
-.pass-grid__rowh { display: flex; align-items: center; font-size: 12px; font-weight: 700; color: var(--text-2); }
-.pass-cell { position: relative; display: grid; justify-items: center; align-content: center; gap: 4px; min-height: 92px; padding: var(--s-2) 4px; border-radius: var(--r-sm); background: var(--surface-2); text-align: center; }
-.pass-cell--plus { background: color-mix(in srgb, var(--accent) 12%, var(--surface-2)); }
+.pass-grid__rowh { display: grid; align-content: center; justify-items: start; gap: 2px; padding-right: var(--s-2); font-size: 13px; color: var(--text); }
+.pass-grid__rowh small { font-size: 12px; font-weight: 600; color: var(--text-2); font-variant-numeric: tabular-nums; }
+.pass-grid__rowh :deep(svg) { width: 14px; height: 14px; color: var(--text-3); }
+.pass-grid__rowh--plus b, .pass-grid__rowh--plus small { color: var(--accent-text); }
+/* 每格同一個骨架：圖、名字（兩行高）、積分；積分永遠在同一條線上 */
+.pass-cell { position: relative; display: grid; grid-template-rows: 48px 2.5em auto; justify-items: center; align-items: center; gap: 4px; padding: var(--s-2) 4px; border-radius: var(--r-sm); background: var(--surface-2); text-align: center; box-shadow: inset 0 0 0 1px var(--line); }
+.pass-cell--plus { background: color-mix(in srgb, var(--accent) 11%, var(--surface-2)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 30%, transparent); }
+.pass-cell.is-now { box-shadow: inset 0 0 0 1px var(--accent); }
 .pass-cell--got { box-shadow: inset 0 0 0 1.5px var(--accent); }
-.pass-cell--future { opacity: 0.6; }
-.pass-cell__lock, .pass-cell__got { position: absolute; top: 4px; right: 5px; display: flex; color: var(--text-3); font-size: 11px; }
-.pass-cell__got { color: var(--accent-text); }
-.pass-cell__lock :deep(svg) { width: 12px; height: 12px; }
-.pass-cell__art { width: 38px; height: 38px; border-radius: var(--r-sm); object-fit: cover; }
-.pass-cell__name { font-size: 10.5px; line-height: 1.2; color: var(--text-2); }
-.pass-cell__credits { font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pass-cell__mark { position: absolute; top: 4px; right: 4px; display: flex; align-items: center; justify-content: center; width: 16px; height: 16px; border-radius: 50%; color: var(--text-3); font-size: 10px; }
+.pass-cell__mark :deep(svg) { width: 12px; height: 12px; }
+.pass-cell__mark--got { background: var(--accent-grad); color: var(--on-accent); }
+.pass-cell__art { display: flex; align-items: center; justify-content: center; width: 100%; height: 48px; min-width: 0; }
+.pass-cell__art img { width: 44px; height: 44px; flex: none; border-radius: var(--r-sm); object-fit: cover; }
+/* 一格兩件：第二張疊在第一張右下，兩件都看得到 */
+.pass-cell__art img + img { width: 36px; height: 36px; margin: 14px 0 0 -18px; box-shadow: 0 0 0 2px var(--surface-2); }
+.pass-cell__art :deep(.community-name) { max-width: 100%; font-size: 13px; }
+/* 稱號牌在窄格裡放不下全名：截斷，全名寫在下面那行 */
+.pass-cell__art :deep(.community-tag) { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.pass-cell__gift { width: 22px; height: 22px; color: var(--text-3); }
+.pass-cell__name { align-self: start; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 100%; font-size: 11px; line-height: 1.25; color: var(--text-2); }
+@media (max-width: 600px) {
+  .pass-track { overflow: visible; padding: var(--s-3); }
+  .pass-grid { grid-template-columns: 48px repeat(3, minmax(0, 1fr)); min-width: 0; }
+  .pass-grid__col { grid-area: calc(var(--l) + 1) / 1; align-content: center; }
+  .pass-grid__rowh { grid-area: 1 / calc(var(--t) + 1); justify-items: center; padding: 0 0 2px; text-align: center; }
+  .pass-grid__rowh, .pass-grid__corner { position: static; }
+  .pass-cell { grid-area: calc(var(--l) + 1) / calc(var(--t) + 1); }
+}
+.pass-cell__credits { font-size: 12.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
 
-.pass-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); }
+.pass-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); align-items: stretch; }
 @media (max-width: 760px) { .pass-cards { grid-template-columns: minmax(0, 1fr); } }
-.pass-card { display: grid; grid-template-rows: auto auto 1fr auto; gap: var(--s-2); padding: var(--s-4); }
-.pass-card--mine { box-shadow: inset 0 0 0 1.5px var(--accent), var(--shadow-sm); }
-.pass-card__price { margin: 0; font-size: 20px; font-weight: 700; }
-.pass-card h3 { margin: 0; font-size: 16px; }
-.pass-card ul { display: grid; gap: var(--s-2); margin: 0; padding-left: 1.1em; font-size: 13px; color: var(--text-2); }
-.pass-card__foot { display: flex; justify-content: flex-end; margin: var(--s-2) 0 0; }
-.pass-card__ok { font-size: 13px; font-weight: 600; color: var(--accent-text); }
+/* 三張卡用同一組列：標題、總額、明細、裝扮、按鈕各自對齊 */
+.pass-card { display: grid; grid-row: span 5; grid-template-rows: subgrid; grid-template-columns: minmax(0, 1fr); row-gap: var(--s-3); overflow: hidden; padding: 0 0 var(--s-4); }
+.pass-card > :not(.pass-card__head) { margin-inline: var(--s-4); }
+.pass-card--plus { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent), var(--shadow-sm); }
+.pass-card--mine { box-shadow: 0 0 0 1.5px var(--accent), var(--shadow-sm); }
+.pass-card__head { position: relative; isolation: isolate; display: grid; align-content: end; gap: 2px; min-height: 104px; padding: var(--s-4); color: #fff; background: #17171c; }
+.pass-card__head img { position: absolute; inset: -1px; z-index: -2; width: calc(100% + 2px); height: calc(100% + 2px); object-fit: cover; }
+.pass-card__head::before { content: ""; position: absolute; inset: -1px; z-index: -1; background: linear-gradient(180deg, rgba(0, 0, 0, 0.05), rgba(0, 0, 0, 0.62)); }
+.pass-card__head h3 { margin: 0; font-size: 15px; font-weight: 600; color: rgba(255, 255, 255, 0.9); }
+.pass-card__price { margin: 0; font-size: 26px; font-weight: 800; line-height: 1.1; letter-spacing: -0.01em; }
+.pass-card__flag { position: absolute; top: var(--s-3); right: var(--s-3); display: inline-flex; align-items: center; height: 24px; padding: 0 var(--s-3); border-radius: var(--r-pill); background: var(--accent-grad); color: var(--on-accent); font-size: 12px; font-weight: 700; }
+.pass-card__value { display: grid; align-content: start; gap: 2px; }
+.pass-card__value p { margin: 0; }
+.pass-card__cap { font-size: 12.5px; color: var(--text-2); }
+.pass-card__total { font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.pass-card--plus .pass-card__total, .pass-card--basic .pass-card__total { color: var(--accent-text); }
+.pass-card__vs { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--s-2); margin-top: var(--s-1) !important; font-size: 12.5px; color: var(--text-2); }
+.pass-card__vs b { display: inline-flex; align-items: center; height: 22px; padding: 0 var(--s-2); border-radius: var(--r-pill); background: var(--accent-tint); color: var(--accent-text); font-size: 12.5px; }
+.pass-card__parts { display: grid; align-content: start; gap: var(--s-1); margin: 0; padding: var(--s-3) 0 0; border-top: 1px solid var(--line); font-size: 13px; }
+.pass-card__parts div { display: flex; justify-content: space-between; gap: var(--s-3); }
+.pass-card__parts dt { color: var(--text-2); }
+.pass-card__parts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pass-card__looks { display: grid; align-content: start; gap: var(--s-2); }
+.pass-card__looks p { margin: 0; font-size: 13px; color: var(--text-2); }
+.pass-card__looks ul { list-style: none; display: flex; gap: 6px; margin: 0; padding: 0; }
+.pass-card__looks li { display: flex; align-items: center; justify-content: center; width: 40px; height: 40px; flex: none; border-radius: var(--r-sm); overflow: hidden; background: var(--surface-2); }
+.pass-card__looks img { width: 100%; height: 100%; object-fit: cover; }
+.pass-card__more { font-size: 12px; font-weight: 600; color: var(--text-2); }
+.pass-card__foot { display: flex; align-items: end; margin-block: 0; }
+.pass-card__foot .btn { width: 100%; }
+.pass-card__foot > span { display: flex; align-items: center; justify-content: center; width: 100%; min-height: var(--h-md); border-radius: var(--r-pill); font-size: 13px; text-align: center; }
+.pass-card__ok { font-weight: 600; color: var(--accent-text); background: var(--accent-tint); }
+.pass-card__wait { color: var(--text-2); background: var(--surface-2); }
 
 .pass-side { display: grid; gap: var(--s-2); padding: var(--s-4); }
 .pass-side h2 { margin: 0; font-size: 15px; }

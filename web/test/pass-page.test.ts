@@ -115,10 +115,11 @@ describe("通行證頁", () => {
     expect(el.querySelectorAll('[data-row="free"][data-locked]').length).toBe(0);
     // owner 2026-12-08：活動說清楚就好，不承諾每天簽到拿回本金
     expect(text()).not.toMatch(/earn back|what you paid/);
-    expect(el.querySelectorAll(".pass-card li")).toSatisfy((items: NodeListOf<Element>) => [...items].filter((li) => li.textContent === i18n.global.t("pass.card.levels")).length === 2);
     expect(el.querySelector<HTMLAnchorElement>('[data-buy="basic"]')!.href).toContain("pass_xmas2026_basic");
     // 數字照 Harbor 回的表：免費排總和
-    expect(text()).toContain("5,000 credits over 10 levels");
+    expect(el.querySelector('[data-card="free"] [data-total]')?.textContent).toBe("5,000 credits");
+    // 免費玩家、販售中：進度卡提示買標準，寫立刻收到多少、已達到的等級補多少
+    expect(el.querySelector("[data-nudge]")?.textContent).toContain("15,000 credits right away, plus 9,000 credits for the 3 levels");
     expect(text()).toContain("2 more stars to Lv.4");
     expect(el.querySelector("[data-wall-capped]")).toBeNull();
     // 標準玩家才有的升級鈕不出現（Harbor 說 needs_basic）
@@ -132,8 +133,24 @@ describe("通行證頁", () => {
     await mount();
     expect(text()).toContain("$6");
     expect(text()).toContain("$25");
-    expect(text()).toContain("12,000 credits right away");
-    expect(text()).toContain("70,000 credits right away");
+    expect(el.querySelector('[data-card="basic"] [data-paid]')?.textContent).toBe("12,000");
+    expect(el.querySelector('[data-card="plus"] [data-paid]')?.textContent).toBe("70,000");
+    // 價格對不上任何點數包：不寫和平常儲值的比較
+    expect(el.querySelector("[data-vs]")).toBeNull();
+  });
+
+  it("付費卡寫滿級共得多少積分，和同樣價錢平常儲值比是幾倍（無條件捨去，不多說）", async () => {
+    await mount();
+    const card = (x: string) => el.querySelector(`[data-card="${x}"]`)!;
+    expect(card("basic").querySelector("[data-total]")?.textContent).toBe("45,000 credits");
+    expect(card("basic").querySelector("[data-vs]")?.textContent).toMatch(/1\.5× .*\$5.*30,000 credits/);
+    // 高級含標準那排：60,000＋30,000＋102,000；同樣 US$20 的點數包是 124,800（1.53 倍寫成 1.5）
+    expect(card("plus").querySelector("[data-total]")?.textContent).toBe("192,000 credits");
+    expect(card("plus").querySelector("[data-vs]")?.textContent).toMatch(/1\.5× .*\$20.*124,800 credits/);
+    expect(card("free").querySelector("[data-vs]")).toBeNull();
+    // 裝扮數：高級含標準那排的全部
+    expect(card("basic").querySelector("[data-looks]")?.textContent).toContain("10 Christmas items");
+    expect(card("plus").querySelector("[data-looks]")?.textContent).toContain("21 Christmas items");
   });
 
   it("買不買得到照 offers[x].buyable，不能買時寫原因", async () => {

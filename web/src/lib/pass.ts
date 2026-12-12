@@ -120,6 +120,17 @@ export function markLevelSeen(): void {
 /** 一排前 upTo 級的積分總和 */
 export const rowCredits = (rows: PassRow[] | undefined, upTo = Infinity): number =>
   (rows ?? []).slice(0, upTo).reduce((n, r) => n + (Number(r.credits) || 0), 0);
+/**
+ * 同樣價錢平常買點數包拿到的積分（Harbor payment.packs，以百萬分之一美元為鍵）。通行證卡片拿它寫
+ * 「滿級是平常儲值的幾倍」；價格對不上任何點數包就不比。
+ * ponytail: 手抄 Harbor 的點數包表（Harbor 沒有公開的點數包端點），點數包改價要一起改這裡。
+ */
+const REGULAR_PACKS: Record<number, number> = { 5_000_000: 30_000, 10_000_000: 61_200, 20_000_000: 124_800, 50_000_000: 318_000 };
+/** 滿級共得 total 對比同價點數包；倍數無條件捨去到小數一位，只會說少不會說多 */
+export function packCompare(usdMicro: number, total: number): { regular: number; times: number } | null {
+  const regular = REGULAR_PACKS[usdMicro];
+  return regular && total > regular ? { regular, times: Math.floor((total / regular) * 10) / 10 } : null;
+}
 /** 標準升高級時補發的：高級那排已達等級的積分 */
 export const upgradeCredits = (p: Pass): number => rowCredits(p.rows.plus, p.level);
 /** 推算的滿級日在活動結束（停止累積星星）之後：照這個速度趕不上 */
