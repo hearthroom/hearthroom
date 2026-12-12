@@ -1,6 +1,7 @@
 import {afterEach,it,expect,vi} from 'vitest';
 import {createApp,nextTick,type App} from 'vue';
 import {createRouter,createMemoryHistory} from 'vue-router';
+import {createPinia} from 'pinia';
 import {i18n} from '../src/lib/i18n';
 const api=vi.hoisted(()=>({claimReview:vi.fn(),fetchReviewDetail:vi.fn(),fetchReviewOriginality:vi.fn(),releaseReview:vi.fn(),stampReview:vi.fn(),ApiError:class extends Error{constructor(readonly status:number,readonly code:string){super('Request failed');}}}));
 vi.mock('../src/lib/api',()=>api);
@@ -22,7 +23,7 @@ afterEach(()=>{app?.unmount();el?.remove();vi.resetAllMocks();});
 async function mountPage(){
  el=document.createElement('div');document.body.append(el);
  const router=createRouter({history:createMemoryHistory(),routes:[{path:'/review/:id',component:Page},{path:'/review',component:{template:'<p/>'}},{path:'/cards/:id',component:{template:'<p/>'}}]});
- await router.push('/review/s1');app=createApp(Page).use(router).use(i18n);app.mount(el);
+ await router.push('/review/s1');app=createApp(Page).use(createPinia()).use(router).use(i18n);app.mount(el);
 }
 
 async function mount(){

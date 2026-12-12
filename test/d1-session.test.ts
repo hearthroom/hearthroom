@@ -39,6 +39,12 @@ function recorder(){
   return {seen,env:{...env,DB:db} as any};
 }
 
+it('checks updated review rows and counts at the primary after a queue refresh',()=>{
+  const r=recorder();
+  withD1Session(new Request('https://hearthroom.club/v1/review/queue?tab=manual&refreshCounts=1'),r.env);
+  expect(r.seen).toEqual(['first-primary']);
+});
+
 it('reads primary visibility for percent-encoded aggregate paths routed by Hono',()=>{
   const r=recorder();
   withD1Session(new Request('https://hearthroom.club/v1/%74ags'),r.env);
