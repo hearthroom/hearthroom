@@ -31099,6 +31099,11 @@
             ],
             "description": "Present on credits from app rewards: `checkin`, `task`, `newcomer` or `referral`."
           },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Expiry of a fixed month-card check-in compensation credit."
+          },
           "planKind": {
             "type": "string",
             "enum": [
