@@ -51,4 +51,14 @@ it("counts pending tabs without reading decisions from unrelated cards", async (
   const plan = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).all<{ detail: string }>();
   console.log("review queue counts rows_read", reads, plan.results.map((row) => row.detail).join("\n"));
   expect(reads).toBeLessThan(500);
+
+  // A claim, handover or return also updates the pending Discord delivery.
+  const changed = await env.DB.prepare("UPDATE review_submissions SET claimed_at=? WHERE id=?")
+    .bind(3, "pending-10").run();
+  expect(await env.DB.prepare("SELECT revision FROM review_deliveries WHERE id=?")
+    .bind("review:pending-10").first()).toEqual({ revision: 2 });
+  const deliveryPlan = await env.DB.prepare("EXPLAIN QUERY PLAN UPDATE review_deliveries SET due_at=0 WHERE submission_id=?")
+    .bind("pending-10").all<{ detail: string }>();
+  console.log("review delivery update rows_read", changed.meta.rows_read, deliveryPlan.results.map((row) => row.detail).join("\n"));
+  expect(changed.meta.rows_read).toBeLessThan(100);
 });
