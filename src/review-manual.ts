@@ -1,5 +1,5 @@
 import { auditStmtIfChanged } from "./audit";
-import { memberNsfw } from "./members";
+import { cardAuthorMemberSql, memberNsfw } from "./members";
 import { CLAIM_TTL_MS, NEW_CARD, NOT_WITHDRAWING, REVIEW_NOTE_MAX, assertReviewNotWithdrawn, resetQueueCountsMemo } from "./review";
 import { NOT_DROPPED } from "./review-drop";
 import { HttpError } from "./types";
@@ -16,6 +16,19 @@ const auditKey = (id: string, action: Action, token: string) => `review-manual:$
 
 export const MANUAL_AUDIT_JOIN = "LEFT JOIN audit_log mh ON mh.id='review-manual:handover:'||s.id||':'||s.manual_review_id LEFT JOIN members mm ON mm.id=mh.actor_member_id";
 export const MANUAL_AUDIT_FIELDS = "s.manual_review_id, mh.created_at AS manual_at, mh.reason AS manual_reason, COALESCE(NULLIF(mm.display_name,''),mm.handle) AS manual_by";
+export const reviewCardAuthor = (cardId: string, memberId: string) => `(
+  EXISTS(SELECT 1 FROM review_submissions own_s INDEXED BY idx_submissions_card
+    JOIN hosting_versions own_v ON own_v.submission_id=own_s.id WHERE own_s.card_id=${cardId} AND own_v.member_id=${memberId})
+  OR EXISTS(SELECT 1 FROM cards own_c WHERE own_c.id=${cardId} AND ${cardAuthorMemberSql("own_c")}=${memberId})
+)`;
+export const canSeeManualReview = (submission: string, member: string) =>
+  `NOT ${reviewCardAuthor(`${submission}.card_id`, member)}
+   AND (${submission}.rating IS NOT 'R' OR EXISTS(SELECT 1 FROM members v WHERE v.id=${member} AND v.age_verified_at IS NOT NULL))`;
+
+export async function assertNotReviewCardAuthor(db: D1Database, cardId: string | number, memberId: string) {
+  const own = await db.prepare(`SELECT ${reviewCardAuthor("?1", "?2")} AS own`).bind(cardId, memberId).first<{ own: number }>();
+  if (own?.own) throw new HttpError(403, "review_own_card");
+}
 export interface ManualReviewRow {
   manual_review_id: string | null;
   manual_at: number | null;
@@ -28,9 +41,10 @@ export const manualReviewView = (row: ManualReviewRow): ManualReviewView | null 
     ? { transferId: row.manual_review_id, by: row.manual_by?.slice(0, 80) ?? null, at: row.manual_at, reason: row.manual_reason }
     : null;
 
-export async function activeManualReview(db: D1Database, id: string): Promise<ManualReviewView | null> {
-  const row = await db.prepare(`SELECT ${MANUAL_AUDIT_FIELDS} FROM review_submissions s ${MANUAL_AUDIT_JOIN} WHERE s.id=? AND s.manual_review_id IS NOT NULL`)
-    .bind(id).first<ManualReviewRow>();
+export async function activeManualReview(db: D1Database, id: string, memberId: string): Promise<ManualReviewView | null> {
+  const row = await db.prepare(`SELECT ${MANUAL_AUDIT_FIELDS} FROM review_submissions s ${MANUAL_AUDIT_JOIN}
+    WHERE s.id=?1 AND s.manual_review_id IS NOT NULL AND ${canSeeManualReview("s", "?2")}`)
+    .bind(id, memberId).first<ManualReviewRow>();
   return row ? manualReviewView(row) : null;
 }
 
@@ -41,8 +55,8 @@ export async function manualReviewHistory(db: D1Database, cardId: string, review
     JOIN review_submissions s ON s.id=e.submission_id
     JOIN audit_log a ON a.id=e.event_key
     LEFT JOIN members m ON m.id=e.actor_member_id
-    WHERE e.card_id=? AND e.action IN ('review_manual_handover','review_manual_return')
-      AND (s.rating IS NOT 'R' OR EXISTS(SELECT 1 FROM members v WHERE v.id=? AND v.age_verified_at IS NOT NULL))
+    WHERE e.card_id=?1 AND e.action IN ('review_manual_handover','review_manual_return')
+      AND ${canSeeManualReview("s", "?2")}
     ORDER BY e.at DESC LIMIT 100`).bind(cardId, reviewerId)
     .all<{ action: string; reason: string; beforeValue: string; afterValue: string; at: number; actor: string | null }>();
   return rows.results;
@@ -93,6 +107,7 @@ export async function moveManualReview(db: D1Database, input: {
     db.prepare(`UPDATE review_submissions AS s SET manual_review_id=?1, claimed_by=NULL, claimed_at=NULL, claim_generation=''
       WHERE s.id=?2 AND s.status='pending' AND s.flip_of IS NULL AND ${NEW_CARD("s", true)}
       AND ${NOT_WITHDRAWING} AND ${NOT_DROPPED("s")} AND ${transition}
+      AND NOT ${reviewCardAuthor("s.card_id", "?3")}
       AND EXISTS(SELECT 1 FROM reviewers r WHERE r.member_id=?3 AND r.revoked_at IS NULL)
       AND NOT EXISTS(SELECT 1 FROM review_agents a WHERE a.member_id=?3 AND a.revoked_at IS NULL)
       AND (s.rating IS NOT 'R' OR EXISTS(SELECT 1 FROM members m WHERE m.id=?3 AND m.age_verified_at IS NOT NULL))
@@ -110,14 +125,17 @@ export async function moveManualReview(db: D1Database, input: {
       SELECT ?1,1,s.id,s.card_id,?2,?3,?4,?5,'reviewer',?6 FROM review_submissions s WHERE s.id=?7 AND changes()>0`)
       .bind(operationId, now, kind, handover ? "new" : "manual", handover ? "manual" : "new", memberId, id),
     db.prepare(`SELECT a.actor_member_id,a.created_at,a.reason,COALESCE(NULLIF(m.display_name,''),m.handle) AS name
-      FROM audit_log a LEFT JOIN members m ON m.id=a.actor_member_id WHERE a.id=?`).bind(operationId),
+      FROM audit_log a LEFT JOIN members m ON m.id=a.actor_member_id JOIN review_submissions s ON s.id=?2
+      WHERE a.id=?1 AND ${canSeeManualReview("s", "?3")}`).bind(operationId,id,memberId),
   ]);
   const result = receipt.results[0];
   if (!result) {
     await assertReviewNotWithdrawn(db, id);
-    const row = await db.prepare(`SELECT s.rating, EXISTS(SELECT 1 FROM review_holds h WHERE h.card_id=s.card_id) AS held
-      FROM review_submissions s WHERE s.id=?`).bind(id).first<{ rating: string | null; held: number }>();
+    const row = await db.prepare(`SELECT s.rating, EXISTS(SELECT 1 FROM review_holds h WHERE h.card_id=s.card_id) AS held,
+      ${reviewCardAuthor("s.card_id", "?2")} AS own
+      FROM review_submissions s WHERE s.id=?1`).bind(id,memberId).first<{ rating: string | null; held: number; own: number }>();
     if (!row) throw new HttpError(404, "submission not found");
+    if (row.own) throw new HttpError(403, "review_own_card");
     if (row.rating === "R" && (await memberNsfw(db, memberId)).ageVerifiedAt === null) throw new HttpError(403, "age_verification_required");
     if (row.held) throw new HttpError(409, "review_held");
     throw new HttpError(409, "review_lane_conflict");
