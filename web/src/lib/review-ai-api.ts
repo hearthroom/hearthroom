@@ -25,7 +25,7 @@ export const AI_FLAGS = ["ai_unedited", "copied_text", "mass_produced"] as const
 
 export type AiSuggestion = ReviewAiSuggestion;
 /** inaccurate：這張單定案時記下的「AI 判斷不準確」（待審單一律 false） */
-export interface AiReveal { suggestions: AiSuggestion[]; current?: string | null; inaccurate?: boolean }
+export interface AiReveal { suggestions: AiSuggestion[]; current?: string | null; inaccurate?: boolean; paused?: boolean }
 
 export async function fetchReviewAi(id: string, token: string): Promise<AiReveal> {
   return json(await fetch(`${COMMUNITY_API}/review/${encodeURIComponent(id)}/ai`, { headers: headers(token) }));
