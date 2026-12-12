@@ -59,6 +59,7 @@ const busy = ref<string | null>(null);
 const forbidden = ref(false);
 /** 某一列領取失敗的說明：留在清單上那一列，不導頁 */
 const rowError = ref<{ id: string; text: string } | null>(null);
+const returnConflict = ref(false);
 const numbers = computed(() => new Intl.NumberFormat(String(locale.value)));
 const lengthChip = (item: ReviewQueueItem) => {
   if(item.lengthExempt)return {short:false,text:t('lengthExemption.enabled')};
@@ -91,12 +92,13 @@ const others = computed(() => items.value.filter((i) => i.claim !== "mine"));
 let loadSequence = 0;
 async function load(refreshCounts = false) {
   const sequence = ++loadSequence;
+  const fresh = reviewerStore.consumeQueueCountsRefresh() || refreshCounts;
   error.value = "";
   loading.value = !items.value.length;
   try {
     const token = await session.accessToken();
     if (!token) throw new Error(t("auth.expired"));
-    const result = refreshCounts
+    const result = fresh
       ? await fetchReviewQueue(token, String(locale.value), tab.value, true)
       : await fetchReviewQueue(token, String(locale.value), tab.value);
     if (sequence !== loadSequence) return;
@@ -202,6 +204,7 @@ async function returnToNew(item: ReviewQueueItem) {
   if (busy.value || !item.manualReview) return;
   busy.value = item.id;
   rowError.value = null;
+  returnConflict.value = false;
   try {
     const token = await session.accessToken();
     if (!token) throw new Error(t("auth.expired"));
@@ -211,9 +214,12 @@ async function returnToNew(item: ReviewQueueItem) {
     await load(true);
     void reviewerStore.refresh();
   } catch (err) {
-    const conflict = err instanceof ApiError && err.status === 409;
-    rowError.value = { id: item.id, text: t(conflict ? "reviewV2.manual.conflict" : "reviewV2.toast.failed") };
-    if (conflict) void load(true);
+    if (err instanceof ApiError && err.status === 409) {
+      returnConflict.value = true;
+      void load(true);
+    } else {
+      rowError.value = { id: item.id, text: t("reviewV2.toast.failed") };
+    }
   } finally {
     busy.value = null;
   }
@@ -234,7 +240,11 @@ async function undo(item: ReviewQueueItem) {
 
 function showToast(text: string, label?: string, action?: () => void) { toast.value = { id: ++toastSeq, text, label, action }; }
 function batchClosed(changed: boolean) { batchOpen.value = null; if (changed) void load(); }
-watch(tab, () => { items.value = []; void load(); });
+function refreshQueue() {
+  returnConflict.value = false;
+  void load(true);
+}
+watch(tab, () => { items.value = []; returnConflict.value = false; void load(); });
 
 onMounted(() => {
   document.title = pageTitle(t("review.title"));
@@ -247,10 +257,11 @@ onMounted(() => {
   <section class="review-queue">
     <header class="head">
       <ReviewListTabs :active="tab" :counts="counts" />
-      <button class="btn btn--sm" :disabled="loading" @click="load()">{{ $t("review.refresh") }}</button>
+      <button class="btn btn--sm" :disabled="loading" @click="refreshQueue">{{ $t("review.refresh") }}</button>
     </header>
 
     <p v-if="error" class="notice notice--error" role="alert">{{ error }}</p>
+    <p v-if="returnConflict" class="notice notice--error" role="alert">{{ $t("reviewV2.manual.conflict") }}</p>
     <!-- 疑似大量送審（只有管理員收得到）：一次處理一組，處理完下一組補上 -->
     <div v-if="tab !== 'manual' && batchGroups.length" class="notice batch-banner" data-batch-banner>
       <span>{{ $t("reviewV2.batch.banner", { groups: batchGroups.length, n: batchCount }) }}</span>

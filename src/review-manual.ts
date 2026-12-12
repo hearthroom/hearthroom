@@ -34,6 +34,20 @@ export async function activeManualReview(db: D1Database, id: string): Promise<Ma
   return row ? manualReviewView(row) : null;
 }
 
+export async function manualReviewHistory(db: D1Database, cardId: string, reviewerId: string) {
+  const rows = await db.prepare(`SELECT e.action, a.reason, '' AS beforeValue, '' AS afterValue, e.at,
+    COALESCE(NULLIF(m.display_name,''),m.handle) AS actor
+    FROM review_events e INDEXED BY idx_review_events_card_time
+    JOIN review_submissions s ON s.id=e.submission_id
+    JOIN audit_log a ON a.id=e.event_key
+    LEFT JOIN members m ON m.id=e.actor_member_id
+    WHERE e.card_id=? AND e.action IN ('review_manual_handover','review_manual_return')
+      AND (s.rating IS NOT 'R' OR EXISTS(SELECT 1 FROM members v WHERE v.id=? AND v.age_verified_at IS NOT NULL))
+    ORDER BY e.at DESC LIMIT 100`).bind(cardId, reviewerId)
+    .all<{ action: string; reason: string; beforeValue: string; afterValue: string; at: number; actor: string | null }>();
+  return rows.results;
+}
+
 export async function assertNewReviewLane(db: D1Database, id: string, access?: { memberId: string; read?: boolean; approveGeneration?: string }): Promise<void> {
   const row = await db.prepare(`SELECT s.flip_of IS NULL AND s.manual_review_id IS NULL AND ${NEW_CARD("s", true)} AND (
     s.status='pending' AND ${NOT_WITHDRAWING} AND ${NOT_DROPPED("s")}

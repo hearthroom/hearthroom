@@ -90,7 +90,8 @@ export function withD1Session(request: Request, env: Env): { env: Env; finish(re
   // claim, transfer, or review decision without a browser bookmark.
   const managedReview = url.searchParams.get("lane") === "new" &&
     (path === "/v1/review/queue" || /^\/v1\/review\/[^/]+\/detail$/.test(path));
-  const primary = startsAtPrimary(method, url.pathname) || isPublicAggregatePath(path) || managedReview;
+  const refreshedQueue = path === "/v1/review/queue" && url.searchParams.get("refreshCounts") === "1";
+  const primary = startsAtPrimary(method, url.pathname) || isPublicAggregatePath(path) || managedReview || refreshedQueue;
   const constraint = primary
     ? "first-primary"
     : (bookmarkFrom(request) ?? "first-unconstrained");
