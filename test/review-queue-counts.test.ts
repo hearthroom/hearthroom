@@ -47,7 +47,7 @@ it("counts pending tabs without reading decisions from unrelated cards", async (
     },
   } as unknown as D1Database;
 
-  expect(await queueCounts(measured)).toEqual({ new: 28, updates: 3, dropped: 1 });
+  expect(await queueCounts(measured)).toEqual({ new: 28, manual: 0, updates: 3, dropped: 1 });
   const plan = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).all<{ detail: string }>();
   console.log("review queue counts rows_read", reads, plan.results.map((row) => row.detail).join("\n"));
   expect(reads).toBeLessThan(500);

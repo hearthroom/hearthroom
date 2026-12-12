@@ -12,7 +12,7 @@ import { FAST_TRACK_ACTOR } from './review-fast-track';
  */
 export type TimelineAction =
   | 'submit' | 'approve' | 'reject' | 'reopen' | 'reopen_withdraw'
-  | 'drop' | 'restore' | 'hold' | 'unhold' | 'superseded' | 'flip' | 'flip_withdraw';
+  | 'drop' | 'restore' | 'hold' | 'unhold' | 'superseded' | 'flip' | 'flip_withdraw' | 'review_manual_handover' | 'review_manual_return';
 
 export interface TimelineItem {
   at: number;
@@ -36,7 +36,7 @@ export interface TimelineItem {
   current: boolean;
 }
 
-const EVENT_ACTIONS: TimelineAction[] = ['drop', 'restore', 'hold', 'unhold', 'superseded', 'reopen_withdraw', 'flip_withdraw'];
+const EVENT_ACTIONS: TimelineAction[] = ['drop', 'restore', 'hold', 'unhold', 'superseded', 'reopen_withdraw', 'flip_withdraw', 'review_manual_handover', 'review_manual_return'];
 
 export async function reviewTimeline(db: D1Database, submissionId: string, viewer: string): Promise<{ items: TimelineItem[]; coverageFrom: number | null }> {
   const card = await db.prepare('SELECT card_id FROM review_submissions WHERE id=?').bind(submissionId).first<{ card_id: number }>();
@@ -47,7 +47,8 @@ export async function reviewTimeline(db: D1Database, submissionId: string, viewe
         (SELECT ev.marks FROM review_events ev WHERE ev.event_key='stamp:'||st.submission_id||':'||st.member_id) AS marks,
         (SELECT ev.reasons FROM review_events ev WHERE ev.event_key='stamp:'||st.submission_id||':'||st.member_id AND ev.source='suggestions') AS suggestions
       FROM review_stamps st JOIN review_submissions s ON s.id=st.submission_id LEFT JOIN members m ON m.id=st.member_id WHERE s.card_id=?`).bind(card.card_id),
-    db.prepare(`SELECT e.submission_id, e.action, e.at, e.actor_member_id, e.source, e.marks, COALESCE(NULLIF(m.display_name,''), m.handle) AS name
+    db.prepare(`SELECT e.submission_id, e.action, e.at, e.actor_member_id, e.source, e.marks, COALESCE(NULLIF(m.display_name,''), m.handle) AS name,
+      (SELECT a.reason FROM audit_log a WHERE a.id=e.event_key AND e.action='review_manual_handover') AS handover_reason
       FROM review_events e LEFT JOIN members m ON m.id=e.actor_member_id
       WHERE e.card_id=? AND +e.action IN (${EVENT_ACTIONS.map(() => '?').join(',')})`).bind(card.card_id, ...EVENT_ACTIONS),
     db.prepare('SELECT MIN(at) AS at FROM review_events'),
@@ -73,8 +74,8 @@ export async function reviewTimeline(db: D1Database, submissionId: string, viewe
       ...base(st.submission_id),
     });
   }
-  for (const e of (events as D1Result<{ submission_id: string; action: TimelineAction; at: number; actor_member_id: string | null; source: string | null; marks: string | null; name: string | null }>).results) {
-    items.push({ ...marksOf(e.marks), at: e.at, action: e.action, actor: e.actor_member_id ? (e.name ?? '').slice(0, 80) || null : null, mine: !!e.actor_member_id && e.actor_member_id === viewer, ...(e.action === 'drop' ? { source: e.source } : {}), ...base(e.submission_id) });
+  for (const e of (events as D1Result<{ submission_id: string; action: TimelineAction; at: number; actor_member_id: string | null; source: string | null; marks: string | null; name: string | null; handover_reason: string | null }>).results) {
+    items.push({ ...marksOf(e.marks), at: e.at, action: e.action, actor: e.actor_member_id ? (e.name ?? '').slice(0, 80) || null : null, mine: !!e.actor_member_id && e.actor_member_id === viewer, ...(e.action === 'drop' ? { source: e.source } : {}), ...(e.handover_reason ? { note: e.handover_reason } : {}), ...base(e.submission_id) });
   }
   items.sort((a, b) => a.at - b.at);
   return { items, coverageFrom: (first as D1Result<{ at: number | null }>).results[0]?.at ?? null };

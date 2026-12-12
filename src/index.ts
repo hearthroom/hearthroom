@@ -140,7 +140,7 @@ import { providerApiBaseFor } from "./providers";
 import { weeklyLimitAt, weeklyUsageForMember, openPack, needsFirstRegistration } from "./quota";
 import { hashDeviceToken, recordRewardDevice, trimRewardDevices } from "./reward-device";
 import {
-  CLAIM_TTL_MS, STAMPS_REQUIRED, NOT_WITHDRAWING, assertReviewNotWithdrawn, claimIsLive, claim as claimSubmission, getSubmission, hasStamped, listQueue, queueCounts,
+  CLAIM_TTL_MS, STAMPS_REQUIRED, NOT_WITHDRAWING, assertReviewNotWithdrawn, claimIsLive, claim as claimSubmission, getSubmission, hasStamped, listQueue, queueCounts, resetQueueCountsMemo,
   release as releaseSubmission, stamp as stampSubmission, FLIP_HIDDEN, REVIEW_NOTE_MAX, submissionHistory, recordReviewLengthStatement, hold as holdSubmission, unhold as unholdSubmission, holdOf, reopenCard, PUBLIC_REOPEN_SOURCE, withdrawReopen, recordReviewCountsStatement, reviewCounts,
 } from "./review";
 import { authorCards, reviewAuthor, submissionType } from "./review-author";
@@ -150,7 +150,7 @@ import { purgeRetainedSnapshots, retainedUntil } from "./review";
 import { originalityReport } from "./originality";
 import { dropBatch, dropSubmission, groupItems, groupSubmissionIds, isDropped, listDropped, restoreBatch, restoreSubmission, type DroppedFilter, type GroupScope } from "./review-drop";
 import { applyBatchMarks, authorProfiles, deviceSignals, markAuthor, revokeAuthorMark } from "./review-profile";
-import { queueContext as queueContextOf, recordOriginalityStatement } from "./review-v2";
+import { queueContext as queueContextOf, recordOriginalityStatement, reviewEventStatement } from "./review-v2";
 import { computeDiffSummary, diffMaintenance, diffView } from "./review-diff-store";
 import { reviewTimeline } from "./review-timeline";
 import { parseReviewReasons } from "../shared/review-reasons";
@@ -162,6 +162,7 @@ import { livePost, publicPostById } from "./blog";
 import { reportComment } from "./comment-moderation";
 import { commentModerationRoutes } from "./comment-moderation-routes";
 import { reviewAiRoutes } from "./review-ai-routes";
+import { activeManualReview, assertNewReviewLane, moveManualReview } from "./review-manual";
 import { finalize as finalizeTwoStage } from "./review-two-stage";
 import { authorActivity } from "./review-ai";
 import { ratingFloorOf } from "./rating-correction";
@@ -2500,9 +2501,9 @@ app.get("/v1/review/queue", async (c) => {
   const now = Date.now();
   const locale = lang(c);
   const rawTab = c.req.query("tab");
-  const tab = rawTab === "new" || rawTab === "updates" ? rawTab : undefined;
-  const items = await listQueue(c.env.DB, member.id, now, locale, tab);
-  const counts = await queueCounts(c.env.DB);
+  const tab = rawTab === "new" || rawTab === "manual" || rawTab === "updates" ? rawTab : undefined;
+  const items = await listQueue(c.env.DB, member.id, now, locale, tab, tab === "new" && c.req.query("lane") === "new");
+  const counts = await queueCounts(c.env.DB, now, c.req.query("refreshCounts") === "1");
   // 疑似批量的提示列只給管理員：同一個安裝的待審卡一組
   const manager = ["manager", "owner"].includes(String(await reviewerRole(c.env.DB, member.id)));
   note(c, { event: "review_queue", resultCount: items.length });
@@ -2594,9 +2595,36 @@ app.post("/v1/review/restore-batch", async (c) => {
 
 app.post("/v1/review/:id/claim", async (c) => {
   const member = await requireReviewer(c);
-  const s = await claimSubmission(c.env.DB, c.req.param("id"), member.id, Date.now());
+  const id = c.req.param("id");
+  const now = Date.now();
+  const managedNew = c.req.query("lane") === "new";
+  if (managedNew) await assertNewReviewLane(c.env.DB, id);
+  const s = await claimSubmission(c.env.DB, id, member.id, now, false, managedNew);
+  if (managedNew) await reviewEventStatement(c.env.DB, {
+    key: `review_ai_handover:${id}`, submissionId: id, cardId: s.card_id,
+    at: now, action: "review_ai_handover", actorKind: "reviewer", actorMemberId: member.id,
+  }).run();
   note(c, { event: "review_claim", subject: s.source_role_id });
   return c.json({ id: s.id, claimedAt: s.claimed_at, generation:s.claim_generation });
+});
+
+app.post("/v1/review/:id/transfer-to-manual", async (c) => {
+  const member = await requireReviewer(c);
+  const body = await c.req.json().catch(() => null) as { generation?: unknown; reason?: unknown } | null;
+  const result = await moveManualReview(c.env.DB, {
+    id: c.req.param("id"), memberId: member.id, action: "handover",
+    transferId: body?.generation, reason: body?.reason, now: Date.now(),
+  });
+  return c.json(result, 200, { "Cache-Control": "private, no-store" });
+});
+
+app.post("/v1/review/:id/return-to-new", async (c) => {
+  const member = await requireReviewer(c);
+  const body = await c.req.json().catch(() => null) as { transferId?: unknown } | null;
+  const result = await moveManualReview(c.env.DB, {
+    id: c.req.param("id"), memberId: member.id, action: "return", transferId: body?.transferId, now: Date.now(),
+  });
+  return c.json(result, 200, { "Cache-Control": "private, no-store" });
 });
 
 app.post("/v1/review/:id/release", async (c) => {
@@ -2612,9 +2640,14 @@ app.post("/v1/review/:id/stamp", async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as { verdict?: unknown; note?: unknown; generation?:unknown; reasons?: unknown; coaching?: unknown; marks?: unknown; suggestions?: unknown; finalSource?: unknown; aiNoteTypes?: unknown; aiNote?: unknown; aiSuggestionId?: unknown; aiSuggestionAt?: unknown; authorNote?: unknown; aiInaccurate?: unknown };
   if(typeof body.generation!=='string'||!body.generation)throw new HttpError(409,'claim changed');
   const submissionId = c.req.param("id");
+  const managedNew = c.req.query("lane") === "new";
+  if (managedNew) await assertNewReviewLane(c.env.DB, submissionId, {
+    memberId: member.id, approveGeneration: body.verdict === "approve" ? body.generation : undefined,
+  });
   // AI 為主（owner 2026-11-24）：審核頁定案時帶 finalSource（照 AI／改了 AI／無 AI 對照）；沒帶的舊頁面照舊直接蓋章。
   // 照 AI 定案不必帶結論（伺服器蓋 AI 那一筆），其他都要
   const twoStage = body.finalSource !== undefined;
+  if (managedNew && twoStage) throw new HttpError(400, "invalid_arguments", undefined, { field: "finalSource" });
   const verdict = body.verdict === "approve" || body.verdict === "reject" ? body.verdict : null;
   if (!verdict && !(twoStage && body.finalSource === "ai")) throw new HttpError(400, "verdict must be approve or reject");
   const noteText = typeof body.note === "string" ? body.note : "";
@@ -2626,8 +2659,9 @@ app.post("/v1/review/:id/stamp", async (c) => {
   const result = await (twoStage
     ? finalizeTwoStage(c.env.DB, c.env, { submissionId, memberId: member.id, now: Date.now(), generation: body.generation, source: body.finalSource, decision, aiNoteTypes: body.aiNoteTypes, aiNote: body.aiNote, aiSuggestionId: body.aiSuggestionId, aiSuggestionAt: body.aiSuggestionAt, authorNote: body.authorNote, aiInaccurate: body.aiInaccurate })
         .then(async (r) => { await bumpOp(c.env.DB, "review_two_stage", "final", r.finalSource); return r; })
-    : stampSubmission(c.env.DB, { submissionId, memberId: member.id, verdict: verdict!, note: noteText, now: Date.now(), generation:body.generation, reasons: body.reasons, coaching: body.coaching === true, marks: body.marks, suggestions: body.suggestions },c.env))
+    : stampSubmission(c.env.DB, { submissionId, memberId: member.id, verdict: verdict!, note: noteText, now: Date.now(), generation:body.generation, managedNew, reasons: body.reasons, coaching: body.coaching === true, marks: body.marks, suggestions: body.suggestions },c.env))
     .catch(async (error) => { if (error instanceof HttpError && [400, 403, 409, 410].includes(error.status)) await bumpOp(c.env.DB, "review_stamp", metricVerdict, error.status === 409 || error.status === 410 ? "conflict" : "denied"); throw error; });
+  if (result.submission.status !== "pending") resetQueueCountsMemo();
   const finalVerdict = result.submission.status === "rejected" ? "reject" : "approve";
   await bumpOp(c.env.DB, "review_stamp", finalVerdict, "success");
   note(c, { event: "review_stamp", subject: result.submission.source_role_id, detail: finalVerdict === "reject" ? "reject" : result.cardStatus === "approved" ? "approved" : "approve" });
@@ -2966,6 +3000,7 @@ async function reviewDuplicateDetail(
 
 app.get("/v1/review/:id/detail", async (c) => {
   const { member, s, stampedByMe, droppedNow } = await claimedSubmission(c);
+  if (c.req.query("lane") === "new") await assertNewReviewLane(c.env.DB, s.id, { memberId: member.id, read: true });
   const retainUntil = s.status === 'pending' ? null : await retainedUntil(c.env.DB, s.id, Date.now());
   // 已定案、保留期過了：快照即使排程還沒刪掉也不再給
   let detail = s.status === 'pending' || retainUntil ? await loadSnapshot(c.env.DB, s.id) : null;
@@ -3067,6 +3102,7 @@ app.get("/v1/review/:id/detail", async (c) => {
         ...(await flipDetail(c.env.DB, s, member.id)),
       },
       ratingCorrection,
+      manualReview: s.status === "pending" && s.manual_review_id ? await activeManualReview(c.env.DB, s.id) : null,
       fastTrackDuplicate: await reviewDuplicateDetail(c, s, member.id, s.status === "pending" || !!retainUntil),
       // 審核人可能改過這一版的標籤（見 /v1/review/:id/tags）：審核頁看的是過審時會上榜的那一份
       card: { id: String(s.card_id), roleId: s.source_role_id, ...(s.reopen_of ? await reopenMetadataView(c.env.DB, s) : await versionMeta(c.env.DB, s.id)),
