@@ -2,6 +2,7 @@ import { assertReviewNotWithdrawn, getSubmission, hasStamped, RETAIN_MS, stamp, 
 import { isReviewReason } from "../shared/review-reasons";
 import { currentCriteria, suggestionsOf, type SuggestionView } from "./review-ai";
 import { HttpError, type Env } from "./types";
+import { pendingAiPaused } from "./review-ai-pause";
 
 /**
  * AI 為主、人為輔（owner 2026-11-24，ui-ai-first.md）：審核頁進來就看得到 AI 的建議，決定區預設就是它；
@@ -65,7 +66,9 @@ export async function finalize(db: D1Database, env: Env, input: {
   if (typeof input.source !== "string" || !(FINAL_SOURCES as readonly string[]).includes(input.source)) throw new HttpError(400, "invalid_arguments", undefined, { field: "finalSource" });
   await assertReviewNotWithdrawn(db, input.submissionId);
   let source = input.source as FinalSource;
-  const ai = await aiStateOf(db, input.submissionId);
+  const ai: AiState = await pendingAiPaused(db, input.submissionId)
+    ? { state: "pending", suggestion: null }
+    : await aiStateOf(db, input.submissionId);
   const types = Array.isArray(input.aiNoteTypes) ? [...input.aiNoteTypes] : input.aiNoteTypes === undefined || input.aiNoteTypes === null ? [] : input.aiNoteTypes;
   if (input.aiInaccurate === true && Array.isArray(types) && !types.includes("ai_inaccurate")) types.push("ai_inaccurate");
   const note = parseAiNote(types, input.aiNote);

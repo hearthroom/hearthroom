@@ -1,0 +1,136 @@
+import { SELF, env } from 'cloudflare:test';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { enrollWorkAccess, workPolicyGateway } from '../src/work-policy';
+import { opsMetrics } from '../src/ops-metrics';
+import { legacyPolicyFixture, restoreLegacyPolicyFixture } from './work-policy-fixture';
+import { bearer, identities, makeReviewer, ratingBody, resetDb, restoreUpstream, reviewOff, reviewOn, reviewUpstream, rolesOnMainSite } from './helpers';
+
+beforeEach(async () => {
+  await resetDb();
+  legacyPolicyFixture();
+  identities({ author: 10001, reviewer: 20001, other: 20002, outsider: 20003 });
+  rolesOnMainSite({ roleId: 'role-1', authorNumId: 10001 });
+  reviewUpstream();
+  reviewOn();
+  await makeReviewer(20001);
+  await makeReviewer(20002);
+});
+afterEach(() => { vi.restoreAllMocks(); restoreUpstream(); reviewOff(); restoreLegacyPolicyFixture(); });
+
+const json = async (res: Response) => (await res.json()) as any;
+const post = (path: string, token: string, body: unknown = {}) => SELF.fetch(`https://c.test${path}`, { method: 'POST', headers: { ...bearer(token), 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+/** 作者送審（首次或更新），回這張單的編號 */
+async function submit(adult = false): Promise<string> {
+  const res = await post('/v1/cards', 'author', { roleId: 'role-1', ...ratingBody(adult), operationId: crypto.randomUUID() });
+  expect([200, 201]).toContain(res.status);
+  return (await env.DB.prepare('SELECT id FROM review_submissions ORDER BY rowid DESC LIMIT 1').first<{ id: string }>())!.id;
+}
+async function humanDecide(id: string, verdict: 'approve' | 'reject') {
+  const claim = await post(`/v1/review/${id}/claim`, 'reviewer');
+  const { generation } = await json(claim);
+  const res = await post(`/v1/review/${id}/stamp`, 'reviewer', { verdict, note: verdict === 'reject' ? '開場需要讓角色提出一件事。' : '', generation, ...(verdict === 'reject' ? { reasons: ['opening.no_reply_hook'] } : {}) });
+  expect(res.status, await res.clone().text()).toBe(200);
+}
+/** 已上架的卡，作者送了一次更新：回 { first, update } */
+async function liveCardWithUpdate(opts: { adultUpdate?: boolean } = {}) {
+  const first = await submit();
+  await humanDecide(first, 'approve');
+  expect((await post('/v1/cards/role-1/edit', 'author')).status).toBe(200);
+  rolesOnMainSite({ roleId: 'role-1', authorNumId: 10001, name: 'New name' });
+  const update = await submit(opts.adultUpdate);
+  return { first, update };
+}
+
+const get = (path: string, token = 'reviewer') => SELF.fetch(`https://c.test/v1/review${path}`, { headers: bearer(token) });
+
+it('一般作者無法存取，新卡可轉人工、重試、領取、駁回，兩個分頁張數一致', async () => {
+  const id = await submit();
+  expect((await get('/queue?tab=new', 'outsider')).status).toBe(403);
+  const { generation } = await json(await post(`/v1/review/${id}/claim?lane=new`, 'reviewer'));
+  const path = `/v1/review/${id}/transfer-to-manual`;
+  expect((await post(path, 'outsider', { generation, reason: '請複核' })).status).toBe(403);
+  expect((await post(path, 'reviewer', { generation, reason: ' ' })).status).toBe(400);
+  expect((await post(path, 'other', { generation, reason: '請複核' })).status).toBe(409);
+  const first = await post(path, 'reviewer', { generation, reason: '請複核' });
+  expect(first.status, await first.clone().text()).toBe(200);
+  expect(await json(first)).toMatchObject({ id, lane: 'manual' });
+  expect((await post(path, 'reviewer', { generation, reason: '請複核' })).status).toBe(200);
+  expect((await post(path, 'reviewer', { generation, reason: '改寫原操作' })).status).toBe(409);
+  expect((await post(`/v1/review/${id}/stamp?lane=new`, 'reviewer', { generation, verdict: 'approve' })).status).toBe(409);
+  expect(await json(await get('/queue?tab=new'))).toMatchObject({ items: [], counts: { new: 0, manual: 1, updates: 0, dropped: 0 } });
+  expect(await json(await get('/queue?tab=manual'))).toMatchObject({ items: [{ id, manualReview: { reason: '請複核' } }] });
+  const before = await env.DB.prepare("SELECT status, claimed_by FROM review_submissions WHERE id=?").bind(id).first();
+  expect(before).toEqual({ status: 'pending', claimed_by: null });
+  const { n } = (await env.DB.prepare("SELECT count(*) AS n FROM audit_log WHERE action='review_manual_handover'").first<{ n: number }>())!;
+  expect(n).toBe(1);
+  await humanDecide(id, 'reject');
+  expect(await json(await get('/queue?tab=manual'))).toMatchObject({ items: [], counts: { new: 0, manual: 0, updates: 0, dropped: 0 } });
+  const metrics = await opsMetrics(env.DB);
+  for (const outcome of ['ai_handover', 'manual', 'rejected']) {
+    expect(metrics).toContain(`hearthroom_review_new_card_route_total{operation="route",outcome="${outcome}"} 1\n`);
+  }
+});
+
+it('轉出、退回、再次轉入各有操作稽核，已退回的轉入重試不改去向', async () => {
+  const id = await submit();
+  const { generation } = await json(await post(`/v1/review/${id}/claim`, 'reviewer'));
+  const inPath = `/v1/review/${id}/transfer-to-manual`;
+  const outPath = `/v1/review/${id}/return-to-new`;
+  const input = { generation, reason: '請人工複核' };
+  const result = await json(await post(inPath, 'reviewer', input));
+  expect(result.manualReview.transferId).toBe(generation);
+  expect((await post(outPath, 'other', { transferId: generation })).status).toBe(200);
+  expect((await post(outPath, 'other', { transferId: generation })).status).toBe(200);
+  expect((await post(inPath, 'reviewer', input)).status).toBe(200);
+  expect(await json(await get('/queue?tab=new'))).toMatchObject({ items: [{ id }], counts: { new: 1, manual: 0 } });
+  const next = await json(await post(`/v1/review/${id}/claim?lane=new`, 'reviewer'));
+  expect(next.generation).not.toBe(generation);
+  expect((await post(inPath, 'reviewer', { ...input, generation: next.generation })).status).toBe(200);
+  expect((await post(outPath, 'reviewer', { transferId: generation })).status).toBe(409);
+});
+
+it('CLI 新卡路徑拒絕更新與駁回後重送，後台更新仍可領取', async () => {
+  const first = await submit();
+  await humanDecide(first, 'reject');
+  rolesOnMainSite({ roleId: 'role-1', authorNumId: 10001, name: 'Revised after rejection' });
+  const resubmission = await submit();
+  expect((await post(`/v1/review/${resubmission}/claim?lane=new`, 'reviewer')).status).toBe(409);
+  const { generation } = await json(await post(`/v1/review/${resubmission}/claim`, 'reviewer'));
+  expect(generation).toBeTruthy();
+  expect((await get(`/${resubmission}/detail?lane=new`)).status).toBe(409);
+  expect((await post(`/v1/review/${resubmission}/transfer-to-manual`, 'reviewer', { generation, reason: '請複核' })).status).toBe(409);
+  expect((await post(`/v1/review/${resubmission}/stamp?lane=new`, 'reviewer', { generation, verdict: 'approve' })).status).toBe(409);
+});
+
+
+it('受管核准的暫時同步失敗允許同一審核員與世代恢復', async () => {
+  await submit();
+  expect((await post('/v1/cards/role-1/edit', 'author')).status).toBe(200);
+  const work = (await env.DB.prepare("SELECT id, member_id FROM works").first<{ id: string; member_id: string }>())!;
+  const privateState = { workId: work.id, sourceRoleId: 'role-1', access: 'private' as const, restriction: 'none' as const, epoch: 1, state: 'complete' as const, operationId: '', replayed: false };
+  vi.spyOn(workPolicyGateway, 'change').mockImplementation(async (_env, _provider, _source, cmd) => ({
+    ...privateState, operationId: cmd.operationId, state: cmd.action === 'prepare' ? 'prepared' : 'complete',
+  }));
+  const state = vi.spyOn(workPolicyGateway, 'state').mockResolvedValue(privateState);
+  vi.spyOn(workPolicyGateway, 'operation').mockResolvedValue(null);
+  const commit = vi.spyOn(workPolicyGateway, 'commit').mockRejectedValueOnce(new Error('fixture timeout'));
+  commit.mockImplementation(async (_env, _provider, _source, _work, operationId) => {
+    const published = { ...privateState, operationId, access: 'public' as const, epoch: 2 };
+    state.mockResolvedValue(published);
+    return published;
+  });
+  await enrollWorkAccess(env, { memberId: work.member_id, roleId: 'role-1', operationId: crypto.randomUUID(), access: 'private', token: 'author' });
+  const id = await submit();
+  const { generation } = await json(await post(`/v1/review/${id}/claim?lane=new`, 'reviewer'));
+  const path = `/v1/review/${id}/stamp?lane=new`;
+  const decision = { generation, verdict: 'approve' };
+  expect((await post(path, 'reviewer', decision)).status).toBe(503);
+  expect((await get(`/${id}/detail?lane=new`)).status).toBe(200);
+  expect((await post(path, 'other', decision)).status).toBe(409);
+  expect((await post(path, 'reviewer', { ...decision, generation: 'wrong' })).status).toBe(409);
+  expect((await post(path, 'reviewer', decision)).status).toBe(200);
+  expect((await post(path, 'reviewer', decision)).status).toBe(200);
+  expect(await env.DB.prepare('SELECT count(*) AS n FROM review_stamps WHERE submission_id=?').bind(id).first()).toEqual({ n: 1 });
+  expect(await opsMetrics(env.DB)).toContain('hearthroom_review_new_card_route_total{operation="route",outcome="approved"} 1\n');
+});

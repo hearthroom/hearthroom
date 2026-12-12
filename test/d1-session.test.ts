@@ -86,3 +86,11 @@ it('hands the bookmark back after a write so the next read sees it, but not on p
   await read.env.DB.prepare('SELECT 1').first();
   expect(read.finish(new Response('ok')).headers.get('Set-Cookie')).toBeNull();
 });
+
+it('uses primary for CLI review reads without a shared browser cookie', () => {
+  const r = recorder();
+  for (const path of ['/v1/review/queue?tab=new&lane=new', '/v1/review/id/detail?lane=new', '/v1/review/id/detail']) {
+    withD1Session(new Request(`https://hearthroom.club${path}`), r.env);
+  }
+  expect(r.seen).toEqual(['first-primary', 'first-primary', 'first-unconstrained']);
+});

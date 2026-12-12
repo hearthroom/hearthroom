@@ -3,7 +3,7 @@ import { note, type Pending } from "./analytics";
 import { requireReviewer, reviewerRole } from "./members";
 import { bumpOp } from "./ops-metrics";
 import { PUBLIC_REOPEN_SOURCE, getSubmission, type SubmissionRow } from "./review";
-import { aiPausedFor, NEW_CARD_PAUSED, newCardPausedError } from "./review-ai-pause";
+import { aiPausedFor, NEW_CARD_PAUSED, newCardPausedError, pendingAiPaused } from "./review-ai-pause";
 import { currentCriteria, setCurrentCriteria, AI_FLAGS, AI_HANDOFF_CAUSES, AI_HANDOFF_REASONS, AI_REASONS, AI_VERDICTS, aiCardInput, aiOpeningText, aiPhaseOf, aiReadPhase, aiReport, aiSubmissionMeta, AI_BACKFILL_WINDOW_MS, canReveal, parseSuggestion, saveSuggestion, suggestionsOf, UNSURE_REASON_ERROR } from "./review-ai";
 import { loadSnapshot } from "./review-snapshot";
 import { originalityReport } from "./originality";
@@ -360,6 +360,9 @@ reviewAiRoutes.get("/v1/review/:id/ai", (c) => counted(c, "reveal", async () => 
   const { member, role } = await requireHuman(c);
   const s = await getSubmission(c.env.DB, c.req.param("id"));
   if (!(await canReveal(c.env.DB, s, member.id, role))) throw new HttpError(403, "ai_hidden_until_decided");
+  if (s.status === "pending" && await pendingAiPaused(reviewAiPrimary(c.env), s.id)) {
+    return c.json({ suggestions: [], current: null, inaccurate: false, paused: true }, 200, NO_STORE);
+  }
   const [suggestions, current, inaccurate] = await Promise.all([suggestionsOf(c.env.DB, s.id), currentCriteria(c.env.DB), aiInaccurateOf(c.env.DB, s.id)]);
   // current：目前判準版本；畫面只拿這一版的建議（沒有就是 AI 尚未用目前判準審完）
   return c.json({ suggestions, current, inaccurate }, 200, NO_STORE);
