@@ -1,6 +1,7 @@
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 import {createApp,nextTick,type App} from 'vue';
 import {createRouter,createMemoryHistory} from 'vue-router';
+import {createPinia} from 'pinia';
 import {applyLocale,i18n,LOCALE_CODES} from '../src/lib/i18n';
 import {confirmState,settleConfirm} from '../src/lib/confirm';
 import {OPENING_SANDBOX,openingSrcdoc,OPENING_MESSAGE_TYPE} from 'stage-common/opening-page';
@@ -17,7 +18,7 @@ let inactive=false;
 beforeEach(async()=>{
  if(inactive)api.fetchReviewDetail.mockRejectedValue(new api.ApiError(410,'review no longer active'));
  else api.fetchReviewDetail.mockRejectedValueOnce(new api.ApiError(409,i18n.global.t('state.requestFailed'),'claim this submission first')).mockRejectedValue(new Error('detail unavailable'));
- el=document.createElement('div');document.body.append(el);const router=createRouter({history:createMemoryHistory(),routes:[{path:'/review/:id',component:Page}]});await router.push('/review/s1');app=createApp(Page).use(router).use(i18n);app.mount(el);
+ el=document.createElement('div');document.body.append(el);const router=createRouter({history:createMemoryHistory(),routes:[{path:'/review/:id',component:Page}]});await router.push('/review/s1');app=createApp(Page).use(createPinia()).use(router).use(i18n);app.mount(el);
 });
 afterEach(()=>{app.unmount();el.remove();vi.resetAllMocks();});
 // 2026-11-02：直接開連結撞到「請先領取」時自動再領一次，不再停在一顆領取鈕前
@@ -31,7 +32,7 @@ it('explains a submission another reviewer holds and only offers the way back to
  app.unmount();api.claimReview.mockClear();
  api.fetchReviewDetail.mockReset().mockRejectedValue(new api.ApiError(409,'x','claim this submission first'));
  api.claimReview.mockRejectedValueOnce(new api.ApiError(409,'x','claimed by another reviewer'));
- const router=createRouter({history:createMemoryHistory(),routes:[{path:'/review/:id',component:Page},{path:'/review',component:{template:'<p>Queue</p>'}}]});await router.push('/review/s1');app=createApp(Page).use(router).use(i18n);app.mount(el);
+ const router=createRouter({history:createMemoryHistory(),routes:[{path:'/review/:id',component:Page},{path:'/review',component:{template:'<p>Queue</p>'}}]});await router.push('/review/s1');app=createApp(Page).use(createPinia()).use(router).use(i18n);app.mount(el);
  await vi.waitFor(()=>expect(el.querySelector('[data-claim-taken]')?.textContent).toContain(i18n.global.t('review.claim.otherNote')));
  expect(el.querySelector('[data-claim-taken] a')?.getAttribute('href')).toBe('/review');
  expect([...el.querySelectorAll('button')].some(b=>b.textContent?.trim()===i18n.global.t('review.action.claim'))).toBe(false);
@@ -40,7 +41,7 @@ it('explains a submission another reviewer holds and only offers the way back to
 
 it('terminal review link explains expiry and returns to the queue',async()=>{
  app.unmount(); inactive=true;api.fetchReviewDetail.mockRejectedValue(new api.ApiError(410,'review no longer active'));
- const router=createRouter({history:createMemoryHistory(),routes:[{path:'/review/:id',component:Page},{path:'/review',component:{template:'<p>Queue</p>'}}]});await router.push('/review/s1');app=createApp(Page).use(router).use(i18n);app.mount(el);
+ const router=createRouter({history:createMemoryHistory(),routes:[{path:'/review/:id',component:Page},{path:'/review',component:{template:'<p>Queue</p>'}}]});await router.push('/review/s1');app=createApp(Page).use(createPinia()).use(router).use(i18n);app.mount(el);
  await vi.waitFor(()=>expect(el.textContent).toContain(i18n.global.t('review.inactive')));
  expect(el.querySelector('a')?.getAttribute('href')).toBe('/review');inactive=false;
 });
@@ -56,7 +57,7 @@ it('a reviewer reopening a card they already decided sees it read-only, without 
    authorAsset:{rules:[],mountTrigger:'',mountLayer:'',pageMode:'classic',status:'',version:0},
    hashes:{card:'',welcome:'',worldbook:'',authorAsset:'',content:'version:v1'},costProfile:empty},
  });
- const router=createRouter({history:createMemoryHistory(),routes:[{path:'/review/:id',component:Page}]});await router.push('/review/s1');app=createApp(Page).use(router).use(i18n);app.mount(el);
+ const router=createRouter({history:createMemoryHistory(),routes:[{path:'/review/:id',component:Page}]});await router.push('/review/s1');app=createApp(Page).use(createPinia()).use(router).use(i18n);app.mount(el);
  await vi.waitFor(()=>expect(el.textContent).toContain(i18n.global.t('review.closedPartial')));
  // 回頭看自己審過的單：結果卡，不是可以再填的決定區
  expect(el.querySelector('[data-result-card]')).toBeTruthy();
@@ -77,7 +78,7 @@ const pendingDetail=(stamps:{verdict:'approve'|'reject';note:string;at:number}[]
 });
 const remount=async()=>{
  app.unmount();
- const router=createRouter({history:createMemoryHistory(),routes:[{path:'/review/:id',component:Page}]});await router.push('/review/s1');app=createApp(Page).use(router).use(i18n);app.mount(el);
+ const router=createRouter({history:createMemoryHistory(),routes:[{path:'/review/:id',component:Page}]});await router.push('/review/s1');app=createApp(Page).use(createPinia()).use(router).use(i18n);app.mount(el);
 };
 // 審卡 V2 決定區：三個選項都不預選，選了才展開；送出鈕跟著選項換
 type Choice='approve'|'reject'|'drop';
@@ -170,7 +171,7 @@ it('clears the old actionable submission immediately while the next route detail
  api.fetchReviewDetail.mockReset().mockImplementation((id:string)=>id==='s1'?Promise.resolve(pendingDetail()):new Promise(resolve=>{release=resolve;}));
  const router=createRouter({history:createMemoryHistory(),routes:[{path:'/review/:id',component:Page}]});
  await router.push('/review/s1');
- app=createApp({template:'<router-view />'}).use(router).use(i18n);app.mount(el);
+ app=createApp({template:'<router-view />'}).use(createPinia()).use(router).use(i18n);app.mount(el);
  await vi.waitFor(()=>expect(el.querySelector('[data-decide-choices]')).toBeTruthy());
  await choose('reject');
  await vi.waitFor(()=>expect(el.querySelector('#review-note')).toBeTruthy());
@@ -465,7 +466,7 @@ it('an adult card the reviewer has not age-verified explains what to do instead 
  app.unmount();api.claimReview.mockClear();
  api.fetchReviewDetail.mockReset().mockRejectedValue(new api.ApiError(409,'x','claim this submission first'));
  api.claimReview.mockRejectedValueOnce(new api.ApiError(403,'x','age_verification_required'));
- const router=createRouter({history:createMemoryHistory(),routes:[{path:'/review/:id',component:Page},{path:'/review',component:{template:'<p>Queue</p>'}}]});await router.push('/review/s1');app=createApp(Page).use(router).use(i18n);app.mount(el);
+ const router=createRouter({history:createMemoryHistory(),routes:[{path:'/review/:id',component:Page},{path:'/review',component:{template:'<p>Queue</p>'}}]});await router.push('/review/s1');app=createApp(Page).use(createPinia()).use(router).use(i18n);app.mount(el);
  await vi.waitFor(()=>expect(el.textContent).toContain(i18n.global.t('error.ageVerificationRequired')));
  expect(button(i18n.global.t('review.action.claim'))).toBeUndefined();
 });

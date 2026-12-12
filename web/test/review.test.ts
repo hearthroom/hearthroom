@@ -284,6 +284,26 @@ describe("審卡 V2 佇列：新卡／更新、不受理、作者標記", () => 
     expect(host.querySelector('[data-review-row="m1"]')).toBeNull();
   });
 
+  it("退回衝突後該列移出，仍可看到錯誤並重讀最新徽章", async () => {
+    await remountQueue({
+      items: [item("m1", { manualReview: { transferId: "move-1", by: "Reviewer", at: Date.now(), reason: "請複核。" } })],
+      claimTtlMs: 1,
+    }, "/review/manual");
+    await vi.waitFor(() => expect(host.querySelector('[data-review-row="m1"]')).not.toBeNull());
+    const fresh = { items: [], claimTtlMs: 1, counts: { new: 1, manual: 0, updates: 0, dropped: 0 } };
+    api.returnReviewToNew.mockRejectedValueOnce(new api.ApiError(409, "review_lane_conflict"));
+    api.fetchReviewQueue.mockResolvedValueOnce(fresh);
+    host.querySelector<HTMLButtonElement>('[data-row-menu]')!.click();
+    await vi.waitFor(() => expect(host.querySelector('[data-menu-return]')).not.toBeNull());
+    host.querySelector<HTMLButtonElement>('[data-menu-return]')!.click();
+    await vi.waitFor(() => expect(host.querySelector('[data-review-row="m1"]')).toBeNull());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(t("reviewV2.manual.conflict"));
+    api.fetchReviewQueue.mockResolvedValueOnce(fresh);
+    host.querySelector<HTMLButtonElement>("header > button")!.click();
+    await vi.waitFor(() => expect(api.fetchReviewQueue.mock.lastCall).toEqual(["tok", expect.any(String), "manual", true]));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it("/review/updates 讀的是更新那一頁；頁籤跟著標", async () => {
     api.fetchReviewQueue.mockClear();
     await remountQueue({ items: [item("u1", { kind: "re", type: "update" })], claimTtlMs: 1, counts: { new: 4, updates: 1, dropped: 0 } }, "/review/updates");

@@ -84,6 +84,15 @@ it('轉出、退回、再次轉入各有操作稽核，已退回的轉入重試�
   expect((await post(outPath, 'other', { transferId: generation })).status).toBe(200);
   expect((await post(inPath, 'reviewer', input)).status).toBe(200);
   expect(await json(await get('/queue?tab=new'))).toMatchObject({ items: [{ id }], counts: { new: 1, manual: 0 } });
+  const { card_id } = (await env.DB.prepare("SELECT card_id FROM review_submissions WHERE id=?").bind(id).first<{card_id: number}>())!;
+  const cardHistory = (token: string) => SELF.fetch(`https://c.test/v1/moderation/cards/${card_id}`, {headers: bearer(token)});
+  expect((await cardHistory('author')).status).toBe(403);
+  const history = await cardHistory('reviewer');
+  expect(history.status).toBe(200);
+  expect(await json(history)).toMatchObject({events: expect.arrayContaining([
+    expect.objectContaining({action:'review_manual_handover', actor: expect.any(String), at: expect.any(Number), reason:input.reason}),
+    expect.objectContaining({action:'review_manual_return', actor: expect.any(String), at: expect.any(Number)}),
+  ])});
   const next = await json(await post(`/v1/review/${id}/claim?lane=new`, 'reviewer'));
   expect(next.generation).not.toBe(generation);
   expect((await post(inPath, 'reviewer', { ...input, generation: next.generation })).status).toBe(200);
