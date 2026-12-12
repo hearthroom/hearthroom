@@ -146,6 +146,8 @@ const SITE_CODE_KEY: Record<string, string> = {
   publication_operation_not_found: "state.notFound",
   visibility_operation_not_found: "state.notFound",
   review_required: "state.requestFailed",
+  checkin_template: "comment.error.checkin",
+  checkin_selfreport: "comment.error.checkin",
   comment_rate_limited: "comment.error.rateLimited",
   comment_too_long: "comment.error.tooLong",
   comment_required: "comment.error.required",

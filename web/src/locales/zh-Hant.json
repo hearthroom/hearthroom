@@ -420,6 +420,7 @@
   "comment.empty": "還沒有評論，來說第一句。",
   "comment.gate.hint": "登入後查看留言",
   "comment.error.rateLimited": "留言太頻繁了，請等一分鐘再試。",
+  "comment.error.checkin": "打卡型留言無法送出。加上對這張卡片的感想即可送出。",
   "comment.error.tooLong": "留言最多 500 字。",
   "comment.error.required": "請先寫點內容再送出。",
   "card.id": "卡號",

@@ -420,6 +420,7 @@
   "comment.empty": "No comments yet. Be the first.",
   "comment.gate.hint": "Sign in to view comments",
   "comment.error.rateLimited": "You're commenting too fast. Wait a minute and try again.",
+  "comment.error.checkin": "Check-in comments can't be posted. Add your thoughts on this card to post it.",
   "comment.error.tooLong": "Comments can be up to 500 characters.",
   "comment.error.required": "Write something before posting.",
   "card.id": "Card no.",

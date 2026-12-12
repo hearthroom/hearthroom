@@ -15,7 +15,8 @@
  * 文章留言（post_id 有值、card_id 寫 0）走同一套：只有公開文章有留言區；關閉留言只擋寫；
  * 刪除只有留言者本人（官方文章的作者是職員，刪除走審核移除）；置頂留言讀取時判斷還公不公開。
  */
-import type { ProviderId } from "./providers";
+import { DEFAULT_PROVIDER, type ProviderId } from "./providers";
+import { CHECKIN_TEMPLATE_MATCH, checkinCommentCandidate, checkinCommentInScope } from "./checkin-comment";
 import { auditStmtIfChanged } from "./audit";
 import { officialSql } from "./blog";
 import { autoMuteAdvertising, holdReason, mutedUntil } from "./comment-moderation";
@@ -272,6 +273,28 @@ export async function postComment(
       replyToName = parent.display_name?.trim() || parent.handle;
     }
 
+    let checkinTemplate: string | null = null;
+    if (target.kind === "card" && target.card.provider === DEFAULT_PROVIDER && !rootId) {
+      const candidate = checkinCommentCandidate(content);
+      if (candidate) {
+        let inScope: boolean;
+        try {
+          inScope = await checkinCommentInScope(db, input.memberId, target.card.authorNumId)
+            && await cardAuthorMemberId(db, target.card) !== input.memberId;
+        } catch (err) {
+          await bumpOp(db, "comment_checkin", candidate.reason, "error");
+          throw err;
+        }
+        if (inScope) {
+          if (candidate.reason === "checkin_selfreport") {
+            await bumpOp(db, "comment_checkin", candidate.reason, "rejected");
+            throw new HttpError(400, candidate.reason);
+          }
+          checkinTemplate = candidate.normalized;
+        }
+      }
+    }
+
     const id = crypto.randomUUID();
     const reason = await holdReason(db, { memberId: input.memberId, content, now: input.now }, await readSettings(db));
     const published = reason !== "advertising_keyword";
@@ -282,18 +305,28 @@ export async function postComment(
       db.prepare(
         `INSERT INTO comments (id, card_id, post_id, workshop_id, member_id, parent_id, root_id, content, reply_to_name, created_at, status, hold_reason)
          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12 WHERE (?3 IS NULL OR EXISTS (SELECT 1 FROM blog_posts WHERE id = ?3 AND comments_closed = 0))
-           AND NOT EXISTS (SELECT 1 FROM comment_mutes WHERE member_id = ?5 AND (until IS NULL OR until > ?10))`,
-      ).bind(id, target.kind === "card" ? target.card.id : 0, postId, workshopId, input.memberId, parentId, rootId, content, replyToName, input.now, status, reason),
+           AND NOT EXISTS (SELECT 1 FROM comment_mutes WHERE member_id = ?5 AND (until IS NULL OR until > ?10))
+           ${checkinTemplate === null ? "" : `AND NOT EXISTS (${CHECKIN_TEMPLATE_MATCH})`}`,
+      ).bind(id, target.kind === "card" ? target.card.id : 0, postId, workshopId, input.memberId, parentId, rootId, content, replyToName, input.now, status, reason,
+        ...(checkinTemplate === null ? [] : [checkinTemplate])),
     ];
     if (reason) writes.push(auditStmtIfChanged(db, { subjectKind: "comment", subjectId: id, actorMemberId: null, actorKind: "system", action: "flag", reason, after: { status, holdReason: reason }, operationId: `hold:${id}`, now: input.now }));
     if (published && rootId) writes.push(db.prepare("UPDATE comments SET reply_count = reply_count + 1 WHERE id = ? AND EXISTS (SELECT 1 FROM comments WHERE id = ?)").bind(rootId, id));
     if (!published) writes.push(...autoMuteAdvertising(db, { memberId: input.memberId, commentId: id, now: input.now }));
-    const results = await db.batch(writes);
+    const results = await db.batch(writes).catch(async err => {
+      if (checkinTemplate !== null) await bumpOp(db, "comment_checkin", "checkin_template", "error");
+      throw err;
+    });
     if (!results[0].meta.changes) {
       const currentMute = await mutedUntil(db, input.memberId, input.now);
       if (currentMute !== false) throw new HttpError(403, "comment_muted", undefined, { until: currentMute });
+      if (checkinTemplate !== null) {
+        await bumpOp(db, "comment_checkin", "checkin_template", "rejected");
+        throw new HttpError(400, "checkin_template");
+      }
       throw new HttpError(403, "blog_comments_closed");
     }
+    if (checkinTemplate !== null) await bumpOp(db, "comment_checkin", "checkin_template", "allowed");
     await bumpOp(db, "comment_removal_review", reason === "recent_removal" ? "recent_removals" : "none", "success");
     if (reason) await bumpOp(db, "comment_moderation", "flag", "success");
     if (!published) {

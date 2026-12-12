@@ -6,7 +6,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createComment, describeApiError } from "@/lib/api";
 import { dateTime } from "@/lib/format";
-import { i18n } from "@/lib/i18n";
+import { i18n, loadLocale } from "@/lib/i18n";
 
 afterEach(() => { i18n.global.locale.value = "en"; vi.unstubAllGlobals(); });
 
@@ -17,6 +17,22 @@ describe("comment and publish errors", () => {
       const said = describeApiError(code === "comment_rate_limited" ? 429 : 400, code);
       expect(said).not.toContain(code);
       expect(said).not.toMatch(/\(\w+\)$/);
+    }
+  });
+
+  it("maps both check-in rejections to the approved message in each locale", async () => {
+    const messages = {
+      "zh-Hant": "打卡型留言無法送出。加上對這張卡片的感想即可送出。",
+      "zh-Hans": "打卡类留言无法提交。补充对这张卡片的感想即可提交。",
+      en: "Check-in comments can't be posted. Add your thoughts on this card to post it.",
+      ja: "チェックイン目的のコメントは投稿できません。このカードの感想を書き添えると投稿できます。",
+      ko: "출석 체크용 댓글은 등록할 수 없습니다. 이 카드에 대한 감상을 덧붙이면 등록할 수 있습니다.",
+    } as const;
+    for (const locale of Object.keys(messages) as (keyof typeof messages)[]) {
+      await loadLocale(locale);
+      i18n.global.locale.value = locale;
+      expect(describeApiError(400, "checkin_selfreport")).toBe(messages[locale]);
+      expect(describeApiError(400, "checkin_template")).toBe(messages[locale]);
     }
   });
 

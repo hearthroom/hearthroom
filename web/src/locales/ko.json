@@ -420,6 +420,7 @@
   "comment.empty": "아직 댓글이 없어요. 첫 댓글을 남겨 보세요.",
   "comment.gate.hint": "로그인하면 댓글을 볼 수 있어요",
   "comment.error.rateLimited": "댓글을 너무 자주 남기고 있습니다. 1분 후 다시 시도해 주세요.",
+  "comment.error.checkin": "출석 체크용 댓글은 등록할 수 없습니다. 이 카드에 대한 감상을 덧붙이면 등록할 수 있습니다.",
   "comment.error.tooLong": "댓글은 500자까지 쓸 수 있습니다.",
   "comment.error.required": "내용을 입력한 뒤 게시해 주세요.",
   "card.id": "카드 번호",

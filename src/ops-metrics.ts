@@ -160,6 +160,13 @@ const METRICS = {
     operations: ["release", "remove", "bulk_remove", "mute", "unmute", "report", "flag", "dismiss", "keyword", "settings", "hide_advertising", "auto_mute"],
     outcomes: ["success", "denied", "error"],
   },
+  comment_checkin: {
+    name: "hearthroom_comment_checkin_total",
+    help: "Card comment check-in decisions and guarded write or eligibility errors.",
+    label: "reason",
+    operations: ["checkin_template", "checkin_selfreport"],
+    outcomes: ["allowed", "rejected", "error"],
+  },
   comment_bulk_removed: {
     name: "hearthroom_comment_bulk_removed_total",
     help: "Public comments removed in committed account-wide moderation batches.",

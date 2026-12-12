@@ -1,0 +1,12 @@
+{
+  "tier": "fix",
+  "audience": "everyone",
+  "draft": true,
+  "title": {
+    "zh-Hant": "卡片留言因打卡格式無法送出時，原稿會留在輸入欄。",
+    "zh-Hans": "卡片留言因打卡格式无法提交时，草稿会留在输入框。",
+    "en": "If a check-in comment can't be posted, the card's comment box keeps the draft.",
+    "ja": "チェックイン目的のコメントを投稿できない場合も、入力欄に下書きが残ります。",
+    "ko": "출석 체크용 댓글을 등록할 수 없을 때도 입력란에 작성한 내용이 남습니다."
+  }
+}

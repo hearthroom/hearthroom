@@ -1,7 +1,7 @@
 import {approveFixtureResponse} from './hosted-fixture';
 import { SELF, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ratingBody, bearer, identities, makeReviewer, resetDb, restoreUpstream, rolesOnMainSite } from "./helpers";
+import { ratingBody, bearer, identities, makeMember, makeReviewer, resetDb, restoreUpstream, rolesOnMainSite } from "./helpers";
 import { ADULT_CONSENT_VERSION } from "../shared/adult-consent";
 
 // 留言是本站自己的資料：掛在本站的卡上、寫的人是本站成員，供應商不參與。
@@ -29,6 +29,96 @@ const post = (token: string, body: Record<string, unknown>) =>
 const say = async (token: string, content: string, extra: Record<string, unknown> = {}) => (await json(await post(token, { content, ...extra }))).commentId as string;
 const like = (token: string, id: string, on = true) => SELF.fetch(`https://c.test/v1/comments/${id}/like`, { method: on ? "PUT" : "DELETE", headers: bearer(token) });
 const del = (token: string, id: string) => SELF.fetch(`https://c.test/v1/comments/${id}`, { method: "DELETE", headers: bearer(token) });
+
+describe("打卡型頂層留言", () => {
+  const template = "打卡後才發現這張卡其實寫得很細";
+  const selfReport = "打個卡，為了領每日評論獎勵";
+
+  async function seedSame(account: number, content = template, status = "visible", rootId: string | null = null) {
+    const memberId = await makeMember(account);
+    await env.DB.prepare(
+      "INSERT INTO comments (id, card_id, member_id, content, created_at, status, root_id, parent_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+    ).bind(crypto.randomUUID(), cardId, memberId, content, Date.now() - 120_000, status, rootId, rootId).run();
+    return memberId;
+  }
+
+  async function sideEffects() {
+    const results = await env.DB.batch<{ n: number }>(
+      ["comments", "community_notifications", "reward_event_outbox", "comment_mutes", "audit_log"].map(
+        table => env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table}`),
+      ),
+    );
+    return results.map(result => result.results[0]?.n);
+  }
+
+  it("拒絕符合 K 的頂層留言，保留修改後可發表的路徑，拒絕時無留言衍生寫入", async () => {
+    await makeMember(FAN);
+    const before = await sideEffects();
+    for (const content of [selfReport, "簽到領積分abcdef", "打卡凑够十五个字", "凑字数拿奖励", "打卡獎勵" + "十五".repeat(38)]) {
+      const res = await post("fan", { content });
+      expect([res.status, (await json(res)).error]).toEqual([400, "checkin_selfreport"]);
+    }
+    expect(await sideEffects()).toEqual(before);
+    for (const content of ["簽到領積分abcdefg", "打卡獎勵" + "十五".repeat(38) + "一", "五星★★★★★", "★☆☆☆☆，開場太長", "好看", `${selfReport}，開場的冷笑話和主角的反應讓我笑出來`]) {
+      expect((await post("fan", { content })).status).toBe(201);
+    }
+    const metrics = await SELF.fetch("https://sukisuki.ai/metrics");
+    expect(await metrics.text()).toContain('hearthroom_comment_checkin_total{reason="checkin_selfreport",outcome="rejected"} 5');
+  });
+
+  it("M 以候選加四個不同的合格帳號計數，排除本人、作者、回覆與不可見的舊留言", async () => {
+    const rootId = await say("author-token", "歡迎分享感想");
+    await seedSame(32001);
+    await seedSame(32001);
+    await seedSame(32002);
+    await seedSame(32003);
+    await seedSame(AUTHOR);
+    await seedSame(32004, template, "held");
+    await seedSame(32005, template, "removed");
+    await seedSame(32006, template, "visible", rootId);
+    await seedSame(32007);
+    await env.DB.prepare("UPDATE members SET account_class='test' WHERE id = 'member-32007'").run();
+
+    expect((await post("fan", { content: template })).status).toBe(201);
+    expect((await post("fan", { content: template })).status).toBe(201);
+    const before = await sideEffects();
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await post("other", { content: template + "！" });
+      expect([res.status, (await json(res)).error]).toEqual([400, "checkin_template"]);
+    }
+    expect(await sideEffects()).toEqual(before);
+    const metrics = await SELF.fetch("https://sukisuki.ai/metrics");
+    expect(await metrics.text()).toContain('hearthroom_comment_checkin_total{reason="checkin_template",outcome="rejected"} 2');
+  });
+
+  it("作者、回覆和不帶線索的多人同句可發表", async () => {
+    for (let id = 32101; id <= 32104; id++) await seedSame(id, "期待更新");
+    expect((await post("fan", { content: "期待更新" })).status).toBe(201);
+    const root = await post("author-token", { content: selfReport });
+    expect(root.status).toBe(201);
+    expect((await post("fan", { content: selfReport, rootId: (await json(root)).commentId })).status).toBe(201);
+  });
+
+  it("K 的長度比對延用 SQLite 對內嵌 NUL 的計數", async () => {
+    const res = await post("fan", { content: "打卡\u0000獎勵abcdefg" });
+    expect([res.status, (await json(res)).error]).toEqual([400, "checkin_selfreport"]);
+  });
+
+  it("同一成員有另一個已連結身分時，仍可在原身分的卡片留言", async () => {
+    const author = await env.DB.prepare("SELECT member_id FROM member_identities WHERE external_id = ?")
+      .bind(String(AUTHOR)).first<{ member_id: string }>();
+    await env.DB.prepare("INSERT INTO member_connections (provider, external_id, owner_member_id, linked_at) VALUES ('arkolink', '32105', ?, 1)")
+      .bind(author!.member_id).run();
+    expect((await post("author-token", { content: selfReport })).status).toBe(201);
+  });
+
+  it("同時送出的兩則同句只有第四個帳號能發表", async () => {
+    for (let id = 32201; id <= 32203; id++) await seedSame(id);
+    const responses = await Promise.all(["fan", "other"].map(token => post(token, { content: template })));
+    expect(responses.map(r => r.status).sort()).toEqual([201, 400]);
+    expect((await json(responses.find(r => r.status === 400)!)).error).toBe("checkin_template");
+  });
+});
 
 describe("發表與列表", () => {
   it("requires a current login for comment bodies and replies", async () => {

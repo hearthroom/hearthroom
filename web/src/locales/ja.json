@@ -420,6 +420,7 @@
   "comment.empty": "まだコメントはありません。最初のひとことをどうぞ。",
   "comment.gate.hint": "コメントを見るにはログインしてください",
   "comment.error.rateLimited": "コメントの投稿が多すぎます。1 分ほど待ってからもう一度お試しください。",
+  "comment.error.checkin": "チェックイン目的のコメントは投稿できません。このカードの感想を書き添えると投稿できます。",
   "comment.error.tooLong": "コメントは 500 文字までです。",
   "comment.error.required": "内容を書いてから投稿してください。",
   "card.id": "カード番号",
