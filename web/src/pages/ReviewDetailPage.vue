@@ -29,6 +29,7 @@ import { fetchFandomLookup } from "@/lib/api";
 import { dateOnly, dateTime } from "@/lib/format";
 import { pageTitle } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
+import { useReviewer } from "@/lib/review";
 import { useLocalePath } from "@/lib/use-locale";
 import { readTags, readTalkExample } from "@/lib/role-draft";
 import CoverMark from "@/components/CoverMark.vue";
@@ -61,6 +62,7 @@ const router = useRouter();
 const { t, locale } = useI18n();
 const { lp } = useLocalePath();
 const session = useSession();
+const reviewer = useReviewer();
 
 const id = computed(() => String(route.params.id || ""));
 const data = ref<ReviewDetail | null>(null);
@@ -1084,6 +1086,7 @@ async function decide(verdict: "approve" | "reject") {
 /** 不受理：不必領取、不寫理由、不跳確認；結果卡上可以復原 */
 function manualActionError(err: unknown, fallback: string) {
   manualConflict.value = err instanceof ApiError && err.status === 409;
+  if (manualConflict.value) reviewer.invalidateQueueCounts();
   manualError.value = err instanceof ApiError && err.code === "review_held" ? t("reviewV2.menu.held")
     : manualConflict.value ? t("reviewV2.manual.conflict") : t(fallback);
 }
@@ -1098,6 +1101,7 @@ async function sendHandover() {
   manualError.value = "";
   try {
     const result = await handoverReview(target, await token(), generation, reason);
+    reviewer.invalidateQueueCounts();
     if (!active || id.value !== target) return;
     review.manualReview = result.manualReview;
     review.submission.claimedByMe = false;
@@ -1128,6 +1132,7 @@ async function returnToNew() {
   manualConflict.value = false;
   try {
     await returnReviewToNew(target, await token(), transferId);
+    reviewer.invalidateQueueCounts();
     if (!active || id.value !== target) return;
     if (!restoring) {
       await router.push(lp("/review"));
