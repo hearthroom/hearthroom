@@ -619,7 +619,12 @@ export async function unregisterCard(roleId: string, token: string, provider: Pr
 /** 卡片在本站的審核狀態。approved 才在榜上；其餘只有作者自己在「我的卡片」看得到。 */
 export type CardStatus = "pending" | "approved" | "rejected" | "needs_review" | "unshared";
 
+export interface ReviewManualHandover {
+  transferId: string; by: string | null; at: number; reason: string;
+}
+export type ReviewQueueTab = "new" | "manual" | "updates";
 export interface ReviewQueueItem {
+  manualReview?: ReviewManualHandover | null;
   id: string;
   kind: "first" | "re";
   submittedAt: number;
@@ -702,7 +707,7 @@ export interface ReviewAuthorProfile {
   pendingSameAuthor: number | null; pendingSameDevice: number | null;
 }
 
-export interface ReviewQueueCounts { new: number; updates: number; dropped: number }
+export interface ReviewQueueCounts { new: number; manual?: number; updates: number; dropped: number }
 export interface ReviewBatchGroup { scope: "device"; anchorId: string; count: number }
 
 /** 首次送審／更新（上次通過）／退回後再送（上次駁回）／審核員發起的重新審核 */
@@ -755,6 +760,7 @@ export interface ReviewHold { holder: string; at: number; byMe: boolean; canRele
 
 /** 送審當下本站替這張單存的整份設定（快照）。作者身分不在快照裡，另放在 author。partial＝同步開的重審單，只有公開資料。 */
 export interface ReviewDetail {
+  manualReview?: ReviewManualHandover | null;
   fastTrackDuplicate?: {
     totalSources: number;
     sources: {
@@ -880,16 +886,17 @@ export async function fetchHeaderSummary(token: string, provider: ProviderId, la
   return json<HeaderSummary>(response);
 }
 
-export async function fetchReviewQueue(token: string, lang?: string, tab?: "new" | "updates"): Promise<{ items: ReviewQueueItem[]; claimTtlMs: number; counts?: ReviewQueueCounts; batchGroups?: ReviewBatchGroup[] }> {
+export async function fetchReviewQueue(token: string, lang?: string, tab?: ReviewQueueTab, refreshCounts = false): Promise<{ items: ReviewQueueItem[]; claimTtlMs: number; counts?: ReviewQueueCounts; batchGroups?: ReviewBatchGroup[] }> {
   const query = new URLSearchParams();
   if (lang) query.set("lang", lang);
   if (tab) query.set("tab", tab);
+  if (refreshCounts) query.set("refreshCounts", "1");
   const q = query.size ? `?${query}` : "";
   return json(await fetch(`${COMMUNITY_API}/review/queue${q}`, { headers: { ...from(), ...authHeaders(token) } }));
 }
 
 export interface ReviewTimelineItem {
-  at: number; action: "submit" | "approve" | "reject" | "reopen" | "reopen_withdraw" | "drop" | "restore" | "hold" | "unhold" | "superseded" | "flip" | "flip_withdraw";
+  at: number; action: "submit" | "approve" | "reject" | "reopen" | "reopen_withdraw" | "drop" | "restore" | "hold" | "unhold" | "superseded" | "flip" | "flip_withdraw" | "review_manual_handover" | "review_manual_return";
   round: number; actor: string | null; mine: boolean; source?: string | null; system?: "ai_fast_track"; reasons?: string[]; note?: string; marks?: string[]; suggestions?: string[]; current: boolean;
 }
 /** 單卡審核紀錄；coverageFrom＝事件紀錄的起點（之前的冷凍與不受理沒有紀錄） */
@@ -908,6 +915,10 @@ export async function fetchDroppedReviews(token: string, lang: string, filter: R
 }
 export const dropReview = (id: string, token: string, marks?: string[]) => reviewAction<{ caseId: string }>(id, "drop", token, marks?.length ? { marks } : {});
 export const restoreReview = (id: string, token: string) => reviewAction<{ restored: boolean }>(id, "restore", token, {});
+export const handoverReview = (id: string, token: string, generation: string, reason: string) =>
+  reviewAction<{ id: string; lane: "manual"; manualReview: ReviewManualHandover }>(id, "transfer-to-manual", token, { generation, reason });
+export const returnReviewToNew = (id: string, token: string, transferId: string) =>
+  reviewAction<{ id: string; lane: "new"; manualReview: null }>(id, "return-to-new", token, { transferId });
 
 export interface ReviewGroupItem { id: string; cardId: string; name: string; coverUrl: string | null; openingLine: string; adultHidden: boolean; dropped: boolean; held: boolean; claimedByOther: boolean }
 export async function fetchReviewGroup(id: string, token: string, lang: string, scope: "author" | "device"): Promise<{ scope: "author" | "device"; items: ReviewGroupItem[] }> {

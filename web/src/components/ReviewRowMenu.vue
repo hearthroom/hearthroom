@@ -7,8 +7,8 @@
  */
 import { nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 
-const props = defineProps<{ name: string; blocked: "claimed" | "held" | null; busy?: boolean }>();
-const emit = defineEmits<{ drop: [] }>();
+const props = defineProps<{ name: string; blocked: "claimed" | "held" | null; busy?: boolean; canReturn?: boolean }>();
+const emit = defineEmits<{ drop: []; returnToNew: [] }>();
 
 const open = ref(false);
 const up = ref(false);
@@ -33,9 +33,10 @@ function close(focusBack = false) {
   open.value = false;
   if (focusBack) root.value?.querySelector<HTMLElement>(".row-menu__trigger")?.focus();
 }
-function pick() {
+function pick(action: "drop" | "returnToNew") {
   close(true);
-  emit("drop");
+  if (action === "drop") emit("drop");
+  else emit("returnToNew");
 }
 function outside(e: PointerEvent) { if (open.value && !root.value?.contains(e.target as Node)) close(); }
 function key(e: KeyboardEvent) { if (open.value && e.key === "Escape") { e.stopPropagation(); close(true); } }
@@ -49,7 +50,11 @@ onBeforeUnmount(() => { document.removeEventListener("pointerdown", outside); do
       <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="1.75" /><circle cx="12" cy="12" r="1.75" /><circle cx="19" cy="12" r="1.75" /></svg>
     </button>
     <div v-if="open" ref="panel" class="row-menu__panel" :class="{ 'row-menu__panel--up': up }" role="menu" :aria-label="props.name">
-      <button class="row-menu__item" role="menuitem" type="button" :disabled="!!props.blocked" data-menu-drop @click="pick">
+      <button v-if="props.canReturn" type="button" class="row-menu__item" role="menuitem" :disabled="!!props.blocked" data-menu-return @click="pick('returnToNew')">
+        <span class="row-menu__label">{{ $t("reviewV2.manual.returnAction") }}</span>
+        <span class="row-menu__hint">{{ $t(props.blocked === "claimed" ? "reviewV2.menu.claimedByOther" : props.blocked === "held" ? "reviewV2.menu.held" : "reviewV2.manual.returnHint") }}</span>
+      </button>
+      <button class="row-menu__item" role="menuitem" type="button" :disabled="!!props.blocked" data-menu-drop @click="pick('drop')">
         <span class="row-menu__label">{{ $t("reviewV2.menu.drop") }}</span>
         <span class="row-menu__hint">{{ props.blocked === "claimed" ? $t("reviewV2.menu.claimedByOther") : props.blocked === "held" ? $t("reviewV2.menu.held") : $t("reviewV2.menu.dropHint") }}</span>
       </button>
