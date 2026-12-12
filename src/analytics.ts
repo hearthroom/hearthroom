@@ -154,7 +154,7 @@ export const BEACON_EVENTS = new Set([
   // 转化与分享
   "cta", "share",
   // 帐号
-  "login_start", "login_done", "login_fail", "logout",
+  "login_start", "login_done", "login_fail", "login_recovered", "logout",
   // 评论（互动的核心，全部打上游）
   "comment_tab", "comment_post", "comment_like", "comment_delete",
   // 作者供给侧（建立、编辑、匯入匯出都打上游或纯客户端）
@@ -208,7 +208,7 @@ export const BEACON_EVENTS = new Set([
 export const BEACON_DETAILS = new Set([
   "share_web", "share_clipboard", "share_manual", "share_abort",
   "api_error", "js_error", "unhandled_rejection",
-  "oauth_denied", "oauth_state", "oauth_exchange", "oauth_other",
+  "oauth_denied", "oauth_state", "oauth_state_after_session", "oauth_exchange", "oauth_other",
   "comment_root", "comment_reply", "like_on", "like_off",
   // 外观分两类，实际选了哪一个放 subject——不然每加一套主题都要回来改白名单，忘了就静默变空
   "mode", "theme",

@@ -386,6 +386,11 @@ describe("欄位過濾", () => {
     expect(safeSubject("3")).toBe("3");
   });
 
+  it("接收網站確認有會話後的登入回呼恢復事件", () => {
+    expect(BEACON_EVENTS.has("login_recovered")).toBe(true);
+    expect(BEACON_DETAILS.has("oauth_state_after_session")).toBe(true);
+  });
+
   it("作者 Discord 入口沿用 cta + discord，subject 標出 my-cards 與 editor", () => {
     expect(BEACON_EVENTS.has("cta")).toBe(true);
     expect(BEACON_DETAILS.has("discord")).toBe(true);

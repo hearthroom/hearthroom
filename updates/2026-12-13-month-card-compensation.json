@@ -1,0 +1,19 @@
+{
+  "tier": "feature",
+  "audience": "everyone",
+  "try": "/wallet",
+  "title": {
+    "zh-Hant": "持有月卡卻沒領到的每日積分與簽到，會補發給你。",
+    "zh-Hans": "持有月卡却没领到的每日积分和签到，会补发给你。",
+    "en": "We're making up the daily credits and check-ins that 30-Day Pass holders missed.",
+    "ja": "30日パスで受け取れなかった毎日分とチェックインを補填します。",
+    "ko": "30일 패스로 받지 못한 매일분과 출석 체크를 보상해 드려요."
+  },
+  "body": {
+    "zh-Hant": "11 月 24 日起缺領的每天補 500 積分（首購月卡加 500），缺簽的每天補 250 積分（收到後 3 天內有效），12 月 30 日前仍缺的會自動補上。",
+    "zh-Hans": "11 月 24 日起缺领的每天补 500 积分（首购月卡加 500），缺签的每天补 250 积分（收到后 3 天内有效），12 月 30 日前仍缺的会自动补上。",
+    "en": "For each day since Nov 24 you missed, we add 500 credits (plus 500 for a first-purchase pass) and 250 credits for the missed check-in, valid for 3 days once added, and we fill any gaps through Dec 30 automatically.",
+    "ja": "11月24日以降、未受取の日ごとに500ポイント（初回購入は500ポイント追加）、チェックインできなかった日ごとに250ポイント（付与後3日間有効）を補填し、12月30日まで不足分を自動で追加します。",
+    "ko": "11월 24일부터 놓친 날마다 500포인트(첫 구매 패스는 500포인트 추가)와 출석 체크를 못 한 날마다 250포인트(지급 후 3일간 유효)를 넣어 드리고, 12월 30일까지 빠진 날은 자동으로 채워요."
+  }
+}

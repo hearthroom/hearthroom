@@ -28,7 +28,10 @@ const STORE = {
   issuer: "hearthroom.oauth.issuer",
   uncertain: "hearthroom.oauth.refresh_uncertain",
   returnTo: "hearthroom.oauth.return_to",
+  completedReturn: "hearthroom.oauth.completed_return",
 } as const;
+
+const COMPLETED_RETURN_TTL_MS = 10 * 60 * 1000;
 
 const redirectUri = () => `${location.origin}/auth/callback`;
 
@@ -226,6 +229,27 @@ export function pendingReturnTo(): string {
   return safeReturnTo(sessionStorage.getItem(STORE.returnTo) || "/");
 }
 
+async function rememberCompletedReturn(state: string | null, returnTo: string): Promise<void> {
+  if (!state) return;
+  try {
+    sessionStorage.setItem(STORE.completedReturn, JSON.stringify({
+      stateHash: await s256(state),
+      returnTo: safeReturnTo(returnTo),
+      expiresAt: Date.now() + COMPLETED_RETURN_TTL_MS,
+    }));
+  } catch { /* The return hint is optional for login. */ }
+}
+
+export async function recoveredCallbackReturnTo(state: string, fallback: string): Promise<string> {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(STORE.completedReturn) || "null");
+    if (saved?.expiresAt > Date.now() && saved.stateHash === await s256(state)) {
+      return safeReturnTo(saved.returnTo, fallback);
+    }
+  } catch { /* Use this tab's pending return destination. */ }
+  return fallback;
+}
+
 /** 靜默登入（lib/silent-login.ts）回來但沒登入：Harbor 那邊沒登入或還不是本站會員。不是錯誤，安靜地回原頁。 */
 export interface SilentMiss { silent: true; authenticated: false; returnTo: string }
 export const isSilentMiss = (r: object): r is SilentMiss => "authenticated" in r && r.authenticated === false;
@@ -250,6 +274,7 @@ export async function completeLogin(query: URLSearchParams): Promise<{ token: To
     const done=await authRequest<{ token: TokenPair; returnTo: string; provider:ProviderId; linkFrom?:ProviderId; silent?: boolean; authenticated?: boolean }>("complete",{code:query.get("code"),state:query.get("state")});
     sessionStorage.removeItem(STORE.returnTo);
     if(done.silent&&done.authenticated===false)return {silent:true,authenticated:false,returnTo:safeReturnTo(done.returnTo)};
+    await rememberCompletedReturn(query.get("state"), done.returnTo);
     return done;
   }
   const pending=JSON.parse(sessionStorage.getItem("hearthroom.oauth.pending") || "{}");

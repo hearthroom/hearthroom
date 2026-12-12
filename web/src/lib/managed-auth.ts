@@ -23,6 +23,9 @@ export const MANAGED_TOKEN_REUSE_MS=300_000;
 const EXPIRY_MARGIN_MS=60_000;
 const requests=new Map<ProviderId,Promise<TokenPair|null>>();
 export class ManagedAuthUnavailable extends Error {}
+export class ManagedCallbackStateInvalid extends Error {
+  constructor() { super('auth_state_invalid'); }
+}
 export function isManagedAuth(){return mode===true;}
 
 const changeKey='hearthroom.auth.change';
@@ -82,13 +85,14 @@ function requestLanguage(path:string):string{
   try{saved=path==='session'?sessionStorage.getItem(LOGIN_LANGUAGE):null;}catch{/* 讀不到：照目前的介面語言 */}
   return saved||String(i18n.global.locale.value);
 }
-export async function authRequest<T>(path:string,body:unknown):Promise<T>{
+export async function authRequest<T>(path:string,body:unknown,signal?:AbortSignal):Promise<T>{
   // language：介面語言（登入回來的第一次 session 用按下登入時那一個，見上面）
-  const response=await fetch('/v1/auth/'+path,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-Hearthroom-Request':'1',language:requestLanguage(path)},body:JSON.stringify(body)});
+  const response=await fetch('/v1/auth/'+path,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json','X-Hearthroom-Request':'1',language:requestLanguage(path)},body:JSON.stringify(body),...(signal?{signal}:{})});
   if(path==='session'&&response.ok){try{sessionStorage.removeItem(LOGIN_LANGUAGE);}catch{/* 下次照樣用它，結果相同 */}}
   // 先看狀態再讀內容：邊緣或部署中的 5xx 常是 HTML，先 parse 會丟 SyntaxError，被當成「授權不對」。
   if(response.status>=500||response.status===429)throw new ManagedAuthUnavailable('auth_provider_unavailable');
   const data=await response.json().catch(()=>null) as {error?:string}|null;
+  if(path==='complete'&&response.status===400&&data?.error==='auth_state_invalid')throw new ManagedCallbackStateInvalid();
   if(!response.ok)throw new Error(data?.error||'auth_state_invalid');
   if(data===null)throw new ManagedAuthUnavailable('auth_provider_unavailable');
   return data as T;
