@@ -205,7 +205,7 @@ describe('不受理', () => {
     const a = await reviewer(20001), b = await reviewer(20002);
     await dropSubmission(env.DB, { submissionId: s.id, memberId: a, now: Date.now() });
     expect(await listQueue(env.DB, b, Date.now(), 'zh')).toEqual([]);
-    expect(await queueCounts(env.DB)).toEqual({ new: 0, updates: 0, dropped: 1 });
+    expect(await queueCounts(env.DB)).toEqual({ new: 0, manual: 0, updates: 0, dropped: 1 });
     await expect(claim(env.DB, s.id, b, Date.now())).rejects.toThrow('review_dropped');
     // 資料庫也擋：繞過程式直接寫章會失敗
     await expect(env.DB.prepare("INSERT INTO review_stamps(submission_id,member_id,verdict,note,created_at,claim_generation) VALUES(?,?,'approve','',?,'')").bind(s.id, b, Date.now()).run()).rejects.toThrow(/review_dropped/);
@@ -355,7 +355,7 @@ describe('佇列分頁與作者標記', () => {
     expect((await listQueue(env.DB, a, Date.now(), 'zh', 'new')).length).toBe(0);
     const updates = await listQueue(env.DB, a, Date.now(), 'zh', 'updates');
     expect(updates.map((q) => q.type)).toEqual(['resubmit']);
-    expect(await queueCounts(env.DB)).toEqual({ new: 0, updates: 1, dropped: 0 });
+    expect(await queueCounts(env.DB)).toEqual({ new: 0, manual: 0, updates: 1, dropped: 0 });
   });
 
   it('第一張卡的作者是新人；佇列不帶作者身分', async () => {

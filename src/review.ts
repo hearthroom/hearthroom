@@ -24,6 +24,7 @@ import { submissionType, type SubmissionType } from "./review-author";
 import { normalizeRejectReasons, queueContext, reviewEventStatement } from "./review-v2";
 import { REVIEW_REASON_VERSION, REVIEW_REASONS, isReviewReason, normalizeDecisionMarks, parseReviewReasons } from "../shared/review-reasons";
 import { NOT_DROPPED } from "./review-drop";
+import { MANUAL_AUDIT_FIELDS, MANUAL_AUDIT_JOIN, manualReviewView, type ManualReviewRow, type ManualReviewView } from "./review-manual";
 import { applyBatchMarks, authorProfiles, deviceSignals, type AuthorTier } from "./review-profile";
 
 /**
@@ -91,6 +92,7 @@ export interface SubmissionRow {
   flip_of?: string | null;
   flip_by?: string | null;
   flip_reason?: string;
+  manual_review_id: string | null;
 }
 
 /**
@@ -187,6 +189,7 @@ export interface QueueItem {
   diff: QueueDiff | null;
   /** 改判單（駁回改判為通過）：發起人、發起時間、原本駁回的時間；改判理由只給管理員。其他單是 null */
   flip: QueueFlip | null;
+  manualReview: ManualReviewView | null;
 }
 
 export interface QueueFlip { by: string; at: number; rejectedAt: number | null; mine: boolean; reason?: string; canTakeOver?: boolean }
@@ -233,7 +236,7 @@ export async function requireFlipReviewAge(db: D1Database, submissionId: string,
 export interface QueueDiff { state: "pending" | "done" | "no_base" | "unreadable"; summary: Record<string, unknown> | null }
 
 export interface QueueAuthor { tier: AuthorTier; manualTier: boolean; batchSuspected: boolean; deviceAccounts: number | null }
-export type QueueTab = "new" | "updates";
+export type QueueTab = "new" | "manual" | "updates";
 /** 新卡＝這張卡從沒被審過；其餘（更新、駁回後重送、重新審核）在「更新」 */
 export const NEW_CARD = (s: string, seekByCard = false) =>
   `(${s}.reopen_of IS NULL AND ${s}.kind='first' AND NOT EXISTS(SELECT 1 FROM review_submissions p${seekByCard ? " INDEXED BY idx_submissions_card" : ""} WHERE ${EARLIER_DECIDED("p", s)}))`;
@@ -257,33 +260,44 @@ export async function assertReviewNotWithdrawn(db: D1Database, id: string): Prom
 
 /** 各分頁的待審數（獨立計數，不受清單 200 筆上限影響） */
 // 審核頁定時重整。同一個 Worker 實例 60 秒內共用一份結果。
-let queueCountsMemo: { at: number; value: Promise<{ new: number; updates: number; dropped: number }> } | null = null;
+interface QueueCounts { new: number; manual: number; updates: number; dropped: number }
+let queueCountsMemo: { at: number; value: Promise<QueueCounts> } | null = null;
 export const QUEUE_COUNTS_TTL_MS = 60_000;
 export function resetQueueCountsMemo() { queueCountsMemo = null; }
-export async function queueCounts(db: D1Database, now = Date.now()): Promise<{ new: number; updates: number; dropped: number }> {
-  if (queueCountsMemo && now - queueCountsMemo.at < QUEUE_COUNTS_TTL_MS) return queueCountsMemo.value;
+export async function queueCounts(db: D1Database, now = Date.now(), fresh = false): Promise<QueueCounts> {
+  if (!fresh && queueCountsMemo && now - queueCountsMemo.at < QUEUE_COUNTS_TTL_MS) return queueCountsMemo.value;
   const value = queueCountsFresh(db);
   queueCountsMemo = { at: now, value };
   value.catch(() => { if (queueCountsMemo?.value === value) queueCountsMemo = null; });
   return value;
 }
-async function queueCountsFresh(db: D1Database): Promise<{ new: number; updates: number; dropped: number }> {
+async function queueCountsFresh(db: D1Database): Promise<QueueCounts> {
   // D1 可能用 (status, submitted_at) 跨卡掃歷史；逐張待審單只查同卡，並以總數扣掉另外兩類求更新數。
   const row = await db.prepare(`SELECT
       COUNT(*) AS total,
-      SUM(CASE WHEN ${NOT_DROPPED("s")} AND ${NEW_CARD("s", true)} THEN 1 ELSE 0 END) AS new_cards,
+      SUM(CASE WHEN ${NOT_DROPPED("s")} AND s.manual_review_id IS NULL AND ${NEW_CARD("s", true)} THEN 1 ELSE 0 END) AS new_cards,
+      SUM(CASE WHEN ${NOT_DROPPED("s")} AND s.manual_review_id IS NOT NULL THEN 1 ELSE 0 END) AS manual_cards,
       SUM(CASE WHEN NOT ${NOT_DROPPED("s")} THEN 1 ELSE 0 END) AS dropped
-    FROM review_submissions s JOIN cards c ON c.id = s.card_id WHERE s.status = 'pending' AND ${NOT_WITHDRAWING}`).first<{ total: number; new_cards: number | null; dropped: number | null }>();
+    FROM review_submissions s JOIN cards c ON c.id = s.card_id WHERE s.status = 'pending' AND ${NOT_WITHDRAWING}`).first<{ total: number; new_cards: number | null; manual_cards: number | null; dropped: number | null }>();
   const newCards = row?.new_cards ?? 0;
+  const manual = row?.manual_cards ?? 0;
   const dropped = row?.dropped ?? 0;
-  return { new: newCards, updates: (row?.total ?? 0) - newCards - dropped, dropped };
+  return { new: newCards, manual, updates: (row?.total ?? 0) - newCards - manual - dropped, dropped };
 }
 
 /**
  * 佇列：待審的單，最舊的在前；不受理的不在這裡。不帶作者身分，只帶作者標記與同裝置帳號數。
  * tab 分「新卡」「更新」；頭部作者的快速審排在前面，但不蓋過冷凍與別人領著的卡。
  */
-export async function listQueue(db: D1Database, memberId: string, now: number, lang: string, tab?: QueueTab): Promise<QueueItem[]> {
+export async function listQueue(db: D1Database, memberId: string, now: number, lang: string, tab?: QueueTab, managedNew = false): Promise<QueueItem[]> {
+  const filters = {
+    new: `AND s.manual_review_id IS NULL AND ${NEW_CARD("s", true)}`,
+    manual: "AND s.manual_review_id IS NOT NULL",
+    updates: `AND s.manual_review_id IS NULL AND NOT ${NEW_CARD("s", true)}`,
+  };
+  const managedFilter = managedNew
+    ? "AND s.flip_of IS NULL AND NOT EXISTS(SELECT 1 FROM work_review_decisions d WHERE d.submission_id=s.id)"
+    : "";
   const rows = await db
     .prepare(
       `SELECT s.id, s.kind, s.submitted_at, s.reopen_of, s.claimed_by, s.claimed_at, s.claim_generation, s.rating, s.review_length_total, s.review_worldbook_entries, s.review_regex_rules,
@@ -302,17 +316,17 @@ export async function listQueue(db: D1Database, memberId: string, now: number, l
               v.member_id AS author_member, sd.device_hash, COALESCE(f.after_drop, 0) AS after_drop, dd.state AS diff_state, dd.summary AS diff_summary,
               s.flip_of, s.flip_by, s.flip_reason, COALESCE(NULLIF(fm.display_name, ''), fm.handle) AS flip_name,
               (SELECT o.decided_at FROM review_submissions o WHERE o.id = s.flip_of) AS flip_rejected_at,
-              ${flipInitiatorEligible("s", "s.flip_by")} AS flip_by_active
+              ${flipInitiatorEligible("s", "s.flip_by")} AS flip_by_active, ${MANUAL_AUDIT_FIELDS}
        FROM review_submissions s JOIN cards c ON c.id = s.card_id LEFT JOIN card_numbers cn ON cn.num=c.id
        -- 改判單待審時版本列還在原本駁回的那張單上（見 0152）
        LEFT JOIN hosting_versions v ON v.submission_id IN (s.id, s.flip_of) ${HOLD_JOIN} LEFT JOIN members fm ON fm.id = s.flip_by
        LEFT JOIN review_submission_devices sd ON sd.submission_id = s.id LEFT JOIN review_submission_features f ON f.submission_id = s.id
-       LEFT JOIN review_submission_diffs dd ON dd.submission_id = s.id
-       WHERE s.status = 'pending' AND ${NOT_WITHDRAWING} AND ${NOT_DROPPED("s")} ${tab === "new" ? `AND ${NEW_CARD("s")}` : tab === "updates" ? `AND NOT ${NEW_CARD("s")}` : ""}
-       ORDER BY s.submitted_at ASC LIMIT 200`,
+       LEFT JOIN review_submission_diffs dd ON dd.submission_id = s.id ${MANUAL_AUDIT_JOIN}
+       WHERE s.status = 'pending' AND ${NOT_WITHDRAWING} AND ${NOT_DROPPED("s")} ${tab ? filters[tab] : ""} ${managedFilter}
+       ORDER BY ${tab === "manual" ? "mh.created_at, s.submitted_at" : "s.submitted_at"} ASC LIMIT 200`,
     )
     .bind(memberId)
-    .all<CoverFlags & {
+    .all<CoverFlags & ManualReviewRow & {
       id: string; kind: SubmissionKind; submitted_at: number; claimed_by: string | null; claimed_at: number | null; claim_generation: string;
       card_id: string; source_role_id: string; names: string; summaries: string; avatar_url: string | null; zone: string; tags: string;
       length_exempt:number;fast_track_duplicate:number;approvals: number; mine: number; rating: string | null; earlier: number; review_length_total: number | null; review_worldbook_entries: number | null; review_regex_rules: number | null;
@@ -338,6 +352,7 @@ export async function listQueue(db: D1Database, memberId: string, now: number, l
     lengthExempt:!!r.length_exempt,
     id: r.id,
     kind: r.kind,
+    manualReview: manualReviewView(r),
     submittedAt: r.submitted_at,
     attempt: r.earlier + 1,
     type: submissionType({ reopen_of: r.reopen_of, kind: r.kind, previous: r.previous_status }),
@@ -370,6 +385,7 @@ export async function listQueue(db: D1Database, memberId: string, now: number, l
     flip: r.flip_of && r.flip_by ? { by: (r.flip_name ?? "").slice(0, 80), at: r.submitted_at, rejectedAt: r.flip_rejected_at, mine: r.flip_by === memberId, ...(manager ? { reason: r.flip_reason } : {}),
       ...(manager && r.flip_by !== memberId && !r.flip_by_active ? { canTakeOver: true } : {}) } : null,
   })).sort((a, b) => {
+    if (tab === "manual") return (a.manualReview?.at ?? a.submittedAt) - (b.manualReview?.at ?? b.submittedAt) || a.submittedAt - b.submittedAt;
     // 快速審前移；冷凍中、別人領著的維持原位
     const front = (q: QueueItem) => (q.fast && q.claim !== "other" && !q.hold ? 0 : 1);
     return front(a) - front(b) || a.submittedAt - b.submittedAt;
@@ -457,7 +473,7 @@ export async function hasStamped(db: D1Database, submissionId: string, memberId:
 }
 
 /** 領取。別人領著且沒逾時 → 409；自己蓋過章的不能再領。 */
-export async function claim(db: D1Database, submissionId: string, memberId: string, now: number, system = false): Promise<SubmissionRow> {
+export async function claim(db: D1Database, submissionId: string, memberId: string, now: number, system = false, managedNew = false): Promise<SubmissionRow> {
   const row = await getSubmission(db, submissionId);
   await assertReviewNotWithdrawn(db, row.id);
   if (row.status !== "pending") throw new HttpError(409, "submission already decided");
@@ -475,6 +491,8 @@ export async function claim(db: D1Database, submissionId: string, memberId: stri
   if (await db.prepare("SELECT 1 FROM review_drops WHERE submission_id=? AND restored_at IS NULL").bind(submissionId).first()) throw new HttpError(409, "review_dropped");
   const result=await db.prepare(`UPDATE review_submissions AS s SET claimed_by=?1,claimed_at=?2,claim_generation=?3,flip_by=CASE WHEN ?7 THEN ?1 ELSE flip_by END
     WHERE id=?4 AND status='pending' AND claim_generation=?5
+    ${managedNew ? `AND s.flip_of IS NULL AND s.manual_review_id IS NULL AND ${NEW_CARD("s", true)}
+      AND NOT EXISTS(SELECT 1 FROM work_review_decisions d WHERE d.submission_id=s.id)` : ""}
     AND ${NOT_WITHDRAWING}
     AND NOT EXISTS(SELECT 1 FROM review_drops d WHERE d.submission_id=s.id AND d.restored_at IS NULL)
     AND (claimed_by IS NULL OR claimed_at<=?6 OR claimed_by=?1 OR ?7)
@@ -513,7 +531,7 @@ export interface StampResult {
  * 蓋章。要先領著（沒逾時）才能蓋：蓋章是「我看完了」，沒領就沒看。
  * 通過章數夠了就上榜並把內容版本綁上；任一駁回即駁回。蓋完章就放回，讓下一個人領。
  */
-export interface DecisionInput { submissionId: string; memberId: string; verdict: "approve" | "reject"; note: string; now: number; generation?: string; reasons?: unknown; coaching?: boolean; marks?: unknown; suggestions?: unknown }
+export interface DecisionInput { submissionId: string; memberId: string; verdict: "approve" | "reject"; note: string; now: number; generation?: string; managedNew?: boolean; reasons?: unknown; coaching?: boolean; marks?: unknown; suggestions?: unknown }
 /** 兩段式定案附帶的資訊（review-two-stage.ts 組）：寫進同一筆蓋章事件，並決定快照保留多久 */
 export interface FinalizeInfo {
   source: string; aiSuggestionId: string | null; aiNoteTypes: string[]; aiNote: string; retainMs: number;
@@ -589,6 +607,11 @@ export async function stamp(
   const managed=await db.prepare('SELECT 1 FROM hosting_versions v JOIN managed_work_access p ON p.work_id=v.work_id WHERE v.submission_id IN (?,?)').bind(row.id,row.flip_of??row.id).first();
   if(managed&&await db.prepare('SELECT 1 FROM work_review_decisions WHERE submission_id=?').bind(row.id).first()){
    if(input.verdict!=='approve')throw new HttpError(409,'submission already decided');
+   if (input.managedNew) {
+     const ownDecision = await db.prepare("SELECT 1 FROM review_stamps WHERE submission_id=? AND member_id=? AND verdict='approve' AND claim_generation=?")
+       .bind(row.id, input.memberId, input.generation ?? "").first();
+     if (!ownDecision) throw new HttpError(409, "review_lane_conflict");
+   }
    await guardFlipDecision(db, row, input.memberId);
    if(!env)throw new HttpError(503,'visibility_sync_pending');
    await finalizeManagedReview(env,row.id,'stamp');
