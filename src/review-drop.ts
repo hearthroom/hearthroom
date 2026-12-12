@@ -4,6 +4,7 @@ import { reviewerRole } from './members';
 import { queueContext, reviewEventStatement, type QueueContext } from './review-v2';
 import { HttpError, pickLocale, type Localized } from './types';
 import { normalizeDecisionMarks } from '../shared/review-reasons';
+import { assertNotReviewCardAuthor } from './review-manual';
 
 /**
  * 不受理（owner 2026-11-23）：審核員零成本把一張卡移出待審佇列。不是判定：不寫理由、不通知作者、
@@ -49,17 +50,18 @@ export async function dropSubmission(db: D1Database, input: { submissionId: stri
   if (blocker === 'review_not_found') throw new HttpError(404, 'submission not found');
   if (blocker) throw new HttpError(409, blocker);
   const row = await getSubmission(db, input.submissionId);
+  if (row.manual_review_id) await assertNotReviewCardAuthor(db, row.card_id, input.memberId);
   const ctx = input.ctx ?? await queueContext(db, row.id);
   const caseId = crypto.randomUUID(), dropId = crypto.randomUUID();
   // 寫入當下再確認一次全部條件：上面的檢查與這裡之間，別人可能剛領走、冷凍或蓋完章
   const eligible = `s.id=? AND s.status='pending' AND s.reopen_of IS NULL AND s.flip_of IS NULL AND ${NOT_DROPPED('s')} AND ${NOT_WITHDRAWING}
     AND NOT EXISTS(SELECT 1 FROM review_holds h WHERE h.card_id=s.card_id)
     AND NOT EXISTS(SELECT 1 FROM work_review_decisions w WHERE w.submission_id=s.id)
-    AND (s.claimed_by IS NULL OR s.claimed_by=? OR s.claimed_at<=?)`;
+    AND (s.claimed_by IS NULL OR s.claimed_by=? OR s.claimed_at<=?) AND s.manual_review_id IS ?`;
   const result = await db.batch([
     db.prepare(`INSERT INTO review_drop_cases(id,card_id,author_member_id,fingerprint,source,opened_by,opened_at)
       SELECT ?,s.card_id,(SELECT member_id FROM hosting_versions WHERE submission_id=s.id),s.content_fingerprint,?,?,? FROM review_submissions s WHERE ${eligible}`)
-      .bind(caseId, source, input.memberId, input.now, row.id, input.memberId, input.now - CLAIM_TTL_MS),
+      .bind(caseId, source, input.memberId, input.now, row.id, input.memberId, input.now - CLAIM_TTL_MS, row.manual_review_id),
     db.prepare(`INSERT INTO review_drops(id,submission_id,case_id,source,actor_member_id,batch_id,created_at)
       SELECT ?,?,id,source,?,?,? FROM review_drop_cases WHERE id=?`)
       .bind(dropId, row.id, input.memberId, input.batchId ?? null, input.now, caseId),
@@ -82,6 +84,7 @@ export async function dropSubmission(db: D1Database, input: { submissionId: stri
 /** 復原：回到待審，保留原送審時間（排在原位）。任何審核員都能復原；沒在不受理就當成功（冪等）。 */
 export async function restoreSubmission(db: D1Database, input: { submissionId: string; memberId: string; now: number; batchId?: string | null }): Promise<{ restored: boolean }> {
   const row = await getSubmission(db, input.submissionId);
+  if (row.manual_review_id) await assertNotReviewCardAuthor(db, row.card_id, input.memberId);
   // 已經撤回、被取代的單留著的舊紀錄不算：它不在清單上，復原它不會讓任何卡回到待審
   if (row.status !== 'pending') return { restored: false };
   const drop = await db.prepare('SELECT id, case_id FROM review_drops WHERE submission_id=? AND restored_at IS NULL').bind(row.id).first<{ id: string; case_id: string }>();

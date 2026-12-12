@@ -304,6 +304,21 @@ describe("審卡 V2 佇列：新卡／更新、不受理、作者標記", () => 
     expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 
+  it("切換分頁時仍要求讀回尚未更新的徽章", async () => {
+    const previous = { items: [item("changed")], claimTtlMs: 1, counts: { new: 1, manual: 0, updates: 0, dropped: 0 } };
+    const current = { items: [], claimTtlMs: 1, counts: { new: 0, manual: 1, updates: 0, dropped: 0 } };
+    await remountQueue(previous);
+    await vi.waitFor(() => expect(host.querySelector('[data-review-row="changed"]')).not.toBeNull());
+    let finishFirst!: (value: typeof previous) => void;
+    api.fetchReviewQueue.mockReturnValueOnce(new Promise(resolve => { finishFirst = resolve; }) as any).mockResolvedValueOnce(current);
+    host.querySelector<HTMLButtonElement>("header > button")!.click();
+    await vi.waitFor(() => expect(api.fetchReviewQueue.mock.lastCall).toEqual(["tok", expect.any(String), "new", true]));
+    await router.push("/review/manual");
+    await vi.waitFor(() => expect(api.fetchReviewQueue.mock.lastCall).toEqual(["tok", expect.any(String), "manual", true]));
+    finishFirst(previous);
+    await vi.waitFor(() => expect(tabText("manual")).toBe(t("reviewV2.tabs.manual", { n: 1 })));
+  });
+
   it("/review/updates 讀的是更新那一頁；頁籤跟著標", async () => {
     api.fetchReviewQueue.mockClear();
     await remountQueue({ items: [item("u1", { kind: "re", type: "update" })], claimTtlMs: 1, counts: { new: 4, updates: 1, dropped: 0 } }, "/review/updates");
