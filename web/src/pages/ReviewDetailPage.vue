@@ -21,7 +21,7 @@ import { currentProvider } from "@/lib/provider";
 import {formatReviewLength} from "@/lib/review-length";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { ApiError, claimReview, dropReview, restoreReview, fetchReviewDetail, fetchReviewOriginality, fetchReviewQueue, type ReviewQueueItem, releaseReview, stampReview, holdReview, unholdReview, withdrawReopen, correctReviewDecision, startReviewFlip, withdrawReviewFlip, updateReviewTags, type ReviewDetail, type ReviewOriginality, type ReviewAiState, type ReviewDecisionBody, type ReviewFinalSource } from "@/lib/api";
+import { ApiError, claimReview, dropReview, restoreReview, fetchReviewDetail, fetchReviewOriginality, fetchReviewQueue, type ReviewQueueItem, releaseReview, stampReview, holdReview, unholdReview, withdrawReopen, correctReviewDecision, startReviewFlip, withdrawReviewFlip, updateReviewTags, handoverReview, returnReviewToNew, type ReviewQueueTab, type ReviewDetail, type ReviewOriginality, type ReviewAiState, type ReviewDecisionBody, type ReviewFinalSource } from "@/lib/api";
 import { confirmDialog, confirmState, settleConfirm } from '@/lib/confirm';
 import TagPicker from "@/components/editor/TagPicker.vue";
 import LookupField, { type LookupValue } from "@/components/LookupField.vue";
@@ -103,6 +103,11 @@ let autoClaimed = false;
 const done = ref("");
 const busy = ref(false);
 const note = ref("");
+const manualReview = computed(() => data.value?.manualReview ?? null);
+const handoverReason = ref("");
+const handoverDone = ref(false);
+const manualError = ref("");
+const manualConflict = ref(false);
 const correctionNote=ref('');
 const correctionOpen=ref(false);
 const correctionError=ref('');
@@ -113,7 +118,7 @@ let ownedConfirm:typeof confirmState.current=null;
 const cancelOwnedConfirm=()=>{if(ownedConfirm&&confirmState.current===ownedConfirm)settleConfirm(false);ownedConfirm=null;};
 onBeforeUnmount(()=>{active=false;cancelOwnedConfirm();});
 // 「下一張待審」在同一個頁面實例裡換卡：上一張的查重結果、標籤草稿都要清掉，不然會帶到下一張（甚至存進下一張）
-watch(id,()=>{cancelOwnedConfirm();data.value=null;note.value='';choice.value=null;reasonPicks.value=[];decisionMarks.value=[];suggestOpen.value=false;suggestPicks.value=[];coaching.value=null;dropDone.value=false;sectionChosen=false;done.value='';originality.value=null;originalityError.value='';picked.value=null;editingTags.value=false;draftTags.value=[];tagsError.value='';correctionOpen.value=false;correctionNote.value='';flipOpen.value=route.query.flip==='1';flipReason.value='';flipError.value='';flipDone.value=null;flipOperation=crypto.randomUUID();claimNote.value='';holdReason.value='';holdReasonOpen.value=false;holdError.value='';withdrawOpen.value=false;withdrawReason.value='';withdrawError.value='';changesOpened.value=false;autoClaimed=false;resetAi();finalSourceDone.value=null;decideError.value='';decideUnknown.value=false;nextItems.value=null;nextSwitched.value=null;nextError.value='';section.value='basic';void load();});
+watch(id,()=>{cancelOwnedConfirm();data.value=null;note.value='';choice.value=null;reasonPicks.value=[];decisionMarks.value=[];suggestOpen.value=false;suggestPicks.value=[];coaching.value=null;dropDone.value=false;handoverReason.value='';handoverDone.value=false;manualError.value='';manualConflict.value=false;sectionChosen=false;done.value='';originality.value=null;originalityError.value='';picked.value=null;editingTags.value=false;draftTags.value=[];tagsError.value='';correctionOpen.value=false;correctionNote.value='';flipOpen.value=route.query.flip==='1';flipReason.value='';flipError.value='';flipDone.value=null;flipOperation=crypto.randomUUID();claimNote.value='';holdReason.value='';holdReasonOpen.value=false;holdError.value='';withdrawOpen.value=false;withdrawReason.value='';withdrawError.value='';changesOpened.value=false;autoClaimed=false;resetAi();finalSourceDone.value=null;decideError.value='';decideUnknown.value=false;nextItems.value=null;nextSwitched.value=null;nextError.value='';section.value='basic';void load();});
 async function decisionConfirm(options:Parameters<typeof confirmDialog>[0]){
  const answer=confirmDialog(options);ownedConfirm=confirmState.current;
  try{return await answer;}finally{ownedConfirm=null;}
@@ -421,7 +426,7 @@ const reasonNames = (codes: string[]) => codes.map((c) => t(reasonKey(c, "name")
  * 有效字數未達標時「有效字數不足」自動勾選且不能取消（伺服器也會補上）。不受理不必先領取、不跳確認。
  * 重新審核單只有「維持通過」與「駁回（管理員，走改判、要寫說明）」，沒有理由選擇器也不能不受理。
  */
-const choice = ref<"approve" | "reject" | "drop" | null>(null);
+const choice = ref<"approve" | "reject" | "drop" | "handover" | null>(null);
 const reasonPicks = ref<string[]>([]);
 /** 審核標記（只給審核員與數據；任何決定都能標） */
 const decisionMarks = ref<string[]>([]);
@@ -449,6 +454,9 @@ const rejectReady = computed(() => reopen.value ? !!note.value.trim() : pickedRe
 /** 不受理：剛移出（結果卡）與從不受理清單點進來看（唯讀） */
 const dropDone = ref(false);
 const dropped = computed(() => !!data.value?.dropped || dropDone.value);
+const showHandover = computed(() => !!data.value && submissionType.value === "first" && !flip.value && !dropped.value && !manualReview.value);
+const canHandover = computed(() => showHandover.value && canDecide.value && !manualConflict.value);
+const reviewQueueHref = computed(() => lp(manualReview.value && !handoverDone.value ? "/review/manual" : "/review"));
 let sectionChosen = false;
 /** 快速審：作者是優質、沒有疑似量產旗標、還在待審。只是先給重點，不自動通過 */
 const fastReview = computed(() => !decided.value && !reopen.value && data.value?.authorProfile?.tier === "top" && !data.value.authorProfile.batchSuspected);
@@ -461,7 +469,8 @@ const keyChecksOpen = ref(false);
  * 改了任何一處記為「改了 AI 的建議」（modified）；AI 還沒審或沒有建議時照一般流程（human_no_ai）。
  * 只有「AI 建議駁回、定案通過」（會讓卡上架的覆寫）跳確認。AI 晚到不動審核員已填的內容，只提示可以套用。
  */
-const aiFirst = computed(() => !!data.value && data.value.submission.status === 'pending' && !reopen.value && !flip.value);
+const aiPaused = ref(false);
+const aiFirst = computed(() => !!data.value && data.value.submission.status === 'pending' && !reopen.value && !flip.value && !aiPaused.value && !manualReview.value);
 /** AI 那一邊：null＝還沒讀到 */
 const aiState = ref<ReviewAiState | null>(null);
 const aiLoadFailed = ref(false);
@@ -501,6 +510,7 @@ const noteGuard = ref<{ at: GuardAt; hits: GuardHit[]; final: boolean } | null>(
 /** 剛定案時伺服器回的來源；重新讀詳情後以我那一章的 finalSource 為準 */
 const finalSourceDone = ref<ReviewFinalSource | null>(null);
 function resetAi() {
+  aiPaused.value = false;
   aiState.value = null; aiLoadFailed.value = false; aiBusy.value = false; aiApplied.value = null; aiDismissed.value = null;
   aiInaccurate.value = false; aiMarkBusy.value = false; aiMarkError.value = ''; aiNoteTypes.value = []; aiNote.value = ''; noteGuard.value = null;
 }
@@ -585,6 +595,7 @@ async function refreshAi(manual = false) {
   try {
     const res = await fetchReviewAi(target, await token());
     if (!active || target !== id.value) return;
+    aiPaused.value = res.paused === true;
     aiState.value = aiStateOf(res.suggestions, res.current);
     // 已定案：切換鈕照伺服器記下的標；待審時是本頁還沒送出的選擇，不覆蓋
     if (aiMarkable.value) aiInaccurate.value = res.inaccurate === true;
@@ -646,8 +657,8 @@ const nextSwitched = ref<"new" | "updates" | null>(null);
 async function loadNext() {
   try {
     const tok = await token();
-    const from: "new" | "updates" = submissionType.value === "first" ? "new" : "updates";
-    const pick = async (tab: "new" | "updates") => {
+    const from: ReviewQueueTab = manualReview.value && !handoverDone.value ? "manual" : submissionType.value === "first" ? "new" : "updates";
+    const pick = async (tab: ReviewQueueTab) => {
       const q = await fetchReviewQueue(tok, String(locale.value), tab);
       // 冷凍中的卡不能決定，「下一張」不帶人過去
       const open = q.items.filter((i) => i.id !== id.value && !i.stampedByMe && !i.hold && !skipped.has(i.id));
@@ -655,7 +666,7 @@ async function loadNext() {
     };
     let items = await pick(from);
     nextSwitched.value = null;
-    if (!items.length) {
+    if (!items.length && from !== "manual" && !handoverDone.value) {
       const other = from === "new" ? "updates" : "new";
       items = await pick(other);
       if (items.length) nextSwitched.value = other;
@@ -1071,6 +1082,68 @@ async function decide(verdict: "approve" | "reject") {
 }
 
 /** 不受理：不必領取、不寫理由、不跳確認；結果卡上可以復原 */
+function manualActionError(err: unknown, fallback: string) {
+  manualConflict.value = err instanceof ApiError && err.status === 409;
+  manualError.value = err instanceof ApiError && err.code === "review_held" ? t("reviewV2.menu.held")
+    : manualConflict.value ? t("reviewV2.manual.conflict") : t(fallback);
+}
+
+async function sendHandover() {
+  const review = data.value;
+  const target = id.value;
+  const generation = review?.submission.claimGeneration;
+  const reason = handoverReason.value.trim();
+  if (busy.value || !review || !generation || !canHandover.value || !reason) return;
+  busy.value = true;
+  manualError.value = "";
+  try {
+    const result = await handoverReview(target, await token(), generation, reason);
+    if (!active || id.value !== target) return;
+    review.manualReview = result.manualReview;
+    review.submission.claimedByMe = false;
+    clearHandoverChoice();
+    handoverDone.value = true;
+    stopAiPoll();
+    void loadNext();
+    await nextTick();
+    decideSection.value?.querySelector<HTMLElement>("[data-decide-title]")?.focus({ preventScroll: true });
+  } catch (err) {
+    if (active && id.value === target) manualActionError(err, "reviewV2.handover.failed");
+  } finally { busy.value = false; }
+}
+
+function clearHandoverChoice() {
+  choice.value = null;
+  handoverReason.value = "";
+  manualConflict.value = false;
+}
+
+async function returnToNew() {
+  const target = id.value;
+  const transferId = manualReview.value?.transferId;
+  const restoring = handoverDone.value;
+  if (!transferId || busy.value || hold.value) return;
+  busy.value = true;
+  manualError.value = "";
+  manualConflict.value = false;
+  try {
+    await returnReviewToNew(target, await token(), transferId);
+    if (!active || id.value !== target) return;
+    if (!restoring) {
+      await router.push(lp("/review"));
+      return;
+    }
+    if (data.value) data.value.manualReview = null;
+    handoverDone.value = false;
+    clearHandoverChoice();
+    autoClaimed = false;
+    resetAi();
+    await load();
+  } catch (err) {
+    if (active && id.value === target) manualActionError(err, "reviewV2.toast.failed");
+  } finally { busy.value = false; }
+}
+
 async function dropCard() {
   if (busy.value || !data.value || data.value.submission.id !== id.value) return;
   const target = id.value;
@@ -1203,12 +1276,13 @@ onMounted(() => { void load(); });
       <header class="head layout__head">
         <div class="head__text">
           <p class="eyebrow">
-            <RouterLink :to="lp('/review')">{{ $t("review.eyebrow") }}</RouterLink>
+            <RouterLink :to="reviewQueueHref">{{ $t("review.eyebrow") }}</RouterLink>
             · <span data-type-label>{{ $t(submissionTypeKey(submissionType)) }}</span>
             · {{ $t("review.stamps", { n: approvals, required: data.submission.required }) }}
           </p>
           <div class="head__name">
             <h2 class="head__title display">{{ doc.roleName }}</h2>
+            <span v-if="manualReview && !handoverDone" class="chip">{{ $t("reviewV2.manual.chip") }}</span>
             <span v-if="submissionType !== 'reopen' && (data.submission.attempt ?? 1) >= 2" class="chip chip--attempt" data-attempt>{{ $t("review.attempt", { n: data.submission.attempt }) }}</span>
           </div>
           <p class="subtle">{{ doc.roleDesc }}</p>
@@ -1279,6 +1353,19 @@ onMounted(() => { void load(); });
             <p v-if="holdError" class="notice notice--error hold__error" role="alert">{{ holdError }}</p>
             <button v-if="hold.canRelease" type="button" class="btn btn--sm hold__release" :disabled="busy || holdBusy || (!hold.byMe && holdReasonOpen && !holdReason.trim())" data-unhold @click="unholdCard">{{ $t("review.action.unhold") }}</button>
           </div>
+          <div v-if="manualReview && !handoverDone && !decided" class="reopen" role="status" data-manual-notice>
+            <p class="reopen__text">{{ $t("reviewV2.manual.noticeTitle") }}</p>
+            <p class="subtle">{{ $t("reviewV2.manual.noticeBy", { name: manualReview.by || "—", datetime: dateTime(manualReview.at) }) }}</p>
+            <div class="field">
+              <p class="subtle records__title">{{ $t("reviewV2.manual.noticeReasonLabel") }}</p>
+              <p class="text reopen__reason manual__reason">{{ manualReview.reason }}</p>
+            </div>
+            <p v-if="manualError" class="notice notice--error" role="alert">{{ manualError }}</p>
+            <RouterLink v-if="manualConflict" class="btn btn--sm reopen__action" :to="reviewQueueHref">{{ $t("review.result.toQueue") }}</RouterLink>
+            <button v-else-if="claimedByMe && !dropped" type="button" class="btn btn--sm reopen__action" :disabled="busy || !!hold" data-return-to-new @click="returnToNew">
+              {{ $t("reviewV2.manual.returnAction") }}
+            </button>
+          </div>
           <!-- 重新審核：說清楚這是已發布的卡、為什麼被拿回來審；管理員在這裡撤銷 -->
           <div v-if="reopen && !decided" class="reopen" role="status" data-reopen-notice>
             <p class="reopen__text">{{ $t("review.reopen.notice") }}</p>
@@ -1302,7 +1389,7 @@ onMounted(() => { void load(); });
         </div>
         <div class="head__acts">
           <button v-if="claimedByMe" class="btn btn--sm" :disabled="busy || decided" @click="release">{{ $t("review.action.release") }}</button>
-          <button v-else-if="!stampedByMe && !dropped && !(flip && !flip.mine && !flip.canTakeOver)" class="btn btn--sm btn--primary" :disabled="busy || decided" @click="claim">{{ $t(hold ? "review.action.claimHeld" : "review.action.claim") }}</button>
+          <button v-else-if="!handoverDone && !stampedByMe && !dropped && !(flip && !flip.mine && !flip.canTakeOver)" class="btn btn--sm btn--primary" :disabled="busy || decided" @click="claim">{{ $t(hold ? "review.action.claimHeld" : "review.action.claim") }}</button>
         </div>
       </header>
 
@@ -1681,7 +1768,20 @@ onMounted(() => { void load(); });
 
       <section ref="decideSection" id="decide" class="verdict panel">
         <!-- 不受理中：剛移出的結果卡，或從不受理清單點進來的唯讀查看。復原後才能領取與決定 -->
-        <template v-if="dropped && !decided">
+        <template v-if="handoverDone && !decided">
+          <h3 class="verdict__title" tabindex="-1" data-decide-title data-handover-result>{{ $t("reviewV2.decide.resultHandover") }}</h3>
+          <p>{{ $t("reviewV2.handover.resultBody") }}</p>
+          <p v-if="manualError" class="notice notice--error" role="alert">{{ manualError }}</p>
+          <p v-if="nextError" class="notice notice--error" role="alert">{{ nextError }}</p>
+          <div class="verdict__acts">
+            <button type="button" class="btn btn--lg" :disabled="busy || manualConflict" data-undo-handover @click="returnToNew">{{ $t("reviewV2.decide.restore") }}</button>
+            <button v-if="nextItems?.length && !manualConflict" type="button" class="btn btn--primary btn--lg" :disabled="nextBusy" @click="goNext">
+              {{ $t("reviewV2.decide.next", { n: nextItems.length }) }}
+            </button>
+            <RouterLink v-else class="btn btn--primary btn--lg" :to="reviewQueueHref">{{ $t("review.result.toQueue") }}</RouterLink>
+          </div>
+        </template>
+        <template v-else-if="dropped && !decided">
           <h3 class="verdict__title" tabindex="-1" data-decide-title data-dropped-card>{{ dropDone ? $t("reviewV2.decide.resultDropped") : $t("reviewV2.dropped.title") }}</h3>
           <p v-if="!dropDone" class="notice" role="status">{{ $t("reviewV2.dropped.readonly") }}</p>
           <p v-if="decideError" class="notice notice--error" role="alert">{{ decideError }}</p>
@@ -1780,7 +1880,7 @@ onMounted(() => { void load(); });
           <p v-if="nextItems && !nextItems.length" class="subtle">{{ $t("review.result.queueEmpty") }}</p>
           <p v-else-if="nextSwitched" class="subtle" data-next-switched>{{ $t(nextSwitched === "new" ? "reviewV2.decide.nextSwitchedToNew" : "reviewV2.decide.nextSwitchedToUpdates") }}</p>
           <div class="verdict__acts">
-            <RouterLink class="btn btn--lg" :to="lp('/review')">{{ $t("review.result.toQueue") }}</RouterLink>
+            <RouterLink class="btn btn--lg" :to="reviewQueueHref">{{ $t("review.result.toQueue") }}</RouterLink>
             <button v-if="nextItems && nextItems.length" type="button" class="btn btn--primary btn--lg" :disabled="nextBusy" @click="goNext">{{ $t("review.result.next", { n: nextItems.length }) }}</button>
           </div>
         </template>
@@ -1826,7 +1926,7 @@ onMounted(() => { void load(); });
             <p class="subtle">{{ $t("review.flipApprove.withdrawHint") }}</p>
           </div>
           <!-- 有 AI 的建議時預選那一項並標「AI 建議」，否則三個選項都不預選；重新審核單沒有「不受理」，駁回限管理員 -->
-          <div class="choices" role="radiogroup" :aria-label="$t('reviewV2.decide.title')" data-decide-choices>
+          <div class="choices" :class="{ 'choices--handover': showHandover }" role="radiogroup" :aria-label="$t('reviewV2.decide.title')" data-decide-choices>
             <label class="choice" :class="{ 'choice--on': choice === 'approve', 'choice--off': approveBlocked || !claimedByMe || !!hold }">
               <input v-model="choice" type="radio" name="decide" value="approve" :disabled="busy || !claimedByMe || !!hold || approveBlocked" />
               <span class="choice__name">{{ $t(reopen ? "review.action.keep" : "reviewV2.decide.approve") }}<span v-if="aiFirst && aiVerdict === 'approve'" class="chip choice__ai" data-ai-option>{{ $t("reviewAi.first.optionChip") }}</span></span>
@@ -1841,6 +1941,11 @@ onMounted(() => { void load(); });
               <input v-model="choice" type="radio" name="decide" value="drop" :disabled="busy || !!hold" />
               <span class="choice__name">{{ $t("reviewV2.decide.drop") }}</span>
               <span class="choice__hint">{{ hold ? $t("reviewV2.menu.held") : $t("reviewV2.decide.dropHint") }}</span>
+            </label>
+            <label v-if="showHandover" class="choice" :class="{ 'choice--on': choice === 'handover', 'choice--off': !canHandover }">
+              <input v-model="choice" type="radio" name="decide" value="handover" :disabled="busy || !canHandover" data-choose-handover />
+              <span class="choice__name">{{ $t("reviewV2.decide.handover") }}</span>
+              <span class="choice__hint">{{ $t(hold ? "reviewV2.menu.held" : !claimedByMe ? "reviewV2.decide.claimFirst" : "reviewV2.decide.handoverHint") }}</span>
             </label>
           </div>
 
@@ -1885,8 +1990,29 @@ onMounted(() => { void load(); });
             <p>{{ $t("reviewV2.decide.dropLine3") }}</p>
           </div>
 
-          <!-- 審核標記：只給審核員與數據，作者看不到；三種決定都能標 -->
-          <fieldset v-if="choice" class="decision-marks" data-decision-marks>
+          <template v-else-if="choice === 'handover'">
+            <div class="field">
+              <div class="note-label-row">
+                <label for="handover-reason">{{ $t("reviewV2.handover.reasonLabel") }}</label>
+                <ReviewVisibility who="reviewers" />
+              </div>
+              <textarea id="handover-reason" v-model="handoverReason" autocomplete="off" class="input" rows="3"
+                :maxlength="NOTE_MAX" :placeholder="$t('reviewV2.handover.reasonPlaceholder')" required :disabled="busy || !!hold || manualConflict"
+                @focus="noteFocused = true" @blur="noteFocused = false" />
+              <p class="subtle note-count">{{ $t("reviewAi.two.authorNote.count", { n: handoverReason.length, max: NOTE_MAX }) }}</p>
+            </div>
+            <div class="drop-info">
+              <p>{{ $t("reviewV2.handover.line1") }}</p>
+              <p>{{ $t("reviewV2.handover.line2") }}</p>
+              <p>{{ $t("reviewV2.handover.line3") }}</p>
+            </div>
+            <p v-if="manualError" class="notice notice--error" role="alert">
+              {{ manualError }} <RouterLink v-if="manualConflict" :to="reviewQueueHref">{{ $t("review.result.toQueue") }}</RouterLink>
+            </p>
+          </template>
+
+          <!-- 審核標記：只給審核員與數據，作者看不到 -->
+          <fieldset v-if="choice && choice !== 'handover'" class="decision-marks" data-decision-marks>
             <legend class="decision-marks__title">{{ $t("reviewV2.decide.marksTitle") }}</legend>
             <label v-for="m in REVIEW_DECISION_MARKS" :key="m" class="decision-marks__item">
               <input v-model="decisionMarks" type="checkbox" :value="m" :disabled="busy" :data-decision-mark="m" />
@@ -1912,6 +2038,10 @@ onMounted(() => { void load(); });
             </template>
             <template v-else>
               <button v-if="choice === 'reject'" class="btn btn--danger btn--lg verdict__btn" :disabled="busy || decided || !claimedByMe || !!hold || !rejectReady" data-submit-reject :data-source="decideSource" @click="decide('reject')">{{ busy ? $t("review.decide.submitting") : $t(decideSource === 'ai' ? "reviewAi.first.submitAi.reject" : "reviewAi.first.submit.reject") }}</button>
+              <button v-else-if="choice === 'handover'" type="button" class="btn btn--primary btn--lg verdict__btn"
+                :disabled="busy || !canHandover || !handoverReason.trim()" :aria-busy="busy" data-submit-handover @click="sendHandover">
+                {{ $t(busy ? "reviewV2.handover.sending" : "reviewV2.handover.action") }}
+              </button>
               <button v-else-if="choice === 'drop'" class="btn btn--primary btn--lg verdict__btn" :disabled="busy || !!hold" data-submit-drop @click="dropCard">{{ busy ? $t("review.decide.submitting") : $t("reviewV2.decide.dropAction") }}</button>
               <button v-else class="btn btn--primary btn--lg verdict__btn" :disabled="busy || decided || !claimedByMe || !!hold || approveBlocked || alternateApprovalBlocked || choice !== 'approve'" :aria-describedby="alternateApprovalBlocked ? 'alternate-approval-blocked' : approveBlocked || !length ? 'approve-blocked' : undefined" data-submit-approve :data-source="choice === 'approve' ? decideSource : undefined" @click="decide('approve')">{{ busy ? $t("review.decide.submitting") : $t(choice === 'approve' && decideSource === 'ai' ? "reviewAi.first.submitAi.approve" : "reviewAi.first.submit.approve") }}</button>
             </template>
@@ -2081,6 +2211,10 @@ onMounted(() => { void load(); });
 .reasons { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-bottom: var(--s-2); }
 /* 決定三選項：手機直排、桌機三欄；選中用 accent 淡底，不用實心（實心留給主按鈕） */
 .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: var(--s-2); min-width: 0; }
+.verdict { container-type: inline-size; }
+.choices--handover { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.manual__reason { white-space: pre-wrap; overflow-wrap: anywhere; }
+@container (width < 760px) { .choices--handover { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) { .choices { grid-template-columns: minmax(0, 1fr); } }
 .choice { min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--s-2); row-gap: 2px; align-items: center; padding: var(--s-3); min-height: var(--h-lg); border: 1px solid var(--border); border-radius: var(--r-md); cursor: pointer; }
 .choice input { grid-row: span 2; width: 18px; height: 18px; margin: 0; }

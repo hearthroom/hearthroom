@@ -30,6 +30,7 @@ const api = vi.hoisted(() => ({
   fetchReviewMe: vi.fn(async () => ({ reviewer: true })),
   dropReview: vi.fn(async () => ({ caseId: "k1" })),
   restoreReview: vi.fn(async () => ({ restored: true })),
+  returnReviewToNew: vi.fn(async () => ({ lane: "new" })),
   markReviewAuthor: vi.fn(),
   fetchReviewGroup: vi.fn(async () => ({ scope: "device", items: [] })),
   dropReviewBatch: vi.fn(),
@@ -256,6 +257,7 @@ describe("審卡 V2 佇列：新卡／更新、不受理、作者標記", () => 
     router = createRouter({ history: createMemoryHistory(), routes: [
       { path: "/review", component: ReviewQueuePage },
       { path: "/review/updates", component: ReviewQueuePage, meta: { reviewTab: "updates" } },
+      { path: "/review/manual", component: ReviewQueuePage, meta: { reviewTab: "manual" } },
       { path: "/:pathMatch(.*)*", component: { template: "<p />" } },
     ] });
     await router.push(path);
@@ -263,6 +265,24 @@ describe("審卡 V2 佇列：新卡／更新、不受理、作者標記", () => 
     app.mount(host);
   }
   const tabText = (id: string) => host.querySelector(`[data-review-tab="${id}"]`)?.textContent?.trim();
+
+  it("人工審核列出轉入理由，退回後讀回新張數", async () => {
+    await remountQueue({
+      items: [item("m1", { manualReview: { transferId: "move-1", by: "Reviewer", at: Date.now(), reason: "請補看分級。" } })],
+      claimTtlMs: 1, counts: { new: 2, manual: 1, updates: 0, dropped: 0 },
+    }, "/review/manual");
+    await vi.waitFor(() => expect(host.querySelector('[data-review-row="m1"]')).not.toBeNull());
+    expect(api.fetchReviewQueue).toHaveBeenCalledWith("tok", expect.any(String), "manual");
+    expect(tabText("manual")).toBe(t("reviewV2.tabs.manual", { n: 1 }));
+    expect(host.querySelector('[data-manual-reason]')?.textContent).toContain("請補看分級。");
+    api.fetchReviewQueue.mockResolvedValueOnce({ items: [], claimTtlMs: 1, counts: { new: 3, manual: 0, updates: 0, dropped: 0 } } as any);
+    host.querySelector<HTMLButtonElement>('[data-row-menu]')!.click();
+    await vi.waitFor(() => expect(host.querySelector('[data-menu-return]')).not.toBeNull());
+    host.querySelector<HTMLButtonElement>('[data-menu-return]')!.click();
+    await vi.waitFor(() => expect(api.returnReviewToNew).toHaveBeenCalledWith("m1", "tok", "move-1"));
+    await vi.waitFor(() => expect(tabText("manual")).toBe(t("reviewV2.tabs.manual", { n: 0 })));
+    expect(host.querySelector('[data-review-row="m1"]')).toBeNull();
+  });
 
   it("/review/updates 讀的是更新那一頁；頁籤跟著標", async () => {
     api.fetchReviewQueue.mockClear();
