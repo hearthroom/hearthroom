@@ -16,7 +16,7 @@ import { stageAvailable } from "@stage-site";
  * 領取與開始審是同一顆按鈕（2026-11-02 體檢 R1）：以前領取不導頁、「查看」又隨時可按，
  * 太早點就撞進「請先領取」。現在只有領成功才進詳情；領取送出中這一列的按鈕都不能按。
  */
-import { computed, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { ApiError, claimReview, dropReview, fetchReviewQueue, releaseReview, restoreReview, returnReviewToNew, unholdReview, type ReviewBatchGroup, type ReviewQueueCounts, type ReviewQueueItem, type ReviewQueueTab } from "@/lib/api";
@@ -92,16 +92,18 @@ const others = computed(() => items.value.filter((i) => i.claim !== "mine"));
 let loadSequence = 0;
 async function load(refreshCounts = false) {
   const sequence = ++loadSequence;
-  const fresh = reviewerStore.consumeQueueCountsRefresh() || refreshCounts;
+  if (refreshCounts) reviewerStore.invalidateQueueCounts();
+  const revision = reviewerStore.queueCountsRevision;
   error.value = "";
   loading.value = !items.value.length;
   try {
     const token = await session.accessToken();
     if (!token) throw new Error(t("auth.expired"));
-    const result = fresh
+    const result = revision
       ? await fetchReviewQueue(token, String(locale.value), tab.value, true)
       : await fetchReviewQueue(token, String(locale.value), tab.value);
     if (sequence !== loadSequence) return;
+    if (result.counts) reviewerStore.acceptQueueCounts(revision);
     items.value = result.items;
     counts.value = result.counts ?? null;
     batchGroups.value = result.batchGroups ?? [];
@@ -245,6 +247,7 @@ function refreshQueue() {
   void load(true);
 }
 watch(tab, () => { items.value = []; returnConflict.value = false; void load(); });
+onBeforeUnmount(() => { loadSequence++; });
 
 onMounted(() => {
   document.title = pageTitle(t("review.title"));

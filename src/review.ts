@@ -24,7 +24,7 @@ import { submissionType, type SubmissionType } from "./review-author";
 import { normalizeRejectReasons, queueContext, reviewEventStatement } from "./review-v2";
 import { REVIEW_REASON_VERSION, REVIEW_REASONS, isReviewReason, normalizeDecisionMarks, parseReviewReasons } from "../shared/review-reasons";
 import { NOT_DROPPED } from "./review-drop";
-import { MANUAL_AUDIT_FIELDS, MANUAL_AUDIT_JOIN, manualReviewView, type ManualReviewRow, type ManualReviewView } from "./review-manual";
+import { MANUAL_AUDIT_FIELDS, MANUAL_AUDIT_JOIN, assertNotReviewCardAuthor, canSeeManualReview, manualReviewView, type ManualReviewRow, type ManualReviewView } from "./review-manual";
 import { applyBatchMarks, authorProfiles, deviceSignals, type AuthorTier } from "./review-profile";
 
 /**
@@ -323,6 +323,7 @@ export async function listQueue(db: D1Database, memberId: string, now: number, l
        LEFT JOIN review_submission_devices sd ON sd.submission_id = s.id LEFT JOIN review_submission_features f ON f.submission_id = s.id
        LEFT JOIN review_submission_diffs dd ON dd.submission_id = s.id ${MANUAL_AUDIT_JOIN}
        WHERE s.status = 'pending' AND ${NOT_WITHDRAWING} AND ${NOT_DROPPED("s")} ${tab ? filters[tab] : ""} ${managedFilter}
+       ${tab === "manual" || !tab ? `AND (s.manual_review_id IS NULL OR (${canSeeManualReview("s", "?1")}))` : ""}
        ORDER BY ${tab === "manual" ? "mh.created_at, s.submitted_at" : "s.submitted_at"} ASC LIMIT 200`,
     )
     .bind(memberId)
@@ -407,6 +408,7 @@ export async function holdOf(db: D1Database, cardId: string | number, memberId: 
  */
 export async function hold(db: D1Database, input: { submissionId: string; memberId: string; now: number; generation?: string }): Promise<HoldView> {
   const row = await getSubmission(db, input.submissionId);
+  if (row.manual_review_id) await assertNotReviewCardAuthor(db, row.card_id, input.memberId);
   if (row.status !== "pending") throw new HttpError(409, "submission already decided");
   // 託管作品：審核決定已經記下、只差同步完成，等同定案
   if (await db.prepare("SELECT 1 FROM work_review_decisions WHERE submission_id = ?").bind(row.id).first()) throw new HttpError(409, "submission already decided");
@@ -476,6 +478,7 @@ export async function hasStamped(db: D1Database, submissionId: string, memberId:
 export async function claim(db: D1Database, submissionId: string, memberId: string, now: number, system = false, managedNew = false): Promise<SubmissionRow> {
   const row = await getSubmission(db, submissionId);
   await assertReviewNotWithdrawn(db, row.id);
+  if (row.manual_review_id) await assertNotReviewCardAuthor(db, row.card_id, memberId);
   if (row.status !== "pending") throw new HttpError(409, "submission already decided");
   if (await hasStamped(db, submissionId, memberId)) throw new HttpError(409, "you already reviewed this submission");
   // 改判單由有改判資格的發起人領。發起人失去資格時，由現任管理員接手。
@@ -490,7 +493,7 @@ export async function claim(db: D1Database, submissionId: string, memberId: stri
   // 不受理中的單不在佇列裡：要審就先復原
   if (await db.prepare("SELECT 1 FROM review_drops WHERE submission_id=? AND restored_at IS NULL").bind(submissionId).first()) throw new HttpError(409, "review_dropped");
   const result=await db.prepare(`UPDATE review_submissions AS s SET claimed_by=?1,claimed_at=?2,claim_generation=?3,flip_by=CASE WHEN ?7 THEN ?1 ELSE flip_by END
-    WHERE id=?4 AND status='pending' AND claim_generation=?5
+    WHERE id=?4 AND status='pending' AND claim_generation=?5 AND manual_review_id IS ?10
     ${managedNew ? `AND s.flip_of IS NULL AND s.manual_review_id IS NULL AND ${NEW_CARD("s", true)}
       AND NOT EXISTS(SELECT 1 FROM work_review_decisions d WHERE d.submission_id=s.id)` : ""}
     AND ${NOT_WITHDRAWING}
@@ -501,7 +504,7 @@ export async function claim(db: D1Database, submissionId: string, memberId: stri
       OR (?7 AND flip_by=?8 AND NOT ${flipInitiatorEligible("s", "?8")} AND ${flipReviewAgeAllowed("s", "?1")}
         AND EXISTS (SELECT 1 FROM reviewers r WHERE r.member_id=?1 AND r.role IN ('manager','owner') AND r.revoked_at IS NULL)))
     AND NOT EXISTS(SELECT 1 FROM review_stamps WHERE submission_id=?4 AND member_id=?1) RETURNING *`)
-    .bind(memberId,now,crypto.randomUUID(),submissionId,row.claim_generation,now-CLAIM_TTL_MS,takeOver?1:0,row.flip_by??null,Number(system)).first<SubmissionRow>();
+    .bind(memberId,now,crypto.randomUUID(),submissionId,row.claim_generation,now-CLAIM_TTL_MS,takeOver?1:0,row.flip_by??null,Number(system),row.manual_review_id).first<SubmissionRow>();
   if(!result){
     await assertReviewNotWithdrawn(db, row.id);
     if (!system && (await getSubmission(db, row.id)).rating === "R" && (await memberNsfw(db, memberId)).ageVerifiedAt === null) {
@@ -603,6 +606,7 @@ export async function stamp(
 ): Promise<StampResult> {
   const row = await getSubmission(db, input.submissionId);
   await assertReviewNotWithdrawn(db, row.id);
+  if (row.manual_review_id) await assertNotReviewCardAuthor(db, row.card_id, input.memberId);
   // 改判單待審時版本列還在原本那張駁回單上（0152），核准時才轉過來
   const managed=await db.prepare('SELECT 1 FROM hosting_versions v JOIN managed_work_access p ON p.work_id=v.work_id WHERE v.submission_id IN (?,?)').bind(row.id,row.flip_of??row.id).first();
   if(managed&&await db.prepare('SELECT 1 FROM work_review_decisions WHERE submission_id=?').bind(row.id).first()){
