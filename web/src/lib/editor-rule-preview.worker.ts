@@ -33,9 +33,13 @@ self.addEventListener("message", ({ data: work }: MessageEvent<PreviewWork>) => 
       } catch { /* Keep counting the other rules when a rule is invalid. */ }
     }
   }
-  // Applying the entire sequence preserves chained matches and media replacements.
-  // The preview can still stall on intermediate text that the individual probes never saw.
+  // Run the whole sequence so later rules see earlier replacements. The Stage
+  // checkpoint also covers rules that become slow only on intermediate text.
   report({ kind: "compose" });
-  done(work.render ? applyTavernRules(text, rules, options).html : text, hits, text);
+  const execution = {
+    skipped: () => false,
+    begin: ({ key }: { key: string }) => begin(Number(key.slice("card:".length))),
+  };
+  done(work.render ? applyTavernRules(text, rules, { ...options, execution }).html : text, hits, text);
 });
 report({ kind: "ready" });
