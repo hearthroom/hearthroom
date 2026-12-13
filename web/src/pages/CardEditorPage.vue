@@ -501,6 +501,7 @@ const openingMode = computed<OpeningMode>({
 });
 const savedOpening = ref<OpeningMode>("greeting");
 const regexWarnings = computed(() => can("regex") ? ruleSetWarnings(regexSet.value) : []);
+const openingRuleTimeouts = ref<string[]>([]);
 const regexSaveIssues = ref<ReturnType<typeof validateRuleSet>>([]);
 
 const saveLabel = computed(() => {
@@ -2865,7 +2866,7 @@ async function exportCard(format: "png" | "json") {
                          :saved-mode="savedOpening" :page-available="can('regex')" :rules="regexSet.rules"
                          :card-format="regexSet.format" :role-name="draft.roleName" :welcome-max="limits.roleWelcome"
                          :missing="lacks('opening')" :max-bytes="openingPageMaxBytes()" :file-control="can('regex') ? openingFile : undefined"
-                         @edit-rules="goto('display')" />
+                         @edit-rules="goto('display')" @rule-timeouts="openingRuleTimeouts = $event" />
         </section>
 
         <!-- 世界書 -->
@@ -3148,7 +3149,7 @@ async function exportCard(format: "png" | "json") {
       </Teleport>
     </template>
 
-    <RegexRulesEditor v-if="regexOpen" v-model="regexSet" @close="regexOpen = false" />
+    <RegexRulesEditor v-if="regexOpen" v-model="regexSet" :opening-timeouts="openingRuleTimeouts" @close="regexOpen = false" />
   </div>
 </template>
 

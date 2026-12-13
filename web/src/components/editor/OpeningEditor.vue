@@ -14,12 +14,13 @@
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { applyTavernRules } from "stage-canvas/rule-engine-core";
 import { scopeCardHtml } from "stage-canvas/style-scope";
 import { openingSrcdoc } from "stage-common/opening-page";
 import FieldText from "@/components/editor/FieldText.vue";
 import ListEditor from "@/components/editor/ListEditor.vue";
 import type { OpeningMode, RegexRule } from "@/lib/regex-rules";
+import { runEditorRulePreview } from "@/lib/editor-rule-preview";
+import { track } from "@/lib/track";
 import type { OpeningFileControl } from "@/lib/opening-file";
 import {
   formatPageSize, OPENING_PAGE_EDIT_MAX_BYTES, OPENING_PAGE_FILENAME, OPENING_PAGE_INLINE_BYTES,
@@ -56,6 +57,7 @@ const emit = defineEmits<{
   "update:prologue": [string[]];
   "update:openingPage": [string];
   "edit-rules": [];
+  "rule-timeouts": [string[]];
 }>();
 const { t, locale } = useI18n();
 
@@ -214,36 +216,34 @@ const aiRules = computed(() => props.rules.filter((r) => r.enabled && (!r.target
 const format = computed(() => (props.cardFormat === "tavern" || props.cardFormat === "fengyue" ? props.cardFormat : "mmd"));
 
 /**
- * 規則可能很多、開場白可能很長：打字時不要每個字都整份重算。停手 300ms 再算，
- * 算出「套到幾條」與預覽要的 HTML。規則寫錯（regex 編不起來）算不出來時當作沒套到。
+ * 停手後在 Worker 裡計算命中和預覽。重打、切頁或停用規則時立即收掉舊工作。
  */
 const ruleHits = ref(0);
+const ruleWarning = ref("");
 const playerHtml = ref("");
-let timer: ReturnType<typeof setTimeout> | undefined;
-function recompute() {
-  const text = props.welcome;
-  const macros = { char: props.roleName.trim() || undefined };
-  let hits = 0;
-  if (text.trim()) {
-    for (const rule of aiRules.value) {
-      try {
-        if (applyTavernRules(text, [rule], { macros, messageRole: "ai" }).html !== text) hits++;
-      } catch { /* 寫壞的規則畫布也會跳過 */ }
-    }
-  }
-  ruleHits.value = hits;
-  if (welcomeTab.value !== "player") return;
-  try {
-    playerHtml.value = scopeCardHtml(applyTavernRules(text, aiRules.value, { macros, messageRole: "ai" }).html, format.value);
-  } catch {
-    playerHtml.value = text;
-  }
-}
-watch(() => [props.welcome, props.rules, props.roleName, welcomeTab.value], () => {
-  clearTimeout(timer);
-  timer = setTimeout(recompute, 300);
+watch(() => [props.mode, props.welcome, aiRules.value, props.roleName, format.value, welcomeTab.value], (_current, _previous, onCleanup) => {
+  const controller = new AbortController();
+  ruleWarning.value = "";
+  emit("rule-timeouts", []);
+  if (props.mode !== "greeting") return;
+  const timer = setTimeout(async () => {
+    const text = props.welcome;
+    const render = welcomeTab.value === "player";
+    const rules = aiRules.value;
+    const result = (rules.length || render) && text.trim()
+      ? await runEditorRulePreview({ kind: "opening", text, rules, char: props.roleName.trim() || undefined, render }, {
+        signal: controller.signal,
+        onTimeout: () => track("error", { detail: "display_rule_timeout", ok: false }),
+      })
+      : { html: text, hits: 0, timedOutIds: [], incomplete: false };
+    if (!result || controller.signal.aborted) return;
+    ruleHits.value = result.hits;
+    emit("rule-timeouts", result.timedOutIds);
+    ruleWarning.value = result.incomplete ? "regex.warning.previewIncomplete" : result.timedOutIds.length ? "regex.warning.executionTimeout" : "";
+    if (render) playerHtml.value = scopeCardHtml(result.html, format.value);
+  }, 300);
+  onCleanup(() => { clearTimeout(timer); controller.abort(); });
 }, { immediate: true, deep: true });
-onBeforeUnmount(() => clearTimeout(timer));
 
 /**
  * 預覽框：無同源、可跑腳本（跟畫布對作者 HTML 的信任一樣）。純文字的開場白保留換行；
@@ -317,7 +317,7 @@ const pageDoc = computed(() => openingSrcdoc(props.openingPage));
           <p v-else class="subtle">{{ $t("editor.opening.player.empty") }}</p>
         </div>
         <p class="subtle opening__rules" data-opening-rule-hint>
-          {{ ruleHits ? $t("editor.opening.rules.hit", { n: ruleHits }) : $t("editor.opening.rules.none") }}
+          {{ ruleWarning ? $t(ruleWarning) : ruleHits ? $t("editor.opening.rules.hit", { n: ruleHits }) : $t("editor.opening.rules.none") }}
           <button type="button" class="link opening__link" @click="emit('edit-rules')">{{ $t("editor.opening.rules.edit") }}</button>
         </p>
       </div>

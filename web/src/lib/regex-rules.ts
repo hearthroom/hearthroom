@@ -15,6 +15,7 @@
 
 export type RegexMessageTarget = "ai" | "user" | "system";
 export const MESSAGE_TARGETS: RegexMessageTarget[] = ["ai", "user", "system"];
+export const REGEX_PREVIEW_MAX_CHARS = 1_048_576;
 
 /** Missing targets preserves legacy all-message behavior; [] selects no messages. */
 export const ruleTargets = (rule: Pick<RegexRule, "targets">): RegexMessageTarget[] => rule.targets ?? MESSAGE_TARGETS;
@@ -210,10 +211,11 @@ function replaceAllLiteral(text: string, needle: string, replacement: string): s
 }
 
 /** 依序套用啟用中的規則。壞規則跳過——一條寫錯不該讓整則回覆變空白。 */
-export function applyRules(text: string, rules: RegexRule[], target?: RegexMessageTarget): string {
+export function applyRules(text: string, rules: RegexRule[], target?: RegexMessageTarget, onRule?: (index: number) => void): string {
   let out = text;
-  for (const rule of rules) {
+  for (const [index, rule] of rules.entries()) {
     if (!rule.enabled || !rule.find || (target && !ruleTargets(rule).includes(target))) continue;
+    onRule?.(index);
     const parsed = parseFind(rule.find);
     if (parsed instanceof Error) continue;
     out = typeof parsed === "string" ? replaceAllLiteral(out, parsed, rule.replace) : out.replace(parsed, rule.replace);

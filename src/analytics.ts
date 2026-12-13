@@ -207,7 +207,7 @@ export const BEACON_EVENTS = new Set([
 /** beacon 事件的 detail 小分类。同样白名单，避免自由字串进 blob。 */
 export const BEACON_DETAILS = new Set([
   "share_web", "share_clipboard", "share_manual", "share_abort",
-  "api_error", "js_error", "unhandled_rejection",
+  "api_error", "js_error", "unhandled_rejection", "display_rule_timeout",
   "oauth_denied", "oauth_state", "oauth_state_after_session", "oauth_exchange", "oauth_other",
   "comment_root", "comment_reply", "like_on", "like_off",
   // 外观分两类，实际选了哪一个放 subject——不然每加一套主题都要回来改白名单，忘了就静默变空

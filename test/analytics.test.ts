@@ -209,6 +209,13 @@ describe("beacon 端點", () => {
     expect(seen("share_context").map((e) => [e.detail, e.subject])).toEqual([["delivered", "r-1"], ["invalid", "r-1"], ["disabled", "r-1"]]);
   });
 
+  it("counts a display-rule timeout with a fixed detail and no subject", async () => {
+    await post([{ event: "error", detail: "display_rule_timeout", ok: false }]);
+    expect(seen("error")).toEqual([expect.objectContaining({
+      detail: "display_rule_timeout", route: "", subject: "", outcome: "error", client: "beacon",
+    })]);
+  });
+
   it("只收畫布草稿復原的固定原因，不寫入任意路徑或識別碼", async () => {
     await post([
       { event: "chat_draft_restored", from: "play", detail: "ticket_unauthorized", route: "/private", subject: "player-id", locale: "raw-value" },

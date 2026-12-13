@@ -4065,6 +4065,8 @@
   "mascot.pet.offHintGuest": "You can bring Suki back from Preferences in the three-line menu at the top of the page.",
   "regex.warning.largeNotice": "These rules have large replacements that may slow down play; consider splitting each into smaller rules. This warning does not prevent saving.",
   "regex.warning.largeReplacement": "Large replacement",
+  "regex.warning.executionTimeout": "A display rule took too long and was skipped.",
+  "regex.warning.previewIncomplete": "The preview didn’t finish. You can still edit or turn off display rules.",
   "import.mmd.dockAtLimit": "The rule limit has been reached, so automatic side spacing keeps its current setting; remove rules from the source file and import again to turn it off by default.",
   "spendBoard.title": "Kindred Spirits",
   "spendBoard.view": "View rankings",
