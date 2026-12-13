@@ -38,3 +38,4 @@ self.addEventListener("message", ({ data: work }: MessageEvent<PreviewWork>) => 
   report({ kind: "compose" });
   done(work.render ? applyTavernRules(text, rules, options).html : text, hits, text);
 });
+report({ kind: "ready" });

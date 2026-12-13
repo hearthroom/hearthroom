@@ -11,6 +11,7 @@ export type PreviewRequest = PreviewInput & (
 );
 export type PreviewWork = PreviewRequest & { skip: number[] };
 export type PreviewMessage =
+  | { kind: "ready" }
   | { kind: "rule"; index: number }
   | { kind: "compose" }
   | { kind: "done"; html: string; hits: number; incomplete?: boolean };
@@ -36,6 +37,7 @@ interface PreviewOptions {
   onTimeout?: () => void;
 }
 
+const WORKER_READY_MS = 3_000;
 const RULE_IDLE_MS = 1_250;
 const PREVIEW_MAX_MS = 6_000;
 
@@ -78,7 +80,7 @@ export function runEditorRulePreview(request: PreviewRequest, options: PreviewOp
       try {
         current = createWorker();
         worker = current;
-        const arm = () => {
+        const arm = (delay = RULE_IDLE_MS) => {
           clearTimeout(idle);
           idle = setTimeout(() => {
             if (active === undefined || skipped.has(active)) { finishFallback(); return; }
@@ -87,10 +89,14 @@ export function runEditorRulePreview(request: PreviewRequest, options: PreviewOp
             onTimeout?.();
             active = undefined;
             start();
-          }, RULE_IDLE_MS);
+          }, delay);
         };
         current.onmessage = ({ data }) => {
           if (worker !== current || finished) return;
+          if (data.kind === "ready") {
+            if (active === undefined) arm();
+            return;
+          }
           if (data.kind === "done") {
             finish({ html: data.html, hits: data.hits, timedOutIds: ids(), incomplete: data.incomplete === true });
             return;
@@ -102,11 +108,11 @@ export function runEditorRulePreview(request: PreviewRequest, options: PreviewOp
           if (worker === current) finishFallback();
         };
         // Props can hold Vue proxies. The worker protocol carries only a detached snapshot.
+        arm(WORKER_READY_MS);
         current.postMessage({ ...request, rules: request.rules.map(rule => ({
           ...rule,
           ...(rule.targets ? { targets: [...rule.targets] } : {}),
         })), skip: [...skipped] });
-        arm();
       } catch {
         finishFallback();
       }
