@@ -348,7 +348,7 @@ describe("預設編輯器：匯入確認（QA N04）", () => {
 describe("位置略有調整（上游自動調到最近的穩定位置，owner 2026-10-30）", () => {
   const relocatedCompat = (): Compatibility => ({ ...compat(), entries: [
     ...compat().entries.filter((e) => e.identifier !== "turn" && e.identifier !== "script").map((e) =>
-      e.identifier === "clear" ? { ...e, reasonCodes: ["preferred_reply_language_before_history"] } : e),
+      e.identifier === "clear" ? { ...e, reasonCodes: ["preferred_reply_language_before_history", "response_preferences_before_history"] } : e),
     { identifier: "turn", enabled: true, frameworkOwned: false, targetSlot: "S", uiStatus: "relocated", reasonCodes: ["dynamic_after_history"], availableAdaptationIds: [], inertSettings: [] },
     { identifier: "script", enabled: true, frameworkOwned: false, targetSlot: "P", uiStatus: "relocated", reasonCodes: ["relocated_before_history"], availableAdaptationIds: [], inertSettings: [] },
   ] });
@@ -368,6 +368,7 @@ describe("位置略有調整（上游自動調到最近的穩定位置，owner 2
     expect(report).toContain(t("preset.reason.entry.dynamic_after_history"));
     expect(report).toContain(t("preset.reason.entry.relocated_before_history"));
     expect(report).toContain(t("preset.reason.entry.preferred_reply_language_before_history"));
+    expect(report).toContain(t("preset.reason.entry.response_preferences_before_history"));
     // 沒有被排除、不用按確認調整：可以直接存
     expect(mocks.selection).not.toHaveBeenCalled();
     expect($("[data-testid=import-accept]")).toBeNull();

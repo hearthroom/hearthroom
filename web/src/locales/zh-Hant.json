@@ -4440,6 +4440,7 @@
   "preset.reason.entry.relocated_before_history": "這條在酒館插在較早的對話記錄裡；{site}放在對話記錄之前，內容照常使用。",
   "preset.reason.entry.dynamic_after_history": "這條用到玩家這一輪的輸入；{site}放在對話記錄之後，內容照常使用。",
   "preset.reason.entry.preferred_reply_language_before_history": "這條會隨玩家的介面語言變動，建議改放到「對話記錄之後」。留在這裡仍會照常使用。",
+  "preset.reason.entry.response_preferences_before_history": "這條會隨玩家的回覆偏好變動，建議改放到「對話記錄之後」。留在這裡仍會照常使用。",
   "preset.toolReply.label": "用工具回覆",
   "preset.toolReply.playerToggle.label": "允許玩家在對話中自行開關",
   "preset.toolReply.playerToggle.hint": "預設開關狀態仍由上方「用工具回覆」決定；可在對話紀錄之後的條目放入 {slot}。",

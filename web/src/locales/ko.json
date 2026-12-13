@@ -4440,6 +4440,7 @@
   "preset.reason.entry.relocated_before_history": "SillyTavern에서는 이전 대화 기록 안에 들어가는 항목입니다. {site}에서는 대화 기록 앞에 두고 그대로 사용합니다.",
   "preset.reason.entry.dynamic_after_history": "이번 턴에 플레이어가 입력한 내용을 쓰므로 {site}에서는 대화 기록 뒤에 두고 그대로 사용합니다.",
   "preset.reason.entry.preferred_reply_language_before_history": "이 항목은 플레이어의 표시 언어에 따라 달라져요. '대화 기록 뒤'로 옮기는 편이 좋지만, 여기에 두어도 평소처럼 작동해요.",
+  "preset.reason.entry.response_preferences_before_history": "이 항목은 플레이어의 답변 설정에 따라 달라져요. '대화 기록 뒤'에 두는 편이 좋지만, 여기서도 작동해요.",
   "preset.toolReply.label": "도구로 답장",
   "preset.toolReply.playerToggle.label": "대화 중 플레이어의 직접 켜기/끄기 허용",
   "preset.toolReply.playerToggle.hint": "기본 상태는 위의 '도구로 답장' 설정을 따르며, 대화 기록 뒤의 항목에 {slot}을 넣을 수 있습니다.",
