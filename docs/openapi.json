@@ -39286,7 +39286,9 @@
                 "move_to_suffix",
                 "relocated_after_history",
                 "relocated_before_history",
-                "dynamic_after_history"
+                "dynamic_after_history",
+                "preferred_reply_language_before_history",
+                "response_preferences_before_history"
               ],
               "type": "string"
             },
