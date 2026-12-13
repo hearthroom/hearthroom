@@ -10,6 +10,18 @@ const request: PreviewRequest = { kind: "test", text: "start", rules };
 afterEach(() => vi.useRealTimers());
 
 describe("editor rule isolation", () => {
+  it("starts the execution deadline after the cold worker has loaded", async () => {
+    vi.useFakeTimers();
+    const worker = new FakeWorker();
+    const pending = runEditorRulePreview(request, { createWorker: () => worker });
+    await vi.advanceTimersByTimeAsync(1_700);
+    expect(worker.terminate).not.toHaveBeenCalled();
+    worker.message({ kind: "ready" });
+    worker.message({ kind: "rule", index: 1 });
+    worker.message({ kind: "done", html: "saved", hits: 0 });
+    await expect(pending).resolves.toMatchObject({ html: "saved", incomplete: false });
+  });
+
   it("terminates a stalled rule, retries with that index skipped, and keeps good output", async () => {
     vi.useFakeTimers();
     const workers: FakeWorker[] = [];
