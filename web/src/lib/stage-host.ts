@@ -276,6 +276,7 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
     };
     const host = stage.browserHost({
       ...(!deps.guest && !deps.reviewId ? { observeMissingReplyBody: trackMissingReplyBody } : {}),
+      observeDisplayRuleTimeout: () => track("error", { detail: "display_rule_timeout", ok: false }),
       ...(provider === DEFAULT_PROVIDER && !deps.guest && !deps.reviewId ? { chatDeviceToken: deviceToken } : {}),
       ...(provider === DEFAULT_PROVIDER && !deps.guest && !deps.reviewId && deps.workshopAllowed
         ? { workshopWindow: {
