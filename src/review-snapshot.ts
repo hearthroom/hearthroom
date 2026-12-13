@@ -1,6 +1,8 @@
 import { reviewLength } from './review-length';
 import { cardQualityLength } from '../shared/card-quality-length';
 import type { CardQualityLength } from '../shared/card-quality';
+import { JSONParser } from '@streamparser/json';
+import { streamJson } from './stream-json';
 /**
  * 審核讀取：本站自己的事，不靠供應商的分享介面。
  *
@@ -36,7 +38,16 @@ const list = (v: unknown): string[] => {
 async function sha256(value: unknown): Promise<string> {
   const bytes = new TextEncoder().encode(typeof value === "string" ? value : JSON.stringify(value));
   const digest = await crypto.subtle.digest("SHA-256", bytes);
-  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return digestHex(digest);
+}
+
+const digestHex = (digest: ArrayBuffer): string =>
+  [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+
+async function hashSealedJson(value: unknown): Promise<string> {
+  const sink = new crypto.DigestStream("SHA-256");
+  const [digest] = await Promise.all([sink.digest, streamJson(value).pipeTo(sink)]);
+  return digestHex(digest);
 }
 
 /**
@@ -53,11 +64,23 @@ export async function publicHash(role: UpstreamRole): Promise<string> {
 
 /** 中日韓一字一 token，其餘四個字元一 token。只是給審核人看的量級，不是計費。 */
 export function estimateTokens(s: string): number {
+  return estimateTokenParts([s]);
+}
+
+function estimateTokenParts(parts: Iterable<string>): number {
   let cjk = 0;
   let other = 0;
-  for (const ch of s) {
-    if (/[぀-ヿ㐀-鿿가-힯]/.test(ch)) cjk++;
-    else other++;
+  let trailingHighSurrogate = false;
+  for (const part of parts) {
+    if (!part.length) continue;
+    const first = part.charCodeAt(0);
+    if (trailingHighSurrogate && first >= 0xdc00 && first <= 0xdfff) other--;
+    for (const ch of part) {
+      if (/[぀-ヿ㐀-鿿가-힯]/.test(ch)) cjk++;
+      else other++;
+    }
+    const last = part.charCodeAt(part.length - 1);
+    trailingHighSurrogate = last >= 0xd800 && last <= 0xdbff;
   }
   return cjk + Math.ceil(other / 4);
 }
@@ -114,7 +137,34 @@ export async function readForReview(env: Env, bearer: string, roleId: string, pr
  * 完整設定不存在本站：它可能很大（幾百條世界書加作者版面），本站資料庫單列只有 2 MB。
  */
 export async function readSealedForReview(env: Env, roleId: string, provider: ProviderId): Promise<ReviewSettings> {
-  return projectForReview(await sealedReviewCall(env, roleId, provider), roleId);
+  return projectForReview(await sealedReviewCall(env, roleId, provider), roleId, false, hashSealedJson);
+}
+
+async function readSealedResponses(body: ReadableStream<Uint8Array> | null) {
+  if (!body) throw new HttpError(502, "sealed revision read failed");
+  const parser = new JSONParser({ paths: ["$.responses"], keepStack: false, stringBufferSize: 64 * 1024 });
+  let responses: Record<string, Record<string, unknown>> | undefined;
+  parser.onValue = ({ value }) => {
+    if (value && typeof value === "object" && !Array.isArray(value)) {
+      responses = value as Record<string, Record<string, unknown>>;
+    }
+  };
+  const reader = body.getReader();
+  try {
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) break;
+      parser.write(next.value);
+    }
+    if (!parser.isEnded) parser.end();
+  } catch {
+    await reader.cancel().catch(() => undefined);
+    throw new HttpError(502, "sealed revision read failed");
+  } finally {
+    reader.releaseLock();
+  }
+  if (!responses) throw new HttpError(502, "sealed revision read failed");
+  return responses;
 }
 
 async function sealedReviewCall(env: Env, roleId: string, provider: ProviderId, timeout = 30_000): Promise<TransferCall> {
@@ -126,10 +176,10 @@ async function sealedReviewCall(env: Env, roleId: string, provider: ProviderId, 
   }).catch(() => { throw new HttpError(502, "sealed revision read failed"); });
   if (res.status === 404) throw new HttpError(404, "settings not found");
   if (!res.ok) throw new HttpError(502, `sealed revision read failed with ${res.status}`);
-  const { responses } = (await res.json()) as { responses?: Record<string, Record<string, any>> };
+  const responses = await readSealedResponses(res.body);
   return async (path) => {
-    const hit = responses?.[path];
-    if (!hit) throw new HttpError(404, "settings not found");
+    const hit = Object.hasOwn(responses, path) ? responses[path] : null;
+    if (!hit || typeof hit !== "object" || Array.isArray(hit)) throw new HttpError(404, "settings not found");
     return hit;
   };
 }
@@ -175,7 +225,7 @@ async function readReviewInputs(call: TransferCall, roleId: string) {
   return { detail: r, greetings, books, asset };
 }
 
-async function projectForReview(call: TransferCall, roleId: string, includeQuality = false): Promise<ReviewSettings> {
+async function projectForReview(call: TransferCall, roleId: string, includeQuality = false, hash = sha256): Promise<ReviewSettings> {
   const { detail: r, greetings, books: rawBooks, asset: rawAsset } = await readReviewInputs(call, roleId);
   const document = {
     roleName: text(r.roleName), userName: text(r.userName), roleDesc: text(r.roleDesc),
@@ -215,17 +265,17 @@ async function projectForReview(call: TransferCall, roleId: string, includeQuali
     personaChars: persona.length,
     worldbookEntryCount: entries.length, worldbookEnabledCount: enabled.length, worldbookConstantCount: constant.length,
     worldbookChars: chars(enabled), worldbookConstantChars: chars(constant),
-    estimatedConstantTokens: estimateTokens(persona + constant.map((e) => e.content).join("")),
-    estimatedMaxTokens: estimateTokens(persona + enabled.map((e) => e.content).join("")),
+    estimatedConstantTokens: estimateTokenParts([persona, ...constant.map((e) => e.content)]),
+    estimatedMaxTokens: estimateTokenParts([persona, ...enabled.map((e) => e.content)]),
   };
 
   const parts = {
-    card: await sha256(document),
-    welcome: await sha256(greetings),
-    worldbook: books.length ? await sha256(books) : "",
-    authorAsset: await sha256(authorAsset),
+    card: await hash(document),
+    welcome: await hash(greetings),
+    worldbook: books.length ? await hash(books) : "",
+    authorAsset: await hash(authorAsset),
   };
-  const hashes = { ...parts, content: `sha256:${await sha256(parts)}` };
+  const hashes = { ...parts, content: `sha256:${await hash(parts)}` };
   const settings = {
     document, greetings,
     // 審核頁一次看一本；綁了多本的全部放在 worldbooks。

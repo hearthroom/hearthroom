@@ -32,6 +32,7 @@
   },
   "dependencies": {
     "@block65/webcrypto-web-push": "^2.0.0",
+    "@streamparser/json": "0.0.26",
     "entities": "^7.0.1",
     "hono": "^4.13.5",
     "jose": "^6.2.10",

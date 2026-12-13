@@ -2,6 +2,8 @@ import { SELF, env } from 'cloudflare:test';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { enrollWorkAccess, workPolicyGateway } from '../src/work-policy';
 import { opsMetrics } from '../src/ops-metrics';
+import { readSealedForReview } from '../src/review-snapshot';
+import { upstream } from '../src/upstream';
 import { legacyPolicyFixture, restoreLegacyPolicyFixture } from './work-policy-fixture';
 import { bearer, identities, makeReviewer, ratingBody, resetDb, restoreUpstream, reviewOff, reviewOn, reviewUpstream, rolesOnMainSite } from './helpers';
 
@@ -43,6 +45,87 @@ async function liveCardWithUpdate(opts: { adultUpdate?: boolean } = {}) {
 }
 
 const get = (path: string, token = 'reviewer') => SELF.fetch(`https://c.test/v1/review${path}`, { headers: bearer(token) });
+
+it('大型封存更新單以分段回應提供完整審核詳情', async () => {
+  const { update } = await liveCardWithUpdate();
+  expect((await post(`/v1/review/${update}/claim`, 'reviewer')).status).toBe(200);
+  const revision = (await env.DB.prepare('SELECT source_role_id FROM review_submissions WHERE id=?')
+    .bind(update).first<{ source_role_id: string }>())!.source_role_id;
+  vi.spyOn(upstream, 'readSealedForReview').mockImplementation((bindings, roleId, provider) =>
+    readSealedForReview({ ...bindings, HOSTING_SERVICE_KEY: 'synthetic-review-key' }, roleId, provider));
+
+  const encode = new TextEncoder();
+  const replace = '合成規則🙂'.repeat(10_000);
+  const bookId = 'synthetic-book';
+  const fixed = {
+    [`/role/detail?roleId=${revision}`]: { roleName: '合成大卡', roleDetailDesc: '合成設定', roleTag: ['Roleplay'] },
+    [`/worldbook/bindings?roleId=${revision}`]: { bindings: [{ worldbookId: bookId }] },
+    [`/worldbook/detail?worldbookId=${bookId}`]: { name: '合成世界書' },
+    [`/worldbook/entry/list?worldbookId=${bookId}`]: {
+      entries: Array.from({ length: 380 }, (_, index) => ({ name: `entry-${index}`, content: '合成詞條', keywords: ['fixture'] })),
+    },
+  };
+  function* sealedBody() {
+    yield `{"responses":${JSON.stringify(fixed).slice(0, -1)},${JSON.stringify(`/role/author-asset?roleId=${revision}`)}:{"rules":[`;
+    for (let index = 0; index < 182; index++) {
+      if (index) yield ',';
+      yield JSON.stringify({ id: String(index), find: 'fixture', replace });
+    }
+    yield '],"mountLayer":"over"}}}';
+  }
+  const fetchBefore = globalThis.fetch;
+  let sealedReads = 0;
+  vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    if (!String(input).endsWith(`/hosting/revisions/${revision}/review`)) return fetchBefore(input, init);
+    sealedReads++;
+    const pieces = sealedBody();
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        const piece = pieces.next();
+        if (piece.done) controller.close();
+        else controller.enqueue(encode.encode(piece.value));
+      },
+    });
+    const response = new Response(stream, { headers: { 'Content-Type': 'application/json' } });
+    // A complete body read is the production memory failure mode. Exercise a
+    // real 29 MB stream without letting the old path kill the test isolate.
+    vi.spyOn(response, 'json').mockRejectedValue(new RangeError('synthetic full-body memory limit'));
+    return response;
+  });
+  const outsider = await get(`/${update}/detail`, 'outsider');
+  expect(outsider.status).toBe(403);
+  expect(sealedReads).toBe(0);
+  const response = await get(`/${update}/detail`);
+  expect(response.status).toBe(200);
+  expect(response.headers.get('Content-Type')).toContain('application/json');
+  expect(response.headers.get('Cache-Control')).toBe('private, no-store');
+
+  const decoder = new TextDecoder();
+  const reader = response.body!.getReader();
+  let bytes = 0;
+  let largestChunk = 0;
+  let suffix = '';
+  let replacementCount = 0;
+  const pattern = '"find":"fixture"';
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    largestChunk = Math.max(largestChunk, value.byteLength);
+    const chunk = suffix + decoder.decode(value, { stream: true });
+    replacementCount += chunk.split(pattern).length - 1;
+    // Retain only a partial prefix that might complete in the next chunk.
+    suffix = '';
+    for (let i = pattern.length - 1; i > 0; i--) {
+      if (chunk.endsWith(pattern.slice(0, i))) { suffix = pattern.slice(0, i); break; }
+    }
+  }
+  expect(sealedReads).toBe(1);
+  expect(bytes).toBeGreaterThan(50_000_000);
+  expect(largestChunk).toBeLessThan(1024 * 1024);
+  expect(replacementCount).toBe(364);
+  expect(await opsMetrics(env.DB)).toContain('hearthroom_review_detail_load_total{operation="sealed",outcome="success"} 1\n');
+}, 60_000);
 
 it('一般作者無法存取，新卡可轉人工、重試、領取、駁回，兩個分頁張數一致', async () => {
   const id = await submit();

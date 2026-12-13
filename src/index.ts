@@ -147,6 +147,7 @@ import {
 import { authorCards, reviewAuthor, submissionType } from "./review-author";
 import { alternateCoverSelected, approvedAlternateCover, isAdult, setCardFeatured, toDiscoveryCard } from "./cards";
 import { loadSnapshot, type PublicReopenSnapshot } from "./review-snapshot";
+import { streamJson } from "./stream-json";
 import { purgeRetainedSnapshots, retainedUntil } from "./review";
 import { originalityReport } from "./originality";
 import { dropBatch, dropSubmission, groupItems, groupSubmissionIds, isDropped, listDropped, restoreBatch, restoreSubmission, type DroppedFilter, type GroupScope } from "./review-drop";
@@ -3019,7 +3020,17 @@ app.get("/v1/review/:id/detail", async (c) => {
   }
   // 本站只留了查重原文：完整設定向 Harbor 讀作者送審的那一版。定案後只在保留期內讀（owner 2026-11-24：
   // 審核員要能回頭複核與仲裁；7 天，與 AI 不一致未仲裁最長 14 天），過期只給公開資料
-  if (detail?.slim) detail = s.status === 'pending' || retainUntil ? await upstream.readSealedForReview(c.env, s.source_role_id, s.provider as ProviderId).catch((e) => { if (s.status === 'pending') throw e; return null; }) : null;
+  const useSealed = Boolean(detail?.slim);
+  if (useSealed) {
+    try {
+      detail = await upstream.readSealedForReview(c.env, s.source_role_id, s.provider as ProviderId);
+    } catch (error) {
+      await bumpOp(c.env.DB, "review_detail_load", "sealed", "error");
+      if (s.status === "pending") throw error;
+      detail = null;
+    }
+    if (detail) await bumpOp(c.env.DB, "review_detail_load", "sealed", "success");
+  }
   if (!detail && s.status !== 'pending') {
     // 定案時快照已刪（本站不留私有設定）：回頭看的審核人只拿得到社群登記的公開資料。
     const row = await getCard(c.env.DB, String(s.card_id));
@@ -3080,56 +3091,55 @@ app.get("/v1/review/:id/detail", async (c) => {
     .bind(s.id)
     .all<{ verdict: string; note: string; created_at: number; member_id: string }>();
   note(c, { event: "review_detail", subject: s.source_role_id, detail: s.kind });
-  return c.json(
-    {
-      submission: {
-        id: s.id, kind: s.kind, status: s.status, contentHash: s.content_hash, submittedAt: s.submitted_at, decidedAt: s.decided_at,
-        // 作者問卷：級別、情節名稱、每題答案。審核人對照內容看是不是他說的那樣；問卷上線前送的單是 null
-        lengthExempt:await reviewLengthExemptForCard(c.env.DB,s.card_id),
-        rating: s.rating, ratingDescriptors: s.rating_descriptors ? JSON.parse(s.rating_descriptors) : [], ratingAnswers: s.rating_answers ? JSON.parse(s.rating_answers) : null,
-        claimedByMe: s.claimed_by === member.id, stampedByMe, claimGeneration:s.claim_generation, required: STAMPS_REQUIRED[s.kind],
-        hold: s.status === 'pending' ? await holdOf(c.env.DB, s.card_id, member.id) : null,
-        // 重新審核：發起理由只給審核員看
-        ...(s.reopen_of ? { reopen: true, reopenSource: publicReopen ? "public" : "sealed", reopenReason: s.reopen_reason } : {}),
-        // 同一張卡第幾次送審、上一次的結果與說明：審核人不必靠記憶認出「被退後重送」的卡
-        ...history,
-        type: submissionType({ reopen_of: s.reopen_of, kind: s.kind, previous: history.previous?.status ?? null }),
-        // mine：哪一章是我蓋的（結果卡顯示「你的決定」）；不帶審核員身分
-        // AI 快速通道（系統身分）蓋的章標出來源，審核員與管理員才認得出那一章不是人蓋的
-        stamps: stamps.results.map((st) => ({ verdict: st.verdict, note: st.note, at: st.created_at, mine: st.member_id === member.id,
-          ...(st.member_id === member.id && myFinalSource ? { finalSource: myFinalSource } : st.member_id === FAST_TRACK_ACTOR ? { finalSource: FAST_TRACK_SOURCE } : {}) })),
-        correction:await c.env.DB.prepare("SELECT note,created_at AS at,state,operation_id AS operationId,public_state AS publicState,actor_member_id=? AS canResume FROM review_corrections WHERE submission_id=? ORDER BY rowid DESC LIMIT 1").bind(member.id,s.id).first(),
-        ...(await correctionEligibility(c.env.DB,s.id,member.id,Date.now())),
-        // 駁回改判為通過：這張是改判單就帶改判說明；是駁回單就帶能不能改判、作者有沒有改稿重送
-        ...(await flipDetail(c.env.DB, s, member.id)),
-      },
-      ratingCorrection,
-      manualReview: s.status === "pending" && s.manual_review_id ? await activeManualReview(c.env.DB, s.id, member.id) : null,
-      fastTrackDuplicate: await reviewDuplicateDetail(c, s, member.id, s.status === "pending" || !!retainUntil),
-      // 審核人可能改過這一版的標籤（見 /v1/review/:id/tags）：審核頁看的是過審時會上榜的那一份
-      card: { id: String(s.card_id), roleId: s.source_role_id, ...(s.reopen_of ? await reopenMetadataView(c.env.DB, s) : await versionMeta(c.env.DB, s.id)),
-        ...((s.status === 'pending' || retainUntil) && await reviewAlternateCoverKey(c.env.DB,s) ? { hasAlternateCover:true } : {}),
-      },
-      coverMark: {
-        ...coverState(await readCoverFlags(c.env.DB,s.card_id),reviewCoverOf(detail.document)),
-        canMark: !droppedNow && await canMarkReviewCover(c.env.DB,s,member.id),
-      },
-      // 原作者：供應商帳號名稱、數字帳號 ID、本站代號與卡數。只有審核頁給，作者端與玩家端不變
-      author: await reviewAuthor(c.env.DB, s.card_id),
-      // 審卡 V2：作者標記與依據（只給審核員）、不受理狀態、送審特徵（快速審的重點檢查用）、駁回理由
-      authorProfile: s.status === "pending" ? await reviewAuthorProfile(c.env.DB, s.id, Date.now()) : null,
-      dropped: droppedNow,
-      features: await c.env.DB.prepare("SELECT features, after_drop AS afterDrop FROM review_submission_features WHERE submission_id=?").bind(s.id).first<{ features: string; afterDrop: number }>()
-        .then((f) => (f ? { ...(JSON.parse(f.features) as Record<string, unknown>), afterDrop: !!f.afterDrop } : null)),
-      rejectReasons: s.status === "rejected" ? parseReviewReasons(s.reject_reasons) : [],
-      // 定案後的保留期（到期時間）；過期或讀不到時 null，頁面顯示「內容已過保留期」
-      retainUntil,
-      rejectCoaching: s.status === "rejected" ? !!s.reject_coaching : false,
-      detail,
+  const body = {
+    submission: {
+      id: s.id, kind: s.kind, status: s.status, contentHash: s.content_hash, submittedAt: s.submitted_at, decidedAt: s.decided_at,
+      // 作者問卷：級別、情節名稱、每題答案。審核人對照內容看是不是他說的那樣；問卷上線前送的單是 null
+      lengthExempt:await reviewLengthExemptForCard(c.env.DB,s.card_id),
+      rating: s.rating, ratingDescriptors: s.rating_descriptors ? JSON.parse(s.rating_descriptors) : [], ratingAnswers: s.rating_answers ? JSON.parse(s.rating_answers) : null,
+      claimedByMe: s.claimed_by === member.id, stampedByMe, claimGeneration:s.claim_generation, required: STAMPS_REQUIRED[s.kind],
+      hold: s.status === 'pending' ? await holdOf(c.env.DB, s.card_id, member.id) : null,
+      // 重新審核：發起理由只給審核員看
+      ...(s.reopen_of ? { reopen: true, reopenSource: publicReopen ? "public" : "sealed", reopenReason: s.reopen_reason } : {}),
+      // 同一張卡第幾次送審、上一次的結果與說明：審核人不必靠記憶認出「被退後重送」的卡
+      ...history,
+      type: submissionType({ reopen_of: s.reopen_of, kind: s.kind, previous: history.previous?.status ?? null }),
+      // mine：哪一章是我蓋的（結果卡顯示「你的決定」）；不帶審核員身分
+      // AI 快速通道（系統身分）蓋的章標出來源，審核員與管理員才認得出那一章不是人蓋的
+      stamps: stamps.results.map((st) => ({ verdict: st.verdict, note: st.note, at: st.created_at, mine: st.member_id === member.id,
+        ...(st.member_id === member.id && myFinalSource ? { finalSource: myFinalSource } : st.member_id === FAST_TRACK_ACTOR ? { finalSource: FAST_TRACK_SOURCE } : {}) })),
+      correction:await c.env.DB.prepare("SELECT note,created_at AS at,state,operation_id AS operationId,public_state AS publicState,actor_member_id=? AS canResume FROM review_corrections WHERE submission_id=? ORDER BY rowid DESC LIMIT 1").bind(member.id,s.id).first(),
+      ...(await correctionEligibility(c.env.DB,s.id,member.id,Date.now())),
+      // 駁回改判為通過：這張是改判單就帶改判說明；是駁回單就帶能不能改判、作者有沒有改稿重送
+      ...(await flipDetail(c.env.DB, s, member.id)),
     },
-    200,
-    { "Cache-Control": "private, no-store" },
-  );
+    ratingCorrection,
+    manualReview: s.status === "pending" && s.manual_review_id ? await activeManualReview(c.env.DB, s.id, member.id) : null,
+    fastTrackDuplicate: await reviewDuplicateDetail(c, s, member.id, s.status === "pending" || !!retainUntil),
+    // 審核人可能改過這一版的標籤（見 /v1/review/:id/tags）：審核頁看的是過審時會上榜的那一份
+    card: { id: String(s.card_id), roleId: s.source_role_id, ...(s.reopen_of ? await reopenMetadataView(c.env.DB, s) : await versionMeta(c.env.DB, s.id)),
+      ...((s.status === 'pending' || retainUntil) && await reviewAlternateCoverKey(c.env.DB,s) ? { hasAlternateCover:true } : {}),
+    },
+    coverMark: {
+      ...coverState(await readCoverFlags(c.env.DB,s.card_id),reviewCoverOf(detail.document)),
+      canMark: !droppedNow && await canMarkReviewCover(c.env.DB,s,member.id),
+    },
+    // 原作者：供應商帳號名稱、數字帳號 ID、本站代號與卡數。只有審核頁給，作者端與玩家端不變
+    author: await reviewAuthor(c.env.DB, s.card_id),
+    // 審卡 V2：作者標記與依據（只給審核員）、不受理狀態、送審特徵（快速審的重點檢查用）、駁回理由
+    authorProfile: s.status === "pending" ? await reviewAuthorProfile(c.env.DB, s.id, Date.now()) : null,
+    dropped: droppedNow,
+    features: await c.env.DB.prepare("SELECT features, after_drop AS afterDrop FROM review_submission_features WHERE submission_id=?").bind(s.id).first<{ features: string; afterDrop: number }>()
+      .then((f) => (f ? { ...(JSON.parse(f.features) as Record<string, unknown>), afterDrop: !!f.afterDrop } : null)),
+    rejectReasons: s.status === "rejected" ? parseReviewReasons(s.reject_reasons) : [],
+    // 定案後的保留期（到期時間）；過期或讀不到時 null，頁面顯示「內容已過保留期」
+    retainUntil,
+    rejectCoaching: s.status === "rejected" ? !!s.reject_coaching : false,
+    detail,
+  };
+  const headers = { "Cache-Control": "private, no-store" };
+  if (useSealed) return c.body(streamJson(body), 200, { ...headers, "Content-Type": "application/json; charset=UTF-8" });
+  return c.json(body, 200, headers);
 });
 
 /**

@@ -118,6 +118,54 @@ describe("送審時讀整份設定", () => {
     });
   });
 
+  it("分段讀取與作者端產生相同的內容指紋及審核投影", async () => {
+    const revisionId = "rev-stream";
+    const replacement = "x".repeat(32767) + "🙂 雙引號 \"、反斜線 \\、換行\n";
+    const detail = { ...own, roleDetailDesc: "合成設定\ud83d", customInstructions: "\ude42" };
+    const bindings = { bindings: [{ worldbookId: "wb-1" }] };
+    const book = { name: "測試世界書", description: "設定" };
+    const entries = { entries: [{ name: "條目", content: "條目🙂", keywords: ["測試"] }] };
+    const asset = { rules: [{ find: "fixture", replace: replacement, trimStrings: ["\n"] }] };
+    provider({
+      "/open/v1/role/detail": detail,
+      "/open/v1/worldbook/bindings": bindings,
+      "/open/v1/worldbook/detail": book,
+      "/open/v1/worldbook/entry/list": entries,
+      "/open/v1/role/author-asset": asset,
+    });
+    const draft = await readForReview(env, "test-author", revisionId, "arkolink");
+
+    const bytes = new TextEncoder().encode(JSON.stringify({ responses: {
+      [`/role/detail?roleId=${revisionId}`]: detail,
+      [`/worldbook/bindings?roleId=${revisionId}`]: bindings,
+      "/worldbook/detail?worldbookId=wb-1": book,
+      "/worldbook/entry/list?worldbookId=wb-1": entries,
+      [`/role/author-asset?roleId=${revisionId}`]: asset,
+    } }));
+    vi.stubGlobal("fetch", async () => {
+      let offset = 0;
+      return new Response(new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (offset >= bytes.length) {
+            controller.close();
+            return;
+          }
+          controller.enqueue(bytes.subarray(offset, offset + 67));
+          offset += 67;
+        },
+      }));
+    });
+
+    const sealed = await readSealedForReview({ ...env, HOSTING_SERVICE_KEY: "k" }, revisionId, "arkolink");
+    expect(sealed).toEqual(draft);
+  });
+
+  it("封存回應尚未完整結束時回 502", async () => {
+    vi.stubGlobal("fetch", async () => new Response('{"responses":{}'));
+    await expect(readSealedForReview({ ...env, HOSTING_SERVICE_KEY: "k" }, "rev-broken", "arkolink"))
+      .rejects.toMatchObject({ status: 502, message: "sealed revision read failed" });
+  });
+
   it("keeps the sealed opening's truncation marker out of the content fingerprint", async () => {
     async function read(truncated: boolean) {
       provider({
