@@ -3,7 +3,7 @@ import {createExecutionContext,env,waitOnExecutionContext} from 'cloudflare:test
 import {afterEach,beforeEach,expect,it,vi} from 'vitest';
 import worker,{iconCache} from '../src/index';
 import {getCard,upsertCard} from '../src/cards';
-import {identitiesFor,makeMember,recordD1,resetDb,restoreUpstream,role,testHandle} from './helpers';
+import {identitiesFor,makeMember,makeReviewer,recordD1,resetDb,restoreUpstream,role,testHandle} from './helpers';
 import {upstream} from '../src/upstream';
 import {ADULT_CONSENT_VERSION} from '../shared/adult-consent';
 import {signShortcutKey} from '../src/shortcut';
@@ -14,7 +14,7 @@ import {HttpError,type Env} from '../src/types';
 import {authorLine} from '../src/head';
 import {verifiedListKey,writeBoardCache} from '../src/board-cache';
 import {BOOKMARK_COOKIE} from '../src/d1-session';
-import {proveScheduledPublicCatalog} from '../src/work-read';
+import {provePublicAggregates,proveScheduledPublicCatalog} from '../src/work-read';
 import {readScheduledAggregateProof,refreshScheduledAggregateProof} from '../src/scheduled-aggregate-proof';
 
 beforeEach(async () => { await resetDb(); vi.spyOn(scoreGateway, 'read').mockResolvedValue({ eligible: true, turns: 6, credits: '0', requiredTurns: 6, paidTurns: 3, requiredCredits: '500' }); });
@@ -1314,3 +1314,72 @@ it.each(['headers','body'] as const)('enforces the real three-second deadline du
  const metrics=await opsMetrics(env.DB);for(const attempt of ['initial','retry'])expect(metrics).toContain(`hearthroom_visibility_provider_failures_total{attempt="${attempt}",outcome="timeout"} 1`);
  expect(metrics).toContain('hearthroom_visibility_provider_retries_total{operation="public_batch",outcome="exhausted"} 1');
 },15000);
+
+it('removes a reviewer-hidden card from aggregate proof before Provider withdraws it', async () => {
+ const {source} = await managedFixture();
+ const remaining = await managedFixture();
+ const card = Number((await getCard(env.DB,source))!.id);
+ const remainingCard = Number((await getCard(env.DB,remaining.source))!.id);
+ await makeReviewer(22);
+ identitiesFor({arkolink:{reviewer:22}});
+ const {network} = providerFixture('public');
+ const batch = network.getMockImplementation()!;
+ const seen: string[] = [];
+ let hidden = false;
+ const hiddenAt = Date.now();
+ network.mockImplementation(async (input,init) => {
+  const payload = JSON.parse(String(init?.body));
+  if (String(input).endsWith('/reviewer-deletion')) {
+   hidden = payload.action === 'hide';
+   if (hidden) {
+    expect(await env.DB.prepare('SELECT public_blocked FROM cards WHERE id=?').bind(card).first()).toEqual({public_blocked:1});
+    await provePublicAggregates({...env,HOSTING_SERVICE_KEY:'fixture-issuer'});
+   }
+   return Response.json({sourceRoleId:source,removalId:payload.removalId,operationId:payload.operationId,
+    state:hidden?'hidden':'restored',hiddenAt,expiresAt:hiddenAt+30*86400000});
+  }
+  const checked = (payload.items as {sourceRoleId:string}[]).map(row=>row.sourceRoleId);
+  seen.push(...checked);
+  if (hidden && checked.includes(source)) return Response.json({items:[]});
+  return batch(input,init);
+ });
+ const read = async (host:string) => {
+  const search = await request(`https://${host}.test/v1/cards?q=Stale`);
+  expect(search.status).toBe(200);
+  const body = await search.json<{items:{id:number}[]}>();
+  expect((await request(`https://${host}.test/v1/tags/counts`)).status).toBe(200);
+  expect((await request(`https://${host}.test/v1/cards?sort=hot`)).status).toBe(200);
+  return body.items.map(item=>Number(item.id));
+ };
+ const action = (name:string,reason?:string) => request(`/v1/review/cards/${card}/${name}`,'reviewer',{
+  method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({operationId:crypto.randomUUID(),reason}),
+ });
+ expect(await read('deletion-before')).toEqual(expect.arrayContaining([card,remainingCard]));
+ seen.length=0;
+ const removal=await action('delete','Synthetic aggregate proof');
+ expect(removal.status,await removal.clone().text()).toBe(200);
+ expect(await read('deletion-after')).toEqual([remainingCard]);
+ expect(seen).toContain(remaining.source);
+ expect(seen).not.toContain(source);
+ expect((await action('restore')).status).toBe(200);
+ expect(await read('deletion-restored')).toEqual(expect.arrayContaining([card,remainingCard]));
+});
+
+it.each(['https://sukisuki.ai/en/play/', 'https://play.sukisuki.ai/'])(
+ 'serves only the private resume shell for a reviewer-hidden card on %s', async base => {
+  const {source} = await managedFixture();
+  const card = (await getCard(env.DB, source))!.id;
+  await env.DB.prepare('UPDATE cards SET public_blocked=1 WHERE id=?').bind(card).run();
+  const {network} = providerFixture('public');
+  const url = base + card;
+  const headers = {Accept:'text/html,application/xhtml+xml'};
+  const resumed = await request(url + '?resume=' + crypto.randomUUID(), undefined, {headers});
+  expect(resumed.status).toBe(200);
+  expect(resumed.headers.get('Content-Type')).toContain('text/html');
+  expect(resumed.headers.get('Cache-Control')).toBe('private, no-store');
+  expect(resumed.headers.get('X-Robots-Tag')).toContain('noindex');
+  expect(await resumed.text()).not.toContain('Stale managed work');
+  expect(network).not.toHaveBeenCalled();
+  expect((await request(url, undefined, {headers})).status).toBe(404);
+  expect((await request('/v1/cards/'+card)).status).toBe(404);
+ });

@@ -1,3 +1,4 @@
+import { NOT_REVIEWER_DELETED } from "./reviewer-card-visibility";
 import { cardForReopen, currentReopenVersion, PUBLIC_REOPEN_SOURCE, reopenApprovalMetadata } from "./review-reopen-metadata";
 export { PUBLIC_REOPEN_SOURCE } from "./review-reopen-metadata";
 import {effectiveCover,type CoverFlags} from "./cover-sensitive";
@@ -250,12 +251,15 @@ const holdView = (h: { hold_by: string | null; hold_at: number | null; hold_name
     : { holder: (h.hold_name ?? "").slice(0, 80), at: h.hold_at, byMe: h.hold_by === memberId, canRelease: h.hold_by === memberId || manager };
 const HOLD_JOIN = "LEFT JOIN review_holds h ON h.card_id = s.card_id LEFT JOIN members hm ON hm.id = h.member_id";
 const HOLD_COLUMNS = "h.member_id AS hold_by, h.created_at AS hold_at, COALESCE(NULLIF(hm.display_name, ''), hm.handle) AS hold_name";
-export const NOT_WITHDRAWING = "NOT EXISTS (SELECT 1 FROM review_author_withdrawals w WHERE w.submission_id=s.id AND w.state='pending')";
+export const NOT_WITHDRAWING = `NOT EXISTS (SELECT 1 FROM review_author_withdrawals w WHERE w.submission_id=s.id AND w.state='pending') AND ${NOT_REVIEWER_DELETED("s.card_id")}`;
 
 export async function assertReviewNotWithdrawn(db: D1Database, id: string): Promise<void> {
-  const withdrawal = await db.prepare("SELECT state FROM review_author_withdrawals WHERE submission_id=?").bind(id).first<{state: string}>();
-  if (withdrawal?.state === "complete") throw new HttpError(410, "review_author_withdrawn");
-  if (withdrawal?.state === "pending") throw new HttpError(409, "review_withdrawal_pending");
+  const state = await db.prepare(`SELECT (SELECT w.state FROM review_author_withdrawals w WHERE w.submission_id=s.id) AS withdrawal,
+    EXISTS(SELECT 1 FROM reviewer_card_deletions d WHERE d.card_id=s.card_id AND d.state<>'restored') AS hidden
+    FROM review_submissions s WHERE s.id=?`).bind(id).first<{withdrawal: string | null; hidden: number}>();
+  if (state?.hidden) throw new HttpError(404, "card_not_found");
+  if (state?.withdrawal === "complete") throw new HttpError(410, "review_author_withdrawn");
+  if (state?.withdrawal === "pending") throw new HttpError(409, "review_withdrawal_pending");
 }
 
 /** 各分頁的待審數（獨立計數，不受清單 200 筆上限影響） */

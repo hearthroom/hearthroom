@@ -435,6 +435,7 @@
   "cardModeration.providerReason.other": "その他の規約違反",
   "cardModeration.title": "{card}：{action}",
   "cardModeration.reason": "理由：{reason}。",
+  "cardModeration.reviewerDeleteDetail": "カード番号 {cardNumber}。理由：{reason}。復元期限：{deadline}。再確認をご希望の場合は Discord でチームにご連絡ください。",
   "cardModeration.appeal": "理由に沿って作品を修正し、Discord で再確認を依頼してください。制限解除後は、編集画面から再申請できます。",
   "cardModeration.edit": "作品は編集画面で確認・修正できます。不明点は Discord で運営にお問い合わせください。",
   "cardModeration.restored": "現在の公開状態は編集画面で確認できます。",

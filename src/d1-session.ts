@@ -43,7 +43,7 @@ export function startsAtPrimary(method: string, path: string): boolean {
   if (/^\/v1\/(?:me\/leaderboard-privacy(?:\/|$)|cards\/[^/]+\/leaderboard(?:\/|$))/.test(path)) return true;
   // A scrape must not observe counters moving backwards across D1 replicas.
   if (path === "/metrics" || path.startsWith("/auth/") || path.startsWith("/internal/")) return true;
-  if (AUTHOR_VISIBILITY.test(path)) return true;
+  if (AUTHOR_VISIBILITY.test(path) || path === "/v1/review/cards/deleted") return true;
   // A lagging visibility revision must not select a proof for an old catalog.
   if (isPublicAggregatePath(path) || AUTHOR_HTML_PROFILE.test(path)) return true;
   // Same for follow visibility: a count or list the author just hid must not come back from a lagging replica.

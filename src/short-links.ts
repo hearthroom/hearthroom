@@ -79,7 +79,7 @@ export async function mintShortCode(db: D1Database, target: ShortLinkTarget): Pr
 }
 
 export async function shortLinkDestination(db: D1Database, code: string, origin: string): Promise<URL | null> {
-  const target = await db.prepare("SELECT kind, card_id, referral_code, campaign_code FROM short_links WHERE code=?")
+  const target = await db.prepare("SELECT kind, card_id, referral_code, campaign_code FROM short_links WHERE code=? AND (kind<>'card' OR NOT EXISTS(SELECT 1 FROM reviewer_card_deletions d WHERE d.card_id=short_links.card_id AND d.state<>'restored'))")
     .bind(code).first<{ kind: string; card_id: string; referral_code: string; campaign_code: string }>();
   if (!target) return null;
   const path = target.kind === "invite" ? "/" : `/cards/${target.card_id}`;

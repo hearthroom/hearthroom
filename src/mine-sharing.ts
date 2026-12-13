@@ -1,3 +1,4 @@
+import { NOT_REVIEWER_DELETED, reviewerHiddenSources } from "./reviewer-card-visibility";
 import {loadMine,mineCache,type MineAccess,type MineFilter,type MineResult} from './mine';
 import {type Env,HttpError} from './types';
 import {upstream,type MyRole,type ProviderIdentity} from './upstream';
@@ -35,9 +36,11 @@ export async function loadSharingMine(env:Env,token:string,me:ProviderIdentity,o
   // A catalog that cannot be stored can still be filtered for this request.
   await cache.put(key,Response.json(all,{headers:{'Cache-Control':'max-age=60'}})).catch(()=>{});
  }
+ const hidden=await reviewerHiddenSources(env.DB,DEFAULT_PROVIDER,all.map(r=>r.roleId));
+ const visible=all.filter(r=>!hidden.has(r.roleId));
  const [projections,submitted,quota]=await Promise.all([
-  readOwnerVisibilities(env,all.map(r=>r.roleId),token),
-  env.DB.prepare(`SELECT c.source_role_id FROM cards c WHERE c.provider='${DEFAULT_PROVIDER}' AND c.author_num_id=? AND
+  readOwnerVisibilities(env,visible.map(r=>r.roleId),token),
+  env.DB.prepare(`SELECT c.source_role_id FROM cards c WHERE c.provider='${DEFAULT_PROVIDER}' AND c.author_num_id=? AND ${NOT_REVIEWER_DELETED("c.id")} AND
    (c.approved_version_id IS NOT NULL OR (c.status='approved' AND c.registered_at>0)
     OR EXISTS(SELECT 1 FROM card_registrations r WHERE r.provider=c.provider AND r.source_role_id=c.source_role_id)
     OR EXISTS(SELECT 1 FROM review_submissions s WHERE s.provider=c.provider AND (s.card_id=c.id OR s.id IN(SELECT submission_id FROM hosting_versions WHERE provider=c.provider AND source_role_id=c.source_role_id))))`).bind(account).all<{source_role_id:string}>(),
@@ -45,7 +48,7 @@ export async function loadSharingMine(env:Env,token:string,me:ProviderIdentity,o
  ]);
  const registered=new Set(submitted.results.map(r=>r.source_role_id));
  const wanted=(access:WorkAccess)=>!opts.access||(opts.access==='nonpublic'?access!=='public':access===opts.access);
- const rows=all.filter(r=>wanted(projections.get(r.roleId)!.access)
+ const rows=visible.filter(r=>wanted(projections.get(r.roleId)!.access)
   &&(opts.filter==='listed'?registered.has(r.roleId):opts.filter==='unlisted'?!registered.has(r.roleId):true));
  const offset=(opts.page-1)*opts.pageSize;
  const page=rows.slice(offset,offset+opts.pageSize);

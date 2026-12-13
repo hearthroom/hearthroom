@@ -1,3 +1,4 @@
+import { NOT_REVIEWER_DELETED } from "./reviewer-card-visibility";
 import { rankOutageCandidateBounds, rankOutageExpiry, type RankOutageExposure } from './rank-outage-exposure';
 import { effectiveCover, type CoverFlags } from "./cover-sensitive";
 import { DEFAULT_PROVIDER, type ProviderId } from "./providers";
@@ -676,7 +677,7 @@ export async function listCardIds(db:D1Database,opts:ListOptions){
 async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
   const where: string[] = opts.anyStatus ? ["1=1"] : [listed(!!opts.allowNsfw), NOT_A_COPY("c"), `c.provider = '${DEFAULT_PROVIDER}'`];
   const publicClauseCount = where.length;
-  if(opts.submittedOnly)where.push(SUBMITTED_CARD);
+  if(opts.submittedOnly)where.push(SUBMITTED_CARD, NOT_REVIEWER_DELETED("c.id"));
   const binds: unknown[] = [];
   addProofExclusions(where,binds,opts.excludedCardIds);
   if (opts.provider) {
@@ -1198,9 +1199,13 @@ export async function finishManagedWithdrawal(db:D1Database,cardId:string,comple
 /** 排程同步挑最久沒更新的一批。帶著審核狀態與已過審的內容版本，同步順手比對內容有沒有變。 */
 export async function dueForSync(db: D1Database, limit: number) {
   const rows = await db
+    // Walk the sync order so both fences are checked only until the batch is full.
     .prepare(`SELECT c.id, c.source_role_id, c.talk_num, c.provider, c.status, c.provider_public_epoch, c.reviewed_hash, c.approved_version_id, c.approved_hosted_role_id, c.tags, c.fandom, c.fandom_key, COALESCE(fe.search_text, c.fandom_key) AS fandom_search,
       json_extract(v.public_role,'$.reopenTagsEdited') AS reopen_tags_edited
-      FROM cards c LEFT JOIN hosting_versions v ON v.version_id=c.approved_version_id LEFT JOIN fandom_entities fe ON fe.qid=c.fandom_qid WHERE c.provider='${DEFAULT_PROVIDER}' AND c.provider_public_blocked=0 ORDER BY c.last_synced_at ASC LIMIT ?`)
+      FROM cards c INDEXED BY idx_cards_sync_cursor
+      LEFT JOIN hosting_versions v ON v.version_id=c.approved_version_id LEFT JOIN fandom_entities fe ON fe.qid=c.fandom_qid
+      WHERE c.provider='${DEFAULT_PROVIDER}' AND c.provider_public_blocked=0 AND ${NOT_REVIEWER_DELETED("c.id")}
+      ORDER BY c.last_synced_at ASC LIMIT ?`)
     .bind(limit)
     .all<{ id: string; source_role_id: string; talk_num: number; provider: string; status: string; provider_public_epoch:number; reviewed_hash: string; approved_version_id: string|null; approved_hosted_role_id: string|null; tags: string; fandom: string; fandom_key: string; fandom_search: string; reopen_tags_edited: number | null }>();
   return rows.results;
@@ -1221,7 +1226,7 @@ export function syncStatement(db: D1Database, id: string, prevTalkNum: number, r
          slug=?, tags=?, talk_num=?, follow_num=?, search_name=?, search_text=?, search_body=?, talk_num_prev=?, last_synced_at=?,
          approved_content_hash=CASE WHEN approved_hosted_role_id=? THEN COALESCE(?, approved_content_hash) ELSE approved_content_hash END,
          approved_revision_hash=CASE WHEN approved_hosted_role_id=? THEN COALESCE(?, approved_revision_hash) ELSE approved_revision_hash END
-       WHERE id=? AND (approved_hosted_role_id IS NULL OR approved_hosted_role_id=?)
+       WHERE id=? AND (approved_hosted_role_id IS NULL OR approved_hosted_role_id=?) AND ${NOT_REVIEWER_DELETED("cards.id")}
        ${expected ? "AND approved_hosted_role_id IS NOT NULL AND tags=? AND fandom=? AND fandom_key=?" : ""}`,
     )
     .bind(
@@ -1265,7 +1270,7 @@ export const SUBMITTED_CARD = `(c.registered_at>0 OR c.approved_version_id IS NO
 
 export async function countByAuthor(db: D1Database, authorNumId: number, provider: ProviderId = DEFAULT_PROVIDER): Promise<number> {
   const row = await db
-    .prepare(`SELECT COUNT(*) AS n FROM cards c WHERE c.provider = ? AND c.author_num_id = ? AND ${SUBMITTED_CARD}`)
+    .prepare(`SELECT COUNT(*) AS n FROM cards c WHERE c.provider = ? AND c.author_num_id = ? AND ${SUBMITTED_CARD} AND ${NOT_REVIEWER_DELETED("c.id")}`)
     .bind(provider, authorNumId)
     .first<{ n: number }>();
   return row?.n ?? 0;

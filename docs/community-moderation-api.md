@@ -380,3 +380,26 @@ A suggestion may carry `authorNote` (up to 1,500 characters): a draft of the det
 The double-blind step is removed. `GET /v1/review/:id/ai` returns the AI suggestion to any human reviewer while the submission is pending. Finalising via the stamp route with `finalSource`: `ai` takes the AI decision (reasons and its `authorNote`, or an edited `authorNote`); `modified` sends the normal decision body when the reviewer changed anything; `human_no_ai` sends the normal decision body when there is no AI suggestion (recorded as `modified` if a suggestion exists by then). Optional `aiInaccurate: true` marks "the AI's call was inaccurate" (stored as the `ai_inaccurate` note type; it can be changed after the decision with `PUT /v1/review/:id/ai-inaccurate`). Every AI `reject` must carry `authorNote` (`400 author_note_required` otherwise). Reject reasons gain `decline.burst_similar` and `decline.not_ready` (reason version 3), also allowed for the AI. The report's version rows add `inaccurate`; with `finalSource` counts, the share of changed AI calls is `modified / (ai + modified)`. Seeing the AI before deciding is the normal flow, so no decision is excluded from the report or the disagreement list for it.
 
 Approve with suggestions: when an approval carries `suggestions`, its `note` is delivered to the author (stored on the submission and shown on the author's result page `GET /v1/mine/reviews/:id` as the reviewer's note) and goes through the same internal-term check as rejection notes (`400 author_note_internal`); a suggestion of `other` needs a non-empty note (`400 review_other_needs_note`). An approval without suggestions keeps its note on the stamp only.
+
+
+## Reviewer card deletion
+
+These reviewer-only CLI routes use the normal reviewer bearer token and the default provider's card number.
+They deny registered review agents and an author acting on their own card. Adult-rated cards require age verification.
+The endpoints return `Cache-Control: private, no-store`.
+
+| Method | Path | Request |
+|---|---|---|
+| POST | `/v1/review/cards/:card/delete` | `{operationId, reason}` |
+| POST | `/v1/review/cards/:card/restore` | `{operationId}` |
+| GET | `/v1/review/cards/deleted?after=<cardNumber>` | Up to 50 items, with an optional `nextAfter` cursor |
+
+Write operation IDs are UUIDs. Delete requires a nonblank reason, using the review note limit.
+Each item returns `cardNumber`, `state`, `reason`, `hiddenAt`, and `expiresAt`. Successful writes also return the operation ID.
+Timestamps are Unix milliseconds. The list omits restored and purged cards, and may show a transition in progress.
+
+Hide withdraws the work from public and author surfaces and notifies the author. Saved conversations stay readable.
+Restore is available up to the returned expiry. At expiry the scheduled purge removes card content and keeps historical references and audit.
+None of the three actions deducts credits. Retry a timeout or transitional 503 with the same operation ID.
+Conflicting operations return 409. An expired restore returns 410.
+The Provider issuer endpoint is an internal peer call. There is no MCP surface for this reviewer-only CLI flow.

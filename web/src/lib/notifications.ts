@@ -106,6 +106,16 @@ export function noticeDetail(n: CommunityNotice): { body: string; cta: string } 
     const raw = typeof n.extra?.reason === "string" ? n.extra.reason.trim() : "";
     const reason = action === "provider_takedown" && (PROVIDER_TAKEDOWN_REASONS as readonly string[]).includes(raw)
       ? t(`cardModeration.providerReason.${raw}`) : raw;
+    const cardNumber = n.extra?.cardNumber;
+    const restoreUntil = n.extra?.restoreUntil;
+    if (action === "suspend" && typeof cardNumber === "number" && Number.isSafeInteger(cardNumber) &&
+        typeof restoreUntil === "number" && Number.isFinite(new Date(restoreUntil).getTime())) {
+      const deadline = new Intl.DateTimeFormat(String(i18n.global.locale.value), {
+        dateStyle: "medium", timeStyle: "short",
+      }).format(restoreUntil);
+      const body = t("cardModeration.reviewerDeleteDetail", { cardNumber, deadline, reason });
+      return { body, cta: "" };
+    }
     const restored = action === "restore_public" || action === "restore_listing" || action === "provider_restore";
     const next = restored ? t("cardModeration.restored")
       : action === "suspend" || action === "provider_takedown" ? t("cardModeration.appeal") : t("cardModeration.edit");

@@ -435,6 +435,7 @@
   "cardModeration.providerReason.other": "Other policy violation",
   "cardModeration.title": "{card}: {action}",
   "cardModeration.reason": "Reason: {reason}.",
+  "cardModeration.reviewerDeleteDetail": "Card {cardNumber}. Reason: {reason}. Restore deadline: {deadline}. Contact the team on Discord to request a review.",
   "cardModeration.appeal": "Revise the work based on the reason above, then request a review on Discord. Once the restriction is lifted, you can submit again from the editor.",
   "cardModeration.edit": "You can view or edit your work in the editor. Contact the team on Discord if you have questions.",
   "cardModeration.restored": "Check the current visibility of your work in the editor.",

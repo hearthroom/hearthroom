@@ -3,6 +3,7 @@ import {type Env,HttpError} from './types';
 import {policyOperationId,workPolicyGateway,type ManagedWork} from './work-policy';
 import {readCurrentWorkPolicies,WORK_READ_BUDGET} from './work-read';
 import { DEFAULT_PROVIDER } from './providers';
+import { NOT_REVIEWER_DELETED } from './reviewer-card-visibility';
 
 
 type RefreshRow=ManagedWork&{card_id:number|null;card_approved_role:string|null;card_version:string|null;retirable_submission_version:string|null};
@@ -63,7 +64,7 @@ export async function refreshWorkAccess(env:Env,limit:number,alreadyChecked:stri
  const rows=await env.DB.prepare(`SELECT p.*,c.id AS card_id,c.approved_hosted_role_id AS card_approved_role,c.approved_version_id AS card_version,
  CASE WHEN p.epoch=0 THEN (${retirableSubmission(env)} AND ${unsubmittedPreparation}) END AS retirable_submission_version
  FROM managed_work_access p LEFT JOIN cards c ON c.provider=p.provider AND c.source_role_id=p.source_role_id
- WHERE p.provider='${DEFAULT_PROVIDER}' AND p.epoch>=0 AND p.moderation_revision=p.confirmed_moderation_revision
+ WHERE p.provider='${DEFAULT_PROVIDER}' AND ${NOT_REVIEWER_DELETED('c.id')} AND p.epoch>=0 AND p.moderation_revision=p.confirmed_moderation_revision
  AND p.work_id NOT IN(SELECT value FROM json_each(?))
  AND (? IS NULL OR p.work_id IN(SELECT value FROM json_each(?)))
  AND ((c.id IS NOT NULL AND (p.sync_state='complete' OR EXISTS(SELECT 1 FROM author_visibility_operations a
@@ -112,7 +113,8 @@ export async function refreshWorkAccess(env:Env,limit:number,alreadyChecked:stri
     ||(r.epoch===p.epoch&&(p.sync_state!=='complete'||r.access!==p.access||r.restriction!==p.restriction)))throw new HttpError(503,'visibility_sync_pending');
    const guard=`EXISTS(SELECT 1 FROM managed_work_access p JOIN cards c ON c.provider=p.provider AND c.source_role_id=p.source_role_id
     WHERE p.work_id=? AND p.epoch=? AND p.sync_state=? AND p.sync_operation_id IS ?
-    AND p.moderation_revision=? AND p.confirmed_moderation_revision=? AND c.approved_hosted_role_id IS ?)`;
+    AND p.moderation_revision=? AND p.confirmed_moderation_revision=? AND c.approved_hosted_role_id IS ?
+    AND ${NOT_REVIEWER_DELETED('c.id')})`;
    const args=[p.work_id,p.epoch,p.sync_state,p.sync_operation_id,p.moderation_revision,p.confirmed_moderation_revision,p.card_approved_role];
    const writes:D1PreparedStatement[]=[];
    const keepPrepared = p.sync_state==='complete' && p.sync_operation_id===null

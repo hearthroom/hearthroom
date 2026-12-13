@@ -19,6 +19,7 @@ import { assertRegionCard, libraryAllowsNsfw, memberByHandle, memberHiddenTags, 
 import { tagNamesFor } from "../shared/tag-catalog";
 import { HttpError, pickLocale, type Env, type Localized } from "./types";
 import { DEFAULT_PROVIDER, responseProvider } from './providers';
+import { NOT_REVIEWER_DELETED } from './reviewer-card-visibility';
 import { isCurrentProviderAlias } from './provider-alias';
 
 
@@ -111,7 +112,9 @@ for (const kind of ["favorites", "feed"] as const) {
     const offset = offsetOf(c.req.query("offset"));
     const limit = 24;
     if(kind==='favorites'){
-      const favorites=await c.env.DB.prepare("SELECT c.* FROM member_favorites f JOIN cards c ON c.id=f.card_id WHERE f.member_id=? AND (?=0 OR c.rating IS NOT 'R') ORDER BY f.created_at DESC,f.card_id DESC LIMIT 25 OFFSET ?").bind(member.id,access.countryRegion==='CN'?1:0,offset).all<CardRow>();
+      const favorites=await c.env.DB.prepare(`SELECT c.* FROM member_favorites f JOIN cards c ON c.id=f.card_id
+       WHERE f.member_id=? AND (?=0 OR c.rating IS NOT 'R') AND ${NOT_REVIEWER_DELETED('c.id')}
+       ORDER BY f.created_at DESC,f.card_id DESC LIMIT 25 OFFSET ?`).bind(member.id,access.countryRegion==='CN'?1:0,offset).all<CardRow>();
       const displayRows=await cardsByIds(c.env.DB,favorites.results.slice(0,limit).map(r=>String(r.id)));
       const displayMap=new Map(displayRows.map(r=>[String(r.id),r]));
       const rows=favorites.results.slice(0,limit).map(r=>displayMap.get(String(r.id))!).filter(Boolean),policies=await currentCardsAccess(c.env,rows,'library');

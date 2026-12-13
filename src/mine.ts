@@ -1,3 +1,4 @@
+import { reviewerHiddenSources } from "./reviewer-card-visibility";
 import { effectiveCover, type CoverFlags } from "./cover-sensitive";
 import { countByAuthor, listCards, toCard, registeredAmong } from "./cards";
 import { searchForm } from "./search-text";
@@ -213,7 +214,9 @@ export async function loadMine(
   // 上游清單（或它的快取）與張數、額度同時問
   const [[registeredTotal, quota], { roles, source }] = await Promise.all([counted, listed]);
 
-  const ids = roles.items.map((r) => r.roleId);
+  const hidden = await reviewerHiddenSources(env.DB, provider, roles.items.map(r => r.roleId));
+  const visibleRoles = roles.items.filter(r => !hidden.has(r.roleId));
+  const ids = visibleRoles.map(r => r.roleId);
   const [registered, statuses, coverRows] = await Promise.all([
     registeredAmong(env.DB, ids, provider), statusAmong(env.DB, ids),
     env.DB.prepare(`SELECT source_role_id,cover_author_sensitive,cover_review_sensitive FROM card_numbers
@@ -224,7 +227,7 @@ export async function loadMine(
   // 清單只帶 contentHash：記得過審整份內容版本的卡另外逐張問 revisionHash（才看得出只改了規則或世界書），一頁最多 DRAFT_CHECK_LIMIT 張
   const deep = ids.filter((id) => { const s = statuses.get(id); return comparable(s) && !!s.approvedRevision; }).slice(0, DRAFT_CHECK_LIMIT);
   const versions = deep.length ? await upstream.fetchDraftVersions(env, bearer, deep, provider) : new Map<string, DraftVersion>();
-  const items = roles.items
+  const items = visibleRoles
     .map(({ contentHash, ...r }) => {
       const s = statuses.get(r.roleId);
       const current = versions.get(r.roleId) ?? (contentHash ? { content: contentHash } : undefined);

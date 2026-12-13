@@ -63,6 +63,7 @@ export { boardCache } from "./board-cache";
 import { authorCoverState, COVER_FLAG_COLUMNS, coverState, readCoverFlags, saveAuthorCover, saveReviewerCover, type CoverFlags } from "./cover-sensitive";
 import { ALTERNATE_COVER_KEY, ALTERNATE_COVER_MAX_BYTES, alternateCoverImage, hasAlternateCoverShare, reviewAlternateCoverKey, uploadAlternateCover } from "./alternate-cover";
 import { moderationRoutes, normalizeTags, reviewSummary } from "./moderation";
+import { reconcileReviewerCardDeletions, reviewerCardDeleteRoutes } from "./reviewer-card-deletion";
 import { listReviewDecisions, correctReview, correctionEligibility } from './review-correction';
 import { flipDetail, startFlip, withdrawFlip } from './review-flip';
 import { pickLocale } from './types';
@@ -333,6 +334,7 @@ app.route('/',enforcementNoticeRoutes());
 app.route('/',providerModerationWebhook);
 app.route('/',cardRewardPublicationRoutes);
 app.route("/", moderationRoutes);
+app.route("/", reviewerCardDeleteRoutes);
 app.route("/", commentModerationRoutes);
 app.route("/", cardReportRoutes);
 app.route("/", reviewAiRoutes);
@@ -352,7 +354,7 @@ app.route("/", analyticsRoutes);
 app.route("/", transferGateRoutes);
 
 app.onError(async (err, c) => {
-  if (/permanent_removal_restricted/.test(String(err))) {
+  if (/(?:permanent_removal|reviewer_card_deletion)_restricted/.test(String(err))) {
     return c.json({error:"visibility_restricted"},409);
   }
   if(isTransferHeld(err)){
@@ -3697,6 +3699,14 @@ app.get("*", async (c) => {
   const play=url.pathname.match(/^(?:\/(?:zh-Hans|en|ja|ko))?\/play\/([^/]+)\/?$/)
     ??(isPlayHost(url.host)?url.pathname.match(/^\/([1-9]\d{0,11})\/?$/):null);
   if(play){
+    const resume = url.searchParams.get('resume');
+    // Resume is authorized by the member pointer and Provider's owned-history
+    // endpoint in the client. Serve a neutral shell before public metadata
+    // checks so a withdrawn card cannot block that independent authorization.
+    if (resume && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(resume)) {
+      const shell = await c.env.ASSETS.fetch(new Request(new URL('/', url)));
+      return shell.ok ? noindexShell(shell) : shell;
+    }
     let id:string;try{id=decodeURIComponent(play[1]!);}catch{id='';}
     const link=id?await cardLink(c.env,id,DEFAULT_PROVIDER):null;
     const row = link?.row;
@@ -3954,6 +3964,7 @@ export default {
     }
     if (event.cron === '*/5 * * * *') {
       run(reconcileUnfencedPublications(cronEnv,event.scheduledTime));
+      run(reconcileReviewerCardDeletions(cronEnv, event.scheduledTime).catch(() => console.warn('Reviewer card deletion reconciliation unavailable')));
       run(cardRewardMaintenance(cronEnv).catch(() => { console.warn('Card reward recovery unavailable'); }));
       // 定案後審核快照的保留期到了就刪（7 天；與 AI 不一致未仲裁最長 14 天）
       run(purgeRetainedSnapshots(cronEnv.DB, event.scheduledTime)

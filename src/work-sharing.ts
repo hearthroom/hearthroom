@@ -1,3 +1,4 @@
+import { assertReviewerCardVisible } from "./reviewer-card-visibility";
 import {parseReviewReasons} from '../shared/review-reasons';
 import {FLIP_HIDDEN} from './review';
 import {sourceUpdateEligibility} from './card-update';
@@ -65,6 +66,7 @@ const ownerRestrictionReasons = `WITH requested(source) AS MATERIALIZED (SELECT 
  FROM requested`;
 
 export async function readOwnerVisibility(env:Env,source:string,token:string,row:CardRow|null,requireWrite=false):Promise<{workVisibility:WorkVisibility;provider:WorkOwnerView}>{
+ await assertReviewerCardVisible(env.DB,DEFAULT_PROVIDER,source);
  let provider=await workPolicyGateway.owner(env,DEFAULT_PROVIDER,source,token,requireWrite);
  let local=await managedWork(env.DB,DEFAULT_PROVIDER,source);
  if(local&&(!provider.managed||provider.workId!==local.work_id))throw new HttpError(503,'visibility_provider_unavailable');

@@ -100,3 +100,15 @@ it.each(locales)('renders the card name, reason and recovery steps in %s',async 
     if (action==='suspend'||action==='provider_takedown') expect(detail?.body).toContain('Discord');
   }
 });
+
+it.each(locales)('shows reviewer deletion reason, public card number and restore deadline in %s', async locale => {
+  await applyLocale(locale);
+  const restoreUntil = Date.UTC(2027, 0, 14, 8, 30);
+  const reason = 'Synthetic review reason';
+  const story = { ...notice('card_moderation'), extra: { action: 'suspend', reason, cardNumber: 100123, restoreUntil } };
+  const deadline = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(restoreUntil);
+  expect(i18n.global.te('cardModeration.reviewerDeleteDetail', locale)).toBe(true);
+  expect(noticeDetail(story)).toEqual({ body: expect.stringContaining(deadline), cta: '' });
+  expect(noticeDetail(story)!.body).toContain('100123');
+  expect(noticeDetail(story)!.body).toContain(reason);
+});

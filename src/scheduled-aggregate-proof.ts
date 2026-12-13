@@ -22,7 +22,7 @@ export function decodeAggregateExclusions(json: string): number[] | null {
     return null;
   }
 }
-const VISIBILITY_POST = /^\/v1\/(?:me\/cards\/[^/]+\/(?:visibility|delete)|review\/(?:[^/]+\/(?:drop|restore|stamp|flip)|drop-batch|restore-batch)|moderation\/cases\/[^/]+\/(?:vote|resolve))\/?$/;
+const VISIBILITY_POST = /^\/v1\/(?:me\/cards\/[^/]+\/(?:visibility|delete)|review\/(?:cards\/[^/]+\/(?:delete|restore)|[^/]+\/(?:drop|restore|stamp|flip)|drop-batch|restore-batch)|moderation\/cases\/[^/]+\/(?:vote|resolve))\/?$/;
 const CARD_DELETE = /^\/v1\/cards\/[^/]+\/?$/;
 
 export function isPublicCatalogMutation(request: Request): boolean {
