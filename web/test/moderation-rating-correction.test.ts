@@ -11,6 +11,7 @@ vi.mock('../src/lib/session',()=>({useSession:()=>session}));
 vi.mock('../src/lib/review',()=>({useReviewer:()=>reviewer}));
 vi.mock('../src/lib/confirm',()=>({confirmDialog:mock.confirm,settleConfirm:vi.fn()}));
 import Page from '../src/pages/ModerationPage.vue';
+import RatingCorrection from '../src/components/RatingCorrection.vue';
 let session:{me:{accountNumId:number}|null;accessToken:()=>Promise<string>};
 let reviewer:typeof mock.reviewer;
 let app:App,el:HTMLElement;
@@ -89,7 +90,7 @@ it('confirms with the card, change, reason and effects, posts once with an opera
  expect(opts.subject).toBe('Sample card（作品編號 100021）');
  expect(opts.message).toBe('分級：輔15級 → 限制級\n理由：Explicit scenes in the lorebook');
  expect(opts.consequences[0]).toBe('沒有開啟成人內容的玩家會看不到這張卡');
- expect(opts.consequences).toContain('不會通知作者');
+ expect(opts.consequences).toContain('已上架作品的作者會收到包含理由的站內通知');
  expect(opts.danger).toBe(true);
  const body=posts()[0]![2] as {rating:string;reason:string;operationId:string};
  expect(body.rating).toBe('R');expect(body.reason).toBe('Explicit scenes in the lorebook');
@@ -97,7 +98,7 @@ it('confirms with the card, change, reason and effects, posts once with an opera
  await vi.waitFor(()=>expect($('[data-rating-done]')).not.toBeNull());
  expect($('[data-rating-done]')!.textContent).toContain('分級：輔15級 → 限制級');
  expect($('[data-rating-done]')!.textContent).toContain('分級下限已鎖在限制級');
- expect($('[data-rating-done]')!.textContent).toContain('作者沒有收到通知');
+ expect($('[data-rating-done]')!.textContent).toContain('已上架作品的作者會收到包含理由的站內通知');
  // 選取沒被清掉，卡片詳情換成新的（歷程有這次更正，分級名稱可讀）
  expect($('.work-detail h2')?.textContent).toBe('Sample card');
  expect($('.work-timeline')?.textContent).toContain('更正分級');
@@ -121,7 +122,7 @@ it('keeps the reason after a failure and retries with the same operation id',asy
  expect(all).toEqual([first,first]);
  // 降級：沒有「誰看得到」那一條，只有兩條影響
  const opts=mock.confirm.mock.calls[0]![0] as {consequences:string[]};
- expect(opts.consequences).toEqual(['上架版本的分級一起改，分級下限鎖在輔12級：之後作者送審不能低於輔12級','不會通知作者']);
+ expect(opts.consequences).toEqual(['上架版本的分級一起改，分級下限鎖在輔12級：之後作者送審不能低於輔12級','已上架作品的作者會收到包含理由的站內通知']);
 });
 
 it('shows the unchanged state when the card already has that rating',async()=>{
@@ -153,7 +154,7 @@ it('locks only the floor when the new rating equals the current one and there is
  expect($('[data-rating-floor]')?.textContent).toBe('無');
  expect($<HTMLSelectElement>('[data-rating-next]')!.value).toBe('PG15');
  expect($('[data-rating-unchanged]')).toBeNull();
- expect($('[data-rating-proposal]')?.textContent).toBe('只會鎖住分級下限：之後作者送審，分級不能低於輔15級。卡片目前的分級不變，不會通知作者。');
+ expect($('[data-rating-proposal]')?.textContent).toBe('只會鎖住分級下限：之後作者送審，分級不能低於輔15級。卡片目前的分級不變。');
  const submit=$<HTMLButtonElement>('[data-rating-submit]')!;
  expect(submit.textContent).toBe('鎖定分級下限');
  expect(submit.disabled).toBe(true);
@@ -165,7 +166,7 @@ it('locks only the floor when the new rating equals the current one and there is
  expect(opts.title).toBe('要鎖定分級下限嗎？');
  expect(opts.subject).toBe('Sample card（作品編號 100021）');
  expect(opts.message).toBe('分級：維持輔15級（不改）\n分級下限：無 → 輔15級\n理由：Rated by hand before floors existed');
- expect(opts.consequences).toEqual(['只鎖住分級下限（之後作者送審不能低於輔15級），上架版本的分級不變','不會通知作者']);
+ expect(opts.consequences).toEqual(['只鎖住分級下限（之後作者送審不能低於輔15級），上架版本的分級不變','已上架作品的作者會收到包含理由的站內通知']);
  expect(opts.confirmText).toBe('鎖定分級下限');
  expect(opts.hint).toBeUndefined();
  expect(opts.danger).toBe(true);
@@ -177,7 +178,7 @@ it('locks only the floor when the new rating equals the current one and there is
  expect(done).toContain('分級下限已鎖定');
  expect(done).toContain('分級：維持輔15級（不改）');
  expect(done).toContain('分級下限：無 → 輔15級');
- expect(done).toContain('作者沒有收到通知');
+ expect(done).toContain('已上架作品的作者會收到包含理由的站內通知');
  expect(done).not.toContain('分級已更正');
  // 歷程：只鎖下限那一筆讀得懂
  expect($('.work-timeline')?.textContent).toContain('分級下限已鎖定');
@@ -207,7 +208,7 @@ it('locks only the floor when the floor differs from the current rating',async()
 it('switches back to a normal correction when another rating is picked',async()=>{
  await open();await chooseRating();
  input('[data-rating-next]','PG12');await flush();
- expect($('[data-rating-proposal]')?.textContent).toBe('這會同時修改上架版本的分級，並鎖住分級下限：之後作者送審，分級不能低於這個分級。不會通知作者。');
+ expect($('[data-rating-proposal]')?.textContent).toBe('這會同時修改上架版本的分級，並鎖住分級下限：之後作者送審，分級不能低於這個分級。');
  expect($<HTMLButtonElement>('[data-rating-submit]')!.textContent).toBe('更正分級');
 });
 
@@ -221,7 +222,7 @@ it('says players without adult content will see it when leaving adults-only, and
  await vi.waitFor(()=>expect(posts()).toHaveLength(1));
  const opts=mock.confirm.mock.calls[0]![0] as {consequences:string[];danger:boolean};
  // 限制級改成非限制級：沒開啟成人內容的玩家從此看得到，這條放第一（PM 2026-11-26，取代稿 v18 的不寫）
- expect(opts.consequences).toEqual(['沒有開啟成人內容的玩家也會看到這張卡','上架版本的分級一起改，分級下限鎖在輔15級：之後作者送審不能低於輔15級','不會通知作者']);
+ expect(opts.consequences).toEqual(['沒有開啟成人內容的玩家也會看到這張卡','上架版本的分級一起改，分級下限鎖在輔15級：之後作者送審不能低於輔15級','已上架作品的作者會收到包含理由的站內通知']);
  expect(opts.danger).toBe(true);
 });
 
@@ -234,4 +235,20 @@ it('adds no visibility line when lowering between ratings without an age gate',a
  const down=(mock.confirm.mock.calls[0]![0] as {consequences:string[]}).consequences;
  expect(down).toHaveLength(2);
  expect(down.join('\n')).not.toContain('成人內容');
+});
+
+it('keeps a first publication review correction silent',async()=>{
+ app.unmount();
+ app=createApp(RatingCorrection,{
+  card:{id:'card1',name:'Sample card',rating,ratingFloor:null,cardNumber:100021},
+  token:async()=>'reviewer',
+  review:{id:'first',generation:'claim',hasPublishedVersion:false,reload:async()=>{}},
+ }).use(i18n);
+ app.mount(el);await flush();
+ input('[data-rating-reason]','First submission floor');await flush();
+ $<HTMLButtonElement>('[data-rating-submit]')!.click();
+ await vi.waitFor(()=>expect($('[data-rating-done]')).not.toBeNull());
+ const options=mock.confirm.mock.calls[0]![0] as {consequences:string[]};
+ expect(options.consequences).toContain('不會通知作者');
+ expect($('[data-rating-done]')!.textContent).toContain('作者沒有收到通知');
 });
