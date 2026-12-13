@@ -9,7 +9,7 @@ const LEASE_MS = 18_000;
 const SAMPLE_INTERVAL = 20;
 let untilSample = SAMPLE_INTERVAL;
 type Context = Pick<ExecutionContext, 'waitUntil'>;
-type Sample = { requestUrl: string; zone?: string; revision: number; startedAt: number; expiresAt: number; authority: Promise<void> };
+type Sample = { requestUrl: string; zone?: string; revision: number; startedAt: number; expiresAt: number; authority: Promise<number[]> };
 class LeaseDeadline extends Error {}
 
 /** Uses the initiating request's authority result. No consumer uses the shadow receipt. */
@@ -31,14 +31,15 @@ function primary(db: D1Database): D1Database | D1DatabaseSession {
   return typeof db.withSession === 'function' ? db.withSession('first-primary') : db;
 }
 
-async function waitForAuthority(authority: Promise<void>, deadline: number): Promise<void> {
+async function waitForAuthority(authority: Promise<number[]>, deadline: number): Promise<number[]> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<never>((_, reject) => {
     timer = setTimeout(() => reject(new LeaseDeadline()), Math.max(0, deadline - Date.now()));
   });
   try {
-    await Promise.race([authority, timeout]);
+    const excludedCardIds = await Promise.race([authority, timeout]);
     if (Date.now() >= deadline) throw new LeaseDeadline();
+    return excludedCardIds;
   } finally {
     clearTimeout(timer);
   }
@@ -105,13 +106,13 @@ async function observe(root: D1Database, metricsDb: D1Database, sample: Sample):
   let publishing = false;
   let published = false;
   try {
-    await waitForAuthority(authority, deadline);
+    const excludedCardIds = await waitForAuthority(authority, deadline);
     const finished = Date.now();
     publishing = true;
-    const saved = await db.prepare(`UPDATE public_aggregate_proof SET expires_at=?,lease='',lease_until=0
+    const saved = await db.prepare(`UPDATE public_aggregate_proof SET expires_at=?,excluded_card_ids=?,lease='',lease_until=0
       WHERE scope=? AND revision=? AND lease=? AND lease_until>?
         AND ${ENABLED} AND EXISTS(SELECT 1 FROM moderation_clock WHERE id=1 AND revision=?)`)
-      .bind(expiresAt, scope, revision, lease, finished, revision).run();
+      .bind(expiresAt, JSON.stringify(excludedCardIds), scope, revision, lease, finished, revision).run();
     published = saved.meta.changes === 1;
     if (published) {
       await count('success');

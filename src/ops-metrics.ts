@@ -110,6 +110,16 @@ const METRICS = {
     operations:['list','detail','social','library','metadata','aggregate','private_detail','private_metadata','owner_inventory'],
     outcomes:['allow','denied','unavailable'],
   },
+  provider_takedown_projection: {
+    name:'hearthroom_provider_takedown_projection_total',
+    help:'Changes to the D1 public exclusion derived from Provider moderation receipts.',
+    label:'operation',operations:['apply'],outcomes:['blocked','cleared'],
+  },
+  aggregate_proof_exclusions: {
+    name:'hearthroom_aggregate_proof_exclusions_total',
+    help:'Current Provider denials removed from verified catalog aggregations.',
+    label:'source',operations:['request','scheduled'],outcomes:['confirmed'],
+  },
   aggregate_proof_shadow: {
     name:'hearthroom_aggregate_proof_shadow_total',
     help:'Sampled legacy cold aggregate producers and background receipt outcomes.',

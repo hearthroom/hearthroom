@@ -291,10 +291,38 @@ it.each(['like','report'])('does not allow comment ID %s to bypass the current p
  expect((await env.DB.prepare('SELECT count(*) AS n FROM comment_reports').first<{n:number}>())?.n).toBe(0);
 });
 
-it.each(['/v1/tags','/v1/tags/counts','/v1/authors','/v1/fandoms','/v1/suggest?q=Stale'])('does not return a stale public aggregate at %s',async path=>{
- await managedFixture();providerFixture('private');
- const response=await request(path);
- expect(response.status).toBe(503);expect(await response.text()).not.toContain('Stale managed work');
+it('returns only authorized contributors across cold and warm public aggregates',async()=>{
+ const {source}=await managedFixture();
+ await env.DB.prepare("UPDATE cards SET tags=?,fandom='Denied fandom',fandom_key='denied-fandom' WHERE source_role_id=?").bind(JSON.stringify(['劇情','Stale denied']),source).run();
+ await upsertCard(env.DB,role({roleId:crypto.randomUUID(),authorNumId:11,name:'Stale allowed fixture',tags:['劇情','Stale allowed']}),Date.now(),{status:'approved'});
+ const {network}=providerFixture('private');
+ const origin='https://exclude-public-catalog.test';
+ for(let i=0;i<2;i++){
+  const cases=[
+   ['/v1/tags',{items:expect.arrayContaining([{tag:'劇情',n:1},{tag:'Stale allowed',n:1}])}],
+   ['/v1/tags/counts',{counts:{story:1}}],
+   ['/v1/authors',{items:[expect.objectContaining({cardCount:1})]}],
+   ['/v1/fandoms',{items:[]}],
+   ['/v1/suggest?q=Stale',{cards:[expect.objectContaining({name:'Stale allowed fixture'})]}],
+  ] as const;
+  for(const [path,expected] of cases){
+   const response=await request(origin+path);
+   expect(response.status,path).toBe(200);
+   const body=await response.json();
+   expect(body).toMatchObject(expected);
+   expect(JSON.stringify(body)).not.toMatch(/Stale (?:denied|managed work)|Denied fandom/);
+  }
+ }
+ expect(network).toHaveBeenCalledTimes(1);
+ expect(await opsMetrics(env.DB)).toContain('hearthroom_aggregate_proof_exclusions_total{source="request",outcome="confirmed"} 1');
+});
+
+it('rejects the aggregate if the authority response omits a candidate',async()=>{
+ await managedFixture();
+ const {current}=providerFixture('public');current.mode='missing';
+ const response=await request('https://incomplete-aggregate.test/v1/tags');
+ expect(response.status).toBe(503);
+ expect(await response.json()).toEqual({error:'visibility_provider_unavailable'});
 });
 
 it('reuses the zoned proof for tag counts only during its 30 second lifetime',async()=>{
@@ -316,9 +344,9 @@ it('reuses the zoned proof for tag counts only during its 30 second lifetime',as
  expect(network).toHaveBeenCalledTimes(1);
  now.mockReturnValue(startedAt+30_000);
  const expired=await request(path,undefined,{},env.DB,vars);
- expect(expired.status).toBe(503);
- expect(await expired.json()).toEqual({error:'visibility_sync_pending'});
- expect(captured()).toEqual([['/v1/tags/counts',200,''],['/v1/tags/counts',503,'public_proof_unavailable']]);
+ expect(expired.status).toBe(200);
+ expect(await expired.json()).toMatchObject({counts:{story:0}});
+ expect(captured()).toEqual([['/v1/tags/counts',200,''],['/v1/tags/counts',200,'']]);
  expect(network).toHaveBeenCalledTimes(2);
 });
 
@@ -362,13 +390,13 @@ it('shares a proof across aggregate routes in one zone and rechecks authority at
  expect((await request('/v1/authors?zone=zh')).status).toBe(200);
  expect(network).toHaveBeenCalledTimes(1);
  current.access='private';
- expect((await request('/v1/tags?zone=all')).status).toBe(503);
+ expect(await (await request('/v1/tags?zone=all')).json()).toMatchObject({items:[]});
  now.mockReturnValue(startedAt+30_000);
  for(const path of ['/v1/tags?zone=zh','/v1/authors?zone=zh']){
   const response=await request(path);
-  expect(response.status).toBe(503);expect(await response.json()).toEqual({error:'visibility_sync_pending'});
+  expect(response.status).toBe(200);expect(await response.json()).toMatchObject({items:[]});
  }
- expect(network).toHaveBeenCalledTimes(4);
+ expect(network).toHaveBeenCalledTimes(3);
 });
 
 it('invalidates warm aggregate results immediately when local visibility changes',async()=>{
@@ -547,7 +575,7 @@ it('uses an unexpired verified guest first page when the moderation read is over
  expect(await (await request(url,undefined,{},env.DB,vars)).json()).toMatchObject({items:[]});
 });
 
-it('serves tag counts across visibility changes until their own TTL, then proves again',async()=>{
+it('rechecks the catalog revision before serving a long-lived tag count',async()=>{
  await aggregateFixture(1);
  const {current,network}=providerFixture('public');
  const started=Date.now();
@@ -559,7 +587,7 @@ it('serves tag counts across visibility changes until their own TTL, then proves
  current.access='private';
  await env.DB.prepare("UPDATE managed_work_access SET access='private'").run();
  clock.mockReturnValue(started+1799_000);
- expect(await (await fetchCounts()).json()).toMatchObject({counts:{story:1}});
+ expect(await (await fetchCounts()).json()).toMatchObject({counts:{story:0}});
  expect(network).toHaveBeenCalledTimes(1);
  clock.mockReturnValue(started+1800_000);
  expect(await (await fetchCounts()).json()).toMatchObject({counts:{story:0}});
@@ -641,7 +669,7 @@ it('uses a fresh catalog receipt for cold aggregates in multiple zones',async()=
  await aggregateFixture(3);
  const {network}=providerFixture('public');
  const revision=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
- await env.DB.prepare("INSERT INTO public_aggregate_proof(scope,revision,expires_at) VALUES('scheduled-global-v1',?,?)")
+ await env.DB.prepare("INSERT INTO public_aggregate_proof(scope,revision,expires_at) VALUES('scheduled-global-v2',?,?)")
   .bind(revision,Date.now()+240_000).run();
  const vars={PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES:'5',PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS:'0'};
  const {db,queries}=recordD1(env.DB);
@@ -660,13 +688,38 @@ it('uses a fresh catalog receipt for cold aggregates in multiple zones',async()=
  expect(network).toHaveBeenCalledTimes(1);
 });
 
+it('persists scheduled exclusions and applies them to response caches across zones',async()=>{
+ await aggregateFixture(3);
+ const {network}=providerFixture('public');
+ const normal=network.getMockImplementation()!;
+ network.mockImplementation(async(input,init)=>{
+  const r=await normal(input,init);
+  const b=await r.json<{items:{sourceRoleId:string}[]}>();
+  return Response.json({items:b.items.map(item=>item.sourceRoleId==='aggregate-source-2'
+   ? {...item,targetReadable:false,listed:false} : item)});
+ });
+ const proofEnv={...env,HOSTING_SERVICE_KEY:'fixture-issuer',PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES:'5'};
+ const rev=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
+ expect(await refreshScheduledAggregateProof(env.DB,300_000,'cron',
+  (revision,deadline)=>proveScheduledPublicCatalog(proofEnv,revision,deadline))).toBe(true);
+ expect(await readScheduledAggregateProof(env.DB,rev!,300_000)).toMatchObject({excludedCardIds:[100002]});
+ for(const zone of ['zh','all','zh']){
+  const response=await request('https://scoped-scheduled-exclusions.test/v1/tags/counts?zone='+zone,undefined,{},env.DB,proofEnv);
+  expect(response.status).toBe(200);
+  expect(response.headers.get('Server-Timing')).toContain('aggregate-proof;desc="scheduled"');
+  expect(await response.json()).toMatchObject({counts:{story:2}});
+ }
+ expect(network).toHaveBeenCalledTimes(1);
+ expect(await opsMetrics(env.DB)).toContain('hearthroom_aggregate_proof_exclusions_total{source="scheduled",outcome="confirmed"} 1');
+});
+
 it('keeps aggregate response caches short even while the catalog receipt remains valid',async()=>{
  await managedFixture();
  const {network}=providerFixture('public');
  const started=Date.now();
  const clock=vi.spyOn(Date,'now').mockReturnValue(started);
  const revision=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
- await env.DB.prepare("INSERT INTO public_aggregate_proof(scope,revision,expires_at) VALUES('scheduled-global-v1',?,?)")
+ await env.DB.prepare("INSERT INTO public_aggregate_proof(scope,revision,expires_at) VALUES('scheduled-global-v2',?,?)")
   .bind(revision,started+300_000).run();
  const vars={PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES:'5'};
  const origin='https://scheduled-response.test';
@@ -692,11 +745,12 @@ it('builds one compact proof in bounded Provider batches and refreshes on the co
  const revision=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
  if(revision===null)throw new Error('Fixture moderation clock missing');
  const build=async(rev:number,deadline:number)=>{
-  await proveScheduledPublicCatalog({...env,DB:db,HOSTING_SERVICE_KEY:'fixture-issuer'},rev,deadline);
+  const excluded=await proveScheduledPublicCatalog({...env,DB:db,HOSTING_SERVICE_KEY:'fixture-issuer'},rev,deadline);
   clock.mockReturnValue(Date.now()+2_000);
+  return excluded;
  };
  expect(await refreshScheduledAggregateProof(env.DB,period,'cron',build)).toBe(true);
- expect(await readScheduledAggregateProof(env.DB,revision,period)).toBe(started+period);
+ expect(await readScheduledAggregateProof(env.DB,revision,period)).toEqual({expiresAt:started+period,excludedCardIds:[]});
  expect(queries.filter(sql=>sql.includes('FROM managed_work_access p JOIN cards c'))).toHaveLength(1);
  expect(network.mock.calls.map(([,init])=>JSON.parse(String(init?.body)).items.length)).toEqual([200,200,1]);
  clock.mockReturnValue(started+240_000);
@@ -717,10 +771,11 @@ it('does not publish an in-flight proof superseded by a visibility change',async
  const original=refreshScheduledAggregateProof(env.DB,period,'cron',async revision=>{
   entered.resolve(revision);
   await unblock.promise;
+  return [];
  });
  try{
   const previousRevision=await entered.promise;
-  const other=vi.fn<() => Promise<void>>();
+  const other=vi.fn<() => Promise<number[]>>();
   expect(await refreshScheduledAggregateProof(env.DB,period,'cron',other)).toBe(false);
   expect(other).not.toHaveBeenCalled();
   await changes();
@@ -729,7 +784,7 @@ it('does not publish an in-flight proof superseded by a visibility change',async
   unblock.resolve();
   expect(await original).toBe(false);
  }
- const build=vi.fn(async()=>{});
+ const build=vi.fn(async()=>[]);
  expect(await refreshScheduledAggregateProof(env.DB,period,'visibility_change',build)).toBe(true);
  expect(build).toHaveBeenCalledTimes(1);
 });
@@ -843,7 +898,7 @@ it.each(['/v1/tags','/v1/authors','/v1/fandoms','/v1/suggest?q=Aggregate'])('pro
  expect((await request(path)).status).toBe(200);expect(network).toHaveBeenCalledTimes(2);
 });
 
-it.each(['private','offline','missing','wrongWork'] as const)('rejects an aggregate when its second policy batch is %s',async failure=>{
+it.each(['private','offline','missing','wrongWork'] as const)('distinguishes confirmed denial from an unverifiable second policy batch (%s)',async failure=>{
  await aggregateFixture(201);const {current,network}=providerFixture('public');
  // Change authority only after the first batch has been read, so this catches
  // implementations that return a partial count or stop after their first page.
@@ -853,7 +908,13 @@ it.each(['private','offline','missing','wrongWork'] as const)('rejects an aggreg
   return read(input,init);
  });
  const response=await request('/v1/tags/counts?zone=zh');
- expect(response.status).toBe(503);expect(await response.json()).toEqual({error:failure==='private'?'visibility_sync_pending':'visibility_provider_unavailable'});
+ if(failure==='private'){
+  expect(response.status).toBe(200);
+  expect(await response.json()).toMatchObject({counts:{story:200},ratings:{none:200}});
+ }else{
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual({error:'visibility_provider_unavailable'});
+ }
  expect(network).toHaveBeenCalledTimes(failure==='offline'?3:2);
  const metrics=await opsMetrics(env.DB);
  expect(metrics).toContain('hearthroom_visibility_reads_total{surface="aggregate",outcome="allow"} 1');
@@ -982,8 +1043,8 @@ it('shares the full-catalog proof across author HTML and cold aggregate response
  expect(warm.headers.get('Cache-Control')).toBe('public, max-age=1, must-revalidate');
  now.mockReturnValue(startedAt+30_000);
  const expired=await request(origin+'/authors/'+handle);
- expect(expired.status).toBe(503);
- expect(await expired.json()).toEqual({error:'visibility_sync_pending'});
+ expect(expired.status).toBe(200);
+ expect(await expired.text()).toContain(authorLine('zh-Hant',0,0));
  expect(network).toHaveBeenCalledTimes(2);
 });
 

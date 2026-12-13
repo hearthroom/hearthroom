@@ -1,16 +1,33 @@
 import type { Env } from './types';
 import { getPath } from 'hono/utils/url';
 
-const SCOPE = 'scheduled-global-v1';
+// Older Workers must never consume a receipt whose exclusions they cannot enforce.
+const SCOPE = 'scheduled-global-v2';
 const LEASE_MS = 45_000;
 const EARLY_REFRESH_MS = 30_000;
 const RETRY_MS = 15_000;
+export const MAX_AGGREGATE_EXCLUSIONS = 200;
+
+export interface AggregateProof {
+  expiresAt: number;
+  excludedCardIds: number[];
+}
+
+export function decodeAggregateExclusions(json: string): number[] | null {
+  try {
+    const ids: unknown = JSON.parse(json);
+    return Array.isArray(ids) && ids.length <= MAX_AGGREGATE_EXCLUSIONS
+      && ids.every(id => Number.isSafeInteger(id) && id > 0) ? ids : null;
+  } catch {
+    return null;
+  }
+}
 const VISIBILITY_POST = /^\/v1\/(?:me\/cards\/[^/]+\/(?:visibility|delete)|review\/(?:[^/]+\/(?:drop|restore|stamp|flip)|drop-batch|restore-batch)|moderation\/cases\/[^/]+\/(?:vote|resolve))\/?$/;
 const CARD_DELETE = /^\/v1\/cards\/[^/]+\/?$/;
 
 export function isPublicCatalogMutation(request: Request): boolean {
   const path = getPath(request);
-  return (request.method === 'POST' && VISIBILITY_POST.test(path)) ||
+  return (request.method === 'POST' && (VISIBILITY_POST.test(path) || path === '/internal/provider/moderation-webhook')) ||
     (request.method === 'DELETE' && CARD_DELETE.test(path));
 }
 
@@ -19,14 +36,17 @@ export function aggregateProofPeriod(env: Env): number {
   return Number.isInteger(minutes) && minutes >= 1 && minutes <= 10 ? minutes * 60_000 : 0;
 }
 
-export async function readScheduledAggregateProof(db: D1Database, revision: number, period: number): Promise<number | null> {
+export async function readScheduledAggregateProof(db: D1Database, revision: number, period: number): Promise<AggregateProof | null> {
   if (!period) return null;
   try {
     const now = Date.now();
-    return await db.prepare(`
-      SELECT expires_at FROM public_aggregate_proof
+    const row = await db.prepare(`
+      SELECT expires_at,excluded_card_ids FROM public_aggregate_proof
       WHERE scope=? AND revision=? AND expires_at>? AND expires_at<=?
-    `).bind(SCOPE,revision,now,now+period).first<number>('expires_at');
+    `).bind(SCOPE,revision,now,now+period).first<{expires_at:number;excluded_card_ids:string}>();
+    if (!row) return null;
+    const excludedCardIds = decodeAggregateExclusions(row.excluded_card_ids);
+    return excludedCardIds === null ? null : { expiresAt: row.expires_at, excludedCardIds };
   } catch {
     // The existing proof path handles an unavailable receipt.
     return null;
@@ -37,7 +57,7 @@ export async function refreshScheduledAggregateProof(
   db: D1Database,
   period: number,
   trigger: 'cron' | 'visibility_change',
-  prove: (revision: number, deadline: number) => Promise<void>,
+  prove: (revision: number, deadline: number) => Promise<number[]>,
 ): Promise<boolean> {
   if (!period) return false;
   const now = Date.now();
@@ -59,14 +79,14 @@ export async function refreshScheduledAggregateProof(
 
   let published = false;
   try {
-    await prove(claimed,deadline);
+    const excludedCardIds = await prove(claimed,deadline);
     const finished = Date.now();
     if (finished >= deadline) return false;
     const result = await db.prepare(`
-      UPDATE public_aggregate_proof SET expires_at=?,lease='',lease_until=0
+      UPDATE public_aggregate_proof SET expires_at=?,excluded_card_ids=?,lease='',lease_until=0
       WHERE scope=? AND revision=? AND lease=? AND lease_until>?
         AND EXISTS(SELECT 1 FROM moderation_clock WHERE id=1 AND revision=?)
-    `).bind(now+period,SCOPE,claimed,lease,finished,claimed).run();
+    `).bind(now+period,JSON.stringify(excludedCardIds),SCOPE,claimed,lease,finished,claimed).run();
     published = result.meta.changes === 1;
     return published;
   } finally {

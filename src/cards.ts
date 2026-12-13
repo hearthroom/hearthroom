@@ -50,6 +50,7 @@ export interface CardRow extends CoverFlags, QualityRow {
   registered_at: number;
   board_hidden: number;
   public_blocked: number;
+  provider_public_blocked?: number;
   last_synced_at: number;
   /** 供應商代號（0004 起）。目前只接受 harbor。 */
   provider: string;
@@ -134,7 +135,7 @@ const LIST_CARD_COLUMNS = "CAST(c.id AS TEXT) AS id, " + [
   'provider','source_role_id','approved_version_id','approved_hosted_role_id','zone',
   'author_num_id','author_name','author_avatar','names','summaries','background_url',
   'share_image_url','landscape_url','slug','tags','talk_num','follow_num','talk_num_prev',
-  'hot_score','heat','registered_at','board_hidden','public_blocked','last_synced_at',
+  'hot_score','heat','registered_at','board_hidden','public_blocked','provider_public_blocked','last_synced_at',
   'status','reviewed_hash','featured_at','rating','rating_descriptors','fandom','fandom_key','fandom_qid',
 ].map(column => `c.${column}`).join(', ');
 
@@ -182,7 +183,7 @@ export const NOT_ADULT = "rating IS NOT 'R'";
  * 標籤列只算一般內容；卡片與作者清單依讀者偏好篩選，內部快取按成人存取權分開。
  */
 const approvedOnBoard = (alias: string) =>
-  `${alias}.status='approved' AND ${alias}.board_hidden=0 AND ${alias}.public_blocked=0`;
+  `${alias}.status='approved' AND ${alias}.board_hidden=0 AND ${alias}.public_blocked=0 AND ${alias}.provider_public_blocked=0`;
 const managedWorkListable = (alias: string) =>
   `NOT EXISTS(SELECT 1 FROM managed_work_access policy WHERE policy.provider=${alias}.provider AND policy.source_role_id=${alias}.source_role_id
  AND (policy.access<>'public' OR policy.restriction<>'none' OR policy.sync_state<>'complete' OR policy.moderation_revision<>policy.confirmed_moderation_revision))`;
@@ -333,6 +334,7 @@ export interface ListOptions {
   tagGroups?: string[][];
   /** 看的人不想看的標籤名字們（類型鍵展開後）；任一命中就不列。 */
   excludeTags?: string[];
+  excludedCardIds?: readonly number[];
   /** 原作：寫法不拘（繁簡、大小寫、別名都算同一個） */
   fandom?: string;
   /** 作者頁：這個成員（本站 id）的卡 */
@@ -464,11 +466,25 @@ const excludeClause = (table: string) => `NOT ${inList(table)}`;
  * 目錄的五語名字整份當一個 JSON 綁進去，理由同 inList（D1 一條語句 100 個變數的上限）。
  * 先彙總相同的原始標籤組合，再依目錄累計；別名只在程式中展開，不讓 D1 逐卡讀目錄。
  */
-type CountScope = { zone?: string; tagGroups?: string[][]; excludeTags?: string[]; allowNsfw: boolean; maxRating?: Rating };
+type CountScope = { zone?: string; tagGroups?: string[][]; excludeTags?: string[]; allowNsfw: boolean; maxRating?: Rating; excludedCardIds?: readonly number[] };
+function proofExclusion(ids?:readonly number[]):{sql:string;value:number|string}|null {
+  if (!ids?.length) return null;
+  return ids.length===1
+    ? {sql:'c.id<>?',value:ids[0]!}
+    : {sql:'c.id NOT IN (SELECT value FROM json_each(?))',value:JSON.stringify(ids)};
+}
+
+function addProofExclusions(where:string[],binds:unknown[],ids?:readonly number[]) {
+  const exclusion=proofExclusion(ids);
+  if (!exclusion) return;
+  where.push(exclusion.sql);
+  binds.push(exclusion.value);
+}
 /** 數量用的範圍條件：跟 listCards 同一組（在榜、不是副本、本站、語區、已選類型、不想看的類型、分級、成人門） */
 function countScope(opts: CountScope) {
   const where = [listed(opts.allowNsfw), NOT_A_COPY("c"), `c.provider = '${DEFAULT_PROVIDER}'`];
   const binds: unknown[] = [];
+  addProofExclusions(where,binds,opts.excludedCardIds);
   if (opts.zone) { where.push("c.zone IN (?, 'all')"); binds.push(opts.zone); }
   for (const group of opts.tagGroups ?? []) { where.push(inList("c")); binds.push(JSON.stringify(group)); }
   if (opts.excludeTags?.length) { where.push(excludeClause("c")); binds.push(JSON.stringify(opts.excludeTags)); }
@@ -662,6 +678,7 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
   const publicClauseCount = where.length;
   if(opts.submittedOnly)where.push(SUBMITTED_CARD);
   const binds: unknown[] = [];
+  addProofExclusions(where,binds,opts.excludedCardIds);
   if (opts.provider) {
     where.push("c.provider = ?");
     binds.push(opts.provider);
@@ -1095,16 +1112,18 @@ export function previewCard(role: UpstreamRole, lang: string, provider: Provider
 }
 
 /** 一個成員的公開作者頁：把他在各家供應商上、登記在本站且在榜的卡彙總。沒有在榜的卡就是 null。 */
-export async function getAuthor(db: D1Database, memberId: string, allowNsfw = false, provider: ProviderId = DEFAULT_PROVIDER) {
+export async function getAuthor(db: D1Database, memberId: string, allowNsfw = false, provider: ProviderId = DEFAULT_PROVIDER, excludedCardIds?:readonly number[]) {
+  const exclusion=proofExclusion(excludedCardIds);
   const row = await db
     .prepare(
       `SELECT am.handle AS handle, MAX(COALESCE(am.display_name,c.author_name)) AS author_name, MAX(CASE WHEN am.display_name IS NOT NULL THEN am.avatar_url ELSE c.author_avatar END) AS author_avatar,
               MAX(am.is_official) AS is_official, MAX(am.bio) AS bio, MAX(am.cover) AS cover, MAX(am.tip_links) AS tip_links, COUNT(*) AS card_count, SUM(c.talk_num) AS talk_total, MIN(c.registered_at) AS joined_at,
               GROUP_CONCAT(DISTINCT c.provider) AS providers
        FROM cards c ${AUTHOR_JOIN}
-       WHERE am.id = ? AND ${NOT_A_COPY("c")} AND ${listed(allowNsfw)} AND c.provider='${DEFAULT_PROVIDER}'`,
+       WHERE am.id = ? AND ${NOT_A_COPY("c")} AND ${listed(allowNsfw)} AND c.provider='${DEFAULT_PROVIDER}'
+       ${exclusion ? `AND ${exclusion.sql}` : ''}`,
     )
-    .bind(memberId)
+    .bind(memberId,...(exclusion ? [exclusion.value] : []))
     .first<{
       handle: string | null;
       is_official: number;
@@ -1172,11 +1191,11 @@ export async function finishManagedWithdrawal(db:D1Database,cardId:string,comple
 /** 排程同步挑最久沒更新的一批。帶著審核狀態與已過審的內容版本，同步順手比對內容有沒有變。 */
 export async function dueForSync(db: D1Database, limit: number) {
   const rows = await db
-    .prepare(`SELECT c.id, c.source_role_id, c.talk_num, c.provider, c.status, c.reviewed_hash, c.approved_version_id, c.approved_hosted_role_id, c.tags, c.fandom, c.fandom_key, COALESCE(fe.search_text, c.fandom_key) AS fandom_search,
+    .prepare(`SELECT c.id, c.source_role_id, c.talk_num, c.provider, c.status, c.provider_public_epoch, c.reviewed_hash, c.approved_version_id, c.approved_hosted_role_id, c.tags, c.fandom, c.fandom_key, COALESCE(fe.search_text, c.fandom_key) AS fandom_search,
       json_extract(v.public_role,'$.reopenTagsEdited') AS reopen_tags_edited
-      FROM cards c LEFT JOIN hosting_versions v ON v.version_id=c.approved_version_id LEFT JOIN fandom_entities fe ON fe.qid=c.fandom_qid WHERE c.provider='${DEFAULT_PROVIDER}' ORDER BY c.last_synced_at ASC LIMIT ?`)
+      FROM cards c LEFT JOIN hosting_versions v ON v.version_id=c.approved_version_id LEFT JOIN fandom_entities fe ON fe.qid=c.fandom_qid WHERE c.provider='${DEFAULT_PROVIDER}' AND c.provider_public_blocked=0 ORDER BY c.last_synced_at ASC LIMIT ?`)
     .bind(limit)
-    .all<{ id: string; source_role_id: string; talk_num: number; provider: string; status: string; reviewed_hash: string; approved_version_id: string|null; approved_hosted_role_id: string|null; tags: string; fandom: string; fandom_key: string; fandom_search: string; reopen_tags_edited: number | null }>();
+    .all<{ id: string; source_role_id: string; talk_num: number; provider: string; status: string; provider_public_epoch:number; reviewed_hash: string; approved_version_id: string|null; approved_hosted_role_id: string|null; tags: string; fandom: string; fandom_key: string; fandom_search: string; reopen_tags_edited: number | null }>();
   return rows.results;
 }
 
@@ -1259,11 +1278,13 @@ export async function registeredAmong(db: D1Database, roleIds: string[], provide
  * 這一區最常見的標籤。榜單用它做「按類型看」的篩選列——標籤是作者自己打的，
  * 沒有固定分類表，所以「類型」就是大家實際在用的那些詞。
  */
-export async function topTags(db: D1Database, zone: Zone | undefined, limit: number, q?: string, offset = 0) {
+export async function topTags(db: D1Database, zone: Zone | undefined, limit: number, q?: string, offset = 0, excludedCardIds?:readonly number[]) {
   let where = zone
     ? `WHERE ${listed(false)} AND c.provider='${DEFAULT_PROVIDER}' AND ${NOT_A_COPY("c")} AND c.zone IN (?, 'all')`
     : `WHERE ${listed(false)} AND c.provider='${DEFAULT_PROVIDER}' AND ${NOT_A_COPY("c")}`;
   const binds: unknown[] = zone ? [zone] : [];
+  const exclusion=proofExclusion(excludedCardIds);
+  if (exclusion) { where += ` AND ${exclusion.sql}`; binds.push(exclusion.value); }
   // 標籤名存的是作者寫的原文，沒有正規化欄位：用繁簡、大小寫展開的 GLOB 比，一樣互通
   if (q) {
     const pattern = hanziGlob(q);
@@ -1306,9 +1327,10 @@ export async function projectedTopTags(db: D1Database, zone: Zone | undefined, l
  * 原作清單：按鍵分組（繁簡、標點不同的寫法算同一個），每組的名字用最多人寫的那一種。
  * 只算一般內容、只算這一區；q 比的是鍵（已正規化），所以查詢字串也先正規化。
  */
-export async function rankedFandoms(db: D1Database, zone: Zone | undefined, q?: string) {
+export async function rankedFandoms(db: D1Database, zone: Zone | undefined, q?: string, excludedCardIds?:readonly number[]) {
   const where = [listed(false), `c.provider='${DEFAULT_PROVIDER}'`, NOT_A_COPY("c"), "c.fandom_key <> ''"];
   const binds: unknown[] = [];
+  addProofExclusions(where,binds,excludedCardIds);
   if (zone) { where.push("c.zone IN (?, 'all')"); binds.push(zone); }
   // q 比的是索引字：對到 Wikidata 的作品是所有語言的名字與別名，自由文字是它的正規形
   if (q) {
@@ -1339,8 +1361,8 @@ export function fandomPage(rows: Awaited<ReturnType<typeof rankedFandoms>>, lang
     .map(row => ({ ...row, fandom: row.labels ? fandomLabel(row.labels, lang) || row.fandom : row.fandom }));
 }
 
-export async function topFandoms(db: D1Database, zone: Zone | undefined, limit: number, q?: string, offset = 0, lang = "zh") {
-  return fandomPage(await rankedFandoms(db, zone, q), lang, limit, offset);
+export async function topFandoms(db: D1Database, zone: Zone | undefined, limit: number, q?: string, offset = 0, lang = "zh", excludedCardIds?:readonly number[]) {
+  return fandomPage(await rankedFandoms(db, zone, q, excludedCardIds), lang, limit, offset);
 }
 
 export interface AuthorRow {
@@ -1362,7 +1384,7 @@ export interface AuthorRow {
  */
 export async function listAuthors(
   db: D1Database,
-  opts: { zone?: Zone; q?: string; sort: "talk" | "cards" | "hot"; limit: number; offset: number; allowNsfw?: boolean },
+  opts: { zone?: Zone; q?: string; sort: "talk" | "cards" | "hot"; limit: number; offset: number; allowNsfw?: boolean; excludedCardIds?:readonly number[] },
 ) {
   const where = [
     approvedOnBoard("c"),
@@ -1370,6 +1392,7 @@ export async function listAuthors(
     `CAST(c.author_num_id AS TEXT) NOT IN (SELECT external_id FROM excluded_authors WHERE provider = '${DEFAULT_PROVIDER}')`,
   ];
   const binds: unknown[] = [];
+  addProofExclusions(where,binds,opts.excludedCardIds);
   if (!opts.allowNsfw) where.push(`c.${NOT_ADULT}`);
   if (opts.zone) { where.push("c.zone IN (?, 'all')"); binds.push(opts.zone); }
   const publicCard = `${managedWorkListable("c")} AND ${NOT_A_COPY("c")}`;

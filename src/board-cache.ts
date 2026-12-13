@@ -14,10 +14,10 @@ interface Key { edge: Request; kv: string }
 /** Only semantic query parameters enter the key; access and moderation are server-derived. */
 export async function boardKey(
   raw: string,
-  revision: number | "tag-counts-response-v1" | "tag-counts-projection-v1" | `tag-frequency-projection-v1:${number}`,
+  revision: number | `tag-counts-v2:${number}:${"projected"|"source"}` | `tag-frequency-projection-v1:${number}`,
   adult: boolean,
   locale?: string,
-  proofExpiresAt?: number,
+  proof?: number | {expiresAt?:number;excludedCardIds:readonly number[]},
   outage?: { duration: number; nov19Exposure: boolean; nov20Reexposure?: boolean; nov20PartialReexposure?: boolean; rankOutageKey?: string },
   sharedFirstScreen = false,
 ): Promise<Key> {
@@ -54,7 +54,10 @@ export async function boardKey(
   url.searchParams.set("_host", DEFAULT_PROVIDER);
   url.searchParams.set("_access", adult ? "adult" : "general");
   url.searchParams.set("_moderation", String(revision));
+  const proofExpiresAt = typeof proof === 'number' ? proof : proof?.expiresAt;
+  const excludedCardIds = typeof proof === 'object' ? proof.excludedCardIds : [];
   if (proofExpiresAt !== undefined) url.searchParams.set("_proof", String(proofExpiresAt));
+  if (excludedCardIds.length) url.searchParams.set("_proof_exclusions", JSON.stringify(excludedCardIds));
   if (outage) url.searchParams.set("_dailyRankExtension", String(outage.duration));
   if (outage?.nov19Exposure) url.searchParams.set("_nov19OutageExposure", "1");
   if (outage?.nov20Reexposure) url.searchParams.set("_nov20OutageReexposure", "1");
@@ -65,7 +68,7 @@ export async function boardKey(
     for (const field of ["lang", "limit", "offset"]) url.searchParams.delete(field);
     url.searchParams.set("_projection", "first-screen-v1");
   }
-  return keyFor(url);
+  return keyFor(url, excludedCardIds.length > 0);
 }
 
 export function verifiedListKey(raw: string, revision: number | "last-verified", scope: {

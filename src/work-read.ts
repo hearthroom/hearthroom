@@ -10,7 +10,7 @@ import {upstream} from './upstream';
 import {bumpOp} from './ops-metrics';
 import {boardCache} from './board-cache';
 import {scheduleAggregateProofShadow} from './aggregate-proof-shadow';
-import {aggregateProofPeriod,readScheduledAggregateProof} from './scheduled-aggregate-proof';
+import {aggregateProofPeriod,decodeAggregateExclusions,MAX_AGGREGATE_EXCLUSIONS,readScheduledAggregateProof,type AggregateProof} from './scheduled-aggregate-proof';
 import {AggregateProofD1ScanError,VisibilityProviderUnavailable,type ReadFailureReason} from './work-read-failures';
 
 export type VisibilityReadSurface='list'|'detail'|'social'|'library'|'metadata'|'aggregate';
@@ -127,7 +127,7 @@ export async function readLocalUpstreamPolicies(db:D1Database,uniqueSources:read
  return new Map(result.results.map(policy=>[policy.source_role_id,policy]));
 }
 
-type PublicVisibilityRow = Pick<CardRow, 'id'|'provider'|'author_num_id'|'source_role_id'|'status'|'board_hidden'|'public_blocked'|'approved_hosted_role_id'|'rating'>;
+type PublicVisibilityRow = Pick<CardRow, 'id'|'provider'|'author_num_id'|'source_role_id'|'status'|'board_hidden'|'public_blocked'|'provider_public_blocked'|'approved_hosted_role_id'|'rating'>;
 type PublicVisibilityPolicy = Pick<ManagedWork, 'work_id'|'epoch'|'access'|'restriction'|'sync_state'|'moderation_revision'|'confirmed_moderation_revision'>;
 
 // Legacy rows retain their original contract until explicit enrollment. Once
@@ -135,10 +135,10 @@ type PublicVisibilityPolicy = Pick<ManagedWork, 'work_id'|'epoch'|'access'|'rest
 export async function filterPublicRows<T extends PublicVisibilityRow>(env:Env,rows:T[],surface:VisibilityReadSurface='list',preloadedExcluded?:ReadonlySet<string>,restartRetry?:RestartRetry):Promise<{rows:T[];checked:boolean}>{
  return observeRead(env,surface,()=>publicRows(env,rows,preloadedExcluded,restartRetry),result=>result.rows.length===rows.length);
 }
-async function publicRows<T extends PublicVisibilityRow>(env:Env,rows:T[],preloadedExcluded?:ReadonlySet<string>,restartRetry?:RestartRetry,joinedPolicies?:ReadonlyMap<string,PublicVisibilityPolicy>):Promise<{rows:T[];checked:boolean}>{
+async function publicRows<T extends PublicVisibilityRow>(env:Env,rows:T[],preloadedExcluded?:ReadonlySet<string>,restartRetry?:RestartRetry,joinedPolicies?:ReadonlyMap<string,PublicVisibilityPolicy>):Promise<{rows:T[];checked:boolean;denied:T[]}>{
  if(rows.length>WORK_READ_BUDGET)throw new HttpError(503,'visibility_read_budget_exceeded');
  const hidden=await testCardIdsForRows(env.DB,rows,preloadedExcluded,env.proofShadowDb);
- rows=rows.filter(r=>!hidden.has(String(r.id)));
+ rows=rows.filter(r=>!hidden.has(String(r.id))&&!r.provider_public_blocked);
  const local=joinedPolicies??await localWorkPolicies(env,rows);
  const candidates=rows.filter(row=>{
   const p=local.get(row.source_role_id);
@@ -149,11 +149,17 @@ async function publicRows<T extends PublicVisibilityRow>(env:Env,rows:T[],preloa
  const alreadyDelayed=restartRetry?.used;
  const current=await readCurrentWorkPolicies(env,identities,restartRetry);
  if(!alreadyDelayed&&restartRetry?.used)await verifyLocalVisibilityAfterRestart(env,rows,local);
- const allowed=new Set(candidates.filter((row,index)=>{
+ const allowed=new Set<string>();
+ const denied:T[]=[];
+ candidates.forEach((row,index)=>{
   const p=local.get(row.source_role_id)!,r=current[index];
-  return r.managed&&r.epoch>=p.epoch&&r.access==='public'&&r.restriction==='none'&&r.targetReadable&&r.listed&&r.shareRoleId===identities[index].targetRoleId;
- }).map(row=>String(row.id)));
- return {rows:rows.filter(row=>!local.has(row.source_role_id)||allowed.has(String(row.id))),checked:local.size>0};
+  // An older epoch or a missing policy cannot establish a current denial.
+  if(!r.managed||r.epoch<p.epoch)return;
+  if(r.access==='public'&&r.restriction==='none'&&r.targetReadable&&r.listed&&r.shareRoleId===identities[index].targetRoleId)
+   allowed.add(String(row.id));
+  else denied.push(row);
+ });
+ return {rows:rows.filter(row=>!local.has(row.source_role_id)||allowed.has(String(row.id))),checked:local.size>0,denied};
 }
 
 function primaryVisibilityDb(env:Env):D1Database {
@@ -166,13 +172,13 @@ function primaryVisibilityDb(env:Env):D1Database {
 async function verifyLocalVisibilityAfterRestart(env:Env,rows:PublicVisibilityRow[],local:ReadonlyMap<string,PublicVisibilityPolicy>){
  const db=primaryVisibilityDb(env);
  const {results}=await db.prepare(`SELECT id,provider,author_num_id,source_role_id,status,board_hidden,
-   public_blocked,approved_hosted_role_id,rating FROM cards WHERE id IN (SELECT value FROM json_each(?))`)
+   public_blocked,provider_public_blocked,approved_hosted_role_id,rating FROM cards WHERE id IN (SELECT value FROM json_each(?))`)
   .bind(JSON.stringify(rows.map(row=>String(row.id)))).all<PublicVisibilityRow>();
  const latest=new Map(results.map(row=>[String(row.id),row]));
  const latestPolicies=await localWorkPolicies({...env,DB:db},rows);
  const hidden=await testCardIdsForRows(db,rows);
  const gate=(row:PublicVisibilityRow)=>[row.provider,row.author_num_id,row.source_role_id,row.status,
-   row.board_hidden,row.public_blocked,row.approved_hosted_role_id,row.rating];
+   row.board_hidden,row.public_blocked,row.provider_public_blocked??0,row.approved_hosted_role_id,row.rating];
  const policyGate=(policy?:PublicVisibilityPolicy)=>policy&&[policy.work_id,policy.epoch,policy.access,
    policy.restriction,policy.sync_state,policy.moderation_revision,policy.confirmed_moderation_revision];
  if(hidden.size||rows.some(row=>{
@@ -187,7 +193,7 @@ export async function revalidateBoardBody(env:Env,body:string):Promise<string>{
  if(!Array.isArray(value.items)||value.items.length>WORK_READ_BUDGET)throw new HttpError(503,'visibility_read_budget_exceeded');
  if(!value.items.length)return body;
  const ids=value.items.map(item=>String(item.id));
- const result=await env.DB.prepare("SELECT * FROM cards WHERE id IN(SELECT value FROM json_each(?)) AND status='approved' AND board_hidden=0 AND public_blocked=0")
+ const result=await env.DB.prepare("SELECT * FROM cards WHERE id IN(SELECT value FROM json_each(?)) AND status='approved' AND board_hidden=0 AND public_blocked=0 AND provider_public_blocked=0")
   .bind(JSON.stringify(ids)).all<CardRow>();
  const visible=await filterPublicRows(env,result.results);
  const current=new Map(visible.rows.map(row=>[String(row.id),row.approved_hosted_role_id??row.source_role_id]));
@@ -195,11 +201,29 @@ export async function revalidateBoardBody(env:Env,body:string):Promise<string>{
  return JSON.stringify({...value,items,...(visible.checked||items.length!==value.items.length?{total:null}:{})});
 }
 
-// Aggregates cannot be proven by checking only the displayed cards. A fresh
-// proof checks every managed contributor in bounded batches.
-// Keyset pagination keeps the per-query/RPC budget independent of catalog size;
-// a diverged or unavailable batch still rejects the entire aggregate.
-export async function provePublicAggregates(env:Env,zone?:string,revision?:number):Promise<void>{
+// Only a complete, identity-matched authority response may remove an individual
+// contribution. Unknown candidates still prevent publishing the entire proof.
+function recordAggregateExclusions(
+ rows: readonly PublicVisibilityRow[],
+ result: {rows: readonly PublicVisibilityRow[];denied: readonly PublicVisibilityRow[]},
+ excludedCardIds: number[],
+) {
+ if(result.rows.length+result.denied.length!==rows.length)throw new HttpError(503,'visibility_sync_pending');
+ for(const row of result.denied){
+  const id=Number(row.id);
+  if(!Number.isSafeInteger(id)||id<=0)throw new HttpError(503,'visibility_sync_pending');
+  excludedCardIds.push(id);
+ }
+ if(excludedCardIds.length>MAX_AGGREGATE_EXCLUSIONS)throw new HttpError(503,'visibility_read_budget_exceeded');
+}
+
+async function aggregateExclusions(db:D1Database,source:'request'|'scheduled',ids:number[]):Promise<number[]>{
+ if(ids.length)await bumpOp(db,'aggregate_proof_exclusions',source,'confirmed',ids.length);
+ return ids.sort((a,b)=>a-b);
+}
+
+export async function provePublicAggregates(env:Env,zone?:string,revision?:number):Promise<number[]>{
+ const excludedCardIds:number[]=[];
  let after=0;
  let excluded:Set<string>|undefined;
  // A delayed check in a later batch would age the earlier batches' proof.
@@ -207,11 +231,11 @@ export async function provePublicAggregates(env:Env,zone?:string,revision?:numbe
  for(;;){
   let result:D1Result<PublicVisibilityRow&PublicVisibilityPolicy>;
   try{
-   result=await env.DB.prepare(`SELECT c.id,c.provider,c.author_num_id,c.source_role_id,c.status,c.board_hidden,c.public_blocked,c.approved_hosted_role_id,c.rating,
+   result=await env.DB.prepare(`SELECT c.id,c.provider,c.author_num_id,c.source_role_id,c.status,c.board_hidden,c.public_blocked,c.provider_public_blocked,c.approved_hosted_role_id,c.rating,
     p.work_id,p.epoch,p.access,p.restriction,p.sync_state,p.moderation_revision,p.confirmed_moderation_revision FROM managed_work_access p JOIN cards c
    ON c.provider=p.provider AND c.source_role_id=p.source_role_id
    WHERE p.access='public' AND p.restriction='none' AND p.sync_state='complete'
-   AND p.moderation_revision=p.confirmed_moderation_revision AND c.status='approved' AND c.board_hidden=0 AND c.public_blocked=0
+   AND p.moderation_revision=p.confirmed_moderation_revision AND c.status='approved' AND c.board_hidden=0 AND c.public_blocked=0 AND c.provider_public_blocked=0
    ${zone?"AND c.zone IN (?, 'all')":''} AND c.id>? ORDER BY c.id LIMIT ?`)
     .bind(...(zone?[zone]:[]),after,WORK_READ_BUDGET).all<PublicVisibilityRow&PublicVisibilityPolicy>();
    if(result.results.length&&!excluded)excluded=await excludedAuthorKeys(env.DB);
@@ -222,7 +246,7 @@ export async function provePublicAggregates(env:Env,zone?:string,revision?:numbe
   const visible=await observeRead(env,'aggregate',
    ()=>publicRows(env,result.results,excluded,after===0?restartRetry:undefined,joinedPolicies),
    checked=>checked.rows.length===result.results.length);
-  if(visible.rows.length!==result.results.length)throw new HttpError(503,'visibility_sync_pending');
+  recordAggregateExclusions(result.results,visible,excludedCardIds);
   if(result.results.length<WORK_READ_BUDGET)break;
   after=Number(result.results.at(-1)!.id);
  }
@@ -234,50 +258,56 @@ export async function provePublicAggregates(env:Env,zone?:string,revision?:numbe
   catch(cause){throw new AggregateProofD1ScanError('Public aggregate revision read failed',{cause});}
   if(current?.revision!==revision)throw new HttpError(503,'visibility_sync_pending');
  }
+ return aggregateExclusions(env.DB,'request',excludedCardIds);
 }
 
 export const AGGREGATE_RESPONSE_TTL_SECONDS = 30;
 const AGGREGATE_PROOF_MS = AGGREGATE_RESPONSE_TTL_SECONDS * 1000;
-const aggregateProofsInFlight = new Map<string, Promise<number>>();
+const aggregateProofsInFlight = new Map<string, Promise<AggregateProof>>();
 const SCHEDULED_PROOF_ROW_LIMIT = 10_000;
 
 /** One compact D1 read, followed by bounded Provider checks for the entire catalog. */
-export async function proveScheduledPublicCatalog(env:Env,revision:number,deadline:number):Promise<void>{
+export async function proveScheduledPublicCatalog(env:Env,revision:number,deadline:number):Promise<number[]>{
  const db=primaryVisibilityDb(env) as D1Database;
  const result=await db.prepare(`
-   SELECT c.id,c.provider,c.author_num_id,c.source_role_id,c.status,c.board_hidden,c.public_blocked,c.approved_hosted_role_id,c.rating,
+   SELECT c.id,c.provider,c.author_num_id,c.source_role_id,c.status,c.board_hidden,c.public_blocked,c.provider_public_blocked,c.approved_hosted_role_id,c.rating,
      p.work_id,p.epoch,p.access,p.restriction,p.sync_state,p.moderation_revision,p.confirmed_moderation_revision
    FROM managed_work_access p JOIN cards c ON c.provider=p.provider AND c.source_role_id=p.source_role_id
    WHERE p.access='public' AND p.restriction='none' AND p.sync_state='complete'
      AND p.moderation_revision=p.confirmed_moderation_revision
-     AND c.status='approved' AND c.board_hidden=0 AND c.public_blocked=0
+     AND c.status='approved' AND c.board_hidden=0 AND c.public_blocked=0 AND c.provider_public_blocked=0
    LIMIT ?
  `).bind(SCHEDULED_PROOF_ROW_LIMIT+1).all<PublicVisibilityRow&PublicVisibilityPolicy>();
  if(result.results.length>SCHEDULED_PROOF_ROW_LIMIT)throw new HttpError(503,'visibility_read_budget_exceeded');
- if(!result.results.length)return;
+ if(!result.results.length)return [];
+ const excludedCardIds:number[]=[];
  const excluded=await excludedAuthorKeys(db);
  for(let index=0;index<result.results.length;index+=WORK_READ_BUDGET){
   if(Date.now()>=deadline)throw new HttpError(503,'visibility_provider_unavailable');
   const batch=result.results.slice(index,index+WORK_READ_BUDGET);
   const joined=new Map(batch.filter(row=>row.provider===DEFAULT_PROVIDER).map(row=>[row.source_role_id,row]));
   const checked=await publicRows({...env,DB:db},batch,excluded,index===0?{used:false}:undefined,joined);
-  if(checked.rows.length!==batch.length)throw new HttpError(503,'visibility_sync_pending');
+  recordAggregateExclusions(batch,checked,excludedCardIds);
  }
  const current=await primaryVisibilityDb(env).prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
  if(current!==revision)throw new HttpError(503,'visibility_sync_pending');
+ return aggregateExclusions(env.DB,'scheduled',excludedCardIds);
 }
 
-async function cachedProofExpiration(cache:Cache,key:Request|string,ttl:number):Promise<number|null>{
+async function cachedProof(cache:Cache,key:Request|string,ttl:number):Promise<AggregateProof|null>{
  const stored=await cache.match(key);
- const expiresAt=Number(stored?.headers.get('X-Proof-Expires-At'));
+ if(!stored)return null;
+ const expiresAt=Number(stored.headers.get('X-Proof-Expires-At'));
  const now=Date.now();
- return Number.isSafeInteger(expiresAt)&&expiresAt>now&&expiresAt<=now+ttl?expiresAt:null;
+ if(!Number.isSafeInteger(expiresAt)||expiresAt<=now||expiresAt>now+ttl)return null;
+ const excludedCardIds=decodeAggregateExclusions(await stored.text());
+ return excludedCardIds===null?null:{expiresAt,excludedCardIds};
 }
 
 /** A successful catalog proof can be shared by the aggregate routes in one zone. */
 export async function proveCachedPublicAggregates(
  env:Env,ctx:Pick<ExecutionContext,'waitUntil'>,requestUrl:string,zone:string|undefined,revision:number,
-):Promise<{expiresAt:number; hit:boolean; scheduled?:boolean}>{
+):Promise<AggregateProof & {hit:boolean;scheduled?:boolean}>{
  const period=aggregateProofPeriod(env);
  const url=new URL('/__aggregate-proof',requestUrl);
  url.searchParams.set('zone',zone??'all');
@@ -288,27 +318,27 @@ export async function proveCachedPublicAggregates(
  scheduledKey.searchParams.set('period',String(period));
  let cache:Cache|undefined;
  try{
-  cache=await caches.open(`${boardCache.namespace}-aggregate-proof`);
+  cache=await caches.open(`${boardCache.namespace}-aggregate-proof-v2`);
   if(period){
-   const scheduled=await cachedProofExpiration(cache,scheduledKey.toString(),period);
-   if(scheduled!==null)return {expiresAt:scheduled,hit:true,scheduled:true};
+   const scheduled=await cachedProof(cache,scheduledKey.toString(),period);
+   if(scheduled!==null)return {...scheduled,hit:true,scheduled:true};
   }
-  const expiresAt=await cachedProofExpiration(cache,key,AGGREGATE_PROOF_MS);
-  if(expiresAt!==null)return {expiresAt,hit:true};
+  const zoned=await cachedProof(cache,key,AGGREGATE_PROOF_MS);
+  if(zoned!==null)return {...zoned,hit:true};
  }catch{console.warn('Public aggregate proof cache read unavailable');}
- const saveProof=async(proofKey:Request|string,expiresAt:number)=>{
-  const remaining=expiresAt-Date.now();
+ const saveProof=async(proofKey:Request|string,proof:AggregateProof)=>{
+  const remaining=proof.expiresAt-Date.now();
   if(!cache||remaining<1000)return;
-  const entry=new Response(null,{headers:{
+  const entry=new Response(JSON.stringify(proof.excludedCardIds),{headers:{
    'Cache-Control':`public, max-age=${Math.floor(remaining/1000)}`,
-   'X-Proof-Expires-At':String(expiresAt),
+   'X-Proof-Expires-At':String(proof.expiresAt),
   }});
   await cache.put(proofKey,entry).catch(()=>{console.warn('Public aggregate proof cache write unavailable');});
  };
  const scheduled=await readScheduledAggregateProof(env.DB,revision,period);
  if(scheduled!==null){
   ctx.waitUntil(saveProof(scheduledKey.toString(),scheduled));
-  return {expiresAt:scheduled,hit:true,scheduled:true};
+  return {...scheduled,hit:true,scheduled:true};
  }
 
  // Only the initiating request performs I/O. Other requests in the same
@@ -316,9 +346,9 @@ export async function proveCachedPublicAggregates(
  const proofKey = key.url;
  const pending = aggregateProofsInFlight.get(proofKey);
  if(pending){
-  const expiresAt=await pending;
-  if(expiresAt<=Date.now())throw new HttpError(503,'visibility_provider_unavailable');
-  return {expiresAt,hit:true};
+  const proof=await pending;
+  if(proof.expiresAt<=Date.now())throw new HttpError(503,'visibility_provider_unavailable');
+  return {...proof,hit:true};
  }
 
  // Expiration starts before the first authority batch. A slow or out-of-order
@@ -327,23 +357,24 @@ export async function proveCachedPublicAggregates(
  const expiresAt=startedAt+AGGREGATE_PROOF_MS;
  // Use a native settlement gate for cross-request waiters. The producer's
  // D1 and Cache API operations stay in its own Worker request context.
- const gate=Promise.withResolvers<number>();
+ const gate=Promise.withResolvers<AggregateProof>();
  aggregateProofsInFlight.set(proofKey,gate.promise);
  ctx.waitUntil((async()=>{
   try{
    const authority=provePublicAggregates(env,zone,revision);
    scheduleAggregateProofShadow(env,ctx,{requestUrl,zone,revision,startedAt,expiresAt,authority});
-   await authority;
+   const excludedCardIds=await authority;
    if(expiresAt<=Date.now())throw new HttpError(503,'visibility_provider_unavailable');
-   gate.resolve(expiresAt);
-   await saveProof(key,expiresAt);
+   const proof={expiresAt,excludedCardIds};
+   gate.resolve(proof);
+   await saveProof(key,proof);
   }catch(err){
    gate.reject(err);
   }finally{
    aggregateProofsInFlight.delete(proofKey);
   }
  })());
- return {expiresAt:await gate.promise,hit:false};
+ return {...await gate.promise,hit:false};
 }
 
 export interface CurrentCardAccess {
@@ -377,7 +408,7 @@ async function cardsAccess(env:Env,rows:CardRow[]):Promise<Map<string,CurrentCar
  const candidates:CardRow[]=[];
  const hidden=await testCardIdsForRows(env.DB,rows,undefined,env.proofShadowDb);
  for(const row of rows){
-  if(hidden.has(String(row.id))){out.set(String(row.id),{managed:true,access:'private',reachable:false,indexable:false,shareRoleId:''});continue;}
+  if(hidden.has(String(row.id))||row.provider_public_blocked){out.set(String(row.id),{managed:true,access:'private',reachable:false,indexable:false,shareRoleId:''});continue;}
   const p=policies.get(row.source_role_id);
   if(!p){
    if(row.status==='unlisted'&&!row.public_blocked){candidates.push(row);continue;}

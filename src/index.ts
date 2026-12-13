@@ -624,7 +624,7 @@ async function confirmAggregateRevision(db:D1Database,revision:number) {
 }
 
 /** Cache responses by verified access, and by proof lifetime for public aggregates. */
-async function cachedJson(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>, compute: (revision:number) => Promise<unknown>, opts: {
+async function cachedJson(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>, compute: (revision:number, excludedCardIds:readonly number[]) => Promise<unknown>, opts: {
   edgeOnly?: boolean;
   allowNsfw?: boolean;
   fresh?: (body: string) => string | Promise<string>;
@@ -640,11 +640,11 @@ async function cachedJson(c: Context<{ Bindings: Env; Variables: { ev: Pending }
   const allowNsfw = opts.allowNsfw ?? false;
   if (opts.discovery && proof) {
     const { operation, scope } = opts.discovery;
-    const key = await discoveryCacheKey(c.req.url, moderation.revision, proof.expiresAt, scope);
+    const key = await discoveryCacheKey(c.req.url, moderation.revision, proof.expiresAt, proof.excludedCardIds.length ? [...scope,proof.excludedCardIds] : scope);
     const expiry = { expiresAt: proof.expiresAt, ttlSeconds: AGGREGATE_RESPONSE_TTL_SECONDS };
     const result = await readOrFillDiscoveryCache(c.env, c.executionCtx, key, expiry, async () => {
-      const body = JSON.stringify(await compute(moderation.revision));
-      if (proof.scheduled) await confirmAggregateRevision(c.env.DB, moderation.revision);
+      const body = JSON.stringify(await compute(moderation.revision,proof.excludedCardIds));
+      if (proof.scheduled || proof.excludedCardIds.length) await confirmAggregateRevision(c.env.DB, moderation.revision);
       return body;
     }, outcome => {
       c.executionCtx.waitUntil(bumpOp(c.env.DB, "discovery_cache", operation, outcome));
@@ -655,14 +655,14 @@ async function cachedJson(c: Context<{ Bindings: Env; Variables: { ev: Pending }
     return boardResponse(output, allowNsfw, result.layer,
       result.queryMs === undefined ? timing : `${timing}, query;dur=${result.queryMs.toFixed(1)}`);
   }
-  const key = await boardKey(c.req.url, moderation.revision, allowNsfw, undefined, proof?.expiresAt);
+  const key = await boardKey(c.req.url, moderation.revision, allowNsfw, undefined, proof);
   const started = performance.now();
   // A proof lives at the edge that validated it, so its matching response does too.
   const hit = await readBoardCache(c.env, c.executionCtx, key, Boolean(proof));
   const cacheTiming = `${moderation.timing}${proofTiming}, cache;dur=${(performance.now() - started).toFixed(1)}`;
   const queryStarted = performance.now();
-  const body = hit?.body ?? JSON.stringify(await compute(moderation.revision));
-  if (proof?.scheduled && !hit) await confirmAggregateRevision(c.env.DB,moderation.revision);
+  const body = hit?.body ?? JSON.stringify(await compute(moderation.revision,proof?.excludedCardIds ?? []));
+  if (proof && (proof.scheduled || proof.excludedCardIds.length) && !hit) await confirmAggregateRevision(c.env.DB,moderation.revision);
   const timing = hit ? cacheTiming : `${cacheTiming}, query;dur=${(performance.now() - queryStarted).toFixed(1)}`;
   // fresh：快取裡放不得的欄位（作者的關注／粉絲可見度），每次讀時另外補上
   const output = opts.fresh ? await opts.fresh(body) : body;
@@ -1019,33 +1019,30 @@ app.get("/v1/tags/counts", async (c) => {
   const zone = parseZone(c.req.query("zone"));
   const responseTtl = publicResponseCacheTtl(c.env.PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS, 1800);
   const useProjection = responseTtl > 0 && !!c.env.PUBLIC_CATALOG && c.env.PUBLIC_CATALOG_COUNTS_ENABLED === 'true';
-  const [allowNsfw, legacyModeration] = await Promise.all([viewerAllowsNsfw(c), responseTtl ? null : moderationRevision(c)]);
-  const responseKey = responseTtl ? await boardKey(c.req.url, useProjection ? "tag-counts-projection-v1" : "tag-counts-response-v1", allowNsfw) : null;
-  if (responseKey) {
-    const started = performance.now();
-    const cached = await readBoardCache(c.env, c.executionCtx, responseKey);
-    if (cached) {
-      note(c, { detail: "tag_counts_response_hit" });
-      return publicBoardResponse(cached.body, allowNsfw, cached.layer, `verified-cache;dur=${(performance.now()-started).toFixed(1)}`);
-    }
-  }
-  const moderation = legacyModeration ?? await moderationRevision(c);
+  const [allowNsfw, moderation] = await Promise.all([viewerAllowsNsfw(c), moderationRevision(c)]);
   const proofStarted = performance.now();
   const proof = await proveCachedPublicAggregates(c.env, c.executionCtx, c.req.url, zone, moderation.revision);
   if (proof.scheduled) note(c,{detail:'aggregate_proof_scheduled'});
   const timing = `${moderation.timing}, aggregate-proof;desc="${proof.scheduled ? "scheduled" : proof.hit ? "hit" : "miss"}";dur=${(performance.now() - proofStarted).toFixed(1)}`;
-  const key = responseKey ?? await boardKey(c.req.url, moderation.revision, allowNsfw);
-  const hit = responseKey ? null : await readBoardCache(c.env, c.executionCtx, key);
+  // The long response cache can be reused only after the current proof agrees
+  // about the catalog revision and excluded contributors.
+  const key = await boardKey(c.req.url,
+    responseTtl ? `tag-counts-v2:${moderation.revision}:${useProjection ? "projected" : "source"}` : moderation.revision,
+    allowNsfw,undefined,{excludedCardIds:proof.excludedCardIds});
+  const cacheStarted=performance.now();
+  const hit = await readBoardCache(c.env, c.executionCtx, key);
+  const cacheMs=performance.now()-cacheStarted;
+  if (hit && responseTtl) note(c,{detail:'tag_counts_response_hit'});
   const filters = hit ? undefined : tagFilters(c, allowNsfw);
   if (filters === null) return c.json({ error: "too_many_tags" }, 400);
-  const scope = { zone, ...filters, allowNsfw, maxRating: maxRatingOf(c) };
-  const projected = hit || !useProjection ? null : await tryProjectedCatalogCounts(c.env, scope, moderation.revision);
+  const scope = { zone, ...filters, allowNsfw, maxRating: maxRatingOf(c), excludedCardIds:proof.excludedCardIds };
+  const projected = hit || !useProjection || proof.excludedCardIds.length ? null : await tryProjectedCatalogCounts(c.env, scope, moderation.revision);
   const body = hit?.body ?? JSON.stringify(projected ?? await catalogAndRatingCounts(c.env.DB, scope));
   if (projected) note(c,{detail:'tag_counts_projection'});
-  if (proof.scheduled && !hit) await confirmAggregateRevision(c.env.DB,moderation.revision);
+  if ((proof.scheduled || proof.excludedCardIds.length) && !hit) await confirmAggregateRevision(c.env.DB,moderation.revision);
   if (proof.expiresAt <= Date.now()) throw new HttpError(503, "visibility_provider_unavailable");
   if (!hit) writeBoardCache(c.env, c.executionCtx, key, body, responseTtl ? {ttlSeconds:responseTtl} : {});
-  return publicBoardResponse(body, allowNsfw, hit?.layer ?? "origin", timing);
+  return publicBoardResponse(body, allowNsfw, hit?.layer ?? "origin", hit && responseTtl ? `${timing}, verified-cache;dur=${cacheMs.toFixed(1)}` : timing);
 });
 
 /** 平台預設分類與玩法固定目錄（四組＋五語顯示名）：公開上架至少需命中其中一項的顯示名。 */
@@ -1058,10 +1055,10 @@ app.get("/v1/tags", (c) => {
   const zone = parseZone(c.req.query("zone"));
   const query = c.req.query("q")?.trim() || undefined;
   const catalogTags = !!c.env.PUBLIC_CATALOG && c.env.PUBLIC_CATALOG_TAGS_ENABLED === "true";
-  return cachedJson(c, async (revision) => {
-    const projected = await tryProjectedTopTags(c.env, revision, zone, limit + 1, query, offset);
+  return cachedJson(c, async (revision,excludedCardIds) => {
+    const projected = excludedCardIds.length ? null : await tryProjectedTopTags(c.env, revision, zone, limit + 1, query, offset);
     if (projected) note(c,{detail:'tag_frequency_projection'});
-    const rows = projected ?? await topTags(c.env.DB, zone, limit + 1, query, offset);
+    const rows = projected ?? await topTags(c.env.DB, zone, limit + 1, query, offset, excludedCardIds);
     return { items: rows.slice(0, limit), hasNext: rows.length > limit, limit, offset };
   }, { discovery: { operation: "tags", scope: [zone, query, limit, offset, catalogTags] } });
 });
@@ -1072,7 +1069,7 @@ app.get("/v1/fandoms", (c) => {
   const offset = clamp(c.req.query("offset"), 0, 10_000);
   const zone = parseZone(c.req.query("zone"));
   const query = c.req.query("q")?.trim() || undefined;
-  return cachedJson(c, () => rankedFandoms(c.env.DB, zone, query), {
+  return cachedJson(c, (_revision,excludedCardIds) => rankedFandoms(c.env.DB, zone, query, excludedCardIds), {
     discovery: { operation: "fandoms", scope: [zone, query] },
     fresh: body => {
       const rows = fandomPage(JSON.parse(body), lang(c), limit + 1, offset);
@@ -1109,12 +1106,12 @@ app.get("/v1/suggest", async (c) => {
   const l = lang(c);
   // 事件名與字在快取外先記：命中快取時也算一次建議（結果數只有算過才有，命中那次照中間件的預設記 ok）
   note(c, { event: "suggest", term: shapeTerm(q), zoneScope: "current" });
-  return cachedJson(c, async () => {
+  return cachedJson(c, async (_revision,excludedCardIds) => {
     if (!q) return { tags: [], fandoms: [], cards: [] };
     const [tags, fandoms, cards] = await Promise.all([
-      topTags(c.env.DB, zone, 5, q),
-      topFandoms(c.env.DB, zone, 5, q, 0, l),
-      listCards(c.env.DB, { zone, q, excludeTags, sort: "relevance", limit: 5, offset: 0, allowNsfw: false }),
+      topTags(c.env.DB, zone, 5, q, 0, excludedCardIds),
+      topFandoms(c.env.DB, zone, 5, q, 0, l, excludedCardIds),
+      listCards(c.env.DB, { zone, q, excludeTags, excludedCardIds, sort: "relevance", limit: 5, offset: 0, allowNsfw: false }),
     ]);
     const items = cards.rows.map((r) => {
       const { num, name, avatarUrl, coverSensitive, ...card } = toDiscoveryCard(r,l);
@@ -1132,7 +1129,7 @@ app.get("/v1/suggest", async (c) => {
 /** 作者榜：按作品在本站的合計排。 */
 app.get("/v1/authors", async (c) => {
   const allowNsfw = await viewerAllowsNsfw(c);
-  return cachedJson(c, async () => {
+  return cachedJson(c, async (_revision,excludedCardIds) => {
     const sortParam = c.req.query("sort");
     const sort = sortParam === "cards" || sortParam === "hot" ? sortParam : "talk";
     const limit = Math.max(1, clamp(c.req.query("limit"), 24, 100));
@@ -1140,7 +1137,7 @@ app.get("/v1/authors", async (c) => {
     const { rows, hasNext } = await listAuthors(c.env.DB, {
       zone: parseZone(c.req.query("zone")),
       q: c.req.query("q")?.trim() || undefined,
-      sort, limit, offset, allowNsfw,
+      sort, limit, offset, allowNsfw, excludedCardIds,
     });
     return { items: rows.map(toAuthor), hasNext, limit, offset, sort };
   }, { allowNsfw, fresh: async (body) => {
@@ -3333,7 +3330,7 @@ export async function syncBatch(env: Env): Promise<{ ok: number; failed: number;
     console.warn("sync: too many cards reported gone in one round; delisting none", { count: gone.length });
   } else {
     for (const row of gone) {
-      writes.push(env.DB.prepare("UPDATE cards SET status=CASE WHEN status='approved' THEN 'unshared' ELSE status END, last_synced_at=? WHERE id=? AND approved_hosted_role_id=?").bind(now, row.id, row.approved_hosted_role_id));
+      writes.push(env.DB.prepare("UPDATE cards SET status=CASE WHEN status='approved' THEN 'unshared' ELSE status END, last_synced_at=? WHERE id=? AND approved_hosted_role_id=? AND provider_public_blocked=0 AND provider_public_epoch=?").bind(now, row.id, row.approved_hosted_role_id, row.provider_public_epoch));
       delisted++;
     }
     if (gone.length) console.warn("sync delisted", { count: gone.length });
@@ -3797,8 +3794,8 @@ app.get("*", async (c) => {
   const proof = await proveCachedPublicAggregates(c.env, c.executionCtx, c.req.url, undefined, moderation.revision);
   if (proof.scheduled) note(c,{detail:'aggregate_proof_scheduled'});
   const proofTiming = `aggregate-proof;desc="${proof.scheduled ? "scheduled" : proof.hit ? "hit" : "miss"}";dur=${(performance.now() - proofStarted).toFixed(1)}`;
-  const author = memberId ? await getAuthor(c.env.DB, memberId) : null;
-  if (proof.scheduled) await confirmAggregateRevision(c.env.DB,moderation.revision);
+  const author = memberId ? await getAuthor(c.env.DB, memberId, false, DEFAULT_PROVIDER, proof.excludedCardIds) : null;
+  if (proof.scheduled || proof.excludedCardIds.length) await confirmAggregateRevision(c.env.DB,moderation.revision);
   const remaining = proof.expiresAt - Date.now();
   if (remaining <= 0) throw new HttpError(503, "visibility_provider_unavailable");
   if (!author) return new Response(shell.body, { status: 404, headers: shell.headers });

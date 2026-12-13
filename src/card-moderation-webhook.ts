@@ -63,21 +63,28 @@ providerModerationWebhook.post(ROUTE,bodyLimit({maxSize:8192}),async c=>{
     // A Provider UUID may be the source or the currently visible sealed revision.
     // Use the local card's author relation, never a recipient supplied by the event.
     const action = takedown ? 'provider_takedown' : 'provider_restore';
+    const eventKey = 'card-moderation:provider:'+id;
+    // The receipt trigger updates D1 discovery and invalidates prior proof in the same transaction.
     const inserted = await c.env.DB.prepare(`WITH matches(id) AS MATERIALIZED (
       SELECT id FROM cards WHERE provider=?6 AND source_role_id=?5
       UNION
       SELECT id FROM cards WHERE provider=?6 AND approved_hosted_role_id=?5
+      UNION
+      SELECT card_id FROM card_moderation_receipts
+      WHERE provider_role_id=?5 AND action='provider_takedown' AND ?2='provider_restore'
     )
     INSERT OR IGNORE INTO card_moderation_receipts
       (event_key,card_id,action,reason,created_at,provider_role_id,notify_author)
       SELECT ?1,c.id,?2,?3,?4,?5,
-        COALESCE((SELECT r.action<>?2 OR r.reason<>?3 FROM card_moderation_receipts r
-          WHERE r.provider_role_id=?5 ORDER BY r.created_at DESC LIMIT 1),1)
+        CASE WHEN c.status='approved' THEN COALESCE((SELECT r.action<>?2 OR r.reason<>?3 FROM card_moderation_receipts r
+          WHERE r.provider_role_id=?5 ORDER BY r.created_at DESC,r.action DESC LIMIT 1),1) ELSE 0 END
       FROM matches JOIN cards c ON c.id=matches.id
-      WHERE (SELECT count(*) FROM matches)=1 AND c.status='approved' AND c.registered_at<=?4
+      WHERE (SELECT count(*) FROM matches)=1 AND c.provider=?6 AND c.registered_at<=?4
+        AND (c.status='approved' OR (?2='provider_restore' AND EXISTS(SELECT 1 FROM card_moderation_receipts r
+          WHERE r.provider_role_id=?5 AND r.card_id=c.id AND r.action='provider_takedown')))
         AND NOT EXISTS(SELECT 1 FROM card_moderation_receipts r WHERE r.provider_role_id=?5 AND r.created_at>?4)
       RETURNING notify_author`)
-      .bind('card-moderation:provider:'+id,action,reason,at,role,DEFAULT_PROVIDER).first<{notify_author:number}>();
+      .bind(eventKey,action,reason,at,role,DEFAULT_PROVIDER).first<{notify_author:number}>();
     outcome = inserted?.notify_author ? 'accepted' : 'ignored';
     return c.body(null,204);
   } finally {

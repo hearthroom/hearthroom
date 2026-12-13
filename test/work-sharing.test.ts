@@ -254,13 +254,13 @@ it('refreshes the shared receipt after the actual author visibility command',asy
  expect((await request(`/v1/me/cards/${card.id}/visibility`,'owner',publish,true,'5')).status).toBe(200);
  expect(current.access).toBe('public');
  const publicRevision=await revision();
- expect(await readScheduledAggregateProof(env.DB,publicRevision,period)).toBeGreaterThan(Date.now());
+ expect((await readScheduledAggregateProof(env.DB,publicRevision,period))?.expiresAt).toBeGreaterThan(Date.now());
  expect(network.mock.calls.filter(([url])=>String(url).endsWith('/work-access/batch'))).toHaveLength(1);
  const hide=await command(card.id,'private');
  expect((await request(`/v1/me/cards/${card.id}/visibility`,'owner',hide,true,'5')).status).toBe(200);
  expect(current.access).toBe('private');
  expect(await readScheduledAggregateProof(env.DB,publicRevision,period)).toBeNull();
- expect(await readScheduledAggregateProof(env.DB,await revision(),period)).toBeGreaterThan(Date.now());
+ expect((await readScheduledAggregateProof(env.DB,await revision(),period))?.expiresAt).toBeGreaterThan(Date.now());
  expect(await env.DB.prepare("SELECT access FROM managed_work_access WHERE work_id=?").bind(work).first('access')).toBe('private');
 });
 

@@ -30,7 +30,7 @@ async function seedFandoms() {
 async function seedProof(expiresAt: number) {
   await env.DB.prepare(`
     INSERT OR REPLACE INTO public_aggregate_proof(scope,revision,expires_at)
-    SELECT 'scheduled-global-v1',revision,? FROM moderation_clock WHERE id=1
+    SELECT 'scheduled-global-v2',revision,? FROM moderation_clock WHERE id=1
   `).bind(expiresAt).run();
 }
 
