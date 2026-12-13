@@ -4095,6 +4095,8 @@
   "mascot.pet.offHintGuest": "你可以点击顶部的三横线菜单，在「偏好设置」叫回苏绮。",
   "regex.warning.largeNotice": "这些规则的替换内容较大，可能影响游玩流畅度，建议拆成几条；这项提醒不会阻止保存。",
   "regex.warning.largeReplacement": "替换内容较大",
+  "regex.warning.executionTimeout": "已跳过执行过久的显示规则。",
+  "regex.warning.previewIncomplete": "这次预览未完成。你仍可以修改或停用显示规则。",
   "import.mmd.dockAtLimit": "规则已达上限，侧边自动留白保持原设置；要在导入时关闭，请先删减源文件中的规则再重新导入。",
   "spendBoard.title": "知音榜",
   "spendBoard.view": "查看榜单",
