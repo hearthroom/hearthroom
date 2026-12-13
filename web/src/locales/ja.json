@@ -4408,6 +4408,7 @@
   "preset.reason.entry.relocated_before_history": "SillyTavernでは古い会話履歴の中に入るエントリーです。{site}では会話履歴の前に置いて、そのまま使います。",
   "preset.reason.entry.dynamic_after_history": "このターンにプレイヤーが入力した内容を使うため、{site}では会話履歴の後に置いて、そのまま使います。",
   "preset.reason.entry.preferred_reply_language_before_history": "このエントリーはプレイヤーの表示言語に合わせて変わります。「会話履歴の後」に移すのがおすすめですが、このままでも通常どおり使えます。",
+  "preset.reason.entry.response_preferences_before_history": "このエントリーはプレイヤーの返信設定に合わせて変わります。「会話履歴の後」がおすすめですが、このままでも使えます。",
   "preset.toolReply.label": "ツールで返信",
   "preset.toolReply.playerToggle.label": "会話中のオン／オフ切り替えをプレイヤーに許可",
   "preset.toolReply.playerToggle.hint": "初期状態は上の「ツールで返信」に従います。会話履歴より後のエントリーに {slot} を配置できます。",

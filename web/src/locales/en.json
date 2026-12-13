@@ -4408,6 +4408,7 @@
   "preset.reason.entry.relocated_before_history": "In SillyTavern this goes into earlier conversation history; {site} puts it before the history and uses it as usual.",
   "preset.reason.entry.dynamic_after_history": "This uses what the player typed this turn, so {site} puts it after the conversation history and uses it as usual.",
   "preset.reason.entry.preferred_reply_language_before_history": "This entry changes with the player's interface language, so it works best in \"After conversation history\". It still works as usual if left here.",
+  "preset.reason.entry.response_preferences_before_history": "This entry depends on the player’s reply preferences. It works best after conversation history and still works here.",
   "preset.toolReply.label": "Reply with tools",
   "preset.toolReply.playerToggle.label": "Let players turn this on or off in chat",
   "preset.toolReply.playerToggle.hint": "The default state still follows \"Reply with tools\" above; {slot} can be placed in an entry after the chat history.",
