@@ -11,13 +11,14 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type ComputedRef } from "vue";
 import { useI18n } from "vue-i18n";
 import { confirmDialog } from "@/lib/confirm";
+import { runEditorRulePreview } from "@/lib/editor-rule-preview";
+import { track } from "@/lib/track";
 import {
   REGEX_LIMITS,
   MESSAGE_TARGETS,
   ruleTargets,
   type RegexMessageTarget,
   utf8Bytes,
-  applyRules,
   makeRule,
   parseFind,
   formatMB,
@@ -28,7 +29,7 @@ import {
   type RegexRuleSet,
 } from "@/lib/regex-rules";
 
-const props = defineProps<{ modelValue: RegexRuleSet }>();
+const props = defineProps<{ modelValue: RegexRuleSet; openingTimeouts?: string[] }>();
 const emit = defineEmits<{ "update:modelValue": [RegexRuleSet]; close: [] }>();
 const { t } = useI18n();
 
@@ -63,7 +64,15 @@ const totalBytes = computed(() => set.value.rules.reduce((sum, rule) => sum + st
 const invalidRuleIds = computed(() => new Set(set.value.rules.filter(rule => stateOf(rule).issues.length > 0).map(rule => rule.id)));
 const setIssues = computed(() => validateRuleSetLimits(set.value, totalBytes.value));
 const hasIssues = computed(() => setIssues.value.length > 0 || invalidRuleIds.value.size > 0);
-const issueOf = (id: string) => invalidRuleIds.value.has(id);
+const testTimeouts = ref<string[]>([]);
+const timeoutOf = (rule: RegexRule) => {
+  if (!rule.enabled) return false;
+  if (testTimeouts.value.includes(rule.id)) return true;
+  if (!props.openingTimeouts?.includes(rule.id)) return false;
+  const saved = props.modelValue.rules.find(peer => peer.id === rule.id);
+  return saved?.find === rule.find && saved.replace === rule.replace;
+};
+const issueOf = (rule: RegexRule) => invalidRuleIds.value.has(rule.id) || timeoutOf(rule);
 const sizeText = computed(() => t("regex.size", { size: formatMB(totalBytes.value), max: REGEX_LIMITS.total / 1024 / 1024 }));
 const findKind = computed(() => {
   if (!selected.value) return "";
@@ -73,11 +82,26 @@ const findKind = computed(() => {
 });
 const length = (s: string) => [...s].length;
 
-const testOutput = computed(() => {
-  if (!testInput.value) return "";
-  const rules = testScope.value === "one" && selected.value ? [selected.value] : set.value.rules;
-  return applyRules(testInput.value, rules, "ai");
-});
+const testOutput = ref("");
+const testWarning = ref("");
+const testRules = computed(() => testScope.value === "one" && selected.value ? [selected.value] : set.value.rules);
+watch([testInput, testRules], ([text, rules], _previous, onCleanup) => {
+  const controller = new AbortController();
+  testTimeouts.value = [];
+  testWarning.value = "";
+  if (!text) { testOutput.value = ""; return; }
+  const timer = setTimeout(async () => {
+    const result = await runEditorRulePreview({ kind: "test", text, rules }, {
+      signal: controller.signal,
+      onTimeout: () => track("error", { detail: "display_rule_timeout", ok: false }),
+    });
+    if (!result || controller.signal.aborted) return;
+    testOutput.value = result.html;
+    testTimeouts.value = result.timedOutIds;
+    testWarning.value = result.incomplete ? "regex.warning.previewIncomplete" : result.timedOutIds.length ? "regex.warning.executionTimeout" : "";
+  }, 300);
+  onCleanup(() => { clearTimeout(timer); controller.abort(); });
+}, { deep: true });
 
 function toggleTarget(target: RegexMessageTarget, checked: boolean) {
   if (!selected.value) return;
@@ -129,7 +153,6 @@ onBeforeUnmount(() => {
   document.body.style.overflow = "";
   window.removeEventListener("keydown", onKey);
 });
-watch(selectedId, () => { testScope.value = testScope.value; });
 </script>
 
 <template>
@@ -153,7 +176,7 @@ watch(selectedId, () => { testScope.value = testScope.value; });
           <input v-model="query" class="input" type="search" :placeholder="$t('regex.search')" :aria-label="$t('regex.search')" />
           <button type="button" class="btn btn--sm" :disabled="set.rules.length >= REGEX_LIMITS.rules" @click="add">{{ $t("regex.rule.add") }}</button>
           <ul class="rx__rules">
-            <li v-for="(rule, index) in filtered" :key="rule.id" v-memo="[rule.name, rule.find, rule.enabled, rule.id === selectedId, issueOf(rule.id), index, rule === set.rules[0], rule === set.rules[set.rules.length - 1], query, $i18n.locale]" class="rx__rule" :class="{ 'rx__rule--on': rule.id === selectedId, 'rx__rule--off': !rule.enabled, 'rx__rule--bad': issueOf(rule.id) }">
+            <li v-for="(rule, index) in filtered" :key="rule.id" v-memo="[rule.name, rule.find, rule.enabled, rule.id === selectedId, issueOf(rule), index, rule === set.rules[0], rule === set.rules[set.rules.length - 1], query, $i18n.locale]" class="rx__rule" :class="{ 'rx__rule--on': rule.id === selectedId, 'rx__rule--off': !rule.enabled, 'rx__rule--bad': issueOf(rule) }">
               <input type="checkbox" v-model="rule.enabled" :aria-label="$t('regex.rule.enabled')" @click.stop />
               <button type="button" class="rx__rule-name" @click="selectedId = rule.id">
                 <span class="rx__rule-title">{{ rule.name || $t("regex.rule.untitled") }}</span>
@@ -186,8 +209,8 @@ watch(selectedId, () => { testScope.value = testScope.value; });
             <label for="rx-find">{{ $t("regex.rule.find") }}</label>
             <input id="rx-find" v-model="selected.find" class="input mono-input" spellcheck="false" :placeholder="$t('regex.rule.find.placeholder')" />
             <span class="field__foot">
-              <span class="subtle" :class="{ over: findKind === 'bad' }">
-                {{ findKind === "regex" ? $t("regex.rule.find.regex") : findKind === "bad" ? $t("regex.issue.badRegex") : $t("regex.rule.find.literal") }}
+              <span class="subtle" :class="{ over: findKind === 'bad' || timeoutOf(selected) }">
+                {{ timeoutOf(selected) ? $t("regex.warning.executionTimeout") : findKind === "regex" ? $t("regex.rule.find.regex") : findKind === "bad" ? $t("regex.issue.badRegex") : $t("regex.rule.find.literal") }}
               </span>
               <span class="subtle count" :class="{ over: length(selected.find) > REGEX_LIMITS.find }">{{ length(selected.find) }} / {{ REGEX_LIMITS.find }}</span>
             </span>
@@ -243,7 +266,7 @@ watch(selectedId, () => { testScope.value = testScope.value; });
           </div>
           <div class="rx__test-panes">
             <textarea autocomplete="off" id="rx-test" v-model="testInput" class="input mono-input" rows="5" :placeholder="$t('regex.test.placeholder')" />
-            <pre class="rx__out input mono-input" aria-live="polite">{{ testOutput || $t("regex.test.empty") }}</pre>
+            <pre class="rx__out input mono-input" aria-live="polite">{{ testWarning ? $t(testWarning) + "\n\n" : "" }}{{ testOutput || $t("regex.test.empty") }}</pre>
           </div>
         </div>
       </footer>
