@@ -11,7 +11,6 @@ declare module "moonstage/stage" {
   import type { App, Component } from "vue";
   export interface StageHost {
     chatDeviceToken?(): string;
-    observeDisplayRuleTimeout?(): void;
     workshopWindow?: {
       allowed(roleId: string): boolean;
       openDefaultNotice?(roleId: string, conversationId: string, noticeId: string): boolean;
@@ -130,12 +129,7 @@ declare module "stage-canvas/rule-engine-core" {
   export function applyTavernRules(
     text: string,
     rules: unknown[],
-    options?: {
-      macros?: { char?: string; user?: string };
-      variants?: unknown;
-      messageRole?: "ai" | "user" | "system";
-      execution?: { skipped(key: string): boolean; begin(checkpoint: { key: string; ruleId: string }): void };
-    },
+    options?: { macros?: { char?: string; user?: string }; variants?: unknown; messageRole?: "ai" | "user" | "system" },
   ): { html: string; rollbacks: { ruleId: string; reason: string }[] };
 }
 /** 開場網頁（作者資產 openingPage）在畫布裡的 srcdoc：白底、hearthroom.fill／send 橋接。 */
