@@ -3,7 +3,7 @@
  * 作品管理與審核詳情共用的分級更正表單。
  *
  * 直接生效、不走提出→投票：改卡片、上架版本與待審單的分級，並把新分級鎖成分級下限
- * （作者之後送審不能低於它）。可升可降，下限跟著走；不通知作者。
+ * （作者之後送審不能低於它）。可升可降，下限跟著走。已上架作品會通知作者。
  *
  * 新分級＝目前分級、但分級下限不同（含沒有下限）時只鎖定下限（v15）：卡片分級不動，按鈕與確認框改成
  * 「鎖定分級下限」；分級和下限都已經是這一級才是「分級沒有改變」。結果以伺服器回的 lockOnly 為準。
@@ -54,6 +54,9 @@ const lockOnly = computed(() => sameRating.value && floor.value !== next.value);
 const unchanged = computed(() => sameRating.value && floor.value === next.value);
 const canSubmit = computed(() => !busy.value && !props.disabled && !!next.value && next.value !== blockedRating.value && !unchanged.value && !!reason.value.trim());
 const firstReview = computed(() => props.review?.hasPublishedVersion === false);
+const authorNoticeEffect = computed(() => t(firstReview.value
+  ? "moderation.ratingCorrection.effect.noNotice"
+  : "moderation.ratingCorrection.effect.authorNotice"));
 const adult = computed(() => !firstReview.value && next.value === "R" && current.value !== "R");
 
 // 作者動了分級或理由，就是新的一次嘗試（只看使用者的輸入；詳情重讀帶動的選單變化不算）
@@ -80,7 +83,7 @@ defineExpose({ focusRating: () => selectElement.value?.focus(), focusResult: () 
 function effects(to: Rating): string[] {
   const list = [
     t(firstReview.value ? "review.rating.effectFloorFirst" : "moderation.ratingCorrection.effect.floor", { to: name(to) }),
-    t("moderation.ratingCorrection.effect.noNotice"),
+    authorNoticeEffect.value,
   ];
   // 只有限制級擋未成年人：進出限制級時「誰看得到」會變，這條最重要，放第一。其他分級之間沒有年齡門檻，
   // 降級不另寫誰看得到（稿 v18，PM 2026-11-24）；限制級改成非限制級才寫（PM 2026-11-26）
@@ -152,7 +155,7 @@ async function submit() {
       : `${t("moderation.ratingCorrection.change", { from: name(from), to: name(to) })}\n${reasonLine}`,
     consequences: lock
       ? [t(firstReview.value ? "review.rating.effectFloorFirst" : "moderation.ratingCorrection.effect.lockOnly", { to: name(to) }),
-        t("moderation.ratingCorrection.effect.noNotice")]
+        authorNoticeEffect.value]
       : effects(to),
     // 「可以再更正一次」講的是改分級；只鎖下限時稿子沒有這一行
     ...(lock ? {} : { hint: t("moderation.ratingCorrection.history") }),
@@ -194,7 +197,7 @@ async function again() {
         <p>{{ $t("moderation.ratingCorrection.change", { from: name(done.from), to: name(done.to) }) }}</p>
         <p>{{ $t("moderation.ratingCorrection.doneFloor", { to: name(done.to) }) }}</p>
       </template>
-      <p class="subtle">{{ $t("moderation.ratingCorrection.doneNotice") }}</p>
+      <p class="subtle">{{ firstReview ? $t("moderation.ratingCorrection.doneNoNotice") : authorNoticeEffect }}</p>
       <button type="button" class="btn" data-rating-again @click="again">{{ $t(review ? "review.rating.again" : "moderation.ratingCorrection.again") }}</button>
     </div>
     <template v-else>
