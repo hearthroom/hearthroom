@@ -120,7 +120,7 @@ it('does not let an earlier background 404 undo a Provider restore',async()=>{
     started.resolve();
     return delayed.promise;
   });
-  const sync=syncBatch({...env,SYNC_BATCH_SIZE:'1'});
+  const sync=syncBatch(env);
   try {
     await started.promise;
     const at=Date.now()-1500;
