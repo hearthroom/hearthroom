@@ -1,3 +1,4 @@
+import { ApiError } from "../src/lib/api";
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { createApp, nextTick, reactive, type App } from 'vue';
 import { createPinia } from 'pinia';
@@ -14,7 +15,7 @@ import Page from '../src/pages/ModerationPage.vue';
 let app:App,el:HTMLElement,router:Router;
 beforeEach(async()=>{
  session=reactive({accessToken:async()=>'reviewer',me:{accountNumId:2}});
- mock.request.mockImplementation(async(path:string)=>path.startsWith('/cases')?{items:[{id:'case1',title:'Sample work',action:'suspend',status:'pending',reason:'Specific issue',createdAt:Date.now(),canVote:true,canResolve:false,votes:[{vote:'confirm',reason:'Specific issue',at:Date.now()}]}],hasNext:false}:{items:[],hasNext:false});
+ mock.request.mockReset().mockImplementation(async(path:string)=>path.startsWith('/cases')?{items:[{id:'case1',version:'v1',title:'Sample work',action:'suspend',status:'pending',reason:'Specific issue',createdAt:Date.now(),canVote:true,canResolve:false,votes:[{vote:'confirm',reason:'Specific issue',at:Date.now()}]}],hasNext:false}:{items:[],hasNext:false});
  el=document.createElement('div');document.body.append(el);
  router=createRouter({history:createMemoryHistory(),routes:['cases','cards','history'].map(tab=>({path:`/review/${tab}`,component:Page,meta:{managementTab:tab}}))});await router.push('/review/cases');
  app=createApp(Page).use(createPinia()).use(router).use(i18n);app.mount(el);await nextTick();
@@ -205,4 +206,79 @@ it('toggles the landing exclusion, says why a card is off the landing page, and 
  eligible.value=false;await router.push('/review/cases');await router.push('/review/cards');
  await vi.waitFor(()=>expect(el.textContent).toContain('Card one'));el.querySelector<HTMLButtonElement>('.work-item')!.click();
  await vi.waitFor(()=>expect(block()).toContain(i18n.global.t('moderation.landingIneligible')));
+});
+
+async function openSettings(){
+ el.querySelector<HTMLButtonElement>('[data-case="case1"]')!.click();
+ await nextTick();
+ const btn=el.querySelector<HTMLButtonElement>('[data-read-settings]');
+ expect(btn).toBeTruthy();
+ btn!.click();
+ await nextTick();
+ return btn!;
+}
+
+it('reads the selected suspension once as inert text and clears it on account change',async()=>{
+ mock.request.mockResolvedValueOnce({version:'v1',document:{roleDetailDesc:'<img src=x onerror="unsafe">'},
+   greetings:{welcome:'Original'},worldbooks:[{name:'Book',entries:[{name:'Entry',content:'Hidden story'}]}],rules:[]});
+ const btn=await openSettings();
+ await vi.waitFor(()=>expect(el.querySelector('.work-settings')?.textContent).toContain('Hidden story'));
+ expect(el.querySelector('.work-settings')?.textContent).toContain('<img src=x');
+ expect(el.querySelector('.work-settings img, .work-settings a, .work-settings textarea, .work-settings button')).toBeNull();
+ btn.click();await nextTick();
+ expect(mock.request.mock.calls.filter(([path])=>path.endsWith('/settings'))).toEqual([['/cases/case1/settings','reviewer']]);
+ session.me=null;await nextTick();
+ expect(el.textContent).not.toContain('Hidden story');
+});
+
+it('offers a retry for failed settings, but never retries missing evidence',async()=>{
+ mock.request.mockRejectedValueOnce(new Error('offline')).mockRejectedValueOnce(new ApiError(404,'missing'));
+ const btn=await openSettings();
+ await vi.waitFor(()=>expect(el.querySelector('.work-settings [role=alert]')).toBeTruthy());
+ el.querySelector<HTMLButtonElement>('.work-settings button')!.click();
+ await vi.waitFor(()=>expect(el.textContent).toContain(i18n.global.t('moderation.settingsMissing')));
+ expect(el.querySelector('.work-settings button')).toBeNull();
+ btn.click();await nextTick();
+ expect(mock.request.mock.calls.filter(([path])=>path.endsWith('/settings'))).toHaveLength(2);
+});
+
+it('allows a disputed suspension resolver but drops late settings after selecting an ineligible case',async()=>{
+ let finish!:(data:unknown)=>void;
+ mock.request.mockResolvedValueOnce({items:[
+  {id:'case1',title:'Disputed',createdAt:1,version:'v1',action:'suspend',status:'disputed',canResolve:true,votes:[]},
+  {id:'case2',title:'Other',createdAt:1,action:'restore_public',status:'pending',canVote:true,votes:[]},
+ ]}).mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+ session.me={accountNumId:77};
+ await vi.waitFor(()=>expect(el.textContent).toContain('Disputed'));
+ await openSettings();
+ await vi.waitFor(()=>expect(finish).toBeDefined());
+ el.querySelector<HTMLButtonElement>('[data-case="case2"]')!.click();await nextTick();
+ finish({version:'v1',document:{roleDetailDesc:'Late secret'},worldbooks:[],rules:[],greetings:{}});
+ await nextTick();await nextTick();
+ expect(el.querySelector('[data-read-settings], .work-settings')).toBeNull();
+ expect(el.textContent).not.toContain('Late secret');
+});
+
+it.each([
+ [{},'editor.opening.greeting'],
+ [{cardFormat:'fengyue'},'editor.opening.page'],
+ [{cardFormat:'fengyue',openingMode:'greeting'},'editor.opening.greeting'],
+] as const)('displays the effective opening mode for %j',async(authorAsset,key)=>{
+ const {moderationSettings}=await import('../../shared/moderation-settings');
+ mock.request.mockResolvedValueOnce({version:'v1',...moderationSettings({authorAsset})});
+ await openSettings();
+ await vi.waitFor(()=>{
+  const label=Array.from(el.querySelectorAll('.work-settings summary')).find(n=>n.textContent===i18n.global.t('editor.opening.mode'));
+  expect(label?.nextElementSibling?.textContent).toBe(i18n.global.t(key));
+ });
+});
+
+it('distinguishes legacy all-message rules from explicit empty targets',async()=>{
+ const {moderationSettings}=await import('../../shared/moderation-settings');
+ mock.request.mockResolvedValueOnce({version:'v1',...moderationSettings({authorAsset:{rules:[{name:'All'},{name:'Empty',targets:[]}]}})});
+ await openSettings();
+ await vi.waitFor(()=>expect(el.querySelector('.work-settings')?.textContent).toContain('Empty'));
+ const rules=Array.from(el.querySelectorAll('.work-settings details details'));
+ expect(rules[0].textContent).toContain(i18n.global.t('regex.rule.targets.ai'));
+ expect(rules[1].textContent).not.toContain(i18n.global.t('regex.rule.targets.ai'));
 });

@@ -259,3 +259,49 @@ describe("審核副本的大小", () => {
     await expect(saveSnapshotStatement(env.DB, "sub-noise", { document: { roleDetailDesc: noise } } as never, 1)).rejects.toMatchObject({ message: "card_too_large_for_review" });
   });
 });
+
+it('keeps sealed variable instructions and reply defaults exclusive to moderation without changing hashes', async () => {
+  provider({
+    "/open/v1/hosting/revisions/sealed/review": { responses: {
+      "/role/detail?roleId=sealed": {
+        ...own, nickname: "Detective",
+        state: { data: { clues: 0 }, rules: { text: "Track clues", paths: { clues: "Count witnesses" } }, panel: { template: "omit" } },
+        responseDefaults: { customStyle: "First person", style: "custom", extra: "omit" },
+      },
+      "/worldbook/bindings?roleId=sealed": { bindings: [] },
+    }},
+  });
+  const { moderationSettings } = await import("../shared/moderation-settings");
+  const service = { ...env, HOSTING_SERVICE_KEY: "k" };
+  const ordinary = await readSealedForReview(service, "sealed", "arkolink");
+  const selected = await readSealedForReview(service, "sealed", "arkolink", "moderation");
+  expect(selected.hashes).toEqual(ordinary.hashes);
+  expect(JSON.stringify(ordinary)).not.toContain("Track clues");
+  const view = moderationSettings(selected);
+  expect(view).toMatchObject({
+    nickname: "Detective", stateRules: "Track clues", pathRules: { clues: "Count witnesses" },
+    responseDefaults: { customStyle: "First person" },
+  });
+  expect(JSON.stringify(view)).not.toContain("omit");
+});
+
+it.each([
+  [{}, ""],
+  [{ roleSpeech: null }, ""],
+  [{ roleSpeech: "soft" }, "soft"],
+  [{ roleSpeech: '""' }, '""'],
+  [{ roleSpeech: { voice: "soft" } }, '{"voice":"soft"}'],
+] as const)("shows missing speech as empty in suspension settings and retains supplied speech %j", async (speech, expected) => {
+  provider({
+    "/open/v1/hosting/revisions/sealed/review": { responses: {
+      "/role/detail?roleId=sealed": { ...own, ...speech },
+      "/worldbook/bindings?roleId=sealed": { bindings: [] },
+    }},
+  });
+  const { moderationSettings } = await import("../shared/moderation-settings");
+  const service = { ...env, HOSTING_SERVICE_KEY: "k" };
+  const ordinary = await readSealedForReview(service, "sealed", "arkolink");
+  const selected = await readSealedForReview(service, "sealed", "arkolink", "moderation");
+  expect(moderationSettings(selected).document.roleSpeech).toBe(expected);
+  expect(selected.hashes).toEqual(ordinary.hashes);
+});

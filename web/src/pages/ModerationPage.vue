@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import ModerationSettingsView from '@/components/ModerationSettings.vue';
+import type { ModerationSettings } from '../../../shared/moderation-settings';
 import CardReportCase from "@/components/CardReportCase.vue";
 import { computed, onMounted, onBeforeUnmount, nextTick, ref, watch } from 'vue';
 import { useRoute, RouterLink } from 'vue-router';
@@ -46,7 +48,7 @@ const actionProposal=computed(()=>action.value==='reopen'&&reopenState.value?.fr
 const identity=()=>`${currentProvider()}:${session.me?.accountNumId??''}`;
 let generation=0, selectionGeneration=0, alive=true;
 let ownConfirmation=false;
-function clearSelection(){selectionGeneration++;selected.value=null;history.value=null;evidence.value=null;reason.value='';}
+function clearSelection(){selectionGeneration++;selected.value=null;history.value=null;evidence.value=null;settings.value=null;settingsState.value='idle';reason.value='';}
 function invalidate(){generation++;clearSelection();cases.value=[];cards.value=[];error.value='';done.value='';busy.value=false;loading.value=false;if(ownConfirmation)settleConfirm(false);}
 watch(()=>[session.me?.accountNumId,reviewer.reviewer,reviewer.role],()=>{invalidate();if(session.me&&reviewer.reviewer!==false)void load();},{flush:'sync'});
 onBeforeUnmount(()=>{alive=false;invalidate();});
@@ -63,6 +65,30 @@ watch(() => route.query.q, next => { if (tab.value === 'cards' && typeof next ==
 watch(tab,()=>{invalidate();offset.value=0;document.title=pageTitle(t('moderation.title'));void load();},{flush:'sync'});
 function selectCase(item:ModerationCase){if(busy.value)return;clearSelection();selected.value=item;done.value='';}
 const evidence=ref<{cardNumber:number;version:string;names:Record<string,string>;summaries:Record<string,string>;tags:string[];welcome:string;searchText:string;avatarUrl:string|null;rating?:string|null}|null>(null);
+const settings=ref<ModerationSettings|null>(null);
+const settingsState=ref<'idle'|'loading'|'missing'|'failed'>('idle');
+const canReadSettings=computed(()=>{
+ const item=selected.value;
+ return item?.action==='suspend' && ((item.status==='pending' && item.canVote) || (item.status==='disputed' && item.canResolve));
+});
+async function readSettings(){
+ if(!selected.value||!canReadSettings.value||busy.value||settings.value||['loading','missing'].includes(settingsState.value))return;
+ const gen=selectionGeneration,who=identity(),{id,version}=selected.value;
+ const valid=()=>alive&&gen===selectionGeneration&&who===identity()&&canReadSettings.value;
+ settingsState.value='loading';error.value='';
+ try{
+  const access=await token();if(!valid())return;
+  const data=await moderationRequest<ModerationSettings>(`/cases/${id}/settings`,access);
+  if(!valid())return;
+  if(data.version!==version){settingsState.value='missing';return;}
+  settings.value=data;settingsState.value='idle';
+ }catch(e){
+  if(!valid())return;
+  if(e instanceof ApiError && e.status===404)settingsState.value='missing';
+  else if(e instanceof ApiError && (e.status===401||e.status===403)){error.value=e.message;settingsState.value='idle';}
+  else settingsState.value='failed';
+ }
+}
 async function readEvidence(){if(!selected.value||busy.value)return;const gen=selectionGeneration,who=identity(),id=selected.value.id;error.value='';try{
  const access=await token();if(gen!==selectionGeneration||who!==identity())return;
  const data=await moderationRequest<NonNullable<typeof evidence.value>>(`/cases/${id}/evidence`,access);
@@ -214,8 +240,21 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
    <section class="panel work-detail">
     <template v-if="selected">
      <h2>{{selected.title}}</h2><p class="subtle">{{t('moderation.cardNumber')}} {{selected.cardNumber}} · {{t('moderation.version')}} {{selected.version}}</p>
-     <button class="btn btn--sm" :disabled="busy" @click="readEvidence">{{t('moderation.evidence')}}</button>
-     <div v-if="evidence" class="work-evidence"><p class="notice">{{t('moderation.evidenceHint')}}</p><img v-if="evidence.avatarUrl" class="work-art" :src="evidence.avatarUrl" alt=""/><dl><template v-for="(value,key) in evidence.names" :key="`n-${key}`"><dt>{{key}}</dt><dd>{{value}}</dd></template></dl><p v-for="(value,key) in evidence.summaries" :key="key" class="work-reason">{{value}}</p><p>{{evidence.tags.join(', ')}}</p><pre class="work-reason">{{evidence.welcome||evidence.searchText}}</pre></div><p class="notice">{{t(`moderation.effect.${selected.action}`)}}</p><p class="work-reason">{{selected.reason}}</p>
+     <div class="work-reads">
+      <button class="btn btn--sm" :disabled="busy" @click="readEvidence">{{t('moderation.evidence')}}</button>
+      <button v-if="canReadSettings" data-read-settings class="btn btn--sm" :disabled="busy||settingsState==='loading'" @click="readSettings">{{t('moderation.settings')}}</button>
+     </div>
+     <div v-if="evidence" class="work-evidence"><p class="notice">{{t('moderation.evidenceHint')}}</p><img v-if="evidence.avatarUrl" class="work-art" :src="evidence.avatarUrl" alt=""/><dl><template v-for="(value,key) in evidence.names" :key="`n-${key}`"><dt>{{key}}</dt><dd>{{value}}</dd></template></dl><p v-for="(value,key) in evidence.summaries" :key="key" class="work-reason">{{value}}</p><p>{{evidence.tags.join(', ')}}</p><pre class="work-reason">{{evidence.welcome||evidence.searchText}}</pre></div>
+     <div v-if="canReadSettings && (settings || settingsState!=='idle')" class="work-settings" :aria-busy="settingsState==='loading'">
+      <template v-if="settingsState==='loading'"><div v-for="n in 3" :key="n" class="ghost work-ghost"/></template>
+      <p v-else-if="settingsState==='missing'" class="notice" role="status">{{t('moderation.settingsMissing')}}</p>
+      <div v-else-if="settingsState==='failed'" class="work-reads">
+       <p class="notice notice--error" role="alert">{{t('moderation.settingsFail')}}</p>
+       <button class="btn btn--sm" :disabled="busy" @click="readSettings">{{t('review.refresh')}}</button>
+      </div>
+      <ModerationSettingsView v-else-if="settings" :settings="settings"/>
+     </div>
+     <p class="notice">{{t(`moderation.effect.${selected.action}`)}}</p><p class="work-reason">{{selected.reason}}</p>
      <ol class="work-timeline"><li v-for="(v,i) in selected.votes" :key="i"><strong>{{t(`moderation.${v.vote}`)}}</strong> · {{dateTime(v.at)}}<p>{{v.reason}}</p></li></ol>
      <p v-if="selected.resolution" class="work-reason">{{selected.resolution.startsWith('moderation.resolution.')?t(selected.resolution):selected.resolution}}</p>
      <template v-if="selected.canVote||selected.canResolve"><label for="case-reason">{{t('moderation.reason')}}</label><textarea autocomplete="off" id="case-reason" v-model="reason" class="input" rows="4" maxlength="2000" :disabled="busy"/><div class="work-actions"><template v-if="selected.canVote"><button data-vote="oppose" class="btn" :disabled="busy||!reason.trim()" @click="vote('oppose')">{{t('moderation.oppose')}}</button><button data-vote="confirm" class="btn btn--danger" :disabled="busy||!reason.trim()" @click="vote('confirm')">{{t('moderation.confirm')}}</button></template><template v-else><button class="btn" :disabled="busy||!reason.trim()" @click="resolve('dismiss')">{{t('moderation.dismiss')}}</button><button class="btn btn--danger" :disabled="busy||!reason.trim()" @click="resolve('confirm')">{{t('moderation.confirm')}}</button></template></div></template>
@@ -277,6 +316,9 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
 .exemption-search .field{flex:1;min-width:0;margin:0;}
 .exemption-search .work-search{align-items:end;}
 .work-search{margin-bottom:var(--s-4);}.work-search .input{flex:1;min-width:180px;}.work-search__quota{flex-basis:100%;}.work-author{justify-self:start;}
+.work-reads{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2);}
+.work-settings{min-width:0;overflow-wrap:anywhere;}
+.work-settings .work-ghost{margin-block:var(--s-2);}
 .work-grid{display:grid;grid-template-columns:minmax(240px,0.85fr) minmax(0,1.4fr);gap:var(--s-4);align-items:start;}
 .work-list{display:grid;gap:var(--s-3);}.work-item{display:grid;gap:var(--s-2);padding:var(--s-4);width:100%;text-align:start;color:var(--text);font:inherit;cursor:pointer;border:1px solid var(--line);}
 .work-item:hover,.work-item:focus-visible{border-color:var(--accent);background:var(--surface-2);}.work-item--urgent{border-inline-start:3px solid var(--danger);}
