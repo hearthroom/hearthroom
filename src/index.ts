@@ -3488,6 +3488,7 @@ export async function syncBatch(env: Env): Promise<{ ok: number; failed: number;
  * 靜態資源層回應，不經過 Worker。找不到的卡回 404 狀態，但內容仍是 index.html——
  * 前端會畫自己的 404 頁，而抓取器與搜尋引擎得到正確的狀態碼。
  */
+const OTHER_SOURCE_PAGE = /^(?:\/(?:zh-Hans|en|ja|ko))?\/games\/components\/(?:sources\/)?gh\//;
 const PAGE = /^(?:\/(zh-Hans|en|ja|ko))?\/(download|updates|guide|cards|authors)(?:\/([^/]+))?\/?$/;
 const PAGE_TTL = 60;
 
@@ -3786,6 +3787,12 @@ app.get("*", async (c) => {
     res.headers.set("Cache-Control", "private, no-store");
     res.headers.append("Vary", "Cookie");
     return res;
+  }
+  // 遊戲專區裡「其他源」的源頁與組件頁：內容來自使用者自己加的 GitHub 倉庫，不是站方審過的東西，
+  // 不給搜尋引擎收錄、也不進任何共用快取（任務 2026-12-14-game-zone-frontend，ui.md §5）
+  if (OTHER_SOURCE_PAGE.test(url.pathname) && siteRootOf(url.hostname) && !isPlayHost(url.host)) {
+    const shell = await c.env.ASSETS.fetch(new Request(new URL("/", url).toString()));
+    return shell.ok ? noindexShell(shell) : shell;
   }
   const blog = url.pathname.match(BLOG_PAGE);
   if (blog) return blogPage(c, url, blog);

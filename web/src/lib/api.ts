@@ -263,7 +263,7 @@ export const authHeaders = (token?: string): Record<string, string> =>
  */
 // 每個對本站的請求都說清楚自己是哪一家：兩家的榜單、卡片、會員完全分開，
 // 後端不從 token 反推（兩家的格式沒有互斥保證）。
-const from = (): Record<string, string> => ({ "X-From": currentSurface(), "X-Provider": currentProvider() });
+export const from = (): Record<string, string> => ({ "X-From": currentSurface(), "X-Provider": currentProvider() });
 
 /**
  * 「看的人開了成人內容嗎」。session 在載好本站身分後把它接上（開了才回 token），登出時拆掉；
@@ -288,14 +288,14 @@ async function viewerHide(): Promise<string> {
   const keys = hiddenTagsViewer ? await hiddenTagsViewer().catch(() => []) : [];
   return hideParam(keys);
 }
-async function viewerAccess(): Promise<{ param: string; headers: Record<string, string> }> {
+export async function viewerAccess(): Promise<{ param: string; headers: Record<string, string> }> {
   const token = nsfwViewer ? await nsfwViewer().catch(() => null) : null;
   return token ? { param: "nsfw=1", headers: authHeaders(token) } : { param: "", headers: {} };
 }
 
 // ---- 社群 API（同源）------------------------------------------------------
 
-export interface BoardQuery { zone?: Zone | "all"; q?: string; tag?: string | string[]; /** 原作（寫法不拘，繁簡與別名都算同一個） */ fandom?: string; period?: string; sort?: Sort; /** 作者的本站公開 ID */ author?: string; limit?: number; offset?: number; cursor?:string; lang?: string }
+export interface BoardQuery { /** 只列遊戲卡（遊戲榜） */ game?: 1; /** 遊戲類型標籤編號，AND */ gtag?: string[]; zone?: Zone | "all"; q?: string; tag?: string | string[]; /** 原作（寫法不拘，繁簡與別名都算同一個） */ fandom?: string; period?: string; sort?: Sort; /** 作者的本站公開 ID */ author?: string; limit?: number; offset?: number; cursor?:string; lang?: string }
 
 /** 介紹頁卡牆：今天的展示卡（只有卡號、卡名、封面）。訪客都看同一批，不帶任何身分。 */
 export interface LandingCard { id: string; name: string; cover: string }

@@ -58,6 +58,14 @@ const pages: RouteRecordRaw[] = [
   // 介紹頁預覽（2026-12-11 landing-page）：任何人都能開，伺服器回 noindex，站上沒有入口
   { path: "about", component: () => import("./pages/LandingPage.vue"), meta: { landing: true, petAway: true } },
   { path: "cards/:id", component: () => import("./pages/CardPage.vue") },
+  // 遊戲專區（任務 2026-12-14-game-zone-frontend，spec 2026-12-14-game-mode-design §5）：上線由 FEATURES.games 控制。
+  // 源的頁面要排在組件頁之前比對；gh 開頭的是使用者自己加的其他源（用倉庫定址，代號不是全站唯一）。
+  { path: "games", component: () => import("./pages/GamesPage.vue"), meta: { feature: "games", keepScrollOnQuery: true } },
+  { path: "games/components", component: () => import("./pages/ComponentsPage.vue"), meta: { feature: "games", keepScrollOnQuery: true } },
+  { path: "games/components/sources/:source(official|community)", component: () => import("./pages/SourcePage.vue"), meta: { feature: "games" } },
+  { path: "games/components/sources/gh/:owner/:repo", component: () => import("./pages/SourcePage.vue"), meta: { feature: "games" } },
+  { path: "games/components/gh/:owner/:repo/:name", component: () => import("./pages/ComponentPage.vue"), meta: { feature: "games" } },
+  { path: "games/components/:source(official|community)/:name", component: () => import("./pages/ComponentPage.vue"), meta: { feature: "games" } },
   ...(stageSite ? [{ path: "cards/:roleId/edit", component: stageSite.loadEditor, meta: { auth: true, feature: "editor", workspace: true, petAway: true } }] : []),
   // 卡片工坊：一個擴充的詳情（可分享，跟卡片頁一樣不必登入就看得到）
   { path: "workshops/:id", component: () => import("./pages/ExtensionPage.vue"), meta: { petQuietOnPhone: true } },
@@ -406,6 +414,7 @@ export function surfaceOf(path: string): string {
   if (bare === "/" || bare.startsWith("/discover")) return "board";
   if (bare.startsWith("/search")) return "search";
   if (bare.startsWith("/cards")) return "card";
+  if (bare.startsWith("/games")) return "game";
   if (bare.startsWith("/authors")) return "author";
   if (bare.startsWith("/achievements")) return "board";
   if (bare.startsWith("/mine")) return "mine";

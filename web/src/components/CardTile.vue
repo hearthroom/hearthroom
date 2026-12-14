@@ -24,6 +24,11 @@ import { cardPreview, openCardPreview } from "@/lib/card-preview";
 import { useSession } from "@/lib/session";
 import { adultTagsVisible } from "@/lib/adult-consent";
 import { visibleCardTags } from "../../../shared/tag-catalog";
+import { gameTagIndex, gameTagName } from "../../../shared/game-tags";
+import { can } from "@/lib/provider";
+import { useGameTags } from "@/lib/game-tags";
+import { fitTagRow } from "@/lib/tag-row-fit";
+import GameMark from "./GameMark.vue";
 
 const props = defineProps<{
   card: CommunityCard;
@@ -33,6 +38,8 @@ const props = defineProps<{
   discovery?: boolean;
   /** 首屏那幾張不要懶載入：它們就是最大內容繪製 */
   eager?: boolean;
+  /** 遊戲榜裡的磚：標籤列換成遊戲類型（不畫「遊戲」標記，整頁都是遊戲） */
+  gameZone?: boolean;
 }>();
 
 const emit = defineEmits<{ revealed: [] }>();
@@ -97,8 +104,56 @@ const TAGS_SHOWN = 2;
 const session = useSession();
 /** 沒開成人內容的人看不到成人類型的標籤（shared/tag-catalog ADULT_TAG_KEYS），+N 也不算它們 */
 const shownTags = computed(() => visibleCardTags(props.card.tags, adultTagsVisible(session)));
-const tags = computed(() => shownTags.value.slice(0, TAGS_SHOWN));
-const moreTags = computed(() => Math.max(0, shownTags.value.length - TAGS_SHOWN));
+/**
+ * 遊戲專區（任務 2026-12-14-game-zone-frontend）：遊戲卡在榜單、作者頁、搜尋等處的標籤列第一格是「遊戲」標記，
+ * 標記算兩格之一；遊戲榜裡的磚改列遊戲類型（伺服器排好的前幾個），不畫標記。
+ */
+const gameMark = computed(() => !props.gameZone && props.card.isGame === true && can("games"));
+const gameTagCatalog = props.gameZone ? useGameTags() : null;
+const labels = computed<{ key: string; text: string; to: { path: string; query: Record<string, string> } }[]>(() => {
+  if (!props.gameZone) return shownTags.value.map((tag) => ({ key: tag, text: tag, to: { path: lp(BOARD_PATH), query: { tag } } }));
+  const catalog = gameTagCatalog?.value;
+  if (!catalog) return [];
+  const index = gameTagIndex(catalog);
+  return (props.card.gameTags ?? []).flatMap((id) => {
+    const tag = index.get(id);
+    return tag ? [{ key: String(id), text: gameTagName(tag, locale.value), to: { path: lp("/games"), query: { gtag: String(id) } } }] : [];
+  });
+});
+const candidates = computed(() => labels.value.slice(0, TAGS_SHOWN - (gameMark.value ? 1 : 0)));
+const restTags = computed(() => labels.value.length - candidates.value.length);
+/* 放不下的整顆收進 +N（lib/tag-row-fit）：量的是隱藏鏡像列裡每顆的自然寬 */
+const tagRow = ref<HTMLElement | null>(null);
+const tagMirror = ref<HTMLElement | null>(null);
+const tagFit = ref({ shown: 99, hidden: -1, shrinkFirst: false });
+/** 只有遊戲卡與遊戲榜才量寬度整顆收進 +N；其他卡的標籤列照舊（兩顆＋N，過長靠省略號） */
+const fitting = computed(() => gameMark.value || !!props.gameZone);
+const tags = computed(() => candidates.value.slice(0, fitting.value ? tagFit.value.shown : TAGS_SHOWN));
+const moreTags = computed(() => fitting.value && tagFit.value.hidden >= 0 ? tagFit.value.hidden : restTags.value);
+function fitTags() {
+  if (!fitting.value) return;
+  const row = tagRow.value, mirror = tagMirror.value;
+  if (!row || !mirror) return;
+  const items = [...mirror.querySelectorAll<HTMLElement>("[data-fit]")];
+  const widths = items.map((el) => el.getBoundingClientRect().width);
+  const plus = mirror.querySelector<HTMLElement>("[data-fit-more]");
+  const gap = parseFloat(getComputedStyle(row).columnGap) || 4;
+  const pinned = gameMark.value ? 1 : 0;
+  const markWidth = pinned ? widths[0] : 0;
+  const fitted = fitTagRow(widths.slice(pinned), row.getBoundingClientRect().width - (pinned ? markWidth + gap : 0), gap, restTags.value,
+    () => plus?.getBoundingClientRect().width ?? 24, pinned === 1);
+  tagFit.value = fitted;
+}
+let tagObserver: ResizeObserver | undefined;
+onMounted(() => {
+  if (typeof ResizeObserver !== "undefined") tagObserver = new ResizeObserver(fitTags);
+  if (tagRow.value) tagObserver?.observe(tagRow.value);
+  void document.fonts?.ready.then(fitTags);
+  fitTags();
+});
+onBeforeUnmount(() => tagObserver?.disconnect());
+watch(tagRow, (el, before) => { if (before) tagObserver?.unobserve(before); if (el) tagObserver?.observe(el); });
+watch([candidates, locale], async () => { tagFit.value = { shown: 99, hidden: -1, shrinkFirst: false }; await nextTick(); fitTags(); });
 
 /**
  * 關注動態的卡（API 帶 feedEvent）：左上標「新卡／更新」，右下時間換成事件時間；
@@ -213,7 +268,7 @@ const adultLabel = computed(() => ratingName("R", String(locale.value)));
       <div v-if="rank || (event && !rank) || honors.length" ref="marks" class="card__marks">
         <!-- 關注動態不排名，放事件類別。強調色只給新卡：更新比較常出現，是預設態 -->
         <span v-if="event && !rank" class="card__kind" :class="event.kind === 'new' && 'card__kind--new'">{{ $t(event.kind === "new" ? "library.feedKindNew" : "library.feedKindUpdate") }}</span>
-        <span v-if="rank" class="medal card__rank" :class="rank <= 3 && `medal--${rank}`" role="img" :aria-label="$t('board.rank', { n: rank })">{{ rank }}</span>
+        <span v-if="rank" class="medal card__rank" :class="!gameZone && rank <= 3 && `medal--${rank}`" role="img" :aria-label="$t('board.rank', { n: rank })">{{ rank }}</span>
         <span v-for="(honor, index) in honors" :key="honor.window" class="card__honor-mark" :class="{ 'card__honor-mark--first': honor.band === 1, 'card__honor-mark--hidden': index >= fit.shown }" :style="{ '--honor-color': HONOR_COLORS[honor.window], maxWidth: `${index === 0 ? fit.firstWidth : fit.lastWidth}px` }">
           <RankBadge :honor="honor" class="card__honor" />
           <span class="card__honor-tier" aria-hidden="true">{{ t('honor.badgeLabel', { window: t(`honor.window.${honor.window}`), band: t(`honor.band.${honor.band}`) }) }}</span>
@@ -237,12 +292,27 @@ const adultLabel = computed(() => ratingName("R", String(locale.value)));
       <p v-if="note" class="card__hook card__hook--note"><b>{{ $t("cardUpdate.card.updateNote") }}</b>{{ displayName(note, locale) }}</p>
       <p v-else class="card__hook">{{ displayName(card.summary, locale) || $t("card.noSummary") }}</p>
 
-      <ul v-if="tags.length" class="card__tags">
-        <li v-for="tag in tags" :key="tag">
-          <RouterLink :to="{ path: lp(BOARD_PATH), query: { tag } }" class="tag">{{ tag }}</RouterLink>
+      <ul v-if="!fitting && tags.length" class="card__tags">
+        <li v-for="tag in tags" :key="tag.key">
+          <RouterLink :to="tag.to" class="tag">{{ tag.text }}</RouterLink>
         </li>
         <li v-if="moreTags" class="tag tag--more">+{{ moreTags }}</li>
       </ul>
+      <div v-else-if="fitting && (gameMark || candidates.length)" class="card__tagbox">
+        <ul ref="tagRow" class="card__tags card__tags--fit">
+          <li v-if="gameMark" class="card__tag-pin"><GameMark /></li>
+          <li v-for="(tag, i) in tags" :key="tag.key" :class="{ 'card__tag-shrink': i === 0 && tagFit.shrinkFirst }">
+            <RouterLink :to="tag.to" class="tag" :class="{ 'tag--whole': gameZone }">{{ tag.text }}</RouterLink>
+          </li>
+          <li v-if="moreTags > 0" class="tag tag--more">+{{ moreTags }}</li>
+        </ul>
+        <!-- 量自然寬度用的鏡像列：看不見、不佔位、讀屏不讀 -->
+        <ul ref="tagMirror" class="card__tags card__tags--mirror" aria-hidden="true" inert>
+          <li v-if="gameMark" data-fit><GameMark /></li>
+          <li v-for="tag in candidates" :key="tag.key" data-fit><span class="tag" :class="{ 'tag--whole': gameZone }">{{ tag.text }}</span></li>
+          <li data-fit-more class="tag tag--more">+{{ Math.max(1, labels.length) }}</li>
+        </ul>
+      </div>
 
       <div class="card__meta">
         <span v-if="showZone" class="card__by">{{ zoneLabel(card.zone) }}</span>
@@ -425,6 +495,13 @@ const adultLabel = computed(() => ratingName("R", String(locale.value)));
 .card__tags { display: flex; gap: 4px; margin: 1px 0 0; padding: 0; list-style: none; overflow: hidden; }
 /* 包著連結的 li 若是一般的 list-item，會多一條文字基線把標籤往下推 2px，跟直接當 li 的「+N」對不齊 */
 .card__tags > li { display: flex; min-width: 0; }
+/* 遊戲卡與遊戲榜：每顆照自然寬度，放不下的整顆收進 +N（fitTags）。只剩一顆普通標籤仍放不下，才讓它縮、靠省略號 */
+.card__tags--fit > li { flex: none; }
+.card__tags--fit > li.card__tag-shrink { flex: 0 1 auto; min-width: 0; }
+/* 遊戲類型（Steam 標籤名）整顆顯示，不設 9em 上限：日文「人生シミュレーション」不被截（美術總監第八輪） */
+.tag--whole { max-width: none; }
+.card__tagbox { position: relative; min-width: 0; }
+.card__tags--mirror { position: absolute; inset: 0 auto auto 0; visibility: hidden; pointer-events: none; overflow: visible; width: max-content; }
 .tag {
   position: relative; z-index: 1;
   display: inline-flex; align-items: center; height: 20px; padding: 0 7px;
