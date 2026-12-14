@@ -251,3 +251,15 @@ describe("card report confirmation and retry", () => {
     expect(sends()).toHaveLength(1);
   });
 });
+
+it("confirms an overdue takeover and posts the revision that was displayed", async () => {
+  request.mockResolvedValueOnce({...reportCase,mine:false,canTakeOver:true}).mockResolvedValueOnce(reportCase);
+  await mount(CardReportCase,{cardId:"123",groupId:"group"});
+  await vi.waitFor(()=>expect(document.querySelector("[data-takeover]")).not.toBeNull());
+  get<HTMLButtonElement>("[data-takeover]").click();
+  await nextTick();
+  expect(request).toHaveBeenCalledTimes(1);
+  settleConfirm(true);
+  await vi.waitFor(()=>expect(request).toHaveBeenCalledWith(casePath+"/claim","test-session","POST",expect.objectContaining({revision:1})));
+  expect(document.querySelector(closeSelector)).not.toBeNull();
+});
