@@ -7,7 +7,7 @@ import GameTagPicker from "@/components/GameTagPicker.vue";
 import { fetchBoard } from "@/lib/api";
 import { adultTagsVisible, viewerAdult } from "@/lib/adult-consent";
 import { selectedTags, toggleTag } from "@/lib/discovery";
-import { COMPONENTS_PATH, fetchGameTagCounts } from "@/lib/games";
+import { COMPONENTS_PATH, fetchGameTagCounts, guideDocUrl } from "@/lib/games";
 import { useGameTags } from "@/lib/game-tags";
 import { contentLang, defaultZone } from "@/lib/i18n";
 import { useLocalePath } from "@/lib/use-locale";
@@ -142,8 +142,8 @@ onBeforeUnmount(() => { generation++; observer?.disconnect(); });
 
 const firstEmpty = computed(() => done.value && !error.value && !items.value.length && !filtered.value);
 const componentsPath = computed(() => lp(COMPONENTS_PATH));
-/** 「怎麼做遊戲卡」的說明文件還沒寫，連結先不顯示（不掛到不相干的頁面）；文件有落點後填這裡。 */
-const GAME_GUIDE_URL = "";
+/** 「怎麼做遊戲卡」：說明站部署讀回前不顯示（guideDocUrl 回 null） */
+const guideUrl = computed(() => guideDocUrl("games", String(locale.value)));
 </script>
 
 <template>
@@ -159,7 +159,7 @@ const GAME_GUIDE_URL = "";
       <p class="games-empty__body">{{ $t("games.home.empty.first.body") }}</p>
       <div class="games-empty__act">
         <RouterLink class="btn btn--primary btn--lg" :to="componentsPath">{{ $t("games.home.empty.first.cta") }}</RouterLink>
-        <RouterLink v-if="GAME_GUIDE_URL" class="link" :to="GAME_GUIDE_URL">{{ $t("games.side.guide") }}</RouterLink>
+        <a v-if="guideUrl" class="link" :href="guideUrl" target="_blank" rel="noopener">{{ $t("games.side.guide") }}</a>
       </div>
     </section>
 
@@ -236,7 +236,7 @@ const GAME_GUIDE_URL = "";
           <p>{{ $t("games.side.body") }}</p>
           <div class="entry-panel__act">
             <RouterLink class="btn" :to="componentsPath">{{ $t("games.side.cta") }}</RouterLink>
-            <RouterLink v-if="GAME_GUIDE_URL" class="link" :to="GAME_GUIDE_URL">{{ $t("games.side.guide") }}</RouterLink>
+            <a v-if="guideUrl" class="link" :href="guideUrl" target="_blank" rel="noopener">{{ $t("games.side.guide") }}</a>
           </div>
         </section>
       </aside>

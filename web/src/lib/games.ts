@@ -286,6 +286,18 @@ export async function reportComponent(input: { component: string; source: string
 export const GAMES_PATH = "/games";
 export const COMPONENTS_PATH = "/games/components";
 
+/**
+ * 說明站（cli.hearthroom.club）的遊戲卡與源說明頁。內容隨 CLI 站部署；部署讀回前連結不顯示，
+ * 讀回後把 GUIDE_DOCS_LIVE 打開。英文沒有語言前綴；anchor 指到源說明的「建立源」「提交組件」段。
+ */
+export const GUIDE_DOCS_LIVE = false;
+const GUIDE_DOCS_BASE = "https://cli.hearthroom.club";
+export function guideDocUrl(page: "games" | "sources", locale: string, anchor?: "create" | "submit", live = GUIDE_DOCS_LIVE): string | null {
+  if (!live) return null;
+  const prefix = ["zh-Hant", "zh-Hans", "ja", "ko"].includes(locale) ? `/${locale}` : "";
+  return `${GUIDE_DOCS_BASE}${prefix}/guides/${page}/${anchor ? `#${anchor}` : ""}`;
+}
+
 export function componentPath(item: Pick<ComponentItem, "id" | "source">): string {
   const name = item.id.split("/")[1] ?? item.id;
   return item.source.kind === "other"

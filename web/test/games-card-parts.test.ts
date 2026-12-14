@@ -15,6 +15,7 @@ import ko from "../src/locales/ko.json";
 import { i18n, applyLocale } from "../src/lib/i18n";
 import { loadGameTags } from "../src/lib/game-tags";
 import { fitTagRow } from "../src/lib/tag-row-fit";
+import { guideDocUrl } from "../src/lib/games";
 
 vi.mock("../src/lib/oauth", () => ({ restorePersisted: () => null, refresh: async () => null, persist: () => {}, revokeSession: async () => {}, beginLogin: async () => {} }));
 vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "card", setSurface: () => {} }));
@@ -145,6 +146,18 @@ describe("editor game section", () => {
     const root = await mount(GameEditorSection, { ...base, images: [] });
     expect(root.querySelector(".ptgrid")).toBeNull();
     expect(root.querySelector("[data-game-promo] .notice")?.textContent).toContain("CLI");
+  });
+});
+
+describe("guide links", () => {
+  it("stay hidden until the docs site is read back live", () => {
+    expect(guideDocUrl("games", "zh-Hant")).toBeNull();
+  });
+  it("point to the docs site per language, English without a prefix, with section anchors", () => {
+    expect(guideDocUrl("games", "zh-Hant", undefined, true)).toBe("https://cli.hearthroom.club/zh-Hant/guides/games/");
+    expect(guideDocUrl("games", "en", undefined, true)).toBe("https://cli.hearthroom.club/guides/games/");
+    expect(guideDocUrl("sources", "ja", "create", true)).toBe("https://cli.hearthroom.club/ja/guides/sources/#create");
+    expect(guideDocUrl("sources", "ko", "submit", true)).toBe("https://cli.hearthroom.club/ko/guides/sources/#submit");
   });
 });
 

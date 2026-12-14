@@ -1,13 +1,17 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { useI18n } from "vue-i18n";
 import { wrapTab } from "@/lib/focus-trap";
+import { guideDocUrl } from "@/lib/games";
 
 /**
  * 「關於源」（ui.md §3.5）：三個分頁——加入源、提交組件、建立源。只是說明，沒有任何寫入。
- * 兩個外連先指到官方源倉庫的 README；提交說明與自建源說明的正式頁面寫好後換網址。
+ * 兩個外連指到說明站的源說明（提交組件、建立源兩段）。
  */
-/** 提交到官方／社群源、自己建源的說明文件還沒寫，連結先不顯示；文件有落點後填這裡。 */
-const GUIDE_URL = "";
+const { locale } = useI18n();
+/** 源說明（提交組件 #submit、建立源 #create）：說明站部署讀回前不顯示 */
+const submitUrl = computed(() => guideDocUrl("sources", String(locale.value), "submit"));
+const createUrl = computed(() => guideDocUrl("sources", String(locale.value), "create"));
 const ADD_CMD = "hearthroom component source add github:<owner>/<repo>";
 const LIST_CMD = "hearthroom component source ls";
 
@@ -66,7 +70,7 @@ function arrow(e: KeyboardEvent) {
                 <li v-for="n in 3" :key="n">{{ $t(`games.src.guide.submit.${k}.s${n}`) }}</li>
               </ol>
             </section>
-            <a v-if="GUIDE_URL" class="link guide__ext" :href="GUIDE_URL" target="_blank" rel="noopener">{{ $t("games.src.guide.submit.cta") }}</a>
+            <a v-if="submitUrl" class="link guide__ext" :href="submitUrl" target="_blank" rel="noopener">{{ $t("games.src.guide.submit.cta") }}</a>
           </template>
           <template v-else>
             <div class="gsec">
@@ -75,7 +79,7 @@ function arrow(e: KeyboardEvent) {
                 <li v-for="n in 4" :key="n">{{ $t(`games.src.guide.own.s${n}`) }}</li>
               </ol>
             </div>
-            <a v-if="GUIDE_URL" class="link guide__ext" :href="GUIDE_URL" target="_blank" rel="noopener">{{ $t("games.src.guide.own.cta") }}</a>
+            <a v-if="createUrl" class="link guide__ext" :href="createUrl" target="_blank" rel="noopener">{{ $t("games.src.guide.own.cta") }}</a>
           </template>
         </div>
         <div class="modal__actions">
