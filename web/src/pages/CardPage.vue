@@ -104,7 +104,10 @@ const shownTags = computed(() => card.value ? visibleCardTags(card.value.tags, a
  */
 const gamesZone = gamesOpen;
 const gameCard = computed(() => gamesZone.value && !!card.value?.isGame);
-const promoImages = computed(() => gamesZone.value && card.value && (card.value.isGame || own.value) ? card.value.promoImages ?? [] : []);
+/** 預覽卡（草稿、私密、暫停中）的 author.handle 是 null：作者看自己的卡改比供應商＋帳號編號 */
+const authorView = computed(() => own.value || (!!card.value && !!session.me && (card.value.provider ?? DEFAULT_PROVIDER) === currentProvider()
+  && card.value.author.accountNumId === session.me.accountNumId));
+const promoImages = computed(() => gamesZone.value && card.value && (card.value.isGame || authorView.value) ? card.value.promoImages ?? [] : []);
 const promoPreview = computed(() => promoImages.value.length > 0 && !card.value?.isGame);
 // 標題照介面字形顯示（跟榜單、對話頁同一套規則）；佔位色與分享出去的標題用原文。
 const shownSummary = computed(() => displayName(card.value?.summary ?? "", locale.value));
