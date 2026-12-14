@@ -17,7 +17,7 @@ export type MyReport = ReportReceipt & {
 export type ReportGroup = {
   id: string; cardId: number; names: Record<string, string>; artwork: string; count: number; players: number;
   reasons: { reason: CardReportReason; count: number }[];
-  canTakeOver: boolean; priority: boolean; restricted: boolean; assigned: boolean; mine: boolean; assignee: string | null; revision: number;
+  formerHandler:boolean; canTakeOver: boolean; priority: boolean; restricted: boolean; assigned: boolean; mine: boolean; assignee: string | null; revision: number;
   createdAt: number; dueAt: number; claimedAt: number | null; closedAt: number | null;
   result: CardReportResult | null; disposition: string | null;
 };

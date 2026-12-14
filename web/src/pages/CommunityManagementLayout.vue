@@ -87,7 +87,7 @@ onBeforeUnmount(() => navObserver?.disconnect());
 </script>
 <template>
   <!-- 卡片審核每天要進出很多次：手機上收起站名、大標與說明，只留分頁條，第一張卡不必捲（2026-11-02 體檢 R6） -->
-  <div class="page community-management" :class="{ 'community-management--compact': route.meta.managementTab === 'reviews' }">
+  <div class="page community-management" :class="{ 'community-management--compact': ['reviews','reports','cases','history','cards'].includes(String(route.meta.managementTab)) }">
     <header class="management-head">
       <p class="eyebrow">{{ brand }}</p>
       <h1 class="display">{{ $t('moderation.title') }}</h1>

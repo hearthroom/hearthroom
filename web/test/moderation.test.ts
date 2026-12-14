@@ -10,7 +10,7 @@ vi.mock('../src/lib/moderation',()=>({moderationRequest:mock.request}));
 vi.mock('../src/lib/community',async original=>({...await original<object>(),communityRequest:async()=>null}));
 let session:ReturnType<typeof reactive<{me:{accountNumId:number}|null;accessToken:()=>Promise<string>}>>;
 vi.mock('../src/lib/session',()=>({useSession:()=>session}));
-vi.mock('../src/lib/review',()=>({useReviewer:()=>({refresh:vi.fn(),role:'reviewer',pending:1})}));
+vi.mock('../src/lib/review',()=>({useReviewer:()=>({refresh:vi.fn(),reviewer:true,role:'reviewer',pending:1})}));
 vi.mock('../src/lib/confirm',()=>({confirmDialog:mock.confirm,settleConfirm:vi.fn()}));
 import Page from '../src/pages/ModerationPage.vue';
 let app:App,el:HTMLElement,router:Router;
@@ -334,4 +334,24 @@ it('preserves a reason but resets an unavailable default action on reopening',as
  expect(document.querySelector<HTMLSelectElement>('#case-action')!.value).toBe('restore_listing');
  expect(document.querySelector<HTMLTextAreaElement>('#card-reason')!.value).toBe('Saved reason');
  expect(document.body.textContent).toContain(i18n.global.t('moderation.draft.optionsChanged'));
+});
+
+it('leaves a successful cover mark visible and unlocks the modal',async()=>{
+ mock.request.mockImplementation(async(path:string)=>{
+  const card={id:'100003',name:'Cover check',tags:[],status:'approved',coverUrl:'https://example.test/art',boardHidden:false,publicBlocked:false};
+  if(path.endsWith('/cover'))return {coverReviewSensitive:true,coverSensitive:true};
+  return path.startsWith('/cards?')?{items:[card]}:{card,cases:[],events:[],reviews:[]};
+ });
+ await router.push('/review/cards');
+ await vi.waitFor(()=>expect(document.querySelector('.work-item')?.textContent).toContain('Cover check'));
+ document.querySelector<HTMLButtonElement>('.work-item')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('#case-action')).toBeTruthy());
+ const select=document.querySelector<HTMLSelectElement>('#case-action')!;
+ select.value='cover_mark';select.dispatchEvent(new Event('change'));await nextTick();
+ const field=document.querySelector<HTMLTextAreaElement>('.cover-mark textarea')!;
+ field.value='Check';field.dispatchEvent(new Event('input'));await nextTick();
+ document.querySelector<HTMLButtonElement>('.cover-mark .btn--primary')!.click();
+ await vi.waitFor(()=>expect(document.querySelector('.cover-mark [role=status]')).toBeTruthy());
+ expect(document.querySelector<HTMLButtonElement>('.work-detail header button')!.disabled).toBe(false);
+ expect(document.querySelector('.tile-draft')).toBeNull();
 });

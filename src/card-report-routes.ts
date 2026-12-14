@@ -205,12 +205,12 @@ cardReportRoutes.get(staffPath + "/by-card/:cardId", async c => {
   const actor = await requireReviewer(c);
   const id = c.req.param("cardId") ?? "";
   if (!CARD_NUMBER.test(id)) throw new HttpError(404, "card_report_not_found");
-  return c.json(await cardReportDetail(c.env.DB, actor.id, { cardId: Number(id) }, await mayReviewRestricted(c, actor.id), offsetOf(c)));
+  return c.json(await cardReportDetail(c.env.DB, actor.id, { cardId: Number(id) }, await mayReviewRestricted(c, actor.id), offsetOf(c), c.env));
 });
 
 cardReportRoutes.get(staffPath + "/:id", async c => {
   const actor = await requireReviewer(c);
-  const group = await cardReportDetail(c.env.DB, actor.id, { groupId: c.req.param("id")! }, await mayReviewRestricted(c, actor.id), offsetOf(c));
+  const group = await cardReportDetail(c.env.DB, actor.id, { groupId: c.req.param("id")! }, await mayReviewRestricted(c, actor.id), offsetOf(c), c.env);
   if (!group) throw new HttpError(404, "card_report_not_found");
   return c.json(group);
 });
@@ -221,7 +221,7 @@ cardReportRoutes.post(staffPath + "/:id/claim", async c => {
   if (revision !== undefined && (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1)) throw new HttpError(400, "invalid_arguments");
   const operation = revision === undefined ? "claim" : "takeover";
   try {
-    const result = await claimCardReports(c.env.DB, c.req.param("id")!, actor.id, operationOf(operationId), Date.now(), await mayReviewRestricted(c, actor.id), revision);
+    const result = await claimCardReports(c.env.DB, c.req.param("id")!, actor.id, operationOf(operationId), Date.now(), await mayReviewRestricted(c, actor.id), revision, c.env);
     await bumpOp(c.env.DB, "card_report_requests", operation, "success");
     return c.json(result);
   } catch (error) {
