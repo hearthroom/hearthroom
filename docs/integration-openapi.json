@@ -270,6 +270,15 @@
             "description": "Opaque value echoed back on the redirect."
           },
           {
+            "name": "prompt",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Use `login` after the person explicitly signs out of your app to require a fresh sign-in. Use `none` by itself to reuse an existing sign-in and consent without user interaction. Omit this parameter for the default sign-in behavior."
+          },
+          {
             "name": "login_site",
             "in": "query",
             "required": false,

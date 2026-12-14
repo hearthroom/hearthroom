@@ -2823,5 +2823,6 @@
   "da90a2909f7df": "The chat with the latest Asia/Taipei clock time on the 04:00 business-day clock (03:30 is later than 23:59), in +08:00; null without chats.",
   "d2d4fd9ebeee3": "Business days checked in or made up (claims refused by risk review excluded).",
   "d6438208324fb": "Longest run of consecutive check-in days.",
-  "dd517a401e956": "Public work id (the hosted work, or the role for unhosted cards)."
+  "dd517a401e956": "Public work id (the hosted work, or the role for unhosted cards).",
+  "dd4ee85106d1f": "Use `login` after the person explicitly signs out of your app to require a fresh sign-in. Use `none` by itself to reuse an existing sign-in and consent without user interaction. Omit this parameter for the default sign-in behavior."
 }
