@@ -8,14 +8,18 @@
  *   2. 元件裡還有沒有沒抽出來的中文 —— 這個要擋。漏掉一句不會報錯，
  *      只會在英文介面裡冒出一行中文，而且沒人會發現。
  */
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
 const LOCALES_DIR = new URL("../src/locales/", import.meta.url).pathname;
 const SRC_DIR = new URL("../src/", import.meta.url).pathname;
 const SOURCE = "zh-Hant";
 
-const read = (f) => JSON.parse(readFileSync(join(LOCALES_DIR, f), "utf8"));
+// 遊戲專區的文案另放在 locales/games/（只有成員載入）：檢查時併回同一個語言一起看
+const read = (f) => ({
+  ...JSON.parse(readFileSync(join(LOCALES_DIR, f), "utf8")),
+  ...(existsSync(join(LOCALES_DIR, "games", f)) ? JSON.parse(readFileSync(join(LOCALES_DIR, "games", f), "utf8")) : {}),
+});
 const files = readdirSync(LOCALES_DIR).filter((f) => f.endsWith(".json"));
 const base = read(`${SOURCE}.json`);
 const baseKeys = Object.keys(base);

@@ -30,15 +30,21 @@ const q = (v) => `'${String(v).replaceAll("'", "''")}'`;
  * 把一個指令翻成要跑的 SQL。回傳其中一種：
  *   { error }                                     參數不對
  *   { read, format(value) }                       查詢：read 的第一欄交給 format
- *   { require?: { sql, error }, write, done }     寫入：require 查到 0 就停；write 最後一句回傳 changed
+ *   { require?: { sql, error }, write, done }     寫入：require 查到 0 就停；write 最後一句回傳這次寫了幾筆稽核
+ *
+ * 稽核看資料本身決定要不要寫（這次的時間戳有沒有落在那一列上、移除前那一列在不在），
+ * 不靠跨語句的 changes()：wrangler 本機與遠端回傳的形狀不同，一次送多句時也不保證連線狀態。
  */
 export function plan(argv, { provider, now, op, id }) {
   const [command, group, ...rest] = argv;
-  const memberOf = (account) => `(SELECT member_id FROM member_identities WHERE provider=${q(provider)} AND external_id=${q(account)})`;
-  const audit = (kind, subject, action, after) =>
+  // 跟登入時認人的順序一樣：先看帳號連結，再看原始身分
+  const memberOf = (account) => `COALESCE((SELECT owner_member_id FROM member_connections WHERE provider=${q(provider)} AND external_id=${q(account)}),
+    (SELECT member_id FROM member_identities WHERE provider=${q(provider)} AND external_id=${q(account)}))`;
+  const audit = (kind, subject, action, after, when) =>
     `INSERT INTO audit_log (id, subject_kind, subject_id, actor_member_id, actor_kind, action, reason, before_json, after_json, operation_id, created_at)
-    SELECT ${q(id())}, ${q(kind)}, ${q(subject)}, NULL, 'human', ${q(action)}, 'test-group CLI', '{}', ${after}, ${q(op)}, ${now} WHERE changes() > 0;`;
-  const write = (statements, done, require) => ({ require, write: [...statements, "SELECT changes() AS changed;"], done });
+    SELECT ${q(id())}, ${q(kind)}, ${q(subject)}, NULL, 'human', ${q(action)}, 'test-group CLI', '{}', ${after}, ${q(op)}, ${now} WHERE EXISTS (${when});`;
+  const write = (statements, done, require) => ({ require, write: [...statements, `SELECT COUNT(*) AS changed FROM audit_log WHERE operation_id=${q(op)};`], done });
+  const membership = (account) => `SELECT 1 FROM test_group_members WHERE group_id=${q(group)} AND member_id=${memberOf(account)}`;
   const needGroup = !GROUP.test(group ?? "");
   const account = rest[0];
   const needAccount = needGroup || !ACCOUNT.test(account ?? "");
@@ -48,16 +54,16 @@ export function plan(argv, { provider, now, op, id }) {
       if (needAccount) return { error: "要給分組代號與帳號編號。" };
       return write([
         `INSERT OR IGNORE INTO test_group_members (group_id, member_id, added_at) SELECT ${q(group)}, ${memberOf(account)}, ${now} WHERE EXISTS (SELECT 1 FROM test_groups WHERE id=${q(group)}) AND ${memberOf(account)} IS NOT NULL;`,
-        audit("test_group", group, "member_add", `json_object('member', ${memberOf(account)})`),
+        audit("test_group", group, "member_add", `json_object('member', ${memberOf(account)})`, `${membership(account)} AND added_at=${now}`),
       ], "已加入分組。", {
-        sql: `SELECT COUNT(*) AS n FROM member_identities WHERE provider=${q(provider)} AND external_id=${q(account)};`,
+        sql: `SELECT ${memberOf(account)} IS NOT NULL AS n;`,
         error: "這個帳號還沒在綺夢社登入過；請他先登入一次再加。",
       });
     case "remove":
       if (needAccount) return { error: "要給分組代號與帳號編號。" };
       return write([
+        audit("test_group", group, "member_remove", `json_object('member', ${memberOf(account)})`, membership(account)),
         `DELETE FROM test_group_members WHERE group_id=${q(group)} AND member_id=${memberOf(account)};`,
-        audit("test_group", group, "member_remove", `json_object('member', ${memberOf(account)})`),
       ], "已從分組移除。");
     case "has":
       if (needAccount) return { error: "要給分組代號與帳號編號。" };
@@ -71,7 +77,7 @@ export function plan(argv, { provider, now, op, id }) {
       if (needGroup || !title || title.length > 60) return { error: "要給分組代號（小寫英數與連字號）與 60 字以內的名稱。" };
       return write([
         `INSERT OR IGNORE INTO test_groups (id, title, created_at) VALUES (${q(group)}, ${q(title)}, ${now});`,
-        audit("test_group", group, "create", `json_object('title', ${q(title)})`),
+        audit("test_group", group, "create", `json_object('title', ${q(title)})`, `SELECT 1 FROM test_groups WHERE id=${q(group)} AND created_at=${now}`),
       ], "已建立分組。");
     }
     case "gate": {
@@ -83,7 +89,7 @@ export function plan(argv, { provider, now, op, id }) {
       const groupId = mode === "group" ? q(target) : "NULL";
       return write([
         `UPDATE feature_gates SET mode=${q(mode)}, group_id=${groupId}, updated_at=${now} WHERE feature=${q(feature)} AND (mode IS NOT ${q(mode)} OR group_id IS NOT ${groupId})${mode === "group" ? ` AND EXISTS (SELECT 1 FROM test_groups WHERE id=${groupId})` : ""};`,
-        audit("feature_gate", feature, "mode", `json_object('mode', ${q(mode)}, 'group', ${groupId})`),
+        audit("feature_gate", feature, "mode", `json_object('mode', ${q(mode)}, 'group', ${groupId})`, `SELECT 1 FROM feature_gates WHERE feature=${q(feature)} AND updated_at=${now}`),
       ], "已切換；各伺服器節點最多 30 秒內生效。");
     }
     default:

@@ -19,9 +19,9 @@ async function cli(...argv: string[]): Promise<string> {
   if (step.read) return step.format(await value(step.read));
   if (step.require && !Number(await value(step.require.sql))) return step.require.error;
   if (!step.write) throw new Error("unreachable");
-  // D1 的 batch 在同一個連線上依序執行：changes() 看得到前一句
-  const results = await env.DB.batch(step.write.map((sql: string) => env.DB.prepare(sql)));
-  const changed = Number(Object.values((results.at(-1)?.results?.[0] ?? {}) as Record<string, unknown>)[0]);
+  // 一句一句分開送：稽核不能依賴同一個連線上前一句的狀態
+  for (const sql of step.write.slice(0, -1)) await env.DB.prepare(sql).run();
+  const changed = Number(await value(step.write.at(-1)!));
   return changed > 0 ? step.done : "no change";
 }
 const audits = async () => (await env.DB.prepare(
@@ -64,6 +64,15 @@ describe("test-group CLI", () => {
     expect(await cli("gate", "games", "group", "qa-two")).toBe("已切換；各伺服器節點最多 30 秒內生效。");
     expect(await env.DB.prepare("SELECT group_id FROM feature_gates WHERE feature='games'").first("group_id")).toBe("qa-two");
     expect((await audits()).map((r) => `${r.kind}:${r.action}`)).toEqual(["feature_gate:mode", "test_group:create", "feature_gate:mode"]);
+  });
+
+  it("finds a linked account the same way sign-in does", async () => {
+    const owner = await makeMember(ACCOUNT);
+    await makeMember(6202);
+    await env.DB.prepare("INSERT INTO member_connections (provider, external_id, owner_member_id, linked_at) VALUES ('arkolink', '6202', ?, 1)").bind(owner).run();
+    expect(await cli("add", "game-preview", "6202")).toBe("已加入分組。");
+    expect(await env.DB.prepare("SELECT member_id FROM test_group_members").first("member_id")).toBe(owner);
+    expect(await cli("has", "game-preview", String(ACCOUNT))).toBe("在分組裡");
   });
 
   it("rejects malformed input before touching the database", () => {

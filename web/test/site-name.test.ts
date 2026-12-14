@@ -1,12 +1,24 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { applyLocale, i18n } from "@/lib/i18n";
+import { applyLocale, i18n, loadGamesMessages } from "@/lib/i18n";
 import { SITE_NAME, siteName } from "../../shared/site-name";
-import en from "../src/locales/en.json";
-import ja from "../src/locales/ja.json";
-import ko from "../src/locales/ko.json";
-import zhHans from "../src/locales/zh-Hans.json";
-import zhHant from "../src/locales/zh-Hant.json";
+import enMain from "../src/locales/en.json";
+import jaMain from "../src/locales/ja.json";
+import koMain from "../src/locales/ko.json";
+import zhHansMain from "../src/locales/zh-Hans.json";
+
+// 遊戲專區文案另放在 locales/games/：一起檢查
+const zhHant = { ...zhHantMain, ...gZhHant };
+const zhHans = { ...zhHansMain, ...gZhHans };
+const en = { ...enMain, ...gEn };
+const ja = { ...jaMain, ...gJa };
+const ko = { ...koMain, ...gKo };
+import zhHantMain from "../src/locales/zh-Hant.json";
+import gEn from "../src/locales/games/en.json";
+import gJa from "../src/locales/games/ja.json";
+import gKo from "../src/locales/games/ko.json";
+import gZhHans from "../src/locales/games/zh-Hans.json";
+import gZhHant from "../src/locales/games/zh-Hant.json";
 
 // 這兩條講的是 Hearthroom CLI 這個工具，工具名不跟站名走。
 // CLI 是工具名，不是站名：shared/site-name.ts 列明 CLI 的名字仍叫 Hearthroom（games.cp.get.prompt 是交給 AI 助手照打的 CLI 指令）
@@ -31,6 +43,7 @@ describe("外語介面的站名只從 shared/site-name.ts 來", () => {
 
   it.each([["zh-Hant", zhHant], ["zh-Hans", zhHans], ["en", en], ["ja", ja], ["ko", ko]] as const)("%s 載入後沒有一句還留著 {site}", async (code, messages) => {
     await applyLocale(code);
+    await loadGamesMessages(code);
     const left = Object.keys(messages).filter((key) => (i18n.global.getLocaleMessage(code) as Record<string, string>)[key]?.includes("{site}"));
     expect(left).toEqual([]);
   });

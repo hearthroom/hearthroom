@@ -38,15 +38,21 @@ export async function gateMode(db: D1Database, feature: Feature, now = Date.now(
 }
 
 /** 這個請求的帳號編號：bearer 或本站 session；認不出來回 null。 */
-async function viewerAccount(c: Ctx): Promise<{ provider: string; accountNumId: number } | null> {
+/**
+ * 看的人是哪個站內成員（只讀，不代建）：跟登入時認人的順序一樣，先看帳號連結、再看原始身分；
+ * 分組成員表存的就是這個 id。沒登入或還沒成為成員就是 null。
+ */
+async function viewerMember(c: Ctx): Promise<string | null> {
   const provider = providerOf(c);
   const bearer = c.req.header("Authorization")?.match(/^Bearer\s+(\S+)$/)?.[1];
-  if (bearer) {
-    const me = await requestIdentity(c as Parameters<typeof requestIdentity>[0], bearer, provider);
-    return { provider, accountNumId: me.accountNumId };
-  }
-  const reader = await siteSessionReader(c as Parameters<typeof siteSessionReader>[0], provider);
-  return reader ? { provider, accountNumId: reader.accountNumId } : null;
+  if (!bearer) return (await siteSessionReader(c as Parameters<typeof siteSessionReader>[0], provider))?.memberId ?? null;
+  const me = await requestIdentity(c as Parameters<typeof requestIdentity>[0], bearer, provider);
+  const ext = String(me.accountNumId);
+  const row = await c.env.DB.prepare(`SELECT COALESCE(
+      (SELECT owner_member_id FROM member_connections WHERE provider=? AND external_id=?),
+      (SELECT member_id FROM member_identities WHERE provider=? AND external_id=?)) AS id`)
+    .bind(provider, ext, provider, ext).first<{ id: string | null }>();
+  return row?.id ?? null;
 }
 
 function hasCredentials(c: Ctx): boolean {
@@ -58,11 +64,9 @@ async function decide(c: Ctx, feature: Feature): Promise<boolean> {
     const gate = await gateMode(c.env.DB, feature);
     if (gate.mode === "on") return true;
     if (gate.mode === "off" || !gate.group || !hasCredentials(c)) return false;
-    const viewer = await viewerAccount(c);
-    if (!viewer) return false;
-    const row = await c.env.DB.prepare(`SELECT 1 FROM test_group_members g JOIN member_identities i ON i.member_id=g.member_id
-      WHERE g.group_id=? AND i.provider=? AND i.external_id=?`).bind(gate.group, viewer.provider, String(viewer.accountNumId)).first();
-    return !!row;
+    const member = await viewerMember(c);
+    if (!member) return false;
+    return !!await c.env.DB.prepare("SELECT 1 FROM test_group_members WHERE group_id=? AND member_id=?").bind(gate.group, member).first();
   } catch {
     return false;
   }

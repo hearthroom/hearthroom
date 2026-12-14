@@ -6,7 +6,7 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { upsertCard } from "../src/cards";
-import { carriesGameFields, featureOn, scrubGameFields } from "../src/feature-gates";
+import { GAME_API, carriesGameFields, featureOn, scrubGameFields } from "../src/feature-gates";
 import worker from "../src/index";
 import { bearer, gamesGate, makeMember, makeReviewer, resetDb, restoreUpstream, role, whoAmI } from "./helpers";
 
@@ -15,15 +15,16 @@ const OUTSIDER = 5102;
 const REVIEWER = 5103;
 let host = 0;
 
-async function call(path: string, user?: number, origin = `https://gate-${host}.test`) {
+async function call(path: string, user?: number, method = "GET") {
   whoAmI(user ?? null);
   const ctx = createExecutionContext();
-  const response = await worker.fetch(new Request(origin + path, { headers: user ? bearer(String(user)) : {} }),
+  const headers: Record<string, string> = { ...(user ? bearer(String(user)) : {}), ...(method === "GET" ? {} : { "Content-Type": "application/json" }) };
+  const response = await worker.fetch(new Request(`https://gate-${host}.test${path}`, { method, headers, body: method === "GET" ? undefined : "{}" }),
     { ...env, PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS: "180" }, ctx);
   const text = await response.text();
   await waitOnExecutionContext(ctx);
   return { status: response.status, text, json: (() => { try { return JSON.parse(text); } catch { return null; } })(),
-    cache: response.headers.get("Cache-Control"), length: response.headers.get("Content-Length") };
+    cache: response.headers.get("Cache-Control"), length: response.headers.get("Content-Length"), type: response.headers.get("Content-Type") };
 }
 
 beforeEach(async () => {
@@ -41,16 +42,34 @@ describe("game APIs", () => {
   const paths = ["/v1/components", "/v1/components/official/pixel", "/v1/component-sources/official",
     "/v1/me/component-sources", "/v1/game-tags/counts", "/v1/component-reports"];
 
-  it("answer non-members exactly like a retired API route", async () => {
-    const retired = await call("/v1/components/sources/register");
-    expect(retired.status).toBe(404);
-    for (const path of paths) {
-      for (const user of [undefined, OUTSIDER]) {
-        const got = await call(path, user);
-        expect({ path, user, status: got.status, body: got.json, cache: got.cache })
-          .toEqual({ path, user, status: retired.status, body: retired.json, cache: retired.cache });
+  it("answer non-members exactly like an API route that does not exist", async () => {
+    const same = (got: Awaited<ReturnType<typeof call>>) => ({ status: got.status, body: got.json, cache: got.cache, type: got.type });
+    // 讀取對照一條撤下的非遊戲介面；寫入對照一條不存在的路
+    for (const [method, baseline] of [["GET", "/v1/moderation/workshop-appeals"], ["POST", "/v1/zz-no-such-route"]] as const) {
+      const nowhere = same(await call(baseline, OUTSIDER, method));
+      expect(nowhere.status).toBe(404);
+      for (const path of method === "GET" ? paths : ["/v1/component-reports", "/v1/me/component-sources"]) {
+        for (const user of [undefined, OUTSIDER]) expect({ path, user, ...same(await call(path, user, method)) }).toEqual({ path, user, ...nowhere });
       }
     }
+  });
+
+  it("let a member in through a linked account too", async () => {
+    await makeMember(5104);
+    await env.DB.prepare("INSERT INTO member_connections (provider, external_id, owner_member_id, linked_at) VALUES ('arkolink', '5104', ?, 1)")
+      .bind(await env.DB.prepare("SELECT member_id FROM member_identities WHERE external_id='5101'").first("member_id")).run();
+    expect((await call("/v1/components", 5104)).status).toBe(200);
+  });
+
+  it("cover every game route the Worker serves", () => {
+    const sources = import.meta.glob("../src/**/*.ts", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
+    const routes = new Set<string>();
+    for (const text of Object.values(sources)) {
+      for (const [, path] of text.matchAll(/["'`](\/v1\/[^"'`\s]*(?:game|component)[^"'`\s]*)["'`]/gi)) routes.add(path!);
+    }
+    const open = [...routes].filter((path) => !/^\/v1\/(?:review\/|components\/media\/)/.test(path) && !GAME_API.test(path.replace(/:[A-Za-z]+/g, "x")));
+    expect(routes.size).toBeGreaterThan(5);
+    expect(open).toEqual([]);
   });
 
   it("let group members through", async () => {
@@ -108,6 +127,18 @@ describe("cards and boards", () => {
     const id = (await board("", MEMBER)).json.items.find((i: { name: string }) => i.name === "Gate game").id;
     expect((await call(`/v1/cards/${id}?view=0`, MEMBER)).json.isGame).toBe(true);
     for (const user of [undefined, OUTSIDER]) expect((await call(`/v1/cards/${id}?view=0`, user)).json.isGame).toBe(false);
+  });
+
+  it("gives non-members a game card shaped exactly like any other card", async () => {
+    const items = (await board("", MEMBER)).json.items as { name: string; id: string }[];
+    const [gameId, plainId] = ["Gate game", "Gate plain"].map((name) => items.find((i) => i.name === name)!.id);
+    for (const user of [undefined, OUTSIDER]) {
+      const listed = (await board("", user)).json.items as Record<string, unknown>[];
+      const keys = (name: string) => Object.keys(listed.find((i) => i.name === name)!).sort();
+      expect(keys("Gate game")).toEqual(keys("Gate plain"));
+      const detail = async (id: string) => Object.keys((await call(`/v1/cards/${id}?view=0`, user)).json).sort();
+      expect(await detail(gameId!)).toEqual(await detail(plainId!));
+    }
   });
 });
 

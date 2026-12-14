@@ -344,7 +344,10 @@ app.use('/go/*', async (c, next) => isPromoPurchasePath(c.req.path)
 // 要先註冊在所有路由之前：Hono 依註冊順序串接，排在路由後面的中介層不會被執行。
 app.use("/v1/*", async (c, next) => {
   const path = new URL(c.req.url).pathname;
-  if (GAME_API.test(path) && !(await featureOn(c, "games"))) return c.json({ error: "not_found" }, 404, { "Cache-Control": "private, no-store" });
+  if (GAME_API.test(path) && !(await featureOn(c, "games"))) {
+    // 讀取跟撤下的介面一樣（下面 app.get("*") 的那份）；其他方法跟沒有這條路一樣
+    return c.req.method === "GET" || c.req.method === "HEAD" ? c.json({ error: "not_found" }, 404, { "Cache-Control": "private, no-store" }) : c.notFound();
+  }
   await next();
   if (path.startsWith("/v1/review/") || !(c.res.headers.get("Content-Type") ?? "").includes("application/json")) return;
   const text = await c.res.clone().text();
