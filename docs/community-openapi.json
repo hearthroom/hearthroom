@@ -150,7 +150,7 @@
             },
             "style": "form",
             "explode": true,
-            "description": "Game only. Each requested Steam tag must match the same card. Adult tags require adult access."
+            "description": "Game only. Each requested Steam tag must match the same agent configuration. Adult tags require adult access."
           },
           {
             "name": "zone",
@@ -509,7 +509,7 @@
         "tags": [
           "Cards"
         ],
-        "summary": "Count publicly visible game cards by game tag.",
+        "summary": "Count publicly visible game agent configurations by tag.",
         "security": [],
         "parameters": [
           {
@@ -633,7 +633,7 @@
             }
           },
           "404": {
-            "description": "Source, component or card unavailable.",
+            "description": "Source, component, or agent configuration unavailable.",
             "content": {
               "application/json": {
                 "schema": {
@@ -744,7 +744,7 @@
             }
           },
           "404": {
-            "description": "Source, component or card unavailable.",
+            "description": "Source, component, or agent configuration unavailable.",
             "content": {
               "application/json": {
                 "schema": {
@@ -859,7 +859,7 @@
             }
           },
           "404": {
-            "description": "Source, component or card unavailable.",
+            "description": "Source, component, or agent configuration unavailable.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1165,7 +1165,7 @@
             }
           },
           "404": {
-            "description": "Source, component or card unavailable.",
+            "description": "Source, component, or agent configuration unavailable.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1364,7 +1364,7 @@
             }
           },
           "404": {
-            "description": "Source, component or card unavailable.",
+            "description": "Source, component, or agent configuration unavailable.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1504,7 +1504,7 @@
             }
           },
           "404": {
-            "description": "Source, component or card unavailable.",
+            "description": "Source, component, or agent configuration unavailable.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1649,7 +1649,7 @@
             }
           },
           "404": {
-            "description": "Source, component or card unavailable.",
+            "description": "Source, component, or agent configuration unavailable.",
             "content": {
               "application/json": {
                 "schema": {
