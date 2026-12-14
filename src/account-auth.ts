@@ -588,10 +588,20 @@ function authFunnelError(c:C):string|undefined{
   if(c.error)return 'auth_provider_unavailable';
   return c.get('authFunnelError')??(c.res.status>=400?'other_error':undefined);
 }
+async function requiresFreshLogin(c: C): Promise<boolean> {
+  if (getCookie(c, REAUTH) === '1') return true;
+  // A sibling origin cannot set our cookies. Its logout transaction records the
+  // removed session so the old cookie here can still require a fresh sign-in.
+  const session = getCookie(c, SESSION);
+  if (!session) return false;
+  return !!await c.env.DB.prepare('SELECT 1 FROM account_route_logouts WHERE token_hash=? AND expires_at>?')
+    .bind(await hash(session), Date.now()).first();
+}
+
 accountAuthRoutes.post('/v1/auth/start',async c=>{
   const body=await authBody(c),provider=providerOf(body.provider,c.env),origin=originOf(c);
   if(body.linkFrom)throw new HttpError(410,'service_retired');
-  const reauthenticate = getCookie(c, REAUTH) === '1';
+  const reauthenticate = await requiresFreshLogin(c);
   if(body.silent===true&&(c.env.AUTH_SILENT_ENABLED!=='true'||reauthenticate))throw new HttpError(503,'auth_silent_not_enabled');
   const url=new URL(authorizationOrigin(c.env,provider)+'/oauth/authorize');
   const browser=random(),state=random(),stateHash=await hash(state),verifier=random();
@@ -793,6 +803,12 @@ accountAuthRoutes.post('/v1/auth/logout',async c=>{
   await cancelAttempt(c,true);
   const raw=getCookie(c,SESSION);
   if(session)await c.env.DB.batch([
+    c.env.DB.prepare(`INSERT OR IGNORE INTO account_route_logouts (token_hash, expires_at)
+      SELECT s.token_hash, MIN(?,s.created_at+?) FROM account_route_families f
+      JOIN account_sessions s ON s.token_hash=f.token_hash
+      WHERE f.family_hash=(SELECT family_hash FROM account_route_families WHERE token_hash=?)
+        AND s.origin<>? AND s.created_at>?`)
+      .bind(Date.now()+SESSION_IDLE,SESSION_MAX,session.token_hash,originOf(c),Date.now()-SESSION_MAX),
     c.env.DB.prepare(`DELETE FROM account_route_handoffs WHERE source_session IN (
       SELECT token_hash FROM account_route_families WHERE family_hash=COALESCE((SELECT family_hash FROM account_route_families WHERE token_hash=?),?))`)
       .bind(session.token_hash,session.token_hash),
@@ -852,6 +868,9 @@ export async function accountAuthMaintenance(env:Env){
   for(const job of jobs.results)await revokeQueued(env,job.generation);
   await env.DB.prepare('DELETE FROM account_sessions WHERE expires_at<=? OR created_at<=?').bind(Date.now(),Date.now()-SESSION_MAX).run();
   await env.DB.prepare('DELETE FROM account_route_handoffs WHERE expires_at<=?').bind(Date.now()).run();
+  await env.DB.prepare(`DELETE FROM account_route_logouts WHERE token_hash IN (
+    SELECT token_hash FROM account_route_logouts WHERE expires_at<=? ORDER BY expires_at LIMIT 500)`)
+    .bind(Date.now()).run();
   await env.DB.prepare('DELETE FROM account_route_families WHERE NOT EXISTS(SELECT 1 FROM account_sessions s WHERE s.token_hash=account_route_families.token_hash)').run();
   await metric(env,'cleanup','site','ok');
 }

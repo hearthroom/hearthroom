@@ -234,13 +234,30 @@ it.each(['expiry','logout','ownership'])('denies a pending handoff after %s',asy
   expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM account_sessions WHERE origin=?').bind(target).first<any>()).n).toBe(0);
 });
 
-it('logs out the transferred browser family across routes while preserving another device',async()=>{
+it('requires reauthentication on a transferred route after all-routes logout, while preserving another device',async()=>{
   await session();const code=await issued();await request(target,'/v1/auth/route-redeem',{code});
   expect((await (await request(target,'/v1/auth/session',{})).json() as any).otherLines).toEqual([source]);
-  const current={...jars[source]};await session(source);const other={...jars[source]};jars[source]=current;
+  const current={...jars[source]};
+  const otherSession=await session(source);
+  const other={...jars[source]};
+  jars[source]=current;
+
+  const prompt = async () => {
+    const response=await request(source,'/v1/auth/start',{provider:'arkolink'}, {}, {ARKOLINK_CLIENT_ID:'test-route-client'});
+    expect(response.status).toBe(200);
+    return new URL((await response.json() as {url:string}).url).searchParams.get('prompt');
+  };
   expect((await request(target,'/v1/auth/logout',{allRoutes:true})).status).toBe(200);
   expect((await request(source,'/v1/auth/session',{})).status).toBe(401);
-  jars[source]=other;expect((await request(source,'/v1/auth/session',{})).status).toBe(200);
+  expect(await prompt()).toBe('login');
+  expect(await prompt()).toBe('login');
+
+  jars[source]=other;
+  expect((await request(source,'/v1/auth/session',{})).status).toBe(200);
+  expect(await prompt()).toBeNull();
+  await env.DB.prepare('UPDATE account_sessions SET expires_at=? WHERE token_hash=?').bind(Date.now()-1,otherSession.tokenHash).run();
+  expect((await request(source,'/v1/auth/session',{})).status).toBe(401);
+  expect(await prompt()).toBeNull();
 });
 
 it('retains default route-only logout and records low-cardinality metrics',async()=>{
