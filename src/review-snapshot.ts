@@ -143,8 +143,11 @@ export async function readSealedForReview(env: Env, roleId: string, provider: Pr
   if (purpose !== "moderation") return settings;
   // This reads the same in-memory response envelope. Keep these fields out of
   // regular submission snapshots, diffs and content fingerprints.
-  const { nickname, state, responseDefaults } = await call(`/role/detail?roleId=${encodeURIComponent(roleId)}`);
-  return { ...settings, nickname, state, responseDefaults };
+  const { nickname, state, responseDefaults, roleSpeech } = await call(`/role/detail?roleId=${encodeURIComponent(roleId)}`);
+  // The fingerprint serializes absent speech as JSON string quotes. Only the
+  // case view needs an empty value, and literal author text must survive.
+  const document = roleSpeech == null ? { ...settings.document as object, roleSpeech: "" } : settings.document;
+  return { ...settings, document, nickname, state, responseDefaults };
 }
 
 async function readSealedResponses(body: ReadableStream<Uint8Array> | null) {
