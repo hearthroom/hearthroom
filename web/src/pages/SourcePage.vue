@@ -7,7 +7,7 @@ import GamesCrumb from "@/components/GamesCrumb.vue";
 import ReadmeView from "@/components/ReadmeView.vue";
 import { ApiError } from "@/lib/api";
 import { adultTagsVisible } from "@/lib/adult-consent";
-import { renderReadme } from "@/lib/card-readme";
+import { renderReadme, type ReadmeBase } from "@/lib/card-readme";
 import { confirmDialog } from "@/lib/confirm";
 import {
   ADD_SOURCE_ERRORS, COMPONENTS_PATH, GAMES_PATH, addSource, fetchComponents, fetchMySources, fetchOtherSource, fetchPlatformSource,
@@ -39,8 +39,13 @@ const owner = computed(() => String(route.params.owner ?? ""));
 const repo = computed(() => String(route.params.repo ?? ""));
 const lang = computed(() => contentLang(locale.value));
 
-type Head = { title: string; repo: string; contact?: string; readme: string | null; submitUrl?: string };
+type Head = { title: string; repo: string; contact?: string; readme: string | null; submitUrl?: string; base?: ReadmeBase };
 const head = ref<Head | null>(null);
+/** 官方與社群源回 `github:o/r`＋commit；少了任一個就不換相對路徑（照原樣畫） */
+function readmeBaseOf(repo: string, commit: string | undefined): ReadmeBase | undefined {
+  const m = /^github:([^/]+)\/([^/]+)$/.exec(repo);
+  return m && commit ? { owner: m[1], repo: m[2], commit } : undefined;
+}
 const contact = computed(() => safeContact(head.value?.contact));
 const components = ref<ComponentItem[]>([]);
 const added = ref(false);
@@ -67,7 +72,7 @@ async function load() {
         fetchComponents({ source: platform.value, lang: lang.value, limit: 60 }),
       ]);
       if (id !== generation) return;
-      head.value = { title: t(`games.src.${platform.value}`), repo: page.repo, contact: page.contact, readme: page.readme, submitUrl: page.submitUrl };
+      head.value = { title: t(`games.src.${platform.value}`), repo: page.repo, contact: page.contact, readme: page.readme, submitUrl: page.submitUrl, base: readmeBaseOf(page.repo, page.commit) };
       components.value = list.items;
       added.value = true;
     } else {
@@ -77,7 +82,7 @@ async function load() {
       if (!token) return;
       const page = await fetchOtherSource(owner.value, repo.value, lang.value, token);
       if (id !== generation) return;
-      head.value = { title: page.title || `${page.owner}/${page.repo}`, repo: `github:${page.owner}/${page.repo}`, contact: page.contact, readme: page.readme };
+      head.value = { title: page.title || `${page.owner}/${page.repo}`, repo: `github:${page.owner}/${page.repo}`, contact: page.contact, readme: page.readme, base: { owner: page.owner, repo: page.repo, commit: page.commit } };
       components.value = page.components;
       added.value = page.added;
     }
@@ -148,7 +153,7 @@ const repoLabel = computed(() => platform.value ? "" : `github:${owner.value}/${
 const readmeHtml = computed(() => {
   const src = head.value?.readme?.trim();
   if (!src) return "";
-  const html = renderReadme(src);
+  const html = renderReadme(src, head.value?.base);
   return platform.value || adult.value ? html : html.replace(/<img\b[^>]*>/gi, "");
 });
 const command = computed(() => sourceCommand(owner.value, repo.value));

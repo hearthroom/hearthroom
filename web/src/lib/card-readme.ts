@@ -12,10 +12,31 @@ import MarkdownIt from "markdown-it";
 
 const md = new MarkdownIt({ html: false, linkify: true, breaks: true });
 
+/**
+ * 組件源的 README 放在 GitHub 倉庫裡，相對路徑指的是倉庫裡的檔（遊戲專區 spec §1.4「源的 README」）：
+ * 換成讀這份 README 的那個 commit 在 GitHub 上的網址——連結到 github.com 的檔案頁，圖到 raw 檔。
+ * `dir` 是 README 所在的資料夾（組件 README 在組件資料夾裡）；開頭是 / 的路徑從倉庫根目錄算，跟 GitHub 一樣。
+ */
+export interface ReadmeBase { owner: string; repo: string; commit: string; dir?: string }
+type Env = { base?: ReadmeBase };
+const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+function fromRepo(ref: string, base: ReadmeBase | undefined, kind: "blob" | "raw"): string {
+  if (!base || !ref || SCHEME.test(ref) || ref.startsWith("//") || ref.startsWith("#")) return ref;
+  const dir = (base.dir ?? "").replace(/^\/+|\/+$/g, "");
+  // 用網址解析 ./ 與 ../（超出倉庫根目錄的停在根目錄）；查詢字串與錨點照留
+  const at = new URL(ref, `https://repo.invalid/${dir ? `${dir}/` : ""}`);
+  const path = at.pathname.replace(/^\/+/, "");
+  const [owner, repo, commit] = [base.owner, base.repo, base.commit].map(encodeURIComponent);
+  return kind === "raw"
+    ? `https://raw.githubusercontent.com/${owner}/${repo}/${commit}/${path}${at.search}`
+    : `https://github.com/${owner}/${repo}/blob/${commit}/${path}${at.search}${at.hash}`;
+}
+
 const defaultImage = md.renderer.rules.image!;
-md.renderer.rules.image = (tokens, idx, options, env, self) => {
+md.renderer.rules.image = (tokens, idx, options, env: Env, self) => {
   const token = tokens[idx];
-  const src = token.attrGet("src") ?? "";
+  const src = fromRepo(token.attrGet("src") ?? "", env?.base, "raw");
+  token.attrSet("src", src);
   if (!/^https:\/\//i.test(src)) return "";
   token.attrSet("loading", "lazy");
   token.attrSet("decoding", "async");
@@ -25,8 +46,9 @@ md.renderer.rules.image = (tokens, idx, options, env, self) => {
   return defaultImage(tokens, idx, options, env, self);
 };
 
-md.renderer.rules.link_open = (tokens, idx, options, _env, self) => {
+md.renderer.rules.link_open = (tokens, idx, options, env: Env, self) => {
   const token = tokens[idx];
+  if (env?.base) token.attrSet("href", fromRepo(token.attrGet("href") ?? "", env.base, "blob"));
   token.attrSet("target", "_blank");
   token.attrSet("rel", "noopener noreferrer nofollow ugc");
   return self.renderToken(tokens, idx, options);
@@ -44,6 +66,7 @@ md.core.ruler.push("readme_heading_shift", (state) => {
 md.renderer.rules.table_open = () => '<div class="readme__table"><table>';
 md.renderer.rules.table_close = () => "</table></div>";
 
-export function renderReadme(source: string): string {
-  return md.render(source);
+/** `base`：README 來自 GitHub 倉庫時給，相對連結與圖換成那個 commit 的網址；卡片介紹不給 */
+export function renderReadme(source: string, base?: ReadmeBase): string {
+  return md.render(source, { base } satisfies Env);
 }

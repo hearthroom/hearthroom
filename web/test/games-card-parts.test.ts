@@ -17,6 +17,7 @@ import { loadGameTags } from "../src/lib/game-tags";
 import { fitTagRow } from "../src/lib/tag-row-fit";
 import { guideDocUrl, safeContact } from "../src/lib/games";
 import { useSession } from "../src/lib/session";
+import { renderReadme } from "../src/lib/card-readme";
 
 vi.mock("../src/lib/oauth", () => ({ restorePersisted: () => null, refresh: async () => null, persist: () => {}, revokeSession: async () => {}, beginLogin: async () => {} }));
 vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "card", setSurface: () => {} }));
@@ -155,6 +156,34 @@ describe("component report dialog", () => {
     expect(document.querySelector(".creport__done")).not.toBeNull();
     expect(document.activeElement?.textContent?.trim()).toBe(String(i18n.global.t("dialog.close")));
     expect(JSON.parse(String((fetch as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls[0][1].body)).source).toBe("github:o/r");
+  });
+});
+
+describe("source README relative paths", () => {
+  const C = "0123456789abcdef0123456789abcdef01234567";
+  const hrefs = (html: string) => [...html.matchAll(/href="([^"]+)"/g)].map((m) => m[1].replace(/&amp;/g, "&"));
+  const srcs = (html: string) => [...html.matchAll(/src="([^"]+)"/g)].map((m) => m[1]);
+  it("points a root README's relative link and image at that commit on GitHub", () => {
+    const html = renderReadme("[規則](docs/rules.md#submit) ![圖](./shot.png)", { owner: "alice", repo: "pixel-kit", commit: C });
+    expect(hrefs(html)).toEqual([`https://github.com/alice/pixel-kit/blob/${C}/docs/rules.md#submit`]);
+    expect(srcs(html)).toEqual([`https://raw.githubusercontent.com/alice/pixel-kit/${C}/shot.png`]);
+  });
+  it("resolves a component README against its folder, and / against the repository root", () => {
+    const base = { owner: "alice", repo: "pixel-kit", commit: C, dir: "components/dice/" };
+    const html = renderReadme("[範例](examples/a.md) [上層](../shared.md) [根](/LICENSE) ![骰](img/d6.png)", base);
+    expect(hrefs(html)).toEqual([
+      `https://github.com/alice/pixel-kit/blob/${C}/components/dice/examples/a.md`,
+      `https://github.com/alice/pixel-kit/blob/${C}/components/shared.md`,
+      `https://github.com/alice/pixel-kit/blob/${C}/LICENSE`,
+    ]);
+    expect(srcs(html)).toEqual([`https://raw.githubusercontent.com/alice/pixel-kit/${C}/components/dice/img/d6.png`]);
+  });
+  it("leaves absolute links, in-page anchors and card READMEs (no base) alone", () => {
+    const base = { owner: "alice", repo: "pixel-kit", commit: C };
+    expect(hrefs(renderReadme("[a](https://example.com/x) [b](#install) [c](mailto:a@b.dev)", base)))
+      .toEqual(["https://example.com/x", "#install", "mailto:a@b.dev"]);
+    expect(srcs(renderReadme("![x](shot.png)"))).toEqual([]);   // 卡片介紹：相對圖照舊不畫
+    expect(hrefs(renderReadme("[r](docs/a.md)"))).toEqual(["docs/a.md"]);
   });
 });
 

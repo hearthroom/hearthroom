@@ -5,6 +5,7 @@
  * 組件分三類源：官方源 official、社群源 community（兩者公開，`/v1/components`），
  * 以及使用者自己加的其他源（存在帳號設定，只能登入讀，`/v1/me/component-sources`，用倉庫定址）。
  */
+import type { ReadmeBase } from "./card-readme";
 import { COMMUNITY_API } from "./config";
 import { authHeaders, from, json, viewerAccess } from "./api";
 import { rememberCards } from "./card-memory";
@@ -64,6 +65,8 @@ export interface ComponentDetail extends ComponentItem {
   repo: string;
   /** 其他源：README（Markdown，已依語言取檔）；平台源沒有 */
   readme?: string | null;
+  /** 其他源組件 README 的倉庫、commit、資料夾：相對連結與圖用 */
+  readmeBase?: ReadmeBase;
   /** 其他源：本人有沒有加入這個源；false＝預覽，沒有安裝指令 */
   added?: boolean;
 }
@@ -130,6 +133,8 @@ export interface PlatformSourcePage {
   repo: string;
   title: string;
   contact?: string;
+  /** README 讀自哪個 commit：相對連結與圖照它換成 GitHub 網址 */
+  commit?: string;
   readme: string | null;
   submitUrl: string;
 }
@@ -211,7 +216,7 @@ export async function fetchOtherComponent(owner: string, repo: string, name: str
   return {
     ...fromIndex(raw, otherRef(owner, repo, raw.sourceName ?? raw.id.split("/")[0])),
     screenshots: [], manifest: raw.manifest, versions: [{ version: raw.version }], usingCards: [],
-    repo: `github:${owner}/${repo}`, readme: raw.readme, added: raw.added, authors: raw.manifest?.authors,
+    repo: `github:${owner}/${repo}`, readme: raw.readme, readmeBase: { owner, repo, commit: raw.commit, dir: raw.dir }, added: raw.added, authors: raw.manifest?.authors,
   };
 }
 

@@ -123,7 +123,7 @@ const demoTo = computed(() => c.value?.demoCard ? lp(`/cards/${c.value.demoCard}
 const otherReadme = computed(() => {
   const src = c.value?.readme?.trim();
   if (!src) return "";
-  const html = renderReadme(src);
+  const html = renderReadme(src, c.value?.readmeBase);
   return adultTagsVisible(session) ? html : html.replace(/<img\b[^>]*>/gi, "");
 });
 
