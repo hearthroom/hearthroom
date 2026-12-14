@@ -78,11 +78,12 @@ it('treats an author without a member profile as having no public badges',async(
  expect(el.querySelector('[role=alert]')).toBeNull();
  expect(el.querySelector('.badge-empty')?.textContent).toContain('No public badges');
 });
-it('keeps board honors and invites in one volume',async()=>{
+// 2026-12-14 全服唯一下架：持有的燈塔守護者改收在社群卷的「已停止發放」
+it('keeps board honors in one volume and a held retired one-of-a-kind badge on the retired shelf',async()=>{
  const other=(key:string,category:string)=>({key,icon:'star',category,titles:{en:key},descriptions:{en:'How'},state:'earned',earnedAt:1,expiresAt:null});
  await open('/me/badges',{items:[rank('rank_clean_day_1'),other('sole_lighthouse','invite'),rank('rank_all_week_3','locked')],featured:[],public:true});
- expect([...el.querySelectorAll('.badge-volume__label')].map(h=>h.textContent)).toEqual(['Boards and invites']);
- expect([...el.querySelectorAll('.badge-series__label')].map(h=>h.textContent)).toEqual(['Daily boards','Invites']);
+ expect([...el.querySelectorAll('.badge-volume__label')].map(h=>h.textContent)).toEqual(['Boards and invites','Community']);
+ expect([...el.querySelectorAll('.badge-series__label')].map(h=>h.textContent)).toEqual(['Daily boards','No longer awarded']);
 });
 
 it('opens your own author badge page in owner mode and moves the old /me/badges address there',async()=>{
@@ -118,12 +119,13 @@ it('says a one-of-a-kind badge is taken and by whom, without breaking the wall',
  expect([...el.querySelectorAll('.badge-tile__taken')].map(p=>p.textContent)).toEqual(["@moon already holds this one, so it won't be awarded again.","Another member already holds this one, so it won't be awarded again."]);
  expect(el.querySelectorAll('.badge-tile')).toHaveLength(3);
 });
-it('tells the owner that invite and spending numbers arrive with a delay',async()=>{
+// 邀請系列的徽章已全數停止發放（2026-12-02 階梯、2026-12-14 燈塔守護者），延遲說明只剩消費系列會出現
+it('tells the owner that spending numbers arrive with a delay',async()=>{
  const badge=(key:string,category:string)=>({key,icon:'star',category,titles:{en:key},descriptions:{en:'How'},state:'locked',earnedAt:null,expiresAt:null});
- app.unmount();mock.request.mockResolvedValue({...wall(),items:[badge('sole_lighthouse','invite'),badge('spend_1','spend')]});
+ app.unmount();mock.request.mockResolvedValue({...wall(),items:[badge('spend_1','spend')]});
  const router=createRouter({history:createMemoryHistory(),routes:[{path:'/:pathMatch(.*)*',component:BadgesPage}]});await router.push('/me/badges');app=createApp(BadgesPage).use(router).use(i18n);app.mount(el);await settle();
  const hints=[...el.querySelectorAll('.badge-series__note')].map(h=>h.textContent??'');
- expect(hints).toHaveLength(2);
+ expect(hints).toHaveLength(1);
  for(const hint of hints){expect(hint).toContain('3 days');expect(hint).not.toMatch(/[{}]/);}
 });
 

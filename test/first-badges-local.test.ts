@@ -125,13 +125,14 @@ it('no longer shows or awards the retired talent-spotting and rating ladders',as
  expect((await badgeCollection(env,a)).items.find(x=>x.key==='player_scout_1')).toBeUndefined();
 });
 
-it('tells everyone else that a one-of-a-kind badge is taken, naming the holder only if they show their badges',async()=>{
+// 2026-12-14 全服唯一下架：別人拿走的不再列「已被拿走」，沒拿到的人看不到；持有人照常看到
+it('no longer lists a held one-of-a-kind badge to everyone else',async()=>{
  await env.DB.prepare("INSERT INTO community_awards(member_id,badge,source,created_at) VALUES(?,'sole_grand_slam','sole-v1',1)").bind(a).run();
- expect((await badgeCollection(env,b)).items.find(x=>x.key==='sole_grand_slam')).toMatchObject({state:'locked',taken:true});
- expect((await badgeCollection(env,b)).items.find(x=>x.key==='sole_grand_slam')).not.toHaveProperty('holder');
  await env.DB.prepare('INSERT INTO community_preferences(member_id,public_badges) VALUES(?,1)').bind(a).run();
- expect((await badgeCollection(env,b)).items.find(x=>x.key==='sole_grand_slam')).toMatchObject({taken:true,holder:'aaaaaabb'});
- expect((await badgeCollection(env,a)).items.find(x=>x.key==='sole_grand_slam')).not.toHaveProperty('taken');
+ expect((await badgeCollection(env,b)).items.find(x=>x.key==='sole_grand_slam')).toBeUndefined();
+ const held=(await badgeCollection(env,a)).items.find(x=>x.key==='sole_grand_slam');
+ expect(held).toMatchObject({state:'earned',retired:true});expect(held).not.toHaveProperty('taken');
+ expect((await badgeCollection(env,a,true)).items.map(x=>x.key)).toContain('sole_grand_slam');
 });
 
 it('holds the 500-character badge back while its count is unverified',async()=>{

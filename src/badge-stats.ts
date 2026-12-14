@@ -81,8 +81,8 @@ export async function runSelfRefresh(env:Env,member:string,claim:SelfRefresh,now
  }catch{await bumpOp(env.DB,'badge_stats','self','error')}
 }
 export async function badgeStatsMaintenance(env:Env,now=Date.now()):Promise<void>{
- // 全服唯一：每一拍都看一次確認期過了沒（只讀已存的越線時間，不打 Harbor）
- await awardFirstBadges(env,STAT_FIRST_BADGES,now).catch(async()=>{await bumpOp(env.DB,'badge_stats','first','error');});
+ // 全服唯一：每一拍都看一次確認期過了沒（只讀已存的越線時間，不打 Harbor）。2026-12-14 全部停發（RETIRED_BADGES），濾完是空的就不查
+ await awardFirstBadges(env,STAT_FIRST_BADGES.filter(b=>!RETIRED_BADGES.has(b.key)),now).catch(async()=>{await bumpOp(env.DB,'badge_stats','first','error');});
  // Order the narrow member queue first. LIMIT -1 keeps it separate so SQLite
  // can stop resolving Harbor accounts as soon as eight eligible owners pass.
  const rows=(await env.DB.prepare(`

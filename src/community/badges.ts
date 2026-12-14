@@ -209,7 +209,7 @@ export async function badgeCollection(env:Env,member:string,publicOnly=false):Pr
   env.DB.prepare("SELECT 'rank_'||zone||'_'||window||'_'||band AS badge,COUNT(*) AS count,MIN(awarded_at) AS first_at,MAX(awarded_at) AS last_at,MAX(period) AS last_period FROM rank_awards WHERE member_id=? GROUP BY zone,window,band").bind(member).all<{badge:string;count:number;first_at:number;last_at:number;last_period:string}>(),
  ]);
  // 「第幾位獲得」拿掉了：每次讀收藏都要按徽章數早於自己的紀錄，平均一次讀一萬多行，2026-11-20 上線後是 D1 讀取量最大的查詢
- const [census,claims,crowns]=await Promise.all([holderCounts(env),publicOnly?{} as Record<string,never>:claimSummaries(env,member),crownHolders(env,catalog.filter(d=>d.key.startsWith('sole_')&&!d.key.endsWith('_pioneer')).map(d=>d.key))]);
+ const [census,claims,crowns]=await Promise.all([holderCounts(env),publicOnly?{} as Record<string,never>:claimSummaries(env,member),crownHolders(env,catalog.filter(d=>d.key.startsWith('sole_')&&!d.key.endsWith('_pioneer')&&!RETIRED_BADGES.has(d.key)).map(d=>d.key))]);
  const now=Date.now();
  const rewardFreeze=publicOnly?undefined:parseConversationRewardFreeze(env.CONVERSATION_BADGE_REWARD_FREEZE,env.CONVERSATION_BADGE_FREEZE_EXCLUDED);
  const crossed:string[]=[];

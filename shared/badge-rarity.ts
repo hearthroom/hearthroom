@@ -153,7 +153,7 @@ export function badgeReward(
   context?: BadgeRewardContext,
 ): number {
   if (badge.key in REWARD_BY_KEY) return REWARD_BY_KEY[badge.key];
-  if (NO_REWARD_CATEGORIES.has(badge.category) || NO_REWARD_KEYS.has(badge.key) || RETIRED_BADGES.has(badge.key)) return 0;
+  if (NO_REWARD_CATEGORIES.has(badge.category) || NO_REWARD_KEYS.has(badge.key) || (RETIRED_BADGES.has(badge.key) && !badge.key.startsWith('sole_'))) return 0;
   if (CONVERSATION_REWARD_FROZEN_KEYS.has(badge.key)) {
     const freeze = context?.freeze ?? { mode: 'all' };
     if (freeze.mode === 'all') return 0;

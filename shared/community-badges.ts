@@ -32,10 +32,13 @@ export const privateByDefault = (key: string) => /^(spend_|sole_starlight|suppor
 export const RETIRED_BADGES: ReadonlySet<string> = new Set([
   'player_follows_5', 'player_follows_20', 'player_follows_50',
   'player_favorites_10', 'player_favorites_50', 'player_favorites_100',
-  // 2026-12-02 修訂表以外的一般舊成就（owner 決定；全服唯一、年度、Discord 與社群等級不動）
+  // 2026-12-02 修訂表以外的一般舊成就（owner 決定；年度、Discord 與社群等級不動）
   'player_scout_1', 'player_scout_5', 'player_scout_20', 'player_rater_10', 'player_rater_50',
   'player_first_play', 'player_saver', 'member_profile', 'member_anniversary', 'creator_featured',
   'invite_3', 'invite_10', 'invite_30', 'invite_100', 'invite_paid_10', 'opening_veteran', 'beta_veteran',
+  // 2026-12-14 全服唯一與先驅版（owner 決定）：不再發，沒拿到的不顯示；拿到的保留，沒領的積分照舊可領（shared/badge-rarity.ts）
+  ...['lighthouse', 'wanderer', 'starlight', 'treasured', 'beloved', 'eloquent', 'founder', 'triple_crown', 'double_crown', 'grand_slam']
+    .flatMap(name => [`sole_${name}`, `sole_${name}_pioneer`]),
 ]);
 
 /**

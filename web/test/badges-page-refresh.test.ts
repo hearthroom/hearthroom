@@ -103,10 +103,10 @@ it('keeps one series together under a heading and shows the paused note on a met
  mock.request.mockResolvedValue(collection(612));
  await open();
  const play=el.querySelector('.badge-volume')!;
- // 探索系列（含千面旅人）排在卷首，其他系列各自一組
+ // 探索系列排在卷首，其他系列各自一組；千面旅人 2026-12-14 下架後不在探索系列（歸「已停止發放」）
  expect([...play.querySelectorAll('.badge-series__label')].map(h=>h.textContent)).toEqual(['Dream trails','Rounds chatted','Rounds with one card']);
  const order=[...play.querySelectorAll('.badge-tile h3')].map(h=>h.textContent);
- expect(order).toEqual(['player_explorer_10','player_explorer_50','sole_wanderer','player_turns_50','player_devoted_30']);
+ expect(order).toEqual(['player_explorer_10','player_explorer_50','player_turns_50','player_devoted_30']);
  const wanderer=[...el.querySelectorAll('.badge-tile')].find(t=>t.textContent?.includes('sole_wanderer'))!;
  expect(wanderer.querySelector('.badge-tile__paused')?.textContent).toBe('Condition met; awarding is currently paused');
  expect(wanderer.querySelector('progress')?.getAttribute('value')).toBe('500');
