@@ -60,6 +60,12 @@
             // 判斷與前端一致：App 的識別字（lib/pwa.ts、lib/route-lines.ts）、主畫面版、從 App 開啟的這個分頁、記過登入
             var app = /\bHearthroomApp\/[\d.]+\b/.test(navigator.userAgent) || matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches || sessionStorage.getItem("hearthroom.androidApp") === "1" || document.referrer.indexOf("android-app://club.hearthroom.app") === 0 || /[?&]_hr_app=twa\b/.test(location.search) || !!localStorage.getItem("hearthroom.signedIn");
             if (app) d.setAttribute("data-ssr-off", ""); else lightPage = true;
+            // 程式載完前就點了伺服器畫的首屏按鈕：連結照常走，只在這個分頁記一筆，程式一啟動就補送成 landing 事件（lib/landing-early.ts）
+            if (!app) document.addEventListener("click", function (e) {
+              var a = e.target && e.target.closest ? e.target.closest("#ssr-landing a") : null;
+              var tap = !a ? null : a.classList.contains("hero__start") ? "start" : a.classList.contains("hero__make") || a.closest(".hero__mline") ? "make" : null;
+              if (tap) try { sessionStorage.setItem("hearthroom.landing.early", tap); } catch (x) {}
+            }, true);
             // 語言：路由第一次導航本來就會照「站內選過的語言 → 瀏覽器偏好」轉到該語言前綴（lib/i18n.ts detectLocale，
             // 規則要跟它一字不差）。介紹頁是伺服器先畫好的，等程式載完才轉，會先看到另一種語言的首屏；在這裡提早轉
             if (!app && !/^\/(?:zh-Hant|zh-Hans|en|ja|ko)(?:\/|$)/.test(location.pathname)) {

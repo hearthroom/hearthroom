@@ -17,6 +17,7 @@ import { installChunkReload } from "./lib/chunk-reload";
 import { managedAuth } from "./lib/managed-auth";
 import { registerServiceWorker, startInstallPrompt } from "./lib/pwa";
 import { startTracking } from "./lib/track";
+import { flushEarlyLandingTap } from "./lib/landing-early";
 import { startGa4, decorateGa4Checkout } from "./lib/ga4";
 import { resolveUpstream } from "./lib/config";
 import "./styles/base.css";
@@ -47,6 +48,8 @@ async function startSite() {
     managedAuth().then(() => setProvider(providerFromAlias(selectedProvider) ?? currentProvider())).catch(() => {}),
   ]);
   void startGa4();
+  // 在第一次換頁之前補送：記在「進到榜單」那筆頁面瀏覽之前，漏斗的順序才對
+  flushEarlyLandingTap();
   document.addEventListener("click", decorateGa4Checkout, true);
   document.addEventListener("auxclick", decorateGa4Checkout, true);
   const app = createApp(App, { maintenance: maintenance.state }).use(createPinia()).use(i18n).use(router);

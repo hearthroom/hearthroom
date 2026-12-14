@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 /** index.html 第一段同步腳本（外觀在首繪前決定） */
 const script = (() => {
@@ -21,7 +21,18 @@ function firstPaint(opts: { landing: boolean; dark: boolean; signedIn?: boolean;
   return { mode: d.dataset.mode, ssrOff: d.hasAttribute("data-ssr-off") };
 }
 
-afterEach(() => { vi.unstubAllGlobals(); sessionStorage.clear(); });
+// 開機腳本每跑一次就在 document 掛一個點擊監聽；每個測試結束拿掉，免得前一次的監聽影響下一個測試
+const added: Parameters<Document["addEventListener"]>[] = [];
+const addListener = document.addEventListener.bind(document);
+beforeEach(() => {
+  vi.spyOn(document, "addEventListener").mockImplementation((...args: Parameters<Document["addEventListener"]>) => { added.push(args); addListener(...args); });
+});
+afterEach(() => {
+  for (const [type, fn, opts] of added.splice(0)) document.removeEventListener(type, fn, opts);
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  sessionStorage.clear();
+});
 
 describe("first paint of the landing page at /", () => {
   it("paints the landing page light even when the system is dark", () => {
@@ -140,5 +151,36 @@ describe("signed-in marker on the board HTML", () => {
     document.documentElement.dataset.session = "1";
     expect(inlineSession()).toBe(true);
     document.documentElement.removeAttribute("data-session");
+  });
+});
+
+/** 程式載完前點了伺服器畫的首屏按鈕：開機腳本在這個分頁記一筆，程式一啟動就補送成 landing 事件（lib/landing-early.ts） */
+describe("taps on the server-drawn hero before the app loads", () => {
+  const tapOn = (selector: string) => {
+    document.body.innerHTML = `<div id="ssr-landing"><a class="hero__start" href="/discover"><span>立即啟程</span></a>`
+      + `<a class="hero__make" href="https://example.test/cli" target="_blank">CLI</a><div class="hero__mline"><a href="https://example.test/cli">CLI</a></div>`
+      + `<a class="other" href="/about">about</a></div>`;
+    const stop = (e: Event) => e.preventDefault();
+    document.addEventListener("click", stop);
+    (document.querySelector(selector) as HTMLElement).click();
+    document.removeEventListener("click", stop);
+    document.body.innerHTML = "";
+    const marked = sessionStorage.getItem("hearthroom.landing.early");
+    sessionStorage.clear();
+    return marked;
+  };
+
+  it("remembers which hero button a guest pressed", () => {
+    firstPaint({ landing: true, dark: false });
+    expect(tapOn(".hero__start span")).toBe("start");
+    expect(tapOn(".hero__make")).toBe("make");
+    expect(tapOn(".hero__mline a")).toBe("make");
+    expect(tapOn(".other")).toBeNull();
+  });
+
+  it("records nothing where the server-drawn landing page is not shown", () => {
+    firstPaint({ landing: true, dark: false, signedIn: true });
+    document.body.innerHTML = "";
+    expect(tapOn(".hero__start")).toBeNull();
   });
 });
