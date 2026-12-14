@@ -2,7 +2,8 @@ import {workPolicyGateway,type WorkPolicyReceipt} from '../src/work-policy';
 import { createExecutionContext, env, SELF, waitOnExecutionContext } from 'cloudflare:test';
 import worker from '../src/index';
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
-import { GENERAL_RATING, resetDb, makeMember, makeReviewer, makeAgent, role, identities, bearer, restoreUpstream, appAdmins } from './helpers';
+import { GENERAL_RATING, reviewUpstream, sealedReads, settingsReads, resetDb, makeMember, makeReviewer, makeAgent, role, identities, bearer, restoreUpstream, appAdmins } from './helpers';
+import { upstream } from '../src/upstream';
 import { upsertCard } from '../src/cards';
 
 let card: string;
@@ -483,4 +484,110 @@ it('notifies actual public media and metadata changes without copying author pre
   expect(notices.items.every(n=>n.extra.reason==='Public moderation explanation')).toBe(true);
   expect(await SELF.fetch('https://c.test/metrics').then(r=>r.text()))
     .toContain('hearthroom_card_moderation_notices_total{action="cover_mark",outcome="delivered"} 1');
+});
+
+async function suspendedReview() {
+ const author=await makeMember(10001);
+ await env.DB.batch([
+  env.DB.prepare("INSERT INTO works(id,member_id,source_provider,source_role_id,created_at) VALUES('work',?,'arkolink','reviewed',1)").bind(author),
+  env.DB.prepare(`INSERT INTO hosting_versions(version_id,work_id,member_id,operation_id,source_role_id,provider,hosted_revision_id,card_id,public_role,state,created_at)
+   VALUES('original','work',?,'op','reviewed','arkolink','sealed-original',?,'{}','approved',1)`).bind(author,card),
+  env.DB.prepare("UPDATE cards SET approved_version_id='original',approved_hosted_role_id='sealed-original' WHERE id=?").bind(card),
+ ]);
+ const response=await proposal('suspend');
+ expect(response.status).toBe(201);
+ const {id}=await response.json<{id:string}>();
+ reviewUpstream(roleId=>({
+   document:{roleDetailDesc:'Setting for '+roleId,roleAvatar:'omit-image',world:JSON.stringify({characters:[{name:'One',description:'Persona',lorebookId:'omit-id'}]})},
+   authorNumId:10001,authorAsset:{rules:[{id:'omit-rule-id',find:'Display',replace:'<script>inert</script>'}]},
+   worldbooks:[{worldbookId:'omit-book-id',entries:[{content:'Book text'}]}],
+ }));
+ return {id,path:`/cases/${id}/settings`};
+}
+
+it('lets the second reviewer inspect only the sealed version at suspension, without public or edit access',async()=>{
+ const {id,path}=await suspendedReview();
+ await env.DB.prepare("UPDATE cards SET approved_version_id='later',approved_hosted_role_id='other' WHERE id=?").bind(card).run();
+ const response=await request(path,'r2');
+ expect(response.status).toBe(200);
+ expect(response.headers.get('cache-control')).toContain('no-store');
+ const data=await response.json();
+ expect(data).toMatchObject({version:'original',document:{roleDetailDesc:'Setting for sealed-original'}});
+ expect(data).toMatchObject({world:{characters:[{description:'Persona'}]},worldbooks:[{entries:[{content:'Book text'}]}],rules:[{find:'Display',replace:'<script>inert</script>'}]});
+ expect(data).not.toHaveProperty('authorNumId');
+ expect(data).not.toHaveProperty('hashes');
+ expect(JSON.stringify(data)).not.toContain('omit-');
+ expect(sealedReads).toEqual([{roleId:'sealed-original',provider:'arkolink'}]);
+ expect(settingsReads).toHaveLength(0);
+ expect(await (await request(`/cases/${id}/evidence`,'r1')).json()).not.toHaveProperty('document');
+ identities({r2:3,reader:6});
+ for(const path of [`/v1/cards/${card}?view=0`,`/v1/cards/${card}/platforms`,`/v1/me/cards/${card}/author-reference`]){
+  for(const token of ['r2','reader']){
+   expect((await SELF.fetch('https://c.test'+path,{headers:bearer(token)})).status).toBe(404);
+  }
+  expect((await SELF.fetch('https://c.test'+path)).status).toBe(path.includes('author-reference')?401:404);
+ }
+});
+
+it('does not read sealed settings for the proposer, author, agents, non-reviewers, minors or closed cases',async()=>{
+ const {id,path}=await suspendedReview();
+ await makeReviewer(10001);
+ await makeAgent(5);
+ identities({author:10001,r1:2,r2:3,agent:5,reader:6,manager:4});
+ expect((await SELF.fetch('https://c.test/v1/moderation'+path)).status).toBe(401);
+ for(const token of ['r1','author','agent','reader'])expect((await request(path,token)).status).toBe(403);
+ await env.DB.prepare("UPDATE cards SET rating='R' WHERE id=?").bind(card).run();
+ expect((await request(path,'r2')).status).toBe(403);
+ await env.DB.prepare("UPDATE cards SET rating='G' WHERE id=?").bind(card).run();
+ expect((await request(`/cases/${id}/vote`,'r2',{vote:'confirm',reason:'Reviewed independently'})).status).toBe(200);
+ expect((await request(path,'manager')).status).toBe(404);
+ expect(sealedReads).toHaveLength(0);
+});
+
+it('rejects missing or mismatched sealed evidence instead of reading the author draft',async()=>{
+ const {path}=await suspendedReview();
+ await env.DB.prepare("UPDATE hosting_versions SET source_role_id='different' WHERE version_id='original'").run();
+ expect((await request(path,'r2')).status).toBe(404);
+ await env.DB.prepare("DELETE FROM hosting_versions WHERE version_id='original'").run();
+ expect((await request(path,'r2')).status).toBe(404);
+ expect(sealedReads).toHaveLength(0);
+ expect(settingsReads).toHaveLength(0);
+});
+
+it('withholds the sealed response if the case closes during the Provider read',async()=>{
+ const {id,path}=await suspendedReview();
+ const read=upstream.readSealedForReview;
+ upstream.readSealedForReview=async (...args)=>{
+  expect((await request(`/cases/${id}/vote`,'manager',{vote:'confirm',reason:'Independent confirmation'})).status).toBe(200);
+  return read(...args);
+ };
+ const response=await request(path,'r2');
+ expect(sealedReads).toHaveLength(1);
+ expect(response.status).toBe(404);
+ expect(await response.text()).not.toContain('Setting for');
+});
+
+it('only lets an uninvolved manager inspect a disputed suspension before resolution',async()=>{
+ const {id,path}=await suspendedReview();
+ expect((await request(`/cases/${id}/vote`,'r2',{vote:'oppose',reason:'Requires manager review'})).status).toBe(200);
+ expect((await request(path,'manager')).status).toBe(403);
+ await env.DB.prepare("UPDATE reviewers SET role='manager' WHERE member_id IN ('member-3','member-4')").run();
+ expect((await request(path,'r2')).status).toBe(403);
+ expect((await request(path,'manager')).status).toBe(200);
+ expect((await request(`/cases/${id}/resolve`,'manager',{decision:'confirm',reason:'Manager decision'})).status).toBe(200);
+ expect((await request(path,'manager')).status).toBe(404);
+ expect(sealedReads).toHaveLength(1);
+});
+
+it('rechecks reviewer revocation before returning a sealed response',async()=>{
+ const {path}=await suspendedReview();
+ const read=upstream.readSealedForReview;
+ upstream.readSealedForReview=async (...args)=>{
+  await env.DB.prepare("UPDATE reviewers SET revoked_at=1 WHERE member_id='member-3'").run();
+  return read(...args);
+ };
+ const response=await request(path,'r2');
+ expect(sealedReads).toHaveLength(1);
+ expect(response.status).toBe(404);
+ expect(await response.text()).not.toContain('Setting for');
 });

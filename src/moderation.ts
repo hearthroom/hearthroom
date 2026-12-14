@@ -1,3 +1,4 @@
+import { moderationSettings } from '../shared/moderation-settings';
 import {managedWork} from './work-policy';
 import {syncManagedRestriction} from './work-fence';
 import { Hono } from 'hono';
@@ -14,7 +15,7 @@ import { pickLocale, HttpError, type Env, type Localized } from './types';
 import { communityAdmin, requireCommunityAdmin } from './staff';
 import { syncPermanentRemoval } from './permanent-removal';
 import { resolveFandom } from './fandom';
-import { buildSearchName } from './upstream';
+import { buildSearchName, upstream } from './upstream';
 import { boundedSearchPattern } from './search-text';
 import { FLIP_COLUMNS, flipState, type FlipColumns } from './review-flip';
 import { NOT_WITHDRAWING, reviewReopenTarget } from './review';
@@ -208,6 +209,45 @@ moderationRoutes.get('/v1/moderation/cases/:id/evidence',async c=>{
  if(row.rating==='R'&&(await memberNsfw(c.env.DB,member.id)).ageVerifiedAt===null)throw new HttpError(403,'age_verification_required');
  return c.json({...JSON.parse(row.public_evidence),cardNumber:row.card_number,version:row.version_id});
 });
+// The live card may already point to a newer revision. Only use the approval
+// blocked by this case, and re-check eligibility after the remote read.
+async function suspensionEvidence(db:D1Database,id:string,member:string){
+ const row=await db.prepare(`SELECT k.version_id,v.hosted_revision_id,
+   (k.rating='R' OR c.rating='R' OR v.rating='R') AND m.age_verified_at IS NULL AS needs_age,
+   k.created_by<>?2 AND k.author_member_id<>?2 AND w.member_id<>?2
+   AND (k.status='pending' OR r.role IN ('manager','owner'))
+   AND NOT EXISTS(SELECT 1 FROM moderation_votes x WHERE x.case_id=k.id AND x.member_id=?2)
+   AND NOT EXISTS(SELECT 1 FROM review_agents a WHERE a.member_id=?2 AND a.revoked_at IS NULL) AS eligible
+ FROM moderation_cases k
+ JOIN members m ON m.id=?2
+ JOIN reviewers r ON r.member_id=m.id AND r.revoked_at IS NULL
+ JOIN cards c ON c.id=k.card_number AND c.provider=k.provider AND c.source_role_id=k.source_role_id
+ JOIN moderation_blocked_versions b ON b.case_id=k.id AND b.version_id=k.version_id
+ JOIN hosting_versions v ON v.version_id=b.version_id AND v.card_id=c.id AND v.provider=k.provider
+   AND v.source_role_id=k.source_role_id AND v.state='approved'
+ JOIN works w ON w.id=v.work_id AND w.source_provider=k.provider AND w.source_role_id=k.source_role_id
+   AND w.member_id=v.member_id AND w.member_id=k.author_member_id
+ WHERE k.id=?1 AND k.action='suspend' AND k.status IN ('pending','disputed') AND k.provider=?3
+   AND c.public_blocked=1 AND c.provider_public_blocked=0
+   AND NOT EXISTS(SELECT 1 FROM reviewer_card_deletions d WHERE d.card_id=c.id AND d.state<>'restored')
+   AND NOT EXISTS(SELECT 1 FROM permanent_card_removals p WHERE p.provider=k.provider AND p.source_role_id=k.source_role_id AND p.removed=1)`)
+   .bind(id,member,DEFAULT_PROVIDER).first<{version_id:string;hosted_revision_id:string|null;eligible:number;needs_age:number}>();
+ if(!row?.hosted_revision_id)throw new HttpError(404,'not_found');
+ if(!row.eligible)throw new HttpError(403,'forbidden');
+ if(row.needs_age)throw new HttpError(403,'age_verification_required');
+ return {version:row.version_id,revision:row.hosted_revision_id};
+}
+
+moderationRoutes.get('/v1/moderation/cases/:id/settings',async c=>{
+ const member=await requireReviewer(c);
+ const evidence=()=>suspensionEvidence(c.env.DB,c.req.param('id'),member.id);
+ const {version,revision}=await evidence();
+ const settings=await upstream.readSealedForReview(c.env,revision,DEFAULT_PROVIDER);
+ const current=await evidence();
+ if(current.version!==version||current.revision!==revision)throw new HttpError(404,'not_found');
+ return c.json({version,...moderationSettings(settings)});
+});
+
 moderationRoutes.post('/v1/moderation/cards/:id/permanent-removal/sync',async c=>{
  const member=await requireMember(c);
  if(member.provider!==DEFAULT_PROVIDER||member.accountClass==='test')throw new HttpError(403,'community_admin_required');
