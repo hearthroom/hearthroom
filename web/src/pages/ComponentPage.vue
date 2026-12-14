@@ -80,8 +80,10 @@ async function load(wanted?: string) {
     if (id === generation) loading.value = false;
   }
 }
-/* 同一個組件換語言或登入狀態：保留已選的版本；換到別的組件才回到最新版 */
-watch(() => [route.path, lang.value, session.ready, session.me?.accountNumId ?? null] as const,
+/* 同一個組件換語言或登入狀態：保留已選的版本；換到別的組件才回到最新版。
+   「同一個組件」看路由參數，不看整條路徑：換語言時網址的語言前綴會變 */
+const componentKey = computed(() => [platform.value, owner.value, repo.value, name.value].join("/"));
+watch(() => [componentKey.value, lang.value, session.ready, session.me?.accountNumId ?? null] as const,
   (now, before) => void load(before && now[0] === before[0] ? version.value || undefined : undefined), { immediate: true });
 /** 換版本：平台源才有多個版本 */
 function pickVersion(v: string) {
