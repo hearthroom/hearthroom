@@ -27,3 +27,26 @@ describe("desk pet gives way while a pinned scene is on screen (ui.md §9)", () 
     expect(marked()).toBe(false);
   });
 });
+
+describe("desk pet gives way under reduced motion too (PM 12/14: she must not cover scene text or buttons)", () => {
+  it("marks the page while an unpinned, reduced-motion scene is on screen", async () => {
+    const { createApp, defineComponent, h, nextTick, ref } = await import("vue");
+    const { useSceneProgress } = await import("../src/lib/use-scene-progress");
+    const { vi } = await import("vitest");
+    vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("reduce"), addEventListener() {}, removeEventListener() {} }));
+    // 沒有 IntersectionObserver 時場景直接當作在畫面上
+    vi.stubGlobal("IntersectionObserver", undefined);
+    const Scene = defineComponent({ setup() { const el = ref<HTMLElement | null>(null); const s = useSceneProgress(el); return () => h("section", { ref: el }, String(s.still.value)); } });
+    const host = document.createElement("div");
+    document.body.append(host);
+    const app = createApp(Scene);
+    app.mount(host);
+    await nextTick();
+    expect(host.textContent).toBe("true");
+    expect(marked()).toBe(true);
+    app.unmount();
+    host.remove();
+    expect(marked()).toBe(false);
+    vi.unstubAllGlobals();
+  });
+});

@@ -32,7 +32,8 @@ const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(pre
  */
 let yielding = 0;
 /**
- * 釘住的場景在視窗內時，看板娘桌寵讓位（ui.md §9：吉祥物不蓋住使用者正在讀的內容）。兩段場景各拿一個開關，
+ * 場景在視窗內時，看板娘桌寵讓位（ui.md §9：吉祥物不蓋住使用者正在讀的內容）。降低動態時場景不釘住也一樣讓
+ * （PM 12/14：她在手機右緣探頭會壓到故事框與選項的字）。兩段場景各拿一個開關，
  * 任一段在畫面上就在 <html> 標 data-pet-yield，淡出的樣式在 LandingPage.vue（只有手機寬）。
  */
 export function petYield() {
@@ -73,7 +74,7 @@ export function useSceneProgress(el: Ref<HTMLElement | null>) {
   const listen = (on: boolean) => {
     if (on === active.value) return;
     active.value = on;
-    pet(on && !still.value);
+    pet(on);
     if (on) {
       window.addEventListener("scroll", schedule, { passive: true });
       window.addEventListener("resize", schedule, { passive: true });
@@ -87,7 +88,6 @@ export function useSceneProgress(el: Ref<HTMLElement | null>) {
   };
   const onMotion = () => {
     still.value = reducedMotion();
-    pet(active.value && !still.value);
   };
 
   onMounted(() => {
