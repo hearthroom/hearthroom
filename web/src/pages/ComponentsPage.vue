@@ -78,7 +78,8 @@ async function load() {
   const s = srcSel.value;
   try {
     const token = (session.me ? await session.accessToken() : null) ?? "";
-    const mine = token ? (await fetchMySources(token)).items : [];
+    // 自己的源讀失敗不拖垮官方與社群目錄：沿用上次的清單（第一次就是空的）
+    const mine = token ? await fetchMySources(token).then((r) => r.items, () => sources.value) : [];
     if (id !== generation) return;
     sources.value = mine;
     const wantPlatform = s === "all" || s === "official" || s === "community";

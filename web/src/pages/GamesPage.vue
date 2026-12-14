@@ -15,7 +15,7 @@ import { useSession } from "@/lib/session";
 import type { CommunityCard, Sort } from "@/lib/types";
 import { gameTagIndex, gameTagName, type GameTagLocale } from "../../../shared/game-tags";
 import { RATINGS, RATING_NAMES, type Rating } from "../../../shared/content-rating";
-import { TAG_CATALOG, tagLabel } from "../../../shared/tag-catalog";
+import { TAG_CATALOG, isAdultTag, tagLabel } from "../../../shared/tag-catalog";
 
 /**
  * 遊戲榜（/games，ui.md §2）。跟首頁榜單同一個排版，但只列遊戲卡，篩選換成遊戲類型：
@@ -41,10 +41,9 @@ const sort = computed<Sort>(() => {
   const s = route.query.sort;
   return typeof s === "string" && (SORTS as string[]).includes(s) ? (s as Sort) : "day";
 });
-const gtags = computed(() => selectedTags(route.query.gtag).filter((x) => /^\d+$/.test(x)));
-const themes = computed(() => selectedTags(route.query.tag));
+/** 網址上的遊戲類型：數字代號原樣；還要對照目錄（不認得的、成人向而沒開的不送、不畫），見 gtags */
+const urlGtags = computed(() => selectedTags(route.query.gtag).filter((x) => /^\d+$/.test(x)));
 const maxRating = computed<Rating | undefined>(() => (MENU_RATINGS as readonly string[]).includes(String(route.query.rating)) ? route.query.rating as Rating : undefined);
-const filtered = computed(() => gtags.value.length > 0 || themes.value.length > 0 || !!maxRating.value);
 
 const items = ref<CommunityCard[]>([]);
 const loading = ref(false);
@@ -57,6 +56,20 @@ let generation = 0;
 const sentinel = ref<HTMLElement | null>(null);
 
 const adult = computed(() => viewerAdult(session) ? adultTagsVisible(session) : !!served.value);
+const index = computed(() => catalog.value ? gameTagIndex(catalog.value) : null);
+/**
+ * 實際生效的篩選。別人分享的連結可能帶成人向類型或已不存在的代號：沒開成人內容的人送出去會被拒、
+ * 畫面上又看不到那顆，無從取消——所以先濾掉，畫面與請求都只用濾過的。
+ */
+const gtags = computed(() => {
+  const idx = index.value;
+  if (!idx) return [];
+  return urlGtags.value.filter((id) => { const tag = idx.get(Number(id)); return !!tag && (adult.value || !tag.adult); });
+});
+const themes = computed(() => selectedTags(route.query.tag).filter((tag) => adult.value || !isAdultTag(tag)));
+const filtered = computed(() => gtags.value.length > 0 || themes.value.length > 0 || !!maxRating.value);
+/** 網址有類型而目錄還沒載入：先別讀（不然會先讀一次沒篩選的榜） */
+const waitingCatalog = computed(() => urlGtags.value.length > 0 && !index.value);
 const query = () => ({
   game: 1 as const, zone: defaultZone(locale.value), sort: sort.value, gtag: gtags.value, tag: themes.value,
   ...(maxRating.value ? { rating: maxRating.value } : {}), lang: contentLang(locale.value), limit: PAGE,
@@ -93,15 +106,20 @@ function reload() {
   error.value = false;
   nextOffset = 0;
   nextCursor = undefined;
+  if (waitingCatalog.value) { loading.value = true; return; }
   void loadMore();
 }
-watch(() => [sort.value, gtags.value.join(","), themes.value.join(","), maxRating.value, locale.value, session.me?.accountNumId ?? null, session.profile?.showNsfw ?? null], reload, { immediate: true });
+watch(() => [waitingCatalog.value, sort.value, gtags.value.join(","), themes.value.join(","), maxRating.value, locale.value, session.me?.accountNumId ?? null, session.profile?.showNsfw ?? null], reload, { immediate: true });
 
 /** 類型列：張數最多的前 8 個；已選的永遠在最前面（點了不會跑掉） */
 const counts = ref<Record<string, number>>({});
-watch(() => maxRating.value, (rating) => { void fetchGameTagCounts(rating).then((c) => { counts.value = c; }, () => { counts.value = {}; }); }, { immediate: true });
+/* 換分級或登入／成人設定改變就重抓；較慢的舊回應不蓋掉新的 */
+let countsAsked = 0;
+watch(() => [maxRating.value, session.me?.accountNumId ?? null, session.profile?.showNsfw ?? null] as const, ([rating]) => {
+  const asked = ++countsAsked;
+  void fetchGameTagCounts(rating).then((c) => { if (asked === countsAsked) counts.value = c; }, () => { if (asked === countsAsked) counts.value = {}; });
+}, { immediate: true });
 const lang = computed(() => locale.value as GameTagLocale);
-const index = computed(() => catalog.value ? gameTagIndex(catalog.value) : null);
 const genreRow = computed(() => {
   const idx = index.value;
   if (!idx) return [];
@@ -133,11 +151,13 @@ const picking = ref(false);
 
 const sortsEl = ref<HTMLElement | null>(null);
 let observer: IntersectionObserver | undefined;
-onMounted(() => {
-  if (typeof IntersectionObserver === "undefined" || !sentinel.value) return;
-  observer = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting) && !error.value && !picking.value) void loadMore(); }, { rootMargin: "400px" });
-  observer.observe(sentinel.value);
-});
+/* 尾端標記會隨「專區還沒有卡」整段卸下再裝回：跟著 ref 換觀察對象，不只在掛載時觀察一次 */
+watch(sentinel, (el, before) => {
+  if (typeof IntersectionObserver === "undefined") return;
+  observer ??= new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting) && !error.value && !picking.value) void loadMore(); }, { rootMargin: "400px" });
+  if (before) observer.unobserve(before);
+  if (el) observer.observe(el);
+}, { immediate: true, flush: "post" });
 onBeforeUnmount(() => { generation++; observer?.disconnect(); });
 
 const firstEmpty = computed(() => done.value && !error.value && !items.value.length && !filtered.value);

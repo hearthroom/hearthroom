@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { wrapTab } from "@/lib/focus-trap";
 import { REPORT_REASONS, reportComponent, type ComponentReportReason } from "@/lib/games";
@@ -25,6 +25,7 @@ const busy = ref(false);
 const done = ref(false);
 const error = ref("");
 const box = ref<HTMLElement | null>(null);
+const doneClose = ref<HTMLButtonElement | null>(null);
 let opener: HTMLElement | null = null;
 const canSend = computed(() => !!reason.value && !busy.value);
 
@@ -39,6 +40,9 @@ async function send() {
     await reportComponent({ component: props.component, source: props.source, version: props.version, reason: reason.value, note: note.value.trim() || undefined }, token);
     done.value = true;
     emit("sent");
+    // 送出鈕跟著表單一起換掉：焦點移到「關閉」，不然掉到 body，Esc 與 Tab 循環都失效
+    await nextTick();
+    doneClose.value?.focus();
   } catch (err) {
     error.value = err instanceof Error ? err.message : "";
   } finally {
@@ -61,7 +65,7 @@ onBeforeUnmount(() => opener?.focus());
         <h2 id="creport-title" class="modal__title">{{ $t("games.cp.report.title") }}</h2>
         <template v-if="done">
           <p class="creport__done" role="status">{{ $t("games.cp.report.done") }}</p>
-          <div class="modal__actions"><button type="button" class="btn btn--primary" @click="emit('close')">{{ $t("dialog.close") }}</button></div>
+          <div class="modal__actions"><button ref="doneClose" type="button" class="btn btn--primary" @click="emit('close')">{{ $t("dialog.close") }}</button></div>
         </template>
         <template v-else>
           <div class="visibility-options" role="radiogroup" :aria-labelledby="'creport-title'">

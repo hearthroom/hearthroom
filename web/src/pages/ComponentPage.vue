@@ -80,7 +80,9 @@ async function load(wanted?: string) {
     if (id === generation) loading.value = false;
   }
 }
-watch(() => [route.path, lang.value, session.ready, session.me?.accountNumId ?? null], () => void load(), { immediate: true });
+/* 同一個組件換語言或登入狀態：保留已選的版本；換到別的組件才回到最新版 */
+watch(() => [route.path, lang.value, session.ready, session.me?.accountNumId ?? null] as const,
+  (now, before) => void load(before && now[0] === before[0] ? version.value || undefined : undefined), { immediate: true });
 /** 換版本：平台源才有多個版本 */
 function pickVersion(v: string) {
   if (!detail.value || v === detail.value.version) return;
@@ -191,7 +193,8 @@ const filesOpen = ref(false);
 const reporting = ref(false);
 const reported = ref(false);
 watch(() => c.value?.id, () => { reported.value = false; filesOpen.value = false; shot.value = 0; });
-const reportSource = computed(() => c.value ? (c.value.source.kind === "other" ? c.value.repo : c.value.source.kind) : "");
+/** 檢舉送的是倉庫位置（github:o/r），官方、社群、其他源都一樣（介面 §3） */
+const reportSource = computed(() => c.value?.repo ?? "");
 
 const crumbs = computed(() => [
   { label: t("nav.games"), to: lp(GAMES_PATH) },
@@ -388,7 +391,8 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
               <div v-if="community">
                 <dt><span class="sr-only">{{ $t("games.cp.report") }}</span></dt>
                 <dd>
-                  <button type="button" class="btn btn--ghost btn--sm" :disabled="reported" aria-haspopup="dialog" @click="reporting = true">
+                  <!-- 送出後用 aria-disabled 不用 disabled：關掉彈層時焦點要能回到這顆鈕（disabled 的鈕拿不到焦點，會掉到 body） -->
+                  <button type="button" class="btn btn--ghost btn--sm" :class="{ 'creport-btn--sent': reported }" :aria-disabled="reported || undefined" aria-haspopup="dialog" @click="reported || (reporting = true)">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 21V4M5 4h11l-2 4 2 4H5" /></svg>
                     {{ reported ? $t("games.cp.report.sent") : $t("games.cp.report") }}
                   </button>
@@ -512,4 +516,5 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
 .cpage-ghost--block { height: 220px; border-radius: var(--r-lg); }
 :lang(ko) .sum, :lang(ko) .hint, :lang(ko) .cp-note, :lang(ko) .cpage-hint { word-break: keep-all; }
 :lang(ja) .sum, :lang(ja) .hint, :lang(ja) .cp-note, :lang(ja) .cpage-hint { word-break: auto-phrase; }
+.creport-btn--sent { opacity: 0.45; cursor: not-allowed; }
 </style>

@@ -145,14 +145,20 @@ function fitTags() {
   tagFit.value = fitted;
 }
 let tagObserver: ResizeObserver | undefined;
+/* 只有要量寬度的磚才開 ResizeObserver：一般榜單一頁幾十張磚，不為用不到的列各開一個 */
+function observeRow(el: HTMLElement | null) {
+  if (!el || typeof ResizeObserver === "undefined") return;
+  tagObserver ??= new ResizeObserver(fitTags);
+  tagObserver.observe(el);
+}
 onMounted(() => {
-  if (typeof ResizeObserver !== "undefined") tagObserver = new ResizeObserver(fitTags);
-  if (tagRow.value) tagObserver?.observe(tagRow.value);
+  if (!fitting.value) return;
+  observeRow(tagRow.value);
   void document.fonts?.ready.then(fitTags);
   fitTags();
 });
 onBeforeUnmount(() => tagObserver?.disconnect());
-watch(tagRow, (el, before) => { if (before) tagObserver?.unobserve(before); if (el) tagObserver?.observe(el); });
+watch(tagRow, (el, before) => { if (before) tagObserver?.unobserve(before); observeRow(el); });
 watch([candidates, locale], async () => { tagFit.value = { shown: 99, hidden: -1, shrinkFirst: false }; await nextTick(); fitTags(); });
 
 /**

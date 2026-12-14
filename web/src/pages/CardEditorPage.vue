@@ -1624,9 +1624,10 @@ async function saveRegex(token: string, targetRoleId: string, snapshot: RegexRul
   // 上游可能把宣傳圖換成卡片自己的不可變網址：畫面還是送出的那份就整份採用回傳；
   // 存檔期間又改了順序或類型，基準換成剛存的、畫面上的改動留著，下次存得到。
   if (gamesEditable) {
-    const sent = opts.game?.game;
-    const unchanged = !sent || (gameTags.value.join(",") === (sent.tags ?? gameBase.value?.tags ?? []).join(",") &&
-      gameImages.value.join("\n") === (sent.promoImages ?? []).join("\n"));
+    // 這次沒帶 game：比對的對象是存檔前的基準（上游沒動它）；畫面跟它不同就是存檔期間改的
+    const sent = opts.game?.game ?? gameBase.value;
+    const unchanged = gameTags.value.join(",") === (sent?.tags ?? []).join(",") &&
+      gameImages.value.join("\n") === (sent?.promoImages ?? []).join("\n");
     adoptGame(saved, !unchanged);
   }
   pendingRegexWrite.value = null;

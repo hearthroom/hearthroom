@@ -11,7 +11,7 @@ import { renderReadme } from "@/lib/card-readme";
 import { confirmDialog } from "@/lib/confirm";
 import {
   ADD_SOURCE_ERRORS, COMPONENTS_PATH, GAMES_PATH, addSource, fetchComponents, fetchMySources, fetchOtherSource, fetchPlatformSource,
-  removeSource, sourceCommand, sourcePagePath, sourceReadError, type ComponentItem, type PlatformSource,
+  removeSource, safeContact, sourceCommand, sourcePagePath, sourceReadError, type ComponentItem, type PlatformSource,
 } from "@/lib/games";
 import { contentLang } from "@/lib/i18n";
 import { loginPath } from "@/lib/login-return";
@@ -41,6 +41,7 @@ const lang = computed(() => contentLang(locale.value));
 
 type Head = { title: string; repo: string; contact?: string; readme: string | null; submitUrl?: string };
 const head = ref<Head | null>(null);
+const contact = computed(() => safeContact(head.value?.contact));
 const components = ref<ComponentItem[]>([]);
 const added = ref(false);
 const loading = ref(true);
@@ -188,9 +189,9 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
         <h1>{{ title }}</h1>
         <a v-if="repoLabel && repoUrl" class="link spage__repo" :href="repoUrl" target="_blank" rel="noopener noreferrer">{{ repoLabel }}</a>
         <p v-if="platform" class="spage__lede">{{ $t(`games.src.desc.${platform}`) }}</p>
-        <p v-if="head?.contact" class="spage__meta">
+        <p v-if="contact" class="spage__meta">
           <span class="subtle">{{ $t("games.srcpage.contact") }}</span>
-          <a class="link" :href="head.contact" target="_blank" rel="noopener noreferrer nofollow">{{ head.contact.replace(/^https?:\/\//, "") }}</a>
+          <a class="link" :href="contact.href" target="_blank" rel="noopener noreferrer nofollow">{{ contact.label }}</a>
         </p>
       </div>
       <div class="spage__act">

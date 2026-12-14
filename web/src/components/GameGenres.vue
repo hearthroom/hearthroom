@@ -49,15 +49,19 @@ const failed = ref(false);
 async function toggle(id: number) {
   if (busy.value !== null || blocked.value) return;
   const on = !mine.value.includes(id);
+  const card = props.cardId;
   busy.value = id;
   failed.value = false;
   try {
     const token = await session.accessToken();
     if (!token) throw new Error("signed_out");
-    const got = await voteGameTag(props.cardId, id, on, token);
+    const got = await voteGameTag(card, id, on, token);
+    // 投票途中換了一張卡：這份結果屬於上一張，不寫進現在這張的列表
+    if (card !== props.cardId) return;
     list.value = got.gameTagVotes;
     vote.value = got.gameVote;
   } catch (e) {
+    if (card !== props.cardId) return;
     if (e instanceof ApiError && e.code === "game_vote_not_played") vote.value = { canVote: false, reason: "played", limit: vote.value?.limit ?? GAME_TAGS_VOTE_MAX };
     else failed.value = true;
   } finally {

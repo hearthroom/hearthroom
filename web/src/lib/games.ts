@@ -254,6 +254,19 @@ export function sourceReadError(code: string): { key: string; retry: boolean } {
 // ---- 遊戲類型標籤 ------------------------------------------------------------
 
 /** 每個標籤命中幾張公開遊戲卡：遊戲榜的類型列取前 8 */
+/**
+ * 源宣告的聯絡方式只收 https: 與 mailto:——其他源的內容來自第三方倉庫，`javascript:` 之類點下去會在本站執行。
+ * 回傳 { href, label }；不合格回 null（整列不畫）。
+ */
+export function safeContact(raw: string | undefined): { href: string; label: string } | null {
+  if (!raw) return null;
+  let url: URL;
+  try { url = new URL(raw.trim()); } catch { return null; }
+  if (url.protocol === "https:") return { href: url.href, label: url.href.replace(/^https:\/\//, "").replace(/\/$/, "") };
+  if (url.protocol === "mailto:" && url.pathname) return { href: url.href, label: decodeURIComponent(url.pathname) };
+  return null;
+}
+
 export async function fetchGameTagCounts(rating?: string): Promise<Record<string, number>> {
   const params = new URLSearchParams();
   if (rating) params.set("rating", rating);

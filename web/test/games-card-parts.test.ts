@@ -4,8 +4,8 @@
  * 以及 games.* 文案五語齊全（i18n-check 只報覆蓋率不擋，這裡擋新專區漏翻）。
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createApp, nextTick, type App, type Component } from "vue";
-import { createPinia } from "pinia";
+import { createApp, defineComponent, h, nextTick, ref, type App, type Component } from "vue";
+import { createPinia, setActivePinia, type Pinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
 import zhHant from "../src/locales/zh-Hant.json";
 import zhHans from "../src/locales/zh-Hans.json";
@@ -15,7 +15,8 @@ import ko from "../src/locales/ko.json";
 import { i18n, applyLocale } from "../src/lib/i18n";
 import { loadGameTags } from "../src/lib/game-tags";
 import { fitTagRow } from "../src/lib/tag-row-fit";
-import { guideDocUrl } from "../src/lib/games";
+import { guideDocUrl, safeContact } from "../src/lib/games";
+import { useSession } from "../src/lib/session";
 
 vi.mock("../src/lib/oauth", () => ({ restorePersisted: () => null, refresh: async () => null, persist: () => {}, revokeSession: async () => {}, beginLogin: async () => {} }));
 vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "card", setSurface: () => {} }));
@@ -23,13 +24,15 @@ vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "car
 import GameMedia from "../src/components/GameMedia.vue";
 import GameGenres from "../src/components/GameGenres.vue";
 import GameEditorSection from "../src/components/editor/GameEditorSection.vue";
+import ComponentReportDialog from "../src/components/ComponentReportDialog.vue";
 
-let app: App | null = null, el: HTMLElement | null = null;
-afterEach(() => { app?.unmount(); el?.remove(); app = null; el = null; document.body.innerHTML = ""; });
+let app: App | null = null, el: HTMLElement | null = null, pinia: Pinia | null = null;
+afterEach(() => { app?.unmount(); el?.remove(); app = null; el = null; document.body.innerHTML = ""; vi.unstubAllGlobals(); });
 async function mount(comp: Component, props: Record<string, unknown>) {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:p(.*)*", component: { template: "<div />" } }] });
   el = document.createElement("div"); document.body.append(el);
-  app = createApp(comp, props).use(createPinia()).use(router).use(i18n);
+  pinia = createPinia(); setActivePinia(pinia);
+  app = createApp(comp, props).use(pinia).use(router).use(i18n);
   app.mount(el); await nextTick(); await nextTick();
   return el;
 }
@@ -113,6 +116,58 @@ describe("game genres on the card page", () => {
     expect((await mount(GameGenres, { cardId: "701", votes, state: null, adult: false })).querySelectorAll(".genres__chip")).toHaveLength(0);
     app?.unmount(); el?.remove();
     expect((await mount(GameGenres, { cardId: "701", votes, state: null, adult: true })).querySelectorAll(".genres__chip")).toHaveLength(1);
+  });
+});
+
+/** 登入狀態：假的帳號與 token，只給要送出的元件用 */
+function signIn() {
+  const session = useSession(pinia!);
+  session.me = { accountNumId: 1 } as never;
+  session.accessToken = (async () => "t") as never;
+}
+const flush = async () => { for (let i = 0; i < 6; i++) { await Promise.resolve(); await nextTick(); } };
+
+describe("genre vote across a card change", () => {
+  it("drops a vote result that comes back after the page moved to another card", async () => {
+    let answer!: (r: Response) => void;
+    vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((r) => { answer = r; })));
+    const card = ref("701");
+    const votesB = [{ id: 19, votes: 9, author: true, mine: false }];
+    const Host = defineComponent(() => () => h(GameGenres, { cardId: card.value, votes: card.value === "701" ? [] : votesB, state: { canVote: true, limit: 5 }, adult: false }));
+    const root = await mount(Host, {});
+    signIn();
+    root.querySelector<HTMLButtonElement>(".genres .btn")!.click(); await flush();
+    document.querySelector<HTMLButtonElement>(".gpick__item")!.click(); await flush();
+    card.value = "702"; await flush();
+    answer(new Response(JSON.stringify({ gameTagVotes: [{ id: 21, votes: 1, author: false, mine: true }], gameVote: { canVote: true, limit: 5 } }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    await flush();
+    expect([...root.querySelectorAll<HTMLAnchorElement>(".genres__chip")].map((c) => c.getAttribute("href"))).toEqual(["/games?gtag=19"]);
+  });
+});
+
+describe("component report dialog", () => {
+  it("moves focus to Close after sending, so Esc and Tab keep working", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status: 201 })));
+    await mount(ComponentReportDialog, { component: "community/x", source: "github:o/r", version: "1.0.0" });
+    signIn();
+    document.querySelector<HTMLInputElement>("input[name=creport-reason]")!.click(); await flush();
+    document.querySelector<HTMLButtonElement>(".modal__actions .btn--primary")!.click(); await flush();
+    expect(document.querySelector(".creport__done")).not.toBeNull();
+    expect(document.activeElement?.textContent?.trim()).toBe(String(i18n.global.t("dialog.close")));
+    expect(JSON.parse(String((fetch as unknown as { mock: { calls: [string, RequestInit][] } }).mock.calls[0][1].body)).source).toBe("github:o/r");
+  });
+});
+
+describe("source contact link", () => {
+  it("keeps https and mailto, drops every other scheme", () => {
+    expect(safeContact("https://example.com/me/")).toEqual({ href: "https://example.com/me/", label: "example.com/me" });
+    expect(safeContact("mailto:a@b.dev")).toEqual({ href: "mailto:a@b.dev", label: "a@b.dev" });
+    expect(safeContact("javascript:alert(1)")).toBeNull();
+    expect(safeContact(" JavaScript:alert(1)")).toBeNull();
+    expect(safeContact("http://example.com")).toBeNull();
+    expect(safeContact("data:text/html,x")).toBeNull();
+    expect(safeContact("example.com")).toBeNull();
+    expect(safeContact(undefined)).toBeNull();
   });
 });
 
