@@ -261,7 +261,7 @@ const platformPanel = computed(() => srcSel.value === "official" || srcSel.value
       </div>
 
       <div v-if="loading" class="cgrid" aria-hidden="true"><div v-for="i in 6" :key="i" class="ghost ctile-ghost" /></div>
-      <p v-if="loading" class="sr-only" role="status">{{ $t("home.loading") }}</p>
+      <p v-if="loading" class="sr-only" role="status">{{ $t("games.comp.listLoading") }}</p>
       <div v-else-if="error" class="notice notice--error stack" role="alert">
         <p class="stack__title">{{ $t("games.comp.error.title") }}</p>
         <p class="stack__body">{{ $t("games.comp.error.body") }}</p>

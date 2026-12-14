@@ -61,9 +61,9 @@ const RIGHT = "M5 12h14m-5-5 5 5-5 5";
 
 <template>
   <div class="game-edit">
-    <div class="field" data-game-genres>
+    <div class="field" :class="{ 'game-edit__field--bad': tagsAlert }" data-game-genres>
       <span class="game-edit__label" id="game-genre-label">
-        {{ $t("games.tags.genre.label") }}<span class="req" aria-hidden="true">*</span>
+        {{ $t("games.tags.genre.label") }}<span class="game-edit__req">{{ $t("games.tags.required") }}</span>
         <span class="game-edit__n">{{ tags.length }} / {{ GAME_TAGS_AUTHOR_MAX }}</span>
       </span>
       <p class="subtle hint">{{ $t("games.genre.author.hint", { n: GAME_TAGS_AUTHOR_MAX }) }}</p>
@@ -76,11 +76,12 @@ const RIGHT = "M5 12h14m-5-5 5 5-5 5";
         </li>
       </ul>
       <div>
-        <button ref="opener" type="button" class="btn btn--sm" :aria-describedby="tagsAlert ? 'game-genre-err' : undefined" @click="picking = true">
+        <button ref="opener" type="button" class="btn btn--sm" :aria-invalid="tagsAlert || undefined" :aria-describedby="tagsAlert ? 'game-genre-err' : undefined" @click="picking = true">
           {{ $t("games.genre.add") }}
         </button>
       </div>
       <p v-if="tagsAlert" id="game-genre-err" class="game-edit__err">{{ $t("games.tags.genre.err") }}</p>
+      <p class="subtle hint">{{ $t("games.tags.submitnote") }}</p>
     </div>
 
     <section class="game-edit__promo" aria-labelledby="promo-h" data-game-promo>
@@ -118,6 +119,9 @@ const RIGHT = "M5 12h14m-5-5 5 5-5 5";
 <style scoped>
 .game-edit { display: grid; gap: var(--s-5); }
 .game-edit__label { display: flex; align-items: baseline; gap: 4px; font-weight: 600; font-size: 14px; }
+.game-edit__req { font-weight: 400; font-size: 12px; color: var(--text-3); }
+/* 沒選類型時「新增類型」那顆框紅：它就是要去按的地方 */
+.game-edit__field--bad .btn { box-shadow: inset 0 0 0 1px var(--danger); }
 .game-edit__n { margin-left: auto; font-weight: 400; font-size: 13px; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .game-edit .hint { margin: 0; }
 .game-edit .field { display: grid; gap: var(--s-2); }

@@ -7524,5 +7524,10 @@
   "error.validateReject.promoImageNotInLibrary": "Promo image {index} isn't in your library. Upload it there first, then set it again.",
   "games.genre.voteFail": "Your vote didn't go through. Try again.",
   "games.src.removeFail": "Couldn't remove this source. Try again.",
-  "games.comp.loading": "Loading component"
+  "games.comp.loading": "Loading component",
+  "error.validateReject.gameTags": "Pick at least one game genre",
+  "error.validateReject.gameTagsRequired": "Pick at least one game genre",
+  "error.validateReject.gameSandboxRequired": "Game cards need the sandbox chat page. Switch it back to sandbox under Display, then save.",
+  "games.comp.listLoading": "Loading components",
+  "games.src.loading": "Loading source"
 }

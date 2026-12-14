@@ -514,16 +514,15 @@ function adoptGame(asset: AuthorAsset, keepEdits = false) {
   gameBadImage.value = null;
 }
 /**
- * 要一起存的遊戲宣告。帶了遊戲類型就宣告第 2 版契約；舊卡（沒存過第 2 版）只換宣傳圖順序時不帶類型、
- * 不帶版次，上游照舊卡收。空的宣傳圖不送（省略＝保留）。回 "invalid" 表示遊戲類型是空的、不能存。
+ * 要一起存的遊戲宣告（第 2 版契約，遊戲類型必填）。遊戲卡的題材標籤與遊戲類型都必選（ui.md §6），
+ * 所以遊戲類型是空的就不能存，沒動遊戲區也一樣。空的宣傳圖不送（省略＝保留）。
  */
-function gameWrite(): { game: GameDeclaration; gameContractVersion?: 2 } | "invalid" | null {
-  if (!gameDirty.value || !gameBase.value) return null;
+function gameWrite(): { game: GameDeclaration; gameContractVersion: 2 } | "invalid" | null {
+  if (!gameCard.value || !gameBase.value) return null;
+  if (!gameTags.value.length) return "invalid";
+  if (!gameDirty.value) return null;
   const { engine, howToPlay } = gameBase.value;
-  const game: GameDeclaration = { engine, howToPlay, ...(gameImages.value.length ? { promoImages: [...gameImages.value] } : {}) };
-  if (gameTags.value.length) return { game: { ...game, tags: [...gameTags.value] }, gameContractVersion: 2 };
-  if (gameContract.value === 2 || gameBase.value.tags?.length) return "invalid";
-  return { game };
+  return { game: { engine, howToPlay, ...(gameImages.value.length ? { promoImages: [...gameImages.value] } : {}), tags: [...gameTags.value] }, gameContractVersion: 2 };
 }
 /** 作者資產有沒有沒存的改動：規則與文字框比對，加上檔案卡的（換了檔案、清除），以及遊戲宣告。 */
 const presentationDirty = computed(() => regexDirty.value || openingFile.dirty() || gameDirty.value);
@@ -1608,7 +1607,7 @@ async function reconcilePendingOpeningWrite(token: string) {
  * savedAs 是存完要記成「上次存的」那份（大頁面送出時 openingPage 是空字串，記下來的要是真的內容）；
  * clear 時帶 openingPageClear，上游才會清掉存著的大頁面。
  */
-async function saveRegex(token: string, targetRoleId: string, snapshot: RegexRuleSet | null, version: number, opts: { savedAs?: RegexRuleSet; clear?: boolean; game?: { game: GameDeclaration; gameContractVersion?: 2 } | null } = {}) {
+async function saveRegex(token: string, targetRoleId: string, snapshot: RegexRuleSet | null, version: number, opts: { savedAs?: RegexRuleSet; clear?: boolean; game?: { game: GameDeclaration; gameContractVersion: 2 } | null } = {}) {
   if (!snapshot) return;
   pendingRegexWrite.value = { set: snapshot, version };
   storeDraft();
@@ -1622,8 +1621,14 @@ async function saveRegex(token: string, targetRoleId: string, snapshot: RegexRul
   regexVersion.value = saved.version;
   regexOriginal.value = opts.savedAs ?? snapshot;
   openingFile.saved(saved, { clear: !!opts.clear });
-  // 存檔期間又改了順序或類型：基準換成剛存的，畫面上的改動留著，下次存得到
-  if (gamesEditable) adoptGame(saved, true);
+  // 上游可能把宣傳圖換成卡片自己的不可變網址：畫面還是送出的那份就整份採用回傳；
+  // 存檔期間又改了順序或類型，基準換成剛存的、畫面上的改動留著，下次存得到。
+  if (gamesEditable) {
+    const sent = opts.game?.game;
+    const unchanged = !sent || (gameTags.value.join(",") === (sent.tags ?? gameBase.value?.tags ?? []).join(",") &&
+      gameImages.value.join("\n") === (sent.promoImages ?? []).join("\n"));
+    adoptGame(saved, !unchanged);
+  }
   pendingRegexWrite.value = null;
   storeDraft();
 }
@@ -1900,6 +1905,7 @@ function presentationSection(reason: string): "opening" | "display" | "advanced"
     case "cardFormat":
     case "mountLayer":
     case "pageMode":
+    case "gameSandboxRequired":
       return "display";
   }
 }
@@ -2181,6 +2187,7 @@ async function save(keepFocus = false): Promise<SaveOutcome> {
       if (err instanceof ApiError && err.code === "validate_reject") presentationRejection = err;
       const badSrc = err instanceof ApiError && err.reason.startsWith("promoImage") && err.index !== undefined && gameSent ? gameSent.game.promoImages?.[err.index] : undefined;
       if (badSrc) gameBadImage.value = { src: badSrc, message: err instanceof Error ? err.message : "" };
+      if (err instanceof ApiError && (err.reason === "gameTags" || err.reason === "gameTagsRequired")) gameTagsAlert.value = true;
       throw err;
     }
 
@@ -2285,9 +2292,9 @@ async function save(keepFocus = false): Promise<SaveOutcome> {
     const rejectedSection = presentationRejection && presentationSection(presentationRejection.reason);
     if (rejectedSection) void focusPresentation(rejectedSection, keepFocus);
     // 宣傳圖被拒：回到基本資料，那張圖已標紅；焦點放在它的排序鈕上
-    else if (gameBadImage.value !== null) {
+    else if (gameBadImage.value !== null || gameTagsAlert.value) {
       goto("basic");
-      if (!keepFocus) void nextTick(() => paneOf("basic")?.querySelector<HTMLElement>("[data-game-promo] .pt--bad button:not(:disabled)")?.focus());
+      if (!keepFocus) void nextTick(() => paneOf("basic")?.querySelector<HTMLElement>(gameTagsAlert.value ? "[data-game-genres] button.btn" : "[data-game-promo] .pt--bad button:not(:disabled)")?.focus());
     }
     return { failure: err };
   } finally {

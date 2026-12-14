@@ -124,16 +124,19 @@ const ARROW = "M15 6l-6 6 6 6";
 .media__thumb[aria-current="true"] { opacity: 1; box-shadow: 0 0 0 2px var(--accent); }
 @media (max-width: 860px) { .media__thumb { width: 72px; } }
 
+/* 放大檢視：兩種色彩模式都是固定的深色底（ui.md §6「全螢幕深色底」），圖的顏色不被淺色底沖淡；
+   層級跟站上其他對話框一樣（.modal-backdrop 105），確認框（110）仍在它上面 */
 .lb {
-  position: fixed; inset: 0; z-index: 100; display: grid; place-items: center;
+  position: fixed; inset: 0; z-index: 105; display: grid; place-items: center;
   padding: calc(56px + env(safe-area-inset-top)) var(--s-3) calc(64px + env(safe-area-inset-bottom));
-  background: color-mix(in srgb, var(--bg) 94%, transparent); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  background: rgba(8, 8, 10, 0.94); color: #fff;
   animation: fade var(--dur) var(--ease);
 }
 .lb__img { max-width: min(1100px, 100%); max-height: 100%; border-radius: var(--r-sm); object-fit: contain; }
-.lb__bar { position: absolute; top: calc(var(--s-2) + env(safe-area-inset-top)); left: var(--s-3); right: var(--s-3); display: flex; align-items: center; justify-content: space-between; color: var(--text-2); font-size: 13px; font-variant-numeric: tabular-nums; }
-.lb__btn { width: var(--h-lg); height: var(--h-lg); padding: 0; border: 0; border-radius: 50%; background: var(--surface-2); color: var(--text); display: grid; place-items: center; cursor: pointer; }
-.lb__btn:hover { background: var(--border); }
+.lb__bar { position: absolute; top: calc(var(--s-2) + env(safe-area-inset-top)); left: var(--s-3); right: var(--s-3); display: flex; align-items: center; justify-content: space-between; color: rgba(255, 255, 255, 0.78); font-size: 13px; font-variant-numeric: tabular-nums; }
+.lb__btn { width: var(--h-lg); height: var(--h-lg); padding: 0; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.12); color: #fff; display: grid; place-items: center; cursor: pointer; }
+.lb__btn:hover { background: rgba(255, 255, 255, 0.2); }
+.lb__btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .lb__btn svg { width: 20px; height: 20px; }
 .lb__nav { position: absolute; bottom: calc(var(--s-3) + env(safe-area-inset-bottom)); left: 0; right: 0; display: flex; justify-content: center; gap: var(--s-3); }
 </style>

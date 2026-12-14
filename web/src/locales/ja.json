@@ -7524,5 +7524,10 @@
   "error.validateReject.promoImageNotInLibrary": "{index}枚目のプロモ画像が素材にありません。先に素材へアップロードしてから設定してください。",
   "games.genre.voteFail": "投票を完了できませんでした。もう一度お試しください。",
   "games.src.removeFail": "このソースを外せませんでした。もう一度お試しください。",
-  "games.comp.loading": "コンポーネントを読み込み中"
+  "games.comp.loading": "コンポーネントを読み込み中",
+  "error.validateReject.gameTags": "ゲームジャンルを1つ以上選んでください",
+  "error.validateReject.gameTagsRequired": "ゲームジャンルを1つ以上選んでください",
+  "error.validateReject.gameSandboxRequired": "ゲームカードのチャットページはサンドボックスにする必要があります。「表示」でサンドボックスに戻してから保存してください。",
+  "games.comp.listLoading": "コンポーネントを読み込み中",
+  "games.src.loading": "ソースを読み込み中"
 }

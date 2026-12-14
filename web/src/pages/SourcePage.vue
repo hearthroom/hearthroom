@@ -211,7 +211,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
     </section>
 
     <template v-else-if="loading && !head">
-      <p class="sr-only" role="status">{{ $t("home.loading") }}</p>
+      <p class="sr-only" role="status">{{ $t("games.src.loading") }}</p>
       <div class="ghost spage__ghost-readme" aria-hidden="true" />
       <div class="spage__ghosts" aria-hidden="true"><div v-for="i in 4" :key="i" class="ghost" /></div>
     </template>
