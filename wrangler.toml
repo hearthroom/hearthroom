@@ -62,7 +62,7 @@ run_worker_first = [
   "/me", "/me/*", "/presets*", "/preset-library*", "/login*", "/checkin*", "/style*", "/pass*", "/go/*", "/resources*", "/studio*", "/settings*", "/developers*", "/campaigns*", "/play*",
   # 介紹頁預覽要由 Worker 補 noindex；/discover 只在根網址分流打開後存在（shared/landing-switch.ts）
   "/about", "/about/", "/discover", "/discover/",
-  "/guide", "/guide/", "/privacy", "/privacy/", "/download", "/download/", "/updates", "/updates/", "/updates.atom", "/blog", "/blog/*", "/blog.atom", "/campaign/*", "/sitemap.xml", "/cards/*", "/workshops/*", "/authors/*", "/achievements*", "/review*", "/internal/community/*", "/internal/auth/*", "/internal/review/*", "/internal/enforcement/*", "/internal/workshop/*",
+  "/guide", "/guide/", "/privacy", "/privacy/", "/download", "/download/", "/updates", "/updates/", "/updates.atom", "/blog", "/blog/*", "/blog.atom", "/campaign/*", "/sitemap.xml", "/cards/*", "/workshops/*", "/authors/*", "/achievements*", "/review*", "/internal/community/*", "/internal/auth/*", "/internal/review/*", "/internal/enforcement/*", "/internal/workshop/*", "/internal/components/*",
   # 站台 manifest 在卡片 App 網域（play.）上要 404，得先過 Worker（src/index.ts）
   "/manifest.webmanifest",
   # 各語言的首頁有兩種寫法：/en/ 進得了下面的萬用字元，/en（hreflang 給搜尋引擎的那個）進不了——
@@ -74,7 +74,7 @@ run_worker_first = [
   "/assets/*",
   # 沙箱殼頁與它的 js/css：只在 c<roleId>.hearthroom.club 子網域上有意義，Worker 補 CSP／frame-ancestors
   # 標頭再出（資源層直接出的話沒有這些標頭）；主站網域上的同源殼也進 Worker，補不透明源的 sandbox 標頭。
-  "/sandbox/*",
+  "/sandbox/*", "/gh/*",
 ]
 
 # 行為埋點。CF Web Analytics 管「有多少人來」，這個資料集管「他們做了什麼」。
@@ -127,6 +127,8 @@ namespace_id = "6407"
 simple = { limit = 30, period = 60 }
 
 [vars]
+GAME_RELAY_COUNTRIES = "CN"
+GAME_OFFICIAL_SOURCE = "github:hearthroom/components"
 # 卡內分享情境（?share=，sdk.share／stage.share）。關掉（改成 "false"）時卡片讀到的情境碼一律是 null，
 # 分享鈕照常能用。2026-10-25 owner 批准上線。
 SHARE_CONTEXT_ENABLED = "true"

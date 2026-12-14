@@ -158,7 +158,10 @@ import { computeDiffSummary, diffMaintenance, diffView } from "./review-diff-sto
 import { reviewTimeline } from "./review-timeline";
 import { parseReviewReasons } from "../shared/review-reasons";
 import { type Env, HttpError } from "./types";
-import { serveSandbox } from "./sandbox";
+import { isSandboxHost, serveSandbox } from "./sandbox";
+import { serveGameRelay } from "./game-relay";
+import { isGameEngine } from "./game-contract";
+import { gameRoutes } from "./game-routes";
 import { listSaves, putSave, removeSave, sandboxSources } from "./saves";
 import { commentCard, countTop, deleteComment, listReplies, listTop, postComment, requireCommentViewer, setLike, sortOf, type CommentTarget, type Viewer } from "./comments";
 import { livePost, publicPostById } from "./blog";
@@ -278,6 +281,10 @@ app.use("*", async (c, next) => {
  * 掛在別名轉向之前：這些主機不是別名，也不該落到主站的路由。
  */
 app.use("*", async (c, next) => {
+  const url = new URL(c.req.url);
+  if (url.pathname.startsWith("/gh/")) {
+    return isSandboxHost(url.hostname) ? serveGameRelay(c.req.raw, c.env, c.executionCtx) : c.notFound();
+  }
   const served = await serveSandbox(c);
   if (served) {
     note(c, { event: "sandbox_shell", detail: served.status === 200 ? "ok" : String(served.status) });
@@ -334,6 +341,7 @@ app.route('/',enforcementNoticeRoutes());
 app.route('/',providerModerationWebhook);
 app.route('/',cardRewardPublicationRoutes);
 app.route("/", moderationRoutes);
+app.route("/", gameRoutes);
 app.route("/", reviewerCardDeleteRoutes);
 app.route("/", commentModerationRoutes);
 app.route("/", cardReportRoutes);
@@ -807,6 +815,9 @@ app.get("/v1/landing/cards", async (c) => {
 });
 
 async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revision" | "refresh"): Promise<Response> {
+  const engine = c.req.query("engine");
+  if (engine !== undefined && !isGameEngine(engine)) return c.json({ error: "invalid_engine" }, 400);
+  const gameOnly = c.req.query("game") === "1" || engine !== undefined;
   const now = Date.now();
   const { sort, since: sortSince, key: sortKey } = parseBoardSort(c.req.query("sort"), now);
   const period = c.req.query("period");
@@ -873,7 +884,7 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
   const { tagGroups, excludeTags } = filters;
   const keyScope = {
     locale: lang(c), sort: sortKey, limit, zone, author: author || undefined, period: period || undefined,
-    tagGroups, excludeTags, rating: maxRatingOf(c),
+    tagGroups, excludeTags, rating: maxRatingOf(c), gameOnly, gameEngine: engine,
   };
   const recoveryScope = outageBoard ? `recovery:${outageConfigKey}:${endedOutages.length}` : undefined;
   const recoveryKey = () => verifiedListKey(c.req.url, "last-verified", keyScope, recoveryScope);
@@ -929,6 +940,8 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
     tagGroups,
     excludeTags,
     maxRating: keyScope.rating,
+    gameOnly,
+    gameEngine: engine,
     fandom: c.req.query("fandom")?.trim() || undefined,
     authorMemberId,
     allowNsfw,
@@ -3348,6 +3361,13 @@ export async function syncBatch(env: Env): Promise<{ ok: number; failed: number;
       // 重審改過的標籤屬於目前公開版，封存內容同步不能拿作者原值蓋掉。
       if (row.reopen_tags_edited) role.tags = JSON.parse(row.tags) as string[];
       writes.push(syncStatement(env.DB, row.id, row.talk_num, role, now, row));
+      if (typeof role.gameEligible === "boolean" && role.roleId === row.approved_hosted_role_id && row.approved_version_id) {
+        const next = role.gameEligible ? "pending" : "none";
+        writes.push(env.DB.prepare(`UPDATE card_game_reviews SET status=?,generation=?
+          WHERE version_id=? AND card_id=? AND ${role.gameEligible ? "status='none'" : "status<>'none'"}
+          AND EXISTS(SELECT 1 FROM cards WHERE id=? AND approved_version_id=? AND approved_hosted_role_id=? AND provider_public_epoch=?)`)
+          .bind(next, crypto.randomUUID(), row.approved_version_id, row.id, row.id, row.approved_version_id, row.approved_hosted_role_id, row.provider_public_epoch));
+      }
       // 作者一定要有成員列（公開 ID 從那裡來）。0005 之前登記、之後沒再登入過的作者會缺——
       // 先記下來，迴圈外一次查、缺的併進同一批寫入（D1 呼叫也算子請求，迴圈裡逐張查會吃掉上游的額度）。
       authorsSeen.set(`${row.provider}:${role.authorNumId}`, { provider: row.provider as ProviderId, externalId: role.authorNumId });

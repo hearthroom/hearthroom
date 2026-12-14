@@ -1,3 +1,4 @@
+import { projectGameRole, type GameRoleProjection } from "./game-contract";
 import { testAccountsEnabled } from './transport-settings';
 import { openApiBaseOf, DEFAULT_PROVIDER, type ProviderId } from "./providers";
 import { readForReview, readSealedForReview } from "./review-snapshot";
@@ -141,6 +142,8 @@ export interface UpstreamRole {
    * 所以封存版與送審當下的草稿相同。只改了規則或世界書時 contentHash 不變、這個會變（見 0055）。
    */
   revisionHash?: string;
+  gameProjection?: GameRoleProjection;
+  gameEligible?: boolean;
 }
 
 /** 本站在上游登記的來源名。建卡時送出、讀回時比對，兩邊要同一個字。 */
@@ -159,7 +162,8 @@ const num = (v: unknown): number => {
  * 詳細設定）本來就不該出現在公開榜單上。逐個列出要什麼，上游將來加欄位也不會
  * 悄悄流進這裡——這是本站對使用者資料的最小蒐集原則，不是對上游的不信任。
  */
-export function projectRole(raw: Record<string, unknown>): UpstreamRole {
+export function projectRole(raw: Record<string, unknown>, includeGame = false): UpstreamRole {
+  const gameProjection = includeGame ? projectGameRole(raw) : undefined;
   // 標籤的形狀不只一種：純字串、{tagName}、{text,type} 都見過。認得的都收，認不得的丟。
   const tagsRaw = raw.roleTag;
   const tags = Array.isArray(tagsRaw)
@@ -171,6 +175,7 @@ export function projectRole(raw: Record<string, unknown>): UpstreamRole {
 
   return {
     roleId: str(raw.characterRoleId),
+    ...(gameProjection ? { gameProjection } : {}),
     zone: zoneOf(raw.language),
     authorNumId: num(raw.accountNumId),
     authorName: str(raw.authorName),
@@ -345,7 +350,9 @@ async function fetchRole(env: Env, roleId: string, provider: ProviderId = DEFAUL
   if (res.status === 400 && (await res.clone().json().catch(() => null) as { error?: unknown } | null)?.error === "record not found") {
     throw new HttpError(404, "role not found");
   }
-  const role = projectRole(await readJson(res, "role"));
+  const data = await readJson(res, "role");
+  const role = projectRole(data);
+  if (typeof data.isGame === "boolean") role.gameEligible = data.isGame;
   if (!role.roleId) throw new HttpError(404, "role not found");
   return role;
 }

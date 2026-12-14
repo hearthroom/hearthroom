@@ -4,6 +4,7 @@ import { qualityLengthStatement } from './card-quality';
 import { hasPublicationCover } from '../shared/publication-cover';
 import { missingPublicationFields } from '../shared/publication-fields';
 import { reviewCounts } from './review';
+import { gameSubmissionStatements } from "./game-cards";
 import { reviewLength } from './review-length';
 import { reviewLengthExempt } from './review-length-exemption';
 import { updateIntent, assertUpdateCooldown } from './card-update';
@@ -80,7 +81,7 @@ export const hostGateway = {
    headers:{Authorization:`Bearer ${token}`},redirect:'manual',signal:AbortSignal.timeout(20000),
   });
   if(!res.ok)throw new HttpError(502,'hosting_read_failed');
-  return projectRole(await res.json() as Record<string,unknown>);
+  return projectRole(await res.json() as Record<string,unknown>, true);
  },
 };
 const receiptOf=(r:VersionRow):Receipt=>({workId:r.work_id,versionId:r.version_id,hostedRevisionId:r.hosted_revision_id!});
@@ -216,7 +217,7 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
  sealing=true;
  const receipt=await hostGateway.seal(env,input.token,input.role.roleId,work.id,version.version_id,provider);
  sealing=false;
- const sealed=await hostGateway.read(env,input.token,receipt.hostedRevisionId,provider);
+ const { gameProjection, ...sealed }=await hostGateway.read(env,input.token,receipt.hostedRevisionId,provider);
  if(sealed.authorNumId!==input.account||sealed.roleId!==receipt.hostedRevisionId)throw new HttpError(502,'hosting_receipt_invalid');
  await assertPresetTag(db,sealed.tags,'sealed');
  await assertPublicationCover(db,sealed.backgroundUrl || sealed.avatarUrl,'sealed');
@@ -261,6 +262,10 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
    db.prepare("UPDATE review_submissions SET status='superseded',claimed_by=NULL,claimed_at=NULL,claim_generation='',decided_at=? WHERE card_id=? AND status='pending' AND flip_of IS NOT NULL AND EXISTS(SELECT 1 FROM review_submissions WHERE id=?)").bind(input.now,cardId,submissionId),
    db.prepare("INSERT INTO ops_metrics(metric,operation,outcome,value) SELECT 'review_flip','retire','superseded',changes() WHERE changes()>0 ON CONFLICT(metric,operation,outcome) DO UPDATE SET value=value+excluded.value"),
    db.prepare("DELETE FROM review_snapshots WHERE submission_id IN (SELECT id FROM review_submissions WHERE card_id=? AND flip_of IS NOT NULL AND status='superseded')").bind(cardId),
+   db.prepare(`UPDATE card_game_reviews SET generation=? WHERE card_id=? AND version_id<>? AND status IN ('pending','confirmed')
+     AND EXISTS(SELECT 1 FROM hosting_versions WHERE version_id=? AND submission_id=?)`)
+     .bind(crypto.randomUUID(),cardId,receipt.versionId,receipt.versionId,submissionId),
+   ...(gameProjection ? gameSubmissionStatements(db,{cardId,versionId:receipt.versionId,submissionId,projection:gameProjection,howToPlay:settings.gameHowToPlay,now:input.now}) : []),
    snapshot,
    qualityLengthStatement(db,version!.version_id,qualityLength,submissionId),
    // 查重指紋跟審核單同一批：單子沒寫成就不留指紋

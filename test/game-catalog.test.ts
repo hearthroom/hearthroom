@@ -1,0 +1,117 @@
+import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
+import { afterEach, expect, it, vi } from "vitest";
+import worker from "../src/index";
+import { upsertCard } from "../src/cards";
+import { bearer, makeAgent, makeMember, makeReviewer, restoreUpstream, testHandle, whoAmI, role } from "./helpers";
+
+const origin = "https://sukisuki.ai";
+const author = 4801;
+const reviewer = 4802;
+const agent = 4803;
+const src = "github:fixture/catalog";
+const first = "a".repeat(40);
+const second = "b".repeat(40);
+const key = "test-only-game-hosting";
+const file = new TextEncoder().encode("export { };");
+const art = new Uint8Array([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0,0,0,0]);
+let sha: string;
+
+async function api(path: string, input?: unknown, user?: number, service = false) {
+  whoAmI(user ?? null);
+  const headers = new Headers(user ? bearer(String(user)) : {});
+  if (input !== undefined) headers.set("Content-Type", "application/json");
+  if (service) headers.set("X-Hosting-Key", key);
+  const ctx = createExecutionContext();
+  const response = await worker.fetch(new Request(origin + path, {
+    method: input === undefined ? "GET" : "POST", headers,
+    ...(input !== undefined ? { body: JSON.stringify(input) } : {}),
+  }), { ...env, HOSTING_SERVICE_KEY: key }, ctx);
+  const data: any = await response.json().catch(() => null);
+  await waitOnExecutionContext(ctx);
+  return { status: response.status, data };
+}
+
+afterEach(() => { vi.restoreAllMocks(); restoreUpstream(); });
+
+it("indexes an immutable third-party version for human review, preserves the approved version, and records source and relay moderation", async () => {
+  await makeMember(author);
+  await makeReviewer(reviewer);
+  await makeAgent(agent);
+  sha = [...new Uint8Array(await crypto.subtle.digest("SHA-256", file))]
+    .map(value => value.toString(16).padStart(2, "0")).join("");
+  let tag = first;
+  let release = "1.0.0";
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
+    const url = new URL(String(input));
+    if (url.host === "api.github.com") return Response.json({ sha: tag });
+    if (url.host !== "raw.githubusercontent.com") throw new Error("unexpected fetch");
+    if (url.pathname.endsWith("/hearthroom-source.json")) return Response.json({
+      protocol: 1, name: "demo-source", owner: testHandle(author), license: "MIT",
+      title: { "zh-Hant": "組件示例", en: "Demo components" }, contact: "https://github.com/fixture/catalog/issues",
+      components: ["components/demo"],
+    });
+    if (url.pathname.endsWith("/component.json")) return Response.json({
+      id: "demo-source/demo", version: release, kind: "core", engine: "dom", authors: ["Demo"], rating: "G",
+      title: { "zh-Hant": "遊戲示例", en: "Demo game" }, summary: { "zh-Hant": "合成說明", en: "Synthetic description" },
+      cover: "cover.png", entry: "index.mjs", requires: { protocol: 2, capabilities: [], components: {} },
+      files: [{ path: "index.mjs", bytes: file.byteLength, sha256: sha }],
+      provides: { commands: [], events: [], contexts: [], tools: [], variables: null },
+      saveVersion: 1, agentGuide: "AGENTS.md",
+    });
+    if (url.pathname.endsWith("/index.mjs")) return new Response(file);
+    if (url.pathname.endsWith("/cover.png")) return new Response(art);
+    if (url.pathname.endsWith("/AGENTS.md")) return new Response("Guide");
+    return new Response(null, { status: 404 });
+  });
+  const payload = { source: src, component: "demo", version: release, commit: first };
+  expect((await api("/v1/components/sources/register", payload, reviewer)).status).toBe(403);
+  expect((await api("/v1/components/sources/register", payload, author)).status).toBe(201);
+  expect((await api("/v1/components")).data.items).toEqual([]);
+  expect((await api("/v1/review/component-sources", undefined, agent)).status).toBe(403);
+  const queue = await api("/v1/review/component-sources", undefined, reviewer);
+  expect(queue.data.items).toHaveLength(1);
+  const pending = queue.data.items[0];
+  const approve = { action: "approve", generation: pending.generation, reason: "fixture reviewed" };
+  const reviewPath = "/v1/review/component-sources/" + pending.reviewId;
+  expect((await api(reviewPath, approve, reviewer)).status).toBe(200);
+  expect((await api(reviewPath, approve, reviewer)).status).toBe(409);
+  expect((await api("/v1/components?engine=dom")).data.items).toMatchObject([{ id: "demo-source/demo", version: release, declaredUses: 0 }]);
+  for (const [n, source, commit, manifestSha] of [
+    [1, src, first, pending.manifestSha256], [2, "github:fixture/other", first, pending.manifestSha256],
+    [3, src, second, pending.manifestSha256], [4, src, first, "c".repeat(64)],
+  ] as const) {
+    const roleId = "catalog-using-" + n;
+    await upsertCard(env.DB, role({ roleId, authorNumId: author }), n, { status: "approved" });
+    const card = await env.DB.prepare("SELECT id FROM cards WHERE source_role_id=?").bind(roleId).first<number>("id");
+    const version = "catalog-release-" + n;
+    await env.DB.batch([
+      env.DB.prepare(`INSERT INTO hosting_versions(version_id,work_id,member_id,operation_id,source_role_id,provider,card_id,state,created_at)
+        VALUES (?,?,?,?,?,'arkolink',?,'approved',?)`).bind(version, "work-"+n,"fixture-author","op-"+n,roleId,card,n),
+      env.DB.prepare("UPDATE cards SET approved_version_id=? WHERE id=?").bind(version,card),
+      env.DB.prepare("UPDATE cards SET is_game=1,game_engine='dom' WHERE id=?").bind(card),
+      env.DB.prepare(`INSERT INTO card_component_declarations(version_id,id,component_version,source,commit_sha,manifest_sha)
+        VALUES(?,'demo-source/demo','1.0.0',?,?,?)`).bind(version,source,commit,manifestSha),
+    ]);
+  }
+  expect((await api("/v1/components?source=official")).data.items).toEqual([]);
+  expect((await api("/v1/components?engine=dom&source=community")).data.items)
+    .toMatchObject([{ id: "demo-source/demo", version: "1.0.0", declaredUses: 1 }]);
+  expect((await api("/v1/components/demo-source/demo")).data).toMatchObject({
+    id: "demo-source/demo", manifest: { engine: "dom" }, versions: [{ version: "1.0.0" }], declaredUses: 1,
+  });
+  tag = second;
+  expect((await api("/v1/components/sources/register", { ...payload, commit: second }, author)).status).toBe(409);
+  release = "1.1.0";
+  expect((await api("/v1/components/sources/register", { ...payload, version: release, commit: second }, author)).status).toBe(201);
+  expect((await api("/v1/components")).data.items).toMatchObject([{ version: "1.0.0" }]);
+  const checks = { sources: [{ source: src, commit: first }] };
+  expect((await api("/internal/components/check-blocks", checks)).status).toBe(401);
+  expect((await api("/internal/components/check-blocks", checks, undefined, true)).data).toEqual({ blocked: false });
+  expect((await api("/v1/review/relay-blocks", { action: "block", source: src, commit: first, generation: "0", reason: "fixture" }, agent)).status).toBe(403);
+  expect((await api("/v1/review/relay-blocks", { action: "block", source: src, commit: first, generation: "0", reason: "fixture" }, reviewer)).status).toBe(200);
+  expect((await api("/internal/components/check-blocks", checks, undefined, true)).data).toEqual({ blocked: true });
+  expect((await api("/v1/components")).data.items).toEqual([]);
+  expect(await env.DB.prepare("SELECT COUNT(*) AS count FROM audit_log WHERE subject_kind IN ('game_source','game_relay_block')")
+    .first<number>("count")).toBe(2);
+  expect(fetch).toHaveBeenCalled();
+});

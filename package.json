@@ -38,11 +38,14 @@
     "jose": "^6.2.10",
     "markdown-it": "^14.3.3",
     "parse5": "8.0.1",
-    "re2js": "2.10.0"
+    "re2js": "2.10.0",
+    "semver": "7.8.5",
+    "spdx-license-ids": "3.0.23"
   },
   "devDependencies": {
     "@cloudflare/vitest-pool-workers": "^0.22.0",
     "@types/markdown-it": "^14.2.0",
+    "@types/semver": "7.7.1",
     "typescript": "^5.9.0",
     "vitest": "^4.1.0",
     "wrangler": "^4.128.0"

@@ -106,6 +106,7 @@ export function cardRewardFeatures(settings: ReviewSettings): number {
 }
 
 export interface ReviewSettings extends Record<string, unknown> {
+  gameHowToPlay?: string;
   qualityLength?: CardQualityLength;
   rewardFeatures?: number;
   hashes: { card: string; welcome: string; worldbook: string; authorAsset: string; content: string };
@@ -294,8 +295,10 @@ async function projectForReview(call: TransferCall, roleId: string, includeQuali
       return { ...rule, targets: raw.targets, promptOnly: raw.promptOnly, trimStrings: raw.trimStrings };
     }),
   };
+  const gameHowToPlay = text(rawAsset.game?.howToPlay).trim().split(/\r?\n/).slice(0, 3).join("\n").slice(0, 1200);
   return {
     ...settings,
+    ...(gameHowToPlay ? { gameHowToPlay } : {}),
     reviewLength: reviewLength(settings),
     ...(includeQuality ? { qualityLength: cardQualityLength({ document, greetings, worldbooks: rawBooks, authorAsset: rawAsset }) } : {}),
   };

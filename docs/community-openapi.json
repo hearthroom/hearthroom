@@ -35,6 +35,9 @@
     },
     {
       "name": "Updates"
+    },
+    {
+      "name": "Components"
     }
   ],
   "paths": {
@@ -280,6 +283,31 @@
               "maxLength": 8192
             },
             "description": "Opaque nextCursor/previousCursor from this query and viewer context. Keep offset in sync. Reset both on filter or viewer changes."
+          },
+          {
+            "name": "game",
+            "in": "query",
+            "description": "Set to 1 for reviewed game configurations.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
+          },
+          {
+            "name": "engine",
+            "in": "query",
+            "description": "Filter reviewed game configurations by engine.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "phaser",
+                "three",
+                "dom",
+                "none"
+              ]
+            }
           }
         ]
       },
@@ -474,6 +502,195 @@
             "sealed"
           ],
           "retrospective": false
+        }
+      }
+    },
+    "/v1/components": {
+      "get": {
+        "tags": [
+          "Components"
+        ],
+        "summary": "Browse approved game components",
+        "description": "Lists the newest approved release per component. Member content settings determine visibility. Declared usage counts reflect author declarations matched to approved releases.",
+        "security": [],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "query",
+            "description": "Component identifier. Results include the manifest when supplied.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "description": "Exact release version. Requires id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Component kind.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "core",
+                "engine-adapter",
+                "ui",
+                "template",
+                "asset-pack"
+              ]
+            }
+          },
+          {
+            "name": "engine",
+            "in": "query",
+            "description": "Game engine.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "phaser",
+                "three",
+                "dom",
+                "none"
+              ]
+            }
+          },
+          {
+            "name": "source",
+            "in": "query",
+            "description": "Limit results to official or community releases.",
+            "schema": {
+              "type": "string",
+              "enum": ["official", "community"]
+            }
+          },
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Search component identifiers, titles and summaries.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "lang",
+            "in": "query",
+            "description": "Presentation locale.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "zh-Hant",
+                "zh-Hans",
+                "en",
+                "ja",
+                "ko"
+              ]
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Page size. Defaults to 24.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "description": "Page offset.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "limit",
+                    "offset",
+                    "hasNext"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/GameComponent"
+                      }
+                    },
+                    "limit": {
+                      "type": "integer"
+                    },
+                    "offset": {
+                      "type": "integer"
+                    },
+                    "hasNext": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid filter.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/components/{source}/{name}": {
+      "get": {
+        "tags": ["Components"],
+        "summary": "Read an approved game component",
+        "security": [],
+        "parameters": [
+          { "name": "source", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "name", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "version", "in": "query", "schema": { "type": "string" } },
+          { "name": "lang", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Release manifest, visible approved versions, and a sample of public game configurations that declare use.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    { "$ref": "#/components/schemas/GameComponent" },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "versions": { "type": "array", "items": { "type": "object" } },
+                        "usingCards": { "type": "array", "items": { "$ref": "#/components/schemas/Card" } }
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": { "description": "No visible approved release." }
         }
       }
     },
@@ -4981,9 +5198,119 @@
           "error"
         ]
       },
+      "GameComponent": {
+        "type": "object",
+        "required": [
+          "id",
+          "version",
+          "kind",
+          "engine",
+          "rating",
+          "title",
+          "summary",
+          "source",
+          "directory",
+          "commit",
+          "manifestSha256",
+          "declaredUses"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "core",
+              "engine-adapter",
+              "ui",
+              "template",
+              "asset-pack"
+            ]
+          },
+          "engine": {
+            "type": "string",
+            "enum": [
+              "phaser",
+              "three",
+              "dom",
+              "none"
+            ]
+          },
+          "rating": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string"
+          },
+          "directory": {
+            "type": "string"
+          },
+          "commit": {
+            "type": "string"
+          },
+          "manifestSha256": {
+            "type": "string"
+          },
+          "license": {
+            "type": "string"
+          },
+          "authors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "cover": {
+            "type": "string"
+          },
+          "screenshots": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "demoCard": {
+            "type": "string"
+          },
+          "declaredUses": {
+            "type": ["integer", "null"],
+            "description": "Matched declarations from visible cards. Null means current visibility could not be verified."
+          },
+          "manifest": {
+            "type": "object"
+          }
+        }
+      },
       "Card": {
         "type": "object",
         "properties": {
+          "isGame": {
+            "type": "boolean",
+            "description": "Whether the published version has a confirmed game marker."
+          },
+          "gameEngine": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "phaser",
+              "three",
+              "dom",
+              "none",
+              null
+            ]
+          },
           "id": {
             "type": "string",
             "description": "Public card ID. Use this for card detail, comments and favorites."

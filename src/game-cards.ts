@@ -1,0 +1,95 @@
+import type { GameRoleProjection } from "./game-contract";
+import { auditStmtIfChanged } from "./audit";
+import { CLAIM_TTL_MS, flipReviewAgeAllowed, NOT_WITHDRAWING } from "./review";
+import { NOT_DROPPED } from "./review-drop";
+import { canSeeManualReview } from "./review-manual";
+import { HttpError } from "./types";
+
+export function gameSubmissionStatements(
+  db: D1Database, input: { cardId: string; versionId: string; submissionId: string; projection: GameRoleProjection;
+    howToPlay?: string; now: number },
+): D1PreparedStatement[] {
+  const { cardId, versionId, submissionId, projection, howToPlay, now } = input;
+  const result: D1PreparedStatement[] = [];
+  if (projection.eligible && projection.engine) {
+    result.push(db.prepare(`INSERT INTO card_game_reviews(version_id,card_id,engine,how_to_play,status,generation,created_at)
+      SELECT ?,?,?,?,'pending',?,? WHERE EXISTS(SELECT 1 FROM hosting_versions WHERE version_id=? AND submission_id=?)
+      ON CONFLICT(version_id) DO NOTHING`).bind(versionId, cardId, projection.engine, howToPlay ?? "", crypto.randomUUID(), now, versionId, submissionId));
+  } else if (projection.eligible === false) {
+    result.push(db.prepare(`UPDATE card_game_reviews SET status='none',generation=? WHERE version_id=? AND status<>'none'
+      AND EXISTS(SELECT 1 FROM hosting_versions WHERE version_id=? AND submission_id=?)`)
+      .bind(crypto.randomUUID(), versionId, versionId, submissionId));
+  }
+  if (projection.components.length) {
+    result.push(db.prepare(`INSERT OR IGNORE INTO card_component_declarations(version_id,id,component_version,source,commit_sha,manifest_sha)
+      SELECT ?,json_extract(value,'$.id'),json_extract(value,'$.version'),json_extract(value,'$.source'),
+             json_extract(value,'$.commit'),json_extract(value,'$.manifestSha256')
+      FROM json_each(?) WHERE EXISTS(SELECT 1 FROM hosting_versions WHERE version_id=? AND submission_id=?)`)
+      .bind(versionId, JSON.stringify(projection.components), versionId, submissionId));
+  }
+  return result;
+}
+
+const CURRENT_SUBMISSION = `g.version_id=(
+  SELECT v.version_id FROM hosting_versions v WHERE v.card_id=g.card_id AND v.submission_id IS NOT NULL
+  ORDER BY v.created_at DESC,v.rowid DESC LIMIT 1
+)`;
+const CURRENT_OR_PUBLISHED = `(${CURRENT_SUBMISSION} OR (
+  EXISTS(SELECT 1 FROM cards c WHERE c.id=g.card_id AND c.approved_version_id=g.version_id)
+  AND NOT EXISTS(SELECT 1 FROM hosting_versions nv JOIN review_submissions nr ON nr.id=nv.submission_id
+    WHERE nv.card_id=g.card_id AND nv.version_id<>g.version_id AND nv.state='pending' AND nr.status='pending'
+    AND nv.version_id=(SELECT vv.version_id FROM hosting_versions vv WHERE vv.card_id=g.card_id AND vv.submission_id IS NOT NULL
+      ORDER BY vv.created_at DESC,vv.rowid DESC LIMIT 1))
+))`;
+const reviewable = () => `s.status IN ('pending','approved') AND v.state IN ('pending','approved')
+  AND ${NOT_WITHDRAWING} AND ${NOT_DROPPED("s")}
+  AND NOT EXISTS(SELECT 1 FROM review_holds h WHERE h.card_id=s.card_id)`;
+const actorAllowed = (actor: string) => `(${flipReviewAgeAllowed("s",actor)}
+  AND (s.manual_review_id IS NULL OR ${canSeeManualReview("s",actor)}))`;
+const GAME_REVIEW_FIELDS = `CAST(g.card_id AS TEXT) AS cardId,g.version_id AS versionId,
+  v.submission_id AS reviewId,g.engine,g.status,g.generation,g.created_at AS createdAt`;
+export async function queueGameReviews(db: D1Database, memberId: string, limit: number) {
+  // Drive this queue from the partial index of pending game reviews.
+  return (await db.prepare(`SELECT ${GAME_REVIEW_FIELDS} FROM card_game_reviews g
+    CROSS JOIN hosting_versions v ON v.version_id=g.version_id
+    CROSS JOIN review_submissions s ON s.id=v.submission_id
+    WHERE g.status='pending' AND ${reviewable()} AND ${CURRENT_OR_PUBLISHED}
+    AND ${actorAllowed("?1")} ORDER BY g.created_at,g.version_id LIMIT ?2`).bind(memberId,limit).all()).results;
+}
+
+export async function readGameReviews(db: D1Database, cardId: string, memberId: string, publicVersion: string | null, now: number) {
+  const details = `CASE WHEN (s.status='pending' AND s.claimed_by=?2 AND s.claimed_at>?3 AND s.claimed_at<=?4)
+     OR (s.status='approved' AND g.version_id=?5) THEN g.how_to_play END AS howToPlay`;
+  return (await db.prepare(`SELECT ${GAME_REVIEW_FIELDS},${details} FROM card_game_reviews g
+    JOIN hosting_versions v ON v.version_id=g.version_id
+    JOIN review_submissions s ON s.id=v.submission_id
+    JOIN cards c ON c.id=g.card_id WHERE g.card_id=?1
+    AND ${actorAllowed("?2")} AND ${reviewable()}
+    AND (${CURRENT_SUBMISSION} OR c.approved_version_id=g.version_id)
+    ORDER BY g.created_at DESC LIMIT 2`).bind(cardId,memberId,now-CLAIM_TTL_MS,now,publicVersion).all()).results;
+}
+
+export async function decideGameReview(db: D1Database, input: {
+  cardId: string; versionId: string; generation: string; decision: "confirmed" | "denied";
+  reason: string; memberId: string; now: number;
+}) {
+  const { cardId, versionId, generation, decision, reason, memberId, now } = input;
+  const ageAllowed = await db.prepare(`SELECT ${flipReviewAgeAllowed("s","?2")} AS allowed
+    FROM hosting_versions v JOIN review_submissions s ON s.id=v.submission_id WHERE v.version_id=?1 AND v.card_id=?3`)
+    .bind(versionId,memberId,cardId).first<number>("allowed");
+  if (ageAllowed === 0) throw new HttpError(403,"age_verification_required");
+  const next = crypto.randomUUID();
+  const [updated] = await db.batch([
+    db.prepare(`UPDATE card_game_reviews AS g SET status=?1,generation=?2 WHERE g.card_id=?3 AND g.version_id=?4 AND g.generation=?5
+      AND EXISTS(SELECT 1 FROM hosting_versions v JOIN review_submissions s ON s.id=v.submission_id
+        WHERE v.version_id=g.version_id AND ${actorAllowed("?6")} AND ${reviewable()}
+        AND (s.status='approved' OR (s.claimed_by=?6 AND s.claimed_at>?7 AND s.claimed_at<=?8)))
+      AND ((g.status IN ('pending','denied','confirmed') AND ${CURRENT_OR_PUBLISHED})
+      OR (?1='denied' AND g.status='confirmed' AND EXISTS(SELECT 1 FROM cards c WHERE c.id=g.card_id AND c.approved_version_id=g.version_id)))`)
+      .bind(decision, next, cardId, versionId, generation, memberId, now-CLAIM_TTL_MS, now),
+    auditStmtIfChanged(db, { subjectKind: "game_review", subjectId: versionId, action: decision, actorMemberId: memberId,
+      actorKind: "human", reason, after: { decision }, operationId: next, now }),
+  ]);
+  if (!updated!.meta.changes) throw new HttpError(409, "game_review_generation_changed");
+  return { status: decision, generation: next };
+}

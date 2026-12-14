@@ -1,3 +1,4 @@
+import type { Engine } from "./game-contract";
 import { NOT_REVIEWER_DELETED } from "./reviewer-card-visibility";
 import { rankOutageCandidateBounds, rankOutageExpiry, type RankOutageExposure } from './rank-outage-exposure';
 import { effectiveCover, type CoverFlags } from "./cover-sensitive";
@@ -26,6 +27,8 @@ export interface CardRow extends CoverFlags, QualityRow {
   score_revision?: string;
   updated_at?: number;
   approved_version_id: string | null;
+  is_game: number;
+  game_engine: Engine | null;
   approved_hosted_role_id: string | null;
   id: string;
   source_role_id: string;
@@ -136,7 +139,7 @@ const LIST_CARD_COLUMNS = "CAST(c.id AS TEXT) AS id, " + [
   'provider','source_role_id','approved_version_id','approved_hosted_role_id','zone',
   'author_num_id','author_name','author_avatar','names','summaries','background_url',
   'share_image_url','landscape_url','slug','tags','talk_num','follow_num','talk_num_prev',
-  'hot_score','heat','registered_at','board_hidden','public_blocked','provider_public_blocked','last_synced_at',
+  'hot_score','heat','is_game','game_engine','registered_at','board_hidden','public_blocked','provider_public_blocked','last_synced_at',
   'status','reviewed_hash','featured_at','rating','rating_descriptors','fandom','fandom_key','fandom_qid',
 ].map(column => `c.${column}`).join(', ');
 
@@ -144,8 +147,8 @@ export async function listCardRowsByIds(db:D1Database,ids:string[],source?:ListO
  if(!ids.length)return [];
  const window=source?.since!==undefined&&(source.dailyRankExtension||source.rankOutageExposure?.length)
   ? boardWindowCondition(source.since,source.boardWindow,source.dailyRankExtension,source.nov19OutageExposure,source.nov20OutageReexposure,source.nov20PartialReexposureElapsed,source.rankOutageExposure) : null;
- return (await db.prepare(`SELECT ${LIST_CARD_COLUMNS} FROM cards c WHERE c.id IN(SELECT value FROM json_each(?))${window?` AND ${window.sql}`:''}`)
-  .bind(JSON.stringify(ids),...(window?.binds??[])).all<CardRow>()).results;
+ return (await db.prepare(`SELECT ${LIST_CARD_COLUMNS} FROM cards c WHERE c.id IN(SELECT value FROM json_each(?))${window?` AND ${window.sql}`:''}${source?.gameOnly?" AND c.is_game=1":""}${source?.gameEngine?" AND c.game_engine=?":""}`)
+  .bind(JSON.stringify(ids),...(window?.binds??[]),...(source?.gameEngine?[source.gameEngine]:[])).all<CardRow>()).results;
 }
 
 /** Decorate only displayed rows. Never reload card content after its access proof. */
@@ -205,6 +208,8 @@ export function toCard(row: CardRow, lang: string, includeQuality = false, socia
   const summaries = JSON.parse(row.summaries) as Localized;
   return {
     id: String(row.id),
+    isGame: row.is_game === 1,
+    gameEngine: row.is_game === 1 ? row.game_engine : null,
     ...(includeQuality && row.status === 'approved' ? { qualitySignal: {
       ...cardQualitySignal(row),
       ...(social ? { detail: { ...qualityProjection(row), ...social } } : {}),
@@ -321,6 +326,8 @@ const FTS_NAME_WEIGHT = 10;
 const FTS_TEXT_WEIGHT = 3;
 
 export interface ListOptions {
+  gameOnly?: boolean;
+  gameEngine?: Engine;
   /**
    * 只有作者看自己的清單才帶（anyStatus）：上游的卡片 ID 與作者數字 ID 在兩家各自編號，
    * 「我的」一定要鎖在一家。公開的榜單與搜尋不帶——兩家的卡列在同一個榜上（owner 2026-09-17）。
@@ -680,6 +687,11 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
   if(opts.submittedOnly)where.push(SUBMITTED_CARD, NOT_REVIEWER_DELETED("c.id"));
   const binds: unknown[] = [];
   addProofExclusions(where,binds,opts.excludedCardIds);
+  if (opts.gameOnly) where.push("c.is_game = 1");
+  if (opts.gameEngine) {
+    where.push("c.game_engine = ?");
+    binds.push(opts.gameEngine);
+  }
   if (opts.provider) {
     where.push("c.provider = ?");
     binds.push(opts.provider);
@@ -777,7 +789,7 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
     where.push("EXISTS (SELECT 1 FROM member_follows f WHERE f.author_id=am.id AND f.member_id=?)");
     binds.push(opts.followedBy);
   }
-  const filtered = Boolean(opts.favoritedBy !== undefined || opts.followedBy !== undefined || opts.q || opts.fandom || opts.tags?.length || opts.tagGroups?.length || opts.authorMemberId !== undefined || opts.since !== undefined || !!rating);
+  const filtered = Boolean(opts.gameOnly || opts.favoritedBy !== undefined || opts.followedBy !== undefined || opts.q || opts.fandom || opts.tags?.length || opts.tagGroups?.length || opts.authorMemberId !== undefined || opts.since !== undefined || !!rating);
 
   // 日／週／月榜與最熱都按累計熱度（owner 2026-10-18；窗口由 since 決定），一樣多比對話數、再比上榜時間；
   // 最新按上榜時間，推薦隨機。相關度見 searchClause；沒有搜尋字就退回熱度。

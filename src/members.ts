@@ -516,3 +516,11 @@ export async function viewerAllowsAdultContent(c:Parameters<typeof viewerAllowsN
  await assertRegionCard(c,{rating:'R'});
  return viewerAllowsNsfw(c,{card:true});
 }
+
+export function assertHostingServiceKey(c: Pick<Ctx, "env" | "req">): void {
+  const expected = new TextEncoder().encode(c.env.HOSTING_SERVICE_KEY ?? "");
+  const actual = new TextEncoder().encode(c.req.header("X-Hosting-Key") ?? "");
+  if (!expected.length || actual.length !== expected.length || !crypto.subtle.timingSafeEqual(expected, actual)) {
+    throw new HttpError(401, "unauthorized");
+  }
+}

@@ -5,7 +5,7 @@ import { publishWorkshop,workshopCreatorAction } from "./workshop-publication";
 import { Hono, type Context } from "hono";
 import { countTop, listReplies, listTop, postComment, requireCommentViewer, sortOf } from "./comments";
 import { queuePush } from "./community/push";
-import { libraryAllowsNsfw, memberNsfw, requireMember } from "./members";
+import { assertHostingServiceKey, libraryAllowsNsfw, memberNsfw, requireMember } from "./members";
 import { HttpError, type Env } from "./types";
 import {
   applyWorkshopEvents,
@@ -36,14 +36,6 @@ function langOf(c: Context<{ Bindings: Env }>): string {
   if (/^ko\b/i.test(al)) return "ko";
   if (/^en\b/i.test(al)) return "en";
   return "zh-Hant";
-}
-
-function assertHostingServiceKey(c: Context<{ Bindings: Env }>): void {
-  const expected = new TextEncoder().encode(c.env.HOSTING_SERVICE_KEY ?? "");
-  const actual = new TextEncoder().encode(c.req.header("X-Hosting-Key") ?? "");
-  if (!expected.length || actual.length !== expected.length || !crypto.subtle.timingSafeEqual(expected, actual)) {
-    throw new HttpError(401, "unauthorized");
-  }
 }
 
 export const workshopRoutes = new Hono<{ Bindings: Env }>();
