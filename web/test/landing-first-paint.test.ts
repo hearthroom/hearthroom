@@ -15,6 +15,8 @@ function firstPaint(opts: { landing: boolean; dark: boolean; signedIn?: boolean;
   localStorage.clear();
   if (opts.signedIn) localStorage.setItem("hearthroom.signedIn", "42");
   vi.stubGlobal("matchMedia", (q: string) => ({ matches: q.includes("dark") ? opts.dark : q.includes("standalone") ? !!opts.standalone : false }));
+  // 這組只看外觀：用繁中瀏覽器，免得觸發首繪前的語言轉址（下一組測）
+  if (!(navigator.languages ?? []).some((l) => l.startsWith("zh-TW"))) vi.stubGlobal("navigator", { ...navigator, userAgent: navigator.userAgent, languages: ["zh-TW"] });
   new Function(script)();
   return { mode: d.dataset.mode, ssrOff: d.hasAttribute("data-ssr-off") };
 }
@@ -41,6 +43,54 @@ describe("first paint of the landing page at /", () => {
 
   it("leaves every other page to the person's own setting", () => {
     expect(firstPaint({ landing: false, dark: true })).toEqual({ mode: "dark", ssrOff: false });
+  });
+});
+
+/** 首繪前的語言轉址：跟路由第一次導航同一條規則（lib/i18n.ts detectLocale），只是提早到畫面出來前 */
+function redirectAt(opts: { languages: string[]; path?: string; search?: string; hash?: string; lang?: string; saved?: string; signedIn?: boolean }) {
+  const d = document.documentElement;
+  for (const a of [...d.attributes]) d.removeAttribute(a.name);
+  d.dataset.landing = "root";
+  d.lang = opts.lang ?? "zh-Hant";
+  localStorage.clear();
+  if (opts.saved) localStorage.setItem("hearthroom.locale", opts.saved);
+  if (opts.signedIn) localStorage.setItem("hearthroom.signedIn", "42");
+  const replace = vi.fn();
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  vi.stubGlobal("navigator", { ...navigator, languages: opts.languages });
+  vi.stubGlobal("location", { pathname: opts.path ?? "/", search: opts.search ?? "", hash: opts.hash ?? "", replace });
+  new Function(script)();
+  return replace.mock.calls[0]?.[0] ?? null;
+}
+
+describe("language of the first paint at /", () => {
+  it("sends a browser in another language to its own page before anything is painted", () => {
+    expect(redirectAt({ languages: ["en-US", "en"] })).toBe("/en");
+    expect(redirectAt({ languages: ["ja-JP"] })).toBe("/ja");
+    expect(redirectAt({ languages: ["zh-CN"] })).toBe("/zh-Hans");
+    expect(redirectAt({ languages: ["fr-FR", "ko-KR"] })).toBe("/ko");
+  });
+
+  it("keeps the invite code and anything after #", () => {
+    expect(redirectAt({ languages: ["en-US"], search: "?ref=ABCD1234", hash: "#faq" })).toBe("/en?ref=ABCD1234#faq");
+  });
+
+  it("stays when the page is already in the right language", () => {
+    expect(redirectAt({ languages: ["zh-TW"] })).toBeNull();
+    expect(redirectAt({ languages: ["zh-HK"] })).toBeNull();
+    expect(redirectAt({ languages: ["fr-FR"] })).toBeNull();
+    // 邀請連結：伺服器照瀏覽器語言寫了簡中，不必再轉一次
+    expect(redirectAt({ languages: ["zh-CN"], lang: "zh-Hans", search: "?ref=ABCD1234" })).toBeNull();
+    expect(redirectAt({ languages: ["en-US"], path: "/en" , lang: "en" })).toBeNull();
+  });
+
+  it("follows the language picked in the site menu first", () => {
+    expect(redirectAt({ languages: ["en-US"], saved: "zh-Hant" })).toBeNull();
+    expect(redirectAt({ languages: ["zh-TW"], saved: "ja" })).toBe("/ja");
+  });
+
+  it("leaves the app and signed-in browsers to the board, which redirects as before", () => {
+    expect(redirectAt({ languages: ["en-US"], signedIn: true })).toBeNull();
   });
 });
 

@@ -52,6 +52,25 @@
             // 判斷與前端一致：App 的識別字（lib/pwa.ts、lib/route-lines.ts）、主畫面版、從 App 開啟的這個分頁、記過登入
             var app = /\bHearthroomApp\/[\d.]+\b/.test(navigator.userAgent) || matchMedia("(display-mode: standalone), (display-mode: fullscreen)").matches || sessionStorage.getItem("hearthroom.androidApp") === "1" || document.referrer.indexOf("android-app://club.hearthroom.app") === 0 || /[?&]_hr_app=twa\b/.test(location.search) || !!localStorage.getItem("hearthroom.signedIn");
             if (app) d.setAttribute("data-ssr-off", ""); else lightPage = true;
+            // 語言：路由第一次導航本來就會照「站內選過的語言 → 瀏覽器偏好」轉到該語言前綴（lib/i18n.ts detectLocale，
+            // 規則要跟它一字不差）。介紹頁是伺服器先畫好的，等程式載完才轉，會先看到另一種語言的首屏；在這裡提早轉
+            if (!app && !/^\/(?:zh-Hant|zh-Hans|en|ja|ko)(?:\/|$)/.test(location.pathname)) {
+              var codes = ["zh-Hant", "zh-Hans", "en", "ja", "ko"];
+              var want = localStorage.getItem("hearthroom.locale");
+              if (codes.indexOf(want) < 0) {
+                want = "zh-Hant";
+                var prefs = navigator.languages || [];
+                for (var i = 0; i < prefs.length; i++) {
+                  var lower = String(prefs[i]).toLowerCase(), hit = null;
+                  for (var j = 0; j < codes.length; j++) if (codes[j].toLowerCase() === lower) hit = codes[j];
+                  if (!hit && lower.indexOf("zh") === 0) hit = /(tw|hk|mo|hant)/.test(lower) ? "zh-Hant" : "zh-Hans";
+                  if (!hit) for (j = 0; j < codes.length; j++) if (codes[j].split("-")[0] === lower.split("-")[0]) { hit = codes[j]; break; }
+                  if (hit) { want = hit; break; }
+                }
+              }
+              // 伺服器已寫成這個語言（邀請連結照瀏覽器語言寫）就不必重載，路由載完後只改網址
+              if (want !== "zh-Hant" && want !== d.lang) { location.replace("/" + want + location.search + location.hash); return; }
+            }
           }
           if (lightPage) { dark = false; skin = null; }
           if (/^(red|night|warm)$/.test(skin || "")) { d.dataset.skin = skin; dark = true; theme = null; }
