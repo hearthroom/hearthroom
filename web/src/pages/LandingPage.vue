@@ -367,8 +367,10 @@ html[data-hero="stack"] .hero__half--play .hero__tint { background: linear-gradi
 /* 欄寬指的是文字本身（不含內距），英文標題在 768 寬才排得進兩行 */
 html[data-hero="stack"] .hero__half--play .hero__body { box-sizing: content-box; max-width: min(54%, 600px); }
 html[data-hero="stack"] .hero__half--play .hero__title { font-size: clamp(34px, 5cqw, 64px); }
-/* 英文第二半「Enter another world.」約 10.9em，比其他語言長；照欄寬（54%、≤ 600）縮到剛好一行，整個標題兩行（ui.md v10 驗收⑤） */
-html[lang="en"][data-hero="stack"] .hero__half--play .hero__title { font-size: clamp(34px, min(4.9cqw, 55px), 64px); }
+/* 英文第二半「Enter another world.」在 Georgia 約 10.9em，比其他語言長；照欄寬（54%、≤ 600）縮到一行並留約 8% 給 Android 較寬的
+   後備襯線字，整個標題兩行（ui.md v10 驗收⑤）。每半不換行：後備字型再寬也只是貼近立繪漸層，不會變成三行 */
+html[lang="en"][data-hero="stack"] .hero__half--play .hero__title { font-size: clamp(34px, min(4.6cqw, 51px), 64px); }
+html[lang="en"][data-hero="stack"] .hero__half--play .hero__title span { white-space: nowrap; }
 /* 創作：首屏下方約四分之一的橫帶，兩欄——左邊小標、單行標題、一行說明，右邊 CLI 按鈕 */
 html[data-hero="stack"] .hero__half--make { flex: none; height: var(--hc); align-items: center; padding: 0 var(--gutter); }
 html[data-hero="stack"] .hero__half--make .hero__art {
