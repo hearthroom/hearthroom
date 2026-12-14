@@ -289,6 +289,17 @@ async function viewerHide(): Promise<string> {
   const keys = hiddenTagsViewer ? await hiddenTagsViewer().catch(() => []) : [];
   return hideParam(keys);
 }
+/**
+ * 讀遊戲專區用的身分：成人內容那條已經帶了 token 就用它，否則登入了就帶。
+ * 遊戲專區只對測試分組開，伺服器要認得是誰才回資料（只靠 cookie 的環境會被當成陌生人）。
+ */
+export async function gamesAccess(): Promise<{ param: string; headers: Record<string, string> }> {
+  const viewer = await viewerAccess();
+  if (viewer.headers.Authorization) return viewer;
+  const login = loginViewer ? await loginViewer().catch(() => null) : null;
+  return { param: viewer.param, headers: authHeaders(login ?? undefined) };
+}
+
 export async function viewerAccess(): Promise<{ param: string; headers: Record<string, string> }> {
   const token = nsfwViewer ? await nsfwViewer().catch(() => null) : null;
   return token ? { param: "nsfw=1", headers: authHeaders(token) } : { param: "", headers: {} };
@@ -325,7 +336,8 @@ export async function fetchBoard(query: BoardQuery = {}): Promise<CardPage> {
     if (Array.isArray(v)) v.forEach(value => params.append(k, value));
     else params.set(k, String(v));
   }
-  const viewer = await viewerAccess();
+  // 遊戲榜要讓伺服器認得是不是分組成員；一般榜照舊不帶，回應照常進公開快取
+  const viewer = query.game ? await gamesAccess() : await viewerAccess();
   if (viewer.param) params.set("nsfw", "1");
   // 作者頁不套：看一個人的作品時，口味不是篩選條件
   if (!query.author) { const hide = await viewerHide(); if (hide) params.set("hide", hide); }

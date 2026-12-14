@@ -107,3 +107,31 @@ describe("/games pages", () => {
     expect(loaded).not.toHaveBeenCalled();
   });
 });
+
+describe("game requests carry the member's sign-in", () => {
+  // 遊戲介面只對分組開：伺服器要認得是誰，沒開成人內容的成員也一樣（只靠 cookie 的環境會被當成陌生人）
+  it("sends the token on game reads and the game board, but not on the ordinary board", async () => {
+    const { setLoginViewer, setNsfwViewer, fetchBoard } = await import("../src/lib/api");
+    const { fetchComponents, fetchComponent, fetchPlatformSource, fetchGameTagCounts } = await import("../src/lib/games");
+    setNsfwViewer(null);
+    setLoginViewer(async () => "member-token");
+    const seen: Record<string, string | null> = {};
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit = {}) => {
+      seen[new URL(url, "https://x.test").pathname + (String(url).includes("game=1") ? "?game" : "")] = (init.headers as Record<string, string> | undefined)?.Authorization ?? null;
+      const body = String(url).includes("/cards?") ? { items: [], total: 0, hasNext: false } : String(url).includes("counts") ? { counts: {} } : { items: [], total: 0, sources: [], versions: [], manifest: {} };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "content-type": "application/json" } });
+    }));
+    await fetchComponents({}).catch(() => {});
+    await fetchComponent("official/pixel").catch(() => {});
+    await fetchPlatformSource("official", "zh-Hant").catch(() => {});
+    await fetchGameTagCounts().catch(() => {});
+    await fetchBoard({ game: 1 }).catch(() => {});
+    await fetchBoard({}).catch(() => {});
+    setLoginViewer(null);
+    const entries = Object.entries(seen);
+    expect(entries.filter(([path]) => path !== "/v1/cards").every(([, auth]) => auth === "Bearer member-token"), JSON.stringify(seen)).toBe(true);
+    expect(entries.length).toBeGreaterThanOrEqual(6);
+    expect(seen["/v1/cards"]).toBeNull();
+  });
+});
+

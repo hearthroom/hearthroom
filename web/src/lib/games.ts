@@ -7,7 +7,7 @@
  */
 import type { ReadmeBase } from "./card-readme";
 import { COMMUNITY_API } from "./config";
-import { authHeaders, from, json, viewerAccess } from "./api";
+import { authHeaders, from, gamesAccess, json } from "./api";
 import { rememberCards } from "./card-memory";
 import type { CommunityCard, GameTagVote, GameVoteState } from "./types";
 
@@ -96,7 +96,7 @@ function fromPlatform(raw: RawPlatformComponent): ComponentItem {
 }
 
 async function viewer(params: URLSearchParams): Promise<Record<string, string>> {
-  const access = await viewerAccess();
+  const access = await gamesAccess();
   if (access.param) params.set("nsfw", "1");
   return { ...from(), ...access.headers };
 }
@@ -140,7 +140,7 @@ export interface PlatformSourcePage {
 }
 
 export async function fetchPlatformSource(name: PlatformSource, lang: string): Promise<PlatformSourcePage> {
-  const res = await fetch(`${COMMUNITY_API}/component-sources/${name}?${new URLSearchParams({ lang })}`, { headers: from() });
+  const res = await fetch(`${COMMUNITY_API}/component-sources/${name}?${new URLSearchParams({ lang })}`, { headers: { ...from(), ...(await gamesAccess()).headers } });
   return json<PlatformSourcePage>(res);
 }
 
