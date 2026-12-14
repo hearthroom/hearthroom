@@ -94,6 +94,13 @@ it("indexes approved community versions through the service, rejects legacy revi
   });
   expect((await api("/internal/components/index-community", payload, undefined, "official")).status).toBe(401);
   expect((await api("/internal/components/index-official", payload, undefined, "community")).status).toBe(401);
+  const oversized = { ...payload, padding: "x".repeat(512 * 1024) };
+  expect(await api("/internal/components/index-community", oversized, undefined, "hosting")).toMatchObject({
+    status: 401, cacheControl: "private, no-store", data: { error: "unauthorized" },
+  });
+  expect(await api("/internal/components/index-community", oversized, undefined, "community")).toMatchObject({
+    status: 413, cacheControl: "private, no-store", data: { error: "payload_too_large" },
+  });
   expect((await api("/internal/components/index-community", { ...payload, source: "github:fixture/other" }, undefined, "community")).status).toBe(403);
   const registration = await api("/internal/components/index-community", payload, undefined, "community");
   expect(registration.status, JSON.stringify(registration.data)).toBe(201);

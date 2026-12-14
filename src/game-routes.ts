@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { auditStmtIfChanged } from "./audit";
 import { CARD_NUMBER, cardsByIds, listed, toDiscoveryCard } from "./cards";
@@ -218,33 +218,29 @@ gameRoutes.get("/v1/components/:source/:name", async c => {
   return c.json({ ...publicComponent(item, lang, true), versions: history.results, usingCards }, 200, PRIVATE);
 });
 
-gameRoutes.use("/internal/components/*", bodyLimit({ maxSize: MAX_BODY }));
+const indexBodyLimit = bodyLimit({ maxSize: MAX_BODY, onError: c => c.json({ error: "payload_too_large" }, 413, PRIVATE) });
 
-function assertComponentIndexKey(env: Env, source: "official" | "community", presented: string | undefined) {
-  assertServiceKey(source === "official" ? env.GAME_OFFICIAL_INDEX_KEY : env.GAME_COMMUNITY_INDEX_KEY, presented);
+for (const kind of ["official", "community"] as const) {
+  const authorize: MiddlewareHandler<{ Bindings: Env }> = async (c, next) => {
+    c.header("Cache-Control", PRIVATE["Cache-Control"]);
+    const key = kind === "official" ? c.env.GAME_OFFICIAL_INDEX_KEY : c.env.GAME_COMMUNITY_INDEX_KEY;
+    assertServiceKey(key, c.req.header("X-Component-Index-Key"));
+    await next();
+  };
+  gameRoutes.post(`/internal/components/index-${kind}`, authorize, indexBodyLimit, async c => {
+    const input = indexInput(await c.req.json<Record<string, unknown>>().catch(() => null));
+    const { item, inserted } = await indexComponent(c.env, input, kind, c.req.url);
+    return c.json(item, inserted ? 201 : 200, PRIVATE);
+  });
+  gameRoutes.post(`/internal/components/index-source/${kind}`, authorize, indexBodyLimit, async c => {
+    const input = await c.req.json<{ source?: unknown; commit?: unknown }>().catch(() => null);
+    if (typeof input?.source !== "string" || typeof input?.commit !== "string") throw new HttpError(400, "invalid_arguments");
+    return c.json(await indexPlatformSource(c.env, { source: input.source, commit: input.commit }, kind, c.req.url), 200, PRIVATE);
+  });
 }
+gameRoutes.post("/internal/components/index-source/:kind", c => c.json({ error: "invalid_arguments" }, 400, PRIVATE));
 
-for (const source of ["official", "community"] as const) gameRoutes.post(`/internal/components/index-${source}`, async c => {
-  c.header("Cache-Control", PRIVATE["Cache-Control"]);
-  assertComponentIndexKey(c.env, source, c.req.header("X-Component-Index-Key"));
-  const input = indexInput(await c.req.json<Record<string, unknown>>().catch(() => null));
-  const { item, inserted } = await indexComponent(c.env, input, source, c.req.url);
-  return c.json(item, inserted ? 201 : 200, PRIVATE);
-});
-
-gameRoutes.post("/internal/components/index-source/:kind", async c => {
-  c.header("Cache-Control", PRIVATE["Cache-Control"]);
-  const kind = c.req.param("kind");
-  if (kind !== "official" && kind !== "community") throw new HttpError(400, "invalid_arguments");
-  assertComponentIndexKey(c.env, kind, c.req.header("X-Component-Index-Key"));
-  const input = await c.req.json<{ source?: unknown; commit?: unknown }>().catch(() => null);
-  if (typeof input?.source !== "string" || typeof input?.commit !== "string") {
-    throw new HttpError(400, "invalid_arguments");
-  }
-  return c.json(await indexPlatformSource(c.env, { source: input.source, commit: input.commit }, kind, c.req.url), 200, PRIVATE);
-});
-
-gameRoutes.post("/internal/components/check-blocks", async c => {
+gameRoutes.post("/internal/components/check-blocks", bodyLimit({ maxSize: MAX_BODY }), async c => {
   c.header("Cache-Control", PRIVATE["Cache-Control"]);
   assertHostingServiceKey(c);
   const input = await c.req.json<{ sources?: unknown }>().catch(() => null);
