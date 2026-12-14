@@ -67,9 +67,10 @@ defineExpose({focus:()=>input.value?.focus()});
 .picker { position:relative; }
 .picker-mask { position:absolute;z-index:40;inset-inline-end:0;top:calc(100% + var(--s-2)); }
 .picker-mask::before { content:"";position:fixed;inset:0; }
-.picker-panel { position:relative;display:grid;gap:var(--s-3);padding:var(--s-4);width:min(560px,70vw);max-height:60dvh;box-shadow:var(--shadow-md); }
+/* 長標籤清單只在選項區捲動，保留底部兩個操作的高度。 */
+.picker-panel { position:relative;display:flex;flex-direction:column;gap:var(--s-3);padding:var(--s-4);width:min(560px,70vw);max-height:60dvh;box-shadow:var(--shadow-md); }
 .picker-panel p { margin:0;font-size:14px; }
-.picker-options { min-height:0;overflow:auto;padding:var(--s-1); }
+.picker-options { min-height:0;overflow:auto;overscroll-behavior:contain;padding:var(--s-1); }
 .picker-options label { cursor:pointer;gap:var(--s-1); }
 .picker-options label:has(:checked) { background:var(--accent-soft);color:var(--accent-text); }
 .picker-panel .desk-row { justify-content:end; }
