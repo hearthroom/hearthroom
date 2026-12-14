@@ -4,6 +4,7 @@ import { favoriteRestoreRoutes, removeFavorite } from './favorite-restore';
 import { readMaintenance } from './maintenance';
 import { authFunnelMetrics } from './auth-funnel';
 import {publicPosition,publicCandidates,publicCandidatePage} from './work-pagination';
+import { readOwnCardView } from './card-owner-view';
 import { ownedHistory, bindOwnedHistory } from "./owned-history";
 import { moderationMetrics } from "./moderation";
 import { bumpOp, opsMetrics } from "./ops-metrics";
@@ -307,7 +308,12 @@ libraryRoutes.get('/v1/me/conversations/:conversationId', async c => {
         CASE WHEN p.access='private' AND p.restriction<>'suspended' AND p.sync_state='complete'
           AND p.moderation_revision=p.confirmed_moderation_revision
           AND coalesce(c.public_blocked,1)=0 AND coalesce(ms.public_blocked,0)=0 THEN 1 ELSE 0 END AS canResumeExact,
-        c.zone AS cardZone,c.registered_at AS cardRegisteredAt,c.id AS cardId
+        c.zone AS cardZone,c.registered_at AS cardRegisteredAt,c.id AS cardId,c.public_blocked AS blocked,
+        c.source_role_id AS sourceRoleId,
+        CASE WHEN c.id=cn.num AND (cp.work_id IS NULL OR cp.work_id=p.work_id)
+          AND (hv.work_id IS NULL OR hv.work_id=p.work_id)
+          AND (r.role_id IN (c.source_role_id,c.approved_hosted_role_id) OR w.id=p.work_id)
+          THEN 1 ELSE 0 END AS bound
       FROM member_conversations r
       LEFT JOIN work_copies cp ON cp.provider=r.provider AND cp.role_id=r.role_id
       LEFT JOIN hosting_replicas hr ON hr.provider=r.provider AND hr.hosted_revision_id=r.role_id
@@ -320,9 +326,9 @@ libraryRoutes.get('/v1/me/conversations/:conversationId', async c => {
       WHERE r.member_id=? AND r.provider=? AND ${byRole ? 'r.role_id' : 'r.conversation_id'}=?
       LIMIT 201
     )
-    SELECT provider,roleId,cardNumber,rating,approvedRoleId,canResumeExact FROM resume_rows
+    SELECT provider,roleId,cardNumber,rating,approvedRoleId,canResumeExact,blocked,sourceRoleId,bound FROM resume_rows
     ORDER BY roleId,cardZone,cardRegisteredAt DESC,cardId`)
-    .bind(member.id,provider,pointerId).all<{provider:string;roleId:string;cardNumber:number|null;rating:string|null;approvedRoleId:string|null;canResumeExact:number}>();
+    .bind(member.id,provider,pointerId).all<{provider:string;roleId:string;cardNumber:number|null;rating:string|null;approvedRoleId:string|null;canResumeExact:number;blocked:number|null;sourceRoleId:string|null;bound:number}>();
   let rows = await lookup(conversationId);
   const resumeFromRole = c.req.query('resumeFromRole');
   // An empty save may not have a recent entry. The original member pointer
@@ -351,12 +357,31 @@ libraryRoutes.get('/v1/me/conversations/:conversationId', async c => {
   // verify actual Provider ownership and canGenerate for this exact revision.
   const needsAdult=row.rating==='R'||roleId!==row.approvedRoleId;
   const adultAllowed=!needsAdult||libraryAllowsNsfw(access);
+  // The author's saved source is playable but is never a replacement for a
+  // suspended conversation. Require unambiguous lineage and live owner proof.
+  const exactOnly=rows.results.some(r=>r.blocked===1);
+  let canResumeExact=row.canResumeExact===1 && adultAllowed && (!usesPriorPointer || capability?.canGenerate===true);
+  if(exactOnly){
+    canResumeExact=false;
+    // bindOwnedHistory has already checked any Provider migration. Old and
+    // canonical pointers may coexist, but every row must identify this work.
+    const bound=rows.results.every(r=>r.bound===1 && r.blocked===1 && r.cardNumber===row.cardNumber && r.sourceRoleId===row.sourceRoleId);
+    if(bound && capability?.canGenerate && row.cardNumber){
+      const card=await getCard(c.env.DB,String(row.cardNumber),provider);
+      if(card?.public_blocked && card.source_role_id===row.sourceRoleId && card.author_num_id===member.externalId){
+        // Apply the author's playtest gate to the saved source. Other historical
+        // revisions still require the existing conservative library check.
+        const allowed=libraryAllowsNsfw(access) || (card.rating!=='R' && (roleId===card.source_role_id || roleId===card.approved_hosted_role_id));
+        canResumeExact=allowed && !!await readOwnCardView(c.env,card.source_role_id,card,'en',token,provider);
+      }
+    }
+  }
   return c.json({
     provider: responseProvider(row.provider, requestedProvider),
     roleId,
     pointerRoleId: row.roleId,
     cardNumber: row.cardNumber,
-    canResumeExact: row.canResumeExact === 1 && adultAllowed
-      && (!usesPriorPointer || capability?.canGenerate === true),
+    canResumeExact,
+    ...(exactOnly?{exactOnly:true}:{}),
   }, 200, {'Cache-Control':'private, no-store'});
 });

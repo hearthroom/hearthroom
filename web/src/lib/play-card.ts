@@ -32,7 +32,7 @@ export async function resolvePlayCard(id: string, provider: ProviderId, language
   }
   // Verify the private pointer and actual Provider ownership before any public read.
   const priorPointer = resume?.resumeFromRole ? `&resumeFromRole=${encodeURIComponent(resume.resumeFromRole)}` : '';
-  const previous = resume ? await resumeRead(libraryRequest<{cardNumber:number;provider:ProviderId;roleId:string;pointerRoleId?:string;canResumeExact?:boolean}>(
+  const previous = resume ? await resumeRead(libraryRequest<{cardNumber:number;provider:ProviderId;roleId:string;pointerRoleId?:string;canResumeExact?:boolean;exactOnly?:boolean}>(
     `conversations/${encodeURIComponent(resume.id)}?provider=${provider}${priorPointer}`, resume.token)) : null;
  let owned: OwnedHistory | null = null;
   if (previous && resume) {
@@ -46,8 +46,13 @@ export async function resolvePlayCard(id: string, provider: ProviderId, language
       throw error;
     }
     if (owned.conversationId !== resume.id || owned.roleId !== previous.roleId) throw new Error('conversation_card_mismatch');
-    if (!owned.canGenerate && (!owned.newSaveRoleId || owned.newSaveRoleId === owned.roleId)) return {card:null,number:String(previous.cardNumber ?? previous.roleId),roleId:owned.roleId,
+    if (!owned.canGenerate && (previous.exactOnly || !owned.newSaveRoleId || owned.newSaveRoleId === owned.roleId)) return {card:null,number:String(previous.cardNumber ?? previous.roleId),roleId:owned.roleId,
       conversationId:owned.conversationId,readOnly:true,reason:owned.reason ?? 'unavailable',title:owned.title};
+    if (previous.exactOnly) {
+      if (!previous.canResumeExact || !owned.canGenerate) throw new Error('card_host_unavailable');
+      return {card:null,number:String(previous.cardNumber??previous.roleId),roleId:owned.roleId,
+        resumeConversationId:owned.conversationId,pointerRoleId:previous.pointerRoleId ?? previous.roleId};
+    }
   }
   const early = /^[1-9]\d*$/.test(id);
   const platformRequest = !source && early ? fetchCardPlatforms(id) : null;

@@ -6,6 +6,20 @@ import { HttpError, type Env } from './types';
 /** Resolve a work independently of the account used to visit it. No credentials
  * are forwarded while discovering hosts; providers remain the access authority. */
 export async function cardLink(env: Env, id: string, preferred: ProviderId) {
+  const link = await resolveLink(env,id,preferred);
+  if (link.row?.public_blocked) throw new HttpError(404, 'card not found');
+  return link;
+}
+
+/** Only the author entry points and neutral HTML shells may handle a blocked
+ * link. Never pass it on to a public preview, registration or metadata read. */
+export async function cardEntry(env: Env, id: string, preferred: ProviderId) {
+  const link = await resolveLink(env,id,preferred);
+  if (!link.row?.public_blocked) return {blocked:false as const, link};
+  return {blocked:true as const, row:link.row};
+}
+
+async function resolveLink(env: Env, id: string, preferred: ProviderId) {
   let row = await getPublicCard(env.DB, id, preferred);
   const numbered = CARD_NUMBER.test(id)
     ? await env.DB.prepare('SELECT num,provider,source_role_id FROM card_numbers WHERE num=?').bind(Number(id)).first<{num:number;provider:ProviderId;source_role_id:string}>()
@@ -30,7 +44,6 @@ export async function cardLink(env: Env, id: string, preferred: ProviderId) {
     .then(r => r.results.length === 1 ? r.results[0] : null));
   if (!row && neutralWork) row = await getCard(env.DB, neutralWork.source_role_id, neutralWork.source_provider);
   if ((row && row.provider!==DEFAULT_PROVIDER) || (numbered && numbered.provider!==DEFAULT_PROVIDER) || (neutralWork && neutralWork.source_provider!==DEFAULT_PROVIDER)) throw new HttpError(404, 'card not found');
-  if (row?.public_blocked) throw new HttpError(404, 'card not found');
   return {
     row,
     work: neutralWork,

@@ -99,3 +99,17 @@ it('preserves a transient pointer failure instead of classifying it as missing',
  const failure=Object.assign(new Error('temporary'),{status:503});pointer.mockRejectedValue(failure);
  await expect(resolvePlayCard('100076','arkolink','en',false,undefined,{id:'conv',token:'t'})).rejects.toBe(failure);
 });
+
+it('resumes a suspended author save on its exact revision without selecting the playtest source',async()=>{
+ pointer.mockResolvedValue({cardNumber:100076,provider:'arkolink',roleId:'old',canResumeExact:true,exactOnly:true});
+ owned.mockResolvedValue({conversationId:'conv',roleId:'old',canGenerate:true});
+ card.mockResolvedValue({id:100076,num:100076,provider:'arkolink',roleId:'source'});
+ platforms.mockResolvedValue([{provider:'arkolink',roleId:'source',playable:true}]);
+ const resume=()=>resolvePlayCard('100076','arkolink','en',false,undefined,{id:'conv',token:'t'});
+ expect(await resume()).toMatchObject({card:null,roleId:'old',resumeConversationId:'conv'});
+ expect(card).not.toHaveBeenCalled();expect(platforms).not.toHaveBeenCalled();
+ pointer.mockResolvedValue({cardNumber:100076,provider:'arkolink',roleId:'old',canResumeExact:false,exactOnly:true});
+ await expect(resume()).rejects.toThrow();
+ owned.mockResolvedValue({conversationId:'conv',roleId:'old',canGenerate:false,reason:'restricted',newSaveRoleId:'other'});
+ expect(await resume()).toMatchObject({readOnly:true,reason:'restricted'});
+});

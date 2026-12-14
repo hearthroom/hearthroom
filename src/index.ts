@@ -14,7 +14,7 @@ import {parseCountryRegion, updateCountryRegion} from './country-region';
 import { promoCampaign, promoRoutes } from './promo-attribution';
 import {viewerCountryRegion, assertRegionCard, viewerAllowsAdultContent, normalizeHiddenTags, confirmAdult} from './members';
 import { cardRewardMaintenance } from "./card-reward-service";
-import {readOwnCardView} from './card-owner-view';
+import {readOwnCardView,suspendedWork} from './card-owner-view';
 import { lengthExemptionRoutes } from './review-length-exemption-routes';
 import { reviewLengthExemptForCard } from './review-length-exemption';
 import { reviewLength } from './review-length';
@@ -56,7 +56,7 @@ import { CREDENTIAL_MOVE_CRON, runCredentialMove } from './credential-move';
 import { snapshot } from './snapshot-cache';
 import { readCardQuality } from './card-quality';
 import { backfillCardQualityLengths } from './card-quality-backfill';
-import { cardLink, linkPreview } from './card-link';
+import { cardEntry, cardLink, linkPreview } from './card-link';
 import { AUTHOR_SHARED_STATE_PATH, cardStateRoutes } from './card-state-routes';
 import { boardKey, discoveryCacheKey, listResponseCacheTtl, publicResponseCacheTtl, readBoardCache, readOrFillDiscoveryCache, supportsSharedFirstScreen, verifiedListKey, writeBoardCache } from "./board-cache";
 export { boardCache } from "./board-cache";
@@ -1229,12 +1229,14 @@ async function ownCardView(c:Context<{Bindings:Env;Variables:{ev:Pending}}>,id:s
 /** Owner-only identity resolution for authoring; public viewing keeps its adult gate. */
 app.get('/v1/me/cards/:id/author-reference', async c => {
   if (!bearerOf(c)) throw new HttpError(401, 'missing bearer token');
-  const link = await cardLink(c.env, c.req.param('id'), providerOf(c));
-  const own = await ownCardView(c, link.source?.roleId ?? c.req.param('id'), link.row);
+  const entry = await cardEntry(c.env, c.req.param('id'), providerOf(c));
+  const row = entry.blocked ? entry.row : entry.link.row;
+  const source = entry.blocked ? entry.row.source_role_id : entry.link.source?.roleId;
+  const own = await ownCardView(c, source ?? c.req.param('id'), row);
   if (!own) throw new HttpError(404, 'card not found');
   c.header('Cache-Control', 'private, no-store');
   c.header('X-Robots-Tag', 'noindex, nofollow');
-  const metadata = link.row ? toCard(link.row, lang(c)) : null;
+  const metadata = row ? toCard(row, lang(c)) : null;
   return c.json({ num: own.num, provider: own.provider, sourceRoleId: own.sourceRoleId ?? own.roleId,
     ...(metadata?.fandom ? { fandom: metadata.fandom } : {}),
     ...(metadata?.fandomKey ? { fandomKey: metadata.fandomKey } : {}),
@@ -1314,11 +1316,25 @@ app.get('/v1/cards/:id/alternate-cover', async c => {
   throw new HttpError(404,'cover not found');
 });
 
+async function suspendedPreview(c:Context<{Bindings:Env;Variables:{ev:Pending}}>,row:NonNullable<Awaited<ReturnType<typeof getCard>>>) {
+  c.header('Cache-Control','private, no-store');
+  c.header('X-Robots-Tag','noindex, nofollow');
+  const own=await ownCardView(c,row.source_role_id,row);
+  if(!own)throw new HttpError(404,'card not found');
+  if(isAdult(row) && !(await viewerAllowsNsfw(c,{card:true})))throw new HttpError(403,'adult_content');
+  return {...own,status:'private' as const};
+}
+
 async function cardDetail(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>, id: string, view: boolean) {
   const requestedProvider = c.req.header('X-Provider');
   c.header('Vary', 'X-Provider', { append: true });
   const forClient = <T extends {provider:string}>(card: T) => ({ ...card, provider: responseProvider(card.provider, requestedProvider) });
-  const link = await cardLink(c.env, id, providerOf(c));
+  const entry = await cardEntry(c.env, id, providerOf(c));
+  if (entry.blocked) {
+    const own = await suspendedPreview(c,entry.row);
+    return c.json({...forClient(own), ...shareFields(c,'author')});
+  }
+  const link = entry.link;
   let row = link.row;
   if(!row&&c.env.WORK_SHARING_ENABLED==='true'&&providerOf(c)===DEFAULT_PROVIDER){
     c.header('Cache-Control','private, no-store');c.header('X-Robots-Tag','noindex, nofollow');
@@ -1798,7 +1814,13 @@ app.get('/v1/cards/:roleId/platforms',async(c)=>{
  const requestedRole=c.req.param('roleId');
  const requestedProvider=providerOf(c);
  const revisionCheck=c.req.query('revisionCheck')==='1';
- const link=await cardLink(c.env,requestedRole,requestedProvider);
+ const entry=await cardEntry(c.env,requestedRole,requestedProvider);
+ if(entry.blocked){
+  if(revisionCheck)throw new HttpError(404,'card not found');
+  const own=await suspendedPreview(c,entry.row);
+  return c.json({platforms:[forClient(DEFAULT_PROVIDER,own.roleId)]});
+ }
+ const link=entry.link;
  const base=link.row;
  if(revisionCheck){
   c.header('Cache-Control','private, no-store');
@@ -3733,8 +3755,13 @@ app.get("*", async (c) => {
       return shell.ok ? noindexShell(shell) : shell;
     }
     let id:string;try{id=decodeURIComponent(play[1]!);}catch{id='';}
-    const link=id?await cardLink(c.env,id,DEFAULT_PROVIDER):null;
-    const row = link?.row;
+    const entry=id?await cardEntry(c.env,id,DEFAULT_PROVIDER):null;
+    if(entry?.blocked){
+      if(!await suspendedWork(c.env.DB,entry.row))throw new HttpError(404,'card not found');
+      const shell=await c.env.ASSETS.fetch(new Request(new URL('/',url)));
+      return shell.ok ? noindexShell(shell) : shell;
+    }
+    const row = entry?.link.row;
     const access = row ? await checkedCardAccess(c, row, 'metadata') : null;
     const restrictedAdult = !!row && isAdult(row) && !(await viewerAllowsNsfw(c, { card: true }));
     if (access?.managed || restrictedAdult) {
@@ -3806,7 +3833,12 @@ app.get("*", async (c) => {
   if (m[2] === "cards") {
     let id: string;
     try { id = decodeURIComponent(m[3]!); } catch { return noindexShell(shell, 404); }
-    const link = await cardLink(c.env,id,DEFAULT_PROVIDER);
+    const entry = await cardEntry(c.env,id,DEFAULT_PROVIDER);
+    if(entry.blocked){
+      if(!await suspendedWork(c.env.DB,entry.row))throw new HttpError(404,'card not found');
+      return noindexShell(shell);
+    }
+    const link = entry.link;
     const row=link.row;
     const access = row ? await checkedCardAccess(c, row, 'metadata') : null;
     const restrictedAdult = !!row && isAdult(row) && !(await viewerAllowsNsfw(c, { card: true }));

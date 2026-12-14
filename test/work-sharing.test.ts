@@ -1,3 +1,4 @@
+import {ownedHistory} from '../src/owned-history';
 import {createExecutionContext,env,waitOnExecutionContext} from 'cloudflare:test';
 import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 import worker from '../src/index';
@@ -1089,4 +1090,103 @@ it('keeps authenticated operation GET checks read-only while a restore is pendin
  const response=await request(`/v1/me/cards/${card.id}/visibility/operations/${intent.operationId}`);
  expect(response.status).toBe(202);
  expect(behavior.commands).toBe(0);
+});
+
+async function suspendedFixture() {
+ const data=await fixture();
+ const {source,member,card,current}=data;
+ current.access='public';
+ current.restriction='suspended';
+ await env.DB.prepare("UPDATE cards SET rating='G' WHERE id=?").bind(card.id).run();
+ await env.DB.prepare("INSERT OR IGNORE INTO moderation_state(provider,source_role_id) VALUES('arkolink',?)").bind(source).run();
+ await env.DB.prepare(`INSERT INTO moderation_cases(id,provider,source_role_id,version_id,title,author_member_id,action,reason,created_by,operation_id,created_at,card_number,rating,public_evidence)
+ SELECT 'case',provider,source_role_id,approved_version_id,'Synthetic',?,'suspend','Fixture reason','reviewer','fixture-suspend',1,id,rating,'{}' FROM cards WHERE id=?`).bind(member,card.id).run();
+ await env.DB.prepare("UPDATE managed_work_access SET access='public',restriction='suspended',sync_state='complete',confirmed_moderation_revision=moderation_revision WHERE source_role_id=?").bind(source).run();
+ return {...data,detail:'/v1/cards/'+card.id,reference:'/v1/me/cards/'+card.id+'/author-reference'};
+}
+
+it('keeps suspended works off public surfaces while opening only the verified author source',async()=>{
+ const {detail,reference,member,source,card}=await suspendedFixture();
+ const platforms=detail+'/platforms';
+ expect((await cards.listCards(env.DB,{authorMemberId:member,provider:'arkolink',sort:'new',limit:24,offset:0,allowNsfw:true})).rows).toHaveLength(0);
+ for(const path of [detail,reference,platforms])expect((await request(path,'reader')).status).toBe(404);
+ expect((await request(detail,'')).status).toBe(404);
+ expect((await request(platforms+'?revisionCheck=1')).status).not.toBe(200);
+ const preview=await request(detail);
+ expect(preview.status).toBe(200);
+ expect(preview.headers.get('Cache-Control')).toContain('no-store');
+ expect(preview.headers.get('X-Robots-Tag')).toContain('noindex');
+ expect(await preview.json()).toMatchObject({roleId:source,audience:'author',status:'private',listed:false,canInteract:false});
+ expect(await (await request(reference)).json()).toMatchObject({sourceRoleId:source,num:Number(card.id)});
+ expect(await (await request(platforms)).json()).toMatchObject({platforms:[{roleId:source,playable:true}]});
+ await env.DB.prepare("UPDATE cards SET rating='R'").run();
+ expect((await request(detail)).status).toBe(403);
+ expect((await request(platforms)).status).toBe(403);
+ expect((await request(reference)).status).toBe(200);
+});
+
+it('serves neutral HTML for suspended detail and source play without exposing metadata',async()=>{
+ const {card,source}=await suspendedFixture();
+ for(const path of ['/cards/'+card.id,'/play/'+card.id+'?mode=source']){
+  const ctx=createExecutionContext();
+  const res=await worker.fetch(new Request('https://sukisuki.ai'+path,{headers:{Accept:'text/html'}}),{...env,WORK_SHARING_ENABLED:'true',ASSETS:{fetch:async()=>new Response('<html><head></head><body></body></html>',{headers:{'Content-Type':'text/html'}})} as unknown as Fetcher},ctx);
+  await waitOnExecutionContext(ctx);
+  expect(res.status).toBe(200);
+  expect(res.headers.get('X-Robots-Tag')).toContain('noindex');
+  expect(res.headers.get('Cache-Control')).toContain('no-store');
+  const html=await res.text();
+  expect(html).toContain('<html>');
+  expect(html).not.toContain(source);
+  expect(html).not.toContain('og:image');
+ }
+});
+
+it('denies suspended author access on conflicting policy, missing source, hiding or permanent removal',async()=>{
+ const {current,reference,detail,card,source}=await suspendedFixture();
+ const denied=async()=>{for(const path of [reference,detail,detail+'/platforms'])expect((await request(path)).status).toBe(404)};
+ current.epoch++;await denied();current.epoch--;
+ current.providerRestriction='takedown';await denied();current.providerRestriction='none';
+ await env.DB.prepare('UPDATE cards SET provider_public_blocked=1').run();await denied();
+ await env.DB.prepare('UPDATE cards SET provider_public_blocked=0').run();
+ await env.DB.prepare("INSERT INTO reviewer_card_deletions(removal_id,card_id,provider,source_role_id,reviewer_id,reason,previous_blocked,state,updated_at) VALUES('r',?,'arkolink',?,'reviewer','fixture',1,'hidden',1)").bind(card.id,source).run();
+ await denied();
+ await env.DB.prepare("UPDATE reviewer_card_deletions SET state='restored'").run();
+ await env.DB.prepare("INSERT INTO permanent_card_removals VALUES('arkolink',?,1,1,1)").bind(source).run();
+ await denied();
+ await env.DB.prepare("UPDATE permanent_card_removals SET removed=0").run();
+ vi.mocked(hostGateway.read).mockResolvedValue(role({roleId:'other',authorNumId:11}));
+ await denied();
+});
+
+it('allows exact suspended resume only for the bound author and a live generation capability',async()=>{
+ const {current,member}=await suspendedFixture();
+ const conversationId=crypto.randomUUID(),roleId=current.approvedRoleId;
+ const reader=await makeMember(42);
+ for(const owner of [member,reader])await env.DB.prepare("INSERT INTO member_conversations(member_id,provider,role_id,conversation_id,created_at,updated_at) VALUES(?,'arkolink',?,?,1,1)").bind(owner,roleId,conversationId).run();
+ const read=vi.spyOn(ownedHistory,'read').mockResolvedValue({conversationId,roleId,canGenerate:true});
+ const pointer=(token='owner')=>request('/v1/me/conversations/'+conversationId+'?provider=arkolink',token);
+ expect(await (await pointer()).json()).toMatchObject({roleId,canResumeExact:true,exactOnly:true});
+ expect(await (await pointer('reader')).json()).toMatchObject({canResumeExact:false});
+ current.epoch++;
+ expect(await (await pointer()).json()).toMatchObject({canResumeExact:false});
+ current.epoch--;
+ read.mockResolvedValue({conversationId,roleId,canGenerate:false,reason:'restricted'});
+ expect(await (await pointer()).json()).toMatchObject({canResumeExact:false});
+ read.mockResolvedValue({conversationId,roleId:'unrelated',canGenerate:true});
+ expect((await pointer()).status).toBe(404);
+});
+
+it.each(['source','migrated'])('resumes the suspended author’s G-rated %s save without adult opt-in',async mode=>{
+ const {source,member,current}=await suspendedFixture();
+ const conversationId=crypto.randomUUID(),roleId=mode==='source'?source:current.approvedRoleId;
+ const add=(role:string)=>env.DB.prepare("INSERT INTO member_conversations(member_id,provider,role_id,conversation_id,created_at,updated_at) VALUES(?,'arkolink',?,?,1,1)").bind(member,role,conversationId).run();
+ await add(source);
+ if(mode==='migrated')await add(roleId);
+ vi.spyOn(ownedHistory,'read').mockResolvedValue({conversationId,roleId,canGenerate:true});
+ const pointer=()=>request('/v1/me/conversations/'+conversationId+'?provider=arkolink');
+ expect(await (await pointer()).json()).toMatchObject({roleId,canResumeExact:true,exactOnly:true});
+ await env.DB.prepare("UPDATE cards SET rating='R'").run();
+ expect(await (await pointer()).json()).toMatchObject({canResumeExact:false});
+ await add(crypto.randomUUID());
+ expect((await pointer()).status).toBe(404);
 });
