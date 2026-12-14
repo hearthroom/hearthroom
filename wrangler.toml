@@ -129,6 +129,7 @@ simple = { limit = 30, period = 60 }
 [vars]
 GAME_RELAY_COUNTRIES = "CN"
 GAME_OFFICIAL_SOURCE = "github:hearthroom/components"
+GAME_COMMUNITY_SOURCE = "github:hearthroom/components-community"
 # 卡內分享情境（?share=，sdk.share／stage.share）。關掉（改成 "false"）時卡片讀到的情境碼一律是 null，
 # 分享鈕照常能用。2026-10-25 owner 批准上線。
 SHARE_CONTEXT_ENABLED = "true"

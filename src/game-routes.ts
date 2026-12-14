@@ -5,7 +5,7 @@ import { CARD_NUMBER, cardsByIds, listed, toDiscoveryCard } from "./cards";
 import { decideGameReview, queueGameReviews, readGameReviews } from "./game-cards";
 import { indexComponent, type IndexInput } from "./game-component-index";
 import { githubCommit, githubSource } from "./game-github";
-import { assertHostingServiceKey, requireMember, requireReviewer, viewerAllowsNsfw } from "./members";
+import { assertHostingServiceKey, requireReviewer, viewerAllowsNsfw } from "./members";
 import { DEFAULT_PROVIDER } from "./providers";
 import { filterPublicRows, proveCachedPublicAggregates } from "./work-read";
 import { HttpError, type Env } from "./types";
@@ -27,7 +27,8 @@ function page(raw: string | undefined, fallback: number, high: number): number {
 const versionNotBlocked = `NOT EXISTS(SELECT 1 FROM game_relay_blocks b
   WHERE b.owner=s.owner AND b.repo=s.repo AND b.commit_sha IN ('',v.commit_sha))`;
 const sourceFor = (owner: string, repo: string) => `github:${owner}/${repo}`;
-const currentSelection = `v.status='approved' AND s.delisted_at IS NULL AND ${versionNotBlocked}`;
+const platformSource = "s.member_id IS NULL AND s.name IN ('official','community')";
+const currentSelection = `v.status='approved' AND s.delisted_at IS NULL AND ${platformSource} AND ${versionNotBlocked}`;
 
 interface CatalogRow {
   review_id: string;
@@ -62,7 +63,7 @@ const DECLARATION_MATCH = `CROSS JOIN hosting_versions hv ON hv.version_id=d.ver
   CROSS JOIN cards c ON c.id=hv.card_id AND c.approved_version_id=hv.version_id
   CROSS JOIN game_component_versions dv ON dv.component_id=d.id AND dv.version=d.component_version
   CROSS JOIN game_component_sources ds ON ds.name=dv.source_name`;
-const DECLARATION_VISIBILITY = (adult: boolean) => `dv.status='approved' AND ds.delisted_at IS NULL
+const DECLARATION_VISIBILITY = (adult: boolean) => `dv.status='approved' AND ds.delisted_at IS NULL AND ds.member_id IS NULL AND ds.name IN ('official','community')
   AND d.source='github:'||ds.owner||'/'||ds.repo AND d.commit_sha=dv.commit_sha AND d.manifest_sha=dv.manifest_sha
   AND NOT EXISTS(SELECT 1 FROM game_relay_blocks db WHERE db.owner=ds.owner AND db.repo=ds.repo AND db.commit_sha IN ('',dv.commit_sha))
   AND c.provider='${DEFAULT_PROVIDER}' AND ${listed(adult)}`;
@@ -88,6 +89,22 @@ async function provedCounts(c: { env: Env }, rows: CatalogRow[], proof: Awaited<
 const catalogLocale = (raw: string | undefined) => raw === undefined ? "zh-Hant" :
   ["zh-Hant","zh-Hans","en","ja","ko"].includes(raw) ? raw : "en";
 
+export async function usedGameComponents(db: D1Database, versionId: string | null, locale: string, adult: boolean) {
+  if (!versionId) return [];
+  const rows = await db.prepare(`SELECT d.id,d.component_version AS version,v.review_id,v.manifest,v.media
+    FROM card_component_declarations d JOIN game_component_versions v ON v.component_id=d.id AND v.version=d.component_version
+    JOIN game_component_sources s ON s.name=v.source_name
+    WHERE d.version_id=? AND d.source='github:'||s.owner||'/'||s.repo AND d.commit_sha=v.commit_sha AND d.manifest_sha=v.manifest_sha
+    AND (? OR v.rating<>'R') AND ${currentSelection} ORDER BY d.id`).bind(versionId, adult ? 1 : 0)
+    .all<{ id: string; version: string; review_id: string; manifest: string; media: string }>();
+  const lang = catalogLocale(locale === "zh" ? "zh-Hant" : locale);
+  return rows.results.map(row => {
+    const manifest = JSON.parse(row.manifest) as ComponentManifest;
+    return { id: row.id, version: row.version, title: manifest.title[lang] ?? manifest.title.en,
+      ...(JSON.parse(row.media).length ? { cover: `/v1/components/media/${row.review_id}/0` } : {}) };
+  });
+}
+
 function latestEligible() {
   return `NOT EXISTS(SELECT 1 FROM game_component_versions newer
     WHERE newer.component_id=v.component_id AND newer.status='approved'
@@ -109,7 +126,7 @@ async function listCatalog(db: D1Database, filters: {
   if (filters.kind) { where.push("v.kind=?"); values.push(filters.kind); }
   if (filters.engine) { where.push("v.engine=?"); values.push(filters.engine); }
   if (filters.source === "official") where.push("s.name='official'");
-  if (filters.source === "community") where.push("s.name<>'official'");
+  if (filters.source === "community") where.push("s.name='community'");
   if (filters.q) {
     where.push(`(instr(lower(v.component_id),?)>0 OR EXISTS(
       SELECT 1 FROM json_each(v.manifest,'$.title') WHERE instr(lower(value),?)>0
@@ -170,27 +187,6 @@ function indexInput(input: Record<string, unknown> | null): IndexInput {
   return { source: input.source, component: input.component, version: input.version, commit: input.commit };
 }
 
-gameRoutes.use("/v1/components/sources/register", bodyLimit({ maxSize: 2048 }));
-gameRoutes.post("/v1/components/sources/register", async c => {
-  const member = await requireMember(c);
-  const handle = await c.env.DB.prepare("SELECT handle FROM members WHERE id=?").bind(member.id).first<string>("handle");
-  if (!handle) throw new HttpError(403, "component_source_forbidden");
-  const input = indexInput(await c.req.json<Record<string, unknown>>().catch(() => null));
-  const { item, inserted } = await indexComponent(c.env, input, { memberId: member.id, handle });
-  return c.json(item, inserted ? 201 : 200, PRIVATE);
-});
-
-gameRoutes.get("/v1/components/sources/status", async c => {
-  const member = await requireMember(c);
-  const source = githubSource(c.req.query("source") ?? "");
-  if (!source) throw new HttpError(400, "invalid_arguments");
-  const rows = await c.env.DB.prepare(`SELECT v.review_id AS reviewId,v.component_id AS id,v.version,v.commit_sha AS "commit",v.status,s.delisted_at AS delistedAt
-    FROM game_component_sources s JOIN game_component_versions v ON v.source_name=s.name
-    WHERE s.owner=? AND s.repo=? AND s.member_id=? ORDER BY v.created_at DESC LIMIT ? OFFSET ?`)
-    .bind(source.owner, source.repo, member.id, page(c.req.query("limit"), 24, 100), page(c.req.query("offset"), 0, 10_000)).all();
-  return c.json({ items: rows.results }, 200, PRIVATE);
-});
-
 gameRoutes.get("/v1/components/:source/:name", async c => {
   const source = c.req.param("source");
   const name = c.req.param("name");
@@ -223,10 +219,10 @@ gameRoutes.get("/v1/components/:source/:name", async c => {
 });
 
 gameRoutes.use("/internal/components/*", bodyLimit({ maxSize: MAX_BODY }));
-gameRoutes.post("/internal/components/index-official", async c => {
+for (const source of ["official", "community"] as const) gameRoutes.post(`/internal/components/index-${source}`, async c => {
   assertHostingServiceKey(c);
   const input = indexInput(await c.req.json<Record<string, unknown>>().catch(() => null));
-  const { item, inserted } = await indexComponent(c.env, input, null);
+  const { item, inserted } = await indexComponent(c.env, input, source, c.req.url);
   return c.json(item, inserted ? 201 : 200, PRIVATE);
 });
 
@@ -282,65 +278,6 @@ gameRoutes.post("/v1/review/games/:cardId", async c => {
   } catch (error) {
     if (error instanceof HttpError) throw error;
     throw new HttpError(503, "game_review_unavailable");
-  }
-});
-
-const sourceReviewAgeAllowed = (version: string, member: string) => `(${version}.rating<>'R'
-  OR EXISTS(SELECT 1 FROM members reviewer WHERE reviewer.id=${member} AND reviewer.age_verified_at IS NOT NULL))`;
-
-const sourceReviewSelect = `SELECT v.review_id AS reviewId,v.component_id AS id,v.version,v.status,v.generation,
-  s.generation AS sourceGeneration,v.created_at AS createdAt,v.commit_sha AS "commit",v.manifest_sha AS manifestSha256,
-  v.directory,s.name AS sourceName,'github:'||s.owner||'/'||s.repo AS source`;
-
-gameRoutes.get("/v1/review/component-sources", async c => {
-  const reviewer = await requireReviewer(c);
-  const rows = await c.env.DB.prepare(`${sourceReviewSelect}
-    FROM game_component_versions v JOIN game_component_sources s ON s.name=v.source_name
-    WHERE v.status='pending' AND s.delisted_at IS NULL AND ${sourceReviewAgeAllowed("v","?1")}
-    ORDER BY v.created_at,v.review_id LIMIT ?2 OFFSET ?3`)
-    .bind(reviewer.id,page(c.req.query("limit"), 24, 100), page(c.req.query("offset"), 0, 10_000)).all();
-  return c.json({ items: rows.results }, 200, PRIVATE);
-});
-
-gameRoutes.get("/v1/review/component-sources/:reviewId", async c => {
-  const reviewer = await requireReviewer(c);
-  const row = await c.env.DB.prepare(`${sourceReviewSelect},v.manifest
-    FROM game_component_versions v JOIN game_component_sources s ON s.name=v.source_name WHERE v.review_id=?1 AND ${sourceReviewAgeAllowed("v","?2")}`)
-    .bind(c.req.param("reviewId"),reviewer.id).first<{manifest:string}>();
-  if (!row) throw new HttpError(404,"not_found");
-  return c.json({ ...row, manifest: JSON.parse(row.manifest) }, 200, PRIVATE);
-});
-
-gameRoutes.use("/v1/review/component-sources/*", bodyLimit({ maxSize: 8192 }));
-gameRoutes.post("/v1/review/component-sources/:reviewId", async c => {
-  const reviewer = await requireReviewer(c);
-  const reviewId = c.req.param("reviewId");
-  const input = await c.req.json<Record<string,unknown>>().catch(() => null);
-  const reason = cleanReason(input?.reason);
-  const action = input?.action;
-  if (!validId(reviewId) || !validId(input?.generation) || !validReason(reason) ||
-      !["approve","reject","delist","delist-source"].includes(String(action))) throw new HttpError(400,"invalid_arguments");
-  const db = c.env.DB;
-  const next = crypto.randomUUID();
-  const now = Date.now();
-  const status = action === "approve" ? "approved" : action === "reject" ? "denied" : "delisted";
-  const write = action === "delist-source"
-    ? db.prepare(`UPDATE game_component_sources SET delisted_at=?,generation=? WHERE generation=? AND delisted_at IS NULL
-      AND name=(SELECT v.source_name FROM game_component_versions v WHERE v.review_id=?4 AND ${sourceReviewAgeAllowed("v","?5")})`)
-      .bind(now, next, input.generation, reviewId, reviewer.id)
-    : db.prepare(`UPDATE game_component_versions SET status=?1,generation=?2 WHERE review_id=?3 AND generation=?4
-      AND status=?5 AND ${sourceReviewAgeAllowed("game_component_versions","?7")} AND EXISTS(SELECT 1 FROM game_component_sources s WHERE s.name=source_name AND s.delisted_at IS NULL
-        AND (?6<>'approved' OR NOT EXISTS(SELECT 1 FROM game_relay_blocks b WHERE b.owner=s.owner AND b.repo=s.repo
-        AND b.commit_sha IN ('',game_component_versions.commit_sha))))`)
-      .bind(status, next, reviewId, input.generation, action === "delist" ? "approved" : "pending", status, reviewer.id);
-  try {
-    const [changed] = await db.batch([write, auditStmtIfChanged(db, { subjectKind: "game_source", subjectId: reviewId,
-      action: String(action), reason, actorKind: "human", actorMemberId: reviewer.id, after: { status }, operationId: next, now })]);
-    if (!changed!.meta.changes) throw new HttpError(409,"component_review_generation_changed");
-    return c.json({ status, generation: next },200,PRIVATE);
-  } catch (error) {
-    if (error instanceof HttpError) throw error;
-    throw new HttpError(503,"component_review_unavailable");
   }
 });
 

@@ -160,7 +160,10 @@ import { parseReviewReasons } from "../shared/review-reasons";
 import { type Env, HttpError } from "./types";
 import { isSandboxHost, serveSandbox } from "./sandbox";
 import { serveGameRelay } from "./game-relay";
-import { gameRoutes } from "./game-routes";
+import { gameRoutes, usedGameComponents } from "./game-routes";
+import { gameSourceRoutes } from "./game-source-routes";
+import { publishedPromoImages } from "./game-cards";
+import { cardGameTagVotes, gameTagCounts, gameVoteEligibility, parseGameTag, refreshGameTagFilters, refreshGameVoterStatuses, saveGameVote } from "./game-votes";
 import { listSaves, putSave, removeSave, sandboxSources } from "./saves";
 import { commentCard, countTop, deleteComment, listReplies, listTop, postComment, requireCommentViewer, setLike, sortOf, type CommentTarget, type Viewer } from "./comments";
 import { livePost, publicPostById } from "./blog";
@@ -341,6 +344,7 @@ app.route('/',providerModerationWebhook);
 app.route('/',cardRewardPublicationRoutes);
 app.route("/", moderationRoutes);
 app.route("/", gameRoutes);
+app.route("/", gameSourceRoutes);
 app.route("/", reviewerCardDeleteRoutes);
 app.route("/", commentModerationRoutes);
 app.route("/", cardReportRoutes);
@@ -817,6 +821,7 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
   const gameOnly = c.req.query("game") === "1";
   const boardUrl = new URL(c.req.url);
   if (boardUrl.searchParams.has("engine")) boardUrl.searchParams.delete("engine");
+  if (!gameOnly) boardUrl.searchParams.delete("gtag");
   const requestUrl = boardUrl.href;
   const now = Date.now();
   const { sort, since: sortSince, key: sortKey } = parseBoardSort(c.req.query("sort"), now);
@@ -872,6 +877,8 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
     viewerAllowsNsfw(c).then(value => { accessMs = performance.now() - accessStarted; return value; }),
     firstRevision ?? readModeration(),
   ]);
+  const gameTags = gameOnly ? [...new Set(boardUrl.searchParams.getAll("gtag").map(tag => parseGameTag(tag, allowNsfw)))].sort((a,b) => a-b) : [];
+  const gameTagRevision = gameOnly ? await c.env.DB.prepare("SELECT revision FROM game_tag_projection_clock WHERE id=1").first<number>("revision") ?? 0 : undefined;
   const limit=Math.max(1,clamp(c.req.query('limit'),24,100));
   const position=await publicPosition(c.env,requestUrl,offset,allowNsfw);
   // Author filters still need to resolve the author's public handle.
@@ -884,7 +891,7 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
   const { tagGroups, excludeTags } = filters;
   const keyScope = {
     locale: lang(c), sort: sortKey, limit, zone, author: author || undefined, period: period || undefined,
-    tagGroups, excludeTags, rating: maxRatingOf(c), gameOnly,
+    tagGroups, excludeTags, rating: maxRatingOf(c), gameOnly, gameTags, gameTagRevision,
   };
   const recoveryScope = outageBoard ? `recovery:${outageConfigKey}:${endedOutages.length}` : undefined;
   const recoveryKey = () => verifiedListKey(requestUrl, "last-verified", keyScope, recoveryScope);
@@ -941,6 +948,7 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
     excludeTags,
     maxRating: keyScope.rating,
     gameOnly,
+    gameTags,
     fandom: c.req.query("fandom")?.trim() || undefined,
     authorMemberId,
     allowNsfw,
@@ -1015,7 +1023,7 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
   }
   // A memoized revision can select a hit. It cannot authorize a new response.
   if (recentRevision) return publicBoard(c, "fresh-revision");
-  const cacheKey = await boardKey(requestUrl, moderation.revision, allowNsfw, lang(c), undefined, outage, sharedFirstScreen);
+  const cacheKey = await boardKey(requestUrl, moderation.revision, allowNsfw, lang(c), undefined, outage, sharedFirstScreen, gameTagRevision);
   const cacheStarted = performance.now();
   const hit = sort === "random" || mode === "refresh" ? null : await readBoardCache(c.env, c.executionCtx, cacheKey);
   const timing = `${moderation.timing}, access;dur=${accessMs.toFixed(1)}, cache;dur=${(performance.now() - cacheStarted).toFixed(1)}`;
@@ -1102,6 +1110,21 @@ app.get("/v1/tags/counts", (c) => retryAggregateRevision(c, async minimumRevisio
   if (proof.expiresAt <= Date.now()) throw new AggregateProofExpired();
   if (!hit) writeBoardCache(c.env, c.executionCtx, key, body, responseTtl ? {ttlSeconds:responseTtl} : {});
   return publicBoardResponse(body, allowNsfw, hit?.layer ?? "origin", hit && responseTtl ? `${timing}, verified-cache;dur=${cacheMs.toFixed(1)}` : timing);
+}));
+
+app.get("/v1/game-tags/counts", c => retryAggregateRevision(c, async minimumRevision => {
+  const [adult, moderation, gameRevision] = await Promise.all([viewerAllowsNsfw(c), aggregateModeration(c, minimumRevision),
+    c.env.DB.prepare("SELECT revision FROM game_tag_projection_clock WHERE id=1").first<number>("revision")]);
+  const proof = await proveCachedPublicAggregates(c.env, c.executionCtx, c.req.url, undefined, moderation.revision);
+  const rating = maxRatingOf(c);
+  const key = await discoveryCacheKey(c.req.url, moderation.revision, proof.expiresAt,
+    ["game_tag_counts", gameRevision, adult, rating, proof.excludedCardIds]);
+  const cached = await readBoardCache(c.env, c.executionCtx, key);
+  const body = cached?.body ?? JSON.stringify({ counts: await gameTagCounts(c.env.DB, adult, rating, proof.excludedCardIds) });
+  if (!cached && (proof.scheduled || proof.excludedCardIds.length)) await confirmAggregateRevision(c.env.DB, moderation.revision);
+  if (proof.expiresAt <= Date.now()) throw new AggregateProofExpired();
+  if (!cached) writeBoardCache(c.env, c.executionCtx, key, body, { ttlSeconds: 600 });
+  return publicBoardResponse(body, adult, cached?.layer ?? "origin", "game-tags");
 }));
 
 /** 平台預設分類與玩法固定目錄（四組＋五語顯示名）：公開上架至少需命中其中一項的顯示名。 */
@@ -1376,13 +1399,38 @@ async function cardDetail(c: Context<{ Bindings: Env; Variables: { ev: Pending }
   const secret = c.env.SHORTCUT_SECRET;
   const shortcutKey = allowNsfw && secret ? await signShortcutKey(secret, row.id) : undefined;
   const card = toCard(row, lang(c), true);
+  const promoImages = card.isGame && !card.coverSensitive && access?.access === 'public'
+    ? await publishedPromoImages(c.env.DB, Number(row.id), row.approved_version_id) : [];
+  const gameDetail = card.isGame && access?.access === 'public' ? await (async () => {
+    const [viewer, adult] = await Promise.all([scoreViewer(c), viewerAllowsNsfw(c, { card: true })]);
+    const gameVote = await gameVoteEligibility(c.env, row, viewer.memberId, bearerOf(c)).catch(error => {
+      if (error instanceof HttpError && error.status === 503) return undefined;
+      throw error;
+    });
+    const [gameTagVotes, usedComponents] = await Promise.all([cardGameTagVotes(c.env.DB, row, viewer.memberId, adult),
+      usedGameComponents(c.env.DB, row.approved_version_id, lang(c), adult)]);
+    return { gameTagVotes, usedComponents, ...(gameVote ? { gameVote } : {}) };
+  })() : {};
   // 打賞連結只在單卡頁給（卡片頁的作者區塊用）；榜單一頁幾十張卡，用不到也不該多帶
   // 拿著連結才打得開：unlisted，或已從探索拿掉（delisted）但連結照樣能玩
   const audience = access?.access==='unlisted'||(access?.managed&&!access.indexable) ? 'link' : 'public';
-  return c.json({ ...forClient(card), ...(access&&(access.managed||access.access==='unlisted')?{canInteract:true,listed:access.indexable,...(access.access==='unlisted'?{status:'unlisted'}:{})}:{}), author: { ...card.author, tips: readTipLinks(row.author_tip_links) }, ...(shortcutKey ? { shortcutKey } : {}), ...shareFields(c,audience) }, 200, allowNsfw||access?.managed ? { "Cache-Control": "private, no-store" } : {});
+  return c.json({ ...forClient(card), ...gameDetail, ...(promoImages.length ? { promoImages } : {}), ...(access&&(access.managed||access.access==='unlisted')?{canInteract:true,listed:access.indexable,...(access.access==='unlisted'?{status:'unlisted'}:{})}:{}), author: { ...card.author, tips: readTipLinks(row.author_tip_links) }, ...(shortcutKey ? { shortcutKey } : {}), ...shareFields(c,audience) }, 200, card.isGame||allowNsfw||access?.managed ? { "Cache-Control": "private, no-store" } : {});
 }
 
 app.get("/v1/cards/:id", c => cardDetail(c, c.req.param("id"), c.req.query("view") !== "0"));
+
+for (const method of ["put", "delete"] as const) app[method]("/v1/cards/:id/game-tags/:tagId", async c => {
+  c.header("Cache-Control", "private, no-store");
+  const member = await requireMember(c);
+  const card = await getCard(c.env.DB, c.req.param("id"), providerOf(c));
+  if (!card || card.status !== "approved" || card.is_game !== 1 || card.board_hidden) throw new HttpError(404, "card_not_found");
+  const access = await checkedCardAccess(c, card);
+  if (access.access !== "public" || !access.reachable) throw new HttpError(404, "card_not_found");
+  await assertRegionCard(c, card);
+  const adult = await viewerAllowsNsfw(c, { card: true });
+  if (isAdult(card) && !adult) throw new HttpError(403, "adult_content");
+  return c.json(await saveGameVote(c.env, card, member, bearerOf(c)!, c.req.param("tagId"), adult, method === "delete"));
+});
 
 app.post("/v1/short-links", bodyLimit({ maxSize: 1024 }), c => {
   return issueShortLink(c, async id => {
@@ -3130,6 +3178,11 @@ app.get("/v1/review/:id/detail", async (c) => {
     if(s.review_length_total===null&&s.status==='pending')await recordReviewLengthStatement(c.env.DB,s.id,length.total).run();
     if(s.review_worldbook_entries===null&&s.status==='pending')await recordReviewCountsStatement(c.env.DB,s.id,reviewCounts(detail)).run();
   }
+  if (s.status === 'pending' || retainUntil) {
+    const images = await c.env.DB.prepare(`SELECT g.promo_images FROM hosting_versions v
+      JOIN card_game_reviews g ON g.version_id=v.version_id WHERE v.submission_id=?`).bind(s.id).first<string>("promo_images");
+    if (images && images !== "[]") detail.promoImages = JSON.parse(images);
+  }
   // 作者另外從卡片登記列給（reviewAuthor），審核單種類都一樣；快照裡的不用
   delete detail.authorNumId;
   const ratingCard = s.status === "pending" && !stampedByMe && s.claimed_by === member.id &&
@@ -3975,6 +4028,16 @@ export default {
       if (minute%10===7 && cronEnv.HOSTING_SERVICE_KEY) {
         run(syncCardQualityPlay(cronEnv).catch(() => { console.warn('Card quality snapshot unavailable'); }));
       }
+      const refreshedGameVoters = refreshGameVoterStatuses(cronEnv, event.scheduledTime);
+      if (minute % 10 === 7) {
+        const started = Date.now();
+        run(refreshedGameVoters.then(() => refreshGameTagFilters(cronEnv.DB)).then(count => {
+          emit(cronEnv, ctx, { event: "game_tag_projection", outcome: "ok", resultCount: count, durationMs: Date.now()-started });
+        }).catch(() => {
+          emit(cronEnv, ctx, { event: "game_tag_projection", outcome: "error", durationMs: Date.now()-started });
+        }));
+        run(cronEnv.DB.prepare(`DELETE FROM game_source_previews WHERE hour<?`).bind(Math.floor(started / 3_600_000)-1).run());
+      } else run(refreshedGameVoters.catch(() => { emit(cronEnv, ctx, { event: "game_tag_projection", outcome: "status_unavailable" }); }));
       run(refreshAchievementBoards(cronEnv,event.scheduledTime).catch(()=>{console.warn('Achievement board refresh unavailable');}));
       const phase=minute%3;
       const work=phase===0?rankMaintenance(cronEnv,event.scheduledTime):phase===1?rankPaymentMaintenance(cronEnv,event.scheduledTime):badgeStatsMaintenance(cronEnv,event.scheduledTime);

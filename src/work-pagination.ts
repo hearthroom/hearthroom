@@ -4,6 +4,7 @@ import {hostingKey} from './hosting';
 import {type Env,HttpError} from './types';
 import {filterPublicRows,WORK_READ_BUDGET,type VisibilityReadSurface} from './work-read';
 import { DEFAULT_PROVIDER } from './providers';
+import { boardGameTags } from './game-votes';
 
 
 type Position={raw:number;trail:number[];randomSeed?:number};
@@ -107,7 +108,7 @@ export async function publicCandidatePage(env:Env,candidates:PublicCandidates,po
  if(hasNext&&nextRaw!==opts.offset+opts.limit&&!nextCursor)throw new HttpError(503,'visibility_provider_unavailable');
  const previousCursor=position.trail.length?await encode(env,{...common,raw:position.trail.at(-1)!,rank:Math.max(0,opts.offset-opts.limit),trail:position.trail.slice(0,-1)}):undefined;
  const presented=await decorateCardRows(env.DB,rows);
- const social=await listCardSocial(env,presented,opts);
- return {items:presented.map(r=>toDiscoveryCard(r,opts.lang,true,social?.[String(r.id)])),total:managed||candidates.filtered&&hasNext?null:candidates.total,hasNext,limit:opts.limit,offset:opts.offset,...(batch.partial?{partial:true}:{}),...(nextCursor?{nextCursor}:{}),...(previousCursor?{previousCursor}:{})};
+ const [social,gameTags]=await Promise.all([listCardSocial(env,presented,opts),source.gameOnly?boardGameTags(env.DB,presented,opts.allowNsfw):undefined]);
+ return {items:presented.map(r=>({...toDiscoveryCard(r,opts.lang,true,social?.[String(r.id)]),...(gameTags?{gameTags:gameTags.get(String(r.id))??[]}:{})})),total:managed||candidates.filtered&&hasNext?null:candidates.total,hasNext,limit:opts.limit,offset:opts.offset,...(batch.partial?{partial:true}:{}),...(nextCursor?{nextCursor}:{}),...(previousCursor?{previousCursor}:{})};
 }
 

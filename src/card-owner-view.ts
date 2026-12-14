@@ -6,6 +6,11 @@ import {upstream} from './upstream';
 import type {Env} from './types';
 import { DEFAULT_PROVIDER } from './providers';
 
+function ownerGamePreview(role: Awaited<ReturnType<typeof hostGateway.read>>) {
+  const images = role.gameProjection?.promoImages;
+  return images?.length ? { promoImages: images } : {};
+}
+
 export async function readOwnCardView(env:Env,id:string,row:CardRow|null,language:string,bearer:string|undefined,provider:ProviderId) {
   if (!bearer) return null;
   const me = await upstream.fetchMe(env, bearer, provider).catch(() => null);
@@ -17,7 +22,7 @@ export async function readOwnCardView(env:Env,id:string,row:CardRow|null,languag
         await workPolicyGateway.owner(env,provider,row.source_role_id,bearer);
         const role=await hostGateway.read(env,bearer,row.source_role_id,provider);
         if(role.roleId!==row.source_role_id||role.authorNumId!==me.accountNumId)return null;
-        return {...previewCard(role,language,provider,row.num??Number(row.id)),talkNum:sourceViewTalkCount(row,role.talkNum),status:row.status,canInteract:false,listed:false};
+        return {...previewCard(role,language,provider,row.num??Number(row.id)),...ownerGamePreview(role),talkNum:sourceViewTalkCount(row,role.talkNum),status:row.status,canInteract:false,listed:false};
       }catch{return null;}
     }
     return {...toCard(row,language),status:row.status};
@@ -26,6 +31,6 @@ export async function readOwnCardView(env:Env,id:string,row:CardRow|null,languag
   if (CARD_NUMBER.test(id)) return null;
   const role = await (provider===DEFAULT_PROVIDER?hostGateway.read(env,bearer,id):upstream.fetchRole(env,id,provider)).catch(() => null);
   if (!role || role.authorNumId !== me.accountNumId) return null;
-  return previewCard(role, language, provider, await ensureCardNumber(env.DB,provider,role.roleId));
+  return { ...previewCard(role, language, provider, await ensureCardNumber(env.DB,provider,role.roleId)), ...ownerGamePreview(role) };
 }
 

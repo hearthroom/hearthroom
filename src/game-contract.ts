@@ -1,5 +1,6 @@
 import { parse } from "semver";
 import { RATINGS, type Rating } from "../shared/content-rating";
+import { isGameTagId } from "../shared/game-tag-catalog";
 import { encodeGitPath, githubCommit, githubSource, SHA256 } from "./game-github";
 
 const ENGINES = ["phaser", "three", "dom", "none"] as const;
@@ -93,11 +94,53 @@ export function isComponentManifest(value: unknown): value is ComponentManifest 
     Number.isInteger(value.saveVersion) && (value.saveVersion as number) >= 1 && path(value.agentGuide);
 }
 
+export interface ComponentIndexEntry {
+  id: string;
+  version: string;
+  kind: ComponentManifest["kind"];
+  engine: Engine;
+  rating: Rating;
+  title: Localized;
+  summary: Localized;
+  license: string;
+  dir: string;
+}
+
+export function projectComponentIndex(value: unknown, manifest: SourceManifest): ComponentIndexEntry[] | null {
+  if (!propertyObject(value) || !fields(value, ["protocol", "components"]) || value.protocol !== 1 ||
+      !Array.isArray(value.components) || value.components.length > 200) return null;
+  const ids = new Set<string>();
+  const directories = new Set(manifest.components);
+  for (const item of value.components) {
+    if (!propertyObject(item) || !fields(item, ["id", "version", "kind", "engine", "rating", "title", "summary", "license", "dir"]) ||
+        !declared(item.id, COMPONENT_ID) || !item.id.startsWith(`${manifest.name}/`) || ids.has(item.id) ||
+        !declared(item.version, RELEASE) || parse(item.version)?.raw !== item.version ||
+        !isComponentKind(item.kind) || !isGameEngine(item.engine) || !RATINGS.includes(item.rating as Rating) ||
+        !translation(item.title) || !translation(item.summary) || !text(item.license) || !text(item.dir) || !directories.delete(item.dir)) return null;
+    ids.add(item.id);
+  }
+  return value.components as ComponentIndexEntry[];
+}
+
 type Declaration = { id: string; version: string; source: string; commit: string; manifestSha256: string };
 export interface GameRoleProjection {
   eligible?: boolean;
   engine?: Engine;
   components: Declaration[];
+  promoImages?: string[];
+  gameTags?: number[];
+}
+
+function isPromoImageUrl(value: unknown): value is string {
+  if (typeof value !== "string" || !/^https:\/\//i.test(value)) return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" && !url.username && !url.password;
+  } catch { return false; }
+}
+
+export function projectPromoImages(raw: unknown): string[] {
+  return list(raw, isPromoImageUrl, 8) ? raw : [];
 }
 
 export function projectGameRole(raw: Record<string, unknown>): GameRoleProjection | undefined {
@@ -115,5 +158,8 @@ export function projectGameRole(raw: Record<string, unknown>): GameRoleProjectio
     }
   }
   return { eligible: typeof raw.isGame === "boolean" ? raw.isGame : undefined,
-    engine: isGameEngine(raw.engine) ? raw.engine : undefined, components: [...components.values()] };
+    engine: isGameEngine(raw.engine) ? raw.engine : undefined, components: [...components.values()],
+    ...(raw.promoImages !== undefined ? { promoImages: projectPromoImages(raw.promoImages) } : {}),
+    ...(raw.gameTags !== undefined ? { gameTags: list(raw.gameTags, isGameTagId, 20) ? raw.gameTags : [] } : {}),
+  };
 }

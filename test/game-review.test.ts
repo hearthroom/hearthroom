@@ -8,6 +8,15 @@ import { frozenFixtureRoles } from "./hosted-fixture";
 
 afterEach(() => restoreUpstream());
 
+it("keeps ordered promo images and valid Steam IDs in the author projection only", () => {
+  const promoImages = ["https://media.example/second.webp", "https://media.example/first.png"];
+  const source = { isGame: true, engine: "phaser", promoImages, gameTags: [492, 19] };
+  expect(projectRole(source, true).gameProjection).toMatchObject({ promoImages, gameTags: [492, 19] });
+  expect(projectRole(source).gameProjection).toBeUndefined();
+  expect(projectRole({ ...source, promoImages: [...promoImages, "javascript:alert(1)"], gameTags: [492, -1] }, true)
+    .gameProjection).toMatchObject({ promoImages: [], gameTags: [] });
+});
+
 it("retains every schema-valid component declaration from the authenticated sealed version", () => {
   const commit = "a".repeat(40), manifestSha256 = "b".repeat(64);
   const components = Array.from({ length: 205 }, (_, index) => ({
