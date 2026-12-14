@@ -11,7 +11,7 @@ import { communityRequest } from "@/lib/community";
 import { confirmDialog } from "@/lib/confirm";
 import { reportCardName } from "@/lib/card-reports";
 import { dateTime } from "@/lib/format";
-import { REPORT_QUEUE_API, reportErrorKey, type ReportDetail } from "@/lib/card-reports";
+import { REPORT_QUEUE_API, reportQueueQuery, reportErrorKey, type ReportDetail } from "@/lib/card-reports";
 import type { CardReportResult } from "../../../shared/card-reports";
 
 const props = defineProps<{ cardId: string; groupId?: string; loadingAction?: boolean; actionState?: unknown; reset?:number }>();
@@ -57,7 +57,7 @@ watch(busy,value=>emit("busy",value),{flush:"sync"});
 const readonly = computed(() => !!detail.value && (!!detail.value.closedAt || detail.value.formerHandler || (detail.value.assigned && !detail.value.mine)));
 const returnTo = computed(() => ({
   path: lp("/review/card-reports"),
-  query: { q:route.query.reportQ, tab: route.query.reportTab, reason: route.query.reportReason, sort: route.query.reportSort, offset: route.query.reportOffset },
+  query: reportQueueQuery(route.query),
 }));
 const path = computed(() => props.groupId ? `${REPORT_QUEUE_API}/${encodeURIComponent(props.groupId)}` : `${REPORT_QUEUE_API}/by-card/${encodeURIComponent(props.cardId)}`);
 const actionList = computed(() => detail.value?.actions ?? []);

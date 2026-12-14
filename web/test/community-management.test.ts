@@ -49,6 +49,7 @@ it('keeps card review, reports, cases, works, comments, share campaign, members,
   const shell = host.querySelector('.community-management');
   for (const [index, path] of ['/review', '/review/card-reports', '/review/cases', '/review/cards', '/review/comments', '/review/campaign', '/review/members', '/review/history', '/review/settings'].entries()) {
     await router.push(path); await nextTick();
+    if (['reports','cases','cards','history'].includes(String(router.currentRoute.value.meta.managementTab))) expect(router.currentRoute.value.meta.petQuiet).toBe(true);
     expect(host.querySelector('.community-management')).toBe(shell);
     expect(host.querySelectorAll('h1')).toHaveLength(1);
     expect(links().filter(a => a.getAttribute('aria-current') === 'page')).toEqual([links()[index]]);

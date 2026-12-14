@@ -14,6 +14,7 @@ import { useI18n } from 'vue-i18n';
 import { useSession } from '@/lib/session';
 import { useReviewer } from '@/lib/review';
 import { ApiError, setCardFeatured } from '@/lib/api';
+import { reportQueueQuery } from '@/lib/card-reports';
 import { currentProvider } from '@/lib/provider';
 import { confirmDialog, settleConfirm } from '@/lib/confirm';
 import { moderationRequest, type ModerationCase, type ManagedCard, type CardHistory } from '@/lib/moderation';
@@ -347,13 +348,14 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
   </details>
    <span v-if="featuredQuota" data-featured-entry class="subtle">{{t('card.featureQuota',{used:featuredQuota.featuredUsed,quota:featuredQuota.featuredQuota})}}</span>
   </div>
+  <RouterLink v-if="reportGroup&&!dialogOpen" class="link" :to="{path:lp('/review/card-reports'),query:reportQueueQuery(route.query)}">{{t('cardReports.backQueue')}}</RouterLink>
   <ModerationSearch ref="searchBox" :tab="tab" :q="q" :tags="tags" :loading="loading||locked" :range="range" @apply="filter"/>
   <p v-if="error&&!dialogOpen" class="notice notice--error" role="alert">{{error}} <button class="btn btn--sm" @click="load()">{{t('moderation.grid.reload')}}</button></p>
   <section v-else class="work-list" :aria-busy="loading">
    <template v-if="loading"><template v-if="skeleton"><div v-for="n in 18" :key="n" class="ghost work-ghost"/></template></template>
    <template v-else-if="tab==='cards'">
     <ModerationTile v-for="card in cards" :key="card.id" :number="card.cardNumber" :name="card.name" :url="card.coverUrl" :sensitive="card.coverSensitive"
-     :draft="!!drafts.get('card:'+card.id)" :status="t(card.publicBlocked?'moderation.blocked':card.boardHidden?'moderation.unlisted':'moderation.listed')"
+     :draft="!!drafts.get(reportGroup?'rep:'+reportGroup:'card:'+card.id)" :status="t(card.publicBlocked?'moderation.blocked':card.boardHidden?'moderation.unlisted':'moderation.listed')"
      @click="selectCard(card,true,$event.currentTarget)">
      <span v-if="card.boardHidden" class="chip warning">{{t('moderation.grid.chipDelisted')}}</span>
      <span v-if="card.publicBlocked" class="chip danger">{{t('moderation.grid.chipSuspended')}}</span>
