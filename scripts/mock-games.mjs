@@ -129,6 +129,15 @@ const OTHER = {
       { id: "pixel-kit/adult-pack", version: "0.1.0", kind: "asset-pack", engine: "none", rating: "R", title: "成人素材包", summary: "限制級素材。", license: "MIT", dir: "components/adult" },
     ] },
 };
+function otherSource(key) {
+  const source = OTHER[key];
+  if (key !== "alice/pixel-kit" || scenario !== "changed") return source;
+  const name = "pixel-kit-next";
+  return { ...source, name, components: source.components.map(component => ({
+    ...component, id: component.id.replace(/^pixel-kit\//, name + "/"),
+  })) };
+}
+
 function seedSources() {
   sources = [
     { owner: "alice", repo: "pixel-kit", name: "pixel-kit", title: "Alice 的像素工具箱", contact: "https://github.com/alice/pixel-kit/issues", addedAt: now - DAY, status: "ok" },
@@ -249,11 +258,6 @@ http.createServer(async (req, res) => {
   }
   if (path.startsWith("/v1/me/component-sources") && !signedIn) return send(res, 401, { error: "unauthorized" });
   if (m === "GET" && path === "/v1/me/component-sources") return send(res, 200, { items: sources, max: 20 });
-  // 情境 changed：已加入的源在上游改了代號，讀它的源頁、目錄、組件詳情回 409（Worker 第二輪）
-  if (m === "GET" && scenario === "changed" && /^\/v1\/me\/component-sources\/[^/]+\/[^/]+/.test(path)) {
-    const [, , , , owner, repo] = path.split("/");
-    if (sources.some((s) => s.owner === owner && s.repo === repo)) return send(res, 409, { error: "source_changed" });
-  }
   if (m === "POST" && path === "/v1/me/component-sources") {
     const text = String(body.repo ?? "").trim();
     const hit = /^(?:github:|https:\/\/github\.com\/|.*\/sources\/gh\/)([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)\/?$/.exec(text);
@@ -264,7 +268,7 @@ http.createServer(async (req, res) => {
     const existing = sources.find((s) => s.owner === owner && s.repo === repo);
     if (existing) return send(res, 200, { item: existing });
     if (sources.length >= 20) return send(res, 409, { error: "source_limit" });
-    const known = OTHER[`${owner}/${repo}`];
+    const known = otherSource(`${owner}/${repo}`);
     const name = known?.name ?? repo.toLowerCase().replace(/[^a-z0-9-]/g, "-").slice(0, 32);
     if (sources.some((s) => s.name === name)) return send(res, 409, { error: "source_duplicate" });
     const item = { owner, repo, name, title: known?.title ?? `${owner}/${repo}`, contact: known?.contact, addedAt: Date.now(), status: "ok" };
@@ -278,11 +282,15 @@ http.createServer(async (req, res) => {
   if (m === "GET" && (mm = path.match(/^\/v1\/me\/component-sources\/([^/]+)\/([^/]+)(\/components(?:\/([^/]+))?)?$/))) {
     const [owner, repo, list, name] = [mm[1], mm[2], mm[3], mm[4]];
     const key = `${owner}/${repo}`;
-    const added = sources.some((s) => s.owner === owner && s.repo === repo);
+    const selected = sources.find((source) => source.owner === owner && source.repo === repo);
+    const added = Boolean(selected);
+    if (scenario === "changed" && key === "alice/pixel-kit" && selected?.name === "pixel-kit") {
+      return send(res, 409, { error: "source_changed" });
+    }
     if (key === "x/banned" || repo === "blocked") return send(res, 403, { error: "source_blocked" });
     if (repo === "rate") return send(res, 503, { error: "github_rate_limited" });
     if (!added && scenario === "preview") return send(res, 429, { error: "preview_limit" });
-    const known = OTHER[key] ?? (key === "bob/fx-lab" ? { name: "fx-lab", title: "FX Lab", readme: null, components: [OTHER["alice/pixel-kit"].components[0]] } : null);
+    const known = otherSource(key) ?? (key === "bob/fx-lab" ? { name: "fx-lab", title: "FX Lab", readme: null, components: [OTHER["alice/pixel-kit"].components[0]] } : null);
     if (!known) return send(res, 404, { error: "source_missing" });
     const comps = known.components.filter((c) => adult || c.rating !== "R");
     if (list && name) {
