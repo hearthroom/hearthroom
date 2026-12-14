@@ -76,7 +76,7 @@ onBeforeUnmount(() => opener?.focus());
       <section ref="box" class="modal gpick-modal panel" role="dialog" aria-modal="true" aria-labelledby="gpick-title"
         @keydown.esc.prevent.stop="emit('close')" @keydown.tab="wrapTab($event, box)">
         <h2 id="gpick-title" class="modal__title">{{ $t(title) }}</h2>
-        <input ref="search" v-model="query" class="input" type="search" autocomplete="off" :placeholder="$t('games.genre.search')" :aria-label="$t('games.genre.search')">
+        <input ref="search" v-model="query" class="input" type="search" autocomplete="off" :placeholder="$t('games.genre.search')" :aria-label="$t('games.genre.search')" />
         <p v-if="hint" class="gpick-hint" :role="blocked ? 'note' : undefined">{{ $t(hint, { n: limit }) }}</p>
         <div class="gpick-body">
           <h3 v-if="!query.trim()" class="gpick-h">{{ $t("games.genre.popular") }}</h3>

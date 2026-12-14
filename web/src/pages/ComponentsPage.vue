@@ -142,7 +142,7 @@ async function remove(source: OtherSource) {
     navigate({ src: "other" });
     if (srcSel.value === "other") void load();
   } catch {
-    await confirmDialog({ message: t("games.src.err.title"), single: true });
+    await confirmDialog({ message: t("games.src.removeFail"), single: true });
   }
 }
 
@@ -174,7 +174,7 @@ const platformPanel = computed(() => srcSel.value === "official" || srcSel.value
     <p class="sr-only" role="status">{{ announce }}</p>
 
     <section v-if="emptyAll" class="comps-empty panel">
-      <img class="comps-empty__img" src="/mascot/chuchu-sleep.webp" alt="" width="120" height="120">
+      <img class="comps-empty__img" src="/mascot/chuchu-sleep.webp" alt="" width="120" height="120" />
       <h2 class="comps-empty__title">{{ $t("games.comp.emptyAll.title") }}</h2>
       <p class="comps-empty__body">{{ $t("games.comp.emptyAll.body") }}</p>
       <div class="comps-empty__act"><RouterLink class="btn btn--primary btn--lg" :to="lp(GAMES_PATH)">{{ $t("games.comp.emptyAll.cta") }}</RouterLink></div>

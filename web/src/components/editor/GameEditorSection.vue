@@ -93,7 +93,7 @@ const RIGHT = "M5 12h14m-5-5 5 5-5 5";
       <ul v-else class="ptgrid">
         <li v-for="(src, i) in images" :key="src" class="pt" :class="{ 'pt--bad': badImage?.src === src }">
           <div class="pt__img">
-            <img :src="src" alt="" loading="lazy" decoding="async">
+            <img :src="src" alt="" loading="lazy" decoding="async" />
             <span class="pt__n">{{ i + 1 }}</span>
           </div>
           <div class="pt__bar">

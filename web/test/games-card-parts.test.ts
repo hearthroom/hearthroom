@@ -1,0 +1,160 @@
+/**
+ * 遊戲專區（任務 2026-12-14-game-zone-frontend）卡片頁與編輯頁的零件：
+ * 卡片磚標籤列的取捨、宣傳圖輪播與全頁檢視、遊戲類型的顯示門檻、編輯頁的類型與宣傳圖排序，
+ * 以及 games.* 文案五語齊全（i18n-check 只報覆蓋率不擋，這裡擋新專區漏翻）。
+ */
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { createApp, nextTick, type App, type Component } from "vue";
+import { createPinia } from "pinia";
+import { createMemoryHistory, createRouter } from "vue-router";
+import zhHant from "../src/locales/zh-Hant.json";
+import zhHans from "../src/locales/zh-Hans.json";
+import en from "../src/locales/en.json";
+import ja from "../src/locales/ja.json";
+import ko from "../src/locales/ko.json";
+import { i18n, applyLocale } from "../src/lib/i18n";
+import { loadGameTags } from "../src/lib/game-tags";
+import { fitTagRow } from "../src/lib/tag-row-fit";
+
+vi.mock("../src/lib/oauth", () => ({ restorePersisted: () => null, refresh: async () => null, persist: () => {}, revokeSession: async () => {}, beginLogin: async () => {} }));
+vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "card", setSurface: () => {} }));
+
+import GameMedia from "../src/components/GameMedia.vue";
+import GameGenres from "../src/components/GameGenres.vue";
+import GameEditorSection from "../src/components/editor/GameEditorSection.vue";
+
+let app: App | null = null, el: HTMLElement | null = null;
+afterEach(() => { app?.unmount(); el?.remove(); app = null; el = null; document.body.innerHTML = ""; });
+async function mount(comp: Component, props: Record<string, unknown>) {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:p(.*)*", component: { template: "<div />" } }] });
+  el = document.createElement("div"); document.body.append(el);
+  app = createApp(comp, props).use(createPinia()).use(router).use(i18n);
+  app.mount(el); await nextTick(); await nextTick();
+  return el;
+}
+beforeAll(async () => { await applyLocale("zh-Hant"); await loadGameTags(); });
+
+describe("tag row fit", () => {
+  const plus = () => 30;
+  it("keeps every tag when they fit, with no +N", () => {
+    expect(fitTagRow([40, 40, 40], 200, 4, 0, plus)).toEqual({ shown: 3, hidden: 0, shrinkFirst: false });
+  });
+  it("drops whole tags from the end into +N, counting the room +N itself takes", () => {
+    // 3 顆 128 放不下 120；2 顆 + gap + 「+1」= 40+4+40+4+30 = 118
+    expect(fitTagRow([40, 40, 40], 120, 4, 0, plus)).toEqual({ shown: 2, hidden: 1, shrinkFirst: false });
+  });
+  it("adds tags already outside the candidates to +N", () => {
+    expect(fitTagRow([40], 200, 4, 3, plus)).toEqual({ shown: 1, hidden: 3, shrinkFirst: false });
+  });
+  it("shrinks the last ordinary tag with an ellipsis instead of hiding it", () => {
+    expect(fitTagRow([200, 40], 100, 4, 0, plus)).toEqual({ shown: 1, hidden: 1, shrinkFirst: true });
+  });
+  it("never shrinks a pinned game mark", () => {
+    expect(fitTagRow([200, 40], 100, 4, 0, plus, true).shrinkFirst).toBe(false);
+  });
+});
+
+describe("promo media", () => {
+  const images = ["/a.png", "/b.png", "/c.png"];
+  it("shows count, arrows and one thumb per image, the first marked current", async () => {
+    const root = await mount(GameMedia, { images });
+    expect(root.querySelector(".media__count")?.textContent?.trim()).toBe("1 / 3");
+    expect(root.querySelectorAll(".media__arrow")).toHaveLength(2);
+    const thumbs = [...root.querySelectorAll(".media__thumb")];
+    expect(thumbs.map((t) => t.getAttribute("aria-current"))).toEqual(["true", "false", "false"]);
+  });
+  it("a single image has no count, arrows or thumbs", async () => {
+    const root = await mount(GameMedia, { images: ["/only.png"] });
+    expect(root.querySelector(".media__count")).toBeNull();
+    expect(root.querySelector(".media__arrow")).toBeNull();
+    expect(root.querySelector(".media__thumbs")).toBeNull();
+  });
+  it("opens the viewer on the clicked image, steps with arrow keys, and returns focus on Escape", async () => {
+    const root = await mount(GameMedia, { images });
+    const second = root.querySelectorAll<HTMLButtonElement>(".media__item")[1];
+    second.focus(); second.click(); await nextTick(); await nextTick();
+    const lb = document.querySelector<HTMLElement>(".lb")!;
+    expect(lb.getAttribute("aria-modal")).toBe("true");
+    expect(document.activeElement?.classList.contains("lb__close")).toBe(true);
+    expect(lb.querySelector<HTMLImageElement>(".lb__img")!.getAttribute("src")).toBe("/b.png");
+    lb.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); await nextTick();
+    expect(lb.querySelector<HTMLImageElement>(".lb__img")!.getAttribute("src")).toBe("/c.png");
+    lb.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); await nextTick();
+    expect(lb.querySelector<HTMLImageElement>(".lb__img")!.getAttribute("src")).toBe("/a.png");
+    lb.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await nextTick();
+    expect(document.querySelector(".lb")).toBeNull();
+    expect(document.activeElement).toBe(second);
+  });
+});
+
+describe("game genres on the card page", () => {
+  it("shows author picks and tags with 3+ votes, most votes first, at most 5, own votes marked", async () => {
+    const votes = [
+      { id: 19, votes: 12, author: true, mine: false },
+      { id: 492, votes: 2, author: false, mine: true },   // 未達門檻、不是作者選的：不出現在卡片頁
+      { id: 1625, votes: 1, author: true, mine: false },  // 作者選的：票少也出現
+      { id: 3959, votes: 7, author: false, mine: true },
+      { id: 21, votes: 6, author: false, mine: false },
+      { id: 122, votes: 5, author: false, mine: false },
+      { id: 597, votes: 4, author: false, mine: false },
+    ];
+    const root = await mount(GameGenres, { cardId: "701", votes, state: { canVote: true, limit: 5 }, adult: false });
+    const chips = [...root.querySelectorAll<HTMLAnchorElement>(".genres__chip")];
+    expect(chips).toHaveLength(5);
+    expect(chips[0].textContent?.trim()).toBe("動作");
+    expect(chips.map((c) => c.getAttribute("href"))).not.toContain("/games?gtag=492");
+    expect(chips.filter((c) => c.classList.contains("genres__chip--mine")).map((c) => c.getAttribute("href"))).toEqual(["/games?gtag=3959"]);
+  });
+  it("hides adult tags unless adult content is visible", async () => {
+    const catalog = await loadGameTags();
+    const adultId = catalog.tags.find((t) => t.adult)!.id;
+    const votes = [{ id: adultId, votes: 9, author: true, mine: false }];
+    expect((await mount(GameGenres, { cardId: "701", votes, state: null, adult: false })).querySelectorAll(".genres__chip")).toHaveLength(0);
+    app?.unmount(); el?.remove();
+    expect((await mount(GameGenres, { cardId: "701", votes, state: null, adult: true })).querySelectorAll(".genres__chip")).toHaveLength(1);
+  });
+});
+
+describe("editor game section", () => {
+  const base = { tags: [19, 492], images: ["/a.png", "/b.png", "/c.png"], adult: false, tagsAlert: false, badImage: null };
+  it("moves an image one step and disables the outward button at each end", async () => {
+    const moved: string[][] = [];
+    const root = await mount(GameEditorSection, { ...base, "onUpdate:images": (v: string[]) => moved.push(v) });
+    expect(root.querySelector<HTMLButtonElement>('[data-promo-move="0:-1"]')!.disabled).toBe(true);
+    expect(root.querySelector<HTMLButtonElement>('[data-promo-move="2:1"]')!.disabled).toBe(true);
+    root.querySelector<HTMLButtonElement>('[data-promo-move="0:1"]')!.click();
+    expect(moved).toEqual([["/b.png", "/a.png", "/c.png"]]);
+  });
+  it("removes a genre from its chip and marks the empty list when the save was refused", async () => {
+    const sent: number[][] = [];
+    const root = await mount(GameEditorSection, { ...base, "onUpdate:tags": (v: number[]) => sent.push(v) });
+    root.querySelector<HTMLButtonElement>(".game-edit__chip")!.click();
+    expect(sent).toEqual([[492]]);
+    app?.unmount(); el?.remove();
+    const empty = await mount(GameEditorSection, { ...base, tags: [], tagsAlert: true });
+    expect(empty.querySelector("#game-genre-err")?.textContent).toBe("至少選一個遊戲類型");
+    expect(empty.querySelector("[data-game-genres] button.btn")!.getAttribute("aria-describedby")).toBe("game-genre-err");
+  });
+  it("marks the refused image by its address, wherever it now sits", async () => {
+    const root = await mount(GameEditorSection, { ...base, images: ["/c.png", "/a.png", "/b.png"], badImage: { src: "/b.png", message: "第 3 張宣傳圖不是 PNG、JPEG 或 WebP" } });
+    const tiles = [...root.querySelectorAll(".pt")];
+    expect(tiles.map((t) => t.classList.contains("pt--bad"))).toEqual([false, false, true]);
+    expect(tiles[2].querySelector(".pt__err")?.textContent).toContain("WebP");
+  });
+  it("points to the card folder or CLI when there are no promo images", async () => {
+    const root = await mount(GameEditorSection, { ...base, images: [] });
+    expect(root.querySelector(".ptgrid")).toBeNull();
+    expect(root.querySelector("[data-game-promo] .notice")?.textContent).toContain("CLI");
+  });
+});
+
+describe("games copy", () => {
+  it("every games.* key exists in all five languages", () => {
+    const base = zhHant as Record<string, string>;
+    const keys = Object.keys(base).filter((k) => k.startsWith("games.") || k.startsWith("error.validateReject.promoImage"));
+    expect(keys.length).toBeGreaterThan(100);
+    for (const [code, other] of Object.entries({ zhHans, en, ja, ko }) as [string, Record<string, string>][]) {
+      expect(keys.filter((k) => !other[k]?.trim()), code).toEqual([]);
+    }
+  });
+});

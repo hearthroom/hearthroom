@@ -76,7 +76,7 @@ async function toggle(id: number) {
     </ul>
     <span v-else-if="catalog" class="genres__none">{{ $t("games.genre.empty") }}</span>
     <button type="button" class="btn btn--ghost btn--sm" aria-haspopup="dialog" @click="open = true">{{ $t("games.genre.edit") }}</button>
-    <p v-if="failed" class="genres__err" role="alert">{{ $t("home.appendError") }}</p>
+    <p v-if="failed" class="genres__err" role="alert">{{ $t("games.genre.voteFail") }}</p>
     <GameTagPicker
       v-if="open"
       mode="vote"

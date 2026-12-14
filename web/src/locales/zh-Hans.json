@@ -7519,7 +7519,10 @@
   "games.tags.genre.err": "至少选一个游戏类型",
   "games.tags.submitnote": "游戏卡送审前，题材标签与游戏类型都要选。",
   "games.genre.played": "玩过这张卡才能投票",
-  "error.validateReject.promoImageFormat": "第 {index} 张宣传图不是 PNG、JPEG 或 WebP，换成这三种格式之一再保存。",
-  "error.validateReject.promoImageSize": "第 {index} 张宣传图 {sizeMB} MB，超过上限 {maxMB} MB。",
-  "error.validateReject.promoImageNotInLibrary": "第 {index} 张宣传图不在资源库里，先上传到资源库再设置。"
+  "error.validateReject.promoImageFormat": "第 {index} 张宣传图不是 PNG、JPEG 或 WebP，换成其中一种再保存。",
+  "error.validateReject.promoImageSize": "第 {index} 张宣传图有 {sizeMB} MB，超过 {maxMB} MB 的上限，缩小后再保存。",
+  "error.validateReject.promoImageNotInLibrary": "第 {index} 张宣传图不在资源库里，先上传到资源库再设置。",
+  "games.genre.voteFail": "这次投票没有完成，请再试一次。",
+  "games.src.removeFail": "这个源没有移除成功，请再试一次。",
+  "games.comp.loading": "组件加载中"
 }

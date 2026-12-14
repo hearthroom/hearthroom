@@ -56,7 +56,7 @@ const ARROW = "M15 6l-6 6 6 6";
       <div ref="track" class="media__track" tabindex="0" :aria-label="$t('games.card.media.label')" @scroll.passive="onScroll"
         @keydown.left.prevent="go(index - 1)" @keydown.right.prevent="go(index + 1)">
         <button v-for="(src, i) in images" :key="src" type="button" class="media__item" :aria-label="`${$t('games.card.media.open')} ${i + 1} / ${images.length}`" @click="open(i)">
-          <img :src="src" alt="" :loading="i ? 'lazy' : 'eager'" decoding="async">
+          <img :src="src" alt="" :loading="i ? 'lazy' : 'eager'" decoding="async" />
         </button>
       </div>
       <span v-if="images.length > 1" class="media__count" aria-hidden="true">{{ index + 1 }} / {{ images.length }}</span>
@@ -71,7 +71,7 @@ const ARROW = "M15 6l-6 6 6 6";
     </div>
     <div v-if="images.length > 1" class="media__thumbs">
       <button v-for="(src, i) in images" :key="src" type="button" class="media__thumb" :aria-current="i === index" :aria-label="$t('games.card.media.thumb', { i: i + 1 })" @click="go(i)">
-        <img :src="src" alt="" loading="lazy" decoding="async">
+        <img :src="src" alt="" loading="lazy" decoding="async" />
       </button>
     </div>
 
@@ -83,7 +83,7 @@ const ARROW = "M15 6l-6 6 6 6";
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
           </button>
         </div>
-        <img class="lb__img" :src="images[index]" alt="">
+        <img class="lb__img" :src="images[index]" alt="" />
         <div v-if="images.length > 1" class="lb__nav">
           <button type="button" class="lb__btn" :aria-label="$t('games.cp.shots.prev')" @click="index = (index + images.length - 1) % images.length">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="ARROW" /></svg>

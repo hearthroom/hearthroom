@@ -7519,7 +7519,10 @@
   "games.tags.genre.err": "至少選一個遊戲類型",
   "games.tags.submitnote": "遊戲卡送審前，題材標籤與遊戲類型都要選。",
   "games.genre.played": "玩過這張卡才能投票",
-  "error.validateReject.promoImageFormat": "第 {index} 張宣傳圖不是 PNG、JPEG 或 WebP，換成這三種格式之一再儲存。",
-  "error.validateReject.promoImageSize": "第 {index} 張宣傳圖 {sizeMB} MB，超過上限 {maxMB} MB。",
-  "error.validateReject.promoImageNotInLibrary": "第 {index} 張宣傳圖不在資源庫裡，先上傳到資源庫再設定。"
+  "error.validateReject.promoImageFormat": "第 {index} 張宣傳圖不是 PNG、JPEG 或 WebP，換成其中一種再儲存。",
+  "error.validateReject.promoImageSize": "第 {index} 張宣傳圖有 {sizeMB} MB，超過 {maxMB} MB 的上限，縮小後再儲存。",
+  "error.validateReject.promoImageNotInLibrary": "第 {index} 張宣傳圖不在資源庫裡，先上傳到資源庫再設定。",
+  "games.genre.voteFail": "這次投票沒有完成，請再試一次。",
+  "games.src.removeFail": "這個源沒有移除成功，請再試一次。",
+  "games.comp.loading": "組件載入中"
 }

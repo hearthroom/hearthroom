@@ -131,7 +131,7 @@ async function remove() {
     await removeSource(owner.value, repo.value, token);
     await load();
   } catch {
-    addError.value = "games.comp.error.title";
+    addError.value = "games.src.removeFail";
   } finally {
     busy.value = false;
   }

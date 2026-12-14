@@ -7519,7 +7519,10 @@
   "games.tags.genre.err": "게임 장르를 하나 이상 선택하세요",
   "games.tags.submitnote": "게임 카드를 심사에 보내기 전에 소재 태그와 게임 장르를 모두 선택해야 해요.",
   "games.genre.played": "이 카드를 플레이한 사람만 투표할 수 있어요",
-  "error.validateReject.promoImageFormat": "홍보 이미지 {index}이(가) PNG, JPEG, WebP가 아니에요. 이 중 하나로 바꾼 뒤 저장해 주세요.",
-  "error.validateReject.promoImageSize": "홍보 이미지 {index}은(는) {sizeMB}MB로 상한 {maxMB}MB를 넘어요.",
-  "error.validateReject.promoImageNotInLibrary": "홍보 이미지 {index}이(가) 라이브러리에 없어요. 먼저 라이브러리에 올린 뒤 다시 설정해 주세요."
+  "error.validateReject.promoImageFormat": "{index}번째 홍보 이미지의 형식이 PNG, JPEG, WebP가 아니에요. 이 중 하나로 바꾼 뒤 저장해 주세요.",
+  "error.validateReject.promoImageSize": "{index}번째 홍보 이미지가 {sizeMB}MB로 상한 {maxMB}MB를 넘어요. 줄인 뒤 저장해 주세요.",
+  "error.validateReject.promoImageNotInLibrary": "{index}번째 홍보 이미지가 보관함에 없어요. 먼저 보관함에 올린 뒤 다시 설정해 주세요.",
+  "games.genre.voteFail": "투표를 완료하지 못했어요. 다시 해 주세요.",
+  "games.src.removeFail": "이 소스를 제거하지 못했어요. 다시 해 주세요.",
+  "games.comp.loading": "컴포넌트를 불러오고 있어요"
 }

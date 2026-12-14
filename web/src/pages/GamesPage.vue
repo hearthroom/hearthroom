@@ -7,7 +7,7 @@ import GameTagPicker from "@/components/GameTagPicker.vue";
 import { fetchBoard } from "@/lib/api";
 import { adultTagsVisible, viewerAdult } from "@/lib/adult-consent";
 import { selectedTags, toggleTag } from "@/lib/discovery";
-import { COMPONENTS_PATH, fetchGameTagCounts, sourcePagePath } from "@/lib/games";
+import { COMPONENTS_PATH, fetchGameTagCounts } from "@/lib/games";
 import { useGameTags } from "@/lib/game-tags";
 import { contentLang, defaultZone } from "@/lib/i18n";
 import { useLocalePath } from "@/lib/use-locale";
@@ -142,7 +142,8 @@ onBeforeUnmount(() => { generation++; observer?.disconnect(); });
 
 const firstEmpty = computed(() => done.value && !error.value && !items.value.length && !filtered.value);
 const componentsPath = computed(() => lp(COMPONENTS_PATH));
-const guidePath = computed(() => lp(sourcePagePath({ kind: "official" })));
+/** 「怎麼做遊戲卡」的說明文件還沒寫，連結先不顯示（不掛到不相干的頁面）；文件有落點後填這裡。 */
+const GAME_GUIDE_URL = "";
 </script>
 
 <template>
@@ -153,12 +154,12 @@ const guidePath = computed(() => lp(sourcePagePath({ kind: "official" })));
     </header>
 
     <section v-if="firstEmpty" class="games-empty panel">
-      <img class="games-empty__img" src="/mascot/suki-wave.webp" alt="" width="120" height="120">
+      <img class="games-empty__img" src="/mascot/suki-wave.webp" alt="" width="120" height="120" />
       <h2 class="games-empty__title">{{ $t("games.home.empty.first.title") }}</h2>
       <p class="games-empty__body">{{ $t("games.home.empty.first.body") }}</p>
       <div class="games-empty__act">
         <RouterLink class="btn btn--primary btn--lg" :to="componentsPath">{{ $t("games.home.empty.first.cta") }}</RouterLink>
-        <RouterLink class="link" :to="guidePath">{{ $t("games.side.guide") }}</RouterLink>
+        <RouterLink v-if="GAME_GUIDE_URL" class="link" :to="GAME_GUIDE_URL">{{ $t("games.side.guide") }}</RouterLink>
       </div>
     </section>
 
@@ -235,7 +236,7 @@ const guidePath = computed(() => lp(sourcePagePath({ kind: "official" })));
           <p>{{ $t("games.side.body") }}</p>
           <div class="entry-panel__act">
             <RouterLink class="btn" :to="componentsPath">{{ $t("games.side.cta") }}</RouterLink>
-            <RouterLink class="link" :to="guidePath">{{ $t("games.side.guide") }}</RouterLink>
+            <RouterLink v-if="GAME_GUIDE_URL" class="link" :to="GAME_GUIDE_URL">{{ $t("games.side.guide") }}</RouterLink>
           </div>
         </section>
       </aside>

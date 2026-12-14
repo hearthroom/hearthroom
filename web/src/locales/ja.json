@@ -7519,7 +7519,10 @@
   "games.tags.genre.err": "ゲームジャンルを1つ以上選んでください",
   "games.tags.submitnote": "ゲームカードを審査に出す前に、題材タグとゲームジャンルの両方を選びます。",
   "games.genre.played": "このカードを遊んだ人だけが投票できます",
-  "error.validateReject.promoImageFormat": "宣伝画像 {index} が PNG・JPEG・WebP ではありません。いずれかの形式に変えてから保存してください。",
-  "error.validateReject.promoImageSize": "宣伝画像 {index} は {sizeMB} MB で、上限の {maxMB} MB を超えています。",
-  "error.validateReject.promoImageNotInLibrary": "宣伝画像 {index} がライブラリにありません。先にライブラリへアップロードしてから設定してください。"
+  "error.validateReject.promoImageFormat": "{index}枚目のプロモ画像がPNG、JPEG、WebPではありません。いずれかに変えてから保存してください。",
+  "error.validateReject.promoImageSize": "{index}枚目のプロモ画像は{sizeMB} MBで、上限の{maxMB} MBを超えています。小さくしてから保存してください。",
+  "error.validateReject.promoImageNotInLibrary": "{index}枚目のプロモ画像が素材にありません。先に素材へアップロードしてから設定してください。",
+  "games.genre.voteFail": "投票を完了できませんでした。もう一度お試しください。",
+  "games.src.removeFail": "このソースを外せませんでした。もう一度お試しください。",
+  "games.comp.loading": "コンポーネントを読み込み中"
 }

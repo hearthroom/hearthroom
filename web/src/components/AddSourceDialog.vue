@@ -60,7 +60,7 @@ async function submit() {
             <label class="addsrc__label" for="addsrc-input">{{ $t("games.src.add.field") }}</label>
             <span class="addsrc__row">
               <input id="addsrc-input" ref="input" v-model="text" class="input" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false"
-                placeholder="github:owner/repo" :aria-invalid="!!error || undefined" :aria-describedby="error ? 'addsrc-err addsrc-hint' : 'addsrc-hint'" @input="error = ''">
+                placeholder="github:owner/repo" :aria-invalid="!!error || undefined" :aria-describedby="error ? 'addsrc-err addsrc-hint' : 'addsrc-hint'" @input="error = ''" />
               <button type="submit" class="btn btn--primary" :disabled="checking" :aria-busy="checking || undefined">{{ $t(checking ? "games.src.add.checking" : "games.src.add.submit") }}</button>
             </span>
             <p v-if="error" id="addsrc-err" class="addsrc__err" role="alert">{{ $t(error) }}</p>

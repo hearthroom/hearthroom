@@ -206,7 +206,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
     <GamesCrumb :items="crumbs" />
 
     <section v-if="notFound" class="panel cpage-empty">
-      <img class="cpage-empty__img" src="/mascot/suki-fail.webp" alt="" width="120" height="120">
+      <img class="cpage-empty__img" src="/mascot/suki-fail.webp" alt="" width="120" height="120" />
       <h1 class="cpage-empty__title">{{ $t("games.cp.notfound.title") }}</h1>
       <p class="cpage-empty__body">{{ $t("games.cp.notfound.body") }}</p>
       <RouterLink class="btn btn--primary" :to="lp(COMPONENTS_PATH)">{{ $t("games.cp.notfound.cta") }}</RouterLink>
@@ -226,7 +226,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
     </div>
 
     <template v-else-if="loading && !c">
-      <p class="sr-only" role="status">{{ $t("home.loading") }}</p>
+      <p class="sr-only" role="status">{{ $t("games.comp.loading") }}</p>
       <div class="cpage-ghosts" aria-hidden="true">
         <div class="ghost cpage-ghost--title" />
         <div class="ghost cpage-ghost--line" />
@@ -264,7 +264,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
           <section v-if="c.screenshots.length" class="shots" :aria-label="c.title">
             <div ref="shotTrack" class="shots__track" tabindex="0" @scroll.passive="onShotScroll">
               <div v-for="(src, i) in c.screenshots" :key="src" class="shots__item" role="group" :aria-label="`${i + 1} / ${c.screenshots.length}`">
-                <img :src="src" alt="" :loading="i ? 'lazy' : 'eager'" decoding="async">
+                <img :src="src" alt="" :loading="i ? 'lazy' : 'eager'" decoding="async" />
               </div>
             </div>
             <div v-if="c.screenshots.length > 1" class="shots__nav">

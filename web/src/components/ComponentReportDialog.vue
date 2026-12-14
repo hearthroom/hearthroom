@@ -66,11 +66,11 @@ onBeforeUnmount(() => opener?.focus());
         <template v-else>
           <div class="visibility-options" role="radiogroup" :aria-labelledby="'creport-title'">
             <label v-for="r in REPORT_REASONS" :key="r" class="visibility-option" :class="{ 'visibility-option--selected': reason === r }">
-              <input v-model="reason" type="radio" name="creport-reason" :value="r">
+              <input v-model="reason" type="radio" name="creport-reason" :value="r" />
               <span class="visibility-option__body"><span class="visibility-option__title">{{ $t(`games.cp.report.${SLOT[r]}`) }}</span></span>
             </label>
           </div>
-          <textarea v-model="note" class="input" maxlength="500" :placeholder="$t('games.cp.report.note')" :aria-label="$t('games.cp.report.note')" />
+          <textarea v-model="note" autocomplete="off" class="input" rows="3" maxlength="500" :placeholder="$t('games.cp.report.note')" :aria-label="$t('games.cp.report.note')" />
           <p v-if="error" class="creport__err" role="alert">{{ error }}</p>
           <div class="modal__actions">
             <button type="button" class="btn" @click="emit('close')">{{ $t("games.cp.report.cancel") }}</button>

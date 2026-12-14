@@ -19,7 +19,7 @@ const sourceKey = (id: string) => `games.src.${platformSourceOf(id)}`;
     <ul class="used__list">
       <li v-for="c in items" :key="c.id">
         <RouterLink class="crow" :to="lp(componentPath({ id: c.id, source: { kind: platformSourceOf(c.id) } }))">
-          <span class="crow__cover"><img v-if="c.cover" :src="c.cover" alt="" loading="lazy" decoding="async"></span>
+          <span class="crow__cover"><img v-if="c.cover" :src="c.cover" alt="" loading="lazy" decoding="async" /></span>
           <span class="crow__t"><b>{{ c.title }}</b><span>v{{ c.version }} · {{ $t(sourceKey(c.id)) }}</span></span>
           <svg class="crow__chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
         </RouterLink>
