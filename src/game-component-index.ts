@@ -113,8 +113,10 @@ function platformLicense(kind: PlatformSource, license: string) {
 }
 
 async function platformReadmes(env: Env, repository: GameRepository, commit: string, requestURL: string) {
-  return Object.fromEntries((await Promise.all(["default", "zh-Hant", "zh-Hans", "en", "ja", "ko"].map(async lang =>
-    [lang, await readSourceReadme(env, repository, commit, requestURL, lang)] as const))).filter(([, readme]) => readme !== null));
+  const languages = ["default", "zh-Hant", "zh-Hans", "en", "ja", "ko"];
+  const files = await Promise.all(languages.map(async lang =>
+    [lang, await readSourceReadme(env, repository, commit, requestURL, lang)] as const));
+  return Object.fromEntries(files);
 }
 
 export async function indexPlatformSource(env: Env, raw: { source: string; commit: string }, kind: PlatformSource, requestURL: string) {
@@ -125,12 +127,14 @@ export async function indexPlatformSource(env: Env, raw: { source: string; commi
   const { source, index } = await loadSourceSnapshot(env, repository, commit);
   if (source.name !== kind || !platformLicense(kind, source.license) || index.some(entry => !platformLicense(kind, entry.license))) throw invalid();
   const readmes = await platformReadmes(env, repository, commit, requestURL);
+  const previous = await env.DB.prepare("SELECT commit_sha FROM game_platform_source_metadata WHERE name=?").bind(kind).first<string>("commit_sha");
   if (await defaultSourceCommit(env, repository) !== commit) throw new HttpError(409, "source_commit_changed");
   const write = await env.DB.prepare(`INSERT INTO game_platform_source_metadata(name,owner,repo,commit_sha,title,contact,readmes)
     SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE NOT EXISTS(SELECT 1 FROM game_relay_blocks WHERE owner=?2 AND repo=?3 AND commit_sha IN ('',?4))
     ON CONFLICT(name) DO UPDATE SET commit_sha=excluded.commit_sha,title=excluded.title,contact=excluded.contact,readmes=excluded.readmes
-    WHERE game_platform_source_metadata.owner=excluded.owner AND game_platform_source_metadata.repo=excluded.repo`)
-    .bind(kind, repository.owner, repository.repo, commit, JSON.stringify(source.title), source.contact, JSON.stringify(readmes)).run();
+    WHERE game_platform_source_metadata.owner=excluded.owner AND game_platform_source_metadata.repo=excluded.repo
+      AND game_platform_source_metadata.commit_sha IN (?4,?8)`)
+    .bind(kind, repository.owner, repository.repo, commit, JSON.stringify(source.title), source.contact, JSON.stringify(readmes), previous).run();
   if (!write.meta.changes) throw new HttpError(409, "component_source_conflict");
   return { name: kind, commit };
 }

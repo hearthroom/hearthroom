@@ -126,18 +126,23 @@ export async function refreshGameVoterStatuses(env: Env, now: number) {
 
 const VOTERS_CHECKED = (cardId: string, cutoff: string) => `NOT EXISTS(SELECT 1 FROM card_game_tag_votes v
   CROSS JOIN game_voting_accounts a ON a.account_num_id=v.account_num_id WHERE v.card_id=${cardId} AND a.checked_at<${cutoff})`;
+const SAME_JOB = (queuedAt: string) => `EXISTS(SELECT 1 FROM card_game_tags_dirty WHERE card_id=?1 AND queued_at=${queuedAt})`;
 
 export async function refreshGameTagFilters(db: D1Database, now: number) {
-  const cutoff = now - STATUS_CHECK_MS;
-  const selected = await db.prepare(`SELECT d.card_id,c.approved_version_id FROM card_game_tags_dirty d CROSS JOIN cards c ON c.id=d.card_id
-    WHERE ${VOTERS_CHECKED("d.card_id", "?")} ORDER BY d.queued_at,d.card_id LIMIT 100`)
-    .bind(cutoff).all<{ card_id: number; approved_version_id: string | null }>();
+  const recent = now - STATUS_CHECK_MS;
+  // Once a large backlog spans the regular window, keep the original queue time
+  // as the proof threshold so earlier verified batches cannot expire mid-cycle.
+  const selected = await db.prepare(`SELECT d.card_id,c.approved_version_id,d.queued_at FROM card_game_tags_dirty d CROSS JOIN cards c ON c.id=d.card_id
+    WHERE ${VOTERS_CHECKED("d.card_id", "MIN(d.queued_at,?)")} ORDER BY d.queued_at,d.card_id LIMIT 100`)
+    .bind(recent).all<{ card_id: number; approved_version_id: string | null; queued_at: number }>();
   if (!selected.results.length) return 0;
   for (let start = 0; start < selected.results.length; start += 20) {
     const batch = selected.results.slice(start, start + 20);
-    await db.batch([...batch.flatMap(({ card_id, approved_version_id }) => [
+    await db.batch([...batch.flatMap(({ card_id, approved_version_id, queued_at }) => {
+      const cutoff = Math.min(queued_at, recent);
+      return [
       db.prepare(`DELETE FROM card_game_tag_filters WHERE card_id=?1 AND EXISTS(SELECT 1 FROM cards WHERE id=?1 AND approved_version_id IS ?2)
-        AND ${VOTERS_CHECKED("?1", "?3")}`).bind(card_id, approved_version_id, cutoff),
+        AND ${SAME_JOB("?4")} AND ${VOTERS_CHECKED("?1", "?3")}`).bind(card_id, approved_version_id, cutoff, queued_at),
       db.prepare(`INSERT INTO card_game_tag_filters(card_id,tag_id,adult_view,version_id,display_order)
         WITH ${TAG_COUNTS}, tags AS (SELECT id FROM author UNION SELECT id FROM votes WHERE votes>=?3),
         ranked AS (SELECT tags.id,views.adult_view,a.author_order,
@@ -147,12 +152,13 @@ export async function refreshGameTagFilters(db: D1Database, now: number) {
           WHERE views.adult_view OR tags.id NOT IN(SELECT value FROM json_each(?4)))
         SELECT c.id,r.id,r.adult_view,c.approved_version_id,CASE WHEN r.position<=?5 THEN r.position END
         FROM ranked r JOIN cards c ON c.id=?1 AND c.approved_version_id=?2 AND c.is_game=1
-        WHERE (r.author_order IS NOT NULL OR r.position<=?5) AND ${VOTERS_CHECKED("?1", "?6")}
+        WHERE (r.author_order IS NOT NULL OR r.position<=?5) AND ${SAME_JOB("?7")} AND ${VOTERS_CHECKED("?1", "?6")}
         ON CONFLICT(card_id,adult_view,tag_id) DO UPDATE SET version_id=excluded.version_id,display_order=excluded.display_order`)
-        .bind(card_id, approved_version_id, DISPLAY_THRESHOLD, ADULT_IDS, DISPLAY_LIMIT, cutoff),
-      db.prepare(`DELETE FROM card_game_tags_dirty WHERE card_id=?1 AND EXISTS(SELECT 1 FROM cards WHERE id=?1 AND approved_version_id IS ?2)
-        AND ${VOTERS_CHECKED("?1", "?3")}`).bind(card_id, approved_version_id, cutoff),
-    ]), db.prepare("UPDATE game_tag_projection_clock SET revision=revision+1 WHERE id=1")]);
+        .bind(card_id, approved_version_id, DISPLAY_THRESHOLD, ADULT_IDS, DISPLAY_LIMIT, cutoff, queued_at),
+      db.prepare(`DELETE FROM card_game_tags_dirty WHERE card_id=?1 AND queued_at=?4 AND EXISTS(SELECT 1 FROM cards WHERE id=?1 AND approved_version_id IS ?2)
+        AND ${VOTERS_CHECKED("?1", "?3")}`).bind(card_id, approved_version_id, cutoff, queued_at),
+      ];
+    }), db.prepare("UPDATE game_tag_projection_clock SET revision=revision+1 WHERE id=1")]);
   }
   return selected.results.length;
 }

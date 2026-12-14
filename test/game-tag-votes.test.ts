@@ -65,6 +65,8 @@ it("requires play, deduplicates votes, and returns the member's own vote below t
   expect(await refreshGameTagFilters(env.DB, now)).toBe(1);
   expect(await (await api("GET", board)).json()).toMatchObject({ items: [{ id: String(id), gameTags: [19, 492] }] });
   expect(await (await api("GET", "/v1/game-tags/counts")).json()).toMatchObject({ counts: { "19": 1, "492": 1 } });
+  await env.DB.prepare("INSERT INTO card_game_tags_dirty(card_id,queued_at) VALUES(?,?)").bind(id, now).run();
+  expect(await refreshGameTagFilters(env.DB, now + 600_001)).toBe(1);
   suspended = true;
   expect(await refreshGameVoterStatuses(proofEnv, now + 600_001)).toBe(3);
   expect(policy).toHaveBeenCalledTimes(2);

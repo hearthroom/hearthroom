@@ -260,10 +260,10 @@ gameSourceRoutes.get("/v1/component-sources/:kind", async c => {
     .first<{ owner: string; repo: string; title: string; contact: string; commit_sha: string; readmes: string }>();
   if (!row) throw new HttpError(404, "not_found");
   const lang = sourceLocale(c.req.query("lang"));
-  const readmes = JSON.parse(row.readmes) as Record<string, string>;
+  const readmes = JSON.parse(row.readmes) as Record<string, string | null>;
   const repository = `${row.owner}/${row.repo}`;
   return c.json({ name: kind, repo: `github:${repository}`, title: localizeSource(JSON.parse(row.title), lang), contact: row.contact,
-    commit: row.commit_sha, readme: readmes[lang] ?? readmes.default ?? null,
+    commit: row.commit_sha, readme: Object.hasOwn(readmes, lang) ? readmes[lang] : readmes.default ?? null,
     submitUrl: `https://github.com/${repository}/blob/${row.commit_sha}/CONTRIBUTING.md` });
 });
 

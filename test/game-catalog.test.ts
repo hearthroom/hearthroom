@@ -42,6 +42,7 @@ it("indexes approved community versions through the service, rejects legacy revi
   let tag = first;
   let main = first;
   let license = "MIT";
+  let rating = "G";
   let release = "1.0.0";
   const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
     const url = new URL(String(input));
@@ -56,13 +57,14 @@ it("indexes approved community versions through the service, rejects legacy revi
       components: ["components/demo"],
     });
     if (url.pathname.endsWith("/hearthroom-index.json")) return Response.json({ protocol: 1, components: [{
-      id: "community/demo", version: release, kind: "core", engine: "dom", rating: "G",
+      id: "community/demo", version: release, kind: "core", engine: "dom", rating,
       title: { "zh-Hant": "遊戲示例", en: "Demo game" }, summary: { "zh-Hant": "合成說明", en: "Synthetic description" },
       license, dir: "components/demo",
     }] });
+    if (url.pathname.endsWith("/README.ja.md") && url.pathname.includes("c".repeat(40))) return new Response("a".repeat(65_537));
     if (url.pathname.endsWith("/README.md")) return new Response(url.pathname.includes("c".repeat(40)) ? "Updated README only" : "Community README");
     if (url.pathname.endsWith("/component.json")) return Response.json({
-      id: "community/demo", version: release, kind: "core", engine: "dom", authors: ["Demo"], rating: "G",
+      id: "community/demo", version: release, kind: "core", engine: "dom", authors: ["Demo"], rating,
       title: { "zh-Hant": "遊戲示例", en: "Demo game" }, summary: { "zh-Hant": "合成說明", en: "Synthetic description" },
       cover: "cover.png", entry: "index.mjs", requires: { protocol: 2, capabilities: [], components: {} },
       files: [{ path: "index.mjs", bytes: file.byteLength, sha256: sha }],
@@ -119,6 +121,7 @@ it("indexes approved community versions through the service, rejects legacy revi
   expect((await api(refresh, { source: src, commit: first }, undefined, true)).status).toBe(409);
   expect((await api(refresh, { source: src, commit: main }, undefined, true)).status).toBe(200);
   expect((await api("/v1/component-sources/community")).data).toMatchObject({ commit: main, readme: "Updated README only" });
+  expect((await api("/v1/component-sources/community?lang=ja")).data).toMatchObject({ commit: main, readme: null });
   expect((await api("/v1/components")).data.items).toMatchObject([{ version: "1.1.0" }]);
   license = "GPL-3.0-only";
   release = "1.2.0";
@@ -133,5 +136,14 @@ it("indexes approved community versions through the service, rejects legacy revi
   expect((await api("/v1/components")).data.items).toMatchObject([{ version: "1.1.0" }]);
   expect(await env.DB.prepare("SELECT COUNT(*) AS count FROM audit_log WHERE subject_kind IN ('game_source','game_relay_block')")
     .first<number>("count")).toBe(1);
+  license = "MIT";
+  rating = "R";
+  release = "1.3.0";
+  tag = "e".repeat(40);
+  expect((await api("/internal/components/index-community", { ...payload, version: release, commit: tag }, undefined, true)).status).toBe(201);
+  expect((await api(`/v1/components/community/demo?version=${release}`)).status).toBe(404);
+  await env.DB.prepare("UPDATE members SET country_region='TW',show_nsfw=1,age_verified_at=1,adult_consent_version=1 WHERE id=?")
+    .bind(`member-${author}`).run();
+  expect((await api(`/v1/components/community/demo?version=${release}&nsfw=1`, undefined, author)).data).toMatchObject({ rating: "R" });
   expect(fetch).toHaveBeenCalled();
 });

@@ -7,7 +7,7 @@ afterEach(() => { vi.restoreAllMocks(); restoreUpstream(); });
 
 it("protects source membership and resolves component previews from the same public GitHub snapshot", async () => {
   const alice = 4851, bob = 4852;
-  await makeMember(alice);
+  const aliceId = await makeMember(alice);
   const bobId = await makeMember(bob);
   const reviewer = 4853;
   await makeReviewer(reviewer);
@@ -60,8 +60,17 @@ it("protects source membership and resolves component previews from the same pub
   expect((await api(list, alice, "POST", { repo: "https://sukisuki.ai/games/components/sources/gh/fixtures/game-tools" })).status).toBe(201);
   expect((await (await api(install, alice)).json())).toMatchObject({ added: true, id: entry.id, commit });
   expect((await api(install, bob)).status).toBe(403);
+  await env.DB.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20)
+    INSERT INTO member_game_component_sources(member_id,owner,repo,name,title,contact,added_at)
+    SELECT ?,'fixtures','limit-'||i,'limit-'||i,'{}','',i FROM n`).bind(bobId).run();
+  const capped = await api(list, bob, "POST", { repo: "github:fixtures/game-tools" });
+  expect(capped.status).toBe(409);
+  expect(await capped.json()).toEqual({ error: "source_limit" });
   expect((await api(source, bob, "DELETE")).status).toBe(204);
   expect((await (await api(list, alice)).json())).toMatchObject({ items: [{ name: "demo-tools", status: "ok" }] });
+  await env.DB.prepare("UPDATE member_game_component_sources SET name='old-tools' WHERE member_id=?").bind(aliceId).run();
+  expect(await (await api(detail, alice)).json()).toEqual({ error: "source_changed" });
+  await env.DB.prepare("UPDATE member_game_component_sources SET name='demo-tools' WHERE member_id=?").bind(aliceId).run();
   const report = { component: entry.id, source: "github:fixtures/game-tools", version: entry.version, reason: "copyright" };
   expect((await api("/v1/component-reports", alice, "POST", { ...report, reason: "license" })).status).toBe(400);
   expect((await api("/v1/component-reports", alice, "POST", report)).status).toBe(201);
