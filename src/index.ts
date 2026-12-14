@@ -160,7 +160,6 @@ import { parseReviewReasons } from "../shared/review-reasons";
 import { type Env, HttpError } from "./types";
 import { isSandboxHost, serveSandbox } from "./sandbox";
 import { serveGameRelay } from "./game-relay";
-import { isGameEngine } from "./game-contract";
 import { gameRoutes } from "./game-routes";
 import { listSaves, putSave, removeSave, sandboxSources } from "./saves";
 import { commentCard, countTop, deleteComment, listReplies, listTop, postComment, requireCommentViewer, setLike, sortOf, type CommentTarget, type Viewer } from "./comments";
@@ -815,15 +814,16 @@ app.get("/v1/landing/cards", async (c) => {
 });
 
 async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revision" | "refresh"): Promise<Response> {
-  const engine = c.req.query("engine");
-  if (engine !== undefined && !isGameEngine(engine)) return c.json({ error: "invalid_engine" }, 400);
-  const gameOnly = c.req.query("game") === "1" || engine !== undefined;
+  const gameOnly = c.req.query("game") === "1";
+  const boardUrl = new URL(c.req.url);
+  if (boardUrl.searchParams.has("engine")) boardUrl.searchParams.delete("engine");
+  const requestUrl = boardUrl.href;
   const now = Date.now();
   const { sort, since: sortSince, key: sortKey } = parseBoardSort(c.req.query("sort"), now);
   const period = c.req.query("period");
   const offset=clamp(c.req.query('offset'),0,10_000);
-  const responseTtl = listResponseCacheTtl(c.req.url, c.env.PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS);
-  const simpleFirstScreen = offset === 0 && supportsSharedFirstScreen(c.req.url);
+  const responseTtl = listResponseCacheTtl(requestUrl, c.env.PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS);
+  const simpleFirstScreen = offset === 0 && supportsSharedFirstScreen(requestUrl);
   const author = c.req.query("author");
   const anonymousRecovery = responseTtl > 0 && !author && !isQABrowser(c.env) && c.req.query("nsfw") !== "1" &&
     !c.req.header("Authorization") && !siteSessionCookie(c.req.header("Cookie")) && !bookmarkFrom(c.req.raw);
@@ -873,7 +873,7 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
     firstRevision ?? readModeration(),
   ]);
   const limit=Math.max(1,clamp(c.req.query('limit'),24,100));
-  const position=await publicPosition(c.env,c.req.url,offset,allowNsfw);
+  const position=await publicPosition(c.env,requestUrl,offset,allowNsfw);
   // Author filters still need to resolve the author's public handle.
   const zone = author ? undefined : parseZone(c.req.query("zone"));
   const filters = tagFilters(c, allowNsfw);
@@ -884,10 +884,10 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
   const { tagGroups, excludeTags } = filters;
   const keyScope = {
     locale: lang(c), sort: sortKey, limit, zone, author: author || undefined, period: period || undefined,
-    tagGroups, excludeTags, rating: maxRatingOf(c), gameOnly, gameEngine: engine,
+    tagGroups, excludeTags, rating: maxRatingOf(c), gameOnly,
   };
   const recoveryScope = outageBoard ? `recovery:${outageConfigKey}:${endedOutages.length}` : undefined;
-  const recoveryKey = () => verifiedListKey(c.req.url, "last-verified", keyScope, recoveryScope);
+  const recoveryKey = () => verifiedListKey(requestUrl, "last-verified", keyScope, recoveryScope);
   if (moderation instanceof Error) {
     if (allowNsfw || position.raw !== 0) throw moderation;
     const started = performance.now();
@@ -896,7 +896,7 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
     const revision = Number(savedKey?.[1]);
     const outageKey = savedKey?.[2];
     if (!Number.isSafeInteger(revision) || revision < minimumRevision() || (outageKey && !outageBoard)) throw moderation;
-    const verified = await verifiedListKey(c.req.url, revision, keyScope, outageKey);
+    const verified = await verifiedListKey(requestUrl, revision, keyScope, outageKey);
     const cached = await readBoardCache(c.env, c.executionCtx, verified, true);
     if (!cached?.recoveryUntil || cached.recoveryUntil <= Date.now()) throw moderation;
     const body = await bindCachedFirstPage(c.env, cached.body, position.binding);
@@ -941,7 +941,6 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
     excludeTags,
     maxRating: keyScope.rating,
     gameOnly,
-    gameEngine: engine,
     fandom: c.req.query("fandom")?.trim() || undefined,
     authorMemberId,
     allowNsfw,
@@ -972,7 +971,7 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
   const verifiedKey = responseTtl > 0 && position.raw === 0 && !allowNsfw &&
     allExposuresReady &&
     !nov19OutageExposure && !nov20OutageReexposure && nov20PartialReexposureElapsed === undefined
-    ? await verifiedListKey(c.req.url, moderation.revision, keyScope, outageKey) : null;
+    ? await verifiedListKey(requestUrl, moderation.revision, keyScope, outageKey) : null;
   const storeVerifiedPage = async (body: string, items: readonly {id: string | number}[]) => {
     if (!verifiedKey) return;
     if (moderation.revision < minimumRevision()) throw new HttpError(503, "visibility_sync_pending");
@@ -1016,7 +1015,7 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
   }
   // A memoized revision can select a hit. It cannot authorize a new response.
   if (recentRevision) return publicBoard(c, "fresh-revision");
-  const cacheKey = await boardKey(c.req.url, moderation.revision, allowNsfw, lang(c), undefined, outage, sharedFirstScreen);
+  const cacheKey = await boardKey(requestUrl, moderation.revision, allowNsfw, lang(c), undefined, outage, sharedFirstScreen);
   const cacheStarted = performance.now();
   const hit = sort === "random" || mode === "refresh" ? null : await readBoardCache(c.env, c.executionCtx, cacheKey);
   const timing = `${moderation.timing}, access;dur=${accessMs.toFixed(1)}, cache;dur=${(performance.now() - cacheStarted).toFixed(1)}`;

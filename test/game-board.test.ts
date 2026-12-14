@@ -18,7 +18,10 @@ it.each([false, true])("keeps game and main boards isolated when game is warmed 
     const response = await worker.fetch(new Request(`https://game-board-${initialGame}.test/v1/cards?zone=all&sort=new&lang=en${params}`), bindings, ctx);
     await waitOnExecutionContext(ctx);
     expect(response.status).toBe(200);
-    return { layer: response.headers.get("X-Cache-Layer"), body: await response.json<{ items: { name: string; isGame: boolean }[] }>() };
+    return { layer: response.headers.get("X-Cache-Layer"), body: await response.json<{
+      items: { id: string; name: string; isGame: boolean }[];
+      nextCursor?: string;
+    }>() };
   };
   const lists = initialGame ? ["&game=1", ""] : ["", "&game=1"];
   for (const query of lists) {
@@ -29,8 +32,29 @@ it.each([false, true])("keeps game and main boards isolated when game is warmed 
     expect(second.body.items.map(item => item.name)).toEqual(wanted);
     expect(second.layer).toBe("edge");
   }
-  expect((await list("&game=1&engine=phaser")).body.items).toMatchObject([{ name: "Phaser game", isGame: true }]);
-  expect((await list("&game=1&engine=three")).body.items).toMatchObject([{ name: "Three game", isGame: true }]);
+  const games = (await list("&game=1")).body.items;
+  expect(games.every(item => item.isGame)).toBe(true);
+  expect(games.some(item => "gameEngine" in item)).toBe(false);
+  for (const engine of ["phaser", "three", "unknown"]) {
+    const filtered = await list(`&game=1&engine=${engine}`);
+    expect(filtered.body.items).toEqual(games);
+    expect(filtered.layer).toBe("edge");
+  }
+  expect((await list("&engine=phaser")).body.items).toEqual((await list()).body.items);
+
+  const firstPage = (await list("&game=1&limit=1&engine=three")).body;
+  expect(firstPage.items).toEqual(games.slice(0, 1));
+  expect(firstPage.nextCursor).toBeTruthy();
+  const secondPage = (await list(`&game=1&limit=1&offset=1&cursor=${firstPage.nextCursor}&engine=unknown`)).body;
+  expect(secondPage.items).toEqual(games.slice(1));
+
+  const detailCtx = createExecutionContext();
+  const detail = await worker.fetch(new Request(`https://game-board-${initialGame}.test/v1/cards/${games[0]!.id}?view=0`), bindings, detailCtx);
+  await waitOnExecutionContext(detailCtx);
+  expect(detail.status).toBe(200);
+  const card = await detail.json();
+  expect(card).toMatchObject({ isGame: true });
+  expect(card).not.toHaveProperty("gameEngine");
 });
 
 it("forms the game candidate set before limit and offset even when games are sparse", async () => {
@@ -40,8 +64,8 @@ it("forms the game candidate set before limit and offset even when games are spa
     SELECT 600000+i,'arkolink','candidate-'||i,'zh',8100,'Fixture','approved',i,0,i,
     CASE WHEN i<=2 THEN 1 ELSE 0 END,CASE WHEN i=1 THEN 'phaser' WHEN i=2 THEN 'three' END FROM n`).run();
   const { publicCandidates } = await import("../src/work-pagination");
-  const result = await publicCandidates(env, { gameOnly: true, gameEngine: "phaser", sort: "hot",
+  const result = await publicCandidates(env, { gameOnly: true, sort: "hot",
     limit: 1, offset: 0, allowNsfw: false }, 0);
-  expect(result.ids).toEqual(["600001"]);
+  expect(result.ids).toEqual(["600002", "600001"]);
   expect(result.more).toBe(false);
 });

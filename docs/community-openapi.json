@@ -294,20 +294,6 @@
                 "1"
               ]
             }
-          },
-          {
-            "name": "engine",
-            "in": "query",
-            "description": "Filter reviewed game configurations by engine.",
-            "schema": {
-              "type": "string",
-              "enum": [
-                "phaser",
-                "three",
-                "dom",
-                "none"
-              ]
-            }
           }
         ]
       },
@@ -5297,19 +5283,6 @@
           "isGame": {
             "type": "boolean",
             "description": "Whether the published version has a confirmed game marker."
-          },
-          "gameEngine": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "enum": [
-              "phaser",
-              "three",
-              "dom",
-              "none",
-              null
-            ]
           },
           "id": {
             "type": "string",
