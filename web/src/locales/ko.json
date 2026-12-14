@@ -7464,6 +7464,7 @@
   "games.src.err.missing": "GitHub에서 이 저장소를 찾을 수 없어요.",
   "games.src.err.rate": "GitHub가 잠시 읽기 횟수를 제한하고 있어요. 잠시 후 다시 시도하세요.",
   "games.src.err.blocked": "이 저장소는 차단되어 더 이상 읽지 않아요. 이 소스는 제거할 수 있어요.",
+  "games.src.err.changed": "이 소스의 이름이 바뀌었습니다. 삭제한 뒤 다시 추가하세요.",
   "games.card.media.preview": "나에게만 보여요. 게임 표시가 확인되면 공개돼요.",
   "games.card.promo.title": "홍보 이미지",
   "games.card.promo.note": "순서는 플레이어가 카드 페이지에서 보는 순서예요.",

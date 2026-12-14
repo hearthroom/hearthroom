@@ -251,6 +251,8 @@ export const ADD_SOURCE_ERRORS: Record<string, string> = {
 /** 讀取其他源失敗的錯誤碼 → 文案槽（api-contract §4.3）；沒對上的當成讀不到 */
 export function sourceReadError(code: string): { key: string; retry: boolean } {
   if (code === "source_blocked") return { key: "games.src.err.blocked", retry: false };
+  // 加入後上游改了源代號（409）：重試沒用，要移除再加入
+  if (code === "source_changed") return { key: "games.src.err.changed", retry: false };
   if (code === "github_rate_limited") return { key: "games.src.err.rate", retry: true };
   if (code === "preview_limit") return { key: "games.srcpage.err.rate", retry: true };
   return { key: "games.src.err.missing", retry: true };

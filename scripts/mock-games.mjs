@@ -249,6 +249,11 @@ http.createServer(async (req, res) => {
   }
   if (path.startsWith("/v1/me/component-sources") && !signedIn) return send(res, 401, { error: "unauthorized" });
   if (m === "GET" && path === "/v1/me/component-sources") return send(res, 200, { items: sources, max: 20 });
+  // 情境 changed：已加入的源在上游改了代號，讀它的源頁、目錄、組件詳情回 409（Worker 第二輪）
+  if (m === "GET" && scenario === "changed" && /^\/v1\/me\/component-sources\/[^/]+\/[^/]+/.test(path)) {
+    const [, , , , owner, repo] = path.split("/");
+    if (sources.some((s) => s.owner === owner && s.repo === repo)) return send(res, 409, { error: "source_changed" });
+  }
   if (m === "POST" && path === "/v1/me/component-sources") {
     const text = String(body.repo ?? "").trim();
     const hit = /^(?:github:|https:\/\/github\.com\/|.*\/sources\/gh\/)([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)\/?$/.exec(text);

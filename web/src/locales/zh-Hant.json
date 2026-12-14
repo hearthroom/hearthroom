@@ -7464,6 +7464,7 @@
   "games.src.err.missing": "GitHub 上找不到這個倉庫。",
   "games.src.err.rate": "GitHub 暫時限制了讀取次數，稍後再試。",
   "games.src.err.blocked": "這個倉庫已被封鎖，不再讀取。你可以移除這個源。",
+  "games.src.err.changed": "這個源改了名稱，請移除後重新加入。",
   "games.card.media.preview": "只有你看得到，遊戲標記確認後才會公開。",
   "games.card.promo.title": "宣傳圖",
   "games.card.promo.note": "順序就是玩家在卡片頁看到的順序。",

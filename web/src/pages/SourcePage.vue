@@ -93,6 +93,8 @@ async function load() {
     head.value = null;
     components.value = [];
     if (code === "source_blocked") void checkListed(id);
+    // 改了代號只會發生在已加入的源：一定在清單裡，直接給移除（移除後頁面回到預覽，可再加入）
+    if (code === "source_changed") listedBlocked.value = true;
   } finally {
     if (id === generation) loading.value = false;
   }

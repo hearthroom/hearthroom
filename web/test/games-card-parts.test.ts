@@ -15,7 +15,7 @@ import ko from "../src/locales/ko.json";
 import { i18n, applyLocale } from "../src/lib/i18n";
 import { loadGameTags } from "../src/lib/game-tags";
 import { fitTagRow } from "../src/lib/tag-row-fit";
-import { guideDocUrl, safeContact } from "../src/lib/games";
+import { guideDocUrl, safeContact, sourceReadError } from "../src/lib/games";
 import { useSession } from "../src/lib/session";
 import { renderReadme } from "../src/lib/card-readme";
 
@@ -196,6 +196,13 @@ describe("source README relative paths", () => {
       .toEqual(["https://example.com/x", "#install", "mailto:a@b.dev"]);
     expect(srcs(renderReadme("![x](shot.png)"))).toEqual([]);   // 卡片介紹：相對圖照舊不畫
     expect(hrefs(renderReadme("[r](docs/a.md)"))).toEqual(["docs/a.md"]);
+  });
+});
+
+describe("source read errors", () => {
+  it("tells the user to remove and re-add a renamed source, with no retry", () => {
+    expect(sourceReadError("source_changed")).toEqual({ key: "games.src.err.changed", retry: false });
+    expect(sourceReadError("github_rate_limited").retry).toBe(true);
   });
 });
 

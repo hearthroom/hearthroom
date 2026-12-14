@@ -7464,6 +7464,7 @@
   "games.src.err.missing": "GitHubでこのリポジトリが見つかりません。",
   "games.src.err.rate": "GitHubが一時的に読み込み回数を制限しています。少し待ってからお試しください。",
   "games.src.err.blocked": "このリポジトリはブロックされており、読み込みを停止しています。このソースは外せます。",
+  "games.src.err.changed": "このソースは名前が変わりました。削除してから追加し直してください。",
   "games.card.media.preview": "あなただけに表示されています。ゲームのマークが確認されると公開されます。",
   "games.card.promo.title": "プロモ画像",
   "games.card.promo.note": "並び順は、プレイヤーがカードページで見る順番です。",

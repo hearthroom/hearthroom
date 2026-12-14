@@ -959,6 +959,8 @@ a.role__author-who:hover { color: var(--accent-text); }
   .role__ws { grid-area: ws; }
   .role__hero :deep(.card-owner-actions) { grid-area: owner; }
   .role__tags { grid-area: tags; }
+  /* 遊戲類型沒有自己的格：不給的話自動排進 104px 的封面欄，tag 被擠成一行一顆（美術總監 12/14 上線簽核） */
+  .role__genres { grid-column: 1 / -1; margin-top: 0; }
   .role__cta {
     position: fixed; z-index: 15; left: 0; right: 0; bottom: 0;
     flex-wrap: nowrap; padding: 12px var(--s-4) calc(12px + env(safe-area-inset-bottom, 0px));

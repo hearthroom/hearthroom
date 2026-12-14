@@ -7464,6 +7464,7 @@
   "games.src.err.missing": "This repository wasn't found on GitHub.",
   "games.src.err.rate": "GitHub is limiting requests right now. Try again in a moment.",
   "games.src.err.blocked": "This repository is blocked and is no longer read. You can remove this source.",
+  "games.src.err.changed": "This source has been renamed. Remove it, then add it again.",
   "games.card.media.preview": "Only you can see this. It goes public once the Game label is confirmed.",
   "games.card.promo.title": "Promo images",
   "games.card.promo.note": "The order here is the order players see on the card page.",

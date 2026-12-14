@@ -102,7 +102,7 @@ async function toggle(id: number) {
 .genres__chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; margin: 0; padding: 0; list-style: none; }
 .genres__chip {
   display: inline-flex; align-items: center; min-height: 26px; padding: 3px 10px; border-radius: var(--r-pill);
-  background: var(--surface-2); color: var(--text-2); font-size: 12px; line-height: 1.3; text-decoration: none; overflow-wrap: anywhere;
+  background: var(--surface-2); color: var(--text-2); font-size: 12px; line-height: 1.3; text-decoration: none; white-space: nowrap;
   transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
 }
 .genres__chip:hover { color: var(--text); background: var(--border); }
