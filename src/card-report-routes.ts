@@ -1,3 +1,4 @@
+import { bumpOp } from "./ops-metrics";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { isCardReportReason } from "../shared/card-reports";
@@ -105,14 +106,19 @@ async function mayReviewRestricted(c: Ctx, actorId: string) {
   return (await memberNsfw(c.env.DB, actorId)).ageVerifiedAt !== null;
 }
 
+cardReportRoutes.use(staffPath, async (c, next) => {
+  await next();
+  await bumpOp(c.env.DB, "card_report_requests", "queue", c.res.status < 400 ? "success" : c.res.status < 500 ? "denied" : "error");
+});
+
 cardReportRoutes.get(staffPath, async c => {
   const actor = await requireReviewer(c);
   const tab = c.req.query("tab") ?? "open";
   const sort = c.req.query("sort") ?? "priority";
   const reason = c.req.query("reason");
-  if (!["open", "mine", "closed"].includes(tab) || !["priority", "count", "received"].includes(sort)
+  if (!["open", "mine", "closed", "overdue"].includes(tab) || !["priority", "count", "received"].includes(sort)
     || (reason !== undefined && !isCardReportReason(reason))) throw new HttpError(400, "invalid_arguments");
-  return c.json(await cardReportQueue(c.env.DB, actor.id, { tab, sort, reason: (reason ?? null) as ReturnType<typeof configuredReportReasons>[number] | null, now: Date.now(), offset: offsetOf(c), allowAdult: await mayReviewRestricted(c, actor.id) }));
+  return c.json(await cardReportQueue(c.env.DB, actor.id, { tab, sort, q: c.req.query("q"), reason: (reason ?? null) as ReturnType<typeof configuredReportReasons>[number] | null, now: Date.now(), offset: offsetOf(c), allowAdult: await mayReviewRestricted(c, actor.id) }));
 });
 
 cardReportRoutes.get(staffPath + "/stats", async c => {
@@ -211,7 +217,17 @@ cardReportRoutes.get(staffPath + "/:id", async c => {
 
 cardReportRoutes.post(staffPath + "/:id/claim", async c => {
   const actor = await requireReviewer(c);
-  return c.json(await claimCardReports(c.env.DB, c.req.param("id")!, actor.id, operationOf((await bodyOf(c)).operationId), Date.now(), await mayReviewRestricted(c, actor.id)));
+  const { operationId, revision } = await bodyOf(c);
+  if (revision !== undefined && (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1)) throw new HttpError(400, "invalid_arguments");
+  const operation = revision === undefined ? "claim" : "takeover";
+  try {
+    const result = await claimCardReports(c.env.DB, c.req.param("id")!, actor.id, operationOf(operationId), Date.now(), await mayReviewRestricted(c, actor.id), revision);
+    await bumpOp(c.env.DB, "card_report_requests", operation, "success");
+    return c.json(result);
+  } catch (error) {
+    await bumpOp(c.env.DB, "card_report_requests", operation, error instanceof HttpError ? "denied" : "error");
+    throw error;
+  }
 });
 
 cardReportRoutes.post(staffPath + "/:id/close", async c => {

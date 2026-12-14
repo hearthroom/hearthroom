@@ -1,3 +1,4 @@
+import { staffSearch } from "./moderation-search";
 import { CARD_REPORT_REASONS, type CardReportReason } from "../shared/card-reports";
 import { allowsCoverControls } from "../shared/tag-catalog";
 import { cardAuthorMemberSql } from "./members";
@@ -24,7 +25,7 @@ type Group = {
   id: string; card_id: number; names: string; restricted: number; created_at: number; due_at: number;
   priority: number; count: number; revision: number; assigned_to: string | null; claimed_at: number | null;
   closed_at: number | null; result: string | null; disposition: string | null; internal_note: string | null;
-  public_message: string | null; operation_id: string | null; assignee?: string | null; assigned?: number;
+  public_message: string | null; operation_id: string | null; assignee?: string | null; assigned?: number; previous?: number;
 };
 type ReportDetail = {
   id: string; reason: CardReportReason; note: string; reporterCode: string; source: string; createdAt: number; dueAt: number;
@@ -112,7 +113,7 @@ async function currentCards(db: D1Database, ids: number[]) {
     LEFT JOIN card_numbers n ON n.provider=c.provider AND n.source_role_id=c.source_role_id`).bind(JSON.stringify(ids)).all<Presentation>();
   return new Map(results.map(row => [row.id, row]));
 }
-function groupSummary(g: Group, actorId: string, current?: Presentation, allowAdult = false) {
+function groupSummary(g: Group, actorId: string, current?: Presentation, allowAdult = false, now = Date.now()) {
   const restricted = isRestricted(g, current);
   const display = !restricted || allowAdult;
   const artwork = display && !restricted && current && !current.cover_author_sensitive && !current.cover_review_sensitive
@@ -121,6 +122,7 @@ function groupSummary(g: Group, actorId: string, current?: Presentation, allowAd
   return {
     id: g.id, cardId: g.card_id, names: display ? nameOf(g.names) : {}, artwork, count: g.count, restricted: !display,
     createdAt: g.created_at, dueAt: g.due_at, priority: Boolean(g.priority), revision: g.revision,
+    canTakeOver: display && assigned && !g.closed_at && g.assigned_to !== actorId && g.due_at <= now && !g.previous,
     claimedAt: g.claimed_at, closedAt: g.closed_at, result: g.result, disposition: g.disposition,
     assignee: assigned ? g.assignee ?? null : null, assigned, mine: assigned && g.assigned_to === actorId,
   };
@@ -133,22 +135,26 @@ const activeAssignment = `EXISTS(SELECT 1 FROM reviewers r
     AND r.member_id<>${cardAuthorMemberSql("g")}
     AND NOT EXISTS(SELECT 1 FROM review_agents a WHERE a.member_id=r.member_id AND a.revoked_at IS NULL)
     AND (NOT ${restrictedNow} OR EXISTS(SELECT 1 FROM members m WHERE m.id=r.member_id AND m.age_verified_at IS NOT NULL)))`;
-const staffProjection = `SELECT g.*,m.handle AS assignee,${activeAssignment} AS assigned
+const previousHandler = `EXISTS(SELECT 1 FROM audit_log a WHERE a.subject_kind='card_report' AND a.subject_id=g.id
+  AND a.action IN ('claimed','reclaimed') AND a.actor_member_id=?)`;
+const staffProjection = `SELECT g.*,CASE WHEN g.closed_at IS NULL AND g.assigned_to IS NOT NULL THEN ${previousHandler} ELSE 0 END AS previous,m.handle AS assignee,${activeAssignment} AS assigned
   FROM card_report_groups g LEFT JOIN members m ON m.id=g.assigned_to`;
 
 export async function cardReportQueue(db: D1Database, actorId: string, input: {
-  tab: string; sort: string; reason: CardReportReason | null; now: number; offset: number; allowAdult: boolean;
+  tab: string; q?: string; sort: string; reason: CardReportReason | null; now: number; offset: number; allowAdult: boolean;
 }) {
   const { tab, sort, reason, now, offset } = input;
   const state = tab === "closed" ? "g.closed_at IS NOT NULL"
-    : tab === "mine" ? "g.closed_at IS NULL AND g.assigned_to=?" : "g.closed_at IS NULL";
+    : tab === "overdue" ? "g.closed_at IS NULL AND g.due_at<=?"
+    : "g.closed_at IS NULL AND g.due_at>?" + (tab === "mine" ? " AND g.assigned_to=? AND " + activeAssignment : "");
   const filter = reason ? "AND EXISTS(SELECT 1 FROM card_reports r WHERE r.group_id=g.id AND reason=?)" : "";
+  const search = staffSearch("report", input.q, "", input.allowAdult ? "" : "NOT " + restrictedNow);
   const sortBy = tab === "closed" ? "g.closed_at DESC, g.id"
-    : sort === "count" ? "g.priority DESC, g.count DESC, g.created_at, g.id"
+    : tab === "overdue" ? "g.due_at, g.id"
     : sort === "received" ? "g.priority DESC, g.created_at, g.id"
-    : "g.priority DESC, (g.due_at<=?) DESC, g.count DESC, g.created_at, g.id";
-  const { results } = await db.prepare(`${staffProjection} WHERE ${state} AND ${reportReviewerMayRead} ${filter} ORDER BY ${sortBy} LIMIT ? OFFSET ?`)
-    .bind(...(tab === "mine" ? [actorId] : []), actorId, ...(reason ? [reason] : []), ...(sortBy.includes("?") ? [now] : []), PAGE + 1, offset)
+    : "g.priority DESC, g.count DESC, g.created_at, g.id";
+  const { results } = await db.prepare(`${staffProjection} WHERE ${state} AND ${reportReviewerMayRead} ${filter}${search.sql} ORDER BY ${sortBy} LIMIT ? OFFSET ?`)
+    .bind(actorId, ...(tab === "closed" ? [] : [now]), ...(tab === "mine" ? [actorId] : []), actorId, ...(reason ? [reason] : []), ...search.args, PAGE + 1, offset)
     .all<Group>();
   const groups = results.slice(0, PAGE);
   const presentation = groups.length ? await currentCards(db, groups.map(g => g.card_id)) : new Map<number, Presentation>();
@@ -159,24 +165,26 @@ export async function cardReportQueue(db: D1Database, actorId: string, input: {
   return {
     items: groups.map(g => {
       const reasons = breakdown.filter(row => row.group_id === g.id);
-      return { ...groupSummary(g, actorId, presentation.get(g.card_id), input.allowAdult), players: reasons[0]?.players ?? 0, reasons: reasons.map(({ reason, count }) => ({ reason, count })) };
+      return { ...groupSummary(g, actorId, presentation.get(g.card_id), input.allowAdult, now), players: reasons[0]?.players ?? 0, reasons: reasons.map(({ reason, count }) => ({ reason, count })) };
     }),
     hasNext: results.length > PAGE,
   };
 }
 
 export async function cardReportStats(db: D1Database, actorId: string, now: number) {
-  const [open, recent] = await Promise.all([
-    db.prepare(`SELECT COUNT(*) AS pending,COALESCE(SUM(priority),0) AS priority,
+  const [open, recent, closed] = await Promise.all([
+    db.prepare(`SELECT COUNT(*) FILTER(WHERE due_at>?1) AS pending,COALESCE(SUM(priority),0) AS priority,
+      COUNT(*) FILTER(WHERE due_at>?1 AND assigned_to=?3 AND ${activeAssignment}) AS mine,
       COALESCE(SUM(due_at>?1 AND due_at<=?2),0) AS dueSoon,COALESCE(SUM(due_at<=?1),0) AS overdue
-      FROM card_report_groups g WHERE closed_at IS NULL AND ${reportReviewerMayRead}`).bind(now, now + 2 * HOUR, actorId).first(),
+      FROM card_report_groups g WHERE closed_at IS NULL AND ${reportReviewerMayRead}`).bind(now, now + 2 * HOUR, actorId, actorId).first(),
     db.prepare(`WITH durations AS (
       SELECT closed_at-created_at AS duration, ROW_NUMBER() OVER(ORDER BY closed_at-created_at) AS pos,
         COUNT(*) OVER() AS total FROM card_report_groups g WHERE closed_at>=? AND ${reportReviewerMayRead}
       ) SELECT COALESCE(MAX(total),0) AS closed,AVG(duration) AS medianMs
       FROM durations WHERE pos IN ((total+1)/2,(total+2)/2)`).bind(now - 7 * DAY, actorId).first(),
+    db.prepare(`SELECT COUNT(*) AS closedTotal FROM card_report_groups g WHERE closed_at IS NOT NULL AND ${reportReviewerMayRead}`).bind(actorId).first(),
   ]);
-  return { ...open, ...recent };
+  return { ...open, ...recent, ...closed };
 }
 
 export async function cardReportDetail(db: D1Database, actorId: string, key: { groupId: string } | { cardId: number }, allowAdult: boolean, offset = 0) {
@@ -185,32 +193,41 @@ export async function cardReportDetail(db: D1Database, actorId: string, key: { g
   const scope = `SELECT g.id FROM card_report_groups g WHERE ${target} AND ${reportReviewerMayRead} AND ${ageGate}`;
   const visibility = [groupId, actorId, Number(allowAdult)] as const;
   // The same D1 transaction reads the role/rating fence and the selected report revision.
-  const [groups, restrictions, reports, players, events] = await db.batch<Record<string, unknown>>([
-    db.prepare(`${staffProjection} WHERE ${target} AND ${reportReviewerMayRead}`).bind(groupId, actorId),
+  const [groups, restrictions, reports, players, events, published] = await db.batch<Record<string, unknown>>([
+    db.prepare(`${staffProjection} WHERE ${target} AND ${reportReviewerMayRead}`).bind(actorId, groupId, actorId),
     db.prepare(`SELECT ${restrictedNow} AS restricted FROM card_report_groups g WHERE ${target} AND ${reportReviewerMayRead}`).bind(groupId, actorId),
     db.prepare(`SELECT id,reason,note,reporter_code AS reporterCode,source,created_at AS createdAt,due_at AS dueAt
       FROM card_reports WHERE group_id=(${scope}) ORDER BY created_at,id LIMIT ? OFFSET ?`).bind(...visibility, PAGE + 1, offset),
     db.prepare(`SELECT COUNT(DISTINCT reporter) AS n FROM card_reports WHERE group_id=(${scope})`).bind(...visibility),
     db.prepare(`SELECT action,created_at AS at FROM audit_log
       WHERE subject_kind='card_report' AND subject_id=(${scope}) AND action<>'received' ORDER BY created_at LIMIT 100`).bind(...visibility),
+    // Project only the approved public fields, in the same age-gated snapshot as the reports.
+    db.prepare(`SELECT c.names,c.summaries,c.tags,json_extract(v.public_role,'$.welcome') AS welcome
+      FROM card_report_groups g JOIN cards c ON c.id=g.card_id
+      LEFT JOIN hosting_versions v ON v.version_id=c.approved_version_id
+      WHERE g.id=(${scope}) AND c.status='approved'`).bind(...visibility),
   ]);
   const group = groups.results[0] as unknown as Group | undefined;
   if (!group) return null;
   if (!allowAdult && restrictions.results[0]?.restricted) throw new HttpError(403, "age_verification_required");
+  const card = published.results[0];
   return {
+    content: card ? { names: nameOf(String(card.names)), summaries: nameOf(String(card.summaries)),
+      tags: JSON.parse(String(card.tags)) as string[], welcome: typeof card.welcome === "string" ? card.welcome : "" } : null,
     ...groupSummary(group, actorId, undefined, allowAdult), actions: await reportDispositions(db, group), players: Number(players.results[0]?.n ?? 0),
     reports: reports.results.slice(0, PAGE) as unknown as ReportDetail[], hasNext: reports.results.length > PAGE,
     events: events.results, internalNote: group.internal_note, message: group.public_message,
   };
 }
 
-export async function claimCardReports(db: D1Database, groupId: string, actorId: string, operationId: string, now: number, allowAdult: boolean) {
+export async function claimCardReports(db: D1Database, groupId: string, actorId: string, operationId: string, now: number, allowAdult: boolean, revision?: number) {
   const auditId = crypto.randomUUID();
   await db.batch([
     db.prepare(`INSERT INTO audit_log(id,subject_kind,subject_id,actor_member_id,actor_kind,action,operation_id,created_at,before_json,after_json)
       SELECT ?,'card_report',g.id,?,'human',IIF(g.assigned_to IS NULL,'claimed','reclaimed'),?,?,json_object('assignedTo',g.assigned_to),json_object('assignedTo',?)
-      FROM card_report_groups g WHERE g.id=? AND g.closed_at IS NULL AND NOT (${activeAssignment}) AND ${reportReviewerMayRead} AND ${ageGate}
-      ON CONFLICT(actor_member_id,operation_id) DO NOTHING`).bind(auditId, actorId, operationId, now, actorId, groupId, actorId, Number(allowAdult)),
+      FROM card_report_groups g WHERE g.id=? AND g.closed_at IS NULL AND ${reportReviewerMayRead} AND ${ageGate}
+        AND (NOT (${activeAssignment}) OR (g.revision=? AND g.due_at<=? AND g.assigned_to<>? AND NOT ${previousHandler}))
+      ON CONFLICT(actor_member_id,operation_id) DO NOTHING`).bind(auditId, actorId, operationId, now, actorId, groupId, actorId, Number(allowAdult), revision ?? null, now, actorId, actorId),
     db.prepare(`UPDATE card_report_groups SET assigned_to=?,claimed_at=?,revision=revision+1 WHERE id=? AND EXISTS(SELECT 1 FROM audit_log WHERE id=?)`)
       .bind(actorId, now, groupId, auditId),
   ]);

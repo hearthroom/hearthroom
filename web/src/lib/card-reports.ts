@@ -17,15 +17,16 @@ export type MyReport = ReportReceipt & {
 export type ReportGroup = {
   id: string; cardId: number; names: Record<string, string>; artwork: string; count: number; players: number;
   reasons: { reason: CardReportReason; count: number }[];
-  priority: boolean; restricted: boolean; assigned: boolean; mine: boolean; assignee: string | null; revision: number;
+  canTakeOver: boolean; priority: boolean; restricted: boolean; assigned: boolean; mine: boolean; assignee: string | null; revision: number;
   createdAt: number; dueAt: number; claimedAt: number | null; closedAt: number | null;
   result: CardReportResult | null; disposition: string | null;
 };
 export type ReportDetail = Omit<ReportGroup, "reasons"> & {
+  content?: { names: Record<string,string>; summaries: Record<string,string>; tags: string[]; welcome: string } | null;
   reports: (ReportReceipt & { reporterCode: string; note: string; dueAt: number })[];
   actions: string[]; hasNext: boolean; internalNote: string | null; message: string | null;
 };
-export type ReportStats = { pending: number; priority: number; dueSoon: number; overdue: number; closed: number; medianMs: number | null };
+export type ReportStats = { mine: number; closedTotal: number; pending: number; priority: number; dueSoon: number; overdue: number; closed: number; medianMs: number | null };
 
 export function reportCardName(names: Record<string, string>, locale: string) {
   const lang = contentLang(locale);

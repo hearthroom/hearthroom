@@ -624,3 +624,20 @@ it('uses a fresh primary read on both sides of the sealed lookup despite a stale
  expect(result.status).toBe(200);
  expect(checks).toEqual(['first-primary','first-primary']);
 });
+
+it('filters before pagination by all catalog tags and searches frozen case titles and numbers',async()=>{
+ const query=async(path:string)=>(await request(path,'r2')).json() as Promise<any>;
+ await env.DB.prepare("UPDATE cards SET tags=?,background_url='https://example.test/cover' WHERE id=?").bind('["劇情","Roleplay"]',card).run();
+ await env.DB.prepare("UPDATE card_numbers SET cover_review_sensitive=1 WHERE num=?").bind(card).run();
+ expect(await query('/cards?tag=story,roleplay')).toMatchObject({items:[{id:String(card)}]});
+ expect(await query('/cards?tag=story,world-sim')).toMatchObject({items:[]});
+ expect((await proposal('suspend')).status).toBe(201);
+ await env.DB.prepare("UPDATE cards SET tags='[]' WHERE id=?").bind(card).run();
+ for(const q of ['Synthetic',card]){
+  const {items}=await query('/cases?tag=story,roleplay&q='+q);
+  expect(items).toMatchObject([{tags:['劇情','Roleplay'],coverSensitive:true,cardNumber:Number(card)}]);
+  expect(items[0]).not.toHaveProperty('public_evidence');
+ }
+ expect(await query('/cases?tag=world-sim')).toMatchObject({items:[]});
+ expect(await query('/cases?q=unrelated')).toMatchObject({items:[]});
+});

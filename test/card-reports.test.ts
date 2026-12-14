@@ -270,3 +270,42 @@ it("records dispositions completed by an earlier assignee after the case is take
   });
   expect(await closed.json()).toMatchObject({ disposition: "visibility" });
 });
+
+it("separates overdue groups and fences explicit takeovers by revision and previous assignment", async () => {
+  await report("tags");
+  const root = "/v1/moderation/card-reports";
+  const read = async (suffix: string, who = "reviewer") => (await request(root + suffix, who)).json() as Promise<any>;
+  const { items: [group] } = await read("");
+  const path = root + "/" + group.id;
+  const claim = (who: string, revision?: number) => request(path + "/claim", who, { operationId: crypto.randomUUID(), revision });
+  const { revision } = await (await claim("reviewer")).json() as { revision: number };
+  expect((await claim("reviewer2", revision)).status).toBe(409);
+  expect(await read("/stats")).toMatchObject({ pending: 1, mine: 1, overdue: 0, closedTotal: 0 });
+  const due = Date.now() - 60_000;
+  await env.DB.prepare("UPDATE card_report_groups SET due_at=?, names=?").bind(due, JSON.stringify({en: "Named receipt"})).run();
+  for (const tab of ["open", "mine", "closed"]) expect(await read("?tab=" + tab)).toMatchObject({ items: [] });
+  expect(await read("/stats")).toMatchObject({ pending: 0, mine: 0, overdue: 1 });
+  for (const q of [cardId, "receipt"]) expect(await read("?tab=overdue&q=" + q)).toMatchObject({ items: [{ id: group.id, mine: true }] });
+  expect(await read("?tab=overdue&q=absent")).toMatchObject({ items: [] });
+  expect((await claim("author", revision)).status).toBe(404);
+  expect((await claim("reviewer2")).status).toBe(409);
+  expect((await claim("reviewer2", revision - 1)).status).toBe(409);
+  expect(await (await claim("reviewer2", revision)).json()).toMatchObject({ mine: true, revision: revision+1, dueAt: due });
+  expect(await read("/" + group.id)).toMatchObject({ mine: false, canTakeOver: false });
+  expect((await claim("reviewer", revision + 1)).status).toBe(409);
+  expect((await request(path + "/close", "reviewer", { operationId: crypto.randomUUID(), revision, result: "dismissed", note: "late" })).status).toBe(409);
+  expect(await env.DB.prepare("SELECT count(*) AS n FROM audit_log WHERE action='reclaimed'").first()).toEqual({ n: 1 });
+  expect(await (await request("/metrics")).text()).toContain('hearthroom_card_report_requests_total{operation="takeover",outcome="success"} 1');
+});
+
+it("does not reveal restricted names through search or public content in staff details", async () => {
+  await report("tags");
+  const root = "/v1/moderation/card-reports";
+  const { items: [group] } = await (await request(root, "reviewer")).json() as any;
+  const detail = await (await request(root + "/" + group.id, "reviewer")).json() as any;
+  expect(Object.keys(detail.content).sort()).toEqual(["names", "summaries", "tags", "welcome"]);
+  await env.DB.prepare("UPDATE card_report_groups SET restricted=1,names=?").bind(JSON.stringify({en:"Hidden"})).run();
+  expect(await (await request(root + "?q=Hidden", "reviewer")).json()).toMatchObject({items:[]});
+  expect(await (await request(root + "?q=" + cardId, "reviewer")).json()).toMatchObject({items:[{restricted:true, names:{}, artwork:""}]});
+  expect((await request(root + "/" + group.id, "reviewer")).status).toBe(403);
+});
