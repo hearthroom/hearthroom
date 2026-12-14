@@ -48,7 +48,7 @@
   "games.cp.get.cliHint": "在卡片資料夾裡執行。還沒有 CLI？",
   "games.cp.get.cliInstall": "安裝",
   "games.cp.get.aiHint": "貼給 AI 助手，它會用 CLI 加進卡片。",
-  "games.cp.get.prompt": "在這張卡片的資料夾裡執行 `hearthroom component add {id}@{version}`。加完後執行 `hearthroom game check`，回報檢查結果與有問題的檔案位置。",
+  "games.cp.get.prompt": "在這張卡片的資料夾裡執行 `hearthroom component add {id}{'@'}{version}`。加完後執行 `hearthroom game check`，回報檢查結果與有問題的檔案位置。",
   "games.cp.version.label": "版本",
   "games.cp.version.latest": "最新",
   "games.cp.provides.title": "提供的內容",

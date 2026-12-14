@@ -48,7 +48,7 @@
   "games.cp.get.cliHint": "카드 폴더에서 실행. CLI가 없다면",
   "games.cp.get.cliInstall": "설치하기",
   "games.cp.get.aiHint": "AI 어시스턴트에게 붙여넣으면 추가해 줘요.",
-  "games.cp.get.prompt": "이 카드 폴더에서 `hearthroom component add {id}@{version}` 를 실행하세요. 추가한 뒤 `hearthroom game check` 를 실행하고, 검사 결과와 문제가 있는 파일 위치를 알려 주세요.",
+  "games.cp.get.prompt": "이 카드 폴더에서 `hearthroom component add {id}{'@'}{version}` 를 실행하세요. 추가한 뒤 `hearthroom game check` 를 실행하고, 검사 결과와 문제가 있는 파일 위치를 알려 주세요.",
   "games.cp.version.label": "버전",
   "games.cp.version.latest": "최신",
   "games.cp.provides.title": "제공 내용",

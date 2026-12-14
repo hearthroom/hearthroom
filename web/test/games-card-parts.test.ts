@@ -32,6 +32,8 @@ import GameGenres from "../src/components/GameGenres.vue";
 import GameEditorSection from "../src/components/editor/GameEditorSection.vue";
 import ComponentReportDialog from "../src/components/ComponentReportDialog.vue";
 import SourcePage from "../src/pages/SourcePage.vue";
+import ComponentPage from "../src/pages/ComponentPage.vue";
+import enginePhaser from "./fixtures/component-engine-phaser.json";
 
 let app: App | null = null, el: HTMLElement | null = null, pinia: Pinia | null = null;
 afterEach(() => { app?.unmount(); el?.remove(); app = null; el = null; document.body.innerHTML = ""; vi.unstubAllGlobals(); });
@@ -314,3 +316,56 @@ describe("source page when an added source was renamed upstream", () => {
     expect(buttons).toContain(gZhHant["games.src.remove"]);
   });
 });
+
+describe("component page: how to add it to a card", () => {
+  it("switches between the CLI command and the AI assistant prompt", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(enginePhaser), { status: 200, headers: { "content-type": "application/json" } })));
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/games/components/:source(official|community)/:name", component: ComponentPage }, { path: "/:p(.*)*", component: { template: "<div />" } }] });
+    el = document.createElement("div"); document.body.append(el);
+    pinia = createPinia(); setActivePinia(pinia);
+    signIn();
+    useSession(pinia).ready = true as never;
+    await router.push("/games/components/official/engine-phaser");
+    app = createApp({ render: () => h(defineComponent({ setup: () => () => h(ComponentPage) })) }).use(pinia).use(router).use(i18n);
+    app.mount(el); await flush(); await flush();
+    const tabs = () => [...el.querySelectorAll('.cp-get [role="tab"]')] as HTMLButtonElement[];
+    const panel = () => el.querySelector('.cp-get [role="tabpanel"]')?.textContent ?? "";
+    expect(tabs().map((b) => b.getAttribute("aria-selected"))).toEqual(["true", "false"]);
+    expect(panel()).toContain("hearthroom");
+    tabs()[1]!.click(); await flush();
+    expect(tabs().map((b) => b.getAttribute("aria-selected"))).toEqual(["false", "true"]);
+    expect(panel()).toContain(enginePhaser.id);
+    expect(panel()).not.toMatch(/^hearthroom /);
+    tabs()[0]!.click(); await flush();
+    expect(tabs().map((b) => b.getAttribute("aria-selected"))).toEqual(["true", "false"]);
+  });
+});
+
+describe("component page: switching language keeps the chosen version", () => {
+  it("asks for the same version after the language prefix changes", async () => {
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      asked.push(String(url));
+      const version = new URL(String(url), "https://x.test").searchParams.get("version") ?? "1.1.1";
+      return new Response(JSON.stringify({ ...enginePhaser, version }), { status: 200, headers: { "content-type": "application/json" } });
+    }));
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:locale(zh-Hans|en|ja|ko)?/games/components/:source(official|community)/:name", component: ComponentPage }, { path: "/:p(.*)*", component: { template: "<div />" } }] });
+    el = document.createElement("div"); document.body.append(el);
+    pinia = createPinia(); setActivePinia(pinia);
+    signIn();
+    useSession(pinia).ready = true as never;
+    await router.push("/games/components/official/engine-phaser");
+    app = createApp({ render: () => h(defineComponent({ setup: () => () => h(ComponentPage) })) }).use(pinia).use(router).use(i18n);
+    app.mount(el); await flush(); await flush();
+    const select = el.querySelector(".pillsel select") as HTMLSelectElement;
+    select.value = "1.0.0"; select.dispatchEvent(new Event("change")); await flush(); await flush();
+    expect(asked.at(-1)).toContain("version=1.0.0");
+    await applyLocale("en");
+    await router.push("/en/games/components/official/engine-phaser"); await flush(); await flush();
+    await applyLocale("zh-Hant");
+    const last = new URL(asked.at(-1)!, "https://x.test");
+    expect(last.searchParams.get("lang")).toBe("en");
+    expect(last.searchParams.get("version")).toBe("1.0.0");
+  });
+});
+

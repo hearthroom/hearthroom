@@ -48,7 +48,7 @@
   "games.cp.get.cliHint": "カードのフォルダで実行。CLIがなければ",
   "games.cp.get.cliInstall": "CLI導入",
   "games.cp.get.aiHint": "AIアシスタントに貼ると追加してくれます。",
-  "games.cp.get.prompt": "このカードのフォルダーで `hearthroom component add {id}@{version}` を実行してください。追加後に `hearthroom game check` を実行し、結果と問題のあるファイルの場所を報告してください。",
+  "games.cp.get.prompt": "このカードのフォルダーで `hearthroom component add {id}{'@'}{version}` を実行してください。追加後に `hearthroom game check` を実行し、結果と問題のあるファイルの場所を報告してください。",
   "games.cp.version.label": "版",
   "games.cp.version.latest": "最新",
   "games.cp.provides.title": "提供内容",
