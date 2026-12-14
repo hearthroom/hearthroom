@@ -1,6 +1,6 @@
 /**
  * 遊戲專區只對測試分組開（test-group-design.md）：前端只認伺服器的 /v1/me/features。
- * 未登入不問、問不到當關、換帳號重新判斷；/games 底下對非成員畫一般的找不到頁，不載遊戲頁的程式碼。
+ * 未登入也問（不帶身分，全開時訪客看得到）、問不到當關、換帳號重新判斷；/games 底下對非成員畫一般的找不到頁，不載遊戲頁的程式碼。
  */
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createApp, defineComponent, h, nextTick, type App } from "vue";
@@ -25,10 +25,11 @@ afterEach(() => { app?.unmount(); app = null; document.body.innerHTML = ""; vi.u
 beforeAll(async () => { await applyLocale("zh-Hant"); });
 
 describe("features from the server", () => {
-  it("asks only signed-in people, believes only the server, and re-asks when the account changes", async () => {
+  it("asks for everyone (signed-out without credentials), believes only the server, and re-asks when the account changes", async () => {
     const pinia = createPinia(); setActivePinia(pinia);
     const session = useSession(pinia);
-    const answers: Record<string, unknown> = { a: { games: true }, b: {} };
+    // 空字串＝未登入：分組模式回 {}，全開才回 games
+    const answers: Record<string, unknown> = { "": {}, a: { games: true }, b: {} };
     const asked: string[] = [];
     vi.stubGlobal("fetch", vi.fn(async (url: string, init: RequestInit) => {
       const token = String((init.headers as Record<string, string>).Authorization ?? "").replace("Bearer ", "");
@@ -41,9 +42,10 @@ describe("features from the server", () => {
     session.accessToken = (async () => token) as never;
     session.ready = true as never;
     watchFeatures();
-    await flush();
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    await vi.waitFor(() => expect(gamesPending.value).toBe(false));
+    expect(asked[0]).toMatch(/\/me\/features $/);
     expect(gamesOpen.value).toBe(false);
-    expect(asked).toEqual([]);
 
     session.me = { accountNumId: 1 } as never;
     await vi.waitFor(() => expect(gamesOpen.value).toBe(true));
@@ -64,9 +66,11 @@ describe("features from the server", () => {
     expect(gamesOpen.value).toBe(false);
     expect(gamesPending.value).toBe(false);
 
+    // 全開：登出後的訪客也看得到
+    answers[""] = { games: true };
     session.me = null as never;
-    await flush();
-    expect(gamesOpen.value).toBe(false);
+    await vi.waitFor(() => expect(gamesOpen.value).toBe(true));
+    expect(asked.at(-1)).toMatch(/\/me\/features $/);
   });
 });
 
