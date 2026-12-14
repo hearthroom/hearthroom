@@ -7,7 +7,11 @@ import { wrapTab } from "@/lib/focus-trap";
  * 寬螢幕有左右箭頭與縮圖列，手機用滑的（箭頭收起、縮圖變小）。點圖開全頁檢視，Esc 或關閉鈕收起，左右鍵換張。
  * 圖是作者的內容，不裁不加濾鏡；載入失敗的那張留灰底，不擋其他張。
  */
-const props = defineProps<{ images: string[] }>();
+/**
+ * layout="grid"：審核頁用（美術總監 12/14）——一排編號縮圖（200px、16:9，窄於兩張時改兩欄流動寬度），
+ * 點了開同一個全頁檢視；沒有輪播、箭頭與縮圖列。
+ */
+const props = withDefaults(defineProps<{ images: string[]; layout?: "carousel" | "grid" }>(), { layout: "carousel" });
 const index = ref(0);
 const track = ref<HTMLElement | null>(null);
 const viewing = ref(false);
@@ -51,7 +55,16 @@ const ARROW = "M15 6l-6 6 6 6";
 </script>
 
 <template>
-  <section class="media" :aria-label="$t('games.card.media.label')">
+  <section class="media" :class="{ 'media--grid': layout === 'grid' }" :aria-label="$t('games.card.media.label')">
+    <ul v-if="layout === 'grid'" class="media__grid">
+      <li v-for="(src, i) in images" :key="src">
+        <button type="button" class="media__cell" :aria-label="`${$t('games.card.media.open')} ${i + 1} / ${images.length}`" @click="open(i)">
+          <img :src="src" alt="" loading="lazy" decoding="async" />
+          <span class="media__n" aria-hidden="true">{{ i + 1 }}</span>
+        </button>
+      </li>
+    </ul>
+    <template v-else>
     <div class="media__main">
       <div ref="track" class="media__track" tabindex="0" :aria-label="$t('games.card.media.label')" @scroll.passive="onScroll"
         @keydown.left.prevent="go(index - 1)" @keydown.right.prevent="go(index + 1)">
@@ -74,6 +87,7 @@ const ARROW = "M15 6l-6 6 6 6";
         <img :src="src" alt="" loading="lazy" decoding="async" />
       </button>
     </div>
+    </template>
 
     <Teleport to="body">
       <div v-if="viewing" ref="box" class="lb" role="dialog" aria-modal="true" :aria-label="$t('games.card.media.label')" @keydown="onKey" @click.self="close">
@@ -139,4 +153,12 @@ const ARROW = "M15 6l-6 6 6 6";
 .lb__btn:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
 .lb__btn svg { width: 20px; height: 20px; }
 .lb__nav { position: absolute; bottom: calc(var(--s-3) + env(safe-area-inset-bottom)); left: 0; right: 0; display: flex; justify-content: center; gap: var(--s-3); }
+/* 審核頁：編號縮圖格（與封面 .art 同寬同圓角）；容器窄於兩張 200px 時兩欄流動寬度，換行不橫捲 */
+.media--grid { container-type: inline-size; }
+.media__grid { display: grid; grid-template-columns: repeat(auto-fill, 200px); gap: var(--s-2); margin: 0; padding: 0; list-style: none; }
+@container (max-width: 407px) { .media__grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.media__cell { position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; padding: 0; border: 0; border-radius: var(--r-md); overflow: hidden; background: var(--surface-2); cursor: zoom-in; }
+.media__cell img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.media__cell:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.media__n { position: absolute; top: 6px; left: 6px; min-width: 20px; height: 20px; padding: 0 6px; border-radius: var(--r-pill); background: rgba(16, 16, 19, .68); color: #fff; font-size: 11px; line-height: 20px; text-align: center; pointer-events: none; }
 </style>

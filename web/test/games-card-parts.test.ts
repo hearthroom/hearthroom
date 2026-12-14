@@ -92,6 +92,18 @@ describe("promo media", () => {
   });
 });
 
+describe("promo media grid (review page)", () => {
+  it("shows numbered cells in the author's order that open the same viewer, with no carousel", async () => {
+    const root = await mount(GameMedia, { images: ["/a.png", "/b.png"], layout: "grid" });
+    const cells = [...root.querySelectorAll<HTMLButtonElement>(".media__cell")];
+    expect(cells.map((c) => c.querySelector(".media__n")?.textContent)).toEqual(["1", "2"]);
+    expect(cells.map((c) => c.querySelector("img")?.getAttribute("src"))).toEqual(["/a.png", "/b.png"]);
+    expect(root.querySelector(".media__track, .media__thumbs, .media__arrow")).toBeNull();
+    cells[1].click(); await nextTick(); await nextTick();
+    expect(document.querySelector(".lb img")?.getAttribute("src")).toBe("/b.png");
+  });
+});
+
 describe("game genres on the card page", () => {
   it("shows author picks and tags with 3+ votes, most votes first, at most 5, own votes marked", async () => {
     const votes = [

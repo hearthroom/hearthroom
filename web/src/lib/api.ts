@@ -834,6 +834,8 @@ export interface ReviewDetail {
   };
   detail: {
     partial?: boolean;
+    /** 送審版本的遊戲宣傳圖（作者排序、可直接載入的網址）；不是遊戲卡或沒有圖時不帶 */
+    promoImages?: string[];
     /** 已定案：私有設定已刪，只剩公開資料 */
     closed?: boolean;
     document: {

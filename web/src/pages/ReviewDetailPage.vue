@@ -33,6 +33,7 @@ import { useReviewer } from "@/lib/review";
 import { useLocalePath } from "@/lib/use-locale";
 import { readTags, readTalkExample } from "@/lib/role-draft";
 import CoverMark from "@/components/CoverMark.vue";
+import GameMedia from "@/components/GameMedia.vue";
 import CoverEye from "@/components/CoverEye.vue";
 import { markReviewCover, type ReviewerCoverState } from "@/lib/api";
 import RatingMark from "@/components/RatingMark.vue";
@@ -1573,6 +1574,8 @@ onMounted(() => { void load(); });
             </Teleport>
           </template>
         </div>
+        <!-- 遊戲卡的宣傳圖（任務 2026-12-14-game-zone-frontend，美術總監 12/14）：跟封面同一套，不遮、不另加角標；序號＝作者排序 -->
+        <div v-if="data?.detail.promoImages?.length" class="field"><label>{{ $t("games.card.media.label") }}</label><GameMedia :images="data.detail.promoImages" layout="grid" /></div>
         <!-- 分享圖（選填）也是訪客看得到的內容：貼連結時的預覽大圖 -->
         <div v-if="doc.roleShareImage" class="field"><label>{{ $t("editor.shareImage") }}</label><img class="art art--share" :src="doc.roleShareImage" alt="" /></div>
       </section>
