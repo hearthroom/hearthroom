@@ -8,6 +8,16 @@ export class VisibilityProviderUnavailable extends HttpError {
 
 export class AggregateProofD1ScanError extends Error {}
 
+export class AggregateProofRevisionChanged extends HttpError {
+  constructor(readonly revision: number) { super(503, 'visibility_sync_pending'); }
+}
+
+export class AggregateProofExpired extends HttpError {
+  constructor() { super(503, 'visibility_provider_unavailable'); }
+}
+
+export type AggregateProofOutcome = 'revision_recovered' | 'revision_changed' | 'expired' | 'budget' | 'unconfirmed' | 'authority_unavailable';
+
 const D1_ERROR = /^(?:D1_(?:[A-Z]+_)?ERROR:|D1 DB\b)/i;
 const D1_OVERLOAD = /\bD1 DB is overloaded\b|\(7429\)|(?:\bcode\s*[:=]?\s*|^D1_(?:[A-Z]+_)?ERROR:\s*)7429\b/i;
 const D1_TIMEOUT = /\b(?:timed out|timeout)\b/i;
@@ -16,6 +26,15 @@ const PROOF_UNAVAILABLE = new Set([
   'visibility_read_budget_exceeded',
   'visibility_sync_pending',
 ]);
+
+export function aggregateProofFailure(error: Error | undefined): AggregateProofOutcome | undefined {
+  if (!(error instanceof HttpError) || error.status !== 503) return;
+  if (error instanceof AggregateProofRevisionChanged) return 'revision_changed';
+  if (error instanceof AggregateProofExpired) return 'expired';
+  if (error.message === 'visibility_read_budget_exceeded') return 'budget';
+  if (error.message === 'visibility_sync_pending') return 'unconfirmed';
+  if (error.message === 'visibility_provider_unavailable') return 'authority_unavailable';
+}
 
 export function publicReadFailureDetail(error: Error): string {
   if (error instanceof VisibilityProviderUnavailable) return 'public_provider_unavailable';

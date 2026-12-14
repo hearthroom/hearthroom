@@ -11,7 +11,7 @@ import {bumpOp} from './ops-metrics';
 import {boardCache} from './board-cache';
 import {scheduleAggregateProofShadow} from './aggregate-proof-shadow';
 import {aggregateProofPeriod,decodeAggregateExclusions,MAX_AGGREGATE_EXCLUSIONS,readScheduledAggregateProof,type AggregateProof} from './scheduled-aggregate-proof';
-import {AggregateProofD1ScanError,VisibilityProviderUnavailable,type ReadFailureReason} from './work-read-failures';
+import {AggregateProofD1ScanError,AggregateProofExpired,AggregateProofRevisionChanged,VisibilityProviderUnavailable,type ReadFailureReason} from './work-read-failures';
 
 export type VisibilityReadSurface='list'|'detail'|'social'|'library'|'metadata'|'aggregate';
 async function observeRead<T>(env:Env,surface:VisibilityReadSurface,read:()=>Promise<T>,allowed:(result:T)=>boolean):Promise<T>{
@@ -256,7 +256,8 @@ export async function provePublicAggregates(env:Env,zone?:string,revision?:numbe
   let current:{revision:number}|null;
   try{current=await primaryVisibilityDb(env).prepare('SELECT revision FROM moderation_clock WHERE id=1').first<{revision:number}>();}
   catch(cause){throw new AggregateProofD1ScanError('Public aggregate revision read failed',{cause});}
-  if(current?.revision!==revision)throw new HttpError(503,'visibility_sync_pending');
+  if(!current)throw new HttpError(503,'visibility_sync_pending');
+  if(current.revision!==revision)throw new AggregateProofRevisionChanged(current.revision);
  }
  return aggregateExclusions(env.DB,'request',excludedCardIds);
 }
@@ -290,7 +291,8 @@ export async function proveScheduledPublicCatalog(env:Env,revision:number,deadli
   recordAggregateExclusions(batch,checked,excludedCardIds);
  }
  const current=await primaryVisibilityDb(env).prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
- if(current!==revision)throw new HttpError(503,'visibility_sync_pending');
+ if(current===null)throw new HttpError(503,'visibility_sync_pending');
+ if(current!==revision)throw new AggregateProofRevisionChanged(current);
  return aggregateExclusions(env.DB,'scheduled',excludedCardIds);
 }
 
@@ -347,7 +349,7 @@ export async function proveCachedPublicAggregates(
  const pending = aggregateProofsInFlight.get(proofKey);
  if(pending){
   const proof=await pending;
-  if(proof.expiresAt<=Date.now())throw new HttpError(503,'visibility_provider_unavailable');
+  if(proof.expiresAt<=Date.now())throw new AggregateProofExpired();
   return {...proof,hit:true};
  }
 
@@ -364,7 +366,7 @@ export async function proveCachedPublicAggregates(
    const authority=provePublicAggregates(env,zone,revision);
    scheduleAggregateProofShadow(env,ctx,{requestUrl,zone,revision,startedAt,expiresAt,authority});
    const excludedCardIds=await authority;
-   if(expiresAt<=Date.now())throw new HttpError(503,'visibility_provider_unavailable');
+   if(expiresAt<=Date.now())throw new AggregateProofExpired();
    const proof={expiresAt,excludedCardIds};
    gate.resolve(proof);
    await saveProof(key,proof);

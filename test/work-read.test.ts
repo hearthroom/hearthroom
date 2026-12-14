@@ -172,7 +172,7 @@ it('fails closed if a local visibility fence changes during the delayed read',as
  expect(network).toHaveBeenCalledTimes(3);
 });
 
-it('rejects a warm aggregate if a card outside the managed batch is hidden during delayed proof',async()=>{
+it('omits a card hidden outside the managed batch during delayed proof',async()=>{
  await managedFixture();
  const {network}=providerFixture('public');
  const legacy=crypto.randomUUID();
@@ -181,7 +181,9 @@ it('rejects a warm aggregate if a card outside the managed batch is hidden durin
  const path=origin+'/v1/tags/counts?zone=zh';
  const startedAt=Date.now();
  const now=vi.spyOn(Date,'now').mockReturnValue(startedAt);
- expect((await request(path)).status).toBe(200);
+ const initial=await request(path);
+ expect(initial.status).toBe(200);
+ expect(await initial.json()).toMatchObject({ratings:{none:2}});
  const oldRevision=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
  now.mockReturnValue(startedAt+31_000);
  accelerateRestartRetry();
@@ -198,9 +200,9 @@ it('rejects a warm aggregate if a card outside the managed batch is hidden durin
  const response=await request(path);
  const revision=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
  expect(revision).toBeGreaterThan(oldRevision!);
- expect(response.status).toBe(503);
- expect(await response.json()).toEqual({error:'visibility_sync_pending'});
- expect(network).toHaveBeenCalledTimes(4);
+ expect(response.status).toBe(200);
+ expect(await response.json()).toMatchObject({ratings:{none:1}});
+ expect(network).toHaveBeenCalledTimes(5);
 });
 
 it('rechecks current Provider and local visibility for a shared first-screen candidate',async()=>{
@@ -631,20 +633,109 @@ it('shares only equivalent tag and hide filters on the verified first page',asyn
  expect((await warm.json<{items:unknown[]}>()).items).toHaveLength(1);
 });
 
-it('rejects a cold aggregate when the local permission changes while authority is in flight',async()=>{
+it.each([
+ ['/v1/tags/counts',{counts:{story:1}}],
+ ['/v1/tags',{items:[{tag:'劇情',n:1}]}],
+] as const)('rebuilds %s on the current revision after a single visibility change',async(path,expected)=>{
+ await aggregateFixture(2);
+ const {network}=providerFixture('public');
+ const read=network.getMockImplementation()!;
+ network.mockImplementationOnce(async(input,init)=>{
+  const response=await read(input,init);
+  await env.DB.prepare("UPDATE managed_work_access SET access='private' WHERE source_role_id='aggregate-source-1'").run();
+  return response;
+ });
+ const events:AnalyticsEngineDataPoint[]=[];
+ const vars={EVENTS:{writeDataPoint:(point:AnalyticsEngineDataPoint)=>{events.push(point);}}};
+ const url=`https://discovery-revision-retry.test${path}?zone=zh`;
+ const response=await request(url,undefined,{},env.DB,vars);
+ expect(response.status).toBe(200);
+ expect(await response.json()).toMatchObject(expected);
+ expect(network).toHaveBeenCalledTimes(2);
+ expect(events.map(point=>point.blobs?.[16])).toEqual(['revision_recovered']);
+ const warm=await request(url);
+ expect(warm.status).toBe(200);
+ expect(await warm.json()).toMatchObject(expected);
+ expect(network).toHaveBeenCalledTimes(2);
+});
+
+it('rejects an aggregate after one retry when the catalog keeps changing',async()=>{
  await aggregateFixture(1);
  const {network}=providerFixture('public');
  const read=network.getMockImplementation()!;
  network.mockImplementation(async(input,init)=>{
   const response=await read(input,init);
-  await env.DB.prepare("UPDATE managed_work_access SET access='private'").run();
+  await env.DB.prepare('UPDATE moderation_clock SET revision=revision+1 WHERE id=1').run();
   return response;
  });
  const path='https://counts-cold-revision.test/v1/tags/counts?zone=zh';
- const response=await request(path);
+ const events:AnalyticsEngineDataPoint[]=[];
+ const vars={EVENTS:{writeDataPoint:(point:AnalyticsEngineDataPoint)=>{events.push(point);}}};
+ const response=await request(path,undefined,{},env.DB,vars);
  expect(response.status).toBe(503);
  expect(await response.json()).toEqual({error:'visibility_sync_pending'});
- expect((await (await request(path)).json())).toMatchObject({counts:{story:0},ratings:{none:0}});
+ expect(network).toHaveBeenCalledTimes(2);
+ expect(events.map(point=>[point.blobs?.[13],point.blobs?.[16]])).toEqual([['public_proof_unavailable','revision_changed']]);
+});
+
+it('never retries an aggregate below the revision already observed on primary',async()=>{
+ await aggregateFixture(1);
+ const previous=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
+ let primaryAfterWrite=0;
+ let changed=false;
+ const db=new Proxy(env.DB,{get(target,key){
+  if(key==='withSession')return (constraint:Parameters<D1Database['withSession']>[0])=>{
+   const session=target.withSession(constraint);
+   if(changed&&++primaryAfterWrite===1)return session;
+   return new Proxy(session,{get(bound,property){
+    if(property==='prepare')return (sql:string)=>sql==='SELECT revision FROM moderation_clock WHERE id=1'
+     ? {first:async()=>({revision:previous})} : bound.prepare(sql);
+    const value=Reflect.get(bound,property);
+    return typeof value==='function'?value.bind(bound):value;
+   }});
+  };
+  const value=Reflect.get(target,key);
+  return typeof value==='function'?value.bind(target):value;
+ }});
+ const {network}=providerFixture('public');
+ const read=network.getMockImplementation()!;
+ network.mockImplementationOnce(async(input,init)=>{
+  const response=await read(input,init);
+  await env.DB.prepare('UPDATE moderation_clock SET revision=revision+1 WHERE id=1').run();
+  changed=true;
+  return response;
+ });
+ const result=await request('https://counts-lagging-revision-retry.test/v1/tags/counts?zone=zh',undefined,{},db);
+ expect(result.status).toBe(503);
+ expect(await result.json()).toEqual({error:'visibility_sync_pending'});
+ expect(primaryAfterWrite).toBe(2);
+ expect(network).toHaveBeenCalledTimes(1);
+});
+
+it('rechecks the viewer’s adult access when retrying the public author aggregate',async()=>{
+ const {source}=await managedFixture();
+ const {network}=providerFixture('public');
+ identitiesFor({arkolink:{reader:42}});
+ const reader=await makeMember(42);
+ await env.DB.prepare("UPDATE cards SET rating='R' WHERE source_role_id=?").bind(source).run();
+ await env.DB.prepare('UPDATE members SET show_nsfw=1,age_verified_at=1,adult_consent_version=? WHERE id=?').bind(ADULT_CONSENT_VERSION,reader).run();
+ const before=await request('https://authors-adult-before-retry.test/v1/authors?zone=zh&nsfw=1','reader');
+ expect(before.status).toBe(200);
+ expect(await before.json()).toMatchObject({items:[{accountNumId:11}]});
+
+ const read=network.getMockImplementation()!;
+ network.mockImplementationOnce(async(input,init)=>{
+  const response=await read(input,init);
+  await env.DB.batch([
+   env.DB.prepare('UPDATE members SET show_nsfw=0 WHERE id=?').bind(reader),
+   env.DB.prepare('UPDATE moderation_clock SET revision=revision+1 WHERE id=1'),
+  ]);
+  return response;
+ });
+ const after=await request('https://authors-adult-access-retry.test/v1/authors?zone=zh&nsfw=1','reader');
+ expect(after.status).toBe(200);
+ expect(await after.json()).toMatchObject({items:[]});
+ expect(network).toHaveBeenCalledTimes(3);
 });
 
 // Real D1 contributors span multiple policy batches; the Provider mock remains

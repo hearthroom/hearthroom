@@ -1,6 +1,7 @@
 import { CHAT_BODY_MISSING, type chatBodyObservation } from "../shared/chat-body-observation";
 import { isSelfHost } from "./site";
 import type { Env } from "./types";
+import type { AggregateProofOutcome } from "./work-read-failures";
 import { LANDING_CTA, LANDING_SIGNALS } from "../shared/landing-events";
 
 /**
@@ -56,6 +57,7 @@ export interface EventFields {
   /** Changed talk-count rows in the heat_sync batch; appended as double5. */
   talk_updated?: number;
   chatBody?: NonNullable<ReturnType<typeof chatBodyObservation>>;
+  aggregateProofOutcome?: AggregateProofOutcome;
 }
 
 /** blob 的顺序。查询时 blob1..blob16 就照这个数。 */
@@ -86,8 +88,11 @@ export function emit(env: Env, ctx: { waitUntil(p: Promise<unknown>): void } | u
     const blobs = BLOBS.map(k => str(fields[k]));
     const chatBody = fields.chatBody;
     if (chatBody) {
-      // blob17–20 are exclusive to the body visibility event.
+      // Chat visibility owns blob17–20 on its events.
       blobs.push(String(chatBody.hasDisplayRules), String(chatBody.hasCardCss), chatBody.pageMode, String(chatBody.hasThinking));
+    } else if (fields.aggregateProofOutcome) {
+      // Public proof outcomes use blob17 on aggregate reads only.
+      blobs.push(fields.aggregateProofOutcome);
     }
     const point = {
       indexes: [str(fields.event)],
