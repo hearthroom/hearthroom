@@ -137,8 +137,14 @@ export async function readForReview(env: Env, bearer: string, roleId: string, pr
  * Harbor 回的是同一組唯讀端點的原樣回應，以路徑為鍵，所以沿用同一套投影。
  * 完整設定不存在本站：它可能很大（幾百條世界書加作者版面），本站資料庫單列只有 2 MB。
  */
-export async function readSealedForReview(env: Env, roleId: string, provider: ProviderId): Promise<ReviewSettings> {
-  return projectForReview(await sealedReviewCall(env, roleId, provider), roleId, false, hashSealedJson);
+export async function readSealedForReview(env: Env, roleId: string, provider: ProviderId, purpose?: "moderation"): Promise<ReviewSettings> {
+  const call = await sealedReviewCall(env, roleId, provider);
+  const settings = await projectForReview(call, roleId, false, hashSealedJson);
+  if (purpose !== "moderation") return settings;
+  // This reads the same in-memory response envelope. Keep these fields out of
+  // regular submission snapshots, diffs and content fingerprints.
+  const { nickname, state, responseDefaults } = await call(`/role/detail?roleId=${encodeURIComponent(roleId)}`);
+  return { ...settings, nickname, state, responseDefaults };
 }
 
 async function readSealedResponses(body: ReadableStream<Uint8Array> | null) {

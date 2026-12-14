@@ -211,7 +211,10 @@ moderationRoutes.get('/v1/moderation/cases/:id/evidence',async c=>{
 });
 // The live card may already point to a newer revision. Only use the approval
 // blocked by this case, and re-check eligibility after the remote read.
-async function suspensionEvidence(db:D1Database,id:string,member:string){
+async function suspensionEvidence(env:Env,id:string,member:string){
+ // A vote or revocation from another device can be ahead of the request replica.
+ const raw=env.proofShadowDb??env.DB;
+ const db=raw.withSession('first-primary');
  const row=await db.prepare(`SELECT k.version_id,v.hosted_revision_id,
    (k.rating='R' OR c.rating='R' OR v.rating='R') AND m.age_verified_at IS NULL AS needs_age,
    k.created_by<>?2 AND k.author_member_id<>?2 AND w.member_id<>?2
@@ -240,9 +243,9 @@ async function suspensionEvidence(db:D1Database,id:string,member:string){
 
 moderationRoutes.get('/v1/moderation/cases/:id/settings',async c=>{
  const member=await requireReviewer(c);
- const evidence=()=>suspensionEvidence(c.env.DB,c.req.param('id'),member.id);
+ const evidence=()=>suspensionEvidence(c.env,c.req.param('id'),member.id);
  const {version,revision}=await evidence();
- const settings=await upstream.readSealedForReview(c.env,revision,DEFAULT_PROVIDER);
+ const settings=await upstream.readSealedForReview(c.env,revision,DEFAULT_PROVIDER,'moderation');
  const current=await evidence();
  if(current.version!==version||current.revision!==revision)throw new HttpError(404,'not_found');
  return c.json({version,...moderationSettings(settings)});

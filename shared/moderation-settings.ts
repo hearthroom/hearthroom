@@ -21,7 +21,16 @@ export function moderationSettings(settings: Record<string, unknown>) {
   const doc = record(settings.document);
   const greetings = record(settings.greetings);
   const asset = record(settings.authorAsset);
+  const state = record(settings.state), rules = record(state.rules);
+  const defaults = record(settings.responseDefaults);
+  const axes = ["agency", "style", "perspective", "length", "pace"];
+  const keys = [...axes, ...axes.map(axis => axis + "Note"), "lengthTarget", "customStyle"];
   return {
+    nickname: text(settings.nickname),
+    stateData: state.data === undefined ? "" : JSON.stringify({ data: state.data, open: strings(state.open), required: strings(state.required) }, null, 2),
+    stateRules: text(rules.text),
+    pathRules: Object.fromEntries(Object.entries(record(rules.paths)).map(([k,v]) => [k, text(v)])),
+    responseDefaults: Object.fromEntries(keys.filter(k => text(defaults[k])).map(k => [k, text(defaults[k])])),
     document: {
       roleName: text(doc.roleName), userName: text(doc.userName), roleDesc: text(doc.roleDesc),
       roleDetailDesc: text(doc.roleDetailDesc), roleSpeech: text(doc.roleSpeech), language: text(doc.language),
@@ -40,10 +49,10 @@ export function moderationSettings(settings: Record<string, unknown>) {
     })),
     rules: rows(settings.reviewDisplayRules ?? asset.rules).map(rule => ({
       name: text(rule.name), find: text(rule.find), replace: text(rule.replace), enabled: rule.enabled !== false,
-      targets: strings(rule.targets), promptOnly: rule.promptOnly === true, trimStrings: strings(rule.trimStrings),
+      targets: Array.isArray(rule.targets) ? strings(rule.targets).filter(t => t === "user" || t === "ai" || t === "system") : undefined,
     })),
     openingPage: text(asset.openingPage), openingPageTruncated: asset.openingPageTruncated === true,
-    openingMode: text(asset.openingMode), pageMode: text(asset.pageMode), cardCss: text(asset.cardCss),
+    cardFormat: text(asset.cardFormat), openingMode: text(asset.openingMode), pageMode: text(asset.pageMode), cardCss: text(asset.cardCss),
     mountTrigger: text(asset.mountTrigger), mountLayer: text(asset.mountLayer),
   };
 }

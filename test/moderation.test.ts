@@ -591,3 +591,36 @@ it('rechecks reviewer revocation before returning a sealed response',async()=>{
  expect(response.status).toBe(404);
  expect(await response.text()).not.toContain('Setting for');
 });
+
+it('uses a fresh primary read on both sides of the sealed lookup despite a stale bookmark',async()=>{
+ const {path}=await suspendedReview();
+ const checks:string[]=[];
+ const db=new Proxy(env.DB,{
+  get(target,key){
+   if(key==='withSession')return (constraint:string)=>{
+    const session=target.withSession(constraint);
+    let first=true;
+    return new Proxy(session,{
+     get(handle,prop){
+      if(prop==='prepare')return (sql:string)=>{
+       if(sql.includes('JOIN moderation_blocked_versions b'))checks.push(first?constraint:'reused');
+       first=false;
+       return handle.prepare(sql);
+      };
+      const value=Reflect.get(handle,prop);
+      return typeof value==='function'?value.bind(handle):value;
+     },
+    });
+   };
+   const value=Reflect.get(target,key);
+   return typeof value==='function'?value.bind(target):value;
+  },
+ });
+ const ctx=createExecutionContext();
+ const result=await worker.fetch(new Request('https://c.test/v1/moderation'+path,{
+  headers:{...bearer('r2'),Cookie:'hr_d1b=aa-bb'},
+ }),{...env,DB:db},ctx);
+ await waitOnExecutionContext(ctx);
+ expect(result.status).toBe(200);
+ expect(checks).toEqual(['first-primary','first-primary']);
+});

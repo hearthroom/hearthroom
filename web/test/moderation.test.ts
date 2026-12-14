@@ -258,3 +258,27 @@ it('allows a disputed suspension resolver but drops late settings after selectin
  expect(el.querySelector('[data-read-settings], .work-settings')).toBeNull();
  expect(el.textContent).not.toContain('Late secret');
 });
+
+it.each([
+ [{},'editor.opening.greeting'],
+ [{cardFormat:'fengyue'},'editor.opening.page'],
+ [{cardFormat:'fengyue',openingMode:'greeting'},'editor.opening.greeting'],
+] as const)('displays the effective opening mode for %j',async(authorAsset,key)=>{
+ const {moderationSettings}=await import('../../shared/moderation-settings');
+ mock.request.mockResolvedValueOnce({version:'v1',...moderationSettings({authorAsset})});
+ await openSettings();
+ await vi.waitFor(()=>{
+  const label=Array.from(el.querySelectorAll('.work-settings summary')).find(n=>n.textContent===i18n.global.t('editor.opening.mode'));
+  expect(label?.nextElementSibling?.textContent).toBe(i18n.global.t(key));
+ });
+});
+
+it('distinguishes legacy all-message rules from explicit empty targets',async()=>{
+ const {moderationSettings}=await import('../../shared/moderation-settings');
+ mock.request.mockResolvedValueOnce({version:'v1',...moderationSettings({authorAsset:{rules:[{name:'All'},{name:'Empty',targets:[]}]}})});
+ await openSettings();
+ await vi.waitFor(()=>expect(el.querySelector('.work-settings')?.textContent).toContain('Empty'));
+ const rules=Array.from(el.querySelectorAll('.work-settings details details'));
+ expect(rules[0].textContent).toContain(i18n.global.t('regex.rule.targets.ai'));
+ expect(rules[1].textContent).not.toContain(i18n.global.t('regex.rule.targets.ai'));
+});
