@@ -76,6 +76,7 @@ it("keeps warmed fandom results separate from another fandom and the unfiltered 
   // Hono uses the literal parameter when the URL also has an encoded name.
   const mixed = CACHE_BOARD_URL + "&%66andom=wd%3AQ10001&fandom=wd%3AQ10002";
   expect((await fetchFandomBoard(mixed)).roles).toEqual(["fandom-board-beta"]);
+  expect((await fetchFandomBoard(mixed + "&engine=ignored&gtag=21")).roles).toEqual(["fandom-board-beta"]);
 });
 
 it.each(["candidate", "verified"] as const)("skips a contaminated legacy %s key", async (layer) => {

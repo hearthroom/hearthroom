@@ -820,8 +820,13 @@ app.get("/v1/landing/cards", async (c) => {
 async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revision" | "refresh"): Promise<Response> {
   const gameOnly = c.req.query("game") === "1";
   const boardUrl = new URL(c.req.url);
-  if (boardUrl.searchParams.has("engine")) boardUrl.searchParams.delete("engine");
-  if (!gameOnly) boardUrl.searchParams.delete("gtag");
+  if (boardUrl.searchParams.has("engine") || (!gameOnly && boardUrl.searchParams.has("gtag"))) {
+    // Keep the raw spelling of the remaining keys so Hono resolves them the same way for the handler and cache.
+    boardUrl.search = boardUrl.search.slice(1).split("&").filter(field => {
+      const name = new URLSearchParams(`name=${field.split("=", 1)[0]}`).get("name");
+      return name !== "engine" && (gameOnly || name !== "gtag");
+    }).join("&");
+  }
   const requestUrl = boardUrl.href;
   const now = Date.now();
   const { sort, since: sortSince, key: sortKey } = parseBoardSort(c.req.query("sort"), now);

@@ -26,7 +26,7 @@ export async function boardKey(
   const url = new URL(source.pathname, source.origin);
   const counts = source.pathname === "/v1/tags/counts";
   const fields = source.pathname === "/v1/cards"
-    ? ["zone", "sort", "period", "q", "author", "limit", "offset", "cursor", "lang", "hide", "rating", "game"]
+    ? ["zone", "sort", "period", "q", "author", "limit", "offset", "cursor", "lang", "hide", "rating"]
     : counts ? ["zone", "hide", "rating"]
     // 成就榜與年度積分榜：榜別、期間、年度都會改變內容，少了它們幾種榜會共用同一份快取
     : source.pathname.startsWith("/v1/rankings/") ? ["zone", "board", "period", "year"]
@@ -43,7 +43,8 @@ export async function boardKey(
     url.searchParams.set("_board_candidates_v2", "1");
     const language = locale ?? source.searchParams.get("lang") ?? "zh";
     url.searchParams.set("lang", ["en", "ja", "ko"].find(value => language.startsWith(value)) ?? "zh");
-    if (source.searchParams.get("game") === "1") {
+    if (getQueryParam(raw, "game") === "1") {
+      url.searchParams.set("game", "1");
       for (const tag of [...new Set(source.searchParams.getAll("gtag"))].sort()) url.searchParams.append("gtag", tag);
       if (gameTagRevision !== undefined) url.searchParams.set("_game_tags", String(gameTagRevision));
     }
