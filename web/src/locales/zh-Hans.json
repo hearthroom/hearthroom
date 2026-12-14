@@ -7302,5 +7302,11 @@
   "moderation.landingChip": "介绍页已排除",
   "moderation.landingEventShown": "可展示",
   "landing.meta.title": "翻开一张卡，走进另一个世界",
-  "landing.meta.description": "每张卡都带着世界观、状态栏、选项按钮和专属画面。打开就能走进别人造好的世界，也能用 Hearthroom CLI 和 AI 助手亲手造出自己的世界。"
+  "landing.meta.description": "每张卡都带着世界观、状态栏、选项按钮和专属画面。打开就能走进别人造好的世界，也能用 Hearthroom CLI 和 AI 助手亲手造出自己的世界。",
+  "error.validateReject.promoImageFormat": "第 {index} 张宣传图不是 PNG、JPEG 或 WebP，换成其中一种再保存。",
+  "error.validateReject.promoImageSize": "第 {index} 张宣传图有 {sizeMB} MB，超过 {maxMB} MB 的上限，缩小后再保存。",
+  "error.validateReject.promoImageNotInLibrary": "第 {index} 张宣传图不在资源库里，先上传到资源库再设置。",
+  "error.validateReject.gameTags": "至少选一个游戏类型",
+  "error.validateReject.gameTagsRequired": "至少选一个游戏类型",
+  "error.validateReject.gameSandboxRequired": "游戏卡的聊天页要用沙箱，到「显示」把聊天页改回沙箱再保存。"
 }

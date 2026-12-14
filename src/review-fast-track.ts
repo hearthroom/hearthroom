@@ -56,7 +56,7 @@ interface Row {
   rating: string | null; rating_descriptors: string | null; ai_paused: number;
   stamped: number; decided: number; held: number; dropped: number; drop_case_open: number; after_drop: number; previous_status: string | null; human_review_history: number;
   card_status: string; approved_version_id: string | null; public_blocked: number; board_hidden: number; live_rating: string | null; live_descriptors: string | null;
-  candidate_pending: number; live_state: string | null; live_submission_status: string | null; version_blocked: number; open_case: number; correcting: number; restricted: number; alternate_cover: number;
+  candidate_pending: number; live_state: string | null; live_submission_status: string | null; version_blocked: number; open_case: number; correcting: number; restricted: number; requires_media_review: number;
 }
 
 /**
@@ -97,7 +97,8 @@ async function loadRow(db: D1Database, submissionId: string): Promise<Row | null
   return db.prepare(`SELECT s.status, s.kind, s.card_id, s.flip_of, s.reopen_of, s.claimed_by, s.claimed_at, s.rating, s.rating_descriptors,
       EXISTS(SELECT 1 FROM review_stamps st WHERE st.submission_id=s.id) AS stamped,
       EXISTS(SELECT 1 FROM work_review_decisions d WHERE d.submission_id=s.id) AS decided,
-      EXISTS(SELECT 1 FROM hosting_versions v WHERE v.submission_id=s.id AND v.cover_alternate_key IS NOT NULL) AS alternate_cover,
+      EXISTS(SELECT 1 FROM hosting_versions v LEFT JOIN card_game_reviews g ON g.version_id=v.version_id
+        WHERE v.submission_id=s.id AND (v.cover_alternate_key IS NOT NULL OR json_array_length(g.promo_images)>0)) AS requires_media_review,
       EXISTS(SELECT 1 FROM review_holds h WHERE h.card_id=s.card_id) AS held,
       EXISTS(SELECT 1 FROM review_drops d WHERE d.submission_id=s.id AND d.restored_at IS NULL) AS dropped,
       EXISTS(SELECT 1 FROM review_drop_cases k WHERE k.card_id=s.card_id AND k.closed_at IS NULL) AS drop_case_open,
@@ -132,7 +133,7 @@ function structural(r: Row, now: number, expanded: boolean, self = false): FastT
   const claimedLive = !!r.claimed_by && r.claimed_at !== null && now - r.claimed_at < CLAIM_TTL_MS && !(self && r.claimed_by === FAST_TRACK_ACTOR);
   if (r.status !== "pending" || r.stamped || r.decided || claimedLive) return "skipped_decided";
   if (r.ai_paused) return "paused_new_card";
-  if (r.flip_of || r.reopen_of || r.held || r.dropped || r.drop_case_open || r.after_drop || r.alternate_cover) return "ineligible_status";
+  if (r.flip_of || r.reopen_of || r.held || r.dropped || r.drop_case_open || r.after_drop || r.requires_media_review) return "ineligible_status";
   if (r.public_blocked || (!expanded && r.board_hidden) || r.version_blocked || r.open_case || r.correcting || r.restricted) return "ineligible_status";
   if (expanded ? !r.candidate_pending || !r.rating : r.human_review_history) return "ineligible_status";
   if (expanded && r.kind === "first" && !r.approved_version_id && r.card_status === "pending") return null;

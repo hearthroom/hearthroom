@@ -27,12 +27,13 @@ import TagPicker from "@/components/editor/TagPicker.vue";
 import LookupField, { type LookupValue } from "@/components/LookupField.vue";
 import { fetchFandomLookup } from "@/lib/api";
 import { dateOnly, dateTime } from "@/lib/format";
-import { pageTitle } from "@/lib/i18n";
+import { loadGamesMessages, pageTitle } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { useReviewer } from "@/lib/review";
 import { useLocalePath } from "@/lib/use-locale";
 import { readTags, readTalkExample } from "@/lib/role-draft";
 import CoverMark from "@/components/CoverMark.vue";
+import GameMedia from "@/components/GameMedia.vue";
 import CoverEye from "@/components/CoverEye.vue";
 import { markReviewCover, type ReviewerCoverState } from "@/lib/api";
 import RatingMark from "@/components/RatingMark.vue";
@@ -66,6 +67,12 @@ const reviewer = useReviewer();
 
 const id = computed(() => String(route.params.id || ""));
 const data = ref<ReviewDetail | null>(null);
+// 審核員不受測試分組限制（owner 12/14）：送審的遊戲卡有宣傳圖時，把遊戲文案載進來（放大檢視的按鈕與說明在那份裡）
+const promoReady = ref(false);
+watch([() => data.value?.detail.promoImages?.length ?? 0, locale], ([count, code]) => {
+  if (!count) return;
+  void loadGamesMessages(String(code)).then(() => { promoReady.value = true; }, () => {});
+}, { immediate: true });
 const alternatePreview = ref('');
 const alternateImageFailed = ref(false);
 const alternateImageLoaded = ref(false);
@@ -1573,6 +1580,8 @@ onMounted(() => { void load(); });
             </Teleport>
           </template>
         </div>
+        <!-- 遊戲卡的宣傳圖（任務 2026-12-14-game-zone-frontend，美術總監 12/14）：跟封面同一套，不遮、不另加角標；序號＝作者排序 -->
+        <div v-if="data?.detail.promoImages?.length && promoReady" class="field"><label>{{ $t("games.card.media.label") }}</label><GameMedia :images="data.detail.promoImages" layout="grid" /></div>
         <!-- 分享圖（選填）也是訪客看得到的內容：貼連結時的預覽大圖 -->
         <div v-if="doc.roleShareImage" class="field"><label>{{ $t("editor.shareImage") }}</label><img class="art art--share" :src="doc.roleShareImage" alt="" /></div>
       </section>

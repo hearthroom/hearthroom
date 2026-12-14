@@ -55,7 +55,8 @@ import { watchCampaignShareBinding, watchShareRefBinding } from "@/lib/share-ref
 import { watchPromoPostBinding } from "@/lib/promo-post";
 import { refreshGa4Account } from "@/lib/ga4";
 import { fetchHeaderSummary, fetchMe, fetchReviewMe, type HeaderSummary } from "@/lib/api";
-import { currentProvider } from "@/lib/provider";
+import { can, currentProvider } from "@/lib/provider";
+import { gamesOpen, watchFeatures } from "@/lib/features";
 import RoutesLayer from "@/components/routes/RoutesLayer.vue";
 import SiteNotice from "@/components/SiteNotice.vue";
 import { createSiteNoticeMonitor, dismissedSiteNotices, recordSiteNoticeDismissal, SITE_NOTICE_STORAGE_KEY, siteNoticeMessage, siteNoticeSuppressesUpdatesKey } from "@/lib/site-notice";
@@ -112,6 +113,11 @@ const boardListEnd = ref(false);
 provide(boardListEndKey, boardListEnd);
 // 榜單在哪：分流關著是 `/`；打開後是 `/discover`，以及會員、App 看到的 `/`（lib/use-board-page.ts）
 const onBoardPage = useOnBoardPage();
+/** 遊戲專區（任務 2026-12-14-game-zone-frontend）：頁首「遊戲」在 /games 底下每一頁都算選中 */
+// 遊戲專區開不開由伺服器依測試分組決定（lib/features.ts）；還沒問完前當關，入口不先冒出來
+watchFeatures();
+const gamesZone = gamesOpen;
+const onGamesPage = computed(() => gamesZone.value && /^\/games(\/|$)/.test(route.path.replace(/^\/(zh-Hans|en|ja|ko)(?=\/|$)/, "")));
 /** 首頁的簽到提示：身分還在確認時，看起來是登入的（上次登入過，或這次開頁帶著登入 cookie）就先放（手機上它要先留好位置，榜單才不會晚一步被往下推） */
 const likelyMember = computed(() => !!session.me || (!session.ready && signedInGuess()));
 const headerWidth = ref(window.innerWidth);
@@ -187,16 +193,59 @@ function followNotice() {
 
 const headerElement = ref<HTMLElement | null>(null);
 let headerObserver: ResizeObserver | undefined;
+/**
+ * 平板寬度（701–1079）導覽與右側按鈕同一排：放不放得下用實測決定（DESIGN.md §5「依實測寬度逐級讓位」），
+ * 放不下（含至少 16px 間距）就把導覽移到第二排置中——跟站務雙列同一套。量的是各段的自然寬度，
+ * 跟目前是一排還是兩排無關，所以切換後再量不會來回跳。（美術總監 12/14 上線簽核：720 時 ja 疊 155px）
+ */
+const navStacked = ref(false);
+function navNeedsRow(): boolean {
+  const inner = headerElement.value?.querySelector<HTMLElement>(".header__inner");
+  const nav = inner?.querySelector<HTMLElement>(".nav");
+  const brand = inner?.querySelector<HTMLElement>(".brand");
+  const account = inner?.querySelector<HTMLElement>(".account");
+  if (!inner || !nav || !brand || !account || window.innerWidth <= 700 || window.innerWidth >= 1080) return false;
+  const cs = getComputedStyle(inner);
+  const gap = parseFloat(cs.columnGap) || 0;
+  const widths = (el: HTMLElement, between: number) => {
+    const kids = [...el.children].map((k) => (k as HTMLElement).getBoundingClientRect().width).filter((w) => w > 0);
+    return kids.reduce((a, w) => a + w, 0) + between * Math.max(0, kids.length - 1);
+  };
+  const name = brand.querySelector<HTMLElement>(".brand__name");
+  const mark = brand.querySelector<HTMLElement>(".brand__mark");
+  const brandW = (mark?.getBoundingClientRect().width ?? 0) + (name ? name.scrollWidth + parseFloat(getComputedStyle(brand).columnGap || "0") : 0);
+  const need = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + brandW + widths(nav, parseFloat(getComputedStyle(nav).columnGap) || 0)
+    + widths(account, parseFloat(getComputedStyle(account).columnGap) || 0) + gap * 2 + 16;
+  return need > inner.clientWidth;
+}
 function measureHeader() {
   headerWidth.value = window.innerWidth;
+  navStacked.value = navNeedsRow();
   const h = headerElement.value?.getBoundingClientRect().height;
   if (h) document.documentElement.style.setProperty('--site-header-h', `${h}px`);
 }
+/* 導覽與右側按鈕的每一格：餘額、成人開關、鈴鐺是登入後才陸續出現或變寬的，頁首本身不一定變大——逐格觀察，換了格就重新掛 */
+let partsObserver: ResizeObserver | undefined;
+let partsMutation: MutationObserver | undefined;
+function observeParts() {
+  if (!partsObserver) return;
+  partsObserver.disconnect();
+  headerElement.value?.querySelectorAll(".header__inner > .nav > *, .header__inner > .account > *").forEach((el) => partsObserver!.observe(el));
+}
 onMounted(() => {
   measureHeader(); window.addEventListener('resize', measureHeader);
-  if (typeof ResizeObserver !== 'undefined' && headerElement.value) { headerObserver = new ResizeObserver(measureHeader); headerObserver.observe(headerElement.value); }
+  if (typeof ResizeObserver !== 'undefined' && headerElement.value) {
+    headerObserver = new ResizeObserver(measureHeader); headerObserver.observe(headerElement.value);
+    partsObserver = new ResizeObserver(measureHeader);
+    partsMutation = new MutationObserver(() => { observeParts(); measureHeader(); });
+    partsMutation.observe(headerElement.value, { childList: true, subtree: true });
+    observeParts();
+  }
 });
-onBeforeUnmount(() => { window.removeEventListener('resize', measureHeader); headerObserver?.disconnect(); });
+onBeforeUnmount(() => { window.removeEventListener('resize', measureHeader); headerObserver?.disconnect(); partsObserver?.disconnect(); partsMutation?.disconnect(); });
+// 導覽的字與格數會變（換語言、登入多兩格、審核入口、字型載好），頁首高度不一定跟著變：另外重量
+watch(() => [locale.value, !!session.me, reviewerStore.likely, reviewerStore.blogWriter], () => { void nextTick(measureHeader); });
+onMounted(() => { void document.fonts?.ready.then(measureHeader); });
 const supportNav = computed(() => footerSupport(footerCtx.value));
 onMounted(()=>{void communityRequest<{invite:string|null;xmas2026?:string}>("/community/config").then(r=>{discordInvite.value=r.invite;setXmasMode(r.xmas2026);}).catch(()=>{});});
 /**
@@ -294,7 +343,7 @@ const onSearchPage = computed(() => route.path === lp("/search"));
  * 手機的第二排分頁（榜單／對話與收藏／我的卡片／生圖）只在這四頁出現：它是這幾個頂層頁之間的切換，
  * 進到卡片頁、編輯頁這類內頁就不該還掛著（owner 2026-10-11），想回去走返回或品牌鍵，跟桌機一樣。
  */
-const onTabPage = computed(() => onBoardPage.value || [lp("/library"), lp("/mine"), lp("/studio")].map((p) => p.replace(/\/+$/, "")).includes(route.path.replace(/\/+$/, "")));
+const onTabPage = computed(() => onBoardPage.value || [...(gamesZone.value ? [lp("/games")] : []), lp("/library"), lp("/mine"), lp("/studio")].map((p) => p.replace(/\/+$/, "")).includes(route.path.replace(/\/+$/, "")));
 watch(() => route.query.q, (v) => { q.value = (v as string) ?? ""; });
 
 function search() {
@@ -320,7 +369,7 @@ onMounted(() => document.addEventListener("keydown", onSlash));
   <a v-if="onBoardPage && !compactHeader" class="skip skip-info" href="#home-site-info">{{ $t("home.skipInfo") }}</a>
 
   <header v-if="!route.meta.bare" ref="headerElement" class="header" :lang="locale">
-    <div class="header__inner" :class="{ 'header__inner--nosearch': onSearchPage, 'header__inner--reviewer': reviewerStore.likely || reviewerStore.blogWriter, 'header__inner--signal': showRouteSignal }">
+    <div class="header__inner" :class="{ 'header__inner--stack': navStacked, 'header__inner--nosearch': onSearchPage, 'header__inner--reviewer': reviewerStore.likely || reviewerStore.blogWriter, 'header__inner--signal': showRouteSignal }">
       <RouterLink :to="lp('/')" class="brand" :aria-label="brandName">
         <!-- 看板娘蘇綺的頭像（docs/design/hearthroom-mascot）；固定配色，不跟主題換色 -->
         <img class="brand__mark" src="/mascot/suki-mark.webp" alt="" width="28" height="28" decoding="async" />
@@ -329,6 +378,7 @@ onMounted(() => document.addEventListener("keydown", onSlash));
 
       <nav class="nav">
         <RouterLink :to="lp(BOARD_PATH)" class="nav__item" :class="{ 'nav__item--on': onBoardPage }">{{ $t("nav.board") }}</RouterLink>
+        <RouterLink v-if="gamesZone" :to="lp('/games')" class="nav__item" :class="{ 'nav__item--on': onGamesPage }">{{ $t("nav.games") }}</RouterLink>
         <RouterLink :to="lp('/library')" data-tour="library" class="nav__item" active-class="nav__item--on">{{ $t("library.title") }}</RouterLink>
         <RouterLink v-if="session.me" :to="lp('/mine')" class="nav__item" active-class="nav__item--on">{{ $t("nav.mine") }}</RouterLink>
         <RouterLink v-if="session.me" :to="lp('/studio')" class="nav__item" active-class="nav__item--on">{{ $t("nav.studio") }}</RouterLink>
@@ -381,10 +431,12 @@ onMounted(() => document.addEventListener("keydown", onSlash));
   </header>
 
   <nav v-if="!route.meta.bare && onTabPage" class="mobile-library-nav" :inert="headerOverlays.size > 0" :aria-label="$t('library.navigation')">
-    <RouterLink :to="lp(BOARD_PATH)" :aria-current="onBoardPage ? 'page' : undefined">{{ $t('nav.board') }}</RouterLink>
-    <RouterLink :to="lp('/library')" data-tour="library" :aria-current="route.path === lp('/library') ? 'page' : undefined">{{ $t('library.title') }}</RouterLink>
-    <RouterLink :to="lp('/mine')" :aria-current="route.path === lp('/mine') ? 'page' : undefined">{{ $t('nav.mine') }}</RouterLink>
-    <RouterLink :to="lp('/studio')" :aria-current="route.path === lp('/studio') ? 'page' : undefined">{{ $t('nav.studio') }}</RouterLink>
+    <!-- 每格字放一份看不見的 600 字重副本撐寬（data-t），選中換字重不跳版；五格時日文改用頁籤短標籤（games.tab.*） -->
+    <RouterLink :to="lp(BOARD_PATH)" :aria-current="onBoardPage ? 'page' : undefined"><span class="tabtxt" :data-t="$t('nav.board')">{{ $t('nav.board') }}</span></RouterLink>
+    <RouterLink v-if="gamesZone" :to="lp('/games')" :aria-current="onGamesPage ? 'page' : undefined"><span class="tabtxt" :data-t="$t('nav.games')">{{ $t('nav.games') }}</span></RouterLink>
+    <RouterLink :to="lp('/library')" data-tour="library" :aria-current="route.path === lp('/library') ? 'page' : undefined"><span class="tabtxt" :data-t="$t(gamesZone ? 'games.tab.library' : 'library.title')">{{ $t(gamesZone ? 'games.tab.library' : 'library.title') }}</span></RouterLink>
+    <RouterLink :to="lp('/mine')" :aria-current="route.path === lp('/mine') ? 'page' : undefined"><span class="tabtxt" :data-t="$t(gamesZone ? 'games.tab.mine' : 'nav.mine')">{{ $t(gamesZone ? 'games.tab.mine' : 'nav.mine') }}</span></RouterLink>
+    <RouterLink :to="lp('/studio')" :aria-current="route.path === lp('/studio') ? 'page' : undefined"><span class="tabtxt" :data-t="$t('nav.studio')">{{ $t('nav.studio') }}</span></RouterLink>
     <SkinGarland v-if="skin" />
   </nav>
   <SiteNotice v-if="visibleNotice" :notice="visibleNotice.notice" :text="visibleNotice.message.text" :lang="visibleNotice.message.locale"
@@ -459,7 +511,7 @@ onMounted(() => document.addEventListener("keydown", onSlash));
 
 .nav { display: flex; gap: 2px; }
 .nav__item {
-  display: inline-flex; align-items: center; height: 34px; padding: 0 12px;
+  display: inline-flex; align-items: center; height: 34px; padding: 0 12px; white-space: nowrap;
   border-radius: var(--r-pill);
   font-size: 14px; font-weight: 500; color: var(--text-2);
   transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
@@ -550,11 +602,12 @@ onMounted(() => document.addEventListener("keydown", onSlash));
 @media (min-width: 1080px) {
   .header__inner--reviewer { grid-template-columns: auto minmax(0, 1fr) auto; }
 }
-/* 平板保留既有站務雙列。 */
+/* 平板保留既有站務雙列；一般導覽實測放不下（navStacked）時也用同一套。 */
 @media (min-width: 701px) and (max-width: 1079px) {
-  .header__inner--reviewer { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; }
-  .header__inner--reviewer .brand, .header__inner--reviewer .account { min-height: var(--header-h); }
-  .header__inner--reviewer .nav { grid-column: 1 / -1; grid-row: 2; justify-content: center; padding-bottom: var(--s-2); }
+  .header__inner--reviewer, .header__inner--stack { grid-template-columns: minmax(0, 1fr) auto; row-gap: 0; }
+  .header__inner--reviewer .brand, .header__inner--reviewer .account,
+  .header__inner--stack .brand, .header__inner--stack .account { min-height: var(--header-h); }
+  .header__inner--reviewer .nav, .header__inner--stack .nav { grid-column: 1 / -1; grid-row: 2; justify-content: center; padding-bottom: var(--s-2); }
 }
 
 /* 手機：一排收完。品牌與榜單同一個目的地，榜單那顆省掉；搜尋收成圖示。
@@ -580,7 +633,12 @@ onMounted(() => document.addEventListener("keydown", onSlash));
 .mobile-library-nav { display:none; }
 @media(max-width:700px) {
   .mobile-library-nav { display:flex; justify-content:center; gap:var(--s-2); padding:var(--s-2) var(--s-4); border-bottom:1px solid var(--border); }
-  .mobile-library-nav a { display:flex; align-items:center; justify-content:center; min-height:44px; flex:1; border-radius:var(--r-pill); font-size:.875rem; text-align:center; }
-  .mobile-library-nav a[aria-current=page] { color:var(--accent-text); background:var(--accent-tint); font-weight:600; }
+  .mobile-library-nav a { display:flex; align-items:center; justify-content:center; min-height:44px; flex:1; border-radius:var(--r-pill); font-size:.875rem; text-align:center; white-space:nowrap; }
+  /* 選中態：accent 字＋600＋字寬的 2px 底線，不用 pill 底（美術總監 12/14 裁定：五格時 pill 會貼字）。
+     ::before 是看不見的 600 字重副本，先把格子撐到粗體的寬度，選中換字重不跳版。 */
+  .mobile-library-nav a[aria-current=page] { color:var(--accent-text); font-weight:600; }
+  .mobile-library-nav .tabtxt { position:relative; display:inline-grid; }
+  .mobile-library-nav .tabtxt::before { content:attr(data-t); font-weight:600; height:0; overflow:hidden; visibility:hidden; }
+  .mobile-library-nav a[aria-current=page] .tabtxt::after { content:""; position:absolute; left:0; right:0; bottom:-7px; height:2px; border-radius:1px; background:var(--accent-text); }
 }
 </style>

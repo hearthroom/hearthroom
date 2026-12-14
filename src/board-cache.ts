@@ -20,12 +20,13 @@ export async function boardKey(
   proof?: number | {expiresAt?:number;excludedCardIds:readonly number[]},
   outage?: { duration: number; nov19Exposure: boolean; nov20Reexposure?: boolean; nov20PartialReexposure?: boolean; rankOutageKey?: string },
   sharedFirstScreen = false,
+  gameTagRevision?: number,
 ): Promise<Key> {
   const source = new URL(raw);
   const url = new URL(source.pathname, source.origin);
   const counts = source.pathname === "/v1/tags/counts";
   const fields = source.pathname === "/v1/cards"
-    ? ["zone", "sort", "period", "q", "author", "limit", "offset", "cursor", "lang", "hide", "rating", "game"]
+    ? ["zone", "sort", "period", "q", "author", "limit", "offset", "cursor", "lang", "hide", "rating"]
     : counts ? ["zone", "hide", "rating"]
     // 成就榜與年度積分榜：榜別、期間、年度都會改變內容，少了它們幾種榜會共用同一份快取
     : source.pathname.startsWith("/v1/rankings/") ? ["zone", "board", "period", "year"]
@@ -42,6 +43,11 @@ export async function boardKey(
     url.searchParams.set("_board_candidates_v2", "1");
     const language = locale ?? source.searchParams.get("lang") ?? "zh";
     url.searchParams.set("lang", ["en", "ja", "ko"].find(value => language.startsWith(value)) ?? "zh");
+    if (getQueryParam(raw, "game") === "1") {
+      url.searchParams.set("game", "1");
+      for (const tag of [...new Set(source.searchParams.getAll("gtag"))].sort()) url.searchParams.append("gtag", tag);
+      if (gameTagRevision !== undefined) url.searchParams.set("_game_tags", String(gameTagRevision));
+    }
   }
   if (source.pathname === "/v1/cards" || counts) {
     // 沒開成人內容的人用成人類型篩選時伺服器當作沒選（index.ts tagFilters）：鍵也不帶它，
@@ -74,6 +80,7 @@ export async function boardKey(
 export function verifiedListKey(raw: string, revision: number | "last-verified", scope: {
   locale: string; sort: string; limit: number; zone?: string; author?: string; period?: string;
   tagGroups: string[][]; excludeTags?: string[]; rating?: string; gameOnly?: boolean;
+  gameTags?: number[]; gameTagRevision?: number;
 }, rankOutageKey?: string): Promise<Key> {
   const source = new URL(raw);
   const url = new URL(source.pathname, source.origin);
@@ -84,7 +91,7 @@ export function verifiedListKey(raw: string, revision: number | "last-verified",
   url.searchParams.set("_verified_board_v3", JSON.stringify([
     revision, scope.locale, scope.sort, scope.limit, scope.zone, scope.author, scope.period,
     groups, [...(scope.excludeTags ?? [])].sort(), scope.rating,
-    ...(scope.gameOnly ? [true] : []),
+    ...(scope.gameOnly ? [true, scope.gameTags ?? [], scope.gameTagRevision ?? 0] : []),
   ]));
   if (rankOutageKey !== undefined) url.searchParams.set("_rankOutage", rankOutageKey);
   return keyFor(url);
@@ -107,7 +114,7 @@ export function discoveryCacheKey(raw: string, revision: number, expiresAt: numb
 
 const FIRST_SCREEN_PARAMS = new Set(["zone", "sort", "author", "limit", "offset", "lang"]);
 const FIRST_SCREEN_SORTS = new Set(["hot", "top", "day", "week", "month", "new", "updated"]);
-const VERIFIED_LIST_PARAMS = new Set([...FIRST_SCREEN_PARAMS, "tag", "hide", "rating", "period", "nsfw", "game"]);
+const VERIFIED_LIST_PARAMS = new Set([...FIRST_SCREEN_PARAMS, "tag", "hide", "rating", "period", "nsfw", "game", "gtag"]);
 const VERIFIED_LIST_SORTS = new Set([...FIRST_SCREEN_SORTS, "score", "favorites"]);
 
 export function supportsSharedFirstScreen(requestUrl: string): boolean {

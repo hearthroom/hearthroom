@@ -18,6 +18,7 @@ import { canonicalAsset, readBooks, type TransferCall } from "./card-transfer-re
 import { DEFAULT_PROVIDER, openApiBaseOf, type ProviderId } from "./providers";
 import { type Env, HttpError } from "./types";
 import type { UpstreamRole } from "./upstream";
+import { projectPromoImages } from "./game-contract";
 
 const UA = "Personae/0.1 (open-source role-card community client)";
 /** 寫進 D1 的審核副本（壓縮後）上限。D1 單列上限 2 MB，留餘裕給其他欄位。 */
@@ -107,6 +108,7 @@ export function cardRewardFeatures(settings: ReviewSettings): number {
 
 export interface ReviewSettings extends Record<string, unknown> {
   gameHowToPlay?: string;
+  promoImages?: string[];
   qualityLength?: CardQualityLength;
   rewardFeatures?: number;
   hashes: { card: string; welcome: string; worldbook: string; authorAsset: string; content: string };
@@ -296,9 +298,11 @@ async function projectForReview(call: TransferCall, roleId: string, includeQuali
     }),
   };
   const gameHowToPlay = text(rawAsset.game?.howToPlay).trim().split(/\r?\n/).slice(0, 3).join("\n").slice(0, 1200);
+  const promoImages = projectPromoImages(rawAsset.game?.promoImages);
   return {
     ...settings,
     ...(gameHowToPlay ? { gameHowToPlay } : {}),
+    ...(promoImages.length ? { promoImages } : {}),
     reviewLength: reviewLength(settings),
     ...(includeQuality ? { qualityLength: cardQualityLength({ document, greetings, worldbooks: rawBooks, authorAsset: rawAsset }) } : {}),
   };

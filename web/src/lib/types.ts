@@ -81,7 +81,23 @@ export interface CommunityCard {
   audience?: "author" | "link" | "public";
   /** 單卡讀取才有：平台的分享情境開關開著（Worker 的 SHARE_CONTEXT_ENABLED）。 */
   shareContext?: boolean;
+  /** 審核員確認過的遊戲卡（spec 2026-12-14-game-mode-design §4）；只有 confirmed 才是 true */
+  isGame?: boolean;
+  /** 遊戲榜（game=1）的磚才帶：這張卡目前顯示的遊戲類型標籤編號，已排序、最多 5 個、已依成人設定過濾 */
+  gameTags?: number[];
+  /** 單卡讀取才有（遊戲卡）：宣傳圖。isGame 為 false 卻有值＝作者本人預覽，公開要等遊戲標記確認 */
+  promoImages?: string[];
+  /** 單卡讀取才有（遊戲卡）：遊戲類型標籤的候選與票數（已排序；顯示前 5，其餘展開） */
+  gameTagVotes?: GameTagVote[];
+  /** 單卡讀取才有（遊戲卡）：這位訪客能不能投票、不能的原因 */
+  gameVote?: GameVoteState;
+  /** 單卡讀取才有（遊戲卡）：對得上官方源或社群源上架版本的組件 */
+  usedComponents?: UsedComponent[];
 }
+
+export interface GameTagVote { id: number; votes: number; author: boolean; mine: boolean }
+export interface GameVoteState { canVote: boolean; reason?: "login" | "played"; limit: number }
+export interface UsedComponent { id: string; version: string; title: string; cover?: string }
 
 export interface CardPage {
   nextCursor?:string;

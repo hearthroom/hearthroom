@@ -106,6 +106,7 @@ export function aiCardInput(settings: Record<string, unknown>, meta: { tags: str
   const alternateViews = render ? alternates.slice(0, LIMITS.alternates).map((a) => render(a, names)) : [];
   const cardText = setting + welcome + alternates.join("");
   const prologue = list(greetings.prologue);
+  const promoImages = list(settings.promoImages);
   const presentation = (view: typeof welcomeView) => view ? {
     source: view.hits ? "display_rules" : "greeting", text: view.text, coverage: view.coverage,
     structure: view.structure, ruleHits: view.hits, skippedRules: view.skipped,
@@ -126,6 +127,7 @@ export function aiCardInput(settings: Record<string, unknown>, meta: { tags: str
     card: {
       name: text(doc.roleName),
       summary: clip(text(doc.roleDesc), LIMITS.text),
+      ...(promoImages.length ? { promoImages } : {}),
       tags: meta.tags,
       originalWork: meta.fandom ? meta.fandom : null,
       userName: text(doc.userName),

@@ -7302,5 +7302,11 @@
   "moderation.landingChip": "介紹頁已排除",
   "moderation.landingEventShown": "可展示",
   "landing.meta.title": "翻開一張卡，走進另一個世界",
-  "landing.meta.description": "每張卡都帶著世界觀、狀態欄、選項按鈕與專屬畫面。打開就能走進別人造好的世界，也能用 Hearthroom CLI 與 AI 助手親手造出自己的世界。"
+  "landing.meta.description": "每張卡都帶著世界觀、狀態欄、選項按鈕與專屬畫面。打開就能走進別人造好的世界，也能用 Hearthroom CLI 與 AI 助手親手造出自己的世界。",
+  "error.validateReject.promoImageFormat": "第 {index} 張宣傳圖不是 PNG、JPEG 或 WebP，換成其中一種再儲存。",
+  "error.validateReject.promoImageSize": "第 {index} 張宣傳圖有 {sizeMB} MB，超過 {maxMB} MB 的上限，縮小後再儲存。",
+  "error.validateReject.promoImageNotInLibrary": "第 {index} 張宣傳圖不在資源庫裡，先上傳到資源庫再設定。",
+  "error.validateReject.gameTags": "至少選一個遊戲類型",
+  "error.validateReject.gameTagsRequired": "至少選一個遊戲類型",
+  "error.validateReject.gameSandboxRequired": "遊戲卡的聊天頁要用沙箱，到「顯示」把聊天頁改回沙箱再儲存。"
 }

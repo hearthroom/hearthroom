@@ -2,6 +2,7 @@ import { adultTagsVisible } from "@/lib/adult-consent";
 import { selectedTags } from "@/lib/discovery";
 import { isAdultTag } from "../../shared/tag-catalog";
 import { nextTick } from "vue";
+import GamesGate from "./components/GamesGate.vue";
 import { boardScrollPosition } from "./lib/board-memory";
 import { whenScrollable } from "./lib/scroll-restore";
 import { stageSite } from "@stage-site";
@@ -58,6 +59,15 @@ const pages: RouteRecordRaw[] = [
   // 介紹頁預覽（2026-12-11 landing-page）：任何人都能開，伺服器回 noindex，站上沒有入口
   { path: "about", component: () => import("./pages/LandingPage.vue"), meta: { landing: true, petAway: true } },
   { path: "cards/:id", component: () => import("./pages/CardPage.vue") },
+  // 遊戲專區（任務 2026-12-14-game-zone-frontend，spec 2026-12-14-game-mode-design §5）：打包時 FEATURES.games 允許，
+  // 再由伺服器依測試分組決定這個人看不看得到（lib/features.ts）。GamesGate 對非成員畫一般的找不到頁，網址不變。
+  // 源的頁面要排在組件頁之前比對；gh 開頭的是使用者自己加的其他源（用倉庫定址，代號不是全站唯一）。
+  { path: "games", component: GamesGate, meta: { gamesPage: () => import("./pages/GamesPage.vue"), keepScrollOnQuery: true } },
+  { path: "games/components", component: GamesGate, meta: { gamesPage: () => import("./pages/ComponentsPage.vue"), keepScrollOnQuery: true } },
+  { path: "games/components/sources/:source(official|community)", component: GamesGate, meta: { gamesPage: () => import("./pages/SourcePage.vue") } },
+  { path: "games/components/sources/gh/:owner/:repo", component: GamesGate, meta: { gamesPage: () => import("./pages/SourcePage.vue") } },
+  { path: "games/components/gh/:owner/:repo/:name", component: GamesGate, meta: { gamesPage: () => import("./pages/ComponentPage.vue") } },
+  { path: "games/components/:source(official|community)/:name", component: GamesGate, meta: { gamesPage: () => import("./pages/ComponentPage.vue") } },
   ...(stageSite ? [{ path: "cards/:roleId/edit", component: stageSite.loadEditor, meta: { auth: true, feature: "editor", workspace: true, petAway: true } }] : []),
   // 卡片工坊：一個擴充的詳情（可分享，跟卡片頁一樣不必登入就看得到）
   { path: "workshops/:id", component: () => import("./pages/ExtensionPage.vue"), meta: { petQuietOnPhone: true } },
@@ -406,6 +416,7 @@ export function surfaceOf(path: string): string {
   if (bare === "/" || bare.startsWith("/discover")) return "board";
   if (bare.startsWith("/search")) return "search";
   if (bare.startsWith("/cards")) return "card";
+  if (bare.startsWith("/games")) return "game";
   if (bare.startsWith("/authors")) return "author";
   if (bare.startsWith("/achievements")) return "board";
   if (bare.startsWith("/mine")) return "mine";

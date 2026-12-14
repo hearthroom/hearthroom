@@ -8,6 +8,7 @@ import { HttpError } from "../src/types";
 import { mineCache } from "../src/mine";
 import { boardCache } from "../src/index";
 import { resetMetricsBufferForTest } from "../src/metrics-buffer";
+import { resetFeatureGateCache } from "../src/feature-gates";
 import { evaluateRating, RATING_QUESTIONNAIRE_VERSION } from "../shared/content-rating";
 
 let cacheGeneration = 0;
@@ -58,7 +59,11 @@ for (const table of ["card_update_cooldown_exempt", "card_update_events", "card_
   statements.push(env.DB.prepare("DELETE FROM sqlite_sequence WHERE name = 'card_numbers'"));
   statements.push(env.DB.prepare("INSERT INTO sqlite_sequence (name, seq) VALUES ('card_numbers', 100000)"));
   statements.push(env.DB.prepare('DELETE FROM catalog_count_outbox'));
+  // 測試分組回到上線時的樣子：遊戲專區只對 game-preview 開、分組是空的（migrations/0211）
+  statements.push(env.DB.prepare('DELETE FROM test_group_members'));
+  statements.push(env.DB.prepare("UPDATE feature_gates SET mode='group',group_id='game-preview' WHERE feature='games'"));
   await env.DB.batch(statements);
+  resetFeatureGateCache();
   mineCache.namespace = `mine-test-${++cacheGeneration}`;
   boardCache.namespace = `board-test-${cacheGeneration}`;
   resetMetricsBufferForTest();
@@ -119,6 +124,20 @@ export function reviewUpstream(detailFor: (roleId: string) => Record<string, unk
 export function testHandle(accountNumId: number): string {
   const digits = String(accountNumId).padStart(8, "0").slice(-8);
   return [...digits].map((d) => "abcdefghij"[Number(d)]).join("");
+}
+
+/**
+ * 遊戲專區的開關（test-group-design.md）。"on" 全開、"off" 全關；給帳號編號就是「只對 game-preview 開」並把他們加進去。
+ * 開關在 isolate 裡有快取，改完一併清掉。
+ */
+export async function gamesGate(mode: "on" | "off" | "group", ...members: number[]): Promise<void> {
+  const ids = await Promise.all(members.map(makeMember));
+  await env.DB.batch([
+    env.DB.prepare("UPDATE feature_gates SET mode=?, group_id=? WHERE feature='games'").bind(mode, mode === "group" ? "game-preview" : null),
+    env.DB.prepare("DELETE FROM test_group_members"),
+    ...ids.map(id => env.DB.prepare("INSERT INTO test_group_members(group_id, member_id, added_at) VALUES ('game-preview', ?, 0)").bind(id)),
+  ]);
+  resetFeatureGateCache();
 }
 
 /** 把某個供應商公開 ID 建成成員（綁身分、給公開 ID）。回成員 id。 */

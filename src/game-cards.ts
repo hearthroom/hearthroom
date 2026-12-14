@@ -12,9 +12,10 @@ export function gameSubmissionStatements(
   const { cardId, versionId, submissionId, projection, howToPlay, now } = input;
   const result: D1PreparedStatement[] = [];
   if (projection.eligible && projection.engine) {
-    result.push(db.prepare(`INSERT INTO card_game_reviews(version_id,card_id,engine,how_to_play,status,generation,created_at)
-      SELECT ?,?,?,?,'pending',?,? WHERE EXISTS(SELECT 1 FROM hosting_versions WHERE version_id=? AND submission_id=?)
-      ON CONFLICT(version_id) DO NOTHING`).bind(versionId, cardId, projection.engine, howToPlay ?? "", crypto.randomUUID(), now, versionId, submissionId));
+    result.push(db.prepare(`INSERT INTO card_game_reviews(version_id,card_id,engine,how_to_play,status,generation,created_at,promo_images,author_tags)
+      SELECT ?,?,?,?,'pending',?,?,?,? WHERE EXISTS(SELECT 1 FROM hosting_versions WHERE version_id=? AND submission_id=?)
+      ON CONFLICT(version_id) DO NOTHING`).bind(versionId, cardId, projection.engine, howToPlay ?? "", crypto.randomUUID(), now,
+        JSON.stringify(projection.promoImages ?? []), JSON.stringify(projection.gameTags ?? []), versionId, submissionId));
   } else if (projection.eligible === false) {
     result.push(db.prepare(`UPDATE card_game_reviews SET status='none',generation=? WHERE version_id=? AND status<>'none'
       AND EXISTS(SELECT 1 FROM hosting_versions WHERE version_id=? AND submission_id=?)`)
@@ -58,15 +59,36 @@ export async function queueGameReviews(db: D1Database, memberId: string, limit: 
 }
 
 export async function readGameReviews(db: D1Database, cardId: string, memberId: string, publicVersion: string | null, now: number) {
-  const details = `CASE WHEN (s.status='pending' AND s.claimed_by=?2 AND s.claimed_at>?3 AND s.claimed_at<=?4)
-     OR (s.status='approved' AND g.version_id=?5) THEN g.how_to_play END AS howToPlay`;
-  return (await db.prepare(`SELECT ${GAME_REVIEW_FIELDS},${details} FROM card_game_reviews g
+  const canRead = `((s.status='pending' AND s.claimed_by=?2 AND s.claimed_at>?3 AND s.claimed_at<=?4)
+     OR (s.status='approved' AND g.version_id=?5))`;
+  const result = await db.prepare(`SELECT ${GAME_REVIEW_FIELDS},
+    CASE WHEN ${canRead} THEN g.how_to_play END AS howToPlay,
+    CASE WHEN ${canRead} THEN g.promo_images END AS promoImages FROM card_game_reviews g
     JOIN hosting_versions v ON v.version_id=g.version_id
     JOIN review_submissions s ON s.id=v.submission_id
     JOIN cards c ON c.id=g.card_id WHERE g.card_id=?1
     AND ${actorAllowed("?2")} AND ${reviewable()}
     AND (${CURRENT_SUBMISSION} OR c.approved_version_id=g.version_id)
-    ORDER BY g.created_at DESC LIMIT 2`).bind(cardId,memberId,now-CLAIM_TTL_MS,now,publicVersion).all()).results;
+    ORDER BY g.created_at DESC LIMIT 2`).bind(cardId,memberId,now-CLAIM_TTL_MS,now,publicVersion)
+    .all<{ promoImages: string | null } & Record<string, unknown>>();
+  return result.results.map(({ promoImages, ...row }) => ({ ...row, ...(promoImages ? { promoImages: JSON.parse(promoImages) } : {}) }));
+}
+
+export async function publishedPromoImages(db: D1Database, cardId: number, versionId: string | null) {
+  if (!versionId) return [];
+  const images = await db.prepare(`SELECT promo_images FROM card_game_reviews
+    WHERE version_id=? AND card_id=? AND status='confirmed'`).bind(versionId, cardId).first<string>("promo_images");
+  return images ? JSON.parse(images) as string[] : [];
+}
+
+export async function pendingGamePromoImages(db: D1Database, cardId: number) {
+  return db.prepare(`SELECT v.member_id,r.promo_images FROM hosting_versions v
+    JOIN card_game_reviews r ON r.version_id=v.version_id JOIN review_submissions s ON s.id=v.submission_id
+    WHERE v.card_id=? AND v.submission_id IS NOT NULL AND r.status IN ('pending','confirmed')
+      AND v.state IN ('pending','approved') AND s.status IN ('pending','approved')
+      AND (v.state='pending' OR r.status='pending') AND json_array_length(r.promo_images)>0
+      AND v.version_id=(SELECT n.version_id FROM hosting_versions n WHERE n.card_id=v.card_id AND n.submission_id IS NOT NULL
+        ORDER BY n.created_at DESC,n.rowid DESC LIMIT 1)`).bind(cardId).first<{ member_id: string; promo_images: string }>();
 }
 
 export async function decideGameReview(db: D1Database, input: {

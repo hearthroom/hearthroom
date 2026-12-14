@@ -79,6 +79,11 @@ import AdultConsentDialog from "@/components/AdultConsentDialog.vue";
 import { fetchCardWorkshop, needsCapacityChoice, tierLabel, type CardWorkshopPage } from "@/lib/workshop";
 import { activeCount, cardWorkshop, loadCardWorkshop, switchToRecommended } from "@/lib/card-workshop";
 import { useExtensionJoin } from "@/lib/use-extension-join";
+import { gamesOpen } from "@/lib/features";
+import GameMark from "@/components/GameMark.vue";
+import GameGenres from "@/components/GameGenres.vue";
+import GameMedia from "@/components/GameMedia.vue";
+import CardUsedComponents from "@/components/CardUsedComponents.vue";
 
 const route = useRoute();
 const router = useRouter();
@@ -93,6 +98,14 @@ const { t } = useI18n();
 const card = ref<CommunityCard | null>(null);
 /** 卡上的 #標籤：沒開成人內容的人看不到成人類型（shared/tag-catalog ADULT_TAG_KEYS） */
 const shownTags = computed(() => card.value ? visibleCardTags(card.value.tags, adultTagsVisible(session)) : []);
+/**
+ * 遊戲卡（任務 2026-12-14-game-zone-frontend）：遊戲標記確認過的卡在標籤列前放「遊戲」標記、下面接遊戲類型；
+ * 宣傳圖放在介紹上方，作者在標記確認前也看得到自己的（加一行只有你看得到的說明）。專區開關關著時一律不畫。
+ */
+const gamesZone = gamesOpen;
+const gameCard = computed(() => gamesZone.value && !!card.value?.isGame);
+const promoImages = computed(() => gamesZone.value && card.value && (card.value.isGame || own.value) ? card.value.promoImages ?? [] : []);
+const promoPreview = computed(() => promoImages.value.length > 0 && !card.value?.isGame);
 // 標題照介面字形顯示（跟榜單、對話頁同一套規則）；佔位色與分享出去的標題用原文。
 const shownSummary = computed(() => displayName(card.value?.summary ?? "", locale.value));
 const shownName = computed(() => displayName(card.value?.name ?? "", locale.value));
@@ -640,7 +653,8 @@ watch(
           </div>
           <CardOwnerActions :card="card" @submitted="load" />
 
-          <ul v-if="card.fandom || shownTags.length || card.honors?.length" class="role__tags">
+          <ul v-if="gameCard || card.fandom || shownTags.length || card.honors?.length" class="role__tags">
+            <li v-if="gameCard"><GameMark size="lg" /></li>
             <CardHonors :card-id="card.id" :honors="card.honors" />
             <li v-if="card.fandom">
               <RouterLink :to="{ path: lp('/search'), query: { fandom: card.fandomKey ?? card.fandom } }" class="chip role__fandom">{{ $t("card.fandom") }} {{ cardFandom(card, locale) }}</RouterLink>
@@ -649,6 +663,7 @@ watch(
               <RouterLink :to="{ path: lp(BOARD_PATH), query: { tag } }" class="chip">#{{ tag }}</RouterLink>
             </li>
           </ul>
+          <GameGenres v-if="gameCard" class="role__genres" :card-id="card.id" :votes="card.gameTagVotes ?? []" :state="card.gameVote ?? null" :adult="adultTagsVisible(session)" />
         </div>
       </header>
 
@@ -656,6 +671,8 @@ watch(
       <WorkshopTab v-if="pageTab === 'workshop' && wsShown" class="role__ws-tab" :card-id="card.id" :card-num="String(card.num ?? card.id)" :role-id="card.roleId" :initial="wsShown" :initial-failed="!wsPage" :membership="wsMembership" @retry="loadWorkshop" @refresh="loadWorkshopPage()" :state="wsState" :join-busy="joiner.busy.value" @manage="openManage" @join="joiner.join" />
       <div v-else class="role__body" :id="wsShown?.tabVisible ? 'card-panel' : undefined" :role="wsShown?.tabVisible ? 'tabpanel' : undefined" :aria-labelledby="wsShown?.tabVisible ? 'card-tab-intro' : undefined" :aria-busy="revalidating || undefined">
         <div class="role__main">
+          <p v-if="promoPreview" class="role__preview-note" role="note">{{ $t("games.card.media.preview") }}</p>
+          <GameMedia v-if="promoImages.length" class="role__media" :images="promoImages" />
           <!-- 介紹：沒有「介紹」標題（看到內容就知道），頂端跟右欄第一塊對齊 -->
           <section v-if="detailsPending && !hasIntro" class="role__intro-wrap" aria-hidden="true">
             <div class="ghost role__intro-ghost" />
@@ -716,6 +733,8 @@ watch(
               <button v-if="installable && ((card.rating !== 'R' && card.status !== 'unlisted' && card.status !== 'private') || card.shortcutKey)" type="button" @click="addToHome">{{ $t("card.addHome") }}</button>
             </div>
           </section>
+
+          <CardUsedComponents v-if="gameCard && card.usedComponents?.length" :items="card.usedComponents" />
 
           <section v-if="more.length || tips.length" class="panel role__more" :class="{ 'role__more--tips': tips.length }" aria-labelledby="more-h">
             <!-- 作者綁了打賞：這塊變成作者區塊，頭上是作者與打賞按鈕，其他作品接在下面 -->
@@ -845,6 +864,10 @@ a.role__by:hover { color: var(--accent-text); }
 /* 每一個（含換行後的第二行）都垂直置中、同高（owner 2026-11-03：「至少，它得居中對齊吧？」） */
 .role__tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .role__tags > li { display: flex; align-items: center; }
+.role__genres { margin-top: var(--s-2); }
+/* 宣傳圖接在介紹上方；作者預覽說明貼著宣傳圖，不另隔一大段 */
+.role__preview-note { margin: 0 0 calc(var(--s-2) - var(--s-6)); padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--surface-2); color: var(--text-2); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+:lang(ko) .role__preview-note { word-break: keep-all; }
 .role__fandom { color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); background: transparent; }
 
 /* ── 下半：左欄介紹＋評論，右欄黏住 ── */
@@ -936,6 +959,8 @@ a.role__author-who:hover { color: var(--accent-text); }
   .role__ws { grid-area: ws; }
   .role__hero :deep(.card-owner-actions) { grid-area: owner; }
   .role__tags { grid-area: tags; }
+  /* 遊戲類型沒有自己的格：不給的話自動排進 104px 的封面欄，tag 被擠成一行一顆（美術總監 12/14 上線簽核） */
+  .role__genres { grid-column: 1 / -1; margin-top: 0; }
   .role__cta {
     position: fixed; z-index: 15; left: 0; right: 0; bottom: 0;
     flex-wrap: nowrap; padding: 12px var(--s-4) calc(12px + env(safe-area-inset-bottom, 0px));
