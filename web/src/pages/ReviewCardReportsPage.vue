@@ -158,7 +158,13 @@ async function download() {
 <template>
   <section class="report-queue" :aria-label="t('cardReports.staffTitle')" :aria-busy="loading">
     <dl v-if="statsRows.length" class="panel report-queue__stats">
-      <div v-for="[label, value] in statsRows" :key="label"><dt>{{ label }}</dt><dd><button v-if="label===t('cardReports.overdue')" type="button" class="btn btn--sm" @click="filter({tab:'overdue'})">{{value}}</button><template v-else>{{ value }}</template></dd></div>
+      <div v-for="[label, value] in statsRows" :key="label">
+        <dt data-pet-avoid>{{ label }}</dt>
+        <dd data-pet-avoid>
+          <button v-if="label===t('cardReports.overdue')" type="button" class="btn btn--sm" @click="filter({tab:'overdue'})">{{value}}</button>
+          <template v-else>{{ value }}</template>
+        </dd>
+      </div>
     </dl>
     <div class="report-queue__toolbar">
       <div class="seg" role="group" :aria-label="t('cardReports.outcome')">
