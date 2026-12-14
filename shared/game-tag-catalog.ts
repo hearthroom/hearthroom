@@ -1,4 +1,4 @@
-// Snapshot of hearthroom/components contracts/game-tags.json at f1110cfbbcce4e62c310cc11b140e34bae7f257a.
+// Snapshot of hearthroom/components contracts/game-tags.json at 50f3005a16a4f51ade6130755fdbeb04cd4140c6.
 import gameTagCatalog from "./game-tags.json";
 
 export const gameTagById = new Map(gameTagCatalog.tags.map(tag => [tag.id, tag]));
