@@ -94,6 +94,43 @@ describe("language of the first paint at /", () => {
   });
 });
 
+/** 首屏排法：寬 ÷（高 − 頁首 60）< 1.5 且寬 > 760 時上下排（ui.md v10）；首繪前決定，視窗縮放時重算 */
+function heroLayout(w: number, h: number) {
+  const d = document.documentElement;
+  for (const a of [...d.attributes]) d.removeAttribute(a.name);
+  localStorage.clear();
+  vi.stubGlobal("matchMedia", () => ({ matches: false }));
+  vi.stubGlobal("innerWidth", w);
+  vi.stubGlobal("innerHeight", h);
+  new Function(script)();
+  return d.dataset.hero ?? null;
+}
+
+describe("hero layout chosen before first paint", () => {
+  it("stacks the hero on 4:3, 5:4, tablets and tall screens", () => {
+    for (const [w, h] of [[1024, 768], [1280, 960], [1600, 1200], [1280, 1024], [768, 1024], [1024, 1366], [1200, 1600], [1080, 1920], [1280, 1000]])
+      expect(heroLayout(w, h), `${w}x${h}`).toBe("stack");
+  });
+
+  it("keeps the two halves on wide screens and the phone layout on phones", () => {
+    for (const [w, h] of [[1920, 1080], [1440, 900], [1366, 768], [1280, 800], [1440, 960], [1280, 900], [390, 844], [760, 1024]])
+      // 1280×900：1280 ÷ 840 ≈ 1.52，照定義屬寬（ui.md 例子寫 1.42 是沒扣頁首）
+      expect(heroLayout(w, h), `${w}x${h}`).toBeNull();
+  });
+
+  it("switches when the window is resized", () => {
+    heroLayout(1920, 1080);
+    vi.stubGlobal("innerWidth", 1024);
+    vi.stubGlobal("innerHeight", 768);
+    window.dispatchEvent(new Event("resize"));
+    expect(document.documentElement.dataset.hero).toBe("stack");
+    vi.stubGlobal("innerWidth", 1920);
+    vi.stubGlobal("innerHeight", 1080);
+    window.dispatchEvent(new Event("resize"));
+    expect(document.documentElement.dataset.hero).toBeUndefined();
+  });
+});
+
 describe("signed-in marker on the board HTML", () => {
   it("lets the page know this visit carried a sign-in, even when the server sent the plain shell", async () => {
     const { inlineSession, resetInlineBoardForTest } = await import("../src/lib/board-inline");

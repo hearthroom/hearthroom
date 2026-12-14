@@ -38,6 +38,14 @@
       (function () {
         try {
           var d = document.documentElement;
+          // 介紹頁首屏的排法（ui.md v10）：寬 > 760 且 寬 ÷（高 − 頁首 60）< 1.5 時上下排。要減掉頁首，媒體查詢寫不出來，
+          // 所以在首繪前算好標在 <html data-hero="stack">（伺服器先畫的首屏與前端共用 LandingPage.vue 的樣式），縮放視窗時重算
+          var heroLayout = function () {
+            if (innerWidth > 760 && innerWidth / Math.max(1, innerHeight - 60) < 1.5) d.dataset.hero = "stack";
+            else delete d.dataset.hero;
+          };
+          heroLayout();
+          addEventListener("resize", heroLayout);
           var mode = localStorage.getItem("hearthroom.mode");
           var theme = localStorage.getItem("hearthroom.theme");
           var dark = mode === "dark" || (mode !== "light" && matchMedia("(prefers-color-scheme: dark)").matches);

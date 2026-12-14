@@ -33,6 +33,8 @@ import type { LandingDetail } from "../../../shared/landing-events";
 const props = withDefaults(defineProps<{ at?: "about" | "root" }>(), { at: "about" });
 const { t } = useI18n();
 const { lp, locale } = useLocalePath();
+// 標題兩半之間：英韓要空格（第二半換行時看不見；上下排法的創作橫帶排成一行時就是詞間空格），與伺服器版首屏相同
+const halfGap = computed(() => joinHalves(locale.value, "", ""));
 const route = useRoute();
 const session = useSession();
 const member = computed(() => !!session.me || (!session.ready && signedInGuess()));
@@ -138,7 +140,7 @@ onBeforeUnmount(() => {
         <div class="hero__body">
           <span v-if="invited" class="lp-pill lp-pill--warm">{{ t("landing.hero.invite") }}</span>
           <span v-else class="lp-pill">{{ t("landing.hero.playPill") }}</span>
-          <h1 class="hero__title"><span>{{ t("landing.hero.playTitleA") }}</span><span class="lp-accent">{{ t("landing.hero.playTitleB") }}</span></h1>
+          <h1 class="hero__title"><span>{{ t("landing.hero.playTitleA") }}</span>{{ halfGap }}<span class="lp-accent">{{ t("landing.hero.playTitleB") }}</span></h1>
           <p class="hero__lead">{{ t("landing.hero.playLead") }}</p>
           <div class="hero__cta" data-dock-watch="hero">
             <RouterLink :to="startTo" class="btn btn--lg lp-primary hero__start" data-landing-start @click="tapStart('start')">{{ startLabel("landing.hero.playCta") }}</RouterLink>
@@ -151,7 +153,7 @@ onBeforeUnmount(() => {
         <div class="hero__tint" aria-hidden="true" />
         <div class="hero__body">
           <span class="lp-pill">{{ t("landing.hero.makePill") }}</span>
-          <h2 class="hero__title hero__title--make"><span>{{ t("landing.hero.makeTitleA") }}</span><span class="lp-accent">{{ t("landing.hero.makeTitleB") }}</span></h2>
+          <h2 class="hero__title hero__title--make"><span>{{ t("landing.hero.makeTitleA") }}</span>{{ halfGap }}<span class="lp-accent">{{ t("landing.hero.makeTitleB") }}</span></h2>
           <p class="hero__lead hero__lead--make">{{ t("landing.hero.makeLead") }}</p>
           <div class="hero__cta">
             <a :href="cliUrl" target="_blank" rel="noopener" class="btn lp-line hero__make" data-landing-make @click="tap('make')">{{ t("landing.hero.makeCta") }}</a>
@@ -339,6 +341,53 @@ onBeforeUnmount(() => {
   .hero:has(.hero__half--make:hover, .hero__half--make:focus-within) .hero__half--play { opacity: .6; }
   .hero__half:hover .hero__art, .hero__half:focus-within .hero__art { transform: scale(1.03); }
 }
+/*
+ * 上下排法（ui.md v10 §4.2「v10 覆寫」）：寬 > 760 且 寬 ÷（高 − 60）< 1.5——4:3、5:4、平板、直式大螢幕。
+ * 這個比例要減掉頁首，媒體查詢寫不出來，所以由 index.html 開頁腳本在首繪前算好、標在 <html data-hero="stack">
+ * （視窗縮放時重算）；伺服器先畫的首屏用同一份樣式，首繪就是這個排法。手機與寬螢幕不受影響。
+ */
+html[data-hero="stack"] .hero {
+  --ht: clamp(560px, min(calc(100svh - var(--site-header-h, 60px)), 95cqw), 960px);
+  --hc: clamp(176px, calc(var(--ht) * .25), 236px);
+  --gutter: max(0px, calc((100% - 1240px) / 2));
+  flex-direction: column; height: var(--ht); min-height: 0;
+}
+html[data-hero="stack"] .hero__divider { display: none; }
+/* 遊玩：內容區最寬 1240 置中；立繪照 3:4 原比例貼內容區右緣，不裁切不拉高；文字欄在左、垂直置中 */
+html[data-hero="stack"] .hero__half--play { flex: 1 1 auto; align-items: center; padding: 0 var(--gutter); }
+html[data-hero="stack"] .hero__half--play .hero__art {
+  inset: 0 var(--gutter) 0 auto; aspect-ratio: 3 / 4;
+  /* 圖左緣再疊一層奶油橫向漸層（90%→0，到 58%），亮天空才不會在奶油底上切出一道邊 */
+  background: linear-gradient(90deg, rgba(249, 244, 234, .9), rgba(249, 244, 234, 0) 58%), var(--art) 50% 50% / cover no-repeat;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 30%), linear-gradient(#000 84%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 30%), linear-gradient(#000 84%, transparent);
+}
+/* 遊玩區下緣與創作橫帶上緣互相漸隱 */
+html[data-hero="stack"] .hero__half--play .hero__tint { background: linear-gradient(transparent 78%, var(--lp-bg)); }
+/* 欄寬指的是文字本身（不含內距），英文標題在 768 寬才排得進兩行 */
+html[data-hero="stack"] .hero__half--play .hero__body { box-sizing: content-box; max-width: min(54%, 600px); }
+html[data-hero="stack"] .hero__half--play .hero__title { font-size: clamp(34px, 5cqw, 64px); }
+/* 英文第二半「Enter another world.」約 10.9em，比其他語言長；照欄寬（54%、≤ 600）縮到剛好一行，整個標題兩行（ui.md v10 驗收⑤） */
+html[lang="en"][data-hero="stack"] .hero__half--play .hero__title { font-size: clamp(34px, min(4.9cqw, 55px), 64px); }
+/* 創作：首屏下方約四分之一的橫帶，兩欄——左邊小標、單行標題、一行說明，右邊 CLI 按鈕 */
+html[data-hero="stack"] .hero__half--make { flex: none; height: var(--hc); align-items: center; padding: 0 var(--gutter); }
+html[data-hero="stack"] .hero__half--make .hero__art {
+  background-position: 50% 44%;
+  -webkit-mask-image: linear-gradient(90deg, transparent 10%, #000 62%), linear-gradient(transparent, #000 24%, #000 76%, transparent); -webkit-mask-composite: source-in;
+  mask-image: linear-gradient(90deg, transparent 10%, #000 62%), linear-gradient(transparent, #000 24%, #000 76%, transparent); mask-composite: intersect;
+}
+html[data-hero="stack"] .hero__half--make .hero__tint { background: linear-gradient(90deg, rgba(249, 244, 234, .7), rgba(249, 244, 234, 0) 60%); }
+html[data-hero="stack"] .hero__half--make .hero__body {
+  grid-template-columns: minmax(0, 1fr) auto; column-gap: 32px; row-gap: 6px; align-items: center;
+  width: 100%; max-width: none; box-sizing: border-box; padding-block: 0;
+}
+html[data-hero="stack"] .hero__half--make .hero__body > :not(.hero__cta) { grid-column: 1; justify-self: start; }
+html[data-hero="stack"] .hero__half--make .hero__cta { grid-column: 2; grid-row: 1 / span 3; margin: 0; }
+html[data-hero="stack"] .hero__half--make .hero__title { font-size: clamp(22px, 2.8cqw, 34px); white-space: nowrap; }
+html[data-hero="stack"] .hero__half--make .hero__title span + span { display: inline; }
+html[data-hero="stack"] .hero__half--make .hero__lead { max-width: 34em; }
+html[data-hero="stack"] .hero__half--make .hero__make { background: rgba(255, 252, 246, .9); border: 1px solid rgba(42, 37, 64, .28); }
+html[data-hero="stack"] .hero__tagline--spacer { display: none; }
 
 /* 各節共用 */
 .sec { width: min(1040px, calc(100% - 40px)); margin: 0 auto; padding: clamp(64px, 9cqw, 120px) 0 0; }
