@@ -57,6 +57,8 @@ export type Env = Omit<Cloudflare.Env, "EVENTS" | "VISIT_LIMIT" | "AUTH_ROUTE_LI
   GAME_RELAY_COUNTRIES?: string;
   GAME_OFFICIAL_SOURCE?: string;
   GAME_COMMUNITY_SOURCE?: string;
+  GAME_OFFICIAL_INDEX_KEY?: string;
+  GAME_COMMUNITY_INDEX_KEY?: string;
   /** Enable only after Harbor prompt=none has deployed and passed live readback. */
   AUTH_SILENT_ENABLED?: string;
   /** Request media.generate only after Harbor's fixed client allows it (otherwise every sign-in fails). */

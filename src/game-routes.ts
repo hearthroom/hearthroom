@@ -5,7 +5,7 @@ import { CARD_NUMBER, cardsByIds, listed, toDiscoveryCard } from "./cards";
 import { decideGameReview, queueGameReviews, readGameReviews } from "./game-cards";
 import { indexComponent, indexPlatformSource, isPlatformCatalogSource, type IndexInput } from "./game-component-index";
 import { githubCommit, githubSource } from "./game-github";
-import { assertHostingServiceKey, requireReviewer, viewerAllowsNsfw } from "./members";
+import { assertHostingServiceKey, assertServiceKey, requireReviewer, viewerAllowsNsfw } from "./members";
 import { DEFAULT_PROVIDER } from "./providers";
 import { filterPublicRows, proveCachedPublicAggregates } from "./work-read";
 import { HttpError, type Env } from "./types";
@@ -219,18 +219,26 @@ gameRoutes.get("/v1/components/:source/:name", async c => {
 });
 
 gameRoutes.use("/internal/components/*", bodyLimit({ maxSize: MAX_BODY }));
+
+function assertComponentIndexKey(env: Env, source: "official" | "community", presented: string | undefined) {
+  assertServiceKey(source === "official" ? env.GAME_OFFICIAL_INDEX_KEY : env.GAME_COMMUNITY_INDEX_KEY, presented);
+}
+
 for (const source of ["official", "community"] as const) gameRoutes.post(`/internal/components/index-${source}`, async c => {
-  assertHostingServiceKey(c);
+  c.header("Cache-Control", PRIVATE["Cache-Control"]);
+  assertComponentIndexKey(c.env, source, c.req.header("X-Component-Index-Key"));
   const input = indexInput(await c.req.json<Record<string, unknown>>().catch(() => null));
   const { item, inserted } = await indexComponent(c.env, input, source, c.req.url);
   return c.json(item, inserted ? 201 : 200, PRIVATE);
 });
 
 gameRoutes.post("/internal/components/index-source/:kind", async c => {
-  assertHostingServiceKey(c);
+  c.header("Cache-Control", PRIVATE["Cache-Control"]);
   const kind = c.req.param("kind");
+  if (kind !== "official" && kind !== "community") throw new HttpError(400, "invalid_arguments");
+  assertComponentIndexKey(c.env, kind, c.req.header("X-Component-Index-Key"));
   const input = await c.req.json<{ source?: unknown; commit?: unknown }>().catch(() => null);
-  if ((kind !== "official" && kind !== "community") || typeof input?.source !== "string" || typeof input?.commit !== "string") {
+  if (typeof input?.source !== "string" || typeof input?.commit !== "string") {
     throw new HttpError(400, "invalid_arguments");
   }
   return c.json(await indexPlatformSource(c.env, { source: input.source, commit: input.commit }, kind, c.req.url), 200, PRIVATE);
