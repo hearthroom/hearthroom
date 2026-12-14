@@ -1076,6 +1076,13 @@ export async function getPublicCard(db: D1Database, id: string, provider: Provid
     .first<CardRow>();
 }
 
+/** A source preview can retain a published work's accumulated rounds. */
+export function sourceViewTalkCount(row: CardRow, sourceTalkNum: number): number {
+  return row.approved_hosted_role_id && !row.public_blocked && !row.provider_public_blocked
+    ? row.talk_num
+    : sourceTalkNum;
+}
+
 /**
  * 尚未登記或過審的卡，從來源平台允許讀取的公開資料組成詳情。
  *

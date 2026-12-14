@@ -1592,9 +1592,10 @@ app.get("/v1/me/cards", async (c) => {
   // 這是私人資料：可以放進使用者自己的瀏覽器，但任何共用快取都不准碰。
   c.header("Cache-Control", "private, no-store");
   // 一頁的卡一起查（屬於哪個作品、卡號），不是每張各查兩趟：作者卡多時這一頁不該跟著張數變慢
+  const sourceRoleIds = body.items.map((item) => item.roleId);
   const [works, talkCounts] = await Promise.all([
-    worksFor(c.env.DB, provider, body.items.map((item) => item.roleId)),
-    publishedTalkCounts(c.env.DB, provider, me.accountNumId, body.items),
+    worksFor(c.env.DB, provider, sourceRoleIds),
+    publishedTalkCounts(c.env.DB, provider, me.accountNumId, sourceRoleIds),
   ]);
   const numbered = body.items.map((item) => { const work = works.get(item.roleId); return { provider: work?.source_provider ?? provider, roleId: work?.source_role_id ?? item.roleId }; });
   const numbers = await ensureCardNumbers(c.env.DB, numbered);

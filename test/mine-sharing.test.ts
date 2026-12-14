@@ -69,7 +69,7 @@ it('filters author access before pagination and batches the current full project
  expect(res.headers.get('Cache-Control')).toBe('private, no-store');
 });
 
-it.each([['private', 7], ['unlisted', 31]])('uses the card page count in the public and %s filters', async (access, expectedCount) => {
+it.each(['private', 'unlisted'])('uses the published count in the public and %s filters', async (access) => {
   const {member,roles,views} = await fixture(2);
   const [published,privateCard] = roles;
   views[0].access = 'public';
@@ -95,7 +95,7 @@ it.each([['private', 7], ['unlisted', 31]])('uses the card page count in the pub
   expect(await publicList.json()).toMatchObject({items:[{roleId:published.roleId,talkNum:31}]});
   const nonpublicList = await request(`?access=${access}`);
   expect(nonpublicList.status).toBe(200);
-  expect(await nonpublicList.json()).toMatchObject({items:[{roleId:privateCard.roleId,talkNum:expectedCount}]});
+  expect(await nonpublicList.json()).toMatchObject({items:[{roleId:privateCard.roleId,talkNum:31}]});
 });
 
 it('reuses the raw author inventory but filters a fresh visibility change',async()=>{

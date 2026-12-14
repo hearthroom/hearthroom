@@ -1,4 +1,4 @@
-import {CARD_NUMBER,toCard,previewCard,ensureCardNumber,type CardRow} from './cards';
+import {CARD_NUMBER,toCard,previewCard,ensureCardNumber,sourceViewTalkCount,type CardRow} from './cards';
 import type {ProviderId} from './providers';
 import {managedWork,workPolicyGateway} from './work-policy';
 import {hostGateway} from './hosting';
@@ -17,7 +17,7 @@ export async function readOwnCardView(env:Env,id:string,row:CardRow|null,languag
         await workPolicyGateway.owner(env,provider,row.source_role_id,bearer);
         const role=await hostGateway.read(env,bearer,row.source_role_id,provider);
         if(role.roleId!==row.source_role_id||role.authorNumId!==me.accountNumId)return null;
-        return {...previewCard(role,language,provider,row.num??Number(row.id)),status:row.status,canInteract:false,listed:false};
+        return {...previewCard(role,language,provider,row.num??Number(row.id)),talkNum:sourceViewTalkCount(row,role.talkNum),status:row.status,canInteract:false,listed:false};
       }catch{return null;}
     }
     return {...toCard(row,language),status:row.status};

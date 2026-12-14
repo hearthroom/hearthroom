@@ -219,6 +219,17 @@ it('shows the current source rounds for a link shared before first publication',
   expect(await unlistedCardRow(env, row)).toMatchObject({talk_num:7});
 });
 
+it('shows the published rounds to the author of a previously published private work', async () => {
+  const {source,card} = await fixture();
+  await env.DB.prepare('UPDATE cards SET talk_num=31 WHERE id=?').bind(card.id).run();
+  vi.spyOn(hostGateway, 'read').mockResolvedValue(role({roleId:source,authorNumId:11,talkNum:7}));
+
+  const detail = await request(`/v1/cards/${card.id}?view=0`);
+  expect(detail.status).toBe(200);
+  expect(await detail.json()).toMatchObject({talkNum:31,canInteract:false,listed:false});
+  expect((await request(`/v1/cards/${card.id}?view=0`, '')).status).toBe(404);
+});
+
 it('makes legacy withdrawal private without deleting the stable card or its favorites',async()=>{
  const {source,card,member,behavior,current}=await fixture();
  await env.DB.prepare('DELETE FROM managed_work_access').run();
