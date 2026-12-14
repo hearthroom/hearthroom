@@ -236,6 +236,8 @@ const stage = computed(() => {
 
 /* 全像終端機：介紹頁唯一的深色元件 */
 .term {
+  /* 開場縮回側邊時逐格重排（ui.md §9 唯一例外）：把重排與重繪關在終端機裡 */
+  contain: layout paint;
   position: absolute; z-index: 3; left: clamp(14px, 2.2cqw, 32px); top: 82px; bottom: 84px; width: clamp(250px, 21cqw, 292px);
   display: flex; flex-direction: column; overflow: hidden; border-radius: 14px;
   background: linear-gradient(rgba(18, 34, 78, .72), rgba(10, 16, 44, .84));

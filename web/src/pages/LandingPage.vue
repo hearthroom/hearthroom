@@ -336,6 +336,13 @@ onBeforeUnmount(() => {
 }
 .hero__divider { position: absolute; left: 60%; top: 0; bottom: 0; width: 2px; transform: translateX(-50%); pointer-events: none; background: linear-gradient(rgba(42, 37, 64, 0) 5%, rgba(42, 37, 64, .18) 50%, rgba(42, 37, 64, 0) 90%); }
 .hero__mline { display: none; }
+/* 手機上釘住場景在畫面裡時，看板娘桌寵淡出讓位（ui.md §9；標記由 lib/use-scene-progress.ts petYield 設） */
+@media (max-width: 760px) {
+  /* 側邊頁籤與透明接觸區是她的兄弟元素，一起讓：不然看不見的接觸區還會接走點擊 */
+  :global(html[data-pet-yield] .suki-pet), :global(html[data-pet-yield] .suki-pet__tab), :global(html[data-pet-yield] .suki-pet__catch) {
+    opacity: 0 !important; pointer-events: none !important; transition: opacity 200ms;
+  }
+}
 @media (hover: hover) {
   .hero:has(.hero__half--play:hover, .hero__half--play:focus-within) .hero__half--make,
   .hero:has(.hero__half--make:hover, .hero__half--make:focus-within) .hero__half--play { opacity: .6; }

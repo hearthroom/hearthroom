@@ -30,7 +30,23 @@ const reducedMotion = () => typeof matchMedia === "function" && matchMedia("(pre
  * 只在區塊與視窗相交時掛捲動監聽（IntersectionObserver 開關），每個畫格讀一次、寫一次。
  * 降低動態時 still 為 true，元件直接畫終態、不釘住。
  */
+let yielding = 0;
+/**
+ * 釘住的場景在視窗內時，看板娘桌寵讓位（ui.md §9：吉祥物不蓋住使用者正在讀的內容）。兩段場景各拿一個開關，
+ * 任一段在畫面上就在 <html> 標 data-pet-yield，淡出的樣式在 LandingPage.vue（只有手機寬）。
+ */
+export function petYield() {
+  let on = false;
+  return (next: boolean) => {
+    if (next === on || typeof document === "undefined") return;
+    on = next;
+    yielding += next ? 1 : -1;
+    document.documentElement.toggleAttribute("data-pet-yield", yielding > 0);
+  };
+}
+
 export function useSceneProgress(el: Ref<HTMLElement | null>) {
+  const pet = petYield();
   const progress = ref(0);
   const active = ref(false);
   /** 場景離視窗不到一個半視窗高時變 true（之後不再變回）：素材從這時才開始載入 */
@@ -57,6 +73,7 @@ export function useSceneProgress(el: Ref<HTMLElement | null>) {
   const listen = (on: boolean) => {
     if (on === active.value) return;
     active.value = on;
+    pet(on && !still.value);
     if (on) {
       window.addEventListener("scroll", schedule, { passive: true });
       window.addEventListener("resize", schedule, { passive: true });
@@ -70,6 +87,7 @@ export function useSceneProgress(el: Ref<HTMLElement | null>) {
   };
   const onMotion = () => {
     still.value = reducedMotion();
+    pet(active.value && !still.value);
   };
 
   onMounted(() => {
