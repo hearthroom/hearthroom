@@ -88,6 +88,30 @@ export interface MineResult {
   source: "hit" | "miss" | "bypass";
 }
 
+/** Use the card page's published counter for the owner's reachable published works. */
+export async function publishedTalkCounts(
+  db: D1Database,
+  provider: ProviderId,
+  authorNumId: number,
+  items: MinePage["items"],
+): Promise<Map<string, number>> {
+  const candidates = items.filter((item) => {
+    const access = item.workVisibility?.effectiveAccess;
+    return access ? access === "public" || access === "link" : item.status === "approved";
+  });
+  if (!candidates.length) return new Map();
+
+  // Drive the join by the page's source IDs so D1 does one unique lookup per candidate.
+  const rows = await db.prepare(
+    `SELECT c.source_role_id, c.talk_num FROM json_each(?) AS requested
+     CROSS JOIN cards c ON c.provider = ? AND c.source_role_id = requested.value
+     WHERE c.author_num_id = ? AND c.approved_hosted_role_id IS NOT NULL
+       AND c.public_blocked = 0 AND c.provider_public_blocked = 0`,
+  ).bind(JSON.stringify(candidates.map((item) => item.roleId)), provider, authorNumId)
+    .all<{ source_role_id: string; talk_num: number }>();
+  return new Map(rows.results.map((row) => [row.source_role_id, row.talk_num]));
+}
+
 export async function loadMine(
   env: Env,
   bearer: string,

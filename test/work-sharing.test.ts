@@ -12,6 +12,7 @@ import {unregister} from '../src/cards';
 import {upstream} from '../src/upstream';
 import {readScheduledAggregateProof} from '../src/scheduled-aggregate-proof';
 import {applyWorkshopPublication} from '../src/workshop-publication';
+import {unlistedCardRow} from '../src/work-read';
 import {workshopUpstream, type WorkshopPublicationReceipt} from '../src/workshop-gateway';
 
 beforeEach(resetDb);
@@ -206,6 +207,16 @@ it('registers an unreviewed unlisted share once without consuming publication qu
  expect((await env.DB.prepare('SELECT count(*) AS n FROM review_submissions').first<{n:number}>())?.n).toBe(0);
  expect((await request(`/v1/me/cards/${source}/visibility`,'owner',intent)).status).toBe(200);expect(behavior.commands).toBe(1);
  expect((await getCard(env.DB,source))?.id).toBe(shared?.id);
+});
+
+it('shows the current source rounds for a link shared before first publication', async () => {
+  const {source} = await fixture(true);
+  const share = await request(`/v1/me/cards/${source}/visibility`, 'owner', await command(source));
+  expect(share.status).toBe(200);
+  const row = (await getCard(env.DB, source))!;
+  expect(row).toMatchObject({approved_hosted_role_id:null,talk_num:0});
+  vi.spyOn(upstream, 'fetchRole').mockResolvedValue(role({roleId:source,authorNumId:11,talkNum:7}));
+  expect(await unlistedCardRow(env, row)).toMatchObject({talk_num:7});
 });
 
 it('makes legacy withdrawal private without deleting the stable card or its favorites',async()=>{

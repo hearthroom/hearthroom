@@ -69,6 +69,35 @@ it('filters author access before pagination and batches the current full project
  expect(res.headers.get('Cache-Control')).toBe('private, no-store');
 });
 
+it.each([['private', 7], ['unlisted', 31]])('uses the card page count in the public and %s filters', async (access, expectedCount) => {
+  const {member,roles,views} = await fixture(2);
+  const [published,privateCard] = roles;
+  views[0].access = 'public';
+  published.talkNum = 4;
+  privateCard.talkNum = 7;
+  for (const source of roles) {
+    await upsertCard(env.DB, role({roleId:source.roleId,authorNumId:11,talkNum:31}), 1, {status:'approved'});
+    await env.DB.prepare('UPDATE cards SET approved_hosted_role_id=? WHERE source_role_id=?')
+      .bind(crypto.randomUUID(),source.roleId).run();
+  }
+  const workId = crypto.randomUUID();
+  const privateRow = (await getCard(env.DB, privateCard.roleId))!;
+  await env.DB.prepare('INSERT INTO works VALUES(?,?,?,?,?)')
+    .bind(workId, member, 'arkolink', privateCard.roleId, 0).run();
+  Object.assign(views[1], {managed:true,workId,access,epoch:1,approvedRoleId:privateRow.approved_hosted_role_id});
+  await env.DB.prepare(`INSERT INTO managed_work_access(work_id,provider,source_role_id,access,epoch,restriction,sync_state,approved_role_id)
+    VALUES(?,'arkolink',?,?,1,'none','complete',?)`)
+    .bind(workId, privateCard.roleId, access, privateRow.approved_hosted_role_id).run();
+  await env.DB.prepare("UPDATE cards SET status='unshared' WHERE id=?").bind(privateRow.id).run();
+
+  const publicList = await request('?access=public&fresh=1');
+  expect(publicList.status).toBe(200);
+  expect(await publicList.json()).toMatchObject({items:[{roleId:published.roleId,talkNum:31}]});
+  const nonpublicList = await request(`?access=${access}`);
+  expect(nonpublicList.status).toBe(200);
+  expect(await nonpublicList.json()).toMatchObject({items:[{roleId:privateCard.roleId,talkNum:expectedCount}]});
+});
+
 it('reuses the raw author inventory but filters a fresh visibility change',async()=>{
  const {roles,views,lists,network}=await fixture(2);
  const first=await request('?access=nonpublic&fresh=1');

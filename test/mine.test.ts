@@ -52,6 +52,34 @@ describe("我的卡片", () => {
     expect(upstreamCalls).toHaveLength(0);
   });
 
+  it("已發布卡使用卡片頁的回合數，未發布卡使用原稿回合數", async () => {
+    myRolesOnUpstream({
+      "alice-token": [{ roleId: "a1", talkNum: 4 }, { roleId: "a2", talkNum: 7 }],
+    });
+    const number = await ensureCardNumber(env.DB, "arkolink", "a1");
+    await env.DB.prepare(
+      `INSERT INTO cards (id, source_role_id, author_num_id, names, summaries, tags, search_text, registered_at,
+                          last_synced_at, provider, status, approved_hosted_role_id, talk_num)
+       VALUES (?, 'a1', 10001, '{}', '{}', '[]', '', 1, 1, 'arkolink', 'approved', 'published-a1', 31)`,
+    ).bind(number).run();
+
+    const detail = await SELF.fetch(`https://c.test/v1/cards/${number}?view=0`);
+    expect(detail.status).toBe(200);
+    expect(await detail.json()).toMatchObject({ talkNum: 31 });
+
+    expect((await mine("?fresh=1")).body.items).toMatchObject([
+      { roleId: "a1", talkNum: 31 },
+      { roleId: "a2", talkNum: 7 },
+    ]);
+
+    // A fresh D1 read still wins when the upstream inventory is in cache and D1 has zero.
+    await env.DB.prepare("UPDATE cards SET talk_num=0 WHERE id=?").bind(number).run();
+    expect(await mine()).toMatchObject({
+      cache: "hit",
+      body: { items: [{ talkNum: 0 }, { talkNum: 7 }] },
+    });
+  });
+
   it("只回傳畫面用得到的欄位", async () => {
     const { body } = await mine();
     expect(Object.keys(body.items[0]).sort()).toEqual(

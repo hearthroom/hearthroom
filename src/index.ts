@@ -126,7 +126,7 @@ import { authorLine, cardArtPreloads, downloadMeta, guideMeta, homeMeta, landing
 import { aliasTarget, HOST, canonicalUrl, isPlayHost } from "./site";
 import { cardThumbUrl, landingZone } from "../shared/card-thumb";
 import { PRIMARY_HOST, siteRootOf } from "../shared/site-hosts";
-import { draftStateOf, loadMine, type MineAccess, type MineFilter } from "./mine";
+import { draftStateOf, loadMine, publishedTalkCounts, type MineAccess, type MineFilter } from "./mine";
 import { allowsCoverControls, isAdultTag, PRESET_TAG_CATALOG, TAG_GROUPS, tagNamesFor } from "../shared/tag-catalog";
 import { withoutAdultTags } from "./adult-tags";
 import { bearerOf, blogWriterHint } from "./community-admin";
@@ -1592,7 +1592,10 @@ app.get("/v1/me/cards", async (c) => {
   // 這是私人資料：可以放進使用者自己的瀏覽器，但任何共用快取都不准碰。
   c.header("Cache-Control", "private, no-store");
   // 一頁的卡一起查（屬於哪個作品、卡號），不是每張各查兩趟：作者卡多時這一頁不該跟著張數變慢
-  const works = await worksFor(c.env.DB, provider, body.items.map((item) => item.roleId));
+  const [works, talkCounts] = await Promise.all([
+    worksFor(c.env.DB, provider, body.items.map((item) => item.roleId)),
+    publishedTalkCounts(c.env.DB, provider, me.accountNumId, body.items),
+  ]);
   const numbered = body.items.map((item) => { const work = works.get(item.roleId); return { provider: work?.source_provider ?? provider, roleId: work?.source_role_id ?? item.roleId }; });
   const numbers = await ensureCardNumbers(c.env.DB, numbered);
   const nums = [...new Set(numbers.values())];
@@ -1610,7 +1613,7 @@ app.get("/v1/me/cards", async (c) => {
     const num = numbers.get(`${numbered[i]!.provider}\n${numbered[i]!.roleId}`)!;
     const source = work ? authoringSource(work, provider, item.roleId) : null;
     const newComments = unreadComments.get(num);
-    return {...item, num, detailId:String(num), provider, workId:work?.id, sourceProvider:source?.provider, sourceRoleId:source?.roleId, ...(newComments ? {newComments} : {})};
+    return {...item, talkNum:talkCounts.get(item.roleId) ?? item.talkNum, num, detailId:String(num), provider, workId:work?.id, sourceProvider:source?.provider, sourceRoleId:source?.roleId, ...(newComments ? {newComments} : {})};
   });
   // 各段耗時（毫秒，不含任何資料）：認人、讀清單（含上游與登記狀態）、補作品與卡號
   c.header("Server-Timing", `identity;dur=${(identified - started).toFixed(1)}, list;dur=${(listedAt - identified).toFixed(1)}, works;dur=${(performance.now() - listedAt).toFixed(1)}`);
