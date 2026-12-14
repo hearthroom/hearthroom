@@ -96,6 +96,33 @@ async function login(provider:string,id:number,linkFrom?:string){
 async function connection(path:string,provider:string,token:string,choice={}){
   return worker.fetch(new Request(origin+'/v1/me/connections'+path,{method:'POST',headers:{Origin:origin,Cookie:cookieHeader(),'X-Hearthroom-Request':'1','X-Provider':'arkolink','Content-Type':'application/json'},body:JSON.stringify({provider,token,...choice})}),authEnv(),context);
 }
+it('requires fresh provider sign-in after a site logout until the next successful sign-in', async()=>{
+  providers();
+  const authorize = async () => {
+    const start = await request('start', {provider: DEFAULT_PROVIDER, returnTo: '/play/example'});
+    expect(start.status).toBe(200);
+    return new URL((await start.json() as {url: string}).url);
+  };
+  expect((await authorize()).searchParams.get('prompt')).toBeNull();
+  await login(DEFAULT_PROVIDER, 22);
+  const logout = await request('logout', {});
+  expect(logout.status).toBe(200);
+  expect(logout.headers.getSetCookie()).toContainEqual(expect.stringMatching(/^__Host-hr-reauth=1;.*HttpOnly/));
+  expect((await request('start', {provider: DEFAULT_PROVIDER, silent: true})).status).toBe(503);
+  const retry = await authorize();
+  expect(retry.searchParams.get('prompt')).toBe('login');
+  expect(retry.searchParams.get('code_challenge_method')).toBe('S256');
+  expect((await request('cancel', {})).status).toBe(200);
+  const next = await authorize();
+  expect(next.searchParams.get('prompt')).toBe('login');
+  const done = await request('complete', {code: '31', state: next.searchParams.get('state')});
+  expect(done.status).toBe(200);
+  expect(await done.json()).toMatchObject({returnTo: '/play/example'});
+  const session = await request('session', {provider: DEFAULT_PROVIDER});
+  expect(await session.json()).toMatchObject({me: {accountNumId: 31}});
+  expect((await authorize()).searchParams.get('prompt')).toBeNull();
+});
+
 it('counts managed interactive success and silent miss by UI locale and edge country', async()=>{
   providers();
   background=[];

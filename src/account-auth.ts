@@ -22,7 +22,7 @@ export { siteSessionCookie } from './session-read';
 type AuthContext={Bindings:Env;Variables:{ev:Pending;authFunnel:AuthFunnelDimensions;authFunnelError:string;authFunnelSession:boolean}};
 type C = Context<AuthContext>;
 const DAY=86400000, ATTEMPT_TTL=10*60000, SESSION_IDLE=30*DAY, SESSION_MAX=180*DAY, SESSION_TOUCH=DAY;
-const SESSION=SITE_SESSION_COOKIE, FLOW='__Host-hr-auth';
+const SESSION=SITE_SESSION_COOKIE, FLOW='__Host-hr-auth', REAUTH='__Host-hr-reauth';
 const ROUTE_SOURCE='__Host-hr-route-source', ROUTE_TARGET='__Host-hr-route-target', ROUTE_TTL=60000;
 // profile.write：把本站的顯示名稱寫回 Harbor 當暱稱（見 syncNickname）。加這項之前，Harbor 那邊的固定客戶端要先登記它，
 // 否則授權請求會因為超出客戶端的範圍被拒。
@@ -591,7 +591,8 @@ function authFunnelError(c:C):string|undefined{
 accountAuthRoutes.post('/v1/auth/start',async c=>{
   const body=await authBody(c),provider=providerOf(body.provider,c.env),origin=originOf(c);
   if(body.linkFrom)throw new HttpError(410,'service_retired');
-  if(body.silent===true&&c.env.AUTH_SILENT_ENABLED!=='true')throw new HttpError(503,'auth_silent_not_enabled');
+  const reauthenticate = getCookie(c, REAUTH) === '1';
+  if(body.silent===true&&(c.env.AUTH_SILENT_ENABLED!=='true'||reauthenticate))throw new HttpError(503,'auth_silent_not_enabled');
   const url=new URL(authorizationOrigin(c.env,provider)+'/oauth/authorize');
   const browser=random(),state=random(),stateHash=await hash(state),verifier=random();
   const clientId=await registeredClient(c,provider,origin),redirectUri=origin+'/auth/callback';
@@ -607,6 +608,7 @@ accountAuthRoutes.post('/v1/auth/start',async c=>{
   // 玩家在這裡用的介面語言：Harbor 的登入／同意頁用它，也記成成員的語言。只收像語言標籤的值。
   url.search=new URLSearchParams({response_type:'code',client_id:clientId,redirect_uri:redirectUri,state,code_challenge:await hash(verifier),code_challenge_method:'S256',resource:boundResource,...(scopeFor(c.env,provider)?{scope:scopeFor(c.env,provider)}:{}),...(locale?{ui_locales:locale}:{})}).toString();
   if(flow.silent)url.searchParams.set('prompt','none');
+  else if(reauthenticate)url.searchParams.set('prompt','login');
   return c.json({url:url.toString()});
 });
 accountAuthRoutes.post('/v1/auth/complete',async c=>{
@@ -676,6 +678,7 @@ accountAuthRoutes.post('/v1/auth/complete',async c=>{
       if(name&&name!==(me.nickName??'').trim())syncNickname(c,pair.accessToken,name);
     }
     writeCookie(c,SESSION,raw,SESSION_IDLE/1000);
+    if(!flow.silent&&getCookie(c,REAUTH)==='1')writeCookie(c,REAUTH,'',0);
     // Keep the receipt cookie until expiry: a concurrent logout must also invalidate this session.
   }
   if(flow.silent)await metric(c.env,'silent','site','granted');
@@ -799,6 +802,7 @@ accountAuthRoutes.post('/v1/auth/logout',async c=>{
   ]);
   if(raw)await c.env.DB.prepare('DELETE FROM account_sessions WHERE token_hash=?').bind(await hash(raw)).run();
   writeCookie(c,ROUTE_SOURCE,'',0);writeCookie(c,ROUTE_TARGET,'',0);
+  writeCookie(c,REAUTH,'1',SESSION_MAX/1000);
   writeCookie(c,SESSION,'',0);return c.json({ok:true});
 });
 accountAuthRoutes.post('/v1/auth/disconnect',async c=>{

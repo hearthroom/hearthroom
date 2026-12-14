@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "登出後，你可以用另一個帳號登入綺夢社。",
+    "zh-Hans": "退出登录后，你可以换个账号登录绮梦社。",
+    "en": "You can now sign in with a different account after signing out.",
+    "ja": "ログアウト後に、別のアカウントでログインできるようになりました。",
+    "ko": "이제 로그아웃한 뒤 다른 계정으로 로그인할 수 있어요."
+  }
+}
