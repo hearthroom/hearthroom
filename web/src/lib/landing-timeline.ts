@@ -36,11 +36,11 @@ export const PLAY_DWELL: Dwell = {
   hold: [0.45, 0.45, 0.35, 0.45, 0.45, 0.5, 0.55],
 };
 
-/** 創作（ui.md v8 §4.5）：五步各停在該步完成，最後收成卡片後定格 */
+/** 創作（ui.md v10 §4.5）：五步各停在該步完成，最後收成卡片後定格。步 ① 含終端機在正中打開、縮回側邊，移動拉長到 0.85 */
 export const CREATE_DWELL: Dwell = {
   stops: [0.172, 0.344, 0.516, 0.688, 0.86, 1],
-  move: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5],
-  hold: [0.38, 0.38, 0.38, 0.38, 0.42, 0.4],
+  move: [0.85, 0.5, 0.5, 0.5, 0.5, 0.5],
+  hold: [0.4, 0.38, 0.38, 0.38, 0.42, 0.4],
 };
 
 /** 場景要捲的距離（視窗高）；場景本身的高度 = 這個數 + 1 個視窗高 */
@@ -207,11 +207,39 @@ export type PlayFrame = ReturnType<typeof playFrame>;
 export const BUILD_END = 0.86;
 
 export const CREATE = {
-  title: { in: [0.3, 0.6], out: [0.1, 0.4] },
+  title: { in: [0.78, 0.98], out: [0.1, 0.4] },
   fold: [0.88, 1],
   uiOut: [0.86, 0.94],
   final: [0.95, 1],
 } as const;
+
+/**
+ * 開場（ui.md v10 §4.5，以步 ① 的進度 s 計）：終端機在畫面正中打開、使用者那句逐字打出，按 Enter（⏎ 與外框亮一下），
+ * 接著終端機縮回側邊、同時線稿世界從畫面中心圓形長出，所以任何時刻畫面上都有東西；最後 AI 助手回一行、地形綻放、世界名浮出。
+ */
+export const OPEN = {
+  type: [0.03, 0.42],
+  enter: [0.4, 0.56],
+  dock: [0.5, 0.72],
+  grow: [0.5, 0.8],
+  reply: [0.68, 0.74],
+  bloom: [0.8, 1],
+} as const;
+
+/** 終端機的位置與大小（px，相對釘住區塊）與字級倍數；dock 0＝正中打開，1＝側邊（桌機左側窄條、手機貼底 HUD 條） */
+export function termBox(dock: number, W: number, H: number) {
+  const phone = W < 760;
+  const center = phone
+    ? { w: W - 32, h: Math.min(H * 0.42, 300) }
+    : { w: Math.min(720, W - 32), h: Math.min(H * 0.44, 320) };
+  const c = { x: (W - center.w) / 2, y: (H - center.h) / 2 - (phone ? H * 0.04 : 0), ...center };
+  const sideH = Math.min(H * 0.14, 112);
+  const side = phone
+    ? { x: 10, y: H - 10 - sideH, w: W - 20, h: sideH }
+    : { x: Math.min(32, Math.max(14, W * 0.022)), y: 82, w: Math.min(292, Math.max(250, W * 0.21)), h: H - 166 };
+  const lerp = (a: number, b: number) => a + (b - a) * dock;
+  return { x: lerp(c.x, side.x), y: lerp(c.y, side.y), w: lerp(c.w, side.w), h: lerp(c.h, side.h), font: lerp(1.3, 1) };
+}
 
 /** 終端機一行：u＝使用者的話（逐字打出），cmd＝真指令（逐字打出），ai／ok＝輸出（整行出現，數字跟著跑） */
 export interface TermLine {
@@ -254,7 +282,8 @@ export function createFrame(p: number, s: CreateSize, people: readonly { x: numb
     const n = s.lines.filter((x) => x.step === l.step).length;
     const i = perStep.get(l.step) ?? 0;
     perStep.set(l.step, i + 1);
-    const q = clamp01(ti[l.step] * n - i);
+    // 步 ① 的兩行照開場時間軸：使用者那句在正中打完，AI 助手的回覆等終端機縮回側邊後才出現
+    const q = l.step === 0 ? seg(ti[0], l.kind === "u" ? OPEN.type : OPEN.reply) : clamp01(ti[l.step] * n - i);
     return { shown: q > 0, progress: q, typing: (l.kind === "u" || l.kind === "cmd") && q > 0 && q < 1 };
   });
   const box = artBox(s.W, s.H);
@@ -264,12 +293,22 @@ export function createFrame(p: number, s: CreateSize, people: readonly { x: numb
   const lift = -ease(seg(fold, [0.4, 1])) * 4;
   const radius = ease(fold) * 26;
   const ui = still ? 1 : 1 - seg(p, CREATE.uiOut);
+  const dock = still ? 1 : ease(seg(ti[0], OPEN.dock));
+  const enter = seg(ti[0], OPEN.enter);
   return {
     box,
     lines,
     /** 第幾行正在打字（游標） */
     cursor: lines.findIndex((l) => l.typing),
-    layers: [seg(ti[0], [0, 0.4]), seg(ti[0], [0.5, 1]), seg(ti[1], [0, 0.5]), seg(ti[2], [0, 0.5]), seg(ti[3], [0, 0.4]), seg(ti[4], [0, 0.5])],
+    /** 開場：終端機位置、Enter 的亮光（0→1→0）、⏎ 是否顯示、線稿圓形長出的半徑進度 */
+    open: {
+      dock,
+      term: termBox(dock, s.W, s.H),
+      flash: enter > 0 && enter < 1 ? Math.sin(Math.PI * enter) : 0,
+      enterKey: ti[0] >= OPEN.type[1] && ti[0] < OPEN.dock[1],
+      grow: still ? 1 : ease(seg(ti[0], OPEN.grow)),
+    },
+    layers: [ti[0] > OPEN.grow[0] || still ? 1 : 0, seg(ti[0], OPEN.bloom), seg(ti[1], [0, 0.5]), seg(ti[2], [0, 0.5]), seg(ti[3], [0, 0.4]), seg(ti[4], [0, 0.5])],
     title: seg(ti[0], CREATE.title.in) * (1 - seg(ti[1], CREATE.title.out)),
     people: Array.from({ length: s.people }, (_, j) => {
       const e = ease(clamp01((ti[1] - (j / s.people) * 0.88) / 0.14));
@@ -289,7 +328,7 @@ export function createFrame(p: number, s: CreateSize, people: readonly { x: numb
     routes: Array.from({ length: s.routes }, (_, i) => 1 - seg(ti[3], [0.45 + i * 0.1, 0.8 + i * 0.1])),
     spark: 0.7 * ti[3],
     gold: ti[4],
-    ledger: [ti[0] > 0.55, ti[1] > 0.9, ti[2] > 0.9, ti[3] > 0.9, ti[4] > 0.5],
+    ledger: [ti[0] > 0.9, ti[1] > 0.9, ti[2] > 0.9, ti[3] > 0.9, ti[4] > 0.5],
     fold: { on: fold > 0, inset, scale: shrink, lift, radius, backdrop: ease(seg(fold, [0, 0.6])), frame: fold > 0 ? seg(fold, [0.25, 0.75]) : 0 },
     ui,
     final: still ? 1 : seg(p, CREATE.final),

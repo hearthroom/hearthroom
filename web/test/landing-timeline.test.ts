@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BUILD_END, CREATE_DWELL, PLAY_DWELL, STILL, artBox, createFrame, dwell, dwellRun, playFrame, type Dwell, type TermLine } from "../src/lib/landing-timeline";
+import { BUILD_END, CREATE_DWELL, OPEN, PLAY_DWELL, STILL, artBox, createFrame, dwell, dwellRun, playFrame, termBox, type Dwell, type TermLine } from "../src/lib/landing-timeline";
 
 const PLAY_SIZE = { W: 1280, H: 800, cardH: 368, fan: 9, hist: 5, relNodes: 6, relLines: 7, options: 3 };
 const LINES: TermLine[] = [
@@ -9,9 +9,9 @@ const CREATE_SIZE = { W: 1280, H: 800, lines: LINES, people: 24, factions: 5, to
 const grid = (n: number) => Array.from({ length: n + 1 }, (_, i) => i / n);
 
 describe("dwell", () => {
-  it("matches the scroll lengths in ui.md v8: play 5.38 and create 5.34 viewport heights", () => {
+  it("matches the scroll lengths in ui.md: play 5.38 (v8) and create 5.71 (v10, step one moves 0.85 and holds 0.4)", () => {
     expect(dwellRun(PLAY_DWELL)).toBeCloseTo(5.38, 5);
-    expect(dwellRun(CREATE_DWELL)).toBeCloseTo(5.34, 5);
+    expect(dwellRun(CREATE_DWELL)).toBeCloseTo(5.71, 5);
   });
 
   it("runs from 0 to 1 and never goes backwards", () => {
@@ -177,5 +177,70 @@ describe("create scene", () => {
     const narrowTall = artBox(700, 400);
     expect(narrowTall.x + narrowTall.w).toBeGreaterThanOrEqual(700 - 1e-9);
     expect(narrowTall.x).toBeLessThanOrEqual(0);
+  });
+});
+
+describe("create scene opening (ui.md v10 §4.5)", () => {
+  /** 步 ① 內部進度 s → 場景進度 */
+  const at = (s: number) => (BUILD_END / 5) * s;
+
+  it("opens the terminal in the middle of the screen and types the idea there, from the top", () => {
+    const f = createFrame(at(0.2), CREATE_SIZE);
+    expect(f.open.dock).toBe(0);
+    expect(f.open.term).toMatchObject({ w: 720, h: 320, font: 1.3 });
+    expect(f.open.term.x).toBeCloseTo((1280 - 720) / 2, 5);
+    expect(f.open.term.y).toBeCloseTo((800 - 320) / 2, 5);
+    expect(f.cursor).toBe(0);
+    expect(f.lines[0].progress).toBeGreaterThan(0);
+    expect(f.lines[1].shown).toBe(false);
+    // 世界還沒長：底下是夜空（元件常駐），不是空白
+    expect(f.layers[0]).toBe(0);
+  });
+
+  it("presses Enter once the idea is typed: the return mark shows and the frame flashes", () => {
+    const typed = createFrame(at(OPEN.type[1] + 0.01), CREATE_SIZE);
+    expect(typed.lines[0].progress).toBeCloseTo(1, 9);
+    expect(typed.open.enterKey).toBe(true);
+    const peak = createFrame(at((OPEN.enter[0] + OPEN.enter[1]) / 2), CREATE_SIZE);
+    expect(peak.open.flash).toBeCloseTo(1, 5);
+    expect(createFrame(at(0.3), CREATE_SIZE).open.flash).toBe(0);
+    expect(createFrame(at(0.6), CREATE_SIZE).open.flash).toBe(0);
+  });
+
+  it("slides the terminal to the side while the line-art world grows from the centre at the same time", () => {
+    const mid = createFrame(at(0.61), CREATE_SIZE);
+    expect(mid.open.dock).toBeGreaterThan(0.2);
+    expect(mid.open.dock).toBeLessThan(0.8);
+    expect(mid.open.grow).toBeGreaterThan(0.2);
+    expect(mid.layers[0]).toBe(1);
+    expect(mid.open.term.w).toBeLessThan(720);
+    expect(mid.open.term.w).toBeGreaterThan(269);
+    const docked = createFrame(at(0.75), CREATE_SIZE);
+    // 終點與側邊窄條的 CSS 一致：left clamp(14, 2.2%, 32)、top 82、bottom 84、寬 clamp(250, 21%, 292)
+    const side = { x: 28.16, y: 82, w: 268.8, h: 800 - 166, font: 1 };
+    for (const k of Object.keys(side) as (keyof typeof side)[]) expect(docked.open.term[k], k).toBeCloseTo(side[k], 9);
+    expect(docked.open.enterKey).toBe(false);
+  });
+
+  it("answers with the AI line only after the terminal has moved aside, then blooms the terrain and the world name", () => {
+    expect(createFrame(at(0.66), CREATE_SIZE).lines[1].shown).toBe(false);
+    expect(createFrame(at(0.7), CREATE_SIZE).lines[1].shown).toBe(true);
+    expect(createFrame(at(0.79), CREATE_SIZE).layers[1]).toBe(0);
+    expect(createFrame(at(0.9), CREATE_SIZE).layers[1]).toBeGreaterThan(0);
+    expect(createFrame(at(0.77), CREATE_SIZE).title).toBe(0);
+    expect(createFrame(at(0.98), CREATE_SIZE).title).toBeCloseTo(1, 9);
+  });
+
+  it("on phones opens a little above centre and docks as a bottom HUD no taller than 14% of the screen", () => {
+    expect(termBox(0, 390, 800)).toEqual({ x: 16, y: (800 - 300) / 2 - 32, w: 358, h: 300, font: 1.3 });
+    const hud = termBox(1, 390, 800);
+    expect(hud).toMatchObject({ x: 10, w: 370, font: 1 });
+    expect(hud.h).toBeLessThanOrEqual(800 * 0.14);
+    expect(hud.y + hud.h).toBe(790);
+  });
+
+  it("reduced motion starts on the end state: terminal aside, world whole", () => {
+    const f = createFrame(STILL.create, CREATE_SIZE, [], true);
+    expect(f.open).toMatchObject({ dock: 1, grow: 1, flash: 0, enterKey: false });
   });
 });
