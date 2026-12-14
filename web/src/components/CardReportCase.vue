@@ -15,7 +15,7 @@ import { REPORT_QUEUE_API, reportErrorKey, type ReportDetail } from "@/lib/card-
 import type { CardReportResult } from "../../../shared/card-reports";
 
 const props = defineProps<{ cardId: string; groupId?: string; loadingAction?: boolean; actionState?: unknown; reset?:number }>();
-const emit=defineEmits<{busy:[value:boolean];verified:[value:boolean];discard:[];taken:[]}>();
+const emit=defineEmits<{busy:[value:boolean];verified:[value:boolean];discard:[key:string];taken:[]}>();
 const route = useRoute();
 const router = useRouter();
 const session = useSession();
@@ -44,7 +44,7 @@ function restoreForm() {
 function discard() {
   drafts.value.put(draftKey.value);
   restoreForm();
-  emit("discard");
+  emit("discard",draftKey.value);
 }
 watch(()=>props.reset,restoreForm);
 watch([internal,message,outcome],()=>{
@@ -54,7 +54,7 @@ watch([internal,message,outcome],()=>{
     {reason,internal:internal.value,message:message.value,outcome:outcome.value}:undefined);
 },{flush:"sync"});
 watch(busy,value=>emit("busy",value),{flush:"sync"});
-const readonly = computed(() => !!detail.value && (!!detail.value.closedAt || (detail.value.assigned && !detail.value.mine)));
+const readonly = computed(() => !!detail.value && (!!detail.value.closedAt || detail.value.formerHandler || (detail.value.assigned && !detail.value.mine)));
 const returnTo = computed(() => ({
   path: lp("/review/card-reports"),
   query: { q:route.query.reportQ, tab: route.query.reportTab, reason: route.query.reportReason, sort: route.query.reportSort, offset: route.query.reportOffset },

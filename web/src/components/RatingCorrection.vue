@@ -26,7 +26,7 @@ const props = defineProps<{
   disabled?: boolean;
   review?: { id: string; generation: string; hasPublishedVersion: boolean; reload: () => Promise<unknown> };
 }>();
-const emit = defineEmits<{ busy: [value: boolean]; updated: [fresh: CardHistory]; again: []; reasonFocus: [focused: boolean] }>();
+const emit = defineEmits<{ busy: [value: boolean]; saved: []; updated: [fresh: CardHistory]; again: []; reasonFocus: [focused: boolean] }>();
 const { t, locale } = useI18n();
 
 const REASON_MAX = 500;
@@ -120,6 +120,7 @@ async function send(to: Rating, from: Rating | null, floorFrom: Rating | null, t
       floorFrom: before.floor === undefined ? floorFrom : isRating(before.floor) ? before.floor : null,
     };
     operation = crypto.randomUUID();
+    emit("saved");
     await refresh(access).catch(() => {});
     await nextTick();
     if (alive) doneElement.value?.focus();

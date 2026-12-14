@@ -294,6 +294,10 @@ it("separates overdue groups and fences explicit takeovers by revision and previ
   expect(await read("/" + group.id)).toMatchObject({ mine: false, canTakeOver: false });
   expect((await claim("reviewer", revision + 1)).status).toBe(409);
   expect((await request(path + "/close", "reviewer", { operationId: crypto.randomUUID(), revision, result: "dismissed", note: "late" })).status).toBe(409);
+  expect((await claim("reviewer2", revision)).status).toBe(409);
+  await env.DB.prepare("UPDATE reviewers SET revoked_at=? WHERE member_id=(SELECT assigned_to FROM card_report_groups)").bind(Date.now()).run();
+  expect((await claim("reviewer")).status).toBe(409);
+  expect(await read("/"+group.id)).toMatchObject({formerHandler:true});
   expect(await env.DB.prepare("SELECT count(*) AS n FROM audit_log WHERE action='reclaimed'").first()).toEqual({ n: 1 });
   expect(await (await request("/metrics")).text()).toContain('hearthroom_card_report_requests_total{operation="takeover",outcome="success"} 1');
 });
@@ -304,6 +308,8 @@ it("does not reveal restricted names through search or public content in staff d
   const { items: [group] } = await (await request(root, "reviewer")).json() as any;
   const detail = await (await request(root + "/" + group.id, "reviewer")).json() as any;
   expect(Object.keys(detail.content).sort()).toEqual(["names", "summaries", "tags", "welcome"]);
+  await env.DB.prepare("UPDATE cards SET public_blocked=1 WHERE id=?").bind(cardId).run();
+  expect(await (await request(root + "/" + group.id, "reviewer")).json()).toMatchObject({content:null});
   await env.DB.prepare("UPDATE card_report_groups SET restricted=1,names=?").bind(JSON.stringify({en:"Hidden"})).run();
   expect(await (await request(root + "?q=Hidden", "reviewer")).json()).toMatchObject({items:[]});
   expect(await (await request(root + "?q=" + cardId, "reviewer")).json()).toMatchObject({items:[{restricted:true, names:{}, artwork:""}]});

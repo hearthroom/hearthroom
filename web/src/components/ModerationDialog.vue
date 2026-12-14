@@ -11,7 +11,7 @@ function close() { if (!props.busy) emit("close"); }
 function keyboard(event:KeyboardEvent) {
   if (event.defaultPrevented) return;
   if (event.key==="Escape") { event.preventDefault();close(); }
-  wrapTab(event,box.value ?? null,"button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),summary,a[href],[tabindex='0']");
+  wrapTab(event,box.value ?? null,":is(button,input,textarea,select,summary,a[href],[tabindex='0']):not(:disabled):not(details:not([open]) > :not(summary),details:not([open]) > :not(summary) *)");
 }
 onMounted(()=>{ document.body.classList.add("moderation-open"); closeButton.value?.focus(); });
 onBeforeUnmount(()=>document.body.classList.remove("moderation-open"));

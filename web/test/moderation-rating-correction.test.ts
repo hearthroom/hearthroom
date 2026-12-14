@@ -102,6 +102,7 @@ it('confirms with the card, change, reason and effects, posts once with an opera
  expect($('[data-rating-done]')!.textContent).toContain('分級下限已鎖在限制級');
  expect($('[data-rating-done]')!.textContent).toContain('已上架作品的作者會收到包含理由的站內通知');
  // 選取沒被清掉，卡片詳情換成新的（歷程有這次更正，分級名稱可讀）
+ expect($('.tile-draft')).toBeNull();
  expect($('.work-detail h2')?.textContent).toBe('Sample card');
  expect($('.work-timeline')?.textContent).toContain('更正分級');
  expect($('.work-timeline')?.textContent).toContain('輔15級 → 限制級');

@@ -2,7 +2,9 @@ import { staffSearch } from "./moderation-search";
 import { CARD_REPORT_REASONS, type CardReportReason } from "../shared/card-reports";
 import { allowsCoverControls } from "../shared/tag-catalog";
 import { cardAuthorMemberSql } from "./members";
-import { HttpError } from "./types";
+import { HttpError, type Env } from "./types";
+import { getCard } from "./cards";
+import { currentCardAccess } from "./work-read";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -122,6 +124,7 @@ function groupSummary(g: Group, actorId: string, current?: Presentation, allowAd
   return {
     id: g.id, cardId: g.card_id, names: display ? nameOf(g.names) : {}, artwork, count: g.count, restricted: !display,
     createdAt: g.created_at, dueAt: g.due_at, priority: Boolean(g.priority), revision: g.revision,
+    formerHandler: !!g.previous && g.assigned_to !== actorId,
     canTakeOver: display && assigned && !g.closed_at && g.assigned_to !== actorId && g.due_at <= now && !g.previous,
     claimedAt: g.claimed_at, closedAt: g.closed_at, result: g.result, disposition: g.disposition,
     assignee: assigned ? g.assignee ?? null : null, assigned, mine: assigned && g.assigned_to === actorId,
@@ -187,7 +190,7 @@ export async function cardReportStats(db: D1Database, actorId: string, now: numb
   return { ...open, ...recent, ...closed };
 }
 
-export async function cardReportDetail(db: D1Database, actorId: string, key: { groupId: string } | { cardId: number }, allowAdult: boolean, offset = 0) {
+export async function cardReportDetail(db: D1Database, actorId: string, key: { groupId: string } | { cardId: number }, allowAdult: boolean, offset = 0, env?: Env) {
   const groupId = "groupId" in key ? key.groupId : key.cardId;
   const target = "groupId" in key ? "g.id=?" : "g.card_id=? AND g.closed_at IS NULL";
   const scope = `SELECT g.id FROM card_report_groups g WHERE ${target} AND ${reportReviewerMayRead} AND ${ageGate}`;
@@ -202,15 +205,28 @@ export async function cardReportDetail(db: D1Database, actorId: string, key: { g
     db.prepare(`SELECT action,created_at AS at FROM audit_log
       WHERE subject_kind='card_report' AND subject_id=(${scope}) AND action<>'received' ORDER BY created_at LIMIT 100`).bind(...visibility),
     // Project only the approved public fields, in the same age-gated snapshot as the reports.
-    db.prepare(`SELECT c.names,c.summaries,c.tags,json_extract(v.public_role,'$.welcome') AS welcome
+    db.prepare(`SELECT c.names,c.summaries,c.tags,c.approved_version_id,c.reviewed_hash,json_extract(v.public_role,'$.welcome') AS welcome
       FROM card_report_groups g JOIN cards c ON c.id=g.card_id
       LEFT JOIN hosting_versions v ON v.version_id=c.approved_version_id
-      WHERE g.id=(${scope}) AND c.status='approved'`).bind(...visibility),
+      WHERE g.id=(${scope}) AND c.status='approved' AND c.public_blocked=0`).bind(...visibility),
   ]);
   const group = groups.results[0] as unknown as Group | undefined;
   if (!group) return null;
   if (!allowAdult && restrictions.results[0]?.restricted) throw new HttpError(403, "age_verification_required");
-  const card = published.results[0];
+  // Approval can outlive a Provider privacy change. Withhold the preview on
+  // version drift or unavailable policy, without hiding the original report.
+  let card: Record<string, unknown> | undefined = published.results[0];
+  if (env && card) {
+    try {
+      const current = await getCard(db, String(group.card_id));
+      if (!current || current.approved_version_id !== card.approved_version_id || current.reviewed_hash !== card.reviewed_hash
+        || current.status !== "approved" || (current.rating === "R" && !allowAdult)) card = undefined;
+      else {
+        const access = await currentCardAccess(env, current, "detail");
+        if (!access.reachable || access.access !== "public") card = undefined;
+      }
+    } catch { card = undefined; }
+  } else card = undefined;
   return {
     content: card ? { names: nameOf(String(card.names)), summaries: nameOf(String(card.summaries)),
       tags: JSON.parse(String(card.tags)) as string[], welcome: typeof card.welcome === "string" ? card.welcome : "" } : null,
@@ -220,20 +236,26 @@ export async function cardReportDetail(db: D1Database, actorId: string, key: { g
   };
 }
 
-export async function claimCardReports(db: D1Database, groupId: string, actorId: string, operationId: string, now: number, allowAdult: boolean, revision?: number) {
+export async function claimCardReports(db: D1Database, groupId: string, actorId: string, operationId: string, now: number, allowAdult: boolean, revision?: number, env?: Env) {
   const auditId = crypto.randomUUID();
-  await db.batch([
+  const assignment = revision === undefined ? `NOT (${activeAssignment})`
+    : `g.revision=? AND g.due_at<=? AND g.assigned_to<>? AND ${activeAssignment}`;
+  const [, changed] = await db.batch([
     db.prepare(`INSERT INTO audit_log(id,subject_kind,subject_id,actor_member_id,actor_kind,action,operation_id,created_at,before_json,after_json)
       SELECT ?,'card_report',g.id,?,'human',IIF(g.assigned_to IS NULL,'claimed','reclaimed'),?,?,json_object('assignedTo',g.assigned_to),json_object('assignedTo',?)
       FROM card_report_groups g WHERE g.id=? AND g.closed_at IS NULL AND ${reportReviewerMayRead} AND ${ageGate}
-        AND (NOT (${activeAssignment}) OR (g.revision=? AND g.due_at<=? AND g.assigned_to<>? AND NOT ${previousHandler}))
-      ON CONFLICT(actor_member_id,operation_id) DO NOTHING`).bind(auditId, actorId, operationId, now, actorId, groupId, actorId, Number(allowAdult), revision ?? null, now, actorId, actorId),
+        AND NOT ${previousHandler} AND ${assignment}
+      ON CONFLICT(actor_member_id,operation_id) DO NOTHING`).bind(auditId, actorId, operationId, now, actorId, groupId, actorId, Number(allowAdult), actorId, ...(revision === undefined ? [] : [revision, now, actorId])),
     db.prepare(`UPDATE card_report_groups SET assigned_to=?,claimed_at=?,revision=revision+1 WHERE id=? AND EXISTS(SELECT 1 FROM audit_log WHERE id=?)`)
       .bind(actorId, now, groupId, auditId),
   ]);
-  const group = await cardReportDetail(db, actorId, { groupId }, allowAdult);
+  const group = await cardReportDetail(db, actorId, { groupId }, allowAdult, 0, env);
   if (!group) throw new HttpError(404, "card_report_not_found");
-  if (!group.mine || group.closedAt) throw new HttpError(409, "card_report_claim_conflict");
+  if (!group.mine || group.closedAt || (!changed.meta.changes && !await db.prepare(
+    `SELECT 1 FROM audit_log WHERE actor_member_id=? AND operation_id=? AND subject_kind='card_report'
+      AND subject_id=? AND action IN ('claimed','reclaimed')`).bind(actorId,operationId,groupId).first())) {
+    throw new HttpError(409, "card_report_claim_conflict");
+  }
   return group;
 }
 

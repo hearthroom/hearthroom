@@ -111,7 +111,7 @@ async function open(group: ReportGroup) {
   claiming.value = group.id;
   error.value = "";
   try {
-    if (!group.assigned && !group.closedAt && !group.restricted) {
+    if (!group.formerHandler && !group.assigned && !group.closedAt && !group.restricted) {
       await communityRequest(REPORT_QUEUE_API + `/${group.id}/claim`, await token(), "POST", { operationId: crypto.randomUUID() });
     }
     if(run!==generation)return;
@@ -203,8 +203,8 @@ async function download() {
         <span v-if="group.reasons.length>2" class="chip">+{{group.reasons.length-2}}</span>
         <template #footer>
           <span class="report-line subtle">{{t(group.assigned?'cardReports.reportersAssigned':'cardReports.reportersUnassigned',{count:group.players,name:group.assignee||'—'},group.players)}}</span>
-          <strong class="report-line" :class="{'can-act':!group.closedAt&&!group.restricted&&(!group.assigned||group.mine||group.canTakeOver)}">
-            {{t(group.closedAt?'cardReports.viewClosed':group.canTakeOver?'cardReports.takeover':group.mine?'cardReports.continue':group.assigned||group.restricted?'cardReports.view':'cardReports.claim')}}
+          <strong class="report-line" :class="{'can-act':!group.closedAt&&!group.restricted&&!group.formerHandler&&(!group.assigned||group.mine||group.canTakeOver)}">
+            {{t(group.closedAt?'cardReports.viewClosed':group.canTakeOver?'cardReports.takeover':group.mine?'cardReports.continue':group.formerHandler||group.assigned||group.restricted?'cardReports.view':'cardReports.claim')}}
           </strong>
         </template>
       </ModerationTile>
@@ -235,14 +235,14 @@ async function download() {
 </template>
 
 <style scoped>
-.report-queue, .report-queue__body, .report-queue__empty, .report-queue__export { display: grid; gap: var(--s-3); }
+.report-queue, .report-queue__empty, .report-queue__export { display: grid; gap: var(--s-3); }
 .report-queue__toolbar, .report-queue__filters { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2); }
 .report-queue__toolbar { justify-content: space-between; }
 .report-queue__stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: var(--s-3); padding: var(--s-4); margin: 0; }
 .report-queue__stats dt { color: var(--text-2); font-size: .875rem; }
 .report-queue__stats dd { margin: 0; font-weight: 700; }
 .report-queue__sort { display: flex; align-items: center; gap: var(--s-2); }
-.report-queue__empty, .report-queue__row { padding: var(--s-4); }
+.report-queue__empty { padding: var(--s-4); }
 .report-queue__empty { justify-items: start; }
 .report-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(232px,1fr));gap:var(--s-2);}
 .report-grid .ghost {height:156px;}
@@ -257,6 +257,15 @@ async function download() {
 [aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-text); }
 @media (max-width: 760px) {
   .report-grid { grid-template-columns:minmax(0,1fr); }
+  .report-queue__stats {grid-template-columns:repeat(3,minmax(0,1fr));padding:var(--s-2);gap:var(--s-2);overflow-wrap:anywhere;}
+  .report-queue__stats dt {font-size:12px;}
+  .report-queue__filters {flex-wrap:nowrap;overflow-x:auto;max-width:100%;padding-block:var(--s-1);}
+  .report-queue__filters .btn {flex:none;}
+  .report-queue__toolbar .seg {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));border-radius:var(--r-lg);width:100%;}
+  .report-queue__toolbar .seg .btn {padding-inline:var(--s-2);font-size:13px;overflow-wrap:anywhere;}
+  .report-queue__sort {font-size:13px;white-space:nowrap;max-width:100%;}
+  .report-queue__sort select {min-width:0;min-height:var(--h-lg);}
+  .report-queue p {margin:0;}
   .report-queue__toolbar .btn { min-height: var(--h-lg); height: auto; white-space: normal; }
 }
 </style>
