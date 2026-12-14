@@ -1,7 +1,7 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { bearer, makeMember, restoreUpstream, whoAmI } from "./helpers";
+import { bearer, makeMember, makeReviewer, restoreUpstream, whoAmI } from "./helpers";
 
 afterEach(() => { vi.restoreAllMocks(); restoreUpstream(); });
 
@@ -9,6 +9,8 @@ it("protects source membership and resolves component previews from the same pub
   const alice = 4851, bob = 4852;
   await makeMember(alice);
   const bobId = await makeMember(bob);
+  const reviewer = 4853;
+  await makeReviewer(reviewer);
   const commit = "a".repeat(40);
   let tagHead = commit;
   const en = { "zh-Hant": "組件", en: "Tools" };
@@ -64,6 +66,8 @@ it("protects source membership and resolves component previews from the same pub
   expect((await api("/v1/component-reports", alice, "POST", { ...report, reason: "license" })).status).toBe(400);
   expect((await api("/v1/component-reports", alice, "POST", report)).status).toBe(201);
   expect((await api("/v1/component-reports", alice, "POST", report)).status).toBe(200);
+  expect((await api("/v1/review/component-reports", bob)).status).toBe(403);
+  expect(await (await api("/v1/review/component-reports", reviewer)).json()).toMatchObject({ items: [report] });
   tagHead = "b".repeat(40);
   expect(await (await api(install, alice)).json()).toEqual({ error: "tag_commit_mismatch" });
 
@@ -81,4 +85,11 @@ it("protects source membership and resolves component previews from the same pub
   expect(await (await api(detail, alice)).json()).toEqual({ error: "source_blocked" });
   expect(github).toHaveBeenCalledTimes(beforeBlock);
   expect(await (await api(list, alice)).json()).toMatchObject({ items: [{ name: "demo-tools", status: "blocked" }] });
+  const minute = Math.floor(Date.now() / 60_000);
+  await env.DB.prepare(`INSERT INTO game_action_limits(operation,subject,bucket,count) VALUES('git_fetch','site',?,60)
+    ON CONFLICT(operation,subject) DO UPDATE SET bucket=excluded.bucket,count=60`).bind(minute).run();
+  const limited = await api(list + "/fixtures/new-source", alice);
+  expect(limited.status).toBe(503);
+  expect(await limited.json()).toEqual({ error: "github_rate_limited" });
+  expect(github).toHaveBeenCalledTimes(beforeBlock);
 });

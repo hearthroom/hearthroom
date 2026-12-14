@@ -152,8 +152,10 @@ export async function listCardRowsByIds(db:D1Database,ids:string[],source?:ListO
  const window=source?.since!==undefined&&(source.dailyRankExtension||source.rankOutageExposure?.length)
   ? boardWindowCondition(source.since,source.boardWindow,source.dailyRankExtension,source.nov19OutageExposure,source.nov20OutageReexposure,source.nov20PartialReexposureElapsed,source.rankOutageExposure) : null;
  const gameTags = source?.gameTags?.length ? source.gameTags : null;
- return (await db.prepare(`SELECT ${LIST_CARD_COLUMNS} FROM cards c WHERE c.id IN(SELECT value FROM json_each(?))${window?` AND ${window.sql}`:''}${source?.gameOnly?" AND c.is_game=1":""}${gameTags?` AND ${GAME_TAGS_MATCH}`:""}`)
-  .bind(JSON.stringify(ids),...(window?.binds??[]),...(gameTags ? [JSON.stringify(gameTags), source?.allowNsfw ? 1 : 0] : [])).all<CardRow>()).results;
+ const from = source?.gameOnly ? "json_each(?) wanted CROSS JOIN cards c ON c.id=wanted.value WHERE c.is_game=1"
+   : "cards c WHERE c.id IN(SELECT value FROM json_each(?))";
+ return (await db.prepare(`SELECT ${LIST_CARD_COLUMNS} FROM ${from}${window?` AND ${window.sql}`:''}${gameTags?` AND ${GAME_TAGS_MATCH}`:""}`)
+  .bind(JSON.stringify(source?.gameOnly ? [...new Set(ids)] : ids),...(window?.binds??[]),...(gameTags ? [JSON.stringify(gameTags), source?.allowNsfw ? 1 : 0] : [])).all<CardRow>()).results;
 }
 
 /** Decorate only displayed rows. Never reload card content after its access proof. */

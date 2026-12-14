@@ -9,7 +9,6 @@ const DATA_LIMIT = 512 * 1024;
 const README_LIMIT = 64 * 1024;
 const CACHE_SECONDS = 600;
 const GITHUB_API = "https://api.github.com";
-const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
 const licenses = new Set<string>(spdxIds);
 
 class GitHubFileError extends Error {
@@ -20,14 +19,13 @@ function readJson(text: string): unknown {
   try { return JSON.parse(text); } catch { throw new GitHubFileError("invalid"); }
 }
 
-async function requestGitHub(env: Env, url: string, limit: number, options: { authorization?: string } = {}) {
+async function requestGitHub(env: Env, url: string, limit: number) {
   const minute = Math.floor(Date.now() / 60_000);
-  if (!await useGameRateLimit(env.DB, "git_fetch", "site", minute, 60)) throw new HttpError(429, "rate_limited");
+  if (!await useGameRateLimit(env.DB, "git_fetch", "site", minute, 60)) throw new HttpError(503, "github_rate_limited");
   let response: Response;
   try {
     response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(8000), headers: {
       "User-Agent": "Hearthroom component source", "Accept-Encoding": "identity",
-      ...(options.authorization ? { Authorization: `Bearer ${options.authorization}` } : {}),
     } });
   } catch { throw new HttpError(503, "source_unreachable"); }
   if (!response.ok || !response.body || Number(response.headers.get("Content-Length")) > limit) {
@@ -82,7 +80,7 @@ async function fromGit<T>(input: Promise<string>, parse: (raw: string) => T, mis
   }
 }
 
-async function defaultSourceCommit(env: Env, repository: GameRepository) {
+export async function defaultSourceCommit(env: Env, repository: GameRepository) {
   const info = await fromGit(requestGitHub(env, gitApi(repository), DATA_LIMIT), readJson, "source_missing", "not_a_source") as
     { private?: unknown; default_branch?: unknown } | null;
   if (info?.private !== false || typeof info.default_branch !== "string" || !info.default_branch.length) throw new HttpError(404, "source_missing");
@@ -114,7 +112,7 @@ function cachedKey(requestURL: string, repository: GameRepository, file: string)
   return new Request(new URL(`/__game_component_snapshot_v1/${repository.owner}/${repository.repo}/${file}`, requestURL));
 }
 
-export async function readDefaultSource(env: Env, repository: GameRepository, requestURL: string) {
+export async function readDefaultSource(env: Env, repository: GameRepository, requestURL: string, ctx: Pick<ExecutionContext,"waitUntil">) {
   await assertSourceNotBlocked(env.DB, repository);
   const key = cachedKey(requestURL, repository, "index");
   const cached = await caches.default.match(key).catch(() => undefined);
@@ -124,45 +122,54 @@ export async function readDefaultSource(env: Env, repository: GameRepository, re
     return { snapshot, hit: true };
   }
   let pending = pendingSources.get(key.url);
+  const shared = !!pending;
   if (!pending) {
-    pending = defaultSourceCommit(env, repository)
-      .then(commit => loadSourceSnapshot(env, repository, commit))
-      .then(async snapshot => {
-        await caches.default.put(key, Response.json(snapshot, { headers: { "Cache-Control": `max-age=${CACHE_SECONDS}` } })).catch(() => {});
-        return snapshot;
-      }).finally(() => pendingSources.delete(key.url));
+    // The producer keeps its Worker I/O context. Other requests wait on a native settlement gate.
+    const gate = Promise.withResolvers<SourceSnapshot>();
+    pending = gate.promise;
     pendingSources.set(key.url, pending);
+    ctx.waitUntil((async () => {
+      try {
+        const snapshot = await loadSourceSnapshot(env, repository, await defaultSourceCommit(env, repository));
+        await caches.default.put(key, Response.json(snapshot, { headers: { "Cache-Control": `max-age=${CACHE_SECONDS}` } })).catch(() => {});
+        gate.resolve(snapshot);
+      } catch (error) { gate.reject(error); }
+      finally { pendingSources.delete(key.url); }
+    })());
   }
   const snapshot = await pending;
   await assertSourceNotBlocked(env.DB, repository, snapshot.commit);
-  return { snapshot, hit: false };
+  return { snapshot, hit: shared };
 }
 
-async function pinnedFile(env: Env, repository: GameRepository, commit: string, path: string, limit: number, requestURL: string, auth?: string) {
+async function pinnedFile(env: Env, repository: GameRepository, commit: string, path: string, limit: number, requestURL: string) {
   const pathKey = encodeGitPath(path.split("/"));
   if (!pathKey) throw new GitHubFileError("invalid");
   const key = cachedKey(requestURL, repository, `${commit}/${pathKey}`);
-  if (!auth) {
-    const cached = await caches.default.match(key).catch(() => undefined);
-    if (cached) return cached.text();
+  const cached = await caches.default.match(key).catch(() => undefined);
+  if (cached) {
+    const absent = cached.headers.get("X-Game-File-State");
+    if (absent === "missing" || absent === "too_large" || absent === "invalid") throw new GitHubFileError(absent);
+    return cached.text();
   }
-  const content = auth
-    ? await requestGitHub(env, `${gitApi(repository)}/contents/${pathKey}?ref=${commit}`, limit * 2, { authorization: auth })
-    : await requestGitHub(env, rawURL(repository, commit, path), limit);
-  if (auth) {
-    const data = readJson(content) as { encoding?: string; content?: string; size?: number } | null;
-    if (data?.encoding !== "base64" || typeof data.content !== "string" || typeof data.size !== "number") throw new GitHubFileError("invalid");
-    if (data.size > limit) throw new GitHubFileError("too_large");
-    return decoder.decode(Uint8Array.from(atob(data.content.replace(/\s/g, "")), char => char.charCodeAt(0)));
+  const headers = new Headers({ "Cache-Control": `max-age=${CACHE_SECONDS}` });
+  try {
+    const content = await requestGitHub(env, rawURL(repository, commit, path), limit);
+    await caches.default.put(key, new Response(content, { headers })).catch(() => {});
+    return content;
+  } catch (error) {
+    if (error instanceof GitHubFileError) {
+      headers.set("X-Game-File-State", error.kind);
+      await caches.default.put(key, new Response(null, { headers })).catch(() => {});
+    }
+    throw error;
   }
-  await caches.default.put(key, new Response(content, { headers: { "Cache-Control": `max-age=${CACHE_SECONDS}` } })).catch(() => {});
-  return content;
 }
 
-export async function readSourceReadme(env: Env, repository: GameRepository, commit: string, requestURL: string, lang: string, directory = "", auth?: string) {
+export async function readSourceReadme(env: Env, repository: GameRepository, commit: string, requestURL: string, lang: string, directory = "") {
   const prefix = directory ? `${directory}/` : "";
-  for (const file of [`README.${lang}.md`, "README.md"]) {
-    try { return await pinnedFile(env, repository, commit, prefix + file, README_LIMIT, requestURL, auth); }
+  for (const file of lang === "default" ? ["README.md"] : [`README.${lang}.md`, "README.md"]) {
+    try { return await pinnedFile(env, repository, commit, prefix + file, README_LIMIT, requestURL); }
     catch (error) {
       if (!(error instanceof GitHubFileError)) throw error;
       if (error.kind !== "missing") return null;

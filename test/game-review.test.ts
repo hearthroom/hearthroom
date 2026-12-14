@@ -35,12 +35,13 @@ it("keeps game review separate from card approval, rejects stale game verdicts, 
   rolesOnMainSite({ roleId: "game-review", authorNumId: 4701 });
   reviewUpstream(() => ({ gameHowToPlay: "Choose an action." }));
   const ordinary = upstream.fetchRole;
+  const promoImages = ["https://media.example/game/first.webp", "https://media.example/game/second.png"];
   let eligible = true;
   let publicEligibility: boolean | undefined;
   upstream.fetchRole = async (...args) => {
     const stored = frozenFixtureRoles.get(args[1]);
     if (stored) return { ...stored, gameEligible: publicEligibility };
-    return { ...await ordinary(...args), gameProjection: { eligible, engine: "phaser", components: [] } };
+    return { ...await ordinary(...args), gameProjection: { eligible, engine: "phaser", components: [], promoImages } };
   };
   const call = (path: string, name: string, payload?: unknown) => SELF.fetch("https://c.test" + path, {
     method: payload === undefined ? "GET" : "POST",
@@ -81,8 +82,8 @@ it("keeps game review separate from card approval, rejects stale game verdicts, 
   expect((await pending())[0]?.howToPlay).toBeUndefined();
   expect((await verdict(initial, "confirm")).status).toBe(409);
   const firstClaim = await claim(initial.reviewId);
-  expect((await (await call("/v1/review/games/"+initial.cardId,"reviewer")).json<{items:{howToPlay:string}[]}>()).items[0]?.howToPlay)
-    .toBe("Choose an action.");
+  expect((await (await call("/v1/review/games/"+initial.cardId,"reviewer")).json<{items:{howToPlay:string}[]}>()).items[0])
+    .toMatchObject({ howToPlay: "Choose an action.", promoImages });
   expect(await gameMarker()).toEqual({ is_game: 0, game_engine: null });
   expect((await verdict(initial!, "confirm")).status).toBe(200);
   expect(await gameMarker()).toEqual({ is_game: 0, game_engine: null });

@@ -6,7 +6,7 @@ import { githubCommit, githubRepository, githubSource } from "./game-github";
 import { useGameRateLimit } from "./game-rate-limit";
 import { assertSourceNotBlocked, loadSourceSnapshot, localizeSource, readDefaultSource, readSourceComponent,
   readSourceReadme, resolveSourceRef, sourceLocale, type GameRepository, type SourceSnapshot } from "./game-source-github";
-import { requireMember, viewerAllowsNsfw } from "./members";
+import { requireMember, requireReviewer, viewerAllowsNsfw } from "./members";
 import { HttpError, type Env } from "./types";
 
 export const gameSourceRoutes = new Hono<{ Bindings: Env }>();
@@ -88,7 +88,7 @@ gameSourceRoutes.post(ROOT, bodyLimit({ maxSize: 2048 }), async c => {
     const existing = await sourceMembership(db, member.id, repository);
     if (existing) return c.json({ item: sourceRow(existing, lang) }, 200);
     if (!await useGameRateLimit(db, "source_add", member.id, Math.floor(now / HOUR), 10)) throw new HttpError(429, "rate_limited");
-    const { snapshot } = await readDefaultSource(c.env, repository, c.req.url).catch(error => {
+    const { snapshot } = await readDefaultSource(c.env, repository, c.req.url, c.executionCtx).catch(error => {
       if (error instanceof HttpError) {
         if (error.message === "not_a_source") throw new HttpError(422, "not_a_source");
         if (error.message === "source_missing" || error.message === "source_unreachable") throw new HttpError(422, "source_unreachable");
@@ -138,19 +138,21 @@ async function usePreview(db: D1Database, memberId: string, repository: GameRepo
     .bind(memberId, hour, repository.owner, repository.repo).first()) throw new HttpError(429, "preview_limit");
 }
 
-async function previewSource(env: Env, repository: GameRepository, requestURL: string, memberId: string, added: boolean) {
+async function previewSource(env: Env, repository: GameRepository, requestURL: string, memberId: string, membership: SourceRow | null, ctx: Pick<ExecutionContext,"waitUntil">) {
   try {
-    if (!added) await usePreview(env.DB, memberId, repository, Date.now());
-    const { snapshot, hit } = await readDefaultSource(env, repository, requestURL);
+    await assertSourceNotBlocked(env.DB, repository);
+    if (!membership) await usePreview(env.DB, memberId, repository, Date.now());
+    const { snapshot, hit } = await readDefaultSource(env, repository, requestURL, ctx);
     sourceMetric(env, "game_source_fetch", "snapshot", hit ? "hit" : "ok");
-    if (!added) sourceMetric(env, "game_source_preview", "read", hit ? "hit" : "ok");
+    if (!membership) sourceMetric(env, "game_source_preview", "read", hit ? "hit" : "ok");
     if (reserved.has(snapshot.source.name)) throw new HttpError(404, "source_missing");
+    if (membership && snapshot.source.name !== membership.name) throw new HttpError(409, "source_changed");
     return snapshot;
   } catch (error) {
     const outcome = error instanceof HttpError ? ({ preview_limit: "account_limit", source_blocked: "blocked", not_a_source: "invalid",
       rate_limited: "rate_limited", github_rate_limited: "rate_limited" } as Record<string, string>)[error.message] : undefined;
     sourceMetric(env, "game_source_fetch", "snapshot", outcome ?? "unreachable");
-    if (!added) sourceMetric(env, "game_source_preview", "read", outcome ?? "unreachable");
+    if (!membership) sourceMetric(env, "game_source_preview", "read", outcome ?? "unreachable");
     throw error;
   }
 }
@@ -168,24 +170,25 @@ function visibleReadme(readme: string | null, adult: boolean) {
 gameSourceRoutes.get(SOURCE, async c => {
   const member = await requireMember(c);
   const repository = pathRepository(c.req.param("owner"), c.req.param("repo"));
-  const added = !!await sourceMembership(c.env.DB, member.id, repository);
-  const snapshot = await previewSource(c.env, repository, c.req.url, member.id, added);
+  const membership = await sourceMembership(c.env.DB, member.id, repository);
+  const snapshot = await previewSource(c.env, repository, c.req.url, member.id, membership, c.executionCtx);
   const lang = sourceLocale(c.req.query("lang"));
   const adult = await viewerAllowsNsfw(c, { card: true });
   const readme = await readSourceReadme(c.env, repository, snapshot.commit, c.req.url, lang);
   await assertSourceNotBlocked(c.env.DB, repository, snapshot.commit);
   return c.json({ ...repository, name: snapshot.source.name, title: localizeSource(snapshot.source.title, lang),
-    contact: snapshot.source.contact, commit: snapshot.commit, added, readme: visibleReadme(readme, adult),
+    contact: snapshot.source.contact, commit: snapshot.commit, added: !!membership, readme: visibleReadme(readme, adult),
     components: snapshot.index.filter(item => adult || item.rating !== "R").map(item => translatedEntry(item, lang)) });
 });
 
 gameSourceRoutes.get(`${SOURCE}/components`, async c => {
   const member = await requireMember(c);
   const repository = pathRepository(c.req.param("owner"), c.req.param("repo"));
-  if (!await sourceMembership(c.env.DB, member.id, repository)) throw new HttpError(403, "source_not_added");
+  const membership = await sourceMembership(c.env.DB, member.id, repository);
+  if (!membership) throw new HttpError(403, "source_not_added");
   const { kind, engine } = c.req.query();
   if ((kind && !isComponentKind(kind)) || (engine && !isGameEngine(engine))) throw new HttpError(400, "invalid_arguments");
-  const snapshot = await previewSource(c.env, repository, c.req.url, member.id, true);
+  const snapshot = await previewSource(c.env, repository, c.req.url, member.id, membership, c.executionCtx);
   const lang = sourceLocale(c.req.query("lang"));
   const adult = await viewerAllowsNsfw(c, { card: true });
   return c.json({ items: snapshot.index.filter(item => (adult || item.rating !== "R") && (!kind || kind === item.kind) && (!engine || engine === item.engine))
@@ -204,6 +207,14 @@ function installRequest(url: string) {
   return { version, commit };
 }
 
+function normalizeInstallError(error: unknown): never {
+  if (error instanceof HttpError) {
+    if (error.message === "not_a_source" || error.message === "not_found") throw new HttpError(404, "not_found");
+    if (error.message === "source_unreachable") throw new HttpError(503, "source_unavailable");
+  }
+  throw error;
+}
+
 gameSourceRoutes.get(`${SOURCE}/components/:name`, async c => {
   const member = await requireMember(c);
   const repository = pathRepository(c.req.param("owner"), c.req.param("repo"));
@@ -220,21 +231,20 @@ gameSourceRoutes.get(`${SOURCE}/components/:name`, async c => {
       if (resolved !== install.commit) throw new HttpError(409, "tag_commit_mismatch");
       snapshot = await loadSourceSnapshot(c.env, repository, resolved);
       if (snapshot.source.name !== membership.name) throw new HttpError(404, "not_found");
-    } else snapshot = await previewSource(c.env, repository, c.req.url, member.id, !!membership);
+    } else snapshot = await previewSource(c.env, repository, c.req.url, member.id, membership, c.executionCtx);
   } catch (error) {
-    if (install && error instanceof HttpError) {
-      if (error.message === "not_a_source") throw new HttpError(404, "not_found");
-      if (error.message === "source_unreachable") throw new HttpError(503, "source_unavailable");
-      if (error.message === "rate_limited") throw new HttpError(503, "github_rate_limited");
-    }
+    if (install) normalizeInstallError(error);
     throw error;
   }
   const lang = sourceLocale(c.req.query("lang"));
   const adult = await viewerAllowsNsfw(c, { card: true });
   const entry = snapshot.index.find(item => item.id === `${snapshot.source.name}/${name}`);
   if (!entry || (!adult && entry.rating === "R") || (install && entry.version !== install.version)) throw new HttpError(404, "not_found");
-  const manifest = await readSourceComponent(c.env, repository, snapshot, entry, c.req.url);
-  const readme = await readSourceReadme(c.env, repository, snapshot.commit, c.req.url, lang, entry.dir);
+  const [manifest, readme] = await Promise.all([readSourceComponent(c.env, repository, snapshot, entry, c.req.url),
+    readSourceReadme(c.env, repository, snapshot.commit, c.req.url, lang, entry.dir)]).catch(error => {
+    if (install) normalizeInstallError(error);
+    throw error;
+  });
   await assertSourceNotBlocked(c.env.DB, repository, snapshot.commit);
   if (install && !await sourceMembership(c.env.DB, member.id, repository)) throw new HttpError(403, "source_not_added");
   return c.json({ ...translatedEntry(entry, lang), sourceName: localizeSource(snapshot.source.title, lang),
@@ -279,8 +289,8 @@ gameSourceRoutes.post("/v1/component-reports", bodyLimit({ maxSize: 4096 }), asy
       .bind(component, version, adult ? 1 : 0, repository.owner, repository.repo).first();
     if (!visible) throw new HttpError(404, "not_found");
   } else {
-    const added = !!await sourceMembership(c.env.DB, member.id, repository);
-    const snapshot = await previewSource(c.env, repository, c.req.url, member.id, added);
+    const membership = await sourceMembership(c.env.DB, member.id, repository);
+    const snapshot = await previewSource(c.env, repository, c.req.url, member.id, membership, c.executionCtx);
     const entry = snapshot.index.find(item => item.id === component && item.version === version && (adult || item.rating !== "R"));
     if (!entry) throw new HttpError(404, "not_found");
     await readSourceComponent(c.env, repository, snapshot, entry, c.req.url);
@@ -288,4 +298,14 @@ gameSourceRoutes.post("/v1/component-reports", bodyLimit({ maxSize: 4096 }), asy
   const saved = await c.env.DB.prepare(`INSERT OR IGNORE INTO game_component_reports(member_id,source,component_id,component_version,reason,note,created_at)
     VALUES(?,?,?,?,?,?,?)`).bind(member.id, normalized, component, version, reason, typeof note === "string" ? note.trim() : "", Date.now()).run();
   return c.json({ ok: true }, saved.meta.changes ? 201 : 200);
+});
+
+gameSourceRoutes.get("/v1/review/component-reports", async c => {
+  c.header("Cache-Control", PRIVATE["Cache-Control"]);
+  await requireReviewer(c);
+  const requested = Number(c.req.query("limit") ?? "30");
+  if (!Number.isInteger(requested) || requested < 1 || requested > 100) throw new HttpError(400, "invalid_arguments");
+  const rows = await c.env.DB.prepare(`SELECT source,component_id AS component,component_version AS version,reason,note,created_at AS createdAt
+    FROM game_component_reports ORDER BY created_at DESC,source,component_id,member_id LIMIT ?`).bind(requested).all();
+  return c.json({ items: rows.results });
 });

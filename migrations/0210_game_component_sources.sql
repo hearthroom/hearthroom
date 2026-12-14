@@ -1,3 +1,9 @@
+-- Phase one allowed a member to register the alias now reserved for the platform.
+-- Keep its history in place while removing its claims on public component IDs and GitHub repository keys.
+PRAGMA defer_foreign_keys=ON;
+UPDATE game_component_versions SET source_name='legacy:community',component_id='legacy:'||component_id WHERE source_name='community';
+UPDATE game_component_sources SET name='legacy:community',owner='legacy:'||owner WHERE name='community';
+
 CREATE TABLE member_game_component_sources (
   member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
   owner TEXT NOT NULL,
@@ -39,3 +45,4 @@ CREATE TABLE game_component_reports (
   created_at INTEGER NOT NULL,
   PRIMARY KEY(member_id, source, component_id)
 ) WITHOUT ROWID;
+CREATE INDEX game_component_reports_recent ON game_component_reports(created_at DESC,source,component_id,member_id);

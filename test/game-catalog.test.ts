@@ -40,22 +40,27 @@ it("indexes approved community versions through the service, rejects legacy revi
   sha = [...new Uint8Array(await crypto.subtle.digest("SHA-256", file))]
     .map(value => value.toString(16).padStart(2, "0")).join("");
   let tag = first;
+  let main = first;
+  let license = "MIT";
   let release = "1.0.0";
   const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
     const url = new URL(String(input));
-    if (url.host === "api.github.com") return Response.json({ sha: tag });
+    if (url.host === "api.github.com") {
+      if (url.pathname === "/repos/fixture/catalog") return Response.json({ private: false, default_branch: "main" });
+      return Response.json({ sha: url.pathname.includes("heads") ? main : tag });
+    }
     if (url.host !== "raw.githubusercontent.com") throw new Error("unexpected fetch");
     if (url.pathname.endsWith("/hearthroom-source.json")) return Response.json({
-      protocol: 1, name: "community", owner: "hearthroom", license: "MIT",
+      protocol: 1, name: "community", owner: "hearthroom", license,
       title: { "zh-Hant": "組件示例", en: "Demo components" }, contact: "https://github.com/fixture/catalog/issues",
       components: ["components/demo"],
     });
     if (url.pathname.endsWith("/hearthroom-index.json")) return Response.json({ protocol: 1, components: [{
       id: "community/demo", version: release, kind: "core", engine: "dom", rating: "G",
       title: { "zh-Hant": "遊戲示例", en: "Demo game" }, summary: { "zh-Hant": "合成說明", en: "Synthetic description" },
-      license: "MIT", dir: "components/demo",
+      license, dir: "components/demo",
     }] });
-    if (url.pathname.endsWith("/README.md")) return new Response("Community README");
+    if (url.pathname.endsWith("/README.md")) return new Response(url.pathname.includes("c".repeat(40)) ? "Updated README only" : "Community README");
     if (url.pathname.endsWith("/component.json")) return Response.json({
       id: "community/demo", version: release, kind: "core", engine: "dom", authors: ["Demo"], rating: "G",
       title: { "zh-Hant": "遊戲示例", en: "Demo game" }, summary: { "zh-Hant": "合成說明", en: "Synthetic description" },
@@ -108,6 +113,17 @@ it("indexes approved community versions through the service, rejects legacy revi
   release = "1.1.0";
   expect((await api("/internal/components/index-community", { ...payload, version: release, commit: second }, undefined, true)).status).toBe(201);
   expect((await api("/v1/components")).data.items).toMatchObject([{ version: "1.1.0" }]);
+  const refresh = "/internal/components/index-source/community";
+  main = "c".repeat(40);
+  expect((await api(refresh, { source: src, commit: main }, author)).status).toBe(401);
+  expect((await api(refresh, { source: src, commit: first }, undefined, true)).status).toBe(409);
+  expect((await api(refresh, { source: src, commit: main }, undefined, true)).status).toBe(200);
+  expect((await api("/v1/component-sources/community")).data).toMatchObject({ commit: main, readme: "Updated README only" });
+  expect((await api("/v1/components")).data.items).toMatchObject([{ version: "1.1.0" }]);
+  license = "GPL-3.0-only";
+  release = "1.2.0";
+  tag = "d".repeat(40);
+  expect((await api("/internal/components/index-community", { ...payload, version: release, commit: tag }, undefined, true)).status).toBe(422);
   const checks = { sources: [{ source: src, commit: first }] };
   expect((await api("/internal/components/check-blocks", checks)).status).toBe(401);
   expect((await api("/internal/components/check-blocks", checks, undefined, true)).data).toEqual({ blocked: false });

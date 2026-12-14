@@ -2,10 +2,14 @@ import spdxIds from "spdx-license-ids/index.json";
 import { parse, satisfies, validRange } from "semver";
 import { isComponentManifest, isSourceManifest, projectComponentIndex, type ComponentManifest } from "./game-contract";
 import { discardBody, encodeGitPath, githubBlockQuery, githubCommit, githubSource, GITHUB_RAW } from "./game-github";
-import { readSourceReadme } from "./game-source-github";
+import { defaultSourceCommit, loadSourceSnapshot, readSourceReadme, type GameRepository } from "./game-source-github";
 import { HttpError, type Env } from "./types";
 
 const licenses = new Set<string>(spdxIds);
+const communityLicenses = new Set(["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause"]);
+export const isPlatformCatalogSource = (alias: string) => `${alias}.member_id IS NULL AND ${alias}.name IN ('official','community')
+  AND (${alias}.name='official' OR EXISTS(SELECT 1 FROM game_platform_source_metadata p
+    WHERE p.name=${alias}.name AND p.owner=${alias}.owner AND p.repo=${alias}.repo))`;
 const MIB = 1024 * 1024;
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
 const invalid = () => new HttpError(422, "component_manifest_invalid");
@@ -15,13 +19,12 @@ function parseJson(data: Uint8Array): unknown {
   try { return JSON.parse(decoder.decode(data)); } catch { throw invalid(); }
 }
 
-async function getBytes(url: string, cap: number, token?: string): Promise<Uint8Array> {
+async function getBytes(url: string, cap: number): Promise<Uint8Array> {
   let response: Response;
   try {
     response = await fetch(url, {
       redirect: "manual", signal: AbortSignal.timeout(10_000),
-      headers: { "User-Agent": "Hearthroom component index", "Accept-Encoding": "identity",
-        ...(token ? { Authorization: `Bearer ${token}`, Accept: url.includes("/contents/") ? "application/vnd.github.raw+json" : "application/vnd.github+json" } : {}) },
+      headers: { "User-Agent": "Hearthroom component index", "Accept-Encoding": "identity" },
     });
   } catch { throw unreachable(); }
   if (!response.ok || !response.body || Number(response.headers.get("Content-Length")) > cap) {
@@ -77,7 +80,7 @@ async function checkDependencies(db: D1Database, manifest: ComponentManifest) {
   for (const [id, range] of Object.entries(manifest.requires.components)) {
     if (id === manifest.id || !validRange(range)) throw invalid();
     const available = await db.prepare(`SELECT v.version FROM game_component_versions v JOIN game_component_sources s ON s.name=v.source_name
-      WHERE v.component_id=? AND v.status='approved' AND s.delisted_at IS NULL
+      WHERE v.component_id=? AND v.status='approved' AND s.delisted_at IS NULL AND ${isPlatformCatalogSource("s")}
       AND NOT EXISTS(SELECT 1 FROM game_relay_blocks b WHERE b.owner=s.owner AND b.repo=s.repo AND b.commit_sha IN ('',v.commit_sha))`)
       .bind(id).all<{version:string}>();
     if (!available.results.some(row => satisfies(row.version, range))) throw invalid();
@@ -95,29 +98,62 @@ function imageType(bytes: Uint8Array): string | undefined {
 
 export type IndexInput = { source: string; component: string; version: string; commit: string };
 type IndexedVersion = { reviewId: string; id: string; version: string; status: string; generation: string };
+type PlatformSource = "official" | "community";
 
-export async function indexComponent(env: Env, input: IndexInput, kind: "official" | "community", requestURL: string):
+function platformRepository(env: Env, raw: string, kind: PlatformSource) {
+  const repository = githubSource(raw);
+  if (!repository) throw invalid();
+  const configured = kind === "official" ? env.GAME_OFFICIAL_SOURCE : env.GAME_COMMUNITY_SOURCE;
+  if (`github:${repository.owner}/${repository.repo}` !== configured) throw new HttpError(403, "component_source_forbidden");
+  return repository;
+}
+
+function platformLicense(kind: PlatformSource, license: string) {
+  return kind === "official" ? license === "MIT" : communityLicenses.has(license);
+}
+
+async function platformReadmes(env: Env, repository: GameRepository, commit: string, requestURL: string) {
+  return Object.fromEntries((await Promise.all(["default", "zh-Hant", "zh-Hans", "en", "ja", "ko"].map(async lang =>
+    [lang, await readSourceReadme(env, repository, commit, requestURL, lang)] as const))).filter(([, readme]) => readme !== null));
+}
+
+export async function indexPlatformSource(env: Env, raw: { source: string; commit: string }, kind: PlatformSource, requestURL: string) {
+  const repository = platformRepository(env, raw.source, kind);
+  const commit = githubCommit(raw.commit);
+  if (!commit) throw invalid();
+  if (await defaultSourceCommit(env, repository) !== commit) throw new HttpError(409, "source_commit_changed");
+  const { source, index } = await loadSourceSnapshot(env, repository, commit);
+  if (source.name !== kind || !platformLicense(kind, source.license) || index.some(entry => !platformLicense(kind, entry.license))) throw invalid();
+  const readmes = await platformReadmes(env, repository, commit, requestURL);
+  if (await defaultSourceCommit(env, repository) !== commit) throw new HttpError(409, "source_commit_changed");
+  const write = await env.DB.prepare(`INSERT INTO game_platform_source_metadata(name,owner,repo,commit_sha,title,contact,readmes)
+    SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE NOT EXISTS(SELECT 1 FROM game_relay_blocks WHERE owner=?2 AND repo=?3 AND commit_sha IN ('',?4))
+    ON CONFLICT(name) DO UPDATE SET commit_sha=excluded.commit_sha,title=excluded.title,contact=excluded.contact,readmes=excluded.readmes
+    WHERE game_platform_source_metadata.owner=excluded.owner AND game_platform_source_metadata.repo=excluded.repo`)
+    .bind(kind, repository.owner, repository.repo, commit, JSON.stringify(source.title), source.contact, JSON.stringify(readmes)).run();
+  if (!write.meta.changes) throw new HttpError(409, "component_source_conflict");
+  return { name: kind, commit };
+}
+
+export async function indexComponent(env: Env, input: IndexInput, kind: PlatformSource, requestURL: string):
   Promise<{ item: IndexedVersion; inserted: boolean }> {
   let outcome = "invalid";
   try {
-    const repository = githubSource(input.source);
+    const repository = platformRepository(env, input.source, kind);
     const commit = githubCommit(input.commit);
     const order = versionOrder(input.version);
-    if (!repository || !commit || !/^[a-z0-9-]{2,48}$/.test(input.component)) throw invalid();
+    if (!commit || !/^[a-z0-9-]{2,48}$/.test(input.component)) throw invalid();
     const { owner, repo } = repository;
-    const normalized = `github:${owner}/${repo}`;
-    const configured = kind === "official" ? env.GAME_OFFICIAL_SOURCE : env.GAME_COMMUNITY_SOURCE;
-    if (normalized !== configured) throw new HttpError(403, "component_source_forbidden");
     const db = env.DB;
     if (await githubBlockQuery(db, owner, repo, commit).first()) throw new HttpError(409, "blocked");
-    const token = env.GAME_PLATFORM_GITHUB_TOKEN;
     const baseApi = `https://api.github.com/repos/${owner}/${repo}`;
-    const raw = (path: string, cap: number) => getBytes(token ? `${baseApi}/contents/${path}?ref=${commit}` : `${GITHUB_RAW}/${owner}/${repo}/${commit}/${path}`, cap, token);
+    const raw = (path: string, cap: number) => getBytes(`${GITHUB_RAW}/${owner}/${repo}/${commit}/${path}`, cap);
     const resolveUrl = `${baseApi}/commits/${encodeURIComponent(`refs/tags/${input.component}@${input.version}`)}`;
-    const tag = parseJson(await getBytes(resolveUrl, 2 * MIB, token)) as { sha?: unknown } | null;
+    const tag = parseJson(await getBytes(resolveUrl, 2 * MIB)) as { sha?: unknown } | null;
     if (tag?.sha !== commit) throw invalid();
     const source = parseJson(await raw("hearthroom-source.json", 128 * 1024));
-    if (!isSourceManifest(source) || !licenses.has(source.license) || source.name !== kind) throw invalid();
+    const acceptsLicense = (license: string) => platformLicense(kind, license);
+    if (!isSourceManifest(source) || !acceptsLicense(source.license) || source.name !== kind) throw invalid();
     const index = projectComponentIndex(parseJson(await raw("hearthroom-index.json", 512 * 1024)), source);
     const entry = index?.find(item => item.id === `${kind}/${input.component}` && item.version === input.version);
     if (!entry) throw invalid();
@@ -127,7 +163,7 @@ export async function indexComponent(env: Env, input: IndexInput, kind: "officia
     const manifest = parseJson(bytes);
     if (!isComponentManifest(manifest) || manifest.id !== entry.id || manifest.version !== entry.version ||
         manifest.kind !== entry.kind || manifest.engine !== entry.engine || manifest.rating !== entry.rating ||
-        (manifest.license ?? source.license) !== entry.license) throw invalid();
+        (manifest.license ?? source.license) !== entry.license || !acceptsLicense(entry.license)) throw invalid();
     const manifestSha = await sha(bytes);
     const current = () => db.prepare(`SELECT v.review_id AS reviewId,v.component_id AS id,v.version,v.status,v.generation,
       v.commit_sha,v.manifest_sha,s.owner,s.repo,s.member_id,s.delisted_at FROM game_component_versions v
@@ -152,7 +188,7 @@ export async function indexComponent(env: Env, input: IndexInput, kind: "officia
         manifest.files.reduce((sum, file) => sum + file.bytes, 0) > 20 * MIB ||
         [manifest.entry, ...manifest.provides.contexts, ...manifest.provides.tools, manifest.provides.variables]
           .some(entry => entry && !files.has(entry)) ||
-        [manifest.license, ...manifest.files.map(file => file.license)].some(license => license !== undefined && !licenses.has(license))) {
+        manifest.files.some(file => file.license !== undefined && !(kind === "official" ? licenses.has(file.license) : acceptsLicense(file.license)))) {
       throw invalid();
     }
     await checkDependencies(db, manifest);
@@ -188,8 +224,8 @@ export async function indexComponent(env: Env, input: IndexInput, kind: "officia
     const reviewId = crypto.randomUUID();
     const generation = crypto.randomUUID();
     const status = "approved";
-    const readmes = Object.fromEntries((await Promise.all(["zh-Hant", "zh-Hans", "en", "ja", "ko"].map(async lang =>
-      [lang, await readSourceReadme(env, repository, commit, requestURL, lang, "", token)] as const))).filter(([, readme]) => readme !== null));
+    const storedSource = await db.prepare("SELECT 1 FROM game_platform_source_metadata WHERE name=? AND owner=? AND repo=?").bind(kind, owner, repo).first();
+    const readmes = storedSource ? {} : await platformReadmes(env, repository, commit, requestURL);
     const [, inserted] = await db.batch([
       db.prepare(`INSERT OR IGNORE INTO game_component_sources(name,owner,repo,member_id,generation)
         VALUES(?,?,?,NULL,?)`).bind(source.name, owner, repo, crypto.randomUUID()),
@@ -203,7 +239,7 @@ export async function indexComponent(env: Env, input: IndexInput, kind: "officia
           source.name, owner, repo, commit),
       db.prepare(`INSERT INTO game_platform_source_metadata(name,owner,repo,commit_sha,title,contact,readmes)
         SELECT ?,?,?,?,?,?,? WHERE changes()>0
-        ON CONFLICT(name) DO UPDATE SET commit_sha=excluded.commit_sha,title=excluded.title,contact=excluded.contact,readmes=excluded.readmes`)
+        ON CONFLICT(name) DO NOTHING`)
         .bind(source.name, owner, repo, commit, JSON.stringify(source.title), source.contact, JSON.stringify(readmes)),
     ]);
     if (!inserted?.meta.changes) {

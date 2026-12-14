@@ -99,17 +99,17 @@ export async function saveGameVote(env: Env, card: CardRow, member: Member, bear
 }
 
 export async function refreshGameVoterStatuses(env: Env, now: number) {
-  const key = hostingKey(env, DEFAULT_PROVIDER);
-  if (!key) return 0;
   const due = await env.DB.prepare(`SELECT account_num_id FROM game_voting_accounts a WHERE checked_at<=?
     AND EXISTS(SELECT 1 FROM card_game_tag_votes v WHERE v.account_num_id=a.account_num_id)
     ORDER BY checked_at,account_num_id LIMIT ?`).bind(now-STATUS_CHECK_MS, STATUS_BATCH_LIMIT).all<{ account_num_id: number }>();
   const accountNumIds = due.results.map(row => row.account_num_id);
   if (!accountNumIds.length) return 0;
+  const key = hostingKey(env, DEFAULT_PROVIDER);
+  if (!key) throw new HttpError(503, "game_voter_status_unavailable");
   const response = await fetch(`${openApiBaseOf(env, DEFAULT_PROVIDER)}/open/v1/hosting/account-status/batch`, {
     method: "POST", headers: { "Content-Type": "application/json", "X-Hosting-Key": key }, body: JSON.stringify({ accountNumIds }),
     redirect: "manual", signal: AbortSignal.timeout(8000),
-  });
+  }).catch(() => { throw new HttpError(503, "game_voter_status_unavailable"); });
   if (!response.ok) { await response.body?.cancel(); throw new HttpError(503, "game_voter_status_unavailable"); }
   const data = await response.json<{ items?: { accountNumId: number; active: boolean }[] }>().catch(() => null);
   if (!Array.isArray(data?.items) || data.items.length !== accountNumIds.length ||
@@ -124,14 +124,20 @@ export async function refreshGameVoterStatuses(env: Env, now: number) {
   return accountNumIds.length;
 }
 
-export async function refreshGameTagFilters(db: D1Database) {
-  const selected = await db.prepare("SELECT d.card_id,c.approved_version_id FROM card_game_tags_dirty d JOIN cards c ON c.id=d.card_id ORDER BY d.card_id LIMIT 100")
-    .all<{ card_id: number; approved_version_id: string | null }>();
+const VOTERS_CHECKED = (cardId: string, cutoff: string) => `NOT EXISTS(SELECT 1 FROM card_game_tag_votes v
+  CROSS JOIN game_voting_accounts a ON a.account_num_id=v.account_num_id WHERE v.card_id=${cardId} AND a.checked_at<${cutoff})`;
+
+export async function refreshGameTagFilters(db: D1Database, now: number) {
+  const cutoff = now - STATUS_CHECK_MS;
+  const selected = await db.prepare(`SELECT d.card_id,c.approved_version_id FROM card_game_tags_dirty d CROSS JOIN cards c ON c.id=d.card_id
+    WHERE ${VOTERS_CHECKED("d.card_id", "?")} ORDER BY d.queued_at,d.card_id LIMIT 100`)
+    .bind(cutoff).all<{ card_id: number; approved_version_id: string | null }>();
   if (!selected.results.length) return 0;
   for (let start = 0; start < selected.results.length; start += 20) {
     const batch = selected.results.slice(start, start + 20);
     await db.batch([...batch.flatMap(({ card_id, approved_version_id }) => [
-      db.prepare("DELETE FROM card_game_tag_filters WHERE card_id=?").bind(card_id),
+      db.prepare(`DELETE FROM card_game_tag_filters WHERE card_id=?1 AND EXISTS(SELECT 1 FROM cards WHERE id=?1 AND approved_version_id IS ?2)
+        AND ${VOTERS_CHECKED("?1", "?3")}`).bind(card_id, approved_version_id, cutoff),
       db.prepare(`INSERT INTO card_game_tag_filters(card_id,tag_id,adult_view,version_id,display_order)
         WITH ${TAG_COUNTS}, tags AS (SELECT id FROM author UNION SELECT id FROM votes WHERE votes>=?3),
         ranked AS (SELECT tags.id,views.adult_view,a.author_order,
@@ -141,10 +147,11 @@ export async function refreshGameTagFilters(db: D1Database) {
           WHERE views.adult_view OR tags.id NOT IN(SELECT value FROM json_each(?4)))
         SELECT c.id,r.id,r.adult_view,c.approved_version_id,CASE WHEN r.position<=?5 THEN r.position END
         FROM ranked r JOIN cards c ON c.id=?1 AND c.approved_version_id=?2 AND c.is_game=1
-        WHERE r.author_order IS NOT NULL OR r.position<=?5`)
-        .bind(card_id, approved_version_id, DISPLAY_THRESHOLD, ADULT_IDS, DISPLAY_LIMIT),
-      db.prepare("DELETE FROM card_game_tags_dirty WHERE card_id=?1 AND EXISTS(SELECT 1 FROM cards WHERE id=?1 AND approved_version_id IS ?2)")
-        .bind(card_id, approved_version_id),
+        WHERE (r.author_order IS NOT NULL OR r.position<=?5) AND ${VOTERS_CHECKED("?1", "?6")}
+        ON CONFLICT(card_id,adult_view,tag_id) DO UPDATE SET version_id=excluded.version_id,display_order=excluded.display_order`)
+        .bind(card_id, approved_version_id, DISPLAY_THRESHOLD, ADULT_IDS, DISPLAY_LIMIT, cutoff),
+      db.prepare(`DELETE FROM card_game_tags_dirty WHERE card_id=?1 AND EXISTS(SELECT 1 FROM cards WHERE id=?1 AND approved_version_id IS ?2)
+        AND ${VOTERS_CHECKED("?1", "?3")}`).bind(card_id, approved_version_id, cutoff),
     ]), db.prepare("UPDATE game_tag_projection_clock SET revision=revision+1 WHERE id=1")]);
   }
   return selected.results.length;
@@ -167,11 +174,12 @@ export async function boardGameTags(db: D1Database, cards: readonly CardRow[], a
 
 export async function gameTagCounts(db: D1Database, adult: boolean, rating: Rating | undefined, excludedIds: readonly number[]) {
   const allowed = rating ? RATINGS.slice(0, RATINGS.indexOf(rating) + 1) : RATINGS;
-  const counts = await db.prepare(`SELECT f.tag_id AS id,COUNT(*) AS count FROM card_game_tag_filters f
-    CROSS JOIN cards c ON c.id=f.card_id AND c.approved_version_id=f.version_id
-    WHERE f.adult_view=? AND c.is_game=1 AND c.provider='${DEFAULT_PROVIDER}' AND ${listed(adult)}
-      AND (c.rating IS NULL OR c.rating IN (SELECT value FROM json_each(?)))
-      AND c.id NOT IN (SELECT value FROM json_each(?)) GROUP BY f.tag_id`)
+  const counts = await db.prepare(`WITH visible AS MATERIALIZED (SELECT c.id,c.approved_version_id FROM cards c
+    WHERE c.is_game=1 AND c.provider='${DEFAULT_PROVIDER}' AND ${listed(adult)}
+      AND (c.rating IS NULL OR c.rating IN (SELECT value FROM json_each(?2)))
+      AND c.id NOT IN (SELECT value FROM json_each(?3)))
+    SELECT f.tag_id AS id,COUNT(*) AS count FROM visible c CROSS JOIN card_game_tag_filters f
+      ON f.card_id=c.id AND f.version_id=c.approved_version_id AND f.adult_view=?1 GROUP BY f.tag_id`)
     .bind(adult ? 1 : 0, JSON.stringify(allowed), JSON.stringify(excludedIds)).all<{ id: number; count: number }>();
   return Object.fromEntries(counts.results.map(row => [row.id, row.count]));
 }

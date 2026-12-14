@@ -81,6 +81,16 @@ export async function publishedPromoImages(db: D1Database, cardId: number, versi
   return images ? JSON.parse(images) as string[] : [];
 }
 
+export async function pendingGamePromoImages(db: D1Database, cardId: number) {
+  return db.prepare(`SELECT v.member_id,r.promo_images FROM hosting_versions v
+    JOIN card_game_reviews r ON r.version_id=v.version_id JOIN review_submissions s ON s.id=v.submission_id
+    WHERE v.card_id=? AND v.submission_id IS NOT NULL AND r.status IN ('pending','confirmed')
+      AND v.state IN ('pending','approved') AND s.status IN ('pending','approved')
+      AND (v.state='pending' OR r.status='pending') AND json_array_length(r.promo_images)>0
+      AND v.version_id=(SELECT n.version_id FROM hosting_versions n WHERE n.card_id=v.card_id AND n.submission_id IS NOT NULL
+        ORDER BY n.created_at DESC,n.rowid DESC LIMIT 1)`).bind(cardId).first<{ member_id: string; promo_images: string }>();
+}
+
 export async function decideGameReview(db: D1Database, input: {
   cardId: string; versionId: string; generation: string; decision: "confirmed" | "denied";
   reason: string; memberId: string; now: number;

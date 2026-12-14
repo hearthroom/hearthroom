@@ -162,7 +162,7 @@ import { isSandboxHost, serveSandbox } from "./sandbox";
 import { serveGameRelay } from "./game-relay";
 import { gameRoutes, usedGameComponents } from "./game-routes";
 import { gameSourceRoutes } from "./game-source-routes";
-import { publishedPromoImages } from "./game-cards";
+import { pendingGamePromoImages, publishedPromoImages } from "./game-cards";
 import { cardGameTagVotes, gameTagCounts, gameVoteEligibility, parseGameTag, refreshGameTagFilters, refreshGameVoterStatuses, saveGameVote } from "./game-votes";
 import { listSaves, putSave, removeSave, sandboxSources } from "./saves";
 import { commentCard, countTop, deleteComment, listReplies, listTop, postComment, requireCommentViewer, setLike, sortOf, type CommentTarget, type Viewer } from "./comments";
@@ -1119,12 +1119,14 @@ app.get("/v1/game-tags/counts", c => retryAggregateRevision(c, async minimumRevi
   const rating = maxRatingOf(c);
   const key = await discoveryCacheKey(c.req.url, moderation.revision, proof.expiresAt,
     ["game_tag_counts", gameRevision, adult, rating, proof.excludedCardIds]);
-  const cached = await readBoardCache(c.env, c.executionCtx, key);
-  const body = cached?.body ?? JSON.stringify({ counts: await gameTagCounts(c.env.DB, adult, rating, proof.excludedCardIds) });
-  if (!cached && (proof.scheduled || proof.excludedCardIds.length)) await confirmAggregateRevision(c.env.DB, moderation.revision);
+  const expiration = { expiresAt: Math.min(proof.expiresAt, Date.now()+600_000), ttlSeconds: 600 };
+  const result = await readOrFillDiscoveryCache(c.env, c.executionCtx, key, expiration, async () => {
+    const counts = await gameTagCounts(c.env.DB, adult, rating, proof.excludedCardIds);
+    if (proof.scheduled || proof.excludedCardIds.length) await confirmAggregateRevision(c.env.DB, moderation.revision);
+    return JSON.stringify({ counts });
+  }, outcome => note(c, { detail: `game_tag_counts_${outcome}` }));
   if (proof.expiresAt <= Date.now()) throw new AggregateProofExpired();
-  if (!cached) writeBoardCache(c.env, c.executionCtx, key, body, { ttlSeconds: 600 });
-  return publicBoardResponse(body, adult, cached?.layer ?? "origin", "game-tags");
+  return publicBoardResponse(result.body, adult, result.layer, "game-tags");
 }));
 
 /** 平台預設分類與玩法固定目錄（四組＋五語顯示名）：公開上架至少需命中其中一項的顯示名。 */
@@ -1399,22 +1401,28 @@ async function cardDetail(c: Context<{ Bindings: Env; Variables: { ev: Pending }
   const secret = c.env.SHORTCUT_SECRET;
   const shortcutKey = allowNsfw && secret ? await signShortcutKey(secret, row.id) : undefined;
   const card = toCard(row, lang(c), true);
+  const pendingPromo = bearerOf(c) && access?.access === 'public' ? await pendingGamePromoImages(c.env.DB, Number(row.id)) : null;
+  const gameViewer = card.isGame || pendingPromo ? await scoreViewer(c) : null;
+  const ownerHasPendingPromo = !!pendingPromo && pendingPromo.member_id === gameViewer?.memberId;
   const promoImages = card.isGame && !card.coverSensitive && access?.access === 'public'
     ? await publishedPromoImages(c.env.DB, Number(row.id), row.approved_version_id) : [];
-  const gameDetail = card.isGame && access?.access === 'public' ? await (async () => {
-    const [viewer, adult] = await Promise.all([scoreViewer(c), viewerAllowsNsfw(c, { card: true })]);
-    const gameVote = await gameVoteEligibility(c.env, row, viewer.memberId, bearerOf(c)).catch(error => {
+  const gameDetail = card.isGame && access?.access === 'public' && !ownerHasPendingPromo ? await (async () => {
+    const adult = await viewerAllowsNsfw(c, { card: true });
+    const memberId = gameViewer?.memberId ?? null;
+    const gameVote = await gameVoteEligibility(c.env, row, memberId, bearerOf(c)).catch(error => {
       if (error instanceof HttpError && error.status === 503) return undefined;
       throw error;
     });
-    const [gameTagVotes, usedComponents] = await Promise.all([cardGameTagVotes(c.env.DB, row, viewer.memberId, adult),
+    const [gameTagVotes, usedComponents] = await Promise.all([cardGameTagVotes(c.env.DB, row, memberId, adult),
       usedGameComponents(c.env.DB, row.approved_version_id, lang(c), adult)]);
     return { gameTagVotes, usedComponents, ...(gameVote ? { gameVote } : {}) };
   })() : {};
+  const gamePromo = ownerHasPendingPromo ? { isGame: false, promoImages: JSON.parse(pendingPromo.promo_images) }
+    : promoImages.length ? { promoImages } : {};
   // 打賞連結只在單卡頁給（卡片頁的作者區塊用）；榜單一頁幾十張卡，用不到也不該多帶
   // 拿著連結才打得開：unlisted，或已從探索拿掉（delisted）但連結照樣能玩
   const audience = access?.access==='unlisted'||(access?.managed&&!access.indexable) ? 'link' : 'public';
-  return c.json({ ...forClient(card), ...gameDetail, ...(promoImages.length ? { promoImages } : {}), ...(access&&(access.managed||access.access==='unlisted')?{canInteract:true,listed:access.indexable,...(access.access==='unlisted'?{status:'unlisted'}:{})}:{}), author: { ...card.author, tips: readTipLinks(row.author_tip_links) }, ...(shortcutKey ? { shortcutKey } : {}), ...shareFields(c,audience) }, 200, card.isGame||allowNsfw||access?.managed ? { "Cache-Control": "private, no-store" } : {});
+  return c.json({ ...forClient(card), ...gameDetail, ...gamePromo, ...(access&&(access.managed||access.access==='unlisted')?{canInteract:true,listed:access.indexable,...(access.access==='unlisted'?{status:'unlisted'}:{})}:{}), author: { ...card.author, tips: readTipLinks(row.author_tip_links) }, ...(shortcutKey ? { shortcutKey } : {}), ...shareFields(c,audience) }, 200, ownerHasPendingPromo||card.isGame||allowNsfw||access?.managed ? { "Cache-Control": "private, no-store" } : {});
 }
 
 app.get("/v1/cards/:id", c => cardDetail(c, c.req.param("id"), c.req.query("view") !== "0"));
@@ -4031,7 +4039,7 @@ export default {
       const refreshedGameVoters = refreshGameVoterStatuses(cronEnv, event.scheduledTime);
       if (minute % 10 === 7) {
         const started = Date.now();
-        run(refreshedGameVoters.then(() => refreshGameTagFilters(cronEnv.DB)).then(count => {
+        run(refreshedGameVoters.then(() => refreshGameTagFilters(cronEnv.DB, event.scheduledTime)).then(count => {
           emit(cronEnv, ctx, { event: "game_tag_projection", outcome: "ok", resultCount: count, durationMs: Date.now()-started });
         }).catch(() => {
           emit(cronEnv, ctx, { event: "game_tag_projection", outcome: "error", durationMs: Date.now()-started });

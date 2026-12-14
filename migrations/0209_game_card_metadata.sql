@@ -16,7 +16,6 @@ CREATE TABLE card_game_tag_votes (
   created_at INTEGER NOT NULL,
   PRIMARY KEY (card_id, member_id, tag_id)
 ) WITHOUT ROWID;
-CREATE INDEX card_game_tag_votes_by_tag ON card_game_tag_votes(card_id, tag_id, member_id);
 CREATE INDEX card_game_tag_votes_by_member ON card_game_tag_votes(member_id, card_id);
 CREATE INDEX card_game_tag_votes_by_account ON card_game_tag_votes(account_num_id,card_id,tag_id);
 
@@ -28,8 +27,10 @@ CREATE TABLE card_game_tag_vote_totals (
 ) WITHOUT ROWID;
 
 CREATE TABLE card_game_tags_dirty (
-  card_id INTEGER PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE
+  card_id INTEGER PRIMARY KEY REFERENCES cards(id) ON DELETE CASCADE,
+  queued_at INTEGER NOT NULL DEFAULT (unixepoch()*1000)
 );
+CREATE INDEX card_game_tags_dirty_order ON card_game_tags_dirty(queued_at,card_id);
 
 CREATE TRIGGER game_tag_vote_add AFTER INSERT ON card_game_tag_votes
 WHEN (SELECT active FROM game_voting_accounts WHERE account_num_id=NEW.account_num_id) = 1 BEGIN
@@ -66,7 +67,6 @@ CREATE TABLE card_game_tag_filters (
   display_order INTEGER,
   PRIMARY KEY (card_id, adult_view, tag_id)
 ) WITHOUT ROWID;
-CREATE INDEX card_game_tag_filters_by_tag ON card_game_tag_filters(tag_id, adult_view, card_id);
 
 CREATE TABLE game_tag_projection_clock (
   id INTEGER PRIMARY KEY CHECK(id=1),

@@ -3,7 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { auditStmtIfChanged } from "./audit";
 import { CARD_NUMBER, cardsByIds, listed, toDiscoveryCard } from "./cards";
 import { decideGameReview, queueGameReviews, readGameReviews } from "./game-cards";
-import { indexComponent, type IndexInput } from "./game-component-index";
+import { indexComponent, indexPlatformSource, isPlatformCatalogSource, type IndexInput } from "./game-component-index";
 import { githubCommit, githubSource } from "./game-github";
 import { assertHostingServiceKey, requireReviewer, viewerAllowsNsfw } from "./members";
 import { DEFAULT_PROVIDER } from "./providers";
@@ -27,7 +27,7 @@ function page(raw: string | undefined, fallback: number, high: number): number {
 const versionNotBlocked = `NOT EXISTS(SELECT 1 FROM game_relay_blocks b
   WHERE b.owner=s.owner AND b.repo=s.repo AND b.commit_sha IN ('',v.commit_sha))`;
 const sourceFor = (owner: string, repo: string) => `github:${owner}/${repo}`;
-const platformSource = "s.member_id IS NULL AND s.name IN ('official','community')";
+const platformSource = isPlatformCatalogSource("s");
 const currentSelection = `v.status='approved' AND s.delisted_at IS NULL AND ${platformSource} AND ${versionNotBlocked}`;
 
 interface CatalogRow {
@@ -63,7 +63,7 @@ const DECLARATION_MATCH = `CROSS JOIN hosting_versions hv ON hv.version_id=d.ver
   CROSS JOIN cards c ON c.id=hv.card_id AND c.approved_version_id=hv.version_id
   CROSS JOIN game_component_versions dv ON dv.component_id=d.id AND dv.version=d.component_version
   CROSS JOIN game_component_sources ds ON ds.name=dv.source_name`;
-const DECLARATION_VISIBILITY = (adult: boolean) => `dv.status='approved' AND ds.delisted_at IS NULL AND ds.member_id IS NULL AND ds.name IN ('official','community')
+const DECLARATION_VISIBILITY = (adult: boolean) => `dv.status='approved' AND ds.delisted_at IS NULL AND ${isPlatformCatalogSource("ds")}
   AND d.source='github:'||ds.owner||'/'||ds.repo AND d.commit_sha=dv.commit_sha AND d.manifest_sha=dv.manifest_sha
   AND NOT EXISTS(SELECT 1 FROM game_relay_blocks db WHERE db.owner=ds.owner AND db.repo=ds.repo AND db.commit_sha IN ('',dv.commit_sha))
   AND c.provider='${DEFAULT_PROVIDER}' AND ${listed(adult)}`;
@@ -224,6 +224,16 @@ for (const source of ["official", "community"] as const) gameRoutes.post(`/inter
   const input = indexInput(await c.req.json<Record<string, unknown>>().catch(() => null));
   const { item, inserted } = await indexComponent(c.env, input, source, c.req.url);
   return c.json(item, inserted ? 201 : 200, PRIVATE);
+});
+
+gameRoutes.post("/internal/components/index-source/:kind", async c => {
+  assertHostingServiceKey(c);
+  const kind = c.req.param("kind");
+  const input = await c.req.json<{ source?: unknown; commit?: unknown }>().catch(() => null);
+  if ((kind !== "official" && kind !== "community") || typeof input?.source !== "string" || typeof input?.commit !== "string") {
+    throw new HttpError(400, "invalid_arguments");
+  }
+  return c.json(await indexPlatformSource(c.env, { source: input.source, commit: input.commit }, kind, c.req.url), 200, PRIVATE);
 });
 
 gameRoutes.post("/internal/components/check-blocks", async c => {
