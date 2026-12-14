@@ -355,3 +355,15 @@ it('leaves a successful cover mark visible and unlocks the modal',async()=>{
  expect(document.querySelector<HTMLButtonElement>('.work-detail header button')!.disabled).toBe(false);
  expect(document.querySelector('.tile-draft')).toBeNull();
 });
+
+it('keeps the filtered return path when the report dialog closes',async()=>{
+ mock.request.mockImplementation(async(path:string)=>path.startsWith('/cards?')?{items:[{id:'100003',cardNumber:100003,name:'Sample work'}]}:{card:{id:'100003',name:'Sample work',tags:[]},cases:[],events:[],reviews:[]});
+ await router.push('/review/cards?q=100003&report=sample&reportTab=overdue&reportQ=test');
+ await vi.waitFor(()=>expect(document.querySelector('.work-detail')).not.toBeNull());
+ document.querySelector<HTMLButtonElement>('.work-detail header button')!.click();await nextTick();
+ const back=el.querySelector<HTMLAnchorElement>('a[href*="card-reports"]');
+ expect(back).not.toBeNull();
+ const url=new URL(back!.href);
+ expect(url.searchParams.get('tab')).toBe('overdue');
+ expect(url.searchParams.get('q')).toBe('test');
+});

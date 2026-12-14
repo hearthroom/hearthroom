@@ -230,7 +230,7 @@ it("uses current cover protection when a pending card is marked sensitive", asyn
   expect((await report("tags")).status).toBe(201);
   await env.DB.prepare(`UPDATE card_numbers SET cover_review_sensitive=1 WHERE num=?`).bind(cardId).run();
   const { items: [group] } = await (await request("/v1/moderation/card-reports", "reviewer")).json() as { items: object[] };
-  expect(group).toMatchObject({ artwork: "" });
+  expect(group).toMatchObject({ artwork: "", coverSensitive: true });
 });
 
 it("lets an age-verified reviewer take over when a claimed card becomes restricted", async () => {
@@ -290,6 +290,8 @@ it("separates overdue groups and fences explicit takeovers by revision and previ
   expect((await claim("author", revision)).status).toBe(404);
   expect((await claim("reviewer2")).status).toBe(409);
   expect((await claim("reviewer2", revision - 1)).status).toBe(409);
+  // Older assignments may have no initial claim event. The takeover still records its predecessor.
+  await env.DB.prepare("DELETE FROM audit_log WHERE action='claimed' AND subject_id=?").bind(group.id).run();
   expect(await (await claim("reviewer2", revision)).json()).toMatchObject({ mine: true, revision: revision+1, dueAt: due });
   expect(await read("/" + group.id)).toMatchObject({ mine: false, canTakeOver: false });
   expect((await claim("reviewer", revision + 1)).status).toBe(409);

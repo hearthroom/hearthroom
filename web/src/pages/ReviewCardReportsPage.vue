@@ -192,7 +192,7 @@ async function download() {
     </div>
     <div v-else-if="!error" class="report-grid">
       <ModerationTile v-for="group in queue" :key="group.id" :data-report-group="group.id" :number="group.cardId"
-        :draft="!!drafts.get('rep:'+group.id)" :url="group.artwork" :name="group.restricted?'—':reportCardName(group.names,locale)||t('cardReports.cardUnavailable')"
+        :draft="!!drafts.get('rep:'+group.id)" :url="group.artwork" :sensitive="group.coverSensitive" :name="group.restricted?'—':reportCardName(group.names,locale)||t('cardReports.cardUnavailable')"
         :urgent="!group.closedAt&&(group.priority||tab==='overdue')" :disabled="!!claiming" @click="open(group)">
         <template #meta>
           <span v-if="group.result" class="chip">{{t(`cardReports.result.${group.result}`)}}</span>
@@ -241,7 +241,7 @@ async function download() {
 .report-queue__stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(100px, 1fr)); gap: var(--s-3); padding: var(--s-4); margin: 0; }
 .report-queue__stats dt { color: var(--text-2); font-size: .875rem; }
 .report-queue__stats dd { margin: 0; font-weight: 700; }
-.report-queue__sort { display: flex; align-items: center; gap: var(--s-2); }
+.report-queue__sort { white-space:nowrap; display: flex; align-items: center; gap: var(--s-2); }
 .report-queue__empty { padding: var(--s-4); }
 .report-queue__empty { justify-items: start; }
 .report-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(232px,1fr));gap:var(--s-2);}

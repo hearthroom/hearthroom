@@ -122,7 +122,8 @@ function groupSummary(g: Group, actorId: string, current?: Presentation, allowAd
     && !allowsCoverControls(JSON.parse(current.tags)) ? current.background_url ?? "" : "";
   const assigned = g.closed_at ? g.assigned_to !== null : g.assigned === 1;
   return {
-    id: g.id, cardId: g.card_id, names: display ? nameOf(g.names) : {}, artwork, count: g.count, restricted: !display,
+    id: g.id, cardId: g.card_id, names: display ? nameOf(g.names) : {}, artwork,
+    coverSensitive: !display || !!(current?.cover_author_sensitive || current?.cover_review_sensitive), count: g.count, restricted: !display,
     createdAt: g.created_at, dueAt: g.due_at, priority: Boolean(g.priority), revision: g.revision,
     formerHandler: !!g.previous && g.assigned_to !== actorId,
     canTakeOver: display && assigned && !g.closed_at && g.assigned_to !== actorId && g.due_at <= now && !g.previous,
@@ -139,7 +140,7 @@ const activeAssignment = `EXISTS(SELECT 1 FROM reviewers r
     AND NOT EXISTS(SELECT 1 FROM review_agents a WHERE a.member_id=r.member_id AND a.revoked_at IS NULL)
     AND (NOT ${restrictedNow} OR EXISTS(SELECT 1 FROM members m WHERE m.id=r.member_id AND m.age_verified_at IS NOT NULL)))`;
 const previousHandler = `EXISTS(SELECT 1 FROM audit_log a WHERE a.subject_kind='card_report' AND a.subject_id=g.id
-  AND a.action IN ('claimed','reclaimed') AND a.actor_member_id=?)`;
+  AND a.action IN ('claimed','reclaimed') AND ? IN (a.actor_member_id,json_extract(a.before_json,'$.assignedTo')))`;
 const staffProjection = `SELECT g.*,CASE WHEN g.closed_at IS NULL AND g.assigned_to IS NOT NULL THEN ${previousHandler} ELSE 0 END AS previous,m.handle AS assignee,${activeAssignment} AS assigned
   FROM card_report_groups g LEFT JOIN members m ON m.id=g.assigned_to`;
 
