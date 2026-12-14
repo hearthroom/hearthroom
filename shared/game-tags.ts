@@ -2,7 +2,7 @@
  * 遊戲類型標籤（spec 2026-12-14-game-mode-design §4「兩種標籤」）。
  *
  * 清單是 Steam 商店公開的標籤目錄，整份照用、不增不刪不改名，五語名稱也是 Steam 自己的（不是我們翻的）。
- * `game-tags.json` 逐字取自共用契約 hearthroom/components@f1110cfbbcce4e62c310cc11b140e34bae7f257a
+ * `game-tags.json` 逐字取自共用契約 hearthroom/components@50f3005a16a4f51ade6130755fdbeb04cd4140c6
  * 的 contracts/game-tags.json；更新時重抄同一份檔、改這行的 pin，CLI、Provider、站台釘同一版。
  * 標籤編號與五語名稱來自 Valve 維護的 Steam 商店公開標籤目錄（契約倉 NOTICE）。
  *
