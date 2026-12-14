@@ -45,6 +45,7 @@ export async function resetDb(): Promise<void> {
   statements.push(env.DB.prepare('DELETE FROM author_visibility_operations'));
   statements.push(env.DB.prepare('DELETE FROM account_route_handoffs'));
   statements.push(env.DB.prepare('DELETE FROM account_route_families'));
+  statements.push(env.DB.prepare('DELETE FROM account_route_logouts'));
   statements.push(env.DB.prepare('DELETE FROM member_conversation_hides'));
   statements.push(env.DB.prepare('DELETE FROM promo_attributions'));
   statements.push(...['workshop_review_holds','workshop_review_stamps','workshop_review_submissions','workshop_appeals','workshop_versions','card_workshop_interest','workshop_sync_events','workshop_outbox_cursor','workshop_policies','workshops'].map(t=>env.DB.prepare(`DELETE FROM ${t}`)));

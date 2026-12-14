@@ -22,7 +22,8 @@ export { siteSessionCookie } from './session-read';
 type AuthContext={Bindings:Env;Variables:{ev:Pending;authFunnel:AuthFunnelDimensions;authFunnelError:string;authFunnelSession:boolean}};
 type C = Context<AuthContext>;
 const DAY=86400000, ATTEMPT_TTL=10*60000, SESSION_IDLE=30*DAY, SESSION_MAX=180*DAY, SESSION_TOUCH=DAY;
-const SESSION=SITE_SESSION_COOKIE, FLOW='__Host-hr-auth', REAUTH='__Host-hr-reauth';
+const SESSION=SITE_SESSION_COOKIE, FLOW='__Host-hr-auth';
+const REAUTH='__Host-hr-reauth', REAUTH_DONE='__Host-hr-reauth-done';
 const ROUTE_SOURCE='__Host-hr-route-source', ROUTE_TARGET='__Host-hr-route-target', ROUTE_TTL=60000;
 // profile.write：把本站的顯示名稱寫回 Harbor 當暱稱（見 syncNickname）。加這項之前，Harbor 那邊的固定客戶端要先登記它，
 // 否則授權請求會因為超出客戶端的範圍被拒。
@@ -40,7 +41,7 @@ const scopeFor=(env:Env,provider:ProviderId)=>{
 type Pair={accessToken:string;refreshToken:string;clientId:string;expiresAt:number;audience?:CredentialAudience};
 type Attempt={state_hash:string;browser_hash:string;origin:string;provider:ProviderId;source_session:string|null;payload:string;phase:string;expires_at:number};
 export type Credential={provider:ProviderId;external_id:string;generation:string;payload:string;state:string;expires_at:number;refresh_started:number|null;updated_at:number;audience:string};
-type Flow={verifier:string;clientId:string;redirectUri:string;returnTo:string;audience?:CredentialAudience;locale?:string;silent?:boolean;linkFrom?:ProviderId;pair?:Pair;externalId?:number;resultSession?:string};
+type Flow={verifier:string;clientId:string;redirectUri:string;returnTo:string;audience?:CredentialAudience;locale?:string;silent?:boolean;logoutGeneration?:string;linkFrom?:ProviderId;pair?:Pair;externalId?:number;resultSession?:string};
 const SILENT_ERRORS=new Set(['login_required','consent_required','interaction_required','account_selection_required']);
 const bytes=(s:string)=>new TextEncoder().encode(s);
 const base64=(a:Uint8Array)=>btoa(String.fromCharCode(...a));
@@ -83,6 +84,15 @@ function originOf(c:C){
 }
 function writeCookie(c:C,name:string,value:string,seconds:number){
   setCookie(c,name,value,{httpOnly:true,secure:true,sameSite:'Lax',path:'/',maxAge:seconds});
+}
+function pendingLogout(c: C): string | undefined {
+  const generation = getCookie(c, REAUTH);
+  return generation && generation !== getCookie(c, REAUTH_DONE) ? generation : undefined;
+}
+function acknowledgeLogout(c: C, generation: string | undefined) {
+  // A response may arrive after another tab logs out again. Acknowledging only
+  // this generation leaves any later logout in effect, regardless of response order.
+  if (generation) writeCookie(c, REAUTH_DONE, generation, SESSION_MAX/1000);
 }
 const publicPair=(pair:Pair)=>({accessToken:pair.accessToken,expiresAt:pair.expiresAt});
 function providerOf(value:unknown,env:Env):ProviderId {
@@ -553,6 +563,7 @@ accountAuthRoutes.post('/v1/auth/route-redeem',async c=>{
   const created=results[0].results[0] as {expires_at:number}|undefined;
   if(!created)throw new HttpError(400,'auth_route_invalid');
   writeCookie(c,SESSION,raw,Math.max(0,Math.floor((created.expires_at-now)/1000)));
+  acknowledgeLogout(c, pendingLogout(c));
   // Retain the short-lived browser fence until expiry or logout, including when
   // another tab prepared a transfer while this session response was in flight.
   return c.json({ok:true,returnTo:row.return_to});
@@ -588,8 +599,7 @@ function authFunnelError(c:C):string|undefined{
   if(c.error)return 'auth_provider_unavailable';
   return c.get('authFunnelError')??(c.res.status>=400?'other_error':undefined);
 }
-async function requiresFreshLogin(c: C): Promise<boolean> {
-  if (getCookie(c, REAUTH) === '1') return true;
+async function wasSignedOutOnAnotherRoute(c: C): Promise<boolean> {
   // A sibling origin cannot set our cookies. Its logout transaction records the
   // removed session so the old cookie here can still require a fresh sign-in.
   const session = getCookie(c, SESSION);
@@ -601,7 +611,8 @@ async function requiresFreshLogin(c: C): Promise<boolean> {
 accountAuthRoutes.post('/v1/auth/start',async c=>{
   const body=await authBody(c),provider=providerOf(body.provider,c.env),origin=originOf(c);
   if(body.linkFrom)throw new HttpError(410,'service_retired');
-  const reauthenticate = await requiresFreshLogin(c);
+  const logoutGeneration = pendingLogout(c);
+  const reauthenticate = !!logoutGeneration || await wasSignedOutOnAnotherRoute(c);
   if(body.silent===true&&(c.env.AUTH_SILENT_ENABLED!=='true'||reauthenticate))throw new HttpError(503,'auth_silent_not_enabled');
   const url=new URL(authorizationOrigin(c.env,provider)+'/oauth/authorize');
   const browser=random(),state=random(),stateHash=await hash(state),verifier=random();
@@ -612,7 +623,7 @@ accountAuthRoutes.post('/v1/auth/start',async c=>{
   const usePreviousOrigin=resourceBase.replace(/\/$/,'')===previousApiOrigin(c.env);
   const audience=usePreviousOrigin?previousCredentialAudience(c.env):DEFAULT_PROVIDER;
   const boundResource=credentialBaseOf(c.env,provider,audience)+'/open/v1';
-  const flow:Flow={verifier,clientId,redirectUri,audience,returnTo:safePath(body.returnTo),...(locale?{locale}:{}),...(body.silent===true?{silent:true}:{})};
+  const flow:Flow={verifier,clientId,redirectUri,audience,returnTo:safePath(body.returnTo),...(locale?{locale}:{}),...(body.silent===true?{silent:true}:{}),...(logoutGeneration?{logoutGeneration}:{})};
   await c.env.DB.prepare('INSERT INTO account_auth_attempts VALUES(?,?,?,?,?,?,?,?)').bind(stateHash,await hash(browser),origin,provider,null,await sealAuth(c.env,'attempt:'+stateHash,flow),'code',Date.now()+ATTEMPT_TTL).run();
   writeCookie(c,FLOW,browser,ATTEMPT_TTL/1000);
   // 玩家在這裡用的介面語言：Harbor 的登入／同意頁用它，也記成成員的語言。只收像語言標籤的值。
@@ -688,7 +699,7 @@ accountAuthRoutes.post('/v1/auth/complete',async c=>{
       if(name&&name!==(me.nickName??'').trim())syncNickname(c,pair.accessToken,name);
     }
     writeCookie(c,SESSION,raw,SESSION_IDLE/1000);
-    if(!flow.silent&&getCookie(c,REAUTH)==='1')writeCookie(c,REAUTH,'',0);
+    acknowledgeLogout(c, flow.logoutGeneration);
     // Keep the receipt cookie until expiry: a concurrent logout must also invalidate this session.
   }
   if(flow.silent)await metric(c.env,'silent','site','granted');
@@ -818,7 +829,7 @@ accountAuthRoutes.post('/v1/auth/logout',async c=>{
   ]);
   if(raw)await c.env.DB.prepare('DELETE FROM account_sessions WHERE token_hash=?').bind(await hash(raw)).run();
   writeCookie(c,ROUTE_SOURCE,'',0);writeCookie(c,ROUTE_TARGET,'',0);
-  writeCookie(c,REAUTH,'1',SESSION_MAX/1000);
+  writeCookie(c,REAUTH,random(),SESSION_MAX/1000);
   writeCookie(c,SESSION,'',0);return c.json({ok:true});
 });
 accountAuthRoutes.post('/v1/auth/disconnect',async c=>{

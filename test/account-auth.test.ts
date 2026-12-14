@@ -24,10 +24,14 @@ async function request(path: string, body?: unknown, extra: Record<string,string
     headers: { Origin: origin, 'X-Hearthroom-Request': '1', Cookie: cookieHeader(), 'Content-Type':'application/json', ...extra },
     ...(body === undefined ? {} : {body: JSON.stringify(body)}),
   }), authEnv(), context);
-  for (const c of response.headers.getSetCookie()) {
-    const pair = c.split(';')[0]; const eq = pair.indexOf('='); cookies[pair.slice(0,eq)]=pair.slice(eq+1);
-  }
+  receiveCookies(response);
   return response;
+}
+function receiveCookies(response: Response) {
+  for (const c of response.headers.getSetCookie()) {
+    const pair = c.split(';')[0]; const eq = pair.indexOf('=');
+    cookies[pair.slice(0,eq)]=pair.slice(eq+1);
+  }
 }
 beforeEach(async()=>{ await resetDb(); cookies={}; envOverride={ARKOLINK_CLIENT_ID:''}; });
 afterEach(()=>{ background=undefined; vi.restoreAllMocks(); });
@@ -107,7 +111,7 @@ it('requires fresh provider sign-in after a site logout until the next successfu
   await login(DEFAULT_PROVIDER, 22);
   const logout = await request('logout', {});
   expect(logout.status).toBe(200);
-  expect(logout.headers.getSetCookie()).toContainEqual(expect.stringMatching(/^__Host-hr-reauth=1;.*HttpOnly/));
+  expect(logout.headers.getSetCookie()).toContainEqual(expect.stringMatching(/^__Host-hr-reauth=[A-Za-z0-9_-]{43};.*HttpOnly/));
   expect((await request('start', {provider: DEFAULT_PROVIDER, silent: true})).status).toBe(503);
   const retry = await authorize();
   expect(retry.searchParams.get('prompt')).toBe('login');
@@ -121,6 +125,27 @@ it('requires fresh provider sign-in after a site logout until the next successfu
   const session = await request('session', {provider: DEFAULT_PROVIDER});
   expect(await session.json()).toMatchObject({me: {accountNumId: 31}});
   expect((await authorize()).searchParams.get('prompt')).toBeNull();
+});
+
+it('keeps a newer logout when an older sign-in response arrives afterward', async()=>{
+  providers();
+  await login(DEFAULT_PROVIDER, 22);
+  expect((await request('logout', {})).status).toBe(200);
+  const start = await request('start', {provider: DEFAULT_PROVIDER});
+  const url = new URL((await start.json() as {url: string}).url);
+  expect(url.searchParams.get('prompt')).toBe('login');
+
+  const beforeResponse = {...cookies};
+  const completion = await request('complete', {code: '31', state: url.searchParams.get('state')});
+  expect(completion.status).toBe(200);
+
+  // Logout reaches the Worker before the earlier response reaches the browser.
+  cookies = beforeResponse;
+  expect((await request('logout', {})).status).toBe(200);
+  receiveCookies(completion);
+  expect((await request('session', {provider: DEFAULT_PROVIDER})).status).toBe(401);
+  const retry = await request('start', {provider: DEFAULT_PROVIDER});
+  expect(new URL((await retry.json() as {url: string}).url).searchParams.get('prompt')).toBe('login');
 });
 
 it('counts managed interactive success and silent miss by UI locale and edge country', async()=>{

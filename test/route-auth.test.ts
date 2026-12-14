@@ -271,6 +271,24 @@ it('retains default route-only logout and records low-cardinality metrics',async
   expect(text).not.toContain(code);expect(text).not.toContain(source);
 });
 
+it('clears the fresh-login requirement after a successful signed-in route handoff',async()=>{
+  await session();
+  const initial=await issued();
+  expect((await request(target,'/v1/auth/route-redeem',{code:initial})).status).toBe(200);
+  expect((await request(target,'/v1/auth/logout',{})).status).toBe(200);
+
+  const prompt = async () => {
+    const response=await request(target,'/v1/auth/start',{provider:'arkolink'}, {}, {ARKOLINK_CLIENT_ID:'test-route-client'});
+    expect(response.status).toBe(200);
+    return new URL((await response.json() as {url:string}).url).searchParams.get('prompt');
+  };
+  expect(await prompt()).toBe('login');
+  const handoff=await issued();
+  expect((await request(target,'/v1/auth/route-redeem',{code:handoff})).status).toBe(200);
+  expect((await request(target,'/v1/auth/session',{})).status).toBe(200);
+  expect(await prompt()).toBeNull();
+});
+
 it('keeps an existing former-route family session discoverable and signs it out with the group',async()=>{
   const here=await session(source);
   const there=await session(formerRoute);
