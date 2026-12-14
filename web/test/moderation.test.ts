@@ -367,3 +367,31 @@ it('keeps the filtered return path when the report dialog closes',async()=>{
  expect(url.searchParams.get('tab')).toBe('overdue');
  expect(url.searchParams.get('q')).toBe('test');
 });
+
+it('ignores a late cover response after reopening the same card with a different selection',async()=>{
+ let finish!:(value:unknown)=>void;
+ const card={id:'100003',name:'Late cover',tags:[],status:'approved',coverUrl:'https://example.test/art',boardHidden:false,publicBlocked:false};
+ mock.request.mockImplementation(async(path:string)=>{
+  if(path.endsWith('/cover'))return new Promise(resolve=>{finish=resolve;});
+  return path.startsWith('/cards?')?{items:[{...card}]}:{card:{...card},cases:[],events:[],reviews:[]};
+ });
+ await router.push('/review/cards?q=100003');
+ await vi.waitFor(()=>expect(document.querySelector('#case-action')).toBeTruthy());
+ const select=document.querySelector<HTMLSelectElement>('#case-action')!;
+ select.value='cover_mark';select.dispatchEvent(new Event('change'));await nextTick();
+ const field=document.querySelector<HTMLTextAreaElement>('.cover-mark textarea')!;
+ field.value='Check';field.dispatchEvent(new Event('input'));await nextTick();
+ document.querySelector<HTMLButtonElement>('.cover-mark .btn--primary')!.click();
+ await vi.waitFor(()=>expect(finish).toBeDefined());
+ await router.push('/review/cards?q=100003&tag=story');
+ await vi.waitFor(()=>expect(document.querySelector('#case-action')).not.toBe(select));
+ await vi.waitFor(()=>expect(document.querySelector('.cover-mark')).toBeTruthy());
+ document.querySelector<HTMLButtonElement>('.desk-column .subtle button.btn--ghost')!.click();await nextTick();
+ const reason=document.querySelector<HTMLTextAreaElement>('#card-reason')!;
+ reason.value='A new decision';reason.dispatchEvent(new Event('input'));await nextTick();
+ const calls=mock.request.mock.calls.length;
+ finish({coverReviewSensitive:true,coverSensitive:true});
+ await new Promise(resolve=>setTimeout(resolve,0));
+ expect(reason.value).toBe('A new decision');
+ expect(mock.request).toHaveBeenCalledTimes(calls);
+});

@@ -324,11 +324,14 @@ const coverState = computed(() => ({
 async function setCover(body:{sensitive:boolean;reason:string;operationId:string}){
  const card=history.value?.card;
  if(!card)throw new Error(t('state.loadFailed'));
+ const gen=selectionGeneration,who=identity();
+ const valid=()=>alive&&gen===selectionGeneration&&who===identity()&&history.value?.card.id===card.id;
  const access=await token();
+ if(!valid())throw new Error(t('state.loadFailed'));
  const state=await moderationRequest<ReviewerCoverState>(`/cards/${card.id}/cover`,access,body);
- if(history.value?.card.id===card.id){
+ if(valid()&&history.value){
   Object.assign(history.value.card,state);clearSubmittedDraft();
-  void moderationRequest<CardHistory>(`/cards/${card.id}?lang=${locale.value}`,access).then(ratingUpdated).catch(()=>{});
+  void moderationRequest<CardHistory>(`/cards/${card.id}?lang=${locale.value}`,access).then(fresh=>{if(valid())ratingUpdated(fresh);}).catch(()=>{});
  }
  return state;
 }
