@@ -462,7 +462,7 @@ function boardWindowCondition(
 export const NOT_A_COPY = (table: string) =>
   `NOT EXISTS (SELECT 1 FROM work_copies w WHERE w.provider = ${table}.provider AND w.role_id = ${table}.source_role_id)`;
 
-const inList = (table: string) => `EXISTS (SELECT 1 FROM json_each(${table}.tags) WHERE json_each.value IN (SELECT value FROM json_each(?)))`;
+const inList = (table: string, parameter = "?") => `EXISTS (SELECT 1 FROM json_each(${table}.tags) WHERE json_each.value IN (SELECT value FROM json_each(${parameter})))`;
 /** 「卡片標籤裡沒有任何一個在名單裡」：跟 tags 的 EXISTS 同一個形狀，反過來。 */
 const excludeClause = (table: string) => `NOT ${inList(table)}`;
 
@@ -862,17 +862,23 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
         .bind(DEFAULT_PROVIDER, opts.zone, opts.since - opts.dailyRankExtension, DEFAULT_PROVIDER, ...binds, opts.limit + 1, opts.offset)
         .all<T>();
     }
+    const singleTag = opts.tagGroups?.length === 1;
     const zonedHeat = columns === CARD_ID_COLUMN && !opts.anyStatus && opts.sort === "hot" &&
-      opts.zone && where.length === publicClauseCount + 1 && !search &&
+      opts.zone && where.length === publicClauseCount + (singleTag ? 2 : 1) && !search &&
       opts.offset >= 0 && opts.limit >= 0 && Number.isSafeInteger(opts.offset + opts.limit + 1);
     if (zonedHeat) {
       // Neither zone can contribute more than offset + limit + 1 eligible cards
       // to the merged page. Keep every visibility predicate before that limit.
       const publicScope = where.slice(0, publicClauseCount).join(" AND ");
+      // IS TRUE keeps SQLite from turning EXISTS into a join after the
+      // membership and policy probes. Rare tags may visit the entire zone.
+      const tagFilter = singleTag
+        ? `AND ${inList("c", "?5")} IS TRUE`
+        : "";
       const topInZone = (zoneCondition: string) => `
         SELECT c.id, c.zone, c.heat, c.talk_num, c.registered_at
         FROM cards c INDEXED BY idx_cards_zone_heat
-        WHERE ${zoneCondition} AND ${publicScope}
+        WHERE ${zoneCondition} ${tagFilter} AND ${publicScope}
         ORDER BY c.heat DESC, c.talk_num DESC, c.registered_at DESC, c.id
         LIMIT ?2`;
       // The old provider/zone scan visits complete ties by zone, then row ID.
@@ -884,7 +890,7 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
         ) r
         ORDER BY r.heat DESC, r.talk_num DESC, r.registered_at DESC, r.zone, r.id
         LIMIT ?3 OFFSET ?4`)
-        .bind(opts.zone, opts.offset + opts.limit + 1, opts.limit + 1, opts.offset)
+        .bind(opts.zone, opts.offset + opts.limit + 1, opts.limit + 1, opts.offset, ...(singleTag ? [binds[1]] : []))
         .all<T>();
     }
     const authorSeek = columns === CARD_ID_COLUMN && !opts.anyStatus &&

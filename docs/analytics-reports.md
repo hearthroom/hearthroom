@@ -27,6 +27,8 @@ Dataset: `hearthroom_events` (the `EVENTS` binding in `wrangler.toml`). One data
 | `blob16` | registered promotional `utm_campaign` on a successful GET HTML response; otherwise empty. Added after blob15 so old queries keep their layout. |
 | `blob17` | bounded public aggregate proof outcome for aggregate reads, or chat visibility's existing first flag for chat events |
 | `double1..4` | duration ms, result count, offset, HTTP status (all 0 for beacon events) |
+| `blob18` | On tag counts only, the proof source is scheduled, shared (in-flight waiter), cached (zone), or cold. Independent of response cache hits and blob17. Chat fields remain unchanged. |
+| `double6..8` | On tag counts with blob18, milliseconds for parallel viewer access and revision, aggregate proof, and response cache lookup. A revision retry records the last attempt here. Total duration still covers both attempts. |
 | `double5` | `talk_updated`: rows whose talk count changed in a successful `heat_sync` batch; 0 for other events. `resultCount` counts rows with either counter changed. |
 
 The blog and campaign events are beacon events (`POST /v1/e`): they are fired by the browser,

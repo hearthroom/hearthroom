@@ -970,6 +970,44 @@ it.each(['provider_invalid_response','d1_claim_error'] as const)('records the bo
  expect(await opsMetrics(env.DB)).toContain(`hearthroom_aggregate_proof_shadow_failures_total{operation="build",outcome="${cause}"} 1`);
 });
 
+it('keeps proof source and phase timings on tag count response hits',async()=>{
+ await aggregateFixture(1);
+ const {network}=providerFixture('public');
+ const points:AnalyticsEngineDataPoint[]=[];
+ const vars={PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS:'1800',EVENTS:{writeDataPoint:(point:AnalyticsEngineDataPoint)=>{points.push(point);}}};
+ for(const source of ['cold','cached','scheduled']){
+  if(source==='scheduled'){
+   // Expire the zone proof but retain the verified response.
+   vi.spyOn(Date,'now').mockReturnValue(Date.now()+31_000);
+   await env.DB.prepare("INSERT INTO public_aggregate_proof(scope,revision,expires_at) SELECT 'scheduled-global-v2',revision,? FROM moderation_clock WHERE id=1")
+    .bind(Date.now()+240_000).run();
+  }
+  const response=await request('https://tag-phases.test/v1/tags/counts?zone=zh',undefined,{},env.DB,{
+   ...vars,PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES:source==='scheduled'?'5':'0',
+  });
+  expect(response.status).toBe(200);
+  const point=points.at(-1)!;
+  expect(point.blobs?.[17]).toBe(source);
+  if(source!=='cold')expect(point.blobs?.[13]).toBe('tag_counts_response_hit');
+  expect(point.doubles?.slice(5)).toEqual([expect.any(Number),expect.any(Number),expect.any(Number)]);
+ }
+ expect(network).toHaveBeenCalledTimes(1);
+});
+
+it('pages the local proof past 1000 without widening Provider batches or losing the last denial',async()=>{
+ await aggregateFixture(1001);
+ const {network,current}=providerFixture('public');
+ const read=network.getMockImplementation()!;
+ network.mockImplementation(async(input,init)=>{
+  if(network.mock.calls.length===6)current.access='private';
+  return read(input,init);
+ });
+ const {db,queries}=recordD1(env.DB);
+ expect(await provePublicAggregates({...env,DB:db,HOSTING_SERVICE_KEY:'fixture-issuer'},'zh')).toEqual([101001]);
+ expect(network.mock.calls.map(([,init])=>JSON.parse(String(init?.body)).items.length)).toEqual([200,200,200,200,200,1]);
+ expect(queries.filter(sql=>sql.includes('FROM managed_work_access p JOIN cards c'))).toHaveLength(2);
+});
+
 it('counts all contributors beyond two full visibility batches and reuses a warm proof',async()=>{
  await aggregateFixture(401);const {network}=providerFixture('public');
  for(let repeat=0;repeat<2;repeat++){

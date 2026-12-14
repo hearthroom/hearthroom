@@ -222,6 +222,10 @@ async function aggregateExclusions(db:D1Database,source:'request'|'scheduled',id
  return ids.sort((a,b)=>a-b);
 }
 
+// Fetch five Provider batches per D1 round trip. Keep the same ordered
+// keyset and the independent 200-identity limit on each authority check.
+const AGGREGATE_PAGE_SIZE=5*WORK_READ_BUDGET;
+
 export async function provePublicAggregates(env:Env,zone?:string,revision?:number):Promise<number[]>{
  const excludedCardIds:number[]=[];
  let after=0;
@@ -237,17 +241,18 @@ export async function provePublicAggregates(env:Env,zone?:string,revision?:numbe
    WHERE p.access='public' AND p.restriction='none' AND p.sync_state='complete'
    AND p.moderation_revision=p.confirmed_moderation_revision AND c.status='approved' AND c.board_hidden=0 AND c.public_blocked=0 AND c.provider_public_blocked=0
    ${zone?"AND c.zone IN (?, 'all')":''} AND c.id>? ORDER BY c.id LIMIT ?`)
-    .bind(...(zone?[zone]:[]),after,WORK_READ_BUDGET).all<PublicVisibilityRow&PublicVisibilityPolicy>();
+    .bind(...(zone?[zone]:[]),after,AGGREGATE_PAGE_SIZE).all<PublicVisibilityRow&PublicVisibilityPolicy>();
    if(result.results.length&&!excluded)excluded=await excludedAuthorKeys(env.DB);
   }catch(cause){throw new AggregateProofD1ScanError('Public aggregate candidate read failed',{cause});}
-  // The candidate query already read each Harbor policy. Use that snapshot
-  // for the same live Provider check done by the other public surfaces.
-  const joinedPolicies=new Map(result.results.filter(row=>row.provider===DEFAULT_PROVIDER).map(row=>[row.source_role_id,row]));
-  const visible=await observeRead(env,'aggregate',
-   ()=>publicRows(env,result.results,excluded,after===0?restartRetry:undefined,joinedPolicies),
-   checked=>checked.rows.length===result.results.length);
-  recordAggregateExclusions(result.results,visible,excludedCardIds);
-  if(result.results.length<WORK_READ_BUDGET)break;
+  for(let index=0;index<result.results.length;index+=WORK_READ_BUDGET){
+   const batch=result.results.slice(index,index+WORK_READ_BUDGET);
+   const joinedPolicies=new Map(batch.filter(row=>row.provider===DEFAULT_PROVIDER).map(row=>[row.source_role_id,row]));
+   const visible=await observeRead(env,'aggregate',
+    ()=>publicRows(env,batch,excluded,after===0&&index===0?restartRetry:undefined,joinedPolicies),
+    checked=>checked.rows.length===batch.length);
+   recordAggregateExclusions(batch,visible,excludedCardIds);
+  }
+  if(result.results.length<AGGREGATE_PAGE_SIZE)break;
   after=Number(result.results.at(-1)!.id);
  }
  // Confirm that the joined policies still cover the whole proof when publishing it.
@@ -309,7 +314,7 @@ async function cachedProof(cache:Cache,key:Request|string,ttl:number):Promise<Ag
 /** A successful catalog proof can be shared by the aggregate routes in one zone. */
 export async function proveCachedPublicAggregates(
  env:Env,ctx:Pick<ExecutionContext,'waitUntil'>,requestUrl:string,zone:string|undefined,revision:number,
-):Promise<AggregateProof & {hit:boolean;scheduled?:boolean}>{
+):Promise<AggregateProof & {hit:boolean;scheduled?:boolean;shared?:boolean}>{
  const period=aggregateProofPeriod(env);
  const url=new URL('/__aggregate-proof',requestUrl);
  url.searchParams.set('zone',zone??'all');
@@ -350,7 +355,7 @@ export async function proveCachedPublicAggregates(
  if(pending){
   const proof=await pending;
   if(proof.expiresAt<=Date.now())throw new AggregateProofExpired();
-  return {...proof,hit:true};
+  return {...proof,hit:true,shared:true};
  }
 
  // Expiration starts before the first authority batch. A slow or out-of-order

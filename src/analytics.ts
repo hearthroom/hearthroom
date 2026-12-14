@@ -58,6 +58,12 @@ export interface EventFields {
   talk_updated?: number;
   chatBody?: NonNullable<ReturnType<typeof chatBodyObservation>>;
   aggregateProofOutcome?: AggregateProofOutcome;
+  tagCountsTiming?: {
+    proof: "scheduled" | "shared" | "cached" | "cold";
+    accessRevisionMs: number;
+    proofMs: number;
+    cacheMs: number;
+  };
 }
 
 /** blob 的顺序。查询时 blob1..blob16 就照这个数。 */
@@ -86,10 +92,15 @@ export function emit(env: Env, ctx: { waitUntil(p: Promise<unknown>): void } | u
     const dataset = env.EVENTS;
     if (!dataset) return; // 分叉没配绑定：静默跳过，这不是错误
     const blobs = BLOBS.map(k => str(fields[k]));
+    const doubles = DOUBLES.map((k) => num(fields[k]));
     const chatBody = fields.chatBody;
     if (chatBody) {
       // Chat visibility owns blob17–20 on its events.
       blobs.push(String(chatBody.hasDisplayRules), String(chatBody.hasCardCss), chatBody.pageMode, String(chatBody.hasThinking));
+    } else if (fields.tagCountsTiming) {
+      const {proof, accessRevisionMs, proofMs, cacheMs} = fields.tagCountsTiming;
+      blobs.push(fields.aggregateProofOutcome ?? "", proof);
+      doubles.push(num(accessRevisionMs), num(proofMs), num(cacheMs));
     } else if (fields.aggregateProofOutcome) {
       // Public proof outcomes use blob17 on aggregate reads only.
       blobs.push(fields.aggregateProofOutcome);
@@ -97,7 +108,7 @@ export function emit(env: Env, ctx: { waitUntil(p: Promise<unknown>): void } | u
     const point = {
       indexes: [str(fields.event)],
       blobs,
-      doubles: DOUBLES.map((k) => num(fields[k])),
+      doubles,
     };
     const write = () => dataset.writeDataPoint(point);
     if (ctx) ctx.waitUntil(Promise.resolve().then(write));

@@ -316,6 +316,9 @@ describe("D1 read optimization (Batch 2)", () => {
         VALUES('hot-private','arkolink','private','private',1,'none','complete',1,1)`),
       env.DB.prepare("INSERT INTO work_copies(work_id,provider,external_id,role_id,updated_at) VALUES('hot-private','arkolink',4011,'copy',1)"),
     ]);
+    await env.DB.prepare(`UPDATE cards SET
+      tags=CASE WHEN id=100022 THEN '["rare","alias"]' WHEN id%3=0 AND id>200000 THEN '["other"]' ELSE '["common"]' END,
+      provider_public_blocked=(id=200999)`).run();
     const { db, log } = instrumentReadsWrites(env.DB, true);
     // The redundant provider predicate keeps this call on the prior candidate shape.
     // Pin the serving plan seen in production for equal-key order on the legacy side.
@@ -342,6 +345,22 @@ describe("D1 read optimization (Batch 2)", () => {
       }
       expect(optimized.plan.filter(step => step.includes("idx_cards_zone_heat (zone=?)"))).toHaveLength(2);
       expect(optimized.reads).toBeLessThan(baseline.reads * (zone === "ko" ? 0.8 : 0.35));
+      for (const group of [["common", "alias"], ["rare"]]) {
+        const tagged = { ...opts, tagGroups: [group] };
+        const original = await listCardIds(legacyDb, { ...tagged, provider: "arkolink" });
+        const before = log.at(-1)!;
+        const result = await listCardIds(db, tagged);
+        const after = log.at(-1)!;
+        console.log("tagged heat reads", zone, allowNsfw, group[0], before.reads, after.reads);
+        expect(result).toEqual(original);
+        expect(after.plan.filter(step => step.includes("idx_cards_zone_heat (zone=?)"))).toHaveLength(2);
+        if (group[0] === "rare") expect(result.rows).toEqual(zone === "zh" ? [{ id: "100022" }] : []);
+        if (zone === "zh") expect(after.reads).toBeLessThan(before.reads * 0.6);
+        for (const offset of [1, 200]) {
+          const page = { ...tagged, offset, limit: 2 };
+          expect(await listCardIds(db, page)).toEqual(await listCardIds(legacyDb, { ...page, provider: "arkolink" }));
+        }
+      }
       for (const offset of [1, 200, 12020]) {
         const page = { ...opts, offset, limit: 2 };
         expect(await listCardIds(db, page)).toEqual(await listCardIds(legacyDb, { ...page, provider: "arkolink" }));
@@ -671,6 +690,7 @@ describe("D1 read optimization (Batch 2)", () => {
     const { db: pDb, log: pLog } = instrumentReadsWrites(env.DB, false);
     await provePublicAggregates({ ...env, DB: pDb, HOSTING_SERVICE_KEY: "test-key" } as Env, "zh");
     expect(fetchSpy).toHaveBeenCalledTimes(2);
+    expect(pLog.filter(q => q.sql.includes("FROM managed_work_access p JOIN cards c"))).toHaveLength(1);
     const aggExcl = pLog.filter((q) => q.sql.includes("excluded_members"));
     expect(aggExcl).toHaveLength(1);
     // The candidate query already joins the local gate for every managed work.

@@ -1072,11 +1072,13 @@ app.get("/v1/tags/counts", (c) => retryAggregateRevision(c, async minimumRevisio
   const zone = parseZone(c.req.query("zone"));
   const responseTtl = publicResponseCacheTtl(c.env.PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS, 1800);
   const useProjection = responseTtl > 0 && !!c.env.PUBLIC_CATALOG && c.env.PUBLIC_CATALOG_COUNTS_ENABLED === 'true';
+  const accessStarted = performance.now();
   const [allowNsfw, moderation] = await Promise.all([viewerAllowsNsfw(c), aggregateModeration(c, minimumRevision)]);
   const proofStarted = performance.now();
   const proof = await proveCachedPublicAggregates(c.env, c.executionCtx, c.req.url, zone, moderation.revision);
   if (proof.scheduled) note(c,{detail:'aggregate_proof_scheduled'});
-  const timing = `${moderation.timing}, aggregate-proof;desc="${proof.scheduled ? "scheduled" : proof.hit ? "hit" : "miss"}";dur=${(performance.now() - proofStarted).toFixed(1)}`;
+  const proofMs = performance.now() - proofStarted;
+  const timing = `${moderation.timing}, aggregate-proof;desc="${proof.scheduled ? "scheduled" : proof.hit ? "hit" : "miss"}";dur=${proofMs.toFixed(1)}`;
   // The long response cache can be reused only after the current proof agrees
   // about the catalog revision and excluded contributors.
   const key = await boardKey(c.req.url,
@@ -1085,6 +1087,10 @@ app.get("/v1/tags/counts", (c) => retryAggregateRevision(c, async minimumRevisio
   const cacheStarted=performance.now();
   const hit = await readBoardCache(c.env, c.executionCtx, key);
   const cacheMs=performance.now()-cacheStarted;
+  note(c, {tagCountsTiming: {
+    proof: proof.scheduled ? "scheduled" : proof.shared ? "shared" : proof.hit ? "cached" : "cold",
+    accessRevisionMs: proofStarted - accessStarted, proofMs, cacheMs,
+  }});
   if (hit && responseTtl) note(c,{detail:'tag_counts_response_hit'});
   const filters = hit ? undefined : tagFilters(c, allowNsfw);
   if (filters === null) return c.json({ error: "too_many_tags" }, 400);
