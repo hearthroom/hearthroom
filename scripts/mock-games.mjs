@@ -67,7 +67,7 @@ function voteState(cardId) {
 }
 function gameTagVotes(cardId) {
   return [...voteState(cardId).entries()].map(([id, v]) => ({ id, ...v }))
-    .filter((v) => v.author || v.votes >= 3)
+    .filter((v) => v.author || v.mine || v.votes >= 3)
     .sort((a, b) => b.votes - a.votes || Number(b.author) - Number(a.author));
 }
 const voteFor = (signedIn) => signedIn
@@ -210,7 +210,7 @@ http.createServer(async (req, res) => {
       if (mine >= 5) return send(res, 409, { error: "game_vote_limit" });
       state.set(tag.id, { ...cur, votes: cur.votes + 1, mine: true });
     } else if (m === "DELETE" && cur.mine) state.set(tag.id, { ...cur, votes: cur.votes - 1, mine: false });
-    return send(res, 200, { gameTags: gameTagVotes(mm[1]), gameVote: voteFor(true) });
+    return send(res, 200, { gameTagVotes: gameTagVotes(mm[1]), gameVote: voteFor(true) });
   }
 
   // ---- 組件（官方源、社群源）----

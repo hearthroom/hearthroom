@@ -262,7 +262,7 @@ export async function fetchGameTagCounts(rating?: string): Promise<Record<string
   return (await json<{ counts: Record<string, number> }>(res)).counts;
 }
 
-export async function voteGameTag(cardId: string, tagId: number, on: boolean, token: string): Promise<{ gameTags: GameTagVote[]; gameVote: GameVoteState }> {
+export async function voteGameTag(cardId: string, tagId: number, on: boolean, token: string): Promise<{ gameTagVotes: GameTagVote[]; gameVote: GameVoteState }> {
   const res = await fetch(`${COMMUNITY_API}/cards/${encodeURIComponent(cardId)}/game-tags/${tagId}`, {
     method: on ? "PUT" : "DELETE", headers: { ...from(), ...authHeaders(token) },
   });

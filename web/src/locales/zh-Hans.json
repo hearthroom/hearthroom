@@ -7518,5 +7518,8 @@
   "games.tags.theme.err": "至少选一个题材标签",
   "games.tags.genre.err": "至少选一个游戏类型",
   "games.tags.submitnote": "游戏卡送审前，题材标签与游戏类型都要选。",
-  "games.genre.played": "玩过这张卡才能投票"
+  "games.genre.played": "玩过这张卡才能投票",
+  "error.validateReject.promoImageFormat": "第 {index} 张宣传图不是 PNG、JPEG 或 WebP，换成这三种格式之一再保存。",
+  "error.validateReject.promoImageSize": "第 {index} 张宣传图 {sizeMB} MB，超过上限 {maxMB} MB。",
+  "error.validateReject.promoImageNotInLibrary": "第 {index} 张宣传图不在资源库里，先上传到资源库再设置。"
 }

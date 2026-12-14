@@ -41,6 +41,7 @@ import {
   saveApprovedDraft,
   type ApprovedDraft,
   type AuthorAsset,
+  type GameDeclaration,
   fetchEditorCardReference,
   fetchFandomLookup,
   registerCardIdentity,
@@ -79,6 +80,8 @@ import ReplyDefaultsEditor from "@/components/editor/ReplyDefaultsEditor.vue";
 import RegexRulesEditor from "@/components/editor/RegexRulesEditor.vue";
 import RegexIssueList from "@/components/editor/RegexIssueList.vue";
 import { can } from "@/lib/provider";
+import GameEditorSection from "@/components/editor/GameEditorSection.vue";
+import { adultTagsVisible } from "@/lib/adult-consent";
 import { useWorldbookDraft, type WorldbookDraft } from "@/lib/worldbook-draft";
 import ChatTestPanel from "@/components/editor/ChatTestPanel.vue";
 import ResourcePanel from "@/components/editor/ResourcePanel.vue";
@@ -487,8 +490,43 @@ const openingFile = useOpeningFile({
   }),
   maxBytes: openingPageMaxBytes,
 });
-/** 作者資產有沒有沒存的改動：規則與文字框比對，加上檔案卡的（換了檔案、清除）。 */
-const presentationDirty = computed(() => regexDirty.value || openingFile.dirty());
+/**
+ * 遊戲卡的作者宣告（作者資產的 game 欄）：有就是遊戲卡。編輯頁只改遊戲類型與宣傳圖順序，
+ * 引擎、玩法說明原樣送回。gameBase 是上次讀到或存下的那份，比對它決定要不要帶 game 一起存。
+ */
+const gamesEditable = can("games") && can("regex");
+const gameBase = ref<GameDeclaration | null>(null);
+const gameContract = ref<number | undefined>(undefined);
+const gameTags = ref<number[]>([]);
+const gameImages = ref<string[]>([]);
+const gameTagsAlert = ref(false);
+const gameBadImage = ref<{ src: string; message: string } | null>(null);
+const gameCard = computed(() => gamesEditable && !!gameBase.value);
+const gameDirty = computed(() => gameCard.value && (
+  gameTags.value.join(",") !== (gameBase.value?.tags ?? []).join(",") ||
+  gameImages.value.join("\n") !== (gameBase.value?.promoImages ?? []).join("\n")));
+function adoptGame(asset: AuthorAsset, keepEdits = false) {
+  gameBase.value = asset.game ?? null;
+  gameContract.value = asset.gameContractVersion;
+  if (keepEdits) return;
+  gameTags.value = [...(asset.game?.tags ?? [])];
+  gameImages.value = [...(asset.game?.promoImages ?? [])];
+  gameBadImage.value = null;
+}
+/**
+ * 要一起存的遊戲宣告。帶了遊戲類型就宣告第 2 版契約；舊卡（沒存過第 2 版）只換宣傳圖順序時不帶類型、
+ * 不帶版次，上游照舊卡收。空的宣傳圖不送（省略＝保留）。回 "invalid" 表示遊戲類型是空的、不能存。
+ */
+function gameWrite(): { game: GameDeclaration; gameContractVersion?: 2 } | "invalid" | null {
+  if (!gameDirty.value || !gameBase.value) return null;
+  const { engine, howToPlay } = gameBase.value;
+  const game: GameDeclaration = { engine, howToPlay, ...(gameImages.value.length ? { promoImages: [...gameImages.value] } : {}) };
+  if (gameTags.value.length) return { game: { ...game, tags: [...gameTags.value] }, gameContractVersion: 2 };
+  if (gameContract.value === 2 || gameBase.value.tags?.length) return "invalid";
+  return { game };
+}
+/** 作者資產有沒有沒存的改動：規則與文字框比對，加上檔案卡的（換了檔案、清除），以及遊戲宣告。 */
+const presentationDirty = computed(() => regexDirty.value || openingFile.dirty() || gameDirty.value);
 /** 「有沒有開場網頁」：檔案卡也算，必填與誰先說話的判斷要看得到它。 */
 const openingPagePresence = (text: string | undefined) => (openingFile.file.value || (text && /\S/.test(text)) ? OPENING_PAGE_FILENAME : "");
 /**
@@ -1481,6 +1519,7 @@ async function loadRegexRules(token: string) {
     regexVersion.value = asset.version;
     savedOpening.value = openingModeOf(regexSet.value);
     openingFile.adopt(asset);
+    adoptGame(asset);
     return true;
   } catch {
     // Existing author assets are an unknown baseline, not empty data.
@@ -1502,6 +1541,7 @@ async function recoverPendingRegex(token: string) {
     regexSet.value = local ?? copied(regexOriginal.value);
     if (local || openingFile.dirty()) openingFile.adoptServer(asset);
     else openingFile.adopt(asset);
+    adoptGame(asset, gameDirty.value);
     pendingRegexRead.value = false;
     return true;
   } catch { return false; }
@@ -1568,13 +1608,13 @@ async function reconcilePendingOpeningWrite(token: string) {
  * savedAs 是存完要記成「上次存的」那份（大頁面送出時 openingPage 是空字串，記下來的要是真的內容）；
  * clear 時帶 openingPageClear，上游才會清掉存著的大頁面。
  */
-async function saveRegex(token: string, targetRoleId: string, snapshot: RegexRuleSet | null, version: number, opts: { savedAs?: RegexRuleSet; clear?: boolean } = {}) {
+async function saveRegex(token: string, targetRoleId: string, snapshot: RegexRuleSet | null, version: number, opts: { savedAs?: RegexRuleSet; clear?: boolean; game?: { game: GameDeclaration; gameContractVersion?: 2 } | null } = {}) {
   if (!snapshot) return;
   pendingRegexWrite.value = { set: snapshot, version };
   storeDraft();
   let saved;
   try {
-    saved = await saveAuthorAsset(targetRoleId, { ...ruleSetToAuthorAsset(snapshot, version), ...(opts.clear ? { openingPageClear: true as const } : {}) }, token);
+    saved = await saveAuthorAsset(targetRoleId, { ...ruleSetToAuthorAsset(snapshot, version), ...(opts.game ?? {}), ...(opts.clear ? { openingPageClear: true as const } : {}) }, token);
   } catch (err) {
     if (err instanceof ApiError && err.status >= 400 && err.status < 500) pendingRegexWrite.value = null;
     throw err;
@@ -1582,6 +1622,8 @@ async function saveRegex(token: string, targetRoleId: string, snapshot: RegexRul
   regexVersion.value = saved.version;
   regexOriginal.value = opts.savedAs ?? snapshot;
   openingFile.saved(saved, { clear: !!opts.clear });
+  // 存檔期間又改了順序或類型：基準換成剛存的，畫面上的改動留著，下次存得到
+  if (gamesEditable) adoptGame(saved, true);
   pendingRegexWrite.value = null;
   storeDraft();
 }
@@ -1983,6 +2025,14 @@ async function save(keepFocus = false): Promise<SaveOutcome> {
   let regexSnapshot = can("regex") && presentationDirty.value ? copied(regexSet.value) : null;
   let regexSnapshotVersion = regexVersion.value;
   if (!validatePresentationBeforeSave(regexSnapshot, keepFocus)) return "invalid";
+  gameBadImage.value = null;
+  gameTagsAlert.value = gameWrite() === "invalid";
+  if (gameTagsAlert.value) {
+    section.value = "basic";
+    error.value = t("games.tags.genre.err");
+    if (!keepFocus) void nextTick(() => paneOf("basic")?.querySelector<HTMLElement>("[data-game-genres] button.btn")?.focus());
+    return "invalid";
+  }
   if (!draft.value.roleName.trim()) {
     section.value = "basic";
     error.value = t("editor.needName");
@@ -2052,6 +2102,8 @@ async function save(keepFocus = false): Promise<SaveOutcome> {
       : {resubmit:false};
     await commitPendingRevert(token);
     regexSnapshot=can("regex")&&presentationDirty.value?copied(regexSet.value):null;
+    const gameSent = gameWrite();
+    if (gameSent === "invalid") throw new Error(t("games.tags.genre.err"));
     regexSnapshotVersion=regexVersion.value;
     if (!validatePresentationBeforeSave(regexSnapshot, keepFocus)) return "invalid";
     const mode = regexSnapshot ? openingModeOf(regexSnapshot) : openingMode.value;
@@ -2124,9 +2176,11 @@ async function save(keepFocus = false): Promise<SaveOutcome> {
 
     // 作者資產（含開局呈現與網頁內容）先存：開場白留空時，上游要先看到開場網頁、首屏網頁或開場選項才收。
     try {
-      await saveRegex(token, targetRoleId, assetSent, regexSnapshotVersion, { savedAs: regexSnapshot ?? undefined, clear: openingPlan?.clear });
+      await saveRegex(token, targetRoleId, assetSent, regexSnapshotVersion, { savedAs: regexSnapshot ?? undefined, clear: openingPlan?.clear, game: gameSent });
     } catch (err) {
       if (err instanceof ApiError && err.code === "validate_reject") presentationRejection = err;
+      const badSrc = err instanceof ApiError && err.reason.startsWith("promoImage") && err.index !== undefined && gameSent ? gameSent.game.promoImages?.[err.index] : undefined;
+      if (badSrc) gameBadImage.value = { src: badSrc, message: err instanceof Error ? err.message : "" };
       throw err;
     }
 
@@ -2230,6 +2284,11 @@ async function save(keepFocus = false): Promise<SaveOutcome> {
     } else error.value = pendingRevert.value?.saveAttempted && why === t('editor.revertSaveUnknown') ? '' : why;
     const rejectedSection = presentationRejection && presentationSection(presentationRejection.reason);
     if (rejectedSection) void focusPresentation(rejectedSection, keepFocus);
+    // 宣傳圖被拒：回到基本資料，那張圖已標紅；焦點放在它的排序鈕上
+    else if (gameBadImage.value !== null) {
+      goto("basic");
+      if (!keepFocus) void nextTick(() => paneOf("basic")?.querySelector<HTMLElement>("[data-game-promo] .pt--bad button:not(:disabled)")?.focus());
+    }
     return { failure: err };
   } finally {
     saving.value = false;
@@ -2703,7 +2762,7 @@ async function exportCard(format: "png" | "json") {
             </div>
 
             <div class="field">
-              <label for="f-tags">{{ $t("edit.tags") }}</label>
+              <label for="f-tags">{{ gameCard ? $t("games.tags.theme.label") : $t("edit.tags") }}</label>
               <input id="f-tags" v-model="tagsText" class="input" :placeholder="$t('edit.tags.placeholder')" />
               <span class="field__foot">
                 <span class="subtle">{{ $t("edit.tags.hint") }}</span>
@@ -2725,6 +2784,8 @@ async function exportCard(format: "png" | "json") {
                 <TagPicker ref="tagPickerRef" :selected="draft.roleTag" :language="draft.language" :max="TAGS_MAX" required :prompted="tagsPrompted" :force-alert="serverTagsRejected" @toggle="toggleTag" @edit-custom="focusCustomTagsInput" />
               </div>
             </div>
+            <GameEditorSection v-if="gameCard" v-model:tags="gameTags" v-model:images="gameImages" :adult="adultTagsVisible(session)"
+                               :tags-alert="gameTagsAlert && !gameTags.length" :bad-image="gameBadImage" />
           </div>
           <ShowcaseGuide :open="guideOpen" :name="draft.roleName" :summary="draft.roleDesc" :tags="draft.roleTag"
                          :cover="draft.roleBackground" :cover-sensitive="draft.coverSensitive || reviewerCoverMark" :banner="draft.roleBackgroundLandscape" :advise="SUMMARY_ADVISE"

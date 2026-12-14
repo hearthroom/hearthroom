@@ -7518,5 +7518,8 @@
   "games.tags.theme.err": "題材タグを1つ以上選んでください",
   "games.tags.genre.err": "ゲームジャンルを1つ以上選んでください",
   "games.tags.submitnote": "ゲームカードを審査に出す前に、題材タグとゲームジャンルの両方を選びます。",
-  "games.genre.played": "このカードを遊んだ人だけが投票できます"
+  "games.genre.played": "このカードを遊んだ人だけが投票できます",
+  "error.validateReject.promoImageFormat": "宣伝画像 {index} が PNG・JPEG・WebP ではありません。いずれかの形式に変えてから保存してください。",
+  "error.validateReject.promoImageSize": "宣伝画像 {index} は {sizeMB} MB で、上限の {maxMB} MB を超えています。",
+  "error.validateReject.promoImageNotInLibrary": "宣伝画像 {index} がライブラリにありません。先にライブラリへアップロードしてから設定してください。"
 }

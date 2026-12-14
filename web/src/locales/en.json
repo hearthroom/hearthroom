@@ -7518,5 +7518,8 @@
   "games.tags.theme.err": "Pick at least one topic tag",
   "games.tags.genre.err": "Pick at least one game genre",
   "games.tags.submitnote": "Before a game card is submitted for review, pick both topic tags and a game genre.",
-  "games.genre.played": "Only players who've played this card can vote"
+  "games.genre.played": "Only players who've played this card can vote",
+  "error.validateReject.promoImageFormat": "Promo image {index} isn't PNG, JPEG or WebP. Switch it to one of those formats, then save.",
+  "error.validateReject.promoImageSize": "Promo image {index} is {sizeMB} MB, over the {maxMB} MB limit.",
+  "error.validateReject.promoImageNotInLibrary": "Promo image {index} isn't in your library. Upload it there first, then set it again."
 }
