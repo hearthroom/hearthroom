@@ -25,7 +25,7 @@ import { useSession } from "@/lib/session";
 import { adultTagsVisible } from "@/lib/adult-consent";
 import { visibleCardTags } from "../../../shared/tag-catalog";
 import { gameTagIndex, gameTagName } from "../../../shared/game-tags";
-import { can } from "@/lib/provider";
+import { gamesOpen } from "@/lib/features";
 import { useGameTags } from "@/lib/game-tags";
 import { fitTagRow } from "@/lib/tag-row-fit";
 import GameMark from "./GameMark.vue";
@@ -108,7 +108,7 @@ const shownTags = computed(() => visibleCardTags(props.card.tags, adultTagsVisib
  * 遊戲專區（任務 2026-12-14-game-zone-frontend）：遊戲卡在榜單、作者頁、搜尋等處的標籤列第一格是「遊戲」標記，
  * 標記算兩格之一；遊戲榜裡的磚改列遊戲類型（伺服器排好的前幾個），不畫標記。
  */
-const gameMark = computed(() => !props.gameZone && props.card.isGame === true && can("games"));
+const gameMark = computed(() => !props.gameZone && props.card.isGame === true && gamesOpen.value);
 const gameTagCatalog = props.gameZone ? useGameTags() : null;
 const labels = computed<{ key: string; text: string; to: { path: string; query: Record<string, string> } }[]>(() => {
   if (!props.gameZone) return shownTags.value.map((tag) => ({ key: tag, text: tag, to: { path: lp(BOARD_PATH), query: { tag } } }));

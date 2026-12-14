@@ -1,8 +1,10 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { bearer, makeMember, makeReviewer, restoreUpstream, whoAmI } from "./helpers";
+import { bearer, makeMember, makeReviewer, restoreUpstream, whoAmI, gamesGate } from "./helpers";
 
+// 這個檔測遊戲功能本身：遊戲專區開給所有人（分組的閘門在 feature-gates.test.ts）
+beforeEach(() => gamesGate("on"));
 afterEach(() => { vi.restoreAllMocks(); restoreUpstream(); });
 
 it("protects source membership and resolves component previews from the same public GitHub snapshot", async () => {

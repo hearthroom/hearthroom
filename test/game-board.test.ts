@@ -2,10 +2,11 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { expect, it } from "vitest";
 import { upsertCard } from "../src/cards";
 import worker from "../src/index";
-import { resetDb, role } from "./helpers";
+import { gamesGate, resetDb, role } from "./helpers";
 
 it.each([false, true])("keeps game and main boards isolated when game is warmed first: %s", async initialGame => {
   await resetDb();
+  await gamesGate("on");
   await upsertCard(env.DB, role({ roleId: "game-phaser", name: "Phaser game" }), 101, { status: "approved" });
   await upsertCard(env.DB, role({ roleId: "game-three", name: "Three game" }), 102, { status: "approved" });
   await upsertCard(env.DB, role({ roleId: "game-main", name: "Main card" }), 103, { status: "approved" });
@@ -59,6 +60,7 @@ it.each([false, true])("keeps game and main boards isolated when game is warmed 
 
 it("forms the game candidate set before limit and offset even when games are sparse", async () => {
   await resetDb();
+  await gamesGate("on");
   await env.DB.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<250)
     INSERT INTO cards(id,provider,source_role_id,zone,author_num_id,author_name,status,registered_at,last_synced_at,heat,is_game,game_engine)
     SELECT 600000+i,'arkolink','candidate-'||i,'zh',8100,'Fixture','approved',i,0,i,

@@ -80,6 +80,7 @@ import ReplyDefaultsEditor from "@/components/editor/ReplyDefaultsEditor.vue";
 import RegexRulesEditor from "@/components/editor/RegexRulesEditor.vue";
 import RegexIssueList from "@/components/editor/RegexIssueList.vue";
 import { can } from "@/lib/provider";
+import { gamesOpen } from "@/lib/features";
 import GameEditorSection from "@/components/editor/GameEditorSection.vue";
 import { adultTagsVisible } from "@/lib/adult-consent";
 import { useWorldbookDraft, type WorldbookDraft } from "@/lib/worldbook-draft";
@@ -494,14 +495,14 @@ const openingFile = useOpeningFile({
  * 遊戲卡的作者宣告（作者資產的 game 欄）：有就是遊戲卡。編輯頁只改遊戲類型與宣傳圖順序，
  * 引擎、玩法說明原樣送回。gameBase 是上次讀到或存下的那份，比對它決定要不要帶 game 一起存。
  */
-const gamesEditable = can("games") && can("regex");
+const gamesEditable = computed(() => gamesOpen.value && can("regex"));
 const gameBase = ref<GameDeclaration | null>(null);
 const gameContract = ref<number | undefined>(undefined);
 const gameTags = ref<number[]>([]);
 const gameImages = ref<string[]>([]);
 const gameTagsAlert = ref(false);
 const gameBadImage = ref<{ src: string; message: string } | null>(null);
-const gameCard = computed(() => gamesEditable && !!gameBase.value);
+const gameCard = computed(() => gamesEditable.value && !!gameBase.value);
 const gameDirty = computed(() => gameCard.value && (
   gameTags.value.join(",") !== (gameBase.value?.tags ?? []).join(",") ||
   gameImages.value.join("\n") !== (gameBase.value?.promoImages ?? []).join("\n")));
@@ -1623,7 +1624,7 @@ async function saveRegex(token: string, targetRoleId: string, snapshot: RegexRul
   openingFile.saved(saved, { clear: !!opts.clear });
   // 上游可能把宣傳圖換成卡片自己的不可變網址：畫面還是送出的那份就整份採用回傳；
   // 存檔期間又改了順序或類型，基準換成剛存的、畫面上的改動留著，下次存得到。
-  if (gamesEditable) {
+  if (gamesEditable.value) {
     // 這次沒帶 game：比對的對象是存檔前的基準（上游沒動它）；畫面跟它不同就是存檔期間改的
     const sent = opts.game?.game ?? gameBase.value;
     const unchanged = gameTags.value.join(",") === (sent?.tags ?? []).join(",") &&

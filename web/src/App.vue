@@ -56,6 +56,7 @@ import { watchPromoPostBinding } from "@/lib/promo-post";
 import { refreshGa4Account } from "@/lib/ga4";
 import { fetchHeaderSummary, fetchMe, fetchReviewMe, type HeaderSummary } from "@/lib/api";
 import { can, currentProvider } from "@/lib/provider";
+import { gamesOpen, watchFeatures } from "@/lib/features";
 import RoutesLayer from "@/components/routes/RoutesLayer.vue";
 import SiteNotice from "@/components/SiteNotice.vue";
 import { createSiteNoticeMonitor, dismissedSiteNotices, recordSiteNoticeDismissal, SITE_NOTICE_STORAGE_KEY, siteNoticeMessage, siteNoticeSuppressesUpdatesKey } from "@/lib/site-notice";
@@ -113,8 +114,10 @@ provide(boardListEndKey, boardListEnd);
 // 榜單在哪：分流關著是 `/`；打開後是 `/discover`，以及會員、App 看到的 `/`（lib/use-board-page.ts）
 const onBoardPage = useOnBoardPage();
 /** 遊戲專區（任務 2026-12-14-game-zone-frontend）：頁首「遊戲」在 /games 底下每一頁都算選中 */
-const gamesZone = can("games");
-const onGamesPage = computed(() => gamesZone && /^\/games(\/|$)/.test(route.path.replace(/^\/(zh-Hans|en|ja|ko)(?=\/|$)/, "")));
+// 遊戲專區開不開由伺服器依測試分組決定（lib/features.ts）；還沒問完前當關，入口不先冒出來
+watchFeatures();
+const gamesZone = gamesOpen;
+const onGamesPage = computed(() => gamesZone.value && /^\/games(\/|$)/.test(route.path.replace(/^\/(zh-Hans|en|ja|ko)(?=\/|$)/, "")));
 /** 首頁的簽到提示：身分還在確認時，看起來是登入的（上次登入過，或這次開頁帶著登入 cookie）就先放（手機上它要先留好位置，榜單才不會晚一步被往下推） */
 const likelyMember = computed(() => !!session.me || (!session.ready && signedInGuess()));
 const headerWidth = ref(window.innerWidth);
@@ -340,7 +343,7 @@ const onSearchPage = computed(() => route.path === lp("/search"));
  * 手機的第二排分頁（榜單／對話與收藏／我的卡片／生圖）只在這四頁出現：它是這幾個頂層頁之間的切換，
  * 進到卡片頁、編輯頁這類內頁就不該還掛著（owner 2026-10-11），想回去走返回或品牌鍵，跟桌機一樣。
  */
-const onTabPage = computed(() => onBoardPage.value || [...(gamesZone ? [lp("/games")] : []), lp("/library"), lp("/mine"), lp("/studio")].map((p) => p.replace(/\/+$/, "")).includes(route.path.replace(/\/+$/, "")));
+const onTabPage = computed(() => onBoardPage.value || [...(gamesZone.value ? [lp("/games")] : []), lp("/library"), lp("/mine"), lp("/studio")].map((p) => p.replace(/\/+$/, "")).includes(route.path.replace(/\/+$/, "")));
 watch(() => route.query.q, (v) => { q.value = (v as string) ?? ""; });
 
 function search() {

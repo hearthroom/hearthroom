@@ -1,8 +1,8 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { upsertCard } from "../src/cards";
-import { bearer, makeAgent, makeMember, makeReviewer, restoreUpstream, whoAmI, role } from "./helpers";
+import { bearer, makeAgent, makeMember, makeReviewer, restoreUpstream, whoAmI, role, gamesGate } from "./helpers";
 
 const origin = "https://sukisuki.ai";
 const author = 4801;
@@ -37,6 +37,8 @@ async function api(path: string, input?: unknown, user?: number, service?: Servi
   return { status: response.status, data, cacheControl: response.headers.get("Cache-Control") };
 }
 
+// 這個檔測遊戲功能本身：遊戲專區開給所有人（分組的閘門在 feature-gates.test.ts）
+beforeEach(() => gamesGate("on"));
 afterEach(() => { vi.restoreAllMocks(); restoreUpstream(); });
 
 it("indexes approved community versions through the service, rejects legacy review routes, and respects relay moderation", async () => {

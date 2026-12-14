@@ -12,7 +12,12 @@ import zhHans from "../src/locales/zh-Hans.json";
 import en from "../src/locales/en.json";
 import ja from "../src/locales/ja.json";
 import ko from "../src/locales/ko.json";
-import { i18n, applyLocale } from "../src/lib/i18n";
+import gZhHant from "../src/locales/games/zh-Hant.json";
+import gZhHans from "../src/locales/games/zh-Hans.json";
+import gEn from "../src/locales/games/en.json";
+import gJa from "../src/locales/games/ja.json";
+import gKo from "../src/locales/games/ko.json";
+import { i18n, applyLocale, loadGamesMessages } from "../src/lib/i18n";
 import { loadGameTags } from "../src/lib/game-tags";
 import { fitTagRow } from "../src/lib/tag-row-fit";
 import { guideDocUrl, safeContact, sourceReadError } from "../src/lib/games";
@@ -38,7 +43,7 @@ async function mount(comp: Component, props: Record<string, unknown>) {
   app.mount(el); await nextTick(); await nextTick();
   return el;
 }
-beforeAll(async () => { await applyLocale("zh-Hant"); await loadGameTags(); });
+beforeAll(async () => { await applyLocale("zh-Hant"); await loadGamesMessages("zh-Hant"); await loadGameTags(); });
 
 describe("tag row fit", () => {
   const plus = () => 30;
@@ -267,12 +272,22 @@ describe("guide links", () => {
 
 describe("games copy", () => {
   it("every games.* key exists in all five languages", () => {
-    const base = zhHant as Record<string, string>;
-    const keys = Object.keys(base).filter((k) => k.startsWith("games.") || k.startsWith("error.validateReject.promoImage"));
-    expect(keys.length).toBeGreaterThan(100);
-    for (const [code, other] of Object.entries({ zhHans, en, ja, ko }) as [string, Record<string, string>][]) {
-      expect(keys.filter((k) => !other[k]?.trim()), code).toEqual([]);
+    const games = { zhHans: gZhHans, en: gEn, ja: gJa, ko: gKo } as Record<string, Record<string, string>>;
+    const main = { zhHans, en, ja, ko } as Record<string, Record<string, string>>;
+    const gameKeys = Object.keys(gZhHant);
+    const promoKeys = Object.keys(zhHant).filter((k) => k.startsWith("error.validateReject.promoImage"));
+    expect(gameKeys.length).toBeGreaterThan(100);
+    for (const code of Object.keys(games)) {
+      expect(gameKeys.filter((k) => !games[code]![k]?.trim()), code).toEqual([]);
+      expect(promoKeys.filter((k) => !main[code]![k]?.trim()), code).toEqual([]);
     }
+  });
+
+  it("keeps the games zone copy out of the main language files (non-members never download it)", () => {
+    for (const [code, file] of Object.entries({ zhHant, zhHans, en, ja, ko }) as [string, Record<string, string>][]) {
+      expect(Object.keys(file).filter((k) => k.startsWith("games.") || k === "nav.games"), code).toEqual([]);
+    }
+    expect(Object.keys(gZhHant).every((k) => k.startsWith("games.") || k === "nav.games")).toBe(true);
   });
 });
 
@@ -293,9 +308,9 @@ describe("source page when an added source was renamed upstream", () => {
     app.mount(el); await flush(); await flush();
     expect(calls.some((u) => u.includes("/me/component-sources/alice/pixel-kit"))).toBe(true);
     const alert = el.querySelector('[role="alert"]');
-    expect(alert?.textContent).toContain(zhHant["games.src.err.changed"]);
+    expect(alert?.textContent).toContain(gZhHant["games.src.err.changed"]);
     expect(alert?.textContent).not.toContain(zhHant["home.retry"]);
     const buttons = [...el.querySelectorAll("button")].map((b) => b.textContent?.trim());
-    expect(buttons).toContain(zhHant["games.src.remove"]);
+    expect(buttons).toContain(gZhHant["games.src.remove"]);
   });
 });

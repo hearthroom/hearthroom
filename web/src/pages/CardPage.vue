@@ -79,7 +79,7 @@ import AdultConsentDialog from "@/components/AdultConsentDialog.vue";
 import { fetchCardWorkshop, needsCapacityChoice, tierLabel, type CardWorkshopPage } from "@/lib/workshop";
 import { activeCount, cardWorkshop, loadCardWorkshop, switchToRecommended } from "@/lib/card-workshop";
 import { useExtensionJoin } from "@/lib/use-extension-join";
-import { can } from "@/lib/provider";
+import { gamesOpen } from "@/lib/features";
 import GameMark from "@/components/GameMark.vue";
 import GameGenres from "@/components/GameGenres.vue";
 import GameMedia from "@/components/GameMedia.vue";
@@ -102,9 +102,9 @@ const shownTags = computed(() => card.value ? visibleCardTags(card.value.tags, a
  * 遊戲卡（任務 2026-12-14-game-zone-frontend）：遊戲標記確認過的卡在標籤列前放「遊戲」標記、下面接遊戲類型；
  * 宣傳圖放在介紹上方，作者在標記確認前也看得到自己的（加一行只有你看得到的說明）。專區開關關著時一律不畫。
  */
-const gamesZone = can("games");
-const gameCard = computed(() => gamesZone && !!card.value?.isGame);
-const promoImages = computed(() => gamesZone && card.value && (card.value.isGame || own.value) ? card.value.promoImages ?? [] : []);
+const gamesZone = gamesOpen;
+const gameCard = computed(() => gamesZone.value && !!card.value?.isGame);
+const promoImages = computed(() => gamesZone.value && card.value && (card.value.isGame || own.value) ? card.value.promoImages ?? [] : []);
 const promoPreview = computed(() => promoImages.value.length > 0 && !card.value?.isGame);
 // 標題照介面字形顯示（跟榜單、對話頁同一套規則）；佔位色與分享出去的標題用原文。
 const shownSummary = computed(() => displayName(card.value?.summary ?? "", locale.value));

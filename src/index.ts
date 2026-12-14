@@ -162,6 +162,7 @@ import { isSandboxHost, serveSandbox } from "./sandbox";
 import { serveGameRelay } from "./game-relay";
 import { gameRoutes, usedGameComponents } from "./game-routes";
 import { gameSourceRoutes } from "./game-source-routes";
+import { FEATURES, GAME_API, carriesGameFields, featureOn, scrubGameFields, type Feature } from "./feature-gates";
 import { pendingGamePromoImages, publishedPromoImages } from "./game-cards";
 import { cardGameTagVotes, gameTagCounts, gameVoteEligibility, parseGameTag, refreshGameTagFilters, refreshGameVoterStatuses, saveGameVote } from "./game-votes";
 import { listSaves, putSave, removeSave, sandboxSources } from "./saves";
@@ -337,6 +338,29 @@ app.use("*", async (c, next) => {
 
 app.use('/go/*', async (c, next) => isPromoPurchasePath(c.req.path)
   ? next() : promoRedirect(c));
+
+// 遊戲專區只對測試分組開（test-group-design.md）：非成員打遊戲介面拿到跟撤下的介面一樣的 404；
+// 其他回應裡的遊戲欄位由這裡統一拿掉——個別端點漏改也不外洩。審核頁不受分組限制（owner 12/14）。
+// 要先註冊在所有路由之前：Hono 依註冊順序串接，排在路由後面的中介層不會被執行。
+app.use("/v1/*", async (c, next) => {
+  const path = new URL(c.req.url).pathname;
+  if (GAME_API.test(path) && !(await featureOn(c, "games"))) return c.json({ error: "not_found" }, 404, { "Cache-Control": "private, no-store" });
+  await next();
+  if (path.startsWith("/v1/review/") || !(c.res.headers.get("Content-Type") ?? "").includes("application/json")) return;
+  const text = await c.res.clone().text();
+  if (!carriesGameFields(text) || await featureOn(c, "games")) return;
+  c.res = new Response(scrubGameFields(text), { status: c.res.status, statusText: c.res.statusText, headers: c.res.headers });
+  // 指派 c.res 時 Hono 會把舊回應的標頭併回來；內容變了，長度與驗證碼要在併完之後拿掉。
+  c.header("Content-Length", undefined);
+  c.header("ETag", undefined);
+});
+
+/** 這個人能用的功能：只列開著的，關著的不出現——功能名稱本身也不給非成員。 */
+app.get("/v1/me/features", async (c) => {
+  const on: Partial<Record<Feature, true>> = {};
+  for (const feature of FEATURES) if (await featureOn(c, feature)) on[feature] = true;
+  return c.json(on, 200, { "Cache-Control": "private, no-store" });
+});
 
 app.route('/',reviewPlayAccessRoutes());
 app.route('/',enforcementNoticeRoutes());
@@ -818,13 +842,15 @@ app.get("/v1/landing/cards", async (c) => {
 });
 
 async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revision" | "refresh"): Promise<Response> {
-  const gameOnly = c.req.query("game") === "1";
+  // 遊戲榜只對遊戲專區開著的人：其他人的 game／gtag 當成不認得的參數，連快取鍵都不留，
+  // 否則一般榜會被存進 game=1 的快取格、再被成員讀到（test-group-design.md）。
+  const gameOnly = c.req.query("game") === "1" && await featureOn(c, "games");
   const boardUrl = new URL(c.req.url);
-  if (boardUrl.searchParams.has("engine") || (!gameOnly && boardUrl.searchParams.has("gtag"))) {
+  if (boardUrl.searchParams.has("engine") || (!gameOnly && (boardUrl.searchParams.has("gtag") || boardUrl.searchParams.has("game")))) {
     // Keep the raw spelling of the remaining keys so Hono resolves them the same way for the handler and cache.
     boardUrl.search = boardUrl.search.slice(1).split("&").filter(field => {
       const name = new URLSearchParams(`name=${field.split("=", 1)[0]}`).get("name");
-      return name !== "engine" && (gameOnly || name !== "gtag");
+      return name !== "engine" && (gameOnly || (name !== "gtag" && name !== "game"));
     }).join("&");
   }
   const requestUrl = boardUrl.href;
@@ -1406,12 +1432,14 @@ async function cardDetail(c: Context<{ Bindings: Env; Variables: { ev: Pending }
   const secret = c.env.SHORTCUT_SECRET;
   const shortcutKey = allowNsfw && secret ? await signShortcutKey(secret, row.id) : undefined;
   const card = toCard(row, lang(c), true);
-  const pendingPromo = bearerOf(c) && access?.access === 'public' ? await pendingGamePromoImages(c.env.DB, Number(row.id)) : null;
-  const gameViewer = card.isGame || pendingPromo ? await scoreViewer(c) : null;
+  // 遊戲區塊（宣傳圖、類型票、使用的組件）只算給遊戲專區開著的人；其他人連查都不查，回應過濾再保一層。
+  const gamesOpen = card.isGame || bearerOf(c) ? await featureOn(c, "games") : false;
+  const pendingPromo = gamesOpen && bearerOf(c) && access?.access === 'public' ? await pendingGamePromoImages(c.env.DB, Number(row.id)) : null;
+  const gameViewer = gamesOpen && (card.isGame || pendingPromo) ? await scoreViewer(c) : null;
   const ownerHasPendingPromo = !!pendingPromo && pendingPromo.member_id === gameViewer?.memberId;
-  const promoImages = card.isGame && !card.coverSensitive && access?.access === 'public'
+  const promoImages = gamesOpen && card.isGame && !card.coverSensitive && access?.access === 'public'
     ? await publishedPromoImages(c.env.DB, Number(row.id), row.approved_version_id) : [];
-  const gameDetail = card.isGame && access?.access === 'public' && !ownerHasPendingPromo ? await (async () => {
+  const gameDetail = gamesOpen && card.isGame && access?.access === 'public' && !ownerHasPendingPromo ? await (async () => {
     const adult = await viewerAllowsNsfw(c, { card: true });
     const memberId = gameViewer?.memberId ?? null;
     const gameVote = await gameVoteEligibility(c.env, row, memberId, bearerOf(c)).catch(error => {

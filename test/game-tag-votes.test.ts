@@ -5,12 +5,13 @@ import { refreshGameTagFilters, refreshGameVoterStatuses } from "../src/game-vot
 import { adultGameTagIds, gameTagById } from "../shared/game-tag-catalog";
 import worker from "../src/index";
 import { upstream } from "../src/upstream";
-import { bearer, identities, makeMember, resetDb, restoreUpstream, role } from "./helpers";
+import { bearer, gamesGate, identities, makeMember, resetDb, restoreUpstream, role } from "./helpers";
 
 afterEach(() => { vi.restoreAllMocks(); restoreUpstream(); });
 
 it("requires play, deduplicates votes, and returns the member's own vote below the display threshold", async () => {
   await resetDb();
+  await gamesGate("on");
   identities({ first: 4921, second: 4922, third: 4923, unplayed: 4924 });
   for (const id of [4921, 4922, 4923, 4924]) await makeMember(id);
   upstream.fetchArchiveCount = async (_env, token) => token.includes("unplayed") ? 0 : 1;
