@@ -342,6 +342,8 @@ onBeforeUnmount(() => {
   :global(html[data-pet-yield] .suki-pet), :global(html[data-pet-yield] .suki-pet__tab), :global(html[data-pet-yield] .suki-pet__catch) {
     opacity: 0 !important; pointer-events: none !important; transition: opacity 200ms;
   }
+  /* 手機待機時她的點擊區、選單自己開了 pointer-events: auto，父層的 none 擋不住，要逐個關 */
+  :global(html[data-pet-yield] .suki-pet *) { pointer-events: none !important; }
 }
 @media (hover: hover) {
   .hero:has(.hero__half--play:hover, .hero__half--play:focus-within) .hero__half--make,
