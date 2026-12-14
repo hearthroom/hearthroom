@@ -26,6 +26,7 @@ import GameMedia from "../src/components/GameMedia.vue";
 import GameGenres from "../src/components/GameGenres.vue";
 import GameEditorSection from "../src/components/editor/GameEditorSection.vue";
 import ComponentReportDialog from "../src/components/ComponentReportDialog.vue";
+import SourcePage from "../src/pages/SourcePage.vue";
 
 let app: App | null = null, el: HTMLElement | null = null, pinia: Pinia | null = null;
 afterEach(() => { app?.unmount(); el?.remove(); app = null; el = null; document.body.innerHTML = ""; vi.unstubAllGlobals(); });
@@ -272,5 +273,29 @@ describe("games copy", () => {
     for (const [code, other] of Object.entries({ zhHans, en, ja, ko }) as [string, Record<string, string>][]) {
       expect(keys.filter((k) => !other[k]?.trim()), code).toEqual([]);
     }
+  });
+});
+
+describe("source page when an added source was renamed upstream", () => {
+  it("asks to remove and re-add, offers Remove, and no retry", async () => {
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      calls.push(String(url));
+      return new Response(JSON.stringify({ error: "source_changed" }), { status: 409, headers: { "content-type": "application/json" } });
+    }));
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/games/components/sources/gh/:owner/:repo", component: SourcePage }, { path: "/:p(.*)*", component: { template: "<div />" } }] });
+    el = document.createElement("div"); document.body.append(el);
+    pinia = createPinia(); setActivePinia(pinia);
+    signIn();
+    useSession(pinia).ready = true as never;
+    await router.push("/games/components/sources/gh/alice/pixel-kit");
+    app = createApp({ render: () => h(defineComponent({ setup: () => () => h(SourcePage) })) }).use(pinia).use(router).use(i18n);
+    app.mount(el); await flush(); await flush();
+    expect(calls.some((u) => u.includes("/me/component-sources/alice/pixel-kit"))).toBe(true);
+    const alert = el.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain(zhHant["games.src.err.changed"]);
+    expect(alert?.textContent).not.toContain(zhHant["home.retry"]);
+    const buttons = [...el.querySelectorAll("button")].map((b) => b.textContent?.trim());
+    expect(buttons).toContain(zhHant["games.src.remove"]);
   });
 });
