@@ -87,7 +87,11 @@ it("indexes approved community versions through the service, rejects legacy revi
   });
   const payload = { source: src, component: "demo", version: release, commit: first };
   expect((await api("/v1/components/sources/register", payload, author)).status).toBe(404);
-  expect((await api("/v1/review/component-sources", undefined, reviewer)).status).not.toBe(200);
+  for (const path of ["/v1/review/component-sources", "/v1/review/component-sources/retired"]) {
+    expect(await api(path, undefined, reviewer)).toMatchObject({
+      status: 404, cacheControl: "private, no-store", data: { error: "not_found" },
+    });
+  }
   expect((await api("/internal/components/index-community", payload, author)).status).toBe(401);
   expect(await api("/internal/components/index-community", payload, undefined, "hosting")).toMatchObject({
     status: 401, cacheControl: "private, no-store", data: { error: "unauthorized" },
