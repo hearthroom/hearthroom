@@ -33,8 +33,9 @@ const OPTIONS = 3;
 /** 兩位說話者的大立繪（名冊單張） */
 const SPEAKERS = [1, 2] as const;
 
-const W = ref(1280);
-const H = ref(800);
+// 從視窗大小起算，不用預設的桌機尺寸：快速跳進場景時第一格就是這個螢幕的版面
+const W = ref(typeof window === "undefined" ? 1280 : window.innerWidth);
+const H = ref(typeof window === "undefined" ? 800 : window.innerHeight);
 // 畫格照釘住區塊的實際高度算：有系統列安全區時它比視窗矮
 const pinHeight = () => root.value?.querySelector<HTMLElement>(".pin")?.clientHeight || window.innerHeight;
 const narrow = computed(() => W.value <= 760);
@@ -46,9 +47,10 @@ watch(active, (on) => {
 });
 const q = computed(() => (still.value ? STILL.play : dwell(progress.value, PLAY_DWELL)));
 const f = computed(() => {
-  // 進度每變一次順便更新尺寸：視窗縮放或手機網址列收合時，下一個畫格就對齊
-  if (active.value && root.value) {
-    W.value = root.value.clientWidth;
+  // 進度每變一次順便更新尺寸：視窗縮放或手機網址列收合時，下一個畫格就對齊（不等相交回報）
+  void active.value;
+  if (root.value) {
+    W.value = root.value.clientWidth || window.innerWidth;
     H.value = pinHeight();
   }
   return playFrame(q.value, {

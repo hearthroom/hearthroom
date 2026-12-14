@@ -51,14 +51,16 @@ const FACTIONS = [
 const TOWNS = [[70, 22], [66, 52], [78, 60], [88, 54], [56, 76], [22, 60], [40, 60], [12, 72]];
 const ROUTES = ["M215 499 C403 302 699 302 914 197", "M753 620 C806 469 860 348 941 227", "M1210 529 C1156 408 1075 302 995 212"];
 
-const W = ref(1280);
-const H = ref(800);
+const W = ref(typeof window === "undefined" ? 1280 : window.innerWidth);
+const H = ref(typeof window === "undefined" ? 800 : window.innerHeight);
 // 畫格照釘住區塊的實際高度算：有系統列安全區時它比視窗矮
 const pinHeight = () => root.value?.querySelector<HTMLElement>(".pin")?.clientHeight || window.innerHeight;
 const q = computed(() => (still.value ? STILL.create : dwell(progress.value, CREATE_DWELL)));
 const f = computed(() => {
-  if (active.value && root.value) {
-    W.value = root.value.clientWidth;
+  // 每次算都量（不等相交回報）：快速跳進場景時第一格就要是這個螢幕的版面，終端機開場的位置與大小照它算
+  void active.value;
+  if (root.value) {
+    W.value = root.value.clientWidth || window.innerWidth;
     H.value = pinHeight();
   }
   return createFrame(q.value, { W: W.value, H: H.value, lines: LINES, people: PEOPLE.length, factions: FACTIONS.length, towns: TOWNS.length, rels: RELS.length, routes: ROUTES.length }, PEOPLE, still.value);
