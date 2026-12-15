@@ -419,3 +419,34 @@ it("matches all selected tags on the proposed edition and distinguishes version 
   expect(await page.json()).toMatchObject({ items: [{ id, canApprove: false, readOnlyReason: "version_changed" }] });
   expect(await (await request(path + "?tag=one,other", "second")).json()).toMatchObject({ items: [] });
 });
+
+it("uses the real proposal for all three case views and suppresses decisions on an unclaimed report", async () => {
+  upstream.fetchCommunityStatus = async () => ({ admin: false, featuredUsed: 0, featuredQuota: 50 });
+  await db.prepare("UPDATE members SET display_name='梔子' WHERE id='member-2'").run();
+  const id = await create();
+  await db.batch([
+    db.prepare(`INSERT INTO card_report_groups(id,card_id,provider,source_role_id,author_num_id,names,created_at,due_at)
+      VALUES('group',?,'arkolink','reviewed',10001,'{}',10,99)`).bind(card),
+    db.prepare(`INSERT INTO card_reports(id,group_id,card_id,reporter,operation_id,reporter_code,version,reason,note,created_at,due_at)
+      VALUES('report','group',?,'member-5','op','code','approved:original','tags','note',10,99)`).bind(card),
+  ]);
+  const view = async (route: string) => {
+    const response = await request(route, "second");
+    expect(response.status, route).toBe(200);
+    expect(response.headers.get("Cache-Control")).toContain("no-store");
+    return response.json<{ detail: unknown }>();
+  };
+  const item = await view(path + "/" + id + "/detail");
+  expect(item).toMatchObject({ availability: "available", proposal: { id, createdBy: "梔子", canApprove: true, canReject: true } });
+  const management = await view("moderation/cards/" + card + "/detail");
+  expect(management).toMatchObject({ proposal: { id }, actions: [] });
+  const report = await view("moderation/card-reports/group/reports/report/detail");
+  expect(report).toMatchObject({ proposal: { id, canApprove: false, canReject: false, canWithdraw: false }, actions: [] });
+  expect(report.detail).toEqual(item.detail);
+  expect(management.detail).toEqual(item.detail);
+  expect(await (await request("review/me", "second")).json()).toMatchObject({ cases: 1 });
+  expect(await (await request("me/header-summary", "second")).json()).toMatchObject({ review: { cases: 1 } });
+  const metrics = await (await SELF.fetch("https://c.test/metrics")).text();
+  for (const operation of ["proposal", "card", "report"])
+    expect(metrics).toContain(`hearthroom_moderation_case_views_total{operation="${operation}",outcome="success"} 1`);
+});
