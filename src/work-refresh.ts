@@ -75,7 +75,8 @@ export async function refreshSuspendedEpoch(db:D1Database,p:ManagedWork,r:Curren
     AND c.approved_version_id IS NOT NULL AND c.approved_hosted_role_id=managed_work_access.approved_role_id
     AND ${NOT_REVIEWER_DELETED('c.id')})`)
   .bind(r.epoch,p.work_id,p.provider,p.source_role_id,p.epoch,p.approved_role_id,p.access,p.moderation_revision).run();
- return result.meta.changes===1;
+ // D1 also counts the discovery and catalog triggers on this unique-key update.
+ return result.meta.changes>0;
 }
 
 // Refresh current facts, never replay a command or infer authority from a receipt.

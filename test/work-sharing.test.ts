@@ -1219,6 +1219,8 @@ it('converges the suspended visibility notice when the editor checks it first',a
  current.epoch++;current.revisionState='changed';
  expect(await (await request('/v1/me/cards/'+card.id+'/visibility')).json()).toMatchObject({
   workVisibility:{restriction:'suspended',syncState:'complete',effectiveAccess:'denied'}});
+ expect(await env.DB.prepare("SELECT outcome,value FROM ops_metrics WHERE metric='work_access' AND operation='reconcile'").all().then(r=>r.results))
+  .toEqual([{outcome:'success',value:1}]);
  expect((await request(reference)).status).toBe(200);
 });
 
