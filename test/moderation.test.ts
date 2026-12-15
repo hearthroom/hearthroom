@@ -641,3 +641,15 @@ it('filters before pagination by all catalog tags and searches frozen case title
  expect(await query('/cases?tag=world-sim')).toMatchObject({items:[]});
  expect(await query('/cases?q=unrelated')).toMatchObject({items:[]});
 });
+
+it.each([false,true])('distinguishes a recorded conversion from free-form dismissal text (migrated=%s)',async migrated=>{
+  const source=await proposal('suspend').then(r=>r.json()) as {id:string};
+  await env.DB.prepare("UPDATE moderation_cases SET status='dismissed',resolution='制度轉換',migration_operation_id=? WHERE id=?")
+    .bind(migrated?'internal-conversion-key':null,source.id).run();
+  for(const path of [`/cards/${card}`,'/cases?history=1']){
+    const result=await request(path).then(r=>r.json()) as {cases?:unknown[];items?:unknown[]};
+    const row=(result.cases??result.items)![0] as {migrated?:true};
+    expect(row.migrated).toBe(migrated?true:undefined);
+    expect(JSON.stringify(row)).not.toContain('internal-conversion-key');
+  }
+});
