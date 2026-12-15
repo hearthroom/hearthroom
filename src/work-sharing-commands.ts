@@ -238,6 +238,7 @@ workSharingCommandRoutes.post('/v1/me/cards/:id/visibility',bodyLimit({maxSize:4
   if(command.action!=='cancel_review'&&command.targetAccess!=='public'&&view.workVisibility.rewardRetention){const r=view.workVisibility.rewardRetention;throw new HttpError(409,'card_reward_public_locked',undefined,{publicUntil:r.publicUntil,publicDays:r.days,requiredCredits:r.recoveryCredits});}
   if(view.workVisibility.policyRevision!==command.expectedPolicyRevision||view.workVisibility.approvalRevision!==command.expectedApprovalRevision)throw new HttpError(409,'visibility_operation_conflict');
   if(view.workVisibility.syncState!=='complete')throw new HttpError(503,'visibility_sync_pending');
+  if(view.workVisibility.requiresReview&&command.action!=='cancel_review')throw new HttpError(409,'review_required');
   if(command.action==='cancel_review'&&!view.workVisibility.actions.includes('cancel_review'))throw new HttpError(409,'visibility_operation_conflict');
   if(view.workVisibility.restriction==='takedown'||(view.workVisibility.restriction==='suspended'&&command.targetAccess!=='private'))throw new HttpError(409,'visibility_restricted');
   const p=await managedWork(c.env.DB,DEFAULT_PROVIDER,source);

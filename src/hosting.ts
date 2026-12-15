@@ -1,3 +1,4 @@
+import {assertReviewerCardVisible} from "./reviewer-card-visibility";
 import { assertNotPermanentlyRemoved } from './permanent-removal';
 import { cardQualityLength } from '../shared/card-quality-length';
 import { qualityLengthStatement } from './card-quality';
@@ -90,6 +91,7 @@ const receiptOf=(r:VersionRow):Receipt=>({workId:r.work_id,versionId:r.version_i
 // first so a reviewer holding its snapshot cannot publish it during the save.
 // Keep the obligation durable across partial saves and browser/network failures.
 export async function beginHostedEdit(db:D1Database,memberId:string,roleId:string,now:number,provider:ProviderId=DEFAULT_PROVIDER,env?:Env):Promise<{resubmit:boolean;ratingAnswers?:RatingAnswers;fandom?:string;fandomId?:string;ratingFloor?:string;ratingLock?:RatingLock}> {
+ await assertReviewerCardVisible(db,provider,roleId);
  await adoptRetiredWork(db,provider,roleId);
  const work=await db.prepare("SELECT id,member_id FROM works WHERE source_provider=? AND source_role_id=?").bind(provider,roleId).first<{id:string;member_id:string}>();
  if(!work)return {resubmit:false,...authorRatingFields(await authorRatingState(db,memberId,provider,roleId))};
@@ -125,6 +127,7 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
  const fandom:ResolvedFandom=input.fandom??{fandom:'',qid:null,key:'',search:''};
  const provider=input.provider??DEFAULT_PROVIDER;
  const answers=JSON.stringify(input.rating.answers);
+ await assertReviewerCardVisible(db,provider,input.role.roleId);
  if(input.role.authorNumId!==input.account)throw new HttpError(403,'not the author of this card');
  const existingOperation=()=>db.prepare('SELECT * FROM hosting_versions WHERE member_id=? AND operation_id=?').bind(input.memberId,input.operationId).first<VersionRow>();
  let version=await existingOperation();
@@ -144,6 +147,7 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
   if(version.card_id)await projectCurrentWorkshopState(env,provider,version.card_id,input.role.roleId,input.token);
   return receiptOf(version);
  }
+ if(!input.expectedVisibility&&(await managedWork(db,provider,input.role.roleId))?.requires_review)throw new HttpError(409,'review_required');
  const submittedAsR18=input.rating.rating==='R';
  const ratingState=await assertAuthorSubmissionRating(db,input.memberId,provider,input.role.roleId,input.rating.rating);
  const raised=applyRatingFloor(input.rating.rating,ratingState.ratingFloor);
@@ -316,7 +320,10 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
 // This endpoint contains only authority metadata. TLS authenticates the configured
 // issuer; no user-supplied URL or browser approval is trusted by hosting services.
 export async function hostingDecision(db:D1Database,versionId:string){
- const row=await db.prepare(`SELECT v.*,s.status,c.status AS card_status,c.public_blocked,EXISTS(SELECT 1 FROM moderation_blocked_versions b WHERE b.version_id=v.version_id) AS version_blocked,c.approved_version_id
+ const row=await db.prepare(`SELECT v.*,s.status,c.status AS card_status,c.public_blocked,(EXISTS(SELECT 1 FROM moderation_blocked_versions b WHERE b.version_id=v.version_id)
+    OR EXISTS(SELECT 1 FROM managed_work_access p WHERE p.work_id=v.work_id AND
+      (p.requires_review=1 OR EXISTS(SELECT 1 FROM moderation_operations m WHERE m.operation_id=p.sync_operation_id AND m.work_id=p.work_id)
+       OR (p.review_epoch_floor>0 AND v.published_epoch<=p.review_epoch_floor)))) AS version_blocked,c.approved_version_id
   FROM hosting_versions v LEFT JOIN review_submissions s ON s.id=v.submission_id LEFT JOIN cards c ON c.id=v.card_id WHERE v.version_id=?`)
   .bind(versionId).first<VersionRow & {status:string|null;card_status:string|null;public_blocked:number|null;version_blocked:number;approved_version_id:string|null}>();
  if(!row||!row.hosted_revision_id)throw new HttpError(404,'version_not_found');

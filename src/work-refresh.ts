@@ -134,7 +134,7 @@ export async function refreshWorkAccess(env:Env,limit:number,alreadyChecked:stri
     complete++;await bumpOp(env.DB,'work_access','reconcile','success');continue;
    }
    const restrictionRank={none:0,delisted:1,suspended:2};
-   if(!r.managed||r.epoch<p.epoch||r.approvedRoleId!==(p.card_approved_role??'')||r.approvedRoleId!==(p.approved_role_id??'')
+   if((p.requires_review&&r.access!=='private')||!r.managed||r.epoch<p.epoch||r.approvedRoleId!==(p.card_approved_role??'')||r.approvedRoleId!==(p.approved_role_id??'')
     ||restrictionRank[r.restriction as keyof typeof restrictionRank]<restrictionRank[p.restriction]
     ||(r.access==='public'&&(!p.card_version||!r.targetReadable||r.shareRoleId!==p.card_approved_role))
     ||(r.access==='unlisted'&&r.restriction!=='suspended'&&(!r.targetReadable||r.shareRoleId!==p.source_role_id))

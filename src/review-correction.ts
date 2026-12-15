@@ -74,8 +74,9 @@ export async function correctReview(env:Env,input:{id:string;member:string;opera
   const card=await db.prepare('SELECT approved_version_id FROM cards WHERE id=?').bind(s.card_id).first<{approved_version_id:string|null}>();
   const fallback=await db.prepare(`SELECT v.version_id,v.hosted_revision_id FROM hosting_versions v JOIN review_submissions s ON s.id=v.submission_id
    WHERE v.work_id=? AND v.state='approved' AND s.status='approved' AND s.id<>? AND s.decided_at<=?
+   AND (?=0 OR v.published_epoch>?)
    AND NOT EXISTS(SELECT 1 FROM moderation_blocked_versions b WHERE b.version_id=v.version_id)
-   ORDER BY s.decided_at DESC,v.created_at DESC,v.version_id DESC LIMIT 1`).bind(v.work_id,s.id,s.decided_at).first<{version_id:string;hosted_revision_id:string}>();
+   ORDER BY s.decided_at DESC,v.created_at DESC,v.version_id DESC LIMIT 1`).bind(v.work_id,s.id,s.decided_at,managed.review_epoch_floor,managed.review_epoch_floor).first<{version_id:string;hosted_revision_id:string}>();
   const rewards=await db.prepare("SELECT provider_entry_id FROM card_rewards WHERE card_id=? AND status='paid' AND public_days IS NOT NULL AND provider_entry_id IS NOT NULL ORDER BY id").bind(s.card_id).all<{provider_entry_id:string}>();
   const command:WorkPolicyCommand={workId:v.work_id,operationId:x.operation_id,expectedEpoch:managed.epoch,action:'correct_review',versionRoleId:v.hosted_revision_id,approvedRoles:fallback?[fallback.hosted_revision_id]:[],rewardPayoutEntryIds:rewards.results.map(r=>r.provider_entry_id)};
   const current=card?.approved_version_id===v.version_id;

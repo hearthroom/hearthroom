@@ -1,3 +1,4 @@
+import {assertReviewerCardVisible} from "./reviewer-card-visibility";
 import {Hono} from 'hono';
 import {getCard,toCard} from './cards';
 import {requireMember} from './members';
@@ -13,6 +14,7 @@ workSubmissionRoutes.get('/v1/me/cards/:id/publication/operations/:operationId',
  c.header('Cache-Control','private, no-store');
  const member=await requireMember(c);if(member.provider!==DEFAULT_PROVIDER)throw new HttpError(404,'card_not_found');
  const {source,row}=await ownerCardSource(c.env,c.req.param('id')),token=c.req.header('Authorization')!.replace(/^Bearer\s+/i,'');
+ await assertReviewerCardVisible(c.env.DB,DEFAULT_PROVIDER,source);
  const current=await workPolicyGateway.owner(c.env,DEFAULT_PROVIDER,source,token);
  const operationId=c.req.param('operationId');
  const version=await c.env.DB.prepare('SELECT version_id,work_id,source_role_id,submission_id,visibility_consent,state FROM hosting_versions WHERE member_id=? AND operation_id=?').bind(member.id,operationId).first<{version_id:string;work_id:string;source_role_id:string;submission_id:string|null;visibility_consent:string|null;state:string}>();

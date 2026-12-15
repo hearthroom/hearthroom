@@ -61,7 +61,9 @@ const BATCH_LIMIT=10;
 const ROUND_BUDGET_MS=10*60_000;
 const DUE_WORK=`SELECT p.work_id AS work_id,p.provider,p.source_role_id,p.sync_operation_id,p.epoch,p.moderation_revision,p.confirmed_moderation_revision,o.command,o.root_operation_id,o.state AS operation_state,p.reconcile_at AS due,0 AS prepare_only
  FROM managed_work_access p LEFT JOIN visibility_operations o ON o.work_id=p.work_id AND o.operation_id=p.sync_operation_id
- WHERE ((p.sync_state='changing' AND NOT EXISTS(SELECT 1 FROM author_visibility_operations a WHERE a.work_id=p.work_id AND a.provider_operation_id=p.sync_operation_id AND a.state='conflict')) OR p.moderation_revision>p.confirmed_moderation_revision)
+ WHERE (p.sync_state='changing' OR p.moderation_revision>p.confirmed_moderation_revision)
+ AND (p.moderation_revision>p.confirmed_moderation_revision OR NOT EXISTS(SELECT 1 FROM author_visibility_operations a WHERE a.work_id=p.work_id AND a.provider_operation_id=p.sync_operation_id AND a.state='conflict'))
+ AND NOT EXISTS(SELECT 1 FROM moderation_operations m WHERE m.operation_id=p.sync_operation_id AND m.work_id=p.work_id)
  AND (?1 IS NULL OR p.work_id=?1)
  UNION ALL
  SELECT p.work_id AS work_id,p.provider,p.source_role_id,o.operation_id,p.epoch,p.moderation_revision,p.confirmed_moderation_revision,o.command,o.root_operation_id,o.state,o.updated_at AS due,1 AS prepare_only
@@ -183,7 +185,7 @@ export async function reconcileWorkAccess(env:Env,limit=BATCH_LIMIT,onlyWork?:st
      const state=await workPolicyGateway.state(env,row.provider,row.source_role_id);
      if(!state||state.workId!==row.work_id)throw new HttpError(503,'visibility_sync_pending');
      await projectWorkReceipt(env,row.provider,{...state,operationId:row.sync_operation_id});
-    }else if(command.action!=='correct_review'){
+    }else if(command.action!=='correct_review'&&command.action!=='moderator_private'){
      if(['private','unlisted','restore'].includes(command.action)){
       const receipt=await workPolicyGateway.operation(env,row.provider,row.source_role_id,row.work_id,command.operationId);
       if(!receipt)throw new HttpError(503,'visibility_sync_pending');
