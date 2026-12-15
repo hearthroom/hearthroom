@@ -53,15 +53,38 @@ async function readAdmission(db: D1Database) {
 }
 // Cache only settled settings. In-flight D1 I/O belongs to the request that started it.
 type Admission = Awaited<ReturnType<typeof readAdmission>>;
-let maintenanceMemo = new WeakMap<D1Database, {at: number; value: Admission}>();
-export const MAINTENANCE_MEMO_MS = 60_000;
-export function resetMaintenanceMemo() { maintenanceMemo = new WeakMap(); }
-async function cachedAdmission(db: D1Database, binding: D1Database): Promise<Admission> {
+type AdmissionSnapshot = { at: number; value: Admission };
+let maintenanceMemo = new WeakMap<D1Database, AdmissionSnapshot>();
+export const MAINTENANCE_MEMO_MS = 30_000;
+let cacheVersion = 'v1';
+export function resetMaintenanceMemo() {
+  maintenanceMemo = new WeakMap();
+  cacheVersion = crypto.randomUUID();
+}
+
+async function cachedAdmission(db: D1Database, binding: D1Database, origin: string, ctx: ExecutionContext): Promise<Admission> {
   const memo = maintenanceMemo;
   const now = Date.now();
   const cached = memo.get(binding);
   if (cached && now - cached.at < MAINTENANCE_MEMO_MS) return cached.value;
-  const value = await readAdmission(db);
+  const key = origin + '/.well-known/hearthroom-cache/admission/' + cacheVersion;
+  const cache = await caches.open('hearthroom-admission').catch(() => undefined);
+  let value: Admission | undefined;
+  try {
+    const hit = await cache?.match(key);
+    const entry = await hit?.json<AdmissionSnapshot>();
+    if (entry && Number.isSafeInteger(entry.at) && now >= entry.at && now - entry.at < MAINTENANCE_MEMO_MS
+        && typeof entry.value.publicProjection === 'boolean' && typeof entry.value.cardQualityUi === 'boolean') {
+      value = {...entry.value, maintenance: parseMaintenance(entry.value.maintenance)};
+    }
+  } catch { /* Fall through to the primary on a cache error or invalid snapshot. */ }
+  if (!value) {
+    value = await readAdmission(db);
+    if (cache) ctx.waitUntil(cache.put(key, Response.json({at: now, value}, {
+      headers: {'Cache-Control':'public, max-age=30'},
+    })).catch(() => {}));
+  }
+  // A cache hit gets at most 30 more seconds in this isolate. Never republish it.
   if ((memo.get(binding)?.at ?? -Infinity) <= now) memo.set(binding, {at: now, value});
   return value;
 }
@@ -94,7 +117,7 @@ export async function maintenanceResponse(
   if(!status&&!api&&!document&&!sandboxAsset)return null;
   let state:MaintenanceState;
   try {
-    const admission = await cachedAdmission(env.DB, binding);
+    const admission = await cachedAdmission(env.DB, binding, url.origin, ctx);
     state = admission.maintenance;
     if (controls) {
       controls.publicProjection = admission.publicProjection;

@@ -1,9 +1,9 @@
 import {gif,png,webp} from './fixtures/animated-avatars';
-import { env, createExecutionContext } from 'cloudflare:test';
+import { env, waitOnExecutionContext, createExecutionContext } from 'cloudflare:test';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import worker from '../src/index';
 import type { Env } from '../src/types';
-import { resetDb, restoreUpstream, whoAmI, bearer } from './helpers';
+import { resetDb, recordD1, restoreUpstream, whoAmI, bearer } from './helpers';
 const objects=new Map<string,ArrayBuffer>();
 const bucket={put:vi.fn(async(k:string,v:ArrayBuffer)=>{objects.set(k,v)}),delete:vi.fn(async(k:string)=>{objects.delete(k)}),get:vi.fn(async(k:string)=>objects.has(k)?{body:objects.get(k)}:null)};
 const images={info:vi.fn(async(_stream:ReadableStream<Uint8Array>)=>({format:'image/png',width:10,height:10,fileSize:8})),input:vi.fn(()=>({transform:()=>({output:async()=>({response:()=>new Response('converted-webp')})})}))};
@@ -119,4 +119,26 @@ it('rejects an oversized multipart body before decoding or writing an avatar',as
  await profile();const f=form('Large body','',false);
  f.set('avatar',new File([new Uint8Array(10*1024*1024+16384)],'large.gif',{type:'image/gif'}));
  expect((await save(f)).status).toBe(400);expect(images.info).not.toHaveBeenCalled();expect(bucket.put).not.toHaveBeenCalled();
+});
+
+it('authorizes a public avatar once on a cold cache and never caches denied images',async()=>{
+ await profile();
+ const {avatarUrl}=await (await save(form())).json<{avatarUrl:string}>();
+ const {queries,db}=recordD1(env.DB);
+ const get=async(path:string)=>{
+  const ctx=createExecutionContext();
+  const response=await worker.fetch(new Request('https://c.test'+path,{headers:{Cookie:'__Host-hr-session=fixture'}}),{...fixture(),DB:db},ctx);
+  await waitOnExecutionContext(ctx);
+  return response;
+ };
+ expect(new TextDecoder().decode(await (await get(avatarUrl)).arrayBuffer())).toBe('converted-webp');
+ expect(new TextDecoder().decode(await (await get(avatarUrl+'?v=1')).arrayBuffer())).toBe('converted-webp');
+ expect(bucket.get).toHaveBeenCalledTimes(1);
+ expect(queries.filter(sql=>/FROM members|qa_session_exclusion/.test(sql))).toHaveLength(1);
+ const handle=avatarUrl.split('/')[3];
+ const other=avatarUrl.replace(/[^/]+$/,crypto.randomUUID()+'.webp');
+ await env.DB.prepare("UPDATE members SET avatar_key=?,account_class='test' WHERE handle=?").bind(other.slice('/v1/avatars/'.length),handle).run();
+ expect((await get(other)).status).toBe(404);
+ expect((await get(other.replace(handle,'%'+handle.charCodeAt(0).toString(16)+handle.slice(1)))).status).toBe(404);
+ expect(bucket.get).toHaveBeenCalledTimes(1);
 });

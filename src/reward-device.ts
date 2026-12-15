@@ -41,8 +41,31 @@ export async function recordRewardDevice(db: D1Database, memberId: string, devic
     .prepare("SELECT last_seen FROM reward_devices WHERE device_hash = ? AND member_id = ?")
     .bind(deviceHash, memberId)
     .first<{ last_seen: number }>();
-  if (existing) {
-    if (now - existing.last_seen >= TOUCH_INTERVAL_MS) {
+  await storeDevice(db, memberId, deviceHash, now, existing?.last_seen ?? null);
+}
+
+/** The two notification polls already need the member's country and locale.
+ * Check the exact member/device pair in that read. A new device is recorded
+ * immediately, even if another device polled less than an hour ago. */
+export async function notificationPreferences(db: D1Database, memberId: string, deviceHash: string | null) {
+  const row = await db.prepare(`SELECT m.country_region, m.locale,
+      CASE WHEN ?2 IS NOT NULL AND m.account_class='normal'
+        AND NOT EXISTS (SELECT 1 FROM legacy_account_fence f WHERE f.member_id=m.id)
+      THEN 1 ELSE 0 END AS eligible,
+      CASE WHEN ?2 IS NOT NULL THEN (SELECT last_seen FROM reward_devices
+        WHERE device_hash=?2 AND member_id=m.id) END AS last_seen
+    FROM members m WHERE m.id=?1`)
+    .bind(memberId, deviceHash)
+    .first<{country_region: string | null; locale: string | null; eligible: number; last_seen: number | null}>();
+  if (deviceHash && row?.eligible) {
+    await storeDevice(db, memberId, deviceHash, Date.now(), row.last_seen).catch(() => undefined);
+  }
+  return {countryRegion: row?.country_region ?? null, locale: row?.locale};
+}
+
+async function storeDevice(db: D1Database, memberId: string, deviceHash: string, now: number, lastSeen: number | null) {
+  if (lastSeen !== null) {
+    if (now - lastSeen >= TOUCH_INTERVAL_MS) {
       await db
         .prepare("UPDATE reward_devices SET last_seen = ? WHERE device_hash = ? AND member_id = ? AND last_seen < ?")
         .bind(now, deviceHash, memberId, now)

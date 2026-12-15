@@ -2,7 +2,7 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { upstream } from "../src/upstream";
-import { bearer, identities, makeMember, makeReviewer, resetDb, restoreUpstream } from "./helpers";
+import { bearer, recordD1, identities, makeMember, makeReviewer, resetDb, restoreUpstream } from "./helpers";
 
 beforeEach(resetDb);
 afterEach(restoreUpstream);
@@ -108,4 +108,29 @@ it("keeps the D1 reason when both header branches fail", async () => {
   expect(writeDataPoint.mock.calls[0][0].blobs[13]).toBe("d1_overloaded");
   expect(await env.DB.prepare("SELECT value FROM ops_metrics WHERE metric='route_5xx' AND operation=? AND outcome='d1_overloaded'")
     .bind(path).first("value")).toBe(1);
+});
+
+it("keeps hourly device touches per member and device and skips unchanged locale writes", async () => {
+  identities({ reader: 77004 });
+  const member = await makeMember(77004);
+  const {db, queries} = recordD1(env.DB);
+  const poll = async (token: string, lang = "en") => {
+    queries.length = 0;
+    const r = await request("/v1/me/community/notifications/summary?lang=" + lang,
+      {...bearer("reader"), "X-Device-Token":token}, {DB:db});
+    expect(r.status).toBe(200);
+  };
+  const token = "device-fixture-100";
+  await poll(token);
+  await poll(token);
+  expect(queries.filter(q => /UPDATE members SET locale|(?:UPDATE|INSERT OR IGNORE INTO) reward_devices/.test(q))).toEqual([]);
+  expect(queries.filter(q => /reward_devices/.test(q))).toHaveLength(1);
+  expect(queries.find(q => q.includes("reward_devices"))).toContain("country_region");
+  await poll("device-fixture-200", "ja");
+  expect(await env.DB.prepare("SELECT locale FROM members WHERE id=?").bind(member).first("locale")).toBe("ja");
+  expect(await env.DB.prepare("SELECT COUNT(*) FROM reward_devices WHERE member_id=?").bind(member).first("COUNT(*)")).toBe(2);
+  await env.DB.prepare("UPDATE reward_devices SET last_seen=last_seen-3600000").run();
+  await poll(token, "invalid");
+  expect(queries.filter(q => /UPDATE reward_devices/.test(q))).toHaveLength(1);
+  expect(await env.DB.prepare("SELECT locale FROM members WHERE id=?").bind(member).first("locale")).toBe("ja");
 });

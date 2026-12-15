@@ -9,6 +9,29 @@ import { deleteAlternateCoverObjects } from './alternate-cover';
 
 const RASTER_TYPES = new Set(['image/jpeg','image/png','image/webp','image/gif','image/apng']);
 
+async function avatarCache(url: string, key: string) {
+ const cache = await caches.open('hearthroom-public-avatars-v1').catch(() => undefined);
+ return {cache, cacheKey: new URL('/v1/avatars/' + key, url).href};
+}
+
+export async function publicAvatar(env: Env, ctx: ExecutionContext, url: string, handle: string, file: string) {
+ const key = `${handle}/${file}`;
+ const {cache, cacheKey} = await avatarCache(url, key);
+ const cached = await cache?.match(cacheKey).catch(() => undefined);
+ if (cached) return cached;
+ const visible = await env.DB.prepare(`SELECT 1 FROM members m
+   WHERE m.handle=? AND m.avatar_key=? AND m.account_class='normal'
+   AND NOT EXISTS (SELECT 1 FROM legacy_account_fence f WHERE f.handle=m.handle)`)
+   .bind(handle,key).first();
+ if(!visible)throw new HttpError(404,'avatar not found');
+ const image=await env.AVATARS?.get(key);
+ if(!image)throw new HttpError(404,'avatar not found');
+ const contentType=file.endsWith('.gif')?'image/gif':file.endsWith('.png')?'image/png':'image/webp';
+ const response = new Response(image.body,{headers:{'Content-Type':contentType,'Cache-Control':'public, max-age=300','X-Content-Type-Options':'nosniff'}});
+ if (cache) ctx.waitUntil(cache.put(cacheKey, response.clone()).catch(() => {}));
+ return response;
+}
+
 /** Durable cleanup includes failed uploads; a live profile object or a blog image a post still references is never collected. */
 export async function cleanAvatars(env:Env, now=Date.now()) {
  if(!env.AVATARS)return;
@@ -96,7 +119,12 @@ export async function saveCommunityProfile(env:Env, memberId:string, request:Req
  }
  const updated=await env.DB.prepare(`UPDATE members SET display_name=?,bio=?,avatar_url=?,avatar_key=?,tip_links=COALESCE(?,tip_links),cover=COALESCE(?,cover),profile_edited_at=? WHERE id=? AND avatar_key=?`).bind(name.trim(),bio.trim(),url,key,tipLinks?JSON.stringify(tipLinks):null,typeof cover==='string'?cover:null,Date.now(),memberId,prior.avatar_key).run();
  if(!updated.meta.changes)throw new HttpError(409,'profile_changed');
- if(prior.avatar_key && prior.avatar_key!==key)await env.DB.prepare('INSERT OR REPLACE INTO avatar_cleanup(key,delete_after) VALUES (?,?)').bind(prior.avatar_key,0).run();
+ if(prior.avatar_key && prior.avatar_key!==key) {
+  // Evict locally after the compare-and-swap. Other locations expire within 300s.
+  const {cache, cacheKey} = await avatarCache(request.url, prior.avatar_key);
+  await cache?.delete(cacheKey).catch(() => undefined);
+  await env.DB.prepare('INSERT OR REPLACE INTO avatar_cleanup(key,delete_after) VALUES (?,?)').bind(prior.avatar_key,0).run();
+ }
  if(file||remove)await env.DB.prepare("UPDATE community_appearance_preferences SET avatar_source='site' WHERE member_id=?").bind(memberId).run();
  await cleanAvatars(env);
  return memberProfile(env.DB,memberId);

@@ -3,16 +3,16 @@ import { beforeEach, expect, it, vi } from 'vitest';
 import worker from '../src/index';
 const MAINTENANCE_KEY = 'site_maintenance';
 import { opsMetrics } from '../src/ops-metrics';
-import { resetDb } from './helpers';
+import { resetDb, recordD1 } from './helpers';
 import { resetMaintenanceMemo } from '../src/maintenance';
 
 beforeEach(resetDb);
 async function setState(value: unknown) {
   await env.DB.prepare('INSERT OR REPLACE INTO community_settings(key,value,updated_at) VALUES(?,?,1)').bind(MAINTENANCE_KEY,JSON.stringify(value)).run();
-  // 開關讀取在同一個 Worker 實例內共用 5 秒（D1 過載止血）；測試切換後立刻驗證，先清掉共用的那份
+  // 開關讀取在同一個 Worker 實例內共用 30 秒；測試切換後立刻驗證，先清掉共用的那份
   resetMaintenanceMemo();
 }
-it('defaults off, stays enabled after the ETA and reports primary state (shared at most 5 seconds per instance)',async()=>{
+it('defaults off, stays enabled after the ETA and reports primary state (shared at most 30 seconds per instance)',async()=>{
   expect(await (await SELF.fetch('https://sukisuki.ai/v1/maintenance')).json()).toEqual({enabled:false,endsAt:null,messages:{}});
   await setState({enabled:true,endsAt:1,messages:{en:'Upgrade in progress'}});
   const response=await SELF.fetch('https://sukisuki.ai/v1/maintenance');
@@ -140,7 +140,7 @@ it('restores same-site sandbox documents by reloading their original shell and s
  expect((await SELF.fetch('https://sukisuki.ai/v1/maintenance',{headers:{Origin:'null'}})).headers.get('Access-Control-Allow-Origin')).toBe('*');
 });
 
-it('shares admission settings for 60 seconds, then sees the new settings', async () => {
+it('shares admission settings for 30 seconds, then sees the new settings', async () => {
   await setState({enabled:false});
   const startedAt = Date.now();
   vi.useFakeTimers({now: startedAt, toFake: ['Date']});
@@ -149,9 +149,26 @@ it('shares admission settings for 60 seconds, then sees the new settings', async
     expect(await status()).toMatchObject({enabled:false});
     await env.DB.prepare('INSERT OR REPLACE INTO community_settings(key,value,updated_at) VALUES(?,?,1)')
       .bind(MAINTENANCE_KEY, JSON.stringify({enabled:true,endsAt:null,messages:{}})).run();
-    vi.setSystemTime(startedAt + 59_999);
+    vi.setSystemTime(startedAt + 29_999);
     expect(await status()).toMatchObject({enabled:false});
-    vi.setSystemTime(startedAt + 60_000);
+    vi.setSystemTime(startedAt + 30_000);
     expect(await status()).toMatchObject({enabled:true});
   } finally { vi.useRealTimers(); }
+});
+
+it('shares the edge snapshot between cold bindings but scheduled work always reads the primary',async()=>{
+  const {readMaintenance} = await import('../src/maintenance');
+  const {db, queries} = recordD1(env.DB);
+  await setState({enabled:false});
+  async function status(binding:D1Database) {
+    const ctx=createExecutionContext();
+    const r=await worker.fetch(new Request('https://sukisuki.ai/v1/maintenance'),{...env,DB:binding},ctx);
+    await waitOnExecutionContext(ctx);
+    return r.json();
+  }
+  expect(await status(env.DB)).toMatchObject({enabled:false});
+  await env.DB.prepare("UPDATE community_settings SET value=? WHERE key=?").bind(JSON.stringify({enabled:true}),MAINTENANCE_KEY).run();
+  expect(await status(db)).toMatchObject({enabled:false});
+  expect(queries.filter(sql=>sql.includes('community_settings'))).toEqual([]);
+  expect((await readMaintenance(env.DB)).enabled).toBe(true);
 });

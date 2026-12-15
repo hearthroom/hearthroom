@@ -90,7 +90,7 @@ import { rewardRoutes } from "./rewards";
 import { rewardEventRoutes, reportComment as reportRewardComment, reportCommentRemoved, reportRating, rewardEventMaintenance, flushRewardEvents } from "./reward-events";
 import { maintainUpdates, updateLocale, updatesRoutes } from "./updates";
 import { hostGateway, hostingKey, submitHosted, hostingDecision, beginHostedEdit } from "./hosting";
-import { saveCommunityProfile, cleanAvatars } from "./community-profile";
+import { saveCommunityProfile, cleanAvatars, publicAvatar } from "./community-profile";
 import { AVATAR_MAX_BYTES } from '../shared/avatar';
 import { siteName } from "../shared/site-name";
 import { readTipLinks } from "../shared/tip-links";
@@ -230,10 +230,18 @@ app.use("*", async (c, next) => {
 
 const isPublicFeedPath = (path: string) => path === '/v1/cards' || isPublicAggregatePath(path);
 
+const avatarPath = /^\/v1\/avatars\/[a-z]{8}\/[-a-f0-9]{36}\.(?:webp|gif|png)$/;
+const publicConfigPaths = new Set([SITE_NOTICE_PATH, '/v1/community/config', '/v1/auth/config', '/v1/push/config']);
+const readMethod = (method: string) => method === 'GET' || method === 'HEAD';
+
 // Public identities and avatar aliases cannot expose a test member, including
 // encoded direct URLs and HTML-head paths that otherwise fall back to the SPA.
 app.use('*',async(c,next)=>{
- let path:string;try{path=decodeURIComponent(new URL(c.req.url).pathname);}catch{await next();return;}
+ const rawPath = new URL(c.req.url).pathname;
+ // The canonical image handler checks the fence and current key together.
+ // Encoded aliases and SPA fallbacks still need the early identity fence.
+ if (readMethod(c.req.method) && avatarPath.test(rawPath)) return next();
+ let path:string;try{path=decodeURIComponent(rawPath);}catch{await next();return;}
  const match=path.match(/^\/(?:(?:zh-Hant|zh-Hans|en|ja|ko)\/)?(?:authors|community\/members|v1\/authors|v1\/community\/members|v1\/avatars)\/([a-z]{8})(?:\/|$)/);
  if(match&&(await c.env.DB.prepare("SELECT 1 FROM members WHERE handle=? AND account_class='test' UNION ALL SELECT 1 FROM legacy_account_fence WHERE handle=?").bind(match[1],match[1]).first()))return c.notFound();
  await next();
@@ -245,14 +253,11 @@ app.use('*',async(c,next)=>{
  const path=new URL(c.req.url).pathname;
  if(path==='/internal/qa/accounts')return qaAccountControlRoutes.fetch(c.req.raw,c.env,c.executionCtx);
  if(path==='/internal/qa/browser-context')return qaContextRoutes.fetch(c.req.raw,c.env,c.executionCtx);
- // Resolve owner details with the exclusion check only when this request
- // will also read the site session. Never share a session across requests.
- const bearer = /^Bearer\s+\S+$/.test(c.req.header('Authorization') ?? '');
- const memberRead = bearer && (path==='/v1/me/header-summary'||path==='/v1/me/community/notifications/summary'
-  ||path==='/v1/me/conversations'||path==='/v1/announcements');
- const viewerRead = (path==='/v1/cards'||path==='/v1/tags/counts'||path==='/v1/authors'||/^\/v1\/authors\/[^/]+$/.test(path))
-  && (!bearer||c.req.query('nsfw')==='1');
- const sharesSession = (memberRead || viewerRead) && canReadSiteSession(c);
+ // These resource handlers emit no product or attribution events. Match
+ // only literal read paths so a product request always gets its QA fence.
+ if (readMethod(c.req.method) && (path.startsWith('/assets/') || avatarPath.test(path) || publicConfigPaths.has(path))) return next();
+ // Auth writes and credential issuance still take their own fresh snapshot.
+ const sharesSession = path !== '/v1/providers' && canReadSiteSession(c);
  if(await verifyQAContext(c.req.raw,c.env)||await qaSessionHint(c.req.raw,c.env.DB,sharesSession?c.env.siteSessionRead:undefined)){
   c.env=excludeQABrowser(c.env);
   c.header('Cache-Control','private, no-store');
@@ -2053,12 +2058,7 @@ app.put("/v1/me/profile", bodyLimit({maxSize: AVATAR_MAX_BYTES + 16384, onError:
 app.get('/v1/avatars/:handle/:file',async c=>{
  const handle=c.req.param('handle'), file=c.req.param('file');
  if(!/^[a-z]{8}$/.test(handle)||!/^[-a-f0-9]{36}\.(webp|gif|png)$/.test(file))throw new HttpError(404,'avatar not found');
- const key=`${handle}/${file}`;
- if(!await c.env.DB.prepare('SELECT 1 FROM members WHERE handle=? AND avatar_key=?').bind(handle,key).first())throw new HttpError(404,'avatar not found');
- const image=await c.env.AVATARS?.get(key);
- if(!image)throw new HttpError(404,'avatar not found');
- const contentType=file.endsWith('.gif')?'image/gif':file.endsWith('.png')?'image/png':'image/webp';
- return new Response(image.body,{headers:{'Content-Type':contentType,'Cache-Control':'public, max-age=300','X-Content-Type-Options':'nosniff'}});
+ return publicAvatar(c.env, c.executionCtx, c.req.url, handle, file);
 });
 
 /**

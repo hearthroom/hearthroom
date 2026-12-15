@@ -404,7 +404,7 @@ describe("本站登入 cookie 直接放行單卡", () => {
     expect((await page(cookie)).html).not.toContain('rel="preload" as="image"');
   });
 
-  it.each(["/v1/me/header-summary", "/v1/me/community/notifications/summary", "/v1/me/conversations", "/v1/announcements?summary=1"])(
+  it.each(["/v1/me/push/subscription", "/v1/me/header-summary", "/v1/me/community/notifications/summary", "/v1/me/conversations", "/v1/announcements?summary=1"])(
     "同次讀取共用排除與登入查詢，下一次仍重驗 %s", async path => {
       vi.spyOn(upstream, "fetchCommunityStatus").mockResolvedValue({ admin: false, featuredUsed: 0, featuredQuota: 0 });
       const cookie = await siteSession(VIEWER);
@@ -426,6 +426,23 @@ describe("本站登入 cookie 直接放行單卡", () => {
       expect(identity).toHaveBeenCalledTimes(1);
     },
   );
+
+  it("skips session SQL only on resources without product events", async () => {
+    const cookie = await siteSession(VIEWER);
+    const {queries, db} = recordD1(env.DB);
+    const settings = {...cookieEnv(), DB: db, ASSETS: {fetch: async () => new Response("ok")} as unknown as Fetcher};
+    for (const path of ["/assets/app.js", "/v1/auth/config", "/v1/community/config", "/v1/push/config", "/v1/site-notice"]) {
+      const ctx = createExecutionContext();
+      await worker.fetch(new Request(origin + path, {headers:{Cookie:cookie}}), settings, ctx);
+      await waitOnExecutionContext(ctx);
+      expect(queries.filter(sql => /account_sessions|qa_session_exclusion/.test(sql)), path).toEqual([]);
+    }
+    await env.DB.prepare("INSERT INTO qa_session_exclusion SELECT token_hash,expires_at FROM account_sessions").run();
+    const ctx = createExecutionContext();
+    const r = await worker.fetch(new Request(origin + "/v1/analytics/session", {method:"POST", headers:{Cookie:cookie}}), settings, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(await r.json()).toEqual({enabled:false});
+  });
 
   it("不讀登入身分的路由只查 QA 排除", async () => {
     const cookie = await siteSession(VIEWER);
