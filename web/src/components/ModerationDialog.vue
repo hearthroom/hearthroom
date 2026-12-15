@@ -3,7 +3,7 @@ import { onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { wrapTab } from "@/lib/focus-trap";
 import ModerationThumb from "./ModerationThumb.vue";
-const props=defineProps<{ title:string; number?:number|null; version?:string; url?:string|null; sensitive?:boolean; busy:boolean }>();
+const props=defineProps<{ title:string; number?:number|null; version?:string; url?:string|null; sensitive?:boolean; busy:boolean; reading?:boolean }>();
 const emit=defineEmits<{ close:[] }>();
 const {t}=useI18n();
 const box=ref<HTMLElement>(), closeButton=ref<HTMLButtonElement>();
@@ -19,7 +19,7 @@ onBeforeUnmount(()=>document.body.classList.remove("moderation-open"));
 <template>
   <Teleport to="body">
     <div class="modal-backdrop desk-mask" @click.self="close">
-      <section ref="box" role="dialog" aria-modal="true" aria-labelledby="desk-title" class="modal panel work-detail" @keydown="keyboard">
+      <section ref="box" role="dialog" aria-modal="true" aria-labelledby="desk-title" class="modal panel work-detail" :class="{reading}" @keydown="keyboard">
         <header>
           <ModerationThumb :title="title" :url="url" :sensitive="sensitive" />
           <div class="heading">
@@ -58,5 +58,10 @@ h2 { margin:0;font-size:18px;display:-webkit-box;-webkit-line-clamp:2;-webkit-bo
   .desk-body { display:block;overflow:auto;overscroll-behavior:contain; }
   .desk-body :deep(.desk-column) { overflow:visible; }
   .desk-body :deep(.btn),.desk-body :deep(select) { min-height:var(--h-lg);height:auto;white-space:normal; }
+}
+.reading { width:min(var(--page),100%); }
+.reading .desk-body { grid-template-columns:minmax(0,1fr) 360px; }
+@media(max-width:760px) {
+  .reading .desk-body { display:grid; grid-template-columns:minmax(0,1fr); grid-auto-rows:max-content; }
 }
 </style>
