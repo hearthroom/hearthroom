@@ -4029,6 +4029,10 @@ export default {
     return response;
   },
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
+    // Temporary load reduction until 05:00 Taipei. Keep the existing trigger
+    // and admit only :52 so skipped runs do no D1 work, even for maintenance.
+    if (event.cron === HEAT_CRON && event.scheduledTime < Date.parse("2026-12-16T05:00:00+08:00")
+      && new Date(event.scheduledTime).getUTCMinutes() !== 52) return;
     const metricsFlushMs = parseMetricsFlushMs(env.METRICS_FLUSH_MS);
     const cronEnv = env.DB && metricsFlushMs > 0
       ? { ...env, DB: bindMetricsDb(env.DB, env.DB, ctx, metricsFlushMs, { deferToExplicitFlush: true }) }
