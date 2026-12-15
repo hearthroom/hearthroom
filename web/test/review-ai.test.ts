@@ -544,7 +544,8 @@ it('shows the AI arbitration tab to every reviewer (managers also get stats and 
   expect(calls.filter((c) => c.url.startsWith('/v1/review-ai/report'))).toEqual([]);
 });
 
-it('arbitration: reference checkbox only for a winner, names the pool, links to re-review when the AI was right about an approved card', async () => {
+it.each([false,true])('arbitration: reference checkbox only for a winner, names the pool, links to re-review when the AI was right about an approved card (moderationV2=%s)', async (v2) => {
+  routes['/v1/moderation/capabilities'] = () => [200, { moderationV2:v2 }];
   routes['/v1/review-ai/disagreements/g1/arbitration'] = (c) => [200, { id: 'x1', value: c.body.value, referencePool: c.body.addToReference ? 'reject' : null }];
   routes['/v1/review-ai/disagreements/g1'] = () => [200, disagreement({ update: { state: 'ready', baseKind: 'approved', fields: [{ key: 'opening', before: 'Old opening', after: 'New opening' }], lorebook: { added: 1, removed: 0, modified: 0 } } })];
   routes['/v1/review-ai/disagreements?'] = () => [200, { total: 4, items: [{ suggestionId: 'g2' }] }];
@@ -582,6 +583,8 @@ it('arbitration: reference checkbox only for a winner, names the pool, links to 
 
   await pick('ai_right');
   expect(hint()).toBe(t('reviewAi.arb.form.pool.reject'));
+  const expectedHint = v2 ? t('moderationV2.make_private') : t('reviewAi.arb.form.reopenHint');
+  await vi.waitFor(()=>expect($('[data-reopen-hint]')?.textContent).toContain(expectedHint));
   expect($('[data-reopen-link]')!.getAttribute('href')).toBe('/en/review/cards?q=123');
   box().click(); await nextTick();
   // 給 AI 的說明（取代原本的備註）：原因類型可多選，不給作者看
@@ -597,6 +600,7 @@ it('arbitration: reference checkbox only for a winner, names the pool, links to 
   expect($('[data-result-note-types]')!.textContent).toContain(t('reviewAi.note.type.criteria_issue'));
   expect($('[data-result-pool]')!.textContent).toBe(t('reviewAi.arb.done.pool.reject'));
   expect($('[data-reopen-link]')).not.toBeNull();
+  expect($('[data-reopen-hint]')?.textContent).toContain(expectedHint);
   await vi.waitFor(() => expect($('[data-next]')).not.toBeNull());
   expect($('[data-next]')!.textContent).toContain(t('reviewAi.arb.done.next', { n: 4 }));
   expect($('[data-next]')!.getAttribute('href')).toBe('/en/review/ai/g2');

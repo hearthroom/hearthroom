@@ -78,6 +78,15 @@ it("loads the actual staff labels and placeholders in all five locales", async()
     for (const [language,label] of Object.entries({"zh-Hant":"駁回提案","zh-Hans":"驳回提案",en:"Reject",ja:"提案を却下",ko:"제안 반려"})) {
       await applyLocale(language);
       expect(i18n.global.t("moderationV2.reject")).toBe(label);
+      for (const key of ["reopen","reopenFrozen","frozenDecide","arbReopen","delistGuide"]) {
+        expect(i18n.global.te("moderationV2."+key,language)).toBe(true);
+      }
+      const action=i18n.global.t("moderationV2.make_private");
+      const works=i18n.global.t("moderation.tab.cards");
+      const guide=i18n.global.t("moderationV2.delistGuide",{action,works});
+      expect(guide).toContain(action);
+      expect(guide).toContain(works);
+      expect(guide).not.toContain(i18n.global.t("moderation.action.suspend"));
       expect(i18n.global.t("moderationV2.byPrivate",{name:"Fixture"})).toContain("Fixture");
     }
   } finally { await applyLocale("zh-Hant"); }

@@ -16,6 +16,7 @@
  * 照 AI 或改了再定案都是一步。不受理、冷凍、重新審核、改判單照舊。
  */
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from "vue";
+import { useModerationMode, useReopenGuidance } from "@/lib/moderation-v2";
 import { fetchAlternateCover } from "@/lib/api";
 import { currentProvider } from "@/lib/provider";
 import {formatReviewLength} from "@/lib/review-length";
@@ -366,6 +367,8 @@ const reopen = computed(() => !!data.value?.submission.reopen);
 const submissionType = computed(() => (data.value ? submissionTypeOf({ ...data.value.submission, reopen: reopen.value }) : "first"));
 const manager = computed(() => !!data.value?.submission.manager);
 const publicReopen = computed(() => data.value?.submission.reopenSource === "public");
+const { mode: reopenMode } = useModerationMode(() => publicReopen.value && claimedByMe.value);
+const reopenGuidance = useReopenGuidance();
 const rejectLocked = computed(() => reopen.value && (publicReopen.value || !manager.value));
 const withdrawOpen = ref(false);
 const withdrawReason = ref("");
@@ -1774,7 +1777,11 @@ onMounted(() => { void load(); });
           </div>
           <ReviewAuthorNoteGuard v-if="noteGuard?.at === 'top'" :hits="noteGuard.hits" :final="noteGuard.final" />
           <p v-if="hold" class="notice blocked" data-hold-blocked>{{ $t("review.hold.decideBlocked") }}</p>
-          <p v-else-if="rejectLocked && claimedByMe" class="subtle" data-reject-locked>{{ $t(publicReopen ? "review.reopen.frozenDecide" : "review.reopen.rejectManager") }}</p>
+          <p v-else-if="rejectLocked && claimedByMe" class="subtle" data-reject-locked>
+            <template v-if="!publicReopen">{{ $t("review.reopen.rejectManager") }}</template>
+            <template v-else-if="reopenMode === 'legacy'">{{ $t("review.reopen.frozenDecide") }}</template>
+            <template v-else>{{ reopenMode === 'v2' ? reopenGuidance("frozenDecide") : $t("moderationV2.frozenDecide") }}</template>
+          </p>
           <p v-if="approveBlocked" id="approve-blocked" class="notice blocked" data-approve-blocked>{{ $t("review.decide.approveBlocked", { total: lengthParams.total, gap: lengthParams.remaining }) }}</p>
           <p v-else-if="!length && !decided" id="approve-blocked" class="subtle">{{ $t("review.decide.lengthUnknown") }}</p>
           <p v-if="alternateApprovalBlocked && !decided" id="alternate-approval-blocked" class="notice blocked" role="status">

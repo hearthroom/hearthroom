@@ -7,6 +7,8 @@ import {confirmState,settleConfirm} from '../src/lib/confirm';
 import {OPENING_SANDBOX,openingSrcdoc,OPENING_MESSAGE_TYPE} from 'stage-common/opening-page';
 const api=vi.hoisted(()=>({claimReview:vi.fn(async()=>({})),fetchReviewDetail:vi.fn(),fetchReviewQueue:vi.fn(async()=>({items:[],claimTtlMs:1})),fetchReviewOriginality:vi.fn(),fetchReviewDiff:vi.fn(),releaseReview:vi.fn(),stampReview:vi.fn(),holdReview:vi.fn(),unholdReview:vi.fn(),withdrawReopen:vi.fn(),correctReviewDecision:vi.fn(),updateReviewTags:vi.fn(),fetchReviewAuthorCards:vi.fn(),fetchReviewAuthorActivity:vi.fn(),dropReview:vi.fn(async()=>({caseId:'k1'})),restoreReview:vi.fn(async()=>({restored:true})),markReviewAuthor:vi.fn(),fetchReviewGroup:vi.fn(),dropReviewBatch:vi.fn(),restoreReviewBatch:vi.fn(),ApiError:class extends Error{constructor(readonly status:number,message:string,readonly code='',readonly reviewLength?:unknown){super(message);}}}));
 vi.mock('../src/lib/api',()=>api);
+const capabilities=vi.hoisted(()=>vi.fn());
+vi.mock('../src/lib/community',async original=>({...await original<object>(),communityRequest:capabilities}));
 // AI 的建議自己讀網路：這裡 AI 一律還沒審完，決定區照一般流程（無 AI 對照）。AI 那一側由 review-ai.test.ts 管
 vi.mock('../src/lib/review-ai-api',async(original)=>({...await original<object>(),fetchReviewAi:async()=>({suggestions:[],inaccurate:false})}));
 /** 定案回應：AI 還沒審，記成無 AI 對照 */
@@ -1225,4 +1227,19 @@ it('a fast-track approval shows the system stamp and offers a manager the correc
  expect(action).toBeTruthy();
  action!.click();
  await vi.waitFor(()=>expect(el.querySelector('#correction-note')).toBeTruthy());
+});
+
+it.each([true,false,null])("does not suggest a retired suspension in a public re-review (v2=%s)",async(v2)=>{
+ const item=reopened(false);
+ capabilities.mockResolvedValue({moderationV2:v2});
+ api.fetchReviewDetail.mockReset().mockResolvedValue({...item,submission:{...item.submission,reopenSource:'public'}});
+ await remount();
+ await vi.waitFor(()=>expect(el.querySelector('[data-reopen-notice]')).toBeTruthy());
+ const hint=()=>el.querySelector('[data-reject-locked]')?.textContent??'';
+ if(v2===false)await vi.waitFor(()=>expect(hint()).toContain(t('review.reopen.frozenDecide')));
+ else{
+  if(v2)await vi.waitFor(()=>expect(hint()).toContain(t('moderationV2.make_private')));
+  expect(hint()).not.toContain(t('moderation.action.suspend'));
+ }
+ expect(radio('reject')).toBeNull();
 });
