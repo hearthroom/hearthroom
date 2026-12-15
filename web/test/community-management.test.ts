@@ -18,6 +18,7 @@ vi.mock('../src/lib/api', async (original) => ({
 vi.mock('../src/lib/community', async (original) => ({
   ...await original<object>(),
   communityRequest: async (path: string) => {
+    if (path === '/moderation/capabilities') return { moderationV2: false };
     if (path.endsWith('/count')) return { pending: 4 };
     if (path.endsWith('/settings')) return { canEdit: false, hours: { minor: 12, other: 72 } };
     if (path.endsWith('/stats')) return { pending: 4, priority: 1, dueSoon: 0, overdue: 0, closed: 0, medianMs: null };
