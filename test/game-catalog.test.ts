@@ -2,7 +2,6 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { upsertCard } from "../src/cards";
-import type { Env } from "../src/types";
 import { bearer, makeAgent, makeMember, makeReviewer, restoreUpstream, whoAmI, role, gamesGate } from "./helpers";
 
 const origin = "https://sukisuki.ai";
@@ -32,7 +31,7 @@ async function api(path: string, input?: unknown, user?: number, service?: Servi
     method: input === undefined ? "GET" : "POST", headers,
     ...(input !== undefined ? { body: JSON.stringify(input) } : {}),
   }), { ...env, HOSTING_SERVICE_KEY: key, GAME_COMMUNITY_SOURCE: src, GAME_OFFICIAL_SOURCE: officialSrc,
-    GAME_OFFICIAL_INDEX_KEY: officialKey, GAME_COMMUNITY_INDEX_KEY: communityKey } as unknown as Env, ctx);
+    GAME_OFFICIAL_INDEX_KEY: officialKey, GAME_COMMUNITY_INDEX_KEY: communityKey }, ctx);
   const data: any = await response.json().catch(() => null);
   await waitOnExecutionContext(ctx);
   return { status: response.status, data, cacheControl: response.headers.get("Cache-Control") };
