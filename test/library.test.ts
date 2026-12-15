@@ -168,6 +168,14 @@ it('requires the original private-card fences before allowing exact resume witho
   const playable = await request(path);
   expect(playable.status).toBe(200);
   expect(await body(playable)).toMatchObject({ canResumeExact: true });
+  await env.DB.batch([
+    env.DB.prepare("UPDATE cards SET status='unshared',approved_hosted_role_id=NULL WHERE id=?").bind(cardId),
+    env.DB.prepare("UPDATE managed_work_access SET requires_review=1,review_epoch_floor=1,approved_role_id=NULL WHERE source_role_id='library-role'"),
+  ]);
+  expect(await body(await request(path))).toMatchObject({ canResumeExact: true });
+  await env.DB.prepare("UPDATE hosting_versions SET state='rejected' WHERE hosted_revision_id=?").bind(published!.roleId).run();
+  expect(await body(await request(path))).toMatchObject({ canResumeExact: false });
+  await env.DB.prepare("UPDATE hosting_versions SET state='approved' WHERE hosted_revision_id=?").bind(published!.roleId).run();
   await env.DB.prepare("UPDATE cards SET rating='R' WHERE id=?").bind(cardId).run();
   expect(await body(await request(path))).toMatchObject({ canResumeExact: false });
   await env.DB.prepare("UPDATE cards SET rating='PG15',public_blocked=1 WHERE id=?").bind(cardId).run();

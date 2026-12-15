@@ -304,7 +304,12 @@ libraryRoutes.get('/v1/me/conversations/:conversationId', async c => {
   const conversationId = c.req.param('conversationId');
   // Cap the rows before preserving the old production traversal order for collisions.
   const lookup = (pointerId: string, byRole = false) => c.env.DB.prepare(`WITH resume_rows AS MATERIALIZED (
-      SELECT r.provider,r.role_id AS roleId,cn.num AS cardNumber,c.rating,c.approved_hosted_role_id AS approvedRoleId,
+      SELECT r.provider,r.role_id AS roleId,cn.num AS cardNumber,c.rating,
+        -- Reuse only this exact edition's rating after the active grant retires.
+        COALESCE(c.approved_hosted_role_id,CASE WHEN p.requires_review=1 AND c.status='unshared'
+          AND hv.version_id=c.approved_version_id AND hv.hosted_revision_id=r.role_id AND hv.state='approved'
+          AND hv.work_id=p.work_id AND hv.card_id=c.id AND hv.provider=c.provider AND hv.source_role_id=c.source_role_id
+          THEN hv.hosted_revision_id END) AS approvedRoleId,
         CASE WHEN p.access='private' AND p.restriction<>'suspended' AND p.sync_state='complete'
           AND p.moderation_revision=p.confirmed_moderation_revision
           AND coalesce(c.public_blocked,1)=0 AND coalesce(ms.public_blocked,0)=0 THEN 1 ELSE 0 END AS canResumeExact,
