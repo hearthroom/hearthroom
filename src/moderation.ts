@@ -1,3 +1,6 @@
+import { moderationV2Enabled, moderationVisibilityEnabled } from './moderation-v2';
+import { pendingProposals } from './moderation-proposals';
+import { reviewerNames, UNSET_REVIEWER } from './reviewer-name';
 import { moderationSettings } from '../shared/moderation-settings';
 import {managedWork} from './work-policy';
 import {syncManagedRestriction} from './work-fence';
@@ -67,10 +70,10 @@ moderationRoutes.use('/v1/moderation/*',async(c,next)=>{
  const outcome=c.res.status<400?'success':c.res.status<500?'denied':'error';
  try{await c.env.DB.prepare('INSERT INTO moderation_metrics VALUES(?,?,1) ON CONFLICT(operation,outcome) DO UPDATE SET value=value+1').bind(op,outcome).run();}catch{console.warn('Moderation request metric unavailable');}
 });
-export async function reviewSummary(db:D1Database,member:{id:string},isAdmin=false){
+export async function reviewSummary(db:D1Database,member:{id:string},isAdmin=false,v2=false){
  if(!await isReviewer(db,member.id))return {reviewer:false,pending:0,cases:0,reviews:0,comments:0};
  const role=await roleOf(db,member.id);const nsfw=await memberNsfw(db,member.id);const age=nsfw.ageVerifiedAt!==null;const wsAdult=nsfw.countryRegion!=='CN'&&age;
- const cases=await db.prepare(`SELECT count(*) n FROM moderation_cases k
+ const cases=v2?await pendingProposals(db,member.id):await db.prepare(`SELECT count(*) n FROM moderation_cases k
  LEFT JOIN cards c ON c.provider=k.provider AND c.source_role_id=k.source_role_id
  WHERE k.author_member_id<>? AND (k.rating IS NOT 'R' OR ?) AND k.created_by<>?
  AND NOT EXISTS(SELECT 1 FROM moderation_votes v WHERE v.case_id=k.id AND v.member_id=?)
@@ -92,9 +95,10 @@ export async function reviewSummary(db:D1Database,member:{id:string},isAdmin=fal
  const totalReviews=reviews?.n??0;
  return {reviewer:true,role,cases:cases?.n??0,reviews:totalReviews,pending:(cases?.n??0)+totalReviews,comments:comments?.n??0};
 }
-moderationRoutes.get('/v1/moderation/summary',async c=>c.json(await reviewSummary(c.env.DB,await requireMember(c),await communityAdmin(c))));
+moderationRoutes.get('/v1/moderation/summary',async c=>c.json(await reviewSummary(c.env.DB,await requireMember(c),await communityAdmin(c),moderationV2Enabled(c.env))));
 moderationRoutes.get('/v1/moderation/cases',async c=>{
  const member=await requireReviewer(c);const role=await roleOf(c.env.DB,member.id);const age=(await memberNsfw(c.env.DB,member.id)).ageVerifiedAt!==null;
+ const names=moderationV2Enabled(c.env)?await reviewerNames(c.env.DB):null;
  const history=c.req.query('history')==='1';const offset=Math.max(0,Math.floor(Number(c.req.query('offset'))||0));
  const filter=staffSearch('case',c.req.query('q'),c.req.query('tag'));
  const rows=await c.env.DB.prepare(`WITH page AS MATERIALIZED (
@@ -111,9 +115,10 @@ moderationRoutes.get('/v1/moderation/cases',async c=>{
    // Old snapshots did not record sensitivity. Do not reveal an unverified previous cover.
    const coverSensitive=coverState(r,coverUrl).coverSensitive || (snapshot.coverSensitive ?? coverUrl!==r.background_url);
    return {...publicCase(r,member.id),tags:snapshot.tags??[],coverUrl,coverSensitive,
-   canVote:r.status==='pending'&&r.author_member_id!==member.id&&!await c.env.DB.prepare('SELECT 1 FROM moderation_votes WHERE case_id=? AND member_id=?').bind(r.id,member.id).first(),
-   canResolve:role!=='reviewer'&&r.status==='disputed'&&r.author_member_id!==member.id&&r.created_by!==member.id&&!await c.env.DB.prepare('SELECT 1 FROM moderation_votes WHERE case_id=? AND member_id=?').bind(r.id,member.id).first(),
-   votes:(await c.env.DB.prepare('SELECT vote,reason,created_at AS at FROM moderation_votes WHERE case_id=? ORDER BY created_at').bind(r.id).all()).results,
+   ...(names?{createdBy:names.get(r.created_by)??UNSET_REVIEWER, resolvedBy:r.resolved_by?names.get(r.resolved_by)??UNSET_REVIEWER:undefined}:{}),
+   canVote:!moderationVisibilityEnabled(c.env)&&r.status==='pending'&&r.author_member_id!==member.id&&!await c.env.DB.prepare('SELECT 1 FROM moderation_votes WHERE case_id=? AND member_id=?').bind(r.id,member.id).first(),
+   canResolve:!moderationVisibilityEnabled(c.env)&&role!=='reviewer'&&r.status==='disputed'&&r.author_member_id!==member.id&&r.created_by!==member.id&&!await c.env.DB.prepare('SELECT 1 FROM moderation_votes WHERE case_id=? AND member_id=?').bind(r.id,member.id).first(),
+   votes:(await c.env.DB.prepare('SELECT member_id,vote,reason,created_at AS at FROM moderation_votes WHERE case_id=? ORDER BY created_at').bind(r.id).all<{member_id:string;vote:string;reason:string;at:number}>()).results.map(({member_id,...vote})=>names?{...vote,actor:names.get(member_id)??UNSET_REVIEWER}:vote),
  };}));
  return c.json({items,hasNext:rows.results.length>30});
 });
@@ -135,11 +140,12 @@ moderationRoutes.get('/v1/moderation/cards/:id',async c=>{
  const reopen={state:target.unavailable==='already_pending'?'in_progress':target.unavailable??'available',
   pendingId:target.unavailable==='already_pending'?target.card.pending_reopen:null, frozenOnly:target.source==='public'};
  const cases=await db.prepare('SELECT * FROM moderation_cases WHERE provider=? AND source_role_id=? ORDER BY created_at DESC LIMIT 100').bind(card.provider,card.source_role_id).all<CaseRow>();
+ const names=moderationV2Enabled(c.env)?await reviewerNames(db):undefined;
  const [events,manualEvents]=await Promise.all([
-  db.prepare(`SELECT e.action,e.reason,e.before_value AS beforeValue,e.after_value AS afterValue,e.created_at AS at,COALESCE(NULLIF(m.display_name,''),m.handle) AS actor FROM moderation_events e LEFT JOIN members m ON m.id=e.actor WHERE e.provider=? AND e.source_role_id=? AND (e.action<>'cover_mark' OR ?) ORDER BY e.created_at DESC LIMIT 100`).bind(card.provider,card.source_role_id,Number(card.status==='approved')).all<{at:number}>(),
-  manualReviewHistory(db,card.id,member.id),
+  db.prepare(`SELECT e.action,e.reason,e.before_value AS beforeValue,e.after_value AS afterValue,e.created_at AS at,e.actor actorKey,COALESCE(NULLIF(m.display_name,''),m.handle) AS actor FROM moderation_events e LEFT JOIN members m ON m.id=e.actor WHERE e.provider=? AND e.source_role_id=? AND (e.action<>'cover_mark' OR ?) ORDER BY e.created_at DESC LIMIT 100`).bind(card.provider,card.source_role_id,Number(card.status==='approved')).all<{at:number;actor:string;actorKey:string}>(),
+  manualReviewHistory(db,card.id,member.id,names),
  ]);
- const historyEvents=[...events.results,...manualEvents].sort((a,b)=>b.at-a.at).slice(0,100);
+ const historyEvents=[...events.results.map(({actorKey,...e})=>names?{...e,actor:names.get(actorKey)??UNSET_REVIEWER}:e),...manualEvents].sort((a,b)=>b.at-a.at).slice(0,100);
  const manager=['manager','owner'].includes(String(await reviewerRole(db,member.id)));
  const reviewRows=await db.prepare(`SELECT s.id,s.kind,s.status,s.submitted_at AS submittedAt,s.decided_at AS decidedAt,COALESCE(NULLIF(s.note,''),NULLIF(s.reopen_reason,''),CASE WHEN ?2 THEN s.flip_reason ELSE '' END) AS note,s.content_hash AS version,s.reopen_of IS NOT NULL AS reopen,
   (s.reopen_of IS NOT NULL AND s.status='superseded' AND EXISTS(
@@ -154,7 +160,7 @@ moderationRoutes.get('/v1/moderation/cards/:id',async c=>{
  const author=card.author_member_id?await db.prepare('SELECT handle FROM members WHERE id=?').bind(card.author_member_id).first<{handle:string}>():null;
  // 介紹頁的自動條件（分級、標籤、封面、檢舉、公開狀態⋯⋯），不算人工排除：後台照實說這張卡現在能不能上介紹頁
  const landingEligible=(await eligibleLandingIds(db,[String(card.id)],{ignoreExclusion:true})).length>0;
- return c.json({card:{...projection(card,c.req.query('lang')||'zh-Hant'),landingEligible,authorHandle:author?.handle??null,ratingFloor:await floorForCard(db,card.id),canCorrectRating:card.author_member_id!==member.id&&(card.status==='approved'||manager),reopen},cases:cases.results.map(r=>publicCase(r,member.id)),events:historyEvents,reviews:reviews.results});
+ return c.json({card:{...projection(card,c.req.query('lang')||'zh-Hant'),landingEligible,authorHandle:author?.handle??null,ratingFloor:await floorForCard(db,card.id),canCorrectRating:card.author_member_id!==member.id&&(card.status==='approved'||manager),reopen},cases:cases.results.map(r=>({...publicCase(r,member.id),...(names?{createdBy:names.get(r.created_by)??UNSET_REVIEWER}:{} )})),events:historyEvents,reviews:reviews.results});
 });
 moderationRoutes.post('/v1/moderation/cards/:id/cover',async c=>{
  const member=await requireReviewer(c);const db=c.env.DB;
@@ -173,6 +179,7 @@ moderationRoutes.post('/v1/moderation/cards/:id/landing',async c=>{
  const card=await cardOf(db,c.req.param('id'));await guardCard(db,card,member.id);
  const body=await c.req.json<{excluded?:unknown}>().catch(()=>({} as {excluded?:unknown}));
  if(typeof body.excluded!=='boolean')throw new HttpError(400,'invalid_arguments');
+ if(moderationVisibilityEnabled(c.env))throw new HttpError(409,'moderation_conflict');
  const before=!!card.landing_excluded;
  if(before!==body.excluded){
   const now=Date.now();
@@ -280,7 +287,8 @@ moderationRoutes.post('/v1/moderation/cases',async c=>{
  if(!['delist','suspend','restore_listing','restore_public'].includes(action))throw new HttpError(400,'invalid_arguments');
  const card=await cardOf(db,String(body.cardId));await guardCard(db,card,member.id);
  const existing=await db.prepare('SELECT * FROM moderation_cases WHERE created_by=? AND operation_id=?').bind(member.id,op).first<CaseRow>();
- if(existing){if(existing.provider!==card.provider||existing.source_role_id!==card.source_role_id||existing.action!==action||existing.reason!==reason)throw new HttpError(409,'moderation_conflict');await syncCase(c.env,existing);return c.json(publicCase(existing,member.id));}
+ if(existing){if(existing.provider!==card.provider||existing.source_role_id!==card.source_role_id||existing.action!==action||existing.reason!==reason)throw new HttpError(409,'moderation_conflict');if(!moderationVisibilityEnabled(c.env))await syncCase(c.env,existing);return c.json(publicCase(existing,member.id));}
+ if(moderationVisibilityEnabled(c.env))throw new HttpError(409,'moderation_conflict');
  const delist=action==='delist';
  // Old workbench tabs still describe a two-reviewer proposal. Their fresh requests must refresh.
  if(delist&&body.confirmImmediateDelist!==true)throw new HttpError(409,'moderation_conflict');
@@ -314,11 +322,12 @@ moderationRoutes.post('/v1/moderation/cases/:id/vote',async c=>{
  const b=await c.req.json<Record<string,unknown>>();const reason=reasonOf(b.reason);
  if(b.vote!=='confirm'&&b.vote!=='oppose')throw new HttpError(400,'invalid_arguments');
  const prior=await db.prepare('SELECT vote,reason FROM moderation_votes WHERE case_id=? AND member_id=?').bind(row.id,member.id).first<{vote:string;reason:string}>();
- if(prior&&await managedCase(db,row)){
+ if(prior&&(moderationVisibilityEnabled(c.env)||await managedCase(db,row))){
   if(prior.vote!==b.vote||prior.reason!==reason)throw new HttpError(409,'moderation_conflict');
-  await syncCase(c.env,row);return c.json(publicCase(row,member.id));
+  if(!moderationVisibilityEnabled(c.env))await syncCase(c.env,row);return c.json(publicCase(row,member.id));
  }
 
+ if(moderationVisibilityEnabled(c.env))throw new HttpError(409,'moderation_conflict');
  await mutate(()=>db.prepare('INSERT INTO moderation_votes VALUES(?,?,?,?,?)').bind(row.id,member.id,b.vote,reason,Date.now()).run());
  const decided=await caseOf(db,row.id);await syncCase(c.env,decided);
  return c.json(publicCase(decided,member.id));
@@ -329,10 +338,11 @@ moderationRoutes.post('/v1/moderation/cases/:id/resolve',async c=>{
  if(row.created_by===member.id||await db.prepare('SELECT 1 FROM moderation_votes WHERE case_id=? AND member_id=?').bind(row.id,member.id).first())throw new HttpError(403,'moderation_independent_required');
  const b=await c.req.json<Record<string,unknown>>();const reason=reasonOf(b.reason);
  if(b.decision!=='confirm'&&b.decision!=='dismiss')throw new HttpError(400,'invalid_arguments');
- if(row.status===(b.decision==='confirm'?'confirmed':'dismissed')&&row.resolved_by===member.id&&row.resolution===reason&&await managedCase(db,row)){
-  await syncCase(c.env,row);return c.json(publicCase(row,member.id));
+ if(row.status===(b.decision==='confirm'?'confirmed':'dismissed')&&row.resolved_by===member.id&&row.resolution===reason&&(moderationVisibilityEnabled(c.env)||await managedCase(db,row))){
+  if(!moderationVisibilityEnabled(c.env))await syncCase(c.env,row);return c.json(publicCase(row,member.id));
  }
 
+ if(moderationVisibilityEnabled(c.env))throw new HttpError(409,'moderation_conflict');
  const result=await mutate(()=>db.prepare("UPDATE moderation_cases SET status=?,resolution=?,resolved_by=?,decided_at=? WHERE id=? AND status='disputed'").bind(b.decision==='confirm'?'confirmed':'dismissed',reason,member.id,Date.now(),row.id).run());
  if(!result.meta.changes)throw new HttpError(409,'moderation_conflict');
  const decided=await caseOf(db,row.id);await syncCase(c.env,decided);

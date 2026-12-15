@@ -1,3 +1,6 @@
+import { moderationV2Enabled, moderationVisibilityEnabled } from "./moderation-v2";
+import { conflict, exactlyOne, executeOperation, operation, replay, reserve, submit, uuid, type Target as ExecutionTarget } from "./moderation-execution";
+import { pickLocale } from "./types";
 import { ALTERNATE_COVER_KEY, deleteAlternateCoverObjects } from "./alternate-cover";
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -16,6 +19,7 @@ type Transition = "hiding" | "restoring" | "purging";
 type Final = "hidden" | "restored" | "purged";
 type Removal = {
   removal_id: string;
+  proposal_id: string|null;
   card_id: number;
   provider: typeof DEFAULT_PROVIDER;
   source_role_id: string;
@@ -55,12 +59,12 @@ function publicRemoval(row: Removal, operationId?: string) {
     hiddenAt: row.hidden_at, expiresAt: row.expires_at, ...(operationId ? { operationId } : {}) };
 }
 
-async function targetOf(db: D1Database, card: string, reviewer: string) {
+async function targetOf(db: D1Database, card: string, reviewer: string, restoring=false) {
   if (!CARD_NUMBER.test(card)) throw new HttpError(404, "card_not_found");
   const target = await db.prepare(`SELECT c.id,${REQUIRES_AGE} AS requires_age,
       ${cardAuthorMemberSql("c")} AS author_member_id
     FROM cards c WHERE c.id=? AND c.provider=? AND
-      (c.status IN ('approved','unlisted') OR c.approved_version_id IS NOT NULL OR EXISTS(SELECT 1 FROM review_submissions s WHERE s.card_id=c.id))`)
+      (c.status IN ('approved','unlisted') OR c.approved_version_id IS NOT NULL OR (${restoring?'1':'0'} AND EXISTS(SELECT 1 FROM reviewer_card_deletions d WHERE d.card_id=c.id AND d.provider=c.provider AND d.source_role_id=c.source_role_id)) OR EXISTS(SELECT 1 FROM review_submissions s WHERE s.card_id=c.id))`)
     .bind(Number(card), DEFAULT_PROVIDER).first<Target>();
   if (!target) throw new HttpError(404, "card_not_found");
   if (target.author_member_id === reviewer) throw new HttpError(403, "moderation_self_review");
@@ -144,11 +148,25 @@ async function completeTransition(env: Env, row: Removal, state: Transition) {
 }
 
 async function requestBody(req: { json(): Promise<unknown> }) {
-  const body = await req.json().catch(() => null) as { operationId?: unknown; reason?: unknown } | null;
+  const body = await req.json().catch(() => null) as { operationId?: unknown; reason?: unknown; removalId?:unknown } | null;
   if (typeof body?.operationId !== "string" || (!UUID.test(body.operationId) || body.operationId === NIL_UUID)) {
     throw new HttpError(400, "invalid_arguments", undefined, { field: "operationId" });
   }
-  return { operationId: body.operationId.toLowerCase(), reason: typeof body.reason === "string" ? body.reason.trim() : "" };
+  return { removalId:body.removalId, operationId: body.operationId.toLowerCase(), reason: typeof body.reason === "string" ? body.reason.trim() : "" };
+}
+
+// Deleted cards retain the proposal's age floor even after the approved version disappears.
+function removalAdmission(deletion:string,actor:string){
+  return `NOT EXISTS(SELECT 1 FROM member_connections mc WHERE mc.provider=c.provider
+      AND mc.external_id=CAST(c.author_num_id AS TEXT) AND mc.owner_member_id=${actor})
+    AND NOT EXISTS(SELECT 1 FROM member_identities mi WHERE mi.provider=c.provider
+      AND mi.external_id=CAST(c.author_num_id AS TEXT) AND mi.member_id=${actor})
+    AND NOT EXISTS(SELECT 1 FROM moderation_proposals p WHERE p.id=${deletion}.proposal_id
+      AND (p.author_member_id=${actor} OR p.author_member_id<>${cardAuthorMemberSql("c")}))
+    AND (NOT (COALESCE(${REQUIRES_AGE},0) OR EXISTS(SELECT 1 FROM moderation_proposals p
+      WHERE p.id=${deletion}.proposal_id AND (p.rating='R' OR EXISTS(SELECT 1 FROM card_report_groups g WHERE g.id=p.report_group_id AND g.restricted=1))) OR EXISTS(SELECT 1 FROM managed_work_access a
+      WHERE a.provider=c.provider AND a.source_role_id=c.source_role_id AND a.access='unlisted'))
+      OR EXISTS(SELECT 1 FROM members m WHERE m.id=${actor} AND m.age_verified_at IS NOT NULL AND m.country_region IS NOT 'CN'))`;
 }
 
 reviewerCardDeleteRoutes.get("/v1/review/cards/deleted", async c => {
@@ -156,12 +174,20 @@ reviewerCardDeleteRoutes.get("/v1/review/cards/deleted", async c => {
   const after = c.req.query("after");
   if (after && !CARD_NUMBER.test(after)) throw new HttpError(400, "invalid_arguments", undefined, { field: "after" });
   const canReviewAdult = (await memberNsfw(c.env.DB, member.id)).ageVerifiedAt !== null;
-  const page = await c.env.DB.prepare(`SELECT d.* FROM reviewer_card_deletions d JOIN cards c ON c.id=d.card_id
+  const v2=moderationV2Enabled(c.env);
+  const page = await c.env.DB.prepare(`SELECT d.*,c.names,
+    (c.provider_public_blocked=0 AND EXISTS(SELECT 1 FROM managed_work_access a WHERE a.provider=d.provider
+      AND a.source_role_id=d.source_role_id AND a.sync_state='complete' AND a.restriction='none'
+      AND a.moderation_revision=a.confirmed_moderation_revision)
+      AND NOT EXISTS(SELECT 1 FROM permanent_card_removals r WHERE r.provider=d.provider AND r.source_role_id=d.source_role_id AND r.removed=1)) restorable FROM reviewer_card_deletions d JOIN cards c ON c.id=d.card_id AND c.provider=d.provider AND c.source_role_id=d.source_role_id
     WHERE d.state IN ('hiding','hidden','restoring','purging') AND d.card_id>?
-      AND (NOT COALESCE(${REQUIRES_AGE},0) OR ?) AND ${cardAuthorMemberSql("c")}<>?
-    ORDER BY d.card_id LIMIT 51`).bind(Number(after ?? 0), Number(canReviewAdult), member.id).all<Removal>();
+      AND (NOT COALESCE(${REQUIRES_AGE},0) OR ?) AND ${cardAuthorMemberSql("c")}<>?3
+      ${v2?"AND d.provider='"+DEFAULT_PROVIDER+"' AND "+removalAdmission("d","?3"):"AND (d.proposal_id IS NULL OR ("+removalAdmission("d","?3")+"))"}
+    ORDER BY d.card_id LIMIT 51`).bind(Number(after ?? 0), Number(canReviewAdult), member.id).all<Removal & {names:string;restorable:number}>();
   const items = page.results.slice(0, 50);
-  return c.json({ items: items.map(row => publicRemoval(row)),
+  return c.json({ items: items.map(row => v2?{...publicRemoval(row),removalId:row.removal_id,
+    name:pickLocale(JSON.parse(row.names),c.req.query('lang')??'zh-Hant'),
+    canRestore:!!row.restorable&&row.state==='hidden'&&Number(row.expires_at)>Date.now()}:publicRemoval(row)),
     ...(page.results.length > items.length ? { nextAfter: items.at(-1)!.card_id } : {}) }, 200, { "Cache-Control": "private, no-store" });
 });
 
@@ -174,6 +200,10 @@ reviewerCardDeleteRoutes.post("/v1/review/cards/:card/delete", async c => {
   const existing = await db.prepare("SELECT * FROM reviewer_card_deletions WHERE removal_id=?").bind(operationId).first<Removal>();
   if (existing && (existing.card_id !== target.id || existing.reviewer_id !== member.id || existing.reason !== reason)) {
     throw new HttpError(409, "reviewer_card_deletion_conflict");
+  }
+  if(moderationVisibilityEnabled(c.env)||existing?.proposal_id){
+    if(!existing||existing.proposal_id)conflict();
+    return c.json(publicRemoval(existing,operationId),200,{"Cache-Control":"private, no-store"});
   }
   if (!existing) {
     const added = await db.prepare(`INSERT OR IGNORE INTO reviewer_card_deletions
@@ -191,17 +221,71 @@ reviewerCardDeleteRoutes.post("/v1/review/cards/:card/delete", async c => {
   return c.json(publicRemoval(row, operationId), 200, { "Cache-Control": "private, no-store" });
 });
 
+async function restorePrivate(env:Env,actor:string,card:number,id:string,raw:unknown){
+  const removal=uuid(raw),db=env.DB;
+  const key=await operation(actor,id,['restore',card,removal]);
+  const prior=await replay(db,key);
+  if(!prior){
+    const row=await db.prepare(`SELECT d.state,d.expires_at,d.card_id,d.provider,d.source_role_id,a.work_id,
+        a.epoch expected_epoch,NULL hosted_revision_id
+      FROM reviewer_card_deletions d JOIN managed_work_access a ON a.provider=d.provider AND a.source_role_id=d.source_role_id
+      JOIN cards c ON c.id=d.card_id AND c.provider=d.provider AND c.source_role_id=d.source_role_id
+      WHERE d.removal_id=? AND d.card_id=? AND d.provider=?`)
+      .bind(removal,card,DEFAULT_PROVIDER).first<ExecutionTarget & Pick<Removal,'state'|'expires_at'>>();
+    if(!row)conflict();
+    if(['purging','purged'].includes(row.state)||row.state==='hidden'&&Number(row.expires_at)<=Date.now()){
+      throw new HttpError(410,'reviewer_card_deletion_expired');
+    }
+    if(row.state!=='hidden')conflict();
+    const canRestore=await db.prepare(`SELECT 1 FROM reviewer_card_deletions d JOIN cards c ON c.id=d.card_id
+      WHERE d.removal_id=?1 AND ${removalAdmission("d","?2")}`).bind(removal,actor).first();
+    if(!canRestore)throw new HttpError(403,'forbidden');
+    const now=Date.now();
+    await submit(db,[
+      db.prepare(`UPDATE reviewer_card_deletions SET state='restoring',transition_id=?,restore_reviewer_id=?,updated_at=?
+        WHERE removal_id=? AND state='hidden' AND card_id=? AND expires_at>max(?,CAST(unixepoch('subsec')*1000 AS INTEGER))
+        AND EXISTS(SELECT 1 FROM cards c WHERE c.id=reviewer_card_deletions.card_id
+          AND c.provider=reviewer_card_deletions.provider AND c.source_role_id=reviewer_card_deletions.source_role_id
+          AND c.provider_public_blocked=0 AND ${TARGET_ADMISSION} AND ${removalAdmission("reviewer_card_deletions","?2")})`)
+        .bind(key.key,actor,now,removal,card,now,actor,actor,actor),exactlyOne(db),
+      ...reserve(db,row,key,null,'restore',now,removal),
+    ],key);
+    await executeOperation(env,key.key);
+  }
+  const op=await replay(db,key);
+  if(op?.error_code==='reviewer_card_deletion_expired')throw new HttpError(410,'reviewer_card_deletion_expired');
+  if(!op||op.state==='failed')conflict();
+  const result=await db.prepare(`SELECT d.* FROM reviewer_card_deletions d JOIN cards c ON c.id=d.card_id
+    AND c.provider=d.provider AND c.source_role_id=d.source_role_id
+    WHERE d.removal_id=?1 AND d.transition_id=?2 AND d.restore_reviewer_id=?3 AND ${removalAdmission("d","?3")}
+      AND ${cardAuthorMemberSql("c")}<>?3 AND ${ACTIVE_HUMAN_REVIEWER}`)
+    .bind(removal,key.key,actor,actor).first<Removal>();
+  if(!result)throw new HttpError(403,'forbidden');
+  return {...publicRemoval(result,id),removalId:removal,canRestore:false,...(result.state==='restored'?{access:'private'}:{})};
+}
+
 reviewerCardDeleteRoutes.post("/v1/review/cards/:card/restore", async c => {
   const member = await requireReviewer(c);
   const db = c.env.DB;
-  const target = await targetOf(db, c.req.param("card"), member.id);
-  const { operationId } = await requestBody(c.req);
+  const { operationId, removalId } = await requestBody(c.req);
+  const target = await targetOf(db, c.req.param("card"), member.id,removalId!==undefined&&moderationV2Enabled(c.env));
+  if(removalId!==undefined){
+    if(!moderationV2Enabled(c.env))conflict();
+    const result=await restorePrivate(c.env,member.id,target.id,operationId,removalId);
+    return c.json(result,result.state==='restored'?200:202,{"Cache-Control":"private, no-store"});
+  }
   const replay = await db.prepare("SELECT * FROM reviewer_card_deletions WHERE transition_id=?").bind(operationId).first<Removal>();
   if (replay && (replay.card_id !== target.id || replay.restore_reviewer_id !== member.id)) {
     throw new HttpError(409, "reviewer_card_deletion_conflict");
   }
+  if (replay && (replay.proposal_id||await db.prepare("SELECT 1 FROM moderation_operations WHERE operation_id=?").bind(operationId).first()))conflict();
   if (replay?.state === "restored") return c.json(publicRemoval(replay, operationId), 200, { "Cache-Control": "private, no-store" });
+  if(moderationVisibilityEnabled(c.env)){
+    if(!replay||replay.proposal_id)conflict();
+    return c.json(publicRemoval(replay,operationId),200,{"Cache-Control":"private, no-store"});
+  }
   const current = replay ?? await activeRemoval(db, target.id);
+  if(current?.proposal_id)conflict();
   if (!current) throw new HttpError(409, "reviewer_card_deletion_conflict");
   if (current.state === "purging" || current.state === "purged") throw new HttpError(410, "reviewer_card_deletion_expired");
   if (current.state === "hidden" && current.expires_at !== null && current.expires_at <= Date.now()) {
@@ -228,7 +312,8 @@ export async function reconcileReviewerCardDeletions(env: Env, now: number): Pro
       WHERE removal_id=? AND state='hidden' AND expires_at<=?`).bind(crypto.randomUUID(), now, row.removal_id, now).run();
   }
   for (const state of ["hiding", "restoring", "purging"] as const) {
-    const batch = await env.DB.prepare("SELECT * FROM reviewer_card_deletions WHERE state=? ORDER BY updated_at LIMIT 4").bind(state).all<Removal>();
+    const batch = await env.DB.prepare(`SELECT * FROM reviewer_card_deletions d WHERE state=? AND (d.state='purging' OR
+      (d.proposal_id IS NULL AND NOT EXISTS(SELECT 1 FROM moderation_operations o WHERE o.operation_id=d.transition_id))) ORDER BY updated_at LIMIT 4`).bind(state).all<Removal>();
     for (const row of batch.results) {
       await completeTransition(env, row, state).catch(async () => {
         await env.DB.prepare("UPDATE reviewer_card_deletions SET updated_at=? WHERE removal_id=? AND state=? AND transition_id IS ?")
