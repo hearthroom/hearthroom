@@ -89,16 +89,11 @@ const rows = computed<Row[]>(() =>
 const active = computed(() => rows.value.find((i) => i.id === selected.value));
 const inDetail = computed(() => mobile.value && !!active.value && !failed.value);
 const footerPath = computed(() => lp(tab.value === "personal" ? "/me/notifications" : "/updates"));
-let timer: ReturnType<typeof setTimeout> | undefined, loadingTimer: ReturnType<typeof setTimeout> | undefined;
+let loadingTimer: ReturnType<typeof setTimeout> | undefined;
 let request = 0,
   depth = 0,
   entered = false;
 let poll: (() => void) | undefined;
-const auto = ref(false);
-const foreground = ref(document.visibilityState !== "hidden");
-function visibility() {
-  foreground.value = document.visibilityState !== "hidden";
-}
 function mark(row: Row) {
   if (!row.unread) return;
   if (row.notice?.kind === "author_compensation") {
@@ -109,27 +104,6 @@ function mark(row: Row) {
   } else if (row.notice) void store.read(row.notice);
   else void news.mark({ id: row.id });
 }
-watch(
-  [selected, tab, open, busy, failed, auto, foreground, mobile],
-  () => {
-    clearTimeout(timer);
-    if (
-      auto.value &&
-      !mobile.value &&
-      open.value &&
-      foreground.value &&
-      !busy.value &&
-      !failed.value &&
-      // Addressed letters stay pinned until explicitly opened, even on desktop.
-      active.value?.notice?.kind !== "author_compensation" &&
-      active.value?.unread
-    )
-      timer = setTimeout(() => {
-        if (active.value) mark(active.value);
-      }, 1000);
-  },
-  { flush: "post" },
-);
 function pushLayer() {
   if (!mobile.value) return;
   history.pushState({ ...history.state, announcementLayer: ++depth }, "", location.href);
@@ -137,7 +111,6 @@ function pushLayer() {
 function choose(row: Row, manual = true) {
   if (failed.value) return;
   if (manual && mobile.value && !active.value) pushLayer();
-  auto.value = !manual;
   selected.value = row.id;
   if (manual) {
     mark(row);
@@ -158,6 +131,7 @@ function switchTab(key: Tab, target?: Row) {
   const row = target ?? rows.value.find((r) => r.unread) ?? rows.value[0];
   if (row && (!mobile.value || target)) {
     limit.value = Math.max(20, 20 * Math.ceil((rows.value.findIndex((r) => r.id === row.id) + 1) / 20));
+    // Desktop preselection only previews the row. A phone deep link opens the detail directly.
     choose(row, !!target && mobile.value);
   }
 }
@@ -384,7 +358,6 @@ watch(mobile, () => {
 });
 let expiry: ReturnType<typeof setInterval>;
 onMounted(() => {
-  document.addEventListener("visibilitychange", visibility);
   window.addEventListener("popstate", onPop);
   // Locale resolution can replace the initial route. Decide popup eligibility only after it settles.
   void router.isReady().then(async () => {
@@ -430,10 +403,8 @@ onBeforeUnmount(() => {
   news.reset();
   poll?.();
   observer.disconnect();
-  clearTimeout(timer);
   clearTimeout(loadingTimer);
   clearInterval(expiry);
-  document.removeEventListener("visibilitychange", visibility);
   window.removeEventListener("popstate", onPop);
   if (visible.value) unlock();
 });

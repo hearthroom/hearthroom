@@ -226,16 +226,33 @@ it('applies a successful read to the current list after a concurrent bell reload
   }
 });
 
-it('waits one second and cancels auto-read on tab change', async () => {
-  el.querySelector<HTMLButtonElement>('.bell__btn')!.click(); await settle();
-  expect(document.querySelector('.bell__detail')?.textContent).toContain('雨夜書店');
-  expect(useNotifications().items[0].read_at).toBeNull();
-  document.querySelector<HTMLButtonElement>('[data-tab="news"]')!.click(); await settle();
-  await new Promise(r=>setTimeout(r,1050));
-  expect(useNotifications().items[0].read_at).toBeNull();
-  document.querySelector<HTMLButtonElement>('[data-tab="personal"]')!.click(); await settle();
-  await new Promise(r=>setTimeout(r,1050));
-  expect(useNotifications().items[0].read_at).toBeTruthy();
+it.each(['personal', 'news', 'models'])('keeps the %s preview unread until the reader clicks the selected row', async tab => {
+  const id = tab === 'personal' ? 'n1' : tab;
+  const request = mock.request.getMockImplementation()!;
+  mock.request.mockImplementation((path, ...args) => path.startsWith('/announcements?')
+    ? Promise.resolve({ items: tab === 'personal' ? [] : [{ id, category: tab, startsAt: Date.now(), title: tab, body: [], unread: true }] })
+    : request(path, ...args));
+  vi.useFakeTimers();
+  try {
+    el.querySelector<HTMLButtonElement>('.bell__btn')!.click();
+    await vi.advanceTimersByTimeAsync(0);
+    if (tab !== 'personal') document.querySelector<HTMLButtonElement>(`[data-tab="${tab}"]`)!.click();
+    await nextTick();
+    await vi.advanceTimersByTimeAsync(2000);
+    const row = document.querySelector<HTMLButtonElement>('.bell__item[aria-current="true"]')!;
+    expect(row.dataset.key).toBe(id);
+    expect(row.querySelector('.bell__dot')).not.toBeNull();
+    const reads = () => mock.request.mock.calls.filter(([path]) => path.endsWith('/read'));
+    expect(reads()).toHaveLength(0);
+    row.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(reads().map(([path, , method, body]) => [path, method, body])).toEqual([
+      [tab === 'personal' ? '/me/community/notifications/read' : '/me/announcements/read', 'POST', { id }],
+    ]);
+    expect(row.querySelector('.bell__dot')).toBeNull();
+  } finally {
+    vi.useRealTimers();
+  }
 });
 it('shows guests two tabs, keeps read marks local and scoped to the active category',async()=>{
   mock.me=null;
