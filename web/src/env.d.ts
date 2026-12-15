@@ -176,8 +176,6 @@ interface ImportMetaEnv {
   readonly VITE_ARKOLINK_PROXY_HOSTS?: string;
   /** 綺夢社在 Harbor 的應用租戶 slug（應用獎勵的 /apps/{app}/…）；預設 hearthroom。 */
   readonly VITE_ARKOLINK_APP?: string;
-  /** 本機與 QA 打開遊戲專區（lib/provider.ts FEATURES.games） */
-  readonly VITE_GAMES_ZONE?: string;
 }
 interface ImportMeta {
   readonly env: ImportMetaEnv;

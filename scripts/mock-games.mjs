@@ -7,7 +7,7 @@
  * 一般榜單的回應經過它時，每第三張卡標成遊戲卡（看「遊戲」標記用）。
  *
  *   node scripts/mock-games.mjs                                   # :8898
- *   HEARTHROOM_GAMES_MOCK=http://127.0.0.1:8898 VITE_GAMES_ZONE=1 npm run dev:web
+ *   HEARTHROOM_GAMES_MOCK=http://127.0.0.1:8898 npm run dev:web
  *
  * 帶 Bearer 就算登入（同 mock-upstream）。/__games?scenario=<名稱> 切情境，/__games/reset 清空：
  *   (空)         遊戲榜有卡、組件齊、玩過卡片 701（可以投票）

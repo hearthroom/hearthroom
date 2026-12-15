@@ -28,6 +28,8 @@ describe("能力表", () => {
     expect(can("library")).toBe(true);
     // 審核是本站自己的事（送審當下存快照），不看供應商有沒有分享介面
     expect(can("review")).toBe(true);
+    // 遊戲專區打包時就在，誰看得到由伺服器的測試分組決定（lib/features.ts），正式建置不用另帶環境變數
+    expect(can("games")).toBe(true);
   });
 });
 
