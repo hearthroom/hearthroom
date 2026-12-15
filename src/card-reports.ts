@@ -75,7 +75,7 @@ export async function submitCardReport(db: D1Database, input: {
   const code = Array.from(new Uint8Array(bytes).slice(0, 8), b => b.toString(16).padStart(2, "0")).join("");
   // Preserve the identity of this approved edition inside the admission transaction.
   // A link fingerprint alone cannot establish a sealed revision.
-  const bindVersion = card.bindEvidence && card.approvedVersion && card.version === "approved:" + card.approvedVersion;
+  const bindVersion = card.bindEvidence && card.version.startsWith("approved:");
   const [, insert] = await db.batch<Receipt>([
     db.prepare(`INSERT INTO card_report_groups(id,card_id,provider,source_role_id,author_num_id,names,restricted,created_at,due_at)
       SELECT ?9,?1,c.provider,c.source_role_id,c.author_num_id,?10,?11,?12,?12+(SELECT hours FROM card_report_sla WHERE reason=?13)*${HOUR}
@@ -84,7 +84,7 @@ export async function submitCardReport(db: D1Database, input: {
       .bind(...guard, groupId, card.names, Number(card.restricted), now, reason === "minor" ? "minor" : "other", card.reviewedHash),
     db.prepare(`INSERT INTO card_reports(id,group_id,card_id,reporter,operation_id,reporter_code,version,reason,note,created_at,due_at${bindVersion ? ",version_id,hosted_revision_id" : ""})
       SELECT ?9,g.id,?1,?4,?7,?10,?5,?6,?11,?12,?12+(SELECT hours FROM card_report_sla WHERE reason=?13)*${HOUR}
-      ${bindVersion ? `,v.version_id,v.hosted_revision_id` : ""}
+      ${bindVersion ? `,COALESCE(?3,''),v.hosted_revision_id` : ""}
       FROM card_report_groups g
       ${bindVersion ? `LEFT JOIN hosting_versions v ON v.version_id=?3 AND v.provider=g.provider AND v.card_id=g.card_id
         AND v.source_role_id=g.source_role_id AND v.state='approved' AND v.hosted_revision_id IS NOT NULL
@@ -138,12 +138,13 @@ function groupSummary(g: Group, actorId: string, current?: Presentation, allowAd
 export const reportReviewerMayRead = `${cardAuthorMemberSql("g")}<>?`;
 const restrictedNow = `(g.restricted=1 OR EXISTS(SELECT 1 FROM cards c WHERE c.id=g.card_id AND c.rating='R'))`;
 const ageGate = `(? OR NOT ${restrictedNow})`;
-const activeAssignment = `EXISTS(SELECT 1 FROM reviewers r
-  WHERE r.member_id=g.assigned_to AND r.revoked_at IS NULL
+const activeAssignment = (v2: boolean, actor = "g.assigned_to") => `EXISTS(SELECT 1 FROM reviewers r
+  WHERE r.member_id=${actor} AND r.revoked_at IS NULL
     AND r.member_id<>${cardAuthorMemberSql("g")}
     AND NOT EXISTS(SELECT 1 FROM review_agents a WHERE a.member_id=r.member_id AND a.revoked_at IS NULL)
-    AND (NOT ${restrictedNow} OR EXISTS(SELECT 1 FROM members m WHERE m.id=r.member_id AND m.age_verified_at IS NOT NULL)))`;
-const staffProjection = `SELECT g.*,m.handle AS assignee,${activeAssignment} AS assigned
+    AND (NOT ${restrictedNow} OR EXISTS(SELECT 1 FROM members m WHERE m.id=r.member_id AND m.age_verified_at IS NOT NULL
+      ${v2 ? "AND m.country_region IS NOT 'CN'" : ""})))`;
+const staffProjection = (v2: boolean) => `SELECT g.*,m.handle AS assignee,${activeAssignment(v2)} AS assigned
   FROM card_report_groups g LEFT JOIN members m ON m.id=g.assigned_to`;
 
 export async function cardReportQueue(db: D1Database, actorId: string, input: {
@@ -157,7 +158,7 @@ export async function cardReportQueue(db: D1Database, actorId: string, input: {
     : sort === "count" ? "g.priority DESC, g.count DESC, g.created_at, g.id"
     : sort === "received" ? "g.priority DESC, g.created_at, g.id"
     : "g.priority DESC, (g.due_at<=?) DESC, g.count DESC, g.created_at, g.id";
-  const { results } = await db.prepare(`${staffProjection} WHERE ${state} AND ${reportReviewerMayRead} ${filter} ORDER BY ${sortBy} LIMIT ? OFFSET ?`)
+  const { results } = await db.prepare(`${staffProjection(!!names)} WHERE ${state} AND ${reportReviewerMayRead} ${filter} ORDER BY ${sortBy} LIMIT ? OFFSET ?`)
     .bind(...(tab === "mine" ? [actorId] : []), actorId, ...(reason ? [reason] : []), ...(sortBy.includes("?") ? [now] : []), PAGE + 1, offset)
     .all<Group>();
   const groups = results.slice(0, PAGE);
@@ -196,7 +197,7 @@ export async function cardReportDetail(db: D1Database, actorId: string, key: { g
   const visibility = [groupId, actorId, Number(allowAdult)] as const;
   // The same D1 transaction reads the role/rating fence and the selected report revision.
   const [groups, restrictions, reports, players, events] = await db.batch<Record<string, unknown>>([
-    db.prepare(`${staffProjection} WHERE ${target} AND ${reportReviewerMayRead}`).bind(groupId, actorId),
+    db.prepare(`${staffProjection(!!names)} WHERE ${target} AND ${reportReviewerMayRead}`).bind(groupId, actorId),
     db.prepare(`SELECT ${restrictedNow} AS restricted FROM card_report_groups g WHERE ${target} AND ${reportReviewerMayRead}`).bind(groupId, actorId),
     db.prepare(`SELECT id,reason,note,reporter_code AS reporterCode,source,created_at AS createdAt,due_at AS dueAt
       ${names ? `,COALESCE((SELECT v.version_id FROM hosting_versions v WHERE ${reportedVersionSql("card_reports","v")}), '') AS version` : ""}
@@ -222,7 +223,8 @@ export async function claimCardReports(db: D1Database, groupId: string, actorId:
   await db.batch([
     db.prepare(`INSERT INTO audit_log(id,subject_kind,subject_id,actor_member_id,actor_kind,action,operation_id,created_at,before_json,after_json)
       SELECT ?,'card_report',g.id,?,'human',IIF(g.assigned_to IS NULL,'claimed','reclaimed'),?,?,json_object('assignedTo',g.assigned_to),json_object('assignedTo',?)
-      FROM card_report_groups g WHERE g.id=? AND g.closed_at IS NULL AND NOT (${activeAssignment}) AND ${reportReviewerMayRead} AND ${ageGate}
+      FROM card_report_groups g WHERE g.id=? AND g.closed_at IS NULL AND NOT (${activeAssignment(!!names)}) AND ${reportReviewerMayRead} AND ${ageGate}
+      ${names ? "AND "+activeAssignment(true, "?2") : ""}
       ON CONFLICT(actor_member_id,operation_id) DO NOTHING`).bind(auditId, actorId, operationId, now, actorId, groupId, actorId, Number(allowAdult)),
     db.prepare(`UPDATE card_report_groups SET assigned_to=?,claimed_at=?,revision=revision+1 WHERE id=? AND EXISTS(SELECT 1 FROM audit_log WHERE id=?)`)
       .bind(actorId, now, groupId, auditId),
@@ -268,6 +270,7 @@ export async function closeCardReports(db: D1Database, input: {
     const disposition = actions.length > 1 ? "multiple" : actions[0] ?? "none";
     await db.prepare(`UPDATE card_report_groups AS g SET closed_at=?,result=?,disposition=?,internal_note=?,public_message=?,operation_id=?
       WHERE id=? AND assigned_to=? AND revision=? AND closed_at IS NULL AND ${reportReviewerMayRead} AND ${ageGate}
+      ${names ? "AND "+activeAssignment(true) : ""}
       AND NOT EXISTS(SELECT 1 FROM audit_log WHERE actor_member_id=? AND operation_id=?)`)
       .bind(now, result, disposition, note, message, operationId, groupId, actorId, revision, actorId, Number(allowAdult), actorId, operationId).run();
   }
@@ -301,6 +304,15 @@ export function reportedVersionSql(report: string, version: string) {
       OR (${report}.version_id=${version}.version_id AND ${report}.hosted_revision_id=${version}.hosted_revision_id))`;
 }
 
+// A withdrawn publication may retain only its last approved version. The
+// caller must also require an approved hosting_versions row for this work.
+export const currentEditionId = (card: string) =>
+  `COALESCE(${card}.approved_version_id, CASE WHEN ${card}.status='unshared' THEN ${card}.last_public_version_id END)`;
+export const matchesEdition = (card: string, version: string) =>
+  `${version}.version_id=${currentEditionId(card)}
+    AND (${version}.hosted_revision_id=${card}.approved_hosted_role_id
+      OR (${card}.status='unshared' AND ${card}.approved_hosted_role_id IS NULL))`;
+
 // SQL fragments are placeholders or column names from the proposal writer.
 // The writer also fences the target version, provider policy and epoch.
 export function reportProposalAllowedSql(input: {
@@ -316,10 +328,9 @@ export function reportProposalAllowedSql(input: {
       AND owner.source_provider=g.provider AND owner.source_role_id=g.source_role_id
     JOIN members handler ON handler.id=g.assigned_to
     WHERE evidence.id=${input.reportId} AND g.id=${input.groupId} AND g.card_id=${input.cardId}
-      AND edition.version_id=${input.versionId} AND target.approved_version_id=edition.version_id
-      AND target.approved_hosted_role_id=edition.hosted_revision_id
+      AND edition.version_id=${input.versionId} AND ${matchesEdition("target","edition")}
       AND g.closed_at IS NULL AND evidence.closed_at IS NULL AND g.claimed_at IS NOT NULL
-      AND g.assigned_to=${input.actorId} AND g.assigned_to<>owner.member_id AND ${activeAssignment}
+      AND g.assigned_to=${input.actorId} AND g.assigned_to<>owner.member_id AND ${activeAssignment(true)}
       AND ((g.restricted=0 AND edition.rating IS NOT 'R' AND target.rating IS NOT 'R')
         OR (handler.age_verified_at IS NOT NULL AND handler.country_region IS NOT 'CN')))`;
 }

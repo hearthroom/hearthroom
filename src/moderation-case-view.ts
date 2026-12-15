@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { evaluateRating, isRating } from "../shared/content-rating";
 import { moderationSettings } from "../shared/moderation-settings";
-import { reportedVersionSql } from "./card-reports";
+import { reportedVersionSql, matchesEdition } from "./card-reports";
 import { CARD_NUMBER } from "./cards";
 import { cardAuthorMemberSql, requireReviewer } from "./members";
 import { moderationV2Enabled } from "./moderation-v2";
@@ -61,7 +61,7 @@ async function evidence(env: Env, target: Target, actor: string) {
     ? reportedVersionSql("r", "v")
     : proposal
       ? "v.version_id=p.version_id AND v.hosted_revision_id=p.hosted_revision_id"
-      : "v.version_id=c.approved_version_id AND v.hosted_revision_id=c.approved_hosted_role_id";
+      : matchesEdition("c", "v");
   const match = report
     ? "r.id=?1"
     : proposal
@@ -74,7 +74,7 @@ async function evidence(env: Env, target: Target, actor: string) {
       c.author_name AS authorName,c.author_num_id AS authorNumber,v.version_id AS version,v.hosted_revision_id AS revision,
       v.rating,v.rating_answers AS answers,v.created_at AS submittedAt,
       json_extract(v.public_role,'$.tags') AS tags,json_extract(v.public_role,'$.fandom') AS fandom,
-      a.epoch,a.access,(v.version_id=c.approved_version_id AND v.hosted_revision_id=c.approved_hosted_role_id) AS current,
+      a.epoch,a.access,(${matchesEdition("c", "v")}) AS current,
       (c.rating IS 'R' OR v.rating IS 'R' OR ${report ? "g.restricted=1" : proposal ? "p.rating IS 'R'" : "0"}
         OR a.access IS 'unlisted' OR EXISTS(SELECT 1 FROM review_submissions s WHERE s.card_id=c.id AND s.status='pending' AND s.rating='R')) AS restricted,
       m.age_verified_at IS NOT NULL AS verified,m.country_region AS region,h.granted_at AS reviewerSince,
@@ -252,7 +252,9 @@ async function readCase(env: Env, target: Target, actor: string, { proposalById,
       ? {
           proposal: {
             ...proposal,
+            ...(target.kind === "report" ? { canReject: false, canWithdraw: false } : {}),
             canApprove:
+              target.kind !== "report" &&
               !!detail &&
               !!before.current &&
               !!before.eligible &&
