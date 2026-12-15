@@ -1191,8 +1191,11 @@ it.each(['source','migrated'])('resumes the suspended author’s G-rated %s save
  expect((await pointer()).status).toBe(404);
 });
 
-it('reopens the saved suspended source by number before a visibility read or scheduled refresh',async()=>{
+it.each(['public','private','unlisted'] as const)('reopens the saved suspended %s source by number before a visibility read or scheduled refresh',async access=>{
  const {current,reference,detail,source,card,work,behavior}=await suspendedFixture();
+ current.access=access;
+ await env.DB.prepare("UPDATE managed_work_access SET access=? WHERE work_id=?").bind(access,work).run();
+ if(access!=='public')await env.DB.prepare("UPDATE cards SET status='unshared' WHERE id=?").bind(card.id).run();
  const visibility='/v1/me/cards/'+card.id+'/visibility';
  expect((await request(reference)).status).toBe(200);
  expect((await request('/v1/cards/'+source+'/edit','owner',{})).status).toBe(200);
@@ -1206,7 +1209,7 @@ it('reopens the saved suspended source by number before a visibility read or sch
  expect(await (await request(detail)).json()).toMatchObject({name:'Saved source',listed:false,canInteract:false});
  expect(await (await request(visibility)).json()).toMatchObject({workVisibility:{restriction:'suspended',effectiveAccess:'denied',syncState:'complete'}});
  expect(await env.DB.prepare('SELECT epoch,access,restriction FROM managed_work_access WHERE work_id=?').bind(work).first())
-  .toEqual({epoch:5,access:'public',restriction:'suspended'});
+  .toEqual({epoch:5,access,restriction:'suspended'});
  expect(behavior.commands).toBe(0);
  for(const path of [detail,reference,detail+'/platforms'])expect((await request(path,'reader')).status).toBe(404);
 });
@@ -1219,7 +1222,7 @@ it('converges the suspended visibility notice when the editor checks it first',a
  expect((await request(reference)).status).toBe(200);
 });
 
-it.each(['approval','access','readable','listed','lag','command','moderation','takedown','owner-change'] as const)(
+it.each(['approval','access','readable','listed','lag','command','moderation','takedown','rating','owner-change'] as const)(
  'keeps a newer suspended draft fenced on %s conflict',async mode=>{
  const {current,reference,work,network}=await suspendedFixture();
  current.epoch++;
@@ -1236,11 +1239,12 @@ it.each(['approval','access','readable','listed','lag','command','moderation','t
   if(mode==='lag')items[0].epoch=2;
   if(mode==='command')await env.DB.prepare("UPDATE managed_work_access SET sync_state='changing',sync_operation_id='new-command'").run();
   if(mode==='moderation')await env.DB.prepare("UPDATE managed_work_access SET moderation_revision=moderation_revision+1").run();
+  if(mode==='rating')await env.DB.prepare("UPDATE cards SET rating='R'").run();
   if(mode==='owner-change')current.providerRestriction='takedown';
   return Response.json({items});
  });
  expect((await request(reference)).status).toBe(404);
  expect(hostGateway.read).not.toHaveBeenCalled();
  const state=await env.DB.prepare('SELECT epoch,sync_state,sync_operation_id FROM managed_work_access WHERE work_id=?').bind(work).first();
- expect(state).toEqual({epoch:mode==='owner-change'?3:2,sync_state:mode==='command'?'changing':'complete',sync_operation_id:mode==='command'?'new-command':null});
+ expect(state).toEqual({epoch:mode==='owner-change'||mode==='rating'?3:2,sync_state:mode==='command'?'changing':'complete',sync_operation_id:mode==='command'?'new-command':null});
 });

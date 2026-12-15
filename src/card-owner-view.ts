@@ -43,14 +43,14 @@ export async function readOwnCardView(env:Env,id:string,row:CardRow|null,languag
         let policy=await workPolicyGateway.owner(env,provider,row.source_role_id,bearer);
         if(suspended){
           if(!matchesSuspension(policy,suspended,row))return null;
-          if(entry==='author-reference'&&policy.epoch>suspended.epoch&&suspended.access==='public'&&suspended.approved_role_id){
+          if(entry==='author-reference'&&policy.epoch>suspended.epoch&&suspended.approved_role_id){
             const [current]=await readCurrentWorkPolicies(env,[{sourceRoleId:row.source_role_id,workId:suspended.work_id,targetRoleId:suspended.approved_role_id}]);
             if(current.epoch!==policy.epoch)return null;
             await refreshSuspendedEpoch(env.DB,suspended,current);
             // The editor and the visibility widget can race. Recheck the actual
             // winner and all denial predicates before fetching the private draft.
             const fresh=await getCard(env.DB,String(row.id),provider);
-            if(!fresh||fresh.source_role_id!==row.source_role_id||fresh.provider!==provider||fresh.author_num_id!==me.accountNumId)return null;
+            if(!fresh||fresh.rating!==row.rating||fresh.source_role_id!==row.source_role_id||fresh.provider!==provider||fresh.author_num_id!==me.accountNumId)return null;
             row=fresh;
             suspended=await suspendedWork(env.DB,row);
             if(!suspended)return null;
