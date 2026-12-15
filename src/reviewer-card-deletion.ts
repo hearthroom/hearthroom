@@ -59,13 +59,13 @@ function publicRemoval(row: Removal, operationId?: string) {
     hiddenAt: row.hidden_at, expiresAt: row.expires_at, ...(operationId ? { operationId } : {}) };
 }
 
-async function targetOf(db: D1Database, card: string, reviewer: string, restoring=false) {
+async function targetOf(db: D1Database, card: string, reviewer: string, removalId: string | null = null) {
   if (!CARD_NUMBER.test(card)) throw new HttpError(404, "card_not_found");
   const target = await db.prepare(`SELECT c.id,${REQUIRES_AGE} AS requires_age,
       ${cardAuthorMemberSql("c")} AS author_member_id
     FROM cards c WHERE c.id=? AND c.provider=? AND
-      (c.status IN ('approved','unlisted') OR c.approved_version_id IS NOT NULL OR (${restoring?'1':'0'} AND EXISTS(SELECT 1 FROM reviewer_card_deletions d WHERE d.card_id=c.id AND d.provider=c.provider AND d.source_role_id=c.source_role_id)) OR EXISTS(SELECT 1 FROM review_submissions s WHERE s.card_id=c.id))`)
-    .bind(Number(card), DEFAULT_PROVIDER).first<Target>();
+      (c.status IN ('approved','unlisted') OR c.approved_version_id IS NOT NULL OR (?3 IS NOT NULL AND EXISTS(SELECT 1 FROM reviewer_card_deletions d WHERE d.removal_id=?3 AND d.card_id=c.id AND d.provider=c.provider AND d.source_role_id=c.source_role_id)) OR EXISTS(SELECT 1 FROM review_submissions s WHERE s.card_id=c.id))`)
+    .bind(Number(card), DEFAULT_PROVIDER, removalId).first<Target>();
   if (!target) throw new HttpError(404, "card_not_found");
   if (target.author_member_id === reviewer) throw new HttpError(403, "moderation_self_review");
   if (target.requires_age && (await memberNsfw(db, reviewer)).ageVerifiedAt === null) {
@@ -175,11 +175,12 @@ reviewerCardDeleteRoutes.get("/v1/review/cards/deleted", async c => {
   if (after && !CARD_NUMBER.test(after)) throw new HttpError(400, "invalid_arguments", undefined, { field: "after" });
   const canReviewAdult = (await memberNsfw(c.env.DB, member.id)).ageVerifiedAt !== null;
   const v2=moderationV2Enabled(c.env);
+  // Drive the join from the deletion queue, even on a large provider.
   const page = await c.env.DB.prepare(`SELECT d.*,c.names,
     (c.provider_public_blocked=0 AND EXISTS(SELECT 1 FROM managed_work_access a WHERE a.provider=d.provider
       AND a.source_role_id=d.source_role_id AND a.sync_state='complete' AND a.restriction='none'
       AND a.moderation_revision=a.confirmed_moderation_revision)
-      AND NOT EXISTS(SELECT 1 FROM permanent_card_removals r WHERE r.provider=d.provider AND r.source_role_id=d.source_role_id AND r.removed=1)) restorable FROM reviewer_card_deletions d JOIN cards c ON c.id=d.card_id AND c.provider=d.provider AND c.source_role_id=d.source_role_id
+      AND NOT EXISTS(SELECT 1 FROM permanent_card_removals r WHERE r.provider=d.provider AND r.source_role_id=d.source_role_id AND r.removed=1)) restorable FROM reviewer_card_deletions d INDEXED BY reviewer_card_deletion_list CROSS JOIN cards c ON c.id=d.card_id AND c.provider=d.provider AND c.source_role_id=d.source_role_id
     WHERE d.state IN ('hiding','hidden','restoring','purging') AND d.card_id>?
       AND (NOT COALESCE(${REQUIRES_AGE},0) OR ?) AND ${cardAuthorMemberSql("c")}<>?3
       ${v2?"AND d.provider='"+DEFAULT_PROVIDER+"' AND "+removalAdmission("d","?3"):"AND (d.proposal_id IS NULL OR ("+removalAdmission("d","?3")+"))"}
@@ -268,7 +269,7 @@ reviewerCardDeleteRoutes.post("/v1/review/cards/:card/restore", async c => {
   const member = await requireReviewer(c);
   const db = c.env.DB;
   const { operationId, removalId } = await requestBody(c.req);
-  const target = await targetOf(db, c.req.param("card"), member.id,removalId!==undefined&&moderationV2Enabled(c.env));
+  const target = await targetOf(db, c.req.param("card"), member.id,removalId!==undefined&&moderationV2Enabled(c.env)?uuid(removalId):null);
   if(removalId!==undefined){
     if(!moderationV2Enabled(c.env))conflict();
     const result=await restorePrivate(c.env,member.id,target.id,operationId,removalId);

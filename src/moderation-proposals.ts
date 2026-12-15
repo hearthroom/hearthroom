@@ -71,7 +71,8 @@ const current = (action: string) => `v.hosted_revision_id IS NOT NULL AND v.host
   AND a.restriction='none' AND c.public_blocked=0 AND c.provider_public_blocked=0
   AND NOT EXISTS(SELECT 1 FROM reviewer_card_deletions d WHERE d.card_id=c.id AND d.state<>'restored')
   AND NOT EXISTS(SELECT 1 FROM permanent_card_removals r WHERE r.provider=c.provider AND r.source_role_id=c.source_role_id AND r.removed=1)`;
-const from = `FROM moderation_proposals p JOIN cards c ON c.id=p.card_id AND c.provider=p.provider AND c.source_role_id=p.source_role_id
+// Keep the bounded queue ahead of the provider-wide catalog in SQLite's join order.
+const from = `FROM moderation_proposals p CROSS JOIN cards c ON c.id=p.card_id AND c.provider=p.provider AND c.source_role_id=p.source_role_id
  ${joins} ${versionJoin("p.version_id")} LEFT JOIN card_numbers n ON n.num=c.id`;
 const restrictedGroup = (group: string) =>
   `EXISTS(SELECT 1 FROM card_report_groups rg WHERE rg.id=${group} AND rg.card_id=c.id AND rg.restricted=1)`;
