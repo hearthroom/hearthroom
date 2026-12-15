@@ -1,5 +1,6 @@
 import { moderationV2Enabled } from "./moderation-v2";
 import { reviewerNames, staffLabel } from "./reviewer-name";
+import { bumpOp } from "./ops-metrics";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { isCardReportReason } from "../shared/card-reports";
@@ -112,19 +113,24 @@ async function mayReviewRestricted(c: Ctx, actorId: string) {
   return (await memberNsfw(c.env.DB, actorId)).ageVerifiedAt !== null;
 }
 
+cardReportRoutes.use(staffPath, async (c, next) => {
+  await next();
+  await bumpOp(c.env.DB, "card_report_requests", "queue", c.res.status < 400 ? "success" : c.res.status < 500 ? "denied" : "error");
+});
+
 cardReportRoutes.get(staffPath, async c => {
   const actor = await requireReviewer(c);
   const tab = c.req.query("tab") ?? "open";
   const sort = c.req.query("sort") ?? "priority";
   const reason = c.req.query("reason");
-  if (!["open", "mine", "closed"].includes(tab) || !["priority", "count", "received"].includes(sort)
+  if (!["open", "mine", "closed", "overdue"].includes(tab) || !["priority", "count", "received"].includes(sort)
     || (reason !== undefined && !isCardReportReason(reason))) throw new HttpError(400, "invalid_arguments");
-  return c.json(await cardReportQueue(c.env.DB, actor.id, { tab, sort, reason: (reason ?? null) as ReturnType<typeof configuredReportReasons>[number] | null, now: Date.now(), offset: offsetOf(c), allowAdult: await mayReviewRestricted(c, actor.id) }, await staffNames(c)));
+  return c.json(await cardReportQueue(c.env.DB, actor.id, { tab, sort, q: c.req.query("q"), reason: (reason ?? null) as ReturnType<typeof configuredReportReasons>[number] | null, now: Date.now(), offset: offsetOf(c), allowAdult: await mayReviewRestricted(c, actor.id) }, await staffNames(c)));
 });
 
 cardReportRoutes.get(staffPath + "/stats", async c => {
   const actor = await requireReviewer(c);
-  return c.json(await cardReportStats(c.env.DB, actor.id, Date.now()));
+  return c.json(await cardReportStats(c.env.DB, actor.id, Date.now(), moderationV2Enabled(c.env)));
 });
 cardReportRoutes.get(staffPath + "/count", async c => {
   const actor = await requireReviewer(c);
@@ -210,19 +216,29 @@ cardReportRoutes.get(staffPath + "/by-card/:cardId", async c => {
   const actor = await requireReviewer(c);
   const id = c.req.param("cardId") ?? "";
   if (!CARD_NUMBER.test(id)) throw new HttpError(404, "card_report_not_found");
-  return c.json(await cardReportDetail(c.env.DB, actor.id, { cardId: Number(id) }, await mayReviewRestricted(c, actor.id), offsetOf(c), await staffNames(c)));
+  return c.json(await cardReportDetail(c.env.DB, actor.id, { cardId: Number(id) }, await mayReviewRestricted(c, actor.id), offsetOf(c), await staffNames(c), c.env));
 });
 
 cardReportRoutes.get(staffPath + "/:id", async c => {
   const actor = await requireReviewer(c);
-  const group = await cardReportDetail(c.env.DB, actor.id, { groupId: c.req.param("id")! }, await mayReviewRestricted(c, actor.id), offsetOf(c), await staffNames(c));
+  const group = await cardReportDetail(c.env.DB, actor.id, { groupId: c.req.param("id")! }, await mayReviewRestricted(c, actor.id), offsetOf(c), await staffNames(c), c.env);
   if (!group) throw new HttpError(404, "card_report_not_found");
   return c.json(group);
 });
 
 cardReportRoutes.post(staffPath + "/:id/claim", async c => {
   const actor = await requireReviewer(c);
-  return c.json(await claimCardReports(c.env.DB, c.req.param("id")!, actor.id, operationOf((await bodyOf(c)).operationId), Date.now(), await mayReviewRestricted(c, actor.id), await staffNames(c)));
+  const { operationId, revision } = await bodyOf(c);
+  if (revision !== undefined && (typeof revision !== "number" || !Number.isSafeInteger(revision) || revision < 1)) throw new HttpError(400, "invalid_arguments");
+  const operation = revision === undefined ? "claim" : "takeover";
+  try {
+    const result = await claimCardReports(c.env.DB, c.req.param("id")!, actor.id, operationOf(operationId), Date.now(), await mayReviewRestricted(c, actor.id), await staffNames(c), revision, c.env);
+    await bumpOp(c.env.DB, "card_report_requests", operation, "success");
+    return c.json(result);
+  } catch (error) {
+    await bumpOp(c.env.DB, "card_report_requests", operation, error instanceof HttpError ? "denied" : "error");
+    throw error;
+  }
 });
 
 cardReportRoutes.post(staffPath + "/:id/close", async c => {

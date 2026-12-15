@@ -1,13 +1,20 @@
 <script setup lang="ts">
 import ModerationSettingsView from '@/components/ModerationSettings.vue';
 import type { ModerationSettings } from '../../../shared/moderation-settings';
+import ModerationDialog from "@/components/ModerationDialog.vue";
+import ModerationSearch from "@/components/ModerationSearch.vue";
+import ModerationTile from "@/components/ModerationTile.vue";
+import ModerationDraftHint from "@/components/ModerationDraftHint.vue";
+import { draftStore, type Draft } from "@/lib/moderation-drafts";
+import { TAG_CATALOG } from "../../../shared/tag-catalog";
 import CardReportCase from "@/components/CardReportCase.vue";
-import { computed, onMounted, onBeforeUnmount, nextTick, ref, watch } from 'vue';
-import { useRoute, RouterLink } from 'vue-router';
+import { computed, onMounted, onBeforeUnmount, nextTick, reactive, ref, watch } from 'vue';
+import { useRoute, useRouter, RouterLink } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { useSession } from '@/lib/session';
 import { useReviewer } from '@/lib/review';
 import { ApiError, setCardFeatured } from '@/lib/api';
+import { reportQueueQuery } from '@/lib/card-reports';
 import { currentProvider } from '@/lib/provider';
 import { confirmDialog, settleConfirm } from '@/lib/confirm';
 import { moderationRequest, type ModerationCase, type ManagedCard, type CardHistory } from '@/lib/moderation';
@@ -18,17 +25,17 @@ import { pageTitle } from '@/lib/i18n';
 import { useLocalePath } from '@/lib/use-locale';
 import ReviewLengthExemptionControl from '@/components/ReviewLengthExemptionControl.vue';
 import CoverMark from "@/components/CoverMark.vue";
-import CoverEye from "@/components/CoverEye.vue";
+
 import type { ReviewerCoverState } from "@/lib/api";
 import RatingCorrection from '@/components/RatingCorrection.vue';
 import { isRating } from '../../../shared/content-rating';
 import { ratingName } from '@/lib/rating';
-const {t,locale}=useI18n();const route=useRoute();const session=useSession();const reviewer=useReviewer();const {lp}=useLocalePath();
+const {t,locale}=useI18n();const route=useRoute();const router=useRouter();const session=useSession();const reviewer=useReviewer();const {lp}=useLocalePath();
 const featuredQuota=computed(()=>reviewer.featured?.admin&&reviewer.featuredProvider===currentProvider()?reviewer.featured:null);
 const tab=computed(() => route.meta.managementTab === 'cards' ? 'cards' : route.meta.managementTab === 'history' ? 'history' : 'cases');const cases=ref<ModerationCase[]>([]);const cards=ref<ManagedCard[]>([]);
-const reportGroup = computed(() => typeof route.query.report === "string" ? route.query.report : undefined);
+const reportGroup = computed(() => tab.value==='cards' && typeof route.query.q==='string' && /^[1-9]\d{0,11}$/.test(route.query.q) && typeof route.query.report === "string" ? route.query.report : undefined);
 const numericSearch = () => /^[1-9]\d{0,11}$/.test(q.value);
-const selected=ref<ModerationCase|null>(null);const history=ref<CardHistory|null>(null);const q=ref(typeof route.query.q==='string'?route.query.q.slice(0,100):'');const offset=ref(0);const hasNext=ref(false);
+const selected=ref<ModerationCase|null>(null);const history=ref<CardHistory|null>(null);const q=computed(()=>typeof route.query.q==='string'?route.query.q.slice(0,100):'');const offset=ref(0);const hasNext=ref(false);
 const loading=ref(false);const busy=ref(false);const error=ref('');const done=ref('');const reason=ref('');
 const action=ref('delist');const tagText=ref('');const fandomPick=ref<LookupValue>({label:''});const hours=ref(1);const board=ref('day');
 const canFeature=computed(()=>!!session.me && reviewer.reviewer===true && !!reviewer.featured?.admin && reviewer.featuredProvider===currentProvider() && history.value?.card.provider===currentProvider());
@@ -48,28 +55,153 @@ const actionProposal=computed(()=>action.value==='reopen'&&reopenState.value?.fr
 const identity=()=>`${currentProvider()}:${session.me?.accountNumId??''}`;
 let generation=0, selectionGeneration=0, alive=true;
 let ownConfirmation=false;
-function clearSelection(){selectionGeneration++;selected.value=null;history.value=null;evidence.value=null;settings.value=null;settingsState.value='idle';reason.value='';}
-function invalidate(){generation++;clearSelection();cases.value=[];cards.value=[];error.value='';done.value='';busy.value=false;loading.value=false;if(ownConfirmation)settleConfirm(false);}
+const tags=computed(()=>TAG_CATALOG.filter(tag=>String(route.query.tag??'').split(',').includes(tag.key)).map(tag=>tag.key));
+const range=computed(()=>{
+ const count=tab.value==='cards'?cards.value.length:cases.value.length;
+ return count?t('moderation.grid.range',{from:offset.value+1,to:offset.value+count}):'';
+});
+const searchBox=ref<InstanceType<typeof ModerationSearch>>();
+const reportVerified=ref(false);
+const staleCases=reactive(new Set<string>());
+const openedCases=new WeakSet<ModerationCase>();
+const caseCheck=ref<'idle'|'loading'|'failed'>('idle');
+const reportOpen=ref(false), reportBusy=ref(false), conflict=ref(false), optionsChanged=ref(false);
+const decisionBlocked=computed(()=>conflict.value||caseCheck.value!=='idle');
+const dialogOpen=computed(()=>!!(reportOpen.value||selected.value||history.value));
+const displayCard=computed(()=>!reportGroup.value||reportVerified.value?history.value?.card:undefined);
+const locked=computed(()=>busy.value||reportBusy.value);
+const drafts=computed(()=>draftStore(identity()));
+const draftKey=ref(''),restored=ref(false),draftReset=ref(0);
+const currentDraft=computed(()=>drafts.value.get(draftKey.value));
+let opener:HTMLElement|null=null;
+function restoreDraft(key:string) {
+ draftKey.value='';
+ const saved=drafts.value.get(key),card=history.value?.card;
+ restored.value=!!saved;
+ reason.value=saved?.reason??'';
+ const fallback=actions.value[0]??'delist';
+ optionsChanged.value=!!saved?.action&&!actions.value.includes(saved.action);
+ action.value=saved?.action&&!optionsChanged.value?saved.action:fallback;
+ tagText.value=saved?.tags??card?.tags.join(', ')??'';
+ fandomPick.value=saved?.fandom??{label:card?.fandom??'',...(card?.fandomId?{id:card.fandomId}:{})};
+ hours.value=saved?.hours??1;board.value=saved?.board??'day';
+ draftKey.value=key;
+}
+function clearSubmittedDraft(){
+ const key=draftKey.value;
+ drafts.value.put(key);
+ restored.value=false;optionsChanged.value=false;
+ draftKey.value='';reason.value='';draftKey.value=key;
+ if(key.startsWith('rep:'))draftReset.value++;
+}
+function discardDraft(){
+ drafts.value.put(draftKey.value);
+ restoreDraft(draftKey.value);
+ if(draftKey.value.startsWith('rep:'))draftReset.value++;
+}
+watch([reason,action,tagText,fandomPick,hours,board],()=>{
+ if(!draftKey.value)return;
+ const card=history.value?.card;
+ const {internal,message,outcome}=currentDraft.value??{};
+ const draft:Draft={internal,message,outcome,reason:reason.value};
+ if(card&&!reportGroup.value){
+
+  if(tagText.value!==card.tags.join(', '))draft.tags=tagText.value;
+  if(fandomPick.value.label!==(card.fandom??'')||(fandomPick.value.id??null)!==(card.fandomId??null))draft.fandom={...fandomPick.value};
+  if(hours.value!==1)draft.hours=hours.value;
+  if(board.value!=='day')draft.board=board.value;
+ }
+ const edited=internal||message||outcome||reason.value||draft.tags!==undefined||draft.fandom||draft.hours!==undefined||draft.board;
+ if(card&&!reportGroup.value&&(edited||action.value!==actions.value[0]))draft.action=action.value;
+ drafts.value.put(draftKey.value,edited||draft.action?draft:undefined);
+},{flush:'sync',deep:true});
+function clearSelection(){
+ selectionGeneration++;caseCheck.value='idle';draftKey.value='';selected.value=null;history.value=null;evidence.value=null;settings.value=null;settingsState.value='idle';reason.value='';
+ reportVerified.value=false;reportOpen.value=false;reportBusy.value=false;conflict.value=false;optionsChanged.value=false;
+}
+function focusGrid(){
+ const target=opener?.isConnected?opener:document.querySelector<HTMLElement>('.moderation .work-item');
+ if(target)target.focus();else searchBox.value?.focus();
+}
+function dismiss(){
+ if(locked.value)return;
+ clearSelection();error.value='';
+ void nextTick(focusGrid);
+}
+function filter(value:string,keys:string[]){
+ if(value===q.value&&keys.join()===tags.value.join()&&!reportGroup.value){offset.value=0;void load();return;}
+ void router.replace({query:{q:value||undefined,tag:keys.join(',')||undefined}});
+}
+let skeletonTimer:ReturnType<typeof setTimeout>;
+const skeleton=ref(false);
+watch(loading,pending=>{
+ clearTimeout(skeletonTimer);skeleton.value=false;
+ if(pending)skeletonTimer=setTimeout(()=>skeleton.value=true,200);
+});
+function invalidate(){generation++;staleCases.clear();clearSelection();cases.value=[];cards.value=[];error.value='';done.value='';busy.value=false;loading.value=false;if(ownConfirmation)settleConfirm(false);}
 watch(()=>[session.me?.accountNumId,reviewer.reviewer,reviewer.role],()=>{invalidate();if(session.me&&reviewer.reviewer!==false)void load();},{flush:'sync'});
-onBeforeUnmount(()=>{alive=false;invalidate();});
+onBeforeUnmount(()=>{alive=false;clearTimeout(skeletonTimer);invalidate();});
 async function token(){const value=await session.accessToken();if(!value)throw new Error(t('auth.expired'));return value;}
-async function load(){if(busy.value)return;const gen=++generation,who=identity(),requestTab=tab.value;clearSelection();loading.value=true;error.value='';try{
- const path=requestTab==='cards'?`/cards?q=${encodeURIComponent(q.value)}&lang=${locale.value}&offset=${offset.value}`:`/cases?history=${requestTab==='history'?1:0}&offset=${offset.value}`;
+async function load(auto=true){if(busy.value)return;const gen=++generation,who=identity(),requestTab=tab.value;clearSelection();loading.value=true;error.value='';try{
+ const filters='q='+encodeURIComponent(q.value)+'&tag='+encodeURIComponent(tags.value.join(','));
+ const path=requestTab==='cards'?`/cards?${filters}&lang=${locale.value}&offset=${offset.value}`:`/cases?history=${requestTab==='history'?1:0}&offset=${offset.value}${q.value||tags.value.length?'&'+filters:''}`;
  const access=await token();if(!alive||gen!==generation||who!==identity())return;
  const data=await moderationRequest<{items:ModerationCase[]|ManagedCard[];hasNext:boolean}>(path,access);
  if(!alive||gen!==generation||who!==identity())return;
- if(requestTab==='cards')cards.value=data.items as ManagedCard[];else cases.value=data.items as ModerationCase[];hasNext.value=data.hasNext;
- if(requestTab==='cards' && numericSearch() && offset.value === 0) await selectCard({ id: q.value }, !reportGroup.value);
- }catch(e){if(gen===generation&&who===identity())error.value=e instanceof Error?e.message:t('state.loadFailed');}finally{if(gen===generation)loading.value=false;}}
-watch(() => route.query.q, next => { if (tab.value === 'cards' && typeof next === 'string') { q.value = next.slice(0, 100); offset.value = 0; void load(); } });
-watch(tab,()=>{invalidate();offset.value=0;document.title=pageTitle(t('moderation.title'));void load();},{flush:'sync'});
-function selectCase(item:ModerationCase){if(busy.value)return;clearSelection();selected.value=item;done.value='';}
+ if(requestTab==='cards')cards.value=data.items as ManagedCard[];else {
+  cases.value=data.items as ModerationCase[];
+  for(const item of cases.value)staleCases.delete(item.id);
+ }hasNext.value=data.hasNext;
+ if(auto&&numericSearch()&&offset.value===0){
+  if(requestTab==='cards'&&(reportGroup.value||cards.value.length===1)){
+   await selectCard({id:q.value},!reportGroup.value);
+  }else if(requestTab!=='cards'&&cases.value.length===1)selectCase(cases.value[0]!,null,true);
+ }
+ }catch{if(gen===generation&&who===identity())error.value=t(requestTab==='cards'?'moderation.grid.loadFailedCards':'moderation.grid.loadFailedCases');}finally{if(gen===generation)loading.value=false;}}
+watch([tab,q,()=>route.query.tag,reportGroup],()=>{invalidate();offset.value=0;document.title=pageTitle(t('moderation.title'));void load();});
+function selectCase(item:ModerationCase, origin:HTMLElement|null=null,fromListRequest=false){
+ if(locked.value)return;
+ opener=origin;clearSelection();selected.value=item;done.value='';error.value='';
+ restoreDraft('case:'+item.id);
+ if(tab.value==='history')return;
+ conflict.value=staleCases.has(item.id)||(restored.value&&!item.canVote&&!item.canResolve);
+ if(!fromListRequest&&!conflict.value&&(openedCases.has(item)||restored.value))void checkReopenedCase(item);
+ openedCases.add(item);
+}
+// The list can outlive another reviewer's decision. A new proposal for the same card
+// must never inherit the old case's draft or decision controls.
+async function checkReopenedCase(item:ModerationCase){
+ const gen=selectionGeneration,who=identity();
+ const current=()=>alive&&gen===selectionGeneration&&who===identity();
+ caseCheck.value='loading';
+ try{
+  const access=await token();
+  if(!current())return;
+  const {items}=await moderationRequest<{items:ModerationCase[]}>(`/cases?history=0&offset=0&q=${item.cardNumber}`,access);
+  if(!current())return;
+  const fresh=items.find(row=>row.id===item.id);
+  if(!fresh||fresh.status!==item.status||fresh.canVote!==item.canVote||fresh.canResolve!==item.canResolve){
+   staleCases.add(item.id);
+   conflict.value=true;
+  }else selected.value=fresh;
+  caseCheck.value='idle';
+ }catch{
+  if(current())caseCheck.value='failed';
+ }
+}
+async function refreshCase(){
+ const id=selected.value?.id;
+ await load(false);
+ if(error.value||!alive||loading.value)return;
+ const fresh=cases.value.find(item=>item.id===id);
+ if(fresh)selectCase(fresh,opener,true);else focusGrid();
+}
 const evidence=ref<{cardNumber:number;version:string;names:Record<string,string>;summaries:Record<string,string>;tags:string[];welcome:string;searchText:string;avatarUrl:string|null;rating?:string|null}|null>(null);
 const settings=ref<ModerationSettings|null>(null);
 const settingsState=ref<'idle'|'loading'|'missing'|'failed'>('idle');
 const canReadSettings=computed(()=>{
  const item=selected.value;
- return item?.action==='suspend' && ((item.status==='pending' && item.canVote) || (item.status==='disputed' && item.canResolve));
+ return !decisionBlocked.value && item?.action==='suspend' && ((item.status==='pending' && item.canVote) || (item.status==='disputed' && item.canResolve));
 });
 async function readSettings(){
  if(!selected.value||!canReadSettings.value||busy.value||settings.value||['loading','missing'].includes(settingsState.value))return;
@@ -94,12 +226,19 @@ async function readEvidence(){if(!selected.value||busy.value)return;const gen=se
  const data=await moderationRequest<NonNullable<typeof evidence.value>>(`/cases/${id}/evidence`,access);
  if(alive&&gen===selectionGeneration&&who===identity())evidence.value=data;
  }catch(e){if(gen===selectionGeneration)error.value=e instanceof Error?e.message:t('state.loadFailed');}}
-async function selectCard(item:Pick<ManagedCard, "id">, showError = true){if(busy.value)return;clearSelection();const gen=selectionGeneration,who=identity();done.value='';loading.value=true;try{
+async function selectCard(item:Pick<ManagedCard, "id">, showError = true, origin:HTMLElement|null=null){if(locked.value)return;opener=origin;clearSelection();const gen=selectionGeneration,who=identity();done.value='';error.value='';try{
  const access=await token();if(gen!==selectionGeneration||who!==identity())return;
  const data=await moderationRequest<CardHistory>(`/cards/${item.id}?lang=${locale.value}`,access);
  if(!alive||gen!==selectionGeneration||who!==identity()||!data.card)return;
- history.value=data;tagText.value=data.card.tags.join(', ');fandomPick.value={label:data.card.fandom??'',...(data.card.fandomId?{id:data.card.fandomId}:{})};action.value=data.card.boardHidden?'restore_listing':'delist';operation.value=crypto.randomUUID();
- }catch(e){if(showError&&gen===selectionGeneration)error.value=e instanceof Error?e.message:t('state.loadFailed');}finally{if(gen===selectionGeneration)loading.value=false;}}
+ history.value=data;operation.value=crypto.randomUUID();
+ }catch(e){if(showError&&gen===selectionGeneration)error.value=e instanceof Error?e.message:t('state.loadFailed');}
+ finally{
+  if(alive&&gen===selectionGeneration&&who===identity()){
+   reportOpen.value=!!reportGroup.value;
+   if(reportOpen.value||history.value)restoreDraft(reportGroup.value?'rep:'+reportGroup.value:'card:'+item.id);
+  }
+ }
+}
 async function toggleFeatured(){
  if(busy.value||!canFeature.value||!history.value)return;
  const card=history.value.card, next=!card.featured;
@@ -145,7 +284,7 @@ async function toggleLanding(){
  finally{if(valid())busy.value=false;}
 }
 async function perform(path:string,body:unknown,label:string,effect:string,options:{expectConfirmedDelist?:boolean;keepCard?:boolean}={}){
- if(busy.value||!reason.value.trim())return;
+ if(busy.value||decisionBlocked.value||!reason.value.trim())return;
  const origin=document.activeElement as HTMLElement|null;const who=identity(),gen=selectionGeneration;busy.value=true;ownConfirmation=true;
  try{
  const ok=await confirmDialog({title:label,message:effect,detail:selected.value?.title??history.value?.card.name,confirmText:label,cancelText:t('moderation.cancel'),danger:true});if(alive&&who===identity()&&gen===selectionGeneration)ownConfirmation=false;
@@ -154,15 +293,21 @@ async function perform(path:string,body:unknown,label:string,effect:string,optio
  error.value='';done.value='';const result=await moderationRequest<ModerationCase|undefined>(path,access,body);
  if(!alive||who!==identity()||gen!==selectionGeneration)return;
  if(options.expectConfirmedDelist&&result?.status!=='confirmed')throw new Error(t('moderation.error.delistRefresh'));
- done.value=t('moderation.saved');operation.value=crypto.randomUUID();
+ discardDraft();done.value=t('moderation.saved');operation.value=crypto.randomUUID();
  if(options.keepCard&&history.value){
   const fresh=await moderationRequest<CardHistory>(`/cards/${history.value.card.id}?lang=${locale.value}`,access);
   if(!alive||who!==identity()||gen!==selectionGeneration)return;
   ratingUpdated(fresh);action.value=actions.value[0]??'delist';reason.value='';
-  await nextTick();document.getElementById('case-action')?.focus();
- }else{clearSelection();busy.value=false;await load();}
+
+ }else{clearSelection();busy.value=false;await load(false);await nextTick();focusGrid();}
  await reviewer.refresh();
- }catch(e){if(who===identity()&&gen===selectionGeneration)error.value=e instanceof Error?e.message:t('moderation.error.retry');}finally{if(alive&&who===identity()&&gen===selectionGeneration){ownConfirmation=false;busy.value=false;await nextTick();if(alive&&gen===selectionGeneration)origin?.focus();}}}
+ }catch(e){if(who===identity()&&gen===selectionGeneration){
+  conflict.value=!!selected.value&&e instanceof ApiError&&e.code==='moderation_conflict';
+  if(conflict.value&&selected.value)staleCases.add(selected.value.id);
+  else error.value=e instanceof Error?e.message:t('moderation.error.retry');
+ }}finally{if(alive&&who===identity()&&gen===selectionGeneration){ownConfirmation=false;busy.value=false;await nextTick();if(alive&&gen===selectionGeneration){
+   if(options.keepCard&&done.value)document.getElementById('case-action')?.focus();else origin?.focus();
+  }}}}
 function vote(vote:'confirm'|'oppose'){if(!selected.value)return;return perform(`/cases/${selected.value.id}/vote`,{vote,reason:reason.value.trim()},t(`moderation.${vote}`),t(vote==='confirm'?`moderation.effect.${selected.value.action}`:'moderation.oppositionEffect'));}
 function resolve(decision:'confirm'|'dismiss'){if(!selected.value)return;return perform(`/cases/${selected.value.id}/resolve`,{decision,reason:reason.value.trim()},t(`moderation.${decision}`),t(decision==='confirm'?`moderation.effect.${selected.value.action}`:'moderation.dismissEffect'));}
 function propose(){
@@ -206,45 +351,96 @@ const coverState = computed(() => ({
 async function setCover(body:{sensitive:boolean;reason:string;operationId:string}){
  const card=history.value?.card;
  if(!card)throw new Error(t('state.loadFailed'));
+ const gen=selectionGeneration,who=identity();
+ const valid=()=>alive&&gen===selectionGeneration&&who===identity()&&history.value?.card.id===card.id;
  const access=await token();
+ if(!valid())throw new Error(t('state.loadFailed'));
  const state=await moderationRequest<ReviewerCoverState>(`/cards/${card.id}/cover`,access,body);
- if(history.value?.card.id===card.id){
-  Object.assign(history.value.card,state);
-  void moderationRequest<CardHistory>(`/cards/${card.id}?lang=${locale.value}`,access).then(ratingUpdated).catch(()=>{});
+ if(valid()&&history.value){
+  Object.assign(history.value.card,state);clearSubmittedDraft();
+  void moderationRequest<CardHistory>(`/cards/${card.id}?lang=${locale.value}`,access).then(fresh=>{if(valid())ratingUpdated(fresh);}).catch(()=>{});
  }
  return state;
 }
 function ratingUpdated(fresh:CardHistory){if(!history.value||history.value.card.id!==fresh.card.id)return;history.value=fresh;cards.value=cards.value.map(item=>item.id===fresh.card.id?{...item,...fresh.card}:item);}
-async function ratingAgain(){action.value=actions.value[0]??'delist';await nextTick();document.getElementById('case-action')?.focus();}
+async function ratingAgain(){discardDraft();action.value=actions.value[0]??'delist';await nextTick();document.getElementById('case-action')?.focus();}
 onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.refresh();void load();});
 </script>
 <template>
  <section class="moderation" :aria-label="t(`moderation.tab.${tab}`)">
-  <p v-if="error" class="notice notice--error" role="alert">{{error}} <button class="btn btn--sm" :disabled="busy" @click="load">{{t('review.refresh')}}</button></p>
-  <p v-if="done" class="notice" role="status">{{done}}</p>
+  <p v-if="done&&!dialogOpen" class="notice" role="status">{{done}}</p>
+  <div v-if="tab==='cards'" class="desk-extras">
   <details v-if="tab==='cards'&&session.me&&reviewer.canManageLengthExemptions" class="panel exemption-search" data-length-exemption-search>
    <summary>{{t('lengthExemption.label')}}</summary>
    <p class="subtle">{{t('lengthExemption.searchHint')}}</p>
    <form class="work-search" @submit.prevent="findExemption"><label class="field"><span>{{t('moderation.cardNumber')}}</span><input v-model="exemptionNumber" class="input" inputmode="numeric" autocomplete="off" maxlength="15" required data-exemption-number /></label><button class="btn" data-exemption-find>{{t('moderation.find')}}</button></form>
    <ReviewLengthExemptionControl v-if="exemptionTarget" :key="exemptionAttempt" :card-number="exemptionTarget" />
   </details>
-  <form v-if="tab==='cards'" class="work-search" @submit.prevent="offset=0;load()"><input v-model="q" class="input" type="search" :placeholder="t('moderation.search')" :aria-label="t('moderation.search')"/><button class="btn btn--primary" :disabled="loading||busy">{{t('moderation.find')}}</button><span v-if="featuredQuota" data-featured-entry class="subtle work-search__quota">{{t('card.featureQuota',{used:featuredQuota.featuredUsed,quota:featuredQuota.featuredQuota})}}</span></form>
-  <div class="work-grid">
-   <section class="work-list" :aria-busy="loading">
-    <template v-if="loading"><div v-for="n in 3" :key="n" class="ghost work-ghost"/></template>
-    <template v-else-if="tab==='cards'"><button v-for="card in cards" :key="card.id" class="work-item panel" :disabled="busy" @click="selectCard(card)"><strong>{{card.name}}</strong><span v-if="card.featured" class="chip">{{t('card.featured')}}</span><span v-if="card.landingExcluded" class="chip" data-landing-chip>{{t('moderation.landingChip')}}</span><span class="subtle">{{t(card.publicBlocked?'moderation.blocked':card.boardHidden?'moderation.unlisted':'moderation.listed')}}</span></button></template>
-    <template v-else><button v-for="item in cases" :key="item.id" :data-case="item.id" :disabled="busy" class="work-item panel" :class="{'work-item--urgent':item.action==='suspend'&&item.status==='pending'}" @click="selectCase(item)"><span class="work-line"><strong>{{item.title}}</strong><span class="chip">{{t(`moderation.status.${item.status}`)}}</span></span><span>{{t(`moderation.action.${item.action}`)}}</span><span class="subtle">{{dateTime(item.createdAt)}}</span></button></template>
-    <div v-if="!loading&&!(tab==='cards'?cards.length:cases.length)" class="panel work-empty"><p>{{t(tab==='cards'?'moderation.noCards':'moderation.noCases')}}</p><button class="btn btn--sm" @click="q='';offset=0;load()">{{t('review.refresh')}}</button></div>
-    <div class="work-pager"><button class="btn btn--sm" :disabled="offset===0||loading||busy" @click="page(-1)">{{t('moderation.previous')}}</button><button class="btn btn--sm" :disabled="!hasNext||loading||busy" @click="page(1)">{{t('moderation.next')}}</button></div>
-   </section>
-   <section class="panel work-detail">
-    <template v-if="selected">
-     <h2>{{selected.title}}</h2><p class="subtle">{{t('moderation.cardNumber')}} {{selected.cardNumber}} · {{t('moderation.version')}} {{selected.version}}</p>
+   <span v-if="featuredQuota" data-featured-entry class="subtle">{{t('card.featureQuota',{used:featuredQuota.featuredUsed,quota:featuredQuota.featuredQuota})}}</span>
+  </div>
+  <RouterLink v-if="reportGroup&&!dialogOpen" class="link" :to="{path:lp('/review/card-reports'),query:reportQueueQuery(route.query)}">{{t('cardReports.backQueue')}}</RouterLink>
+  <ModerationSearch ref="searchBox" :tab="tab" :q="q" :tags="tags" :loading="loading||locked" :range="range" @apply="filter"/>
+  <p v-if="error&&!dialogOpen" class="notice notice--error" role="alert">{{error}} <button class="btn btn--sm" @click="load()">{{t('moderation.grid.reload')}}</button></p>
+  <section v-else class="work-list" :aria-busy="loading">
+   <template v-if="loading"><template v-if="skeleton"><div v-for="n in 18" :key="n" class="ghost work-ghost"/></template></template>
+   <template v-else-if="tab==='cards'">
+    <ModerationTile v-for="card in cards" :key="card.id" :number="card.cardNumber" :name="card.name" :url="card.coverUrl" :sensitive="card.coverSensitive"
+     :draft="!!drafts.get(reportGroup?'rep:'+reportGroup:'card:'+card.id)" :status="t(card.publicBlocked?'moderation.blocked':card.boardHidden?'moderation.unlisted':'moderation.listed')"
+     @click="selectCard(card,true,$event.currentTarget)">
+     <span v-if="card.boardHidden" class="chip warning">{{t('moderation.grid.chipDelisted')}}</span>
+     <span v-if="card.publicBlocked" class="chip danger">{{t('moderation.grid.chipSuspended')}}</span>
+     <span v-if="card.featured" class="chip">{{t('moderation.grid.chipFeatured')}}</span>
+     <span v-if="card.landingExcluded" class="chip" data-landing-chip>{{t('moderation.landingChip')}}</span>
+    </ModerationTile>
+   </template>
+   <template v-else>
+    <ModerationTile v-for="item in cases" :key="item.id" :data-case="item.id" :number="item.cardNumber" :name="item.title" :url="item.coverUrl" :sensitive="item.coverSensitive"
+     :urgent="item.action==='suspend'&&item.status==='pending'" :draft="!!drafts.get('case:'+item.id)" @click="selectCase(item,$event.currentTarget)">
+     <template #meta><time :title="dateTime(item.createdAt)">{{new Date(item.createdAt).toLocaleDateString(locale,{month:'numeric',day:'numeric'})}}</time></template>
+     <span class="chip">{{t(`moderation.action.${item.action}`)}}</span><span v-if="!staleCases.has(item.id)" class="chip">{{t(`moderation.status.${item.status}`)}}</span>
+    </ModerationTile>
+   </template>
+   <div v-if="!loading&&!range" class="panel work-empty">
+    <template v-if="q||tags.length">
+     <strong>{{t(tab==='cards'?'moderation.grid.noMatchCards':'moderation.grid.noMatchCases')}}</strong>
+     <p>{{t('moderation.grid.noMatchHint')}}</p><button class="btn btn--primary" @click="filter('',[])">{{t('cardReports.clearFilters')}}</button>
+    </template>
+    <template v-else>
+     <p>{{t(tab==='cards'?'moderation.grid.emptyCards':tab==='history'?'moderation.grid.emptyHistory':'moderation.noCases')}}</p>
+     <button class="btn" @click="offset=0;load()">{{t('review.refresh')}}</button>
+    </template>
+   </div>
+  </section>
+  <div v-if="range||offset" class="work-pager">
+   <button class="btn btn--sm" :disabled="!offset||loading||locked" @click="page(-1)">{{t('moderation.previous')}}</button>
+   <span class="subtle">{{range}}</span>
+   <button class="btn btn--sm" :disabled="!hasNext||loading||locked" @click="page(1)">{{t('moderation.next')}}</button>
+  </div>
+  <ModerationDialog v-if="dialogOpen" :title="selected?.title??displayCard?.name??'—'" :number="selected?.cardNumber??displayCard?.cardNumber??Number(q)"
+   :version="selected?.version??displayCard?.version" :url="selected?.coverUrl??displayCard?.coverUrl" :sensitive="selected?.coverSensitive??displayCard?.coverSensitive" :busy="locked" @close="dismiss">
+   <template #status>
+    <span v-if="selected&&!decisionBlocked" class="chip">{{t(`moderation.status.${selected.status}`)}}</span>
+    <span v-else-if="displayCard" class="chip">{{t(displayCard.publicBlocked?'moderation.blocked':displayCard.boardHidden?'moderation.unlisted':'moderation.listed')}}</span>
+   </template>
+   <template #notice>
+    <div v-if="error||done||optionsChanged||decisionBlocked">
+     <p v-if="caseCheck==='loading'" class="ghost case-check" aria-busy="true"></p>
+     <p v-else-if="caseCheck==='failed'&&selected" class="notice notice--error" role="alert">
+      {{t('moderation.grid.loadFailedCases')}} <button class="btn btn--sm" @click="checkReopenedCase(selected)">{{t('cardReports.reloadCase')}}</button>
+     </p>
+     <p v-if="error" class="notice notice--error" role="alert">{{error}}</p>
+     <p v-if="conflict" class="notice notice--error" role="alert">{{t('moderation.draft.conflict')}} <button class="btn btn--sm" @click="refreshCase">{{t('cardReports.reloadCase')}}</button></p>
+     <p v-if="done" class="notice" role="status">{{done}}</p>
+     <p v-if="optionsChanged" class="notice">{{t('moderation.draft.optionsChanged')}}</p>
+    </div>
+   </template>
+   <template v-if="selected">
+    <div class="desk-column">
      <div class="work-reads">
       <button class="btn btn--sm" :disabled="busy" @click="readEvidence">{{t('moderation.evidence')}}</button>
       <button v-if="canReadSettings" data-read-settings class="btn btn--sm" :disabled="busy||settingsState==='loading'" @click="readSettings">{{t('moderation.settings')}}</button>
      </div>
-     <div v-if="evidence" class="work-evidence"><p class="notice">{{t('moderation.evidenceHint')}}</p><img v-if="evidence.avatarUrl" class="work-art" :src="evidence.avatarUrl" alt=""/><dl><template v-for="(value,key) in evidence.names" :key="`n-${key}`"><dt>{{key}}</dt><dd>{{value}}</dd></template></dl><p v-for="(value,key) in evidence.summaries" :key="key" class="work-reason">{{value}}</p><p>{{evidence.tags.join(', ')}}</p><pre class="work-reason">{{evidence.welcome||evidence.searchText}}</pre></div>
+     <div v-if="evidence" class="work-evidence"><p class="notice">{{t('moderation.evidenceHint')}}</p><img v-if="evidence.avatarUrl&&!selected.coverSensitive" class="work-art" :src="evidence.avatarUrl" alt=""/><dl><template v-for="(value,key) in evidence.names" :key="`n-${key}`"><dt>{{key}}</dt><dd>{{value}}</dd></template></dl><p v-for="(value,key) in evidence.summaries" :key="key" class="work-reason">{{value}}</p><p>{{evidence.tags.join(', ')}}</p><pre class="work-reason">{{evidence.welcome||evidence.searchText}}</pre></div>
      <div v-if="canReadSettings && (settings || settingsState!=='idle')" class="work-settings" :aria-busy="settingsState==='loading'">
       <template v-if="settingsState==='loading'"><div v-for="n in 3" :key="n" class="ghost work-ghost"/></template>
       <p v-else-if="settingsState==='missing'" class="notice" role="status">{{t('moderation.settingsMissing')}}</p>
@@ -257,15 +453,19 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
      <p class="notice">{{t(`moderation.effect.${selected.action}`)}}</p><p class="work-reason">{{selected.reason}}</p>
      <ol class="work-timeline"><li v-for="(v,i) in selected.votes" :key="i"><strong>{{t(`moderation.${v.vote}`)}}</strong> · {{dateTime(v.at)}}<p>{{v.reason}}</p></li></ol>
      <p v-if="selected.resolution" class="work-reason">{{selected.resolution.startsWith('moderation.resolution.')?t(selected.resolution):selected.resolution}}</p>
-     <template v-if="selected.canVote||selected.canResolve"><label for="case-reason">{{t('moderation.reason')}}</label><textarea autocomplete="off" id="case-reason" v-model="reason" class="input" rows="4" maxlength="2000" :disabled="busy"/><div class="work-actions"><template v-if="selected.canVote"><button data-vote="oppose" class="btn" :disabled="busy||!reason.trim()" @click="vote('oppose')">{{t('moderation.oppose')}}</button><button data-vote="confirm" class="btn btn--danger" :disabled="busy||!reason.trim()" @click="vote('confirm')">{{t('moderation.confirm')}}</button></template><template v-else><button class="btn" :disabled="busy||!reason.trim()" @click="resolve('dismiss')">{{t('moderation.dismiss')}}</button><button class="btn btn--danger" :disabled="busy||!reason.trim()" @click="resolve('confirm')">{{t('moderation.confirm')}}</button></template></div></template>
+     <p v-if="tab==='history'">{{t('moderation.modal.closedOutcome',{status:t(`moderation.status.${selected.status}`)})}}</p>
+    </div>
+    <div v-if="tab!=='history'" class="desk-column">
+     <template v-if="selected.canVote||selected.canResolve||restored"><label for="case-reason">{{t('moderation.reason')}}</label><textarea autocomplete="off" id="case-reason" v-model="reason" class="input" rows="4" maxlength="2000" :disabled="busy"/>
+      <ModerationDraftHint :restored="restored" :dirty="!!currentDraft" :busy="locked" @clear="discardDraft"/>
+      <div v-if="selected.canVote||selected.canResolve" class="work-actions"><template v-if="selected.canVote"><button data-vote="oppose" class="btn" :disabled="busy||decisionBlocked||!reason.trim()" @click="vote('oppose')">{{t('moderation.oppose')}}</button><button data-vote="confirm" class="btn btn--danger" :disabled="busy||decisionBlocked||!reason.trim()" @click="vote('confirm')">{{t('moderation.confirm')}}</button></template><template v-else><button class="btn" :disabled="busy||decisionBlocked||!reason.trim()" @click="resolve('dismiss')">{{t('moderation.dismiss')}}</button><button class="btn btn--danger" :disabled="busy||decisionBlocked||!reason.trim()" @click="resolve('confirm')">{{t('moderation.confirm')}}</button></template></div></template>
      <p v-else class="subtle">{{t('moderation.waitPeer')}}</p>
-    </template>
-    <template v-else-if="history || (tab === 'cards' && reportGroup && numericSearch())">
-     <h2 v-if="history">{{history.card.name}}</h2>
-     <CardReportCase :card-id="history?.card.id ?? q" :group-id="reportGroup"
-       :action-state="history" :loading-action="busy" v-slot="{ readOnly }">
-     <template v-if="history">
-     <p class="notice">{{t(history.card.publicBlocked?'moderation.blocked':history.card.boardHidden?'moderation.unlisted':'moderation.listed')}}</p>
+    </div>
+   </template>
+   <CardReportCase v-else :card-id="history?.card.id ?? q" :group-id="reportGroup" :action-state="history" :loading-action="busy"
+     :reset="draftReset" @verified="reportVerified=$event" @busy="reportBusy=$event" @discard="key=>{if(key===draftKey)discardDraft()}" @taken="done=t('cardReports.takeoverDone')">
+    <template #info="{readOnly}">
+     <template v-if="history&&displayCard">
      <div v-if="reopenState" class="work-reopen" data-reopen-state>
       <strong>{{t('moderation.action.reopen')}}</strong>
       <span class="chip">{{t(`moderation.reopen.state.${reopenChip}`)}}</span>
@@ -286,25 +486,29 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
       <p class="subtle">{{t(history.card.landingExcluded?'moderation.landingHidden':history.card.landingEligible===false?'moderation.landingIneligible':'moderation.landingShown')}}</p>
       <button data-landing-toggle class="btn" :disabled="busy" @click="toggleLanding">{{t(history.card.landingExcluded?'moderation.landingInclude':'moderation.landingExclude')}}</button>
      </section>
-     <label for="case-action">{{t('moderation.chooseAction')}}</label><select id="case-action" v-model="action" class="input" :disabled="busy"><option v-for="value in actions" :key="value" :value="value">{{t(value==='cover_mark'?(history.card.coverReviewSensitive?'coverSensitive.unmark':'coverSensitive.mark'):`moderation.action.${value}`)}}</option></select>
-     <CoverMark v-if="action==='cover_mark'" :key="'cover-'+history.card.id" :state="coverState" :cover="history.card.coverUrl ?? null"
-       :disabled="!reviewer.reviewer || (!!history.card.authorHandle && history.card.authorHandle===session.profile?.handle)" :submit="setCover" @busy="v=>busy=v" />
-     <RatingCorrection v-else-if="action==='rating'&&canCorrectRating" :key="history.card.id" :card="history.card" :token="token" :disabled="busy" @busy="v=>busy=v" @updated="ratingUpdated" @again="ratingAgain" />
-     <template v-else>
-     <p class="subtle">{{t(actionProposal)}}</p><label for="card-reason">{{t('moderation.reason')}}</label><textarea autocomplete="off" id="card-reason" v-model="reason" class="input" rows="4" maxlength="2000" :disabled="busy"/>
-     <button class="btn btn--danger work-submit" :disabled="busy||!reason.trim()" @click="propose">{{t(`moderation.action.${action}`)}}</button>
-     </template>
-     <details v-if="isManager" class="work-tools"><summary>{{t('moderation.tools')}}</summary><label for="card-tags">{{t('moderation.tagsLabel')}}</label><input id="card-tags" v-model="tagText" class="input" :disabled="busy"/><button class="btn" :disabled="busy||!reason.trim()" @click="adjust('tags')">{{t('moderation.tags')}}</button><label for="card-fandom">{{t('moderation.fandomLabel')}}</label><LookupField v-model="fandomPick" input-id="card-fandom" :lookup="(q)=>fetchFandomLookup(q)" :disabled="busy" :placeholder="t('editor.fandom.placeholder')" /><button class="btn" :disabled="busy||!reason.trim()" @click="adjust('fandom')">{{t('moderation.fandom')}}</button><p class="subtle">{{t('moderation.fandomEffect')}}</p><label for="comp-board">{{t('moderation.board')}}</label><select id="comp-board" v-model="board" class="input"><option v-for="value in ['day','week','month']" :key="value" :value="value">{{t(`moderation.board.${value}`)}}</option></select><label for="comp-hours">{{t('moderation.hours')}}</label><input id="comp-hours" v-model.number="hours" class="input" type="number" min="0.25" max="720" step="0.25"/><button class="btn" :disabled="busy||!reason.trim()||!hours" @click="adjust('compensation')">{{t('moderation.compensation')}}</button><p class="subtle">{{t('moderation.compensationEffect')}}</p></details>
      </template>
      <h3>{{t('moderation.tab.history')}}</h3><ol class="work-timeline"><li v-for="item in history.cases" :key="item.id"><strong>{{t(`moderation.action.${item.action}`)}}</strong> · {{t(`moderation.status.${item.status}`)}}<p>{{item.reason}}</p><time>{{dateTime(item.createdAt)}}</time></li><li v-for="item in history.reviews" :key="item.id" :data-history-review="item.id"><strong>{{t(item.reopen?'moderation.reReview':item.flipOf?'review.flipApprove.detailChip':'moderation.reviewQueue')}}</strong> · {{reviewHistoryStatus(item)}}<p>{{item.note}}</p><time>{{dateTime(item.submittedAt)}}</time>
       <!-- 駁回改判為通過（限管理員）：到審核詳情的結果卡填理由（ui-flip-approve.md） -->
       <RouterLink v-if="item.flip?.canStart" class="btn btn--sm" data-flip-entry :to="lp(`/review/${item.id}?flip=1`)">{{t('review.flipApprove.action')}}</RouterLink></li><li v-for="(item,i) in history.events" :key="i"><strong>{{eventTitle(item)}}</strong><p>{{item.reason}}</p><p class="subtle">{{eventValue(item)}}</p><p v-if="item.actor" class="subtle">{{item.actor}}</p><time>{{dateTime(item.at)}}</time></li></ol><p v-if="!history.cases.length&&!history.reviews.length&&!history.events.length" class="subtle">{{t('moderation.noHistory')}}</p>
      </template>
-     </CardReportCase>
     </template>
-    <div v-else class="work-empty"><h2>{{t('moderation.select')}}</h2><p class="subtle">{{t('moderation.selectHint')}}</p></div>
-   </section>
-  </div>
+    <template #default="{readOnly}">
+     <template v-if="history&&displayCard&&!readOnly">
+     <label for="case-action">{{t('moderation.chooseAction')}}</label><select id="case-action" v-model="action" class="input" :disabled="busy"><option v-for="value in actions" :key="value" :value="value">{{t(value==='cover_mark'?(history.card.coverReviewSensitive?'coverSensitive.unmark':'coverSensitive.mark'):`moderation.action.${value}`)}}</option></select>
+     <ModerationDraftHint v-if="(action==='cover_mark'||action==='rating')&&currentDraft" :restored="restored" :dirty="true" :busy="locked" @clear="discardDraft"/>
+     <CoverMark v-if="action==='cover_mark'" :key="'cover-'+history.card.id" :state="coverState" :cover="history.card.coverUrl ?? null"
+       :disabled="!reviewer.reviewer || (!!history.card.authorHandle && history.card.authorHandle===session.profile?.handle)" :submit="setCover" @busy="v=>busy=v" />
+     <RatingCorrection v-else-if="action==='rating'&&canCorrectRating" :key="history.card.id" :card="history.card" :token="token" :disabled="busy" @busy="v=>busy=v" @saved="clearSubmittedDraft" @updated="ratingUpdated" @again="ratingAgain" />
+     <template v-else>
+     <p class="subtle">{{t(actionProposal)}}</p><label for="card-reason">{{t('moderation.reason')}}</label><textarea autocomplete="off" id="card-reason" v-model="reason" class="input" rows="4" maxlength="2000" :disabled="busy"/>
+     <ModerationDraftHint :restored="restored" :dirty="!!currentDraft" :busy="locked" @clear="discardDraft"/>
+     <button class="btn btn--danger work-submit" :disabled="locked||!reason.trim()" @click="propose">{{t(`moderation.action.${action}`)}}</button>
+     </template>
+     <details v-if="isManager" class="work-tools"><summary>{{t('moderation.tools')}}</summary><label for="card-tags">{{t('moderation.tagsLabel')}}</label><input id="card-tags" v-model="tagText" class="input" :disabled="busy"/><button class="btn" :disabled="busy||!reason.trim()" @click="adjust('tags')">{{t('moderation.tags')}}</button><label for="card-fandom">{{t('moderation.fandomLabel')}}</label><LookupField v-model="fandomPick" input-id="card-fandom" :lookup="(q)=>fetchFandomLookup(q)" :disabled="busy" :placeholder="t('editor.fandom.placeholder')" /><button class="btn" :disabled="busy||!reason.trim()" @click="adjust('fandom')">{{t('moderation.fandom')}}</button><p class="subtle">{{t('moderation.fandomEffect')}}</p><label for="comp-board">{{t('moderation.board')}}</label><select id="comp-board" v-model="board" class="input"><option v-for="value in ['day','week','month']" :key="value" :value="value">{{t(`moderation.board.${value}`)}}</option></select><label for="comp-hours">{{t('moderation.hours')}}</label><input id="comp-hours" v-model.number="hours" class="input" type="number" min="0.25" max="720" step="0.25"/><button class="btn" :disabled="busy||!reason.trim()||!hours" @click="adjust('compensation')">{{t('moderation.compensation')}}</button><p class="subtle">{{t('moderation.compensationEffect')}}</p></details>
+     </template>
+    </template>
+   </CardReportCase>
+  </ModerationDialog>
  </section>
 </template>
 <style scoped>
@@ -318,13 +522,16 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
 .work-search{margin-bottom:var(--s-4);}.work-search .input{flex:1;min-width:180px;}.work-search__quota{flex-basis:100%;}.work-author{justify-self:start;}
 .work-reads{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2);}
 .work-settings{min-width:0;overflow-wrap:anywhere;}
+.case-check{height:1em;margin:0;}
 .work-settings .work-ghost{margin-block:var(--s-2);}
-.work-grid{display:grid;grid-template-columns:minmax(240px,0.85fr) minmax(0,1.4fr);gap:var(--s-4);align-items:start;}
-.work-list{display:grid;gap:var(--s-3);}.work-item{display:grid;gap:var(--s-2);padding:var(--s-4);width:100%;text-align:start;color:var(--text);font:inherit;cursor:pointer;border:1px solid var(--line);}
-.work-item:hover,.work-item:focus-visible{border-color:var(--accent);background:var(--surface-2);}.work-item--urgent{border-inline-start:3px solid var(--danger);}
-.work-line{display:flex;gap:var(--s-2);justify-content:space-between;align-items:start;flex-wrap:wrap;}.work-detail{padding:var(--s-5);display:grid;gap:var(--s-3);min-width:0;overflow-wrap:anywhere;}
-.work-detail h2{font-size:22px;}.work-detail h3{font-size:17px;margin-top:var(--s-4);}.work-detail label{font-size:13px;font-weight:600;}.work-detail .input{width:100%;}.work-reason{white-space:pre-wrap;}.work-submit{justify-self:start;}
+.desk-extras {display:flex;align-items:center;justify-content:space-between;gap:var(--s-2);flex-wrap:wrap;}
+.work-list {display:grid;gap:var(--s-2);grid-template-columns:repeat(auto-fill,minmax(176px,1fr));margin-block:var(--s-3);}
+.work-empty {grid-column:1/-1;justify-items:start;}
+.work-pager {justify-content:center;}
+.danger {color:var(--danger);}
+.warning {color:var(--warning-text);}
+.work-detail h3{font-size:17px;margin-top:var(--s-4);}.work-detail label{font-size:13px;font-weight:600;}.work-detail .input{width:100%;}.work-reason{white-space:pre-wrap;}.work-submit{justify-self:start;}
 .work-timeline{padding-inline-start:var(--s-5);margin:0;display:grid;gap:var(--s-4);font-size:14px;}.work-timeline p{white-space:pre-wrap;margin:var(--s-1) 0;}.work-timeline time{color:var(--text-3);font-size:12px;}
 .work-art{max-width:160px;border-radius:var(--r-md);}.work-evidence{min-width:0;}.work-evidence pre{overflow-wrap:anywhere;font:inherit;}.work-evidence dd{margin:0 0 var(--s-2);}.work-item:disabled{cursor:default;opacity:.6;}.work-empty{padding:var(--s-5);display:grid;gap:var(--s-3);}.work-ghost{height:110px;border-radius:var(--r-md);}.work-tools{border-top:1px solid var(--line);padding-top:var(--s-4);}.work-tools summary{cursor:pointer;font-weight:600;margin-bottom:var(--s-3);}.work-tools[open]>:not(summary){margin-bottom:var(--s-3);}.work-tools label{display:block;}
-@media(max-width:760px){.moderation .btn,.moderation input,.moderation select{min-height:44px;}.work-tools summary{min-height:44px;display:flex;align-items:center;}.work-grid{grid-template-columns:minmax(0,1fr);}.work-detail{padding:var(--s-4);}.work-actions .btn{flex:1;}.work-list{max-height:45vh;overflow:auto;padding:2px;}}
+@media(max-width:760px){.moderation .btn,.moderation input,.moderation select{min-height:44px;}.work-tools summary{min-height:44px;display:flex;align-items:center;}.work-actions .btn{flex:1;}.work-list{grid-template-columns:repeat(2,minmax(0,1fr));}}
 </style>

@@ -1,3 +1,4 @@
+import { clearModerationDrafts } from "./moderation-drafts";
 import {clearPublicationDrafts} from './confirm';
 import { clearDiscordAttempt } from './discord-attempt';
 import { managedAuth, managedLogout, dropManagedToken, forgetManaged, isManagedAuth, authRequest, rememberManaged, ManagedAuthUnavailable } from './managed-auth';
@@ -56,6 +57,9 @@ async function withTransientRetry<T>(call: () => Promise<T>): Promise<T> {
 export const useSession = defineStore("session", () => {
   const token = ref<TokenPair | null>(null);
   const me = ref<Me | null>(null);
+  watch(() => me.value?.accountNumId, (id, previous) => {
+    if (previous != null && previous !== id) clearModerationDrafts();
+  }, {flush: "sync"});
   /** 積分與會員。頁首要顯示餘額，所以跟身分一起載；讀不到不影響登入。 */
   const wallet = ref<Wallet | null>(null);
   /** 本站的身分（公開 ID、連結的帳號）。登入後問一次就建好成員；讀不到不影響登入。 */
@@ -240,6 +244,7 @@ export const useSession = defineStore("session", () => {
     authExpired.value = false;
     clearDiscordAttempt();
     clearPublicationDrafts();
+    clearModerationDrafts();
     // 剛登出的網域不靜默登入，否則一登出馬上又被登回去（lib/silent-login.ts）
     markLoggedOut();
     otherLines.value = [];
