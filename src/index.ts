@@ -1,6 +1,6 @@
 import { providerModerationWebhook } from './card-moderation-webhook';
 import { deliverCardReportAlerts } from "./card-report-alerts";
-import { moderationV2Enabled } from "./moderation-v2";
+import { moderationV2Enabled, moderationVisibilityEnabled } from "./moderation-v2";
 import { cardReportRoutes } from "./card-report-routes";
 import { markCardReportsOverdue } from "./card-reports";
 import { CHAT_BODY_MISSING, chatBodyObservation } from "../shared/chat-body-observation";
@@ -579,6 +579,9 @@ async function moderationRevision(
   const statement = c.env.DB.prepare(`SELECT ${columns.join(',')} FROM moderation_clock WHERE id=1`);
   const query = keys.length ? statement.bind(...keys) : statement;
   const revision = observePlacement ? await readModerationWithPlacement(query) : await query.first<ModerationRevisionRow>();
+  if (moderationVisibilityEnabled(c.env) && !Number.isSafeInteger(revision?.revision)) {
+    throw new HttpError(503, "visibility_sync_pending");
+  }
   let outageStartedAt = revision?.outageStartedAt ?? null;
   let nov20ReexposureStartedAt = revision?.nov20ReexposureStartedAt ?? null;
   let nov20PartialReexposureStartedAt = revision?.nov20PartialReexposureStartedAt ?? null;
@@ -805,15 +808,19 @@ app.get("/v1/landing/cards", async (c) => {
   const name = (ZONES as readonly string[]).includes(c.req.query("lang") ?? "") ? (c.req.query("lang") as Zone) : zone;
   const now = Date.now();
   const edgeKey = landingEdgeKey(zone, name, now);
+  // Keep the existing invalidation key. A stale fill can replace an entry, but
+  // cannot serve it to a later request after the visibility revision changes.
+  const revision = moderationVisibilityEnabled(c.env) ? String((await moderationRevision(c)).revision) : null;
   const cache = await caches.open("landing");
   // 邊緣那份留 LANDING_EDGE_TTL 秒；給瀏覽器的一律 no-store，下架或排除最遲就是邊緣那 5 分鐘，不再疊上瀏覽器自己的快取
   const toBrowser = (body: BodyInit | null) => new Response(body, { headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
   const hit = await cache.match(edgeKey).catch(() => undefined);
-  if (hit) return toBrowser(hit.body);
+  if (hit && (revision === null || hit.headers.get("X-Moderation-Revision") === revision)) return toBrowser(hit.body);
   const items = await landingShowcase(c.env, zone, name, now);
   const body = JSON.stringify({ items });
   c.executionCtx.waitUntil(cache.put(edgeKey, new Response(body, {
-    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${LANDING_EDGE_TTL}` },
+    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": `public, max-age=${LANDING_EDGE_TTL}`,
+      ...(revision === null ? {} : { "X-Moderation-Revision": revision }) },
   })).catch(() => {}));
   return toBrowser(body);
 });
@@ -830,7 +837,9 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
   const responseTtl = listResponseCacheTtl(requestUrl, c.env.PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS);
   const simpleFirstScreen = offset === 0 && supportsSharedFirstScreen(requestUrl);
   const author = c.req.query("author");
-  const anonymousRecovery = responseTtl > 0 && !author && !isQABrowser(c.env) && c.req.query("nsfw") !== "1" &&
+  // Overload recovery and the short revision memo both bypass a fresh
+  // visibility check. Keep only the revision-keyed page cache during rollout.
+  const anonymousRecovery = !moderationVisibilityEnabled(c.env) && responseTtl > 0 && !author && !isQABrowser(c.env) && c.req.query("nsfw") !== "1" &&
     !c.req.header("Authorization") && !siteSessionCookie(c.req.header("Cookie")) && !bookmarkFrom(c.req.raw);
   const dailyRankExtension = sortKey === "day" && !period
     ? nov20RankExtension(c.env.NOV_20_DAILY_RANK_EXTENSION_MINUTES) ?? 0 : 0;
@@ -1841,6 +1850,13 @@ app.get('/v1/cards/:roleId/platforms',async(c)=>{
    if(!access.reachable){
     if(access.access==='private'){
      c.header('X-Robots-Tag','noindex, nofollow');
+     if(moderationVisibilityEnabled(c.env)){
+      const own=await ownCardView(c,base.source_role_id,base);
+      if(own){
+       if(isAdult(base)&&!await viewerAllowsAdultContent(c))throw new HttpError(403,'adult_content');
+       return c.json({platforms:[forClient(DEFAULT_PROVIDER,own.roleId)]});
+      }
+     }
      const played=await privatePlayerCard(c.env,base,bearerOf(c),lang(c),'metadata',()=>viewerAllowsAdultContent(c));
      if(played)return c.json({platforms:[forClient(DEFAULT_PROVIDER,played.roleId)]});
     }

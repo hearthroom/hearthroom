@@ -327,3 +327,21 @@ it("matches adult tag names regardless of case or spacing", async () => {
   const c = await seed("clean", { heat: 3, tags: ["SFW"] });
   expect(await eligibleLandingIds(env.DB, [a, b, c].map(String))).toEqual([String(c)]);
 });
+
+it("does not replay the wall after a moderation revision invalidates a cached card",async()=>{
+  const id=String(await seed("new-private",{heat:500}));
+  const read=async()=>{
+    const ctx=createExecutionContext();
+    const bindings={...env,MODERATION_V2_ENABLED:'true'};
+    const response=await worker.fetch(new Request('https://c.test/v1/landing/cards?zone=zh&lang=zh'),bindings,ctx);
+    await waitOnExecutionContext(ctx);
+    expect(response.status).toBe(200);
+    return (await response.json<{items:{id:string}[]}>()).items.map(row=>row.id);
+  };
+  expect(await read()).toContain(id);
+  await env.DB.batch([
+    env.DB.prepare("UPDATE cards SET status='unshared' WHERE id=?").bind(id),
+    env.DB.prepare("UPDATE moderation_clock SET revision=revision+1 WHERE id=1"),
+  ]);
+  expect(await read()).not.toContain(id);
+});

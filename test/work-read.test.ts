@@ -547,6 +547,8 @@ it('uses an unexpired verified guest first page when the moderation read is over
  }});
  const {vars:events,captured}=capturePublicReadEvents();
  clock.mockReturnValue(started+59_000);
+ const denied=await request(url,undefined,{},db,{...vars,MODERATION_V2_ENABLED:'true'});
+ expect(denied.status).toBeGreaterThanOrEqual(500);
  const saved=await request(url,undefined,{},db,{...vars,...events});
  expect(saved.status).toBe(200);
  expect(saved.headers.get('Server-Timing')).toContain('verified-cache;');
@@ -1421,3 +1423,30 @@ it.each(['https://sukisuki.ai/en/play/', 'https://play.sukisuki.ai/'])(
   expect((await request(url, undefined, {headers})).status).toBe(404);
   expect((await request('/v1/cards/'+card)).status).toBe(404);
  });
+
+it('uses verified author access to advertise the private source for playtesting',async()=>{
+ const {source}=await managedFixture();
+ providerFixture('private');
+ identitiesFor({arkolink:{author:11}});
+ vi.spyOn(workPolicyGateway,'owner').mockResolvedValue({managed:true,access:'private'} as any);
+ vi.spyOn(hostGateway,'read').mockResolvedValue(role({roleId:source,authorNumId:11,name:'Saved draft'}));
+ const url='/v1/cards/'+source+'/platforms';
+ const response=await request(url,'author',{},env.DB,{MODERATION_V2_ENABLED:'true'});
+ expect(response.status).toBe(200);
+ expect(await response.json()).toMatchObject({platforms:[{roleId:source,playable:true}]});
+});
+
+it('rechecks first-page visibility even inside the revision memo interval', async()=>{
+ const {source}=await managedFixture();
+ providerFixture('public');
+ const vars={PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS:'300',MODERATION_V2_ENABLED:'true'};
+ const url='https://moderated-board.test/v1/cards?zone=zh&sort=day&offset=0&lang=zh';
+ const {db}=recordD1(env.DB);
+ const read=async()=> (await (await request(url,undefined,{},db,vars)).json<{items:unknown[]}>()).items;
+ expect(await read()).toHaveLength(1);
+ await env.DB.batch([
+  env.DB.prepare("UPDATE cards SET status='unshared' WHERE source_role_id=?").bind(source),
+  env.DB.prepare("UPDATE moderation_clock SET revision=revision+1 WHERE id=1"),
+ ]);
+ expect(await read()).toHaveLength(0);
+});
