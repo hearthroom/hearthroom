@@ -1,8 +1,13 @@
 -- An administrative conversion applies its visibility projection and notice
 -- explicitly, without temporarily restoring the public version.
+-- Resolution is free-form reviewer input. Only the migration sets this field.
+ALTER TABLE moderation_cases ADD COLUMN migration_operation_id TEXT
+ CHECK(migration_operation_id IS NULL OR
+  (length(trim(migration_operation_id))>0 AND action='suspend' AND status='dismissed'));
+
 DROP TRIGGER moderation_dismiss;
 CREATE TRIGGER moderation_dismiss AFTER UPDATE OF status ON moderation_cases WHEN NEW.status='dismissed' AND NEW.action='suspend'
- AND NEW.resolution IS NOT 'moderation.resolution.migrated_private'
+ AND NEW.migration_operation_id IS NULL
 BEGIN
  DELETE FROM moderation_blocked_versions WHERE case_id=NEW.id;
  UPDATE moderation_state SET public_blocked=0 WHERE provider=NEW.provider AND source_role_id=NEW.source_role_id;
@@ -10,7 +15,7 @@ END;
 
 DROP TRIGGER card_moderation_case_notice;
 CREATE TRIGGER card_moderation_case_notice BEFORE UPDATE OF status ON moderation_cases
-WHEN NEW.status IS NOT OLD.status AND NEW.resolution IS NOT 'moderation.resolution.migrated_private' AND (
+WHEN NEW.status IS NOT OLD.status AND NEW.migration_operation_id IS NULL AND (
  (NEW.status='confirmed' AND NEW.action IN ('delist','restore_listing','restore_public'))
  OR (NEW.status='dismissed' AND NEW.action='suspend')
 )
