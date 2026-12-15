@@ -52,7 +52,7 @@ async function startSite() {
   flushEarlyLandingTap();
   document.addEventListener("click", decorateGa4Checkout, true);
   document.addEventListener("auxclick", decorateGa4Checkout, true);
-  const app = createApp(App, { maintenance: maintenance.state }).use(createPinia()).use(i18n).use(router);
+  const app = createApp(App, { maintenance: maintenance.state, maintenanceAtEntry }).use(createPinia()).use(i18n).use(router);
   // 介紹頁訪客版等第一次導航走完再掛載：不然掛載那一刻路由區是空的，伺服器畫好的首屏會先消失一下（其他頁照舊先掛殼）
   if (landingFirst) await router.isReady().catch(() => {});
   app.mount("#app");
@@ -62,6 +62,7 @@ async function startSite() {
 }
 let started = false;
 const maintenance = createMaintenanceMonitor(fetch, !!document.querySelector('meta[name="hearthroom-maintenance-shell"]'));
+let maintenanceAtEntry = maintenance.state.value.enabled;
 const noticeRoot = document.createElement('div');
 noticeRoot.id = 'maintenance-root';
 document.body.append(noticeRoot);
@@ -70,6 +71,7 @@ const initialLocale = maintenanceLocale(location.pathname, location.search, isPl
 void applyLocale(initialLocale).then(async () => {
   createApp(MaintenanceNotice, { monitor: maintenance }).use(i18n).mount(noticeRoot);
   await maintenance.check();
+  maintenanceAtEntry ||= maintenance.state.value.enabled;
   // A failed status request does not block an otherwise healthy site. Once the
   // switch is observed on, failed checks keep the notice closed to interaction.
   if (!maintenance.state.value.enabled) void startSite();

@@ -26,13 +26,14 @@ export const useNotifications = defineStore("notifications", () => {
   const items = ref<CommunityNotice[]>([]);
   const loaded = ref(false);
   const busy = ref(false);
+  const failed = ref(false);
   let generation = 0;
   let sessionVersion = 0;
 
   async function token(): Promise<string | null> {
     return session.me ? await session.accessToken() : null;
   }
-  function reset() { sessionVersion++; generation++; unread.value = 0; items.value = []; loaded.value = false; }
+  function reset() { sessionVersion++; generation++; unread.value = 0; items.value = []; loaded.value = false; failed.value = false; }
 
   async function refresh(locale: string, load = fetchNotificationSummary): Promise<void> {
     const requestGeneration = ++generation;
@@ -46,15 +47,17 @@ export const useNotifications = defineStore("notifications", () => {
   async function load(locale: string): Promise<void> {
     const requestGeneration = generation;
     busy.value = true;
+    failed.value = false;
     try {
       const t = await token();
-      if (!t || requestGeneration !== generation) return;
+      if (requestGeneration !== generation) return;
+      if (!t) throw new Error("Session unavailable");
       const result = await communityRequest<{ items: CommunityNotice[] }>(`/me/community/notifications?lang=${encodeURIComponent(locale)}`, t);
       if (requestGeneration !== generation) return;
       items.value = orderNotices(result.items);
       unread.value = result.items.filter(n => !n.read_at).length;
       loaded.value = true;
-    } catch { /* 清單載不到時浮層顯示空態與重試 */ } finally { busy.value = false; }
+    } catch { if (requestGeneration === generation) failed.value = true; } finally { busy.value = false; }
   }
   // Keep the full message in the open page even if it falls outside the next 50 after reading.
   async function readLetter(notice: CommunityNotice): Promise<void> {
@@ -96,7 +99,7 @@ export const useNotifications = defineStore("notifications", () => {
   }
 
   watch(() => [currentProvider(), session.me?.accountNumId ?? null] as const, () => reset());
-  return { unread, items, loaded, busy, refresh, load, read, readLetter, follow, readAll };
+  return { unread, items, loaded, busy, failed, refresh, load, read, readLetter, follow, readAll };
 });
 
 /** Same-tab navigation off the site; a seam so tests can watch where a notice leads. */

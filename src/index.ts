@@ -72,6 +72,7 @@ import { listReviewDecisions, correctReview, correctionEligibility } from './rev
 import { flipDetail, startFlip, withdrawFlip } from './review-flip';
 import { pickLocale } from './types';
 import { communityMaintenance, NOTIFICATION_RETENTION_MS, purgeExpiredCommunityNotifications } from "./community/service";
+import { announcementRoutes } from "./announcements";
 import { communityRoutes, notificationSummary } from "./community/routes";
 import { dispatchPush, queuePush } from "./community/push";
 import { libraryRoutes } from "./library";
@@ -1982,6 +1983,7 @@ app.post("/v1/blog/posts/:postId/comments", async (c) => {
   return c.json({ commentId: created.commentId, status: created.status }, 201);
 });
 
+app.route("/", announcementRoutes);
 app.route("/", communityRoutes);
 app.route("/", campaignRoutes);
 app.route("/", promoRoutes);

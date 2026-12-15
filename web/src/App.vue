@@ -68,7 +68,7 @@ import { currentLine, headerSignalVisible, openRoutesDialog, routesAvailable, ro
 import { SILENT_LOGIN_ENABLED, trySilentLogin } from "@/lib/silent-login";
 import { safeReturnTo } from "@/lib/login-return";
 
-const props = defineProps<{ maintenance?: MaintenanceMonitor["state"] }>();
+const props = defineProps<{ maintenance?: MaintenanceMonitor["state"]; maintenanceAtEntry?: boolean }>();
 const { lp, locale } = useLocalePath();
 // 頁首與頁尾的品牌名跟著語言走（shared/site-name.ts）：中文介面是綺夢社，其他語言是 Hearthroom。副標只進分頁標題。
 const brandName = computed(() => siteName(String(locale.value)));
@@ -89,6 +89,13 @@ onBeforeUnmount(() => window.removeEventListener("focus", refreshAnalytics));
 const reviewerStore = useReviewer();
 const route = useRoute();
 const router = useRouter();
+// The header can remount on SPA navigation. Entry popups belong to the page load.
+let entryConsumed = !!props.maintenanceAtEntry;
+function claimAnnouncementEntry() {
+  if (entryConsumed) return false;
+  entryConsumed = true;
+  return true;
+}
 watchCheckinNudges(router, (p) => lp(p));
 
 const discordInvite = ref<string|null>(null);
@@ -219,6 +226,7 @@ const idle = (cb: () => void) => (typeof requestIdleCallback === "function" ? re
 // 等第一次導航把介面語言定下來再讀：路由還沒套用網址上的語言時，locale 是預設的繁體，
 // 會先讀一份繁體摘要、馬上又讀一份簡體（卡片頁實測 2026-10-22）
 void router.isReady().then(() => {
+  if (route.meta.bare) entryConsumed = true;
   watch(locale, (l) => { if (!isPlayHost()) idle(() => { void updates.load(l); }); }, { immediate: true });
 });
 // 到了某則說明「去試試」的那一頁，就當作用過它的入口，那裡的「新」收起來
@@ -368,7 +376,7 @@ onMounted(() => document.addEventListener("keydown", onSlash));
         <!-- 介紹頁的訪客：窄頁首也常駐語言選擇器（≤860 只留地球；owner 12/11、ui.md v9.2 §4.1）。已登入的人在帳號選單裡換 -->
         <LocaleSwitch v-if="!compactHeader || (landingShown && !session.me)" />
         <PassEntry v-if="session.me && festiveOn() && !isPlayHost()" />
-        <NotificationBell v-if="session.me" />
+        <NotificationBell :claim-entry="claimAnnouncementEntry" :blocked="!!maintenance?.value.enabled || !!session.restoreError || headerOverlays.size > 0" />
         <AccountMenu v-if="session.me" :compact="compactHeader" />
         <button v-else-if="session.restoreError && !route.meta.auth" type="button" class="btn btn--lg" :disabled="!session.ready" :aria-busy="!session.ready" :title="$t('state.serverBusy')" @click="session.retryRestore()">{{ $t('linked.retry') }}</button>
         <RouterLink v-else-if="session.ready && !session.restoreError" class="btn btn--primary btn--sm" :to="lp(loginPath(route.fullPath))" @click="landingShown && track('landing', { detail: 'login', subject: landingShown })">

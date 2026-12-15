@@ -3,14 +3,14 @@ import { createApp, nextTick, reactive, type App } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { createMemoryHistory, createRouter, RouterView, type Router } from 'vue-router';
 import { i18n, applyLocale } from '../src/lib/i18n';
-const mock = vi.hoisted(() => ({ request: vi.fn(), me: { accountNumId: 1 } as { accountNumId: number } | null }));
+const mock = vi.hoisted(() => ({ request: vi.fn(), ready: false, me: { accountNumId: 1 } as { accountNumId: number } | null }));
 vi.mock('../src/lib/community', async original => ({ ...await original<object>(), communityRequest: mock.request }));
-vi.mock('../src/lib/session', () => ({ useSession: () => ({ get me() { return mock.me; }, accessToken: async () => 'fixture' }) }));
+vi.mock('../src/lib/session', () => ({ useSession: () => ({ get me() { return mock.me; }, ready: mock.ready, accessToken: async () => 'fixture' }) }));
 import NotificationBell from '../src/components/NotificationBell.vue';
-import { leave, noticeDetail, noticeText, useNotifications } from '../src/lib/notifications';
+import { noticeDetail, noticeText, useNotifications } from '../src/lib/notifications';
 import type { CommunityNotice } from '../src/lib/community';
 
-// 頁首鈴鐺：未讀數來自摘要輪詢，打開才載清單；每一則都說得出誰、哪張卡，點了就標已讀並跳過去。
+// 頁首鈴鐺：未讀數來自摘要輪詢，打開才載清單；每一則都說得出誰、哪張卡，點了先標已讀並預覽，再按前往。
 const notice = (over: Partial<CommunityNotice> = {}): CommunityNotice => ({ id: 'n1', kind: 'comment_reply', path: '/cards/12', created_at: 1700000000000, read_at: null, actor: { handle: 'abcdefgh', name: '小雨' }, card: { id: 12, name: '雨夜書店' }, extra: { comment: 'c1' }, ...over });
 let app: App, el: HTMLDivElement, router: Router, items: CommunityNotice[];
 const settle = async () => { await nextTick(); await new Promise(r => setTimeout(r, 0)); };
@@ -18,6 +18,7 @@ beforeEach(async () => {
   vi.clearAllMocks(); mock.me = reactive({ accountNumId: 1 }); await applyLocale('zh-Hant');
   items = [notice(), notice({ id: 'n2', kind: 'followed_work', path: '/cards/13', read_at: 5, actor: { handle: 'author01', name: '月光' }, card: { id: 13, name: '第二張' }, extra: null })];
   mock.request.mockImplementation(async (path: string, _token: string, method = 'GET') => {
+    if (path.startsWith('/announcements')) return { items: [] };
     if (path.includes('/summary')) return { unread: items.filter(n => !n.read_at).length };
     if (path.endsWith('/read-all')) { for (const n of items) n.read_at = n.read_at ?? 1; return { ok: true }; }
     if (path.endsWith('/read')) return { ok: true };
@@ -36,31 +37,37 @@ it('shows the unread count from the summary poll and tells the server the interf
   await useNotifications().refresh('zh-Hant'); await settle();
   expect(el.querySelector('.bell__count')!.textContent).toBe('1');
   expect(mock.request.mock.calls[0][0]).toBe('/me/community/notifications/summary?lang=zh-Hant');
-  expect(el.querySelector('button')!.getAttribute('aria-label')).toBe(i18n.global.t('community.unreadCount', { count: 1 }));
+  expect(el.querySelector('button')!.getAttribute('aria-label')).toBe(i18n.global.t('announcements.label', { count: 1 }));
 });
 it('opens a list that names who did what on which card, marks a picked notice read and leaves through its link', async () => {
   await useNotifications().refresh('zh-Hant');
   el.querySelector<HTMLButtonElement>('.bell__btn')!.click(); await settle();
-  const links = [...el.querySelectorAll<HTMLAnchorElement>('.bell__item')];
+  const links = [...document.querySelectorAll<HTMLButtonElement>('.bell__item')];
   expect(links.map(a => a.textContent!.trim())).toEqual([expect.stringContaining('小雨 回覆了你在「雨夜書店」的留言'), expect.stringContaining('月光 發佈或更新了「第二張」')]);
   expect(links[0].classList.contains('bell__item--unread')).toBe(true);
   expect(links[1].classList.contains('bell__item--unread')).toBe(false);
-  expect(el.querySelector<HTMLAnchorElement>('.bell__all')!.getAttribute('href')).toBe('/me/notifications');
+  expect(document.querySelector<HTMLAnchorElement>('.bell__all')!.getAttribute('href')).toBe('/me/notifications');
   links[0].click(); await settle();
+  expect(router.currentRoute.value.path).toBe('/');
+  expect(document.querySelector('.bell__detail')?.textContent).toContain('雨夜書店');
+  expect(document.querySelector('.bell__detail .bell__meta small')?.textContent).toBe(
+    new Date(items[0].created_at).toLocaleString('zh-Hant', { dateStyle: 'medium', timeStyle: 'short' })
+  );
+  document.querySelector<HTMLAnchorElement>('.bell__cta')!.click(); await settle();
   expect(router.currentRoute.value.path).toBe('/cards/12');
   expect(mock.request).toHaveBeenCalledWith('/me/community/notifications/read', 'fixture', 'POST', { id: 'n1' });
-  expect(el.querySelector('.bell__panel')).toBeNull();
+  expect(document.querySelector('.bell__panel')).toBeNull();
   expect(el.querySelector('.bell__count')).toBeNull();
 });
 it('clears everything with one action and explains an empty list', async () => {
   await useNotifications().refresh('zh-Hant');
   el.querySelector<HTMLButtonElement>('.bell__btn')!.click(); await settle();
-  [...el.querySelectorAll('button')].find(b => b.textContent!.trim() === i18n.global.t('notifications.readAll'))!.click(); await settle();
+  [...document.querySelectorAll('button')].find(b => b.textContent!.trim() === i18n.global.t('notifications.readAll'))!.click(); await settle();
   expect(mock.request).toHaveBeenCalledWith('/me/community/notifications/read-all', 'fixture', 'POST');
   expect(el.querySelector('.bell__count')).toBeNull();
-  expect(el.querySelectorAll('.bell__item--unread')).toHaveLength(0);
+  expect(document.querySelectorAll('.bell__item--unread')).toHaveLength(0);
   items = []; useNotifications().items = []; await settle();
-  expect(el.textContent).toContain(i18n.global.t('notifications.empty'));
+  expect(document.body.textContent).toContain(i18n.global.t('notifications.empty'));
 });
 it('writes each notice in the reader language and falls back to the plain label without detail', async () => {
   await applyLocale('en');
@@ -111,29 +118,27 @@ it('words Arkolink account notices with the email deadline in every language', a
   expect(noticeText(result('revoked'))).toBe('이의 신청 결과: 조치 취소');
 });
 it('pins an unread Arkolink notice on top, links it off-site and marks it read before leaving', async () => {
-  const to = vi.spyOn(leave, 'to').mockImplementation(() => {});
   items.push(platform());
   el.querySelector<HTMLButtonElement>('.bell__btn')!.click(); await settle();
-  const links = [...el.querySelectorAll<HTMLAnchorElement>('.bell__item')];
-  expect(links[0].getAttribute('href')).toBe(APPEAL);
-  expect(links[0].getAttribute('rel')).toBe('noopener');
-  expect(links[0].getAttribute('target')).toBeNull();
+  const links = [...document.querySelectorAll<HTMLButtonElement>('.bell__item')];
   expect(links[0].classList.contains('bell__item--pinned')).toBe(true);
-  expect(links[0].querySelector('.bell__text svg[aria-hidden="true"]')).not.toBeNull();
-  expect(links[0].querySelector('.bell__cta')!.textContent).toBe('查看處置');
   expect(links[0].textContent).toContain('2026-11-29 23:59（台北時間）');
   expect(links.slice(1).some(a => a.classList.contains('bell__item--pinned'))).toBe(false);
-  links[0].dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })); await settle();
+  links[0].click(); await settle();
+  const cta = document.querySelector<HTMLAnchorElement>('.bell__cta')!;
+  expect(cta.getAttribute('href')).toBe(APPEAL);
+  expect(cta.rel).toContain('noopener');
+  expect(cta.target).toBe('_blank');
+  expect(cta.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
+  expect(cta.textContent).toContain('前往申訴');
   expect(mock.request).toHaveBeenCalledWith('/me/community/notifications/read', 'fixture', 'POST', { id: 'p1' });
-  expect(to).toHaveBeenCalledWith(APPEAL);
   expect(router.currentRoute.value.path).toBe('/');
-  to.mockRestore();
 });
 it('treats a read Arkolink notice like any other, by time and without the stripe', async () => {
   items.push(platform({ read_at: 9 }));
   el.querySelector<HTMLButtonElement>('.bell__btn')!.click(); await settle();
-  const links = [...el.querySelectorAll<HTMLAnchorElement>('.bell__item')];
-  expect(links.map(a => a.getAttribute('href'))).toEqual(['/cards/12', '/cards/13', APPEAL]);
+  const links = [...document.querySelectorAll<HTMLButtonElement>('.bell__item')];
+  expect(links.map(a => a.dataset.key)).toEqual(['n1','n2','p1']);
   expect(links[2].classList.contains('bell__item--pinned')).toBe(false);
 });
 it('formats card comment digest notifications across all five languages and navigates to #comments', async () => {
@@ -167,21 +172,41 @@ it('names the reject reasons for a coded rejection and keeps the note wording fo
   expect(noticeText(coded({ kind: 'first', reasons: ['opening.too_short', 'character.setting_thin'] }))).toBe('“雨夜書店” did not pass review this time: Opening too short, Not enough detail');
 });
 
-it('pins only the unread author notice and leads to its full in-site text before marking it read', async () => {
+it('keeps addressed author notices pinned through preview and renders the complete localized letter', async () => {
   const copy = Object.fromEntries(['zh-Hant','zh-Hans','en','ja','ko'].map(lang=>[lang,{title:'Title '+lang,body:'Body '+lang}]));
-  const letter = notice({id:'letter',kind:'author_compensation',path:'/me/notifications',created_at:1,extra:{copy},actor:null,card:null});
-  items.push(letter);
-  el.querySelector<HTMLButtonElement>('.bell__btn')!.click(); await settle();
-  const link = el.querySelector<HTMLAnchorElement>('.bell__item')!;
-  expect(link.classList.contains('bell__item--pinned')).toBe(true);
-  expect(link.getAttribute('href')).toBe('/me/notifications#notice-letter');
+  items.push(notice({id:'letter',kind:'author_compensation',path:'/me/notifications',created_at:1,extra:{copy},actor:null,card:null}));
   for (const lang of ['zh-Hant','zh-Hans','en','ja','ko'] as const) {
     await applyLocale(lang); await settle();
-    expect(link.textContent).toContain('Title '+lang);
-    expect(link.textContent).toContain('Body '+lang);
+    el.querySelector<HTMLButtonElement>('.bell__btn')!.click(); await settle();
+    const first = document.querySelector<HTMLButtonElement>('.bell__item')!;
+    expect(first.classList.contains('bell__item--pinned')).toBe(true);
+    expect(first.textContent).toContain('Title '+lang);
+    expect(document.querySelector('.bell__detail')?.textContent).toContain('Body '+lang);
+    expect(document.querySelector('.bell__cta')?.getAttribute('href')).toContain('/me/notifications#notice-letter');
+    if (lang !== 'ko') document.querySelector<HTMLButtonElement>('.bell__close')!.click();
+    await settle();
   }
-  link.click(); await settle();
+  await new Promise(r=>setTimeout(r,1050));
   expect(mock.request.mock.calls.some(([path])=>path.endsWith('/read'))).toBe(false);
+  const row = document.querySelector<HTMLButtonElement>('[data-key="letter"]')!;
+  let finish!: () => void;
+  mock.request.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  row.click(); await settle();
+  expect(row.classList.contains('bell__item--pinned')).toBe(true);
+  finish(); await settle();
+  expect(row.classList.contains('bell__item--pinned')).toBe(false);
+  expect(document.querySelector('.bell__item')?.getAttribute('data-key')).toBe('n1');
+});
+
+it('keeps an addressed letter unread and pinned when its read request fails', async () => {
+  items = [notice({id:'letter',kind:'author_compensation',path:'/me/notifications',actor:null,card:null,
+    extra:{copy:{'zh-Hant':{title:'信件',body:'內文'}}}})];
+  el.querySelector<HTMLButtonElement>('.bell__btn')!.click(); await settle();
+  mock.request.mockRejectedValueOnce(new Error('offline'));
+  document.querySelector<HTMLButtonElement>('[data-key="letter"]')!.click(); await settle();
+  expect(useNotifications().unread).toBe(1);
+  expect(document.querySelector('.bell__item--pinned')).not.toBeNull();
+  expect(document.querySelector('.bell__state[role=alert]')).not.toBeNull();
 });
 
 it('applies a successful read to the current list after a concurrent bell reload but not another session', async () => {
@@ -198,5 +223,101 @@ it('applies a successful read to the current list after a concurrent bell reload
     finish(); await pending;
     expect(store.unread).toBe(reset ? 1 : 0);
     expect(store.items[0].read_at === null).toBe(reset);
+  }
+});
+
+it('waits one second and cancels auto-read on tab change', async () => {
+  el.querySelector<HTMLButtonElement>('.bell__btn')!.click(); await settle();
+  expect(document.querySelector('.bell__detail')?.textContent).toContain('雨夜書店');
+  expect(useNotifications().items[0].read_at).toBeNull();
+  document.querySelector<HTMLButtonElement>('[data-tab="news"]')!.click(); await settle();
+  await new Promise(r=>setTimeout(r,1050));
+  expect(useNotifications().items[0].read_at).toBeNull();
+  document.querySelector<HTMLButtonElement>('[data-tab="personal"]')!.click(); await settle();
+  await new Promise(r=>setTimeout(r,1050));
+  expect(useNotifications().items[0].read_at).toBeTruthy();
+});
+it('shows guests two tabs, keeps read marks local and scoped to the active category',async()=>{
+  mock.me=null;
+  const announcements=['news','models'].map(category=>({category,id:category,startsAt:Date.now(),endsAt:null,title:category,summary:'News',body:[{type:'paragraph',text:'Message'}],unread:true}));
+  mock.request.mockImplementation(async()=>({items:structuredClone(announcements)}));
+  el.querySelector<HTMLButtonElement>('.bell__btn')!.click(); await settle();
+  expect(document.querySelectorAll('[role=tab]')).toHaveLength(2);
+  expect(document.querySelector('.bell__detail .bell__cta')).toBeNull();
+  expect(document.querySelector('.targeted')).toBeNull();
+  expect(el.querySelector('.bell__count')?.textContent).toBe('2');
+  document.querySelector<HTMLButtonElement>('.bell__action')!.click(); await settle();
+  expect(el.querySelector('.bell__count')?.textContent).toBe('1');
+  expect(mock.request.mock.calls.some(([path])=>path.startsWith('/me/'))).toBe(false);
+  expect(localStorage.getItem('hearthroom.announcementReads')).toContain('news');
+  localStorage.removeItem('hearthroom.announcementReads');
+});
+it('keeps the old list on failure and retries without consuming unread items',async()=>{
+  const show=async()=>{el.querySelector<HTMLButtonElement>('.bell__btn')!.click(); await settle();};
+  await show();
+  document.querySelector<HTMLButtonElement>('.bell__close')!.click();await settle();
+  mock.request.mockRejectedValueOnce(new Error("offline")).mockRejectedValueOnce(new Error("offline"));
+  await show();
+  expect(document.querySelector('.bell__state[role=alert]')).not.toBeNull();
+  expect(document.querySelectorAll('.bell__item')).toHaveLength(2);
+  expect(useNotifications().items[0].read_at).toBeNull();
+  document.querySelector<HTMLButtonElement>('.bell__item')!.click();await settle();
+  expect(useNotifications().items[0].read_at).toBeNull();
+  document.querySelector<HTMLButtonElement>('.bell__state button')!.click();await settle();
+  expect(document.querySelector('.bell__state[role=alert]')).toBeNull();
+  expect(document.querySelector('.bell__detail')?.textContent).toContain('雨夜書店');
+});
+it('renders twenty at first and exposes the original update log beyond page one',async()=>{
+  items=Array.from({length:21},(_,i)=>notice({id:'log'+i,kind:'followed_work',extra:{event:'update',note:'Full update'}}));
+  el.querySelector<HTMLButtonElement>('.bell__btn')!.click(); await settle();
+  expect(document.querySelectorAll('.bell__item')).toHaveLength(20);
+  document.querySelector<HTMLButtonElement>('.bell__list .btn')!.click();await settle();
+  expect(document.querySelectorAll('.bell__item')).toHaveLength(21);
+  document.querySelector<HTMLButtonElement>('[data-key="log20"]')!.click();await settle();
+  expect(document.querySelector('.bell__log')?.getAttribute('href')).toBe('/me/notifications#notice-log20');
+  expect(mock.request).toHaveBeenCalledWith('/me/community/notifications/read','fixture','POST',{id:'log20'});
+});
+it('respects a tab chosen while loading and traps global shortcuts',async()=>{
+  let finish!:()=>void;
+  const pending = new Promise<void>(resolve=>finish=resolve);
+  mock.request.mockImplementationOnce(async()=>{await pending;return {items:[]};});
+  el.querySelector<HTMLButtonElement>('.bell__btn')!.click(); await nextTick();
+  const models=document.querySelector<HTMLButtonElement>('[data-tab=models]')!;
+  models.click();finish(); await settle();
+  expect(models.getAttribute('aria-selected')).toBe('true');
+  const global=vi.fn();document.addEventListener('keydown',global);
+  models.dispatchEvent(new KeyboardEvent('keydown',{key:'/',bubbles:true}));
+  document.removeEventListener('keydown',global);expect(global).not.toHaveBeenCalled();
+});
+
+it.each([true, false])('honors the page entry decision and restores focus after a popup (eligible %s)', async (eligible) => {
+  app.unmount();
+  mock.ready = true;
+  mock.me = null;
+  const previous = document.createElement('button');
+  document.body.append(previous);
+  previous.focus();
+  localStorage.setItem('hearthroom.pwa.days', '["2020-01-01"]');
+  const item = { category: 'news', id: 'entry', popup: true, startsAt: Date.now(), unread: true, title: 'News', body: [] };
+  mock.request.mockImplementation(async () => ({ items: [{ ...item }] }));
+  try {
+    app = createApp(NotificationBell, { claimEntry: () => eligible }).use(router).use(i18n).use(createPinia());
+    app.mount(el);
+    await settle();
+    expect(!!document.querySelector('.bell__panel.is-popup')).toBe(eligible);
+    if (eligible) {
+      const close = document.querySelector<HTMLButtonElement>('.bell__close')!;
+      expect(document.activeElement).toBe(close);
+      close.click();
+      await settle();
+      expect(document.activeElement).toBe(previous);
+    } else {
+      expect(el.querySelector('.bell__count')?.textContent).toBe('1');
+    }
+  } finally {
+    mock.ready = false;
+    previous.remove();
+    localStorage.removeItem('hearthroom.pwa.days');
+    localStorage.removeItem('hearthroom.announcementReads');
   }
 });

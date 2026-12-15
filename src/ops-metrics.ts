@@ -33,6 +33,10 @@ const METRICS = {
     help: "Visibility-verified public discovery cache lookups and shared fills.",
     label: "operation", operations: ["tags", "fandoms", "suggest"], outcomes: ["hit", "miss", "coalesced"],
   },
+  announcement: {
+    name: "hearthroom_announcement_requests_total", help: "Announcement delivery and read-state requests.",
+    label: "operation", operations: ["summary", "list", "read"], outcomes: ["success", "denied", "error"],
+  },
   site_notice: {
     name: "hearthroom_site_notice_requests_total",
     help: "Public site notice refresh results and degraded responses.",
