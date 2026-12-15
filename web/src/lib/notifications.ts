@@ -129,6 +129,17 @@ function letterCopy(n: CommunityNotice) {
 export function orderNotices(list: CommunityNotice[]): CommunityNotice[] {
   return [...list].sort(compareNotices);
 }
+// Older reviewer deletions used "suspend" with the card number and restore deadline.
+function deletionReceipt(extra: CommunityNotice["extra"]) {
+  const { action, cardNumber, restoreUntil } = extra ?? {};
+  if ((action === "suspend" || action === "deleted") &&
+      typeof cardNumber === "number" && Number.isSafeInteger(cardNumber) &&
+      typeof restoreUntil === "number" && Number.isFinite(new Date(restoreUntil).getTime())) {
+    return { cardNumber, restoreUntil };
+  }
+  return null;
+}
+
 /** The line under the title and the call to action, for notices that have them. */
 export function noticeDetail(n: CommunityNotice): { body: string; cta: string } | null {
   const t = i18n.global.t;
@@ -139,10 +150,9 @@ export function noticeDetail(n: CommunityNotice): { body: string; cta: string } 
     const raw = typeof n.extra?.reason === "string" ? n.extra.reason.trim() : "";
     const reason = action === "provider_takedown" && (PROVIDER_TAKEDOWN_REASONS as readonly string[]).includes(raw)
       ? t(`cardModeration.providerReason.${raw}`) : raw;
-    const cardNumber = n.extra?.cardNumber;
-    const restoreUntil = n.extra?.restoreUntil;
-    if ((action === "suspend" || action === "deleted") && typeof cardNumber === "number" && Number.isSafeInteger(cardNumber) &&
-        typeof restoreUntil === "number" && Number.isFinite(new Date(restoreUntil).getTime())) {
+    const deletion = deletionReceipt(n.extra);
+    if (deletion) {
+      const { cardNumber, restoreUntil } = deletion;
       const deadline = new Intl.DateTimeFormat(String(i18n.global.locale.value), {
         dateStyle: "medium", timeStyle: "short", ...(action === "deleted" ? { timeZone: "UTC" } : {}),
       }).format(restoreUntil);
@@ -203,7 +213,7 @@ export function noticeText(n: CommunityNotice): string {
       : t('community.noticeText.cover_tag_rule_many', { count });
   }
   if (n.kind === "card_moderation") {
-    const action = n.extra?.action;
+    const action = deletionReceipt(n.extra) ? "deleted" : n.extra?.action;
     const names = extra.names as Record<string,string> | undefined;
     const name = names && reportCardName(names,locale);
     return name && isCardModerationAction(action)

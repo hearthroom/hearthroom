@@ -467,3 +467,20 @@ it('distinguishes migrated suspensions from dismissals in the legacy history gri
  expect(dialog.textContent).toContain(i18n.global.t('moderation.modal.closedOutcome',{status:migrated}));
  expect(dialog.textContent).not.toContain(dismissed);
 });
+
+it('localizes the legacy automatic resolution without rewriting reviewer explanations', async () => {
+ const automatic = 'Superseded by urgent suspension';
+ mock.request.mockResolvedValue({items:[automatic, 'Note: ' + automatic].map((resolution,i)=>({
+   id:'old'+i,title:'Closed',createdAt:1,action:'delist',status:'dismissed',resolution,votes:[],
+ })),hasNext:false});
+ await router.push('/review/history');
+ await vi.waitFor(()=>expect(document.querySelector('[data-case="old0"]')).toBeTruthy());
+ document.querySelector<HTMLButtonElement>('[data-case="old0"]')!.click();
+ await nextTick();
+ expect(document.querySelector('.work-detail')?.textContent).toContain('作品已下架，原提案已結案。');
+ await router.push('/review/cases');
+ await vi.waitFor(()=>expect(document.querySelector('[data-case="old1"]')).toBeTruthy());
+ document.querySelector<HTMLButtonElement>('[data-case="old1"]')!.click();
+ await nextTick();
+ expect(document.querySelector('.work-detail')?.textContent).toContain('Note: ' + automatic);
+});

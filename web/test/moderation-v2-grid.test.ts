@@ -73,13 +73,13 @@ it.each([[true,false],[true,true],[false,false],[false,true]])("explains re-revi
     const action=i18n.global.t("moderationV2.make_private");
     const body=document.querySelector(".work-detail")!.textContent;
     expect(body).toContain(v2?action:i18n.global.t(legacy));
-    if(v2)expect(body).not.toContain(i18n.global.t("moderation.action.suspend"));
+    if(v2)expect(body).not.toContain(i18n.global.t(legacy));
     const input=document.querySelector<HTMLTextAreaElement>("#card-reason")!;
     input.value="Fixture";input.dispatchEvent(new Event("input"));await nextTick();
     document.querySelector<HTMLButtonElement>(".work-submit")!.click();
     const message=confirmState.current?.message;
     expect(message).toContain(v2?action:i18n.global.t(frozenOnly?legacy:"moderation.effect.reopen"));
-    if(v2)expect(message).not.toContain(i18n.global.t("moderation.action.suspend"));
+    if(v2)expect(message).not.toContain(i18n.global.t(legacy));
   } finally { settleConfirm(false);app.unmount(); }
 });
 
@@ -103,6 +103,9 @@ it("shows the migration label only for explicitly migrated cases in work history
       const key="cardModeration.action.migrated_private";
       expect(i18n.global.te(key,locale)).toBe(true);
       const [migrated,ordinary,invalid]=rows();
+      expect(i18n.global.t(key)).toBe(i18n.global.t("cardModeration.action.made_private"));
+      expect(document.querySelector(".work-timeline strong")?.textContent).toBe(i18n.global.t(key));
+      expect(migrated?.split(i18n.global.t(key))).toHaveLength(2);
       expect(migrated).toContain(i18n.global.t(key));
       expect(migrated).not.toContain(i18n.global.t("moderation.status.dismissed"));
       for(const text of [ordinary,invalid])expect(text).toContain(i18n.global.t("moderation.status.dismissed"));

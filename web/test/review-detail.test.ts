@@ -1239,7 +1239,7 @@ it.each([true,false,null])("does not suggest a retired suspension in a public re
  if(v2===false)await vi.waitFor(()=>expect(hint()).toContain(t('review.reopen.frozenDecide')));
  else{
   if(v2)await vi.waitFor(()=>expect(hint()).toContain(t('moderationV2.make_private')));
-  expect(hint()).not.toContain(t('moderation.action.suspend'));
+  expect(hint()).not.toContain('暫停公開');
  }
  expect(radio('reject')).toBeNull();
 });

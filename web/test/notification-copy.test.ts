@@ -105,11 +105,18 @@ it.each(locales)('shows reviewer deletion reason, public card number and restore
   await applyLocale(locale);
   const restoreUntil = Date.UTC(2027, 0, 14, 8, 30);
   const reason = 'Synthetic review reason';
-  const story = { ...notice('card_moderation'), extra: { action: 'suspend', reason, cardNumber: 100123, restoreUntil } };
+  const story = { ...notice('card_moderation'), extra: { action: 'suspend', names: { en: 'Fixture' }, reason, cardNumber: 100123, restoreUntil } };
+  expect(noticeText(story)).toContain(i18n.global.t('cardModeration.action.deleted'));
+  for (const partial of [{restoreUntil: undefined}, {cardNumber: null}, {restoreUntil: 1e20}]) {
+    const ordinary = {...story, extra: {...story.extra, ...partial}};
+    expect(noticeText(ordinary)).toContain(i18n.global.t('cardModeration.action.made_private'));
+    expect(noticeDetail(ordinary)?.cta).toBe(i18n.global.t('cardModeration.view'));
+  }
   const deadline = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(restoreUntil);
   expect(i18n.global.te('cardModeration.reviewerDeleteDetail', locale)).toBe(true);
   expect(noticeDetail(story)).toEqual({ body: expect.stringContaining(deadline), cta: '' });
   expect(noticeDetail(story)!.body).toContain('100123');
+  expect(noticeDetail(story)!.body).toMatch(/30 ?(?:天|days|日|일)/);
   expect(noticeDetail(story)!.body).toContain(reason);
 });
 
@@ -121,4 +128,24 @@ it.each(locales)('distinguishes private and deleted notices and shows deletion e
  expect(noticeDetail(deleted)).toEqual({body:expect.stringContaining('Public reason'),cta:''});
  expect(noticeDetail(deleted)?.body).toContain('UTC');
  expect(noticeDetail(story('restored_private'))?.body).toBeTruthy();
+});
+
+it.each([
+  ['zh-Hant', '移出榜單', '不在榜單', '不在介紹頁顯示'],
+  ['zh-Hans', '移出榜单', '不在榜单', '不在介绍页显示'],
+  ['en', 'Removed from rankings', 'Not in rankings', 'Hidden from the landing page'],
+  ['ja', 'ランキングから除外', 'ランキング対象外', '紹介ページに表示しない'],
+  ['ko', '랭킹에서 제외', '랭킹 대상 아님', '소개 페이지에 표시 안 함'],
+] as const)('distinguishes ranking, landing page and public access in %s', async (locale, removed, unlisted, hidden) => {
+  await applyLocale(locale);
+  const t = i18n.global.t;
+  const title = (action: string) => noticeText({...notice('card_moderation'),extra:{action,names:{en:'Fixture'}}});
+  expect(title('delist')).toContain(removed);
+  for (const action of ['suspend', 'migrated_private']) expect(title(action)).toContain(t('cardModeration.action.made_private'));
+  for (const key of ['moderation.grid.chipSuspended', 'moderation.blocked', 'visibility.badge.suspended'])
+    expect(t(key)).toBe(t('visibility.badge.madePrivate'));
+  for (const key of ['moderation.grid.chipDelisted', 'review.author.unlisted', 'visibility.badge.delisted'])
+    expect(t(key)).toBe(unlisted);
+  expect(t('moderation.landingChip')).toBe(hidden);
+  expect(t('moderationV2.deleteEffect')).toContain('30');
 });

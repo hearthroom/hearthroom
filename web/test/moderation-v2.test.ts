@@ -86,7 +86,7 @@ it("loads the actual staff labels and placeholders in all five locales", async()
       const guide=i18n.global.t("moderationV2.delistGuide",{action,works});
       expect(guide).toContain(action);
       expect(guide).toContain(works);
-      expect(guide).not.toContain(i18n.global.t("moderation.action.suspend"));
+      expect(guide).not.toMatch(/暫停公開|暂停公开|Suspend public access|公開を一時停止|공개 접근 일시 중지/i);
       expect(i18n.global.t("moderationV2.byPrivate",{name:"Fixture"})).toContain("Fixture");
     }
   } finally { await applyLocale("zh-Hant"); }
