@@ -1220,8 +1220,8 @@ async function checkedCardAccess(c:Context<{Bindings:Env;Variables:{ev:Pending}}
 }
 
 
-async function ownCardView(c:Context<{Bindings:Env;Variables:{ev:Pending}}>,id:string,row:Awaited<ReturnType<typeof getCard>>){
- const own=await readOwnCardView(c.env,id,row,lang(c),bearerOf(c),providerOf(c));
+async function ownCardView(c:Context<{Bindings:Env;Variables:{ev:Pending}}>,id:string,row:Awaited<ReturnType<typeof getCard>>,entry?:'author-reference'){
+ const own=await readOwnCardView(c.env,id,row,lang(c),bearerOf(c),providerOf(c),entry);
  if(own)await assertRegionCard(c,row??own);
  return own;
 }
@@ -1232,7 +1232,7 @@ app.get('/v1/me/cards/:id/author-reference', async c => {
   const entry = await cardEntry(c.env, c.req.param('id'), providerOf(c));
   const row = entry.blocked ? entry.row : entry.link.row;
   const source = entry.blocked ? entry.row.source_role_id : entry.link.source?.roleId;
-  const own = await ownCardView(c, source ?? c.req.param('id'), row);
+  const own = await ownCardView(c, source ?? c.req.param('id'), row, 'author-reference');
   if (!own) throw new HttpError(404, 'card not found');
   c.header('Cache-Control', 'private, no-store');
   c.header('X-Robots-Tag', 'noindex, nofollow');

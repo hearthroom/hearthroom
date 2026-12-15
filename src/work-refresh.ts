@@ -1,7 +1,7 @@
 import {bumpOp} from './ops-metrics';
 import {type Env,HttpError} from './types';
 import {policyOperationId,workPolicyGateway,type ManagedWork} from './work-policy';
-import {readCurrentWorkPolicies,WORK_READ_BUDGET} from './work-read';
+import {type CurrentWorkRead,readCurrentWorkPolicies,WORK_READ_BUDGET} from './work-read';
 import { DEFAULT_PROVIDER } from './providers';
 import { NOT_REVIEWER_DELETED } from './reviewer-card-visibility';
 
@@ -56,6 +56,27 @@ async function retireSubmissionBind(env:Env,p:RefreshRow,version:string):Promise
  if(!retired.meta.changes||!removed.meta.changes)throw new HttpError(409,'visibility_operation_conflict');
  await bumpOp(env.DB,'publication_recovery','cancel','complete');
 }
+// A source save advances the issuer epoch without making the suspended target
+// readable. Only catch up the counter, never replay publication or retire reviews.
+export async function refreshSuspendedEpoch(db:D1Database,p:ManagedWork,r:CurrentWorkRead){
+ if(p.provider!==DEFAULT_PROVIDER||p.epoch<1||p.sync_state!=='complete'||p.sync_operation_id!==null
+  ||p.access!=='public'||p.restriction!=='suspended'||!p.approved_role_id
+  ||p.moderation_revision!==p.confirmed_moderation_revision
+  ||!r.managed||r.workId!==p.work_id||r.sourceRoleId!==p.source_role_id||r.epoch<=p.epoch
+  ||r.access!==p.access||r.restriction!==p.restriction||r.targetReadable||r.listed
+  ||r.targetRoleId!==p.approved_role_id||r.shareRoleId!==p.approved_role_id||r.approvedRoleId!==p.approved_role_id)return false;
+ const result=await db.prepare(`UPDATE managed_work_access SET epoch=?
+  WHERE work_id=? AND provider=? AND source_role_id=? AND epoch=? AND approved_role_id=?
+   AND access='public' AND restriction='suspended' AND sync_state='complete' AND sync_operation_id IS NULL
+   AND moderation_revision=? AND confirmed_moderation_revision=moderation_revision
+   AND EXISTS(SELECT 1 FROM cards c WHERE c.provider=managed_work_access.provider
+    AND c.source_role_id=managed_work_access.source_role_id AND c.public_blocked=1 AND c.provider_public_blocked=0
+    AND c.approved_version_id IS NOT NULL AND c.approved_hosted_role_id=managed_work_access.approved_role_id
+    AND ${NOT_REVIEWER_DELETED('c.id')})`)
+  .bind(r.epoch,p.work_id,p.provider,p.source_role_id,p.epoch,p.approved_role_id,p.moderation_revision).run();
+ return result.meta.changes===1;
+}
+
 // Refresh current facts, never replay a command or infer authority from a receipt.
 // An established policy fence clears only after PG advanced past its CAS.
 // A refused or unsent first bind has no established policy to project.
@@ -103,6 +124,10 @@ export async function refreshWorkAccess(env:Env,limit:number,alreadyChecked:stri
      AND NOT EXISTS(SELECT 1 FROM author_visibility_operations a WHERE a.work_id=managed_work_access.work_id AND a.state='pending')`)
      .bind(p.work_id,p.sync_operation_id,p.moderation_revision,p.confirmed_moderation_revision,p.card_approved_role).run();
     if(!removed.meta.changes)throw new HttpError(409,'visibility_operation_conflict');
+    complete++;await bumpOp(env.DB,'work_access','reconcile','success');continue;
+   }
+   if(onlyWorkIds&&p.access==='public'&&p.restriction==='suspended'&&r.access==='public'&&r.restriction==='suspended'){
+    if(!await refreshSuspendedEpoch(env.DB,p,r))throw new HttpError(503,'visibility_sync_pending');
     complete++;await bumpOp(env.DB,'work_access','reconcile','success');continue;
    }
    const restrictionRank={none:0,delisted:1,suspended:2};

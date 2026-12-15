@@ -1144,7 +1144,7 @@ it('serves neutral HTML for suspended detail and source play without exposing me
 it('denies suspended author access on conflicting policy, missing source, hiding or permanent removal',async()=>{
  const {current,reference,detail,card,source}=await suspendedFixture();
  const denied=async()=>{for(const path of [reference,detail,detail+'/platforms'])expect((await request(path)).status).toBe(404)};
- current.epoch++;await denied();current.epoch--;
+ current.epoch--;await denied();current.epoch++;
  current.providerRestriction='takedown';await denied();current.providerRestriction='none';
  await env.DB.prepare('UPDATE cards SET provider_public_blocked=1').run();await denied();
  await env.DB.prepare('UPDATE cards SET provider_public_blocked=0').run();
@@ -1189,4 +1189,58 @@ it.each(['source','migrated'])('resumes the suspended author’s G-rated %s save
  expect(await (await pointer()).json()).toMatchObject({canResumeExact:false});
  await add(crypto.randomUUID());
  expect((await pointer()).status).toBe(404);
+});
+
+it('reopens the saved suspended source by number before a visibility read or scheduled refresh',async()=>{
+ const {current,reference,detail,source,card,work,behavior}=await suspendedFixture();
+ const visibility='/v1/me/cards/'+card.id+'/visibility';
+ expect((await request(reference)).status).toBe(200);
+ expect((await request('/v1/cards/'+source+'/edit','owner',{})).status).toBe(200);
+ // Provider content triggers advance the epoch even without a visibility command.
+ current.epoch+=3;current.revisionState='changed';current.policyRevision='new-source-policy-revision';
+ current.restorable=false;current.restoreReason='restricted';
+ vi.mocked(hostGateway.read).mockResolvedValue(role({roleId:source,authorNumId:11,name:'Saved source'}));
+ expect((await request(reference,'reader')).status).toBe(404);
+ for(const path of [detail,detail+'/platforms'])expect((await request(path)).status).toBe(404);
+ expect((await request(reference)).status).toBe(200);
+ expect(await (await request(detail)).json()).toMatchObject({name:'Saved source',listed:false,canInteract:false});
+ expect(await (await request(visibility)).json()).toMatchObject({workVisibility:{restriction:'suspended',effectiveAccess:'denied',syncState:'complete'}});
+ expect(await env.DB.prepare('SELECT epoch,access,restriction FROM managed_work_access WHERE work_id=?').bind(work).first())
+  .toEqual({epoch:5,access:'public',restriction:'suspended'});
+ expect(behavior.commands).toBe(0);
+ for(const path of [detail,reference,detail+'/platforms'])expect((await request(path,'reader')).status).toBe(404);
+});
+
+it('converges the suspended visibility notice when the editor checks it first',async()=>{
+ const {current,card,reference}=await suspendedFixture();
+ current.epoch++;current.revisionState='changed';
+ expect(await (await request('/v1/me/cards/'+card.id+'/visibility')).json()).toMatchObject({
+  workVisibility:{restriction:'suspended',syncState:'complete',effectiveAccess:'denied'}});
+ expect((await request(reference)).status).toBe(200);
+});
+
+it.each(['approval','access','readable','listed','lag','command','moderation','takedown','owner-change'] as const)(
+ 'keeps a newer suspended draft fenced on %s conflict',async mode=>{
+ const {current,reference,work,network}=await suspendedFixture();
+ current.epoch++;
+ if(mode==='approval')current.approvedRoleId=crypto.randomUUID();
+ if(mode==='access')current.access='unlisted';
+ if(mode==='takedown')current.providerRestriction='takedown';
+ const original=network.getMockImplementation()!;
+ network.mockImplementation(async(input,init)=>{
+  const response=await original(input,init);
+  if(!String(input).endsWith('/work-access/batch'))return response;
+  const {items}=await response.json() as {items:Record<string,unknown>[]};
+  if(mode==='readable')items[0].targetReadable=true;
+  if(mode==='listed')items[0].listed=true;
+  if(mode==='lag')items[0].epoch=2;
+  if(mode==='command')await env.DB.prepare("UPDATE managed_work_access SET sync_state='changing',sync_operation_id='new-command'").run();
+  if(mode==='moderation')await env.DB.prepare("UPDATE managed_work_access SET moderation_revision=moderation_revision+1").run();
+  if(mode==='owner-change')current.providerRestriction='takedown';
+  return Response.json({items});
+ });
+ expect((await request(reference)).status).toBe(404);
+ expect(hostGateway.read).not.toHaveBeenCalled();
+ const state=await env.DB.prepare('SELECT epoch,sync_state,sync_operation_id FROM managed_work_access WHERE work_id=?').bind(work).first();
+ expect(state).toEqual({epoch:mode==='owner-change'?3:2,sync_state:mode==='command'?'changing':'complete',sync_operation_id:mode==='command'?'new-command':null});
 });
