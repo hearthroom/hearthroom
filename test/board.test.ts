@@ -809,7 +809,7 @@ describe("每小時同步", () => {
     rolesOnMainSite({ roleId: "role-a", name: "上游已改名", talkNum: 350 });
 
     const ctx = createExecutionContext();
-    await worker.scheduled(createScheduledController(), env, ctx);
+    await worker.scheduled(createScheduledController({ cron: "17 * * * *" }), env, ctx);
     await waitOnExecutionContext(ctx);
 
     const card = (await list()).body.items[0];
@@ -824,7 +824,7 @@ describe("每小時同步", () => {
     rolesOnMainSite({ roleId: "role-a", name: "全新標題" });
 
     const ctx = createExecutionContext();
-    await worker.scheduled(createScheduledController(), env, ctx);
+    await worker.scheduled(createScheduledController({ cron: "17 * * * *" }), env, ctx);
     await waitOnExecutionContext(ctx);
 
     expect(ids((await list("?q=全新標題")).body)).toEqual(["a"]);
@@ -842,7 +842,7 @@ describe("每小時同步", () => {
     };
 
     const ctx = createExecutionContext();
-    await worker.scheduled(createScheduledController(), env, ctx);
+    await worker.scheduled(createScheduledController({ cron: "17 * * * *" }), env, ctx);
     await waitOnExecutionContext(ctx);
 
     const names = (await list()).body.items.map((i) => i.name).sort();
@@ -965,7 +965,7 @@ describe("hot_score 衍生欄位", () => {
     rolesOnMainSite({ roleId: "role-a", talkNum: 350 });
 
     const ctx = createExecutionContext();
-    await worker.scheduled(createScheduledController(), env, ctx);
+    await worker.scheduled(createScheduledController({ cron: "17 * * * *" }), env, ctx);
     await waitOnExecutionContext(ctx);
 
     const row = (await env.DB.prepare("SELECT hot_score, talk_num, talk_num_prev FROM cards WHERE source_role_id='role-a'").first()) as any;
@@ -1001,7 +1001,7 @@ describe("同步並發", () => {
 
   async function runSync() {
     const ctx = createExecutionContext();
-    await worker.scheduled(createScheduledController(), env, ctx);
+    await worker.scheduled(createScheduledController({ cron: "17 * * * *" }), env, ctx);
     await waitOnExecutionContext(ctx);
   }
 

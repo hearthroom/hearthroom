@@ -182,3 +182,12 @@ it('leaves queued work untouched while maintenance is enabled', async () => {
   expect(workPolicyGateway.change).not.toHaveBeenCalled();
   expect(await env.DB.prepare('SELECT max(reconcile_at) FROM managed_work_access').first('max(reconcile_at)')).toBe(1);
 });
+
+it('ignores an unknown cron during trigger propagation instead of launching hourly jobs', async () => {
+  await seed(2);
+  await tick('19 * * * *');
+  expect(events.mock.calls.some(([p])=>p.blobs[0]==='sync')).toBe(false);
+  expect(signals()).toEqual([]);
+  expect(workPolicyGateway.change).not.toHaveBeenCalled();
+  expect(await done()).toBe(0);
+});

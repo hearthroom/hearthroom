@@ -144,7 +144,7 @@ describe("原作欄位", () => {
     const hosted = (await getCard(env.DB, "fan-sync", "arkolink"))!.approved_hosted_role_id!;
     rolesOnMainSite({ roleId: hosted, name: "新名" });
     const ctx = createExecutionContext();
-    await worker.scheduled(createScheduledController(), env, ctx);
+    await worker.scheduled(createScheduledController({ cron: "17 * * * *" }), env, ctx);
     await waitOnExecutionContext(ctx);
     expect((await list("")).items[0]!.name).toBe("新名");
     expect(roleIds(await list("?q=崩坏三"))).toEqual([hosted]);
@@ -243,7 +243,7 @@ describe("原作對到 Wikidata", () => {
     const hosted = (await getCard(env.DB, "wd-sync", "arkolink"))!.approved_hosted_role_id!;
     rolesOnMainSite({ roleId: hosted, name: "新名" });
     const ctx = createExecutionContext();
-    await worker.scheduled(createScheduledController(), env, ctx);
+    await worker.scheduled(createScheduledController({ cron: "17 * * * *" }), env, ctx);
     await waitOnExecutionContext(ctx);
     expect(roleIds(await list("?q=hsr"))).toEqual([hosted]);
     expect((await list("?q=新名")).items[0]!.fandom).toBe("崩壞：星穹鐵道");

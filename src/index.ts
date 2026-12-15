@@ -4054,6 +4054,8 @@ export default {
       finish();
       return;
     }
+    // A stale or unknown trigger must not start another hourly maintenance batch.
+    if (event.cron !== '17 * * * *') return;
     run(accountAuthMaintenance(cronEnv).catch(error => { console.warn('Account authorization maintenance unavailable', scheduledFailureKind(error)); }));
     run(communityMaintenance(cronEnv).catch(error => { console.warn("Community maintenance unavailable", scheduledFailureKind(error)); }));
     // Backstop for notifications created outside a request hook (triggers fired by the sync job, reminders).
