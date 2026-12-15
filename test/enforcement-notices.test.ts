@@ -125,3 +125,28 @@ it('lists an unread platform notice above newer notices until it is read',async(
  await env.DB.prepare("UPDATE community_notifications SET read_at=? WHERE kind='enforcement_notice'").bind(Date.now()).run();
  expect((await list()).map(n=>n.kind)).toEqual(['comment_reply','enforcement_notice']);
 });
+
+it('keeps an internal author notice inside the first 50 only until the recipient reads it', async () => {
+  await makeMember(30002);
+  identities({member: ACCOUNT, other: 30002});
+  expect((await post(notice({kind:'author_compensation'}))).status).toBe(400);
+  const now = Date.now();
+  await env.DB.prepare(`INSERT INTO community_notifications(id,event_key,member_id,kind,path,created_at,delivered,push_at)
+    VALUES('letter','once',?,'author_compensation','/me/notifications',?,1,?)`).bind(member,now,now).run();
+  await env.DB.batch(Array.from({length:51},(_,i)=>env.DB.prepare(
+    "INSERT INTO community_notifications(event_key,member_id,kind,path,created_at) VALUES(?,?,'comment_reply','/cards/1',?)"
+  ).bind('later'+i,member,now+i+1)));
+  const request = (who:string,read=false) => worker.fetch(new Request(
+    'https://c.test/v1/me/community/notifications'+(read?'/read':''),
+    { headers:bearer(who), ...(read?{method:'POST',body:JSON.stringify({id:'letter'})}:{}) }
+  ),options(),createExecutionContext());
+  const list = async (who:string) => (await (await request(who)).json() as {items:{id:string}[]}).items;
+  expect(await list('other')).toEqual([]);
+  expect((await request('other',true)).status).toBe(200);
+  const before = await list('member');
+  expect(before).toHaveLength(50);
+  expect(before[0]).toMatchObject({id:'letter',kind:'author_compensation',read_at:null});
+  expect((await request('member',true)).status).toBe(200);
+  expect((await list('member')).some(n=>n.id==='letter')).toBe(false);
+  expect(await env.DB.prepare("SELECT read_at FROM community_notifications WHERE id='letter'").first('read_at')).toBeTypeOf('number');
+});

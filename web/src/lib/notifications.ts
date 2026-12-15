@@ -55,6 +55,18 @@ export const useNotifications = defineStore("notifications", () => {
       loaded.value = true;
     } catch { /* 清單載不到時浮層顯示空態與重試 */ } finally { busy.value = false; }
   }
+  // Keep the full message in the open page even if it falls outside the next 50 after reading.
+  async function readLetter(notice: CommunityNotice): Promise<void> {
+    if (notice.read_at || notice.kind !== "author_compensation") return;
+    const t = await token();
+    if (!t || !items.value.includes(notice)) return;
+    await communityRequest("/me/community/notifications/read", t, "POST", { id: notice.id });
+    if (notice.read_at || !items.value.includes(notice)) return;
+    generation++;
+    notice.read_at = Date.now();
+    unread.value = Math.max(0, unread.value - 1);
+    items.value.sort(compareNotices);
+  }
   async function read(notice: CommunityNotice): Promise<void> {
     if (notice.read_at) return;
     generation++;
@@ -71,12 +83,13 @@ export const useNotifications = defineStore("notifications", () => {
     generation++;
     const now = Date.now();
     for (const n of items.value) if (!n.read_at) n.read_at = now;
+    items.value.sort(compareNotices);
     unread.value = 0;
     try { const t = await token(); if (t) await communityRequest("/me/community/notifications/read-all", t, "POST"); } catch { /* 同上 */ }
   }
 
   watch(() => [currentProvider(), session.me?.accountNumId ?? null] as const, () => reset());
-  return { unread, items, loaded, busy, refresh, load, read, follow, readAll };
+  return { unread, items, loaded, busy, refresh, load, read, readLetter, follow, readAll };
 });
 
 /** Same-tab navigation off the site; a seam so tests can watch where a notice leads. */
@@ -89,17 +102,30 @@ export const leave = { to: (url: string) => { window.location.assign(url); } };
 export function isExternalNotice(n: CommunityNotice): boolean {
   return isEnforcementKind(n.kind) && /^https:\/\//.test(n.path);
 }
-/** An unread account notice stays on top and carries the warning stripe; once read it is an ordinary notice. */
+/** An unread account or author compensation notice stays on top and carries the warning stripe; once read it is an ordinary notice. */
 export function isPinnedNotice(n: CommunityNotice): boolean {
-  return isEnforcementKind(n.kind) && !n.read_at;
+  return (isEnforcementKind(n.kind) || n.kind === "author_compensation") && !n.read_at;
 }
-/** Pinned notices first, otherwise the server's newest-first order. */
+function compareNotices(a: CommunityNotice, b: CommunityNotice) {
+  return Number(isPinnedNotice(b)) - Number(isPinnedNotice(a)) || b.created_at - a.created_at;
+}
+export function noticePath(n: CommunityNotice): string {
+  return n.kind === "author_compensation" ? "/me/notifications#notice-" + encodeURIComponent(n.id) : n.path;
+}
+// Only the addressed member receives the localized text. Render as text, never HTML.
+function letterCopy(n: CommunityNotice) {
+  const copy = n.extra?.copy as Record<string, { title?: unknown; body?: unknown }> | undefined;
+  const text = copy?.[String(i18n.global.locale.value)] ?? copy?.["zh-Hant"];
+  return typeof text?.title === "string" && typeof text.body === "string"
+    ? { title: text.title, body: text.body } : null;
+}
 export function orderNotices(list: CommunityNotice[]): CommunityNotice[] {
-  return [...list].sort((a, b) => Number(isPinnedNotice(b)) - Number(isPinnedNotice(a)));
+  return [...list].sort(compareNotices);
 }
 /** The line under the title and the call to action, for notices that have them. */
 export function noticeDetail(n: CommunityNotice): { body: string; cta: string } | null {
   const t = i18n.global.t;
+  if (n.kind === "author_compensation") return { body: letterCopy(n)?.body ?? "", cta: "" };
   if (n.kind === "card_moderation") {
     const action = n.extra?.action;
     if (!isCardModerationAction(action)) return null;
@@ -159,6 +185,7 @@ export function noticeText(n: CommunityNotice): string {
     return label === key ? i18n.global.t("notifications.newNotice") : label;
   };
   const locale = String(i18n.global.locale.value);
+  if (n.kind === "author_compensation") return letterCopy(n)?.title || t("notifications.newNotice");
   const card = n.card?.name ? quote(locale, n.card.name) : "";
   const actor = n.actor?.name ?? "";
   const extra = n.extra ?? {};

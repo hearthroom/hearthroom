@@ -5,14 +5,14 @@
  * 通知是「我的」層級的東西，Discord 私訊只是其中一種送達方式——所以清單與站內／瀏覽器的
  * 開關在這裡，Discord 綁定與私訊提醒留在社群頁，這裡只給一句引導。
  */
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { RouterLink,useRoute } from "vue-router";
+import { RouterLink, useRoute, useRouter, isNavigationFailure, NavigationFailureType } from "vue-router";
 import AccountIcon from "@/components/AccountIcon.vue";
 import MascotSay from "@/components/MascotSay.vue";
 import { communityRequest, type CommunityNotice, type CommunityView } from "@/lib/community";
 import { pageTitle } from "@/lib/i18n";
-import { isExternalNotice, isPinnedNotice, noticeDetail, noticeText, noticeUpdateNote, useNotifications } from "@/lib/notifications";
+import { isExternalNotice, isPinnedNotice, noticePath, noticeDetail, noticeText, noticeUpdateNote, useNotifications } from "@/lib/notifications";
 import { disablePush, enablePush, pushConfig, pushState, pushSupported, type PushConfig, type PushState } from "@/lib/push";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
@@ -51,6 +51,7 @@ async function load() {
   void pushConfig().then(value => { config.value = value; });
   const value = await token();
   await store.load(locale.value);
+  void openLetter();
   view.value = await communityRequest<CommunityView>("/me/community", value);
   push.value = await pushState(value);
 }
@@ -60,7 +61,30 @@ function preference(key: string, value: boolean) {
 function togglePush() {
   void run(async () => { push.value = push.value === "on" ? await disablePush(await token()) : await enablePush(token, locale.value, config.value); });
 }
-function pick(n: CommunityNotice) { void store.read(n); }
+function pick(n: CommunityNotice) {
+  if (n.kind !== "author_compensation") void store.read(n);
+}
+// Reading the full page is explicit. Refreshing the shared bell list must never
+// scroll the page or retry an unsuccessful read behind the user's back.
+const letterError = ref("");
+async function openLetter() {
+  const hash = route.hash;
+  const n = store.items.find(item => item.kind === "author_compensation" && hash === "#notice-" + item.id);
+  if (!n) return;
+  try {
+    await store.readLetter(n);
+    letterError.value = "";
+  } catch { letterError.value = t("community.failed"); }
+  await nextTick();
+  requestAnimationFrame(() => {
+    if (route.hash === hash) document.getElementById("notice-" + n.id)?.scrollIntoView?.({ block: "center" });
+  });
+}
+const removeHook = useRouter().afterEach((to, from, failure) => {
+  if (to.path !== from.path || !to.hash) return;
+  if (!failure || isNavigationFailure(failure, NavigationFailureType.duplicated)) void openLetter();
+});
+onBeforeUnmount(removeHook);
 /** An off-site notice (Arkolink console) leaves in the same tab after the read mark; a new-tab click just marks it read. */
 function pickExternal(n: CommunityNotice, e: MouseEvent) {
   if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) { void store.read(n); return; }
@@ -83,7 +107,7 @@ onMounted(() => { document.title = pageTitle(t("nav.notifications")); void run(l
       <h1>{{ t("nav.notifications") }}</h1>
       <button v-if="store.unread" type="button" class="btn" :disabled="busy" @click="store.readAll()">{{ t("notifications.readAll") }}</button>
     </header>
-    <p v-if="error" class="notice notice--error" role="alert">{{ error }}</p>
+    <p v-if="error || letterError" class="notice notice--error" role="alert">{{ error || letterError }}</p>
 
     <section class="notices__card" :aria-label="t('nav.notifications')">
       <p v-if="store.busy && !store.loaded" class="subtle">{{ t("state.loading") }}</p>
@@ -99,7 +123,7 @@ onMounted(() => { document.title = pageTitle(t("nav.notifications")); void run(l
             <span v-if="noticeDetail(n)?.cta" class="notices__cta">{{ noticeDetail(n)!.cta }}</span>
             <small>{{ when(n) }} · {{ t(n.read_at ? "community.read" : "community.unread") }}</small>
           </a>
-          <RouterLink v-else :to="lp(n.path)" class="notices__item" :class="{ 'notices__item--unread': !n.read_at }" @click="pick(n)">
+          <RouterLink v-else :to="lp(noticePath(n))" class="notices__item" :class="{ 'notices__item--unread': !n.read_at, 'notices__item--pinned': isPinnedNotice(n) }" @click="pick(n)">
             <span>{{ noticeText(n) }}</span>
             <span v-if="noticeDetail(n)?.body" class="notices__body">{{ noticeDetail(n)!.body }}</span>
             <span v-if="n.kind==='card_moderation' && noticeDetail(n)?.cta" class="notices__cta">{{ noticeDetail(n)!.cta }}</span>

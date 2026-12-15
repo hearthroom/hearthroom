@@ -166,3 +166,20 @@ it('names the reject reasons for a coded rejection and keeps the note wording fo
   await applyLocale('en');
   expect(noticeText(coded({ kind: 'first', reasons: ['opening.too_short', 'character.setting_thin'] }))).toBe('“雨夜書店” did not pass review this time: Opening too short, Not enough detail');
 });
+
+it('pins only the unread author notice and leads to its full in-site text before marking it read', async () => {
+  const copy = Object.fromEntries(['zh-Hant','zh-Hans','en','ja','ko'].map(lang=>[lang,{title:'Title '+lang,body:'Body '+lang}]));
+  const letter = notice({id:'letter',kind:'author_compensation',path:'/me/notifications',created_at:1,extra:{copy},actor:null,card:null});
+  items.push(letter);
+  el.querySelector<HTMLButtonElement>('.bell__btn')!.click(); await settle();
+  const link = el.querySelector<HTMLAnchorElement>('.bell__item')!;
+  expect(link.classList.contains('bell__item--pinned')).toBe(true);
+  expect(link.getAttribute('href')).toBe('/me/notifications#notice-letter');
+  for (const lang of ['zh-Hant','zh-Hans','en','ja','ko'] as const) {
+    await applyLocale(lang); await settle();
+    expect(link.textContent).toContain('Title '+lang);
+    expect(link.textContent).toContain('Body '+lang);
+  }
+  link.click(); await settle();
+  expect(mock.request.mock.calls.some(([path])=>path.endsWith('/read'))).toBe(false);
+});

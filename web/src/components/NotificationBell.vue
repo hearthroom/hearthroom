@@ -2,7 +2,7 @@
 import { onBeforeUnmount, onMounted, ref } from "vue";
 import { RouterLink } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { isExternalNotice, isPinnedNotice, noticeDetail, noticeText, noticeUpdateNote, useNotifications } from "@/lib/notifications";
+import { isExternalNotice, isPinnedNotice, noticePath, noticeDetail, noticeText, noticeUpdateNote, useNotifications } from "@/lib/notifications";
 import { useLocalePath } from "@/lib/use-locale";
 import type { CommunityNotice } from "@/lib/community";
 import NewMark from "@/components/NewMark.vue";
@@ -21,7 +21,11 @@ function toggle() {
   open.value = !open.value;
   if (open.value) void store.load(locale.value);
 }
-function pick(n: CommunityNotice) { void store.read(n); open.value = false; }
+function pick(n: CommunityNotice) {
+  // The preview is truncated. Only the full notification page marks a letter read.
+  if (n.kind !== "author_compensation") void store.read(n);
+  open.value = false;
+}
 /** An off-site notice (Arkolink console) leaves in the same tab after the read mark; a new-tab click just marks it read. */
 function pickExternal(n: CommunityNotice, e: MouseEvent) {
   open.value = false;
@@ -63,7 +67,7 @@ const when = (n: CommunityNotice) => new Date(n.created_at).toLocaleDateString(l
             <span v-if="noticeDetail(n)?.cta" class="bell__cta">{{ noticeDetail(n)!.cta }}</span>
             <small class="bell__when">{{ when(n) }}</small>
           </a>
-          <RouterLink v-else :to="lp(n.path)" class="bell__item" :class="{ 'bell__item--unread': !n.read_at }" @click="pick(n)">
+          <RouterLink v-else :to="lp(noticePath(n))" class="bell__item" :class="{ 'bell__item--unread': !n.read_at, 'bell__item--pinned': isPinnedNotice(n) }" @click="pick(n)">
             <span class="bell__text">{{ noticeText(n) }}</span>
             <span v-if="noticeDetail(n)?.body" class="bell__note">{{ noticeDetail(n)!.body }}</span>
             <span v-if="n.kind==='card_moderation' && noticeDetail(n)?.cta" class="bell__cta">{{ noticeDetail(n)!.cta }}</span>

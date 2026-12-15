@@ -97,3 +97,38 @@ it('shows a Arkolink account notice on top with its deadline and action, leaving
   expect(first.classList.contains('notices__item--pinned')).toBe(false);
   to.mockRestore();
 });
+
+it('opens the anchored author notice, renders plain text and unpins in chronological order on read',async()=>{
+  items.push({id:'letter',kind:'author_compensation',path:'/me/notifications',created_at:1,read_at:null,
+    extra:{copy:{'zh-Hant':{title:'通知標題',body:'<b>合成全文</b>'}}}});
+  await useNotifications().load('zh-Hant'); await settle();
+  const first=el.querySelector<HTMLAnchorElement>('.notices__item')!;
+  expect(first.classList.contains('notices__item--pinned')).toBe(true);
+  expect(first.textContent).toContain('<b>合成全文</b>');
+  expect(first.querySelector('b')).toBeNull();
+  expect(first.getAttribute('href')).toBe('/me/notifications#notice-letter');
+  expect(mock.request.mock.calls.some(([path])=>path.endsWith('/read'))).toBe(false);
+  first.click(); await settle(); await settle();
+  expect(mock.request).toHaveBeenCalledWith('/me/community/notifications/read','fixture','POST',{id:'letter'});
+  expect(el.querySelector('.notices__item--pinned')).toBeNull();
+  expect(el.querySelector('.notices__item')!.textContent).toContain('小雨');
+  expect(first.textContent).toContain('通知標題');
+});
+
+it('retries a failed read only on explicit reopen and clears the alert after success', async () => {
+  items.push({id:'letter',kind:'author_compensation',path:'/me/notifications',created_at:1,read_at:null,
+    extra:{copy:{'zh-Hant':{title:'通知標題',body:'合成全文'}}}});
+  const store=useNotifications();
+  await store.load('zh-Hant'); await settle();
+  const reads=()=>mock.request.mock.calls.filter(([path])=>path.endsWith('/read')).length;
+  mock.request.mockRejectedValueOnce(new Error('offline'));
+  await router.push('/me/notifications#notice-letter'); await settle();
+  expect(el.querySelector('[role=alert]')).not.toBeNull();
+  expect(el.querySelector('.notices__item--pinned')).not.toBeNull();
+  await store.load('zh-Hant'); await settle();
+  expect(reads()).toBe(1);
+  await router.push('/me/notifications#notice-letter'); await settle();
+  expect(reads()).toBe(2);
+  expect(el.querySelector('[role=alert]')).toBeNull();
+  expect(el.querySelector('.notices__item--pinned')).toBeNull();
+});
