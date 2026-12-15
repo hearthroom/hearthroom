@@ -53,7 +53,7 @@ it.each([
   await waitOnExecutionContext(ctx);
   expect(response.status).toBe(500);
   expect(points[0].blobs?.[2]).toBe(route);
-  expect(points[0].blobs?.[13]).toBe(reason);
+  expect(points[0].blobs?.[13]).toBe(reason === 'other' ? '' : reason);
   const metrics = await opsMetrics(env.DB);
   expect(metrics).toContain(`hearthroom_route_5xx_total{route="${route}",outcome="${reason}"} 1\n`);
   expect(metrics + JSON.stringify(points)).not.toContain('fixture-private');

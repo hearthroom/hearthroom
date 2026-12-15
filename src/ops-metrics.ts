@@ -343,9 +343,9 @@ export async function bumpOp<M extends OpsMetric>(db: D1Database, metric: M, ope
   await recordOpsMetric(db, metric, operation, outcome, by, "Ops metric unavailable");
 }
 
-export function bumpRouteFailure(db: D1Database, route: string, reason: (typeof METRICS.route_5xx.outcomes)[number]) {
+export function failureRoute(route: string) {
   const routes: readonly string[] = METRICS.route_5xx.operations;
-  return bumpOp(db, "route_5xx", routes.includes(route) ? route : "other", reason);
+  return routes.includes(route) ? route : "other";
 }
 
 const DEFAULT_PROXY_METRIC_KEY = 'api_proxy';

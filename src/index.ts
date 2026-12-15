@@ -51,7 +51,7 @@ import {applyQAIdentity} from './members';
 import { HEAT_CRON, syncHeat } from "./heat";
 import { transferGateRoutes, isTransferHeld } from './draft-transfer-gate';
 import { syncCardQualityPlay } from './card-quality-play-sync';
-import { bumpOp, bumpApiProxy, bumpRouteFailure } from './ops-metrics';
+import { bumpOp, bumpApiProxy, failureRoute } from './ops-metrics';
 import { bindMetricsDb, flushMetricsWithRetry, parseMetricsFlushMs } from './metrics-buffer';
 import { apiProxyRequestPath, proxyApi } from './api-proxy';
 import { accountAuthRoutes, accountAuthMaintenance, canReadSiteSession, siteSessionCookie, syncNickname } from './account-auth';
@@ -217,7 +217,11 @@ app.use("*", async (c, next) => {
   await next();
   if (c.res.status < 500 || isQABrowser(c.env)) return;
   const route = matchedRoutes(c).find(r => r.method === c.req.method && !r.path.includes("*"))?.path ?? c.req.routePath;
-  c.executionCtx.waitUntil(bumpRouteFailure(c.env.DB, route, c.get("summaryFailure") ?? failureReason(c.error)));
+  try {
+    c.executionCtx.waitUntil(bumpOp(c.env.DB, "route_5xx", failureRoute(route), c.get("summaryFailure") ?? failureReason(c.error)));
+  } catch {
+    // A missing or closed execution context must not replace the response.
+  }
 });
 
 const isPublicFeedPath = (path: string) => path === '/v1/cards' || isPublicAggregatePath(path);
@@ -274,8 +278,9 @@ app.use("*", async (c, next) => {
   if (c.res.status >= 500) {
     if (c.req.method === "GET" && isPublicFeedPath(c.req.path)) {
       ev.detail = c.error ? publicReadFailureDetail(c.error) : "public_other";
-    } else {
-      ev.detail ??= c.get("summaryFailure") ?? failureReason(c.error);
+    } else if (failureRoute(c.req.routePath) !== "other") {
+      const reason = c.get("summaryFailure") ?? failureReason(c.error);
+      if (reason !== "other") ev.detail ??= reason;
     }
   }
   const campaign = ev.event === 'page_html' && c.req.method === 'GET'
