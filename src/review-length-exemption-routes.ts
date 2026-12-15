@@ -1,3 +1,5 @@
+import { moderationV2Enabled } from "./moderation-v2";
+import { reviewerNames } from "./reviewer-name";
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { requireReviewer, requireMember, providerOf } from './members';
@@ -24,7 +26,7 @@ for(const method of ['get','post'] as const)lengthExemptionRoutes[method]('/v1/m
    committed=true;
    if(result==='replay')await bumpOp(c.env.DB,'review_length_exemption',operation,'replay');
   }else await bumpOp(c.env.DB,'review_length_exemption','read','success');
-  return c.json(await readLengthExemption(c.env.DB,card.num));
+  return c.json(await readLengthExemption(c.env.DB,card.num,moderationV2Enabled(c.env)?await reviewerNames(c.env.DB):undefined));
  }catch(error){
   if(!committed)await bumpOp(c.env.DB,'review_length_exemption',operation,error instanceof HttpError?(error.status===409?'conflict':'denied'):'error');
   if(error instanceof HttpError)throw error;
