@@ -97,6 +97,28 @@ describe("審核頁看得到原作者", () => {
     expect(((await (await detail(id)).json()) as any).author.cardCount).toBe(4);
   });
 
+  it("作者作品以相同的未分享狀態區分一般收回、審核下架與恢復私人", async () => {
+    await submit("role-1");
+    const id = await pendingOf("role-1");
+    expect((await act(id, "claim", "rev-a")).status).toBe(200);
+    const member = await authorMember();
+    for (const [index, reason] of [undefined, "", null, "private note"].entries()) {
+      const source = "withdrawn-" + index;
+      await registerCard(190010 + index, source, AUTHOR, "unshared");
+      if (reason === undefined) continue;
+      await env.DB.prepare("INSERT INTO works(id,member_id,source_provider,source_role_id,created_at) VALUES(?,?,'arkolink',?,1)").bind(source,member,source).run();
+      await env.DB.prepare(`INSERT INTO managed_work_access(work_id,provider,source_role_id,access,epoch,restriction,requires_review,moderation_reason)
+        VALUES(?,'arkolink',?,'private',1,'none',1,?)`).bind(source,source,reason).run();
+    }
+    const result = await (await authorCards(id)).json<{items: {id:string; privateAction?:string}[]}>();
+    const action = (id:string) => result.items.find(c=>c.id===id)?.privateAction;
+    expect(action("190010")).toBeUndefined();
+    expect(action("190011")).toBe("made_private");
+    expect(action("190012")).toBe("restored_private");
+    expect(action("190013")).toBe("made_private");
+    expect(JSON.stringify(result)).not.toContain("private note");
+  });
+
   it("作者作品只揭示已刪除狀態，不揭示內部理由", async () => {
     await submit("role-1");
     const id = await pendingOf("role-1");
