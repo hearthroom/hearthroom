@@ -1647,7 +1647,7 @@ const visibilityControl = ref<InstanceType<typeof AuthorVisibility>|null>(null);
 const workVisibility = ref<WorkVisibility|null>(null);
 const visibilityBusy = ref(false);
 const visibilityActor = computed(()=>String(session.profile?.identities.find(i=>i.provider===editorProvider.value)?.externalId??session.me?.accountNumId??''));
-const editorVisibilityNotice = computed(()=>{const v=workVisibility.value;if(!v)return '';if(v.syncState!=='complete')return t(v.syncState==='unavailable'?'visibility.operation.unknown':'visibility.operation.updating');if(v.access==='private'&&v.review==='none'&&v.restriction==='none')return v.everPublic&&!v.restorable?t(v.revisionState==='changed'?'visibility.state.reviewChanged':'visibility.state.reviewUnknown'):'';return t(visibilityStateKey(v,true),{note:v.reviewNote??'',reason:v.restrictionNote??''});});
+const editorVisibilityNotice = computed(()=>{const v=workVisibility.value;if(!v)return '';if(v.syncState!=='complete')return t(v.syncState==='unavailable'?'visibility.operation.unknown':'visibility.operation.updating');if(!v.requiresReview&&v.access==='private'&&v.review==='none'&&v.restriction==='none')return v.everPublic&&!v.restorable?t(v.revisionState==='changed'?'visibility.state.reviewChanged':'visibility.state.reviewUnknown'):'';return t(visibilityStateKey(v,true),{note:v.reviewNote??'',reason:v.restrictionNote??''});});
 const visibilityToken=()=>session.accessToken();
 function visibilityChanged(value:WorkVisibility){workVisibility.value=value;}
 async function focusCover(alert = true, serverRejected = false) {
@@ -3051,7 +3051,7 @@ async function exportCard(format: "png" | "json") {
             {{ saveLabel }}
           </button>
           <button v-if="!isNew&&visibilityEnabled" type="button" class="btn" :disabled="saving" :aria-label="$t('visibility.title')" @click="visibilityControl?.open()">
-            {{ workVisibility?.syncState!=='complete'?$t('visibility.title'):workVisibility?.review==='pending'?$t('mine.badge.pending'):workVisibility?$t(`visibility.short.${workVisibility.access}`):$t('visibility.title') }}
+            {{ workVisibility?.syncState!=='complete'?$t('visibility.title'):workVisibility?.review==='pending'?$t('mine.badge.pending'):workVisibility?.requiresReview&&!workVisibility.restoredPrivate?$t('visibility.badge.madePrivate'):workVisibility?$t(`visibility.short.${workVisibility.access}`):$t('visibility.title') }}
           </button>
           <button v-if="can('chatTest')" type="button" class="btn bar__panel" @click="openSheet('test', $event)">{{ $t("editor.test.title") }}</button>
           <button v-if="can('library')" type="button" class="btn bar__panel" @click="openSheet('res', $event)">{{ $t("editor.panel.resources") }}</button>

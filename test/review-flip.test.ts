@@ -610,3 +610,21 @@ describe("作者結果頁：還沒定案的單不帶說明", () => {
     expect(((await res.json()) as any).note).toBeNull();
   });
 });
+
+it("does not open a stale flip when moderation cancels the permit during snapshot retrieval", async () => {
+  const {original}=await rejected();
+  await enrollWorkAccess(env,{memberId:author,roleId:"role-1",operationId:crypto.randomUUID(),access:"private",token:"author"});
+  await env.DB.prepare("INSERT INTO work_publication_permits(version_id,operation_id,epoch,state) SELECT version_id,?,1,'prepared' FROM hosting_versions WHERE submission_id=?").bind(crypto.randomUUID(),original).run();
+  await env.DB.prepare("DELETE FROM review_snapshots WHERE submission_id=?").bind(original).run();
+  const read=upstream.readSealedForReview;
+  const spy=vi.spyOn(upstream,"readSealedForReview").mockImplementationOnce(async(...args)=>{
+    await env.DB.prepare("UPDATE work_publication_permits SET state='cancelled'").run();
+    return read(...args);
+  });
+  try {
+    const result=await flip(original,"mgr",{operationId:crypto.randomUUID(),reason:"fixture"});
+    expect(spy).toHaveBeenCalledOnce();
+    expect(result.status).toBe(409);
+    expect(await env.DB.prepare("SELECT 1 FROM review_submissions WHERE flip_of=?").bind(original).first()).toBeNull();
+  } finally { spy.mockRestore(); }
+});

@@ -14,6 +14,7 @@ export const PUBLICATION_RETRY_DELAY_MS=5*60_000;
 export async function prepareManagedPublication(env:Env,provider:ProviderId,source:string,work:string,version:string,role:string,consent?:{providerEpoch:number;providerRevision:string}):Promise<void>{
  await assertPublicSource(env.DB,provider,source);
  const managed=await managedWork(env.DB,provider,source);if(!managed)return;
+ if(managed.requires_review&&!consent)throw new HttpError(409,'review_required');
  if(managed.work_id!==work||managed.sync_state!=='complete'||consent&&managed.epoch!==consent.providerEpoch)throw new HttpError(409,'visibility_operation_conflict');
  let permit=await env.DB.prepare('SELECT operation_id,epoch FROM work_publication_permits WHERE version_id=?').bind(version).first<{operation_id:string;epoch:number}>();
  if(!permit){
@@ -22,6 +23,7 @@ export async function prepareManagedPublication(env:Env,provider:ProviderId,sour
   await env.DB.prepare("INSERT OR IGNORE INTO work_publication_permits(version_id,operation_id,epoch,state) VALUES(?,?,?,'prepared')").bind(version,op,current.epoch).run();
   permit=await env.DB.prepare('SELECT operation_id,epoch FROM work_publication_permits WHERE version_id=?').bind(version).first<{operation_id:string;epoch:number}>();
  }
+ if(permit&&managed.review_epoch_floor>0&&(permit.epoch<managed.review_epoch_floor||permit.epoch!==managed.epoch))throw new HttpError(409,'visibility_operation_conflict');
  if(!permit)throw new HttpError(503,'visibility_sync_pending');
  const command:WorkPolicyCommand={workId:work,operationId:permit.operation_id,expectedEpoch:permit.epoch,action:'prepare',versionRoleId:role,...(consent?{expectedOwnerRevision:consent.providerRevision}:{})};
  const receipt=await runWorkPolicyOperation(env,provider,source,command);
@@ -29,6 +31,7 @@ export async function prepareManagedPublication(env:Env,provider:ProviderId,sour
 }
 
 interface Publication {
+ review_epoch_floor:number;requires_review:number;permit_epoch:number;
  version_id:string;work_id:string;provider:ProviderId;source_role_id:string;hosted_revision_id:string;
  operation_id:string;state:string;card_id:string;status:string;content_hash:string;kind:string;decided_at:number;
  cover_alternate_key:string|null;
@@ -39,8 +42,8 @@ export async function finalizeManagedReview(
  const db=env.DB;
  const row=await publicationStep(env,'lookup',async()=>{
   const publication=await db.prepare(`SELECT v.version_id,v.work_id,v.provider,v.source_role_id,v.hosted_revision_id,
-  g.operation_id,g.state,s.card_id,s.status,s.content_hash,s.kind,d.decided_at,v.cover_alternate_key
-  FROM hosting_versions v JOIN work_publication_permits g ON g.version_id=v.version_id
+  p.review_epoch_floor,p.requires_review,g.epoch AS permit_epoch,g.operation_id,g.state,s.card_id,s.status,s.content_hash,s.kind,d.decided_at,v.cover_alternate_key
+  FROM hosting_versions v JOIN managed_work_access p ON p.work_id=v.work_id JOIN work_publication_permits g ON g.version_id=v.version_id
   JOIN review_submissions s ON s.id=v.submission_id JOIN work_review_decisions d ON d.submission_id=s.id
   WHERE s.id=?`).bind(submission).first<Publication>();
   if(!publication)throw new HttpError(503,'visibility_sync_pending');
@@ -54,12 +57,14 @@ export async function finalizeManagedReview(
   const lock=await db.prepare(`UPDATE managed_work_access SET sync_state='changing',sync_operation_id=?
  WHERE work_id=? AND (sync_operation_id IS NULL OR sync_operation_id=?)
  AND EXISTS(SELECT 1 FROM review_submissions WHERE id=? AND status='pending')
+ AND (review_epoch_floor=0 OR (review_epoch_floor=? AND epoch=? AND epoch>=review_epoch_floor
+  AND EXISTS(SELECT 1 FROM work_publication_permits g WHERE g.version_id=? AND g.operation_id=? AND g.state='prepared')))
  AND (?='stamp' OR (?=0 AND sync_operation_id=?) OR (
   sync_state='complete' AND moderation_revision=confirmed_moderation_revision AND restriction<>'suspended'
   AND EXISTS(SELECT 1 FROM work_publication_permits g JOIN hosting_versions v ON v.version_id=g.version_id
    WHERE g.version_id=? AND g.operation_id=? AND g.state='prepared' AND g.epoch>=managed_work_access.epoch
    AND v.submission_id=? AND v.state='pending')
- ))`).bind(row.operation_id,row.work_id,row.operation_id,submission,path,Number(!!options.requireUnfenced),row.operation_id,row.version_id,row.operation_id,submission).run();
+ ))`).bind(row.operation_id,row.work_id,row.operation_id,submission,row.review_epoch_floor,row.permit_epoch,row.version_id,row.operation_id,path,Number(!!options.requireUnfenced),row.operation_id,row.version_id,row.operation_id,submission).run();
   if(!lock.meta.changes)throw new HttpError(409,'visibility_operation_conflict');
  });
  let receipt:WorkPolicyReceipt;
@@ -75,6 +80,12 @@ export async function finalizeManagedReview(
   providerStage='provider_state';
   current=await workPolicyGateway.state(env,row.provider,row.source_role_id);
   if(!current||current.workId!==row.work_id||current.epoch<receipt.epoch)throw new HttpError(503,'visibility_sync_pending');
+  // A stale or incomplete receipt cannot release the moderation fence. Keep
+  // the operation recoverable until the issuer confirms the same generation.
+  if(receipt.requiresReview||current.requiresReview||(row.review_epoch_floor>0&&(
+   receipt.reviewEpochFloor!==row.review_epoch_floor||current.reviewEpochFloor!==row.review_epoch_floor
+   ||receipt.epoch<=row.review_epoch_floor||receipt.requiresReview!==false||current.requiresReview!==false
+  )))throw new HttpError(503,'visibility_sync_pending');
   if(current.epoch!==receipt.epoch||current.restriction!==receipt.restriction||current.access!=='public'||!['none','delisted'].includes(current.restriction)
    ||receipt.state!=='complete'||receipt.access!=='public'||!['none','delisted'].includes(receipt.restriction))throw new HttpError(409,'visibility_operation_conflict');
  }catch(error){
@@ -105,12 +116,15 @@ export async function finalizeManagedReview(
  // A newer cancel/restriction owns sync_operation_id or a higher epoch. It can
  // never be overwritten by a delayed receipt from the old publication.
  const final=await publicationStep(env,'local_commit',()=>db.batch([
-  db.prepare(`UPDATE managed_work_access SET access=?,epoch=?,restriction=?,approved_role_id=?,sync_state='complete',sync_operation_id=NULL
-   WHERE work_id=? AND epoch<=? AND sync_operation_id=? AND EXISTS(SELECT 1 FROM review_submissions WHERE id=? AND status='pending')`)
-   .bind(receipt.access,receipt.epoch,receipt.restriction,row.hosted_revision_id,row.work_id,receipt.epoch,row.operation_id,submission),
+  db.prepare(`UPDATE managed_work_access SET access=?,epoch=?,restriction=?,approved_role_id=?,requires_review=0,moderation_reason=NULL,sync_state='complete',sync_operation_id=NULL
+   WHERE work_id=? AND epoch<=? AND sync_operation_id=? AND review_epoch_floor=? AND EXISTS(SELECT 1 FROM review_submissions WHERE id=? AND status='pending')`)
+   .bind(receipt.access,receipt.epoch,receipt.restriction,row.hosted_revision_id,row.work_id,receipt.epoch,row.operation_id,row.review_epoch_floor,submission),
   db.prepare(`UPDATE work_publication_permits SET state='published',published_epoch=? WHERE version_id=? AND state='prepared'
    AND EXISTS(SELECT 1 FROM managed_work_access WHERE work_id=? AND epoch=? AND approved_role_id=? AND sync_state='complete')`)
    .bind(receipt.epoch,row.version_id,row.work_id,receipt.epoch,row.hosted_revision_id),
+  db.prepare(`UPDATE hosting_versions SET published_epoch=? WHERE version_id=? AND submission_id=?
+   AND EXISTS(SELECT 1 FROM work_publication_permits WHERE version_id=? AND state='published' AND published_epoch=?)`)
+   .bind(receipt.epoch,row.version_id,submission,row.version_id,receipt.epoch),
   // 首次送審的改判（0152）：卡片此刻是「已駁回」，先回到待審再核准，跟一般首次上架一樣（追蹤者的新作通知看這個轉換）
   db.prepare(`UPDATE cards SET status='pending' WHERE id=? AND approved_version_id IS NULL AND status='rejected'
    AND EXISTS(SELECT 1 FROM review_submissions WHERE id=? AND status='pending' AND flip_of IS NOT NULL)
@@ -124,7 +138,7 @@ export async function finalizeManagedReview(
   db.prepare("DELETE FROM review_snapshots WHERE submission_id=? AND EXISTS(SELECT 1 FROM review_submissions WHERE id=? AND status='approved') AND NOT EXISTS(SELECT 1 FROM review_snapshot_retention WHERE submission_id=?)").bind(submission,submission,submission),
   supersedeOlderWorkIntents(env,receipt),
  ]));
- if(!final[3].meta.changes)throw new HttpError(409,'visibility_operation_conflict');
+ if(!final[4].meta.changes)throw new HttpError(409,'visibility_operation_conflict');
  await bumpOp(db,'work_access','publish','success');
  if(await db.prepare('SELECT 1 FROM review_submissions WHERE id=? AND flip_of IS NOT NULL').bind(submission).first())await bumpOp(db,'review_flip','approve','success');
  if(row.cover_alternate_key)await composeApprovedAlternateCover(env,row.cover_alternate_key);

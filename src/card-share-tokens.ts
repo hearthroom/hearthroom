@@ -36,6 +36,11 @@ function newToken(): string {
  * 卡片在每次畫分享圖時都呼叫也不會一直長新碼。
  */
 export async function mintToken(env: Env, state: CardState, ownerId: string, context: string, pollKey: string, now: number): Promise<{ token: string; expiresAt: number }> {
+  const allowed = `NOT EXISTS(SELECT 1 FROM managed_work_access p WHERE p.provider=? AND p.source_role_id=?
+    AND (p.requires_review=1 OR EXISTS(SELECT 1 FROM moderation_operations m WHERE m.operation_id=p.sync_operation_id AND m.work_id=p.work_id)))
+    AND NOT EXISTS(SELECT 1 FROM reviewer_card_deletions WHERE card_id=? AND state<>'restored')`;
+  const source = [state.card.provider,state.card.source_role_id,state.cardId];
+  if (!await env.DB.prepare(`SELECT 1 WHERE ${allowed}`).bind(...source).first()) throw new HttpError(404,"card not found");
   const poll = pollKey in state.decl.polls ? state.decl.polls[pollKey] : undefined;
   if (!poll || !poll.share) throw new HttpError(400, "not_declared");
   const existing = await env.DB.prepare("SELECT token, expires_at FROM card_share_tokens WHERE owner_member_id=? AND card_id=? AND ns=? AND context=? AND poll_key=? AND expires_at > ? ORDER BY created_at DESC LIMIT 1")
@@ -46,8 +51,8 @@ export async function mintToken(env: Env, state: CardState, ownerId: string, con
   if ((today?.n ?? 0) >= TOKENS_PER_DAY) throw new HttpError(429, "limit_reached");
   for (let i = 0; i < 5; i++) {
     const token = newToken();
-    const r = await env.DB.prepare("INSERT OR IGNORE INTO card_share_tokens (token, card_id, ns, owner_member_id, context, poll_key, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-      .bind(token, state.cardId, state.ns, ownerId, context, pollKey, now, now + TOKEN_TTL_MS).run();
+    const r = await env.DB.prepare(`INSERT OR IGNORE INTO card_share_tokens (token, card_id, ns, owner_member_id, context, poll_key, created_at, expires_at) SELECT ?, ?, ?, ?, ?, ?, ?, ? WHERE ${allowed}`)
+      .bind(token, state.cardId, state.ns, ownerId, context, pollKey, now, now + TOKEN_TTL_MS,...source).run();
     if (r.meta.changes) return { token, expiresAt: now + TOKEN_TTL_MS };
   }
   throw new HttpError(503, "token_unavailable");
