@@ -1,8 +1,9 @@
 import { expect, it, vi } from "vitest";
-import { createApp } from "vue";
+import { createApp, h, nextTick, ref } from "vue";
 import { createPinia } from "pinia";
 import { createRouter, createMemoryHistory } from "vue-router";
 import { i18n } from "../src/lib/i18n";
+import Dialog from "../src/components/ModerationDialog.vue";
 import Page from "../src/pages/ModerationPage.vue";
 
 const api=vi.hoisted(()=>({ request:vi.fn() }));
@@ -33,4 +34,22 @@ it("restarts the localized proposal list without the old cursor when the next pa
     expect(path).not.toContain("cursor=");
     expect(path).toContain("lang=zh-Hant");
   } finally { app.unmount();el.remove(); }
+});
+
+it("keeps Escape inside the reading dialog after the submitted action disappears",async()=>{
+  const busy=ref(false), submitted=ref(false), close=vi.fn();
+  const app=createApp({render:()=>h(Dialog,{reading:true,title:"Case",busy:busy.value,onClose:close},
+    ()=>submitted.value?null:h("button",{id:"withdraw"},"Withdraw"))}).use(i18n);
+  try {
+    app.mount(document.createElement("div"));
+    document.querySelector<HTMLButtonElement>("#withdraw")!.focus();
+    busy.value=true;
+    await nextTick();
+    submitted.value=true;
+    busy.value=false;
+    await nextTick();
+    expect(document.activeElement).toBe(document.querySelector(".work-detail .btn--icon"));
+    document.activeElement!.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
+    expect(close).toHaveBeenCalledOnce();
+  } finally { app.unmount(); }
 });
