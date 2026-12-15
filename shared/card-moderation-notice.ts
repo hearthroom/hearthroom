@@ -1,4 +1,5 @@
 export const CARD_MODERATION_ACTIONS = [
+  'made_private', 'deleted', 'restored_private', 'migrated_private',
   'suspend', 'delist', 'restore_listing', 'restore_public',
   'tags', 'fandom', 'rating', 'rating_floor', 'cover_mark', 'cover_clear',
   'compensation', 'review_metadata', 'provider_takedown', 'provider_restore',

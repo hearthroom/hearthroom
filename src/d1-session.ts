@@ -43,6 +43,9 @@ export function startsAtPrimary(method: string, path: string): boolean {
   if (/^\/v1\/(?:me\/leaderboard-privacy(?:\/|$)|cards\/[^/]+\/leaderboard(?:\/|$))/.test(path)) return true;
   // A scrape must not observe counters moving backwards across D1 replicas.
   if (path === "/metrics" || path.startsWith("/auth/") || path.startsWith("/internal/")) return true;
+  // A revocation or proposal decision can originate on another device.
+  if (path === "/v1/review/me" || path === "/v1/me/header-summary" ||
+      /^\/v1\/moderation\/(?:capabilities|proposals|card-reports|cards\/[^/]+\/detail)(?:\/|$)/.test(path)) return true;
   if (AUTHOR_VISIBILITY.test(path) || path === "/v1/review/cards/deleted") return true;
   // A lagging visibility revision must not select a proof for an old catalog.
   if (isPublicAggregatePath(path) || AUTHOR_HTML_PROFILE.test(path)) return true;
