@@ -1125,6 +1125,38 @@ it('keeps suspended works off public surfaces while opening only the verified au
  expect((await request(reference)).status).toBe(200);
 });
 
+it('keeps a delisted game card readable by its author with game fields only inside the test group, and nobody after deletion',async()=>{
+ const {source,work,card,current}=await fixture();
+ current.access='public';current.restriction='delisted';
+ await env.DB.prepare("UPDATE managed_work_access SET access='public',restriction='delisted',sync_state='complete',confirmed_moderation_revision=moderation_revision WHERE work_id=?").bind(work).run();
+ // 已確認的遊戲卡：下架後的連結檢視照樣是遊戲卡
+ const promo=['https://media.example/promo.webp'];
+ const version=(await env.DB.prepare('SELECT approved_version_id AS v FROM cards WHERE id=?').bind(card.id).first<string>('v'))!;
+ await env.DB.batch([
+  env.DB.prepare(`INSERT INTO hosting_versions(version_id,work_id,member_id,operation_id,source_role_id,provider,card_id,state,created_at) VALUES (?,?,'fixture','op',?,'arkolink',?,'approved',1)`).bind(version,work,source,card.id),
+  env.DB.prepare(`INSERT INTO card_game_reviews(version_id,card_id,engine,how_to_play,status,generation,created_at,author_tags,promo_images) VALUES (?,?,'none','','confirmed','test',1,'[]',?)`).bind(version,card.id,JSON.stringify(promo)),
+  env.DB.prepare('UPDATE cards SET approved_version_id=NULL WHERE id=?').bind(card.id),
+  env.DB.prepare('UPDATE cards SET approved_version_id=? WHERE id=?').bind(version,card.id),
+ ]);
+ const detail='/v1/cards/'+card.id;
+ await gamesGate('group',11);
+ const member=await request(detail);
+ expect(member.status).toBe(200);
+ expect(await member.json()).toMatchObject({isGame:true,promoImages:promo});
+ await gamesGate('group');
+ const outsider=await request(detail);
+ expect(outsider.status).toBe(200);
+ const body=await outsider.json() as Record<string,unknown>;
+ expect(body).toMatchObject({id:String(card.id),isGame:false});
+ for(const key of ['promoImages','gameTagVotes','gameVote','usedComponents'])expect(body).not.toHaveProperty(key);
+ // 刪卡：作者也讀不到
+ await gamesGate('group',11);
+ await env.DB.prepare("UPDATE cards SET public_blocked=1 WHERE id=?").bind(card.id).run();
+ await env.DB.prepare("INSERT INTO reviewer_card_deletions(removal_id,card_id,provider,source_role_id,reviewer_id,reason,previous_blocked,state,updated_at) VALUES('r',?,'arkolink',?,'reviewer','fixture',0,'hidden',1)").bind(card.id,source).run();
+ expect((await request(detail)).status).toBe(404);
+ expect((await request(detail,'reader')).status).toBe(404);
+});
+
 it('keeps the suspended author entry for test-group members and non-members, with game fields only for members',async()=>{
  const {detail,source}=await suspendedFixture();
  const promo=['https://media.example/promo.webp'];
