@@ -100,3 +100,11 @@ it('uses primary for CLI review reads without a shared browser cookie', () => {
   }
   expect(r.seen).toEqual(['first-primary', 'first-primary', 'first-unconstrained']);
 });
+
+it('starts public entry reads at primary while moderator changes can invalidate cached responses',()=>{
+ const r=recorder();
+ for(const path of ['/v1/cards','/v1/landing/cards','/v1/cards/100001/platforms','/v1/cards/100001']){
+  withD1Session(new Request('https://c.test'+path),{...r.env,MODERATION_V2_ENABLED:'true'});
+ }
+ expect(r.seen).toEqual(Array(4).fill('first-primary'));
+});

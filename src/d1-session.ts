@@ -1,4 +1,5 @@
 import { getPath } from "hono/utils/url";
+import { moderationVisibilityEnabled } from "./moderation-v2";
 import type { Env } from "./types";
 
 /**
@@ -94,11 +95,14 @@ export function withD1Session(request: Request, env: Env): { env: Env; finish(re
   const managedReview = url.searchParams.get("lane") === "new" &&
     (path === "/v1/review/queue" || /^\/v1\/review\/[^/]+\/detail$/.test(path));
   const refreshedQueue = path === "/v1/review/queue" && url.searchParams.get("refreshCounts") === "1";
-  const primary = startsAtPrimary(method, url.pathname) || isPublicAggregatePath(path) || managedReview || refreshedQueue;
+  const publicVisibility = moderationVisibilityEnabled(env) &&
+    (path === "/v1/landing/cards" || /^\/v1\/cards(?:\/|$)/.test(path));
+  const primary = startsAtPrimary(method, path) || publicVisibility || managedReview || refreshedQueue;
   const constraint = primary
     ? "first-primary"
     : (bookmarkFrom(request) ?? "first-unconstrained");
-  const session = openSession(env.DB, constraint);
+  // Only caller-supplied bookmarks can be invalid. Never fall back to a replica for a primary read.
+  const session = primary ? env.DB.withSession("first-primary") : openSession(env.DB, constraint);
   // 工作階段只有 prepare／batch／getBookmark；這個 repo 從不對 DB 呼叫其他方法，所以直接頂替。
   const scoped: Env = {
     ...env,
