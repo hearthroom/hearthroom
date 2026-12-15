@@ -93,6 +93,27 @@ const shown = () => slides().findIndex((s) => s.classList.contains("carousel__sl
 const dot = (n: number) => host.querySelectorAll<HTMLButtonElement>("[data-dot]")[n]!;
 
 describe("首頁輪播", () => {
+  it("年報與聖誕季同時在輪播時，底圖與主角都不一樣；套著雪夜主題也一樣分得開", async () => {
+    const { setOwned, setXmasMode, useAppearance } = await import("../src/lib/appearance");
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(Date.parse("2026-12-31T12:00:00+08:00"));
+    list = [];
+    setXmasMode("on");
+    try {
+      for (const skin of [undefined, "night"]) {
+        if (skin) { setOwned(["theme_xmas_night"]); useAppearance().setSkin("night"); }
+        await mount("campaigns");
+        const [year, xmas] = slides();
+        expect(year!.querySelector(".carousel__art")?.getAttribute("src")).toBe("/skins/xmas/gift.webp");
+        expect(xmas!.querySelector(".carousel__art")).toBeNull();
+        if (skin) expect(xmas!.querySelector(".carousel__img")?.getAttribute("src")).toBe("/skins/xmas/night/kv.webp");
+        const bg = (s: Element) => s.querySelector(".carousel__img")!.getAttribute("src")!.split("/")[3];
+        expect(bg(year!)).not.toBe(bg(xmas!));
+        app!.unmount(); app = null; host.remove();
+      }
+    } finally { useAppearance().setSkin(null); setOwned([]); setXmasMode("off"); }
+  });
+
   it("keeps the hero visible while its tour target is being introduced, then resumes", async () => {
     await mount("hero campaigns", true);
     expect(shown()).toBe(2);

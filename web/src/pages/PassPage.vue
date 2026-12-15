@@ -9,6 +9,7 @@ import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import AccountIcon from "@/components/AccountIcon.vue";
+import BadgeMedal from "@/components/BadgeMedal.vue";
 import CommunityAvatar from "@/components/CommunityAvatar.vue";
 import CommunityName from "@/components/CommunityName.vue";
 import { communityRequest } from "@/lib/community";
@@ -19,13 +20,14 @@ import { pageTitle } from "@/lib/i18n";
 import { loginPath } from "@/lib/login-return";
 import { planDate, planPrice } from "@/lib/period-plan";
 import {
-  cosmeticName, loadPass, packCompare, passCheckout, projectedTooLate, rowCredits, saleOpenAt, SALE_END, SALE_LAST_DAY, SALE_START,
+  cosmeticName, eventClock, loadPass, packCompare, passCheckout, projectedTooLate, rowCredits, saleOpenAt, SALE_END, SALE_LAST_DAY, SALE_START,
   TASKS, TIERS, upgradeCredits, type PassView, type Product, type TaskState, type Tier,
 } from "@/lib/pass";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
-import { cosmetic } from "../../../shared/cosmetics";
-import { XMAS_2026 } from "../../../shared/xmas-2026";
+import { badgeRarity } from "@/lib/badge-rarity";
+import { COSMETICS, cosmetic } from "../../../shared/cosmetics";
+import { XMAS_2026, XMAS_2026_BADGES } from "../../../shared/xmas-2026";
 
 type Wall = { stars: { handle: string; name: string | null }[]; more?: boolean; recent: { handle: string; name: string | null; item: string; at: number }[] };
 
@@ -80,11 +82,10 @@ const doubleDays = computed(() => {
   const d = XMAS_2026.doubleDays.map((s) => Date.parse(`${s}T12:00:00+08:00`));
   return t("pass.dates", { start: day(d[0]), end: day(d[d.length - 1]) });
 });
-/** 停止累積的時刻：台北時間（簡中寫北京时间、英文寫 UTC+8，字串裡帶著）；日文、韓文換成當地時間 */
-const deadlineZone = computed(() => ({ ja: "Asia/Tokyo", ko: "Asia/Seoul" } as Record<string, string>)[locale.value] ?? "Asia/Taipei");
-const clock = (ms: number) => new Intl.DateTimeFormat(locale.value, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: deadlineZone.value }).format(ms);
+const clock = (ms: number) => eventClock(ms, locale.value);
 const deadline = computed(() => clock(SALE_END));
 /** 開賣前寫幾點開賣；結束後不再列購買卡，停止累積那行換成活動已結束 */
+const NAME_END = Date.parse(XMAS_2026.nameEnd);
 const beforeSale = now < SALE_START;
 const ended = now >= SALE_END;
 const blockedText = (r: string) => (r === "not_on_sale" && beforeSale ? t("pass.blocked.opensAt", { time: clock(SALE_START) }) : t(`pass.blocked.${r}`));
@@ -121,12 +122,18 @@ const totals = computed(() => {
   const basic = rowCredits(rows?.basic), plus = basic + rowCredits(rows?.plus);
   return { free: rowCredits(rows?.free), basic, plus };
 });
-/** 縮圖：主題用它的底圖，頭像、頭像框、橫幅用道具圖；名字與稱號牌只寫字 */
+/** 等級表裡的道具：目錄裡沒有的、隨通行證附贈的限時款都不算在格子裡 */
+const levelItems = (items: string[]) => items.filter((k) => cosmetic(k) && !cosmetic(k)!.until);
+/** 滿級那格的徽章：一枚成就三種形態，每一排一種 */
+const formOf = (row: Tier) => { const b = XMAS_2026_BADGES.find((x) => x.row === row)!; return { key: b.badge, icon: b.icon, category: "event", level: b.level }; };
+const badgeAt = (row: Tier, level: number) => (formOf(row).level === level ? formOf(row) : null);
+const rarityName = (row: Tier) => t(`badgeWall.rarity.${badgeRarity(formOf(row))}`);
+/** 一格裡的東西：道具，滿級再加徽章（格子窄，只寫短名；全名與稀有度在滑鼠提示與下面的卡片） */
+const cellName = (row: Tier, level: number, items: string[], rarity = false) => new Intl.ListFormat(locale.value, { type: "conjunction" }).format([...items.map((k) => cosmeticName(t, k)), ...(badgeAt(row, level) ? [rarity ? `${t("pass.badge")} · ${rarityName(row)}` : t("pass.badgeShort")] : [])]);
+/** 縮圖：主題用它的底圖，頭像、頭像框、橫幅用道具圖；名字樣式沒有圖 */
 const thumb = (key: string) => (cosmetic(key)?.slot === "theme" ? `/skins/xmas/${skinOf(key)}/kv.webp` : cosmetic(key)?.asset || "");
 /** 一格的圖：動態版與靜態版共用一張圖，同一張只放一次 */
 const arts = (items: string[]) => [...new Set(items.map(thumb).filter(Boolean))];
-/** 沒有圖的格子（名字樣式、稱號牌）：直接用那個效果畫出來 */
-const styled = (items: string[]) => items.find((k) => cosmetic(k)?.slot === "name" || cosmetic(k)?.slot === "tag");
 const names = (items: string[]) => itemList(items);
 
 /** 三張卡：滿級共得（付費＝付款就到帳＋升級領取）、和同價點數包比、送哪些裝扮（高級含標準那排） */
@@ -135,11 +142,13 @@ const times = (n: number) => new Intl.NumberFormat(locale.value, { maximumFracti
 const cards = computed(() => TIERS.map((x) => {
   const paid = x === "free" ? 0 : offer(x).credits;
   const total = paid + totals.value[x];
-  const keys = (x === "plus" ? ["plus", "basic"] as Tier[] : [x]).flatMap((r) => pass.value?.rows[r]?.flatMap((c) => c.items) ?? []);
+  const keys = (x === "plus" ? ["plus", "basic"] as Tier[] : [x]).flatMap((r) => levelItems(pass.value?.rows[r]?.flatMap((c) => c.items) ?? []));
   const pics = [...new Set(keys.map(thumb).filter(Boolean))];
   return {
     x, paid, total, keys, cost: x === "free" ? "" : price(x), pics: pics.slice(0, 4), more: Math.max(0, pics.length - 4),
     animated: keys.filter((k) => cosmetic(k)?.motion === "animated").length,
+    // 限時名稱顏色：高級含標準那一款
+    gifts: COSMETICS.filter((c) => c.until && (c.source.row === x || (x === "plus" && c.source.row === "basic"))).map((c) => c.key),
     vs: x === "free" ? null : packCompare(offer(x).usdMicro, total),
     mine: x === "free" || (x === "basic" ? pass.value?.tier !== "free" : pass.value?.tier === "plus"),
   };
@@ -220,17 +229,17 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
                   <small v-if="r !== 'free'">{{ price(r) }}</small>
                   <AccountIcon v-if="!rowOpen(r)" name="lock" />
                 </div>
-                <div v-for="(cell, i) in pass.rows[r]" :key="i" class="pass-cell" :style="{ '--t': ri + 1, '--l': i + 1 }" :data-row="r" :data-locked="rowOpen(r) ? undefined : ''" :title="cell.items.length ? names(cell.items) : undefined"
+                <div v-for="(cell, i) in pass.rows[r]" :key="i" class="pass-cell" :style="{ '--t': ri + 1, '--l': i + 1 }" :data-row="r" :data-locked="rowOpen(r) ? undefined : ''" :title="cellName(r, i + 1, levelItems(cell.items), true) || undefined"
                   :class="{ 'pass-cell--got': rowOpen(r) && cell.claimed, 'is-now': i + 1 === pass.level, [`pass-cell--${r}`]: true }">
                   <span v-if="!rowOpen(r)" class="pass-cell__mark"><AccountIcon name="lock" /><span class="sr-only">{{ $t("pass.cell.locked") }}</span></span>
                   <span v-else-if="cell.claimed" class="pass-cell__mark pass-cell__mark--got" aria-hidden="true">✓</span>
                   <span v-if="cell.claimed && rowOpen(r)" class="sr-only">{{ $t("pass.cell.claimed") }}</span>
                   <span class="pass-cell__art" aria-hidden="true">
-                    <img v-for="src in arts(cell.items).slice(0, 2)" :key="src" :src="src" alt="" loading="lazy" decoding="async" />
-                    <CommunityName v-if="!arts(cell.items).length && styled(cell.items)" :name="cosmetic(styled(cell.items)!)?.slot === 'name' ? cosmeticName(t, styled(cell.items)!) : ''" :appearance="lookOf(styled(cell.items)!)" />
-                    <AccountIcon v-if="!cell.items.length" name="gift" class="pass-cell__gift" />
+                    <img v-for="src in arts(levelItems(cell.items)).slice(0, 2)" :key="src" :src="src" alt="" loading="lazy" decoding="async" />
+                    <BadgeMedal v-if="badgeAt(r, i + 1)" :badge="badgeAt(r, i + 1)!" />
+                    <AccountIcon v-else-if="!levelItems(cell.items).length" name="gift" class="pass-cell__gift" />
                   </span>
-                  <small class="pass-cell__name">{{ cell.items.some((k) => cosmetic(k)?.slot === "name") ? "" : names(cell.items) }}</small>
+                  <small class="pass-cell__name">{{ cellName(r, i + 1, levelItems(cell.items)) }}</small>
                   <span class="pass-cell__credits">{{ $t("pass.cell.credits", { n: whole(cell.credits) }) }}</span>
                 </div>
               </template>
@@ -257,6 +266,14 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
                 <div v-if="c.x !== 'free'"><dt>{{ $t("pass.card.paid") }}</dt><dd data-paid>{{ whole(c.paid) }}</dd></div>
                 <div><dt>{{ $t("pass.card.byLevel") }}</dt><dd>{{ whole(totals[c.x]) }}</dd></div>
               </dl>
+              <div class="pass-card__extra">
+                <p class="pass-card__medal" data-badge><BadgeMedal :badge="formOf(c.x)" /><span>{{ $t("pass.card.badge", { name: $t("pass.badge") }) }}<b :data-rarity="badgeRarity(formOf(c.x))">{{ rarityName(c.x) }}</b></span></p>
+                <div v-if="c.gifts.length" class="pass-card__gift" data-gift>
+                  <p>{{ $t("pass.card.gift") }}</p>
+                  <p class="pass-card__colors"><CommunityName v-for="k in c.gifts" :key="k" :name="cosmeticName(t, k)" :appearance="lookOf(k)" /></p>
+                  <p class="subtle">{{ $t("cosmetics.until", { time: clock(NAME_END) }) }}</p>
+                </div>
+              </div>
               <div class="pass-card__looks" data-looks>
                 <p>{{ $t("pass.card.looks", { n: c.keys.length }, c.keys.length) }}<template v-if="c.animated"> · {{ $t("pass.card.looksAnimated", { n: c.animated }, c.animated) }}</template></p>
                 <ul aria-hidden="true">
@@ -387,9 +404,9 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
 .pass-cell__art img { width: 44px; height: 44px; flex: none; border-radius: var(--r-sm); object-fit: cover; }
 /* 一格兩件：第二張疊在第一張右下，兩件都看得到 */
 .pass-cell__art img + img { width: 36px; height: 36px; margin: 14px 0 0 -18px; box-shadow: 0 0 0 2px var(--surface-2); }
-.pass-cell__art :deep(.community-name) { max-width: 100%; font-size: 13px; }
-/* 稱號牌在窄格裡放不下全名：截斷，全名寫在下面那行 */
-.pass-cell__art :deep(.community-tag) { max-width: 100%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* 滿級的徽章：單獨一枚放大，跟道具同一格時疊在右下 */
+.pass-cell__art .badge-medal { --medal: 50px; }
+.pass-cell__art img + .badge-medal { --medal: 42px; margin: 10px 0 0 -18px; }
 .pass-cell__gift { width: 22px; height: 22px; color: var(--text-3); }
 .pass-cell__name { align-self: start; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 100%; font-size: 11px; line-height: 1.25; color: var(--text-2); }
 @media (max-width: 600px) {
@@ -404,8 +421,8 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
 
 .pass-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); align-items: stretch; }
 @media (max-width: 760px) { .pass-cards { grid-template-columns: minmax(0, 1fr); } }
-/* 三張卡用同一組列：標題、總額、明細、裝扮、按鈕各自對齊 */
-.pass-card { display: grid; grid-row: span 5; grid-template-rows: subgrid; grid-template-columns: minmax(0, 1fr); row-gap: var(--s-3); overflow: hidden; padding: 0 0 var(--s-4); }
+/* 三張卡用同一組列：標題、總額、明細、徽章與贈品、裝扮、按鈕各自對齊 */
+.pass-card { display: grid; grid-row: span 6; grid-template-rows: subgrid; grid-template-columns: minmax(0, 1fr); row-gap: var(--s-3); overflow: hidden; padding: 0 0 var(--s-4); }
 .pass-card > :not(.pass-card__head) { margin-inline: var(--s-4); }
 .pass-card--plus { box-shadow: 0 0 0 1.5px color-mix(in srgb, var(--accent) 60%, transparent), var(--shadow-sm); }
 .pass-card--mine { box-shadow: 0 0 0 1.5px var(--accent), var(--shadow-sm); }
@@ -426,6 +443,18 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
 .pass-card__parts div { display: flex; justify-content: space-between; gap: var(--s-3); }
 .pass-card__parts dt { color: var(--text-2); }
 .pass-card__parts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; }
+.pass-card__extra { display: grid; align-content: start; gap: var(--s-3); }
+.pass-card__extra p { margin: 0; font-size: 13px; color: var(--text-2); }
+.pass-card__medal { display: flex; align-items: center; gap: var(--s-2); --medal: 44px; }
+.pass-card__medal > span:last-child { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; min-width: 0; }
+.pass-card__medal b { padding: 0 7px; border-radius: var(--r-pill); background: color-mix(in srgb, var(--ink) 14%, transparent); color: var(--ink); font-size: 11.5px; line-height: 1.6; --ink: #1d7044; }
+.pass-card__medal b[data-rarity="rare"] { --ink: #1d5bd6; }
+.pass-card__medal b[data-rarity="epic"] { --ink: #6d28d9; }
+:root[data-mode="dark"] .pass-card__medal b { --ink: #7fdba6; }
+:root[data-mode="dark"] .pass-card__medal b[data-rarity="rare"] { --ink: #8ab8ff; }
+:root[data-mode="dark"] .pass-card__medal b[data-rarity="epic"] { --ink: #cfa6ff; }
+.pass-card__gift { display: grid; gap: 2px; padding: var(--s-3); border-radius: var(--r-md); background: var(--surface-2); }
+.pass-card__extra .pass-card__colors { display: flex; flex-wrap: wrap; gap: 0 var(--s-4); font-size: 17px; font-weight: 800; line-height: 1.5; }
 .pass-card__looks { display: grid; align-content: start; gap: var(--s-2); }
 .pass-card__looks p { margin: 0; font-size: 13px; color: var(--text-2); }
 .pass-card__looks ul { list-style: none; display: flex; gap: 6px; margin: 0; padding: 0; }

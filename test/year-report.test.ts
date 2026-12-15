@@ -131,13 +131,13 @@ it('names and covers only public cards; private ones carry neither, adult ones o
 
 it('the badge count is the badge wall rule in one indexed read: each defined badge once, revoked, expired and unknown ones left out', async () => {
   const now = Date.now();
-  for (const key of ['event_xmas_2026_t1', 'event_xmas_2026_t2', 'event_xmas_2026_t3', 'event_xmas_2026_t4'])
+  for (const key of ['event_xmas_2026_t1', 'event_xmas_2026_t2', 'event_xmas_2026_t3', 'event_xmas_2026_pick'])
     await env.DB.prepare("INSERT OR IGNORE INTO community_badge_definitions(key,icon,category,titles,descriptions,created_at) VALUES(?,'xmas-1','event','{}','{}',0)").bind(key).run();
   const award = (badge: string, extra = '') => env.DB.prepare(`INSERT INTO community_awards(member_id,badge,source,created_at${extra ? ',' + extra : ''}) VALUES(?,?,'test',?${extra ? ',?' : ''})`);
   await award('event_xmas_2026_t1').bind(member, 'event_xmas_2026_t1', now).run();
   await award('event_xmas_2026_t2', 'revoked_at').bind(member, 'event_xmas_2026_t2', now, now).run();
   await award('event_xmas_2026_t3', 'expires_at').bind(member, 'event_xmas_2026_t3', now, now - 1).run();
-  await award('event_xmas_2026_t4', 'expires_at').bind(member, 'event_xmas_2026_t4', now, now + 86_400_000).run();
+  await award('event_xmas_2026_pick', 'expires_at').bind(member, 'event_xmas_2026_pick', now, now + 86_400_000).run();
   await award('no_such_badge').bind(member, 'no_such_badge', now).run();
   const body = await (await read()).json<{ report: { badges: number } }>();
   expect(body.report.badges).toBe(2);

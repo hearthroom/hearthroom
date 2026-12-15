@@ -13,6 +13,11 @@ export const XMAS_2026 = {
   bigChest: { start: '2026-12-25T04:00:00+08:00', end: '2026-12-26T04:00:00+08:00' },
   /** Business days that count stars twice. */
   doubleDays: ['2026-12-29', '2026-12-30'],
+  /**
+   * Name colours are a limited gift, not a permanent item: handed out with the paid pass at once (no level) and worn until
+   * this instant, a week after the event. Every later event can then have its own. All other pass items are permanent.
+   */
+  nameEnd: '2027-01-07T04:00:00+08:00',
   /** Homepage banner and Christmas mascot stay until this instant. */
   festiveEnd: '2027-01-03T04:00:00+08:00',
   /**
@@ -36,13 +41,14 @@ export const XMAS_2026 = {
   },
 } as const;
 
-/** Pass badges: t1–t3 follow the basic row level, t4–t5 the plus row level, as Harbor reports them. */
+/**
+ * One achievement (Christmas 2026) in three forms, one per pass row, each at the last level. Ordered low to high:
+ * a member holds only the highest form reached (pass.ts revokes the rest).
+ */
 export const XMAS_2026_BADGES = [
-  { badge: 'event_xmas_2026_t1', row: 'basic', level: 1 },
-  { badge: 'event_xmas_2026_t2', row: 'basic', level: 5 },
-  { badge: 'event_xmas_2026_t3', row: 'basic', level: 10 },
-  { badge: 'event_xmas_2026_t4', row: 'plus', level: 5 },
-  { badge: 'event_xmas_2026_t5', row: 'plus', level: 10 },
+  { badge: 'event_xmas_2026_t1', icon: 'xmas-2', row: 'free', level: 10 },
+  { badge: 'event_xmas_2026_t2', icon: 'xmas-3', row: 'basic', level: 10 },
+  { badge: 'event_xmas_2026_t3', icon: 'xmas-5', row: 'plus', level: 10 },
 ] as const;
 
 /** Worker var XMAS2026: off (default, also any unknown value) | preview (admins and internal accounts) | on. */

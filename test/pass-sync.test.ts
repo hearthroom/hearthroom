@@ -6,6 +6,7 @@ import { saveAppearance, appearanceView } from '../src/community/appearance';
 import { publicCommunityView } from '../src/community/service';
 import { upstream } from '../src/upstream';
 import { COSMETICS } from '../shared/cosmetics';
+import { XMAS_2026 } from '../shared/xmas-2026';
 import type { Env } from '../src/types';
 
 const settings = env as unknown as { XMAS2026?: string; COMMUNITY_ENABLED?: string };
@@ -54,8 +55,7 @@ it('catalog holds every plan key once, with the appearance-design row and level 
     'frame_xmas_candy', 'frame_xmas_snow', 'frame_xmas_holly', 'frame_xmas_snow_a', 'frame_xmas_ruby_a', 'frame_xmas_crystal_a',
     'avatar_xmas_chuchu', 'avatar_xmas_cat', 'avatar_xmas_suki', 'avatar_xmas_cat_a', 'avatar_xmas_suki_a',
     'banner_xmas_snowtown', 'banner_xmas_snowtown_a', 'banner_xmas_goldsatin_a',
-    'name_xmas_frost', 'name_xmas_holly', 'name_xmas_radiant_a', 'name_xmas_holly_a',
-    'tag_xmas_season', 'tag_xmas_star', 'tag_xmas_pick', 'pet_xmas_suki',
+    'name_xmas_frost', 'name_xmas_holly_a', 'tag_xmas_pick', 'pet_xmas_suki',
   ].sort());
   const by = Object.fromEntries(COSMETICS.map(c => [c.key, c]));
   expect(by.theme_xmas_red.source).toEqual({ kind: 'pass', row: 'free', level: 1 });
@@ -64,6 +64,12 @@ it('catalog holds every plan key once, with the appearance-design row and level 
   expect(by.avatar_xmas_suki.source).toEqual({ kind: 'pass', row: 'basic', level: 9 });
   // 聖誕桌寵：標準排 Lv2（高級含標準排，一樣拿得到）
   expect(by.pet_xmas_suki).toMatchObject({ slot: 'pet', source: { kind: 'pass', row: 'basic', level: 2 }, asset: '/cosmetics/xmas2026/pet_xmas_suki.webp' });
+  // 名稱顏色：隨付費通行證附贈（沒有等級），只有它們是限時的
+  expect(by.name_xmas_frost).toMatchObject({ source: { kind: 'pass', row: 'basic' }, until: XMAS_2026.nameEnd });
+  expect(by.name_xmas_holly_a).toMatchObject({ source: { kind: 'pass', row: 'plus' }, until: XMAS_2026.nameEnd });
+  expect(by.name_xmas_frost.source.level).toBeUndefined();
+  expect(COSMETICS.filter(c => c.until).map(c => c.slot)).toEqual(['name', 'name']);
+  expect(Date.parse(XMAS_2026.nameEnd) - Date.parse(XMAS_2026.sale.end)).toBe(7 * 86_400_000);
   expect(by.frame_xmas_crystal_a.source).toEqual({ kind: 'rank' });
   expect(by.tag_xmas_pick.source).toEqual({ kind: 'rank' });
   for (const c of COSMETICS) expect(c.motion === 'animated').toBe(c.key.endsWith('_a'));
@@ -103,32 +109,33 @@ it('switch on: mirrors pass items with the player token, ignores unknown and ran
   const body = await res.json<{ pass: { tier: string }; owned: string[]; unavailable?: boolean }>();
   expect(body.pass.tier).toBe('basic');
   expect(body.unavailable).toBeUndefined();
-  expect(body.owned.sort()).toEqual(['avatar_xmas_cat', 'theme_xmas_night', 'theme_xmas_red']);
+  expect(body.owned.sort()).toEqual(['avatar_xmas_cat', 'name_xmas_frost', 'theme_xmas_night', 'theme_xmas_red']);
   expect(calls.map(c => `${c.method} ${c.path} ${c.token}`)).toEqual(['POST /open/v1/me/pass/settle Bearer player', 'GET /open/v1/me/rewards/items Bearer player']);
-  expect(await mirror()).toEqual(['avatar_xmas_cat', 'theme_xmas_night', 'theme_xmas_red']);
-  expect(await badges()).toEqual(['event_xmas_2026_t1', 'event_xmas_2026_t2']);
+  expect(await mirror()).toEqual(['avatar_xmas_cat', 'name_xmas_frost', 'theme_xmas_night', 'theme_xmas_red']);
+  expect(await badges()).toEqual([]);
   const revision = await env.DB.prepare('SELECT public_cache_revision FROM members WHERE id=?').bind(member).first<string>('public_cache_revision');
   expect((await sync()).status).toBe(200);
-  expect(await mirror()).toEqual(['avatar_xmas_cat', 'theme_xmas_night', 'theme_xmas_red']);
-  expect(await badges()).toEqual(['event_xmas_2026_t1', 'event_xmas_2026_t2']);
+  expect(await mirror()).toEqual(['avatar_xmas_cat', 'name_xmas_frost', 'theme_xmas_night', 'theme_xmas_red']);
+  expect(await badges()).toEqual([]);
   expect(await env.DB.prepare('SELECT public_cache_revision FROM members WHERE id=?').bind(member).first<string>('public_cache_revision')).toBe(revision);
   expect(await opsMetrics(env.DB)).toContain('hearthroom_campaign_operations_total{operation="pass_sync",outcome="success"} 2');
 });
 
-it('plus Lv10 earns all five pass badges; a refund removes mirror rows and badges but keeps ranking cosmetics', async () => {
+it('plus Lv10 wears only the epic form and both name colours; a refund falls back to the free form and keeps ranking cosmetics', async () => {
   await env.DB.prepare("INSERT INTO member_cosmetics(member_id,item_key,source,granted_at) VALUES(?,'frame_xmas_crystal_a','xmas_pick',1)").bind(member).run();
   harbor = { ...harbor, tier: 'plus', level: 10, items: [item('theme_xmas_red'), item('theme_xmas_red_a'), item('banner_xmas_goldsatin_a')] };
   await sync();
-  expect(await badges()).toEqual(['event_xmas_2026_t1', 'event_xmas_2026_t2', 'event_xmas_2026_t3', 'event_xmas_2026_t4', 'event_xmas_2026_t5']);
+  expect(await badges()).toEqual(['event_xmas_2026_t3']);
+  expect((await mirror()).filter(k => k.startsWith('name_'))).toEqual(['name_xmas_frost', 'name_xmas_holly_a']);
   harbor = { ...harbor, tier: 'free', items: [item('theme_xmas_red')] };
   const body = await (await sync()).json<{ owned: string[] }>();
   expect(await mirror()).toEqual(['theme_xmas_red']);
-  expect(await badges()).toEqual([]);
+  expect(await badges()).toEqual(['event_xmas_2026_t1']);
   expect(body.owned.sort()).toEqual(['frame_xmas_crystal_a', 'theme_xmas_red']);
   // An admin-granted copy of a pass badge (different source) is not revoked by sync.
-  await env.DB.prepare("INSERT INTO community_awards(member_id,badge,source,created_at) VALUES(?,'event_xmas_2026_t5','event',1) ON CONFLICT(member_id,badge) DO UPDATE SET source='event',revoked_at=NULL").bind(member).run();
+  await env.DB.prepare("INSERT INTO community_awards(member_id,badge,source,created_at) VALUES(?,'event_xmas_2026_t3','event',1) ON CONFLICT(member_id,badge) DO UPDATE SET source='event',revoked_at=NULL").bind(member).run();
   await sync();
-  expect(await badges()).toEqual(['event_xmas_2026_t5']);
+  expect(await badges()).toEqual(['event_xmas_2026_t1', 'event_xmas_2026_t3']);
 });
 
 it('the first pass cosmetic turns public appearance on once; a later opt-out sticks', async () => {
@@ -144,15 +151,52 @@ it('the first pass cosmetic turns public appearance on once; a later opt-out sti
   expect(await publicFlag()).toBe(0);
 });
 
+it('one achievement, three forms: each pass reaches its own at Lv10, an upgrade swaps it, nothing before that', async () => {
+  for (const [tier, level, held] of [['free', 9, []], ['free', 10, ['event_xmas_2026_t1']], ['basic', 10, ['event_xmas_2026_t2']], ['plus', 10, ['event_xmas_2026_t3']]] as const) {
+    harbor = { ...harbor, tier, level };
+    await sync();
+    expect(await badges()).toEqual(held);
+  }
+});
+
+it('name colours come with the pass at Lv0 and stop being granted or owned at their end time', async () => {
+  harbor = { ...harbor, tier: 'basic', level: 0 };
+  const owned = async () => (await (await sync()).json<{ owned: string[] }>()).owned;
+  expect(await owned()).toEqual(['name_xmas_frost']);
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(Date.parse(XMAS_2026.nameEnd));
+    expect((await (await read()).json<{ owned: string[] }>()).owned).toEqual([]);
+    harbor = { ...harbor, tier: 'plus', items: [item('name_xmas_holly_a')] };
+    expect(await owned()).toEqual([]);
+    expect(await mirror()).toEqual([]);
+  } finally { vi.useRealTimers(); }
+});
+
+it('0209 folds the five preview badges into three forms and clears retired names and tags', async () => {
+  const run = async (name: string) => { for (const sql of env.TEST_MIGRATIONS.find(m => m.name.includes(name))!.queries) await env.DB.prepare(sql).run(); };
+  await run('_xmas2026_badges');
+  for (const b of ['t4', 't5']) await env.DB.prepare("INSERT OR IGNORE INTO community_badge_definitions(key,icon,category,titles,descriptions,created_at) VALUES(?,'xmas-4','event','{}','{}',0)").bind('event_xmas_2026_' + b).run();
+  for (const b of ['t1', 't5']) await env.DB.prepare("INSERT INTO community_awards(member_id,badge,source,created_at) VALUES(?,?,'xmas2026_pass',1)").bind(member, 'event_xmas_2026_' + b).run();
+  for (const k of ['name_xmas_holly', 'tag_xmas_star', 'name_xmas_frost']) await env.DB.prepare('INSERT INTO community_cosmetic_grants(member_id,item_key,granted_at) VALUES(?,?,1)').bind(member, k).run();
+  await env.DB.prepare("INSERT INTO community_appearance_preferences(member_id,avatar_source,name_style,frame,tag,public_enabled) VALUES (?,'site','name_xmas_holly','none','tag_xmas_star',1)").bind(member).run();
+  await run('_xmas2026_badge_forms');
+  expect(await badges()).toEqual([]);
+  expect(await mirror()).toEqual(['name_xmas_frost']);
+  expect(await env.DB.prepare('SELECT name_style,tag FROM community_appearance_preferences WHERE member_id=?').bind(member).first()).toEqual({ name_style: 'none', tag: 'none' });
+  const defs = (await env.DB.prepare("SELECT key,icon,titles FROM community_badge_definitions WHERE key LIKE 'event_xmas_2026_t%' ORDER BY key").all<{ key: string; icon: string; titles: string }>()).results;
+  expect(defs.map(d => [d.key.slice(-2), d.icon, JSON.parse(d.titles)['zh-Hans']])).toEqual([['t1', 'xmas-2', '2026 圣诞季'], ['t2', 'xmas-3', '2026 圣诞季'], ['t3', 'xmas-5', '2026 圣诞季']]);
+});
+
 it.each(['all', 'settle', 'items'] as const)('Harbor %s failure returns the mirror as unavailable and changes nothing', async down => {
   harbor = { ...harbor, tier: 'basic', level: 1, items: [item('theme_xmas_red'), item('theme_xmas_night')] };
   await sync();
   harbor = { ...harbor, tier: 'free', items: [], down };
   const res = await sync();
   expect(res.status).toBe(200);
-  expect(await res.json()).toEqual({ pass: null, owned: ['theme_xmas_night', 'theme_xmas_red'], unavailable: true });
-  expect(await mirror()).toEqual(['theme_xmas_night', 'theme_xmas_red']);
-  expect(await badges()).toEqual(['event_xmas_2026_t1']);
+  expect(await res.json()).toEqual({ pass: null, owned: ['name_xmas_frost', 'theme_xmas_night', 'theme_xmas_red'], unavailable: true });
+  expect(await mirror()).toEqual(['name_xmas_frost', 'theme_xmas_night', 'theme_xmas_red']);
+  expect(await badges()).toEqual([]);
   expect(await opsMetrics(env.DB)).toContain('hearthroom_campaign_operations_total{operation="pass_sync",outcome="unavailable"} 1');
 });
 
@@ -169,7 +213,7 @@ it('GET reads the pass and owned set without writing; unavailable falls back to 
   expect(calls.map(c => `${c.method} ${c.path}`)).toEqual(['GET /open/v1/me/pass']);
   await sync();
   harbor.down = 'all';
-  expect(await (await read()).json()).toEqual({ pass: null, owned: ['avatar_xmas_cat'], unavailable: true });
+  expect(await (await read()).json()).toEqual({ pass: null, owned: ['avatar_xmas_cat', 'name_xmas_frost'], unavailable: true });
 });
 
 it('a token Harbor refuses is 403 and leaves the mirror alone', async () => {

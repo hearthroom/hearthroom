@@ -157,6 +157,11 @@ export function xmasSwitch(): Promise<Xmas2026Mode> {
 export const SALE_START = Date.parse(XMAS_2026.sale.start);
 export const SALE_END = Date.parse(XMAS_2026.sale.end);
 export const saleOpenAt = (now: number): boolean => now >= SALE_START && now < SALE_END;
+/** 活動的時刻：台北時間（簡中寫北京时间、英文寫 UTC+8，時區名在字串裡）；日文、韓文換成當地時間 */
+export const eventClock = (ms: number, locale: string): string => new Intl.DateTimeFormat(locale, {
+  month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  timeZone: ({ ja: "Asia/Tokyo", ko: "Asia/Seoul" } as Record<string, string>)[locale] ?? "Asia/Taipei",
+}).format(ms);
 /** 活動最後一個營業日（結束時刻往前一天，落在 04:00 換日之後） */
 export const SALE_LAST_DAY = SALE_END - 86_400_000;
 

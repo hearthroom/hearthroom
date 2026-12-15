@@ -2,14 +2,14 @@ import { RETIRED_BADGES } from './community-badges';
 import { XMAS_2026_BADGES } from './xmas-2026';
 /**
  * 徽章稀有度（設計檔位）與它決定的兩個數：成就點（AP）、可領的積分。
- * 依「拿到有多難」分五階：普通、稀有、史詩、傳說、全服唯一。檔位由設計者指定，不跟持有人數變動；
+ * 依「拿到有多難」分六階：普通、精良、稀有、史詩、傳說、全服唯一。檔位由設計者指定，不跟持有人數變動；
  * 實際持有率另外顯示。門檻在 migrations 的目錄裡，這裡照 key 對應，新目錄沒登記的落到類別預設。
  */
-export const BADGE_RARITIES = ['common', 'rare', 'epic', 'legendary', 'unique'] as const;
+export const BADGE_RARITIES = ['common', 'fine', 'rare', 'epic', 'legendary', 'unique'] as const;
 export type BadgeRarity = typeof BADGE_RARITIES[number];
 
 /** 成就點：拿到就固定，撤銷時扣回。榜單榮譽每拿一次計一次。 */
-export const BADGE_AP: Record<BadgeRarity, number> = { common: 5, rare: 15, epic: 40, legendary: 100, unique: 300 };
+export const BADGE_AP: Record<BadgeRarity, number> = { common: 5, fine: 10, rare: 15, epic: 40, legendary: 100, unique: 300 };
 
 const BY_KEY: Record<string, BadgeRarity> = {
   creator_works_10: 'rare', creator_followers_10: 'rare', creator_favorited_10: 'rare',
@@ -38,8 +38,8 @@ const BY_KEY: Record<string, BadgeRarity> = {
   creator_earned_50k: 'rare', creator_earned_200k: 'epic', creator_earned_600k: 'legendary',
   supporter_month_3: 'rare', supporter_month_12: 'epic',
   modder_featured_3: 'rare', modder_featured_10: 'epic',
-  // 聖誕 2026 通行證（只是顯示的檔位，付費徽章照樣 0 成就點、不上榜）：標準排與高級 Lv5 史詩，高級滿級傳說
-  event_xmas_2026_t1: 'epic', event_xmas_2026_t2: 'epic', event_xmas_2026_t3: 'epic', event_xmas_2026_t4: 'epic', event_xmas_2026_t5: 'legendary',
+  // 2026 聖誕季（一枚成就三種形態，通行證滿級）：免費精良、標準稀有、高級史詩。只是顯示的檔位，0 成就點、不上榜
+  event_xmas_2026_t1: 'fine', event_xmas_2026_t2: 'rare', event_xmas_2026_t3: 'epic',
 };
 /** 管理員發的活動、比賽徽章是限時限量的；unique 類別是全服唯一。 */
 const BY_CATEGORY: Record<string, BadgeRarity> = { event: 'epic', contest: 'epic', unique: 'unique' };
@@ -63,7 +63,7 @@ export function badgeRarity(badge: { key: string; category: string }): BadgeRari
   return BY_KEY[badge.key] ?? BY_CATEGORY[badge.category] ?? 'common';
 }
 /**
- * 付費才拿得到的徽章（聖誕 2026 通行證 t1–t5，只從付費那兩排發）：付費只買外觀，不買名次與等級，
+ * 2026 聖誕季的三種形態：稀有度跟著買哪一張通行證走。付費只買外觀，不買名次與等級，
  * 所以 0 成就點、不進任何成就榜（achievement-board.ts 的 SQL 也排除）。聖誕精選（event_xmas_2026_pick）是憑作品拿的，照一般活動徽章算。
  */
 export const PAID_BADGES: readonly string[] = XMAS_2026_BADGES.map(b => b.badge);
@@ -74,7 +74,7 @@ export const badgeAp = (badge: { key: string; category: string }) => PAID_BADGES
  * 全服唯一各自在 REWARD_BY_KEY 定。不發積分的：榜單榮譽（結算時已發獎金）、消費（疊在儲值贈送上會超過定價憲章 6% 上限）、
  * 活動與比賽（每次活動自己定）、元老（只看註冊時間，不是成就）。
  */
-export const BADGE_REWARD: Record<BadgeRarity, number> = { common: 100, rare: 500, epic: 2000, legendary: 6000, unique: 30000 };
+export const BADGE_REWARD: Record<BadgeRarity, number> = { common: 100, fine: 250, rare: 500, epic: 2000, legendary: 6000, unique: 30000 };
 const NO_REWARD_CATEGORIES = new Set(['rank', 'spend', 'event', 'contest']);
 const NO_REWARD_KEYS = new Set(['beta_veteran', 'opening_veteran']);
 /** 個別定價的徽章獎勵（優先於稀有度預設）；0＝只有徽章，不發積分。 */

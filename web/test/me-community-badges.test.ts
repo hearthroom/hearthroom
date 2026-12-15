@@ -35,8 +35,8 @@ it('keeps details off the profile while showing level, link state and featured b
  const header=el.querySelector('.hero')!;
  expect(header.textContent).toContain('Level 0');
  // 徽章第一期（2026-11-03）：大藥丸與漸層圓章換成和作者頁同一個展示列
- expect(header.querySelectorAll('.worn__row .badge-label')).toHaveLength(1);
- expect(header.textContent).toContain('First approved work');
+ expect(header.querySelectorAll('.worn__row .badge-medal')).toHaveLength(1);
+ expect(header.querySelector('.worn__row button')?.getAttribute('aria-label')).toBe('First approved work');
  expect(header.querySelector('a[href="/me/community"]')).not.toBeNull();
  expect(el.querySelector('.community')).toBeNull();expect(el.querySelector('progress')).toBeNull();
  expect(el.querySelector('a[href="https://discord.gg/fixture"]')).toBeNull();
@@ -50,7 +50,7 @@ it('opens settings through the profile entry and refreshes badges after unlinkin
  const unlink=[...el.querySelectorAll('button')].find(b=>b.textContent.trim()===i18n.global.t('community.unlink'))!;
  unlink.click();await settle();el.querySelector<HTMLAnchorElement>('.community-page__back')!.click();await settle();
  expect(el.querySelector('.hero')!.textContent).not.toContain('Level 0');
- expect(el.querySelector('.hero')!.textContent).toContain('First approved work');
+ expect(el.querySelector('.hero .worn__row button')?.getAttribute('aria-label')).toBe('First approved work');
 });
 it.each(['synced','pending','failed','denied','cleanup'])('does not offer a redundant invitation in the %s state',async(state)=>{
  view.link.state=state;await router.push('/me/community');await settle();
