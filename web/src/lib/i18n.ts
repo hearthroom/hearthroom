@@ -56,6 +56,16 @@ function withSiteName(messages: Record<string, string>, locale: string): Record<
   return Object.fromEntries(Object.entries(messages).map(([key, text]) => [key, text.replaceAll("{site}", name)]));
 }
 
+// Keep the fallback locale synchronous, but do not preload the other four.
+const moderationSource = import.meta.glob<Record<string, string>>("../locales/moderation-v2/zh-Hant.json", { eager: true, import: "default" });
+const moderationLocales = import.meta.glob<Record<string, string>>(
+  ["../locales/moderation-v2/*.json", "!../locales/moderation-v2/zh-Hant.json"], { import: "default" },
+);
+function localizedMessages(base: Record<string, string>, code: string, moderation: Record<string, string> = {}) {
+  const additions = Object.fromEntries(Object.entries(moderation).map(([key, value]) => [`moderationV2.${key}`, value]));
+  return withSiteName({ ...base, ...additions }, code);
+}
+
 export const i18n = createI18n({
   legacy: false,
   locale: SOURCE_LOCALE,
@@ -63,7 +73,7 @@ export const i18n = createI18n({
   // 缺 key 在開發時要吵，正式環境安靜地走回退鏈就好。
   missingWarn: import.meta.env.DEV,
   fallbackWarn: import.meta.env.DEV,
-  messages: { [SOURCE_LOCALE]: withSiteName(zhHant, SOURCE_LOCALE) },
+  messages: { [SOURCE_LOCALE]: localizedMessages(zhHant, SOURCE_LOCALE, moderationSource["../locales/moderation-v2/zh-Hant.json"]) },
 });
 
 const loaded = new Set([SOURCE_LOCALE]);
@@ -71,8 +81,11 @@ const loaded = new Set([SOURCE_LOCALE]);
 /** 按需載入。加二十個語言也不會撐大首屏 bundle。 */
 export async function loadLocale(code: string): Promise<void> {
   if (loaded.has(code) || !LOCALE_CODES.includes(code)) return;
-  const messages = (await import(`../locales/${code}.json`)).default;
-  i18n.global.setLocaleMessage(code, withSiteName(messages, code));
+  const [messages, moderation] = await Promise.all([
+    import(`../locales/${code}.json`),
+    moderationLocales[`../locales/moderation-v2/${code}.json`]?.(),
+  ]);
+  i18n.global.setLocaleMessage(code, localizedMessages(messages.default, code, moderation));
   loaded.add(code);
 }
 
