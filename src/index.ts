@@ -1,5 +1,6 @@
 import { providerModerationWebhook } from './card-moderation-webhook';
 import { deliverCardReportAlerts } from "./card-report-alerts";
+import { reviewerNames } from "./reviewer-name";
 import { moderationV2Enabled, moderationVisibilityEnabled } from "./moderation-v2";
 import { cardReportRoutes } from "./card-report-routes";
 import { markCardReportsOverdue } from "./card-reports";
@@ -2600,13 +2601,17 @@ app.post('/v1/review/:id/flip/withdraw',async(c)=>{
  }
 });
 
+function reviewDisplayNames(env: Env) {
+  return moderationV2Enabled(env) ? reviewerNames(env.DB) : undefined;
+}
+
 app.get("/v1/review/queue", async (c) => {
   const member = await requireReviewer(c);
   const now = Date.now();
   const locale = lang(c);
   const rawTab = c.req.query("tab");
   const tab = rawTab === "new" || rawTab === "manual" || rawTab === "updates" ? rawTab : undefined;
-  const items = await listQueue(c.env.DB, member.id, now, locale, tab, tab === "new" && c.req.query("lane") === "new");
+  const items = await listQueue(c.env.DB, member.id, now, locale, tab, tab === "new" && c.req.query("lane") === "new", await reviewDisplayNames(c.env));
   const counts = await queueCounts(c.env.DB, now, c.req.query("refreshCounts") === "1");
   // 疑似批量的提示列只給管理員：同一個安裝的待審卡一組
   const manager = ["manager", "owner"].includes(String(await reviewerRole(c.env.DB, member.id)));
@@ -2659,7 +2664,7 @@ app.get("/v1/review/dropped", async (c) => {
   const raw = c.req.query("filter");
   const filter: DroppedFilter = raw === "single" || raw === "batch" || raw === "auto" || raw === "aged" ? raw : "all";
   const adultAllowed = (await memberNsfw(c.env.DB, member.id)).ageVerifiedAt !== null;
-  const result = await listDropped(c.env.DB, { memberId: member.id, adultAllowed, now: Date.now(), lang: lang(c) }, filter);
+  const result = await listDropped(c.env.DB, { memberId: member.id, adultAllowed, now: Date.now(), lang: lang(c) }, filter, await reviewDisplayNames(c.env));
   note(c, { event: "review_dropped", resultCount: result.items.length });
   return c.json(result, 200, { "Cache-Control": "private, no-store" });
 });
@@ -2718,7 +2723,7 @@ app.post("/v1/review/:id/transfer-to-manual", async (c) => {
   const result = await moveManualReview(c.env.DB, {
     id: c.req.param("id"), memberId: member.id, action: "handover",
     transferId: body?.generation, reason: body?.reason, now: Date.now(),
-  });
+  }, await reviewDisplayNames(c.env));
   return c.json(result, 200, { "Cache-Control": "private, no-store" });
 });
 
@@ -2727,7 +2732,7 @@ app.post("/v1/review/:id/return-to-new", async (c) => {
   const body = await c.req.json().catch(() => null) as { transferId?: unknown } | null;
   const result = await moveManualReview(c.env.DB, {
     id: c.req.param("id"), memberId: member.id, action: "return", transferId: body?.transferId, now: Date.now(),
-  });
+  }, await reviewDisplayNames(c.env));
   return c.json(result, 200, { "Cache-Control": "private, no-store" });
 });
 
@@ -2792,7 +2797,7 @@ app.post("/v1/review/:id/hold", async (c) => {
   const body = (await c.req.json().catch(() => ({}))) as { generation?: unknown };
   if (typeof body.generation !== "string" || !body.generation) throw new HttpError(409, "claim changed");
   try {
-    const placed = await holdSubmission(c.env.DB, { submissionId: c.req.param("id"), memberId: member.id, now: Date.now(), generation: body.generation });
+    const placed = await holdSubmission(c.env.DB, { submissionId: c.req.param("id"), memberId: member.id, now: Date.now(), generation: body.generation }, await reviewDisplayNames(c.env));
     await bumpOp(c.env.DB, "review_hold", "hold", "success");
     note(c, { event: "review_hold", detail: "hold" });
     queuePush(c);
@@ -3030,7 +3035,7 @@ app.get("/v1/review/:id/diff", async (c) => {
 app.get("/v1/review/:id/timeline", async (c) => {
   const { member, s } = await claimedSubmission(c);
   await assertNotReviewCardAuthor(c.env.DB, s.card_id, member.id);
-  return c.json(await reviewTimeline(c.env.DB, s.id, member.id), 200, { "Cache-Control": "private, no-store" });
+  return c.json(await reviewTimeline(c.env.DB, s.id, member.id, await reviewDisplayNames(c.env)), 200, { "Cache-Control": "private, no-store" });
 });
 
 function reviewCoverOf(document:unknown) {
@@ -3192,6 +3197,7 @@ app.get("/v1/review/:id/detail", async (c) => {
     .prepare("SELECT verdict, note, created_at, member_id FROM review_stamps WHERE submission_id = ? ORDER BY created_at ASC")
     .bind(s.id)
     .all<{ verdict: string; note: string; created_at: number; member_id: string }>();
+  const names = await reviewDisplayNames(c.env);
   note(c, { event: "review_detail", subject: s.source_role_id, detail: s.kind });
   const body = {
     submission: {
@@ -3200,7 +3206,7 @@ app.get("/v1/review/:id/detail", async (c) => {
       lengthExempt:await reviewLengthExemptForCard(c.env.DB,s.card_id),
       rating: s.rating, ratingDescriptors: s.rating_descriptors ? JSON.parse(s.rating_descriptors) : [], ratingAnswers: s.rating_answers ? JSON.parse(s.rating_answers) : null,
       claimedByMe: s.claimed_by === member.id, stampedByMe, claimGeneration:s.claim_generation, required: STAMPS_REQUIRED[s.kind],
-      hold: s.status === 'pending' ? await holdOf(c.env.DB, s.card_id, member.id) : null,
+      hold: s.status === 'pending' ? await holdOf(c.env.DB, s.card_id, member.id, names) : null,
       // 重新審核：發起理由只給審核員看
       ...(s.reopen_of ? { reopen: true, reopenSource: publicReopen ? "public" : "sealed", reopenReason: s.reopen_reason } : {}),
       // 同一張卡第幾次送審、上一次的結果與說明：審核人不必靠記憶認出「被退後重送」的卡
@@ -3213,10 +3219,10 @@ app.get("/v1/review/:id/detail", async (c) => {
       correction:await c.env.DB.prepare("SELECT note,created_at AS at,state,operation_id AS operationId,public_state AS publicState,actor_member_id=? AS canResume FROM review_corrections WHERE submission_id=? ORDER BY rowid DESC LIMIT 1").bind(member.id,s.id).first(),
       ...(await correctionEligibility(c.env.DB,s.id,member.id,Date.now())),
       // 駁回改判為通過：這張是改判單就帶改判說明；是駁回單就帶能不能改判、作者有沒有改稿重送
-      ...(await flipDetail(c.env.DB, s, member.id)),
+      ...(await flipDetail(c.env.DB, s, member.id, names)),
     },
     ratingCorrection,
-    manualReview: s.status === "pending" && s.manual_review_id ? await activeManualReview(c.env.DB, s.id, member.id) : null,
+    manualReview: s.status === "pending" && s.manual_review_id ? await activeManualReview(c.env.DB, s.id, member.id, names) : null,
     fastTrackDuplicate: await reviewDuplicateDetail(c, s, member.id, s.status === "pending" || !!retainUntil),
     // 審核人可能改過這一版的標籤（見 /v1/review/:id/tags）：審核頁看的是過審時會上榜的那一份
     card: { id: String(s.card_id), roleId: s.source_role_id, ...(s.reopen_of ? await reopenMetadataView(c.env.DB, s) : await versionMeta(c.env.DB, s.id)),

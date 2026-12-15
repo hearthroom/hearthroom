@@ -1,5 +1,6 @@
 import {legacyPolicyFixture} from './work-policy-fixture';
-import { SELF, env } from "cloudflare:test";
+import worker from "../src/index";
+import { SELF, env, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ratingBody, bearer, identities, makeReviewer, resetDb, restoreUpstream, reviewOff, reviewOn, reviewUpstream, rolesOnMainSite } from "./helpers";
 import { CLAIM_TTL_MS, statusAmong } from "../src/review";
@@ -120,6 +121,25 @@ describe("冷凍並討論", () => {
     await env.DB.prepare("UPDATE review_submissions SET claimed_at=? WHERE id=?").bind(Date.now() - CLAIM_TTL_MS * 100, id).run();
     await act(id, "claim", "rev-b");
     expect(await code(await act(id, "stamp", "rev-b", { verdict: "approve" }))).toBe("review_held");
+  });
+
+  it("新制下佇列與詳情用同名序號，解凍仍按身分判斷", async () => {
+    const id = await freeze();
+    await env.DB.prepare("UPDATE members SET display_name='海棠' WHERE id IN (?,?)")
+      .bind(`member-${REVIEWER_A}`, `member-${REVIEWER_B}`).run();
+    expect((await queue("rev-b"))[0].hold.holder).toBe("海棠");
+    expect((await act(id, "claim", "rev-b")).status).toBe(200);
+    const read = async (path: string) => {
+      const ctx = createExecutionContext();
+      const request = new Request("https://c.test/v1/review/" + path, { headers: bearer("rev-b") });
+      const response = await worker.fetch(request, { ...env, MODERATION_V2_ENABLED: "true" }, ctx);
+      await waitOnExecutionContext(ctx);
+      expect(response.status).toBe(200);
+      return response.json();
+    };
+    const hold = { holder: "海棠（1）", byMe: false, canRelease: false };
+    expect(await read("queue")).toMatchObject({ items: [{ id, hold }] });
+    expect(await read(id + "/detail")).toMatchObject({ submission: { id, hold } });
   });
 
   it("佇列與審核頁標出冷凍與冷凍人；作者那邊照樣是審核中", async () => {
