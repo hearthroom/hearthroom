@@ -1,3 +1,4 @@
+import { staffLabel, type ReviewerNames } from "./reviewer-name";
 import {effectiveCover,type CoverFlags} from "./cover-sensitive";
 import { CLAIM_TTL_MS, getSubmission, NOT_WITHDRAWING } from './review';
 import { reviewerRole } from './members';
@@ -212,7 +213,7 @@ export interface DroppedItem {
 }
 
 /** 不受理清單。aged＝已滿 7 天（管理員抽樣覆核的入口）。 */
-export async function listDropped(db: D1Database, viewer: { memberId: string; adultAllowed: boolean; now: number; lang: string }, filter: DroppedFilter): Promise<{ items: DroppedItem[]; total: number }> {
+export async function listDropped(db: D1Database, viewer: { memberId: string; adultAllowed: boolean; now: number; lang: string }, filter: DroppedFilter, names?: ReviewerNames): Promise<{ items: DroppedItem[]; total: number }> {
   const where = filter === 'single' ? "d.source='single'" : filter === 'batch' ? "d.source IN ('author_batch','device_batch')"
     : filter === 'auto' ? "d.source='auto_same_content'" : filter === 'aged' ? 'k.opened_at<=?' : '1=1';
   // 審核員自己也寫卡：自己的卡不出現在清單（作者永遠不知道卡被不受理，包括身兼審核員的作者）
@@ -224,11 +225,11 @@ export async function listDropped(db: D1Database, viewer: { memberId: string; ad
   const rows = await db.prepare(`SELECT s.id, s.card_id, s.rating, s.submitted_at, d.source, k.opened_at,
       COALESCE(json_extract(v.public_role,'$.names'),c.names) AS names,
       COALESCE(NULLIF(json_extract(v.public_role,'$.backgroundUrl'),''),json_extract(v.public_role,'$.avatarUrl'),c.background_url) AS avatar_url,
-      COALESCE(NULLIF(m.display_name,''),m.handle) AS actor,
+      d.actor_member_id, COALESCE(NULLIF(m.display_name,''),m.handle) AS actor,
       (SELECT cover_author_sensitive FROM card_numbers WHERE num=c.id) AS cover_author_sensitive,
       (SELECT cover_review_sensitive FROM card_numbers WHERE num=c.id) AS cover_review_sensitive
     ${base} ORDER BY k.opened_at ASC LIMIT 200`).bind(...args)
-    .all<CoverFlags & { id: string; card_id: number; rating: string | null; submitted_at: number; source: DroppedItem['source']; opened_at: number; names: string; avatar_url: string | null; actor: string | null }>();
+    .all<CoverFlags & { id: string; card_id: number; rating: string | null; submitted_at: number; source: DroppedItem['source']; opened_at: number; names: string; avatar_url: string | null; actor_member_id: string | null; actor: string | null }>();
   return {
     total: total?.n ?? 0,
     items: rows.results.map((r) => {
@@ -237,7 +238,7 @@ export async function listDropped(db: D1Database, viewer: { memberId: string; ad
         id: r.id, cardId: String(r.card_id), rating: r.rating, adultHidden: hidden,
         name: hidden ? '' : pickLocale(JSON.parse(r.names) as Localized, viewer.lang),
         avatarUrl: hidden ? null : r.avatar_url, coverSensitive: !hidden && effectiveCover(r,r.avatar_url), source: r.source, droppedSince: r.opened_at, submittedAt: r.submitted_at,
-        actor: r.source === 'auto_same_content' ? null : (r.actor ?? '').slice(0, 80),
+        actor: r.source === 'auto_same_content' ? null : (staffLabel(names, r.actor_member_id, r.actor) ?? '').slice(0, 80),
       };
     }),
   };

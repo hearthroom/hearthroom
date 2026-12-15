@@ -1,3 +1,4 @@
+import { staffLabel, type ReviewerNames } from "./reviewer-name";
 import { HttpError, type Env } from "./types";
 import type { ProviderId } from "./providers";
 import { reviewerRole } from "./members";
@@ -168,7 +169,7 @@ export function flipState(r: FlipColumns & { status: string; reopen_of?: string 
 }
 
 /** 詳情頁：這張單若是改判單，回改判說明；若是可改判的駁回單，回作者是否已改稿重送 */
-export async function flipDetail(db: D1Database, s: { id: string; status: string; reopen_of: string | null; flip_of?: string | null; flip_by?: string | null; flip_reason?: string; submitted_at: number }, memberId: string) {
+export async function flipDetail(db: D1Database, s: { id: string; status: string; reopen_of: string | null; flip_of?: string | null; flip_by?: string | null; flip_reason?: string; submitted_at: number }, memberId: string, names?: ReviewerNames) {
   const manager = isManager(await reviewerRole(db, memberId));
   const cols = await db.prepare(`SELECT ${FLIP_COLUMNS("s", "?2")} FROM review_submissions s WHERE s.id = ?1`).bind(s.id, memberId).first<FlipColumns>();
   const state = flipState({ ...cols!, status: s.status, reopen_of: s.reopen_of });
@@ -179,7 +180,7 @@ export async function flipDetail(db: D1Database, s: { id: string; status: string
       FROM review_submissions o LEFT JOIN members m ON m.id = ? WHERE o.id = ?`).bind(s.flip_by ?? "", s.flip_of)
       .first<{ decided_at: number | null; reject_reasons: string | null; note: string; name: string | null }>();
     flip = {
-      of: s.flip_of, by: (o?.name ?? "").slice(0, 80), mine: s.flip_by === memberId, at: s.submitted_at,
+      of: s.flip_of, by: (staffLabel(names, s.flip_by, o?.name ?? null) ?? "").slice(0, 80), mine: s.flip_by === memberId, at: s.submitted_at,
       canTakeOver: manager && s.flip_by !== memberId && s.status === "pending" && !await flipInitiatorActive(db, s.id),
       rejectedAt: o?.decided_at ?? null, reasons: parseReviewReasons(o?.reject_reasons ?? null), note: o?.note ?? "",
       // 改判理由只給發起人與管理員

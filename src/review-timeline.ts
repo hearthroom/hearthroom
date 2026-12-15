@@ -1,3 +1,4 @@
+import { staffLabel, type ReviewerNames } from "./reviewer-name";
 import { parseReviewReasons } from '../shared/review-reasons';
 import { FAST_TRACK_ACTOR } from './review-fast-track';
 
@@ -38,7 +39,7 @@ export interface TimelineItem {
 
 const EVENT_ACTIONS: TimelineAction[] = ['drop', 'restore', 'hold', 'unhold', 'superseded', 'reopen_withdraw', 'flip_withdraw', 'review_manual_handover', 'review_manual_return'];
 
-export async function reviewTimeline(db: D1Database, submissionId: string, viewer: string): Promise<{ items: TimelineItem[]; coverageFrom: number | null }> {
+export async function reviewTimeline(db: D1Database, submissionId: string, viewer: string, names?: ReviewerNames): Promise<{ items: TimelineItem[]; coverageFrom: number | null }> {
   const card = await db.prepare('SELECT card_id FROM review_submissions WHERE id=?').bind(submissionId).first<{ card_id: number }>();
   if (!card) return { items: [], coverageFrom: null };
   const [subs, stamps, events, first] = await db.batch([
@@ -68,14 +69,14 @@ export async function reviewTimeline(db: D1Database, submissionId: string, viewe
   for (const st of (stamps as D1Result<{ submission_id: string; member_id: string; verdict: 'approve' | 'reject'; note: string; created_at: number; name: string | null; reject_reasons: string | null; marks: string | null; suggestions: string | null }>).results) {
     const suggestions = st.verdict === 'approve' ? parseReviewReasons(st.suggestions) : [];
     items.push({ ...marksOf(st.marks), ...(suggestions.length ? { suggestions } : {}),
-      at: st.created_at, action: st.verdict, actor: (st.name ?? '').slice(0, 80) || null, mine: st.member_id === viewer,
+      at: st.created_at, action: st.verdict, actor: st.member_id === FAST_TRACK_ACTOR ? null : (staffLabel(names, st.member_id, st.name) ?? '').slice(0, 80) || null, mine: st.member_id === viewer,
       ...(st.member_id === FAST_TRACK_ACTOR ? { system: 'ai_fast_track' as const } : {}),
       ...(st.verdict === 'reject' ? { reasons: parseReviewReasons(st.reject_reasons), note: st.note.slice(0, 2000) } : {}),
       ...base(st.submission_id),
     });
   }
   for (const e of (events as D1Result<{ submission_id: string; action: TimelineAction; at: number; actor_member_id: string | null; source: string | null; marks: string | null; name: string | null; handover_reason: string | null }>).results) {
-    items.push({ ...marksOf(e.marks), at: e.at, action: e.action, actor: e.actor_member_id ? (e.name ?? '').slice(0, 80) || null : null, mine: !!e.actor_member_id && e.actor_member_id === viewer, ...(e.action === 'drop' ? { source: e.source } : {}), ...(e.handover_reason ? { note: e.handover_reason } : {}), ...base(e.submission_id) });
+    items.push({ ...marksOf(e.marks), at: e.at, action: e.action, actor: e.actor_member_id ? (staffLabel(names, e.actor_member_id, e.name) ?? '').slice(0, 80) || null : null, mine: !!e.actor_member_id && e.actor_member_id === viewer, ...(e.action === 'drop' ? { source: e.source } : {}), ...(e.handover_reason ? { note: e.handover_reason } : {}), ...base(e.submission_id) });
   }
   items.sort((a, b) => a.at - b.at);
   return { items, coverageFrom: (first as D1Result<{ at: number | null }>).results[0]?.at ?? null };
