@@ -8,6 +8,7 @@ import {projectWorkReceipt,runWorkPolicyOperation,workPolicyGateway,policyOperat
 import {finishManagedWithdrawal} from './cards';
 import {recoverAuthorVisibility,type AuthorOperation} from './work-sharing-commands';
 import {refreshWorkAccess} from './work-refresh';
+import {readMaintenance} from './maintenance';
 import {scheduledFailureKind} from './scheduled-failure';
 import {emit} from './analytics';
 import {publicationStep} from './work-publication-telemetry';
@@ -69,17 +70,23 @@ const DUE_WORK=`SELECT p.work_id AS work_id,p.provider,p.source_role_id,p.sync_o
  AND p.moderation_revision=p.confirmed_moderation_revision AND p.sync_operation_id IS NOT o.operation_id AND (?1 IS NULL OR p.work_id=?1)`;
 
 type Counts={complete:number;pending:number};
-type Round={phase:'select'|'row'|'refresh'|'remaining';deadline:number;timedOut:boolean;reconcile:Counts;refresh:Counts};
+type Round={phase:'maintenance'|'select'|'row'|'refresh'|'remaining';deadline:number;timedOut:boolean;reconcile:Counts;refresh:Counts};
 
 // AE records the start independently of the D1 metrics buffer. A missing terminal
 // event is evidence to check against the Worker outcome, not proof of a timeout.
-export async function runWorkReconciliation(env:Env):Promise<void>{
+export async function runWorkReconciliation(env:Env):Promise<boolean>{
  const start=Date.now();
- const round:Round={phase:'select',deadline:start+ROUND_BUDGET_MS,timedOut:false,reconcile:{complete:0,pending:0},refresh:{complete:0,pending:0}};
+ const round:Round={phase:'maintenance',deadline:start+ROUND_BUDGET_MS,timedOut:false,reconcile:{complete:0,pending:0},refresh:{complete:0,pending:0}};
  emit(env,undefined,{event:'work_reconcile',client:'server',outcome:'started'});
  let remaining=-1,detail='';
  let outcome:'ok'|'partial'|'timeout'|'error';
  try{
+  // Keep the same fail-closed primary check as every other scheduled task.
+  if((await readMaintenance(env.DB)).enabled){
+   emit(env,undefined,{event:'work_reconcile',client:'server',outcome:'held',offset:-1});
+   return false;
+  }
+  round.phase='select';
   await reconcileWorkAccess(env,BATCH_LIMIT,undefined,round);
   // Same predicate, after writes. Excludes healthy projections checked with spare capacity.
   round.phase='remaining';
@@ -95,11 +102,14 @@ export async function runWorkReconciliation(env:Env):Promise<void>{
  const processed=round.reconcile.complete+round.refresh.complete+failed;
  emit(env,undefined,{event:'work_reconcile',client:'server',outcome,detail,
   durationMs:Date.now()-start,resultCount:processed,offset:remaining,status:failed});
+ // A failed maintenance check must not start any D1 writes, even telemetry.
+ if(round.phase==='maintenance')return false;
  await bumpOp(env.DB,'work_reconcile_runs','run',outcome);
  for(const phase of ['reconcile','refresh'] as const){
   await bumpOp(env.DB,'work_reconcile_rows',phase,'success',round[phase].complete);
   await bumpOp(env.DB,'work_reconcile_rows',phase,'failed',round[phase].pending);
  }
+ return true;
 }
 
 // Bounded recovery of persisted intent. No identity or bearer is stored. A lost
@@ -109,6 +119,11 @@ export async function reconcileWorkAccess(env:Env,limit=BATCH_LIMIT,onlyWork?:st
  .bind(onlyWork??null,Math.max(1,Math.min(BATCH_LIMIT,limit))).all<{work_id:string;provider:ProviderId;source_role_id:string;sync_operation_id:string;epoch:number;moderation_revision:number;confirmed_moderation_revision:number;command:string|null;root_operation_id:string|null;operation_state:string|null;prepare_only:number}>();
  if(round)round.phase='row';
  const counts=round?.reconcile??{complete:0,pending:0};
+ const report=round?(phase:'row'|'refresh_read'|'refresh_write',error:unknown)=>{
+  const outcome=scheduledFailureKind(error);
+  console.warn('Work access recovery row failed',phase,outcome);
+  emit(env,undefined,{event:'work_reconcile_failure',client:'server',outcome,detail:phase});
+ }:undefined;
  const expired=()=>{
   if(!round||Date.now()<round.deadline)return false;
   round.timedOut=true;
@@ -143,7 +158,7 @@ export async function reconcileWorkAccess(env:Env,limit=BATCH_LIMIT,onlyWork?:st
    }
    const saved=row.command?JSON.parse(row.command) as WorkPolicyCommand:null;
    if(!saved&&row.epoch===0&&row.moderation_revision===row.confirmed_moderation_revision){
-    const refreshed=await refreshWorkAccess(env,1,[],[row.work_id]);
+    const refreshed=await refreshWorkAccess(env,1,[],[row.work_id],report);
     if(!refreshed.complete&&!refreshed.pending)throw new HttpError(503,'visibility_sync_pending');
     counts.complete+=refreshed.complete;counts.pending+=refreshed.pending;continue;
    }
@@ -156,7 +171,7 @@ export async function reconcileWorkAccess(env:Env,limit=BATCH_LIMIT,onlyWork?:st
     const command=JSON.parse(row.command) as WorkPolicyCommand;
     if(command.action==='bind'){
      if(row.operation_state==='conflict'){
-      const refreshed=await refreshWorkAccess(env,1,[],[row.work_id]);
+      const refreshed=await refreshWorkAccess(env,1,[],[row.work_id],report);
       if(!refreshed.complete&&!refreshed.pending)throw new HttpError(409,'visibility_operation_conflict');
       counts.complete+=refreshed.complete;counts.pending+=refreshed.pending;continue;
      }
@@ -182,18 +197,14 @@ export async function reconcileWorkAccess(env:Env,limit=BATCH_LIMIT,onlyWork?:st
    }
    counts.complete++;await bumpOp(env.DB,'work_access','reconcile','success');
   }catch(error){
-   if(round){
-    const outcome=scheduledFailureKind(error);
-    console.warn('Work access recovery row failed',outcome);
-    emit(env,undefined,{event:'work_reconcile_failure',client:'server',outcome,detail:'row'});
-   }
+   report?.('row',error);
    counts.pending++;await bumpOp(env.DB,'work_access','reconcile',error instanceof HttpError&&error.status===409?'conflict':'pending');
   }
  }
  const spare=Math.min(BATCH_LIMIT,limit)-rows.results.length;
  if(onlyWork||spare<1||expired())return counts;
  if(round)round.phase='refresh';
- const refreshed=await refreshWorkAccess(env,spare,rows.results.map(row=>row.work_id));
+ const refreshed=await refreshWorkAccess(env,spare,rows.results.map(row=>row.work_id),undefined,report);
  if(round)round.refresh=refreshed;
  return {complete:counts.complete+refreshed.complete,pending:counts.pending+refreshed.pending};
 }

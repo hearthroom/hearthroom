@@ -82,7 +82,8 @@ export async function refreshSuspendedEpoch(db:D1Database,p:ManagedWork,r:Curren
 // Refresh current facts, never replay a command or infer authority from a receipt.
 // An established policy fence clears only after PG advanced past its CAS.
 // A refused or unsent first bind has no established policy to project.
-export async function refreshWorkAccess(env:Env,limit:number,alreadyChecked:string[]=[],onlyWorkIds?:string[]):Promise<{complete:number;pending:number}>{
+export async function refreshWorkAccess(env:Env,limit:number,alreadyChecked:string[]=[],onlyWorkIds?:string[],
+ onFailure?:(phase:'refresh_read'|'refresh_write',error:unknown)=>void):Promise<{complete:number;pending:number}>{
  if(limit<1)return {complete:0,pending:0};
  const rows=await env.DB.prepare(`SELECT p.*,c.id AS card_id,c.approved_hosted_role_id AS card_approved_role,c.approved_version_id AS card_version,
  CASE WHEN p.epoch=0 THEN (${retirableSubmission(env)} AND ${unsubmittedPreparation}) END AS retirable_submission_version
@@ -100,7 +101,7 @@ export async function refreshWorkAccess(env:Env,limit:number,alreadyChecked:stri
  await env.DB.batch(rows.results.map(p=>env.DB.prepare('UPDATE managed_work_access SET reconcile_at=? WHERE work_id=?').bind(now,p.work_id)));
  let current;
  try{current=await readCurrentWorkPolicies(env,rows.results.map(p=>({sourceRoleId:p.source_role_id,workId:p.work_id,targetRoleId:p.card_approved_role??p.source_role_id})));}
- catch{await bumpOp(env.DB,'work_access','reconcile','pending');return {complete:0,pending:rows.results.length};}
+ catch(error){onFailure?.('refresh_read',error);await bumpOp(env.DB,'work_access','reconcile','pending');return {complete:0,pending:rows.results.length};}
  let complete=0,pending=0;
  for(const [index,p] of rows.results.entries()){
   try{
@@ -181,7 +182,7 @@ export async function refreshWorkAccess(env:Env,limit:number,alreadyChecked:stri
    const result=await env.DB.batch(writes);
    if(!result[projectionIndex]?.meta.changes||!result.at(-1)?.meta.changes)throw new HttpError(409,'visibility_operation_conflict');
    complete++;await bumpOp(env.DB,'work_access','reconcile','success');
-  }catch{pending++;await bumpOp(env.DB,'work_access','reconcile','pending');}
+  }catch(error){onFailure?.('refresh_write',error);pending++;await bumpOp(env.DB,'work_access','reconcile','pending');}
  }
  return {complete,pending};
 }

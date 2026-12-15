@@ -32,7 +32,7 @@ async function seed(n:number) {
 async function tick(cron='8 * * * *', DB=env.DB) {
   const ctx = createExecutionContext();
   await worker.scheduled(createScheduledController({cron,scheduledTime:Date.now()}),
-    {...env, DB, METRICS_FLUSH_MS:'10000', EVENTS:{writeDataPoint:events}},ctx);
+    {...env, DB, HOSTING_SERVICE_KEY:'fixture', METRICS_FLUSH_MS:'10000', EVENTS:{writeDataPoint:events}},ctx);
   await waitOnExecutionContext(ctx);
 }
 const done = () => env.DB.prepare(`SELECT count(*) AS n FROM managed_work_access
@@ -138,4 +138,47 @@ it('classifies concurrent maintenance failures without logging exception text', 
   expect(warn).toHaveBeenCalledWith('Community maintenance unavailable','subrequest_limit');
   expect(JSON.stringify(warn.mock.calls)).not.toContain('private-diagnostic');
   expect(signals()).toEqual([]);
+});
+
+it('holds recovery and reports failure when the maintenance switch cannot be read', async () => {
+  await seed(2);
+  const db = new Proxy(env.DB,{get(target,key) {
+    if(key==='withSession')return ()=>{throw new Error('D1_ERROR: D1 DB is overloaded (7429) private-diagnostic');};
+    const value=Reflect.get(target,key);
+    return typeof value==='function'?value.bind(target):value;
+  }});
+  await tick('8 * * * *',db);
+  expect(workPolicyGateway.change).not.toHaveBeenCalled();
+  expect(await done()).toBe(0);
+  expect(signals().map(p=>p.blobs[11])).toEqual(['started','error']);
+  expect(events.mock.calls.some(([p])=>p.blobs[0]==='work_reconcile_failure' && p.blobs[13]==='maintenance' && p.blobs[11]==='d1_overloaded')).toBe(true);
+  expect(JSON.stringify(events.mock.calls)).not.toContain('private-diagnostic');
+});
+
+it.each(['refresh_read','refresh_write'])('reports swallowed %s failures separately from queued work', async phase => {
+  await seed(1);
+  await env.DB.prepare("UPDATE managed_work_access SET moderation_revision=0, restriction='none'").run();
+  await env.DB.prepare("INSERT INTO cards(id,source_role_id,author_num_id,names,summaries,registered_at,last_synced_at,status,provider) VALUES(100001,'synthetic-0',12001,'{}','{}',1,1,'unshared','arkolink')").run();
+  const read=vi.spyOn(globalThis,'fetch').mockImplementation(async (_url,init)=>{
+    if(phase==='refresh_read')return new Response(null,{status:403});
+    const {items}=JSON.parse(String(init?.body));
+    return Response.json({items:[{...items[0],managed:true,epoch:1,access:'private',restriction:'none',targetReadable:false,listed:false,shareRoleId:'',approvedRoleId:''}]});
+  });
+  const db=faultDb(sql=>{
+    if(sql.includes('UPDATE managed_work_access SET access='))throw new Error('D1_ERROR: D1 DB is overloaded (7429) private-diagnostic');
+  });
+  await tick('8 * * * *',db);
+  expect(read).toHaveBeenCalledTimes(1);
+  expect(signals()[1].doubles.slice(1,4)).toEqual([1,0,1]);
+  const reason=phase==='refresh_read'?'unavailable':'d1_overloaded';
+  expect(events.mock.calls.some(([p])=>p.blobs[0]==='work_reconcile_failure' && p.blobs[13]===phase && p.blobs[11]===reason)).toBe(true);
+  expect(JSON.stringify(events.mock.calls)).not.toContain('private-diagnostic');
+});
+
+it('leaves queued work untouched while maintenance is enabled', async () => {
+  await seed(2);
+  await env.DB.prepare("INSERT OR REPLACE INTO community_settings(key,value,updated_at) VALUES('site_maintenance',?,1)").bind(JSON.stringify({enabled:true})).run();
+  await tick();
+  expect(workPolicyGateway.change).not.toHaveBeenCalled();
+  expect(await env.DB.prepare('SELECT max(reconcile_at) FROM managed_work_access').first('max(reconcile_at)')).toBe(1);
 });

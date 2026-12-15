@@ -3978,14 +3978,14 @@ export default {
           .catch(() => {}),
       );
     };
-    try { if ((await readMaintenance(cronEnv.DB)).enabled) return; }
-    catch { console.warn("Maintenance status unavailable; scheduled work held"); return; }
     if (event.cron === WORK_RECONCILE_CRON) {
       // Keep this invocation alive through the last projection and the metrics flush.
-      await runWorkReconciliation(cronEnv);
+      if (!await runWorkReconciliation(cronEnv)) return;
       if (metricsFlushMs > 0 && env.DB) await flushMetricsWithRetry(env.DB);
       return;
     }
+    try { if ((await readMaintenance(cronEnv.DB)).enabled) return; }
+    catch { console.warn("Maintenance status unavailable; scheduled work held"); return; }
     // 品牌遷移的批次換發：開關在 community_settings，預設關（credential-move.ts）。自己一支排程，
     // D1 每次執行 1000 次查詢的額度不跟每分鐘那支的其他工作分；排程字串的限制見 CREDENTIAL_MOVE_CRON。
     if(event.cron===CREDENTIAL_MOVE_CRON){
