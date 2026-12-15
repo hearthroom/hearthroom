@@ -69,7 +69,15 @@ export async function startFlip(env: Env, input: { id: string; memberId: string;
         json_object('flipId', ?, 'cardId', s.card_id, 'versionId', ?), ?, ?
       FROM review_submissions s WHERE s.id = ?8 AND s.status = 'rejected' AND ${flipActorAllowed("s.id", "?2")}
       AND ${flipReviewAgeAllowed("s", "?2")}
-      AND EXISTS (SELECT 1 FROM hosting_versions v WHERE v.submission_id = s.id AND v.state = 'rejected')
+      AND EXISTS (SELECT 1 FROM hosting_versions v WHERE v.submission_id = s.id AND v.state = 'rejected'
+        AND v.version_id=?5 AND NOT EXISTS (
+          SELECT 1 FROM managed_work_access p WHERE p.work_id=v.work_id AND (
+            p.sync_state<>'complete' OR p.requires_review=1 OR NOT EXISTS (
+              SELECT 1 FROM work_publication_permits g WHERE g.version_id=v.version_id AND g.state='prepared'
+                AND g.epoch>=p.review_epoch_floor
+            )
+          )
+        ))
       AND NOT EXISTS (SELECT 1 FROM review_submissions f WHERE f.flip_of = s.id AND f.status IN ('pending', 'approved'))
       AND NOT EXISTS (SELECT 1 FROM review_submissions n WHERE n.card_id = s.card_id AND n.id <> s.id AND n.flip_of IS NULL AND n.reopen_of IS NULL
         AND (n.submitted_at > s.submitted_at OR (n.submitted_at = s.submitted_at AND n.rowid > s.rowid)))

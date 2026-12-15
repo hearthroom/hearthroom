@@ -233,3 +233,29 @@ it('never restores a previous approved revision that is still blocked by moderat
  const response=await correct(second);expect(response.status).toBe(200);
  expect(await response.json()).toMatchObject({publicState:'unpublished',publicVersionId:null});
 });
+
+it('does not restore an approval from before the last moderation floor',async()=>{
+ await approved();
+ expect((await SELF.fetch('https://c.test/v1/cards/role-1/edit',{method:'POST',headers:bearer('author')})).status).toBe(200);
+ rolesOnMainSite({roleId:'role-1',authorNumId:10001,name:'Approved after moderation'});
+ const second=await approved();
+ const owner=await env.DB.prepare("SELECT member_id FROM works WHERE source_role_id='role-1'").first<string>('member_id');
+ await enrollWorkAccess(env,{memberId:owner!,roleId:'role-1',operationId:crypto.randomUUID(),access:'public',token:'author'});
+ expect((await env.DB.prepare("UPDATE managed_work_access SET review_epoch_floor=1").run()).meta.changes).toBe(1);
+ const response=await correct(second);
+ expect(response.status,await response.clone().text()).toBe(200);
+ expect(await response.json()).toMatchObject({publicState:'unpublished'});
+});
+
+it('blocks the hosted authorization while a moderation receipt is pending',async()=>{
+ const id=await approved();
+ const {hostingDecision}=await import('../src/hosting');
+ const v=await env.DB.prepare("SELECT version_id,card_id,member_id,work_id FROM hosting_versions WHERE submission_id=?").bind(id).first<{version_id:string;card_id:string;member_id:string;work_id:string}>();
+ await enrollWorkAccess(env,{memberId:v!.member_id,roleId:'role-1',operationId:crypto.randomUUID(),access:'public',token:'author'});
+ expect((await hostingDecision(env.DB,v!.version_id)).status).toBe('approved');
+ const key=crypto.randomUUID();
+ await env.DB.prepare(`INSERT INTO moderation_operations(operation_id,provider,source_role_id,work_id,card_id,action,state,intent_hash,created_at,updated_at)
+  VALUES(?,'arkolink','role-1',?,?,'make_private','applying','fixture',1,1)`).bind(key,v!.work_id,v!.card_id).run();
+ await env.DB.prepare("UPDATE managed_work_access SET sync_state='changing',sync_operation_id=? WHERE work_id=?").bind(key,v!.work_id).run();
+ expect((await hostingDecision(env.DB,v!.version_id)).status).toBe('revoked');
+});

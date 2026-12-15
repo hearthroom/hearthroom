@@ -9,12 +9,13 @@ import { providerReceiptNamespace } from './provider-alias';
 export type WorkAccess='private'|'unlisted'|'public';
 export type WorkRestriction='none'|'delisted'|'suspended';
 export interface WorkPolicyReceipt {
+ requiresReview?:boolean;reviewEpochFloor?:number;
  sourceRoleId:string;workId:string;operationId:string;access:WorkAccess;restriction:WorkRestriction;
  epoch:number;state:'prepared'|'complete'|'cancelled';replayed:boolean;
 }
 export interface WorkPolicyCommand {
  workId:string;operationId:string;expectedEpoch:number;
- action:'bind'|'private'|'unlisted'|'restore'|'prepare'|'cancel'|'restrict'|'correct_review';
+ action:'moderator_private'|'bind'|'private'|'unlisted'|'restore'|'prepare'|'cancel'|'restrict'|'correct_review';
  access?:WorkAccess;restriction?:WorkRestriction;versionRoleId?:string;approvedRoles?:string[];permitId?:string;
  expectedOwnerRevision?:string;
  rewardPayoutEntryIds?:string[];
@@ -25,6 +26,7 @@ export interface WorkOwnerView extends WorkPolicyReceipt {
  restorable:boolean;restoreReason:string;providerRestriction:'none'|'takedown';
 }
 export interface ManagedWork {
+ requires_review:number;review_epoch_floor:number;moderation_reason:string|null;
  work_id:string;provider:ProviderId;source_role_id:string;access:WorkAccess;epoch:number;
  restriction:WorkRestriction;approved_role_id:string|null;sync_state:'complete'|'changing';sync_operation_id:string|null;moderation_revision:number;confirmed_moderation_revision:number;
 }
@@ -200,7 +202,7 @@ export async function projectWorkReceipt(env:Env,provider:ProviderId,receipt:Wor
  VALUES(?,?,?,?,?,?,?) ON CONFLICT(work_id) DO UPDATE SET access=excluded.access,epoch=excluded.epoch,restriction=excluded.restriction,
  approved_role_id=coalesce(excluded.approved_role_id,managed_work_access.approved_role_id),sync_state='complete',sync_operation_id=NULL,
  confirmed_moderation_revision=coalesce(?,managed_work_access.confirmed_moderation_revision)
- WHERE managed_work_access.epoch<=excluded.epoch AND (managed_work_access.sync_operation_id IS NULL OR managed_work_access.sync_operation_id=?) AND (? IS NULL OR managed_work_access.moderation_revision=?)`)
+ WHERE (managed_work_access.requires_review=0 OR excluded.access='private') AND managed_work_access.epoch<=excluded.epoch AND (managed_work_access.sync_operation_id IS NULL OR managed_work_access.sync_operation_id=?) AND (? IS NULL OR managed_work_access.moderation_revision=?)`)
  .bind(receipt.workId,provider,receipt.sourceRoleId,receipt.access,receipt.epoch,receipt.restriction,approvedRole??null,moderationRevision??null,receipt.operationId,moderationRevision??null,moderationRevision??null);
  const [result]=await env.DB.batch([projection,supersedeOlderWorkIntents(env,receipt)]);
  if(!result.meta.changes)throw new HttpError(409,'visibility_operation_conflict');

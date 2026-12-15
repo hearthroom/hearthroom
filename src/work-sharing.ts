@@ -16,6 +16,7 @@ import { DEFAULT_PROVIDER } from './providers';
 
 
 export interface WorkVisibility {
+ requiresReview?:boolean;moderationNote?:string;restoredPrivate?:boolean;
  nextMajorUpdateAt?:number;
  updateCooldownExempt?:boolean;
  firstRegistrationRequired?:boolean;
@@ -33,7 +34,9 @@ export interface WorkVisibility {
  actions:('set_private'|'set_unlisted'|'restore_public'|'submit_review'|'submit_update'|'cancel_review')[];
  syncState:'complete'|'changing'|'unavailable';
 }
-type ReviewRow={id:string;kind:string;status:string;note:string;submitted_at:number;decided_at:number|null;reject_reasons?:string|null;approve_suggestions?:string|null};
+type ReviewRow={permit_epoch?:number;id:string;kind:string;status:string;note:string;submitted_at:number;decided_at:number|null;reject_reasons?:string|null;approve_suggestions?:string|null};
+const permitEpoch = `(SELECT g.epoch FROM hosting_versions v JOIN work_publication_permits g ON g.version_id=v.version_id
+ WHERE v.submission_id=s.id) AS permit_epoch`;
 // Both legacy submission IDs and versions tied to this source count.
 const OWNER_REVIEW_MATCHES = `WITH matching(row_id) AS (
  SELECT s.rowid FROM review_submissions s WHERE s.provider='${DEFAULT_PROVIDER}' AND s.source_role_id=?1
@@ -85,7 +88,7 @@ export async function readOwnerVisibility(env:Env,source:string,token:string,row
  }
  const [reviews,history,moderation,firstRegistrationRequired]=await Promise.all([
   env.DB.prepare(`${OWNER_REVIEW_MATCHES}
-    SELECT s.id,s.kind,s.status,s.note,s.submitted_at,s.decided_at,s.reject_reasons,s.approve_suggestions
+    SELECT s.id,s.kind,s.status,s.note,s.submitted_at,s.decided_at,s.reject_reasons,s.approve_suggestions,${permitEpoch}
     FROM matching m CROSS JOIN review_submissions s ON s.rowid=m.row_id
     WHERE NOT ${FLIP_HIDDEN('s')} ORDER BY s.submitted_at DESC,s.rowid DESC LIMIT 1`).bind(source).first<ReviewRow>(),
   env.DB.prepare(`${OWNER_REVIEW_MATCHES}
@@ -107,22 +110,24 @@ async function projectOwnerVisibility(provider:WorkOwnerView,local:ManagedWork|n
  const access:WorkAccess=provider.managed?provider.access:row?.status==='approved'?'public':provider.access==='private'?'private':'unlisted';
  const restriction=provider.providerRestriction==='takedown'?'takedown':row?.public_blocked?'suspended':row?.board_hidden?'delisted':provider.restriction;
  const syncState:WorkVisibility['syncState']=local&&(local.sync_state!=='complete'||local.epoch!==provider.epoch||local.access!==provider.access||local.restriction!==provider.restriction||local.moderation_revision!==local.confirmed_moderation_revision||provider.approvedRoleId!==(row?.approved_hosted_role_id??'')||provider.approvedRoleId!==(local.approved_role_id??''))?'changing':provider.managed&&!local?'unavailable':'complete';
+ if(local?.requires_review&&(reviews?.permit_epoch??-1)<local.review_epoch_floor)reviews=null;
  const update:WorkVisibility['update']=access==='public'&&reviews&&['pending','rejected'].includes(reviews.status)?reviews.status as 'pending'|'rejected':'none';
- const revoked=provider.managed&&everPublic&&['approval_unavailable','not_approved'].includes(provider.restoreReason);
+ const requiresReview=!!(provider.requiresReview||local?.requires_review);
+ const revoked=!requiresReview&&provider.managed&&everPublic&&['approval_unavailable','not_approved'].includes(provider.restoreReason);
  const review:WorkVisibility['review']=update!=='none'?'none':reviews?.status==='pending'?'pending':reviews?.status==='rejected'?'rejected':revoked?'revoked':row?.status==='needs_review'?'needs_review':'none';
  const restrictionNote=restriction==='suspended'?moderation?.suspension:moderation?.other;
- const restorable=provider.restorable&&restriction==='none'&&syncState==='complete';
+ const restorable=!requiresReview&&provider.restorable&&restriction==='none'&&syncState==='complete';
  const actions:WorkVisibility['actions']=[];
  if(syncState==='complete'&&restriction!=='takedown'){
-  if(!provider.rewardRetention)actions.push('set_private');
-  if(restriction!=='suspended'&&!provider.rewardRetention)actions.push('set_unlisted');
+  if(!requiresReview&&!provider.rewardRetention)actions.push('set_private');
+  if(!requiresReview&&restriction!=='suspended'&&!provider.rewardRetention)actions.push('set_unlisted');
   if(restriction==='none'||restriction==='delisted'){
    if(restorable)actions.push('restore_public');
-   else actions.push(access==='public'?'submit_update':'submit_review');
+   else if(!requiresReview||review!=='pending')actions.push(access==='public'?'submit_update':'submit_review');
   }
   if(review==='pending'||update==='pending')actions.push('cancel_review');
  }
- const workVisibility:WorkVisibility={access,effectiveAccess:syncState!=='complete'?'unavailable':restriction==='suspended'||restriction==='takedown'?'denied':access==='private'?'owner':access==='unlisted'||restriction==='delisted'?'link':'public',
+ const workVisibility:WorkVisibility={access,...(requiresReview?{requiresReview:true,...(local?.moderation_reason===null?{restoredPrivate:true}:local?.moderation_reason?{moderationNote:local.moderation_reason}:{})}:{}),effectiveAccess:syncState!=='complete'?'unavailable':restriction==='suspended'||restriction==='takedown'?'denied':access==='private'?'owner':access==='unlisted'||restriction==='delisted'?'link':'public',
   ...(provider.rewardRetention?{rewardRetention:provider.rewardRetention}:{}),review,update,everPublic,revisionState:provider.revisionState,restorable,
   restoreReason:syncState!=='complete'?'unavailable':restriction!=='none'?'restricted':restorable?'none':provider.restoreReason==='content_changed'?'content_changed':provider.restoreReason==='not_approved'?'no_approval':'revision_unknown',
   draftChanged:provider.revisionState==='changed',restriction,...(reviews?.status==='rejected'&&reviews.note?{reviewNote:reviews.note}:{}),
@@ -132,7 +137,7 @@ async function projectOwnerVisibility(provider:WorkOwnerView,local:ManagedWork|n
   // 通過並附改進建議：最近一張是通過且附了建議，作者卡片列與結果頁要用
   ...(reviews?.status==='approved'&&reviews.approve_suggestions?{reviewSuggestions:parseReviewReasons(reviews.approve_suggestions),reviewId:reviews.id}:{}),
   ...(restriction!=='none'&&restrictionNote?{restrictionNote}:{}),
-  policyRevision:await revision({rewardRetention:provider.rewardRetention??null,provider:provider.policyRevision,local:local?[local.work_id,local.provider,local.source_role_id,local.access,local.epoch,local.restriction,local.approved_role_id,local.sync_state,local.sync_operation_id,local.moderation_revision,local.confirmed_moderation_revision]:null,row:row?[row.status,row.approved_version_id,row.approved_hosted_role_id,row.board_hidden,row.public_blocked]:null,reviews,everPublic}),
+  policyRevision:await revision({...(requiresReview?{requiresReview:true}:{}),rewardRetention:provider.rewardRetention??null,provider:provider.policyRevision,local:local?[local.work_id,local.provider,local.source_role_id,local.access,local.epoch,local.restriction,local.approved_role_id,local.sync_state,local.sync_operation_id,local.moderation_revision,local.confirmed_moderation_revision]:null,row:row?[row.status,row.approved_version_id,row.approved_hosted_role_id,row.board_hidden,row.public_blocked]:null,reviews:reviews?{...reviews,permit_epoch:undefined}:null,everPublic}),
   approvalRevision:await revision({provider:provider.approvalRevision,approved:row?.approved_version_id??null,role:row?.approved_hosted_role_id??null,everPublic}),actions,syncState};
  return workVisibility;
 }
@@ -176,13 +181,13 @@ async function ownerVisibilityBatch(env:Env,sources:string[],token:string,allowU
     CROSS JOIN review_submissions s ON s.provider='${DEFAULT_PROVIDER}' AND s.source_role_id=requested.source
     WHERE NOT EXISTS(SELECT 1 FROM hosting_versions v WHERE v.submission_id=s.id)
    )
-   SELECT * FROM (
+   SELECT s.*,${permitEpoch} FROM (
     SELECT s.id,s.kind,s.status,s.note,s.submitted_at,s.decided_at,s.reject_reasons,s.approve_suggestions,m.source,
      ROW_NUMBER() OVER(PARTITION BY m.source ORDER BY s.submitted_at DESC,s.rowid DESC) AS n,
      MAX(CASE WHEN s.status='approved' THEN 1 ELSE 0 END) OVER(PARTITION BY m.source) AS ever_public
     FROM matching m CROSS JOIN review_submissions s ON s.rowid=m.submission_rowid
     WHERE NOT ${FLIP_HIDDEN('s')}
-   ) WHERE n=1`).bind(ids).all<ReviewRow&{source:string;ever_public:number}>(),
+   ) s WHERE n=1`).bind(ids).all<ReviewRow&{source:string;ever_public:number}>(),
   env.DB.prepare(ownerRestrictionReasons).bind(ids).all<OwnerRestrictionReasons&{source_role_id:string}>(),
  ]);
  const cardMap=new Map(cards.results.map(r=>[r.source_role_id,r]));
