@@ -130,10 +130,11 @@ it('shows an actionable preview reminder without blocking unlisted or private',a
 
 it('offers resubmission only and explains why a moderated private work needs approval',async()=>{
  const submit=vi.fn(),apply=vi.fn();
- await mount({value:{...base,requiresReview:true,everPublic:true,revisionState:'same',actions:['submit_review']},onSubmit:submit,onApply:apply});
+ await mount({value:{...base,requiresReview:true,everPublic:true,revisionState:'same',actions:['submit_review']},appealUrl:'/me/community',onSubmit:submit,onApply:apply});
  expect(root.querySelector('input[value="unlisted"]')).toBeNull();
  expect(root.textContent).not.toContain(i18n.global.t('visibility.public.unknown'));
  expect(root.querySelector('[data-requires-review]')?.textContent).toContain('Discord');
+ expect(root.querySelector('[data-requires-review] a')?.getAttribute('href')).toBe('/me/community');
  root.querySelector<HTMLInputElement>('input[value="public"]')!.click();await nextTick();
  root.querySelector<HTMLButtonElement>('[data-visibility-apply]')!.click();
  expect(submit).toHaveBeenCalledOnce();expect(apply).not.toHaveBeenCalled();

@@ -59,7 +59,8 @@ async function copy(){try{await navigator.clipboard.writeText(props.shareUrl??''
    <div v-if="value?.rewardRetention" class="notice" data-reward-retention role="status"><p>{{ t('rewardRetention.lock.badge') }}</p><p>{{ retentionText('lock.reason',value.rewardRetention) }}</p></div>
    <div v-if="value?.requiresReview" class="notice" data-requires-review role="status">
     <p v-if="value.moderationNote">{{ t('cardModeration.reason',{reason:value.moderationNote}) }}</p>
-    <p>{{ t('visibility.state.requiresReview') }} <a :href="appealUrl" target="_blank" rel="noopener">Discord</a></p>
+    <p>{{ t('visibility.state.requiresReview') }}</p>
+    <a v-if="appealUrl" class="btn btn--lg" :href="appealUrl" target="_blank" rel="noopener">{{ t('community.join') }}</a>
    </div>
    <div role="radiogroup" :aria-label="t('visibility.title')" class="visibility-options">
     <label v-for="access in options" :key="access" class="visibility-option" :class="{'visibility-option--selected':selected===access&&!disabled(access),'visibility-option--disabled':disabled(access)}">
