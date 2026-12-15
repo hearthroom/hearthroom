@@ -321,3 +321,41 @@ it.each([true, false])('honors the page entry decision and restores focus after 
     localStorage.removeItem('hearthroom.announcementReads');
   }
 });
+
+it('returns to the phone list after a failed read, reload and second open', async () => {
+  app.unmount();
+  items = [notice({ id: 'retry', kind: 'author_compensation', path: '/me/notifications',
+    extra: { copy: { 'zh-Hant': { title: '作者信', body: '全文' } } }, actor: null, card: null })];
+  vi.stubGlobal('matchMedia', () => ({ matches: true, addEventListener() {}, removeEventListener() {} }));
+  const layers = [0];
+  const push = vi.spyOn(history, 'pushState').mockImplementation(state => { layers.push(state.announcementLayer); });
+  const back = vi.spyOn(history, 'back').mockImplementation(() => {
+    layers.pop();
+    window.dispatchEvent(new PopStateEvent('popstate', { state: { announcementLayer: layers.at(-1) } }));
+  });
+  const click = async (selector: string) => {
+    document.querySelector<HTMLButtonElement>(selector)!.click();
+    await settle();
+  };
+  try {
+    app = createApp(NotificationBell).use(router).use(i18n).use(createPinia());
+    app.mount(el);
+    await settle();
+    await click('.bell__btn');
+    mock.request.mockRejectedValueOnce(new Error('read failed'));
+    await click('[data-key="retry"]');
+    expect(document.querySelector('.bell__state[role=alert]')).not.toBeNull();
+    expect(layers).toEqual([0, 1]);
+    await click('.bell__state .btn');
+    await click('[data-key="retry"]');
+    expect(layers).toEqual([0, 1, 2]);
+    await click('.bell__back');
+    expect(layers).toEqual([0, 1]);
+    expect(document.querySelector('.bell__panel')).not.toBeNull();
+    expect(document.querySelector('.bell__back')).toBeNull();
+  } finally {
+    push.mockRestore();
+    back.mockRestore();
+    vi.unstubAllGlobals();
+  }
+});

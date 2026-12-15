@@ -241,8 +241,13 @@ function close(navigate = false) {
     void router.replace({ path: route.path, query, hash: route.hash });
   }
 }
+// A failed read replaces the phone detail with the list and retry prompt.
+// Drop its history entry too, so retrying cannot stack a second detail.
+watch(failed, (value) => {
+  if (value && open.value && depth === 2 && selected.value) history.back();
+});
 function back(pop = false) {
-  if (inDetail.value) {
+  if (inDetail.value || (pop && depth === 2)) {
     // One history change, one transition. Only popstate consumes the detail entry.
     if (!pop && depth > 1) {
       history.back();
