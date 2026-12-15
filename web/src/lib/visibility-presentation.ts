@@ -1,7 +1,11 @@
 import type { WorkVisibility } from './work-visibility';
+export function visibilityRestrictionKey(v:WorkVisibility):string {
+ const key = `visibility.restriction.${v.restriction}`;
+ return v.restrictionNote?.trim() ? key : `${key}NoReason`;
+}
 export function visibilityStateKey(v:WorkVisibility,editor=false):string {
  if(v.syncState!=='complete')return v.syncState==='unavailable'?'visibility.operation.unknown':'visibility.operation.updating';
- if(v.restriction!=='none')return `visibility.restriction.${v.restriction}`;
+ if(v.restriction!=='none')return visibilityRestrictionKey(v);
  if(v.review==='revoked')return 'visibility.state.revoked';
  if(v.update==='pending')return editor?'visibility.editor.pendingPublic':'visibility.state.updatePending';
  if(v.update==='rejected')return 'visibility.state.updateRejected';

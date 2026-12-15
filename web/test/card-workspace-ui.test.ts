@@ -276,6 +276,17 @@ it('keeps keyboard focus inside a dialog opened while its initial owner read is 
  expect(document.querySelector('[role="dialog"]')).toBeNull();expect(document.activeElement).toBe(trigger);
 });
 
+it('omits the reason separator on a delisted card without a moderation event',async()=>{
+ const projection=visibilityPolicy({access:'public',effectiveAccess:'link',restriction:'delisted'});
+ mocks.fetch.mockResolvedValue(result([{...fixture,roleId:'original',registered:true,status:'approved',workVisibility:projection}]));
+ const previous=i18n.global.locale.value;
+ try{
+  i18n.global.locale.value='zh-Hant';
+  await mount();
+  expect(root.querySelector('.card__body')?.textContent).toContain('站方已將這張卡移出榜單。連結仍可使用，申訴請到 Discord。');
+ }finally{i18n.global.locale.value=previous;}
+});
+
 it.each(['delisted','suspended','takedown'])('gives %s restrictions priority over the stored public access badge',async restriction=>{
  const projection=visibilityPolicy({access:'public',effectiveAccess:'denied',restriction,restrictionNote:'Synthetic restriction reason'});
  mocks.fetch.mockResolvedValue(result([{...fixture,roleId:'original',registered:true,status:'approved',workVisibility:projection}]));

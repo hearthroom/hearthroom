@@ -89,3 +89,23 @@ it("returns unread counts when the optional Provider reviewer hint reaches its d
     shorten.mockRestore();
   }
 });
+
+it("keeps the D1 reason when both header branches fail", async () => {
+  identities({ reviewer: 77001 });
+  await makeReviewer(77001);
+  const db = {
+    prepare(sql: string) {
+      if (sql.includes("SELECT role FROM reviewers")) throw Error("review unavailable");
+      if (sql.includes("SELECT COUNT(*) AS unread")) throw Error("D1_ERROR: database admission failed (7429)");
+      return env.DB.prepare(sql);
+    },
+    batch: env.DB.batch.bind(env.DB),
+  };
+  const writeDataPoint = vi.fn();
+  const response = await request(path, bearer("reviewer"), { DB: db, EVENTS: { writeDataPoint } });
+  expect(response.status).toBe(503);
+  expect(await response.json()).toEqual({error: "header_summary_unavailable"});
+  expect(writeDataPoint.mock.calls[0][0].blobs[13]).toBe("d1_overloaded");
+  expect(await env.DB.prepare("SELECT value FROM ops_metrics WHERE metric='route_5xx' AND operation=? AND outcome='d1_overloaded'")
+    .bind(path).first("value")).toBe(1);
+});

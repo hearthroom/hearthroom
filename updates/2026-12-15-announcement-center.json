@@ -1,0 +1,13 @@
+{
+  "tier": "feature",
+  "audience": "everyone",
+  "try": "/",
+  "spotlight": ["header.bell"],
+  "title": {
+    "zh-Hant": "點頁首鈴鐺就能看站內公告和模型更新，登入後也能在同一個視窗看個人通知。",
+    "zh-Hans": "点页面顶部的铃铛就能看站内公告和模型更新，登录后还能在同一个窗口看个人通知。",
+    "en": "Open the bell to see announcements and model updates, plus personal alerts when signed in.",
+    "ja": "ベルからお知らせとモデルの更新情報を確認でき、ログイン後は個人宛の通知も同じ画面で読めます。",
+    "ko": "종 아이콘을 누르면 공지와 모델 업데이트를 볼 수 있고, 로그인하면 개인 알림도 함께 확인할 수 있어요."
+  }
+}

@@ -24,6 +24,25 @@ it('returns an empty card search for an oversized LIKE pattern', async () => {
  expect(response.status).toBe(200);
  expect(await response.json()).toEqual({items:[],hasNext:false});
 });
+it('distinguishes completed reviewer deletions from ordinary blocks in search and detail', async () => {
+  const db = env.DB;
+  const check = async (reviewerDeleted:boolean) => {
+    const expected = {publicBlocked:true, reviewerDeleted};
+    expect(await (await request('/cards?q='+card)).json()).toMatchObject({items:[expected]});
+    expect(await (await request('/cards/'+card)).json()).toMatchObject({card:expected});
+  };
+  await db.prepare("UPDATE cards SET public_blocked=1 WHERE id=?").bind(card).run();
+  await check(false);
+  await db.prepare(`INSERT INTO reviewer_card_deletions
+    (removal_id,card_id,provider,source_role_id,reviewer_id,reason,previous_blocked,state,updated_at)
+    SELECT 'test-removal',id,provider,source_role_id,'member-2','internal',1,'hiding',1 FROM cards WHERE id=?`).bind(card).run();
+  await check(false);
+  for (const state of ['hidden','restoring','restored']) {
+    await db.prepare("UPDATE reviewer_card_deletions SET state=? WHERE card_id=?").bind(state,card).run();
+    await check(state!=='restored');
+  }
+});
+
 async function legacyDelist() {
   const id = crypto.randomUUID();
   const operationId = crypto.randomUUID();

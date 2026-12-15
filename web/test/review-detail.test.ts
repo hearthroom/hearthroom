@@ -652,6 +652,32 @@ const authorCards=[
  {id:'100003',name:'舊作',coverUrl:null,adultHidden:false,status:'approved',publicBlocked:false,boardHidden:false,held:false,reReview:false,decided:1,rejected:0,latest:{id:'s8',status:'approved',submittedAt:3,decidedAt:4,reopen:false},current:false},
  {id:'100004',name:null,coverUrl:null,adultHidden:true,status:'rejected',publicBlocked:false,boardHidden:false,held:false,reReview:false,decided:1,rejected:1,latest:{id:'s7',status:'rejected',submittedAt:2,decidedAt:3,reopen:false},current:false},
 ];
+it('distinguishes an author withdrawal, moderator takedown and restored private card',async()=>{
+ api.fetchReviewDetail.mockReset().mockResolvedValue({...pendingDetail(),author});
+ const items=[undefined,'made_private','restored_private'].map((privateAction,i)=>({...authorCards[2],id:String(i+1),status:'unshared',privateAction}));
+ api.fetchReviewAuthorCards.mockResolvedValue({items,total:items.length});
+ await remount();
+ await vi.waitFor(()=>expect(el.querySelector('[data-author-cards-toggle]')).toBeTruthy());
+ el.querySelector<HTMLButtonElement>('[data-author-cards-toggle]')!.click();
+ await vi.waitFor(()=>expect(el.querySelectorAll('[data-author-card-status]')).toHaveLength(3));
+ const labels=[...el.querySelectorAll('[data-author-card-status]')].map(e=>e.textContent);
+ expect(labels).toEqual(['mine.badge.unshared','cardModeration.action.made_private','cardModeration.action.restored_private'].map(k=>i18n.global.t(k)));
+});
+
+it('labels deleted author works once without publishing, ranking or takedown badges',async()=>{
+ api.fetchReviewDetail.mockReset().mockResolvedValue({...pendingDetail(),author});
+ api.fetchReviewAuthorCards.mockResolvedValue({items:[{...authorCards[2],reviewerDeleted:true,publicBlocked:true,boardHidden:true},{...authorCards[0],publicBlocked:true}],total:2});
+ await remount();
+ await vi.waitFor(()=>expect(el.querySelector('[data-author-cards-toggle]')).toBeTruthy());
+ el.querySelector<HTMLButtonElement>('[data-author-cards-toggle]')!.click();
+ await vi.waitFor(()=>expect(el.querySelector('[data-author-card]')).toBeTruthy());
+ const chips=el.querySelector('[data-author-card="100003"] .item__chips')!;
+ expect(chips.textContent?.trim()).toBe(i18n.global.t('moderationV2.deleted'));
+ const pending=el.querySelector('[data-author-card="100001"] .item__chips')!;
+ expect(pending.textContent).toContain(i18n.global.t('review.author.status.pending'));
+ expect(pending.textContent).toContain(i18n.global.t('moderation.blocked'));
+});
+
 it('shows the original author and lists every card of the same person on demand',async()=>{
  api.fetchReviewDetail.mockReset().mockResolvedValue({...pendingDetail(),author});
  api.fetchReviewAuthorCards.mockResolvedValue({items:authorCards,total:4});
@@ -1239,7 +1265,7 @@ it.each([true,false,null])("does not suggest a retired suspension in a public re
  if(v2===false)await vi.waitFor(()=>expect(hint()).toContain(t('review.reopen.frozenDecide')));
  else{
   if(v2)await vi.waitFor(()=>expect(hint()).toContain(t('moderationV2.make_private')));
-  expect(hint()).not.toContain(t('moderation.action.suspend'));
+  expect(hint()).not.toContain('暫停公開');
  }
  expect(radio('reject')).toBeNull();
 });

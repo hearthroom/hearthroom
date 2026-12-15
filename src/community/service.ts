@@ -432,7 +432,7 @@ export async function purgeExpiredCommunityNotifications(env: Env, now = Date.no
 }
 
 /** Also runs on the website schedule when the bot is offline. Reads enforce expiry independently. */
-export async function communityMaintenance(env: Env) {
+export async function communityMaintenance(env: Env, sweepTime = Date.now()) {
   const now = Date.now();
   await env.DB.batch([
     env.DB.prepare("UPDATE community_awards SET expiry_notified=1 WHERE expires_at<=? AND expiry_notified=0").bind(now),
@@ -444,7 +444,10 @@ export async function communityMaintenance(env: Env) {
   ]);
   // Milestones cross without anyone opening a badge page; the sweep is set-based so
   // its cost does not grow with membership as a per-member loop would.
-  await sweepMilestones(env);
+  // Defer only the global favorites scan during 19:00–01:00 Taipei.
+  // Individual badge walls still evaluate the current owner on demand.
+  const hour = new Date(sweepTime).getUTCHours();
+  await sweepMilestones(env, { deferFavoritesReceived: hour >= 11 && hour < 17 });
   // 全服唯一（創作、社群、遊玩）：越線時間從本站資料算，跟里程碑同一拍。2026-12-14 全部停發（RETIRED_BADGES），濾完是空的就不查
   await awardFirstBadges(env, LOCAL_FIRST_BADGES.filter(b => !RETIRED_BADGES.has(b.key))).catch(async () => { await bumpOp(env.DB, 'badge_stats', 'first', 'error'); });
 }

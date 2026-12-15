@@ -9,6 +9,18 @@ import { flushMetrics, recordOpsMetric } from "./metrics-buffer";
  * 表裡多出來的列（舊版本、手動寫入）不會變成 Prometheus 標籤。
  */
 const METRICS = {
+  route_5xx: {
+    name: "hearthroom_route_5xx_total", help: "HTTP 5xx returned by the router, by route template and failure class.",
+    label: "route",
+    operations: [
+      "/v1/cards", "/v1/cards/:id", "/v1/cards/:id/leaderboard", "/v1/cards/:roleId/platforms",
+      "/v1/tags", "/v1/tags/counts", "/v1/authors", "/v1/fandoms", "/v1/suggest",
+      "/v1/me/conversations", "/v1/me/cards", "/v1/me/header-summary", "/v1/me/community/notifications/summary",
+      "/v1/updates", "/v1/announcements", "/v1/me/suki/visit", "/v1/auth/start", "/v1/auth/token",
+      "/internal/workshop/default-attach-access", "other",
+    ],
+    outcomes: ["d1_overloaded", "d1_timeout", "d1_reset", "d1_connection", "other"],
+  },
   card_report_requests: {
     name: "hearthroom_card_report_requests_total",
     help: "Staff report queue and assignment requests.",
@@ -32,6 +44,10 @@ const METRICS = {
     name: "hearthroom_discovery_cache_requests_total",
     help: "Visibility-verified public discovery cache lookups and shared fills.",
     label: "operation", operations: ["tags", "fandoms", "suggest"], outcomes: ["hit", "miss", "coalesced"],
+  },
+  announcement: {
+    name: "hearthroom_announcement_requests_total", help: "Announcement delivery and read-state requests.",
+    label: "operation", operations: ["summary", "list", "read"], outcomes: ["success", "denied", "error"],
   },
   site_notice: {
     name: "hearthroom_site_notice_requests_total",
@@ -325,6 +341,11 @@ export type AggregateProofShadowFailure = (typeof METRICS)['aggregate_proof_shad
 /** outcome 由各指標自己的 outcomes 推出：insufficient 只在發錢的指標合法。 */
 export async function bumpOp<M extends OpsMetric>(db: D1Database, metric: M, operation: string, outcome: (typeof METRICS)[M]["outcomes"][number], by = 1): Promise<void> {
   await recordOpsMetric(db, metric, operation, outcome, by, "Ops metric unavailable");
+}
+
+export function failureRoute(route: string) {
+  const routes: readonly string[] = METRICS.route_5xx.operations;
+  return routes.includes(route) ? route : "other";
 }
 
 const DEFAULT_PROXY_METRIC_KEY = 'api_proxy';

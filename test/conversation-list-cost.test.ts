@@ -2,7 +2,7 @@ import { createExecutionContext, env, waitOnExecutionContext } from 'cloudflare:
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { libraryRoutes } from '../src/library';
 import worker from '../src/index';
-import { ownedHistory } from '../src/owned-history';
+import { bindOwnedHistory, ownedHistory } from '../src/owned-history';
 import { upstream } from '../src/upstream';
 import type { Env } from '../src/types';
 import { bearer, makeMember, resetDb, restoreUpstream, whoAmI } from './helpers';
@@ -211,4 +211,28 @@ it('uses the original work provider for a Harbor copy rather than a colliding Ha
   const rows = await readPage(1, []);
   expect(rows.conversations).toMatchObject([{ cardNumber: 100001, conversationId: 'copied-conversation' }]);
   expect(rows.hasNextPage).toBe(false);
+});
+
+it('bounds lineage checks across historical revisions and rejects ambiguous works', async () => {
+  const member = await seedHistory();
+  await env.DB.prepare(`WITH RECURSIVE n(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM n WHERE x<6600)
+    INSERT INTO hosting_versions(version_id,work_id,member_id,operation_id,source_role_id,provider,hosted_revision_id,state,created_at)
+    SELECT 'v-'||x,'cost-work-1',?,'op-'||x,'cost-source-1','arkolink','old-'||x,'retired',1 FROM n`).bind(member).run();
+  const samples: Sample[] = [];
+  const db = { prepare(sql: string) {
+    return { bind: (...values: unknown[]) => ({ all: async () => {
+      const result = await env.DB.prepare(sql).bind(...values).all();
+      samples.push({ sql, values, reads: result.meta.rows_read });
+      return result;
+    } }) };
+  } } as unknown as D1Database;
+  const capability = { conversationId: 'saved', roleId: 'cost-source-1', canGenerate: true };
+  const check = () => bindOwnedHistory({ ...env, DB: db } as Env, 'old-6600', 'saved', capability);
+  expect(await check()).toEqual(capability);
+  await env.DB.prepare("UPDATE hosting_versions SET work_id='cost-work-2',hosted_revision_id='old-6600' WHERE version_id='v-1'").run();
+  expect(await check()).toBeNull();
+  const plan = (await env.DB.prepare('EXPLAIN QUERY PLAN ' + samples[0].sql)
+    .bind(...samples[0].values).all<{detail: string}>()).results.map(r => r.detail);
+  console.log('lineage lookup', JSON.stringify({ reads: samples.map(s => s.reads), plan }));
+  expect(Math.max(...samples.map(s => s.reads))).toBeLessThan(32);
 });

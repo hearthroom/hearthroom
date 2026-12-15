@@ -51,7 +51,7 @@ import {applyQAIdentity} from './members';
 import { HEAT_CRON, syncHeat } from "./heat";
 import { transferGateRoutes, isTransferHeld } from './draft-transfer-gate';
 import { syncCardQualityPlay } from './card-quality-play-sync';
-import { bumpOp, bumpApiProxy } from './ops-metrics';
+import { bumpOp, bumpApiProxy, failureRoute } from './ops-metrics';
 import { bindMetricsDb, flushMetricsWithRetry, parseMetricsFlushMs } from './metrics-buffer';
 import { apiProxyRequestPath, proxyApi } from './api-proxy';
 import { accountAuthRoutes, accountAuthMaintenance, canReadSiteSession, siteSessionCookie, syncNickname } from './account-auth';
@@ -72,6 +72,7 @@ import { listReviewDecisions, correctReview, correctionEligibility } from './rev
 import { flipDetail, startFlip, withdrawFlip } from './review-flip';
 import { pickLocale } from './types';
 import { communityMaintenance, NOTIFICATION_RETENTION_MS, purgeExpiredCommunityNotifications } from "./community/service";
+import { announcementRoutes } from "./announcements";
 import { communityRoutes, notificationSummary } from "./community/routes";
 import { dispatchPush, queuePush } from "./community/push";
 import { libraryRoutes } from "./library";
@@ -99,6 +100,7 @@ import { configuredApiBase, openApiBaseOf } from "./providers";
 import { connectedMemberId } from './connections';
 import { saveMemberId } from './members';
 import { type Context, Hono } from "hono";
+import { matchedRoutes } from "hono/route";
 import {
   CARD_NUMBER,
   syncStatement,
@@ -139,7 +141,7 @@ import {scheduledFailureKind} from './scheduled-failure';
 import {reconcileUnfencedPublications,runWorkReconciliation,WORK_RECONCILE_CRON} from './work-reconcile';
 import {workPolicyGateway} from "./work-policy";
 import {AGGREGATE_RESPONSE_TTL_SECONDS,filterPublicRows,currentCardAccess,unlistedCardRow,proveCachedPublicAggregates,proveScheduledPublicCatalog,type VisibilityReadSurface} from './work-read';
-import { aggregateProofFailure, AggregateProofExpired, AggregateProofRevisionChanged, publicReadFailureDetail, VisibilityProviderUnavailable } from './work-read-failures';
+import { d1ReadFailure, aggregateProofFailure, AggregateProofExpired, AggregateProofRevisionChanged, publicReadFailureDetail, VisibilityProviderUnavailable } from './work-read-failures';
 import { cardAuthorMemberSql, providerOf, requestIdentity, reviewerRole, isHumanReviewer, isReviewAgent, memberByHandle, memberNsfw, memberProfile, missingMemberStatements, requireMember, requireReviewer, resolveMember, updateMemberNsfw, viewerAllowsNsfw, memberHiddenTags, updateMemberHiddenTags } from "./members";
 import { followList, ownFollowVisibility, parseFollowVisibility, publicFollowStats, updateFollowVisibility } from "./follow-visibility";
 import { configuredProviders, hasChat, parseProvider, requireConfigured, DEFAULT_PROVIDER, PROVIDER_NAMES, type ProviderId, reviewEnabled, responseProvider } from "./providers";
@@ -203,7 +205,29 @@ import { isPromoPurchasePath, promoRedirect } from './promo-links';
 
 import { qaContextRoutes, verifyQAContext, excludeQABrowser, isQABrowser } from './qa-browser-context';
 
-const app = new Hono<{ Bindings: Env; Variables: { ev: Pending } }>();
+function failureReason(...errors: unknown[]) {
+  for (const error of errors) {
+    const reason = d1ReadFailure(error);
+    if (reason !== "d1_other") return reason;
+  }
+  return "other" as const;
+}
+
+const app = new Hono<{ Bindings: Env; Variables: { ev: Pending; summaryFailure?: ReturnType<typeof failureReason> } }>();
+
+// The session exclusion check can itself fail before analytics is safe.
+// Count only an allowlisted template and reason, never a URL or identity.
+app.use("*", async (c, next) => {
+  await next();
+  if (c.res.status < 500 || isQABrowser(c.env)) return;
+  const route = matchedRoutes(c).find(r => r.method === c.req.method && !r.path.includes("*"))?.path ?? c.req.routePath;
+  try {
+    c.executionCtx.waitUntil(bumpOp(c.env.DB, "route_5xx", failureRoute(route), c.get("summaryFailure") ?? failureReason(c.error)));
+  } catch {
+    // A missing or closed execution context must not replace the response.
+  }
+});
+
 const isPublicFeedPath = (path: string) => path === '/v1/cards' || isPublicAggregatePath(path);
 
 // Public identities and avatar aliases cannot expose a test member, including
@@ -221,12 +245,15 @@ app.use('*',async(c,next)=>{
  const path=new URL(c.req.url).pathname;
  if(path==='/internal/qa/accounts')return qaAccountControlRoutes.fetch(c.req.raw,c.env,c.executionCtx);
  if(path==='/internal/qa/browser-context')return qaContextRoutes.fetch(c.req.raw,c.env,c.executionCtx);
- // These list handlers always check viewer access. Avoid resolving a session
- // owner for cookie-bearing requests whose handler may never use the result.
- const sharesListSession = (path==='/v1/cards'||path==='/v1/tags/counts'||path==='/v1/authors'||/^\/v1\/authors\/[^/]+$/.test(path))
-  && (!c.req.header('Authorization')?.match(/^Bearer\s+\S+$/)||c.req.query('nsfw')==='1')
-  && canReadSiteSession(c);
- if(await verifyQAContext(c.req.raw,c.env)||await qaSessionHint(c.req.raw,c.env.DB,sharesListSession?c.env.siteSessionRead:undefined)){
+ // Resolve owner details with the exclusion check only when this request
+ // will also read the site session. Never share a session across requests.
+ const bearer = /^Bearer\s+\S+$/.test(c.req.header('Authorization') ?? '');
+ const memberRead = bearer && (path==='/v1/me/header-summary'||path==='/v1/me/community/notifications/summary'
+  ||path==='/v1/me/conversations'||path==='/v1/announcements');
+ const viewerRead = (path==='/v1/cards'||path==='/v1/tags/counts'||path==='/v1/authors'||/^\/v1\/authors\/[^/]+$/.test(path))
+  && (!bearer||c.req.query('nsfw')==='1');
+ const sharesSession = (memberRead || viewerRead) && canReadSiteSession(c);
+ if(await verifyQAContext(c.req.raw,c.env)||await qaSessionHint(c.req.raw,c.env.DB,sharesSession?c.env.siteSessionRead:undefined)){
   c.env=excludeQABrowser(c.env);
   c.header('Cache-Control','private, no-store');
   if(path==='/v1/analytics/session')return c.json({enabled:false});
@@ -252,8 +279,13 @@ app.use("*", async (c, next) => {
   // beacon 端點自己發事件；健康檢查沒有分析價值
   const path = new URL(c.req.url).pathname;
   if (path === "/v1/e" || path === "/v1/health" || path === "/v1/region") return;
-  if (c.res.status >= 500 && c.req.method === "GET" && isPublicFeedPath(c.req.path)) {
-    ev.detail = c.error ? publicReadFailureDetail(c.error) : "public_other";
+  if (c.res.status >= 500) {
+    if (c.req.method === "GET" && isPublicFeedPath(c.req.path)) {
+      ev.detail = c.error ? publicReadFailureDetail(c.error) : "public_other";
+    } else if (failureRoute(c.req.routePath) !== "other") {
+      const reason = c.get("summaryFailure") ?? failureReason(c.error);
+      if (reason !== "other") ev.detail ??= reason;
+    }
   }
   const campaign = ev.event === 'page_html' && c.req.method === 'GET'
     && clientKind(c.req.header('User-Agent')) !== 'bot'
@@ -2074,6 +2106,7 @@ app.post("/v1/blog/posts/:postId/comments", async (c) => {
   return c.json({ commentId: created.commentId, status: created.status }, 201);
 });
 
+app.route("/", announcementRoutes);
 app.route("/", communityRoutes);
 app.route("/", campaignRoutes);
 app.route("/", promoRoutes);
@@ -2589,6 +2622,7 @@ app.get("/v1/me/header-summary", async (c) => {
     notificationSummary(c.env, member.id, c.req.query("lang"), c.req.header("X-Device-Token")),
   ]);
   if (review.status === "rejected" && notifications.status === "rejected") {
+    c.set("summaryFailure", failureReason(review.reason, notifications.reason));
     return c.json({ error: "header_summary_unavailable" }, 503);
   }
   note(c, { outcome: review.status === "fulfilled" && notifications.status === "fulfilled" ? "ok" : "partial" });
@@ -4101,6 +4135,10 @@ export default {
     return response;
   },
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
+    // Temporary load reduction until 05:00 Taipei. Keep the existing trigger
+    // and admit only :52 so skipped runs do no D1 work, even for maintenance.
+    if (event.cron === HEAT_CRON && event.scheduledTime < Date.parse("2026-12-16T05:00:00+08:00")
+      && new Date(event.scheduledTime).getUTCMinutes() !== 52) return;
     const metricsFlushMs = parseMetricsFlushMs(env.METRICS_FLUSH_MS);
     const cronEnv = env.DB && metricsFlushMs > 0
       ? { ...env, DB: bindMetricsDb(env.DB, env.DB, ctx, metricsFlushMs, { deferToExplicitFlush: true }) }

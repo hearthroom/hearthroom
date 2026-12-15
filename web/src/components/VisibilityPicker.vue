@@ -3,11 +3,20 @@ import { computed, onBeforeUnmount, ref, useId, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {retentionText} from '@/lib/reward-retention';
 import { requiresFirstRegistration, type WorkAccess, type WorkVisibility } from '@/lib/work-visibility';
+import { visibilityRestrictionKey } from '@/lib/visibility-presentation';
 import QuotaDeviceHelp from './QuotaDeviceHelp.vue';
 import { noteShareLinkCreated } from '@/lib/share-ref';
 const props=withDefaults(defineProps<{value:WorkVisibility|null;phase:string;dirty?:boolean;missing?:string;previewMissing?:boolean;quotaFull?:boolean;quotaShared?:boolean;shareUrl?:string;shareRole?:string;newCard?:boolean;primary?:boolean;appealUrl?:string;resumeAction?:string;selectPublic?:number}>(),{dirty:false,quotaFull:false,quotaShared:false});
 const emit=defineEmits<{apply:[access:WorkAccess];submit:[];cancelReview:[];check:[];resume:[];reload:[];missing:[];cover:[]}>();
 const {t}=useI18n();const uid=useId();
+const restrictionCopy = computed(() => {
+ const v = props.value;
+ if (!v || v.restriction === 'none') return null;
+ const text = t(visibilityRestrictionKey(v), { reason: v.restrictionNote ?? '' });
+ // A reviewer can mention Discord too. Only link the final appeal destination.
+ const index = text.lastIndexOf('Discord');
+ return { before: text.slice(0, index), after: text.slice(index + 'Discord'.length) };
+});
 const selected=ref<WorkAccess|null>(null),cancel=ref(false),copied=ref(false),copyFailed=ref(false);
 const options=computed<WorkAccess[]>(()=>props.value?.requiresReview?['private','public']:['private','unlisted','public']);
 const busy=computed(()=>!['ready','error'].includes(props.phase));
@@ -73,7 +82,7 @@ async function copy(){try{await navigator.clipboard.writeText(props.shareUrl??''
       <span :id="`${uid}-${access}`" class="visibility-option__description">{{ t(access==='public'&&delistedReview?'visibility.description.delisted':`visibility.description.${access}`) }}</span>
       <span v-if="access==='unlisted'&&previewMissing" class="subtle" data-cover-reminder><span aria-hidden="true">ⓘ </span>{{ t('visibility.cover.previewHint') }} <button type="button" class="link cover-upload" @click.prevent="emit('cover')">{{ t('editor.cover.upload') }}</button></span>
       <template v-if="access==='public'&&value">
-       <span v-if="value.restriction!=='none'" class="visibility-option__reason">{{ t(`visibility.restriction.${value.restriction}`,{reason:value.restrictionNote??''}).split('Discord')[0] }}<a :href="appealUrl" target="_blank" rel="noopener">Discord</a>{{ t(`visibility.restriction.${value.restriction}`,{reason:value.restrictionNote??''}).split('Discord')[1] }}</span>
+       <span v-if="restrictionCopy" class="visibility-option__reason">{{ restrictionCopy.before }}<a :href="appealUrl" target="_blank" rel="noopener">Discord</a>{{ restrictionCopy.after }}</span>
        <span v-else-if="pending" class="visibility-option__reason">{{ t(value.update==='pending'?'visibility.badge.updatePending':'mine.badge.pending') }}</span>
        <span v-else-if="dirty" class="visibility-option__reason">{{ t('visibility.saveFirst') }}</span>
        <button v-else-if="missing" type="button" class="link visibility-missing" @click.prevent="emit('missing')">{{ t('visibility.missing',{fields:missing}) }}</button>

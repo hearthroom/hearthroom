@@ -742,7 +742,7 @@ export interface ReviewAuthor { name: string; communityName: string | null; hand
 export interface ReviewAuthorCard {
   id: string; name: string | null; coverUrl: string | null; adultHidden: boolean;
   status: "pending" | "approved" | "rejected" | "needs_review" | "unshared" | string;
-  publicBlocked: boolean; boardHidden: boolean; held: boolean; reReview: boolean;
+  publicBlocked: boolean; reviewerDeleted?: boolean; privateAction?: "made_private" | "restored_private"; boardHidden: boolean; held: boolean; reReview: boolean;
   decided: number; rejected: number;
   latest: { id: string; status: string; submittedAt: number; decidedAt: number | null; reopen: boolean } | null;
   current: boolean;

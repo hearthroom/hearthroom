@@ -10,7 +10,7 @@ export const HEAT_CRON = "2-59/10 * * * *";
 export const HEAT_BATCH = 200;
 /**
  * 一次執行最多 50 個對外請求（見 wrangler.toml SYNC_BATCH_SIZE 的說明），D1 的讀寫也算；
- * 留給一次讀卡、一次寫回、兩筆指標與餘裕，其餘都給 Harbor 的批次。44 批 × 200＝8800 張。
+ * 取數與寫回合計最多 45 次，其餘留給維護開關、讀卡、指標與餘裕。保留原本 44 批 × 200＝8800 張。
  */
 const HEAT_CALLS = 44;
 
@@ -30,9 +30,25 @@ export async function syncHeat(env: Env, batchSize = HEAT_BATCH): Promise<{ batc
   if (rows.length > capacity) console.warn("heat sync: more cards than one run can read; the rest wait", { cards: rows.length, capacity });
   const writes: D1PreparedStatement[] = [];
   const talkWrites: boolean[] = [];
+  // Spend the unused upstream call budget on smaller commits. Each commit
+  // finishes before the next network fetch, leaving D1 available between groups.
+  const calls = Math.min(HEAT_CALLS, Math.ceil(rows.length / batchSize));
+  const batchesPerWrite = Math.max(1, Math.ceil(calls / (HEAT_CALLS + 1 - calls)));
+  let updated = 0;
+  let talk_updated = 0;
+  async function flush() {
+    if (!writes.length) return;
+    const results = await env.DB.batch(writes);
+    results.forEach((result, index) => {
+      updated += result.meta.changes ?? 0;
+      if (talkWrites[index]) talk_updated += result.meta.changes ?? 0;
+    });
+    writes.length = talkWrites.length = 0;
+  }
   let batches = 0;
   let failed = 0;
   for (let i = 0; i < Math.min(rows.length, capacity); i += batchSize) {
+    if (batches && batches % batchesPerWrite === 0) await flush();
     const chunk = rows.slice(i, i + batchSize);
     batches++;
     let stats: HeatBatch;
@@ -65,9 +81,7 @@ export async function syncHeat(env: Env, batchSize = HEAT_BATCH): Promise<{ batc
     if (hasHeat) add(`heat=${heat}`, `cards.heat<>${heat}`, false);
     if (hasTalk) add(`talk_num=${talk}`, `cards.talk_num<>${talk}`, true);
   }
-  const results = writes.length ? await env.DB.batch(writes) : [];
-  const updated = results.reduce((n, r) => n + (r.meta.changes ?? 0), 0);
-  const talk_updated = results.reduce((n, r, i) => n + (talkWrites[i] ? r.meta.changes ?? 0 : 0), 0);
+  await flush();
   if (batches > failed) await bumpOp(env.DB, "card_heat", "batch", "success", batches - failed);
   if (failed) await bumpOp(env.DB, "card_heat", "batch", "error", failed);
   return { batches, failed, updated, talk_updated, skipped: Math.max(0, rows.length - capacity), ms: Date.now() - started };

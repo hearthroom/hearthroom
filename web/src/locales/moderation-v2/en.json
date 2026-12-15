@@ -2,9 +2,9 @@
   "unset": "Reviewer (unnamed)",
   "name": "Edit display name",
   "public": "Use a Chinese name your team recognizes. Your public nickname also syncs to Harbor.",
-  "make_private": "Propose delisting",
+  "make_private": "Propose takedown",
   "delete": "Propose deletion",
-  "byPrivate": "{name} proposed delisting",
+  "byPrivate": "{name} proposed a takedown",
   "byDelete": "{name} proposed deletion",
   "target": "Target version {version}",
   "receipt": "Report {n} · Version {version}",
@@ -46,5 +46,5 @@
   "reopenFrozen": "Review the public details saved when the case opened. You can keep the approval or correct the rating.",
   "frozenDecide": "This review uses the public details saved when the case opened.",
   "arbReopen": "Arbitration leaves the original approval in place.",
-  "delistGuide": "Reopening a review does not delist the card. To delist it, choose “{action}” in “{works}”. Another reviewer must approve the proposal first."
+  "delistGuide": "The card stays public during review. To take it down, choose “{action}” in “{works}”. Another reviewer must approve the proposal first."
 }

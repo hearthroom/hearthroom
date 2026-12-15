@@ -26,12 +26,14 @@ export const useNotifications = defineStore("notifications", () => {
   const items = ref<CommunityNotice[]>([]);
   const loaded = ref(false);
   const busy = ref(false);
+  const failed = ref(false);
   let generation = 0;
+  let sessionVersion = 0;
 
   async function token(): Promise<string | null> {
     return session.me ? await session.accessToken() : null;
   }
-  function reset() { generation++; unread.value = 0; items.value = []; loaded.value = false; }
+  function reset() { sessionVersion++; generation++; unread.value = 0; items.value = []; loaded.value = false; failed.value = false; }
 
   async function refresh(locale: string, load = fetchNotificationSummary): Promise<void> {
     const requestGeneration = ++generation;
@@ -45,15 +47,35 @@ export const useNotifications = defineStore("notifications", () => {
   async function load(locale: string): Promise<void> {
     const requestGeneration = generation;
     busy.value = true;
+    failed.value = false;
     try {
       const t = await token();
-      if (!t || requestGeneration !== generation) return;
+      if (requestGeneration !== generation) return;
+      if (!t) throw new Error("Session unavailable");
       const result = await communityRequest<{ items: CommunityNotice[] }>(`/me/community/notifications?lang=${encodeURIComponent(locale)}`, t);
       if (requestGeneration !== generation) return;
       items.value = orderNotices(result.items);
       unread.value = result.items.filter(n => !n.read_at).length;
       loaded.value = true;
-    } catch { /* 清單載不到時浮層顯示空態與重試 */ } finally { busy.value = false; }
+    } catch { if (requestGeneration === generation) failed.value = true; } finally { busy.value = false; }
+  }
+  // Keep the full message in the open page even if it falls outside the next 50 after reading.
+  async function readLetter(notice: CommunityNotice): Promise<void> {
+    if (notice.read_at || notice.kind !== "author_compensation") return;
+    // Reopening the bell can replace the list during the POST, even in the same session.
+    const version = sessionVersion;
+    const current = () => version === sessionVersion
+      ? items.value.find(n => n.id === notice.id && n.kind === notice.kind && !n.read_at)
+      : undefined;
+    const t = await token();
+    if (!t || !current()) return;
+    await communityRequest("/me/community/notifications/read", t, "POST", { id: notice.id });
+    const item = current();
+    if (!item) return;
+    generation++;
+    item.read_at = Date.now();
+    unread.value = Math.max(0, unread.value - 1);
+    items.value.sort(compareNotices);
   }
   async function read(notice: CommunityNotice): Promise<void> {
     if (notice.read_at) return;
@@ -71,12 +93,13 @@ export const useNotifications = defineStore("notifications", () => {
     generation++;
     const now = Date.now();
     for (const n of items.value) if (!n.read_at) n.read_at = now;
+    items.value.sort(compareNotices);
     unread.value = 0;
     try { const t = await token(); if (t) await communityRequest("/me/community/notifications/read-all", t, "POST"); } catch { /* 同上 */ }
   }
 
   watch(() => [currentProvider(), session.me?.accountNumId ?? null] as const, () => reset());
-  return { unread, items, loaded, busy, refresh, load, read, follow, readAll };
+  return { unread, items, loaded, busy, failed, refresh, load, read, readLetter, follow, readAll };
 });
 
 /** Same-tab navigation off the site; a seam so tests can watch where a notice leads. */
@@ -89,43 +112,66 @@ export const leave = { to: (url: string) => { window.location.assign(url); } };
 export function isExternalNotice(n: CommunityNotice): boolean {
   return isEnforcementKind(n.kind) && /^https:\/\//.test(n.path);
 }
-/** An unread account notice stays on top and carries the warning stripe; once read it is an ordinary notice. */
+/** An unread account or author compensation notice stays on top and carries the warning stripe; once read it is an ordinary notice. */
 export function isPinnedNotice(n: CommunityNotice): boolean {
-  return isEnforcementKind(n.kind) && !n.read_at;
+  return (isEnforcementKind(n.kind) || n.kind === "author_compensation") && !n.read_at;
 }
-/** Pinned notices first, otherwise the server's newest-first order. */
+function compareNotices(a: CommunityNotice, b: CommunityNotice) {
+  return Number(isPinnedNotice(b)) - Number(isPinnedNotice(a)) || b.created_at - a.created_at;
+}
+export function noticePath(n: CommunityNotice): string {
+  return n.kind === "author_compensation" ? "/me/notifications#notice-" + encodeURIComponent(n.id) : n.path;
+}
+// Only the addressed member receives the localized text. Render as text, never HTML.
+function letterCopy(n: CommunityNotice) {
+  const copy = n.extra?.copy as Record<string, { title?: unknown; body?: unknown }> | undefined;
+  const text = copy?.[String(i18n.global.locale.value)] ?? copy?.["zh-Hant"];
+  return typeof text?.title === "string" && typeof text.body === "string"
+    ? { title: text.title, body: text.body } : null;
+}
 export function orderNotices(list: CommunityNotice[]): CommunityNotice[] {
-  return [...list].sort((a, b) => Number(isPinnedNotice(b)) - Number(isPinnedNotice(a)));
+  return [...list].sort(compareNotices);
 }
+// Older reviewer deletions used "suspend" with the card number and restore deadline.
+function deletionReceipt(extra: CommunityNotice["extra"]) {
+  const { action, cardNumber, restoreUntil } = extra ?? {};
+  if ((action === "suspend" || action === "deleted") &&
+      typeof cardNumber === "number" && Number.isSafeInteger(cardNumber) &&
+      typeof restoreUntil === "number" && Number.isFinite(new Date(restoreUntil).getTime())) {
+    return { cardNumber, restoreUntil };
+  }
+  return null;
+}
+
 /** The line under the title and the call to action, for notices that have them. */
 export function noticeDetail(n: CommunityNotice): { body: string; cta: string } | null {
   const t = i18n.global.t;
+  if (n.kind === "author_compensation") return { body: letterCopy(n)?.body ?? "", cta: "" };
   if (n.kind === "card_moderation") {
     const action = n.extra?.action;
     if (!isCardModerationAction(action)) return null;
     const raw = typeof n.extra?.reason === "string" ? n.extra.reason.trim() : "";
     const reason = action === "provider_takedown" && (PROVIDER_TAKEDOWN_REASONS as readonly string[]).includes(raw)
       ? t(`cardModeration.providerReason.${raw}`) : raw;
-    const cardNumber = n.extra?.cardNumber;
-    const restoreUntil = n.extra?.restoreUntil;
-    if ((action === "suspend" || action === "deleted") && typeof cardNumber === "number" && Number.isSafeInteger(cardNumber) &&
-        typeof restoreUntil === "number" && Number.isFinite(new Date(restoreUntil).getTime())) {
+    const explanation = reason ? t("cardModeration.reason", { reason }) : "";
+    const deletion = deletionReceipt(n.extra);
+    if (deletion) {
+      const { cardNumber, restoreUntil } = deletion;
       const deadline = new Intl.DateTimeFormat(String(i18n.global.locale.value), {
         dateStyle: "medium", timeStyle: "short", ...(action === "deleted" ? { timeZone: "UTC" } : {}),
       }).format(restoreUntil);
-      const body = t("cardModeration.reviewerDeleteDetail", { cardNumber, deadline: action === "deleted" ? deadline + " UTC" : deadline, reason });
-      return { body, cta: "" };
+      const detail = t("cardModeration.reviewerDeleteDetail", { cardNumber, deadline: action === "deleted" ? deadline + " UTC" : deadline });
+      return { body: [explanation, detail].filter(Boolean).join(" "), cta: "" };
     }
-    if (action === "deleted") return {body: reason ? t("cardModeration.reason",{reason}) : t("cardModeration.action.deleted"), cta:""};
+    if (action === "deleted") return {body: explanation || t("cardModeration.action.deleted"), cta:""};
     if (action === "made_private" || action === "restored_private" || action === "migrated_private") {
-      const explanation = reason ? t("cardModeration.reason", {reason}) : "";
       return {body:[explanation,t("cardModeration.requiresReview")].filter(Boolean).join(" "),cta:t("cardModeration.view")};
     }
     const restored = action === "restore_public" || action === "restore_listing" || action === "provider_restore";
+    const appeal = action === "suspend" || action === "provider_takedown";
     const next = restored ? t("cardModeration.restored")
-      : action === "suspend" || action === "provider_takedown" ? t("cardModeration.appeal") : t("cardModeration.edit");
-    const description = reason ? t("cardModeration.reason", { reason })
-      : action === "review_metadata" ? t("cardModeration.metadata") : "";
+      : appeal ? t(reason ? "cardModeration.appeal" : "cardModeration.appealNoReason") : t("cardModeration.edit");
+    const description = explanation || (action === "review_metadata" ? t("cardModeration.metadata") : "");
     return { body: [description,next].filter(Boolean).join(" "),cta:t("cardModeration.view") };
   }
   if (n.kind === "card_report_result") {
@@ -159,6 +205,7 @@ export function noticeText(n: CommunityNotice): string {
     return label === key ? i18n.global.t("notifications.newNotice") : label;
   };
   const locale = String(i18n.global.locale.value);
+  if (n.kind === "author_compensation") return letterCopy(n)?.title || t("notifications.newNotice");
   const card = n.card?.name ? quote(locale, n.card.name) : "";
   const actor = n.actor?.name ?? "";
   const extra = n.extra ?? {};
@@ -169,7 +216,7 @@ export function noticeText(n: CommunityNotice): string {
       : t('community.noticeText.cover_tag_rule_many', { count });
   }
   if (n.kind === "card_moderation") {
-    const action = n.extra?.action;
+    const action = deletionReceipt(n.extra) ? "deleted" : n.extra?.action;
     const names = extra.names as Record<string,string> | undefined;
     const name = names && reportCardName(names,locale);
     return name && isCardModerationAction(action)

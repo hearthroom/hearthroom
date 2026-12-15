@@ -73,13 +73,13 @@ it.each([[true,false],[true,true],[false,false],[false,true]])("explains re-revi
     const action=i18n.global.t("moderationV2.make_private");
     const body=document.querySelector(".work-detail")!.textContent;
     expect(body).toContain(v2?action:i18n.global.t(legacy));
-    if(v2)expect(body).not.toContain(i18n.global.t("moderation.action.suspend"));
+    if(v2)expect(body).not.toContain(i18n.global.t(legacy));
     const input=document.querySelector<HTMLTextAreaElement>("#card-reason")!;
     input.value="Fixture";input.dispatchEvent(new Event("input"));await nextTick();
     document.querySelector<HTMLButtonElement>(".work-submit")!.click();
     const message=confirmState.current?.message;
     expect(message).toContain(v2?action:i18n.global.t(frozenOnly?legacy:"moderation.effect.reopen"));
-    if(v2)expect(message).not.toContain(i18n.global.t("moderation.action.suspend"));
+    if(v2)expect(message).not.toContain(i18n.global.t(legacy));
   } finally { settleConfirm(false);app.unmount(); }
 });
 
@@ -103,6 +103,9 @@ it("shows the migration label only for explicitly migrated cases in work history
       const key="cardModeration.action.migrated_private";
       expect(i18n.global.te(key,locale)).toBe(true);
       const [migrated,ordinary,invalid]=rows();
+      expect(i18n.global.t(key)).toBe(i18n.global.t("cardModeration.action.made_private"));
+      expect(document.querySelector(".work-timeline strong")?.textContent).toBe(i18n.global.t(key));
+      expect(migrated?.split(i18n.global.t(key))).toHaveLength(2);
       expect(migrated).toContain(i18n.global.t(key));
       expect(migrated).not.toContain(i18n.global.t("moderation.status.dismissed"));
       for(const text of [ordinary,invalid])expect(text).toContain(i18n.global.t("moderation.status.dismissed"));
@@ -111,11 +114,12 @@ it("shows the migration label only for explicitly migrated cases in work history
 });
 
 it.each([
+  {v2:true,status:"approved",privateBadge:false,reviewerDeleted:true},
   {v2:true,status:"unshared",privateBadge:true},
   {v2:true,status:"approved",privateBadge:false},
   {v2:false,status:"unshared",privateBadge:false},
-])("labels exact card matches in the grid, accessible status and dialog for v2=$v2 status=$status",async({v2,status,privateBadge})=>{
-  const card={id:"73",cardNumber:73,name:"Sample",version:"v1",tags:[],status};
+])("labels exact card matches in the grid, accessible status and dialog for v2=$v2 status=$status deleted=$reviewerDeleted",async({v2,status,privateBadge,reviewerDeleted=false})=>{
+  const card={id:"73",cardNumber:73,name:"Sample",version:"v1",tags:[],status,reviewerDeleted,publicBlocked:reviewerDeleted,boardHidden:reviewerDeleted};
   api.request.mockImplementation(async(path:string)=>path==="/moderation/capabilities"?{moderationV2:v2}:
     !v2?null:{cardId:73,availability:"unavailable",actions:[],detail:null});
   api.moderation.mockImplementation(async(path:string)=>path.startsWith("/cards?")?{items:[card]}:{card,cases:[],events:[],reviews:[]});
@@ -126,12 +130,12 @@ it.each([
   try {
     app.mount(el);
     await vi.waitFor(()=>expect(document.querySelector(".work-detail header")).toBeTruthy());
-    const label=i18n.global.t(privateBadge?"visibility.badge.madePrivate":"moderation.listed");
+    const label=i18n.global.t(reviewerDeleted?"moderationV2.deleted":privateBadge?"visibility.badge.madePrivate":"moderation.listed");
     expect(el.querySelector(".work-item .tile-status")?.textContent).toBe(label);
     const flags=el.querySelector(".work-item .tile-flags");
-    expect(flags?.textContent?.trim()).toBe(privateBadge?label:"");
+    expect(flags?.textContent?.trim()).toBe(reviewerDeleted||privateBadge?label:"");
     if(privateBadge)expect(flags?.querySelector(".chip")?.getAttribute("aria-hidden")).toBe("true");
-    expect(document.querySelector(".work-detail header .chip")?.textContent).toBe(privateBadge||!v2?label:undefined);
+    expect(document.querySelector(".work-detail header .chip")?.textContent).toBe(reviewerDeleted||privateBadge||!v2?label:undefined);
     if(privateBadge)expect(document.querySelector(".work-detail")?.textContent).not.toContain(i18n.global.t("moderation.listed"));
   } finally { app.unmount(); }
 });

@@ -67,7 +67,7 @@ describe("熱度同步", () => {
     expect(await heatOf("talk-only")).toBe(8);
   });
 
-  it("每 10 分鐘的專用排程只同步熱度，不執行其他卡片同步", async () => {
+  it("降頻期間每小時只在第 52 分鐘同步熱度，不執行其他卡片同步", async () => {
     expect(HEAT_CRON).toBe("2-59/10 * * * *");
     await card("scheduled", "h-scheduled", 1);
     const asked: string[][] = [];
@@ -77,16 +77,24 @@ describe("熱度同步", () => {
     };
     let detailReads = 0;
     upstream.fetchRole = async () => { detailReads++; throw new Error("unrelated card sync"); };
-    const ctx = createExecutionContext();
     const points: { indexes: string[]; doubles: number[] }[] = [];
     const measured = { ...env, EVENTS: { writeDataPoint: (point: any) => points.push(point) } as AnalyticsEngineDataset };
-    await worker.scheduled(createScheduledController({ cron: "2-59/10 * * * *" }), measured, ctx);
-    await waitOnExecutionContext(ctx);
+    for (const minute of [2, 12, 22, 32, 42, 52]) {
+      const ctx = createExecutionContext();
+      const scheduledTime = Date.UTC(2026, 11, 15, 16, minute);
+      await worker.scheduled(createScheduledController({ cron: HEAT_CRON, scheduledTime }), measured, ctx);
+      await waitOnExecutionContext(ctx);
+      if (minute !== 52) expect(asked).toHaveLength(0);
+    }
     expect(asked).toEqual([["h-scheduled"]]);
     expect(await heatOf("scheduled")).toBe(80);
     expect(detailReads).toBe(0);
     expect(points.find((p) => p.indexes[0] === "heat_sync")?.doubles[4]).toBe(1);
     expect(await opsMetrics(env.DB)).toContain('hearthroom_card_heat_sync_total{operation="batch",outcome="success"} 1');
+    const resumed = createExecutionContext();
+    await worker.scheduled(createScheduledController({ cron: HEAT_CRON, scheduledTime: Date.UTC(2026, 11, 15, 21, 2) }), measured, resumed);
+    await waitOnExecutionContext(resumed);
+    expect(asked).toHaveLength(2);
   });
 
   it("用封存版的 id 批次讀，回寫熱度；Harbor 沒回的卡保留原值", async () => {
@@ -135,8 +143,10 @@ describe("熱度同步", () => {
     upstream.fetchHeats = async (_env, ids) => ({ heat: Object.fromEntries(ids.map((id) => [id, 7])), talkNum: Object.fromEntries(ids.map((id) => [id, 2])) });
     const batch = env.DB.batch.bind(env.DB);
     let rowsRead = 0;
+    const commits: number[] = [];
     const measured = { ...env, DB: new Proxy(env.DB, { get(target, key) {
       if (key === "batch") return async (statements: D1PreparedStatement[]) => {
+        commits.push(statements.length);
         const results = await batch(statements);
         rowsRead += results.reduce((n, r) => n + r.meta.rows_read, 0);
         return results;
@@ -145,6 +155,7 @@ describe("熱度同步", () => {
       return typeof value === "function" ? value.bind(target) : value;
     } }) };
     expect(await syncHeat(measured)).toMatchObject({ batches: 6, failed: 0, updated: 1100, talk_updated: 1100 });
+    expect(commits).toEqual([3, 3, 3, 3, 3, 3]);
     // Three indexed passes plus changed-column index maintenance remain linear;
     // a provider-wide or nested JSON scan exceeds this bound by orders of magnitude.
     expect(rowsRead).toBeLessThan(25000);
@@ -162,4 +173,31 @@ describe("熱度同步", () => {
     await syncHeat(env);
     expect(asked).toEqual(["h-ok"]);
   });
+});
+
+it('budgets writes with upstream calls and commits before asking for later batches', async () => {
+  for (let i = 0; i < 45; i++) await card('slot-' + i, 'h-slot-' + i);
+  let fetches = 0;
+  const commits: number[] = [];
+  upstream.fetchHeats = async (_env, ids) => {
+    fetches++;
+    return { heat: Object.fromEntries(ids.map(id => [id, 5])), talkNum: {} };
+  };
+  const db = new Proxy(env.DB, { get(target, key) {
+    if (key === "batch") return (statements: D1PreparedStatement[]) => {
+      commits.push(fetches);
+      return target.batch(statements);
+    };
+    const value = Reflect.get(target, key);
+    return typeof value === "function" ? value.bind(target) : value;
+  } });
+  expect(await syncHeat({...env, DB: db}, 1)).toMatchObject({batches: 44, updated: 44, skipped: 1});
+  expect(fetches + commits.length).toBeLessThanOrEqual(45);
+  await env.DB.prepare("DELETE FROM cards WHERE id NOT IN (SELECT id FROM cards ORDER BY id LIMIT 29)").run();
+  fetches = 0;
+  commits.length = 0;
+  expect(await syncHeat({...env, DB: db}, 1)).toMatchObject({batches: 29, skipped: 0});
+  expect(commits[0]).toBe(2);
+  expect(commits.at(-1)).toBe(29);
+  expect(fetches + commits.length).toBeLessThanOrEqual(45);
 });

@@ -95,11 +95,13 @@ function toggle() {
               </p>
               <p class="item__chips">
                 <span v-if="c.current" class="chip chip--current">{{ $t("review.author.current") }}</span>
-                <span class="chip" :class="`chip--${c.status}`" data-author-card-status>{{ statusLabel(c.status) }}</span>
+                <span v-if="c.reviewerDeleted" class="chip chip--rejected" data-author-card-status>{{ $t("moderationV2.deleted") }}</span>
+                <span v-else-if="c.privateAction" class="chip" :class="{ 'chip--rejected': c.privateAction === 'made_private' }" data-author-card-status>{{ $t(`cardModeration.action.${c.privateAction}`) }}</span>
+                <span v-else-if="!c.publicBlocked || c.status !== 'approved'" class="chip" :class="`chip--${c.status}`" data-author-card-status>{{ statusLabel(c.status) }}</span>
                 <span v-if="c.reReview" class="chip chip--warn">{{ $t("mine.badge.reReview") }}</span>
                 <span v-if="c.held" class="chip chip--warn">{{ $t("review.hold.chip") }}</span>
-                <span v-if="c.publicBlocked" class="chip chip--rejected">{{ $t("moderation.blocked") }}</span>
-                <span v-if="c.boardHidden" class="chip">{{ $t("review.author.unlisted") }}</span>
+                <span v-if="c.publicBlocked && !c.reviewerDeleted" class="chip chip--rejected">{{ $t("moderation.blocked") }}</span>
+                <span v-if="c.boardHidden && !c.reviewerDeleted" class="chip">{{ $t("review.author.unlisted") }}</span>
               </p>
               <p class="item__meta">
                 #{{ c.id }} · {{ $t("review.author.counts", { decided: c.decided, rejected: c.rejected }) }}

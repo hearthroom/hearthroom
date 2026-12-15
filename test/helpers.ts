@@ -22,7 +22,7 @@ export async function resetDb(): Promise<void> {
   resetMaintenanceMemo();
   // D1 batch executes in order. Preserve dependency/trigger cleanup order while
   // resetting the database in one RPC instead of a round trip for every table.
-  const statements:D1PreparedStatement[]=[];
+  const statements:D1PreparedStatement[]=[env.DB.prepare('DELETE FROM announcements')];
   statements.push(...["moderation_operations", "moderation_proposals", "reviewer_card_deletions", "card_report_alerts", "card_reports", "card_report_groups", "card_moderation_receipts"].map(table => env.DB.prepare(`DELETE FROM ${table}`)));
   statements.push(env.DB.prepare("UPDATE card_report_sla SET hours=CASE reason WHEN 'minor' THEN 12 ELSE 72 END"));
   statements.push(env.DB.prepare('DELETE FROM public_aggregate_proof'));
