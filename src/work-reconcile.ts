@@ -119,7 +119,7 @@ export async function reconcileWorkAccess(env:Env,limit=BATCH_LIMIT,onlyWork?:st
  .bind(onlyWork??null,Math.max(1,Math.min(BATCH_LIMIT,limit))).all<{work_id:string;provider:ProviderId;source_role_id:string;sync_operation_id:string;epoch:number;moderation_revision:number;confirmed_moderation_revision:number;command:string|null;root_operation_id:string|null;operation_state:string|null;prepare_only:number}>();
  if(round)round.phase='row';
  const counts=round?.reconcile??{complete:0,pending:0};
- const report=round?(phase:'row'|'refresh_read'|'refresh_write',error:unknown)=>{
+ const report=round?(phase:'row'|'refresh_read'|'refresh_row',error:unknown)=>{
   const outcome=scheduledFailureKind(error);
   console.warn('Work access recovery row failed',phase,outcome);
   emit(env,undefined,{event:'work_reconcile_failure',client:'server',outcome,detail:phase});

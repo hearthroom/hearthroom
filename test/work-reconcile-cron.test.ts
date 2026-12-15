@@ -155,7 +155,7 @@ it('holds recovery and reports failure when the maintenance switch cannot be rea
   expect(JSON.stringify(events.mock.calls)).not.toContain('private-diagnostic');
 });
 
-it.each(['refresh_read','refresh_write'])('reports swallowed %s failures separately from queued work', async phase => {
+it.each(['refresh_read','refresh_row'])('reports swallowed %s failures separately from queued work', async phase => {
   await seed(1);
   await env.DB.prepare("UPDATE managed_work_access SET moderation_revision=0, restriction='none'").run();
   await env.DB.prepare("INSERT INTO cards(id,source_role_id,author_num_id,names,summaries,registered_at,last_synced_at,status,provider) VALUES(100001,'synthetic-0',12001,'{}','{}',1,1,'unshared','arkolink')").run();

@@ -83,7 +83,7 @@ export async function refreshSuspendedEpoch(db:D1Database,p:ManagedWork,r:Curren
 // An established policy fence clears only after PG advanced past its CAS.
 // A refused or unsent first bind has no established policy to project.
 export async function refreshWorkAccess(env:Env,limit:number,alreadyChecked:string[]=[],onlyWorkIds?:string[],
- onFailure?:(phase:'refresh_read'|'refresh_write',error:unknown)=>void):Promise<{complete:number;pending:number}>{
+ onFailure?:(phase:'refresh_read'|'refresh_row',error:unknown)=>void):Promise<{complete:number;pending:number}>{
  if(limit<1)return {complete:0,pending:0};
  const rows=await env.DB.prepare(`SELECT p.*,c.id AS card_id,c.approved_hosted_role_id AS card_approved_role,c.approved_version_id AS card_version,
  CASE WHEN p.epoch=0 THEN (${retirableSubmission(env)} AND ${unsubmittedPreparation}) END AS retirable_submission_version
@@ -182,7 +182,7 @@ export async function refreshWorkAccess(env:Env,limit:number,alreadyChecked:stri
    const result=await env.DB.batch(writes);
    if(!result[projectionIndex]?.meta.changes||!result.at(-1)?.meta.changes)throw new HttpError(409,'visibility_operation_conflict');
    complete++;await bumpOp(env.DB,'work_access','reconcile','success');
-  }catch(error){onFailure?.('refresh_write',error);pending++;await bumpOp(env.DB,'work_access','reconcile','pending');}
+  }catch(error){onFailure?.('refresh_row',error);pending++;await bumpOp(env.DB,'work_access','reconcile','pending');}
  }
  return {complete,pending};
 }
