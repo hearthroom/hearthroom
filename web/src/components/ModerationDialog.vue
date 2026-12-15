@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from "vue";
+import { onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { wrapTab } from "@/lib/focus-trap";
 import ModerationThumb from "./ModerationThumb.vue";
@@ -14,6 +14,10 @@ function keyboard(event:KeyboardEvent) {
   wrapTab(event,box.value ?? null,":is(button,input,textarea,select,summary,a[href],[tabindex='0']):not(:disabled):not(details:not([open]) > :not(summary),details:not([open]) > :not(summary) *)");
 }
 onMounted(()=>{ document.body.classList.add("moderation-open"); closeButton.value?.focus(); });
+// A completed decision can remove the focused button. Keep keyboard navigation in this dialog.
+watch(()=>props.busy, pending=>{
+  if (props.reading && !pending && document.activeElement===document.body) closeButton.value?.focus();
+},{flush:"post"});
 onBeforeUnmount(()=>document.body.classList.remove("moderation-open"));
 </script>
 <template>
