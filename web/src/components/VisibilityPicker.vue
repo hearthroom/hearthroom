@@ -9,7 +9,7 @@ const props=withDefaults(defineProps<{value:WorkVisibility|null;phase:string;dir
 const emit=defineEmits<{apply:[access:WorkAccess];submit:[];cancelReview:[];check:[];resume:[];reload:[];missing:[];cover:[]}>();
 const {t}=useI18n();const uid=useId();
 const selected=ref<WorkAccess|null>(null),cancel=ref(false),copied=ref(false),copyFailed=ref(false);
-const options:WorkAccess[]=['private','unlisted','public'];
+const options=computed<WorkAccess[]>(()=>props.value?.requiresReview?['private','public']:['private','unlisted','public']);
 const busy=computed(()=>!['ready','error'].includes(props.phase));
 const pending=computed(()=>props.value?.review==='pending'||props.value?.update==='pending');
 watch(()=>[props.value,props.phase,props.resumeAction] as const,([v,phase,action])=>{
@@ -37,13 +37,13 @@ const effect=computed(()=>{
  const n=cancel.value?8:selected.value==='public'?(review.value?3:4):selected.value==='unlisted'?(v.access==='public'?5:1):(v.access==='public'?6:2);
  return t(`visibility.effect.t${n}`,{access:t(`visibility.option.${v.access}`)});
 });
-const button=computed(()=>t(`visibility.action.${cancel.value?'cancelReview':selected.value==='private'?'private':selected.value==='unlisted'?'link':review.value?'submit':'restore'}`));
+const button=computed(()=>t(`visibility.action.${cancel.value?'cancelReview':selected.value==='private'?'private':selected.value==='unlisted'?'link':review.value?(props.value?.requiresReview?'resubmit':'submit'):'restore'}`));
 function apply(){if(!changed.value||busy.value)return;if(cancel.value)emit('cancelReview');else if(selected.value==='public'&&review.value)emit('submit');else if(selected.value)emit('apply',selected.value);}
 function select(access:WorkAccess){if(!disabled(access)){selected.value=access;cancel.value=false;}}
 function arrow(event:KeyboardEvent,access:WorkAccess){
  if(!['ArrowDown','ArrowRight','ArrowUp','ArrowLeft'].includes(event.key))return;event.preventDefault();
- const step=['ArrowDown','ArrowRight'].includes(event.key)?1:-1;let index=options.indexOf(access);
- for(let i=0;i<options.length;i++){index=(index+step+options.length)%options.length;const next=options[index]!;if(!disabled(next)){select(next);(event.currentTarget as HTMLElement).closest('[role=radiogroup]')?.querySelector<HTMLInputElement>(`input[value="${next}"]`)?.focus();break;}}
+ const step=['ArrowDown','ArrowRight'].includes(event.key)?1:-1;let index=options.value.indexOf(access);
+ for(let i=0;i<options.value.length;i++){index=(index+step+options.value.length)%options.value.length;const next=options.value[index]!;if(!disabled(next)){select(next);(event.currentTarget as HTMLElement).closest('[role=radiogroup]')?.querySelector<HTMLInputElement>(`input[value="${next}"]`)?.focus();break;}}
 }
 const urlInput=ref<HTMLInputElement|null>(null);
 let copyTimer:ReturnType<typeof setTimeout>|undefined;onBeforeUnmount(()=>clearTimeout(copyTimer));
@@ -57,6 +57,10 @@ async function copy(){try{await navigator.clipboard.writeText(props.shareUrl??''
   <div v-else-if="phase==='error'" class="notice notice--error" role="alert">{{ t('visibility.loadFailed') }} <button type="button" class="btn visibility-reload" @click="emit('reload')">{{ t('visibility.reload') }}</button></div>
   <template v-else>
    <div v-if="value?.rewardRetention" class="notice" data-reward-retention role="status"><p>{{ t('rewardRetention.lock.badge') }}</p><p>{{ retentionText('lock.reason',value.rewardRetention) }}</p></div>
+   <div v-if="value?.requiresReview" class="notice" data-requires-review role="status">
+    <p v-if="value.moderationNote">{{ t('cardModeration.reason',{reason:value.moderationNote}) }}</p>
+    <p>{{ t('visibility.state.requiresReview') }} <a :href="appealUrl" target="_blank" rel="noopener">Discord</a></p>
+   </div>
    <div role="radiogroup" :aria-label="t('visibility.title')" class="visibility-options">
     <label v-for="access in options" :key="access" class="visibility-option" :class="{'visibility-option--selected':selected===access&&!disabled(access),'visibility-option--disabled':disabled(access)}">
      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75">
@@ -74,8 +78,8 @@ async function copy(){try{await navigator.clipboard.writeText(props.shareUrl??''
        <button v-else-if="missing" type="button" class="link visibility-missing" @click.prevent="emit('missing')">{{ t('visibility.missing',{fields:missing}) }}</button>
        <span v-else-if="registrationQuotaFull" class="visibility-option__reason">{{ t(quotaShared?'mine.quota.exceededDevice':'mine.quota.exceeded') }}</span>
        <span v-else-if="value.actions.includes('restore_public')" class="visibility-option__reason">{{ t('visibility.public.restore') }}</span>
-       <span v-else-if="value.revisionState==='changed'" class="visibility-option__reason">{{ t('visibility.public.changed') }}</span>
-       <span v-else-if="value.everPublic" class="visibility-option__reason">{{ t('visibility.public.unknown') }}</span>
+       <span v-else-if="!value.requiresReview&&value.revisionState==='changed'" class="visibility-option__reason">{{ t('visibility.public.changed') }}</span>
+       <span v-else-if="!value.requiresReview&&value.everPublic" class="visibility-option__reason">{{ t('visibility.public.unknown') }}</span>
        <span v-if="value.review==='rejected'" class="visibility-option__reason">{{ t('mine.note.rejected',{note:value.reviewNote??''}) }}</span>
       </template>
      </span>

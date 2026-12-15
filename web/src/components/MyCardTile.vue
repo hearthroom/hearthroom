@@ -93,6 +93,7 @@ const status = computed<{ key: string; descriptionKey?: string; tone: "on" | "wa
   if(c.workVisibility?.syncState==='unavailable')return {key:'workspace.unknown',descriptionKey:'visibility.operation.unknown',tone:'wait'};
   if(c.workVisibility?.syncState==='changing')return {key:'visibility.operation.updating',tone:'wait'};
   if(c.workVisibility?.restriction!=='none'&&c.workVisibility)return {key:`visibility.badge.${c.workVisibility.restriction}`,tone:'alert'};
+  if(c.workVisibility?.requiresReview&&!c.workVisibility.restoredPrivate)return {key:'visibility.badge.madePrivate',tone:'alert'};
   if(c.workVisibility)return {key:`visibility.short.${c.workVisibility.access}`,tone:"muted"};
   if (!c.registered) return { key: c.sourceAvailable === false ? "workspace.unknown" : "workspace.draft", tone: "muted" };
   // 重新審核：照常公開，但作者要知道卡正在被重審（不說原因）

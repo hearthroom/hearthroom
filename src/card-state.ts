@@ -1,3 +1,4 @@
+import { assertReviewerCardVisible } from "./reviewer-card-visibility";
 /**
  * 卡片的共用狀態（sdk.shared）：全服投票、共鬥計數器與每卡排行榜。
  *
@@ -161,6 +162,7 @@ export async function resolveCardState(env: Env, roleId: string, opts: ResolveOp
     };
   }
   if (card.provider !== opts.provider) throw new HttpError(404, "card not found");
+  await assertReviewerCardVisible(env.DB, card.provider, card.source_role_id);
   const access = await currentCardAccess(env, card);
   const isAuthor = !!opts.member && opts.member.provider === card.provider && opts.member.externalId === card.author_num_id;
   // 別人打不開的卡（私卡、停權），任何人（含測試帳號）都是 404；作者自己的私卡寫進 draft

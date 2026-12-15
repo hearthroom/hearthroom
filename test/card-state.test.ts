@@ -253,6 +253,20 @@ describe("審查修正", () => {
     expect((await call("/v1/cards/src-1/state/cheer/leaderboard")).body.items.map((r: { name: string }) => r.name)).toEqual(["ALICE", "BOB"]);
   });
 
+  it("處置後作者可以試玩，但不能發分享碼，刪除後也不能讀草稿", async () => {
+    declared = { polls: { "p1-4": { options: ["a","b"], share: true } } };
+    const work = crypto.randomUUID();
+    await env.DB.prepare("INSERT INTO works VALUES(?,?,?,?,?)").bind(work, "member-10001", "arkolink", "src-1", 1).run();
+    await env.DB.prepare("INSERT INTO managed_work_access(work_id,provider,source_role_id,access,epoch,restriction,requires_review,review_epoch_floor) VALUES(?,'arkolink','src-1','private',1,'none',1,1)").bind(work).run();
+    const state = () => call("/v1/cards/src-1/state?keys=p1-4", { token: "author" });
+    expect((await state()).status).toBe(200);
+    expect((await call("/v1/cards/src-1/share-tokens", {token:"author",body:{context:"p1-4.b",poll:"p1-4"}})).status).toBe(404);
+    await env.DB.prepare(`INSERT INTO reviewer_card_deletions(removal_id,card_id,provider,source_role_id,reviewer_id,reason,previous_blocked,state,updated_at)
+      SELECT 'synthetic',id,provider,source_role_id,'fixture','',0,'hidden',1 FROM cards WHERE source_role_id='src-1'`).run();
+    try { expect((await state()).status).toBe(404); }
+    finally { await env.DB.prepare("DELETE FROM reviewer_card_deletions WHERE removal_id='synthetic'").run(); }
+  });
+
   it("測試帳號開別人的私卡一樣是 404", async () => {
     await env.DB.prepare("UPDATE members SET account_class = 'test', test_generation = 1 WHERE id = 'member-99'").run();
     const work = crypto.randomUUID();

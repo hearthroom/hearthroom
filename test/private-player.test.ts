@@ -281,3 +281,15 @@ it('preserves the reviewed rating of a retained approved private snapshot',async
  const response=await request('/v1/cards/'+source,'player');
  expect(await response.json()).toMatchObject({roleId:target,status:'private',rating:'PG15'});
 });
+
+it('keeps a moderated work off discovery while allowing its existing qualified player to resume',async()=>{
+ const {source,target,work}=await fixture();
+ await env.DB.prepare("UPDATE managed_work_access SET requires_review=1,review_epoch_floor=2 WHERE work_id=?").bind(work).run();
+ await env.DB.prepare("UPDATE cards SET status='unshared' WHERE source_role_id=?").bind(source).run();
+ expect(await (await request('/v1/cards/'+source,'player')).json()).toMatchObject({roleId:target,listed:false,canInteract:false});
+ expect(await (await request('/v1/cards/'+source+'/platforms','player')).json()).toMatchObject({platforms:[{roleId:target}]});
+ expect((await request('/v1/cards/'+source,'stranger')).status).toBe(404);
+ const search=await request('/v1/cards?q='+source,'stranger');
+ expect(search.status).toBe(200);
+ expect(await search.text()).not.toContain(target);
+});

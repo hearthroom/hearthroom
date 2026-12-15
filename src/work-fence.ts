@@ -9,6 +9,7 @@ import { DEFAULT_PROVIDER } from './providers';
 interface PendingPermit {operation_id:string;version_id:string;submission_id:string}
 export async function fenceManagedWork(env:Env,provider:ProviderId,source:string,identity:string,action:'cancel'|'restrict'|'private'|'unlisted'|'restore',options:{token?:string;restriction?:WorkRestriction;rootOperation?:string;moderationRevision?:number;publicationVersion?:string}={}):Promise<WorkPolicyReceipt|null>{
  const db=env.DB;const p=await managedWork(db,provider,source);if(!p)return null;
+ if(p.sync_operation_id&&await db.prepare('SELECT 1 FROM moderation_operations WHERE operation_id=? AND work_id=?').bind(p.sync_operation_id,p.work_id).first())throw new HttpError(503,'visibility_sync_pending');
  if(p.epoch===0)throw new HttpError(503,'visibility_sync_pending');
  const root=options.rootOperation??await policyOperationId('fence:'+p.work_id+':'+identity);
  const saved=await db.prepare('SELECT operation_id,command,state,receipt FROM visibility_operations WHERE work_id=? AND root_operation_id=? ORDER BY rowid DESC LIMIT 1')

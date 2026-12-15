@@ -41,7 +41,7 @@ const hue = computed(() => hueFrom(props.card.name));
     <div class="pcard__art">
       <img v-if="artSrc" :key="artSrc" :src="artSrc" alt="" :loading="eager ? 'eager' : 'lazy'" decoding="async" @error="onArtError" />
       <div v-else class="pcard__void" :style="{ background: `linear-gradient(160deg, hsl(${hue} 45% 78%), hsl(${(hue + 40) % 360} 40% 62%))` }"><span>{{ [...name][0] ?? '?' }}</span></div>
-      <span class="pcard__access"><AccountIcon :name="access === 'unlisted' ? 'link' : 'lock'" /><span>{{ $t(`visibility.short.${access}`) }}</span></span>
+      <span class="pcard__access"><AccountIcon :name="access === 'unlisted' ? 'link' : 'lock'" /><span>{{ $t(card.workVisibility?.requiresReview && !card.workVisibility.restoredPrivate ? 'visibility.badge.madePrivate' : `visibility.short.${access}`) }}</span></span>
     </div>
     <div class="pcard__body">
       <h3 class="pcard__name"><RouterLink :to="href" class="pcard__link">{{ name }}</RouterLink></h3>

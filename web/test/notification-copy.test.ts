@@ -95,7 +95,7 @@ it.each(locales)('renders the card name, reason and recovery steps in %s',async 
       reason:action==='provider_takedown'?'copyright':'QA explanation from the effective decision'}};
     expect(noticeText(n)).toContain(i18n.global.t(`cardModeration.action.${action}`));
     const detail=noticeDetail(n);
-    expect(detail?.cta).toBe(i18n.global.t('cardModeration.view'));
+    expect(detail?.cta).toBe(action==='deleted'?'':i18n.global.t('cardModeration.view'));
     expect(detail?.body).toContain(action==='provider_takedown'?i18n.global.t('cardModeration.providerReason.copyright'):'QA explanation from the effective decision');
     if (action==='suspend'||action==='provider_takedown') expect(detail?.body).toContain('Discord');
   }
@@ -111,4 +111,14 @@ it.each(locales)('shows reviewer deletion reason, public card number and restore
   expect(noticeDetail(story)).toEqual({ body: expect.stringContaining(deadline), cta: '' });
   expect(noticeDetail(story)!.body).toContain('100123');
   expect(noticeDetail(story)!.body).toContain(reason);
+});
+
+it.each(locales)('distinguishes private and deleted notices and shows deletion expiry with zone in %s',async locale=>{
+ await applyLocale(locale);
+ const story=(action:string)=>({...notice('card_moderation'),extra:{action,names:{zh:'合成卡',en:'Fixture',ja:'検証',ko:'검증'},reason:'Public reason',cardNumber:100123,restoreUntil:Date.UTC(2027,0,14,8,30)}});
+ const deleted=story('deleted');
+ expect(noticeText(deleted)).not.toBe(noticeText(story('made_private')));
+ expect(noticeDetail(deleted)).toEqual({body:expect.stringContaining('Public reason'),cta:''});
+ expect(noticeDetail(deleted)?.body).toContain('UTC');
+ expect(noticeDetail(story('restored_private'))?.body).toBeTruthy();
 });

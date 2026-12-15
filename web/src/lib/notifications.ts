@@ -108,13 +108,18 @@ export function noticeDetail(n: CommunityNotice): { body: string; cta: string } 
       ? t(`cardModeration.providerReason.${raw}`) : raw;
     const cardNumber = n.extra?.cardNumber;
     const restoreUntil = n.extra?.restoreUntil;
-    if (action === "suspend" && typeof cardNumber === "number" && Number.isSafeInteger(cardNumber) &&
+    if ((action === "suspend" || action === "deleted") && typeof cardNumber === "number" && Number.isSafeInteger(cardNumber) &&
         typeof restoreUntil === "number" && Number.isFinite(new Date(restoreUntil).getTime())) {
       const deadline = new Intl.DateTimeFormat(String(i18n.global.locale.value), {
-        dateStyle: "medium", timeStyle: "short",
+        dateStyle: "medium", timeStyle: "short", ...(action === "deleted" ? { timeZone: "UTC" } : {}),
       }).format(restoreUntil);
-      const body = t("cardModeration.reviewerDeleteDetail", { cardNumber, deadline, reason });
+      const body = t("cardModeration.reviewerDeleteDetail", { cardNumber, deadline: action === "deleted" ? deadline + " UTC" : deadline, reason });
       return { body, cta: "" };
+    }
+    if (action === "deleted") return {body: reason ? t("cardModeration.reason",{reason}) : t("cardModeration.action.deleted"), cta:""};
+    if (action === "made_private" || action === "restored_private" || action === "migrated_private") {
+      const explanation = reason ? t("cardModeration.reason", {reason}) : "";
+      return {body:[explanation,t("cardModeration.requiresReview")].filter(Boolean).join(" "),cta:t("cardModeration.view")};
     }
     const restored = action === "restore_public" || action === "restore_listing" || action === "provider_restore";
     const next = restored ? t("cardModeration.restored")

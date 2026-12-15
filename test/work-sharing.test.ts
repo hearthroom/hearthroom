@@ -1190,3 +1190,126 @@ it.each(['source','migrated'])('resumes the suspended author’s G-rated %s save
  await add(crypto.randomUUID());
  expect((await pointer()).status).toBe(404);
 });
+
+it('requires a fresh review after moderation even if the provider still advertises restore',async()=>{
+ const {card,current,behavior}=await fixture();
+ Object.assign(current,{requiresReview:true});
+ await env.DB.prepare("UPDATE cards SET status='unshared' WHERE id=?").bind(card.id).run();
+ const path='/v1/me/cards/'+card.id+'/visibility';
+ expect(await (await request(path)).json()).toMatchObject({workVisibility:{
+  requiresReview:true,access:'private',restorable:false,actions:['submit_review'],
+ }});
+ for(const access of ['public','unlisted']){
+  const response=await request(path,'owner',await command(card.id,access));
+  expect(response.status).toBe(409);
+  expect(await response.json()).toMatchObject({error:'review_required'});
+ }
+ expect(behavior.commands).toBe(0);
+});
+
+it('commits a private projection and invalidates pending submissions only for the matching fence',async()=>{
+ const {card,work,source,current}=await fixture();
+ current.restorable=false;
+ const body=await submissionBody(card.id,source);
+ const response=await request('/v1/cards','owner',body);
+ expect(response.status,await response.clone().text()).toBe(200);
+ const operationId=crypto.randomUUID();
+ await env.DB.prepare("UPDATE managed_work_access SET sync_state='changing',sync_operation_id=? WHERE work_id=?").bind(operationId,work).run();
+ const {privateProjectionStatements}=await import('../src/work-sharing-moderation');
+ const project=(id:string)=>env.DB.batch(privateProjectionStatements(env.DB,{
+  provider:'arkolink',sourceRoleId:source,workId:work,operationId:id,expectedEpoch:2,epoch:3,restriction:'none',now:Date.now(),
+ }));
+ await expect(project(crypto.randomUUID())).rejects.toThrow();
+ expect(await env.DB.prepare('SELECT state FROM work_publication_permits').first('state')).toBe('prepared');
+ await project(operationId);
+ expect(await env.DB.prepare('SELECT * FROM managed_work_access').first()).toMatchObject({
+  epoch:3,access:'private',requires_review:1,review_epoch_floor:3,sync_state:'complete',sync_operation_id:null,
+ });
+ expect(await env.DB.prepare('SELECT status FROM cards').first('status')).toBe('unshared');
+ expect(await env.DB.prepare('SELECT state FROM work_publication_permits').first('state')).toBe('cancelled');
+ expect(await env.DB.prepare('SELECT status FROM review_submissions WHERE submitted_at>1').first('status')).toBe('superseded');
+ await expect(project(operationId)).rejects.toThrow();
+});
+
+it('keeps moderated works private during an identical resubmission and a withdrawal',async()=>{
+ const {card,source,current}=await fixture();
+ Object.assign(current,{requiresReview:true});
+ await env.DB.prepare("UPDATE managed_work_access SET requires_review=1,review_epoch_floor=2").run();
+ await env.DB.prepare("UPDATE cards SET status='unshared'").run();
+ const legacy=await request('/v1/cards','owner',{roleId:source,operationId:crypto.randomUUID(),...ratingBody(false)});
+ expect(legacy.status).toBe(409);
+ expect(await legacy.json()).toMatchObject({error:'review_required'});
+ expect(await env.DB.prepare('SELECT count(*) FROM hosting_versions').first('count(*)')).toBe(0);
+ const response=await request('/v1/cards','owner',await submissionBody(card.id,source));
+ expect(response.status,await response.clone().text()).toBe(200);
+ expect(await env.DB.prepare('SELECT status FROM cards').first('status')).toBe('unshared');
+ expect(await env.DB.prepare('SELECT epoch,state FROM work_publication_permits').first()).toEqual({epoch:2,state:'prepared'});
+ const path='/v1/me/cards/'+card.id+'/visibility';
+ expect(await (await request(path)).json()).toMatchObject({workVisibility:{actions:['cancel_review'],review:'pending'}});
+ const {targetAccess,...intent}=await command(card.id);
+ const cancel=await request(path,'owner',{...intent,action:'cancel_review'});
+ expect(cancel.status,await cancel.clone().text()).toBe(200);
+ expect(await cancel.json()).toMatchObject({workVisibility:{access:'private',actions:['submit_review'],requiresReview:true}});
+ expect(await env.DB.prepare("SELECT requires_review FROM managed_work_access").first('requires_review')).toBe(1);
+});
+
+it('requires matching clearance on a moderated publication receipt before going public',async()=>{
+ const {card,source,current,work}=await fixture();
+ Object.assign(current,{requiresReview:true});
+ await env.DB.prepare("UPDATE managed_work_access SET requires_review=1,review_epoch_floor=2").run();
+ await env.DB.prepare("UPDATE cards SET status='unshared'").run();
+ const response=await request('/v1/cards','owner',await submissionBody(card.id,source));
+ expect(response.status,await response.clone().text()).toBe(200);
+ const v=await env.DB.prepare(`SELECT v.submission_id,v.hosted_revision_id,g.operation_id FROM hosting_versions v
+  JOIN work_publication_permits g ON g.version_id=v.version_id`).first<{submission_id:string;hosted_revision_id:string;operation_id:string}>();
+ await env.DB.prepare('INSERT INTO work_review_decisions VALUES(?,?)').bind(v!.submission_id,Date.now()).run();
+ const {finalizeManagedReview}=await import('../src/work-publication');
+ const {workPolicyGateway}=await import('../src/work-policy');
+ const receipt={sourceRoleId:source,workId:work,operationId:v!.operation_id,epoch:3,access:'public',restriction:'none',state:'complete',replayed:false} as const;
+ const operation=vi.spyOn(workPolicyGateway,'operation').mockResolvedValue(receipt);
+ const state=vi.spyOn(workPolicyGateway,'state').mockResolvedValue(receipt);
+ await expect(finalizeManagedReview(env,v!.submission_id,'stamp')).rejects.toMatchObject({status:503});
+ expect(await env.DB.prepare('SELECT status FROM cards').first('status')).toBe('unshared');
+ expect(await env.DB.prepare('SELECT requires_review FROM managed_work_access').first('requires_review')).toBe(1);
+ expect(await opsMetrics(env.DB)).toContain('hearthroom_work_publication_failures_total{stage="provider_state",outcome="unavailable"} 1');
+ const confirmed={...receipt,requiresReview:false,reviewEpochFloor:2,approvedRoleId:v!.hosted_revision_id};
+ operation.mockResolvedValue(confirmed);state.mockResolvedValue(confirmed);
+ await finalizeManagedReview(env,v!.submission_id);
+ expect(await env.DB.prepare('SELECT * FROM managed_work_access').first()).toMatchObject({access:'public',requires_review:0,review_epoch_floor:2});
+ expect(await env.DB.prepare('SELECT status FROM cards').first('status')).toBe('approved');
+});
+
+it('does not hand an active moderation operation to a background or edit fence',async()=>{
+ const {card,source,work,behavior}=await fixture();
+ const key=crypto.randomUUID();
+ await env.DB.prepare(`INSERT INTO moderation_operations(operation_id,provider,source_role_id,work_id,card_id,action,state,intent_hash,created_at,updated_at)
+  VALUES(?,'arkolink',?,?,?,'make_private','applying','fixture',1,1)`).bind(key,source,work,card.id).run();
+ await env.DB.prepare("UPDATE managed_work_access SET sync_state='changing',sync_operation_id=? WHERE work_id=?").bind(key,work).run();
+ await reconcileWorkAccess(env,10,work);
+ const {fenceManagedWork}=await import('../src/work-fence');
+ await expect(fenceManagedWork(env,'arkolink',source,'edit:fixture','cancel')).rejects.toMatchObject({status:503});
+ expect(await env.DB.prepare("SELECT sync_operation_id FROM managed_work_access").first('sync_operation_id')).toBe(key);
+ expect(behavior.commands).toBe(0);
+});
+
+it('hides pre-moderation rejection reasons until the author submits a new version',async()=>{
+ const {card,current,source}=await fixture();
+ Object.assign(current,{requiresReview:true,reviewEpochFloor:2});
+ await env.DB.prepare("UPDATE managed_work_access SET requires_review=1,review_epoch_floor=2,moderation_reason='author note'").run();
+ await env.DB.prepare("INSERT INTO review_submissions(id,card_id,provider,source_role_id,kind,status,note,submitted_at,decided_at) VALUES(?,?,'arkolink',?,'update','rejected','obsolete',3,4)").bind(crypto.randomUUID(),card.id,source).run();
+ const body=await (await request('/v1/me/cards/'+card.id+'/visibility')).json();
+ expect(body).toMatchObject({workVisibility:{review:'none',moderationNote:'author note',everPublic:true}});
+ expect(JSON.stringify(body)).not.toContain('obsolete');
+});
+
+it('rejects edit and publication readback during reviewer deletion before a Provider round-trip',async()=>{
+ const {card,source,network}=await fixture();
+ const removal=crypto.randomUUID();
+ await env.DB.prepare(`INSERT INTO reviewer_card_deletions(removal_id,card_id,provider,source_role_id,reviewer_id,reason,previous_blocked,state,updated_at)
+  VALUES(?,?,'arkolink',?,'fixture','',0,'restoring',1)`).bind(removal,card.id,source).run();
+ try{
+  expect((await request('/v1/cards/'+source+'/edit','owner',{})).status).toBe(404);
+  expect((await request('/v1/me/cards/'+card.id+'/publication/operations/'+crypto.randomUUID())).status).toBe(404);
+  expect(network).not.toHaveBeenCalled();
+ }finally{await env.DB.prepare("DELETE FROM reviewer_card_deletions WHERE removal_id=?").bind(removal).run();}
+});
