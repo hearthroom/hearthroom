@@ -1,3 +1,4 @@
+import { staffLabel, type ReviewerNames } from "./reviewer-name";
 import { NOT_REVIEWER_DELETED } from "./reviewer-card-visibility";
 import { cardForReopen, currentReopenVersion, PUBLIC_REOPEN_SOURCE, reopenApprovalMetadata } from "./review-reopen-metadata";
 export { PUBLIC_REOPEN_SOURCE } from "./review-reopen-metadata";
@@ -246,9 +247,9 @@ export const NEW_CARD = (s: string, seekByCard = false) =>
 export interface HoldView { holder: string; at: number; byMe: boolean; canRelease: boolean }
 
 const isManager = (role: Awaited<ReturnType<typeof reviewerRole>>) => role === "manager" || role === "owner";
-const holdView = (h: { hold_by: string | null; hold_at: number | null; hold_name: string | null }, memberId: string, manager: boolean): HoldView | null =>
+const holdView = (h: { hold_by: string | null; hold_at: number | null; hold_name: string | null }, memberId: string, manager: boolean, names?: ReviewerNames): HoldView | null =>
   h.hold_by === null || h.hold_at === null ? null
-    : { holder: (h.hold_name ?? "").slice(0, 80), at: h.hold_at, byMe: h.hold_by === memberId, canRelease: h.hold_by === memberId || manager };
+    : { holder: (staffLabel(names, h.hold_by, h.hold_name) ?? "").slice(0, 80), at: h.hold_at, byMe: h.hold_by === memberId, canRelease: h.hold_by === memberId || manager };
 const HOLD_JOIN = "LEFT JOIN review_holds h ON h.card_id = s.card_id LEFT JOIN members hm ON hm.id = h.member_id";
 const HOLD_COLUMNS = "h.member_id AS hold_by, h.created_at AS hold_at, COALESCE(NULLIF(hm.display_name, ''), hm.handle) AS hold_name";
 export const NOT_WITHDRAWING = `NOT EXISTS (SELECT 1 FROM review_author_withdrawals w WHERE w.submission_id=s.id AND w.state='pending') AND ${NOT_REVIEWER_DELETED("s.card_id")}`;
@@ -293,7 +294,7 @@ async function queueCountsFresh(db: D1Database): Promise<QueueCounts> {
  * 佇列：待審的單，最舊的在前；不受理的不在這裡。不帶作者身分，只帶作者標記與同裝置帳號數。
  * tab 分「新卡」「更新」；頭部作者的快速審排在前面，但不蓋過冷凍與別人領著的卡。
  */
-export async function listQueue(db: D1Database, memberId: string, now: number, lang: string, tab?: QueueTab, managedNew = false): Promise<QueueItem[]> {
+export async function listQueue(db: D1Database, memberId: string, now: number, lang: string, tab?: QueueTab, managedNew = false, names?: ReviewerNames): Promise<QueueItem[]> {
   const filters = {
     new: `AND s.manual_review_id IS NULL AND ${NEW_CARD("s", true)}`,
     manual: "AND s.manual_review_id IS NOT NULL",
@@ -357,7 +358,7 @@ export async function listQueue(db: D1Database, memberId: string, now: number, l
     lengthExempt:!!r.length_exempt,
     id: r.id,
     kind: r.kind,
-    manualReview: manualReviewView(r),
+    manualReview: manualReviewView(r, names),
     submittedAt: r.submitted_at,
     attempt: r.earlier + 1,
     type: submissionType({ reopen_of: r.reopen_of, kind: r.kind, previous: r.previous_status }),
@@ -380,14 +381,14 @@ export async function listQueue(db: D1Database, memberId: string, now: number, l
     reviewLength: r.review_length_total === null ? null : reviewLengthStatus(r.review_length_total),
     worldbookEntries: r.review_worldbook_entries,
     regexRules: r.review_regex_rules,
-    hold: holdView(r, memberId, manager),
+    hold: holdView(r, memberId, manager, names),
     reopen: r.reopen_of !== null,
     afterDrop: !!r.after_drop,
     diff: r.diff_state ? { state: r.diff_state as QueueDiff["state"], summary: r.diff_summary ? JSON.parse(r.diff_summary) as Record<string, unknown> : null } : null,
     authorMark,
     fast,
     fastTrackDuplicate: !!r.fast_track_duplicate && r.author_member !== memberId,
-    flip: r.flip_of && r.flip_by ? { by: (r.flip_name ?? "").slice(0, 80), at: r.submitted_at, rejectedAt: r.flip_rejected_at, mine: r.flip_by === memberId, ...(manager ? { reason: r.flip_reason } : {}),
+    flip: r.flip_of && r.flip_by ? { by: (staffLabel(names, r.flip_by, r.flip_name) ?? "").slice(0, 80), at: r.submitted_at, rejectedAt: r.flip_rejected_at, mine: r.flip_by === memberId, ...(manager ? { reason: r.flip_reason } : {}),
       ...(manager && r.flip_by !== memberId && !r.flip_by_active ? { canTakeOver: true } : {}) } : null,
   })).sort((a, b) => {
     if (tab === "manual") return (a.manualReview?.at ?? a.submittedAt) - (b.manualReview?.at ?? b.submittedAt) || a.submittedAt - b.submittedAt;
@@ -398,19 +399,19 @@ export async function listQueue(db: D1Database, memberId: string, now: number, l
 }
 
 /** 這張單所屬的卡現在的冷凍（給審核頁）。 */
-export async function holdOf(db: D1Database, cardId: string | number, memberId: string): Promise<HoldView | null> {
+export async function holdOf(db: D1Database, cardId: string | number, memberId: string, names?: ReviewerNames): Promise<HoldView | null> {
   const row = await db
     .prepare(`SELECT ${HOLD_COLUMNS} FROM review_holds h LEFT JOIN members hm ON hm.id = h.member_id WHERE h.card_id = ?`)
     .bind(cardId)
     .first<{ hold_by: string; hold_at: number; hold_name: string | null }>();
-  return row ? holdView(row, memberId, isManager(await reviewerRole(db, memberId))) : null;
+  return row ? holdView(row, memberId, isManager(await reviewerRole(db, memberId)), names) : null;
 }
 
 /**
  * 冷凍並討論。跟蓋章同一個前提：領著（沒逾時）才能冷凍。冷凍後放回領取，別人領得到、讀得到，一起討論；
  * 冷凍中誰都不能蓋章（冷凍人自己也要先解凍）。冷凍掛在卡上，作者重送新版本照樣冷凍。
  */
-export async function hold(db: D1Database, input: { submissionId: string; memberId: string; now: number; generation?: string }): Promise<HoldView> {
+export async function hold(db: D1Database, input: { submissionId: string; memberId: string; now: number; generation?: string }, names?: ReviewerNames): Promise<HoldView> {
   const row = await getSubmission(db, input.submissionId);
   if (row.manual_review_id) await assertNotReviewCardAuthor(db, row.card_id, input.memberId);
   if (row.status !== "pending") throw new HttpError(409, "submission already decided");
@@ -437,7 +438,7 @@ export async function hold(db: D1Database, input: { submissionId: string; member
       WHERE id = ? AND claimed_by = ? AND claim_generation = ? AND EXISTS (SELECT 1 FROM review_holds WHERE card_id = ? AND member_id = ? AND submission_id = ?)`)
       .bind(row.id, input.memberId, row.claim_generation, row.card_id, input.memberId, row.id),
   ]);
-  const placed = await holdOf(db, row.card_id, input.memberId);
+  const placed = await holdOf(db, row.card_id, input.memberId, names);
   // 同時有兩個人按：先寫進去的那個算數
   if (!placed?.byMe) throw new HttpError(409, "review_already_held");
   return placed;

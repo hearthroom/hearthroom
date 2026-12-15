@@ -1,3 +1,5 @@
+import { moderationV2Enabled } from "./moderation-v2";
+import { reviewerNames, staffLabel } from "./reviewer-name";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { isCardReportReason } from "../shared/card-reports";
@@ -60,7 +62,7 @@ async function reportCard(c: Ctx, actor: Member | null) {
     tags = role.tags;
   }
   return { id: Number(row.id), names, restricted: isAdult(row) || access.access === "unlisted", version, approvedVersion: row.approved_version_id,
-    reviewedHash: row.reviewed_hash, status: row.status,
+    reviewedHash: row.reviewed_hash, status: row.status, bindEvidence: moderationV2Enabled(c.env),
     reasons: configuredReportReasons(allowsCoverControls(tags)) };
 }
 
@@ -101,7 +103,12 @@ cardReportRoutes.post(cardPath, async c => {
 
 cardReportRoutes.get(minePath, async c => c.json(await myCardReports(c.env.DB, (await requireMember(c)).id, offsetOf(c))));
 
+const staffNames = (c: Ctx) => moderationV2Enabled(c.env) ? reviewerNames(c.env.DB) : undefined;
+
 async function mayReviewRestricted(c: Ctx, actorId: string) {
+  if (moderationV2Enabled(c.env)) {
+    return !!await c.env.DB.prepare("SELECT 1 FROM members WHERE id=? AND age_verified_at IS NOT NULL AND country_region IS NOT 'CN'").bind(actorId).first();
+  }
   return (await memberNsfw(c.env.DB, actorId)).ageVerifiedAt !== null;
 }
 
@@ -112,7 +119,7 @@ cardReportRoutes.get(staffPath, async c => {
   const reason = c.req.query("reason");
   if (!["open", "mine", "closed"].includes(tab) || !["priority", "count", "received"].includes(sort)
     || (reason !== undefined && !isCardReportReason(reason))) throw new HttpError(400, "invalid_arguments");
-  return c.json(await cardReportQueue(c.env.DB, actor.id, { tab, sort, reason: (reason ?? null) as ReturnType<typeof configuredReportReasons>[number] | null, now: Date.now(), offset: offsetOf(c), allowAdult: await mayReviewRestricted(c, actor.id) }));
+  return c.json(await cardReportQueue(c.env.DB, actor.id, { tab, sort, reason: (reason ?? null) as ReturnType<typeof configuredReportReasons>[number] | null, now: Date.now(), offset: offsetOf(c), allowAdult: await mayReviewRestricted(c, actor.id) }, await staffNames(c)));
 });
 
 cardReportRoutes.get(staffPath + "/stats", async c => {
@@ -181,16 +188,20 @@ cardReportRoutes.post(staffPath + "/export", async c => {
   const { results } = await db.prepare(`SELECT g.id,g.card_id,r.reason,
     ${includeCode ? "1" : "COUNT(*)"} AS count,
     ${includeCode ? "r.created_at" : "MIN(r.created_at)"} AS received_at,g.claimed_at,m.handle,g.closed_at,g.result,g.disposition,
-    MAX(r.due_at<=g.closed_at) AS overdue${includeCode ? ",r.reporter_code" : ""}
+    MAX(r.due_at<=g.closed_at) AS overdue${includeCode ? ",r.reporter_code" : ""}${moderationV2Enabled(c.env) ? ",g.assigned_to AS staffId" : ""}
     FROM card_report_groups g CROSS JOIN card_reports r ON r.group_id=g.id LEFT JOIN members m ON m.id=g.assigned_to
     WHERE g.closed_at>=? AND g.closed_at<? AND ${reportReviewerMayRead} GROUP BY g.id,${includeCode ? "r.id" : "r.reason"} ORDER BY g.closed_at,g.id LIMIT 5001`)
     .bind(from, to, actor.id).all();
   if (results.length > 5000) throw new HttpError(400, "card_report_export_range");
+  const names = await staffNames(c);
   const headers = ["id", "card_id", "reason", "count", "received_at", "claimed_at", "handler", "closed_at", "result", "disposition", "overdue"];
   if (includeCode) headers.push("reporter_code");
   await auditStmt(db, { subjectKind: "card_report", subjectId: "export", actorMemberId: actor.id, actorKind: "human",
     action: "export", after: { from, to, includeCode, rows: results.length }, operationId: crypto.randomUUID(), now }).run();
-  return c.text([headers.join(","), ...results.map(row => Object.values(row).map(csv).join(","))].join("\r\n"), 200, {
+  return c.text([headers.join(","), ...results.map(({staffId,...row}) => {
+    if (names) row.handle = staffLabel(names,staffId as string | null,null);
+    return Object.values(row).map(csv).join(",");
+  })].join("\r\n"), 200, {
     "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": 'attachment; filename="card-reports.csv"',
   });
 });
@@ -199,19 +210,19 @@ cardReportRoutes.get(staffPath + "/by-card/:cardId", async c => {
   const actor = await requireReviewer(c);
   const id = c.req.param("cardId") ?? "";
   if (!CARD_NUMBER.test(id)) throw new HttpError(404, "card_report_not_found");
-  return c.json(await cardReportDetail(c.env.DB, actor.id, { cardId: Number(id) }, await mayReviewRestricted(c, actor.id), offsetOf(c)));
+  return c.json(await cardReportDetail(c.env.DB, actor.id, { cardId: Number(id) }, await mayReviewRestricted(c, actor.id), offsetOf(c), await staffNames(c)));
 });
 
 cardReportRoutes.get(staffPath + "/:id", async c => {
   const actor = await requireReviewer(c);
-  const group = await cardReportDetail(c.env.DB, actor.id, { groupId: c.req.param("id")! }, await mayReviewRestricted(c, actor.id), offsetOf(c));
+  const group = await cardReportDetail(c.env.DB, actor.id, { groupId: c.req.param("id")! }, await mayReviewRestricted(c, actor.id), offsetOf(c), await staffNames(c));
   if (!group) throw new HttpError(404, "card_report_not_found");
   return c.json(group);
 });
 
 cardReportRoutes.post(staffPath + "/:id/claim", async c => {
   const actor = await requireReviewer(c);
-  return c.json(await claimCardReports(c.env.DB, c.req.param("id")!, actor.id, operationOf((await bodyOf(c)).operationId), Date.now(), await mayReviewRestricted(c, actor.id)));
+  return c.json(await claimCardReports(c.env.DB, c.req.param("id")!, actor.id, operationOf((await bodyOf(c)).operationId), Date.now(), await mayReviewRestricted(c, actor.id), await staffNames(c)));
 });
 
 cardReportRoutes.post(staffPath + "/:id/close", async c => {
@@ -224,5 +235,5 @@ cardReportRoutes.post(staffPath + "/:id/close", async c => {
   return c.json(await closeCardReports(c.env.DB, {
     groupId: c.req.param("id")!, actorId: actor.id, operationId: operationOf(b.operationId),
     now: Date.now(), revision, result, note, message, allowAdult: await mayReviewRestricted(c, actor.id),
-  }));
+  }, await staffNames(c)));
 });

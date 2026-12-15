@@ -1,3 +1,4 @@
+import { staffLabel, type ReviewerNames } from "./reviewer-name";
 import { parseReviewReasons } from "../shared/review-reasons";
 import { HttpError } from "./types";
 import { LATEST_FEEDBACK } from "./review-ai";
@@ -76,19 +77,20 @@ export async function listDisagreements(db: D1Database, f: DisagreementFilter) {
 }
 
 /** 單筆分歧的人工與 AI 兩邊（卡片內容由路由另讀）。審核員名字只給管理員這頁，報表與匯出不列。 */
-export async function disagreementSides(db: D1Database, suggestionId: string, opts: { viewer: string; names: boolean }) {
+export async function disagreementSides(db: D1Database, suggestionId: string, opts: { viewer: string; names: boolean }, names?: ReviewerNames) {
   // 審核員、仲裁人的名字只給管理員（PM 2026-11-23）；一般審核員看得到結論，不看是誰
-  const hideNames = (rows: Record<string, unknown>[], key: string) => (opts.names ? rows : rows.map((r) => ({ ...r, [key]: null })));
+  const hideNames = (rows: Record<string, unknown>[], key: string) =>
+    rows.map(({ staffId, ...row }) => ({ ...row, [key]: opts.names ? staffLabel(names, staffId as string | null, row[key] as string | null) : null }));
   const row = await db.prepare(`SELECT a.*, s.status, s.card_id, s.decided_at, s.reject_reasons, s.note AS human_note, s.source_role_id, s.provider, s.submitted_at,
       ${HUMAN_NOW} AS human, ${DIRECTION} AS direction ${base} WHERE a.id=?1 AND NOT EXISTS(SELECT 1 FROM hosting_versions ov WHERE ov.card_id=s.card_id AND ov.member_id=?2)`)
     .bind(suggestionId, opts.viewer).first<Record<string, any>>();
   if (!row || !row.direction) throw new HttpError(404, "disagreement_not_found");
   const [stamps, feedback, history] = await Promise.all([
-    db.prepare(`SELECT st.verdict, st.created_at AS at, COALESCE(m.display_name, m.handle) AS reviewer FROM review_stamps st LEFT JOIN members m ON m.id=st.member_id
+    db.prepare(`SELECT st.member_id AS staffId, st.verdict, st.created_at AS at, COALESCE(m.display_name, m.handle) AS reviewer FROM review_stamps st LEFT JOIN members m ON m.id=st.member_id
       WHERE st.submission_id=? ORDER BY st.created_at`).bind(row.submission_id).all(),
-    db.prepare(`SELECT e.source AS value, e.at, COALESCE(m.display_name, m.handle) AS reviewer FROM review_events e LEFT JOIN members m ON m.id=e.actor_member_id
+    db.prepare(`SELECT e.actor_member_id AS staffId, e.source AS value, e.at, COALESCE(m.display_name, m.handle) AS reviewer FROM review_events e LEFT JOIN members m ON m.id=e.actor_member_id
       WHERE ${LATEST_FEEDBACK} AND e.ai_suggestion_id=? ORDER BY e.at`).bind(suggestionId).all(),
-    db.prepare(`SELECT x.value, x.reference_pool AS referencePool, x.note, json(x.note_types) AS noteTypes, x.created_at AS at, COALESCE(m.display_name, m.handle) AS arbiter
+    db.prepare(`SELECT x.member_id AS staffId, x.value, x.reference_pool AS referencePool, x.note, json(x.note_types) AS noteTypes, x.created_at AS at, COALESCE(m.display_name, m.handle) AS arbiter
       FROM review_ai_arbitrations x LEFT JOIN members m ON m.id=x.member_id WHERE x.suggestion_id=? ORDER BY x.created_at, x.rowid`).bind(suggestionId).all(),
   ]);
   return {

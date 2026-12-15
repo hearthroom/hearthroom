@@ -1,3 +1,4 @@
+import { staffLabel, type ReviewerNames } from "./reviewer-name";
 import { auditStmtIfChanged } from './audit';
 import { HttpError } from './types';
 import type { ProviderId } from './providers';
@@ -15,16 +16,17 @@ export async function exemptionCard(db:D1Database,number:string){
  if(!card)throw new HttpError(404,'card_not_found');
  return card;
 }
-interface State {enabled:number;revision:number;actor:string|null;reason:string;updated_at:number|null}
+interface State {staffId?:string;enabled:number;revision:number;actor:string|null;reason:string;updated_at:number|null}
 async function state(db:D1Database,num:number):Promise<State>{
- return await db.prepare(`SELECT e.enabled,e.revision,m.handle AS actor,e.reason,e.updated_at FROM review_length_exemptions e
+ return await db.prepare(`SELECT e.actor_member_id AS staffId,e.enabled,e.revision,m.handle AS actor,e.reason,e.updated_at FROM review_length_exemptions e
   JOIN members m ON m.id=e.actor_member_id WHERE e.card_number=?`).bind(num).first<State>()??{enabled:0,revision:0,actor:null,reason:'',updated_at:null};
 }
-export async function readLengthExemption(db:D1Database,num:number){
+export async function readLengthExemption(db:D1Database,num:number,names?:ReviewerNames){
  const current=await state(db,num);
- const events=await db.prepare(`SELECT a.action,a.reason,a.created_at AS at,m.handle AS actor FROM audit_log a LEFT JOIN members m ON m.id=a.actor_member_id
-  WHERE a.subject_kind='review_length_exemption' AND a.subject_id=? ORDER BY a.created_at DESC,a.rowid DESC LIMIT 100`).bind(String(num)).all();
- return {cardNumber:num,enabled:!!current.enabled,revision:current.revision,updatedAt:current.updated_at,actor:current.actor,reason:current.reason,history:events.results};
+ const events=await db.prepare(`SELECT a.actor_member_id AS staffId,a.action,a.reason,a.created_at AS at,m.handle AS actor FROM audit_log a LEFT JOIN members m ON m.id=a.actor_member_id
+  WHERE a.subject_kind='review_length_exemption' AND a.subject_id=? ORDER BY a.created_at DESC,a.rowid DESC LIMIT 100`).bind(String(num)).all<{staffId:string|null;actor:string|null}>();
+ return {cardNumber:num,enabled:!!current.enabled,revision:current.revision,updatedAt:current.updated_at,actor:staffLabel(names,current.staffId,current.actor),reason:current.reason,
+  history:events.results.map(({staffId,actor,...event})=>({...event,actor:staffLabel(names,staffId,actor)}))};
 }
 const metric=(db:D1Database,operation:string,outcome:string)=>db.prepare(`INSERT INTO ops_metrics(metric,operation,outcome,value)
  SELECT 'review_length_exemption',?,?,1 WHERE changes()>0 ON CONFLICT(metric,operation,outcome) DO UPDATE SET value=value+1`).bind(operation,outcome);

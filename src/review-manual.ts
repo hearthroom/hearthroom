@@ -1,3 +1,4 @@
+import { staffLabel, type ReviewerNames } from "./reviewer-name";
 import { auditStmtIfChanged } from "./audit";
 import { cardAuthorMemberSql, memberNsfw } from "./members";
 import { CLAIM_TTL_MS, NEW_CARD, NOT_WITHDRAWING, REVIEW_NOTE_MAX, assertReviewNotWithdrawn, resetQueueCountsMemo } from "./review";
@@ -15,7 +16,7 @@ type Action = "handover" | "return";
 const auditKey = (id: string, action: Action, token: string) => `review-manual:${action}:${id}:${token}`;
 
 export const MANUAL_AUDIT_JOIN = "LEFT JOIN audit_log mh ON mh.id='review-manual:handover:'||s.id||':'||s.manual_review_id LEFT JOIN members mm ON mm.id=mh.actor_member_id";
-export const MANUAL_AUDIT_FIELDS = "s.manual_review_id, mh.created_at AS manual_at, mh.reason AS manual_reason, COALESCE(NULLIF(mm.display_name,''),mm.handle) AS manual_by";
+export const MANUAL_AUDIT_FIELDS = "s.manual_review_id, mh.created_at AS manual_at, mh.reason AS manual_reason, mh.actor_member_id AS manual_actor, COALESCE(NULLIF(mm.display_name,''),mm.handle) AS manual_by";
 export const reviewCardAuthor = (cardId: string, memberId: string) => `(
   EXISTS(SELECT 1 FROM review_submissions own_s INDEXED BY idx_submissions_card
     JOIN hosting_versions own_v ON own_v.submission_id=own_s.id WHERE own_s.card_id=${cardId} AND own_v.member_id=${memberId})
@@ -33,23 +34,24 @@ export interface ManualReviewRow {
   manual_review_id: string | null;
   manual_at: number | null;
   manual_reason: string | null;
+  manual_actor: string | null;
   manual_by: string | null;
 }
 
-export const manualReviewView = (row: ManualReviewRow): ManualReviewView | null =>
+export const manualReviewView = (row: ManualReviewRow, names?: ReviewerNames): ManualReviewView | null =>
   row.manual_review_id && row.manual_at !== null && row.manual_reason !== null
-    ? { transferId: row.manual_review_id, by: row.manual_by?.slice(0, 80) ?? null, at: row.manual_at, reason: row.manual_reason }
+    ? { transferId: row.manual_review_id, by: staffLabel(names, row.manual_actor, row.manual_by)?.slice(0, 80) ?? null, at: row.manual_at, reason: row.manual_reason }
     : null;
 
-export async function activeManualReview(db: D1Database, id: string, memberId: string): Promise<ManualReviewView | null> {
+export async function activeManualReview(db: D1Database, id: string, memberId: string, names?: ReviewerNames): Promise<ManualReviewView | null> {
   const row = await db.prepare(`SELECT ${MANUAL_AUDIT_FIELDS} FROM review_submissions s ${MANUAL_AUDIT_JOIN}
     WHERE s.id=?1 AND s.manual_review_id IS NOT NULL AND ${canSeeManualReview("s", "?2")}`)
     .bind(id, memberId).first<ManualReviewRow>();
-  return row ? manualReviewView(row) : null;
+  return row ? manualReviewView(row, names) : null;
 }
 
-export async function manualReviewHistory(db: D1Database, cardId: string, reviewerId: string) {
-  const rows = await db.prepare(`SELECT e.action, a.reason, '' AS beforeValue, '' AS afterValue, e.at,
+export async function manualReviewHistory(db: D1Database, cardId: string, reviewerId: string, names?: ReviewerNames) {
+  const rows = await db.prepare(`SELECT e.actor_member_id AS staffId, e.action, a.reason, '' AS beforeValue, '' AS afterValue, e.at,
     COALESCE(NULLIF(m.display_name,''),m.handle) AS actor
     FROM review_events e INDEXED BY idx_review_events_card_time
     JOIN review_submissions s ON s.id=e.submission_id
@@ -58,8 +60,8 @@ export async function manualReviewHistory(db: D1Database, cardId: string, review
     WHERE e.card_id=?1 AND e.action IN ('review_manual_handover','review_manual_return')
       AND ${canSeeManualReview("s", "?2")}
     ORDER BY e.at DESC LIMIT 100`).bind(cardId, reviewerId)
-    .all<{ action: string; reason: string; beforeValue: string; afterValue: string; at: number; actor: string | null }>();
-  return rows.results;
+    .all<{ action: string; reason: string; beforeValue: string; afterValue: string; at: number; staffId: string | null; actor: string | null }>();
+  return rows.results.map(({staffId,actor,...event}) => ({ ...event, actor: staffLabel(names, staffId, actor) }));
 }
 
 export async function assertNewReviewLane(db: D1Database, id: string, access?: { memberId: string; read?: boolean; approveGeneration?: string }): Promise<void> {
@@ -86,7 +88,7 @@ export async function moveManualReview(db: D1Database, input: {
   transferId: unknown;
   reason?: unknown;
   now: number;
-}) {
+}, names?: ReviewerNames) {
   const { id, memberId, action, now, transferId } = input;
   const handover = action === "handover";
   if (typeof transferId !== "string" || !/^[0-9a-f-]{36}$/i.test(transferId)) {
@@ -146,6 +148,6 @@ export async function moveManualReview(db: D1Database, input: {
   return {
     id,
     lane: handover ? "manual" : "new",
-    manualReview: handover ? { transferId, by: result.name?.slice(0, 80) ?? null, at: result.created_at, reason } : null,
+    manualReview: handover ? { transferId, by: staffLabel(names, result.actor_member_id, result.name)?.slice(0, 80) ?? null, at: result.created_at, reason } : null,
   };
 }
