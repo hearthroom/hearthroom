@@ -98,8 +98,22 @@ it.each(['pending','dirty','missing','quota','sync'])('keeps a delisted update b
  root.querySelector<HTMLButtonElement>('[data-visibility-apply]')?.click();await nextTick();expect(submit).not.toHaveBeenCalled();
 });
 
+const emptyReasons = (['zh-Hant','zh-Hans','en','ja','ko'] as const).flatMap(locale =>
+ ['delisted','suspended','takedown'].map(restriction => ({locale, restriction})));
+it.each(emptyReasons)('keeps appeals readable without a $restriction reason in $locale',async ({locale,restriction})=>{
+ const previous=i18n.global.locale.value;await loadLocale(locale);i18n.global.locale.value=locale;
+ try{
+  const appealUrl='https://example.org/appeal';
+  await mount({value:{...base,restriction,restrictionNote:'  '},appealUrl});
+  const reason=root.querySelector('.visibility-option__reason')!;
+  expect(reason.textContent).not.toMatch(/[:：]\s*[.。]| {2}/);
+  expect(reason.querySelector('a')?.getAttribute('href')).toBe(appealUrl);
+  expect(reason.querySelector('a')?.textContent).toBe('Discord');
+ }finally{i18n.global.locale.value=previous;}
+});
+
 it.each(['delisted','suspended','takedown'])('keeps the current access neutral and gives %s a separate restriction badge',async restriction=>{
- const note='Synthetic restriction reason';await mount({value:{...base,access:'public',effectiveAccess:'denied',restriction,restrictionNote:note,actions:['set_private','set_unlisted']}});
+ const note='Synthetic Discord restriction reason';await mount({value:{...base,access:'public',effectiveAccess:'denied',restriction,restrictionNote:note,actions:['set_private','set_unlisted']}});
  const row=root.querySelector<HTMLInputElement>('input[value="public"]')!.closest('label')!;
  const title=row.querySelector('.visibility-option__title')!;
  const badge=title.querySelector('.visibility-option__restriction');
@@ -107,7 +121,7 @@ it.each(['delisted','suspended','takedown'])('keeps the current access neutral a
  expect([...title.querySelectorAll('.chip')].some(e=>e.textContent===i18n.global.t('visibility.current')&&!e.classList.contains('visibility-option__restriction'))).toBe(true);
  expect(row.classList.contains('visibility-option--selected')).toBe(false);
  expect(row.querySelector<HTMLInputElement>('input')!.disabled).toBe(true);
- expect(row.querySelector('.visibility-option__reason')?.textContent).toContain(note);
+ expect(row.querySelector('.visibility-option__reason')?.textContent).toBe(i18n.global.t(`visibility.restriction.${restriction}`,{reason:note}));
 });
 
 it('shows the retained reward deadline and disables both narrower access options',async()=>{
