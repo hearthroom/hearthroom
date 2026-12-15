@@ -243,6 +243,7 @@ it("uses one display projection for the approved card, report and open proposal,
   expect(await (await request("/group/reports/next/detail")).json()).toMatchObject({
     detail: data.detail,
     actions: [],
+    proposal: { canApprove: false, canReject: false, canWithdraw: false },
   });
   expect([403, 404]).toContain((await read(proposal, "handler")).status);
   expect([403, 404]).toContain((await read(proposal, "author")).status);
@@ -250,38 +251,42 @@ it("uses one display projection for the approved card, report and open proposal,
   expect((await read(proposal)).status).toBe(404);
   expect(sealedReads).toHaveLength(3);
 });
-it("pins both immutable references at admission, and withholds changed or unverified editions", async () => {
-  const { reportOptions, submitCardReport } = await import("../src/card-reports");
-  const target = {
-    id: Number(card),
-    version: "approved:current",
-    approvedVersion: "current",
-    restricted: false,
-    reviewedHash: "",
-    names: "{}",
-    status: "approved",
-    reasons: ["other"] as const,
-    bindEvidence: true,
-  };
-  const { versionToken } = await reportOptions(env.DB, target, null);
-  const receipt = await submitCardReport(env.DB, {
-    card: target,
-    actorId: "member-5",
-    reason: "other",
-    operationId: "new",
-    note: "evidence",
-    version: versionToken,
-    now: 100,
-  });
-  const row = await env.DB.prepare("SELECT version_id,hosted_revision_id FROM card_reports WHERE id=?")
-    .bind(receipt.id)
-    .first();
-  expect(row).toEqual({ version_id: "current", hosted_revision_id: "sealed-current" });
-  await env.DB.prepare("UPDATE hosting_versions SET hosted_revision_id='replaced' WHERE version_id='current'").run();
-  const response = await request("/group/reports/" + receipt.id + "/detail");
-  expect(await response.json()).toMatchObject({ availability: "unavailable", detail: null, actions: [] });
-  expect(sealedReads).toHaveLength(0);
-});
+it.each([false, true])(
+  "pins both references or keeps a failed binding unavailable (mismatch: %s)",
+  async (mismatch) => {
+    if (mismatch) await env.DB.prepare("UPDATE cards SET approved_hosted_role_id='different'").run();
+    const { reportOptions, submitCardReport } = await import("../src/card-reports");
+    const target = {
+      id: Number(card),
+      version: "approved:current",
+      approvedVersion: "current",
+      restricted: false,
+      reviewedHash: "",
+      names: "{}",
+      status: "approved",
+      reasons: ["other"] as const,
+      bindEvidence: true,
+    };
+    const { versionToken } = await reportOptions(env.DB, target, null);
+    const receipt = await submitCardReport(env.DB, {
+      card: target,
+      actorId: "member-5",
+      reason: "other",
+      operationId: "new",
+      note: "evidence",
+      version: versionToken,
+      now: 100,
+    });
+    const row = await env.DB.prepare("SELECT version_id,hosted_revision_id FROM card_reports WHERE id=?")
+      .bind(receipt.id)
+      .first();
+    expect(row).toEqual({ version_id: "current", hosted_revision_id: mismatch ? null : "sealed-current" });
+    await env.DB.prepare("UPDATE hosting_versions SET hosted_revision_id='replaced' WHERE version_id='current'").run();
+    const response = await request("/group/reports/" + receipt.id + "/detail");
+    expect(await response.json()).toMatchObject({ availability: "unavailable", detail: null, actions: [] });
+    expect(sealedReads).toHaveLength(0);
+  },
+);
 it("offers actions only to the current handler on the exact active edition", async () => {
   await managed();
   await request("/group/claim", "handler", { operationId: crypto.randomUUID() });
@@ -323,4 +328,59 @@ it("records only bounded terminal outcomes for evidence requests", async () => {
   expect(rows.results).toEqual(
     ["denied", "error", "success", "unavailable"].map((outcome) => ({ operation: "report", outcome, value: 1 })),
   );
+});
+
+it("lets another qualified reviewer take over after a region change", async () => {
+  await env.DB.prepare("UPDATE card_report_groups SET restricted=1").run();
+  await env.DB.prepare("UPDATE members SET age_verified_at=1").run();
+  expect((await request("/group/claim", "handler", { operationId: crypto.randomUUID() })).status).toBe(200);
+  await env.DB.prepare("UPDATE members SET country_region='CN' WHERE id='member-2'").run();
+  expect((await request("/group/claim", "reader", { operationId: crypto.randomUUID() })).status).toBe(200);
+});
+it("rechecks human rights in both write predicates even with stale caller authorization", async () => {
+  const { claimCardReports, closeCardReports } = await import("../src/card-reports");
+  const names = new Map<string, string>();
+  await expect(
+    claimCardReports(env.DB, "group", "member-4", crypto.randomUUID(), 20, true, names),
+  ).rejects.toMatchObject({ status: 409 });
+  expect(
+    await env.DB.prepare("SELECT assigned_to FROM card_report_groups WHERE id='group'").first("assigned_to"),
+  ).toBeNull();
+  const group = await claimCardReports(env.DB, "group", "member-2", crypto.randomUUID(), 30, true, names);
+  await env.DB.prepare("UPDATE reviewers SET revoked_at=1 WHERE member_id='member-2'").run();
+  await expect(
+    closeCardReports(
+      env.DB,
+      {
+        groupId: "group",
+        actorId: "member-2",
+        operationId: crypto.randomUUID(),
+        now: 40,
+        revision: group.revision,
+        result: "dismissed",
+        note: "internal",
+        message: "",
+        allowAdult: true,
+      },
+      names,
+    ),
+  ).rejects.toMatchObject({ status: 409 });
+  expect(
+    await env.DB.prepare("SELECT closed_at FROM card_report_groups WHERE id='group'").first("closed_at"),
+  ).toBeNull();
+});
+
+it("uses only the last approved edition for a private card and never a submitted draft", async () => {
+  await managed();
+  await env.DB.prepare("UPDATE managed_work_access SET access='private',epoch=8").run();
+  await env.DB.prepare(
+    "UPDATE cards SET status='unshared',last_public_version_id='old',approved_version_id=NULL,approved_hosted_role_id=NULL",
+  ).run();
+  const path = "https://c.test/v1/moderation/cards/" + card + "/detail";
+  const read = () =>
+    app.request(path, { headers: bearer("reader") }, { ...env, DB: env.DB, MODERATION_V2_ENABLED: "true" });
+  expect(await (await read()).json()).toMatchObject({ version: "old", availability: "available", actions: ["delete"] });
+  await env.DB.prepare("UPDATE hosting_versions SET state='rejected' WHERE version_id='old'").run();
+  expect(await (await read()).json()).toMatchObject({ availability: "unavailable", detail: null, actions: [] });
+  expect(sealedReads).toHaveLength(1);
 });
