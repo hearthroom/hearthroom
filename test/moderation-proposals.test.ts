@@ -473,3 +473,32 @@ it("keeps proposal decisions out of the legacy proposal counter", async () => {
     expect(metrics).toContain(`hearthroom_moderation_proposals_total{operation="${op}",outcome="accepted"} 1`);
   expect(await first("SELECT coalesce(sum(value),0) n FROM moderation_metrics WHERE operation='propose'")).toEqual({ n: 0 });
 });
+
+it("allows a human reviewer to find a delisted card by number for deletion, without listing private drafts", async () => {
+  const items = async (q = card, who = "first") => {
+    const res = await request("moderation/cards?q=" + encodeURIComponent(q), who);
+    if (res.status === 403) return [];
+    expect(res.status).toBe(200);
+    return (await res.json<{items: {id:string}[]}>()).items.map(x=>x.id);
+  };
+  await db.prepare("UPDATE cards SET status='unshared'").run();
+  await db.prepare("UPDATE managed_work_access SET access='private',requires_review=1,moderation_reason=''").run();
+  expect(await items()).toEqual([card]);
+  expect(await items("#" + card)).toEqual([card]);
+  expect(await items("")).toEqual([]);
+  expect(await items("Published")).toEqual([]);
+  expect(await items(card, "author")).toEqual([]);
+  expect(await items(card, "agent")).toEqual([]);
+  flags.MODERATION_V2_ENABLED = "read-only";
+  expect(await items()).toEqual([]);
+  flags.MODERATION_V2_ENABLED = "true";
+  await db.prepare("UPDATE hosting_versions SET rating='R'").run();
+  await db.prepare("UPDATE members SET age_verified_at=NULL").run();
+  expect(await items()).toEqual([]);
+  await db.prepare("UPDATE hosting_versions SET rating=NULL").run();
+  await db.prepare("UPDATE managed_work_access SET requires_review=0").run();
+  expect(await items()).toEqual([]);
+  await db.prepare("UPDATE managed_work_access SET requires_review=1").run();
+  await db.prepare("UPDATE hosting_versions SET state='rejected'").run();
+  expect(await items()).toEqual([]);
+});

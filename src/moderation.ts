@@ -1,5 +1,5 @@
 import { moderationV2Enabled, moderationVisibilityEnabled } from './moderation-v2';
-import { pendingProposals } from './moderation-proposals';
+import { delistedCardLookup, pendingProposals } from './moderation-proposals';
 import { reviewerNames, UNSET_REVIEWER } from './reviewer-name';
 import { moderationSettings } from '../shared/moderation-settings';
 import {managedWork} from './work-policy';
@@ -128,11 +128,14 @@ moderationRoutes.get('/v1/moderation/cards',async c=>{
  const member=await requireReviewer(c);const age=(await memberNsfw(c.env.DB,member.id)).ageVerifiedAt!==null;const q=(c.req.query('q')??'').trim().slice(0,100);const offset=Math.max(0,Math.floor(Number(c.req.query('offset'))||0));
  const filter=staffSearch('card',q,c.req.query('tag'));
  // Walk the registration index only until a page matches. Number searches use the primary key.
- const index=filter.sql.includes('c.id=?')?'':'INDEXED BY idx_cards_registered';
+ const exact=filter.sql.includes('c.id=?');
+ const index=exact?'':'INDEXED BY idx_cards_registered';
+ const includeDelisted=exact&&moderationV2Enabled(c.env);
+ const visible=includeDelisted?`(c.status='approved' OR (${delistedCardLookup}))`:"c.status='approved'";
  const rows=await c.env.DB.prepare(`WITH page AS MATERIALIZED (
-   SELECT c.id FROM cards c ${index} WHERE c.status='approved' AND (c.rating IS NOT 'R' OR ?)${filter.sql}
+   SELECT c.id FROM cards c ${index} WHERE ${visible} AND (c.rating IS NOT 'R' OR ?)${filter.sql}
    ORDER BY c.registered_at DESC,c.id LIMIT 31 OFFSET ?)
-   ${CARD} JOIN page ON page.id=c.id ORDER BY c.registered_at DESC,c.id`).bind(Number(age),...filter.args,offset).all<ManagedCard>();
+   ${CARD} JOIN page ON page.id=c.id ORDER BY c.registered_at DESC,c.id`).bind(...(includeDelisted?[member.id]:[]),Number(age),...filter.args,offset).all<ManagedCard>();
  return c.json({items:rows.results.slice(0,30).map(r=>projection(r,c.req.query('lang')||'zh-Hant')),hasNext:rows.results.length>30});
 });
 moderationRoutes.get('/v1/moderation/cards/:id',async c=>{

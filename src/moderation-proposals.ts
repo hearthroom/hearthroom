@@ -1,6 +1,6 @@
 import { upstream } from "./upstream";
 import { Hono } from "hono";
-import { matchesEdition, reportProposalAllowedSql } from "./card-reports";
+import { currentEditionId, matchesEdition, reportProposalAllowedSql } from "./card-reports";
 import { coverState, type CoverFlags } from "./cover-sensitive";
 import { requireReviewer } from "./members";
 import { moderationV2Enabled } from "./moderation-v2";
@@ -71,6 +71,12 @@ const current = (action: string) => `v.hosted_revision_id IS NOT NULL AND v.host
   AND a.restriction='none' AND c.public_blocked=0 AND c.provider_public_blocked=0
   AND NOT EXISTS(SELECT 1 FROM reviewer_card_deletions d WHERE d.card_id=c.id AND d.state<>'restored')
   AND NOT EXISTS(SELECT 1 FROM permanent_card_removals r WHERE r.provider=c.provider AND r.source_role_id=c.source_role_id AND r.removed=1)`;
+// Exact-number lookup only. Reuse the deletion checks for an approved seal.
+// Keep ordinary private drafts, restored works and bulk browsing out of scope.
+export const delistedCardLookup = `c.status='unshared' AND c.provider='${DEFAULT_PROVIDER}' AND EXISTS(
+  SELECT 1 FROM (SELECT ? AS actor) viewer ${joins} ${versionJoin(currentEditionId("c"))}
+  WHERE a.access='private' AND a.requires_review=1 AND a.moderation_reason IS NOT NULL
+  AND ${independent("viewer.actor")} AND ${human("viewer.actor", adult)} AND ${current("'delete'")})`;
 // Keep the bounded queue ahead of the provider-wide catalog in SQLite's join order.
 const from = `FROM moderation_proposals p CROSS JOIN cards c ON c.id=p.card_id AND c.provider=p.provider AND c.source_role_id=p.source_role_id
  ${joins} ${versionJoin("p.version_id")} LEFT JOIN card_numbers n ON n.num=c.id`;
