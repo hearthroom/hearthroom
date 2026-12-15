@@ -67,7 +67,7 @@ const when = (n: CommunityNotice) => new Date(n.created_at).toLocaleDateString(l
             <span v-if="noticeDetail(n)?.cta" class="bell__cta">{{ noticeDetail(n)!.cta }}</span>
             <small class="bell__when">{{ when(n) }}</small>
           </a>
-          <RouterLink v-else :to="lp(noticePath(n))" class="bell__item" :class="{ 'bell__item--unread': !n.read_at, 'bell__item--pinned': isPinnedNotice(n) }" @click="pick(n)">
+          <RouterLink v-else :to="lp(noticePath(n))" class="bell__item" :class="{ 'bell__item--letter': n.kind === 'author_compensation', 'bell__item--unread': !n.read_at, 'bell__item--pinned': isPinnedNotice(n) }" @click="pick(n)">
             <span class="bell__text">{{ noticeText(n) }}</span>
             <span v-if="noticeDetail(n)?.body" class="bell__note">{{ noticeDetail(n)!.body }}</span>
             <span v-if="n.kind==='card_moderation' && noticeDetail(n)?.cta" class="bell__cta">{{ noticeDetail(n)!.cta }}</span>
@@ -122,6 +122,9 @@ const when = (n: CommunityNotice) => new Date(n.created_at).toLocaleDateString(l
 .bell__item--platform .bell__text { font-weight: 600; }
 .bell__out { display: inline-block; width: 14px; height: 14px; margin-inline-start: var(--s-1); vertical-align: -2px; color: var(--text-2); }
 .bell__cta { color: var(--accent-text); font-size: 13px; }
+.bell__item--letter { overflow-wrap: anywhere; }
+.bell__item--letter:lang(ko) { word-break: keep-all; }
+.bell__item--letter:lang(ja) { word-break: auto-phrase; }
 .bell__item--pinned { box-shadow: inset 3px 0 0 var(--warning-text); }
 .bell__when { color: var(--text-2); font-size: 11.5px; }
 .bell__all { display: block; margin-top: 4px; padding: 8px 10px; border-top: 1px solid var(--line); font-size: 13px; color: var(--accent-text); }

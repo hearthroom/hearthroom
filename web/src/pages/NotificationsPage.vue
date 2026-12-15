@@ -77,7 +77,7 @@ async function openLetter() {
   } catch { letterError.value = t("community.failed"); }
   await nextTick();
   requestAnimationFrame(() => {
-    if (route.hash === hash) document.getElementById("notice-" + n.id)?.scrollIntoView?.({ block: "center" });
+    if (route.hash === hash) document.getElementById("notice-" + n.id)?.scrollIntoView?.({ block: "nearest" });
   });
 }
 const removeHook = useRouter().afterEach((to, from, failure) => {
@@ -123,7 +123,7 @@ onMounted(() => { document.title = pageTitle(t("nav.notifications")); void run(l
             <span v-if="noticeDetail(n)?.cta" class="notices__cta">{{ noticeDetail(n)!.cta }}</span>
             <small>{{ when(n) }} · {{ t(n.read_at ? "community.read" : "community.unread") }}</small>
           </a>
-          <RouterLink v-else :to="lp(noticePath(n))" class="notices__item" :class="{ 'notices__item--unread': !n.read_at, 'notices__item--pinned': isPinnedNotice(n) }" @click="pick(n)">
+          <RouterLink v-else :to="lp(noticePath(n))" class="notices__item" :class="{ 'notices__item--letter': n.kind === 'author_compensation', 'notices__item--unread': !n.read_at, 'notices__item--pinned': isPinnedNotice(n) }" @click="pick(n)">
             <span>{{ noticeText(n) }}</span>
             <span v-if="noticeDetail(n)?.body" class="notices__body">{{ noticeDetail(n)!.body }}</span>
             <span v-if="n.kind==='card_moderation' && noticeDetail(n)?.cta" class="notices__cta">{{ noticeDetail(n)!.cta }}</span>
@@ -184,6 +184,9 @@ onMounted(() => { document.title = pageTitle(t("nav.notifications")); void run(l
 .notices__out { display: inline-block; width: 14px; height: 14px; margin-inline-start: var(--s-1); vertical-align: -2px; color: var(--text-2); }
 .notices__body { color: var(--text-2); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
 .notices__cta { color: var(--accent-text); font-size: 13px; }
+.notices__item--letter { overflow-wrap: anywhere; }
+.notices__item--letter:lang(ko) { word-break: keep-all; }
+.notices__item--letter:lang(ja) { word-break: auto-phrase; }
 .notices__item--pinned { box-shadow: inset 3px 0 0 var(--warning-text); }
 .notices__toggle { display: flex; align-items: center; justify-content: space-between; gap: var(--s-4); min-height: 44px; border: 0; border-bottom: 1px solid var(--line-strong); background: transparent; color: var(--text); text-align: start; cursor: pointer; padding: var(--s-3) 0; }
 .notices__toggle strong { color: var(--text-3); flex: none; }
