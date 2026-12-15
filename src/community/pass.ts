@@ -1,5 +1,5 @@
 import type { Context } from 'hono';
-import { COSMETICS } from '../../shared/cosmetics';
+import { COSMETICS, expiredCosmetics } from '../../shared/cosmetics';
 import { XMAS_2026_BADGES, xmas2026Mode } from '../../shared/xmas-2026';
 import { bearerOf } from '../staff';
 import { UA, upstream } from '../upstream';
@@ -18,6 +18,8 @@ import { HttpError, type Env } from '../types';
 type Ctx = Context<{ Bindings: Env }>;
 type Pass = Record<string, unknown> & { tier: 'free' | 'basic' | 'plus'; level: number };
 const PASS_KEYS = COSMETICS.filter(c => c.source.kind === 'pass').map(c => c.key);
+/** Items that come with a paid pass, no level: Harbor's level table does not list them, so the tier decides. */
+const WITH_PASS = COSMETICS.filter(c => c.source.kind === 'pass' && !c.source.level);
 const BADGE_SOURCE = 'xmas2026_pass';
 
 /** XMAS2026 off → 404 before any identity or Harbor call; preview → app admins and internal test accounts only. */
@@ -41,8 +43,15 @@ export async function previewStatus(c: Ctx): Promise<{ admin: boolean; listed: b
   return { admin: s?.admin === true, listed: s?.preview === true };
 }
 
-/** Owned = Harbor mirror ∪ hearthroom grants; both are primary-key prefix reads. `member` is `?` or a correlated column. */
-export const ownedSql = (member: string) => `SELECT item_key FROM community_cosmetic_grants WHERE member_id=${member} UNION SELECT item_key FROM member_cosmetics WHERE member_id=${member}`;
+/**
+ * Owned = Harbor mirror ∪ hearthroom grants; both are primary-key prefix reads. `member` is `?` or a correlated column.
+ * Limited items drop out here the moment their time is up, so every reader (own view, public profiles) agrees.
+ */
+export const ownedSql = (member: string) => {
+  const gone = expiredCosmetics();
+  const live = gone.length ? ` AND item_key NOT IN (${gone.map(k => `'${k}'`).join(',')})` : '';
+  return `SELECT item_key FROM community_cosmetic_grants WHERE member_id=${member}${live} UNION SELECT item_key FROM member_cosmetics WHERE member_id=${member}`;
+};
 export async function ownedCosmetics(db: D1Database, member: string): Promise<string[]> {
   const rows = await db.prepare(ownedSql('?')).bind(member, member).all<{ item_key: string }>();
   return rows.results.map(r => r.item_key);
@@ -90,13 +99,16 @@ export async function syncPass(c: Ctx, member: string) {
     const granted = new Map<string, number>();
     for (const it of items as { key?: unknown; grantedAt?: unknown }[])
       if (typeof it?.key === 'string' && PASS_KEYS.includes(it.key)) granted.set(it.key, Date.parse(String(it.grantedAt)) || now);
-    const removed = PASS_KEYS.filter(k => !granted.has(k));
     const rows = { free: true, basic: pass.tier !== 'free', plus: pass.tier === 'plus' };
+    for (const c of WITH_PASS) if (rows[c.source.row!] && !granted.has(c.key)) granted.set(c.key, now);
+    for (const key of expiredCosmetics(now)) granted.delete(key);
+    const badge = XMAS_2026_BADGES.filter(b => rows[b.row] && pass.level >= b.level).at(-1)?.badge;
+    const removed = PASS_KEYS.filter(k => !granted.has(k));
     // One transaction; every statement is a no-op when nothing changed, so repeat syncs write no rows.
     await db.batch([
       ...[...granted].map(([key, at]) => db.prepare('INSERT OR IGNORE INTO community_cosmetic_grants(member_id,item_key,granted_at) VALUES(?,?,?)').bind(member, key, at)),
       db.prepare(`DELETE FROM community_cosmetic_grants WHERE member_id=? AND item_key IN (${removed.map(() => '?').join(',')})`).bind(member, ...removed),
-      ...XMAS_2026_BADGES.map(b => rows[b.row] && pass.level >= b.level
+      ...XMAS_2026_BADGES.map(b => b.badge === badge
         ? db.prepare('INSERT INTO community_awards(member_id,badge,source,created_at) VALUES(?,?,?,?) ON CONFLICT(member_id,badge) DO UPDATE SET revoked_at=NULL,created_at=excluded.created_at WHERE community_awards.source=excluded.source AND community_awards.revoked_at IS NOT NULL').bind(member, b.badge, BADGE_SOURCE, now)
         : db.prepare('UPDATE community_awards SET revoked_at=? WHERE member_id=? AND badge=? AND source=? AND revoked_at IS NULL').bind(now, member, b.badge, BADGE_SOURCE)),
       ...(granted.size ? [db.prepare('INSERT INTO community_appearance_preferences(member_id,public_enabled,pass_public_applied) VALUES(?,1,1) ON CONFLICT(member_id) DO UPDATE SET public_enabled=1,pass_public_applied=1 WHERE community_appearance_preferences.pass_public_applied=0').bind(member)] : []),

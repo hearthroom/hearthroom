@@ -178,16 +178,19 @@ describe("外觀頁", () => {
   });
 
   it("名字與稱號：預覽用選的樣式", async () => {
-    owned = ["name_xmas_frost", "tag_xmas_season"];
+    owned = ["name_xmas_frost", "tag_xmas_pick"];
     stored = prefs();
     await mount();
     tab("tag").click();
     await flush();
-    tile("tag_xmas_season")!.click();
+    tile("tag_xmas_pick")!.click();
     await nextTick();
-    expect(el.querySelector(".style-preview__head .community-tag")?.textContent).toContain("Christmas Season");
+    expect(el.querySelector(".style-preview__head .community-tag")?.textContent).toContain("Top Pick Author");
     tab("name").click();
     await flush();
+    // 限時款寫用到什麼時候；沒有的寫隨哪一張通行證附贈
+    expect(tile("name_xmas_frost")!.textContent).toContain("Yours until 1/7, 04:00 (UTC+8)");
+    expect(tile("name_xmas_holly_a")!.textContent).toContain("Comes with Premium");
     tile("name_xmas_frost")!.click();
     await nextTick();
     expect(el.querySelector(".style-preview__head .community-name--name_xmas_frost")).not.toBeNull();

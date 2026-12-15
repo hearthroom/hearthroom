@@ -64,16 +64,19 @@ function toggle(key:string){emit('change',props.selected.includes(key)?props.sel
 <style scoped>
 .badge-wall{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,15rem),1fr));gap:var(--s-4)}
 /*
- * 稀有度四階：底座圖、名稱色（--ink→--ink-2 漸層，普通與稀有兩端同色）、圖示色（壓在深色圓盤上，深淺模式同一組）、外框與光暈。
+ * 稀有度五階：底座圖、名稱色（--ink→--ink-2 漸層，普通與稀有兩端同色）、圖示色（壓在深色圓盤上，深淺模式同一組）、外框與光暈。
  * 只有已取得的才上色、上光；沒拿到的保留稀有度標籤讓人知道值不值得追，其餘轉灰。
  */
 .badge-tile{--medal:url(/badges/medal-common.webp);--ink:var(--text);--ink-2:var(--ink);--glyph:#ead7b6;--glow:rgba(176,128,72,.25);position:relative;isolation:isolate;overflow:hidden;display:flex;flex-direction:column;gap:var(--s-4);min-width:0;padding:var(--s-5);border:1px solid var(--line);border-radius:var(--r-lg);background:var(--surface-2)}
+.badge-tile--fine{--medal:url(/badges/medal-fine.webp);--ink:#1d7044;--glyph:#b9efcf;--glow:rgba(52,168,103,.35)}
 .badge-tile--rare{--medal:url(/badges/medal-rare.webp);--ink:#1d5bd6;--glyph:#a8cbff;--glow:rgba(64,128,255,.4)}
 .badge-tile--epic{--medal:url(/badges/medal-epic.webp);--aura:url(/badges/aura-epic.webp);--ink:#6d28d9;--ink-2:#b0207a;--glyph:#e2c2ff;--glow:rgba(170,90,255,.5)}
 .badge-tile--legendary,.badge-tile--unique{--medal:url(/badges/medal-legendary.webp);--aura:url(/badges/aura-legendary.webp);--ink:#9a5800;--ink-2:#b86e00;--glyph:#ffe08a;--glow:rgba(242,176,30,.6)}
+:root[data-mode="dark"] .badge-tile--fine{--ink:#7fdba6}
 :root[data-mode="dark"] .badge-tile--rare{--ink:#8ab8ff}
 :root[data-mode="dark"] .badge-tile--epic{--ink:#cfa6ff;--ink-2:#ff8fd6}
 :root[data-mode="dark"] .badge-tile--legendary,:root[data-mode="dark"] .badge-tile--unique{--ink:#ffe08a;--ink-2:#ffb02e}
+.badge-tile--fine.badge-tile--earned{border-color:color-mix(in srgb,#34a867 45%,transparent);background:radial-gradient(120% 80% at 100% 0%,rgba(52,168,103,.12),transparent 60%),var(--surface-2)}
 .badge-tile--rare.badge-tile--earned{border-color:color-mix(in srgb,#4080ff 45%,transparent);background:radial-gradient(120% 80% at 100% 0%,rgba(64,128,255,.12),transparent 60%),var(--surface-2)}
 .badge-tile--epic.badge-tile--earned{border-color:transparent;background:radial-gradient(120% 80% at 100% 0%,rgba(170,90,255,.12),transparent 60%) padding-box,linear-gradient(var(--surface-2),var(--surface-2)) padding-box,linear-gradient(135deg,#b46bff,#ff6fb5 55%,#6b4cff) border-box;box-shadow:0 10px 28px -14px rgba(170,90,255,.6)}
 .badge-tile--legendary.badge-tile--earned,.badge-tile--unique.badge-tile--earned{border-color:transparent;background:radial-gradient(120% 80% at 100% 0%,rgba(242,176,30,.14),transparent 60%) padding-box,linear-gradient(var(--surface-2),var(--surface-2)) padding-box,linear-gradient(135deg,#ffe28a,#f2b01e 35%,#b8741a 65%,#ffe28a) border-box;box-shadow:0 12px 32px -14px rgba(242,176,30,.7)}

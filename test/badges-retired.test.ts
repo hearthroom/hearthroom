@@ -95,11 +95,15 @@ it('retires the one-of-a-kind badges: no new award, hidden unless held, holders 
 it('hides locked Christmas badges unless XMAS2026 is on, keeping owned ones',async()=>{
  const settings=env as unknown as {XMAS2026?:string};const saved=settings.XMAS2026;
  const xmas=async()=>(await badgeCollection(env,member)).items.filter(b=>b.key.startsWith('event_xmas_2026_')).map(b=>[b.key,b.state]);
- for(const sql of env.TEST_MIGRATIONS.find(m=>m.name.includes('_xmas2026_badges'))!.queries)await env.DB.prepare(sql).run();
+ for(const name of ['_xmas2026_badges','_xmas2026_badge_forms'])for(const sql of env.TEST_MIGRATIONS.find(m=>m.name.includes(name))!.queries)await env.DB.prepare(sql).run();
  snapshotCache.namespace=`badges-retired-xmas-${Date.now()}`;
  try{
   for(const mode of [undefined,'off','preview']){settings.XMAS2026=mode;expect(await xmas()).toEqual([]);}
-  settings.XMAS2026='on';expect((await xmas()).length).toBe(6);
+  // 2026 聖誕季是一枚成就三種形態：沒拿到時只列第一種，拿到後只列拿到的那一種
+  settings.XMAS2026='on';expect((await xmas()).sort()).toEqual([['event_xmas_2026_pick','locked'],['event_xmas_2026_t1','locked']]);
+  await env.DB.prepare("INSERT INTO community_awards(member_id,badge,source,created_at) VALUES(?,'event_xmas_2026_t2','xmas2026_pass',1)").bind(member).run();
+  expect((await xmas()).sort()).toEqual([['event_xmas_2026_pick','locked'],['event_xmas_2026_t2','earned']]);
+  await env.DB.prepare("DELETE FROM community_awards WHERE badge='event_xmas_2026_t2'").run();
   await env.DB.prepare("INSERT INTO community_awards(member_id,badge,source,created_at) VALUES(?,'event_xmas_2026_pick','xmas_pick',1)").bind(member).run();
   settings.XMAS2026='off';expect(await xmas()).toEqual([['event_xmas_2026_pick','earned']]);
  }finally{settings.XMAS2026=saved;}

@@ -55,17 +55,6 @@ export function coverHonors(list: readonly Honor[]): Honor[] {
 /** 標籤上的次數：拿過兩次以上才寫，三位數一律 99+（標籤寬度是照兩位數排的）。 */
 export const timesLabel = (count: number | undefined) => !count || count < 2 ? '' : count >= 100 ? '×99+' : `×${count}`;
 
-/**
- * 名字旁的展示列只排一行：從最後一枚往回藏，直到「顯示的標籤＋「+N」」放得下；至少留一枚。
- * `plus(n)` 是藏了 n 枚時「+N」標籤的寬度（位數不同寬度不同）。回傳要顯示幾枚。
- */
-export function fitWorn(widths: readonly number[], available: number, gap: number, plus: (hidden: number) => number): number {
-  const total = (k: number) => widths.slice(0, k).reduce((sum, w) => sum + w, 0) + Math.max(0, k - 1) * gap;
-  if (total(widths.length) <= available) return widths.length;
-  for (let k = widths.length - 1; k >= 1; k--) if (total(k) + gap + plus(widths.length - k) <= available) return k;
-  return widths.length ? 1 : 0;
-}
-
 /** 榜單徽章的固定色（美工 rank-badges.mjs 定稿；不隨主題，避開 R 標與精選的紅）。 */
 export const HONOR_COLORS: Record<HonorWindow, string> = { day: '#c25400', week: '#2f6fca', month: '#7a4bc4' };
 

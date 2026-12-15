@@ -32,7 +32,7 @@ async function mount(component:object,props:Record<string,unknown>={},at='/'){
  app=createApp({render:()=>h(component,props)}).use(i18n).use(router);app.mount(host);await settle();
 }
 const members:Record<string,{badges:string[];appearance?:EffectiveAppearance}>={
- writer01:{badges:[],appearance:look({frame:'frame_xmas_ruby_a',nameStyle:'name_xmas_frost',tag:'tag_xmas_star'})},
+ writer01:{badges:[],appearance:look({frame:'frame_xmas_ruby_a',nameStyle:'name_xmas_frost',tag:'tag_xmas_pick'})},
 };
 const badge=(key:string,icon:string,share?:number)=>({key,icon,category:'event',titles:{'zh-Hant':key,en:key},descriptions:{en:''},state:'earned',earnedAt:1,expiresAt:null,...(share===undefined?{}:{share})});
 let collection:unknown={items:[],featured:[]};
@@ -77,12 +77,12 @@ it('shows the sponsor hearth ring as art',async()=>{
  expect(host.querySelector('.community-avatar--hearth .community-avatar__frame')?.getAttribute('src')).toBe('/cosmetics/xmas2026/hearth.webp');
 });
 it('styles names, adds the title plate, and only animates flowing names without reduced motion',async()=>{
- await mount(CommunityName,{name:'星屑',appearance:look({nameStyle:'name_xmas_radiant_a',tag:'tag_xmas_pick'})});
- expect(host.querySelector('.community-name--name_xmas_radiant_a.community-name--anim')).not.toBeNull();
+ await mount(CommunityName,{name:'星屑',appearance:look({nameStyle:'name_xmas_holly_a',tag:'tag_xmas_pick'})});
+ expect(host.querySelector('.community-name--name_xmas_holly_a.community-name--anim')).not.toBeNull();
  expect(host.querySelector('.community-tag--unique')?.textContent).toBe('精選作者');
  app!.unmount();host.innerHTML='';reduce=true;
- await mount(CommunityName,{name:'星屑',appearance:look({nameStyle:'name_xmas_radiant_a'})});
- expect(host.querySelector('.community-name--name_xmas_radiant_a')).not.toBeNull();expect(host.querySelector('.community-name--anim')).toBeNull();
+ await mount(CommunityName,{name:'星屑',appearance:look({nameStyle:'name_xmas_holly_a'})});
+ expect(host.querySelector('.community-name--name_xmas_holly_a')).not.toBeNull();expect(host.querySelector('.community-name--anim')).toBeNull();
 });
 it('lets snow or stars fall over animated banners only',async()=>{
  await mount(CosmeticBanner,{item:'banner_xmas_goldsatin_a'});
@@ -97,8 +97,8 @@ it('lets snow or stars fall over animated banners only',async()=>{
 
 function anchor(){const b=document.createElement('button');document.body.append(b);return b;}
 it('name card shows banner, frame, pass tier, three badges and the rarest share, read once per 5 minutes',async()=>{
- members.collector={badges:['event_xmas_2026_t5'],appearance:look({frame:'frame_xmas_ruby_a',banner:'banner_xmas_goldsatin_a',nameStyle:'name_xmas_radiant_a',tag:'tag_xmas_star'})};
- collection={featured:['event_xmas_2026_t5','event_xmas_2026_t4','event_xmas_2026_t3','first_work'],items:[badge('event_xmas_2026_t5','xmas-5',1.6),badge('event_xmas_2026_t4','xmas-4',3.2),badge('event_xmas_2026_t3','xmas-3'),badge('first_work','pen',40)]};
+ members.collector={badges:['event_xmas_2026_t3'],appearance:look({frame:'frame_xmas_ruby_a',banner:'banner_xmas_goldsatin_a',nameStyle:'name_xmas_holly_a',tag:'tag_xmas_pick'})};
+ collection={featured:['event_xmas_2026_t3','event_xmas_2026_t2','event_xmas_2026_t1','first_work'],items:[badge('event_xmas_2026_t3','xmas-5',1.6),badge('event_xmas_2026_t2','xmas-3',3.2),badge('event_xmas_2026_t1','xmas-2'),badge('first_work','pen',40)]};
  await mount(NameCard,{handle:'collector',name:'星屑收藏家',src:'/c.png',anchor:anchor()});
  const card=document.querySelector('.name-card')!;
  expect(card.getAttribute('aria-label')).toBe('星屑收藏家 的名片');
@@ -106,8 +106,8 @@ it('name card shows banner, frame, pass tier, three badges and the rarest share,
  expect(card.querySelectorAll('.community-badge')).toHaveLength(3);
  expect(card.querySelector('.cosmetic-banner--anim')).not.toBeNull();
  expect(card.querySelector('.community-avatar__frame')?.getAttribute('src')).toBe('/cosmetics/xmas2026/frame_xmas_ruby_a.webp');
- expect(card.querySelector('.community-tag')?.textContent).toBe('聖誕之星');
- expect(card.querySelector('.name-card__share')?.textContent).toBe('全站 1.6% 的成員擁有event_xmas_2026_t5');
+ expect(card.querySelector('.community-tag')?.textContent).toBe('精選作者');
+ expect(card.querySelector('.name-card__share')?.textContent).toBe('全站 1.6% 的成員擁有event_xmas_2026_t3');
  const calls=api.request.mock.calls.length;
  app!.unmount();host.innerHTML='';
  await mount(NameCard,{handle:'collector',name:'星屑收藏家',anchor:anchor()});

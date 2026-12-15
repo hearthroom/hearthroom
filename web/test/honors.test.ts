@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { bestHonor, coverHonors, fitWorn, groupHonors, honorKey, parseHonorKey, periodLabel as label, sortHonors, timesLabel, type Honor } from '../src/lib/honors';
+import { bestHonor, coverHonors, groupHonors, honorKey, parseHonorKey, periodLabel as label, sortHonors, timesLabel, type Honor } from '../src/lib/honors';
 
 const h = (zone: Honor['zone'], window: Honor['window'], band: Honor['band']): Honor => ({ zone, window, band });
 
@@ -43,26 +43,6 @@ describe('times label', () => {
     expect(timesLabel(2)).toBe('×2');
     expect(timesLabel(99)).toBe('×99');
     expect(timesLabel(100)).toBe('×99+');
-  });
-});
-
-describe('worn row fitting', () => {
-  const plus = () => 30;
-  it('shows everything when the row has room', () => {
-    expect(fitWorn([60, 60, 60], 200, 8, plus)).toBe(3);
-  });
-  it('hides from the end until the shown labels and the +N chip fit on one row', () => {
-    // 60+8+60 = 128, +8+30 = 166 ≤ 170; a third label would need 60+8 more
-    expect(fitWorn([60, 60, 60, 60, 60], 170, 8, plus)).toBe(2);
-  });
-  it('always keeps one label even when nothing fits', () => {
-    expect(fitWorn([300, 60], 100, 8, plus)).toBe(1);
-  });
-  it('does not reserve room for +N when the last label fits exactly', () => {
-    expect(fitWorn([60, 60], 128, 8, plus)).toBe(2);
-  });
-  it('returns zero for an empty row', () => {
-    expect(fitWorn([], 100, 8, plus)).toBe(0);
   });
 });
 

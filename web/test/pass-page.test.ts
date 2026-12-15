@@ -24,9 +24,9 @@ vi.mock("../src/lib/session", () => ({
 type Tier = "free" | "basic" | "plus";
 const row = (credits: number[], items: string[][]) => credits.map((c, i) => ({ credits: c, items: items[i] ?? [], claimed: false, reachable: false }));
 const ROWS = {
-  free: row([200, 200, 300, 300, 400, 400, 500, 600, 800, 1300], [["theme_xmas_red"], [], ["avatar_xmas_chuchu"], [], [], ["tag_xmas_season"], [], [], [], ["frame_xmas_candy"]]),
-  basic: row([3000, 3000, 3000, 3000, 3000, 2000, 2500, 3000, 3000, 4500], [["theme_xmas_night"], ["avatar_xmas_cat"], ["frame_xmas_snow"], ["theme_xmas_warm"], ["name_xmas_frost"], ["banner_xmas_snowtown"], ["name_xmas_holly"], ["frame_xmas_holly"], ["avatar_xmas_suki"], ["tag_xmas_star"]]),
-  plus: row([9000, 9000, 9000, 9000, 9000, 8000, 10000, 11000, 12000, 16000], [["theme_xmas_red_a", "theme_xmas_night_a"], ["avatar_xmas_cat_a"], ["frame_xmas_snow_a"], ["theme_xmas_warm_a"], ["name_xmas_radiant_a"], ["banner_xmas_snowtown_a"], ["name_xmas_holly_a"], ["frame_xmas_ruby_a"], ["avatar_xmas_suki_a"], ["banner_xmas_goldsatin_a"]]),
+  free: row([200, 200, 300, 300, 400, 400, 500, 600, 800, 1300], [["theme_xmas_red"], [], ["avatar_xmas_chuchu"], [], [], [], [], [], [], ["frame_xmas_candy"]]),
+  basic: row([3000, 3000, 3000, 3000, 3000, 2000, 2500, 3000, 3000, 4500], [["theme_xmas_night"], ["avatar_xmas_cat"], ["frame_xmas_snow"], ["theme_xmas_warm"], [], ["banner_xmas_snowtown"], [], ["frame_xmas_holly"], ["avatar_xmas_suki"], []]),
+  plus: row([9000, 9000, 9000, 9000, 9000, 8000, 10000, 11000, 12000, 16000], [["theme_xmas_red_a", "theme_xmas_night_a"], ["avatar_xmas_cat_a"], ["frame_xmas_snow_a"], ["theme_xmas_warm_a"], [], ["banner_xmas_snowtown_a"], [], ["frame_xmas_ruby_a"], ["avatar_xmas_suki_a"], ["banner_xmas_goldsatin_a"]]),
 };
 const THRESHOLDS = [2, 4, 6, 9, 12, 16, 20, 24, 28, 32];
 const reach = (level: number) => Object.fromEntries(Object.entries(ROWS).map(([k, cells]) => [k, cells.map((c, i) => ({ ...c, reachable: i < level }))]));
@@ -149,8 +149,34 @@ describe("通行證頁", () => {
     expect(card("plus").querySelector("[data-vs]")?.textContent).toMatch(/1\.5× .*\$20.*124,800 credits/);
     expect(card("free").querySelector("[data-vs]")).toBeNull();
     // 裝扮數：高級含標準那排的全部
-    expect(card("basic").querySelector("[data-looks]")?.textContent).toContain("10 Christmas items");
-    expect(card("plus").querySelector("[data-looks]")?.textContent).toContain("21 Christmas items");
+    expect(card("basic").querySelector("[data-looks]")?.textContent).toContain("7 Christmas items");
+    expect(card("plus").querySelector("[data-looks]")?.textContent).toContain("16 Christmas items");
+  });
+
+  it("付費卡寫清楚隨通行證附贈的限時名稱顏色與期限；滿級徽章三種稀有度", async () => {
+    await mount();
+    const card = (x: string) => el.querySelector(`[data-card="${x}"]`)!;
+    expect(card("free").querySelector("[data-gift]")).toBeNull();
+    const colors = (x: string) => [...card(x).querySelectorAll("[data-gift] .community-name > span:first-child")].map((n) => n.className.replace("community-name--anim", "").trim());
+    expect(colors("basic")).toEqual(["community-name--name_xmas_frost"]);
+    expect(colors("plus")).toEqual(["community-name--name_xmas_frost", "community-name--name_xmas_holly_a"]);
+    // 買之前就看得到確切的到期時刻
+    expect(card("basic").querySelector("[data-gift]")?.textContent).toMatch(/Yours until 1\/7, 04:00 \(UTC\+8\)/);
+    expect(["free", "basic", "plus"].map((x) => card(x).querySelector("[data-badge] b")?.textContent)).toEqual(["Uncommon", "Rare", "Epic"]);
+    // 等級表的最後一級放那枚徽章
+    expect(el.querySelectorAll(".pass-cell .badge-medal")).toHaveLength(3);
+    expect([...el.querySelectorAll(".pass-cell")].filter((c) => c.querySelector(".badge-medal")).map((c) => c.querySelector(".pass-cell__name")?.textContent)).toEqual([
+      "Candy Cane and Badge", "Badge", "Gold Satin Starfall and Badge",
+    ]);
+  });
+
+  it("Harbor 還在用舊的等級表時，已經拿掉的名稱顏色與稱號不上畫面", async () => {
+    const rows = reach(10);
+    rows.basic![4]!.items = ["name_xmas_frost"]; rows.basic![6]!.items = ["name_xmas_holly"]; rows.free![5]!.items = ["tag_xmas_season"];
+    reply = () => json({ pass: passOf("free", 3, { rows }), owned: [] });
+    await mount();
+    expect(el.querySelector('[data-card="basic"] [data-looks]')?.textContent).toContain("7 Christmas items");
+    expect(el.querySelector(".pass-grid")?.textContent).not.toMatch(/_xmas_|Frosted/);
   });
 
   it("買不買得到照 offers[x].buyable，不能買時寫原因", async () => {
@@ -336,11 +362,11 @@ describe("通行證頁", () => {
   });
 
   it("我的聖誕裝扮：主題用主視覺當縮圖，名字與稱號牌直接畫出效果", async () => {
-    reply = () => json({ pass: passOf("plus", 10), owned: ["theme_xmas_night", "name_xmas_frost", "tag_xmas_season"] });
+    reply = () => json({ pass: passOf("plus", 10), owned: ["theme_xmas_night", "name_xmas_frost", "tag_xmas_pick"] });
     await mount();
     expect(el.querySelector('[data-owned="theme_xmas_night"] img')?.getAttribute("src")).toBe("/skins/xmas/night/kv.webp");
     expect(el.querySelector('[data-owned="name_xmas_frost"] .community-name--name_xmas_frost')?.textContent).toBe(i18n.global.t("cosmetics.name.name_xmas_frost"));
-    expect(el.querySelector('[data-owned="tag_xmas_season"] .community-tag')?.textContent).toContain(i18n.global.t("cosmetics.tag.tag_xmas_season"));
+    expect(el.querySelector('[data-owned="tag_xmas_pick"] .community-tag')?.textContent).toContain(i18n.global.t("cosmetics.tag.tag_xmas_pick"));
   });
 
   it("最近解鎖：同一人同時拿到靜態版與動態版只列一次", async () => {

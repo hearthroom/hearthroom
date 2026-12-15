@@ -746,6 +746,7 @@ function again() {
 /* 徽章：3×3，底座按稀有度（跟徽章牆同一組圖），上面疊圖示或榜單徽章 */
 .yr__medals { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px 8px; margin: 0; padding: 0; list-style: none; }
 .yr__m { --medal: url(/badges/medal-common.webp); --ink: #7a5a2a; display: flex; flex-direction: column; align-items: center; gap: 3px; min-width: 0; text-align: center; animation: yr-drop 0.7s cubic-bezier(0.3, 1.4, 0.5, 1) calc(0.2s + var(--i) * 0.09s) both; }
+.yr__m--fine { --medal: url(/badges/medal-fine.webp); --ink: #1d7044; }
 .yr__m--rare { --medal: url(/badges/medal-rare.webp); --ink: #1d5bd6; }
 .yr__m--epic { --medal: url(/badges/medal-epic.webp); --ink: #6d28d9; }
 .yr__m--legendary, .yr__m--unique { --medal: url(/badges/medal-legendary.webp); --ink: #9a5800; }

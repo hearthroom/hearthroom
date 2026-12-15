@@ -1,5 +1,5 @@
 /**
- * 名字旁的展示列（徽章第一期）：只放展示中的徽章、一排不折行、放不下的收成「+N」；
+ * 名字旁的勳章列：只放展示中徽章的圖，說明寫在氣泡裡（滑鼠移上去、鍵盤停上去、手指點一下）；
  * 作者沒有對外可見的徽章時整列連同「全部徽章」連結都不出現。
  */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -25,10 +25,12 @@ afterEach(() => { app?.unmount(); el.remove(); document.body.innerHTML = ""; vi.
 it("lists featured badges in the member's order, names board honors in full and counts repeats", async () => {
   await mount({ items: [badge("a"), badge("rank_clean_week_1", { icon: "award", category: "rank", count: 3, lastPeriod: "2026-11-02" }), badge("b")], featured: ["rank_clean_week_1", "a"] });
   expect(api.request).toHaveBeenCalledWith("/community/members/moon/badges", undefined);
-  const labels = [...el.querySelectorAll(".worn__row .badge-label")];
-  expect(labels.map((l) => l.querySelector(".badge-label__text")?.textContent)).toEqual(["SFW Weekly #1", "Title a"]);
-  expect(labels[0].querySelector(".badge-label__times")?.textContent).toBe("×3");
-  expect(labels[0].getAttribute("data-layers")).toBe("2");
+  const medals = [...el.querySelectorAll(".worn__row button")];
+  // 只有圖，名字給讀屏器；上過兩次以上的榜在角上寫次數
+  expect(medals.map((m) => m.getAttribute("aria-label"))).toEqual(["SFW Weekly #1 ×3", "Title a"]);
+  expect(medals[1].textContent).toBe("");
+  expect(medals[0].querySelector(".worn__times")?.textContent).toBe("×3");
+  expect(medals[0].querySelector(".rank-badge")).not.toBeNull();
   expect(el.querySelector(".worn__all")?.textContent).toBe("All badges (3)");
   expect(el.querySelector(".worn__all")?.getAttribute("href")).toBe("/authors/moon/badges");
 });
@@ -44,27 +46,35 @@ it("keeps the link but no empty row when badges are earned but none are featured
   expect(el.querySelector(".worn__all")?.textContent).toBe("All badges (1)");
 });
 
-it("hides labels from the end into +N so the row never wraps", async () => {
-  // 每枚 100 寬、「+N」36 寬、「全部徽章」連結 100 寬緊接在列後面、外層 350：
-  // 扣掉連結與間距、疊層 padding 後約 230–250，兩枚要 100+8+100+8+36 = 252 放不下，所以只留一枚
-  vi.spyOn(HTMLElement.prototype, "offsetWidth", "get").mockImplementation(function (this: HTMLElement) { return this.hasAttribute("data-measure-plus") ? 36 : 100; });
-  vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockImplementation(function (this: HTMLElement) { return this.classList.contains("worn") ? 350 : 1000; });
-  await mount({ items: ["a", "b", "c"].map((k) => badge(k)), featured: ["a", "b", "c"] });
-  const visible = [...el.querySelectorAll<HTMLElement>(".worn__row > li")].filter((li) => li.style.display !== "none");
-  expect(visible.map((li) => li.textContent?.trim())).toEqual(["Title a", "+2"]);
-  expect(el.querySelector(".worn__more")?.getAttribute("aria-label")).toBe("2 more badges");
+const medal = (i = 0) => el.querySelectorAll<HTMLButtonElement>(".worn__row button")[i]!;
+const tip = () => document.querySelector(".worn-tip");
+const pointer = (type: string, pointerType: string) => Object.assign(new MouseEvent(type), { pointerType });
+
+it("a mouse shows the bubble on hover with name, rarity, condition and period, and hides it on leave", async () => {
+  await mount({ items: [badge("rank_all_month_10", { icon: "award", category: "rank", count: 1, lastPeriod: "2026-10-01" })], featured: ["rank_all_month_10"] });
+  expect(tip()).toBeNull();
+  medal().dispatchEvent(pointer("pointerenter", "mouse")); await settle();
+  expect(tip()?.querySelector("b")?.textContent).toBe("Overall Monthly Top 10");
+  expect(tip()?.querySelector(".worn-tip__rarity")?.textContent).toBeTruthy();
+  expect(tip()?.textContent).toContain("How to get rank_all_month_10");
+  expect(tip()?.textContent).toContain("Honor for October 2026");
+  expect(medal().getAttribute("aria-describedby")).toBe(tip()?.id);
+  // 滑鼠停著點一下不會把氣泡關掉
+  medal().click(); await settle();
+  expect(tip()).not.toBeNull();
+  medal().dispatchEvent(pointer("pointerleave", "mouse")); await settle();
+  expect(tip()).toBeNull();
 });
 
-it("opens a detail layer with the period of the latest honor and closes it on Escape", async () => {
-  await mount({ items: [badge("rank_all_month_10", { icon: "award", category: "rank", count: 1, lastPeriod: "2026-10-01" })], featured: ["rank_all_month_10"] });
-  const opener = el.querySelector<HTMLButtonElement>(".worn__row button")!;
-  opener.click(); await settle();
-  const layer = document.querySelector(".worn-detail")!;
-  expect(layer.querySelector("h3")?.textContent).toBe("Overall Monthly Top 10");
-  expect(layer.textContent).toContain("Honor for October 2026");
-  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); await settle();
-  expect(document.querySelector(".worn-detail")).toBeNull();
-  expect(document.activeElement).toBe(opener);
+it("a finger taps to open, taps another to switch, and taps again, elsewhere, scrolls or Escape to close", async () => {
+  await mount({ items: [badge("a"), badge("b")], featured: ["a", "b"] });
+  const tap = async (i: number) => { medal(i).dispatchEvent(pointer("pointerenter", "touch")); medal(i).dispatchEvent(pointer("pointerleave", "touch")); medal(i).click(); await settle(); };
+  await tap(0); expect(tip()?.textContent).toContain("Title a");
+  await tap(1); expect(tip()?.textContent).toContain("Title b");
+  await tap(1); expect(tip()).toBeNull();
+  await tap(0); document.body.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true })); await settle(); expect(tip()).toBeNull();
+  await tap(0); window.dispatchEvent(new Event("scroll")); await settle(); expect(tip()).toBeNull();
+  await tap(0); document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); await settle(); expect(tip()).toBeNull();
 });
 
 it("uses the collection the profile page already loaded instead of asking again", async () => {
@@ -77,45 +87,4 @@ it("keeps the entry to the badges page on your own profile even before you earn 
   await mount(null, { handle: "me", own: true, collection: { items: [], featured: [], public: false } });
   expect(el.querySelector(".worn__row")).toBeNull();
   expect(el.querySelector(".worn__all")?.getAttribute("href")).toBe("/me/badges");
-});
-
-it("keeps Tab inside the phone sheet even though its only stop is a link", async () => {
-  vi.spyOn(window, "matchMedia").mockImplementation((q: string) => ({ matches: q.includes("max-width"), media: q, addEventListener() {}, removeEventListener() {} }) as unknown as MediaQueryList);
-  await mount({ items: [badge("a")], featured: ["a"] });
-  el.querySelector<HTMLButtonElement>(".worn__row button")!.click(); await settle();
-  const link = document.querySelector<HTMLAnchorElement>(".worn-detail a")!;
-  link.focus();
-  const tab = new KeyboardEvent("keydown", { key: "Tab", cancelable: true });
-  document.dispatchEvent(tab);
-  expect(tab.defaultPrevented).toBe(true);
-  expect(document.activeElement).toBe(link);
-});
-
-it("closes the desktop popover when focus moves out of it", async () => {
-  await mount({ items: [badge("a")], featured: ["a"] });
-  el.querySelector<HTMLButtonElement>(".worn__row button")!.click(); await settle();
-  const layer = document.querySelector<HTMLElement>(".worn-detail")!;
-  const outside = document.createElement("button"); document.body.append(outside);
-  layer.dispatchEvent(new FocusEvent("focusout", { relatedTarget: outside, bubbles: true }));
-  await settle();
-  expect(document.querySelector(".worn-detail")).toBeNull();
-});
-
-it("stays open when a click inside the popover blurs its link to nowhere", async () => {
-  await mount({ items: [badge("a")], featured: ["a"] });
-  el.querySelector<HTMLButtonElement>(".worn__row button")!.click(); await settle();
-  const layer = document.querySelector<HTMLElement>(".worn-detail")!;
-  layer.dispatchEvent(new FocusEvent("focusout", { relatedTarget: null, bubbles: true }));
-  await settle();
-  expect(document.querySelector(".worn-detail")).not.toBeNull();
-});
-
-it("closes the desktop popover on Tab and puts focus back on its label", async () => {
-  await mount({ items: [badge("a")], featured: ["a"] });
-  const opener = el.querySelector<HTMLButtonElement>(".worn__row button")!;
-  opener.click(); await settle();
-  const tab = new KeyboardEvent("keydown", { key: "Tab", cancelable: true });
-  document.dispatchEvent(tab); await settle();
-  expect(document.querySelector(".worn-detail")).toBeNull();
-  expect(document.activeElement).toBe(opener);
 });

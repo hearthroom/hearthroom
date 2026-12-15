@@ -4,12 +4,17 @@
  * ranking items are granted by hearthroom itself (member_cosmetics); sponsor items keep their
  * historical preference values as keys so stored selections stay valid.
  */
+import { XMAS_2026 } from './xmas-2026';
+
 /** pet is the desk pet's outfit: worn automatically while owned in season, never an equip choice. */
 export type Slot = 'theme' | 'frame' | 'avatar' | 'banner' | 'name' | 'tag' | 'pet';
 export interface Cosmetic {
   key: string; slot: Slot; motion: 'static' | 'animated'; rarity: 'common' | 'rare' | 'epic' | 'legendary' | 'unique';
   series: 'xmas2026' | 'sponsor'; asset: string; staticAsset?: string;
+  /** A pass item without a level comes with the pass itself. */
   source: { kind: 'pass' | 'rank' | 'sponsor'; row?: 'free' | 'basic' | 'plus'; level?: number };
+  /** Limited items stop being owned at this instant; items without it are permanent. */
+  until?: string;
 }
 
 const art = (key: string) => `/cosmetics/xmas2026/${key}.webp`;
@@ -19,14 +24,13 @@ const RARITY = { free: 'common', basic: 'rare', plus: 'epic' } as const;
 const xmas = (key: string, slot: Slot, source: Cosmetic['source'], rarity?: Cosmetic['rarity']): Cosmetic => ({
   key, slot, motion: key.endsWith('_a') ? 'animated' : 'static', rarity: rarity ?? RARITY[source.row!], series: 'xmas2026', asset: assetFor(slot, key), source,
 });
-const pass = (row: 'free' | 'basic' | 'plus', level: number) => ({ kind: 'pass' as const, row, level });
+const pass = (row: 'free' | 'basic' | 'plus', level?: number) => ({ kind: 'pass' as const, row, ...(level ? { level } : {}) });
 const sponsor = (key: string, slot: Slot): Cosmetic => ({ key, slot, motion: 'static', rarity: 'rare', series: 'sponsor', asset: slot === 'frame' ? art(key) : '', source: { kind: 'sponsor' } });
 
 const LIST: Cosmetic[] = [
   // Free row (common)
   xmas('theme_xmas_red', 'theme', pass('free', 1)),
   xmas('avatar_xmas_chuchu', 'avatar', pass('free', 3)),
-  xmas('tag_xmas_season', 'tag', pass('free', 6)),
   xmas('frame_xmas_candy', 'frame', pass('free', 10)),
   // Basic row (static)
   xmas('theme_xmas_night', 'theme', pass('basic', 1)),
@@ -34,24 +38,22 @@ const LIST: Cosmetic[] = [
   xmas('pet_xmas_suki', 'pet', pass('basic', 2)),
   xmas('frame_xmas_snow', 'frame', pass('basic', 3)),
   xmas('theme_xmas_warm', 'theme', pass('basic', 4)),
-  xmas('name_xmas_frost', 'name', pass('basic', 5)),
   xmas('banner_xmas_snowtown', 'banner', pass('basic', 6)),
-  xmas('name_xmas_holly', 'name', pass('basic', 7)),
   xmas('frame_xmas_holly', 'frame', pass('basic', 8)),
   xmas('avatar_xmas_suki', 'avatar', pass('basic', 9)),
-  xmas('tag_xmas_star', 'tag', pass('basic', 10)),
   // Plus row (animated); ruby ring and gold satin banner are plus-only
   xmas('theme_xmas_red_a', 'theme', pass('plus', 1)),
   xmas('theme_xmas_night_a', 'theme', pass('plus', 1)),
   xmas('avatar_xmas_cat_a', 'avatar', pass('plus', 2)),
   xmas('frame_xmas_snow_a', 'frame', pass('plus', 3)),
   xmas('theme_xmas_warm_a', 'theme', pass('plus', 4)),
-  xmas('name_xmas_radiant_a', 'name', pass('plus', 5)),
   xmas('banner_xmas_snowtown_a', 'banner', pass('plus', 6)),
-  xmas('name_xmas_holly_a', 'name', pass('plus', 7)),
   xmas('frame_xmas_ruby_a', 'frame', pass('plus', 8), 'legendary'),
   xmas('avatar_xmas_suki_a', 'avatar', pass('plus', 9)),
   xmas('banner_xmas_goldsatin_a', 'banner', pass('plus', 10), 'legendary'),
+  // Limited name colours: one per paid pass, given with the pass and gone at XMAS_2026.nameEnd
+  { ...xmas('name_xmas_frost', 'name', pass('basic')), until: XMAS_2026.nameEnd },
+  { ...xmas('name_xmas_holly_a', 'name', pass('plus')), until: XMAS_2026.nameEnd },
   // Christmas pick top 10 (unique, granted by hearthroom)
   xmas('frame_xmas_crystal_a', 'frame', { kind: 'rank' }, 'unique'),
   xmas('tag_xmas_pick', 'tag', { kind: 'rank' }, 'unique'),
@@ -70,4 +72,6 @@ export const COSMETICS: readonly Cosmetic[] = LIST.map(c => {
   return c.motion === 'animated' && c.asset && LIST.some(s => s.key === still) ? { ...c, asset: art(still), staticAsset: art(still) } : c;
 });
 const BY_KEY = new Map(COSMETICS.map(c => [c.key, c]));
+/** Keys of limited items whose time is up at `now`. */
+export const expiredCosmetics = (now = Date.now()): string[] => COSMETICS.filter(c => c.until && Date.parse(c.until) <= now).map(c => c.key);
 export const cosmetic = (key: string | null | undefined): Cosmetic | undefined => key ? BY_KEY.get(key) : undefined;

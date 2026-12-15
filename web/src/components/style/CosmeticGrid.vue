@@ -9,12 +9,12 @@ import CommunityAvatar from "@/components/CommunityAvatar.vue";
 import CommunityName from "@/components/CommunityName.vue";
 import CosmeticBanner from "@/components/CosmeticBanner.vue";
 import { skinOf, type EffectiveAppearance } from "@/lib/community-appearance";
-import { cosmeticName } from "@/lib/pass";
+import { cosmeticName, eventClock } from "@/lib/pass";
 import { cosmetic, type Cosmetic, type Slot } from "../../../../shared/cosmetics";
 
 defineProps<{ slot: Slot; items: { value: string; owned: boolean; trial?: boolean }[]; worn: string; name: string; src?: string; busy?: boolean; lookFor: (value: string) => EffectiveAppearance }>();
 const emit = defineEmits<{ pick: [value: string] }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 
 function label(slot: Slot, value: string): string {
   if (value === "none") return t(slot === "avatar" ? "communityAppearance.avatarSite" : slot === "theme" ? "style.none.theme" : "style.none");
@@ -32,9 +32,12 @@ function lock(value: string): string | null {
   if (source?.kind === "sponsor") return t("appearance.xmas.lock.sponsor");
   if (source?.kind === "rank") return t("appearance.xmas.lock.rank");
   if (source?.kind === "pass" && source.row && source.level) return t(`appearance.xmas.lock.${source.row}`, { n: source.level });
+  if (source?.kind === "pass" && source.row) return t(source.row === "plus" ? "appearance.xmas.lock.withPlus" : "appearance.xmas.lock.withBasic");
   return null;
 }
 const pickable = (item: { owned: boolean; trial?: boolean }) => item.owned || !!item.trial;
+/** 限時款寫用到什麼時候，擁有的也寫 */
+const until = (value: string) => { const end = cosmetic(value)?.until; return end ? t("cosmetics.until", { time: eventClock(Date.parse(end), locale.value) }) : ""; };
 const motion = (value: string) => cosmetic(value)?.series === "xmas2026" ? cosmetic(value)!.motion : null;
 </script>
 
@@ -64,6 +67,7 @@ const motion = (value: string) => cosmetic(value)?.series === "xmas2026" ? cosme
       <span v-if="motion(item.value)" class="cos-tile__motion">{{ $t(`style.motion.${motion(item.value)}`) }}</span>
       <span v-if="item.trial" class="cos-tile__how">{{ $t("style.trial") }}</span>
       <span v-else-if="!item.owned" class="cos-tile__how"><template v-if="lock(item.value)"><span class="sr-only">{{ $t("style.locked") }} </span>{{ lock(item.value) }}</template><template v-else>{{ $t("style.locked") }}</template></span>
+      <span v-if="until(item.value)" class="cos-tile__how" data-until>{{ until(item.value) }}</span>
     </button>
   </div>
 </template>

@@ -41,14 +41,14 @@ it('owners wear Christmas items in all six slots; a forged request for an unowne
   expect(await forged.json()).toMatchObject({ error: 'cosmetic_not_owned' });
   expect(await stored()).toBeNull();
 
-  const outfit = { nameStyle: 'name_xmas_frost', frame: 'frame_xmas_snow', avatar: 'avatar_xmas_cat', banner: 'banner_xmas_snowtown', tag: 'tag_xmas_star', theme: 'theme_xmas_night' };
+  const outfit = { nameStyle: 'name_xmas_frost', frame: 'frame_xmas_snow', avatar: 'avatar_xmas_cat', banner: 'banner_xmas_snowtown', tag: 'tag_xmas_pick', theme: 'theme_xmas_night' };
   await own(...Object.values(outfit));
   const ok = await patch({ ...base, ...outfit });
   expect(ok.status).toBe(200);
   expect((await ok.json<{ appearance: { preferences: object; effective: object } }>()).appearance).toMatchObject({ preferences: outfit, effective: outfit });
   expect(await publicCommunityView(config(), member)).toMatchObject({ appearance: { ...outfit, avatarUrl: null, decorationUrl: null } });
   // Each slot on its own: owned key passes, unowned key in the same slot is refused.
-  for (const [field, key] of [['avatar', 'avatar_xmas_suki'], ['banner', 'banner_xmas_goldsatin_a'], ['tag', 'tag_xmas_pick'], ['theme', 'theme_xmas_red'], ['nameStyle', 'name_xmas_holly']])
+  for (const [field, key] of [['avatar', 'avatar_xmas_suki'], ['banner', 'banner_xmas_goldsatin_a'], ['theme', 'theme_xmas_red'], ['nameStyle', 'name_xmas_holly_a']])
     expect(await failure(saveAppearance(config(), member, { ...base, ...outfit, [field]: key }))).toEqual({ status: 403, code: 'cosmetic_not_owned' });
   const metrics = await opsMetrics(env.DB);
   expect(metrics).toContain('hearthroom_cosmetic_equip_total{slot="frame",motion="static",outcome="success"} 1');
@@ -58,8 +58,8 @@ it('owners wear Christmas items in all six slots; a forged request for an unowne
 });
 
 it('rejects unknown keys and keys from another slot as bad input', async () => {
-  await own('name_xmas_frost', 'tag_xmas_star');
-  for (const bad of [{ frame: 'name_xmas_frost' }, { avatar: 'hearth' }, { tag: 'tag_xmas_unknown' }, { theme: 'discord' }, { banner: 1 }, { nameStyle: 'tag_xmas_star' }, { extra: 'none' }])
+  await own('name_xmas_frost', 'tag_xmas_pick');
+  for (const bad of [{ frame: 'name_xmas_frost' }, { avatar: 'hearth' }, { tag: 'tag_xmas_unknown' }, { theme: 'discord' }, { banner: 1 }, { nameStyle: 'tag_xmas_pick' }, { extra: 'none' }])
     expect(await failure(saveAppearance(config(), member, { ...base, ...bad }))).toEqual({ status: 400, code: 'community_input' });
 });
 
@@ -73,19 +73,19 @@ it('a basic owner of the static version cannot wear the animated one', async () 
 
 it('a lapsed Discord boost greys out sponsor perks but not Christmas items; sponsor rule and error code unchanged', async () => {
   await boostingSupporter();
-  await own('name_xmas_frost', 'tag_xmas_season');
-  await saveAppearance(config(), member, { ...base, frame: 'hearth', nameStyle: 'name_xmas_frost', tag: 'tag_xmas_season' });
-  expect((await appearanceView(config(), member)).effective).toMatchObject({ frame: 'hearth', nameStyle: 'name_xmas_frost', tag: 'tag_xmas_season' });
+  await own('name_xmas_frost', 'tag_xmas_pick');
+  await saveAppearance(config(), member, { ...base, frame: 'hearth', nameStyle: 'name_xmas_frost', tag: 'tag_xmas_pick' });
+  expect((await appearanceView(config(), member)).effective).toMatchObject({ frame: 'hearth', nameStyle: 'name_xmas_frost', tag: 'tag_xmas_pick' });
   await env.DB.prepare('UPDATE community_discord_appearance SET verified_at=?').bind(Date.now() - 86400001).run();
   const lapsed = await appearanceView(config(), member);
   expect(lapsed.supporter.active).toBe(false);
-  expect(lapsed.effective).toMatchObject({ frame: 'none', nameStyle: 'name_xmas_frost', tag: 'tag_xmas_season' });
+  expect(lapsed.effective).toMatchObject({ frame: 'none', nameStyle: 'name_xmas_frost', tag: 'tag_xmas_pick' });
   expect(lapsed.preferences.frame).toBe('hearth');
-  expect((await publicCommunityView(config(), member)).appearance).toMatchObject({ frame: 'none', nameStyle: 'name_xmas_frost', tag: 'tag_xmas_season' });
-  expect(await failure(saveAppearance(config(), member, { ...base, frame: 'hearth', nameStyle: 'glow', tag: 'tag_xmas_season' }))).toEqual({ status: 403, code: 'community_supporter_required' });
+  expect((await publicCommunityView(config(), member)).appearance).toMatchObject({ frame: 'none', nameStyle: 'name_xmas_frost', tag: 'tag_xmas_pick' });
+  expect(await failure(saveAppearance(config(), member, { ...base, frame: 'hearth', nameStyle: 'glow', tag: 'tag_xmas_pick' }))).toEqual({ status: 403, code: 'community_supporter_required' });
   // The dormant sponsor frame may be kept while changing a Christmas slot.
-  await saveAppearance(config(), member, { ...base, frame: 'hearth', nameStyle: 'none', tag: 'tag_xmas_season' });
-  expect(await stored()).toMatchObject({ frame: 'hearth', name_style: 'none', tag: 'tag_xmas_season' });
+  await saveAppearance(config(), member, { ...base, frame: 'hearth', nameStyle: 'none', tag: 'tag_xmas_pick' });
+  expect(await stored()).toMatchObject({ frame: 'hearth', name_style: 'none', tag: 'tag_xmas_pick' });
   // The cosmetic metric counts Christmas items only: the hearth equip and the glow denial are not in it.
   const metrics = await opsMetrics(env.DB);
   expect(metrics).toContain('hearthroom_cosmetic_equip_total{slot="name",motion="static",outcome="success"} 1');
@@ -95,29 +95,29 @@ it('a lapsed Discord boost greys out sponsor perks but not Christmas items; spon
 });
 
 it('public projection stays plain while publicAppearance is off', async () => {
-  await own('frame_xmas_candy', 'avatar_xmas_chuchu', 'tag_xmas_season', 'theme_xmas_red');
-  await saveAppearance(config(), member, { ...base, publicAppearance: false, frame: 'frame_xmas_candy', avatar: 'avatar_xmas_chuchu', tag: 'tag_xmas_season', theme: 'theme_xmas_red' });
+  await own('frame_xmas_candy', 'avatar_xmas_chuchu', 'tag_xmas_pick', 'theme_xmas_red');
+  await saveAppearance(config(), member, { ...base, publicAppearance: false, frame: 'frame_xmas_candy', avatar: 'avatar_xmas_chuchu', tag: 'tag_xmas_pick', theme: 'theme_xmas_red' });
   expect((await appearanceView(config(), member, true)).effective).toEqual(plain);
   expect((await publicCommunityView(config(), member)).appearance).toBeUndefined();
-  expect((await appearanceView(config(), member)).effective).toMatchObject({ frame: 'frame_xmas_candy', avatar: 'avatar_xmas_chuchu', tag: 'tag_xmas_season', theme: 'theme_xmas_red' });
+  expect((await appearanceView(config(), member)).effective).toMatchObject({ frame: 'frame_xmas_candy', avatar: 'avatar_xmas_chuchu', tag: 'tag_xmas_pick', theme: 'theme_xmas_red' });
 });
 
 it('a refund that removes the mirror rows drops the items from the public view and normalises the stored preference', async () => {
-  await own('frame_xmas_snow', 'banner_xmas_snowtown', 'tag_xmas_season');
-  await saveAppearance(config(), member, { ...base, frame: 'frame_xmas_snow', banner: 'banner_xmas_snowtown', tag: 'tag_xmas_season' });
+  await own('frame_xmas_snow', 'banner_xmas_snowtown', 'tag_xmas_pick');
+  await saveAppearance(config(), member, { ...base, frame: 'frame_xmas_snow', banner: 'banner_xmas_snowtown', tag: 'tag_xmas_pick' });
   await refund('frame_xmas_snow', 'banner_xmas_snowtown');
-  expect((await appearanceView(config(), member, true)).effective).toEqual({ ...plain, tag: 'tag_xmas_season' });
-  expect((await publicCommunityView(config(), member)).appearance).toEqual({ ...plain, tag: 'tag_xmas_season' });
+  expect((await appearanceView(config(), member, true)).effective).toEqual({ ...plain, tag: 'tag_xmas_pick' });
+  expect((await publicCommunityView(config(), member)).appearance).toEqual({ ...plain, tag: 'tag_xmas_pick' });
   // Public and badge reads never write; the player's own community read does.
   expect(await stored()).toMatchObject({ frame: 'frame_xmas_snow', banner: 'banner_xmas_snowtown' });
   const mine = (await communityView(config(), member)).appearance;
-  expect(mine.preferences).toMatchObject({ frame: 'none', banner: 'none', tag: 'tag_xmas_season' });
-  expect(await stored()).toMatchObject({ frame: 'none', banner: 'none', tag: 'tag_xmas_season' });
+  expect(mine.preferences).toMatchObject({ frame: 'none', banner: 'none', tag: 'tag_xmas_pick' });
+  expect(await stored()).toMatchObject({ frame: 'none', banner: 'none', tag: 'tag_xmas_pick' });
   // Re-buying does not silently re-equip, and an old client echoing the refunded key is refused.
   await own('frame_xmas_snow');
   expect((await appearanceView(config(), member)).effective.frame).toBe('none');
   await refund('frame_xmas_snow');
-  expect(await failure(saveAppearance(config(), member, { ...base, frame: 'frame_xmas_snow', tag: 'tag_xmas_season' }))).toEqual({ status: 403, code: 'cosmetic_not_owned' });
+  expect(await failure(saveAppearance(config(), member, { ...base, frame: 'frame_xmas_snow', tag: 'tag_xmas_pick' }))).toEqual({ status: 403, code: 'cosmetic_not_owned' });
 });
 
 it('a save normalises a refunded item even when the client leaves the slot out', async () => {
@@ -129,13 +129,28 @@ it('a save normalises a refunded item even when the client leaves the slot out',
   expect(await stored()).toMatchObject({ avatar: 'none', theme: 'theme_xmas_night' });
 });
 
+it('limited name colours stop showing at their end time in every view, and cannot be worn again', async () => {
+  await own('name_xmas_frost', 'name_xmas_holly_a', 'frame_xmas_snow');
+  const worn = { ...base, nameStyle: 'name_xmas_holly_a', frame: 'frame_xmas_snow' };
+  vi.useFakeTimers({ toFake: ['Date'] });
+  try {
+    vi.setSystemTime(Date.parse(XMAS_2026.nameEnd) - 1);
+    await saveAppearance(config(), member, worn);
+    expect((await publicCommunityView(config(), member)).appearance).toMatchObject({ nameStyle: 'name_xmas_holly_a' });
+    vi.setSystemTime(Date.parse(XMAS_2026.nameEnd));
+    expect((await publicCommunityView(config(), member)).appearance).toMatchObject({ nameStyle: 'none', frame: 'frame_xmas_snow' });
+    expect((await appearanceView(config(), member)).effective).toMatchObject({ nameStyle: 'none', frame: 'frame_xmas_snow' });
+    expect(await failure(saveAppearance(config(), member, worn))).toEqual({ status: 403, code: 'cosmetic_not_owned' });
+  } finally { vi.useRealTimers(); }
+});
+
 it('switch: ownership is the only gate; off, unknown, preview and on all let owners equip and refuse non-owners', async () => {
-  await own('frame_xmas_candy', 'tag_xmas_season');
+  await own('frame_xmas_candy', 'tag_xmas_pick');
   for (const mode of ['off', 'bogus', 'preview', 'on']) {
     expect(await failure(saveAppearance(config(mode), member, { ...base, frame: 'frame_xmas_snow' }))).toEqual({ status: 403, code: 'cosmetic_not_owned' });
-    await saveAppearance(config(mode), member, { ...base, frame: 'frame_xmas_candy', tag: 'tag_xmas_season' });
-    expect((await appearanceView(config(mode), member)).effective).toMatchObject({ frame: 'frame_xmas_candy', tag: 'tag_xmas_season' });
-    expect((await publicCommunityView(config(mode), member)).appearance).toMatchObject({ frame: 'frame_xmas_candy', tag: 'tag_xmas_season' });
+    await saveAppearance(config(mode), member, { ...base, frame: 'frame_xmas_candy', tag: 'tag_xmas_pick' });
+    expect((await appearanceView(config(mode), member)).effective).toMatchObject({ frame: 'frame_xmas_candy', tag: 'tag_xmas_pick' });
+    expect((await publicCommunityView(config(mode), member)).appearance).toMatchObject({ frame: 'frame_xmas_candy', tag: 'tag_xmas_pick' });
     await saveAppearance(config(mode), member, { ...base, tag: 'none' });
     expect(await stored()).toMatchObject({ frame: 'none', tag: 'none' });
   }
@@ -188,8 +203,8 @@ it('Harbor preview list: in preview mode listed accounts see the festive preview
 
 it('the owner reads their own worn look even with public appearance off; others see nothing', async () => {
   identities({ player: 21 });
-  await own('frame_xmas_ruby_a', 'tag_xmas_star');
-  await saveAppearance(config(), member, { ...base, publicAppearance: false, frame: 'frame_xmas_ruby_a', tag: 'tag_xmas_star' });
+  await own('frame_xmas_ruby_a', 'tag_xmas_pick');
+  await saveAppearance(config(), member, { ...base, publicAppearance: false, frame: 'frame_xmas_ruby_a', tag: 'tag_xmas_pick' });
   const read = async (headers: Record<string, string>) => {
     const ctx = createExecutionContext();
     const res = await app.fetch(new Request('https://c.test/v1/me/community/appearance', { headers }), config(), ctx);
@@ -200,9 +215,9 @@ it('the owner reads their own worn look even with public appearance off; others 
   expect(res.status).toBe(200);
   expect(res.headers.get('Cache-Control')).toBe('private, no-store');
   const body = await res.json<{ owned: string[] }>();
-  expect(body).toMatchObject({ frame: 'frame_xmas_ruby_a', tag: 'tag_xmas_star' });
+  expect(body).toMatchObject({ frame: 'frame_xmas_ruby_a', tag: 'tag_xmas_pick' });
   // The owned list rides along so the web can offer owned site themes even when XMAS2026 is off.
-  expect([...body.owned].sort()).toEqual(['frame_xmas_ruby_a', 'tag_xmas_star']);
+  expect([...body.owned].sort()).toEqual(['frame_xmas_ruby_a', 'tag_xmas_pick']);
   expect((await publicCommunityView(config(), member)).appearance).toBeUndefined();
   expect((await read({})).status).toBe(401);
 });

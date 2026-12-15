@@ -99,12 +99,15 @@ const xmasSlide = computed(() => {
   const period = new Intl.DateTimeFormat(locale.value, { month: "numeric", day: "numeric", timeZone: "Asia/Taipei" }).formatRange(SALE.start, SALE.end - 86_400_000);
   return [{ slug: "xmas2026", to: "/pass", phase: now < SALE.start ? "upcoming" as const : now < SALE.end ? "open" as const : "ended" as const, bannerUrl: `/skins/xmas/${skin.value ?? "red"}/kv.webp`, poster: undefined, title, parts: [title], period }];
 });
-/** 2026 年報：年報窗內、開關開著時排在最前面 */
+/**
+ * 2026 年報：年報窗內、開關開著時排在最前面。跟聖誕季那張分得開：底色取另一套（平常是雪夜藍，
+ * 套著雪夜主題時換正紅），主角是年報封面的禮物盒，聖誕季那張是掛飾。
+ */
 const yearSlide = computed(() => {
   if (!props.campaigns || !yearReportEntryOn()) return [];
   const title = t("yearReport.banner", { year: YEAR });
   const period = new Intl.DateTimeFormat(locale.value, { month: "numeric", day: "numeric", timeZone: "Asia/Taipei" }).formatRange(YEAR_START, YEAR_END - 86_400_000);
-  return [{ slug: `year${YEAR}`, to: `/${YEAR}`, phase: "open" as const, bannerUrl: `/skins/xmas/${skin.value ?? "red"}/kv.webp`, poster: undefined, title, parts: [title], period }];
+  return [{ slug: `year${YEAR}`, to: `/${YEAR}`, phase: "open" as const, bannerUrl: `/skins/xmas/${skin.value === "night" ? "red" : "night"}/bg.webp`, art: "/skins/xmas/gift.webp", poster: undefined, title, parts: [title], period }];
 });
 const slides = computed(() => {
   const m = lib.value;
@@ -238,6 +241,7 @@ const clicked = (slug: string) => track("cta", { detail: "carousel", subject: sl
         <RouterLink class="carousel__card" :class="{ 'carousel__card--banner': !c.poster && c.bannerUrl, 'carousel__card--poster': !!c.poster }" :to="lp(c.to)" @click="clicked(c.slug)">
           <img v-if="c.poster || c.bannerUrl" class="carousel__img" :src="c.poster?.url || c.bannerUrl!" :alt="c.poster?.alt || ''" decoding="async" />
           <svg v-else class="carousel__mark" viewBox="0 0 48 48" aria-hidden="true"><path d="M24 4c1.6 9.6 10.4 18.4 20 20-9.6 1.6-18.4 10.4-20 20-1.6-9.6-10.4-18.4-20-20 9.6-1.6 18.4-10.4 20-20z" /></svg>
+          <img v-if="'art' in c" class="carousel__art" :src="String(c.art)" alt="" decoding="async" />
           <span v-if="!c.poster" class="carousel__body">
             <span class="carousel__phase" :class="`carousel__phase--${c.phase}`">{{ t(`campaign.phase.${c.phase}`) }}</span>
             <strong class="carousel__title"><template v-for="(part, k) in c.parts" :key="k"><template v-if="k">{{ " " }}</template><span :class="{ carousel__part: c.parts.length > 1 }">{{ part }}</span></template></strong>
@@ -336,6 +340,8 @@ const clicked = (slug: string) => track("cta", { detail: "carousel", subject: sl
 
 /* 有橫幅圖：圖鋪滿，左邊與下緣壓暗讓白字讀得到 */
 .carousel__img { position: absolute; inset: 0; z-index: -2; width: 100%; height: 100%; object-fit: cover; background: var(--surface-2); }
+/* 疊在底圖上的主角（年報的禮物盒）：靠右、壓在暗層上面 */
+.carousel__art { position: absolute; z-index: -1; right: 7%; top: 50%; height: 92%; width: auto; transform: translateY(-50%); filter: drop-shadow(0 12px 24px rgba(0, 0, 0, 0.45)); }
 .carousel__card--poster .carousel__img { object-position: 50% 50%; }
 .carousel__card--banner { color: #fff; }
 .carousel__card--banner::before {
@@ -394,6 +400,7 @@ const clicked = (slug: string) => track("cta", { detail: "carousel", subject: sl
   /* 手機卡比較窄：橫幅取偏右的位置，蘇綺留在畫面裡 */
   .carousel__img { object-position: 70% 50%; }
   .carousel__card--banner::before { background: linear-gradient(90deg, rgba(14, 10, 18, 0.82) 0%, rgba(14, 10, 18, 0.55) 40%, rgba(14, 10, 18, 0) 66%); }
+  .carousel__art { right: 3%; height: auto; width: 38%; }
   .carousel__card { justify-content: flex-end; }
   .carousel__card:not(.carousel__card--banner):not(.carousel__card--poster)::before { right: -110px; width: 260px; border-width: 28px; }
   .carousel__card:not(.carousel__card--banner):not(.carousel__card--poster)::after { right: -50px; width: 140px; }

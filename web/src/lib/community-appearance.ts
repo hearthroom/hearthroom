@@ -57,7 +57,7 @@ const reducedMotion=()=>typeof matchMedia==='function'&&matchMedia('(prefers-red
 export const animatedItem=(key:string|undefined|null)=>cosmetic(key)?.motion==='animated'&&!reducedMotion();
 /** Site skin a worn theme stands for (theme_xmas_red_a → red); B5 owns the token sets. */
 export const skinOf=(theme?:string)=>cosmetic(theme)?.slot==='theme'?theme!.replace(/^theme_xmas_|_a$/g,''):undefined;
-const PASS_BADGES:Record<string,'basic'|'plus'>={event_xmas_2026_t1:'basic',event_xmas_2026_t2:'basic',event_xmas_2026_t3:'basic',event_xmas_2026_t4:'plus',event_xmas_2026_t5:'plus'};
+const PASS_BADGES:Record<string,'basic'|'plus'>={event_xmas_2026_t2:'basic',event_xmas_2026_t3:'plus'};
 /** Highest paid pass row visible in public data: worn pass items plus earned pass badges; free and unknown give null. */
 export function passTier(appearance:EffectiveAppearance|null|undefined,badges:string[]):'basic'|'plus'|null{
  const rows=[...[appearance?.frame,appearance?.avatar,appearance?.banner,appearance?.nameStyle,appearance?.tag,appearance?.theme].map(k=>cosmetic(k)?.source.row),...badges.map(b=>PASS_BADGES[b])];
