@@ -158,8 +158,12 @@ it('the hourly sweep evaluates every metric and agrees with the owner read',asyn
  await env.DB.prepare("INSERT INTO community_subjects(discord_id) VALUES ('123456789012345678')").run();
  await env.DB.prepare("INSERT INTO discord_links VALUES (?,'123456789012345678','member','version','active',0)").bind(member).run();
  await env.DB.prepare("INSERT INTO community_xp VALUES ('e1','123456789012345678',1,250,'chat-v1')").run();
- await communityMaintenance(env);
+ await communityMaintenance(env, Date.UTC(2026,11,15,11,17));
  const awarded=async(who:string)=>(await env.DB.prepare('SELECT badge FROM community_awards WHERE member_id=? ORDER BY badge').bind(who).all<{badge:string}>()).results.map(r=>r.badge);
+ expect(await awarded(author)).toEqual(['creator_followers_10','creator_works_3','first_work']);
+ await communityMaintenance(env, Date.UTC(2026,11,15,16,17));
+ expect(await awarded(author)).not.toContain('creator_favorited_10');
+ await communityMaintenance(env, Date.UTC(2026,11,15,17,17));
  expect(await awarded(author)).toEqual(['creator_favorited_10','creator_followers_10','creator_works_3','first_work']);
  expect(await awarded(member)).toEqual(['community_level_5','player_commenter_1','player_explorer_10','player_explorer_3','player_liked_10','player_liked_5'].sort());
  // The owner read measures the same tables, so it finds nothing new to award.

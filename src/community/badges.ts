@@ -164,9 +164,10 @@ async function measure(env:Env,member:string,names:string[]):Promise<Record<stri
  return Object.fromEntries(names.map(n=>[n,Number(row?.[n]??0)]));
 }
 /** Award every milestone whose counter already crossed its threshold, for all members at once. Idempotent. */
-export async function sweepMilestones(env:Env) {
+export async function sweepMilestones(env:Env, options:{deferFavoritesReceived?:boolean}={}) {
  const now=Date.now();
- const metrics=[...new Set((await definitions(env)).filter(d=>d.metric&&METRICS[d.metric]).map(d=>d.metric as string))];
+ const metrics=[...new Set((await definitions(env)).filter(d=>d.metric&&METRICS[d.metric]).map(d=>d.metric as string))]
+  .filter(name=>!options.deferFavoritesReceived || name!=='favorites_received');
  if(!metrics.length)return;
  await env.DB.batch(metrics.map(name=>env.DB.prepare(
   `INSERT OR IGNORE INTO community_awards(member_id,badge,source,created_at) SELECT v.member_id,d.key,'metric-v1',? FROM (${METRICS[name].all}) v JOIN community_badge_definitions d ON d.metric=? AND d.threshold<=v.value WHERE v.member_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM legacy_account_fence f WHERE f.member_id=v.member_id)`
