@@ -47,14 +47,22 @@ it('serializes open proposals per work even while applying, then allows a new pr
   expect(await db.prepare("SELECT public_blocked FROM cards WHERE id=?").bind(card).first('public_blocked')).toBe(0);
 });
 
-it('does not announce restoration or release the original block during an administrative conversion',async()=>{
+it.each([false,true])('only bypasses dismissal effects for a recorded conversion (migration=%s)',async(migrating)=>{
   await db.prepare("INSERT INTO moderation_state(provider,source_role_id) VALUES('arkolink','reviewed')").run();
   await db.prepare(`INSERT INTO moderation_cases
     (id,provider,source_role_id,version_id,title,author_member_id,action,reason,created_by,operation_id,created_at,card_number,rating,public_evidence)
     SELECT 'case','arkolink','reviewed','v','Synthetic','member-10001','suspend','reason','member-2','op',1,id,rating,'{}' FROM cards WHERE id=?`).bind(card).run();
-  await db.prepare("UPDATE moderation_cases SET status='dismissed',resolution='moderation.resolution.migrated_private' WHERE id='case'").run();
-  expect(await db.prepare('SELECT public_blocked FROM cards WHERE id=?').bind(card).first('public_blocked')).toBe(1);
-  expect(await db.prepare("SELECT count(*) n FROM card_moderation_receipts WHERE action='restore_public'").first('n')).toBe(0);
+  await db.prepare("INSERT INTO moderation_blocked_versions(version_id,case_id) VALUES('v','case')").run();
+  const reason='moderation.resolution.migrated_private';
+  if(migrating){
+    await db.prepare("UPDATE moderation_cases SET status='dismissed',resolution=?,migration_operation_id='migration-op' WHERE id='case'").bind(reason).run();
+  }else{
+    await db.prepare("UPDATE moderation_cases SET status='disputed' WHERE id='case'").run();
+    await db.prepare("UPDATE moderation_cases SET status='dismissed',resolution=? WHERE id='case'").bind(reason).run();
+  }
+  expect(await db.prepare('SELECT public_blocked FROM cards WHERE id=?').bind(card).first('public_blocked')).toBe(migrating?1:0);
+  expect(await db.prepare("SELECT count(*) n FROM moderation_blocked_versions WHERE case_id='case'").first('n')).toBe(migrating?1:0);
+  expect(await db.prepare("SELECT count(*) n FROM card_moderation_receipts WHERE action='restore_public'").first('n')).toBe(migrating?0:1);
 });
 
 it('keeps deletion audit without leaking the internal note or generating a suspend notice',async()=>{
