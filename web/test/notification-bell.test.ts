@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { createApp, nextTick, type App } from 'vue';
+import { createApp, nextTick, reactive, type App } from 'vue';
 import { createPinia, setActivePinia } from 'pinia';
 import { createMemoryHistory, createRouter, RouterView, type Router } from 'vue-router';
 import { i18n, applyLocale } from '../src/lib/i18n';
@@ -15,7 +15,7 @@ const notice = (over: Partial<CommunityNotice> = {}): CommunityNotice => ({ id: 
 let app: App, el: HTMLDivElement, router: Router, items: CommunityNotice[];
 const settle = async () => { await nextTick(); await new Promise(r => setTimeout(r, 0)); };
 beforeEach(async () => {
-  vi.clearAllMocks(); mock.me = { accountNumId: 1 }; await applyLocale('zh-Hant');
+  vi.clearAllMocks(); mock.me = reactive({ accountNumId: 1 }); await applyLocale('zh-Hant');
   items = [notice(), notice({ id: 'n2', kind: 'followed_work', path: '/cards/13', read_at: 5, actor: { handle: 'author01', name: '月光' }, card: { id: 13, name: '第二張' }, extra: null })];
   mock.request.mockImplementation(async (path: string, _token: string, method = 'GET') => {
     if (path.includes('/summary')) return { unread: items.filter(n => !n.read_at).length };
@@ -182,4 +182,21 @@ it('pins only the unread author notice and leads to its full in-site text before
   }
   link.click(); await settle();
   expect(mock.request.mock.calls.some(([path])=>path.endsWith('/read'))).toBe(false);
+});
+
+it('applies a successful read to the current list after a concurrent bell reload but not another session', async () => {
+  items = [notice({id:'letter',kind:'author_compensation',path:'/me/notifications',created_at:1,actor:null,card:null})];
+  const store = useNotifications();
+  for (const reset of [false,true]) {
+    await store.load('zh-Hant');
+    let finish!: () => void;
+    mock.request.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    const pending = store.readLetter(store.items[0]);
+    await settle();
+    if (reset) { mock.me!.accountNumId++; await settle(); expect(store.items).toHaveLength(0); }
+    await store.load('zh-Hant');
+    finish(); await pending;
+    expect(store.unread).toBe(reset ? 1 : 0);
+    expect(store.items[0].read_at === null).toBe(reset);
+  }
 });

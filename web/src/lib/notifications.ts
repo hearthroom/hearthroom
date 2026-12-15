@@ -27,11 +27,12 @@ export const useNotifications = defineStore("notifications", () => {
   const loaded = ref(false);
   const busy = ref(false);
   let generation = 0;
+  let sessionVersion = 0;
 
   async function token(): Promise<string | null> {
     return session.me ? await session.accessToken() : null;
   }
-  function reset() { generation++; unread.value = 0; items.value = []; loaded.value = false; }
+  function reset() { sessionVersion++; generation++; unread.value = 0; items.value = []; loaded.value = false; }
 
   async function refresh(locale: string, load = fetchNotificationSummary): Promise<void> {
     const requestGeneration = ++generation;
@@ -58,12 +59,18 @@ export const useNotifications = defineStore("notifications", () => {
   // Keep the full message in the open page even if it falls outside the next 50 after reading.
   async function readLetter(notice: CommunityNotice): Promise<void> {
     if (notice.read_at || notice.kind !== "author_compensation") return;
+    // Reopening the bell can replace the list during the POST, even in the same session.
+    const version = sessionVersion;
+    const current = () => version === sessionVersion
+      ? items.value.find(n => n.id === notice.id && n.kind === notice.kind && !n.read_at)
+      : undefined;
     const t = await token();
-    if (!t || !items.value.includes(notice)) return;
+    if (!t || !current()) return;
     await communityRequest("/me/community/notifications/read", t, "POST", { id: notice.id });
-    if (notice.read_at || !items.value.includes(notice)) return;
+    const item = current();
+    if (!item) return;
     generation++;
-    notice.read_at = Date.now();
+    item.read_at = Date.now();
     unread.value = Math.max(0, unread.value - 1);
     items.value.sort(compareNotices);
   }
