@@ -1,5 +1,7 @@
 import { providerModerationWebhook } from './card-moderation-webhook';
 import { deliverCardReportAlerts } from "./card-report-alerts";
+import { moderationCaseViewRoutes } from "./moderation-case-view";
+import { moderationProposalRoutes, proposalById, proposalForCard, reconcileModerationProposals } from "./moderation-proposals";
 import { reviewerNames } from "./reviewer-name";
 import { moderationV2Enabled, moderationVisibilityEnabled } from "./moderation-v2";
 import { cardReportRoutes } from "./card-report-routes";
@@ -342,6 +344,8 @@ app.route('/',enforcementNoticeRoutes());
 app.route('/',providerModerationWebhook);
 app.route('/',cardRewardPublicationRoutes);
 app.route("/", moderationRoutes);
+app.route("/", moderationProposalRoutes);
+app.route("/", moderationCaseViewRoutes({ proposalForCard, proposalById }));
 app.get("/v1/moderation/capabilities", async c => {
   await requireReviewer(c);
   return c.json({ moderationV2: moderationV2Enabled(c.env) }, 200, { "Cache-Control": "private, no-store" });
@@ -2457,7 +2461,7 @@ app.get('/v1/hosting/versions/:versionId/decision',async(c)=>{
 // 同步開的重審單沒有快照（那時手上沒有作者的 token），審核人看的是變動後的公開資料。
 
 async function reviewerSummary(env: Env, member: { id: string }, bearer: string, provider: ReturnType<typeof providerOf>, signal?: AbortSignal) {
-  const summary = await reviewSummary(env.DB, member);
+  const summary = await reviewSummary(env.DB, member, false, moderationV2Enabled(env));
   // 精選開關要不要出現：問供應商「這個人能不能代表本站」。只對審核人問——別人不會看到管理面板。
   let featured: CommunityStatus | null = null;
   if (summary.reviewer) {
@@ -4048,6 +4052,8 @@ export default {
     }
     if (event.cron === '*/5 * * * *') {
       run(reconcileUnfencedPublications(cronEnv,event.scheduledTime));
+      // Accepted operations must settle even while new proposals are disabled.
+      run(reconcileModerationProposals(cronEnv, event.scheduledTime).catch(() => console.warn("Moderation proposal reconciliation unavailable")));
       run(reconcileReviewerCardDeletions(cronEnv, event.scheduledTime).catch(() => console.warn('Reviewer card deletion reconciliation unavailable')));
       run(cardRewardMaintenance(cronEnv).catch(() => { console.warn('Card reward recovery unavailable'); }));
       // 定案後審核快照的保留期到了就刪（7 天；與 AI 不一致未仲裁最長 14 天）
