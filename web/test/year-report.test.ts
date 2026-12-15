@@ -331,15 +331,50 @@ describe("年報頁", () => {
 
   it("點左邊回上一頁、點右邊下一頁；按鈕有名字", async () => {
     await mount();
-    const [prev, next] = el.querySelectorAll<HTMLButtonElement>(".yr__zones button");
-    expect(prev.getAttribute("aria-label")).toBe("Previous");
-    expect(next.getAttribute("aria-label")).toBe("Next");
-    next.click();
+    const zones = () => [...el.querySelectorAll<HTMLButtonElement>(".yr__zones button")];
+    await key("ArrowRight");
+    expect(zones().map((b) => b.getAttribute("aria-label"))).toEqual(["Previous", "Next"]);
+    zones()[1].click();
+    await flush();
+    expect(current()).toBe("replies");
+    zones()[0].click();
     await flush();
     expect(current()).toBe("firstDay");
-    prev.click();
+    zones()[0].click();
     await flush();
     expect(current()).toBe("cover");
+  });
+
+  it("封面整頁都是下一頁：翻頁區只有一顆、沒有按不動的「上一頁」蓋住左下角那顆「點一下，拆開它」", async () => {
+    await mount();
+    const zones = [...el.querySelectorAll<HTMLButtonElement>(".yr__zones button")];
+    expect(zones.map((b) => [b.getAttribute("aria-label"), b.disabled])).toEqual([["Next", false]]);
+    zones[0].click();
+    await flush();
+    expect(current()).toBe("firstDay");
+  });
+
+  it("封面按久一點再放開也會翻頁（封面不自動往下，沒有「按住暫停」）；故事裡按住仍然只是暫停", async () => {
+    await mount();
+    const press = async () => {
+      const next = [...el.querySelectorAll<HTMLButtonElement>(".yr__zones button")].pop()!;
+      next.dispatchEvent(new Event("pointerdown", { bubbles: true }));
+      await new Promise((r) => setTimeout(r, 260));
+      window.dispatchEvent(new Event("pointerup"));
+      next.click();
+      await flush();
+    };
+    await press();
+    expect(current()).toBe("firstDay");
+    await press();
+    expect(current()).toBe("firstDay");
+  });
+
+  it.each(["Enter", " "])("封面按鍵盤 %j 也拆得開，而且不會順便暫停", async (k) => {
+    await mount();
+    await key(k);
+    expect(current()).toBe("firstDay");
+    expect(el.querySelector(".yr--paused")).toBeNull();
   });
 
   it("「數字算到」寫資料截止的 04:00，不是頁面開放的 08:00", async () => {

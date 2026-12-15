@@ -244,11 +244,12 @@ function preload(i: number) {
   }
 }
 
-/** 按住暫停：按下 220ms 還沒放開就算按住，放開時不翻頁 */
+/** 按住暫停：按下 220ms 還沒放開就算按住，放開時不翻頁。不會自動往下的頁沒有東西可暫停，按多久都算點 */
 let holdTimer: ReturnType<typeof setTimeout> | undefined, swallowClick = false;
 function down() {
   swallowClick = false;
   clearTimeout(holdTimer);
+  if (!autoAdvance.value) return;
   holdTimer = setTimeout(() => { held.value = true; swallowClick = true; }, 220);
 }
 function up() { clearTimeout(holdTimer); held.value = false; }
@@ -264,7 +265,11 @@ function onKey(e: KeyboardEvent) {
   if (state.value !== "story") return;
   if (e.key === "ArrowRight") go(cur.value + 1);
   else if (e.key === "ArrowLeft") go(cur.value - 1);
-  else if (e.key === " " && !(e.target as HTMLElement | null)?.closest?.("button,a,input")) { e.preventDefault(); userPaused.value = !userPaused.value; }
+  else if ((e.key === " " || e.key === "Enter") && !e.repeat && !(e.target as HTMLElement | null)?.closest?.("button,a,input")) {
+    // 封面：拆開；之後的頁：空白鍵暫停
+    if (slide.value === "cover") { e.preventDefault(); go(cur.value + 1); }
+    else if (e.key === " ") { e.preventDefault(); userPaused.value = !userPaused.value; }
+  }
 }
 function onVisibility() { hidden.value = document.hidden; }
 onMounted(() => {
@@ -613,8 +618,9 @@ function again() {
         </section>
       </Transition>
 
+      <!-- 封面沒有上一頁：不放那一塊，整頁（包括左下角那顆「拆開它」）都是下一頁 -->
       <div v-if="slides.length" class="yr__zones" @pointerdown="down">
-        <button type="button" :aria-label="t('yearReport.story.prev')" :disabled="cur === 0" @click="tapPrev" />
+        <button v-if="cur > 0" type="button" class="yr__zone-prev" :aria-label="t('yearReport.story.prev')" @click="tapPrev" />
         <button type="button" :aria-label="t('yearReport.story.next')" :disabled="cur === slides.length - 1" @click="tapNext" />
       </div>
     </main>
@@ -814,8 +820,9 @@ function again() {
 .yr__copy .yr__btn { justify-self: start; margin-top: 6px; }
 .yr__newtitle { display: grid; gap: 4px; }
 
-.yr__zones { position: absolute; inset: calc(max(12px, env(safe-area-inset-top)) + 50px) 0 0; z-index: 10; display: grid; grid-template-columns: 1fr 2fr; }
-.yr__zones button { border: 0; background: none; cursor: pointer; }
+.yr__zones { position: absolute; inset: calc(max(12px, env(safe-area-inset-top)) + 50px) 0 0; z-index: 10; display: flex; }
+.yr__zones button { flex: 2; border: 0; background: none; cursor: pointer; }
+.yr__zones .yr__zone-prev { flex: 1; }
 .yr__zones button:disabled { cursor: default; }
 [data-slide="summary"] ~ .yr__zones { bottom: calc(100px + env(safe-area-inset-bottom)); }
 
