@@ -39,6 +39,7 @@ type Row = Target &
     names: string;
     background_url: string | null;
     eligible: number;
+    version_changed: number;
     adult: number;
     rating: string | null;
     author_member_id: string;
@@ -82,6 +83,7 @@ const select = `SELECT p.*,a.work_id,c.names,
   CASE WHEN c.status='approved' AND c.public_blocked=0 AND c.provider_public_blocked=0 AND a.sync_state='complete'
     AND a.access='public' AND c.approved_version_id=p.version_id THEN c.background_url END AS background_url,
   n.cover_author_sensitive,n.cover_review_sensitive,n.cover_review_url,
+  (v.hosted_revision_id IS NOT p.hosted_revision_id OR NOT coalesce((${matchesEdition("c", "v")}),0)) AS version_changed,
   (${eligible}) AS eligible ${from} WHERE ${allowed}`;
 
 function project(row: Row, actor: string, names: Map<string, string>, lang = "zh-Hant") {
@@ -118,9 +120,11 @@ function project(row: Row, actor: string, names: Map<string, string>, lang = "zh
       ? (row.failure_code ?? row.status)
       : mine
         ? "own_proposal"
-        : !row.eligible
-          ? "moderation_conflict"
-          : undefined,
+        : row.version_changed
+          ? "version_changed"
+          : !row.eligible
+            ? "moderation_conflict"
+            : undefined,
   };
 }
 export type Proposal = ReturnType<typeof project>;
@@ -159,17 +163,30 @@ moderationProposalRoutes.get(base, async (c) => {
     db = c.env.DB;
   const { history, cursor, q = "", tag = "", lang } = c.req.query();
   const match = cursor?.match(/^(\d{1,16}):([\da-f-]{36})$/);
-  if ((cursor && !match) || q.length > 100 || tag.length > 100) throw new HttpError(400, "invalid_arguments");
-  const status = history === "1" ? "p.status NOT IN ('pending','applying')" : "p.status IN ('pending','applying')";
+  if ((cursor && !match) || q.length > 100 || tag.length > 1000) throw new HttpError(400, "invalid_arguments");
+  const tags = [
+    ...new Set(
+      tag
+        .split(",")
+        .map((t) => t.trim())
+        .filter(Boolean),
+    ),
+  ];
+  const status =
+    history === "1"
+      ? "p.status IN ('applied','rejected','withdrawn','stale','failed')"
+      : "p.status IN ('pending','applying')";
   const { results } = await db
     .prepare(
       select +
         ` AND ${status} AND (p.created_at,p.id)<(?2,?3)
     AND (?4='' OR CAST(p.card_id AS TEXT)=?4 OR instr(lower(c.names),lower(?4))>0)
-    AND (?5='' OR EXISTS(SELECT 1 FROM json_each(c.tags) WHERE value=?5))
+    AND NOT EXISTS (SELECT 1 FROM json_each(?5) wanted WHERE NOT EXISTS (
+      SELECT 1 FROM json_each(v.public_role,'$.tags') actual
+      WHERE v.hosted_revision_id=p.hosted_revision_id AND actual.value=wanted.value))
     ORDER BY p.created_at DESC,p.id DESC LIMIT 31`,
     )
-    .bind(id, match ? Number(match[1]) : Number.MAX_SAFE_INTEGER, match?.[2] ?? "", q.trim(), tag.trim())
+    .bind(id, match ? Number(match[1]) : Number.MAX_SAFE_INTEGER, match?.[2] ?? "", q.trim(), JSON.stringify(tags))
     .all<Row>();
   const names = await reviewerNames(db);
   return c.json({

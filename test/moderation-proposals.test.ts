@@ -408,3 +408,14 @@ it("shows only actionable proposals in summary and keeps both write paths closed
   ).toBe(409);
   expect(await first("SELECT id,status FROM moderation_proposals")).toEqual({ id, status: "pending" });
 });
+it("matches all selected tags on the proposed edition and distinguishes version drift", async () => {
+  await db
+    .prepare("UPDATE hosting_versions SET public_role=? WHERE version_id='original'")
+    .bind(JSON.stringify({ tags: ["one", "two", "three"] }))
+    .run();
+  const id = await create();
+  await db.prepare("UPDATE cards SET tags='[\"other\"]', approved_version_id='newer'").run();
+  const page = await request(path + "?tag=one%2Ctwo", "second");
+  expect(await page.json()).toMatchObject({ items: [{ id, canApprove: false, readOnlyReason: "version_changed" }] });
+  expect(await (await request(path + "?tag=one,other", "second")).json()).toMatchObject({ items: [] });
+});
