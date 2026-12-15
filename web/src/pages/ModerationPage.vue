@@ -367,6 +367,9 @@ function page(delta:number){if(busy.value)return;
    else if(nextCursor.value)cursors.value.push(nextCursor.value);
  }
  offset.value=Math.max(0,offset.value+delta*30);selected.value=null;history.value=null;void load();}
+function caseStatus(item: ModerationCase) {
+ return item.migrated === true ? t('cardModeration.action.migrated_private') : t(`moderation.status.${item.status}`);
+}
 // 只鎖定分級下限（rating_floor）沒有自己的動作名，用完成卡的標題「分級下限已鎖定」
 function reviewHistoryStatus(item: CardHistory['reviews'][number]) {
  if (item.reopenWithdrawn) return t('moderation.status.reopenWithdrawn');
@@ -460,7 +463,7 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
     <ModerationTile v-for="item in cases" :key="item.id" :data-case="item.id" :number="item.cardNumber" :name="item.title" :url="item.coverUrl" :sensitive="item.coverSensitive"
      :urgent="item.action==='suspend'&&item.status==='pending'" :draft="!!drafts.get('case:'+item.id)" @click="selectCase(item,$event.currentTarget)">
      <template #meta><time :title="dateTime(item.createdAt)">{{new Date(item.createdAt).toLocaleDateString(locale,{month:'numeric',day:'numeric'})}}</time></template>
-     <span class="chip">{{t(`moderation.action.${item.action}`)}}</span><span v-if="!staleCases.has(item.id)" class="chip">{{t(`moderation.status.${item.status}`)}}</span>
+     <span class="chip">{{t(`moderation.action.${item.action}`)}}</span><span v-if="!staleCases.has(item.id)" class="chip">{{caseStatus(item)}}</span>
     </ModerationTile>
    </template>
    <div v-if="!loading&&!range&&!(v2&&reportGroup)" class="panel work-empty">
@@ -482,7 +485,7 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
   <ModerationDialog v-if="dialogOpen" :reading="v2" :title="proposal?.name??(v2&&reportGroup?t('cardReports.staffTitle'):undefined)??selected?.title??displayCard?.name??'—'" :number="proposal?.cardNumber??proposal?.cardId??selected?.cardNumber??displayCard?.cardNumber??Number(q)"
    :version="proposal?.version??selected?.version??displayCard?.version" :url="selected?.coverUrl??displayCard?.coverUrl" :sensitive="selected?.coverSensitive??displayCard?.coverSensitive" :busy="locked" @close="dismiss">
    <template #status>
-    <span v-if="selected&&!decisionBlocked" class="chip">{{t(`moderation.status.${selected.status}`)}}</span>
+    <span v-if="selected&&!decisionBlocked" class="chip">{{caseStatus(selected)}}</span>
     <span v-else-if="displayCard&&!v2" class="chip">{{t(displayCard.publicBlocked?'moderation.blocked':displayCard.boardHidden?'moderation.unlisted':'moderation.listed')}}</span>
    </template>
    <template #notice>
@@ -517,7 +520,7 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
      <p class="notice">{{t(`moderation.effect.${selected.action}`)}}</p><p class="work-reason">{{selected.reason}}</p>
      <ol class="work-timeline"><li v-for="(v,i) in selected.votes" :key="i"><strong>{{t(`moderation.${v.vote}`)}}</strong> · {{dateTime(v.at)}}<p>{{v.reason}}</p></li></ol>
      <p v-if="selected.resolution" class="work-reason">{{selected.resolution.startsWith('moderation.resolution.')?t(selected.resolution):selected.resolution}}</p>
-     <p v-if="tab==='history'">{{t('moderation.modal.closedOutcome',{status:t(`moderation.status.${selected.status}`)})}}</p>
+     <p v-if="tab==='history'">{{t('moderation.modal.closedOutcome',{status:caseStatus(selected)})}}</p>
     </div>
     <div v-if="tab!=='history'" class="desk-column">
      <template v-if="selected.canVote||selected.canResolve||restored"><label for="case-reason">{{t('moderation.reason')}}</label><textarea autocomplete="off" id="case-reason" v-model="reason" class="input" rows="4" maxlength="2000" :disabled="busy"/>
@@ -551,7 +554,7 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
       <button data-landing-toggle class="btn" :disabled="busy" @click="toggleLanding">{{t(history.card.landingExcluded?'moderation.landingInclude':'moderation.landingExclude')}}</button>
      </section>
      </template>
-     <h3>{{t('moderation.tab.history')}}</h3><ol class="work-timeline"><li v-for="item in history.cases" :key="item.id"><strong>{{t(`moderation.action.${item.action}`)}}</strong> · {{t(`moderation.status.${item.status}`)}}<p>{{item.reason}}</p><time>{{dateTime(item.createdAt)}}</time></li><li v-for="item in history.reviews" :key="item.id" :data-history-review="item.id"><strong>{{t(item.reopen?'moderation.reReview':item.flipOf?'review.flipApprove.detailChip':'moderation.reviewQueue')}}</strong> · {{reviewHistoryStatus(item)}}<p>{{item.note}}</p><time>{{dateTime(item.submittedAt)}}</time>
+     <h3>{{t('moderation.tab.history')}}</h3><ol class="work-timeline"><li v-for="item in history.cases" :key="item.id"><strong>{{t(`moderation.action.${item.action}`)}}</strong> · {{caseStatus(item)}}<p>{{item.reason}}</p><time>{{dateTime(item.createdAt)}}</time></li><li v-for="item in history.reviews" :key="item.id" :data-history-review="item.id"><strong>{{t(item.reopen?'moderation.reReview':item.flipOf?'review.flipApprove.detailChip':'moderation.reviewQueue')}}</strong> · {{reviewHistoryStatus(item)}}<p>{{item.note}}</p><time>{{dateTime(item.submittedAt)}}</time>
       <!-- 駁回改判為通過（限管理員）：到審核詳情的結果卡填理由（ui-flip-approve.md） -->
       <RouterLink v-if="item.flip?.canStart" class="btn btn--sm" data-flip-entry :to="lp(`/review/${item.id}?flip=1`)">{{t('review.flipApprove.action')}}</RouterLink></li><li v-for="(item,i) in history.events" :key="i"><strong>{{eventTitle(item)}}</strong><p>{{item.reason}}</p><p class="subtle">{{eventValue(item)}}</p><p v-if="item.actor" class="subtle">{{v2?(reviewerName(item.actor)||t('moderationV2.unset')):item.actor}}</p><time>{{dateTime(item.at)}}</time></li></ol><p v-if="!history.cases.length&&!history.reviews.length&&!history.events.length" class="subtle">{{t('moderation.noHistory')}}</p>
      </template>

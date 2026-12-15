@@ -450,3 +450,20 @@ it('keeps the draft and offers a retry instead of voting from a failed recheck',
  await vi.waitFor(()=>expect(document.querySelector<HTMLButtonElement>('[data-vote=confirm]')?.disabled).toBe(false));
  expect(document.querySelector<HTMLTextAreaElement>('#case-reason')!.value).toBe('Keep my review');
 });
+
+it('distinguishes migrated suspensions from dismissals in the legacy history grid and outcome',async()=>{
+ const row={cardNumber:42,version:'v1',title:'Example',action:'suspend',status:'dismissed',reason:'same reason',createdAt:1,canVote:false,canResolve:false,votes:[]};
+ mock.request.mockResolvedValue({items:[{...row,id:'moved',migrated:true},{...row,id:'dismissed'}],hasNext:false});
+ await router.push('/review/history');
+ const tile=(id:string)=>document.querySelector<HTMLButtonElement>(`[data-case="${id}"]`);
+ await vi.waitFor(()=>expect(tile('moved')).toBeTruthy());
+ const migrated=i18n.global.t('cardModeration.action.migrated_private');
+ const dismissed=i18n.global.t('moderation.status.dismissed');
+ expect(tile('dismissed')!.textContent).toContain(dismissed);
+ expect(tile('moved')!.textContent).toContain(migrated);
+ tile('moved')!.click();await nextTick();
+ const dialog=document.querySelector('.work-detail')!;
+ expect(dialog.querySelector('header')?.textContent).toContain(migrated);
+ expect(dialog.textContent).toContain(i18n.global.t('moderation.modal.closedOutcome',{status:migrated}));
+ expect(dialog.textContent).not.toContain(dismissed);
+});

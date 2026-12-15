@@ -82,3 +82,30 @@ it.each([[true,false],[true,true],[false,false],[false,true]])("explains re-revi
     if(v2)expect(message).not.toContain(i18n.global.t("moderation.action.suspend"));
   } finally { settleConfirm(false);app.unmount(); }
 });
+
+it("shows the migration label only for explicitly migrated cases in work history across all five locales",async()=>{
+  const {applyLocale}=await import("../src/lib/i18n");
+  const card={id:"42",cardNumber:42,name:"Sample",version:"v1",tags:[],status:"approved"};
+  const row={action:"suspend",status:"dismissed",reason:"same reason",createdAt:1};
+  const cases=[{...row,id:"moved",migrated:true},{...row,id:"ordinary"},{...row,id:"invalid",migrated:"true"}];
+  api.request.mockImplementation(async(path:string)=>path==="/moderation/capabilities"?{moderationV2:true}:
+    {cardId:42,availability:"unavailable",actions:[],detail:null});
+  api.moderation.mockImplementation(async(path:string)=>path.startsWith("/cards?")?{items:[card]}:{card,cases,events:[],reviews:[]});
+  const router=createRouter({history:createMemoryHistory(),routes:[{path:"/review/cards",component:Page,meta:{managementTab:"cards"}}]});
+  await router.push("/review/cards?q=42");
+  const app=createApp(Page).use(createPinia()).use(router).use(i18n);
+  try {
+    app.mount(document.createElement("div"));
+    const rows=()=>[...document.querySelectorAll(".work-timeline li")].map(el=>el.textContent);
+    await vi.waitFor(()=>expect(rows()).toHaveLength(3));
+    for(const locale of ["zh-Hant","zh-Hans","en","ja","ko"]){
+      await applyLocale(locale);await nextTick();
+      const key="cardModeration.action.migrated_private";
+      expect(i18n.global.te(key,locale)).toBe(true);
+      const [migrated,ordinary,invalid]=rows();
+      expect(migrated).toContain(i18n.global.t(key));
+      expect(migrated).not.toContain(i18n.global.t("moderation.status.dismissed"));
+      for(const text of [ordinary,invalid])expect(text).toContain(i18n.global.t("moderation.status.dismissed"));
+    }
+  } finally { app.unmount();await applyLocale("zh-Hant"); }
+});
