@@ -1,3 +1,5 @@
+import { moderationV2Enabled } from "./moderation-v2";
+import { reviewerNames } from "./reviewer-name";
 import { Hono, type Context } from "hono";
 import { note, type Pending } from "./analytics";
 import { requireReviewer, reviewerRole } from "./members";
@@ -431,7 +433,7 @@ reviewAiRoutes.get("/v1/review-ai/disagreements", (c) => counted(c, "arbitration
 /** 單筆分歧：卡片（與 AI 讀到的同一份封存內容；讀不到就說明）、人工、AI、歷次仲裁。審核員名字只給管理員。 */
 reviewAiRoutes.get("/v1/review-ai/disagreements/:id", (c) => counted(c, "arbitration_read", async () => {
   const { member, role } = await requireHuman(c);
-  const sides = await disagreementSides(c.env.DB, c.req.param("id"), { viewer: member.id, names: role === "manager" || role === "owner" });
+  const sides = await disagreementSides(c.env.DB, c.req.param("id"), { viewer: member.id, names: role === "manager" || role === "owner" }, moderationV2Enabled(c.env) && (role === "manager" || role === "owner") ? await reviewerNames(c.env.DB) : undefined);
   const mine = await myPersuasion(c.env.DB, sides.ai.suggestionId, member.id);
   const s = await getSubmission(c.env.DB, sides.submission.id);
   let card: ReturnType<typeof aiCardInput> | null = null;
