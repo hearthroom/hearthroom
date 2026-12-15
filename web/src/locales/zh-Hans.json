@@ -443,7 +443,7 @@
   "cardModeration.providerReason.other": "其他违规",
   "cardModeration.title": "{card}：{action}",
   "cardModeration.reason": "处理原因：{reason}。",
-  "cardModeration.reviewerDeleteDetail": "卡号 {cardNumber}。删除原因：{reason}。删除后 30 天内可恢复，截止时间为 {deadline}。如需复核，请到 Discord 联系团队。",
+  "cardModeration.reviewerDeleteDetail": "卡号 {cardNumber}。删除后 30 天内可恢复，截止时间为 {deadline}。如需复核，请到 Discord 联系团队。",
   "cardModeration.appeal": "请根据处理原因修改作品，再到 Discord 申请复核。解除限制后，可以在编辑页重新送审。",
   "cardModeration.edit": "你可以在编辑页查看或修改作品。如有疑问，可以到 Discord 联系平台。",
   "cardModeration.restored": "你可以在编辑页确认作品当前的公开状态。",

@@ -118,6 +118,15 @@ it.each(locales)('shows reviewer deletion reason, public card number and restore
   expect(noticeDetail(story)!.body).toContain('100123');
   expect(noticeDetail(story)!.body).toMatch(/30 ?(?:天|days|日|일)/);
   expect(noticeDetail(story)!.body).toContain(reason);
+  for (const action of ['suspend', 'deleted']) {
+    const blank = {...story, extra: {...story.extra, action, reason: '  '}};
+    const detail = noticeDetail(blank);
+    expect(detail?.body).not.toMatch(/[:：]\s*[。.]/);
+    expect(detail?.body).toContain('100123');
+    expect(detail?.body).toContain('Discord');
+    expect(detail?.body).toMatch(/30 ?(?:天|days|日|일)/);
+    expect(detail?.cta).toBe('');
+  }
 });
 
 it.each(locales)('distinguishes private and deleted notices and shows deletion expiry with zone in %s',async locale=>{

@@ -443,7 +443,7 @@
   "cardModeration.providerReason.other": "其他違規",
   "cardModeration.title": "{card}：{action}",
   "cardModeration.reason": "處置原因：{reason}。",
-  "cardModeration.reviewerDeleteDetail": "卡號 {cardNumber}。刪除原因：{reason}。刪除後 30 天內可復原，期限為 {deadline}。如需複核，請到 Discord 聯絡團隊。",
+  "cardModeration.reviewerDeleteDetail": "卡號 {cardNumber}。刪除後 30 天內可復原，期限為 {deadline}。如需複核，請到 Discord 聯絡團隊。",
   "cardModeration.appeal": "請依處置原因修改作品，再到 Discord 申請複核。解除限制後，可以從編輯頁重新送審。",
   "cardModeration.edit": "你仍可在編輯頁查看或修改作品。如有疑問，可以到 Discord 聯絡站方。",
   "cardModeration.restored": "你可以在編輯頁確認作品目前的公開狀態。",

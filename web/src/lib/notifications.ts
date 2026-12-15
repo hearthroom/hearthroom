@@ -150,25 +150,24 @@ export function noticeDetail(n: CommunityNotice): { body: string; cta: string } 
     const raw = typeof n.extra?.reason === "string" ? n.extra.reason.trim() : "";
     const reason = action === "provider_takedown" && (PROVIDER_TAKEDOWN_REASONS as readonly string[]).includes(raw)
       ? t(`cardModeration.providerReason.${raw}`) : raw;
+    const explanation = reason ? t("cardModeration.reason", { reason }) : "";
     const deletion = deletionReceipt(n.extra);
     if (deletion) {
       const { cardNumber, restoreUntil } = deletion;
       const deadline = new Intl.DateTimeFormat(String(i18n.global.locale.value), {
         dateStyle: "medium", timeStyle: "short", ...(action === "deleted" ? { timeZone: "UTC" } : {}),
       }).format(restoreUntil);
-      const body = t("cardModeration.reviewerDeleteDetail", { cardNumber, deadline: action === "deleted" ? deadline + " UTC" : deadline, reason });
-      return { body, cta: "" };
+      const detail = t("cardModeration.reviewerDeleteDetail", { cardNumber, deadline: action === "deleted" ? deadline + " UTC" : deadline });
+      return { body: [explanation, detail].filter(Boolean).join(" "), cta: "" };
     }
-    if (action === "deleted") return {body: reason ? t("cardModeration.reason",{reason}) : t("cardModeration.action.deleted"), cta:""};
+    if (action === "deleted") return {body: explanation || t("cardModeration.action.deleted"), cta:""};
     if (action === "made_private" || action === "restored_private" || action === "migrated_private") {
-      const explanation = reason ? t("cardModeration.reason", {reason}) : "";
       return {body:[explanation,t("cardModeration.requiresReview")].filter(Boolean).join(" "),cta:t("cardModeration.view")};
     }
     const restored = action === "restore_public" || action === "restore_listing" || action === "provider_restore";
     const next = restored ? t("cardModeration.restored")
       : action === "suspend" || action === "provider_takedown" ? t("cardModeration.appeal") : t("cardModeration.edit");
-    const description = reason ? t("cardModeration.reason", { reason })
-      : action === "review_metadata" ? t("cardModeration.metadata") : "";
+    const description = explanation || (action === "review_metadata" ? t("cardModeration.metadata") : "");
     return { body: [description,next].filter(Boolean).join(" "),cta:t("cardModeration.view") };
   }
   if (n.kind === "card_report_result") {
