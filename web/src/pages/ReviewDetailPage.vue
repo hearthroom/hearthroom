@@ -31,8 +31,9 @@ import { pageTitle } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { useReviewer } from "@/lib/review";
 import { useLocalePath } from "@/lib/use-locale";
-import { readTags, readTalkExample } from "@/lib/role-draft";
+import { readTags } from "@/lib/role-draft";
 import CoverMark from "@/components/CoverMark.vue";
+import ReviewCardInfo from "@/components/ReviewCardInfo.vue";
 import CoverEye from "@/components/CoverEye.vue";
 import { markReviewCover, type ReviewerCoverState } from "@/lib/api";
 import RatingMark from "@/components/RatingMark.vue";
@@ -51,9 +52,9 @@ import { REVIEW_REASONS, reasonKey } from '@/lib/review-reasons';
 import { REVIEW_DECISION_MARKS } from '../../../shared/review-reasons';
 import { submissionTypeKey, submissionTypeOf } from '@/lib/review-type';
 import ReviewLengthExemptionControl from '@/components/ReviewLengthExemptionControl.vue';
-import { ratingLocale, ratingName } from "@/lib/rating";
+import { ratingName } from "@/lib/rating";
 import RatingCorrection from "@/components/RatingCorrection.vue";
-import { evaluateRating, RATING_OTHER, RATING_TOPICS } from "../../../shared/content-rating";
+import { evaluateRating } from "../../../shared/content-rating";
 import { OPENING_ALLOW, OPENING_SANDBOX, createFrameSizer, openingSrcdoc, parseOpeningMessage } from "stage-common/opening-page";
 import { openingModeOf, ruleSetFromAuthorAsset } from "@/lib/regex-rules";
 
@@ -131,8 +132,6 @@ function summary(name:string,submittedAt:number,verdict:string,reason:string,rea
 }
 type Section = "changes" | "basic" | "rating" | "persona" | "originality" | "dialogue" | "worldbook" | "display" | "cost" | "history";
 const section = ref<Section>("basic");
-const READ_SECTIONS: readonly Section[] = ["basic", "rating", "persona", "originality", "dialogue", "worldbook", "display", "cost", "history"];
-const REVIEW_SECTIONS: readonly string[] = ["changes", "rating", "originality", "display", "cost", "history"];
 /**
  * 「更新內容」（審卡 V2 第二批）：只給待審中的更新與駁回後重送（伺服器明說的 type）。
  * 重新審核審的是現行公開版，沒有基準；首次送審也沒有。定案後差異讀不到（410），也不給。
@@ -141,39 +140,12 @@ const hasChanges = computed(() => {
   const s = data.value?.submission;
   return !!s && s.status === "pending" && (s.type === "update" || s.type === "resubmit");
 });
-const SECTIONS = computed<readonly Section[]>(() => (hasChanges.value ? ["changes", ...READ_SECTIONS] : READ_SECTIONS));
 /** 第一次切到「更新內容」才掛上差異元件（才去讀），之後切走也留著，不重讀 */
 const changesOpened = ref(false);
 watch(section, (s) => { if (s === "changes") changesOpened.value = true; }, { flush: "sync" });
 /* 定案後這一格就沒了：停在上面的人回到基本資料，不留一個空白頁 */
 watch(hasChanges, (shown) => { if (!shown && section.value === "changes") section.value = "basic"; });
 
-function revealFocusedTab(event: FocusEvent) {
-  const tab = event.currentTarget as HTMLElement;
-  // 原生 focus 捲動完成後再揭露整個項目；聚焦不會切換正在閱讀的分頁。
-  requestAnimationFrame(() => {
-    if (document.activeElement === tab) tab.scrollIntoView({ block: "nearest", inline: "nearest" });
-  });
-}
-
-/**
- * 作者的分級問卷（owner 2026-10-10）：審核人看一眼答案，對照內容是不是他說的那樣。
- * 每一類列出作者選的那一項與它對應的級別；沒勾的類型也列出來，審核人才看得出「他說沒有」。
- */
-const ratingLang = computed(() => ratingLocale(String(locale.value)));
-const ratingRows = computed(() => {
-  const a = data.value?.submission.ratingAnswers;
-  if (!a) return [];
-  return RATING_TOPICS.map((topic) => {
-    const opt = topic.options.find((o) => o.id === a.topics[topic.id]);
-    return { id: topic.id, title: topic.title[ratingLang.value], answer: opt?.text[ratingLang.value] ?? null, rating: opt?.rating ?? null };
-  });
-});
-const ratingOther = computed(() => {
-  const a = data.value?.submission.ratingAnswers;
-  const opt = a ? RATING_OTHER.options.find((o) => o.id === a.other) : undefined;
-  return opt ? { text: opt.text[ratingLang.value], rating: opt.rating } : null;
-});
 
 // 查重只給審核人參考，不替審核人下結論；分開載入，查重慢或失敗都不擋審核頁。
 const originality = ref<ReviewOriginality | null>(null);
@@ -213,10 +185,6 @@ const marked = computed(() => {
   if (at < text.length) out.push({ text: text.slice(at), hit: false });
   return out;
 });
-const sectionLabel = (s: Section) => {
-  const label = REVIEW_SECTIONS.includes(s) ? t(`review.section.${s}`) : t(`editor.section.${s}`);
-  return s === "originality" && originality.value?.available ? `${label} · ${percent(originality.value.similarity)}` : label;
-};
 
 async function loadOriginality() {
   const target = id.value;
@@ -267,7 +235,6 @@ function onOpeningMessage(event: MessageEvent) {
 onMounted(() => window.addEventListener("message", onOpeningMessage));
 onBeforeUnmount(() => window.removeEventListener("message", onOpeningMessage));
 // 對話示例入庫是一串 JSON，作者在編輯頁看到的是一輪一輪的「誰說、說什麼」；審核頁照編輯頁的樣子畫，不倒原始字串。
-const talkTurns = computed(() => readTalkExample(doc.value?.talkExample));
 const claimedByMe = computed(() => !!data.value?.submission.claimedByMe);
 const stampedByMe = computed(() => !!data.value?.submission.stampedByMe);
 /** 作者送審時勾的標籤。 */
@@ -639,13 +606,12 @@ watch(decideSection, (el) => {
   decideObserver.observe(el);
 });
 onBeforeUnmount(() => decideObserver?.disconnect());
-const tabsBar = ref<HTMLElement | null>(null);
 function goDecide() {
   decideSection.value?.scrollIntoView({ block: "start" });
   decideSection.value?.querySelector<HTMLElement>("[data-decide-title]")?.focus({ preventScroll: true });
 }
 /** 回到讀卡：捲到內容區開頭（分頁條是黏著的，對它本身捲動沒有作用）；已打的說明留著 */
-function backToRead() { tabsBar.value?.parentElement?.scrollIntoView({ block: "start" }); }
+function backToRead() { decideSection.value?.parentElement?.scrollIntoView({ block: "start" }); }
 
 /** 結果卡的「下一張待審」：跟清單同樣的順序，我領著的在前，再來是沒人領的 */
 const nextItems = ref<ReviewQueueItem[] | null>(null);
@@ -1488,22 +1454,16 @@ onMounted(() => { void load(); });
           <button type="button" class="btn btn--sm ai-first__flag-btn" :class="{ 'ai-first__flag-btn--on': aiInaccurate }" :aria-pressed="aiInaccurate" :disabled="busy || stampedByMe" data-ai-inaccurate @click="aiInaccurate = !aiInaccurate">{{ $t("reviewAi.first.inaccurate") }}</button>
         </div>
       </section>
-      <nav ref="tabsBar" class="tabs-bar" :aria-label="$t('review.read.tabs')">
-        <div class="seg tabs">
-          <!-- 八格都排在分頁條上、橫滑可達：審核員每張卡都會看「正則與版面」「成本側寫」（owner 2026-11-02），不收進「更多」 -->
-          <button v-for="s in SECTIONS" :key="s" class="seg__item" :class="{ 'seg__item--on': section === s }" :aria-pressed="section === s" @focus="revealFocusedTab" @click="section = s; ($event.currentTarget as HTMLElement).scrollIntoView({ block: 'nearest', inline: 'nearest' })">
-            {{ sectionLabel(s) }}
-          </button>
-        </div>
-      </nav>
-
+      <ReviewCardInfo v-model:section="section" :has-changes="hasChanges" :is-opening-page="isOpeningPage"
+        :info="{ ...data.detail, rating: data.submission.rating, ratingAnswers: data.submission.ratingAnswers, ratingDescriptors: data.submission.ratingDescriptors }"
+        :similarity="originality?.available ? percent(originality.similarity) : undefined">
+        <template #changes>
       <!-- 更新內容（審卡 V2 第二批）：第一次切到這一格才讀，之後留著 -->
       <section v-if="hasChanges && changesOpened" v-show="section === 'changes'" class="pane panel" data-changes-pane>
         <ReviewDiffView :key="data.submission.id" :submission-id="data.submission.id" :previous-reasons="data.submission.previous?.status === 'rejected' ? data.submission.previous.reasons : undefined" />
       </section>
-      <section v-show="section === 'basic'" class="pane panel">
-        <div class="field"><label>{{ $t("editor.name") }}</label><input class="input" :value="doc.roleName" readonly /></div>
-        <div class="field"><label>{{ $t("editor.summary") }}</label><pre class="text">{{ doc.roleDesc }}</pre></div>
+        </template>
+        <template #tags>
         <div class="field">
           <label>{{ $t("review.fandom") }}</label><p class="text" data-fandom-shown>{{ fandom || $t("review.fandom.none") }}</p>
           <span v-if="fandomLocked && !editingTags" class="subtle">{{ $t("review.tags.adminLocked") }}</span>
@@ -1542,6 +1502,8 @@ onMounted(() => { void load(); });
             </div>
           </template>
         </div>
+        </template>
+        <template #cover>
         <div v-if="doc.roleBackground || doc.roleAvatar" class="field">
           <label>{{ $t("editor.section.media") }}</label>
           <div class="review-cover__pair">
@@ -1573,11 +1535,8 @@ onMounted(() => { void load(); });
             </Teleport>
           </template>
         </div>
-        <!-- 分享圖（選填）也是訪客看得到的內容：貼連結時的預覽大圖 -->
-        <div v-if="doc.roleShareImage" class="field"><label>{{ $t("editor.shareImage") }}</label><img class="art art--share" :src="doc.roleShareImage" alt="" /></div>
-      </section>
-
-      <section v-show="section === 'rating'" class="pane panel" data-rating-answers>
+        </template>
+        <template #ratingEdit>
         <div v-if="ratingCorrection && data.submission.claimGeneration" class="rating-edit">
           <button ref="ratingSummary" class="btn rating-edit__summary" type="button" :disabled="busy" :aria-expanded="ratingOpen" aria-controls="review-rating-form" data-rating-toggle @click="toggleRating">
             <strong>{{ $t("review.rating.adjust") }}</strong>
@@ -1593,33 +1552,11 @@ onMounted(() => { void load(); });
               @busy="v => busy = v" @reason-focus="v => ratingReasonFocused = v" />
           </div>
         </div>
-        <template v-if="data.submission.rating && data.submission.ratingAnswers">
-          <RatingMark :rating="data.submission.rating" :descriptors="data.submission.ratingDescriptors ?? []" />
-          <p v-if="ratingDifference" class="subtle small-note" data-rating-difference>{{ $t("review.rating.changedLine", ratingDifference) }}</p>
-          <p class="subtle small-note">{{ $t("review.rating.answersHint") }}</p>
-          <dl class="answers">
-            <template v-for="row in ratingRows" :key="row.id">
-              <dt>{{ row.title }}</dt>
-              <dd>
-                <template v-if="row.answer"><RatingMark :rating="row.rating!" variant="chip" /> {{ row.answer }}</template>
-                <span v-else class="subtle">{{ $t("review.rating.notPicked") }}</span>
-              </dd>
-            </template>
-            <template v-if="ratingOther">
-              <dt>{{ $t("review.rating.other") }}</dt>
-              <dd><RatingMark v-if="ratingOther.rating !== 'G'" :rating="ratingOther.rating" variant="chip" /> {{ ratingOther.text }}</dd>
-            </template>
-          </dl>
         </template>
-        <p v-else class="subtle">{{ $t("review.rating.legacy") }}</p>
-      </section>
-
-      <section v-show="section === 'persona'" class="pane panel">
-        <div class="field"><label>{{ $t("editor.detail") }}</label><pre class="text mono">{{ doc.roleDetailDesc }}</pre></div>
-        <div class="field"><label>{{ $t("editor.contract") }}</label><pre class="text mono">{{ doc.roleOutputContract }}</pre></div>
-        <div class="field"><label>{{ $t("editor.jailbreak") }}</label><pre class="text mono">{{ doc.customInstructions ?? doc.jailbreak }}</pre></div>
-      </section>
-
+        <template #ratingDifference>
+          <p v-if="ratingDifference" class="subtle small-note" data-rating-difference>{{ $t("review.rating.changedLine", ratingDifference) }}</p>
+        </template>
+        <template #originality>
       <section v-show="section === 'originality'" ref="originalityPane" class="pane panel originality-pane"
         tabindex="-1" :aria-label="$t('review.section.originality')">
         <p v-if="originalityError" class="notice notice--error" role="alert">{{ originalityError }}</p>
@@ -1661,8 +1598,8 @@ onMounted(() => { void load(); });
           </div>
         </template>
       </section>
-
-      <section v-show="section === 'dialogue'" class="pane panel">
+        </template>
+        <template #opening>
         <div v-if="isOpeningPage" class="field" data-opening-page>
           <label ref="openingTitle" class="opening-title" tabindex="-1">{{ $t("editor.opening.page") }}</label>
           <div v-if="openingPageTruncated" class="opening-limited" data-opening-limited>
@@ -1687,65 +1624,8 @@ onMounted(() => { void load(); });
           </template>
           <p v-else class="subtle">{{ $t("editor.opening.page.empty") }}</p>
         </div>
-        <div v-if="!isOpeningPage || data.detail.greetings.welcome" class="field"><label>{{ $t("editor.welcome") }}</label><pre class="text mono">{{ data.detail.greetings.welcome }}</pre></div>
-        <div v-if="data.detail.greetings.alternates.length" class="field">
-          <label>{{ $t("editor.alternates") }}</label>
-          <pre v-for="(a, i) in data.detail.greetings.alternates" :key="i" class="text mono">{{ a }}</pre>
-        </div>
-        <div v-if="data.detail.greetings.prologue.length" class="field">
-          <label>{{ $t("editor.prologue") }}</label>
-          <ul class="tags"><li v-for="(p, i) in data.detail.greetings.prologue" :key="i" class="chip">{{ p }}</li></ul>
-        </div>
-        <div class="field">
-          <label>{{ $t("editor.talkExample") }}</label>
-          <ol v-if="talkTurns.length" class="turns">
-            <li v-for="(turn, i) in talkTurns" :key="i" class="turn" :class="`turn--${turn.roleType}`">
-              <span class="turn__who">{{ $t(turn.roleType === "user" ? "editor.talkExample.user" : "editor.talkExample.ai") }}</span>
-              <pre class="text">{{ turn.content }}</pre>
-            </li>
-          </ol>
-          <!-- 解不開的才原樣給看：那代表資料本身有問題，審核人該看到 -->
-          <pre v-else-if="doc.talkExample" class="text mono">{{ doc.talkExample }}</pre>
-          <p v-else class="subtle">—</p>
-        </div>
-      </section>
-
-      <section v-show="section === 'worldbook'" class="pane panel">
-        <p v-if="!data.detail.worldbook" class="subtle">{{ $t("review.wb.none") }}</p>
-        <template v-else>
-          <!-- 整本預設收起：三百條世界書沒人看得完，審核人抽查幾條就夠；展開後每條也先只露標題與關鍵詞 -->
-          <details class="book">
-            <summary class="book__sum">
-              <strong>{{ data.detail.worldbook.name }}</strong>
-              <span class="subtle">{{ $t("review.wb.book", { n: data.detail.worldbook.entries.length }) }}</span>
-            </summary>
-            <details v-for="e in data.detail.worldbook.entries" :key="e.entryId" class="entry" :class="{ 'entry--off': !e.isEnabled }">
-              <summary class="entry__head">
-                <strong>{{ e.name || $t("wb.entry.untitled") }}</strong>
-                <span v-if="e.isConstant" class="chip">{{ $t("review.entry.constant") }}</span>
-                <span v-if="!e.isEnabled" class="chip">{{ $t("review.entry.disabled") }}</span>
-                <span v-if="e.keywords.length" class="subtle">{{ e.keywords.join("、") }}</span>
-                <span v-if="e.secondaryKeywords.length" class="subtle">+ {{ e.secondaryKeywords.join("、") }}</span>
-              </summary>
-              <pre class="entry__body">{{ e.content }}</pre>
-            </details>
-          </details>
         </template>
-      </section>
-
-      <section v-show="section === 'display'" class="pane panel">
-        <p v-if="!data.detail.authorAsset.rules.length" class="subtle">{{ $t("review.rules.none") }}</p>
-        <template v-else>
-          <!-- 只列數量與名字：規則內容是給機器讀的，又長又佔位；審核人要驗效果直接去試玩 -->
-          <p class="subtle">{{ $t("review.rules.count", { n: data.detail.authorAsset.rules.length }) }}</p>
-          <ul class="tags">
-            <li v-for="r in data.detail.authorAsset.rules" :key="r.id" class="chip" :class="{ 'chip--off': !r.enabled }">{{ r.name || r.id }}</li>
-          </ul>
-        </template>
-        <div v-if="data.detail.authorAsset.mountTrigger" class="field">
-          <label>{{ $t("review.mount") }}</label>
-          <input class="input" :value="`${data.detail.authorAsset.mountTrigger} · ${data.detail.authorAsset.mountLayer} · ${data.detail.authorAsset.pageMode}`" readonly />
-        </div>
+        <template #openingLink>
         <!-- 開場網頁：開局形式是開場網頁時，預覽與原文在「對話」分頁，這裡只給跳過去的連結，不重複放大段原文 -->
         <p v-if="hasOpeningPage" class="field subtle opening-ref">
           <span>{{ openingPageLabel }}</span>
@@ -1755,21 +1635,14 @@ onMounted(() => { void load(); });
           <summary>{{ $t("review.openingPage", { n: [...data.detail.authorAsset.openingPage].length }) }}</summary>
           <pre class="entry__body">{{ data.detail.authorAsset.openingPage }}</pre>
         </details>
-      </section>
-
+        </template>
+        <template #history>
       <!-- 審核紀錄（審卡 V2 第二批）：第一次切到這一格才讀 -->
       <section v-if="section === 'history'" class="pane panel" data-history-pane>
         <ReviewTimeline :submission-id="data.submission.id" />
       </section>
-      <section v-show="section === 'cost'" class="pane panel">
-        <dl class="cost">
-          <dt>{{ $t("review.cost.persona") }}</dt><dd>{{ data.detail.costProfile.personaChars }}</dd>
-          <dt>{{ $t("review.cost.entries") }}</dt>
-          <dd>{{ data.detail.costProfile.worldbookEntryCount }}（{{ data.detail.costProfile.worldbookEnabledCount }} / {{ data.detail.costProfile.worldbookConstantCount }}）</dd>
-        </dl>
-        <p class="notice">{{ $t("review.cost.constantTokens", { n: data.detail.costProfile.estimatedConstantTokens }) }}</p>
-        <p class="notice">{{ $t("review.cost.maxTokens", { n: data.detail.costProfile.estimatedMaxTokens }) }}</p>
-      </section>
+        </template>
+      </ReviewCardInfo>
 
       <section ref="decideSection" id="decide" class="verdict panel">
         <!-- 不受理中：剛移出的結果卡，或從不受理清單點進來的唯讀查看。復原後才能領取與決定 -->
@@ -2106,17 +1979,11 @@ onMounted(() => { void load(); });
 .layout__side { grid-area: side; }
 .layout__body { grid-area: body; min-width: 0; scroll-margin-top: var(--header-h); --tabs-bar-h: calc(var(--h-sm) + var(--s-1) * 2 + var(--s-2) * 3); }
 .side__acts { display: none; }
-/* 分頁條黏在頁首下方（z 15，不透明底，內容不會從底下透出來）；讀到很長的人設也換得了分頁 */
-.tabs-bar { position: sticky; top: var(--header-h); z-index: 15; background: var(--hr-page-bg); padding-block: var(--s-2); margin-bottom: var(--s-2); }
 /* 手機底部固定列：試玩與前往決定（DESIGN：底部動作列 z 15、玻璃、上緣一條線、safe-area）。
    用 sticky 而不是 fixed：讀卡時黏在畫面底部，捲到頁尾時停在頁面內容的最後，不蓋住站台頁尾的連結 */
 .dock { position: sticky; bottom: 0; z-index: 15; display: flex; gap: var(--s-2); margin-top: var(--s-4); padding: var(--s-3) 0 calc(var(--s-3) + env(safe-area-inset-bottom)); background: color-mix(in srgb, var(--hr-page-bg) 84%, transparent); backdrop-filter: blur(16px) saturate(1.2); -webkit-backdrop-filter: blur(16px) saturate(1.2); border-top: 1px solid var(--line); box-shadow: 0 0 0 100vmax color-mix(in srgb, var(--hr-page-bg) 84%, transparent); clip-path: inset(0 -100vmax); }
 .dock__play { flex: none; min-width: 88px; }
 .dock__main { flex: 1; }
-@media (max-width: 1079px) {
-  /* 右緣漸層：分頁比畫面寬時，提示還可以往右滑 */
-  .tabs-bar::after { content: ""; position: absolute; top: 0; right: 0; width: 36px; height: calc(var(--h-sm) + var(--s-2) * 2 + var(--s-1) * 2); pointer-events: none; background: linear-gradient(to right, transparent, var(--hr-page-bg)); }
-}
 @media (min-width: 1080px) {
   .layout { grid-template-columns: minmax(0, 1fr) 300px; grid-template-areas: "head side" "checks side" "body side"; }
   .layout__side { position: sticky; top: calc(var(--header-h) + var(--s-4)); align-self: start; display: grid; gap: var(--s-3); }
@@ -2124,11 +1991,6 @@ onMounted(() => { void load(); });
   .side__acts { display: grid; gap: var(--s-2); }
   .dock { display: none; }
 }
-/* 分段控制預設是 inline-flex，會照內容撐寬、自己永遠不捲；外層又把超出的部分裁掉，窄螢幕右邊的分頁就點不到。
-   這裡改成跟容器同寬、可以橫向滑動，每格不壓縮 */
-.tabs { display: flex; max-width: 100%; padding: var(--s-1); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
-.tabs::-webkit-scrollbar { display: none; }
-.tabs .seg__item { flex: none; scroll-margin-inline: var(--s-1); }
 .pane { padding: var(--s-4); margin-bottom: var(--s-4); }
 .pane .field:last-child { margin-bottom: 0; }
 .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
@@ -2138,18 +2000,6 @@ onMounted(() => { void load(); });
 .tags { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: var(--s-2); }
 .text { margin: 0; padding: var(--s-3); border-radius: var(--r-sm); background: var(--surface-2); font-size: 14px; line-height: 1.7; white-space: pre-wrap; word-break: break-word; }
 .text + .text { margin-top: var(--s-2); }
-.turns { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
-.turn { display: grid; gap: 4px; }
-.turn__who { font-size: 12px; font-weight: 600; color: var(--text-3); }
-.turn--ai .turn__who { color: var(--accent-text); }
-.book__sum { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; cursor: pointer; padding: var(--s-2) 0; }
-.book[open] > .book__sum { margin-bottom: var(--s-2); border-bottom: 1px solid var(--line); }
-.entry { padding: var(--s-3) 0; border-top: 1px solid var(--line); }
-.entry:first-of-type { border-top: 0; }
-.entry > summary { cursor: pointer; }
-.chip--off { opacity: 0.55; text-decoration: line-through; }
-.entry--off { opacity: 0.6; }
-.entry__head { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; margin-bottom: var(--s-2); }
 .entry__body { margin: 0; padding: var(--s-3); border-radius: var(--r-sm); background: var(--surface-2); font-size: 13px; line-height: 1.6; white-space: pre-wrap; word-break: break-word; overflow-x: auto; }
 .opening-frame { display: block; width: 100%; height: 320px; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--surface-2); }
 .opening-source { margin-top: var(--s-2); }
@@ -2166,9 +2016,6 @@ onMounted(() => { void load(); });
 .length-status { padding: 0 var(--s-2); border-radius: var(--r-sm); }
 .length-status--short { color: var(--warning-text); background: color-mix(in srgb, var(--warning-text) 12%, var(--surface)); }
 .length-status--ok { color: var(--success); background: var(--success-soft); }
-.cost { display: grid; grid-template-columns: auto 1fr; gap: var(--s-2) var(--s-4); margin: 0 0 var(--s-3); }
-.cost dt { color: var(--text-3); font-size: 13px; }
-.cost dd { margin: 0; font-variant-numeric: tabular-nums; }
 /* 捲到決定區時要避開黏著的頁首與分頁條 */
 .verdict { padding: var(--s-4); display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-3); min-width: 0; scroll-margin-top: calc(var(--header-h) + var(--tabs-bar-h, 0px) + var(--s-3)); }
 .verdict__title { margin: 0; font-size: 16px; }
@@ -2322,10 +2169,6 @@ onMounted(() => { void load(); });
   .rating__action { flex-basis: 100%; }
   .rating__action .btn, .rating-edit__summary { min-height: var(--h-lg); }
 }
-.answers { display: grid; grid-template-columns: max-content 1fr; gap: 10px var(--s-4); margin: 0; font-size: 14px; line-height: 1.5; }
-.answers dt { color: var(--text-2); }
-.answers dd { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-@media (max-width: 480px) { .answers { grid-template-columns: 1fr; gap: 4px; } .answers dd { margin-bottom: 8px; } }
 .detail-ghost { height: 60vh; border-radius: var(--r-md); }
 .originality-ghost { height: 120px; border-radius: var(--r-md); }
 .score { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--s-2) var(--s-3); margin-bottom: var(--s-2); }

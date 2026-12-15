@@ -11,6 +11,7 @@ vi.mock('../src/lib/moderation',()=>({moderationRequest:mock.request}));
 vi.mock('../src/lib/session',()=>({useSession:()=>session}));
 vi.mock('../src/lib/review',()=>({useReviewer:()=>reviewer}));
 vi.mock('../src/lib/confirm',()=>({confirmDialog:mock.confirm,settleConfirm:vi.fn()}));
+vi.mock('../src/lib/community',async original=>({...await original<object>(),communityRequest:async(path:string)=>path==='/moderation/capabilities'?{moderationV2:false}:null}));
 import Page from '../src/pages/ModerationPage.vue';
 import RatingCorrection from '../src/components/RatingCorrection.vue';
 let session:{me:{accountNumId:number}|null;accessToken:()=>Promise<string>};

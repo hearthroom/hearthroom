@@ -263,3 +263,32 @@ it("confirms an overdue takeover and posts the revision that was displayed", asy
   await vi.waitFor(()=>expect(request).toHaveBeenCalledWith(casePath+"/claim","test-session","POST",expect.objectContaining({revision:1})));
   expect(document.querySelector(closeSelector)).not.toBeNull();
 });
+
+describe("sealed report editions", () => {
+  const options = {cardId:"123",groupId:"group",v2:true};
+  const first = {id:"a",version:"v1",reason:"minor",createdAt:reportCase.dueAt,dueAt:reportCase.dueAt};
+  const data = {...reportCase,reports:[first,{...first,id:"b",version:""}]};
+  const unavailable = {cardId:123,reportGroupId:"group",reportId:"b",availability:"unavailable",detail:null,actions:[]};
+  it.each([undefined,{id:"active",cardId:123,status:"applying",version:"current",expectedEpoch:4}])("allows closure on a missing edition after another report was denied (proposal %j)",async(proposal)=>{
+    request.mockResolvedValueOnce(data).mockRejectedValueOnce(new ApiError(403,"denied")).mockResolvedValueOnce({...unavailable,proposal});
+    await mount(CardReportCase,options);
+    await vi.waitFor(()=>expect(document.querySelector(".reader [role=alert]")).toBeTruthy());
+    expect(document.querySelector(closeSelector)).toBeNull();
+    get<HTMLButtonElement>(".report-case__actions button:nth-child(2)").click();
+    await vi.waitFor(()=>expect(document.querySelector(closeSelector)).toBeTruthy());
+    expect(request.mock.calls.at(-1)?.[0]).toBe(casePath+"/reports/b/detail");
+    expect(document.querySelector("[data-propose]")).toBeNull();
+  });
+  it("rechecks ownership after confirming closure when another reviewer took over",async()=>{
+    const current={...data,reports:[data.reports[1]]};
+    request.mockResolvedValueOnce(current).mockResolvedValueOnce(unavailable)
+      .mockImplementation(async(path:string)=>path.endsWith("/detail")?unavailable:{...current,mine:false,revision:2,formerHandler:true});
+    await mount(CardReportCase,options);
+    (await fillCase()).click();
+    await nextTick();
+    settleConfirm(true);
+    await vi.waitFor(()=>expect(request.mock.calls.length).toBeGreaterThan(2));
+    expect(closeCalls()).toHaveLength(0);
+    expect(document.querySelector(closeSelector)).toBeNull();
+  });
+});

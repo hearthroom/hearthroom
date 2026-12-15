@@ -11,6 +11,7 @@ vi.mock('../src/lib/moderation',()=>({moderationRequest:mock.request}));
 vi.mock('../src/lib/confirm',()=>({confirmDialog:mock.confirm,settleConfirm:vi.fn()}));
 let session:any;
 vi.mock('../src/lib/session',()=>({useSession:()=>session}));
+vi.mock('../src/lib/community',async original=>({...await original<object>(),communityRequest:async(path:string)=>path==='/moderation/capabilities'?{moderationV2:false}:null}));
 import Page from '../src/pages/ModerationPage.vue';
 import Layout from '../src/pages/CommunityManagementLayout.vue';
 let app:App,host:HTMLElement,router:Router,featured:boolean,provider:string;

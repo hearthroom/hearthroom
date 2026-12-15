@@ -1,4 +1,9 @@
 <script setup lang="ts">
+import ModerationCaseView from "@/components/ModerationCaseView.vue";
+import ModerationName from "@/components/ModerationName.vue";
+import ModerationDeleted from "@/components/ModerationDeleted.vue";
+import { useModerationMode, reviewerName, type Proposal } from "@/lib/moderation-v2";
+import { communityRequest } from "@/lib/community";
 import ModerationSettingsView from '@/components/ModerationSettings.vue';
 import type { ModerationSettings } from '../../../shared/moderation-settings';
 import ModerationDialog from "@/components/ModerationDialog.vue";
@@ -31,6 +36,19 @@ import RatingCorrection from '@/components/RatingCorrection.vue';
 import { isRating } from '../../../shared/content-rating';
 import { ratingName } from '@/lib/rating';
 const {t,locale}=useI18n();const route=useRoute();const router=useRouter();const session=useSession();const reviewer=useReviewer();const {lp}=useLocalePath();
+const { mode,v2,check }=useModerationMode();
+const proposals=ref<Proposal[]>([]);
+const proposal=ref<Proposal>();
+const cursors=ref<string[]>([]);
+const nextCursor=ref<string>();
+const deleted=ref(false);
+function changed(fresh:Proposal) {
+  if (proposal.value?.id===fresh.id) proposal.value=fresh;
+  proposals.value=proposals.value.map(row=>row.id===fresh.id?fresh:row);
+}
+function openProposal(item:Proposal,origin:HTMLElement|null=null){
+  opener=origin;clearSelection();proposal.value=item;
+}
 const featuredQuota=computed(()=>reviewer.featured?.admin&&reviewer.featuredProvider===currentProvider()?reviewer.featured:null);
 const tab=computed(() => route.meta.managementTab === 'cards' ? 'cards' : route.meta.managementTab === 'history' ? 'history' : 'cases');const cases=ref<ModerationCase[]>([]);const cards=ref<ManagedCard[]>([]);
 const reportGroup = computed(() => tab.value==='cards' && typeof route.query.q==='string' && /^[1-9]\d{0,11}$/.test(route.query.q) && typeof route.query.report === "string" ? route.query.report : undefined);
@@ -49,7 +67,7 @@ const reopenState=computed(()=>history.value?.card.reopen);
 const canReopen=computed(()=>reopenState.value?.state==='available');
 const canCorrectRating=computed(()=>history.value?.card.canCorrectRating??false);
 const reopenChip=computed(()=>reopenState.value?.state==='available'?'available':reopenState.value?.state==='in_progress'?'in_progress':'blocked');
-const actions=computed(()=>history.value?[history.value.card.boardHidden?'restore_listing':'delist',history.value.card.publicBlocked?'restore_public':'suspend',...(canReopen.value?['reopen']:[]),...((history.value.card.coverUrl || history.value.card.coverReviewSensitive)?['cover_mark']:[]),...(canCorrectRating.value?['rating']:[])]:[]);
+const actions=computed(()=>history.value?[...(v2.value?[]:[history.value.card.boardHidden?'restore_listing':'delist',history.value.card.publicBlocked?'restore_public':'suspend']),...(canReopen.value?['reopen']:[]),...((history.value.card.coverUrl || history.value.card.coverReviewSensitive)?['cover_mark']:[]),...(canCorrectRating.value?['rating']:[])]:[]);
 const operation=ref(crypto.randomUUID());
 const actionProposal=computed(()=>action.value==='reopen'&&reopenState.value?.frozenOnly?'moderation.proposal.reopenFrozen':`moderation.proposal.${action.value}`);
 const identity=()=>`${currentProvider()}:${session.me?.accountNumId??''}`;
@@ -57,7 +75,7 @@ let generation=0, selectionGeneration=0, alive=true;
 let ownConfirmation=false;
 const tags=computed(()=>TAG_CATALOG.filter(tag=>String(route.query.tag??'').split(',').includes(tag.key)).map(tag=>tag.key));
 const range=computed(()=>{
- const count=tab.value==='cards'?cards.value.length:cases.value.length;
+ const count=tab.value==='cards'?cards.value.length:v2.value?proposals.value.length:cases.value.length;
  return count?t('moderation.grid.range',{from:offset.value+1,to:offset.value+count}):'';
 });
 const searchBox=ref<InstanceType<typeof ModerationSearch>>();
@@ -67,7 +85,7 @@ const openedCases=new WeakSet<ModerationCase>();
 const caseCheck=ref<'idle'|'loading'|'failed'>('idle');
 const reportOpen=ref(false), reportBusy=ref(false), conflict=ref(false), optionsChanged=ref(false);
 const decisionBlocked=computed(()=>conflict.value||caseCheck.value!=='idle');
-const dialogOpen=computed(()=>!!(reportOpen.value||selected.value||history.value));
+const dialogOpen=computed(()=>!!(proposal.value||reportOpen.value||selected.value||history.value));
 const displayCard=computed(()=>!reportGroup.value||reportVerified.value?history.value?.card:undefined);
 const locked=computed(()=>busy.value||reportBusy.value);
 const drafts=computed(()=>draftStore(identity()));
@@ -79,7 +97,7 @@ function restoreDraft(key:string) {
  const saved=drafts.value.get(key),card=history.value?.card;
  restored.value=!!saved;
  reason.value=saved?.reason??'';
- const fallback=actions.value[0]??'delist';
+ const fallback=actions.value[0]??(v2.value?'':'delist');
  optionsChanged.value=!!saved?.action&&!actions.value.includes(saved.action);
  action.value=saved?.action&&!optionsChanged.value?saved.action:fallback;
  tagText.value=saved?.tags??card?.tags.join(', ')??'';
@@ -116,7 +134,7 @@ watch([reason,action,tagText,fandomPick,hours,board],()=>{
  drafts.value.put(draftKey.value,edited||draft.action?draft:undefined);
 },{flush:'sync',deep:true});
 function clearSelection(){
- selectionGeneration++;caseCheck.value='idle';draftKey.value='';selected.value=null;history.value=null;evidence.value=null;settings.value=null;settingsState.value='idle';reason.value='';
+ selectionGeneration++;caseCheck.value='idle';proposal.value=undefined;draftKey.value='';selected.value=null;history.value=null;evidence.value=null;settings.value=null;settingsState.value='idle';reason.value='';
  reportVerified.value=false;reportOpen.value=false;reportBusy.value=false;conflict.value=false;optionsChanged.value=false;
 }
 function focusGrid(){
@@ -129,7 +147,7 @@ function dismiss(){
  void nextTick(focusGrid);
 }
 function filter(value:string,keys:string[]){
- if(value===q.value&&keys.join()===tags.value.join()&&!reportGroup.value){offset.value=0;void load();return;}
+ if(value===q.value&&keys.join()===tags.value.join()&&!reportGroup.value){offset.value=0;cursors.value=[];void load();return;}
  void router.replace({query:{q:value||undefined,tag:keys.join(',')||undefined}});
 }
 let skeletonTimer:ReturnType<typeof setTimeout>;
@@ -138,14 +156,29 @@ watch(loading,pending=>{
  clearTimeout(skeletonTimer);skeleton.value=false;
  if(pending)skeletonTimer=setTimeout(()=>skeleton.value=true,200);
 });
-function invalidate(){generation++;staleCases.clear();clearSelection();cases.value=[];cards.value=[];error.value='';done.value='';busy.value=false;loading.value=false;if(ownConfirmation)settleConfirm(false);}
-watch(()=>[session.me?.accountNumId,reviewer.reviewer,reviewer.role],()=>{invalidate();if(session.me&&reviewer.reviewer!==false)void load();},{flush:'sync'});
+function invalidate(){generation++;proposals.value=[];cursors.value=[];nextCursor.value=undefined;deleted.value=false;offset.value=0;staleCases.clear();clearSelection();cases.value=[];cards.value=[];error.value='';done.value='';busy.value=false;loading.value=false;if(ownConfirmation)settleConfirm(false);}
+watch(()=>[session.me?.accountNumId,reviewer.reviewer,reviewer.role,mode.value],()=>{invalidate();if(session.me&&reviewer.reviewer!==false)void load();},{flush:'sync'});
 onBeforeUnmount(()=>{alive=false;clearTimeout(skeletonTimer);invalidate();});
 async function token(){const value=await session.accessToken();if(!value)throw new Error(t('auth.expired'));return value;}
-async function load(auto=true){if(busy.value)return;const gen=++generation,who=identity(),requestTab=tab.value;clearSelection();loading.value=true;error.value='';try{
+async function load(auto=true){if(busy.value||mode.value==='loading'||mode.value==='failed'||reviewer.reviewer===false)return;const gen=++generation,who=identity(),requestTab=tab.value;clearSelection();loading.value=true;error.value='';try{
+ if(v2.value && reportGroup.value){
+   reportOpen.value=true;
+   return;
+ }
  const filters='q='+encodeURIComponent(q.value)+'&tag='+encodeURIComponent(tags.value.join(','));
  const path=requestTab==='cards'?`/cards?${filters}&lang=${locale.value}&offset=${offset.value}`:`/cases?history=${requestTab==='history'?1:0}&offset=${offset.value}${q.value||tags.value.length?'&'+filters:''}`;
  const access=await token();if(!alive||gen!==generation||who!==identity())return;
+ if(v2.value && requestTab!=='cards'){
+  const cursor=cursors.value.at(-1);
+  const result=await communityRequest<{items:Proposal[];nextCursor?:string}>(
+   '/moderation/proposals?history='+(requestTab==='history'?'1':'0')+'&'+filters+'&lang='+locale.value+(cursor?'&cursor='+encodeURIComponent(cursor):''),access);
+  if(!alive||gen!==generation||who!==identity())return;
+  proposals.value=result.items;
+  nextCursor.value=result.nextCursor;
+  hasNext.value=!!result.nextCursor;
+  if(auto&&numericSearch()&&!offset.value&&result.items.length===1)openProposal(result.items[0]);
+  return;
+ }
  const data=await moderationRequest<{items:ModerationCase[]|ManagedCard[];hasNext:boolean}>(path,access);
  if(!alive||gen!==generation||who!==identity())return;
  if(requestTab==='cards')cards.value=data.items as ManagedCard[];else {
@@ -297,7 +330,7 @@ async function perform(path:string,body:unknown,label:string,effect:string,optio
  if(options.keepCard&&history.value){
   const fresh=await moderationRequest<CardHistory>(`/cards/${history.value.card.id}?lang=${locale.value}`,access);
   if(!alive||who!==identity()||gen!==selectionGeneration)return;
-  ratingUpdated(fresh);action.value=actions.value[0]??'delist';reason.value='';
+  ratingUpdated(fresh);action.value=actions.value[0]??(v2.value?'':'delist');reason.value='';
 
  }else{clearSelection();busy.value=false;await load(false);await nextTick();focusGrid();}
  await reviewer.refresh();
@@ -314,6 +347,7 @@ function propose(){
  if(!history.value)return;
  if(action.value==='reopen'&&canReopen.value)return perform(`/cards/${history.value.card.id}/reopen`,{reason:reason.value.trim()},
   t('moderation.action.reopen'),t(reopenState.value?.frozenOnly?'moderation.proposal.reopenFrozen':'moderation.effect.reopen'),{keepCard:true});
+ if(v2.value)return;
  const delist=action.value==='delist';
  return perform('/cases',{
   cardId:history.value.card.id,action:action.value,reason:reason.value.trim(),operationId:operation.value,
@@ -321,7 +355,12 @@ function propose(){
  },t(`moderation.action.${action.value}`),t(`moderation.proposal.${action.value}`),{expectConfirmedDelist:delist});
 }
 function adjust(kind:'tags'|'compensation'|'fandom'){if(!history.value)return;const body=kind==='tags'?{tags:tagText.value.split(/[,，\n]/).map(s=>s.trim()).filter(Boolean)}:kind==='fandom'?{fandom:fandomPick.value.label.trim(),...(fandomPick.value.id?{fandomId:fandomPick.value.id}:{})}:{board:board.value,hours:hours.value};return perform(`/cards/${history.value.card.id}/${kind}`,{reason:reason.value.trim(),operationId:operation.value,...body},t(`moderation.${kind}`),kind==='compensation'?`${t('moderation.compensationEffect')} ${t(`moderation.board.${board.value}`)} · ${t('moderation.hours')}: ${hours.value}`:t(`moderation.${kind}Effect`));}
-function page(delta:number){if(busy.value)return;offset.value=Math.max(0,offset.value+delta*30);selected.value=null;history.value=null;void load();}
+function page(delta:number){if(busy.value)return;
+ if(v2.value&&tab.value!=='cards'){
+   if(delta<0)cursors.value.pop();
+   else if(nextCursor.value)cursors.value.push(nextCursor.value);
+ }
+ offset.value=Math.max(0,offset.value+delta*30);selected.value=null;history.value=null;void load();}
 // 只鎖定分級下限（rating_floor）沒有自己的動作名，用完成卡的標題「分級下限已鎖定」
 function reviewHistoryStatus(item: CardHistory['reviews'][number]) {
  if (item.reopenWithdrawn) return t('moderation.status.reopenWithdrawn');
@@ -363,11 +402,21 @@ async function setCover(body:{sensitive:boolean;reason:string;operationId:string
  return state;
 }
 function ratingUpdated(fresh:CardHistory){if(!history.value||history.value.card.id!==fresh.card.id)return;history.value=fresh;cards.value=cards.value.map(item=>item.id===fresh.card.id?{...item,...fresh.card}:item);}
-async function ratingAgain(){discardDraft();action.value=actions.value[0]??'delist';await nextTick();document.getElementById('case-action')?.focus();}
+async function ratingAgain(){discardDraft();action.value=actions.value[0]??(v2.value?'':'delist');await nextTick();document.getElementById('case-action')?.focus();}
 onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.refresh();void load();});
 </script>
 <template>
  <section class="moderation" :aria-label="t(`moderation.tab.${tab}`)">
+  <div v-if="mode==='failed'" class="notice notice--error" role="alert">{{t('state.loadFailed')}} <button class="btn" @click="check">{{t('review.refresh')}}</button></div>
+  <div v-else-if="mode==='loading'" class="ghost work-ghost"/>
+  <template v-else>
+  <ModerationName v-if="v2"/>
+  <div v-if="v2&&tab==='cards'&&!reportGroup" class="work-actions">
+    <button class="btn" :aria-pressed="!deleted" @click="deleted=false">{{t('moderation.tab.cards')}}</button>
+    <button class="btn" :aria-pressed="deleted" @click="deleted=true">{{t('moderationV2.deleted')}}</button>
+  </div>
+  <ModerationDeleted v-if="deleted"/>
+  <template v-else>
   <p v-if="done&&!dialogOpen" class="notice" role="status">{{done}}</p>
   <div v-if="tab==='cards'" class="desk-extras">
   <details v-if="tab==='cards'&&session.me&&reviewer.canManageLengthExemptions" class="panel exemption-search" data-length-exemption-search>
@@ -390,7 +439,15 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
      <span v-if="card.boardHidden" class="chip warning">{{t('moderation.grid.chipDelisted')}}</span>
      <span v-if="card.publicBlocked" class="chip danger">{{t('moderation.grid.chipSuspended')}}</span>
      <span v-if="card.featured" class="chip">{{t('moderation.grid.chipFeatured')}}</span>
-     <span v-if="card.landingExcluded" class="chip" data-landing-chip>{{t('moderation.landingChip')}}</span>
+     <span v-if="!v2&&card.landingExcluded" class="chip" data-landing-chip>{{t('moderation.landingChip')}}</span>
+    </ModerationTile>
+   </template>
+   <template v-else-if="v2">
+    <ModerationTile v-for="item in proposals" :key="item.id" :data-case="item.id" :number="item.cardNumber??item.cardId" :name="item.name" :url="item.coverUrl" :sensitive="item.coverSensitive"
+      @click="openProposal(item,$event.currentTarget)">
+      <template #meta><time>{{dateTime(item.createdAt)}}</time></template>
+      <span class="chip">{{ t(item.action==='delete'?'moderationV2.byDelete':'moderationV2.byPrivate',{name:reviewerName(item.createdBy)||t('moderationV2.unset')}) }}</span>
+      <span class="chip">{{ t('moderationV2.'+item.status) }}</span>
     </ModerationTile>
    </template>
    <template v-else>
@@ -400,14 +457,14 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
      <span class="chip">{{t(`moderation.action.${item.action}`)}}</span><span v-if="!staleCases.has(item.id)" class="chip">{{t(`moderation.status.${item.status}`)}}</span>
     </ModerationTile>
    </template>
-   <div v-if="!loading&&!range" class="panel work-empty">
+   <div v-if="!loading&&!range&&!(v2&&reportGroup)" class="panel work-empty">
     <template v-if="q||tags.length">
      <strong>{{t(tab==='cards'?'moderation.grid.noMatchCards':'moderation.grid.noMatchCases')}}</strong>
      <p>{{t('moderation.grid.noMatchHint')}}</p><button class="btn btn--primary" @click="filter('',[])">{{t('cardReports.clearFilters')}}</button>
     </template>
     <template v-else>
      <p>{{t(tab==='cards'?'moderation.grid.emptyCards':tab==='history'?'moderation.grid.emptyHistory':'moderation.noCases')}}</p>
-     <button class="btn" @click="offset=0;load()">{{t('review.refresh')}}</button>
+     <button class="btn" @click="filter(q,tags)">{{t('review.refresh')}}</button>
     </template>
    </div>
   </section>
@@ -416,11 +473,11 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
    <span class="subtle">{{range}}</span>
    <button class="btn btn--sm" :disabled="!hasNext||loading||locked" @click="page(1)">{{t('moderation.next')}}</button>
   </div>
-  <ModerationDialog v-if="dialogOpen" :title="selected?.title??displayCard?.name??'—'" :number="selected?.cardNumber??displayCard?.cardNumber??Number(q)"
-   :version="selected?.version??displayCard?.version" :url="selected?.coverUrl??displayCard?.coverUrl" :sensitive="selected?.coverSensitive??displayCard?.coverSensitive" :busy="locked" @close="dismiss">
+  <ModerationDialog v-if="dialogOpen" :reading="v2" :title="proposal?.name??(v2&&reportGroup?t('cardReports.staffTitle'):undefined)??selected?.title??displayCard?.name??'—'" :number="proposal?.cardNumber??proposal?.cardId??selected?.cardNumber??displayCard?.cardNumber??Number(q)"
+   :version="proposal?.version??selected?.version??displayCard?.version" :url="selected?.coverUrl??displayCard?.coverUrl" :sensitive="selected?.coverSensitive??displayCard?.coverSensitive" :busy="locked" @close="dismiss">
    <template #status>
     <span v-if="selected&&!decisionBlocked" class="chip">{{t(`moderation.status.${selected.status}`)}}</span>
-    <span v-else-if="displayCard" class="chip">{{t(displayCard.publicBlocked?'moderation.blocked':displayCard.boardHidden?'moderation.unlisted':'moderation.listed')}}</span>
+    <span v-else-if="displayCard&&!v2" class="chip">{{t(displayCard.publicBlocked?'moderation.blocked':displayCard.boardHidden?'moderation.unlisted':'moderation.listed')}}</span>
    </template>
    <template #notice>
     <div v-if="error||done||optionsChanged||decisionBlocked">
@@ -434,7 +491,8 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
      <p v-if="optionsChanged" class="notice">{{t('moderation.draft.optionsChanged')}}</p>
     </div>
    </template>
-   <template v-if="selected">
+   <ModerationCaseView v-if="proposal" :card-id="String(proposal.cardId)" :proposal="proposal" @busy="reportBusy=$event" @changed="changed"/>
+   <template v-else-if="selected">
     <div class="desk-column">
      <div class="work-reads">
       <button class="btn btn--sm" :disabled="busy" @click="readEvidence">{{t('moderation.evidence')}}</button>
@@ -462,7 +520,7 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
      <p v-else class="subtle">{{t('moderation.waitPeer')}}</p>
     </div>
    </template>
-   <CardReportCase v-else :card-id="history?.card.id ?? q" :group-id="reportGroup" :action-state="history" :loading-action="busy"
+   <CardReportCase v-else :v2="v2" :card-id="history?.card.id ?? q" :group-id="reportGroup" :action-state="history" :loading-action="busy"
      :reset="draftReset" @verified="reportVerified=$event" @busy="reportBusy=$event" @discard="key=>{if(key===draftKey)discardDraft()}" @taken="done=t('cardReports.takeoverDone')">
     <template #info="{readOnly}">
      <template v-if="history&&displayCard">
@@ -481,7 +539,7 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
       <button data-feature-card class="btn" :disabled="busy||(!history.card.featured&&featureFull)" @click="toggleFeatured">{{t(history.card.featured?'card.unfeatureAction':'card.featureAction')}}</button>
       <p v-if="!history.card.featured&&featureFull" class="subtle">{{t('card.featureQuotaFull')}}</p>
      </section>
-     <section class="work-intro-exclude" data-landing-exclude :aria-label="t('moderation.landing')">
+     <section v-if="!v2" class="work-intro-exclude" data-landing-exclude :aria-label="t('moderation.landing')">
       <h3>{{t('moderation.landing')}}</h3>
       <p class="subtle">{{t(history.card.landingExcluded?'moderation.landingHidden':history.card.landingEligible===false?'moderation.landingIneligible':'moderation.landingShown')}}</p>
       <button data-landing-toggle class="btn" :disabled="busy" @click="toggleLanding">{{t(history.card.landingExcluded?'moderation.landingInclude':'moderation.landingExclude')}}</button>
@@ -489,26 +547,28 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
      </template>
      <h3>{{t('moderation.tab.history')}}</h3><ol class="work-timeline"><li v-for="item in history.cases" :key="item.id"><strong>{{t(`moderation.action.${item.action}`)}}</strong> · {{t(`moderation.status.${item.status}`)}}<p>{{item.reason}}</p><time>{{dateTime(item.createdAt)}}</time></li><li v-for="item in history.reviews" :key="item.id" :data-history-review="item.id"><strong>{{t(item.reopen?'moderation.reReview':item.flipOf?'review.flipApprove.detailChip':'moderation.reviewQueue')}}</strong> · {{reviewHistoryStatus(item)}}<p>{{item.note}}</p><time>{{dateTime(item.submittedAt)}}</time>
       <!-- 駁回改判為通過（限管理員）：到審核詳情的結果卡填理由（ui-flip-approve.md） -->
-      <RouterLink v-if="item.flip?.canStart" class="btn btn--sm" data-flip-entry :to="lp(`/review/${item.id}?flip=1`)">{{t('review.flipApprove.action')}}</RouterLink></li><li v-for="(item,i) in history.events" :key="i"><strong>{{eventTitle(item)}}</strong><p>{{item.reason}}</p><p class="subtle">{{eventValue(item)}}</p><p v-if="item.actor" class="subtle">{{item.actor}}</p><time>{{dateTime(item.at)}}</time></li></ol><p v-if="!history.cases.length&&!history.reviews.length&&!history.events.length" class="subtle">{{t('moderation.noHistory')}}</p>
+      <RouterLink v-if="item.flip?.canStart" class="btn btn--sm" data-flip-entry :to="lp(`/review/${item.id}?flip=1`)">{{t('review.flipApprove.action')}}</RouterLink></li><li v-for="(item,i) in history.events" :key="i"><strong>{{eventTitle(item)}}</strong><p>{{item.reason}}</p><p class="subtle">{{eventValue(item)}}</p><p v-if="item.actor" class="subtle">{{v2?(reviewerName(item.actor)||t('moderationV2.unset')):item.actor}}</p><time>{{dateTime(item.at)}}</time></li></ol><p v-if="!history.cases.length&&!history.reviews.length&&!history.events.length" class="subtle">{{t('moderation.noHistory')}}</p>
      </template>
     </template>
     <template #default="{readOnly}">
      <template v-if="history&&displayCard&&!readOnly">
-     <label for="case-action">{{t('moderation.chooseAction')}}</label><select id="case-action" v-model="action" class="input" :disabled="busy"><option v-for="value in actions" :key="value" :value="value">{{t(value==='cover_mark'?(history.card.coverReviewSensitive?'coverSensitive.unmark':'coverSensitive.mark'):`moderation.action.${value}`)}}</option></select>
+     <template v-if="actions.length"><label for="case-action">{{t('moderation.chooseAction')}}</label><select id="case-action" v-model="action" class="input" :disabled="busy"><option v-for="value in actions" :key="value" :value="value">{{t(value==='cover_mark'?(history.card.coverReviewSensitive?'coverSensitive.unmark':'coverSensitive.mark'):`moderation.action.${value}`)}}</option></select></template>
      <ModerationDraftHint v-if="(action==='cover_mark'||action==='rating')&&currentDraft" :restored="restored" :dirty="true" :busy="locked" @clear="discardDraft"/>
      <CoverMark v-if="action==='cover_mark'" :key="'cover-'+history.card.id" :state="coverState" :cover="history.card.coverUrl ?? null"
        :disabled="!reviewer.reviewer || (!!history.card.authorHandle && history.card.authorHandle===session.profile?.handle)" :submit="setCover" @busy="v=>busy=v" />
      <RatingCorrection v-else-if="action==='rating'&&canCorrectRating" :key="history.card.id" :card="history.card" :token="token" :disabled="busy" @busy="v=>busy=v" @saved="clearSubmittedDraft" @updated="ratingUpdated" @again="ratingAgain" />
-     <template v-else>
+     <template v-else-if="!v2||action==='reopen'">
      <p class="subtle">{{t(actionProposal)}}</p><label for="card-reason">{{t('moderation.reason')}}</label><textarea autocomplete="off" id="card-reason" v-model="reason" class="input" rows="4" maxlength="2000" :disabled="busy"/>
      <ModerationDraftHint :restored="restored" :dirty="!!currentDraft" :busy="locked" @clear="discardDraft"/>
      <button class="btn btn--danger work-submit" :disabled="locked||!reason.trim()" @click="propose">{{t(`moderation.action.${action}`)}}</button>
      </template>
-     <details v-if="isManager" class="work-tools"><summary>{{t('moderation.tools')}}</summary><label for="card-tags">{{t('moderation.tagsLabel')}}</label><input id="card-tags" v-model="tagText" class="input" :disabled="busy"/><button class="btn" :disabled="busy||!reason.trim()" @click="adjust('tags')">{{t('moderation.tags')}}</button><label for="card-fandom">{{t('moderation.fandomLabel')}}</label><LookupField v-model="fandomPick" input-id="card-fandom" :lookup="(q)=>fetchFandomLookup(q)" :disabled="busy" :placeholder="t('editor.fandom.placeholder')" /><button class="btn" :disabled="busy||!reason.trim()" @click="adjust('fandom')">{{t('moderation.fandom')}}</button><p class="subtle">{{t('moderation.fandomEffect')}}</p><label for="comp-board">{{t('moderation.board')}}</label><select id="comp-board" v-model="board" class="input"><option v-for="value in ['day','week','month']" :key="value" :value="value">{{t(`moderation.board.${value}`)}}</option></select><label for="comp-hours">{{t('moderation.hours')}}</label><input id="comp-hours" v-model.number="hours" class="input" type="number" min="0.25" max="720" step="0.25"/><button class="btn" :disabled="busy||!reason.trim()||!hours" @click="adjust('compensation')">{{t('moderation.compensation')}}</button><p class="subtle">{{t('moderation.compensationEffect')}}</p></details>
+     <details v-if="isManager" class="work-tools"><summary>{{t('moderation.tools')}}</summary><label v-if="v2&&action!=='reopen'">{{t('moderation.reason')}}<textarea class="input" v-model="reason" maxlength="2000" :disabled="locked" /></label><label for="card-tags">{{t('moderation.tagsLabel')}}</label><input id="card-tags" v-model="tagText" class="input" :disabled="busy"/><button class="btn" :disabled="busy||!reason.trim()" @click="adjust('tags')">{{t('moderation.tags')}}</button><label for="card-fandom">{{t('moderation.fandomLabel')}}</label><LookupField v-model="fandomPick" input-id="card-fandom" :lookup="(q)=>fetchFandomLookup(q)" :disabled="busy" :placeholder="t('editor.fandom.placeholder')" /><button class="btn" :disabled="busy||!reason.trim()" @click="adjust('fandom')">{{t('moderation.fandom')}}</button><p class="subtle">{{t('moderation.fandomEffect')}}</p><label for="comp-board">{{t('moderation.board')}}</label><select id="comp-board" v-model="board" class="input"><option v-for="value in ['day','week','month']" :key="value" :value="value">{{t(`moderation.board.${value}`)}}</option></select><label for="comp-hours">{{t('moderation.hours')}}</label><input id="comp-hours" v-model.number="hours" class="input" type="number" min="0.25" max="720" step="0.25"/><button class="btn" :disabled="busy||!reason.trim()||!hours" @click="adjust('compensation')">{{t('moderation.compensation')}}</button><p class="subtle">{{t('moderation.compensationEffect')}}</p></details>
      </template>
     </template>
    </CardReportCase>
   </ModerationDialog>
+  </template>
+  </template>
  </section>
 </template>
 <style scoped>

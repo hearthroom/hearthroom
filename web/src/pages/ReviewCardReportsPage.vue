@@ -3,6 +3,8 @@ import { computed, ref, watch, onBeforeUnmount } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { useLocalePath } from "@/lib/use-locale";
+import { useModerationMode, reviewerName } from "@/lib/moderation-v2";
+import ModerationName from "@/components/ModerationName.vue";
 import { useSession } from "@/lib/session";
 import { communityRequest } from "@/lib/community";
 import { currentProvider } from "@/lib/provider";
@@ -19,6 +21,7 @@ const { lp } = useLocalePath();
 const route = useRoute();
 const router = useRouter();
 const session = useSession();
+const {mode,v2,check}=useModerationMode();
 const tabs = ["open", "mine", "closed", "overdue"] as const;
 const reasonKeys = ["minor", ...CARD_REPORT_REASONS.filter(reason => reason !== "minor")];
 const sorts = ["priority", "count", "received"];
@@ -111,7 +114,7 @@ async function open(group: ReportGroup) {
   claiming.value = group.id;
   error.value = "";
   try {
-    if (!group.formerHandler && !group.assigned && !group.closedAt && !group.restricted) {
+    if (!v2.value && !group.formerHandler && !group.assigned && !group.closedAt && !group.restricted) {
       await communityRequest(REPORT_QUEUE_API + `/${group.id}/claim`, await token(), "POST", { operationId: crypto.randomUUID() });
     }
     if(run!==generation)return;
@@ -157,6 +160,8 @@ async function download() {
 
 <template>
   <section class="report-queue" :aria-label="t('cardReports.staffTitle')" :aria-busy="loading">
+    <ModerationName v-if="v2" />
+    <div v-if="mode==='failed'" role="alert" class="notice notice--error">{{ t('state.loadFailed') }} <button class="btn" @click="check">{{ t('review.refresh') }}</button></div>
     <dl v-if="statsRows.length" class="panel report-queue__stats">
       <div v-for="[label, value] in statsRows" :key="label">
         <dt data-pet-avoid>{{ label }}</dt>
@@ -199,7 +204,7 @@ async function download() {
     <div v-else-if="!error" class="report-grid">
       <ModerationTile v-for="group in queue" :key="group.id" :data-report-group="group.id" :number="group.cardId"
         :draft="!!drafts.get('rep:'+group.id)" :url="group.artwork" :sensitive="group.coverSensitive" :name="group.restricted?'—':reportCardName(group.names,locale)||t('cardReports.cardUnavailable')"
-        :urgent="!group.closedAt&&(group.priority||tab==='overdue')" :disabled="!!claiming" @click="open(group)">
+        :urgent="!group.closedAt&&(group.priority||tab==='overdue')" :disabled="!!claiming || mode==='loading' || mode==='failed'" @click="open(group)">
         <template #meta>
           <span v-if="group.result" class="chip">{{t(`cardReports.result.${group.result}`)}}</span>
           <span v-else class="chip" :class="{'report-queue__critical':tab==='overdue'}">{{t(tab==='overdue'?'cardReports.overdueBy':'cardReports.remaining',{duration:duration(Math.abs(group.dueAt-Date.now()))})}}</span>
@@ -208,9 +213,9 @@ async function download() {
         <span v-for="item in group.reasons.slice(0,2)" :key="item.reason" class="chip">{{ reasonLabel(item.reason) }} · {{ item.count }}</span>
         <span v-if="group.reasons.length>2" class="chip">+{{group.reasons.length-2}}</span>
         <template #footer>
-          <span class="report-line subtle">{{t(group.assigned?'cardReports.reportersAssigned':'cardReports.reportersUnassigned',{count:group.players,name:group.assignee||'—'},group.players)}}</span>
+          <span class="report-line subtle">{{t(group.assigned?'cardReports.reportersAssigned':'cardReports.reportersUnassigned',{count:group.players,name:v2?(reviewerName(group.assignee)||t('moderationV2.unset')):group.assignee||'—'},group.players)}}</span>
           <strong class="report-line" :class="{'can-act':!group.closedAt&&!group.restricted&&!group.formerHandler&&(!group.assigned||group.mine||group.canTakeOver)}">
-            {{t(group.closedAt?'cardReports.viewClosed':group.canTakeOver?'cardReports.takeover':group.mine?'cardReports.continue':group.formerHandler||group.assigned||group.restricted?'cardReports.view':'cardReports.claim')}}
+            {{t(group.closedAt?'cardReports.viewClosed':group.canTakeOver?'cardReports.takeover':group.mine?'cardReports.continue':v2||group.formerHandler||group.assigned||group.restricted?'cardReports.view':'cardReports.claim')}}
           </strong>
         </template>
       </ModerationTile>
