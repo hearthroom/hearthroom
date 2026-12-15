@@ -108,3 +108,11 @@ it('starts public entry reads at primary while moderator changes can invalidate 
  }
  expect(r.seen).toEqual(Array(4).fill('first-primary'));
 });
+
+it('compares a poll locale against current state even after a quick language reversal',()=>{
+  const r=recorder();
+  for (const query of ['?lang=ja','?lang=en','']) {
+    withD1Session(new Request('https://sukisuki.ai/v1/me/community/notifications/summary'+query),r.env);
+  }
+  expect(r.seen).toEqual(['first-primary','first-primary','first-unconstrained']);
+});

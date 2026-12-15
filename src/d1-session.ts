@@ -97,7 +97,10 @@ export function withD1Session(request: Request, env: Env): { env: Env; finish(re
   const refreshedQueue = path === "/v1/review/queue" && url.searchParams.get("refreshCounts") === "1";
   const publicVisibility = moderationVisibilityEnabled(env) &&
     (path === "/v1/landing/cards" || /^\/v1\/cards(?:\/|$)/.test(path));
-  const primary = startsAtPrimary(method, path) || publicVisibility || managedReview || refreshedQueue;
+  // The legacy bell can change the locale on GET without returning a bookmark.
+  // A stale equality check could otherwise miss a quick change back.
+  const localePoll = path === "/v1/me/community/notifications/summary" && url.searchParams.has("lang");
+  const primary = startsAtPrimary(method, path) || publicVisibility || managedReview || refreshedQueue || localePoll;
   const constraint = primary
     ? "first-primary"
     : (bookmarkFrom(request) ?? "first-unconstrained");

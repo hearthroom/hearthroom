@@ -14,7 +14,7 @@ async function avatarCache(url: string, key: string) {
  return {cache, cacheKey: new URL('/v1/avatars/' + key, url).href};
 }
 
-export async function publicAvatar(env: Env, ctx: ExecutionContext, url: string, handle: string, file: string) {
+export async function publicAvatar(env: Env, ctx: Pick<ExecutionContext, 'waitUntil'>, url: string, handle: string, file: string) {
  const key = `${handle}/${file}`;
  const {cache, cacheKey} = await avatarCache(url, key);
  const cached = await cache?.match(cacheKey).catch(() => undefined);
