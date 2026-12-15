@@ -281,6 +281,8 @@ it.each([false, true])('loads only requested author review histories with analyz
   await env.DB.prepare(`INSERT INTO hosting_versions
     (version_id,work_id,member_id,operation_id,source_role_id,provider,created_at,submission_id,state)
     VALUES ('version','work',?,'op',?,'arkolink',20,'corrected','approved')`).bind(member,source).run();
+  await env.DB.prepare(`INSERT INTO work_publication_permits(version_id,operation_id,epoch,state)
+    VALUES ('version','publish-op',7,'cancelled')`).run();
   await env.DB.prepare(`INSERT INTO review_corrections
     (operation_id,submission_id,actor_member_id,actor_role,note,original_decided_at,created_at,state)
     VALUES ('correction','corrected',?,'admin','fixture',10,20,'complete')`).bind(member).run();
@@ -318,10 +320,11 @@ it.each([false, true])('loads only requested author review histories with analyz
   const [sample] = samples;
   const old = await env.DB.prepare(`SELECT * FROM (
     SELECT s.id,s.kind,s.status,s.note,s.submitted_at,s.decided_at,s.reject_reasons,s.approve_suggestions,
-      COALESCE(v.source_role_id,s.source_role_id) AS source,
+      COALESCE(v.source_role_id,s.source_role_id) AS source,g.epoch AS permit_epoch,
       ROW_NUMBER() OVER(PARTITION BY COALESCE(v.source_role_id,s.source_role_id) ORDER BY s.submitted_at DESC,s.rowid DESC) AS n,
       MAX(CASE WHEN s.status='approved' THEN 1 ELSE 0 END) OVER(PARTITION BY COALESCE(v.source_role_id,s.source_role_id)) AS ever_public
     FROM review_submissions s LEFT JOIN hosting_versions v ON v.submission_id=s.id
+    LEFT JOIN work_publication_permits g ON g.version_id=v.version_id
     WHERE s.provider='arkolink' AND COALESCE(v.source_role_id,s.source_role_id) IN(SELECT value FROM json_each(?))
       AND NOT ${FLIP_HIDDEN('s')}) WHERE n=1`).bind(...sample.values).all();
   expect(sample.rows).toEqual(old.results);
