@@ -8,7 +8,7 @@ import ModerationDraftHint from "@/components/ModerationDraftHint.vue";
 import { draftStore, type Draft } from "@/lib/moderation-drafts";
 import { TAG_CATALOG } from "../../../shared/tag-catalog";
 import CardReportCase from "@/components/CardReportCase.vue";
-import { computed, onMounted, onBeforeUnmount, nextTick, ref, watch } from 'vue';
+import { computed, onMounted, onBeforeUnmount, nextTick, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter, RouterLink } from 'vue-router';
 import { useI18n } from 'vue-i18n';
 import { useSession } from '@/lib/session';
@@ -62,8 +62,11 @@ const range=computed(()=>{
 });
 const searchBox=ref<InstanceType<typeof ModerationSearch>>();
 const reportVerified=ref(false);
-const staleCases=new Set<string>();
+const staleCases=reactive(new Set<string>());
+const openedCases=new WeakSet<ModerationCase>();
+const caseCheck=ref<'idle'|'loading'|'failed'>('idle');
 const reportOpen=ref(false), reportBusy=ref(false), conflict=ref(false), optionsChanged=ref(false);
+const decisionBlocked=computed(()=>conflict.value||caseCheck.value!=='idle');
 const dialogOpen=computed(()=>!!(reportOpen.value||selected.value||history.value));
 const displayCard=computed(()=>!reportGroup.value||reportVerified.value?history.value?.card:undefined);
 const locked=computed(()=>busy.value||reportBusy.value);
@@ -113,7 +116,7 @@ watch([reason,action,tagText,fandomPick,hours,board],()=>{
  drafts.value.put(draftKey.value,edited||draft.action?draft:undefined);
 },{flush:'sync',deep:true});
 function clearSelection(){
- selectionGeneration++;draftKey.value='';selected.value=null;history.value=null;evidence.value=null;settings.value=null;settingsState.value='idle';reason.value='';
+ selectionGeneration++;caseCheck.value='idle';draftKey.value='';selected.value=null;history.value=null;evidence.value=null;settings.value=null;settingsState.value='idle';reason.value='';
  reportVerified.value=false;reportOpen.value=false;reportBusy.value=false;conflict.value=false;optionsChanged.value=false;
 }
 function focusGrid(){
@@ -152,29 +155,53 @@ async function load(auto=true){if(busy.value)return;const gen=++generation,who=i
  if(auto&&numericSearch()&&offset.value===0){
   if(requestTab==='cards'&&(reportGroup.value||cards.value.length===1)){
    await selectCard({id:q.value},!reportGroup.value);
-  }else if(requestTab!=='cards'&&cases.value.length===1)selectCase(cases.value[0]!);
+  }else if(requestTab!=='cards'&&cases.value.length===1)selectCase(cases.value[0]!,null,true);
  }
  }catch{if(gen===generation&&who===identity())error.value=t(requestTab==='cards'?'moderation.grid.loadFailedCards':'moderation.grid.loadFailedCases');}finally{if(gen===generation)loading.value=false;}}
 watch([tab,q,()=>route.query.tag,reportGroup],()=>{invalidate();offset.value=0;document.title=pageTitle(t('moderation.title'));void load();});
-function selectCase(item:ModerationCase, origin:HTMLElement|null=null){
+function selectCase(item:ModerationCase, origin:HTMLElement|null=null,fromListRequest=false){
  if(locked.value)return;
  opener=origin;clearSelection();selected.value=item;done.value='';error.value='';
  restoreDraft('case:'+item.id);
- conflict.value=staleCases.has(item.id)||(restored.value&&!item.canVote&&!item.canResolve&&tab.value!=='history');
+ if(tab.value==='history')return;
+ conflict.value=staleCases.has(item.id)||(restored.value&&!item.canVote&&!item.canResolve);
+ if(!fromListRequest&&!conflict.value&&(openedCases.has(item)||restored.value))void checkReopenedCase(item);
+ openedCases.add(item);
+}
+// The list can outlive another reviewer's decision. A new proposal for the same card
+// must never inherit the old case's draft or decision controls.
+async function checkReopenedCase(item:ModerationCase){
+ const gen=selectionGeneration,who=identity();
+ const current=()=>alive&&gen===selectionGeneration&&who===identity();
+ caseCheck.value='loading';
+ try{
+  const access=await token();
+  if(!current())return;
+  const {items}=await moderationRequest<{items:ModerationCase[]}>(`/cases?history=0&offset=0&q=${item.cardNumber}`,access);
+  if(!current())return;
+  const fresh=items.find(row=>row.id===item.id);
+  if(!fresh||fresh.status!==item.status||fresh.canVote!==item.canVote||fresh.canResolve!==item.canResolve){
+   staleCases.add(item.id);
+   conflict.value=true;
+  }else selected.value=fresh;
+  caseCheck.value='idle';
+ }catch{
+  if(current())caseCheck.value='failed';
+ }
 }
 async function refreshCase(){
  const id=selected.value?.id;
  await load(false);
  if(error.value||!alive||loading.value)return;
  const fresh=cases.value.find(item=>item.id===id);
- if(fresh)selectCase(fresh,opener);else focusGrid();
+ if(fresh)selectCase(fresh,opener,true);else focusGrid();
 }
 const evidence=ref<{cardNumber:number;version:string;names:Record<string,string>;summaries:Record<string,string>;tags:string[];welcome:string;searchText:string;avatarUrl:string|null;rating?:string|null}|null>(null);
 const settings=ref<ModerationSettings|null>(null);
 const settingsState=ref<'idle'|'loading'|'missing'|'failed'>('idle');
 const canReadSettings=computed(()=>{
  const item=selected.value;
- return item?.action==='suspend' && ((item.status==='pending' && item.canVote) || (item.status==='disputed' && item.canResolve));
+ return !decisionBlocked.value && item?.action==='suspend' && ((item.status==='pending' && item.canVote) || (item.status==='disputed' && item.canResolve));
 });
 async function readSettings(){
  if(!selected.value||!canReadSettings.value||busy.value||settings.value||['loading','missing'].includes(settingsState.value))return;
@@ -257,7 +284,7 @@ async function toggleLanding(){
  finally{if(valid())busy.value=false;}
 }
 async function perform(path:string,body:unknown,label:string,effect:string,options:{expectConfirmedDelist?:boolean;keepCard?:boolean}={}){
- if(busy.value||!reason.value.trim())return;
+ if(busy.value||decisionBlocked.value||!reason.value.trim())return;
  const origin=document.activeElement as HTMLElement|null;const who=identity(),gen=selectionGeneration;busy.value=true;ownConfirmation=true;
  try{
  const ok=await confirmDialog({title:label,message:effect,detail:selected.value?.title??history.value?.card.name,confirmText:label,cancelText:t('moderation.cancel'),danger:true});if(alive&&who===identity()&&gen===selectionGeneration)ownConfirmation=false;
@@ -370,7 +397,7 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
     <ModerationTile v-for="item in cases" :key="item.id" :data-case="item.id" :number="item.cardNumber" :name="item.title" :url="item.coverUrl" :sensitive="item.coverSensitive"
      :urgent="item.action==='suspend'&&item.status==='pending'" :draft="!!drafts.get('case:'+item.id)" @click="selectCase(item,$event.currentTarget)">
      <template #meta><time :title="dateTime(item.createdAt)">{{new Date(item.createdAt).toLocaleDateString(locale,{month:'numeric',day:'numeric'})}}</time></template>
-     <span class="chip">{{t(`moderation.action.${item.action}`)}}</span><span class="chip">{{t(`moderation.status.${item.status}`)}}</span>
+     <span class="chip">{{t(`moderation.action.${item.action}`)}}</span><span v-if="!staleCases.has(item.id)" class="chip">{{t(`moderation.status.${item.status}`)}}</span>
     </ModerationTile>
    </template>
    <div v-if="!loading&&!range" class="panel work-empty">
@@ -392,11 +419,15 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
   <ModerationDialog v-if="dialogOpen" :title="selected?.title??displayCard?.name??'—'" :number="selected?.cardNumber??displayCard?.cardNumber??Number(q)"
    :version="selected?.version??displayCard?.version" :url="selected?.coverUrl??displayCard?.coverUrl" :sensitive="selected?.coverSensitive??displayCard?.coverSensitive" :busy="locked" @close="dismiss">
    <template #status>
-    <span v-if="selected" class="chip">{{t(`moderation.status.${selected.status}`)}}</span>
+    <span v-if="selected&&!decisionBlocked" class="chip">{{t(`moderation.status.${selected.status}`)}}</span>
     <span v-else-if="displayCard" class="chip">{{t(displayCard.publicBlocked?'moderation.blocked':displayCard.boardHidden?'moderation.unlisted':'moderation.listed')}}</span>
    </template>
    <template #notice>
-    <div v-if="error||done||optionsChanged||conflict">
+    <div v-if="error||done||optionsChanged||decisionBlocked">
+     <p v-if="caseCheck==='loading'" class="ghost case-check" aria-busy="true"></p>
+     <p v-else-if="caseCheck==='failed'&&selected" class="notice notice--error" role="alert">
+      {{t('moderation.grid.loadFailedCases')}} <button class="btn btn--sm" @click="checkReopenedCase(selected)">{{t('cardReports.reloadCase')}}</button>
+     </p>
      <p v-if="error" class="notice notice--error" role="alert">{{error}}</p>
      <p v-if="conflict" class="notice notice--error" role="alert">{{t('moderation.draft.conflict')}} <button class="btn btn--sm" @click="refreshCase">{{t('cardReports.reloadCase')}}</button></p>
      <p v-if="done" class="notice" role="status">{{done}}</p>
@@ -427,7 +458,7 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
     <div v-if="tab!=='history'" class="desk-column">
      <template v-if="selected.canVote||selected.canResolve||restored"><label for="case-reason">{{t('moderation.reason')}}</label><textarea autocomplete="off" id="case-reason" v-model="reason" class="input" rows="4" maxlength="2000" :disabled="busy"/>
       <ModerationDraftHint :restored="restored" :dirty="!!currentDraft" :busy="locked" @clear="discardDraft"/>
-      <div v-if="selected.canVote||selected.canResolve" class="work-actions"><template v-if="selected.canVote"><button data-vote="oppose" class="btn" :disabled="busy||conflict||!reason.trim()" @click="vote('oppose')">{{t('moderation.oppose')}}</button><button data-vote="confirm" class="btn btn--danger" :disabled="busy||conflict||!reason.trim()" @click="vote('confirm')">{{t('moderation.confirm')}}</button></template><template v-else><button class="btn" :disabled="busy||conflict||!reason.trim()" @click="resolve('dismiss')">{{t('moderation.dismiss')}}</button><button class="btn btn--danger" :disabled="busy||conflict||!reason.trim()" @click="resolve('confirm')">{{t('moderation.confirm')}}</button></template></div></template>
+      <div v-if="selected.canVote||selected.canResolve" class="work-actions"><template v-if="selected.canVote"><button data-vote="oppose" class="btn" :disabled="busy||decisionBlocked||!reason.trim()" @click="vote('oppose')">{{t('moderation.oppose')}}</button><button data-vote="confirm" class="btn btn--danger" :disabled="busy||decisionBlocked||!reason.trim()" @click="vote('confirm')">{{t('moderation.confirm')}}</button></template><template v-else><button class="btn" :disabled="busy||decisionBlocked||!reason.trim()" @click="resolve('dismiss')">{{t('moderation.dismiss')}}</button><button class="btn btn--danger" :disabled="busy||decisionBlocked||!reason.trim()" @click="resolve('confirm')">{{t('moderation.confirm')}}</button></template></div></template>
      <p v-else class="subtle">{{t('moderation.waitPeer')}}</p>
     </div>
    </template>
@@ -491,6 +522,7 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
 .work-search{margin-bottom:var(--s-4);}.work-search .input{flex:1;min-width:180px;}.work-search__quota{flex-basis:100%;}.work-author{justify-self:start;}
 .work-reads{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-2);}
 .work-settings{min-width:0;overflow-wrap:anywhere;}
+.case-check{height:1em;margin:0;}
 .work-settings .work-ghost{margin-block:var(--s-2);}
 .desk-extras {display:flex;align-items:center;justify-content:space-between;gap:var(--s-2);flex-wrap:wrap;}
 .work-list {display:grid;gap:var(--s-2);grid-template-columns:repeat(auto-fill,minmax(176px,1fr));margin-block:var(--s-3);}
