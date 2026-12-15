@@ -2,8 +2,8 @@
   "tier": "feature",
   "try": "/",
   "title": {
-    "zh-Hant": "維護預告和臨時公告會出現在頁面頂端。",
-    "zh-Hans": "维护预告和临时公告会显示在页面顶部。",
+    "zh-Hant": "維護預告和臨時公告現在會顯示在頁面最上方。",
+    "zh-Hans": "维护预告和临时公告现在会显示在页面最上方。",
     "en": "Maintenance alerts and other announcements appear at the top of the page.",
     "ja": "メンテナンスの予定や臨時のお知らせをページ上部で確認できます。",
     "ko": "점검 일정과 새 공지를 페이지 상단에서 볼 수 있어요."

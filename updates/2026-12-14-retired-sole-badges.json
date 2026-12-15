@@ -1,17 +1,17 @@
 {
   "tier": "fix",
   "title": {
-    "zh-Hant": "全站只有一位能拿的徽章和先驅徽章停止發放。",
-    "zh-Hans": "全站只有一位能拿的徽章和先驱徽章停止发放。",
-    "en": "One-of-a-kind badges and their pioneer versions are no longer awarded.",
-    "ja": "全サイトで 1 人だけのバッジと先駆者バッジの配布を終了しました。",
-    "ko": "한 명만 받는 배지와 개척자 배지는 더 이상 지급하지 않아요."
+    "zh-Hant": "全服唯一徽章和先驅徽章已停止發放，已經拿到的會保留。",
+    "zh-Hans": "全服唯一徽章和先驱徽章已停止发放，已经拿到的会保留。",
+    "en": "One-of-a-kind badges and their pioneer versions are no longer awarded, and the ones you already hold stay.",
+    "ja": "全サイト唯一のバッジと先駆者バッジは配布を終了し、すでに持っているバッジは残ります。",
+    "ko": "서버 유일 배지와 개척자 배지는 지급이 끝났고, 이미 받은 배지는 그대로 남아요."
   },
   "body": {
-    "zh-Hant": "已經拿到的會保留並標示「已停止發放」，還沒領的積分一樣可以領。",
-    "zh-Hans": "已经拿到的会保留并标示「已停止发放」，还没领的积分一样可以领。",
-    "en": "Badges you already earned stay on your wall marked as no longer awarded, and any credits you have not claimed yet are still yours to claim.",
-    "ja": "獲得済みのバッジは「配布終了」と表示して残り、まだ受け取っていないポイントも引き続き受け取れます。",
-    "ko": "이미 받은 배지는 '지급 종료'로 표시해 그대로 남고, 아직 받지 않은 포인트도 그대로 받을 수 있어요."
+    "zh-Hant": "還沒領的積分也能照常領取。",
+    "zh-Hans": "还没领的积分也能照常领取。",
+    "en": "Credits you haven’t claimed from them can still be claimed.",
+    "ja": "受け取っていないポイントも、これまでどおり受け取れます。",
+    "ko": "아직 받지 않은 포인트도 그대로 받을 수 있어요."
   }
 }

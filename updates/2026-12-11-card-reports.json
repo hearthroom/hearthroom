@@ -3,11 +3,11 @@
   "audience": "everyone",
   "try": "/mine/reports",
   "title": {
-    "zh-Hant": "卡片投訴可以查看結果",
-    "zh-Hans": "卡片投诉可以查看结果",
-    "en": "View Card Report Outcomes",
-    "ja": "カード通報の結果を確認できます",
-    "ko": "카드 신고 결과를 확인할 수 있어요"
+    "zh-Hant": "你送出的卡片投訴，現在可以回頭查看處理結果。",
+    "zh-Hans": "你提交的卡片投诉，现在可以回头查看处理结果。",
+    "en": "You can now go back and see the outcome of a card report you submitted.",
+    "ja": "送信したカード通報の処理結果を、あとから確認できます。",
+    "ko": "제출한 카드 신고의 처리 결과를 나중에 확인할 수 있어요."
   },
   "body": {
     "zh-Hant": "卡片頁和遊玩頁都可送出卡片投訴，進度和結果在「我的投訴」查看。",

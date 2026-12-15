@@ -2,10 +2,10 @@
   "tier": "fix",
   "audience": "authors",
   "title": {
-    "zh-Hant": "卡片設為 R18 後，作者無法調低分級",
-    "zh-Hans": "卡片设为 R18 后，作者无法调低分级",
-    "en": "Authors can’t lower a card’s rating once it’s set to 18+",
-    "ja": "カードが18歳以上に設定されると、作者はレーティングを引き下げられません",
-    "ko": "카드가 청소년 이용불가로 설정되면 작성자는 등급을 낮출 수 없습니다"
+    "zh-Hant": "已設為 R18 的卡片，作者不能再把分級調低。",
+    "zh-Hans": "已设为 R18 的卡片，作者不能再把分级调低。",
+    "en": "Once a card is rated 18+, its author can no longer lower the rating.",
+    "ja": "18歳以上に設定されたカードは、作者がレーティングを引き下げられなくなりました。",
+    "ko": "청소년 이용불가로 설정된 카드는 작성자가 등급을 낮출 수 없게 됐어요."
   }
 }

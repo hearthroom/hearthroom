@@ -2,11 +2,11 @@
   "tier": "feature",
   "try": "/",
   "title": {
-    "zh-Hant": "登入後才能開啟成人內容",
-    "zh-Hans": "登录后才能开启成人内容",
-    "en": "Sign in to turn on adult content",
-    "ja": "ログイン後に成人向けコンテンツをオンにできます",
-    "ko": "로그인 후에 성인 콘텐츠를 켤 수 있어요"
+    "zh-Hant": "成人內容現在要登入後才能開啟。",
+    "zh-Hans": "成人内容现在要登录后才能开启。",
+    "en": "You now need to be signed in to turn on adult content.",
+    "ja": "成人向けコンテンツをオンにするには、ログインが必要になりました。",
+    "ko": "성인 콘텐츠를 켜려면 이제 로그인해야 해요."
   },
   "body": {
     "zh-Hant": "登入並確認年滿 18 歲後，榜單、搜尋和卡片頁就會顯示成人內容。",

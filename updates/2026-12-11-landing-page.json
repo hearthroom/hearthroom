@@ -3,17 +3,17 @@
   "audience": "everyone",
   "try": "/about",
   "title": {
-    "zh-Hant": "網站有了新的介紹頁，第一次來的朋友能先看看在這裡可以玩什麼、寫什麼。",
-    "zh-Hans": "网站有了新的介绍页，第一次来的朋友能先看看在这里可以玩什么、写什么。",
-    "en": "The site has a new welcome page that shows first-time visitors what they can play and create here.",
-    "ja": "初めての方向けの紹介ページができ、ここで遊べることや作れることをひと目で確かめられます。",
-    "ko": "처음 오신 분을 위한 소개 페이지가 생겨, 여기서 즐기고 만들 수 있는 것을 한눈에 볼 수 있어요."
+    "zh-Hant": "第一次來的人打開網站，會先看到這裡能玩什麼、能寫什麼的介紹。",
+    "zh-Hans": "第一次来的人打开网站，会先看到这里能玩什么、能写什么的介绍。",
+    "en": "First-time visitors now open on a short introduction to what they can play and create here.",
+    "ja": "初めて訪れた方には、ここで遊べることと作れることの紹介が最初に表示されます。",
+    "ko": "처음 방문하면 여기서 즐기고 만들 수 있는 것을 소개하는 화면이 먼저 나와요."
   },
   "body": {
-    "zh-Hant": "登入後首頁照舊，榜單也一直在頁首的「榜單」裡。",
-    "zh-Hans": "登录后首页照旧，榜单也一直在顶部的“榜单”里。",
-    "en": "Your home page after signing in stays the same, and the board is always under Board in the header.",
-    "ja": "ログイン後のホームはこれまでどおりで、ランキングはヘッダーの「ランキング」からいつでも開けます。",
-    "ko": "로그인 후 홈은 그대로이고, 랭킹은 상단의 ‘랭킹’에서 언제든 볼 수 있어요."
+    "zh-Hant": "登入後的首頁不變。",
+    "zh-Hans": "登录后的首页不变。",
+    "en": "The home page is unchanged once you’re signed in.",
+    "ja": "ログイン後のトップページは変わりません。",
+    "ko": "로그인한 뒤의 홈은 그대로예요."
   }
 }

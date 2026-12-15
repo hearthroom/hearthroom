@@ -2,8 +2,8 @@
   "tier": "fix",
   "audience": "authors",
   "title": {
-    "zh-Hant": "改卡保存時連線中斷，送審按鈕不會再消失。",
-    "zh-Hans": "改卡保存时连线中断，送审按钮不会再消失。",
+    "zh-Hant": "修改卡片時儲存遇到連線中斷，「送審」按鈕不會再消失。",
+    "zh-Hans": "修改卡片时保存遇到连线中断，「送审」按钮不会再消失。",
     "en": "If the connection drops while you save an edit, the submit button no longer disappears.",
     "ja": "編集の保存中に接続が切れても、審査へ進むボタンが消えなくなりました。",
     "ko": "수정 내용을 저장하는 중에 연결이 끊겨도 심사 요청 버튼이 사라지지 않아요."

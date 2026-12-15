@@ -2,8 +2,8 @@
   "tier": "feature",
   "try": "/",
   "title": {
-    "zh-Hant": "開卡會使用目前可玩的最新版本。",
-    "zh-Hans": "打开卡片时会使用当前可玩的最新版本。",
+    "zh-Hant": "開啟卡片時，會使用卡片目前可玩的最新版本。",
+    "zh-Hans": "打开卡片时，会使用卡片当前可玩的最新版本。",
     "en": "Cards now open with the latest playable version.",
     "ja": "カードを開くと、プレイできる最新のバージョンが使われます。",
     "ko": "카드를 열면 플레이할 수 있는 최신 버전이 적용돼요."

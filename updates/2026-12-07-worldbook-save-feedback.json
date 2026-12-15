@@ -2,8 +2,8 @@
   "tier": "fix",
   "audience": "authors",
   "title": {
-    "zh-Hant": "世界書條目編輯完按「編好了」，會先儲存再關閉視窗。",
-    "zh-Hans": "编辑完世界书条目后，点击「编好了」会先保存再关闭窗口。",
+    "zh-Hant": "編輯世界書條目後按「編好了」，會等儲存完成才關閉視窗。",
+    "zh-Hans": "编辑世界书条目后点「编好了」，会等保存完成才关闭窗口。",
     "en": "Selecting Done in the worldbook entry editor saves your changes before closing it.",
     "ja": "世界書の項目編集で「完了」を押すと、変更を保存してから画面が閉じます。",
     "ko": "월드북 항목 편집에서 ‘완료’를 누르면 변경 사항이 저장된 뒤 창이 닫혀요."

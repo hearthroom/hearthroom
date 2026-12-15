@@ -1,10 +1,10 @@
 {
   "tier": "fix",
   "title": {
-    "zh-Hant": "修正 iPhone Safari 打字時畫面放大或鍵盤遮住輸入框的問題。",
-    "zh-Hans": "修复 iPhone Safari 打字时页面放大或键盘挡住输入框的问题。",
-    "en": "Fixed chat zooming in or the keyboard covering the message box when typing in Safari on iPhone.",
-    "ja": "iPhoneのSafariで、入力時に画面が拡大したり入力欄が隠れたりする問題を修正しました。",
-    "ko": "iPhone Safari에서 입력할 때 화면이 확대되거나 입력란이 키보드에 가려지던 문제를 수정했어요."
+    "zh-Hant": "在 iPhone Safari 打字時，畫面不會再放大，輸入框也不會被鍵盤蓋住。",
+    "zh-Hans": "在 iPhone Safari 打字时，页面不会再放大，输入框也不会被键盘挡住。",
+    "en": "Typing in Safari on iPhone no longer zooms the page or lets the keyboard cover the message box.",
+    "ja": "iPhone の Safari で入力しても、画面が拡大されたり入力欄が隠れたりしなくなりました。",
+    "ko": "iPhone Safari에서 입력해도 화면이 확대되거나 입력란이 키보드에 가려지지 않아요."
   }
 }

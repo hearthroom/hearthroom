@@ -3,8 +3,8 @@
   "audience": "everyone",
   "try": "/wallet",
   "title": {
-    "zh-Hant": "持有月卡卻沒領到的每日積分與簽到，會補發給你。",
-    "zh-Hans": "持有月卡却没领到的每日积分和签到，会补发给你。",
+    "zh-Hant": "持有月卡期間沒領到的每日積分和簽到，會補給你。",
+    "zh-Hans": "持有月卡期间没领到的每日积分和签到，会补给你。",
     "en": "We're making up the daily credits and check-ins that 30-Day Pass holders missed.",
     "ja": "30日パスで受け取れなかった毎日分とチェックインを補填します。",
     "ko": "30일 패스로 받지 못한 매일분과 출석 체크를 보상해 드려요."
