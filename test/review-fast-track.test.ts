@@ -535,7 +535,7 @@ describe('自動核准', () => {
           await waitOnExecutionContext(ctx);
         };
         commit.mockImplementationOnce(async () => {
-          await runCron(7, '17 * * * *');
+          await runCron(7, '8 * * * *');
           return confirmed;
         });
         await runCron(4);

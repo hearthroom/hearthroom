@@ -149,6 +149,16 @@ const METRICS = {
     operations:['bind','private','unlisted','restore','prepare','cancel','restrict','publish','reconcile','fence_recovery','publish_retry'],
     outcomes:['success','confirmed','replay','pending','conflict','error'],
   },
+  work_reconcile_runs: {
+    name:'hearthroom_work_reconcile_runs_total',
+    help:'Scheduled work access recovery rounds by terminal outcome.',
+    label:'operation', operations:['run'], outcomes:['ok','partial','timeout','error'],
+  },
+  work_reconcile_rows: {
+    name:'hearthroom_work_reconcile_rows_total',
+    help:'Scheduled work access attempts by phase and outcome, excluding deferred work.',
+    label:'operation', operations:['reconcile','refresh'], outcomes:['success','failed'],
+  },
   work_publication_failure: {
     name:'hearthroom_work_publication_failures_total',
     help:'Managed publication failures by stage and bounded cause.',

@@ -8,6 +8,7 @@ import {projectWorkReceipt,runWorkPolicyOperation,workPolicyGateway,policyOperat
 import {finishManagedWithdrawal} from './cards';
 import {recoverAuthorVisibility,type AuthorOperation} from './work-sharing-commands';
 import {refreshWorkAccess} from './work-refresh';
+import {scheduledFailureKind} from './scheduled-failure';
 import {emit} from './analytics';
 import {publicationStep} from './work-publication-telemetry';
 
@@ -53,39 +54,83 @@ export async function reconcileUnfencedPublications(env:Env,now:number):Promise<
  }
 }
 
-// Bounded recovery of persisted intent. No identity or bearer is stored. A lost
-// author command is read back, but never newly authorized by the scheduler.
-export async function reconcileWorkAccess(env:Env,limit=10,onlyWork?:string):Promise<{complete:number;pending:number}>{
- const rows=await env.DB.prepare(`SELECT p.work_id AS work_id,p.provider,p.source_role_id,p.sync_operation_id,p.epoch,p.moderation_revision,p.confirmed_moderation_revision,o.command,o.root_operation_id,o.state AS operation_state,p.reconcile_at AS due,0 AS prepare_only
+export const WORK_RECONCILE_CRON='8 * * * *';
+const BATCH_LIMIT=10;
+// Leave headroom for an in-flight row and telemetry. Never race a mutation against a timer.
+const ROUND_BUDGET_MS=10*60_000;
+const DUE_WORK=`SELECT p.work_id AS work_id,p.provider,p.source_role_id,p.sync_operation_id,p.epoch,p.moderation_revision,p.confirmed_moderation_revision,o.command,o.root_operation_id,o.state AS operation_state,p.reconcile_at AS due,0 AS prepare_only
  FROM managed_work_access p LEFT JOIN visibility_operations o ON o.work_id=p.work_id AND o.operation_id=p.sync_operation_id
  WHERE ((p.sync_state='changing' AND NOT EXISTS(SELECT 1 FROM author_visibility_operations a WHERE a.work_id=p.work_id AND a.provider_operation_id=p.sync_operation_id AND a.state='conflict')) OR p.moderation_revision>p.confirmed_moderation_revision)
- AND (?2 IS NULL OR p.work_id=?2)
+ AND (?1 IS NULL OR p.work_id=?1)
  UNION ALL
  SELECT p.work_id AS work_id,p.provider,p.source_role_id,o.operation_id,p.epoch,p.moderation_revision,p.confirmed_moderation_revision,o.command,o.root_operation_id,o.state,o.updated_at AS due,1 AS prepare_only
  FROM visibility_operations o JOIN managed_work_access p ON p.work_id=o.work_id
  WHERE o.state IN ('intent','pending') AND json_extract(o.command,'$.action')='prepare' AND p.sync_state='complete'
- AND p.moderation_revision=p.confirmed_moderation_revision AND p.sync_operation_id IS NOT o.operation_id AND (?2 IS NULL OR p.work_id=?2)
- ORDER BY due,work_id LIMIT ?1`)
- .bind(Math.max(1,Math.min(10,limit)),onlyWork??null).all<{work_id:string;provider:ProviderId;source_role_id:string;sync_operation_id:string;epoch:number;moderation_revision:number;confirmed_moderation_revision:number;command:string|null;root_operation_id:string|null;operation_state:string|null;prepare_only:number}>();
- let complete=0,pending=0;
+ AND p.moderation_revision=p.confirmed_moderation_revision AND p.sync_operation_id IS NOT o.operation_id AND (?1 IS NULL OR p.work_id=?1)`;
+
+type Counts={complete:number;pending:number};
+type Round={phase:'select'|'row'|'refresh'|'remaining';deadline:number;timedOut:boolean;reconcile:Counts;refresh:Counts};
+
+// AE records the start independently of the D1 metrics buffer. A missing terminal
+// event is evidence to check against the Worker outcome, not proof of a timeout.
+export async function runWorkReconciliation(env:Env):Promise<void>{
+ const start=Date.now();
+ const round:Round={phase:'select',deadline:start+ROUND_BUDGET_MS,timedOut:false,reconcile:{complete:0,pending:0},refresh:{complete:0,pending:0}};
+ emit(env,undefined,{event:'work_reconcile',client:'server',outcome:'started'});
+ let remaining=-1,detail='';
+ let outcome:'ok'|'partial'|'timeout'|'error';
+ try{
+  await reconcileWorkAccess(env,BATCH_LIMIT,undefined,round);
+  // Same predicate, after writes. Excludes healthy projections checked with spare capacity.
+  round.phase='remaining';
+  remaining=await env.DB.prepare(`SELECT count(*) AS n FROM (${DUE_WORK})`).bind(null).first<number>('n')??-1;
+  outcome=round.timedOut?'timeout':round.reconcile.pending+round.refresh.pending?'partial':'ok';
+ }catch(error){
+  detail=scheduledFailureKind(error);
+  outcome=detail==='timeout'||detail==='d1_timeout'?'timeout':'error';
+  console.warn('Work access recovery unavailable',round.phase,detail);
+  emit(env,undefined,{event:'work_reconcile_failure',client:'server',outcome:detail,detail:round.phase});
+ }
+ const failed=round.reconcile.pending+round.refresh.pending;
+ const processed=round.reconcile.complete+round.refresh.complete+failed;
+ emit(env,undefined,{event:'work_reconcile',client:'server',outcome,detail,
+  durationMs:Date.now()-start,resultCount:processed,offset:remaining,status:failed});
+ await bumpOp(env.DB,'work_reconcile_runs','run',outcome);
+ for(const phase of ['reconcile','refresh'] as const){
+  await bumpOp(env.DB,'work_reconcile_rows',phase,'success',round[phase].complete);
+  await bumpOp(env.DB,'work_reconcile_rows',phase,'failed',round[phase].pending);
+ }
+}
+
+// Bounded recovery of persisted intent. No identity or bearer is stored. A lost
+// author command is read back, but never newly authorized by the scheduler.
+export async function reconcileWorkAccess(env:Env,limit=BATCH_LIMIT,onlyWork?:string,round?:Round):Promise<Counts>{
+ const rows=await env.DB.prepare(`${DUE_WORK} ORDER BY due,work_id LIMIT ?2`)
+ .bind(onlyWork??null,Math.max(1,Math.min(BATCH_LIMIT,limit))).all<{work_id:string;provider:ProviderId;source_role_id:string;sync_operation_id:string;epoch:number;moderation_revision:number;confirmed_moderation_revision:number;command:string|null;root_operation_id:string|null;operation_state:string|null;prepare_only:number}>();
+ if(round)round.phase='row';
+ const counts=round?.reconcile??{complete:0,pending:0};
+ const expired=()=>{
+  if(!round||Date.now()<round.deadline)return false;
+  round.timedOut=true;
+  return true;
+ };
  for(const row of rows.results){
+  if(expired())return counts;
   try{
+   // Move only admitted rows to the back of the queue, including failures.
    await env.DB.prepare('UPDATE managed_work_access SET reconcile_at=? WHERE work_id=?').bind(Date.now(),row.work_id).run();
    if(row.prepare_only){
     await runWorkPolicyOperation(env,row.provider,row.source_role_id,JSON.parse(row.command!) as WorkPolicyCommand);
-    complete++;await bumpOp(env.DB,'work_access','reconcile','success');continue;
+    counts.complete++;await bumpOp(env.DB,'work_access','reconcile','success');continue;
    }
    const author=await env.DB.prepare('SELECT * FROM author_visibility_operations WHERE work_id=? AND provider_operation_id=?').bind(row.work_id,row.sync_operation_id).first<AuthorOperation>();
    if(author&&row.moderation_revision===row.confirmed_moderation_revision){
     const state=await recoverAuthorVisibility(env,author);
-    if(state==='complete')complete++;else pending++;
+    if(state==='complete')counts.complete++;else counts.pending++;
     // Never auto-rebase an author's stale CAS command onto a newer choice.
     await bumpOp(env.DB,'work_access','reconcile',state==='complete'?'success':state==='conflict'?'conflict':'pending');
     continue;
    }
-   // Durable attempt order prevents an absent author receipt from starving
-   // unrelated works or prepared permits across bounded scheduler runs.
-   await env.DB.prepare('UPDATE managed_work_access SET reconcile_at=? WHERE work_id=?').bind(Date.now(),row.work_id).run();
    const decision=await env.DB.prepare(`SELECT d.submission_id,g.recovery_claimed_at FROM work_review_decisions d JOIN hosting_versions v ON v.submission_id=d.submission_id
     JOIN work_publication_permits g ON g.version_id=v.version_id WHERE v.work_id=? AND g.operation_id=? AND g.state='prepared'`)
     .bind(row.work_id,row.sync_operation_id).first<{submission_id:string;recovery_claimed_at:number|null}>();
@@ -94,13 +139,13 @@ export async function reconcileWorkAccess(env:Env,limit=10,onlyWork?:string):Pro
    for(const candidate of candidates.results){if(candidate.operation_id===row.sync_operation_id||await policyOperationId('review-correction-bind:'+candidate.operation_id)===row.sync_operation_id){correction=candidate;break;}}
    if(correction&&row.moderation_revision===row.confirmed_moderation_revision){
     await correctReview(env,{id:correction.submission_id,member:correction.actor_member_id,operationId:correction.operation_id,note:correction.note,now:Date.now()});
-    complete++;continue;
+    counts.complete++;continue;
    }
    const saved=row.command?JSON.parse(row.command) as WorkPolicyCommand:null;
    if(!saved&&row.epoch===0&&row.moderation_revision===row.confirmed_moderation_revision){
     const refreshed=await refreshWorkAccess(env,1,[],[row.work_id]);
     if(!refreshed.complete&&!refreshed.pending)throw new HttpError(503,'visibility_sync_pending');
-    complete+=refreshed.complete;pending+=refreshed.pending;continue;
+    counts.complete+=refreshed.complete;counts.pending+=refreshed.pending;continue;
    }
    if(row.moderation_revision>row.confirmed_moderation_revision||!saved||saved.action==='restrict'){await syncManagedRestriction(env,row.provider,row.source_role_id,'reconcile');}
    else if(decision){
@@ -113,7 +158,7 @@ export async function reconcileWorkAccess(env:Env,limit=10,onlyWork?:string):Pro
      if(row.operation_state==='conflict'){
       const refreshed=await refreshWorkAccess(env,1,[],[row.work_id]);
       if(!refreshed.complete&&!refreshed.pending)throw new HttpError(409,'visibility_operation_conflict');
-      complete+=refreshed.complete;pending+=refreshed.pending;continue;
+      counts.complete+=refreshed.complete;counts.pending+=refreshed.pending;continue;
      }
      const receipt=await runWorkPolicyOperation(env,row.provider,row.source_role_id,command);
      await projectWorkReceipt(env,row.provider,receipt,undefined,'bind');
@@ -135,14 +180,22 @@ export async function reconcileWorkAccess(env:Env,limit=10,onlyWork?:string):Pro
      }
     }
    }
-   complete++;await bumpOp(env.DB,'work_access','reconcile','success');
+   counts.complete++;await bumpOp(env.DB,'work_access','reconcile','success');
   }catch(error){
-   pending++;await bumpOp(env.DB,'work_access','reconcile',error instanceof HttpError&&error.status===409?'conflict':'pending');
+   if(round){
+    const outcome=scheduledFailureKind(error);
+    console.warn('Work access recovery row failed',outcome);
+    emit(env,undefined,{event:'work_reconcile_failure',client:'server',outcome,detail:'row'});
+   }
+   counts.pending++;await bumpOp(env.DB,'work_access','reconcile',error instanceof HttpError&&error.status===409?'conflict':'pending');
   }
  }
- if(onlyWork)return {complete,pending};
- const refreshed=await refreshWorkAccess(env,Math.max(0,Math.min(10,limit)-rows.results.length),rows.results.map(row=>row.work_id));
- return {complete:complete+refreshed.complete,pending:pending+refreshed.pending};
+ const spare=Math.min(BATCH_LIMIT,limit)-rows.results.length;
+ if(onlyWork||spare<1||expired())return counts;
+ if(round)round.phase='refresh';
+ const refreshed=await refreshWorkAccess(env,spare,rows.results.map(row=>row.work_id));
+ if(round)round.refresh=refreshed;
+ return {complete:counts.complete+refreshed.complete,pending:counts.pending+refreshed.pending};
 }
 
 /** A request that already confirmed its Harbor receipt can end before the local

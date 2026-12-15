@@ -131,7 +131,8 @@ import { draftStateOf, loadMine, publishedTalkCounts, type MineAccess, type Mine
 import { allowsCoverControls, isAdultTag, PRESET_TAG_CATALOG, TAG_GROUPS, tagNamesFor } from "../shared/tag-catalog";
 import { withoutAdultTags } from "./adult-tags";
 import { bearerOf, blogWriterHint } from "./community-admin";
-import {reconcileUnfencedPublications,reconcileWorkAccess} from './work-reconcile';
+import {scheduledFailureKind} from './scheduled-failure';
+import {reconcileUnfencedPublications,runWorkReconciliation,WORK_RECONCILE_CRON} from './work-reconcile';
 import {workPolicyGateway} from "./work-policy";
 import {AGGREGATE_RESPONSE_TTL_SECONDS,filterPublicRows,currentCardAccess,unlistedCardRow,proveCachedPublicAggregates,proveScheduledPublicCatalog,type VisibilityReadSurface} from './work-read';
 import { aggregateProofFailure, AggregateProofExpired, AggregateProofRevisionChanged, publicReadFailureDetail, VisibilityProviderUnavailable } from './work-read-failures';
@@ -3979,6 +3980,12 @@ export default {
     };
     try { if ((await readMaintenance(cronEnv.DB)).enabled) return; }
     catch { console.warn("Maintenance status unavailable; scheduled work held"); return; }
+    if (event.cron === WORK_RECONCILE_CRON) {
+      // Keep this invocation alive through the last projection and the metrics flush.
+      await runWorkReconciliation(cronEnv);
+      if (metricsFlushMs > 0 && env.DB) await flushMetricsWithRetry(env.DB);
+      return;
+    }
     // 品牌遷移的批次換發：開關在 community_settings，預設關（credential-move.ts）。自己一支排程，
     // D1 每次執行 1000 次查詢的額度不跟每分鐘那支的其他工作分；排程字串的限制見 CREDENTIAL_MOVE_CRON。
     if(event.cron===CREDENTIAL_MOVE_CRON){
@@ -4047,26 +4054,25 @@ export default {
       finish();
       return;
     }
-    run(accountAuthMaintenance(cronEnv).catch(() => { console.warn('Account authorization maintenance unavailable'); }));
-    run(reconcileWorkAccess(cronEnv).catch(() => { console.warn('Work access recovery unavailable'); }));
-    run(communityMaintenance(cronEnv).catch(() => { console.warn("Community maintenance unavailable"); }));
+    run(accountAuthMaintenance(cronEnv).catch(error => { console.warn('Account authorization maintenance unavailable', scheduledFailureKind(error)); }));
+    run(communityMaintenance(cronEnv).catch(error => { console.warn("Community maintenance unavailable", scheduledFailureKind(error)); }));
     // Backstop for notifications created outside a request hook (triggers fired by the sync job, reminders).
     // 蘇綺的召回先寫進通知，同一輪就推出去
-    run(sukiRecall(cronEnv).catch(() => { console.warn("Suki recall unavailable"); return 0; })
-      .then(() => dispatchPush(cronEnv)).catch(() => { console.warn("push dispatch unavailable"); }));
-    run(cleanAvatars(cronEnv));
+    run(sukiRecall(cronEnv).catch(error => { console.warn("Suki recall unavailable", scheduledFailureKind(error)); return 0; })
+      .then(() => dispatchPush(cronEnv)).catch(error => { console.warn("push dispatch unavailable", scheduledFailureKind(error)); }));
+    run(cleanAvatars(cronEnv).catch(error => { console.warn('Avatar cleanup unavailable', scheduledFailureKind(error)); }));
     // 應用獎勵：送出待送的事件、清掉過期的訪客雜湊與裝置關聯
-    run(rewardEventMaintenance(cronEnv, Date.now()).catch(() => { console.warn("reward events maintenance unavailable"); }));
-    run(trimRewardDevices(cronEnv.DB, Date.now()).catch(() => { console.warn("reward devices cleanup unavailable"); }));
+    run(rewardEventMaintenance(cronEnv, Date.now()).catch(error => { console.warn("reward events maintenance unavailable", scheduledFailureKind(error)); }));
+    run(trimRewardDevices(cronEnv.DB, Date.now()).catch(error => { console.warn("reward devices cleanup unavailable", scheduledFailureKind(error)); }));
     // 分享活動的截圖：未掛上的過期刪除、保留期到了刪物件
-    run(campaignMaintenance(cronEnv, Date.now()).catch(() => { console.warn("campaign maintenance unavailable"); }));
+    run(campaignMaintenance(cronEnv, Date.now()).catch(error => { console.warn("campaign maintenance unavailable", scheduledFailureKind(error)); }));
     // 更新說明：登記這個 build 的說明、台北晚上八點後建當天的 Discord 彙整
-    run(maintainUpdates(cronEnv, Date.now()).catch(() => { console.warn("updates maintenance unavailable"); }));
+    run(maintainUpdates(cronEnv, Date.now()).catch(error => { console.warn("updates maintenance unavailable", scheduledFailureKind(error)); }));
     run(
       syncBatch(cronEnv).then((r) => {
         console.log("sync done", r);
         emit(cronEnv, ctx, { event: "sync", resultCount: r.ok, status: r.failed, durationMs: r.ms, client: "server", outcome: r.failed ? "partial" : "ok" });
-      }),
+      }).catch(error => { console.warn('Card sync unavailable', scheduledFailureKind(error)); }),
     );
     finish();
   },
