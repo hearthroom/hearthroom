@@ -7366,5 +7366,11 @@
   "moderation.landingChip": "紹介ページ除外",
   "moderation.landingEventShown": "表示",
   "landing.meta.title": "カードを開けば、別の世界へ",
-  "landing.meta.description": "世界観・ステータス欄・選択肢・独自画面を備えたカードを開けば、別の世界へ。Hearthroom CLI とAIで自分の世界も作れます。"
+  "landing.meta.description": "世界観・ステータス欄・選択肢・独自画面を備えたカードを開けば、別の世界へ。Hearthroom CLI とAIで自分の世界も作れます。",
+  "error.validateReject.promoImageFormat": "{index}枚目のプロモ画像がPNG、JPEG、WebPではありません。いずれかに変えてから保存してください。",
+  "error.validateReject.promoImageSize": "{index}枚目のプロモ画像は{sizeMB} MBで、上限の{maxMB} MBを超えています。小さくしてから保存してください。",
+  "error.validateReject.promoImageNotInLibrary": "{index}枚目のプロモ画像が素材にありません。先に素材へアップロードしてから設定してください。",
+  "error.validateReject.gameTags": "ゲームジャンルを1つ以上選んでください",
+  "error.validateReject.gameTagsRequired": "ゲームジャンルを1つ以上選んでください",
+  "error.validateReject.gameSandboxRequired": "ゲームカードのチャットページはサンドボックスにする必要があります。「表示」でサンドボックスに戻してから保存してください。"
 }

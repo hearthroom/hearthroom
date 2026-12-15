@@ -83,6 +83,8 @@ const sectionLabel = (s: Section) => {
             <img class="art" :src="doc.roleBackground || doc.roleAvatar" referrerpolicy="no-referrer" :alt="t('editor.background')" />
           </div>
         </slot>
+        <!-- 審核頁放遊戲卡的宣傳圖；覆核案件不放 -->
+        <slot name="media" />
         <!-- 分享圖（選填）也是訪客看得到的內容：貼連結時的預覽大圖 -->
         <div v-if="doc.roleShareImage" class="field"><label>{{ $t("editor.shareImage") }}</label><img class="art art--share" :src="doc.roleShareImage" alt="" /></div>
       </section>

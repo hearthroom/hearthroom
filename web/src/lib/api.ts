@@ -28,7 +28,7 @@ export class ApiError extends Error {
   /** 上游回的穩定錯誤碼（例如 image_in_use）。畫面要分情況說話時看它，不看訊息文字。 */
   /** reason：同一個碼底下更細的原因（例如預設格式錯在哪），上游有給才有。 */
   /** noteInternal：給作者看的說明命中內部字詞（400 author_note_internal）時，命中了哪些類別、在哪一句 */
-  constructor(readonly status: number, message: string, readonly code = "", readonly reviewLength?:ReviewLength, readonly reason = "", readonly noteInternal?: AuthorNoteInternal, readonly limitDetail?: { actual: number; max: number; unit: string }) {
+  constructor(readonly status: number, message: string, readonly code = "", readonly reviewLength?:ReviewLength, readonly reason = "", readonly noteInternal?: AuthorNoteInternal, readonly limitDetail?: { actual: number; max: number; unit: string }, readonly index?: number) {
     super(message);
   }
 }
@@ -236,7 +236,8 @@ export async function json<T>(res: Response): Promise<T> {
     const limitDetail = typeof limit?.actual === "number" && typeof limit.max === "number" && typeof limit.unit === "string"
       ? { actual: limit.actual, max: limit.max, unit: limit.unit }
       : undefined;
-    throw new ApiError(res.status, said, body.error ?? (body as { code?: string }).code ?? "", body.detail?.reviewLength, typeof reason === "string" ? reason : "", internal, limitDetail);
+    const index = typeof body.detail?.index === "number" && body.detail.index >= 0 ? body.detail.index : undefined;
+    throw new ApiError(res.status, said, body.error ?? (body as { code?: string }).code ?? "", body.detail?.reviewLength, typeof reason === "string" ? reason : "", internal, limitDetail, index);
   }
   return (await res.json()) as T;
 }
@@ -263,7 +264,7 @@ export const authHeaders = (token?: string): Record<string, string> =>
  */
 // 每個對本站的請求都說清楚自己是哪一家：兩家的榜單、卡片、會員完全分開，
 // 後端不從 token 反推（兩家的格式沒有互斥保證）。
-const from = (): Record<string, string> => ({ "X-From": currentSurface(), "X-Provider": currentProvider() });
+export const from = (): Record<string, string> => ({ "X-From": currentSurface(), "X-Provider": currentProvider() });
 
 /**
  * 「看的人開了成人內容嗎」。session 在載好本站身分後把它接上（開了才回 token），登出時拆掉；
@@ -288,14 +289,25 @@ async function viewerHide(): Promise<string> {
   const keys = hiddenTagsViewer ? await hiddenTagsViewer().catch(() => []) : [];
   return hideParam(keys);
 }
-async function viewerAccess(): Promise<{ param: string; headers: Record<string, string> }> {
+/**
+ * 讀遊戲專區用的身分：成人內容那條已經帶了 token 就用它，否則登入了就帶。
+ * 遊戲專區只對測試分組開，伺服器要認得是誰才回資料（只靠 cookie 的環境會被當成陌生人）。
+ */
+export async function gamesAccess(): Promise<{ param: string; headers: Record<string, string> }> {
+  const viewer = await viewerAccess();
+  if (viewer.headers.Authorization) return viewer;
+  const login = loginViewer ? await loginViewer().catch(() => null) : null;
+  return { param: viewer.param, headers: authHeaders(login ?? undefined) };
+}
+
+export async function viewerAccess(): Promise<{ param: string; headers: Record<string, string> }> {
   const token = nsfwViewer ? await nsfwViewer().catch(() => null) : null;
   return token ? { param: "nsfw=1", headers: authHeaders(token) } : { param: "", headers: {} };
 }
 
 // ---- 社群 API（同源）------------------------------------------------------
 
-export interface BoardQuery { zone?: Zone | "all"; q?: string; tag?: string | string[]; /** 原作（寫法不拘，繁簡與別名都算同一個） */ fandom?: string; period?: string; sort?: Sort; /** 作者的本站公開 ID */ author?: string; limit?: number; offset?: number; cursor?:string; lang?: string }
+export interface BoardQuery { /** 只列遊戲卡（遊戲榜） */ game?: 1; /** 遊戲類型標籤編號，AND */ gtag?: string[]; zone?: Zone | "all"; q?: string; tag?: string | string[]; /** 原作（寫法不拘，繁簡與別名都算同一個） */ fandom?: string; period?: string; sort?: Sort; /** 作者的本站公開 ID */ author?: string; limit?: number; offset?: number; cursor?:string; lang?: string }
 
 /** 介紹頁卡牆：今天的展示卡（只有卡號、卡名、封面）。訪客都看同一批，不帶任何身分。 */
 export interface LandingCard { id: string; name: string; cover: string }
@@ -324,7 +336,8 @@ export async function fetchBoard(query: BoardQuery = {}): Promise<CardPage> {
     if (Array.isArray(v)) v.forEach(value => params.append(k, value));
     else params.set(k, String(v));
   }
-  const viewer = await viewerAccess();
+  // 遊戲榜要讓伺服器認得是不是分組成員；一般榜照舊不帶，回應照常進公開快取
+  const viewer = query.game ? await gamesAccess() : await viewerAccess();
   if (viewer.param) params.set("nsfw", "1");
   // 作者頁不套：看一個人的作品時，口味不是篩選條件
   if (!query.author) { const hide = await viewerHide(); if (hide) params.set("hide", hide); }
@@ -833,6 +846,8 @@ export interface ReviewDetail {
   };
   detail: {
     partial?: boolean;
+    /** 送審版本的遊戲宣傳圖（作者排序、可直接載入的網址）；不是遊戲卡或沒有圖時不帶 */
+    promoImages?: string[];
     /** 已定案：私有設定已刪，只剩公開資料 */
     closed?: boolean;
     document: {
@@ -2068,9 +2083,30 @@ export interface AuthorAsset {
   openingPageUrl?: string;
   /** 舊的封存版本，大開場網頁已不保留。 */
   openingPageExpired?: boolean;
+  /** 遊戲宣告：有這欄就是遊戲卡（作者自己看到的，未必已經確認）。編輯頁只改 tags 與 promoImages 的順序，其餘原樣送回。 */
+  game?: GameDeclaration;
+  /** 已保存的遊戲契約版次；2 起遊戲類型必填。 */
+  gameContractVersion?: number;
   status: string;
   version: number;
 }
+/** 作者資產裡的遊戲宣告。promoImages 是不可變的卡片圖網址，tags 是遊戲類型代號（依作者給的順序）。 */
+export interface GameDeclaration {
+  engine: string;
+  howToPlay: string;
+  promoImages?: string[];
+  tags?: number[];
+}
+const asGameDeclaration = (g: unknown): GameDeclaration | undefined => {
+  if (!g || typeof g !== "object") return undefined;
+  const d = g as Partial<GameDeclaration>;
+  return {
+    engine: typeof d.engine === "string" ? d.engine : "",
+    howToPlay: typeof d.howToPlay === "string" ? d.howToPlay : "",
+    ...(Array.isArray(d.promoImages) ? { promoImages: d.promoImages.filter((u): u is string => typeof u === "string") } : {}),
+    ...(Array.isArray(d.tags) ? { tags: d.tags.filter((n): n is number => Number.isInteger(n)) } : {}),
+  };
+};
 const asAuthorAsset = (b: Partial<AuthorAsset>): AuthorAsset => ({
   rules: Array.isArray(b.rules) ? b.rules : [],
   mountTrigger: b.mountTrigger ?? "",
@@ -2084,6 +2120,8 @@ const asAuthorAsset = (b: Partial<AuthorAsset>): AuthorAsset => ({
   ...(typeof b.openingPageBytes === "number" && b.openingPageBytes >= 0 ? { openingPageBytes: b.openingPageBytes } : {}),
   ...(typeof b.openingPageUrl === "string" && b.openingPageUrl ? { openingPageUrl: b.openingPageUrl } : {}),
   ...(b.openingPageExpired === true ? { openingPageExpired: true } : {}),
+  ...(asGameDeclaration(b.game) ? { game: asGameDeclaration(b.game) } : {}),
+  ...(typeof b.gameContractVersion === "number" ? { gameContractVersion: b.gameContractVersion } : {}),
   status: b.status ?? "none",
   version: b.version ?? 0,
 });
@@ -2097,7 +2135,7 @@ export async function fetchAuthorAsset(roleId: string, token: string): Promise<A
  * 整份覆寫，帶樂觀鎖（body.version 是讀到的版本）。版本不符上游回 409。
  * openingPage 送空字串時，上游存著的頁面若超過 512 KB 視為不變；要清掉它得另帶 openingPageClear。
  */
-export type AuthorAssetWrite = Omit<AuthorAsset, "status" | "openingPageBytes" | "openingPageUrl" | "openingPageExpired"> & { openingPageClear?: true };
+export type AuthorAssetWrite = Omit<AuthorAsset, "status" | "openingPageBytes" | "openingPageUrl" | "openingPageExpired" | "game"> & { openingPageClear?: true; game?: GameDeclaration };
 export async function saveAuthorAsset(roleId: string, body: AuthorAssetWrite, token: string): Promise<AuthorAsset> {
   return asAuthorAsset(await json<Partial<AuthorAsset>>(
     await fetch(`${UPSTREAM_API}/open/v1/role/${encodeURIComponent(roleId)}/author-asset`, {

@@ -75,6 +75,9 @@ const FEATURES: Record<ProviderId, Record<string, boolean>> = {
     presets: true,
     // 長期指令組的管理頁（任務 2026-10-31-long-term-instructions）。畫布裡「管理指令組」的連結跟著同一個開關
     instructions: true,
+    // 遊戲專區（任務 2026-12-14-game-zone-frontend）：頁首與手機頁籤的入口、/games 各頁、卡片磚的「遊戲」標記、卡片頁與編輯頁的遊戲區塊
+    // 全跟著這個開關。站台 Worker 第二輪（源、類型標籤、宣傳圖）上線讀回後才改成 true；本機與 QA 用 VITE_GAMES_ZONE=1 打開。
+    games: import.meta.env.VITE_GAMES_ZONE === "1",
   },
 };
 

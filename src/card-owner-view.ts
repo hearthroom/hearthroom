@@ -24,6 +24,11 @@ export async function suspendedWork(db:D1Database,row:CardRow) {
     .bind(row.provider,row.source_role_id).first<ManagedWork>();
 }
 
+function ownerGamePreview(role: Awaited<ReturnType<typeof hostGateway.read>>) {
+  const images = role.gameProjection?.promoImages;
+  return images?.length ? { promoImages: images } : {};
+}
+
 function matchesSuspension(policy:WorkOwnerView,local:ManagedWork,row:CardRow){
   return policy.managed&&policy.state==='complete'&&policy.providerRestriction==='none'
     &&policy.workId===local.work_id&&policy.access===local.access&&policy.restriction==='suspended'
@@ -61,7 +66,7 @@ export async function readOwnCardView(env:Env,id:string,row:CardRow|null,languag
         }
         const role=await hostGateway.read(env,bearer,row.source_role_id,provider);
         if(role.roleId!==row.source_role_id||role.authorNumId!==me.accountNumId)return null;
-        return {...previewCard(role,language,provider,row.num??Number(row.id)),talkNum:sourceViewTalkCount(row,role.talkNum),status:row.status,canInteract:false,listed:false};
+        return {...previewCard(role,language,provider,row.num??Number(row.id)),...ownerGamePreview(role),talkNum:sourceViewTalkCount(row,role.talkNum),status:row.status,canInteract:false,listed:false};
       }catch{return null;}
     }
     return {...toCard(row,language),status:row.status};
@@ -70,6 +75,6 @@ export async function readOwnCardView(env:Env,id:string,row:CardRow|null,languag
   if (CARD_NUMBER.test(id)) return null;
   const role = await (provider===DEFAULT_PROVIDER?hostGateway.read(env,bearer,id):upstream.fetchRole(env,id,provider)).catch(() => null);
   if (!role || role.authorNumId !== me.accountNumId) return null;
-  return previewCard(role, language, provider, await ensureCardNumber(env.DB,provider,role.roleId));
+  return { ...previewCard(role, language, provider, await ensureCardNumber(env.DB,provider,role.roleId)), ...ownerGamePreview(role) };
 }
 

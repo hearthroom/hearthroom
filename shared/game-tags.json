@@ -1,0 +1,4725 @@
+{
+  "retrievedAt": "2026-12-14",
+  "defaultPopularLimit": 40,
+  "tags": [
+    {
+      "id": 492,
+      "names": {
+        "en": "Indie",
+        "zh-Hant": "獨立",
+        "zh-Hans": "独立",
+        "ja": "インディー",
+        "ko": "인디"
+      },
+      "adult": false
+    },
+    {
+      "id": 19,
+      "names": {
+        "en": "Action",
+        "zh-Hant": "動作",
+        "zh-Hans": "动作",
+        "ja": "アクション",
+        "ko": "액션"
+      },
+      "adult": false
+    },
+    {
+      "id": 21,
+      "names": {
+        "en": "Adventure",
+        "zh-Hant": "冒險",
+        "zh-Hans": "冒险",
+        "ja": "アドベンチャー",
+        "ko": "어드벤처"
+      },
+      "adult": false
+    },
+    {
+      "id": 597,
+      "names": {
+        "en": "Casual",
+        "zh-Hant": "休閒",
+        "zh-Hans": "休闲",
+        "ja": "カジュアル",
+        "ko": "캐주얼"
+      },
+      "adult": false
+    },
+    {
+      "id": 4182,
+      "names": {
+        "en": "Singleplayer",
+        "zh-Hant": "單人",
+        "zh-Hans": "单人",
+        "ja": "シングルプレイヤー",
+        "ko": "싱글 플레이어"
+      },
+      "adult": false
+    },
+    {
+      "id": 599,
+      "names": {
+        "en": "Simulation",
+        "zh-Hant": "模擬",
+        "zh-Hans": "模拟",
+        "ja": "シミュレーション",
+        "ko": "시뮬레이션"
+      },
+      "adult": false
+    },
+    {
+      "id": 9,
+      "names": {
+        "en": "Strategy",
+        "zh-Hant": "策略",
+        "zh-Hans": "策略",
+        "ja": "ストラテジー",
+        "ko": "전략"
+      },
+      "adult": false
+    },
+    {
+      "id": 122,
+      "names": {
+        "en": "RPG",
+        "zh-Hant": "角色扮演",
+        "zh-Hans": "角色扮演",
+        "ja": "RPG",
+        "ko": "RPG"
+      },
+      "adult": false
+    },
+    {
+      "id": 3871,
+      "names": {
+        "en": "2D",
+        "zh-Hant": "2D",
+        "zh-Hans": "2D",
+        "ja": "2D",
+        "ko": "2D"
+      },
+      "adult": false
+    },
+    {
+      "id": 4191,
+      "names": {
+        "en": "3D",
+        "zh-Hant": "3D",
+        "zh-Hans": "3D",
+        "ja": "3D",
+        "ko": "3D"
+      },
+      "adult": false
+    },
+    {
+      "id": 493,
+      "names": {
+        "en": "Early Access",
+        "zh-Hant": "搶先體驗",
+        "zh-Hans": "抢先体验",
+        "ja": "早期アクセス",
+        "ko": "앞서 해보기"
+      },
+      "adult": false
+    },
+    {
+      "id": 113,
+      "names": {
+        "en": "Free to Play",
+        "zh-Hant": "免費遊玩",
+        "zh-Hans": "免费开玩",
+        "ja": "無料プレイ",
+        "ko": "무료 플레이"
+      },
+      "adult": false
+    },
+    {
+      "id": 4166,
+      "names": {
+        "en": "Atmospheric",
+        "zh-Hant": "氛圍",
+        "zh-Hans": "氛围",
+        "ja": "雰囲気",
+        "ko": "분위기 있는"
+      },
+      "adult": false
+    },
+    {
+      "id": 4305,
+      "names": {
+        "en": "Colorful",
+        "zh-Hant": "色彩鮮艷",
+        "zh-Hans": "彩色",
+        "ja": "カラフル",
+        "ko": "다채로운"
+      },
+      "adult": false
+    },
+    {
+      "id": 1742,
+      "names": {
+        "en": "Story Rich",
+        "zh-Hant": "劇情豐富",
+        "zh-Hans": "剧情丰富",
+        "ja": "物語性",
+        "ko": "풍부한 스토리"
+      },
+      "adult": false
+    },
+    {
+      "id": 3834,
+      "names": {
+        "en": "Exploration",
+        "zh-Hant": "探索",
+        "zh-Hans": "探索",
+        "ja": "探検",
+        "ko": "탐험"
+      },
+      "adult": false
+    },
+    {
+      "id": 3859,
+      "names": {
+        "en": "Multiplayer",
+        "zh-Hant": "多人",
+        "zh-Hans": "多人",
+        "ja": "マルチプレイヤー",
+        "ko": "멀티플레이어"
+      },
+      "adult": false
+    },
+    {
+      "id": 1684,
+      "names": {
+        "en": "Fantasy",
+        "zh-Hant": "奇幻",
+        "zh-Hans": "奇幻",
+        "ja": "ファンタジー",
+        "ko": "판타지"
+      },
+      "adult": false
+    },
+    {
+      "id": 4726,
+      "names": {
+        "en": "Cute",
+        "zh-Hant": "可愛",
+        "zh-Hans": "可爱",
+        "ja": "かわいい",
+        "ko": "귀여운"
+      },
+      "adult": false
+    },
+    {
+      "id": 3964,
+      "names": {
+        "en": "Pixel Graphics",
+        "zh-Hant": "像素風格",
+        "zh-Hans": "像素图形",
+        "ja": "ドット絵",
+        "ko": "픽셀 그래픽"
+      },
+      "adult": false
+    },
+    {
+      "id": 3993,
+      "names": {
+        "en": "Combat",
+        "zh-Hant": "戰鬥",
+        "zh-Hans": "战斗",
+        "ja": "コンバット",
+        "ko": "전투"
+      },
+      "adult": false
+    },
+    {
+      "id": 3839,
+      "names": {
+        "en": "First-Person",
+        "zh-Hant": "第一人稱視角",
+        "zh-Hans": "第一人称",
+        "ja": "ファーストパーソン",
+        "ko": "1인칭"
+      },
+      "adult": false
+    },
+    {
+      "id": 1664,
+      "names": {
+        "en": "Puzzle",
+        "zh-Hant": "解謎",
+        "zh-Hans": "解谜",
+        "ja": "パズル",
+        "ko": "퍼즐"
+      },
+      "adult": false
+    },
+    {
+      "id": 4252,
+      "names": {
+        "en": "Stylized",
+        "zh-Hant": "風格化",
+        "zh-Hans": "风格化",
+        "ja": "スタイライズド",
+        "ko": "양식화된"
+      },
+      "adult": false
+    },
+    {
+      "id": 1654,
+      "names": {
+        "en": "Relaxing",
+        "zh-Hant": "放鬆",
+        "zh-Hans": "放松",
+        "ja": "リラックス",
+        "ko": "릴랙싱"
+      },
+      "adult": false
+    },
+    {
+      "id": 4136,
+      "names": {
+        "en": "Funny",
+        "zh-Hant": "搞笑",
+        "zh-Hans": "欢乐",
+        "ja": "笑える",
+        "ko": "유머"
+      },
+      "adult": false
+    },
+    {
+      "id": 7481,
+      "names": {
+        "en": "Controller",
+        "zh-Hant": "控制器",
+        "zh-Hans": "控制器",
+        "ja": "コントローラ",
+        "ko": "컨트롤러"
+      },
+      "adult": false
+    },
+    {
+      "id": 4106,
+      "names": {
+        "en": "Action-Adventure",
+        "zh-Hant": "動作冒險",
+        "zh-Hans": "动作冒险",
+        "ja": "アクションアドベンチャー",
+        "ko": "액션 어드벤처"
+      },
+      "adult": false
+    },
+    {
+      "id": 1773,
+      "names": {
+        "en": "Arcade",
+        "zh-Hant": "街機",
+        "zh-Hans": "街机",
+        "ja": "アーケード",
+        "ko": "아케이드"
+      },
+      "adult": false
+    },
+    {
+      "id": 6730,
+      "names": {
+        "en": "PvE",
+        "zh-Hant": "玩家合作",
+        "zh-Hans": "玩家对战环境",
+        "ja": "PvE\t",
+        "ko": "PvE"
+      },
+      "adult": false
+    },
+    {
+      "id": 1685,
+      "names": {
+        "en": "Co-op",
+        "zh-Hant": "合作",
+        "zh-Hans": "合作",
+        "ja": "協力プレイ",
+        "ko": "협동"
+      },
+      "adult": false
+    },
+    {
+      "id": 3942,
+      "names": {
+        "en": "Sci-fi",
+        "zh-Hant": "科幻",
+        "zh-Hans": "科幻",
+        "ja": "SF",
+        "ko": "공상과학"
+      },
+      "adult": false
+    },
+    {
+      "id": 4085,
+      "names": {
+        "en": "Anime",
+        "zh-Hant": "日本動畫",
+        "zh-Hans": "动漫",
+        "ja": "アニメ",
+        "ko": "애니메이션"
+      },
+      "adult": false
+    },
+    {
+      "id": 4791,
+      "names": {
+        "en": "Top-Down",
+        "zh-Hant": "俯視視角",
+        "zh-Hans": "俯视",
+        "ja": "見下ろし型",
+        "ko": "탑다운"
+      },
+      "adult": false
+    },
+    {
+      "id": 1667,
+      "names": {
+        "en": "Horror",
+        "zh-Hant": "恐怖",
+        "zh-Hans": "恐怖",
+        "ja": "ホラー",
+        "ko": "공포"
+      },
+      "adult": false
+    },
+    {
+      "id": 6426,
+      "names": {
+        "en": "Choices Matter",
+        "zh-Hant": "選擇導向",
+        "zh-Hans": "选择取向",
+        "ja": "選択型進行",
+        "ko": "선택의 중요성"
+      },
+      "adult": false
+    },
+    {
+      "id": 4004,
+      "names": {
+        "en": "Retro",
+        "zh-Hant": "復古",
+        "zh-Hans": "复古",
+        "ja": "レトロ",
+        "ko": "복고풍"
+      },
+      "adult": false
+    },
+    {
+      "id": 1697,
+      "names": {
+        "en": "Third Person",
+        "zh-Hant": "第三人稱視角",
+        "zh-Hans": "第三人称",
+        "ja": "サードパーソン",
+        "ko": "3인칭"
+      },
+      "adult": false
+    },
+    {
+      "id": 5350,
+      "names": {
+        "en": "Family Friendly",
+        "zh-Hant": "闔家",
+        "zh-Hans": "阖家",
+        "ja": "家族向け",
+        "ko": "전체 이용가"
+      },
+      "adult": false
+    },
+    {
+      "id": 1775,
+      "names": {
+        "en": "PvP",
+        "zh-Hant": "玩家對戰",
+        "zh-Hans": "玩家对战",
+        "ja": "PvP",
+        "ko": "PvP"
+      },
+      "adult": false
+    },
+    {
+      "id": 1774,
+      "names": {
+        "en": "Shooter",
+        "zh-Hant": "射擊",
+        "zh-Hans": "射击",
+        "ja": "シューティング",
+        "ko": "슈팅"
+      },
+      "adult": false
+    },
+    {
+      "id": 7208,
+      "names": {
+        "en": "Female Protagonist",
+        "zh-Hant": "女主人翁",
+        "zh-Hans": "女性主角",
+        "ja": "女性主人公",
+        "ko": "여주인공"
+      },
+      "adult": false
+    },
+    {
+      "id": 4342,
+      "names": {
+        "en": "Dark",
+        "zh-Hant": "黑暗",
+        "zh-Hans": "黑暗",
+        "ja": "ダーク",
+        "ko": "어두운"
+      },
+      "adult": false
+    },
+    {
+      "id": 3843,
+      "names": {
+        "en": "Online Co-Op",
+        "zh-Hant": "線上合作",
+        "zh-Hans": "在线合作",
+        "ja": "オンライン協力プレイ",
+        "ko": "온라인 협동"
+      },
+      "adult": false
+    },
+    {
+      "id": 701,
+      "names": {
+        "en": "Sports",
+        "zh-Hant": "運動",
+        "zh-Hans": "体育",
+        "ja": "スポーツ",
+        "ko": "스포츠"
+      },
+      "adult": false
+    },
+    {
+      "id": 5716,
+      "names": {
+        "en": "Mystery",
+        "zh-Hant": "懸疑",
+        "zh-Hans": "悬疑",
+        "ja": "ミステリー",
+        "ko": "미스터리"
+      },
+      "adult": false
+    },
+    {
+      "id": 4747,
+      "names": {
+        "en": "Character Customization",
+        "zh-Hant": "自訂角色",
+        "zh-Hans": "角色自定义",
+        "ja": "キャラクターカスタマイズ",
+        "ko": "캐릭터 커스터마이즈"
+      },
+      "adult": false
+    },
+    {
+      "id": 6971,
+      "names": {
+        "en": "Multiple Endings",
+        "zh-Hant": "多結局",
+        "zh-Hans": "多结局",
+        "ja": "マルチエンディング",
+        "ko": "복수 결말"
+      },
+      "adult": false
+    },
+    {
+      "id": 3968,
+      "names": {
+        "en": "Physics",
+        "zh-Hant": "物理",
+        "zh-Hans": "物理",
+        "ja": "物理",
+        "ko": "물리"
+      },
+      "adult": false
+    },
+    {
+      "id": 4667,
+      "names": {
+        "en": "Violent",
+        "zh-Hant": "暴力",
+        "zh-Hans": "暴力",
+        "ja": "暴力",
+        "ko": "폭력"
+      },
+      "adult": false
+    },
+    {
+      "id": 1719,
+      "names": {
+        "en": "Comedy",
+        "zh-Hant": "歡樂",
+        "zh-Hans": "喜剧",
+        "ja": "コメディ",
+        "ko": "코미디"
+      },
+      "adult": false
+    },
+    {
+      "id": 4175,
+      "names": {
+        "en": "Realistic",
+        "zh-Hant": "擬真",
+        "zh-Hans": "拟真",
+        "ja": "リアル",
+        "ko": "현실적"
+      },
+      "adult": false
+    },
+    {
+      "id": 4195,
+      "names": {
+        "en": "Cartoony",
+        "zh-Hant": "卡通風格",
+        "zh-Hans": "卡通风格",
+        "ja": "カートゥーン風",
+        "ko": "만화 같은"
+      },
+      "adult": false
+    },
+    {
+      "id": 1662,
+      "names": {
+        "en": "Survival",
+        "zh-Hant": "生存",
+        "zh-Hans": "生存",
+        "ja": "サバイバル",
+        "ko": "생존"
+      },
+      "adult": false
+    },
+    {
+      "id": 128,
+      "names": {
+        "en": "Massively Multiplayer",
+        "zh-Hant": "大型多人",
+        "zh-Hans": "大型多人在线",
+        "ja": "MMO",
+        "ko": "MMO"
+      },
+      "adult": false
+    },
+    {
+      "id": 7250,
+      "names": {
+        "en": "Linear",
+        "zh-Hant": "線性",
+        "zh-Hans": "线性",
+        "ja": "リニア",
+        "ko": "선형"
+      },
+      "adult": false
+    },
+    {
+      "id": 8945,
+      "names": {
+        "en": "Resource Management",
+        "zh-Hant": "資源管理",
+        "zh-Hans": "资源管理",
+        "ja": "資源管理",
+        "ko": "자원관리"
+      },
+      "adult": false
+    },
+    {
+      "id": 1695,
+      "names": {
+        "en": "Open World",
+        "zh-Hant": "開放世界",
+        "zh-Hans": "开放世界",
+        "ja": "オープンワールド",
+        "ko": "오픈 월드"
+      },
+      "adult": false
+    },
+    {
+      "id": 3959,
+      "names": {
+        "en": "Roguelite",
+        "zh-Hant": "輕度 Rogue",
+        "zh-Hans": "轻度 Rogue",
+        "ja": "ローグライト",
+        "ko": "로그라이트"
+      },
+      "adult": false
+    },
+    {
+      "id": 12095,
+      "names": {
+        "en": "Sexual Content",
+        "zh-Hant": "色情內容",
+        "zh-Hans": "色情内容",
+        "ja": "性的表現",
+        "ko": "선정적 콘텐츠"
+      },
+      "adult": true
+    },
+    {
+      "id": 1716,
+      "names": {
+        "en": "Roguelike",
+        "zh-Hant": "類 Rogue",
+        "zh-Hans": "类 Rogue",
+        "ja": "ローグライク",
+        "ko": "로그라이크"
+      },
+      "adult": false
+    },
+    {
+      "id": 1721,
+      "names": {
+        "en": "Psychological Horror",
+        "zh-Hant": "心理恐怖",
+        "zh-Hans": "心理恐怖",
+        "ja": "精神的恐怖",
+        "ko": "심리적 공포"
+      },
+      "adult": false
+    },
+    {
+      "id": 12472,
+      "names": {
+        "en": "Management",
+        "zh-Hant": "管理",
+        "zh-Hans": "管理",
+        "ja": "管理",
+        "ko": "경영"
+      },
+      "adult": false
+    },
+    {
+      "id": 3799,
+      "names": {
+        "en": "Visual Novel",
+        "zh-Hant": "視覺小說",
+        "zh-Hans": "视觉小说",
+        "ja": "ビジュアルノベル",
+        "ko": "비주얼 노벨"
+      },
+      "adult": false
+    },
+    {
+      "id": 4057,
+      "names": {
+        "en": "Magic",
+        "zh-Hant": "魔法",
+        "zh-Hans": "魔法",
+        "ja": "魔法",
+        "ko": "마법"
+      },
+      "adult": false
+    },
+    {
+      "id": 1625,
+      "names": {
+        "en": "Platformer",
+        "zh-Hant": "平台",
+        "zh-Hans": "平台游戏",
+        "ja": "プラットフォーム",
+        "ko": "플랫폼"
+      },
+      "adult": false
+    },
+    {
+      "id": 699,
+      "names": {
+        "en": "Racing",
+        "zh-Hant": "競速",
+        "zh-Hans": "竞速",
+        "ja": "レース",
+        "ko": "레이싱"
+      },
+      "adult": false
+    },
+    {
+      "id": 6650,
+      "names": {
+        "en": "Nudity",
+        "zh-Hant": "裸露",
+        "zh-Hans": "裸露",
+        "ja": "ヌード",
+        "ko": "신체 노출"
+      },
+      "adult": true
+    },
+    {
+      "id": 3810,
+      "names": {
+        "en": "Sandbox",
+        "zh-Hant": "沙盒",
+        "zh-Hans": "沙盒",
+        "ja": "サンドボックス",
+        "ko": "샌드박스"
+      },
+      "adult": false
+    },
+    {
+      "id": 5379,
+      "names": {
+        "en": "2D Platformer",
+        "zh-Hant": "2D 平台",
+        "zh-Hans": "2D 平台",
+        "ja": "2Dプラットフォーム",
+        "ko": "2D 플랫폼"
+      },
+      "adult": false
+    },
+    {
+      "id": 4345,
+      "names": {
+        "en": "Gore",
+        "zh-Hant": "鮮血",
+        "zh-Hans": "鲜血",
+        "ja": "血",
+        "ko": "유혈"
+      },
+      "adult": false
+    },
+    {
+      "id": 1708,
+      "names": {
+        "en": "Tactical",
+        "zh-Hant": "戰術",
+        "zh-Hans": "战术",
+        "ja": "戦術",
+        "ko": "전술"
+      },
+      "adult": false
+    },
+    {
+      "id": 4172,
+      "names": {
+        "en": "Medieval",
+        "zh-Hant": "中世紀",
+        "zh-Hans": "中世纪",
+        "ja": "中世",
+        "ko": "중세"
+      },
+      "adult": false
+    },
+    {
+      "id": 6815,
+      "names": {
+        "en": "Hand-drawn",
+        "zh-Hant": "手繪",
+        "zh-Hans": "手绘",
+        "ja": "手描き",
+        "ko": "손으로 그린"
+      },
+      "adult": false
+    },
+    {
+      "id": 3916,
+      "names": {
+        "en": "Old School",
+        "zh-Hant": "老式",
+        "zh-Hans": "老式",
+        "ja": "オールドスクール",
+        "ko": "올드 스쿨"
+      },
+      "adult": false
+    },
+    {
+      "id": 1643,
+      "names": {
+        "en": "Building",
+        "zh-Hant": "建造",
+        "zh-Hans": "建造",
+        "ja": "建設",
+        "ko": "건설"
+      },
+      "adult": false
+    },
+    {
+      "id": 1702,
+      "names": {
+        "en": "Crafting",
+        "zh-Hant": "工藝",
+        "zh-Hans": "制作",
+        "ja": "クラフト",
+        "ko": "크래프팅"
+      },
+      "adult": false
+    },
+    {
+      "id": 4094,
+      "names": {
+        "en": "Minimalist",
+        "zh-Hant": "極簡主義",
+        "zh-Hans": "极简主义",
+        "ja": "ミニマリスト",
+        "ko": "미니멀리스트"
+      },
+      "adult": false
+    },
+    {
+      "id": 4231,
+      "names": {
+        "en": "Action RPG",
+        "zh-Hant": "動作角色扮演",
+        "zh-Hans": "动作角色扮演",
+        "ja": "アクションRPG",
+        "ko": "액션 RPG"
+      },
+      "adult": false
+    },
+    {
+      "id": 5125,
+      "names": {
+        "en": "Procedural Generation",
+        "zh-Hant": "程序生成",
+        "zh-Hans": "程序生成",
+        "ja": "自動生成",
+        "ko": "절차적 생성"
+      },
+      "adult": false
+    },
+    {
+      "id": 4325,
+      "names": {
+        "en": "Turn-Based Combat",
+        "zh-Hant": "回合制戰鬥",
+        "zh-Hans": "回合制战斗",
+        "ja": "ターン制コンバット",
+        "ko": "턴제 전투"
+      },
+      "adult": false
+    },
+    {
+      "id": 1663,
+      "names": {
+        "en": "FPS",
+        "zh-Hant": "第一人稱射擊",
+        "zh-Hans": "第一人称射击",
+        "ja": "FPS",
+        "ko": "1인칭 슈팅"
+      },
+      "adult": false
+    },
+    {
+      "id": 4604,
+      "names": {
+        "en": "Dark Fantasy",
+        "zh-Hant": "黑暗奇幻",
+        "zh-Hans": "黑暗奇幻",
+        "ja": "ダークファンタジー",
+        "ko": "다크 판타지"
+      },
+      "adult": false
+    },
+    {
+      "id": 1741,
+      "names": {
+        "en": "Turn-Based Strategy",
+        "zh-Hant": "回合制策略",
+        "zh-Hans": "回合战略",
+        "ja": "ターン制ストラテジー",
+        "ko": "턴제 전략"
+      },
+      "adult": false
+    },
+    {
+      "id": 9204,
+      "names": {
+        "en": "Immersive Sim",
+        "zh-Hant": "沉浸模擬",
+        "zh-Hans": "沉浸式模拟",
+        "ja": "没入シミュレーション",
+        "ko": "몰입형 시뮬레이션"
+      },
+      "adult": false
+    },
+    {
+      "id": 4295,
+      "names": {
+        "en": "Futuristic",
+        "zh-Hant": "未來",
+        "zh-Hans": "未来",
+        "ja": "未来的",
+        "ko": "미래적"
+      },
+      "adult": false
+    },
+    {
+      "id": 42804,
+      "names": {
+        "en": "Action Roguelike",
+        "zh-Hant": "動作類 Rogue",
+        "zh-Hans": "动作类 Rogue",
+        "ja": "ローグライクアクション",
+        "ko": "액션 로그라이크"
+      },
+      "adult": false
+    },
+    {
+      "id": 5608,
+      "names": {
+        "en": "Emotional",
+        "zh-Hant": "感性",
+        "zh-Hans": "情感",
+        "ja": "感動的",
+        "ko": "감성적"
+      },
+      "adult": false
+    },
+    {
+      "id": 1698,
+      "names": {
+        "en": "Point & Click",
+        "zh-Hant": "點擊冒險",
+        "zh-Hans": "指向点击",
+        "ja": "ポイント＆クリック",
+        "ko": "포인트 앤드 클릭"
+      },
+      "adult": false
+    },
+    {
+      "id": 4026,
+      "names": {
+        "en": "Difficult",
+        "zh-Hant": "低容錯",
+        "zh-Hans": "低容错",
+        "ja": "高難易度",
+        "ko": "초고난도"
+      },
+      "adult": false
+    },
+    {
+      "id": 1755,
+      "names": {
+        "en": "Space",
+        "zh-Hant": "太空",
+        "zh-Hans": "太空",
+        "ja": "宇宙",
+        "ko": "우주"
+      },
+      "adult": false
+    },
+    {
+      "id": 4562,
+      "names": {
+        "en": "Cartoon",
+        "zh-Hant": "卡通",
+        "zh-Hans": "卡通",
+        "ja": "カートゥーン",
+        "ko": "만화"
+      },
+      "adult": false
+    },
+    {
+      "id": 30358,
+      "names": {
+        "en": "Nature",
+        "zh-Hant": "自然",
+        "zh-Hans": "自然",
+        "ja": "自然",
+        "ko": "자연"
+      },
+      "adult": false
+    },
+    {
+      "id": 560542,
+      "names": {
+        "en": "Incremental",
+        "zh-Hant": "遞增",
+        "zh-Hans": "增量",
+        "ja": "インクリメンタル",
+        "ko": "인크리멘탈"
+      },
+      "adult": false
+    },
+    {
+      "id": 6129,
+      "names": {
+        "en": "Logic",
+        "zh-Hant": "邏輯",
+        "zh-Hans": "逻辑",
+        "ja": "論理",
+        "ko": "논리"
+      },
+      "adult": false
+    },
+    {
+      "id": 14139,
+      "names": {
+        "en": "Turn-Based Tactics",
+        "zh-Hant": "回合制戰術",
+        "zh-Hans": "回合制战术",
+        "ja": "ターン制戦略",
+        "ko": "턴제 전술"
+      },
+      "adult": false
+    },
+    {
+      "id": 11014,
+      "names": {
+        "en": "Interactive Fiction",
+        "zh-Hant": "互動小說",
+        "zh-Hans": "互动小说",
+        "ja": "インタラクティブフィクション",
+        "ko": "쌍방향 소설"
+      },
+      "adult": false
+    },
+    {
+      "id": 4486,
+      "names": {
+        "en": "Choose Your Own Adventure",
+        "zh-Hant": "自選冒險體驗",
+        "zh-Hans": "自选历险体验",
+        "ja": "選択方式アドベンチャー",
+        "ko": "자신이 선택하는 모험"
+      },
+      "adult": false
+    },
+    {
+      "id": 4947,
+      "names": {
+        "en": "Romance",
+        "zh-Hant": "愛情",
+        "zh-Hans": "爱情",
+        "ja": "ロマンス",
+        "ko": "로맨스"
+      },
+      "adult": false
+    },
+    {
+      "id": 7332,
+      "names": {
+        "en": "Base Building",
+        "zh-Hant": "基地建設",
+        "zh-Hans": "基地建设",
+        "ja": "基地建設",
+        "ko": "기지 건설"
+      },
+      "adult": false
+    },
+    {
+      "id": 5395,
+      "names": {
+        "en": "3D Platformer",
+        "zh-Hant": "3D 平台",
+        "zh-Hans": "3D 平台",
+        "ja": "3Dプラットフォーム",
+        "ko": "3D 플랫폼"
+      },
+      "adult": false
+    },
+    {
+      "id": 7368,
+      "names": {
+        "en": "Local Multiplayer",
+        "zh-Hant": "單機多人",
+        "zh-Hans": "本地多人",
+        "ja": "ローカルマルチプレイヤー",
+        "ko": "로컬 멀티플레이어"
+      },
+      "adult": false
+    },
+    {
+      "id": 3978,
+      "names": {
+        "en": "Survival Horror",
+        "zh-Hant": "生存恐怖",
+        "zh-Hans": "生存恐怖",
+        "ja": "サバイバルホラー",
+        "ko": "생존 공포"
+      },
+      "adult": false
+    },
+    {
+      "id": 6691,
+      "names": {
+        "en": "1990's",
+        "zh-Hant": "90 年代",
+        "zh-Hans": "90 年代",
+        "ja": "1990年代",
+        "ko": "1990년대"
+      },
+      "adult": false
+    },
+    {
+      "id": 4695,
+      "names": {
+        "en": "Economy",
+        "zh-Hant": "經濟",
+        "zh-Hans": "经济",
+        "ja": "経済",
+        "ko": "경제"
+      },
+      "adult": false
+    },
+    {
+      "id": 1710,
+      "names": {
+        "en": "Surreal",
+        "zh-Hant": "超現實",
+        "zh-Hans": "超现实",
+        "ja": "超現実的",
+        "ko": "초현실"
+      },
+      "adult": false
+    },
+    {
+      "id": 9130,
+      "names": {
+        "en": "Hentai",
+        "zh-Hant": "Hentai",
+        "zh-Hans": "动漫色情",
+        "ja": "変態",
+        "ko": "헨타이"
+      },
+      "adult": true
+    },
+    {
+      "id": 1646,
+      "names": {
+        "en": "Hack and Slash",
+        "zh-Hant": "砍殺",
+        "zh-Hans": "砍杀",
+        "ja": "ハックアンドスラッシュ",
+        "ko": "핵 앤 슬래시"
+      },
+      "adult": false
+    },
+    {
+      "id": 97376,
+      "names": {
+        "en": "Cozy",
+        "zh-Hant": "愜意",
+        "zh-Hans": "温馨惬意",
+        "ja": "心地よい",
+        "ko": "아늑함"
+      },
+      "adult": false
+    },
+    {
+      "id": 5154,
+      "names": {
+        "en": "Score Attack",
+        "zh-Hant": "競分",
+        "zh-Hans": "竞分",
+        "ja": "スコアアタック",
+        "ko": "스코어 어택"
+      },
+      "adult": false
+    },
+    {
+      "id": 3854,
+      "names": {
+        "en": "Lore-Rich",
+        "zh-Hant": "故事架構豐富",
+        "zh-Hans": "故事架构丰富 ",
+        "ja": "伝承豊か",
+        "ko": "깊은 세계관"
+      },
+      "adult": false
+    },
+    {
+      "id": 6276,
+      "names": {
+        "en": "Inventory Management",
+        "zh-Hant": "庫存管理",
+        "zh-Hans": "库存管理",
+        "ja": "インベントリ管理",
+        "ko": "인벤토리 관리"
+      },
+      "adult": false
+    },
+    {
+      "id": 4885,
+      "names": {
+        "en": "Bullet Hell",
+        "zh-Hant": "彈幕",
+        "zh-Hans": "弹幕射击",
+        "ja": "弾幕",
+        "ko": "탄막 지옥"
+      },
+      "adult": false
+    },
+    {
+      "id": 1720,
+      "names": {
+        "en": "Dungeon Crawler",
+        "zh-Hant": "迷宮探索",
+        "zh-Hans": "迷宫探索",
+        "ja": "ダンジョンクロウル",
+        "ko": "던전 크롤러"
+      },
+      "adult": false
+    },
+    {
+      "id": 615955,
+      "names": {
+        "en": "Idler",
+        "zh-Hant": "放置",
+        "zh-Hans": "挂机游戏",
+        "ja": "放置",
+        "ko": "아이들러"
+      },
+      "adult": false
+    },
+    {
+      "id": 87,
+      "names": {
+        "en": "Utilities",
+        "zh-Hant": "工具",
+        "zh-Hans": "实用工具",
+        "ja": "ユーティリティ",
+        "ko": "유틸리티"
+      },
+      "adult": false
+    },
+    {
+      "id": 9551,
+      "names": {
+        "en": "Dating Sim",
+        "zh-Hant": "戀愛模擬",
+        "zh-Hans": "恋爱模拟",
+        "ja": "恋愛シミュレーション",
+        "ko": "연애 시뮬레이션"
+      },
+      "adult": false
+    },
+    {
+      "id": 3835,
+      "names": {
+        "en": "Post-apocalyptic",
+        "zh-Hant": "末日之後",
+        "zh-Hans": "后末日",
+        "ja": "ポストアポカリプス",
+        "ko": "포스트아포칼립스"
+      },
+      "adult": false
+    },
+    {
+      "id": 10235,
+      "names": {
+        "en": "Life Sim",
+        "zh-Hant": "生活模擬",
+        "zh-Hans": "生活模拟",
+        "ja": "人生シミュレーション",
+        "ko": "생활 시뮬레이션"
+      },
+      "adult": false
+    },
+    {
+      "id": 3798,
+      "names": {
+        "en": "Side Scroller",
+        "zh-Hant": "橫向捲軸",
+        "zh-Hans": "横向滚屏",
+        "ja": "横スクロール",
+        "ko": "횡스크롤"
+      },
+      "adult": false
+    },
+    {
+      "id": 1738,
+      "names": {
+        "en": "Hidden Object",
+        "zh-Hant": "隱藏物件",
+        "zh-Hans": "隐藏物体",
+        "ja": "探し物",
+        "ko": "숨은 그림 및 물체"
+      },
+      "adult": false
+    },
+    {
+      "id": 1666,
+      "names": {
+        "en": "Card Game",
+        "zh-Hant": "卡牌遊戲",
+        "zh-Hans": "卡牌游戏",
+        "ja": "カードゲーム",
+        "ko": "카드 게임"
+      },
+      "adult": false
+    },
+    {
+      "id": 42152,
+      "names": {
+        "en": "Dialogue Heavy",
+        "zh-Hant": "對話導向",
+        "zh-Hans": "对话丰富",
+        "ja": "会話重視",
+        "ko": "대화"
+      },
+      "adult": false
+    },
+    {
+      "id": 5537,
+      "names": {
+        "en": "Puzzle Platformer",
+        "zh-Hant": "平台解謎",
+        "zh-Hans": "平台解谜",
+        "ja": "パズルプラットフォーム",
+        "ko": "퍼즐 플랫폼"
+      },
+      "adult": false
+    },
+    {
+      "id": 17305,
+      "names": {
+        "en": "Strategy RPG",
+        "zh-Hant": "策略角色扮演",
+        "zh-Hans": "策略角色扮演",
+        "ja": "ストラテジーRPG",
+        "ko": "전략 RPG"
+      },
+      "adult": false
+    },
+    {
+      "id": 5900,
+      "names": {
+        "en": "Walking Simulator",
+        "zh-Hant": "步行模擬",
+        "zh-Hans": "步行模拟",
+        "ja": "ウォーキングシミュレーター",
+        "ko": "걷기 시뮬레이션"
+      },
+      "adult": false
+    },
+    {
+      "id": 1678,
+      "names": {
+        "en": "War",
+        "zh-Hant": "戰爭",
+        "zh-Hans": "战争",
+        "ja": "戦争",
+        "ko": "전쟁"
+      },
+      "adult": false
+    },
+    {
+      "id": 4145,
+      "names": {
+        "en": "Cinematic",
+        "zh-Hant": "電影感",
+        "zh-Hans": "电影式",
+        "ja": "映画的",
+        "ko": "시네마틱"
+      },
+      "adult": false
+    },
+    {
+      "id": 31275,
+      "names": {
+        "en": "Text-Based",
+        "zh-Hant": "純文字",
+        "zh-Hans": "基于文字",
+        "ja": "テキストベース",
+        "ko": "텍스트 기반"
+      },
+      "adult": false
+    },
+    {
+      "id": 21978,
+      "names": {
+        "en": "VR",
+        "zh-Hant": "虛擬實境",
+        "zh-Hans": "虚拟现实",
+        "ja": "VR",
+        "ko": "VR"
+      },
+      "adult": false
+    },
+    {
+      "id": 5186,
+      "names": {
+        "en": "Psychological",
+        "zh-Hant": "心理",
+        "zh-Hans": "心理",
+        "ja": "心理的",
+        "ko": "심리적"
+      },
+      "adult": false
+    },
+    {
+      "id": 1036,
+      "names": {
+        "en": "Education",
+        "zh-Hant": "教育學習",
+        "zh-Hans": "教育",
+        "ja": "教育",
+        "ko": "교육"
+      },
+      "adult": false
+    },
+    {
+      "id": 7926,
+      "names": {
+        "en": "Artificial Intelligence",
+        "zh-Hant": "人工智慧",
+        "zh-Hans": "人工智能",
+        "ja": "人工知能",
+        "ko": "인공 지능"
+      },
+      "adult": false
+    },
+    {
+      "id": 17389,
+      "names": {
+        "en": "Tabletop",
+        "zh-Hant": "桌上遊戲",
+        "zh-Hans": "桌上游戏",
+        "ja": "テーブルトップ",
+        "ko": "테이블탑"
+      },
+      "adult": false
+    },
+    {
+      "id": 3841,
+      "names": {
+        "en": "Local Co-Op",
+        "zh-Hant": "單機合作",
+        "zh-Hans": "本地合作",
+        "ja": "ローカル協力プレイ",
+        "ko": "로컬 협동"
+      },
+      "adult": false
+    },
+    {
+      "id": 44868,
+      "names": {
+        "en": "LGBTQ+",
+        "zh-Hant": "LGBTQ+",
+        "zh-Hans": "LGBTQ+",
+        "ja": "LGBTQ+",
+        "ko": "LGBTQ+"
+      },
+      "adult": false
+    },
+    {
+      "id": 8369,
+      "names": {
+        "en": "Investigation",
+        "zh-Hant": "調查",
+        "zh-Hans": "调查",
+        "ja": "調査",
+        "ko": "수사"
+      },
+      "adult": false
+    },
+    {
+      "id": 1687,
+      "names": {
+        "en": "Stealth",
+        "zh-Hant": "潛行",
+        "zh-Hans": "潜行",
+        "ja": "ステルス",
+        "ko": "잠입"
+      },
+      "adult": false
+    },
+    {
+      "id": 10808,
+      "names": {
+        "en": "Supernatural",
+        "zh-Hant": "靈異",
+        "zh-Hans": "灵异",
+        "ja": "超自然",
+        "ko": "초자연"
+      },
+      "adult": false
+    },
+    {
+      "id": 4255,
+      "names": {
+        "en": "Shoot 'Em Up",
+        "zh-Hant": "清版射擊",
+        "zh-Hans": "清版射击",
+        "ja": "一騎当千方式シューティング",
+        "ko": "슛뎀업"
+      },
+      "adult": false
+    },
+    {
+      "id": 32322,
+      "names": {
+        "en": "Deckbuilding",
+        "zh-Hant": "牌組製作",
+        "zh-Hans": "牌组构建",
+        "ja": "デッキ構築",
+        "ko": "덱빌딩"
+      },
+      "adult": false
+    },
+    {
+      "id": 1659,
+      "names": {
+        "en": "Zombies",
+        "zh-Hant": "喪屍",
+        "zh-Hans": "僵尸",
+        "ja": "ゾンビ",
+        "ko": "좀비"
+      },
+      "adult": false
+    },
+    {
+      "id": 4975,
+      "names": {
+        "en": "2.5D",
+        "zh-Hant": "假 3D",
+        "zh-Hans": "2.5D",
+        "ja": "2.5D",
+        "ko": "2.5D"
+      },
+      "adult": false
+    },
+    {
+      "id": 4711,
+      "names": {
+        "en": "Replay Value",
+        "zh-Hant": "值得重玩",
+        "zh-Hans": "重玩价值",
+        "ja": "リプレイ性",
+        "ko": "리플레이 가치"
+      },
+      "adult": false
+    },
+    {
+      "id": 5851,
+      "names": {
+        "en": "Isometric",
+        "zh-Hant": "等角視角",
+        "zh-Hans": "等角视角",
+        "ja": "アイソメトリック",
+        "ko": "아이소메트릭"
+      },
+      "adult": false
+    },
+    {
+      "id": 3987,
+      "names": {
+        "en": "Historical",
+        "zh-Hant": "歷史",
+        "zh-Hans": "历史",
+        "ja": "歴史",
+        "ko": "역사"
+      },
+      "adult": false
+    },
+    {
+      "id": 4064,
+      "names": {
+        "en": "Thriller",
+        "zh-Hant": "驚悚",
+        "zh-Hans": "惊悚",
+        "ja": "スリラー",
+        "ko": "스릴러"
+      },
+      "adult": false
+    },
+    {
+      "id": 5923,
+      "names": {
+        "en": "Dark Humor",
+        "zh-Hant": "黑色幽默",
+        "zh-Hans": "黑色幽默",
+        "ja": "毒のあるユーモア",
+        "ko": "블랙 유머"
+      },
+      "adult": false
+    },
+    {
+      "id": 4236,
+      "names": {
+        "en": "Loot",
+        "zh-Hant": "打寶",
+        "zh-Hans": "刷宝",
+        "ja": "宝探し",
+        "ko": "약탈"
+      },
+      "adult": false
+    },
+    {
+      "id": 16689,
+      "names": {
+        "en": "Time Management",
+        "zh-Hant": "時間管理",
+        "zh-Hans": "时间管理",
+        "ja": "時間管理",
+        "ko": "시간 관리"
+      },
+      "adult": false
+    },
+    {
+      "id": 4434,
+      "names": {
+        "en": "JRPG",
+        "zh-Hant": "日系角色扮演",
+        "zh-Hans": "日系角色扮演",
+        "ja": "JRPG",
+        "ko": "JRPG"
+      },
+      "adult": false
+    },
+    {
+      "id": 12057,
+      "names": {
+        "en": "Tutorial",
+        "zh-Hant": "教學",
+        "zh-Hans": "教程",
+        "ja": "チュートリアル",
+        "ko": "튜토리얼"
+      },
+      "adult": false
+    },
+    {
+      "id": 7743,
+      "names": {
+        "en": "1980s",
+        "zh-Hant": "80 年代",
+        "zh-Hans": "80 年代",
+        "ja": "1980年代",
+        "ko": "1980년대"
+      },
+      "adult": false
+    },
+    {
+      "id": 1756,
+      "names": {
+        "en": "Great Soundtrack",
+        "zh-Hant": "好評原聲帶",
+        "zh-Hans": "好评原声音轨",
+        "ja": "良質サントラ",
+        "ko": "웅장한 사운드트랙"
+      },
+      "adult": false
+    },
+    {
+      "id": 6869,
+      "names": {
+        "en": "Nonlinear",
+        "zh-Hant": "非線性",
+        "zh-Hans": "非线性",
+        "ja": "ノンリニア",
+        "ko": "비선형"
+      },
+      "adult": false
+    },
+    {
+      "id": 10695,
+      "names": {
+        "en": "Party-Based RPG",
+        "zh-Hant": "團隊角色扮演",
+        "zh-Hans": "团队角色扮演",
+        "ja": "パーティー制RPG",
+        "ko": "파티 기반 RPG"
+      },
+      "adult": false
+    },
+    {
+      "id": 5711,
+      "names": {
+        "en": "Team-Based",
+        "zh-Hant": "團隊導向",
+        "zh-Hans": "团队导向",
+        "ja": "チーム制",
+        "ko": "팀 기반"
+      },
+      "adult": false
+    },
+    {
+      "id": 5652,
+      "names": {
+        "en": "Collectathon",
+        "zh-Hant": "收集型平台",
+        "zh-Hans": "收集马拉松",
+        "ja": "収集ゲーム",
+        "ko": "컬렉터톤"
+      },
+      "adult": false
+    },
+    {
+      "id": 4637,
+      "names": {
+        "en": "Top-Down Shooter",
+        "zh-Hant": "俯視視角射擊",
+        "zh-Hans": "俯视射击",
+        "ja": "見下ろし型シューティング",
+        "ko": "탑다운 슈팅"
+      },
+      "adult": false
+    },
+    {
+      "id": 4168,
+      "names": {
+        "en": "Military",
+        "zh-Hant": "軍事",
+        "zh-Hans": "军事",
+        "ja": "ミリタリー",
+        "ko": "군사"
+      },
+      "adult": false
+    },
+    {
+      "id": 84,
+      "names": {
+        "en": "Design & Illustration",
+        "zh-Hant": "設計及繪圖",
+        "zh-Hans": "设计与插画",
+        "ja": "デザイン＆イラストレーション",
+        "ko": "디자인 및 일러스트레이션"
+      },
+      "adult": false
+    },
+    {
+      "id": 9541,
+      "names": {
+        "en": "Demons",
+        "zh-Hant": "惡魔",
+        "zh-Hans": "恶魔",
+        "ja": "悪魔",
+        "ko": "악령"
+      },
+      "adult": false
+    },
+    {
+      "id": 255534,
+      "names": {
+        "en": "Automation",
+        "zh-Hant": "自動化",
+        "zh-Hans": "自动化",
+        "ja": "自動化",
+        "ko": "자동화"
+      },
+      "adult": false
+    },
+    {
+      "id": 5752,
+      "names": {
+        "en": "Robots",
+        "zh-Hant": "機器人",
+        "zh-Hans": "机器人",
+        "ja": "ロボット",
+        "ko": "로봇"
+      },
+      "adult": false
+    },
+    {
+      "id": 1673,
+      "names": {
+        "en": "Aliens",
+        "zh-Hant": "外星人",
+        "zh-Hans": "外星人",
+        "ja": "エイリアン",
+        "ko": "외계인"
+      },
+      "adult": false
+    },
+    {
+      "id": 3814,
+      "names": {
+        "en": "Third-Person Shooter",
+        "zh-Hant": "第三人稱射擊",
+        "zh-Hans": "第三人称射击",
+        "ja": "サードパーソンシューティング",
+        "ko": "3인칭 슈팅"
+      },
+      "adult": false
+    },
+    {
+      "id": 1645,
+      "names": {
+        "en": "Tower Defense",
+        "zh-Hant": "塔防",
+        "zh-Hans": "塔防",
+        "ja": "タワーディフェンス",
+        "ko": "타워 디펜스"
+      },
+      "adult": false
+    },
+    {
+      "id": 1677,
+      "names": {
+        "en": "Turn-Based",
+        "zh-Hant": "回合制",
+        "zh-Hans": "回合制",
+        "ja": "ターン制",
+        "ko": "턴제"
+      },
+      "adult": false
+    },
+    {
+      "id": 5613,
+      "names": {
+        "en": "Detective",
+        "zh-Hant": "推理",
+        "zh-Hans": "推理",
+        "ja": "探偵",
+        "ko": "추리"
+      },
+      "adult": false
+    },
+    {
+      "id": 4115,
+      "names": {
+        "en": "Cyberpunk",
+        "zh-Hant": "電馭叛客",
+        "zh-Hans": "赛博朋克",
+        "ja": "サイバーパンク",
+        "ko": "사이버펑크"
+      },
+      "adult": false
+    },
+    {
+      "id": 3813,
+      "names": {
+        "en": "Real Time Tactics",
+        "zh-Hant": "即時戰術",
+        "zh-Hans": "即时战术",
+        "ja": "リアルタイム戦略",
+        "ko": "실시간 전술"
+      },
+      "adult": false
+    },
+    {
+      "id": 1759,
+      "names": {
+        "en": "Perma Death",
+        "zh-Hant": "永久死亡",
+        "zh-Hans": "永久死亡",
+        "ja": "パーマデス",
+        "ko": "퍼마 데스"
+      },
+      "adult": false
+    },
+    {
+      "id": 21725,
+      "names": {
+        "en": "Tactical RPG",
+        "zh-Hant": "戰術角色扮演",
+        "zh-Hans": "战术角色扮演",
+        "ja": "戦略RPG",
+        "ko": "전술 RPG"
+      },
+      "adult": false
+    },
+    {
+      "id": 5673,
+      "names": {
+        "en": "Modern",
+        "zh-Hant": "現代",
+        "zh-Hans": "现代",
+        "ja": "現代",
+        "ko": "현대"
+      },
+      "adult": false
+    },
+    {
+      "id": 5030,
+      "names": {
+        "en": "Dystopian ",
+        "zh-Hant": "反烏托邦",
+        "zh-Hans": "反乌托邦",
+        "ja": "ディストピア",
+        "ko": "반이상향"
+      },
+      "adult": false
+    },
+    {
+      "id": 791774,
+      "names": {
+        "en": "Card Battler",
+        "zh-Hant": "卡牌對戰",
+        "zh-Hans": "卡牌战斗",
+        "ja": "カードバトル",
+        "ko": "카드 배틀"
+      },
+      "adult": false
+    },
+    {
+      "id": 4400,
+      "names": {
+        "en": "Abstract",
+        "zh-Hant": "抽象",
+        "zh-Hans": "抽象",
+        "ja": "抽象",
+        "ko": "추상적"
+      },
+      "adult": false
+    },
+    {
+      "id": 1644,
+      "names": {
+        "en": "Driving",
+        "zh-Hant": "駕駛",
+        "zh-Hans": "驾驶",
+        "ja": "ドライブ",
+        "ko": "운전"
+      },
+      "adult": false
+    },
+    {
+      "id": 1770,
+      "names": {
+        "en": "Board Game",
+        "zh-Hant": "棋盤遊戲",
+        "zh-Hans": "棋盘游戏",
+        "ja": "ボードゲーム",
+        "ko": "보드게임"
+      },
+      "adult": false
+    },
+    {
+      "id": 1676,
+      "names": {
+        "en": "RTS",
+        "zh-Hant": "即時策略",
+        "zh-Hans": "即时战略",
+        "ja": "RTS",
+        "ko": "실시간 전략"
+      },
+      "adult": false
+    },
+    {
+      "id": 3877,
+      "names": {
+        "en": "Precision Platformer",
+        "zh-Hant": "精確平台",
+        "zh-Hans": "精确平台",
+        "ja": "精密プラットフォーム",
+        "ko": "정밀 플랫폼"
+      },
+      "adult": false
+    },
+    {
+      "id": 5547,
+      "names": {
+        "en": "Arena Shooter",
+        "zh-Hant": "競技場射擊",
+        "zh-Hans": "竞技场射击",
+        "ja": "アリーナシューティング",
+        "ko": "아레나 슈팅"
+      },
+      "adult": false
+    },
+    {
+      "id": 8013,
+      "names": {
+        "en": "Software",
+        "zh-Hant": "軟體",
+        "zh-Hans": "软件",
+        "ja": "ソフトウェア",
+        "ko": "소프트웨어"
+      },
+      "adult": false
+    },
+    {
+      "id": 4845,
+      "names": {
+        "en": "Capitalism",
+        "zh-Hant": "資本主義",
+        "zh-Hans": "资本主义",
+        "ja": "資本主義",
+        "ko": "자본주의"
+      },
+      "adult": false
+    },
+    {
+      "id": 4328,
+      "names": {
+        "en": "City Builder",
+        "zh-Hant": "城市營造",
+        "zh-Hans": "城市营造",
+        "ja": "街づくり",
+        "ko": "도시 건설"
+      },
+      "adult": false
+    },
+    {
+      "id": 29482,
+      "names": {
+        "en": "Souls-like",
+        "zh-Hant": "類魂",
+        "zh-Hans": "类魂系列",
+        "ja": "ソウルライク",
+        "ko": "소울라이크"
+      },
+      "adult": false
+    },
+    {
+      "id": 1751,
+      "names": {
+        "en": "Comic Book",
+        "zh-Hant": "漫畫",
+        "zh-Hans": "漫画",
+        "ja": "コミック",
+        "ko": "만화책"
+      },
+      "adult": false
+    },
+    {
+      "id": 7178,
+      "names": {
+        "en": "Party Game",
+        "zh-Hant": "派對遊戲",
+        "zh-Hans": "社交聚会游戏",
+        "ja": "パーティーゲーム",
+        "ko": "파티 게임"
+      },
+      "adult": false
+    },
+    {
+      "id": 4474,
+      "names": {
+        "en": "CRPG",
+        "zh-Hant": "電腦角色扮演",
+        "zh-Hans": "电脑角色扮演",
+        "ja": "コンピューターRPG",
+        "ko": "CRPG"
+      },
+      "adult": false
+    },
+    {
+      "id": 17894,
+      "names": {
+        "en": "Cats",
+        "zh-Hant": "貓",
+        "zh-Hans": "猫",
+        "ja": "猫",
+        "ko": "고양이"
+      },
+      "adult": false
+    },
+    {
+      "id": 1714,
+      "names": {
+        "en": "Psychedelic",
+        "zh-Hant": "迷幻",
+        "zh-Hans": "迷幻",
+        "ja": "サイケ",
+        "ko": "사이키델릭"
+      },
+      "adult": false
+    },
+    {
+      "id": 5363,
+      "names": {
+        "en": "Destruction",
+        "zh-Hant": "毀滅",
+        "zh-Hans": "破坏",
+        "ja": "破壊",
+        "ko": "파괴"
+      },
+      "adult": false
+    },
+    {
+      "id": 16094,
+      "names": {
+        "en": "Mythology",
+        "zh-Hant": "神話",
+        "zh-Hans": "神话",
+        "ja": "神話",
+        "ko": "신화"
+      },
+      "adult": false
+    },
+    {
+      "id": 4508,
+      "names": {
+        "en": "Co-op Campaign",
+        "zh-Hant": "合作戰役",
+        "zh-Hans": "合作战役",
+        "ja": "協力プレイキャンペーン",
+        "ko": "협동 캠페인"
+      },
+      "adult": false
+    },
+    {
+      "id": 4840,
+      "names": {
+        "en": "4 Player Local",
+        "zh-Hant": "四人單機",
+        "zh-Hans": "4 人本地",
+        "ja": "ローカル4プレイヤー",
+        "ko": "4인 로컬 플레이"
+      },
+      "adult": false
+    },
+    {
+      "id": 7569,
+      "names": {
+        "en": "Grid-Based Movement",
+        "zh-Hant": "網格導向動作",
+        "zh-Hans": "网格导向动作",
+        "ja": "グリッド移動",
+        "ko": "그리드 기반 움직임"
+      },
+      "adult": false
+    },
+    {
+      "id": 4684,
+      "names": {
+        "en": "Wargame",
+        "zh-Hant": "戰爭遊戲",
+        "zh-Hans": "战争游戏",
+        "ja": "戦争ゲーム",
+        "ko": "전쟁 게임"
+      },
+      "adult": false
+    },
+    {
+      "id": 1734,
+      "names": {
+        "en": "Fast-Paced",
+        "zh-Hant": "快節奏",
+        "zh-Hans": "快节奏",
+        "ja": "ペースの速い",
+        "ko": "빠른 진행"
+      },
+      "adult": false
+    },
+    {
+      "id": 4155,
+      "names": {
+        "en": "Class-Based",
+        "zh-Hant": "職業導向",
+        "zh-Hans": "职业导向",
+        "ja": "クラス制",
+        "ko": "클래스 기반"
+      },
+      "adult": false
+    },
+    {
+      "id": 916648,
+      "names": {
+        "en": "Creature Collector",
+        "zh-Hant": "生物收集",
+        "zh-Hans": "生物收集",
+        "ja": "クリーチャーコレクター",
+        "ko": "생명체 수집"
+      },
+      "adult": false
+    },
+    {
+      "id": 6378,
+      "names": {
+        "en": "Crime",
+        "zh-Hant": "犯罪",
+        "zh-Hans": "犯罪",
+        "ja": "犯罪",
+        "ko": "범죄"
+      },
+      "adult": false
+    },
+    {
+      "id": 8122,
+      "names": {
+        "en": "Level Editor",
+        "zh-Hant": "關卡編輯",
+        "zh-Hans": "关卡编辑",
+        "ja": "レベルエディター",
+        "ko": "레벨 에디터"
+      },
+      "adult": false
+    },
+    {
+      "id": 1084988,
+      "names": {
+        "en": "Auto Battler",
+        "zh-Hant": "自動對戰",
+        "zh-Hans": "自走棋",
+        "ja": "オートバトル",
+        "ko": "오토 배틀러"
+      },
+      "adult": false
+    },
+    {
+      "id": 4598,
+      "names": {
+        "en": "Alternate History",
+        "zh-Hant": "架空歷史",
+        "zh-Hans": "架空历史",
+        "ja": "歴史改変",
+        "ko": "대체 역사"
+      },
+      "adult": false
+    },
+    {
+      "id": 10397,
+      "names": {
+        "en": "Memes",
+        "zh-Hant": "網路梗",
+        "zh-Hans": "网络梗",
+        "ja": "ミーム",
+        "ko": "밈"
+      },
+      "adult": false
+    },
+    {
+      "id": 552282,
+      "names": {
+        "en": "Wholesome",
+        "zh-Hant": "溫馨",
+        "zh-Hans": "治愈系",
+        "ja": "健全",
+        "ko": "건전함"
+      },
+      "adult": false
+    },
+    {
+      "id": 4234,
+      "names": {
+        "en": "Short",
+        "zh-Hant": "短片",
+        "zh-Hans": "短篇",
+        "ja": "短時間",
+        "ko": "단편"
+      },
+      "adult": false
+    },
+    {
+      "id": 4202,
+      "names": {
+        "en": "Trading",
+        "zh-Hant": "貿易",
+        "zh-Hans": "贸易",
+        "ja": "トレード",
+        "ko": "거래"
+      },
+      "adult": false
+    },
+    {
+      "id": 1669,
+      "names": {
+        "en": "Moddable",
+        "zh-Hant": "可製作模組",
+        "zh-Hans": "可模组化",
+        "ja": "MOD導入可能",
+        "ko": "모드 가능"
+      },
+      "adult": false
+    },
+    {
+      "id": 4046,
+      "names": {
+        "en": "Dragons",
+        "zh-Hant": "龍",
+        "zh-Hans": "龙",
+        "ja": "ドラゴン",
+        "ko": "용"
+      },
+      "adult": false
+    },
+    {
+      "id": 4036,
+      "names": {
+        "en": "Parkour",
+        "zh-Hant": "跑酷",
+        "zh-Hans": "跑酷",
+        "ja": "パルクール",
+        "ko": "파쿠르"
+      },
+      "adult": false
+    },
+    {
+      "id": 15045,
+      "names": {
+        "en": "Flight",
+        "zh-Hant": "飛行",
+        "zh-Hans": "飞行",
+        "ja": "フライト",
+        "ko": "제트"
+      },
+      "adult": false
+    },
+    {
+      "id": 1628,
+      "names": {
+        "en": "Metroidvania",
+        "zh-Hant": "類銀河戰士惡魔城",
+        "zh-Hans": "类银河战士恶魔城",
+        "ja": "メトロイドヴァニア",
+        "ko": "메트로배니아"
+      },
+      "adult": false
+    },
+    {
+      "id": 19995,
+      "names": {
+        "en": "Dark Comedy",
+        "zh-Hant": "黑色喜劇",
+        "zh-Hans": "黑色喜剧",
+        "ja": "ダークコメディ",
+        "ko": "블랙 코미디"
+      },
+      "adult": false
+    },
+    {
+      "id": 7702,
+      "names": {
+        "en": "Narrative",
+        "zh-Hant": "敘事",
+        "zh-Hans": "叙事",
+        "ja": "ナラティブ",
+        "ko": "내러티브"
+      },
+      "adult": false
+    },
+    {
+      "id": 4158,
+      "names": {
+        "en": "Beat 'em up",
+        "zh-Hant": "帶狀捲軸動作",
+        "zh-Hans": "清版动作",
+        "ja": "ベルトスクロールアクション",
+        "ko": "비뎀업"
+      },
+      "adult": false
+    },
+    {
+      "id": 13906,
+      "names": {
+        "en": "Game Development",
+        "zh-Hant": "遊戲開發",
+        "zh-Hans": "游戏开发",
+        "ja": "ゲーム開発",
+        "ko": "게임 개발"
+      },
+      "adult": false
+    },
+    {
+      "id": 1621,
+      "names": {
+        "en": "Music",
+        "zh-Hant": "音樂",
+        "zh-Hans": "音乐",
+        "ja": "音ゲー",
+        "ko": "음악"
+      },
+      "adult": false
+    },
+    {
+      "id": 3920,
+      "names": {
+        "en": "Cooking",
+        "zh-Hant": "烹飪",
+        "zh-Hans": "烹饪",
+        "ja": "料理",
+        "ko": "요리"
+      },
+      "adult": false
+    },
+    {
+      "id": 15277,
+      "names": {
+        "en": "Philosophical",
+        "zh-Hant": "哲理",
+        "zh-Hans": "哲理",
+        "ja": "哲学的",
+        "ko": "철학적"
+      },
+      "adult": false
+    },
+    {
+      "id": 35079,
+      "names": {
+        "en": "Job Simulator",
+        "zh-Hant": "工作模擬",
+        "zh-Hans": "工作模拟",
+        "ja": "職業シミュレーション",
+        "ko": "직업 시뮬레이션"
+      },
+      "adult": false
+    },
+    {
+      "id": 87918,
+      "names": {
+        "en": "Farming Sim",
+        "zh-Hant": "農場模擬",
+        "zh-Hans": "农场模拟",
+        "ja": "農場シミュレーション",
+        "ko": "농장 시뮬레이션"
+      },
+      "adult": false
+    },
+    {
+      "id": 8666,
+      "names": {
+        "en": "Runner",
+        "zh-Hant": "奔跑",
+        "zh-Hans": "奔跑",
+        "ja": "ラン＆ジャンプ",
+        "ko": "러너"
+      },
+      "adult": false
+    },
+    {
+      "id": 3878,
+      "names": {
+        "en": "Competitive",
+        "zh-Hant": "競技",
+        "zh-Hans": "竞技",
+        "ja": "対戦",
+        "ko": "경쟁"
+      },
+      "adult": false
+    },
+    {
+      "id": 5765,
+      "names": {
+        "en": "Gun Customization",
+        "zh-Hant": "槍械改造",
+        "zh-Hans": "枪械改装",
+        "ja": "カスタムガン",
+        "ko": "총 커스터마이즈"
+      },
+      "adult": false
+    },
+    {
+      "id": 4736,
+      "names": {
+        "en": "2D Fighter",
+        "zh-Hant": "2D 格鬥",
+        "zh-Hans": "2D 格斗",
+        "ja": "2D格闘",
+        "ko": "2D 격투"
+      },
+      "adult": false
+    },
+    {
+      "id": 872,
+      "names": {
+        "en": "Animation & Modeling",
+        "zh-Hant": "動畫和模型製作",
+        "zh-Hans": "动画制作和建模",
+        "ja": "アニメーション＆モデリング",
+        "ko": "애니메이션 및 모델링"
+      },
+      "adult": false
+    },
+    {
+      "id": 11104,
+      "names": {
+        "en": "Vehicular Combat",
+        "zh-Hant": "載具對戰",
+        "zh-Hans": "车辆作战",
+        "ja": "乗り物コンバット",
+        "ko": "차량 전투"
+      },
+      "adult": false
+    },
+    {
+      "id": 1752,
+      "names": {
+        "en": "Rhythm",
+        "zh-Hant": "節奏",
+        "zh-Hans": "节奏",
+        "ja": "リズム",
+        "ko": "리듬"
+      },
+      "adult": false
+    },
+    {
+      "id": 4608,
+      "names": {
+        "en": "Swordplay",
+        "zh-Hant": "劍術",
+        "zh-Hans": "剑术",
+        "ja": "剣術",
+        "ko": "칼싸움"
+      },
+      "adult": false
+    },
+    {
+      "id": 1100687,
+      "names": {
+        "en": "Automobile Sim",
+        "zh-Hant": "汽機車模擬",
+        "zh-Hans": "汽车模拟",
+        "ja": "乗り物シミュレーション",
+        "ko": "자동차 시뮬레이션"
+      },
+      "adult": false
+    },
+    {
+      "id": 7948,
+      "names": {
+        "en": "Soundtrack",
+        "zh-Hant": "原聲帶",
+        "zh-Hans": "原声音轨",
+        "ja": "サウンドトラック",
+        "ko": "사운드트랙"
+      },
+      "adult": false
+    },
+    {
+      "id": 1091588,
+      "names": {
+        "en": "Roguelike Deckbuilder",
+        "zh-Hant": "類 Rogue 牌組製作",
+        "zh-Hans": "牌组构建式类 Rogue",
+        "ja": "ローグライクデッキ構築",
+        "ko": "로그라이크 덱빌딩"
+      },
+      "adult": false
+    },
+    {
+      "id": 220585,
+      "names": {
+        "en": "Colony Sim",
+        "zh-Hant": "殖民模擬",
+        "zh-Hans": "殖民模拟",
+        "ja": "コロニーシミュレーション",
+        "ko": "개척 시뮬레이션"
+      },
+      "adult": false
+    },
+    {
+      "id": 5981,
+      "names": {
+        "en": "Mining",
+        "zh-Hant": "採礦",
+        "zh-Hans": "采矿",
+        "ja": "採掘",
+        "ko": "마이닝"
+      },
+      "adult": false
+    },
+    {
+      "id": 5794,
+      "names": {
+        "en": "Science",
+        "zh-Hant": "科學",
+        "zh-Hans": "科学",
+        "ja": "科学",
+        "ko": "과학"
+      },
+      "adult": false
+    },
+    {
+      "id": 6506,
+      "names": {
+        "en": "3D Fighter",
+        "zh-Hant": "3D 格鬥",
+        "zh-Hans": "3D 格斗",
+        "ja": "3D格闘",
+        "ko": "3D 격투"
+      },
+      "adult": false
+    },
+    {
+      "id": 5372,
+      "names": {
+        "en": "Conspiracy",
+        "zh-Hant": "陰謀",
+        "zh-Hans": "阴谋",
+        "ja": "陰謀",
+        "ko": "음모"
+      },
+      "adult": false
+    },
+    {
+      "id": 7432,
+      "names": {
+        "en": "Lovecraftian",
+        "zh-Hant": "洛夫克拉夫特式",
+        "zh-Hans": "洛夫克拉夫特式",
+        "ja": "ラヴクラフト",
+        "ko": "러브크래프트"
+      },
+      "adult": false
+    },
+    {
+      "id": 6052,
+      "names": {
+        "en": "Noir",
+        "zh-Hant": "黑色",
+        "zh-Hans": "黑色",
+        "ja": "ノアール",
+        "ko": "누아르"
+      },
+      "adult": false
+    },
+    {
+      "id": 4758,
+      "names": {
+        "en": "Twin Stick Shooter",
+        "zh-Hant": "雙搖桿射擊",
+        "zh-Hans": "双摇杆射击",
+        "ja": "ツインスティックシューティング",
+        "ko": "트윈 스틱 슈팅"
+      },
+      "adult": false
+    },
+    {
+      "id": 1651,
+      "names": {
+        "en": "Satire",
+        "zh-Hant": "諷刺",
+        "zh-Hans": "讽刺",
+        "ja": "風刺",
+        "ko": "풍자"
+      },
+      "adult": false
+    },
+    {
+      "id": 91114,
+      "names": {
+        "en": "Shop Keeper",
+        "zh-Hant": "商店經營",
+        "zh-Hans": "商店管理",
+        "ja": "ショップキーパー",
+        "ko": "가게 운영"
+      },
+      "adult": false
+    },
+    {
+      "id": 1743,
+      "names": {
+        "en": "Fighting",
+        "zh-Hant": "格鬥",
+        "zh-Hans": "格斗",
+        "ja": "格闘",
+        "ko": "격투"
+      },
+      "adult": false
+    },
+    {
+      "id": 4559,
+      "names": {
+        "en": "Quick-Time Events",
+        "zh-Hant": "快速反應事件",
+        "zh-Hans": "快速反应事件",
+        "ja": "クイックタイムイベント",
+        "ko": "퀵타임 이벤트"
+      },
+      "adult": false
+    },
+    {
+      "id": 3952,
+      "names": {
+        "en": "Gothic",
+        "zh-Hant": "哥德",
+        "zh-Hans": "哥特",
+        "ja": "ゴシック",
+        "ko": "고딕"
+      },
+      "adult": false
+    },
+    {
+      "id": 9626,
+      "names": {
+        "en": "Animals",
+        "zh-Hant": "動物",
+        "zh-Hans": "动物",
+        "ja": "動物",
+        "ko": "동물"
+      },
+      "adult": false
+    },
+    {
+      "id": 24003,
+      "names": {
+        "en": "Word Game",
+        "zh-Hant": "文字遊戲",
+        "zh-Hans": "文字游戏",
+        "ja": "言葉遊び",
+        "ko": "낱말 게임"
+      },
+      "adult": false
+    },
+    {
+      "id": 5055,
+      "names": {
+        "en": "eSports",
+        "zh-Hant": "電競",
+        "zh-Hans": "电竞",
+        "ja": "eスポーツ",
+        "ko": "e스포츠"
+      },
+      "adult": false
+    },
+    {
+      "id": 21006,
+      "names": {
+        "en": "Underground",
+        "zh-Hant": "地底",
+        "zh-Hans": "地下",
+        "ja": "地下",
+        "ko": "지하"
+      },
+      "adult": false
+    },
+    {
+      "id": 1754,
+      "names": {
+        "en": "MMORPG",
+        "zh-Hant": "MMORPG",
+        "zh-Hans": "大型多人在线角色扮演",
+        "ja": "MMORPG",
+        "ko": "MMORPG"
+      },
+      "adult": false
+    },
+    {
+      "id": 16598,
+      "names": {
+        "en": "Space Sim",
+        "zh-Hant": "太空模擬",
+        "zh-Hans": "太空模拟",
+        "ja": "宇宙シミュレーション",
+        "ko": "우주 시뮬레이션"
+      },
+      "adult": false
+    },
+    {
+      "id": 15564,
+      "names": {
+        "en": "Fishing",
+        "zh-Hant": "釣魚",
+        "zh-Hans": "钓鱼",
+        "ja": "釣り",
+        "ko": "낚시"
+      },
+      "adult": false
+    },
+    {
+      "id": 4878,
+      "names": {
+        "en": "Parody ",
+        "zh-Hant": "諧仿",
+        "zh-Hans": "谐仿",
+        "ja": "パロディ",
+        "ko": "패러디"
+      },
+      "adult": false
+    },
+    {
+      "id": 4364,
+      "names": {
+        "en": "Grand Strategy",
+        "zh-Hant": "大戰略",
+        "zh-Hans": "大战略",
+        "ja": "大戦略",
+        "ko": "대전략"
+      },
+      "adult": false
+    },
+    {
+      "id": 9592,
+      "names": {
+        "en": "Dynamic Narration",
+        "zh-Hant": "動態旁白",
+        "zh-Hans": "动态旁白",
+        "ja": "ダイナミックなナレーション",
+        "ko": "다이내믹 내레이션"
+      },
+      "adult": false
+    },
+    {
+      "id": 3934,
+      "names": {
+        "en": "Immersive",
+        "zh-Hant": "沉浸",
+        "zh-Hans": "沉浸式",
+        "ja": "没入型",
+        "ko": "몰입형"
+      },
+      "adult": false
+    },
+    {
+      "id": 10816,
+      "names": {
+        "en": "Split Screen",
+        "zh-Hant": "分割畫面",
+        "zh-Hans": "分屏",
+        "ja": "画面分割",
+        "ko": "분할 화면"
+      },
+      "adult": false
+    },
+    {
+      "id": 22602,
+      "names": {
+        "en": "Agriculture",
+        "zh-Hant": "農業",
+        "zh-Hans": "农业",
+        "ja": "農業",
+        "ko": "농업"
+      },
+      "adult": false
+    },
+    {
+      "id": 723991,
+      "names": {
+        "en": "Bullet Heaven",
+        "zh-Hant": "逆彈幕",
+        "zh-Hans": "逆弹幕射击",
+        "ja": "弾幕天国",
+        "ko": "탄막 천국"
+      },
+      "adult": false
+    },
+    {
+      "id": 353880,
+      "names": {
+        "en": "Looter Shooter",
+        "zh-Hant": "刷寶射擊",
+        "zh-Hans": "刷宝射击游戏",
+        "ja": "ルーターシューター",
+        "ko": "약탈 슈팅"
+      },
+      "adult": false
+    },
+    {
+      "id": 16250,
+      "names": {
+        "en": "Gambling",
+        "zh-Hant": "賭博",
+        "zh-Hans": "赌博",
+        "ja": "ギャンブル",
+        "ko": "도박"
+      },
+      "adult": false
+    },
+    {
+      "id": 13782,
+      "names": {
+        "en": "Experimental",
+        "zh-Hant": "試驗性",
+        "zh-Hans": "试验性",
+        "ja": "実験的",
+        "ko": "실험적"
+      },
+      "adult": false
+    },
+    {
+      "id": 5796,
+      "names": {
+        "en": "Bullet Time",
+        "zh-Hant": "子彈時間",
+        "zh-Hans": "子弹时间",
+        "ja": "バレットタイム",
+        "ko": "블렛타임"
+      },
+      "adult": false
+    },
+    {
+      "id": 198631,
+      "names": {
+        "en": "Mystery Dungeon",
+        "zh-Hant": "不可思議迷宮",
+        "zh-Hans": "不可思议迷宫",
+        "ja": "不思議なダンジョン",
+        "ko": "미스터리 던전"
+      },
+      "adult": false
+    },
+    {
+      "id": 6625,
+      "names": {
+        "en": "Time Manipulation",
+        "zh-Hant": "時空操控",
+        "zh-Hans": "时空操控",
+        "ja": "時間操作",
+        "ko": "시간 조작"
+      },
+      "adult": false
+    },
+    {
+      "id": 4835,
+      "names": {
+        "en": "6DOF",
+        "zh-Hant": "六自由度",
+        "zh-Hans": "六自由度",
+        "ja": "6DOF",
+        "ko": "6DOF"
+      },
+      "adult": false
+    },
+    {
+      "id": 1732,
+      "names": {
+        "en": "Voxel",
+        "zh-Hant": "立體像素",
+        "zh-Hans": "体素",
+        "ja": "ボクセル",
+        "ko": "복셀"
+      },
+      "adult": false
+    },
+    {
+      "id": 176981,
+      "names": {
+        "en": "Battle Royale",
+        "zh-Hant": "大逃殺",
+        "zh-Hans": "大逃杀",
+        "ja": "バトルロイヤル",
+        "ko": "배틀 로얄"
+      },
+      "adult": false
+    },
+    {
+      "id": 6915,
+      "names": {
+        "en": "Martial Arts",
+        "zh-Hant": "武術",
+        "zh-Hans": "武术",
+        "ja": "武術",
+        "ko": "무술"
+      },
+      "adult": false
+    },
+    {
+      "id": 4150,
+      "names": {
+        "en": "World War II",
+        "zh-Hant": "二戰",
+        "zh-Hans": "二战",
+        "ja": "第二次世界大戦",
+        "ko": "제2차 세계 대전"
+      },
+      "adult": false
+    },
+    {
+      "id": 784,
+      "names": {
+        "en": "Video Production",
+        "zh-Hant": "影像製作",
+        "zh-Hans": "视频制作",
+        "ja": "動画制作",
+        "ko": "동영상 제작"
+      },
+      "adult": false
+    },
+    {
+      "id": 17770,
+      "names": {
+        "en": "Asynchronous Multiplayer",
+        "zh-Hant": "異步多人",
+        "zh-Hans": "异步多人",
+        "ja": "非同期マルチプレイヤー",
+        "ko": "비동기 멀티플레이어"
+      },
+      "adult": false
+    },
+    {
+      "id": 1693,
+      "names": {
+        "en": "Classic",
+        "zh-Hant": "經典",
+        "zh-Hans": "经典",
+        "ja": "クラシック",
+        "ko": "클래식"
+      },
+      "adult": false
+    },
+    {
+      "id": 4821,
+      "names": {
+        "en": "Mechs",
+        "zh-Hant": "機甲",
+        "zh-Hans": "机甲",
+        "ja": "メカ",
+        "ko": "매크"
+      },
+      "adult": false
+    },
+    {
+      "id": 1027,
+      "names": {
+        "en": "Audio Production",
+        "zh-Hant": "音訊製作",
+        "zh-Hans": "音频制作",
+        "ja": "オーディオ制作",
+        "ko": "오디오 제작"
+      },
+      "adult": false
+    },
+    {
+      "id": 1637,
+      "names": {
+        "en": "Dogs",
+        "zh-Hant": "狗",
+        "zh-Hans": "狗",
+        "ja": "犬",
+        "ko": "개"
+      },
+      "adult": false
+    },
+    {
+      "id": 10383,
+      "names": {
+        "en": "Transportation",
+        "zh-Hant": "運輸",
+        "zh-Hans": "交通运输",
+        "ja": "輸送",
+        "ko": "교통 수단"
+      },
+      "adult": false
+    },
+    {
+      "id": 1723,
+      "names": {
+        "en": "Action RTS",
+        "zh-Hant": "動作即時策略",
+        "zh-Hans": "动作即时战略",
+        "ja": "アクションRTS",
+        "ko": "액션 RTS"
+      },
+      "adult": false
+    },
+    {
+      "id": 4777,
+      "names": {
+        "en": "Spectacle fighter",
+        "zh-Hant": "華麗格鬥",
+        "zh-Hans": "华丽格斗",
+        "ja": "派手なアクション",
+        "ko": "스펙터클 파이터"
+      },
+      "adult": false
+    },
+    {
+      "id": 4102,
+      "names": {
+        "en": "Combat Racing",
+        "zh-Hant": "對戰競速",
+        "zh-Hans": "战斗竞速",
+        "ja": "コンバットレース",
+        "ko": "전투 레이싱"
+      },
+      "adult": false
+    },
+    {
+      "id": 1100689,
+      "names": {
+        "en": "Open World Survival Craft",
+        "zh-Hant": "開放世界生存工藝",
+        "zh-Hans": "开放世界生存制作",
+        "ja": "オープンワールドサバイバルクラフト",
+        "ko": "오픈 월드 생존 제작"
+      },
+      "adult": false
+    },
+    {
+      "id": 1665,
+      "names": {
+        "en": "Match 3",
+        "zh-Hant": "三消",
+        "zh-Hans": "三消",
+        "ja": "マッチ3",
+        "ko": "매치 3"
+      },
+      "adult": false
+    },
+    {
+      "id": 5411,
+      "names": {
+        "en": "Beautiful",
+        "zh-Hant": "唯美",
+        "zh-Hans": "唯美",
+        "ja": "美しい",
+        "ko": "아름다운"
+      },
+      "adult": false
+    },
+    {
+      "id": 9157,
+      "names": {
+        "en": "Underwater",
+        "zh-Hant": "水底",
+        "zh-Hans": "水底",
+        "ja": "水中",
+        "ko": "수중"
+      },
+      "adult": false
+    },
+    {
+      "id": 10679,
+      "names": {
+        "en": "Time Travel",
+        "zh-Hant": "時光旅行",
+        "zh-Hans": "时空旅行",
+        "ja": "タイムトラベル",
+        "ko": "시간 여행"
+      },
+      "adult": false
+    },
+    {
+      "id": 7108,
+      "names": {
+        "en": "Party",
+        "zh-Hant": "派對",
+        "zh-Hans": "社交聚会",
+        "ja": "パーティー",
+        "ko": "파티"
+      },
+      "adult": false
+    },
+    {
+      "id": 1717,
+      "names": {
+        "en": "Hex Grid",
+        "zh-Hant": "六角格棋盤",
+        "zh-Hans": "六角格棋盘",
+        "ja": "ヘクス",
+        "ko": "육각형 그리드"
+      },
+      "adult": false
+    },
+    {
+      "id": 620519,
+      "names": {
+        "en": "Hero Shooter",
+        "zh-Hant": "英雄射擊",
+        "zh-Hans": "英雄射击",
+        "ja": "ヒーローシューター",
+        "ko": "히어로 슈팅"
+      },
+      "adult": false
+    },
+    {
+      "id": 12686,
+      "names": {
+        "en": "Vampires",
+        "zh-Hant": "吸血鬼",
+        "zh-Hans": "吸血鬼",
+        "ja": "吸血鬼",
+        "ko": "뱀파이어"
+      },
+      "adult": false
+    },
+    {
+      "id": 9271,
+      "names": {
+        "en": "Trading Card Game",
+        "zh-Hant": "交換卡牌",
+        "zh-Hans": "集换式卡牌游戏",
+        "ja": "トレーディングカードゲーム",
+        "ko": "트레이딩 카드 게임"
+      },
+      "adult": false
+    },
+    {
+      "id": 5300,
+      "names": {
+        "en": "God Game",
+        "zh-Hant": "創世神",
+        "zh-Hans": "上帝模拟",
+        "ja": "ゴッドゲーム",
+        "ko": "신 게임"
+      },
+      "adult": false
+    },
+    {
+      "id": 18594,
+      "names": {
+        "en": "FMV",
+        "zh-Hant": "全動態影像",
+        "zh-Hans": "全动态影像",
+        "ja": "フルモーションビデオ",
+        "ko": "FMV"
+      },
+      "adult": false
+    },
+    {
+      "id": 1681,
+      "names": {
+        "en": "Pirates",
+        "zh-Hant": "海盜",
+        "zh-Hans": "海盗",
+        "ja": "海賊",
+        "ko": "해적"
+      },
+      "adult": false
+    },
+    {
+      "id": 26921,
+      "names": {
+        "en": "Political Sim",
+        "zh-Hant": "政治模擬",
+        "zh-Hans": "政治模拟",
+        "ja": "政治シミュレーション",
+        "ko": "정치 시뮬레이션"
+      },
+      "adult": false
+    },
+    {
+      "id": 1777,
+      "names": {
+        "en": "Steampunk",
+        "zh-Hant": "蒸汽龐克",
+        "zh-Hans": "蒸汽朋克",
+        "ja": "スチームパンク",
+        "ko": "스팀펑크"
+      },
+      "adult": false
+    },
+    {
+      "id": 1023537,
+      "names": {
+        "en": "Boomer Shooter",
+        "zh-Hant": "老式射擊",
+        "zh-Hans": "复古射击",
+        "ja": "ブーマーシューター",
+        "ko": "부머 슈팅"
+      },
+      "adult": false
+    },
+    {
+      "id": 1688,
+      "names": {
+        "en": "Ninja",
+        "zh-Hant": "忍者",
+        "zh-Hans": "忍者",
+        "ja": "忍者",
+        "ko": "닌자"
+      },
+      "adult": false
+    },
+    {
+      "id": 5502,
+      "names": {
+        "en": "Hacking",
+        "zh-Hant": "駭客",
+        "zh-Hans": "黑客",
+        "ja": "ハッキング",
+        "ko": "해킹"
+      },
+      "adult": false
+    },
+    {
+      "id": 31579,
+      "names": {
+        "en": "Otome",
+        "zh-Hant": "少女遊戲",
+        "zh-Hans": "少女游戏",
+        "ja": "乙女",
+        "ko": "오토메"
+      },
+      "adult": false
+    },
+    {
+      "id": 13070,
+      "names": {
+        "en": "Solitaire",
+        "zh-Hant": "接龍",
+        "zh-Hans": "纸牌",
+        "ja": "ソリティア",
+        "ko": "솔리테어"
+      },
+      "adult": false
+    },
+    {
+      "id": 9564,
+      "names": {
+        "en": "Hunting",
+        "zh-Hant": "狩獵",
+        "zh-Hans": "狩猎",
+        "ja": "狩猟",
+        "ko": "사냥"
+      },
+      "adult": false
+    },
+    {
+      "id": 1674,
+      "names": {
+        "en": "Typing",
+        "zh-Hant": "打字",
+        "zh-Hans": "打字",
+        "ja": "タイピング",
+        "ko": "타자"
+      },
+      "adult": false
+    },
+    {
+      "id": 180368,
+      "names": {
+        "en": "Faith",
+        "zh-Hant": "信仰",
+        "zh-Hans": "信仰",
+        "ja": "信仰",
+        "ko": "신념"
+      },
+      "adult": false
+    },
+    {
+      "id": 1616,
+      "names": {
+        "en": "Trains",
+        "zh-Hant": "火車",
+        "zh-Hans": "火车",
+        "ja": "鉄道",
+        "ko": "기차"
+      },
+      "adult": false
+    },
+    {
+      "id": 13276,
+      "names": {
+        "en": "Tanks",
+        "zh-Hant": "坦克",
+        "zh-Hans": "坦克",
+        "ja": "戦車",
+        "ko": "탱크"
+      },
+      "adult": false
+    },
+    {
+      "id": 1320952,
+      "names": {
+        "en": "Desktop Companion",
+        "zh-Hant": "桌面夥伴",
+        "zh-Hans": "桌面伴侣",
+        "ja": "デスクトップコンパニオン",
+        "ko": "데스크톱 컴패니언"
+      },
+      "adult": false
+    },
+    {
+      "id": 5432,
+      "names": {
+        "en": "Programming",
+        "zh-Hant": "程式設計",
+        "zh-Hans": "编程",
+        "ja": "プログラミング",
+        "ko": "코딩"
+      },
+      "adult": false
+    },
+    {
+      "id": 14720,
+      "names": {
+        "en": "Nostalgia",
+        "zh-Hant": "懷舊",
+        "zh-Hans": "怀旧",
+        "ja": "ノスタルジック",
+        "ko": "추억 소환"
+      },
+      "adult": false
+    },
+    {
+      "id": 8093,
+      "names": {
+        "en": "Minigames",
+        "zh-Hant": "小遊戲",
+        "zh-Hans": "小游戏",
+        "ja": "ミニゲーム",
+        "ko": "미니게임"
+      },
+      "adult": false
+    },
+    {
+      "id": 11123,
+      "names": {
+        "en": "Mouse Only",
+        "zh-Hant": "僅滑鼠",
+        "zh-Hans": "仅鼠标",
+        "ja": "マウスのみ",
+        "ko": "마우스 전용"
+      },
+      "adult": false
+    },
+    {
+      "id": 1670,
+      "names": {
+        "en": "4X",
+        "zh-Hant": "4X",
+        "zh-Hans": "4X",
+        "ja": "4X",
+        "ko": "4X"
+      },
+      "adult": false
+    },
+    {
+      "id": 5708,
+      "names": {
+        "en": "Remake",
+        "zh-Hant": "重製",
+        "zh-Hans": "重制",
+        "ja": "リメイク",
+        "ko": "리메이크"
+      },
+      "adult": false
+    },
+    {
+      "id": 6310,
+      "names": {
+        "en": "Diplomacy",
+        "zh-Hant": "外交",
+        "zh-Hans": "外交",
+        "ja": "外交",
+        "ko": "외교"
+      },
+      "adult": false
+    },
+    {
+      "id": 9803,
+      "names": {
+        "en": "Snow",
+        "zh-Hant": "雪",
+        "zh-Hans": "雪",
+        "ja": "雪",
+        "ko": "눈"
+      },
+      "adult": false
+    },
+    {
+      "id": 1730,
+      "names": {
+        "en": "Sokoban",
+        "zh-Hant": "倉庫番",
+        "zh-Hans": "推箱子",
+        "ja": "倉庫番",
+        "ko": "창고지기"
+      },
+      "adult": false
+    },
+    {
+      "id": 1239876,
+      "names": {
+        "en": "Organizing",
+        "zh-Hant": "組織整理",
+        "zh-Hans": "整理",
+        "ja": "整理整頓",
+        "ko": "정리"
+      },
+      "adult": false
+    },
+    {
+      "id": 1445,
+      "names": {
+        "en": "Software Training",
+        "zh-Hant": "訓練軟體",
+        "zh-Hans": "软件培训",
+        "ja": "ソフトウェアトレーニング",
+        "ko": "소프트웨어 교육"
+      },
+      "adult": false
+    },
+    {
+      "id": 769306,
+      "names": {
+        "en": "Escape Room",
+        "zh-Hant": "密室逃脫",
+        "zh-Hans": "密室逃脱",
+        "ja": "脱出ゲーム",
+        "ko": "방 탈출"
+      },
+      "adult": false
+    },
+    {
+      "id": 97070,
+      "names": {
+        "en": "Assassins",
+        "zh-Hant": "暗殺",
+        "zh-Hans": "刺客",
+        "ja": "暗殺",
+        "ko": "암살"
+      },
+      "adult": false
+    },
+    {
+      "id": 6910,
+      "names": {
+        "en": "Naval",
+        "zh-Hant": "海軍",
+        "zh-Hans": "海军",
+        "ja": "海軍",
+        "ko": "해군"
+      },
+      "adult": false
+    },
+    {
+      "id": 1647,
+      "names": {
+        "en": "Western",
+        "zh-Hant": "西部",
+        "zh-Hans": "西部",
+        "ja": "西部劇",
+        "ko": "웨스턴"
+      },
+      "adult": false
+    },
+    {
+      "id": 1718,
+      "names": {
+        "en": "MOBA",
+        "zh-Hant": "多人線上戰術競技",
+        "zh-Hans": "多人在线战术竞技",
+        "ja": "MOBA",
+        "ko": "MOBA"
+      },
+      "adult": false
+    },
+    {
+      "id": 1680,
+      "names": {
+        "en": "Heist",
+        "zh-Hant": "搶劫",
+        "zh-Hans": "劫掠",
+        "ja": "強盗",
+        "ko": "강도"
+      },
+      "adult": false
+    },
+    {
+      "id": 4520,
+      "names": {
+        "en": "Farming",
+        "zh-Hant": "農場管理",
+        "zh-Hans": "农场管理",
+        "ja": "農場",
+        "ko": "파밍"
+      },
+      "adult": false
+    },
+    {
+      "id": 1671,
+      "names": {
+        "en": "Superhero",
+        "zh-Hant": "超級英雄",
+        "zh-Hans": "超级英雄",
+        "ja": "スーパーヒーロー",
+        "ko": "슈퍼 히어로"
+      },
+      "adult": false
+    },
+    {
+      "id": 5160,
+      "names": {
+        "en": "Dinosaurs",
+        "zh-Hant": "恐龍",
+        "zh-Hans": "恐龙",
+        "ja": "恐竜",
+        "ko": "공룡"
+      },
+      "adult": false
+    },
+    {
+      "id": 23491,
+      "names": {
+        "en": "Cleaning",
+        "zh-Hant": "打掃",
+        "zh-Hans": "清洁",
+        "ja": "掃除",
+        "ko": "청소"
+      },
+      "adult": false
+    },
+    {
+      "id": 454187,
+      "names": {
+        "en": "Traditional Roguelike",
+        "zh-Hant": "傳統類 Rogue",
+        "zh-Hans": "传统类 Rogue",
+        "ja": "伝統的ローグライク",
+        "ko": "정통 로그라이크"
+      },
+      "adult": false
+    },
+    {
+      "id": 13577,
+      "names": {
+        "en": "Sailing",
+        "zh-Hant": "航海",
+        "zh-Hans": "航海",
+        "ja": "セーリング",
+        "ko": "항해"
+      },
+      "adult": false
+    },
+    {
+      "id": 3955,
+      "names": {
+        "en": "Character Action Game",
+        "zh-Hant": "角色動作",
+        "zh-Hans": "角色动作",
+        "ja": "キャラクターアクションゲーム",
+        "ko": "캐릭터 액션 게임"
+      },
+      "adult": false
+    },
+    {
+      "id": 1220528,
+      "names": {
+        "en": "Hobby Sim",
+        "zh-Hant": "嗜好模擬",
+        "zh-Hans": "爱好模拟",
+        "ja": "趣味シミュレーション",
+        "ko": "취미 시뮬레이션"
+      },
+      "adult": false
+    },
+    {
+      "id": 5179,
+      "names": {
+        "en": "Cold War",
+        "zh-Hant": "冷戰",
+        "zh-Hans": "冷战",
+        "ja": "冷戦",
+        "ko": "냉전"
+      },
+      "adult": false
+    },
+    {
+      "id": 4994,
+      "names": {
+        "en": "Naval Combat",
+        "zh-Hant": "海戰",
+        "zh-Hans": "海战",
+        "ja": "海軍コンバット",
+        "ko": "해상 전투"
+      },
+      "adult": false
+    },
+    {
+      "id": 809,
+      "names": {
+        "en": "Photo Editing",
+        "zh-Hant": "圖片編輯",
+        "zh-Hans": "照片编辑",
+        "ja": "写真編集",
+        "ko": "사진 편집"
+      },
+      "adult": false
+    },
+    {
+      "id": 4137,
+      "names": {
+        "en": "Transhumanism",
+        "zh-Hant": "超人類主義",
+        "zh-Hans": "超人类主义",
+        "ja": "超人間主義",
+        "ko": "트랜스휴머니즘"
+      },
+      "adult": false
+    },
+    {
+      "id": 889937,
+      "names": {
+        "en": "Decorating",
+        "zh-Hant": "裝飾",
+        "zh-Hans": "装饰",
+        "ja": "装飾",
+        "ko": "장식"
+      },
+      "adult": false
+    },
+    {
+      "id": 8253,
+      "names": {
+        "en": "Music-Based Procedural Generation",
+        "zh-Hant": "音樂動態生成",
+        "zh-Hans": "基于音乐的程序生成",
+        "ja": "音楽ベース自動生成",
+        "ko": "음악 기반 절차적 생성"
+      },
+      "adult": false
+    },
+    {
+      "id": 42089,
+      "names": {
+        "en": "Jump Scare",
+        "zh-Hant": "突發驚嚇",
+        "zh-Hans": "突发惊吓",
+        "ja": "ジャンプスケア",
+        "ko": "깜놀"
+      },
+      "adult": false
+    },
+    {
+      "id": 13382,
+      "names": {
+        "en": "Archery",
+        "zh-Hant": "射箭",
+        "zh-Hans": "射箭",
+        "ja": "アーチェリー",
+        "ko": "활쏘기"
+      },
+      "adult": false
+    },
+    {
+      "id": 4161,
+      "names": {
+        "en": "Real-Time",
+        "zh-Hant": "即時",
+        "zh-Hans": "即时",
+        "ja": "リアルタイム",
+        "ko": "실시간"
+      },
+      "adult": false
+    },
+    {
+      "id": 4291,
+      "names": {
+        "en": "Spaceships",
+        "zh-Hant": "太空船",
+        "zh-Hans": "太空飞船",
+        "ja": "宇宙船",
+        "ko": "우주선"
+      },
+      "adult": false
+    },
+    {
+      "id": 1254546,
+      "names": {
+        "en": "Football (Soccer)",
+        "zh-Hant": "足球",
+        "zh-Hans": "足球",
+        "ja": "サッカー",
+        "ko": "축구"
+      },
+      "adult": false
+    },
+    {
+      "id": 6041,
+      "names": {
+        "en": "Horses",
+        "zh-Hant": "馬匹",
+        "zh-Hans": "马匹",
+        "ja": "馬",
+        "ko": "말"
+      },
+      "adult": false
+    },
+    {
+      "id": 7107,
+      "names": {
+        "en": "Real-Time with Pause",
+        "zh-Hant": "即時含暫停",
+        "zh-Hans": "即时含暂停",
+        "ja": "ポーズありのリアルタイム",
+        "ko": "일시 정지 가능한 실시간"
+      },
+      "adult": false
+    },
+    {
+      "id": 11333,
+      "names": {
+        "en": "Villain Protagonist",
+        "zh-Hant": "惡人主角",
+        "zh-Hans": "恶人主角",
+        "ja": "悪役主人公",
+        "ko": "악당 주인공"
+      },
+      "adult": false
+    },
+    {
+      "id": 5390,
+      "names": {
+        "en": "Time Attack",
+        "zh-Hant": "時間競速",
+        "zh-Hans": "时间竞速",
+        "ja": "タイムアタック",
+        "ko": "시간 공격"
+      },
+      "adult": false
+    },
+    {
+      "id": 7556,
+      "names": {
+        "en": "Dice",
+        "zh-Hant": "骰子",
+        "zh-Hans": "骰子",
+        "ja": "サイコロ",
+        "ko": "주사위"
+      },
+      "adult": false
+    },
+    {
+      "id": 4190,
+      "names": {
+        "en": "Addictive",
+        "zh-Hant": "易上癮",
+        "zh-Hans": "欲罢不能",
+        "ja": "中毒性",
+        "ko": "중독성"
+      },
+      "adult": false
+    },
+    {
+      "id": 7622,
+      "names": {
+        "en": "Offroad",
+        "zh-Hant": "越野",
+        "zh-Hans": "越野",
+        "ja": "オフロード",
+        "ko": "오프로드"
+      },
+      "adult": false
+    },
+    {
+      "id": 17015,
+      "names": {
+        "en": "Werewolves",
+        "zh-Hant": "狼人",
+        "zh-Hans": "狼人",
+        "ja": "狼男",
+        "ko": "늑대 인간"
+      },
+      "adult": false
+    },
+    {
+      "id": 10437,
+      "names": {
+        "en": "Trivia",
+        "zh-Hant": "益智問答",
+        "zh-Hans": "益智问答",
+        "ja": "トリビア",
+        "ko": "상식 퀴즈"
+      },
+      "adult": false
+    },
+    {
+      "id": 11095,
+      "names": {
+        "en": "Boss Rush",
+        "zh-Hant": "競速魔王戰",
+        "zh-Hans": "Boss Rush",
+        "ja": "ボスラッシュ",
+        "ko": "보스 러시"
+      },
+      "adult": false
+    },
+    {
+      "id": 4242,
+      "names": {
+        "en": "Episodic",
+        "zh-Hant": "影集",
+        "zh-Hans": "剧集",
+        "ja": "エピソード",
+        "ko": "에피소드"
+      },
+      "adult": false
+    },
+    {
+      "id": 3965,
+      "names": {
+        "en": "Epic",
+        "zh-Hant": "巨作",
+        "zh-Hans": "史诗级",
+        "ja": "壮大",
+        "ko": "서사"
+      },
+      "adult": false
+    },
+    {
+      "id": 7423,
+      "names": {
+        "en": "Sniper",
+        "zh-Hant": "狙擊手",
+        "zh-Hans": "狙击手",
+        "ja": "狙撃",
+        "ko": "저격수"
+      },
+      "adult": false
+    },
+    {
+      "id": 1199779,
+      "names": {
+        "en": "Extraction Shooter",
+        "zh-Hant": "撤離射擊",
+        "zh-Hans": "撤离射击",
+        "ja": "脱出シューター",
+        "ko": "익스트랙션 슈터"
+      },
+      "adult": false
+    },
+    {
+      "id": 56690,
+      "names": {
+        "en": "On-Rails Shooter",
+        "zh-Hant": "軌道射擊",
+        "zh-Hans": "轨道射击",
+        "ja": "レールシューティング",
+        "ko": "레일 슈팅"
+      },
+      "adult": false
+    },
+    {
+      "id": 4535,
+      "names": {
+        "en": "Dwarves",
+        "zh-Hant": "矮人",
+        "zh-Hans": "矮人",
+        "ja": "ドワーフ",
+        "ko": "드워프"
+      },
+      "adult": false
+    },
+    {
+      "id": 71389,
+      "names": {
+        "en": "Spelling",
+        "zh-Hant": "拼字",
+        "zh-Hans": "拼字",
+        "ja": "スペリング",
+        "ko": "맞춤법"
+      },
+      "adult": false
+    },
+    {
+      "id": 4184,
+      "names": {
+        "en": "Chess",
+        "zh-Hant": "棋類",
+        "zh-Hans": "棋类",
+        "ja": "チェス",
+        "ko": "체스"
+      },
+      "adult": false
+    },
+    {
+      "id": 745697,
+      "names": {
+        "en": "Social Deduction",
+        "zh-Hant": "社交推理",
+        "zh-Hans": "社交推理",
+        "ja": "ソーシャルディダクション",
+        "ko": "소셜 디덕션"
+      },
+      "adult": false
+    },
+    {
+      "id": 1100686,
+      "names": {
+        "en": "Outbreak Sim",
+        "zh-Hant": "傳染病模擬",
+        "zh-Hans": "疫病爆发模拟",
+        "ja": "アウトブレイクシミュレーション",
+        "ko": "아웃브레이크 시뮬레이션"
+      },
+      "adult": false
+    },
+    {
+      "id": 5230,
+      "names": {
+        "en": "Sequel",
+        "zh-Hant": "續作",
+        "zh-Hans": "续作",
+        "ja": "続編",
+        "ko": "속편"
+      },
+      "adult": false
+    },
+    {
+      "id": 6702,
+      "names": {
+        "en": "Mars",
+        "zh-Hant": "火星",
+        "zh-Hans": "火星",
+        "ja": "火星",
+        "ko": "화성"
+      },
+      "adult": false
+    },
+    {
+      "id": 5382,
+      "names": {
+        "en": "World War I",
+        "zh-Hant": "一戰",
+        "zh-Hans": "一战",
+        "ja": "第一次世界大戦",
+        "ko": "제1차 세계 대전"
+      },
+      "adult": false
+    },
+    {
+      "id": 12190,
+      "names": {
+        "en": "Boxing",
+        "zh-Hant": "拳擊",
+        "zh-Hans": "拳击",
+        "ja": "ボクシング",
+        "ko": "복싱"
+      },
+      "adult": false
+    },
+    {
+      "id": 7038,
+      "names": {
+        "en": "Golf",
+        "zh-Hant": "高爾夫球",
+        "zh-Hans": "高尔夫",
+        "ja": "ゴルフ",
+        "ko": "골프"
+      },
+      "adult": false
+    },
+    {
+      "id": 1100688,
+      "names": {
+        "en": "Medical Sim",
+        "zh-Hant": "醫療模擬",
+        "zh-Hans": "医疗模拟",
+        "ja": "医療シミュレーション",
+        "ko": "의학 시뮬레이션"
+      },
+      "adult": false
+    },
+    {
+      "id": 19780,
+      "names": {
+        "en": "Submarine",
+        "zh-Hant": "潛水艇",
+        "zh-Hans": "潜水艇",
+        "ja": "潜水艦",
+        "ko": "잠수함"
+      },
+      "adult": false
+    },
+    {
+      "id": 1746,
+      "names": {
+        "en": "Basketball",
+        "zh-Hant": "籃球",
+        "zh-Hans": "篮球",
+        "ja": "バスケットボール",
+        "ko": "농구"
+      },
+      "adult": false
+    },
+    {
+      "id": 6054,
+      "names": {
+        "en": "Elves",
+        "zh-Hant": "精靈",
+        "zh-Hans": "精灵",
+        "ja": "エルフ",
+        "ko": "엘프"
+      },
+      "adult": false
+    },
+    {
+      "id": 6621,
+      "names": {
+        "en": "Pinball",
+        "zh-Hant": "彈珠檯",
+        "zh-Hans": "弹球",
+        "ja": "ピンボール",
+        "ko": "핀볼"
+      },
+      "adult": false
+    },
+    {
+      "id": 25085,
+      "names": {
+        "en": "Touch-Friendly",
+        "zh-Hant": "觸控",
+        "zh-Hans": "触控",
+        "ja": "タッチフレンドリー",
+        "ko": "터치 친화적"
+      },
+      "adult": false
+    },
+    {
+      "id": 198913,
+      "names": {
+        "en": "Motorbike",
+        "zh-Hant": "摩托車",
+        "zh-Hans": "摩托车",
+        "ja": "オートバイ",
+        "ko": "오토바이"
+      },
+      "adult": false
+    },
+    {
+      "id": 5348,
+      "names": {
+        "en": "Mod",
+        "zh-Hant": "模組",
+        "zh-Hans": "模组",
+        "ja": "MOD",
+        "ko": "모드"
+      },
+      "adult": false
+    },
+    {
+      "id": 760247,
+      "names": {
+        "en": "Xianxia",
+        "zh-Hant": "仙俠",
+        "zh-Hans": "仙侠",
+        "ja": "仙侠",
+        "ko": "선협"
+      },
+      "adult": false
+    },
+    {
+      "id": 6948,
+      "names": {
+        "en": "Rome",
+        "zh-Hant": "羅馬",
+        "zh-Hans": "罗马",
+        "ja": "ローマ",
+        "ko": "로마"
+      },
+      "adult": false
+    },
+    {
+      "id": 150626,
+      "names": {
+        "en": "Gaming",
+        "zh-Hant": "遊戲",
+        "zh-Hans": "游戏相关",
+        "ja": "ゲーミング",
+        "ko": "게이밍"
+      },
+      "adult": false
+    },
+    {
+      "id": 52406,
+      "names": {
+        "en": "Cult",
+        "zh-Hant": "邪教",
+        "zh-Hans": "邪教",
+        "ja": "カルト",
+        "ko": "컬트"
+      },
+      "adult": false
+    },
+    {
+      "id": 61357,
+      "names": {
+        "en": "Electronic Music",
+        "zh-Hant": "電子樂",
+        "zh-Hans": "电子音乐",
+        "ja": "電子音楽",
+        "ko": "전자 음악"
+      },
+      "adult": false
+    },
+    {
+      "id": 5727,
+      "names": {
+        "en": "Baseball",
+        "zh-Hant": "棒球",
+        "zh-Hans": "棒球",
+        "ja": "野球",
+        "ko": "야구"
+      },
+      "adult": false
+    },
+    {
+      "id": 25959,
+      "names": {
+        "en": "Wuxia",
+        "zh-Hant": "武俠",
+        "zh-Hans": "武侠",
+        "ja": "武侠",
+        "ko": "무협"
+      },
+      "adult": false
+    },
+    {
+      "id": 123332,
+      "names": {
+        "en": "Bikes",
+        "zh-Hant": "機車 / 腳踏車",
+        "zh-Hans": "自行车",
+        "ja": "バイク",
+        "ko": "바이크"
+      },
+      "adult": false
+    },
+    {
+      "id": 776177,
+      "names": {
+        "en": "360 Video",
+        "zh-Hant": "360 全景影片",
+        "zh-Hans": "360 全景视频",
+        "ja": "360°動画",
+        "ko": "360 동영상"
+      },
+      "adult": false
+    },
+    {
+      "id": 6835,
+      "names": {
+        "en": "Poker",
+        "zh-Hant": "撲克牌",
+        "zh-Hans": "扑克",
+        "ja": "ポーカー",
+        "ko": "포커"
+      },
+      "adult": false
+    },
+    {
+      "id": 6214,
+      "names": {
+        "en": "Birds",
+        "zh-Hant": "鳥",
+        "zh-Hans": "鸟",
+        "ja": "鳥",
+        "ko": "새"
+      },
+      "adult": false
+    },
+    {
+      "id": 11634,
+      "names": {
+        "en": "Vikings",
+        "zh-Hant": "維京",
+        "zh-Hans": "维京人",
+        "ja": "バイキング",
+        "ko": "바이킹"
+      },
+      "adult": false
+    },
+    {
+      "id": 37376,
+      "names": {
+        "en": "Falling Blocks",
+        "zh-Hant": "方塊掉落",
+        "zh-Hans": "下落方块",
+        "ja": "落ち物",
+        "ko": "블록 낙하"
+      },
+      "adult": false
+    },
+    {
+      "id": 47827,
+      "names": {
+        "en": "Wrestling",
+        "zh-Hant": "摔角",
+        "zh-Hans": "摔角",
+        "ja": "レスリング",
+        "ko": "레슬링"
+      },
+      "adult": false
+    },
+    {
+      "id": 1776,
+      "names": {
+        "en": "Espionage",
+        "zh-Hant": "間諜",
+        "zh-Hans": "谍战",
+        "ja": "諜報",
+        "ko": "첩보 활동"
+      },
+      "adult": false
+    },
+    {
+      "id": 1753,
+      "names": {
+        "en": "Skateboarding",
+        "zh-Hant": "滑板",
+        "zh-Hans": "滑板",
+        "ja": "スケボー",
+        "ko": "스케이트보딩"
+      },
+      "adult": false
+    },
+    {
+      "id": 856791,
+      "names": {
+        "en": "Asymmetric VR",
+        "zh-Hant": "非對稱 VR",
+        "zh-Hans": "非对称 VR",
+        "ja": "非対称VR",
+        "ko": "비대칭 VR"
+      },
+      "adult": false
+    },
+    {
+      "id": 4852,
+      "names": {
+        "en": "Billiards",
+        "zh-Hant": "斯諾克",
+        "zh-Hans": "斯诺克",
+        "ja": "ビリヤード",
+        "ko": "스누커"
+      },
+      "adult": false
+    },
+    {
+      "id": 22955,
+      "names": {
+        "en": "Mini Golf",
+        "zh-Hant": "迷你高爾夫",
+        "zh-Hans": "迷你高尔夫",
+        "ja": "ミニゴルフ",
+        "ko": "미니 골프"
+      },
+      "adult": false
+    },
+    {
+      "id": 15954,
+      "names": {
+        "en": "Silent Protagonist",
+        "zh-Hant": "無聲主角",
+        "zh-Hans": "无声主角",
+        "ja": "寡黙な主人公",
+        "ko": "말 없는 주인공"
+      },
+      "adult": false
+    },
+    {
+      "id": 189941,
+      "names": {
+        "en": "Instrumental Music",
+        "zh-Hant": "純樂器",
+        "zh-Hans": "器乐",
+        "ja": "インストゥルメンタル",
+        "ko": "인스트루멘탈 음악"
+      },
+      "adult": false
+    },
+    {
+      "id": 1254552,
+      "names": {
+        "en": "Football (American)",
+        "zh-Hant": "美式足球",
+        "zh-Hans": "美式橄榄球",
+        "ja": "フットボール",
+        "ko": "미식축구"
+      },
+      "adult": false
+    },
+    {
+      "id": 96359,
+      "names": {
+        "en": "Skating",
+        "zh-Hant": "溜冰",
+        "zh-Hans": "滑行",
+        "ja": "スケート",
+        "ko": "스케이팅"
+      },
+      "adult": false
+    },
+    {
+      "id": 10617,
+      "names": {
+        "en": "Samurai",
+        "zh-Hant": "日本武士",
+        "zh-Hans": "武士",
+        "ja": "侍",
+        "ko": "사무라이"
+      },
+      "adult": false
+    },
+    {
+      "id": 337964,
+      "names": {
+        "en": "Rock Music",
+        "zh-Hant": "搖滾樂",
+        "zh-Hans": "摇滚乐",
+        "ja": "ロック音楽",
+        "ko": "락 음악"
+      },
+      "adult": false
+    },
+    {
+      "id": 19568,
+      "names": {
+        "en": "Cycling",
+        "zh-Hant": "單車",
+        "zh-Hans": "骑车",
+        "ja": "サイクリング",
+        "ko": "사이클링"
+      },
+      "adult": false
+    },
+    {
+      "id": 507423,
+      "names": {
+        "en": "Foxes",
+        "zh-Hant": "狐狸",
+        "zh-Hans": "狐狸",
+        "ja": "キツネ",
+        "ko": "여우"
+      },
+      "adult": false
+    },
+    {
+      "id": 33572,
+      "names": {
+        "en": "Mahjong",
+        "zh-Hant": "麻將",
+        "zh-Hans": "麻将",
+        "ja": "麻雀",
+        "ko": "마작"
+      },
+      "adult": false
+    },
+    {
+      "id": 21635,
+      "names": {
+        "en": "Language Learning",
+        "zh-Hant": "語言學習",
+        "zh-Hans": "语言学习",
+        "ja": "言語学習",
+        "ko": "언어 학습"
+      },
+      "adult": false
+    },
+    {
+      "id": 27758,
+      "names": {
+        "en": "Voice Control",
+        "zh-Hant": "聲控",
+        "zh-Hans": "声控",
+        "ja": "音声制御",
+        "ko": "보이스 컨트롤"
+      },
+      "adult": false
+    },
+    {
+      "id": 5914,
+      "names": {
+        "en": "Tennis",
+        "zh-Hant": "網球",
+        "zh-Hans": "网球",
+        "ja": "テニス",
+        "ko": "테니스"
+      },
+      "adult": false
+    },
+    {
+      "id": 14906,
+      "names": {
+        "en": "Intentionally Awkward Controls",
+        "zh-Hant": "蓄意操控困難",
+        "zh-Hans": "蓄意操控困难",
+        "ja": "意図的に不便な操作",
+        "ko": "의도적으로 불편한 컨트롤"
+      },
+      "adult": false
+    },
+    {
+      "id": 15868,
+      "names": {
+        "en": "Motocross",
+        "zh-Hant": "越野機車賽",
+        "zh-Hans": "摩托车越野",
+        "ja": "モトクロス",
+        "ko": "모터크로스"
+      },
+      "adult": false
+    },
+    {
+      "id": 603297,
+      "names": {
+        "en": "Hardware",
+        "zh-Hant": "硬體",
+        "zh-Hans": "硬件",
+        "ja": "ハードウェア",
+        "ko": "하드웨어"
+      },
+      "adult": false
+    },
+    {
+      "id": 324176,
+      "names": {
+        "en": "Hockey",
+        "zh-Hant": "曲棍球",
+        "zh-Hans": "冰球",
+        "ja": "ホッケー",
+        "ko": "하키"
+      },
+      "adult": false
+    },
+    {
+      "id": 7328,
+      "names": {
+        "en": "Bowling",
+        "zh-Hant": "保齡球",
+        "zh-Hans": "保龄球",
+        "ja": "ボウリング",
+        "ko": "볼링"
+      },
+      "adult": false
+    },
+    {
+      "id": 7309,
+      "names": {
+        "en": "Skiing",
+        "zh-Hant": "滑雪",
+        "zh-Hans": "滑雪",
+        "ja": "スキー",
+        "ko": "스키"
+      },
+      "adult": false
+    },
+    {
+      "id": 8075,
+      "names": {
+        "en": "TrackIR",
+        "zh-Hant": "TrackIR",
+        "zh-Hans": "TrackIR",
+        "ja": "TrackIR",
+        "ko": "TrackIR"
+      },
+      "adult": false
+    },
+    {
+      "id": 117648,
+      "names": {
+        "en": "8-bit Music",
+        "zh-Hant": "8 位元音樂",
+        "zh-Hans": "8-bit 音乐",
+        "ja": "8ビット音楽",
+        "ko": "8비트 음악"
+      },
+      "adult": false
+    },
+    {
+      "id": 28444,
+      "names": {
+        "en": "Snowboarding",
+        "zh-Hant": "雪板",
+        "zh-Hans": "单板滑雪",
+        "ja": "スノーボード",
+        "ko": "스노보딩"
+      },
+      "adult": false
+    },
+    {
+      "id": 3796,
+      "names": {
+        "en": "Based On A Novel",
+        "zh-Hant": "小說改編",
+        "zh-Hans": "小说改编",
+        "ja": "小説が原作",
+        "ko": "소설 기반"
+      },
+      "adult": false
+    },
+    {
+      "id": 17337,
+      "names": {
+        "en": "Lemmings",
+        "zh-Hant": "旅鼠",
+        "zh-Hans": "旅鼠",
+        "ja": "レミングス",
+        "ko": "레밍"
+      },
+      "adult": false
+    },
+    {
+      "id": 20486,
+      "names": {
+        "en": "Wolves",
+        "zh-Hant": "狼",
+        "zh-Hans": "狼",
+        "ja": "狼",
+        "ko": "늑대"
+      },
+      "adult": false
+    },
+    {
+      "id": 129761,
+      "names": {
+        "en": "ATV",
+        "zh-Hant": "全地形載具",
+        "zh-Hans": "ATV",
+        "ja": "ATV",
+        "ko": "ATV"
+      },
+      "adult": false
+    },
+    {
+      "id": 323922,
+      "names": {
+        "en": "Musou",
+        "zh-Hant": "無雙",
+        "zh-Hans": "无双",
+        "ja": "無双",
+        "ko": "무쌍"
+      },
+      "adult": false
+    },
+    {
+      "id": 1352486,
+      "names": {
+        "en": "Capybaras",
+        "zh-Hant": "水豚",
+        "zh-Hans": "水豚",
+        "ja": "カピバラ",
+        "ko": "카피바라"
+      },
+      "adult": false
+    },
+    {
+      "id": 46348,
+      "names": {
+        "en": "Zoo",
+        "zh-Hant": "動物園",
+        "zh-Hans": "动物园",
+        "ja": "動物園",
+        "ko": "동물원"
+      },
+      "adult": false
+    },
+    {
+      "id": 252854,
+      "names": {
+        "en": "BMX",
+        "zh-Hant": "極限單車",
+        "zh-Hans": "自行车越野",
+        "ja": "BMX",
+        "ko": "BMX"
+      },
+      "adult": false
+    },
+    {
+      "id": 5407,
+      "names": {
+        "en": "Benchmark",
+        "zh-Hant": "效能測試",
+        "zh-Hans": "标杆测试",
+        "ja": "ベンチマーク",
+        "ko": "벤치마크"
+      },
+      "adult": false
+    },
+    {
+      "id": 847164,
+      "names": {
+        "en": "Volleyball",
+        "zh-Hant": "排球",
+        "zh-Hans": "排球",
+        "ja": "バレーボール",
+        "ko": "배구"
+      },
+      "adult": false
+    },
+    {
+      "id": 158638,
+      "names": {
+        "en": "Cricket",
+        "zh-Hant": "板球",
+        "zh-Hans": "板球",
+        "ja": "クリケット",
+        "ko": "크리켓"
+      },
+      "adult": false
+    },
+    {
+      "id": 49213,
+      "names": {
+        "en": "Rugby",
+        "zh-Hant": "橄欖球",
+        "zh-Hans": "英式橄榄球",
+        "ja": "ラグビー",
+        "ko": "럭비"
+      },
+      "adult": false
+    },
+    {
+      "id": 5941,
+      "names": {
+        "en": "Reboot",
+        "zh-Hant": "重啟",
+        "zh-Hans": "重启",
+        "ja": "リブート",
+        "ko": "리부트"
+      },
+      "adult": false
+    }
+  ]
+}

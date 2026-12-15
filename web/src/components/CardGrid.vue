@@ -19,6 +19,8 @@ const props = defineProps<{
   /** 跨語區的清單（作者主頁）在卡片上標語言而不是作者。 */
   showZone?: boolean;
   discovery?: boolean;
+  /** 遊戲榜：磚的標籤列改列遊戲類型、名次用中性圈（不用金銀銅，遊戲榜純展示，不暗示獎勵） */
+  gameZone?: boolean;
   emptyTitle?: string;
   emptyHint?: string;
   /** 空的時候讓看板娘出來說一句（只給站台自己的頁面，例如搜尋；作者頁不給） */
@@ -71,6 +73,7 @@ const EAGER = 6;
       :rank="rank"
       :show-zone="showZone"
       :discovery="discovery"
+      :game-zone="gameZone"
       :eager="i < EAGER"
     />
   </div>

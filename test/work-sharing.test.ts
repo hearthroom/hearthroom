@@ -4,7 +4,7 @@ import {beforeEach,afterEach,it,expect,vi} from 'vitest';
 import worker from '../src/index';
 import {getCard,upsertCard} from '../src/cards';
 import * as cards from '../src/cards';
-import {identitiesFor,makeMember,makeReviewer,resetDb,restoreUpstream,role,ratingBody} from './helpers';
+import {gamesGate,identitiesFor,makeMember,makeReviewer,resetDb,restoreUpstream,role,ratingBody} from './helpers';
 import {reconcileWorkAccess} from '../src/work-reconcile';
 import {hostGateway} from '../src/hosting';
 import {opsMetrics} from '../src/ops-metrics';
@@ -1123,6 +1123,31 @@ it('keeps suspended works off public surfaces while opening only the verified au
  expect((await request(detail)).status).toBe(403);
  expect((await request(platforms)).status).toBe(403);
  expect((await request(reference)).status).toBe(200);
+});
+
+it('keeps the suspended author entry for test-group members and non-members, with game fields only for members',async()=>{
+ const {detail,source}=await suspendedFixture();
+ const promo=['https://media.example/promo.webp'];
+ vi.mocked(hostGateway.read).mockImplementation(async(_e,_t,id)=>({...role({roleId:id,authorNumId:11}),gameProjection:{promoImages:promo}}) as never);
+ // 作者在分組裡：預覽帶宣傳圖
+ await gamesGate('group',11);
+ const member=await request(detail);
+ expect(member.status).toBe(200);
+ expect(await member.json()).toMatchObject({roleId:source,audience:'author',status:'private',promoImages:promo});
+ // 作者不在分組：原稿入口照留，遊戲欄位被遮
+ await gamesGate('group');
+ const outsider=await request(detail);
+ expect(outsider.status).toBe(200);
+ const body=await outsider.json() as Record<string,unknown>;
+ expect(body).toMatchObject({roleId:source,audience:'author',status:'private'});
+ for(const key of ['promoImages','gameTagVotes','gameVote','usedComponents'])expect(body).not.toHaveProperty(key);
+ expect(body.isGame??false).toBe(false);
+ // 非作者：不論分組都跟沒有這張卡一樣
+ for(const members of [[11,42],[]]){
+  await gamesGate('group',...members);
+  expect((await request(detail,'reader')).status).toBe(404);
+  expect((await request(detail,'')).status).toBe(404);
+ }
 });
 
 it('serves neutral HTML for suspended detail and source play without exposing metadata',async()=>{

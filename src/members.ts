@@ -518,8 +518,12 @@ export async function viewerAllowsAdultContent(c:Parameters<typeof viewerAllowsN
 }
 
 export function assertHostingServiceKey(c: Pick<Ctx, "env" | "req">): void {
-  const expected = new TextEncoder().encode(c.env.HOSTING_SERVICE_KEY ?? "");
-  const actual = new TextEncoder().encode(c.req.header("X-Hosting-Key") ?? "");
+  assertServiceKey(c.env.HOSTING_SERVICE_KEY, c.req.header("X-Hosting-Key"));
+}
+
+export function assertServiceKey(configured: string | undefined, presented: string | undefined): void {
+  const expected = new TextEncoder().encode(configured ?? "");
+  const actual = new TextEncoder().encode(presented ?? "");
   if (!expected.length || actual.length !== expected.length || !crypto.subtle.timingSafeEqual(expected, actual)) {
     throw new HttpError(401, "unauthorized");
   }

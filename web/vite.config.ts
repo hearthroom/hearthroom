@@ -53,6 +53,9 @@ export default defineConfig(({ mode }) => ({
     // 卡片工坊的本站端點還沒進 Worker 前，用 HEARTHROOM_WORKSHOP_MOCK 指到假上游（scripts/mock-workshop.mjs）；
     // 正則鍵要排在 /v1 前面，vite 依序比對。
     proxy: {
+      // 遊戲專區的本站端點（站台 Worker 第一、二輪）上線前，用 HEARTHROOM_GAMES_MOCK 指到 scripts/mock-games.mjs；
+      // 它自己回遊戲專區的端點，其餘原樣轉給 Worker。
+      ...(process.env.HEARTHROOM_GAMES_MOCK ? { "^/v1/(cards|components|component-sources|component-reports|game-tags|me/component-sources)": process.env.HEARTHROOM_GAMES_MOCK } : {}),
       ...(process.env.HEARTHROOM_WORKSHOP_MOCK ? { "^/v1/(workshops|me/workshops|me/workshop-cards|cards/[^/]+/workshop)": process.env.HEARTHROOM_WORKSHOP_MOCK } : {}),
       "/v1": process.env.HEARTHROOM_WORKER || "http://127.0.0.1:8787",
     },

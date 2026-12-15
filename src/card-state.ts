@@ -188,7 +188,7 @@ export const ELIGIBILITY_TTL_MS = 30 * DAY_MS;
  * 本站的 member_conversations 是遊玩頁回報的、伺服器不驗證，不能當資格。作者本人寫自己的卡不需要。
  * Harbor 問不到 → 503 eligibility_unavailable（可重試），不當成「沒玩過」。
  */
-export async function hasPlayed(env: Env, state: CardState, memberId: string, roleId: string, bearer: string, provider: ProviderId, now: number): Promise<boolean> {
+export async function hasPlayed(env: Env, state: Pick<CardState, "ns" | "cardId" | "isAuthor">, memberId: string, roleId: string, bearer: string, provider: ProviderId, now: number): Promise<boolean> {
   // 作者本人寫自己的卡（草稿試玩，或測試帳號作者寫進 test）不必查
   if (state.ns === "draft" || state.isAuthor) return true;
   const cached = await env.DB.prepare("SELECT checked_at FROM card_state_eligibility WHERE card_id = ? AND member_id = ?").bind(state.cardId, memberId).first<{ checked_at: number }>();

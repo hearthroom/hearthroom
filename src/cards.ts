@@ -143,12 +143,19 @@ const LIST_CARD_COLUMNS = "CAST(c.id AS TEXT) AS id, " + [
   'status','reviewed_hash','featured_at','rating','rating_descriptors','fandom','fandom_key','fandom_qid',
 ].map(column => `c.${column}`).join(', ');
 
+const GAME_TAGS_MATCH = `NOT EXISTS (SELECT 1 FROM json_each(?) requested WHERE NOT EXISTS (
+  SELECT 1 FROM card_game_tag_filters f WHERE f.card_id=c.id AND f.adult_view=? AND f.tag_id=requested.value
+  AND f.version_id=c.approved_version_id))`;
+
 export async function listCardRowsByIds(db:D1Database,ids:string[],source?:ListOptions):Promise<CardRow[]>{
  if(!ids.length)return [];
  const window=source?.since!==undefined&&(source.dailyRankExtension||source.rankOutageExposure?.length)
   ? boardWindowCondition(source.since,source.boardWindow,source.dailyRankExtension,source.nov19OutageExposure,source.nov20OutageReexposure,source.nov20PartialReexposureElapsed,source.rankOutageExposure) : null;
- return (await db.prepare(`SELECT ${LIST_CARD_COLUMNS} FROM cards c WHERE c.id IN(SELECT value FROM json_each(?))${window?` AND ${window.sql}`:''}${source?.gameOnly?" AND c.is_game=1":""}`)
-  .bind(JSON.stringify(ids),...(window?.binds??[])).all<CardRow>()).results;
+ const gameTags = source?.gameTags?.length ? source.gameTags : null;
+ const from = source?.gameOnly ? "json_each(?) wanted CROSS JOIN cards c ON c.id=wanted.value WHERE c.is_game=1"
+   : "cards c WHERE c.id IN(SELECT value FROM json_each(?))";
+ return (await db.prepare(`SELECT ${LIST_CARD_COLUMNS} FROM ${from}${window?` AND ${window.sql}`:''}${gameTags?` AND ${GAME_TAGS_MATCH}`:""}`)
+  .bind(JSON.stringify(source?.gameOnly ? [...new Set(ids)] : ids),...(window?.binds??[]),...(gameTags ? [JSON.stringify(gameTags), source?.allowNsfw ? 1 : 0] : [])).all<CardRow>()).results;
 }
 
 /** Decorate only displayed rows. Never reload card content after its access proof. */
@@ -326,6 +333,7 @@ const FTS_TEXT_WEIGHT = 3;
 
 export interface ListOptions {
   gameOnly?: boolean;
+  gameTags?: readonly number[];
   /**
    * 只有作者看自己的清單才帶（anyStatus）：上游的卡片 ID 與作者數字 ID 在兩家各自編號，
    * 「我的」一定要鎖在一家。公開的榜單與搜尋不帶——兩家的卡列在同一個榜上（owner 2026-09-17）。
@@ -686,6 +694,10 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
   const binds: unknown[] = [];
   addProofExclusions(where,binds,opts.excludedCardIds);
   if (opts.gameOnly) where.push("c.is_game = 1");
+  if (opts.gameTags?.length) {
+    where.push(GAME_TAGS_MATCH);
+    binds.push(JSON.stringify(opts.gameTags), opts.allowNsfw ? 1 : 0);
+  }
   if (opts.provider) {
     where.push("c.provider = ?");
     binds.push(opts.provider);

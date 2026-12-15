@@ -7366,5 +7366,11 @@
   "moderation.landingChip": "Off landing page",
   "moderation.landingEventShown": "Shown",
   "landing.meta.title": "Open a card, enter another world",
-  "landing.meta.description": "Every card carries lore, status bars, choices, and custom layouts. Step into worlds built by others, or craft your own with Hearthroom CLI and AI."
+  "landing.meta.description": "Every card carries lore, status bars, choices, and custom layouts. Step into worlds built by others, or craft your own with Hearthroom CLI and AI.",
+  "error.validateReject.promoImageFormat": "Promo image {index} isn't PNG, JPEG or WebP. Switch it to one of those, then save.",
+  "error.validateReject.promoImageSize": "Promo image {index} is {sizeMB} MB, over the {maxMB} MB limit. Make it smaller, then save.",
+  "error.validateReject.promoImageNotInLibrary": "Promo image {index} isn't in your library. Upload it there first, then set it again.",
+  "error.validateReject.gameTags": "Pick at least one game genre",
+  "error.validateReject.gameTagsRequired": "Pick at least one game genre",
+  "error.validateReject.gameSandboxRequired": "Game cards need the sandbox chat page. Switch it back to sandbox under Display, then save."
 }
