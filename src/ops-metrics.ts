@@ -14,6 +14,15 @@ const METRICS = {
     help: "Staff report queue and assignment requests.",
     label: "operation", operations: ["queue", "claim", "takeover"], outcomes: ["success", "denied", "error"],
   },
+  moderation_proposal: {
+    name:"hearthroom_moderation_proposals_total",help:"Moderation proposals, decisions and issuer reconciliation.",
+    label:"operation",operations:["propose","approve","reject","withdraw","make_private","delete","restore"],
+    outcomes:["accepted","applied","failed","retry"],
+  },
+  moderation_case_view: {
+    name:"hearthroom_moderation_case_views_total",help:"Human reviewer reads of sealed case details.",
+    label:"operation",operations:["proposal","report","card"],outcomes:["success","denied","unavailable","error"],
+  },
   card_reports: {
     name: "hearthroom_card_reports_total",
     help: "Committed reports, closure and first SLA breach by reason.",
