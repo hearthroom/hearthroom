@@ -450,3 +450,26 @@ it("uses the real proposal for all three case views and suppresses decisions on 
   for (const operation of ["proposal", "card", "report"])
     expect(metrics).toContain(`hearthroom_moderation_case_views_total{operation="${operation}",outcome="success"} 1`);
 });
+
+it("omits frozen legacy cases from all reviewer badges during a read-only rollback", async () => {
+  upstream.fetchCommunityStatus = async () => ({ admin: false, featuredUsed: 0, featuredQuota: 50 });
+  await db.prepare(`INSERT INTO moderation_cases
+    (id,provider,source_role_id,version_id,title,author_member_id,action,reason,created_by,operation_id,created_at,card_number,rating,public_evidence)
+    SELECT 'legacy',provider,source_role_id,'original','Synthetic','member-10001','delist','reason','member-2','op',1,id,rating,'{}' FROM cards WHERE id=?`).bind(card).run();
+  for (const [flag, cases] of [["false", 1], ["read-only", 0], ["true", 0]] as const) {
+    flags.MODERATION_V2_ENABLED = flag;
+    for (const route of ["moderation/summary", "review/me", "me/header-summary"]) {
+      const result = await (await request(route, "second")).json();
+      expect(result, route + " " + flag).toMatchObject(route === "me/header-summary" ? { review: { cases } } : { cases });
+    }
+  }
+});
+
+it("keeps proposal decisions out of the legacy proposal counter", async () => {
+  const id = await create();
+  expect((await request(path + "/" + id + "/decision", "second", decision("reject"))).status).toBe(200);
+  const metrics = await SELF.fetch("https://c.test/metrics").then(r => r.text());
+  for (const op of ["propose","reject"])
+    expect(metrics).toContain(`hearthroom_moderation_proposals_total{operation="${op}",outcome="accepted"} 1`);
+  expect(await first("SELECT coalesce(sum(value),0) n FROM moderation_metrics WHERE operation='propose'")).toEqual({ n: 0 });
+});

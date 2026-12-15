@@ -64,16 +64,18 @@ moderationRoutes.use('/v1/moderation/*',(c,next)=>/^\/v1\/moderation\/campaigns(
 moderationRoutes.use('/v1/moderation/*',async(c,next)=>{
  c.header('Cache-Control','private, no-store');
  await next();
- // 留言審核、分享活動與工坊審理有自己的計數。
- if(/^\/v1\/moderation\/(comment|settings$|members\/[^/]+\/comment-mute$|campaign|workshop|card-reports)/.test(c.req.path))return;
+ // 留言審核、分享活動、工坊、投訴與新制提案各有自己的計數。
+ if(/^\/v1\/moderation\/(comment|settings$|members\/[^/]+\/comment-mute$|campaign|workshop|card-reports|proposals(?:\/|$))/.test(c.req.path))return;
  const op=c.req.path.endsWith('/vote')?'vote':c.req.path.endsWith('/resolve')?'resolve':c.req.path.endsWith('/tags')?'tags':c.req.path.endsWith('/fandom')?'fandom':c.req.path.endsWith('/compensation')?'compensation':c.req.path.endsWith('/staff')?'staff':c.req.method==='POST'&&c.req.path.endsWith('/packs')?'packs':c.req.method==='POST'?'propose':'read';
  const outcome=c.res.status<400?'success':c.res.status<500?'denied':'error';
  try{await c.env.DB.prepare('INSERT INTO moderation_metrics VALUES(?,?,1) ON CONFLICT(operation,outcome) DO UPDATE SET value=value+1').bind(op,outcome).run();}catch{console.warn('Moderation request metric unavailable');}
 });
-export async function reviewSummary(db:D1Database,member:{id:string},isAdmin=false,v2=false){
+export async function reviewSummary(db:D1Database,member:{id:string},isAdmin=false,flags:Pick<Env,"MODERATION_V2_ENABLED">={}){
  if(!await isReviewer(db,member.id))return {reviewer:false,pending:0,cases:0,reviews:0,comments:0};
  const role=await roleOf(db,member.id);const nsfw=await memberNsfw(db,member.id);const age=nsfw.ageVerifiedAt!==null;const wsAdult=nsfw.countryRegion!=='CN'&&age;
- const cases=v2?await pendingProposals(db,member.id):await db.prepare(`SELECT count(*) n FROM moderation_cases k
+ const cases=moderationV2Enabled(flags) ? await pendingProposals(db,member.id)
+   : moderationVisibilityEnabled(flags) ? {n:0}
+   : await db.prepare(`SELECT count(*) n FROM moderation_cases k
  LEFT JOIN cards c ON c.provider=k.provider AND c.source_role_id=k.source_role_id
  WHERE k.author_member_id<>? AND (k.rating IS NOT 'R' OR ?) AND k.created_by<>?
  AND NOT EXISTS(SELECT 1 FROM moderation_votes v WHERE v.case_id=k.id AND v.member_id=?)
@@ -95,7 +97,7 @@ export async function reviewSummary(db:D1Database,member:{id:string},isAdmin=fal
  const totalReviews=reviews?.n??0;
  return {reviewer:true,role,cases:cases?.n??0,reviews:totalReviews,pending:(cases?.n??0)+totalReviews,comments:comments?.n??0};
 }
-moderationRoutes.get('/v1/moderation/summary',async c=>c.json(await reviewSummary(c.env.DB,await requireMember(c),await communityAdmin(c),moderationV2Enabled(c.env))));
+moderationRoutes.get('/v1/moderation/summary',async c=>c.json(await reviewSummary(c.env.DB,await requireMember(c),await communityAdmin(c),c.env)));
 moderationRoutes.get('/v1/moderation/cases',async c=>{
  const member=await requireReviewer(c);const role=await roleOf(c.env.DB,member.id);const age=(await memberNsfw(c.env.DB,member.id)).ageVerifiedAt!==null;
  const names=moderationV2Enabled(c.env)?await reviewerNames(c.env.DB):null;

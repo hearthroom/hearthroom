@@ -2462,7 +2462,7 @@ app.get('/v1/hosting/versions/:versionId/decision',async(c)=>{
 // 同步開的重審單沒有快照（那時手上沒有作者的 token），審核人看的是變動後的公開資料。
 
 async function reviewerSummary(env: Env, member: { id: string }, bearer: string, provider: ReturnType<typeof providerOf>, signal?: AbortSignal) {
-  const summary = await reviewSummary(env.DB, member, false, moderationV2Enabled(env));
+  const summary = await reviewSummary(env.DB, member, false, env);
   // 精選開關要不要出現：問供應商「這個人能不能代表本站」。只對審核人問——別人不會看到管理面板。
   let featured: CommunityStatus | null = null;
   if (summary.reviewer) {
