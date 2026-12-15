@@ -1243,3 +1243,23 @@ it.each([true,false,null])("does not suggest a retired suspension in a public re
  }
  expect(radio('reject')).toBeNull();
 });
+
+it('shows a game card\'s promo images in the card info, numbered in the author\'s order',async()=>{
+ app.unmount();
+ const empty={personaChars:0,worldbookEntryCount:0,worldbookEnabledCount:0,worldbookConstantCount:0,worldbookChars:0,worldbookConstantChars:0,estimatedConstantTokens:0,estimatedMaxTokens:0};
+ api.fetchReviewDetail.mockReset().mockResolvedValue({
+  submission:{id:'s1',kind:'first',status:'approved',contentHash:'version:v1',submittedAt:1,rating:null,claimedByMe:false,stampedByMe:true,required:1,stamps:[{verdict:'approve',note:'',at:2}]},
+  card:{id:'100001',roleId:'r1'},
+  detail:{partial:true,closed:true,document:{roleName:'Night Detective',roleDesc:'',roleAvatar:'',roleBackground:'',roleTag:'[]',userName:'',roleDetailDesc:'',roleType:'',roleSex:'',roleSpeech:'',language:'',talkExample:'',roleOutputContract:''},
+   greetings:{welcome:'',alternates:[],prologue:[]},worldbook:null,worldbookAvailable:false,
+   authorAsset:{rules:[],mountTrigger:'',mountLayer:'',pageMode:'classic',status:'',version:0},
+   hashes:{card:'',welcome:'',worldbook:'',authorAsset:'',content:'version:v1'},costProfile:empty,
+   promoImages:['https://media.example/a.webp','https://media.example/b.webp']},
+ });
+ const router=createRouter({history:createMemoryHistory(),routes:[{path:'/review/:id',component:Page}]});await router.push('/review/s1');app=createApp(Page).use(createPinia()).use(router).use(i18n);app.mount(el);
+ await vi.waitFor(()=>expect(el.querySelectorAll('.media__cell')).toHaveLength(2));
+ const cells=[...el.querySelectorAll('.media__cell')];
+ expect(cells.map(c=>c.querySelector('img')?.getAttribute('src'))).toEqual(['https://media.example/a.webp','https://media.example/b.webp']);
+ expect(cells.map(c=>c.querySelector('.media__n')?.textContent)).toEqual(['1','2']);
+ expect(el.textContent).not.toMatch(/games\.card\.media/);
+});
