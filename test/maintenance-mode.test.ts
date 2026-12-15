@@ -166,9 +166,19 @@ it('shares the edge snapshot between cold bindings but scheduled work always rea
     await waitOnExecutionContext(ctx);
     return r.json();
   }
-  expect(await status(env.DB)).toMatchObject({enabled:false});
-  await env.DB.prepare("UPDATE community_settings SET value=? WHERE key=?").bind(JSON.stringify({enabled:true}),MAINTENANCE_KEY).run();
-  expect(await status(db)).toMatchObject({enabled:false});
-  expect(queries.filter(sql=>sql.includes('community_settings'))).toEqual([]);
-  expect((await readMaintenance(env.DB)).enabled).toBe(true);
+  const start = Date.now();
+  vi.useFakeTimers({now: start, toFake: ['Date']});
+  try {
+    expect(await status(env.DB)).toMatchObject({enabled:false});
+    await env.DB.prepare("UPDATE community_settings SET value=? WHERE key=?").bind(JSON.stringify({enabled:true}),MAINTENANCE_KEY).run();
+    vi.setSystemTime(start + 29_999);
+    expect(await status(db)).toMatchObject({enabled:false});
+    expect(queries.filter(sql=>sql.includes('community_settings'))).toEqual([]);
+    expect((await readMaintenance(env.DB)).enabled).toBe(true);
+    vi.setSystemTime(start + 59_998);
+    expect(await status(db)).toMatchObject({enabled:false});
+    vi.setSystemTime(start + 59_999);
+    expect(await status(db)).toMatchObject({enabled:true});
+    expect(queries.filter(sql=>sql.includes('community_settings'))).toHaveLength(1);
+  } finally { vi.useRealTimers(); }
 });
