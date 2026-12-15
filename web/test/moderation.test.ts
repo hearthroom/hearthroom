@@ -17,7 +17,7 @@ let app:App,el:HTMLElement,router:Router;
 beforeEach(async()=>{
  clearModerationDrafts();
  session=reactive({accessToken:async()=>'reviewer',me:{accountNumId:2}});
- mock.request.mockReset().mockImplementation(async(path:string)=>path.startsWith('/cases')?{items:[{id:'case1',version:'v1',title:'Sample work',action:'suspend',status:'pending',reason:'Specific issue',createdAt:Date.now(),canVote:true,canResolve:false,votes:[{vote:'confirm',reason:'Specific issue',at:Date.now()}]}],hasNext:false}:{items:[],hasNext:false});
+ mock.request.mockReset().mockImplementation(async(path:string)=>path.startsWith('/cases')?{items:[{id:'case1',cardNumber:100624,version:'v1',title:'Sample work',action:'suspend',status:'pending',reason:'Specific issue',createdAt:Date.now(),canVote:true,canResolve:false,votes:[{vote:'confirm',reason:'Specific issue',at:Date.now()}]}],hasNext:false}:{items:[],hasNext:false});
  el=document.createElement('div');document.body.append(el);
  router=createRouter({history:createMemoryHistory(),routes:['cases','cards','history'].map(tab=>({path:`/review/${tab}`,component:Page,meta:{managementTab:tab}}))});await router.push('/review/cases');
  app=createApp(Page).use(createPinia()).use(router).use(i18n);app.mount(el);await nextTick();
@@ -394,4 +394,59 @@ it('ignores a late cover response after reopening the same card with a different
  await new Promise(resolve=>setTimeout(resolve,0));
  expect(reason.value).toBe('A new decision');
  expect(mock.request).toHaveBeenCalledTimes(calls);
+});
+
+const pendingCase = {id:'case1',cardNumber:100624,version:'v1',title:'Pending case',action:'suspend',status:'pending',reason:'Case evidence',createdAt:1,canVote:true,canResolve:false,votes:[]};
+async function closeDraft(){
+ mock.request.mockResolvedValueOnce({items:[pendingCase],hasNext:false});
+ await router.push('/review/cases?q=100624');
+ await vi.waitFor(()=>expect(document.querySelector('#case-reason')).toBeTruthy());
+ const input=document.querySelector<HTMLTextAreaElement>('#case-reason')!;
+ input.value='Keep my review';input.dispatchEvent(new Event('input'));await nextTick();
+ document.querySelector<HTMLButtonElement>('.work-detail header button')!.click();await nextTick();
+}
+const reopenCase=async()=>{
+ document.querySelector<HTMLButtonElement>('[data-case="case1"]')!.click();await nextTick();
+};
+it.each([
+ ['decided by another reviewer',[]],
+ ['a different case on the same card',[{...pendingCase,id:'case2'}]],
+ ['already voted',[{...pendingCase,canVote:false}]],
+ ['changed to manager resolution',[{...pendingCase,status:'disputed',canVote:false,canResolve:true}]],
+] as const)('rechecks a draft against the live queue and blocks a stale decision: %s',async(_,items)=>{
+ await closeDraft();
+ mock.request.mockResolvedValueOnce({items,hasNext:false});
+ await reopenCase();
+ await vi.waitFor(()=>expect(document.querySelector('.work-detail [role=alert]')?.textContent).toContain(i18n.global.t('moderation.draft.conflict')));
+ expect(document.querySelector<HTMLTextAreaElement>('#case-reason')!.value).toBe('Keep my review');
+ expect(document.querySelectorAll('.work-actions button:disabled')).toHaveLength(2);
+ expect(document.querySelector('[data-read-settings]')).toBeNull();
+ expect(document.querySelector('.work-detail header')?.textContent).not.toContain(i18n.global.t('moderation.status.pending'));
+ expect(mock.confirm).not.toHaveBeenCalled();
+});
+it('holds decisions during the recheck and ignores a late reply from an earlier opening',async()=>{
+ await closeDraft();
+ let finish!:(data:unknown)=>void;
+ mock.request.mockImplementationOnce(()=>new Promise(resolve=>{finish=resolve;}));
+ await reopenCase();
+ await vi.waitFor(()=>expect(finish).toBeDefined());
+ const vote=()=>document.querySelector<HTMLButtonElement>('[data-vote=confirm]')!;
+ expect(vote().disabled).toBe(true);vote().click();expect(mock.confirm).not.toHaveBeenCalled();
+ document.querySelector<HTMLButtonElement>('.work-detail header button')!.click();await nextTick();
+ mock.request.mockResolvedValueOnce({items:[pendingCase],hasNext:false});
+ await reopenCase();await vi.waitFor(()=>expect(vote().disabled).toBe(false));
+ finish({items:[],hasNext:false});await nextTick();await nextTick();
+ expect(vote().disabled).toBe(false);
+ expect(document.querySelector('.work-detail [role=alert]')).toBeNull();
+});
+it('keeps the draft and offers a retry instead of voting from a failed recheck',async()=>{
+ await closeDraft();
+ mock.request.mockRejectedValueOnce(new Error('offline'));
+ await reopenCase();
+ await vi.waitFor(()=>expect(document.querySelector('.work-detail [role=alert] button')).toBeTruthy());
+ expect(document.querySelectorAll('.work-actions button:disabled')).toHaveLength(2);
+ mock.request.mockResolvedValueOnce({items:[pendingCase],hasNext:false});
+ document.querySelector<HTMLButtonElement>('.work-detail [role=alert] button')!.click();
+ await vi.waitFor(()=>expect(document.querySelector<HTMLButtonElement>('[data-vote=confirm]')?.disabled).toBe(false));
+ expect(document.querySelector<HTMLTextAreaElement>('#case-reason')!.value).toBe('Keep my review');
 });
