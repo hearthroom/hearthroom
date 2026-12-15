@@ -109,3 +109,29 @@ it("shows the migration label only for explicitly migrated cases in work history
     }
   } finally { app.unmount();await applyLocale("zh-Hant"); }
 });
+
+it.each([
+  {v2:true,status:"unshared",privateBadge:true},
+  {v2:true,status:"approved",privateBadge:false},
+  {v2:false,status:"unshared",privateBadge:false},
+])("labels exact card matches in the grid, accessible status and dialog for v2=$v2 status=$status",async({v2,status,privateBadge})=>{
+  const card={id:"73",cardNumber:73,name:"Sample",version:"v1",tags:[],status};
+  api.request.mockImplementation(async(path:string)=>path==="/moderation/capabilities"?{moderationV2:v2}:
+    !v2?null:{cardId:73,availability:"unavailable",actions:[],detail:null});
+  api.moderation.mockImplementation(async(path:string)=>path.startsWith("/cards?")?{items:[card]}:{card,cases:[],events:[],reviews:[]});
+  const router=createRouter({history:createMemoryHistory(),routes:[{path:"/review/cards",component:Page,meta:{managementTab:"cards"}}]});
+  await router.push("/review/cards?q=73");
+  const app=createApp(Page).use(createPinia()).use(router).use(i18n);
+  const el=document.createElement("div");
+  try {
+    app.mount(el);
+    await vi.waitFor(()=>expect(document.querySelector(".work-detail header")).toBeTruthy());
+    const label=i18n.global.t(privateBadge?"visibility.badge.madePrivate":"moderation.listed");
+    expect(el.querySelector(".work-item .tile-status")?.textContent).toBe(label);
+    const flags=el.querySelector(".work-item .tile-flags");
+    expect(flags?.textContent?.trim()).toBe(privateBadge?label:"");
+    if(privateBadge)expect(flags?.querySelector(".chip")?.getAttribute("aria-hidden")).toBe("true");
+    expect(document.querySelector(".work-detail header .chip")?.textContent).toBe(privateBadge||!v2?label:undefined);
+    if(privateBadge)expect(document.querySelector(".work-detail")?.textContent).not.toContain(i18n.global.t("moderation.listed"));
+  } finally { app.unmount(); }
+});

@@ -367,6 +367,13 @@ function page(delta:number){if(busy.value)return;
    else if(nextCursor.value)cursors.value.push(nextCursor.value);
  }
  offset.value=Math.max(0,offset.value+delta*30);selected.value=null;history.value=null;void load();}
+function isMadePrivate(card: ManagedCard) {
+ return v2.value && card.status==='unshared';
+}
+function cardStatus(card: ManagedCard) {
+ if(isMadePrivate(card))return t('visibility.badge.madePrivate');
+ return t(card.publicBlocked?'moderation.blocked':card.boardHidden?'moderation.unlisted':'moderation.listed');
+}
 function caseStatus(item: ModerationCase) {
  return item.migrated === true ? t('cardModeration.action.migrated_private') : t(`moderation.status.${item.status}`);
 }
@@ -443,12 +450,15 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
    <template v-if="loading"><template v-if="skeleton"><div v-for="n in 18" :key="n" class="ghost work-ghost"/></template></template>
    <template v-else-if="tab==='cards'">
     <ModerationTile v-for="card in cards" :key="card.id" :number="card.cardNumber" :name="card.name" :url="card.coverUrl" :sensitive="card.coverSensitive"
-     :draft="!!drafts.get(reportGroup?'rep:'+reportGroup:'card:'+card.id)" :status="t(card.publicBlocked?'moderation.blocked':card.boardHidden?'moderation.unlisted':'moderation.listed')"
+     :draft="!!drafts.get(reportGroup?'rep:'+reportGroup:'card:'+card.id)" :status="cardStatus(card)"
      @click="selectCard(card,true,$event.currentTarget)">
-     <span v-if="card.boardHidden" class="chip warning">{{t('moderation.grid.chipDelisted')}}</span>
-     <span v-if="card.publicBlocked" class="chip danger">{{t('moderation.grid.chipSuspended')}}</span>
-     <span v-if="card.featured" class="chip">{{t('moderation.grid.chipFeatured')}}</span>
-     <span v-if="!v2&&card.landingExcluded" class="chip" data-landing-chip>{{t('moderation.landingChip')}}</span>
+     <span v-if="isMadePrivate(card)" class="chip warning" aria-hidden="true">{{cardStatus(card)}}</span>
+     <template v-else>
+      <span v-if="card.boardHidden" class="chip warning">{{t('moderation.grid.chipDelisted')}}</span>
+      <span v-if="card.publicBlocked" class="chip danger">{{t('moderation.grid.chipSuspended')}}</span>
+      <span v-if="card.featured" class="chip">{{t('moderation.grid.chipFeatured')}}</span>
+      <span v-if="!v2&&card.landingExcluded" class="chip" data-landing-chip>{{t('moderation.landingChip')}}</span>
+     </template>
     </ModerationTile>
    </template>
    <template v-else-if="v2">
@@ -486,7 +496,7 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
    :version="proposal?.version??selected?.version??displayCard?.version" :url="selected?.coverUrl??displayCard?.coverUrl" :sensitive="selected?.coverSensitive??displayCard?.coverSensitive" :busy="locked" @close="dismiss">
    <template #status>
     <span v-if="selected&&!decisionBlocked" class="chip">{{caseStatus(selected)}}</span>
-    <span v-else-if="displayCard&&!v2" class="chip">{{t(displayCard.publicBlocked?'moderation.blocked':displayCard.boardHidden?'moderation.unlisted':'moderation.listed')}}</span>
+    <span v-else-if="displayCard&&(!v2||isMadePrivate(displayCard))" class="chip">{{cardStatus(displayCard)}}</span>
    </template>
    <template #notice>
     <div v-if="error||done||optionsChanged||decisionBlocked">
