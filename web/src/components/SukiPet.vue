@@ -165,7 +165,8 @@ async function start() {
     sukiArtInView,
     onMenuOwnership: open => { petMenuOpen.value = open; },
     quietGreeting: () => route.meta.petQuiet === true || (mobile && route.meta.petQuietOnPhone === true),
-    quietReading: () => mobile && reviewingDetail.value,
+    // 進管理格前就排好的每日泡泡，也可能擋住卡號與卡名。
+    quietReading: () => (mobile && reviewingDetail.value) || (!!route.meta.managementTab && route.meta.petQuiet === true),
     reducedMotion: matchMedia("(prefers-reduced-motion: reduce)").matches,
     menu,
     dailyTag,

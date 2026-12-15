@@ -9,6 +9,11 @@ import { flushMetrics, recordOpsMetric } from "./metrics-buffer";
  * 表裡多出來的列（舊版本、手動寫入）不會變成 Prometheus 標籤。
  */
 const METRICS = {
+  card_report_requests: {
+    name: "hearthroom_card_report_requests_total",
+    help: "Staff report queue and assignment requests.",
+    label: "operation", operations: ["queue", "claim", "takeover"], outcomes: ["success", "denied", "error"],
+  },
   card_reports: {
     name: "hearthroom_card_reports_total",
     help: "Committed reports, closure and first SLA breach by reason.",

@@ -1,3 +1,4 @@
+import { clearModerationDrafts } from "../src/lib/moderation-drafts";
 // 作品管理「更正分級」及分級下限。
 import { beforeEach, afterEach, it, expect, vi } from 'vitest';
 import { createApp, nextTick, reactive, type App } from 'vue';
@@ -18,16 +19,17 @@ let app:App,el:HTMLElement;
 let canCorrectRating=true;
 let rating='PG15',floor:string|null=null,events:{action:string;reason:string;beforeValue:string;afterValue:string;at:number}[]=[];
 const detail=()=>({card:{id:'card1',provider:'arkolink',name:'Sample card',tags:[],status:'approved',boardHidden:false,publicBlocked:false,version:'v1',featured:false,rating,cardNumber:100021,ratingFloor:floor,canCorrectRating},cases:[],events,reviews:[]});
-const $=<T extends Element=HTMLElement>(s:string)=>el.querySelector<T>(s);
+const $=<T extends Element=HTMLElement>(s:string)=>document.querySelector<T>(s);
 const flush=async()=>{for(let i=0;i<6;i++)await nextTick();};
 function input(sel:string,value:string){const x=$<HTMLInputElement|HTMLTextAreaElement|HTMLSelectElement>(sel)!;x.value=value;x.dispatchEvent(new Event(x instanceof HTMLSelectElement?'change':'input'));}
 async function open(){
- await vi.waitFor(()=>expect(el.textContent).toContain('Sample card'));
+ await vi.waitFor(()=>expect(document.body.textContent).toContain('Sample card'));
  $<HTMLButtonElement>('.work-item')!.click();await vi.waitFor(()=>expect($('#case-action')).not.toBeNull());
 }
 async function chooseRating(){input('#case-action','rating');await flush();}
 const posts=()=>mock.request.mock.calls.filter(c=>String(c[0]).endsWith('/rating'));
 beforeEach(async()=>{
+ clearModerationDrafts();
  rating='PG15';floor=null;events=[];canCorrectRating=true;
  session=reactive({accessToken:async()=>'manager',me:{accountNumId:2}});
  reviewer=reactive({...mock.reviewer,role:'manager'});
@@ -100,6 +102,7 @@ it('confirms with the card, change, reason and effects, posts once with an opera
  expect($('[data-rating-done]')!.textContent).toContain('分級下限已鎖在限制級');
  expect($('[data-rating-done]')!.textContent).toContain('已上架作品的作者會收到包含理由的站內通知');
  // 選取沒被清掉，卡片詳情換成新的（歷程有這次更正，分級名稱可讀）
+ expect($('.tile-draft')).toBeNull();
  expect($('.work-detail h2')?.textContent).toBe('Sample card');
  expect($('.work-timeline')?.textContent).toContain('更正分級');
  expect($('.work-timeline')?.textContent).toContain('輔15級 → 限制級');

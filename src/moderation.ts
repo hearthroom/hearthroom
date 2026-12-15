@@ -16,7 +16,7 @@ import { communityAdmin, requireCommunityAdmin } from './staff';
 import { syncPermanentRemoval } from './permanent-removal';
 import { resolveFandom } from './fandom';
 import { buildSearchName, upstream } from './upstream';
-import { boundedSearchPattern } from './search-text';
+import { staffSearch } from './moderation-search';
 import { FLIP_COLUMNS, flipState, type FlipColumns } from './review-flip';
 import { NOT_WITHDRAWING, reviewReopenTarget } from './review';
 import { manualReviewHistory } from './review-manual';
@@ -96,19 +96,36 @@ moderationRoutes.get('/v1/moderation/summary',async c=>c.json(await reviewSummar
 moderationRoutes.get('/v1/moderation/cases',async c=>{
  const member=await requireReviewer(c);const role=await roleOf(c.env.DB,member.id);const age=(await memberNsfw(c.env.DB,member.id)).ageVerifiedAt!==null;
  const history=c.req.query('history')==='1';const offset=Math.max(0,Math.floor(Number(c.req.query('offset'))||0));
- const rows=await c.env.DB.prepare(`SELECT * FROM moderation_cases WHERE (rating IS NOT 'R' OR ?) AND ${history?"status IN ('confirmed','dismissed')":"status IN ('pending','disputed')"} ORDER BY (action='suspend') DESC,created_at DESC LIMIT 31 OFFSET ?`).bind(Number(age),offset).all<CaseRow>();
- const items=await Promise.all(rows.results.slice(0,30).map(async r=>({...publicCase(r,member.id),
+ const filter=staffSearch('case',c.req.query('q'),c.req.query('tag'));
+ const rows=await c.env.DB.prepare(`WITH page AS MATERIALIZED (
+   SELECT k.id FROM moderation_cases k
+   WHERE (k.rating IS NOT 'R' OR ?) AND ${history?"k.status IN ('confirmed','dismissed')":"k.status IN ('pending','disputed')"}${filter.sql}
+   ORDER BY (k.action='suspend') DESC,k.created_at DESC,k.id LIMIT 31 OFFSET ?)
+   SELECT k.*,n.cover_review_sensitive,n.cover_author_sensitive,c.background_url FROM page
+   JOIN moderation_cases k ON k.id=page.id LEFT JOIN card_numbers n ON n.num=k.card_number LEFT JOIN cards c ON c.id=k.card_number
+   ORDER BY (k.action='suspend') DESC,k.created_at DESC,k.id`)
+   .bind(Number(age),...filter.args,offset).all<CaseRow & CoverFlags & {background_url:string|null}>();
+ const items=await Promise.all(rows.results.slice(0,30).map(async r=>{
+   const snapshot=JSON.parse(r.public_evidence);
+   const coverUrl=snapshot.avatarUrl??null;
+   // Old snapshots did not record sensitivity. Do not reveal an unverified previous cover.
+   const coverSensitive=coverState(r,coverUrl).coverSensitive || (snapshot.coverSensitive ?? coverUrl!==r.background_url);
+   return {...publicCase(r,member.id),tags:snapshot.tags??[],coverUrl,coverSensitive,
    canVote:r.status==='pending'&&r.author_member_id!==member.id&&!await c.env.DB.prepare('SELECT 1 FROM moderation_votes WHERE case_id=? AND member_id=?').bind(r.id,member.id).first(),
    canResolve:role!=='reviewer'&&r.status==='disputed'&&r.author_member_id!==member.id&&r.created_by!==member.id&&!await c.env.DB.prepare('SELECT 1 FROM moderation_votes WHERE case_id=? AND member_id=?').bind(r.id,member.id).first(),
    votes:(await c.env.DB.prepare('SELECT vote,reason,created_at AS at FROM moderation_votes WHERE case_id=? ORDER BY created_at').bind(r.id).all()).results,
- })));
+ };}));
  return c.json({items,hasNext:rows.results.length>30});
 });
 moderationRoutes.get('/v1/moderation/cards',async c=>{
  const member=await requireReviewer(c);const age=(await memberNsfw(c.env.DB,member.id)).ageVerifiedAt!==null;const q=(c.req.query('q')??'').trim().slice(0,100);const offset=Math.max(0,Math.floor(Number(c.req.query('offset'))||0));
- const pattern=boundedSearchPattern('%'+q.replace(/[\\%_]/g,'\\$&')+'%');
- if(pattern===null)return c.json({items:[],hasNext:false});
- const rows=await c.env.DB.prepare(CARD+` WHERE c.status='approved' AND (c.rating IS NOT 'R' OR ?) AND (?='' OR c.names LIKE ? ESCAPE '\\' OR c.id=? OR EXISTS(SELECT 1 FROM card_numbers n WHERE n.provider=c.provider AND n.source_role_id=c.source_role_id AND CAST(n.num AS TEXT)=?)) ORDER BY c.registered_at DESC LIMIT 31 OFFSET ?`).bind(Number(age),q,pattern,q,q,offset).all<ManagedCard>();
+ const filter=staffSearch('card',q,c.req.query('tag'));
+ // Walk the registration index only until a page matches. Number searches use the primary key.
+ const index=filter.sql.includes('c.id=?')?'':'INDEXED BY idx_cards_registered';
+ const rows=await c.env.DB.prepare(`WITH page AS MATERIALIZED (
+   SELECT c.id FROM cards c ${index} WHERE c.status='approved' AND (c.rating IS NOT 'R' OR ?)${filter.sql}
+   ORDER BY c.registered_at DESC,c.id LIMIT 31 OFFSET ?)
+   ${CARD} JOIN page ON page.id=c.id ORDER BY c.registered_at DESC,c.id`).bind(Number(age),...filter.args,offset).all<ManagedCard>();
  return c.json({items:rows.results.slice(0,30).map(r=>projection(r,c.req.query('lang')||'zh-Hant')),hasNext:rows.results.length>30});
 });
 moderationRoutes.get('/v1/moderation/cards/:id',async c=>{
@@ -270,7 +287,7 @@ moderationRoutes.post('/v1/moderation/cases',async c=>{
  if(card.status!=='approved'||(action==='delist'&&card.board_hidden)||(action==='suspend'&&card.public_blocked)||(action==='restore_listing'&&!card.board_hidden)||(action==='restore_public'&&!card.public_blocked))throw new HttpError(409,'moderation_conflict');
  const frozen=card.approved_version_id?await db.prepare('SELECT public_role FROM hosting_versions WHERE version_id=?').bind(card.approved_version_id).first<{public_role:string}>():null;
  const published=frozen?JSON.parse(frozen.public_role):null;
- const evidence=JSON.stringify({names:JSON.parse(card.names),summaries:JSON.parse(card.summaries),tags:JSON.parse(card.tags),avatarUrl:card.background_url,rating:card.rating,welcome:published?.welcome??'',searchText:card.search_text??''});
+ const evidence=JSON.stringify({names:JSON.parse(card.names),summaries:JSON.parse(card.summaries),tags:JSON.parse(card.tags),avatarUrl:card.background_url,coverSensitive:coverState(card,card.background_url).coverSensitive,rating:card.rating,welcome:published?.welcome??'',searchText:card.search_text??''});
  const id=crypto.randomUUID();const now=Date.now();
  const version=card.approved_version_id||card.reviewed_hash;
  await mutate(()=>db.batch([
