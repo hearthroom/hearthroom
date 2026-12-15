@@ -21,10 +21,31 @@ it('shows a generic non-link placeholder and removes only after confirmed succes
  button.click();await settle();expect(f.request.mock.calls[1]).toEqual(['favorites/100001','fixture','DELETE']);expect(removed).toHaveBeenCalledWith('100001');
 });
 it('prevents duplicate removals while the original result is unknown',async()=>{
- let finish!:(value:unknown)=>void;f.request.mockImplementation(()=>new Promise(r=>{finish=r;}));
- app=createApp(FavoriteGrid,{items:[{unavailable:true,bookmarkId:'100001'}]}).use(i18n);app.mount(el);await settle();
- const button=el.querySelector('button')!;button.click();await settle();expect(button.disabled).toBe(true);button.click();expect(f.request).toHaveBeenCalledTimes(1);
- finish({active:false});await settle();expect(button.disabled).toBe(false);
+ const mountedAt = Date.now();
+ const clock = vi.spyOn(Date, 'now').mockReturnValue(mountedAt);
+ try {
+  let finish!: (value: unknown) => void;
+  f.request.mockImplementation(() => new Promise(resolve => { finish = resolve; }));
+  app = createApp(FavoriteGrid, { items: [{ unavailable: true, bookmarkId: '100001' }] }).use(i18n);
+  app.mount(el);
+  await nextTick();
+
+  const button = el.querySelector('button')!;
+  // Vue ignores a captured event whose timestamp is no later than the listener attachment.
+  clock.mockReturnValue(mountedAt + 1);
+  button.click();
+  await vi.waitFor(() => expect(f.request).toHaveBeenCalledWith('favorites/100001', 'fixture', 'DELETE'));
+  await nextTick();
+  expect(button.disabled).toBe(true);
+  button.click();
+  await nextTick();
+  expect(f.request).toHaveBeenCalledTimes(1);
+
+  finish({ active: false });
+  await vi.waitFor(() => expect(button.disabled).toBe(false));
+ } finally {
+  clock.mockRestore();
+ }
 });
 
 it('selects both visible and unavailable favorites without following card, tag or author links',async()=>{
