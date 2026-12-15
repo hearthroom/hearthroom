@@ -22,6 +22,7 @@ import { referencePool } from '@/lib/review-ai';
 import { reasonKey } from '@/lib/review-reasons';
 import { reviewDiffFieldLabel } from '@/lib/review-diff-labels';
 import { useReviewer } from '@/lib/review';
+import { useModerationMode, useReopenGuidance } from '@/lib/moderation-v2';
 import { useSession } from '@/lib/session';
 import { useLocalePath } from '@/lib/use-locale';
 import { dateTime } from '@/lib/format';
@@ -139,8 +140,14 @@ const pool = computed(() => (data.value ? referencePool(choice.value, data.value
 // 換成不能當範例的結果時取消勾選，不然伺服器會拒絕（reference_needs_a_winner）
 watch(pool, (p) => { if (!p) addRef.value = false; });
 const poolHint = computed(() => (!choice.value ? t('reviewAi.arb.form.pool.pick') : pool.value ? t(`reviewAi.arb.form.pool.${pool.value}`) : t('reviewAi.arb.form.pool.none')));
-/** 選「AI 對」而原決定是通過：仲裁不會改它，指向既有的重新審核入口 */
+/** 選「AI 對」而原決定是通過：仲裁不改原決定，依處置版本說明作品管理的下一步 */
 const reopenHint = (value: Arbitration | null) => value === 'ai_right' && data.value?.human.decision === 'approved';
+const { mode: reopenMode } = useModerationMode(() => reopenHint(result.value?.value ?? choice.value));
+const reopenGuidance = useReopenGuidance();
+const reopenText = computed(() => {
+  if (reopenMode.value === 'legacy') return t('reviewAi.arb.form.reopenHint');
+  return reopenMode.value === 'v2' ? reopenGuidance('arbReopen') : t('moderationV2.arbReopen');
+});
 const reopenTo = computed(() => (data.value ? lp(`/review/cards?q=${encodeURIComponent(data.value.submission.cardId)}`) : ''));
 
 async function submit() {
@@ -325,8 +332,8 @@ const history = computed(() => [...(data.value?.arbitrations ?? [])].reverse());
             <p v-if="result.noteTypes.length" class="ai-chips" data-result-note-types><span v-for="type in result.noteTypes" :key="type" class="chip ai-tag">{{ t(`reviewAi.note.type.${type}`) }}</span></p>
             <p v-if="result.note" class="ai-text">{{ t('reviewAi.arb.done.note', { note: result.note }) }}</p>
             <div v-if="reopenHint(result.value)" class="notice ai-item__row" role="note" data-reopen-hint>
-              <span>{{ t('reviewAi.arb.form.reopenHint') }}</span>
-              <RouterLink class="btn btn--sm" :to="reopenTo" data-reopen-link>{{ t('reviewAi.arb.form.reopenLink') }}</RouterLink>
+              <span>{{ reopenText }}</span>
+              <RouterLink class="btn btn--sm" :to="reopenTo" data-reopen-link>{{ t(reopenMode === 'legacy' ? 'reviewAi.arb.form.reopenLink' : 'moderation.tab.cards') }}</RouterLink>
             </div>
             <p class="subtle ai-note">{{ t('reviewAi.arb.done.rule') }}</p>
             <p v-if="next && !next.id" class="subtle ai-note" data-next-none>{{ t('reviewAi.arb.done.nextNone') }}</p>
@@ -347,8 +354,8 @@ const history = computed(() => [...(data.value?.arbitrations ?? [])].reverse());
               </label>
             </div>
             <div v-if="reopenHint(choice)" class="notice ai-item__row" role="note" data-reopen-hint>
-              <span>{{ t('reviewAi.arb.form.reopenHint') }}</span>
-              <RouterLink class="btn btn--sm" :to="reopenTo" data-reopen-link>{{ t('reviewAi.arb.form.reopenLink') }}</RouterLink>
+              <span>{{ reopenText }}</span>
+              <RouterLink class="btn btn--sm" :to="reopenTo" data-reopen-link>{{ t(reopenMode === 'legacy' ? 'reviewAi.arb.form.reopenLink' : 'moderation.tab.cards') }}</RouterLink>
             </div>
             <ReviewAiNoteField v-model:types="noteTypes" v-model:note="note" context="arbitration" id-base="ai-arb-note" :disabled="sending" />
             <label class="ai-check" :class="{ 'ai-check--off': !pool }">

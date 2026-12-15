@@ -1,3 +1,4 @@
+import { useI18n } from "vue-i18n";
 import original from "../locales/moderation-v2/zh-Hant.json";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import type { ReviewDetail } from "./api";
@@ -68,12 +69,13 @@ export function useCaseRequests() {
   return { identity, owner, request, reset, track, signal: () => controller.signal };
 }
 
-export function useModerationMode() {
+export function useModerationMode(active: () => boolean = () => true) {
   const { identity, request, reset, signal } = useCaseRequests();
   const mode = ref<"loading" | "failed" | "legacy" | "v2">("loading");
   async function check() {
     reset();
     mode.value = "loading";
+    if (!active()) return;
     const current = signal();
     try {
       const result = await request<{moderationV2:boolean}>("/moderation/capabilities");
@@ -82,8 +84,16 @@ export function useModerationMode() {
       if (!current.aborted) mode.value = "failed";
     }
   }
-  watch(identity, check, { immediate:true, flush:"sync" });
+  watch([identity, active], check, { immediate:true, flush:"sync" });
   return { mode, check, v2:computed(() => mode.value === "v2") };
+}
+
+export function useReopenGuidance() {
+  const { t } = useI18n();
+  return (context: "reopen" | "reopenFrozen" | "frozenDecide" | "arbReopen") =>
+    [t("moderationV2." + context), t("moderationV2.delistGuide", {
+      works: t("moderation.tab.cards"), action: t("moderationV2.make_private"),
+    })].join(" ");
 }
 
 export function caseError(error: unknown) {

@@ -41,5 +41,10 @@
   "expires": "Restore by {time} (Taipei) · Days left: {n}",
   "expired": "The deadline passed. Removal is in progress and cannot be undone.",
   "empty": "No cards are awaiting removal.",
-  "deadline": "Passing the deadline does not automatically reassign this case."
+  "deadline": "Passing the deadline does not automatically reassign this case.",
+  "reopen": "The card returns to the review queue. Only managers can reject it.",
+  "reopenFrozen": "Review the public details saved when the case opened. You can keep the approval or correct the rating.",
+  "frozenDecide": "This review uses the public details saved when the case opened.",
+  "arbReopen": "Arbitration leaves the original approval in place.",
+  "delistGuide": "Reopening a review does not delist the card. To delist it, choose “{action}” in “{works}”. Another reviewer must approve the proposal first."
 }

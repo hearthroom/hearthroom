@@ -2,7 +2,7 @@
 import ModerationCaseView from "@/components/ModerationCaseView.vue";
 import ModerationName from "@/components/ModerationName.vue";
 import ModerationDeleted from "@/components/ModerationDeleted.vue";
-import { useModerationMode, reviewerName, type Proposal } from "@/lib/moderation-v2";
+import { useModerationMode, useReopenGuidance, reviewerName, type Proposal } from "@/lib/moderation-v2";
 import { communityRequest } from "@/lib/community";
 import ModerationSettingsView from '@/components/ModerationSettings.vue';
 import type { ModerationSettings } from '../../../shared/moderation-settings';
@@ -69,7 +69,13 @@ const canCorrectRating=computed(()=>history.value?.card.canCorrectRating??false)
 const reopenChip=computed(()=>reopenState.value?.state==='available'?'available':reopenState.value?.state==='in_progress'?'in_progress':'blocked');
 const actions=computed(()=>history.value?[...(v2.value?[]:[history.value.card.boardHidden?'restore_listing':'delist',history.value.card.publicBlocked?'restore_public':'suspend']),...(canReopen.value?['reopen']:[]),...((history.value.card.coverUrl || history.value.card.coverReviewSensitive)?['cover_mark']:[]),...(canCorrectRating.value?['rating']:[])]:[]);
 const operation=ref(crypto.randomUUID());
-const actionProposal=computed(()=>action.value==='reopen'&&reopenState.value?.frozenOnly?'moderation.proposal.reopenFrozen':`moderation.proposal.${action.value}`);
+const reopenGuidance=useReopenGuidance();
+function reopenExplanation(confirming=false) {
+ const frozen=reopenState.value?.frozenOnly;
+ if(v2.value)return reopenGuidance(frozen?'reopenFrozen':'reopen');
+ return t(frozen?'moderation.proposal.reopenFrozen':confirming?'moderation.effect.reopen':'moderation.proposal.reopen');
+}
+const actionProposal=computed(()=>action.value==='reopen'?reopenExplanation():t(`moderation.proposal.${action.value}`));
 const identity=()=>`${currentProvider()}:${session.me?.accountNumId??''}`;
 let generation=0, selectionGeneration=0, alive=true;
 let ownConfirmation=false;
@@ -346,7 +352,7 @@ function resolve(decision:'confirm'|'dismiss'){if(!selected.value)return;return 
 function propose(){
  if(!history.value)return;
  if(action.value==='reopen'&&canReopen.value)return perform(`/cards/${history.value.card.id}/reopen`,{reason:reason.value.trim()},
-  t('moderation.action.reopen'),t(reopenState.value?.frozenOnly?'moderation.proposal.reopenFrozen':'moderation.effect.reopen'),{keepCard:true});
+  t('moderation.action.reopen'),reopenExplanation(true),{keepCard:true});
  if(v2.value)return;
  const delist=action.value==='delist';
  return perform('/cases',{
@@ -558,7 +564,7 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
        :disabled="!reviewer.reviewer || (!!history.card.authorHandle && history.card.authorHandle===session.profile?.handle)" :submit="setCover" @busy="v=>busy=v" />
      <RatingCorrection v-else-if="action==='rating'&&canCorrectRating" :key="history.card.id" :card="history.card" :token="token" :disabled="busy" @busy="v=>busy=v" @saved="clearSubmittedDraft" @updated="ratingUpdated" @again="ratingAgain" />
      <template v-else-if="!v2||action==='reopen'">
-     <p class="subtle">{{t(actionProposal)}}</p><label for="card-reason">{{t('moderation.reason')}}</label><textarea autocomplete="off" id="card-reason" v-model="reason" class="input" rows="4" maxlength="2000" :disabled="busy"/>
+     <p class="subtle">{{actionProposal}}</p><label for="card-reason">{{t('moderation.reason')}}</label><textarea autocomplete="off" id="card-reason" v-model="reason" class="input" rows="4" maxlength="2000" :disabled="busy"/>
      <ModerationDraftHint :restored="restored" :dirty="!!currentDraft" :busy="locked" @clear="discardDraft"/>
      <button class="btn btn--danger work-submit" :disabled="locked||!reason.trim()" @click="propose">{{t(`moderation.action.${action}`)}}</button>
      </template>

@@ -3,10 +3,12 @@ import { createApp, h, nextTick, ref } from "vue";
 import { createPinia } from "pinia";
 import { createRouter, createMemoryHistory } from "vue-router";
 import { i18n } from "../src/lib/i18n";
+import { confirmState, settleConfirm } from "../src/lib/confirm";
 import Dialog from "../src/components/ModerationDialog.vue";
 import Page from "../src/pages/ModerationPage.vue";
 
-const api=vi.hoisted(()=>({ request:vi.fn() }));
+const api=vi.hoisted(()=>({ request:vi.fn(), moderation:vi.fn() }));
+vi.mock("../src/lib/moderation",()=>({moderationRequest:api.moderation}));
 vi.mock("../src/lib/community",async original=>({...await original<object>(),communityRequest:api.request}));
 vi.mock("../src/lib/session",()=>({useSession:()=>({me:{accountNumId:2},accessToken:async()=>"fixture"})}));
 vi.mock("../src/lib/review",()=>({useReviewer:()=>({refresh:vi.fn(),reviewer:true,role:"reviewer",pending:1})}));
@@ -52,4 +54,31 @@ it("keeps Escape inside the reading dialog after the submitted action disappears
     document.activeElement!.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));
     expect(close).toHaveBeenCalledOnce();
   } finally { app.unmount(); }
+});
+
+it.each([[true,false],[true,true],[false,false],[false,true]])("explains re-review and its confirmation for v2=%s frozen=%s",async(v2,frozenOnly)=>{
+  const card={id:"42",cardNumber:42,name:"Sample",version:"v1",tags:[],status:"approved",reopen:{state:"available",frozenOnly}};
+  api.request.mockImplementation(async(path:string)=>path==="/moderation/capabilities"?{moderationV2:v2}:
+    !v2?null:{cardId:42,availability:"unavailable",actions:[],detail:null});
+  api.moderation.mockImplementation(async(path:string)=>path.startsWith("/cards?")?{items:[card]}:{card,cases:[],events:[],reviews:[]});
+  const router=createRouter({history:createMemoryHistory(),routes:[{path:"/review/cards",component:Page,meta:{managementTab:"cards"}}]});
+  await router.push("/review/cards?q=42");
+  const app=createApp(Page).use(createPinia()).use(router).use(i18n);
+  try {
+    app.mount(document.createElement("div"));
+    await vi.waitFor(()=>expect(document.querySelector("#case-action")).toBeTruthy());
+    const select=document.querySelector<HTMLSelectElement>("#case-action")!;
+    select.value="reopen";select.dispatchEvent(new Event("change"));await nextTick();
+    const legacy=frozenOnly?"moderation.proposal.reopenFrozen":"moderation.proposal.reopen";
+    const action=i18n.global.t("moderationV2.make_private");
+    const body=document.querySelector(".work-detail")!.textContent;
+    expect(body).toContain(v2?action:i18n.global.t(legacy));
+    if(v2)expect(body).not.toContain(i18n.global.t("moderation.action.suspend"));
+    const input=document.querySelector<HTMLTextAreaElement>("#card-reason")!;
+    input.value="Fixture";input.dispatchEvent(new Event("input"));await nextTick();
+    document.querySelector<HTMLButtonElement>(".work-submit")!.click();
+    const message=confirmState.current?.message;
+    expect(message).toContain(v2?action:i18n.global.t(frozenOnly?legacy:"moderation.effect.reopen"));
+    if(v2)expect(message).not.toContain(i18n.global.t("moderation.action.suspend"));
+  } finally { settleConfirm(false);app.unmount(); }
 });
