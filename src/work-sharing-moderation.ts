@@ -44,7 +44,7 @@ const requireOne = (db: D1Database) =>
 
 export function privateProjectionStatements(db: D1Database, r: PrivateReceipt): D1PreparedStatement[] {
   return [
-    db.prepare(`UPDATE managed_work_access SET access='private',epoch=?,restriction=?,
+    db.prepare(`UPDATE managed_work_access SET access='private',approved_role_id=NULL,epoch=?,restriction=?,
       requires_review=1,review_epoch_floor=?,moderation_reason=?,sync_state='complete',sync_operation_id=NULL
       WHERE work_id=? AND provider=? AND source_role_id=? AND sync_state='changing'
       AND sync_operation_id=? AND epoch=? AND epoch<? AND moderation_revision=confirmed_moderation_revision
@@ -52,7 +52,8 @@ export function privateProjectionStatements(db: D1Database, r: PrivateReceipt): 
         AND source_provider=managed_work_access.provider AND source_role_id=managed_work_access.source_role_id)`)
       .bind(r.epoch,r.restriction,r.epoch,r.restored?null:(r.authorNote??'').trim(),r.workId,r.provider,r.sourceRoleId,r.operationId,r.expectedEpoch,r.epoch),
     requireOne(db),
-    db.prepare(`UPDATE cards SET status='unshared',provider_public_epoch=provider_public_epoch+1
+    // Retain approved_version_id as review history, not as an active role grant.
+    db.prepare(`UPDATE cards SET status='unshared',approved_hosted_role_id=NULL,provider_public_epoch=provider_public_epoch+1
       WHERE provider=? AND source_role_id=?`).bind(r.provider,r.sourceRoleId),
     requireOne(db),
     ...invalidateReviewStatements(db,r),

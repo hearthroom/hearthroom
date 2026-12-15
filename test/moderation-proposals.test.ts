@@ -481,8 +481,8 @@ it("allows a human reviewer to find a delisted card by number for deletion, with
     expect(res.status).toBe(200);
     return (await res.json<{items: {id:string}[]}>()).items.map(x=>x.id);
   };
-  await db.prepare("UPDATE cards SET status='unshared'").run();
-  await db.prepare("UPDATE managed_work_access SET access='private',requires_review=1,moderation_reason=''").run();
+  await db.prepare("UPDATE cards SET status='unshared',approved_hosted_role_id=NULL").run();
+  await db.prepare("UPDATE managed_work_access SET access='private',approved_role_id=NULL,requires_review=1,moderation_reason=''").run();
   expect(await items()).toEqual([card]);
   expect(await items("#" + card)).toEqual([card]);
   expect(await items("")).toEqual([]);

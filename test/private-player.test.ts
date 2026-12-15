@@ -33,7 +33,7 @@ async function fixture(approved=true){
   if(!state.tokens.has(token)||!state.allowed.has(requested))return Response.json({error:'not_found'},{status:404});
   return Response.json({characterRoleId:state.mode==='wrong_role'?crypto.randomUUID():requested,accountNumId:state.mode==='wrong_author'?99:11,roleName:requested===source?'Played source':'Retained approved version',roleDesc:'Public summary',language:'zh',roleDetailDesc:'Private instructions must not escape',jailbreak:'Never expose'});
  });
- return {source,target,work,state,network};
+ return {source,target,work,state,network,author};
 }
 async function request(path:string,token?:string){
  const context=createExecutionContext();
@@ -50,6 +50,22 @@ it('lets a Provider-qualified past player read the retained approved version wit
  expect(JSON.stringify(body)).not.toMatch(/Private instructions|jailbreak|Never expose/);
  expect(response.headers.get('Cache-Control')).toContain('no-store');expect(response.headers.get('X-Robots-Tag')).toContain('noindex');
  expect(network).toHaveBeenCalledTimes(1);
+});
+it('retains the exact reviewed target after delisting only for a Provider-qualified player',async()=>{
+ const {source,target,work,author}=await fixture();
+ const card=(await getCard(env.DB,source))!;
+ await env.DB.batch([
+  env.DB.prepare(`INSERT INTO hosting_versions(version_id,work_id,member_id,operation_id,source_role_id,provider,hosted_revision_id,card_id,public_role,state,created_at)
+   VALUES('old',?,?,'op',?,'arkolink',?,?,'{}','approved',1)`).bind(work,author,source,target,card.id),
+  env.DB.prepare("UPDATE cards SET status='unshared',approved_version_id='old',approved_hosted_role_id=NULL,rating='G' WHERE id=?").bind(card.id),
+  env.DB.prepare("UPDATE managed_work_access SET requires_review=1,review_epoch_floor=2,approved_role_id=NULL WHERE work_id=?").bind(work),
+ ]);
+ const endpoint='/v1/cards/'+source;
+ expect((await request(endpoint,'stranger')).status).toBe(404);
+ expect(await (await request(endpoint,'player')).json()).toMatchObject({roleId:target,status:'private',canInteract:false,listed:false});
+ expect(await (await request(endpoint+'/platforms','player')).json()).toEqual({platforms:[{provider:'arkolink',roleId:target,playable:true}]});
+ await env.DB.prepare("UPDATE hosting_versions SET state='rejected' WHERE version_id='old'").run();
+ expect((await request(endpoint,'player')).status).toBe(404);
 });
 it('advertises only the same authenticated private target as playable',async()=>{
  const {source,target}=await fixture();

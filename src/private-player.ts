@@ -33,7 +33,15 @@ export async function privatePlayerCard(env:Env,row:CardRow,token:string|undefin
   if(policy.sync_state!=='complete'||policy.moderation_revision!==policy.confirmed_moderation_revision)throw new HttpError(503,'visibility_sync_pending');
   // Prefer the reviewed immutable version. Provider only grants the mutable source
   // to someone who actually played that source, not merely another work version.
-  const targets=[...new Set([row.approved_hosted_role_id,row.source_role_id].filter((id):id is string=>!!id))];
+  // Moderation retires both active pointers. The sealed edition is only a
+  // candidate for the same per-player Provider check, never a grant by itself.
+  let reviewed=row.approved_hosted_role_id;
+  if(!reviewed&&policy.requires_review&&row.status==='unshared'&&row.approved_version_id){
+   reviewed=await env.DB.prepare(`SELECT hosted_revision_id FROM hosting_versions
+    WHERE version_id=? AND work_id=? AND provider=? AND source_role_id=? AND card_id=? AND state='approved'`)
+    .bind(row.approved_version_id,policy.work_id,row.provider,row.source_role_id,row.id).first<string>('hosted_revision_id');
+  }
+  const targets=[...new Set([reviewed,row.source_role_id].filter((id):id is string=>!!id))];
   for(const target of targets){
    const role=await readTarget(env,row,target,token);
    if(!role)continue;
