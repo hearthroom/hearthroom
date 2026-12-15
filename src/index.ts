@@ -1,5 +1,6 @@
 import { providerModerationWebhook } from './card-moderation-webhook';
 import { deliverCardReportAlerts } from "./card-report-alerts";
+import { moderationV2Enabled } from "./moderation-v2";
 import { cardReportRoutes } from "./card-report-routes";
 import { markCardReportsOverdue } from "./card-reports";
 import { CHAT_BODY_MISSING, chatBodyObservation } from "../shared/chat-body-observation";
@@ -340,6 +341,10 @@ app.route('/',enforcementNoticeRoutes());
 app.route('/',providerModerationWebhook);
 app.route('/',cardRewardPublicationRoutes);
 app.route("/", moderationRoutes);
+app.get("/v1/moderation/capabilities", async c => {
+  await requireReviewer(c);
+  return c.json({ moderationV2: moderationV2Enabled(c.env) }, 200, { "Cache-Control": "private, no-store" });
+});
 app.route("/", gameRoutes);
 app.route("/", reviewerCardDeleteRoutes);
 app.route("/", commentModerationRoutes);
