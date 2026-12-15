@@ -463,6 +463,7 @@
   "cardModeration.reason": "理由：{reason}。",
   "cardModeration.reviewerDeleteDetail": "カード番号 {cardNumber}。削除後30日以内（{deadline} まで）は復元できます。再確認をご希望の場合は Discord で運営にご連絡ください。",
   "cardModeration.appeal": "理由に沿って作品を修正し、Discord で再確認を依頼してください。制限解除後は、編集画面から再申請できます。",
+  "cardModeration.appealNoReason": "作品を修正したら、Discord で再確認を依頼してください。制限解除後は、編集画面から再申請できます。",
   "cardModeration.edit": "作品は編集画面で確認・修正できます。不明点は Discord で運営にお問い合わせください。",
   "cardModeration.restored": "現在の公開状態は編集画面で確認できます。",
   "cardModeration.metadata": "再審査で運営が作品の公開情報を修正しました。",

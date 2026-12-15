@@ -463,6 +463,7 @@
   "cardModeration.reason": "Reason: {reason}.",
   "cardModeration.reviewerDeleteDetail": "Card {cardNumber}. The card can be restored within 30 days of deletion, until {deadline}. Contact the team on Discord to request a review.",
   "cardModeration.appeal": "Revise the work based on the reason above, then request a review on Discord. Once the restriction is lifted, you can submit again from the editor.",
+  "cardModeration.appealNoReason": "After revising your work, request a review on Discord. Once the restriction is lifted, you can submit again from the editor.",
   "cardModeration.edit": "You can view or edit your work in the editor. Contact the team on Discord if you have questions.",
   "cardModeration.restored": "Check the current visibility of your work in the editor.",
   "cardModeration.metadata": "The moderation team corrected public details during re-review.",

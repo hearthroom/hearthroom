@@ -1,3 +1,4 @@
+import { REVIEWER_DELETED_LABEL } from './reviewer-card-visibility';
 import { moderationV2Enabled, moderationVisibilityEnabled } from './moderation-v2';
 import { delistedCardLookup, pendingProposals } from './moderation-proposals';
 import { reviewerNames, UNSET_REVIEWER } from './reviewer-name';
@@ -31,14 +32,16 @@ export const moderationRoutes = new Hono<{ Bindings: Env }>();
 type Action = 'delist' | 'suspend' | 'restore_listing' | 'restore_public';
 type StaffRole = 'reviewer' | 'manager' | 'owner';
 interface CaseRow { migration_operation_id?:string|null;card_number:number;rating:string|null;public_evidence:string;id:string; provider:string; source_role_id:string; version_id:string; title:string; author_member_id:string; action:Action; reason:string; created_by:string; status:string; created_at:number; decided_at:number|null; resolution:string|null;resolved_by:string|null }
-interface ManagedCard extends CoverFlags { landing_excluded?:number; fandom:string;fandom_qid:string|null;featured_at:number|null; summaries:string;background_url:string|null;search_text:string;card_number:number;id:string; provider:string; source_role_id:string; approved_version_id:string|null; reviewed_hash:string; names:string; tags:string; status:string; board_hidden:number; public_blocked:number; rating:string|null; author_member_id:string }
-const CARD = `SELECT c.*,cn.cover_author_sensitive,cn.cover_review_sensitive,cn.cover_review_url,(SELECT num FROM card_numbers WHERE provider=c.provider AND source_role_id=c.source_role_id) AS card_number,EXISTS(SELECT 1 FROM landing_exclusions x WHERE x.card_id=c.id) AS landing_excluded,${cardAuthorMemberSql('c')} AS author_member_id FROM cards c
+interface ManagedCard extends CoverFlags { reviewer_deleted?:number; landing_excluded?:number; fandom:string;fandom_qid:string|null;featured_at:number|null; summaries:string;background_url:string|null;search_text:string;card_number:number;id:string; provider:string; source_role_id:string; approved_version_id:string|null; reviewed_hash:string; names:string; tags:string; status:string; board_hidden:number; public_blocked:number; rating:string|null; author_member_id:string }
+const cardSelect = (forDisplay: boolean) => `SELECT c.*,${forDisplay ? REVIEWER_DELETED_LABEL + ',' : ''}cn.cover_author_sensitive,cn.cover_review_sensitive,cn.cover_review_url,(SELECT num FROM card_numbers WHERE provider=c.provider AND source_role_id=c.source_role_id) AS card_number,EXISTS(SELECT 1 FROM landing_exclusions x WHERE x.card_id=c.id) AS landing_excluded,${cardAuthorMemberSql('c')} AS author_member_id FROM cards c
  LEFT JOIN card_numbers cn ON cn.num=c.id`;
+const CARD = cardSelect(false);
+const DISPLAY_CARD = cardSelect(true);
 const reasonOf = (v:unknown) => { if(typeof v!=='string'||!v.trim()||v.length>2000)throw new HttpError(400,'moderation_reason_required');return v.trim(); };
 export const operationOf = (v:unknown) => { if(typeof v!=='string'||!/^[a-zA-Z0-9-]{16,80}$/.test(v))throw new HttpError(400,'invalid_arguments');return v; };
 async function roleOf(db:D1Database,id:string):Promise<StaffRole>{return (await db.prepare('SELECT role FROM reviewers WHERE member_id=? AND revoked_at IS NULL').bind(id).first<{role:StaffRole}>())?.role ?? 'reviewer';}
 async function manager(db:D1Database,id:string){if(await roleOf(db,id)==='reviewer')throw new HttpError(403,'moderation_manager_required');}
-async function cardOf(db:D1Database,id:string){const row=await db.prepare(CARD+' WHERE c.id=?').bind(id).first<ManagedCard>();if(!row)throw new HttpError(404,'card not found');return row;}
+async function cardOf(db:D1Database,id:string,query=CARD){const row=await db.prepare(query+' WHERE c.id=?').bind(id).first<ManagedCard>();if(!row)throw new HttpError(404,'card not found');return row;}
 async function caseOf(db:D1Database,id:string){const row=await db.prepare('SELECT * FROM moderation_cases WHERE id=?').bind(id).first<CaseRow>();if(!row)throw new HttpError(404,'not_found');return row;}
 async function guardCard(db:D1Database,card:ManagedCard,memberId:string){
  if(card.author_member_id===memberId)throw new HttpError(403,'moderation_self_review');
@@ -55,7 +58,7 @@ async function syncCase(env:Env,row:CaseRow){
 }
 async function managedCase(db:D1Database,row:CaseRow){return row.provider===DEFAULT_PROVIDER&&await managedWork(db,row.provider,row.source_role_id);}
 const publicCase=(r:CaseRow,memberId:string)=>({id:r.id,cardNumber:r.card_number,action:r.action,title:r.title,reason:r.reason,status:r.status,createdAt:r.created_at,decidedAt:r.decided_at,version:r.version_id,createdByMe:r.created_by===memberId,resolution:r.resolution,...(r.migration_operation_id?{migrated:true}:{})});
-const projection=(r:ManagedCard,lang:string)=>({id:String(r.id),provider:r.provider,featured:r.featured_at!=null,name:pickLocale(JSON.parse(r.names) as Localized,lang),tags:JSON.parse(r.tags) as string[],fandom:r.fandom??'',fandomId:r.fandom_qid??null,status:r.status,boardHidden:!!r.board_hidden,publicBlocked:!!r.public_blocked,landingExcluded:!!r.landing_excluded,version:r.approved_version_id||r.reviewed_hash,rating:r.rating??null,cardNumber:r.card_number??null,...(r.status==='approved'?{coverUrl:r.background_url,...coverState(r,r.background_url)}:{})});
+const projection=(r:ManagedCard,lang:string)=>({id:String(r.id),provider:r.provider,featured:r.featured_at!=null,name:pickLocale(JSON.parse(r.names) as Localized,lang),tags:JSON.parse(r.tags) as string[],fandom:r.fandom??'',fandomId:r.fandom_qid??null,status:r.status,boardHidden:!!r.board_hidden,publicBlocked:!!r.public_blocked,reviewerDeleted:!!r.reviewer_deleted,landingExcluded:!!r.landing_excluded,version:r.approved_version_id||r.reviewed_hash,rating:r.rating??null,cardNumber:r.card_number??null,...(r.status==='approved'?{coverUrl:r.background_url,...coverState(r,r.background_url)}:{})});
 async function mutate<T>(run:()=>Promise<T>):Promise<T>{try{return await run();}catch(e){if(e instanceof HttpError)throw e;if(/moderation_conflict|UNIQUE constraint/.test(String(e)))throw new HttpError(409,'moderation_conflict');throw e;}}
 
 // 只有分享活動的設定路由（五語介紹、橫幅上傳）超過 16 KB，上限在 campaign-routes.ts 自己設；其他活動審核路由照樣受這個上限。
@@ -135,11 +138,11 @@ moderationRoutes.get('/v1/moderation/cards',async c=>{
  const rows=await c.env.DB.prepare(`WITH page AS MATERIALIZED (
    SELECT c.id FROM cards c ${index} WHERE ${visible} AND (c.rating IS NOT 'R' OR ?)${filter.sql}
    ORDER BY c.registered_at DESC,c.id LIMIT 31 OFFSET ?)
-   ${CARD} JOIN page ON page.id=c.id ORDER BY c.registered_at DESC,c.id`).bind(...(includeDelisted?[member.id]:[]),Number(age),...filter.args,offset).all<ManagedCard>();
+   ${DISPLAY_CARD} JOIN page ON page.id=c.id ORDER BY c.registered_at DESC,c.id`).bind(...(includeDelisted?[member.id]:[]),Number(age),...filter.args,offset).all<ManagedCard>();
  return c.json({items:rows.results.slice(0,30).map(r=>projection(r,c.req.query('lang')||'zh-Hant')),hasNext:rows.results.length>30});
 });
 moderationRoutes.get('/v1/moderation/cards/:id',async c=>{
- const member=await requireReviewer(c);const db=c.env.DB;const card=await cardOf(db,c.req.param('id'));
+ const member=await requireReviewer(c);const db=c.env.DB;const card=await cardOf(db,c.req.param('id'),DISPLAY_CARD);
  if(card.rating==='R'&&(await memberNsfw(db,member.id)).ageVerifiedAt===null)throw new HttpError(403,'age_verification_required');
  const target=await reviewReopenTarget(db,String(card.id),member.id);
  const reopen={state:target.unavailable==='already_pending'?'in_progress':target.unavailable??'available',

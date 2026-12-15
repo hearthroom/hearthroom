@@ -371,6 +371,7 @@ function isMadePrivate(card: ManagedCard) {
  return v2.value && card.status==='unshared';
 }
 function cardStatus(card: ManagedCard) {
+ if(card.reviewerDeleted)return t('moderationV2.deleted');
  if(isMadePrivate(card))return t('visibility.badge.madePrivate');
  return t(card.publicBlocked?'moderation.blocked':card.boardHidden?'moderation.unlisted':'moderation.listed');
 }
@@ -457,7 +458,8 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
     <ModerationTile v-for="card in cards" :key="card.id" :number="card.cardNumber" :name="card.name" :url="card.coverUrl" :sensitive="card.coverSensitive"
      :draft="!!drafts.get(reportGroup?'rep:'+reportGroup:'card:'+card.id)" :status="cardStatus(card)"
      @click="selectCard(card,true,$event.currentTarget)">
-     <span v-if="isMadePrivate(card)" class="chip warning" aria-hidden="true">{{cardStatus(card)}}</span>
+     <span v-if="card.reviewerDeleted" class="chip danger" aria-hidden="true">{{cardStatus(card)}}</span>
+     <span v-else-if="isMadePrivate(card)" class="chip warning" aria-hidden="true">{{cardStatus(card)}}</span>
      <template v-else>
       <span v-if="card.boardHidden" class="chip warning">{{t('moderation.grid.chipDelisted')}}</span>
       <span v-if="card.publicBlocked" class="chip danger">{{t('moderation.grid.chipSuspended')}}</span>
@@ -501,7 +503,7 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
    :version="proposal?.version??selected?.version??displayCard?.version" :url="selected?.coverUrl??displayCard?.coverUrl" :sensitive="selected?.coverSensitive??displayCard?.coverSensitive" :busy="locked" @close="dismiss">
    <template #status>
     <span v-if="selected&&!decisionBlocked" class="chip">{{caseStatus(selected)}}</span>
-    <span v-else-if="displayCard&&(!v2||isMadePrivate(displayCard))" class="chip">{{cardStatus(displayCard)}}</span>
+    <span v-else-if="displayCard&&(!v2||displayCard.reviewerDeleted||isMadePrivate(displayCard))" class="chip">{{cardStatus(displayCard)}}</span>
    </template>
    <template #notice>
     <div v-if="error||done||optionsChanged||decisionBlocked">

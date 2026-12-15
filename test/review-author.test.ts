@@ -97,6 +97,20 @@ describe("審核頁看得到原作者", () => {
     expect(((await (await detail(id)).json()) as any).author.cardCount).toBe(4);
   });
 
+  it("作者作品只揭示已刪除狀態，不揭示內部理由", async () => {
+    await submit("role-1");
+    const id = await pendingOf("role-1");
+    expect((await act(id, "claim", "rev-a")).status).toBe(200);
+    await registerCard(190007, "old-card", AUTHOR, "approved");
+    await env.DB.prepare(`INSERT INTO reviewer_card_deletions
+      (removal_id,card_id,provider,source_role_id,reviewer_id,reason,previous_blocked,state,updated_at)
+      VALUES ('test-deleted',190007,'arkolink','old-card','staff','private test reason',0,'hidden',1)`).run();
+    const result = await (await authorCards(id)).json<{items: {id:string}[]}>();
+    expect(result.items.find(c=>c.id==="190007")).toMatchObject({publicBlocked:true,reviewerDeleted:true});
+    expect(result.items.find(c=>c.id!=="190007")).toMatchObject({publicBlocked:false,reviewerDeleted:false});
+    expect(JSON.stringify(result)).not.toContain('private test reason');
+  });
+
   it("跟審核頁同一道門：不是審核員 403、AI 審核帳號 403、沒領 409", async () => {
     await submit("role-1");
     const id = await pendingOf("role-1");

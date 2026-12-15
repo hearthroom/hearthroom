@@ -114,11 +114,12 @@ it("shows the migration label only for explicitly migrated cases in work history
 });
 
 it.each([
+  {v2:true,status:"approved",privateBadge:false,reviewerDeleted:true},
   {v2:true,status:"unshared",privateBadge:true},
   {v2:true,status:"approved",privateBadge:false},
   {v2:false,status:"unshared",privateBadge:false},
-])("labels exact card matches in the grid, accessible status and dialog for v2=$v2 status=$status",async({v2,status,privateBadge})=>{
-  const card={id:"73",cardNumber:73,name:"Sample",version:"v1",tags:[],status};
+])("labels exact card matches in the grid, accessible status and dialog for v2=$v2 status=$status deleted=$reviewerDeleted",async({v2,status,privateBadge,reviewerDeleted=false})=>{
+  const card={id:"73",cardNumber:73,name:"Sample",version:"v1",tags:[],status,reviewerDeleted,publicBlocked:reviewerDeleted,boardHidden:reviewerDeleted};
   api.request.mockImplementation(async(path:string)=>path==="/moderation/capabilities"?{moderationV2:v2}:
     !v2?null:{cardId:73,availability:"unavailable",actions:[],detail:null});
   api.moderation.mockImplementation(async(path:string)=>path.startsWith("/cards?")?{items:[card]}:{card,cases:[],events:[],reviews:[]});
@@ -129,12 +130,12 @@ it.each([
   try {
     app.mount(el);
     await vi.waitFor(()=>expect(document.querySelector(".work-detail header")).toBeTruthy());
-    const label=i18n.global.t(privateBadge?"visibility.badge.madePrivate":"moderation.listed");
+    const label=i18n.global.t(reviewerDeleted?"moderationV2.deleted":privateBadge?"visibility.badge.madePrivate":"moderation.listed");
     expect(el.querySelector(".work-item .tile-status")?.textContent).toBe(label);
     const flags=el.querySelector(".work-item .tile-flags");
-    expect(flags?.textContent?.trim()).toBe(privateBadge?label:"");
+    expect(flags?.textContent?.trim()).toBe(reviewerDeleted||privateBadge?label:"");
     if(privateBadge)expect(flags?.querySelector(".chip")?.getAttribute("aria-hidden")).toBe("true");
-    expect(document.querySelector(".work-detail header .chip")?.textContent).toBe(privateBadge||!v2?label:undefined);
+    expect(document.querySelector(".work-detail header .chip")?.textContent).toBe(reviewerDeleted||privateBadge||!v2?label:undefined);
     if(privateBadge)expect(document.querySelector(".work-detail")?.textContent).not.toContain(i18n.global.t("moderation.listed"));
   } finally { app.unmount(); }
 });

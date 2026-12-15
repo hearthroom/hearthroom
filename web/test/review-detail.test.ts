@@ -652,6 +652,20 @@ const authorCards=[
  {id:'100003',name:'舊作',coverUrl:null,adultHidden:false,status:'approved',publicBlocked:false,boardHidden:false,held:false,reReview:false,decided:1,rejected:0,latest:{id:'s8',status:'approved',submittedAt:3,decidedAt:4,reopen:false},current:false},
  {id:'100004',name:null,coverUrl:null,adultHidden:true,status:'rejected',publicBlocked:false,boardHidden:false,held:false,reReview:false,decided:1,rejected:1,latest:{id:'s7',status:'rejected',submittedAt:2,decidedAt:3,reopen:false},current:false},
 ];
+it('labels deleted author works once without publishing, ranking or takedown badges',async()=>{
+ api.fetchReviewDetail.mockReset().mockResolvedValue({...pendingDetail(),author});
+ api.fetchReviewAuthorCards.mockResolvedValue({items:[{...authorCards[2],reviewerDeleted:true,publicBlocked:true,boardHidden:true},{...authorCards[0],publicBlocked:true}],total:2});
+ await remount();
+ await vi.waitFor(()=>expect(el.querySelector('[data-author-cards-toggle]')).toBeTruthy());
+ el.querySelector<HTMLButtonElement>('[data-author-cards-toggle]')!.click();
+ await vi.waitFor(()=>expect(el.querySelector('[data-author-card]')).toBeTruthy());
+ const chips=el.querySelector('[data-author-card="100003"] .item__chips')!;
+ expect(chips.textContent?.trim()).toBe(i18n.global.t('moderationV2.deleted'));
+ const pending=el.querySelector('[data-author-card="100001"] .item__chips')!;
+ expect(pending.textContent).toContain(i18n.global.t('review.author.status.pending'));
+ expect(pending.textContent).toContain(i18n.global.t('moderation.blocked'));
+});
+
 it('shows the original author and lists every card of the same person on demand',async()=>{
  api.fetchReviewDetail.mockReset().mockResolvedValue({...pendingDetail(),author});
  api.fetchReviewAuthorCards.mockResolvedValue({items:authorCards,total:4});

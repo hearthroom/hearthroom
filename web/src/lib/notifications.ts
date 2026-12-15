@@ -168,8 +168,9 @@ export function noticeDetail(n: CommunityNotice): { body: string; cta: string } 
       return {body:[explanation,t("cardModeration.requiresReview")].filter(Boolean).join(" "),cta:t("cardModeration.view")};
     }
     const restored = action === "restore_public" || action === "restore_listing" || action === "provider_restore";
+    const appeal = action === "suspend" || action === "provider_takedown";
     const next = restored ? t("cardModeration.restored")
-      : action === "suspend" || action === "provider_takedown" ? t("cardModeration.appeal") : t("cardModeration.edit");
+      : appeal ? t(reason ? "cardModeration.appeal" : "cardModeration.appealNoReason") : t("cardModeration.edit");
     const description = explanation || (action === "review_metadata" ? t("cardModeration.metadata") : "");
     return { body: [description,next].filter(Boolean).join(" "),cta:t("cardModeration.view") };
   }

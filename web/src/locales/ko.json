@@ -463,6 +463,7 @@
   "cardModeration.reason": "사유: {reason}.",
   "cardModeration.reviewerDeleteDetail": "카드 번호 {cardNumber}. 삭제 후 30일 이내에 복원할 수 있어요. 복원 기한은 {deadline}까지예요. 재검토를 원하면 Discord에서 운영팀에 문의해 주세요.",
   "cardModeration.appeal": "사유에 맞게 작품을 수정한 뒤 Discord에서 재검토를 요청하세요. 제한이 해제되면 편집 페이지에서 다시 제출할 수 있습니다.",
+  "cardModeration.appealNoReason": "작품을 수정한 뒤 Discord에서 재검토를 요청하세요. 제한이 해제되면 편집 페이지에서 다시 제출할 수 있습니다.",
   "cardModeration.edit": "편집 페이지에서 작품을 확인하거나 수정할 수 있습니다. 궁금한 점은 Discord에서 운영진에게 문의하세요.",
   "cardModeration.restored": "편집 페이지에서 현재 공개 상태를 확인할 수 있습니다.",
   "cardModeration.metadata": "운영진이 재심사 중 작품의 공개 정보를 수정했습니다.",

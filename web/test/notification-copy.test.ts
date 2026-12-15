@@ -158,3 +158,16 @@ it.each([
   expect(t('moderation.landingChip')).toBe(hidden);
   expect(t('moderationV2.deleteEffect')).toContain('30');
 });
+
+it.each(locales)('does not refer to a missing takedown reason in %s', async locale => {
+  await applyLocale(locale);
+  for (const action of ['suspend', 'provider_takedown']) {
+    const body = (reason?: string) => noticeDetail({...notice('card_moderation'), extra: {action, reason}})?.body;
+    for (const blank of [undefined, '  ']) {
+      expect(body(blank)).not.toMatch(/原因|理由|사유|reason/i);
+      expect(body(blank)).toContain('Discord');
+    }
+    expect(body('Public explanation')).toContain('Public explanation');
+    expect(body('Public explanation')).toContain(i18n.global.t('cardModeration.appeal'));
+  }
+});

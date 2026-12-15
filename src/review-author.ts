@@ -1,3 +1,4 @@
+import { REVIEWER_DELETED_LABEL } from "./reviewer-card-visibility";
 import { pickLocale, type Localized } from "./types";
 import type { SubmissionKind } from "./review";
 
@@ -33,6 +34,7 @@ export interface AuthorCard {
   adultHidden: boolean;
   status: string;
   publicBlocked: boolean;
+  reviewerDeleted: boolean;
   boardHidden: boolean;
   held: boolean;
   reReview: boolean;
@@ -96,6 +98,7 @@ export async function authorCards(db: D1Database, cardId: string | number, opts:
   const rows = await db
     .prepare(
       `SELECT c.id, c.names, c.background_url AS cover, c.status, c.public_blocked, c.board_hidden, c.rating,
+              ${REVIEWER_DELETED_LABEL},
               EXISTS(SELECT 1 FROM review_holds h WHERE h.card_id = c.id) AS held,
               EXISTS(SELECT 1 FROM review_submissions r WHERE r.card_id = c.id AND r.status = 'pending' AND r.reopen_of IS NOT NULL) AS re_review,
               -- 改判：改判單跟原單是同一次送審（撤回的改判不算；改判通過時原單由改判單代表）
@@ -108,7 +111,7 @@ export async function authorCards(db: D1Database, cardId: string | number, opts:
        ORDER BY c.registered_at DESC, c.id DESC LIMIT ?4`,
     )
     .bind(a.provider, a.author_num_id, a.member_id, AUTHOR_CARDS_MAX)
-    .all<{ id: number; names: string; cover: string | null; status: string; public_blocked: number; board_hidden: number; rating: string | null; held: number; re_review: number; decided: number; rejected: number; latest: string | null }>();
+    .all<{ id: number; names: string; cover: string | null; status: string; public_blocked: number; reviewer_deleted: number; board_hidden: number; rating: string | null; held: number; re_review: number; decided: number; rejected: number; latest: string | null }>();
   const total = (await db.prepare(`SELECT COUNT(*) AS n FROM cards c WHERE ${SAME_AUTHOR}`).bind(a.provider, a.author_num_id, a.member_id).first<{ n: number }>())?.n ?? rows.results.length;
   const items = rows.results.map((r): AuthorCard => {
     const hidden = r.rating === "R" && !opts.adultAllowed;
@@ -120,6 +123,7 @@ export async function authorCards(db: D1Database, cardId: string | number, opts:
       adultHidden: hidden,
       status: r.status,
       publicBlocked: !!r.public_blocked,
+      reviewerDeleted: !!r.reviewer_deleted,
       boardHidden: !!r.board_hidden,
       held: !!r.held,
       reReview: !!r.re_review,
