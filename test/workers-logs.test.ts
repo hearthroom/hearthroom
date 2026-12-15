@@ -77,3 +77,18 @@ it('keeps the auth 503 response while reporting the underlying D1 failure', asyn
   expect(points[0].blobs?.[13]).toBe('d1_overloaded');
   expect(await opsMetrics(env.DB)).toContain('hearthroom_route_5xx_total{route="/v1/auth/start",outcome="d1_overloaded"} 1\n');
 });
+
+it('counts a failed session pre-check by template without emitting analytics before QA exclusion', async () => {
+  await resetDb();
+  const ctx = createExecutionContext();
+  const writeDataPoint = vi.fn();
+  const db = failQuery('qa_session_exclusion', new Error('D1_ERROR: DB timed out'));
+  const res = await worker.fetch(new Request('https://c.test/v1/me/conversations', {
+    headers: {Cookie: '__Host-hr-session=fixture', Authorization: 'Bearer fixture'},
+  }), {...env, DB: db, AUTH_ENABLED: 'true', AUTH_ALLOWED_ORIGINS: 'https://c.test',
+    ANALYTICS_ENABLED: 'true', EVENTS: {writeDataPoint}}, ctx);
+  await waitOnExecutionContext(ctx);
+  expect(res.status).toBe(500);
+  expect(writeDataPoint).not.toHaveBeenCalled();
+  expect(await opsMetrics(env.DB)).toContain('hearthroom_route_5xx_total{route="/v1/me/conversations",outcome="d1_timeout"} 1\n');
+});

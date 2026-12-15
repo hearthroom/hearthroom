@@ -10,7 +10,7 @@ import { flushMetrics, recordOpsMetric } from "./metrics-buffer";
  */
 const METRICS = {
   route_5xx: {
-    name: "hearthroom_route_5xx_total", help: "HTTP 5xx observed by request analytics, by route template and failure class.",
+    name: "hearthroom_route_5xx_total", help: "HTTP 5xx returned by the router, by route template and failure class.",
     label: "route",
     operations: [
       "/v1/cards", "/v1/cards/:id", "/v1/cards/:id/leaderboard", "/v1/cards/:roleId/platforms",

@@ -100,6 +100,7 @@ import { configuredApiBase, openApiBaseOf } from "./providers";
 import { connectedMemberId } from './connections';
 import { saveMemberId } from './members';
 import { type Context, Hono } from "hono";
+import { matchedRoutes } from "hono/route";
 import {
   CARD_NUMBER,
   syncStatement,
@@ -200,7 +201,25 @@ import { isPromoPurchasePath, promoRedirect } from './promo-links';
 
 import { qaContextRoutes, verifyQAContext, excludeQABrowser, isQABrowser } from './qa-browser-context';
 
-const app = new Hono<{ Bindings: Env; Variables: { ev: Pending } }>();
+function failureReason(...errors: unknown[]) {
+  for (const error of errors) {
+    const reason = d1ReadFailure(error);
+    if (reason !== "d1_other") return reason;
+  }
+  return "other" as const;
+}
+
+const app = new Hono<{ Bindings: Env; Variables: { ev: Pending; summaryFailure?: ReturnType<typeof failureReason> } }>();
+
+// The session exclusion check can itself fail before analytics is safe.
+// Count only an allowlisted template and reason, never a URL or identity.
+app.use("*", async (c, next) => {
+  await next();
+  if (c.res.status < 500 || isQABrowser(c.env)) return;
+  const route = matchedRoutes(c).find(r => r.method === c.req.method && !r.path.includes("*"))?.path ?? c.req.routePath;
+  c.executionCtx.waitUntil(bumpRouteFailure(c.env.DB, route, c.get("summaryFailure") ?? failureReason(c.error)));
+});
+
 const isPublicFeedPath = (path: string) => path === '/v1/cards' || isPublicAggregatePath(path);
 
 // Public identities and avatar aliases cannot expose a test member, including
@@ -253,14 +272,11 @@ app.use("*", async (c, next) => {
   const path = new URL(c.req.url).pathname;
   if (path === "/v1/e" || path === "/v1/health" || path === "/v1/region") return;
   if (c.res.status >= 500) {
-    const failure = d1ReadFailure(c.error);
-    const reason = failure === "d1_other" ? "other" : failure;
     if (c.req.method === "GET" && isPublicFeedPath(c.req.path)) {
       ev.detail = c.error ? publicReadFailureDetail(c.error) : "public_other";
     } else {
-      ev.detail ??= reason;
+      ev.detail ??= c.get("summaryFailure") ?? failureReason(c.error);
     }
-    if (!isQABrowser(c.env)) c.executionCtx.waitUntil(bumpRouteFailure(c.env.DB, c.req.routePath, reason));
   }
   const campaign = ev.event === 'page_html' && c.req.method === 'GET'
     && clientKind(c.req.header('User-Agent')) !== 'bot'
@@ -2509,6 +2525,7 @@ app.get("/v1/me/header-summary", async (c) => {
     notificationSummary(c.env, member.id, c.req.query("lang"), c.req.header("X-Device-Token")),
   ]);
   if (review.status === "rejected" && notifications.status === "rejected") {
+    c.set("summaryFailure", failureReason(review.reason, notifications.reason));
     return c.json({ error: "header_summary_unavailable" }, 503);
   }
   note(c, { outcome: review.status === "fulfilled" && notifications.status === "fulfilled" ? "ok" : "partial" });
