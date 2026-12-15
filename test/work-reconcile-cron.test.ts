@@ -191,3 +191,25 @@ it('ignores an unknown cron during trigger propagation instead of launching hour
   expect(workPolicyGateway.change).not.toHaveBeenCalled();
   expect(await done()).toBe(0);
 });
+
+it('leaves moderation-owned work out of both recovery and remaining counts while other rows retry', async () => {
+  await seed(4);
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO moderation_operations
+      (operation_id, provider, source_role_id, work_id, card_id, action, state, intent_hash, created_at, updated_at)
+      VALUES ('moderation-job','arkolink','synthetic-0','synthetic-0',1,'make_private','applying','fixture',1,1)`),
+    env.DB.prepare(`UPDATE managed_work_access SET sync_state='changing', sync_operation_id='moderation-job'
+      WHERE work_id='synthetic-0'`),
+  ]);
+  vi.mocked(workPolicyGateway.change).mockRejectedValueOnce(new Error('synthetic network failure'));
+  await tick();
+  expect(signals()[1].doubles.slice(1,4)).toEqual([3,1,1]);
+  expect(await done()).toBe(2);
+  await tick();
+  expect(signals()[3].doubles.slice(1,4)).toEqual([1,0,0]);
+  expect(await done()).toBe(3);
+  expect(vi.mocked(workPolicyGateway.change).mock.calls.map(call=>call[3].workId))
+    .toEqual(['synthetic-1','synthetic-2','synthetic-3','synthetic-1']);
+  expect(await env.DB.prepare(`SELECT sync_operation_id,reconcile_at,restriction FROM managed_work_access
+    WHERE work_id='synthetic-0'`).first()).toEqual({sync_operation_id:'moderation-job',reconcile_at:0,restriction:'suspended'});
+});

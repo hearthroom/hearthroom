@@ -1,5 +1,6 @@
 import { upstream } from "../src/upstream";
-import { env, SELF } from "cloudflare:test";
+import worker from "../src/index";
+import { env, SELF, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { approveFixtureResponse } from "./hosted-fixture";
 import { bearer, identities, makeAgent, makeReviewer, ratingBody, resetDb, restoreUpstream, rolesOnMainSite } from "./helpers";
@@ -316,4 +317,32 @@ it("does not reveal restricted names through search or public content in staff d
   expect(await (await request(root + "?q=Hidden", "reviewer")).json()).toMatchObject({items:[]});
   expect(await (await request(root + "?q=" + cardId, "reviewer")).json()).toMatchObject({items:[{restricted:true, names:{}, artwork:""}]});
   expect((await request(root + "/" + group.id, "reviewer")).status).toBe(403);
+});
+
+it("does not mix today's public preview into a version-bound report after an overdue takeover", async () => {
+  await report("tags");
+  const root = "/v1/moderation/card-reports";
+  const { items: [group] } = await (await request(root, "reviewer")).json() as any;
+  await env.DB.prepare("UPDATE members SET display_name='冬青' WHERE id='member-30001'").run();
+  const claimed = await (await request(root + "/" + group.id + "/claim", "reviewer", {operationId: crypto.randomUUID()})).json() as any;
+  expect(claimed.content).toBeTruthy();
+  await env.DB.prepare("UPDATE card_report_groups SET due_at=1 WHERE id=?").bind(group.id).run();
+  const read = async (path: string, token: string, body?: object) => {
+    const ctx = createExecutionContext();
+    const req = new Request(url + root + path, {
+      method: body ? "POST" : "GET",
+      headers: { ...bearer(token), "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const res = await worker.fetch(req, { ...env, MODERATION_V2_ENABLED: "true" }, ctx);
+    await waitOnExecutionContext(ctx);
+    return res;
+  };
+  expect(await (await read("?tab=overdue&q=" + cardId, "reviewer2")).json()).toMatchObject({
+    items: [{ assignee: "冬青", canTakeOver: true, mine: false }],
+  });
+  const path = "/" + group.id + "/claim";
+  const result = await (await read(path, "reviewer2", { operationId: crypto.randomUUID(), revision: claimed.revision })).json() as any;
+  expect(result).toMatchObject({ content: null, mine: true });
+  expect((await read(path, "reviewer", { operationId: crypto.randomUUID(), revision: result.revision })).status).toBe(409);
 });
