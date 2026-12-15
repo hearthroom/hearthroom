@@ -404,6 +404,29 @@ describe("本站登入 cookie 直接放行單卡", () => {
     expect((await page(cookie)).html).not.toContain('rel="preload" as="image"');
   });
 
+  it.each(["/v1/me/header-summary", "/v1/me/community/notifications/summary", "/v1/me/conversations", "/v1/announcements?summary=1"])(
+    "同次讀取共用排除與登入查詢，下一次仍重驗 %s", async path => {
+      vi.spyOn(upstream, "fetchCommunityStatus").mockResolvedValue({ admin: false, featuredUsed: 0, featuredQuota: 0 });
+      const cookie = await siteSession(VIEWER);
+      const {queries, db} = recordD1(env.DB);
+      const identity = vi.spyOn(upstream, "fetchMe");
+      const request = async () => {
+        const ctx = createExecutionContext();
+        const res = await worker.fetch(new Request(origin + path, {
+          headers: { Cookie: cookie, ...bearer("viewer-token") },
+        }), {...cookieEnv(), DB: db}, ctx);
+        await waitOnExecutionContext(ctx);
+        return res.status;
+      };
+      expect(await request()).toBe(200);
+      expect(identity).not.toHaveBeenCalled();
+      expect(queries.filter(sql => /account_sessions|qa_session_exclusion/.test(sql))).toHaveLength(1);
+      await env.DB.prepare("DELETE FROM account_sessions").run();
+      expect(await request()).toBe(200);
+      expect(identity).toHaveBeenCalledTimes(1);
+    },
+  );
+
   it("不讀登入身分的路由只查 QA 排除", async () => {
     const cookie = await siteSession(VIEWER);
     const {queries, db} = recordD1(env.DB);

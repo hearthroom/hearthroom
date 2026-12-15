@@ -51,7 +51,7 @@ import {applyQAIdentity} from './members';
 import { HEAT_CRON, syncHeat } from "./heat";
 import { transferGateRoutes, isTransferHeld } from './draft-transfer-gate';
 import { syncCardQualityPlay } from './card-quality-play-sync';
-import { bumpOp, bumpApiProxy } from './ops-metrics';
+import { bumpOp, bumpApiProxy, bumpRouteFailure } from './ops-metrics';
 import { bindMetricsDb, flushMetricsWithRetry, parseMetricsFlushMs } from './metrics-buffer';
 import { apiProxyRequestPath, proxyApi } from './api-proxy';
 import { accountAuthRoutes, accountAuthMaintenance, canReadSiteSession, siteSessionCookie, syncNickname } from './account-auth';
@@ -140,7 +140,7 @@ import {scheduledFailureKind} from './scheduled-failure';
 import {reconcileUnfencedPublications,runWorkReconciliation,WORK_RECONCILE_CRON} from './work-reconcile';
 import {workPolicyGateway} from "./work-policy";
 import {AGGREGATE_RESPONSE_TTL_SECONDS,filterPublicRows,currentCardAccess,unlistedCardRow,proveCachedPublicAggregates,proveScheduledPublicCatalog,type VisibilityReadSurface} from './work-read';
-import { aggregateProofFailure, AggregateProofExpired, AggregateProofRevisionChanged, publicReadFailureDetail, VisibilityProviderUnavailable } from './work-read-failures';
+import { d1ReadFailure, aggregateProofFailure, AggregateProofExpired, AggregateProofRevisionChanged, publicReadFailureDetail, VisibilityProviderUnavailable } from './work-read-failures';
 import { cardAuthorMemberSql, providerOf, requestIdentity, reviewerRole, isHumanReviewer, isReviewAgent, memberByHandle, memberNsfw, memberProfile, missingMemberStatements, requireMember, requireReviewer, resolveMember, updateMemberNsfw, viewerAllowsNsfw, memberHiddenTags, updateMemberHiddenTags } from "./members";
 import { followList, ownFollowVisibility, parseFollowVisibility, publicFollowStats, updateFollowVisibility } from "./follow-visibility";
 import { configuredProviders, hasChat, parseProvider, requireConfigured, DEFAULT_PROVIDER, PROVIDER_NAMES, type ProviderId, reviewEnabled, responseProvider } from "./providers";
@@ -218,12 +218,15 @@ app.use('*',async(c,next)=>{
  const path=new URL(c.req.url).pathname;
  if(path==='/internal/qa/accounts')return qaAccountControlRoutes.fetch(c.req.raw,c.env,c.executionCtx);
  if(path==='/internal/qa/browser-context')return qaContextRoutes.fetch(c.req.raw,c.env,c.executionCtx);
- // These list handlers always check viewer access. Avoid resolving a session
- // owner for cookie-bearing requests whose handler may never use the result.
- const sharesListSession = (path==='/v1/cards'||path==='/v1/tags/counts'||path==='/v1/authors'||/^\/v1\/authors\/[^/]+$/.test(path))
-  && (!c.req.header('Authorization')?.match(/^Bearer\s+\S+$/)||c.req.query('nsfw')==='1')
-  && canReadSiteSession(c);
- if(await verifyQAContext(c.req.raw,c.env)||await qaSessionHint(c.req.raw,c.env.DB,sharesListSession?c.env.siteSessionRead:undefined)){
+ // Resolve owner details with the exclusion check only when this request
+ // will also read the site session. Never share a session across requests.
+ const bearer = /^Bearer\s+\S+$/.test(c.req.header('Authorization') ?? '');
+ const memberRead = bearer && (path==='/v1/me/header-summary'||path==='/v1/me/community/notifications/summary'
+  ||path==='/v1/me/conversations'||path==='/v1/announcements');
+ const viewerRead = (path==='/v1/cards'||path==='/v1/tags/counts'||path==='/v1/authors'||/^\/v1\/authors\/[^/]+$/.test(path))
+  && (!bearer||c.req.query('nsfw')==='1');
+ const sharesSession = (memberRead || viewerRead) && canReadSiteSession(c);
+ if(await verifyQAContext(c.req.raw,c.env)||await qaSessionHint(c.req.raw,c.env.DB,sharesSession?c.env.siteSessionRead:undefined)){
   c.env=excludeQABrowser(c.env);
   c.header('Cache-Control','private, no-store');
   if(path==='/v1/analytics/session')return c.json({enabled:false});
@@ -249,8 +252,15 @@ app.use("*", async (c, next) => {
   // beacon 端點自己發事件；健康檢查沒有分析價值
   const path = new URL(c.req.url).pathname;
   if (path === "/v1/e" || path === "/v1/health" || path === "/v1/region") return;
-  if (c.res.status >= 500 && c.req.method === "GET" && isPublicFeedPath(c.req.path)) {
-    ev.detail = c.error ? publicReadFailureDetail(c.error) : "public_other";
+  if (c.res.status >= 500) {
+    const failure = d1ReadFailure(c.error);
+    const reason = failure === "d1_other" ? "other" : failure;
+    if (c.req.method === "GET" && isPublicFeedPath(c.req.path)) {
+      ev.detail = c.error ? publicReadFailureDetail(c.error) : "public_other";
+    } else {
+      ev.detail ??= reason;
+    }
+    if (!isQABrowser(c.env)) c.executionCtx.waitUntil(bumpRouteFailure(c.env.DB, c.req.routePath, reason));
   }
   const campaign = ev.event === 'page_html' && c.req.method === 'GET'
     && clientKind(c.req.header('User-Agent')) !== 'bot'
