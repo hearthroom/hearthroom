@@ -16,6 +16,21 @@ export interface BoardStreamSnapshot {
   cursorReceivedAt: number | null;
 }
 
+/**
+ * 日榜讀完之後接著列的段落（日榜→週榜→月榜→最熱；有篩選時日榜直接接最熱），每段帶上一段的結尾句。
+ * 首頁榜單與遊戲專區共用：哪一榜空了都往下接，直到有卡的榜。
+ */
+export function boardContinuations(feed: BoardStreamSnapshot, cascade: boolean) {
+  if (!feed.dayEnded) return [];
+  const order: Array<"week" | "month" | "hot"> = cascade ? ["week", "month", "hot"] : ["hot"];
+  const current = order.indexOf(feed.phase as "week" | "month" | "hot");
+  return order.slice(0, current + 1).map((sort, index) => {
+    const previous = index ? order[index - 1]! : "day";
+    const previousPage = previous === "day" ? feed.first : feed[previous];
+    return { sort, endKey: `home.${previous === "day" ? "daily" : previous}${previousPage?.items.length ? "End" : "Empty"}`, items: feed[sort]?.items ?? [] };
+  });
+}
+
 const CURSOR_REFRESH_AGE_MS = 55 * 60_000;
 const empty = (): BoardStreamSnapshot => ({ first: null, hot: null, week: null, month: null, last: null, phase: "first", dayEnded: false, done: false, error: "", cursors: [], cursorReceivedAt: null });
 /** One request at a time. The last server page owns pagination; deduped cards never set the offset. */

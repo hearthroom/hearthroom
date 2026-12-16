@@ -5,6 +5,7 @@ import { useRoute, useRouter } from "vue-router";
 import CardGrid from "@/components/CardGrid.vue";
 import GameTagPicker from "@/components/GameTagPicker.vue";
 import { fetchBoard } from "@/lib/api";
+import { boardContinuations, createBoardStream } from "@/lib/board-stream";
 import { adultTagsVisible, viewerAdult } from "@/lib/adult-consent";
 import { selectedTags, toggleTag } from "@/lib/discovery";
 import { COMPONENTS_PATH, fetchGameTagCounts, guideDocUrl } from "@/lib/games";
@@ -12,7 +13,7 @@ import { useGameTags } from "@/lib/game-tags";
 import { contentLang, defaultZone } from "@/lib/i18n";
 import { useLocalePath } from "@/lib/use-locale";
 import { useSession } from "@/lib/session";
-import type { CommunityCard, Sort } from "@/lib/types";
+import type { Sort } from "@/lib/types";
 import { gameTagIndex, gameTagName, type GameTagLocale } from "../../../shared/game-tags";
 import { RATINGS, RATING_NAMES, type Rating } from "../../../shared/content-rating";
 import { TAG_CATALOG, isAdultTag, tagLabel } from "../../../shared/tag-catalog";
@@ -23,7 +24,9 @@ import { TAG_CATALOG, isAdultTag, tagLabel } from "../../../shared/tag-catalog";
  * - 遊戲類型列：依張數取前 8 個，已選的排最前面；「更多」開選擇彈層，裡面另有站上的標籤組（遊戲專區裡叫「題材標籤」）。
  * - 寬螢幕右側放「做一張遊戲卡」面板；窄螢幕改成榜單上方一列入口，不另開側欄。
  * - 篩選都寫進網址（?sort=&gtag=&tag=&rating=），分享出去看得到同一份。
- * 一頁 24 張、往下捲接著讀；沒有首頁那種日榜讀完接週榜的串接。
+ * 一頁 24 張、往下捲接著讀。跟首頁同一支榜單串流（board-stream）：日榜讀完接週榜、月榜、最熱，哪一榜空了都往下接，
+ *   直到有卡的榜（owner 12/16）；有篩選時日榜讀完直接接最熱。
+ * - 排序列與類型列任何情況都留著；整個專區都沒有遊戲時，空態只取代榜單那一塊。
  */
 const SORTS: Sort[] = ["day", "week", "month", "hot", "new"];
 const MENU_RATINGS = RATINGS.filter((r) => r !== "R");
@@ -45,15 +48,15 @@ const sort = computed<Sort>(() => {
 const urlGtags = computed(() => selectedTags(route.query.gtag).filter((x) => /^\d+$/.test(x)));
 const maxRating = computed<Rating | undefined>(() => (MENU_RATINGS as readonly string[]).includes(String(route.query.rating)) ? route.query.rating as Rating : undefined);
 
-const items = ref<CommunityCard[]>([]);
-const loading = ref(false);
-const error = ref(false);
-const done = ref(false);
-const served = ref<boolean | undefined>(undefined);
-let nextOffset = 0;
-let nextCursor: string | undefined;
+const stream = createBoardStream(fetchBoard);
+const feed = stream.state;
 let generation = 0;
 const sentinel = ref<HTMLElement | null>(null);
+const first = computed(() => feed.first?.items ?? []);
+const items = computed(() => [feed.first, feed.week, feed.month, feed.hot].flatMap((part) => part?.items ?? []));
+const error = computed(() => !!feed.error);
+const done = computed(() => feed.done);
+const served = computed(() => (feed.last ?? feed.first)?.adult);
 
 const adult = computed(() => viewerAdult(session) ? adultTagsVisible(session) : !!served.value);
 const index = computed(() => catalog.value ? gameTagIndex(catalog.value) : null);
@@ -70,43 +73,26 @@ const themes = computed(() => selectedTags(route.query.tag).filter((tag) => adul
 const filtered = computed(() => gtags.value.length > 0 || themes.value.length > 0 || !!maxRating.value);
 /** 網址有類型而目錄還沒載入：先別讀（不然會先讀一次沒篩選的榜） */
 const waitingCatalog = computed(() => urlGtags.value.length > 0 && !index.value);
+const loading = computed(() => feed.loading || waitingCatalog.value);
+/** 沒帶排序也沒篩選：日榜、週榜、月榜、最熱一路接下去（跟首頁的預設榜單一樣） */
+const defaultFeed = computed(() => route.query.sort === undefined && !filtered.value);
+const continuations = computed(() => boardContinuations(feed, defaultFeed.value));
 const query = () => ({
   game: 1 as const, zone: defaultZone(locale.value), sort: sort.value, gtag: gtags.value, tag: themes.value,
   ...(maxRating.value ? { rating: maxRating.value } : {}), lang: contentLang(locale.value), limit: PAGE,
 });
 
 async function loadMore() {
-  if (loading.value || done.value) return;
   const id = generation;
-  loading.value = true;
-  error.value = false;
-  try {
-    const page = await fetchBoard({ ...query(), ...(nextCursor ? { cursor: nextCursor } : { offset: nextOffset }) });
-    if (id !== generation) return;
-    served.value = page.adult;
-    const seen = new Set(items.value.map((c) => c.id));
-    items.value = [...items.value, ...page.items.filter((c) => !seen.has(c.id))];
-    nextOffset = page.offset + page.items.length;
-    nextCursor = page.nextCursor;
-    done.value = !page.hasNext;
-  } catch {
-    if (id === generation) error.value = true;
-  } finally {
-    if (id === generation) loading.value = false;
-  }
+  await stream.next();
   // 一頁讀完尾端還在視窗附近時，觀察器不會再觸發一次（沒有進出變化），自己接著讀
   await nextTick();
-  if (id === generation && !error.value && !done.value && sentinel.value && sentinel.value.getBoundingClientRect().top < window.innerHeight + 400) void loadMore();
+  if (id === generation && !feed.error && !feed.done && !feed.loading && sentinel.value && sentinel.value.getBoundingClientRect().top < window.innerHeight + 400) void loadMore();
 }
 function reload() {
   generation++;
-  items.value = [];
-  loading.value = false;
-  done.value = false;
-  error.value = false;
-  nextOffset = 0;
-  nextCursor = undefined;
-  if (waitingCatalog.value) { loading.value = true; return; }
+  stream.reset(query(), defaultFeed.value);
+  if (waitingCatalog.value) return;
   void loadMore();
 }
 watch(() => [waitingCatalog.value, sort.value, gtags.value.join(","), themes.value.join(","), maxRating.value, locale.value, session.me?.accountNumId ?? null, session.profile?.showNsfw ?? null], reload, { immediate: true });
@@ -151,16 +137,17 @@ const picking = ref(false);
 
 const sortsEl = ref<HTMLElement | null>(null);
 let observer: IntersectionObserver | undefined;
-/* 尾端標記會隨「專區還沒有卡」整段卸下再裝回：跟著 ref 換觀察對象，不只在掛載時觀察一次 */
+/* 尾端標記跟著 ref 換觀察對象，不只在掛載時觀察一次 */
 watch(sentinel, (el, before) => {
   if (typeof IntersectionObserver === "undefined") return;
-  observer ??= new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting) && !error.value && !picking.value) void loadMore(); }, { rootMargin: "400px" });
+  observer ??= new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting) && !error.value && !picking.value && !waitingCatalog.value) void loadMore(); }, { rootMargin: "400px" });
   if (before) observer.unobserve(before);
   if (el) observer.observe(el);
 }, { immediate: true, flush: "post" });
 onBeforeUnmount(() => { generation++; observer?.disconnect(); });
 
-const firstEmpty = computed(() => done.value && !error.value && !items.value.length && !filtered.value);
+/** 整個專區都沒有遊戲：沒篩選、一路接到最熱（或直接看最熱、最新）也是空的 */
+const zoneEmpty = computed(() => done.value && !error.value && !items.value.length && !filtered.value && (defaultFeed.value || sort.value === "hot" || sort.value === "new"));
 const componentsPath = computed(() => lp(COMPONENTS_PATH));
 /** 投稿遊戲：任何卡都能投稿，作者在「我的卡片」挑一張，到編輯頁的發布分區投稿（未登入先登入） */
 const submitPath = computed(() => lp("/mine"));
@@ -174,18 +161,7 @@ const guideUrl = computed(() => guideDocUrl("games", String(locale.value)));
       <h1>{{ $t("games.home.title") }}</h1>
     </header>
 
-    <section v-if="firstEmpty" class="games-empty panel">
-      <img class="games-empty__img" src="/mascot/suki-wave.webp" alt="" width="120" height="120" />
-      <h2 class="games-empty__title">{{ $t("games.home.empty.first.title") }}</h2>
-      <p class="games-empty__body">{{ $t("games.home.empty.first.body") }}</p>
-      <div class="games-empty__act">
-        <RouterLink class="btn btn--primary btn--lg" :to="submitPath" data-games-submit>{{ $t("games.submit.cta") }}</RouterLink>
-        <RouterLink class="link" :to="componentsPath">{{ $t("games.home.empty.first.cta") }}</RouterLink>
-        <a v-if="guideUrl" class="link" :href="guideUrl" target="_blank" rel="noopener">{{ $t("games.side.guide") }}</a>
-      </div>
-    </section>
-
-    <div v-else class="games-layout">
+    <div class="games-layout">
       <div class="games-main">
         <RouterLink class="panel entry-row" :to="componentsPath">
           <span class="entry-row__ico" aria-hidden="true">
@@ -223,17 +199,35 @@ const guideUrl = computed(() => guideDocUrl("games", String(locale.value)));
         </div>
 
         <CardGrid
-          v-if="items.length || (loading && !items.length)"
+          v-if="first.length || (loading && !feed.first)"
           data-board-list
           game-zone
-          :cards="items"
-          :loading="loading && !items.length"
+          :cards="first"
+          :loading="loading && !feed.first"
           :ranked="sort !== 'new'"
         />
-        <section v-else-if="done && !error" class="games-empty panel" role="status">
-          <h2 class="games-empty__title">{{ $t("games.home.empty.filtered.title") }}</h2>
-          <p class="games-empty__body">{{ $t("games.home.empty.filtered.body") }}</p>
-          <div class="games-empty__act"><button type="button" class="btn" @click="clear">{{ $t("home.clear") }}</button></div>
+        <section v-for="part in continuations" :key="part.sort" class="more" data-board-more :data-board-segment="part.sort">
+          <p class="subtle">{{ $t(part.endKey) }}</p>
+          <h2 class="more__title">{{ $t(`board.sort.${part.sort}`) }}</h2>
+          <CardGrid v-if="part.items.length" data-board-list game-zone :cards="part.items" />
+        </section>
+        <section v-if="zoneEmpty" class="games-empty panel" data-games-zone-empty>
+          <img class="games-empty__img" src="/mascot/suki-wave.webp" alt="" width="120" height="120" />
+          <h2 class="games-empty__title">{{ $t("games.home.empty.first.title") }}</h2>
+          <p class="games-empty__body">{{ $t("games.home.empty.first.body") }}</p>
+          <div class="games-empty__act">
+            <RouterLink class="btn btn--primary btn--lg" :to="submitPath" data-games-submit>{{ $t("games.submit.cta") }}</RouterLink>
+            <RouterLink class="link" :to="componentsPath">{{ $t("games.home.empty.first.cta") }}</RouterLink>
+            <a v-if="guideUrl" class="link" :href="guideUrl" target="_blank" rel="noopener">{{ $t("games.side.guide") }}</a>
+          </div>
+        </section>
+        <section v-else-if="done && !error && !items.length" class="games-empty panel" role="status" data-games-board-empty>
+          <template v-if="filtered">
+            <h2 class="games-empty__title">{{ $t("games.home.empty.filtered.title") }}</h2>
+            <p class="games-empty__body">{{ $t("games.home.empty.filtered.body") }}</p>
+            <div class="games-empty__act"><button type="button" class="btn" @click="clear">{{ $t("home.clear") }}</button></div>
+          </template>
+          <p v-else class="games-empty__body">{{ $t(sort === "month" ? "home.monthEmpty" : sort === "week" ? "home.weekEmpty" : "home.dailyEmpty") }}</p>
         </section>
 
         <div ref="sentinel" class="stream-tail">
@@ -347,6 +341,8 @@ const guideUrl = computed(() => guideDocUrl("games", String(locale.value)));
 }
 .rating-filter select:hover { border-color: var(--line-strong); color: var(--text); }
 
+.more { margin-top: var(--s-6); padding-top: var(--s-5); border-top: 1px solid var(--line); }
+.more__title { margin: 0 0 var(--s-3); font-size: 15px; font-weight: 600; color: var(--text-2); }
 .games-empty { display: grid; justify-items: center; gap: var(--s-2); padding: var(--s-7) var(--s-5); text-align: center; }
 .games-empty__img { width: 120px; height: 120px; object-fit: contain; }
 .games-empty__title { margin: 0; font-size: 16px; font-weight: 600; }

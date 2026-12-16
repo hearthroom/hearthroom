@@ -19,7 +19,7 @@ import FollowFeed from "@/components/FollowFeed.vue";
 import CardGrid from "@/components/CardGrid.vue";
 import { fetchBoard, fetchCard, fetchTagCounts } from "@/lib/api";
 import { recallStream, rememberStream, prepareBoardScroll } from "@/lib/board-memory";
-import { createBoardStream } from "@/lib/board-stream";
+import { boardContinuations, createBoardStream } from "@/lib/board-stream";
 import { takeInlineBoard, takeInlineCounts } from "@/lib/board-inline";
 import { recallTagCounts, rememberTagCounts } from "@/lib/tag-counts-memory";
 import { rememberCards } from "@/lib/card-memory";
@@ -55,16 +55,7 @@ watch(() => feed.done && !feed.loading && !feed.error && [feed.first, feed.week,
 watch(() => feed.done, done => { boardEnded.value = done; }, { immediate: true });
 const page = computed(() => feed.first);
 const more = computed(() => [feed.week, feed.month, feed.hot].flatMap(part => part?.items ?? []));
-const continuations = computed(() => {
-  if (!feed.dayEnded) return [];
-  const order: Array<"week" | "month" | "hot"> = defaultFeed.value ? ["week", "month", "hot"] : ["hot"];
-  const current = order.indexOf(feed.phase as "week" | "month" | "hot");
-  return order.slice(0, current + 1).map((sort, index) => {
-    const previous = index ? order[index - 1]! : "day";
-    const previousPage = previous === "day" ? feed.first : feed[previous];
-    return { sort, endKey: `home.${previous === "day" ? "daily" : previous}${previousPage?.items.length ? "End" : "Empty"}`, items: feed[sort]?.items ?? [] };
-  });
-});
+const continuations = computed(() => boardContinuations(feed, defaultFeed.value));
 const loading = computed(() => feed.loading);
 /**
  * 分頁列的順序（站方 2026-11-03，owner 同意照站方意思）：日榜、週榜、月榜、最熱、最新、關注、更新、推薦。
