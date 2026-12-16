@@ -902,10 +902,13 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
       const tagFilter = singleTag
         ? `AND ${inList("c", "?5")} IS TRUE`
         : "";
+      // Match the opt-in term in 0221 only here. This branch orders full
+      // ties explicitly; a planner change elsewhere could invalidate cursors.
+      const heatGuard = indexed ? "AND (c.board_hidden=0) IS TRUE" : "";
       const topInZone = (zoneCondition: string) => `
         SELECT c.id, c.zone, c.heat, c.talk_num, c.registered_at
         FROM cards c INDEXED BY ${indexed ? 'idx_cards_listed_heat' : 'idx_cards_zone_heat'}
-        WHERE ${zoneCondition} ${tagFilter} AND ${publicScope}
+        WHERE ${zoneCondition} ${tagFilter} AND ${publicScope} ${heatGuard}
         ORDER BY c.heat DESC, c.talk_num DESC, c.registered_at DESC, c.id
         LIMIT ?2`;
       // The old provider/zone scan visits complete ties by zone, then row ID.

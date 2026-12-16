@@ -10,7 +10,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { DEFAULT_PROVIDER } from "../src/providers";
 import { NOT_A_COPY, catalogTagCounts, indexedListed, listCardIds, listed, rankedFandoms, ratingCounts, topTags } from "../src/cards";
 import { EXCLUDED_AUTHOR_CTES } from "../src/test-accounts";
-import { resetDb } from "./helpers";
+import { recordD1, resetDb } from "./helpers";
 
 const P = "arkolink";
 type Why = string | null;
@@ -199,13 +199,15 @@ describe("4.1 visibility reconciliation", () => {
   });
 
   it("uses the same eligibility predicates as the deployed partial indexes", async () => {
-    const sql = indexedListed(true).replace(/(?:c|policy)\./g, "").replace(/\s+/g, " ");
+    const { db, queries } = recordD1(env.DB);
+    await listCardIds(db, { sort: "hot", zone: "zh", limit: 2, offset: 0, skipCount: true, indexedCatalog: true });
+    const sql = queries[0].replace(/(?:c|policy)\./g, "").replace(/\s+/g, " ");
     for (const name of ["idx_cards_listed_heat", "idx_managed_unlisted"]) {
       const definition = await env.DB.prepare("SELECT sql FROM sqlite_schema WHERE type='index' AND name=?")
         .bind(name).first<string>("sql");
       const predicate = definition?.split(/\bWHERE\b/i)[1]?.trim().replace(/\s+/g, " ");
       expect(predicate).toBeTruthy();
-      expect(sql).toContain(predicate);
+      for (const clause of predicate!.split(" AND ")) expect(sql).toContain(clause);
     }
   });
 

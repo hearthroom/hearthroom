@@ -289,6 +289,43 @@ describe("D1 read optimization (Batch 2)", () => {
     }
   });
 
+  it("can resume a filtered hot cursor across the catalog migration, even with planner statistics", async () => {
+    const db = env.DB;
+    // Restore the pre-migration plan in this isolated test DB, then replay its actual DDL.
+    const ddl = await db.prepare("SELECT sql FROM sqlite_schema WHERE name='idx_cards_listed_heat'").first<string>("sql");
+    await db.prepare("DROP INDEX idx_cards_listed_heat").run();
+    try {
+      await db.batch([
+        db.prepare(`WITH RECURSIVE t(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM t WHERE i<6)
+          INSERT INTO cards(id,provider,source_role_id,author_num_id,zone,status,heat,talk_num,registered_at,last_synced_at)
+          SELECT 100000+i,'arkolink','R'||(7-i),1,
+            CASE i%3 WHEN 0 THEN 'zh' WHEN 1 THEN 'all' ELSE 'en' END,
+            'approved',CASE WHEN i%3 THEN i%2 ELSE 0 END,1,1,1 FROM t`),
+        db.prepare(`WITH RECURSIVE t(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM t WHERE i<5000)
+          INSERT INTO cards(id,provider,source_role_id,author_num_id,zone,status,heat,talk_num,registered_at,last_synced_at)
+          SELECT 100006+i,'arkolink','t'||i,1,
+            CASE i%5 WHEN 1 THEN 'all' WHEN 2 THEN 'en' WHEN 3 THEN 'ja' ELSE 'zh' END,
+            CASE WHEN i%2 THEN 'approved' ELSE 'pending' END,0,0,0,0 FROM t`),
+      ]);
+      await db.prepare("ANALYZE").run();
+      const opts = { sort: "hot", zone: "zh", maxRating: "PG15", allowNsfw: false, limit: 200, offset: 0, skipCount: true } as const;
+      const first = await listCardIds(db, opts);
+      expect(first.rows).toHaveLength(200);
+      await db.prepare(ddl!).run();
+      for (const indexedCatalog of [false, true]) {
+        const tracked = instrumentReadsWrites(db);
+        const next = await listCardIds(tracked.db, { ...opts, indexedCatalog, offset: 2 });
+        expect(next.rows.slice(0, 2)).toEqual(first.rows.slice(2, 4));
+        // Even when this SQLite build happens to choose the old order, the
+        // heat index must be ineligible on a branch without explicit tie keys.
+        const forced = tracked.log[0].sql.replace("FROM cards c LEFT JOIN", "FROM cards c INDEXED BY idx_cards_listed_heat LEFT JOIN");
+        await expect(db.prepare("EXPLAIN QUERY PLAN " + forced).bind("zh", "[]", 201, 2).all()).rejects.toThrow(/no query solution/);
+      }
+    } finally {
+      if (!await db.prepare("SELECT 1 FROM sqlite_schema WHERE name='idx_cards_listed_heat'").first()) await db.prepare(ddl!).run();
+    }
+  });
+
   it("uses the same visibility restrictions in filtered totals and public facets", async () => {
     const { id } = await upsertCard(env.DB, role({ roleId: "facet", tags: ["visible"] }), 1, { status: "approved" });
     await env.DB.prepare("UPDATE cards SET fandom_key='source',fandom='source' WHERE id=?").bind(id).run();
