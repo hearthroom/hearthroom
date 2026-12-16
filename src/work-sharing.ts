@@ -35,6 +35,20 @@ export interface WorkVisibility {
  syncState:'complete'|'changing'|'unavailable';
 }
 type ReviewRow={permit_epoch?:number;id:string;kind:string;status:string;note:string;submitted_at:number;decided_at:number|null;reject_reasons?:string|null;approve_suggestions?:string|null};
+type QueuedSealRow={source_role_id:string;version_id:string;expected_epoch:number;created_at:number};
+function mergeQueuedSeal(review:ReviewRow|null,queued:QueuedSealRow|null|undefined,row:CardRow|null):ReviewRow|null{
+ if(!queued)return review;
+ if(review&&review.status==='pending'&&review.submitted_at>queued.created_at)return review;
+ return {
+  id:`seal:${queued.version_id}`,
+  kind:row?.approved_version_id?'re':'first',
+  status:'pending',
+  note:'',
+  submitted_at:queued.created_at,
+  decided_at:null,
+  permit_epoch:queued.expected_epoch,
+ };
+}
 const permitEpoch = `(SELECT g.epoch FROM hosting_versions v JOIN work_publication_permits g ON g.version_id=v.version_id
  WHERE v.submission_id=s.id) AS permit_epoch`;
 // Both legacy submission IDs and versions tied to this source count.
@@ -86,19 +100,23 @@ export async function readOwnerVisibility(env:Env,source:string,token:string,row
   local=await managedWork(env.DB,DEFAULT_PROVIDER,source);row=await getCard(env.DB,source,DEFAULT_PROVIDER);
   if(local&&(!provider.managed||provider.workId!==local.work_id))throw new HttpError(503,'visibility_provider_unavailable');
  }
- const [reviews,history,moderation,firstRegistrationRequired]=await Promise.all([
+ const [reviews,queuedSeal,history,moderation,firstRegistrationRequired]=await Promise.all([
   env.DB.prepare(`${OWNER_REVIEW_MATCHES}
     SELECT s.id,s.kind,s.status,s.note,s.submitted_at,s.decided_at,s.reject_reasons,s.approve_suggestions,${permitEpoch}
     FROM matching m CROSS JOIN review_submissions s ON s.rowid=m.row_id
     WHERE NOT ${FLIP_HIDDEN('s')} ORDER BY s.submitted_at DESC,s.rowid DESC LIMIT 1`).bind(source).first<ReviewRow>(),
+  env.DB.prepare(`SELECT source_role_id,version_id,expected_epoch,created_at FROM hosting_seal_jobs
+    WHERE provider='${DEFAULT_PROVIDER}' AND source_role_id=? AND state='queued'
+    ORDER BY created_at DESC LIMIT 1`).bind(source).first<QueuedSealRow>(),
   env.DB.prepare(`${OWNER_REVIEW_MATCHES}
     SELECT EXISTS(SELECT 1 FROM matching m CROSS JOIN review_submissions s ON s.rowid=m.row_id
       WHERE s.status='approved') AS ever_public`).bind(source).first<{ever_public:number}>(),
   env.DB.prepare(ownerRestrictionReasons).bind(JSON.stringify([source])).first<OwnerRestrictionReasons>(),
   needsFirstRegistration(env.DB,DEFAULT_PROVIDER,source),
  ]);
+ const effectiveReview=mergeQueuedSeal(reviews,queuedSeal,row);
  const times=await sourceUpdateEligibility(env.DB,[source]);
- return {workVisibility:{...await projectOwnerVisibility(provider,local,row,reviews,history?.ever_public===1,moderation),firstRegistrationRequired,...(times.get(source)??{nextMajorUpdateAt:0,updateCooldownExempt:false})},provider};
+ return {workVisibility:{...await projectOwnerVisibility(provider,local,row,effectiveReview,history?.ever_public===1,moderation),firstRegistrationRequired,...(times.get(source)??{nextMajorUpdateAt:0,updateCooldownExempt:false})},provider};
 }
 
 function savedEpochAdvanced(provider:WorkOwnerView,local:ManagedWork|null):boolean{
@@ -168,7 +186,7 @@ async function ownerVisibilityBatch(env:Env,sources:string[],token:string,allowU
  if(refresh.length){await refreshWorkAccess(env,refresh.length,[],refresh);provider=await workPolicyGateway.owners(env,DEFAULT_PROVIDER,sources,token);}
  // A hosting version is authoritative for the source. Seek that branch first and
  // use the submission source only when no version exists for the submission.
- const [cards,policyMap,reviews,moderation]=await Promise.all([
+ const [cards,policyMap,reviews,queuedSeals,moderation]=await Promise.all([
   env.DB.prepare(`SELECT * FROM cards WHERE provider='${DEFAULT_PROVIDER}' AND source_role_id IN(SELECT value FROM json_each(?))`).bind(ids).all<CardRow>(),
   refresh.length?readLocalUpstreamPolicies(env.DB,sources):prior,
   env.DB.prepare(`WITH requested(source) AS (SELECT value FROM json_each(?)),
@@ -188,15 +206,20 @@ async function ownerVisibilityBatch(env:Env,sources:string[],token:string,allowU
     FROM matching m CROSS JOIN review_submissions s ON s.rowid=m.submission_rowid
     WHERE NOT ${FLIP_HIDDEN('s')}
    ) s WHERE n=1`).bind(ids).all<ReviewRow&{source:string;ever_public:number}>(),
+  env.DB.prepare(`SELECT source_role_id,version_id,expected_epoch,created_at FROM hosting_seal_jobs
+   WHERE provider='${DEFAULT_PROVIDER}' AND state='queued' AND source_role_id IN(SELECT value FROM json_each(?))
+   ORDER BY created_at DESC`).bind(ids).all<QueuedSealRow>(),
   env.DB.prepare(ownerRestrictionReasons).bind(ids).all<OwnerRestrictionReasons&{source_role_id:string}>(),
  ]);
  const cardMap=new Map(cards.results.map(r=>[r.source_role_id,r]));
+ const queuedMap=new Map<string,QueuedSealRow>();
+ for(const q of queuedSeals.results)if(!queuedMap.has(q.source_role_id))queuedMap.set(q.source_role_id,q);
  const reviewMap=new Map(reviews.results.map(r=>[r.source,r])),moderationMap=new Map(moderation.results.map(r=>[r.source_role_id,r]));
  const times=await sourceUpdateEligibility(env.DB,sources);
  const out=new Map<string,WorkVisibility>();
  let unconfirmedFirstBind=false;
  for(const [i,source] of sources.entries()){
-  const p=policyMap.get(source)??null,r=provider[i],review=reviewMap.get(source)??null;
+  const p=policyMap.get(source)??null,r=provider[i],review=reviewMap.get(source)??null,card=cardMap.get(source)??null;
   const mismatched=!!p&&(!r.managed||r.workId!==p.work_id);
   // Harbor has verified the author for every item. The ordinary inventory can
   // show this draft as unavailable while its first policy is being established.
@@ -204,7 +227,8 @@ async function ownerVisibilityBatch(env:Env,sources:string[],token:string,allowU
   if(mismatched&&!(allowUnconfirmedFirstBind&&p.epoch===0&&p.sync_state==='changing'&&p.sync_operation_id&&!r.managed&&r.epoch===0)){
    throw new HttpError(503,'visibility_provider_unavailable');
   }
-  const visibility=await projectOwnerVisibility(r,p,cardMap.get(source)??null,review,review?.ever_public===1,moderationMap.get(source)??null);
+  const effectiveReview=mergeQueuedSeal(review,queuedMap.get(source),card);
+  const visibility=await projectOwnerVisibility(r,p,card,effectiveReview,review?.ever_public===1,moderationMap.get(source)??null);
   if(mismatched){
    visibility.syncState='unavailable';
    unconfirmedFirstBind=true;

@@ -151,6 +151,19 @@ export async function readSealedForReview(env: Env, roleId: string, provider: Pr
   return { ...settings, document, nickname, state, responseDefaults };
 }
 
+/**
+ * 背景封存完成後用發行方服務金鑰讀回封存版：單次請求同時取回公開投影原文（/role/detail）
+ * 與完整審核設定（含品質字數），不需要作者 Bearer token。
+ */
+export async function readSealedBundleForReview(env: Env, roleId: string, provider: ProviderId): Promise<{ rawDetail: Record<string, unknown>; settings: ReviewSettings }> {
+  const call = await sealedReviewCall(env, roleId, provider);
+  const [rawDetail, settings] = await Promise.all([
+    call(`/role/detail?roleId=${encodeURIComponent(roleId)}`),
+    projectForReview(call, roleId, true, hashSealedJson),
+  ]);
+  return { rawDetail, settings };
+}
+
 async function readSealedResponses(body: ReadableStream<Uint8Array> | null) {
   if (!body) throw new HttpError(502, "sealed revision read failed");
   const parser = new JSONParser({ paths: ["$.responses"], keepStack: false, stringBufferSize: 64 * 1024 });

@@ -1274,6 +1274,8 @@ export async function finishManagedWithdrawal(db:D1Database,cardId:string,comple
   // 審核員發起的重新審核留著：作者收回後再公開同一版，重審還在
   db.prepare("UPDATE review_submissions SET status='superseded',claimed_by=NULL,claimed_at=NULL WHERE card_id=? AND status='pending' AND reopen_of IS NULL").bind(cardId),
   db.prepare("DELETE FROM review_snapshots WHERE submission_id IN(SELECT id FROM review_submissions WHERE card_id=? AND status='superseded')").bind(cardId),
+  db.prepare("UPDATE hosting_seal_jobs SET state='superseded',draft_role_json='{}',fandom_json='{}',updated_at=? WHERE provider=(SELECT provider FROM cards WHERE id=?) AND source_role_id=(SELECT source_role_id FROM cards WHERE id=?) AND state='queued'").bind(Date.now(),cardId,cardId),
+  db.prepare("UPDATE hosting_versions SET state='superseded' WHERE submission_id IS NULL AND state IN ('preparing','cancelling','failed') AND work_id IN (SELECT w.id FROM works w JOIN cards c ON c.provider=w.source_provider AND c.source_role_id=w.source_role_id WHERE c.id=?)").bind(cardId),
   db.prepare("UPDATE cards SET status='unshared' WHERE id=?").bind(cardId),
   ...completion,
  ]);

@@ -81,6 +81,10 @@ export type Env = Omit<Cloudflare.Env, "EVENTS" | "VISIT_LIMIT" | "AUTH_ROUTE_LI
   COMMUNITY_GUILD_ID?: string;
   COMMUNITY_SITE_URL?: string;
   CARD_REPORT_DISCORD_WEBHOOK?: string;
+  /** 非同步背景封存：先收件成單，封存與轉審核佇列改由背景與每分鐘排程完成。須先部署 Provider /open/v1/hosting/seal-managed。 */
+  ASYNC_SEAL_ENABLED?: string;
+  /** 背景封存連續失敗時的內部通知 webhook（只送卡號、版本號、嘗試次數與錯誤分類，不含卡片內容）。 */
+  SEAL_FAILURE_DISCORD_WEBHOOK?: string;
   COMMUNITY_INVITE_URL?: string;
   COMMUNITY_BRIDGE_KEY?: string;
   COMMUNITY_XP_CHANNELS?: string;

@@ -32,7 +32,19 @@ workSubmissionRoutes.get('/v1/me/cards/:id/publication/operations/:operationId',
   return c.json({operation:{operationId,state:'complete'},card:{...toCard(card,c.req.query('lang')||'zh-Hant'),status:card.status}});
  }
  if(version.state==='superseded'){await bumpOp(c.env.DB,'publication_recovery','read','conflict');return c.json({operation:{operationId,state:'conflict'}});}
+ if(version.state==='failed'){
+  const failedJob=await c.env.DB.prepare("SELECT 1 FROM hosting_seal_jobs WHERE version_id=? AND state='failed'").bind(version.version_id).first();
+  if(failedJob){await bumpOp(c.env.DB,'publication_recovery','read','conflict');return c.json({operation:{operationId,state:'conflict'}});}
+ }
  if(version.state==='cancelling'){await bumpOp(c.env.DB,'publication_recovery','read','pending');throw new HttpError(503,'visibility_sync_pending');}
+ if(version.state==='preparing'){
+  const queued=await c.env.DB.prepare("SELECT 1 FROM hosting_seal_jobs WHERE version_id=? AND state='queued'").bind(version.version_id).first();
+  if(queued){
+   const card=await getCard(c.env.DB,source,DEFAULT_PROVIDER);if(!card)throw new HttpError(503,'visibility_sync_pending');
+   await bumpOp(c.env.DB,'publication_recovery','read','complete');
+   return c.json({operation:{operationId,state:'complete'},card:{...toCard(card,c.req.query('lang')||'zh-Hant'),status:card.status}});
+  }
+ }
  let state:'pending'|'conflict'='pending';
  if(version.visibility_consent){
   const consent=JSON.parse(version.visibility_consent) as {providerEpoch:number;providerRevision:string};

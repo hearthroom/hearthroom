@@ -122,6 +122,7 @@ async function retireUnsubmittedPreparations(env:Env,provider:ProviderId,source:
     db.prepare("UPDATE hosting_versions SET state='superseded' WHERE version_id=? AND submission_id IS NULL AND state='cancelling'").bind(version.version_id),
     db.prepare(`UPDATE work_publication_permits SET state='cancelled' WHERE version_id=?
      AND EXISTS(SELECT 1 FROM hosting_versions v WHERE v.version_id=? AND v.submission_id IS NULL AND v.state='superseded')`).bind(version.version_id,version.version_id),
+    db.prepare("UPDATE hosting_seal_jobs SET state='superseded',draft_role_json='{}',fandom_json='{}',updated_at=? WHERE version_id=? AND state='queued'").bind(Date.now(),version.version_id),
    ]);
    if(!retired[0].meta.changes)throw new HttpError(409,'visibility_operation_conflict');
    await bumpOp(db,'publication_recovery','cancel','complete');

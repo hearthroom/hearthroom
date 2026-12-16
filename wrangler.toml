@@ -138,6 +138,8 @@ SHARE_CONTEXT_ENABLED = "true"
 PRESET_SCOPES_ENABLED = "true"
 # 卡片的投票、共鬥計數、排行榜與分享回流（sdk.shared／stage.shared、share.tallyLink…）。關掉（改成 "false"）時
 # 卡片讀寫都回 SHARED_DISABLED、編輯頁的「玩家投票與計數」整塊不顯示，已存的數字不刪。2026-10-25 owner 批准上線。
+# 非同步背景封存：作者送審先收件，封存與轉審核佇列於背景＋每分鐘排程完成；關掉（"false"）即退回同步封存。
+ASYNC_SEAL_ENABLED = "true"
 CARD_STATE_ENABLED = "true"
 # Keep off until Harbor prompt=none is deployed and independently verified.
 AUTH_SILENT_ENABLED = "false"

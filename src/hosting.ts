@@ -20,11 +20,11 @@ import {firstRegistrationStatement} from './quota';
 import { isTransferHeld } from './draft-transfer-gate';
 import { type Env, HttpError } from './types';
 import { DEFAULT_PROVIDER, apiBaseOf, openApiBaseOf, type ProviderId } from './providers';
-import { getCard, upsertCard } from './cards';
+import { getCard, upsertCard, type CardRow } from './cards';
 import { projectCurrentWorkshopState } from './workshop-policy';
 import { adoptRetiredWork } from './card-sync';
 import { pendingSubmissionOf } from './review';
-import { cardRewardFeatures, encodeSnapshot, reviewRecord } from './review-snapshot';
+import { cardRewardFeatures, encodeSnapshot, reviewRecord, type ReviewSettings } from './review-snapshot';
 import { indexStatements } from './originality';
 import { contentFingerprint, dropCaseForSubmission, submissionFeatures, submissionRecordStatements } from './review-v2';
 import { diffBaseStatement } from './review-diff-store';
@@ -35,14 +35,14 @@ import { applyRatingFloor, RATING_RANK_SQL } from './rating-correction';
 import { assertAuthorSubmissionRating, authorRatingFields, authorRatingState, authorRatingStateSql, rejectRatingDowngrade, rememberSubmittedR18 } from './author-rating';
 import { allowsCoverControls, hasPresetTag, PRESET_TAG_CATALOG } from '../shared/tag-catalog';
 
-interface Receipt { workId: string; versionId: string; hostedRevisionId: string }
+export interface Receipt { workId: string; versionId: string; hostedRevisionId: string; queued?: boolean }
+export interface PublicationConsent {policyRevision:string;approvalRevision:string;providerRevision:string;providerEpoch:number;initialAccess:WorkAccess}
 interface VersionRow {
  state:string;
  update_kind:'minor'|'major'; update_note:string; visibility_consent:string|null;
  provider:ProviderId; version_id:string; work_id:string; member_id:string; source_role_id:string; rating_answers:string|null;
  hosted_revision_id:string|null; card_id:string|null; submission_id:string|null;
 }
-interface PublicationConsent {policyRevision:string;approvalRevision:string;providerRevision:string;providerEpoch:number;initialAccess:WorkAccess}
 /** Each provider trusts Hearthroom with its own secret. Providers never exchange keys. */
 export function hostingKey(env:Env,provider:ProviderId):string|undefined {
  apiBaseOf(env,provider);
@@ -59,6 +59,24 @@ export const hostGateway = {
   if(!res.ok){
    const b=await res.json().catch(()=>({})) as {error?:string};
    if(b.error==='hosting_requires_uploaded_media')throw new HttpError(409,b.error);
+   throw new HttpError(502,'hosting_seal_failed');
+  }
+  const receipt=await res.json() as Receipt;
+  if(receipt.workId!==workId||receipt.versionId!==versionId||!receipt.hostedRevisionId||receipt.hostedRevisionId===roleId)throw new HttpError(502,'hosting_receipt_invalid');
+  return receipt;
+ },
+ async sealManaged(env:Env,roleId:string,workId:string,versionId:string,expectedEpoch:number,provider:ProviderId=DEFAULT_PROVIDER):Promise<Receipt> {
+  const key=hostingKey(env,provider);
+  if(!key)throw new HttpError(503,'hosting_unavailable');
+  const res=await fetch(`${openApiBaseOf(env,provider)}/open/v1/hosting/seal-managed`,{
+   method:'POST',headers:{'Content-Type':'application/json','X-Hosting-Key':key},
+   body:JSON.stringify({roleId,workId,versionId,expectedEpoch}),redirect:'manual',signal:AbortSignal.timeout(60000),
+  });
+  if(!res.ok){
+   const b=await res.json().catch(()=>({})) as {error?:string};
+   if(res.status===409&&b.error==='hosting_requires_uploaded_media')throw new HttpError(409,b.error);
+   if(res.status===409)throw new HttpError(409,b.error||'hosting_version_conflict');
+   if(res.status===400||res.status===403||res.status===404||res.status===422)throw new HttpError(res.status,b.error||'hosting_seal_rejected');
    throw new HttpError(502,'hosting_seal_failed');
   }
   const receipt=await res.json() as Receipt;
@@ -147,6 +165,16 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
   if(version.card_id)await projectCurrentWorkshopState(env,provider,version.card_id,input.role.roleId,input.token);
   return receiptOf(version);
  }
+ if(version&&env.ASYNC_SEAL_ENABLED==='true'){
+  const existingJob=await db.prepare('SELECT state FROM hosting_seal_jobs WHERE version_id=?').bind(version.version_id).first<{state:string}>();
+  if(existingJob?.state==='queued'){
+   await bumpOp(db,'hosting_seal_queue','enqueue','replayed');
+   return {workId:version.work_id,versionId:version.version_id,hostedRevisionId:'',queued:true};
+  }
+  if(existingJob&&(existingJob.state==='failed'||existingJob.state==='superseded')){
+   throw new HttpError(409,'hosting_operation_conflict');
+  }
+ }
  if(!input.expectedVisibility&&(await managedWork(db,provider,input.role.roleId))?.requires_review)throw new HttpError(409,'review_required');
  const submittedAsR18=input.rating.rating==='R';
  const ratingState=await assertAuthorSubmissionRating(db,input.memberId,provider,input.role.roleId,input.rating.rating);
@@ -172,6 +200,10 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
  if(existing&&await pendingSubmissionOf(db,existing.id)){
   const retry=await existingOperation();if(retry?.submission_id){checkVersion(retry);return receiptOf(retry);}
   throw new HttpError(409,'submission_pending');
+ }
+ if(!version&&env.ASYNC_SEAL_ENABLED==='true'){
+  const queuedOther=await db.prepare("SELECT 1 FROM hosting_seal_jobs WHERE provider=? AND source_role_id=? AND state='queued'").bind(provider,input.role.roleId).first();
+  if(queuedOther)throw new HttpError(409,'submission_pending');
  }
  if(!version){
   await assertPresetTag(db,input.role.tags,'draft');
@@ -218,89 +250,64 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
   }
  }
  await db.prepare("UPDATE hosting_versions SET state='preparing' WHERE version_id=? AND submission_id IS NULL").bind(version.version_id).run();
+ if(env.ASYNC_SEAL_ENABLED==='true'){
+  let asyncEpoch=consent&&consent.providerEpoch>0?consent.providerEpoch:0;
+  if(!asyncEpoch){
+   const live=await workPolicyGateway.state(env,provider,input.role.roleId).catch(()=>null);
+   if(live&&live.workId===work.id&&live.epoch>0)asyncEpoch=live.epoch;
+  }
+  if(asyncEpoch>0){
+   let cardId=existing?.id??null;
+   let inserted=false;
+   const enqueueWrites=(id:string):D1PreparedStatement[]=>[
+    db.prepare('UPDATE hosting_versions SET card_id=COALESCE(card_id,?) WHERE version_id=? AND submission_id IS NULL').bind(id,version.version_id),
+    db.prepare("UPDATE cards SET status='pending' WHERE id=? AND approved_version_id IS NULL").bind(id),
+    db.prepare(`INSERT OR IGNORE INTO hosting_seal_jobs(
+      version_id,work_id,member_id,provider,source_role_id,account_num_id,expected_epoch,
+      fandom_json,rating_json,pack_id,device_hash,draft_role_json,state,attempts,next_attempt_at,created_at,updated_at
+     ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,'queued',0,?,?,?)`)
+     .bind(version.version_id,work.id,input.memberId,provider,input.role.roleId,input.account,asyncEpoch,
+      JSON.stringify(fandom),JSON.stringify(input.rating),input.packId??null,input.deviceHash??null,
+      JSON.stringify(input.role),input.now,input.now,input.now),
+   ];
+   if(cardId){
+    const enqueued=await db.batch(enqueueWrites(cardId));
+    inserted=enqueued[2].meta.changes>0;
+   }else{
+    // registered_at=0 until background sealing atomically commits review_submissions (matches enrollAuthorOperation)
+    const created=await upsertCard(db,{...input.role,roleId:input.role.roleId,creationMethod:'hearthroom'},0,{
+     provider,status:'pending',preserveExisting:true,additionalWrites:enqueueWrites,
+    });
+    cardId=created.id;
+    inserted=true;
+   }
+   await bumpOp(db,'hosting_seal_queue','enqueue',inserted?'queued':'replayed');
+   if(cardId)await projectCurrentWorkshopState(env,provider,String(cardId),input.role.roleId,input.token);
+   return {workId:work.id,versionId:version.version_id,hostedRevisionId:'',queued:true};
+  }
+ }
  sealing=true;
  const receipt=await hostGateway.seal(env,input.token,input.role.roleId,work.id,version.version_id,provider);
  sealing=false;
  const { gameProjection, ...sealed }=await hostGateway.read(env,input.token,receipt.hostedRevisionId,provider);
  if(sealed.authorNumId!==input.account||sealed.roleId!==receipt.hostedRevisionId)throw new HttpError(502,'hosting_receipt_invalid');
- await assertPresetTag(db,sealed.tags,'sealed');
- await assertPublicationCover(db,sealed.backgroundUrl || sealed.avatarUrl,'sealed');
  const settings=await upstream.readForReview(env,input.token,receipt.hostedRevisionId,provider,true);
- assertPublicationFields(settings);
- const length=await assertReviewLength(db,settings,'sealed',provider,input.role.roleId);
- settings.reviewLength=length;
- const counts=reviewCounts(settings);
- const qualityLength=settings.qualityLength??cardQualityLength(settings);
- await prepareManagedPublication(env,provider,input.role.roleId,work.id,version.version_id,receipt.hostedRevisionId,consent??undefined);
- const submissionId=crypto.randomUUID();
- const privateDoc=(settings.document??{}) as Record<string,unknown>;
- // 審卡 V2：送審特徵與內容指紋（不受理後原樣重送會自動回到不受理，見 review-v2.ts）
- const alternateCover = allowsCoverControls(sealed.tags)
-  ? await db.prepare(`SELECT cover_alternate_key AS key, cover_alternate_digest AS digest FROM card_numbers
-    WHERE provider=? AND source_role_id=? AND cover_alternate_enabled=1 AND cover_alternate_key IS NOT NULL`)
-    .bind(provider,input.role.roleId).first<{key:string;digest:string|null}>()
-  : null;
- const fingerprint=await contentFingerprint(settings,input.role,{ratingAnswers:answers,fandomKey:fandom.key,alternateCoverDigest:alternateCover?.digest});
- const features=submissionFeatures(settings,{hasFandom:!!fandom.key,lengthExempt:await reviewLengthExempt(db,provider,input.role.roleId)});
- const dropCase=await dropCaseForSubmission(db,{cardId:existing?String(existing.id):null,memberId:input.memberId,fingerprint});
- // Validate size before any registry write. Snapshot creation joins the submission
- // transaction below, so reviewers never see an incomplete submitted revision.
- // 本站只留查重原文與統計；完整設定審核時向 Harbor 封存版讀，不在這裡抄一份（見 readSealedForReview）。
- const packedSnapshot=await encodeSnapshot(reviewRecord(settings));
- const snapshot=db.prepare('INSERT INTO review_snapshots(submission_id,detail,created_at) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM review_submissions WHERE id=?)').bind(submissionId,packedSnapshot,input.now,submissionId);
- const finalize=(cardId:string):D1PreparedStatement[]=>[
-   firstRegistrationStatement(db,{provider,account:input.account,source:input.role.roleId,now:input.now,packId:input.packId,deviceHash:input.deviceHash}),
-   db.prepare(`UPDATE hosting_versions SET hosted_revision_id=?1,card_id=?2,submission_id=?3,public_role=?4,state='pending',
-    cover_alternate_key=?5
-    WHERE version_id=?6 AND submission_id IS NULL`).bind(receipt.hostedRevisionId,cardId,submissionId,JSON.stringify({...sealed,fandom:fandom.fandom,fandomQid:fandom.qid,fandomKey:fandom.key,fandomSearch:fandom.search,searchName:buildSearchName({...sealed,fandom:fandom.fandom,fandomSearch:fandom.search}),searchText:buildSearchText(sealed),searchBody:buildSearchBody(sealed)}),alternateCover?.key??null,version!.version_id),
-   // The final batch also checks the lock. A concurrent R18 save or moderation correction
-   // must roll back the quota charge and the version projection together.
-   db.prepare(`INSERT INTO review_submissions(id,card_id,provider,source_role_id,kind,status,content_hash,submitted_at,rating,rating_descriptors,rating_answers,review_length_total,review_worldbook_entries,review_regex_rules,reward_features)
-    SELECT ?1,CASE WHEN ?17 OR (SELECT ratingLock FROM (${authorRatingStateSql("?18","?3","?19")})) IS NULL THEN ?2 END,
-    ?3,?4,?5,'pending',?6,?7,?8,?9,?10,?11,?12,?13,?14
-    WHERE EXISTS(SELECT 1 FROM hosting_versions WHERE version_id=?15 AND submission_id=?16)`)
-    .bind(submissionId,cardId,provider,receipt.hostedRevisionId,existing?.approved_version_id?'re':'first','version:'+receipt.versionId,input.now,input.rating.rating,JSON.stringify(input.rating.descriptors),answers,length.total,counts.worldbookEntries,counts.regexRules,existing?.approved_version_id ? null : cardRewardFeatures(settings),version!.version_id,submissionId,submittedAsR18,input.memberId,input.role.roleId),
-   ...(submittedAsR18?[rememberSubmittedR18(db,input.memberId,provider,input.role.roleId,input.rating,submissionId,input.now)]:[]),
-   db.prepare("INSERT OR IGNORE INTO hosting_replicas(version_id,provider,source_role_id,hosted_revision_id,state,created_at) SELECT version_id,provider,source_role_id,hosted_revision_id,'ready',created_at FROM hosting_versions WHERE version_id=? AND submission_id=?").bind(version!.version_id,submissionId),
-   // 作者改稿重送：管理員對舊版開的改判單作廢（審核以最新版為準；作者本來就看不到改判單）
-   db.prepare("UPDATE review_submissions SET status='superseded',claimed_by=NULL,claimed_at=NULL,claim_generation='',decided_at=? WHERE card_id=? AND status='pending' AND flip_of IS NOT NULL AND EXISTS(SELECT 1 FROM review_submissions WHERE id=?)").bind(input.now,cardId,submissionId),
-   db.prepare("INSERT INTO ops_metrics(metric,operation,outcome,value) SELECT 'review_flip','retire','superseded',changes() WHERE changes()>0 ON CONFLICT(metric,operation,outcome) DO UPDATE SET value=value+excluded.value"),
-   db.prepare("DELETE FROM review_snapshots WHERE submission_id IN (SELECT id FROM review_submissions WHERE card_id=? AND flip_of IS NOT NULL AND status='superseded')").bind(cardId),
-   db.prepare(`UPDATE card_game_reviews SET generation=? WHERE card_id=? AND version_id<>? AND status IN ('pending','confirmed')
-     AND EXISTS(SELECT 1 FROM hosting_versions WHERE version_id=? AND submission_id=?)`)
-     .bind(crypto.randomUUID(),cardId,receipt.versionId,receipt.versionId,submissionId),
-   ...(gameProjection ? gameSubmissionStatements(db,{cardId,versionId:receipt.versionId,submissionId,projection:gameProjection,now:input.now}) : []),
-   snapshot,
-   qualityLengthStatement(db,version!.version_id,qualityLength,submissionId),
-   // 查重指紋跟審核單同一批：單子沒寫成就不留指紋
-   ...indexStatements(db,{submissionId,cardId,memberId:input.memberId,text:String(privateDoc.roleDetailDesc??''),names:[String(privateDoc.roleName??''),String(privateDoc.userName??'')],now:input.now}),
-   db.prepare("UPDATE cards SET status='pending' WHERE id=? AND approved_version_id IS NULL").bind(cardId),
-   ...submissionRecordStatements(db,{submissionId,cardId:String(cardId),memberId:input.memberId,now:input.now,features,deviceHash:input.deviceHash??null,fingerprint,...dropCase}),
-   // 更新差異的基準版在送審當下固定（review-diff-store.ts）；摘要送審後補算
-   diffBaseStatement(db,submissionId,input.now),
- ];
- if(existing){await db.batch(finalize(existing.id));}
- else {
-  try {
-   await upsertCard(db,{...sealed,roleId:input.role.roleId,creationMethod:'hearthroom'},input.now,{
-    provider,status:'pending',preserveExisting:true,additionalWrites:finalize,
-   });
-  } catch(error) {
-   const retry=await existingOperation();if(retry?.submission_id){checkVersion(retry);if(retry.card_id)await projectCurrentWorkshopState(env,provider,retry.card_id,input.role.roleId,input.token);return receiptOf(retry);}throw error;
-  }
- }
- const stored=await existingOperation();
- if(!stored?.submission_id)throw new HttpError(409,'submission_pending');
+ const finalized=await finalizeSealedSubmission({
+  env,provider,memberId:input.memberId,account:input.account,sourceRoleId:input.role.roleId,
+  workId:work.id,versionId:version.version_id,operationId:input.operationId,receipt,sealed,gameProjection,settings,
+  draftRole:input.role,rating:input.rating,answers,fandom,consent,existing,packId:input.packId,deviceHash:input.deviceHash,now:input.now,
+  onExistingOperation:checkVersion,
+ });
  // 送審是卡片走向公開的唯一入口。作者在卡還沒有本站列（或還沒綁定）時存的工坊開關，
  // 當時的同步事件沒有卡可投影；這裡以作者身分向 Provider 讀現況、照 revision 補投影，
  // 過審後卡片頁的工坊分頁才會跟作者的設定一致。讀不到不擋送審（之後的開關事件會補）。
- if(stored.card_id)await projectCurrentWorkshopState(env,provider,String(stored.card_id),input.role.roleId,input.token);
- return receiptOf(stored);
+ if(finalized.cardId)await projectCurrentWorkshopState(env,provider,finalized.cardId,input.role.roleId,input.token);
+ return finalized.receipt;
  } catch(error) {
   if(isTransferHeld(error))throw error;
   const managed=await managedWork(db,provider,input.role.roleId);
   if(managed?.epoch!==0){
-   const failed=await db.prepare("UPDATE hosting_versions SET state='failed' WHERE version_id=? AND submission_id IS NULL AND state='preparing'").bind(version.version_id).run();
+   const failed=await db.prepare("UPDATE hosting_versions SET state='failed' WHERE version_id=? AND submission_id IS NULL AND state='preparing' AND NOT EXISTS(SELECT 1 FROM hosting_seal_jobs WHERE version_id=? AND state='queued')").bind(version.version_id,version.version_id).run();
    if(failed.meta.changes&&sealing&&error instanceof DOMException&&error.name==='TimeoutError'){
     await bumpOp(db,'publication_recovery','submit','seal_timeout');
     throw new HttpError(503,'visibility_sync_pending',undefined,{reason:'submission_not_sent'});
@@ -315,6 +322,95 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
   if(!(error instanceof HttpError))throw new HttpError(503,'visibility_sync_pending');
   throw error;
  }
+}
+
+/**
+ * 同步送審與背景封存共用的「封存後原子成單」步驟：驗證封存版合規、準備發布授權、
+ * 寫入 review_submissions(pending)／review_snapshots／查重與差異基準，並可選將排隊任務標為 done。
+ */
+export async function finalizeSealedSubmission(params:{
+ env:Env;provider:ProviderId;memberId:string;account:number;sourceRoleId:string;
+ workId:string;versionId:string;operationId?:string;receipt:Receipt;
+ sealed:Omit<UpstreamRole,'gameProjection'>;gameProjection:UpstreamRole['gameProjection'];
+ settings:ReviewSettings;draftRole:UpstreamRole;rating:RatingResult;answers:string;fandom:ResolvedFandom;
+ consent:PublicationConsent|null;existing:CardRow|null;packId?:string|null;deviceHash?:string|null;now:number;
+ markJobDone?:boolean;onExistingOperation?:(candidate:VersionRow|null)=>unknown;
+}):Promise<{receipt:Receipt;submissionId:string;cardId:string|null}>{
+ const {env,provider,memberId,account,sourceRoleId,workId,versionId,receipt,sealed,gameProjection,settings,draftRole,rating,answers,fandom,consent,existing,packId,deviceHash,now}=params;
+ const db=env.DB;
+ const submittedAsR18=rating.rating==='R';
+ await assertPresetTag(db,sealed.tags,'sealed');
+ await assertPublicationCover(db,sealed.backgroundUrl || sealed.avatarUrl,'sealed');
+ assertPublicationFields(settings);
+ const length=await assertReviewLength(db,settings,'sealed',provider,sourceRoleId);
+ settings.reviewLength=length;
+ const counts=reviewCounts(settings);
+ const qualityLength=settings.qualityLength??cardQualityLength(settings);
+ await prepareManagedPublication(env,provider,sourceRoleId,workId,versionId,receipt.hostedRevisionId,consent??undefined);
+ const submissionId=crypto.randomUUID();
+ const privateDoc=(settings.document??{}) as Record<string,unknown>;
+ // 審卡 V2：送審特徵與內容指紋（不受理後原樣重送會自動回到不受理，見 review-v2.ts）
+ const alternateCover = allowsCoverControls(sealed.tags)
+  ? await db.prepare(`SELECT cover_alternate_key AS key, cover_alternate_digest AS digest FROM card_numbers
+    WHERE provider=? AND source_role_id=? AND cover_alternate_enabled=1 AND cover_alternate_key IS NOT NULL`)
+    .bind(provider,sourceRoleId).first<{key:string;digest:string|null}>()
+  : null;
+ const fingerprint=await contentFingerprint(settings,draftRole,{ratingAnswers:answers,fandomKey:fandom.key,alternateCoverDigest:alternateCover?.digest});
+ const features=submissionFeatures(settings,{hasFandom:!!fandom.key,lengthExempt:await reviewLengthExempt(db,provider,sourceRoleId)});
+ const dropCase=await dropCaseForSubmission(db,{cardId:existing?String(existing.id):null,memberId,fingerprint});
+ // Validate size before any registry write. Snapshot creation joins the submission
+ // transaction below, so reviewers never see an incomplete submitted revision.
+ // 本站只留查重原文與統計；完整設定審核時向 Harbor 封存版讀，不在這裡抄一份（見 readSealedForReview）。
+ const packedSnapshot=await encodeSnapshot(reviewRecord(settings));
+ const snapshot=db.prepare('INSERT INTO review_snapshots(submission_id,detail,created_at) SELECT ?,?,? WHERE EXISTS(SELECT 1 FROM review_submissions WHERE id=?)').bind(submissionId,packedSnapshot,now,submissionId);
+ const finalize=(cardId:string):D1PreparedStatement[]=>[
+   firstRegistrationStatement(db,{provider,account,source:sourceRoleId,now,packId,deviceHash}),
+   db.prepare(`UPDATE hosting_versions SET hosted_revision_id=?1,card_id=?2,submission_id=?3,public_role=?4,state='pending',
+    cover_alternate_key=?5
+    WHERE version_id=?6 AND submission_id IS NULL`).bind(receipt.hostedRevisionId,cardId,submissionId,JSON.stringify({...sealed,fandom:fandom.fandom,fandomQid:fandom.qid,fandomKey:fandom.key,fandomSearch:fandom.search,searchName:buildSearchName({...sealed,fandom:fandom.fandom,fandomSearch:fandom.search}),searchText:buildSearchText(sealed),searchBody:buildSearchBody(sealed)}),alternateCover?.key??null,versionId),
+   // The final batch also checks the lock. A concurrent R18 save or moderation correction
+   // must roll back the quota charge and the version projection together.
+   db.prepare(`INSERT INTO review_submissions(id,card_id,provider,source_role_id,kind,status,content_hash,submitted_at,rating,rating_descriptors,rating_answers,review_length_total,review_worldbook_entries,review_regex_rules,reward_features)
+    SELECT ?1,CASE WHEN ?17 OR (SELECT ratingLock FROM (${authorRatingStateSql("?18","?3","?19")})) IS NULL THEN ?2 END,
+    ?3,?4,?5,'pending',?6,?7,?8,?9,?10,?11,?12,?13,?14
+    WHERE EXISTS(SELECT 1 FROM hosting_versions WHERE version_id=?15 AND submission_id=?16)`)
+    .bind(submissionId,cardId,provider,receipt.hostedRevisionId,existing?.approved_version_id?'re':'first','version:'+receipt.versionId,now,rating.rating,JSON.stringify(rating.descriptors),answers,length.total,counts.worldbookEntries,counts.regexRules,existing?.approved_version_id ? null : cardRewardFeatures(settings),versionId,submissionId,submittedAsR18,memberId,sourceRoleId),
+   ...(submittedAsR18?[rememberSubmittedR18(db,memberId,provider,sourceRoleId,rating,submissionId,now)]:[]),
+   db.prepare("INSERT OR IGNORE INTO hosting_replicas(version_id,provider,source_role_id,hosted_revision_id,state,created_at) SELECT version_id,provider,source_role_id,hosted_revision_id,'ready',created_at FROM hosting_versions WHERE version_id=? AND submission_id=?").bind(versionId,submissionId),
+   // 作者改稿重送：管理員對舊版開的改判單作廢（審核以最新版為準；作者本來就看不到改判單）
+   db.prepare("UPDATE review_submissions SET status='superseded',claimed_by=NULL,claimed_at=NULL,claim_generation='',decided_at=? WHERE card_id=? AND status='pending' AND flip_of IS NOT NULL AND EXISTS(SELECT 1 FROM review_submissions WHERE id=?)").bind(now,cardId,submissionId),
+   db.prepare("INSERT INTO ops_metrics(metric,operation,outcome,value) SELECT 'review_flip','retire','superseded',changes() WHERE changes()>0 ON CONFLICT(metric,operation,outcome) DO UPDATE SET value=value+excluded.value"),
+   db.prepare("DELETE FROM review_snapshots WHERE submission_id IN (SELECT id FROM review_submissions WHERE card_id=? AND flip_of IS NOT NULL AND status='superseded')").bind(cardId),
+   db.prepare(`UPDATE card_game_reviews SET generation=? WHERE card_id=? AND version_id<>? AND status IN ('pending','confirmed')
+     AND EXISTS(SELECT 1 FROM hosting_versions WHERE version_id=? AND submission_id=?)`)
+     .bind(crypto.randomUUID(),cardId,receipt.versionId,receipt.versionId,submissionId),
+   ...(gameProjection ? gameSubmissionStatements(db,{cardId,versionId:receipt.versionId,submissionId,projection:gameProjection,now}) : []),
+   snapshot,
+   qualityLengthStatement(db,versionId,qualityLength,submissionId),
+   // 查重指紋跟審核單同一批：單子沒寫成就不留指紋
+   ...indexStatements(db,{submissionId,cardId,memberId,text:String(privateDoc.roleDetailDesc??''),names:[String(privateDoc.roleName??''),String(privateDoc.userName??'')],now}),
+   db.prepare("UPDATE cards SET status='pending',registered_at=CASE WHEN registered_at=0 THEN ? ELSE registered_at END WHERE id=? AND approved_version_id IS NULL AND EXISTS(SELECT 1 FROM review_submissions WHERE id=?)").bind(now,cardId,submissionId),
+   ...submissionRecordStatements(db,{submissionId,cardId:String(cardId),memberId,now,features,deviceHash:deviceHash??null,fingerprint,...dropCase}),
+   // 更新差異的基準版在送審當下固定（review-diff-store.ts）；摘要送審後補算
+   diffBaseStatement(db,submissionId,now),
+   ...(params.markJobDone?[db.prepare("UPDATE hosting_seal_jobs SET state='done',last_error=NULL,draft_role_json='{}',fandom_json='{}',updated_at=? WHERE version_id=? AND state='queued' AND EXISTS(SELECT 1 FROM hosting_versions WHERE version_id=? AND submission_id=?)").bind(now,versionId,versionId,submissionId)]:[]),
+ ];
+ const loadStored=()=>db.prepare('SELECT * FROM hosting_versions WHERE version_id=?').bind(versionId).first<VersionRow>();
+ if(existing){await db.batch(finalize(existing.id));}
+ else {
+  try {
+   await upsertCard(db,{...sealed,roleId:sourceRoleId,creationMethod:'hearthroom'},now,{
+    provider,status:'pending',preserveExisting:true,additionalWrites:finalize,
+   });
+  } catch(error) {
+   const retry=await loadStored();
+   if(retry?.submission_id){params.onExistingOperation?.(retry);return {receipt:receiptOf(retry),submissionId:retry.submission_id,cardId:retry.card_id?String(retry.card_id):null};}
+   throw error;
+  }
+ }
+ const stored=await loadStored();
+ if(!stored?.submission_id)throw new HttpError(409,'submission_pending');
+ return {receipt:receiptOf(stored),submissionId:stored.submission_id,cardId:stored.card_id?String(stored.card_id):null};
 }
 
 // This endpoint contains only authority metadata. TLS authenticates the configured

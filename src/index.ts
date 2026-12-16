@@ -90,6 +90,7 @@ import { rewardRoutes } from "./rewards";
 import { rewardEventRoutes, reportComment as reportRewardComment, reportCommentRemoved, reportRating, rewardEventMaintenance, flushRewardEvents } from "./reward-events";
 import { maintainUpdates, updateLocale, updatesRoutes } from "./updates";
 import { hostGateway, hostingKey, submitHosted, hostingDecision, beginHostedEdit } from "./hosting";
+import { drainSealJobs, processSealJob } from "./hosting-seal-queue";
 import { saveCommunityProfile, cleanAvatars, publicAvatar } from "./community-profile";
 import { AVATAR_MAX_BYTES } from '../shared/avatar';
 import { siteName } from "../shared/site-name";
@@ -2559,8 +2560,13 @@ app.post("/v1/cards", async (c) => {
     const row=(await getCard(c.env.DB,roleId,provider))!;
     note(c,{event:"register",detail:packId?"pack_submitted":"submitted"});
     queuePush(c);
-    // 更新差異的摘要在回應之後補算：Harbor 讀失敗不影響送審，排程會再補（review-diff-store.ts）
-    try{c.executionCtx.waitUntil((async()=>{const v=await c.env.DB.prepare('SELECT submission_id FROM hosting_versions WHERE version_id=?').bind(receipt.versionId).first<{submission_id:string|null}>();if(v?.submission_id)await computeDiffSummary(c.env,v.submission_id);})().catch(()=>{}));}catch{/* 沒有執行環境（測試）就交給排程 */}
+    // 背景封存：立刻透過 waitUntil 啟動第一次封存（不佔作者等待時間）；失敗或沒有執行環境（測試）就交給每分鐘排程接手
+    if (receipt.queued) {
+      try{c.executionCtx.waitUntil(processSealJob(c.env,receipt.versionId).catch(()=>undefined));}catch{/* 沒有執行環境（測試）就交給排程 */}
+    } else {
+      // 更新差異的摘要在回應之後補算：Harbor 讀失敗不影響送審，排程會再補（review-diff-store.ts）
+      try{c.executionCtx.waitUntil((async()=>{const v=await c.env.DB.prepare('SELECT submission_id FROM hosting_versions WHERE version_id=?').bind(receipt.versionId).first<{submission_id:string|null}>();if(v?.submission_id)await computeDiffSummary(c.env,v.submission_id);})().catch(()=>{}));}catch{/* 沒有執行環境（測試）就交給排程 */}
+    }
     // This is the submission receipt: its rating describes this questionnaire,
     // while the public card keeps its previous rating until review approves it.
     return c.json({...toCard(row,lang(c)),rating:rating.rating,ratingDescriptors:rating.descriptors,status:row.status,versionId:receipt.versionId,...await submissionReceipt(c.env.DB,receipt.versionId)},existing?200:201,{'Cache-Control':'private, no-store'});
@@ -4221,6 +4227,8 @@ export default {
       // 工坊同步每分鐘拉一批（作者開關、發布、隱藏要盡快出現在卡片頁）；跟排行各自 waitUntil、各自接錯，互不阻擋。
       // 只在這裡拉，每小時那輪不再拉，同一分鐘不會有兩輪重疊。
       run(drainProviderWorkshopOutbox(cronEnv,DEFAULT_PROVIDER,WORKSHOP_OUTBOX_MINUTE_BATCH).then((r)=>(r.applied>0?dispatchPush(cronEnv):0)).catch(()=>{console.warn('Workshop outbox sync unavailable');}));
+      // 背景封存佇列每分鐘掃到期任務（補跑 waitUntil 未完成或暫時性失敗的封存）
+      run(drainSealJobs(cronEnv,event.scheduledTime).catch(()=>{console.warn('Hosting seal queue drain unavailable');}));
       finish();
       return;
     }

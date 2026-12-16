@@ -165,6 +165,11 @@ export async function refreshWorkAccess(env:Env,limit:number,alreadyChecked:stri
         =('prepared',v.work_id,g.operation_id,v.source_role_id,g.epoch,?,?)
      ))`).bind(now,p.card_id,...args,Number(keepPrepared),r.epoch,p.work_id,r.access,r.restriction));
     writes.push(env.DB.prepare(`DELETE FROM review_snapshots WHERE submission_id IN(SELECT id FROM review_submissions WHERE card_id=? AND status='superseded') AND ${guard}`).bind(p.card_id,...args));
+    writes.push(env.DB.prepare(`UPDATE hosting_seal_jobs SET state='superseded',draft_role_json='{}',fandom_json='{}',updated_at=?
+     WHERE provider=? AND source_role_id=? AND state='queued' AND expected_epoch<? AND ${guard}`).bind(now,p.provider,p.source_role_id,r.epoch,...args));
+    writes.push(env.DB.prepare(`UPDATE hosting_versions SET state='superseded'
+     WHERE work_id=? AND submission_id IS NULL AND state IN ('preparing','cancelling','failed')
+     AND EXISTS(SELECT 1 FROM hosting_seal_jobs j WHERE j.version_id=hosting_versions.version_id AND j.state='superseded') AND ${guard}`).bind(p.work_id,...args));
    }
    const projectionIndex=writes.length;
    writes.push(env.DB.prepare(`UPDATE managed_work_access SET access=?,restriction=?,epoch=?,sync_state='complete',sync_operation_id=NULL

@@ -47,6 +47,8 @@ export default defineConfig({
           PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS: "0",
           PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES: "0",
           PUBLIC_CATALOG_SYNC_ENABLED: "false",
+          // Keep existing hosting/review tests synchronous unless a test explicitly enables async sealing.
+          ASYNC_SEAL_ENABLED: "false",
         },
       },
     }),

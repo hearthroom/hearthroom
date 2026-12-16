@@ -30,6 +30,8 @@ export function invalidateReviewStatements(db: D1Database, target: Target): D1Pr
       claim_generation='',decided_at=? WHERE card_id=${card} AND status='pending'`).bind(target.now,...source),
     db.prepare(`UPDATE hosting_versions SET state='superseded'
       WHERE work_id=${work} AND submission_id IS NULL AND state IN ('preparing','cancelling','failed')`).bind(...source),
+    db.prepare(`UPDATE hosting_seal_jobs SET state='superseded',draft_role_json='{}',fandom_json='{}',updated_at=?
+      WHERE provider=? AND source_role_id=? AND state='queued'`).bind(target.now,...source),
     // A rejected version may still carry a prepared permit for a later flip.
     db.prepare(`UPDATE work_publication_permits SET state='cancelled'
       WHERE version_id IN (SELECT version_id FROM hosting_versions WHERE work_id=${work}) AND state='prepared'`).bind(...source),

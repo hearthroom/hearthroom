@@ -32,11 +32,27 @@ reviewStatusRoutes.get('/v1/me/cards/:id/review-status',async c=>{
     id:string;kind:string;status:string;submittedAt:number;rejectionReason:string|null;rejectionCodes:string|null;
     versionId:string|null;updateKind:string|null;silentUpdate:number|null;
    }>():null;
+  const queued=await c.env.DB.prepare(`SELECT j.version_id AS versionId,j.created_at AS submittedAt,v.update_kind AS updateKind,
+   CASE WHEN v.update_kind='minor' THEN 1 WHEN v.update_kind='major' THEN 0 ELSE NULL END AS silentUpdate
+   FROM hosting_seal_jobs j LEFT JOIN hosting_versions v ON v.version_id=j.version_id
+   WHERE j.provider='${DEFAULT_PROVIDER}' AND j.source_role_id=? AND j.member_id=? AND j.state='queued'
+   ORDER BY j.created_at DESC LIMIT 1`).bind(source,member.id).first<{versionId:string;submittedAt:number;updateKind:string|null;silentUpdate:number|null}>();
+  const effectiveLatest=queued&&(!latest||queued.submittedAt>=latest.submittedAt)?{
+   id:`seal:${queued.versionId}`,
+   kind:row?.approved_version_id?'re':'first',
+   status:'pending',
+   submittedAt:queued.submittedAt,
+   rejectionReason:null,
+   rejectionCodes:null,
+   versionId:queued.versionId,
+   updateKind:queued.updateKind,
+   silentUpdate:queued.silentUpdate,
+  }:latest;
   const publicVersionId=row?.status==='approved'&&workVisibility.effectiveAccess==='public'?row.approved_version_id:null;
   await bumpOp(c.env.DB,'review_status','read','success');
   // rejectionReasonCodes：審卡 V2 的駁回理由代碼（新增欄位，舊用戶端照舊讀 rejectionReason）
-  const {rejectionCodes,...rest}=latest??{} as Record<string,unknown>;
-  return c.json({publicVersionId:publicVersionId??null,latestSubmission:latest?{...rest,rejectionReasonCodes:parseReviewReasons(rejectionCodes as string|null),silentUpdate:latest.silentUpdate===null?null:latest.silentUpdate===1}:null});
+  const {rejectionCodes,...rest}=effectiveLatest??{} as Record<string,unknown>;
+  return c.json({publicVersionId:publicVersionId??null,latestSubmission:effectiveLatest?{...rest,rejectionReasonCodes:parseReviewReasons(rejectionCodes as string|null),silentUpdate:effectiveLatest.silentUpdate===null?null:effectiveLatest.silentUpdate===1}:null});
  }catch(error){
   await bumpOp(c.env.DB,'review_status','read',error instanceof HttpError&&[401,403,404].includes(error.status)?'denied':'error');
   throw error;
@@ -44,10 +60,12 @@ reviewStatusRoutes.get('/v1/me/cards/:id/review-status',async c=>{
 });
 
 /** The receipt names the accepted submission, including its current state on an idempotent replay. */
-export async function submissionReceipt(db:D1Database,versionId:string){
+export async function submissionReceipt(db:D1Database,versionId:string):Promise<{submissionId?:string;submissionStatus:string}>{
  const receipt=await db.prepare(`SELECT s.id AS submissionId,s.status AS submissionStatus
   FROM hosting_versions v JOIN review_submissions s ON s.id=v.submission_id WHERE v.version_id=?`)
   .bind(versionId).first<{submissionId:string;submissionStatus:string}>();
- if(!receipt)throw new HttpError(503,'visibility_sync_pending');
- return receipt;
+ if(receipt)return receipt;
+ const queued=await db.prepare("SELECT 1 FROM hosting_seal_jobs WHERE version_id=? AND state='queued'").bind(versionId).first();
+ if(queued)return {submissionStatus:'pending'};
+ throw new HttpError(503,'visibility_sync_pending');
 }
