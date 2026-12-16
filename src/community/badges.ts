@@ -73,7 +73,7 @@ type Metric = {
  timed?:true; unit?:BadgeProgress['unit']; progress?:false;
 };
 /**
- * 只顯示進度、不靠門檻發獎的全服唯一徽章（2026-11-24）：定義的 metric／threshold 留空，讀取與每小時掃描就不會繞過
+ * 只顯示進度、不靠門檻發獎的全服唯一徽章（2026-11-24）：定義的 metric／threshold 留空，讀取與每日補漏就不會繞過
  * 「依越線時間排序、先驅 9 名」的發放（first-badges.ts）。paused 要跟 STAT_FIRST_BADGES 有沒有這枚一致（測試守著）：
  * 放行千面旅人時兩邊一起改。停發期間已達標的人看到「已達成條件；目前暫停發放」。
  */
@@ -83,7 +83,7 @@ export const PROGRESS_ONLY:Record<string,{metric:string;target:number;paused:boo
 /** 同一個計數的一組徽章：探險家各級與千面旅人都讀探索數，成就頁在組前說明「各級共用同一個計數」 */
 const SERIES_BY_METRIC:Record<string,BadgeSeries>={explored_roles:'explorer'};
 /**
- * Milestone counters. `one` feeds the owner's wall; `all` feeds the hourly sweep so an
+ * Milestone counters. `one` feeds the owner's wall; `all` feeds the daily sweep so an
  * award lands even when the member never opens the page. Both read the same tables, so
  * the two paths cannot disagree about who qualifies.
  */
@@ -130,8 +130,8 @@ export const METRICS:Record<string,Metric>={
   all:`SELECT member_id,SUM(MIN(n,5)) AS value FROM (SELECT member_id,COUNT(*) n FROM (SELECT member_id,created_at,ROW_NUMBER() OVER (PARTITION BY member_id,${COMMENT_TARGET} ORDER BY created_at,id) k
   FROM comments WHERE ${COUNTED_COMMENT}) WHERE k<=3 GROUP BY member_id,${BUSINESS_DAY}) GROUP BY member_id`},
  /** 留言獲讚：自己按的不算，同一個人最多計 3 個，按讚的人要是有效互動者 */
- likes_received:{timed:true,one:`SELECT COALESCE(SUM(MIN(n,3)),0) FROM (SELECT COUNT(*) n FROM comment_likes l ${established('l.member_id')}
-  JOIN comments c ON c.id=l.comment_id AND c.member_id=? AND c.deleted_at IS NULL AND c.status='visible' WHERE l.member_id<>c.member_id GROUP BY l.member_id)`,
+ likes_received:{timed:true,one:`SELECT COALESCE(SUM(MIN(n,3)),0) FROM (SELECT COUNT(*) n FROM comments c CROSS JOIN comment_likes l ON l.comment_id=c.id ${established('l.member_id')}
+  WHERE c.member_id=? AND c.deleted_at IS NULL AND c.status='visible' AND l.member_id<>c.member_id GROUP BY l.member_id)`,
   all:`SELECT member_id,SUM(MIN(n,3)) AS value FROM (SELECT c.member_id,COUNT(*) n FROM comment_likes l ${established('l.member_id')}
   JOIN comments c ON c.id=l.comment_id AND c.deleted_at IS NULL AND c.status='visible' WHERE l.member_id<>c.member_id GROUP BY c.member_id,l.member_id) GROUP BY member_id`},
  /** 伯樂：在卡片第一次拿到榜單名次之前就收藏了它（作者自己的卡不算） */
@@ -163,15 +163,50 @@ async function measure(env:Env,member:string,names:string[]):Promise<Record<stri
  const row=await env.DB.prepare('SELECT '+names.map(n=>`(${METRICS[n].one}) AS "${n}"`).join(',')).bind(...names.flatMap(n=>METRICS[n].timed?[now,member]:[member])).first<Record<string,number|null>>();
  return Object.fromEntries(names.map(n=>[n,Number(row?.[n]??0)]));
 }
-/** Award every milestone whose counter already crossed its threshold, for all members at once. Idempotent. */
-export async function sweepMilestones(env:Env, options:{deferFavoritesReceived?:boolean}={}) {
+// Keep reads independent: a primary write must not pin the next scan to the primary.
+// At 19 metrics, even a full backlog takes at most 19 * (1 + 32) D1 requests.
+// Previously awarded pairs (including revocations) drop out of subsequent runs.
+const GRANT_BATCH = 8;
+const CANDIDATES_PER_METRIC = GRANT_BATCH * 32;
+async function reconcileMetric(env:Env,name:string,now:number) {
+ const metric=METRICS[name];
+ const clock=metric.timed?[now]:[];
+ const reader=env.DB.withSession('first-unconstrained');
+ const {results,meta}=await reader.prepare(`WITH ladder AS MATERIALIZED (
+   SELECT key,threshold FROM community_badge_definitions WHERE metric=?
+  ) SELECT v.member_id FROM (${metric.all}) v
+  CROSS JOIN members m ON m.id=v.member_id AND m.account_class='normal'
+  WHERE v.value>=(SELECT MIN(threshold) FROM ladder)
+   AND NOT EXISTS(SELECT 1 FROM legacy_account_fence f WHERE f.member_id=v.member_id)
+   AND EXISTS(SELECT 1 FROM ladder d WHERE d.threshold<=v.value
+    AND NOT EXISTS(SELECT 1 FROM community_awards a WHERE a.member_id=v.member_id AND a.badge=d.key))
+  LIMIT ?`).bind(name,...clock,CANDIDATES_PER_METRIC).all<{member_id:string}>();
+ console.info({event:'badge_reconcile',metric:name,primary:meta.served_by_primary,rows:meta.rows_read,
+  ms:meta.duration,candidates:results.length,capped:results.length===CANDIDATES_PER_METRIC});
+
+ // A replica can lag an unlink, a dropped counter or a threshold change. Reuse the
+ // owner's indexed counter once per candidate in the same primary statement as the grant.
+ for(let i=0;i<results.length;i+=GRANT_BATCH){
+  const group=results.slice(i,i+GRANT_BATCH);
+  const counters=group.map(()=>`(?,(${metric.one}))`).join(',');
+  await env.DB.prepare(`WITH scores(member_id,score) AS MATERIALIZED (VALUES ${counters})
+   INSERT OR IGNORE INTO community_awards(member_id,badge,source,created_at)
+   SELECT s.member_id,d.key,'metric-v1',? FROM scores s
+   JOIN members m ON m.id=s.member_id AND m.account_class='normal'
+   JOIN community_badge_definitions d ON d.metric=? AND d.threshold<=s.score
+   WHERE NOT EXISTS(SELECT 1 FROM legacy_account_fence f WHERE f.member_id=s.member_id)`)
+   .bind(...group.flatMap(r=>[r.member_id,...clock,r.member_id]),now,name).run();
+ }
+}
+export async function sweepMilestones(env:Env) {
  const now=Date.now();
- const metrics=[...new Set((await definitions(env)).filter(d=>d.metric&&METRICS[d.metric]).map(d=>d.metric as string))]
-  .filter(name=>!options.deferFavoritesReceived || name!=='favorites_received');
- if(!metrics.length)return;
- await env.DB.batch(metrics.map(name=>env.DB.prepare(
-  `INSERT OR IGNORE INTO community_awards(member_id,badge,source,created_at) SELECT v.member_id,d.key,'metric-v1',? FROM (${METRICS[name].all}) v JOIN community_badge_definitions d ON d.metric=? AND d.threshold<=v.value WHERE v.member_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM legacy_account_fence f WHERE f.member_id=v.member_id)`
- ).bind(now,...(METRICS[name].timed?[now]:[]),name)));
+ const metrics=new Set((await definitions(env)).map(d=>d.metric).filter((n):n is string=>!!n && !!METRICS[n]));
+ let failure:unknown;
+ for(const name of metrics){
+  try{await reconcileMetric(env,name,now)}
+  catch(error){failure=error}
+ }
+ if(failure)throw failure;
 }
 export async function canManageBadges(env:Env,member:string) {
  return !!await env.DB.prepare("SELECT 1 FROM reviewers WHERE member_id=? AND revoked_at IS NULL AND role IN ('manager','owner')").bind(member).first();

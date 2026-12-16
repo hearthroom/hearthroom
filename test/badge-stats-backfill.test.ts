@@ -48,7 +48,7 @@ it('does not apply a snapshot after ownership changes',async()=>{
 
 it('does not complete a stale receipt and retries with bounded batches',async()=>{
  const a=await makeMember(11);await enqueue(a,11);
- await env.DB.prepare("CREATE TRIGGER backfill_stale AFTER INSERT ON badge_qualification_refresh BEGIN UPDATE badge_qualification_refresh SET receipt='newer' WHERE member_id=NEW.member_id; END").run();
+ await env.DB.prepare("CREATE TRIGGER backfill_stale AFTER UPDATE OF receipt ON badge_qualification_refresh WHEN NEW.receipt<>'newer' BEGIN UPDATE badge_qualification_refresh SET receipt='newer' WHERE member_id=NEW.member_id; END").run();
  badgeStatsTransport.read=async()=>[value(11)];
  try{
   await badgeStatsBackfill(env,1);

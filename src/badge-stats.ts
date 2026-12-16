@@ -51,6 +51,23 @@ export async function applyBadgeStats(env:Env,member:string,value:BadgeStats,now
  const author=[value.authorPlayers,value.authorTurns,value.authorRebatePurchased,value.planDays].map(count);
  if(author.every(n=>n!==null))writes.push(env.DB.prepare(`UPDATE badge_qualifications SET author_players=?,author_turns=?,author_rebate_purchased=?,plan_days=? WHERE member_id=? AND ${guard}`).bind(...author,member,...guardArgs));
  if(spendingComplete&&value.starlightAt!==undefined)writes.push(env.DB.prepare(`UPDATE badge_qualifications SET starlight_at=? WHERE member_id=? AND ${guard}`).bind(at(value.starlightAt),member,...guardArgs));
+ // Only award persisted counters supplied by this refresh. Spending has separate
+ // refund semantics, and a retired or first-only badge has no matching metric.
+ const supplied=[
+  ...(explored!==null?['explored_roles']:[]),
+  ...(turns!==null&&most!==null?['send_turns','max_role_turns']:[]),
+  ...(author.every(n=>n!==null)?['author_players','author_turns','author_rebate_purchased','plan_months']:[]),
+ ];
+ if(supplied.length){
+  const cases=supplied.map(name=>`WHEN '${name}' THEN q.${name==='plan_months'?'plan_days/30':name}`).join(' ');
+  writes.push(env.DB.prepare(`INSERT OR IGNORE INTO community_awards(member_id,badge,source,created_at)
+   SELECT q.member_id,d.key,'metric-v1',? FROM badge_qualifications q
+   JOIN members m ON m.id=q.member_id AND m.account_class='normal'
+   JOIN community_badge_definitions d ON d.threshold<=CASE d.metric ${cases} END
+   WHERE q.member_id=? AND ${guard}
+    AND NOT EXISTS(SELECT 1 FROM legacy_account_fence f WHERE f.member_id=q.member_id)`)
+   .bind(now,member,...guardArgs));
+ }
  const [saved]=await env.DB.batch(writes);return !!saved.meta.changes;
 }
 /**
@@ -68,7 +85,7 @@ export async function claimSelfRefresh(env:Env,member:string,now=Date.now()):Pro
  if(!account)return null;
  const receipt=crypto.randomUUID();
  const claimed=await env.DB.prepare(`INSERT INTO badge_qualification_refresh(member_id,receipt,attempted_at) VALUES(?,?,?)
- ON CONFLICT(member_id) DO UPDATE SET receipt=excluded.receipt,attempted_at=excluded.attempted_at WHERE badge_qualification_refresh.attempted_at<=?`)
+ ON CONFLICT(member_id) DO UPDATE SET receipt=excluded.receipt,attempted_at=excluded.attempted_at WHERE badge_qualification_refresh.receipt='' OR badge_qualification_refresh.attempted_at<=?`)
  .bind(member,receipt,now,now-SELF_REFRESH_INTERVAL).run();
  if(!claimed.meta.changes){await bumpOp(env.DB,'badge_stats','self','throttled');return null}
  return {accountNo:account,receipt};
@@ -80,14 +97,23 @@ export async function runSelfRefresh(env:Env,member:string,claim:SelfRefresh,now
   await bumpOp(env.DB,'badge_stats','self',applied?'success':'pending');
  }catch{await bumpOp(env.DB,'badge_stats','self','error')}
 }
-export async function badgeStatsMaintenance(env:Env,now=Date.now()):Promise<void>{
- // 全服唯一：每一拍都看一次確認期過了沒（只讀已存的越線時間，不打 Harbor）。2026-12-14 全部停發（RETIRED_BADGES），濾完是空的就不查
- await awardFirstBadges(env,STAT_FIRST_BADGES.filter(b=>!RETIRED_BADGES.has(b.key)),now).catch(async()=>{await bumpOp(env.DB,'badge_stats','first','error');});
- // Order the narrow member queue first. LIMIT -1 keeps it separate so SQLite
- // can stop resolving Harbor accounts as soon as eight eligible owners pass.
- const rows=(await env.DB.prepare(`
-  SELECT member_id, account_no FROM (
-    SELECT q.member_id, q.attempted_at, CAST((
+// Each seed page and cursor advance commit together. Replaying a page cannot
+// replace a live receipt. NULL marks completion; later sign-ups seed on insert.
+async function seedRefreshQueue(env:Env){
+ const state=await env.DB.prepare('SELECT through_id FROM badge_refresh_seed WHERE id=1').first<{through_id:string|null}>();
+ if(state?.through_id===null)return;
+ const start=state?.through_id??'';
+ const page='SELECT id FROM members WHERE id>? ORDER BY id LIMIT 512';
+ await env.DB.batch([
+  env.DB.prepare(`INSERT OR IGNORE INTO badge_qualification_refresh(member_id,receipt,attempted_at)
+   SELECT id,'',-1 FROM (${page})`).bind(start),
+  env.DB.prepare(`INSERT INTO badge_refresh_seed(id,through_id) SELECT 1,MAX(id) FROM (${page}) WHERE true
+   ON CONFLICT(id) DO UPDATE SET through_id=excluded.through_id WHERE badge_refresh_seed.through_id=?`).bind(start,start)
+ ]);
+}
+
+// Both lookups are unique per provider. A connection wins over the original identity.
+const refreshAccount=`CAST((
       SELECT i.external_id
       FROM member_identities i
       WHERE i.provider='${DEFAULT_PROVIDER}' AND i.external_id IN (
@@ -100,17 +126,26 @@ export async function badgeStatsMaintenance(env:Env,now=Date.now()):Promise<void
            ))
       )
       ORDER BY i.linked_at DESC, i.external_id LIMIT 1
-    ) AS INTEGER) AS account_no
-    FROM (
-      SELECT m.id AS member_id, r.attempted_at
-      FROM members m LEFT JOIN badge_qualification_refresh r ON r.member_id=m.id
-      WHERE m.account_class='normal'
-        AND NOT EXISTS (SELECT 1 FROM legacy_account_fence f WHERE f.member_id=m.id)
-      ORDER BY r.attempted_at, m.id LIMIT -1
-    ) q
-    WHERE account_no IS NOT NULL LIMIT 8
-  ) ORDER BY attempted_at, member_id
- `).all<{member_id:string;account_no:number}>()).results;
+    ) AS INTEGER)`;
+export async function badgeStatsMaintenance(env:Env,now=Date.now()):Promise<void>{
+ // 全服唯一：每一拍都看一次確認期過了沒（只讀已存的越線時間，不打 Harbor）。2026-12-14 全部停發（RETIRED_BADGES），濾完是空的就不查
+ await awardFirstBadges(env,STAT_FIRST_BADGES.filter(b=>!RETIRED_BADGES.has(b.key)),now).catch(async()=>{await bumpOp(env.DB,'badge_stats','first','error');});
+ await seedRefreshQueue(env);
+ // Materialize only a small prefix so the correlated account lookup runs once.
+ // Even a long run of disconnected identities cannot cause an unbounded scan.
+ const candidates=(await env.DB.prepare(`SELECT q.member_id,${refreshAccount} AS account_no
+  FROM badge_qualification_refresh q CROSS JOIN members m ON m.id=q.member_id
+  WHERE q.queued=1 AND m.account_class='normal'
+   AND NOT EXISTS (SELECT 1 FROM legacy_account_fence f WHERE f.member_id=q.member_id)
+  ORDER BY q.attempted_at,q.member_id LIMIT 12`).all<{member_id:string;account_no:number|null}>()).results;
+ const missing=candidates.filter(r=>r.account_no===null);
+ if(missing.length){
+  // Recheck under the write lock in case a link arrived after the read.
+  await env.DB.prepare(`UPDATE badge_qualification_refresh AS q SET queued=0
+   WHERE q.member_id IN (SELECT value FROM json_each(?)) AND ${refreshAccount} IS NULL`)
+   .bind(JSON.stringify(missing.map(r=>r.member_id))).run();
+ }
+ const rows=candidates.filter((r):r is {member_id:string;account_no:number}=>r.account_no!==null).slice(0,8);
  if(!rows.length)return;const receipt=crypto.randomUUID();
  await env.DB.batch(rows.map(r=>env.DB.prepare('INSERT INTO badge_qualification_refresh(member_id,receipt,attempted_at) VALUES(?,?,?) ON CONFLICT(member_id) DO UPDATE SET receipt=excluded.receipt,attempted_at=excluded.attempted_at').bind(r.member_id,receipt,now)));
  try{const values=await badgeStatsTransport.read(env,rows.map(r=>r.account_no));let applied=0;

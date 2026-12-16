@@ -4247,7 +4247,7 @@ export default {
     // A stale or unknown trigger must not start another hourly maintenance batch.
     if (event.cron !== '17 * * * *') return;
     run(accountAuthMaintenance(cronEnv).catch(error => { console.warn('Account authorization maintenance unavailable', scheduledFailureKind(error)); }));
-    run(communityMaintenance(cronEnv).catch(error => { console.warn("Community maintenance unavailable", scheduledFailureKind(error)); }));
+    run(communityMaintenance(cronEnv,event.scheduledTime).catch(error => { console.warn("Community maintenance unavailable", scheduledFailureKind(error)); }));
     // Backstop for notifications created outside a request hook (triggers fired by the sync job, reminders).
     // 蘇綺的召回先寫進通知，同一輪就推出去
     run(sukiRecall(cronEnv).catch(error => { console.warn("Suki recall unavailable", scheduledFailureKind(error)); return 0; })

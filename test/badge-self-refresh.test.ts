@@ -22,7 +22,7 @@ it('refreshes the member once per ten minutes, counting routine refreshes too',a
  expect(await claimSelfRefresh(env,member,now+SELF_REFRESH_INTERVAL)).not.toBeNull();
  // 例行刷新剛輪到這個人，本人打開頁面也不再打 Harbor
  const other=await makeMember(22);
- await env.DB.prepare('INSERT INTO badge_qualification_refresh(member_id,receipt,attempted_at) VALUES(?,?,?)').bind(other,'routine',now).run();
+ await env.DB.prepare('UPDATE badge_qualification_refresh SET receipt=?,attempted_at=? WHERE member_id=?').bind('routine',now,other).run();
  expect(await claimSelfRefresh(env,other,now+60000)).toBeNull();
  const metrics=await opsMetrics(env.DB);
  expect(metrics).toContain('hearthroom_badge_stats_total{operation="self",outcome="success"} 1');

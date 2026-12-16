@@ -442,12 +442,9 @@ export async function communityMaintenance(env: Env, sweepTime = Date.now()) {
     ),
     env.DB.prepare("DELETE FROM community_nonces WHERE expires<?").bind(now),
   ]);
-  // Milestones cross without anyone opening a badge page; the sweep is set-based so
-  // its cost does not grow with membership as a per-member loop would.
-  // Defer only the global favorites scan during 19:00–01:00 Taipei.
-  // Individual badge walls still evaluate the current owner on demand.
-  const hour = new Date(sweepTime).getUTCHours();
-  await sweepMilestones(env, { deferFavoritesReceived: hour >= 11 && hour < 17 });
+  // 04:17 Taipei reconciles changes that have no stats write (e.g. a fan turning three days old).
+  // Qualification writes and owner visits still award immediately.
+  if (new Date(sweepTime).getUTCHours() === 20) await sweepMilestones(env);
   // 全服唯一（創作、社群、遊玩）：越線時間從本站資料算，跟里程碑同一拍。2026-12-14 全部停發（RETIRED_BADGES），濾完是空的就不查
   await awardFirstBadges(env, LOCAL_FIRST_BADGES.filter(b => !RETIRED_BADGES.has(b.key))).catch(async () => { await bumpOp(env.DB, 'badge_stats', 'first', 'error'); });
 }

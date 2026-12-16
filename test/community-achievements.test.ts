@@ -48,12 +48,12 @@ it('awards milestones on the owner read, shows progress toward the next tier and
  // Earned milestones are one-way: losing the counter never revokes them.
  expect(await find(member,'player_explorer_10')).toMatchObject({state:'earned'});
 });
-it('never evaluates counters on a public read; the hourly sweep awards without any owner visit',async()=>{
+it('never evaluates counters on a public read; the daily sweep awards without any owner visit',async()=>{
  await env.DB.prepare('INSERT INTO community_preferences(member_id,public_badges) VALUES (?,1)').bind(member).run();
  await env.DB.prepare("INSERT INTO comments(id,card_id,member_id,content,created_at) VALUES ('p0',100001,?,?,1)").bind(member,LONG).run();
  expect(await find(member,'player_commenter_1',true)).toBeUndefined();
  expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM community_awards').first<{n:number}>())!.n).toBe(0);
- await communityMaintenance(env);
+ await communityMaintenance(env,Date.UTC(2026,11,15,20,17));
  expect(await find(member,'player_commenter_1',true)).toMatchObject({state:'earned'});
  const wall=await badgeCollection(env,member,true);
  expect(wall.items.every(b=>b.state==='earned'&&!('progress' in b))).toBe(true);
@@ -139,7 +139,7 @@ it('lets members feature up to five earned badges',async()=>{
  expect((await badgeCollection(env,member)).featured).toEqual(five);
  await expect(setFeaturedBadges(env,member,[...five,'player_explorer_300'])).rejects.toThrow('community_badge_selection');
 });
-it('the hourly sweep evaluates every metric and agrees with the owner read',async()=>{
+it('the daily sweep evaluates every metric and agrees with the owner read',async()=>{
  const fans:string[]=[];for(let i=0;i<10;i++)fans.push(await makeMember(100+i));
  await env.DB.prepare('UPDATE members SET created_at=?').bind(VETERAN_END+1).run();
  for(const fan of fans)await established(fan);
@@ -160,10 +160,12 @@ it('the hourly sweep evaluates every metric and agrees with the owner read',asyn
  await env.DB.prepare("INSERT INTO community_xp VALUES ('e1','123456789012345678',1,250,'chat-v1')").run();
  await communityMaintenance(env, Date.UTC(2026,11,15,11,17));
  const awarded=async(who:string)=>(await env.DB.prepare('SELECT badge FROM community_awards WHERE member_id=? ORDER BY badge').bind(who).all<{badge:string}>()).results.map(r=>r.badge);
- expect(await awarded(author)).toEqual(['creator_followers_10','creator_works_3','first_work']);
+ expect(await awarded(author)).toEqual([]);
  await communityMaintenance(env, Date.UTC(2026,11,15,16,17));
  expect(await awarded(author)).not.toContain('creator_favorited_10');
  await communityMaintenance(env, Date.UTC(2026,11,15,17,17));
+ expect(await awarded(author)).toEqual([]);
+ await communityMaintenance(env, Date.UTC(2026,11,15,20,17));
  expect(await awarded(author)).toEqual(['creator_favorited_10','creator_followers_10','creator_works_3','first_work']);
  expect(await awarded(member)).toEqual(['community_level_5','player_commenter_1','player_explorer_10','player_explorer_3','player_liked_10','player_liked_5'].sort());
  // The owner read measures the same tables, so it finds nothing new to award.
@@ -171,4 +173,39 @@ it('the hourly sweep evaluates every metric and agrees with the owner read',asyn
  // Live badges (Discord link, booster) are never awards, so they are left out of the comparison.
  for(const who of [member,author]){const wall=await badgeCollection(env,who);expect(wall.items.filter(b=>b.state==='earned'&&!['discord_linked','server_booster'].includes(b.key)).map(b=>b.key).sort()).toEqual(await awarded(who));}
  expect((await env.DB.prepare('SELECT COUNT(*) AS n FROM community_awards').first<{n:number}>())!.n).toBe(before);
+});
+
+it('uses replica candidates but rechecks a lost milestone on the primary before granting',async()=>{
+ await explored(member,10);
+ let reads=0;
+ const db=new Proxy(env.DB,{get(target,key){
+  if(key==='withSession')return (constraint:string)=>{
+   expect(constraint).toBe('first-unconstrained');
+   const session=target.withSession('first-unconstrained');
+   return {prepare(sql:string){return {bind(...args:unknown[]){return {async all(){
+    reads++;
+    const result=await session.prepare(sql).bind(...args).all();
+    if(args.includes('explored_roles'))await explored(member,3);
+    return result;
+   }}}}}};
+  };
+  const value=Reflect.get(target,key);return typeof value==='function'?value.bind(target):value;
+ }});
+ await communityMaintenance({...env,DB:db},Date.UTC(2026,11,15,20,17));
+ expect(reads).toBeGreaterThan(1);
+ expect((await env.DB.prepare("SELECT badge FROM community_awards WHERE member_id=? AND source='metric-v1'").bind(member).all()).results).toEqual([{badge:'player_explorer_3'}]);
+});
+
+it('drains a capped daily backlog in small primary writes and skips existing awards',async()=>{
+ await env.DB.batch([
+  env.DB.prepare(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<260)
+   INSERT INTO members(id,handle,created_at) SELECT printf('e%04d',x),printf('expl%04d',x),1 FROM n`),
+  env.DB.prepare(`INSERT INTO badge_qualifications(member_id,account_no,effective_invites,net_topup_usd_micros,consumed_credits,verified_at,explored_roles)
+   SELECT id,CAST(substr(id,2) AS INTEGER),0,0,0,1,3 FROM members WHERE id GLOB 'e*'`),
+ ]);
+ const count=()=>env.DB.prepare("SELECT COUNT(*) n FROM community_awards WHERE badge='player_explorer_3'").first('n');
+ await communityMaintenance(env,Date.UTC(2026,11,15,20,17));
+ expect(await count()).toBe(256);
+ await communityMaintenance(env,Date.UTC(2026,11,16,20,17));
+ expect(await count()).toBe(260);
 });
