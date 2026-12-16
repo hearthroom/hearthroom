@@ -229,7 +229,7 @@ describe("source contact link", () => {
 });
 
 describe("editor game section", () => {
-  const base = { tags: [19, 492], images: ["/a.png", "/b.png", "/c.png"], adult: false, tagsAlert: false, badImage: null };
+  const base = { howTo: "按開始", howToAlert: false, tags: [19, 492], images: ["/a.png", "/b.png", "/c.png"], adult: false, tagsAlert: false, badImage: null };
   it("moves an image one step and disables the outward button at each end", async () => {
     const moved: string[][] = [];
     const root = await mount(GameEditorSection, { ...base, "onUpdate:images": (v: string[]) => moved.push(v) });
@@ -254,10 +254,13 @@ describe("editor game section", () => {
     expect(tiles.map((t) => t.classList.contains("pt--bad"))).toEqual([false, false, true]);
     expect(tiles[2].querySelector(".pt__err")?.textContent).toContain("WebP");
   });
-  it("points to the card folder or CLI when there are no promo images", async () => {
+  // 2026-12-16：網頁投稿的人沒有 CLI；沒有宣傳圖時只說選填（game-definition-and-intake ui.md §3.3）
+  it("only says promo images are optional when there are none", async () => {
     const root = await mount(GameEditorSection, { ...base, images: [] });
     expect(root.querySelector(".ptgrid")).toBeNull();
-    expect(root.querySelector("[data-game-promo] .notice")?.textContent).toContain("CLI");
+    expect(root.querySelector("[data-game-promo] .notice")).toBeNull();
+    expect(root.querySelector("[data-game-promo]")?.textContent).toContain("宣傳圖不是必填。");
+    expect(root.querySelector("[data-game-promo]")?.textContent).not.toContain("CLI");
   });
 });
 

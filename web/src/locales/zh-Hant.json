@@ -7393,6 +7393,5 @@
   "error.validateReject.promoImageSize": "第 {index} 張宣傳圖有 {sizeMB} MB，超過 {maxMB} MB 的上限，縮小後再儲存。",
   "error.validateReject.promoImageNotInLibrary": "第 {index} 張宣傳圖不在資源庫裡，先上傳到資源庫再設定。",
   "error.validateReject.gameTags": "至少選一個遊戲類型",
-  "error.validateReject.gameTagsRequired": "至少選一個遊戲類型",
-  "error.validateReject.gameSandboxRequired": "遊戲卡的聊天頁要用沙箱，到「顯示」把聊天頁改回沙箱再儲存。"
+  "error.validateReject.gameTagsRequired": "至少選一個遊戲類型"
 }

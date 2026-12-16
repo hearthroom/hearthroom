@@ -162,6 +162,8 @@ onBeforeUnmount(() => { generation++; observer?.disconnect(); });
 
 const firstEmpty = computed(() => done.value && !error.value && !items.value.length && !filtered.value);
 const componentsPath = computed(() => lp(COMPONENTS_PATH));
+/** 投稿遊戲：任何卡都能投稿，作者在「我的卡片」挑一張，到編輯頁的發布分區投稿（未登入先登入） */
+const submitPath = computed(() => lp("/mine"));
 /** 「怎麼做遊戲卡」：說明站部署讀回前不顯示（guideDocUrl 回 null） */
 const guideUrl = computed(() => guideDocUrl("games", String(locale.value)));
 </script>
@@ -170,7 +172,6 @@ const guideUrl = computed(() => guideDocUrl("games", String(locale.value)));
   <div class="page games-page">
     <header class="zone-head">
       <h1>{{ $t("games.home.title") }}</h1>
-      <p class="lede">{{ $t("games.home.lede") }}</p>
     </header>
 
     <section v-if="firstEmpty" class="games-empty panel">
@@ -178,7 +179,8 @@ const guideUrl = computed(() => guideDocUrl("games", String(locale.value)));
       <h2 class="games-empty__title">{{ $t("games.home.empty.first.title") }}</h2>
       <p class="games-empty__body">{{ $t("games.home.empty.first.body") }}</p>
       <div class="games-empty__act">
-        <RouterLink class="btn btn--primary btn--lg" :to="componentsPath">{{ $t("games.home.empty.first.cta") }}</RouterLink>
+        <RouterLink class="btn btn--primary btn--lg" :to="submitPath" data-games-submit>{{ $t("games.submit.cta") }}</RouterLink>
+        <RouterLink class="link" :to="componentsPath">{{ $t("games.home.empty.first.cta") }}</RouterLink>
         <a v-if="guideUrl" class="link" :href="guideUrl" target="_blank" rel="noopener">{{ $t("games.side.guide") }}</a>
       </div>
     </section>
@@ -255,7 +257,8 @@ const guideUrl = computed(() => guideDocUrl("games", String(locale.value)));
           <h2>{{ $t("games.side.title") }}</h2>
           <p>{{ $t("games.side.body") }}</p>
           <div class="entry-panel__act">
-            <RouterLink class="btn" :to="componentsPath">{{ $t("games.side.cta") }}</RouterLink>
+            <RouterLink class="btn" :to="submitPath" data-games-submit>{{ $t("games.submit.cta") }}</RouterLink>
+            <RouterLink class="link" :to="componentsPath">{{ $t("games.side.cta") }}</RouterLink>
             <a v-if="guideUrl" class="link" :href="guideUrl" target="_blank" rel="noopener">{{ $t("games.side.guide") }}</a>
           </div>
         </section>
@@ -285,11 +288,9 @@ const guideUrl = computed(() => guideDocUrl("games", String(locale.value)));
 
 .zone-head { margin-bottom: var(--s-4); }
 .zone-head h1 { margin: 0; font-size: 26px; font-weight: 700; line-height: 1.25; }
-.lede { margin: var(--s-1) 0 0; font-size: 14px; color: var(--text-2); overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   .zone-head { margin-bottom: var(--s-3); }
   .zone-head h1 { font-size: 22px; }
-  .lede { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
 .games-main { min-width: 0; }
@@ -359,6 +360,6 @@ const guideUrl = computed(() => guideDocUrl("games", String(locale.value)));
 .stream-end { text-align: center; padding: var(--s-6); color: var(--text-2); }
 .tail-skeleton { display: grid; gap: var(--s-4); }
 .tail-skeleton .ghost { aspect-ratio: 3 / 5.3; }
-:lang(ko) .lede, :lang(ko) .games-empty__body, :lang(ko) .entry-row__txt { word-break: keep-all; }
-:lang(ja) .lede, :lang(ja) .games-empty__body, :lang(ja) .entry-row__txt { word-break: auto-phrase; }
+:lang(ko) .games-empty__body, :lang(ko) .entry-row__txt { word-break: keep-all; }
+:lang(ja) .games-empty__body, :lang(ja) .entry-row__txt { word-break: auto-phrase; }
 </style>

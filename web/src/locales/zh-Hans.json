@@ -7393,6 +7393,5 @@
   "error.validateReject.promoImageSize": "第 {index} 张宣传图有 {sizeMB} MB，超过 {maxMB} MB 的上限，缩小后再保存。",
   "error.validateReject.promoImageNotInLibrary": "第 {index} 张宣传图不在资源库里，先上传到资源库再设置。",
   "error.validateReject.gameTags": "至少选一个游戏类型",
-  "error.validateReject.gameTagsRequired": "至少选一个游戏类型",
-  "error.validateReject.gameSandboxRequired": "游戏卡的聊天页要用沙箱，到「显示」把聊天页改回沙箱再保存。"
+  "error.validateReject.gameTagsRequired": "至少选一个游戏类型"
 }
