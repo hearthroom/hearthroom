@@ -81,7 +81,7 @@ const RIGHT = "M5 12h14m-5-5 5 5-5 5";
         {{ $t("games.submit.howto.label") }}<span class="game-edit__req">{{ $t("games.tags.required") }}</span>
         <span class="game-edit__n">{{ howToPlayLines(howTo) }} / {{ HOW_TO_PLAY_MAX_LINES }}</span>
       </label>
-      <textarea id="game-howto" class="input game-edit__howto" rows="3" :value="howTo" :aria-invalid="howToAlert || undefined"
+      <textarea id="game-howto" class="input game-edit__howto" autocomplete="off" rows="3" :value="howTo" :aria-invalid="howToAlert || undefined"
                 :aria-describedby="howToAlert ? 'game-howto-err game-howto-hint' : 'game-howto-hint'" @keydown="onHowToKey" @input="onHowToInput" />
       <p v-if="howToAlert" id="game-howto-err" class="game-edit__err">{{ $t("games.submit.howto.err") }}</p>
       <p id="game-howto-hint" class="subtle hint">{{ $t("games.submit.howto.hint", { n: HOW_TO_PLAY_MAX_LINES }) }}</p>
