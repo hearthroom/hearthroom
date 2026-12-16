@@ -5562,6 +5562,8 @@
   "workshop.delete.button": "删除",
   "workshop.delete.title": "删除“{name}”？",
   "workshop.delete.confirm": "删除",
+  "workshop.delete.confirmLeaveTitle": "移除“{name}”？",
+  "workshop.delete.confirmLeave": "作者已删除“{name}”，移除后就无法再添加。",
   "workshop.delete.aria": "删除“{name}”",
   "workshop.delete.busy": "删除中…",
   "workshop.delete.checkResult": "确认结果",

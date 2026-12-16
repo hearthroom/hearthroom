@@ -4,7 +4,10 @@ import { i18n } from "../src/lib/i18n";
 import type { CardWorkshopState } from "../src/lib/card-workshop";
 import type { Selection, UsageSummary } from "../src/lib/workshop";
 
-const api = vi.hoisted(() => ({ saveSelection: vi.fn(), fetchSelection: vi.fn(), fetchUsageSummary: vi.fn(), saveContextTier: vi.fn() }));
+import { confirmState } from "../src/lib/confirm";
+import ConfirmDialog from "../src/components/ConfirmDialog.vue";
+
+const api = vi.hoisted(() => ({ uninstallWorkshop: vi.fn(), saveSelection: vi.fn(), fetchSelection: vi.fn(), fetchUsageSummary: vi.fn(), saveContextTier: vi.fn() }));
 vi.mock("../src/lib/workshop", async (original) => ({ ...(await original<object>()), ...api }));
 vi.mock("../src/lib/session", () => ({ useSession: () => ({ me: { accountNumId: 7 }, accessToken: async () => "tok" }) }));
 import ManageDialog from "../src/components/workshop/ManageDialog.vue";
@@ -22,7 +25,7 @@ const usage = (over: Partial<UsageSummary> = {}): UsageSummary => ({
 function mount(selection: Selection, u: UsageSummary) {
   const state = reactive<CardWorkshopState>({ roleId: "r1", selection, usage: u, status: "ready", busy: false });
   const root = document.createElement("div"); document.body.append(root);
-  app = createApp({ render: () => h(ManageDialog, { state }) }); app.use(i18n); app.mount(root);
+  app = createApp({ render: () => [h(ManageDialog, { state }), h(ConfirmDialog)] }); app.use(i18n); app.mount(root);
   return state;
 }
 const switchButton = () => [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("切換到"));
@@ -117,4 +120,31 @@ it("without a known current tier the status chip is left out instead of printing
   const tier = document.querySelector(".ws-manage__tier");
   expect(tier?.querySelector(".chip")).toBeNull();
   expect(tier?.textContent ?? "").not.toMatch(/目前\s*[，,]/);
+});
+
+it("keeps installed creator-deleted works usable and confirms irreversible removal from management", async () => {
+  i18n.global.locale.value = "zh-Hant";
+  const next = { revision: 2, items: [row("other")] };
+  api.uninstallWorkshop.mockResolvedValue(next);
+  api.fetchUsageSummary.mockResolvedValue(usage());
+  mount({ revision: 1, items: [{ ...row("gone"), creatorDeleted: true }, row("other")] }, usage());
+  await settle();
+  const button = document.querySelector<HTMLButtonElement>('[data-ws-row="gone"] [data-ws-leave]');
+  expect(button).toBeTruthy();
+  expect(document.querySelector('[data-ws-row="other"] [data-ws-leave]')).toBeNull();
+  expect(document.querySelector('[data-ws-row="gone"] [role=switch]')).toBeTruthy();
+  button!.click();
+  await settle();
+  expect(confirmState.current?.message).toContain("擴充gone");
+  expect(document.activeElement).toBe(document.querySelector("[data-cancel]"));
+  document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
+  await settle();
+  expect(confirmState.current).toBeNull();
+  expect(api.uninstallWorkshop).not.toHaveBeenCalled();
+  button!.click();
+  await settle();
+  document.querySelector<HTMLButtonElement>("[data-confirm]")!.click();
+  await settle();
+  expect(api.uninstallWorkshop).toHaveBeenCalledWith("r1", "gone", "tok");
+  expect(document.querySelector('[data-ws-row="gone"]')).toBeNull();
 });

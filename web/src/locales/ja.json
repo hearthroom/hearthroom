@@ -5562,6 +5562,8 @@
   "workshop.delete.button": "削除",
   "workshop.delete.title": "「{name}」を削除しますか？",
   "workshop.delete.confirm": "削除",
+  "workshop.delete.confirmLeaveTitle": "「{name}」を外しますか？",
+  "workshop.delete.confirmLeave": "作者が「{name}」を削除しました。外すと、もう一度追加することはできません。",
   "workshop.delete.aria": "「{name}」を削除",
   "workshop.delete.busy": "削除中…",
   "workshop.delete.checkResult": "結果を確認",

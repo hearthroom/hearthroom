@@ -5562,6 +5562,8 @@
   "workshop.delete.button": "Delete",
   "workshop.delete.title": "Delete “{name}”?",
   "workshop.delete.confirm": "Delete",
+  "workshop.delete.confirmLeaveTitle": "Remove “{name}”?",
+  "workshop.delete.confirmLeave": "The author deleted “{name}”. Once you remove it, you can’t add it again.",
   "workshop.delete.aria": "Delete “{name}”",
   "workshop.delete.busy": "Deleting…",
   "workshop.delete.checkResult": "Check result",

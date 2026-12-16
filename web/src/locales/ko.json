@@ -5562,6 +5562,8 @@
   "workshop.delete.button": "삭제",
   "workshop.delete.title": "‘{name}’ 삭제할까요?",
   "workshop.delete.confirm": "삭제",
+  "workshop.delete.confirmLeaveTitle": "‘{name}’ 제거할까요?",
+  "workshop.delete.confirmLeave": "‘{name}’ 확장팩은 작가가 삭제했어요. 제거하면 다시 추가할 수 없어요.",
   "workshop.delete.aria": "‘{name}’ 삭제",
   "workshop.delete.busy": "삭제하는 중…",
   "workshop.delete.checkResult": "결과 확인",

@@ -104,6 +104,7 @@ export interface WorkshopCardChoice {
 /** 已加入清單多一種：原卡作者關了工坊（closed），加入與開關都保留，重新開啟就恢復 */
 export type SelectionAvailability = Availability | "closed";
 export interface SelectionItem {
+  creatorDeleted?: boolean;
   workshopId: string; enabled: boolean; name: string; coverUrl: string;
   kind?: ExtensionLayer;
   kinds: WorkshopKind[]; residentChars: number; availability: SelectionAvailability;
