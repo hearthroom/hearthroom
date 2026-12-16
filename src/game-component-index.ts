@@ -3,7 +3,7 @@ import { parse, satisfies, validRange } from "semver";
 import { isComponentManifest, isSourceManifest, projectComponentIndex, type ComponentManifest } from "./game-contract";
 import { discardBody, encodeGitPath, githubBlockQuery, githubCommit, githubSource, GITHUB_RAW } from "./game-github";
 import { defaultSourceCommit, loadSourceSnapshot, readmeFilename, README_LANGUAGES, README_LIMIT, readSourceReadme,
-  type GameRepository } from "./game-source-github";
+  recordUnknownComponentKind, type GameRepository } from "./game-source-github";
 import { useGameRateLimit } from "./game-rate-limit";
 import { HttpError, type Env } from "./types";
 
@@ -202,7 +202,7 @@ export async function indexPlatformSource(env: Env, raw: { source: string; commi
     return officialGitRef(env, repository);
   });
   if (await head() !== commit) throw new HttpError(409, "source_commit_changed");
-  const { source, index } = await loadSourceSnapshot(env, repository, commit);
+  const { source, index } = await loadSourceSnapshot(env, repository, commit, kind);
   if (source.name !== kind || !platformLicense(kind, source.license) || index.some(entry => !platformLicense(kind, entry.license))) throw invalid();
   const readmes = await platformReadmes(env, repository, commit, requestURL);
   const previous = await env.DB.prepare("SELECT commit_sha FROM game_platform_source_metadata WHERE name=?").bind(kind).first<string>("commit_sha");
@@ -241,7 +241,8 @@ export async function indexComponent(env: Env, input: IndexInput, kind: Platform
     const source = parseJson(await raw("hearthroom-source.json", 128 * 1024));
     const acceptsLicense = (license: string) => platformLicense(kind, license);
     if (!isSourceManifest(source) || !acceptsLicense(source.license) || source.name !== kind) throw invalid();
-    const index = projectComponentIndex(parseJson(await raw("hearthroom-index.json", 512 * 1024)), source);
+    const index = projectComponentIndex(parseJson(await raw("hearthroom-index.json", 512 * 1024)), source,
+      unknownKind => recordUnknownComponentKind(env, kind, unknownKind));
     const entry = index?.find(item => item.id === `${kind}/${input.component}` && item.version === input.version);
     if (!entry) throw invalid();
     const path = encodeGitPath(entry.dir.split("/"));

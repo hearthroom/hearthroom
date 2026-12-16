@@ -15,6 +15,20 @@ const CACHE_SECONDS = 600;
 const GITHUB_API = "https://api.github.com";
 const licenses = new Set<string>(spdxIds);
 
+export type SourceCategory = "official" | "community" | "other";
+
+/**
+ * 索引檔裡因 `kind` 不認得而略過的一筆記一次數。分源類別與那個值（形狀已限制為 [a-z0-9-]{2,32}），
+ * 不放組件 id 與倉庫。上線後應該是零；不是零表示有源用了站台還不認得的分類值。
+ */
+export function recordUnknownComponentKind(env: Env, category: SourceCategory, kind: string) {
+  if (env.ANALYTICS_ENABLED === "false") return;
+  try {
+    env.EVENTS?.writeDataPoint({ indexes: ["game_component_kind_skipped"],
+      blobs: ["game_component_kind_skipped", category, kind], doubles: [1] });
+  } catch { /* Auxiliary telemetry. */ }
+}
+
 class GitHubFileError extends Error {
   constructor(readonly kind: "missing" | "too_large" | "invalid") { super(kind); }
 }
@@ -99,12 +113,12 @@ export async function resolveSourceRef(env: Env, repository: GameRepository, ref
   return commit;
 }
 
-export async function loadSourceSnapshot(env: Env, repository: GameRepository, commit: string) {
+export async function loadSourceSnapshot(env: Env, repository: GameRepository, commit: string, category: SourceCategory = "other") {
   await assertSourceNotBlocked(env.DB, repository, commit);
   const [source, indexJson] = await Promise.all(["hearthroom-source.json", "hearthroom-index.json"].map(filename =>
     fromGit(requestGitHub(env, rawURL(repository, commit, filename), DATA_LIMIT), readJson, "not_a_source", "not_a_source")));
   if (!isSourceManifest(source) || !licenses.has(source.license)) throw new HttpError(422, "not_a_source");
-  const index = projectComponentIndex(indexJson, source);
+  const index = projectComponentIndex(indexJson, source, kind => recordUnknownComponentKind(env, category, kind));
   if (!index) throw new HttpError(422, "not_a_source");
   return { source, index, commit };
 }

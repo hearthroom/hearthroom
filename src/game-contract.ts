@@ -106,20 +106,36 @@ export interface ComponentIndexEntry {
   dir: string;
 }
 
-export function projectComponentIndex(value: unknown, manifest: SourceManifest): ComponentIndexEntry[] | null {
+/** 之後的契約版本可能新增的分類值：形狀對，只是這一版還不認得。 */
+const KIND_TOKEN = /^[a-z0-9-]{2,32}$/;
+
+/**
+ * 索引檔只有一種情況略過單筆而不整份拒收：那一筆其他欄位都對，只有 `kind` 是這一版不認得的值
+ * （spec 2026-12-14-game-mode-design §1.2，PM 12/17）。被略過的那筆仍占用它的 id 與資料夾，
+ * 所以 id 重複、資料夾對不上照舊整份拒收；`kind` 缺漏或不是分類值的形狀，也照舊整份拒收。
+ * 被略過的不回傳：不列出、不登記、不給安裝。
+ */
+export function projectComponentIndex(value: unknown, manifest: SourceManifest,
+  onUnknownKind?: (kind: string) => void): ComponentIndexEntry[] | null {
   if (!propertyObject(value) || !fields(value, ["protocol", "components"]) || value.protocol !== 1 ||
       !Array.isArray(value.components) || value.components.length > 200) return null;
   const ids = new Set<string>();
   const directories = new Set(manifest.components);
+  const entries: ComponentIndexEntry[] = [];
+  const unknown: string[] = [];
   for (const item of value.components) {
     if (!propertyObject(item) || !fields(item, ["id", "version", "kind", "engine", "rating", "title", "summary", "license", "dir"]) ||
         !declared(item.id, COMPONENT_ID) || !item.id.startsWith(`${manifest.name}/`) || ids.has(item.id) ||
         !declared(item.version, RELEASE) || parse(item.version)?.raw !== item.version ||
-        !isComponentKind(item.kind) || !isGameEngine(item.engine) || !RATINGS.includes(item.rating as Rating) ||
+        !declared(item.kind, KIND_TOKEN) || !isGameEngine(item.engine) || !RATINGS.includes(item.rating as Rating) ||
         !translation(item.title) || !translation(item.summary) || !text(item.license) || !text(item.dir) || !directories.delete(item.dir)) return null;
     ids.add(item.id);
+    if (isComponentKind(item.kind)) entries.push(item as unknown as ComponentIndexEntry);
+    else unknown.push(item.kind);
   }
-  return value.components as ComponentIndexEntry[];
+  // 整份檢查完才回報，整份拒收的索引檔不算略過。
+  for (const kind of unknown) onUnknownKind?.(kind);
+  return entries;
 }
 
 type Declaration = { id: string; version: string; source: string; commit: string; manifestSha256: string };
