@@ -92,12 +92,14 @@ it("returns unread counts when the optional Provider reviewer hint reaches its d
   }
 });
 
-it("keeps the D1 reason when both header branches fail", async () => {
+it.each([true,false])("keeps the D1 reason when both header branches fail (joined only: %s)", async joinedOnly => {
   identities({ reviewer: 77001 });
   await makeReviewer(77001);
   const db = {
     prepare(sql: string) {
+      if (joinedOnly && sql.includes("AS reviewer") && sql.includes("AS unread")) throw Error("D1_ERROR: database admission failed (7429)");
       if (sql.includes("SELECT role FROM reviewers")) throw Error("review unavailable");
+      if (joinedOnly && sql.includes("SELECT COUNT(*) AS unread")) throw Error("unread unavailable");
       if (sql.includes("SELECT COUNT(*) AS unread")) throw Error("D1_ERROR: database admission failed (7429)");
       return env.DB.prepare(sql);
     },

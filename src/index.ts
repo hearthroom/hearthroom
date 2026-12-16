@@ -2621,13 +2621,14 @@ app.get("/v1/me/header-summary", async (c) => {
   const deviceToken=c.req.header("X-Device-Token");
   // A failed joined read must not turn a partial response into an outage.
   // Retry each branch independently, including the original reviewer guard.
-  const poll=await readNotificationPoll(c.env,member.id,deviceToken).catch(()=>null);
+  let pollError:unknown;
+  const poll=await readNotificationPoll(c.env,member.id,deviceToken).catch(error=>{pollError=error;return null;});
   const [review, notifications] = await Promise.allSettled([
     reviewerSummary(c.env, member, bearerOf(c), providerOf(c), hintDeadline,poll?.row.reviewer===0),
     notificationSummary(c.env, member.id, c.req.query("lang"), deviceToken,poll),
   ]);
   if (review.status === "rejected" && notifications.status === "rejected") {
-    c.set("summaryFailure", failureReason(review.reason, notifications.reason));
+    c.set("summaryFailure", failureReason(review.reason, notifications.reason, pollError));
     return c.json({ error: "header_summary_unavailable" }, 503);
   }
   note(c, { outcome: review.status === "fulfilled" && notifications.status === "fulfilled" ? "ok" : "partial" });
