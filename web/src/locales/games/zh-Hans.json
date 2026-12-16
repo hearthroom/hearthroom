@@ -7,7 +7,7 @@
   "games.home.engine.phaser": "Phaser",
   "games.home.engine.three": "Three.js",
   "games.home.engine.dom": "纯网页",
-  "games.home.engine.none": "不用引擎",
+  "games.home.engine.none": "不限引擎",
   "games.mark.game": "游戏",
   "games.mark.ariaNone": "游戏卡",
   "games.side.title": "做一张游戏卡",

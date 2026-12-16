@@ -7,7 +7,7 @@
   "games.home.engine.phaser": "Phaser",
   "games.home.engine.three": "Three.js",
   "games.home.engine.dom": "Plain web",
-  "games.home.engine.none": "No engine",
+  "games.home.engine.none": "Any engine",
   "games.mark.game": "Game",
   "games.mark.ariaNone": "Game card",
   "games.side.title": "Make a game card",
