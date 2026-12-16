@@ -264,7 +264,7 @@ async function loadGameReview() {
   try {
     const items = await fetchGameReview(cardId, await token());
     if (seq !== gameSeq || target !== id.value) return;
-    gameRecord.value = items.find((i) => i.reviewId === target && typeof i.howToPlay === "string" && i.howToPlay !== "") ?? null;
+    gameRecord.value = items.find((i) => i.reviewId === target && i.readable) ?? null;
     gameStale.value = false;
   } catch {
     // 讀不到遊戲資料不擋卡片審核；之後從「待確認遊戲」也接得到

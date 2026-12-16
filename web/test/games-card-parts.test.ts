@@ -229,7 +229,7 @@ describe("source contact link", () => {
 });
 
 describe("editor game section", () => {
-  const base = { howTo: "按開始", howToAlert: false, tags: [19, 492], images: ["/a.png", "/b.png", "/c.png"], adult: false, tagsAlert: false, badImage: null };
+  const base = { tags: [19, 492], images: ["/a.png", "/b.png", "/c.png"], adult: false, tagsAlert: false, badImage: null };
   it("moves an image one step and disables the outward button at each end", async () => {
     const moved: string[][] = [];
     const root = await mount(GameEditorSection, { ...base, "onUpdate:images": (v: string[]) => moved.push(v) });

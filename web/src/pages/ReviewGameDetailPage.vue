@@ -35,8 +35,8 @@ const saveError = ref("");
 const toast = ref<{ id: number; text: string } | null>(null);
 let toastSeq = 0;
 
-/** 這一頁只看得到試玩步驟的那一版（公開版）；讀不到試玩步驟的版本在這裡沒有可確認的內容 */
-const pick = (items: GameReviewRecord[]) => items.find((i) => typeof i.howToPlay === "string" && i.howToPlay !== "") ?? null;
+/** 這一頁只處理讀得到的那一版（公開版）；讀不到的版本在這裡沒有可確認的內容 */
+const pick = (items: GameReviewRecord[]) => items.find((i) => i.readable) ?? null;
 
 let seq = 0;
 async function load() {

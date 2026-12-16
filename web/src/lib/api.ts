@@ -935,10 +935,13 @@ export async function fetchGameReviewQueue(token: string, lang: string): Promise
   const body = await json<{ items?: GameReviewQueueItem[] }>(await fetch(`${COMMUNITY_API}/review/games?${new URLSearchParams({ lang, limit: "100" })}`, { headers: { ...from(), ...authHeaders(token) } }));
   return Array.isArray(body.items) ? body.items : [];
 }
-/** 一個版本的遊戲確認資料。howToPlay 為 null＝這位審核員現在讀不到（未領取，或已過審但還不是公開版） */
+/**
+ * 一個版本的遊戲確認資料。readable＝這位審核員現在讀得到這一版（自己有效領取的送審版，或已公開的版本）；
+ * 只有讀得到時才帶宣傳圖與遊戲類型。
+ */
 export interface GameReviewRecord {
   cardId: string; versionId: string; reviewId: string | null; status: GameReviewStatus; generation: string; createdAt: number;
-  howToPlay?: string | null; promoImages?: string[]; gameTags?: number[];
+  readable: boolean; promoImages?: string[]; gameTags?: number[];
 }
 export type GameReviewStatus = "none" | "pending" | "confirmed" | "denied";
 /** 最多兩筆（送審中的那版與公開中的那版），新到舊 */
@@ -2138,7 +2141,6 @@ export interface AuthorAsset {
 /** 作者資產裡的遊戲宣告。promoImages 是不可變的卡片圖網址，tags 是遊戲類型代號（依作者給的順序）。 */
 export interface GameDeclaration {
   engine: string;
-  howToPlay: string;
   promoImages?: string[];
   tags?: number[];
 }
@@ -2147,7 +2149,6 @@ const asGameDeclaration = (g: unknown): GameDeclaration | undefined => {
   const d = g as Partial<GameDeclaration>;
   return {
     engine: typeof d.engine === "string" ? d.engine : "",
-    howToPlay: typeof d.howToPlay === "string" ? d.howToPlay : "",
     ...(Array.isArray(d.promoImages) ? { promoImages: d.promoImages.filter((u): u is string => typeof u === "string") } : {}),
     ...(Array.isArray(d.tags) ? { tags: d.tags.filter((n): n is number => Number.isInteger(n)) } : {}),
   };

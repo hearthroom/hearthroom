@@ -85,7 +85,7 @@ import RegexIssueList from "@/components/editor/RegexIssueList.vue";
 import { can } from "@/lib/provider";
 import { gamesOpen } from "@/lib/features";
 import GameSubmitSection from "@/components/editor/GameSubmitSection.vue";
-import { normalizeHowToPlay, promoImagesWrite, WEB_GAME_ENGINE } from "@/lib/game-submit";
+import { promoImagesWrite, WEB_GAME_ENGINE } from "@/lib/game-submit";
 import { adultTagsVisible } from "@/lib/adult-consent";
 import { useWorldbookDraft, type WorldbookDraft } from "@/lib/worldbook-draft";
 import ChatTestPanel from "@/components/editor/ChatTestPanel.vue";
@@ -506,12 +506,10 @@ const openingFile = useOpeningFile({
 const gamesEditable = computed(() => gamesOpen.value);
 const gameBase = ref<GameDeclaration | null>(null);
 const gameContract = ref<number | undefined>(undefined);
-const gameHowTo = ref("");
 const gameTags = ref<number[]>([]);
 const gameImages = ref<string[]>([]);
 /** 撤回後站台保留的宣傳圖：再投稿時畫面沿用，沒動就不送（省略＝沿用） */
 const gameDraftImages = ref<string[]>([]);
-const gameHowToAlert = ref(false);
 const gameTagsAlert = ref(false);
 const gameBadImage = ref<{ src: string; message: string } | null>(null);
 /** 投稿區按了「投稿」或確認撤回：這次存檔要帶上它；存完（成功或失敗）都清掉 */
@@ -519,7 +517,6 @@ const gameIntent = ref<"submit" | "withdraw" | null>(null);
 const gameSubmitFailed = ref(false);
 const gameCard = computed(() => gamesEditable.value && !!gameBase.value);
 const gameDirty = computed(() => gameIntent.value !== null || (gameCard.value && (
-  gameHowTo.value !== (gameBase.value?.howToPlay ?? "") ||
   gameTags.value.join(",") !== (gameBase.value?.tags ?? []).join(",") ||
   gameImages.value.join("\n") !== (gameBase.value?.promoImages ?? []).join("\n"))));
 function adoptGame(asset: AuthorAsset, keepEdits = false) {
@@ -527,26 +524,23 @@ function adoptGame(asset: AuthorAsset, keepEdits = false) {
   gameContract.value = asset.gameContractVersion;
   gameDraftImages.value = asset.game ? [] : [...(asset.gameDraft?.promoImages ?? [])];
   if (keepEdits) return;
-  gameHowTo.value = asset.game?.howToPlay ?? "";
   gameTags.value = [...(asset.game?.tags ?? [])];
   gameImages.value = [...(asset.game?.promoImages ?? gameDraftImages.value)];
   gameBadImage.value = null;
 }
 type GameWrite = { game: GameDeclarationWrite | null; gameContractVersion?: 2 };
 /**
- * 要一起存的遊戲宣告（第 2 版契約，遊戲類型必填）。有宣告的卡，試玩步驟與遊戲類型都必填，
- * 沒動遊戲區也一樣擋（"howto"／"invalid"）。空的宣傳圖不送（省略＝保留）。
+ * 要一起存的遊戲宣告（第 2 版契約，遊戲類型必填）。有宣告的卡沒動遊戲區也一樣擋（"invalid"）。
+ * 空的宣傳圖不送（省略＝保留）。試玩步驟依 owner 12/16 裁定拿掉，不送這欄。
  */
-function gameWrite(): GameWrite | "invalid" | "howto" | null {
+function gameWrite(): GameWrite | "invalid" | null {
   if (!gamesEditable.value) return null;
   if (gameIntent.value === "withdraw") return { game: null };
-  const declared = gameIntent.value === "submit" ? { engine: WEB_GAME_ENGINE, howToPlay: "" } : gameBase.value;
+  const declared = gameIntent.value === "submit" ? { engine: WEB_GAME_ENGINE } : gameBase.value;
   if (!declared) return null;
-  const howToPlay = normalizeHowToPlay(gameHowTo.value);
-  if (!howToPlay) return "howto";
   if (!gameTags.value.length) return "invalid";
   if (!gameDirty.value) return null;
-  return { game: { engine: declared.engine, howToPlay, ...gamePromoWrite(), tags: [...gameTags.value] }, gameContractVersion: 2 };
+  return { game: { engine: declared.engine, ...gamePromoWrite(), tags: [...gameTags.value] }, gameContractVersion: 2 };
 }
 /** 宣傳圖怎麼送（規則見 lib/game-submit 的 promoImagesWrite） */
 function gamePromoWrite() {
@@ -574,10 +568,9 @@ async function loadGameReview() {
   }
 }
 const gamePublished = computed(() => workVisibility.value?.access === "public");
-/** 投稿區的「投稿」：驗過兩個必填欄（元件裡），走編輯頁同一條存檔（連同其他沒存的修改） */
-async function submitGame(input: { howToPlay: string; tags: number[] }) {
+/** 投稿區的「投稿」：驗過遊戲類型（元件裡），走編輯頁同一條存檔（連同其他沒存的修改） */
+async function submitGame(input: { tags: number[] }) {
   if (saving.value) return;
-  gameHowTo.value = input.howToPlay;
   gameTags.value = input.tags;
   gameIntent.value = "submit";
   gameSubmitFailed.value = false;
@@ -606,9 +599,7 @@ async function withdrawGame() {
   }
 }
 function cancelGameForm() {
-  gameHowTo.value = "";
   gameTags.value = [];
-  gameHowToAlert.value = false;
   gameTagsAlert.value = false;
   gameSubmitFailed.value = false;
 }
@@ -1715,8 +1706,7 @@ async function saveRegex(token: string, targetRoleId: string, snapshot: RegexRul
   if (gamesEditable.value) {
     // 這次沒帶 game：比對的對象是存檔前的基準（上游沒動它）；畫面跟它不同就是存檔期間改的
     const sent = opts.game ? opts.game.game : gameBase.value;
-    const unchanged = normalizeHowToPlay(gameHowTo.value) === (sent?.howToPlay ?? "") &&
-      gameTags.value.join(",") === (sent?.tags ?? []).join(",") &&
+    const unchanged = gameTags.value.join(",") === (sent?.tags ?? []).join(",") &&
       // 宣傳圖沒送（省略＝保留或沿用撤回前那組）：以回傳的為準
       (sent?.promoImages === undefined && !!opts.game || gameImages.value.join("\n") === (sent?.promoImages ?? []).join("\n"));
     // 撤回（game: null）：宣告拿掉，表單照回應重來（宣傳圖由站台保留在 gameDraft，再投稿時沿用）
@@ -2125,12 +2115,11 @@ async function save(keepFocus = false): Promise<SaveOutcome> {
   if (!validatePresentationBeforeSave(regexSnapshot, keepFocus)) return "invalid";
   gameBadImage.value = null;
   const gameCheck = gameWrite();
-  gameHowToAlert.value = gameCheck === "howto";
   gameTagsAlert.value = gameCheck === "invalid";
-  if (gameHowToAlert.value || gameTagsAlert.value) {
+  if (gameTagsAlert.value) {
     section.value = "publish";
-    error.value = t(gameHowToAlert.value ? "games.submit.howto.err" : "games.tags.genre.err");
-    if (!keepFocus) void nextTick(() => paneOf("publish")?.querySelector<HTMLElement>(gameHowToAlert.value ? "#game-howto" : "[data-game-genres] button.btn")?.focus());
+    error.value = t("games.tags.genre.err");
+    if (!keepFocus) void nextTick(() => paneOf("publish")?.querySelector<HTMLElement>("[data-game-genres] button.btn")?.focus());
     return "invalid";
   }
   if (!draft.value.roleName.trim()) {
@@ -2204,7 +2193,6 @@ async function save(keepFocus = false): Promise<SaveOutcome> {
     regexSnapshot=can("regex")&&presentationDirty.value?copied(regexSet.value):null;
     const gameSent = gameWrite();
     if (gameSent === "invalid") throw new Error(t("games.tags.genre.err"));
-    if (gameSent === "howto") throw new Error(t("games.submit.howto.err"));
     regexSnapshotVersion=regexVersion.value;
     if (!validatePresentationBeforeSave(regexSnapshot, keepFocus)) return "invalid";
     const mode = regexSnapshot ? openingModeOf(regexSnapshot) : openingMode.value;
@@ -3118,8 +3106,8 @@ async function exportCard(format: "png" | "json") {
           <!-- 投稿為遊戲：任何卡都有入口（專區對這個人開放時）；遊戲類型與宣傳圖也在這一塊，一張卡的遊戲設定只在一處 -->
           <GameSubmitSection v-if="gamesEditable" :is-new="isNew" :declared="gameCard" :published="gamePublished"
                              :review="gameReview" :review-state="isNew ? 'ready' : gameReviewState" :busy="saving || loading || visibilityBusy || pendingImages.size > 0" :save-failed="gameSubmitFailed"
-                             v-model:how-to="gameHowTo" v-model:tags="gameTags" v-model:images="gameImages" :adult="adultTagsVisible(session)"
-                             :how-to-alert="gameHowToAlert && !normalizeHowToPlay(gameHowTo)" :tags-alert="gameTagsAlert && !gameTags.length" :bad-image="gameBadImage"
+                             v-model:tags="gameTags" v-model:images="gameImages" :adult="adultTagsVisible(session)"
+                             :tags-alert="gameTagsAlert && !gameTags.length" :bad-image="gameBadImage"
                              @submit="submitGame" @cancel="cancelGameForm" @withdraw="withdrawGame" @reload="loadGameReview" />
           <!-- 玩家投票與計數：立即生效，跟內容儲存分開；沒宣告或平台沒開時整塊不顯示（元件自己判斷） -->
           <SharedStatePanel v-if="!isNew && roleId" :role-id="roleId" :provider="editorProvider" :card-name="draft.roleName" :token="visibilityToken" />
