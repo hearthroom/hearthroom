@@ -46,3 +46,16 @@ export function gameSubmitState(declared: boolean, review: OwnGameReview | null)
   const status = review?.status ?? "none";
   return status === "none" ? "queued" : status;
 }
+
+/**
+ * 存遊戲宣告時宣傳圖怎麼送（Provider 契約：省略＝保留現有的或沿用撤回前那組；null＝清掉；陣列＝照這個順序）。
+ * 已宣告的卡：空的不送。撤回後再投稿（resubmit，且站台保留了 draft）：跟保留的那組一樣就不送，
+ * 站台自己沿用原圖與順序；全刪了送 null；改了順序或刪了幾張送陣列。
+ */
+export function promoImagesWrite(images: string[], draft: string[], resubmit: boolean): { promoImages?: string[] | null } {
+  if (resubmit && draft.length) {
+    if (images.join("\n") === draft.join("\n")) return {};
+    return { promoImages: images.length ? [...images] : null };
+  }
+  return images.length ? { promoImages: [...images] } : {};
+}
