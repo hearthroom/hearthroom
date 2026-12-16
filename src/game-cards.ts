@@ -83,13 +83,15 @@ export async function readGameReviews(db: D1Database, cardId: string, memberId: 
 }
 
 export async function readOwnGameReview(db: D1Database, provider: ProviderId, roleId: string, authorNumId: number) {
+  // An ordinary rejection can end pending work. It preserves the game's verdict for that version.
   return db.prepare(`SELECT COALESCE(g.status,'none') AS status,
     CASE WHEN g.status<>'none' THEN g.version_id END AS versionId,
     a.reason AS reason
     FROM cards c
-    LEFT JOIN hosting_versions v ON v.version_id=${latestSubmittedVersion("c.id")} AND v.state IN ('pending','approved')
-    LEFT JOIN review_submissions s ON s.id=v.submission_id AND s.status IN ('pending','approved')
+    LEFT JOIN hosting_versions v ON v.version_id=${latestSubmittedVersion("c.id")} AND v.state IN ('pending','approved','rejected')
+    LEFT JOIN review_submissions s ON s.id=v.submission_id AND s.status IN ('pending','approved','rejected')
     LEFT JOIN card_game_reviews g ON g.version_id=v.version_id AND g.card_id=c.id AND s.id IS NOT NULL
+      AND (g.status<>'pending' OR (v.state<>'rejected' AND s.status<>'rejected'))
     LEFT JOIN audit_log a ON g.status='denied' AND a.subject_kind='game_review'
       AND a.subject_id=g.version_id AND a.operation_id=g.generation AND a.action='denied'
     WHERE c.provider=? AND c.source_role_id=? AND c.author_num_id=? AND ${NOT_REVIEWER_DELETED("c.id")}`)
