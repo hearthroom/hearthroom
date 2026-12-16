@@ -43,7 +43,9 @@ export async function loadSharingMine(env:Env,token:string,me:ProviderIdentity,o
   env.DB.prepare(`SELECT c.source_role_id FROM cards c WHERE c.provider='${DEFAULT_PROVIDER}' AND c.author_num_id=? AND ${NOT_REVIEWER_DELETED("c.id")} AND
    (c.approved_version_id IS NOT NULL OR (c.status='approved' AND c.registered_at>0)
     OR EXISTS(SELECT 1 FROM card_registrations r WHERE r.provider=c.provider AND r.source_role_id=c.source_role_id)
-    OR EXISTS(SELECT 1 FROM review_submissions s WHERE s.provider=c.provider AND (s.card_id=c.id OR s.id IN(SELECT submission_id FROM hosting_versions WHERE provider=c.provider AND source_role_id=c.source_role_id))))`).bind(account).all<{source_role_id:string}>(),
+    OR EXISTS(SELECT 1 FROM review_submissions s WHERE s.provider=c.provider AND s.card_id=c.id)
+    OR EXISTS(SELECT 1 FROM hosting_versions v CROSS JOIN review_submissions s ON s.id=v.submission_id AND s.provider=v.provider
+      WHERE v.provider=c.provider AND v.source_role_id=c.source_role_id AND v.submission_id IS NOT NULL))`).bind(account).all<{source_role_id:string}>(),
   quotaFor(env.DB,me,Date.now(),DEFAULT_PROVIDER,opts.deviceHash),
  ]);
  const registered=new Set(submitted.results.map(r=>r.source_role_id));

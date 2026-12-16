@@ -10,7 +10,7 @@ import {
   cardReportDetail, cardReportQueue, cardReportStats, claimCardReports, closeCardReports,
   configuredReportReasons, myCardReports, submitCardReport, reportOptions, reportReviewerMayRead,
 } from "./card-reports";
-import { CARD_NUMBER, getCard, isAdult } from "./cards";
+import { CARD_NUMBER, readAccessCard, isAdult } from "./cards";
 import { assertRegionCard, cardAuthorMemberSql, memberNsfw, requireMember, requireReviewer, viewerAllowsNsfw, type Member } from "./members";
 import { operationOf } from "./moderation";
 import { communityAdmin, requireCommunityAdmin } from "./staff";
@@ -36,9 +36,9 @@ cardReportRoutes.use(cardPath, bodyLimit({ maxSize: 8192 }));
 async function reportCard(c: Ctx, actor: Member | null) {
   const id = c.req.param("id") ?? "";
   if (!CARD_NUMBER.test(id)) throw new HttpError(404, "card_report_unavailable");
-  const row = await getCard(c.env.DB, id);
+  const {row,policy} = await readAccessCard(c.env.DB,id,undefined,true);
   if (!row || row.public_blocked || !["approved", "unlisted"].includes(row.status)) throw new HttpError(404, "card_report_unavailable");
-  const access = await currentCardAccess(c.env, row, "detail");
+  const access = await currentCardAccess(c.env, row, "detail",policy);
   if (!access.reachable) throw new HttpError(404, "card_report_unavailable");
   if (isAdult(row) || access.access === "unlisted") {
     await assertRegionCard(c, { rating: "R" });

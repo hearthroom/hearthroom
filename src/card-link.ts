@@ -1,4 +1,4 @@
-import { CARD_NUMBER, ensureCardNumber, getCard, getPublicCard, previewCard } from './cards';
+import { CARD_NUMBER, ensureCardNumber, getCard, readAccessCard, previewCard } from './cards';
 import { DEFAULT_PROVIDER, configuredProviders, type ProviderId } from './providers';
 import { upstream } from './upstream';
 import { HttpError, type Env } from './types';
@@ -19,12 +19,24 @@ export async function cardEntry(env: Env, id: string, preferred: ProviderId) {
   return {blocked:true as const, row:link.row};
 }
 
-async function resolveLink(env: Env, id: string, preferred: ProviderId) {
-  let row = await getPublicCard(env.DB, id, preferred);
+export async function accessLink(env: Env,id:string,preferred:ProviderId) {
+  const link=await resolveLink(env,id,preferred,false);
+  if(link.row?.public_blocked)throw new HttpError(404,'card not found');
+  return link;
+}
+
+async function resolveLink<Full extends boolean = true>(env: Env, id: string, preferred: ProviderId, full:Full=true as Full) {
+  const {row,policy}=await readAccessCard(env.DB,id,preferred,full,true);
+  // The card already joined its own number. A missing or conflicting
+  // assignment still needs the historical number and provider checks.
+  if(row && (!CARD_NUMBER.test(id) || row.num===Number(id))) {
+    if(row.provider!==DEFAULT_PROVIDER)throw new HttpError(404,'card not found');
+    return {row,policy,source:{provider:DEFAULT_PROVIDER,roleId:row.source_role_id}} as const;
+  }
   const numbered = CARD_NUMBER.test(id)
     ? await env.DB.prepare('SELECT num,provider,source_role_id FROM card_numbers WHERE num=?').bind(Number(id)).first<{num:number;provider:ProviderId;source_role_id:string}>()
     : null;
-  if (CARD_NUMBER.test(id) && !numbered) return {row:null,work:null,source:null};
+  if (CARD_NUMBER.test(id) && !numbered) return {row:null,policy:undefined,source:null};
   const lookupId = numbered?.source_role_id ?? id;
   const lookupProvider = numbered?.provider ?? preferred;
   type Work = {id:string;source_provider:ProviderId;source_role_id:string};
@@ -42,12 +54,11 @@ async function resolveLink(env: Env, id: string, preferred: ProviderId) {
     WHERE source_role_id=? OR id IN (SELECT work_id FROM work_copies WHERE role_id=?)
     ORDER BY id LIMIT 2`).bind(id,id).all<Work>()
     .then(r => r.results.length === 1 ? r.results[0] : null));
-  if (!row && neutralWork) row = await getCard(env.DB, neutralWork.source_role_id, neutralWork.source_provider);
-  if ((row && row.provider!==DEFAULT_PROVIDER) || (numbered && numbered.provider!==DEFAULT_PROVIDER) || (neutralWork && neutralWork.source_provider!==DEFAULT_PROVIDER)) throw new HttpError(404, 'card not found');
+  const found = row ?? (neutralWork ? await getCard(env.DB, neutralWork.source_role_id, neutralWork.source_provider) : null);
+  if ((found && found.provider!==DEFAULT_PROVIDER) || (numbered && numbered.provider!==DEFAULT_PROVIDER) || (neutralWork && neutralWork.source_provider!==DEFAULT_PROVIDER)) throw new HttpError(404, 'card not found');
   return {
-    row,
-    work: neutralWork,
-    source: row ? {provider:row.provider as ProviderId,roleId:row.source_role_id}
+    row:found,policy,
+    source: found ? {provider:found.provider as ProviderId,roleId:found.source_role_id}
       : neutralWork ? {provider:neutralWork.source_provider,roleId:neutralWork.source_role_id}
       : numbered ? {provider:numbered.provider,roleId:numbered.source_role_id} : null,
   };

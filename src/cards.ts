@@ -10,7 +10,7 @@ import { fandomLabel } from "./wikidata";
 import { allowsCoverControls, TAG_CATALOG } from "../shared/tag-catalog";
 import { RATINGS, type Rating } from "../shared/content-rating";
 import { HttpError, type Env, type Localized, pickLocale } from "./types";
-import {managedWork} from './work-policy';
+import {managedWork,type ManagedWork} from './work-policy';
 import {fenceManagedWork} from './work-fence';
 import { EXCLUDED_AUTHOR_CTES } from './test-accounts';
 import {COVER_HONORS} from './rank-honors';
@@ -1059,6 +1059,45 @@ export async function setCardFeatured(db: D1Database, cardId: string, featuredAt
 const CARD_ID_MATCHES = `SELECT id FROM cards WHERE id = ?1
   UNION SELECT id FROM cards WHERE source_role_id = ?1
   UNION SELECT id FROM cards WHERE approved_hosted_role_id = ?1`;
+
+export type AccessRow = Pick<CardRow,'id'|'provider'|'source_role_id'|'author_num_id'|'status'|'board_hidden'|
+  'public_blocked'|'provider_public_blocked'|'approved_hosted_role_id'|'approved_version_id'|'rating'|
+  'comment_revision'|'score_revision'|'num'>;
+export type AccessPolicy = Pick<ManagedWork,'work_id'|'epoch'|'access'|'restriction'|'sync_state'|'moderation_revision'|'confirmed_moderation_revision'>;
+const ACCESS_COLUMNS = `CAST(c.id AS TEXT) AS id,c.provider,c.source_role_id,c.author_num_id,c.status,c.board_hidden,
+  c.public_blocked,c.provider_public_blocked,c.approved_hosted_role_id,c.approved_version_id,c.rating,
+  c.comment_revision,c.score_revision,cn.num`;
+
+// Only the immediately paired access check may consume this local fence.
+// undefined means no join (legacy identifier), null means no managed policy.
+// The live Provider check still runs. Never spread policy columns into a card.
+export async function readAccessCard<Full extends boolean = false>(
+  db:D1Database,id:string,provider:ProviderId=DEFAULT_PROVIDER,full?:Full,publicLink=false,
+) {
+  type Row = Full extends true ? CardRow : AccessRow;
+  if (!CARD_NUMBER.test(id)) {
+    const row = await (publicLink ? getPublicCard : getCard)(db,id,provider);
+    return {row:row as Row|null,policy:undefined};
+  }
+  const columns=full ? SCOPED_CARD_COLUMNS : ACCESS_COLUMNS;
+  const joins=full ? `${AUTHOR_JOIN} ${SCOPED_PRESENTATION_JOINS}`
+    : 'LEFT JOIN card_numbers cn ON cn.provider=c.provider AND cn.source_role_id=c.source_role_id';
+  const match=await db.prepare(`SELECT ${columns},p.work_id AS fence_id,p.epoch AS fence_epoch,
+    p.access AS fence_access,p.restriction AS fence_restriction,p.sync_state AS fence_state,
+    p.moderation_revision AS fence_revision,p.confirmed_moderation_revision AS fence_confirmed
+    FROM cards c ${joins}
+    LEFT JOIN managed_work_access p ON p.provider='${DEFAULT_PROVIDER}' AND c.provider=p.provider AND p.source_role_id=c.source_role_id
+    WHERE c.id=?`).bind(Number(id)).first<Row & {
+      fence_id:string|null;fence_epoch:number;fence_access:ManagedWork['access'];fence_restriction:ManagedWork['restriction'];
+      fence_state:ManagedWork['sync_state'];fence_revision:number;fence_confirmed:number;
+    }>();
+  if(!match)return {row:null,policy:undefined};
+  const {fence_id:work_id,fence_epoch:epoch,fence_access:access,fence_restriction:restriction,
+    fence_state:sync_state,fence_revision:moderation_revision,fence_confirmed:confirmed_moderation_revision,...row}=match;
+  const policy:AccessPolicy|null=work_id===null ? null :
+    {work_id,epoch,access,restriction,sync_state,moderation_revision,confirmed_moderation_revision};
+  return {row:row as unknown as Row,policy};
+}
 
 /**
  * 找一張卡：卡號（純數字）、上游的卡片 ID、或本站列的 id 都認。

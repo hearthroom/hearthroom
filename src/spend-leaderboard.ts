@@ -47,7 +47,7 @@ async function visibleCard(c:Ctx,id:string):Promise<RankCard>{
  }
  if(row){
   if(row.provider!==DEFAULT_PROVIDER||row.public_blocked)throw new HttpError(404,'card not found');
-  const access=await currentCardAccess(c.env,row,'aggregate');
+  const access=await currentCardAccess(c.env,row,'aggregate',link.policy);
   if(access.reachable){
    await assertRegionCard(c,row);
    if((row.rating==='R'||access.access==='unlisted')&&!await viewerAllowsAdultContent(c))throw new HttpError(403,'adult_content');

@@ -350,6 +350,21 @@ export function failureRoute(route: string) {
 
 const DEFAULT_PROXY_METRIC_KEY = 'api_proxy';
 
+const SAMPLE_LIFETIME = 300_000;
+
+export async function refreshRewardBacklog(db:D1Database, now=Date.now()) {
+  const {total,overdue}=await cardRewardBacklog(db,now);
+  await db.prepare(`INSERT INTO reward_backlog_sample(singleton,sampled_at,total,overdue) VALUES(1,?,?,?)
+    ON CONFLICT(singleton) DO UPDATE SET sampled_at=excluded.sampled_at,total=excluded.total,overdue=excluded.overdue
+    WHERE excluded.sampled_at>reward_backlog_sample.sampled_at`).bind(now,total,overdue).run();
+}
+
+export async function rewardBacklogSample(db:D1Database,now=Date.now()) {
+  const sample=await db.prepare('SELECT total,overdue FROM reward_backlog_sample WHERE singleton=1 AND sampled_at>? AND sampled_at<=?')
+    .bind(now-SAMPLE_LIFETIME,now).first<{total:number;overdue:number}>();
+  return sample ?? cardRewardBacklog(db,now);
+}
+
 export async function opsMetrics(db: D1Database, proxyMetricKey = DEFAULT_PROXY_METRIC_KEY): Promise<string> {
   await flushMetrics(db, { force: true });
   const rows = await db.prepare("SELECT metric, operation, outcome, value FROM ops_metrics ORDER BY metric, operation, outcome").all<{ metric: string; operation: string; outcome: string; value: number }>();
@@ -382,7 +397,7 @@ export async function opsMetrics(db: D1Database, proxyMetricKey = DEFAULT_PROXY_
       out.push(`hearthroom_cosmetic_equip_total{slot="${slot}",motion="${motion}",outcome="${r.outcome}"} ${r.value}`);
     }
   }
-  const rewards = await cardRewardBacklog(db);
+  const rewards = await rewardBacklogSample(db);
   out.push("# HELP hearthroom_card_reward_due_cards Unpaid eligible or in-flight card grants.", "# TYPE hearthroom_card_reward_due_cards gauge", `hearthroom_card_reward_due_cards ${rewards.total}`,
     "# HELP hearthroom_card_reward_due_overdue_cards Unpaid card grants outstanding for at least one hour.", "# TYPE hearthroom_card_reward_due_overdue_cards gauge", `hearthroom_card_reward_due_overdue_cards ${rewards.overdue}`);
   return out.join("\n") + "\n";

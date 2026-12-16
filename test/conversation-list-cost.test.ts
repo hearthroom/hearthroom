@@ -71,7 +71,7 @@ async function readLibrary(path: string, samples?: Sample[], queryPrefix = '') {
 }
 
 async function readPage(page: number, samples: Sample[]) {
-  const response = await readLibrary(`?pageNum=${page}`, samples, 'SELECT * FROM (SELECT c.*');
+  const response = await readLibrary(`?pageNum=${page}`, samples, 'WITH pointers AS MATERIALIZED');
   expect(response.status).toBe(200);
   return await response.json() as {
     conversations: { cardNumber: number; conversationRoleId: string; conversationId: string }[];
@@ -112,7 +112,7 @@ it.each([false, true])('seeks matching cards and preserves pages with analyzed s
   const last = await readPage(2, samples);
   expect(last.conversations.map(row => row.cardNumber)).toEqual(Array.from({ length: 8 }, (_, i) => 100008-i));
   expect(last.hasNextPage).toBe(false);
-  expect(samples).toHaveLength(2);
+  expect(samples).toHaveLength(4); // Both pages need the full fallback for four versions per card.
   const plan = (await env.DB.prepare('EXPLAIN QUERY PLAN '+samples[0].sql)
     .bind(...samples[0].values).all<{ detail: string }>()).results.map(row => row.detail).join('\n');
   console.log('conversation-list card lookup', JSON.stringify({ reads: samples.map(s => s.reads), plan }));
@@ -235,4 +235,16 @@ it('bounds lineage checks across historical revisions and rejects ambiguous work
     .bind(...samples[0].values).all<{detail: string}>()).results.map(r => r.detail);
   console.log('lineage lookup', JSON.stringify({ reads: samples.map(s => s.reads), plan }));
   expect(Math.max(...samples.map(s => s.reads))).toBeLessThan(32);
+});
+
+it('bounds the first page when a member has a long distinct history',async()=>{
+  const member=await seedHistory();
+  await env.DB.prepare(`INSERT INTO member_conversations(member_id,provider,role_id,conversation_id,created_at,updated_at)
+    SELECT ?,provider,source_role_id,'conversation-'||source_role_id,1,id FROM cards WHERE id>101000`).bind(member).run();
+  const samples:Sample[]=[];
+  const first=await readPage(1,samples);
+  expect(first.conversations).toHaveLength(24);
+  expect(first.hasNextPage).toBe(true);
+  expect(samples).toHaveLength(1);
+  expect(samples[0].reads).toBeLessThan(1000);
 });

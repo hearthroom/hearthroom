@@ -1,4 +1,4 @@
-import { getCard } from './cards';
+import { readAccessCard } from './cards';
 import type { CommentCard } from './comments';
 import { hostingKey } from './hosting';
 import { DEFAULT_PROVIDER, openApiBaseOf } from './providers';
@@ -40,9 +40,9 @@ export const scoreGateway = {
 };
 
 export async function scoreEligibility(env: Env, card: CommentCard, token: string): Promise<ScoreEligibility> {
-  const row = await getCard(env.DB, card.id);
+  const {row,policy}=await readAccessCard(env.DB, card.id);
   if (!row || row.provider !== DEFAULT_PROVIDER) throw new HttpError(503, 'score_eligibility_unavailable');
-  const access = await currentCardAccess(env, row, 'social');
+  const access = await currentCardAccess(env, row,'social',policy);
   if (!access.reachable) throw new HttpError(404, 'card not found');
   return scoreGateway.read(env, access.shareRoleId || row.approved_hosted_role_id || row.source_role_id, token);
 }

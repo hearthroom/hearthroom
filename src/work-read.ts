@@ -1,7 +1,7 @@
 /// <reference lib="es2024.promise" />
 
 import {excludedAuthorKeys,testCardIdsForRows} from './test-accounts';
-import {sourceViewTalkCount,type CardRow} from './cards';
+import {sourceViewTalkCount,type CardRow,type AccessRow,type AccessPolicy} from './cards';
 import { DEFAULT_PROVIDER, openApiBaseOf } from './providers';
 import {hostingKey} from './hosting';
 import {type Env,HttpError} from './types';
@@ -402,18 +402,16 @@ export async function unlistedCardRow(env:Env,row:CardRow):Promise<CardRow>{
   fandom:role.fandom??'',fandom_qid:null,fandom_labels:null,fandom_key:'',featured_at:null};
 }
 
-export async function currentCardAccess(env:Env,row:CardRow,surface:VisibilityReadSurface='detail'):Promise<CurrentCardAccess>{
- return observeRead(env,surface,()=>cardAccess(env,row),result=>result.reachable);
-}
-async function cardAccess(env:Env,row:CardRow):Promise<CurrentCardAccess>{
- return (await cardsAccess(env,[row])).get(String(row.id))!;
+export async function currentCardAccess(env:Env,row:AccessRow,surface:VisibilityReadSurface='detail',policy?:AccessPolicy|null):Promise<CurrentCardAccess>{
+ const joined=policy===undefined ? undefined : new Map(policy ? [[row.source_role_id,policy]] : []);
+ return observeRead(env,surface,async()=> (await cardsAccess(env,[row],joined)).get(String(row.id))!,result=>result.reachable);
 }
 export async function currentCardsAccess(env:Env,rows:CardRow[],surface:VisibilityReadSurface='library'):Promise<Map<string,CurrentCardAccess>>{
  return observeRead(env,surface,()=>cardsAccess(env,rows),result=>[...result.values()].every(r=>r.reachable));
 }
-async function cardsAccess(env:Env,rows:CardRow[]):Promise<Map<string,CurrentCardAccess>>{
- const policies=await localWorkPolicies(env,rows),out=new Map<string,CurrentCardAccess>();
- const candidates:CardRow[]=[];
+async function cardsAccess(env:Env,rows:AccessRow[],joined?:ReadonlyMap<string,AccessPolicy>):Promise<Map<string,CurrentCardAccess>>{
+ const policies=joined??await localWorkPolicies(env,rows),out=new Map<string,CurrentCardAccess>();
+ const candidates:AccessRow[]=[];
  const hidden=await testCardIdsForRows(env.DB,rows,undefined,env.proofShadowDb);
  for(const row of rows){
   if(hidden.has(String(row.id))||row.provider_public_blocked){out.set(String(row.id),{managed:true,access:'private',reachable:false,indexable:false,shareRoleId:''});continue;}

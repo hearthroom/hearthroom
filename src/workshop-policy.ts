@@ -11,7 +11,7 @@ export async function readWorkshopPolicy(db: D1Database, cardId: number): Promis
 }
 import type { Context } from 'hono';
 import { CARD_NUMBER, getCard } from './cards';
-import { cardLink } from './card-link';
+import { accessLink } from './card-link';
 import { bearerOf } from './community-admin';
 import { requireMember } from './members';
 import { bumpOp } from './ops-metrics';
@@ -112,7 +112,7 @@ async function projectPolicyFromState(db: D1Database, provider: ProviderId, card
 async function ownerOnlyRoleId(env: Env, id: string, provider: ProviderId): Promise<string | null> {
     if (!CARD_NUMBER.test(id) && !ROLE_ID.test(id))
         return null;
-    const link = await cardLink(env, id, provider).catch((error) => {
+    const link = await accessLink(env, id, provider).catch((error) => {
         if (error instanceof HttpError && error.status === 404)
             return null;
         throw error;

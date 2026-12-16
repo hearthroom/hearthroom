@@ -1,3 +1,4 @@
+import { snapshot } from './snapshot-cache';
 import {assertNormalMember} from './test-accounts';
 /**
  * 評分：本站自己的資料（migrations/0058）。
@@ -25,14 +26,12 @@ export interface CardScore {
 }
 
 export async function readScore(db: D1Database, cardId: string, memberId: string | null): Promise<CardScore> {
-  const [groups, mine] = await db.batch<{ score: number; n: number }>([
-    db.prepare("SELECT score, COUNT(*) AS n FROM card_scores WHERE card_id = ? AND EXISTS(SELECT 1 FROM members m WHERE m.id=card_scores.member_id AND m.account_class='normal') GROUP BY score").bind(cardId),
-    db.prepare("SELECT score, 1 AS n FROM card_scores WHERE card_id = ? AND member_id = ?").bind(cardId, memberId ?? ""),
-  ]);
+  const groups=await db.prepare("SELECT score, COUNT(*) AS n FROM card_scores WHERE card_id = ? AND EXISTS(SELECT 1 FROM members m WHERE m.id=card_scores.member_id AND m.account_class='normal') GROUP BY score").bind(cardId).all<{score:number;n:number}>();
+  const mine=await ownScore(db,cardId,memberId);
   const histogram: CardScore["histogram"] = [0, 0, 0, 0, 0];
   let count = 0;
   let sum = 0;
-  for (const row of groups!.results) {
+  for (const row of groups.results) {
     histogram[row.score - 1] = row.n;
     count += row.n;
     sum += row.score * row.n;
@@ -42,8 +41,21 @@ export async function readScore(db: D1Database, cardId: string, memberId: string
     count,
     sufficient: count >= MIN_SCORE_COUNT,
     histogram,
-    mine: (mine!.results[0] as { score: number } | undefined)?.score ?? null,
+    mine,
   };
+}
+
+async function ownScore(db:D1Database,cardId:string,memberId:string|null) {
+  if(!memberId)return null;
+  return db.prepare('SELECT score FROM card_scores WHERE card_id=? AND member_id=?').bind(cardId,memberId).first<number>('score');
+}
+
+export async function publicScore(env:Env,card:CommentCard,memberId:string|null,ctx:Pick<ExecutionContext,"waitUntil">):Promise<CardScore>{
+  const [distribution,mine]=await Promise.all([
+    snapshot(env,['card-score',card.id,card.scoreRevision],30,()=>readScore(env.DB,card.id,null),ctx),
+    ownScore(env.DB,card.id,memberId),
+  ]);
+  return {...distribution.value,mine};
 }
 
 export async function setScore(env: Env, card: CommentCard, memberId: string, score: unknown, now: number, token: string): Promise<void> {

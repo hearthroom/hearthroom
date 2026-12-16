@@ -51,7 +51,7 @@ import {applyQAIdentity} from './members';
 import { HEAT_CRON, syncHeat } from "./heat";
 import { transferGateRoutes, isTransferHeld } from './draft-transfer-gate';
 import { syncCardQualityPlay } from './card-quality-play-sync';
-import { bumpOp, bumpApiProxy, failureRoute } from './ops-metrics';
+import { bumpOp, bumpApiProxy, failureRoute, refreshRewardBacklog } from './ops-metrics';
 import { bindMetricsDb, flushMetricsWithRetry, parseMetricsFlushMs } from './metrics-buffer';
 import { apiProxyRequestPath, proxyApi } from './api-proxy';
 import { accountAuthRoutes, accountAuthMaintenance, canReadSiteSession, siteSessionCookie, syncNickname } from './account-auth';
@@ -60,7 +60,7 @@ import { CREDENTIAL_MOVE_CRON, runCredentialMove } from './credential-move';
 import { snapshot } from './snapshot-cache';
 import { readCardQuality } from './card-quality';
 import { backfillCardQualityLengths } from './card-quality-backfill';
-import { cardEntry, cardLink, linkPreview } from './card-link';
+import { cardEntry, accessLink, linkPreview } from './card-link';
 import { AUTHOR_SHARED_STATE_PATH, cardStateRoutes } from './card-state-routes';
 import { boardKey, discoveryCacheKey, listResponseCacheTtl, publicResponseCacheTtl, readBoardCache, readOrFillDiscoveryCache, supportsSharedFirstScreen, verifiedListKey, writeBoardCache } from "./board-cache";
 export { boardCache } from "./board-cache";
@@ -106,7 +106,7 @@ import {
   syncStatement,
   dueForSync,
   getAuthor,
-  getCard,
+  getCard, readAccessCard, type AccessRow, type AccessPolicy,
   getPublicCard,
   previewCard,
   ensureCardNumber,
@@ -191,7 +191,7 @@ import { cardRewardRoutes, rewardOnApproval } from "./card-reward-routes";
 import {CARD_REWARD_PUBLICATION_PATH,cardRewardPublicationRoutes} from './card-reward-publication';
 import { campaignMaintenance } from "./campaign-evidence";
 import { readSettings } from "./community-settings";
-import { clearScore, readScore, setScore } from "./card-scores";
+import { clearScore, publicScore, setScore } from "./card-scores";
 import { IMAGE_HOSTS, SVG_WRAP_LIMIT, TOUCH_ICON_SIZE, allowedImageUrl, cardManifest, iconSize, signShortcutKey, svgWrap, verifyShortcutKey } from "./shortcut";
 import { buildSearchName, buildSearchText, RoleGone, upstream, ZONES, type Zone, CREATION_METHOD, type CommunityStatus, type UpstreamRole } from "./upstream";
 import { resolveFandom } from "./fandom";
@@ -1327,8 +1327,8 @@ app.get("/v1/authors", (c) => {
 });
 
 /** Owner fallback for host-private legacy assets; never forwards credentials to a guessed provider. */
-async function checkedCardAccess(c:Context<{Bindings:Env;Variables:{ev:Pending}}>,row:NonNullable<Awaited<ReturnType<typeof getCard>>>,surface:VisibilityReadSurface='detail'){
-  try{return await currentCardAccess(c.env,row,surface);}
+async function checkedCardAccess(c:Context<{Bindings:Env;Variables:{ev:Pending}}>,row:AccessRow,surface:VisibilityReadSurface='detail',policy?:AccessPolicy|null){
+  try{return await currentCardAccess(c.env,row,surface,policy);}
   catch(error){
     c.header('Cache-Control','private, no-store');c.header('X-Robots-Tag','noindex, nofollow');
     throw error;
@@ -1378,9 +1378,9 @@ app.get('/v1/rankings/achievements',async c=>{
 });
 
 app.get('/v1/cards/:id/honors',async c=>{
- const row=await getCard(c.env.DB,c.req.param('id'),providerOf(c));
+ const {row,policy}=await readAccessCard(c.env.DB,c.req.param('id'),providerOf(c));
  if(!row||row.public_blocked)throw new HttpError(404,'card not found');
- const access=await checkedCardAccess(c,row);
+ const access=await checkedCardAccess(c,row,'detail',policy);
  if(!access.reachable||(!access.managed&&row.status!=='approved'&&row.status!=='unlisted'))throw new HttpError(404,'card not found');
  await assertRegionCard(c,row);
  if((isAdult(row)||access.access==='unlisted')&&!await viewerAllowsAdultContent(c))throw new HttpError(403,'adult_content');
@@ -1389,9 +1389,9 @@ app.get('/v1/cards/:id/honors',async c=>{
 });
 app.get('/v1/cards/:id/quality', async c => {
   c.header('Cache-Control', 'private, no-store');
-  const { row } = await cardLink(c.env, c.req.param('id'), providerOf(c));
+  const { row,policy } = await accessLink(c.env, c.req.param('id'), providerOf(c));
   if (!row) throw new HttpError(404, 'card not found');
-  const access = await checkedCardAccess(c, row);
+  const access = await checkedCardAccess(c, row,'detail',policy);
   if (!access.reachable) throw new HttpError(404, 'card not found');
   await assertRegionCard(c, row);
   if ((isAdult(row) || access.access === 'unlisted') && !(await viewerAllowsNsfw(c, { card: true }))) {
@@ -1405,7 +1405,7 @@ app.get('/v1/cards/:id/quality', async c => {
     adult: isAdult(row) || access.access === 'unlisted', rewardEligible: row.status === 'approved' };
   const signals = await snapshot(c.env, ['card-quality-social', row.id, row.comment_revision, row.score_revision], 30, async () => {
     const [score, comments] = await Promise.all([
-      readScore(c.env.DB, row.id, null),
+      publicScore(c.env,{...target,scoreRevision:row.score_revision},null,c.executionCtx),
       countTop(c.env.DB, { kind: 'card', card: target }),
     ]);
     return { rating: score.sufficient && score.average !== null ? { average: score.average, count: score.count } : null, comments };
@@ -1418,11 +1418,11 @@ app.get('/v1/cards/:id/alternate-cover', async c => {
   const revision = c.req.query('revision');
   const id = c.req.param('id');
   if (!revision || !ALTERNATE_COVER_KEY.test(revision) || !/^\d{6,}$/.test(id)) throw new HttpError(404,'card not found');
-  const row = await getCard(c.env.DB,id);
+  const {row,policy} = await readAccessCard(c.env.DB,id,undefined,true);
   if (!row || row.public_blocked || row.board_hidden || approvedAlternateCover(row,JSON.parse(row.tags)) !== revision) {
     throw new HttpError(404,'card not found');
   }
-  const access = await checkedCardAccess(c,row,'metadata');
+  const access = await checkedCardAccess(c,row,'metadata',policy);
   if (!access.indexable || access.access !== 'public') throw new HttpError(404,'card not found');
   await assertRegionCard(c,row);
   const share = c.req.query('variant') === 'share';
@@ -1462,7 +1462,7 @@ async function cardDetail(c: Context<{ Bindings: Env; Variables: { ev: Pending }
       throw new HttpError(404,'card not found');
     }
   }
-  const access = row ? await checkedCardAccess(c,row) : null;
+  const access = row ? await checkedCardAccess(c,row,'detail',link.policy) : null;
   if(access&&(access.managed||row?.status==='unlisted')){
     c.header('Cache-Control','private, no-store');
     if(!access.indexable)c.header('X-Robots-Tag','noindex, nofollow');
@@ -1977,7 +1977,7 @@ app.get('/v1/cards/:roleId/platforms',async(c)=>{
    throw new HttpError(503,'play_revision_unconfirmed');
  }
  if(base){
-  const access=await checkedCardAccess(c,base,'metadata');
+  const access=await checkedCardAccess(c,base,'metadata',link.policy);
   if(revisionCheck&&access.managed&&(!access.reachable||access.access!=='public'||access.shareRoleId!==requestedRole))
    throw new HttpError(503,'play_revision_unconfirmed');
   if(access.managed||base.status==='unlisted'){
@@ -2378,7 +2378,7 @@ app.post("/v1/comments/:id/report", async (c) => {
 app.get("/v1/cards/:id/score", async (c) => {
   const card = await commentCardFor(c);
   const viewer = await scoreViewer(c);
-  const score = await readScore(c.env.DB, card.id, viewer.memberId);
+  const score = await publicScore(c.env,card,viewer.memberId,c.executionCtx);
   return c.json(score, 200, { "Cache-Control": "private, no-store" });
 });
 
@@ -3934,7 +3934,7 @@ app.get("*", async (c) => {
       return shell.ok ? noindexShell(shell) : shell;
     }
     const row = entry?.link.row;
-    const access = row ? await checkedCardAccess(c, row, 'metadata') : null;
+    const access = row ? await checkedCardAccess(c, row, 'metadata',entry?.link.policy) : null;
     const restrictedAdult = !!row && isAdult(row) && !(await viewerAllowsNsfw(c, { card: true }));
     if (access?.managed || restrictedAdult) {
       const shell=await c.env.ASSETS.fetch(new Request(new URL('/',url)));
@@ -4012,7 +4012,7 @@ app.get("*", async (c) => {
     }
     const link = entry.link;
     const row=link.row;
-    const access = row ? await checkedCardAccess(c, row, 'metadata') : null;
+    const access = row ? await checkedCardAccess(c, row, 'metadata',link.policy) : null;
     const restrictedAdult = !!row && isAdult(row) && !(await viewerAllowsNsfw(c, { card: true }));
     if (access?.managed) {
       if (!access.reachable) return noindexShell(shell, 404, restrictedAdult);
@@ -4212,6 +4212,7 @@ export default {
       // Accepted operations must settle even while new proposals are disabled.
       run(reconcileModerationProposals(cronEnv, event.scheduledTime).catch(() => console.warn("Moderation proposal reconciliation unavailable")));
       run(reconcileReviewerCardDeletions(cronEnv, event.scheduledTime).catch(() => console.warn('Reviewer card deletion reconciliation unavailable')));
+      run(refreshRewardBacklog(cronEnv.DB).catch(() => console.warn('Reward backlog sample unavailable')));
       run(cardRewardMaintenance(cronEnv).catch(() => { console.warn('Card reward recovery unavailable'); }));
       // 定案後審核快照的保留期到了就刪（7 天；與 AI 不一致未仲裁最長 14 天）
       run(purgeRetainedSnapshots(cronEnv.DB, event.scheduledTime)

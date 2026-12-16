@@ -86,3 +86,14 @@ describe("評分", () => {
     expect(byContent).toEqual({ 好玩: 4, 還沒評: null });
   });
 });
+
+it('invalidates public score snapshots on membership changes and keeps mine private', async () => {
+  expect((await put('fan',5)).status).toBe(204);
+  const revision=()=>env.DB.prepare('SELECT score_revision FROM cards WHERE id=?').bind(cardId).first('score_revision');
+  const before=await revision();
+  expect(await json(await read('fan'))).toMatchObject({mine:5,count:1});
+  expect(await json(await read())).toMatchObject({mine:null,count:1});
+  await env.DB.prepare("UPDATE members SET account_class='test',test_generation=1 WHERE id IN (SELECT member_id FROM card_scores WHERE card_id=?)").bind(cardId).run();
+  expect(await revision()).not.toBe(before);
+  expect(await json(await read())).toMatchObject({mine:null,count:0});
+});

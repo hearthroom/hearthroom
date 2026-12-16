@@ -48,7 +48,9 @@ export const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
  * rows retain their allowance without manufacturing historical usage records. */
 export async function needsFirstRegistration(db: D1Database, provider: ProviderId, source: string): Promise<boolean> {
   const row = await db.prepare(`SELECT EXISTS(SELECT 1 FROM card_registrations WHERE provider=?1 AND source_role_id=?2)
- OR EXISTS(SELECT 1 FROM review_submissions s WHERE s.provider=?1 AND (s.source_role_id=?2 OR s.id IN(SELECT submission_id FROM hosting_versions WHERE provider=?1 AND source_role_id=?2)))
+ OR EXISTS(SELECT 1 FROM review_submissions s WHERE s.provider=?1 AND s.source_role_id=?2)
+ OR EXISTS(SELECT 1 FROM hosting_versions v CROSS JOIN review_submissions s ON s.id=v.submission_id AND s.provider=v.provider
+   WHERE v.provider=?1 AND v.source_role_id=?2 AND v.submission_id IS NOT NULL)
  OR EXISTS(SELECT 1 FROM cards WHERE provider=?1 AND source_role_id=?2 AND (approved_version_id IS NOT NULL OR (status='approved' AND registered_at>0))) AS known`)
     .bind(provider, source).first<{ known: number }>();
   return row?.known !== 1;
@@ -60,7 +62,9 @@ export function firstRegistrationStatement(
 ): D1PreparedStatement {
   return db.prepare(`INSERT INTO card_registrations(provider,author_num_id,source_role_id,registered_at,pack_id,device_hash)
  SELECT ?1,?2,?3,?4,?5,?6 WHERE NOT EXISTS(SELECT 1 FROM card_registrations WHERE provider=?1 AND source_role_id=?3)
- AND NOT EXISTS(SELECT 1 FROM review_submissions s WHERE s.provider=?1 AND (s.source_role_id=?3 OR s.id IN(SELECT submission_id FROM hosting_versions WHERE provider=?1 AND source_role_id=?3)))
+ AND NOT EXISTS(SELECT 1 FROM review_submissions s WHERE s.provider=?1 AND s.source_role_id=?3)
+ AND NOT EXISTS(SELECT 1 FROM hosting_versions v CROSS JOIN review_submissions s ON s.id=v.submission_id AND s.provider=v.provider
+   WHERE v.provider=?1 AND v.source_role_id=?3 AND v.submission_id IS NOT NULL)
  AND NOT EXISTS(SELECT 1 FROM cards WHERE provider=?1 AND source_role_id=?3 AND (approved_version_id IS NOT NULL OR (status='approved' AND registered_at>0)))`)
     .bind(input.provider, input.account, input.source, input.now, input.packId ?? null, input.deviceHash ?? null);
 }
@@ -125,6 +129,39 @@ export interface WeeklyUsage {
   hasDeviceSignal: boolean;
 }
 
+// Restrict the registration scan before resolving work copies. The connection
+// overrides the identity, just as in community_registration_usage. A direct
+// device match can qualify even without any matching account.
+function weeklyWorks(shared: boolean) {
+  const devices = shared ? `devices(hash) AS (
+    SELECT ?4 WHERE ?4 IS NOT NULL UNION SELECT device_hash FROM reward_devices WHERE member_id=?3
+  ),` : '';
+  const peers = shared ? `UNION SELECT d.member_id FROM devices h CROSS JOIN reward_devices d ON d.device_hash=h.hash` : '';
+  const direct = shared ? `UNION SELECT r.rowid FROM devices h CROSS JOIN card_registrations r
+    ON r.device_hash=h.hash AND r.registered_at>=?1 AND r.registered_at<?2` : '';
+  const allowed = shared ? `is_free AND (owner=?3 OR (
+    NOT EXISTS (SELECT 1 FROM quota_device_exemptions ex WHERE ex.member_id=owner AND ex.revoked_at IS NULL)
+    AND (owner IN (SELECT id FROM people) OR device_hash IN (SELECT hash FROM devices))))` : 'owner=?3';
+  return `WITH ${devices} people(id) AS (SELECT ?3 ${peers}),
+    authors(provider,external_id) AS (
+      SELECT a.provider,a.external_id FROM people p CROSS JOIN member_connections a ON a.owner_member_id=p.id
+      UNION SELECT a.provider,a.external_id FROM people p CROSS JOIN member_identities a ON a.member_id=p.id
+    ), candidates(reg) AS (
+      SELECT r.rowid FROM authors a CROSS JOIN card_registrations r
+        ON r.provider=a.provider AND r.author_num_id=CAST(a.external_id AS INTEGER)
+        AND r.registered_at>=?1 AND r.registered_at<?2
+      ${direct}
+    ), usage AS (
+      SELECT COALESCE(mc.owner_member_id,mi.member_id) AS owner,r.device_hash,r.pack_id IS NULL AS is_free,
+        COALESCE(w.source_provider,r.provider)||':'||COALESCE(w.source_role_id,r.source_role_id) AS work_key
+      FROM candidates k CROSS JOIN card_registrations r ON r.rowid=k.reg
+      LEFT JOIN member_identities mi ON mi.provider=r.provider AND mi.external_id=CAST(r.author_num_id AS TEXT)
+      LEFT JOIN member_connections mc ON mc.provider=r.provider AND mc.external_id=CAST(r.author_num_id AS TEXT)
+      LEFT JOIN work_copies cp ON cp.provider=r.provider AND cp.role_id=r.source_role_id
+      LEFT JOIN works w ON w.id=cp.work_id
+    ) SELECT DISTINCT work_key,is_free FROM usage WHERE ${allowed}`;
+}
+
 /**
  * 計算成員本週的登記用量；邏輯與 D1 觸發器 community_weekly_limit（0165 遷移）保持兩層完全一致。
  */
@@ -150,8 +187,7 @@ export async function weeklyUsageForMember(
     hash
       ? Promise.resolve({ has: 1 })
       : db.prepare("SELECT EXISTS(SELECT 1 FROM reward_devices WHERE member_id = ?) AS has").bind(memberId).first<{ has: number }>(),
-    db.prepare("SELECT DISTINCT work_key, pack_id IS NULL AS is_free FROM community_registration_usage WHERE member_id = ? AND registered_at >= ? AND registered_at < ?")
-      .bind(memberId, start, end).all<{ work_key: string; is_free: number }>(),
+    db.prepare(weeklyWorks(false)).bind(start,end,memberId).all<{ work_key: string; is_free: number }>(),
   ]);
 
   const deviceCapActive = policyState?.active === 1;
@@ -176,32 +212,7 @@ export async function weeklyUsageForMember(
     };
   }
 
-  const sharedRows = await db.prepare(
-    `SELECT DISTINCT u.work_key
-     FROM community_registration_usage u
-     WHERE u.pack_id IS NULL
-       AND u.registered_at >= ?1 AND u.registered_at < ?2
-       AND (
-         u.member_id = ?3
-         OR (
-           NOT EXISTS (SELECT 1 FROM quota_device_exemptions ex2 WHERE ex2.member_id = u.member_id AND ex2.revoked_at IS NULL)
-           AND (
-             (?4 IS NOT NULL AND (
-               u.device_hash = ?4
-               OR EXISTS (SELECT 1 FROM reward_devices rd WHERE rd.device_hash = ?4 AND rd.member_id = u.member_id)
-             ))
-             OR (u.device_hash IS NOT NULL AND EXISTS (
-               SELECT 1 FROM reward_devices myd WHERE myd.member_id = ?3 AND myd.device_hash = u.device_hash
-             ))
-             OR EXISTS (
-               SELECT 1 FROM reward_devices myd
-               JOIN reward_devices otd ON otd.device_hash = myd.device_hash
-               WHERE myd.member_id = ?3 AND otd.member_id = u.member_id
-             )
-           )
-         )
-       )`,
-  ).bind(start, end, memberId, hash).all<{ work_key: string }>();
+  const sharedRows = await db.prepare(weeklyWorks(true)).bind(start, end, memberId, hash).all<{ work_key: string }>();
 
   const effectiveFreeWorks = new Set(sharedRows.results.map((r) => r.work_key));
   return {
@@ -219,8 +230,7 @@ export async function weeklyUsageForMember(
 export async function registeredThisWeek(db: D1Database, authorNumId: number, now: number, provider: ProviderId = DEFAULT_PROVIDER): Promise<Set<string>> {
   const { start, end } = weekWindow(now);
   const memberId = await resolveMember(db, provider, authorNumId, now);
-  const rows = await db.prepare("SELECT DISTINCT work_key FROM community_registration_usage WHERE member_id=? AND registered_at>=? AND registered_at<?")
-    .bind(memberId, start, end).all<{ work_key: string }>();
+  const rows = await db.prepare(weeklyWorks(false)).bind(start,end,memberId).all<{ work_key: string }>();
   return new Set(rows.results.map((r) => r.work_key));
 }
 

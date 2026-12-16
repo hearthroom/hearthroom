@@ -1,3 +1,4 @@
+import { snapshotNamespace } from "./snapshot-cache";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { openAuth, sealAuth } from "./account-auth";
@@ -75,8 +76,28 @@ const admin = async (c: Ctx, post: Post) => c.json(await adminView(c.env.DB, pos
 
 blogRoutes.get("/v1/blog/columns", async (c) => c.json({ items: await columnTree(c.env.DB, { admin: false }) }, 200, PUBLIC));
 
-blogRoutes.get("/v1/blog/posts", async (c) =>
-  c.json(await publicPosts(c.env.DB, { locale: blogLocale(c.req.query("locale")), columnSlug: c.req.query("column") || undefined, groupSlug: c.req.query("group") || undefined, page: page(c), now: Date.now() }), 200, PUBLIC));
+blogRoutes.get("/v1/blog/posts", async (c) => {
+  const columnSlug=c.req.query("column") || undefined;
+  const opts={locale:blogLocale(c.req.query("locale")), columnSlug,
+    groupSlug:columnSlug ? undefined : c.req.query("group") || undefined,
+    page:Math.max(1,Math.floor(page(c)) || 1)};
+  const now=Date.now();
+  const key=new URL("/__blog-list-v1",c.req.url);
+  key.searchParams.set("query",JSON.stringify(opts));
+  const cache=await caches.open(snapshotNamespace(c.env)).catch(()=>null);
+  const hit=await cache?.match(key.href).catch(()=>undefined);
+  if(hit){
+    const remaining=Math.floor((Number(hit.headers.get("X-List-Expires"))-now)/1000);
+    if(remaining>0 && remaining<=60)return new Response(hit.body,{headers:{
+      "Content-Type":"application/json", "Cache-Control":`public, max-age=${remaining}`,
+    }});
+  }
+  const posts=await publicPosts(c.env.DB,{...opts,now});
+  if(cache)c.executionCtx.waitUntil(cache.put(key.href,Response.json(posts,{headers:{
+    ...PUBLIC,"X-List-Expires":String(now+60_000),
+  }})).catch(()=>{}));
+  return c.json(posts,200,PUBLIC);
+});
 
 /** 帶預覽碼（24 小時、只認那一篇）讀得到未公開的文章；碼不對就當沒帶，照公開規則。 */
 async function previewed(c: Ctx, token: string, column: string, slug: string, now: number): Promise<Post | null> {

@@ -24,7 +24,7 @@ import { readSettings } from "./community-settings";
 import { bumpOp } from "./ops-metrics";
 import { HttpError,type Env } from "./types";
 import { isHumanReviewer, requireMember } from "./members";
-import {getCard} from './cards';
+import {readAccessCard} from './cards';
 import {currentCardAccess} from './work-read';
 
 export async function requireCommentViewer(c: Parameters<typeof requireMember>[0]): Promise<Viewer> {
@@ -46,6 +46,7 @@ export interface CommentCard {
   /** 成人內容（限制級）：留言區跟卡片頁同一道門 */
   adult: boolean;
   rewardEligible?:boolean;
+  scoreRevision?:string;
 }
 
 /** 留言掛在哪裡。文章與工坊擴充只帶留言區要用的欄位。 */
@@ -62,12 +63,12 @@ const targetOf = (t: CommentTarget) =>
 
 /** Current work authority gates social reads and writes before adult checks. */
 export async function commentCard(env:Env, cardId: string): Promise<CommentCard> {
-  const row=await getCard(env.DB,cardId);
+  const {row,policy}=await readAccessCard(env.DB,cardId);
   if(!row||row.public_blocked)throw new HttpError(404,'card not found');
-  const access=await currentCardAccess(env,row,'social');
+  const access=await currentCardAccess(env,row,'social',policy);
   if(!access.reachable)throw new HttpError(404,'card not found');
   return { id: row.id, provider: row.provider as ProviderId, authorNumId: row.author_num_id,
-    adult: row.rating === "R"||access.access==='unlisted',rewardEligible:row.status==='approved' };
+    scoreRevision:row.score_revision, adult: row.rating === "R"||access.access==='unlisted',rewardEligible:row.status==='approved' };
 }
 
 /** 這張卡的作者是哪個成員（連結過帳號的算擁有者那一個）；作者從沒登入過本站就是 null。 */

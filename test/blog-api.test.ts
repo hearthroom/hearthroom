@@ -383,3 +383,14 @@ it('attributes translation creation denials to the translation metric',async()=>
  const source=await newPost();const res=await call('/v1/blog/admin/posts',{method:'POST',token:'editor',body:{columnId,slug:'duplicate-language',locale:'zh-Hant',title:'Duplicate',excerpt:'',bodyMd:'',translationOfPostId:source.id,operationId:op()}});expect(res.status).toBe(409);
  expect((await env.DB.prepare("SELECT value FROM ops_metrics WHERE metric='blog' AND operation='translation' AND outcome='denied'").first<{value:number}>())?.value).toBe(1);
 });
+
+it('shares public list reads by normalized page but isolates filters', async () => {
+  const posts=vi.spyOn(await import('../src/blog'),'publicPosts');
+  const path='/v1/blog/posts?column=cache-test&locale=en';
+  expect((await call(path)).status).toBe(200);
+  expect((await call(path+'&page=1&group=ignored')).status).toBe(200);
+  expect(posts).toHaveBeenCalledTimes(1);
+  await call(path+'&page=2');
+  await call(path.replace('en','ja'));
+  expect(posts).toHaveBeenCalledTimes(3);
+});
