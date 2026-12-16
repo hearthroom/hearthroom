@@ -56,9 +56,19 @@ it("indexes approved community versions through the service, rejects legacy revi
   let release = "1.0.0";
   let failReadme = false;
   let missingJapanese = false;
+  let restLimited = false;
+  let gitHead = "";
+  let gitTag = "";
   const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
     const url = new URL(String(input));
+    if (url.host === "github.com" && url.pathname === "/fixture/official-catalog.git/info/refs") {
+      const packet = (line: string) => (line.length + 4).toString(16).padStart(4, "0") + line;
+      return new Response("001e# service=git-upload-pack\n0000" +
+        packet(gitHead + " HEAD\0symref=HEAD:refs/heads/main\n") + packet(gitHead + " refs/heads/main\n") +
+        packet(first + " refs/tags/demo@" + release + "\n") + packet(gitTag + " refs/tags/demo@" + release + "^{}\n") + "0000");
+    }
     if (url.host === "api.github.com") {
+      if (restLimited) return new Response(null, { status: 403, headers: { "X-RateLimit-Remaining": "0" } });
       if (["/repos/fixture/catalog", "/repos/fixture/official-catalog"].includes(url.pathname)) {
         return Response.json({ private: false, default_branch: "main" });
       }
@@ -234,5 +244,16 @@ it("indexes approved community versions through the service, rejects legacy revi
   }
   expect((await api("/v1/components/official/demo?lang=ja")).data)
     .toMatchObject({ version: release, commit: tag, readmeLang: "ja", readme: "遊び方" });
-  expect(fetch).toHaveBeenCalled();
+  restLimited = true;
+  gitHead = gitTag = tag;
+  const sourcePayload = { source: officialSrc, commit: main };
+  expect((await api("/internal/components/index-source/official", sourcePayload, undefined, "official")).status).toBe(200);
+  expect((await api("/internal/components/index-official", official, undefined, "official")).status).toBe(200);
+  gitHead = gitTag = second;
+  expect((await api("/internal/components/index-source/official", sourcePayload, undefined, "official")).status).toBe(409);
+  expect((await api("/internal/components/index-official", official, undefined, "official")).status).toBe(422);
+  gitTag = "";
+  expect((await api("/internal/components/index-official", official, undefined, "official")).status).toBe(503);
+  expect((await api("/internal/components/index-community", { ...payload, commit: second }, undefined, "community")).status).toBe(503);
+  expect(fetch.mock.calls.filter(([url]) => String(url).startsWith("https://github.com/fixture/catalog.git/"))).toHaveLength(0);
 });

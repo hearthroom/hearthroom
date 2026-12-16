@@ -4,6 +4,7 @@ import { isComponentManifest, isSourceManifest, projectComponentIndex, type Comp
 import { discardBody, encodeGitPath, githubBlockQuery, githubCommit, githubSource, GITHUB_RAW } from "./game-github";
 import { defaultSourceCommit, loadSourceSnapshot, readmeFilename, README_LANGUAGES, README_LIMIT, readSourceReadme,
   type GameRepository } from "./game-source-github";
+import { useGameRateLimit } from "./game-rate-limit";
 import { HttpError, type Env } from "./types";
 
 const licenses = new Set<string>(spdxIds);
@@ -158,16 +159,54 @@ async function platformReadmes(env: Env, repository: GameRepository, commit: str
   return Object.fromEntries(files);
 }
 
+// A public Git advertisement remains available when the anonymous REST
+// request fails. Only use the configured official repository, never an
+// alternate host, unverified caller SHA or a different ref.
+async function officialGitRef(env: Env, repository: GameRepository, tag?: string): Promise<string> {
+  const { owner, repo } = repository;
+  if (!tag && !await useGameRateLimit(env.DB, "git_fetch", "site", Math.floor(Date.now() / 60_000), 60)) {
+    throw new HttpError(503, "github_rate_limited");
+  }
+  const bytes = await getBytes(`https://github.com/${owner}/${repo}.git/info/refs?service=git-upload-pack`, 2 * MIB);
+  const header = "001e# service=git-upload-pack\n0000";
+  // Git v0 pkt-line lengths are byte counts, including the four hex digits.
+  const text = new TextDecoder();
+  if (text.decode(bytes.subarray(0, header.length)) !== header) throw unreachable();
+  const refs = new Map<string, string>();
+  for (let offset = header.length; offset < bytes.length;) {
+    const prefix = text.decode(bytes.subarray(offset, offset + 4));
+    if (!/^[a-f0-9]{4}$/.test(prefix)) throw unreachable();
+    const length = parseInt(prefix, 16);
+    if (length === 0 && offset + 4 === bytes.length) {
+      const ref = tag ? `refs/tags/${tag}` : "HEAD";
+      const sha = refs.get(ref);
+      if (!sha) throw unreachable();
+      return refs.get(ref + "^{}") ?? sha;
+    }
+    if (length < 5 || offset + length > bytes.length) throw unreachable();
+    const line = text.decode(bytes.subarray(offset + 4, offset + length)).split("\0", 1)[0];
+    const match = /^([a-f0-9]{40}) ([^\s]+)\n?$/.exec(line);
+    if (!match || refs.has(match[2])) throw unreachable();
+    refs.set(match[2], match[1]);
+    offset += length;
+  }
+  throw unreachable();
+}
+
 export async function indexPlatformSource(env: Env, raw: { source: string; commit: string }, kind: PlatformSource, requestURL: string) {
   const repository = platformRepository(env, raw.source, kind);
   const commit = githubCommit(raw.commit);
   if (!commit) throw invalid();
-  if (await defaultSourceCommit(env, repository) !== commit) throw new HttpError(409, "source_commit_changed");
+  const head = () => defaultSourceCommit(env, repository).catch(error => {
+    if (kind !== "official" || !(error instanceof HttpError) || error.status !== 503) throw error;
+    return officialGitRef(env, repository);
+  });
+  if (await head() !== commit) throw new HttpError(409, "source_commit_changed");
   const { source, index } = await loadSourceSnapshot(env, repository, commit);
   if (source.name !== kind || !platformLicense(kind, source.license) || index.some(entry => !platformLicense(kind, entry.license))) throw invalid();
   const readmes = await platformReadmes(env, repository, commit, requestURL);
   const previous = await env.DB.prepare("SELECT commit_sha FROM game_platform_source_metadata WHERE name=?").bind(kind).first<string>("commit_sha");
-  if (await defaultSourceCommit(env, repository) !== commit) throw new HttpError(409, "source_commit_changed");
+  if (await head() !== commit) throw new HttpError(409, "source_commit_changed");
   const write = await env.DB.prepare(`INSERT INTO game_platform_source_metadata(name,owner,repo,commit_sha,title,contact,readmes)
     SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE NOT EXISTS(SELECT 1 FROM game_relay_blocks WHERE owner=?2 AND repo=?3 AND commit_sha IN ('',?4))
     ON CONFLICT(name) DO UPDATE SET commit_sha=excluded.commit_sha,title=excluded.title,contact=excluded.contact,readmes=excluded.readmes
@@ -192,8 +231,13 @@ export async function indexComponent(env: Env, input: IndexInput, kind: Platform
     const baseApi = `https://api.github.com/repos/${owner}/${repo}`;
     const raw = (path: string, cap: number) => getBytes(`${GITHUB_RAW}/${owner}/${repo}/${commit}/${path}`, cap);
     const resolveUrl = `${baseApi}/commits/${encodeURIComponent(`refs/tags/${input.component}@${input.version}`)}`;
-    const tag = parseJson(await getBytes(resolveUrl, 2 * MIB)) as { sha?: unknown } | null;
-    if (tag?.sha !== commit) throw invalid();
+    const resolved = await getBytes(resolveUrl, 2 * MIB).then(bytes =>
+      (parseJson(bytes) as { sha?: unknown } | null)?.sha
+    ).catch(error => {
+      if (kind !== "official" || !(error instanceof HttpError) || error.status !== 503) throw error;
+      return officialGitRef(env, repository, `${input.component}@${input.version}`);
+    });
+    if (resolved !== commit) throw invalid();
     const source = parseJson(await raw("hearthroom-source.json", 128 * 1024));
     const acceptsLicense = (license: string) => platformLicense(kind, license);
     if (!isSourceManifest(source) || !acceptsLicense(source.license) || source.name !== kind) throw invalid();
