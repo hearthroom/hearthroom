@@ -315,6 +315,8 @@ function onClick(e: MouseEvent) {
     linear-gradient(to left, var(--line-strong), transparent) right center / 10px 100% no-repeat scroll;
 }
 .readme--docs :deep(table) { width: 100%; border-collapse: separate; border-spacing: 0; font-size: 13px; line-height: 1.6; }
+/* 儲存格只在單字放不下時才拆：anywhere 會讓最小欄寬算成一個字，「いいえ」被拆兩行 */
+.readme--docs :deep(:is(th, td)) { overflow-wrap: break-word; }
 .readme--docs :deep(th), .readme--docs :deep(td) { padding: 8px var(--s-3); text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
 .readme--docs :deep(th) { background: var(--surface-2); font-weight: 600; white-space: nowrap; }
 .readme--docs :deep(tbody tr:last-child td) { border-bottom: 0; }
