@@ -9,7 +9,8 @@ import { stageAvailable } from "@stage-site";
  * 不是處分、沒有申訴，所以沒有動作。
  * 這個元件在「卡片」分頁時也掛著（v-show），好讓分頁標籤上的數字不必另打一次請求。
  */
-import { computed, ref, watch } from "vue";
+import { takeWorkshopDeleteNotice, useWorkshopDelete } from "@/lib/workshop-delete";
+import { computed, ref, watch, nextTick, onBeforeUnmount } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import ExtensionCover from "./ExtensionCover.vue";
@@ -93,10 +94,49 @@ const displayName = (item: MineItem) => item.name.trim() || t(isDlc(item) ? "wor
 const editTo = (item: MineItem) => lp(`/mine/workshops/${encodeURIComponent(item.id)}/edit`);
 const hasItems = computed(() => items.value.length > 0 || universal.value.length > 0);
 const isEmpty = computed(() => !hasItems.value && !loading.value && !failed.value);
+const { remove, checking, active } = useWorkshopDelete(async () => {
+  const token = await session.accessToken();
+  if (!token) throw new Error(t("auth.expired"));
+  return token;
+});
+const list = ref<HTMLElement>();
+const notice = ref("");
+let timer: ReturnType<typeof setTimeout> | undefined;
+function flash(message: string) {
+  notice.value = message;
+  clearTimeout(timer);
+  timer = setTimeout(() => { notice.value = ""; }, 4000);
+}
+onBeforeUnmount(() => clearTimeout(timer));
+flash(takeWorkshopDeleteNotice());
+async function removeRow(id: string, privateItem: boolean) {
+  const rows = [...(list.value?.querySelectorAll<HTMLButtonElement>("[data-ws-delete]") ?? [])];
+  const index = rows.findIndex(button => button.dataset.wsDelete === id);
+  const next = rows[index + 1];
+  let removed = false;
+  try {
+    removed = await remove(id, privateItem);
+    if (!removed) return;
+    if (privateItem) universal.value = universal.value.filter(item => item.id !== id);
+    else items.value = items.value.filter(item => item.id !== id);
+    emit("count", items.value.length + universal.value.length);
+    flash(takeWorkshopDeleteNotice());
+    await nextTick();
+    (next ?? document.getElementById("mine-tab-workshops") ?? list.value)?.focus();
+  } catch {
+    flash(t("workshop.delete.err.precheck"));
+  } finally {
+    if (!removed) {
+      await nextTick();
+      rows[index]?.focus();
+    }
+  }
+}
 </script>
 
 <template>
-  <div class="mine-ws">
+  <div ref="list" class="mine-ws" tabindex="-1">
+    <div class="toast" role="status" :hidden="!notice">{{ notice }}</div>
     <!-- 空態自己帶主按鈕；有列表（或還在讀、讀失敗）時主按鈕在右上 -->
     <div v-if="!isEmpty" class="mine-ws__tools">
       <button v-if="stageAvailable" type="button" class="btn btn--primary btn--sm mine-ws__create" data-ws-create @click="picking = true">
@@ -119,7 +159,7 @@ const isEmpty = computed(() => !hasItems.value && !loading.value && !failed.valu
       <button v-if="stageAvailable" type="button" class="btn btn--primary" data-ws-create @click="picking = true">{{ $t("workshop.create") }}</button>
     </div>
 
-    <ul v-else class="mine-ws__list" :aria-busy="loading || undefined">
+    <TransitionGroup v-else tag="ul" name="ws-remove" class="mine-ws__list" :aria-busy="loading || undefined">
       <li v-for="item in items" :key="item.id" class="panel mine-ws__row" :data-ws-mine="item.id">
         <ExtensionCover class="mine-ws__cover" :src="item.coverUrl" :name="displayName(item)" />
         <div class="mine-ws__body">
@@ -134,7 +174,12 @@ const isEmpty = computed(() => !hasItems.value && !loading.value && !failed.valu
           <p v-if="closedNote(item)" class="subtle ws-text mine-ws__note" data-ws-closed-note>{{ $t(closedNote(item)!.line) }}</p>
         </div>
         <div class="mine-ws__actions">
-          <RouterLink v-if="stageAvailable" :to="editTo(item)" class="btn btn--sm">{{ $t("workshop.mine.edit") }}</RouterLink>
+          <RouterLink v-if="stageAvailable && !active" :to="editTo(item)" class="btn btn--sm">{{ $t("workshop.mine.edit") }}</RouterLink>
+          <button v-else-if="stageAvailable" type="button" class="btn btn--sm" disabled>{{ $t("workshop.mine.edit") }}</button>
+          <button v-if="stageAvailable" type="button" class="btn btn--sm btn--ghost btn--danger ws-delete ws-delete-action"
+                  :data-ws-delete="item.id" :disabled="active" :aria-busy="checking === item.id"
+                  :aria-label="$t('workshop.delete.aria', { name: displayName(item) })"
+                  @click="removeRow(item.id, false)">{{ $t("workshop.delete.button") }}</button>
         </div>
       </li>
       <li v-for="item in universal" :key="item.id" class="panel mine-ws__row" :data-ws-mine="item.id">
@@ -145,10 +190,15 @@ const isEmpty = computed(() => !hasItems.value && !loading.value && !failed.valu
           <p class="mine-ws__chips"><span class="chip">{{ $t("workshop.layer.universal") }}</span></p>
         </div>
         <div class="mine-ws__actions">
-          <RouterLink v-if="stageAvailable" :to="{ path: lp(`/mine/workshops/${encodeURIComponent(item.id)}/edit`), query: { scope: 'universal' } }" class="btn btn--sm">{{ $t("workshop.mine.edit") }}</RouterLink>
+          <RouterLink v-if="stageAvailable && !active" :to="{ path: lp(`/mine/workshops/${encodeURIComponent(item.id)}/edit`), query: { scope: 'universal' } }" class="btn btn--sm">{{ $t("workshop.mine.edit") }}</RouterLink>
+          <button v-else-if="stageAvailable" type="button" class="btn btn--sm" disabled>{{ $t("workshop.mine.edit") }}</button>
+          <button v-if="stageAvailable" type="button" class="btn btn--sm btn--ghost btn--danger ws-delete ws-delete-action"
+                  :data-ws-delete="item.id" :disabled="active" :aria-busy="checking === item.id"
+                  :aria-label="$t('workshop.delete.aria', { name: item.name || $t('workshop.mine.row.untitled') })"
+                  @click="removeRow(item.id, true)">{{ $t("workshop.delete.button") }}</button>
         </div>
       </li>
-    </ul>
+    </TransitionGroup>
 
     <p v-if="universalFailed" class="notice notice--error" role="alert">
       {{ $t("workshop.mine.error.load") }}
@@ -159,6 +209,11 @@ const isEmpty = computed(() => !hasItems.value && !loading.value && !failed.valu
 </template>
 
 <style scoped>
+.ws-remove-leave-active { transition: opacity var(--dur); pointer-events: none; }
+.ws-remove-leave-to { opacity: 0; }
+@media (prefers-reduced-motion: reduce) { .ws-remove-leave-active { transition: none; } }
+.ws-delete { position: relative; }
+.ws-delete::before { content: ""; position: absolute; inset: calc((var(--h-sm) - 44px) / 2) 0; }
 .mine-ws { display: grid; gap: var(--s-4); padding-bottom: var(--s-6); }
 .mine-ws__tools { display: flex; justify-content: flex-end; }
 .mine-ws__create { gap: 6px; }
@@ -181,6 +236,6 @@ const isEmpty = computed(() => !hasItems.value && !loading.value && !failed.valu
 @media (max-width: 760px) {
   .mine-ws__row { grid-template-columns: 96px minmax(0, 1fr); gap: var(--s-3); }
   .mine-ws__cover { width: 96px; }
-  .mine-ws__actions { grid-column: 1 / -1; flex-direction: row; justify-content: flex-end; flex-wrap: wrap; }
+  .mine-ws__actions { grid-column: 1 / -1; flex-direction: row-reverse; justify-content: flex-start; flex-wrap: wrap; }
 }
 </style>

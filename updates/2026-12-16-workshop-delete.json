@@ -1,0 +1,19 @@
+{
+  "tier": "feature",
+  "audience": "authors",
+  "try": "/mine?tab=workshops",
+  "title": {
+    "zh-Hant": "我的卡片的擴充現在可以直接刪除，已發布的也行。",
+    "zh-Hans": "我的卡片里的扩展包，现在可以直接删除，已发布的也行。",
+    "en": "You can now delete your extensions from My cards, including published ones.",
+    "ja": "マイカードの拡張パックを、公開中のものも含めて削除できるようになりました。",
+    "ko": "내 카드의 확장팩을 게시한 것까지 바로 삭제할 수 있어요."
+  },
+  "body": {
+    "zh-Hant": "已加入的玩家仍可使用；只想先收起來，可以用「下架」。",
+    "zh-Hans": "已添加的玩家仍可使用；只想先收起来，可以用“下架”。",
+    "en": "Players who already added one can keep using it, and Unpublish is there if you only want to pull it back for now.",
+    "ja": "追加済みのプレイヤーは引き続き使え、ひとまず引っ込めるだけなら「公開を止める」を使えます。",
+    "ko": "이미 추가한 플레이어는 계속 쓸 수 있고, 잠시 내려두기만 하려면 ‘내리기’를 쓸 수 있어요."
+  }
+}

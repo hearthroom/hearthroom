@@ -147,7 +147,7 @@ export interface WorkshopDraft {
   rules: RegexRuleSet;
   opening: WorkshopOpening;
   updateNote: string;
-  published: { version: number; defaultAttach?: boolean } | null;
+  published: { version: number; joinCount?: number; defaultAttach?: boolean } | null;
   changedSincePublish: boolean;
 }
 /** 玩家擴充不送 rules／opening（伺服器拒收非空的正則與開場）；作者 DLC 一律帶 */
@@ -262,7 +262,10 @@ export const markPlayerShareSeen = (item: Pick<PlayerShareItem, "workshopId" | "
   upstream<{ ok: true }>("/workshop/player-share/seen", token, { workshopId: item.workshopId, draftRevision: item.draftRevision, generation: item.generation });
 export const saveDraft = (workshopId: string, expectedRevision: number, idempotencyKey: string, fields: DraftWrite, token: string) =>
   upstream<{ revision: number; errors: DraftError[] }>("/workshop/draft/save", token, { workshopId, expectedRevision, idempotencyKey, ...fields });
-export const deleteWorkshop = (workshopId: string, token: string) => upstream<unknown>("/workshop/delete", token, { workshopId });
+export const deleteWorkshop = (workshopId: string, confirmation: {
+  confirmDelete: true; expectedRevision: number; expectedPublishedVersion: number;
+  expectedJoinCount?: number; expectedShareGeneration?: number;
+}, token: string) => upstream<{ deleted: true }>("/workshop/delete", token, { workshopId, ...confirmation });
 
 // ---- 純函式 ----------------------------------------------------------------
 

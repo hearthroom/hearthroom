@@ -6,12 +6,13 @@ import { confirmState, settleConfirm } from "../src/lib/confirm";
 import type { ExtensionSummary, MineItem, WorkshopCardChoice } from "../src/lib/workshop";
 
 const ws = vi.hoisted(() => ({
-  fetchMyWorkshops: vi.fn(), listUniversalMods: vi.fn(), fetchWorkshopCards: vi.fn(), fetchPolicy: vi.fn(), savePolicy: vi.fn(),
+  fetchDraft: vi.fn(), deleteWorkshop: vi.fn(), getUniversalMod: vi.fn(), deleteUniversalMod: vi.fn(), fetchMyWorkshops: vi.fn(), listUniversalMods: vi.fn(), fetchWorkshopCards: vi.fn(), fetchPolicy: vi.fn(), savePolicy: vi.fn(),
 }));
 const api = vi.hoisted(() => ({ fetchCard: vi.fn() }));
 vi.mock("../src/lib/workshop", async (original) => ({ ...(await original<object>()), ...ws }));
 vi.mock("../src/lib/api", async (original) => ({ ...(await original<object>()), ...api }));
 vi.mock("../src/lib/session", () => ({ useSession: () => ({ me: { accountNumId: 7 }, accessToken: async () => "tok" }) }));
+import ConfirmDialog from "../src/components/ConfirmDialog.vue";
 import MineExtensions from "../src/components/workshop/MineExtensions.vue";
 import CardPickerDialog from "../src/components/workshop/CardPickerDialog.vue";
 import OwnerWorkshopBlock from "../src/components/workshop/OwnerWorkshopBlock.vue";
@@ -29,7 +30,7 @@ async function mount(component: Component, props: Record<string, unknown> = {}, 
   await router.push(at);
   await router.isReady();
   const root = document.createElement("div"); document.body.append(root);
-  app = createApp({ render: () => h(component, props) }); app.use(i18n); app.use(router); app.mount(root);
+  app = createApp({ render: () => [h(component, props), h(ConfirmDialog)] }); app.use(i18n); app.use(router); app.mount(root);
   await settle();
   return router;
 }
@@ -198,4 +199,92 @@ it("owner switch waits for the real role id (the editor starts with the card num
   ws.fetchPolicy.mockResolvedValue({ allowNew: true, revision: 1, items: [] });
   await mount(OwnerWorkshopBlock, { roleId: "100001" });
   expect(ws.fetchPolicy).not.toHaveBeenCalled();
+});
+
+const click = async (selector: string) => {
+ const el = document.querySelector<HTMLButtonElement>(selector);
+ expect(el,selector).toBeTruthy();
+ el!.click();
+ await settle();
+};
+const typeWord = async (word:string) => {
+ const input = document.querySelector<HTMLInputElement>("[data-typed]")!;
+ input.value = word;
+ input.dispatchEvent(new Event("input"));
+ await settle();
+};
+it("deletes only after confirmation and refreshes stale publication state without resubmitting", async () => {
+ ws.fetchMyWorkshops.mockResolvedValue({items:[mine("one",{kind:"dlc"}),mine("two")]});
+ const draft={workshopId:"one", name:"Snow", revision:2,kind:"dlc",published:null};
+ ws.fetchDraft.mockResolvedValueOnce(draft).mockResolvedValue({...draft, published:{version:1,joinCount:3}});
+ ws.deleteWorkshop.mockRejectedValueOnce({status:409,code:"draft_stale"}).mockResolvedValue({deleted:true});
+ await mount(MineExtensions);
+ await click("[data-ws-delete]");
+ expect(document.activeElement).toBe(document.querySelector("[data-cancel]"));
+ expect(ws.deleteWorkshop).not.toHaveBeenCalled();
+ await click("[data-confirm]");
+ await settle();
+ expect(ws.deleteWorkshop).toHaveBeenCalledTimes(1);
+ expect(confirmState.current?.requireText).toBe("Snow");
+ await typeWord("x");
+ await click("[data-confirm]");
+ expect(ws.deleteWorkshop).toHaveBeenCalledTimes(1);
+ await typeWord(" Snow ");
+ await click("[data-confirm]");
+ expect(ws.deleteWorkshop).toHaveBeenLastCalledWith("one", expect.objectContaining({expectedRevision:2,expectedPublishedVersion:1,expectedJoinCount:3,confirmDelete:true}), "tok");
+ await vi.waitFor(() => expect(row("one")).toBeNull());
+ expect(document.activeElement).toBe(row("two").querySelector("[data-ws-delete]"));
+});
+it("universal deletion can be cancelled and a lost response is checked read-only",async()=>{
+ ws.fetchMyWorkshops.mockResolvedValue({items:[]});
+ ws.listUniversalMods.mockResolvedValue({items:[{id:"universal",name:"Notes"}]});
+ ws.getUniversalMod.mockResolvedValue({id:"universal",revision:"r1",name:"Notes"});
+ ws.deleteUniversalMod.mockRejectedValueOnce(new TypeError("offline"));
+ await mount(MineExtensions);
+ await click("[data-ws-delete]");
+ await click("[data-cancel]");
+ expect(ws.deleteUniversalMod).not.toHaveBeenCalled();
+ await click("[data-ws-delete]");
+ await click("[data-confirm]");
+ expect(row("universal")).toBeTruthy();
+ ws.getUniversalMod.mockRejectedValueOnce({status:404,code:"not_found"});
+ await click("[data-confirm]");
+ expect(ws.deleteUniversalMod).toHaveBeenCalledTimes(1);
+ expect(row("universal")).toBeNull();
+});
+
+it("refuses a missing published count and returns focus to the trigger after cancel",async()=>{
+ ws.fetchMyWorkshops.mockResolvedValue({items:[mine("one")]});
+ const draft={workshopId:"one", name:"Snow", revision:2,kind:"dlc"};
+ ws.fetchDraft.mockResolvedValueOnce({...draft,published:{version:1}}).mockResolvedValue({...draft,published:{version:1,joinCount:0}});
+ await mount(MineExtensions);
+ await click("[data-ws-delete]");
+ expect(confirmState.current).toBeNull();
+ expect(document.body.textContent).toContain("暫時無法確認");
+ await click("[data-ws-delete]");
+ expect(confirmState.current?.requireText).toBeUndefined();
+ await click("[data-cancel]");
+ expect(document.activeElement).toBe(row("one").querySelector("[data-ws-delete]"));
+ expect(ws.deleteWorkshop).not.toHaveBeenCalled();
+});
+
+it("checks a lost response without replay and allows only cancellation after an ownership denial",async()=>{
+ ws.fetchMyWorkshops.mockResolvedValue({items:[mine("one")]});
+ ws.fetchDraft.mockResolvedValue({workshopId:"one",name:"Snow",revision:2,kind:"lorebook",playerShare:{everAllowed:true,allowed:false,joinCount:1,generation:2}});
+ ws.deleteWorkshop.mockRejectedValueOnce({status:502}).mockRejectedValueOnce({status:403});
+ await mount(MineExtensions);
+ await click("[data-ws-delete]");
+ expect(confirmState.current?.hint).toBeUndefined();
+ await typeWord("Snow");
+ await click("[data-confirm]");
+ expect(document.querySelector("[data-confirm]")?.textContent).toContain("確認結果");
+ await click("[data-confirm]");
+ expect(document.querySelector(".dlg__error")?.textContent).toContain("內容還在");
+ expect(ws.deleteWorkshop).toHaveBeenCalledTimes(1);
+ await click("[data-confirm]");
+ expect(ws.deleteWorkshop).toHaveBeenLastCalledWith("one",expect.objectContaining({expectedShareGeneration:2}),"tok");
+ expect(document.querySelector(".dlg__error")?.textContent).toContain("無法刪除");
+ expect(document.querySelector("[data-confirm]")).toBeNull();
+ await click("[data-cancel]");
+ expect(row("one")).toBeTruthy();
 });

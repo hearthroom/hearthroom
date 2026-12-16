@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, nextTick, ref, watch } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
-import { confirmDialog } from "@/lib/confirm";
+import { useWorkshopDelete } from "@/lib/workshop-delete";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 import { entryContentMax } from "@/lib/tavern";
-import { deleteUniversalMod, getUniversalMod, saveUniversalMod } from "@/lib/workshop";
+import { getUniversalMod, saveUniversalMod } from "@/lib/workshop";
 import type { PrivateModEntry, UniversalMod } from "@/lib/workshop-mods";
 import FieldText from "@/components/editor/FieldText.vue";
 import PlayPrivateModEntries from "../PlayPrivateModEntries.vue";
@@ -106,20 +106,21 @@ const universal = {
   },
 };
 
-async function remove() {
-  if (!draft.value || busy.value || !await confirmDialog({
-    title: t("workshop.delete.title", { name: draft.value.name || t("workshop.mine.row.untitled") }),
-    message: t("workshop.delete.bodyNone"), confirmText: t("workshop.delete.confirm"), focusCancel: true, danger: true,
-  })) return;
+const { remove: requestDelete, checking } = useWorkshopDelete(token);
+const readFailed = ref(false);
+async function remove(event: MouseEvent) {
+  const trigger = event.currentTarget as HTMLElement | null;
+  if (!draft.value || busy.value) return;
   busy.value = true;
-  writeFailed.value = false;
+  readFailed.value = false;
   try {
-    await deleteUniversalMod(draft.value.id, draft.value.revision, await token());
-    await router.push(mine.value);
+    if (await requestDelete(draft.value.id, true)) await router.push(mine.value);
   } catch {
-    writeFailed.value = true;
+    readFailed.value = true;
   } finally {
     busy.value = false;
+    await nextTick();
+    if (trigger?.isConnected) trigger.focus();
   }
 }
 </script>
@@ -146,9 +147,10 @@ async function remove() {
         </form>
         <PlayPrivateModEntries v-else-if="tab === 'world'" shown :auth="token" :universal="universal" :settings-busy="busy" />
         <template v-else>
+          <p v-if="readFailed" class="notice notice--error" role="alert">{{ $t("workshop.delete.err.precheck") }}</p>
           <h2>{{ $t("workshop.share.sectionTitle") }}</h2>
           <p class="muted ws-text">{{ $t("workshop.share.desc.universal") }}</p>
-          <button class="btn btn--sm btn--danger" :disabled="busy" type="button" @click="remove">{{ $t("workshop.delete.button") }}</button>
+          <button class="btn btn--sm btn--danger ws-delete-action" :aria-busy="!!checking" :disabled="busy" type="button" @click="remove">{{ $t("workshop.delete.button") }}</button>
         </template>
       </section>
     </template>

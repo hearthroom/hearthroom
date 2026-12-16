@@ -47,7 +47,7 @@ const typedOk = computed(() => !!confirmState.current && (!confirmState.current.
 const subdued = computed(() => !!confirmState.current?.danger && confirmState.current.dangerAppearance === "subdued");
 async function confirm() {
   const cur = confirmState.current;
-  if (!cur || !typedOk.value || busy.value) return;
+  if (!cur || cur.cancelOnly || !typedOk.value || busy.value) return;
   if(cur.valid&&!cur.valid()){settleConfirm(false);return;}
   const text=cur.field?.lookup?fieldPick.value.label:fieldText.value;
   const id=cur.field?.lookup?fieldPick.value.id:undefined;
@@ -146,7 +146,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey);if(cooldo
         <!-- 要照打的字：打對了確認鍵才亮；Enter 也只在打對時算數 -->
         <label v-if="confirmState.current.requireText" class="dlg__typed">
           <span class="dlg__typed-hint">{{ $t("dialog.typeToConfirm", { text: confirmState.current.requireText }) }}</span>
-          <input v-model="typed" class="input" type="text" autocomplete="off" spellcheck="false" data-typed
+          <input v-model="typed" :disabled="busy || confirmState.current.cancelOnly" class="input" type="text" autocomplete="off" spellcheck="false" data-typed
                  :placeholder="confirmState.current.placeholder ?? confirmState.current.requireText"
                  @keydown.enter.prevent="confirm" />
         </label>
@@ -183,7 +183,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey);if(cooldo
           <button v-if="!confirmState.current.single" class="btn" data-cancel :disabled="busy" @click="settleConfirm(false)">
             {{ confirmState.current.cancelText ?? $t("dialog.cancel") }}
           </button>
-          <button class="btn" :class="subdued ? 'dlg__subdued' : confirmState.current.danger ? 'btn--danger-solid' : confirmState.current.plain ? '' : 'btn--primary'" data-confirm
+          <button v-if="!confirmState.current.cancelOnly" class="btn" :class="subdued ? 'dlg__subdued' : confirmState.current.danger ? 'btn--danger-solid' : confirmState.current.plain ? '' : 'btn--primary'" data-confirm
                   :disabled="!typedOk" @click="confirm">
             <span v-if="busy && confirmState.current.busyText" class="dlg__spinner" aria-hidden="true" />{{ pending && confirmState.current.onPending ? confirmState.current.pendingConfirmText ?? t("cardUpdate.update.checkResult") : busy && confirmState.current.busyText ? confirmState.current.busyText : pending ? confirmState.current.pendingConfirmText ?? t("cardUpdate.update.checkResult") : submitError && confirmState.current.retryText ? confirmState.current.retryText : confirmState.current.confirmText ?? $t("dialog.confirm") }}
           </button>

@@ -1,5 +1,5 @@
 import { effectiveCover } from "./cover-sensitive";
-import { applyWorkshopPublication,applyWorkshopUnpublication,isBaseUnlisted } from "./workshop-publication";
+import { applyWorkshopDeletion,applyWorkshopPublication,applyWorkshopUnpublication,isBaseUnlisted } from "./workshop-publication";
 import { ownerOnlyRoleId, readWorkshopPolicy, upsertWorkshopPolicyProjection } from "./workshop-policy";
 import { applyWorkshopOwnerProjection } from './workshop-owner-projection';
 import type { Context } from "hono";
@@ -1150,6 +1150,7 @@ async function getWorkshopDetailInternal(c: Ctx, workshopId: string, lang: strin
   )
     .bind(workshopId)
     .first<WorkshopRow & AuthorInfo>();
+  if (cached?.moderation_state === "deleted") throw new HttpError(404, "not_found");
   const inferred = cached ? undefined : (await displayedPlayerWorkshops(c.env, DEFAULT_PROVIDER, [workshopId])).get(workshopId);
   const card = cached ? await getCard(c.env.DB, String(cached.card_id)) :
     inferred ? (await resolveCardForWork(c.env.DB, DEFAULT_PROVIDER, inferred.workId, inferred.sourceRoleId))?.card : null;
@@ -1217,7 +1218,7 @@ async function getWorkshopDetailInternal(c: Ctx, workshopId: string, lang: strin
 
   const roleIdForCard = ownerOnlyBase ? card.source_role_id : cardPlayRoleId(card);
 
-  if (row.moderation_state === "revoked" || row.moderation_state === "deleted") {
+  if (row.moderation_state === "revoked") {
     if (row.version_no <= 0) throw new HttpError(404, "not_found");
     return {
       detail: {
@@ -1663,11 +1664,9 @@ export async function applyWorkshopEvents(env: Env, events: WorkshopOutboxEvent[
         .run();
     } else if ((ev.kind === "workshop_deleted" || ev.kind === "moderated") && workshopId) {
       if (ev.kind === "workshop_deleted") {
-        await env.DB.prepare("UPDATE workshops SET moderation_state = 'deleted', updated_at = ? WHERE id = ?")
-          .bind(now, workshopId)
-          .run();
+        await applyWorkshopDeletion(env, provider, workshopId, now);
       } else if (actionRaw === "revoke" || modStateRaw === "revoked") {
-        await env.DB.prepare("UPDATE workshops SET moderation_state='revoked',updated_at=? WHERE id=?").bind(now,workshopId).run();
+        await env.DB.prepare("UPDATE workshops SET moderation_state='revoked',updated_at=? WHERE id=? AND moderation_state!='deleted'").bind(now,workshopId).run();
       } else if (actionRaw === "restore" || modStateRaw === "approved") {
         await env.DB.prepare(
           `UPDATE workshops

@@ -261,3 +261,34 @@ it('player extension trial resolves general and adult cards by community num or 
  expect(adultPlatforms.status).toBe(200);
  expect(((await adultPlatforms.json()) as { platforms: Array<{ playable: boolean; roleId: string }> }).platforms[0]).toMatchObject({ playable: true });
 });
+
+it('creator deletion wins even before first publication or after moderation retries', async () => {
+ await openPolicy();
+ for (const first of [true, false]) {
+  const receipt = publication();
+  const {workshopId} = receipt;
+  const apply = (kind: string, payload = {}) => applyWorkshopEvents(env, [{kind, eventKey:crypto.randomUUID(), workId, workshopId, payload}]);
+  const publish = () => apply('release_published', {policyVersion:2,publication:receipt});
+  if (!first) {
+   await publish();
+   expect((await tab()).items).toHaveLength(1);
+  }
+  await apply('workshop_deleted');
+  await publish();
+  await apply('moderated',{action:'revoke'});
+  await apply('moderated',{action:'restore'});
+  await publish();
+  expect((await tab()).items).toEqual([]);
+ }
+});
+
+it('never exposes a deleted author DLC through the public detail URL', async () => {
+ await openPolicy();
+ const receipt = {...publication(),kind:'dlc',authorPublicNo:74001};
+ const {workshopId} = receipt;
+ await applyWorkshopEvents(env,[{kind:'release_published',eventKey:'dlc-before-delete',workId,workshopId,payload:{policyVersion:2,publication:receipt}}]);
+ const detail = () => SELF.fetch('https://c.test/v1/workshops/'+workshopId);
+ expect((await detail()).status).toBe(200);
+ await applyWorkshopEvents(env,[{kind:'workshop_deleted',eventKey:'delete-dlc',workId,workshopId}]);
+ expect((await detail()).status).toBe(404);
+});

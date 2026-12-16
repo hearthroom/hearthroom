@@ -64,6 +64,8 @@ export interface ConfirmOptions {
   choices?: ConfirmChoice[];
   /** 確認鍵不用主色：這個彈層只是告知，按下去沒有做任何事（配 single 用） */
   plain?: boolean;
+  /** A definitive denial leaves only the cancel action. */
+  cancelOnly?: boolean;
   /**
    * 要使用者照著打一遍才能按確認的字（例如角色名稱）。給「刪掉就回不來」的動作用：
    * 多一道手工，按錯的機率就小得多。比對前後空白忽略，其餘要一字不差。

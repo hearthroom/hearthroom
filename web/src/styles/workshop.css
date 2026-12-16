@@ -40,3 +40,19 @@
 /* 說明句、標題：韓文不在字中間斷行，日文照片語斷 */
 :lang(ko) .ws-text { word-break: keep-all; }
 :lang(ja) .ws-text { word-break: auto-phrase; }
+
+.ws-delete-panel { padding: var(--s-4); display: grid; gap: var(--s-2); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 40%, transparent); }
+.ws-delete-panel h3 { margin: 0; font-size: 15px; }
+.ws-delete-panel .muted { margin: 0; }
+.ws-delete-panel .btn { justify-self: start; }
+.ws-delete-action[aria-busy="true"] { position: relative; color: transparent; }
+.ws-delete-action[aria-busy="true"]::after {
+  content: "…"; position: absolute; color: var(--text); padding-inline-start: 16px;
+}
+.ws-delete-action[aria-busy="true"]::before {
+  content: ""; position: absolute; inset: auto; margin-inline-end: 16px;
+  width: 10px; height: 10px; border: 2px solid var(--text); border-top-color: transparent; border-radius: 50%;
+  animation: ws-delete-spin .8s linear infinite;
+}
+@keyframes ws-delete-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ws-delete-action[aria-busy="true"]::before { animation: none; } }

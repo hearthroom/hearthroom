@@ -23,6 +23,7 @@ const props = defineProps<{
   /** 原卡作者關了這張卡的工坊：不能發布，已發布的暫停套用 */
   workshopClosed: boolean;
   busy: boolean;
+  checking?: boolean;
   defaultAttach?: boolean;
   ratedAboveCard?: boolean;
   residentChars?: number;
@@ -35,7 +36,7 @@ const emit = defineEmits<{
   publish: [];
   unpublish: [];
   discard: [];
-  delete: [];
+  delete: [event: MouseEvent];
 }>();
 const { t } = useI18n();
 
@@ -119,10 +120,10 @@ const canPublish = computed(() => props.state !== "live" && !props.workshopClose
     </div>
 
     <!-- 刪除：放最後、跟其他動作隔開，紅色只用在這一顆 -->
-    <div class="panel pub__danger">
-      <h3>{{ $t("workshop.delete.button") }}</h3>
-      <p class="muted ws-text">{{ $t("workshop.delete.hint") }}</p>
-      <button type="button" class="btn btn--danger" :disabled="busy" data-pub-delete @click="emit('delete')">
+    <div class="panel ws-delete-panel">
+      <h3>{{ $t("workshop.delete.panel.title") }}</h3>
+      <p class="muted ws-text">{{ $t(state === "draft" ? (workshopClosed ? "workshop.delete.panel.workshopClosed" : "workshop.delete.panel.draft") : state === "livechg" ? "workshop.delete.panel.publishedEdited" : "workshop.delete.panel.published") }}</p>
+      <button type="button" class="btn btn--danger ws-delete-action" :aria-busy="!!checking" :disabled="busy" data-pub-delete @click="emit('delete', $event)">
         {{ $t("workshop.delete.button") }}
       </button>
     </div>
@@ -148,9 +149,6 @@ const canPublish = computed(() => props.state !== "live" && !props.workshopClose
 .pub textarea.input { resize: vertical; min-height: calc(3 * 1.7em + 26px); }
 .count { font-variant-numeric: tabular-nums; }
 .pub__acts { display: flex; flex-wrap: wrap; gap: var(--s-2); }
-.pub__danger { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 40%, transparent); }
-.pub__danger .muted { margin: 0; }
-.pub__danger .btn { justify-self: start; }
 @media (max-width: 480px) {
   .pub__acts { flex-direction: column; }
   .pub__acts .btn { width: 100%; }

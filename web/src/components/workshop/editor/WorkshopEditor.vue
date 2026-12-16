@@ -20,7 +20,7 @@ import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vu
 import { useI18n } from "vue-i18n";
 import { ApiError, uploadImage } from "@/lib/api";
 import {
-  constantChars, workshopResidentLimit, deleteWorkshop, discardWorkshopChanges, fetchDraft, fetchMyWorkshops, publishChecklist,
+  constantChars, workshopResidentLimit, discardWorkshopChanges, fetchDraft, fetchMyWorkshops, publishChecklist,
   publishState, publishWorkshop, saveDraft, setPlayerShareConsent, unpublishWorkshop,
   type DraftWrite, type MineItem, type MineStatus, type OwnerState, type WorkshopDraft,
 } from "@/lib/workshop";
@@ -31,7 +31,7 @@ import { downloadBlob, safeFileName } from "@/lib/save-file";
 import { askRating, rate, usable } from "@/lib/rating";
 import { isRating, RATINGS, type RatingAnswers } from "../../../../../shared/content-rating";
 import { confirmDialog } from "@/lib/confirm";
-import { compact } from "@/lib/format";
+import { useWorkshopDelete } from "@/lib/workshop-delete";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 import FieldText from "@/components/editor/FieldText.vue";
@@ -94,7 +94,6 @@ const savedOpening = ref<OpeningMode>("greeting");
 const status = ref<MineStatus>("draft");
 const ownerState = ref<OwnerState>("visible");
 const workshopClosed = ref(false);
-const joinCount = ref(0);
 /** 本站卡號（card_numbers.num），來自 /v1/me/workshops；Provider 草稿的 card.num 是 role.public_no，不可用於站內連結 */
 const communityCardNum = ref(0);
 /** 作者 DLC 或玩家擴充；載入前當玩家擴充（較少的分區），不先畫出正則與開局 */
@@ -152,7 +151,6 @@ function applyItem(item: MineItem | undefined) {
   status.value = item.status;
   ownerState.value = item.ownerState ?? "visible";
   workshopClosed.value = !!item.workshopClosed;
-  joinCount.value = item.joinCount ?? 0;
   if (item.card.num > 0) communityCardNum.value = item.card.num;
   if (draft.value && !draft.value.card.name && item.card.name) draft.value.card.name = item.card.name;
 }
@@ -416,26 +414,22 @@ async function discard() {
 }
 
 const untitled = computed(() => t(isDlc.value ? "workshop.mine.row.untitledDlc" : "workshop.mine.row.untitled"));
-async function remove() {
-  const d = draft.value;
-  if (!d || busy.value) return;
-  const name = d.name.trim() || untitled.value;
-  const ok = await confirmDialog({
-    title: t("workshop.delete.title", { name }),
-    message: joinCount.value > 0 ? t("workshop.delete.body", { count: compact(joinCount.value) }, joinCount.value) : t("workshop.delete.bodyNone"),
-    confirmText: t("workshop.delete.confirm"), cancelText: t("dialog.cancel"), danger: true, phraseWrap: true,
-  });
-  if (!ok) return;
+const { remove: requestDelete, checking } = useWorkshopDelete(token);
+async function remove(event: MouseEvent) {
+  const trigger = event.currentTarget as HTMLElement | null;
+  if (!draft.value || busy.value || saving.value) return;
   busy.value = true;
-  error.value = "";
   try {
-    await deleteWorkshop(props.workshopId, await token());
+    if (!await requestDelete(props.workshopId, false, dirty.value)) return;
     deleted.value = true;
+    clearTimeout(playerSaveTimer);
     await router.push(lp("/mine?tab=workshops"));
-  } catch (err) {
-    error.value = message(err, "state.actionFailed");
+  } catch {
+    flash(t("workshop.delete.err.precheck"));
   } finally {
     busy.value = false;
+    await nextTick();
+    if (trigger?.isConnected) trigger.focus();
   }
 }
 
@@ -733,7 +727,7 @@ watch(error, async (text) => {
           <!-- 發布 -->
           <section v-else-if="isDlc" class="pane" data-section="publish">
             <h2 class="pane__title">{{ $t("editor.section.publish") }}</h2>
-            <PublishPane :state="pubState" :kind="draft.kind" :draft="draft" :checklist="checklist" :owner-state="ownerState"
+            <PublishPane :checking="!!checking" :state="pubState" :kind="draft.kind" :draft="draft" :checklist="checklist" :owner-state="ownerState"
                          :workshop-closed="workshopClosed" :busy="busy || saving || stale" v-model:note="draft.updateNote" :default-attach="draft.defaultAttach" :rated-above-card="ratedAboveCard"
                          :resident-chars="defaultResidentChars" :pack-summary="defaultPackSummary"
                          @update:default-attach="draft.defaultAttach = $event" @edit-world="go('world')"
@@ -762,7 +756,11 @@ watch(error, async (text) => {
                 </ul>
                 <p v-if="!shareReady" class="muted ws-text">{{ $t("workshop.share.check.missingHint") }}</p>
               </div>
-              <button v-if="!draft.published" class="btn btn--sm btn--danger" type="button" :disabled="busy || saving" @click="remove">{{ $t("workshop.delete.button") }}</button>
+            </div>
+            <div class="panel ws-delete-panel">
+              <h3>{{ $t("workshop.delete.panel.title") }}</h3>
+              <p class="muted ws-text">{{ $t(draft.playerShare?.allowed ? "workshop.delete.panel.shared" : "workshop.delete.panel.sharedWithdrawn") }}</p>
+              <button class="btn btn--danger ws-delete-action" type="button" data-pub-delete :disabled="busy || saving" :aria-busy="!!checking" @click="remove">{{ $t("workshop.delete.button") }}</button>
             </div>
           </section>
         </div>

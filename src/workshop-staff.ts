@@ -368,7 +368,7 @@ export async function revokeWorkshopByStaff(c: Ctx, workshopId: string, body: {
     }, ws.provider as ProviderId);
     const now = Date.now();
     await c.env.DB.batch([
-        c.env.DB.prepare("UPDATE workshops SET moderation_state = 'revoked', updated_at = ? WHERE id = ?").bind(now, ws.id),
+        c.env.DB.prepare("UPDATE workshops SET moderation_state = 'revoked', updated_at = ? WHERE id = ? AND moderation_state!='deleted'").bind(now, ws.id),
         auditStmt(c.env.DB, {
             subjectKind: "workshop",
             subjectId: ws.id,
