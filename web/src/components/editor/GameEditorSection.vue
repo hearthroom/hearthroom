@@ -4,14 +4,19 @@ import { useI18n } from "vue-i18n";
 import GameTagPicker from "@/components/GameTagPicker.vue";
 import { GAME_TAGS_AUTHOR_MAX, gameTagIndex, gameTagName } from "../../../../shared/game-tags";
 import { useGameTags } from "@/lib/game-tags";
+import { HOW_TO_PLAY_MAX_LINES, fitHowToPlay, howToPlayLines } from "@/lib/game-submit";
 
 /**
- * 卡片編輯頁的遊戲區（ui.md §6；只有遊戲卡才畫）：
+ * 遊戲投稿的三個欄位（投稿區 GameSubmitSection 裡畫，2026-12-16 ui.md §3.3）：
+ * - 試玩步驟：必填，最多 3 行、不得有空白行（上游就是這樣驗的）；只給審核員看。
  * - 遊戲類型：必選，最多 20 個，從 429 個標籤裡挑，作為玩家投票的起始票；
- * - 宣傳圖：由卡片資料夾的設定檔或 CLI 設定，這裡只預覽與左右排序（不上傳、不刪除），順序在儲存後生效。
- * 狀態都由編輯頁持有；這裡只送出改過的整份陣列。
+ * - 宣傳圖：選填。由卡片資料夾的設定檔或 CLI 設定，這裡只預覽與左右排序（不上傳、不刪除），順序在儲存後生效。
+ * 狀態都由編輯頁持有；這裡只送出改過的整份值。
  */
 const props = defineProps<{
+  howTo: string;
+  /** 送出時試玩步驟是空的：標紅並說明 */
+  howToAlert: boolean;
   tags: number[];
   images: string[];
   adult: boolean;
@@ -20,7 +25,7 @@ const props = defineProps<{
   /** 上游拒收的那張宣傳圖（用網址認，作者再排序也標在同一張）與原因；原因頂端錯誤列已經念過，這裡只標在圖下 */
   badImage: { src: string; message: string } | null;
 }>();
-const emit = defineEmits<{ "update:tags": [number[]]; "update:images": [string[]] }>();
+const emit = defineEmits<{ "update:howTo": [string]; "update:tags": [number[]]; "update:images": [string[]] }>();
 const { locale } = useI18n();
 const catalog = useGameTags();
 const picking = ref(false);
@@ -51,6 +56,16 @@ function move(i: number, by: -1 | 1) {
     btn?.focus();
   });
 }
+/** 已經三行就不再換行；貼上超過三行時，多出的行併進第三行，不丟字 */
+function onHowToKey(event: KeyboardEvent) {
+  if (event.key === "Enter" && !event.isComposing && howToPlayLines(props.howTo) >= HOW_TO_PLAY_MAX_LINES) event.preventDefault();
+}
+function onHowToInput(event: Event) {
+  const el = event.target as HTMLTextAreaElement;
+  const fitted = fitHowToPlay(el.value);
+  if (fitted !== el.value) el.value = fitted;
+  emit("update:howTo", fitted);
+}
 function closePicker() {
   picking.value = false;
   void nextTick(() => opener.value?.focus());
@@ -61,6 +76,17 @@ const RIGHT = "M5 12h14m-5-5 5 5-5 5";
 
 <template>
   <div class="game-edit">
+    <div class="field" data-game-howto>
+      <label class="game-edit__label" for="game-howto">
+        {{ $t("games.submit.howto.label") }}<span class="game-edit__req">{{ $t("games.tags.required") }}</span>
+        <span class="game-edit__n">{{ howToPlayLines(howTo) }} / {{ HOW_TO_PLAY_MAX_LINES }}</span>
+      </label>
+      <textarea id="game-howto" class="input game-edit__howto" rows="3" :value="howTo" :aria-invalid="howToAlert || undefined"
+                :aria-describedby="howToAlert ? 'game-howto-err game-howto-hint' : 'game-howto-hint'" @keydown="onHowToKey" @input="onHowToInput" />
+      <p v-if="howToAlert" id="game-howto-err" class="game-edit__err">{{ $t("games.submit.howto.err") }}</p>
+      <p id="game-howto-hint" class="subtle hint">{{ $t("games.submit.howto.hint", { n: HOW_TO_PLAY_MAX_LINES }) }}</p>
+    </div>
+
     <div class="field" :class="{ 'game-edit__field--bad': tagsAlert }" data-game-genres>
       <span class="game-edit__label" id="game-genre-label">
         {{ $t("games.tags.genre.label") }}<span class="game-edit__req">{{ $t("games.tags.required") }}</span>
@@ -87,11 +113,12 @@ const RIGHT = "M5 12h14m-5-5 5 5-5 5";
     <section class="game-edit__promo" aria-labelledby="promo-h" data-game-promo>
       <div class="game-edit__head">
         <h3 id="promo-h">{{ $t("games.card.promo.title") }}</h3>
-        <span class="game-edit__n">{{ $t("games.card.promo.count", { n: images.length, max: PROMO_MAX }) }}</span>
+        <span v-if="images.length" class="game-edit__n">{{ $t("games.card.promo.count", { n: images.length, max: PROMO_MAX }) }}</span>
       </div>
+      <p v-if="!images.length" class="subtle hint">{{ $t("games.submit.promo.optional") }}</p>
+      <template v-else>
       <p class="subtle hint">{{ $t("games.card.promo.note") }}</p>
-      <p v-if="!images.length" class="notice notice--info" role="note">{{ $t("games.card.promo.empty") }}</p>
-      <ul v-else class="ptgrid">
+      <ul class="ptgrid">
         <li v-for="(src, i) in images" :key="src" class="pt" :class="{ 'pt--bad': badImage?.src === src }">
           <div class="pt__img">
             <img :src="src" alt="" loading="lazy" decoding="async" />
@@ -110,6 +137,7 @@ const RIGHT = "M5 12h14m-5-5 5 5-5 5";
       </ul>
       <p class="subtle hint">{{ $t("games.card.promo.rules") }}</p>
       <p class="notice notice--info" role="note">{{ $t("games.card.promo.review") }}</p>
+      </template>
     </section>
 
     <GameTagPicker v-if="picking" mode="author" :selected="tags" :adult="adult" :limit="GAME_TAGS_AUTHOR_MAX" @toggle="toggle" @close="closePicker" />
@@ -128,6 +156,9 @@ const RIGHT = "M5 12h14m-5-5 5 5-5 5";
 .game-edit__chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .game-edit__chip { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .game-edit__chip svg { width: 12px; height: 12px; color: var(--text-3); }
+/* 三行高，不套 .input 的 textarea 預設最小高 140 */
+.game-edit__howto { min-height: 0; height: auto; resize: vertical; line-height: 1.7; padding-block: 8px; }
+.game-edit__howto[aria-invalid="true"] { border-color: var(--danger); }
 .game-edit__err, .pt__err { margin: 0; font-size: 12.5px; color: var(--danger); }
 .game-edit__promo { display: grid; gap: var(--s-2); }
 .game-edit__head { display: flex; align-items: baseline; gap: 8px; }

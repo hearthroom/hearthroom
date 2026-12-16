@@ -7394,6 +7394,5 @@
   "error.validateReject.promoImageSize": "{index}枚目のプロモ画像は{sizeMB} MBで、上限の{maxMB} MBを超えています。小さくしてから保存してください。",
   "error.validateReject.promoImageNotInLibrary": "{index}枚目のプロモ画像が素材にありません。先に素材へアップロードしてから設定してください。",
   "error.validateReject.gameTags": "ゲームジャンルを1つ以上選んでください",
-  "error.validateReject.gameTagsRequired": "ゲームジャンルを1つ以上選んでください",
-  "error.validateReject.gameSandboxRequired": "ゲームカードのチャットページはサンドボックスにする必要があります。「表示」でサンドボックスに戻してから保存してください。"
+  "error.validateReject.gameTagsRequired": "ゲームジャンルを1つ以上選んでください"
 }

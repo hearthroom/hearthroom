@@ -7394,6 +7394,5 @@
   "error.validateReject.promoImageSize": "Promo image {index} is {sizeMB} MB, over the {maxMB} MB limit. Make it smaller, then save.",
   "error.validateReject.promoImageNotInLibrary": "Promo image {index} isn't in your library. Upload it there first, then set it again.",
   "error.validateReject.gameTags": "Pick at least one game genre",
-  "error.validateReject.gameTagsRequired": "Pick at least one game genre",
-  "error.validateReject.gameSandboxRequired": "Game cards need the sandbox chat page. Switch it back to sandbox under Display, then save."
+  "error.validateReject.gameTagsRequired": "Pick at least one game genre"
 }

@@ -17,7 +17,9 @@
  */
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from "vue";
 import { useModerationMode, useReopenGuidance } from "@/lib/moderation-v2";
-import { fetchAlternateCover } from "@/lib/api";
+import { fetchAlternateCover, decideGameReview, fetchGameReview, type GameReviewRecord } from "@/lib/api";
+import { gameReviewError } from "@/lib/game-review";
+import GameReviewPanel from "@/components/GameReviewPanel.vue";
 import { currentProvider } from "@/lib/provider";
 import {formatReviewLength} from "@/lib/review-length";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -244,6 +246,48 @@ onMounted(() => window.addEventListener("message", onOpeningMessage));
 onBeforeUnmount(() => window.removeEventListener("message", onOpeningMessage));
 // 對話示例入庫是一串 JSON，作者在編輯頁看到的是一輪一輪的「誰說、說什麼」；審核頁照編輯頁的樣子畫，不倒原始字串。
 const claimedByMe = computed(() => !!data.value?.submission.claimedByMe);
+/**
+ * 遊戲確認（2026-12-16 game-definition-and-intake ui.md §5）：這張送審單同時投稿為遊戲時，
+ * 領了單的審核員在這裡確認或不確認。跟卡片裁決互不影響、不合併送出；卡片定案後這一塊就收起來，
+ * 沒確認完的等該版公開後從「待確認遊戲」接手。站台只在自己已領取時才給試玩步驟。
+ */
+const gameRecord = ref<GameReviewRecord | null>(null);
+const gameBusy = ref(false);
+const gameStale = ref(false);
+const gameError = ref("");
+const gameDone = ref("");
+let gameSeq = 0;
+async function loadGameReview() {
+  const seq = ++gameSeq, target = id.value, cardId = data.value?.card.id;
+  if (!cardId || !claimedByMe.value || decided.value) { gameRecord.value = null; return; }
+  try {
+    const items = await fetchGameReview(cardId, await token());
+    if (seq !== gameSeq || target !== id.value) return;
+    gameRecord.value = items.find((i) => i.reviewId === target && typeof i.howToPlay === "string" && i.howToPlay !== "") ?? null;
+    gameStale.value = false;
+  } catch {
+    // 讀不到遊戲資料不擋卡片審核；之後從「待確認遊戲」也接得到
+    if (seq === gameSeq) gameRecord.value = null;
+  }
+}
+async function decideGame(input: { action: "confirm" | "deny"; reason: string }) {
+  const current = gameRecord.value, cardId = data.value?.card.id;
+  if (!current || !cardId || gameBusy.value) return;
+  gameBusy.value = true;
+  gameError.value = "";
+  gameDone.value = "";
+  try {
+    const result = await decideGameReview(cardId, { action: input.action, versionId: current.versionId, generation: current.generation, reason: input.reason }, await token());
+    gameRecord.value = { ...current, status: result.status, generation: result.generation };
+    gameDone.value = t(input.action === "confirm" ? "games.review.done.confirm" : "games.review.done.deny");
+  } catch (err) {
+    const why = gameReviewError(err);
+    if (why === "stale") gameStale.value = true;
+    else gameError.value = why === "age" ? t("error.ageVerificationRequired") : t("games.review.err.save");
+  } finally {
+    gameBusy.value = false;
+  }
+}
 const stampedByMe = computed(() => !!data.value?.submission.stampedByMe);
 /** 作者送審時勾的標籤。 */
 const authorTags = computed(() => readTags(doc.value?.roleTag));
@@ -714,6 +758,7 @@ async function load() {
     // 更新與駁回後重送先看「這次改了什麼」
     if(!sectionChosen){sectionChosen=true;if(hasChanges.value)section.value='changes';else if(submissionTypeOf({ ...result.submission, reopen: !!result.submission.reopen })==='first')section.value='dialogue';}
     void loadOriginality();
+    void loadGameReview();
     document.title = pageTitle(`${t("review.detail.title")} · ${data.value.detail.document.roleName}`);
   } catch (err) {
     if(!active||seq!==loadSequence||target!==id.value)return;
@@ -1464,6 +1509,8 @@ onMounted(() => { void load(); });
           <button type="button" class="btn btn--sm ai-first__flag-btn" :class="{ 'ai-first__flag-btn--on': aiInaccurate }" :aria-pressed="aiInaccurate" :disabled="busy || stampedByMe" data-ai-inaccurate @click="aiInaccurate = !aiInaccurate">{{ $t("reviewAi.first.inaccurate") }}</button>
         </div>
       </section>
+      <GameReviewPanel v-if="gameRecord && claimedByMe && !decided" :record="gameRecord" :primary="false" :busy="gameBusy"
+        :stale="gameStale" :failed="gameError" :done="gameDone" @decide="decideGame" @reload="loadGameReview" />
       <ReviewCardInfo v-model:section="section" :has-changes="hasChanges" :is-opening-page="isOpeningPage"
         :info="{ ...data.detail, rating: data.submission.rating, ratingAnswers: data.submission.ratingAnswers, ratingDescriptors: data.submission.ratingDescriptors }"
         :similarity="originality?.available ? percent(originality.similarity) : undefined">

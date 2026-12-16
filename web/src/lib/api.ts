@@ -729,7 +729,7 @@ export interface ReviewAuthorProfile {
   pendingSameAuthor: number | null; pendingSameDevice: number | null;
 }
 
-export interface ReviewQueueCounts { new: number; manual?: number; updates: number; dropped: number }
+export interface ReviewQueueCounts { new: number; manual?: number; updates: number; dropped: number; /** 待確認遊戲（與 /review/games 同資格的總數）；舊版伺服器不帶 */ games?: number }
 export interface ReviewBatchGroup { scope: "device"; anchorId: string; count: number }
 
 /** 首次送審／更新（上次通過）／退回後再送（上次駁回）／審核員發起的重新審核 */
@@ -917,6 +917,49 @@ export async function fetchReviewQueue(token: string, lang?: string, tab?: Revie
   if (refreshCounts) query.set("refreshCounts", "1");
   const q = query.size ? `?${query}` : "";
   return json(await fetch(`${COMMUNITY_API}/review/queue${q}`, { headers: { ...from(), ...authHeaders(token) } }));
+}
+
+/**
+ * 遊戲確認（審核員）：遊戲標記有自己的佇列，與卡片審核分開。
+ * 列表不帶試玩步驟；卡片還在審核中的列要先領取原送審單，試玩步驟與類型才讀得到。
+ */
+export interface GameReviewQueueItem {
+  cardId: string; versionId: string; reviewId: string | null; generation: string; createdAt: number;
+  name: string; cover: string | null; coverSensitive?: boolean; zone: Zone | "all";
+  gameTags: number[];
+  /** inReview＝卡片審核中；notPublic＝已過審但該版還沒公開（讀不到內容）；public＝已過審且是公開版 */
+  cardState: "inReview" | "notPublic" | "public";
+  claim: "mine" | "other" | "none";
+}
+export async function fetchGameReviewQueue(token: string, lang: string): Promise<GameReviewQueueItem[]> {
+  const body = await json<{ items?: GameReviewQueueItem[] }>(await fetch(`${COMMUNITY_API}/review/games?${new URLSearchParams({ lang, limit: "100" })}`, { headers: { ...from(), ...authHeaders(token) } }));
+  return Array.isArray(body.items) ? body.items : [];
+}
+/** 一個版本的遊戲確認資料。howToPlay 為 null＝這位審核員現在讀不到（未領取，或已過審但還不是公開版） */
+export interface GameReviewRecord {
+  cardId: string; versionId: string; reviewId: string | null; status: GameReviewStatus; generation: string; createdAt: number;
+  howToPlay?: string | null; promoImages?: string[]; gameTags?: number[];
+}
+export type GameReviewStatus = "none" | "pending" | "confirmed" | "denied";
+/** 最多兩筆（送審中的那版與公開中的那版），新到舊 */
+export async function fetchGameReview(cardId: string, token: string): Promise<GameReviewRecord[]> {
+  const body = await json<{ items?: GameReviewRecord[] }>(await fetch(`${COMMUNITY_API}/review/games/${encodeURIComponent(cardId)}`, { headers: { ...from(), ...authHeaders(token) } }));
+  return Array.isArray(body.items) ? body.items : [];
+}
+/** 裁決綁版本與世代號：作者送了新版本後，舊的裁決回 409 game_review_generation_changed */
+export async function decideGameReview(cardId: string, input: { action: "confirm" | "deny"; versionId: string; generation: string; reason: string }, token: string): Promise<{ status: GameReviewStatus; generation: string }> {
+  return json(await fetch(`${COMMUNITY_API}/review/games/${encodeURIComponent(cardId)}`, {
+    method: "POST", headers: { ...from(), ...authHeaders(token), "Content-Type": "application/json" }, body: JSON.stringify(input),
+  }));
+}
+/** 作者看自己這張卡最新送審版本的遊戲確認狀態；草稿、私密、從沒送審過的卡站台沒有紀錄（404）＝還沒有狀態 */
+export interface OwnGameReview { status: GameReviewStatus; versionId: string | null; reason: string | null }
+export async function fetchOwnGameReview(roleId: string, token: string, provider: ProviderId = currentProvider()): Promise<OwnGameReview> {
+  const res = await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/game-review`, { cache: "no-store", headers: { ...from(), "X-Provider": provider, ...authHeaders(token) } });
+  if (res.status === 404) return { status: "none", versionId: null, reason: null };
+  const body = await json<Partial<OwnGameReview>>(res);
+  const status = body.status === "pending" || body.status === "confirmed" || body.status === "denied" ? body.status : "none";
+  return { status, versionId: typeof body.versionId === "string" ? body.versionId : null, reason: typeof body.reason === "string" ? body.reason : null };
 }
 
 export interface ReviewTimelineItem {
@@ -2135,7 +2178,8 @@ export async function fetchAuthorAsset(roleId: string, token: string): Promise<A
  * 整份覆寫，帶樂觀鎖（body.version 是讀到的版本）。版本不符上游回 409。
  * openingPage 送空字串時，上游存著的頁面若超過 512 KB 視為不變；要清掉它得另帶 openingPageClear。
  */
-export type AuthorAssetWrite = Omit<AuthorAsset, "status" | "openingPageBytes" | "openingPageUrl" | "openingPageExpired" | "game"> & { openingPageClear?: true; game?: GameDeclaration };
+/** game：不帶＝不動；null＝拿掉宣告（撤回遊戲投稿，上游一併清掉宣傳圖與契約版次） */
+export type AuthorAssetWrite = Omit<AuthorAsset, "status" | "openingPageBytes" | "openingPageUrl" | "openingPageExpired" | "game" | "gameContractVersion"> & { openingPageClear?: true; game?: GameDeclaration | null; gameContractVersion?: number };
 export async function saveAuthorAsset(roleId: string, body: AuthorAssetWrite, token: string): Promise<AuthorAsset> {
   return asAuthorAsset(await json<Partial<AuthorAsset>>(
     await fetch(`${UPSTREAM_API}/open/v1/role/${encodeURIComponent(roleId)}/author-asset`, {
