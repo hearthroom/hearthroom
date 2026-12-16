@@ -5578,7 +5578,7 @@
   "workshop.delete.msg.shared": "这个扩展包已分享给原卡作者，删除后作者将无法查看。",
   "workshop.delete.msg.sharedJoined": "已有 {count} 人添加这个扩展包，原卡作者也将无法再查看。",
   "workshop.delete.c.noEditShared": "你无法再编辑，也无法恢复",
-  "workshop.delete.msg.universal": "这个通用扩展包只有你自己用，删除后永久消失，无法恢复。",
+  "workshop.delete.msg.universal": "删除后永久消失，无法恢复。",
   "workshop.delete.c.univKeep": "已存的对话保留",
   "workshop.delete.c.univNoAuto": "新的对话不会再自动应用",
   "workshop.delete.hint.unpublish": "只想先收起来，可以用“下架”，内容会留在草稿。",
