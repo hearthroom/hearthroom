@@ -3319,6 +3319,7 @@ app.get("/v1/review/:id/detail", async (c) => {
   }
   // 作者另外從卡片登記列給（reviewAuthor），審核單種類都一樣；快照裡的不用
   delete detail.authorNumId;
+  delete detail.gameHowToPlay;
   const ratingCard = s.status === "pending" && !stampedByMe && s.claimed_by === member.id &&
     await isRatingClaimActive(c.env.DB, s.card_id, member.id, { reviewId: s.id, generation: s.claim_generation }, Date.now())
     ? await c.env.DB.prepare("SELECT c.names,c.rating,c.status,c.approved_version_id,f.rating AS rating_floor,f.set_at AS floor_set_at FROM cards c LEFT JOIN review_rating_floors f ON f.card_id=c.id WHERE c.id=?").bind(s.card_id).first<{ names: string; rating: string | null; status: string; approved_version_id: string | null; rating_floor: string | null; floor_set_at: number | null }>()

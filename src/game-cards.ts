@@ -11,15 +11,14 @@ import { HttpError, pickLocale, type Env, type Localized } from "./types";
 import { filterPublicRows } from "./work-read";
 
 export function gameSubmissionStatements(
-  db: D1Database, input: { cardId: string; versionId: string; submissionId: string; projection: GameRoleProjection;
-    howToPlay?: string; now: number },
+  db: D1Database, input: { cardId: string; versionId: string; submissionId: string; projection: GameRoleProjection; now: number },
 ): D1PreparedStatement[] {
-  const { cardId, versionId, submissionId, projection, howToPlay, now } = input;
+  const { cardId, versionId, submissionId, projection, now } = input;
   const result: D1PreparedStatement[] = [];
   if (projection.eligible && projection.engine) {
     result.push(db.prepare(`INSERT INTO card_game_reviews(version_id,card_id,engine,how_to_play,status,generation,created_at,promo_images,author_tags)
-      SELECT ?,?,?,?,'pending',?,?,?,? WHERE EXISTS(SELECT 1 FROM hosting_versions WHERE version_id=? AND submission_id=?)
-      ON CONFLICT(version_id) DO NOTHING`).bind(versionId, cardId, projection.engine, howToPlay ?? "", crypto.randomUUID(), now,
+      SELECT ?,?,?,'','pending',?,?,?,? WHERE EXISTS(SELECT 1 FROM hosting_versions WHERE version_id=? AND submission_id=?)
+      ON CONFLICT(version_id) DO NOTHING`).bind(versionId, cardId, projection.engine, crypto.randomUUID(), now,
         JSON.stringify(projection.promoImages ?? []), JSON.stringify(projection.gameTags ?? []), versionId, submissionId));
   } else if (projection.eligible === false) {
     result.push(db.prepare(`UPDATE card_game_reviews SET status='none',generation=? WHERE version_id=? AND status<>'none'
@@ -123,7 +122,7 @@ export async function readGameReviews(db: D1Database, cardId: string, memberId: 
   const canRead = `((s.status='pending' AND s.claimed_by=?2 AND s.claimed_at>?3 AND s.claimed_at<=?4)
      OR (s.status='approved' AND g.version_id=?5))`;
   const result = await db.prepare(`SELECT ${GAME_REVIEW_FIELDS},
-    CASE WHEN ${canRead} THEN g.how_to_play END AS howToPlay,
+    CASE WHEN ${canRead} THEN 1 ELSE 0 END AS readable,
     CASE WHEN ${canRead} THEN g.promo_images END AS promoImages,
     CASE WHEN ${canRead} THEN g.author_tags END AS gameTags FROM card_game_reviews g
     JOIN hosting_versions v ON v.version_id=g.version_id
@@ -132,9 +131,10 @@ export async function readGameReviews(db: D1Database, cardId: string, memberId: 
     AND ${actorAllowed("?2")} AND ${reviewable()}
     AND (${CURRENT_SUBMISSION} OR c.approved_version_id=g.version_id)
     ORDER BY g.created_at DESC LIMIT 2`).bind(cardId,memberId,now-CLAIM_TTL_MS,now,publicVersion)
-    .all<{ promoImages: string | null; gameTags: string | null } & Record<string, unknown>>();
-  return result.results.map(({ promoImages, gameTags, ...row }) => ({
+    .all<{ readable: number; promoImages: string | null; gameTags: string | null } & Record<string, unknown>>();
+  return result.results.map(({ readable, promoImages, gameTags, ...row }) => ({
     ...row,
+    readable: readable === 1,
     ...(promoImages ? { promoImages: JSON.parse(promoImages) } : {}),
     ...(gameTags ? { gameTags: JSON.parse(gameTags) } : {}),
   }));

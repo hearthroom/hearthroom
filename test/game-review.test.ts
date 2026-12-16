@@ -35,7 +35,8 @@ it.each(["sandbox", "classic"] as const)("runs independent game review for a %s 
   await makeAgent(4703);
   await makeAdultReviewer(4704);
   rolesOnMainSite({ roleId: "game-review", authorNumId: 4701, nameEn: "Fixture game review" });
-  reviewUpstream(() => ({ gameHowToPlay: "Choose an action.", authorAsset: { pageMode, rules: [] } }));
+  const legacySteps = "Legacy reviewer instructions";
+  reviewUpstream(() => ({ ...(pageMode === "classic" ? { gameHowToPlay: legacySteps } : {}), authorAsset: { pageMode, rules: [] } }));
   const ordinary = upstream.fetchRole;
   const promoImages = ["https://media.example/game/first.webp", "https://media.example/game/second.png"];
   const gameTags = [492, 19];
@@ -85,8 +86,8 @@ it.each(["sandbox", "classic"] as const)("runs independent game review for a %s 
   };
   const originalDraft = await (await submit()).json<{versionId: string}>();
   await expectAuthorState("pending", originalDraft.versionId);
-  expect(JSON.parse((await env.DB.prepare("SELECT promo_images FROM card_game_reviews WHERE version_id=?")
-    .bind(originalDraft.versionId).first<string>("promo_images"))!)).toEqual(promoImages);
+  expect(await env.DB.prepare("SELECT promo_images,how_to_play FROM card_game_reviews WHERE version_id=?")
+    .bind(originalDraft.versionId).first()).toEqual({ promo_images: JSON.stringify(promoImages), how_to_play: "" });
   expect((await call("/v1/cards/game-review/edit", "author", {})).status).toBe(200);
   await expectAuthorState("none", null);
 
@@ -138,12 +139,19 @@ it.each(["sandbox", "classic"] as const)("runs independent game review for a %s 
   expect((await pending())[0]?.howToPlay).toBeUndefined();
   expect((await verdict(initial, "confirm")).status).toBe(409);
   const firstClaim = await claim(initial.reviewId);
+  await env.DB.prepare("UPDATE card_game_reviews SET how_to_play=? WHERE version_id=?").bind(legacySteps, initial.versionId).run();
   expect((await pending())[0]).toMatchObject({ claim: "mine" });
   expect((await pending("observer"))[0]).toMatchObject({ claim: "other" });
   const unclaimed = await (await call("/v1/review/games/"+initial.cardId, "observer")).json<{items:unknown[]}>();
+  expect(unclaimed.items[0]).toMatchObject({ readable: false, reviewId: initial.reviewId });
   expect(unclaimed.items[0]).not.toHaveProperty("gameTags");
-  expect((await (await call("/v1/review/games/"+initial.cardId,"reviewer")).json<{items:{howToPlay:string}[]}>()).items[0])
-    .toMatchObject({ howToPlay: "Choose an action.", promoImages, gameTags });
+  expect(unclaimed.items[0]).not.toHaveProperty("howToPlay");
+  const claimed = await (await call("/v1/review/games/"+initial.cardId, "reviewer")).json<{items: unknown[]}>();
+  expect(claimed.items[0]).toMatchObject({ readable: true, reviewId: initial.reviewId, promoImages, gameTags });
+  expect(claimed.items[0]).not.toHaveProperty("howToPlay");
+  const ordinaryDetail = await call(`/v1/review/${initial.reviewId}/detail`, "reviewer");
+  expect(ordinaryDetail.status).toBe(200);
+  expect((await ordinaryDetail.json<{ detail: unknown }>()).detail).not.toHaveProperty("gameHowToPlay");
   expect(await gameMarker()).toEqual({ is_game: 0, game_engine: null });
   expect((await verdict(initial!, "confirm", "reviewer", adult ? "   " : null)).status).toBe(200);
   await expectAuthorState("confirmed", initial.versionId);
@@ -154,7 +162,7 @@ it.each(["sandbox", "classic"] as const)("runs independent game review for a %s 
   expect(await pending()).toEqual([]);
   expect(await gameMarker()).toEqual({ is_game: 1, game_engine: engine });
   expect(await env.DB.prepare("SELECT public_role FROM hosting_versions WHERE version_id=?")
-    .bind(initial!.versionId).first<string>("public_role")).not.toContain("Choose an action.");
+    .bind(initial!.versionId).first<string>("public_role")).not.toContain(legacySteps);
 
   expect((await call("/v1/cards/game-review/edit", "author", {})).status).toBe(200);
   await submit();
@@ -198,7 +206,8 @@ it.each(["sandbox", "classic"] as const)("runs independent game review for a %s 
     ]));
     const hidden = await call("/v1/review/games/" + latest!.cardId, "observer");
     const { items } = await hidden.json<{items: unknown[]}>();
-    expect(items[0]).toMatchObject({ versionId: latest!.versionId, howToPlay: null });
+    expect(items[0]).toMatchObject({ versionId: latest!.versionId, readable: false });
+    expect(items[0]).not.toHaveProperty("howToPlay");
     expect(items[0]).not.toHaveProperty("promoImages");
     await env.DB.prepare("UPDATE cards SET board_hidden=0 WHERE id=?").bind(latest!.cardId).run();
     await env.DB.prepare("UPDATE cards SET approved_version_id=? WHERE id=?").bind(initial.versionId, latest!.cardId).run();
@@ -211,8 +220,9 @@ it.each(["sandbox", "classic"] as const)("runs independent game review for a %s 
   const approvedReview = await call("/v1/review/games/" + latest!.cardId, "observer");
   expect(approvedReview.status).toBe(200);
   expect((await call("/v1/review/games/" + latest!.cardId, "author")).status).toBe(403);
-  expect((await approvedReview.json<{items:unknown[]}>()).items[0])
-    .toMatchObject({ versionId: latest!.versionId, status: "pending", howToPlay: "Choose an action.", promoImages, gameTags });
+  const approvedItems = (await approvedReview.json<{items:unknown[]}>()).items;
+  expect(approvedItems[0]).toMatchObject({ versionId: latest!.versionId, status: "pending", readable: true, promoImages, gameTags });
+  expect(approvedItems[0]).not.toHaveProperty("howToPlay");
   expect((await verdict(latest!, "confirm", "observer")).status).toBe(200);
   expect(await (await call("/v1/review/queue?refreshCounts=1", "reviewer")).json()).toMatchObject({ counts: { games: 0 } });
   expect(await gameMarker()).toEqual({ is_game: 1, game_engine: engine });

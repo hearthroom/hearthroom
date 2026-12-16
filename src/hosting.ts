@@ -269,7 +269,7 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
    db.prepare(`UPDATE card_game_reviews SET generation=? WHERE card_id=? AND version_id<>? AND status IN ('pending','confirmed')
      AND EXISTS(SELECT 1 FROM hosting_versions WHERE version_id=? AND submission_id=?)`)
      .bind(crypto.randomUUID(),cardId,receipt.versionId,receipt.versionId,submissionId),
-   ...(gameProjection ? gameSubmissionStatements(db,{cardId,versionId:receipt.versionId,submissionId,projection:gameProjection,howToPlay:settings.gameHowToPlay,now:input.now}) : []),
+   ...(gameProjection ? gameSubmissionStatements(db,{cardId,versionId:receipt.versionId,submissionId,projection:gameProjection,now:input.now}) : []),
    snapshot,
    qualityLengthStatement(db,version!.version_id,qualityLength,submissionId),
    // 查重指紋跟審核單同一批：單子沒寫成就不留指紋
