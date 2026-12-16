@@ -103,7 +103,10 @@ function sweep() {
     if (!img.complete || !img.currentSrc) continue;
     if (img.naturalWidth) settle(img);
     // 只有寬高屬性的 SVG 在部分瀏覽器 naturalWidth 也是 0：交給 decode() 判斷真的壞了沒
-    else img.decode().then(() => settle(img), () => fail(img));
+    else img.decode().then(() => settle(img), () => {
+      // 等 decode 的期間 error 事件或下一輪掃描可能已經處理過這張圖
+      if (img.isConnected && img.hasAttribute("data-pending")) fail(img);
+    });
   }
 }
 onMounted(sweep);

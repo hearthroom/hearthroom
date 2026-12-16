@@ -33,7 +33,7 @@ async function api(path: string, input?: unknown, user?: number, service?: Servi
     ...(input !== undefined ? { body: JSON.stringify(input) } : {}),
   }), { ...env, HOSTING_SERVICE_KEY: key, GAME_COMMUNITY_SOURCE: src, GAME_OFFICIAL_SOURCE: officialSrc,
     GAME_OFFICIAL_INDEX_KEY: officialKey, GAME_COMMUNITY_INDEX_KEY: communityKey,
-    ANALYTICS_ENABLED: "true", EVENTS: { writeDataPoint } }, ctx);
+    GAME_RELAY_SECRET: "test-only-readme-media", ANALYTICS_ENABLED: "true", EVENTS: { writeDataPoint } }, ctx);
   const data: any = await response.json().catch(() => null);
   await waitOnExecutionContext(ctx);
   return { status: response.status, data, cacheControl: response.headers.get("Cache-Control") };
@@ -172,7 +172,8 @@ it("indexes approved community versions through the service, rejects legacy revi
   expect((await api("/v1/components/community/demo")).data).toMatchObject({
     id: "community/demo", manifest: { engine: "dom" }, versions: [{ version: "1.0.0" }], declaredUses: 1,
     readme: "Guide for 1.0.0", readmeLang: "default",
-    readmeBase: { owner: "fixture", repo: "catalog", commit: first, dir: "components/demo" },
+    readmeBase: { owner: "fixture", repo: "catalog", commit: first, dir: "components/demo",
+      media: expect.stringMatching(new RegExp(`^/v1/readme-media/fixture/catalog/${first}/[A-Za-z0-9_-]{43}/$`)) },
   });
   expect((await api("/v1/components/community/demo?lang=ja")).data)
     .toMatchObject({ readme: "遊び方", readmeLang: "ja", summary: "Synthetic description" });

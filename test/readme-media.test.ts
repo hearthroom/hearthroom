@@ -6,6 +6,7 @@ import { env, createExecutionContext, waitOnExecutionContext, SELF } from "cloud
 import { afterEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { readmeMediaBase } from "../src/game-readme-media";
+import { renderReadme } from "../web/src/lib/card-readme";
 import type { Env } from "../src/types";
 
 const SECRET = "test-only-readme-media";
@@ -90,5 +91,19 @@ describe("README 圖片站內代理", () => {
     for (const outcome of ["too_large", "missing", "rejected"]) {
       expect(metrics).toContain(`hearthroom_readme_media_total{operation="fetch",outcome="${outcome}"}`);
     }
+  });
+  it("網頁渲染出的圖片網址（子資料夾、空白、中文檔名、../）原樣打得通代理", async () => {
+    const sha = commit();
+    const media = (await readmeMediaBase(settings, "Hearthroom", "Components", sha))!;
+    const html = renderReadme("![流程](<docs/流 程 圖.png>)\n\n![共用](../shared/a.svg)",
+      { owner: "Hearthroom", repo: "Components", commit: sha, dir: "official/game-core", media }, { docs: true });
+    const srcs = [...html.matchAll(/<img src="([^"]+)"/g)].map(m => m[1]!.replaceAll("&amp;", "&"));
+    expect(srcs).toHaveLength(2);
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(PNG));
+    for (const src of srcs) expect((await get(src)).status).toBe(200);
+    expect(fetch.mock.calls.map(c => String(c[0]))).toEqual([
+      `https://raw.githubusercontent.com/hearthroom/components/${sha}/official/game-core/docs/%E6%B5%81%20%E7%A8%8B%20%E5%9C%96.png`,
+      `https://raw.githubusercontent.com/hearthroom/components/${sha}/official/shared/a.svg`,
+    ]);
   });
 });
