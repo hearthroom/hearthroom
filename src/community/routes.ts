@@ -21,7 +21,7 @@ import { siteName } from "../../shared/site-name";
 import { isEnforcementKind } from "../../shared/enforcement-notice";
 import { hasSubscription, pushConfigured, pushLine, pushLocale, pushTitle, queuePush, removeSubscription, saveSubscription } from "./push";
 import { requireMember, memberByHandle, memberNsfw } from "../members";
-import { hashDeviceToken, notificationPreferences } from "../reward-device";
+import { hashDeviceToken, notificationDeviceColumns, notificationPreferences, type DeviceRead } from "../reward-device";
 import { getCard, isAdult } from "../cards";
 import { updateBridge, updateTitle } from "../updates";
 import { random, digest, verifyBridge, seal, unseal } from "./crypto";
@@ -409,14 +409,31 @@ app.get("/v1/me/community/notifications", async (c) => {
   }));
   return c.json({ items });
 });
-export async function notificationSummary(env: Env, memberId: string, locale: string | undefined, deviceToken: string | undefined) {
-  const deviceHash = await hashDeviceToken(env, deviceToken);
-  const preferences = await notificationPreferences(env.DB, memberId, deviceHash);
+type PollRead = DeviceRead & {unread:number; reviewer:number};
+const unreadSql=(member:string,cutoff:string,region:string)=>`SELECT COUNT(*) AS unread FROM community_notifications n LEFT JOIN cards c ON c.id=n.card_id LEFT JOIN workshops w ON w.id=n.workshop_id LEFT JOIN cards wc ON wc.id=w.card_id WHERE ${eligibleNotification()} AND n.member_id=${member} AND n.read_at IS NULL AND n.created_at>=${cutoff} AND (${region} IS NOT 'CN' OR (c.rating IS NOT 'R' AND w.rating IS NOT 'R' AND wc.rating IS NOT 'R'))`;
+
+/** The common header poll resolves the role, preferences and unread range
+ * together. Keep independent reads for the standalone route and failures. */
+export async function readNotificationPoll(env:Env,memberId:string,deviceToken:string|undefined) {
+  const deviceHash=await hashDeviceToken(env,deviceToken);
+  const row=await env.DB.prepare(`SELECT ${notificationDeviceColumns},
+    EXISTS(SELECT role FROM reviewers WHERE member_id=m.id AND revoked_at IS NULL) AS reviewer,
+    (${unreadSql("m.id","?3","m.country_region")}) AS unread
+    FROM members m WHERE m.id=?1`)
+    .bind(memberId,deviceHash,Date.now()-NOTIFICATION_RETENTION_MS).first<PollRead>();
+  return row ? {row,deviceHash} : null;
+}
+
+export async function notificationSummary(env: Env, memberId: string, locale: string | undefined, deviceToken: string | undefined,
+  poll?:Awaited<ReturnType<typeof readNotificationPoll>>) {
+  const deviceHash=poll ? poll.deviceHash : await hashDeviceToken(env,deviceToken);
+  const preferences=await notificationPreferences(env.DB,memberId,deviceHash,poll?.row);
   const retentionCutoff = Date.now() - NOTIFICATION_RETENTION_MS;
   // Preserve the conditional update for concurrent polls from different devices.
   if (locale && locale !== preferences.locale && NOTICE_LOCALES.includes(locale))
     await env.DB.prepare("UPDATE members SET locale=? WHERE id=? AND (locale IS NULL OR locale<>?)").bind(locale, memberId, locale).run();
-  const row = await env.DB.prepare(`SELECT COUNT(*) AS unread FROM community_notifications n LEFT JOIN cards c ON c.id=n.card_id LEFT JOIN workshops w ON w.id=n.workshop_id LEFT JOIN cards wc ON wc.id=w.card_id WHERE ${eligibleNotification()} AND n.member_id=? AND n.read_at IS NULL AND n.created_at>=? AND (? IS NOT 'CN' OR (c.rating IS NOT 'R' AND w.rating IS NOT 'R' AND wc.rating IS NOT 'R'))`)
+  if(poll)return {unread:poll.row.unread};
+  const row = await env.DB.prepare(unreadSql("?","?","?"))
     .bind(memberId,retentionCutoff,preferences.countryRegion)
     .first<{ unread: number }>();
   return { unread: row?.unread ?? 0 };

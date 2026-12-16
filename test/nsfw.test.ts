@@ -421,6 +421,14 @@ describe("本站登入 cookie 直接放行單卡", () => {
       expect(await request()).toBe(200);
       expect(identity).not.toHaveBeenCalled();
       expect(queries.filter(sql => /account_sessions|qa_session_exclusion/.test(sql))).toHaveLength(1);
+      if(path==='/v1/me/header-summary'){
+        queries.length=0;
+        expect(await request()).toBe(200);
+        const reads=queries.filter(sql=>/^\s*(SELECT|WITH)/i.test(sql));
+        expect(reads).toHaveLength(2);
+        expect(reads[0]).toContain('account_sessions');
+        expect(reads[1]).toContain('community_notifications');
+      }
       await env.DB.prepare("DELETE FROM account_sessions").run();
       expect(await request()).toBe(200);
       expect(identity).toHaveBeenCalledTimes(1);

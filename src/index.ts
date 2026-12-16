@@ -73,7 +73,7 @@ import { flipDetail, startFlip, withdrawFlip } from './review-flip';
 import { pickLocale } from './types';
 import { communityMaintenance, NOTIFICATION_RETENTION_MS, purgeExpiredCommunityNotifications } from "./community/service";
 import { announcementRoutes } from "./announcements";
-import { communityRoutes, notificationSummary } from "./community/routes";
+import { communityRoutes, notificationSummary, readNotificationPoll } from "./community/routes";
 import { dispatchPush, queuePush } from "./community/push";
 import { libraryRoutes } from "./library";
 import {workSharingRoutes} from './work-sharing';
@@ -2586,8 +2586,9 @@ app.get('/v1/hosting/versions/:versionId/decision',async(c)=>{
 // 佇列不帶作者；審核頁帶原作者與他的其他卡（owner 2026-11-08 取消盲審，見 review-author.ts）。詳情是作者送審當下本站替這張單存的快照，定案就刪；
 // 同步開的重審單沒有快照（那時手上沒有作者的 token），審核人看的是變動後的公開資料。
 
-async function reviewerSummary(env: Env, member: { id: string }, bearer: string, provider: ReturnType<typeof providerOf>, signal?: AbortSignal) {
-  const summary = await reviewSummary(env.DB, member, false, env);
+async function reviewerSummary(env: Env, member: { id: string }, bearer: string, provider: ReturnType<typeof providerOf>, signal?: AbortSignal, knownNonReviewer=false) {
+  const summary = knownNonReviewer ? {reviewer:false,pending:0,cases:0,reviews:0,comments:0}
+    : await reviewSummary(env.DB, member, false, env);
   // 精選開關要不要出現：問供應商「這個人能不能代表本站」。只對審核人問——別人不會看到管理面板。
   let featured: CommunityStatus | null = null;
   if (summary.reviewer) {
@@ -2617,9 +2618,13 @@ app.get("/v1/me/header-summary", async (c) => {
   // A Provider hint is optional. Give it a shorter deadline than the browser request.
   const hintDeadline = AbortSignal.timeout(5_000);
   const member = await requireMember(c);
+  const deviceToken=c.req.header("X-Device-Token");
+  // A failed joined read must not turn a partial response into an outage.
+  // Retry each branch independently, including the original reviewer guard.
+  const poll=await readNotificationPoll(c.env,member.id,deviceToken).catch(()=>null);
   const [review, notifications] = await Promise.allSettled([
-    reviewerSummary(c.env, member, bearerOf(c), providerOf(c), hintDeadline),
-    notificationSummary(c.env, member.id, c.req.query("lang"), c.req.header("X-Device-Token")),
+    reviewerSummary(c.env, member, bearerOf(c), providerOf(c), hintDeadline,poll?.row.reviewer===0),
+    notificationSummary(c.env, member.id, c.req.query("lang"), deviceToken,poll),
   ]);
   if (review.status === "rejected" && notifications.status === "rejected") {
     c.set("summaryFailure", failureReason(review.reason, notifications.reason));
