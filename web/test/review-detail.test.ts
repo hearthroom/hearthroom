@@ -5,7 +5,7 @@ import {createPinia} from 'pinia';
 import {applyLocale,i18n,LOCALE_CODES} from '../src/lib/i18n';
 import {confirmState,settleConfirm} from '../src/lib/confirm';
 import {OPENING_SANDBOX,openingSrcdoc,OPENING_MESSAGE_TYPE} from 'stage-common/opening-page';
-const api=vi.hoisted(()=>({claimReview:vi.fn(async()=>({})),fetchReviewDetail:vi.fn(),fetchReviewQueue:vi.fn(async()=>({items:[],claimTtlMs:1})),fetchReviewOriginality:vi.fn(),fetchReviewDiff:vi.fn(),releaseReview:vi.fn(),stampReview:vi.fn(),holdReview:vi.fn(),unholdReview:vi.fn(),withdrawReopen:vi.fn(),correctReviewDecision:vi.fn(),updateReviewTags:vi.fn(),fetchReviewAuthorCards:vi.fn(),fetchReviewAuthorActivity:vi.fn(),dropReview:vi.fn(async()=>({caseId:'k1'})),restoreReview:vi.fn(async()=>({restored:true})),markReviewAuthor:vi.fn(),fetchReviewGroup:vi.fn(),dropReviewBatch:vi.fn(),restoreReviewBatch:vi.fn(),ApiError:class extends Error{constructor(readonly status:number,message:string,readonly code='',readonly reviewLength?:unknown){super(message);}}}));
+const api=vi.hoisted(()=>({claimReview:vi.fn(async()=>({})),fetchReviewDetail:vi.fn(),fetchReviewQueue:vi.fn(async()=>({items:[],claimTtlMs:1})),fetchReviewOriginality:vi.fn(),fetchReviewDiff:vi.fn(),releaseReview:vi.fn(),stampReview:vi.fn(),holdReview:vi.fn(),unholdReview:vi.fn(),withdrawReopen:vi.fn(),correctReviewDecision:vi.fn(),updateReviewTags:vi.fn(),fetchReviewAuthorCards:vi.fn(),fetchReviewAuthorActivity:vi.fn(),dropReview:vi.fn(async()=>({caseId:'k1'})),restoreReview:vi.fn(async()=>({restored:true})),markReviewAuthor:vi.fn(),fetchReviewGroup:vi.fn(),dropReviewBatch:vi.fn(),restoreReviewBatch:vi.fn(),fetchGameReview:vi.fn(),decideGameReview:vi.fn(),ApiError:class extends Error{constructor(readonly status:number,message:string,readonly code='',readonly reviewLength?:unknown){super(message);}}}));
 vi.mock('../src/lib/api',()=>api);
 const capabilities=vi.hoisted(()=>vi.fn());
 vi.mock('../src/lib/community',async original=>({...await original<object>(),communityRequest:capabilities}));
@@ -1288,4 +1288,32 @@ it('shows a game card\'s promo images in the card info, numbered in the author\'
  expect(cells.map(c=>c.querySelector('img')?.getAttribute('src'))).toEqual(['https://media.example/a.webp','https://media.example/b.webp']);
  expect(cells.map(c=>c.querySelector('.media__n')?.textContent)).toEqual(['1','2']);
  expect(el.textContent).not.toMatch(/games\.card\.media/);
+});
+
+// 遊戲確認（任務 2026-12-16-game-definition-and-intake ui.md §5）：領了單的審核員在卡片裁決之外另做一個確認，互不影響
+it('lets the claiming reviewer confirm the game separately from the card decision',async()=>{
+ app.unmount();
+ api.fetchReviewDetail.mockReset().mockResolvedValue(pendingDetail());
+ api.fetchGameReview.mockResolvedValue([{cardId:'100001',versionId:'v2',reviewId:'s1',engine:'none',status:'pending',generation:'gg1',createdAt:1,howToPlay:'按開始\n選職業',gameTags:[]}]);
+ api.decideGameReview.mockResolvedValue({status:'denied',generation:'gg2'});
+ const router=createRouter({history:createMemoryHistory(),routes:[{path:'/review/:id',component:Page}]});await router.push('/review/s1');app=createApp(Page).use(createPinia()).use(router).use(i18n);app.mount(el);
+ await vi.waitFor(()=>expect(el.querySelector('[data-game-review-howto]')?.textContent).toContain('選職業'));
+ // 遊戲確認不是這一頁的主行動
+ expect(el.querySelector('[data-game-review-confirm]')?.classList.contains('btn--primary')).toBe(false);
+ const reason=el.querySelector<HTMLTextAreaElement>('#game-review-reason')!;
+ reason.value='不是遊戲';reason.dispatchEvent(new Event('input'));
+ el.querySelector<HTMLButtonElement>('[data-game-review-deny]')!.click();
+ await vi.waitFor(()=>expect(api.decideGameReview).toHaveBeenCalledWith('100001',{action:'deny',versionId:'v2',generation:'gg1',reason:'不是遊戲'},'local-reviewer'));
+ await vi.waitFor(()=>expect(el.querySelector('[data-game-review-done]')).not.toBeNull());
+ expect(api.stampReview).not.toHaveBeenCalled();
+});
+
+it('shows no game confirmation for another reviewer\'s submission or a card that is not a game',async()=>{
+ app.unmount();
+ api.fetchReviewDetail.mockReset().mockResolvedValue(pendingDetail());
+ api.fetchGameReview.mockResolvedValue([]);
+ const router=createRouter({history:createMemoryHistory(),routes:[{path:'/review/:id',component:Page}]});await router.push('/review/s1');app=createApp(Page).use(createPinia()).use(router).use(i18n);app.mount(el);
+ await vi.waitFor(()=>expect(api.fetchGameReview).toHaveBeenCalled());
+ await nextTick();
+ expect(el.querySelector('[data-game-review]')).toBeNull();
 });
