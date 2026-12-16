@@ -191,21 +191,30 @@ async function reconcileMetric(env:Env,name:string,now:number) {
    AND EXISTS(SELECT 1 FROM ladder d WHERE d.threshold<=v.value
     AND NOT EXISTS(SELECT 1 FROM community_awards a WHERE a.member_id=v.member_id AND a.badge=d.key))
   LIMIT ?`).bind(name,...clock,CANDIDATES_PER_METRIC).all<{member_id:string}>();
- console.info({event:'badge_reconcile',metric:name,primary:meta.served_by_primary,rows:meta.rows_read,
-  ms:meta.duration,candidates:results.length,capped:results.length===CANDIDATES_PER_METRIC});
-
- // A replica can lag an unlink, a dropped counter or a threshold change. Reuse the
- // owner's indexed counter once per candidate in the same primary statement as the grant.
- for(let i=0;i<results.length;i+=GRANT_BATCH){
-  const group=results.slice(i,i+GRANT_BATCH);
-  const counters=group.map(()=>`(?,(${metric.one}))`).join(',');
-  await env.DB.prepare(`WITH scores(member_id,score) AS MATERIALIZED (VALUES ${counters})
-   INSERT OR IGNORE INTO community_awards(member_id,badge,source,created_at)
-   SELECT s.member_id,d.key,'metric-v1',? FROM scores s
-   JOIN members m ON m.id=s.member_id AND m.account_class='normal'
-   JOIN community_badge_definitions d ON d.metric=? AND d.threshold<=s.score
-   WHERE NOT EXISTS(SELECT 1 FROM legacy_account_fence f WHERE f.member_id=s.member_id)`)
-   .bind(...group.flatMap(r=>[r.member_id,...clock,r.member_id]),now,name).run();
+ // Count only direct inserts confirmed by D1, excluding trigger side effects.
+ // A single candidate can earn several tiers. No identifiers leave the query.
+ let issued=0,complete=false;
+ try{
+  // A replica can lag an unlink, a dropped counter or a threshold change. Reuse the
+  // owner's indexed counter once per candidate in the same primary statement as the grant.
+  for(let i=0;i<results.length;i+=GRANT_BATCH){
+   const group=results.slice(i,i+GRANT_BATCH);
+   const counters=group.map(()=>`(?,(${metric.one}))`).join(',');
+   const grants=await env.DB.prepare(`WITH scores(member_id,score) AS MATERIALIZED (VALUES ${counters})
+    INSERT OR IGNORE INTO community_awards(member_id,badge,source,created_at)
+    SELECT s.member_id,d.key,'metric-v1',? FROM scores s
+    JOIN members m ON m.id=s.member_id AND m.account_class='normal'
+    JOIN community_badge_definitions d ON d.metric=? AND d.threshold<=s.score
+    WHERE NOT EXISTS(SELECT 1 FROM legacy_account_fence f WHERE f.member_id=s.member_id)
+    RETURNING 1 AS granted`)
+    .bind(...group.flatMap(r=>[r.member_id,...clock,r.member_id]),now,name).all();
+   issued+=grants.results.length;
+  }
+  complete=true;
+ }finally{
+  console.info({event:'badge_reconcile',metric:name,primary:meta.served_by_primary,rows:meta.rows_read,
+   ms:meta.duration,candidates:results.length,capped:results.length===CANDIDATES_PER_METRIC,
+   issued,outcome:complete?'ok':'error'});
  }
 }
 // XP is covered by the Discord insert/link triggers. The other seven are

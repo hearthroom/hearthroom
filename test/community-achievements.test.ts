@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:test';
-import { beforeEach, afterEach, expect, it } from 'vitest';
+import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { resetDb, makeMember, restoreUpstream } from './helpers';
 import { badgeCollection, setFeaturedBadges, FOUNDER_CUTOFF, VETERAN_END, METRICS, OWNED_LISTED } from '../src/community/badges';
 import { communityMaintenance } from '../src/community/service';
@@ -176,7 +176,8 @@ it('preserves hourly local awards and reconciles missing verified stats once dai
 
 it('uses replica candidates but rechecks a lost milestone on the primary before granting',async()=>{
  await explored(member,10);
- let reads=0;
+ const log=vi.spyOn(console,'info').mockImplementation(()=>{});
+ let reads=0,primaryCount=0;
  const db=new Proxy(env.DB,{get(target,key){
   if(key==='withSession')return (constraint:string)=>{
    expect(constraint).toBe('first-unconstrained');
@@ -184,15 +185,26 @@ it('uses replica candidates but rechecks a lost milestone on the primary before 
    return {prepare(sql:string){return {bind(...args:unknown[]){return {async all(){
     reads++;
     const result=await session.prepare(sql).bind(...args).all();
-    if(args.includes('explored_roles'))await explored(member,3);
+    if(args.includes('explored_roles'))await explored(member,primaryCount);
     return result;
    }}}}}};
   };
   const value=Reflect.get(target,key);return typeof value==='function'?value.bind(target):value;
  }});
- await communityMaintenance({...env,DB:db},Date.UTC(2026,11,15,20,17));
- expect(reads).toBeGreaterThan(1);
- expect((await env.DB.prepare("SELECT badge FROM community_awards WHERE member_id=? AND source='metric-v1'").bind(member).all()).results).toEqual([{badge:'player_explorer_3'}]);
+ try{
+  await communityMaintenance({...env,DB:db},Date.UTC(2026,11,15,20,17));
+  expect(reads).toBeGreaterThan(1);
+  expect((await env.DB.prepare("SELECT badge FROM community_awards WHERE member_id=? AND source='metric-v1'").bind(member).all()).results).toEqual([]);
+  expect(log).toHaveBeenCalledWith(expect.objectContaining({event:'badge_reconcile',metric:'explored_roles',candidates:1,issued:0,outcome:'ok'}));
+  await explored(member,10);
+  primaryCount=3;
+  await communityMaintenance({...env,DB:db},Date.UTC(2026,11,16,20,17));
+  expect((await env.DB.prepare("SELECT badge FROM community_awards WHERE member_id=? AND source='metric-v1'").bind(member).all()).results).toEqual([{badge:'player_explorer_3'}]);
+  expect(log).toHaveBeenCalledWith(expect.objectContaining({event:'badge_reconcile',metric:'explored_roles',candidates:1,issued:1,outcome:'ok'}));
+  await explored(author,10);
+  await communityMaintenance(env,Date.UTC(2026,11,17,20,17));
+  expect(log).toHaveBeenCalledWith(expect.objectContaining({event:'badge_reconcile',metric:'explored_roles',candidates:1,issued:2,outcome:'ok'}));
+ }finally{log.mockRestore()}
 });
 
 it('drains a capped daily backlog in small primary writes and skips existing awards',async()=>{
@@ -220,4 +232,21 @@ it('retains a local award when a fan unlinks before the next daily reconciliatio
  await env.DB.prepare('DELETE FROM member_follows').run();
  await communityMaintenance(env, Date.UTC(2026,11,31,20,17));
  expect(await env.DB.prepare("SELECT COUNT(*) n FROM community_awards WHERE member_id=? AND badge='creator_followers_10'").bind(author).first('n')).toBe(1);
+});
+
+it('reports only committed grants when a later group fails and retries the missing award',async()=>{
+ for(let i=0;i<9;i++)await explored(await makeMember(200+i),3);
+ await env.DB.prepare(`CREATE TRIGGER reject_second_group BEFORE INSERT ON community_awards
+  WHEN NEW.badge='player_explorer_3' AND (SELECT COUNT(*) FROM community_awards WHERE badge=NEW.badge)>=8
+  BEGIN SELECT RAISE(ABORT,'stop_second_group'); END`).run();
+ const log=vi.spyOn(console,'info').mockImplementation(()=>{});
+ try{
+  await expect(communityMaintenance(env,Date.UTC(2026,11,15,20,17))).rejects.toThrow('stop_second_group');
+  expect(log).toHaveBeenCalledWith(expect.objectContaining({event:'badge_reconcile',metric:'explored_roles',candidates:9,issued:8,outcome:'error'}));
+ }finally{
+  log.mockRestore();
+  await env.DB.prepare('DROP TRIGGER reject_second_group').run();
+ }
+ await communityMaintenance(env,Date.UTC(2026,11,16,20,17));
+ expect(await env.DB.prepare("SELECT COUNT(*) n FROM community_awards WHERE badge='player_explorer_3'").first('n')).toBe(9);
 });
