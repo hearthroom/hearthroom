@@ -1,11 +1,14 @@
 import type { GameRoleProjection } from "./game-contract";
 import { auditStmtIfChanged } from "./audit";
-import { CLAIM_TTL_MS, flipReviewAgeAllowed, NOT_WITHDRAWING } from "./review";
+import { cardsByIds } from "./cards";
+import { effectiveCover, type CoverFlags } from "./cover-sensitive";
+import { CLAIM_TTL_MS, claimIsLive, flipReviewAgeAllowed, NOT_WITHDRAWING } from "./review";
 import { NOT_DROPPED } from "./review-drop";
 import { canSeeManualReview } from "./review-manual";
 import type { ProviderId } from "./providers";
 import { NOT_REVIEWER_DELETED } from "./reviewer-card-visibility";
-import { HttpError } from "./types";
+import { HttpError, pickLocale, type Env, type Localized } from "./types";
+import { filterPublicRows } from "./work-read";
 
 export function gameSubmissionStatements(
   db: D1Database, input: { cardId: string; versionId: string; submissionId: string; projection: GameRoleProjection;
@@ -52,13 +55,68 @@ const actorAllowed = (actor: string) => `(${flipReviewAgeAllowed("s",actor)}
   AND (s.manual_review_id IS NULL OR ${canSeeManualReview("s",actor)}))`;
 const GAME_REVIEW_FIELDS = `CAST(g.card_id AS TEXT) AS cardId,g.version_id AS versionId,
   v.submission_id AS reviewId,g.engine,g.status,g.generation,g.created_at AS createdAt`;
-export async function queueGameReviews(db: D1Database, memberId: string, limit: number) {
-  // Drive this queue from the partial index of pending game reviews.
-  return (await db.prepare(`SELECT ${GAME_REVIEW_FIELDS} FROM card_game_reviews g
-    CROSS JOIN hosting_versions v ON v.version_id=g.version_id
-    CROSS JOIN review_submissions s ON s.id=v.submission_id
-    WHERE g.status='pending' AND ${reviewable()} AND ${CURRENT_OR_PUBLISHED}
-    AND ${actorAllowed("?1")} ORDER BY g.created_at,g.version_id LIMIT ?2`).bind(memberId,limit).all()).results;
+// Keep the list and its actor-specific count on the same pending-review scope.
+const GAME_QUEUE_FROM = `FROM card_game_reviews g
+  CROSS JOIN hosting_versions v ON v.version_id=g.version_id
+  CROSS JOIN review_submissions s ON s.id=v.submission_id
+  CROSS JOIN cards c ON c.id=g.card_id`;
+const gameQueueWhere = () => `WHERE g.status='pending' AND ${reviewable()} AND ${CURRENT_OR_PUBLISHED}
+  AND ${actorAllowed("?1")}`;
+
+export async function countGameReviews(db: D1Database, memberId: string) {
+  return (await db.prepare(`SELECT COUNT(*) AS count ${GAME_QUEUE_FROM} ${gameQueueWhere()}`)
+    .bind(memberId).first<number>("count")) ?? 0;
+}
+
+interface GameQueueRow extends CoverFlags {
+  cardId: string;
+  versionId: string;
+  reviewId: string;
+  engine: string;
+  status: "pending";
+  generation: string;
+  createdAt: number;
+  submission_status: "pending" | "approved";
+  claimed_by: string | null;
+  claimed_at: number | null;
+  names: string;
+  cover: string | null;
+  zone: string;
+  author_tags: string;
+}
+
+export async function publicGameReviewVersions(env: Env, cardIds: string[]) {
+  const candidates = (await cardsByIds(env.DB, cardIds)).filter(card =>
+    card.status === "approved" && card.approved_version_id && !card.board_hidden && !card.public_blocked);
+  const rows = candidates.length
+    ? await filterPublicRows(env, candidates, "list").then(result => result.rows).catch(() => [])
+    : [];
+  return new Map(rows.map(card => [String(card.id), card.approved_version_id]));
+}
+
+export async function queueGameReviews(env: Env, memberId: string, limit: number, lang: string, now: number) {
+  const { results } = await env.DB.prepare(`SELECT ${GAME_REVIEW_FIELDS},
+    s.status AS submission_status,s.claimed_by,s.claimed_at,g.author_tags,
+    COALESCE(json_extract(v.public_role,'$.names'),c.names) AS names,
+    COALESCE(NULLIF(json_extract(v.public_role,'$.backgroundUrl'),''),json_extract(v.public_role,'$.avatarUrl'),c.background_url) AS cover,
+    COALESCE(json_extract(v.public_role,'$.zone'),c.zone) AS zone,
+    cn.cover_author_sensitive,cn.cover_review_sensitive
+    ${GAME_QUEUE_FROM} LEFT JOIN card_numbers cn ON cn.num=c.id
+    ${gameQueueWhere()} ORDER BY g.created_at,g.version_id LIMIT ?2`).bind(memberId, limit).all<GameQueueRow>();
+  const publicVersions = await publicGameReviewVersions(env, results.filter(row => row.submission_status === "approved").map(row => row.cardId));
+  return results.map(row => {
+    const { cardId, versionId, reviewId, engine, status, generation, createdAt, cover, zone } = row;
+    const inReview = row.submission_status === "pending";
+    const liveClaim = inReview && row.claimed_at !== null && row.claimed_at <= now && claimIsLive(row, now);
+    return {
+      cardId, versionId, reviewId, engine, status, generation, createdAt, cover, zone,
+      name: pickLocale(JSON.parse(row.names) as Localized, lang),
+      coverSensitive: effectiveCover(row, cover),
+      gameTags: JSON.parse(row.author_tags) as number[],
+      cardState: inReview ? "inReview" : publicVersions.get(cardId) === versionId ? "public" : "notPublic",
+      claim: liveClaim ? row.claimed_by === memberId ? "mine" : "other" : "none",
+    };
+  });
 }
 
 export async function readGameReviews(db: D1Database, cardId: string, memberId: string, publicVersion: string | null, now: number) {

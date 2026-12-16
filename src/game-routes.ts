@@ -2,7 +2,7 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { auditStmtIfChanged } from "./audit";
 import { CARD_NUMBER, cardsByIds, listed, toDiscoveryCard } from "./cards";
-import { decideGameReview, queueGameReviews, readGameReviews, readOwnGameReview } from "./game-cards";
+import { decideGameReview, publicGameReviewVersions, queueGameReviews, readGameReviews, readOwnGameReview } from "./game-cards";
 import { indexComponent, indexPlatformSource, isPlatformCatalogSource, type IndexInput } from "./game-component-index";
 import { githubCommit, githubSource } from "./game-github";
 import { applyQAIdentity, assertHostingServiceKey, assertServiceKey, providerOf, requestIdentity, requireReviewer, viewerAllowsNsfw } from "./members";
@@ -276,16 +276,16 @@ gameRoutes.get("/v1/me/cards/:roleId/game-review", async c => {
 
 gameRoutes.get("/v1/review/games", async c => {
   const reviewer = await requireReviewer(c);
-  return c.json({ items: await queueGameReviews(c.env.DB, reviewer.id, page(c.req.query("limit"), 24, 100)) }, 200, PRIVATE);
+  const locale = c.req.query("lang") || c.req.header("Accept-Language")?.split(",")[0] || "zh";
+  const items = await queueGameReviews(c.env, reviewer.id, page(c.req.query("limit"), 24, 100), locale, Date.now());
+  return c.json({ items }, 200, PRIVATE);
 });
 
 gameRoutes.get("/v1/review/games/:cardId", async c => {
   const reviewer = await requireReviewer(c);
   const cardId = c.req.param("cardId");
   if (!CARD_NUMBER.test(cardId)) throw new HttpError(404, "card_not_found");
-  const [current] = (await cardsByIds(c.env.DB,[cardId])).filter(card => card.status === "approved");
-  const publicVersion = current ? await filterPublicRows(c.env,[current],"list")
-    .then(result => result.rows[0]?.approved_version_id ?? null).catch(() => null) : null;
+  const publicVersion = (await publicGameReviewVersions(c.env, [cardId])).get(cardId) ?? null;
   return c.json({ items: await readGameReviews(c.env.DB, cardId, reviewer.id, publicVersion, Date.now()) }, 200, PRIVATE);
 });
 
@@ -294,12 +294,16 @@ gameRoutes.post("/v1/review/games/:cardId", async c => {
   const reviewer = await requireReviewer(c);
   const cardId = c.req.param("cardId");
   const input = await c.req.json<Record<string, unknown>>().catch(() => null);
-  const reason = cleanReason(input?.reason);
-  if (!CARD_NUMBER.test(cardId) || !validId(input?.generation) || !validId(input?.versionId) || !validReason(reason) ||
-      (input?.action !== "confirm" && input?.action !== "deny")) throw new HttpError(400, "invalid_arguments");
+  const action = input?.action;
+  const rawReason = input?.reason;
+  const reason = cleanReason(rawReason);
+  if (!CARD_NUMBER.test(cardId) || !validId(input?.generation) || !validId(input?.versionId) ||
+      (action !== "confirm" && action !== "deny") ||
+      (rawReason !== undefined && typeof rawReason !== "string") ||
+      reason.length > 1200 || (action === "deny" && !reason)) throw new HttpError(400, "invalid_arguments");
   try {
     const status = await decideGameReview(c.env.DB, { cardId, versionId: input.versionId, generation: input.generation,
-      decision: input.action === "confirm" ? "confirmed" : "denied", reason, memberId: reviewer.id, now: Date.now() });
+      decision: action === "confirm" ? "confirmed" : "denied", reason, memberId: reviewer.id, now: Date.now() });
     return c.json(status, 200, PRIVATE);
   } catch (error) {
     if (error instanceof HttpError) throw error;
