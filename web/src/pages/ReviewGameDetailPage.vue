@@ -88,7 +88,7 @@ watch([card, locale, gamesReady], () => { if (gamesReady.value) document.title =
 
 <template>
   <section v-if="gamesReady" class="review-game">
-    <RouterLink class="link review-game__back" :to="lp('/review/games')">{{ $t("games.review.queue") }}</RouterLink>
+    <RouterLink class="btn btn--ghost btn--sm review-game__back" :to="lp('/review/games')">← {{ $t("games.review.queue") }}</RouterLink>
 
     <div v-if="loading" class="ghost review-game__ghost" aria-hidden="true" />
     <p v-else-if="failed" class="notice notice--error" role="alert">{{ failed }}</p>
@@ -100,7 +100,7 @@ watch([card, locale, gamesReady], () => { if (gamesReady.value) document.title =
         <div class="review-game__info">
           <h1>{{ card?.name ?? `#${cardId}` }}</h1>
           <p class="muted">{{ $t("games.review.approvedNote") }}</p>
-          <RouterLink class="btn btn--sm" :to="lp(`/cards/${cardId}`)" target="_blank">{{ $t("review.action.play") }}</RouterLink>
+          <RouterLink class="btn btn--sm" :to="lp(`/cards/${cardId}`)" target="_blank" rel="noopener">{{ $t("cardUpdate.notice.viewCard") }}</RouterLink>
         </div>
       </header>
       <div v-if="record.promoImages?.length" class="panel review-game__media">
@@ -115,7 +115,7 @@ watch([card, locale, gamesReady], () => { if (gamesReady.value) document.title =
 
 <style scoped>
 .review-game { display: grid; gap: var(--s-4); max-width: 760px; }
-.review-game__back { justify-self: start; font-size: 14px; }
+.review-game__back { justify-self: start; }
 .review-game__ghost { height: 240px; border-radius: var(--r-lg); }
 .review-game__card { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: var(--s-4); padding: var(--s-4); align-items: start; }
 .review-game__art { width: 72px; aspect-ratio: 3 / 4; border-radius: var(--r-sm); overflow: hidden; background: var(--surface-2); }
