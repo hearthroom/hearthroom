@@ -265,7 +265,6 @@ const platformPanel = computed(() => srcSel.value === "official" || srcSel.value
       <p v-if="loading" class="sr-only" role="status">{{ $t("games.comp.listLoading") }}</p>
       <div v-else-if="error" class="notice notice--error stack" role="alert">
         <p class="stack__title">{{ $t("games.comp.error.title") }}</p>
-        <p class="stack__body">{{ $t("games.comp.error.body") }}</p>
         <button type="button" class="btn" @click="load">{{ $t("home.retry") }}</button>
       </div>
       <div v-else-if="singleFailure" class="notice notice--error stack" role="alert">
