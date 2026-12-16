@@ -301,7 +301,11 @@ http.createServer(async (req, res) => {
       return send(res, 200, { ...c, sourceName: known.name, commit: "f00dbabe", added, readme: `## ${c.title}\n\n${c.summary}\n\n![示意](${README_IMG})`,
         manifest: { ...manifest({ ...c, authors: [owner], titleEn: c.title }), id: c.id, version: c.version } });
     }
-    if (list) { if (!added) return send(res, 403, { error: "source_not_added" }); return send(res, 200, { items: comps }); }
+    if (list) {
+      if (!added) return send(res, 403, { error: "source_not_added" });
+      const kind = url.searchParams.get("kind"), engine = url.searchParams.get("engine");
+      return send(res, 200, { items: comps.filter((c) => (!kind || c.kind === kind) && (!engine || c.engine === engine)) });
+    }
     return send(res, 200, { owner, repo, name: known.name, title: known.title, contact: known.contact, commit: "f00dbabe", added, readme: known.readme, components: comps });
   }
 
