@@ -105,7 +105,7 @@ describe("game confirmation for an approved public card", () => {
     expect(root.querySelector("[data-game-review-confirm]")).toBeNull();
   });
 
-  it("locks the decision and offers a reload when the author sent a newer version", async () => {
+  it("locks the decision and offers a reload when the card changed under it", async () => {
     api.fetchGameReview.mockResolvedValue([record]);
     api.decideGameReview.mockRejectedValue(new ApiError(409, "x", "game_review_generation_changed"));
     const root = await mount(ReviewGameDetailPage, "/review/games/100001", "/review/games/:cardId");
@@ -113,6 +113,21 @@ describe("game confirmation for an approved public card", () => {
     await flush();
     expect(root.textContent).toContain("重新整理");
     expect((root.querySelector("[data-game-review-confirm]") as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("says the decision was not sent after a network failure and lets the reviewer send it again", async () => {
+    api.fetchGameReview.mockResolvedValue([record]);
+    api.decideGameReview.mockRejectedValueOnce(new TypeError("Failed to fetch")).mockResolvedValueOnce({ status: "confirmed", generation: "g2" });
+    const root = await mount(ReviewGameDetailPage, "/review/games/100001", "/review/games/:cardId");
+    (root.querySelector("[data-game-review-confirm]") as HTMLButtonElement).click();
+    await flush();
+    expect(root.querySelector("[data-game-review] [role=\"alert\"]")?.textContent).toBe("這次沒有送出，請再試一次。");
+    const confirm = root.querySelector("[data-game-review-confirm]") as HTMLButtonElement;
+    expect(confirm.disabled).toBe(false);
+    confirm.click();
+    await flush();
+    expect(api.decideGameReview).toHaveBeenCalledTimes(2);
+    expect(root.querySelector("[data-game-review-confirm]")).toBeNull();
   });
 
   it("shows not found when no readable version has play steps", async () => {
