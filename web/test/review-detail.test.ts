@@ -1308,6 +1308,47 @@ it('lets the claiming reviewer confirm the game separately from the card decisio
  expect(api.stampReview).not.toHaveBeenCalled();
 });
 
+it('keeps the game decision locked while it is sending and lets the reviewer retry after a network failure',async()=>{
+ app.unmount();
+ api.fetchReviewDetail.mockReset().mockResolvedValue(pendingDetail());
+ api.fetchGameReview.mockResolvedValue([{cardId:'100001',versionId:'v2',reviewId:'s1',engine:'none',status:'pending',generation:'gg1',createdAt:1,howToPlay:'按開始',gameTags:[]}]);
+ let fail!:(e:unknown)=>void;
+ api.decideGameReview.mockReset().mockImplementationOnce(()=>new Promise((_,rej)=>{fail=rej;})).mockResolvedValueOnce({status:'confirmed',generation:'gg2'});
+ const router=createRouter({history:createMemoryHistory(),routes:[{path:'/review/:id',component:Page}]});await router.push('/review/s1');app=createApp(Page).use(createPinia()).use(router).use(i18n);app.mount(el);
+ await vi.waitFor(()=>expect(el.querySelector('[data-game-review-confirm]')).not.toBeNull());
+ const confirm=()=>el.querySelector<HTMLButtonElement>('[data-game-review-confirm]')!;
+ confirm().click();
+ await vi.waitFor(()=>expect(confirm().disabled).toBe(true));
+ expect(confirm().getAttribute('aria-busy')).toBe('true');
+ confirm().click();
+ expect(api.decideGameReview).toHaveBeenCalledTimes(1);
+ fail(new TypeError('Failed to fetch'));
+ await vi.waitFor(()=>expect(el.querySelector('[data-game-review] [role="alert"]')?.textContent).toBe('這次沒有送出，請再試一次。'));
+ expect(confirm().disabled).toBe(false);
+ confirm().click();
+ await vi.waitFor(()=>expect(el.querySelector('[data-game-review-done]')).not.toBeNull());
+ expect(el.querySelector('[data-game-review] [role="alert"]')).toBeNull();
+ expect(api.decideGameReview).toHaveBeenLastCalledWith('100001',{action:'confirm',versionId:'v2',generation:'gg1',reason:''},'local-reviewer');
+});
+
+it('does not carry one submission\'s game decision over to the next one',async()=>{
+ app.unmount();
+ const next={...pendingDetail(),submission:{...pendingDetail().submission,id:'s2'},card:{id:'100002',roleId:'r2',tags:['冒險']}};
+ api.fetchReviewDetail.mockReset().mockImplementation(async(id:string)=>id==='s2'?next:pendingDetail());
+ api.fetchGameReview.mockReset().mockImplementation(async(cardId:string)=>cardId==='100001'
+  ?[{cardId:'100001',versionId:'v2',reviewId:'s1',engine:'none',status:'pending',generation:'gg1',createdAt:1,howToPlay:'第一張',gameTags:[]}]:[]);
+ api.decideGameReview.mockReset().mockResolvedValue({status:'confirmed',generation:'gg2'});
+ const router=createRouter({history:createMemoryHistory(),routes:[{path:'/review/:id',component:Page}]});await router.push('/review/s1');app=createApp(Page).use(createPinia()).use(router).use(i18n);app.mount(el);
+ await vi.waitFor(()=>expect(el.querySelector('[data-game-review-confirm]')).not.toBeNull());
+ el.querySelector<HTMLButtonElement>('[data-game-review-confirm]')!.click();
+ await vi.waitFor(()=>expect(el.querySelector('[data-game-review-done]')).not.toBeNull());
+ await router.push('/review/s2');
+ await vi.waitFor(()=>expect(api.fetchGameReview).toHaveBeenCalledWith('100002',expect.anything()));
+ await nextTick();
+ expect(el.querySelector('[data-game-review]')).toBeNull();
+ expect(el.textContent).not.toContain('第一張');
+});
+
 it('shows no game confirmation for another reviewer\'s submission or a card that is not a game',async()=>{
  app.unmount();
  api.fetchReviewDetail.mockReset().mockResolvedValue(pendingDetail());
