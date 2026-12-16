@@ -8,11 +8,10 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { upsertCard } from "../src/cards";
 import { GAME_API, carriesGameFields, featureOn, scrubGameFields } from "../src/feature-gates";
 import worker from "../src/index";
-import { bearer, gamesGate, makeMember, makeReviewer, resetDb, restoreUpstream, role, whoAmI } from "./helpers";
+import { bearer, gamesGate, makeMember, resetDb, restoreUpstream, role, whoAmI } from "./helpers";
 
 const MEMBER = 5101;
 const OUTSIDER = 5102;
-const REVIEWER = 5103;
 let host = 0;
 
 async function call(path: string, user?: number, method = "GET") {
@@ -139,14 +138,6 @@ describe("cards and boards", () => {
       const detail = async (id: string) => Object.keys((await call(`/v1/cards/${id}?view=0`, user)).json).sort();
       expect(await detail(gameId!)).toEqual(await detail(plainId!));
     }
-  });
-});
-
-describe("review stays outside the group", () => {
-  it("lets reviewers who are not members open the game review queue", async () => {
-    await makeReviewer(REVIEWER);
-    const got = await call("/v1/review/games", REVIEWER);
-    expect(got.status).not.toBe(404);
   });
 });
 

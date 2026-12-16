@@ -27,7 +27,7 @@ it("retains every schema-valid component declaration from the authenticated seal
   expect(projectRole({ isGame: true, engine: "phaser", components }).gameProjection).toBeUndefined();
 });
 
-it.each(["sandbox", "classic"] as const)("runs independent game review for a %s card", async pageMode => {
+it.each(["sandbox", "classic"] as const)("reviews a %s game submission as part of the card review", async pageMode => {
   await resetDb();
   legacyPolicyFixture();
   identities({ author: 4701, reviewer: 4702, agent: 4703, observer: 4704, player: 4705 });
@@ -63,11 +63,18 @@ it.each(["sandbox", "classic"] as const)("runs independent game review for a %s 
     return response;
   };
   const gameMarker = () => env.DB.prepare("SELECT is_game,game_engine FROM cards WHERE source_role_id='game-review'").first();
-  const pending = async (who = "reviewer", query = "lang=en") => (await (await call("/v1/review/games?" + query, who))
-    .json<{items:{cardId:string;versionId:string;generation:string;reviewId:string;howToPlay?:string}[]}>()).items;
-  const verdict = (row: {cardId:string;versionId:string;generation:string}, action: string, who = "reviewer", reason: string | null = "fixture trial") =>
-    call("/v1/review/games/" + row.cardId, who, { action, versionId: row.versionId, generation: row.generation,
-      ...(reason === null ? {} : { reason }) });
+  const queueGame = async (reviewId: string, who = "reviewer") => {
+    const response = await call("/v1/review/queue?lang=en", who);
+    expect(response.status, await response.clone().text()).toBe(200);
+    const { items } = await response.json<{ items: { id: string; game: unknown }[] }>();
+    return items.find(item => item.id === reviewId)?.game;
+  };
+  const detailGame = async (reviewId: string, who = "reviewer") => {
+    const response = await call(`/v1/review/${reviewId}/detail`, who);
+    expect(response.status, await response.clone().text()).toBe(200);
+    const { detail } = await response.json<{ detail: { game?: unknown; promoImages?: string[]; gameHowToPlay?: string } }>();
+    return detail;
+  };
 
   const claim = async (reviewId: string) => {
     const response = await call(`/v1/review/${reviewId}/claim`, "reviewer", {});
@@ -81,8 +88,9 @@ it.each(["sandbox", "classic"] as const)("runs independent game review for a %s 
     expect(response.headers.get("Cache-Control")).toBe("private, no-store");
     expect(await response.json()).toEqual({ status, versionId, reason });
   };
-  const ordinaryApprove = async (reviewId: string, generation: string) => {
-    const response = await call(`/v1/review/${reviewId}/stamp`, "reviewer", { verdict: "approve", note: "", generation });
+  const stamp = (reviewId: string, payload: Record<string, unknown>) => call(`/v1/review/${reviewId}/stamp`, "reviewer", payload);
+  const ordinaryApprove = async (reviewId: string, generation: string, extra: Record<string, unknown> = {}) => {
+    const response = await stamp(reviewId, { verdict: "approve", note: "", generation, ...extra });
     expect(response.status,await response.clone().text()).toBe(200);
   };
   const originalDraft = await (await submit()).json<{versionId: string}>();
@@ -96,7 +104,6 @@ it.each(["sandbox", "classic"] as const)("runs independent game review for a %s 
   eligible = false;
   const withdrawn = await (await submit()).json<{versionId: string}>();
   await expectAuthorState("none", null);
-  expect(await pending("observer")).toEqual([]);
   expect(await env.DB.prepare("SELECT promo_images FROM card_game_reviews WHERE version_id=?")
     .bind(withdrawn.versionId).first()).toBeNull();
   expect((await call("/v1/cards/game-review/edit", "author", {})).status).toBe(200);
@@ -118,128 +125,107 @@ it.each(["sandbox", "classic"] as const)("runs independent game review for a %s 
     expect((await readOwnGameReview()).status).toBe(404);
     await gamesGate("group", 4701, 4703, 4705);
   }
-  expect((await verdict(initial, "confirm", "agent")).status).toBe(403);
-  expect((await call("/v1/review/games", "agent")).status).toBe(403);
-  expect((await call("/v1/review/queue", "author")).status).toBe(403);
-  if (adult) {
-    expect(await pending()).toEqual([]);
-    expect(await (await call("/v1/review/queue?refreshCounts=1", "reviewer")).json()).toMatchObject({ counts: { games: 0 } });
-    expect(await (await call("/v1/review/queue", "observer")).json()).toMatchObject({ counts: { games: 1 } });
-    expect(await (await call("/v1/review/games/"+initial.cardId,"reviewer")).json()).toEqual({items:[]});
-    expect((await verdict(initial, "confirm")).status).toBe(403);
-    await makeAdultReviewer(4702);
-  }
-  await env.DB.prepare("UPDATE card_numbers SET cover_author_sensitive=1 WHERE num=?").bind(initial.cardId).run();
-  expect((await pending())[0]).toMatchObject({
-    versionId: initial.versionId, name: "Fixture game review", cover: "https://assets.arkolink.com/bg.png",
-    coverSensitive: true, zone: "zh", gameTags, cardState: "inReview", claim: "none",
-  });
-  await env.DB.prepare("UPDATE card_numbers SET cover_author_sensitive=0 WHERE num=?").bind(initial.cardId).run();
-  expect(await (await call("/v1/review/queue?refreshCounts=1", "reviewer")).json()).toMatchObject({ counts: { games: 1 } });
-  expect(await pending("reviewer", "limit=0")).toEqual([]);
-  expect((await pending())[0]?.howToPlay).toBeUndefined();
-  expect((await verdict(initial, "confirm")).status).toBe(409);
+  // The separate game queue is gone. A game submission is a mark on the card submission.
+  expect((await call("/v1/review/games", "reviewer")).status).toBe(404);
+  expect((await call("/v1/review/games/" + initial.cardId, "reviewer")).status).toBe(404);
+  expect((await call("/v1/review/games/" + initial.cardId, "reviewer", { action: "confirm" })).status).toBe(404);
+  if (adult) await makeAdultReviewer(4702);
+  const queue = await (await call("/v1/review/queue?refreshCounts=1", "reviewer")).json<{ counts: Record<string, unknown> }>();
+  expect(queue.counts).not.toHaveProperty("games");
+  expect(await queueGame(initial.reviewId)).toEqual({ tags: gameTags });
+  // A dropped game submission keeps its mark so whoever restores it knows what it is.
+  expect((await call(`/v1/review/${initial.reviewId}/drop`, "reviewer", {})).status).toBe(200);
+  const dropped = await (await call("/v1/review/dropped", "reviewer")).json<{ items: { id: string; game: boolean }[] }>();
+  expect(dropped.items).toEqual([expect.objectContaining({ id: initial.reviewId, game: true })]);
+  expect((await call(`/v1/review/${initial.reviewId}/restore`, "reviewer", {})).status).toBe(200);
   const firstClaim = await claim(initial.reviewId);
   await env.DB.prepare("UPDATE card_game_reviews SET how_to_play=? WHERE version_id=?").bind(legacySteps, initial.versionId).run();
-  expect((await pending())[0]).toMatchObject({ claim: "mine" });
-  expect((await pending("observer"))[0]).toMatchObject({ claim: "other" });
-  const unclaimed = await (await call("/v1/review/games/"+initial.cardId, "observer")).json<{items:unknown[]}>();
-  expect(unclaimed.items[0]).toMatchObject({ readable: false, reviewId: initial.reviewId });
-  expect(unclaimed.items[0]).not.toHaveProperty("gameTags");
-  expect(unclaimed.items[0]).not.toHaveProperty("howToPlay");
-  const claimed = await (await call("/v1/review/games/"+initial.cardId, "reviewer")).json<{items: unknown[]}>();
-  expect(claimed.items[0]).toMatchObject({ readable: true, reviewId: initial.reviewId, promoImages, gameTags });
-  expect(claimed.items[0]).not.toHaveProperty("howToPlay");
-  const ordinaryDetail = await call(`/v1/review/${initial.reviewId}/detail`, "reviewer");
-  expect(ordinaryDetail.status).toBe(200);
-  expect((await ordinaryDetail.json<{ detail: unknown }>()).detail).not.toHaveProperty("gameHowToPlay");
+  const firstDetail = await detailGame(initial.reviewId);
+  expect(firstDetail.game).toEqual({ status: "pending", tags: gameTags });
+  expect(firstDetail.promoImages).toEqual(promoImages);
+  expect(firstDetail).not.toHaveProperty("gameHowToPlay");
   expect(await gameMarker()).toEqual({ is_game: 0, game_engine: null });
-  expect((await verdict(initial!, "confirm", "reviewer", adult ? "   " : null)).status).toBe(200);
+
+  // Skipping the game needs an approval and a reason the author can read.
+  expect((await stamp(initial.reviewId, { verdict: "reject", reasons: ["other"], note: "No.", generation: firstClaim, gameSkipReason: "Not a game." })).status).toBe(400);
+  expect((await stamp(initial.reviewId, { verdict: "approve", note: "", generation: firstClaim, gameSkipReason: "   " })).status).toBe(400);
+  expect((await stamp(initial.reviewId, { verdict: "approve", note: "", generation: firstClaim, gameSkipReason: 7 })).status).toBe(400);
+  expect(await env.DB.prepare("SELECT status FROM review_submissions WHERE id=?").bind(initial.reviewId).first("status")).toBe("pending");
+
+  // One approval publishes the card and lists it as a game.
+  await ordinaryApprove(initial.reviewId, firstClaim);
+  expect(await gameMarker()).toEqual({ is_game: 1, game_engine: engine });
   await expectAuthorState("confirmed", initial.versionId);
-  expect(await gameMarker()).toEqual({ is_game: 0, game_engine: null });
-  await ordinaryApprove(initial!.reviewId,firstClaim);
-  expect(await gameMarker()).toEqual({ is_game: 1, game_engine: engine });
-  await submit(operation);
-  expect(await pending()).toEqual([]);
-  expect(await gameMarker()).toEqual({ is_game: 1, game_engine: engine });
   expect(await env.DB.prepare("SELECT public_role FROM hosting_versions WHERE version_id=?")
-    .bind(initial!.versionId).first<string>("public_role")).not.toContain(legacySteps);
+    .bind(initial.versionId).first<string>("public_role")).not.toContain(legacySteps);
+  await submit(operation);
+  expect(await gameMarker()).toEqual({ is_game: 1, game_engine: engine });
 
+  // An update can pass as a card while the reviewer leaves it out of Games.
   expect((await call("/v1/cards/game-review/edit", "author", {})).status).toBe(200);
   await submit();
-  const [update] = await pending();
-  expect(update?.versionId).not.toBe(initial?.versionId);
-  await expectAuthorState("pending", update!.versionId);
-  expect((await verdict(initial!, "confirm")).status).toBe(409);
-  expect(await gameMarker()).toEqual({ is_game: 1, game_engine: engine });
-  const secondClaim = await claim(update!.reviewId);
-  expect((await verdict(update!, "deny", "reviewer", null)).status).toBe(400);
-  expect((await verdict(update!, "deny", "reviewer", "   ")).status).toBe(400);
-  const refused = await verdict(update!, "deny");
-  expect(refused.status).toBe(200);
-  await expectAuthorState("denied", update!.versionId, "fixture trial");
-  expect(await gameMarker()).toEqual({ is_game: 1, game_engine: engine });
-  if (adult) {
-    await ordinaryApprove(update!.reviewId, secondClaim);
-    expect(await gameMarker()).toEqual({ is_game: 0, game_engine: null });
-  } else {
-    const rejected = await call(`/v1/review/${update!.reviewId}/stamp`, "reviewer", {
-      verdict: "reject", reasons: ["other"], note: "Ordinary card rejection.", generation: secondClaim,
-    });
-    expect(rejected.status, await rejected.clone().text()).toBe(200);
-    expect(await rejected.json()).toMatchObject({ status: "rejected" });
-    await expectAuthorState("denied", update!.versionId, "fixture trial");
-    expect(await gameMarker()).toEqual({ is_game: 1, game_engine: engine });
-  }
+  const update = (await env.DB.prepare(`SELECT g.version_id AS versionId,v.submission_id AS reviewId FROM card_game_reviews g
+    JOIN hosting_versions v ON v.version_id=g.version_id ORDER BY v.created_at DESC,v.rowid DESC LIMIT 1`)
+    .first<{versionId:string;reviewId:string}>())!;
+  await expectAuthorState("pending", update.versionId);
+  expect(await queueGame(update.reviewId)).toEqual({ tags: gameTags });
+  const secondClaim = await claim(update.reviewId);
+  await ordinaryApprove(update.reviewId, secondClaim, { gameSkipReason: "  Plays as a chat story.  " });
+  await expectAuthorState("denied", update.versionId, "Plays as a chat story.");
+  expect(await gameMarker()).toEqual({ is_game: 0, game_engine: null });
+  expect(await env.DB.prepare("SELECT status FROM review_submissions WHERE id=?").bind(update.reviewId).first("status")).toBe("approved");
 
+  // A rejected card ends its pending game submission without a game verdict.
   expect((await call("/v1/cards/game-review/edit", "author", {})).status).toBe(200);
   await submit();
-  const [latest] = await pending();
-  const thirdClaim = await claim(latest!.reviewId);
-  await ordinaryApprove(latest!.reviewId,thirdClaim);
-  expect(await pending()).toEqual(expect.arrayContaining([
-    expect.objectContaining({ versionId: latest!.versionId, cardState: "public", claim: "none" }),
-  ]));
-  if (!adult) {
-    await env.DB.prepare("UPDATE cards SET board_hidden=1 WHERE id=?").bind(latest!.cardId).run();
-    expect(await pending()).toEqual(expect.arrayContaining([
-      expect.objectContaining({ versionId: latest!.versionId, cardState: "notPublic" }),
-    ]));
-    const hidden = await call("/v1/review/games/" + latest!.cardId, "observer");
-    const { items } = await hidden.json<{items: unknown[]}>();
-    expect(items[0]).toMatchObject({ versionId: latest!.versionId, readable: false });
-    expect(items[0]).not.toHaveProperty("howToPlay");
-    expect(items[0]).not.toHaveProperty("promoImages");
-    await env.DB.prepare("UPDATE cards SET board_hidden=0 WHERE id=?").bind(latest!.cardId).run();
-    await env.DB.prepare("UPDATE cards SET approved_version_id=? WHERE id=?").bind(initial.versionId, latest!.cardId).run();
-    expect(await pending()).toEqual(expect.arrayContaining([
-      expect.objectContaining({ versionId: latest!.versionId, cardState: "notPublic" }),
-    ]));
-    await env.DB.prepare("UPDATE cards SET approved_version_id=? WHERE id=?").bind(latest!.versionId, latest!.cardId).run();
-  }
-  expect((await call(`/v1/review/${latest!.reviewId}/detail`, "observer")).status).toBe(410);
-  const approvedReview = await call("/v1/review/games/" + latest!.cardId, "observer");
-  expect(approvedReview.status).toBe(200);
-  expect((await call("/v1/review/games/" + latest!.cardId, "author")).status).toBe(403);
-  const approvedItems = (await approvedReview.json<{items:unknown[]}>()).items;
-  expect(approvedItems[0]).toMatchObject({ versionId: latest!.versionId, status: "pending", readable: true, promoImages, gameTags });
-  expect(approvedItems[0]).not.toHaveProperty("howToPlay");
-  expect((await verdict(latest!, "confirm", "observer")).status).toBe(200);
-  expect(await (await call("/v1/review/queue?refreshCounts=1", "reviewer")).json()).toMatchObject({ counts: { games: 0 } });
+  const rejected = (await env.DB.prepare(`SELECT g.version_id AS versionId,v.submission_id AS reviewId FROM card_game_reviews g
+    JOIN hosting_versions v ON v.version_id=g.version_id ORDER BY v.created_at DESC,v.rowid DESC LIMIT 1`)
+    .first<{versionId:string;reviewId:string}>())!;
+  const thirdClaim = await claim(rejected.reviewId);
+  const refused = await stamp(rejected.reviewId, { verdict: "reject", reasons: ["other"], note: "Ordinary card rejection.", generation: thirdClaim });
+  expect(refused.status, await refused.clone().text()).toBe(200);
+  await expectAuthorState("none", null);
+  expect(await gameMarker()).toEqual({ is_game: 0, game_engine: null });
+
+  // An ordinary card has no game to leave out.
+  eligible = false;
+  expect((await call("/v1/cards/game-review/edit", "author", {})).status).toBe(200);
+  await submit();
+  const plain = (await env.DB.prepare(`SELECT id FROM review_submissions ORDER BY submitted_at DESC,rowid DESC LIMIT 1`).first<string>("id"))!;
+  expect(await queueGame(plain)).toBeNull();
+  const plainClaim = await claim(plain);
+  expect((await detailGame(plain)).game).toBeUndefined();
+  const skipWithoutGame = await stamp(plain, { verdict: "approve", note: "", generation: plainClaim, gameSkipReason: "Not a game." });
+  expect(skipWithoutGame.status, await skipWithoutGame.clone().text()).toBe(409);
+  expect(await skipWithoutGame.json()).toMatchObject({ error: "game_submission_changed" });
+  expect((await stamp(plain, { verdict: "reject", reasons: ["other"], note: "Ordinary card rejection.", generation: plainClaim })).status).toBe(200);
+  eligible = true;
+
+  // The approval itself lists the game, whichever path writes it.
+  expect((await call("/v1/cards/game-review/edit", "author", {})).status).toBe(200);
+  await submit();
+  const latest = (await env.DB.prepare(`SELECT CAST(g.card_id AS TEXT) AS cardId,g.version_id AS versionId,v.submission_id AS reviewId
+    FROM card_game_reviews g JOIN hosting_versions v ON v.version_id=g.version_id ORDER BY v.created_at DESC,v.rowid DESC LIMIT 1`)
+    .first<{cardId:string;versionId:string;reviewId:string}>())!;
+  const fourthClaim = await claim(latest.reviewId);
+  await ordinaryApprove(latest.reviewId, fourthClaim);
+  await expectAuthorState("confirmed", latest.versionId);
   expect(await gameMarker()).toEqual({ is_game: 1, game_engine: engine });
+  const decided = await detailGame(latest.reviewId);
+  expect(decided.game).toEqual({ status: "confirmed", tags: gameTags });
   if (!adult) {
     const gameBoard = await call("/v1/cards?game=1&zone=all", "author");
     expect(gameBoard.status).toBe(200);
     expect((await gameBoard.json<{items:unknown[]}>()).items)
-      .toEqual(expect.arrayContaining([expect.objectContaining({ id: latest!.cardId, isGame: true })]));
-    const cardPage = await call(`/v1/cards/${latest!.cardId}?view=0`, "player");
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id: latest.cardId, isGame: true })]));
+    const cardPage = await call(`/v1/cards/${latest.cardId}?view=0`, "player");
     expect(cardPage.status).toBe(200);
     expect(await cardPage.json()).toMatchObject({
       isGame: true, promoImages,
       gameTagVotes: expect.arrayContaining(gameTags.map(id => expect.objectContaining({ id, author: true }))),
     });
     upstream.fetchArchiveCount = async () => 1;
-    const vote = await SELF.fetch(`https://c.test/v1/cards/${latest!.cardId}/game-tags/19`, {
+    const vote = await SELF.fetch(`https://c.test/v1/cards/${latest.cardId}/game-tags/19`, {
       method: "PUT", headers: bearer("player"),
     });
     expect(vote.status).toBe(200);
@@ -253,14 +239,14 @@ it.each(["sandbox", "classic"] as const)("runs independent game review for a %s 
   await syncBatch(env);
   expect(await gameMarker()).toEqual({ is_game: 0, game_engine: null });
   await expectAuthorState("none", null);
-  expect((await verdict(latest!, "confirm")).status).toBe(409);
-  expect(await env.DB.prepare("SELECT COUNT(*) AS c FROM audit_log WHERE subject_kind='game_review'").first("c")).toBe(3);
+  // Only the reviewer's skip writes a game decision record.
+  expect(await env.DB.prepare("SELECT COUNT(*) AS c FROM audit_log WHERE subject_kind='game_review'").first("c")).toBe(1);
   if (!adult) {
     const removal = crypto.randomUUID();
     await env.DB.prepare(`INSERT INTO reviewer_card_deletions
       (removal_id,card_id,provider,source_role_id,reviewer_id,reason,previous_blocked,state,updated_at)
       VALUES(?,?,'arkolink','game-review','fixture','fixture',0,'hiding',?)`)
-      .bind(removal, latest!.cardId, Date.now()).run();
+      .bind(removal, latest.cardId, Date.now()).run();
     expect((await readOwnGameReview()).status).toBe(404);
   }
 });
@@ -289,13 +275,14 @@ it("persists and projects engine='godot' through card_game_reviews in D1", async
   const { versionId } = await submitted.json<{ versionId: string }>();
   const row = await env.DB.prepare("SELECT card_id, engine, status, generation FROM card_game_reviews WHERE version_id=?").bind(versionId).first<{ card_id: number; engine: string; status: string; generation: string }>();
   expect(row).toMatchObject({ engine: "godot", status: "pending" });
-  const queue = await (await call("/v1/review/games?lang=en", "reviewer")).json<{ items: { cardId: string; versionId: string; generation: string; reviewId: string }[] }>();
-  const item = queue.items.find(entry => entry.versionId === versionId);
-  expect(item).toBeTruthy();
-  const claimed = await call(`/v1/review/${item!.reviewId}/claim`, "reviewer", {});
+  // The game rides on the card submission: approving the card lists the godot game, no separate confirm.
+  const reviewId = await env.DB.prepare("SELECT submission_id FROM hosting_versions WHERE version_id=?").bind(versionId).first<string>("submission_id");
+  const queue = await (await call("/v1/review/queue?lang=en", "reviewer")).json<{ items: { id: string; game?: { tags: number[] } }[] }>();
+  expect(queue.items.find(entry => entry.id === reviewId)?.game).toEqual({ tags: [19] });
+  const claimed = await call(`/v1/review/${reviewId}/claim`, "reviewer", {});
   expect(claimed.status).toBe(200);
   const { generation: reviewGen } = await claimed.json<{ generation: string }>();
-  expect((await call(`/v1/review/${item!.reviewId}/stamp`, "reviewer", { verdict: "approve", note: "", generation: reviewGen })).status).toBe(200);
-  expect((await call(`/v1/review/games/${item!.cardId}`, "reviewer", { action: "confirm", versionId, generation: item!.generation, reason: "godot verified" })).status).toBe(200);
+  expect((await call(`/v1/review/${reviewId}/stamp`, "reviewer", { verdict: "approve", note: "", generation: reviewGen })).status).toBe(200);
+  expect(await env.DB.prepare("SELECT engine, status FROM card_game_reviews WHERE version_id=?").bind(versionId).first()).toEqual({ engine: "godot", status: "confirmed" });
   expect(await env.DB.prepare("SELECT is_game, game_engine FROM cards WHERE source_role_id='godot-review'").first()).toEqual({ is_game: 1, game_engine: "godot" });
 });

@@ -173,7 +173,7 @@ import { gameRoutes, usedGameComponents } from "./game-routes";
 import { README_MEDIA_PATH } from "./game-readme-media";
 import { gameSourceRoutes } from "./game-source-routes";
 import { FEATURES, GAME_API, carriesGameFields, featureOn, scrubGameFields, type Feature } from "./feature-gates";
-import { countGameReviews, pendingGamePromoImages, publishedPromoImages } from "./game-cards";
+import { pendingGamePromoImages, publishedPromoImages } from "./game-cards";
 import { cardGameTagVotes, gameTagCounts, gameVoteEligibility, parseGameTag, refreshGameTagFilters, refreshGameVoterStatuses, saveGameVote } from "./game-votes";
 import { listSaves, putSave, removeSave, sandboxSources } from "./saves";
 import { commentCard, countTop, deleteComment, listReplies, listTop, postComment, requireCommentViewer, setLike, sortOf, type CommentTarget, type Viewer } from "./comments";
@@ -2770,14 +2770,11 @@ app.get("/v1/review/queue", async (c) => {
   const rawTab = c.req.query("tab");
   const tab = rawTab === "new" || rawTab === "manual" || rawTab === "updates" ? rawTab : undefined;
   const items = await listQueue(c.env.DB, member.id, now, locale, tab, tab === "new" && c.req.query("lane") === "new", await reviewDisplayNames(c.env));
-  const [counts, games] = await Promise.all([
-    queueCounts(c.env.DB, now, c.req.query("refreshCounts") === "1"),
-    countGameReviews(c.env.DB, member.id),
-  ]);
+  const counts = await queueCounts(c.env.DB, now, c.req.query("refreshCounts") === "1");
   // 疑似批量的提示列只給管理員：同一個安裝的待審卡一組
   const manager = ["manager", "owner"].includes(String(await reviewerRole(c.env.DB, member.id)));
   note(c, { event: "review_queue", resultCount: items.length });
-  return c.json({ items, counts: { ...counts, games }, batchGroups: manager ? await suspectedBatchGroups(c.env.DB, now) : [], claimTtlMs: 45 * 60 * 1000 }, 200, { "Cache-Control": "private, no-store" });
+  return c.json({ items, counts, batchGroups: manager ? await suspectedBatchGroups(c.env.DB, now) : [], claimTtlMs: 45 * 60 * 1000 }, 200, { "Cache-Control": "private, no-store" });
 });
 
 /** 待審（不含不受理）裡疑似批量的安裝群組：每組一張錨點單與張數，不帶雜湊與帳號 */
@@ -2907,7 +2904,7 @@ app.post("/v1/review/:id/release", async (c) => {
 
 app.post("/v1/review/:id/stamp", async (c) => {
   const member = await requireReviewer(c);
-  const body = (await c.req.json().catch(() => ({}))) as { verdict?: unknown; note?: unknown; generation?:unknown; reasons?: unknown; coaching?: unknown; marks?: unknown; suggestions?: unknown; finalSource?: unknown; aiNoteTypes?: unknown; aiNote?: unknown; aiSuggestionId?: unknown; aiSuggestionAt?: unknown; authorNote?: unknown; aiInaccurate?: unknown };
+  const body = (await c.req.json().catch(() => ({}))) as { verdict?: unknown; note?: unknown; generation?:unknown; reasons?: unknown; coaching?: unknown; marks?: unknown; suggestions?: unknown; finalSource?: unknown; aiNoteTypes?: unknown; aiNote?: unknown; aiSuggestionId?: unknown; aiSuggestionAt?: unknown; authorNote?: unknown; aiInaccurate?: unknown; gameSkipReason?: unknown };
   if(typeof body.generation!=='string'||!body.generation)throw new HttpError(409,'claim changed');
   const submissionId = c.req.param("id");
   const managedNew = c.req.query("lane") === "new";
@@ -2925,11 +2922,12 @@ app.post("/v1/review/:id/stamp", async (c) => {
   // 說明是寫給作者的：超過上限整個拒絕，不默默截掉尾巴讓審核員以為作者收到了全文
   if (noteText.trim().length > REVIEW_NOTE_MAX) throw new HttpError(400, "note_too_long");
   const decision = verdict ? { verdict: verdict as "approve" | "reject", note: noteText, reasons: body.reasons, coaching: body.coaching === true, marks: body.marks, suggestions: body.suggestions } : null;
+  const gameSkip = body.gameSkipReason !== undefined ? { gameSkipReason: body.gameSkipReason } : {};
   const metricVerdict = (verdict ?? "approve") as "approve" | "reject";
   const result = await (twoStage
-    ? finalizeTwoStage(c.env.DB, c.env, { submissionId, memberId: member.id, now: Date.now(), generation: body.generation, source: body.finalSource, decision, aiNoteTypes: body.aiNoteTypes, aiNote: body.aiNote, aiSuggestionId: body.aiSuggestionId, aiSuggestionAt: body.aiSuggestionAt, authorNote: body.authorNote, aiInaccurate: body.aiInaccurate })
+    ? finalizeTwoStage(c.env.DB, c.env, { submissionId, memberId: member.id, now: Date.now(), generation: body.generation, source: body.finalSource, decision, aiNoteTypes: body.aiNoteTypes, aiNote: body.aiNote, aiSuggestionId: body.aiSuggestionId, aiSuggestionAt: body.aiSuggestionAt, authorNote: body.authorNote, aiInaccurate: body.aiInaccurate, ...gameSkip })
         .then(async (r) => { await bumpOp(c.env.DB, "review_two_stage", "final", r.finalSource); return r; })
-    : stampSubmission(c.env.DB, { submissionId, memberId: member.id, verdict: verdict!, note: noteText, now: Date.now(), generation:body.generation, managedNew, reasons: body.reasons, coaching: body.coaching === true, marks: body.marks, suggestions: body.suggestions },c.env))
+    : stampSubmission(c.env.DB, { submissionId, memberId: member.id, verdict: verdict!, note: noteText, now: Date.now(), generation:body.generation, managedNew, reasons: body.reasons, coaching: body.coaching === true, marks: body.marks, suggestions: body.suggestions, ...gameSkip },c.env))
     .catch(async (error) => { if (error instanceof HttpError && [400, 403, 409, 410].includes(error.status)) await bumpOp(c.env.DB, "review_stamp", metricVerdict, error.status === 409 || error.status === 410 ? "conflict" : "denied"); throw error; });
   if (result.submission.status !== "pending") resetQueueCountsMemo();
   const finalVerdict = result.submission.status === "rejected" ? "reject" : "approve";
@@ -3340,9 +3338,12 @@ app.get("/v1/review/:id/detail", async (c) => {
     if(s.review_worldbook_entries===null&&s.status==='pending')await recordReviewCountsStatement(c.env.DB,s.id,reviewCounts(detail)).run();
   }
   if (s.status === 'pending' || retainUntil) {
-    const images = await c.env.DB.prepare(`SELECT g.promo_images FROM hosting_versions v
-      JOIN card_game_reviews g ON g.version_id=v.version_id WHERE v.submission_id=?`).bind(s.id).first<string>("promo_images");
-    if (images && images !== "[]") detail.promoImages = JSON.parse(images);
+    const game = await c.env.DB.prepare(`SELECT g.promo_images,g.author_tags,g.status FROM hosting_versions v
+      JOIN card_game_reviews g ON g.version_id=v.version_id WHERE v.submission_id=?`).bind(s.id)
+      .first<{ promo_images: string; author_tags: string; status: string }>();
+    if (game && game.promo_images !== "[]") detail.promoImages = JSON.parse(game.promo_images);
+    // 這版同時投稿成遊戲：待審＝通過就一併收錄；定案後保留期間顯示收錄結果
+    if (game && game.status !== "none") detail.game = { status: game.status as "pending" | "confirmed" | "denied", tags: JSON.parse(game.author_tags) as number[] };
   }
   // 作者另外從卡片登記列給（reviewAuthor），審核單種類都一樣；快照裡的不用
   delete detail.authorNumId;

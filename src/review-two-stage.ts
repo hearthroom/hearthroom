@@ -53,6 +53,8 @@ export function parseAiNote(types: unknown, note: unknown): { types: string[]; n
 export async function finalize(db: D1Database, env: Env, input: {
   submissionId: string; memberId: string; now: number; generation?: string; source: unknown; decision: Omit<DecisionInput, "submissionId" | "memberId" | "now" | "generation"> | null;
   aiNoteTypes: unknown; aiNote: unknown;
+  /** 通過卡片、不收錄遊戲的理由（照 AI 定案也能帶，見 DecisionInput） */
+  gameSkipReason?: unknown;
   /** 照 AI：畫面上顯示的那一筆建議。審卡員在這之間重判了就回 409，讓審核員先看新的判斷 */
   aiSuggestionId?: unknown;
   /** 那一筆建議當時的更新時間（同一版判準重判時 id 不變，要靠它認出換過了） */
@@ -92,6 +94,7 @@ export async function finalize(db: D1Database, env: Env, input: {
   const retainMs = aiVerdict && aiVerdict !== decision.verdict ? DISAGREE_RETAIN_MS : RETAIN_MS;
   const result = await stamp(db, {
     ...decision, submissionId: input.submissionId, memberId: input.memberId, now: input.now, generation: input.generation,
+    ...(input.gameSkipReason !== undefined ? { gameSkipReason: input.gameSkipReason } : {}),
     final: { source, aiSuggestionId: ai.suggestion?.id ?? null, aiNoteTypes: note.types, aiNote: note.note, retainMs },
   }, env);
   return { ...result, finalSource: source };

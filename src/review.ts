@@ -184,6 +184,8 @@ export interface QueueItem {
   afterDrop: boolean;
   /** 作者標記與同裝置帳號數（只給審核員；不帶身分）。舊流程的單沒有作者紀錄：null */
   authorMark: QueueAuthor | null;
+  /** 這版同時投稿成遊戲：作者選的遊戲類型（依作者排序）；通過就一併收錄。null＝一般卡 */
+  game: { tags: number[] } | null;
   /** 快速審：頭部作者、沒有疑似批量旗標。只是排序前移與預設重點檢查，不自動通過 */
   fast: boolean;
   fastTrackDuplicate: boolean;
@@ -318,6 +320,7 @@ export async function listQueue(db: D1Database, memberId: string, now: number, l
               (SELECT COUNT(*) FROM review_stamps st WHERE st.submission_id = s.id AND st.member_id = ?1) AS mine,
               (SELECT COUNT(*) FROM review_submissions p WHERE ${EARLIER_DECIDED("p", "s")}) AS earlier,
               (SELECT p.status FROM review_submissions p WHERE ${EARLIER_DECIDED("p", "s")} ORDER BY p.submitted_at DESC, p.rowid DESC LIMIT 1) AS previous_status, ${HOLD_COLUMNS},
+              (SELECT g.author_tags FROM card_game_reviews g WHERE g.version_id = v.version_id AND g.status = 'pending') AS game_tags,
               v.member_id AS author_member, sd.device_hash, COALESCE(f.after_drop, 0) AS after_drop, dd.state AS diff_state, dd.summary AS diff_summary,
               s.flip_of, s.flip_by, s.flip_reason, COALESCE(NULLIF(fm.display_name, ''), fm.handle) AS flip_name,
               (SELECT o.decided_at FROM review_submissions o WHERE o.id = s.flip_of) AS flip_rejected_at,
@@ -337,7 +340,7 @@ export async function listQueue(db: D1Database, memberId: string, now: number, l
       card_id: string; source_role_id: string; names: string; summaries: string; avatar_url: string | null; zone: string; tags: string;
       length_exempt:number;fast_track_duplicate:number;approvals: number; mine: number; rating: string | null; earlier: number; review_length_total: number | null; review_worldbook_entries: number | null; review_regex_rules: number | null;
       hold_by: string | null; hold_at: number | null; hold_name: string | null; reopen_of: string | null; previous_status: "approved" | "rejected" | null;
-      author_member: string | null; device_hash: string | null; after_drop: number; diff_state: string | null; diff_summary: string | null;
+      author_member: string | null; device_hash: string | null; after_drop: number; game_tags: string | null; diff_state: string | null; diff_summary: string | null;
       flip_of: string | null; flip_by: string | null; flip_reason: string; flip_name: string | null; flip_rejected_at: number | null; flip_by_active: number | null;
     }>();
   const manager = isManager(await reviewerRole(db, memberId));
@@ -386,6 +389,7 @@ export async function listQueue(db: D1Database, memberId: string, now: number, l
     afterDrop: !!r.after_drop,
     diff: r.diff_state ? { state: r.diff_state as QueueDiff["state"], summary: r.diff_summary ? JSON.parse(r.diff_summary) as Record<string, unknown> : null } : null,
     authorMark,
+    game: r.game_tags === null ? null : { tags: JSON.parse(r.game_tags) as number[] },
     fast,
     fastTrackDuplicate: !!r.fast_track_duplicate && r.author_member !== memberId,
     flip: r.flip_of && r.flip_by ? { by: (staffLabel(names, r.flip_by, r.flip_name) ?? "").slice(0, 80), at: r.submitted_at, rejectedAt: r.flip_rejected_at, mine: r.flip_by === memberId, ...(manager ? { reason: r.flip_reason } : {}),
@@ -539,7 +543,14 @@ export interface StampResult {
  * 蓋章。要先領著（沒逾時）才能蓋：蓋章是「我看完了」，沒領就沒看。
  * 通過章數夠了就上榜並把內容版本綁上；任一駁回即駁回。蓋完章就放回，讓下一個人領。
  */
-export interface DecisionInput { submissionId: string; memberId: string; verdict: "approve" | "reject"; note: string; now: number; generation?: string; managedNew?: boolean; reasons?: unknown; coaching?: boolean; marks?: unknown; suggestions?: unknown }
+export interface DecisionInput {
+  submissionId: string; memberId: string; verdict: "approve" | "reject"; note: string; now: number; generation?: string; managedNew?: boolean; reasons?: unknown; coaching?: boolean; marks?: unknown; suggestions?: unknown;
+  /**
+   * 通過卡片、不收錄遊戲（2026-12-16 game-review-merge）：作者把這版投稿成遊戲，審核員認為卡可以上架、
+   * 但不放進遊戲專區。帶理由（作者看得到）；沒帶就照作者投稿，通過＝一併收錄（0223 觸發器）。
+   */
+  gameSkipReason?: unknown;
+}
 /** 兩段式定案附帶的資訊（review-two-stage.ts 組）：寫進同一筆蓋章事件，並決定快照保留多久 */
 export interface FinalizeInfo {
   source: string; aiSuggestionId: string | null; aiNoteTypes: string[]; aiNote: string; retainMs: number;
@@ -604,6 +615,28 @@ async function normalizeDecision(db: D1Database, row: SubmissionRow, input: Deci
   return { note, rejection, marks, suggestions, coaching };
 }
 
+/** 這張送審單的版本（改判單待審時版本列還在原本那張上）上待收錄的遊戲投稿 */
+const PENDING_GAME_OF = "status='pending' AND version_id IN (SELECT version_id FROM hosting_versions WHERE submission_id IN (?1, ?2))";
+
+async function gameSkipStatements(db: D1Database, row: SubmissionRow, input: DecisionInput): Promise<D1PreparedStatement[]> {
+  const reason = typeof input.gameSkipReason === "string" ? input.gameSkipReason.trim() : "";
+  if (input.verdict !== "approve" || !reason) throw new HttpError(400, "invalid_arguments", undefined, { field: "gameSkipReason" });
+  // 理由原文給作者，跟駁回的補充說明同一個欄位、同一套上限與內部資訊檢查
+  if (reason.length > REVIEW_NOTE_MAX) throw new HttpError(400, "note_too_long");
+  guardAuthorNote(reason);
+  const version = await db.prepare(`SELECT version_id FROM card_game_reviews WHERE ${PENDING_GAME_OF}`)
+    .bind(row.id, row.flip_of ?? row.id).first<string>("version_id");
+  if (!version) throw new HttpError(409, "game_submission_changed");
+  const generation = crypto.randomUUID();
+  return [
+    db.prepare(`UPDATE card_game_reviews SET status='denied', generation=?3 WHERE ${PENDING_GAME_OF}`)
+      .bind(row.id, row.flip_of ?? row.id, generation),
+    // 作者端讀這一筆的理由（readOwnGameReview：operation_id＝世代）
+    auditStmtIfChanged(db, { subjectKind: "game_review", subjectId: version, action: "denied", actorMemberId: input.memberId,
+      actorKind: "human", reason, after: { decision: "denied" }, operationId: generation, now: input.now }),
+  ];
+}
+
 export async function stamp(
   db: D1Database,
   input: DecisionInput & { final?: FinalizeInfo },
@@ -659,6 +692,9 @@ export async function stamp(
     // 作者結果頁讀單上的說明。沒附建議的通過不寫單上的說明（通知的 trigger 會把它帶給作者）
     ...(suggestions.length ? [db.prepare("UPDATE review_submissions SET approve_suggestions = ?, note = ? WHERE id = ? AND status = 'pending'").bind(JSON.stringify(suggestions), note, row.id)] : []),
   ];
+
+  // 通過卡片、不收錄遊戲：要在送審單變成通過之前把這版的遊戲投稿改成未收錄，0223 的觸發器只收錄還在待審的投稿
+  if (input.gameSkipReason !== undefined) writes.push(...await gameSkipStatements(db, row, input));
 
   const prior = await db
     .prepare("SELECT COUNT(*) AS n FROM review_stamps WHERE submission_id = ? AND verdict = 'approve'")

@@ -108,6 +108,8 @@ export function cardRewardFeatures(settings: ReviewSettings): number {
 
 export interface ReviewSettings extends Record<string, unknown> {
   promoImages?: string[];
+  /** 這版同時投稿成遊戲（審核詳情另外補，不在快照裡） */
+  game?: { status: "pending" | "confirmed" | "denied"; tags: number[] };
   qualityLength?: CardQualityLength;
   rewardFeatures?: number;
   hashes: { card: string; welcome: string; worldbook: string; authorAsset: string; content: string };

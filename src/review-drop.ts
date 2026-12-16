@@ -210,6 +210,8 @@ export interface DroppedItem {
   source: 'single' | 'author_batch' | 'device_batch' | 'auto_same_content';
   /** 案件起點：作者原樣重送沿用第一次不受理的時間 */
   droppedSince: number; submittedAt: number; actor: string | null; rating: string | null;
+  /** 這版同時投稿成遊戲（復原後照一般審核一併決定） */
+  game: boolean;
 }
 
 /** 不受理清單。aged＝已滿 7 天（管理員抽樣覆核的入口）。 */
@@ -227,9 +229,10 @@ export async function listDropped(db: D1Database, viewer: { memberId: string; ad
       COALESCE(NULLIF(json_extract(v.public_role,'$.backgroundUrl'),''),json_extract(v.public_role,'$.avatarUrl'),c.background_url) AS avatar_url,
       d.actor_member_id, COALESCE(NULLIF(m.display_name,''),m.handle) AS actor,
       (SELECT cover_author_sensitive FROM card_numbers WHERE num=c.id) AS cover_author_sensitive,
-      (SELECT cover_review_sensitive FROM card_numbers WHERE num=c.id) AS cover_review_sensitive
+      (SELECT cover_review_sensitive FROM card_numbers WHERE num=c.id) AS cover_review_sensitive,
+      EXISTS(SELECT 1 FROM card_game_reviews g WHERE g.version_id=v.version_id AND g.status='pending') AS game
     ${base} ORDER BY k.opened_at ASC LIMIT 200`).bind(...args)
-    .all<CoverFlags & { id: string; card_id: number; rating: string | null; submitted_at: number; source: DroppedItem['source']; opened_at: number; names: string; avatar_url: string | null; actor_member_id: string | null; actor: string | null }>();
+    .all<CoverFlags & { id: string; card_id: number; rating: string | null; submitted_at: number; source: DroppedItem['source']; opened_at: number; names: string; avatar_url: string | null; actor_member_id: string | null; actor: string | null; game: number }>();
   return {
     total: total?.n ?? 0,
     items: rows.results.map((r) => {
@@ -239,6 +242,7 @@ export async function listDropped(db: D1Database, viewer: { memberId: string; ad
         name: hidden ? '' : pickLocale(JSON.parse(r.names) as Localized, viewer.lang),
         avatarUrl: hidden ? null : r.avatar_url, coverSensitive: !hidden && effectiveCover(r,r.avatar_url), source: r.source, droppedSince: r.opened_at, submittedAt: r.submitted_at,
         actor: r.source === 'auto_same_content' ? null : (staffLabel(names, r.actor_member_id, r.actor) ?? '').slice(0, 80),
+        game: r.game === 1,
       };
     }),
   };
