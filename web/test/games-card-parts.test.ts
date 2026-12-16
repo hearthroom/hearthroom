@@ -265,8 +265,9 @@ describe("editor game section", () => {
 });
 
 describe("guide links", () => {
-  it("stay hidden until the docs site is read back live", () => {
-    expect(guideDocUrl("games", "zh-Hant")).toBeNull();
+  it("are shown now that the docs site is live, and can still be switched off", () => {
+    expect(guideDocUrl("games", "zh-Hant", undefined, undefined, "sukisuki.ai")).toBe("https://cli.sukisuki.ai/zh-Hant/guides/games/");
+    expect(guideDocUrl("games", "zh-Hant", undefined, false, "sukisuki.ai")).toBeNull();
   });
   it("point to the docs site per language, English without a prefix, with section anchors", () => {
     expect(guideDocUrl("games", "zh-Hant", undefined, true, "hearthroom.club")).toBe("https://cli.hearthroom.club/zh-Hant/guides/games/");

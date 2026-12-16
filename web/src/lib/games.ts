@@ -314,9 +314,9 @@ export const COMPONENTS_PATH = "/games/components";
 
 /**
  * 說明站的遊戲卡與源說明頁，跟著訪客正在用的網域（cli.sukisuki.ai、cli.hearthroom.club⋯，見 cliSiteUrl）。
- * 內容隨 CLI 站部署；部署讀回前連結不顯示，讀回後把 GUIDE_DOCS_LIVE 打開。英文沒有語言前綴；anchor 指到源說明的「建立源」「提交組件」段。
+ * 內容隨 CLI 站部署；12/16 五語讀回後打開 GUIDE_DOCS_LIVE（說明站撤下時改回 false，連結就不顯示）。英文沒有語言前綴；anchor 指到源說明的「建立源」「提交組件」段。
  */
-export const GUIDE_DOCS_LIVE = false;
+export const GUIDE_DOCS_LIVE = true;
 export function guideDocUrl(page: "games" | "sources", locale: string, anchor?: "create" | "submit", live = GUIDE_DOCS_LIVE, hostname = location.hostname): string | null {
   if (!live) return null;
   const prefix = ["zh-Hant", "zh-Hans", "ja", "ko"].includes(locale) ? `/${locale}` : "";
