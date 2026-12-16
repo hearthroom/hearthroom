@@ -318,7 +318,9 @@ function onClick(e: MouseEvent) {
 .readme--docs :deep(th), .readme--docs :deep(td) { padding: 8px var(--s-3); text-align: left; vertical-align: top; border-bottom: 1px solid var(--line); }
 .readme--docs :deep(th) { background: var(--surface-2); font-weight: 600; white-space: nowrap; }
 .readme--docs :deep(tbody tr:last-child td) { border-bottom: 0; }
-.readme--docs :deep(:is(td, th):not(:first-child)) { min-width: 12em; }
+/* 最後一欄（多半是說明）保底寬；4 欄以上的表非首欄各保底；短欄（必填、型別）照內容寬，不撐開 */
+.readme--docs :deep(:is(td, th):last-child:not(:first-child)) { min-width: 10em; }
+.readme--docs :deep(tr:has(> :nth-child(4)) > :not(:first-child)) { min-width: 10em; }
 
 /* 圖片 */
 .readme--docs :deep(.readme__zoom) { position: relative; display: block; width: fit-content; max-width: 100%; margin: 1em 0; padding: 0; border: 0; border-radius: var(--r-md); background: none; color: inherit; font: inherit; cursor: zoom-in; }
