@@ -51,7 +51,7 @@ it("syncs talk counts in the heat batch, retains missing counts and writes chang
   expect(written).toBeLessThanOrEqual(baselineWrites);
 });
 
-// 熱度每 10 分鐘整批從 Harbor 讀，逐張同步卡片詳情則維持原排程。
+// 熱度每小時整批從 Harbor 讀，逐張同步卡片詳情則維持原排程。
 describe("熱度同步", () => {
   it("updates talk count even when heat is unchanged, and ignores a replaced hosted binding", async () => {
     await card("talk-only", "h-talk-only", 8);
@@ -67,8 +67,8 @@ describe("熱度同步", () => {
     expect(await heatOf("talk-only")).toBe(8);
   });
 
-  it("降頻期間每小時只在第 52 分鐘同步熱度，不執行其他卡片同步", async () => {
-    expect(HEAT_CRON).toBe("2-59/10 * * * *");
+  it("每小時第 52 分鐘同步熱度一次，忽略殘留的舊排程", async () => {
+    expect(HEAT_CRON).toBe("52 * * * *");
     await card("scheduled", "h-scheduled", 1);
     const asked: string[][] = [];
     upstream.fetchHeats = async (_env, ids) => {
@@ -79,22 +79,19 @@ describe("熱度同步", () => {
     upstream.fetchRole = async () => { detailReads++; throw new Error("unrelated card sync"); };
     const points: { indexes: string[]; doubles: number[] }[] = [];
     const measured = { ...env, EVENTS: { writeDataPoint: (point: any) => points.push(point) } as AnalyticsEngineDataset };
-    for (const minute of [2, 12, 22, 32, 42, 52]) {
+    // Trigger changes can overlap. Only the hourly trigger may sync, even at :52.
+    for (const cron of ["2-59/10 * * * *", HEAT_CRON]) {
       const ctx = createExecutionContext();
-      const scheduledTime = Date.UTC(2026, 11, 15, 16, minute);
-      await worker.scheduled(createScheduledController({ cron: HEAT_CRON, scheduledTime }), measured, ctx);
+      const scheduledTime = Date.UTC(2027, 0, 1, 0, 52);
+      await worker.scheduled(createScheduledController({ cron, scheduledTime }), measured, ctx);
       await waitOnExecutionContext(ctx);
-      if (minute !== 52) expect(asked).toHaveLength(0);
+      if (cron !== HEAT_CRON) expect(asked).toHaveLength(0);
     }
     expect(asked).toEqual([["h-scheduled"]]);
     expect(await heatOf("scheduled")).toBe(80);
     expect(detailReads).toBe(0);
     expect(points.find((p) => p.indexes[0] === "heat_sync")?.doubles[4]).toBe(1);
     expect(await opsMetrics(env.DB)).toContain('hearthroom_card_heat_sync_total{operation="batch",outcome="success"} 1');
-    const resumed = createExecutionContext();
-    await worker.scheduled(createScheduledController({ cron: HEAT_CRON, scheduledTime: Date.UTC(2026, 11, 15, 21, 2) }), measured, resumed);
-    await waitOnExecutionContext(resumed);
-    expect(asked).toHaveLength(2);
   });
 
   it("用封存版的 id 批次讀，回寫熱度；Harbor 沒回的卡保留原值", async () => {

@@ -3506,7 +3506,7 @@ async function pooled<T>(items: T[], limit: number, work: (item: T) => Promise<v
 }
 
 /**
- * 每小時同步一批卡片的名稱、封面與作者資料；熱度另由 syncHeat 每 10 分鐘整批同步。
+ * 每小時同步一批卡片的名稱、封面與作者資料；熱度另由 syncHeat 每小時 :52 整批同步。
  * 作者在上游改了卡或換了圖，這裡下一輪自動跟上，不必回來重新登記。
  *
  * 並發而不是串行：每張卡要一次跨網域往返，串起來跑的話總時間隨卡量線性成長，
@@ -4135,10 +4135,6 @@ export default {
     return response;
   },
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
-    // Temporary load reduction until 05:00 Taipei. Keep the existing trigger
-    // and admit only :52 so skipped runs do no D1 work, even for maintenance.
-    if (event.cron === HEAT_CRON && event.scheduledTime < Date.parse("2026-12-16T05:00:00+08:00")
-      && new Date(event.scheduledTime).getUTCMinutes() !== 52) return;
     const metricsFlushMs = parseMetricsFlushMs(env.METRICS_FLUSH_MS);
     const cronEnv = env.DB && metricsFlushMs > 0
       ? { ...env, DB: bindMetricsDb(env.DB, env.DB, ctx, metricsFlushMs, { deferToExplicitFlush: true }) }

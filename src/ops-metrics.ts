@@ -282,7 +282,7 @@ const METRICS = {
   },
   card_heat: {
     name: "hearthroom_card_heat_sync_total",
-    help: "Card heat sync every ten minutes: batch reads from the provider.",
+    help: "Provider batch reads for hourly card heat sync.",
     label: "operation",
     operations: ["batch"],
     outcomes: ["success", "error"],

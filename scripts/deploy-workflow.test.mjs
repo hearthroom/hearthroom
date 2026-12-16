@@ -2,10 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-test('deployed heat cron runs every ten minutes separately from existing maintenance', () => {
+test('deployed heat cron runs hourly at :52 separately from existing maintenance', () => {
   const config = readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8');
   const crons = /^crons\s*=\s*(\[[^\n]+\])/m.exec(config)?.[1];
-  assert.deepEqual(JSON.parse(crons ?? '[]'), ['17 * * * *', '2-59/10 * * * *', '*/5 * * * *', '23 16 * * *', '* * * * *', '1-59/2 * * * *', '8 * * * *']);
+  assert.deepEqual(JSON.parse(crons ?? '[]'), ['17 * * * *', '52 * * * *', '*/5 * * * *', '23 16 * * *', '* * * * *', '1-59/2 * * * *', '8 * * * *']);
 });
 
 // scheduled() routes by the exact cron string. Two strings that fire at the same times (for
