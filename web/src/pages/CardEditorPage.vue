@@ -42,6 +42,7 @@ import {
   type ApprovedDraft,
   type AuthorAsset,
   type GameDeclaration,
+  type GameDeclarationWrite,
   type OwnGameReview,
   fetchOwnGameReview,
   fetchEditorCardReference,
@@ -84,7 +85,7 @@ import RegexIssueList from "@/components/editor/RegexIssueList.vue";
 import { can } from "@/lib/provider";
 import { gamesOpen } from "@/lib/features";
 import GameSubmitSection from "@/components/editor/GameSubmitSection.vue";
-import { normalizeHowToPlay, WEB_GAME_ENGINE } from "@/lib/game-submit";
+import { normalizeHowToPlay, promoImagesWrite, WEB_GAME_ENGINE } from "@/lib/game-submit";
 import { adultTagsVisible } from "@/lib/adult-consent";
 import { useWorldbookDraft, type WorldbookDraft } from "@/lib/worldbook-draft";
 import ChatTestPanel from "@/components/editor/ChatTestPanel.vue";
@@ -508,6 +509,8 @@ const gameContract = ref<number | undefined>(undefined);
 const gameHowTo = ref("");
 const gameTags = ref<number[]>([]);
 const gameImages = ref<string[]>([]);
+/** 撤回後站台保留的宣傳圖：再投稿時畫面沿用，沒動就不送（省略＝沿用） */
+const gameDraftImages = ref<string[]>([]);
 const gameHowToAlert = ref(false);
 const gameTagsAlert = ref(false);
 const gameBadImage = ref<{ src: string; message: string } | null>(null);
@@ -522,13 +525,14 @@ const gameDirty = computed(() => gameIntent.value !== null || (gameCard.value &&
 function adoptGame(asset: AuthorAsset, keepEdits = false) {
   gameBase.value = asset.game ?? null;
   gameContract.value = asset.gameContractVersion;
+  gameDraftImages.value = asset.game ? [] : [...(asset.gameDraft?.promoImages ?? [])];
   if (keepEdits) return;
   gameHowTo.value = asset.game?.howToPlay ?? "";
   gameTags.value = [...(asset.game?.tags ?? [])];
-  gameImages.value = [...(asset.game?.promoImages ?? [])];
+  gameImages.value = [...(asset.game?.promoImages ?? gameDraftImages.value)];
   gameBadImage.value = null;
 }
-type GameWrite = { game: GameDeclaration | null; gameContractVersion?: 2 };
+type GameWrite = { game: GameDeclarationWrite | null; gameContractVersion?: 2 };
 /**
  * 要一起存的遊戲宣告（第 2 版契約，遊戲類型必填）。有宣告的卡，試玩步驟與遊戲類型都必填，
  * 沒動遊戲區也一樣擋（"howto"／"invalid"）。空的宣傳圖不送（省略＝保留）。
@@ -542,7 +546,11 @@ function gameWrite(): GameWrite | "invalid" | "howto" | null {
   if (!howToPlay) return "howto";
   if (!gameTags.value.length) return "invalid";
   if (!gameDirty.value) return null;
-  return { game: { engine: declared.engine, howToPlay, ...(gameImages.value.length ? { promoImages: [...gameImages.value] } : {}), tags: [...gameTags.value] }, gameContractVersion: 2 };
+  return { game: { engine: declared.engine, howToPlay, ...gamePromoWrite(), tags: [...gameTags.value] }, gameContractVersion: 2 };
+}
+/** 宣傳圖怎麼送（規則見 lib/game-submit 的 promoImagesWrite） */
+function gamePromoWrite() {
+  return promoImagesWrite(gameImages.value, gameDraftImages.value, gameIntent.value === "submit");
 }
 /** 作者看到的投稿狀態（站台的最新送審版本）。新卡沒有；草稿、私密卡站台回 404＝none */
 const gameReview = ref<OwnGameReview | null>(null);
@@ -1709,8 +1717,9 @@ async function saveRegex(token: string, targetRoleId: string, snapshot: RegexRul
     const sent = opts.game ? opts.game.game : gameBase.value;
     const unchanged = normalizeHowToPlay(gameHowTo.value) === (sent?.howToPlay ?? "") &&
       gameTags.value.join(",") === (sent?.tags ?? []).join(",") &&
-      gameImages.value.join("\n") === (sent?.promoImages ?? []).join("\n");
-    // 撤回（game: null）：宣告整個拿掉，上游也清了宣傳圖；表單跟著清空，再投稿時不會帶舊值
+      // 宣傳圖沒送（省略＝保留或沿用撤回前那組）：以回傳的為準
+      (sent?.promoImages === undefined && !!opts.game || gameImages.value.join("\n") === (sent?.promoImages ?? []).join("\n"));
+    // 撤回（game: null）：宣告拿掉，表單照回應重來（宣傳圖由站台保留在 gameDraft，再投稿時沿用）
     adoptGame(saved, opts.game?.game !== null && !unchanged);
   }
   pendingRegexWrite.value = null;
