@@ -65,3 +65,17 @@ it('does not partially save a region or preferences when enabling adult content 
  expect(metrics).toContain('hearthroom_country_region_operations_total{operation="save",outcome="denied"} 1');
  expect(metrics).not.toContain('hearthroom_country_region_operations_total{operation="admission",outcome="denied"}');
 });
+
+it('initializes the first profile from the verified country and keeps it on later direct visits', async () => {
+ const { createExecutionContext, waitOnExecutionContext } = await import('cloudflare:test');
+ const { default: worker } = await import('../src/index');
+ const { signed, bindings, origin } = await import('./edge-fixture');
+ for (const headers of [await signed(), {}]) {
+   const ctx = createExecutionContext();
+   const res = await worker.fetch(new Request(origin + '/v1/me', {
+     cf: { country: 'US' }, headers: { ...headers, ...bearer('viewer'), language: 'ja' },
+   }), { ...env, ...bindings }, ctx);
+   expect(await res.json()).toMatchObject({ countryRegion: 'JP' });
+   await waitOnExecutionContext(ctx);
+ }
+});

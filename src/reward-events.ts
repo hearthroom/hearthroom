@@ -1,3 +1,4 @@
+import { clientIp } from './client-ip';
 import { rewardReportingCredentials } from './transport-settings';
 import { DEFAULT_PROVIDER, apiBaseOf, openApiBaseOf } from './providers';
 import {assertNormalMember,EXCLUDED_AUTHOR_CTES,isTestUpstreamAccount,testCardIds} from './test-accounts';
@@ -260,7 +261,7 @@ export async function visitorHash(env: Env, ip: string, ua: string, now: number)
 
 rewardEventRoutes.post("/v1/share/open", bodyLimit({ maxSize: 512, onError: (c) => c.body(null, 204) }), async (c) => {
   // 不需登入、不透露碼存不存在：什麼情況都回 204，資料庫出錯也一樣（只記一筆 error 計數）
-  const allowed = await c.env.VISIT_LIMIT?.limit({ key: c.req.header("cf-connecting-ip") || "anon" });
+  const allowed = await c.env.VISIT_LIMIT?.limit({ key: clientIp(c.req.raw) || "anon" });
   if (allowed && !allowed.success) return c.body(null, 204);
   await safely(c.env.DB, "share_open", () => recordShareOpen(c)).catch(() => undefined);
   return c.body(null, 204);
@@ -283,7 +284,7 @@ async function recordShareOpen(c: Context<{ Bindings: Env }>): Promise<void> {
   if (!c.env.SHARE_VISITOR_SECRET || !ua || BOT_UA.test(ua)) { await bumpOp(c.env.DB, "reward_events", "share_open", "dropped"); return; }
   const now = Date.now();
   const day = businessDay(now);
-  const hash = await visitorHash(c.env, c.req.header("cf-connecting-ip") ?? "", ua, now);
+  const hash = await visitorHash(c.env, clientIp(c.req.raw) ?? "", ua, now);
   const fresh = await c.env.DB.prepare("INSERT OR IGNORE INTO share_opens (ref_code, day, visitor_hash, created_at) VALUES (?, ?, ?, ?)").bind(ref, day, hash, now).run();
   if (!fresh.meta.changes) { await bumpOp(c.env.DB, "reward_events", "share_open", "dropped"); return; }
   // 登入的訪客帶上自己的帳號，Arkolink 才擋得掉「自己打開自己的連結」

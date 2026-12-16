@@ -1,3 +1,4 @@
+import { clientIp } from './client-ip';
 import { Hono, type Context } from "hono";
 import { auditStmt } from "./audit";
 import { add, hasPlayed, leaderboard, readState, resetStmts, resolveCardState, vote, SHARED_KEY_RE, type CardState } from "./card-state";
@@ -45,7 +46,7 @@ async function limited(binding: RateLimit | undefined, key: string): Promise<boo
 
 /** 讀取的限流（遊客也算）：以連線 IP 為鍵，打滿回 rate_limited，不碰 D1 與 Provider。 */
 async function readGate(c: Ctx): Promise<void> {
-  const ip = c.req.header("cf-connecting-ip") ?? "";
+  const ip = clientIp(c.req.raw) ?? "";
   if (ip && (await limited(c.env.CARD_STATE_READ_LIMIT, ip))) throw new HttpError(429, "rate_limited");
 }
 

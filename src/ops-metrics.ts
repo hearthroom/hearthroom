@@ -9,6 +9,10 @@ import { flushMetrics, recordOpsMetric } from "./metrics-buffer";
  * 表裡多出來的列（舊版本、手動寫入）不會變成 Prometheus 標籤。
  */
 const METRICS = {
+  edge_identity: {
+    name: "hearthroom_edge_identity_total", help: "Client identity decisions on API proxy requests from the configured edge.",
+    label: "route", operations: ["proxy"], outcomes: ["verified", "fallback"],
+  },
   route_5xx: {
     name: "hearthroom_route_5xx_total", help: "HTTP 5xx returned by the router, by route template and failure class.",
     label: "route",

@@ -1,3 +1,4 @@
+import { clientIp } from './client-ip';
 import { API_PROXY_PREFIX } from '../shared/api-proxy';
 import { siteRootOf } from '../shared/site-hosts';
 import type { Env } from './types';
@@ -86,7 +87,7 @@ export async function proxyApi(request: Request, env: Env): Promise<Response> {
   const proxy = allowedApiProxyRequest(request);
   if (!proxy) return Response.json({ error: 'not_found' }, { status: 404 });
   const { path } = proxy;
-  const client = request.headers.get('CF-Connecting-IP');
+  const client = clientIp(request);
   const edgeSecret = env.ARKOLINK_EDGE_SECRET ?? previousProviderBinding(env, prefix => `${prefix}_HEARTHROOM_PROXY_SECRET`);
   const previousOrigin = previousApiOrigin(env);
   const targetOrigin = proxyRoute(path) === 'oauth'

@@ -199,3 +199,24 @@ describe("registered GitHub assets", () => {
   });
 
 });
+
+it('keeps signed mainland image and audio requests on the relay and ignores forged geography', async () => {
+  const { signed, bindings, visitor, source, secret } = await import('./edge-fixture');
+  const host = 'cfixture.qimengchat1.com';
+  const fetch = vi.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(body));
+  for (const dest of ['image','audio']) {
+    const one = await asset(dest === 'image' ? 'cover.png' : 'sound.mp3');
+    for (const [peer, country] of [[visitor, 'CN'], [source, 'CN'], [source, 'XX']]) {
+      const ctx = createExecutionContext();
+      const req = new Request(one.url.replace(sandbox, 'https://' + host), {
+        cf: { country: 'US' },
+        headers: { 'Sec-Fetch-Dest': dest, ...await signed(peer, secret, visitor, country, host) },
+      });
+      const res = await worker.fetch(req, { ...env, ...bindings, GAME_RELAY_SECRET: vector.key }, ctx);
+      expect(res.status).toBe(peer === source ? 200 : 302);
+      await res.arrayBuffer();
+      await waitOnExecutionContext(ctx);
+    }
+  }
+  expect(fetch).toHaveBeenCalledTimes(2);
+});

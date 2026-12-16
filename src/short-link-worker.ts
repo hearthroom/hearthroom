@@ -1,3 +1,4 @@
+import { clientIp } from './client-ip';
 import { bindMetricsDb, parseMetricsFlushMs, recordOpsMetric } from "./metrics-buffer";
 import { readShortLinkConfig, SHORT_CODE, shortLinkDestination, type ShortLinkSettingsEnv } from "./short-links";
 
@@ -29,7 +30,7 @@ export default {
     if (request.method !== "GET" || !SHORT_CODE.test(code)) return finish("not_found");
     try {
       // Limit plausible guesses before touching storage. Keep the same 404 when blocked.
-      const allowed = await env.SHORT_LOOKUP_LIMIT.limit({ key: request.headers.get("CF-Connecting-IP") || "unknown" });
+      const allowed = await env.SHORT_LOOKUP_LIMIT.limit({ key: clientIp(request) || "unknown" });
       if (!allowed.success) return finish("limited");
       const { shareOrigins, siteOrigin } = await readShortLinkConfig(env);
       if (!shareOrigins.includes(url.origin)) return finish("not_found");

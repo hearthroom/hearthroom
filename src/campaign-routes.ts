@@ -1,3 +1,4 @@
+import { clientIp } from './client-ip';
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { IMAGE_MAX_BYTES, imageErrorAs, storeRasterImage } from "./blog";
@@ -163,7 +164,7 @@ campaignRoutes.get("/v1/me/campaign/contents", async (c) => {
 // 限流以連線 IP 為鍵（每分鐘 30 次，wrangler.toml 的 VISIT_LIMIT）；IP 只交給限流器，不記錄也不存。
 // 沒有綁定（本機、測試、分叉）就不限。
 campaignRoutes.post("/v1/campaign/visits", bodyLimit({ maxSize: 1024, onError: (c) => c.body(null, 204) }), async (c) => {
-  const allowed = await c.env.VISIT_LIMIT?.limit({ key: c.req.header("cf-connecting-ip") || "anon" });
+  const allowed = await c.env.VISIT_LIMIT?.limit({ key: clientIp(c.req.raw) || "anon" });
   if (allowed && !allowed.success) return c.body(null, 204);
   await countVisit(c.env.DB, (await bodyOf(c)).s, Date.now());
   return c.body(null, 204);

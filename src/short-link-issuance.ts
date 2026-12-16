@@ -1,3 +1,4 @@
+import { clientIp } from './client-ip';
 import type { Context } from "hono";
 import { SITE_HOSTS } from "../shared/site-hosts";
 import type { Pending } from "./analytics";
@@ -20,7 +21,7 @@ export async function issueShortLink(c: IssuanceContext, getCard: (id: string) =
   const cardId = kind === "card" ? body?.cardId : "";
   if (typeof cardId !== "string" || (kind === "card" && !SHORT_CARD_ID.test(cardId))) throw new HttpError(400, "invalid_arguments");
 
-  const allowed = await c.env.SHORT_MINT_LIMIT?.limit({ key: c.req.header("CF-Connecting-IP") || "unknown" });
+  const allowed = await c.env.SHORT_MINT_LIMIT?.limit({ key: clientIp(c.req.raw) || "unknown" });
   if (!allowed) throw new HttpError(503, "short_link_unavailable");
   if (!allowed.success) throw new HttpError(429, "rate_limited");
   const { shareOrigins: [shareOrigin], siteOrigin } = await readShortLinkConfig(c.env);

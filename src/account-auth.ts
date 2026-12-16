@@ -1,3 +1,4 @@
+import { clientIp } from './client-ip';
 import {countryRegionDefaults,initializeCountryRegion} from './country-region';
 import { flushMetrics, recordAuthMetric } from './metrics-buffer';
 import { excludeQABrowser, isQABrowser } from "./qa-browser-context";
@@ -147,7 +148,7 @@ const ROUTE_OPERATIONS=new Set(['route-start','route-issue','route-redeem']);
 async function limitRoute(c:C){
   if(!c.env.AUTH_ROUTE_LIMIT)throw new HttpError(503,'auth_route_limit_unavailable');
   let allowed:boolean;
-  try{allowed=(await c.env.AUTH_ROUTE_LIMIT.limit({key:c.req.header('CF-Connecting-IP')||'unknown'})).success;}
+  try{allowed=(await c.env.AUTH_ROUTE_LIMIT.limit({key:clientIp(c.req.raw)||'unknown'})).success;}
   catch{throw new HttpError(503,'auth_route_limit_unavailable');}
   if(!allowed)throw new HttpError(429,'auth_route_rate_limited');
 }

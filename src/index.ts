@@ -51,6 +51,7 @@ import {applyQAIdentity} from './members';
 import { HEAT_CRON, syncHeat } from "./heat";
 import { transferGateRoutes, isTransferHeld } from './draft-transfer-gate';
 import { syncCardQualityPlay } from './card-quality-play-sync';
+import { edgeRequest } from './client-ip';
 import { bumpOp, bumpApiProxy, failureRoute, refreshRewardBacklog } from './ops-metrics';
 import { bindMetricsDb, flushMetricsWithRetry, parseMetricsFlushMs } from './metrics-buffer';
 import { apiProxyRequestPath, proxyApi } from './api-proxy';
@@ -4120,7 +4121,8 @@ function refreshPublicCatalogProof(env:Env, trigger:'cron'|'visibility_change') 
 }
 
 export default {
-  async fetch(request: Request, env: Env, ctx: ExecutionContext) {
+  async fetch(input: Request, env: Env, ctx: ExecutionContext) {
+    const { request, peer, verified } = await edgeRequest(input, env);
     const metricsFlushMs = parseMetricsFlushMs(env.METRICS_FLUSH_MS);
     const scopedEnv = env.DB && metricsFlushMs > 0
       ? { ...env, DB: bindMetricsDb(env.DB, env.DB, ctx, metricsFlushMs) }
@@ -4131,6 +4133,7 @@ export default {
     const path = new URL(request.url).pathname;
     // Transport is independent of the community schema, HTML transforms and cookies.
     if (apiProxyRequestPath(path)) {
+      if (peer) ctx.waitUntil(bumpOp(scopedEnv.DB, "edge_identity", "proxy", verified ? "verified" : "fallback"));
       const response = await proxyApi(request, scopedEnv);
       ctx.waitUntil(bumpApiProxy(scopedEnv.DB, request, response.status, scopedEnv.API_PROXY_METRIC_KEY));
       return response;
