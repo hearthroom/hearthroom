@@ -756,6 +756,8 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
     where.push("c.provider = ?");
     binds.push(opts.provider);
   }
+  const zoneIndex = where.length;
+  const zoneBind = binds.length + 1;
   if (opts.zone) {
     where.push("c.zone IN (?, 'all')");
     binds.push(opts.zone);
@@ -829,6 +831,7 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
       binds.push(JSON.stringify(forms), ...forms.map((f) => `% ${f.replace(/[\\%_]/g, (ch) => `\\${ch}`)} %`));
     }
   }
+  const windowStart = binds.length;
   if (opts.since !== undefined) {
     // 日／週／月榜：只看上榜時間在窗口內的卡（owner 2026-09-07：時間是卡片上榜的那一刻）
     const window = boardWindowCondition(opts.since, opts.boardWindow, opts.dailyRankExtension, opts.nov19OutageExposure, opts.nov20OutageReexposure, opts.nov20PartialReexposureElapsed, opts.rankOutageExposure);
@@ -857,8 +860,14 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
   const run = async (mode: "and" | "any") => {
     const search = searchClause(mode);
     const board = opts.boardWindow;
+    // Only public, card-local predicates can run without AUTHOR_JOIN. The
+    // date-bounded paths below additionally require the window to be last.
+    const publicZone = indexed && columns === CARD_ID_COLUMN && opts.zone && !search &&
+      !opts.provider && !opts.submittedOnly && !opts.gameOnly && !opts.gameTags?.length &&
+      !opts.fandom && opts.authorMemberId === undefined && opts.favoritedBy === undefined &&
+      opts.followedBy === undefined;
     if (columns === CARD_ID_COLUMN && !opts.anyStatus && opts.sort === "hot" && !search && opts.zone &&
-        where.length === publicClauseCount + 2 &&
+        (publicZone || where.length === publicClauseCount + 2) &&
         opts.since !== undefined && opts.rankOutageExposure?.length &&
         (board === "day" || board === "week")) {
       // Only these cards can pass the exact window predicate. First publication
@@ -883,7 +892,7 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
       const window = extension >= 0
         ? [...where.slice(0, -1), `CASE WHEN c.registered_at>=? THEN 1 ELSE ${where.at(-1)} END`]
         : where;
-      const windowBinds = extension >= 0 ? [binds[0], opts.since, ...binds.slice(1)] : binds;
+      const windowBinds = extension >= 0 ? [...binds.slice(0, windowStart), opts.since, ...binds.slice(windowStart)] : binds;
       return db.prepare(`WITH ${indexed ? EXCLUDED_AUTHOR_CTES + ", " : ""}rank_candidates(id) AS (
         SELECT id FROM ${registeredSource} AND registered_at${startsAtOrdinary ? ">=" : ">"}?
         ${earlierRegistrations}
@@ -910,7 +919,7 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
         Number.isSafeInteger(opts.since - opts.dailyRankExtension) &&
         !opts.nov19OutageExposure && !opts.nov20OutageReexposure && opts.nov20PartialReexposureElapsed === undefined &&
         !opts.rankOutageExposure?.length &&
-        where.length === publicClauseCount + 2) {
+        (publicZone || where.length === publicClauseCount + 2)) {
       // The outage can extend a card by at most dailyRankExtension. A card
       // earlier than that lower bound must have moderation compensation.
       // The original predicates still decide eligibility, including cohort membership.
@@ -930,36 +939,56 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
     }
     const singleTag = opts.tagGroups?.length === 1;
     const zonedHeat = columns === CARD_ID_COLUMN && !opts.anyStatus && opts.sort === "hot" &&
-      opts.zone && where.length === publicClauseCount + (singleTag ? 2 : 1) && !search &&
-      opts.offset >= 0 && opts.limit >= 0 && Number.isSafeInteger(opts.offset + opts.limit + 1);
-    if (zonedHeat) {
-      // Neither zone can contribute more than offset + limit + 1 eligible cards
-      // to the merged page. Keep every visibility predicate before that limit.
-      const publicScope = where.slice(0, publicClauseCount).join(" AND ");
-      // IS TRUE keeps SQLite from turning EXISTS into a join after the
-      // membership and policy probes. Rare tags may visit the entire zone.
-      const tagFilter = singleTag
-        ? `AND ${inList("c", "?5")} IS TRUE`
-        : "";
-      // Match the opt-in term in 0221 only here. This branch orders full
-      // ties explicitly; a planner change elsewhere could invalidate cursors.
-      const heatGuard = indexed ? "AND (c.board_hidden=0) IS TRUE" : "";
+      opts.zone && where.length === publicClauseCount + (singleTag ? 2 : 1) && !search;
+    const recent = opts.sort === "new";
+    if ((zonedHeat || (publicZone && (opts.sort === "hot" || recent))) &&
+        opts.offset >= 0 && opts.limit >= 0 && Number.isSafeInteger(opts.offset + opts.limit + 1)) {
+      // Share bound values across both branches, including up to 60 tag groups.
+      // These generated predicates contain only anonymous parameters. The zone
+      // is replaced by one equality per branch to preserve the index order.
+      let param = 0;
+      const tagPredicates: string[] = [];
+      const filters = where.map((clause, i) => {
+        const sql = clause.replace(/\?/g, () => `?${++param}`);
+        if (i === zoneIndex) return "";
+        // Keep SQLite from flattening the per-card tag test into a join.
+        if (clause.includes("json_each(c.tags)")) {
+          tagPredicates.push(`(${sql}) IS TRUE`);
+          return "";
+        }
+        if (i === where.length - 1 && opts.since !== undefined && (opts.dailyRankExtension ?? 0) >= 0) {
+          // Compensation can only extend eligibility. Avoid evaluating the
+          // recursive expiry calculation for already eligible registrations.
+          return `CASE WHEN c.registered_at>=?${binds.length + 1} THEN 1 ELSE ${sql} END`;
+        }
+        return sql;
+      }).filter(Boolean);
+      // Rare tags can reject almost the entire zone before any policy or
+      // ownership probes. Keep this order on the legacy branch as well.
+      filters.unshift(...tagPredicates);
+      const args = [...binds];
+      if (opts.since !== undefined && (opts.dailyRankExtension ?? 0) >= 0) args.push(opts.since);
+      const branchLimit = args.length + 1;
+      const index = recent ? "idx_cards_provider_zone" : indexed ? "idx_cards_listed_heat" : "idx_cards_zone_heat";
+      if (indexed && !recent) filters.push("(c.board_hidden=0) IS TRUE");
+      // Before the split, complete heat ties followed provider/zone traversal
+      // (zone then rowid). Newest already has a global descending id tie break.
+      const order = recent ? "registered_at DESC, id DESC" : "heat DESC, talk_num DESC, registered_at DESC";
       const topInZone = (zoneCondition: string) => `
         SELECT c.id, c.zone, c.heat, c.talk_num, c.registered_at
-        FROM cards c INDEXED BY ${indexed ? 'idx_cards_listed_heat' : 'idx_cards_zone_heat'}
-        WHERE ${zoneCondition} ${tagFilter} AND ${publicScope} ${heatGuard}
-        ORDER BY c.heat DESC, c.talk_num DESC, c.registered_at DESC, c.id
-        LIMIT ?2`;
-      // The old provider/zone scan visits complete ties by zone, then row ID.
+        FROM cards c INDEXED BY ${index}
+        WHERE ${zoneCondition} AND ${filters.join(" AND ")}
+        ORDER BY ${order}${recent ? "" : ", id"}
+        LIMIT ?${branchLimit}`;
       return db.prepare(`${prefix}
         SELECT CAST(r.id AS TEXT) AS id FROM (
-          SELECT * FROM (${topInZone("c.zone = ?1")})
+          SELECT * FROM (${topInZone(`c.zone = ?${zoneBind}`)})
           UNION ALL
-          SELECT * FROM (${topInZone("c.zone = 'all' AND ?1 <> 'all'")})
+          SELECT * FROM (${topInZone(`c.zone = 'all' AND ?${zoneBind} <> 'all'`)})
         ) r
-        ORDER BY r.heat DESC, r.talk_num DESC, r.registered_at DESC, r.zone, r.id
-        LIMIT ?3 OFFSET ?4`)
-        .bind(opts.zone, opts.offset + opts.limit + 1, opts.limit + 1, opts.offset, ...(singleTag ? [binds[1]] : []))
+        ORDER BY ${recent ? "r.registered_at DESC, r.id DESC" : "r.heat DESC, r.talk_num DESC, r.registered_at DESC, r.zone, r.id"}
+        LIMIT ?${branchLimit + 1} OFFSET ?${branchLimit + 2}`)
+        .bind(...args, opts.offset + opts.limit + 1, opts.limit + 1, opts.offset)
         .all<T>();
     }
     const authorSeek = columns === CARD_ID_COLUMN && !opts.anyStatus &&
@@ -1279,11 +1308,11 @@ export async function getAuthor(db: D1Database, memberId: string, allowNsfw = fa
       `SELECT am.handle AS handle, MAX(COALESCE(am.display_name,c.author_name)) AS author_name, MAX(CASE WHEN am.display_name IS NOT NULL THEN am.avatar_url ELSE c.author_avatar END) AS author_avatar,
               MAX(am.is_official) AS is_official, MAX(am.bio) AS bio, MAX(am.cover) AS cover, MAX(am.tip_links) AS tip_links, COUNT(*) AS card_count, SUM(c.talk_num) AS talk_total, MIN(c.registered_at) AS joined_at,
               GROUP_CONCAT(DISTINCT c.provider) AS providers
-       FROM cards c ${AUTHOR_JOIN}
-       WHERE am.id = ? AND ${NOT_A_COPY("c")} AND ${listed(allowNsfw)} AND c.provider='${DEFAULT_PROVIDER}'
+       FROM cards c INDEXED BY idx_cards_author ${AUTHOR_JOIN}
+       WHERE am.id = ? AND ${AUTHOR_CANDIDATES} AND ${NOT_A_COPY("c")} AND ${listed(allowNsfw)} AND c.provider='${DEFAULT_PROVIDER}'
        ${exclusion ? `AND ${exclusion.sql}` : ''}`,
     )
-    .bind(memberId,...(exclusion ? [exclusion.value] : []))
+    .bind(memberId,memberId,memberId,...(exclusion ? [exclusion.value] : []))
     .first<{
       handle: string | null;
       is_official: number;
