@@ -58,8 +58,9 @@ describe("docs 變體", () => {
 
   it("處理器接上之前就失敗的圖（例如離線、快取裡的失敗）掛載後也換成失敗框", async () => {
     complete = true;
+    vi.spyOn(HTMLImageElement.prototype, "decode").mockRejectedValue(new Error("broken"));
     const root = await mount({ variant: "docs", source: "![離線](https://cdn.test/offline.png)" });
-    expect(root.querySelector(".readme__fail-text")?.textContent).toBe("離線");
+    await vi.waitFor(() => expect(root.querySelector(".readme__fail-text")?.textContent).toBe("離線"));
   });
 
   it("連結裡的圖載不到時不放重新載入按鈕（連結裡不能再有按鈕）", async () => {
@@ -102,6 +103,7 @@ describe("docs 變體", () => {
     img.dispatchEvent(new Event("load"));
     const button = root.querySelector<HTMLButtonElement>(".readme__zoom")!;
     expect(button.dataset.zoomable).toBe("yes");
+    expect(button.getAttribute("aria-label")).toBe("放大圖片：大圖");
     button.click();
     await nextTick(); await nextTick();
     const dialog = document.body.querySelector(".viewer")!;

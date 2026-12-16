@@ -168,6 +168,7 @@ import { type Env, HttpError } from "./types";
 import { isSandboxHost, serveSandbox } from "./sandbox";
 import { serveGameRelay } from "./game-relay";
 import { gameRoutes, usedGameComponents } from "./game-routes";
+import { README_MEDIA_PATH } from "./game-readme-media";
 import { gameSourceRoutes } from "./game-source-routes";
 import { FEATURES, GAME_API, carriesGameFields, featureOn, scrubGameFields, type Feature } from "./feature-gates";
 import { countGameReviews, pendingGamePromoImages, publishedPromoImages } from "./game-cards";
@@ -255,7 +256,7 @@ app.use('*',async(c,next)=>{
  if(path==='/internal/qa/browser-context')return qaContextRoutes.fetch(c.req.raw,c.env,c.executionCtx);
  // These resource handlers emit no product or attribution events. Match
  // only literal read paths so a product request always gets its QA fence.
- if (readMethod(c.req.method) && (path.startsWith('/assets/') || avatarPath.test(path) || publicConfigPaths.has(path))) return next();
+ if (readMethod(c.req.method) && (path.startsWith('/assets/') || path.startsWith(README_MEDIA_PATH) || avatarPath.test(path) || publicConfigPaths.has(path))) return next();
  // Auth writes and credential issuance still take their own fresh snapshot.
  const sharesSession = path !== '/v1/providers' && canReadSiteSession(c);
  if(await verifyQAContext(c.req.raw,c.env)||await qaSessionHint(c.req.raw,c.env.DB,sharesSession?c.env.siteSessionRead:undefined)){

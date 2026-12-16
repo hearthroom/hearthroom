@@ -46,9 +46,11 @@ function markZoomable(img: HTMLImageElement) {
   if (!button) return;
   const zoomable = img.naturalWidth > img.clientWidth + 1 || img.naturalHeight > img.clientHeight + 1;
   button.dataset.zoomable = zoomable ? "yes" : "no";
+  // 名稱先收起來：重新載入後可能換邊
+  button.dataset.label ??= button.getAttribute("aria-label") ?? "";
   // 不能放大的圖不是按鈕：拿掉焦點與名稱，讀屏器直接唸圖的替代文字
-  if (zoomable) { button.removeAttribute("tabindex"); button.setAttribute("aria-label", button.dataset.label ?? ""); }
-  else { button.tabIndex = -1; button.dataset.label ??= button.getAttribute("aria-label") ?? ""; button.removeAttribute("aria-label"); }
+  if (zoomable) { button.removeAttribute("tabindex"); button.setAttribute("aria-label", button.dataset.label); }
+  else { button.tabIndex = -1; button.removeAttribute("aria-label"); }
 }
 function settle(img: HTMLImageElement) {
   img.removeAttribute("data-pending");
@@ -100,7 +102,8 @@ function sweep() {
   for (const img of root.value?.querySelectorAll<HTMLImageElement>("img[data-pending]") ?? []) {
     if (!img.complete || !img.currentSrc) continue;
     if (img.naturalWidth) settle(img);
-    else fail(img);
+    // 只有寬高屬性的 SVG 在部分瀏覽器 naturalWidth 也是 0：交給 decode() 判斷真的壞了沒
+    else img.decode().then(() => settle(img), () => fail(img));
   }
 }
 onMounted(sweep);
@@ -196,31 +199,32 @@ function onClick(e: MouseEvent) {
 </template>
 
 <style scoped>
-/* ===== 卡片介紹（卡片頁、編輯器預覽、工坊、遊玩資訊）：標題已經降兩級（h3 起），顏色全走設計變數 ===== */
-.readme:not(.readme--docs) { max-width: 72ch; font-size: 15px; line-height: 1.8; overflow-wrap: anywhere; }
-.readme:not(.readme--docs) :deep(> :first-child) { margin-top: 0; }
-.readme:not(.readme--docs) :deep(> :last-child) { margin-bottom: 0; }
-.readme:not(.readme--docs) :deep(p) { margin: 0.6em 0; }
-.readme:not(.readme--docs) :deep(h3) { margin: 1.4em 0 0.5em; padding-bottom: 0.3em; font-size: 20px; box-shadow: 0 1px 0 var(--line); }
-.readme:not(.readme--docs) :deep(h4) { margin: 1.2em 0 0.4em; font-size: 17px; }
-.readme:not(.readme--docs) :deep(h5), .readme:not(.readme--docs) :deep(h6) { margin: 1em 0 0.3em; font-size: 15px; }
-.readme:not(.readme--docs) :deep(ul), .readme:not(.readme--docs) :deep(ol) { margin: 0.5em 0; padding-left: 1.4em; }
-.readme:not(.readme--docs) :deep(a) { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }
-.readme:not(.readme--docs) :deep(img) { max-width: 100%; height: auto; border-radius: var(--r-md); }
+/* ===== 卡片介紹（卡片頁、編輯器預覽、工坊、遊玩資訊）：標題已經降兩級（h3 起），顏色全走設計變數。
+ * :where() 讓選擇器權重跟改版前一樣，遊玩資訊面板對 .readme 的覆寫照舊勝出 ===== */
+.readme:where(:not(.readme--docs)) { max-width: 72ch; font-size: 15px; line-height: 1.8; overflow-wrap: anywhere; }
+.readme:where(:not(.readme--docs)) :deep(> :first-child) { margin-top: 0; }
+.readme:where(:not(.readme--docs)) :deep(> :last-child) { margin-bottom: 0; }
+.readme:where(:not(.readme--docs)) :deep(p) { margin: 0.6em 0; }
+.readme:where(:not(.readme--docs)) :deep(h3) { margin: 1.4em 0 0.5em; padding-bottom: 0.3em; font-size: 20px; box-shadow: 0 1px 0 var(--line); }
+.readme:where(:not(.readme--docs)) :deep(h4) { margin: 1.2em 0 0.4em; font-size: 17px; }
+.readme:where(:not(.readme--docs)) :deep(h5), .readme:where(:not(.readme--docs)) :deep(h6) { margin: 1em 0 0.3em; font-size: 15px; }
+.readme:where(:not(.readme--docs)) :deep(ul), .readme:where(:not(.readme--docs)) :deep(ol) { margin: 0.5em 0; padding-left: 1.4em; }
+.readme:where(:not(.readme--docs)) :deep(a) { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; }
+.readme:where(:not(.readme--docs)) :deep(img) { max-width: 100%; height: auto; border-radius: var(--r-md); }
 /*
  * 還沒載好的圖先佔一塊 3:4（介紹圖多半是直式長圖）。延遲載入看的是圖離視窗多遠，
  * 高 0 的圖全擠在一起就全部算「快看到了」；佔了位，捲不到的才真的延後（100257：九張 → 五張）。
  */
-.readme:not(.readme--docs) :deep(img[data-pending]) { display: block; width: 100%; aspect-ratio: 3 / 4; background: var(--surface-2); }
-.readme:not(.readme--docs) :deep(blockquote) { margin: 1em 0; padding: 0.2em 1em; border-left: 3px solid var(--accent); border-radius: 0 var(--r-sm) var(--r-sm) 0; background: var(--surface-2); color: var(--text-2); }
-.readme:not(.readme--docs) :deep(code) { padding: 1px 6px; border-radius: 4px; background: var(--surface-2); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.88em; }
-.readme:not(.readme--docs) :deep(pre) { overflow-x: auto; padding: var(--s-3) var(--s-4); border-radius: var(--r-md); background: var(--surface-2); }
-.readme:not(.readme--docs) :deep(pre code) { padding: 0; background: none; }
-.readme:not(.readme--docs) :deep(hr) { height: 1px; margin: 1.5em 0; border: 0; background: var(--line); }
-.readme:not(.readme--docs) :deep(.readme__table) { margin: 1em 0; overflow-x: auto; }
-.readme:not(.readme--docs) :deep(table) { width: 100%; border-collapse: collapse; font-size: 14px; }
-.readme:not(.readme--docs) :deep(th), .readme:not(.readme--docs) :deep(td) { padding: 8px 12px; text-align: left; box-shadow: inset 0 -1px 0 var(--line); }
-.readme:not(.readme--docs) :deep(th) { color: var(--text-2); font-weight: 600; }
+.readme:where(:not(.readme--docs)) :deep(img[data-pending]) { display: block; width: 100%; aspect-ratio: 3 / 4; background: var(--surface-2); }
+.readme:where(:not(.readme--docs)) :deep(blockquote) { margin: 1em 0; padding: 0.2em 1em; border-left: 3px solid var(--accent); border-radius: 0 var(--r-sm) var(--r-sm) 0; background: var(--surface-2); color: var(--text-2); }
+.readme:where(:not(.readme--docs)) :deep(code) { padding: 1px 6px; border-radius: 4px; background: var(--surface-2); font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 0.88em; }
+.readme:where(:not(.readme--docs)) :deep(pre) { overflow-x: auto; padding: var(--s-3) var(--s-4); border-radius: var(--r-md); background: var(--surface-2); }
+.readme:where(:not(.readme--docs)) :deep(pre code) { padding: 0; background: none; }
+.readme:where(:not(.readme--docs)) :deep(hr) { height: 1px; margin: 1.5em 0; border: 0; background: var(--line); }
+.readme:where(:not(.readme--docs)) :deep(.readme__table) { margin: 1em 0; overflow-x: auto; }
+.readme:where(:not(.readme--docs)) :deep(table) { width: 100%; border-collapse: collapse; font-size: 14px; }
+.readme:where(:not(.readme--docs)) :deep(th), .readme:where(:not(.readme--docs)) :deep(td) { padding: 8px 12px; text-align: left; box-shadow: inset 0 -1px 0 var(--line); }
+.readme:where(:not(.readme--docs)) :deep(th) { color: var(--text-2); font-weight: 600; }
 
 /* ===== 程式文件（組件頁、源頁）：ui.md 附錄；外框面板由頁面給（.cp-readme／.spage__readme） ===== */
 /* 中日韓字形不會跟著 lang 改順序：字型清單的順序就是選用順序，所以各語言各寫一份（預設＝繁中） */
