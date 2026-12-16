@@ -139,8 +139,18 @@ it.each(["sandbox", "classic"] as const)("runs independent game review for a %s 
   expect(refused.status).toBe(200);
   await expectAuthorState("denied", update!.versionId, "fixture trial");
   expect(await gameMarker()).toEqual({ is_game: 1, game_engine: engine });
-  await ordinaryApprove(update!.reviewId,secondClaim);
-  expect(await gameMarker()).toEqual({ is_game: 0, game_engine: null });
+  if (adult) {
+    await ordinaryApprove(update!.reviewId, secondClaim);
+    expect(await gameMarker()).toEqual({ is_game: 0, game_engine: null });
+  } else {
+    const rejected = await call(`/v1/review/${update!.reviewId}/stamp`, "reviewer", {
+      verdict: "reject", reasons: ["other"], note: "Ordinary card rejection.", generation: secondClaim,
+    });
+    expect(rejected.status, await rejected.clone().text()).toBe(200);
+    expect(await rejected.json()).toMatchObject({ status: "rejected" });
+    await expectAuthorState("denied", update!.versionId, "fixture trial");
+    expect(await gameMarker()).toEqual({ is_game: 1, game_engine: engine });
+  }
 
   expect((await call("/v1/cards/game-review/edit", "author", {})).status).toBe(200);
   await submit();
