@@ -125,7 +125,11 @@ describe("送審時讀整份設定", () => {
     const bindings = { bindings: [{ worldbookId: "wb-1" }] };
     const book = { name: "測試世界書", description: "設定" };
     const entries = { entries: [{ name: "條目", content: "條目🙂", keywords: ["測試"] }] };
-    const asset = { rules: [{ find: "fixture", replace: replacement, trimStrings: ["\n"] }] };
+    const promoImages = ["https://media.example/promo.webp"];
+    const asset = {
+      rules: [{ find: "fixture", replace: replacement, trimStrings: ["\n"] }],
+      game: { howToPlay: "Legacy reviewer instructions", promoImages },
+    };
     provider({
       "/open/v1/role/detail": detail,
       "/open/v1/worldbook/bindings": bindings,
@@ -158,6 +162,8 @@ describe("送審時讀整份設定", () => {
 
     const sealed = await readSealedForReview({ ...env, HOSTING_SERVICE_KEY: "k" }, revisionId, "arkolink");
     expect(sealed).toEqual(draft);
+    expect(sealed.promoImages).toEqual(promoImages);
+    expect(sealed).not.toHaveProperty("gameHowToPlay");
   });
 
   it("封存回應尚未完整結束時回 502", async () => {
