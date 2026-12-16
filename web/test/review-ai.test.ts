@@ -131,6 +131,17 @@ it('switching an AI rejection to approve drops the untouched rejection draft so 
   expect(field!.value).toBe('');
 });
 
+it('switching an AI rejection to approve-not-as-a-game drops the untouched rejection draft so it never becomes the reason shown to the author', async () => {
+  mocks.fetchReviewDetail.mockImplementation(async () => { const d = detail({}); return { ...d, detail: { ...d.detail, game: { status: 'pending', tags: [] } } }; });
+  routes['/v1/review/s1/ai'] = aiWith(suggestion({ at: 5, authorNote: 'Give the player something to answer.' }));
+  await mountPage('/en/review/s1');
+  await waitAi();
+  expect(host.querySelector<HTMLTextAreaElement>('#review-note')!.value).toBe('Give the player something to answer.');
+  host.querySelector<HTMLInputElement>('[data-choose-skip-game] input')!.click(); await nextTick();
+  expect(checked()).toBe('skipGame');
+  expect(host.querySelector<HTMLTextAreaElement>('#review-note')!.value).toBe('');
+});
+
 it('the decision defaults to the AI rejection; unchanged it finalizes as the AI suggests in one click, with the AI id and time, the inaccurate mark and the note for the AI', async () => {
   thenDecided('reject', 'ai');
   routes['/v1/review/s1/ai'] = aiWith(suggestion({ at: 5, authorNote: 'Give the player something to answer.' }));

@@ -315,6 +315,22 @@ describe("改判為通過：處理", () => {
     expect(duringReviewer.reviews.find((r: any) => r.id === id).note).toBe("");
   });
 
+  it("被駁回的遊戲投稿改判：詳情照樣看得到遊戲投稿；可以只通過卡片、不收錄遊戲", async () => {
+    const { original, cardId } = await rejected();
+    const { version_id } = (await env.DB.prepare("SELECT version_id FROM hosting_versions WHERE submission_id=?").bind(original).first<{ version_id: string }>())!;
+    await env.DB.prepare(`INSERT INTO card_game_reviews(version_id,card_id,engine,how_to_play,status,generation,created_at,author_tags,promo_images)
+      VALUES (?,?,'dom','','pending','g0',1,'[19]','[]')`).bind(version_id, cardId).run();
+    const id = await started(original);
+    generations.set(id + "mgr", (await env.DB.prepare("SELECT claim_generation FROM review_submissions WHERE id=?").bind(id).first<{ claim_generation: string }>())!.claim_generation);
+    expect((await queue("mgr")).find((i) => i.id === id)?.game).toEqual({ tags: [19] });
+    const detail = (await (await SELF.fetch(`https://c.test/v1/review/${id}/detail`, { headers: bearer("mgr") })).json()) as any;
+    expect(detail.detail.game).toEqual({ status: "pending", tags: [19] });
+    const res = await act(id, "stamp", "mgr", { finalSource: "human_no_ai", verdict: "approve", gameSkipReason: "比較像聊天故事" });
+    expect(res.status).toBe(200);
+    expect(await env.DB.prepare("SELECT status,is_game FROM cards WHERE id=?").bind(cardId).first()).toEqual({ status: "approved", is_game: 0 });
+    expect(await env.DB.prepare("SELECT status FROM card_game_reviews WHERE version_id=?").bind(version_id).first()).toEqual({ status: "denied" });
+  });
+
   it("發起人核准（領取超過 45 分鐘也不逾時）：卡片上架、作者只收到一般的通過通知、追蹤者收到新作通知", async () => {
     const { original, cardId } = await rejected();
     const follower = await makeMember(FOLLOWER);

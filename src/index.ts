@@ -3339,10 +3339,10 @@ app.get("/v1/review/:id/detail", async (c) => {
   }
   if (s.status === 'pending' || retainUntil) {
     const game = await c.env.DB.prepare(`SELECT g.promo_images,g.author_tags,g.status FROM hosting_versions v
-      JOIN card_game_reviews g ON g.version_id=v.version_id WHERE v.submission_id=?`).bind(s.id)
+      JOIN card_game_reviews g ON g.version_id=v.version_id WHERE v.submission_id IN (?1,?2)`).bind(s.id, s.flip_of ?? s.id)
       .first<{ promo_images: string; author_tags: string; status: string }>();
     if (game && game.promo_images !== "[]") detail.promoImages = JSON.parse(game.promo_images);
-    // 這版同時投稿成遊戲：待審＝通過就一併收錄；定案後保留期間顯示收錄結果
+    // 這版同時投稿成遊戲：待審＝通過就一併收錄；定案後保留期間顯示收錄結果。改判單核准前版本列還掛在原單上
     if (game && game.status !== "none") detail.game = { status: game.status as "pending" | "confirmed" | "denied", tags: JSON.parse(game.author_tags) as number[] };
   }
   // 作者另外從卡片登記列給（reviewAuthor），審核單種類都一樣；快照裡的不用
