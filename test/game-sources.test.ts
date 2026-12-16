@@ -34,6 +34,9 @@ it("protects source membership and resolves component previews from the same pub
       requires: { protocol: 2, capabilities: [], components: {} }, files: [{ path: "cover.png", bytes: 1, sha256: "b".repeat(64) }],
       provides: { commands: [], events: [], contexts: [], tools: [], variables: null }, agentGuide: "AGENTS.md", saveVersion: 1 });
     if (url.pathname.endsWith("/README.en.md")) return new Response("[Guide](./guide.md)\n![Cover](cover.png)");
+    if (url.pathname.endsWith("/README.ko.md")) return new Response("a".repeat(65_537));
+    if (url.pathname.endsWith("/README.ja.md")) return new Response(new Uint8Array([0xff]));
+    if (url.pathname.endsWith("/README.md")) return new Response("預設說明\n![Cover](cover.png)");
     return new Response(null, { status: 404 });
   });
   const list = "/v1/me/component-sources";
@@ -55,8 +58,13 @@ it("protects source membership and resolves component previews from the same pub
   const preview = await api(detail, alice);
   expect(preview.headers.get("Cache-Control")).toBe("private, no-store");
   const component = await preview.json<Record<string, unknown>>();
-  expect(component).toMatchObject({ added: false, commit, sourceName: "Tools" });
+  expect(component).toMatchObject({ added: false, commit, sourceName: "Tools",
+    readmeLang: "en", readmeBase: { owner: "fixtures", repo: "game-tools", commit, dir: "components/doors" } });
   expect(component.readme).not.toContain("![Cover]");
+  for (const lang of ["ko", "ja"]) {
+    const fallback = await api(source + "/components/doors?lang=" + lang, alice);
+    expect(await fallback.json()).toMatchObject({ readmeLang: "default", readme: "預設說明\n&#33;[Cover](cover.png)" });
+  }
   expect((await (await api(list, alice)).json())).toEqual({ items: [], max: 20 });
   expect((await api(install, alice)).status).toBe(403);
   expect((await api(list, alice, "POST", { repo: "https://sukisuki.ai/games/components/sources/gh/fixtures/game-tools" })).status).toBe(201);

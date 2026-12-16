@@ -18,6 +18,7 @@ const communityKey = "fixture-index-community-key";
 type Service = "hosting" | "official" | "community";
 const file = new TextEncoder().encode("export { };");
 const art = new Uint8Array([0x89,0x50,0x4e,0x47,0x0d,0x0a,0x1a,0x0a,0,0,0,0]);
+const writeDataPoint = vi.fn<AnalyticsEngineDataset["writeDataPoint"]>();
 let sha: string;
 
 async function api(path: string, input?: unknown, user?: number, service?: Service) {
@@ -31,7 +32,8 @@ async function api(path: string, input?: unknown, user?: number, service?: Servi
     method: input === undefined ? "GET" : "POST", headers,
     ...(input !== undefined ? { body: JSON.stringify(input) } : {}),
   }), { ...env, HOSTING_SERVICE_KEY: key, GAME_COMMUNITY_SOURCE: src, GAME_OFFICIAL_SOURCE: officialSrc,
-    GAME_OFFICIAL_INDEX_KEY: officialKey, GAME_COMMUNITY_INDEX_KEY: communityKey }, ctx);
+    GAME_OFFICIAL_INDEX_KEY: officialKey, GAME_COMMUNITY_INDEX_KEY: communityKey,
+    ANALYTICS_ENABLED: "true", EVENTS: { writeDataPoint } }, ctx);
   const data: any = await response.json().catch(() => null);
   await waitOnExecutionContext(ctx);
   return { status: response.status, data, cacheControl: response.headers.get("Cache-Control") };
@@ -52,6 +54,7 @@ it("indexes approved community versions through the service, rejects legacy revi
   let license = "MIT";
   let rating = "G";
   let release = "1.0.0";
+  let failReadme = false;
   const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
     const url = new URL(String(input));
     if (url.host === "api.github.com") {
@@ -72,6 +75,14 @@ it("indexes approved community versions through the service, rejects legacy revi
       title: { "zh-Hant": "遊戲示例", en: "Demo game" }, summary: { "zh-Hant": "合成說明", en: "Synthetic description" },
       license, dir: "components/demo",
     }] });
+    if (url.pathname.includes("/components/demo/README")) {
+      if (failReadme) return new Response(null, { status: 503 });
+      if (url.pathname.endsWith("/README.md")) return new Response("Guide for " + release);
+      if (url.pathname.endsWith("/README.ja.md")) return new Response("遊び方");
+      if (url.pathname.endsWith("/README.ko.md")) return new Response("a".repeat(65_537));
+      if (url.pathname.endsWith("/README.zh-Hans.md")) return new Response(new Uint8Array([0xff]));
+      return new Response(null, { status: 404 });
+    }
     if (url.pathname.endsWith("/README.ja.md") && url.pathname.includes("c".repeat(40))) return new Response("a".repeat(65_537));
     if (url.pathname.endsWith("/README.md")) return new Response(url.pathname.includes("c".repeat(40)) ? "Updated README only" : "Community README");
     if (url.pathname.endsWith("/component.json")) return Response.json({
@@ -111,6 +122,17 @@ it("indexes approved community versions through the service, rejects legacy revi
   const registration = await api("/internal/components/index-community", payload, undefined, "community");
   expect(registration.status, JSON.stringify(registration.data)).toBe(201);
   expect(registration.data.status).toBe("approved");
+  const storedReadmes = await env.DB.prepare("SELECT lang FROM game_component_readmes WHERE review_id=? ORDER BY lang")
+    .bind(registration.data.reviewId).all();
+  expect(storedReadmes.results).toEqual([{ lang: "default" }, { lang: "ja" }]);
+  const exclusions = writeDataPoint.mock.calls
+    .map(([point]) => point?.blobs)
+    .filter(blobs => blobs?.[0] === "game_component_readme_excluded");
+  expect(exclusions).toHaveLength(2);
+  expect(exclusions).toEqual(expect.arrayContaining([
+    ["game_component_readme_excluded", "too_large", "community", "ko"],
+    ["game_component_readme_excluded", "invalid_utf8", "community", "zh-Hans"],
+  ]));
   const pending = await env.DB.prepare("SELECT manifest_sha AS manifestSha256 FROM game_component_versions WHERE review_id=?")
     .bind(registration.data.reviewId).first<{ manifestSha256: string }>();
   expect((await api("/v1/component-sources/community")).data).toMatchObject({ commit: first, readme: "Community README" });
@@ -137,12 +159,29 @@ it("indexes approved community versions through the service, rejects legacy revi
     .toMatchObject([{ id: "community/demo", version: "1.0.0", declaredUses: 1 }]);
   expect((await api("/v1/components/community/demo")).data).toMatchObject({
     id: "community/demo", manifest: { engine: "dom" }, versions: [{ version: "1.0.0" }], declaredUses: 1,
+    readme: "Guide for 1.0.0", readmeLang: "default",
+    readmeBase: { owner: "fixture", repo: "catalog", commit: first, dir: "components/demo" },
   });
+  expect((await api("/v1/components/community/demo?lang=ja")).data)
+    .toMatchObject({ readme: "遊び方", readmeLang: "ja", summary: "Synthetic description" });
+  for (const lang of ["ko", "zh-Hans"]) {
+    expect((await api("/v1/components/community/demo?lang=" + lang)).data)
+      .toMatchObject({ readme: "Guide for 1.0.0", readmeLang: "default" });
+  }
+  expect((await api("/v1/components")).data.items[0]).not.toHaveProperty("readme");
   tag = second;
   expect((await api("/internal/components/index-community", { ...payload, commit: second }, undefined, "community")).status).toBe(409);
   release = "1.1.0";
+  failReadme = true;
+  expect((await api("/internal/components/index-community", { ...payload, version: release, commit: second }, undefined, "community")).status).toBe(503);
+  expect((await api("/v1/components")).data.items).toMatchObject([{ version: "1.0.0" }]);
+  failReadme = false;
   expect((await api("/internal/components/index-community", { ...payload, version: release, commit: second }, undefined, "community")).status).toBe(201);
   expect((await api("/v1/components")).data.items).toMatchObject([{ version: "1.1.0" }]);
+  expect((await api("/v1/components/community/demo?version=1.0.0")).data)
+    .toMatchObject({ readme: "Guide for 1.0.0", readmeBase: { commit: first } });
+  expect((await api("/v1/components/community/demo")).data)
+    .toMatchObject({ readme: "Guide for 1.1.0", readmeBase: { commit: second } });
   const refresh = "/internal/components/index-source/community";
   main = "c".repeat(40);
   expect((await api(refresh, { source: src, commit: main }, author)).status).toBe(401);
