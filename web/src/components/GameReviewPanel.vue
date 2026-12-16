@@ -63,10 +63,6 @@ function decide(action: "confirm" | "deny") {
       <button type="button" class="btn btn--sm" @click="emit('reload')">{{ $t("review.refresh") }}</button>
     </div>
 
-    <div class="game-review__block">
-      <h3>{{ $t("games.review.howto") }}</h3>
-      <p class="game-review__howto" data-game-review-howto>{{ record.howToPlay }}</p>
-    </div>
     <div v-if="genres.length" class="game-review__block">
       <h3 id="game-review-genres-h">{{ $t("games.review.genres") }}</h3>
       <ul class="game-review__genres" aria-labelledby="game-review-genres-h" data-game-review-genres>
@@ -96,7 +92,6 @@ function decide(action: "confirm" | "deny") {
 .game-review__head h2 { margin: 0; font-size: 16px; font-weight: 600; }
 .game-review__block { display: grid; gap: var(--s-2); }
 .game-review__block h3 { margin: 0; font-size: 13px; font-weight: 600; color: var(--text-2); }
-.game-review__howto { margin: 0; font-size: 14px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 .game-review__genres { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
 .game-review__reason { display: grid; gap: var(--s-2); }
 .game-review__reason label { font-size: 13px; font-weight: 600; }

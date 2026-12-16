@@ -2,16 +2,17 @@
 import { computed, nextTick, ref, watch } from "vue";
 import GameEditorSection from "@/components/editor/GameEditorSection.vue";
 import type { OwnGameReview } from "@/lib/api";
-import { gameSubmitState, normalizeHowToPlay } from "@/lib/game-submit";
+import { gameSubmitState } from "@/lib/game-submit";
 
 /**
  * 編輯頁發布分區的「投稿為遊戲」（2026-12-16 ui.md §3）。任何卡都能投稿；是不是遊戲由審核員判斷，
  * 這裡不寫定義、不提引擎與組件。
  *
- * - 沒有宣告：一句說明加一顆按鈕，按了在原位展開三欄。填的內容只有按「投稿」才會存，
+ * - 沒有宣告：一句說明加一顆按鈕，按了在原位展開欄位（遊戲類型、宣傳圖）。填的內容只有按「投稿」才會存，
  *   頁面頂端的儲存不帶走它（避免「只想存卡，結果投稿了」）。
- * - 有宣告：三欄跟著頁面頂端的儲存走；狀態來自站台（最新送審版本），可以撤回。
- * 存檔、撤回的確認框都由編輯頁做；這裡只畫狀態、驗投稿的兩個必填欄，送出事件。
+ * - 有宣告：欄位跟著頁面頂端的儲存走；狀態來自站台（最新送審版本），可以撤回。
+ * 存檔、撤回的確認框都由編輯頁做；這裡只畫狀態、驗遊戲類型必選，送出事件。
+ * 試玩步驟依 owner 12/16 裁定拿掉。
  */
 const props = defineProps<{
   isNew: boolean;
@@ -23,18 +24,16 @@ const props = defineProps<{
   busy: boolean;
   /** 按「投稿」後存檔沒成功（卡片其他欄位的錯誤由編輯頁頂端說，不在這裡） */
   saveFailed: boolean;
-  howTo: string;
   tags: number[];
   images: string[];
   adult: boolean;
-  /** 頁面頂端儲存時被擋（已有宣告的卡把步驟或類型清空） */
-  howToAlert: boolean;
+  /** 頁面頂端儲存時被擋（已有宣告的卡把類型清空） */
   tagsAlert: boolean;
   badImage: { src: string; message: string } | null;
 }>();
 const emit = defineEmits<{
-  "update:howTo": [string]; "update:tags": [number[]]; "update:images": [string[]];
-  submit: [{ howToPlay: string; tags: number[] }]; cancel: []; withdraw: []; reload: [];
+  "update:tags": [number[]]; "update:images": [string[]];
+  submit: [{ tags: number[] }]; cancel: []; withdraw: []; reload: [];
 }>();
 
 const formOpen = ref(false);
@@ -42,14 +41,13 @@ const tried = ref(false);
 const root = ref<HTMLElement | null>(null);
 const state = computed(() => gameSubmitState(props.declared, props.review));
 const editing = computed(() => props.declared || formOpen.value);
-const howToMissing = computed(() => (tried.value && !props.declared && !normalizeHowToPlay(props.howTo)) || props.howToAlert);
 const tagsMissing = computed(() => (tried.value && !props.declared && !props.tags.length) || props.tagsAlert);
 // 投稿成功、換成有宣告的樣子之後，表單狀態歸零；撤回後要能再投一次
 watch(() => props.declared, () => { formOpen.value = false; tried.value = false; });
 
 function open() {
   formOpen.value = true;
-  void nextTick(() => root.value?.querySelector<HTMLElement>("#game-howto")?.focus());
+  void nextTick(() => root.value?.querySelector<HTMLElement>("[data-game-genres] button.btn")?.focus());
 }
 function cancel() {
   formOpen.value = false;
@@ -58,12 +56,11 @@ function cancel() {
 }
 function send() {
   tried.value = true;
-  const howToPlay = normalizeHowToPlay(props.howTo);
-  if (!howToPlay || !props.tags.length) {
-    void nextTick(() => root.value?.querySelector<HTMLElement>(!howToPlay ? "#game-howto" : "[data-game-genres] button.btn")?.focus());
+  if (!props.tags.length) {
+    void nextTick(() => root.value?.querySelector<HTMLElement>("[data-game-genres] button.btn")?.focus());
     return;
   }
-  emit("submit", { howToPlay, tags: [...props.tags] });
+  emit("submit", { tags: [...props.tags] });
 }
 
 const chip = computed(() => {
@@ -117,9 +114,9 @@ const description = computed(() => {
       </div>
 
       <template v-else>
-        <GameEditorSection :how-to="howTo" :how-to-alert="howToMissing" :tags="tags" :images="images" :adult="adult"
+        <GameEditorSection :tags="tags" :images="images" :adult="adult"
                            :tags-alert="tagsMissing" :bad-image="badImage"
-                           @update:how-to="emit('update:howTo', $event)" @update:tags="emit('update:tags', $event)" @update:images="emit('update:images', $event)" />
+                           @update:tags="emit('update:tags', $event)" @update:images="emit('update:images', $event)" />
         <p v-if="!declared && saveFailed" class="notice notice--error" role="alert">{{ $t("games.submit.err.save") }}</p>
         <div v-if="!declared" class="game-submit__actions">
           <button type="button" class="btn btn--ghost" :disabled="busy" @click="cancel">{{ $t("dialog.cancel") }}</button>
