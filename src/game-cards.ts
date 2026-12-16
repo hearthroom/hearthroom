@@ -3,6 +3,8 @@ import { auditStmtIfChanged } from "./audit";
 import { CLAIM_TTL_MS, flipReviewAgeAllowed, NOT_WITHDRAWING } from "./review";
 import { NOT_DROPPED } from "./review-drop";
 import { canSeeManualReview } from "./review-manual";
+import type { ProviderId } from "./providers";
+import { NOT_REVIEWER_DELETED } from "./reviewer-card-visibility";
 import { HttpError } from "./types";
 
 export function gameSubmissionStatements(
@@ -31,10 +33,11 @@ export function gameSubmissionStatements(
   return result;
 }
 
-const CURRENT_SUBMISSION = `g.version_id=(
-  SELECT v.version_id FROM hosting_versions v WHERE v.card_id=g.card_id AND v.submission_id IS NOT NULL
+const latestSubmittedVersion = (cardId: "g.card_id" | "c.id") => `(
+  SELECT v.version_id FROM hosting_versions v WHERE v.card_id=${cardId} AND v.submission_id IS NOT NULL
   ORDER BY v.created_at DESC,v.rowid DESC LIMIT 1
 )`;
+const CURRENT_SUBMISSION = `g.version_id=${latestSubmittedVersion("g.card_id")}`;
 const CURRENT_OR_PUBLISHED = `(${CURRENT_SUBMISSION} OR (
   EXISTS(SELECT 1 FROM cards c WHERE c.id=g.card_id AND c.approved_version_id=g.version_id)
   AND NOT EXISTS(SELECT 1 FROM hosting_versions nv JOIN review_submissions nr ON nr.id=nv.submission_id
@@ -63,15 +66,35 @@ export async function readGameReviews(db: D1Database, cardId: string, memberId: 
      OR (s.status='approved' AND g.version_id=?5))`;
   const result = await db.prepare(`SELECT ${GAME_REVIEW_FIELDS},
     CASE WHEN ${canRead} THEN g.how_to_play END AS howToPlay,
-    CASE WHEN ${canRead} THEN g.promo_images END AS promoImages FROM card_game_reviews g
+    CASE WHEN ${canRead} THEN g.promo_images END AS promoImages,
+    CASE WHEN ${canRead} THEN g.author_tags END AS gameTags FROM card_game_reviews g
     JOIN hosting_versions v ON v.version_id=g.version_id
     JOIN review_submissions s ON s.id=v.submission_id
     JOIN cards c ON c.id=g.card_id WHERE g.card_id=?1
     AND ${actorAllowed("?2")} AND ${reviewable()}
     AND (${CURRENT_SUBMISSION} OR c.approved_version_id=g.version_id)
     ORDER BY g.created_at DESC LIMIT 2`).bind(cardId,memberId,now-CLAIM_TTL_MS,now,publicVersion)
-    .all<{ promoImages: string | null } & Record<string, unknown>>();
-  return result.results.map(({ promoImages, ...row }) => ({ ...row, ...(promoImages ? { promoImages: JSON.parse(promoImages) } : {}) }));
+    .all<{ promoImages: string | null; gameTags: string | null } & Record<string, unknown>>();
+  return result.results.map(({ promoImages, gameTags, ...row }) => ({
+    ...row,
+    ...(promoImages ? { promoImages: JSON.parse(promoImages) } : {}),
+    ...(gameTags ? { gameTags: JSON.parse(gameTags) } : {}),
+  }));
+}
+
+export async function readOwnGameReview(db: D1Database, provider: ProviderId, roleId: string, authorNumId: number) {
+  return db.prepare(`SELECT COALESCE(g.status,'none') AS status,
+    CASE WHEN g.status<>'none' THEN g.version_id END AS versionId,
+    a.reason AS reason
+    FROM cards c
+    LEFT JOIN hosting_versions v ON v.version_id=${latestSubmittedVersion("c.id")} AND v.state IN ('pending','approved')
+    LEFT JOIN review_submissions s ON s.id=v.submission_id AND s.status IN ('pending','approved')
+    LEFT JOIN card_game_reviews g ON g.version_id=v.version_id AND g.card_id=c.id AND s.id IS NOT NULL
+    LEFT JOIN audit_log a ON g.status='denied' AND a.subject_kind='game_review'
+      AND a.subject_id=g.version_id AND a.operation_id=g.generation AND a.action='denied'
+    WHERE c.provider=? AND c.source_role_id=? AND c.author_num_id=? AND ${NOT_REVIEWER_DELETED("c.id")}`)
+    .bind(provider, roleId, authorNumId)
+    .first<{ status: "none" | "pending" | "confirmed" | "denied"; versionId: string | null; reason: string | null }>();
 }
 
 export async function publishedPromoImages(db: D1Database, cardId: number, versionId: string | null) {
