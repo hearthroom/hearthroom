@@ -851,7 +851,8 @@ export interface ReviewDetail {
     /** 送審版本的遊戲宣傳圖（作者排序、可直接載入的網址）；不是遊戲卡或沒有圖時不帶 */
     promoImages?: string[];
     /** 這版同時投稿成遊戲：pending＝通過就一併收錄；定案後保留期間是收錄結果。一般卡不帶 */
-    game?: { status: "pending" | "confirmed" | "denied"; tags: number[] };
+    /** 遊戲投稿：待審、收錄或不收錄（不收錄時帶給作者的理由） */
+    game?: { status: "pending" | "confirmed" | "denied"; tags: number[]; reason?: string };
     /** 已定案：私有設定已刪，只剩公開資料 */
     closed?: boolean;
     document: {

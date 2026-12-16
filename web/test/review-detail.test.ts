@@ -1309,7 +1309,8 @@ it('shows a game submission read-only and decides it with the card in one approv
 });
 
 it('approves the card without the game only with a reason the author can read',async()=>{
- api.fetchReviewDetail.mockReset().mockResolvedValue(gameDetail());
+ const skipped=()=>{const d=gameDetail();return {...d,retainUntil:Date.UTC(2026,11,30),submission:{...d.submission,status:'approved',claimedByMe:false,stampedByMe:true,stamps:[{verdict:'approve' as const,note:'',at:2,mine:true,finalSource:'human_no_ai'}]},detail:{...d.detail,game:{status:'denied' as const,tags:[19],reason:'比較像聊天故事'}}};};
+ api.fetchReviewDetail.mockReset().mockResolvedValueOnce(gameDetail()).mockResolvedValue(skipped());
  api.stampReview.mockReset().mockResolvedValue(stampSaved('approve'));
  await remount();
  await vi.waitFor(()=>expect(el.querySelector('[data-choose-skip-game] input')).not.toBeNull());
@@ -1329,7 +1330,13 @@ it('approves the card without the game only with a reason the author can read',a
  expect(el.querySelector('[data-skip-reason-err]')).toBeNull();
  send().click();
  await vi.waitFor(()=>expect(api.stampReview).toHaveBeenCalledWith('s1','local-reviewer',{generation:'g1',finalSource:'human_no_ai',verdict:'approve',note:'',gameSkipReason:'比較像聊天故事'}));
- await vi.waitFor(()=>expect(el.textContent).toContain(i18n.global.t('review.game.skipDone')));
+ // 結果卡：遊戲標示留著、成功字在卡裡、說明欄是寫給作者的理由；遊戲資訊區與不收錄選項不再出現
+ await vi.waitFor(()=>expect(el.querySelector('[data-game-skip-done]')?.textContent).toBe(i18n.global.t('review.game.skipDone')));
+ const result=el.querySelector('[data-result-card]')!.parentElement!;
+ expect(result.querySelector('[data-game-chip]')).not.toBeNull();
+ expect(result.textContent).toContain('比較像聊天故事');
+ expect(el.querySelector('[data-game-info]')).toBeNull();
+ expect(el.querySelector('[data-choose-skip-game]')).toBeNull();
 });
 
 it('has no game block or game option for an ordinary card',async()=>{

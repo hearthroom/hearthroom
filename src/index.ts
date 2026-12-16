@@ -3338,12 +3338,16 @@ app.get("/v1/review/:id/detail", async (c) => {
     if(s.review_worldbook_entries===null&&s.status==='pending')await recordReviewCountsStatement(c.env.DB,s.id,reviewCounts(detail)).run();
   }
   if (s.status === 'pending' || retainUntil) {
-    const game = await c.env.DB.prepare(`SELECT g.promo_images,g.author_tags,g.status FROM hosting_versions v
-      JOIN card_game_reviews g ON g.version_id=v.version_id WHERE v.submission_id IN (?1,?2)`).bind(s.id, s.flip_of ?? s.id)
-      .first<{ promo_images: string; author_tags: string; status: string }>();
+    const game = await c.env.DB.prepare(`SELECT g.promo_images,g.author_tags,g.status,a.reason FROM hosting_versions v
+      JOIN card_game_reviews g ON g.version_id=v.version_id
+      LEFT JOIN audit_log a ON g.status='denied' AND a.subject_kind='game_review'
+        AND a.subject_id=g.version_id AND a.operation_id=g.generation AND a.action='denied'
+      WHERE v.submission_id IN (?1,?2)`).bind(s.id, s.flip_of ?? s.id)
+      .first<{ promo_images: string; author_tags: string; status: string; reason: string | null }>();
     if (game && game.promo_images !== "[]") detail.promoImages = JSON.parse(game.promo_images);
     // 這版同時投稿成遊戲：待審＝通過就一併收錄；定案後保留期間顯示收錄結果。改判單核准前版本列還掛在原單上
-    if (game && game.status !== "none") detail.game = { status: game.status as "pending" | "confirmed" | "denied", tags: JSON.parse(game.author_tags) as number[] };
+    if (game && game.status !== "none") detail.game = { status: game.status as "pending" | "confirmed" | "denied", tags: JSON.parse(game.author_tags) as number[],
+      ...(game.status === "denied" && game.reason ? { reason: game.reason } : {}) };
   }
   // 作者另外從卡片登記列給（reviewAuthor），審核單種類都一樣；快照裡的不用
   delete detail.authorNumId;

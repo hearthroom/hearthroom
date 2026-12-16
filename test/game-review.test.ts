@@ -172,6 +172,8 @@ it.each(["sandbox", "classic"] as const)("reviews a %s game submission as part o
   const secondClaim = await claim(update.reviewId);
   await ordinaryApprove(update.reviewId, secondClaim, { gameSkipReason: "  Plays as a chat story.  " });
   await expectAuthorState("denied", update.versionId, "Plays as a chat story.");
+  // The decided submission keeps its game mark and shows the reason the author got.
+  expect((await detailGame(update.reviewId)).game).toEqual({ status: "denied", tags: gameTags, reason: "Plays as a chat story." });
   expect(await gameMarker()).toEqual({ is_game: 0, game_engine: null });
   expect(await env.DB.prepare("SELECT status FROM review_submissions WHERE id=?").bind(update.reviewId).first("status")).toBe("approved");
 

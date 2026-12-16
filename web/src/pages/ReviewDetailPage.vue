@@ -37,6 +37,7 @@ import { useLocalePath } from "@/lib/use-locale";
 import { readTags } from "@/lib/role-draft";
 import CoverMark from "@/components/CoverMark.vue";
 import ReviewCardInfo from "@/components/ReviewCardInfo.vue";
+import ReviewGameChip from "@/components/ReviewGameChip.vue";
 import GameMedia from "@/components/GameMedia.vue";
 import CoverEye from "@/components/CoverEye.vue";
 import { markReviewCover, type ReviewerCoverState } from "@/lib/api";
@@ -398,6 +399,8 @@ const withdrawOpen = ref(false);
 const withdrawReason = ref("");
 const withdrawError = ref("");
 const myStamp = computed(() => data.value?.submission.stamps.find((s) => s.mine) ?? null);
+/** 定案後的遊戲投稿結果：結果卡上留著遊戲標示；不收錄時說明欄顯示寫給作者的理由 */
+const gameResult = computed(() => (decided.value || stampedByMe.value) && data.value?.detail.game?.status !== 'pending' ? data.value?.detail.game ?? null : null);
 /** 別人蓋的章（現行一張單一章就定案，通常是空的；舊單或日後恢復兩章時才有） */
 const otherStamps = computed(() => data.value?.submission.stamps.filter((s) => !s.mine) ?? []);
 /**
@@ -1085,7 +1088,6 @@ async function decide(verdict: "approve" | "reject") {
     const recorded = res.finalSource ?? source;
     finalSourceDone.value = recorded;
     await settleStamp(target, res.status, { verdict, note: source === 'ai' ? aiBase.value?.note ?? '' : built.body.note ?? '', finalSource: recorded });
-    if (skipGame && active && id.value === target) done.value = t('review.game.skipDone');
   } catch (err) {
     await explainDecideError(err, target, { at: verdict === 'approve' ? 'suggest' : 'note', final: true });
   } finally {
@@ -1732,9 +1734,11 @@ onMounted(() => { void load(); });
         <!-- 送出後（或回頭看審過、已定案的單）：決定區換成結果卡 -->
         <template v-else-if="stampedByMe || decided">
           <h3 class="verdict__title" tabindex="-1" data-decide-title data-result-card>{{ doc.roleName }}</h3>
-          <p v-if="myStamp" class="result__mine"><span class="chip" :class="{ 'chip--reject': myStamp.verdict === 'reject' }">{{ $t(myStamp.verdict === 'approve' ? 'review.result.mine.approve' : 'review.result.mine.reject') }}</span></p>
+          <p v-if="myStamp || gameResult" class="result__mine"><span v-if="myStamp" class="chip" :class="{ 'chip--reject': myStamp.verdict === 'reject' }">{{ $t(myStamp.verdict === 'approve' ? 'review.result.mine.approve' : 'review.result.mine.reject') }}</span><ReviewGameChip v-if="gameResult" /></p>
           <!-- 一張單一章就定案：送出後只會是已上榜或已駁回 -->
           <p v-if="data.submission.status === 'approved' || data.submission.status === 'rejected'" class="result__now">{{ $t(data.submission.status === 'approved' ? 'review.result.now.approved' : 'review.result.now.rejected') }}</p>
+          <!-- 通過但不收錄遊戲：成功字留在結果卡裡（送出後焦點就在這張卡上） -->
+          <p v-if="gameResult?.status === 'denied'" class="result__now" data-game-skip-done>{{ $t("review.game.skipDone") }}</p>
           <!-- 定案的來源（照 AI／改了 AI／無 AI 對照；舊的定案可能是「用我的」） -->
           <p v-if="resultSource" class="result__mine"><span class="chip result__source" :data-final-source="resultSource">{{ $t("reviewAi.two.sourceChip", { source: $t(`reviewAi.two.source.${resultSource}`) }) }}</span></p>
           <!-- 定案後也能標「AI 判斷不準確」：按下就記下，可以取消，不影響這張卡的結果 -->
@@ -1750,7 +1754,7 @@ onMounted(() => { void load(); });
           </ul>
           <div v-if="myStamp" class="field">
             <p class="subtle records__title">{{ $t("review.result.noteTitle") }}</p>
-            <p class="text record__note">{{ myStamp.note || $t("review.confirm.noNote") }}</p>
+            <p class="text record__note">{{ myStamp.note || gameResult?.reason || $t("review.confirm.noNote") }}</p>
           </div>
           <div v-if="otherStamps.length" class="records" data-other-stamps>
             <p class="subtle records__title">{{ $t("review.stampsList") }}</p>
@@ -1867,7 +1871,7 @@ onMounted(() => { void load(); });
             <p class="subtle">{{ $t("review.flipApprove.withdrawHint") }}</p>
           </div>
           <!-- 有 AI 的建議時預選那一項並標「AI 建議」，否則三個選項都不預選；重新審核單沒有「不受理」，駁回限管理員 -->
-          <div class="choices" :class="{ 'choices--handover': showHandover && !gameSubmission }" role="radiogroup" :aria-label="$t('reviewV2.decide.title')" data-decide-choices>
+          <div class="choices" :class="{ 'choices--handover': showHandover && !gameSubmission, 'choices--five': showHandover && gameSubmission }" role="radiogroup" :aria-label="$t('reviewV2.decide.title')" data-decide-choices>
             <label class="choice" :class="{ 'choice--on': choice === 'approve', 'choice--off': approveBlocked || !claimedByMe || !!hold }">
               <input v-model="choice" type="radio" name="decide" value="approve" :disabled="busy || !claimedByMe || !!hold || approveBlocked" />
               <span class="choice__name">{{ $t(reopen ? "review.action.keep" : "reviewV2.decide.approve") }}<span v-if="aiFirst && aiVerdict === 'approve'" class="chip choice__ai" data-ai-option>{{ $t("reviewAi.first.optionChip") }}</span></span>
@@ -2146,8 +2150,10 @@ onMounted(() => { void load(); });
 .choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(180px, 100%), 1fr)); gap: var(--s-2); min-width: 0; }
 .verdict { container-type: inline-size; }
 .choices--handover { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+/* 遊戲投稿的首送多一個「通過，不收錄遊戲」：五個排 3＋2，不讓「轉人工」單獨落到第二列 */
+.choices--five { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .manual__reason { white-space: pre-wrap; overflow-wrap: anywhere; }
-@container (width < 760px) { .choices--handover { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (width < 760px) { .choices--handover, .choices--five { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 760px) { .choices { grid-template-columns: minmax(0, 1fr); } }
 .choice { min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: var(--s-2); row-gap: 2px; align-items: center; padding: var(--s-3); min-height: var(--h-lg); border: 1px solid var(--border); border-radius: var(--r-md); cursor: pointer; }
 .choice input { grid-row: span 2; width: 18px; height: 18px; margin: 0; }
@@ -2188,6 +2194,7 @@ onMounted(() => { void load(); });
 .reason:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .reason:disabled { opacity: 0.55; cursor: default; }
 .result__mine, .result__now { margin: 0; }
+.result__mine { display: flex; flex-wrap: wrap; gap: var(--s-2); }
 .result__source { cursor: default; color: var(--accent-text); background: var(--accent-tint); font-weight: 600; }
 .result__source:hover { color: var(--accent-text); background: var(--accent-tint); }
 .result__retain { margin: 0; overflow-wrap: anywhere; }
