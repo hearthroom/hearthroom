@@ -360,6 +360,6 @@ const guideUrl = computed(() => guideDocUrl("games", String(locale.value)));
 .stream-end { text-align: center; padding: var(--s-6); color: var(--text-2); }
 .tail-skeleton { display: grid; gap: var(--s-4); }
 .tail-skeleton .ghost { aspect-ratio: 3 / 5.3; }
-:lang(ko) .games-empty__body, :lang(ko) .entry-row__txt { word-break: keep-all; }
-:lang(ja) .games-empty__body, :lang(ja) .entry-row__txt { word-break: auto-phrase; }
+:lang(ko) .games-empty__body, :lang(ko) .entry-row__txt, :lang(ko) .entry-panel h2, :lang(ko) .entry-panel p { word-break: keep-all; }
+:lang(ja) .games-empty__body, :lang(ja) .entry-row__txt, :lang(ja) .entry-panel h2, :lang(ja) .entry-panel p { word-break: auto-phrase; }
 </style>
