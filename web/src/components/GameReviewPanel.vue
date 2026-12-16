@@ -15,7 +15,7 @@ const props = defineProps<{
   record: GameReviewRecord;
   primary: boolean;
   busy: boolean;
-  /** 作者已送出新版本，這筆裁決被拒：整塊停用，請審核員重新整理 */
+  /** 卡片狀態已變（新版本、他人或另一分頁已決定、領取逾時、不再符合公開），這筆裁決被拒：整塊停用，請審核員重新整理 */
   stale?: boolean;
   /** 送出失敗（不是世代號變了） */
   failed?: string;

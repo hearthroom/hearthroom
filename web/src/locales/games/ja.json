@@ -262,7 +262,7 @@
   "games.review.reason.err": "確認しない場合は理由を入力してください",
   "games.review.done.confirm": "ゲームとして確認しました",
   "games.review.done.deny": "確認しない判断を記録しました",
-  "games.review.err.stale": "作者が新しいバージョンを送ったため、この判断は送信されませんでした。再読み込みしてからもう一度確認してください。",
+  "games.review.err.stale": "このカードの状態が変わったため、この判断は送信されませんでした。再読み込みしてからご確認ください。",
   "games.review.err.save": "送信できませんでした。もう一度お試しください。",
   "games.review.row.inReview": "審査中",
   "games.review.row.notPublic": "未公開",

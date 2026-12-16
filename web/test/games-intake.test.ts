@@ -160,9 +160,9 @@ describe("review: game confirmation", () => {
     expect(root.querySelector("[data-game-review-confirm]")!.classList.contains("btn--primary")).toBe(true);
   });
 
-  it("locks itself and tells the reviewer to reload when the author sent a new version", async () => {
+  it("locks itself and tells the reviewer to reload when the card changed under the decision", async () => {
     const root = await mount(GameReviewPanel, { record, primary: false, busy: false, stale: true });
-    expect(text(root, "[data-game-review]")).toContain("作者已送出新版本");
+    expect(text(root, "[data-game-review]")).toContain("這張卡的狀態已經變了");
     expect(root.querySelector<HTMLButtonElement>("[data-game-review-confirm]")!.disabled).toBe(true);
     expect(text(root, "[data-game-review-howto]")).toBe("按開始\n選職業");
   });
