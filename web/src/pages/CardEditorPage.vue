@@ -548,6 +548,8 @@ function gameWrite(): GameWrite | "invalid" | "howto" | null {
 const gameReview = ref<OwnGameReview | null>(null);
 const gameReviewState = ref<"loading" | "ready" | "error">("loading");
 let gameReviewSeq = 0;
+// 遊戲功能的判斷（/me/features）可能比編輯器載完還晚到：到了再讀投稿狀態，不然區塊會一直停在載入中
+watch(gamesEditable, (on) => { if (on) void loadGameReview(); });
 async function loadGameReview() {
   if (!gamesEditable.value || isNew.value || !roleId.value) return;
   const seq = ++gameReviewSeq, source = roleId.value, provider = editorProvider.value;
@@ -1708,7 +1710,8 @@ async function saveRegex(token: string, targetRoleId: string, snapshot: RegexRul
     const unchanged = normalizeHowToPlay(gameHowTo.value) === (sent?.howToPlay ?? "") &&
       gameTags.value.join(",") === (sent?.tags ?? []).join(",") &&
       gameImages.value.join("\n") === (sent?.promoImages ?? []).join("\n");
-    adoptGame(saved, !unchanged);
+    // 撤回（game: null）：宣告整個拿掉，上游也清了宣傳圖；表單跟著清空，再投稿時不會帶舊值
+    adoptGame(saved, opts.game?.game !== null && !unchanged);
   }
   pendingRegexWrite.value = null;
   storeDraft();
@@ -3105,7 +3108,7 @@ async function exportCard(format: "png" | "json") {
           <AuthorVisibility v-if="visibilityEnabled&&!isNew" ref="visibilityControl" class="panel" :id="roleId" :card-id="String(cardNumber||roleId)" :provider="editorProvider" :actor="visibilityActor" :name="draft.roleName" :token="visibilityToken" inline editor :dirty="dirty" :missing="publicationMissing.map(k=>$t(`editor.required.${k}`)).join($t('mascot.pet.listSep'))" :preview-missing="previewImagesMissing" @cover="focusCover(false)" :disabled="saving" @changed="visibilityChanged" @submit="publish" @missing="visibilityMissing" @busy="visibilityBusy=$event" />
           <!-- 投稿為遊戲：任何卡都有入口（專區對這個人開放時）；遊戲類型與宣傳圖也在這一塊，一張卡的遊戲設定只在一處 -->
           <GameSubmitSection v-if="gamesEditable" :is-new="isNew" :declared="gameCard" :published="gamePublished"
-                             :review="gameReview" :review-state="isNew ? 'ready' : gameReviewState" :busy="saving" :save-failed="gameSubmitFailed"
+                             :review="gameReview" :review-state="isNew ? 'ready' : gameReviewState" :busy="saving || loading || visibilityBusy || pendingImages.size > 0" :save-failed="gameSubmitFailed"
                              v-model:how-to="gameHowTo" v-model:tags="gameTags" v-model:images="gameImages" :adult="adultTagsVisible(session)"
                              :how-to-alert="gameHowToAlert && !normalizeHowToPlay(gameHowTo)" :tags-alert="gameTagsAlert && !gameTags.length" :bad-image="gameBadImage"
                              @submit="submitGame" @cancel="cancelGameForm" @withdraw="withdrawGame" @reload="loadGameReview" />
