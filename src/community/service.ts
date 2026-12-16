@@ -442,9 +442,9 @@ export async function communityMaintenance(env: Env, sweepTime = Date.now()) {
     ),
     env.DB.prepare("DELETE FROM community_nonces WHERE expires<?").bind(now),
   ]);
-  // 04:17 Taipei reconciles changes that have no stats write (e.g. a fan turning three days old).
-  // Qualification writes and owner visits still award immediately.
-  if (new Date(sweepTime).getUTCHours() === 20) await sweepMilestones(env);
+  // Local counts can fall again before tomorrow or cross a monthly board boundary.
+  // Only counters awarded at write time can wait for the 04:17 Taipei backstop.
+  await sweepMilestones(env, { full: new Date(sweepTime).getUTCHours() === 20 });
   // 全服唯一（創作、社群、遊玩）：越線時間從本站資料算，跟里程碑同一拍。2026-12-14 全部停發（RETIRED_BADGES），濾完是空的就不查
   await awardFirstBadges(env, LOCAL_FIRST_BADGES.filter(b => !RETIRED_BADGES.has(b.key))).catch(async () => { await bumpOp(env.DB, 'badge_stats', 'first', 'error'); });
 }

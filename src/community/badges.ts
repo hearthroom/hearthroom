@@ -83,7 +83,7 @@ export const PROGRESS_ONLY:Record<string,{metric:string;target:number;paused:boo
 /** 同一個計數的一組徽章：探險家各級與千面旅人都讀探索數，成就頁在組前說明「各級共用同一個計數」 */
 const SERIES_BY_METRIC:Record<string,BadgeSeries>={explored_roles:'explorer'};
 /**
- * Milestone counters. `one` feeds the owner's wall; `all` feeds the daily sweep so an
+ * Milestone counters. `one` feeds the owner's wall; `all` feeds the scheduled reconciliation so an
  * award lands even when the member never opens the page. Both read the same tables, so
  * the two paths cannot disagree about who qualifies.
  */
@@ -96,8 +96,18 @@ export const METRICS:Record<string,Metric>={
  works_featured:{one:`${MY_LISTED} SELECT COUNT(featured_at) FROM mine`,all:`SELECT ${OWNER} AS member_id,COUNT(*) AS value FROM ${OWNED_LISTED} AND c.featured_at IS NOT NULL GROUP BY 1`},
   // 從作者自己的卡出發（CROSS JOIN 固定順序）：先掃全部收藏再過濾，作者看一次徽章頁要讀 5.9 萬行（2026-11-23 線上量測）
  favorites_received:{timed:true,one:`${MINE} SELECT COUNT(*) FROM mine o CROSS JOIN member_favorites f ON f.card_id=o.id ${established('f.member_id','o.now')} WHERE f.member_id<>o.me`,
-  all:`SELECT o.member_id,COUNT(*) AS value FROM (SELECT ? AS now) t CROSS JOIN (SELECT c.id,${OWNER} AS member_id FROM ${OWNED_LISTED}) o
-  CROSS JOIN member_favorites f ON f.card_id=o.id ${established('f.member_id','t.now')} WHERE f.member_id<>o.member_id GROUP BY o.member_id`},
+  // Raw favorites are an upper bound. Only check fan age and turns when a
+  // still-missing milestone is reachable, even if every favorite counted.
+  all:`WITH owned AS MATERIALIZED (SELECT c.id,${OWNER} AS member_id FROM ${OWNED_LISTED}),
+   totals AS (SELECT member_id,SUM((SELECT COUNT(*) FROM member_favorites f WHERE f.card_id=o.id)) AS n
+    FROM owned o GROUP BY member_id),
+   levels AS MATERIALIZED (SELECT key,threshold FROM community_badge_definitions WHERE metric='favorites_received'),
+   possible AS (SELECT t.member_id FROM totals t WHERE EXISTS(
+    SELECT 1 FROM levels d WHERE d.threshold<=t.n
+    AND NOT EXISTS(SELECT 1 FROM community_awards a WHERE a.member_id=t.member_id AND a.badge=d.key)))
+   SELECT o.member_id,COUNT(*) AS value FROM (SELECT ? AS now) t CROSS JOIN owned o
+   CROSS JOIN member_favorites f ON f.card_id=o.id ${established('f.member_id','t.now')}
+   WHERE o.member_id IN (SELECT member_id FROM possible) AND f.member_id<>o.member_id GROUP BY o.member_id`},
  followers:{timed:true,one:`SELECT COUNT(*) FROM member_follows f ${established('f.member_id')} WHERE f.author_id=? AND f.member_id<>f.author_id`,
   all:`SELECT f.author_id AS member_id,COUNT(*) AS value FROM member_follows f ${established('f.member_id')} WHERE f.member_id<>f.author_id GROUP BY f.author_id`},
  // 成就第二批（owner 2026-11-30）：作者的玩家數、被聊輪數、購買積分分成、月卡月數都由供應商的徽章統計寫入
@@ -198,11 +208,16 @@ async function reconcileMetric(env:Env,name:string,now:number) {
    .bind(...group.flatMap(r=>[r.member_id,...clock,r.member_id]),now,name).run();
  }
 }
-export async function sweepMilestones(env:Env) {
+// XP is covered by the Discord insert/link triggers. The other seven are
+// granted in applyBadgeStats under its receipt and account ownership check.
+const awardedOnWrite=new Set(['xp','explored_roles','send_turns','max_role_turns',
+ 'author_players','author_turns','author_rebate_purchased','plan_months']);
+export async function sweepMilestones(env:Env,{full=true}={}) {
  const now=Date.now();
  const metrics=new Set((await definitions(env)).map(d=>d.metric).filter((n):n is string=>!!n && !!METRICS[n]));
  let failure:unknown;
  for(const name of metrics){
+  if(!full && awardedOnWrite.has(name))continue;
   try{await reconcileMetric(env,name,now)}
   catch(error){failure=error}
  }

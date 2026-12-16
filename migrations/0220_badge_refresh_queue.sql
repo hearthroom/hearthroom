@@ -5,9 +5,17 @@ ALTER TABLE badge_qualification_refresh ADD COLUMN queued INTEGER NOT NULL DEFAU
 CREATE INDEX badge_refresh_due ON badge_qualification_refresh(attempted_at,member_id) WHERE queued=1;
 
 -- A placeholder is not a claim. New members cannot fall behind the seed cursor.
-CREATE TRIGGER badge_refresh_join AFTER INSERT ON members BEGIN
+CREATE TRIGGER badge_refresh_join AFTER INSERT ON members WHEN NEW.account_class='normal' BEGIN
  INSERT INTO badge_qualification_refresh(member_id,receipt,attempted_at) VALUES(NEW.id,'',-1)
  ON CONFLICT(member_id) DO NOTHING;
+END;
+
+-- Class changes retain the receipt. -1 is excluded from link-based wake-ups.
+CREATE TRIGGER badge_refresh_reclassify AFTER UPDATE OF account_class ON members
+ WHEN NEW.account_class<>OLD.account_class BEGIN
+ INSERT INTO badge_qualification_refresh(member_id,receipt,attempted_at,queued)
+ VALUES(NEW.id,'',-1,CASE NEW.account_class WHEN 'normal' THEN 1 ELSE -1 END)
+ ON CONFLICT(member_id) DO UPDATE SET queued=excluded.queued;
 END;
 
 -- The worker parks accounts without a usable identity. Wake them on a possible

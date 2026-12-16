@@ -42,6 +42,10 @@ it('updates complete invitation totals while incomplete currency totals preserve
 
 it('refreshes the next eight eligible owners in attempt order with a bounded identity lookup cost', async () => {
   await env.DB.batch([
+    env.DB.prepare('DELETE FROM badge_refresh_seed'),
+    env.DB.prepare(`WITH RECURSIVE n(x) AS (VALUES(1) UNION ALL SELECT x+1 FROM n WHERE x<200)
+      INSERT INTO members(id,handle,created_at,account_class)
+      SELECT printf('a-%04d',x),printf('test-%04d',x),1,'test' FROM n`),
     env.DB.prepare(`WITH RECURSIVE n(x) AS (VALUES(0) UNION ALL SELECT x+1 FROM n WHERE x<1199)
       INSERT INTO members(id,handle,created_at,account_class)
       SELECT printf('badge-%04d',x),printf('badge-%04d',x),1,CASE x WHEN 0 THEN 'test' ELSE 'normal' END FROM n`),

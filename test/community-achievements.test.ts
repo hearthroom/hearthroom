@@ -139,7 +139,7 @@ it('lets members feature up to five earned badges',async()=>{
  expect((await badgeCollection(env,member)).featured).toEqual(five);
  await expect(setFeaturedBadges(env,member,[...five,'player_explorer_300'])).rejects.toThrow('community_badge_selection');
 });
-it('the daily sweep evaluates every metric and agrees with the owner read',async()=>{
+it('preserves hourly local awards and reconciles missing verified stats once daily',async()=>{
  const fans:string[]=[];for(let i=0;i<10;i++)fans.push(await makeMember(100+i));
  await env.DB.prepare('UPDATE members SET created_at=?').bind(VETERAN_END+1).run();
  for(const fan of fans)await established(fan);
@@ -160,11 +160,10 @@ it('the daily sweep evaluates every metric and agrees with the owner read',async
  await env.DB.prepare("INSERT INTO community_xp VALUES ('e1','123456789012345678',1,250,'chat-v1')").run();
  await communityMaintenance(env, Date.UTC(2026,11,15,11,17));
  const awarded=async(who:string)=>(await env.DB.prepare('SELECT badge FROM community_awards WHERE member_id=? ORDER BY badge').bind(who).all<{badge:string}>()).results.map(r=>r.badge);
- expect(await awarded(author)).toEqual([]);
- await communityMaintenance(env, Date.UTC(2026,11,15,16,17));
- expect(await awarded(author)).not.toContain('creator_favorited_10');
+ expect(await awarded(author)).toEqual(['creator_favorited_10','creator_followers_10','creator_works_3','first_work']);
+ expect(await awarded(member)).not.toContain('player_explorer_3');
  await communityMaintenance(env, Date.UTC(2026,11,15,17,17));
- expect(await awarded(author)).toEqual([]);
+ expect(await awarded(member)).not.toContain('player_explorer_3');
  await communityMaintenance(env, Date.UTC(2026,11,15,20,17));
  expect(await awarded(author)).toEqual(['creator_favorited_10','creator_followers_10','creator_works_3','first_work']);
  expect(await awarded(member)).toEqual(['community_level_5','player_commenter_1','player_explorer_10','player_explorer_3','player_liked_10','player_liked_5'].sort());
@@ -208,4 +207,17 @@ it('drains a capped daily backlog in small primary writes and skips existing awa
  expect(await count()).toBe(256);
  await communityMaintenance(env,Date.UTC(2026,11,16,20,17));
  expect(await count()).toBe(260);
+});
+
+it('retains a local award when a fan unlinks before the next daily reconciliation',async()=>{
+ for(let i=0;i<10;i++){
+  const fan=await makeMember(100+i);
+  await env.DB.prepare('UPDATE members SET created_at=1 WHERE id=?').bind(fan).run();
+  await established(fan);
+  await env.DB.prepare('INSERT INTO member_follows VALUES (?,?,1)').bind(fan,author).run();
+ }
+ await communityMaintenance(env, Date.UTC(2026,11,31,15,17));
+ await env.DB.prepare('DELETE FROM member_follows').run();
+ await communityMaintenance(env, Date.UTC(2026,11,31,20,17));
+ expect(await env.DB.prepare("SELECT COUNT(*) n FROM community_awards WHERE member_id=? AND badge='creator_followers_10'").bind(author).first('n')).toBe(1);
 });

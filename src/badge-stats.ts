@@ -103,10 +103,12 @@ async function seedRefreshQueue(env:Env){
  const state=await env.DB.prepare('SELECT through_id FROM badge_refresh_seed WHERE id=1').first<{through_id:string|null}>();
  if(state?.through_id===null)return;
  const start=state?.through_id??'';
- const page='SELECT id FROM members WHERE id>? ORDER BY id LIMIT 512';
+ const page='SELECT id,account_class FROM members WHERE id>? ORDER BY id LIMIT 512';
  await env.DB.batch([
   env.DB.prepare(`INSERT OR IGNORE INTO badge_qualification_refresh(member_id,receipt,attempted_at)
-   SELECT id,'',-1 FROM (${page})`).bind(start),
+   SELECT id,'',-1 FROM (${page}) WHERE account_class='normal'`).bind(start),
+  env.DB.prepare(`UPDATE badge_qualification_refresh SET queued=-1
+   WHERE member_id IN (SELECT id FROM (${page}) WHERE account_class='test')`).bind(start),
   env.DB.prepare(`INSERT INTO badge_refresh_seed(id,through_id) SELECT 1,MAX(id) FROM (${page}) WHERE true
    ON CONFLICT(id) DO UPDATE SET through_id=excluded.through_id WHERE badge_refresh_seed.through_id=?`).bind(start,start)
  ]);
