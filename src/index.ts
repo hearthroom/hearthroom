@@ -170,7 +170,7 @@ import { serveGameRelay } from "./game-relay";
 import { gameRoutes, usedGameComponents } from "./game-routes";
 import { gameSourceRoutes } from "./game-source-routes";
 import { FEATURES, GAME_API, carriesGameFields, featureOn, scrubGameFields, type Feature } from "./feature-gates";
-import { pendingGamePromoImages, publishedPromoImages } from "./game-cards";
+import { countGameReviews, pendingGamePromoImages, publishedPromoImages } from "./game-cards";
 import { cardGameTagVotes, gameTagCounts, gameVoteEligibility, parseGameTag, refreshGameTagFilters, refreshGameVoterStatuses, saveGameVote } from "./game-votes";
 import { listSaves, putSave, removeSave, sandboxSources } from "./saves";
 import { commentCard, countTop, deleteComment, listReplies, listTop, postComment, requireCommentViewer, setLike, sortOf, type CommentTarget, type Viewer } from "./comments";
@@ -2752,11 +2752,14 @@ app.get("/v1/review/queue", async (c) => {
   const rawTab = c.req.query("tab");
   const tab = rawTab === "new" || rawTab === "manual" || rawTab === "updates" ? rawTab : undefined;
   const items = await listQueue(c.env.DB, member.id, now, locale, tab, tab === "new" && c.req.query("lane") === "new", await reviewDisplayNames(c.env));
-  const counts = await queueCounts(c.env.DB, now, c.req.query("refreshCounts") === "1");
+  const [counts, games] = await Promise.all([
+    queueCounts(c.env.DB, now, c.req.query("refreshCounts") === "1"),
+    countGameReviews(c.env.DB, member.id),
+  ]);
   // 疑似批量的提示列只給管理員：同一個安裝的待審卡一組
   const manager = ["manager", "owner"].includes(String(await reviewerRole(c.env.DB, member.id)));
   note(c, { event: "review_queue", resultCount: items.length });
-  return c.json({ items, counts, batchGroups: manager ? await suspectedBatchGroups(c.env.DB, now) : [], claimTtlMs: 45 * 60 * 1000 }, 200, { "Cache-Control": "private, no-store" });
+  return c.json({ items, counts: { ...counts, games }, batchGroups: manager ? await suspectedBatchGroups(c.env.DB, now) : [], claimTtlMs: 45 * 60 * 1000 }, 200, { "Cache-Control": "private, no-store" });
 });
 
 /** 待審（不含不受理）裡疑似批量的安裝群組：每組一張錨點單與張數，不帶雜湊與帳號 */
