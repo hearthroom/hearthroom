@@ -7396,5 +7396,14 @@
   "error.validateReject.promoImageSize": "{index}枚目のプロモ画像は{sizeMB} MBで、上限の{maxMB} MBを超えています。小さくしてから保存してください。",
   "error.validateReject.promoImageNotInLibrary": "{index}枚目のプロモ画像が素材にありません。先に素材へアップロードしてから設定してください。",
   "error.validateReject.gameTags": "ゲームジャンルを1つ以上選んでください",
-  "error.validateReject.gameTagsRequired": "ゲームジャンルを1つ以上選んでください"
+  "error.validateReject.gameTagsRequired": "ゲームジャンルを1つ以上選んでください",
+  "readme.code.copy": "コピー",
+  "readme.code.copied": "コピー済み",
+  "readme.code.copyFailed": "コピー失敗",
+  "readme.code.label": "コード",
+  "readme.code.wrap": "折り返し",
+  "readme.image.zoom": "画像を拡大",
+  "readme.image.zoomAlt": "画像を拡大：{alt}",
+  "readme.image.failed": "画像を読み込めません",
+  "readme.image.retry": "再読み込み"
 }

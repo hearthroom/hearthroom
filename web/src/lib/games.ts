@@ -140,6 +140,8 @@ export interface PlatformSourcePage {
   /** README 讀自哪個 commit：相對連結與圖照它換成 GitHub 網址 */
   commit?: string;
   readme: string | null;
+  /** 官方源與社群源的 README 圖片改從站內載的網址前綴（沒有就直連 GitHub） */
+  readmeMedia?: string;
   submitUrl: string;
 }
 

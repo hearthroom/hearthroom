@@ -7,7 +7,7 @@ import GamesCrumb from "@/components/GamesCrumb.vue";
 import ReadmeView from "@/components/ReadmeView.vue";
 import { ApiError } from "@/lib/api";
 import { adultTagsVisible } from "@/lib/adult-consent";
-import { renderReadme, type ReadmeBase } from "@/lib/card-readme";
+import type { ReadmeBase } from "@/lib/card-readme";
 import { confirmDialog } from "@/lib/confirm";
 import {
   ADD_SOURCE_ERRORS, COMPONENTS_PATH, GAMES_PATH, addSource, fetchComponents, fetchMySources, fetchOtherSource, fetchPlatformSource,
@@ -42,9 +42,9 @@ const lang = computed(() => locale.value);
 type Head = { title: string; repo: string; contact?: string; readme: string | null; submitUrl?: string; base?: ReadmeBase };
 const head = ref<Head | null>(null);
 /** 官方與社群源回 `github:o/r`＋commit；少了任一個就不換相對路徑（照原樣畫） */
-function readmeBaseOf(repo: string, commit: string | undefined): ReadmeBase | undefined {
+function readmeBaseOf(repo: string, commit: string | undefined, media?: string): ReadmeBase | undefined {
   const m = /^github:([^/]+)\/([^/]+)$/.exec(repo);
-  return m && commit ? { owner: m[1], repo: m[2], commit } : undefined;
+  return m && commit ? { owner: m[1], repo: m[2], commit, media } : undefined;
 }
 const contact = computed(() => safeContact(head.value?.contact));
 const components = ref<ComponentItem[]>([]);
@@ -72,7 +72,7 @@ async function load() {
         fetchComponents({ source: platform.value, lang: lang.value, limit: 60 }),
       ]);
       if (id !== generation) return;
-      head.value = { title: t(`games.src.${platform.value}`), repo: page.repo, contact: page.contact, readme: page.readme, submitUrl: page.submitUrl, base: readmeBaseOf(page.repo, page.commit) };
+      head.value = { title: t(`games.src.${platform.value}`), repo: page.repo, contact: page.contact, readme: page.readme, submitUrl: page.submitUrl, base: readmeBaseOf(page.repo, page.commit, page.readmeMedia) };
       components.value = list.items;
       added.value = true;
     } else {
@@ -151,13 +151,8 @@ const repoUrl = computed(() => {
   return m ? `https://github.com/${m[1]}/${m[2]}` : "";
 });
 const repoLabel = computed(() => platform.value ? "" : `github:${owner.value}/${repo.value}`);
-/** 其他源的 README 沒開成人內容時不畫圖（renderReadme 只輸出 Markdown 轉出的標籤，img 一律是自閉合的一個標籤） */
-const readmeHtml = computed(() => {
-  const src = head.value?.readme?.trim();
-  if (!src) return "";
-  const html = renderReadme(src, head.value?.base);
-  return platform.value || adult.value ? html : html.replace(/<img\b[^>]*>/gi, "");
-});
+/** 其他源的 README 沒開成人內容時不畫圖（渲染時就略過圖） */
+const readmeImages = computed(() => !!platform.value || adult.value);
 const command = computed(() => sourceCommand(owner.value, repo.value));
 const shareLink = computed(() => new URL(lp(sourcePagePath({ kind: "other", owner: owner.value, repo: repo.value, name: "" })), location.origin).href);
 const loginTo = computed(() => lp(loginPath(route.fullPath)));
@@ -231,9 +226,11 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
     </div>
 
     <template v-else-if="head">
-      <section v-if="readmeHtml" class="spage__sec">
+      <section v-if="head.readme?.trim()" class="spage__sec">
         <h2 class="spage__h">{{ $t("games.src.readme.title") }}</h2>
-        <div class="spage__readme"><ReadmeView :html="readmeHtml" /></div>
+        <div class="spage__readme">
+          <ReadmeView variant="docs" :source="head.readme ?? undefined" :base="head.base" :images="readmeImages" :drop-title="head.title" />
+        </div>
       </section>
 
       <section class="spage__sec" aria-labelledby="spage-comps">
@@ -282,8 +279,9 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
 
 .spage__sec { margin-bottom: var(--s-6); }
 .spage__h { margin: 0 0 var(--s-3); font-size: 16px; font-weight: 600; }
-.spage__readme { padding: var(--s-4); border-radius: var(--r-lg); background: var(--surface-2); }
-.spage__readme :deep(.readme) { font-size: 14px; }
+/* README 是程式文件：面板用 --surface，程式碼、表格、行內碼落在 --surface-2 上（組件頁同一套，ui.md §3） */
+.spage__readme { padding: var(--s-5); border-radius: var(--r-lg); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line), var(--shadow-sm); }
+@media (max-width: 640px) { .spage__readme { padding: var(--s-4); } }
 .spage__empty { margin: 0; padding: var(--s-5); text-align: center; font-size: 13px; color: var(--text-2); }
 .spage__share { display: grid; gap: var(--s-2); justify-items: start; }
 .spage__share .spage__h { margin-bottom: var(--s-1); }

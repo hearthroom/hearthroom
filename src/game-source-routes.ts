@@ -3,6 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { parse } from "semver";
 import { COMPONENT_ID, isComponentKind, isGameEngine, type SourceManifest } from "./game-contract";
 import { githubCommit, githubRepository, githubSource } from "./game-github";
+import { readmeMediaBase } from "./game-readme-media";
 import { useGameRateLimit } from "./game-rate-limit";
 import { assertSourceNotBlocked, loadSourceSnapshot, localizeSource, readDefaultSource, readSourceComponent,
   readComponentReadme, readSourceReadme, resolveSourceRef, sourceLocale, type GameRepository, type SourceSnapshot } from "./game-source-github";
@@ -267,6 +268,7 @@ gameSourceRoutes.get("/v1/component-sources/:kind", async c => {
   const repository = `${row.owner}/${row.repo}`;
   return c.json({ name: kind, repo: `github:${repository}`, title: localizeSource(JSON.parse(row.title), lang), contact: row.contact,
     commit: row.commit_sha, readme: Object.hasOwn(readmes, lang) ? readmes[lang] : readmes.default ?? null,
+    readmeMedia: await readmeMediaBase(c.env, row.owner, row.repo, row.commit_sha),
     submitUrl: `https://github.com/${repository}/blob/${row.commit_sha}/CONTRIBUTING.md` });
 });
 

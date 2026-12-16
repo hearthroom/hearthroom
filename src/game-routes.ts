@@ -6,6 +6,7 @@ import { decideGameReview, publicGameReviewVersions, queueGameReviews, readGameR
 import { indexComponent, indexPlatformSource, isPlatformCatalogSource, type IndexInput } from "./game-component-index";
 import { README_LANGUAGES } from "./game-source-github";
 import { githubCommit, githubSource } from "./game-github";
+import { README_MEDIA_PATH, readmeMediaBase, serveReadmeMedia } from "./game-readme-media";
 import { applyQAIdentity, assertHostingServiceKey, assertServiceKey, providerOf, requestIdentity, requireReviewer, viewerAllowsNsfw } from "./members";
 import { DEFAULT_PROVIDER } from "./providers";
 import { filterPublicRows, proveCachedPublicAggregates } from "./work-read";
@@ -224,9 +225,12 @@ gameRoutes.get("/v1/components/:source/:name", async c => {
   }).slice(0, 5);
   return c.json({ ...publicComponent(item, lang, true), versions: history.results, usingCards,
     readme: readme?.markdown ?? null, readmeLang: readme?.lang ?? null,
-    readmeBase: { owner: item.owner, repo: item.repo, commit: item.commit_sha, dir: item.directory },
+    readmeBase: { owner: item.owner, repo: item.repo, commit: item.commit_sha, dir: item.directory,
+      media: await readmeMediaBase(c.env, item.owner, item.repo, item.commit_sha) },
   }, 200, PRIVATE);
 });
+
+gameRoutes.on(["GET", "HEAD"], `${README_MEDIA_PATH}*`, c => serveReadmeMedia(c.req.raw, c.env, c.executionCtx));
 
 const indexBodyLimit = bodyLimit({ maxSize: MAX_BODY, onError: c => c.json({ error: "payload_too_large" }, 413, PRIVATE) });
 

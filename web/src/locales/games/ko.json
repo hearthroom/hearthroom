@@ -64,7 +64,6 @@
   "games.cp.cap.saves": "저장",
   "games.cp.cap.archive": "대화 보관",
   "games.cp.cap.shared": "공유 데이터",
-  "games.cp.requires.protocol": "샌드박스 v{n} 이상",
   "games.cp.requires.deps": "의존",
   "games.cp.requires.note": "Agent 모드에서는 카드 도구가 필요한 게임을 못 해요.",
   "games.cp.files.title": "파일",

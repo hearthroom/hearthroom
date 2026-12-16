@@ -101,6 +101,17 @@
 
   --page: 1200px;
   --header-h: 60px;
+
+  /* 程式文件 README（組件頁、源頁）：等寬字與語法色。中日韓字形依語言另排，見 ReadmeView 的 docs 變體 */
+  --mono-latin: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono";
+  --font-mono: var(--mono-latin), "PingFang TC", "Hiragino Sans", "Microsoft JhengHei", "Noto Sans CJK TC", monospace;
+  --code-kw: #7a3fd1;
+  --code-str: #126f43;
+  --code-num: #a14d00;
+  --code-fn: #1f5fbf;
+  --code-cmt: var(--text-3);
+  /* 透明底的圖墊色：淺色不墊；深色墊淺底，深色線條的流程圖才不會消失（美術總監 12/17，七套主題共用） */
+  --media-pad: transparent;
 }
 
 /* 手機頁首矮一截；所有黏在頁首底下的東西（編輯頁的分區列等）都讀這個值，才不會留一道縫。 */
@@ -137,6 +148,11 @@
   --danger: #ff6b66;
   --on-danger: #17171c;
   --discord: #8a93ff;
+  --code-kw: #c4a2ff;
+  --code-str: #6fdc9f;
+  --code-num: #f0b062;
+  --code-fn: #7db4ff;
+  --media-pad: #e6e6eb;
 
   --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.3);
   --shadow-md: 0 12px 32px -8px rgba(0, 0, 0, 0.6), 0 2px 6px rgba(0, 0, 0, 0.3);

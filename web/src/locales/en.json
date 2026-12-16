@@ -7396,5 +7396,14 @@
   "error.validateReject.promoImageSize": "Promo image {index} is {sizeMB} MB, over the {maxMB} MB limit. Make it smaller, then save.",
   "error.validateReject.promoImageNotInLibrary": "Promo image {index} isn't in your library. Upload it there first, then set it again.",
   "error.validateReject.gameTags": "Pick at least one game genre",
-  "error.validateReject.gameTagsRequired": "Pick at least one game genre"
+  "error.validateReject.gameTagsRequired": "Pick at least one game genre",
+  "readme.code.copy": "Copy",
+  "readme.code.copied": "Copied",
+  "readme.code.copyFailed": "Failed",
+  "readme.code.label": "Code",
+  "readme.code.wrap": "Wrap lines",
+  "readme.image.zoom": "Zoom in",
+  "readme.image.zoomAlt": "Zoom in: {alt}",
+  "readme.image.failed": "Image couldn't load",
+  "readme.image.retry": "Reload"
 }

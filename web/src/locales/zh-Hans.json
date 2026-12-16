@@ -7396,5 +7396,14 @@
   "error.validateReject.promoImageSize": "第 {index} 张宣传图有 {sizeMB} MB，超过 {maxMB} MB 的上限，缩小后再保存。",
   "error.validateReject.promoImageNotInLibrary": "第 {index} 张宣传图不在资源库里，先上传到资源库再设置。",
   "error.validateReject.gameTags": "至少选一个游戏类型",
-  "error.validateReject.gameTagsRequired": "至少选一个游戏类型"
+  "error.validateReject.gameTagsRequired": "至少选一个游戏类型",
+  "readme.code.copy": "复制",
+  "readme.code.copied": "已复制",
+  "readme.code.copyFailed": "无法复制",
+  "readme.code.label": "代码",
+  "readme.code.wrap": "自动换行",
+  "readme.image.zoom": "放大图片",
+  "readme.image.zoomAlt": "放大图片：{alt}",
+  "readme.image.failed": "图片无法加载",
+  "readme.image.retry": "重新加载"
 }

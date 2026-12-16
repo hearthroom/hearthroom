@@ -64,7 +64,6 @@
   "games.cp.cap.saves": "存檔",
   "games.cp.cap.archive": "對話存檔",
   "games.cp.cap.shared": "共用資料",
-  "games.cp.requires.protocol": "沙箱版本 {n} 以上",
   "games.cp.requires.deps": "相依組件",
   "games.cp.requires.note": "玩家開著 Agent 模式時，需要卡片工具的遊戲無法遊玩。",
   "games.cp.files.title": "檔案",

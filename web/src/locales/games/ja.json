@@ -64,7 +64,6 @@
   "games.cp.cap.saves": "セーブ",
   "games.cp.cap.archive": "会話保管",
   "games.cp.cap.shared": "共有データ",
-  "games.cp.requires.protocol": "サンドボックス v{n} 以上",
   "games.cp.requires.deps": "依存先",
   "games.cp.requires.note": "Agentモード中は、カードツールが要るゲームは遊べません。",
   "games.cp.files.title": "ファイル",

@@ -9,7 +9,6 @@ import ComponentReportDialog from "@/components/ComponentReportDialog.vue";
 import { ApiError } from "@/lib/api";
 import { adultTagsVisible } from "@/lib/adult-consent";
 import { cliSiteUrl } from "@/lib/agent-setup";
-import { renderReadme } from "@/lib/card-readme";
 import {
   ADD_SOURCE_ERRORS, COMPONENTS_PATH, GAMES_PATH, addSource, componentPath, fetchComponent, fetchOtherComponent, formatBytes,
   installCommand, platformSourceOf, sourceCommand, sourcePagePath, sourceReadError, type ComponentDetail, type PlatformSource,
@@ -123,13 +122,8 @@ const commands = computed(() => m.value?.provides?.commands ?? []);
 const events = computed(() => m.value?.provides?.events ?? []);
 const versions = computed(() => c.value?.versions.length ? c.value.versions.map((v) => v.version) : c.value ? [c.value.version] : []);
 const demoTo = computed(() => c.value?.demoCard ? lp(`/cards/${c.value.demoCard}`) : "");
-/** 其他源的圖片平台不審：看的人沒開成人內容時只留文字。官方源與社群源照常顯示 */
-const readmeHtml = computed(() => {
-  const src = c.value?.readme?.trim();
-  if (!src) return "";
-  const html = renderReadme(src, c.value?.readmeBase);
-  return platform.value || adultTagsVisible(session) ? html : html.replace(/<img\b[^>]*>/gi, "");
-});
+/** 其他源的圖片平台不審：看的人沒開成人內容時只留文字（渲染時就略過圖）。官方源與社群源照常顯示 */
+const readmeImages = computed(() => !!platform.value || adultTagsVisible(session));
 /** 訪客的語言沒有 README、退回 README.md 時，在上方標一句；英文訪客不標（README.md 多半就是英文） */
 const readmeNote = computed(() => {
   if (c.value?.readmeLang !== "default" || lang.value === "en") return "";
@@ -300,10 +294,12 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
             </div>
           </section>
 
-          <section v-if="readmeHtml" class="sec">
+          <section v-if="c.readme?.trim()" class="sec">
             <h2>{{ $t("games.src.readme.title") }}</h2>
             <p v-if="readmeNote" class="cp-readme-note">{{ readmeNote }}</p>
-            <div class="cp-readme" :lang="readmeLangAttr"><ReadmeView :html="readmeHtml" /></div>
+            <div class="cp-readme" :lang="readmeLangAttr">
+              <ReadmeView variant="docs" :source="c.readme ?? undefined" :base="c.readmeBase" :images="readmeImages" :drop-title="c.title" />
+            </div>
           </section>
 
           <section v-if="commands.length || events.length" class="sec">
@@ -320,9 +316,8 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
             </dl>
           </section>
 
-          <section class="sec">
+          <section v-if="capabilities.length" class="sec">
             <h2>{{ $t("games.cp.requires.title") }}</h2>
-            <p v-if="m.requires?.protocol" class="secnote">{{ $t("games.cp.requires.protocol", { n: m.requires.protocol }) }}</p>
             <p v-if="capabilities.includes('cardTools')" class="notice cp-note" role="note">{{ $t("games.cp.requires.note") }}</p>
             <div v-if="capabilities.length" class="cp-chips">
               <span v-for="k in capabilities" :key="k" class="plain-chip">{{ $t(`games.cp.cap.${k}`) }}</span>
@@ -465,8 +460,9 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
 .secnote { margin: calc(-1 * var(--s-2)) 0 var(--s-3); font-size: 12px; color: var(--text-3); }
 .cp-note { margin: 0 0 var(--s-3); font-size: 13px; line-height: 1.6; }
 .cp-readme-note { margin: 0 0 var(--s-2); font-size: 13px; line-height: 1.6; color: var(--text-2); }
-.cp-readme { padding: var(--s-4); border-radius: var(--r-lg); background: var(--surface-2); }
-.cp-readme :deep(.readme) { font-size: 14px; }
+/* README 是程式文件：面板用 --surface，程式碼、表格、行內碼落在 --surface-2 上才分得出層次（ui.md §3） */
+.cp-readme { padding: var(--s-5); border-radius: var(--r-lg); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line), var(--shadow-sm); }
+@media (max-width: 640px) { .cp-readme { padding: var(--s-4); } }
 
 .shots__track { display: flex; gap: var(--s-3); overflow-x: auto; scroll-snap-type: x mandatory; scrollbar-width: none; border-radius: var(--r-lg); }
 .shots__track::-webkit-scrollbar { display: none; }

@@ -80,6 +80,10 @@
   --accent-soft: rgba(255, 255, 255, 0.16);
   --ambient-1: rgba(255, 255, 255, 0.05); --ambient-2: rgba(255, 255, 255, 0.04); --ambient-3: rgba(255, 255, 255, 0.03);
 }
+/* 墨的語法色：沒有色相，關鍵字與函式用文字色加粗（ReadmeView），字串與數字退一階 */
+:root[data-theme="ink"], :root[data-theme="ink"][data-mode="dark"] {
+  --code-kw: var(--text); --code-fn: var(--text); --code-str: var(--text-2); --code-num: var(--text-2);
+}
 
 /*
  * 主題例外。
