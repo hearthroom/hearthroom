@@ -220,7 +220,7 @@
   "games.src.loading": "ソースを読み込み中",
   "games.submit.cta": "ゲームを投稿",
   "games.submit.title": "ゲームとして投稿",
-  "games.submit.lede": "審査担当者が遊んで確認すると、このカードがゲームに掲載されます。",
+  "games.submit.lede": "審査員が確認すると、このカードがゲームに掲載されます。",
   "games.submit.promo.optional": "プロモ画像は任意です。",
   "games.submit.action.submit": "投稿する",
   "games.submit.action.withdraw": "取り下げる",
