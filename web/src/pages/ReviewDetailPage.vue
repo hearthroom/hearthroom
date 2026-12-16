@@ -15,11 +15,9 @@
  * AI 為主、人為輔（ui-ai-first.md v25，取代兩段式盲審）：作者區下方是「AI 審卡」區塊，決定區預設就是 AI 的建議，
  * 照 AI 或改了再定案都是一步。不受理、冷凍、重新審核、改判單照舊。
  */
-import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onMounted, onBeforeUnmount, ref, shallowRef, watch } from "vue";
 import { useModerationMode, useReopenGuidance } from "@/lib/moderation-v2";
-import { fetchAlternateCover, decideGameReview, fetchGameReview, type GameReviewRecord } from "@/lib/api";
-import { gameReviewError } from "@/lib/game-review";
-import GameReviewPanel from "@/components/GameReviewPanel.vue";
+import { fetchAlternateCover } from "@/lib/api";
 import { currentProvider } from "@/lib/provider";
 import {formatReviewLength} from "@/lib/review-length";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -31,6 +29,8 @@ import LookupField, { type LookupValue } from "@/components/LookupField.vue";
 import { fetchFandomLookup } from "@/lib/api";
 import { dateOnly, dateTime } from "@/lib/format";
 import { loadGamesMessages, pageTitle } from "@/lib/i18n";
+import { loadGameTags } from "@/lib/game-tags";
+import { gameTagIndex, gameTagName, type GameTagCatalog } from "../../../shared/game-tags";
 import { useSession } from "@/lib/session";
 import { useReviewer } from "@/lib/review";
 import { useLocalePath } from "@/lib/use-locale";
@@ -73,9 +73,22 @@ const id = computed(() => String(route.params.id || ""));
 const data = ref<ReviewDetail | null>(null);
 // 審核員不受測試分組限制（owner 12/14）：送審的遊戲卡有宣傳圖時，把遊戲文案載進來（放大檢視的按鈕與說明在那份裡）
 const promoReady = ref(false);
-/** 這張送審單的遊戲確認（見下方 loadGameReview）；這裡先宣告，文案載入要看它 */
-const gameRecord = ref<GameReviewRecord | null>(null);
-watch([() => (data.value?.detail.promoImages?.length ?? 0) + (gameRecord.value ? 1 : 0), locale], ([count, code]) => {
+/**
+ * 這版同時投稿成遊戲（2026-12-16 game-review-merge ui.md §4）：遊戲是卡片上的標示，跟卡片同一次決定；
+ * 通過＝一併收錄，「通過，不收錄遊戲」＝卡片上架、不進遊戲專區。類型的小標在遊戲文案裡，一起載。
+ */
+const gameSubmission = computed(() => data.value?.detail.game?.status === "pending" ? data.value.detail.game : null);
+const gameCatalog = shallowRef<GameTagCatalog | null>(null);
+watch(gameSubmission, (game) => {
+  if (game && !gameCatalog.value) void loadGameTags().then((c) => { gameCatalog.value = c; }, () => {});
+}, { immediate: true });
+/** 目錄還沒到就不畫類型（不閃編號） */
+const gameGenres = computed(() => {
+  const c = gameCatalog.value, byId = c ? gameTagIndex(c) : null;
+  if (!byId) return [];
+  return (gameSubmission.value?.tags ?? []).map((tag) => ({ id: tag, name: byId.has(tag) ? gameTagName(byId.get(tag)!, String(locale.value)) : `#${tag}` }));
+});
+watch([() => (data.value?.detail.promoImages?.length ?? 0) + (gameSubmission.value ? 1 : 0), locale], ([count, code]) => {
   if (!count) return;
   void loadGamesMessages(String(code)).then(() => { promoReady.value = true; }, () => {});
 }, { immediate: true });
@@ -133,7 +146,7 @@ let ownedConfirm:typeof confirmState.current=null;
 const cancelOwnedConfirm=()=>{if(ownedConfirm&&confirmState.current===ownedConfirm)settleConfirm(false);ownedConfirm=null;};
 onBeforeUnmount(()=>{active=false;cancelOwnedConfirm();});
 // 「下一張待審」在同一個頁面實例裡換卡：上一張的查重結果、標籤草稿都要清掉，不然會帶到下一張（甚至存進下一張）
-watch(id,()=>{cancelOwnedConfirm();data.value=null;note.value='';choice.value=null;reasonPicks.value=[];decisionMarks.value=[];suggestOpen.value=false;suggestPicks.value=[];coaching.value=null;dropDone.value=false;handoverReason.value='';handoverDone.value=false;manualError.value='';manualConflict.value=false;sectionChosen=false;done.value='';originality.value=null;originalityError.value='';picked.value=null;editingTags.value=false;draftTags.value=[];tagsError.value='';correctionOpen.value=false;correctionNote.value='';flipOpen.value=route.query.flip==='1';flipReason.value='';flipError.value='';flipDone.value=null;flipOperation=crypto.randomUUID();claimNote.value='';holdReason.value='';holdReasonOpen.value=false;holdError.value='';withdrawOpen.value=false;withdrawReason.value='';withdrawError.value='';changesOpened.value=false;autoClaimed=false;resetAi();finalSourceDone.value=null;decideError.value='';decideUnknown.value=false;nextItems.value=null;nextSwitched.value=null;nextError.value='';section.value='basic';void load();});
+watch(id,()=>{cancelOwnedConfirm();data.value=null;note.value='';choice.value=null;skipReasonMissing.value=false;reasonPicks.value=[];decisionMarks.value=[];suggestOpen.value=false;suggestPicks.value=[];coaching.value=null;dropDone.value=false;handoverReason.value='';handoverDone.value=false;manualError.value='';manualConflict.value=false;sectionChosen=false;done.value='';originality.value=null;originalityError.value='';picked.value=null;editingTags.value=false;draftTags.value=[];tagsError.value='';correctionOpen.value=false;correctionNote.value='';flipOpen.value=route.query.flip==='1';flipReason.value='';flipError.value='';flipDone.value=null;flipOperation=crypto.randomUUID();claimNote.value='';holdReason.value='';holdReasonOpen.value=false;holdError.value='';withdrawOpen.value=false;withdrawReason.value='';withdrawError.value='';changesOpened.value=false;autoClaimed=false;resetAi();finalSourceDone.value=null;decideError.value='';decideUnknown.value=false;nextItems.value=null;nextSwitched.value=null;nextError.value='';section.value='basic';void load();});
 async function decisionConfirm(options:Parameters<typeof confirmDialog>[0]){
  const answer=confirmDialog(options);ownedConfirm=confirmState.current;
  try{return await answer;}finally{ownedConfirm=null;}
@@ -248,49 +261,6 @@ onMounted(() => window.addEventListener("message", onOpeningMessage));
 onBeforeUnmount(() => window.removeEventListener("message", onOpeningMessage));
 // 對話示例入庫是一串 JSON，作者在編輯頁看到的是一輪一輪的「誰說、說什麼」；審核頁照編輯頁的樣子畫，不倒原始字串。
 const claimedByMe = computed(() => !!data.value?.submission.claimedByMe);
-/**
- * 遊戲確認（2026-12-16 game-definition-and-intake ui.md §5）：這張送審單同時投稿為遊戲時，
- * 領了單的審核員在這裡確認或不確認。跟卡片裁決互不影響、不合併送出；卡片定案後這一塊就收起來，
- * 沒確認完的等該版公開後從「待確認遊戲」接手。站台只在自己已領取時才給試玩步驟。
- */
-const gameBusy = ref(false);
-const gameStale = ref(false);
-const gameError = ref("");
-const gameDone = ref("");
-let gameSeq = 0;
-async function loadGameReview() {
-  const seq = ++gameSeq, target = id.value, cardId = data.value?.card.id;
-  if (!cardId || !claimedByMe.value || decided.value) { gameRecord.value = null; return; }
-  try {
-    const items = await fetchGameReview(cardId, await token());
-    if (seq !== gameSeq || target !== id.value) return;
-    gameRecord.value = items.find((i) => i.reviewId === target && i.readable) ?? null;
-    gameStale.value = false;
-  } catch {
-    // 讀不到遊戲資料不擋卡片審核；之後從「待確認遊戲」也接得到
-    if (seq === gameSeq) gameRecord.value = null;
-  }
-}
-// 換下一張單：上一張的遊戲確認結果、錯誤與舊版提示都不能留在新卡上
-watch(id, () => { gameSeq++; gameRecord.value = null; gameDone.value = ""; gameError.value = ""; gameStale.value = false; });
-async function decideGame(input: { action: "confirm" | "deny"; reason: string }) {
-  const current = gameRecord.value, cardId = data.value?.card.id;
-  if (!current || !cardId || gameBusy.value) return;
-  gameBusy.value = true;
-  gameError.value = "";
-  gameDone.value = "";
-  try {
-    const result = await decideGameReview(cardId, { action: input.action, versionId: current.versionId, generation: current.generation, reason: input.reason }, await token());
-    gameRecord.value = { ...current, status: result.status, generation: result.generation };
-    gameDone.value = t(input.action === "confirm" ? "games.review.done.confirm" : "games.review.done.deny");
-  } catch (err) {
-    const why = gameReviewError(err);
-    if (why === "stale") gameStale.value = true;
-    else gameError.value = why === "age" ? t("error.ageVerificationRequired") : t("games.review.err.save");
-  } finally {
-    gameBusy.value = false;
-  }
-}
 const stampedByMe = computed(() => !!data.value?.submission.stampedByMe);
 /** 作者送審時勾的標籤。 */
 const authorTags = computed(() => readTags(doc.value?.roleTag));
@@ -452,7 +422,10 @@ const reasonNames = (codes: string[]) => codes.map((c) => t(reasonKey(c, "name")
  * 有效字數未達標時「有效字數不足」自動勾選且不能取消（伺服器也會補上）。不受理不必先領取、不跳確認。
  * 重新審核單只有「維持通過」與「駁回（管理員，走改判、要寫說明）」，沒有理由選擇器也不能不受理。
  */
-const choice = ref<"approve" | "reject" | "drop" | "handover" | null>(null);
+/** skipGame＝通過卡片、不收錄遊戲（只在遊戲投稿出現；跟駁回共用給作者的說明欄） */
+const choice = ref<"approve" | "skipGame" | "reject" | "drop" | "handover" | null>(null);
+/** 選了「通過，不收錄遊戲」卻沒寫理由就送出：欄位轉錯誤狀態，改選或開始打字就收起 */
+const skipReasonMissing = ref(false);
 const reasonPicks = ref<string[]>([]);
 /** 審核標記（只給審核員與數據；任何決定都能標） */
 const decisionMarks = ref<string[]>([]);
@@ -554,6 +527,7 @@ function applyAi() {
 }
 function dismissAi() { const s = aiSuggestion.value; if (s) aiDismissed.value = { id: s.id, at: s.at }; }
 // AI 建議駁回、說明欄預填了駁回草稿，審核員改成通過：草稿不能變成給作者的通過補充說明，清掉（改過的就留著）
+watch([choice, note], () => { skipReasonMissing.value = false; });
 watch(choice, (c) => {
   const b = aiBase.value;
   if (c === 'approve' && b?.verdict === 'reject' && aiSuggestion.value?.authorNote && note.value.trim() === aiSuggestion.value.authorNote.trim()) note.value = '';
@@ -568,6 +542,7 @@ const aiLate = computed(() => aiFirst.value && !!aiBase.value && !sameAi(aiAppli
 /** 決定區跟 AI 的建議比，改了哪些（null＝沒有 AI 建議可比，或還沒選通過／駁回） */
 const aiChanges = computed<string[] | null>(() => {
   const b = aiBase.value, c = choice.value;
+  if (b && c === 'skipGame') return [t('reviewAi.first.change.verdict', { verdict: t('review.game.skip') })];
   if (!b || (c !== 'approve' && c !== 'reject')) return null;
   const sep = /^(en|ko)/.test(String(locale.value)) ? ', ' : '、';
   const names = (codes: string[]) => codes.map((x) => t(reasonKey(x, 'name'))).join(sep);
@@ -761,7 +736,6 @@ async function load() {
     // 更新與駁回後重送先看「這次改了什麼」
     if(!sectionChosen){sectionChosen=true;if(hasChanges.value)section.value='changes';else if(submissionTypeOf({ ...result.submission, reopen: !!result.submission.reopen })==='first')section.value='dialogue';}
     void loadOriginality();
-    void loadGameReview();
     document.title = pageTitle(`${t("review.detail.title")} · ${data.value.detail.document.roleName}`);
   } catch (err) {
     if(!active||seq!==loadSequence||target!==id.value)return;
@@ -1046,6 +1020,12 @@ async function explainDecideError(err: unknown, target: string, guard: { at: Gua
 
 /** 第一步、通過與駁回共用：組出決定的內容；缺理由或說明時回傳要顯示的錯誤 */
 function decisionBody(verdict: "approve" | "reject"): { body: ReviewDecisionBody } | { error: string } {
+  // 通過卡片、不收錄遊戲：說明欄的字是給作者的不收錄理由，必填；不附建議
+  if (choice.value === 'skipGame' && verdict === 'approve') {
+    const why = note.value.trim();
+    if (!why) { skipReasonMissing.value = true; return { error: '' }; }
+    return { body: { verdict, note: '', gameSkipReason: why, ...(decisionMarks.value.length ? { marks: [...decisionMarks.value] } : {}) } };
+  }
   // 說明欄只在選「駁回」時出現：改選通過時，之前打在駁回裡的字不能跟著送出；通過附建議時，補充說明跟著建議一起給作者
   const reason = verdict === 'reject' || (verdict === 'approve' && suggestions.value.length) ? note.value : '';
   const suggest = verdict === 'approve' ? [...suggestions.value] : [];
@@ -1067,7 +1047,12 @@ async function decide(verdict: "approve" | "reject") {
   if (verdict === "approve" && (approveBlocked.value || alternateApprovalBlocked.value)) return;
   decideError.value = ""; decideUnknown.value = false; error.value = ""; noteGuard.value = null;
   const built = decisionBody(verdict);
-  if ('error' in built) { decideError.value = built.error; return; }
+  if ('error' in built) {
+    decideError.value = built.error;
+    if (skipReasonMissing.value) { await nextTick(); noteField.value?.focus(); }
+    return;
+  }
+  const skipGame = !!built.body.gameSkipReason;
   const source = decideSource.value;
   // 帶畫面上那一筆：AI 在這之間重判過，伺服器回 ai_changed，不會蓋成沒看過的結論
   const shown = aiBase.value ? aiSuggestion.value : null;
@@ -1100,6 +1085,7 @@ async function decide(verdict: "approve" | "reject") {
     const recorded = res.finalSource ?? source;
     finalSourceDone.value = recorded;
     await settleStamp(target, res.status, { verdict, note: source === 'ai' ? aiBase.value?.note ?? '' : built.body.note ?? '', finalSource: recorded });
+    if (skipGame && active && id.value === target) done.value = t('review.game.skipDone');
   } catch (err) {
     await explainDecideError(err, target, { at: verdict === 'approve' ? 'suggest' : 'note', final: true });
   } finally {
@@ -1512,8 +1498,17 @@ onMounted(() => { void load(); });
           <button type="button" class="btn btn--sm ai-first__flag-btn" :class="{ 'ai-first__flag-btn--on': aiInaccurate }" :aria-pressed="aiInaccurate" :disabled="busy || stampedByMe" data-ai-inaccurate @click="aiInaccurate = !aiInaccurate">{{ $t("reviewAi.first.inaccurate") }}</button>
         </div>
       </section>
-      <GameReviewPanel v-if="gameRecord && promoReady && claimedByMe && !decided" :record="gameRecord" :primary="false" :busy="gameBusy"
-        :stale="gameStale" :failed="gameError" :done="gameDone" @decide="decideGame" @reload="loadGameReview" />
+      <!-- 遊戲投稿：唯讀說明，決定在決定區一起做（ui.md §4.1）；宣傳圖在下方既有的宣傳圖欄 -->
+      <section v-if="gameSubmission && promoReady && !decided" class="panel game-info" aria-labelledby="game-info-h" data-game-info>
+        <h2 id="game-info-h">{{ $t("review.game.title") }}</h2>
+        <p class="subtle">{{ $t("review.game.note") }}</p>
+        <template v-if="gameGenres.length">
+          <h3 id="game-info-genres-h" class="game-info__sub">{{ $t("games.review.genres") }}</h3>
+          <ul class="game-info__genres" aria-labelledby="game-info-genres-h" data-game-info-genres>
+            <li v-for="g in gameGenres" :key="g.id" class="chip">{{ g.name }}</li>
+          </ul>
+        </template>
+      </section>
       <ReviewCardInfo v-model:section="section" :has-changes="hasChanges" :is-opening-page="isOpeningPage"
         :info="{ ...data.detail, rating: data.submission.rating, ratingAnswers: data.submission.ratingAnswers, ratingDescriptors: data.submission.ratingDescriptors }"
         :similarity="originality?.available ? percent(originality.similarity) : undefined">
@@ -1872,11 +1867,16 @@ onMounted(() => { void load(); });
             <p class="subtle">{{ $t("review.flipApprove.withdrawHint") }}</p>
           </div>
           <!-- 有 AI 的建議時預選那一項並標「AI 建議」，否則三個選項都不預選；重新審核單沒有「不受理」，駁回限管理員 -->
-          <div class="choices" :class="{ 'choices--handover': showHandover }" role="radiogroup" :aria-label="$t('reviewV2.decide.title')" data-decide-choices>
+          <div class="choices" :class="{ 'choices--handover': showHandover && !gameSubmission }" role="radiogroup" :aria-label="$t('reviewV2.decide.title')" data-decide-choices>
             <label class="choice" :class="{ 'choice--on': choice === 'approve', 'choice--off': approveBlocked || !claimedByMe || !!hold }">
               <input v-model="choice" type="radio" name="decide" value="approve" :disabled="busy || !claimedByMe || !!hold || approveBlocked" />
               <span class="choice__name">{{ $t(reopen ? "review.action.keep" : "reviewV2.decide.approve") }}<span v-if="aiFirst && aiVerdict === 'approve'" class="chip choice__ai" data-ai-option>{{ $t("reviewAi.first.optionChip") }}</span></span>
               <span class="choice__hint">{{ approveBlocked ? $t("reviewV2.decide.lengthGap", { gap: lengthParams.remaining }, Number(data.detail.reviewLength?.remaining ?? 0)) : !claimedByMe ? $t("reviewV2.decide.claimFirst") : $t(reopen ? "review.reopen.keepBody" : "reviewV2.decide.approveHint") }}</span>
+            </label>
+            <label v-if="gameSubmission && !reopen" class="choice" :class="{ 'choice--on': choice === 'skipGame', 'choice--off': approveBlocked || !claimedByMe || !!hold }" data-choose-skip-game>
+              <input v-model="choice" type="radio" name="decide" value="skipGame" :disabled="busy || !claimedByMe || !!hold || approveBlocked" />
+              <span class="choice__name">{{ $t("review.game.skip") }}</span>
+              <span class="choice__hint">{{ approveBlocked ? $t("reviewV2.decide.lengthGap", { gap: lengthParams.remaining }, Number(data.detail.reviewLength?.remaining ?? 0)) : !claimedByMe ? $t("reviewV2.decide.claimFirst") : $t("review.game.skip.hint") }}</span>
             </label>
             <label v-if="!flip && !publicReopen" class="choice" :class="{ 'choice--on': choice === 'reject', 'choice--off': !claimedByMe || !!hold || rejectLocked }">
               <input v-model="choice" type="radio" name="decide" value="reject" :disabled="busy || !claimedByMe || !!hold || rejectLocked" />
@@ -1915,18 +1915,19 @@ onMounted(() => { void load(); });
             </template>
           </div>
 
-          <template v-if="choice === 'reject'">
-            <ReviewReasonPicker v-if="!reopen" v-model="reasonPicks" :locked="lengthForced ? ['content.min_length'] : []" :disabled="busy || !canDecide"
+          <template v-if="choice === 'reject' || choice === 'skipGame'">
+            <ReviewReasonPicker v-if="!reopen && choice === 'reject'" v-model="reasonPicks" :locked="lengthForced ? ['content.min_length'] : []" :disabled="busy || !canDecide"
               :coaching="coachingOn" :coaching-default="coachingDefault" :fandom="!!fandom" :opening="data.detail.greetings?.welcome ?? ''"
               :length="lengthParams" @update:coaching="coaching = $event" />
             <ReviewAuthorNoteGuard v-if="noteGuard?.at === 'note'" :hits="noteGuard.hits" :final="noteGuard.final" />
             <div class="field">
               <div class="note-head">
-                <label for="review-note">{{ $t(noteRequired ? "reviewV2.decide.noteLabelRequired" : "reviewV2.decide.noteLabel") }}</label>
+                <label for="review-note">{{ $t(choice === 'skipGame' ? "review.game.skipReason" : noteRequired ? "reviewV2.decide.noteLabelRequired" : "reviewV2.decide.noteLabel") }}</label>
                 <ReviewVisibility v-if="!reopen" who="author" />
               </div>
-              <p v-if="!reopen" id="review-note-hint" class="subtle note-hint" :data-note-prefilled="noteFromAi ? '' : undefined">{{ $t(noteFromAi ? "reviewAi.two.authorNote.prefilledHint" : "reviewAi.two.authorNote.editHint") }}</p>
-              <textarea ref="noteField" autocomplete="off" id="review-note" v-model="note" class="input" rows="4" :maxlength="NOTE_MAX" :placeholder="$t('review.note.placeholder')" :disabled="decided||busy||!!hold" :aria-required="noteRequired" :aria-describedby="reopen ? undefined : 'review-note-hint'" :aria-invalid="noteGuard?.at === 'note' ? 'true' : undefined" @focus="noteFocused = true" @blur="noteFocused = false" />
+              <p v-if="!reopen && choice === 'reject'" id="review-note-hint" class="subtle note-hint" :data-note-prefilled="noteFromAi ? '' : undefined">{{ $t(noteFromAi ? "reviewAi.two.authorNote.prefilledHint" : "reviewAi.two.authorNote.editHint") }}</p>
+              <textarea ref="noteField" autocomplete="off" id="review-note" v-model="note" class="input" rows="4" :maxlength="NOTE_MAX" :placeholder="$t('review.note.placeholder')" :disabled="decided||busy||!!hold" :aria-required="noteRequired || choice === 'skipGame'" :aria-describedby="skipReasonMissing ? 'skip-reason-err' : reopen || choice !== 'reject' ? undefined : 'review-note-hint'" :aria-invalid="noteGuard?.at === 'note' || skipReasonMissing ? 'true' : undefined" @focus="noteFocused = true" @blur="noteFocused = false" />
+              <p v-if="skipReasonMissing" id="skip-reason-err" class="field-error" data-skip-reason-err>{{ $t("review.game.skipReason.err") }}</p>
               <p v-if="!reopen" class="subtle note-count" data-note-count>{{ $t("reviewAi.two.authorNote.count", { n: note.length, max: NOTE_MAX }) }}</p>
             </div>
           </template>
@@ -1974,7 +1975,7 @@ onMounted(() => { void load(); });
           <!-- 沒領著（例如領取逾時後回來）不能送出判斷，也不能定案 -->
           <p v-if="!claimedByMe && !decided && !hold && choice !== 'drop'" class="subtle">{{ $t("review.claimFirst") }}</p>
           <!-- 給 AI 的說明：選填，收在最後（收合，不增加定案的步驟） -->
-          <ReviewAiNoteField v-if="aiFirst && aiView === 'ready' && (choice === 'approve' || choice === 'reject')" v-model:types="aiNoteTypes" v-model:note="aiNote"
+          <ReviewAiNoteField v-if="aiFirst && aiView === 'ready' && (choice === 'approve' || choice === 'skipGame' || choice === 'reject')" v-model:types="aiNoteTypes" v-model:note="aiNote"
             context="final" id-base="final-ai-note" :disabled="busy" :collapsible="true" />
           <div class="verdict__acts">
             <button type="button" class="btn btn--ghost verdict__back" @click="backToRead">← {{ $t("review.decide.backToRead") }}</button>
@@ -1988,12 +1989,13 @@ onMounted(() => { void load(); });
                 :disabled="busy || !canHandover || !handoverReason.trim()" :aria-busy="busy" data-submit-handover @click="sendHandover">
                 {{ $t(busy ? "reviewV2.handover.sending" : "reviewV2.handover.action") }}
               </button>
+              <button v-else-if="choice === 'skipGame'" class="btn btn--primary btn--lg verdict__btn" :disabled="busy || decided || !claimedByMe || !!hold || approveBlocked || alternateApprovalBlocked" data-submit-skip-game @click="decide('approve')">{{ busy ? $t("review.decide.submitting") : $t("review.game.skip") }}</button>
               <button v-else-if="choice === 'drop'" class="btn btn--primary btn--lg verdict__btn" :disabled="busy || !!hold" data-submit-drop @click="dropCard">{{ busy ? $t("review.decide.submitting") : $t("reviewV2.decide.dropAction") }}</button>
               <button v-else class="btn btn--primary btn--lg verdict__btn" :disabled="busy || decided || !claimedByMe || !!hold || approveBlocked || alternateApprovalBlocked || choice !== 'approve'" :aria-describedby="alternateApprovalBlocked ? 'alternate-approval-blocked' : approveBlocked || !length ? 'approve-blocked' : undefined" data-submit-approve :data-source="choice === 'approve' ? decideSource : undefined" @click="decide('approve')">{{ busy ? $t("review.decide.submitting") : $t(choice === 'approve' && decideSource === 'ai' ? "reviewAi.first.submitAi.approve" : "reviewAi.first.submit.approve") }}</button>
             </template>
           </div>
           <!-- 有 AI 的建議時寫明：沒改就是照 AI 定案，改了會記為改了 AI 的建議 -->
-          <p v-if="aiFirst && aiBase && (choice === 'approve' || choice === 'reject')" class="subtle final__note" data-ai-submit-hint>{{ $t("reviewAi.first.submitHint") }}</p>
+          <p v-if="aiFirst && aiBase && (choice === 'approve' || choice === 'skipGame' || choice === 'reject')" class="subtle final__note" data-ai-submit-hint>{{ $t("reviewAi.first.submitHint") }}</p>
         </template>
       </section>
       </div>
@@ -2008,6 +2010,17 @@ onMounted(() => { void load(); });
 </template>
 
 <style scoped>
+/* 遊戲投稿的唯讀說明（ui.md §4.1）與「通過，不收錄遊戲」的必填錯誤 */
+.game-info { display: grid; gap: var(--s-2); padding: var(--s-5); }
+.game-info h2 { margin: 0; font-size: 16px; font-weight: 600; }
+.game-info p { margin: 0; }
+.game-info__sub { margin: var(--s-2) 0 0; font-size: 13px; font-weight: 600; color: var(--text-2); }
+.game-info__genres { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
+:lang(ko) .game-info { word-break: keep-all; }
+:lang(ja) .game-info { word-break: auto-phrase; }
+@media (max-width: 760px) { .game-info { padding: var(--s-4); } }
+#review-note[aria-invalid="true"] { border-color: var(--danger); }
+.field-error { margin: 4px 0 0; font-size: 12.5px; color: var(--danger); }
 .review-cover { position: relative; width: fit-content; }
 .review-cover__pair { display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--s-3); }
 .review-cover__alternate { margin: 0; }

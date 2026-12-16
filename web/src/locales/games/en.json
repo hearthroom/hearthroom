@@ -248,22 +248,5 @@
   "games.submit.saveFirst": "Save the card first to submit.",
   "games.submit.state.queued": "Not sent",
   "games.submit.state.queued.desc": "Saved. Confirmation starts after the card is sent.",
-  "games.review.title": "Game confirmation",
-  "games.review.queue": "Games to confirm",
-  "games.review.queue.empty": "No games to confirm",
-  "games.review.queue.err": "Games to confirm couldn't be loaded",
-  "games.review.queueN": "Games {n}",
-  "games.review.genres": "Genres chosen by the author",
-  "games.review.confirm": "Confirm as a game",
-  "games.review.deny": "Don't confirm",
-  "games.review.reason": "Reason (required if not confirmed; the author sees it)",
-  "games.review.reason.err": "Add a reason to decline",
-  "games.review.done.confirm": "Confirmed as a game",
-  "games.review.done.deny": "Decision recorded",
-  "games.review.err.stale": "This card's status has changed, so this wasn't submitted. Reload and check again.",
-  "games.review.err.save": "Couldn't submit. Try again.",
-  "games.review.row.inReview": "In review",
-  "games.review.row.notPublic": "Not live",
-  "games.review.row.public": "Public",
-  "games.review.approvedNote": "This card has passed review. Only game confirmation is left here."
+  "games.review.genres": "Genres chosen by the author"
 }

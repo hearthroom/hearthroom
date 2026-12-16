@@ -248,22 +248,5 @@
   "games.submit.saveFirst": "카드를 먼저 저장해야 제출할 수 있어요.",
   "games.submit.state.queued": "전송 전",
   "games.submit.state.queued.desc": "제출이 저장됐어요. 카드를 심사에 보내면 확인이 시작돼요.",
-  "games.review.title": "게임 확인",
-  "games.review.queue": "확인 대기 게임",
-  "games.review.queue.empty": "확인 대기 중인 게임이 없어요",
-  "games.review.queue.err": "확인 대기 게임을 불러오지 못했어요",
-  "games.review.queueN": "게임 {n}",
-  "games.review.genres": "작가가 고른 게임 장르",
-  "games.review.confirm": "게임으로 확인",
-  "games.review.deny": "확인하지 않음",
-  "games.review.reason": "사유(확인하지 않을 때 필수, 작가에게 표시돼요)",
-  "games.review.reason.err": "확인하지 않으려면 사유를 입력하세요",
-  "games.review.done.confirm": "게임으로 확인했어요",
-  "games.review.done.deny": "확인하지 않음으로 기록했어요",
-  "games.review.err.stale": "이 카드의 상태가 바뀌어서 이번 결정은 전송되지 않았어요. 새로고침한 뒤 다시 확인하세요.",
-  "games.review.err.save": "전송하지 못했어요. 다시 시도해 주세요.",
-  "games.review.row.inReview": "심사 중",
-  "games.review.row.notPublic": "공개 전",
-  "games.review.row.public": "공개",
-  "games.review.approvedNote": "이 카드는 이미 심사를 통과했어요. 여기서는 게임 확인만 해요."
+  "games.review.genres": "작가가 고른 게임 장르"
 }

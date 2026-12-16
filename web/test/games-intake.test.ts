@@ -14,7 +14,6 @@ vi.mock("../src/lib/oauth", () => ({ restorePersisted: () => null, refresh: asyn
 vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "card", setSurface: () => {} }));
 
 import GameSubmitSection from "../src/components/editor/GameSubmitSection.vue";
-import GameReviewPanel from "../src/components/GameReviewPanel.vue";
 import ReviewListTabs from "../src/components/ReviewListTabs.vue";
 
 let app: App | null = null, el: HTMLElement | null = null;
@@ -128,48 +127,10 @@ describe("editor: submit as a game", () => {
   });
 });
 
-describe("review: game confirmation", () => {
-  const record = { cardId: "42", versionId: "11111111-1111-4111-8111-111111111111", reviewId: "r", status: "pending", generation: "22222222-2222-4222-8222-222222222222", createdAt: 1, readable: true, gameTags: [19] };
-
-  it("shows the author's genres without a play steps section, and needs a reason to decline", async () => {
-    const decided: unknown[] = [];
-    const root = await mount(GameReviewPanel, { record, primary: false, busy: false, onDecide: (v: unknown) => decided.push(v) });
-    expect(text(root, "[data-game-review]")).not.toContain("試玩步驟");
-    expect(root.querySelectorAll("[data-game-review-genres] li").length).toBe(1);
-    root.querySelector<HTMLButtonElement>("[data-game-review-deny]")!.click();
-    await nextTick();
-    expect(text(root, "#game-review-reason-err")).toBe("不確認需要寫理由");
-    expect(document.activeElement?.id).toBe("game-review-reason");
-    expect(decided).toEqual([]);
-    root.querySelector<HTMLButtonElement>("[data-game-review-confirm]")!.click();
-    expect(decided).toEqual([{ action: "confirm", reason: "" }]);
-  });
-
-  it("makes confirm the main button only when nothing else is left to decide", async () => {
-    const root = await mount(GameReviewPanel, { record, primary: true, busy: false });
-    expect(root.querySelector("[data-game-review-confirm]")!.classList.contains("btn--primary")).toBe(true);
-  });
-
-  it("locks itself and tells the reviewer to reload when the card changed under the decision", async () => {
-    const root = await mount(GameReviewPanel, { record, primary: false, busy: false, stale: true });
-    expect(text(root, "[data-game-review]")).toContain("這張卡的狀態已經變了");
-    expect(root.querySelector<HTMLButtonElement>("[data-game-review-confirm]")!.disabled).toBe(true);
-    expect(root.querySelectorAll("[data-game-review-genres] li").length).toBe(1);
-  });
-
-  it("shows a past decision read-only", async () => {
-    const root = await mount(GameReviewPanel, { record: { ...record, status: "denied" }, primary: false, busy: false });
-    expect(text(root, "[data-game-review-chip]")).toBe("未確認");
-    expect(root.querySelector("[data-game-review-confirm]")).toBeNull();
-  });
-});
-
 describe("review tabs", () => {
-  it("adds the games tab with its count after updates", async () => {
-    const root = await mount(ReviewListTabs, { active: "games", counts: { new: 1, updates: 2, dropped: 0, games: 3 } });
+  it("has no separate games tab: game submissions stay in the card review lists", async () => {
+    const root = await mount(ReviewListTabs, { active: "updates", counts: { new: 1, updates: 2, dropped: 0 } });
     const tabs = [...root.querySelectorAll<HTMLElement>("[data-review-tab]")].map((t) => t.dataset.reviewTab);
-    expect(tabs).toEqual(["new", "manual", "updates", "games", "dropped", "history"]);
-    expect(text(root, '[data-review-tab="games"]')).toBe("遊戲 3");
-    expect(root.querySelector('[data-review-tab="games"]')!.getAttribute("aria-current")).toBe("page");
+    expect(tabs).toEqual(["new", "manual", "updates", "dropped", "history"]);
   });
 });

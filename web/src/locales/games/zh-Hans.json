@@ -248,22 +248,5 @@
   "games.submit.saveFirst": "先保存卡片，才能投稿。",
   "games.submit.state.queued": "尚未送出",
   "games.submit.state.queued.desc": "投稿已保存，卡片送审后才会进入确认。",
-  "games.review.title": "游戏确认",
-  "games.review.queue": "待确认游戏",
-  "games.review.queue.empty": "没有待确认的游戏",
-  "games.review.queue.err": "待确认游戏无法加载",
-  "games.review.queueN": "游戏 {n}",
-  "games.review.genres": "作者选的游戏类型",
-  "games.review.confirm": "确认为游戏",
-  "games.review.deny": "不确认",
-  "games.review.reason": "理由（不确认时必填，作者看得到）",
-  "games.review.reason.err": "不确认需要写理由",
-  "games.review.done.confirm": "已确认为游戏",
-  "games.review.done.deny": "已记录不确认",
-  "games.review.err.stale": "这张卡的状态已经变了，这笔没有提交。请刷新后再看。",
-  "games.review.err.save": "这次没有提交，请再试一次。",
-  "games.review.row.inReview": "审核中",
-  "games.review.row.notPublic": "待公开",
-  "games.review.row.public": "已公开",
-  "games.review.approvedNote": "这张卡已过审，这里只做游戏确认。"
+  "games.review.genres": "作者选的游戏类型"
 }

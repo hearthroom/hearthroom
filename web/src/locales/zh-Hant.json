@@ -7405,5 +7405,13 @@
   "readme.image.zoom": "放大圖片",
   "readme.image.zoomAlt": "放大圖片：{alt}",
   "readme.image.failed": "圖片無法載入",
-  "readme.image.retry": "重新載入"
+  "readme.image.retry": "重新載入",
+  "review.game.chip": "遊戲",
+  "review.game.title": "遊戲投稿",
+  "review.game.note": "作者把這張卡投稿到遊戲專區，通過後會一併收錄。",
+  "review.game.skip": "通過，不收錄遊戲",
+  "review.game.skip.hint": "卡片公開，不進遊戲專區，作者收到理由",
+  "review.game.skipReason": "不收錄的理由（必填，作者看得到）",
+  "review.game.skipReason.err": "不收錄需要寫理由",
+  "review.game.skipDone": "已通過，這張卡沒有收錄為遊戲。"
 }

@@ -248,22 +248,5 @@
   "games.submit.saveFirst": "先にカードを保存すると投稿できます。",
   "games.submit.state.queued": "未送信",
   "games.submit.state.queued.desc": "投稿は保存済みです。カードを審査に送ると確認に進みます。",
-  "games.review.title": "ゲームの確認",
-  "games.review.queue": "確認待ちのゲーム",
-  "games.review.queue.empty": "確認待ちのゲームはありません",
-  "games.review.queue.err": "確認待ちのゲームを読み込めませんでした",
-  "games.review.queueN": "ゲーム {n}",
-  "games.review.genres": "作者が選んだゲームジャンル",
-  "games.review.confirm": "ゲームとして確認",
-  "games.review.deny": "確認しない",
-  "games.review.reason": "理由（確認しない場合は必須。作者に表示されます）",
-  "games.review.reason.err": "確認しない場合は理由を入力してください",
-  "games.review.done.confirm": "ゲームとして確認しました",
-  "games.review.done.deny": "確認しない判断を記録しました",
-  "games.review.err.stale": "このカードの状態が変わったため、この判断は送信されませんでした。再読み込みしてからご確認ください。",
-  "games.review.err.save": "送信できませんでした。もう一度お試しください。",
-  "games.review.row.inReview": "審査中",
-  "games.review.row.notPublic": "未公開",
-  "games.review.row.public": "公開中",
-  "games.review.approvedNote": "このカードは審査済みです。ここではゲームの確認だけ行います。"
+  "games.review.genres": "作者が選んだゲームジャンル"
 }

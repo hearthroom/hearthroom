@@ -211,6 +211,30 @@ describe("審核佇列頁", () => {
     expect(row("b").querySelector("[data-regex-chip]")).toBeNull();
   });
 
+  it("遊戲投稿：卡名後第一個 chip 標遊戲，類型另起一行（前兩個＋N）；一般卡不標", async () => {
+    app.unmount();
+    host.innerHTML = "";
+    const base = { kind: "re", submittedAt: Date.now(), stamps: { approve: 0, required: 1 }, claim: "free", stampedByMe: false, rating: "G" };
+    const card = (id: string) => ({ id, roleId: id, name: `卡${id}`, summary: "", avatarUrl: null, zone: "zh", tags: [] });
+    api.fetchReviewQueue.mockResolvedValueOnce({ items: [
+      { ...base, id: "g", card: card("g"), game: { tags: [19, 492, 3] } },
+      { ...base, id: "p", card: card("p"), game: null },
+    ], claimTtlMs: 1 } as any);
+    app = createApp(ReviewQueuePage).use(createPinia()).use(router).use(i18n);
+    app.mount(host);
+    await vi.waitFor(() => expect(host.querySelector('[data-review-row="g"] [data-game-genres]')).not.toBeNull());
+    const row = (id: string) => host.querySelector(`[data-review-row="${id}"]`)!;
+    const first = row("g").querySelector(".row__top .row__name")!.nextElementSibling!;
+    expect(first.hasAttribute("data-game-chip")).toBe(true);
+    expect(first.textContent?.trim()).toBe(i18n.global.t("review.game.chip"));
+    const genres = [...row("g").querySelectorAll("[data-game-genres] .chip")].map((c) => c.textContent?.trim());
+    expect(genres).toHaveLength(3);
+    expect(genres[2]).toBe("+1");
+    expect(genres[0]).not.toMatch(/^#/);
+    expect(row("p").querySelector("[data-game-chip]")).toBeNull();
+    expect(row("p").querySelector("[data-game-genres]")).toBeNull();
+  });
+
   it("冷凍中的卡：標出已冷凍與冷凍人；只能領來看；冷凍人自己能在清單上解凍", async () => {
     app.unmount();
     host.innerHTML = "";

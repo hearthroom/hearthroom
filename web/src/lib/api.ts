@@ -658,6 +658,8 @@ export interface ReviewQueueItem {
   rating?: Rating | null;
   claim: "free" | "mine" | "other";
   stampedByMe: boolean;
+  /** 這版同時投稿成遊戲：作者選的遊戲類型（作者排序），通過就一併收錄；一般卡 null，舊版伺服器不帶 */
+  game?: { tags: number[] } | null;
   claimGeneration?: string;
   /** 送審當下的有效字數與現行門檻；null 或沒有＝算不出來，清單上不標 */
   reviewLength?: ReviewLengthStatus | null;
@@ -729,7 +731,7 @@ export interface ReviewAuthorProfile {
   pendingSameAuthor: number | null; pendingSameDevice: number | null;
 }
 
-export interface ReviewQueueCounts { new: number; manual?: number; updates: number; dropped: number; /** 待確認遊戲（與 /review/games 同資格的總數）；舊版伺服器不帶 */ games?: number }
+export interface ReviewQueueCounts { new: number; manual?: number; updates: number; dropped: number }
 export interface ReviewBatchGroup { scope: "device"; anchorId: string; count: number }
 
 /** 首次送審／更新（上次通過）／退回後再送（上次駁回）／審核員發起的重新審核 */
@@ -848,6 +850,8 @@ export interface ReviewDetail {
     partial?: boolean;
     /** 送審版本的遊戲宣傳圖（作者排序、可直接載入的網址）；不是遊戲卡或沒有圖時不帶 */
     promoImages?: string[];
+    /** 這版同時投稿成遊戲：pending＝通過就一併收錄；定案後保留期間是收錄結果。一般卡不帶 */
+    game?: { status: "pending" | "confirmed" | "denied"; tags: number[] };
     /** 已定案：私有設定已刪，只剩公開資料 */
     closed?: boolean;
     document: {
@@ -919,42 +923,7 @@ export async function fetchReviewQueue(token: string, lang?: string, tab?: Revie
   return json(await fetch(`${COMMUNITY_API}/review/queue${q}`, { headers: { ...from(), ...authHeaders(token) } }));
 }
 
-/**
- * 遊戲確認（審核員）：遊戲標記有自己的佇列，與卡片審核分開。
- * 列表不帶試玩步驟；卡片還在審核中的列要先領取原送審單，試玩步驟與類型才讀得到。
- */
-export interface GameReviewQueueItem {
-  cardId: string; versionId: string; reviewId: string | null; generation: string; createdAt: number;
-  name: string; cover: string | null; coverSensitive?: boolean; zone: Zone | "all";
-  gameTags: number[];
-  /** inReview＝卡片審核中；notPublic＝已過審但該版還沒公開（讀不到內容）；public＝已過審且是公開版 */
-  cardState: "inReview" | "notPublic" | "public";
-  claim: "mine" | "other" | "none";
-}
-export async function fetchGameReviewQueue(token: string, lang: string): Promise<GameReviewQueueItem[]> {
-  const body = await json<{ items?: GameReviewQueueItem[] }>(await fetch(`${COMMUNITY_API}/review/games?${new URLSearchParams({ lang, limit: "100" })}`, { headers: { ...from(), ...authHeaders(token) } }));
-  return Array.isArray(body.items) ? body.items : [];
-}
-/**
- * 一個版本的遊戲確認資料。readable＝這位審核員現在讀得到這一版（自己有效領取的送審版，或已公開的版本）；
- * 只有讀得到時才帶宣傳圖與遊戲類型。
- */
-export interface GameReviewRecord {
-  cardId: string; versionId: string; reviewId: string | null; status: GameReviewStatus; generation: string; createdAt: number;
-  readable: boolean; promoImages?: string[]; gameTags?: number[];
-}
 export type GameReviewStatus = "none" | "pending" | "confirmed" | "denied";
-/** 最多兩筆（送審中的那版與公開中的那版），新到舊 */
-export async function fetchGameReview(cardId: string, token: string): Promise<GameReviewRecord[]> {
-  const body = await json<{ items?: GameReviewRecord[] }>(await fetch(`${COMMUNITY_API}/review/games/${encodeURIComponent(cardId)}`, { headers: { ...from(), ...authHeaders(token) } }));
-  return Array.isArray(body.items) ? body.items : [];
-}
-/** 裁決綁版本與世代號：作者送了新版本後，舊的裁決回 409 game_review_generation_changed */
-export async function decideGameReview(cardId: string, input: { action: "confirm" | "deny"; versionId: string; generation: string; reason: string }, token: string): Promise<{ status: GameReviewStatus; generation: string }> {
-  return json(await fetch(`${COMMUNITY_API}/review/games/${encodeURIComponent(cardId)}`, {
-    method: "POST", headers: { ...from(), ...authHeaders(token), "Content-Type": "application/json" }, body: JSON.stringify(input),
-  }));
-}
 /** 作者看自己這張卡最新送審版本的遊戲確認狀態；草稿、私密、從沒送審過的卡站台沒有紀錄（404）＝還沒有狀態 */
 export interface OwnGameReview { status: GameReviewStatus; versionId: string | null; reason: string | null }
 export async function fetchOwnGameReview(roleId: string, token: string, provider: ProviderId = currentProvider()): Promise<OwnGameReview> {
@@ -978,6 +947,8 @@ export async function fetchReviewTimeline(id: string, token: string): Promise<{ 
 export interface ReviewDroppedItem {
   id: string; cardId: string; name: string; avatarUrl: string | null; coverSensitive?: boolean; adultHidden: boolean; rating: Rating | null;
   source: "single" | "author_batch" | "device_batch" | "auto_same_content"; droppedSince: number; submittedAt: number; actor: string | null;
+  /** 這版同時投稿成遊戲；舊版伺服器不帶 */
+  game?: boolean;
 }
 export type ReviewDroppedFilter = "all" | "single" | "batch" | "auto" | "aged";
 export async function fetchDroppedReviews(token: string, lang: string, filter: ReviewDroppedFilter): Promise<{ items: ReviewDroppedItem[]; total: number }> {
@@ -1035,7 +1006,9 @@ export const unholdReview = (id: string, token: string, reason?: string) => revi
 /** 撤銷重新審核（限管理員，要寫理由） */
 export const withdrawReopen = (id: string, token: string, reason: string) => reviewAction<{ status: string }>(id, "withdraw", token, { reason });
 /** 審核決定的內容（蓋章與改了 AI 的定案共用同一組欄位） */
-export interface ReviewDecisionBody { verdict: "approve" | "reject"; note?: string; reasons?: string[]; coaching?: boolean; marks?: string[]; suggestions?: string[] }
+export interface ReviewDecisionBody { verdict: "approve" | "reject"; note?: string; reasons?: string[]; coaching?: boolean; marks?: string[]; suggestions?: string[];
+  /** 通過卡片、不收錄遊戲：給作者的理由（只在遊戲投稿、通過時送） */
+  gameSkipReason?: string }
 /** 定案的來源：照 AI、改了 AI、無 AI 對照；blind（舊雙盲「用我的」）只會出現在舊的定案上 */
 /** ai_fast_track：AI 快速通道（已上架卡的更新，分級不變、AI 通過無標記，由系統核准）；只會出現在系統那一章，審核員不能送 */
 export type ReviewFinalSource = "blind" | "ai" | "modified" | "human_no_ai" | "ai_fast_track";

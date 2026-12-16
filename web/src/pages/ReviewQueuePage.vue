@@ -16,7 +16,7 @@ import { stageAvailable } from "@stage-site";
  * 領取與開始審是同一顆按鈕（2026-11-02 體檢 R1）：以前領取不導頁、「查看」又隨時可按，
  * 太早點就撞進「請先領取」。現在只有領成功才進詳情；領取送出中這一列的按鈕都不能按。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { ApiError, claimReview, dropReview, fetchReviewQueue, releaseReview, restoreReview, returnReviewToNew, unholdReview, type ReviewBatchGroup, type ReviewQueueCounts, type ReviewQueueItem, type ReviewQueueTab } from "@/lib/api";
@@ -28,13 +28,24 @@ import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 import { zoneLabel } from "@/lib/i18n";
 import RatingMark from "@/components/RatingMark.vue";
+import ReviewGameChip from "@/components/ReviewGameChip.vue";
 import ReviewListTabs from "@/components/ReviewListTabs.vue";
 import ReviewRowMenu from "@/components/ReviewRowMenu.vue";
 import ReviewBatchSheet from "@/components/ReviewBatchSheet.vue";
 import ActionToast from "@/components/ActionToast.vue";
 import { diffSummaryChips } from "@/components/ReviewDiffView.vue";
+import { loadGameTags } from "@/lib/game-tags";
+import { gameTagIndex, gameTagName, type GameTagCatalog } from "../../../shared/game-tags";
 
 const { t, locale } = useI18n();
+/** 遊戲類型目錄是延後載入的大檔：清單裡有遊戲投稿才載 */
+const gameCatalog = shallowRef<GameTagCatalog | null>(null);
+/** 遊戲投稿列的類型：前兩個＋「+N」，名稱跟著站台語言；目錄還沒到就不畫這一行 */
+const genres = (tags: number[]) => {
+  const c = gameCatalog.value, byId = c ? gameTagIndex(c) : null;
+  const names = byId ? tags.slice(0, 2).map((id) => byId.has(id) ? gameTagName(byId.get(id)!, String(locale.value)) : `#${id}`) : [];
+  return { names, more: byId ? Math.max(0, tags.length - 2) : 0 };
+};
 const { lp } = useLocalePath();
 const session = useSession();
 const reviewerStore = useReviewer();
@@ -53,6 +64,9 @@ const toast = ref<{ id: number; text: string; label?: string; action?: () => voi
 let toastSeq = 0;
 
 const items = ref<ReviewQueueItem[]>([]);
+watch(() => items.value.some((item) => item.game), (has) => {
+  if (has && !gameCatalog.value) void loadGameTags().then((c) => { gameCatalog.value = c; }, () => {});
+}, { immediate: true });
 const loading = ref(true);
 const error = ref("");
 const busy = ref<string | null>(null);
@@ -293,6 +307,8 @@ onMounted(() => {
           <div class="row__body">
             <div class="row__top">
               <span class="row__name">{{ item.card.name }}</span>
+              <!-- 遊戲投稿：卡上的標示，排第一個 chip，換行時也不會被擠到後面（ui.md §3） -->
+              <ReviewGameChip v-if="item.game" />
               <span v-if="item.flip" class="chip chip--flip" data-flip-chip>{{ $t("review.flipApprove.chip") }}</span>
               <span class="chip" :class="{ 'chip--re': submissionTypeOf(item) !== 'first' }" data-type-chip :data-reopen-chip="submissionTypeOf(item) === 'reopen' ? '' : undefined">{{ $t(submissionTypeKey(submissionTypeOf(item))) }}</span>
               <span v-if="submissionTypeOf(item) !== 'reopen' && (item.attempt ?? 1) >= 2" class="chip chip--attempt" data-attempt>{{ $t("review.attempt", { n: item.attempt }) }}</span>
@@ -310,6 +326,10 @@ onMounted(() => {
               <span v-if="item.authorMark && item.authorMark.tier !== 'general'" class="chip chip--mark" data-author-mark>{{ $t(`reviewV2.mark.tier.${item.authorMark.tier}`) }}</span>
               <span v-if="item.authorMark?.batchSuspected" class="chip chip--batch" data-batch-flag>{{ $t("reviewV2.mark.batch") }}<template v-if="item.authorMark.deviceAccounts"> · {{ $t("reviewV2.mark.deviceAccounts", { n: item.authorMark.deviceAccounts }, item.authorMark.deviceAccounts) }}</template></span>
             </div>
+            <p v-if="item.game?.tags.length && gameCatalog" class="row__genres" data-game-genres>
+              <span v-for="name in genres(item.game.tags).names" :key="name" class="chip">{{ name }}</span>
+              <span v-if="genres(item.game.tags).more" class="chip">+{{ genres(item.game.tags).more }}</span>
+            </p>
             <p class="row__hook">{{ item.card.summary }}</p>
             <p v-if="diffLine(item)" class="row__diff" data-diff-summary>{{ diffLine(item) }}</p>
             <p class="row__meta">{{ zoneLabel(item.card.zone) }} · {{ relativeTime(item.submittedAt) }}</p>
@@ -362,6 +382,7 @@ onMounted(() => {
 .row__body { display: grid; gap: 4px; min-width: 0; }
 .row__top { display: flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; }
 .row__name { font-weight: 600; font-size: 15px; overflow-wrap: anywhere; }
+.row__genres { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; }
 .row__hook { font-size: 12.5px; color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row__meta { font-size: 12px; color: var(--text-3); }
 .row__manual-by, .row__manual-reason { margin: 0; font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; }

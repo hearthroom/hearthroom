@@ -8,13 +8,10 @@ import { nextTick, onMounted, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
 import { useLocalePath } from "@/lib/use-locale";
 import type { ReviewQueueCounts } from "@/lib/api";
-import { useGamesMessages } from "@/lib/games-messages";
 
-const props = defineProps<{ active: "new" | "manual" | "updates" | "games" | "dropped" | "history"; counts: Partial<ReviewQueueCounts> | null }>();
+const props = defineProps<{ active: "new" | "manual" | "updates" | "dropped" | "history"; counts: Partial<ReviewQueueCounts> | null }>();
 const { lp } = useLocalePath();
 const nav = ref<HTMLElement | null>(null);
-/** 頁籤名稱在遊戲文案裡；審核員不一定在測試分組，這裡自己載 */
-const gamesReady = useGamesMessages();
 
 const tabs = [
   { id: "new", path: "/review", key: "new" },
@@ -32,10 +29,6 @@ watch(() => props.active, scrollToActive);
     <RouterLink v-for="tab in tabs" :key="tab.id" class="seg__item" :class="{ 'seg__item--on': props.active === tab.id }"
       :aria-current="props.active === tab.id ? 'page' : undefined" :to="lp(tab.path)" :data-review-tab="tab.id">
       {{ counts?.[tab.id] == null ? $t(`reviewV2.tabs.${tab.key}NoCount`) : $t(`reviewV2.tabs.${tab.key}`, { n: counts[tab.id] }) }}
-    </RouterLink>
-    <!-- 遊戲確認是另一條佇列（卡片可能已由 AI 審卡通過）：排在卡片審核的三條之後；字用分類名，手機放得下 -->
-    <RouterLink v-if="gamesReady" class="seg__item" :class="{ 'seg__item--on': props.active === 'games' }" :aria-current="props.active === 'games' ? 'page' : undefined" :to="lp('/review/games')" data-review-tab="games">
-      {{ counts?.games == null ? $t("nav.games") : $t("games.review.queueN", { n: counts.games }) }}
     </RouterLink>
     <RouterLink class="seg__item" :class="{ 'seg__item--on': props.active === 'dropped' }" :aria-current="props.active === 'dropped' ? 'page' : undefined" :to="lp('/review/dropped')" data-review-tab="dropped">
       {{ counts?.dropped == null ? $t("reviewV2.tabs.droppedNoCount") : $t("reviewV2.tabs.dropped", { n: counts.dropped }) }}

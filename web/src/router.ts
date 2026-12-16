@@ -171,9 +171,9 @@ const pages: RouteRecordRaw[] = [
       { path: "manual", component: () => import("./pages/ReviewQueuePage.vue"), meta: { managementTab: "reviews", petQuietOnPhone: true, reviewTab: "manual" } },
       { path: "updates", component: () => import("./pages/ReviewQueuePage.vue"), meta: { managementTab: "reviews", petQuietOnPhone: true, reviewTab: "updates" } },
       { path: "dropped", component: () => import("./pages/ReviewDroppedPage.vue"), meta: { managementTab: "reviews", petQuietOnPhone: true } },
-      // 待確認遊戲（遊戲標記自己的佇列）與已過審公開卡的遊戲確認頁：都要在 :id 之前
-      { path: "games", component: () => import("./pages/ReviewGamesPage.vue"), meta: { managementTab: "reviews", petQuietOnPhone: true } },
-      { path: "games/:cardId", component: () => import("./pages/ReviewGameDetailPage.vue"), meta: { managementTab: "reviews", petQuietOnPhone: true } },
+      // 遊戲投稿併回一般卡片審核（2026-12-16）：舊的遊戲佇列網址回審核清單；卡號對不到送審單。要在 :id 之前
+      { path: "games", redirect: (to) => ({ path: withLocale("/review", localeOf(to)) }) },
+      { path: "games/:cardId", redirect: (to) => ({ path: withLocale("/review", localeOf(to)) }) },
       { path: "cases", component: () => import("./pages/ModerationPage.vue"), meta: { managementTab: "cases", petQuiet: true } },
       { path: "cards", component: () => import("./pages/ModerationPage.vue"), meta: { managementTab: "cards", petQuiet: true } },
       { path: "card-reports", component: () => import("./pages/ReviewCardReportsPage.vue"), meta: { managementTab: "reports", petQuiet: true } },

@@ -248,22 +248,5 @@
   "games.submit.saveFirst": "先儲存卡片，才能投稿。",
   "games.submit.state.queued": "尚未送出",
   "games.submit.state.queued.desc": "投稿已存好，卡片送審後才會進入確認。",
-  "games.review.title": "遊戲確認",
-  "games.review.queue": "待確認遊戲",
-  "games.review.queue.empty": "沒有待確認的遊戲",
-  "games.review.queue.err": "待確認遊戲無法載入",
-  "games.review.queueN": "遊戲 {n}",
-  "games.review.genres": "作者選的遊戲類型",
-  "games.review.confirm": "確認為遊戲",
-  "games.review.deny": "不確認",
-  "games.review.reason": "理由（不確認時必填，作者看得到）",
-  "games.review.reason.err": "不確認需要寫理由",
-  "games.review.done.confirm": "已確認為遊戲",
-  "games.review.done.deny": "已記錄不確認",
-  "games.review.err.stale": "這張卡的狀態已經變了，這筆沒有送出。請重新整理後再看。",
-  "games.review.err.save": "這次沒有送出，請再試一次。",
-  "games.review.row.inReview": "審核中",
-  "games.review.row.notPublic": "待公開",
-  "games.review.row.public": "已公開",
-  "games.review.approvedNote": "這張卡已過審，這裡只做遊戲確認。"
+  "games.review.genres": "作者選的遊戲類型"
 }

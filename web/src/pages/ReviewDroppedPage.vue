@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReviewGameChip from "@/components/ReviewGameChip.vue";
 import CoverSensitiveBadge from "@/components/CoverSensitiveBadge.vue";
 /**
  * /review/dropped — 不受理清單（審卡 V2，ui.md §2.1）。被移出待審的卡：不是判定、不通知作者，
@@ -125,6 +126,7 @@ onMounted(() => {
           <div class="row__body">
             <div class="row__top">
               <span class="row__name">{{ item.name || "—" }}</span>
+              <ReviewGameChip v-if="item.game" />
               <span class="chip" data-source-chip>{{ $t(`reviewV2.dropped.source.${sourceKey(item.source)}`) }}</span>
               <RatingMark v-if="item.rating" :rating="item.rating" variant="chip" />
             </div>
