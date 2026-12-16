@@ -385,7 +385,7 @@ app.use('/go/*', async (c, next) => isPromoPurchasePath(c.req.path)
 // 其他回應裡的遊戲欄位由這裡統一拿掉——個別端點漏改也不外洩。審核頁不受分組限制（owner 12/14）。
 // 要先註冊在所有路由之前：Hono 依註冊順序串接，排在路由後面的中介層不會被執行。
 app.use("/v1/*", async (c, next) => {
-  const path = new URL(c.req.url).pathname;
+  const path = c.req.path;
   if (GAME_API.test(path) && !(await featureOn(c, "games"))) {
     // 讀取跟撤下的介面一樣（下面 app.get("*") 的那份）；其他方法跟沒有這條路一樣
     return c.req.method === "GET" || c.req.method === "HEAD" ? c.json({ error: "not_found" }, 404, { "Cache-Control": "private, no-store" }) : c.notFound();

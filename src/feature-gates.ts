@@ -84,7 +84,7 @@ export function featureOn(c: Ctx, feature: Feature): Promise<boolean> {
 }
 
 /** 非成員看到的遊戲介面：跟已撤下的介面同一個 404（不說「無權限」，不透露有這個功能）。 */
-export const GAME_API = /^\/v1\/(?:components(?:\/(?!media\/)|$)|component-sources(?:\/|$)|me\/component-sources(?:\/|$)|component-reports(?:\/|$)|game-tags(?:\/|$)|cards\/[^/]+\/game-tags(?:\/|$))/;
+export const GAME_API = /^\/v1\/(?:components(?:\/(?!media\/)|$)|component-sources(?:\/|$)|me\/component-sources(?:\/|$)|me\/cards\/[^/]+\/game-review(?:\/|$)|component-reports(?:\/|$)|game-tags(?:\/|$)|cards\/[^/]+\/game-tags(?:\/|$))/;
 
 /** 只對成員輸出的卡片欄位。isGame 不刪而是改成 false：一般卡本來就帶 isGame:false，形狀才一樣。 */
 export const MEMBER_ONLY_CARD_FIELDS = ["promoImages", "gameTagVotes", "gameVote", "usedComponents"] as const;

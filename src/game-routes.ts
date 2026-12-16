@@ -2,10 +2,10 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { auditStmtIfChanged } from "./audit";
 import { CARD_NUMBER, cardsByIds, listed, toDiscoveryCard } from "./cards";
-import { decideGameReview, queueGameReviews, readGameReviews } from "./game-cards";
+import { decideGameReview, queueGameReviews, readGameReviews, readOwnGameReview } from "./game-cards";
 import { indexComponent, indexPlatformSource, isPlatformCatalogSource, type IndexInput } from "./game-component-index";
 import { githubCommit, githubSource } from "./game-github";
-import { assertHostingServiceKey, assertServiceKey, requireReviewer, viewerAllowsNsfw } from "./members";
+import { applyQAIdentity, assertHostingServiceKey, assertServiceKey, providerOf, requestIdentity, requireReviewer, viewerAllowsNsfw } from "./members";
 import { DEFAULT_PROVIDER } from "./providers";
 import { filterPublicRows, proveCachedPublicAggregates } from "./work-read";
 import { HttpError, type Env } from "./types";
@@ -260,6 +260,18 @@ gameRoutes.post("/internal/components/check-blocks", bodyLimit({ maxSize: MAX_BO
   } catch {
     throw new HttpError(503, "component_block_status_unavailable");
   }
+});
+
+gameRoutes.get("/v1/me/cards/:roleId/game-review", async c => {
+  c.header("Cache-Control", PRIVATE["Cache-Control"]);
+  const bearer = c.req.header("Authorization")?.match(/^Bearer\s+(\S+)$/)?.[1];
+  if (!bearer) throw new HttpError(401, "missing bearer token");
+  const provider = providerOf(c);
+  const me = await requestIdentity(c, bearer, provider);
+  applyQAIdentity(c, me);
+  const result = await readOwnGameReview(c.env.DB, provider, c.req.param("roleId"), me.accountNumId);
+  if (!result) throw new HttpError(404, "card_not_found");
+  return c.json(result);
 });
 
 gameRoutes.get("/v1/review/games", async c => {
