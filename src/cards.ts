@@ -1088,13 +1088,15 @@ export async function readAccessCard<Full extends boolean = false>(
     FROM cards c ${joins}
     LEFT JOIN managed_work_access p ON p.provider='${DEFAULT_PROVIDER}' AND c.provider=p.provider AND p.source_role_id=c.source_role_id
     WHERE c.id=?`).bind(Number(id)).first<Row & {
-      fence_id:string|null;fence_epoch:number;fence_access:ManagedWork['access'];fence_restriction:ManagedWork['restriction'];
+      fence_id:string|null;fence_epoch:number;fence_access:ManagedWork['access']|null;fence_restriction:ManagedWork['restriction'];
       fence_state:ManagedWork['sync_state'];fence_revision:number;fence_confirmed:number;
     }>();
   if(!match)return {row:null,policy:undefined};
   const {fence_id:work_id,fence_epoch:epoch,fence_access:access,fence_restriction:restriction,
     fence_state:sync_state,fence_revision:moderation_revision,fence_confirmed:confirmed_moderation_revision,...row}=match;
-  const policy:AccessPolicy|null=work_id===null ? null :
+  // SQLite allows NULL in a TEXT PRIMARY KEY. A joined private row with a
+  // missing work ID must still use the original policy check.
+  const policy:AccessPolicy|null|undefined=access===null ? null : work_id===null ? undefined :
     {work_id,epoch,access,restriction,sync_state,moderation_revision,confirmed_moderation_revision};
   return {row:row as unknown as Row,policy};
 }

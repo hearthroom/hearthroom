@@ -73,3 +73,10 @@ it('serves a fresh backlog sample without recalculating and falls back after exp
   await metrics.rewardBacklogSample(db,now+300001);
   expect(queries).toHaveLength(3);
 });
+
+it('does not treat a private policy with a null work key as a legacy public card', async () => {
+  const {id}=await upsertCard(env.DB,role({roleId:'incomplete'}),1,{status:'approved'});
+  await env.DB.prepare(`INSERT INTO managed_work_access(work_id,provider,source_role_id,access,epoch,restriction)
+    VALUES(NULL,'arkolink','incomplete','private',1,'none')`).run();
+  await expect(commentCard(env,id)).rejects.toThrow('card not found');
+});

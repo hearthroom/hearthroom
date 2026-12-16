@@ -1,5 +1,5 @@
 import { env, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { adjacentPosts, LOCALES, publicPost, publicPosts, relatedPosts, saveColumn, savePost, setPostState, type PostCard } from "../src/blog";
 import { sitemapXml } from "../src/sitemap";
@@ -39,7 +39,11 @@ it("filters all public list scopes and pinned posts before count, pagination and
     }
   }
   for (let i = 0; i < 15; i++) await publish(`entry-${i}-en`, "en", 200 + i);
-  const first = await api("/v1/blog/posts?locale=en&page=1");
+  // The public list can stay cached for 60s. Check the old snapshot and
+  // the complete paginated result across the expiry boundary.
+  expect((await api("/v1/blog/posts?locale=en&page=1")).total).toBe(0);
+  const clock=vi.spyOn(Date,"now").mockReturnValue(Date.now()+61_000);
+  const first = await api("/v1/blog/posts?locale=en&page=1").finally(()=>clock.mockRestore());
   const second = await api("/v1/blog/posts?locale=en&page=2");
   expect(first.total).toBe(15);
   expect(first.items).toHaveLength(12);

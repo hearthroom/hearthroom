@@ -28,7 +28,7 @@ it('seeks adult historical revisions while keeping conversation-list regional fi
   if(key!=='prepare'){const value=Reflect.get(target,key);return typeof value==='function'?value.bind(target):value;}
   return (sql:string)=>{
    const stmt=target.prepare(sql);
-   if(!sql.startsWith('SELECT * FROM (SELECT c.*'))return stmt;
+   if(!sql.startsWith('WITH pointers AS MATERIALIZED'))return stmt;
    return {bind:(...values:unknown[])=>({all:async()=>{
     const result=await stmt.bind(...values).all();samples.push({sql,values,reads:result.meta.rows_read});return result;
    }})};

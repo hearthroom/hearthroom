@@ -234,13 +234,14 @@ libraryRoutes.get('/v1/me/conversations', async c => {
   // 紀錄一個版本一列；作者更新後玩家玩到新版，同一張卡就有好幾列。續玩一律開目前的版本，
   // 所以每張卡只列最近的那一列。對不到卡號的紀錄各自成一列。
   // A prefix is sufficient only when it contains a complete page plus the
-  // lookahead after filtering, deduplication and hides. Otherwise retry once
-  // with the full history. Never merge two different snapshots.
+  // lookahead after filtering, deduplication and hides. Grow the prefix
+  // geometrically if needed. Never merge rows from different snapshots.
   const offset=(page-1)*24;
   const recent = (limit:number) => c.env.DB.prepare(`WITH pointers AS MATERIALIZED (
     SELECT * FROM member_conversations WHERE member_id=?1 AND provider='${DEFAULT_PROVIDER}'
     ORDER BY updated_at DESC,role_id LIMIT ?4
-  ) SELECT recent.*, (SELECT count(*) FROM pointers) AS examined FROM (SELECT c.*, cn.num AS cardNumber, r.provider AS conversationProvider, r.role_id AS conversationRoleId,
+  ) SELECT page.*, n.examined FROM (SELECT count(*) AS examined FROM pointers) n
+  LEFT JOIN (SELECT * FROM (SELECT c.*, cn.num AS cardNumber, r.provider AS conversationProvider, r.role_id AS conversationRoleId,
     r.conversation_id AS conversationId, r.created_at AS createdAt, r.updated_at AS updatedAt,
     COALESCE(w.source_role_id,c.source_role_id,r.role_id) AS hostRoleId, ms.public_blocked AS moderationBlocked,
     ROW_NUMBER() OVER (PARTITION BY COALESCE('n'||cn.num,'r'||r.role_id) ORDER BY r.updated_at DESC,r.role_id) AS cardRank FROM pointers r
@@ -257,11 +258,17 @@ libraryRoutes.get('/v1/me/conversations', async c => {
       AND NOT EXISTS(SELECT 1 FROM hosting_versions rv WHERE rv.provider=r.provider AND rv.hosted_revision_id=r.role_id AND rv.rating='R')))) AS recent WHERE cardRank=1
       AND NOT EXISTS(SELECT 1 FROM member_conversation_hides h WHERE h.member_id=?1 AND h.provider=recent.conversationProvider
         AND h.role_id=recent.conversationRoleId AND h.conversation_id=recent.conversationId AND h.pointer_updated_at=recent.updatedAt)
-      ORDER BY updatedAt DESC,conversationRoleId LIMIT 25 OFFSET ?3`)
-    .bind(member.id, access.countryRegion==='CN'?1:0, offset,limit).all<CardRow & { examined:number; cardNumber: number | null; conversationProvider: string; conversationRoleId: string; conversationId: string; createdAt: number; updatedAt: number; hostRoleId: string; moderationBlocked: number | null }>();
-  const limit=offset+25;
+      ORDER BY updatedAt DESC,conversationRoleId LIMIT 25 OFFSET ?3) page ON true
+    ORDER BY page.updatedAt DESC,page.conversationRoleId`)
+    .bind(member.id, access.countryRegion==='CN'?1:0, offset,limit).all<CardRow & { examined:number; cardRank:number|null; cardNumber: number | null; conversationProvider: string; conversationRoleId: string; conversationId: string; createdAt: number; updatedAt: number; hostRoleId: string; moderationBlocked: number | null }>();
+  let limit=offset+32;
   let rows=await recent(limit);
-  if(rows.results.length<25 && (!rows.results.length || rows.results[0].examined===limit))rows=await recent(-1);
+  while(rows.results.length<25 && rows.results[0]?.examined===limit){
+    limit=limit>=4096 ? -1 : limit*4;
+    rows=await recent(limit);
+  }
+  // The count survives an empty page as one null-extended row.
+  if(rows.results[0]?.cardRank==null)rows.results=[];
   const lang = c.req.query('lang') || 'zh-Hant';
   const conversations=await Promise.all(rows.results.slice(0,24).map(async row => {
     const token = c.req.header('Authorization')?.match(/^Bearer\s+(\S+)$/)?.[1] || '';

@@ -112,7 +112,7 @@ it.each([false, true])('seeks matching cards and preserves pages with analyzed s
   const last = await readPage(2, samples);
   expect(last.conversations.map(row => row.cardNumber)).toEqual(Array.from({ length: 8 }, (_, i) => 100008-i));
   expect(last.hasNextPage).toBe(false);
-  expect(samples).toHaveLength(4); // Both pages need the full fallback for four versions per card.
+  expect(samples).toHaveLength(4); // Each page expands once for four versions per card.
   const plan = (await env.DB.prepare('EXPLAIN QUERY PLAN '+samples[0].sql)
     .bind(...samples[0].values).all<{ detail: string }>()).results.map(row => row.detail).join('\n');
   console.log('conversation-list card lookup', JSON.stringify({ reads: samples.map(s => s.reads), plan }));
@@ -247,4 +247,14 @@ it('bounds the first page when a member has a long distinct history',async()=>{
   expect(first.hasNextPage).toBe(true);
   expect(samples).toHaveLength(1);
   expect(samples[0].reads).toBeLessThan(1000);
+  await env.DB.prepare(`INSERT INTO member_conversation_hides(member_id,provider,role_id,conversation_id,pointer_updated_at)
+    SELECT member_id,provider,role_id,conversation_id,updated_at FROM member_conversations
+    WHERE member_id=? ORDER BY updated_at DESC LIMIT 9`).bind(member).run();
+  const filtered:Sample[]=[];
+  const visible=await readPage(1,filtered);
+  expect(visible.hasNextPage).toBe(true);
+  expect(visible.conversations[0].cardNumber).toBeNull();
+  expect(visible.conversations[0].conversationId).toBe('conversation-unrelated-source-2391');
+  console.log('conversation page reads',samples.map(s=>s.reads),filtered.map(s=>s.reads));
+  expect(filtered.reduce((n,s)=>n+s.reads,0)).toBeLessThan(3000);
 });
