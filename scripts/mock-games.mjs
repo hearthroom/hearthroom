@@ -100,6 +100,7 @@ const COMPONENTS = [
   ["community/template-visual-novel", "template", "dom", "視覺小說範本", "Visual novel template", "選項分支、存讀檔與回想模式。", "PG12"],
   ["community/engine-pixi-bridge", "engine-adapter", "dom", "Pixi 橋接", "Pixi bridge", "非官方的 Pixi 渲染橋接。", "G"],
   ["community/dating-sim-kit", "template", "dom", "戀愛模擬工具組", "Dating sim kit", "好感度、約會事件與多結局。", "R"],
+  ["official/collection", "library", "none", "收藏清單", "Collection", "有上限的已解鎖清單，給卡片程式呼叫，沒有自己的畫面。", "G"],
 ].map(([id, kind, engine, zh, en, summary, rating], i) => ({
   id, version: `1.${i % 3}.${i}`, kind, engine, rating, title: zh, titleEn: en, summary,
   source: id.startsWith("official/") ? "github:hearthroom/components" : "github:hearthroom/community-components",
@@ -126,6 +127,7 @@ const OTHER = {
     components: [
       { id: "pixel-kit/shake", version: "0.3.1", kind: "ui", engine: "dom", rating: "G", title: "畫面震動", summary: "受擊時讓畫面抖一下，可調強度。", license: "MIT", dir: "components/shake" },
       { id: "pixel-kit/day-night", version: "1.0.0", kind: "core", engine: "none", rating: "G", title: "日夜循環", summary: "依回合推進時間，提供早晚事件。", license: "MIT", dir: "components/day-night" },
+      { id: "pixel-kit/dice", version: "0.2.0", kind: "library", engine: "none", rating: "G", title: "骰子與亂數", summary: "可重播的骰子與亂數種子。", license: "MIT", dir: "components/dice" },
       { id: "pixel-kit/adult-pack", version: "0.1.0", kind: "asset-pack", engine: "none", rating: "R", title: "成人素材包", summary: "限制級素材。", license: "MIT", dir: "components/adult" },
     ] },
 };

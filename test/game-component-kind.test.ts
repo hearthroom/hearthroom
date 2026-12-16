@@ -1,7 +1,7 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
-import { projectComponentIndex, type SourceManifest } from "../src/game-contract";
+import { isComponentManifest, projectComponentIndex, type SourceManifest } from "../src/game-contract";
 import { bearer, makeMember, restoreUpstream, whoAmI, gamesGate } from "./helpers";
 
 // 索引檔裡不認得的 kind 只略過那一筆（spec 2026-12-14-game-mode-design §1.2，PM 12/17）。
@@ -18,6 +18,19 @@ describe("projectComponentIndex", () => {
     expect(projectComponentIndex(index, source(["components/aa", "components/bb", "components/cc"]), kind => seen.push(kind))
       ?.map(item => item.id)).toEqual(["demo/aa", "demo/cc"]);
     expect(seen).toEqual(["widget"]);
+  });
+
+  it("knows library: listed from the index, and its manifest needs an entry like core and ui", () => {
+    const seen: string[] = [];
+    expect(projectComponentIndex({ protocol: 1, components: [entry("aa", "library")] }, source(["components/aa"]),
+      kind => seen.push(kind))?.map(item => item.kind)).toEqual(["library"]);
+    expect(seen).toEqual([]);
+    const manifest = { id: "demo/aa", version: "1.0.0", kind: "library", engine: "none", rating: "G", authors: ["Demo"],
+      title: text, summary: text, cover: "cover.png", entry: "dist/index.mjs", requires: { protocol: 2, capabilities: [], components: {} },
+      files: [{ path: "dist/index.mjs", bytes: 1, sha256: "a".repeat(64) }],
+      provides: { commands: [], events: [], contexts: [], tools: [], variables: null }, saveVersion: 1, agentGuide: "AGENTS.md" };
+    expect(isComponentManifest(manifest)).toBe(true);
+    expect(isComponentManifest({ ...manifest, entry: undefined })).toBe(false);
   });
 
   it("still rejects the whole file for every other problem, including one on the skipped entry", () => {

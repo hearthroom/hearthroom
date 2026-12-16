@@ -26,6 +26,7 @@
   "games.comp.kind.core": "코어",
   "games.comp.kind.engine-adapter": "어댑터",
   "games.comp.kind.ui": "UI",
+  "games.comp.kind.library": "라이브러리",
   "games.comp.kind.template": "템플릿",
   "games.comp.kind.asset-pack": "에셋",
   "games.comp.count": "{n}개",

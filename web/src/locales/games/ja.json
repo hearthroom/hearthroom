@@ -26,6 +26,7 @@
   "games.comp.kind.core": "コア",
   "games.comp.kind.engine-adapter": "アダプター",
   "games.comp.kind.ui": "UI",
+  "games.comp.kind.library": "ライブラリ",
   "games.comp.kind.template": "テンプレート",
   "games.comp.kind.asset-pack": "素材",
   "games.comp.count": "{n}件",

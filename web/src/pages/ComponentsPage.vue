@@ -107,6 +107,11 @@ watch(() => [srcKey(srcSel.value), kind.value, engine.value, locale.value, sessi
 const items = computed(() => [...platform.value, ...others.value]);
 const showSource = computed(() => srcSel.value === "all" || srcSel.value === "other");
 const filtered = computed(() => !!kind.value || !!engine.value);
+/** 手機上分類列要橫向捲動：從網址帶分類進來時，選中的那格捲進視窗；block 用 nearest，不帶著整頁捲。 */
+const kindRow = ref<HTMLElement | null>(null);
+watch([kind, kindRow], () => {
+  kindRow.value?.querySelector<HTMLElement>(".kindchip.is-on")?.scrollIntoView({ inline: "nearest", block: "nearest" });
+}, { flush: "post" });
 /** 全空：官方源、社群源都還沒有組件，也沒加任何源，也沒篩選——整頁只放一塊說明 */
 const emptyAll = computed(() => !loading.value && !error.value && srcSel.value === "all" && !filtered.value && !items.value.length && !sources.value.length);
 const singleFailure = computed(() => typeof srcSel.value !== "string" ? failures.value[0] ?? null : null);
@@ -182,7 +187,7 @@ const platformPanel = computed(() => srcSel.value === "official" || srcSel.value
     </section>
 
     <template v-else>
-      <div class="kindrow" role="group" :aria-label="$t('games.comp.title')">
+      <div ref="kindRow" class="kindrow" role="group" :aria-label="$t('games.comp.title')">
         <button type="button" class="kindchip" :class="{ 'is-on': !kind }" :aria-pressed="!kind" @click="navigate({ kind: undefined })">{{ $t("games.comp.kind.all") }}</button>
         <button v-for="k in COMPONENT_KINDS" :key="k" type="button" class="kindchip" :class="{ 'is-on': kind === k }" :aria-pressed="kind === k" @click="navigate({ kind: k })">{{ $t(`games.comp.kind.${k}`) }}</button>
       </div>

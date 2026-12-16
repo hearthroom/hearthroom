@@ -4,7 +4,7 @@ import { isGameTagId } from "../shared/game-tag-catalog";
 import { encodeGitPath, githubCommit, githubSource, SHA256 } from "./game-github";
 
 const ENGINES = ["phaser", "three", "dom", "none"] as const;
-const KINDS = ["core", "engine-adapter", "ui", "template", "asset-pack"] as const;
+const KINDS = ["core", "engine-adapter", "ui", "template", "asset-pack", "library"] as const;
 const CAPABILITIES = ["contexts", "cardTools", "saves", "archive", "shared"] as const;
 export type Engine = typeof ENGINES[number];
 export const isGameEngine = (value: unknown): value is Engine => ENGINES.includes(value as Engine);

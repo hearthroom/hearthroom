@@ -26,6 +26,7 @@
   "games.comp.kind.core": "核心",
   "games.comp.kind.engine-adapter": "引擎適配",
   "games.comp.kind.ui": "介面",
+  "games.comp.kind.library": "功能庫",
   "games.comp.kind.template": "範本",
   "games.comp.kind.asset-pack": "素材包",
   "games.comp.count": "共 {n} 個組件",

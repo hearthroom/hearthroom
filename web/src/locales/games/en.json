@@ -26,6 +26,7 @@
   "games.comp.kind.core": "Core",
   "games.comp.kind.engine-adapter": "Adapters",
   "games.comp.kind.ui": "UI",
+  "games.comp.kind.library": "Libraries",
   "games.comp.kind.template": "Templates",
   "games.comp.kind.asset-pack": "Asset packs",
   "games.comp.count": "{n} component | {n} components",
