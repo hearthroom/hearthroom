@@ -46,7 +46,9 @@ it.each(["sandbox", "classic"] as const)("runs independent game review for a %s 
   upstream.fetchRole = async (...args) => {
     const stored = frozenFixtureRoles.get(args[1]);
     if (stored) return { ...stored, gameEligible: publicEligibility };
-    return { ...await ordinary(...args), gameProjection: { eligible, engine, components: [], promoImages, gameTags } };
+    return { ...await ordinary(...args), gameProjection: eligible
+      ? { eligible, engine, components: [], promoImages, gameTags }
+      : { eligible, components: [] } };
   };
   const call = (path: string, name: string, payload?: unknown) => SELF.fetch("https://c.test" + path, {
     method: payload === undefined ? "GET" : "POST",
@@ -81,18 +83,31 @@ it.each(["sandbox", "classic"] as const)("runs independent game review for a %s 
     const response = await call(`/v1/review/${reviewId}/stamp`, "reviewer", { verdict: "approve", note: "", generation });
     expect(response.status,await response.clone().text()).toBe(200);
   };
-  if (!adult) {
-    await submit();
-    expect((await call("/v1/cards/game-review/edit", "author", {})).status).toBe(200);
-    await expectAuthorState("none", null);
-    expect(await pending()).toEqual([]);
-  }
+  const originalDraft = await (await submit()).json<{versionId: string}>();
+  await expectAuthorState("pending", originalDraft.versionId);
+  expect(JSON.parse((await env.DB.prepare("SELECT promo_images FROM card_game_reviews WHERE version_id=?")
+    .bind(originalDraft.versionId).first<string>("promo_images"))!)).toEqual(promoImages);
+  expect((await call("/v1/cards/game-review/edit", "author", {})).status).toBe(200);
+  await expectAuthorState("none", null);
+
+  // Simulate the Provider's sealed projection with the game declaration withdrawn.
+  eligible = false;
+  const withdrawn = await (await submit()).json<{versionId: string}>();
+  await expectAuthorState("none", null);
+  expect(await pending("observer")).toEqual([]);
+  expect(await env.DB.prepare("SELECT promo_images FROM card_game_reviews WHERE version_id=?")
+    .bind(withdrawn.versionId).first()).toBeNull();
+  expect((await call("/v1/cards/game-review/edit", "author", {})).status).toBe(200);
+
+  // A fresh eligible seal carries the Provider's restored photo order.
+  eligible = true;
   const operation = crypto.randomUUID();
   await submit(operation);
   const initial = (await env.DB.prepare(`SELECT CAST(g.card_id AS TEXT) AS cardId,g.version_id AS versionId,g.generation,
     v.submission_id AS reviewId FROM card_game_reviews g JOIN hosting_versions v ON v.version_id=g.version_id
     ORDER BY v.created_at DESC,v.rowid DESC LIMIT 1`)
     .first<{cardId:string;versionId:string;generation:string;reviewId:string}>())!;
+  expect(initial.versionId).not.toBe(originalDraft.versionId);
   await expectAuthorState("pending", initial.versionId);
   expect((await readOwnGameReview("agent")).status).toBe(404);
   expect((await readOwnGameReview("observer")).status).toBe(404);
