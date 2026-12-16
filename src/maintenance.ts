@@ -8,6 +8,7 @@ export { MAINTENANCE_KEY };
 class InvalidMaintenanceState extends Error {}
 export const PUBLIC_CANDIDATE_PROJECTION_KEY = 'public_candidate_projection_cache';
 export const PROVIDER_CUTOVER_KEY = 'provider_cutover';
+export const INDEXED_CATALOG_KEY = 'indexed_catalog';
 const CARD_QUALITY_UI_KEY = 'card_quality_ui';
 const providerWriters = new Set([
   '/internal/enforcement/notices',
@@ -42,13 +43,15 @@ async function readAdmission(db: D1Database) {
   const primary = typeof db.withSession === 'function' ? db.withSession('first-primary') : db;
   const row = await primary.prepare(`SELECT (SELECT value FROM community_settings WHERE key=?) AS value,
     (SELECT value FROM community_settings WHERE key=?) AS public_projection,
-    (SELECT value FROM community_settings WHERE key=?) AS card_quality_ui`)
-    .bind(MAINTENANCE_KEY, PUBLIC_CANDIDATE_PROJECTION_KEY, CARD_QUALITY_UI_KEY)
-    .first<{ value: string | null; public_projection: string | null; card_quality_ui: string | null }>();
+    (SELECT value FROM community_settings WHERE key=?) AS card_quality_ui,
+    (SELECT value FROM community_settings WHERE key=?) AS indexed_catalog`)
+    .bind(MAINTENANCE_KEY, PUBLIC_CANDIDATE_PROJECTION_KEY, CARD_QUALITY_UI_KEY, INDEXED_CATALOG_KEY)
+    .first<{ value: string | null; public_projection: string | null; card_quality_ui: string | null; indexed_catalog: string | null }>();
   return {
     maintenance: parseStoredMaintenance(row?.value),
     publicProjection: row?.public_projection === 'true',
     cardQualityUi: row?.card_quality_ui === 'true',
+    indexedCatalog: row?.indexed_catalog === 'true',
   };
 }
 // Cache only settled settings. In-flight D1 I/O belongs to the request that started it.
@@ -56,7 +59,7 @@ type Admission = Awaited<ReturnType<typeof readAdmission>>;
 type AdmissionSnapshot = { at: number; value: Admission };
 let maintenanceMemo = new WeakMap<D1Database, AdmissionSnapshot>();
 export const MAINTENANCE_MEMO_MS = 30_000;
-let cacheVersion = 'v1';
+let cacheVersion = 'v2';
 export function resetMaintenanceMemo() {
   maintenanceMemo = new WeakMap();
   cacheVersion = crypto.randomUUID();
@@ -74,7 +77,7 @@ async function cachedAdmission(db: D1Database, binding: D1Database, origin: stri
     const hit = await cache?.match(key);
     const entry = await hit?.json<AdmissionSnapshot>();
     if (entry && Number.isSafeInteger(entry.at) && now >= entry.at && now - entry.at < MAINTENANCE_MEMO_MS
-        && typeof entry.value.publicProjection === 'boolean' && typeof entry.value.cardQualityUi === 'boolean') {
+        && typeof entry.value.indexedCatalog === 'boolean' && typeof entry.value.publicProjection === 'boolean' && typeof entry.value.cardQualityUi === 'boolean') {
       value = {...entry.value, maintenance: parseMaintenance(entry.value.maintenance)};
     }
   } catch { /* Fall through to the primary on a cache error or invalid snapshot. */ }
@@ -92,7 +95,7 @@ const STATIC = /\.(?:js|mjs|css|png|webp|jpe?g|gif|svg|ico|woff2?|ttf|map|webman
 const noStore={'Cache-Control':'no-store','Retry-After':'15'};
 /** Runs before sessions, identity reads, HTML metadata, proxy upgrades and Provider calls. */
 export async function maintenanceResponse(
-  request:Request,env:Env,ctx:ExecutionContext, controls?: { publicProjection: boolean; cardQualityUi?: boolean }, binding = env.DB,
+  request:Request,env:Env,ctx:ExecutionContext, controls?: { publicProjection: boolean; cardQualityUi?: boolean; indexedCatalog?: boolean }, binding = env.DB,
 ):Promise<Response|null> {
   const url=new URL(request.url),path=url.pathname;
   if (providerWriters.has(path)) {
@@ -122,6 +125,7 @@ export async function maintenanceResponse(
     if (controls) {
       controls.publicProjection = admission.publicProjection;
       controls.cardQualityUi = admission.cardQualityUi;
+      controls.indexedCatalog = admission.indexedCatalog;
     }
   }
   catch (error) {

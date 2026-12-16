@@ -195,8 +195,8 @@ export const NOT_ADULT = "rating IS NOT 'R'";
  */
 const approvedOnBoard = (alias: string) =>
   `${alias}.status='approved' AND ${alias}.board_hidden=0 AND ${alias}.public_blocked=0 AND ${alias}.provider_public_blocked=0`;
-const managedWorkListable = (alias: string) =>
-  `NOT EXISTS(SELECT 1 FROM managed_work_access policy WHERE policy.provider=${alias}.provider AND policy.source_role_id=${alias}.source_role_id
+const managedWorkListable = (alias: string, indexed = false) =>
+  `NOT EXISTS(SELECT 1 FROM managed_work_access policy${indexed ? " INDEXED BY idx_managed_unlisted" : ""} WHERE policy.provider=${alias}.provider AND policy.source_role_id=${alias}.source_role_id
  AND (policy.access<>'public' OR policy.restriction<>'none' OR policy.sync_state<>'complete' OR policy.moderation_revision<>policy.confirmed_moderation_revision))`;
 export const listed = (allowNsfw:boolean,alias='c') => `${approvedOnBoard(alias)}
  AND NOT EXISTS(SELECT 1 FROM members qm WHERE (qm.account_class='test' OR EXISTS(SELECT 1 FROM legacy_account_fence qf WHERE qf.member_id=qm.id)) AND qm.id IN(
@@ -204,6 +204,16 @@ export const listed = (allowNsfw:boolean,alias='c') => `${approvedOnBoard(alias)
   (SELECT member_id FROM member_identities WHERE provider=${alias}.provider AND external_id=CAST(${alias}.author_num_id AS TEXT))))
  AND ${managedWorkListable(alias)}
  ${allowNsfw?'':`AND ${alias}.${NOT_ADULT}`}`;
+
+// Use only in scans with EXCLUDED_AUTHOR_CTES. Both identity paths count,
+// even when the connection and the identity point to different members.
+export const indexedListed = (allowNsfw: boolean, alias = "c") => `${approvedOnBoard(alias)}
+ AND NOT EXISTS(SELECT 1 FROM excluded_authors x
+  WHERE x.provider=${alias}.provider AND x.external_id=CAST(${alias}.author_num_id AS TEXT))
+ AND ${managedWorkListable(alias, true)}
+ ${allowNsfw ? "" : `AND ${alias}.${NOT_ADULT}`}`;
+
+const catalogPrefix = (indexed?: boolean) => indexed ? `WITH ${EXCLUDED_AUTHOR_CTES} ` : "";
 
 /** 回應按請求語言解析好名稱與簡介，同時附上原始多語，讓客戶端能自己切換。 */
 /**
@@ -332,6 +342,7 @@ const FTS_NAME_WEIGHT = 10;
 const FTS_TEXT_WEIGHT = 3;
 
 export interface ListOptions {
+  indexedCatalog?: boolean;
   gameOnly?: boolean;
   gameTags?: readonly number[];
   /**
@@ -480,7 +491,7 @@ const excludeClause = (table: string) => `NOT ${inList(table)}`;
  * 目錄的五語名字整份當一個 JSON 綁進去，理由同 inList（D1 一條語句 100 個變數的上限）。
  * 先彙總相同的原始標籤組合，再依目錄累計；別名只在程式中展開，不讓 D1 逐卡讀目錄。
  */
-type CountScope = { zone?: string; tagGroups?: string[][]; excludeTags?: string[]; allowNsfw: boolean; maxRating?: Rating; excludedCardIds?: readonly number[] };
+type CountScope = { indexedCatalog?: boolean; zone?: string; tagGroups?: string[][]; excludeTags?: string[]; allowNsfw: boolean; maxRating?: Rating; excludedCardIds?: readonly number[] };
 function proofExclusion(ids?:readonly number[]):{sql:string;value:number|string}|null {
   if (!ids?.length) return null;
   return ids.length===1
@@ -496,7 +507,8 @@ function addProofExclusions(where:string[],binds:unknown[],ids?:readonly number[
 }
 /** 數量用的範圍條件：跟 listCards 同一組（在榜、不是副本、本站、語區、已選類型、不想看的類型、分級、成人門） */
 function countScope(opts: CountScope) {
-  const where = [listed(opts.allowNsfw), NOT_A_COPY("c"), `c.provider = '${DEFAULT_PROVIDER}'`];
+  const visible = opts.indexedCatalog ? indexedListed : listed;
+  const where = [visible(opts.allowNsfw), NOT_A_COPY("c"), `c.provider = '${DEFAULT_PROVIDER}'`];
   const binds: unknown[] = [];
   addProofExclusions(where,binds,opts.excludedCardIds);
   if (opts.zone) { where.push("c.zone IN (?, 'all')"); binds.push(opts.zone); }
@@ -521,7 +533,7 @@ export function ratingClause(max: Rating | undefined): { sql: string; bind: stri
 /** 各級的張數（沒標分級的算 none），給分級選單標數字。條件跟類型數量一樣，只是不套分級本身。 */
 export async function ratingCounts(db: D1Database, opts: CountScope): Promise<Record<Rating | "none", number>> {
   const { where, binds } = countScope({ ...opts, maxRating: undefined });
-  const { results } = await db.prepare(`SELECT COALESCE(c.rating, 'none') AS r, COUNT(*) AS n FROM cards c WHERE ${where.join(" AND ")} GROUP BY r`).bind(...binds).all<{ r: string; n: number }>();
+  const { results } = await db.prepare(`${catalogPrefix(opts.indexedCatalog)}SELECT COALESCE(c.rating, 'none') AS r, COUNT(*) AS n FROM cards c WHERE ${where.join(" AND ")} GROUP BY r`).bind(...binds).all<{ r: string; n: number }>();
   const counts = Object.fromEntries([...RATINGS, "none"].map((r) => [r, 0])) as Record<Rating | "none", number>;
   for (const row of results) if (row.r in counts) counts[row.r as Rating | "none"] = row.n;
   return counts;
@@ -530,7 +542,7 @@ export async function ratingCounts(db: D1Database, opts: CountScope): Promise<Re
 export async function catalogTagCounts(db: D1Database, opts: CountScope): Promise<Record<string, number>> {
   const { where, binds } = countScope(opts);
   const { results } = await db.prepare(
-    `SELECT c.tags, COUNT(*) AS n FROM cards c WHERE ${where.join(" AND ")} GROUP BY c.tags`,
+    `${catalogPrefix(opts.indexedCatalog)}SELECT c.tags, COUNT(*) AS n FROM cards c WHERE ${where.join(" AND ")} GROUP BY c.tags`,
   ).bind(...binds).all<{ tags: string; n: number }>();
   const counts: Record<string, number> = Object.fromEntries(TAG_CATALOG.map((e) => [e.key, 0]));
   const keysByName = new Map<string, string[]>();
@@ -562,7 +574,7 @@ export async function catalogAndRatingCounts(
 ): Promise<{ counts: Record<string, number>; ratings: Record<Rating | "none", number> }> {
   const { where, binds } = countScope({ ...opts, maxRating: undefined });
   const { results } = await db
-    .prepare(`SELECT c.tags, COALESCE(c.rating, 'none') AS r, COUNT(*) AS n FROM cards c WHERE ${where.join(" AND ")} GROUP BY c.tags, r`)
+    .prepare(`${catalogPrefix(opts.indexedCatalog)}SELECT c.tags, COALESCE(c.rating, 'none') AS r, COUNT(*) AS n FROM cards c WHERE ${where.join(" AND ")} GROUP BY c.tags, r`)
     .bind(...binds)
     .all<{ tags: string; r: string; n: number }>();
   return summarizeCatalogCounts(db, results, opts.maxRating);
@@ -688,7 +700,10 @@ export async function listCardIds(db:D1Database,opts:ListOptions){
 }
 
 async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
-  const where: string[] = opts.anyStatus ? ["1=1"] : [listed(!!opts.allowNsfw), NOT_A_COPY("c"), `c.provider = '${DEFAULT_PROVIDER}'`];
+  const indexed = opts.indexedCatalog && !opts.anyStatus;
+  const visible = indexed ? indexedListed : listed;
+  const prefix = catalogPrefix(indexed);
+  const where: string[] = opts.anyStatus ? ["1=1"] : [visible(!!opts.allowNsfw), NOT_A_COPY("c"), `c.provider = '${DEFAULT_PROVIDER}'`];
   const publicClauseCount = where.length;
   if(opts.submittedOnly)where.push(SUBMITTED_CARD, NOT_REVIEWER_DELETED("c.id"));
   const binds: unknown[] = [];
@@ -830,7 +845,7 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
         ? [...where.slice(0, -1), `CASE WHEN c.registered_at>=? THEN 1 ELSE ${where.at(-1)} END`]
         : where;
       const windowBinds = extension >= 0 ? [binds[0], opts.since, ...binds.slice(1)] : binds;
-      return db.prepare(`WITH rank_candidates(id) AS (
+      return db.prepare(`WITH ${indexed ? EXCLUDED_AUTHOR_CTES + ", " : ""}rank_candidates(id) AS (
         SELECT id FROM ${registeredSource} AND registered_at${startsAtOrdinary ? ">=" : ">"}?
         ${earlierRegistrations}
         UNION SELECT card_id FROM rank_publications WHERE published_at>? AND published_at<?
@@ -860,7 +875,7 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
       // The outage can extend a card by at most dailyRankExtension. A card
       // earlier than that lower bound must have moderation compensation.
       // The original predicates still decide eligibility, including cohort membership.
-      return db.prepare(`WITH day_candidates(id) AS (
+      return db.prepare(`WITH ${indexed ? EXCLUDED_AUTHOR_CTES + ", " : ""}day_candidates(id) AS (
         SELECT c.id FROM cards c INDEXED BY idx_cards_provider_zone
         WHERE c.provider = ? AND c.zone IN (?, 'all') AND c.registered_at >= ?
         UNION
@@ -889,12 +904,12 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
         : "";
       const topInZone = (zoneCondition: string) => `
         SELECT c.id, c.zone, c.heat, c.talk_num, c.registered_at
-        FROM cards c INDEXED BY idx_cards_zone_heat
+        FROM cards c INDEXED BY ${indexed ? 'idx_cards_listed_heat' : 'idx_cards_zone_heat'}
         WHERE ${zoneCondition} ${tagFilter} AND ${publicScope}
         ORDER BY c.heat DESC, c.talk_num DESC, c.registered_at DESC, c.id
         LIMIT ?2`;
       // The old provider/zone scan visits complete ties by zone, then row ID.
-      return db.prepare(`
+      return db.prepare(`${prefix}
         SELECT CAST(r.id AS TEXT) AS id FROM (
           SELECT * FROM (${topInZone("c.zone = ?1")})
           UNION ALL
@@ -934,7 +949,7 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
     }
     // 多撈一筆就知道還有沒有下一頁，不必數完整組結果。
     return db
-      .prepare(`SELECT ${columns} FROM ${from} ${AUTHOR_JOIN} ${columns === CARD_COLUMNS ? QUALITY_JOINS : ""} WHERE ${whereSql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`)
+      .prepare(`${prefix}SELECT ${columns} FROM ${from} ${AUTHOR_JOIN} ${columns === CARD_COLUMNS ? QUALITY_JOINS : ""} WHERE ${whereSql} ORDER BY ${orderBy} LIMIT ? OFFSET ?`)
       .bind(...binds, ...(search?.binds ?? []), ...(authorSeek ? [opts.authorMemberId, opts.authorMemberId] : []), ...orderBinds, opts.limit + 1, opts.offset)
       .all<T>();
   };
@@ -954,12 +969,12 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
   if (!filtered && !opts.skipCount) {
     // 語區條件走索引，數起來便宜；只有搜尋與標籤過濾才貴到不值得數。
     // 「不想看的類型」不算篩選：它是這個人的常態視角，「共 N 張」要照他看得到的數，所以數的時候一起排除。
-    const countWhere = [listed(!!opts.allowNsfw,'cards'), NOT_A_COPY("cards"), `provider = '${DEFAULT_PROVIDER}'`];
+    const countWhere = [visible(!!opts.allowNsfw,'cards'), NOT_A_COPY("cards"), `provider = '${DEFAULT_PROVIDER}'`];
     const countBinds: unknown[] = [];
     if (opts.provider) { countWhere.push("provider = ?"); countBinds.push(opts.provider); }
     if (opts.zone) { countWhere.push("zone IN (?, 'all')"); countBinds.push(opts.zone); }
     if (opts.excludeTags?.length) { countWhere.push(excludeClause("cards")); countBinds.push(JSON.stringify(opts.excludeTags)); }
-    const counted = await db.prepare(`SELECT COUNT(*) AS n FROM cards WHERE ${countWhere.join(" AND ")}`).bind(...countBinds).first<{ n: number }>();
+    const counted = await db.prepare(`${prefix}SELECT COUNT(*) AS n FROM cards WHERE ${countWhere.join(" AND ")}`).bind(...countBinds).first<{ n: number }>();
     total = counted?.n ?? 0;
   } else if (!hasNext) {
     // 已經翻到最後一頁，總數就是走過的量，不必再問一次資料庫。
@@ -1355,10 +1370,10 @@ export async function registeredAmong(db: D1Database, roleIds: string[], provide
  * 這一區最常見的標籤。榜單用它做「按類型看」的篩選列——標籤是作者自己打的，
  * 沒有固定分類表，所以「類型」就是大家實際在用的那些詞。
  */
-export async function topTags(db: D1Database, zone: Zone | undefined, limit: number, q?: string, offset = 0, excludedCardIds?:readonly number[]) {
-  let where = zone
-    ? `WHERE ${listed(false)} AND c.provider='${DEFAULT_PROVIDER}' AND ${NOT_A_COPY("c")} AND c.zone IN (?, 'all')`
-    : `WHERE ${listed(false)} AND c.provider='${DEFAULT_PROVIDER}' AND ${NOT_A_COPY("c")}`;
+export async function topTags(db: D1Database, zone: Zone | undefined, limit: number, q?: string, offset = 0, excludedCardIds?:readonly number[], indexedCatalog = false) {
+  const visible = indexedCatalog ? indexedListed : listed;
+  let where = `WHERE ${visible(false)} AND c.provider='${DEFAULT_PROVIDER}' AND ${NOT_A_COPY("c")}`;
+  if (zone) where += " AND c.zone IN (?, 'all')";
   const binds: unknown[] = zone ? [zone] : [];
   const exclusion=proofExclusion(excludedCardIds);
   if (exclusion) { where += ` AND ${exclusion.sql}`; binds.push(exclusion.value); }
@@ -1371,7 +1386,7 @@ export async function topTags(db: D1Database, zone: Zone | undefined, limit: num
   binds.push(limit, offset);
   const rows = await db
     .prepare(
-      `SELECT j.value AS tag, COUNT(*) AS n FROM cards c, json_each(c.tags) j ${where}
+      `${catalogPrefix(indexedCatalog)}SELECT j.value AS tag, COUNT(*) AS n FROM cards c, json_each(c.tags) j ${where}
        GROUP BY j.value ORDER BY n DESC, tag LIMIT ? OFFSET ?`,
     )
     .bind(...binds)
@@ -1404,8 +1419,9 @@ export async function projectedTopTags(db: D1Database, zone: Zone | undefined, l
  * 原作清單：按鍵分組（繁簡、標點不同的寫法算同一個），每組的名字用最多人寫的那一種。
  * 只算一般內容、只算這一區；q 比的是鍵（已正規化），所以查詢字串也先正規化。
  */
-export async function rankedFandoms(db: D1Database, zone: Zone | undefined, q?: string, excludedCardIds?:readonly number[]) {
-  const where = [listed(false), `c.provider='${DEFAULT_PROVIDER}'`, NOT_A_COPY("c"), "c.fandom_key <> ''"];
+export async function rankedFandoms(db: D1Database, zone: Zone | undefined, q?: string, excludedCardIds?:readonly number[], indexedCatalog = false) {
+  const visible = indexedCatalog ? indexedListed : listed;
+  const where = [visible(false), `c.provider='${DEFAULT_PROVIDER}'`, NOT_A_COPY("c"), "c.fandom_key <> ''"];
   const binds: unknown[] = [];
   addProofExclusions(where,binds,excludedCardIds);
   if (zone) { where.push("c.zone IN (?, 'all')"); binds.push(zone); }
@@ -1417,7 +1433,7 @@ export async function rankedFandoms(db: D1Database, zone: Zone | undefined, q?: 
   }
   const rows = await db
     // 自由文字同一個鍵有幾種寫法時用最多人寫的那種，平手用最早上榜的那種——清單上的名字才不會隨機跳
-    .prepare(`SELECT c.fandom_key AS key, c.fandom AS fandom, fe.labels AS labels, COUNT(*) AS n, MIN(c.registered_at) AS first FROM cards c LEFT JOIN fandom_entities fe ON fe.qid=c.fandom_qid WHERE ${where.join(" AND ")} GROUP BY c.fandom_key, c.fandom ORDER BY n DESC, first ASC`)
+    .prepare(`${catalogPrefix(indexedCatalog)}SELECT c.fandom_key AS key, c.fandom AS fandom, fe.labels AS labels, COUNT(*) AS n, MIN(c.registered_at) AS first FROM cards c LEFT JOIN fandom_entities fe ON fe.qid=c.fandom_qid WHERE ${where.join(" AND ")} GROUP BY c.fandom_key, c.fandom ORDER BY n DESC, first ASC`)
     .bind(...binds)
     .all<{ key: string; fandom: string; labels: string | null; n: number; first: number }>();
   const byKey = new Map<string, { key: string; fandom: string; labels?: Record<string, string>; n: number; top: number; first: number }>();
@@ -1438,8 +1454,8 @@ export function fandomPage(rows: Awaited<ReturnType<typeof rankedFandoms>>, lang
     .map(row => ({ ...row, fandom: row.labels ? fandomLabel(row.labels, lang) || row.fandom : row.fandom }));
 }
 
-export async function topFandoms(db: D1Database, zone: Zone | undefined, limit: number, q?: string, offset = 0, lang = "zh", excludedCardIds?:readonly number[]) {
-  return fandomPage(await rankedFandoms(db, zone, q, excludedCardIds), lang, limit, offset);
+export async function topFandoms(db: D1Database, zone: Zone | undefined, limit: number, q?: string, offset = 0, lang = "zh", excludedCardIds?:readonly number[], indexedCatalog = false) {
+  return fandomPage(await rankedFandoms(db, zone, q, excludedCardIds, indexedCatalog), lang, limit, offset);
 }
 
 export interface AuthorRow {

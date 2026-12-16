@@ -21,6 +21,7 @@ export async function boardKey(
   outage?: { duration: number; nov19Exposure: boolean; nov20Reexposure?: boolean; nov20PartialReexposure?: boolean; rankOutageKey?: string },
   sharedFirstScreen = false,
   gameTagRevision?: number,
+  indexedCatalog = false,
 ): Promise<Key> {
   const source = new URL(raw);
   const url = new URL(source.pathname, source.origin);
@@ -60,6 +61,7 @@ export async function boardKey(
   url.searchParams.set("_host", DEFAULT_PROVIDER);
   url.searchParams.set("_access", adult ? "adult" : "general");
   url.searchParams.set("_moderation", String(revision));
+  if (indexedCatalog) url.searchParams.set("_catalog", "indexed-v1");
   const proofExpiresAt = typeof proof === 'number' ? proof : proof?.expiresAt;
   const excludedCardIds = typeof proof === 'object' ? proof.excludedCardIds : [];
   if (proofExpiresAt !== undefined) url.searchParams.set("_proof", String(proofExpiresAt));
@@ -80,7 +82,7 @@ export async function boardKey(
 export function verifiedListKey(raw: string, revision: number | "last-verified", scope: {
   locale: string; sort: string; limit: number; zone?: string; author?: string; period?: string;
   tagGroups: string[][]; excludeTags?: string[]; rating?: string; gameOnly?: boolean;
-  gameTags?: number[]; gameTagRevision?: number;
+  gameTags?: number[]; gameTagRevision?: number; indexedCatalog?: boolean;
 }, rankOutageKey?: string): Promise<Key> {
   const source = new URL(raw);
   const url = new URL(source.pathname, source.origin);
@@ -88,6 +90,7 @@ export function verifiedListKey(raw: string, revision: number | "last-verified",
   // The key describes the effective public result. The handler binds the
   // cached next cursor to each caller's original URL before returning it.
   // Older verified pages could have been built from the same mixed candidates.
+  if (scope.indexedCatalog) url.searchParams.set("_catalog", "indexed-v1");
   url.searchParams.set("_verified_board_v3", JSON.stringify([
     revision, scope.locale, scope.sort, scope.limit, scope.zone, scope.author, scope.period,
     groups, [...(scope.excludeTags ?? [])].sort(), scope.rating,

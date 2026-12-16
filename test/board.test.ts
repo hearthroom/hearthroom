@@ -9,7 +9,7 @@ import { HttpError } from "../src/types";
 import type { Env } from "../src/types";
 import { upstream } from "../src/upstream";
 import { ADULT_CONSENT_VERSION } from "../shared/adult-consent";
-import { bearer, mainSiteDown, makeMember, resetDb, restoreUpstream, role, rolesOnMainSite, testHandle, whoAmI } from "./helpers";
+import { bearer, mainSiteDown, makeMember, recordD1, resetDb, restoreUpstream, role, rolesOnMainSite, testHandle, whoAmI } from "./helpers";
 
 /** 直接寫庫，才能精確控制註冊時間與趨勢窗口。 */
 async function seed(f: {
@@ -74,6 +74,42 @@ beforeEach(async () => {
   rolesOnMainSite();
 });
 afterEach(restoreUpstream);
+
+it("switches the public catalog plan without reusing verified pages or candidates on rollback", async () => {
+  await seed({ id: "visible" });
+  // A registered copy would outrank the source if the public predicate omitted it.
+  await seed({ id: "copy", heat: 99 });
+  const author = await makeMember(4011);
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO works(id,member_id,source_provider,source_role_id,created_at) VALUES('original',?,'arkolink','role-visible',1)").bind(author),
+    env.DB.prepare("INSERT INTO work_copies(work_id,provider,external_id,role_id,updated_at) VALUES('original','arkolink',4011,'role-copy',1)"),
+  ]);
+  const read = async (host = "indexed-catalog.test") => {
+    const { db, queries } = recordD1(env.DB);
+    const ctx = createExecutionContext();
+    const res = await worker.fetch(new Request(`https://${host}/v1/cards?zone=zh&sort=hot`), {
+      ...env, DB: db, PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS: "180",
+    }, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(res.status).toBe(200);
+    expect(ids(await res.json() as { items: unknown[] })).toEqual(["visible"]);
+    return { queries: queries.join(" "), timing: res.headers.get("Server-Timing") };
+  };
+  expect((await read()).queries).toContain("idx_cards_zone_heat");
+  expect((await read()).timing).toContain("verified-cache");
+  await env.DB.prepare("INSERT INTO community_settings(key,value,updated_at) VALUES('indexed_catalog','true',1)").run();
+  try {
+    expect((await read()).queries).toContain("idx_cards_listed_heat");
+    expect((await read()).timing).toContain("verified-cache");
+    // Warm a second origin only on the new plan. Rollback must miss both layers.
+    expect((await read("rollback.test")).queries).toContain("idx_cards_listed_heat");
+    expect((await read("rollback.test")).timing).toContain("verified-cache");
+  } finally {
+    await env.DB.prepare("DELETE FROM community_settings WHERE key='indexed_catalog'").run();
+  }
+  expect((await read()).timing).toContain("verified-cache");
+  expect((await read("rollback.test")).queries).toContain("idx_cards_zone_heat");
+});
 
 it.each([['day', 1], ['week', 7], ['month', 30]] as const)(
   "restores six full hours of public %s exposure and expires cards across warm caches",

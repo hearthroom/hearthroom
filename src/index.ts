@@ -768,7 +768,9 @@ async function cachedJson(c: AggregateContext, compute: (revision:number, exclud
     const proofTiming = proof ? `, aggregate-proof;desc="${proof.scheduled ? "scheduled" : proof.hit ? "hit" : "miss"}";dur=${(performance.now() - proofStarted).toFixed(1)}` : "";
     const allowNsfw = opts.readAdultAccess ? await opts.readAdultAccess() : false;
     if (opts.discovery && proof) {
-      const { operation, scope } = opts.discovery;
+      const { operation } = opts.discovery;
+      // Separate results during rollout, including in-flight cache fills.
+      const scope = c.env.INDEXED_CATALOG_ACTIVE ? ["indexed-v1", ...opts.discovery.scope] : opts.discovery.scope;
       const key = await discoveryCacheKey(c.req.url, moderation.revision, proof.expiresAt, proof.excludedCardIds.length ? [...scope,proof.excludedCardIds] : scope);
       const expiry = { expiresAt: proof.expiresAt, ttlSeconds: AGGREGATE_RESPONSE_TTL_SECONDS };
       const result = await readOrFillDiscoveryCache(c.env, c.executionCtx, key, expiry, async () => {
@@ -980,8 +982,9 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
     return c.json({ error: "too_many_tags" }, 400);
   }
   const { tagGroups, excludeTags } = filters;
+  const indexedCatalog = c.env.INDEXED_CATALOG_ACTIVE;
   const keyScope = {
-    locale: lang(c), sort: sortKey, limit, zone, author: author || undefined, period: period || undefined,
+    indexedCatalog, locale: lang(c), sort: sortKey, limit, zone, author: author || undefined, period: period || undefined,
     tagGroups, excludeTags, rating: maxRatingOf(c), gameOnly, gameTags, gameTagRevision,
   };
   const recoveryScope = outageBoard ? `recovery:${outageConfigKey}:${endedOutages.length}` : undefined;
@@ -1033,7 +1036,7 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
   const authorMemberId = author ? ((await memberByHandle(c.env.DB, author)) ?? "") : undefined;
 
   const source = {
-    zone,
+    indexedCatalog, zone,
     q: c.req.query("q")?.trim() || undefined,
     tagGroups,
     excludeTags,
@@ -1114,7 +1117,7 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
   }
   // A memoized revision can select a hit. It cannot authorize a new response.
   if (recentRevision) return publicBoard(c, "fresh-revision");
-  const cacheKey = await boardKey(requestUrl, moderation.revision, allowNsfw, lang(c), undefined, outage, sharedFirstScreen, gameTagRevision);
+  const cacheKey = await boardKey(requestUrl, moderation.revision, allowNsfw, lang(c), undefined, outage, sharedFirstScreen, gameTagRevision, indexedCatalog);
   const cacheStarted = performance.now();
   const hit = sort === "random" || mode === "refresh" ? null : await readBoardCache(c.env, c.executionCtx, cacheKey);
   const timing = `${moderation.timing}, access;dur=${accessMs.toFixed(1)}, cache;dur=${(performance.now() - cacheStarted).toFixed(1)}`;
@@ -1182,7 +1185,7 @@ app.get("/v1/tags/counts", (c) => retryAggregateRevision(c, async minimumRevisio
   // about the catalog revision and excluded contributors.
   const key = await boardKey(c.req.url,
     responseTtl ? `tag-counts-v2:${moderation.revision}:${useProjection ? "projected" : "source"}` : moderation.revision,
-    allowNsfw,undefined,{excludedCardIds:proof.excludedCardIds});
+    allowNsfw,undefined,{excludedCardIds:proof.excludedCardIds}, undefined, false, undefined, c.env.INDEXED_CATALOG_ACTIVE);
   const cacheStarted=performance.now();
   const hit = await readBoardCache(c.env, c.executionCtx, key);
   const cacheMs=performance.now()-cacheStarted;
@@ -1193,7 +1196,7 @@ app.get("/v1/tags/counts", (c) => retryAggregateRevision(c, async minimumRevisio
   if (hit && responseTtl) note(c,{detail:'tag_counts_response_hit'});
   const filters = hit ? undefined : tagFilters(c, allowNsfw);
   if (filters === null) return c.json({ error: "too_many_tags" }, 400);
-  const scope = { zone, ...filters, allowNsfw, maxRating: maxRatingOf(c), excludedCardIds:proof.excludedCardIds };
+  const scope = { indexedCatalog: c.env.INDEXED_CATALOG_ACTIVE, zone, ...filters, allowNsfw, maxRating: maxRatingOf(c), excludedCardIds:proof.excludedCardIds };
   const projected = hit || !useProjection || proof.excludedCardIds.length ? null : await tryProjectedCatalogCounts(c.env, scope, moderation.revision);
   const body = hit?.body ?? JSON.stringify(projected ?? await catalogAndRatingCounts(c.env.DB, scope));
   if (projected) note(c,{detail:'tag_counts_projection'});
@@ -1233,7 +1236,7 @@ app.get("/v1/tags", (c) => {
   return cachedJson(c, async (revision,excludedCardIds) => {
     const projected = excludedCardIds.length ? null : await tryProjectedTopTags(c.env, revision, zone, limit + 1, query, offset);
     if (projected) note(c,{detail:'tag_frequency_projection'});
-    const rows = projected ?? await topTags(c.env.DB, zone, limit + 1, query, offset, excludedCardIds);
+    const rows = projected ?? await topTags(c.env.DB, zone, limit + 1, query, offset, excludedCardIds, c.env.INDEXED_CATALOG_ACTIVE);
     return { items: rows.slice(0, limit), hasNext: rows.length > limit, limit, offset };
   }, { discovery: { operation: "tags", scope: [zone, query, limit, offset, catalogTags] } });
 });
@@ -1244,7 +1247,7 @@ app.get("/v1/fandoms", (c) => {
   const offset = clamp(c.req.query("offset"), 0, 10_000);
   const zone = parseZone(c.req.query("zone"));
   const query = c.req.query("q")?.trim() || undefined;
-  return cachedJson(c, (_revision,excludedCardIds) => rankedFandoms(c.env.DB, zone, query, excludedCardIds), {
+  return cachedJson(c, (_revision,excludedCardIds) => rankedFandoms(c.env.DB, zone, query, excludedCardIds, c.env.INDEXED_CATALOG_ACTIVE), {
     discovery: { operation: "fandoms", scope: [zone, query] },
     fresh: body => {
       const rows = fandomPage(JSON.parse(body), lang(c), limit + 1, offset);
@@ -1284,9 +1287,9 @@ app.get("/v1/suggest", async (c) => {
   return cachedJson(c, async (_revision,excludedCardIds) => {
     if (!q) return { tags: [], fandoms: [], cards: [] };
     const [tags, fandoms, cards] = await Promise.all([
-      topTags(c.env.DB, zone, 5, q, 0, excludedCardIds),
-      topFandoms(c.env.DB, zone, 5, q, 0, l, excludedCardIds),
-      listCards(c.env.DB, { zone, q, excludeTags, excludedCardIds, sort: "relevance", limit: 5, offset: 0, allowNsfw: false }),
+      topTags(c.env.DB, zone, 5, q, 0, excludedCardIds, c.env.INDEXED_CATALOG_ACTIVE),
+      topFandoms(c.env.DB, zone, 5, q, 0, l, excludedCardIds, c.env.INDEXED_CATALOG_ACTIVE),
+      listCards(c.env.DB, { indexedCatalog: c.env.INDEXED_CATALOG_ACTIVE, zone, q, excludeTags, excludedCardIds, sort: "relevance", limit: 5, offset: 0, allowNsfw: false }),
     ]);
     const items = cards.rows.map((r) => {
       const { num, name, avatarUrl, coverSensitive, ...card } = toDiscoveryCard(r,l);
@@ -4109,7 +4112,7 @@ export default {
     const scopedEnv = env.DB && metricsFlushMs > 0
       ? { ...env, DB: bindMetricsDb(env.DB, env.DB, ctx, metricsFlushMs) }
       : env;
-    const controls = { publicProjection: false, cardQualityUi: false };
+    const controls = { publicProjection: false, cardQualityUi: false, indexedCatalog: false };
     const maintenance = await maintenanceResponse(request, scopedEnv, ctx, controls, env.DB);
     if (maintenance) return maintenance;
     const path = new URL(request.url).pathname;
@@ -4130,6 +4133,7 @@ export default {
       siteSessionRead: {},
       ...(controls.publicProjection ? { PUBLIC_CANDIDATE_PROJECTION_ACTIVE: true } : {}),
       ...(controls.cardQualityUi ? { CARD_QUALITY_UI_ACTIVE: true } : {}),
+      INDEXED_CATALOG_ACTIVE: controls.indexedCatalog,
     });
     const requestEnv = d1.env.DB && metricsFlushMs > 0
       ? { ...d1.env, DB: bindMetricsDb(d1.env.DB, env.DB, ctx, metricsFlushMs) }

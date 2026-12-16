@@ -75,6 +75,7 @@ export type Env = Omit<Cloudflare.Env, "EVENTS" | "VISIT_LIMIT" | "AUTH_ROUTE_LI
   COMMUNITY_ENABLED?: string;
   /** Request-scoped value loaded with the primary maintenance check. */
   PUBLIC_CANDIDATE_PROJECTION_ACTIVE?: boolean;
+  INDEXED_CATALOG_ACTIVE?: boolean;
   PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS?: string;
   PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS?: string;
   COMMUNITY_GUILD_ID?: string;

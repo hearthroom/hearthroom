@@ -3,7 +3,7 @@ import { ADULT_TAG_KEYS } from "../shared/tag-catalog";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import type { Env } from "../src/types";
-import { catalogTagCounts, listCardIds, ratingCounts, upsertCard } from "../src/cards";
+import { catalogAndRatingCounts, rankedFandoms, topTags, catalogTagCounts, listCardIds, ratingCounts, upsertCard } from "../src/cards";
 import { NOV_20_DAILY_COHORT_START, NOV_20_OUTAGE_START, RANK_DURATION, RANK_OUTAGES } from "../src/rank-settlement";
 import { rankMaintenance, rankTransport } from "../src/rank-maintenance";
 import { DEFAULT_PROVIDER } from "../src/providers";
@@ -103,6 +103,7 @@ describe("rank outage query costs", () => {
     expect(first).toMatchObject({ rows: [{ id: "100301" }, { id: "100002" }, { id: "100004" }], hasNext: true });
     expect((await listCardIds(tracked.db, { ...options, offset: 3 })).rows)
       .toEqual([{ id: "100006" }, { id: "100008" }, { id: "100010" }]);
+    expect(await listCardIds(tracked.db, { ...options, indexedCatalog: true })).toEqual(first);
     const selection = tracked.log.find(query => query.sql.includes("WITH rank_candidates"));
     expect(selection?.reads).toBeLessThan(2_250);
   });
@@ -288,6 +289,28 @@ describe("D1 read optimization (Batch 2)", () => {
     }
   });
 
+  it("uses the same visibility restrictions in filtered totals and public facets", async () => {
+    const { id } = await upsertCard(env.DB, role({ roleId: "facet", tags: ["visible"] }), 1, { status: "approved" });
+    await env.DB.prepare("UPDATE cards SET fandom_key='source',fandom='source' WHERE id=?").bind(id).run();
+    const { db, log } = instrumentReadsWrites(env.DB, true);
+    const read = async (indexedCatalog: boolean) => {
+      const scope = { indexedCatalog, allowNsfw: false, zone: "zh" } as const;
+      return [
+        await listCardIds(db, { ...scope, sort: "new", limit: 10, offset: 0 }),
+        await catalogAndRatingCounts(db, scope),
+        await topTags(db, "zh", 10, undefined, 0, [], indexedCatalog),
+        await rankedFandoms(db, "zh", undefined, [], indexedCatalog),
+      ];
+    };
+    const previous = await read(false);
+    expect(previous[0]).toMatchObject({ total: 1 });
+    log.length = 0;
+    expect(await read(true)).toEqual(previous);
+    const scans = log.filter(q => q.sql.includes("FROM cards"));
+    expect(scans).toHaveLength(5);
+    for (const scan of scans) expect(scan.plan.join(" ")).toContain("idx_managed_unlisted");
+  });
+
   it.each([true, false])("bounds regional hot candidates and preserves public filtering and sequence (adult=%s)", async (allowNsfw) => {
     const author = await makeMember(4011);
     const testAuthor = await makeMember(4012);
@@ -338,6 +361,14 @@ describe("D1 read optimization (Batch 2)", () => {
       const optimized = log.at(-1)!;
       console.log("zoned heat candidate reads", { zone, allowNsfw, baseline: baseline.reads, candidate: optimized.reads });
       expect(candidate).toEqual(legacy);
+      const indexed = await listCardIds(db, { ...opts, indexedCatalog: true });
+      const scan = log.at(-1)!;
+      expect(indexed).toEqual(legacy);
+      expect(scan.plan.filter(step => step.includes("idx_cards_listed_heat"))).toHaveLength(2);
+      expect(scan.plan.join(" ")).toContain("idx_managed_unlisted");
+      expect(scan.plan.join(" ")).toContain("idx_members_test_ids");
+      expect(scan.reads).toBeLessThan(optimized.reads);
+      console.log("indexed candidate", { zone, allowNsfw, reads: scan.reads, previous: optimized.reads });
       if (zone === "zh") {
         expect(candidate.rows.slice(0, allowNsfw ? 4 : 3).map(({ id }) => id)).toEqual([
           ...(allowNsfw ? ["100025"] : []), "100023", "100021", "100022",
@@ -358,12 +389,15 @@ describe("D1 read optimization (Batch 2)", () => {
         if (zone === "zh") expect(after.reads).toBeLessThan(before.reads * 0.6);
         for (const offset of [1, 200]) {
           const page = { ...tagged, offset, limit: 2 };
+          expect(await listCardIds(db, { ...page, indexedCatalog: true })).toEqual(await listCardIds(db, page));
           expect(await listCardIds(db, page)).toEqual(await listCardIds(legacyDb, { ...page, provider: "arkolink" }));
         }
       }
       for (const offset of [1, 200, 12020]) {
         const page = { ...opts, offset, limit: 2 };
-        expect(await listCardIds(db, page)).toEqual(await listCardIds(legacyDb, { ...page, provider: "arkolink" }));
+        const original = await listCardIds(legacyDb, { ...page, provider: "arkolink" });
+        expect(await listCardIds(db, page)).toEqual(original);
+        expect(await listCardIds(db, { ...page, indexedCatalog: true })).toEqual(original);
       }
     }
   });
@@ -414,6 +448,7 @@ describe("D1 read optimization (Batch 2)", () => {
       const current = await listCardIds(db, page);
       const candidate = log.at(-1)!;
       expect(current).toEqual(old);
+      expect(await listCardIds(db, { ...page, indexedCatalog: true })).toEqual(old);
       expect(current.rows.map(row => row.id)).toEqual(expected.slice(offset, offset + page.limit));
       if (offset === 0) {
         console.log("compensated daily reads", { allowNsfw, baseline: baseline.reads, candidate: candidate.reads });
