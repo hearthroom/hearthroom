@@ -5,7 +5,7 @@ import { COMPONENT_ID, isComponentKind, isGameEngine, type SourceManifest } from
 import { githubCommit, githubRepository, githubSource } from "./game-github";
 import { useGameRateLimit } from "./game-rate-limit";
 import { assertSourceNotBlocked, loadSourceSnapshot, localizeSource, readDefaultSource, readSourceComponent,
-  readSourceReadme, resolveSourceRef, sourceLocale, type GameRepository, type SourceSnapshot } from "./game-source-github";
+  readComponentReadme, readSourceReadme, resolveSourceRef, sourceLocale, type GameRepository, type SourceSnapshot } from "./game-source-github";
 import { requireMember, requireReviewer, viewerAllowsNsfw } from "./members";
 import { HttpError, type Env } from "./types";
 
@@ -241,14 +241,17 @@ gameSourceRoutes.get(`${SOURCE}/components/:name`, async c => {
   const entry = snapshot.index.find(item => item.id === `${snapshot.source.name}/${name}`);
   if (!entry || (!adult && entry.rating === "R") || (install && entry.version !== install.version)) throw new HttpError(404, "not_found");
   const [manifest, readme] = await Promise.all([readSourceComponent(c.env, repository, snapshot, entry, c.req.url),
-    readSourceReadme(c.env, repository, snapshot.commit, c.req.url, lang, entry.dir)]).catch(error => {
+    readComponentReadme(c.env, repository, snapshot.commit, c.req.url, lang, entry.dir)]).catch(error => {
     if (install) normalizeInstallError(error);
     throw error;
   });
   await assertSourceNotBlocked(c.env.DB, repository, snapshot.commit);
   if (install && !await sourceMembership(c.env.DB, member.id, repository)) throw new HttpError(403, "source_not_added");
   return c.json({ ...translatedEntry(entry, lang), sourceName: localizeSource(snapshot.source.title, lang),
-    commit: snapshot.commit, added: !!membership, readme: visibleReadme(readme, adult), manifest });
+    commit: snapshot.commit, added: !!membership, manifest,
+    readme: visibleReadme(readme.readme, adult), readmeLang: readme.readmeLang,
+    readmeBase: { ...repository, commit: snapshot.commit, dir: entry.dir },
+  });
 });
 
 gameSourceRoutes.get("/v1/component-sources/:kind", async c => {

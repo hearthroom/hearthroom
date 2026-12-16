@@ -2,7 +2,8 @@ import spdxIds from "spdx-license-ids/index.json";
 import { parse, satisfies, validRange } from "semver";
 import { isComponentManifest, isSourceManifest, projectComponentIndex, type ComponentManifest } from "./game-contract";
 import { discardBody, encodeGitPath, githubBlockQuery, githubCommit, githubSource, GITHUB_RAW } from "./game-github";
-import { defaultSourceCommit, loadSourceSnapshot, readSourceReadme, type GameRepository } from "./game-source-github";
+import { defaultSourceCommit, loadSourceSnapshot, readmeFilename, README_LANGUAGES, README_LIMIT, readSourceReadme,
+  type GameRepository } from "./game-source-github";
 import { HttpError, type Env } from "./types";
 
 const licenses = new Set<string>(spdxIds);
@@ -14,6 +15,12 @@ const MIB = 1024 * 1024;
 const decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: false });
 const invalid = () => new HttpError(422, "component_manifest_invalid");
 const unreachable = () => new HttpError(503, "component_source_unreachable");
+
+class InvalidGitHubFile extends HttpError {
+  constructor(readonly reason: "missing" | "too_large") {
+    super(422, "component_manifest_invalid");
+  }
+}
 
 function parseJson(data: Uint8Array): unknown {
   try { return JSON.parse(decoder.decode(data)); } catch { throw invalid(); }
@@ -27,9 +34,12 @@ async function getBytes(url: string, cap: number): Promise<Uint8Array> {
       headers: { "User-Agent": "Hearthroom component index", "Accept-Encoding": "identity" },
     });
   } catch { throw unreachable(); }
-  if (!response.ok || !response.body || Number(response.headers.get("Content-Length")) > cap) {
+  const tooLarge = Number(response.headers.get("Content-Length")) > cap;
+  if (!response.ok || !response.body || tooLarge) {
     await discardBody(response);
-    if (response.status === 404 || response.ok) throw invalid();
+    if (response.status === 404) throw new InvalidGitHubFile("missing");
+    if (response.ok && tooLarge) throw new InvalidGitHubFile("too_large");
+    if (response.ok) throw invalid();
     throw unreachable();
   }
   const reader = response.body.getReader();
@@ -42,7 +52,7 @@ async function getBytes(url: string, cap: number): Promise<Uint8Array> {
       length += item.value.byteLength;
       if (length > cap) {
         await reader.cancel().catch(() => {});
-        throw invalid();
+        throw new InvalidGitHubFile("too_large");
       }
       parts.push(item.value);
     }
@@ -99,6 +109,35 @@ function imageType(bytes: Uint8Array): string | undefined {
 export type IndexInput = { source: string; component: string; version: string; commit: string };
 type IndexedVersion = { reviewId: string; id: string; version: string; status: string; generation: string };
 type PlatformSource = "official" | "community";
+
+async function componentReadmes(env: Env, kind: PlatformSource, path: string,
+  raw: (path: string, limit: number) => Promise<Uint8Array>) {
+  const excluded = (lang: typeof README_LANGUAGES[number], reason: "too_large" | "invalid_utf8") => {
+    try {
+      if (env.ANALYTICS_ENABLED !== "false") env.EVENTS?.writeDataPoint({
+        indexes: ["game_component_readme_excluded"],
+        blobs: ["game_component_readme_excluded", reason, kind, lang],
+        doubles: [1],
+      });
+    } catch { /* Metrics are independent of index registration. */ }
+    return [];
+  };
+  const files = await Promise.allSettled(README_LANGUAGES.map(async lang => {
+    let bytes: Uint8Array;
+    try {
+      bytes = await raw(`${path}/${readmeFilename(lang)}`, README_LIMIT);
+    } catch (error) {
+      if (!(error instanceof InvalidGitHubFile)) throw error;
+      return error.reason === "missing" ? [] : excluded(lang, "too_large");
+    }
+    try { return [{ lang, markdown: decoder.decode(bytes) }]; }
+    catch { return excluded(lang, "invalid_utf8"); }
+  }));
+  return files.flatMap(result => {
+    if (result.status === "rejected") throw result.reason;
+    return result.value;
+  });
+}
 
 function platformRepository(env: Env, raw: string, kind: PlatformSource) {
   const repository = githubSource(raw);
@@ -213,6 +252,7 @@ export async function indexComponent(env: Env, input: IndexInput, kind: Platform
       if (!guide) throw invalid();
       await raw(`${path}/${guide}`, 128 * 1024);
     }
+    const versionReadmes = await componentReadmes(env, kind, path, raw);
     const media: { key: string; type: string }[] = [];
     for (const location of [manifest.cover, ...manifest.screenshots ?? []]) {
       const encoded = encodeGitPath(location.split("/"));
@@ -245,6 +285,8 @@ export async function indexComponent(env: Env, input: IndexInput, kind: Platform
         SELECT ?,?,?,?,?,?,? WHERE changes()>0
         ON CONFLICT(name) DO NOTHING`)
         .bind(source.name, owner, repo, commit, JSON.stringify(source.title), source.contact, JSON.stringify(readmes)),
+      ...versionReadmes.map(({ lang, markdown }) => db.prepare(`INSERT INTO game_component_readmes(review_id,lang,markdown)
+        SELECT review_id,?,? FROM game_component_versions WHERE review_id=?`).bind(lang, markdown, reviewId)),
     ]);
     if (!inserted?.meta.changes) {
       if (await githubBlockQuery(db, owner, repo, commit).first()) throw new HttpError(409, "blocked");

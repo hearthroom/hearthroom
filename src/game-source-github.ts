@@ -6,7 +6,11 @@ import { HttpError, type Env } from "./types";
 
 export type GameRepository = NonNullable<ReturnType<typeof githubRepository>>;
 const DATA_LIMIT = 512 * 1024;
-const README_LIMIT = 64 * 1024;
+export const README_LIMIT = 64 * 1024;
+const SOURCE_LANGUAGES = ["zh-Hant", "zh-Hans", "en", "ja", "ko"] as const;
+export const README_LANGUAGES = ["default", ...SOURCE_LANGUAGES] as const;
+type ReadmeLanguage = typeof README_LANGUAGES[number];
+export const readmeFilename = (lang: ReadmeLanguage) => lang === "default" ? "README.md" : `README.${lang}.md`;
 const CACHE_SECONDS = 600;
 const GITHUB_API = "https://api.github.com";
 const licenses = new Set<string>(spdxIds);
@@ -178,6 +182,19 @@ export async function readSourceReadme(env: Env, repository: GameRepository, com
   return null;
 }
 
+export async function readComponentReadme(env: Env, repository: GameRepository, commit: string, requestURL: string,
+  lang: Exclude<ReadmeLanguage, "default">, dir: string) {
+  for (const readmeLang of [lang, "default"] as const) {
+    try {
+      const readme = await pinnedFile(env, repository, commit, `${dir}/${readmeFilename(readmeLang)}`, README_LIMIT, requestURL);
+      return { readme, readmeLang };
+    } catch (error) {
+      if (!(error instanceof GitHubFileError)) throw error;
+    }
+  }
+  return { readme: null, readmeLang: null };
+}
+
 export async function readSourceComponent(env: Env, repository: GameRepository, snapshot: SourceSnapshot, entry: SourceSnapshot["index"][number], requestURL: string) {
   const manifest = await fromGit(pinnedFile(env, repository, snapshot.commit, `${entry.dir}/component.json`, DATA_LIMIT, requestURL),
     readJson, "not_found", "not_found");
@@ -189,7 +206,7 @@ export async function readSourceComponent(env: Env, repository: GameRepository, 
 }
 
 export function sourceLocale(value: string | undefined) {
-  return value === undefined ? "zh-Hant" : ["zh-Hant", "zh-Hans", "en", "ja", "ko"].includes(value) ? value : "en";
+  return value === undefined ? "zh-Hant" : SOURCE_LANGUAGES.find(lang => lang === value) ?? "en";
 }
 
 export function localizeSource(title: SourceManifest["title"], lang: string) { return title[lang] ?? title.en; }

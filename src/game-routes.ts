@@ -199,7 +199,7 @@ gameRoutes.get("/v1/components/:source/:name", async c => {
   const [item] = await provedCounts(c,selected,proof);
   if (!item) throw new HttpError(404,"not_found");
   const lang = catalogLocale(c.req.query("lang"));
-  const [history, usage] = await Promise.all([
+  const [history, usage, readme] = await Promise.all([
     c.env.DB.prepare(`SELECT v.version,v.commit_sha AS "commit",v.manifest_sha AS manifestSha256
       FROM game_component_versions v JOIN game_component_sources s ON s.name=v.source_name
       WHERE v.component_id=? AND (? OR v.rating<>'R') AND ${currentSelection}
@@ -207,6 +207,9 @@ gameRoutes.get("/v1/components/:source/:name", async c => {
     c.env.DB.prepare(`SELECT CAST(c.id AS TEXT) AS id FROM card_component_declarations d ${DECLARATION_MATCH}
       WHERE d.id=? AND c.is_game=1 AND ${DECLARATION_VISIBILITY(adult)}
       ORDER BY c.heat DESC,c.id LIMIT 12`).bind(id).all<{id:string}>(),
+    c.env.DB.prepare(`SELECT lang,markdown FROM game_component_readmes
+      WHERE review_id=? AND lang IN (?,'default') ORDER BY (lang=?) DESC LIMIT 1`)
+      .bind(item.review_id, lang, lang).first<{lang:string;markdown:string}>(),
   ]);
   const ids = usage.results.map(row => row.id);
   const result = await filterPublicRows(c.env, await cardsByIds(c.env.DB, ids), "list");
@@ -215,7 +218,10 @@ gameRoutes.get("/v1/components/:source/:name", async c => {
     const card = proved.get(id);
     return card && (adult || card.rating !== "R") ? [toDiscoveryCard(card, lang)] : [];
   }).slice(0, 5);
-  return c.json({ ...publicComponent(item, lang, true), versions: history.results, usingCards }, 200, PRIVATE);
+  return c.json({ ...publicComponent(item, lang, true), versions: history.results, usingCards,
+    readme: readme?.markdown ?? null, readmeLang: readme?.lang ?? null,
+    readmeBase: { owner: item.owner, repo: item.repo, commit: item.commit_sha, dir: item.directory },
+  }, 200, PRIVATE);
 });
 
 const indexBodyLimit = bodyLimit({ maxSize: MAX_BODY, onError: c => c.json({ error: "payload_too_large" }, 413, PRIVATE) });
@@ -230,7 +236,17 @@ for (const kind of ["official", "community"] as const) {
   gameRoutes.post(`/internal/components/index-${kind}`, authorize, indexBodyLimit, async c => {
     const input = indexInput(await c.req.json<Record<string, unknown>>().catch(() => null));
     const { item, inserted } = await indexComponent(c.env, input, kind, c.req.url);
-    return c.json(item, inserted ? 201 : 200, PRIVATE);
+    if (kind !== "official") return c.json(item, inserted ? 201 : 200, PRIVATE);
+    // Actions cannot read the member-only preview. Confirm the durable, eligible
+    // version here without returning Markdown or changing the public gate.
+    const { results } = await c.env.DB.prepare(`SELECT v.commit_sha, r.lang
+      FROM game_component_versions v JOIN game_component_sources s ON s.name=v.source_name
+      LEFT JOIN game_component_readmes r ON r.review_id=v.review_id
+      WHERE v.review_id=? AND v.component_id=? AND v.version=? AND v.source_name='official' AND ${currentSelection}`)
+      .bind(item.reviewId, item.id, item.version).all<{ commit_sha: string; lang: string | null }>();
+    if (results[0]?.commit_sha !== input.commit.toLowerCase()) throw new HttpError(409, "component_version_conflict");
+    return c.json({ ...item, commit: results[0].commit_sha,
+      readmeLanguages: results.flatMap(row => row.lang ? [row.lang] : []).sort() }, inserted ? 201 : 200, PRIVATE);
   });
   gameRoutes.post(`/internal/components/index-source/${kind}`, authorize, indexBodyLimit, async c => {
     const input = await c.req.json<{ source?: unknown; commit?: unknown }>().catch(() => null);
