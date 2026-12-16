@@ -262,7 +262,7 @@
   "games.review.reason.err": "확인하지 않으려면 사유를 입력하세요",
   "games.review.done.confirm": "게임으로 확인했어요",
   "games.review.done.deny": "확인하지 않음으로 기록했어요",
-  "games.review.err.stale": "작가가 새 버전을 보내서 이번 결정은 전송되지 않았어요. 새로고침한 뒤 다시 확인하세요.",
+  "games.review.err.stale": "이 카드의 상태가 바뀌어서 이번 결정은 전송되지 않았어요. 새로고침한 뒤 다시 확인하세요.",
   "games.review.err.save": "전송하지 못했어요. 다시 시도해 주세요.",
   "games.review.row.inReview": "검토 중",
   "games.review.row.notPublic": "공개 전",

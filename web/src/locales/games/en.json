@@ -262,7 +262,7 @@
   "games.review.reason.err": "Add a reason to decline",
   "games.review.done.confirm": "Confirmed as a game",
   "games.review.done.deny": "Decision recorded",
-  "games.review.err.stale": "The author sent a new version, so this wasn't submitted. Reload and confirm again.",
+  "games.review.err.stale": "This card's status has changed, so this wasn't submitted. Reload and check again.",
   "games.review.err.save": "Couldn't submit. Try again.",
   "games.review.row.inReview": "In review",
   "games.review.row.notPublic": "Not live",

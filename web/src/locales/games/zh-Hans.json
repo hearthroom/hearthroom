@@ -262,7 +262,7 @@
   "games.review.reason.err": "不确认需要写理由",
   "games.review.done.confirm": "已确认为游戏",
   "games.review.done.deny": "已记录不确认",
-  "games.review.err.stale": "作者已送出新版本，这笔没有提交，请刷新后再确认。",
+  "games.review.err.stale": "这张卡的状态已经变了，这笔没有提交。请刷新后再看。",
   "games.review.err.save": "这次没有提交，请再试一次。",
   "games.review.row.inReview": "审核中",
   "games.review.row.notPublic": "待公开",
