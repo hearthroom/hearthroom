@@ -8,7 +8,7 @@ import { createPinia, setActivePinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { i18n, applyLocale, loadGamesMessages } from "../src/lib/i18n";
 import { loadGameTags } from "../src/lib/game-tags";
-import { fitHowToPlay, gameSubmitState, howToPlayLines, normalizeHowToPlay } from "../src/lib/game-submit";
+import { fitHowToPlay, gameSubmitState, howToPlayLines, normalizeHowToPlay, promoImagesWrite } from "../src/lib/game-submit";
 
 vi.mock("../src/lib/oauth", () => ({ restorePersisted: () => null, refresh: async () => null, persist: () => {}, revokeSession: async () => {}, beginLogin: async () => {} }));
 vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "card", setSurface: () => {} }));
@@ -47,6 +47,22 @@ describe("play steps format", () => {
     expect(gameSubmitState(true, null)).toBe("queued");
     expect(gameSubmitState(true, { status: "none", versionId: null, reason: null })).toBe("queued");
     expect(gameSubmitState(true, { status: "denied", versionId: "v", reason: "x" })).toBe("denied");
+  });
+});
+
+describe("promo images after a withdrawal", () => {
+  it("lets the site reuse the kept images when the author resubmits without touching them", () => {
+    expect(promoImagesWrite(["/a", "/b"], ["/a", "/b"], true)).toEqual({});
+  });
+  it("sends the new order, a shorter list, or a clear when the author changed them", () => {
+    expect(promoImagesWrite(["/b", "/a"], ["/a", "/b"], true)).toEqual({ promoImages: ["/b", "/a"] });
+    expect(promoImagesWrite(["/b"], ["/a", "/b"], true)).toEqual({ promoImages: ["/b"] });
+    expect(promoImagesWrite([], ["/a", "/b"], true)).toEqual({ promoImages: null });
+  });
+  it("keeps the declared card rule: empty images are left out", () => {
+    expect(promoImagesWrite([], [], false)).toEqual({});
+    expect(promoImagesWrite(["/a"], [], false)).toEqual({ promoImages: ["/a"] });
+    expect(promoImagesWrite([], [], true)).toEqual({});
   });
 });
 

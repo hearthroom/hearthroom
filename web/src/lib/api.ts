@@ -2130,6 +2130,8 @@ export interface AuthorAsset {
   game?: GameDeclaration;
   /** 已保存的遊戲契約版次；2 起遊戲類型必填。 */
   gameContractVersion?: number;
+  /** 撤回遊戲投稿後保留的宣傳圖（只給同卡作者；沒有保留就不帶）。再投稿時省略 promoImages 就沿用這組與順序 */
+  gameDraft?: { promoImages: string[] };
   status: string;
   version: number;
 }
@@ -2165,6 +2167,7 @@ const asAuthorAsset = (b: Partial<AuthorAsset>): AuthorAsset => ({
   ...(b.openingPageExpired === true ? { openingPageExpired: true } : {}),
   ...(asGameDeclaration(b.game) ? { game: asGameDeclaration(b.game) } : {}),
   ...(typeof b.gameContractVersion === "number" ? { gameContractVersion: b.gameContractVersion } : {}),
+  ...(Array.isArray(b.gameDraft?.promoImages) && b.gameDraft.promoImages.length ? { gameDraft: { promoImages: b.gameDraft.promoImages.filter((u): u is string => typeof u === "string") } } : {}),
   status: b.status ?? "none",
   version: b.version ?? 0,
 });
@@ -2178,8 +2181,12 @@ export async function fetchAuthorAsset(roleId: string, token: string): Promise<A
  * 整份覆寫，帶樂觀鎖（body.version 是讀到的版本）。版本不符上游回 409。
  * openingPage 送空字串時，上游存著的頁面若超過 512 KB 視為不變；要清掉它得另帶 openingPageClear。
  */
-/** game：不帶＝不動；null＝拿掉宣告（撤回遊戲投稿，上游一併清掉宣傳圖與契約版次） */
-export type AuthorAssetWrite = Omit<AuthorAsset, "status" | "openingPageBytes" | "openingPageUrl" | "openingPageExpired" | "game" | "gameContractVersion"> & { openingPageClear?: true; game?: GameDeclaration | null; gameContractVersion?: number };
+/**
+ * game：不帶＝不動；null＝拿掉宣告（撤回遊戲投稿；宣傳圖留在 gameDraft，契約版次歸零）。
+ * game.promoImages：不帶＝保留現有的（撤回後再投稿就是沿用 gameDraft）；null＝清掉；陣列＝照這個順序。
+ */
+export type GameDeclarationWrite = Omit<GameDeclaration, "promoImages"> & { promoImages?: string[] | null };
+export type AuthorAssetWrite = Omit<AuthorAsset, "status" | "openingPageBytes" | "openingPageUrl" | "openingPageExpired" | "game" | "gameContractVersion" | "gameDraft"> & { openingPageClear?: true; game?: GameDeclarationWrite | null; gameContractVersion?: number };
 export async function saveAuthorAsset(roleId: string, body: AuthorAssetWrite, token: string): Promise<AuthorAsset> {
   return asAuthorAsset(await json<Partial<AuthorAsset>>(
     await fetch(`${UPSTREAM_API}/open/v1/role/${encodeURIComponent(roleId)}/author-asset`, {
