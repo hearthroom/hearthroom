@@ -264,3 +264,13 @@ it.each([200, 403])("passes reconfirmed adult consent to the DLC install and set
     expect(document.body.textContent).toContain(i18n.global.t("card.gate.title"));
   }
 });
+
+it("keeps management reachable after disabling the last retained extension", async () => {
+  workshop = () => page({ total: 0, items: [] });
+  selection = [{ workshopId: EXT.id, name: EXT.name, coverUrl: "", enabled: false, kinds: ["lore"], residentChars: 0, availability: "open", creatorDeleted: true }];
+  const root = await mount("/cards/abc", true);
+  expect(root.querySelector(".role__ws-manage")).toBeTruthy();
+  root.querySelector<HTMLButtonElement>(".role__ws-manage")!.click();
+  await flush();
+  expect(document.querySelector("[data-ws-leave]")).toBeTruthy();
+});

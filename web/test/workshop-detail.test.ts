@@ -416,3 +416,22 @@ it("an adult extension the viewer hasn't opted into shows the same age gate as a
   expect(root.textContent).not.toContain("載入不了");
   expect(root.querySelector("[data-ext-skeleton]")).toBeNull();
 });
+
+it("rechecks a stale detail page and never offers undo for a retained installation", async () => {
+  signIn();
+  const retained = selection(["w1"]);
+  retained.items[0].creatorDeleted = true;
+  api.fetchSelection.mockResolvedValueOnce(selection(["w1"])).mockResolvedValue(retained);
+  api.uninstallWorkshop.mockRejectedValueOnce({ status: 409, code: "selection_stale" });
+  const root = await mount();
+  root.querySelector<HTMLButtonElement>("[data-ext-leave]")!.click();
+  await settle();
+  expect(api.confirm).toHaveBeenCalledWith(expect.objectContaining({ message: expect.stringContaining("無法再加入") }));
+  expect(api.uninstallWorkshop).toHaveBeenCalledTimes(1);
+  expect(mode(root)).toBe("joined");
+  api.confirm.mockResolvedValue(true);
+  root.querySelector<HTMLButtonElement>("[data-ext-leave]")!.click();
+  await settle();
+  expect(api.uninstallWorkshop).toHaveBeenLastCalledWith("role-1", "w1", "tok", true);
+  expect(document.body.querySelector(".ws-toast__undo")).toBeNull();
+});

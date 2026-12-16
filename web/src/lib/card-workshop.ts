@@ -8,6 +8,8 @@
  * 再重讀一次字數摘要（建議檔位只有伺服器算得出來）。清單版本對不上（別的分頁剛改過）就重讀後再做一次。
  */
 import { reactive } from "vue";
+import { confirmDialog } from "./confirm";
+import { i18n } from "./i18n";
 import { ApiError } from "./api";
 import {
   fetchSelection, fetchUsageSummary, installWorkshop, moveItem, saveContextTier, saveSelection, uninstallWorkshop,
@@ -86,8 +88,29 @@ async function write(s: CardWorkshopState, token: string, run: () => Promise<Sel
 export function joinExtension(s: CardWorkshopState, workshopId: string, token: string, adultConfirmed?: boolean): Promise<void> {
   return write(s, token, () => installWorkshop(s.roleId, workshopId, token, adultConfirmed));
 }
-export function leaveExtension(s: CardWorkshopState, workshopId: string, token: string): Promise<void> {
-  return write(s, token, () => uninstallWorkshop(s.roleId, workshopId, token));
+// A cached detail page may predate the deletion. A stale response never
+// authorizes a second write without a fresh selection and explicit consent.
+export async function leaveExtension(s: CardWorkshopState, workshopId: string, token: string, name: string, valid: () => boolean) {
+  const retained = () => s.selection?.items.some(item => item.workshopId === workshopId && item.creatorDeleted);
+  if (!retained()) {
+    try {
+      await write(s, token, () => uninstallWorkshop(s.roleId, workshopId, token));
+      return "removed";
+    } catch (error) {
+      if ((error as ApiError).code !== "selection_stale") throw error;
+      s.selection = await fetchSelection(s.roleId, token);
+      if (!retained()) throw error;
+    }
+  }
+  const { t } = i18n.global;
+  if (!valid() || !await confirmDialog({
+    title: t("workshop.delete.confirmLeaveTitle", { name }),
+    message: t("workshop.delete.confirmLeave", { name }),
+    confirmText: t("workshop.detail.remove"), cancelText: t("dialog.cancel"),
+    danger: true, dangerAppearance: "subdued", phraseWrap: true, valid,
+  }) || !valid()) return "cancelled";
+  await write(s, token, () => uninstallWorkshop(s.roleId, workshopId, token, true));
+  return "permanent";
 }
 
 /**

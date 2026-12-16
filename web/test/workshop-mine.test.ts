@@ -288,3 +288,13 @@ it("checks a lost response without replay and allows only cancellation after an 
  await click("[data-cancel]");
  expect(row("one")).toBeTruthy();
 });
+
+it("uses a single-line confirmation name for works created with embedded line breaks",async()=>{
+ ws.fetchMyWorkshops.mockResolvedValue({items:[mine("one")]});
+ ws.fetchDraft.mockResolvedValue({workshopId:"one", name:"A\r\nB",revision:2,kind:"dlc",published:{version:1,joinCount:1}});
+ await mount(MineExtensions);
+ await click("[data-ws-delete]");
+ expect(confirmState.current?.requireText).toBe("A B");
+ expect(confirmState.current?.title).toContain("A B");
+ await click("[data-cancel]");
+});

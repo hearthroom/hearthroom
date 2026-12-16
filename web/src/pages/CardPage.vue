@@ -468,6 +468,7 @@ function onPlatforms(list: CardPlatform[]) { playRoleId.value = list.find((p) =>
 const wsState = computed(() => (playRoleId.value && session.me ? cardWorkshop(playRoleId.value, session.me.accountNumId) : null));
 const wsMembership = computed(() => wsState.value?.selection?.items.map((item) => item.workshopId).sort().join(",") ?? "");
 const wsCount = computed(() => (wsState.value ? activeCount(wsState.value) : 0));
+const hasRetained = computed(() => wsState.value?.selection?.items.some(item => item.creatorDeleted));
 const wsRecTier = computed(() => tierLabel(wsState.value?.usage?.recommendedContextTokens));
 const pageTab = computed<"intro" | "workshop">(() => (wsShown.value?.tabVisible && route.query.tab === "workshop" ? "workshop" : "intro"));
 const pageTabs = computed(() => [
@@ -660,10 +661,10 @@ watch(
                 :prepare-copy-url="prepareCardCopy" :title="card.name" :subject="card.roleId" />
             </div>
           </div>
-          <!-- 有加入擴充、且作者開著工坊才出現：開始對話會套用幾個、建議用哪一檔，旁邊直接「管理」 -->
-          <p v-if="stageAvailable && wsCount && wsPage?.tabVisible" class="role__ws">
+          <!-- 已刪除作品沒有詳情頁，即使全關仍需從管理重新啟用或移除。 -->
+          <p v-if="stageAvailable && ((wsCount && wsPage?.tabVisible) || hasRetained)" class="role__ws">
             <WorkshopIcon name="layers" />
-            <span>{{ wsRecTier ? $t("workshop.start.hint", { n: wsCount, tier: wsRecTier }) : $t("workshop.start.hintNoTier", { n: wsCount }) }}</span>
+            <span v-if="wsCount && wsPage?.tabVisible">{{ wsRecTier ? $t("workshop.start.hint", { n: wsCount, tier: wsRecTier }) : $t("workshop.start.hintNoTier", { n: wsCount }) }}</span>
             <button type="button" class="role__ws-manage" @click="openManage">{{ $t("workshop.strip.manage") }}</button>
           </p>
           <!-- 分級標示緊貼開始對話（遊戲軟體分級管理辦法第 11、12 條：標識與情節名稱放在說明或起始處旁）。

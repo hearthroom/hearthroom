@@ -6,6 +6,8 @@ import type { UniversalMod } from "./workshop-mods";
 
 type Item = WorkshopDraft | UniversalMod;
 type Failure = { status?: number; code?: string };
+// API-created names may contain line breaks, which a single-line input strips.
+const confirmationName = (item: Item) => item.name.trim().replace(/[\r\n]+/g, " ");
 const gone = (e: Failure) => e.status === 404 && e.code === "not_found";
 
 // Consumed by the destination after an editor redirects to the list.
@@ -42,7 +44,7 @@ export function useWorkshopDelete(token: () => Promise<string>) {
         tr(dlc ? "c.noEdit" : "c.noEditShared"),
       ],
       hint: dlc ? (changed ? undefined : tr("hint.unpublish")) : share?.allowed ? tr("hint.stopShowing") : undefined,
-      requireText: count ? item.name.trim() || tr("button") : undefined,
+      requireText: count ? confirmationName(item) || tr("button") : undefined,
     };
   }
 
@@ -69,7 +71,7 @@ export function useWorkshopDelete(token: () => Promise<string>) {
           checking.value = "";
         }
         if (!mounted || ("id" in item ? item.id : item.workshopId) !== id) return false;
-        const name = item.name.trim() || t("kind" in item && item.kind === "dlc" ? "workshop.mine.row.untitledDlc" : "workshop.mine.row.untitled");
+        const name = confirmationName(item) || t("kind" in item && item.kind === "dlc" ? "workshop.mine.row.untitledDlc" : "workshop.mine.row.untitled");
         let reopen = false;
         let missing = false;
         // A pending request is checked with a GET only. Never repeat an uncertain write.

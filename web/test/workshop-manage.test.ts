@@ -145,6 +145,6 @@ it("keeps installed creator-deleted works usable and confirms irreversible remov
   await settle();
   document.querySelector<HTMLButtonElement>("[data-confirm]")!.click();
   await settle();
-  expect(api.uninstallWorkshop).toHaveBeenCalledWith("r1", "gone", "tok");
+  expect(api.uninstallWorkshop).toHaveBeenCalledWith("r1", "gone", "tok", true);
   expect(document.querySelector('[data-ws-row="gone"]')).toBeNull();
 });

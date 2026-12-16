@@ -11,7 +11,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import ExtensionCover from "./ExtensionCover.vue";
 import WorkshopIcon from "./WorkshopIcon.vue";
-import { confirmDialog, confirmState } from "@/lib/confirm";
+import { confirmState } from "@/lib/confirm";
 import { wrapTab } from "@/lib/focus-trap";
 import { useSession } from "@/lib/session";
 import { firstDemoted, tierLabel, usageState } from "@/lib/workshop";
@@ -59,20 +59,15 @@ async function move(id: string, delta: -1 | 1) {
   const same = row?.querySelector<HTMLButtonElement>(delta < 0 ? "[data-move=up]" : "[data-move=down]");
   (same && !same.disabled ? same : row?.querySelector<HTMLButtonElement>(delta < 0 ? "[data-move=down]" : "[data-move=up]"))?.focus();
 }
-async function remove(id: string, name: string, creatorDeleted?: boolean) {
-  if (creatorDeleted && !await confirmDialog({
-    title: t("workshop.delete.confirmLeaveTitle", { name }),
-    message: t("workshop.delete.confirmLeave", { name }),
-    confirmText: t("workshop.detail.remove"), cancelText: t("dialog.cancel"),
-    danger: true, dangerAppearance: "subdued", phraseWrap: true,
-  })) return;
-  if (!box.value) return;
+async function remove(id: string, name: string) {
+  const current = props.state;
   await run(async (tk) => {
-    await leaveExtension(props.state, id, tk);
+    const result = await leaveExtension(current, id, tk, name, () => !!box.value && current === props.state);
+    if (result === "cancelled") return;
     emit("toast", t("workshop.toast.removed", { name }));
+    await nextTick();
+    box.value?.querySelector<HTMLElement>("[data-ws-close]")?.focus();
   });
-  await nextTick();
-  if (!error.value) box.value?.querySelector<HTMLElement>("[data-ws-close]")?.focus();
 }
 const switchTier = () => run(async (tk) => { if (await switchToRecommended(props.state, tk)) emit("toast", t("workshop.toast.switched", { tier: curTier.value })); });
 
@@ -146,10 +141,10 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); restore?
               </span>
               <span v-if="item.availability === 'removed'" class="ws-row__ctl">
                 <span class="chip ws-chip--bad">{{ $t("workshop.manage.row.removed") }}</span>
-                <button type="button" class="btn btn--sm" :disabled="state.busy" @click="remove(item.workshopId, item.name, item.creatorDeleted)">{{ $t("workshop.detail.remove") }}</button>
+                <button type="button" class="btn btn--sm" :disabled="state.busy" @click="remove(item.workshopId, item.name)">{{ $t("workshop.detail.remove") }}</button>
               </span>
               <span v-else class="ws-row__ctl">
-                <button v-if="item.creatorDeleted" type="button" class="btn btn--sm" data-ws-leave :disabled="state.busy" @click="remove(item.workshopId, item.name, true)">{{ $t("workshop.detail.remove") }}</button>
+                <button v-if="item.creatorDeleted" type="button" class="btn btn--sm" data-ws-leave :disabled="state.busy" @click="remove(item.workshopId, item.name)">{{ $t("workshop.detail.remove") }}</button>
                 <button type="button" class="ws-switch" role="switch" :aria-checked="item.enabled" :aria-label="$t('workshop.manage.a11y.toggle', { name: item.name })" :disabled="state.busy" @click="toggle(item.workshopId, !item.enabled)" />
                 <button type="button" class="btn btn--ghost btn--icon btn--sm" data-move="up" :aria-label="$t('workshop.manage.a11y.up', { name: item.name })" :disabled="state.busy || i === 0" @click="move(item.workshopId, -1)"><WorkshopIcon name="up" /></button>
                 <button type="button" class="btn btn--ghost btn--icon btn--sm" data-move="down" :aria-label="$t('workshop.manage.a11y.down', { name: item.name })" :disabled="state.busy || i === items.length - 1" @click="move(item.workshopId, 1)"><WorkshopIcon name="down" /></button>

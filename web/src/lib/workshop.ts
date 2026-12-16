@@ -208,7 +208,8 @@ export const fetchWorkshopCards = (query: string, token: string) =>
 export const fetchSelection = (roleId: string, token: string) => upstream<Selection>(`/workshop/selection${q({ roleId })}`, token);
 export const installWorkshop = (roleId: string, workshopId: string, token: string, adultConfirmed?: boolean) =>
   upstream<Selection>("/workshop/install", token, { roleId, workshopId, adultConfirmed });
-export const uninstallWorkshop = (roleId: string, workshopId: string, token: string) => upstream<Selection>("/workshop/uninstall", token, { roleId, workshopId });
+export const uninstallWorkshop = (roleId: string, workshopId: string, token: string, confirmPermanentRemoval?: boolean) =>
+  upstream<Selection>("/workshop/uninstall", token, { roleId, workshopId, confirmPermanentRemoval });
 export const saveSelection = (roleId: string, selection: Selection, token: string) =>
   upstream<Selection>("/workshop/selection/save", token, { roleId, expectedRevision: selection.revision, items: selection.items.map((i) => ({ workshopId: i.workshopId, enabled: i.enabled })) });
 export const fetchUsageSummary = (roleId: string, token: string) => upstream<UsageSummary>(`/workshop/usage-summary${q({ roleId })}`, token);

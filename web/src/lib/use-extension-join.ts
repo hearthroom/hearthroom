@@ -126,7 +126,13 @@ export function useExtensionJoin(state: () => CardWorkshopState | null, say: (te
     busy.value = ext.id;
     const before = s.selection?.items.slice() ?? [];
     try {
-      await leaveExtension(s, ext.id, tk);
+      const started = generation;
+      const result = await leaveExtension(s, ext.id, tk, ext.name, () => started === generation && s === state());
+      if (result === "cancelled") return;
+      if (result === "permanent") {
+        say(t("workshop.toast.removed", { name: ext.name }));
+        return;
+      }
       // 移除可逆：給「復原」，不跳確認框；復原放回原本的位置與開關
       say(t("workshop.toast.removed", { name: ext.name }), () => {
         void (async () => {

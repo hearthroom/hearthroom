@@ -127,6 +127,12 @@ const joined = computed(() => {
   if (!e) return false;
   return s?.selection ? isJoined(s, e.id) : !!e.joined;
 });
+// A detail page left open before the author deleted the work must not offer rejoining.
+watch(() => wsState.value?.selection?.items, (next, previous) => {
+  const wid = ext.value?.id;
+  if (wid && next && previous?.some(item => item.workshopId === wid && item.creatorDeleted)
+      && !next.some(item => item.workshopId === wid)) missing.value = true;
+});
 type Mode = "join" | "joined" | "removed" | "hidden";
 const mode = computed<Mode>(() => {
   const e = ext.value;

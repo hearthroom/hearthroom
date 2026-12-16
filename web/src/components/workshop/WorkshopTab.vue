@@ -124,9 +124,9 @@ const joinedOf = (ext: ExtensionSummary) => (props.state?.selection ? isJoined(p
       </div>
     </div>
 
-    <div v-if="count && state?.status === 'ready'" class="ws-strip">
+    <div v-if="state?.status === 'ready' && (count || state.selection?.items.some(item => item.creatorDeleted))" class="ws-strip">
       <WorkshopIcon name="layers" />
-      <span class="ws-strip__text">{{ $t("workshop.strip.active", { n: count }) }}</span>
+      <span v-if="count" class="ws-strip__text">{{ $t("workshop.strip.active", { n: count }) }}</span>
       <button type="button" class="btn btn--sm" @click="emit('manage')">{{ $t("workshop.strip.manage") }}</button>
     </div>
 
