@@ -240,6 +240,26 @@ async function existingWranglerAuth(config) {
   return auth;
 }
 
+// Wrangler can redirect both account discovery and OAuth refresh via the environment.
+// This publisher only talks to Cloudflare's public production endpoints.
+function checkWranglerEndpoints(env, config) {
+  const overrides = [
+    "CLOUDFLARE_API_BASE_URL",
+    "CF_API_BASE_URL",
+    "WRANGLER_AUTH_DOMAIN",
+    "WRANGLER_AUTH_URL",
+    "WRANGLER_TOKEN_URL",
+    "WRANGLER_REVOKE_URL",
+  ];
+  check(
+    overrides.every((key) => env[key] === undefined) &&
+      (env.WRANGLER_API_ENVIRONMENT ?? "production") === "production" &&
+      (env.CLOUDFLARE_COMPLIANCE_REGION ?? "public") === "public" &&
+      (config.compliance_region ?? "public") === "public",
+    "Expected default Wrangler endpoints",
+  );
+}
+
 // Use D1's bound query endpoint. A file import can interrupt unrelated readers.
 export function remoteQuery(config, { env = process.env, wranglerAuth = existingWranglerAuth, request = fetch } = {}) {
   const database = config.d1_databases.find((d) => d.binding === "DB")?.database_id;
@@ -247,6 +267,7 @@ export function remoteQuery(config, { env = process.env, wranglerAuth = existing
   return async (sql, params) => {
     check(database, "Missing DB binding");
     if (!token) {
+      checkWranglerEndpoints(env, config);
       const auth = await wranglerAuth(config);
       const session = await auth.getOAuthTokenFromLocalState();
       check(session, "Missing Wrangler login");

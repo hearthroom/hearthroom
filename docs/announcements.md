@@ -39,7 +39,7 @@ Inspect the HTML file in a browser. Set `DIGEST` to the digest printed by the pr
 
 For an approved live publication, select `--remote` in place of `--local`. With `CLOUDFLARE_API_TOKEN` set, supply `CLOUDFLARE_ACCOUNT_ID` as well. A failed request never switches identities or retries automatically.
 
-Without an API token, the tool uses the existing Wrangler login for this project. Wrangler handles session refresh. Do not copy credentials or create a token. Set `CLOUDFLARE_ACCOUNT_ID` if Wrangler cannot determine a single account. The tool stops if there is no login, another Cloudflare credential conflicts, or account selection requires a prompt.
+Without an API token, the tool uses the existing Wrangler login for this project. Wrangler handles session refresh. Do not copy credentials or create a token. Set `CLOUDFLARE_ACCOUNT_ID` if Wrangler cannot determine a single account. Use the default public Cloudflare endpoints. The tool stops if endpoints are overridden, there is no login, another Cloudflare credential conflicts, or account selection requires a prompt.
 
 The script resolves the DB binding from wrangler.toml and issues a parameterized insert, then checks the stored schedule, content and exact recipient set. Keep the digest and readback with the private release record. If confirmation fails, inspect the existing slug and its schedule before retrying. Never reuse an existing slug to change a message.
 

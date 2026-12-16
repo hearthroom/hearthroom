@@ -180,3 +180,21 @@ test("the Wrangler SDK loads in Node ESM and uses an isolated existing login", (
     stdio: "pipe",
   });
 });
+
+test("overridden Wrangler endpoints are rejected before accessing the login", async () => {
+  for (const name of [
+    "CLOUDFLARE_API_BASE_URL",
+    "CF_API_BASE_URL",
+    "WRANGLER_AUTH_DOMAIN",
+    "WRANGLER_AUTH_URL",
+    "WRANGLER_TOKEN_URL",
+    "WRANGLER_API_ENVIRONMENT",
+  ]) {
+    const query = remoteQuery(config, {
+      env: { [name]: name === "WRANGLER_API_ENVIRONMENT" ? "staging" : "https://example.invalid" },
+      wranglerAuth: () => assert.fail("unexpected login access"),
+      request: () => assert.fail("unexpected request"),
+    });
+    await assert.rejects(query("SELECT 1", []), /endpoints/);
+  }
+});
