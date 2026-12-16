@@ -239,7 +239,7 @@
   "games.submit.state.confirmed": "確認済み",
   "games.submit.state.confirmed.desc": "今回の投稿は確認されました。そのバージョンが公開されると、ゲームに掲載されます。",
   "games.submit.state.denied": "未確認",
-  "games.submit.state.denied.desc": "今回の投稿の審査結果は「未確認」です。カードは引き続き公開されています。",
+  "games.submit.state.denied.desc": "今回の投稿の審査結果は「未確認」です。カード自体には影響しません。",
   "games.submit.state.denied.reason": "審査担当者からの説明",
   "games.submit.state.denied.next": "修正して新しいバージョンを送ると、あらためて確認されます。",
   "games.submit.publishedHint": "このカードはすでに公開されています。投稿は次に送るバージョンで確認に進みます。",
