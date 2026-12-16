@@ -3877,7 +3877,7 @@ async function campaignPage(c: Context<{ Bindings: Env; Variables: { ev: Pending
 app.get("*", async (c) => {
   const url = new URL(c.req.url);
   // Retired API routes must keep returning 404 with the SPA assets installed.
-  if (/^\/v1\/(?:moderation\/workshop-appeals|review\/component-sources|components\/sources\/register)(?:\/|$)/.test(url.pathname)) {
+  if (/^\/v1\/(?:moderation\/workshop-appeals|review\/component-sources|review\/games|components\/sources\/register)(?:\/|$)/.test(url.pathname)) {
     return c.json({ error: "not_found" }, 404, { "Cache-Control": "private, no-store" });
   }
   const campaignMatch = url.pathname.match(CAMPAIGN_PAGE);
