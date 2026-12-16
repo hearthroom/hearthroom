@@ -135,7 +135,8 @@ it("keeps installed creator-deleted works usable and confirms irreversible remov
   expect(document.querySelector('[data-ws-row="gone"] [role=switch]')).toBeTruthy();
   button!.click();
   await settle();
-  expect(confirmState.current?.message).toContain("擴充gone");
+  expect(confirmState.current?.title).toContain("擴充gone");
+  expect(confirmState.current?.message).toContain("移除後無法再加入");
   expect(document.activeElement).toBe(document.querySelector("[data-cancel]"));
   document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", cancelable: true }));
   await settle();
