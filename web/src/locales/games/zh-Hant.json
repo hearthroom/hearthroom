@@ -181,6 +181,8 @@
   "games.cp.preview.hint": "加入這個源後，才能把組件加進卡片。",
   "games.genre.popular": "熱門類型",
   "games.src.readme.title": "README",
+  "games.cp.readme.fallback": "這份 README 沒有{language}版本，顯示的是預設版本。",
+  "games.cp.readme.fallbackPlain": "這份 README 沒有你的語言版本，顯示的是預設版本。",
   "games.src.readme.more": "展開",
   "games.src.readme.less": "收合",
   "games.src.share.link": "複製連結",

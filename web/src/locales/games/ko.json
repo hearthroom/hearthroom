@@ -181,6 +181,8 @@
   "games.cp.preview.hint": "이 소스를 추가하면 컴포넌트를 카드에서 쓸 수 있어요.",
   "games.genre.popular": "인기 장르",
   "games.src.readme.title": "README",
+  "games.cp.readme.fallback": "이 README는 {language} 버전이 없어서 기본 버전을 보여 줘요.",
+  "games.cp.readme.fallbackPlain": "이 README는 사용 중인 언어 버전이 없어서 기본 버전을 보여 줘요.",
   "games.src.readme.more": "더 보기",
   "games.src.readme.less": "접기",
   "games.src.share.link": "링크 복사",

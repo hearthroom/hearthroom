@@ -11,7 +11,6 @@ import {
   COMPONENT_KINDS, ENGINES, GAMES_PATH, fetchComponents, fetchMySources, fetchOtherSourceComponents, removeSource,
   sourceCommand, sourcePagePath, sourceReadError, type ComponentItem, type ComponentKind, type Engine, type OtherSource, type PlatformSource,
 } from "@/lib/games";
-import { contentLang } from "@/lib/i18n";
 import { useLocalePath } from "@/lib/use-locale";
 import { useSession } from "@/lib/session";
 
@@ -74,7 +73,8 @@ async function load() {
   loading.value = true;
   error.value = false;
   failures.value = [];
-  const lang = contentLang(locale.value);
+  // 組件與源的接口只認五語代碼（zh-Hant、zh-Hans…），收到 zh 會當成不認得的語言退回英文，所以送介面語言而不是卡片用的 contentLang
+  const lang = locale.value;
   const s = srcSel.value;
   try {
     const token = (session.me ? await session.accessToken() : null) ?? "";

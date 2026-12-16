@@ -181,6 +181,8 @@
   "games.cp.preview.hint": "このソースを追加すると、コンポーネントをカードで使えます。",
   "games.genre.popular": "人気のジャンル",
   "games.src.readme.title": "README",
+  "games.cp.readme.fallback": "この README には{language}版がないため、デフォルト版を表示しています。",
+  "games.cp.readme.fallbackPlain": "この README にはお使いの言語版がないため、デフォルト版を表示しています。",
   "games.src.readme.more": "もっと見る",
   "games.src.readme.less": "閉じる",
   "games.src.share.link": "リンクをコピー",
