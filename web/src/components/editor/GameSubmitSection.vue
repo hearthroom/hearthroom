@@ -138,7 +138,7 @@ const description = computed(() => {
 .game-submit__head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); }
 .game-submit__head h2 { margin: 0; font-size: 16px; font-weight: 600; }
 .game-submit__desc, .game-submit p { margin: 0; }
-/* 狀態 chip：文字就是狀態，不只靠顏色。未確認用警示色不用錯誤紅（卡片仍照常上架） */
+/* 狀態 chip：文字就是狀態，不只靠顏色。未確認用警示色不用錯誤紅（只是遊戲標記沒過，不影響卡片本身） */
 .game-submit__chip { display: inline-flex; align-items: center; height: 26px; padding: 0 10px; border-radius: var(--r-pill); font-size: 12px; font-weight: 600; white-space: nowrap; }
 .game-submit__chip--neutral { box-shadow: inset 0 0 0 1px var(--border-strong); color: var(--text-2); }
 .game-submit__chip--success { background: var(--success-soft); color: var(--success); }

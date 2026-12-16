@@ -239,7 +239,7 @@
   "games.submit.state.confirmed": "已确认",
   "games.submit.state.confirmed.desc": "本次投稿已获确认，该版本公开后会列在游戏专区。",
   "games.submit.state.denied": "未确认",
-  "games.submit.state.denied.desc": "本次投稿的审核结果是未确认，卡片仍照常上架。",
+  "games.submit.state.denied.desc": "本次投稿的审核结果是未确认，不影响卡片本身。",
   "games.submit.state.denied.reason": "审核员的说明",
   "games.submit.state.denied.next": "修改后送出新版本，会重新进入确认。",
   "games.submit.publishedHint": "这张卡已经公开，投稿会随下一个送出的版本进入确认。",

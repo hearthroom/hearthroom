@@ -239,7 +239,7 @@
   "games.submit.state.confirmed": "확인됨",
   "games.submit.state.confirmed.desc": "이번 제출은 확인됐어요. 그 버전이 공개되면 게임에 표시돼요.",
   "games.submit.state.denied": "확인 안 됨",
-  "games.submit.state.denied.desc": "이번 제출의 검토 결과는 ‘확인 안 됨’이에요. 카드는 그대로 게시돼 있어요.",
+  "games.submit.state.denied.desc": "이번 제출의 검토 결과는 ‘확인 안 됨’이에요. 카드 자체에는 영향이 없어요.",
   "games.submit.state.denied.reason": "검토자의 설명",
   "games.submit.state.denied.next": "수정한 뒤 새 버전을 보내면 다시 확인을 받아요.",
   "games.submit.publishedHint": "이 카드는 이미 게시돼 있어요. 제출은 다음에 보내는 버전부터 확인을 받아요.",

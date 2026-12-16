@@ -239,7 +239,7 @@
   "games.submit.state.confirmed": "Confirmed",
   "games.submit.state.confirmed.desc": "This submission is confirmed. It is listed in Games once that version is public.",
   "games.submit.state.denied": "Not confirmed",
-  "games.submit.state.denied.desc": "The review result for this submission is Not confirmed. The card stays published.",
+  "games.submit.state.denied.desc": "The review result for this submission is Not confirmed. It doesn't affect the card itself.",
   "games.submit.state.denied.reason": "Reviewer's note",
   "games.submit.state.denied.next": "Send a new version after changes and it goes back for confirmation.",
   "games.submit.publishedHint": "This card is already published. The submission goes for confirmation with the next version you send.",
