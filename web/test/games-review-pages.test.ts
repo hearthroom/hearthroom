@@ -87,7 +87,7 @@ describe("pending games list", () => {
 
 describe("game confirmation for an approved public card", () => {
   const record = { cardId: "100001", versionId: "v1", reviewId: "s1", engine: "none", status: "pending", generation: "g1", createdAt: 1,
-    howToPlay: "按開始\n選職業", gameTags: [], promoImages: [] };
+    readable: true, gameTags: [19], promoImages: [] };
   beforeEach(() => {
     Object.values(api).forEach((f) => f.mockReset());
     api.fetchCard.mockResolvedValue({ id: "100001", name: "迷宮", avatarUrl: null });
@@ -98,7 +98,8 @@ describe("game confirmation for an approved public card", () => {
     api.decideGameReview.mockResolvedValue({ status: "confirmed", generation: "g2" });
     const root = await mount(ReviewGameDetailPage, "/review/games/100001", "/review/games/:cardId");
     expect(root.querySelector("h1")?.textContent).toBe("迷宮");
-    expect(root.querySelector("[data-game-review-howto]")?.textContent).toContain("選職業");
+    expect(root.querySelectorAll("[data-game-review-genres] li").length).toBe(1);
+    expect(root.textContent).not.toContain("試玩步驟");
     (root.querySelector("[data-game-review-confirm]") as HTMLButtonElement).click();
     await flush();
     expect(api.decideGameReview).toHaveBeenCalledWith("100001", { action: "confirm", versionId: "v1", generation: "g1", reason: "" }, "t");
@@ -130,8 +131,8 @@ describe("game confirmation for an approved public card", () => {
     expect(root.querySelector("[data-game-review-confirm]")).toBeNull();
   });
 
-  it("shows not found when no readable version has play steps", async () => {
-    api.fetchGameReview.mockResolvedValue([{ ...record, howToPlay: undefined }]);
+  it("shows not found when no version is readable", async () => {
+    api.fetchGameReview.mockResolvedValue([{ ...record, readable: false, gameTags: undefined }]);
     const root = await mount(ReviewGameDetailPage, "/review/games/100001", "/review/games/:cardId");
     expect(root.querySelector("[data-game-review-confirm]")).toBeNull();
     expect(root.querySelector(".notice--error")).not.toBeNull();
