@@ -45,11 +45,20 @@ it("an empty daily board falls through week and month to the first board with ca
   await vi.waitFor(() => expect(el!.querySelector('[data-board-segment="hot"] [data-board-list]')).not.toBeNull());
   expect(mocks.fetchBoard.mock.calls.slice(0, 4).map((c) => c[0].sort)).toEqual(["day", "week", "month", "hot"]);
   expect(mocks.fetchBoard.mock.calls[0]![0]).toMatchObject({ game: 1 });
-  expect([...el!.querySelectorAll("[data-board-segment]")].map((s) => s.getAttribute("data-board-segment"))).toEqual(["week", "month", "hot"]);
-  expect(el!.querySelector('[data-board-segment="week"] .subtle')?.textContent).toBe(i18n.global.t("home.dailyEmpty"));
+  // 空掉的週榜、月榜不畫：只說日榜沒有卡，下面直接是最熱
+  expect([...el!.querySelectorAll("[data-board-segment]")].map((s) => s.getAttribute("data-board-segment"))).toEqual(["hot"]);
+  expect([...el!.querySelectorAll("[data-board-end]")].map((p) => p.textContent)).toEqual([i18n.global.t("home.dailyNone")]);
   expect(el!.querySelector("[data-games-zone-empty]")).toBeNull();
   expect(sorts()).toHaveLength(5);
   expect(genreRow()).not.toBeNull();
+});
+
+it("a chosen week board with no cards says so once and continues with the hot board", async () => {
+  mocks.fetchBoard.mockImplementation(async (q: { sort: string }) => page(q.sort === "hot" ? [card] : []));
+  await mount("/games?sort=week");
+  await vi.waitFor(() => expect(el!.querySelector('[data-board-segment="hot"] [data-board-list]')).not.toBeNull());
+  expect(mocks.fetchBoard.mock.calls.slice(0, 2).map((c) => c[0].sort)).toEqual(["week", "hot"]);
+  expect(el!.querySelector("[data-board-end]")?.textContent).toBe(i18n.global.t("home.weekNone"));
 });
 
 it("a filtered daily board falls through to the hot board, as the home board does", async () => {
@@ -68,9 +77,9 @@ it("with no game cards at all the sorts and genre row stay, and the empty state 
   expect(genreRow()).not.toBeNull();
   sorts().find((b) => b.textContent?.trim() === i18n.global.t("board.sort.week"))!.click();
   await vi.waitFor(() => expect(router.currentRoute.value.query.sort).toBe("week"));
-  await vi.waitFor(() => expect(el!.querySelector("[data-games-board-empty]")?.textContent).toContain(i18n.global.t("home.weekEmpty")));
-  expect(el!.querySelector("[data-games-zone-empty]")).toBeNull();
+  await vi.waitFor(() => expect(el!.querySelector("[data-games-zone-empty]")).not.toBeNull());
   expect(sorts()).toHaveLength(5);
+  expect(genreRow()).not.toBeNull();
 });
 
 it("an empty filtered board keeps the sorts and offers to clear the filters", async () => {

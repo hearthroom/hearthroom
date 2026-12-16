@@ -53,6 +53,56 @@ describe("continuous board stream", () => {
     expect(stream.state.done).toBe(true);
   });
 
+  // 遊戲專區常見：日榜是空的。後面幾榜的第一頁要一起發，不能一段等一段（12/17 owner：一個一個出來挺慢）
+  it("asks for the remaining first pages together once a default segment comes back empty", async () => {
+    const pending = new Map<string, (p: CardPage) => void>();
+    const read = vi.fn((q: { sort?: string; offset?: number }) => new Promise<CardPage>(resolve => pending.set(`${q.sort}@${q.offset}`, resolve)));
+    const stream = createBoardStream(read);
+    stream.reset({ sort: "day", zone: "zh" }, true);
+    const loading = stream.next();
+    await vi.waitFor(() => expect(pending.has("day@0")).toBe(true));
+    pending.get("day@0")!(page([]));
+    await vi.waitFor(() => expect([...pending.keys()]).toEqual(["day@0", "week@0", "month@0", "hot@0"]));
+    pending.get("hot@0")!(page(["h"]));
+    pending.get("month@0")!(page([]));
+    pending.get("week@0")!(page([]));
+    await loading;
+    expect(read).toHaveBeenCalledTimes(4);
+    expect(stream.state.hot?.items.map(c => c.id)).toEqual(["h"]);
+    expect(stream.state.done).toBe(true);
+  });
+
+  it("does not ask ahead while the daily segment has cards", async () => {
+    const pending = new Map<string, (p: CardPage) => void>();
+    const read = vi.fn((q: { sort?: string; offset?: number }) => new Promise<CardPage>(resolve => pending.set(`${q.sort}@${q.offset}`, resolve)));
+    const stream = createBoardStream(read);
+    stream.reset({ sort: "day", zone: "zh" }, true);
+    void stream.next();
+    await vi.waitFor(() => expect(pending.has("day@0")).toBe(true));
+    pending.get("day@0")!(page(["a"]));
+    await vi.waitFor(() => expect(pending.has("week@0")).toBe(true));
+    await new Promise(r => setTimeout(r, 0));
+    expect([...pending.keys()]).toEqual(["day@0", "week@0"]);
+  });
+
+  it("drops a first page asked ahead for an older query", async () => {
+    let releaseWeek!: (p: CardPage) => void;
+    const read = vi.fn((q: { sort?: string; zone?: string }) => q.zone === "zh" && q.sort === "day" ? Promise.resolve(page([]))
+      : q.zone === "zh" && q.sort === "week" ? new Promise<CardPage>(r => { releaseWeek = r; })
+      : q.zone === "zh" ? new Promise<CardPage>(() => {})
+      : Promise.resolve(page([q.sort === "day" ? "fresh" : "x"])));
+    const stream = createBoardStream(read);
+    stream.reset({ sort: "day", zone: "zh" }, true);
+    void stream.next();
+    await vi.waitFor(() => expect(releaseWeek).toBeTypeOf("function"));
+    stream.reset({ sort: "day", zone: "en" }, true);
+    await stream.next();
+    releaseWeek(page(["stale"]));
+    await Promise.resolve();
+    expect(stream.state.first?.items.map(c => c.id)).toEqual(["fresh"]);
+    expect(stream.state.week?.items.map(c => c.id)).toEqual(["x"]);
+  });
+
   it("restores a default week cursor and continues monthly then hot without replaying completed segments", async () => {
     const read = vi.fn().mockResolvedValueOnce(page(["a"]))
       .mockResolvedValueOnce(page(["b"], 0, true, "week2"))
@@ -84,8 +134,8 @@ describe("continuous board stream", () => {
     expect(stream.state.done).toBe(true);
   });
 
-  it("keeps week and explicit hot pure, including an empty result", async () => {
-    for (const sort of ["week", "hot", "new"] as const) {
+  it("keeps a week with cards and explicit hot or new pure, including an empty hot or new", async () => {
+    for (const sort of ["hot", "new"] as const) {
       const read = vi.fn().mockResolvedValue(page([]));
       const stream = createBoardStream(read);
       stream.reset({ sort }); await stream.next();
@@ -93,6 +143,21 @@ describe("continuous board stream", () => {
       expect(stream.state.dayEnded).toBe(false);
       expect(stream.state.done).toBe(true);
     }
+    const read = vi.fn().mockResolvedValue(page(["w"]));
+    const stream = createBoardStream(read);
+    stream.reset({ sort: "week" }); await stream.next();
+    expect(read).toHaveBeenCalledTimes(1);
+    expect(stream.state.done).toBe(true);
+  });
+
+  // owner 12/17：手動選的週榜、月榜一張都沒有時不能空著，接最熱
+  it.each(["week", "month"] as const)("continues an empty chosen %s board with hot", async sort => {
+    const read = vi.fn().mockResolvedValueOnce(page([])).mockResolvedValueOnce(page(["h"]));
+    const stream = createBoardStream(read);
+    stream.reset({ sort }); await stream.next();
+    expect(read.mock.calls.map(([q]) => q.sort)).toEqual([sort, "hot"]);
+    expect(stream.state.hot?.items.map(c => c.id)).toEqual(["h"]);
+    expect(stream.state.done).toBe(true);
   });
 
   it("retains cards on append failure and retries the same cursor once, without parallel reads", async () => {

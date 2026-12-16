@@ -55,7 +55,7 @@ watch(() => feed.done && !feed.loading && !feed.error && [feed.first, feed.week,
 watch(() => feed.done, done => { boardEnded.value = done; }, { immediate: true });
 const page = computed(() => feed.first);
 const more = computed(() => [feed.week, feed.month, feed.hot].flatMap(part => part?.items ?? []));
-const continuations = computed(() => boardContinuations(feed, defaultFeed.value));
+const continuations = computed(() => boardContinuations(feed, defaultFeed.value, sort.value));
 const loading = computed(() => feed.loading);
 /**
  * 分頁列的順序（站方 2026-11-03，owner 同意照站方意思）：日榜、週榜、月榜、最熱、最新、關注、更新、推薦。
@@ -446,11 +446,14 @@ const siteNoticeSuppressesUpdates = inject(siteNoticeSuppressesUpdatesKey);
         :empty-title="$t(tags.length ? 'board.empty.search.title' : 'board.empty.title')"
         :empty-hint="$t(tags.length ? 'board.empty.search.hint' : 'board.empty.hint')"
       />
-      <section v-for="part in continuations" :key="part.sort" class="more" data-board-more :data-board-segment="part.sort">
-        <p class="subtle">{{ $t(part.endKey) }}</p>
-        <h2 class="more__title">{{ $t(`board.sort.${part.sort}`) }}</h2>
-        <CardGrid v-if="part.items.length" data-board-list :cards="part.items" discovery />
-      </section>
+      <template v-for="part in continuations" :key="part.sort">
+        <!-- 上一段的結尾說明：在分隔線上方，屬於上一段 -->
+        <p class="subtle more__lead" data-board-end :data-board-end-before="part.sort">{{ $t(part.endKey) }}</p>
+        <section class="more" data-board-more :data-board-segment="part.sort">
+          <h2 class="more__title">{{ $t(`board.sort.${part.sort}`) }}</h2>
+          <CardGrid data-board-list :cards="part.items" discovery />
+        </section>
+      </template>
       <div ref="sentinel" class="stream-tail" data-board-tail>
         <div v-if="feed.error" class="notice notice--error" role="alert">
           <p>{{ $t((page?.items.length || more.length) ? 'home.appendError' : 'home.firstError') }}</p>
@@ -528,7 +531,8 @@ const siteNoticeSuppressesUpdates = inject(siteNoticeSuppressesUpdatesKey);
   background: var(--surface); color: var(--text-2); font: inherit; font-size: 13px; cursor: pointer;
 }
 .rating-filter select:hover { border-color: var(--line-strong); color: var(--text); }
-.more { margin-top: var(--s-6); padding-top: var(--s-5); border-top: 1px solid var(--line); }
+.more__lead { margin: var(--s-6) 0 var(--s-3); }
+.more { padding-top: var(--s-5); border-top: 1px solid var(--line); }
 .more__title { margin: 0 0 var(--s-3); font-size: 15px; font-weight: 600; color: var(--text-2); }
 .stream-tail { min-height: 1px; margin-top: var(--s-5); }
 /* 觸控裝置上「重試」用 44 高，手指按得到 */

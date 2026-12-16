@@ -175,13 +175,23 @@ describe("default ranking continuation", () => {
     expect(el!.querySelector('[data-board-segment="month"]')).toBeNull();
   });
 
-  it("uses the completed previous segment's visible-card count for each boundary message", async () => {
+  // owner 12/17：空掉的週榜、月榜不畫；說明句在分隔線上方，屬於上一段
+  it("skips empty segments and closes the last board that had cards above the next divider", async () => {
     empty = new Set(["week", "month"]);
     await open();
-    const ending = (sort: string) => el!.querySelector(`[data-board-segment="${sort}"] > p`)?.textContent;
-    expect(ending("week")).toBe(i18n.global.t("home.dailyEnd"));
-    expect(ending("month")).toBe(i18n.global.t("home.weekEmpty"));
-    expect(ending("hot")).toBe(i18n.global.t("home.monthEmpty"));
+    expect([...el!.querySelectorAll<HTMLElement>("[data-board-segment]")].map(el => el.dataset.boardSegment)).toEqual(["hot"]);
+    const lead = el!.querySelector<HTMLElement>('[data-board-end-before="hot"]')!;
+    expect(lead.textContent).toBe(i18n.global.t("home.dailyEnd"));
+    expect(lead.nextElementSibling?.getAttribute("data-board-segment")).toBe("hot");
+    expect(lead.closest("[data-board-segment]")).toBeNull();
+  });
+
+  it("says once that the chosen board has no cards, then shows the first board that does", async () => {
+    empty = new Set(["day", "week"]);
+    await open();
+    expect([...el!.querySelectorAll<HTMLElement>("[data-board-segment]")].map(el => el.dataset.boardSegment)).toEqual(["month", "hot"]);
+    expect(el!.querySelector('[data-board-end-before="month"]')?.textContent).toBe(i18n.global.t("home.dailyNone"));
+    expect(el!.querySelector('[data-board-end-before="hot"]')?.textContent).toBe(i18n.global.t("home.monthEnd"));
   });
 
   it("counts week and month cards when exposing the list-end landing surface", async () => {
