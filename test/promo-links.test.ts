@@ -104,11 +104,13 @@ it('all configured targets are safe local landings with attribution', () => {
       : code === 'bh-74604-endfield-20261203' ? 'PD9GXFUC'
       : ['bh-78342-delta-20261203', 'bh-78342-delta-20261211'].includes(code) ? 'C3HWHRFQ'
       : code === 'bh-31066-honkai3-20261204' ? 'XSQ2BTYU'
+      : ['bh-5818-onepiece-20261216', 'blog-card-onepiece-20261216'].includes(code) ? 'ZYNNAJRA'
       : MALIANG_CODES.includes(code) ? '6M9ZV5FS' : '94A9H94Z';
     if (NOREF_CODES.includes(code)) expect(url.searchParams.has('ref')).toBe(false);
     else expect(url.searchParams.get('ref')).toBe(authorRef);
     const [source, medium] = code === 'vocus-dnd-actions-20261113' ? ['vocus', 'social']
       : code === 'cn-player-jinyong-20261127' ? ['player-share', 'social']
+      : code === 'blog-card-onepiece-20261216' ? ['blog', 'blog']
       : code.startsWith('vc-') ? ['vocus', 'blog']
       : code.startsWith('x-') ? ['x', 'social']
       : code.startsWith('dcard-') ? ['dcard', 'social']
@@ -169,6 +171,8 @@ it.each([
   ['bh-60603-evolution-20261208', '/cards/105407', 'RFPEFEJN', 'bahamut', 'forum'],
   ['bh-72822-firefly-20261210', '/cards/103396', 'R8P7JNNH', 'bahamut', 'forum'],
   ['bh-78342-delta-20261211', '/cards/101036', 'C3HWHRFQ', 'bahamut', 'forum'],
+  ['bh-5818-onepiece-20261216', '/cards/100545', 'ZYNNAJRA', 'bahamut', 'forum'],
+  ['blog-card-onepiece-20261216', '/cards/100545', 'ZYNNAJRA', 'blog', 'blog'],
 ])('serves the approved promotion short link %s for GET and HEAD', async (code, path, ref, source, medium) => {
   const expected = `${path}?ref=${ref}&utm_source=${source}&utm_medium=${medium}&utm_campaign=${code}`;
   for (const method of ['GET', 'HEAD']) {

@@ -70,7 +70,10 @@ it('does not persist unknown codes or attribute HEAD and bots as promotional cli
 });
 
 it('appends campaign at blob16 and separates campaigns on the same HTML page', async () => {
-  for (const campaign of ['bh-fate-fgo-20261105', 'bh-fate-tm-20261105']) {
+  for (const campaign of [
+    'bh-fate-fgo-20261105', 'bh-fate-tm-20261105',
+    'bh-5818-onepiece-20261216', 'blog-card-onepiece-20261216',
+  ]) {
     points = [];
     const response = await visit('/cards/promo-fixture?utm_campaign=' + campaign, { headers: { Referer: 'https://forum.gamer.com.tw/' } });
     expect(response.status).toBe(200);
