@@ -352,6 +352,25 @@ describe("D1 read optimization (Batch 2)", () => {
     expect(await listCardIds(env.DB, { ...opts, indexedCatalog: true })).toEqual(expected);
   });
 
+  it("stays within D1's bind limit when legacy and current recovery windows overlap", async () => {
+    const outage = RANK_OUTAGES[1];
+    const db = env.DB;
+    const opts = { zone: "zh", sort: "hot", limit: 200, offset: 0, skipCount: true,
+      tagGroups: Array.from({length: 60}, (_, i) => ["tag" + i]),
+      boardWindow: "day", since: outage.end + 3 * RANK_DURATION.day, dailyRankExtension: 21_600_000,
+      nov19OutageExposure: true, nov20OutageReexposure: true, nov20PartialReexposureElapsed: 10,
+      rankOutageExposure: [{ ...outage, startedAt: outage.end, maxAdjustment: 0 }] } satisfies ListOptions;
+    const expected = await listCardIds(db, opts);
+    expect(await listCardIds(db, { ...opts, indexedCatalog: true })).toEqual(expected);
+  });
+
+  it("returns an empty page when a hot search has only punctuation", async () => {
+    const opts = { zone: "zh", sort: "hot", q: "!!!", limit: 20, offset: 0 } as const;
+    const old = await listCardIds(env.DB, opts);
+    expect(old.rows).toEqual([]);
+    expect(await listCardIds(env.DB, { ...opts, indexedCatalog: true })).toEqual(old);
+  });
+
   it("can resume a filtered hot cursor across the catalog migration, even with planner statistics", async () => {
     const db = env.DB;
     // Restore the pre-migration plan in this isolated test DB, then replay its actual DDL.

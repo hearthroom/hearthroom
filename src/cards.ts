@@ -862,7 +862,7 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
     const board = opts.boardWindow;
     // Only public, card-local predicates can run without AUTHOR_JOIN. The
     // date-bounded paths below additionally require the window to be last.
-    const publicZone = indexed && columns === CARD_ID_COLUMN && opts.zone && !search &&
+    const publicZone = indexed && columns === CARD_ID_COLUMN && opts.zone && !opts.q &&
       !opts.provider && !opts.submittedOnly && !opts.gameOnly && !opts.gameTags?.length &&
       !opts.fandom && opts.authorMemberId === undefined && opts.favoritedBy === undefined &&
       opts.followedBy === undefined;
@@ -887,13 +887,22 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
       const legacyCandidates = legacy
         ? "UNION SELECT card_id FROM rank_publications WHERE published_at BETWEEN ? AND ?"
         : "";
-      // This branch has only the public scope, zone and window predicates.
+      // The window is last, after any public filters.
       // At or after since, the ordinary window already passes: compensation is positive.
       const window = extension >= 0
         ? [...where.slice(0, -1), `CASE WHEN c.registered_at>=? THEN 1 ELSE ${where.at(-1)} END`]
         : where;
       const windowBinds = extension >= 0 ? [...binds.slice(0, windowStart), opts.since, ...binds.slice(windowStart)] : binds;
-      return db.prepare(`WITH ${indexed ? EXCLUDED_AUTHOR_CTES + ", " : ""}rank_candidates(id) AS (
+      const rankBinds = [
+        DEFAULT_PROVIDER, opts.zone, registrationStart,
+        ...(separateRanges ? [DEFAULT_PROVIDER, opts.zone, earliest, latest] : []),
+        earliest, latest, DEFAULT_PROVIDER, board,
+        ...(legacy ? [NOV_20_OUTAGE_BOARD_SINCE, NOV_20_OUTAGE_START] : []),
+        ...windowBinds, opts.limit + 1, opts.offset,
+      ];
+      // D1 caps a statement at 100 bindings. Several simultaneous restoration
+      // windows plus 60 tags can exceed that only in the expanded range plan.
+      if (rankBinds.length <= 100) return db.prepare(`WITH ${indexed ? EXCLUDED_AUTHOR_CTES + ", " : ""}rank_candidates(id) AS (
         SELECT id FROM ${registeredSource} AND registered_at${startsAtOrdinary ? ">=" : ">"}?
         ${earlierRegistrations}
         UNION SELECT card_id FROM rank_publications WHERE published_at>? AND published_at<?
@@ -905,13 +914,7 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
       ${AUTHOR_JOIN}
       WHERE ${window.join(" AND ")}
       ORDER BY c.heat DESC, c.talk_num DESC, c.registered_at DESC, c.zone, c.id
-      LIMIT ? OFFSET ?`).bind(
-        DEFAULT_PROVIDER, opts.zone, registrationStart,
-        ...(separateRanges ? [DEFAULT_PROVIDER, opts.zone, earliest, latest] : []),
-        earliest, latest, DEFAULT_PROVIDER, board,
-        ...(legacy ? [NOV_20_OUTAGE_BOARD_SINCE, NOV_20_OUTAGE_START] : []),
-        ...windowBinds, opts.limit + 1, opts.offset,
-      ).all<T>();
+      LIMIT ? OFFSET ?`).bind(...rankBinds).all<T>();
     }
     if (columns === CARD_ID_COLUMN && !opts.anyStatus && opts.sort === "hot" && !search &&
         opts.zone && opts.since !== undefined && opts.boardWindow === "day" &&
@@ -919,7 +922,7 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
         Number.isSafeInteger(opts.since - opts.dailyRankExtension) &&
         !opts.nov19OutageExposure && !opts.nov20OutageReexposure && opts.nov20PartialReexposureElapsed === undefined &&
         !opts.rankOutageExposure?.length &&
-        (publicZone || where.length === publicClauseCount + 2)) {
+        binds.length + 6 <= 100 && (publicZone || where.length === publicClauseCount + 2)) {
       // The outage can extend a card by at most dailyRankExtension. A card
       // earlier than that lower bound must have moderation compensation.
       // The original predicates still decide eligibility, including cohort membership.
@@ -941,7 +944,7 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
     const zonedHeat = columns === CARD_ID_COLUMN && !opts.anyStatus && opts.sort === "hot" &&
       opts.zone && where.length === publicClauseCount + (singleTag ? 2 : 1) && !search;
     const recent = opts.sort === "new";
-    if ((zonedHeat || (publicZone && (opts.sort === "hot" || recent))) &&
+    if ((zonedHeat || (publicZone && (opts.sort === "hot" || recent))) && binds.length + 4 <= 100 &&
         opts.offset >= 0 && opts.limit >= 0 && Number.isSafeInteger(opts.offset + opts.limit + 1)) {
       // Share bound values across both branches, including up to 60 tag groups.
       // These generated predicates contain only anonymous parameters. The zone
