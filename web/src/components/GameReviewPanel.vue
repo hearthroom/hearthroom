@@ -77,7 +77,7 @@ function decide(action: "confirm" | "deny") {
     <template v-if="open">
       <div class="field game-review__reason">
         <label for="game-review-reason">{{ $t("games.review.reason") }}</label>
-        <textarea id="game-review-reason" v-model="reason" class="input" rows="3" maxlength="1200" :disabled="locked"
+        <textarea id="game-review-reason" v-model="reason" class="input" autocomplete="off" rows="3" maxlength="1200" :disabled="locked"
                   :aria-invalid="reasonMissing || undefined" :aria-describedby="reasonMissing ? 'game-review-reason-err' : undefined" />
         <p v-if="reasonMissing" id="game-review-reason-err" class="game-review__err">{{ $t("games.review.reason.err") }}</p>
       </div>
