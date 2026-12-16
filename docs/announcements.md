@@ -37,7 +37,11 @@ node scripts/announcements.mjs publish "$DRAFT_DIR/input.json" --local "$DIGEST"
 
 Inspect the HTML file in a browser. Set `DIGEST` to the digest printed by the preview command. Changing any publication field requires a new digest. For `popup: true` also append `--confirm-popup`. The popup shows the first three blocks. Place essential details first. When the next popup starts it supersedes the preceding popup across audiences. The old announcement remains in the bell.
 
-For an approved live publication, the operator selects `--remote` in place of `--local` and uses the deployment environment's `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN`. The script resolves the DB binding from wrangler.toml and issues a parameterized insert, then checks the stored schedule, content and exact recipient set. Keep the digest and readback with the private release record. If confirmation fails, inspect the existing slug and its schedule before retrying. Never reuse an existing slug to change a message.
+For an approved live publication, select `--remote` in place of `--local`. With `CLOUDFLARE_API_TOKEN` set, supply `CLOUDFLARE_ACCOUNT_ID` as well. A failed request never switches identities or retries automatically.
+
+Without an API token, the tool uses the existing Wrangler login for this project. Wrangler handles session refresh. Do not copy credentials or create a token. Set `CLOUDFLARE_ACCOUNT_ID` if Wrangler cannot determine a single account. The tool stops if there is no login, another Cloudflare credential conflicts, or account selection requires a prompt.
+
+The script resolves the DB binding from wrangler.toml and issues a parameterized insert, then checks the stored schedule, content and exact recipient set. Keep the digest and readback with the private release record. If confirmation fails, inspect the existing slug and its schedule before retrying. Never reuse an existing slug to change a message.
 
 ## Verify delivery
 

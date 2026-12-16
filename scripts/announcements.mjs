@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { announcementLocales } from "../shared/announcements.ts";
 
@@ -205,20 +206,61 @@ async function run([action, file, target, confirmation, popup, ...extra]) {
     }
     return;
   }
-  // Use D1's bound query endpoint. A file import can interrupt unrelated readers.
-  const database = unstable_readConfig({ config: configPath }).d1_databases.find(
-    (d) => d.binding === "DB",
-  )?.database_id;
-  const { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = process.env;
-  check(database && account && token, "Missing D1 deployment configuration");
-  const endpoint =
-    "https://api.cloudflare.com/client/v4/accounts/" +
-    encodeURIComponent(account) +
-    "/d1/database/" +
-    encodeURIComponent(database) +
-    "/query";
-  const status = await publish(async (sql, params) => {
-    const response = await fetch(endpoint, {
+  console.log(await publish(remoteQuery(unstable_readConfig({ config: configPath }))));
+}
+
+async function loadWranglerAuth() {
+  // workers-utils 0.36 bundles CommonJS dependencies in its ESM entry.
+  // Supply require only while importing the SDK in this standalone CLI.
+  const shim = !Object.hasOwn(globalThis, "require");
+  if (shim) globalThis.require = createRequire(import.meta.url);
+  try {
+    return [await import("@cloudflare/workers-auth"), await import("@cloudflare/workers-auth/wrangler")];
+  } finally {
+    if (shim) delete globalThis.require;
+  }
+}
+
+async function existingWranglerAuth(config) {
+  const [{ getAuthFromEnv }, { createWranglerAuth, createWranglerProfileStore }] = await loadWranglerAuth();
+  // Account discovery must use the same login as the D1 requests.
+  check(!getAuthFromEnv(), "Conflicting Cloudflare credentials");
+  const logger = { debug() {}, log() {}, info() {}, warn() {}, error() {} };
+  const noPrompt = () => {
+    throw new Error("Specify CLOUDFLARE_ACCOUNT_ID for non-interactive publishing");
+  };
+  const auth = createWranglerAuth({
+    logger,
+    userAgent: "hearthroom-announcements",
+    prompt: noPrompt,
+    select: noPrompt,
+    isNoDefaultValueProvidedError: () => false,
+  });
+  auth.setProfile(createWranglerProfileStore({ logger }).resolve({ cwd: dirname(config.configPath) }));
+  return auth;
+}
+
+// Use D1's bound query endpoint. A file import can interrupt unrelated readers.
+export function remoteQuery(config, { env = process.env, wranglerAuth = existingWranglerAuth, request = fetch } = {}) {
+  const database = config.d1_databases.find((d) => d.binding === "DB")?.database_id;
+  let { CLOUDFLARE_ACCOUNT_ID: account, CLOUDFLARE_API_TOKEN: token } = env;
+  return async (sql, params) => {
+    check(database, "Missing DB binding");
+    if (!token) {
+      const auth = await wranglerAuth(config);
+      const session = await auth.getOAuthTokenFromLocalState();
+      check(session, "Missing Wrangler login");
+      account = account || (await auth.getOrSelectAccountId(config));
+      token = session;
+    }
+    check(account, "Missing D1 deployment configuration");
+    const endpoint =
+      "https://api.cloudflare.com/client/v4/accounts/" +
+      encodeURIComponent(account) +
+      "/d1/database/" +
+      encodeURIComponent(database) +
+      "/query";
+    const response = await request(endpoint, {
       method: "POST",
       redirect: "error",
       signal: AbortSignal.timeout(30000),
@@ -229,8 +271,7 @@ async function run([action, file, target, confirmation, popup, ...extra]) {
     const data = await response.json();
     check(data.success && data.result?.length === 1, "D1 result unknown; verify before retrying");
     return data.result[0];
-  });
-  console.log(status);
+  };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
