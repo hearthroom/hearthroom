@@ -73,7 +73,9 @@ const id = computed(() => String(route.params.id || ""));
 const data = ref<ReviewDetail | null>(null);
 // 審核員不受測試分組限制（owner 12/14）：送審的遊戲卡有宣傳圖時，把遊戲文案載進來（放大檢視的按鈕與說明在那份裡）
 const promoReady = ref(false);
-watch([() => data.value?.detail.promoImages?.length ?? 0, locale], ([count, code]) => {
+/** 這張送審單的遊戲確認（見下方 loadGameReview）；這裡先宣告，文案載入要看它 */
+const gameRecord = ref<GameReviewRecord | null>(null);
+watch([() => (data.value?.detail.promoImages?.length ?? 0) + (gameRecord.value ? 1 : 0), locale], ([count, code]) => {
   if (!count) return;
   void loadGamesMessages(String(code)).then(() => { promoReady.value = true; }, () => {});
 }, { immediate: true });
@@ -251,7 +253,6 @@ const claimedByMe = computed(() => !!data.value?.submission.claimedByMe);
  * 領了單的審核員在這裡確認或不確認。跟卡片裁決互不影響、不合併送出；卡片定案後這一塊就收起來，
  * 沒確認完的等該版公開後從「待確認遊戲」接手。站台只在自己已領取時才給試玩步驟。
  */
-const gameRecord = ref<GameReviewRecord | null>(null);
 const gameBusy = ref(false);
 const gameStale = ref(false);
 const gameError = ref("");
@@ -270,6 +271,8 @@ async function loadGameReview() {
     if (seq === gameSeq) gameRecord.value = null;
   }
 }
+// 換下一張單：上一張的遊戲確認結果、錯誤與舊版提示都不能留在新卡上
+watch(id, () => { gameSeq++; gameRecord.value = null; gameDone.value = ""; gameError.value = ""; gameStale.value = false; });
 async function decideGame(input: { action: "confirm" | "deny"; reason: string }) {
   const current = gameRecord.value, cardId = data.value?.card.id;
   if (!current || !cardId || gameBusy.value) return;
@@ -1509,7 +1512,7 @@ onMounted(() => { void load(); });
           <button type="button" class="btn btn--sm ai-first__flag-btn" :class="{ 'ai-first__flag-btn--on': aiInaccurate }" :aria-pressed="aiInaccurate" :disabled="busy || stampedByMe" data-ai-inaccurate @click="aiInaccurate = !aiInaccurate">{{ $t("reviewAi.first.inaccurate") }}</button>
         </div>
       </section>
-      <GameReviewPanel v-if="gameRecord && claimedByMe && !decided" :record="gameRecord" :primary="false" :busy="gameBusy"
+      <GameReviewPanel v-if="gameRecord && promoReady && claimedByMe && !decided" :record="gameRecord" :primary="false" :busy="gameBusy"
         :stale="gameStale" :failed="gameError" :done="gameDone" @decide="decideGame" @reload="loadGameReview" />
       <ReviewCardInfo v-model:section="section" :has-changes="hasChanges" :is-opening-page="isOpeningPage"
         :info="{ ...data.detail, rating: data.submission.rating, ratingAnswers: data.submission.ratingAnswers, ratingDescriptors: data.submission.ratingDescriptors }"

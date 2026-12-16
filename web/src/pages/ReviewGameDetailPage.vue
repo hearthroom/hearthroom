@@ -8,6 +8,7 @@ import { pageTitle } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 import { gameReviewError } from "@/lib/game-review";
+import { useGamesMessages } from "@/lib/games-messages";
 import GameMedia from "@/components/GameMedia.vue";
 import GameReviewPanel from "@/components/GameReviewPanel.vue";
 import ActionToast from "@/components/ActionToast.vue";
@@ -21,6 +22,7 @@ const { t, locale } = useI18n();
 const { lp } = useLocalePath();
 const route = useRoute();
 const session = useSession();
+const gamesReady = useGamesMessages();
 const cardId = computed(() => String(route.params.cardId ?? ""));
 
 const card = ref<CommunityCard | null>(null);
@@ -81,11 +83,11 @@ async function decide(input: { action: "confirm" | "deny"; reason: string }) {
 
 onMounted(load);
 watch(cardId, () => { record.value = null; void load(); });
-watch([card, locale], () => { document.title = pageTitle(card.value ? `${t("games.review.title")} · ${card.value.name}` : t("games.review.title")); }, { immediate: true });
+watch([card, locale, gamesReady], () => { if (gamesReady.value) document.title = pageTitle(card.value ? `${t("games.review.title")} · ${card.value.name}` : t("games.review.title")); }, { immediate: true });
 </script>
 
 <template>
-  <section class="review-game">
+  <section v-if="gamesReady" class="review-game">
     <RouterLink class="link review-game__back" :to="lp('/review/games')">{{ $t("games.review.queue") }}</RouterLink>
 
     <div v-if="loading" class="ghost review-game__ghost" aria-hidden="true" />
