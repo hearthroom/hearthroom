@@ -8,6 +8,7 @@ import ReadmeView from "@/components/ReadmeView.vue";
 import ComponentReportDialog from "@/components/ComponentReportDialog.vue";
 import { ApiError } from "@/lib/api";
 import { adultTagsVisible } from "@/lib/adult-consent";
+import { cliSiteUrl } from "@/lib/agent-setup";
 import { renderReadme } from "@/lib/card-readme";
 import {
   ADD_SOURCE_ERRORS, COMPONENTS_PATH, GAMES_PATH, addSource, componentPath, fetchComponent, fetchOtherComponent, formatBytes,
@@ -27,7 +28,7 @@ import { RATING_NAMES, type Rating } from "../../../shared/content-rating";
  * 版面：窄螢幕依序是頁首、加進卡片、截圖與內容、資訊表；寬螢幕（≥861）右欄黏著「加進卡片」與資訊表。
  * 社群源與其他源的組件才有檢舉（官方源由團隊審核）。
  */
-const CLI_SITE = "https://cli.hearthroom.club/";
+const CLI_SITE = cliSiteUrl();
 const route = useRoute();
 const { t } = useI18n();
 const { locale, lp } = useLocalePath();

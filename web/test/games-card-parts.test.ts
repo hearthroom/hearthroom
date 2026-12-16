@@ -21,6 +21,7 @@ import { i18n, applyLocale, loadGamesMessages } from "../src/lib/i18n";
 import { loadGameTags } from "../src/lib/game-tags";
 import { fitTagRow } from "../src/lib/tag-row-fit";
 import { guideDocUrl, safeContact, sourceReadError } from "../src/lib/games";
+import { cliSiteUrl } from "../src/lib/agent-setup";
 import { useSession } from "../src/lib/session";
 import { renderReadme } from "../src/lib/card-readme";
 
@@ -265,10 +266,15 @@ describe("guide links", () => {
     expect(guideDocUrl("games", "zh-Hant")).toBeNull();
   });
   it("point to the docs site per language, English without a prefix, with section anchors", () => {
-    expect(guideDocUrl("games", "zh-Hant", undefined, true)).toBe("https://cli.hearthroom.club/zh-Hant/guides/games/");
-    expect(guideDocUrl("games", "en", undefined, true)).toBe("https://cli.hearthroom.club/guides/games/");
-    expect(guideDocUrl("sources", "ja", "create", true)).toBe("https://cli.hearthroom.club/ja/guides/sources/#create");
-    expect(guideDocUrl("sources", "ko", "submit", true)).toBe("https://cli.hearthroom.club/ko/guides/sources/#submit");
+    expect(guideDocUrl("games", "zh-Hant", undefined, true, "hearthroom.club")).toBe("https://cli.hearthroom.club/zh-Hant/guides/games/");
+    expect(guideDocUrl("games", "en", undefined, true, "hearthroom.club")).toBe("https://cli.hearthroom.club/guides/games/");
+    expect(guideDocUrl("sources", "ja", "create", true, "hearthroom.club")).toBe("https://cli.hearthroom.club/ja/guides/sources/#create");
+    expect(guideDocUrl("sources", "ko", "submit", true, "hearthroom.club")).toBe("https://cli.hearthroom.club/ko/guides/sources/#submit");
+  });
+  it("stay on the domain the visitor is using", () => {
+    expect(guideDocUrl("games", "zh-Hant", undefined, true, "sukisuki.ai")).toBe("https://cli.sukisuki.ai/zh-Hant/guides/games/");
+    expect(guideDocUrl("games", "en", undefined, true, "www.sukisuki.pro")).toBe("https://cli.sukisuki.pro/guides/games/");
+    expect(guideDocUrl("sources", "ja", "create", true, "sukisuki.chat")).toBe("https://cli.sukisuki.chat/ja/guides/sources/#create");
   });
 });
 
@@ -332,6 +338,8 @@ describe("component page: how to add it to a card", () => {
     const panel = () => el.querySelector('.cp-get [role="tabpanel"]')?.textContent ?? "";
     expect(tabs().map((b) => b.getAttribute("aria-selected"))).toEqual(["true", "false"]);
     expect(panel()).toContain("hearthroom");
+    // 「還沒有 CLI？安裝」跟著訪客正在用的網域（這裡是測試環境的主網域）
+    expect(el.querySelector<HTMLAnchorElement>('.cp-get .hint a')?.href).toBe(cliSiteUrl());
     tabs()[1]!.click(); await flush();
     expect(tabs().map((b) => b.getAttribute("aria-selected"))).toEqual(["false", "true"]);
     expect(panel()).toContain(enginePhaser.id);
