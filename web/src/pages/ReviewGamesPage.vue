@@ -8,6 +8,7 @@ import { relativeTime } from "@/lib/format";
 import { pageTitle, zoneLabel } from "@/lib/i18n";
 import { useGameTags } from "@/lib/game-tags";
 import { useReviewer } from "@/lib/review";
+import { useGamesMessages } from "@/lib/games-messages";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 import { gameTagIndex, gameTagName } from "../../../shared/game-tags";
@@ -29,6 +30,7 @@ const session = useSession();
 const reviewerStore = useReviewer();
 const router = useRouter();
 const catalog = useGameTags();
+const gamesReady = useGamesMessages();
 
 const items = ref<GameReviewQueueItem[]>([]);
 const loading = ref(true);
@@ -73,7 +75,7 @@ async function load() {
 /** 卡片還在審核中：領原送審單，領成功才進詳情（與一般審核列同一條） */
 async function claim(item: GameReviewQueueItem) {
   if (!stageAvailable || busy.value || !item.reviewId) return;
-  busy.value = item.cardId;
+  busy.value = item.versionId;
   rowError.value = null;
   try {
     const token = await session.accessToken();
@@ -84,7 +86,7 @@ async function claim(item: GameReviewQueueItem) {
     await router.push(lp(`/review/${item.reviewId}`));
   } catch (err) {
     const taken = err instanceof ApiError && err.status === 409;
-    rowError.value = { id: item.cardId, text: taken ? t("review.claim.taken")
+    rowError.value = { id: item.versionId, text: taken ? t("review.claim.taken")
       : err instanceof ApiError && err.code === "age_verification_required" ? t("error.ageVerificationRequired")
       : err instanceof Error && err.message === t("auth.expired") ? err.message : t("review.claim.failed") };
     if (taken) { item.claim = "other"; void load(); }
@@ -93,12 +95,13 @@ async function claim(item: GameReviewQueueItem) {
   }
 }
 
-onMounted(() => { document.title = pageTitle(t("games.review.queue")); void load(); });
+onMounted(() => void load());
+watch([gamesReady, locale], () => { if (gamesReady.value) document.title = pageTitle(t("games.review.queue")); }, { immediate: true });
 watch(locale, () => void load());
 </script>
 
 <template>
-  <section class="review-games">
+  <section v-if="gamesReady" class="review-games">
     <header class="head">
       <ReviewListTabs active="games" :counts="tabCounts" />
       <button class="btn btn--sm" :disabled="loading" @click="load">{{ $t("review.refresh") }}</button>
@@ -128,14 +131,14 @@ watch(locale, () => void load());
             <span v-if="genres(item).more" class="chip">+{{ genres(item).more }}</span>
           </p>
           <p class="row__meta">{{ zoneLabel(item.zone) }} · {{ relativeTime(item.createdAt) }}</p>
-          <p v-if="rowError?.id === item.cardId" class="notice notice--error row__error" role="alert">{{ rowError.text }}</p>
+          <p v-if="rowError?.id === item.versionId" class="notice notice--error row__error" role="alert">{{ rowError.text }}</p>
         </div>
         <div class="row__acts">
           <template v-if="item.cardState === 'inReview'">
             <RouterLink v-if="item.claim === 'mine' && stageAvailable && item.reviewId" class="btn btn--primary row__main" :to="lp(`/review/${item.reviewId}`)">{{ $t("review.action.continue") }}</RouterLink>
             <button v-else-if="item.claim === 'other'" class="btn row__main" disabled>{{ $t("review.claim.other") }}</button>
-            <button v-else-if="stageAvailable" class="btn btn--primary row__main" :disabled="!!busy || !item.reviewId" :aria-busy="busy === item.cardId || undefined" @click="claim(item)">
-              {{ busy === item.cardId ? $t("review.action.claiming") : $t("review.action.claim") }}
+            <button v-else-if="stageAvailable" class="btn btn--primary row__main" :disabled="!!busy || !item.reviewId" :aria-busy="busy === item.versionId || undefined" @click="claim(item)">
+              {{ busy === item.versionId ? $t("review.action.claiming") : $t("review.action.claim") }}
             </button>
           </template>
           <RouterLink v-else-if="item.cardState === 'public'" class="btn row__main" :to="lp(`/review/games/${item.cardId}`)">{{ $t("review.action.open") }}</RouterLink>
