@@ -235,7 +235,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
 
     <div v-else-if="failure" class="notice notice--error cpage-notice" role="alert">
       <p class="cpage-notice__title">{{ $t(platform ? failure.key : "games.src.err.title") }}</p>
-      <p class="cpage-notice__body">{{ $t(platform ? "games.comp.error.body" : failure.key) }}</p>
+      <p v-if="!platform" class="cpage-notice__body">{{ $t(failure.key) }}</p>
       <button v-if="failure.retry" type="button" class="btn btn--sm" @click="load()">{{ $t("home.retry") }}</button>
     </div>
 

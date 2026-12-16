@@ -418,3 +418,21 @@ describe("component page: README of an official component", () => {
     expect(el!.textContent).not.toContain(gZhHant["games.src.readme.title"]);
   });
 });
+
+describe("component catalogue: load failure", () => {
+  it("says what failed and offers a retry, without a second line repeating the button", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "internal" }), { status: 500, headers: { "content-type": "application/json" } })));
+    const ComponentsPage = (await import("../src/pages/ComponentsPage.vue")).default;
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/games/components", component: ComponentsPage }, { path: "/:p(.*)*", component: { template: "<div />" } }] });
+    el = document.createElement("div"); document.body.append(el);
+    pinia = createPinia(); setActivePinia(pinia);
+    useSession(pinia).ready = true as never;
+    await router.push("/games/components");
+    app = createApp({ render: () => h(defineComponent({ setup: () => () => h(ComponentsPage) })) }).use(pinia).use(router).use(i18n);
+    app.mount(el); await flush(); await flush(); await flush();
+    const alert = el.querySelector('[role="alert"]');
+    expect(alert?.textContent).toContain(gZhHant["games.comp.error.title"]);
+    expect([...alert!.querySelectorAll("button")].map((b) => b.textContent?.trim())).toEqual([zhHant["home.retry"]]);
+    expect(alert!.querySelectorAll("p").length).toBe(1);
+  });
+});
