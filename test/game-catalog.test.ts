@@ -55,6 +55,7 @@ it("indexes approved community versions through the service, rejects legacy revi
   let rating = "G";
   let release = "1.0.0";
   let failReadme = false;
+  let missingJapanese = false;
   const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
     const url = new URL(String(input));
     if (url.host === "api.github.com") {
@@ -76,6 +77,7 @@ it("indexes approved community versions through the service, rejects legacy revi
       license, dir: "components/demo",
     }] });
     if (url.pathname.includes("/components/demo/README")) {
+      if (missingJapanese && url.pathname.endsWith("/README.ja.md")) return new Response(null, { status: 404 });
       if (failReadme) return new Response(null, { status: 503 });
       if (url.pathname.endsWith("/README.md")) return new Response("Guide for " + release);
       if (url.pathname.endsWith("/README.ja.md")) return new Response("遊び方");
@@ -220,7 +222,11 @@ it("indexes approved community versions through the service, rejects legacy revi
   rating = "G";
   main = tag;
   expect((await api("/internal/components/index-source/official", { source: officialSrc, commit: main }, undefined, "official")).status).toBe(200);
-  const official = { ...payload, source: officialSrc, version: release, commit: tag };
+  const official = { ...payload, source: officialSrc, version: release, commit: tag, expectedReadmes: ["default", "ja"] };
+  missingJapanese = true;
+  expect((await api("/internal/components/index-official", official, undefined, "official")).status).toBe(503);
+  expect((await api("/v1/components/official/demo?lang=ja")).status).toBe(404);
+  missingJapanese = false;
   for (const status of [201, 200]) {
     expect(await api("/internal/components/index-official", official, undefined, "official")).toMatchObject({
       status, data: { id: "official/demo", version: release, status: "approved", commit: tag, readmeLanguages: ["default", "ja"] },

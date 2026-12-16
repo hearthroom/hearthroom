@@ -106,7 +106,7 @@ function imageType(bytes: Uint8Array): string | undefined {
   return undefined;
 }
 
-export type IndexInput = { source: string; component: string; version: string; commit: string };
+export type IndexInput = { source: string; component: string; version: string; commit: string; expectedReadmes?: string[] };
 type IndexedVersion = { reviewId: string; id: string; version: string; status: string; generation: string };
 type PlatformSource = "official" | "community";
 
@@ -253,6 +253,11 @@ export async function indexComponent(env: Env, input: IndexInput, kind: Platform
       await raw(`${path}/${guide}`, 128 * 1024);
     }
     const versionReadmes = await componentReadmes(env, kind, path, raw);
+    // A newly pushed tag can be visible before all raw files are served.
+    // Do not make a transient missing guide permanent on an immutable release.
+    if (kind === "official" && input.expectedReadmes?.some(lang => !versionReadmes.some(file => file.lang === lang))) {
+      throw unreachable();
+    }
     const media: { key: string; type: string }[] = [];
     for (const location of [manifest.cover, ...manifest.screenshots ?? []]) {
       const encoded = encodeGitPath(location.split("/"));

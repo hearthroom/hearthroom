@@ -4,6 +4,7 @@ import { auditStmtIfChanged } from "./audit";
 import { CARD_NUMBER, cardsByIds, listed, toDiscoveryCard } from "./cards";
 import { decideGameReview, publicGameReviewVersions, queueGameReviews, readGameReviews, readOwnGameReview } from "./game-cards";
 import { indexComponent, indexPlatformSource, isPlatformCatalogSource, type IndexInput } from "./game-component-index";
+import { README_LANGUAGES } from "./game-source-github";
 import { githubCommit, githubSource } from "./game-github";
 import { applyQAIdentity, assertHostingServiceKey, assertServiceKey, providerOf, requestIdentity, requireReviewer, viewerAllowsNsfw } from "./members";
 import { DEFAULT_PROVIDER } from "./providers";
@@ -184,7 +185,10 @@ function indexInput(input: Record<string, unknown> | null): IndexInput {
   if (!input || typeof input.source !== "string" || input.source.length > 151 ||
       typeof input.component !== "string" || typeof input.version !== "string" || input.version.length > 256 ||
       typeof input.commit !== "string") throw new HttpError(400, "invalid_arguments");
-  return { source: input.source, component: input.component, version: input.version, commit: input.commit };
+  const { expectedReadmes } = input;
+  if (expectedReadmes !== undefined && (!Array.isArray(expectedReadmes) || expectedReadmes.length > README_LANGUAGES.length ||
+      expectedReadmes.some(lang => !README_LANGUAGES.includes(lang)))) throw new HttpError(400, "invalid_arguments");
+  return { source: input.source, component: input.component, version: input.version, commit: input.commit, expectedReadmes };
 }
 
 gameRoutes.get("/v1/components/:source/:name", async c => {
