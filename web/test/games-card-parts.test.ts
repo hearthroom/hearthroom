@@ -380,3 +380,41 @@ describe("component page: switching language keeps the chosen version", () => {
   });
 });
 
+
+describe("component page: README of an official component", () => {
+  async function open(body: Record<string, unknown>) {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...enginePhaser, ...body }), { status: 200, headers: { "content-type": "application/json" } })));
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/games/components/:source(official|community)/:name", component: ComponentPage }, { path: "/:p(.*)*", component: { template: "<div />" } }] });
+    el = document.createElement("div"); document.body.append(el);
+    pinia = createPinia(); setActivePinia(pinia);
+    useSession(pinia).ready = true as never;
+    await router.push("/games/components/official/engine-phaser");
+    app = createApp({ render: () => h(defineComponent({ setup: () => () => h(ComponentPage) })) }).use(pinia).use(router).use(i18n);
+    app.mount(el); await flush(); await flush();
+    return el.querySelector(".cp-readme");
+  }
+  const base = { owner: "hearthroom", repo: "components", commit: "a".repeat(40), dir: "engine-phaser" };
+
+  it("shows the README in the visitor's language, images included, without a fallback note", async () => {
+    const box = await open({ readme: "# 用法\n\n![圖](shot.png)", readmeLang: "zh-Hant", readmeBase: base });
+    expect(box?.textContent).toContain("用法");
+    expect(box?.querySelector("img")?.getAttribute("src")).toContain(`${base.commit}/engine-phaser/shot.png`);
+    expect(box?.getAttribute("lang")).toBe("zh-Hant");
+    expect(el!.querySelector(".cp-readme-note")).toBeNull();
+    // 遊戲接口只認五語代碼；送 zh 會被當成不認得的語言而退回英文
+    const url = new URL(String(vi.mocked(fetch).mock.calls.find(([u]) => String(u).includes("/components/official/"))?.[0]), "http://x");
+    expect(url.searchParams.get("lang")).toBe("zh-Hant");
+  });
+
+  it("says the visitor's language is missing when only the default README exists", async () => {
+    const box = await open({ readme: "# Usage", readmeLang: "default", readmeBase: base });
+    expect(box?.textContent).toContain("Usage");
+    expect(box?.getAttribute("lang")).toBe("en");
+    expect(el!.querySelector(".cp-readme-note")?.textContent).toBe(i18n.global.t("games.cp.readme.fallback", { language: "繁體中文" }));
+  });
+
+  it("shows no README section when the component has none", async () => {
+    expect(await open({ readme: null, readmeLang: null })).toBeNull();
+    expect(el!.textContent).not.toContain(gZhHant["games.src.readme.title"]);
+  });
+});

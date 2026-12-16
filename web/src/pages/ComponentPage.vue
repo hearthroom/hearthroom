@@ -14,7 +14,6 @@ import {
   ADD_SOURCE_ERRORS, COMPONENTS_PATH, GAMES_PATH, addSource, componentPath, fetchComponent, fetchOtherComponent, formatBytes,
   installCommand, platformSourceOf, sourceCommand, sourcePagePath, sourceReadError, type ComponentDetail, type PlatformSource,
 } from "@/lib/games";
-import { contentLang } from "@/lib/i18n";
 import { loginPath } from "@/lib/login-return";
 import { useLocalePath } from "@/lib/use-locale";
 import { useSession } from "@/lib/session";
@@ -41,7 +40,8 @@ const platform = computed<PlatformSource | null>(() => {
 const owner = computed(() => String(route.params.owner ?? ""));
 const repo = computed(() => String(route.params.repo ?? ""));
 const name = computed(() => String(route.params.name ?? ""));
-const lang = computed(() => contentLang(locale.value));
+// 組件與源的接口只認五語代碼（zh-Hant、zh-Hans…），收到 zh 會當成不認得的語言退回英文，所以送介面語言而不是卡片用的 contentLang
+const lang = computed(() => locale.value);
 
 const detail = ref<ComponentDetail | null>(null);
 const loading = ref(true);
@@ -123,11 +123,25 @@ const commands = computed(() => m.value?.provides?.commands ?? []);
 const events = computed(() => m.value?.provides?.events ?? []);
 const versions = computed(() => c.value?.versions.length ? c.value.versions.map((v) => v.version) : c.value ? [c.value.version] : []);
 const demoTo = computed(() => c.value?.demoCard ? lp(`/cards/${c.value.demoCard}`) : "");
-const otherReadme = computed(() => {
+/** 其他源的圖片平台不審：看的人沒開成人內容時只留文字。官方源與社群源照常顯示 */
+const readmeHtml = computed(() => {
   const src = c.value?.readme?.trim();
   if (!src) return "";
   const html = renderReadme(src, c.value?.readmeBase);
-  return adultTagsVisible(session) ? html : html.replace(/<img\b[^>]*>/gi, "");
+  return platform.value || adultTagsVisible(session) ? html : html.replace(/<img\b[^>]*>/gi, "");
+});
+/** 訪客的語言沒有 README、退回 README.md 時，在上方標一句；英文訪客不標（README.md 多半就是英文） */
+const readmeNote = computed(() => {
+  if (c.value?.readmeLang !== "default" || lang.value === "en") return "";
+  let language: string | undefined;
+  try { language = new Intl.DisplayNames([lang.value], { type: "language" }).of(lang.value); } catch { language = undefined; }
+  return language ? t("games.cp.readme.fallback", { language }) : t("games.cp.readme.fallbackPlain");
+});
+/** 讓瀏覽器挑對漢字字形；README.md 不知道是什麼語言，只有官方源確定是英文 */
+const readmeLangAttr = computed(() => {
+  const l = c.value?.readmeLang;
+  if (l && l !== "default") return l;
+  return l === "default" && platform.value === "official" ? "en" : undefined;
 });
 
 // ---- 加進卡片 ----
@@ -286,9 +300,10 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
             </div>
           </section>
 
-          <section v-if="otherReadme" class="sec">
+          <section v-if="readmeHtml" class="sec">
             <h2>{{ $t("games.src.readme.title") }}</h2>
-            <div class="cp-readme"><ReadmeView :html="otherReadme" /></div>
+            <p v-if="readmeNote" class="cp-readme-note">{{ readmeNote }}</p>
+            <div class="cp-readme" :lang="readmeLangAttr"><ReadmeView :html="readmeHtml" /></div>
           </section>
 
           <section v-if="commands.length || events.length" class="sec">
@@ -449,6 +464,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
 .sec h2 { margin: 0 0 var(--s-3); font-size: 16px; font-weight: 600; }
 .secnote { margin: calc(-1 * var(--s-2)) 0 var(--s-3); font-size: 12px; color: var(--text-3); }
 .cp-note { margin: 0 0 var(--s-3); font-size: 13px; line-height: 1.6; }
+.cp-readme-note { margin: 0 0 var(--s-2); font-size: 13px; line-height: 1.6; color: var(--text-2); }
 .cp-readme { padding: var(--s-4); border-radius: var(--r-lg); background: var(--surface-2); }
 .cp-readme :deep(.readme) { font-size: 14px; }
 

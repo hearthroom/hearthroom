@@ -13,7 +13,6 @@ import {
   ADD_SOURCE_ERRORS, COMPONENTS_PATH, GAMES_PATH, addSource, fetchComponents, fetchMySources, fetchOtherSource, fetchPlatformSource,
   removeSource, safeContact, sourceCommand, sourcePagePath, sourceReadError, type ComponentItem, type PlatformSource,
 } from "@/lib/games";
-import { contentLang } from "@/lib/i18n";
 import { loginPath } from "@/lib/login-return";
 import { useLocalePath } from "@/lib/use-locale";
 import { useSession } from "@/lib/session";
@@ -37,7 +36,8 @@ const platform = computed<PlatformSource | null>(() => {
 });
 const owner = computed(() => String(route.params.owner ?? ""));
 const repo = computed(() => String(route.params.repo ?? ""));
-const lang = computed(() => contentLang(locale.value));
+// 組件與源的接口只認五語代碼（zh-Hant、zh-Hans…），收到 zh 會當成不認得的語言退回英文，所以送介面語言而不是卡片用的 contentLang
+const lang = computed(() => locale.value);
 
 type Head = { title: string; repo: string; contact?: string; readme: string | null; submitUrl?: string; base?: ReadmeBase };
 const head = ref<Head | null>(null);

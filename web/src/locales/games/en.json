@@ -179,6 +179,8 @@
   "games.cp.preview.hint": "Add this source to use its components in your cards.",
   "games.genre.popular": "Popular genres",
   "games.src.readme.title": "README",
+  "games.cp.readme.fallback": "This README isn't available in {language}. Showing the default version.",
+  "games.cp.readme.fallbackPlain": "This README isn't available in your language. Showing the default version.",
   "games.src.readme.more": "Show more",
   "games.src.readme.less": "Show less",
   "games.src.share.link": "Copy link",

@@ -64,9 +64,11 @@ export interface ComponentDetail extends ComponentItem {
   usingCards: CommunityCard[];
   /** 倉庫位置 github:owner/repo */
   repo: string;
-  /** 其他源：README（Markdown，已依語言取檔）；平台源沒有 */
+  /** README（Markdown，Worker 已依語言取檔；沒有時 null） */
   readme?: string | null;
-  /** 其他源組件 README 的倉庫、commit、資料夾：相對連結與圖用 */
+  /** 實際給的是哪一份：五語之一，或 default（README.md）；沒有 README 時 null */
+  readmeLang?: string | null;
+  /** README 的倉庫、commit、資料夾：相對連結與圖用 */
   readmeBase?: ReadmeBase;
   /** 其他源：本人有沒有加入這個源；false＝預覽，沒有安裝指令 */
   added?: boolean;
@@ -118,12 +120,13 @@ export async function fetchComponent(id: string, opts: { version?: string; lang?
   const headers = await viewer(params);
   const [source, name] = id.split("/");
   const res = await fetch(`${COMMUNITY_API}/components/${encodeURIComponent(source)}/${encodeURIComponent(name)}?${params}`, { headers });
-  const raw = await json<RawPlatformComponent & { manifest: ComponentManifest }>(res);
+  const raw = await json<RawPlatformComponent & { manifest: ComponentManifest; readme?: string | null; readmeLang?: string | null; readmeBase?: ReadmeBase }>(res);
   rememberCards(raw.usingCards ?? []);
   return {
     ...fromPlatform(raw),
     authors: raw.authors, screenshots: raw.screenshots ?? [], demoCard: raw.demoCard, manifest: raw.manifest,
     versions: raw.versions ?? [], usingCards: raw.usingCards ?? [], repo: raw.source,
+    readme: raw.readme ?? null, readmeLang: raw.readmeLang ?? null, readmeBase: raw.readmeBase,
   };
 }
 
@@ -213,11 +216,11 @@ export async function fetchOtherSourceComponents(source: OtherSource, query: { k
 
 export async function fetchOtherComponent(owner: string, repo: string, name: string, lang: string, token: string): Promise<ComponentDetail> {
   const res = await fetch(`${sourcePath(owner, repo)}/components/${encodeURIComponent(name)}?${new URLSearchParams({ lang })}`, { headers: { ...from(), ...authHeaders(token) }, cache: "no-store" });
-  const raw = await json<RawIndexEntry & { sourceName: string; commit: string; added: boolean; readme: string | null; manifest: ComponentManifest }>(res);
+  const raw = await json<RawIndexEntry & { sourceName: string; commit: string; added: boolean; readme: string | null; readmeLang?: string | null; manifest: ComponentManifest }>(res);
   return {
     ...fromIndex(raw, otherRef(owner, repo, raw.sourceName ?? raw.id.split("/")[0])),
     screenshots: [], manifest: raw.manifest, versions: [{ version: raw.version }], usingCards: [],
-    repo: `github:${owner}/${repo}`, readme: raw.readme, readmeBase: { owner, repo, commit: raw.commit, dir: raw.dir }, added: raw.added, authors: raw.manifest?.authors,
+    repo: `github:${owner}/${repo}`, readme: raw.readme, readmeLang: raw.readmeLang ?? null, readmeBase: { owner, repo, commit: raw.commit, dir: raw.dir }, added: raw.added, authors: raw.manifest?.authors,
   };
 }
 
