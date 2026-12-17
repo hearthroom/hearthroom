@@ -10,7 +10,7 @@ import { HttpError } from "../src/types";
 import type { Env } from "../src/types";
 import { upstream } from "../src/upstream";
 import { ADULT_CONSENT_VERSION } from "../shared/adult-consent";
-import { bearer, identities, mainSiteDown, makeMember, myRolesOnUpstream, recordD1, resetDb, restoreUpstream, role, rolesOnMainSite, testHandle, whoAmI } from "./helpers";
+import { bearer, identities, mainSiteDown, makeDiscoveryReader, makeMember, myRolesOnUpstream, recordD1, resetDb, restoreUpstream, role, rolesOnMainSite, testHandle, whoAmI } from "./helpers";
 
 /** 直接寫庫，才能精確控制註冊時間與趨勢窗口。 */
 async function seed(f: {
@@ -589,11 +589,8 @@ describe("discovery tag locks", () => {
   });
   beforeEach(async () => {
     identities({ first: 10001, second: 10002 });
-    for (const id of [10001, 10002]) {
-      const member = await makeMember(id);
-      await env.DB.prepare("UPDATE members SET country_region='TW', show_nsfw=1, age_verified_at=1, adult_consent_version=? WHERE id=?")
-        .bind(ADULT_CONSENT_VERSION, member).run();
-    }
+    await makeDiscoveryReader(10001);
+    await makeDiscoveryReader(10002);
     for (const [id, tags] of Object.entries({ hidden: ["萝莉"], gore: ["R18G"], intense: ["ハード"], both: ["r18g", "하드코어"] })) {
       await seed({ id, name: "Fixture " + id, tags: [...tags, "劇情"] });
     }
