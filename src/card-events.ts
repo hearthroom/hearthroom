@@ -285,7 +285,7 @@ type Entry = { member_id: string; state: "entered" | "withdrawn" | "removed" };
 
 // 以下片段的 e 是 card_event_entries 的別名。
 /** 作者已刪除（或正在刪除）的卡：不佔名額，也不出現在任何清單。 */
-const NOT_DELETED = (e: string) =>
+export const NOT_DELETED = (e: string) =>
   `NOT EXISTS (SELECT 1 FROM author_card_deletions d WHERE d.member_id = ${e}.member_id AND d.source_role_id = ${e}.source_role_id AND d.state <> 'rejected')`;
 const DECIDED = "EXISTS (SELECT 1 FROM work_review_decisions w WHERE w.submission_id = s.id)";
 /**

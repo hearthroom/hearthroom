@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { eventCards, eventSummaries, PAGE_SIZE, type EventSort } from "./card-event-list";
 import { assignGroups, enterEvent, getEvent, listEvents, myEntries, removeEntry, saveEvent, setEventState, withdrawEntry, type CardEvent, type EventInput } from "./card-events";
 import { requireMember } from "./members";
 import { operationOf } from "./moderation";
@@ -9,6 +10,7 @@ import { HttpError, type Env } from "./types";
 
 /**
  * 卡片賽事的路由。
+ * 公開（/v1/card-events）：賽事列表與名單。
  * 後台（/v1/review/card-events）：審核人可讀，寫入要真人且是本站應用管理員。
  * 作者（/v1/me/card-events）：看自己報的卡、報名或換卡、退出；只收預設供應商的卡。
  * 非 events 成員的 404 由 index.ts 的閘門統一處理；規則與驗證在 card-events.ts。
@@ -40,8 +42,39 @@ async function authorEvent(c: Ctx): Promise<{ memberId: string; event: CardEvent
 const mine = async (c: Ctx, event: CardEvent, memberId: string) =>
   c.json({ entries: await myEntries(c.env.DB, event.id, memberId, c.req.query("lang")), limit: event.perAuthor });
 
-export function cardEventRoutes(): Hono<{ Bindings: Env }> {
+/** 公開名單要的讀者資訊：榜單可見度版本與成人開關，跟公開榜用同一套讀法（index.ts 傳入）。 */
+export interface CardEventDeps { revision: (c: Ctx) => Promise<number>; allowNsfw: (c: Ctx) => Promise<boolean> }
+
+const SORTS = ["heat", "favorites", "talks", "rank"];
+const digits = (v: string | undefined): number | undefined => {
+  if (v === undefined) return undefined;
+  const n = Number(v);
+  if (!/^\d+$/.test(v) || !Number.isSafeInteger(n)) throw new HttpError(400, "event_query_invalid");
+  return n;
+};
+
+export function cardEventRoutes(deps: CardEventDeps): Hono<{ Bindings: Env }> {
   const app = new Hono<{ Bindings: Env }>();
+  app.use("/v1/card-events", async (c, next) => { await next(); c.header("Cache-Control", "private, no-store"); });
+  app.use("/v1/card-events/*", async (c, next) => { await next(); c.header("Cache-Control", "private, no-store"); });
+
+  // 公開讀取：含成人開關的個人化結果，不進共用快取。草稿跟不存在一樣 404。
+  app.get("/v1/card-events", async (c) => {
+    const [revision, allowNsfw] = await Promise.all([deps.revision(c), deps.allowNsfw(c)]);
+    return c.json(await eventSummaries(c.env, revision, c.req.query("lang") ?? "", allowNsfw, Date.now(), c.executionCtx));
+  });
+
+  app.get("/v1/card-events/:id/cards", async (c) => {
+    const sort = c.req.query("sort");
+    if (sort !== undefined && !SORTS.includes(sort)) throw new HttpError(400, "event_query_invalid");
+    const offset = digits(c.req.query("offset")) ?? 0, group = digits(c.req.query("group"));
+    const event = await getEvent(c.env.DB, c.req.param("id"));
+    if (!event || event.state === "draft") throw new HttpError(404, "not_found");
+    const [revision, allowNsfw] = await Promise.all([deps.revision(c), deps.allowNsfw(c)]);
+    return c.json(await eventCards(c.env, event, { sort: sort as EventSort | undefined, group, tag: c.req.query("tag") || undefined, offset, limit: PAGE_SIZE },
+      { revision, lang: c.req.query("lang") ?? "", allowNsfw }, c.executionCtx));
+  });
+
   app.use("/v1/review/card-events", async (c, next) => { await next(); c.header("Cache-Control", "private, no-store"); });
   app.use("/v1/review/card-events/*", async (c, next) => { await next(); c.header("Cache-Control", "private, no-store"); });
 

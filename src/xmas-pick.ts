@@ -83,7 +83,7 @@ export async function xmasPickPaymentMaintenance(env:Env,now:number):Promise<voi
 }
 
 type Standings={phase:'live'|'final';items:{rank:number;id:string;adult:boolean}[]};
-const PUBLIC_CARD=`${listed(true)} AND ${NOT_A_COPY('c')} AND c.provider='${DEFAULT_PROVIDER}'`;
+export const PUBLIC_CARD=`${listed(true)} AND ${NOT_A_COPY('c')} AND c.provider='${DEFAULT_PROVIDER}'`;
 /** Before settlement: current heat among this cohort (top 10 by the board's order). After: the awarded ranks. Both only cards on the board now. */
 async function standings(db:D1Database):Promise<Standings>{
  type Row={rank:number;id:string;adult:number};
