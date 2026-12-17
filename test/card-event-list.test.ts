@@ -100,6 +100,22 @@ it("settled ranks come from the Christmas awards", async () => {
   expect(ids(await get(`${XMAS}?sort=heat`))).toEqual(["100001", "100003", "100002"]);
 });
 
+it("choosing a tag never flips the default order between rank and heat", async () => {
+  await card(100001, START + 1, { heat: 50, tags: ["日常"] });
+  await card(100002, START + 2, { heat: 10, tags: ["校園"] });
+  await card(100003, START + 3, { heat: 30, tags: ["校園", "日常"] });
+  expect((await get(XMAS)).json.ranked).toBe(false);
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO event_pick_settlements(event,settled_at,receipt,snapshot) VALUES('xmas2026',1,'r','{}')"),
+    env.DB.prepare("INSERT INTO event_pick_awards(id,event,card_id,rank,member_id,account_no,amount,awarded_at) VALUES('a1','xmas2026',100002,1,NULL,1,1,1)"),
+  ]);
+  snapshotCache.namespace += "-b";
+  // ranked 說的是整屆（整組）有沒有名次，不看選了哪個標籤、怎麼排：前端靠它知道預設是哪一種排序
+  for (const q of ["", "?sort=heat", `?tag=${encodeURIComponent("日常")}`, `?tag=${encodeURIComponent("校園")}`]) expect((await get(XMAS + q)).json.ranked).toBe(true);
+  expect(ids(await get(`${XMAS}?tag=${encodeURIComponent("校園")}`))).toEqual(["100002", "100003"]);
+  expect(ids(await get(`${XMAS}?tag=${encodeURIComponent("日常")}`))).toEqual(["100001", "100003"]);
+});
+
 it("adult cards, tags and counts stay hidden without the adult switch", async () => {
   await card(100001, START + 1, { heat: 5, tags: ["校園"] });
   await card(100002, START + 2, { heat: 9, rating: "R", tags: ["校園", "Loli"] });

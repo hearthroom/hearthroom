@@ -1,23 +1,28 @@
 /**
  * 伺服器說這個人開了哪些功能（/v1/me/features，test-group-design.md）。
  *
- * 遊戲專區打包時就在（FEATURES.games），由伺服器依測試分組決定這個人看不看得到。
- * 未登入也問（不帶身分）：模式 on 時訪客看得到，group 時伺服器回 {}；問不到當關。換帳號、登出都重新判斷。
- * 狀態是 null 時表示還在問：入口先不畫、/games 先不決定，免得非成員閃一下入口或成員閃一下找不到頁。
- * 開之前先把遊戲文案載好，畫面不會先冒出一排鍵名。
+ * 遊戲專區打包時就在（FEATURES.games），卡片賽事也是；由伺服器依測試分組決定這個人看不看得到。
+ * 一次請求同時決定兩者，問不到就都當關；兩者各自判斷，遊戲關著或遊戲文案載不到都不影響賽事。
+ * 未登入也問（不帶身分）：模式 on 時訪客看得到，group 時伺服器回 {}。換帳號、登出都重新判斷。
+ * 狀態是 null 時表示還在問：入口先不畫、/games 與 /events 先不決定，免得非成員閃一下入口或成員閃一下找不到頁。
+ * 遊戲開之前先把遊戲文案載好，畫面不會先冒出一排鍵名；賽事的文案在主文案檔裡，不必等。
  */
-import { computed, ref, watch } from "vue";
+import { computed, ref, watch, type Ref } from "vue";
 import { communityRequest } from "./community";
 import { i18n, loadGamesMessages } from "./i18n";
 import { can } from "./provider";
 import { useSession } from "./session";
 
 const games = ref<boolean | null>(null);
+const events = ref<boolean | null>(null);
 
 /** 遊戲專區對這個人開著（已確定）。 */
 export const gamesOpen = computed(() => games.value === true);
 /** 還沒問完。 */
 export const gamesPending = computed(() => games.value === null);
+/** 卡片賽事對這個人開著（已確定）。 */
+export const eventsOpen = computed(() => events.value === true);
+export const eventsPending = computed(() => events.value === null);
 
 let generation = 0;
 let started = false;
@@ -29,30 +34,36 @@ export function watchFeatures(): void {
   const session = useSession();
   watch(() => [session.ready, session.me?.accountNumId ?? null] as const, async ([ready, account]) => {
     const id = ++generation;
-    if (!can("games")) { games.value = false; return; }
-    if (!ready) { games.value = null; return; }
-    games.value = null;
-    let open = false;
+    const gamesBuilt = can("games");
+    games.value = gamesBuilt ? null : false;
+    events.value = null;
+    if (!ready) return;
+    let on: { games?: boolean; events?: boolean } = {};
     try {
       const token = account === null ? null : await session.accessToken();
-      open = (await communityRequest<{ games?: boolean }>("/me/features", token)).games === true;
-      if (open) await loadGamesMessages(String(i18n.global.locale.value));
-    } catch {
-      open = false;
-    }
+      on = await communityRequest<typeof on>("/me/features", token);
+    } catch { /* 問不到：兩個都當關 */ }
+    if (id !== generation) return;
+    events.value = on.events === true;
+    if (!gamesBuilt) return;
+    let open = on.games === true;
+    if (open) await loadGamesMessages(String(i18n.global.locale.value)).catch(() => { open = false; });
     if (id === generation) games.value = open;
   }, { immediate: true });
   // 換語言時把這個語言的遊戲文案也補上
   watch(() => i18n.global.locale.value, (code) => { if (games.value) void loadGamesMessages(String(code)).catch(() => {}); });
 }
 
-/** 等到有答案為止（路由守衛、/games 頁用）。 */
-export function gamesDecided(): Promise<boolean> {
-  if (games.value !== null) return Promise.resolve(games.value);
+function decided(state: Ref<boolean | null>): Promise<boolean> {
+  if (state.value !== null) return Promise.resolve(state.value);
   return new Promise((resolve) => {
-    const stop = watch(games, (value) => { if (value !== null) { stop(); resolve(value); } });
+    const stop = watch(state, (value) => { if (value !== null) { stop(); resolve(value); } });
   });
 }
+/** 等到有答案為止（路由守衛、/games 與 /events 頁用）。 */
+export const gamesDecided = (): Promise<boolean> => decided(games);
+export const eventsDecided = (): Promise<boolean> => decided(events);
 
 /** 測試用。 */
 export function setGamesForTest(value: boolean | null): void { games.value = value; }
+export function setEventsForTest(value: boolean | null): void { events.value = value; }

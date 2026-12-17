@@ -1,6 +1,7 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { eventCards, eventSummaries, PAGE_SIZE, type EventSort } from "./card-event-list";
+import { EVENT_PAGE_SIZE } from "../shared/card-events";
+import { eventCards, eventSummaries, type EventSort } from "./card-event-list";
 import { assignGroups, enterEvent, getEvent, listEvents, myEntries, removeEntry, saveEvent, setEventState, withdrawEntry, type CardEvent, type EventInput } from "./card-events";
 import { requireMember } from "./members";
 import { operationOf } from "./moderation";
@@ -71,7 +72,7 @@ export function cardEventRoutes(deps: CardEventDeps): Hono<{ Bindings: Env }> {
     const event = await getEvent(c.env.DB, c.req.param("id"));
     if (!event || event.state === "draft") throw new HttpError(404, "not_found");
     const [revision, allowNsfw] = await Promise.all([deps.revision(c), deps.allowNsfw(c)]);
-    return c.json(await eventCards(c.env, event, { sort: sort as EventSort | undefined, group, tag: c.req.query("tag") || undefined, offset, limit: PAGE_SIZE },
+    return c.json(await eventCards(c.env, event, { sort: sort as EventSort | undefined, group, tag: c.req.query("tag") || undefined, offset, limit: EVENT_PAGE_SIZE },
       { revision, lang: c.req.query("lang") ?? "", allowNsfw }, c.executionCtx));
   });
 

@@ -16,6 +16,8 @@ const props = defineProps<{
   /** 榜單模式：卡片帶名次。作者主頁這種非排名場景不給。 */
   ranked?: boolean;
   rankOffset?: number;
+  /** 名次由資料給（賽事的最終名次，中間可以有缺），跟 cards 一一對應；給了就不照順序數 */
+  ranks?: (number | null)[];
   /** 跨語區的清單（作者主頁）在卡片上標語言而不是作者。 */
   showZone?: boolean;
   discovery?: boolean;
@@ -29,7 +31,7 @@ const props = defineProps<{
 
 const entries = computed(() => props.cards.map((card, i) => ({
   card,
-  rank: props.ranked ? (props.rankOffset ?? 0) + i + 1 : undefined,
+  rank: props.ranks ? props.ranks[i] ?? undefined : props.ranked ? (props.rankOffset ?? 0) + i + 1 : undefined,
 })).filter(({ card }) => {
   if (props.starter) return card.num && props.starter.num ? card.num !== props.starter.num : card.id !== props.starter.id;
   return !props.starterSlot || card.num !== props.starterSlot;

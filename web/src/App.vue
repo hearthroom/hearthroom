@@ -56,7 +56,7 @@ import { watchPromoPostBinding } from "@/lib/promo-post";
 import { refreshGa4Account } from "@/lib/ga4";
 import { fetchHeaderSummary, fetchMe, fetchReviewMe, type HeaderSummary } from "@/lib/api";
 import { can, currentProvider } from "@/lib/provider";
-import { gamesOpen, watchFeatures } from "@/lib/features";
+import { eventsOpen, gamesOpen, watchFeatures } from "@/lib/features";
 import RoutesLayer from "@/components/routes/RoutesLayer.vue";
 import SiteNotice from "@/components/SiteNotice.vue";
 import { createSiteNoticeMonitor, dismissedSiteNotices, recordSiteNoticeDismissal, SITE_NOTICE_STORAGE_KEY, siteNoticeMessage, siteNoticeSuppressesUpdatesKey } from "@/lib/site-notice";
@@ -124,7 +124,11 @@ const onBoardPage = useOnBoardPage();
 // 遊戲專區開不開由伺服器依測試分組決定（lib/features.ts）；還沒問完前當關，入口不先冒出來
 watchFeatures();
 const gamesZone = gamesOpen;
-const onGamesPage = computed(() => gamesZone.value && /^\/games(\/|$)/.test(route.path.replace(/^\/(zh-Hans|en|ja|ko)(?=\/|$)/, "")));
+const barePath = computed(() => route.path.replace(/^\/(zh-Hans|en|ja|ko)(?=\/|$)/, ""));
+const onGamesPage = computed(() => gamesZone.value && /^\/games(\/|$)/.test(barePath.value));
+/** 卡片賽事（預覽）：開著的人導覽多「賽事」、少「我的卡片」（帳號選單仍有）；其他人照舊 */
+const eventsZone = eventsOpen;
+const onEventsPage = computed(() => eventsZone.value && /^\/events\/?$/.test(barePath.value));
 /** 首頁的簽到提示：身分還在確認時，看起來是登入的（上次登入過，或這次開頁帶著登入 cookie）就先放（手機上它要先留好位置，榜單才不會晚一步被往下推） */
 const likelyMember = computed(() => !!session.me || (!session.ready && signedInGuess()));
 const headerWidth = ref(window.innerWidth);
@@ -348,10 +352,10 @@ const q = ref((route.query.q as string) ?? "");
 const box = ref<InstanceType<typeof SearchSuggest> | null>(null);
 const onSearchPage = computed(() => route.path === lp("/search"));
 /**
- * 手機的第二排分頁（榜單／對話與收藏／我的卡片／生圖）只在這四頁出現：它是這幾個頂層頁之間的切換，
+ * 手機的第二排分頁（榜單／對話與收藏／我的卡片／生圖；賽事開著時我的卡片換成賽事）只在這幾頁出現：它是這幾個頂層頁之間的切換，
  * 進到卡片頁、編輯頁這類內頁就不該還掛著（owner 2026-10-11），想回去走返回或品牌鍵，跟桌機一樣。
  */
-const onTabPage = computed(() => onBoardPage.value || [...(gamesZone.value ? [lp("/games")] : []), lp("/library"), lp("/mine"), lp("/studio")].map((p) => p.replace(/\/+$/, "")).includes(route.path.replace(/\/+$/, "")));
+const onTabPage = computed(() => onBoardPage.value || [...(gamesZone.value ? [lp("/games")] : []), lp("/library"), lp(eventsZone.value ? "/events" : "/mine"), lp("/studio")].map((p) => p.replace(/\/+$/, "")).includes(route.path.replace(/\/+$/, "")));
 watch(() => route.query.q, (v) => { q.value = (v as string) ?? ""; });
 
 function search() {
@@ -386,9 +390,10 @@ onMounted(() => document.addEventListener("keydown", onSlash));
 
       <nav class="nav">
         <RouterLink :to="lp(BOARD_PATH)" class="nav__item" :class="{ 'nav__item--on': onBoardPage }">{{ $t("nav.board") }}</RouterLink>
+        <RouterLink v-if="eventsZone" :to="lp('/events')" class="nav__item" :class="{ 'nav__item--on': onEventsPage }">{{ $t("nav.events") }}</RouterLink>
         <RouterLink v-if="gamesZone" :to="lp('/games')" class="nav__item" :class="{ 'nav__item--on': onGamesPage }">{{ $t("nav.games") }}</RouterLink>
         <RouterLink :to="lp('/library')" data-tour="library" class="nav__item" active-class="nav__item--on">{{ $t("library.title") }}</RouterLink>
-        <RouterLink v-if="session.me" :to="lp('/mine')" class="nav__item" active-class="nav__item--on">{{ $t("nav.mine") }}</RouterLink>
+        <RouterLink v-if="session.me && !eventsZone" :to="lp('/mine')" class="nav__item" active-class="nav__item--on">{{ $t("nav.mine") }}</RouterLink>
         <RouterLink v-if="session.me" :to="lp('/studio')" class="nav__item" active-class="nav__item--on">{{ $t("nav.studio") }}</RouterLink>
         <!-- 只有審核人看得到這顆：是不是審核人由本站決定，登入後問一次 -->
         <RouterLink v-if="reviewerStore.likely || reviewerStore.blogWriter" :to="lp(reviewerStore.likely ? '/review' : '/review/blog')" class="nav__item" active-class="nav__item--on">{{ $t("nav.review") }}<ReviewBadge /></RouterLink>
@@ -441,9 +446,10 @@ onMounted(() => document.addEventListener("keydown", onSlash));
   <nav v-if="!route.meta.bare && onTabPage" class="mobile-library-nav" :inert="headerOverlays.size > 0" :aria-label="$t('library.navigation')">
     <!-- 每格字放一份看不見的 600 字重副本撐寬（data-t），選中換字重不跳版；五格時日文改用頁籤短標籤（games.tab.*） -->
     <RouterLink :to="lp(BOARD_PATH)" :aria-current="onBoardPage ? 'page' : undefined"><span class="tabtxt" :data-t="$t('nav.board')">{{ $t('nav.board') }}</span></RouterLink>
+    <RouterLink v-if="eventsZone" :to="lp('/events')" :aria-current="onEventsPage ? 'page' : undefined"><span class="tabtxt" :data-t="$t('nav.events')">{{ $t('nav.events') }}</span></RouterLink>
     <RouterLink v-if="gamesZone" :to="lp('/games')" :aria-current="onGamesPage ? 'page' : undefined"><span class="tabtxt" :data-t="$t('nav.games')">{{ $t('nav.games') }}</span></RouterLink>
     <RouterLink :to="lp('/library')" data-tour="library" :aria-current="route.path === lp('/library') ? 'page' : undefined"><span class="tabtxt" :data-t="$t(gamesZone ? 'games.tab.library' : 'library.title')">{{ $t(gamesZone ? 'games.tab.library' : 'library.title') }}</span></RouterLink>
-    <RouterLink :to="lp('/mine')" :aria-current="route.path === lp('/mine') ? 'page' : undefined"><span class="tabtxt" :data-t="$t(gamesZone ? 'games.tab.mine' : 'nav.mine')">{{ $t(gamesZone ? 'games.tab.mine' : 'nav.mine') }}</span></RouterLink>
+    <RouterLink v-if="!eventsZone" :to="lp('/mine')" :aria-current="route.path === lp('/mine') ? 'page' : undefined"><span class="tabtxt" :data-t="$t(gamesZone ? 'games.tab.mine' : 'nav.mine')">{{ $t(gamesZone ? 'games.tab.mine' : 'nav.mine') }}</span></RouterLink>
     <RouterLink :to="lp('/studio')" :aria-current="route.path === lp('/studio') ? 'page' : undefined"><span class="tabtxt" :data-t="$t('nav.studio')">{{ $t('nav.studio') }}</span></RouterLink>
     <SkinGarland v-if="skin" />
   </nav>

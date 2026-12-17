@@ -21,7 +21,6 @@ type Item = { id: number; heat: number; favorites: number; talks: number; adult:
 type Viewer = { revision: number; lang: string; allowNsfw: boolean };
 type Ctx = Pick<ExecutionContext, "waitUntil">;
 
-export const PAGE_SIZE = 24;
 const MAX_TAGS = 50;
 /** 圣诞的名次存在這個活動鍵下（xmas-pick.ts 的 EVENT）。 */
 const XMAS_AWARDS = "xmas2026";
@@ -96,7 +95,7 @@ const sorts: Record<EventSort, (a: Item, b: Item) => number> = {
 
 export async function eventCards(
   env: Env, event: CardEvent, q: { sort?: EventSort; group?: number; tag?: string; offset: number; limit: number }, viewer: Viewer, ctx?: Ctx,
-): Promise<{ items: { card: ReturnType<typeof toDiscoveryCard>; group: number | null; rank: number | null }[]; total: number; tags: string[] }> {
+): Promise<{ items: { card: ReturnType<typeof toDiscoveryCard>; group: number | null; rank: number | null }[]; total: number; tags: string[]; ranked: boolean }> {
   const seen = await visible(env, event, viewer, Date.now(), ctx);
   const inGroup = q.group === undefined ? seen : seen.filter((i) => i.group === q.group);
   const tagsOf = (i: Item) => visibleCardTags(i.tags, viewer.allowNsfw);
@@ -104,7 +103,9 @@ export async function eventCards(
   for (const i of inGroup) for (const t of new Set(tagsOf(i))) counts.set(t, (counts.get(t) ?? 0) + 1);
   const tags = [...counts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, MAX_TAGS).map(([t]) => t);
   const matched = q.tag === undefined ? inGroup : inGroup.filter((i) => tagsOf(i).includes(q.tag!));
-  const sort = q.sort ?? (matched.some((i) => i.rank !== null) ? "rank" : "heat");
+  // 預設排序看整組有沒有名次，不看選了哪個標籤：換標籤時預設不會在名次與熱度之間跳。也回給前端，它才知道現在是哪一種。
+  const ranked = inGroup.some((i) => i.rank !== null);
+  const sort = q.sort ?? (ranked ? "rank" : "heat");
   matched.sort((a, b) => sorts[sort](a, b) || b.publishedAt - a.publishedAt || b.id - a.id);
   const page = matched.slice(q.offset, q.offset + q.limit);
   const lang = cardLang(viewer.lang);
@@ -114,5 +115,5 @@ export async function eventCards(
     return rows.map((r) => { const card = toDiscoveryCard(r, lang); return { ...card, tags: visibleCardTags(card.tags, viewer.allowNsfw) }; });
   }, ctx);
   const byId = new Map(cards.map((c) => [c.id, c]));
-  return { items: page.flatMap((i) => { const card = byId.get(String(i.id)); return card ? [{ card, group: i.group, rank: i.rank }] : []; }), total: matched.length, tags };
+  return { items: page.flatMap((i) => { const card = byId.get(String(i.id)); return card ? [{ card, group: i.group, rank: i.rank }] : []; }), total: matched.length, tags, ranked };
 }

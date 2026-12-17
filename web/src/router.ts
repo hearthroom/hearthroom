@@ -2,7 +2,7 @@ import { adultTagsVisible } from "@/lib/adult-consent";
 import { selectedTags } from "@/lib/discovery";
 import { isAdultTag } from "../../shared/tag-catalog";
 import { nextTick } from "vue";
-import GamesGate from "./components/GamesGate.vue";
+import FeatureGate from "./components/FeatureGate.vue";
 import { boardScrollPosition } from "./lib/board-memory";
 import { whenScrollable } from "./lib/scroll-restore";
 import { stageSite } from "@stage-site";
@@ -60,14 +60,16 @@ const pages: RouteRecordRaw[] = [
   { path: "about", component: () => import("./pages/LandingPage.vue"), meta: { landing: true, petAway: true } },
   { path: "cards/:id", component: () => import("./pages/CardPage.vue") },
   // 遊戲專區（任務 2026-12-14-game-zone-frontend，spec 2026-12-14-game-mode-design §5）：打包時 FEATURES.games 允許，
-  // 再由伺服器依測試分組決定這個人看不看得到（lib/features.ts）。GamesGate 對非成員畫一般的找不到頁，網址不變。
+  // 再由伺服器依測試分組決定這個人看不看得到（lib/features.ts）。FeatureGate 對非成員畫一般的找不到頁，網址不變。
   // 源的頁面要排在組件頁之前比對；gh 開頭的是使用者自己加的其他源（用倉庫定址，代號不是全站唯一）。
-  { path: "games", component: GamesGate, meta: { gamesPage: () => import("./pages/GamesPage.vue"), keepScrollOnQuery: true } },
-  { path: "games/components", component: GamesGate, meta: { gamesPage: () => import("./pages/ComponentsPage.vue"), keepScrollOnQuery: true } },
-  { path: "games/components/sources/:source(official|community)", component: GamesGate, meta: { gamesPage: () => import("./pages/SourcePage.vue") } },
-  { path: "games/components/sources/gh/:owner/:repo", component: GamesGate, meta: { gamesPage: () => import("./pages/SourcePage.vue") } },
-  { path: "games/components/gh/:owner/:repo/:name", component: GamesGate, meta: { gamesPage: () => import("./pages/ComponentPage.vue") } },
-  { path: "games/components/:source(official|community)/:name", component: GamesGate, meta: { gamesPage: () => import("./pages/ComponentPage.vue") } },
+  { path: "games", component: FeatureGate, meta: { feature: "games", page: () => import("./pages/GamesPage.vue"), keepScrollOnQuery: true } },
+  { path: "games/components", component: FeatureGate, meta: { feature: "games", page: () => import("./pages/ComponentsPage.vue"), keepScrollOnQuery: true } },
+  { path: "games/components/sources/:source(official|community)", component: FeatureGate, meta: { feature: "games", page: () => import("./pages/SourcePage.vue") } },
+  { path: "games/components/sources/gh/:owner/:repo", component: FeatureGate, meta: { feature: "games", page: () => import("./pages/SourcePage.vue") } },
+  { path: "games/components/gh/:owner/:repo/:name", component: FeatureGate, meta: { feature: "games", page: () => import("./pages/ComponentPage.vue") } },
+  { path: "games/components/:source(official|community)/:name", component: FeatureGate, meta: { feature: "games", page: () => import("./pages/ComponentPage.vue") } },
+  // 卡片賽事（預覽）：跟遊戲專區同一道門。入口、頁名都不給非成員，他們打這個網址跟亂打的一樣
+  { path: "events", component: FeatureGate, meta: { feature: "events", page: () => import("./pages/EventsPage.vue"), keepScrollOnQuery: true } },
   ...(stageSite ? [{ path: "cards/:roleId/edit", component: stageSite.loadEditor, meta: { auth: true, feature: "editor", workspace: true, petAway: true } }] : []),
   // 卡片工坊：一個擴充的詳情（可分享，跟卡片頁一樣不必登入就看得到）
   { path: "workshops/:id", component: () => import("./pages/ExtensionPage.vue"), meta: { petQuietOnPhone: true } },
@@ -362,8 +364,8 @@ router.beforeEach(async (to) => {
   document.title = pageTitle();
 
   // 這一家沒有的功能就沒有那一頁。擋在登入之前——不該為了一個進不去的頁先要人登入。
-  // 入口本身也會依能力隱藏；這裡守的是直接貼網址與舊書籤。
-  if (to.meta.feature && !can(to.meta.feature as Parameters<typeof can>[0])) {
+  // 入口本身也會依能力隱藏；這裡守的是直接貼網址與舊書籤。帶 meta.page 的由 FeatureGate 決定，不在這裡轉走。
+  if (to.meta.feature && !to.meta.page && !can(to.meta.feature as Parameters<typeof can>[0])) {
     return { path: isPlayHost() ? "/" : withLocale("/", locale), replace: true };
   }
 
@@ -426,8 +428,8 @@ export function surfaceOf(path: string): string {
   if (bare.startsWith("/me/presets")) return "presets";
   if (bare.startsWith("/me/instructions")) return "instructions";
   if (bare.startsWith("/preset-library") || bare.startsWith("/presets")) return "presets";
-  // 活動頁與活動中心（含「我參加的」）都算活動
-  if (bare.startsWith("/campaign")) return "campaign";
+  // 活動頁、活動中心（含「我參加的」）與卡片賽事都算活動
+  if (bare.startsWith("/campaign") || /^\/events\/?$/.test(bare)) return "campaign";
   if (bare.startsWith("/create")) return "create";
   if (bare.startsWith("/wallet")) return "wallet";
   // 簽到頁與機率公告

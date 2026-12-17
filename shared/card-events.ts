@@ -1,6 +1,8 @@
 /** 卡片賽事／活動的預設值與階段判斷；Worker 與前端共用，階段只由時鐘與狀態決定。 */
 export const DAY_MS = 86_400_000;
 export const EVENT_DEFAULTS = { perAuthor: 1, groups: 4, intervalDays: 7, scoreDays: 28, contentLeadMs: DAY_MS } as const;
+/** 名單一頁幾張；前端「載入更多」照這個數往後推。 */
+export const EVENT_PAGE_SIZE = 24;
 
 export type EventKind = "contest" | "activity";
 export type EntryMode = "signup" | "window";

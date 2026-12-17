@@ -17,7 +17,7 @@ vi.mock("../src/lib/provider", async (importOriginal) => {
 import { i18n, applyLocale } from "../src/lib/i18n";
 import { useSession } from "../src/lib/session";
 import { gamesOpen, gamesPending, setGamesForTest, watchFeatures } from "../src/lib/features";
-import GamesGate from "../src/components/GamesGate.vue";
+import FeatureGate from "../src/components/FeatureGate.vue";
 
 const flush = async () => { for (let i = 0; i < 5; i++) { await new Promise((r) => setTimeout(r, 0)); await nextTick(); } };
 let app: App | null = null;
@@ -79,7 +79,7 @@ describe("/games pages", () => {
     setGamesForTest(state);
     const loaded = vi.fn();
     const router = createRouter({ history: createMemoryHistory(), routes: [
-      { path: "/games", component: GamesGate, meta: { gamesPage: () => { loaded(); return Promise.resolve({ __esModule: true, default: defineComponent({ render: () => h("p", { class: "games" }, "games") }) }); } } },
+      { path: "/games", component: FeatureGate, meta: { feature: "games", page: () => { loaded(); return Promise.resolve({ __esModule: true, default: defineComponent({ render: () => h("p", { class: "games" }, "games") }) }); } } },
       { path: "/:rest(.*)*", component: defineComponent({ render: () => null }) },
     ] });
     await router.push("/games");
