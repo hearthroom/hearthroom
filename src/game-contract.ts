@@ -31,6 +31,7 @@ export interface ComponentManifest {
   authors: string[];
   title: Localized;
   summary: Localized;
+  keywords?: string[];
   cover: string;
   screenshots?: string[];
   demoCard?: string;
@@ -71,9 +72,11 @@ function isFile(value: unknown): value is ComponentManifest["files"][number] {
     declared(value.sha256, /^[0-9a-f]{64}$/) && (value.license === undefined || text(value.license));
 }
 
+const isKeyword = (value: unknown): value is string => text(value) && !/[\r\n]/.test(value) && [...value].length <= 40;
+
 export function isComponentManifest(value: unknown): value is ComponentManifest {
   if (!propertyObject(value) || !fields(value, [
-    "id", "version", "kind", "engine", "rating", "license", "authors", "title", "summary", "cover",
+    "id", "version", "kind", "engine", "rating", "license", "authors", "title", "summary", "keywords", "cover",
     "screenshots", "demoCard", "entry", "requires", "files", "provides", "saveVersion", "agentGuide",
   ])) return false;
   const { requires, provides } = value;
@@ -83,7 +86,8 @@ export function isComponentManifest(value: unknown): value is ComponentManifest 
   return declared(value.id, COMPONENT_ID) && declared(value.version, RELEASE) && parse(value.version)?.raw === value.version &&
     isComponentKind(value.kind) && isGameEngine(value.engine) && RATINGS.includes(value.rating as Rating) &&
     (value.license === undefined || text(value.license)) && list(value.authors, text) && value.authors.length > 0 &&
-    translation(value.title) && translation(value.summary) && path(value.cover) &&
+    translation(value.title) && translation(value.summary) &&
+    (value.keywords === undefined || list(value.keywords, isKeyword, 20)) && path(value.cover) &&
     (value.screenshots === undefined || list(value.screenshots, path, 4)) &&
     (value.demoCard === undefined || declared(value.demoCard, /^[1-9]\d*$/)) &&
     (value.kind === "asset-pack" || value.kind === "template" ? value.entry === undefined || path(value.entry) : path(value.entry)) &&
@@ -102,6 +106,7 @@ export interface ComponentIndexEntry {
   rating: Rating;
   title: Localized;
   summary: Localized;
+  keywords?: string[];
   license: string;
   dir: string;
 }
@@ -124,11 +129,13 @@ export function projectComponentIndex(value: unknown, manifest: SourceManifest,
   const entries: ComponentIndexEntry[] = [];
   const unknown: string[] = [];
   for (const item of value.components) {
-    if (!propertyObject(item) || !fields(item, ["id", "version", "kind", "engine", "rating", "title", "summary", "license", "dir"]) ||
+    if (!propertyObject(item) || !fields(item, ["id", "version", "kind", "engine", "rating", "title", "summary", "keywords", "license", "dir"]) ||
         !declared(item.id, COMPONENT_ID) || !item.id.startsWith(`${manifest.name}/`) || ids.has(item.id) ||
         !declared(item.version, RELEASE) || parse(item.version)?.raw !== item.version ||
         !declared(item.kind, KIND_TOKEN) || !isGameEngine(item.engine) || !RATINGS.includes(item.rating as Rating) ||
-        !translation(item.title) || !translation(item.summary) || !text(item.license) || !text(item.dir) || !directories.delete(item.dir)) return null;
+        !translation(item.title) || !translation(item.summary) ||
+        (item.keywords !== undefined && !list(item.keywords, isKeyword, 20)) ||
+        !text(item.license) || !text(item.dir) || !directories.delete(item.dir)) return null;
     ids.add(item.id);
     if (isComponentKind(item.kind)) entries.push(item as unknown as ComponentIndexEntry);
     else unknown.push(item.kind);

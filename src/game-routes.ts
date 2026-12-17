@@ -52,6 +52,7 @@ function publicComponent(row: CatalogRow, lang: string, detail: boolean) {
   return {
     id: row.component_id, version: row.version, kind: manifest.kind, engine: manifest.engine, rating: manifest.rating,
     title: manifest.title[lang] ?? manifest.title.en, summary: manifest.summary[lang] ?? manifest.summary.en,
+    ...(manifest.keywords?.length ? { keywords: manifest.keywords } : {}),
     source: sourceFor(row.owner, row.repo), directory: row.directory, commit: row.commit_sha, manifestSha256: row.manifest_sha,
     license: manifest.license, authors: manifest.authors, cover: media[0], screenshots: media.slice(1),
     demoCard: manifest.demoCard, declaredUses: row.declared_uses,
@@ -130,10 +131,19 @@ async function listCatalog(db: D1Database, filters: {
   if (filters.source === "official") where.push("s.name='official'");
   if (filters.source === "community") where.push("s.name='community'");
   if (filters.q) {
-    where.push(`(instr(lower(v.component_id),?)>0 OR EXISTS(
-      SELECT 1 FROM json_each(v.manifest,'$.title') WHERE instr(lower(value),?)>0
-    ) OR EXISTS(SELECT 1 FROM json_each(v.manifest,'$.summary') WHERE instr(lower(value),?)>0))`);
-    values.push(filters.q, filters.q, filters.q);
+    const terms = [filters.q];
+    for (const part of filters.q.split(/\s+/)) {
+      if (part.length >= 2 && !terms.includes(part) && terms.length < 4) terms.push(part);
+    }
+    const clauses: string[] = [];
+    for (const term of terms) {
+      clauses.push(`instr(lower(v.component_id),?)>0 OR EXISTS(
+        SELECT 1 FROM json_each(v.manifest,'$.title') WHERE instr(lower(value),?)>0
+      ) OR EXISTS(SELECT 1 FROM json_each(v.manifest,'$.summary') WHERE instr(lower(value),?)>0
+      ) OR EXISTS(SELECT 1 FROM json_each(v.manifest,'$.keywords') WHERE instr(lower(value),?)>0 OR (length(value)>=2 AND instr(?,lower(value))>0))`);
+      values.push(term, term, term, term, term);
+    }
+    where.push(`(${clauses.join(" OR ")})`);
   }
   const count = filters.excludedCardIds === undefined ? "NULL" :
     `(SELECT COUNT(*) FROM card_component_declarations d ${DECLARATION_MATCH}
