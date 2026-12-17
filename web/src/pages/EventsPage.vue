@@ -278,7 +278,8 @@ watch(() => rows.value.map((row) => `${row.name}${row.options.findIndex((o) => o
 }, { flush: "post" });
 
 // ---- 橫幅 ----
-const banner = computed(() => events.value?.items.find((e) => UNDER_WAY.includes(e.phase)) ?? edition.value);
+// 報名中的那一屆優先：列表照開始時間排，晚開始的活動（例如聖誕）會排在它前面，選卡參賽的入口就不見了
+const banner = computed(() => events.value?.items.find((e) => e.phase === "signup") ?? events.value?.items.find((e) => UNDER_WAY.includes(e.phase)) ?? edition.value);
 const count = (key: string, n: number, named: Record<string, unknown> = {}) => t(key, { n: whole(n), ...named }, n);
 /** 還沒有卡公開時，第一批什麼時候公開 */
 const firstRelease = (e: EventSummary) => e.groups.length && e.groups[0]!.releaseAt > now.value ? t("events.release.first", { time: monthDayTime(e.groups[0]!.releaseAt) }) : "";

@@ -244,6 +244,15 @@ describe("banner", () => {
     expect(el.querySelector("[data-showing]")).toBeNull();
   });
 
+  it("an edition taking entries wins the banner over one that starts later", async () => {
+    // 伺服器照開始時間由新到舊排：還沒開始的聖誕排在報名中的那一屆前面
+    const later = { ...xmas, phase: "upcoming", startsAt: NOW + 2 * DAY, publicCards: 0, entered: 0 };
+    mocks.fetchEvents.mockResolvedValue(list([later, signup, past], "xmas"));
+    await mount("/events");
+    expect(banner().textContent).toContain("第三屆");
+    expect([...banner().querySelectorAll("button, a")].map((b) => b.textContent!.trim())).toEqual([T("events.enter.open")]);
+  });
+
   it.each([
     ["before the start", { phase: "closed", entered: 104, groups: groups(2, 9, 16, 23) }, () => T("events.banner.closedGroups", { n: "104", groups: 4, time: monthDayTime(NOW + 2 * DAY) }, 104)],
     ["locked before the start", { phase: "locked", entered: 8, groups: groups(2) }, () => T("events.banner.closed", { n: "8", time: monthDayTime(NOW + 2 * DAY) }, 8)],
