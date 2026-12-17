@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { upsertCard } from "../src/cards";
 import { GAME_API, carriesGameFields, featureOn, scrubGameFields } from "../src/feature-gates";
 import worker from "../src/index";
-import { bearer, gamesGate, makeMember, resetDb, restoreUpstream, role, whoAmI } from "./helpers";
+import { bearer, eventsGate, gamesGate, makeMember, resetDb, restoreUpstream, role, whoAmI } from "./helpers";
 
 const MEMBER = 5101;
 const OUTSIDER = 5102;
@@ -154,5 +154,22 @@ describe("fails closed", () => {
     expect(carriesGameFields(body)).toBe(true);
     expect(JSON.parse(scrubGameFields(body))).toEqual({ id: "1", isGame: false, items: [{ isGame: false, author: { name: "n" } }] });
     expect(carriesGameFields(JSON.stringify({ isGame: false }))).toBe(false);
+  });
+});
+
+describe("card event APIs", () => {
+  it("hides every card event API from people outside the group", async () => {
+    await eventsGate("group", MEMBER);
+    for (const path of ["/v1/card-events", "/v1/me/card-events/x", "/v1/review/card-events"]) {
+      const nowhere = await call("/v1/moderation/workshop-appeals", OUTSIDER);
+      const got = await call(path, OUTSIDER);
+      expect([got.status, got.json, got.cache]).toEqual([404, nowhere.json, nowhere.cache]);
+    }
+  });
+  it("keeps the two features independent", async () => {
+    // beforeEach 已把 MEMBER 放進 game-preview；eventsGate 只能動 events-preview 的成員
+    await eventsGate("group", OUTSIDER);
+    expect((await call("/v1/me/features", OUTSIDER)).json).toEqual({ events: true });
+    expect((await call("/v1/me/features", MEMBER)).json).toEqual({ games: true });
   });
 });

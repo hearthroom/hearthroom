@@ -64,6 +64,10 @@ for (const table of ["card_update_cooldown_exempt", "card_update_events", "card_
   // 測試分組回到上線時的樣子：遊戲專區只對 game-preview 開、分組是空的（migrations/0211）
   statements.push(env.DB.prepare('DELETE FROM test_group_members'));
   statements.push(env.DB.prepare("UPDATE feature_gates SET mode='group',group_id='game-preview' WHERE feature='games'"));
+  // 卡片賽事：開關回到上線值，只留聖誕屆次（migrations/0226）
+  statements.push(env.DB.prepare("UPDATE feature_gates SET mode='group',group_id='events-preview' WHERE feature='events'"));
+  statements.push(...['card_event_entries','card_event_groups'].map(t=>env.DB.prepare(`DELETE FROM ${t}`)));
+  statements.push(env.DB.prepare("DELETE FROM card_events WHERE id<>'xmas-2026'"));
   await env.DB.batch(statements);
   resetFeatureGateCache();
   mineCache.namespace = `mine-test-${++cacheGeneration}`;
@@ -139,6 +143,17 @@ export async function gamesGate(mode: "on" | "off" | "group", ...members: number
     env.DB.prepare("UPDATE feature_gates SET mode=?, group_id=? WHERE feature='games'").bind(mode, mode === "group" ? "game-preview" : null),
     env.DB.prepare("DELETE FROM test_group_members"),
     ...ids.map(id => env.DB.prepare("INSERT INTO test_group_members(group_id, member_id, added_at) VALUES ('game-preview', ?, 0)").bind(id)),
+  ]);
+  resetFeatureGateCache();
+}
+
+/** 卡片賽事的開關，用法同 gamesGate，但只動 events-preview 的成員，不碰遊戲分組。 */
+export async function eventsGate(mode: "on" | "off" | "group", ...members: number[]): Promise<void> {
+  const ids = await Promise.all(members.map(makeMember));
+  await env.DB.batch([
+    env.DB.prepare("UPDATE feature_gates SET mode=?, group_id=? WHERE feature='events'").bind(mode, mode === "group" ? "events-preview" : null),
+    env.DB.prepare("DELETE FROM test_group_members WHERE group_id='events-preview'"),
+    ...ids.map(id => env.DB.prepare("INSERT INTO test_group_members(group_id, member_id, added_at) VALUES ('events-preview', ?, 0)").bind(id)),
   ]);
   resetFeatureGateCache();
 }

@@ -55,6 +55,19 @@ describe("test-group CLI", () => {
     expect(await audits()).toEqual([]);
   });
 
+  it("switches the events gate into its own group", async () => {
+    expect(await cli("gate", "events", "group", "events-preview")).toBe("no change");
+    expect(await cli("gate", "events", "on")).toBe("已切換；各伺服器節點最多 30 秒內生效。");
+    expect(await cli("gate", "events", "group", "events-preview")).toBe("已切換；各伺服器節點最多 30 秒內生效。");
+    expect(await env.DB.prepare("SELECT group_id FROM feature_gates WHERE feature='events'").first("group_id")).toBe("events-preview");
+  });
+
+  it("keeps FEATURES in step with the Worker", async () => {
+    const { FEATURES } = await import("../src/feature-gates");
+    const script = await import("../scripts/test-group.mjs?raw");
+    expect(script.default).toContain(`const FEATURES = [${FEATURES.map((f) => `"${f}"`).join(", ")}];`);
+  });
+
   it("switches the gate and refuses a group that does not exist", async () => {
     expect(await cli("gate", "games", "on")).toBe("已切換；各伺服器節點最多 30 秒內生效。");
     expect(await cli("gate", "games", "on")).toBe("no change");
