@@ -1,6 +1,6 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
-import { assignGroups, enterEvent, getEvent, listEvents, myEntries, saveEvent, setEventState, withdrawEntry, type CardEvent, type EventInput } from "./card-events";
+import { assignGroups, enterEvent, getEvent, listEvents, myEntries, removeEntry, saveEvent, setEventState, withdrawEntry, type CardEvent, type EventInput } from "./card-events";
 import { requireMember } from "./members";
 import { operationOf } from "./moderation";
 import { DEFAULT_PROVIDER } from "./providers";
@@ -67,6 +67,14 @@ export function cardEventRoutes(): Hono<{ Bindings: Env }> {
     const actor = await editor(c);
     const b = await bodyOf(c);
     return c.json(await assignGroups(c.env.DB, c.req.param("id"), b.items as never, actor, operationOf(b.operationId), Date.now()));
+  });
+
+  app.post("/v1/review/card-events/:id/entries/:roleId/state", limit, async (c) => {
+    const actor = await editor(c);
+    const b = await bodyOf(c), roleId = c.req.param("roleId");
+    if (b.state !== "removed") throw new HttpError(400, "event_invalid", undefined, { field: "state" });
+    await removeEntry(c.env, { eventId: c.req.param("id"), provider: DEFAULT_PROVIDER, roleId, reason: b.reason, actor, operationId: operationOf(b.operationId), now: Date.now() });
+    return c.json({ roleId, state: "removed" });
   });
 
   app.use("/v1/me/card-events/*", async (c, next) => { await next(); c.header("Cache-Control", "private, no-store"); });

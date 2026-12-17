@@ -317,9 +317,10 @@ describe("review state", () => {
     expect((await mine())[0]!.review).toBe("rejected");
     const second = await submit(A);
     expect((await mine())[0]!.review).toBe("pending");
-    await approveInFlight(second.id);
+    // 參賽卡核准後壓住，不送 Harbor（test/card-event-hold.test.ts）
+    await decide(second.id, "approve");
     expect((await mine())[0]!.review).toBe("approved");
-    // 已核准、還在同步的卡重按報名：照樣是已報名
+    // 已核准、壓住的卡重按報名：照樣是已報名
     expect((await enter(A)).status).toBe(200);
   });
 });
@@ -423,10 +424,10 @@ describe("withdrawing", () => {
     expect((await withdraw(A)).status).toBe(200);
   });
 
-  it("ends an approval that is still being published", async () => {
+  it("ends an approval that is being held", async () => {
     await enter(A);
     const s = await submit(A);
-    await approveInFlight(s.id);
+    await decide(s.id, "approve");
     expect((await withdraw(A)).status).toBe(200);
     expect(await permitState(s.version)).toBe("cancelled");
     await reconcileUnfencedPublications(env, Date.now() + DAY_MS);

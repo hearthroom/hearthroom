@@ -1,5 +1,6 @@
 import { auditStmtIfChanged } from './audit';
 import { composeApprovedAlternateCover } from './alternate-cover';
+import { activeEntry } from './card-events';
 import { serviceRewardOnApproval } from './card-reward-service';
 import { reserveUpdateNotification } from './card-update';
 import {assertPublicSource} from './test-accounts';
@@ -52,6 +53,12 @@ export async function finalizeManagedReview(
  await publicationStep(env,'eligibility',()=>assertPublicSource(db,row.provider,row.source_role_id));
  if(row.status==='approved'&&row.state==='published')return;
  if(row.status!=='pending'||row.state==='conflict'||row.state==='cancelled')throw new HttpError(409,'visibility_operation_conflict');
+ if(await activeEntry(db,row.provider,row.source_role_id)){
+  // 參賽卡過審後先壓住；清掉補發時間，免得佔住每輪只取 4 筆的補發佇列
+  await db.prepare("UPDATE work_publication_permits SET recovery_activity_at=NULL WHERE version_id=? AND state='prepared'").bind(row.version_id).run();
+  await bumpOp(db,'card_event','hold','held');
+  return;
+ }
  await publicationStep(env,'notification',()=>reserveUpdateNotification(db,submission,Date.now()));
  await publicationStep(env,'fence',async()=>{
   const lock=await db.prepare(`UPDATE managed_work_access SET sync_state='changing',sync_operation_id=?

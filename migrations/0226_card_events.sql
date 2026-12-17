@@ -46,6 +46,9 @@ CREATE TABLE card_event_entries (
 -- 一張卡同一時間只能參加一屆
 CREATE UNIQUE INDEX card_event_one_active ON card_event_entries(provider, source_role_id) WHERE state='entered';
 CREATE INDEX card_event_by_member ON card_event_entries(member_id, event_id, state);
+-- 每分鐘收掉已取消屆次的報名：兩個部分索引讓沒事可做的那一輪只讀索引
+CREATE INDEX card_event_cancelled ON card_events(id) WHERE state='cancelled';
+CREATE INDEX card_event_entered ON card_event_entries(event_id, updated_at) WHERE state='entered';
 
 -- 聖誕屆次：時間窗與 XMAS_2026.pick.publish 相同（2026-12-20T04:00+08:00 至 2026-12-31T04:00+08:00）。
 INSERT INTO card_events(id, kind, entry_mode, state, rehearsal, title, window_from, window_until, score_days, created_at, updated_at)

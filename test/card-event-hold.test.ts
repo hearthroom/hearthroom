@@ -1,0 +1,587 @@
+import { createExecutionContext, createScheduledController, env, waitOnExecutionContext } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DAY_MS, releaseSchedule } from "../shared/card-events";
+import { getCard } from "../src/cards";
+import { enterEvent, getEvent, removeEntry, retireCancelledEntries } from "../src/card-events";
+import { submitHosted } from "../src/hosting";
+import worker from "../src/index";
+import { opsMetrics } from "../src/ops-metrics";
+import { claim, stamp } from "../src/review";
+import { startFlip } from "../src/review-flip";
+import { reconcileUnfencedPublications, reconcileWorkAccess } from "../src/work-reconcile";
+import { workPolicyGateway } from "../src/work-policy";
+import { readOwnerVisibility } from "../src/work-sharing";
+import { appAdmins, bearer, eventsGate, GENERAL_RATING, identities, makeAgent, makeMember, makeReviewer, ratingBody, resetDb, restoreUpstream, reviewOff, reviewOn, reviewUpstream, role, rolesOnMainSite } from "./helpers";
+import { legacyPolicyFixture, restoreLegacyPolicyFixture } from "./work-policy-fixture";
+
+// 參賽卡在預覽期間絕對不能公開：過審後壓住、補發也不放行、其他能公開的入口一律上鎖。
+// 只看報名列是不是 entered，不看這一屆的狀態、功能開關或時鐘。
+const AUTHOR = 11001, FAN = 11002, ADMIN = 20001, MOD = 20002, AGENT = 20003;
+const A = "hold-card-a", B = "hold-card-b", PLAIN = "hold-card-plain";
+const MANY = [1, 2, 3, 4, 5, 6, 7].map((n) => `hold-card-${n}`);
+const HOUR = 3_600_000;
+let author: string;
+let manager: string;
+
+beforeEach(async () => {
+  await resetDb();
+  identities({ author: AUTHOR, fan: FAN, admin: ADMIN, mod: MOD, agent: AGENT });
+  rolesOnMainSite(...[A, B, PLAIN, ...MANY].map((roleId) => ({ roleId, authorNumId: AUTHOR })));
+  reviewUpstream();
+  reviewOn();
+  legacyPolicyFixture();
+  (env as { WORK_SHARING_ENABLED?: string }).WORK_SHARING_ENABLED = "true";
+  appAdmins("admin");
+  author = await makeMember(AUTHOR);
+  manager = await makeReviewer(ADMIN);
+  await env.DB.prepare("UPDATE reviewers SET role='manager' WHERE member_id=?").bind(manager).run();
+  await makeReviewer(MOD);
+  await makeAgent(AGENT);
+  await eventsGate("on");
+  await event("cup");
+});
+afterEach(() => {
+  delete (env as { WORK_SHARING_ENABLED?: string }).WORK_SHARING_ENABLED;
+  vi.restoreAllMocks();
+  restoreUpstream();
+  reviewOff();
+  restoreLegacyPolicyFixture();
+});
+
+/** 報名中的一屆：昨天開始、明天截止，後天鎖內容。 */
+async function event(id: string, perAuthor = 10) {
+  const t = Date.now();
+  await env.DB.batch([
+    env.DB.prepare(`INSERT INTO card_events (id, kind, entry_mode, state, rehearsal, title, signup_from, signup_until, content_until, per_author, score_days, created_at, updated_at)
+      VALUES (?, 'contest', 'signup', 'open', 1, '{"en":"Cup"}', ?, ?, ?, ?, 28, 0, 0)`).bind(id, t - DAY_MS, t + DAY_MS, t + 2 * DAY_MS, perAuthor),
+    ...releaseSchedule(t + 3 * DAY_MS, 7, 4).map((at, i) => env.DB.prepare("INSERT INTO card_event_groups (event_id, no, release_at) VALUES (?, ?, ?)").bind(id, i + 1, at)),
+  ]);
+}
+const setEvent = (state: string, id = "cup") => env.DB.prepare("UPDATE card_events SET state=? WHERE id=?").bind(state, id).run();
+/** 內容截止（locked）：報名與內容的截止都過了，第一組還沒放出。 */
+const lockContent = () => env.DB.prepare("UPDATE card_events SET signup_until=?1-2, content_until=?1-1 WHERE id='cup'").bind(Date.now()).run();
+
+async function call(method: string, path: string, body?: unknown, token = "author") {
+  const ctx = createExecutionContext();
+  const res = await worker.fetch(new Request("https://e.test" + path, {
+    method, headers: { ...bearer(token), "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body),
+  }), env, ctx);
+  await waitOnExecutionContext(ctx);
+  return { status: res.status, json: (await res.json().catch(() => null)) as any };
+}
+const refused = async (p: ReturnType<typeof call>, status: number, error: string) => { const r = await p; expect([r.status, r.json?.error]).toEqual([status, error]); };
+async function enter(...cards: string[]) {
+  for (const roleId of cards) expect((await call("PUT", "/v1/me/card-events/cup/entry", { roleId })).status).toBe(200);
+}
+/** 略過報名的檢查，直接寫一列 entered。 */
+const force = (card: string) => env.DB.prepare("INSERT INTO card_event_entries (event_id, provider, source_role_id, member_id, state, entered_at, updated_at) VALUES ('cup', 'arkolink', ?, ?, 'entered', 1, 1)").bind(card, author).run();
+const withdraw = (card: string) => call("DELETE", `/v1/me/card-events/cup/entry/${card}`);
+
+/** 照網頁的流程送審；managed=false 是沒有進入託管的舊路徑。 */
+async function submit(source: string, managed = true) {
+  const view = (await readOwnerVisibility(env, source, "author", await getCard(env.DB, source, "arkolink"))).workVisibility;
+  const { versionId } = await submitHosted(env, {
+    memberId: author, account: AUTHOR, role: role({ roleId: source, authorNumId: AUTHOR }), token: "author", rating: GENERAL_RATING, operationId: crypto.randomUUID(), now: Date.now(),
+    ...(managed ? { expectedVisibility: { policyRevision: view.policyRevision, approvalRevision: view.approvalRevision } } : {}),
+  });
+  // 每週登記額度不是這裡要測的：登記算在上上週
+  await env.DB.prepare("UPDATE card_registrations SET registered_at=registered_at-?").bind(14 * DAY_MS).run();
+  return { version: versionId, id: (await env.DB.prepare("SELECT submission_id FROM hosting_versions WHERE version_id=?").bind(versionId).first<string>("submission_id"))! };
+}
+async function decide(id: string, verdict: "approve" | "reject" = "approve", reviewer = "reviewer-a") {
+  await claim(env.DB, id, reviewer, Date.now());
+  return stamp(env.DB, { submissionId: id, memberId: reviewer, verdict, note: verdict === "reject" ? "Needs work" : "", now: Date.now() }, env);
+}
+/** 報名、送審、過審：卡現在是壓住的。 */
+async function hold(source: string) {
+  await enter(source);
+  const s = await submit(source);
+  const result = await decide(s.id);
+  return { ...s, result };
+}
+/** 核准已記下、上架還沒開始就中斷：等補發的普通卡。 */
+async function approveUnpublished(source: string) {
+  const s = await submit(source);
+  await claim(env.DB, s.id, "reviewer-a", Date.now());
+  await expect(stamp(env.DB, { submissionId: s.id, memberId: "reviewer-a", verdict: "approve", note: "", now: Date.now() })).rejects.toThrow("visibility_sync_pending");
+  return s;
+}
+async function recover(ahead = HOUR) {
+  await reconcileUnfencedPublications(env, Date.now() + ahead);
+  await reconcileWorkAccess(env);
+}
+
+/** 備好符合 write 的寫入之後、整批送出之前先做一件事，重現「檢查之後、寫入之前」被別人搶先。請求內的 D1 session 也算。 */
+function racing(write: RegExp, act: () => Promise<unknown>): typeof env {
+  let armed = false, done = false;
+  const wrap = <T extends object>(db: T): T => new Proxy(db, { get(t, p) {
+    const v: any = Reflect.get(t, p);
+    if (p === "withSession") return (...a: unknown[]) => wrap(v.apply(t, a));
+    if (p === "prepare") return (sql: string) => { armed ||= write.test(sql); return v.call(t, sql); };
+    if (p === "batch") return async (list: D1PreparedStatement[]) => { if (armed && !done) { done = true; await act(); } return v.call(t, list); };
+    return typeof v === "function" ? v.bind(t) : v;
+  } });
+  return { ...env, DB: wrap(env.DB) };
+}
+
+const first = <T>(sql: string, ...b: unknown[]) => env.DB.prepare(sql).bind(...b).first<T>();
+const entryState = async (card: string) => (await first<{ state: string }>("SELECT state FROM card_event_entries WHERE source_role_id=?", card))?.state;
+const entryStates = async () => (await env.DB.prepare("SELECT state, COUNT(*) AS n FROM card_event_entries GROUP BY state ORDER BY state").all<{ state: string; n: number }>()).results;
+const reviewState = async (id: string) => (await first<{ status: string }>("SELECT status FROM review_submissions WHERE id=?", id))!.status;
+const permit = (version: string) => first<{ state: string; recovery_activity_at: number | null }>("SELECT state, recovery_activity_at FROM work_publication_permits WHERE version_id=?", version);
+const card = (source: string) => first<{ status: string; approved_version_id: string | null; approved_hosted_role_id: string | null; registered_at: number }>(
+  "SELECT status, approved_version_id, approved_hosted_role_id, registered_at FROM cards WHERE source_role_id=?", source);
+const access = (source: string) => first<{ access: string; sync_state: string; sync_operation_id: string | null }>("SELECT access, sync_state, sync_operation_id FROM managed_work_access WHERE source_role_id=?", source);
+/** 站上與 Harbor 兩邊都沒有公開過這張卡。 */
+async function expectPrivate(source: string) {
+  const c = await card(source);
+  if (c) expect(c).toMatchObject({ approved_version_id: null, approved_hosted_role_id: null });
+  expect(["approved", "unlisted"]).not.toContain(c?.status);
+  expect((await workPolicyGateway.state(env, "arkolink", source))?.access ?? "private").toBe("private");
+  expect((await access(source))?.access ?? "private").toBe("private");
+}
+const metric = async (operation: string, outcome: string) =>
+  Number((await opsMetrics(env.DB)).match(new RegExp(`hearthroom_card_event_total\\{operation="${operation}",outcome="${outcome}"\\} (\\d+)`))?.[1] ?? 0);
+
+describe("holding an approved entry", () => {
+  it("approval does not publish an entered card", async () => {
+    await enter(A);
+    const s = await submit(A);
+    const before = await card(A);
+    const result = await decide(s.id);
+    expect(result).toMatchObject({ cardStatus: "pending", approvals: 1, required: 1 });
+    expect(result.submission.status).toBe("pending");
+    // 送審時就有登記時間；核准沒有把它改成上榜時間
+    expect(await card(A)).toEqual(before);
+    expect(before!.status).toBe("pending");
+    expect(await permit(s.version)).toEqual({ state: "prepared", recovery_activity_at: null });
+    expect(await access(A)).toEqual({ access: "private", sync_state: "complete", sync_operation_id: null });
+    expect(await first("SELECT 1 AS ok FROM work_review_decisions WHERE submission_id=?", s.id)).toEqual({ ok: 1 });
+    expect(await entryState(A)).toBe("entered");
+    await expectPrivate(A);
+    const mine = await call("GET", "/v1/me/card-events/cup");
+    expect(mine.json.entries).toMatchObject([{ roleId: A, review: "approved" }]);
+  });
+
+  it("neither recovery path publishes it", async () => {
+    const s = await hold(A);
+    // 就算補發時間又被寫回來，補發也只會再壓住一次
+    await env.DB.prepare("UPDATE work_publication_permits SET recovery_activity_at=1 WHERE version_id=?").bind(s.version).run();
+    await recover();
+    expect(await permit(s.version)).toEqual({ state: "prepared", recovery_activity_at: null });
+    // 每小時那一輪從「同步中」的作品接手：照樣不放行
+    await env.DB.prepare("UPDATE managed_work_access SET sync_state='changing', sync_operation_id=(SELECT operation_id FROM work_publication_permits WHERE version_id=?) WHERE source_role_id=?").bind(s.version, A).run();
+    await reconcileWorkAccess(env);
+    expect((await card(A))!.status).toBe("pending");
+    await expectPrivate(A);
+  });
+
+  it.each(["draft", "cancelled", "settled"])("still holds when the event is %s and the feature is off", async (state) => {
+    await enter(A);
+    const s = await submit(A);
+    await setEvent(state);
+    await eventsGate("off");
+    await decide(s.id);
+    await recover(400 * DAY_MS);
+    expect((await card(A))!.status).toBe("pending");
+    await expectPrivate(A);
+  });
+
+  it("held cards do not starve ordinary ones", async () => {
+    for (const c of MANY.slice(0, 5)) await hold(c);
+    const plain = await approveUnpublished(PLAIN);
+    expect((await card(PLAIN))!.status).toBe("pending");
+    await reconcileUnfencedPublications(env, Date.now() + HOUR);
+    expect((await card(PLAIN))!.status).toBe("approved");
+    expect((await permit(plain.version))!.state).toBe("published");
+    for (const c of MANY.slice(0, 5)) await expectPrivate(c);
+  });
+
+  it("leaves no trace of publication", async () => {
+    await makeMember(FAN);
+    const fan = (await first<{ id: string }>("SELECT member_id AS id FROM identities WHERE external_id=?", String(FAN)).catch(() => null))?.id ?? `member-${FAN}`;
+    await env.DB.prepare("INSERT INTO member_follows VALUES (?,?,?)").bind(fan, author, Date.now()).run();
+    const s = await hold(A);
+    await recover();
+    const counts = await first(`SELECT (SELECT COUNT(*) FROM community_notifications) AS notices, (SELECT COUNT(*) FROM rank_publications) AS ranked,
+      (SELECT COUNT(*) FROM audit_log WHERE subject_kind='card_reward') AS rewarded, (SELECT COUNT(*) FROM card_update_events) AS updates,
+      (SELECT COUNT(*) FROM hosting_versions WHERE published_at IS NOT NULL OR state='approved') AS published`);
+    expect(counts).toEqual({ notices: 0, ranked: 0, rewarded: 0, updates: 0, published: 0 });
+    expect(await reviewState(s.id)).toBe("pending");
+
+    // 對照組：同一個作者沒報名的卡，追蹤者照樣收到
+    await decide((await submit(PLAIN)).id);
+    expect(await first("SELECT COUNT(*) AS n FROM community_notifications WHERE kind='followed_work' AND member_id=?", fan)).toEqual({ n: 1 });
+  });
+
+  it("a repeated stamp stays held and reports the real card state", async () => {
+    const s = await hold(A);
+    const again = await stamp(env.DB, { submissionId: s.id, memberId: "reviewer-a", verdict: "approve", note: "", now: Date.now() }, env);
+    expect(again).toMatchObject({ cardStatus: "pending", approvals: 1 });
+    expect(again.submission.status).toBe("pending");
+    await expectPrivate(A);
+    expect(await permit(s.version)).toEqual({ state: "prepared", recovery_activity_at: null });
+  });
+
+  it("the review page is told the card is not live", async () => {
+    await enter(A);
+    const s = await submit(A);
+    const { json } = await call("POST", `/v1/review/${s.id}/claim`, {}, "mod");
+    const res = await call("POST", `/v1/review/${s.id}/stamp`, { verdict: "approve", generation: json.generation }, "mod");
+    expect(res.status).toBe(200);
+    expect(res.json).toMatchObject({ status: "pending", cardStatus: "pending", stamps: { approve: 1, required: 1 }, reward: null });
+  });
+
+  it("a re-judged rejection is held too", async () => {
+    await enter(A);
+    const s = await submit(A);
+    await decide(s.id, "reject");
+    const flip = await startFlip(env, { id: s.id, memberId: manager, operationId: crypto.randomUUID(), reason: "Wrong call", now: Date.now() });
+    await stamp(env.DB, { submissionId: flip.id, memberId: manager, verdict: "approve", note: "", now: Date.now() }, env);
+    await recover();
+    await expectPrivate(A);
+    expect((await withdraw(A)).status).toBe(200);
+    await recover();
+    await expectPrivate(A);
+  });
+
+  it("is counted in /metrics", async () => {
+    await hold(A);
+    const ctx = createExecutionContext();
+    const text = await (await worker.fetch(new Request("https://e.test/metrics"), env, ctx)).text();
+    await waitOnExecutionContext(ctx);
+    expect(text).toContain("# TYPE hearthroom_card_event_total counter");
+    expect(text).toContain('hearthroom_card_event_total{operation="hold",outcome="held"} 1');
+    expect(text).not.toMatch(new RegExp(`card_event.*(${A}|cup)`));
+  });
+
+  it("withdrawing leaves the card private", async () => {
+    const s = await hold(A);
+    expect((await withdraw(A)).status).toBe(200);
+    await recover(10 * 60_000);
+    expect((await permit(s.version))!.state).toBe("cancelled");
+    await expectPrivate(A);
+  });
+
+  it("ordinary cards publish as before", async () => {
+    const result = await decide((await submit(PLAIN)).id);
+    expect(result).toMatchObject({ cardStatus: "approved", submission: { status: "approved" } });
+    expect((await card(PLAIN))!.status).toBe("approved");
+    expect(await metric("hold", "held")).toBe(0);
+  });
+});
+
+describe("the unmanaged path", () => {
+  it("an unmanaged entered card is not listed", async () => {
+    const s = await submit(A, false);
+    await force(A);
+    await expect(decide(s.id)).rejects.toMatchObject({ status: 409, message: "event_entry_unmanaged" });
+    expect((await card(A))!.status).toBe("pending");
+    expect(await reviewState(s.id)).toBe("pending");
+    expect(await first("SELECT COUNT(*) AS n FROM review_stamps")).toEqual({ n: 0 });
+    // 駁回不會公開任何東西，照常
+    await decide(s.id, "reject");
+    expect(await reviewState(s.id)).toBe("rejected");
+  });
+
+  it("an entry that lands between the check and the write still wins", async () => {
+    const s = await submit(A, false);
+    await claim(env.DB, s.id, "reviewer-a", Date.now());
+    const raced = racing(/INSERT INTO review_stamps/, () => force(A));
+    await expect(stamp(raced.DB, { submissionId: s.id, memberId: "reviewer-a", verdict: "approve", note: "", now: Date.now() }, raced)).rejects.toMatchObject({ status: 409, message: "event_entry_unmanaged" });
+    expect((await card(A))!.status).toBe("pending");
+    expect(await reviewState(s.id)).toBe("pending");
+  });
+
+  it("an unmanaged card outside an event is listed as before", async () => {
+    expect((await decide((await submit(PLAIN, false)).id)).cardStatus).toBe("approved");
+  });
+});
+
+describe("visibility", () => {
+  async function setAccess(source: string, targetAccess: string, token = "author") {
+    const { json } = await call("GET", `/v1/me/cards/${source}/visibility`);
+    return call("POST", `/v1/me/cards/${source}/visibility`, {
+      operationId: crypto.randomUUID(), targetAccess, expectedPolicyRevision: json.workVisibility.policyRevision, expectedApprovalRevision: json.workVisibility.approvalRevision,
+    }, token);
+  }
+
+  it("an entered card cannot be shared or restored", async () => {
+    // 還沒送審（未進入託管）、審核中、壓住：三種時候都一樣
+    await enter(A);
+    for (const to of ["unlisted", "public"]) await refused(setAccess(A, to), 409, "event_entry_locked");
+    const s = await submit(A);
+    for (const to of ["unlisted", "public"]) await refused(setAccess(A, to), 409, "event_entry_locked");
+    await decide(s.id);
+    for (const to of ["unlisted", "public"]) await refused(setAccess(A, to), 409, "event_entry_locked");
+    await expectPrivate(A);
+    expect(await permit(s.version)).toMatchObject({ state: "prepared" });
+    await refused(setAccess(A, "unlisted", "fan"), 403, "not_the_author");
+    // 沒報名的卡照常
+    expect((await setAccess(PLAIN, "unlisted")).status).toBe(200);
+  });
+
+  it("going private while held cancels the approval and needs a new review", async () => {
+    const s = await hold(A);
+    expect((await setAccess(A, "private")).status).toBe(200);
+    expect(await permit(s.version)).toMatchObject({ state: "cancelled" });
+    expect(await reviewState(s.id)).toBe("superseded");
+    expect(await entryState(A)).toBe("entered");
+    await recover();
+    await expectPrivate(A);
+    // 重新送審、再過審：照樣壓住
+    const again = await submit(A);
+    expect((await decide(again.id)).cardStatus).toBe("pending");
+    await recover();
+    await expectPrivate(A);
+  });
+
+  it.each([true, false])("sharing and entering at the same moment cannot both win (managed: %s)", async (managed) => {
+    if (managed) expect((await setAccess(A, "private")).status).toBe(200);
+    // 分享請求已通過檢查，寫入前卡片報了名
+    const { json } = await call("GET", `/v1/me/cards/${A}/visibility`);
+    const raced = racing(/INTO author_visibility_operations/, () => force(A));
+    const ctx = createExecutionContext();
+    const res = await worker.fetch(new Request(`https://e.test/v1/me/cards/${A}/visibility`, { method: "POST", headers: { ...bearer("author"), "Content-Type": "application/json" },
+      body: JSON.stringify({ operationId: crypto.randomUUID(), targetAccess: "unlisted", expectedPolicyRevision: json.workVisibility.policyRevision, expectedApprovalRevision: json.workVisibility.approvalRevision }) }), raced, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(res.status).toBe(409);
+    expect(await entryState(A)).toBe("entered");
+    await recover();
+    await expectPrivate(A);
+  });
+
+  it("a share that started before the entry is written keeps the card out", async () => {
+    const raced = racing(/INSERT INTO card_event_entries/, async () => expect((await setAccess(A, "unlisted")).status).toBe(200));
+    await expect(enterEvent(raced, { event: (await getEvent(env.DB, "cup"))!, memberId: author, provider: "arkolink", roleId: A, token: "author", now: Date.now() }))
+      .rejects.toMatchObject({ status: 409, message: "event_card_shared" });
+    expect(await entryState(A)).toBeUndefined();
+
+    // 分享還沒同步完：先請作者稍後再試
+    await setAccess(B, "private");
+    const pending = racing(/INSERT INTO card_event_entries/, () => env.DB.prepare("UPDATE managed_work_access SET sync_state='changing' WHERE source_role_id=?").bind(B).run());
+    await expect(enterEvent(pending, { event: (await getEvent(env.DB, "cup"))!, memberId: author, provider: "arkolink", roleId: B, token: "author", now: Date.now() }))
+      .rejects.toMatchObject({ status: 503, message: "visibility_sync_pending" });
+    expect(await entryState(B)).toBeUndefined();
+  });
+});
+
+describe("content lock", () => {
+  const edit = (c: string, token = "author") => call("POST", `/v1/cards/${c}/edit`, {}, token);
+  const register = (c: string, token = "author") => call("POST", "/v1/cards", { roleId: c, ...ratingBody(false), operationId: crypto.randomUUID() }, token);
+
+  it("content lock stops edits and submissions", async () => {
+    await enter(A, B);
+    expect((await edit(A)).status).toBe(200);
+    expect([200, 201]).toContain((await register(A)).status);
+    const held = await submit(B);
+    await decide(held.id);
+    await lockContent();
+    for (const c of [A, B]) {
+      await refused(edit(c), 409, "event_content_locked");
+      await refused(register(c), 409, "event_content_locked");
+    }
+    // 壓住的核准沒有被編輯請求作廢
+    expect(await permit(held.version)).toMatchObject({ state: "prepared" });
+    // 別人的卡照原本的拒絕，不透露它在參賽；沒報名的卡不受影響
+    expect((await edit(A, "fan")).json?.error).not.toBe("event_content_locked");
+    expect((await register(A, "fan")).status).toBe(403);
+    expect((await edit(PLAIN)).status).toBe(200);
+    expect([200, 201]).toContain((await register(PLAIN)).status);
+  });
+
+  it("stays locked while the event runs and after it ends", async () => {
+    await enter(A);
+    await lockContent();
+    for (const at of [Date.now() - 1, Date.now() - 100 * DAY_MS]) {
+      await env.DB.prepare("UPDATE card_event_groups SET release_at=? + no").bind(at - 10).run();
+      await refused(edit(A), 409, "event_content_locked");
+      await refused(register(A), 409, "event_content_locked");
+    }
+  });
+
+  it("a cancelled event does not lock edits, but the card is still held", async () => {
+    await enter(A);
+    await lockContent();
+    await setEvent("cancelled");
+    expect((await edit(A)).status).toBe(200);
+    await decide((await submit(A)).id);
+    await expectPrivate(A);
+  });
+});
+
+describe("cancelled events", () => {
+  it("cancelling retires every entry without publishing", async () => {
+    for (const c of MANY.slice(0, 4)) await hold(c);
+    await enter(...MANY.slice(4));
+    const pending = await submit(MANY[4]!);
+    await setEvent("cancelled");
+    await retireCancelledEntries(env, Date.now());
+    expect(await entryStates()).toEqual([{ state: "entered", n: 2 }, { state: "withdrawn", n: 5 }]);
+    await retireCancelledEntries(env, Date.now());
+    expect(await entryStates()).toEqual([{ state: "withdrawn", n: 7 }]);
+    expect(await metric("retire", "success")).toBe(7);
+    expect(await reviewState(pending.id)).toBe("superseded");
+    await recover();
+    for (const c of MANY) await expectPrivate(c);
+  });
+
+  it("one entry that keeps failing does not block the others", async () => {
+    await enter(...MANY);
+    await submit(MANY[0]!);
+    await env.DB.prepare("UPDATE card_event_entries SET updated_at=CAST(substr(source_role_id,-1) AS INTEGER)").run();
+    await setEvent("cancelled");
+    vi.spyOn(workPolicyGateway, "change").mockRejectedValue(new Error("Synthetic Provider unavailable"));
+    const t = Date.now();
+    await retireCancelledEntries(env, t);
+    await retireCancelledEntries(env, t + 60_000);
+    expect(await entryStates()).toEqual([{ state: "entered", n: 1 }, { state: "withdrawn", n: 6 }]);
+    expect(await entryState(MANY[0]!)).toBe("entered");
+    expect(await metric("retire", "error")).toBe(2);
+    expect(await metric("retire", "success")).toBe(6);
+    // 一直失敗也不會公開；恢復後自然收掉
+    await expectPrivate(MANY[0]!);
+    vi.restoreAllMocks();
+    await retireCancelledEntries(env, t + 120_000);
+    expect(await entryState(MANY[0]!)).toBe("withdrawn");
+  });
+
+  it("a whole batch of failing entries lets the next ones through", async () => {
+    await enter(...MANY);
+    for (const c of MANY.slice(0, 5)) await submit(c);
+    await env.DB.prepare("UPDATE card_event_entries SET updated_at=CAST(substr(source_role_id,-1) AS INTEGER)").run();
+    await setEvent("cancelled");
+    vi.spyOn(workPolicyGateway, "change").mockRejectedValue(new Error("Synthetic Provider unavailable"));
+    const t = Date.now();
+    await retireCancelledEntries(env, t);
+    expect(await entryStates()).toEqual([{ state: "entered", n: 7 }]);
+    await retireCancelledEntries(env, t + 60_000);
+    expect([await entryState(MANY[5]!), await entryState(MANY[6]!)]).toEqual(["withdrawn", "withdrawn"]);
+  });
+
+  it("deleted cards go straight out", async () => {
+    const s = await hold(A);
+    await env.DB.prepare("INSERT INTO author_card_deletions VALUES (?,?,0,'complete',0)").bind(author, A).run();
+    await setEvent("cancelled");
+    const change = vi.spyOn(workPolicyGateway, "change").mockRejectedValue(new Error("gone"));
+    await retireCancelledEntries(env, Date.now());
+    expect(change).not.toHaveBeenCalled();
+    expect(await entryState(A)).toBe("withdrawn");
+    expect(await reviewState(s.id)).toBe("pending");
+  });
+
+  it("the minute job picks up entries of a cancelled event, and stays silent otherwise", async () => {
+    const run = async () => {
+      const ctx = createExecutionContext();
+      await worker.scheduled(createScheduledController({ cron: "* * * * *", scheduledTime: Date.now() }), env, ctx);
+      await waitOnExecutionContext(ctx);
+    };
+    await hold(A);
+    // 同一拍的其他工作（工坊同步等）不連網路
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => Response.json({ events: [] }));
+    await run();
+    expect(await entryState(A)).toBe("entered");
+    expect([await metric("retire", "success"), await metric("retire", "error")]).toEqual([0, 0]);
+    await setEvent("cancelled");
+    await run();
+    expect(await entryState(A)).toBe("withdrawn");
+    expect(await metric("retire", "success")).toBe(1);
+  });
+
+  it("an empty run is one indexed lookup", async () => {
+    await enter(A);
+    const seen: string[] = [];
+    const db = new Proxy(env.DB, { get(t, p) {
+      if (p === "prepare") return (sql: string) => { seen.push(sql); return t.prepare(sql); };
+      const v = Reflect.get(t, p);
+      return typeof v === "function" ? v.bind(t) : v;
+    } });
+    await retireCancelledEntries({ ...env, DB: db }, Date.now());
+    expect(seen).toHaveLength(1);
+    const plan = (await env.DB.prepare("EXPLAIN QUERY PLAN " + seen[0]).all<{ detail: string }>()).results.map((r) => r.detail);
+    expect(plan[0]).toContain("card_event_cancelled");
+    expect(plan.join("\n")).toContain("card_event_entered");
+    expect(plan.join("\n")).not.toMatch(/SCAN e\b(?! USING)/);
+  });
+});
+
+describe("staff removal", () => {
+  const remove = (c: string, body: Record<string, unknown> = {}, token = "admin", id = "cup") =>
+    call("POST", `/v1/review/card-events/${id}/entries/${c}/state`, { state: "removed", reason: "Copied card", operationId: crypto.randomUUID(), ...body }, token);
+  const audits = async () => (await env.DB.prepare("SELECT subject_id, actor_member_id, action, reason, after_json FROM audit_log WHERE subject_kind='card_event'").all()).results;
+
+  it("a removed entry still cannot slip out", async () => {
+    const s = await hold(A);
+    const res = await remove(A);
+    expect([res.status, res.json]).toEqual([200, { roleId: A, state: "removed" }]);
+    expect(await permit(s.version)).toMatchObject({ state: "cancelled" });
+    expect(await reviewState(s.id)).toBe("superseded");
+    expect(await entryState(A)).toBe("removed");
+    await recover();
+    await expectPrivate(A);
+    expect(await audits()).toEqual([{ subject_id: "cup", actor_member_id: manager, action: "remove_entry", reason: "Copied card", after_json: JSON.stringify({ roleId: A, state: "removed" }) }]);
+  });
+
+  it("stays entered when the review cannot be ended", async () => {
+    await hold(A);
+    const change = vi.spyOn(workPolicyGateway, "change").mockRejectedValue(new Error("Synthetic Provider unavailable"));
+    expect((await remove(A)).status).toBe(503);
+    expect(await entryState(A)).toBe("entered");
+    expect(await audits()).toEqual([]);
+    change.mockRestore();
+    expect((await remove(A)).status).toBe(200);
+  });
+
+  it("stays entered when the card is submitted again meanwhile", async () => {
+    await hold(A);
+    const input = { eventId: "cup", provider: "arkolink" as const, roleId: A, reason: "Copied card", actor: manager, now: Date.now() };
+    await expect(removeEntry(racing(/UPDATE card_event_entries/, () => submit(A)), { ...input, operationId: crypto.randomUUID() })).rejects.toMatchObject({ status: 409, message: "visibility_operation_conflict" });
+    expect(await entryState(A)).toBe("entered");
+    expect(await audits()).toEqual([]);
+    await removeEntry(env, { ...input, operationId: crypto.randomUUID() });
+    expect(await entryState(A)).toBe("removed");
+  });
+
+  it("removing twice changes nothing more", async () => {
+    await enter(A, B);
+    const operationId = crypto.randomUUID();
+    expect((await remove(A, { operationId })).status).toBe(200);
+    expect((await remove(A, { operationId })).status).toBe(200);
+    expect((await remove(A)).status).toBe(200);
+    expect(await audits()).toHaveLength(1);
+    // 同一個操作編號不能拿去移出另一張卡
+    await refused(remove(B, { operationId }), 409, "event_operation_repeated");
+    expect(await entryState(B)).toBe("entered");
+  });
+
+  it("works in every phase of a sign-up event, and never in a window event", async () => {
+    await enter(...MANY.slice(0, 4));
+    expect((await remove(MANY[0]!)).status).toBe(200);
+    await lockContent();
+    expect((await remove(MANY[1]!)).status).toBe(200);
+    await env.DB.prepare("UPDATE card_event_groups SET release_at=1+no").run();
+    expect((await remove(MANY[2]!)).status).toBe(200);
+    await setEvent("cancelled");
+    expect((await remove(MANY[3]!)).status).toBe(200);
+    await refused(remove(A, {}, "admin", "xmas-2026"), 409, "event_read_only");
+  });
+
+  it("only application admins may remove, with a reason", async () => {
+    await enter(A);
+    await refused(remove(A, {}, "mod"), 403, "community_admin_required");
+    await refused(remove(A, {}, "agent"), 403, "agent_not_allowed");
+    for (const reason of [undefined, "", "   ", 5, "x".repeat(301)]) expect(await remove(A, { reason })).toMatchObject({ status: 400, json: { error: "event_invalid", field: "reason" } });
+    for (const state of [undefined, "entered", "withdrawn"]) expect(await remove(A, { state })).toMatchObject({ status: 400, json: { error: "event_invalid", field: "state" } });
+    expect((await remove(A, { operationId: "nope" })).status).toBe(400);
+    expect(await entryState(A)).toBe("entered");
+  });
+
+  it("an unknown or withdrawn entry is not found", async () => {
+    await refused(remove(A), 404, "not_found");
+    await refused(remove(A, {}, "admin", "nowhere"), 404, "not_found");
+    await enter(A);
+    await withdraw(A);
+    await refused(remove(A), 404, "not_found");
+    expect(await audits()).toEqual([]);
+  });
+});

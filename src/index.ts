@@ -190,6 +190,7 @@ import { blogRoutes } from "./blog-routes";
 import { cardSitemapXml, refreshCardSitemap, sitemapIndexXml, sitemapXml } from "./sitemap";
 import { campaignRoutes } from "./campaign-routes";
 import { cardEventRoutes } from "./card-event-routes";
+import { assertEntryEditable, retireCancelledEntries } from "./card-events";
 import { issueShortLink } from "./short-link-issuance";
 import { cardRewardRoutes, rewardOnApproval } from "./card-reward-routes";
 import {CARD_REWARD_PUBLICATION_PATH,cardRewardPublicationRoutes} from './card-reward-publication';
@@ -2500,6 +2501,7 @@ app.post("/v1/cards", async (c) => {
   if(!hostingKey(c.env,provider))throw new HttpError(503,"hosting_unavailable");
   const role = await hostGateway.read(c.env,bearer,roleId,provider);
   if (role.authorNumId !== me.accountNumId) throw new HttpError(403, "not the author of this card");
+  await assertEntryEditable(c.env.DB, provider, roleId, Date.now());
   // 登記的人一定是成員：作者頁與卡片上的作者連結都靠成員的公開 ID
   const memberId = await resolveMember(c.env.DB, provider, me.accountNumId, Date.now(),me);
   if(Array.isArray(body.distribute)&&body.distribute.length)throw new HttpError(410,'service_retired');
@@ -2594,6 +2596,7 @@ app.post('/v1/cards/:roleId/edit',async(c)=>{
  const provider=providerOf(c);
  if(!hostingKey(c.env,provider))throw new HttpError(503,'hosting_unavailable');
  const memberId=await resolveMember(c.env.DB,provider,me.accountNumId,Date.now(),me);
+ await assertEntryEditable(c.env.DB,provider,c.req.param('roleId'),Date.now(),memberId);
  const result=await beginHostedEdit(c.env.DB,memberId,c.req.param('roleId'),Date.now(),provider,c.env);
  note(c,{event:'register',detail:result.resubmit?'review_superseded':'draft_edit'});
  return c.json(result,200,{'Cache-Control':'private, no-store'});
@@ -4251,6 +4254,7 @@ export default {
       run(drainProviderWorkshopOutbox(cronEnv,DEFAULT_PROVIDER,WORKSHOP_OUTBOX_MINUTE_BATCH).then((r)=>(r.applied>0?dispatchPush(cronEnv):0)).catch(()=>{console.warn('Workshop outbox sync unavailable');}));
       // 背景封存佇列每分鐘掃到期任務（補跑 waitUntil 未完成或暫時性失敗的封存）
       run(drainSealJobs(cronEnv,event.scheduledTime).catch(()=>{console.warn('Hosting seal queue drain unavailable');}));
+      run(retireCancelledEntries(cronEnv,event.scheduledTime).catch(async()=>{console.warn('Cancelled card event sweep unavailable');await bumpOp(cronEnv.DB,'card_event','retire','error');}));
       finish();
       return;
     }

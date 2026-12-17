@@ -637,6 +637,8 @@ async function gameSkipStatements(db: D1Database, row: SubmissionRow, input: Dec
   ];
 }
 
+const ENTERED_CARD = `SELECT 1 FROM cards c JOIN card_event_entries e ON e.provider = c.provider AND e.source_role_id = c.source_role_id AND e.state = 'entered' WHERE c.id = ?`;
+
 export async function stamp(
   db: D1Database,
   input: DecisionInput & { final?: FinalizeInfo },
@@ -658,7 +660,9 @@ export async function stamp(
    if(!env)throw new HttpError(503,'visibility_sync_pending');
    await finalizeManagedReview(env,row.id,'stamp');
    const count=await db.prepare("SELECT count(*) n FROM review_stamps WHERE submission_id=? AND verdict='approve'").bind(row.id).first<{n:number}>();
-   return {submission:await getSubmission(db,row.id),cardStatus:'approved',approvals:count?.n??0,required:STAMPS_REQUIRED[row.kind]};
+   // 參賽卡核准後仍壓著：回卡片的真實狀態，不說成已上榜
+   const card=await db.prepare('SELECT status FROM cards WHERE id=?').bind(row.card_id).first<{status:CardStatus}>();
+   return {submission:await getSubmission(db,row.id),cardStatus:card!.status,approvals:count?.n??0,required:STAMPS_REQUIRED[row.kind]};
   }
 
   const system = !!input.final?.system;
@@ -722,6 +726,8 @@ export async function stamp(
     // 託管作品要等同步完成才真的過審（work-publication.ts）；保留期從審核員定案這一刻起算
     writes.push(retainStatement(db, row.id, input.now, input.final?.retainMs ?? RETAIN_MS));
   } else if (approvals >= required) {
+    // 沒進入託管的卡沒有上架許可可以壓住：報名中就整批不寫
+    writes.push(db.prepare(`SELECT CASE WHEN EXISTS (${ENTERED_CARD}) THEN json('event_entry_unmanaged') END`).bind(row.card_id));
     try { await reserveUpdateNotification(db,row.id,input.now); }
     catch (error) { if (flipAdopted) await releaseFlipVersion(db, row); throw error; }
     cardStatus = "approved";
@@ -770,6 +776,7 @@ export async function stamp(
       }
     }
     if (flipAdopted) await releaseFlipVersion(db, row);
+    if (!managed && input.verdict === "approve" && await db.prepare(ENTERED_CARD).bind(row.card_id).first()) throw new HttpError(409, "event_entry_unmanaged");
     if(error instanceof Error && error.message.includes('review_withdrawal_blocked')){
       await assertReviewNotWithdrawn(db, row.id);
       throw new HttpError(409, 'claim changed');

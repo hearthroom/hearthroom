@@ -4,6 +4,7 @@ import { DEFAULT_PROVIDER, openApiBaseOf } from './providers';
 import {assertNormalMember} from './test-accounts';
 import {Hono} from 'hono';
 import {bodyLimit} from 'hono/body-limit';
+import {activeEntry} from './card-events';
 import {getCard,upsertCard,finishManagedWithdrawal,type CardRow} from './cards';
 import {hostGateway,assertPublicationCover,assertPublicationFields,assertPresetTag} from './hosting';
 import {requireMember,resolveMember} from './members';
@@ -25,6 +26,8 @@ function parseCommand(value:unknown):AuthorCommand{
   ||(b.action==='cancel_review'?b.targetAccess!==undefined:!['private','unlisted','public'].includes(String(b.targetAccess))))throw new HttpError(400,'invalid_arguments');
  return {operationId:b.operationId,action:b.action==='cancel_review'?'cancel_review':'set_access',...(b.action==='cancel_review'?{}:{targetAccess:b.targetAccess as AuthorCommand['targetAccess']}),expectedPolicyRevision:b.expectedPolicyRevision,expectedApprovalRevision:b.expectedApprovalRevision};
 }
+// 參賽期間只能收回私人。檢查之後才報名的，由寫入語句裡的這個條件擋下
+const NOT_ENTERED=`NOT EXISTS(SELECT 1 FROM card_event_entries WHERE provider='${DEFAULT_PROVIDER}' AND source_role_id=? AND state='entered')`;
 const findOperation=(env:Env,member:string,id:string)=>env.DB.prepare('SELECT * FROM author_visibility_operations WHERE member_id=? AND operation_id=?').bind(member,id).first<AuthorOperation>();
 
 // Old DELETE is explicit author intent to withdraw. Enroll it through the same
@@ -71,8 +74,9 @@ async function enrollAuthorOperation(env:Env,member:{id:string;externalId:number
  await upsertCard(env.DB,role,0,{status:'unshared',preserveExisting:true,additionalWrites:cardId=>[
   env.DB.prepare(`INSERT OR IGNORE INTO managed_work_access(work_id,provider,source_role_id,access,epoch,restriction,approved_role_id,sync_state,sync_operation_id)
    SELECT ?,'${DEFAULT_PROVIDER}',?,?,0,?,?,'changing',?
-   WHERE NOT EXISTS(SELECT 1 FROM author_card_deletions WHERE member_id=? AND source_role_id=? AND state<>'rejected')`)
-   .bind(work.id,source,command.targetAccess,restriction,row?.approved_hosted_role_id??null,providerOperation,member.id,source),
+   WHERE NOT EXISTS(SELECT 1 FROM author_card_deletions WHERE member_id=? AND source_role_id=? AND state<>'rejected')
+   AND (?='private' OR ${NOT_ENTERED})`)
+   .bind(work.id,source,command.targetAccess,restriction,row?.approved_hosted_role_id??null,providerOperation,member.id,source,command.targetAccess,source),
   env.DB.prepare(`INSERT OR IGNORE INTO author_visibility_operations(member_id,operation_id,source_role_id,work_id,provider_operation_id,intent,command,state,created_at,updated_at) SELECT ?,?,?,?,?,?,?,'pending',?,? WHERE EXISTS(SELECT 1 FROM managed_work_access WHERE work_id=? AND epoch=0 AND sync_operation_id=?)`).bind(member.id,command.operationId,source,work.id,providerOperation,intent,JSON.stringify(pg),now,now,work.id,providerOperation),
   env.DB.prepare(`INSERT OR IGNORE INTO visibility_operations(work_id,operation_id,root_operation_id,command,intent_hash,state,updated_at) SELECT work_id,provider_operation_id,provider_operation_id,command,?,'intent',? FROM author_visibility_operations WHERE member_id=? AND operation_id=? AND intent=? AND state='pending'`).bind(hash,now,member.id,command.operationId,intent),
   env.DB.prepare(`UPDATE cards SET rating='R' WHERE id=? AND approved_version_id IS NULL AND EXISTS(SELECT 1 FROM managed_work_access WHERE work_id=? AND sync_operation_id=?)`).bind(cardId,work.id,providerOperation),
@@ -237,6 +241,8 @@ workSharingCommandRoutes.post('/v1/me/cards/:id/visibility',bodyLimit({maxSize:4
  if(op)await workPolicyGateway.owner(c.env,DEFAULT_PROVIDER,source,token,true);
  if(!op){
   const view=await readOwnerVisibility(c.env,source,token,row,true);
+  const opens=command.action!=='cancel_review'&&command.targetAccess!=='private';
+  if(opens&&await activeEntry(c.env.DB,DEFAULT_PROVIDER,source))throw new HttpError(409,'event_entry_locked');
   if(command.action!=='cancel_review'&&command.targetAccess!=='public'&&view.workVisibility.rewardRetention){const r=view.workVisibility.rewardRetention;throw new HttpError(409,'card_reward_public_locked',undefined,{publicUntil:r.publicUntil,publicDays:r.days,requiredCredits:r.recoveryCredits});}
   if(view.workVisibility.policyRevision!==command.expectedPolicyRevision||view.workVisibility.approvalRevision!==command.expectedApprovalRevision)throw new HttpError(409,'visibility_operation_conflict');
   if(view.workVisibility.syncState!=='complete')throw new HttpError(503,'visibility_sync_pending');
@@ -264,8 +270,9 @@ workSharingCommandRoutes.post('/v1/me/cards/:id/visibility',bodyLimit({maxSize:4
   await c.env.DB.batch([
    c.env.DB.prepare(`INSERT OR IGNORE INTO author_visibility_operations(member_id,operation_id,source_role_id,work_id,provider_operation_id,intent,command,state,created_at,updated_at)
     SELECT ?,?,?,?,?,?,?,'pending',?,? WHERE EXISTS(SELECT 1 FROM managed_work_access WHERE work_id=? AND epoch=? AND sync_state='complete' AND moderation_revision=confirmed_moderation_revision)
-    AND NOT EXISTS(SELECT 1 FROM author_card_deletions WHERE member_id=? AND source_role_id=? AND state<>'rejected')`)
-    .bind(member.id,command.operationId,source,p.work_id,providerOperation,intent,JSON.stringify(pg),now,now,p.work_id,p.epoch,member.id,source),
+    AND NOT EXISTS(SELECT 1 FROM author_card_deletions WHERE member_id=? AND source_role_id=? AND state<>'rejected')
+    AND (?=0 OR ${NOT_ENTERED})`)
+    .bind(member.id,command.operationId,source,p.work_id,providerOperation,intent,JSON.stringify(pg),now,now,p.work_id,p.epoch,member.id,source,Number(opens),source),
    c.env.DB.prepare(`INSERT OR IGNORE INTO visibility_operations(work_id,operation_id,root_operation_id,command,intent_hash,state,updated_at) SELECT work_id,provider_operation_id,provider_operation_id,command,?,'intent',? FROM author_visibility_operations WHERE member_id=? AND operation_id=? AND intent=? AND state='pending'`).bind(hash,now,member.id,command.operationId,intent),
    c.env.DB.prepare(`UPDATE managed_work_access SET sync_state='changing',sync_operation_id=? WHERE work_id=? AND epoch=? AND sync_state='complete' AND moderation_revision=confirmed_moderation_revision AND EXISTS(SELECT 1 FROM author_visibility_operations WHERE member_id=? AND operation_id=? AND intent=? AND state='pending')`).bind(providerOperation,p.work_id,p.epoch,member.id,command.operationId,intent),
   ]);
