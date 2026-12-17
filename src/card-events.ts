@@ -227,9 +227,13 @@ export async function setEventState(db: D1Database, id: string, state: "open" | 
 }
 
 /** 只在報名截止後、第一組放出前（closed、locked）分組；只收這一屆「已報名」的卡，組號要存在，null 是取消分組。 */
-export async function assignGroups(db: D1Database, id: string, items: { roleId: string; group: number | null }[], actor: string, operationId: string, now: number): Promise<void> {
-  const done = await priorSubject(db, actor, operationId, "assign_groups", id);
-  if (done) return;
+export async function assignGroups(db: D1Database, id: string, items: { roleId: string; group: number | null }[], actor: string, operationId: string, now: number): Promise<CardEvent> {
+  const replay = async () => {
+    const p = await priorSubject(db, actor, operationId, "assign_groups", id);
+    return p ? mustEvent(db, p) : null;
+  };
+  const done = await replay();
+  if (done) return done;
   const e = await mustEvent(db, id);
   readOnly(e);
   const phase = eventPhase(e, now);
@@ -245,12 +249,24 @@ export async function assignGroups(db: D1Database, id: string, items: { roleId: 
   const entered = await db.prepare(`SELECT source_role_id FROM card_event_entries WHERE event_id = ? AND state = 'entered' AND source_role_id IN (SELECT value FROM json_each(?))`)
     .bind(id, JSON.stringify([...ids])).all<{ source_role_id: string }>();
   if (entered.results.length !== ids.size) throw bad();
+  // 分組與時間表共用 revision 當鎖：輸掉競爭（同時有人改組數或另一次分組）時，稽核與分組都不寫。
+  const auditId = crypto.randomUUID();
+  let changed: number;
   try {
-    await db.batch([
-      auditStmt(db, audit(id, actor, "assign_groups", {}, { items }, operationId, now)),
-      ...items.map((it) => db.prepare("UPDATE card_event_entries SET group_no = ?, updated_at = ? WHERE event_id = ? AND source_role_id = ? AND state = 'entered'").bind(it.group, now, id, it.roleId)),
+    const results = await db.batch([
+      db.prepare("UPDATE card_events SET revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?").bind(now, id, e.revision),
+      auditStmtIfChanged(db, audit(id, actor, "assign_groups", {}, { items }, operationId, now, auditId)),
+      ...items.map((it) => db.prepare("UPDATE card_event_entries SET group_no = ?, updated_at = ? WHERE event_id = ? AND source_role_id = ? AND state = 'entered' AND EXISTS (SELECT 1 FROM audit_log WHERE id = ?)")
+        .bind(it.group, now, id, it.roleId, auditId)),
     ]);
+    changed = results[0]!.meta.changes;
   } catch (err) {
-    await replayOr(db, err, () => priorSubject(db, actor, operationId, "assign_groups", id));
+    return replayOr(db, err, replay);
   }
+  if (!changed) {
+    const again = await replay();
+    if (again) return again;
+    throw new HttpError(409, "event_revision_conflict", undefined, { revision: (await mustEvent(db, id)).revision });
+  }
+  return mustEvent(db, id);
 }

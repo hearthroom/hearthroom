@@ -51,8 +51,7 @@ export function cardEventRoutes(): Hono<{ Bindings: Env }> {
   app.put("/v1/review/card-events/:id/groups", limit, async (c) => {
     const actor = await editor(c);
     const b = await bodyOf(c);
-    await assignGroups(c.env.DB, c.req.param("id"), b.items as never, actor, operationOf(b.operationId), Date.now());
-    return c.json({ ok: true });
+    return c.json(await assignGroups(c.env.DB, c.req.param("id"), b.items as never, actor, operationOf(b.operationId), Date.now()));
   });
 
   return app;

@@ -2,7 +2,7 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DAY_MS, EVENT_DEFAULTS, releaseSchedule } from "../shared/card-events";
 import { XMAS_2026 } from "../shared/xmas-2026";
-import { saveEvent, type EventInput } from "../src/card-events";
+import { assignGroups, saveEvent, type EventInput } from "../src/card-events";
 import worker from "../src/index";
 import { appAdmins, bearer, eventsGate, identities, makeAgent, makeMember, makeReviewer, resetDb, restoreUpstream } from "./helpers";
 
@@ -299,6 +299,33 @@ describe("assigning groups", () => {
     expect((await assign("trial-1", [{ roleId: "card-a", group: 3 }])).status).toBe(200);
     expect((await assign("trial-1", [{ roleId: "card-a", group: null }])).status).toBe(200);
     expect(await count("SELECT COUNT(*) AS n FROM card_event_entries WHERE group_no IS NOT NULL")).toBe(0);
+  });
+
+  it("an assignment bumps the revision, so a save holding the old one loses and nothing moves", async () => {
+    const [first, times] = at("closed");
+    await openAt(first, times);
+    await enter("card-a");
+    const e = await read("trial-1");
+    const got = await assign("trial-1", [{ roleId: "card-a", group: 4 }]);
+    expect([got.status, got.json.revision]).toEqual([200, e.revision + 1]);
+    const lost = await save(resend(e, { groups: e.groups.slice(0, 3) }));
+    expect([lost.status, lost.json.error]).toEqual([409, "event_revision_conflict"]);
+    expect((await read("trial-1")).groups).toHaveLength(4);
+    expect(await env.DB.prepare("SELECT group_no FROM card_event_entries WHERE source_role_id='card-a'").first("group_no")).toBe(4);
+  });
+
+  it("an assignment whose event changed between its read and its write writes neither entries nor audit", async () => {
+    const [first, times] = at("closed");
+    await openAt(first, times);
+    await enter("card-a");
+    // 讀完屆次之後、寫入之前有人改了這一屆：在真正的 batch 前插入一次版本變動
+    const racing = { prepare: env.DB.prepare.bind(env.DB), batch: async (s: D1PreparedStatement[]) => {
+      if (s.length > 2) await env.DB.prepare("UPDATE card_events SET revision = revision + 1 WHERE id='trial-1'").run();
+      return env.DB.batch(s);
+    } } as unknown as D1Database;
+    await expect(assignGroups(racing, "trial-1", [{ roleId: "card-a", group: 4 }], `member-${ADMIN}`, op(), now())).rejects.toMatchObject({ message: "event_revision_conflict" });
+    expect(await env.DB.prepare("SELECT group_no FROM card_event_entries WHERE source_role_id='card-a'").first("group_no")).toBeNull();
+    expect(await count("SELECT COUNT(*) AS n FROM audit_log WHERE action='assign_groups'")).toBe(0);
   });
 
   async function resetEvent() {
