@@ -160,9 +160,9 @@ async function platformReadmes(env: Env, repository: GameRepository, commit: str
 }
 
 // A public Git advertisement remains available when the anonymous REST
-// request fails. Only use the configured official repository, never an
-// alternate host, unverified caller SHA or a different ref.
-async function officialGitRef(env: Env, repository: GameRepository, tag?: string): Promise<string> {
+// request fails. Only use the configured platform repository (official or
+// community), never an alternate host, unverified caller SHA or a different ref.
+async function platformGitRef(env: Env, repository: GameRepository, tag?: string): Promise<string> {
   const { owner, repo } = repository;
   if (!tag && !await useGameRateLimit(env.DB, "git_fetch", "site", Math.floor(Date.now() / 60_000), 60)) {
     throw new HttpError(503, "github_rate_limited");
@@ -198,8 +198,8 @@ export async function indexPlatformSource(env: Env, raw: { source: string; commi
   const commit = githubCommit(raw.commit);
   if (!commit) throw invalid();
   const head = () => defaultSourceCommit(env, repository).catch(error => {
-    if (kind !== "official" || !(error instanceof HttpError) || error.status !== 503) throw error;
-    return officialGitRef(env, repository);
+    if (!(error instanceof HttpError) || error.status !== 503) throw error;
+    return platformGitRef(env, repository);
   });
   if (await head() !== commit) throw new HttpError(409, "source_commit_changed");
   const { source, index } = await loadSourceSnapshot(env, repository, commit, kind);
@@ -234,8 +234,8 @@ export async function indexComponent(env: Env, input: IndexInput, kind: Platform
     const resolved = await getBytes(resolveUrl, 2 * MIB).then(bytes =>
       (parseJson(bytes) as { sha?: unknown } | null)?.sha
     ).catch(error => {
-      if (kind !== "official" || !(error instanceof HttpError) || error.status !== 503) throw error;
-      return officialGitRef(env, repository, `${input.component}@${input.version}`);
+      if (!(error instanceof HttpError) || error.status !== 503) throw error;
+      return platformGitRef(env, repository, `${input.component}@${input.version}`);
     });
     if (resolved !== commit) throw invalid();
     const source = parseJson(await raw("hearthroom-source.json", 128 * 1024));
@@ -300,7 +300,7 @@ export async function indexComponent(env: Env, input: IndexInput, kind: Platform
     const versionReadmes = await componentReadmes(env, kind, path, raw);
     // A newly pushed tag can be visible before all raw files are served.
     // Do not make a transient missing guide permanent on an immutable release.
-    if (kind === "official" && input.expectedReadmes?.some(lang => !versionReadmes.some(file => file.lang === lang))) {
+    if (input.expectedReadmes?.some(lang => !versionReadmes.some(file => file.lang === lang))) {
       throw unreachable();
     }
     const media: { key: string; type: string }[] = [];

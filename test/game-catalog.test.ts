@@ -61,7 +61,7 @@ it("indexes approved community versions through the service, rejects legacy revi
   let gitTag = "";
   const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async input => {
     const url = new URL(String(input));
-    if (url.host === "github.com" && url.pathname === "/fixture/official-catalog.git/info/refs") {
+    if (url.host === "github.com" && ["/fixture/official-catalog.git/info/refs", "/fixture/catalog.git/info/refs"].includes(url.pathname)) {
       const packet = (line: string) => (line.length + 4).toString(16).padStart(4, "0") + line;
       return new Response("001e# service=git-upload-pack\n0000" +
         packet(gitHead + " HEAD\0symref=HEAD:refs/heads/main\n") + packet(gitHead + " refs/heads/main\n") +
@@ -133,7 +133,9 @@ it("indexes approved community versions through the service, rejects legacy revi
   expect((await api("/internal/components/index-community", { ...payload, source: "github:fixture/other" }, undefined, "community")).status).toBe(403);
   const registration = await api("/internal/components/index-community", payload, undefined, "community");
   expect(registration.status, JSON.stringify(registration.data)).toBe(201);
-  expect(registration.data.status).toBe("approved");
+  expect(registration.data).toMatchObject({
+    id: "community/demo", version: release, status: "approved", commit: first, readmeLanguages: ["default", "ja"],
+  });
   const storedReadmes = await env.DB.prepare("SELECT lang FROM game_component_readmes WHERE review_id=? ORDER BY lang")
     .bind(registration.data.reviewId).all();
   expect(storedReadmes.results).toEqual([{ lang: "default" }, { lang: "ja" }]);
@@ -255,6 +257,34 @@ it("indexes approved community versions through the service, rejects legacy revi
   expect((await api("/internal/components/index-official", official, undefined, "official")).status).toBe(422);
   gitTag = "";
   expect((await api("/internal/components/index-official", official, undefined, "official")).status).toBe(503);
-  expect((await api("/internal/components/index-community", { ...payload, commit: second }, undefined, "community")).status).toBe(503);
-  expect(fetch.mock.calls.filter(([url]) => String(url).startsWith("https://github.com/fixture/catalog.git/"))).toHaveLength(0);
+
+  // Community source shares the same expectedReadmes guard, readback fields, and Git smart-HTTP fallback.
+  restLimited = false;
+  release = "1.4.0";
+  const communityCommit = "f".repeat(40);
+  tag = communityCommit;
+  main = communityCommit;
+  const communityRelease = { ...payload, version: release, commit: communityCommit, expectedReadmes: ["default", "ja"] };
+  missingJapanese = true;
+  expect((await api("/internal/components/index-community", communityRelease, undefined, "community")).status).toBe(503);
+  expect((await api(`/v1/components/community/demo?version=${release}&lang=ja`)).status).toBe(404);
+  missingJapanese = false;
+  for (const status of [201, 200]) {
+    expect(await api("/internal/components/index-community", communityRelease, undefined, "community")).toMatchObject({
+      status, data: { id: "community/demo", version: release, status: "approved", commit: communityCommit, readmeLanguages: ["default", "ja"] },
+    });
+  }
+  restLimited = true;
+  gitHead = gitTag = communityCommit;
+  const communitySourcePayload = { source: src, commit: main };
+  expect((await api("/internal/components/index-source/community", communitySourcePayload, undefined, "community")).status).toBe(200);
+  expect(await api("/internal/components/index-community", communityRelease, undefined, "community")).toMatchObject({
+    status: 200, data: { id: "community/demo", version: release, status: "approved", commit: communityCommit, readmeLanguages: ["default", "ja"] },
+  });
+  gitHead = gitTag = second;
+  expect((await api("/internal/components/index-source/community", communitySourcePayload, undefined, "community")).status).toBe(409);
+  expect((await api("/internal/components/index-community", communityRelease, undefined, "community")).status).toBe(422);
+  gitTag = "";
+  expect((await api("/internal/components/index-community", communityRelease, undefined, "community")).status).toBe(503);
+  expect(fetch.mock.calls.filter(([url]) => String(url).startsWith("https://github.com/fixture/catalog.git/")).length).toBeGreaterThan(0);
 });
