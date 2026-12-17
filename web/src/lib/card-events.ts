@@ -228,9 +228,9 @@ export const fetchStaffEvent = (id: string, token: string) => manage<StaffEventD
 /** 沒給 expectedRevision 是建立草稿。 */
 export const saveStaffEvent = (input: StaffEventInput, operationId: string, token: string, expectedRevision?: number) =>
   manage<StaffEvent>(token, "", "POST", { ...input, operationId, expectedRevision });
-export const setStaffEventState = (id: string, state: "open" | "cancelled", operationId: string, token: string) =>
-  manage<StaffEvent>(token, `/${encodeURIComponent(id)}/state`, "POST", { state, operationId });
-/** expectedRevision 是讀到名單時的版本：之後有人改過就 409，不蓋掉別人的。 */
+/** 這兩個的 expectedRevision 是畫面讀到的版本：之後有人改過就 409，不照舊畫面開啟、取消或分組。 */
+export const setStaffEventState = (id: string, state: "open" | "cancelled", operationId: string, token: string, expectedRevision: number) =>
+  manage<StaffEvent>(token, `/${encodeURIComponent(id)}/state`, "POST", { state, operationId, expectedRevision });
 export const assignEventGroups = (id: string, items: { roleId: string; group: number | null }[], operationId: string, token: string, expectedRevision: number) =>
   manage<StaffEvent>(token, `/${encodeURIComponent(id)}/groups`, "PUT", { items, operationId, expectedRevision });
 export const removeEventEntry = (id: string, roleId: string, reason: string, operationId: string, token: string) =>

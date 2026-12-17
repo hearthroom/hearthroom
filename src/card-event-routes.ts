@@ -102,13 +102,13 @@ export function cardEventRoutes(deps: CardEventDeps): Hono<{ Bindings: Env }> {
     const actor = await editor(c);
     const b = await bodyOf(c);
     if (b.state !== "open" && b.state !== "cancelled") throw new HttpError(400, "event_invalid", undefined, { field: "state" });
-    return c.json(await setEventState(c.env.DB, c.req.param("id"), b.state, actor, operationOf(b.operationId), Date.now()));
+    return c.json(await setEventState(c.env.DB, c.req.param("id"), b.state, actor, operationOf(b.operationId), Date.now(), b.expectedRevision));
   });
 
   app.put("/v1/review/card-events/:id/groups", limit, async (c) => {
     const actor = await editor(c);
     const b = await bodyOf(c);
-    return c.json(await assignGroups(c.env.DB, c.req.param("id"), b.items as never, actor, operationOf(b.operationId), Date.now(), b.expectedRevision as number | undefined));
+    return c.json(await assignGroups(c.env.DB, c.req.param("id"), b.items as never, actor, operationOf(b.operationId), Date.now(), b.expectedRevision));
   });
 
   app.post("/v1/review/card-events/:id/entries/:roleId/state", limit, async (c) => {

@@ -223,6 +223,14 @@ describe('the schedule', () => {
     expect(field('contentUntil').value).toBe('2027-02-25T12:00');
   });
 
+  it('the content deadline still follows after the first release was cleared', async () => {
+    await draft();
+    await fill('release.1', FIRST);
+    await fill('release.1', '');
+    await fill('release.1', '2027-03-02T20:00');
+    expect(field('contentUntil').value).toBe('2027-03-01T20:00');
+  });
+
   it('a new event is a trial, states one time zone, and goes out as one schedule', async () => {
     handle = (c) => (c.method === 'POST' ? ok(event({ id: c.body.id, revision: 1 })) : undefined);
     await draft();
@@ -309,6 +317,51 @@ describe('saving', () => {
     expect($('[data-form-error]').textContent).toBe(t('events.error.event_invalid'));
   });
 
+  it('a conflict notice goes away once the form has caught up and saved', async () => {
+    // 別人只改了分組：版本往前，設定沒變。先存設定被擋，再存分組也被擋並重讀，之後設定就存得進去
+    handle = (c) => {
+      if (c.method === 'GET') return undefined;
+      if (c.body.expectedRevision !== 5) return refuse(409, 'event_revision_conflict', { revision: 5 });
+      return ok((current = closed({ revision: 6, perAuthor: 2 })));
+    };
+    await open(closed(), [entry('a')]);
+    await fill('perAuthor', '2');
+    await pick('a', '2');
+    current = closed({ revision: 5 });
+    await press('save-event');
+    await seen('[data-conflict]');
+    await press('save-groups');
+    await vi.waitFor(() => expect(host.querySelector('[data-conflict]')).toBeNull());
+    expect(field('perAuthor').value).toBe('2');
+    await press('save-event');
+    await vi.waitFor(() => expect($('[data-event-form] [role=status]').textContent).toBe(t('events.manage.saved')));
+    expect(host.querySelector('[data-conflict]')).toBeNull();
+  });
+
+  it('release times out of order say so and mark the group; a blank one says it is missing', async () => {
+    handle = (c) => (c.method === 'POST' ? refuse(400, 'event_invalid', { field: 'groups' }) : undefined);
+    await open();
+    const marked = () => [...host.querySelectorAll<HTMLElement>('[data-field^="release."][aria-invalid]')].map((i) => i.dataset.field);
+    await fill('release.3', zoned(current.releases[1] - DAY_MS));
+    await press('save-event');
+    expect((await seen('[data-field-error="groups"]')).textContent).toBe(t('events.manage.releaseOrder'));
+    expect(marked()).toEqual(['release.3']);
+    expect(field('release.3').getAttribute('aria-describedby')).toBe($('[data-field-error="groups"]').id);
+    await fill('release.3', '');
+    await press('save-event');
+    await vi.waitFor(() => expect($('[data-field-error="groups"]').textContent).toBe(t('events.manage.releaseError')));
+    expect(marked()).toEqual(['release.3']);
+  });
+
+  it('a group moved into the past is marked, with words that are true for it', async () => {
+    handle = (c) => (c.method === 'POST' ? refuse(409, 'event_group_released') : undefined);
+    await open(closed());
+    await fill('release.2', zoned(T - 2 * DAY_MS));
+    await press('save-event');
+    expect((await seen('[data-field-error="groups"]')).textContent).toBe(t('events.error.event_group_released'));
+    expect([...host.querySelectorAll<HTMLElement>('[data-field^="release."][aria-invalid]')].map((i) => i.dataset.field)).toEqual(['release.2']);
+  });
+
   it('after a lost answer the same save goes out under the same operation id', async () => {
     let lost = true;
     handle = (c) => { if (c.method !== 'POST') return undefined; if (lost) { lost = false; throw new TypeError('Failed to fetch'); } return ok({ ...current, revision: 5, perAuthor: 2 }); };
@@ -339,7 +392,7 @@ describe('opening and ending', () => {
     await press('open-event');
     await vi.waitFor(() => expect(dialog()?.textContent).toContain(t('events.manage.open.message')));
     await confirm();
-    expect(writes()[0]).toMatchObject({ method: 'POST', path: `${API}/cup/state`, body: { state: 'open' } });
+    expect(writes()[0]).toMatchObject({ method: 'POST', path: `${API}/cup/state`, body: { state: 'open', expectedRevision: 4 } });
     await vi.waitFor(() => expect($('[data-phase]').textContent).toBe(t('events.phase.upcoming')));
   });
 
@@ -358,6 +411,21 @@ describe('opening and ending', () => {
     expect(writes()[0]!.body).toMatchObject({ state: 'cancelled' });
     await vi.waitFor(() => expect($('[data-phase]').textContent).toBe(t('events.phase.cancelled')));
     expect(host.querySelector('[data-action="save-event"], [data-action="cancel-event"]')).toBeNull();
+  });
+
+  it('an event that changed since the page was read is shown again instead of being ended', async () => {
+    handle = (c) => { if (!c.path.endsWith('/state')) return undefined; current = closed({ revision: 5, perAuthor: 3 }); return refuse(409, 'event_revision_conflict', { revision: 5 }); };
+    await open(closed());
+    await press('cancel-event');
+    await confirm();
+    expect((await seen('[data-form-error]')).textContent).toBe(t('events.manage.changedFirst'));
+    expect(writes().map((w) => w.body.expectedRevision)).toEqual([4]);
+    expect([field('perAuthor').value, $('[data-phase]').textContent]).toEqual(['3', t('events.phase.closed')]);
+    handle = (c) => (c.path.endsWith('/state') ? ok(closed({ revision: 6, perAuthor: 3, state: 'cancelled' })) : undefined);
+    await press('cancel-event');
+    await confirm();
+    await vi.waitFor(() => expect($('[data-phase]').textContent).toBe(t('events.phase.cancelled')));
+    expect(writes()[1]!.body.expectedRevision).toBe(5);
   });
 
   it('a trial that has run its course says the cards stay locked, with the way out next to it', async () => {
@@ -486,6 +554,29 @@ describe('cards and groups', () => {
     expect(writes()[1]!.body.operationId).not.toBe(writes()[0]!.body.operationId);
   });
 
+  it('unsaved choices are dropped once the first group is released, so the trial can be ended', async () => {
+    const tick = vi.spyOn(globalThis, 'setInterval');
+    await open(closed(), [entry('a')]);
+    await pick('a', '2');
+    expect($<HTMLButtonElement>('[data-action="cancel-event"]').disabled).toBe(true);
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(T + 2 * DAY_MS + 1000);
+    tick.mock.calls.find((c) => c[1] === 30_000)![0]();
+    await nextTick();
+    expect($('[data-entries] [role=status]').textContent).toBe(t('events.manage.assign.dropped'));
+    expect(picked('a')).toBe('');
+    expect($<HTMLButtonElement>('[data-action="cancel-event"]').disabled).toBe(false);
+    clock.mockRestore(); tick.mockRestore();
+  });
+
+  it('unsaved choices are dropped when the server says assigning is over', async () => {
+    handle = (c) => (c.path.endsWith('/groups') ? refuse(409, 'event_phase_conflict') : undefined);
+    await open(closed(), [entry('a')]);
+    await pick('a', '2');
+    await save();
+    await vi.waitFor(() => expect($('[data-entries] [role=status]').textContent).toBe(t('events.manage.assign.dropped')));
+    expect(picked('a')).toBe('');
+  });
+
   it('removing a card asks why and says what happens, and the card leaves the counts', async () => {
     handle = (c) => { if (!c.path.endsWith('/entries/a/state')) return undefined; entries = [entry('a', { group: 1, state: 'removed' }), entry('b')]; return ok({ roleId: 'a', state: 'removed' }); };
     await open(closed(), [entry('a', { group: 1, state: 'purged' }), entry('b')]);
@@ -523,6 +614,12 @@ describe('copy', () => {
       await applyLocale(locale);
       expect(describeApiError(409, code)).toBe(text[`events.error.${code}`]);
     }
+  });
+  it('promises no time for the cards to go back, and reads the same to people who cannot end the trial', () => {
+    for (const [locale, text] of Object.entries(FILES)) {
+      for (const key of ['events.manage.end.cards', 'events.manage.end.trial.done', 'events.manage.end.real.done']) expect(text[key], `${locale} ${key}`).not.toMatch(/\d|幾|几|數分|minute|분/);
+    }
+    expect((zhHant as Record<string, string>)['events.manage.trialOver']).not.toContain('你');
   });
   it('the total length reads as agreed in Simplified Chinese', () => {
     expect((zhHans as Record<string, string>)['events.manage.total']).toBe('从第一组放出到结算共 {n} 天');

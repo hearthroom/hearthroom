@@ -2934,7 +2934,10 @@ app.post("/v1/review/:id/stamp", async (c) => {
     ? finalizeTwoStage(c.env.DB, c.env, { submissionId, memberId: member.id, now: Date.now(), generation: body.generation, source: body.finalSource, decision, aiNoteTypes: body.aiNoteTypes, aiNote: body.aiNote, aiSuggestionId: body.aiSuggestionId, aiSuggestionAt: body.aiSuggestionAt, authorNote: body.authorNote, aiInaccurate: body.aiInaccurate, ...gameSkip })
         .then(async (r) => { await bumpOp(c.env.DB, "review_two_stage", "final", r.finalSource); return r; })
     : stampSubmission(c.env.DB, { submissionId, memberId: member.id, verdict: verdict!, note: noteText, now: Date.now(), generation:body.generation, managedNew, reasons: body.reasons, coaching: body.coaching === true, marks: body.marks, suggestions: body.suggestions, ...gameSkip },c.env))
-    .catch(async (error) => { if (error instanceof HttpError && [400, 403, 409, 410].includes(error.status)) await bumpOp(c.env.DB, "review_stamp", metricVerdict, error.status === 409 || error.status === 410 ? "conflict" : "denied"); throw error; });
+    .catch(async (error) => { if (error instanceof HttpError && [400, 403, 409, 410].includes(error.status)) await bumpOp(c.env.DB, "review_stamp", metricVerdict, error.status === 409 || error.status === 410 ? "conflict" : "denied");
+      // 賽事還在預覽：預覽以外的審核員只知道現在不能核准，不知道是因為參賽
+      if (error instanceof HttpError && error.message === "event_entry_unmanaged" && !(await featureOn(c, "events"))) throw new HttpError(409, "review_approval_unavailable");
+      throw error; });
   if (result.submission.status !== "pending") resetQueueCountsMemo();
   const finalVerdict = result.submission.status === "rejected" ? "reject" : "approve";
   await bumpOp(c.env.DB, "review_stamp", finalVerdict, "success");

@@ -215,6 +215,7 @@ const SITE_CODE_KEY: Record<string, string> = {
   event_operation_repeated: "events.error.event_operation_repeated",
   event_entry_hidden: "events.error.event_entry_hidden",
   event_entry_unmanaged: "events.error.event_entry_unmanaged",
+  review_approval_unavailable: "review.approvalUnavailable",
 };
 const looksLikeCode = (raw: string): boolean => /^[a-z][a-z0-9_]*$/.test(raw);
 /**

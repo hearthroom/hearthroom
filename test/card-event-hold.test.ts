@@ -422,6 +422,18 @@ describe("the unmanaged path", () => {
     expect(await reviewState(s.id)).toBe("rejected");
   });
 
+  it("names the event only to a reviewer in the preview", async () => {
+    const s = await submit(A, false);
+    await force(A);
+    const { json } = await call("POST", `/v1/review/${s.id}/claim`, {}, "mod");
+    const approve = () => call("POST", `/v1/review/${s.id}/stamp`, { verdict: "approve", generation: json.generation }, "mod");
+    await refused(approve(), 409, "event_entry_unmanaged");
+    await eventsGate("group", ADMIN);
+    const outside = await approve();
+    expect([outside.status, outside.json]).toEqual([409, { error: "review_approval_unavailable" }]);
+    expect(await reviewState(s.id)).toBe("pending");
+  });
+
   it("an entry that lands between the check and the write still wins", async () => {
     const s = await submit(A, false);
     await claim(env.DB, s.id, "reviewer-a", Date.now());

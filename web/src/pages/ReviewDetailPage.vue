@@ -1014,6 +1014,7 @@ async function explainDecideError(err: unknown, target: string, guard: { at: Gua
     } else if (err instanceof ApiError && err.code === "review_other_needs_note") {
       decideError.value = t("reviewV2.decide.otherNeedsNote");
     } else if (err instanceof ApiError && err.code === "event_entry_unmanaged") decideError.value = t("events.error.event_entry_unmanaged");
+    else if (err instanceof ApiError && err.code === "review_approval_unavailable") decideError.value = t("review.approvalUnavailable");
     else if (err instanceof ApiError && err.status === 409) decideError.value = t("review.claimChanged");
     else if (err instanceof ApiError) decideError.value = t("review.decide.failed");
     else if (err instanceof Error && err.message === t("auth.expired")) decideError.value = err.message;

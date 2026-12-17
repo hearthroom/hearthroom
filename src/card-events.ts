@@ -201,8 +201,13 @@ export async function saveEvent(db: D1Database, input: EventInput, actor: string
   return mustEvent(db, c.id);
 }
 
+/** 畫面讀到的版本：一定要帶，之後有人改過就 409，按下去的人沒看過的內容不會被開啟、取消或蓋掉。 */
+function sameRevision(e: CardEvent, expected: unknown) {
+  if (int(expected, "expectedRevision") !== e.revision) throw new HttpError(409, "event_revision_conflict", undefined, { revision: e.revision });
+}
+
 /** 開啟只能從草稿；取消草稿與進行中都行（演練就是這樣收掉的），取消後不能再開、不能再改。 */
-export async function setEventState(db: D1Database, id: string, state: "open" | "cancelled", actor: string, operationId: string, now: number): Promise<CardEvent> {
+export async function setEventState(db: D1Database, id: string, state: "open" | "cancelled", actor: string, operationId: string, now: number, expectedRevision: unknown): Promise<CardEvent> {
   const action = state === "open" ? "open" : "cancel";
   const replay = async () => {
     const p = await priorSubject(db, actor, operationId, action, id);
@@ -212,6 +217,7 @@ export async function setEventState(db: D1Database, id: string, state: "open" | 
   if (done) return done;
   const prev = await mustEvent(db, id);
   readOnly(prev);
+  sameRevision(prev, expectedRevision);
   if (prev.state === state) return prev;
   if (!(state === "open" ? prev.state === "draft" : prev.state === "draft" || prev.state === "open")) throw new HttpError(409, "event_phase_conflict");
   let changed: number;
@@ -232,11 +238,8 @@ export async function setEventState(db: D1Database, id: string, state: "open" | 
   return mustEvent(db, id);
 }
 
-/**
- * 只在報名截止後、第一組放出前（closed、locked）分組；只收這一屆「已報名」的卡，組號要存在，null 是取消分組。
- * expectedRevision 是畫面讀到名單時的版本：之後有人改過分組或時間就 409，不蓋掉別人的。
- */
-export async function assignGroups(db: D1Database, id: string, items: { roleId: string; group: number | null }[], actor: string, operationId: string, now: number, expectedRevision?: number): Promise<CardEvent> {
+/** 只在報名截止後、第一組放出前（closed、locked）分組；只收這一屆「已報名」的卡，組號要存在，null 是取消分組。 */
+export async function assignGroups(db: D1Database, id: string, items: { roleId: string; group: number | null }[], actor: string, operationId: string, now: number, expectedRevision: unknown): Promise<CardEvent> {
   const replay = async () => {
     const p = await priorSubject(db, actor, operationId, "assign_groups", id);
     return p ? mustEvent(db, p) : null;
@@ -245,9 +248,9 @@ export async function assignGroups(db: D1Database, id: string, items: { roleId: 
   if (done) return done;
   const e = await mustEvent(db, id);
   readOnly(e);
+  sameRevision(e, expectedRevision);
   const phase = eventPhase(e, now);
   if (phase !== "closed" && phase !== "locked") throw new HttpError(409, "event_phase_conflict");
-  if (expectedRevision !== undefined && int(expectedRevision, "expectedRevision") !== e.revision) throw new HttpError(409, "event_revision_conflict", undefined, { revision: e.revision });
   const bad = () => new HttpError(400, "event_group_invalid");
   if (!Array.isArray(items) || items.length < 1 || items.length > 1000) throw bad();
   const ids = new Set<string>();

@@ -1377,13 +1377,14 @@ it('a reviewer who cannot read a decided card is told the review is finished, no
  await vi.waitFor(()=>expect(el.querySelector('[data-claim-taken]')?.textContent).toContain(i18n.global.t('review.claim.decided')));
  expect(el.textContent).not.toContain(i18n.global.t('review.claim.otherNote'));
 });
-it('approving an entered card that cannot be held explains why',async()=>{
+it.each([['event_entry_unmanaged','events.error.event_entry_unmanaged'],['review_approval_unavailable','review.approvalUnavailable']])('an approval refused with %s explains itself',async(code,key)=>{
  api.fetchReviewDetail.mockReset().mockResolvedValue(pendingDetail());
  await remount();
  await vi.waitFor(()=>expect(radio('approve')).toBeTruthy());
  await choose('approve');
- api.stampReview.mockRejectedValue(new api.ApiError(409,'x','event_entry_unmanaged'));
+ api.stampReview.mockRejectedValue(new api.ApiError(409,'x',code));
  submit('approve')!.click();
- await vi.waitFor(()=>expect(el.textContent).toContain(i18n.global.t('events.error.event_entry_unmanaged')));
+ await vi.waitFor(()=>expect(el.textContent).toContain(i18n.global.t(key)));
+ expect(i18n.global.te(key)).toBe(true);
  expect(el.textContent).not.toContain(i18n.global.t('review.claimChanged'));
 });

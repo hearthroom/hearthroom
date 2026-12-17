@@ -74,6 +74,8 @@ const busy = ref(false);
 const conflict = ref(false);
 const formError = ref('');
 const fieldError = ref('');
+/** 分組時間被退回時：哪幾組要改、怎麼說 */
+const groupIssue = ref<{ groups: number[]; text: string }>({ groups: [], text: '' });
 /** 排時間用的間隔天數，不存：存的是每一組的時間 */
 const interval = ref<Num>(EVENT_DEFAULTS.intervalDays);
 /** 開著頁面時到點，鎖與階段要跟著變 */
@@ -131,15 +133,29 @@ function resize(count: number) {
   }
   form.value.releases = list;
 }
+/** 第一組最後一次有效的放出時間：中途清空再填，內容截止還是認得出自己是不是照它算的 */
+let lastFirst: number | null = null;
 function setRelease(i: number, value: string) {
-  const before = releaseAt(0);
   form.value.releases[i] = value;
   const first = releaseAt(0);
   if (i || first === null) return;
   respace();
   // 內容截止預設是第一組放出前一天；有人改成別的、或已經開啟之後就不再跟
   const { times } = form.value;
-  if (base.value?.state !== 'open' && (!times.contentUntil || (before !== null && times.contentUntil === zoned(before - EVENT_DEFAULTS.contentLeadMs)))) times.contentUntil = zoned(first - EVENT_DEFAULTS.contentLeadMs);
+  if (base.value?.state !== 'open' && (!times.contentUntil || (lastFirst !== null && times.contentUntil === zoned(lastFirst - EVENT_DEFAULTS.contentLeadMs)))) times.contentUntil = zoned(first - EVENT_DEFAULTS.contentLeadMs);
+  lastFirst = first;
+}
+/** 服務端只說是分組時間不對，這裡找出是哪幾組：缺時間、沒有比前一組晚，或動到已經過去的時間 */
+function explainGroups(code: string) {
+  const at = form.value.releases.map((_, i) => releaseAt(i)), was = base.value?.releases ?? [];
+  const pickGroups = (wrong: (ms: number | null, i: number) => boolean) => at.flatMap((ms, i) => (wrong(ms, i) ? [i] : []));
+  if (code === 'event_group_released') {
+    groupIssue.value = { groups: pickGroups((ms, i) => ms !== was[i] && Math.min(ms ?? Infinity, was[i] ?? Infinity) <= Date.now()), text: t('events.error.event_group_released') };
+    return;
+  }
+  const blank = pickGroups((ms) => ms === null);
+  groupIssue.value = blank.length ? { groups: blank, text: t('events.manage.releaseError') }
+    : { groups: pickGroups((ms, i) => i > 0 && ms! <= at[i - 1]!), text: t('events.manage.releaseOrder') };
 }
 const totalDays = computed(() => {
   const n = form.value.releases.length, first = releaseAt(0), last = releaseAt(n - 1);
@@ -152,6 +168,7 @@ const totalDays = computed(() => {
 function apply(e: StaffEvent | null) {
   ops.clear();
   base.value = e;
+  lastFirst = e?.releases[0] ?? null;
   form.value = e ? fromEvent(e) : empty();
   saved.value = JSON.stringify(form.value);
   const gap = e && e.releases.length > 1 ? (e.releases[1]! - e.releases[0]!) / DAY_MS : NaN;
@@ -184,7 +201,7 @@ async function save() {
     ops.delete(key);
     // 重送被認成同一次時，回來的可能是別人較新的版本；存檔途中我又改了的話不拿它當基準
     if (prev && res.revision !== prev.revision + 1 && JSON.stringify(form.value) !== sent) { conflict.value = true; return; }
-    base.value = res;
+    base.value = res; conflict.value = false;
     advanceEntries(res);
     saved.value = JSON.stringify(fromEvent(res));
     if (JSON.stringify(form.value) === sent) form.value = fromEvent(res);
@@ -192,7 +209,11 @@ async function save() {
     if (!prev) await router.replace(lp(`/review/events/${res.id}`));
   } catch (e) {
     if (e instanceof ApiError && e.code === 'event_revision_conflict') conflict.value = true;
-    else { formError.value = message(e); fieldError.value = e instanceof EventError ? e.field : { event_exists: 'id', event_score_days_invalid: 'scoreDays' }[(e as ApiError).code] ?? ''; }
+    else { formError.value = message(e);
+      const { code } = e as ApiError;
+      fieldError.value = e instanceof EventError ? e.field : { event_exists: 'id', event_score_days_invalid: 'scoreDays', event_group_released: 'groups' }[code] ?? '';
+      if (bad('groups')) explainGroups(code);
+    }
   } finally { busy.value = false; }
 }
 
@@ -210,7 +231,7 @@ async function loadLatest() {
 /** 表單以外的寫入回來了：時間表沒被別人動過就往前推，動過就留在原處並標成衝突，下一次存檔會被擋下。 */
 function holdBase(res: StaffEvent) {
   const prev = base.value!;
-  if (JSON.stringify(fromEvent(res)) === JSON.stringify(fromEvent(prev))) base.value = res;
+  if (JSON.stringify(fromEvent(res)) === JSON.stringify(fromEvent(prev))) { base.value = res; conflict.value = false; }
   else if (!formDirty.value) apply(res);
   else { base.value = { ...prev, state: res.state }; conflict.value = true; }
 }
@@ -227,13 +248,16 @@ async function change(state: 'open' | 'cancelled') {
   const key = `state:${prev.id}:${state}`;
   busy.value = true; formError.value = ''; fieldError.value = ''; done.value = '';
   try {
-    const res = await setStaffEventState(prev.id, state, opFor(key), await token());
+    const res = await setStaffEventState(prev.id, state, opFor(key), await token(), prev.revision);
     ops.delete(key);
     advanceEntries(res);
     holdBase(res);
     now.value = Date.now();
     done.value = t(state === 'open' ? 'events.manage.opened' : `events.manage.end.${kind}.done`);
-  } catch (e) { formError.value = message(e); } finally { busy.value = false; }
+  } catch (e) {
+    // 按下去之後才發現有人改過：什麼都沒做，換成最新版本給他看過再決定（有沒存的修改時這顆鈕按不到，不會蓋掉什麼）
+    if (e instanceof ApiError && e.code === 'event_revision_conflict') { await loadLatest(); formError.value ||= t('events.manage.changedFirst'); } else formError.value = message(e);
+  } finally { busy.value = false; }
 }
 
 async function uploadBanner(e: Event) {
@@ -283,6 +307,12 @@ const summary = computed(() => [...(base.value?.groups ?? []).map((g) => ({ ...g
 }));
 const assignable = computed(() => phase.value === 'closed' || phase.value === 'locked');
 const assignNote = computed(() => (assignable.value || over.value ? '' : t(['draft', 'upcoming', 'signup'].includes(phase.value) ? 'events.manage.assign.before' : 'events.manage.assign.after')));
+/** 不能再分組了（第一組到點、被取消，或服務端說階段已過）：沒存的選擇存不進去，留著只會擋住其他操作 */
+function dropPicks() {
+  if (!changed.value.length) return;
+  picks.value = {}; entriesDone.value = t('events.manage.assign.dropped');
+}
+watch(assignable, (can) => { if (!can) dropPicks(); }, { flush: 'sync' });
 const changed = computed(() => Object.entries(picks.value).map(([roleId, group]) => ({ roleId, group })));
 const groupName = (no: number | null) => (no === null ? t('events.manage.noGroup') : t('events.group', { n: no }));
 const when = (ms: number) => new Intl.DateTimeFormat(String(locale.value), { timeZone: DEFAULT_TIMEZONE, dateStyle: 'medium', timeStyle: 'short' }).format(ms);
@@ -324,9 +354,10 @@ async function saveGroups() {
       try {
         await rereadEntries();
         moved.value = entries.value.filter((x) => { const was = before.get(x.roleId); return !was || was.group !== x.group || was.state !== x.state; }).map(cardName);
-        entriesError.value = t(moved.value.length ? 'events.manage.assign.conflict' : 'events.manage.assign.refreshed');
+        if (assignable.value) entriesError.value = t(moved.value.length ? 'events.manage.assign.conflict' : 'events.manage.assign.refreshed');
       } catch (again) { entriesError.value = message(again); }
-    } else entriesError.value = message(e);
+    } else if (e instanceof ApiError && e.code === 'event_phase_conflict') dropPicks();
+    else entriesError.value = message(e);
   } finally { busy.value = false; }
 }
 async function remove(entry: StaffEntry) {
@@ -464,11 +495,11 @@ watch(() => route.params.id, (id) => { if (/\/review\/events\/[^/]+$/.test(route
         <div class="evf-grid">
           <label v-for="(at, i) in form.releases" :key="i" class="field">
             <span>{{ form.releases.length === 1 ? t('events.manage.field.release') : t('events.manage.field.releaseOf', { group: groupName(i + 1) }) }}</span>
-            <input :value="at" class="input" type="datetime-local" :data-field="`release.${i + 1}`" :disabled="locked || !!releaseLock(i)" :aria-invalid="bad('groups') || undefined" :aria-describedby="releaseLock(i) ? `ev-lock-release-${i + 1}` : undefined" @input="setRelease(i, ($event.target as HTMLInputElement).value)" />
+            <input :value="at" class="input" type="datetime-local" :data-field="`release.${i + 1}`" :disabled="locked || !!releaseLock(i)" :aria-invalid="(bad('groups') && groupIssue.groups.includes(i)) || undefined" :aria-describedby="bad('groups') && groupIssue.groups.includes(i) ? 'ev-groups-error' : releaseLock(i) ? `ev-lock-release-${i + 1}` : undefined" @input="setRelease(i, ($event.target as HTMLInputElement).value)" />
             <span v-if="releaseLock(i)" :id="`ev-lock-release-${i + 1}`" class="subtle" :data-lock="`release.${i + 1}`">{{ releaseLock(i) }}</span>
           </label>
         </div>
-        <p v-if="bad('groups')" class="evf-err" data-field-error="groups">{{ t('events.manage.releaseError') }}</p>
+        <p v-if="bad('groups')" id="ev-groups-error" class="evf-err" data-field-error="groups">{{ groupIssue.text }}</p>
         <p class="evf-total" data-total>{{ t(form.releases.length === 1 ? 'events.manage.totalUngrouped' : 'events.manage.total', { n: totalDays }, totalDays) }}</p>
       </fieldset>
 
@@ -570,7 +601,8 @@ watch(() => route.params.id, (id) => { if (/\/review\/events\/[^/]+$/.test(route
 .evf-table thead th { font-size: 12px; font-weight: 500; color: var(--text-3); }
 .evf-table tbody th { font-weight: 500; }
 .evf-table :is(th, td) { white-space: nowrap; }
-.evf-cards tbody th { min-width: 140px; white-space: normal; overflow-wrap: anywhere; }
+/* 手機上橫捲到分組與移出時，卡名留在左邊，才知道動的是哪一張 */
+.evf-cards tbody th { position: sticky; inset-inline-start: 0; z-index: 1; min-width: 140px; white-space: normal; overflow-wrap: anywhere; background: var(--surface); }
 .evf-table tbody tr:last-child > * { border-bottom: 0; }
 .evf-trial { display: block; color: var(--text-2); }
 .evf-table .evf-pick { min-width: 120px; }
@@ -580,6 +612,10 @@ watch(() => route.params.id, (id) => { if (/\/review\/events\/[^/]+$/.test(route
 
 @media (max-width: 760px) {
   .evf { padding: var(--s-4); }
+  /* 卡名、組別和移出要同時放得進一個手機寬 */
+  .evf-cards :is(th, td) { padding-inline: var(--s-2); }
+  .evf-cards tbody th { min-width: 100px; }
+  .evf-table .evf-pick { min-width: 104px; }
   .evf .input, .evf-actions .btn, .evf-row .btn, .evf-table .btn, .evedit-back { min-height: 44px; }
 }
 </style>

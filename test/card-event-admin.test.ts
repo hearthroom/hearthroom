@@ -32,8 +32,11 @@ function input(over: Partial<EventInput> = {}): EventInput {
   };
 }
 const save = (body: object, token = "admin") => call("/v1/review/card-events", { method: "POST", token, body: { operationId: op(), ...body } });
-const setState = (id: string, state: string, token = "admin") => call(`/v1/review/card-events/${id}/state`, { method: "POST", token, body: { state, operationId: op() } });
-const assign = (id: string, items: unknown, token = "admin", operationId = op()) => call(`/v1/review/card-events/${id}/groups`, { method: "PUT", token, body: { items, operationId } });
+/** 兩個都帶現在的版本，跟剛讀完畫面就按下去一樣。 */
+const setState = async (id: string, state: string, token = "admin", operationId = op()) =>
+  call(`/v1/review/card-events/${id}/state`, { method: "POST", token, body: { state, operationId, expectedRevision: (await read(id))?.revision ?? 0 } });
+const assign = async (id: string, items: unknown, token = "admin", operationId = op()) =>
+  call(`/v1/review/card-events/${id}/groups`, { method: "PUT", token, body: { items, operationId, expectedRevision: (await read(id))?.revision ?? 0 } });
 const read = async (id: string) => (await call("/v1/review/card-events", { token: "admin" })).json.items.find((e: { id: string }) => e.id === id);
 const count = async (sql: string, ...b: unknown[]) => (await env.DB.prepare(sql).bind(...b).first<{ n: number }>())!.n;
 
@@ -323,7 +326,7 @@ describe("assigning groups", () => {
       if (s.length > 2) await env.DB.prepare("UPDATE card_events SET revision = revision + 1 WHERE id='trial-1'").run();
       return env.DB.batch(s);
     } } as unknown as D1Database;
-    await expect(assignGroups(racing, "trial-1", [{ roleId: "card-a", group: 4 }], `member-${ADMIN}`, op(), now())).rejects.toMatchObject({ message: "event_revision_conflict" });
+    await expect(assignGroups(racing, "trial-1", [{ roleId: "card-a", group: 4 }], `member-${ADMIN}`, op(), now(), (await read("trial-1")).revision)).rejects.toMatchObject({ message: "event_revision_conflict" });
     expect(await env.DB.prepare("SELECT group_no FROM card_event_entries WHERE source_role_id='card-a'").first("group_no")).toBeNull();
     expect(await count("SELECT COUNT(*) AS n FROM audit_log WHERE action='assign_groups'")).toBe(0);
   });
@@ -350,7 +353,7 @@ describe("audit and replay", () => {
     expect(await count("SELECT COUNT(*) AS n FROM audit_log WHERE subject_kind='card_event'")).toBe(2);
 
     const stateOp = op();
-    for (let i = 0; i < 2; i++) await call("/v1/review/card-events/trial-1/state", { method: "POST", token: "admin", body: { state: "open", operationId: stateOp } });
+    for (let i = 0; i < 2; i++) expect((await setState("trial-1", "open", "admin", stateOp)).status).toBe(200);
     expect((await read("trial-1")).revision).toBe(3);
     expect(await count("SELECT COUNT(*) AS n FROM audit_log WHERE subject_kind='card_event'")).toBe(3);
 
@@ -365,7 +368,7 @@ describe("audit and replay", () => {
   it("refuses an operation id that was used for something else", async () => {
     const operationId = op();
     await save({ ...input(), operationId });
-    expect((await call("/v1/review/card-events/trial-1/state", { method: "POST", token: "admin", body: { state: "open", operationId } })).json.error).toBe("event_operation_repeated");
+    expect((await setState("trial-1", "open", "admin", operationId)).json.error).toBe("event_operation_repeated");
   });
 
   it("records the schedule before and after, never card names", async () => {
@@ -527,7 +530,19 @@ describe("assigning from an older page", () => {
     expect(await put({ items: [{ roleId: "card-a", group: 3 }], operationId: op(), expectedRevision: e.revision })).toMatchObject({ status: 409, json: { error: "event_revision_conflict", revision: e.revision + 1 } });
     expect(await count("SELECT group_no AS n FROM card_event_entries WHERE source_role_id='card-a'")).toBe(2);
     expect((await put(first)).status).toBe(200);
-    expect((await put({ ...first, operationId: op(), expectedRevision: "2" })).json).toMatchObject({ error: "event_invalid", field: "expectedRevision" });
+    for (const expectedRevision of ["2", undefined]) expect(await put({ ...first, operationId: op(), expectedRevision })).toMatchObject({ status: 400, json: { error: "event_invalid", field: "expectedRevision" } });
+  });
+  it("applies to opening and cancelling too: a stale or missing revision changes nothing, a replay still answers", async () => {
+    const state = (body: object) => call("/v1/review/card-events/trial-1/state", { method: "POST", token: "admin", body });
+    const seen = (await save(input())).json.revision, openIt = { state: "open", operationId: op() };
+    expect(await state(openIt)).toMatchObject({ status: 400, json: { error: "event_invalid", field: "expectedRevision" } });
+    await save(resend(await read("trial-1"), { perAuthor: 3 }));
+    expect(await state({ ...openIt, expectedRevision: seen })).toMatchObject({ status: 409, json: { error: "event_revision_conflict", revision: seen + 1 } });
+    expect(await read("trial-1")).toMatchObject({ state: "draft", revision: seen + 1 });
+    expect(await state({ ...openIt, expectedRevision: seen + 1 })).toMatchObject({ status: 200, json: { state: "open", revision: seen + 2 } });
+    expect(await state({ ...openIt, expectedRevision: seen + 1 })).toMatchObject({ status: 200, json: { state: "open", revision: seen + 2 } });
+    expect(await state({ state: "cancelled", operationId: op(), expectedRevision: seen + 1 })).toMatchObject({ status: 409, json: { error: "event_revision_conflict" } });
+    expect((await read("trial-1")).state).toBe("open");
   });
 });
 
@@ -538,16 +553,16 @@ describe("assigning a large event", () => {
     await env.DB.prepare(`INSERT INTO card_event_entries(event_id,provider,source_role_id,member_id,state,entered_at,updated_at)
       SELECT 'trial-1','arkolink',value,'m','entered',0,0 FROM json_each(?)`).bind(JSON.stringify(ids)).run();
     const items = ids.map((roleId, i) => ({ roleId, group: 1 + (i % 4) }));
-    let statements = 0, read = 0;
+    let statements = 0, rows = 0;
     const db = new Proxy(env.DB, { get(t, p) {
-      if (p === "batch") return async (list: D1PreparedStatement[]) => { const r = await t.batch(list); statements += list.length; for (const x of r) read += x.meta.rows_read; return r; };
+      if (p === "batch") return async (list: D1PreparedStatement[]) => { const r = await t.batch(list); statements += list.length; for (const x of r) rows += x.meta.rows_read; return r; };
       const v = Reflect.get(t, p);
       return typeof v === "function" ? v.bind(t) : v;
     } });
-    await assignGroups(db, "trial-1", items, `member-${ADMIN}`, op(), now());
+    await assignGroups(db, "trial-1", items, `member-${ADMIN}`, op(), now(), (await read("trial-1")).revision);
     expect(await count("SELECT COUNT(*) AS n FROM card_event_entries WHERE group_no=2")).toBe(250);
     expect(statements).toBeLessThan(20);
-    expect(read).toBeLessThan(10_000);
+    expect(rows).toBeLessThan(10_000);
     // 整包也過得了路由的大小上限
     expect((await assign("trial-1", items.map((i) => ({ ...i, group: null })))).status).toBe(200);
     expect(await count("SELECT COUNT(*) AS n FROM card_event_entries WHERE group_no IS NULL")).toBe(1000);
