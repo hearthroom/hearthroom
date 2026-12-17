@@ -310,6 +310,7 @@ export async function provePublicAggregates(env:Env,zone?:string,revision?:numbe
 }
 
 export const AGGREGATE_RESPONSE_TTL_SECONDS = 30;
+export const AGGREGATE_PROOF_MIN_REMAINING_MS = 5_000;
 const AGGREGATE_PROOF_MS = AGGREGATE_RESPONSE_TTL_SECONDS * 1000;
 const aggregateProofsInFlight = new Map<string, Promise<AggregateProof>>();
 const SCHEDULED_PROOF_ROW_LIMIT = 10_000;
@@ -347,12 +348,12 @@ export async function proveScheduledPublicCatalog(env:Env,revision:number,deadli
  return aggregateExclusions(env.DB,'scheduled',excludedCardIds);
 }
 
-async function cachedProof(cache:Cache,key:Request|string,ttl:number):Promise<AggregateProof|null>{
+async function cachedProof(cache:Cache,key:Request|string,ttl:number,minRemainingMs=0):Promise<AggregateProof|null>{
  const stored=await cache.match(key);
  if(!stored)return null;
  const expiresAt=Number(stored.headers.get('X-Proof-Expires-At'));
  const now=Date.now();
- if(!Number.isSafeInteger(expiresAt)||expiresAt<=now||expiresAt>now+ttl)return null;
+ if(!Number.isSafeInteger(expiresAt)||expiresAt<=now+minRemainingMs||expiresAt>now+ttl)return null;
  const excludedCardIds=decodeAggregateExclusions(await stored.text());
  return excludedCardIds===null?null:{expiresAt,excludedCardIds};
 }
@@ -373,22 +374,22 @@ export async function proveCachedPublicAggregates(
  try{
   cache=await caches.open(`${boardCache.namespace}-aggregate-proof-v2`);
   if(period){
-   const scheduled=await cachedProof(cache,scheduledKey.toString(),period);
+   const scheduled=await cachedProof(cache,scheduledKey.toString(),period,AGGREGATE_PROOF_MIN_REMAINING_MS);
    if(scheduled!==null)return {...scheduled,hit:true,scheduled:true};
   }
-  const zoned=await cachedProof(cache,key,AGGREGATE_PROOF_MS);
+  const zoned=await cachedProof(cache,key,AGGREGATE_PROOF_MS,AGGREGATE_PROOF_MIN_REMAINING_MS);
   if(zoned!==null)return {...zoned,hit:true};
  }catch{console.warn('Public aggregate proof cache read unavailable');}
  const saveProof=async(proofKey:Request|string,proof:AggregateProof)=>{
-  const remaining=proof.expiresAt-Date.now();
-  if(!cache||remaining<1000)return;
+  const usable=proof.expiresAt-Date.now()-AGGREGATE_PROOF_MIN_REMAINING_MS;
+  if(!cache||usable<1000)return;
   const entry=new Response(JSON.stringify(proof.excludedCardIds),{headers:{
-   'Cache-Control':`public, max-age=${Math.floor(remaining/1000)}`,
+   'Cache-Control':`public, max-age=${Math.floor(usable/1000)}`,
    'X-Proof-Expires-At':String(proof.expiresAt),
   }});
   await cache.put(proofKey,entry).catch(()=>{console.warn('Public aggregate proof cache write unavailable');});
  };
- const scheduled=await readScheduledAggregateProof(env.DB,revision,period);
+ const scheduled=await readScheduledAggregateProof(env.DB,revision,period,AGGREGATE_PROOF_MIN_REMAINING_MS);
  if(scheduled!==null){
   ctx.waitUntil(saveProof(scheduledKey.toString(),scheduled));
   return {...scheduled,hit:true,scheduled:true};
@@ -400,7 +401,7 @@ export async function proveCachedPublicAggregates(
  const pending = aggregateProofsInFlight.get(proofKey);
  if(pending){
   const proof=await pending;
-  if(proof.expiresAt<=Date.now())throw new AggregateProofExpired();
+  if(proof.expiresAt<=Date.now())throw new AggregateProofExpired(false);
   return {...proof,hit:true,shared:true};
  }
 
@@ -417,7 +418,7 @@ export async function proveCachedPublicAggregates(
    const authority=provePublicAggregates(env,zone,revision);
    scheduleAggregateProofShadow(env,ctx,{requestUrl,zone,revision,startedAt,expiresAt,authority});
    const excludedCardIds=await authority;
-   if(expiresAt<=Date.now())throw new AggregateProofExpired();
+   if(expiresAt<=Date.now())throw new AggregateProofExpired(false);
    const proof={expiresAt,excludedCardIds};
    gate.resolve(proof);
    await saveProof(key,proof);

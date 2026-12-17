@@ -28,7 +28,8 @@ Dataset: `hearthroom_events` (the `EVENTS` binding in `wrangler.toml`). One data
 | `blob17` | bounded public aggregate proof outcome for aggregate reads, or chat visibility's existing first flag for chat events |
 | `double1..4` | duration ms, result count, offset, HTTP status (all 0 for beacon events) |
 | `blob18` | On tag counts only, the proof source is scheduled, shared (in-flight waiter), cached (zone), or cold. Independent of response cache hits and blob17. Chat fields remain unchanged. |
-| `double6..8` | On tag counts with blob18, milliseconds for parallel viewer access and revision, aggregate proof, and response cache lookup. A revision retry records the last attempt here. Total duration still covers both attempts. |
+| `double6..8` | On tag counts with blob18, milliseconds for parallel viewer access and revision, aggregate proof, and response cache lookup. A revision or expiry retry records the last attempt here. Total duration still covers both attempts. |
+| `double9` | On public aggregate reads, milliseconds remaining on the aggregate proof when acquired (`0` when no proof was acquired). A revision or expiry retry records the last attempt here. |
 | `double5` | `talk_updated`: rows whose talk count changed in a successful `heat_sync` batch; 0 for other events. `resultCount` counts rows with either counter changed. |
 
 A `heat_sync` event records each scheduled run. Double2 is the count of cards with changed counters, double3 is the count scanned, and double4 is the count of failed Harbor batches. `busy` means a prior run still held the lease.
@@ -259,10 +260,12 @@ sum by (outcome) (increase(hearthroom_visibility_operations_total{operation="pub
 ## Public aggregate proof availability
 
 `blob14` continues to carry the public read failure category. `blob17` records
-`revision_recovered` on a completed retry, `revision_changed` when the revision still
+`revision_recovered` on a completed revision retry, `expired_recovered` on a completed
+expiry retry, `revision_changed` when the revision still
 disagrees, `expired` for an expired receipt, `budget` for an exceeded proof budget,
 `unconfirmed` for an unresolved policy result, or `authority_unavailable` when the
-authority cannot provide a result. These are fixed outcomes on the existing request
+authority cannot provide a result. `double9` records milliseconds remaining on the proof
+when acquired. These are fixed outcomes on the existing request
 event. A retry adds no event, D1 metrics write, or identifier.
 
 ```sql
@@ -270,7 +273,7 @@ SELECT blob3 AS route, double4 AS status, blob14 AS category, blob17 AS proof_ou
        SUM(_sample_interval) AS requests
 FROM hearthroom_events
 WHERE timestamp > NOW() - INTERVAL '15' MINUTE
-  AND blob17 IN ('revision_recovered','revision_changed','expired','budget','unconfirmed','authority_unavailable')
+  AND blob17 IN ('revision_recovered','expired_recovered','revision_changed','expired','budget','unconfirmed','authority_unavailable')
 GROUP BY route, status, category, proof_outcome
 ```
 

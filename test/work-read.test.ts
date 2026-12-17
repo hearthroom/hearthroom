@@ -13,7 +13,7 @@ import {workPolicyGateway} from '../src/work-policy';
 import {hostGateway} from '../src/hosting';
 import {HttpError,type Env} from '../src/types';
 import {authorLine} from '../src/head';
-import {verifiedListKey,writeBoardCache} from '../src/board-cache';
+import {boardCache,verifiedListKey,writeBoardCache} from '../src/board-cache';
 import {BOOKMARK_COOKIE} from '../src/d1-session';
 import {AggregateProofExpired,AggregateProofRevisionChanged,publicReadFailureDetail,VisibilityProviderUnavailable} from '../src/work-read-failures';
 import {provePublicAggregates,proveScheduledPublicCatalog} from '../src/work-read';
@@ -341,12 +341,12 @@ it('reuses the zoned proof for tag counts only during its 30 second lifetime',as
  expect(cold.status).toBe(200);
  expect((await request(origin+'/v1/tags?zone=zh')).status).toBe(200);
  current.access='private';
- now.mockReturnValue(startedAt+29_000);
+ now.mockReturnValue(startedAt+24_000);
  const warm=await request(path);
  expect(warm.status).toBe(200);
  expect(await warm.json()).toEqual(await cold.json());
  expect(network).toHaveBeenCalledTimes(1);
- now.mockReturnValue(startedAt+30_000);
+ now.mockReturnValue(startedAt+25_000);
  const expired=await request(path,undefined,{},env.DB,vars);
  expect(expired.status).toBe(200);
  expect(await expired.json()).toMatchObject({counts:{story:0}});
@@ -962,7 +962,7 @@ it('builds one compact proof in bounded Provider batches and refreshes on the co
  expect(await readScheduledAggregateProof(env.DB,revision,period)).toEqual({expiresAt:started+period,excludedCardIds:[]});
  expect(queries.filter(sql=>sql.includes('FROM managed_work_access p JOIN cards c'))).toHaveLength(1);
  expect(network.mock.calls.map(([,init])=>JSON.parse(String(init?.body)).items.length)).toEqual([200,200,1]);
- clock.mockReturnValue(started+240_000);
+ clock.mockReturnValue(started+180_000);
  expect(await refreshScheduledAggregateProof(env.DB,period,'cron',build)).toBe(false);
  expect(network).toHaveBeenCalledTimes(3);
  clock.mockReturnValue(started+period);
@@ -1107,7 +1107,8 @@ it('keeps proof source and phase timings on tag count response hits',async()=>{
   const point=points.at(-1)!;
   expect(point.blobs?.[17]).toBe(source);
   if(source!=='cold')expect(point.blobs?.[13]).toBe('tag_counts_response_hit');
-  expect(point.doubles?.slice(5)).toEqual([expect.any(Number),expect.any(Number),expect.any(Number)]);
+  expect(point.doubles?.slice(5)).toEqual([expect.any(Number),expect.any(Number),expect.any(Number),expect.any(Number)]);
+  expect(point.doubles?.[8]).toBeGreaterThan(0);
  }
  expect(network).toHaveBeenCalledTimes(1);
 });
@@ -1284,11 +1285,11 @@ it('shares the full-catalog proof across author HTML and cold aggregate response
  }
  expect(first.headers.get('Cache-Control')).toBe('public, max-age=30, must-revalidate');
  current.access='private';
- now.mockReturnValue(startedAt+29_000);
+ now.mockReturnValue(startedAt+24_000);
  const warm=await request(origin+'/authors/'+handle);
  expect(warm.status).toBe(200);
- expect(warm.headers.get('Cache-Control')).toBe('public, max-age=1, must-revalidate');
- now.mockReturnValue(startedAt+30_000);
+ expect(warm.headers.get('Cache-Control')).toBe('public, max-age=6, must-revalidate');
+ now.mockReturnValue(startedAt+25_000);
  const expired=await request(origin+'/authors/'+handle);
  expect(expired.status).toBe(200);
  expect(await expired.text()).toContain(authorLine('zh-Hant',0,0));
@@ -1565,4 +1566,250 @@ it('rechecks first-page visibility even inside the revision memo interval', asyn
   env.DB.prepare("UPDATE moderation_clock SET revision=revision+1 WHERE id=1"),
  ]);
  expect(await read()).toHaveLength(0);
+});
+
+it('refreshes a scheduled catalog proof one cron cycle early so D1 rolls over before the expiry minute',async()=>{
+ await aggregateFixture(1);
+ const started=Date.now();
+ const clock=vi.spyOn(Date,'now').mockReturnValue(started);
+ const period=300_000;
+ const revision=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
+ const build=vi.fn(async()=>[]);
+ expect(await refreshScheduledAggregateProof(env.DB,period,'cron',build)).toBe(true);
+ expect(await readScheduledAggregateProof(env.DB,revision!,period)).toEqual({expiresAt:started+period,excludedCardIds:[]});
+ // Two minutes left (180s elapsed): still well above the early-refresh threshold.
+ clock.mockReturnValue(started+180_000);
+ expect(await refreshScheduledAggregateProof(env.DB,period,'cron',build)).toBe(false);
+ // One minute left (240s elapsed): cron refreshes one full cycle early.
+ clock.mockReturnValue(started+240_000);
+ expect(await refreshScheduledAggregateProof(env.DB,period,'cron',build)).toBe(true);
+ expect(await readScheduledAggregateProof(env.DB,revision!,period)).toEqual({expiresAt:started+240_000+period,excludedCardIds:[]});
+ expect(build).toHaveBeenCalledTimes(2);
+
+ // Shorter 1-minute period caps early refresh at half the period (30s).
+ await env.DB.prepare('DELETE FROM public_aggregate_proof').run();
+ const shortPeriod=60_000;
+ clock.mockReturnValue(started+600_000);
+ expect(await refreshScheduledAggregateProof(env.DB,shortPeriod,'cron',build)).toBe(true);
+ clock.mockReturnValue(started+620_000);
+ expect(await refreshScheduledAggregateProof(env.DB,shortPeriod,'cron',build)).toBe(false);
+ clock.mockReturnValue(started+630_000);
+ expect(await refreshScheduledAggregateProof(env.DB,shortPeriod,'cron',build)).toBe(true);
+ expect(build).toHaveBeenCalledTimes(4);
+});
+
+it('replaces a nearly-expiring edge-cached scheduled proof from D1 without failing across the old expiry',async()=>{
+ await aggregateFixture(1);
+ const {network}=providerFixture('public');
+ const started=Date.now();
+ let currentNow=started;
+ vi.spyOn(Date,'now').mockImplementation(()=>currentNow);
+ const revision=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
+ await env.DB.prepare("INSERT INTO public_aggregate_proof(scope,revision,expires_at) VALUES('scheduled-global-v2',?,?)")
+  .bind(revision,started+300_000).run();
+ const events:AnalyticsEngineDataPoint[]=[];
+ const vars={
+  PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES:'5',
+  PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS:'0',
+  EVENTS:{writeDataPoint:(point:AnalyticsEngineDataPoint)=>{events.push(point);}},
+ };
+ const url='https://expiry-edge-rollover.test/v1/tags/counts?zone=zh';
+ const warm=await request(url,undefined,{},env.DB,vars);
+ expect(warm.status).toBe(200);
+ expect(warm.headers.get('Server-Timing')).toContain('aggregate-proof;desc="scheduled"');
+ const proofCache=await caches.open(`${boardCache.namespace}-aggregate-proof-v2`);
+ const storedScheduled=await proofCache.match(`https://expiry-edge-rollover.test/__aggregate-proof/scheduled?revision=${revision}&period=300000`);
+ expect(storedScheduled?.headers.get('Cache-Control')).toBe('public, max-age=295');
+ expect(storedScheduled?.headers.get('X-Proof-Expires-At')).toBe(String(started+300_000));
+
+ // Cron rolled D1 forward one minute early while the edge cache still held the old expiry.
+ await env.DB.prepare("UPDATE public_aggregate_proof SET expires_at=? WHERE scope='scheduled-global-v2'")
+  .bind(started+540_000).run();
+
+ // Request arrives 1s before the old proof expires and its D1 query takes 1.5s.
+ currentNow=started+299_000;
+ let advanced=false;
+ const wrapStatement=(statement:D1PreparedStatement,advance:boolean):D1PreparedStatement=>new Proxy(statement,{get(target,key){
+  if(key==='bind')return (...args:unknown[])=>wrapStatement(target.bind(...args),advance);
+  if(key==='all'||key==='first')return async(...args:unknown[])=>{
+   if(advance&&!advanced){advanced=true;currentNow+=1_500;}
+   return (target[key] as (...a:unknown[])=>Promise<unknown>)(...args);
+  };
+  return Reflect.get(target,key);
+ }});
+ const wrapDb=<T extends D1Database|D1DatabaseSession>(db:T):T=>new Proxy(db,{get(target,key){
+  if(key==='withSession'&&'withSession' in target)return (constraint:string)=>wrapDb(target.withSession(constraint));
+  if(key==='prepare')return (sql:string)=>{
+   const isAggregateQuery=sql.includes('GROUP BY c.tags, r')||sql.includes('GROUP BY j.value');
+   return wrapStatement(target.prepare(sql),isAggregateQuery);
+  };
+  const value=Reflect.get(target,key);
+  return typeof value==='function'?value.bind(target):value;
+ }});
+ const response=await request(url+'&rating=G',undefined,{},wrapDb(env.DB),vars);
+ expect(response.status).toBe(200);
+ expect(advanced).toBe(true);
+ expect(response.headers.get('Server-Timing')).toContain('aggregate-proof;desc="scheduled"');
+ expect(network).not.toHaveBeenCalled();
+ expect(events.at(-1)?.doubles?.[8]).toBe(241_000);
+});
+
+it('skips a nearly-expiring D1 scheduled proof and computes a fresh zoned proof instead of expiring mid-query',async()=>{
+ await aggregateFixture(1);
+ const {network}=providerFixture('public');
+ const started=Date.now();
+ let currentNow=started;
+ vi.spyOn(Date,'now').mockImplementation(()=>currentNow);
+ const revision=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
+ await env.DB.prepare("INSERT INTO public_aggregate_proof(scope,revision,expires_at) VALUES('scheduled-global-v2',?,?)")
+  .bind(revision,started+2_000).run();
+ let advanced=false;
+ const wrapStatement=(statement:D1PreparedStatement,advance:boolean):D1PreparedStatement=>new Proxy(statement,{get(target,key){
+  if(key==='bind')return (...args:unknown[])=>wrapStatement(target.bind(...args),advance);
+  if(key==='all'||key==='first')return async(...args:unknown[])=>{
+   if(advance&&!advanced){advanced=true;currentNow+=3_000;}
+   return (target[key] as (...a:unknown[])=>Promise<unknown>)(...args);
+  };
+  return Reflect.get(target,key);
+ }});
+ const wrapDb=<T extends D1Database|D1DatabaseSession>(db:T):T=>new Proxy(db,{get(target,key){
+  if(key==='withSession'&&'withSession' in target)return (constraint:string)=>wrapDb(target.withSession(constraint));
+  if(key==='prepare')return (sql:string)=>{
+   const isAggregateQuery=sql.includes('GROUP BY c.tags, r')||sql.includes('GROUP BY j.value');
+   return wrapStatement(target.prepare(sql),isAggregateQuery);
+  };
+  const value=Reflect.get(target,key);
+  return typeof value==='function'?value.bind(target):value;
+ }});
+ const events:AnalyticsEngineDataPoint[]=[];
+ const vars={
+  PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES:'5',
+  PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS:'0',
+  EVENTS:{writeDataPoint:(point:AnalyticsEngineDataPoint)=>{events.push(point);}},
+ };
+ const response=await request('https://expiry-d1-margin.test/v1/tags/counts?zone=zh',undefined,{},wrapDb(env.DB),vars);
+ expect(response.status).toBe(200);
+ expect(response.headers.get('Server-Timing')).toContain('aggregate-proof;desc="miss"');
+ expect(network).toHaveBeenCalledTimes(1);
+ expect(events.at(-1)?.doubles?.[8]).toBe(30_000);
+});
+
+it.each([
+ ['/v1/tags/counts',{counts:{story:0}}],
+ ['/v1/tags',{items:[]}],
+] as const)('retries %s once when a valid proof expires mid-query and records expired_recovered',async(path,expected)=>{
+ await aggregateFixture(1);
+ const {current,network}=providerFixture('public');
+ const started=Date.now();
+ let currentNow=started;
+ vi.spyOn(Date,'now').mockImplementation(()=>currentNow);
+ let stalledOnce=false;
+ const wrapStatement=(statement:D1PreparedStatement,advance:boolean):D1PreparedStatement=>new Proxy(statement,{get(target,key){
+  if(key==='bind')return (...args:unknown[])=>wrapStatement(target.bind(...args),advance);
+  if(key==='all'||key==='first')return async(...args:unknown[])=>{
+   if(advance&&!stalledOnce){
+    stalledOnce=true;
+    current.access='private';
+    currentNow+=31_000;
+   }
+   return (target[key] as (...a:unknown[])=>Promise<unknown>)(...args);
+  };
+  return Reflect.get(target,key);
+ }});
+ const wrapDb=<T extends D1Database|D1DatabaseSession>(db:T):T=>new Proxy(db,{get(target,key){
+  if(key==='withSession'&&'withSession' in target)return (constraint:string)=>wrapDb(target.withSession(constraint));
+  if(key==='prepare')return (sql:string)=>{
+   const isAggregateQuery=sql.includes('GROUP BY c.tags, r')||sql.includes('GROUP BY j.value');
+   return wrapStatement(target.prepare(sql),isAggregateQuery);
+  };
+  const value=Reflect.get(target,key);
+  return typeof value==='function'?value.bind(target):value;
+ }});
+ const events:AnalyticsEngineDataPoint[]=[];
+ const vars={
+  PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS:'0',
+  EVENTS:{writeDataPoint:(point:AnalyticsEngineDataPoint)=>{events.push(point);}},
+ };
+ const response=await request(`https://expiry-mid-query-retry.test${path}?zone=zh`,undefined,{},wrapDb(env.DB),vars);
+ expect(response.status).toBe(200);
+ expect(await response.json()).toMatchObject(expected);
+ expect(network).toHaveBeenCalledTimes(2);
+ expect(events.map(point=>point.blobs?.[16])).toEqual(['expired_recovered']);
+ expect(events.at(-1)?.doubles?.[8]).toBe(30_000);
+});
+
+it('returns 503 public_proof_expired after one expired retry and never retries a proof that took over 30s to build',async()=>{
+ await aggregateFixture(1);
+ const {network}=providerFixture('public');
+ const started=Date.now();
+ let currentNow=started;
+ vi.spyOn(Date,'now').mockImplementation(()=>currentNow);
+ const wrapStatement=(statement:D1PreparedStatement,advance:boolean):D1PreparedStatement=>new Proxy(statement,{get(target,key){
+  if(key==='bind')return (...args:unknown[])=>wrapStatement(target.bind(...args),advance);
+  if(key==='all'||key==='first')return async(...args:unknown[])=>{
+   if(advance)currentNow+=31_000;
+   return (target[key] as (...a:unknown[])=>Promise<unknown>)(...args);
+  };
+  return Reflect.get(target,key);
+ }});
+ const wrapDb=<T extends D1Database|D1DatabaseSession>(db:T):T=>new Proxy(db,{get(target,key){
+  if(key==='withSession'&&'withSession' in target)return (constraint:string)=>wrapDb(target.withSession(constraint));
+  if(key==='prepare')return (sql:string)=>{
+   const isAggregateQuery=sql.includes('GROUP BY c.tags, r')||sql.includes('GROUP BY j.value');
+   return wrapStatement(target.prepare(sql),isAggregateQuery);
+  };
+  const value=Reflect.get(target,key);
+  return typeof value==='function'?value.bind(target):value;
+ }});
+ const events:AnalyticsEngineDataPoint[]=[];
+ const vars={
+  PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS:'0',
+  EVENTS:{writeDataPoint:(point:AnalyticsEngineDataPoint)=>{events.push(point);}},
+ };
+ const exhausted=await request('https://expiry-exhausted.test/v1/tags/counts?zone=zh',undefined,{},wrapDb(env.DB),vars);
+ expect(exhausted.status).toBe(503);
+ expect(network).toHaveBeenCalledTimes(2);
+ expect(events.at(-1)?.blobs?.[13]).toBe('public_proof_expired');
+ expect(events.at(-1)?.blobs?.[16]).toBe('expired');
+ expect(events.at(-1)?.doubles?.[8]).toBe(30_000);
+
+ // A single proof build that itself exceeds 30s must fail closed without retrying.
+ network.mockClear();
+ events.length=0;
+ const read=network.getMockImplementation()!;
+ network.mockImplementationOnce(async(input,init)=>{
+  const res=await read(input,init);
+  currentNow+=31_000;
+  return res;
+ });
+ const slowBuild=await request('https://expiry-slow-build.test/v1/tags?zone=zh',undefined,{},env.DB,vars);
+ expect(slowBuild.status).toBe(503);
+ expect(network).toHaveBeenCalledTimes(1);
+ expect(events.at(-1)?.blobs?.[13]).toBe('public_proof_expired');
+ expect(events.at(-1)?.blobs?.[16]).toBe('expired');
+});
+
+it('records proofRemainingMs in double9 across public aggregate routes',async()=>{
+ await aggregateFixture(1);
+ providerFixture('public');
+ const started=Date.now();
+ vi.spyOn(Date,'now').mockReturnValue(started);
+ const revision=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
+ await env.DB.prepare("INSERT INTO public_aggregate_proof(scope,revision,expires_at) VALUES('scheduled-global-v2',?,?)")
+  .bind(revision,started+123_456).run();
+ const events:AnalyticsEngineDataPoint[]=[];
+ const vars={
+  PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES:'5',
+  PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS:'0',
+  EVENTS:{writeDataPoint:(point:AnalyticsEngineDataPoint)=>{events.push(point);}},
+ };
+ for(const path of ['/v1/tags/counts?zone=zh','/v1/tags?zone=zh','/v1/authors?zone=zh','/v1/fandoms?zone=zh','/v1/suggest?zone=zh&q=Aggregate']){
+  const res=await request('https://proof-remaining-ae.test'+path,undefined,{},env.DB,vars);
+  expect(res.status,path).toBe(200);
+ }
+ expect(events).toHaveLength(5);
+ expect(events[0]!.doubles?.slice(5)).toEqual([expect.any(Number),expect.any(Number),expect.any(Number),123_456]);
+ for(const point of events.slice(1)){
+  expect(point.doubles?.slice(5)).toEqual([0,0,0,123_456]);
+ }
 });

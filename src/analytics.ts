@@ -58,6 +58,8 @@ export interface EventFields {
   talk_updated?: number;
   chatBody?: NonNullable<ReturnType<typeof chatBodyObservation>>;
   aggregateProofOutcome?: AggregateProofOutcome;
+  /** Milliseconds remaining on the aggregate proof when acquired; emitted as double9. */
+  proofRemainingMs?: number;
   tagCountsTiming?: {
     proof: "scheduled" | "shared" | "cached" | "cold";
     accessRevisionMs: number;
@@ -101,9 +103,15 @@ export function emit(env: Env, ctx: { waitUntil(p: Promise<unknown>): void } | u
       const {proof, accessRevisionMs, proofMs, cacheMs} = fields.tagCountsTiming;
       blobs.push(fields.aggregateProofOutcome ?? "", proof);
       doubles.push(num(accessRevisionMs), num(proofMs), num(cacheMs));
-    } else if (fields.aggregateProofOutcome) {
-      // Public proof outcomes use blob17 on aggregate reads only.
-      blobs.push(fields.aggregateProofOutcome);
+      if (fields.proofRemainingMs !== undefined) doubles.push(num(fields.proofRemainingMs));
+    } else {
+      if (fields.aggregateProofOutcome) {
+        // Public proof outcomes use blob17 on aggregate reads only.
+        blobs.push(fields.aggregateProofOutcome);
+      }
+      if (fields.proofRemainingMs !== undefined) {
+        doubles.push(0, 0, 0, num(fields.proofRemainingMs));
+      }
     }
     const point = {
       indexes: [str(fields.event)],

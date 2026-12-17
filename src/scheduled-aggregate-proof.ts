@@ -5,7 +5,9 @@ import { AggregateProofRevisionChanged } from './work-read-failures';
 // Older Workers must never consume a receipt whose exclusions they cannot enforce.
 const SCOPE = 'scheduled-global-v2';
 const LEASE_MS = 45_000;
-const EARLY_REFRESH_MS = 30_000;
+// One full 60s cron cadence plus dispatch jitter so a 5-minute proof rolls over
+// in D1 a minute before expiry instead of racing the expiry second.
+const EARLY_REFRESH_MS = 75_000;
 const RETRY_MS = 15_000;
 export const MAX_AGGREGATE_EXCLUSIONS = 200;
 
@@ -37,14 +39,15 @@ export function aggregateProofPeriod(env: Env): number {
   return Number.isInteger(minutes) && minutes >= 1 && minutes <= 10 ? minutes * 60_000 : 0;
 }
 
-export async function readScheduledAggregateProof(db: D1Database, revision: number, period: number): Promise<AggregateProof | null> {
+export async function readScheduledAggregateProof(db: D1Database, revision: number, period: number, minRemainingMs = 0): Promise<AggregateProof | null> {
   if (!period) return null;
   try {
     const now = Date.now();
+    const minExpiresAt = now + Math.max(0, minRemainingMs);
     const row = await db.prepare(`
       SELECT expires_at,excluded_card_ids FROM public_aggregate_proof
       WHERE scope=? AND revision=? AND expires_at>? AND expires_at<=?
-    `).bind(SCOPE,revision,now,now+period).first<{expires_at:number;excluded_card_ids:string}>();
+    `).bind(SCOPE,revision,minExpiresAt,now+period).first<{expires_at:number;excluded_card_ids:string}>();
     if (!row) return null;
     const excludedCardIds = decodeAggregateExclusions(row.excluded_card_ids);
     return excludedCardIds === null ? null : { expiresAt: row.expires_at, excludedCardIds };
@@ -64,7 +67,8 @@ export async function refreshScheduledAggregateProof(
   const now = Date.now();
   const deadline = now + Math.min(period,LEASE_MS);
   const lease = crypto.randomUUID();
-  const threshold = trigger === 'cron' ? now+EARLY_REFRESH_MS : 0;
+  const earlyRefresh = Math.min(EARLY_REFRESH_MS, Math.floor(period / 2));
+  const threshold = trigger === 'cron' ? now+earlyRefresh : 0;
   const claimed = await db.prepare(`
     INSERT INTO public_aggregate_proof(scope,revision,lease,lease_until)
     SELECT ?,revision,?,? FROM moderation_clock WHERE id=1

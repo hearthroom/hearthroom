@@ -90,9 +90,9 @@ it("does not reuse a fandom result after proof expiry or a visibility revision",
   const { db, queries } = recordD1(env.DB);
   const url = "/v1/fandoms?zone=zh";
   expect((await fetchDiscovery(url, db)).headers.get("X-Cache-Layer")).toBe("origin");
-  clock.mockReturnValue(startedAt + 19_999);
+  clock.mockReturnValue(startedAt + 14_999);
   expect((await fetchDiscovery(url, db)).headers.get("X-Cache-Layer")).toBe("edge");
-  clock.mockReturnValue(startedAt + 20_000);
+  clock.mockReturnValue(startedAt + 15_000);
   expect((await fetchDiscovery(url, db)).headers.get("X-Cache-Layer")).toBe("origin");
   await env.DB.prepare("UPDATE cards SET status='unshared' WHERE source_role_id='orbit'").run();
   const response = await fetchDiscovery(url, db);

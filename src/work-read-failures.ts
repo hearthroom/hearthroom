@@ -13,10 +13,10 @@ export class AggregateProofRevisionChanged extends HttpError {
 }
 
 export class AggregateProofExpired extends HttpError {
-  constructor() { super(503, 'visibility_provider_unavailable'); }
+  constructor(readonly retryable = false, readonly revision?: number) { super(503, 'visibility_provider_unavailable'); }
 }
 
-export type AggregateProofOutcome = 'revision_recovered' | 'revision_changed' | 'expired' | 'budget' | 'unconfirmed' | 'authority_unavailable';
+export type AggregateProofOutcome = 'revision_recovered' | 'expired_recovered' | 'revision_changed' | 'expired' | 'budget' | 'unconfirmed' | 'authority_unavailable';
 
 const D1_ERROR = /^(?:D1_(?:[A-Z]+_)?ERROR:|D1 DB\b)/i;
 const D1_OVERLOAD = /\bD1 DB is overloaded\b|\(7429\)|(?:\bcode\s*[:=]?\s*|^D1_(?:[A-Z]+_)?ERROR:\s*)7429\b/i;
