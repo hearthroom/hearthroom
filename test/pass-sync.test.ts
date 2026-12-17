@@ -72,7 +72,8 @@ it('catalog holds every plan key once, with the appearance-design row and level 
   expect(Date.parse(XMAS_2026.nameEnd) - Date.parse(XMAS_2026.sale.end)).toBe(7 * 86_400_000);
   expect(by.frame_xmas_crystal_a.source).toEqual({ kind: 'rank' });
   expect(by.tag_xmas_pick.source).toEqual({ kind: 'rank' });
-  for (const c of COSMETICS) expect(c.motion === 'animated').toBe(c.key.endsWith('_a'));
+  // Name colours never move; Holly keeps its _a key from when it did
+  for (const c of COSMETICS) expect(c.motion === 'animated').toBe(c.key.endsWith('_a') && c.slot !== 'name');
   expect(COSMETICS.filter(c => c.series === 'sponsor').map(c => c.key).sort()).toEqual(['aurora', 'ember', 'glow', 'hearth']);
 });
 

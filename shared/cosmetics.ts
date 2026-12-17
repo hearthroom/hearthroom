@@ -53,7 +53,8 @@ const LIST: Cosmetic[] = [
   xmas('banner_xmas_goldsatin_a', 'banner', pass('plus', 10), 'legendary'),
   // Limited name colours: one per paid pass, given with the pass and gone at XMAS_2026.nameEnd
   { ...xmas('name_xmas_frost', 'name', pass('basic')), until: XMAS_2026.nameEnd },
-  { ...xmas('name_xmas_holly_a', 'name', pass('plus')), until: XMAS_2026.nameEnd },
+  // The key keeps its _a suffix because members already own it; the colour itself is a still gradient
+  { ...xmas('name_xmas_holly_a', 'name', pass('plus')), motion: 'static', until: XMAS_2026.nameEnd },
   // Christmas pick top 10 (unique, granted by hearthroom)
   xmas('frame_xmas_crystal_a', 'frame', { kind: 'rank' }, 'unique'),
   xmas('tag_xmas_pick', 'tag', { kind: 'rank' }, 'unique'),
