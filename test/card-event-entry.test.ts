@@ -1,12 +1,14 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DAY_MS, releaseSchedule } from "../shared/card-events";
+import { REVIEW_ERA_START } from "../src/card-reward";
 import { getCard } from "../src/cards";
 import { getEvent, withdrawEntry, enterEvent, myEntries } from "../src/card-events";
 import { hostGateway, submitHosted } from "../src/hosting";
 import { drainSealJobs, processSealJob } from "../src/hosting-seal-queue";
 import worker from "../src/index";
 import { claim, stamp } from "../src/review";
+import { correctReview } from "../src/review-correction";
 import { startFlip } from "../src/review-flip";
 import { reconcileUnfencedPublications, reconcileWorkAccess } from "../src/work-reconcile";
 import { enrollWorkAccess, workPolicyGateway } from "../src/work-policy";
@@ -86,6 +88,8 @@ async function decide(id: string, verdict: "approve" | "reject", reviewer = "rev
   await claim(env.DB, id, reviewer, Date.now());
   return stamp(env.DB, { submissionId: id, memberId: reviewer, verdict, note: verdict === "reject" ? "Needs work" : "", now: Date.now() }, env);
 }
+/** 管理員把已經公開的核准改判為駁回：卡片下架回私人，送審不再是 approved。 */
+const correct = (id: string) => correctReview(env, { id, member: manager, operationId: crypto.randomUUID(), note: "Approved by mistake", now: Date.now() });
 /** 核准已記下，但 Harbor 還沒確認上架。 */
 async function approveInFlight(id: string) {
   const commit = vi.spyOn(workPolicyGateway, "commit").mockRejectedValueOnce(new Error("Synthetic Provider unavailable"));
@@ -128,6 +132,33 @@ describe("entering", () => {
     expect(await rows()).toEqual([]);
   });
 
+  it.each([true, false])("a public card whose approval was corrected is still refused (publication time recorded: %s)", async (recorded) => {
+    const s = await submit(A);
+    await decide(s.id, "approve");
+    await correct(s.id);
+    // 記錄上架時間之前就公開的版本沒有 published_at
+    if (!recorded) await env.DB.prepare("UPDATE hosting_versions SET published_at=NULL").run();
+    expect([await reviewState(s.id), await cardState(A)]).toEqual(["rejected", "rejected"]);
+    expect((await workPolicyGateway.state(env, "arkolink", A))!.access).toBe("private");
+    await refused(enter(A), 409, "event_card_public");
+    expect(await rows()).toEqual([]);
+  });
+
+  it("a card published and corrected between the check and the write is refused", async () => {
+    const s = await submit(A);
+    await expect(enterEvent(racing(async () => { await decide(s.id, "approve"); await correct(s.id); }), { ...await args(A), token: "author" })).rejects.toMatchObject({ status: 409, message: "event_card_public" });
+    expect(await rows()).toEqual([]);
+  });
+
+  it("a card listed before reviews existed is refused, even after it was taken down", async () => {
+    const listed = (card: string, at: number) => env.DB.prepare("INSERT INTO card_registrations (provider, author_num_id, source_role_id, registered_at) VALUES ('arkolink', ?, ?, ?)").bind(AUTHOR, card, at).run();
+    await listed(A, REVIEW_ERA_START - 1);
+    await refused(enter(A), 409, "event_card_public");
+    // 審核制度開始之後，登記只代表送過審
+    await listed(B, REVIEW_ERA_START);
+    expect((await enter(B)).status).toBe(200);
+  });
+
   it("a card whose approval is still being published is refused", async () => {
     const s = await submit(A);
     await approveInFlight(s.id);
@@ -149,7 +180,7 @@ describe("entering", () => {
   });
 
   it("someone else's card is refused", async () => {
-    expect((await enter(THEIRS)).status).toBe(403);
+    await refused(enter(THEIRS), 403, "not_the_author");
     expect(await rows()).toEqual([]);
   });
 
@@ -234,6 +265,25 @@ describe("phases and accounts", () => {
     expect(await mine()).toHaveLength(1);
   });
 
+  // 這一屆在檢查之後、寫入之前取消，或報名截止被提前
+  describe.each([["cancelled", "UPDATE card_events SET state='cancelled' WHERE id='cup-a'"], ["closed early", "UPDATE card_events SET signup_until=1 WHERE id='cup-a'"]])("an event %s between the check and the write", (_, sql) => {
+    const close = () => env.DB.prepare(sql).run();
+    it("takes no entry", async () => {
+      await expect(enterEvent(racing(close), { ...await args(A), token: "author" })).rejects.toMatchObject({ status: 409, message: "event_signup_closed" });
+      expect(await rows()).toEqual([]);
+    });
+    it("swaps nothing", async () => {
+      await enter(A);
+      await expect(enterEvent(racing(close), { ...await args(B), token: "author", replaceRoleId: A })).rejects.toMatchObject({ status: 409, message: "event_signup_closed" });
+      expect(await rows()).toEqual([{ card: A, state: "entered" }]);
+    });
+    it("lets no card out", async () => {
+      await enter(A);
+      await expect(withdrawEntry(racing(close), await args(A))).rejects.toMatchObject({ status: 409, message: "event_signup_closed" });
+      expect(await rows()).toEqual([{ card: A, state: "entered" }]);
+    });
+  });
+
   it("no entry before signup opens, in a draft, or in a time-window event", async () => {
     await event("early", 1);
     await event("draft", -1, 1, "draft");
@@ -315,6 +365,15 @@ describe("replacing", () => {
     expect((await enter(B, "pair", A)).status).toBe(200);
     expect(await rows("pair")).toEqual([{ card: A, state: "withdrawn" }, { card: B, state: "entered" }]);
     expect((await enter(C, "pair")).status).toBe(200);
+  });
+
+  it("a card that is already in still needs a valid card to replace", async () => {
+    await enter(THEIRS, "cup-a", undefined, "other");
+    await enter(C, "cup-b");
+    await enter(B);
+    // 別人的、沒報過名的、在別屆的、就是自己這張
+    for (const old of [THEIRS, A, C, B]) await refused(enter(B, "cup-a", old), 409, "event_replace_invalid");
+    expect(await rows()).toEqual([{ card: B, state: "entered" }, { card: THEIRS, state: "entered" }]);
   });
 
   it("only the caller's own entered card in this event can be replaced", async () => {
