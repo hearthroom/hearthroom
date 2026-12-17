@@ -199,6 +199,9 @@ const pages: RouteRecordRaw[] = [
       // 數據看板要在 :id 之前，不然 stats 會被當成內容編號
       { path: "campaign/stats", component: () => import("./pages/ReviewCampaignStatsPage.vue"), meta: { managementTab: "campaign" } },
       { path: "campaign/:id", component: () => import("./pages/ReviewCampaignDetailPage.vue"), meta: { managementTab: "campaign" } },
+      // 卡片賽事（只對測試分組開，門在 FeatureGate）：列表與編輯，新的一屆是 events/new。要在 :id 之前
+      { path: "events", component: FeatureGate, meta: { feature: "events", page: () => import("./pages/ReviewEventsPage.vue"), managementTab: "events" } },
+      { path: "events/:id", component: FeatureGate, meta: { feature: "events", page: () => import("./pages/ReviewEventEditPage.vue"), managementTab: "events" } },
       // 發放：只有應用管理員看得到分頁（canEdit），其他人直接打網址看到一句說明；服務端每次都再判
       { path: "payouts", component: () => import("./pages/ReviewPayoutsPage.vue"), meta: { managementTab: "payouts" } },
       // 部落格：文章列表＋欄目、編輯器。要在 :id（卡片審核詳情）之前，不然 blog 會被當成審核編號

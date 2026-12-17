@@ -830,3 +830,49 @@ describe("staff removal", () => {
     expect(await audits()).toEqual([]);
   });
 });
+
+describe("reading a held card after the decision", () => {
+  const detail = (id: string, token = "admin") => call("GET", `/v1/review/${id}/detail`, undefined, token);
+
+  it("a manager reads a held card like any other finished review", async () => {
+    const s = await hold(A);
+    const got = await detail(s.id);
+    expect(got.status).toBe(200);
+    expect(got.json.submission).toMatchObject({ status: "pending", decided: true, inEvent: true, claimedByMe: false, stampedByMe: false, hold: null });
+    expect(got.json.retainUntil).toBeGreaterThan(Date.now());
+    // 只能看，跟其他已結束的單一樣：不給待審期間才有的東西，也不能改
+    expect([got.json.authorProfile, got.json.manualReview, got.json.ratingCorrection, got.json.coverMark.canMark]).toEqual([null, null, null, false]);
+    await refused(call("GET", `/v1/review/${s.id}/diff`, undefined, "admin"), 410, "review no longer active");
+    await refused(call("POST", `/v1/review/${s.id}/tags`, { tags: ["x"] }, "admin"), 409, "claim this submission first");
+    await refused(call("POST", `/v1/review/${s.id}/claim`, {}, "admin"), 409, "submission already decided");
+  });
+
+  it("the author's settings close with the same retention as other finished reviews", async () => {
+    const s = await hold(A);
+    await env.DB.prepare("UPDATE review_snapshot_retention SET expires_at=1 WHERE submission_id=?").bind(s.id).run();
+    const got = await detail(s.id);
+    expect([got.status, got.json.retainUntil, got.json.detail.closed]).toEqual([200, null, true]);
+    await refused(call("GET", `/v1/review/${s.id}/cover-alternate`, undefined, "admin"), 404, "cover not found");
+  });
+
+  it("an undecided card and an ordinary reviewer still need a claim", async () => {
+    const s = await hold(A);
+    await refused(detail(s.id, "mod"), 409, "claim this submission first");
+    await enter(B);
+    const waiting = await submit(B);
+    await refused(detail(waiting.id), 409, "claim this submission first");
+  });
+
+  it("says nothing about an event outside the preview, or for a card without an entry", async () => {
+    const s = await hold(A);
+    await eventsGate("group", MOD);
+    const got = await detail(s.id);
+    expect([got.status, got.json.submission.decided]).toEqual([200, true]);
+    expect(got.json.submission).not.toHaveProperty("inEvent");
+    await eventsGate("on");
+    const plain = await approveUnpublished(PLAIN);
+    const other = await detail(plain.id);
+    expect([other.status, other.json.submission.decided]).toEqual([200, true]);
+    expect(other.json.submission).not.toHaveProperty("inEvent");
+  });
+});

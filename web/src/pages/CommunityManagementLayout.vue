@@ -10,6 +10,7 @@ import { siteName } from '../../../shared/site-name';
 import ReviewBadge from '@/components/ReviewBadge.vue';
 import { REPORT_QUEUE_API } from '@/lib/card-reports';
 import { communityRequest } from '@/lib/community';
+import { eventsOpen } from '@/lib/features';
 import { revealInScroller } from '@/lib/scroll-reveal';
 const route = useRoute();
 const reviewer = useReviewer();
@@ -19,6 +20,7 @@ const { lp } = useLocalePath();
  * 前三個分頁對「作品」，「留言」對卡片底下的留言；「成員」對「人」（補充包、活動徽章）。發補充包跟審卡同一個權限等級，所以每個審核人都看得到。
  * 「分享活動」審分享獎勵的申請，每個審核人（含 AI 帳號）都看得到。
  * 「發放」只給真人應用管理員：canEdit 由活動列表帶回，進工作台時讀一次，讀不到就當沒有（服務端仍逐次檢查）。
+ * 「賽事」只給賽事預覽成員裡的審核人；只有應用管理員能改（服務端判）。
  * 「運營設定」每個審核人都看得到，只有應用管理員能改（服務端判）。
  * 「部落格」給供應商那邊本站應用的 owner／admin（不必是審核人；寫入時服務端每次再問一次）。
  */
@@ -55,12 +57,15 @@ const blog = { key: 'blog', path: '/review/blog' } as const;
 const visible = computed(() => {
   const list: { key: string; path: string }[] = reviewer.reviewer === false ? [] : [...sections];
   if (canPay.value && list.length) list.splice(list.findIndex((s) => s.key === 'campaign') + 1, 0, { key: 'payouts', path: '/review/payouts' });
+  if (eventsOpen.value && reviewer.reviewer) list.splice(list.findIndex((s) => s.key === 'members'), 0, { key: 'events', path: '/review/events' });
   // 審核統計只給管理員；AI 仲裁給所有審核員（owner 2026-11-24「能審卡的人都能給 AI 打標」），兩格相鄰
   if (list.length && (reviewer.role === 'manager' || reviewer.role === 'owner')) list.push({ key: 'reviewStats', path: '/review/stats' });
   if (list.length) list.push({ key: 'aiReview', path: '/review/ai' });
   if (reviewer.blogWriter) list.push(blog);
   return list;
 });
+/** 沒開的功能跟亂打的網址看到同一頁：整頁的找不到頁，不套工作台 */
+const closed = computed(() => route.meta.feature === 'events' && !eventsOpen.value);
 const { locale } = useI18n();
 const brand = computed(() => siteName(String(locale.value)));
 // 窄螢幕的分頁列是橫向捲動：作用中的分頁沒有完整落在列裡就捲進來，不被右緣切掉。
@@ -86,8 +91,9 @@ watch([navEl, () => route.meta.managementTab, () => visible.value.length], async
 onBeforeUnmount(() => navObserver?.disconnect());
 </script>
 <template>
+  <RouterView v-if="closed" />
   <!-- 卡片審核每天要進出很多次：手機上收起站名、大標與說明，只留分頁條，第一張卡不必捲（2026-11-02 體檢 R6） -->
-  <div class="page community-management" :class="{ 'community-management--compact': ['reviews','reports','cases','history','cards'].includes(String(route.meta.managementTab)) }">
+  <div v-else class="page community-management" :class="{ 'community-management--compact': ['reviews','reports','cases','history','cards'].includes(String(route.meta.managementTab)) }">
     <header class="management-head">
       <p class="eyebrow">{{ brand }}</p>
       <h1 class="display">{{ $t('moderation.title') }}</h1>

@@ -646,7 +646,8 @@ async function gameSkipStatements(db: D1Database, row: SubmissionRow, input: Dec
   ];
 }
 
-const ENTERED_CARD = `SELECT 1 FROM cards c JOIN card_event_entries e ON e.provider = c.provider AND e.source_role_id = c.source_role_id AND e.state = 'entered' WHERE c.id = ?`;
+/** 這張卡（綁 cards.id）正在參賽。審核單上的來源編號可能是託管副本，所以從卡片列找。 */
+export const ENTERED_CARD = `SELECT 1 FROM cards c JOIN card_event_entries e ON e.provider = c.provider AND e.source_role_id = c.source_role_id AND e.state = 'entered' WHERE c.id = ?`;
 
 export async function stamp(
   db: D1Database,

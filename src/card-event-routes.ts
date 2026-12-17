@@ -2,8 +2,8 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { EVENT_PAGE_SIZE } from "../shared/card-events";
 import { eventCards, eventSummaries, type EventSort } from "./card-event-list";
-import { assignGroups, enterEvent, getEvent, listEvents, myEntries, removeEntry, saveEvent, setEventState, withdrawEntry, type CardEvent, type EventInput } from "./card-events";
-import { requireMember } from "./members";
+import { assignGroups, enterEvent, eventEntries, getEvent, listEvents, myEntries, removeEntry, saveEvent, setEventState, withdrawEntry, type CardEvent, type EventInput } from "./card-events";
+import { memberNsfw, requireMember } from "./members";
 import { operationOf } from "./moderation";
 import { DEFAULT_PROVIDER } from "./providers";
 import { communityAdmin, humanOnly, requireCommunityAdmin, staff } from "./staff";
@@ -84,6 +84,14 @@ export function cardEventRoutes(deps: CardEventDeps): Hono<{ Bindings: Env }> {
     return c.json({ canEdit: !s.agent && (await communityAdmin(c)), items: await listEvents(c.env.DB) });
   });
 
+  app.get("/v1/review/card-events/:id", async (c) => {
+    const s = await staff(c), db = c.env.DB;
+    const event = await getEvent(db, c.req.param("id"));
+    if (!event) throw new HttpError(404, "not_found");
+    const [admin, access] = await Promise.all([communityAdmin(c), memberNsfw(db, s.member.id)]);
+    return c.json({ canEdit: !s.agent && admin, event, entries: await eventEntries(db, event.id, c.req.query("lang") ?? "zh", access.ageVerifiedAt !== null) });
+  });
+
   app.post("/v1/review/card-events", limit, async (c) => {
     const actor = await editor(c);
     const { operationId, ...input } = await bodyOf(c);
@@ -100,7 +108,7 @@ export function cardEventRoutes(deps: CardEventDeps): Hono<{ Bindings: Env }> {
   app.put("/v1/review/card-events/:id/groups", limit, async (c) => {
     const actor = await editor(c);
     const b = await bodyOf(c);
-    return c.json(await assignGroups(c.env.DB, c.req.param("id"), b.items as never, actor, operationOf(b.operationId), Date.now()));
+    return c.json(await assignGroups(c.env.DB, c.req.param("id"), b.items as never, actor, operationOf(b.operationId), Date.now(), b.expectedRevision as number | undefined));
   });
 
   app.post("/v1/review/card-events/:id/entries/:roleId/state", limit, async (c) => {

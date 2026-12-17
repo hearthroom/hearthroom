@@ -4,7 +4,7 @@ import { eventPhase, type EntryMode, type EventKind, type EventState, type Event
 import { REVIEW_ERA_START } from "./card-reward";
 import { beginHostedEdit } from "./hosting";
 import { bumpOp } from "./ops-metrics";
-import type { ProviderId } from "./providers";
+import { DEFAULT_PROVIDER, type ProviderId } from "./providers";
 import { FLIP_HIDDEN, retireFlip } from "./review";
 import { type Env, HttpError, pickLocale } from "./types";
 import { ownerCardSource, readOwnerVisibility } from "./work-sharing";
@@ -232,8 +232,11 @@ export async function setEventState(db: D1Database, id: string, state: "open" | 
   return mustEvent(db, id);
 }
 
-/** 只在報名截止後、第一組放出前（closed、locked）分組；只收這一屆「已報名」的卡，組號要存在，null 是取消分組。 */
-export async function assignGroups(db: D1Database, id: string, items: { roleId: string; group: number | null }[], actor: string, operationId: string, now: number): Promise<CardEvent> {
+/**
+ * 只在報名截止後、第一組放出前（closed、locked）分組；只收這一屆「已報名」的卡，組號要存在，null 是取消分組。
+ * expectedRevision 是畫面讀到名單時的版本：之後有人改過分組或時間就 409，不蓋掉別人的。
+ */
+export async function assignGroups(db: D1Database, id: string, items: { roleId: string; group: number | null }[], actor: string, operationId: string, now: number, expectedRevision?: number): Promise<CardEvent> {
   const replay = async () => {
     const p = await priorSubject(db, actor, operationId, "assign_groups", id);
     return p ? mustEvent(db, p) : null;
@@ -244,6 +247,7 @@ export async function assignGroups(db: D1Database, id: string, items: { roleId: 
   readOnly(e);
   const phase = eventPhase(e, now);
   if (phase !== "closed" && phase !== "locked") throw new HttpError(409, "event_phase_conflict");
+  if (expectedRevision !== undefined && int(expectedRevision, "expectedRevision") !== e.revision) throw new HttpError(409, "event_revision_conflict", undefined, { revision: e.revision });
   const bad = () => new HttpError(400, "event_group_invalid");
   if (!Array.isArray(items) || items.length < 1 || items.length > 1000) throw bad();
   const ids = new Set<string>();
@@ -262,8 +266,11 @@ export async function assignGroups(db: D1Database, id: string, items: { roleId: 
     const results = await db.batch([
       db.prepare("UPDATE card_events SET revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?").bind(now, id, e.revision),
       auditStmtIfChanged(db, audit(id, actor, "assign_groups", {}, { items }, operationId, now, auditId)),
-      ...items.map((it) => db.prepare("UPDATE card_event_entries SET group_no = ?, updated_at = ? WHERE event_id = ? AND source_role_id = ? AND state = 'entered' AND EXISTS (SELECT 1 FROM audit_log WHERE id = ?)")
-        .bind(it.group, now, id, it.roleId, auditId)),
+      // 一句改完：一張一句的話，一千張會超過單次請求的查詢上限，每句還得掃過整屆。DISTINCT 讓清單先存成暫存表，資料庫才會替它建索引，不逐列重讀 JSON
+      db.prepare(`UPDATE card_event_entries SET group_no = j.no, updated_at = ?1
+        FROM (SELECT DISTINCT value ->> '$.roleId' AS role, value ->> '$.group' AS no FROM json_each(?2)) j
+        WHERE event_id = ?3 AND provider = ?4 AND source_role_id = j.role AND state = 'entered' AND EXISTS (SELECT 1 FROM audit_log WHERE id = ?5)`)
+        .bind(now, JSON.stringify(items), id, DEFAULT_PROVIDER, auditId),
     ]);
     changed = results[0]!.meta.changes;
   } catch (err) {
@@ -507,13 +514,18 @@ export async function retireCancelledEntries(env: Env, now: number): Promise<voi
   }
 }
 
+/**
+ * 一張參賽卡的審核結果（e 是報名列，c 是站上的卡片列）：看最新一張單。作者看不到還沒通過的改判單；封存還在排隊時沒有單，但對作者來說已經送審。
+ * 寫成函式：review.ts 跟這裡互相引用，載入時還拿不到 FLIP_HIDDEN。
+ */
+const ENTRY_REVIEW = () => `CASE WHEN EXISTS (SELECT 1 FROM hosting_seal_jobs j WHERE j.provider = e.provider AND j.source_role_id = e.source_role_id AND j.state = 'queued') THEN 'pending'
+      ELSE COALESCE((SELECT CASE WHEN s.status = 'superseded' THEN 'none' WHEN s.status = 'rejected' THEN 'rejected' WHEN s.status = 'approved' OR ${DECIDED} THEN 'approved' ELSE 'pending' END
+        FROM review_submissions s WHERE s.card_id = c.id AND (NOT ${FLIP_HIDDEN("s")} OR ${DECIDED}) ORDER BY s.submitted_at DESC, s.rowid DESC LIMIT 1), 'none') END`;
+
 /** 名稱與封面來自站上的卡片列；還沒送審的卡沒有，回 null，由網頁用作者自己的卡片清單補。 */
 export async function myEntries(db: D1Database, eventId: string, memberId: string, lang = "zh"): Promise<MyEntry[]> {
-  // 指定索引：不指定時會掃整屆的報名列。審核結果看最新一張單。作者看不到還沒通過的改判單；封存還在排隊時沒有單，但對作者來說已經送審。
-  const { results } = await db.prepare(`SELECT e.source_role_id, e.state, e.group_no, e.entered_at, c.names, c.background_url,
-      CASE WHEN EXISTS (SELECT 1 FROM hosting_seal_jobs j WHERE j.provider = e.provider AND j.source_role_id = e.source_role_id AND j.state = 'queued') THEN 'pending'
-      ELSE COALESCE((SELECT CASE WHEN s.status = 'superseded' THEN 'none' WHEN s.status = 'rejected' THEN 'rejected' WHEN s.status = 'approved' OR ${DECIDED} THEN 'approved' ELSE 'pending' END
-        FROM review_submissions s WHERE s.card_id = c.id AND (NOT ${FLIP_HIDDEN("s")} OR ${DECIDED}) ORDER BY s.submitted_at DESC, s.rowid DESC LIMIT 1), 'none') END AS review
+  // 指定索引：不指定時會掃整屆的報名列。
+  const { results } = await db.prepare(`SELECT e.source_role_id, e.state, e.group_no, e.entered_at, c.names, c.background_url, ${ENTRY_REVIEW()} AS review
     FROM card_event_entries e INDEXED BY card_event_by_member LEFT JOIN cards c ON c.provider = e.provider AND c.source_role_id = e.source_role_id
     WHERE e.member_id = ? AND e.event_id = ? AND e.state IN ('entered','removed') AND ${NOT_DELETED("e")} ORDER BY e.entered_at, e.source_role_id`)
     .bind(memberId, eventId).all<{ source_role_id: string; state: Entry["state"]; group_no: number | null; entered_at: number; names: string | null; background_url: string | null; review: EntryReview }>();
@@ -521,4 +533,28 @@ export async function myEntries(db: D1Database, eventId: string, memberId: strin
     roleId: r.source_role_id, name: r.names ? pickLocale(JSON.parse(r.names), lang) : null, coverUrl: r.background_url, review: r.review, group: r.group_no, enteredAt: r.entered_at,
     ...(r.state === "removed" ? { removed: true as const } : {}),
   }));
+}
+
+/** hidden：審核員刪了、還能復原；purged：已清除；deleted：作者刪了（或正在刪）；removed：站方移出這一屆。自己退出的不列。 */
+export interface StaffEntry {
+  roleId: string; name: string | null; author: string; adult: boolean; adultHidden?: true; review: EntryReview; group: number | null;
+  state: "entered" | "hidden" | "purged" | "deleted" | "removed";
+}
+
+/**
+ * 站方看一屆的全部參賽卡，一次查完。名稱是還沒公開的卡，只給審核人；已清除與作者刪除的不給名稱，
+ * 沒驗過年齡的審核人看不到成人卡的名稱（跟審核清單同一條規則）。還沒過審的卡，分級只在最新一張單上。
+ */
+export async function eventEntries(db: D1Database, eventId: string, lang: string, adultAllowed: boolean): Promise<StaffEntry[]> {
+  const { results } = await db.prepare(`SELECT e.source_role_id AS roleId, e.group_no AS "group", c.names, COALESCE(NULLIF(c.author_name, ''), NULLIF(m.display_name, ''), m.handle, '') AS author,
+      c.rating IS 'R' OR (SELECT s.rating FROM review_submissions s WHERE s.card_id = c.id ORDER BY s.submitted_at DESC, s.rowid DESC LIMIT 1) IS 'R' AS adult, ${ENTRY_REVIEW()} AS review,
+      CASE WHEN e.state = 'removed' THEN 'removed' WHEN NOT ${NOT_DELETED("e")} THEN 'deleted' WHEN ${STAFF_HIDDEN("e.provider", "e.source_role_id")} THEN 'hidden'
+        WHEN EXISTS (SELECT 1 FROM reviewer_card_deletions d WHERE d.provider = e.provider AND d.source_role_id = e.source_role_id AND d.state <> 'restored') THEN 'purged' ELSE 'entered' END AS state
+    FROM card_event_entries e LEFT JOIN cards c ON c.provider = e.provider AND c.source_role_id = e.source_role_id LEFT JOIN members m ON m.id = e.member_id
+    WHERE e.event_id = ? AND e.state <> 'withdrawn' ORDER BY e.entered_at, e.source_role_id`)
+    .bind(eventId).all<Omit<StaffEntry, "name" | "adult"> & { names: string | null; adult: number }>();
+  return results.map(({ names, adult, ...r }) => {
+    const withheld = adult === 1 && !adultAllowed;
+    return { ...r, adult: adult === 1, name: names && !withheld && r.state !== "purged" && r.state !== "deleted" ? pickLocale(JSON.parse(names), lang) || null : null, ...(withheld ? { adultHidden: true as const } : {}) };
+  });
 }

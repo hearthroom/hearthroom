@@ -28,6 +28,8 @@ vi.mock('../src/lib/community', async (original) => ({
 vi.mock('../src/lib/moderation', () => ({ moderationRequest: mocks.moderation }));
 vi.mock('../src/lib/campaign', async (original) => ({ ...await original<object>(), fetchCampaigns: async () => ({ items: [], canEdit: false }), campaignsCached: async () => ({ items: [], canEdit: false }), fetchQueue: async () => ({ total: 0, items: [] }) }));
 vi.mock('../src/pages/ReviewDetailPage.vue', () => ({ default: { template: '<h2>Review detail fixture</h2>' } }));
+import { useReviewer } from '../src/lib/review';
+import { setEventsForTest } from '../src/lib/features';
 import { router as siteRouter } from '../src/router';
 let app: App, host: HTMLElement, router: Router;
 beforeEach(async () => {
@@ -72,4 +74,18 @@ it('opens the Members tab for any reviewer, between works and history', async ()
   await router.push('/review/members'); await nextTick();
   expect(links().filter(a => a.getAttribute('aria-current') === 'page').map(a => a.getAttribute('href'))).toEqual(['/review/members']);
   expect(host.querySelectorAll('h1')).toHaveLength(1);
+});
+
+it('the Events tab is there only for a reviewer whose events feature is open', async () => {
+  const at = () => links().findIndex(a => a.getAttribute('href') === '/review/events');
+  expect(at()).toBe(-1);
+  setEventsForTest(true); await nextTick();
+  expect(links()[at() - 1]!.getAttribute('href')).toBe('/review/campaign');
+  expect(links()).toHaveLength(11);
+  // 進得了工作台但不是審核人（例如只寫部落格）的人沒有這一格
+  mocks.summary.reviewer = false;
+  await useReviewer().refresh(); await nextTick();
+  expect(at()).toBe(-1);
+  mocks.summary.reviewer = true;
+  setEventsForTest(null);
 });

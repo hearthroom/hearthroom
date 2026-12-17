@@ -164,7 +164,7 @@ const section = ref<Section>("basic");
  */
 const hasChanges = computed(() => {
   const s = data.value?.submission;
-  return !!s && s.status === "pending" && (s.type === "update" || s.type === "resubmit");
+  return !!s && s.status === "pending" && !s.decided && (s.type === "update" || s.type === "resubmit");
 });
 /** 第一次切到「更新內容」才掛上差異元件（才去讀），之後切走也留著，不重讀 */
 const changesOpened = ref(false);
@@ -367,7 +367,8 @@ async function toggleRating(event: MouseEvent) {
   if (ratingOpener?.isConnected) ratingOpener.focus();
   else ratingSummary.value?.focus();
 }
-const decided = computed(() => !!data.value && data.value.submission.status !== "pending");
+/** 核准已記下、還沒公開的（壓住的參賽卡）狀態仍是 pending，伺服器另外用 decided 說審核已經結束 */
+const decided = computed(() => !!data.value && (data.value.submission.status !== "pending" || !!data.value.submission.decided));
 const reviewPlayHref = computed(() => data.value && !decided.value && claimedByMe.value
   ? lp(`/play/${data.value.card.id}?review=${encodeURIComponent(id.value)}`)
   : "");
@@ -472,7 +473,7 @@ const keyChecksOpen = ref(false);
  * 只有「AI 建議駁回、定案通過」（會讓卡上架的覆寫）跳確認。AI 晚到不動審核員已填的內容，只提示可以套用。
  */
 const aiPaused = ref(false);
-const aiFirst = computed(() => !!data.value && data.value.submission.status === 'pending' && !reopen.value && !flip.value && !aiPaused.value && !manualReview.value);
+const aiFirst = computed(() => !!data.value && !decided.value && !reopen.value && !flip.value && !aiPaused.value && !manualReview.value);
 /** AI 那一邊：null＝還沒讀到 */
 const aiState = ref<ReviewAiState | null>(null);
 const aiLoadFailed = ref(false);
@@ -752,14 +753,14 @@ async function load() {
     const unclaimed=err instanceof ApiError && err.status===409 && err.code==="claim this submission first";
     // 直接開連結、或讀到一半領取逾時：自動再領一次，只在真的被別人領走時才停下來說明。
     // 畫面上是已定案或我審過的單（例如改判後重讀）就不領：那不是要審的單。
-    const reviewable=!data.value||(data.value.submission.status==='pending'&&!data.value.submission.stampedByMe);
+    const reviewable=!data.value||(!decided.value&&!data.value.submission.stampedByMe);
     if(unclaimed&&!autoClaimed&&reviewable){
       autoClaimed=true;
       try{ await claimReview(target, await token()); }
       catch(claimErr){
         if(!active||seq!==loadSequence||target!==id.value)return;
         if(showWithdrawal(claimErr))return claimErr;
-        if(claimErr instanceof ApiError&&claimErr.status===409){ claimNote.value=t("review.claim.otherNote"); return claimErr; }
+        if(claimErr instanceof ApiError&&claimErr.status===409){ claimNote.value=t(claimErr.code==="submission already decided"?"review.claim.decided":"review.claim.otherNote"); return claimErr; }
         // 成人內容的單要先確認年齡：再按一次領取也不會成功，只說明怎麼辦
         if(claimErr instanceof ApiError&&claimErr.code==="age_verification_required"){ error.value=t("error.ageVerificationRequired"); return claimErr; }
         needsClaim.value=true;error.value=t("review.claim.failed");return claimErr;
@@ -821,7 +822,7 @@ async function claim() {
     await load();
   } catch (err) {
     if (!active || id.value !== target || showWithdrawal(err)) return;
-    error.value = err instanceof ApiError && err.status===409 ? t("review.claimChanged") : err instanceof Error ? err.message : t("state.actionFailed");
+    error.value = err instanceof ApiError && err.code==="submission already decided" ? t("review.claim.decided") : err instanceof ApiError && err.status===409 ? t("review.claimChanged") : err instanceof Error ? err.message : t("state.actionFailed");
   } finally {
     busy.value = false;
   }
@@ -1012,7 +1013,8 @@ async function explainDecideError(err: unknown, target: string, guard: { at: Gua
       decideError.value = t("reviewV2.decide.pickReason");
     } else if (err instanceof ApiError && err.code === "review_other_needs_note") {
       decideError.value = t("reviewV2.decide.otherNeedsNote");
-    } else if (err instanceof ApiError && err.status === 409) decideError.value = t("review.claimChanged");
+    } else if (err instanceof ApiError && err.code === "event_entry_unmanaged") decideError.value = t("events.error.event_entry_unmanaged");
+    else if (err instanceof ApiError && err.status === 409) decideError.value = t("review.claimChanged");
     else if (err instanceof ApiError) decideError.value = t("review.decide.failed");
     else if (err instanceof Error && err.message === t("auth.expired")) decideError.value = err.message;
     else decideUnknown.value = true;
@@ -1737,8 +1739,10 @@ onMounted(() => { void load(); });
           <p v-if="myStamp || gameResult" class="result__mine"><span v-if="myStamp" class="chip" :class="{ 'chip--reject': myStamp.verdict === 'reject' }">{{ $t(myStamp.verdict === 'approve' ? 'review.result.mine.approve' : 'review.result.mine.reject') }}</span><ReviewGameChip v-if="gameResult" /></p>
           <!-- 一張單一章就定案：送出後只會是已上榜或已駁回 -->
           <p v-if="data.submission.status === 'approved' || data.submission.status === 'rejected'" class="result__now">{{ $t(data.submission.status === 'approved' ? 'review.result.now.approved' : 'review.result.now.rejected') }}</p>
+          <p v-else-if="decided" class="result__now">{{ $t("review.result.now.decided") }}</p>
           <!-- 通過但不收錄遊戲：成功字留在結果卡裡（送出後焦點就在這張卡上） -->
           <p v-if="gameResult?.status === 'denied'" class="result__now" data-game-skip-done>{{ $t("review.game.skipDone") }}</p>
+          <p v-if="data.submission.inEvent" class="subtle" data-in-event>{{ $t("review.result.inEvent") }}</p>
           <!-- 定案的來源（照 AI／改了 AI／無 AI 對照；舊的定案可能是「用我的」） -->
           <p v-if="resultSource" class="result__mine"><span class="chip result__source" :data-final-source="resultSource">{{ $t("reviewAi.two.sourceChip", { source: $t(`reviewAi.two.source.${resultSource}`) }) }}</span></p>
           <!-- 定案後也能標「AI 判斷不準確」：按下就記下，可以取消，不影響這張卡的結果 -->

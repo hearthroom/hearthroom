@@ -2,7 +2,7 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { DAY_MS, EVENT_DEFAULTS, releaseSchedule } from "../shared/card-events";
 import { XMAS_2026 } from "../shared/xmas-2026";
-import { assignGroups, saveEvent, type EventInput } from "../src/card-events";
+import { assignGroups, eventEntries, saveEvent, type EventInput } from "../src/card-events";
 import worker from "../src/index";
 import { appAdmins, bearer, eventsGate, identities, makeAgent, makeMember, makeReviewer, resetDb, restoreUpstream } from "./helpers";
 
@@ -386,5 +386,170 @@ describe("listing", () => {
     await save(input({ id: "sooner", signupFrom: now() + DAY_MS / 2 }) as any);
     const ids = (await call("/v1/review/card-events", { token: "admin" })).json.items.map((e: any) => e.id);
     expect(ids.indexOf("later")).toBeLessThan(ids.indexOf("sooner"));
+  });
+});
+
+describe("one event with its entries", () => {
+  const one = (token = "admin", id = "trial-1") => call(`/v1/review/card-events/${id}`, { token });
+  let n = 0;
+  /** 站上有卡片列的卡；status 是最新一張審核單的狀態。 */
+  async function card(roleId: string, over: { rating?: string; status?: string; submissionRating?: string } = {}) {
+    const id = String(900000 + ++n);
+    await env.DB.prepare(`INSERT INTO cards(id,source_role_id,author_num_id,author_name,names,summaries,tags,registered_at,last_synced_at,status,provider,rating)
+      VALUES(?,?,?,'Synthetic author',?,'{}','[]',0,0,'pending','arkolink',?)`).bind(id, roleId, AUTHOR, JSON.stringify({ zh: `名稱 ${roleId}`, en: `Name ${roleId}` }), over.rating ?? null).run();
+    if (over.status) await env.DB.prepare("INSERT INTO review_submissions(id,card_id,source_role_id,provider,kind,status,content_hash,submitted_at,rating) VALUES(?,?,?,'arkolink','first',?,'h',1,?)").bind(`s-${roleId}`, id, roleId, over.status, over.submissionRating ?? null).run();
+    return id;
+  }
+  const deleted = (roleId: string, id: string, state: string) => env.DB.prepare(`INSERT INTO reviewer_card_deletions(removal_id,card_id,provider,source_role_id,reviewer_id,reason,previous_blocked,state,updated_at)
+    VALUES (?,?,'arkolink',?,'r','Synthetic',0,?,1)`).bind(`del-${roleId}`, id, roleId, state).run();
+
+  it("lists names, authors, review results and groups for reviewers", async () => {
+    await save(input());
+    await card("approved-card", { status: "approved" });
+    await card("pending-card", { status: "pending" });
+    await card("rejected-card", { status: "rejected" });
+    for (const [id, group] of [["approved-card", 2], ["pending-card", null], ["rejected-card", 1], ["never-sent", null]] as const) await enter(id, group);
+    await enter("gone-card");
+    await env.DB.prepare("UPDATE card_event_entries SET state='withdrawn' WHERE source_role_id='gone-card'").run();
+    const got = await one("mod");
+    expect(got.status).toBe(200);
+    expect(got.json).toMatchObject({ canEdit: false, event: { id: "trial-1", revision: 1 } });
+    const by = Object.fromEntries(got.json.entries.map((e: any) => [e.roleId, e]));
+    expect(Object.keys(by).sort()).toEqual(["approved-card", "never-sent", "pending-card", "rejected-card"]);
+    expect(by["approved-card"]).toEqual({ roleId: "approved-card", name: "名稱 approved-card", author: "Synthetic author", adult: false, review: "approved", group: 2, state: "entered" });
+    expect([by["pending-card"].review, by["rejected-card"].review, by["rejected-card"].group]).toEqual(["pending", "rejected", 1]);
+    expect(by["never-sent"]).toMatchObject({ name: null, review: "none", group: null });
+    expect((await one("admin")).json.canEdit).toBe(true);
+    expect((await call("/v1/review/card-events/trial-1?lang=en", { token: "mod" })).json.entries.find((e: any) => e.roleId === "approved-card").name).toBe("Name approved-card");
+  });
+
+  it("names the author of a card that was never submitted", async () => {
+    await save(input());
+    await env.DB.prepare("UPDATE members SET display_name='Synthetic member' WHERE id=?").bind(`member-${AUTHOR}`).run();
+    await enter("never-sent");
+    await env.DB.prepare("UPDATE card_event_entries SET member_id=?").bind(`member-${AUTHOR}`).run();
+    expect((await one()).json.entries[0].author).toBe("Synthetic member");
+  });
+
+  it("marks adult cards, and withholds the name until the reviewer has verified their age", async () => {
+    await save(input());
+    // 還沒過審的卡，分級只在審核單上
+    await card("adult-new", { status: "pending", submissionRating: "R" });
+    await card("adult-old", { rating: "R" });
+    await enter("adult-new");
+    await enter("adult-old");
+    const before = (await one("mod")).json.entries;
+    expect(before.map((e: any) => [e.adult, e.name, e.adultHidden])).toEqual([[true, null, true], [true, null, true]]);
+    await env.DB.prepare("UPDATE members SET age_verified_at=1 WHERE id=?").bind(`member-${MOD}`).run();
+    const after = (await one("mod")).json.entries;
+    expect(after.map((e: any) => [e.adult, e.name])).toEqual([[true, "名稱 adult-new"], [true, "名稱 adult-old"]]);
+    expect(after[0]).not.toHaveProperty("adultHidden");
+  });
+
+  it("marks cards that staff hid or purged, that the author deleted, and that were removed", async () => {
+    await save(input());
+    for (const [roleId, state] of [["hidden-card", "hidden"], ["purged-card", "purged"], ["restored-card", "restored"]] as const) {
+      const id = await card(roleId, { status: "approved" });
+      await enter(roleId);
+      await deleted(roleId, id, state);
+    }
+    await card("deleted-card", { status: "approved" });
+    await enter("deleted-card");
+    await env.DB.batch([
+      env.DB.prepare("UPDATE card_event_entries SET member_id=?1 WHERE source_role_id='deleted-card'").bind(`member-${AUTHOR}`),
+      env.DB.prepare("INSERT INTO author_card_deletions(member_id,source_role_id,recovery_credits,state,updated_at) VALUES(?,'deleted-card',0,'complete',1)").bind(`member-${AUTHOR}`),
+    ]);
+    await card("removed-card", { status: "approved" });
+    await enter("removed-card");
+    await env.DB.prepare("UPDATE card_event_entries SET state='removed' WHERE source_role_id='removed-card'").run();
+    const got = Object.fromEntries((await one()).json.entries.map((e: any) => [e.roleId, [e.state, e.name]]));
+    expect(got).toEqual({
+      "hidden-card": ["hidden", "名稱 hidden-card"], "purged-card": ["purged", null], "restored-card": ["entered", "名稱 restored-card"],
+      "deleted-card": ["deleted", null], "removed-card": ["removed", "名稱 removed-card"],
+    });
+  });
+
+  it("is closed to everyone who is not staff in the preview, and never cached", async () => {
+    await save(input());
+    await enter("card-a");
+    const fetchRaw = (token: string | null, id = "trial-1") => worker.fetch(new Request(`https://e.test/v1/review/card-events/${id}`, { headers: token ? bearer(token) : {} }), env, createExecutionContext());
+    expect((await fetchRaw("admin")).headers.get("Cache-Control")).toBe("private, no-store");
+    expect((await fetchRaw("admin", "nowhere")).status).toBe(404);
+    // 在預覽裡但不是審核人
+    identities({ admin: ADMIN, mod: MOD, agent: AGENT, author: AUTHOR });
+    await eventsGate("group", ADMIN, MOD, AGENT, AUTHOR);
+    const member = await fetchRaw("author");
+    expect(member.status).toBe(403);
+    expect(await member.text()).not.toContain("card-a");
+    // 審核人但不在預覽裡：跟撤下的介面一模一樣，存在的屆次也一樣
+    await eventsGate("group", ADMIN);
+    for (const id of ["trial-1", "nowhere"]) {
+      const outside = await fetchRaw("mod", id);
+      expect([outside.status, await outside.text(), outside.headers.get("Cache-Control")]).toEqual([404, '{"error":"not_found"}', "private, no-store"]);
+    }
+    expect((await fetchRaw(null)).status).toBe(404);
+  });
+
+  it("reads each entry once, without scanning cards", async () => {
+    await save(input());
+    const reads: number[] = [];
+    const seed = (from: number, to: number) => env.DB.batch(["INSERT INTO cards(id,source_role_id,author_num_id,author_name,names,summaries,tags,registered_at,last_synced_at,status,provider) SELECT CAST(500000+n AS TEXT),'bulk-'||n,1,'A','{\"zh\":\"N\"}','{}','[]',0,0,'pending','arkolink' FROM seq",
+      "INSERT INTO review_submissions(id,card_id,source_role_id,provider,kind,status,content_hash,submitted_at) SELECT 'bulk-'||n,CAST(500000+n AS TEXT),'bulk-'||n,'arkolink','first','pending','h',1 FROM seq",
+      "INSERT INTO card_event_entries(event_id,provider,source_role_id,member_id,state,entered_at,updated_at) SELECT 'trial-1','arkolink','bulk-'||n,'m','entered',0,0 FROM seq"]
+      .map((sql) => env.DB.prepare(`WITH RECURSIVE seq(n) AS (SELECT ${from} UNION ALL SELECT n+1 FROM seq WHERE n<${to}) ` + sql)));
+    for (const [from, to] of [[1, 100], [101, 1000]] as const) {
+      await seed(from, to);
+      let sql = "";
+      const db = new Proxy(env.DB, { get(t, p) {
+        if (p === "prepare") return (q: string) => { sql = q; return t.prepare(q); };
+        const v = Reflect.get(t, p);
+        return typeof v === "function" ? v.bind(t) : v;
+      } });
+      expect(await eventEntries(db, "trial-1", "zh", true)).toHaveLength(to);
+      reads.push((await env.DB.prepare(sql).bind("trial-1").all()).meta.rows_read);
+      if (to === 1000) {
+        const plan = (await env.DB.prepare("EXPLAIN QUERY PLAN " + sql).bind("trial-1").all<{ detail: string }>()).results.map((r) => r.detail);
+        expect(plan.join("\n")).not.toMatch(/SCAN (?!CONSTANT)/);
+      }
+    }
+    expect(reads[0]!).toBeLessThanOrEqual(100 * 10);
+    expect(reads[1]!).toBeLessThanOrEqual(1000 * 10);
+  });
+});
+
+describe("assigning from an older page", () => {
+  const put = (body: object) => call("/v1/review/card-events/trial-1/groups", { method: "PUT", token: "admin", body });
+  it("is refused instead of overwriting the newer assignment, and a replay still answers", async () => {
+    const e = await openAt(now() + DAY_MS, { from: now() - 3 * DAY_MS, until: now() - 2 * DAY_MS, content: now() - DAY_MS });
+    await enter("card-a");
+    const operationId = op(), first = { items: [{ roleId: "card-a", group: 2 }], operationId, expectedRevision: e.revision };
+    expect((await put(first)).json.revision).toBe(e.revision + 1);
+    expect(await put({ items: [{ roleId: "card-a", group: 3 }], operationId: op(), expectedRevision: e.revision })).toMatchObject({ status: 409, json: { error: "event_revision_conflict", revision: e.revision + 1 } });
+    expect(await count("SELECT group_no AS n FROM card_event_entries WHERE source_role_id='card-a'")).toBe(2);
+    expect((await put(first)).status).toBe(200);
+    expect((await put({ ...first, operationId: op(), expectedRevision: "2" })).json).toMatchObject({ error: "event_invalid", field: "expectedRevision" });
+  });
+});
+
+describe("assigning a large event", () => {
+  it("saves a thousand cards in one request, reading each entry a few times", async () => {
+    await openAt(now() + DAY_MS, { from: now() - 3 * DAY_MS, until: now() - 2 * DAY_MS, content: now() - DAY_MS });
+    const ids = Array.from({ length: 1000 }, () => crypto.randomUUID());
+    await env.DB.prepare(`INSERT INTO card_event_entries(event_id,provider,source_role_id,member_id,state,entered_at,updated_at)
+      SELECT 'trial-1','arkolink',value,'m','entered',0,0 FROM json_each(?)`).bind(JSON.stringify(ids)).run();
+    const items = ids.map((roleId, i) => ({ roleId, group: 1 + (i % 4) }));
+    let statements = 0, read = 0;
+    const db = new Proxy(env.DB, { get(t, p) {
+      if (p === "batch") return async (list: D1PreparedStatement[]) => { const r = await t.batch(list); statements += list.length; for (const x of r) read += x.meta.rows_read; return r; };
+      const v = Reflect.get(t, p);
+      return typeof v === "function" ? v.bind(t) : v;
+    } });
+    await assignGroups(db, "trial-1", items, `member-${ADMIN}`, op(), now());
+    expect(await count("SELECT COUNT(*) AS n FROM card_event_entries WHERE group_no=2")).toBe(250);
+    expect(statements).toBeLessThan(20);
+    expect(read).toBeLessThan(10_000);
+    // 整包也過得了路由的大小上限
+    expect((await assign("trial-1", items.map((i) => ({ ...i, group: null })))).status).toBe(200);
+    expect(await count("SELECT COUNT(*) AS n FROM card_event_entries WHERE group_no IS NULL")).toBe(1000);
   });
 });

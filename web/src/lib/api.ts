@@ -188,7 +188,7 @@ const SITE_CODE_KEY: Record<string, string> = {
   underage: "error.underage",
   consent_required: "error.consentRequired",
   age_verification_required: "error.ageVerificationRequired",
-  // 卡片賽事：作者會遇到的拒絕（只有站方會遇到的在賽事管理頁）
+  // 卡片賽事：作者會遇到的拒絕
   event_signup_not_open: "events.error.event_signup_not_open",
   event_signup_closed: "events.error.event_signup_closed",
   event_entry_removed: "events.error.event_entry_removed",
@@ -199,6 +199,22 @@ const SITE_CODE_KEY: Record<string, string> = {
   event_entry_limit: "events.error.event_entry_limit",
   event_entry_locked: "events.error.event_entry_locked",
   event_content_locked: "events.error.event_content_locked",
+  // 卡片賽事：站方會遇到的拒絕（社群管理的賽事頁，最後一個是審核頁核准時）
+  event_invalid: "events.error.event_invalid",
+  event_times_invalid: "events.error.event_times_invalid",
+  event_score_days_invalid: "events.error.event_score_days_invalid",
+  event_exists: "events.error.event_exists",
+  event_revision_conflict: "events.error.event_revision_conflict",
+  event_read_only: "events.error.event_read_only",
+  event_phase_conflict: "events.error.event_phase_conflict",
+  event_signup_started: "events.error.event_signup_started",
+  event_deadline_earlier: "events.error.event_deadline_earlier",
+  event_group_released: "events.error.event_group_released",
+  event_group_in_use: "events.error.event_group_in_use",
+  event_group_invalid: "events.error.event_group_invalid",
+  event_operation_repeated: "events.error.event_operation_repeated",
+  event_entry_hidden: "events.error.event_entry_hidden",
+  event_entry_unmanaged: "events.error.event_entry_unmanaged",
 };
 const looksLikeCode = (raw: string): boolean => /^[a-z][a-z0-9_]*$/.test(raw);
 /**
@@ -823,6 +839,8 @@ export interface ReviewDetail {
     claimedByMe: boolean;
     /** 我在這張單上蓋過章：可以回頭唯讀查看，不必再領 */
     stampedByMe?: boolean;
+    /** 核准已記下、還沒公開：status 仍是 pending，但審核已經結束。inEvent：壓住是因為它正在參賽（只對賽事預覽成員說） */
+    decided?: boolean; inEvent?: boolean;
     claimGeneration?: string; required: number;
     hold?: ReviewHold | null;
     /** 重新審核：已發布的卡回到待審；reopenReason 是發起理由（只給審核員） */

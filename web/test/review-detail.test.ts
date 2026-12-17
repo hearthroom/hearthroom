@@ -1346,3 +1346,44 @@ it('has no game block or game option for an ordinary card',async()=>{
  expect(el.querySelector('[data-game-info]')).toBeNull();
  expect(el.querySelector('[data-choose-skip-game]')).toBeNull();
 });
+
+// 核准已記下、還沒公開的卡（多半是壓住的參賽卡）：伺服器狀態仍是 pending，另外帶 decided
+const heldDetail=(over:object={})=>{const base=pendingDetail([{verdict:'approve',note:'',at:2}]);return{...base,retainUntil:Date.now()+1000,submission:{...base.submission,type:'update',claimedByMe:false,decided:true,...over}};};
+it('a manager reading a held card sees a finished review, and that the event keeps it private',async()=>{
+ api.claimReview.mockClear();api.fetchReviewDiff.mockClear();
+ api.fetchReviewDetail.mockReset().mockResolvedValue(heldDetail({inEvent:true}));
+ await remount();
+ await vi.waitFor(()=>expect(el.querySelector('[data-result-card]')).toBeTruthy());
+ expect(el.querySelector('.result__now')?.textContent).toBe(i18n.global.t('review.result.now.decided'));
+ expect(el.querySelector('[data-in-event]')?.textContent).toBe(i18n.global.t('review.result.inEvent'));
+ expect(el.querySelector('#review-note')).toBeNull();
+ // 沒有領取、沒有更新內容（伺服器已經不給），也不說別人正在審
+ const claim=i18n.global.t('review.action.claim');
+ expect([...el.querySelectorAll<HTMLButtonElement>('button')].filter(b=>b.textContent?.trim()===claim&&!b.disabled)).toEqual([]);
+ expect(el.querySelector('[data-claim-taken]')).toBeNull();
+ expect([api.claimReview.mock.calls.length,api.fetchReviewDiff.mock.calls.length]).toEqual([0,0]);
+});
+it('an approved card still on its way out is finished too, without a word about an event',async()=>{
+ api.fetchReviewDetail.mockReset().mockResolvedValue(heldDetail());
+ await remount();
+ await vi.waitFor(()=>expect(el.querySelector('.result__now')?.textContent).toBe(i18n.global.t('review.result.now.decided')));
+ expect(el.querySelector('[data-in-event]')).toBeNull();
+});
+it('a reviewer who cannot read a decided card is told the review is finished, not that someone else has it',async()=>{
+ app.unmount();
+ api.fetchReviewDetail.mockReset().mockRejectedValue(new api.ApiError(409,'x','claim this submission first'));
+ api.claimReview.mockReset().mockRejectedValue(new api.ApiError(409,'x','submission already decided'));
+ await remount();
+ await vi.waitFor(()=>expect(el.querySelector('[data-claim-taken]')?.textContent).toContain(i18n.global.t('review.claim.decided')));
+ expect(el.textContent).not.toContain(i18n.global.t('review.claim.otherNote'));
+});
+it('approving an entered card that cannot be held explains why',async()=>{
+ api.fetchReviewDetail.mockReset().mockResolvedValue(pendingDetail());
+ await remount();
+ await vi.waitFor(()=>expect(radio('approve')).toBeTruthy());
+ await choose('approve');
+ api.stampReview.mockRejectedValue(new api.ApiError(409,'x','event_entry_unmanaged'));
+ submit('approve')!.click();
+ await vi.waitFor(()=>expect(el.textContent).toContain(i18n.global.t('events.error.event_entry_unmanaged')));
+ expect(el.textContent).not.toContain(i18n.global.t('review.claimChanged'));
+});

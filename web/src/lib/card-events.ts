@@ -1,10 +1,11 @@
 /**
- * 卡片賽事（/v1/card-events 與 /v1/me/card-events，只對測試分組開）：公開讀取、作者報名，以及送審時順便報名。
+ * 卡片賽事（/v1/card-events、/v1/me/card-events、/v1/review/card-events，只對測試分組開）：公開讀取、作者報名、送審時順便報名，以及站方管理。
  * 帶登入的身分讀：伺服器要認得是不是成員，並照這個人的成人開關決定給哪些卡。
  */
 import { reactive } from "vue";
-import type { EntryMode, EventKind, EventPhase } from "../../../shared/card-events";
+import type { EntryMode, EventKind, EventPhase, EventTimes } from "../../../shared/card-events";
 import { ApiError, authHeaders, from, gamesAccess, json } from "./api";
+import type { Localized } from "./blog";
 import { rememberCards } from "./card-memory";
 import { COMMUNITY_API } from "./config";
 import { confirmState, type ConfirmOptions } from "./confirm";
@@ -188,3 +189,49 @@ export function eventSubmission(choice: EventChoice, roleId: string) {
     },
   };
 }
+
+// ---- 站方管理（審核人可讀，只有應用管理員能改）----
+/** 一屆的完整設定（形狀同 src/card-events.ts 的 CardEvent）。 */
+export interface StaffEvent extends EventTimes {
+  id: string; kind: EventKind; rehearsal: boolean; title: Localized; intro: Localized;
+  bannerKey: string | null; perAuthor: number; groups: { no: number; releaseAt: number }[]; revision: number;
+}
+export interface StaffEventInput {
+  id: string; kind: EventKind; title: Localized; intro: Localized; bannerKey: string | null;
+  signupFrom: number | null; signupUntil: number | null; contentUntil: number | null; perAuthor: number; scoreDays: number; groups: { no: number; releaseAt: number | null }[];
+}
+/**
+ * 站方看一張參賽卡（形狀同 src/card-events.ts 的 StaffEntry）。name 是 null：從沒送審過、看的人不能看，或卡已經不在了。
+ * hidden：審核員刪了、還能復原；purged：已清除；deleted：作者刪了；removed：已移出這一屆。
+ */
+export interface StaffEntry {
+  roleId: string; name: string | null; author: string; adult: boolean; adultHidden?: true; review: MyEntry["review"]; group: number | null;
+  state: "entered" | "hidden" | "purged" | "deleted" | "removed";
+}
+export interface StaffEventDetail { canEdit: boolean; event: StaffEvent; entries: StaffEntry[] }
+/** 400 event_invalid 帶的欄位，讓表單把那一格標出來。 */
+export class EventError extends ApiError {
+  constructor(status: number, message: string, code: string, readonly field: string) { super(status, message, code); }
+}
+
+async function manage<T>(token: string, path: string, method = "GET", body?: unknown): Promise<T> {
+  const res = await fetch(`${COMMUNITY_API}/review/card-events${path}?lang=${encodeURIComponent(String(i18n.global.locale.value))}`, {
+    method, headers: { ...from(), ...authHeaders(token), ...(body ? { "Content-Type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}),
+  });
+  const said = res.ok ? null : await res.clone().json().catch(() => null) as { field?: unknown } | null;
+  return json<T>(res).catch((e) => {
+    throw e instanceof ApiError && typeof said?.field === "string" ? new EventError(e.status, e.message, e.code, said.field) : e;
+  });
+}
+export const fetchStaffEvents = (token: string) => manage<{ canEdit: boolean; items: StaffEvent[] }>(token, "");
+export const fetchStaffEvent = (id: string, token: string) => manage<StaffEventDetail>(token, `/${encodeURIComponent(id)}`);
+/** 沒給 expectedRevision 是建立草稿。 */
+export const saveStaffEvent = (input: StaffEventInput, operationId: string, token: string, expectedRevision?: number) =>
+  manage<StaffEvent>(token, "", "POST", { ...input, operationId, expectedRevision });
+export const setStaffEventState = (id: string, state: "open" | "cancelled", operationId: string, token: string) =>
+  manage<StaffEvent>(token, `/${encodeURIComponent(id)}/state`, "POST", { state, operationId });
+/** expectedRevision 是讀到名單時的版本：之後有人改過就 409，不蓋掉別人的。 */
+export const assignEventGroups = (id: string, items: { roleId: string; group: number | null }[], operationId: string, token: string, expectedRevision: number) =>
+  manage<StaffEvent>(token, `/${encodeURIComponent(id)}/groups`, "PUT", { items, operationId, expectedRevision });
+export const removeEventEntry = (id: string, roleId: string, reason: string, operationId: string, token: string) =>
+  manage<{ roleId: string }>(token, `/${encodeURIComponent(id)}/entries/${encodeURIComponent(roleId)}/state`, "POST", { state: "removed", reason, operationId });
