@@ -6327,7 +6327,7 @@
                   "file": {
                     "type": "string",
                     "format": "binary",
-                    "description": "The file. Accepted types, detected from the bytes: image/jpeg, image/png, image/webp (incl. animated), image/gif, image/svg+xml, video/mp4, video/webm, audio/mpeg (ID3 or raw MPEG frame sync), audio/wav, audio/ogg, font/woff2, font/woff, application/wasm. text/javascript and application/json have no byte signature: they are accepted only when the part's Content-Type or the file extension (.js, .mjs, .json) declares them, and the bytes must be UTF-8 text (JSON must parse as a whole). QuickTime video (.mov) is refused with `invalid_param` and `detail.reason` `quicktime`; upload MP4 instead. Max 104857600 bytes."
+                    "description": "The file. Accepted types, detected from the bytes: image/jpeg, image/png, image/webp (incl. animated), image/gif, image/svg+xml, video/mp4, video/webm, audio/mpeg (ID3 or raw MPEG frame sync), audio/wav, audio/ogg, font/woff2, font/woff, application/wasm, application/x-godot-pck (GDPC header). text/javascript and application/json have no byte signature: they are accepted only when the part's Content-Type or the file extension (.js, .mjs, .json) declares them, and the bytes must be UTF-8 text (JSON must parse as a whole). QuickTime video (.mov) is refused with `invalid_param` and `detail.reason` `quicktime`; upload MP4 instead. Max 104857600 bytes."
                   },
                   "roleId": {
                     "type": "string",

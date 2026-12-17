@@ -13,10 +13,10 @@ import { cliSiteUrl } from "./agent-setup";
 import type { CommunityCard, GameTagVote, GameVoteState } from "./types";
 
 export type ComponentKind = "core" | "engine-adapter" | "ui" | "library" | "template" | "asset-pack";
-export type Engine = "phaser" | "three" | "dom" | "none";
+export type Engine = "phaser" | "three" | "godot" | "dom" | "none";
 /** 篩選列的順序：裝進遊戲裡的程式部件在前，起點與素材在後（任務 2026-12-17-game-component-kind-library 的 ui.md）。 */
 export const COMPONENT_KINDS: readonly ComponentKind[] = ["core", "engine-adapter", "ui", "library", "template", "asset-pack"];
-export const ENGINES: readonly Engine[] = ["phaser", "three", "dom", "none"];
+export const ENGINES: readonly Engine[] = ["phaser", "three", "godot", "dom", "none"];
 export type ComponentCapability = "contexts" | "cardTools" | "saves" | "archive" | "shared";
 
 /** 平台源：官方源與社群源 */

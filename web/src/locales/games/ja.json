@@ -5,6 +5,7 @@
   "games.home.engine.all": "すべてのエンジン",
   "games.home.engine.phaser": "Phaser",
   "games.home.engine.three": "Three.js",
+  "games.home.engine.godot": "Godot",
   "games.home.engine.dom": "Webのみ",
   "games.home.engine.none": "エンジン不問",
   "games.mark.game": "ゲーム",

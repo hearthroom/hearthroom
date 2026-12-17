@@ -13,6 +13,7 @@ const MIME: Record<string, string> = {
   svg: "image/svg+xml", woff: "font/woff", woff2: "font/woff2",
   mp4: "video/mp4", webm: "video/webm", mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg",
   js: "text/javascript", mjs: "text/javascript", wasm: "application/wasm", json: "application/json",
+  pck: "application/octet-stream",
 };
 
 const codeStatus = {

@@ -13,6 +13,8 @@ describe("canonical upload type", () => {
     ["engine.wasm", "application/octet-stream", "application/wasm"],
     ["save.json", "application/json", "application/json"],
     ["save.json", "", "application/json"],
+    ["game.pck", "", "application/x-godot-pck"],
+    ["game.pck", "application/octet-stream", "application/x-godot-pck"],
     ["icon.svg", "image/svg+xml", "image/svg+xml"],
     ["icon.svg", "", "image/svg+xml"],
     ["clip.m4v", "video/x-m4v", "video/mp4"],
@@ -31,37 +33,38 @@ describe("canonical upload type", () => {
     expect(kindOf("text/javascript")).toBe("code");
     expect(kindOf("application/wasm")).toBe("code");
     expect(kindOf("application/json")).toBe("data");
+    expect(kindOf("application/x-godot-pck")).toBe("data");
     expect(kindOf("font/woff2")).toBe("font");
     expect(kindOf("application/octet-stream")).toBe("");
   });
 
   it("labels formats the way authors know them", () => {
-    expect(["image/svg+xml", "text/javascript", "application/wasm", "application/json", "image/jpeg"].map(formatLabel)).toEqual([
-      "SVG", "JS", "WASM", "JSON", "JPG",
+    expect(["image/svg+xml", "text/javascript", "application/wasm", "application/json", "application/x-godot-pck", "image/jpeg"].map(formatLabel)).toEqual([
+      "SVG", "JS", "WASM", "JSON", "PCK", "JPG",
     ]);
   });
 });
 
 describe("file picker accept list", () => {
-  const formats = ["image/png", "image/svg+xml", "video/mp4", "text/javascript", "application/wasm", "application/json"];
+  const formats = ["image/png", "image/svg+xml", "video/mp4", "text/javascript", "application/wasm", "application/json", "application/x-godot-pck"];
 
   it("lists extensions next to MIME types so pickers don't grey out code and data files", () => {
     const all = acceptFor(formats, "all").split(",");
-    for (const ext of [".js", ".mjs", ".wasm", ".json", ".svg"]) expect(all).toContain(ext);
+    for (const ext of [".js", ".mjs", ".wasm", ".json", ".pck", ".svg"]) expect(all).toContain(ext);
     expect(all).toContain("text/javascript");
     expect(all).not.toContain(".mov");
   });
 
   it("narrows to the selected kind", () => {
     expect(acceptFor(formats, "code").split(",").sort()).toEqual([".js", ".mjs", ".wasm", "application/wasm", "text/javascript"]);
-    expect(acceptFor(formats, "data").split(",").sort()).toEqual([".json", "application/json"]);
+    expect(acceptFor(formats, "data").split(",").sort()).toEqual([".json", ".pck", "application/json", "application/x-godot-pck"]);
     expect(acceptFor(formats, "image").split(",")).toContain(".svg");
   });
 
   it("falls back by kind when the provider reports no formats", () => {
     expect(acceptFor([], "all")).toBe("");
     expect(acceptFor([], "code")).toBe(".js,.mjs,.wasm");
-    expect(acceptFor([], "data")).toBe(".json");
+    expect(acceptFor([], "data")).toBe(".json,.pck");
     expect(acceptFor([], "font")).toBe(".woff,.woff2,.ttf,.otf");
     expect(acceptFor([], "image")).toBe("image/*");
   });

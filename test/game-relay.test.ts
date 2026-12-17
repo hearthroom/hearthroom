@@ -198,6 +198,19 @@ describe("registered GitHub assets", () => {
     expect(mocked).toHaveBeenCalledTimes(1);
   });
 
+  it("serves verified Godot .pck packs as application/octet-stream without redirecting", async () => {
+    const pckBody = "GDPC\x02\x00\x00\x00\x04\x00\x00\x00\x03\x00\x00\x00\x00\x00\x00\x00";
+    const one = await asset("assets/game.pck", pckBody);
+    const mocked = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(pckBody));
+    const response = await get(request(one.url, "empty", "TW"));
+    expect(response.status).toBe(200);
+    expect(response.text).toBe(pckBody);
+    expect(response.headers.get("Content-Type")).toBe("application/octet-stream");
+    expect(response.headers.get("X-Content-Type-Options")).toBe("nosniff");
+    expect(response.headers.get("Content-Security-Policy")).toBeNull();
+    expect(mocked).toHaveBeenCalledTimes(1);
+  });
+
 });
 
 it('keeps signed mainland image and audio requests on the relay and ignores forged geography', async () => {

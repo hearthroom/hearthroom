@@ -23,6 +23,7 @@ it("retains every schema-valid component declaration from the authenticated seal
     id: "game/demo-" + index, version: "1.0.0+" + "metadata".repeat(20), source: "github:fixture/repo", commit, manifestSha256,
   }));
   expect(projectRole({ isGame: true, engine: "phaser", components }, true).gameProjection?.components).toEqual(components);
+  expect(projectRole({ isGame: true, engine: "godot", components: [] }, true).gameProjection?.engine).toBe("godot");
   expect(projectRole({ isGame: true, engine: "phaser", components }).gameProjection).toBeUndefined();
 });
 
@@ -262,4 +263,39 @@ it.each(["sandbox", "classic"] as const)("runs independent game review for a %s 
       .bind(removal, latest!.cardId, Date.now()).run();
     expect((await readOwnGameReview()).status).toBe(404);
   }
+});
+
+it("persists and projects engine='godot' through card_game_reviews in D1", async () => {
+  await resetDb();
+  legacyPolicyFixture();
+  identities({ author: 4711, reviewer: 4712 });
+  await gamesGate("on");
+  await makeReviewer(4712);
+  rolesOnMainSite({ roleId: "godot-review", authorNumId: 4711, nameEn: "Godot Starter" });
+  reviewUpstream(() => ({ authorAsset: { pageMode: "sandbox", rules: [] } }));
+  const ordinary = upstream.fetchRole;
+  upstream.fetchRole = async (...args) => {
+    const stored = frozenFixtureRoles.get(args[1]);
+    if (stored) return stored;
+    return { ...await ordinary(...args), gameProjection: { eligible: true, engine: "godot", components: [], gameTags: [19] } };
+  };
+  const call = (path: string, name: string, payload?: unknown) => SELF.fetch("https://c.test" + path, {
+    method: payload === undefined ? "GET" : "POST",
+    headers: { ...bearer(name), ...(payload === undefined ? {} : { "Content-Type": "application/json" }) },
+    ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
+  });
+  const submitted = await call("/v1/cards", "author", { roleId: "godot-review", ...ratingBody(false), operationId: crypto.randomUUID() });
+  expect([200, 201], await submitted.clone().text()).toContain(submitted.status);
+  const { versionId } = await submitted.json<{ versionId: string }>();
+  const row = await env.DB.prepare("SELECT card_id, engine, status, generation FROM card_game_reviews WHERE version_id=?").bind(versionId).first<{ card_id: number; engine: string; status: string; generation: string }>();
+  expect(row).toMatchObject({ engine: "godot", status: "pending" });
+  const queue = await (await call("/v1/review/games?lang=en", "reviewer")).json<{ items: { cardId: string; versionId: string; generation: string; reviewId: string }[] }>();
+  const item = queue.items.find(entry => entry.versionId === versionId);
+  expect(item).toBeTruthy();
+  const claimed = await call(`/v1/review/${item!.reviewId}/claim`, "reviewer", {});
+  expect(claimed.status).toBe(200);
+  const { generation: reviewGen } = await claimed.json<{ generation: string }>();
+  expect((await call(`/v1/review/${item!.reviewId}/stamp`, "reviewer", { verdict: "approve", note: "", generation: reviewGen })).status).toBe(200);
+  expect((await call(`/v1/review/games/${item!.cardId}`, "reviewer", { action: "confirm", versionId, generation: item!.generation, reason: "godot verified" })).status).toBe(200);
+  expect(await env.DB.prepare("SELECT is_game, game_engine FROM cards WHERE source_role_id='godot-review'").first()).toEqual({ is_game: 1, game_engine: "godot" });
 });

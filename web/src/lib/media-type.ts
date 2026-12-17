@@ -27,6 +27,7 @@ const EXTENSION_TYPES: Record<string, string> = {
   ".mjs": "text/javascript",
   ".wasm": "application/wasm",
   ".json": "application/json",
+  ".pck": "application/x-godot-pck",
 };
 
 const ALIASES: Record<string, string> = {
@@ -59,6 +60,7 @@ const LABELS: Record<string, string> = {
   "text/javascript": "JS",
   "application/wasm": "WASM",
   "application/json": "JSON",
+  "application/x-godot-pck": "PCK",
 };
 
 export const QUICKTIME = "video/quicktime";
@@ -76,7 +78,7 @@ export function canonicalType(file: { name: string; type: string }): string {
 /** 資源庫的分類，跟伺服器一致：JS、WASM 是 code，JSON 是 data，其餘看型別前綴。認不出來回空字串。 */
 export function kindOf(type: string): string {
   if (type === "text/javascript" || type === "application/wasm") return "code";
-  if (type === "application/json") return "data";
+  if (type === "application/json" || type === "application/x-godot-pck") return "data";
   const prefix = type.split("/")[0]!;
   return ["image", "video", "audio", "font"].includes(prefix) ? prefix : "";
 }
@@ -94,7 +96,7 @@ export function acceptFor(formats: string[], kind: string): string {
     if (kind === "all") return "";
     if (kind === "font") return ".woff,.woff2,.ttf,.otf";
     if (kind === "code") return ".js,.mjs,.wasm";
-    if (kind === "data") return ".json";
+    if (kind === "data") return ".json,.pck";
     return kind + "/*";
   }
   const picked = formats.filter((f) => kind === "all" || kindOf(f) === kind);

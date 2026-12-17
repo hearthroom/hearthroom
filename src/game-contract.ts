@@ -3,7 +3,7 @@ import { RATINGS, type Rating } from "../shared/content-rating";
 import { isGameTagId } from "../shared/game-tag-catalog";
 import { encodeGitPath, githubCommit, githubSource, SHA256 } from "./game-github";
 
-const ENGINES = ["phaser", "three", "dom", "none"] as const;
+const ENGINES = ["phaser", "three", "godot", "dom", "none"] as const;
 const KINDS = ["core", "engine-adapter", "ui", "template", "asset-pack", "library"] as const;
 const CAPABILITIES = ["contexts", "cardTools", "saves", "archive", "shared"] as const;
 export type Engine = typeof ENGINES[number];
