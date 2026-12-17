@@ -1,7 +1,7 @@
 import { staffLabel, type ReviewerNames } from "./reviewer-name";
 import { auditStmtIfChanged } from "./audit";
 import { cardAuthorMemberSql, memberNsfw } from "./members";
-import { CLAIM_TTL_MS, NEW_CARD, NOT_WITHDRAWING, REVIEW_NOTE_MAX, assertReviewNotWithdrawn, resetQueueCountsMemo } from "./review";
+import { CLAIM_TTL_MS, NEW_CARD, NOT_DECIDED, NOT_WITHDRAWING, REVIEW_NOTE_MAX, assertReviewNotWithdrawn, resetQueueCountsMemo } from "./review";
 import { NOT_DROPPED } from "./review-drop";
 import { HttpError } from "./types";
 
@@ -67,7 +67,7 @@ export async function manualReviewHistory(db: D1Database, cardId: string, review
 export async function assertNewReviewLane(db: D1Database, id: string, access?: { memberId: string; read?: boolean; approveGeneration?: string }): Promise<void> {
   const row = await db.prepare(`SELECT s.flip_of IS NULL AND s.manual_review_id IS NULL AND ${NEW_CARD("s", true)} AND (
     s.status='pending' AND ${NOT_WITHDRAWING} AND ${NOT_DROPPED("s")}
-      AND NOT EXISTS(SELECT 1 FROM work_review_decisions d WHERE d.submission_id=s.id)
+      AND ${NOT_DECIDED}
     OR ?2 AND s.status IN ('pending','approved','rejected')
       AND EXISTS(SELECT 1 FROM review_stamps st WHERE st.submission_id=s.id AND st.member_id=?3)
     OR ?4 IS NOT NULL AND s.status IN ('pending','approved')
@@ -114,7 +114,7 @@ export async function moveManualReview(db: D1Database, input: {
       AND NOT EXISTS(SELECT 1 FROM review_agents a WHERE a.member_id=?3 AND a.revoked_at IS NULL)
       AND (s.rating IS NOT 'R' OR EXISTS(SELECT 1 FROM members m WHERE m.id=?3 AND m.age_verified_at IS NOT NULL))
       AND NOT EXISTS(SELECT 1 FROM review_holds h WHERE h.card_id=s.card_id)
-      AND NOT EXISTS(SELECT 1 FROM work_review_decisions d WHERE d.submission_id=s.id)
+      AND ${NOT_DECIDED}
       AND NOT EXISTS(SELECT 1 FROM review_stamps st WHERE st.submission_id=s.id)
       AND NOT EXISTS(SELECT 1 FROM audit_log a WHERE a.id=?6)`)
       .bind(handover ? transferId : null, id, memberId, transferId, expiry, operationId),

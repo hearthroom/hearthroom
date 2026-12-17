@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { requireMember, reviewerRole } from './members';
 import { bumpOp } from './ops-metrics';
+import { NOT_DECIDED } from './review';
 import { REVIEW_SPEC_VERSION } from './review-v2';
 import { PROFILE_RULE_VERSION } from './review-profile';
 import { parseReviewReasons, RETIRED_REVIEW_REASONS, REVIEW_REASONS } from '../shared/review-reasons';
@@ -253,7 +254,7 @@ export const STATS_SQL = {
     WHERE e.action IN (${quoted(OPERATIONS)}) AND e.at>=?1 AND e.at<?2 AND e.actor_kind='reviewer'`,
   // 存量（資料截至時）：待審＝作者送審、未定案、不在不受理清單；不受理＝清單上的單，年齡從案件起點算
   pending: `SELECT s.submitted_at AS at, ${AUTHOR('s.id')} AS author FROM review_submissions s
-    WHERE s.status='pending' AND s.reopen_of IS NULL AND s.flip_of IS NULL AND NOT EXISTS(SELECT 1 FROM review_drops d WHERE d.submission_id=s.id AND d.restored_at IS NULL)`,
+    WHERE s.status='pending' AND s.reopen_of IS NULL AND s.flip_of IS NULL AND ${NOT_DECIDED} AND NOT EXISTS(SELECT 1 FROM review_drops d WHERE d.submission_id=s.id AND d.restored_at IS NULL)`,
   dropped: `SELECT k.opened_at AS at, COALESCE(k.author_member_id, ${AUTHOR('s.id')}) AS author FROM review_drops d
     JOIN review_drop_cases k ON k.id=d.case_id JOIN review_submissions s ON s.id=d.submission_id WHERE d.restored_at IS NULL AND s.status='pending'`,
   // V2 前基線：只能從審核單現況回溯（之後改判過的單是改判後的狀態），理由是自由文字、不分類

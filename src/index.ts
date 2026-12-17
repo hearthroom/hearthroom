@@ -151,7 +151,7 @@ import { providerApiBaseFor } from "./providers";
 import { weeklyLimitAt, weeklyUsageForMember, openPack, needsFirstRegistration } from "./quota";
 import { hashDeviceToken, recordRewardDevice, trimRewardDevices } from "./reward-device";
 import {
-  CLAIM_TTL_MS, STAMPS_REQUIRED, NOT_WITHDRAWING, assertReviewNotWithdrawn, claimIsLive, claim as claimSubmission, getSubmission, hasStamped, listQueue, queueCounts, resetQueueCountsMemo,
+  CLAIM_TTL_MS, STAMPS_REQUIRED, NOT_DECIDED, NOT_WITHDRAWING, assertReviewNotWithdrawn, claimIsLive, claim as claimSubmission, getSubmission, hasStamped, listQueue, queueCounts, resetQueueCountsMemo,
   release as releaseSubmission, stamp as stampSubmission, FLIP_HIDDEN, REVIEW_NOTE_MAX, submissionHistory, recordReviewLengthStatement, hold as holdSubmission, unhold as unholdSubmission, holdOf, reopenCard, PUBLIC_REOPEN_SOURCE, withdrawReopen, recordReviewCountsStatement, reviewCounts,
 } from "./review";
 import { authorCards, reviewAuthor, submissionType } from "./review-author";
@@ -2788,7 +2788,7 @@ async function suspectedBatchGroups(db: D1Database, now: number): Promise<{ scop
   // 張數跟批次 sheet 同一個口徑（groupSubmissionIds）：排除不受理中、重新審核單與共用電腦白名單成員
   const rows = await db.prepare(`SELECT sd.device_hash, MIN(s.id) AS anchor, COUNT(*) AS n FROM review_submissions s JOIN review_submission_devices sd ON sd.submission_id=s.id
     JOIN hosting_versions v ON v.submission_id=s.id
-    WHERE s.status='pending' AND s.reopen_of IS NULL AND ${NOT_WITHDRAWING} AND NOT EXISTS(SELECT 1 FROM review_drops d WHERE d.submission_id=s.id AND d.restored_at IS NULL)
+    WHERE s.status='pending' AND s.reopen_of IS NULL AND ${NOT_DECIDED} AND ${NOT_WITHDRAWING} AND NOT EXISTS(SELECT 1 FROM review_drops d WHERE d.submission_id=s.id AND d.restored_at IS NULL)
     AND NOT EXISTS(SELECT 1 FROM quota_device_exemptions e WHERE e.member_id=v.member_id AND e.revoked_at IS NULL)
     GROUP BY sd.device_hash HAVING COUNT(*)>=2 LIMIT 50`).all<{ device_hash: string; anchor: string; n: number }>();
   const signals = await deviceSignals(db, rows.results.map((r) => r.device_hash), now);

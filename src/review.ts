@@ -256,6 +256,16 @@ const HOLD_JOIN = "LEFT JOIN review_holds h ON h.card_id = s.card_id LEFT JOIN m
 const HOLD_COLUMNS = "h.member_id AS hold_by, h.created_at AS hold_at, COALESCE(NULLIF(hm.display_name, ''), hm.handle) AS hold_name";
 export const NOT_WITHDRAWING = `NOT EXISTS (SELECT 1 FROM review_author_withdrawals w WHERE w.submission_id=s.id AND w.state='pending') AND ${NOT_REVIEWER_DELETED("s.card_id")}`;
 
+/**
+ * 還沒定案的待審單（s 是 review_submissions 的別名）。託管作品核准後先記定案、等上架完成才離開 pending；
+ * 壓住的參賽卡會停在這裡好幾天。審核員的清單、計數與提醒都要排除。兩章制還差一章的沒有定案列，照樣算待審。
+ */
+export const NOT_DECIDED = "NOT EXISTS (SELECT 1 FROM work_review_decisions d WHERE d.submission_id = s.id)";
+
+async function assertNotDecided(db: D1Database, id: string): Promise<void> {
+  if (await db.prepare("SELECT 1 FROM work_review_decisions WHERE submission_id = ?").bind(id).first()) throw new HttpError(409, "submission already decided");
+}
+
 export async function assertReviewNotWithdrawn(db: D1Database, id: string): Promise<void> {
   const state = await db.prepare(`SELECT (SELECT w.state FROM review_author_withdrawals w WHERE w.submission_id=s.id) AS withdrawal,
     EXISTS(SELECT 1 FROM reviewer_card_deletions d WHERE d.card_id=s.card_id AND d.state<>'restored') AS hidden
@@ -285,7 +295,7 @@ async function queueCountsFresh(db: D1Database): Promise<QueueCounts> {
       SUM(CASE WHEN ${NOT_DROPPED("s")} AND s.manual_review_id IS NULL AND ${NEW_CARD("s", true)} THEN 1 ELSE 0 END) AS new_cards,
       SUM(CASE WHEN ${NOT_DROPPED("s")} AND s.manual_review_id IS NOT NULL THEN 1 ELSE 0 END) AS manual_cards,
       SUM(CASE WHEN NOT ${NOT_DROPPED("s")} THEN 1 ELSE 0 END) AS dropped
-    FROM review_submissions s JOIN cards c ON c.id = s.card_id WHERE s.status = 'pending' AND ${NOT_WITHDRAWING}`).first<{ total: number; new_cards: number | null; manual_cards: number | null; dropped: number | null }>();
+    FROM review_submissions s JOIN cards c ON c.id = s.card_id WHERE s.status = 'pending' AND ${NOT_DECIDED} AND ${NOT_WITHDRAWING}`).first<{ total: number; new_cards: number | null; manual_cards: number | null; dropped: number | null }>();
   const newCards = row?.new_cards ?? 0;
   const manual = row?.manual_cards ?? 0;
   const dropped = row?.dropped ?? 0;
@@ -302,9 +312,7 @@ export async function listQueue(db: D1Database, memberId: string, now: number, l
     manual: "AND s.manual_review_id IS NOT NULL",
     updates: `AND s.manual_review_id IS NULL AND NOT ${NEW_CARD("s", true)}`,
   };
-  const managedFilter = managedNew
-    ? "AND s.flip_of IS NULL AND NOT EXISTS(SELECT 1 FROM work_review_decisions d WHERE d.submission_id=s.id)"
-    : "";
+  const managedFilter = managedNew ? "AND s.flip_of IS NULL" : "";
   const rows = await db
     .prepare(
       `SELECT s.id, s.kind, s.submitted_at, s.reopen_of, s.claimed_by, s.claimed_at, s.claim_generation, s.rating, s.review_length_total, s.review_worldbook_entries, s.review_regex_rules,
@@ -330,7 +338,7 @@ export async function listQueue(db: D1Database, memberId: string, now: number, l
        LEFT JOIN hosting_versions v ON v.submission_id IN (s.id, s.flip_of) ${HOLD_JOIN} LEFT JOIN members fm ON fm.id = s.flip_by
        LEFT JOIN review_submission_devices sd ON sd.submission_id = s.id LEFT JOIN review_submission_features f ON f.submission_id = s.id
        LEFT JOIN review_submission_diffs dd ON dd.submission_id = s.id ${MANUAL_AUDIT_JOIN}
-       WHERE s.status = 'pending' AND ${NOT_WITHDRAWING} AND ${NOT_DROPPED("s")} ${tab ? filters[tab] : ""} ${managedFilter}
+       WHERE s.status = 'pending' AND ${NOT_DECIDED} AND ${NOT_WITHDRAWING} AND ${NOT_DROPPED("s")} ${tab ? filters[tab] : ""} ${managedFilter}
        ${tab === "manual" || !tab ? `AND (s.manual_review_id IS NULL OR (${canSeeManualReview("s", "?1")}))` : ""}
        ORDER BY ${tab === "manual" ? "mh.created_at, s.submitted_at" : "s.submitted_at"} ASC LIMIT 200`,
     )
@@ -420,7 +428,7 @@ export async function hold(db: D1Database, input: { submissionId: string; member
   if (row.manual_review_id) await assertNotReviewCardAuthor(db, row.card_id, input.memberId);
   if (row.status !== "pending") throw new HttpError(409, "submission already decided");
   // 託管作品：審核決定已經記下、只差同步完成，等同定案
-  if (await db.prepare("SELECT 1 FROM work_review_decisions WHERE submission_id = ?").bind(row.id).first()) throw new HttpError(409, "submission already decided");
+  await assertNotDecided(db, row.id);
   // 改判單由發起人一人處理，不冷凍討論（冷凍會放回領取）；要放棄就撤回改判
   if (row.flip_of) throw new HttpError(409, "review_flip_no_hold");
   if (!claimIsLive(row, input.now) || row.claimed_by !== input.memberId) throw new HttpError(409, "claim this submission first");
@@ -431,7 +439,7 @@ export async function hold(db: D1Database, input: { submissionId: string; member
     db.prepare(`INSERT INTO review_holds (card_id, member_id, submission_id, created_at)
       SELECT card_id, ?, id, ? FROM review_submissions s
       WHERE s.id = ? AND s.status = 'pending' AND s.claimed_by = ? AND s.claim_generation = ? AND s.claimed_at > ?
-      AND NOT EXISTS (SELECT 1 FROM work_review_decisions d WHERE d.submission_id = s.id)
+      AND ${NOT_DECIDED}
       ON CONFLICT(card_id) DO NOTHING`)
       .bind(input.memberId, input.now, row.id, input.memberId, row.claim_generation, input.now - CLAIM_TTL_MS),
     auditStmtIfChanged(db, { subjectKind: "review_hold", subjectId: row.id, actorMemberId: input.memberId, actorKind: "human", action: "hold", after: { cardId: Number(row.card_id) }, operationId: crypto.randomUUID(), now: input.now }),
@@ -489,6 +497,7 @@ export async function claim(db: D1Database, submissionId: string, memberId: stri
   await assertReviewNotWithdrawn(db, row.id);
   if (row.manual_review_id) await assertNotReviewCardAuthor(db, row.card_id, memberId);
   if (row.status !== "pending") throw new HttpError(409, "submission already decided");
+  await assertNotDecided(db, row.id);
   if (await hasStamped(db, submissionId, memberId)) throw new HttpError(409, "you already reviewed this submission");
   // 改判單由有改判資格的發起人領。發起人失去資格時，由現任管理員接手。
   const takeOver = !!row.flip_by && row.flip_by !== memberId;
@@ -503,9 +512,8 @@ export async function claim(db: D1Database, submissionId: string, memberId: stri
   if (await db.prepare("SELECT 1 FROM review_drops WHERE submission_id=? AND restored_at IS NULL").bind(submissionId).first()) throw new HttpError(409, "review_dropped");
   const result=await db.prepare(`UPDATE review_submissions AS s SET claimed_by=?1,claimed_at=?2,claim_generation=?3,flip_by=CASE WHEN ?7 THEN ?1 ELSE flip_by END
     WHERE id=?4 AND status='pending' AND claim_generation=?5 AND manual_review_id IS ?10
-    ${managedNew ? `AND s.flip_of IS NULL AND s.manual_review_id IS NULL AND ${NEW_CARD("s", true)}
-      AND NOT EXISTS(SELECT 1 FROM work_review_decisions d WHERE d.submission_id=s.id)` : ""}
-    AND ${NOT_WITHDRAWING}
+    ${managedNew ? `AND s.flip_of IS NULL AND s.manual_review_id IS NULL AND ${NEW_CARD("s", true)}` : ""}
+    AND ${NOT_DECIDED} AND ${NOT_WITHDRAWING}
     AND NOT EXISTS(SELECT 1 FROM review_drops d WHERE d.submission_id=s.id AND d.restored_at IS NULL)
     AND (claimed_by IS NULL OR claimed_at<=?6 OR claimed_by=?1 OR ?7)
     AND (?9 OR s.rating IS NOT 'R' OR EXISTS(SELECT 1 FROM members m WHERE m.id=?1 AND m.age_verified_at IS NOT NULL))
@@ -516,6 +524,7 @@ export async function claim(db: D1Database, submissionId: string, memberId: stri
     .bind(memberId,now,crypto.randomUUID(),submissionId,row.claim_generation,now-CLAIM_TTL_MS,takeOver?1:0,row.flip_by??null,Number(system),row.manual_review_id).first<SubmissionRow>();
   if(!result){
     await assertReviewNotWithdrawn(db, row.id);
+    await assertNotDecided(db, row.id);
     if (!system && (await getSubmission(db, row.id)).rating === "R" && (await memberNsfw(db, memberId)).ageVerifiedAt === null) {
       throw new HttpError(403, "age_verification_required");
     }

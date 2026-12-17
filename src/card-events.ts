@@ -440,13 +440,20 @@ export async function withdrawEntry(env: Env, input: { event: CardEvent; memberI
 
 type EntryKey = { event_id: string; provider: ProviderId; source_role_id: string; member_id: string };
 
+/** 審核員刪了卡、還沒塵埃落定：30 天內可能復原。期間 Harbor 找不到這張卡，作廢不了核准，只能等。前一個條件讓查詢用得到部分索引。 */
+const STAFF_HIDDEN = (provider: string, source: string) =>
+  `EXISTS (SELECT 1 FROM reviewer_card_deletions d WHERE d.provider = ${provider} AND d.source_role_id = ${source} AND d.state <> 'restored' AND d.state <> 'purged')`;
+
 /**
  * 站方把報名移出 entered（移除、屆次取消）：先作廢審核，再回傳改狀態的那一句，由呼叫端執行。
- * 作者已刪除的卡沒有東西能公開，不必再問 Harbor；正在刪除的（pending）還可能被拒絕，照一般的走。
+ * 作者已刪除、審核員刪除且已清除的卡沒有東西能公開，不必再問 Harbor；作者正在刪除的（pending）還可能被拒絕，照一般的走。
  */
 async function leaveEntry(env: Env, e: EntryKey, state: "withdrawn" | "removed", now: number): Promise<D1PreparedStatement> {
-  const gone = "EXISTS (SELECT 1 FROM author_card_deletions d WHERE d.member_id = ?1 AND d.source_role_id = ?2 AND d.state IN ('confirmed','complete'))";
-  if (!(await env.DB.prepare(`SELECT ${gone} AS ok`).bind(e.member_id, e.source_role_id).first("ok"))) await retireReviews(env, e.member_id, e.provider, e.source_role_id, now);
+  const gone = `(EXISTS (SELECT 1 FROM author_card_deletions d WHERE d.member_id = ?1 AND d.source_role_id = ?2 AND d.state IN ('confirmed','complete'))
+    OR EXISTS (SELECT 1 FROM reviewer_card_deletions d WHERE d.provider = ?4 AND d.source_role_id = ?2 AND d.state <> 'restored' AND d.state = 'purged'))`;
+  const card = (await env.DB.prepare(`SELECT ${gone} AS gone, ${STAFF_HIDDEN("?4", "?2")} AS hidden`).bind(e.member_id, e.source_role_id, e.event_id, e.provider).first<{ gone: number; hidden: number }>())!;
+  if (card.hidden) throw conflict("event_entry_hidden");
+  if (!card.gone) await retireReviews(env, e.member_id, e.provider, e.source_role_id, now);
   return env.DB.prepare(`UPDATE card_event_entries SET state = ?5, updated_at = ?6 WHERE event_id = ?3 AND provider = ?4 AND source_role_id = ?2 AND state = 'entered'
     AND (${gone} OR NOT ${LIVE_REVIEW("card_event_entries")})`).bind(e.member_id, e.source_role_id, e.event_id, e.provider, state, now);
 }
@@ -477,19 +484,23 @@ export async function removeEntry(env: Env, input: { eventId: string; provider: 
   if (after?.state === "entered") throw conflict("visibility_operation_conflict");
 }
 
-/** 每分鐘收掉已取消屆次的報名，每次最多 5 張；取消之後才出現的列也一樣。沒事可做時只有這一次查詢，不記指標。 */
+/** 每分鐘收掉已取消屆次的報名，每次最多 5 張；取消之後才出現的列也一樣。審核員刪了、還沒塵埃落定的卡先不動。沒事可做時只有這一次查詢，不記指標。 */
 export async function retireCancelledEntries(env: Env, now: number): Promise<void> {
   const db = env.DB;
   const { results } = await db.prepare(`SELECT e.event_id, e.provider, e.source_role_id, e.member_id
     FROM card_events v INDEXED BY card_event_cancelled CROSS JOIN card_event_entries e INDEXED BY card_event_entered ON e.event_id = v.id AND e.state = 'entered'
-    WHERE v.state = 'cancelled' ORDER BY e.updated_at LIMIT 5`).all<EntryKey>();
+    WHERE v.state = 'cancelled' AND NOT ${STAFF_HIDDEN("e.provider", "e.source_role_id")} ORDER BY e.updated_at LIMIT 5`).all<EntryKey>();
   for (const e of results) {
     try {
       if (!(await (await leaveEntry(env, e, "withdrawn", now)).run()).meta.changes) throw conflict("visibility_operation_conflict");
       await bumpOp(db, "card_event", "retire", "success");
-    } catch {
-      // 排到最後：一張一直失敗的卡不能擋住其他人；它仍是 entered，所以照樣壓著
-      await db.prepare("UPDATE card_event_entries SET updated_at = ? WHERE event_id = ? AND provider = ? AND source_role_id = ? AND state = 'entered'").bind(now, e.event_id, e.provider, e.source_role_id).run();
+    } catch (error) {
+      // 排到最後：一張一直失敗的卡不能擋住其他人；它仍是 entered，所以照樣壓著。
+      // 沒有改到任何列：同時跑的另一輪已經收掉，或審核員剛刪了卡（等塵埃落定），都不算失敗
+      const failed = await db.prepare(`UPDATE card_event_entries SET updated_at = ? WHERE event_id = ? AND provider = ? AND source_role_id = ? AND state = 'entered'
+        AND NOT ${STAFF_HIDDEN("card_event_entries.provider", "card_event_entries.source_role_id")}`).bind(now, e.event_id, e.provider, e.source_role_id).run();
+      if (!failed.meta.changes) continue;
+      console.warn("Card event retire failed", error instanceof HttpError ? error.status : "internal");
       await bumpOp(db, "card_event", "retire", "error");
     }
   }

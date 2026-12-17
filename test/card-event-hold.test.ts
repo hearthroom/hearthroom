@@ -2,13 +2,17 @@ import { createExecutionContext, createScheduledController, env, waitOnExecution
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DAY_MS, releaseSchedule } from "../shared/card-events";
 import { getCard } from "../src/cards";
+import { leaseReviewDelivery, pendingReviewDeliveries } from "../src/community/review-notifications";
 import { enterEvent, getEvent, removeEntry, retireCancelledEntries } from "../src/card-events";
 import { submitHosted } from "../src/hosting";
 import worker from "../src/index";
 import { opsMetrics } from "../src/ops-metrics";
-import { claim, stamp } from "../src/review";
+import { claim, listQueue, queueCounts, stamp } from "../src/review";
+import { groupSubmissionIds } from "../src/review-drop";
 import { startFlip } from "../src/review-flip";
+import { STATS_SQL } from "../src/review-stats";
 import { reconcileUnfencedPublications, reconcileWorkAccess } from "../src/work-reconcile";
+import { HttpError } from "../src/types";
 import { workPolicyGateway } from "../src/work-policy";
 import { readOwnerVisibility } from "../src/work-sharing";
 import { appAdmins, bearer, eventsGate, GENERAL_RATING, identities, makeAgent, makeMember, makeReviewer, ratingBody, resetDb, restoreUpstream, reviewOff, reviewOn, reviewUpstream, role, rolesOnMainSite } from "./helpers";
@@ -22,6 +26,8 @@ const MANY = [1, 2, 3, 4, 5, 6, 7].map((n) => `hold-card-${n}`);
 const HOUR = 3_600_000;
 let author: string;
 let manager: string;
+let mod: string;
+let agent: string;
 
 beforeEach(async () => {
   await resetDb();
@@ -35,8 +41,8 @@ beforeEach(async () => {
   author = await makeMember(AUTHOR);
   manager = await makeReviewer(ADMIN);
   await env.DB.prepare("UPDATE reviewers SET role='manager' WHERE member_id=?").bind(manager).run();
-  await makeReviewer(MOD);
-  await makeAgent(AGENT);
+  mod = await makeReviewer(MOD);
+  agent = await makeAgent(AGENT);
   await eventsGate("on");
   await event("cup");
 });
@@ -109,6 +115,16 @@ async function approveUnpublished(source: string) {
 async function recover(ahead = HOUR) {
   await reconcileUnfencedPublications(env, Date.now() + ahead);
   await reconcileWorkAccess(env);
+}
+
+/** 審核員刪卡的紀錄走到某個狀態（觸發器照常跑）；清除時連內容一起清掉。 */
+async function staffDelete(source: string, state: string) {
+  await env.DB.batch([
+    env.DB.prepare(`INSERT OR IGNORE INTO reviewer_card_deletions(removal_id,card_id,provider,source_role_id,reviewer_id,reason,previous_blocked,state,updated_at)
+      SELECT 'del-'||source_role_id,id,provider,source_role_id,'reviewer-a','Synthetic',public_blocked,'hiding',1 FROM cards WHERE source_role_id=?`).bind(source),
+    ...(state === "purged" ? [env.DB.prepare("UPDATE reviewer_card_deletions SET state='purging',content_cleared_at=1 WHERE source_role_id=?").bind(source)] : []),
+    env.DB.prepare("UPDATE reviewer_card_deletions SET state=? WHERE source_role_id=?").bind(state, source),
+  ]);
 }
 
 /** 備好符合 write 的寫入之後、整批送出之前先做一件事，重現「檢查之後、寫入之前」被別人搶先。請求內的 D1 session 也算。 */
@@ -245,6 +261,25 @@ describe("holding an approved entry", () => {
     await expectPrivate(A);
   });
 
+  it("a failure while holding is recorded like the other publication steps", async () => {
+    await enter(A);
+    const s = await submit(A);
+    await claim(env.DB, s.id, "reviewer-a", Date.now());
+    const broken = (sql: RegExp) => ({ ...env, DB: new Proxy(env.DB, { get(t, p) {
+      const v: any = Reflect.get(t, p);
+      if (p === "prepare") return (q: string) => { if (sql.test(q)) throw new Error("D1_ERROR: synthetic"); return t.prepare(q); };
+      return typeof v === "function" ? v.bind(t) : v;
+    } }) });
+    const failures = async () => (await opsMetrics(env.DB)).split("\n").find((l) => l.startsWith('hearthroom_work_publication_failures_total{stage="hold",outcome="d1_other"}'))?.split(" ")[1];
+    const press = (e: typeof env) => stamp(env.DB, { submissionId: s.id, memberId: "reviewer-a", verdict: "approve", note: "", now: Date.now() }, e);
+    await expect(press(broken(/recovery_activity_at=NULL/))).rejects.toThrow("synthetic");
+    expect(await failures()).toBe("1");
+    await expect(press(broken(/FROM card_event_entries/))).rejects.toThrow("synthetic");
+    expect(await failures()).toBe("2");
+    await press(env);
+    await expectPrivate(A);
+  });
+
   it("is counted in /metrics", async () => {
     await hold(A);
     const ctx = createExecutionContext();
@@ -268,6 +303,109 @@ describe("holding an approved entry", () => {
     expect(result).toMatchObject({ cardStatus: "approved", submission: { status: "approved" } });
     expect((await card(PLAIN))!.status).toBe("approved");
     expect(await metric("hold", "held")).toBe(0);
+  });
+});
+
+describe("reviewer lists", () => {
+  const DEVICE = "v1:shared-device";
+  const gameReview = (s: { version: string; id: string }) => env.DB.prepare(`INSERT INTO card_game_reviews(version_id,card_id,engine,how_to_play,status,generation,created_at,author_tags,promo_images)
+    SELECT ?,card_id,'none','','pending','g1',1,'[]','[]' FROM review_submissions WHERE id=?`).bind(s.version, s.id).run();
+  const sameDevice = (id: string) => env.DB.prepare("INSERT INTO review_submission_devices(submission_id,device_hash,created_at) VALUES(?,?,0)").bind(id, DEVICE).run();
+  /** 兩段審的卡：已有一章通過、還差一章，所以還沒有定案列。 */
+  async function halfStamped(source: string) {
+    const s = await submit(source);
+    await env.DB.prepare("INSERT INTO review_stamps(submission_id,member_id,verdict,note,created_at,claim_generation) VALUES(?,'reviewer-z','approve','',?,'')").bind(s.id, Date.now()).run();
+    return s;
+  }
+  /** 兩天後的早上十點（台北），兩張單都等滿一天。 */
+  const digestAt = () => (Math.ceil(Date.now() / DAY_MS) + 1) * DAY_MS + 2 * HOUR;
+  const digest = async () => {
+    const at = digestAt();
+    await pendingReviewDeliveries(env.DB, at);
+    const { digest: d } = await leaseReviewDelivery(env.DB, "digest:" + new Date(at).toISOString().slice(0, 10), "223456789012345678", "en", at);
+    return { total: d!.total, claimed: d!.claimed, second: d!.second, items: d!.items.map((i) => i.path) };
+  };
+  const agentQueue = async () => {
+    const key = "a".repeat(64), digestOf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(key));
+    const keySha256 = [...new Uint8Array(digestOf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const ctx = createExecutionContext();
+    const res = await worker.fetch(new Request("https://e.test/v1/review-ai/queue", { headers: { "X-Review-Agent-Key": key } }), { ...env, REVIEW_AGENT_CONFIG: JSON.stringify({ memberId: agent, keySha256 }) }, ctx);
+    await waitOnExecutionContext(ctx);
+    return ((await res.json()) as any).items.map((i: any) => i.id);
+  };
+  const LISTS: [string, (id: string) => Promise<unknown>, (id: string) => unknown][] = [
+    ["the default queue", async () => (await listQueue(env.DB, mod, Date.now(), "en")).map((i) => i.id), (id) => [id]],
+    ["the new-card tab", async () => (await listQueue(env.DB, mod, Date.now(), "en", "new")).map((i) => i.id), (id) => [id]],
+    ["the tab counts", () => queueCounts(env.DB, Date.now(), true), () => ({ new: 1, manual: 0, updates: 0, dropped: 0 })],
+    ["the moderation count", async () => (await call("GET", "/v1/moderation/summary", undefined, "mod")).json.reviews, () => 1],
+    ["the daily digest", digest, (id) => ({ total: 1, claimed: 0, second: 1, items: ["/review/" + id] })],
+    ["the same-author group", (id) => groupSubmissionIds(env.DB, id, "author"), (id) => [id]],
+    ["the same-device group", (id) => groupSubmissionIds(env.DB, id, "device"), (id) => [id]],
+    ["the AI reviewer's queue", agentQueue, (id) => [id]],
+    ["the backlog statistics", async () => (await env.DB.prepare(STATS_SQL.pending).all()).results.length, () => 1],
+    // 遊戲投稿跟卡片一起審：佇列上帶遊戲標記的只有還待審的那張
+    ["the game mark in the card queue", async () => (await listQueue(env.DB, mod, Date.now(), "en")).filter((i) => i.game).map((i) => i.id), (id) => [id]],
+  ];
+  it.each(LISTS)("%s leaves out a held card and keeps one that needs its second stamp", async (_, read, expected) => {
+    const second = await halfStamped(PLAIN), held = await hold(A);
+    for (const s of [second, held]) { await gameReview(s); await sameDevice(s.id); }
+    expect(await read(second.id)).toEqual(expected(second.id));
+  });
+
+  it("a held card alone sends no digest", async () => {
+    await hold(A);
+    await pendingReviewDeliveries(env.DB, digestAt());
+    expect(await first("SELECT id FROM review_deliveries WHERE kind='digest'")).toBeNull();
+  });
+
+  it("the batch hint does not count held cards", async () => {
+    // 這個安裝看起來像批量：一天內三個帳號登記了六張卡
+    await env.DB.batch(MANY.slice(0, 6).map((c, i) => env.DB.prepare("INSERT INTO card_registrations(author_num_id,source_role_id,registered_at,provider,device_hash) VALUES(?,?,?,'arkolink',?)").bind(500 + i % 3, c + "-other", Date.now() + 14 * DAY_MS, DEVICE)));
+    const open = [await submit(PLAIN), await submit(B)], held = await hold(A);
+    await env.DB.prepare("UPDATE card_registrations SET registered_at=? WHERE device_hash=?").bind(Date.now(), DEVICE).run();
+    for (const s of [...open, held]) await sameDevice(s.id);
+    expect((await call("GET", "/v1/review/queue", undefined, "admin")).json.batchGroups).toEqual([{ scope: "device", anchorId: open.map((s) => s.id).sort()[0], count: 2 }]);
+  });
+
+  it("the review channel shows a held card as approved, not as waiting", async () => {
+    const second = await halfStamped(PLAIN), held = await hold(A);
+    const status = async (id: string) => (await leaseReviewDelivery(env.DB, "review:" + id, "223456789012345678", "en", Date.now())).projection!.status;
+    expect([await status(second.id), await status(held.id)]).toEqual(["pending", "approved"]);
+  });
+
+  it("a held card cannot be claimed", async () => {
+    const s = await hold(A);
+    await refused(call("POST", `/v1/review/${s.id}/claim`, {}, "mod"), 409, "submission already decided");
+    for (const who of ["reviewer-b", "reviewer-a"]) await expect(claim(env.DB, s.id, who, Date.now())).rejects.toMatchObject({ status: 409, message: "submission already decided" });
+    expect(await first("SELECT claimed_by, claim_generation FROM review_submissions WHERE id=?", s.id)).toEqual({ claimed_by: null, claim_generation: "" });
+    const second = await halfStamped(PLAIN);
+    expect((await claim(env.DB, second.id, "reviewer-b", Date.now())).claimed_by).toBe("reviewer-b");
+  });
+
+  it("a decision that lands between the check and the claim still wins", async () => {
+    const s = await submit(PLAIN);
+    const db = new Proxy(env.DB, { get(t, p) {
+      const v: any = Reflect.get(t, p);
+      if (p !== "prepare") return typeof v === "function" ? v.bind(t) : v;
+      return (sql: string) => !sql.startsWith("UPDATE review_submissions AS s SET claimed_by") ? t.prepare(sql) : { bind: (...b: unknown[]) => ({ first: async () => {
+        await t.prepare("INSERT INTO work_review_decisions(submission_id,decided_at) VALUES(?,?)").bind(s.id, Date.now()).run();
+        return t.prepare(sql).bind(...b).first();
+      } }) };
+    } });
+    await expect(claim(db, s.id, "reviewer-b", Date.now())).rejects.toMatchObject({ status: 409, message: "submission already decided" });
+    expect(await first("SELECT claimed_by FROM review_submissions WHERE id=?", s.id)).toEqual({ claimed_by: null });
+  });
+
+  it("an ordinary approval whose publication failed leaves the queue and recovers by itself", async () => {
+    const s = await approveUnpublished(PLAIN);
+    expect(await listQueue(env.DB, mod, Date.now(), "en")).toEqual([]);
+    await expect(claim(env.DB, s.id, "reviewer-b", Date.now())).rejects.toThrow("submission already decided");
+    await reconcileUnfencedPublications(env, Date.now() + HOUR);
+    expect(await reviewState(s.id)).toBe("approved");
+    // 原審核員在審核頁重按通過不必重新領取，照樣接得上
+    const again = await approveUnpublished(B);
+    await stamp(env.DB, { submissionId: again.id, memberId: "reviewer-a", verdict: "approve", note: "", now: Date.now() }, env);
+    expect(await reviewState(again.id)).toBe("approved");
   });
 });
 
@@ -470,6 +608,91 @@ describe("cancelled events", () => {
     expect(await reviewState(s.id)).toBe("pending");
   });
 
+  it("a card hidden by staff waits until the deletion settles", async () => {
+    const s = await hold(A);
+    await setEvent("cancelled");
+    const change = vi.spyOn(workPolicyGateway, "change");
+    const before = await first("SELECT * FROM card_event_entries WHERE source_role_id=?", A);
+    for (const state of ["hiding", "hidden", "restoring", "purging"]) {
+      await staffDelete(A, state);
+      await retireCancelledEntries(env, Date.now());
+      expect(await first("SELECT * FROM card_event_entries WHERE source_role_id=?", A)).toEqual(before);
+    }
+    expect(change).not.toHaveBeenCalled();
+    expect([await metric("retire", "success"), await metric("retire", "error")]).toEqual([0, 0]);
+    expect(await reviewState(s.id)).toBe("pending");
+    await staffDelete(A, "restoring");
+    await staffDelete(A, "restored");
+    await retireCancelledEntries(env, Date.now());
+    expect(await entryState(A)).toBe("withdrawn");
+    expect([await reviewState(s.id), (await permit(s.version))!.state]).toEqual(["superseded", "cancelled"]);
+    expect([await metric("retire", "success"), await metric("retire", "error")]).toEqual([1, 0]);
+    await recover();
+    await expectPrivate(A);
+  });
+
+  it("hidden cards do not take the places of others", async () => {
+    await enter(...MANY);
+    for (const c of MANY.slice(0, 5)) { await submit(c); await staffDelete(c, "hiding"); }
+    await env.DB.prepare("UPDATE card_event_entries SET updated_at=CAST(substr(source_role_id,-1) AS INTEGER)").run();
+    await setEvent("cancelled");
+    await retireCancelledEntries(env, Date.now());
+    expect(await entryStates()).toEqual([{ state: "entered", n: 5 }, { state: "withdrawn", n: 2 }]);
+  });
+
+  it("a card purged by staff goes straight out", async () => {
+    await hold(A);
+    await staffDelete(A, "purged");
+    await setEvent("cancelled");
+    const change = vi.spyOn(workPolicyGateway, "change");
+    await retireCancelledEntries(env, Date.now());
+    expect(change).not.toHaveBeenCalled();
+    expect(await entryState(A)).toBe("withdrawn");
+    expect([await metric("retire", "success"), await metric("retire", "error")]).toEqual([1, 0]);
+  });
+
+  it("overlapping runs do not count an entry the other one finished as an error", async () => {
+    await hold(A);
+    await setEvent("cancelled");
+    const real = workPolicyGateway.change.bind(workPolicyGateway);
+    let nested = false;
+    vi.spyOn(workPolicyGateway, "change").mockImplementation(async (...a) => {
+      if (!nested) { nested = true; await retireCancelledEntries(env, Date.now()); }
+      return real(...a);
+    });
+    await retireCancelledEntries(env, Date.now());
+    expect(nested).toBe(true);
+    expect(await entryState(A)).toBe("withdrawn");
+    expect([await metric("retire", "success"), await metric("retire", "error")]).toEqual([1, 0]);
+  });
+
+  it("a card that staff hide during the sweep is not counted as an error", async () => {
+    await hold(A);
+    await setEvent("cancelled");
+    vi.spyOn(workPolicyGateway, "change").mockImplementation(async () => { await staffDelete(A, "hiding"); throw new HttpError(404, "card_not_found"); });
+    await retireCancelledEntries(env, Date.now());
+    expect(await entryState(A)).toBe("entered");
+    expect([await metric("retire", "success"), await metric("retire", "error")]).toEqual([0, 0]);
+  });
+
+  it("a failure is logged by kind only", async () => {
+    await hold(A);
+    await setEvent("cancelled");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const logged = () => warn.mock.calls.filter((c) => String(c[0]).startsWith("Card event"));
+    const retire = vi.spyOn(workPolicyGateway, "change").mockRejectedValue(new HttpError(503, "private upstream text"));
+    await retireCancelledEntries(env, Date.now());
+    expect(logged()).toEqual([["Card event retire failed", 503]]);
+    retire.mockRestore();
+    const db = new Proxy(env.DB, { get(t, p) {
+      const v: any = Reflect.get(t, p);
+      if (p === "prepare") return (q: string) => { if (q.includes("author_card_deletions")) throw new Error(`private ${A}`); return t.prepare(q); };
+      return typeof v === "function" ? v.bind(t) : v;
+    } });
+    await retireCancelledEntries({ ...env, DB: db }, Date.now());
+    expect(logged()[1]).toEqual(["Card event retire failed", "internal"]);
+  });
+
   it("the minute job picks up entries of a cancelled event, and stays silent otherwise", async () => {
     const run = async () => {
       const ctx = createExecutionContext();
@@ -501,7 +724,8 @@ describe("cancelled events", () => {
     const plan = (await env.DB.prepare("EXPLAIN QUERY PLAN " + seen[0]).all<{ detail: string }>()).results.map((r) => r.detail);
     expect(plan[0]).toContain("card_event_cancelled");
     expect(plan.join("\n")).toContain("card_event_entered");
-    expect(plan.join("\n")).not.toMatch(/SCAN e\b(?! USING)/);
+    expect(plan.join("\n")).toContain("reviewer_card_deletion_source (provider=? AND source_role_id=?)");
+    expect(plan.join("\n")).not.toMatch(/SCAN [ed]\b(?! USING)/);
   });
 });
 
@@ -540,6 +764,27 @@ describe("staff removal", () => {
     expect(await audits()).toEqual([]);
     await removeEntry(env, { ...input, operationId: crypto.randomUUID() });
     expect(await entryState(A)).toBe("removed");
+  });
+
+  it("a card hidden by staff stays entered until the deletion settles", async () => {
+    const s = await hold(A);
+    for (const state of ["hiding", "hidden", "restoring", "purging"]) {
+      await staffDelete(A, state);
+      await refused(remove(A), 409, "event_entry_hidden");
+    }
+    expect(await entryState(A)).toBe("entered");
+    expect([await reviewState(s.id), (await permit(s.version))!.state]).toEqual(["pending", "prepared"]);
+    expect(await audits()).toEqual([]);
+    await staffDelete(A, "restoring");
+    await staffDelete(A, "restored");
+    expect((await remove(A)).status).toBe(200);
+    expect((await permit(s.version))!.state).toBe("cancelled");
+    await hold(B);
+    await staffDelete(B, "purged");
+    const change = vi.spyOn(workPolicyGateway, "change");
+    expect((await remove(B)).status).toBe(200);
+    expect(change).not.toHaveBeenCalled();
+    expect(await entryState(B)).toBe("removed");
   });
 
   it("removing twice changes nothing more", async () => {

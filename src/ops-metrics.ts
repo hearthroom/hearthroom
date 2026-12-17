@@ -201,7 +201,7 @@ const METRICS = {
     name:'hearthroom_work_publication_failures_total',
     help:'Managed publication failures by stage and bounded cause.',
     label:'stage',
-    operations:['approval_batch','lookup','eligibility','notification','fence','provider_receipt','provider_commit','provider_state','local_commit','retry_pick','retry_claim'],
+    operations:['approval_batch','lookup','eligibility','hold','notification','fence','provider_receipt','provider_commit','provider_state','local_commit','retry_pick','retry_claim'],
     outcomes:['d1_overloaded','d1_timeout','d1_reset','d1_connection','d1_other','conflict','denied','unavailable','provider_timeout'],
   },
   ga4_session: {

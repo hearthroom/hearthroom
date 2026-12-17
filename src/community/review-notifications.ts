@@ -1,5 +1,5 @@
 import { HttpError, pickLocale, type Localized } from '../types';
-import { CLAIM_TTL_MS, STAMPS_REQUIRED } from '../review';
+import { CLAIM_TTL_MS, NOT_DECIDED, STAMPS_REQUIRED } from '../review';
 const MINUTE=60_000, DAY=86_400_000;
 export const REMINDER_MS=30*MINUTE;
 // Uses the query's n alias. Both list and delivery recheck the same eligibility.
@@ -14,12 +14,12 @@ export interface ReviewProjection {
  approvals:number; required:number; claimant:string|null; expiresAt:number|null; path:string;
 }
 interface Row {
- id:string; kind:'first'|'re'; status:string; rating:string|null; submitted_at:number;
+ id:string; kind:'first'|'re'; status:string; decided:number; rating:string|null; submitted_at:number;
  claimed_by:string|null; claimed_at:number|null; claim_generation:string;
  names:string|null; display_name:string|null; handle:string|null; reviewer:string|null;
  card_status:string|null; public_blocked:number|null; approvals:number; waiting_since:number;
 }
-const select=`SELECT s.*,c.status AS card_status,c.public_blocked,
+const select=`SELECT s.*,NOT ${NOT_DECIDED} AS decided,c.status AS card_status,c.public_blocked,
  COALESCE(json_extract(v.public_role,'$.names'),c.names) AS names,m.display_name,m.handle,
  r.member_id AS reviewer,
  (SELECT COUNT(*) FROM review_stamps st WHERE st.submission_id=s.id AND st.verdict='approve') AS approvals,
@@ -32,7 +32,8 @@ function live(r:Row,now:number){return r.status==='pending'&&!!r.reviewer&&!!r.c
 function project(r:Row,now:number,lang:string):ReviewProjection {
  const invalid=!r.card_status||r.card_status==='unshared'||r.public_blocked;
  return {title:r.rating==='R'?'':(pickLocale(JSON.parse(r.names??'{}') as Localized,lang)||'').slice(0,180),
- status:invalid?'superseded':r.status,kind:r.kind,adult:r.rating==='R',submittedAt:r.submitted_at,
+ // Approved but not published yet (a card entered in an event can stay here for days): no work left for a reviewer.
+ status:invalid?'superseded':r.status==='pending'&&r.decided?'approved':r.status,kind:r.kind,adult:r.rating==='R',submittedAt:r.submitted_at,
  approvals:r.approvals,required:STAMPS_REQUIRED[r.kind],
  claimant:!invalid&&live(r,now)?(r.display_name||r.handle||'Reviewer').slice(0,80):null,
  expiresAt:!invalid&&live(r,now)?r.claimed_at!+CLAIM_TTL_MS:null,path:'/review/'+encodeURIComponent(r.id)};
@@ -57,7 +58,7 @@ export async function maintainReviewNotifications(db:D1Database,now:number){
  const taipei=new Date(now+8*60*MINUTE), day=taipei.toISOString().slice(0,10);
  if(taipei.getUTCHours()>=10) await db.prepare(`INSERT OR IGNORE INTO review_deliveries(id,kind,updated_at)
   SELECT ?,'digest',? WHERE EXISTS(SELECT 1 FROM review_submissions s JOIN cards c ON c.id=s.card_id
-  WHERE s.status='pending' AND c.status<>'unshared' AND c.public_blocked=0 AND NOT EXISTS(SELECT 1 FROM review_holds h WHERE h.card_id=s.card_id) AND NOT EXISTS(SELECT 1 FROM review_drops d WHERE d.submission_id=s.id AND d.restored_at IS NULL) AND
+  WHERE s.status='pending' AND ${NOT_DECIDED} AND c.status<>'unshared' AND c.public_blocked=0 AND NOT EXISTS(SELECT 1 FROM review_holds h WHERE h.card_id=s.card_id) AND NOT EXISTS(SELECT 1 FROM review_drops d WHERE d.submission_id=s.id AND d.restored_at IS NULL) AND
   COALESCE((SELECT MAX(created_at) FROM review_stamps st WHERE st.submission_id=s.id AND st.verdict='approve'),s.submitted_at)<=?)`).bind('digest:'+day,now,now-DAY).run();
  await db.prepare("DELETE FROM review_deliveries WHERE kind='digest' AND id<>?").bind('digest:'+day).run();
 }
@@ -86,9 +87,9 @@ async function reviewDeliveryProjection(db:D1Database,d:Delivery,lang:string,now
  const rows=await db.prepare(`SELECT COUNT(*) AS total,
  SUM(CASE WHEN s.claimed_by IS NOT NULL AND s.claimed_at>? AND EXISTS(SELECT 1 FROM reviewers r WHERE r.member_id=s.claimed_by AND r.revoked_at IS NULL) THEN 1 ELSE 0 END) AS claimed,
  SUM(CASE WHEN (s.claimed_by IS NULL OR s.claimed_at<=?) AND EXISTS(SELECT 1 FROM review_stamps st WHERE st.submission_id=s.id AND st.verdict='approve') THEN 1 ELSE 0 END) AS second
- FROM review_submissions s JOIN cards c ON c.id=s.card_id WHERE s.status='pending' AND c.status<>'unshared' AND c.public_blocked=0 AND NOT EXISTS(SELECT 1 FROM review_holds h WHERE h.card_id=s.card_id) AND NOT EXISTS(SELECT 1 FROM review_drops d WHERE d.submission_id=s.id AND d.restored_at IS NULL)
+ FROM review_submissions s JOIN cards c ON c.id=s.card_id WHERE s.status='pending' AND ${NOT_DECIDED} AND c.status<>'unshared' AND c.public_blocked=0 AND NOT EXISTS(SELECT 1 FROM review_holds h WHERE h.card_id=s.card_id) AND NOT EXISTS(SELECT 1 FROM review_drops d WHERE d.submission_id=s.id AND d.restored_at IS NULL)
  AND COALESCE((SELECT MAX(created_at) FROM review_stamps st WHERE st.submission_id=s.id AND st.verdict='approve'),s.submitted_at)<=?`).bind(now-CLAIM_TTL_MS,now-CLAIM_TTL_MS,now-DAY).first<{total:number;claimed:number;second:number}>();
- const oldest=await db.prepare(select+" WHERE s.status='pending' AND c.status<>'unshared' AND c.public_blocked=0 AND NOT EXISTS(SELECT 1 FROM review_holds h WHERE h.card_id=s.card_id) AND NOT EXISTS(SELECT 1 FROM review_drops d WHERE d.submission_id=s.id AND d.restored_at IS NULL) AND COALESCE((SELECT MAX(created_at) FROM review_stamps st WHERE st.submission_id=s.id AND st.verdict='approve'),s.submitted_at)<=? ORDER BY waiting_since,s.id LIMIT 5").bind(now-DAY).all<Row>();
+ const oldest=await db.prepare(select+" WHERE s.status='pending' AND "+NOT_DECIDED+" AND c.status<>'unshared' AND c.public_blocked=0 AND NOT EXISTS(SELECT 1 FROM review_holds h WHERE h.card_id=s.card_id) AND NOT EXISTS(SELECT 1 FROM review_drops d WHERE d.submission_id=s.id AND d.restored_at IS NULL) AND COALESCE((SELECT MAX(created_at) FROM review_stamps st WHERE st.submission_id=s.id AND st.verdict='approve'),s.submitted_at)<=? ORDER BY waiting_since,s.id LIMIT 5").bind(now-DAY).all<Row>();
  return {projection:null,digest:{total:rows?.total??0,claimed:rows?.claimed??0,second:rows?.second??0,items:oldest.results.map(r=>({...project(r,now,lang),waitingSince:r.waiting_since,escalated:r.waiting_since<=now-2*DAY}))}};
 }
 export async function checkReviewDelivery(db:D1Database,id:string,lease:string,revision:number,now:number){

@@ -1,6 +1,6 @@
 import { staffLabel, type ReviewerNames } from "./reviewer-name";
 import {effectiveCover,type CoverFlags} from "./cover-sensitive";
-import { CLAIM_TTL_MS, getSubmission, NOT_WITHDRAWING } from './review';
+import { CLAIM_TTL_MS, getSubmission, NOT_DECIDED, NOT_WITHDRAWING } from './review';
 import { reviewerRole } from './members';
 import { queueContext, reviewEventStatement, type QueueContext } from './review-v2';
 import { HttpError, pickLocale, type Localized } from './types';
@@ -57,7 +57,7 @@ export async function dropSubmission(db: D1Database, input: { submissionId: stri
   // 寫入當下再確認一次全部條件：上面的檢查與這裡之間，別人可能剛領走、冷凍或蓋完章
   const eligible = `s.id=? AND s.status='pending' AND s.reopen_of IS NULL AND s.flip_of IS NULL AND ${NOT_DROPPED('s')} AND ${NOT_WITHDRAWING}
     AND NOT EXISTS(SELECT 1 FROM review_holds h WHERE h.card_id=s.card_id)
-    AND NOT EXISTS(SELECT 1 FROM work_review_decisions w WHERE w.submission_id=s.id)
+    AND ${NOT_DECIDED}
     AND (s.claimed_by IS NULL OR s.claimed_by=? OR s.claimed_at<=?) AND s.manual_review_id IS ?`;
   const result = await db.batch([
     db.prepare(`INSERT INTO review_drop_cases(id,card_id,author_member_id,fingerprint,source,opened_by,opened_at)
@@ -114,14 +114,14 @@ export async function groupSubmissionIds(db: D1Database, anchorId: string, scope
     const author = await db.prepare('SELECT member_id FROM hosting_versions WHERE submission_id=?').bind(anchorId).first<{ member_id: string }>();
     if (!author) return null;
     const rows = await db.prepare(`SELECT s.id FROM review_submissions s JOIN hosting_versions v ON v.submission_id=s.id
-      WHERE v.member_id=? AND s.status='pending' AND s.reopen_of IS NULL AND s.flip_of IS NULL AND ${NOT_DROPPED('s')} AND ${NOT_WITHDRAWING} ORDER BY s.submitted_at, s.rowid`).bind(author.member_id).all<{ id: string }>();
+      WHERE v.member_id=? AND s.status='pending' AND s.reopen_of IS NULL AND s.flip_of IS NULL AND ${NOT_DECIDED} AND ${NOT_DROPPED('s')} AND ${NOT_WITHDRAWING} ORDER BY s.submitted_at, s.rowid`).bind(author.member_id).all<{ id: string }>();
     return rows.results.map((r) => r.id);
   }
   const device = await db.prepare('SELECT device_hash FROM review_submission_devices WHERE submission_id=?').bind(anchorId).first<{ device_hash: string }>();
   if (!device) return null;
   const rows = await db.prepare(`SELECT s.id FROM review_submissions s JOIN review_submission_devices sd ON sd.submission_id=s.id
     JOIN hosting_versions v ON v.submission_id=s.id
-    WHERE sd.device_hash=? AND s.status='pending' AND s.reopen_of IS NULL AND s.flip_of IS NULL AND ${NOT_DROPPED('s')} AND ${NOT_WITHDRAWING}
+    WHERE sd.device_hash=? AND s.status='pending' AND s.reopen_of IS NULL AND s.flip_of IS NULL AND ${NOT_DECIDED} AND ${NOT_DROPPED('s')} AND ${NOT_WITHDRAWING}
     AND NOT EXISTS(SELECT 1 FROM quota_device_exemptions e WHERE e.member_id=v.member_id AND e.revoked_at IS NULL)
     ORDER BY s.submitted_at, s.rowid`).bind(device.device_hash).all<{ id: string }>();
   return rows.results.map((r) => r.id);
