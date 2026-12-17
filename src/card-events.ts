@@ -1,10 +1,14 @@
 import { auditStmt, auditStmtIfChanged } from "./audit";
 import { cleanLocalized, IMAGE_KEY, LOCALES, type Localized } from "./blog";
 import { eventPhase, type EntryMode, type EventKind, type EventState, type EventTimes } from "../shared/card-events";
-import { HttpError } from "./types";
+import { beginHostedEdit } from "./hosting";
+import type { ProviderId } from "./providers";
+import { FLIP_HIDDEN, retireFlip } from "./review";
+import { type Env, HttpError, pickLocale } from "./types";
+import { ownerCardSource, readOwnerVisibility } from "./work-sharing";
 
 /**
- * 卡片賽事／活動的設定層：建立、改時間、分組。權限在路由層；階段由時鐘與狀態決定（shared/card-events.ts）。
+ * 卡片賽事／活動：建立、改時間、分組，以及作者報名、換卡、退出。權限在路由層；階段由時鐘與狀態決定（shared/card-events.ts）。
  * 聖誕屆次（entry_mode='window'）是遷移寫入的唯讀列：這裡不改、不取消。
  */
 export interface CardEvent extends EventTimes {
@@ -269,4 +273,148 @@ export async function assignGroups(db: D1Database, id: string, items: { roleId: 
     throw new HttpError(409, "event_revision_conflict", undefined, { revision: (await mustEvent(db, id)).revision });
   }
   return mustEvent(db, id);
+}
+
+// ---- 報名 ---------------------------------------------------------------------
+
+export type EntryReview = "none" | "pending" | "approved" | "rejected";
+export interface MyEntry { roleId: string; name: string | null; coverUrl: string | null; review: EntryReview; group: number | null; enteredAt: number }
+type Entry = { member_id: string; state: "entered" | "withdrawn" | "removed" };
+
+// 以下片段的 e 是 card_event_entries 的別名。
+/** 作者已刪除（或正在刪除）的卡：不佔名額，也不出現在任何清單。 */
+const NOT_DELETED = (e: string) =>
+  `NOT EXISTS (SELECT 1 FROM author_card_deletions d WHERE d.member_id = ${e}.member_id AND d.source_role_id = ${e}.source_role_id AND d.state <> 'rejected')`;
+const DECIDED = "EXISTS (SELECT 1 FROM work_review_decisions w WHERE w.submission_id = s.id)";
+/** 已經通過，或核准已記下、正在同步上架：此時報名攔不住公開。 */
+const APPROVED = (provider: string, source: string) => `EXISTS (SELECT 1 FROM cards c JOIN review_submissions s ON s.card_id = c.id WHERE c.provider = ${provider} AND c.source_role_id = ${source}
+  AND (s.status = 'approved' OR (s.status = 'pending' AND ${DECIDED})))`;
+/** 還有機會變成公開的送審：待審的單，或還沒成單的版本（含排隊中的背景封存）。範圍與 beginHostedEdit 作廢的一致。 */
+const LIVE_REVIEW = (e: string) => `(EXISTS (SELECT 1 FROM cards c JOIN review_submissions s ON s.card_id = c.id WHERE c.provider = ${e}.provider AND c.source_role_id = ${e}.source_role_id AND s.status = 'pending')
+  OR EXISTS (SELECT 1 FROM works k JOIN hosting_versions v ON v.work_id = k.id WHERE k.source_provider = ${e}.provider AND k.source_role_id = ${e}.source_role_id
+    AND v.submission_id IS NULL AND v.state IN ('preparing','cancelling','failed')))`;
+
+const conflict = (code: string) => new HttpError(409, code);
+const entryOf = (db: D1Database, eventId: string, provider: ProviderId, roleId: string) =>
+  db.prepare("SELECT member_id, state FROM card_event_entries WHERE event_id = ? AND provider = ? AND source_role_id = ?").bind(eventId, provider, roleId).first<Entry>();
+
+/** 報名、換卡、退出都只在報名期間；時間窗活動（聖誕）不收報名。 */
+function signupOnly(e: CardEvent, now: number): void {
+  const phase = eventPhase(e, now);
+  if (phase === "draft") throw new HttpError(404, "not_found");
+  if (e.entryMode === "signup" && phase === "upcoming") throw conflict("event_signup_not_open");
+  if (phase !== "signup") throw conflict("event_signup_closed");
+}
+
+/** 這張卡正在參加哪一屆；一張卡同一時間最多一屆（card_event_one_active）。 */
+export async function activeEntry(db: D1Database, provider: ProviderId, roleId: string): Promise<{ eventId: string; memberId: string } | null> {
+  const r = await db.prepare("SELECT event_id, member_id FROM card_event_entries WHERE provider = ? AND source_role_id = ? AND state = 'entered'")
+    .bind(provider, roleId).first<{ event_id: string; member_id: string }>();
+  return r && { eventId: r.event_id, memberId: r.member_id };
+}
+
+/**
+ * 作廢這張卡所有還能走到公開的路。必須在報名列離開 entered 之前做完：先放手的話，卡就變回一般作品，
+ * 手上的審核單或上架許可隨時能把作者以為已收回的私人卡公開。失敗就整個拋出，卡仍是報名中。
+ */
+async function retireReviews(env: Env, memberId: string, provider: ProviderId, roleId: string, now: number): Promise<void> {
+  const db = env.DB;
+  await beginHostedEdit(db, memberId, roleId, now, provider, env);
+  // beginHostedEdit 只管作者自己的待審單。被駁回的卡，管理員還能用同一版開改判單再核准：
+  // 開著的改判單作廢，駁回的版本也退役，之後就不能再改判。
+  const flip = await db.prepare(`SELECT s.id FROM cards c JOIN review_submissions s ON s.card_id = c.id
+    WHERE c.provider = ? AND c.source_role_id = ? AND s.status = 'pending' AND s.flip_of IS NOT NULL AND NOT ${DECIDED}`).bind(provider, roleId).first<string>("id");
+  if (flip) await retireFlip(db, flip, now);
+  await db.prepare(`UPDATE hosting_versions SET state = 'superseded' WHERE state = 'rejected'
+    AND work_id = (SELECT id FROM works WHERE source_provider = ? AND source_role_id = ?)`).bind(provider, roleId).run();
+}
+
+export async function enterEvent(env: Env, input: { event: CardEvent; memberId: string; provider: ProviderId; roleId: string; token: string; replaceRoleId?: string; now: number }): Promise<void> {
+  const { event, memberId, provider, replaceRoleId, now } = input, db = env.DB;
+  signupOnly(event, now);
+  const { source, row } = await ownerCardSource(env, input.roleId);
+  // 不是作者本人在這裡就是 403
+  const { workVisibility } = await readOwnerVisibility(env, source, input.token, row, true);
+  const [current, old, taken, card] = await Promise.all([
+    entryOf(db, event.id, provider, source),
+    replaceRoleId === undefined ? null : entryOf(db, event.id, provider, replaceRoleId),
+    activeEntry(db, provider, source),
+    db.prepare(`SELECT ${APPROVED("?2", "?3")} AS approved, EXISTS (SELECT 1 FROM author_card_deletions d WHERE d.member_id = ?1 AND d.source_role_id = ?3 AND d.state <> 'rejected') AS deleted`)
+      .bind(memberId, provider, source).first<{ approved: number; deleted: number }>(),
+  ]);
+  if (card!.deleted) throw new HttpError(404, "card_not_found");
+  const replacing = replaceRoleId !== undefined && replaceRoleId !== source && old?.state === "entered" && old.member_id === memberId ? replaceRoleId : null;
+  if (current?.state === "entered") {
+    if (replacing) await withdrawEntry(env, { ...input, roleId: replacing });
+    return;
+  }
+  if (current?.state === "removed") throw conflict("event_entry_removed");
+  if (workVisibility.everPublic || workVisibility.access === "public" || card!.approved) throw conflict("event_card_public");
+  if (workVisibility.syncState !== "complete") throw new HttpError(503, "visibility_sync_pending");
+  if (workVisibility.access !== "private") throw conflict("event_card_shared");
+  if (replaceRoleId !== undefined && !replacing) throw conflict("event_replace_invalid");
+  if (taken) throw conflict("event_card_taken");
+
+  // 新卡若在最後這一批輸掉競爭，舊卡仍是報名中，但它的審核單此時已經作廢；作者重新送審即可。
+  if (replacing) await retireReviews(env, memberId, provider, replacing, now);
+  let entered: number;
+  try {
+    // 名額、核准、舊卡狀態都在寫入這一句裡再判斷一次；退過的卡沿用自己那一列。舊卡只在新卡真的寫進去時才退出。
+    const results = await db.batch([
+      db.prepare(`INSERT INTO card_event_entries (event_id, provider, source_role_id, member_id, state, group_no, entered_at, updated_at)
+        SELECT ?1, ?2, ?3, ?4, 'entered', NULL, ?5, ?5
+        WHERE (SELECT COUNT(*) FROM card_event_entries e INDEXED BY card_event_by_member WHERE e.member_id = ?4 AND e.event_id = ?1 AND e.state = 'entered' AND e.source_role_id IS NOT ?7 AND ${NOT_DELETED("e")}) < ?6
+          AND NOT ${APPROVED("?2", "?3")}
+          AND (?7 IS NULL OR EXISTS (SELECT 1 FROM card_event_entries o WHERE o.event_id = ?1 AND o.provider = ?2 AND o.source_role_id = ?7 AND o.member_id = ?4 AND o.state = 'entered' AND NOT ${LIVE_REVIEW("o")}))
+        ON CONFLICT(event_id, provider, source_role_id) DO UPDATE SET member_id = excluded.member_id, state = 'entered', group_no = NULL, entered_at = excluded.entered_at, updated_at = excluded.updated_at
+          WHERE card_event_entries.state = 'withdrawn'`).bind(event.id, provider, source, memberId, now, event.perAuthor, replacing),
+      ...(replacing ? [db.prepare("UPDATE card_event_entries SET state = 'withdrawn', updated_at = ? WHERE event_id = ? AND provider = ? AND source_role_id = ? AND changes() > 0").bind(now, event.id, provider, replacing)] : []),
+    ]);
+    entered = results[0]!.meta.changes;
+  } catch (e) {
+    if (/UNIQUE constraint failed/.test(String(e))) throw conflict("event_card_taken");
+    throw e;
+  }
+  if (entered) return;
+  // 檢查之後被搶先：讀現況說明是哪一條
+  const after = await entryOf(db, event.id, provider, source);
+  if (after?.state === "entered") return;
+  if (after?.state === "removed") throw conflict("event_entry_removed");
+  if (await db.prepare(`SELECT ${APPROVED("?", "?")} AS ok`).bind(provider, source).first("ok")) throw conflict("event_card_public");
+  if (replacing) {
+    const kept = await db.prepare(`SELECT ${LIVE_REVIEW("o")} AS live FROM card_event_entries o WHERE o.event_id = ? AND o.provider = ? AND o.source_role_id = ? AND o.state = 'entered'`)
+      .bind(event.id, provider, replacing).first<{ live: number }>();
+    if (!kept) throw conflict("event_replace_invalid");
+    if (kept.live) throw conflict("visibility_operation_conflict");
+  }
+  throw conflict("event_entry_limit");
+}
+
+/** 已經退出的再退一次照樣成功；不是自己的、被站方移出的都當成沒有。 */
+export async function withdrawEntry(env: Env, input: { event: CardEvent; memberId: string; provider: ProviderId; roleId: string; now: number }): Promise<void> {
+  const { event, memberId, provider, roleId, now } = input, db = env.DB;
+  signupOnly(event, now);
+  const entry = await entryOf(db, event.id, provider, roleId);
+  if (!entry || entry.member_id !== memberId || entry.state === "removed") throw new HttpError(404, "not_found");
+  if (entry.state === "withdrawn") return;
+  await retireReviews(env, memberId, provider, roleId, now);
+  // 作廢之後又有新的送審（另一個分頁）：那張單是以報名身分送的，不能跟著卡片變回一般作品，請作者再按一次
+  const done = await db.prepare(`UPDATE card_event_entries SET state = 'withdrawn', updated_at = ? WHERE event_id = ? AND provider = ? AND source_role_id = ? AND state = 'entered'
+    AND NOT ${LIVE_REVIEW("card_event_entries")}`).bind(now, event.id, provider, roleId).run();
+  if (!done.meta.changes && (await entryOf(db, event.id, provider, roleId))?.state === "entered") throw conflict("visibility_operation_conflict");
+}
+
+/** 名稱與封面來自站上的卡片列；還沒送審的卡沒有，回 null，由網頁用作者自己的卡片清單補。 */
+export async function myEntries(db: D1Database, eventId: string, memberId: string, lang = "zh"): Promise<MyEntry[]> {
+  // 指定索引：不指定時會掃整屆的報名列。審核結果看最新一張單。作者看不到還沒通過的改判單；封存還在排隊時沒有單，但對作者來說已經送審。
+  const { results } = await db.prepare(`SELECT e.source_role_id, e.group_no, e.entered_at, c.names, c.background_url,
+      CASE WHEN EXISTS (SELECT 1 FROM hosting_seal_jobs j WHERE j.provider = e.provider AND j.source_role_id = e.source_role_id AND j.state = 'queued') THEN 'pending'
+      ELSE COALESCE((SELECT CASE WHEN s.status = 'superseded' THEN 'none' WHEN s.status = 'rejected' THEN 'rejected' WHEN s.status = 'approved' OR ${DECIDED} THEN 'approved' ELSE 'pending' END
+        FROM review_submissions s WHERE s.card_id = c.id AND (NOT ${FLIP_HIDDEN("s")} OR ${DECIDED}) ORDER BY s.submitted_at DESC, s.rowid DESC LIMIT 1), 'none') END AS review
+    FROM card_event_entries e INDEXED BY card_event_by_member LEFT JOIN cards c ON c.provider = e.provider AND c.source_role_id = e.source_role_id
+    WHERE e.member_id = ? AND e.event_id = ? AND e.state = 'entered' AND ${NOT_DELETED("e")} ORDER BY e.entered_at, e.source_role_id`)
+    .bind(memberId, eventId).all<{ source_role_id: string; group_no: number | null; entered_at: number; names: string | null; background_url: string | null; review: EntryReview }>();
+  return results.map((r) => ({
+    roleId: r.source_role_id, name: r.names ? pickLocale(JSON.parse(r.names), lang) : null, coverUrl: r.background_url, review: r.review, group: r.group_no, enteredAt: r.entered_at,
+  }));
 }
