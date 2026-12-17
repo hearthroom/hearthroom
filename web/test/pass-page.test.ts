@@ -157,7 +157,7 @@ describe("通行證頁", () => {
     await mount();
     const card = (x: string) => el.querySelector(`[data-card="${x}"]`)!;
     expect(card("free").querySelector("[data-gift]")).toBeNull();
-    const colors = (x: string) => [...card(x).querySelectorAll("[data-gift] .community-name > span:first-child")].map((n) => n.className.replace("community-name--anim", "").trim());
+    const colors = (x: string) => [...card(x).querySelectorAll("[data-gift] .community-name > span:first-child")].map((n) => n.className);
     expect(colors("basic")).toEqual(["community-name--name_xmas_frost"]);
     expect(colors("plus")).toEqual(["community-name--name_xmas_frost", "community-name--name_xmas_holly_a"]);
     // 買之前就看得到確切的到期時刻

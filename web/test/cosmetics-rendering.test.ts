@@ -76,13 +76,12 @@ it('shows the sponsor hearth ring as art',async()=>{
  await mount(CommunityAvatar,{name:'Member',appearance:look({frame:'hearth'})});
  expect(host.querySelector('.community-avatar--hearth .community-avatar__frame')?.getAttribute('src')).toBe('/cosmetics/xmas2026/hearth.webp');
 });
-it('styles names, adds the title plate, and only animates flowing names without reduced motion',async()=>{
+it('styles names as still gradients and adds the title plate',async()=>{
  await mount(CommunityName,{name:'星屑',appearance:look({nameStyle:'name_xmas_holly_a',tag:'tag_xmas_pick'})});
- expect(host.querySelector('.community-name--name_xmas_holly_a.community-name--anim')).not.toBeNull();
+ expect(host.querySelector('.community-name--name_xmas_holly_a')).not.toBeNull();
  expect(host.querySelector('.community-tag--unique')?.textContent).toBe('精選作者');
- app!.unmount();host.innerHTML='';reduce=true;
- await mount(CommunityName,{name:'星屑',appearance:look({nameStyle:'name_xmas_holly_a'})});
- expect(host.querySelector('.community-name--name_xmas_holly_a')).not.toBeNull();expect(host.querySelector('.community-name--anim')).toBeNull();
+ const css=readFileSync('src/components/CommunityName.vue','utf8');
+ expect(css).not.toMatch(/animation|background-size/);expect(css).not.toMatch(/(:root\[data-mode="dark"\] ){2}/);
 });
 it('lets snow or stars fall over animated banners only',async()=>{
  await mount(CosmeticBanner,{item:'banner_xmas_goldsatin_a'});
