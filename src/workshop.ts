@@ -1,10 +1,12 @@
 import { effectiveCover } from "./cover-sensitive";
 import { applyWorkshopPublication,applyWorkshopUnpublication,isBaseUnlisted } from "./workshop-publication";
-import { readWorkshopPolicy, upsertWorkshopPolicyProjection } from "./workshop-policy";
+import { ownerOnlyRoleId, readWorkshopPolicy, upsertWorkshopPolicyProjection } from "./workshop-policy";
 import { applyWorkshopOwnerProjection } from './workshop-owner-projection';
 import type { Context } from "hono";
-import { isRating, type Rating } from "../shared/content-rating";
+import { evaluateRating, isRating, type Rating } from "../shared/content-rating";
+import { authorRatingState } from "./author-rating";
 import { isAdult, getCard, type CardRow } from "./cards";
+import { hostGateway } from "./hosting";
 import { siteSessionReader } from "./account-auth";
 import { bearerOf } from "./community-admin";
 import {
@@ -25,6 +27,7 @@ import {
   type PlayerDisplayProjection,
   type WorkshopKind,
   type WorkshopOutboxEvent,
+  type WorkshopStateItem,
 } from "./workshop-gateway";
 
 
@@ -73,6 +76,166 @@ export interface WorkshopRow {
 }
 
 const WORKSHOP_PAGE_SIZE = 20;
+const WORKSHOP_UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isCardBlocked(card: Pick<CardRow, "public_blocked" | "provider_public_blocked">): boolean {
+  return Boolean(card.public_blocked || card.provider_public_blocked);
+}
+
+async function isUnregisteredSourceAdult(
+  db: D1Database,
+  memberId: string,
+  provider: string,
+  sourceRoleId: string,
+): Promise<boolean> {
+  const state = await authorRatingState(db, memberId, provider, sourceRoleId).catch(() => null);
+  if (!state) return false;
+  if (state.ratingFloor === "R" || state.ratingLock) return true;
+  if (!state.answers) return false;
+  try {
+    return evaluateRating(JSON.parse(state.answers)).rating === "R";
+  } catch {
+    return false;
+  }
+}
+
+async function isSourcePublicBlocked(db: D1Database, provider: string, sourceRoleId: string): Promise<boolean> {
+  const row = await db
+    .prepare("SELECT public_blocked FROM moderation_state WHERE provider = ? AND source_role_id = ?")
+    .bind(provider, sourceRoleId)
+    .first<{ public_blocked: number }>();
+  return row?.public_blocked === 1;
+}
+
+async function memberAuthorInfo(db: D1Database, memberId: string): Promise<AuthorInfo> {
+  const row = await db
+    .prepare("SELECT handle, display_name, avatar_url FROM members WHERE id = ?")
+    .bind(memberId)
+    .first<AuthorInfo>();
+  return row ?? { handle: null, display_name: null, avatar_url: null };
+}
+
+async function readOwnerPolicy(
+  env: Env,
+  token: string,
+  roleId: string,
+  provider: ProviderId,
+): Promise<Record<string, unknown> | null> {
+  try {
+    return await workshopUpstream.policyGet(env, token, roleId, provider);
+  } catch (error) {
+    if (error instanceof HttpError && error.status < 500) return null;
+    throw error;
+  }
+}
+
+function ownerStateNumbers(item: WorkshopStateItem) {
+  return {
+    authorPublicNo: item.authorPublicNo ?? item.publication?.authorPublicNo ?? 0,
+    cardOwnerPublicNo: item.cardOwnerPublicNo ?? item.publication?.cardOwnerPublicNo ?? 0,
+    version: item.version ?? item.publication?.version ?? 0,
+  };
+}
+
+function isOwnerPublishedDlc(item: WorkshopStateItem, ownerNumId: number): boolean {
+  const { authorPublicNo, cardOwnerPublicNo, version } = ownerStateNumbers(item);
+  if (item.moderationState !== "approved" || version <= 0) return false;
+  if (!Number.isSafeInteger(ownerNumId) || ownerNumId <= 0) return false;
+  if (authorPublicNo !== ownerNumId || cardOwnerPublicNo !== ownerNumId) return false;
+  if (item.publication && item.publication.kind !== "dlc") return false;
+  return true;
+}
+
+function ownerStateFields(item: WorkshopStateItem) {
+  const sealed = item.publication?.sealed ?? item.sealed;
+  const rating = sealed?.rating ?? null;
+  const publishedAt = toEpochMs(item.publication?.publishedAt) ?? toEpochMs(item.updatedAt, Date.now())!;
+  const kinds = Array.isArray(item.kinds)
+    ? item.kinds
+    : [];
+  const loreCount = item.contents?.loreCount ?? 0;
+  const ruleCount = item.contents?.ruleCount ?? 0;
+  const openingCount = item.contents?.openingCount ?? 0;
+  return {
+    name: sealed?.name ?? "",
+    summary: sealed?.summary ?? "",
+    readme: sealed?.readme ?? "",
+    coverUrl: sealed?.coverUrl ?? "",
+    rating: (isRating(rating) ? rating : null) as Rating | null,
+    defaultAttach: Boolean(item.publication?.sealed?.defaultAttach ?? item.sealed?.defaultAttach),
+    updateNote: item.publication?.sealed?.updateNote ?? item.sealed?.updateNote ?? "",
+    version: item.version ?? item.publication?.version ?? 0,
+    publishedAt,
+    joinCount: item.joinCount ?? 0,
+    residentChars: item.residentChars ?? item.publication?.residentChars ?? 0,
+    kinds,
+    contents: { loreCount, ruleCount, openingCount },
+  };
+}
+
+function formatOwnerUpstreamSummary(
+  item: WorkshopStateItem,
+  cardId: string,
+  cardAdult: boolean,
+  author: AuthorInfo,
+  ownerNumId: number,
+) {
+  const f = ownerStateFields(item);
+  const handle = author.handle ?? null;
+  const authorName = author.display_name || handle || `#${ownerNumId}`;
+  const ownerState = normalizeWireOwnerState(item.ownerState);
+  return {
+    id: item.workshopId,
+    kind: "dlc" as const,
+    loreCount: f.contents.loreCount,
+    cardId,
+    name: f.name,
+    summary: f.summary,
+    coverUrl: f.coverUrl,
+    author: {
+      handle,
+      name: authorName,
+      ...(author.avatar_url ? { avatar: author.avatar_url } : {}),
+    },
+    joinCount: f.joinCount,
+    byCardAuthor: true,
+    version: f.version,
+    updatedAt: f.publishedAt,
+    kinds: f.kinds,
+    rating: f.rating,
+    adult: f.rating === "R" && !cardAdult,
+    ...(ownerState === "visible" && item.moderationState === "approved" && f.defaultAttach
+      ? { defaultAttach: true }
+      : {}),
+    ...(item.viewerJoined !== undefined ? { joined: Boolean(item.viewerJoined) } : {}),
+    ownerState,
+  };
+}
+
+function formatOwnerOnlyListResult(
+  items: ReturnType<typeof formatOwnerUpstreamSummary>[],
+  sort: string | undefined,
+  pageParam: number | undefined,
+) {
+  const sorted = [...items].sort(
+    (a, b) =>
+      (sort === "new" ? 0 : b.joinCount - a.joinCount) ||
+      b.updatedAt - a.updatedAt ||
+      a.id.localeCompare(b.id),
+  );
+  const total = sorted.length;
+  const page = Math.max(1, Math.trunc(pageParam || 1));
+  const start = (page - 1) * WORKSHOP_PAGE_SIZE;
+  return {
+    tabVisible: true,
+    allowNew: true,
+    viewerIsOwner: true,
+    total,
+    page,
+    hasMore: start + WORKSHOP_PAGE_SIZE < total,
+    items: sorted.slice(start, start + WORKSHOP_PAGE_SIZE),
+  };
+}
 
 export function normalizeWireOwnerState(state: string | null | undefined): "visible" | "returned" | "hidden" {
   if (state === "returned") return "returned";
@@ -155,9 +318,21 @@ export async function resolveCardForWork(
   sourceRoleId?: string,
 ): Promise<{ card: CardRow; workId: string } | null> {
   if (sourceRoleId) {
+    // Seek source_role_id and approved_hosted_role_id via their independent indexes so
+    // SQLite never falls back to scanning the full provider catalog on OR.
     const byRole = await db
-      .prepare("SELECT id FROM cards WHERE provider = ? AND (source_role_id = ? OR approved_hosted_role_id = ?)")
-      .bind(provider, sourceRoleId, sourceRoleId)
+      .prepare(
+        `SELECT c.id
+         FROM (
+           SELECT id FROM cards WHERE provider = ?1 AND source_role_id = ?2
+           UNION
+           SELECT id FROM cards WHERE approved_hosted_role_id = ?2
+         ) matches
+         CROSS JOIN cards c ON c.id = matches.id
+         WHERE c.provider = ?1
+         LIMIT 1`,
+      )
+      .bind(provider, sourceRoleId)
       .first<{ id: number }>();
     if (!byRole) return null;
     const card = await getCard(db, String(byRole.id));
@@ -354,16 +529,267 @@ function newPlayerRow(card: CardRow, current: PlayerDisplayProjection): Workshop
   }, current);
 }
 
+async function listOwnerOnlyCardWorkshops(
+  c: Ctx,
+  opts: {
+    card: CardRow | null;
+    cardAdult?: boolean;
+    cardIdStr: string;
+    provider: ProviderId;
+    sourceRoleId: string;
+    ownerNumId: number;
+    member: Member;
+    gate: { allowAdult: boolean; countryRegion: string | null };
+    token: string | null;
+    policyPrechecked?: Record<string, unknown> | null;
+    query: { sort?: string; page?: number; lang?: string };
+  },
+) {
+  const { card, cardIdStr, provider, sourceRoleId, ownerNumId, member, gate, token, query } = opts;
+  const cardAdult = opts.cardAdult ?? (card ? isAdult(card) : false);
+  const closedResult = {
+    tabVisible: false,
+    allowNew: false,
+    viewerIsOwner: true,
+    total: 0,
+    page: 1,
+    hasMore: false,
+    items: [],
+  };
+
+  let upstreamState: Awaited<ReturnType<typeof workshopUpstream.state>> | null = null;
+  if (token) {
+    try {
+      upstreamState = await workshopUpstream.state(c.env, { sourceRoleId }, token, provider);
+    } catch (error) {
+      if (error instanceof HttpError && error.status < 500) {
+        throw new HttpError(404, "not_found");
+      }
+      if (!(error instanceof HttpError && error.message === "hosting_unavailable")) {
+        throw error;
+      }
+    }
+  }
+
+  if (upstreamState) {
+    const allowNew =
+      typeof upstreamState.allowNew === "boolean"
+        ? upstreamState.allowNew
+        : typeof opts.policyPrechecked?.allowNew === "boolean"
+          ? opts.policyPrechecked.allowNew
+          : card
+            ? (await readWorkshopPolicy(c.env.DB, Number(card.id))).enabled
+            : false;
+    if (!allowNew) return closedResult;
+    const author = await memberAuthorInfo(c.env.DB, member.id);
+    const items = (upstreamState.items ?? [])
+      .filter((item) => isOwnerPublishedDlc(item, ownerNumId))
+      .filter((item) => {
+        const rating = ownerStateFields(item).rating;
+        return !(rating === "R" && (gate.countryRegion === "CN" || !gate.allowAdult));
+      })
+      .map((item) => formatOwnerUpstreamSummary(item, cardIdStr, cardAdult, author, ownerNumId));
+    return formatOwnerOnlyListResult(items, query.sort, query.page);
+  }
+
+  // Fallback when hosting key is unconfigured or caller authenticated via site session without bearer.
+  if (card) {
+    const { enabled: allowNew } = await readWorkshopPolicy(c.env.DB, Number(card.id));
+    if (!allowNew) return closedResult;
+    const rows = (
+      await c.env.DB.prepare(
+        `SELECT w.*, m.handle, m.display_name, m.avatar_url
+         FROM workshops w
+         LEFT JOIN members m ON m.id = COALESCE(
+           w.author_member_id,
+           (SELECT owner_member_id FROM member_connections mc WHERE mc.provider = w.provider AND mc.external_id = CAST(w.author_num_id AS TEXT)),
+           (SELECT member_id FROM member_identities mi WHERE mi.provider = w.provider AND mi.external_id = CAST(w.author_num_id AS TEXT))
+         )
+         WHERE w.card_id = ? AND w.moderation_state = 'approved' AND w.version_no > 0`,
+      )
+        .bind(Number(card.id))
+        .all<WorkshopRow & AuthorInfo>()
+    ).results;
+    const ownRows = rows.filter(
+      (r) =>
+        !isPlayerWorkshop(r, card) &&
+        !(r.rating === "R" && (gate.countryRegion === "CN" || !gate.allowAdult)),
+    );
+    const firstPublished = (row: WorkshopListingRow) => row.first_published_at ?? row.published_at ?? row.created_at;
+    ownRows.sort(
+      (a, b) =>
+        (query.sort === "new" ? 0 : b.install_count - a.install_count) ||
+        firstPublished(b) - firstPublished(a) ||
+        a.id.localeCompare(b.id),
+    );
+    const total = ownRows.length;
+    const page = Math.max(1, Math.trunc(query.page || 1));
+    const start = (page - 1) * WORKSHOP_PAGE_SIZE;
+    return {
+      tabVisible: true,
+      allowNew: true,
+      viewerIsOwner: true,
+      total,
+      page,
+      hasMore: start + WORKSHOP_PAGE_SIZE < total,
+      items: ownRows.slice(start, start + WORKSHOP_PAGE_SIZE).map((r) =>
+        formatExtensionSummary(r, card, { includeOwnerState: true }),
+      ),
+    };
+  }
+
+  if (opts.policyPrechecked?.allowNew !== true) return closedResult;
+  const author = await memberAuthorInfo(c.env.DB, member.id);
+  const rawItems = Array.isArray(opts.policyPrechecked.items)
+    ? (opts.policyPrechecked.items as Array<Record<string, unknown>>)
+    : [];
+  const items = rawItems
+    .filter((item) => item.kind === "dlc" && Number(item.version ?? 0) > 0)
+    .filter((item) => !(item.rating === "R" && (gate.countryRegion === "CN" || !gate.allowAdult)))
+    .map((item) => {
+      const rating = typeof item.rating === "string" && isRating(item.rating) ? (item.rating as Rating) : null;
+      const handle = author.handle ?? null;
+      const authorName = author.display_name || handle || `#${ownerNumId}`;
+      return {
+        id: String(item.id ?? item.workshopId ?? ""),
+        kind: "dlc" as const,
+        loreCount: Number(item.loreCount ?? 0),
+        cardId: cardIdStr,
+        name: String(item.name ?? ""),
+        summary: String(item.summary ?? ""),
+        coverUrl: String(item.coverUrl ?? ""),
+        author: {
+          handle,
+          name: authorName,
+          ...(author.avatar_url ? { avatar: author.avatar_url } : {}),
+        },
+        joinCount: Number(item.joinCount ?? 0),
+        byCardAuthor: true,
+        version: Number(item.version ?? 0),
+        updatedAt: toEpochMs(item.updatedAt, Date.now())!,
+        kinds: Array.isArray(item.kinds) ? (item.kinds as WorkshopKind[]) : [],
+        rating,
+        adult: rating === "R" && !cardAdult,
+        ownerState: normalizeWireOwnerState(typeof item.ownerState === "string" ? item.ownerState : "visible"),
+      };
+    });
+  return formatOwnerOnlyListResult(items, query.sort, query.page);
+}
+
 export async function listCardWorkshops(
   c: Ctx,
   cardIdParam: string,
   query: { sort?: string; page?: number; lang?: string },
 ) {
   const card = await getCard(c.env.DB, cardIdParam);
-  if (!card || card.status !== "approved" || card.public_blocked) {
+  if (card && isCardBlocked(card)) {
     throw new HttpError(404, "not_found");
   }
   const member = await optionalViewer(c);
+  if (!card) {
+    const token = bearerOf(c);
+    if (!member || !token) throw new HttpError(404, "not_found");
+    const roleId = await ownerOnlyRoleId(c.env, cardIdParam, member.provider);
+    if (!roleId) throw new HttpError(404, "not_found");
+    if (await isSourcePublicBlocked(c.env.DB, member.provider, roleId)) {
+      throw new HttpError(404, "not_found");
+    }
+    const policy = await readOwnerPolicy(c.env, token, roleId, member.provider);
+    if (!policy) throw new HttpError(404, "not_found");
+    // Re-check against Provider's canonical sourceRoleId/workId so an alias UUID (e.g. a
+    // superseded hosted revision) cannot bypass D1 public_blocked, status, or adult gates.
+    const canonicalRoleId =
+      typeof policy.sourceRoleId === "string" && policy.sourceRoleId ? policy.sourceRoleId : roleId;
+    const policyWorkId = typeof policy.workId === "string" && policy.workId ? policy.workId : undefined;
+    const canonical = await resolveCardForWork(c.env.DB, member.provider, policyWorkId, canonicalRoleId);
+    if (canonical) {
+      const resolvedCard = canonical.card;
+      if (
+        isCardBlocked(resolvedCard) ||
+        (resolvedCard.status !== "approved" && !ownerOnlyWorkshopBaseStatus(resolvedCard.status)) ||
+        !(await memberOwnsExternal(c.env.DB, member, resolvedCard.provider, resolvedCard.author_num_id))
+      ) {
+        throw new HttpError(404, "not_found");
+      }
+      const gate = await viewerContentGate(c, member);
+      if (isAdult(resolvedCard) && (gate.countryRegion === "CN" || !gate.allowAdult)) {
+        throw new HttpError(
+          gate.countryRegion === "CN" ? 404 : 403,
+          gate.countryRegion === "CN" ? "not_found" : "adult_content",
+        );
+      }
+      if (policy.allowNew !== true) {
+        return { tabVisible: false, allowNew: false, viewerIsOwner: true, total: 0, page: 1, hasMore: false, items: [] };
+      }
+      return listOwnerOnlyCardWorkshops(c, {
+        card: resolvedCard,
+        cardIdStr: String(resolvedCard.id),
+        provider: resolvedCard.provider as ProviderId,
+        sourceRoleId: resolvedCard.source_role_id,
+        ownerNumId: resolvedCard.author_num_id,
+        member,
+        gate,
+        token,
+        policyPrechecked: policy,
+        query,
+      });
+    }
+    if (canonicalRoleId !== roleId && (await isSourcePublicBlocked(c.env.DB, member.provider, canonicalRoleId))) {
+      throw new HttpError(404, "not_found");
+    }
+    const [gate, draftAdult] = await Promise.all([
+      viewerContentGate(c, member),
+      isUnregisteredSourceAdult(c.env.DB, member.id, member.provider, canonicalRoleId),
+    ]);
+    if (draftAdult && (gate.countryRegion === "CN" || !gate.allowAdult)) {
+      throw new HttpError(
+        gate.countryRegion === "CN" ? 404 : 403,
+        gate.countryRegion === "CN" ? "not_found" : "adult_content",
+      );
+    }
+    if (policy.allowNew !== true) {
+      return { tabVisible: false, allowNew: false, viewerIsOwner: true, total: 0, page: 1, hasMore: false, items: [] };
+    }
+    return listOwnerOnlyCardWorkshops(c, {
+      card: null,
+      cardAdult: draftAdult,
+      cardIdStr: cardIdParam,
+      provider: member.provider,
+      sourceRoleId: canonicalRoleId,
+      ownerNumId: member.externalId,
+      member,
+      gate,
+      token,
+      policyPrechecked: policy,
+      query,
+    });
+  }
+
+  if (card.status !== "approved") {
+    if (!ownerOnlyWorkshopBaseStatus(card.status)) {
+      throw new HttpError(404, "not_found");
+    }
+    const viewerIsOwner = await memberOwnsExternal(c.env.DB, member, card.provider, card.author_num_id);
+    if (!viewerIsOwner || !member) {
+      throw new HttpError(404, "not_found");
+    }
+    const gate = await viewerContentGate(c, member);
+    if (isAdult(card) && (gate.countryRegion === "CN" || !gate.allowAdult)) {
+      throw new HttpError(gate.countryRegion === "CN" ? 404 : 403, gate.countryRegion === "CN" ? "not_found" : "adult_content");
+    }
+    return listOwnerOnlyCardWorkshops(c, {
+      card,
+      cardIdStr: String(card.id),
+      provider: card.provider as ProviderId,
+      sourceRoleId: card.source_role_id,
+      ownerNumId: card.author_num_id,
+      member,
+      gate,
+      token: bearerOf(c),
+      query,
+    });
+  }
+
   const gate = await viewerContentGate(c, member);
   if (isAdult(card) && (gate.countryRegion === "CN" || !gate.allowAdult)) {
     throw new HttpError(gate.countryRegion === "CN" ? 404 : 403, gate.countryRegion === "CN" ? "not_found" : "adult_content");
@@ -469,31 +895,249 @@ export async function batchGetWorkshops(c: Ctx, ids: string[]) {
   );
   const displayed = new Map(displayedByProvider.flatMap((items) => [...items]));
 
-  const out = [];
+  const resolvedById = new Map<string, ReturnType<typeof formatExtensionSummary>>();
+  const ownerD1Fallback = new Map<string, { row: WorkshopRow & AuthorInfo; card: CardRow }>();
   for (const id of cleanIds) {
     const cached = rows.find((x) => x.id === id);
     if (!cached) continue;
     const r = refreshPlayerRow(cached, displayed.get(id));
     if (r.rating === "R" && (gate.countryRegion === "CN" || !gate.allowAdult)) continue;
     const card = await getCard(c.env.DB, String(r.card_id));
-    if (!card || card.status !== "approved" || card.public_blocked) continue;
+    if (!card || isCardBlocked(card)) continue;
+    if (card.status !== "approved") {
+      if (
+        ownerOnlyWorkshopBaseStatus(card.status) &&
+        !isPlayerWorkshop(r, card) &&
+        !(isAdult(card) && (gate.countryRegion === "CN" || !gate.allowAdult)) &&
+        (await memberOwnsExternal(c.env.DB, member, card.provider, card.author_num_id))
+      ) {
+        ownerD1Fallback.set(id, { row: cached, card });
+      }
+      continue;
+    }
     if(!(await readWorkshopPolicy(c.env.DB,Number(card.id))).enabled)continue;
     if (isAdult(card) && (gate.countryRegion === "CN" || !gate.allowAdult)) continue;
     const viewerIsOwner = await memberOwnsExternal(c.env.DB, member, card.provider, card.author_num_id);
     if (isPlayerWorkshop(r, card)) {
       if (!displayed.has(r.id)) continue;
     } else if (r.owner_state !== "visible" && !viewerIsOwner && !accessMap.get(r.id)?.accessible) continue;
-    out.push(
+    resolvedById.set(
+      id,
       formatExtensionSummary(r, card, {
         includeOwnerState: viewerIsOwner,
         joined: accessMap.has(r.id) ? accessMap.get(r.id)!.joined : undefined,
       }),
     );
   }
+
+  // Owner-only private/draft card DLCs are not projected into D1 workshops; resolve them directly from Provider for the card owner only.
+  const missingUuidIds = cleanIds.filter((id) => !resolvedById.has(id) && WORKSHOP_UUID_RE.test(id));
+  let upstreamChecked = false;
+  if (member && token && missingUuidIds.length > 0) {
+    let upstreamRes: Awaited<ReturnType<typeof workshopUpstream.state>> | null = null;
+    try {
+      upstreamRes = await workshopUpstream.state(c.env, { workshopIds: missingUuidIds }, token, member.provider);
+      upstreamChecked = true;
+    } catch (error) {
+      upstreamRes = null;
+      if (!(error instanceof HttpError && error.message === "hosting_unavailable")) {
+        upstreamChecked = true;
+      }
+    }
+    if (upstreamRes?.items?.length) {
+      const author = await memberAuthorInfo(c.env.DB, member.id);
+      const policyAllowedByRole = new Map<string, boolean>();
+      for (const item of upstreamRes.items) {
+        if (!item?.workshopId || resolvedById.has(item.workshopId)) continue;
+        const { authorPublicNo, cardOwnerPublicNo } = ownerStateNumbers(item);
+        if (authorPublicNo <= 0 || authorPublicNo !== cardOwnerPublicNo) continue;
+        if (!isOwnerPublishedDlc(item, cardOwnerPublicNo)) continue;
+        if (!(await memberOwnsExternal(c.env.DB, member, member.provider, cardOwnerPublicNo))) continue;
+        const sourceRoleId = item.sourceRoleId || item.publication?.sourceRoleId || "";
+        if (!sourceRoleId) continue;
+        const resolved = await resolveCardForWork(c.env.DB, member.provider, item.workId || item.publication?.workId, sourceRoleId);
+        const card = resolved?.card ?? null;
+        let cardAdult = false;
+        if (card) {
+          if (isCardBlocked(card) || card.author_num_id !== cardOwnerPublicNo) continue;
+          if (card.status !== "approved" && !ownerOnlyWorkshopBaseStatus(card.status)) continue;
+          cardAdult = isAdult(card);
+        } else {
+          if (await isSourcePublicBlocked(c.env.DB, member.provider, sourceRoleId)) continue;
+          cardAdult = await isUnregisteredSourceAdult(c.env.DB, member.id, member.provider, sourceRoleId);
+        }
+        if (cardAdult && (gate.countryRegion === "CN" || !gate.allowAdult)) continue;
+        const f = ownerStateFields(item);
+        if (f.rating === "R" && (gate.countryRegion === "CN" || !gate.allowAdult)) continue;
+        let allowed = policyAllowedByRole.get(sourceRoleId);
+        if (allowed === undefined) {
+          const policy = await readOwnerPolicy(c.env, token, sourceRoleId, member.provider).catch(() => null);
+          allowed = policy?.allowNew === true;
+          policyAllowedByRole.set(sourceRoleId, allowed);
+        }
+        if (!allowed) continue;
+        const cardIdStr = card
+          ? String(card.id)
+          : String(
+              (
+                await c.env.DB.prepare("SELECT num FROM card_numbers WHERE provider = ? AND source_role_id = ?")
+                  .bind(member.provider, sourceRoleId)
+                  .first<{ num: number }>()
+              )?.num ?? sourceRoleId,
+            );
+        resolvedById.set(
+          item.workshopId,
+          formatOwnerUpstreamSummary(item, cardIdStr, cardAdult, author, cardOwnerPublicNo),
+        );
+      }
+    }
+  }
+
+  for (const [id, { row, card }] of ownerD1Fallback) {
+    if (resolvedById.has(id) || upstreamChecked) continue;
+    if (!(await readWorkshopPolicy(c.env.DB, Number(card.id))).enabled) continue;
+    resolvedById.set(id, formatExtensionSummary(row, card, { includeOwnerState: true }));
+  }
+
+  const out = cleanIds
+    .map((id) => resolvedById.get(id))
+    .filter((item): item is NonNullable<typeof item> => item !== undefined);
   return { items: out };
 }
 
-export async function getWorkshopDetail(c: Ctx, workshopId: string, lang: string) {
+async function readOwnerUpstreamWorkshopDetail(
+  c: Ctx,
+  workshopId: string,
+  lang: string,
+  member: Member,
+  token: string,
+  opts: { allowFallbackOnHostingUnavailable: boolean },
+) {
+  let state: Awaited<ReturnType<typeof workshopUpstream.state>>;
+  try {
+    state = await workshopUpstream.state(c.env, { workshopIds: [workshopId] }, token, member.provider);
+  } catch (error) {
+    if (opts.allowFallbackOnHostingUnavailable && error instanceof HttpError && error.message === "hosting_unavailable") {
+      return null;
+    }
+    if (error instanceof HttpError && (error.status < 500 || error.message === "hosting_unavailable")) {
+      throw new HttpError(404, "not_found");
+    }
+    throw error;
+  }
+  const item = state.items?.find((x) => x.workshopId === workshopId);
+  if (!item) throw new HttpError(404, "not_found");
+  const { authorPublicNo, cardOwnerPublicNo, version } = ownerStateNumbers(item);
+  if (
+    authorPublicNo <= 0 ||
+    authorPublicNo !== cardOwnerPublicNo ||
+    (item.publication && item.publication.kind !== "dlc") ||
+    !(await memberOwnsExternal(c.env.DB, member, member.provider, cardOwnerPublicNo))
+  ) {
+    throw new HttpError(404, "not_found");
+  }
+  if (version <= 0 || !["approved", "revoked", "deleted"].includes(item.moderationState)) {
+    throw new HttpError(404, "not_found");
+  }
+  const sourceRoleId = item.sourceRoleId || item.publication?.sourceRoleId || "";
+  if (!sourceRoleId) throw new HttpError(404, "not_found");
+  const resolved = await resolveCardForWork(c.env.DB, member.provider, item.workId || item.publication?.workId, sourceRoleId);
+  const baseCard = resolved?.card ?? null;
+  let cardAdult = false;
+  if (baseCard) {
+    if (
+      isCardBlocked(baseCard) ||
+      baseCard.author_num_id !== cardOwnerPublicNo ||
+      (baseCard.status !== "approved" && !ownerOnlyWorkshopBaseStatus(baseCard.status))
+    ) {
+      throw new HttpError(404, "not_found");
+    }
+    cardAdult = isAdult(baseCard);
+  } else {
+    if (await isSourcePublicBlocked(c.env.DB, member.provider, sourceRoleId)) {
+      throw new HttpError(404, "not_found");
+    }
+    cardAdult = await isUnregisteredSourceAdult(c.env.DB, member.id, member.provider, sourceRoleId);
+  }
+  const policy = await readOwnerPolicy(c.env, token, sourceRoleId, member.provider);
+  if (!policy || policy.allowNew !== true) {
+    throw new HttpError(404, "not_found");
+  }
+  const f = ownerStateFields(item);
+  const gate = await viewerContentGate(c, member);
+  if ((cardAdult || f.rating === "R") && gate.countryRegion === "CN") {
+    throw new HttpError(404, "not_found");
+  }
+  if ((cardAdult || f.rating === "R") && !gate.allowAdult) {
+    throw new HttpError(403, "adult_content");
+  }
+  const author = await memberAuthorInfo(c.env.DB, member.id);
+  let cardBlock: {
+    id: string;
+    num: number;
+    name: string;
+    avatarUrl: string;
+    coverSensitive: boolean;
+    roleId: string;
+    provider: string;
+  };
+  if (baseCard) {
+    cardBlock = {
+      id: String(baseCard.id),
+      num: Number(baseCard.id),
+      name: pickLocale(JSON.parse(baseCard.names || "{}") as Localized, lang),
+      avatarUrl: cardAvatarOf(baseCard),
+      coverSensitive: effectiveCover(baseCard, cardAvatarOf(baseCard)),
+      roleId: baseCard.status === "approved" ? cardPlayRoleId(baseCard) : baseCard.source_role_id,
+      provider: baseCard.provider,
+    };
+  } else {
+    const numRow = await c.env.DB.prepare("SELECT num FROM card_numbers WHERE provider = ? AND source_role_id = ?")
+      .bind(member.provider, sourceRoleId)
+      .first<{ num: number }>();
+    const rolePreview = await hostGateway.read(c.env, token, sourceRoleId, member.provider).catch(() => null);
+    const num = numRow?.num ?? 0;
+    cardBlock = {
+      id: num ? String(num) : sourceRoleId,
+      num,
+      name: (rolePreview ? pickLocale(rolePreview.names, lang) : "") || "",
+      avatarUrl: rolePreview ? rolePreview.backgroundUrl || rolePreview.avatarUrl || "" : "",
+      coverSensitive: false,
+      roleId: sourceRoleId,
+      provider: member.provider,
+    };
+  }
+
+  const summary = formatOwnerUpstreamSummary(item, cardBlock.id, cardAdult, author, cardOwnerPublicNo);
+  if (item.moderationState === "revoked" || item.moderationState === "deleted") {
+    return {
+      detail: {
+        ...summary,
+        readme: "",
+        commentCount: 0,
+        card: cardBlock,
+        contents: f.contents,
+        residentChars: f.residentChars,
+        availability: "removed" as const,
+      },
+      updateNote: f.updateNote,
+    };
+  }
+  return {
+    detail: {
+      ...summary,
+      readme: f.readme,
+      commentCount: 0,
+      card: cardBlock,
+      contents: f.contents,
+      residentChars: f.residentChars,
+      availability: "open" as const,
+    },
+    updateNote: f.updateNote,
+  };
+}
+
+async function getWorkshopDetailInternal(c: Ctx, workshopId: string, lang: string) {
   const cached = await c.env.DB.prepare(
     `SELECT w.*, m.handle, m.display_name, m.avatar_url
      FROM workshops w
@@ -509,19 +1153,60 @@ export async function getWorkshopDetail(c: Ctx, workshopId: string, lang: string
   const inferred = cached ? undefined : (await displayedPlayerWorkshops(c.env, DEFAULT_PROVIDER, [workshopId])).get(workshopId);
   const card = cached ? await getCard(c.env.DB, String(cached.card_id)) :
     inferred ? (await resolveCardForWork(c.env.DB, DEFAULT_PROVIDER, inferred.workId, inferred.sourceRoleId))?.card : null;
-  if (!card || card.status !== "approved" || card.public_blocked) {
+
+  if (!cached && !inferred) {
+    const member = await optionalViewer(c);
+    const token = bearerOf(c);
+    if (!member || !token || !WORKSHOP_UUID_RE.test(workshopId)) {
+      throw new HttpError(404, "not_found");
+    }
+    return (await readOwnerUpstreamWorkshopDetail(c, workshopId, lang, member, token, {
+      allowFallbackOnHostingUnavailable: false,
+    }))!;
+  }
+
+  if (!card || isCardBlocked(card)) {
     throw new HttpError(404, "not_found");
   }
 
-  if(!(await readWorkshopPolicy(c.env.DB,Number(card.id))).enabled)throw new HttpError(404,"not_found");
+  const ownerOnlyBase = card.status !== "approved";
+  if (ownerOnlyBase && !ownerOnlyWorkshopBaseStatus(card.status)) {
+    throw new HttpError(404, "not_found");
+  }
+
+  const member = await optionalViewer(c);
+  const viewerIsOwner = await memberOwnsExternal(c.env.DB, member, card.provider, card.author_num_id);
   const playerWorkshop = !cached || isPlayerWorkshop(cached, card);
+  if (ownerOnlyBase && (!viewerIsOwner || playerWorkshop)) {
+    throw new HttpError(404, "not_found");
+  }
+
+  if (ownerOnlyBase) {
+    const token = bearerOf(c);
+    // Prefer live Provider state for owner-only cards so unpublish->republish tombstones and
+    // updated ratings/content do not serve stale D1 rows.
+    if (member && token && WORKSHOP_UUID_RE.test(workshopId)) {
+      const live = await readOwnerUpstreamWorkshopDetail(c, workshopId, lang, member, token, {
+        allowFallbackOnHostingUnavailable: true,
+      });
+      if (live) return live;
+    }
+    if (token) {
+      const policy = await readOwnerPolicy(c.env, token, card.source_role_id, card.provider as ProviderId);
+      if (!policy || policy.allowNew !== true) throw new HttpError(404, "not_found");
+    } else if (!(await readWorkshopPolicy(c.env.DB, Number(card.id))).enabled) {
+      throw new HttpError(404, "not_found");
+    }
+  } else {
+    if(!(await readWorkshopPolicy(c.env.DB,Number(card.id))).enabled)throw new HttpError(404,"not_found");
+  }
+
   const projected = !cached ? inferred : playerWorkshop
     ? (await displayedPlayerWorkshops(c.env, card.provider as ProviderId, [cached.id])).get(cached.id) : undefined;
   if (playerWorkshop && projected === undefined) {
     throw new HttpError(404, "not_found");
   }
   const row = cached ? refreshPlayerRow(cached, projected) : newPlayerRow(card, inferred!);
-  const member = await optionalViewer(c);
   const gate = await viewerContentGate(c, member);
   if ((isAdult(card) || row.rating === "R") && gate.countryRegion === "CN") {
     throw new HttpError(404, "not_found");
@@ -529,26 +1214,30 @@ export async function getWorkshopDetail(c: Ctx, workshopId: string, lang: string
   if ((isAdult(card) || row.rating === "R") && !gate.allowAdult) {
     throw new HttpError(403, "adult_content");
   }
-  const viewerIsOwner = await memberOwnsExternal(c.env.DB, member, card.provider, card.author_num_id);
+
+  const roleIdForCard = ownerOnlyBase ? card.source_role_id : cardPlayRoleId(card);
 
   if (row.moderation_state === "revoked" || row.moderation_state === "deleted") {
     if (row.version_no <= 0) throw new HttpError(404, "not_found");
     return {
-      ...formatExtensionSummary(row, card, { includeOwnerState: viewerIsOwner }),
-      readme: "",
-      commentCount: 0,
-      card: {
-        id: String(card.id),
-        num: Number(card.id),
-        name: pickLocale(JSON.parse(card.names || "{}") as Localized, lang),
-        avatarUrl: cardAvatarOf(card),
-      coverSensitive: effectiveCover(card,cardAvatarOf(card)),
-        roleId: cardPlayRoleId(card),
-        provider: card.provider,
+      detail: {
+        ...formatExtensionSummary(row, card, { includeOwnerState: viewerIsOwner }),
+        readme: "",
+        commentCount: 0,
+        card: {
+          id: String(card.id),
+          num: Number(card.id),
+          name: pickLocale(JSON.parse(card.names || "{}") as Localized, lang),
+          avatarUrl: cardAvatarOf(card),
+        coverSensitive: effectiveCover(card,cardAvatarOf(card)),
+          roleId: roleIdForCard,
+          provider: card.provider,
+        },
+        contents: { loreCount: row.lore_count, ruleCount: row.rule_count, openingCount: row.opening_count },
+        residentChars: row.resident_chars,
+        availability: "removed" as const,
       },
-      contents: { loreCount: row.lore_count, ruleCount: row.rule_count, openingCount: row.opening_count },
-      residentChars: row.resident_chars,
-      availability: "removed" as const,
+      updateNote: "",
     };
   }
 
@@ -565,34 +1254,43 @@ export async function getWorkshopDetail(c: Ctx, workshopId: string, lang: string
     if (viewerAccess) joined = viewerAccess.joined;
   }
 
-  const commentRow = await c.env.DB.prepare(
-    "SELECT COUNT(*) AS n FROM comments WHERE workshop_id = ? AND root_id IS NULL AND status = 'visible' AND deleted_at IS NULL",
-  )
-    .bind(row.id)
-    .first<{ n: number }>();
+  const commentRow = ownerOnlyBase
+    ? null
+    : await c.env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM comments WHERE workshop_id = ? AND root_id IS NULL AND status = 'visible' AND deleted_at IS NULL",
+      )
+        .bind(row.id)
+        .first<{ n: number }>();
 
   return {
-    ...formatExtensionSummary(row, card, { includeOwnerState: viewerIsOwner, joined }),
-    readme: row.readme,
-    commentCount: commentRow?.n ?? 0,
-    card: {
-      id: String(card.id),
-      num: Number(card.id),
-      name: pickLocale(JSON.parse(card.names || "{}") as Localized, lang),
-      avatarUrl: cardAvatarOf(card),
-      coverSensitive: effectiveCover(card,cardAvatarOf(card)),
-      roleId: cardPlayRoleId(card),
-      provider: card.provider,
+    detail: {
+      ...formatExtensionSummary(row, card, { includeOwnerState: viewerIsOwner, joined }),
+      readme: row.readme,
+      commentCount: commentRow?.n ?? 0,
+      card: {
+        id: String(card.id),
+        num: Number(card.id),
+        name: pickLocale(JSON.parse(card.names || "{}") as Localized, lang),
+        avatarUrl: cardAvatarOf(card),
+        coverSensitive: effectiveCover(card,cardAvatarOf(card)),
+        roleId: roleIdForCard,
+        provider: card.provider,
+      },
+      contents: { loreCount: row.lore_count, ruleCount: row.rule_count, openingCount: row.opening_count },
+      residentChars: row.resident_chars,
+      availability,
     },
-    contents: { loreCount: row.lore_count, ruleCount: row.rule_count, openingCount: row.opening_count },
-    residentChars: row.resident_chars,
-    availability,
+    updateNote: "",
   };
+}
+
+export async function getWorkshopDetail(c: Ctx, workshopId: string, lang: string) {
+  return (await getWorkshopDetailInternal(c, workshopId, lang)).detail;
 }
 
 export async function listWorkshopVersions(c: Ctx, workshopId: string, pageParam = 1) {
   // Reuse detail reachability & adult gate so hidden/revoked/adult rules match detail 1:1.
-  const detail = await getWorkshopDetail(c, workshopId, "zh-Hant");
+  const { detail, updateNote } = await getWorkshopDetailInternal(c, workshopId, "zh-Hant");
   if (detail.availability === "removed") throw new HttpError(404, "not_found");
   const page = Math.max(1, Math.trunc(pageParam));
   const limit = 20;
@@ -608,13 +1306,21 @@ export async function listWorkshopVersions(c: Ctx, workshopId: string, pageParam
       .bind(workshopId, limit + 1, offset)
       .all<{ version_no: number; published_at: number; update_note: string }>()
   ).results;
-  const hasMore = rows.length > limit;
+  const items = rows.map((r) => ({
+    version: r.version_no,
+    publishedAt: r.published_at,
+    note: r.update_note,
+  }));
+  if (page === 1 && detail.version > 0 && !items.some((entry) => entry.version === detail.version)) {
+    items.unshift({
+      version: detail.version,
+      publishedAt: detail.updatedAt,
+      note: updateNote,
+    });
+  }
+  const hasMore = items.length > limit;
   return {
-    items: rows.slice(0, limit).map((r) => ({
-      version: r.version_no,
-      publishedAt: r.published_at,
-      note: r.update_note,
-    })),
+    items: items.slice(0, limit),
     hasMore,
   };
 }
@@ -732,8 +1438,10 @@ export async function listMyWorkshopCards(c: Ctx, q: string, lang: string) {
   const gate = await viewerContentGate(c, member);
   const trimmed = q.trim();
   const like = trimmed ? `%${trimmed}%` : null;
-  const rows = (
-    await c.env.DB.prepare(
+  type WorkshopCardChoiceRow = CardRow & { allow_new: number; owner_member_id: string | null };
+  const allowAdultSql = gate.countryRegion !== "CN" && gate.allowAdult ? 1 : 0;
+  const [ownPrivateResult, publicResult] = await Promise.all([
+    c.env.DB.prepare(
       `SELECT c.*,
               COALESCE(
                 (SELECT IIF(p.consent_version=2,p.allow_new,0) FROM workshop_policies p WHERE p.card_id = c.id ORDER BY p.updated_at DESC LIMIT 1),
@@ -744,28 +1452,62 @@ export async function listMyWorkshopCards(c: Ctx, q: string, lang: string) {
                 (SELECT mi.member_id FROM member_identities mi WHERE mi.provider = c.provider AND mi.external_id = CAST(c.author_num_id AS TEXT))
               ) AS owner_member_id
        FROM cards c
-       WHERE c.status = 'approved' AND c.public_blocked = 0
+       WHERE c.author_num_id = ?1 AND c.provider = ?2
+         AND c.status IN ('unlisted', 'private', 'unshared', 'pending', 'draft')
+         AND c.public_blocked = 0 AND c.provider_public_blocked = 0
+         AND (?5 = 1 OR c.rating IS NOT 'R')
+         AND (?3 IS NULL OR c.names LIKE ?3 OR CAST(c.id AS TEXT) = ?4)
+       ORDER BY c.registered_at DESC
+       LIMIT 30`,
+    )
+      .bind(member.externalId, member.provider, like, trimmed, allowAdultSql)
+      .all<WorkshopCardChoiceRow>(),
+    c.env.DB.prepare(
+      `SELECT c.*,
+              COALESCE(
+                (SELECT IIF(p.consent_version=2,p.allow_new,0) FROM workshop_policies p WHERE p.card_id = c.id ORDER BY p.updated_at DESC LIMIT 1),
+                0
+              ) AS allow_new,
+              COALESCE(
+                (SELECT mc.owner_member_id FROM member_connections mc WHERE mc.provider = c.provider AND mc.external_id = CAST(c.author_num_id AS TEXT)),
+                (SELECT mi.member_id FROM member_identities mi WHERE mi.provider = c.provider AND mi.external_id = CAST(c.author_num_id AS TEXT))
+              ) AS owner_member_id
+       FROM cards c
+       WHERE c.status = 'approved' AND c.public_blocked = 0 AND c.provider_public_blocked = 0
          AND (?1 IS NULL OR c.names LIKE ?1 OR CAST(c.id AS TEXT) = ?2)
        ORDER BY c.heat DESC, c.hot_score DESC
        LIMIT 30`,
     )
       .bind(like, trimmed)
-      .all<CardRow & { allow_new: number; owner_member_id: string | null }>()
-  ).results;
+      .all<WorkshopCardChoiceRow>(),
+  ]);
 
-  const filtered = rows.filter((r) => !(isAdult(r) && (gate.countryRegion === "CN" || !gate.allowAdult)));
+  const isOwnedByViewer = (r: WorkshopCardChoiceRow) =>
+    r.owner_member_id
+      ? r.owner_member_id === member.id
+      : member.provider === r.provider && member.externalId === r.author_num_id;
+  const ownPrivateRows = ownPrivateResult.results.filter(isOwnedByViewer);
+  const seen = new Set<string>();
+  const combined: WorkshopCardChoiceRow[] = [];
+  for (const r of [...ownPrivateRows, ...publicResult.results]) {
+    const key = String(r.id);
+    if (seen.has(key)) continue;
+    if (isAdult(r) && (gate.countryRegion === "CN" || !gate.allowAdult)) continue;
+    seen.add(key);
+    combined.push(r);
+    if (combined.length >= 30) break;
+  }
+
   return {
-    items: filtered.map((r) => ({
+    items: combined.map((r) => ({
       cardId: String(r.id),
       num: Number(r.id),
       name: pickLocale(JSON.parse(r.names || "{}") as Localized, lang),
       avatarUrl: cardAvatarOf(r),
       author: { name: r.community_name || r.author_name },
-      roleId: cardPlayRoleId(r),
+      roleId: r.status === "approved" ? cardPlayRoleId(r) : r.source_role_id,
       allowNew: r.allow_new === 1,
-      viewerIsOwner: r.owner_member_id
-        ? r.owner_member_id === member.id
-        : member.provider === r.provider && member.externalId === r.author_num_id,
+      viewerIsOwner: isOwnedByViewer(r),
     })),
   };
 }

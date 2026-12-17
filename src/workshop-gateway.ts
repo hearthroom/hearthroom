@@ -102,12 +102,33 @@ export interface WorkshopStaffReleaseView {
 
 export interface WorkshopStateItem {
   workshopId: string;
+  workId?: string;
+  sourceRoleId?: string;
   /** Provider's full publication receipt while the item is published and not revoked; absent or null otherwise. */
   publication?: WorkshopPublicationReceipt | null;
+  authorPublicNo?: number;
+  cardOwnerPublicNo?: number;
+  version?: number;
   moderationState: string;
   ownerState: string;
+  ownerReason?: string | null;
+  ownerGeneration?: number;
+  joinCount?: number;
   viewerJoined?: boolean;
   viewerAccessible?: boolean;
+  sealed?: {
+    name?: string;
+    summary?: string;
+    readme?: string;
+    coverUrl?: string;
+    rating?: string;
+    defaultAttach?: boolean;
+    updateNote?: string;
+  } | null;
+  residentChars?: number;
+  kinds?: WorkshopKind[];
+  contents?: { loreCount?: number; ruleCount?: number; openingCount?: number };
+  updatedAt?: number;
 }
 
 export interface PlayerDisplayProjection {

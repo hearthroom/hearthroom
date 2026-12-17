@@ -11,7 +11,6 @@ export async function readWorkshopPolicy(db: D1Database, cardId: number): Promis
 }
 import type { Context } from 'hono';
 import { CARD_NUMBER, getCard } from './cards';
-import { accessLink } from './card-link';
 import { bearerOf } from './community-admin';
 import { requireMember } from './members';
 import { bumpOp } from './ops-metrics';
@@ -109,19 +108,34 @@ async function projectPolicyFromState(db: D1Database, provider: ProviderId, card
  * number table or a well-formed role id is accepted; ownership is decided by Provider
  * with the caller's bearer, never here.
  */
-async function ownerOnlyRoleId(env: Env, id: string, provider: ProviderId): Promise<string | null> {
-    if (!CARD_NUMBER.test(id) && !ROLE_ID.test(id))
-        return null;
-    const link = await accessLink(env, id, provider).catch((error) => {
-        if (error instanceof HttpError && error.status === 404)
+export async function ownerOnlyRoleId(env: Env, id: string, provider: ProviderId): Promise<string | null> {
+    if (CARD_NUMBER.test(id)) {
+        if (await getCard(env.DB, id, provider))
             return null;
-        throw error;
-    });
-    if (link?.row)
+        const numbered = await env.DB.prepare('SELECT provider,source_role_id FROM card_numbers WHERE num=?')
+            .bind(Number(id))
+            .first<{ provider: ProviderId; source_role_id: string }>();
+        if (!numbered || numbered.provider !== provider)
+            return null;
+        if (await getCard(env.DB, numbered.source_role_id, provider))
+            return null;
+        return numbered.source_role_id;
+    }
+    if (!ROLE_ID.test(id))
         return null;
-    if (link?.source)
-        return link.source.provider === provider ? link.source.roleId : null;
-    return ROLE_ID.test(id) ? id : null;
+    if (await getCard(env.DB, id, provider))
+        return null;
+    const work = await env.DB.prepare('SELECT source_provider,source_role_id FROM works WHERE id=?')
+        .bind(id)
+        .first<{ source_provider: ProviderId; source_role_id: string }>();
+    if (work) {
+        if (work.source_provider !== provider)
+            return null;
+        if (await getCard(env.DB, work.source_role_id, provider))
+            return null;
+        return work.source_role_id;
+    }
+    return id;
 }
 
 async function saveUpstreamPolicy(c: Ctx, token: string, provider: ProviderId, roleId: string, allowNew: boolean, expectedRevision: number) {

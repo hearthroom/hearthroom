@@ -342,6 +342,27 @@ describe("分頁", () => {
     root = await mount("/workshops/w1?tab=bogus");
     expect(root.querySelector("#ext-tab-about")?.getAttribute("aria-selected")).toBe("true");
   });
+
+  it("登入時讀更新紀錄會帶 bearer token（私人卡作者 DLC 版本需要身分驗證）", async () => {
+    signIn();
+    api.fetchWorkshopVersions.mockResolvedValue({ items: [{ version: 1, publishedAt: 1_763_100_000_000, note: "初版" }], hasMore: false });
+    await mount("/workshops/w1?tab=log");
+    expect(api.fetchWorkshopVersions).toHaveBeenCalledWith("w1", 1, "tok");
+  });
+
+  it("登出後重讀私人卡擴充收到 404 時立刻清除畫面內容，不殘留原內容", async () => {
+    const { ApiError } = await import("../src/lib/api");
+    signIn();
+    api.fetchWorkshop.mockResolvedValueOnce({ ...DETAIL, readme: "僅作者可見的私密說明" });
+    const root = await mount("/workshops/w1");
+    expect(root.textContent).toContain("僅作者可見的私密說明");
+
+    api.fetchWorkshop.mockRejectedValueOnce(new ApiError(404, "not_found", "not_found"));
+    fake.session!.me = null;
+    await settle();
+    expect(root.textContent).not.toContain("僅作者可見的私密說明");
+    expect(root.textContent).toContain("找不到這個擴充");
+  });
 });
 
 describe("載入", () => {

@@ -81,10 +81,8 @@ async function load(afterIdentity = false) {
     void loadSelection();
   } catch (err) {
     if (g !== generation) return;
-    // 已經畫出來的那份（身分到了的重讀失敗）留著，不換成錯誤
-    if (shown && ext.value) return;
-    if (err instanceof ApiError && err.status === 404) missing.value = true;
-    else if (err instanceof ApiError && err.status === 403 && err.code === "adult_content") {
+    if (err instanceof ApiError && err.status === 404) { ext.value = null; missing.value = true; return; }
+    if (err instanceof ApiError && err.status === 403 && err.code === "adult_content") {
       // 身分可能還在路上：等它，開著成人內容就再讀一次，確定沒開才畫門（不讓開了的人先看到門閃一下）
       if (!afterIdentity) {
         await session.restore();
@@ -94,13 +92,19 @@ async function load(afterIdentity = false) {
       ext.value = null;
       gateUnrated.value = err.reason === "unrated";
       gated.value = true;
+      return;
     }
-    else error.value = t("workshop.detail.loadFailed");
+    // 已經畫出來的那份（身分到了的重讀遭遇暫時性錯誤）留著，不換成錯誤
+    if (shown && ext.value) return;
+    error.value = t("workshop.detail.loadFailed");
   } finally {
     if (g === generation) loading.value = false;
   }
 }
-watch([id, () => session.me?.accountNumId ?? null], () => { void load(); }, { immediate: true });
+watch([id, () => session.me?.accountNumId ?? null], ([nextId, nextAccount], [prevId, prevAccount]) => {
+  if (nextId !== prevId || (prevAccount != null && prevAccount !== nextAccount)) ext.value = null;
+  void load();
+}, { immediate: true });
 
 const shownName = computed(() => displayName(ext.value?.name ?? "", locale.value));
 watch(() => session.profile?.showNsfw, enabled => {

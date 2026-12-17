@@ -6,10 +6,12 @@
  */
 import { onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { useSession } from "@/lib/session";
 import { fetchWorkshopVersions, type ExtensionVersion } from "@/lib/workshop";
 
 const props = defineProps<{ workshopId: string }>();
 const { t, locale } = useI18n();
+const session = useSession();
 const items = ref<ExtensionVersion[]>([]);
 const busy = ref(false), failed = ref(false), moreBusy = ref(false), moreFailed = ref(false), hasMore = ref(false), page = ref(1);
 // 換了擴充（同一頁換網址）時，前一個擴充晚回來的回應不能蓋掉現在這個
@@ -24,9 +26,10 @@ const note = (v: ExtensionVersion) => v.note.trim() || (v.version === 1 ? t("wor
 
 async function load() {
   const g = ++generation, id = props.workshopId;
-  busy.value = true; failed.value = false; moreFailed.value = false; items.value = []; page.value = 1; hasMore.value = false;
+  busy.value = true; moreBusy.value = false; failed.value = false; moreFailed.value = false; items.value = []; page.value = 1; hasMore.value = false;
   try {
-    const res = await fetchWorkshopVersions(id, 1);
+    const token = session.me ? await session.accessToken() : null;
+    const res = token ? await fetchWorkshopVersions(id, 1, token) : await fetchWorkshopVersions(id, 1);
     if (g !== generation) return;
     items.value = res.items; hasMore.value = res.hasMore;
   } catch { if (g === generation) failed.value = true; } finally { if (g === generation) busy.value = false; }
@@ -36,7 +39,8 @@ async function more() {
   const g = generation, id = props.workshopId, next = page.value + 1;
   moreBusy.value = true; moreFailed.value = false;
   try {
-    const res = await fetchWorkshopVersions(id, next);
+    const token = session.me ? await session.accessToken() : null;
+    const res = token ? await fetchWorkshopVersions(id, next, token) : await fetchWorkshopVersions(id, next);
     if (g !== generation) return;
     // 兩頁之間剛好有新版上線時，同一個版號可能出現兩次：只接沒看過的
     const known = new Set(items.value.map((v) => v.version));
@@ -44,7 +48,7 @@ async function more() {
     page.value = next; hasMore.value = res.hasMore;
   } catch { if (g === generation) moreFailed.value = true; } finally { if (g === generation) moreBusy.value = false; }
 }
-watch(() => props.workshopId, () => { void load(); }, { immediate: true });
+watch([() => props.workshopId, () => session.me?.accountNumId ?? null], () => { void load(); }, { immediate: true });
 onBeforeUnmount(() => { generation++; });
 </script>
 
