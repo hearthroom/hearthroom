@@ -4,9 +4,10 @@
  * 不替作者預選：選錯任何一邊，結果都是卡片用他沒想到的方式公開或不公開。
  * 取消、Esc、點背景、離開頁面都一樣：停止送審，什麼都還沒送出去。
  */
-import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useRoute } from "vue-router";
 import { eventChoice } from "@/lib/card-events";
+import { confirmState } from "@/lib/confirm";
 import { wrapTab } from "@/lib/focus-trap";
 
 const route = useRoute();
@@ -20,11 +21,20 @@ watch([ask, () => ask.value?.failed], async ([now], [before]) => {
   if (!now) { opener?.focus(); opener = null; return; }
   if (!before) { opener = document.activeElement as HTMLElement | null; picked.value = null; }
   await nextTick();
-  box.value?.querySelector<HTMLElement>("input:not(:disabled), button")?.focus();
+  focusIn();
 });
+const focusIn = () => box.value?.querySelector<HTMLElement>("input:not(:disabled), button")?.focus();
 const cancel = () => eventChoice.current?.resolve(null);
 watch(() => route.path, cancel);
-onBeforeUnmount(cancel);
+// 掛在 document：點了彈層裡的字，焦點就不在彈層裡了。上面有確認框時由它處理
+function onKey(e: KeyboardEvent) {
+  if (!ask.value || confirmState.current || e.defaultPrevented) return;
+  if (e.key === "Escape") { e.preventDefault(); cancel(); }
+  else if (e.key === "Tab" && !box.value?.contains(document.activeElement)) { e.preventDefault(); focusIn(); }
+  else wrapTab(e, box.value);
+}
+onMounted(() => document.addEventListener("keydown", onKey));
+onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); cancel(); });
 function next() {
   if (picked.value === null) return;
   ask.value?.resolve(picked.value ? { eventId: picked.value, event: ask.value.options.find((o) => o.event.id === picked.value)!.event } : { eventId: null });
@@ -34,8 +44,7 @@ function next() {
 <template>
   <Teleport to="body">
     <div v-if="ask" class="modal-backdrop" @click.self="cancel">
-      <section ref="box" class="modal panel event-choice" role="dialog" aria-modal="true" aria-labelledby="event-choice-title" data-event-choice
-        @keydown.esc.prevent.stop="cancel" @keydown.tab="wrapTab($event, box)">
+      <section ref="box" class="modal panel event-choice" role="dialog" aria-modal="true" aria-labelledby="event-choice-title" data-event-choice>
         <h2 id="event-choice-title" class="modal__title">{{ $t("events.ask.title") }}</h2>
         <template v-if="ask.failed">
           <p class="notice notice--error" role="alert">{{ $t("events.ask.failed") }}</p>
@@ -47,12 +56,12 @@ function next() {
         </template>
         <template v-else>
           <div class="visibility-options" role="radiogroup" aria-labelledby="event-choice-title">
-            <label v-for="o in ask.options" :key="o.event.id" class="visibility-option" :class="{ 'visibility-option--selected': picked === o.event.id, 'visibility-option--disabled': o.full }">
+            <label v-for="o in ask.options" :key="o.event.id" class="visibility-option" :class="{ 'visibility-option--selected': picked === o.event.id, 'visibility-option--disabled': o.blocked }">
               <span class="visibility-option__body">
                 <span class="visibility-option__title">{{ $t("events.ask.enter", { title: o.event.title }) }}</span>
-                <span :id="`event-choice-${o.event.id}`" class="visibility-option__description">{{ o.full ? $t("events.ask.full", { n: o.limit }, o.limit) : $t(o.event.rehearsal ? "events.ask.trial" : "events.ask.hold") }}</span>
+                <span :id="`event-choice-${o.event.id}`" class="visibility-option__description">{{ o.blocked || $t(o.event.rehearsal ? "events.ask.trial" : "events.ask.hold") }}</span>
               </span>
-              <input v-model="picked" type="radio" name="event-choice" :value="o.event.id" :disabled="o.full" :aria-describedby="`event-choice-${o.event.id}`" />
+              <input v-model="picked" type="radio" name="event-choice" :value="o.event.id" :disabled="!!o.blocked" :aria-describedby="`event-choice-${o.event.id}`" />
             </label>
             <label class="visibility-option" :class="{ 'visibility-option--selected': picked === '' }">
               <span class="visibility-option__body">

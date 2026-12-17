@@ -185,7 +185,7 @@ async function submitReview(expected:WorkVisibility){
   const token=await cardToken(card);if(!valid())return;const saved=await fetchRatingDraft(source,token,provider).catch(()=>null);
   const answers=await askRating(saved?.answers??null,saved?.ratingFloor??null,saved?.ratingLock??null);if(!answers||!valid())return;
   // 公開過的卡不能參賽，不問；不必問時這一步沒有畫面也沒有請求
-  const choice=expected.everPublic?{eventId:null}:await askEvent(source,provider);if(!choice||!valid())return;
+  const choice=expected.everPublic?{eventId:null}:await askEvent(source,{provider,access:expected.access,waiting:on=>{busy.value=on?key:null;}});if(!choice||!valid())return;
   const entry=eventSubmission(choice,source);
   const options={title:t('mine.consent.title'),message:t('workspace.reviewConsent'),confirmText:t('mine.consent.confirm'),field:{label:t('editor.fandom.label'),placeholder:t('editor.fandom.placeholder'),hint:t('editor.fandom.hint'),maxlength:60,lookup:(q:string)=>fetchFandomLookup(q)},...entry.confirm};
   let missingPresetTag=false,missingCover=false;
@@ -211,7 +211,7 @@ async function submitReview(expected:WorkVisibility){
    if(!ok||!valid())return;
   }else{
    const consent=await confirmForm({...options,cancelText:t('cardUpdate.update.back'),valid,onConfirm:send});
-   if(entry.left&&valid())error.value=entry.left;
+   if(entry.unfinished&&valid()){error.value=entry.message(error.value);await visibilityDialog.value?.reload();}
    if(missingCover){if(valid()){await nextTick();await visibilityDialog.value?.showCoverMissing();}return;}
       if(missingPresetTag){if(valid()){await nextTick();await visibilityDialog.value?.showPresetTagMissing();}return;}
    if(!consent||!valid())return;

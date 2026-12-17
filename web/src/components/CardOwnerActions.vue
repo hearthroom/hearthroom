@@ -58,7 +58,7 @@ async function submit(expected=visibility.value) {
   const answers = await askRating(saved?.answers ?? null, saved?.ratingFloor ?? null, saved?.ratingLock ?? null);
   if (!answers||!valid()) return;
   // 公開過的卡不能參賽，不問；不必問時這一步沒有畫面也沒有請求
-  const choice=expected.everPublic?{eventId:null}:await askEvent(source,p);if(!choice||!valid())return;
+  const choice=expected.everPublic?{eventId:null}:await askEvent(source,{provider:p,access:expected.access,waiting:on=>{busy.value=on;}});if(!choice||!valid())return;
   const entry=eventSubmission(choice,source);
   const options={
     title: t('mine.consent.title'),
@@ -90,7 +90,7 @@ async function submit(expected=visibility.value) {
       if(!ok||!valid())return;
     }else{
       const ok=await confirmDialog({...options,cancelText:t('cardUpdate.update.back'),valid,onConfirm:send});
-      if(entry.left&&valid())error.value=entry.left;
+      if(entry.unfinished&&valid()){error.value=entry.message(error.value);await visibilityControl.value?.reload();}
       if(missingCover){if(valid()){await nextTick();await visibilityControl.value?.showCoverMissing();}return;}
       if(missingPresetTag){if(valid()){await nextTick();await visibilityControl.value?.showPresetTagMissing();}return;}
       if(!ok||!valid())return;

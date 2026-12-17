@@ -36,7 +36,7 @@ const registrationQuotaFull=computed(()=>props.quotaFull&&!!props.value&&require
 const quotaBlocked=computed(()=>props.value?.restriction==='none'&&!pending.value&&!props.dirty&&!props.missing&&registrationQuotaFull.value);
 /** 參賽內容已鎖定：內容截止之後不能改也不能送審 */
 const eventLocked=computed(()=>!!props.event&&(props.event.phase==='locked'||props.event.phase==='running'));
-const eventNotice=computed(()=>props.event?t(`visibility.event.${eventLocked.value?'locked':props.event.phase==='signup'?'signup':'closed'}`,{title:props.event.title}):'');
+const eventNotice=computed(()=>props.event?t(`visibility.event.${eventLocked.value?'locked':(props.event.phase==='signup'?'signup':'closed')+(props.event.rehearsal?'.trial':'')}`,{title:props.event.title}):'');
 /** 參賽卡審核通過後先不公開；已經放出的就照一般的說明 */
 const eventPublic=computed(()=>props.event&&props.value?.access!=='public'?t(props.event.rehearsal?'events.trial':'visibility.event.public'):'');
 function disabled(access:WorkAccess){

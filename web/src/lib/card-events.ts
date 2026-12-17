@@ -8,11 +8,12 @@ import { ApiError, authHeaders, from, gamesAccess, json } from "./api";
 import { rememberCards } from "./card-memory";
 import { COMMUNITY_API } from "./config";
 import { confirmState, type ConfirmOptions } from "./confirm";
-import { eventsOpen, eventsOpenSoon } from "./features";
+import { eventsClosed, eventsOpen, eventsOpenSoon } from "./features";
 import { i18n } from "./i18n";
 import { DEFAULT_PROVIDER, type ProviderId } from "./provider";
 import { useSession } from "./session";
 import type { CommunityCard } from "./types";
+import type { WorkAccess } from "./work-visibility";
 
 /** 一屆（形狀同 src/card-event-list.ts 的 EventSummary）；groups 由早到晚。 */
 export interface EventSummary {
@@ -78,54 +79,70 @@ export async function enteredEvent(roleId: string, token: string): Promise<Event
 const entered = (list: MyEvent[], roleId: string) => list.find((m) => m.entries.some((e) => e.roleId === roleId && !e.removed));
 
 // ---- 送審時問要不要參賽 ----
-/** event 只在選了賽事時才有，確認框要用它的名稱。 */
+/** eventId 是要報名的那一屆。eventId 是 null 卻有 event：這張卡早就在那一屆，只送審。 */
 export interface EventChoice { eventId: string | null; event?: EventSummary }
-export interface EventOption { event: EventSummary; limit: number; full: boolean }
+/** blocked：這一屆不能選的原因；空字串是可以。 */
+export interface EventOption { event: EventSummary; blocked: string }
+export interface AskOptions {
+  provider?: ProviderId;
+  /** 卡片現在的公開範圍：不是僅自己就不能報名 */
+  access?: WorkAccess;
+  /** 等答案的這段時間畫面上沒有東西，由頁面顯示忙碌；不必等就不會呼叫 */
+  waiting?: (on: boolean) => void;
+}
 interface Asking { options: EventOption[]; failed: boolean; busy: boolean; load: () => Promise<void>; resolve: (choice: EventChoice | null) => void }
 /** 畫面由 EventChoiceDialog 負責，掛在 App.vue，一次只會有一個。 */
 export const eventChoice = reactive<{ current: Asking | null }>({ current: null });
 
 /**
  * 送審前問這張卡要不要報名。null＝作者取消送審。
- * 不必問就直接回 {eventId:null}：功能沒開、不是本站預設供應商的卡、沒有報名中的屆次、這張卡已經在參賽或被那一屆移出。
+ * 不必問就直接回 {eventId:null}：功能沒開、不是本站預設供應商的卡、沒有報名中的屆次、被那一屆移出；已經在參賽的也不問，但帶著那一屆。
  * 讀不到屆次時不替作者決定：停在彈窗裡讓他重試、不參賽直接送，或取消。
  */
-export function askEvent(roleId: string, provider: ProviderId = DEFAULT_PROVIDER): Promise<EventChoice | null> {
+export function askEvent(roleId: string, { provider = DEFAULT_PROVIDER, access = "private", waiting }: AskOptions = {}): Promise<EventChoice | null> {
   eventChoice.current?.resolve(null);
-  if (provider !== DEFAULT_PROVIDER) return Promise.resolve({ eventId: null });
+  if (provider !== DEFAULT_PROVIDER || eventsClosed()) return Promise.resolve({ eventId: null });
   return new Promise((resolve) => {
     const ask: Asking = reactive({
       options: [], failed: false, busy: false,
-      resolve: (choice: EventChoice | null) => { if (eventChoice.current === ask) eventChoice.current = null; resolve(choice); },
+      resolve: (choice: EventChoice | null) => { if (eventChoice.current === ask) eventChoice.current = null; waiting?.(false); resolve(choice); },
       load: async () => {
         if (ask.busy) return;
         ask.busy = true;
+        waiting?.(true);
         try {
-          const options = await eventsOpenSoon() ? await inTime(choices(roleId)) : [];
-          if (options.length) Object.assign(ask, { options, failed: false });
+          const found = await eventsOpenSoon() ? await inTime(choices(roleId, access)) : [];
+          if (!Array.isArray(found)) ask.resolve({ eventId: null, event: found });
+          else if (found.length) Object.assign(ask, { options: found, failed: false });
           else ask.resolve({ eventId: null });
-        } catch { ask.failed = true; } finally { ask.busy = false; }
+        } catch { ask.failed = true; } finally {
+          ask.busy = false;
+          // 中途取消的已經還原過，這時忙的可能是別的事
+          if (eventChoice.current === ask) waiting?.(false);
+        }
       },
     });
     eventChoice.current = ask;
     void ask.load();
   });
 }
-/** 問的這段時間畫面上沒有東西：太久沒回應就當讀不到，交給作者決定。 */
+/** 太久沒回應就當讀不到，交給作者決定。 */
 const inTime = <T>(work: Promise<T>): Promise<T> => Promise.race([work, new Promise<never>((_, reject) => setTimeout(reject, 15_000, new Error("timeout")))]);
-async function choices(roleId: string): Promise<EventOption[]> {
+/** 報名中的屆次；這張卡已經在參賽就回那一屆。 */
+async function choices(roleId: string, access: WorkAccess): Promise<EventOption[] | EventSummary> {
   const list = await fetchEvents().catch((e) => {
     // 剛被移出測試分組：對他來說沒有賽事這回事
     if (e instanceof ApiError && e.status === 404) return null;
     throw e;
   });
   if (!list?.items.some((e) => e.entryMode === "signup" && e.phase === "signup")) return [];
-  const token = await useSession().accessToken();
-  if (!token) throw new Error(i18n.global.t("auth.expired"));
-  const mine = await myEvents(list.items, token);
-  if (entered(mine, roleId)) return [];
-  return mine.filter((m) => m.event.phase === "signup" && !m.entries.some((e) => e.roleId === roleId))
-    .map(({ event, entries, limit }) => ({ event, limit, full: entries.filter((e) => !e.removed).length >= limit }));
+  const token = await useSession().accessToken(), t = i18n.global.t;
+  if (!token) throw new Error(t("auth.expired"));
+  const mine = await myEvents(list.items, token), already = entered(mine, roleId);
+  if (already) return already.event;
+  return mine.filter((m) => m.event.phase === "signup" && !m.entries.some((e) => e.roleId === roleId)).map(({ event, entries, limit }) => ({
+    event, blocked: entries.filter((e) => !e.removed).length >= limit ? t("events.ask.full", { n: limit }, limit) : access === "private" ? "" : t("events.ask.shared"),
+  }));
 }
 
 /**
@@ -134,31 +151,37 @@ async function choices(roleId: string): Promise<EventOption[]> {
  */
 export function eventSubmission(choice: EventChoice, roleId: string) {
   const { event } = choice, t = i18n.global.t;
-  let done = false;
+  let done = choice.eventId === null, unsure = false, left = "";
   return {
     /** 併進送審確認框的選項 */
     confirm: (event ? {
-      consequences: [t("events.submit.enter", { title: event.title }), t(event.rehearsal ? "events.ask.trial" : "events.ask.hold")],
-      confirmText: t("events.submit.confirm"),
+      consequences: [t(done ? "events.submit.entered" : "events.submit.enter", { title: event.title }), t(event.rehearsal ? "events.ask.trial" : "events.ask.hold")],
+      ...(done ? {} : { confirmText: t("events.submit.confirm") }),
     } : {}) as Partial<ConfirmOptions>,
-    /** 已經報名、送審卻沒完成時要說的話；其餘是空字串 */
-    left: "",
+    /** 動過報名或參賽卡的送審，而且沒有完成：頁面要重讀公開範圍，並顯示 message */
+    unfinished: false,
+    /** 頁面上的話：接在已經有的原因（例如字數不足）後面，不蓋掉它 */
+    message: (reason: string): string => [reason, left].filter(Boolean).join(" "),
     async send<R>(token: string, submit: () => Promise<R>): Promise<R> {
+      this.unfinished = !!event;
       if (event && !done) {
+        left = "";
         try { await enterEvent(event.id, roleId, token); } catch (e) {
+          // 上一次沒有答案、這一次說報名已截止：截止比「已經報過」先檢查，所以仍然不知道
+          if (uncertain(e) || (unsure && (e as ApiError).code === "event_signup_closed")) { unsure = true; left = t("events.submit.maybe", { title: event.title }); }
           // 不讓確認框把它當成「送審結果待確認」：送審根本還沒開始
-          throw uncertain(e) ? new ApiError(409, t("events.submit.unsure")) : new ApiError((e as ApiError).status, t("events.submit.refused", { reason: (e as ApiError).message }), (e as ApiError).code);
+          throw uncertain(e) ? new ApiError(409, t("events.submit.unsure")) : new ApiError((e as ApiError).status, left || t("events.submit.refused", { reason: (e as ApiError).message }), (e as ApiError).code);
         }
         done = true;
       }
       try {
         const result = await submit();
-        this.left = "";
+        this.unfinished = false;
         return result;
       } catch (e) {
         if (event) {
-          this.left = t("events.submit.left", { title: event.title });
-          if (confirmState.current) confirmState.current.warning = this.left;
+          left = t(uncertain(e) ? "events.submit.unknown" : "events.submit.left", { title: event.title });
+          if (confirmState.current) confirmState.current.warning = left;
         }
         throw e;
       }

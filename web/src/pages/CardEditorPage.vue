@@ -2463,7 +2463,7 @@ async function publish(expected:WorkVisibility) {
   const valid=()=>roleId.value===source&&editorProvider.value===provider&&session.me?.accountNumId===actor;
   const rated=await editRating();if(!rated||!valid())return;
   // 公開過的卡不能參賽，不問；不必問時這一步沒有畫面也沒有請求
-  const choice=expected.everPublic?{eventId:null}:await askEvent(source,provider);if(!choice||!valid())return;
+  const choice=expected.everPublic?{eventId:null}:await askEvent(source,{provider,access:expected.access,waiting:on=>{saving.value=on;}});if(!choice||!valid())return;
   const entry=eventSubmission(choice,source);
   const options = {
     title: t("mine.consent.title"), message: t("workspace.reviewConsent"),
@@ -2498,7 +2498,7 @@ async function publish(expected:WorkVisibility) {
       if(!ok||!valid())return;
     }else{
       const answer=await confirmForm({...options,cancelText:t('cardUpdate.update.back'),valid,onConfirm:send});
-      if(entry.left&&valid())error.value=entry.left;
+      if(entry.unfinished&&valid()){error.value=entry.message(error.value);await visibilityControl.value?.reload();}
       if(missingCover){if(valid())await focusCover(true,true);return;}
       if(missingPresetTag){if(valid())await focusPresetTags({prompt:true,serverRejected:true});return;}
       if(!answer||!valid())return;

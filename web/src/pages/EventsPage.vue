@@ -68,7 +68,7 @@ async function loadEvents(quiet = false) {
     if (answer.nextAt !== null) lookAgainIn(answer.nextAt - answer.now + 1000);
   } catch {
     if (mine !== eventsAsk) return;
-    if (quiet && events.value) { lookAgainIn(60_000); return; }
+    if (quiet && events.value) { if (wrote) mineFailed.value = true; lookAgainIn(60_000); return; }
     events.value = null;
     eventsFailed.value = true;
   }
@@ -83,6 +83,15 @@ const mineFailed = ref(false);
 /** 還沒送審過的卡站上沒有卡名與封面，向供應商補；補不到就說未命名 */
 const faces = ref<Record<string, { name: string; cover: string }>>({});
 let mineAsk = 0, mineOf = "";
+/** 送出過報名、換卡或退出，但還沒重讀成功：清單可能跟伺服器不一樣，讀不到就要說 */
+let wrote = false, gone = false;
+function reread() {
+  if (gone) return;
+  wrote = true;
+  // 寫入之前就送出的重讀，答案不算數
+  mineAsk++;
+  void loadEvents(true);
+}
 async function loadMine() {
   const ask = ++mineAsk;
   if (mineOf !== viewer.value) { mine.value = []; faces.value = {}; mineOf = viewer.value; }
@@ -94,6 +103,7 @@ async function loadMine() {
     const list = await myEvents(events.value?.items ?? [], token);
     if (ask !== mineAsk) return;
     mine.value = list;
+    wrote = false;
     await Promise.all(list.flatMap((m) => m.entries).filter((e) => !e.name && !faces.value[e.roleId]).map(async ({ roleId }) => {
       const role = await fetchRoleDetail(roleId, token, locale.value).catch(() => null);
       if (ask !== mineAsk || typeof role?.roleName !== "string" || !role.roleName) return;
@@ -113,7 +123,7 @@ const full = computed(() => !!banners.value && taken(banners.value) >= banners.v
 const myRows = computed(() => mine.value.flatMap((m) => m.entries.map((entry) => {
   const { event } = m, group = event.groups.find((g) => g.no === entry.group), open = event.contentUntil !== null && event.contentUntil > now.value;
   const out = !event.rehearsal && !!group && group.releaseAt <= now.value;
-  const label = entry.removed ? "events.mine.removed" : entry.review === "approved" ? (out ? "mine.badge.listed" : "events.mine.approved") : { none: "events.mine.none", pending: "mine.badge.pending", rejected: "mine.badge.rejected" }[entry.review];
+  const label = entry.removed ? "events.mine.removed" : entry.review === "approved" ? (out ? "mine.badge.listed" : event.rehearsal ? "events.mine.approved.trial" : "events.mine.approved") : { none: "events.mine.none", pending: "mine.badge.pending", rejected: "mine.badge.rejected" }[entry.review];
   const hint = entry.removed ? t("events.mine.removed.hint")
     : entry.review !== "approved" ? (open ? t("events.mine.deadline", { time: monthDayTime(event.contentUntil!) }) : t("events.mine.missed"))
     : event.rehearsal ? t("events.trial") : out ? "" : group ? t("events.release.group", { n: group.no, time: monthDayTime(group.releaseAt) }) : firstRelease(event);
@@ -131,7 +141,7 @@ function openPicker() {
   entering.value = { m: banners.value ?? { event, entries: [], limit: 1 } };
 }
 async function withdraw({ m, entry }: { m: MyEvent; entry: MyEntry }) {
-  const done = await confirmDialog({
+  await confirmDialog({
     title: t("events.mine.withdraw.title", { name: nameOf(entry), title: m.event.title }), message: t("events.mine.withdraw.message"),
     confirmText: t("events.mine.withdraw.confirm"), cancelText: t("events.mine.withdraw.keep"), danger: true, phraseWrap: true,
     onConfirm: async () => {
@@ -141,10 +151,9 @@ async function withdraw({ m, entry }: { m: MyEvent; entry: MyEntry }) {
         // 已經不在名單上：上一次其實成功了，或剛被移出。重讀就會看到現況
         if (e instanceof ApiError && e.status === 404) return;
         throw uncertain(e) ? new ApiError(409, t("events.unsure")) : e;
-      });
+      }).finally(reread);
     },
   });
-  if (done) void loadEvents(true);
 }
 
 // ---- 篩選：網址上的值先對照現有的選項，對不上就當沒寫 ----
@@ -321,6 +330,7 @@ robots.name = "robots";
 robots.content = "noindex";
 onMounted(() => document.head.append(robots));
 onBeforeUnmount(() => {
+  gone = true;
   eventsAsk++; cardsAsk++; topAsk++; mineAsk++;
   clearTimeout(timer);
   document.removeEventListener("visibilitychange", onVisible);
@@ -374,8 +384,8 @@ onBeforeUnmount(() => {
       <section v-if="myRows.length || mineFailed" class="panel ev-mine" aria-labelledby="ev-mine-title" data-my-entries>
         <h2 id="ev-mine-title" class="ev-mine__title">{{ t("events.mine.title") }}</h2>
         <div v-if="mineFailed" class="notice notice--error ev__error" role="alert">
-          <p>{{ t("events.mine.failed") }}</p>
-          <button type="button" class="btn" @click="loadMine">{{ t("home.retry") }}</button>
+          <p>{{ t(myRows.length ? "events.mine.stale" : "events.mine.failed") }}</p>
+          <button type="button" class="btn" @click="reread">{{ t("home.retry") }}</button>
         </div>
         <ul v-if="myRows.length" class="ev-mine__list">
           <li v-for="row in myRows" :key="`${row.m.event.id}/${row.entry.roleId}`" class="ev-mine__row" data-my-entry>
@@ -430,7 +440,7 @@ onBeforeUnmount(() => {
         <button type="button" class="btn" data-more :disabled="loadingMore || loading" :aria-busy="loadingMore || undefined" @click="loadMore">{{ t(moreFailed ? "home.retry" : "comment.loadMore") }}</button>
       </div>
     </template>
-    <EventEntryDialog v-if="entering" :event="entering.m.event" :entries="entering.m.entries" :replace="entering.replace" @close="entering = null" @changed="loadEvents(true)" />
+    <EventEntryDialog v-if="entering" :event="entering.m.event" :entries="entering.m.entries" :replace="entering.replace" @close="entering = null" @changed="reread" />
   </div>
 </template>
 
@@ -459,6 +469,7 @@ onBeforeUnmount(() => {
 
 .ev-mine { margin-bottom: var(--s-5); padding: var(--s-5); }
 .ev-mine__title { margin: 0 0 var(--s-3); font-size: 16px; font-weight: 600; }
+.ev-mine .ev__error + .ev-mine__list { margin-top: var(--s-3); }
 .ev-mine__list { display: grid; gap: var(--s-4); margin: 0; padding: 0; list-style: none; }
 .ev-mine__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }
 .ev-mine__cover { flex: none; width: 42px; height: 56px; border-radius: var(--r-sm); object-fit: cover; background: var(--surface-2); }

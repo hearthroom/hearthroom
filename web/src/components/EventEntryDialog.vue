@@ -10,7 +10,7 @@ import { RouterLink } from "vue-router";
 import { ApiError, fetchMyCards, type MyCard } from "@/lib/api";
 import { enterEvent, uncertain, type EventSummary, type MyEntry } from "@/lib/card-events";
 import { cardThumb } from "@/lib/card-thumb";
-import { confirmDialog } from "@/lib/confirm";
+import { confirmDialog, confirmState } from "@/lib/confirm";
 import { wrapTab } from "@/lib/focus-trap";
 import { monthDayTime } from "@/lib/format";
 import { DEFAULT_PROVIDER } from "@/lib/provider";
@@ -72,8 +72,17 @@ function blocked(c: MyCard): string {
 }
 
 async function put(card: MyCard) {
+  error.value = "";
   const key = await token();
-  await enterEvent(props.event.id, idOf(card), key, props.replace?.roleId).catch((e) => { throw uncertain(e) ? new ApiError(409, t("events.unsure")) : e; });
+  try { await enterEvent(props.event.id, idOf(card), key, props.replace?.roleId); } catch (e) {
+    const told = uncertain(e) ? new ApiError(409, t("events.unsure")) : e as ApiError;
+    // 換卡時原因先出現在確認框；從那裡退回來，這裡也還看得到
+    error.value = told.message;
+    throw told;
+  } finally {
+    // 沒有答案或被拒絕也要重讀：伺服器可能已經報了名，或先作廢了舊卡的審核
+    emit("changed");
+  }
 }
 async function submit() {
   const card = choice.value;
@@ -91,31 +100,42 @@ async function submit() {
       if (!ok) return;
     } else await put(card);
     done.value = card;
-    emit("changed");
-    await nextTick();
-    box.value?.querySelector<HTMLElement>(".modal__actions .btn--primary, .modal__actions .btn")?.focus();
   } catch (e) {
     error.value = e instanceof Error ? e.message : t("state.actionFailed");
-  } finally { busy.value = false; }
+  } finally {
+    busy.value = false;
+    // 按鈕停用時焦點會掉出彈層；成功後原本的按鈕也不在了
+    await nextTick();
+    const go = (sel: string) => box.value?.querySelector<HTMLElement>(`.modal__actions ${sel}`);
+    if (done.value || !box.value?.contains(document.activeElement)) (go(".btn--primary:not(:disabled)") ?? go(".btn"))?.focus();
+  }
 }
 const cover = (c: MyCard) => { const url = c.backgroundUrl || c.avatarUrl; return url ? cardThumb(url) : undefined; };
 const close = () => { if (!busy.value) emit("close"); };
 
+/** 掛在 document：焦點掉出彈層時（按鈕停用、點了彈層裡的字）按鍵仍要有用。上面有確認框時由它處理 */
+function onKey(e: KeyboardEvent) {
+  if (confirmState.current || e.defaultPrevented) return;
+  if (e.key === "Escape") { e.preventDefault(); close(); }
+  else if (e.key === "Tab" && !box.value?.contains(document.activeElement)) { e.preventDefault(); box.value?.querySelector<HTMLElement>("a[href], button:not(:disabled), input:not(:disabled)")?.focus(); }
+  else wrapTab(e, box.value, "a[href], button:not(:disabled), input:not(:disabled)");
+}
+
 let opener: HTMLElement | null = null;
 onMounted(async () => {
+  document.addEventListener("keydown", onKey);
   opener = document.activeElement as HTMLElement | null;
   void load();
   await nextTick();
   box.value?.querySelector<HTMLElement>("input")?.focus();
 });
-onBeforeUnmount(() => { ask++; opener?.focus(); });
+onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); ask++; opener?.focus(); });
 </script>
 
 <template>
   <Teleport to="body">
     <div class="modal-backdrop" @click.self="close">
-      <section ref="box" class="modal panel event-entry" role="dialog" aria-modal="true" aria-labelledby="event-entry-title" data-event-entry
-        @keydown.esc.prevent.stop="close" @keydown.tab="wrapTab($event, box, 'a[href], button:not(:disabled), input:not(:disabled)')">
+      <section ref="box" class="modal panel event-entry" role="dialog" aria-modal="true" aria-labelledby="event-entry-title" data-event-entry>
         <template v-if="done">
           <h2 id="event-entry-title" class="modal__title">{{ t("events.enter.done", { name: done.name, title: event.title }) }}</h2>
           <p role="status">{{ t(done.workVisibility?.review === "pending" ? "events.enter.pending" : "events.enter.send", { time: monthDayTime(event.contentUntil!) }) }}</p>

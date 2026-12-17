@@ -39,7 +39,7 @@ import EventChoiceDialog from "../src/components/EventChoiceDialog.vue";
 import { ApiError } from "../src/lib/api";
 import * as lib from "../src/lib/card-events";
 import { confirmState } from "../src/lib/confirm";
-import { setEventsForTest } from "../src/lib/features";
+import { setEventsForTest, watchFeatures } from "../src/lib/features";
 import { monthDayTime } from "../src/lib/format";
 import { applyLocale, i18n } from "../src/lib/i18n";
 import { lastShown } from "../src/lib/mine-memory";
@@ -127,15 +127,17 @@ const choice = () => one("[data-event-choice]");
 const pickEvent = async (id: string) => { await press(one(`[data-event-choice] input[value="${id}"]`)); await press(one("[data-event-choice] [data-next]")); };
 const confirmBox = () => one('[role="alertdialog"]');
 const confirm = () => press(one('[role="alertdialog"] [data-confirm]'));
+/** 使用者真的按鍵時事件從焦點所在處冒上來；焦點掉出彈層時是 body */
+const key = async (k: string) => { (document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent("keydown", { key: k, bubbles: true, cancelable: true })); await settled(); };
 const writes = () => sent.filter((s) => !s.startsWith("GET"));
 const PUT = "PUT /me/card-events/cup/entry", POST = "POST /cards";
 
 /** 三條送審的路：各自打開「公開範圍」，選公開、按送審 */
 const card = { id: "100021", num: 100021, provider: "arkolink", roleId: "sealed", sourceRoleId: "r1", status: "approved", name: "夜行偵探", author: { accountNumId: 22, name: "作者" } };
-const PATHS: [string, () => Promise<void>][] = [
-  ["card page", async () => { await mount(CardOwnerActions, "/cards/100021", { card }); await press(one(".author-visibility > button")); }],
-  ["my cards", async () => { await mount(MyCardsPage, "/mine"); await press(one(".card__more-btn")); await press(named(document, T("visibility.menu"))); }],
-  ["editor", async () => { await mount(CardEditorPage, "/cards/r1/edit?section=publish"); }],
+const PATHS: [string, () => Promise<void>, () => boolean][] = [
+  ["card page", async () => { await mount(CardOwnerActions, "/cards/100021", { card }); await press(one(".author-visibility > button")); }, () => one<HTMLButtonElement>(".author-visibility > button")!.disabled],
+  ["my cards", async () => { await mount(MyCardsPage, "/mine"); await press(one(".card__more-btn")); await press(named(document, T("visibility.menu"))); }, () => !!one('.card [aria-busy="true"], .card :disabled')],
+  ["editor", async () => { await mount(CardEditorPage, "/cards/r1/edit?section=publish"); }, () => one<HTMLInputElement>('.visibility-picker input[value="private"]')!.disabled],
 ];
 async function submitFrom(open: () => Promise<void>) {
   await open();
@@ -143,7 +145,11 @@ async function submitFrom(open: () => Promise<void>) {
   await press(one("[data-visibility-apply]"));
 }
 
-describe.each(PATHS)("submitting from the %s", (_name, open) => {
+describe.each(PATHS)("submitting from the %s", (_name, open, isBusy) => {
+  const again = async () => { app!.unmount(); el.remove(); document.body.innerHTML = ""; sent.length = 0; await submitFrom(open); };
+  const back = () => press(one('[role="alertdialog"] [data-cancel]'));
+  const entered = (title = "織夢杯") => T("events.submit.entered", { title });
+
   it("people outside the preview never see the question", async () => {
     setEventsForTest(false);
     await submitFrom(open);
@@ -227,6 +233,88 @@ describe.each(PATHS)("submitting from the %s", (_name, open) => {
     expect(writes()).toEqual([POST]);
   });
 
+  it.each([["did", true], ["did not", false]])("backing out after a lost entry that %s arrive: the page says it is unsure, reads again, and the next submission knows", async (_s, arrived) => {
+    refuse = [{ match: /^PUT/, with: () => { if (arrived) entries.cup = [entry("r1")]; return offline(); } }];
+    await submitFrom(open);
+    await pickEvent("cup");
+    await confirm();
+    const reads = m.visibility.mock.calls.length; sent.length = 0;
+    await back();
+    expect(el.textContent).toContain(T("events.submit.maybe", { title: "織夢杯" }));
+    expect([m.visibility.mock.calls.length > reads, sent]).toEqual([true, ["GET /card-events", "GET /me/card-events/cup"]]);
+    await again();
+    expect([!!choice(), !!confirmBox()]).toEqual([!arrived, arrived]);
+    if (!arrived) return;
+    expect(confirmBox()!.textContent).toContain(entered());
+    expect(confirmBox()!.textContent).toContain(T("events.ask.hold"));
+    await confirm();
+    expect(writes()).toEqual([POST]);
+  });
+
+  it("a card entered in a trial edition is told again that it will not be published", async () => {
+    events = [cup({ rehearsal: true })]; entries.cup = [entry("r1")];
+    await submitFrom(open);
+    expect([choice(), confirmBox()!.textContent!.includes(entered()), confirmBox()!.textContent!.includes(T("events.ask.trial"))]).toEqual([null, true, true]);
+  });
+
+  it("a refused entry is read again too, and the page claims nothing", async () => {
+    refuse = [{ match: /^PUT/, with: error(409, "event_card_public") }];
+    await submitFrom(open); await pickEvent("cup"); await confirm();
+    const reads = m.visibility.mock.calls.length;
+    await back();
+    expect([m.visibility.mock.calls.length > reads, el.textContent!.includes("織夢杯」。")]).toEqual([true, false]);
+  });
+
+  it("a card shared by link sees why it cannot enter before anything is sent, and can still be submitted", async () => {
+    m.visibility.mockResolvedValue({ workVisibility: policy({ access: "unlisted" }) });
+    await submitFrom(open);
+    expect(one<HTMLInputElement>('[data-event-choice] input[value="cup"]')!.disabled).toBe(true);
+    expect(choice()!.textContent).toContain(T("events.ask.shared"));
+    await pickEvent("");
+    await confirm();
+    expect([writes(), m.change.mock.calls.length]).toEqual([[POST], 0]);
+  });
+
+  it("looks busy while the editions are being read, and not afterwards", async () => {
+    let answer = () => {};
+    refuse = [{ match: /^GET \/card-events/, with: () => new Promise<Response>((r) => { answer = () => r(Response.json({ items: [], current: null, now: NOW, nextAt: null })); }) }];
+    // 面板自己也會讀屆次：先讓它讀完，再開始攔
+    const held = refuse; refuse = [];
+    await open(); await press(one('.visibility-picker input[value="public"]'));
+    refuse = held;
+    await press(one("[data-visibility-apply]"));
+    expect([isBusy(), choice(), confirmBox()]).toEqual([true, null, null]);
+    answer(); await settled();
+    expect([isBusy(), !!confirmBox()]).toEqual([false, true]);
+  });
+
+  it.each([["cover_required"], ["preset_tag_required"]])("%s after the entry: the card stays entered, the author is told, and the retry only submits", async (code) => {
+    m.register.mockRejectedValueOnce(new ApiError(409, "fixture", code));
+    await submitFrom(open); await pickEvent("cup"); await confirm();
+    expect([confirmBox(), writes(), entries.cup!.map((e) => e.roleId)]).toEqual([null, [PUT], ["r1"]]);
+    expect(el.textContent).toContain(T("events.submit.left", { title: "織夢杯" }));
+    await again();
+    expect([choice(), confirmBox()!.textContent!.includes(entered())]).toEqual([null, true]);
+    await confirm();
+    expect(writes()).toEqual([POST]);
+  });
+
+  it("a lost answer to the submission is called unknown, not unfinished", async () => {
+    m.register.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await submitFrom(open); await pickEvent("cup"); await confirm();
+    const unknown = T("events.submit.unknown", { title: "織夢杯" }), left = T("events.submit.left", { title: "織夢杯" });
+    expect([confirmBox()!.textContent!.includes(unknown), confirmBox()!.textContent!.includes(left)]).toEqual([true, false]);
+    await back();
+    expect([el.textContent!.includes(unknown), el.textContent!.includes(left)]).toEqual([true, false]);
+  });
+
+  it("the reason a review is too short survives on the page next to the entry message", async () => {
+    m.register.mockRejectedValueOnce(new ApiError(422, "字數不足的原因", "review_length_insufficient"));
+    await submitFrom(open); await pickEvent("cup"); await confirm(); await back();
+    expect(el.textContent).toContain("字數不足的原因");
+    expect(el.textContent).toContain(T("events.submit.left", { title: "織夢杯" }));
+  });
+
   it("cancelling leaves everything untouched", async () => {
     await submitFrom(open);
     await press(one("[data-event-choice] [data-cancel]"));
@@ -258,9 +346,9 @@ describe("askEvent", () => {
   });
 
   beforeEach(async () => { await mount({ template: "<div />" }, "/"); });
-  const ask = (roleId = "r1", provider?: "retired") => {
+  const ask = (roleId = "r1") => {
     const box = { got: undefined as unknown };
-    void lib.askEvent(roleId, provider as never).then((v) => { box.got = v; });
+    void lib.askEvent(roleId).then((v) => { box.got = v; });
     return box;
   };
 
@@ -269,16 +357,16 @@ describe("askEvent", () => {
     expect([await lib.askEvent("r1"), sent]).toEqual([{ eventId: null }, []]);
   });
   it("a card from another service is not asked about", async () => {
-    expect([await lib.askEvent("r1", "retired" as never), sent]).toEqual([{ eventId: null }, []]);
+    expect([await lib.askEvent("r1", { provider: "retired" as never }), sent]).toEqual([{ eventId: null }, []]);
   });
   it("a card already entered is not asked twice", async () => {
     entries.cup = [entry("r1")];
-    expect([await lib.askEvent("r1"), choice(), writes()]).toEqual([{ eventId: null }, null, []]);
+    expect([await lib.askEvent("r1"), choice(), writes()]).toMatchObject([{ eventId: null, event: { id: "cup" } }, null, []]);
   });
   it("does not ask about a card entered in an edition whose entries have closed", async () => {
     events = [cup(), cup({ id: "old", title: "上一屆", phase: "closed" })];
     entries.old = [entry("r1")];
-    expect([await lib.askEvent("r1"), choice()]).toEqual([{ eventId: null }, null]);
+    expect([await lib.askEvent("r1"), choice()]).toMatchObject([{ eventId: null, event: { id: "old" } }, null]);
   });
   it("does not offer the edition this card was removed from", async () => {
     entries.cup = [entry("r1", { removed: true })];
@@ -330,7 +418,11 @@ describe("askEvent", () => {
 
   it("Esc, the backdrop, a second question and leaving the page all count as cancelling", async () => {
     const esc = ask(); await settled();
-    choice()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await settled();
+    (document.activeElement as HTMLElement).blur(); // 點了彈層裡的字
+    await key("Tab");
+    expect(choice()!.contains(document.activeElement)).toBe(true);
+    (document.activeElement as HTMLElement).blur();
+    await key("Escape");
     expect([esc.got, choice()]).toEqual([null, null]);
     const back = ask(); await settled();
     await press(choice()!.parentElement);
@@ -340,6 +432,14 @@ describe("askEvent", () => {
     await router.push("/away"); await settled();
     expect([second.got, choice()]).toEqual([null, null]);
   });
+});
+
+it("sign-up closing after a lost answer still leaves the entry unknown, so it is not called refused", async () => {
+  const entry = lib.eventSubmission({ eventId: "cup", event: cup() as never }, "r1"), submit = vi.fn(), maybe = T("events.submit.maybe", { title: "織夢杯" });
+  refuse = [{ match: /^PUT/, with: offline }, { match: /^PUT/, with: error(409, "event_signup_closed") }];
+  await expect(entry.send("tok", submit)).rejects.toThrow(T("events.submit.unsure"));
+  await expect(entry.send("tok", submit)).rejects.toThrow(maybe);
+  expect([entry.message(""), entry.unfinished, submit.mock.calls.length]).toEqual([maybe, true, 0]);
 });
 
 describe("the event page", () => {
@@ -404,7 +504,7 @@ describe("the event page", () => {
     await open(); await press(enterButton()); await pick("r1");
     const go = one<HTMLButtonElement>("[data-event-entry] [data-confirm]")!;
     go.click(); go.click(); await settled();
-    picker()!.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })); await settled();
+    await key("Escape");
     expect([writes(), !!picker()]).toEqual([[PUT], true]);
     entries.cup = [entry("r1")];
     answer(Response.json({ entries: entries.cup, limit: 1 })); await settled();
@@ -423,6 +523,86 @@ describe("the event page", () => {
     expect([picker(), confirmBox()]).toEqual([null, null]);
     await router.push("/events"); await settled();
     expect([rows().length, writes()]).toEqual([1, [PUT]]);
+  });
+
+  it("after a refusal the keyboard is still in the picker: Tab stays inside and Esc closes it", async () => {
+    let answer = (_r: Response) => {};
+    refuse = [{ match: /^PUT/, with: () => new Promise<Response>((r) => { answer = r; }) }];
+    await open(); await press(enterButton()); await pick("r1");
+    await press(one("[data-event-entry] [data-confirm]"));
+    (document.activeElement as HTMLElement).blur(); // 瀏覽器在按鈕停用時把焦點丟回 body
+    answer(error(409, "event_card_public")()); await settled();
+    expect(document.activeElement).toBe(one("[data-event-entry] [data-confirm]"));
+    (document.activeElement as HTMLElement).blur();
+    await key("Tab");
+    expect(picker()!.contains(document.activeElement)).toBe(true);
+    (document.activeElement as HTMLElement).blur();
+    await key("Escape");
+    expect(picker()).toBeNull();
+  });
+
+  it("with the swap confirm open, Esc closes only that, and the keyboard returns to the picker", async () => {
+    entries.cup = [entry("old")];
+    await open(); await press(named(rows()[0]!, T("events.mine.replace"))); await pick("r1");
+    await press(one("[data-event-entry] [data-confirm]"));
+    (document.activeElement as HTMLElement).blur();
+    await key("Escape");
+    expect([confirmBox(), !!picker(), picker()!.contains(document.activeElement)]).toEqual([null, true, true]);
+    await key("Escape");
+    expect([picker(), writes()]).toEqual([null, []]);
+  });
+
+  it("a lost answer to the entry, then closing: the list shows what the server has", async () => {
+    refuse = [{ match: /^PUT/, with: () => { entries.cup = [entry("r1")]; return offline(); } }];
+    await open(); await press(enterButton()); await pick("r1");
+    await press(one("[data-event-entry] [data-confirm]"));
+    expect(picker()!.querySelector('[role="alert"]')!.textContent).toContain(T("events.unsure"));
+    await press(one("[data-event-entry] [data-cancel]"));
+    expect([picker(), rows().length, enterButton()!.disabled]).toEqual([null, 1, true]);
+  });
+
+  it.each([["lost", offline], ["refused", error(409, "event_card_public")]])("a swap that was %s, then closing: the old card's cancelled review is shown", async (_s, fail) => {
+    entries.cup = [entry("old", { review: "pending" })];
+    refuse = [{ match: /^PUT/, with: () => { entries.cup = [entry("old")]; return fail(); } }];
+    await open(); await press(named(rows()[0]!, T("events.mine.replace"))); await pick("r1");
+    await press(one("[data-event-entry] [data-confirm]")); await confirm();
+    await press(one('[role="alertdialog"] [data-cancel]'));
+    expect(picker()!.querySelector('[role="alert"]')).toBeTruthy();
+    await press(one("[data-event-entry] [data-cancel]"));
+    expect([rows().length, rows()[0]!.textContent!.includes(T("events.mine.none"))]).toEqual([1, true]);
+  });
+
+  it("a lost answer to a withdrawal, then closing: the list is read again, or says that it may be out of date", async () => {
+    entries.cup = [entry("old", { review: "pending" })];
+    const lost = { match: /^DELETE/, with: () => { entries.cup = []; return offline(); } };
+    await open();
+    refuse = [lost, { match: /^GET \/card-events$/, with: offline }]; // 重讀也斷線
+    await press(named(rows()[0]!, T("events.mine.withdraw"))); await confirm();
+    await press(one('[role="alertdialog"] [data-cancel]'));
+    expect([rows().length, one('[data-my-entries] [role="alert"]')!.textContent!.includes(T("events.mine.stale"))]).toEqual([1, true]);
+    await press(named(one("[data-my-entries]")!, T("home.retry")));
+    expect([rows().length, one("[data-my-entries]"), enterButton()!.disabled]).toEqual([0, null, false]);
+  });
+
+  it("an approved card in a trial edition is not said to be waiting for release", async () => {
+    events = [cup({ rehearsal: true })]; entries.cup = [entry("r1", { review: "approved" })];
+    await open();
+    expect([rows()[0]!.textContent!.includes(T("events.mine.approved")), rows()[0]!.textContent!.includes(T("events.mine.approved.trial")), rows()[0]!.textContent!.includes(T("events.trial"))]).toEqual([false, true, true]);
+  });
+
+  it("an older read that answers after the write does not hide that the list may be out of date", async () => {
+    entries.cup = [entry("old", { review: "pending" })];
+    await open();
+    let slow = () => {};
+    const before = Response.json({ entries: entries.cup, limit: 1 });
+    refuse = [{ match: /^GET \/me/, with: () => new Promise<Response>((r) => { slow = () => r(before); }) }];
+    document.dispatchEvent(new Event("visibilitychange")); await settled(); // 切回分頁的重讀，還沒有答案
+    let events = () => {};
+    refuse = [{ match: /^DELETE/, with: offline }, { match: /^GET \/card-events$/, with: () => new Promise<Response>((_, no) => { events = () => no(new TypeError("x")); }) }];
+    await press(named(rows()[0]!, T("events.mine.withdraw"))); await confirm();
+    await press(one('[role="alertdialog"] [data-cancel]'));
+    slow(); await settled(); events(); await settled();
+    expect(one('[data-my-entries] [role="alert"]')?.textContent).toContain(T("events.mine.stale"));
   });
 
   it("a visitor is sent to sign in first", async () => {
@@ -528,6 +708,13 @@ describe("refusals while a card is entered", () => {
     expect(one('.visibility-dialog [role="alert"]')!.textContent).toContain(T("events.error.event_entry_locked"));
   });
 
+  it.each(["signup", "closed"])("a trial edition in %s promises no release in the visibility panel", async (phase) => {
+    events = [cup({ phase, rehearsal: true })]; entries.cup = [entry("r1")];
+    await mount(CardOwnerActions, "/cards/100021", { card });
+    await press(one(".author-visibility > button"));
+    expect(one("[data-event-notice]")!.textContent).toBe(T(`visibility.event.${phase}.trial`, { title: "織夢杯" }));
+  });
+
   it("editing: saving in the editor explains that the content is locked and changes nothing", async () => {
     refuse = [{ match: /^POST \/cards\/r1\/edit/, with: error(409, "event_content_locked") }];
     await mount(CardEditorPage, "/cards/r1/edit");
@@ -572,5 +759,33 @@ describe("copy", () => {
       await applyLocale(locale);
       expect(describeApiError(409, code)).toBe(text[`events.error.${code}`]);
     }
+  });
+});
+
+/** 放在最後：watchFeatures 開了就不會停，之後 null 都算「還在問」 */
+describe.each(PATHS)("the features answer is still on its way, from the %s", (_name, open, isBusy) => {
+  const ordinary = async () => {
+    expect([choice(), isBusy(), confirmBox()!.querySelector("[data-confirm]")!.textContent!.trim()]).toEqual([null, false, T("mine.consent.confirm")]);
+    await confirm();
+    expect([sent, m.ask.mock.calls.length, m.register.mock.calls.length, confirmBox()]).toEqual([[POST], 1, 1, null]);
+  };
+  it.each([["late", () => Response.json({})], ["as an error", error(503, "x")], ["never", null]] as const)("it comes %s: an ordinary author takes the same steps and sends the same requests", async (_s, reply) => {
+    const session = useSession() as unknown as { ready: boolean };
+    let answer = (_r: Response) => {};
+    session.ready = false;
+    refuse = [{ match: /features/, with: () => new Promise<Response>((r) => { answer = r; }) }];
+    watchFeatures(); await settled();
+    session.ready = true; await settled();
+    expect(refuse).toEqual([]); // 真的問出去了，還沒有答案
+    await open(); await press(one('.visibility-picker input[value="public"]'));
+    if (!reply) vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      await press(one("[data-visibility-apply]"));
+      expect([isBusy(), choice(), confirmBox(), sent]).toEqual([true, null, null, []]);
+      if (reply) answer(reply()); else await vi.advanceTimersByTimeAsync(5000);
+      await settled();
+    } finally { vi.useRealTimers(); }
+    await ordinary();
+    answer(Response.json({})); await settled();
   });
 });
