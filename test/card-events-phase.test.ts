@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DAY_MS, eventPhase, releaseSchedule } from "../shared/card-events";
+import { DAY_MS, eventPhase, nextBoundary, releaseSchedule } from "../shared/card-events";
 
 const T = Date.parse("2027-01-04T12:00:00Z");
 const contest = { entryMode: "signup", state: "open", signupFrom: T, signupUntil: T + 7 * DAY_MS, contentUntil: T + 10 * DAY_MS,
@@ -19,6 +19,13 @@ describe("card event phases", () => {
   it("draft and cancelled win over the clock", () => {
     expect(eventPhase({ ...contest, state: "draft" }, T)).toBe("draft");
     expect(eventPhase({ ...contest, state: "cancelled" }, T)).toBe("cancelled");
+  });
+  it("the next boundary is every moment the phase or the released groups change, then nothing", () => {
+    const at: number[] = [];
+    for (let now = T - 1; ; ) { const next = nextBoundary(contest, now); if (next === null) break; at.push((next - T) / DAY_MS); now = next; }
+    expect(at).toEqual([0, 7, 10, 11, 18, 25, 32, 60]);
+    const xmas = { ...contest, entryMode: "window", signupFrom: null, signupUntil: null, contentUntil: null, releases: [], windowFrom: T, windowUntil: T + 11 * DAY_MS, scoreDays: 7 } as const;
+    expect([T - 1, T, T + 18 * DAY_MS].map((now) => nextBoundary(xmas, now))).toEqual([T, T + 18 * DAY_MS, null]);
   });
   it("settled counts as ended", () => expect(eventPhase({ ...contest, state: "settled" }, T)).toBe("ended"));
 });

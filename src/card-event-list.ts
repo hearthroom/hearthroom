@@ -1,5 +1,5 @@
-import { eventPhase, type EntryMode, type EventKind, type EventPhase } from "../shared/card-events";
-import { visibleCardTags } from "../shared/tag-catalog";
+import { eventPhase, nextBoundary, type EntryMode, type EventKind, type EventPhase } from "../shared/card-events";
+import { ADULT_TAG_KEYS, TAG_CATALOG, tagNamesFor, visibleCardTags } from "../shared/tag-catalog";
 import { imageUrl, LOCALES, type Locale, type Localized } from "./blog";
 import { listEvents, NOT_DELETED, type CardEvent } from "./card-events";
 import { decorateCardRows, listCardRowsByIds, toDiscoveryCard } from "./cards";
@@ -14,14 +14,16 @@ import { PUBLIC_CARD } from "./xmas-pick";
 export type EventSort = "heat" | "favorites" | "talks" | "rank";
 export interface EventSummary {
   id: string; kind: EventKind; entryMode: EntryMode; phase: EventPhase; title: string; intro: string; bannerUrl: string | null;
-  signupUntil: number | null; contentUntil: number | null; groups: { no: number; releaseAt: number }[];
+  /** 報名制是開始報名、窗口制是開始收卡 */
+  startsAt: number | null; signupUntil: number | null; contentUntil: number | null; groups: { no: number; releaseAt: number }[];
   entered: number; publicCards: number; scoreDays: number; rehearsal: boolean;
 }
 type Item = { id: number; heat: number; favorites: number; talks: number; adult: boolean; tags: string[]; group: number | null; rank: number | null; publishedAt: number };
 type Viewer = { revision: number; lang: string; allowNsfw: boolean };
 type Ctx = Pick<ExecutionContext, "waitUntil">;
 
-const MAX_TAGS = 50;
+/** 作者用哪一種語言寫的都算同一個類型；目錄外的字不是類型（shared/tag-catalog）。 */
+const KEY_OF = new Map(TAG_CATALOG.flatMap((e) => Object.values(e.names).map((name) => [name, e.key] as const)));
 /** 圣诞的名次存在這個活動鍵下（xmas-pick.ts 的 EVENT）。 */
 const XMAS_AWARDS = "xmas2026";
 
@@ -62,7 +64,7 @@ async function visible(env: Env, event: CardEvent, v: Viewer, now: number, ctx?:
   return value.filter((i) => (v.allowNsfw || !i.adult) && released(i));
 }
 
-export async function eventSummaries(env: Env, revision: number, lang: string, allowNsfw: boolean, now: number, ctx?: Ctx): Promise<{ items: EventSummary[]; current: string | null }> {
+export async function eventSummaries(env: Env, revision: number, lang: string, allowNsfw: boolean, now: number, ctx?: Ctx): Promise<{ items: EventSummary[]; current: string | null; now: number; nextAt: number | null }> {
   const events = (await listEvents(env.DB)).filter((e) => e.state !== "draft");
   const signups = events.filter((e) => e.entryMode === "signup").map((e) => e.id);
   // 報名人數不分讀者；60 秒快照，免得每次開列表都數一次報名列。
@@ -76,12 +78,14 @@ export async function eventSummaries(env: Env, revision: number, lang: string, a
     const publicCards = (await visible(env, e, { revision, lang, allowNsfw }, now, ctx)).length;
     return {
       id: e.id, kind: e.kind, entryMode: e.entryMode, phase: eventPhase(e, now), title: text(e.title, lang), intro: text(e.intro, lang), bannerUrl: imageUrl(e.bannerKey),
-      signupUntil: e.signupUntil, contentUntil: e.contentUntil, groups: e.groups,
+      startsAt: e.entryMode === "window" ? e.windowFrom : e.signupFrom, signupUntil: e.signupUntil, contentUntil: e.contentUntil, groups: e.groups,
       // 窗口制沒有報名這一步：進名單就是公開的卡，人數跟著成人門走。
       entered: e.entryMode === "window" ? publicCards : entered[e.id] ?? 0, publicCards, scoreDays: e.scoreDays, rehearsal: e.rehearsal,
     };
   }));
-  return { items, current: (items.find((i) => i.publicCards > 0) ?? items[0])?.id ?? null };
+  // 階段照伺服器的 now 算；前端拿同一個 now 看「已放出幾組」，到 nextAt 再來讀一次
+  const next = events.map((e) => nextBoundary(e, now)).filter((t) => t !== null);
+  return { items, current: (items.find((i) => i.publicCards > 0) ?? items[0])?.id ?? null, now, nextAt: next.length ? Math.min(...next) : null };
 }
 
 const NO_RANK = 1e9;
@@ -98,11 +102,13 @@ export async function eventCards(
 ): Promise<{ items: { card: ReturnType<typeof toDiscoveryCard>; group: number | null; rank: number | null }[]; total: number; tags: string[]; ranked: boolean }> {
   const seen = await visible(env, event, viewer, Date.now(), ctx);
   const inGroup = q.group === undefined ? seen : seen.filter((i) => i.group === q.group);
-  const tagsOf = (i: Item) => visibleCardTags(i.tags, viewer.allowNsfw);
+  // 標籤照榜單的類型目錄算，回的、收的都是鍵；沒開成人內容的人看不到成人類型，拿鍵來問也是空的
+  const allowed = (key: string) => viewer.allowNsfw || !ADULT_TAG_KEYS.has(key);
   const counts = new Map<string, number>();
-  for (const i of inGroup) for (const t of new Set(tagsOf(i))) counts.set(t, (counts.get(t) ?? 0) + 1);
-  const tags = [...counts].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).slice(0, MAX_TAGS).map(([t]) => t);
-  const matched = q.tag === undefined ? inGroup : inGroup.filter((i) => tagsOf(i).includes(q.tag!));
+  for (const i of inGroup) for (const k of new Set(i.tags.map((t) => KEY_OF.get(t)))) if (k && allowed(k)) counts.set(k, (counts.get(k) ?? 0) + 1);
+  const tags = TAG_CATALOG.map((e) => e.key).filter((k) => counts.has(k)).sort((a, b) => counts.get(b)! - counts.get(a)!);
+  const names = q.tag === undefined ? null : (allowed(q.tag) && tagNamesFor(q.tag)) || [];
+  const matched = names ? inGroup.filter((i) => i.tags.some((t) => names.includes(t))) : inGroup;
   // 預設排序看整組有沒有名次，不看選了哪個標籤：換標籤時預設不會在名次與熱度之間跳。也回給前端，它才知道現在是哪一種。
   const ranked = inGroup.some((i) => i.rank !== null);
   const sort = q.sort ?? (ranked ? "rank" : "heat");

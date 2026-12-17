@@ -101,9 +101,9 @@ it("settled ranks come from the Christmas awards", async () => {
 });
 
 it("choosing a tag never flips the default order between rank and heat", async () => {
-  await card(100001, START + 1, { heat: 50, tags: ["日常"] });
+  await card(100001, START + 1, { heat: 50, tags: ["劇情"] });
   await card(100002, START + 2, { heat: 10, tags: ["校園"] });
-  await card(100003, START + 3, { heat: 30, tags: ["校園", "日常"] });
+  await card(100003, START + 3, { heat: 30, tags: ["校園", "劇情"] });
   expect((await get(XMAS)).json.ranked).toBe(false);
   await env.DB.batch([
     env.DB.prepare("INSERT INTO event_pick_settlements(event,settled_at,receipt,snapshot) VALUES('xmas2026',1,'r','{}')"),
@@ -111,26 +111,52 @@ it("choosing a tag never flips the default order between rank and heat", async (
   ]);
   snapshotCache.namespace += "-b";
   // ranked 說的是整屆（整組）有沒有名次，不看選了哪個標籤、怎麼排：前端靠它知道預設是哪一種排序
-  for (const q of ["", "?sort=heat", `?tag=${encodeURIComponent("日常")}`, `?tag=${encodeURIComponent("校園")}`]) expect((await get(XMAS + q)).json.ranked).toBe(true);
-  expect(ids(await get(`${XMAS}?tag=${encodeURIComponent("校園")}`))).toEqual(["100002", "100003"]);
-  expect(ids(await get(`${XMAS}?tag=${encodeURIComponent("日常")}`))).toEqual(["100001", "100003"]);
+  for (const q of ["", "?sort=heat", "?tag=story", "?tag=school"]) expect((await get(XMAS + q)).json.ranked).toBe(true);
+  expect(ids(await get(`${XMAS}?tag=school`))).toEqual(["100002", "100003"]);
+  expect(ids(await get(`${XMAS}?tag=story`))).toEqual(["100001", "100003"]);
 });
 
 it("adult cards, tags and counts stay hidden without the adult switch", async () => {
   await card(100001, START + 1, { heat: 5, tags: ["校園"] });
   await card(100002, START + 2, { heat: 9, rating: "R", tags: ["校園", "Loli"] });
-  await card(100003, START + 3, { heat: 1, tags: ["Loli", "日常"] });
+  await card(100003, START + 3, { heat: 1, tags: ["Loli", "劇情"] });
   const general = await get(XMAS);
   expect(ids(general)).toEqual(["100001", "100003"]);
   expect(general.json.total).toBe(2);
-  expect(general.json.tags.sort()).toEqual(["日常", "校園"]);
+  expect(general.json.tags.sort()).toEqual(["school", "story"]);
   expect(general.json.items.flatMap((i: any) => i.card.tags)).not.toContain("Loli");
-  expect((await get(`${XMAS}?tag=Loli`)).json.total).toBe(0);
+  // 成人類型挑不出任何卡，連有這個標籤的全年齡卡也不行（不然數量就說出來了）
+  for (const tag of ["loli", "Loli"]) expect((await get(`${XMAS}?tag=${tag}`)).json).toMatchObject({ items: [], total: 0 });
   expect((await get("")).json.items.find((e: any) => e.id === "xmas-2026").publicCards).toBe(2);
   const adult = await get(XMAS, true);
   expect(ids(adult)).toEqual(["100002", "100001", "100003"]);
-  expect(adult.json.tags).toContain("Loli");
+  expect(adult.json.tags).toEqual(["loli", "school", "story"]);
+  expect(ids(await get(`${XMAS}?tag=loli`, true))).toEqual(["100002", "100003"]);
   expect((await get("", true)).json.items.find((e: any) => e.id === "xmas-2026").publicCards).toBe(3);
+});
+
+it("two spellings of one category are one tag that finds both cards; other words are not offered", async () => {
+  await card(100001, START + 1, { heat: 9, tags: ["剧情", "作者自己的字"] });
+  await card(100002, START + 2, { heat: 5, tags: ["劇情", "Story", "校園"] });
+  await card(100003, START + 3, { heat: 1, tags: ["校园"] });
+  await card(100004, START + 4, { heat: 0, tags: ["ストーリー"] });
+  const r = await get(XMAS);
+  expect(r.json.tags).toEqual(["story", "school"]); // 由多到少；同一張卡寫兩種只算一次
+  expect(ids(await get(`${XMAS}?tag=story`))).toEqual(["100001", "100002", "100004"]);
+  // 名字不是鍵：網址只認目錄的鍵
+  for (const tag of ["劇情", "作者自己的字"]) expect((await get(`${XMAS}?tag=${encodeURIComponent(tag)}`)).json).toMatchObject({ items: [], total: 0 });
+});
+
+it("an edition says when it starts, and the list says when to look again", async () => {
+  const now = Date.now();
+  await signup("cup-e", [now + 9 * DAY_MS, now + 16 * DAY_MS], { signupFrom: now + 3_600_000 });
+  await env.DB.prepare("UPDATE card_events SET signup_until=?, content_until=? WHERE id='cup-e'").bind(now + 5 * DAY_MS, now + 6 * DAY_MS).run();
+  const r = await get("");
+  const byId = Object.fromEntries(r.json.items.map((e: any) => [e.id, e]));
+  expect(byId["cup-e"]).toMatchObject({ phase: "upcoming", startsAt: now + 3_600_000 });
+  expect(byId["xmas-2026"].startsAt).toBe(Date.parse("2026-12-20T04:00:00+08:00"));
+  expect(r.json.now).toBeGreaterThanOrEqual(now);
+  expect(r.json.nextAt).toBe(Math.min(...[START, now + 3_600_000].filter((at) => at > r.json.now)));
 });
 
 it("a delisted card disappears at once", async () => {
@@ -206,11 +232,11 @@ it("drafts are invisible", async () => {
 
 it("tag filter and paging agree on the total", async () => {
   for (let i = 0; i < 25; i++) await card(100001 + i, START + i, { heat: i, tags: ["校園"] });
-  await card(100100, START + 99, { heat: 1000, tags: ["日常"] });
-  const first = await get(`${XMAS}?tag=${encodeURIComponent("校園")}`);
+  await card(100100, START + 99, { heat: 1000, tags: ["劇情"] });
+  const first = await get(`${XMAS}?tag=school`);
   expect(first.json.items).toHaveLength(24);
   expect(first.json.total).toBe(25);
-  const second = await get(`${XMAS}?tag=${encodeURIComponent("校園")}&offset=24`);
+  const second = await get(`${XMAS}?tag=school&offset=24`);
   expect(second.json.items).toHaveLength(1);
   expect(second.json.total).toBe(25);
   expect((await get(`${XMAS}?offset=500`)).json).toMatchObject({ items: [], total: 26 });

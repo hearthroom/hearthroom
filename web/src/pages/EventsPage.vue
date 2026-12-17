@@ -4,19 +4,23 @@
  * - 橫幅放最新一屆還沒結束的；都結束了就放選中的那一屆，附最終名次前三。下面的卡片一律是「選中的那一屆」。
  * - 篩選全在網址上（?type=&edition=&sort=&group=&tag=），預設值不寫。不認得或已經不適用的值照預設看，並從網址拿掉，
  *   所以網址說的永遠是畫面上的那一份；上一頁、下一頁、重新整理都回得來。
+ *   整理網址等卡片回來才做：標籤與名次在不在，那時才知道，一起拿掉就只換一次網址。
+ * - 階段與「已放出幾組」一律照伺服器的時刻；到下一個會變的時刻、或切回這個分頁時重讀一次。
  * - 卡片照伺服器的頁讀，一頁 EVENT_PAGE_SIZE 張；每次換條件編一個新號，舊號的回應（含「載入更多」）到了也不採用。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import CardGrid from "@/components/CardGrid.vue";
-import { fetchEventCards, fetchEvents, type EventCard, type EventCards, type EventSort, type EventSummary } from "@/lib/card-events";
+import { adultTagsVisible } from "@/lib/adult-consent";
+import { fetchEventCards, fetchEvents, type EventCard, type EventCards, type EventList, type EventSort, type EventSummary } from "@/lib/card-events";
 import { displayName } from "@/lib/display-name";
 import { monthDayTime, whole } from "@/lib/format";
 import { pageTitle } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 import { EVENT_PAGE_SIZE, type EventKind } from "../../../shared/card-events";
+import { isAdultTag, TAG_CATALOG, tagLabel } from "../../../shared/tag-catalog";
 
 const KINDS: readonly EventKind[] = ["contest", "activity"];
 const SORT_LABELS: Record<EventSort, string> = { rank: "events.sort.rank", heat: "card.stat.heat", favorites: "card.stat.follow", talks: "card.stat.talk" };
@@ -29,29 +33,42 @@ const route = useRoute();
 const router = useRouter();
 const session = useSession();
 
-/** 換語言、換帳號、成人開關變了，整頁重讀 */
-const viewer = computed(() => JSON.stringify([locale.value, session.me?.accountNumId ?? null, session.profile?.showNsfw ?? null]));
+/** 換語言、換帳號、成人設定變了（跟首頁榜單看同樣幾項），整頁重讀 */
+const viewer = computed(() => {
+  const p = session.profile;
+  return JSON.stringify([locale.value, session.me?.accountNumId ?? null, p?.showNsfw ?? null, p?.ageVerified ?? null, p?.adultConsent ?? null]);
+});
 
-const events = ref<{ items: EventSummary[]; current: string | null } | null>(null);
+const events = ref<EventList | null>(null);
 const eventsFailed = ref(false);
-/** 屆次列表到手的時刻：「已公開幾組」跟伺服器給的階段看同一個時間 */
-const now = ref(0);
+const now = computed(() => events.value?.now ?? 0);
 let eventsAsk = 0;
-async function loadEvents() {
+let timer: ReturnType<typeof setTimeout> | undefined;
+/** 只留一個計時器。背景分頁到點不讀，切回來時本來就會讀；太遠的時刻 setTimeout 會溢位，先到上限再說 */
+function lookAgainIn(ms: number) {
+  timer = setTimeout(() => { if (document.visibilityState !== "hidden") void loadEvents(true); }, Math.min(ms, 2 ** 31 - 1));
+}
+/** quiet：畫面已經有內容時的重讀，失敗就留著原本的，一分鐘後再試 */
+async function loadEvents(quiet = false) {
   const mine = ++eventsAsk;
-  eventsFailed.value = false;
+  clearTimeout(timer);
+  if (!quiet) eventsFailed.value = false;
   try {
     const answer = await fetchEvents();
     if (mine !== eventsAsk) return;
-    now.value = Date.now();
     events.value = answer;
+    eventsFailed.value = false;
+    if (answer.nextAt !== null) lookAgainIn(answer.nextAt - answer.now + 1000);
   } catch {
     if (mine !== eventsAsk) return;
+    if (quiet && events.value) { lookAgainIn(60_000); return; }
     events.value = null;
     eventsFailed.value = true;
   }
 }
-watch(viewer, loadEvents, { immediate: true });
+watch(viewer, () => void loadEvents(), { immediate: true });
+const onVisible = () => { if (document.visibilityState === "visible") void loadEvents(true); };
+onMounted(() => document.addEventListener("visibilitychange", onVisible));
 
 // ---- 篩選：網址上的值先對照現有的選項，對不上就當沒寫 ----
 const asked = (key: string) => typeof route.query[key] === "string" && route.query[key] ? route.query[key] as string : undefined;
@@ -65,7 +82,14 @@ const edition = computed(() => editions.value.find((e) => e.id === asked("editio
 const groups = computed(() => (edition.value && edition.value.groups.length > 1 ? edition.value.groups : []));
 const group = computed(() => groups.value.find((g) => String(g.no) === asked("group")));
 const askedSort = computed(() => (Object.keys(SORT_LABELS) as EventSort[]).find((s) => s === asked("sort")));
-const tag = computed(() => asked("tag"));
+/** 標籤是類型目錄的鍵；沒開成人內容的人帶著成人類型的連結進來，當沒選（帳號設定還沒到時先照送，由伺服器決定） */
+const tag = computed(() => {
+  const key = asked("tag");
+  if (!key || !TAG_CATALOG.some((e) => e.key === key)) return undefined;
+  return isAdultTag(key) && session.profile && !adultTagsVisible(session) ? undefined : key;
+});
+const tagName = (key: string) => { const entry = TAG_CATALOG.find((e) => e.key === key); return entry ? tagLabel(entry, locale.value) : key; };
+const released = (e: EventSummary) => e.groups.filter((g) => g.releaseAt <= now.value).length;
 
 const page = ref<EventCards | null>(null);
 const loading = ref(false);
@@ -74,7 +98,7 @@ const loadingMore = ref(false);
 const moreFailed = ref(false);
 const offset = ref(0);
 let cardsAsk = 0;
-let shownEdition: string | undefined;
+let shownFor = "";
 
 /** 沒選排序時伺服器照什麼排：有最終名次就照名次。卡片還沒到之前不知道，先都不亮 */
 const defaultSort = computed<EventSort | undefined>(() => page.value ? (page.value.ranked ? "rank" : "heat") : undefined);
@@ -83,9 +107,11 @@ const filter = () => ({ sort: askedSort.value, group: group.value?.no, tag: tag.
 
 async function loadCards() {
   const mine = ++cardsAsk, id = edition.value?.id;
-  // 換屆次就清空（舊卡留著會像是新的這一屆的）；只換條件時舊卡先留在原地變淡，捲動位置不動
-  if (id !== shownEdition) page.value = null;
-  shownEdition = id;
+  // 換屆次就清空（舊卡留著會像是新的這一屆的），換人或改成人設定也是（舊卡可能是他不該再看到的）；
+  // 只換條件時舊卡先留在原地變淡，捲動位置不動
+  const showing = JSON.stringify([viewer.value, id]);
+  if (showing !== shownFor) page.value = null;
+  shownFor = showing;
   failed.value = moreFailed.value = loadingMore.value = false;
   loading.value = !!id;
   if (!id) return;
@@ -93,9 +119,9 @@ async function loadCards() {
   try {
     const answer = await fetchEventCards(id, query);
     if (mine !== cardsAsk) return;
-    // 這一組沒有這個標籤、這一屆還沒有名次：拿掉那個條件，網址一變就會照新條件重讀
+    // 這一組沒有這個標籤、這一屆還沒有名次：連同其他不認得的值一起拿掉，網址一變就會照新條件重讀
     const stale = [...(query.tag !== undefined && !answer.tags.includes(query.tag) ? ["tag"] : []), ...(query.sort === "rank" && !answer.ranked ? ["sort"] : [])];
-    if (stale.length) { drop(stale); return; }
+    if (stale.length) { tidy(stale); return; }
     page.value = answer;
     offset.value = EVENT_PAGE_SIZE;
   } catch {
@@ -106,7 +132,8 @@ async function loadCards() {
   }
   loading.value = false;
 }
-watch(() => events.value && JSON.stringify([viewer.value, edition.value?.id, filter()]), (key) => { if (key) void loadCards(); }, { immediate: true });
+// 到點開始、又放出一組時也要重讀，所以階段與組數也算在內
+watch(() => events.value && JSON.stringify([viewer.value, edition.value && [edition.value.id, edition.value.phase, released(edition.value)], filter()]), (key) => { if (key) void loadCards(); }, { immediate: true });
 
 async function loadMore() {
   const mine = cardsAsk, id = edition.value?.id;
@@ -128,15 +155,12 @@ async function loadMore() {
 }
 
 // ---- 網址 ----
-function drop(keys: string[]) {
-  void router.replace({ query: Object.fromEntries(Object.entries(route.query).filter(([k]) => !keys.includes(k))), hash: route.hash });
-}
-watch(() => [events.value, route.query], () => {
-  if (!events.value) return;
+function tidy(stale: string[] = []) {
   const used: Record<string, unknown> = { type: kind.value, edition: edition.value?.id, sort: askedSort.value, group: group.value && String(group.value.no), tag: tag.value };
-  const unknown = Object.keys(used).filter((k) => k in route.query && route.query[k] !== used[k]);
-  if (unknown.length) drop(unknown);
-}, { immediate: true });
+  const drop = Object.keys(used).filter((k) => k in route.query && (stale.includes(k) || route.query[k] !== used[k]));
+  if (drop.length) void router.replace({ query: Object.fromEntries(Object.entries(route.query).filter(([k]) => !drop.includes(k))), hash: route.hash });
+}
+watch(() => [events.value, route.query, loading.value], () => { if (events.value && !loading.value) tidy(); }, { immediate: true });
 
 function go(patch: Record<string, string | undefined>) {
   void router.push({ query: Object.fromEntries(Object.entries({ ...route.query, ...patch }).filter(([, v]) => v !== undefined)) });
@@ -146,13 +170,18 @@ const goEdition = (next: EventSummary | undefined, k = kind.value) =>
   go({ type: k, edition: next?.id === defaultOf(ofKind(k))?.id ? undefined : next?.id, group: undefined, tag: undefined });
 const goKind = (k?: EventKind) => goEdition(!k || edition.value?.kind === k ? edition.value : defaultOf(ofKind(k)), k);
 
-const rows = computed(() => [
+interface Option { label: string; title?: string; on: boolean; pick: () => void; off?: () => void }
+const tags = computed(() => [...new Set([...(page.value?.tags ?? []), ...(tag.value ? [tag.value] : [])])]);
+const rows = computed<{ name: string; options: Option[] }[]>(() => [
   { name: "type", options: [undefined, ...KINDS].map((k) => ({ label: t(k ? `events.type.${k}` : "events.all"), on: kind.value === k, pick: () => goKind(k) })) },
-  { name: "edition", options: editions.value.map((e) => ({ label: e.title, on: edition.value?.id === e.id, pick: () => goEdition(e) })) },
-  { name: "sort", options: (Object.keys(SORT_LABELS) as EventSort[]).filter((s) => s !== "rank" || page.value?.ranked).map((s) => ({ label: t(SORT_LABELS[s]), on: sort.value === s, pick: () => go({ sort: s === defaultSort.value ? undefined : s }) })) },
+  { name: "edition", options: editions.value.map((e) => ({ label: e.title, title: e.title, on: edition.value?.id === e.id, pick: () => goEdition(e) })) },
+  { name: "sort", options: (Object.keys(SORT_LABELS) as EventSort[]).filter((s) => s !== "rank" || page.value?.ranked || askedSort.value === "rank").map((s) => ({ label: t(SORT_LABELS[s]), on: sort.value === s, pick: () => go({ sort: s === defaultSort.value ? undefined : s }) })) },
   { name: "group", options: groups.value.length ? [undefined, ...groups.value].map((g) => ({ label: g ? t("events.group", { n: g.no }) : t("events.all"), on: group.value?.no === g?.no, pick: () => go({ group: g && String(g.no) }) })) : [] },
-  { name: "tag", options: page.value?.tags.length ? [undefined, ...page.value.tags].map((name) => ({ label: name ?? t("events.all"), on: tag.value === name, pick: () => go({ tag: tag.value === name ? undefined : name }) })) : [] },
+  // 選中的標籤再點一次就拿掉；讀不到卡片時也要留著它，不然關不掉
+  { name: "tag", options: tags.value.length ? [undefined, ...tags.value].map((key) => ({ label: key ? tagName(key) : t("events.all"), on: tag.value === key, pick: () => go({ tag: key }), off: key ? () => go({ tag: undefined }) : undefined })) : [] },
 ].filter((row) => row.options.length));
+/** 點已經選中的那顆什麼都不變 */
+const press = (o: Option) => { if (!o.on) o.pick(); else if (o.off) o.off(); };
 /** 手機上一列橫向捲：選中的那顆在畫面外就捲到它，否則看不出現在看的是哪一屆。只在選中的換了時動，不搶使用者自己捲的位置 */
 const filters = ref<HTMLElement | null>(null);
 watch(() => rows.value.map((row) => `${row.name}${row.options.findIndex((o) => o.on)}`).join(), () => {
@@ -167,10 +196,16 @@ const banner = computed(() => events.value?.items.find((e) => UNDER_WAY.includes
 const count = (key: string, n: number, named: Record<string, unknown> = {}) => t(key, { n: whole(n), ...named }, n);
 /** 還沒有卡公開時，第一批什麼時候公開 */
 const firstRelease = (e: EventSummary) => e.groups.length && e.groups[0]!.releaseAt > now.value ? t("events.release.first", { time: monthDayTime(e.groups[0]!.releaseAt) }) : "";
+const startLine = (e: EventSummary) => {
+  if (e.startsAt === null) return "";
+  const time = monthDayTime(e.startsAt);
+  if (e.entryMode === "window") return t("events.banner.starts", { time });
+  return t(e.groups.length > 1 ? "events.banner.opensGroups" : "events.banner.opens", { time, groups: e.groups.length, release: monthDayTime(e.groups[0]!.releaseAt) });
+};
 const bannerLine = computed(() => {
   const e = banner.value;
   if (!e || e.phase === "cancelled") return "";
-  if (e.phase === "upcoming") return firstRelease(e);
+  if (e.phase === "upcoming") return startLine(e);
   if (e.phase === "signup") return count("events.banner.signup", e.entered, { time: monthDayTime(e.signupUntil!) });
   if (e.phase === "closed" || e.phase === "locked") {
     return count(e.groups.length > 1 ? "events.banner.closedGroups" : "events.banner.closed", e.entered, { groups: e.groups.length, time: monthDayTime(e.groups[0]!.releaseAt) });
@@ -179,7 +214,7 @@ const bannerLine = computed(() => {
   if (e.groups.length < 2) return count("events.banner.cards", e.publicCards);
   const next = e.groups.find((g) => g.releaseAt > now.value);
   return next
-    ? count("events.banner.groupsOut", e.publicCards, { groups: e.groups.length, out: e.groups.filter((g) => g.releaseAt <= now.value).length, next: next.no, time: monthDayTime(next.releaseAt) })
+    ? count("events.banner.groupsOut", e.publicCards, { groups: e.groups.length, out: released(e), next: next.no, time: monthDayTime(next.releaseAt) })
     : count("events.banner.groupsAllOut", e.publicCards, { groups: e.groups.length });
 });
 /** 最終名次前三：另外讀一次，下面的卡片可能正照別的方式排、或篩過。讀不到就不放 */
@@ -198,7 +233,7 @@ const emptyHint = computed(() => {
   if (!e) return t("events.empty.none.hint");
   if (e.rehearsal) return t("events.trial");
   if (group.value && group.value.releaseAt > now.value) return t("events.release.group", { n: group.value.no, time: monthDayTime(group.value.releaseAt) });
-  return firstRelease(e) || t("events.empty.cards.hint");
+  return firstRelease(e) || (e.phase === "upcoming" && startLine(e)) || t("events.empty.cards.hint");
 });
 
 // 每次導航（含只換篩選）路由守衛都會先放回站名，所以跟著網址重寫
@@ -208,7 +243,12 @@ const robots = document.createElement("meta");
 robots.name = "robots";
 robots.content = "noindex";
 onMounted(() => document.head.append(robots));
-onBeforeUnmount(() => { eventsAsk++; cardsAsk++; topAsk++; robots.remove(); });
+onBeforeUnmount(() => {
+  eventsAsk++; cardsAsk++; topAsk++;
+  clearTimeout(timer);
+  document.removeEventListener("visibilitychange", onVisible);
+  robots.remove();
+});
 </script>
 
 <template>
@@ -217,7 +257,7 @@ onBeforeUnmount(() => { eventsAsk++; cardsAsk++; topAsk++; robots.remove(); });
 
     <div v-if="eventsFailed" class="notice notice--error ev__error" role="alert">
       <p>{{ t("home.firstError") }}</p>
-      <button type="button" class="btn" @click="loadEvents">{{ t("home.retry") }}</button>
+      <button type="button" class="btn" @click="loadEvents()">{{ t("home.retry") }}</button>
     </div>
 
     <template v-else-if="!events">
@@ -253,7 +293,7 @@ onBeforeUnmount(() => { eventsAsk++; cardsAsk++; topAsk++; robots.remove(); });
         <div v-for="row in rows" :key="row.name" class="ev-filters__row" role="group" :aria-label="t(`events.filter.${row.name}`)" :data-filter="row.name">
           <span class="ev-filters__label" aria-hidden="true">{{ t(`events.filter.${row.name}`) }}</span>
           <div class="ev-filters__chips">
-            <button v-for="(o, i) in row.options" :key="i" type="button" class="chip ev-chip" :class="{ 'is-on': o.on }" :aria-pressed="o.on" @click="o.pick">{{ o.label }}</button>
+            <button v-for="(o, i) in row.options" :key="i" type="button" class="chip ev-chip" :class="{ 'is-on': o.on }" :aria-pressed="o.on" :title="o.title" @click="press(o)"><span class="ev-chip__text">{{ o.label }}</span></button>
           </div>
         </div>
       </div>
@@ -310,7 +350,9 @@ onBeforeUnmount(() => { eventsAsk++; cardsAsk++; topAsk++; robots.remove(); });
 .ev-filters__row { display: contents; }
 .ev-filters__label { display: flex; align-items: center; min-height: var(--h-sm); align-self: start; font-size: 12px; font-weight: 500; color: var(--text-3); white-space: nowrap; }
 .ev-filters__chips { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
-.ev-chip { flex: none; height: var(--h-sm); padding: 0 12px; font-size: 13px; white-space: nowrap; }
+/* 屆次名稱最長 120 字：一顆最寬就是這一欄，多的用省略號（全名在提示與下面那句） */
+.ev-chip { flex: none; max-width: 100%; height: var(--h-sm); padding: 0 12px; font-size: 13px; white-space: nowrap; }
+.ev-chip__text { overflow: hidden; min-width: 0; text-overflow: ellipsis; }
 .ev-chip.is-on { background: var(--accent-tint); color: var(--accent-text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 45%, transparent); }
 
 .ev__showing { margin: 0 0 var(--s-3); font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; }

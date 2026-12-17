@@ -39,3 +39,12 @@ export function eventPhase(e: EventTimes, now: number): EventPhase {
   if (now < first) return "locked";
   return now < last + scoring ? "running" : "ended";
 }
+
+/** now 之後最近一次「階段或已放出的組」會變的時刻；不會再變就是 null。前端到點重讀，不自己算階段。 */
+export function nextBoundary(e: EventTimes, now: number): number | null {
+  const scoring = e.scoreDays * DAY_MS, last = e.releases.at(-1);
+  const at = e.entryMode === "window"
+    ? [e.windowFrom, e.windowUntil === null ? null : e.windowUntil + scoring]
+    : [e.signupFrom, e.signupUntil, e.contentUntil, ...e.releases, last === undefined ? null : last + scoring];
+  return at.reduce<number | null>((min, t) => (t !== null && t > now && (min === null || t < min) ? t : min), null);
+}
