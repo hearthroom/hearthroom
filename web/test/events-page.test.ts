@@ -7,7 +7,7 @@ import { createApp, nextTick, type App } from "vue";
 import { createPinia } from "pinia";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";
 
-const mocks = vi.hoisted(() => ({ fetchEvents: vi.fn(), fetchEventCards: vi.fn() }));
+const mocks = vi.hoisted(() => ({ fetchEvents: vi.fn(), fetchEventCards: vi.fn(), myEvents: vi.fn() }));
 vi.mock("../src/lib/session", async () => {
   const { reactive } = await import("vue");
   const s = reactive({ ready: true, restoreError: false, me: { accountNumId: 1 }, profile: { showNsfw: false, ageVerified: false, adultConsent: false }, accessToken: async () => "tok" });
@@ -51,6 +51,7 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", async () => new Response("{}")); // 頁面周邊的小請求不要真的連出去
   session.profile = { showNsfw: false, ageVerified: false, adultConsent: false };
   mocks.fetchEvents.mockReset().mockResolvedValue(list([signup, past, oldest, xmas], "cup-2"));
+  mocks.myEvents.mockReset().mockResolvedValue([]); // 自己的參賽卡在 event-entry.test.ts
   mocks.fetchEventCards.mockReset().mockImplementation(async (id: string) => cards(id === "xmas" ? [901] : [201, 202]));
 });
 afterEach(() => { app?.unmount(); app = null; el?.remove(); document.body.innerHTML = ""; vi.unstubAllGlobals(); });
@@ -232,7 +233,7 @@ describe("banner", () => {
     expect(text).toContain("第三屆");
     expect(text).toContain(T("events.phase.signup"));
     expect(text).toContain(T("events.banner.signup", { n: "86", time: monthDayTime(signup.signupUntil as number) }, 86));
-    expect(banner().querySelector("button, a")).toBeNull(); // 「選卡參賽」由下一個任務接上，現在不放按不動的鈕
+    expect([...banner().querySelectorAll("button, a")].map((b) => b.textContent!.trim())).toEqual([T("events.enter.open")]);
     expect(shown()).toEqual(["卡201", "卡202"]);
     expect(el.textContent).toContain(T("events.showing", { title: "第二屆" }));
     expect(banner().compareDocumentPosition(row("type")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -256,7 +257,7 @@ describe("banner", () => {
     mocks.fetchEvents.mockResolvedValue(list([live, past], "cup-2"));
     await mount("/events");
     expect(banner().textContent).toContain(line());
-    expect(banner().querySelector("a")).toBeNull();
+    expect(banner().querySelector("a, button")).toBeNull();
   });
 
   it("says when Christmas starts, above and in the empty list", async () => {

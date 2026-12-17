@@ -137,6 +137,7 @@ import { useLocalePath } from "@/lib/use-locale";
 import { useSession } from "@/lib/session";
 import { confirmDialog, confirmForm, confirmPublication } from "@/lib/confirm";
 import { wrapTab } from "@/lib/focus-trap";
+import { askEvent, eventSubmission } from "@/lib/card-events";
 import { askRating, rate, ratingLocale, ratingName, usable, withFloor } from "@/lib/rating";
 import RatingMark from "@/components/RatingMark.vue";
 import { isRating, isRatingLock, R18_LOCK_ERROR, R18_LOCK_MESSAGES, type Rating, type RatingAnswers, type RatingLock } from "../../../shared/content-rating";
@@ -2461,11 +2462,15 @@ async function publish(expected:WorkVisibility) {
   const source=roleId.value,provider=editorProvider.value,actor=session.me?.accountNumId;
   const valid=()=>roleId.value===source&&editorProvider.value===provider&&session.me?.accountNumId===actor;
   const rated=await editRating();if(!rated||!valid())return;
+  // 公開過的卡不能參賽，不問；不必問時這一步沒有畫面也沒有請求
+  const choice=expected.everPublic?{eventId:null}:await askEvent(source,provider);if(!choice||!valid())return;
+  const entry=eventSubmission(choice,source);
   const options = {
     title: t("mine.consent.title"), message: t("workspace.reviewConsent"),
     confirmText: t("mine.consent.confirm"),
     // 打作品名去 Wikidata 找候選，點了就對上編號；找不到照打，當自由文字
     field: { label: t("editor.fandom.label"), placeholder: t("editor.fandom.placeholder"), hint: t("editor.fandom.hint"), maxlength: 60, initial: cardFandom.value, initialId: cardFandomId.value || undefined, lookup: (q:string) => fetchFandomLookup(q) },
+    ...entry.confirm,
   };
   let missingPresetTag=false,missingCover=false;
   const send=async(answer:{text:string;id?:string;update?:import('../../../shared/card-update').UpdateIntent})=>{
@@ -2474,7 +2479,7 @@ async function publish(expected:WorkVisibility) {
       const token=await session.accessToken();if(!valid())return;
       if(!token)throw new Error(t('auth.expired'));
       if(expected.everPublic)await registerCard(source,token,rated,[],provider,answer.text,answer.id,expected,answer.update);
-      else await registerCard(source,token,rated,[],provider,answer.text,answer.id,expected);
+      else await entry.send(token,()=>registerCard(source,token,rated,[],provider,answer.text,answer.id,expected));
     }catch(e){
       if(valid()&&e instanceof ApiError&&e.code==='cover_required'){missingCover=true;return;}
       if(valid()&&e instanceof ApiError&&e.code==='preset_tag_required'){missingPresetTag=true;return;}
@@ -2493,6 +2498,7 @@ async function publish(expected:WorkVisibility) {
       if(!ok||!valid())return;
     }else{
       const answer=await confirmForm({...options,cancelText:t('cardUpdate.update.back'),valid,onConfirm:send});
+      if(entry.left&&valid())error.value=entry.left;
       if(missingCover){if(valid())await focusCover(true,true);return;}
       if(missingPresetTag){if(valid())await focusPresetTags({prompt:true,serverRejected:true});return;}
       if(!answer||!valid())return;

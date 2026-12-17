@@ -12,7 +12,9 @@ import { wrapTab } from '@/lib/focus-trap';
 import { createVisibilityController } from '@/lib/visibility-controller';
 import { visibilityStateKey } from '@/lib/visibility-presentation';
 import { requiresFirstRegistration,type WorkAccess,type WorkVisibility } from '@/lib/work-visibility';
-import type { ProviderId } from '@/lib/provider';
+import { DEFAULT_PROVIDER,type ProviderId } from '@/lib/provider';
+import { enteredEvent,type EventSummary } from '@/lib/card-events';
+import { eventsOpen } from '@/lib/features';
 import {useWorkVisibilityCapability} from '@/lib/work-visibility-capability';
 import VisibilityPicker from './VisibilityPicker.vue';
 import CreatorSeasonEntry from './CreatorSeasonEntry.vue';
@@ -40,8 +42,16 @@ async function readQuota(){
   localQuotaShared.value=!!quota?.deviceShared;
  }catch{/* Mutations still enforce quota on the server. */}
 }
+/** 這張卡正在參加的賽事：參賽期間不能分享，先在畫面上說，不等伺服器拒絕。沒開功能的人不會有請求 */
+const event=shallowRef<EventSummary|null>(null);
+async function readEvent(){
+ if(!eventsOpen.value||props.provider!==DEFAULT_PROVIDER||!visibilityEnabled.value||!props.id||!props.actor)return;
+ const g=generation;
+ try{const token=await props.token();if(!token)return;const found=await enteredEvent(props.id,token);if(g===generation)event.value=found;}catch{/* 讀不到就照原樣，伺服器仍會擋下並說明原因。 */}
+}
+watch(eventsOpen,()=>void readEvent());
 watch(()=>[props.id,props.provider,props.actor,visibilityEnabled.value] as const,async()=>{
- const g=++generation;controller.value=null;refCode.value=null;invite.value='';serverMissingPresetTag.value=false;serverMissingCover.value=false;presetTagPromptSeq.value=0;
+ const g=++generation;controller.value=null;event.value=null;void readEvent();refCode.value=null;invite.value='';serverMissingPresetTag.value=false;serverMissingCover.value=false;presetTagPromptSeq.value=0;
  localQuotaFull.value=false;localQuotaShared.value=false;
  if(!visibilityEnabled.value||!props.id||!props.actor)return;
  const c=createVisibilityController({id:props.id,provider:props.provider,actor:props.actor,token:props.token});controller.value=c;await c.load();
@@ -61,7 +71,7 @@ const label=computed(()=>phase.value!=='ready'?t('visibility.title'):value.value
 const state=computed(()=>{if(phase.value!=='ready')return t(phase.value==='error'?'visibility.loadFailed':phase.value==='unknown'||phase.value==='retryable'?'visibility.operation.unknown':phase.value==='saving'?'visibility.operation.updating':'visibility.operation.checking');const v=value.value;if(!v)return '';const text=t(visibilityStateKey(v,props.editor),{note:v.reviewNote??'',reason:v.restrictionNote??''});return !v.requiresReview&&v.access!=='public'&&v.everPublic&&v.restriction==='none'&&v.review==='none'?text+' '+t(v.actions.includes('restore_public')?'visibility.state.restoreReady':v.revisionState==='changed'?'visibility.state.reviewChanged':'visibility.state.reviewUnknown'):text;});
 function focusDialog(){const el=(serverMissingPresetTag.value?box.value?.querySelector('.visibility-missing'):null)??box.value?.querySelector('input:checked:not(:disabled)')??box.value?.querySelector('button:not(:disabled)')??box.value;(el as HTMLElement|null)?.focus();}
 watch([value,phase,shareDone],()=>{if(openDialog.value&&document.activeElement===document.body)focusDialog();},{flush:'post'});
-async function open(){if(!visibilityEnabled.value)return;if(props.actor)void ownReferralCode(props.actor,props.token,props.provider).then(code=>{refCode.value=code;});previous=document.activeElement as HTMLElement;shareDone.value=false;openDialog.value=true;if(!locked.value)await controller.value?.load();await readQuota();await nextTick();focusDialog();}
+async function open(){if(!visibilityEnabled.value)return;if(props.actor)void ownReferralCode(props.actor,props.token,props.provider).then(code=>{refCode.value=code;});previous=document.activeElement as HTMLElement;shareDone.value=false;openDialog.value=true;void readEvent();if(!locked.value)await controller.value?.load();await readQuota();await nextTick();focusDialog();}
 function dismiss(){const opener=previous;openDialog.value=false;void nextTick(()=>{if(!openDialog.value&&opener?.isConnected)opener.focus();});}
 function close(){if(busy.value)return;dismiss();}
 function keyboard(e:KeyboardEvent){if(e.key==='Escape'){e.preventDefault();close();}else wrapTab(e,box.value);}
@@ -98,24 +108,28 @@ function onMissing(){
  void router.push(platformPath(lp(`/cards/${props.cardId??props.id}/edit?section=basic&focus=${serverMissingCover.value?'cover':'tags'}`),props.provider));
 }
 function submit(){if(!value.value)return;if(openDialog.value)dismiss();emit('submit',value.value);}
-async function reload(){await controller.value?.load();}
-defineExpose({open,reload,value,showPresetTagMissing,showCoverMissing});
+/** 內容截止後不能再送審 */
+const contentLocked=computed(()=>!!event.value&&['locked','running'].includes(event.value.phase));
+async function reload(){void readEvent();await controller.value?.load();}
+defineExpose({open,reload,value,contentLocked,showPresetTagMissing,showCoverMissing});
 onBeforeUnmount(()=>{generation++;clearTimeout(poll);if(openDialog.value){const app=document.getElementById('app');if(app)app.inert=appInert;}});
 </script>
 <template>
  <div v-if="visibilityEnabled" class="author-visibility" :class="{'author-visibility--inline':inline}">
   <template v-if="inline"><h2>{{ t('visibility.title') }}</h2>
-   <VisibilityPicker :value="value" :resume-action="controller?.resumeAction.value" :phase="disabled?'saving':phase" :new-card="!id" :dirty="dirty" :missing="effectiveMissing" :preview-missing="previewMissing" @cover="onCover" :select-public="presetTagPromptSeq" :quota-full="fullQuota" :quota-shared="sharedQuota" :share-url="shareUrl" :share-role="id" :appeal-url="invite||lp('/me/community')" @apply="apply" @submit="submit" @cancel-review="controller?.cancelReview()" @check="controller?.check()" @resume="controller?.resume()" @reload="reload" @missing="onMissing"><CreatorSeasonEntry v-if="value&&!value.everPublic" where="editor" /></VisibilityPicker>
+   <VisibilityPicker :value="value" :event="event" :resume-action="controller?.resumeAction.value" :phase="disabled?'saving':phase" :new-card="!id" :dirty="dirty" :missing="effectiveMissing" :preview-missing="previewMissing" @cover="onCover" :select-public="presetTagPromptSeq" :quota-full="fullQuota" :quota-shared="sharedQuota" :share-url="shareUrl" :share-role="id" :appeal-url="invite||lp('/me/community')" @apply="apply" @submit="submit" @cancel-review="controller?.cancelReview()" @check="controller?.check()" @resume="controller?.resume()" @reload="reload" @missing="onMissing"><CreatorSeasonEntry v-if="value&&!value.everPublic" where="editor" /></VisibilityPicker>
   </template>
   <template v-else-if="!dialogOnly"><p v-if="value" class="muted author-visibility__state" role="status">{{ state }}</p><button type="button" class="btn" :disabled="disabled||!id" :aria-label="`${t('visibility.title')}: ${label}`" @click="open">{{ t('visibility.title') }} <span v-if="value" class="author-visibility__short">{{ label }}</span></button></template>
   <p v-if="controller?.message.value==='conflict'" class="notice" role="status">{{ t('visibility.conflict') }}</p>
   <p v-if="controller?.message.value==='denied'" class="notice notice--error" role="alert">{{ t('state.forbidden') }}</p>
+  <p v-if="!openDialog&&controller?.message.value==='event_entry_locked'" class="notice notice--error" role="alert">{{ t('events.error.event_entry_locked') }}</p>
   <p v-if="!openDialog&&controller?.message.value==='publication_fields_required'" class="notice notice--error" role="alert">{{ t('error.publicationFieldsRequired') }}</p>
   <Teleport to="body"><div v-if="openDialog" class="modal-backdrop visibility-backdrop" @click.self="close" @keydown="keyboard"><section ref="box" class="modal panel visibility-dialog" role="dialog" tabindex="-1" aria-modal="true" aria-labelledby="visibility-dialog-title">
    <header><h2 id="visibility-dialog-title">{{ t(shareDone?'visibility.share.title':'visibility.title') }}</h2><button type="button" class="btn btn--icon" :disabled="busy" :aria-label="t('visibility.close')" @click="close">×</button></header><p class="visibility-dialog__name" :title="name">{{ name }}</p>
    <p v-if="shareDone" class="muted" role="status">{{ t('visibility.share.hint') }}</p>
+   <p v-if="controller?.message.value==='event_entry_locked'" class="notice notice--error" role="alert">{{ t('events.error.event_entry_locked') }}</p>
    <p v-if="controller?.message.value==='publication_fields_required'" class="notice notice--error" role="alert">{{ t('error.publicationFieldsRequired') }}</p>
-   <VisibilityPicker :value="value" :resume-action="controller?.resumeAction.value" :phase="disabled?'saving':phase" :dirty="dirty" :missing="effectiveMissing" :preview-missing="previewMissing" @cover="onCover" :select-public="presetTagPromptSeq" :quota-full="fullQuota" :quota-shared="sharedQuota" :share-url="shareUrl" :share-role="id" :appeal-url="invite||lp('/me/community')" primary @apply="apply" @submit="submit" @cancel-review="controller?.cancelReview()" @check="controller?.check()" @resume="controller?.resume()" @reload="reload" @missing="onMissing"><CreatorSeasonEntry v-if="value&&!value.everPublic" where="editor" /></VisibilityPicker>
+   <VisibilityPicker :value="value" :event="event" :resume-action="controller?.resumeAction.value" :phase="disabled?'saving':phase" :dirty="dirty" :missing="effectiveMissing" :preview-missing="previewMissing" @cover="onCover" :select-public="presetTagPromptSeq" :quota-full="fullQuota" :quota-shared="sharedQuota" :share-url="shareUrl" :share-role="id" :appeal-url="invite||lp('/me/community')" primary @apply="apply" @submit="submit" @cancel-review="controller?.cancelReview()" @check="controller?.check()" @resume="controller?.resume()" @reload="reload" @missing="onMissing"><CreatorSeasonEntry v-if="value&&!value.everPublic" where="editor" /></VisibilityPicker>
    <div class="modal__actions"><button type="button" class="btn" :disabled="busy" @click="close">{{ t(shareDone?'visibility.done':'visibility.close') }}</button></div>
   </section></div></Teleport>
  </div>

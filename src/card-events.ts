@@ -280,7 +280,8 @@ export async function assignGroups(db: D1Database, id: string, items: { roleId: 
 // ---- 報名 ---------------------------------------------------------------------
 
 export type EntryReview = "none" | "pending" | "approved" | "rejected";
-export interface MyEntry { roleId: string; name: string | null; coverUrl: string | null; review: EntryReview; group: number | null; enteredAt: number }
+/** removed：被站方移出這一屆，不能再報；不佔名額。自己退出的不列。 */
+export interface MyEntry { roleId: string; name: string | null; coverUrl: string | null; review: EntryReview; group: number | null; enteredAt: number; removed?: true }
 type Entry = { member_id: string; state: "entered" | "withdrawn" | "removed" };
 
 // 以下片段的 e 是 card_event_entries 的別名。
@@ -509,14 +510,15 @@ export async function retireCancelledEntries(env: Env, now: number): Promise<voi
 /** 名稱與封面來自站上的卡片列；還沒送審的卡沒有，回 null，由網頁用作者自己的卡片清單補。 */
 export async function myEntries(db: D1Database, eventId: string, memberId: string, lang = "zh"): Promise<MyEntry[]> {
   // 指定索引：不指定時會掃整屆的報名列。審核結果看最新一張單。作者看不到還沒通過的改判單；封存還在排隊時沒有單，但對作者來說已經送審。
-  const { results } = await db.prepare(`SELECT e.source_role_id, e.group_no, e.entered_at, c.names, c.background_url,
+  const { results } = await db.prepare(`SELECT e.source_role_id, e.state, e.group_no, e.entered_at, c.names, c.background_url,
       CASE WHEN EXISTS (SELECT 1 FROM hosting_seal_jobs j WHERE j.provider = e.provider AND j.source_role_id = e.source_role_id AND j.state = 'queued') THEN 'pending'
       ELSE COALESCE((SELECT CASE WHEN s.status = 'superseded' THEN 'none' WHEN s.status = 'rejected' THEN 'rejected' WHEN s.status = 'approved' OR ${DECIDED} THEN 'approved' ELSE 'pending' END
         FROM review_submissions s WHERE s.card_id = c.id AND (NOT ${FLIP_HIDDEN("s")} OR ${DECIDED}) ORDER BY s.submitted_at DESC, s.rowid DESC LIMIT 1), 'none') END AS review
     FROM card_event_entries e INDEXED BY card_event_by_member LEFT JOIN cards c ON c.provider = e.provider AND c.source_role_id = e.source_role_id
-    WHERE e.member_id = ? AND e.event_id = ? AND e.state = 'entered' AND ${NOT_DELETED("e")} ORDER BY e.entered_at, e.source_role_id`)
-    .bind(memberId, eventId).all<{ source_role_id: string; group_no: number | null; entered_at: number; names: string | null; background_url: string | null; review: EntryReview }>();
+    WHERE e.member_id = ? AND e.event_id = ? AND e.state IN ('entered','removed') AND ${NOT_DELETED("e")} ORDER BY e.entered_at, e.source_role_id`)
+    .bind(memberId, eventId).all<{ source_role_id: string; state: Entry["state"]; group_no: number | null; entered_at: number; names: string | null; background_url: string | null; review: EntryReview }>();
   return results.map((r) => ({
     roleId: r.source_role_id, name: r.names ? pickLocale(JSON.parse(r.names), lang) : null, coverUrl: r.background_url, review: r.review, group: r.group_no, enteredAt: r.entered_at,
+    ...(r.state === "removed" ? { removed: true as const } : {}),
   }));
 }

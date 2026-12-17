@@ -1,12 +1,17 @@
 /**
- * 卡片賽事的公開讀取（/v1/card-events，只對測試分組開）。
+ * 卡片賽事（/v1/card-events 與 /v1/me/card-events，只對測試分組開）：公開讀取、作者報名，以及送審時順便報名。
  * 帶登入的身分讀：伺服器要認得是不是成員，並照這個人的成人開關決定給哪些卡。
  */
+import { reactive } from "vue";
 import type { EntryMode, EventKind, EventPhase } from "../../../shared/card-events";
-import { from, gamesAccess, json } from "./api";
+import { ApiError, authHeaders, from, gamesAccess, json } from "./api";
 import { rememberCards } from "./card-memory";
 import { COMMUNITY_API } from "./config";
+import { confirmState, type ConfirmOptions } from "./confirm";
+import { eventsOpen, eventsOpenSoon } from "./features";
 import { i18n } from "./i18n";
+import { DEFAULT_PROVIDER, type ProviderId } from "./provider";
+import { useSession } from "./session";
 import type { CommunityCard } from "./types";
 
 /** 一屆（形狀同 src/card-event-list.ts 的 EventSummary）；groups 由早到晚。 */
@@ -37,4 +42,126 @@ export async function fetchEventCards(id: string, query: { sort?: EventSort; gro
   const page = await read<EventCards>(`/${encodeURIComponent(id)}/cards`, params);
   rememberCards(page.items.map((i) => i.card));
   return page;
+}
+
+// ---- 作者報名 ----
+/** 自己報的一張卡（形狀同 src/card-events.ts 的 MyEntry）。name 是 null：還沒送審過，站上沒有卡名。removed：被站方移出，不能再報這一屆，也不佔名額。 */
+export interface MyEntry { roleId: string; name: string | null; coverUrl: string | null; review: "none" | "pending" | "approved" | "rejected"; group: number | null; enteredAt: number; removed?: true }
+export interface MyEntries { entries: MyEntry[]; limit: number }
+export interface MyEvent extends MyEntries { event: EventSummary }
+
+async function mine(method: string, eventId: string, path: string, token: string, body?: unknown): Promise<MyEntries> {
+  return json<MyEntries>(await fetch(`${COMMUNITY_API}/me/card-events/${encodeURIComponent(eventId)}${path}?lang=${encodeURIComponent(String(i18n.global.locale.value))}`, {
+    method, headers: { ...from(), ...authHeaders(token), ...(body ? { "Content-Type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}),
+  }));
+}
+export async function fetchMyEntries(eventId: string, token: string): Promise<MyEntries> { return mine("GET", eventId, "", token); }
+/** 已經報過的再報一次照樣成功，所以回應遺失時直接再送一次就好；換卡也是。 */
+export async function enterEvent(eventId: string, roleId: string, token: string, replaceRoleId?: string): Promise<void> {
+  await mine("PUT", eventId, "/entry", token, { roleId, replaceRoleId });
+}
+export async function withdrawEvent(eventId: string, roleId: string, token: string): Promise<void> {
+  await mine("DELETE", eventId, `/entry/${encodeURIComponent(roleId)}`, token);
+}
+/** 沒有確切答案的失敗（斷線、5xx）：伺服器可能已經做了。 */
+export const uncertain = (e: unknown): boolean => !(e instanceof ApiError) || e.status >= 500;
+
+/** 還在進行的報名制屆次裡自己報了什麼。 */
+export const myEvents = (items: EventSummary[], token: string): Promise<MyEvent[]> =>
+  Promise.all(items.filter((e) => e.entryMode === "signup" && ["signup", "closed", "locked", "running"].includes(e.phase))
+    .map(async (event) => ({ event, ...(await fetchMyEntries(event.id, token)) })));
+/** 這張卡正在參加哪一屆；沒開功能的人不發請求。 */
+export async function enteredEvent(roleId: string, token: string): Promise<EventSummary | null> {
+  if (!eventsOpen.value) return null;
+  return entered(await myEvents((await fetchEvents()).items, token), roleId)?.event ?? null;
+}
+const entered = (list: MyEvent[], roleId: string) => list.find((m) => m.entries.some((e) => e.roleId === roleId && !e.removed));
+
+// ---- 送審時問要不要參賽 ----
+/** event 只在選了賽事時才有，確認框要用它的名稱。 */
+export interface EventChoice { eventId: string | null; event?: EventSummary }
+export interface EventOption { event: EventSummary; limit: number; full: boolean }
+interface Asking { options: EventOption[]; failed: boolean; busy: boolean; load: () => Promise<void>; resolve: (choice: EventChoice | null) => void }
+/** 畫面由 EventChoiceDialog 負責，掛在 App.vue，一次只會有一個。 */
+export const eventChoice = reactive<{ current: Asking | null }>({ current: null });
+
+/**
+ * 送審前問這張卡要不要報名。null＝作者取消送審。
+ * 不必問就直接回 {eventId:null}：功能沒開、不是本站預設供應商的卡、沒有報名中的屆次、這張卡已經在參賽或被那一屆移出。
+ * 讀不到屆次時不替作者決定：停在彈窗裡讓他重試、不參賽直接送，或取消。
+ */
+export function askEvent(roleId: string, provider: ProviderId = DEFAULT_PROVIDER): Promise<EventChoice | null> {
+  eventChoice.current?.resolve(null);
+  if (provider !== DEFAULT_PROVIDER) return Promise.resolve({ eventId: null });
+  return new Promise((resolve) => {
+    const ask: Asking = reactive({
+      options: [], failed: false, busy: false,
+      resolve: (choice: EventChoice | null) => { if (eventChoice.current === ask) eventChoice.current = null; resolve(choice); },
+      load: async () => {
+        if (ask.busy) return;
+        ask.busy = true;
+        try {
+          const options = await eventsOpenSoon() ? await inTime(choices(roleId)) : [];
+          if (options.length) Object.assign(ask, { options, failed: false });
+          else ask.resolve({ eventId: null });
+        } catch { ask.failed = true; } finally { ask.busy = false; }
+      },
+    });
+    eventChoice.current = ask;
+    void ask.load();
+  });
+}
+/** 問的這段時間畫面上沒有東西：太久沒回應就當讀不到，交給作者決定。 */
+const inTime = <T>(work: Promise<T>): Promise<T> => Promise.race([work, new Promise<never>((_, reject) => setTimeout(reject, 15_000, new Error("timeout")))]);
+async function choices(roleId: string): Promise<EventOption[]> {
+  const list = await fetchEvents().catch((e) => {
+    // 剛被移出測試分組：對他來說沒有賽事這回事
+    if (e instanceof ApiError && e.status === 404) return null;
+    throw e;
+  });
+  if (!list?.items.some((e) => e.entryMode === "signup" && e.phase === "signup")) return [];
+  const token = await useSession().accessToken();
+  if (!token) throw new Error(i18n.global.t("auth.expired"));
+  const mine = await myEvents(list.items, token);
+  if (entered(mine, roleId)) return [];
+  return mine.filter((m) => m.event.phase === "signup" && !m.entries.some((e) => e.roleId === roleId))
+    .map(({ event, entries, limit }) => ({ event, limit, full: entries.filter((e) => !e.removed).length >= limit }));
+}
+
+/**
+ * 送審的那一步連同報名：先報名、成功了才送審。一次送審用一份，報名成功後重試只補送審。
+ * 報名沒成功就不送審；送審沒成功時卡片已經在參賽，確認框與頁面都要說。
+ */
+export function eventSubmission(choice: EventChoice, roleId: string) {
+  const { event } = choice, t = i18n.global.t;
+  let done = false;
+  return {
+    /** 併進送審確認框的選項 */
+    confirm: (event ? {
+      consequences: [t("events.submit.enter", { title: event.title }), t(event.rehearsal ? "events.ask.trial" : "events.ask.hold")],
+      confirmText: t("events.submit.confirm"),
+    } : {}) as Partial<ConfirmOptions>,
+    /** 已經報名、送審卻沒完成時要說的話；其餘是空字串 */
+    left: "",
+    async send<R>(token: string, submit: () => Promise<R>): Promise<R> {
+      if (event && !done) {
+        try { await enterEvent(event.id, roleId, token); } catch (e) {
+          // 不讓確認框把它當成「送審結果待確認」：送審根本還沒開始
+          throw uncertain(e) ? new ApiError(409, t("events.submit.unsure")) : new ApiError((e as ApiError).status, t("events.submit.refused", { reason: (e as ApiError).message }), (e as ApiError).code);
+        }
+        done = true;
+      }
+      try {
+        const result = await submit();
+        this.left = "";
+        return result;
+      } catch (e) {
+        if (event) {
+          this.left = t("events.submit.left", { title: event.title });
+          if (confirmState.current) confirmState.current.warning = this.left;
+        }
+        throw e;
+      }
+    },
+  };
 }

@@ -188,6 +188,17 @@ const SITE_CODE_KEY: Record<string, string> = {
   underage: "error.underage",
   consent_required: "error.consentRequired",
   age_verification_required: "error.ageVerificationRequired",
+  // 卡片賽事：作者會遇到的拒絕（只有站方會遇到的在賽事管理頁）
+  event_signup_not_open: "events.error.event_signup_not_open",
+  event_signup_closed: "events.error.event_signup_closed",
+  event_entry_removed: "events.error.event_entry_removed",
+  event_card_public: "events.error.event_card_public",
+  event_card_shared: "events.error.event_card_shared",
+  event_replace_invalid: "events.error.event_replace_invalid",
+  event_card_taken: "events.error.event_card_taken",
+  event_entry_limit: "events.error.event_entry_limit",
+  event_entry_locked: "events.error.event_entry_locked",
+  event_content_locked: "events.error.event_content_locked",
 };
 const looksLikeCode = (raw: string): boolean => /^[a-z][a-z0-9_]*$/.test(raw);
 /**

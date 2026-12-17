@@ -226,6 +226,17 @@ describe("entering", () => {
     expect(await rows()).toEqual([{ card: A, state: "withdrawn" }, { card: B, state: "entered" }]);
   });
 
+  it("a card removed by staff stays on the author's list, marked, and frees its place", async () => {
+    await enter(A);
+    await env.DB.prepare("UPDATE card_event_entries SET state='removed'").run();
+    expect(await mine()).toEqual([expect.objectContaining({ roleId: A, removed: true })]);
+    expect((await enter(B)).status).toBe(200);
+    expect((await mine()).map((e) => [e.roleId, (e as { removed?: true }).removed])).toEqual([[A, true], [B, undefined]]);
+    // 自己退出的不留在清單上
+    await withdraw(B);
+    expect((await mine()).map((e) => e.roleId)).toEqual([A]);
+  });
+
   it("a card removed by staff cannot come back", async () => {
     await enter(A);
     await env.DB.prepare("UPDATE card_event_entries SET state='removed'").run();

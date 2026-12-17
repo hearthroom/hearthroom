@@ -6,17 +6,23 @@
  *   所以網址說的永遠是畫面上的那一份；上一頁、下一頁、重新整理都回得來。
  *   整理網址等卡片回來才做：標籤與名次在不在，那時才知道，一起拿掉就只換一次網址。
  * - 階段與「已放出幾組」一律照伺服器的時刻；到下一個會變的時刻、或切回這個分頁時重讀一次。
+ * - 自己報的卡列在橫幅下面；報名、換卡、退出之後連同屆次一起重讀，張數、按鈕與清單才會一致。
  * - 卡片照伺服器的頁讀，一頁 EVENT_PAGE_SIZE 張；每次換條件編一個新號，舊號的回應（含「載入更多」）到了也不採用。
  */
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import CardGrid from "@/components/CardGrid.vue";
+import EventEntryDialog from "@/components/EventEntryDialog.vue";
 import { adultTagsVisible } from "@/lib/adult-consent";
-import { fetchEventCards, fetchEvents, type EventCard, type EventCards, type EventList, type EventSort, type EventSummary } from "@/lib/card-events";
+import { ApiError, fetchRoleDetail } from "@/lib/api";
+import { fetchEventCards, fetchEvents, myEvents, uncertain, withdrawEvent, type EventCard, type EventCards, type EventList, type EventSort, type EventSummary, type MyEntry, type MyEvent } from "@/lib/card-events";
+import { cardThumb } from "@/lib/card-thumb";
+import { confirmDialog } from "@/lib/confirm";
 import { displayName } from "@/lib/display-name";
 import { monthDayTime, whole } from "@/lib/format";
 import { pageTitle } from "@/lib/i18n";
+import { loginPath } from "@/lib/login-return";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 import { EVENT_PAGE_SIZE, type EventKind } from "../../../shared/card-events";
@@ -58,6 +64,7 @@ async function loadEvents(quiet = false) {
     if (mine !== eventsAsk) return;
     events.value = answer;
     eventsFailed.value = false;
+    void loadMine();
     if (answer.nextAt !== null) lookAgainIn(answer.nextAt - answer.now + 1000);
   } catch {
     if (mine !== eventsAsk) return;
@@ -69,6 +76,76 @@ async function loadEvents(quiet = false) {
 watch(viewer, () => void loadEvents(), { immediate: true });
 const onVisible = () => { if (document.visibilityState === "visible") void loadEvents(true); };
 onMounted(() => document.addEventListener("visibilitychange", onVisible));
+
+// ---- 我的參賽 ----
+const mine = ref<MyEvent[]>([]);
+const mineFailed = ref(false);
+/** 還沒送審過的卡站上沒有卡名與封面，向供應商補；補不到就說未命名 */
+const faces = ref<Record<string, { name: string; cover: string }>>({});
+let mineAsk = 0, mineOf = "";
+async function loadMine() {
+  const ask = ++mineAsk;
+  if (mineOf !== viewer.value) { mine.value = []; faces.value = {}; mineOf = viewer.value; }
+  mineFailed.value = false;
+  if (!session.me) return;
+  try {
+    const token = await session.accessToken();
+    if (!token) throw new Error("auth");
+    const list = await myEvents(events.value?.items ?? [], token);
+    if (ask !== mineAsk) return;
+    mine.value = list;
+    await Promise.all(list.flatMap((m) => m.entries).filter((e) => !e.name && !faces.value[e.roleId]).map(async ({ roleId }) => {
+      const role = await fetchRoleDetail(roleId, token, locale.value).catch(() => null);
+      if (ask !== mineAsk || typeof role?.roleName !== "string" || !role.roleName) return;
+      const cover = [role.roleBackground, role.roleAvatar].find((u) => typeof u === "string" && u);
+      faces.value = { ...faces.value, [roleId]: { name: role.roleName, cover: cover ? String(cover) : "" } };
+    }));
+  } catch {
+    if (ask === mineAsk) mineFailed.value = true;
+  }
+}
+const nameOf = (e: MyEntry) => e.name ? displayName(e.name, locale.value) : faces.value[e.roleId]?.name ?? t("review.originality.untitled");
+const coverOf = (e: MyEntry) => e.coverUrl ?? faces.value[e.roleId]?.cover ?? "";
+const taken = (m: MyEvent) => m.entries.filter((e) => !e.removed).length;
+const banners = computed(() => mine.value.find((m) => m.event.id === banner.value?.id));
+const full = computed(() => !!banners.value && taken(banners.value) >= banners.value.limit);
+/** 一列：狀態、說明，以及作者現在能做的事 */
+const myRows = computed(() => mine.value.flatMap((m) => m.entries.map((entry) => {
+  const { event } = m, group = event.groups.find((g) => g.no === entry.group), open = event.contentUntil !== null && event.contentUntil > now.value;
+  const out = !event.rehearsal && !!group && group.releaseAt <= now.value;
+  const label = entry.removed ? "events.mine.removed" : entry.review === "approved" ? (out ? "mine.badge.listed" : "events.mine.approved") : { none: "events.mine.none", pending: "mine.badge.pending", rejected: "mine.badge.rejected" }[entry.review];
+  const hint = entry.removed ? t("events.mine.removed.hint")
+    : entry.review !== "approved" ? (open ? t("events.mine.deadline", { time: monthDayTime(event.contentUntil!) }) : t("events.mine.missed"))
+    : event.rehearsal ? t("events.trial") : out ? "" : group ? t("events.release.group", { n: group.no, time: monthDayTime(group.releaseAt) }) : firstRelease(event);
+  return {
+    m, entry, hint, label: t(label),
+    fix: !entry.removed && open && (entry.review === "none" ? t("events.enter.toReview") : entry.review === "rejected" && t("events.mine.fix")),
+    change: !entry.removed && event.phase === "signup",
+  };
+})));
+/** 選卡的彈層：換卡時帶著要換下的那一張 */
+const entering = ref<{ m: MyEvent; replace?: { roleId: string; name: string; cover: string } } | null>(null);
+function openPicker() {
+  const event = banner.value!;
+  // 自己的清單還沒到或讀不到時照樣能報，名額由伺服器把關
+  entering.value = { m: banners.value ?? { event, entries: [], limit: 1 } };
+}
+async function withdraw({ m, entry }: { m: MyEvent; entry: MyEntry }) {
+  const done = await confirmDialog({
+    title: t("events.mine.withdraw.title", { name: nameOf(entry), title: m.event.title }), message: t("events.mine.withdraw.message"),
+    confirmText: t("events.mine.withdraw.confirm"), cancelText: t("events.mine.withdraw.keep"), danger: true, phraseWrap: true,
+    onConfirm: async () => {
+      const token = await session.accessToken();
+      if (!token) throw new ApiError(401, t("auth.expired"));
+      await withdrawEvent(m.event.id, entry.roleId, token).catch((e) => {
+        // 已經不在名單上：上一次其實成功了，或剛被移出。重讀就會看到現況
+        if (e instanceof ApiError && e.status === 404) return;
+        throw uncertain(e) ? new ApiError(409, t("events.unsure")) : e;
+      });
+    },
+  });
+  if (done) void loadEvents(true);
+}
 
 // ---- 篩選：網址上的值先對照現有的選項，對不上就當沒寫 ----
 const asked = (key: string) => typeof route.query[key] === "string" && route.query[key] ? route.query[key] as string : undefined;
@@ -244,7 +321,7 @@ robots.name = "robots";
 robots.content = "noindex";
 onMounted(() => document.head.append(robots));
 onBeforeUnmount(() => {
-  eventsAsk++; cardsAsk++; topAsk++;
+  eventsAsk++; cardsAsk++; topAsk++; mineAsk++;
   clearTimeout(timer);
   document.removeEventListener("visibilitychange", onVisible);
   robots.remove();
@@ -268,7 +345,6 @@ onBeforeUnmount(() => {
     <template v-else>
       <section v-if="banner" class="panel ev-banner" data-event-banner>
         <img v-if="banner.bannerUrl" class="ev-banner__img" :src="banner.bannerUrl" alt="" decoding="async" />
-        <!-- 報名中的「選卡參賽」由報名彈層那個任務加在 .ev-banner__body 的尾端：桌機在右邊，手機換到文字下面 -->
         <div class="ev-banner__body">
           <div class="ev-banner__text">
             <span class="ev-banner__phase" :class="{ 'is-live': banner.phase === 'signup' || banner.phase === 'running' }">{{ t(`events.phase.${banner.phase === "locked" ? "closed" : banner.phase}`) }}</span>
@@ -286,7 +362,39 @@ onBeforeUnmount(() => {
               </ol>
             </div>
           </div>
+          <!-- 桌機在右邊，手機換到文字下面 -->
+          <div v-if="banner.phase === 'signup'" class="ev-banner__enter">
+            <button v-if="session.me" type="button" class="btn btn--primary btn--lg" data-event-enter :disabled="full" :aria-describedby="full ? 'ev-full' : undefined" @click="openPicker">{{ t("events.enter.open") }}</button>
+            <RouterLink v-else class="btn btn--primary btn--lg" data-event-enter :to="lp(loginPath(route.fullPath))">{{ t("events.enter.login") }}</RouterLink>
+            <p v-if="full" id="ev-full" class="subtle">{{ t("events.enter.full", { n: banners!.limit }, banners!.limit) }}</p>
+          </div>
         </div>
+      </section>
+
+      <section v-if="myRows.length || mineFailed" class="panel ev-mine" aria-labelledby="ev-mine-title" data-my-entries>
+        <h2 id="ev-mine-title" class="ev-mine__title">{{ t("events.mine.title") }}</h2>
+        <div v-if="mineFailed" class="notice notice--error ev__error" role="alert">
+          <p>{{ t("events.mine.failed") }}</p>
+          <button type="button" class="btn" @click="loadMine">{{ t("home.retry") }}</button>
+        </div>
+        <ul v-if="myRows.length" class="ev-mine__list">
+          <li v-for="row in myRows" :key="`${row.m.event.id}/${row.entry.roleId}`" class="ev-mine__row" data-my-entry>
+            <img v-if="coverOf(row.entry)" class="ev-mine__cover" :src="cardThumb(coverOf(row.entry))" alt="" loading="lazy" decoding="async" />
+            <span v-else class="ev-mine__cover" aria-hidden="true" />
+            <div class="ev-mine__text">
+              <p class="ev-mine__name">{{ nameOf(row.entry) }} <span class="chip">{{ row.label }}</span></p>
+              <p v-if="mine.length > 1" class="subtle">{{ row.m.event.title }}</p>
+              <p v-if="row.hint" class="muted ev-mine__hint">{{ row.hint }}</p>
+            </div>
+            <div v-if="row.fix || row.change" class="ev-mine__actions">
+              <RouterLink v-if="row.fix" class="btn" data-fix :to="lp(`/cards/${encodeURIComponent(row.entry.roleId)}/edit?section=publish`)">{{ row.fix }}</RouterLink>
+              <template v-if="row.change">
+                <button type="button" class="btn" :aria-label="`${t('events.mine.replace')}: ${nameOf(row.entry)}`" @click="entering = { m: row.m, replace: { roleId: row.entry.roleId, name: nameOf(row.entry), cover: coverOf(row.entry) } }">{{ t("events.mine.replace") }}</button>
+                <button type="button" class="btn btn--ghost" :aria-label="`${t('events.mine.withdraw')}: ${nameOf(row.entry)}`" @click="withdraw(row)">{{ t("events.mine.withdraw") }}</button>
+              </template>
+            </div>
+          </li>
+        </ul>
       </section>
 
       <div v-if="events.items.length" ref="filters" class="ev-filters">
@@ -322,6 +430,7 @@ onBeforeUnmount(() => {
         <button type="button" class="btn" data-more :disabled="loadingMore || loading" :aria-busy="loadingMore || undefined" @click="loadMore">{{ t(moreFailed ? "home.retry" : "comment.loadMore") }}</button>
       </div>
     </template>
+    <EventEntryDialog v-if="entering" :event="entering.m.event" :entries="entering.m.entries" :replace="entering.replace" @close="entering = null" @changed="loadEvents(true)" />
   </div>
 </template>
 
@@ -345,6 +454,20 @@ onBeforeUnmount(() => {
 .ev-banner__top li { display: flex; align-items: baseline; gap: var(--s-2); font-size: 14px; }
 .ev-banner__top .medal { flex: none; }
 
+.ev-banner__enter { display: grid; gap: var(--s-2); justify-items: end; }
+.ev-banner__enter p { max-width: 260px; margin: 0; font-size: 12.5px; line-height: 1.5; text-align: end; }
+
+.ev-mine { margin-bottom: var(--s-5); padding: var(--s-5); }
+.ev-mine__title { margin: 0 0 var(--s-3); font-size: 16px; font-weight: 600; }
+.ev-mine__list { display: grid; gap: var(--s-4); margin: 0; padding: 0; list-style: none; }
+.ev-mine__row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }
+.ev-mine__cover { flex: none; width: 42px; height: 56px; border-radius: var(--r-sm); object-fit: cover; background: var(--surface-2); }
+.ev-mine__text { flex: 1 1 200px; min-width: 0; display: grid; gap: var(--s-1); overflow-wrap: anywhere; }
+.ev-mine__text p { margin: 0; }
+.ev-mine__name { font-size: 15px; font-weight: 600; line-height: 1.5; }
+.ev-mine__hint { font-size: 13px; line-height: 1.6; font-variant-numeric: tabular-nums; }
+.ev-mine__actions { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+
 /* 篩選：跟首頁的類型列同一個樣子，名稱一欄、籤一欄；手機上一列不折行，橫向捲 */
 .ev-filters { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s-2) var(--s-3); margin-bottom: var(--s-4); }
 .ev-filters__row { display: contents; }
@@ -364,10 +487,16 @@ onBeforeUnmount(() => {
   .ev-banner { margin-bottom: var(--s-4); }
   .ev-banner__body { padding: var(--s-4); }
   .ev-banner__name { font-size: 18px; }
+  .ev-banner__enter { flex: 1 1 100%; justify-items: stretch; }
+  .ev-banner__enter p { max-width: none; text-align: start; }
+  .ev-mine { padding: var(--s-4); }
+  .ev-mine__text { flex-basis: calc(100% - 42px - var(--s-3)); }
+  .ev-mine__actions { flex: 1 1 100%; }
+  .ev-mine__actions .btn { flex: 1; }
   .ev-filters__chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-right: calc(-1 * var(--s-4)); padding-right: var(--s-4); }
   .ev-filters__chips::-webkit-scrollbar { display: none; }
 }
-@media (pointer: coarse) { .ev__more .btn, .ev__error .btn { height: var(--h-lg); } }
-:lang(ko) .ev-banner__text, :lang(ko) .ev__showing { word-break: keep-all; }
-:lang(ja) .ev-banner__text, :lang(ja) .ev__showing { word-break: auto-phrase; }
+@media (pointer: coarse) { .ev__more .btn, .ev__error .btn, .ev-mine__actions .btn { height: var(--h-lg); } }
+:lang(ko) .ev-banner__body, :lang(ko) .ev-mine, :lang(ko) .ev__showing { word-break: keep-all; }
+:lang(ja) .ev-banner__body, :lang(ja) .ev-mine, :lang(ja) .ev__showing { word-break: auto-phrase; }
 </style>

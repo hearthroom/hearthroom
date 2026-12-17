@@ -4,9 +4,10 @@ import { useI18n } from 'vue-i18n';
 import {retentionText} from '@/lib/reward-retention';
 import { requiresFirstRegistration, type WorkAccess, type WorkVisibility } from '@/lib/work-visibility';
 import { visibilityRestrictionKey } from '@/lib/visibility-presentation';
+import type { EventSummary } from '@/lib/card-events';
 import QuotaDeviceHelp from './QuotaDeviceHelp.vue';
 import { noteShareLinkCreated } from '@/lib/share-ref';
-const props=withDefaults(defineProps<{value:WorkVisibility|null;phase:string;dirty?:boolean;missing?:string;previewMissing?:boolean;quotaFull?:boolean;quotaShared?:boolean;shareUrl?:string;shareRole?:string;newCard?:boolean;primary?:boolean;appealUrl?:string;resumeAction?:string;selectPublic?:number}>(),{dirty:false,quotaFull:false,quotaShared:false});
+const props=withDefaults(defineProps<{value:WorkVisibility|null;phase:string;dirty?:boolean;missing?:string;previewMissing?:boolean;quotaFull?:boolean;quotaShared?:boolean;shareUrl?:string;shareRole?:string;newCard?:boolean;primary?:boolean;appealUrl?:string;resumeAction?:string;selectPublic?:number;/** 正在參加的賽事 */event?:EventSummary|null}>(),{dirty:false,quotaFull:false,quotaShared:false});
 const emit=defineEmits<{apply:[access:WorkAccess];submit:[];cancelReview:[];check:[];resume:[];reload:[];missing:[];cover:[]}>();
 const {t}=useI18n();const uid=useId();
 const restrictionCopy = computed(() => {
@@ -33,9 +34,16 @@ const canSubmit=computed(()=>!!props.value?.actions.some(action=>action==='submi
 const delistedReview=computed(()=>props.value?.restriction==='delisted'&&canSubmit.value&&!props.value.actions.includes('restore_public'));
 const registrationQuotaFull=computed(()=>props.quotaFull&&!!props.value&&requiresFirstRegistration(props.value)&&!props.value.actions.includes('restore_public'));
 const quotaBlocked=computed(()=>props.value?.restriction==='none'&&!pending.value&&!props.dirty&&!props.missing&&registrationQuotaFull.value);
+/** 參賽內容已鎖定：內容截止之後不能改也不能送審 */
+const eventLocked=computed(()=>!!props.event&&(props.event.phase==='locked'||props.event.phase==='running'));
+const eventNotice=computed(()=>props.event?t(`visibility.event.${eventLocked.value?'locked':props.event.phase==='signup'?'signup':'closed'}`,{title:props.event.title}):'');
+/** 參賽卡審核通過後先不公開；已經放出的就照一般的說明 */
+const eventPublic=computed(()=>props.event&&props.value?.access!=='public'?t(props.event.rehearsal?'events.trial':'visibility.event.public'):'');
 function disabled(access:WorkAccess){
  if(props.newCard||busy.value||!props.value||props.value.syncState!=='complete')return true;
  if(access===props.value.access&&access!=='public')return false;
+ // 參賽期間伺服器不讓卡片打開給別人，只剩「改為僅自己」與送審
+ if(props.event&&(access==='unlisted'||(access==='public'&&(eventLocked.value||props.value.actions.includes('restore_public')))))return true;
  if(access==='private')return !props.value.actions.includes('set_private');
  if(access==='unlisted')return !props.value.actions.includes('set_unlisted');
  return pending.value||(props.value.restriction!=='none'&&!delistedReview.value)||props.dirty||!!props.missing||registrationQuotaFull.value||(!props.value.actions.includes('restore_public')&&!canSubmit.value);
@@ -43,6 +51,7 @@ function disabled(access:WorkAccess){
 const effect=computed(()=>{
  const v=props.value;if(!v||!selected.value)return '';
  if(!cancel.value&&selected.value==='public'&&delistedReview.value)return t('visibility.effect.delistedUpdate');
+ if(!cancel.value&&selected.value==='public'&&review.value&&eventPublic.value)return eventPublic.value;
  const n=cancel.value?8:selected.value==='public'?(review.value?3:4):selected.value==='unlisted'?(v.access==='public'?5:1):(v.access==='public'?6:2);
  return t(`visibility.effect.t${n}`,{access:t(`visibility.option.${v.access}`)});
 });
@@ -66,6 +75,7 @@ async function copy(){try{await navigator.clipboard.writeText(props.shareUrl??''
   <div v-else-if="phase==='error'" class="notice notice--error" role="alert">{{ t('visibility.loadFailed') }} <button type="button" class="btn visibility-reload" @click="emit('reload')">{{ t('visibility.reload') }}</button></div>
   <template v-else>
    <div v-if="value?.rewardRetention" class="notice" data-reward-retention role="status"><p>{{ t('rewardRetention.lock.badge') }}</p><p>{{ retentionText('lock.reason',value.rewardRetention) }}</p></div>
+   <div v-if="event" class="notice" data-event-notice role="status"><p>{{ eventNotice }}</p></div>
    <div v-if="value?.requiresReview" class="notice" data-requires-review role="status">
     <p v-if="value.moderationNote">{{ t('cardModeration.reason',{reason:value.moderationNote}) }}</p>
     <p>{{ t('visibility.state.requiresReview') }}</p>
@@ -79,7 +89,7 @@ async function copy(){try{await navigator.clipboard.writeText(props.shareUrl??''
       <template v-else><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></template>
      </svg>
      <span class="visibility-option__body"><span class="visibility-option__title">{{ t(`visibility.option.${access}`) }} <span v-if="value?.access===access&&phase==='ready'" class="chip">{{ t('visibility.current') }}</span><span v-if="access==='public'&&value&&value.restriction!=='none'" class="chip visibility-option__restriction">{{ t(`visibility.badge.${value.restriction}`) }}</span></span>
-      <span :id="`${uid}-${access}`" class="visibility-option__description">{{ t(access==='public'&&delistedReview?'visibility.description.delisted':`visibility.description.${access}`) }}</span>
+      <span :id="`${uid}-${access}`" class="visibility-option__description">{{ access==='public'&&eventPublic?eventPublic:t(access==='public'&&delistedReview?'visibility.description.delisted':`visibility.description.${access}`) }}</span>
       <span v-if="access==='unlisted'&&previewMissing" class="subtle" data-cover-reminder><span aria-hidden="true">ⓘ </span>{{ t('visibility.cover.previewHint') }} <button type="button" class="link cover-upload" @click.prevent="emit('cover')">{{ t('editor.cover.upload') }}</button></span>
       <template v-if="access==='public'&&value">
        <span v-if="restrictionCopy" class="visibility-option__reason">{{ restrictionCopy.before }}<a :href="appealUrl" target="_blank" rel="noopener">Discord</a>{{ restrictionCopy.after }}</span>
@@ -100,6 +110,7 @@ async function copy(){try{await navigator.clipboard.writeText(props.shareUrl??''
    <button v-if="value?.actions.includes('cancel_review')" type="button" class="btn btn--ghost" :disabled="busy" @click="cancel=true;selected=value?.access??null">{{ t('visibility.action.cancelReview') }}</button>
    <div v-if="changed&&value" class="notice visibility-effect" role="status">
     <p v-if="pending&&!cancel&&value.review==='pending'">{{ t('visibility.review.cancelling') }}</p><p>{{ effect }}</p>
+    <p v-if="event&&(cancel||selected==='private')">{{ t(`visibility.event.${eventLocked?'giveUp':'keep'}`,{title:event.title}) }}</p>
     <p v-if="selected==='unlisted'&&!cancel">{{ t('visibility.link.savedContent') }}</p>
     <p v-if="dirty&&!cancel&&selected!=='public'">{{ t('visibility.change.unsaved') }}</p>
     <p v-if="value.update==='pending'&&!cancel&&selected!=='public'">{{ t('visibility.review.cancelUpdate') }}</p>
@@ -116,6 +127,7 @@ async function copy(){try{await navigator.clipboard.writeText(props.shareUrl??''
 <style scoped>
 .visibility-option__reason{font-size:13px;overflow-wrap:anywhere;line-height:1.6}
 .visibility-option__reason{color:var(--text)}
+[data-event-notice]{margin-bottom:var(--s-2)}
 .visibility-quota-help{margin-top:var(--s-1)}
 .visibility-missing{border:0;background:none;padding:0;font:inherit;font-size:13px;line-height:1.6;text-align:start;cursor:pointer;overflow-wrap:anywhere;min-height:var(--h-lg)}
 .cover-upload{border:0;background:none;padding:0;color:var(--accent-text);font:inherit;cursor:pointer;min-height:var(--h-sm)}

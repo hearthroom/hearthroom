@@ -20,6 +20,7 @@ import { DEFAULT_PROVIDER, can, currentProvider, providerName, type ProviderId }
 import { accountToken, connectAccount, needsReauthorization } from "@/lib/connections";
 import { lastShown } from "@/lib/mine-memory";
 import { confirmForm,confirmPublication } from "@/lib/confirm";
+import { askEvent, eventSubmission } from "@/lib/card-events";
 import { askRating } from "@/lib/rating";
 import {useWorkVisibilityCapability} from '@/lib/work-visibility-capability';
 import AuthorVisibility from "@/components/AuthorVisibility.vue";
@@ -183,14 +184,17 @@ async function submitReview(expected:WorkVisibility){
  try {
   const token=await cardToken(card);if(!valid())return;const saved=await fetchRatingDraft(source,token,provider).catch(()=>null);
   const answers=await askRating(saved?.answers??null,saved?.ratingFloor??null,saved?.ratingLock??null);if(!answers||!valid())return;
-  const options={title:t('mine.consent.title'),message:t('workspace.reviewConsent'),confirmText:t('mine.consent.confirm'),field:{label:t('editor.fandom.label'),placeholder:t('editor.fandom.placeholder'),hint:t('editor.fandom.hint'),maxlength:60,lookup:(q:string)=>fetchFandomLookup(q)}};
+  // 公開過的卡不能參賽，不問；不必問時這一步沒有畫面也沒有請求
+  const choice=expected.everPublic?{eventId:null}:await askEvent(source,provider);if(!choice||!valid())return;
+  const entry=eventSubmission(choice,source);
+  const options={title:t('mine.consent.title'),message:t('workspace.reviewConsent'),confirmText:t('mine.consent.confirm'),field:{label:t('editor.fandom.label'),placeholder:t('editor.fandom.placeholder'),hint:t('editor.fandom.hint'),maxlength:60,lookup:(q:string)=>fetchFandomLookup(q)},...entry.confirm};
   let missingPresetTag=false,missingCover=false;
   const send=async(value:{text:string;id?:string;update?:import('../../../shared/card-update').UpdateIntent})=>{
    if(!valid())return;busy.value=key;error.value='';quotaDeviceBlocked.value=false;
    try{
     await saveRatingDraft(source,answers,token,provider).catch(()=>{});if(!valid())return;
     if(expected.everPublic)await registerCard(source,token,answers,[],provider,value.text,value.id,expected,value.update);
-    else await registerCard(source,token,answers,[],provider,value.text,value.id,expected);
+    else await entry.send(token,()=>registerCard(source,token,answers,[],provider,value.text,value.id,expected));
    }catch(e){
     if(valid()&&e instanceof ApiError&&e.code==='cover_required'){missingCover=true;return;}
       if(valid()&&e instanceof ApiError&&e.code==='preset_tag_required'){missingPresetTag=true;return;}
@@ -207,6 +211,7 @@ async function submitReview(expected:WorkVisibility){
    if(!ok||!valid())return;
   }else{
    const consent=await confirmForm({...options,cancelText:t('cardUpdate.update.back'),valid,onConfirm:send});
+   if(entry.left&&valid())error.value=entry.left;
    if(missingCover){if(valid()){await nextTick();await visibilityDialog.value?.showCoverMissing();}return;}
       if(missingPresetTag){if(valid()){await nextTick();await visibilityDialog.value?.showPresetTagMissing();}return;}
    if(!consent||!valid())return;

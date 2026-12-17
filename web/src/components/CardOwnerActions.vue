@@ -6,6 +6,7 @@ import { useI18n } from 'vue-i18n';
 import { ApiError, fetchDraftState, type DraftState, fetchRatingDraft, registerCard, saveRatingDraft } from '@/lib/api';
 import { accountToken } from '@/lib/connections';
 import { confirmDialog,confirmPublication } from '@/lib/confirm';
+import { askEvent, eventSubmission } from '@/lib/card-events';
 import { askRating } from '@/lib/rating';
 import { DEFAULT_PROVIDER, currentProvider, type ProviderId } from '@/lib/provider';
 import { platformPath } from '@/lib/distribution';
@@ -43,7 +44,7 @@ watch([owner,visibilityEnabled,sourceId],async([isOwner,enabled])=>{
 },{immediate:true});
 const legacyState=computed(()=>legacyAuthorStateKey(legacyDraft.value,props.card.status));
 // 已發布的卡：草稿改了、新版不在審時，可以直接送審更新（跟「我的卡片」的編輯器同一個送審）
-const canSubmitUpdate = computed(() => !!visibility.value?.actions.includes('submit_update'));
+const canSubmitUpdate = computed(() => !!visibility.value?.actions.includes('submit_update') && !visibilityControl.value?.contentLocked);
 async function submit(expected=visibility.value) {
   if (busy.value || !owner.value || !expected || !expected.actions.some(a=>a==='submit_review'||a==='submit_update')) return;
   const source=sourceId.value,p=provider.value,actor=session.me?.accountNumId;
@@ -56,10 +57,14 @@ async function submit(expected=visibility.value) {
   const saved = await fetchRatingDraft(source, token, p).catch(() => null);
   const answers = await askRating(saved?.answers ?? null, saved?.ratingFloor ?? null, saved?.ratingLock ?? null);
   if (!answers||!valid()) return;
+  // 公開過的卡不能參賽，不問；不必問時這一步沒有畫面也沒有請求
+  const choice=expected.everPublic?{eventId:null}:await askEvent(source,p);if(!choice||!valid())return;
+  const entry=eventSubmission(choice,source);
   const options={
     title: t('mine.consent.title'),
     message: t(p === DEFAULT_PROVIDER ? 'workspace.reviewConsent' : 'mine.consent.message'),
     confirmText: t('mine.consent.confirm'),
+    ...entry.confirm,
   };
   let missingPresetTag=false,missingCover=false;
   const send=async(value?:{update:import('../../../shared/card-update').UpdateIntent})=>{
@@ -67,7 +72,7 @@ async function submit(expected=visibility.value) {
     try{
       void saveRatingDraft(source,answers,token!,p).catch(()=>{});
       if(expected.everPublic)await registerCard(source,token!,answers,[],p,undefined,undefined,expected,value?.update);
-      else await registerCard(source,token!,answers,[],p,undefined,undefined,expected);
+      else await entry.send(token!,()=>registerCard(source,token!,answers,[],p,undefined,undefined,expected));
     }catch(e){
       if(valid()&&e instanceof ApiError&&e.code==='cover_required'){missingCover=true;return;}
       if(valid()&&e instanceof ApiError&&e.code==='preset_tag_required'){missingPresetTag=true;return;}
@@ -85,6 +90,7 @@ async function submit(expected=visibility.value) {
       if(!ok||!valid())return;
     }else{
       const ok=await confirmDialog({...options,cancelText:t('cardUpdate.update.back'),valid,onConfirm:send});
+      if(entry.left&&valid())error.value=entry.left;
       if(missingCover){if(valid()){await nextTick();await visibilityControl.value?.showCoverMissing();}return;}
       if(missingPresetTag){if(valid()){await nextTick();await visibilityControl.value?.showPresetTagMissing();}return;}
       if(!ok||!valid())return;

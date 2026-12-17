@@ -20,6 +20,7 @@ import AdultLoginContinuation from "@/components/AdultLoginContinuation.vue";
 import AppearanceMenu from "@/components/AppearanceMenu.vue";
 import ConfirmDialog from "@/components/ConfirmDialog.vue";
 import CardPreview from "@/components/CardPreview.vue";
+import EventChoiceDialog from "@/components/EventChoiceDialog.vue";
 import RatingDialog from "@/components/RatingDialog.vue";
 import InstallToast from "@/components/InstallToast.vue";
 import LocaleSwitch from "@/components/LocaleSwitch.vue";
@@ -473,6 +474,7 @@ onMounted(() => document.addEventListener("keydown", onSlash));
   <ConfirmDialog />
   <AdultLoginContinuation />
   <RatingDialog />
+  <EventChoiceDialog />
   <!-- 裝到主畫面的提示：對話與遊戲頁是全螢幕的，不在那裡打擾 -->
   <!-- 卡片 App 網域的頁全是 bare，但「加到主畫面」的提示卡就在那裡 -->
   <InstallToast v-if="(!route.meta.bare || isPlayHost()) && !route.meta.readingNotice" :defer="route.meta.workspace === true || (route.meta.managementTab === 'reviews' && typeof route.params.id === 'string')" />
