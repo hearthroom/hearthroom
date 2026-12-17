@@ -94,6 +94,15 @@ test('Harbor account notice callback reaches the Worker instead of the asset lay
  assert.ok(patterns.some(p=>p.endsWith('*')?path.startsWith(p.slice(0,-1)):path===p),'enforcement notice POST is swallowed by static assets (405)');
 });
 
+test('sitemap files reach the Worker instead of the SPA shell',()=>{
+ const config=readFileSync(new URL('../wrangler.toml',import.meta.url),'utf8');
+ const routes=/run_worker_first\s*=\s*\[([\s\S]*?)\]/.exec(config)?.[1]??'';
+ const patterns=[...routes.matchAll(/"([^"]+)"/g)].map(match=>match[1]);
+ for(const path of ['/sitemap.xml','/sitemap-pages.xml','/sitemap-cards-1.xml','/sitemap-cards-12.xml']){
+  assert.ok(patterns.some(p=>p.endsWith('*')?path.startsWith(p.slice(0,-1)):path===p),`${path} bypasses Worker`);
+ }
+});
+
 test('Provider moderation webhook reaches the Worker instead of the asset layer',()=>{
  const config=readFileSync(new URL('../wrangler.toml',import.meta.url),'utf8');
  const routes=/run_worker_first\s*=\s*\[([\s\S]*?)\]/.exec(config)?.[1]??'';

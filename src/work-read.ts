@@ -127,7 +127,7 @@ export async function readLocalUpstreamPolicies(db:D1Database,uniqueSources:read
  return new Map(result.results.map(policy=>[policy.source_role_id,policy]));
 }
 
-type PublicVisibilityRow = Pick<CardRow, 'id'|'provider'|'author_num_id'|'source_role_id'|'status'|'board_hidden'|'public_blocked'|'provider_public_blocked'|'approved_hosted_role_id'|'rating'>;
+export type PublicVisibilityRow = Pick<CardRow, 'id'|'provider'|'author_num_id'|'source_role_id'|'status'|'board_hidden'|'public_blocked'|'provider_public_blocked'|'approved_hosted_role_id'|'rating'>;
 type PublicVisibilityPolicy = Pick<ManagedWork, 'work_id'|'epoch'|'access'|'restriction'|'sync_state'|'moderation_revision'|'confirmed_moderation_revision'>;
 
 // Legacy rows retain their original contract until explicit enrollment. Once

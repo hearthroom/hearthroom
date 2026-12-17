@@ -187,7 +187,7 @@ import { authorActivity } from "./review-ai";
 import { assertAuthorSubmissionRating, authorRatingFields, authorRatingState, writeAuthorRatingDraft } from "./author-rating";
 import { fastTrackDuplicateOf, FAST_TRACK_ACTOR, FAST_TRACK_SOURCE } from "./review-fast-track";
 import { blogRoutes } from "./blog-routes";
-import { sitemapXml } from "./sitemap";
+import { cardSitemapXml, refreshCardSitemap, sitemapIndexXml, sitemapXml } from "./sitemap";
 import { campaignRoutes } from "./campaign-routes";
 import { issueShortLink } from "./short-link-issuance";
 import { cardRewardRoutes, rewardOnApproval } from "./card-reward-routes";
@@ -2120,8 +2120,14 @@ app.route("/", promoRoutes);
 app.route("/", cardStateRoutes);
 app.route("/", cardRewardRoutes);
 app.route("/", blogRoutes);
-app.get("/sitemap.xml", async (c) =>
-  c.body(await sitemapXml(c.env.DB, Date.now()), 200, { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=3600" }));
+const SITEMAP_HEADERS = { "Content-Type": "application/xml; charset=utf-8", "Cache-Control": "public, max-age=3600" };
+app.get("/sitemap.xml", async (c) => c.body(await sitemapIndexXml(c.env.CACHE), 200, SITEMAP_HEADERS));
+app.get("/sitemap-pages.xml", async (c) => c.body(await sitemapXml(c.env.DB, Date.now()), 200, SITEMAP_HEADERS));
+app.get("/:file{sitemap-cards-.+\\.xml}", async (c) => {
+  // 頁碼不合格是 NaN，跟超出範圍一樣回 404，不落到 SPA 的殼
+  const xml = await cardSitemapXml(c.env.CACHE, Number(/^sitemap-cards-([1-9]\d*)\.xml$/.exec(c.req.param("file"))?.[1]));
+  return xml ? c.body(xml, 200, SITEMAP_HEADERS) : c.text("not found", 404);
+});
 app.route("/", libraryRoutes);
 app.route("/", sukiRoutes);
 app.route("/", rewardRoutes);
@@ -4249,6 +4255,8 @@ export default {
       // 審卡 V2：更新差異的摘要補漏（送審後當下沒算成的、0146 之前就在排隊的單）。每 5 分鐘 3 張：
       // 掛在每小時那一支時一小時只補 3 張，上線後舊的待審更新單要補好幾個小時（2026-11-23 讀回發現）
       run(diffMaintenance(cronEnv, event.scheduledTime).catch(() => { console.warn('Review diff maintenance unavailable'); }));
+      // 卡片頁的 sitemap 名單，每小時 :35 一次。每 200 張卡問一次 Provider；不掛 :17 那支，它的對外請求額度留給卡片同步
+      if (new Date(event.scheduledTime).getUTCMinutes() === 35) run(refreshCardSitemap(cronEnv).catch(error => { console.warn("Card sitemap unavailable", scheduledFailureKind(error)); }));
       finish();
       return;
     }

@@ -62,7 +62,7 @@ run_worker_first = [
   "/me", "/me/*", "/presets*", "/preset-library*", "/login*", "/checkin*", "/style*", "/pass*", "/go/*", "/resources*", "/studio*", "/settings*", "/developers*", "/campaigns*", "/play*",
   # 介紹頁預覽要由 Worker 補 noindex；/discover 只在根網址分流打開後存在（shared/landing-switch.ts）
   "/about", "/about/", "/discover", "/discover/",
-  "/guide", "/guide/", "/privacy", "/privacy/", "/download", "/download/", "/updates", "/updates/", "/updates.atom", "/blog", "/blog/*", "/blog.atom", "/campaign/*", "/sitemap.xml", "/cards/*", "/games", "/games/*", "/workshops/*", "/authors/*", "/achievements*", "/review*", "/internal/community/*", "/internal/auth/*", "/internal/review/*", "/internal/enforcement/*", "/internal/workshop/*", "/internal/components/*",
+  "/guide", "/guide/", "/privacy", "/privacy/", "/download", "/download/", "/updates", "/updates/", "/updates.atom", "/blog", "/blog/*", "/blog.atom", "/campaign/*", "/sitemap.xml", "/sitemap-*", "/cards/*", "/games", "/games/*", "/workshops/*", "/authors/*", "/achievements*", "/review*", "/internal/community/*", "/internal/auth/*", "/internal/review/*", "/internal/enforcement/*", "/internal/workshop/*", "/internal/components/*",
   # 站台 manifest 在卡片 App 網域（play.）上要 404，得先過 Worker（src/index.ts）
   "/manifest.webmanifest",
   # 各語言的首頁有兩種寫法：/en/ 進得了下面的萬用字元，/en（hreflang 給搜尋引擎的那個）進不了——

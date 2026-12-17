@@ -205,7 +205,7 @@ it("sends visitors and crawlers from /about to / and keeps it, pointed at /, for
   expect(html).toContain('<link rel="canonical" href="https://sukisuki.ai/en">');
   expect(html).not.toContain("noindex");
   const ctx = createExecutionContext();
-  const sitemap = await worker.fetch(new Request("https://sukisuki.ai/sitemap.xml"), envWithAssets(), ctx).then((r) => r.text());
+  const sitemap = await worker.fetch(new Request("https://sukisuki.ai/sitemap-pages.xml"), envWithAssets(), ctx).then((r) => r.text());
   await waitOnExecutionContext(ctx);
   expect(sitemap).not.toContain("/about");
 });

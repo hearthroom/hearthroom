@@ -8,6 +8,7 @@ import {upstream} from '../src/upstream';
 import {ADULT_CONSENT_VERSION} from '../shared/adult-consent';
 import {signShortcutKey} from '../src/shortcut';
 import {opsMetrics} from '../src/ops-metrics';
+import {refreshCardSitemap} from '../src/sitemap';
 import {workPolicyGateway} from '../src/work-policy';
 import {hostGateway} from '../src/hosting';
 import {HttpError,type Env} from '../src/types';
@@ -1420,9 +1421,9 @@ it('keeps unlisted social reads gated and out of public discovery independently 
  for(let warm=0;warm<2;warm++)for(const path of ['/v1/cards','/v1/cards?q=Stale','/v1/cards?sort=hot','/v1/cards?sort=random','/v1/cards?sort=day']){
   expect(await(await request(path)).json()).toMatchObject({items:[{id:control.id}]});
  }
- const sitemap=await(await request('/sitemap.xml')).text();
- // Card URLs are not part of the current sitemap at all (src/sitemap.ts).
- expect(sitemap).toContain('/updates</loc>');expect(sitemap).not.toContain('/cards/');
+ await refreshCardSitemap({...env,HOSTING_SERVICE_KEY:'fixture-issuer'} as Env);
+ const sitemap=await(await request('/sitemap-cards-1.xml')).text();
+ expect(sitemap).toContain(`/cards/${control.id}</loc>`);expect(sitemap).not.toContain(`/cards/${row.id}<`);
  const reader=await adultReader();
  await env.DB.prepare("UPDATE members SET country_region='CN' WHERE id=?").bind(reader).run();
  const cn=await request('/v1/cards/'+source,'reader');

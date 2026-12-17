@@ -102,7 +102,7 @@ describe("活動頁分享資訊", () => {
       expect(page.headers.get("X-Robots-Tag")).toBe("noindex, nofollow");
       expect(page.text).not.toContain('property="og:title"');
     }
-    const sitemap = await get("/sitemap.xml", undefined, PRIMARY_HOST);
+    const sitemap = await get("/sitemap-pages.xml", undefined, PRIMARY_HOST);
     expect(sitemap.status).toBe(200);
     expect(sitemap.text).toContain("/campaign/plain</loc>");
     expect(sitemap.text).not.toContain("/campaign/share-season</loc>");
@@ -129,7 +129,7 @@ describe("創作季（發卡獎勵活動）的分享資訊", () => {
 
   it("lists public creator campaigns at the canonical URL in the sitemap", async () => {
     await creator();
-    const sitemap = await get("/sitemap.xml", undefined, PRIMARY_HOST);
+    const sitemap = await get("/sitemap-pages.xml", undefined, PRIMARY_HOST);
     const english = await get("/en/campaign/creator-season");
     expect(sitemap.text).toContain(`<loc>https://${PRIMARY_HOST}/campaign/creator-season</loc>`);
     expect(english.text).toContain(`hreflang="zh-Hant" href="https://${PRIMARY_HOST}/campaign/creator-season"`);
@@ -140,7 +140,7 @@ describe("創作季（發卡獎勵活動）的分享資訊", () => {
     const { status, text } = await get("/campaign/creator-season");
     expect(status).toBe(404);
     expect(text).toContain('<meta name="robots" content="noindex, nofollow">');
-    const sitemap = await get("/sitemap.xml", undefined, PRIMARY_HOST);
+    const sitemap = await get("/sitemap-pages.xml", undefined, PRIMARY_HOST);
     expect(sitemap.text).not.toContain("/campaign/creator-season</loc>");
   });
 });

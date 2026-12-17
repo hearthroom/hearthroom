@@ -99,7 +99,7 @@ const AUTHOR_JOIN = `${AUTHOR_IDENTITY_JOIN}
  * 最近更新的時間（「更新」那個榜的排序鍵，也是卡片上的「幾天前更新」）：目前上線那一版審核通過的時刻——作者改了卡、新版過審，玩家才看得到新內容。
  * 沒有審核紀錄（早期直接上線的版本）退回那一版建立的時間；沒有版本退回上榜時間。兩次查找都走主鍵。
  */
-const UPDATED_AT = `COALESCE((SELECT COALESCE(v.published_at, r.decided_at, v.created_at) FROM hosting_versions v LEFT JOIN review_submissions r ON r.id = v.submission_id WHERE v.version_id = c.approved_version_id), c.registered_at)`;
+export const UPDATED_AT = `COALESCE((SELECT COALESCE(v.published_at, r.decided_at, v.created_at) FROM hosting_versions v LEFT JOIN review_submissions r ON r.id = v.submission_id WHERE v.version_id = c.approved_version_id), c.registered_at)`;
 
 /**
  * 關注動態的事件時間：上榜時間，或作者選擇「更新並通知」的那一版公開的時刻，取較晚的。
