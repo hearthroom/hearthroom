@@ -7411,7 +7411,7 @@
   "review.game.note": "작가가 이 카드를 게임에 투고했어요. 통과시키면 게임에도 표시돼요.",
   "review.game.skip": "승인, 게임에는 표시 안 함",
   "review.game.skip.hint": "카드는 공개하고, 게임에는 표시하지 않고, 작가가 사유를 받아요",
-  "review.game.skipReason": "게임에 표시하지 않는 사유(필수, 작가에게 표시돼요)",
+  "review.game.skipReason": "게임에 표시하지 않는 사유(필수)",
   "review.game.skipReason.err": "게임에 표시하지 않으려면 사유를 입력하세요",
   "review.game.skipDone": "승인했어요. 게임에는 표시되지 않아요."
 }

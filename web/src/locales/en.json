@@ -7411,7 +7411,7 @@
   "review.game.note": "The author submitted this card to Games. Approving it lists it there too.",
   "review.game.skip": "Approve, not as a game",
   "review.game.skip.hint": "Publishes without Games; the author gets the reason",
-  "review.game.skipReason": "Reason for not listing it in Games (required; the author sees it)",
+  "review.game.skipReason": "Reason for not listing it in Games (required)",
   "review.game.skipReason.err": "Add a reason to skip the Games listing",
   "review.game.skipDone": "Approved. It was not listed in Games."
 }

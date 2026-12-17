@@ -7411,7 +7411,7 @@
   "review.game.note": "作者がこのカードをゲームに投稿しました。承認するとゲームにも掲載されます。",
   "review.game.skip": "承認、ゲームには掲載しない",
   "review.game.skip.hint": "カードは公開し、ゲームには掲載せず、作者に理由が届きます",
-  "review.game.skipReason": "ゲームに掲載しない理由（必須。作者に表示されます）",
+  "review.game.skipReason": "ゲームに掲載しない理由（必須）",
   "review.game.skipReason.err": "掲載しない場合は理由を入力してください",
   "review.game.skipDone": "承認しました。ゲームには掲載されません。"
 }

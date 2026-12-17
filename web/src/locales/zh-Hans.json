@@ -7411,7 +7411,7 @@
   "review.game.note": "作者把这张卡投稿到游戏专区，通过后会一并收录。",
   "review.game.skip": "通过，不收录游戏",
   "review.game.skip.hint": "卡片公开，不进游戏专区，作者收到理由",
-  "review.game.skipReason": "不收录的理由（必填，作者看得到）",
+  "review.game.skipReason": "不收录的理由（必填）",
   "review.game.skipReason.err": "不收录需要写理由",
   "review.game.skipDone": "已通过，这张卡没有收录为游戏。"
 }
