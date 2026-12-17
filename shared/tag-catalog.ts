@@ -12,10 +12,11 @@ export type TagLocale = "zh-Hans" | "zh-Hant" | "en" | "ja" | "ko";
 export interface TagEntry {
   key: string;
   names: Record<TagLocale, string>;
+  discovery: "normal" | "hidden" | "locked";
 }
 
-const t = (key: string, zhHans: string, zhHant: string, en: string, ja: string, ko: string): TagEntry => ({
-  key,
+const t = (key: string, zhHans: string, zhHant: string, en: string, ja: string, ko: string, discovery: TagEntry["discovery"] = "normal"): TagEntry => ({
+  key, discovery,
   names: { "zh-Hans": zhHans, "zh-Hant": zhHant, en, ja, ko },
 });
 
@@ -23,7 +24,7 @@ export const TAG_CATALOG: TagEntry[] = [
   t("roleplay", "角色扮演", "角色扮演", "Roleplay", "ロールプレイ", "롤플레이"),
   t("world-sim", "世界模拟器", "世界模擬器", "World simulator", "世界シミュレーター", "세계 시뮬레이터"),
   t("gameplay-sim", "玩法模拟器", "玩法模擬器", "Gameplay simulator", "ゲームシミュレーター", "게임 시뮬레이터"),
-  t("loli", "萝莉", "蘿莉", "Loli", "ロリ", "로리"),
+  t("loli", "萝莉", "蘿莉", "Loli", "ロリ", "로리", "hidden"),
   t("hypnosis", "催眠", "催眠", "Hypnosis", "催眠", "최면"),
   t("female-pov", "女生视角", "女生視角", "Female POV", "女性視点", "여성 시점"),
   t("taboo", "伦理", "倫理", "Taboo", "背徳", "금기"),
@@ -44,7 +45,7 @@ export const TAG_CATALOG: TagEntry[] = [
   t("fantasy-scifi", "玄幻&科幻", "玄幻&科幻", "Fantasy & sci-fi", "ファンタジー&SF", "판타지&SF"),
   t("aesthetic", "唯美", "唯美", "Aesthetic", "耽美", "유미"),
   t("management-sim", "模拟经营", "模擬經營", "Management sim", "経営シミュレーション", "경영 시뮬레이션"),
-  t("r18g", "R18G", "R18G", "R18G", "R18G", "R18G"),
+  t("r18g", "R18G", "R18G", "R18G", "R18G", "R18G", "locked"),
   t("bestiality", "人兽", "人獸", "Bestiality", "獣姦", "수간"),
   t("gender-swap", "性转", "性轉", "Gender swap", "性転換", "성전환"),
   t("furry", "福瑞", "福瑞", "Furry", "ケモノ", "퍼리"),
@@ -53,7 +54,7 @@ export const TAG_CATALOG: TagEntry[] = [
   t("blacked", "媚黑", "媚黑", "Blacked", "媚黒", "미흑"),
   t("sfw", "SFW", "SFW", "SFW", "SFW", "SFW"),
   t("ancient", "古风", "古風", "Ancient China", "古風", "고풍"),
-  t("hardcore", "重口味", "重口味", "Hardcore", "ハード", "하드코어"),
+  t("hardcore", "重口味", "重口味", "Hardcore", "ハード", "하드코어", "locked"),
   t("romance", "恋爱&攻略", "戀愛&攻略", "Romance & dating", "恋愛&攻略", "연애&공략"),
   t("femboy", "男娘", "男娘", "Femboy", "男の娘", "여장남자"),
   t("fanwork", "同人", "同人", "Fan work", "二次創作", "팬픽"),
@@ -115,6 +116,25 @@ export function visibleCardTags(tags: readonly string[], adult: boolean): string
 }
 
 const BY_KEY = new Map(TAG_CATALOG.map((e) => [e.key, e]));
+const BY_TAG = new Map(TAG_CATALOG.flatMap(entry =>
+  [entry.key, ...Object.values(entry.names)].map(name => [name.toLowerCase(), entry] as const)));
+
+export function catalogTag(tag: string): TagEntry | undefined {
+  return BY_TAG.get(tag.trim().toLowerCase());
+}
+
+export const LOCKABLE_TAGS = TAG_CATALOG.filter(entry => entry.discovery === "locked");
+
+export function lockedDiscoveryKeys(unlocked: readonly string[] = []): string[] {
+  return LOCKABLE_TAGS.filter(entry => !unlocked.includes(entry.key)).map(entry => entry.key);
+}
+
+export function hasLockedDiscoveryTag(tags: readonly string[], unlocked: readonly string[] = []): boolean {
+  return tags.some(tag => {
+    const entry = catalogTag(tag);
+    return entry?.discovery === "locked" && !unlocked.includes(entry.key);
+  });
+}
 
 /** 一個類型鍵對應的所有名字（五語去重）；不是目錄裡的鍵就回 null，呼叫端照字面當標籤用。 */
 export function tagNamesFor(key: string): string[] | null {
@@ -130,16 +150,13 @@ export function tagLabel(entry: TagEntry, locale: string): string {
 /** 伺服器投影卡片標籤時的儲存上限（與 projectRole / normalizeTags 一致）。 */
 export const STORED_TAGS_MAX = 20;
 
-export interface PresetTagCatalogItem {
-  key: string;
+export interface PresetTagCatalogItem extends TagEntry {
   group: TagGroup;
-  names: Record<TagLocale, string>;
 }
 
 export const PRESET_TAG_CATALOG: PresetTagCatalogItem[] = TAG_CATALOG.map((entry) => ({
-  key: entry.key,
+  ...entry,
   group: tagGroupOf(entry.key)!,
-  names: entry.names,
 }));
 
 function candidateStoredTags(tags: readonly string[]): Set<string> {

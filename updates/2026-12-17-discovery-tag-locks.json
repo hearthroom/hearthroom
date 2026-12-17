@@ -1,0 +1,18 @@
+{
+  "tier": "feature",
+  "try": "/settings/content",
+  "title": {
+    "zh-Hant": "首頁與搜尋可以分別解鎖 R18G 和重口味標籤。",
+    "zh-Hans": "首页和搜索可以分别解锁 R18G 和重口味标签。",
+    "en": "You can unlock the R18G and Hardcore tags separately on the home and search pages.",
+    "ja": "ホームと検索で「R18G」と「ハード」のタグを個別に解除できます。",
+    "ko": "홈과 검색에서 R18G와 하드코어 태그를 각각 잠금 해제할 수 있어요."
+  },
+  "body": {
+    "zh-Hant": "這兩類卡片預設不列出，點標籤旁的鎖或到內容設定就能更改，選擇會記在帳號裡。",
+    "zh-Hans": "这两类卡片默认不列出，点标签旁的锁或到内容设置就能更改，选择会记在账号里。",
+    "en": "Cards with these tags are hidden from discovery by default, and your account remembers changes made in the tag bar or content settings.",
+    "ja": "これらのカードは初期状態では一覧に表示されず、タグの鍵やコンテンツ設定で変更するとアカウントに保存されます。",
+    "ko": "이 태그가 붙은 카드는 기본적으로 목록에서 숨겨지며, 태그 옆 자물쇠나 콘텐츠 설정에서 바꾼 선택은 계정에 저장돼요."
+  }
+}

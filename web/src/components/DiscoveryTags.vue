@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
-import { ADULT_TAG_KEYS, isAdultTag, TAG_CATALOG, TAG_GROUPS, tagGroupOf, tagLabel, type TagEntry } from "../../../shared/tag-catalog";
+import { ADULT_TAG_KEYS, catalogTag, isAdultTag, TAG_CATALOG, TAG_GROUPS, tagGroupOf, tagLabel, type TagEntry } from "../../../shared/tag-catalog";
+import AccountIcon from "@/components/AccountIcon.vue";
+import TagUnlockSwitch from "@/components/TagUnlockSwitch.vue";
 import { visibleCatalog } from "@/lib/hidden-tags";
 import { useLocalePath } from "@/lib/use-locale";
 /**
@@ -26,18 +28,23 @@ import { useLocalePath } from "@/lib/use-locale";
  * countsShape：張數還沒到時拿來撐寬度的數字（上次看到的）：位置照它留，數字不顯示、也不讓籤變灰，張數到了就換掉。
  * adult：看的人開了成人內容才畫成人類型（ADULT_TAG_KEYS）；沒開時整顆不畫，網址帶著也不顯示成已選。
  */
-const props = withDefaults(defineProps<{ selected: string[]; hidden?: string[]; browse?: boolean; popover?: boolean; counts?: Record<string, number> | null; countsShape?: Record<string, number> | null; adult?: boolean }>(), { hidden: () => [], counts: null, countsShape: null, adult: false });
+const props = withDefaults(defineProps<{ selected: string[]; hidden?: string[]; unlocked?: string[]; browse?: boolean; popover?: boolean; counts?: Record<string, number> | null; countsShape?: Record<string, number> | null; adult?: boolean }>(), { hidden: () => [], unlocked: () => [], counts: null, countsShape: null, adult: false });
 const emit = defineEmits<{ change: [tags: string[]] }>();
 const { locale, lp } = useLocalePath();
-const matches = (entry: TagEntry, tag: string) => entry.key === tag || Object.values(entry.names).includes(tag);
+const matches = (entry: TagEntry, tag: string) => catalogTag(tag)?.key === entry.key;
+const locked = (entry: TagEntry) => entry.discovery === "locked" && !props.unlocked.includes(entry.key);
 const active = (entry: TagEntry) => props.selected.some(tag => matches(entry, tag));
 const empty = (entry: TagEntry) => !!props.counts && (props.counts[entry.key] ?? 0) === 0 && !active(entry);
-const allowed = computed(() => props.adult ? TAG_CATALOG : TAG_CATALOG.filter(x => !ADULT_TAG_KEYS.has(x.key)));
-const shown = computed(() => props.adult ? props.selected : props.selected.filter(tag => !isAdultTag(tag)));
+const allowed = computed(() => TAG_CATALOG.filter(x => x.discovery !== "hidden" && (props.adult || !ADULT_TAG_KEYS.has(x.key))));
+const permittedSelected = computed(() => props.selected.filter(tag => props.adult || !isAdultTag(tag)));
+const shown = computed(() => permittedSelected.value.filter(tag => {
+  const entry = catalogTag(tag);
+  return !entry || (entry.discovery !== "hidden" && !locked(entry));
+}));
 const catalog = computed(() => visibleCatalog(allowed.value, props.hidden, allowed.value.filter(active).map(x => x.key)));
 const extras = computed(() => shown.value.filter(tag => !TAG_CATALOG.some(x => matches(x, tag))));
 const groups = computed(() => TAG_GROUPS.map(group => ({ group, entries: catalog.value.filter(x => tagGroupOf(x.key) === group) })).filter(g => g.entries.length));
-const clearable = computed(() => (props.browse || props.popover) && shown.value.length > 0);
+const clearable = computed(() => (props.browse || props.popover) && permittedSelected.value.length > 0);
 /** 浮層外那排已選的籤：網址裡可能是名字不是鍵，照目錄換成介面語言的名字 */
 const picked = computed(() => shown.value.map(tag => { const entry = TAG_CATALOG.find(x => matches(x, tag)); return { tag, label: entry ? tagLabel(entry, locale.value) : tag }; }));
 function toggle(entry: TagEntry) {
@@ -48,6 +55,33 @@ const open = ref(false);
 const root = ref<HTMLElement | null>(null);
 const opener = ref<HTMLButtonElement | null>(null);
 const panel = ref<HTMLElement | null>(null);
+const lockTag = ref<TagEntry | null>(null);
+const lockPanel = ref<HTMLElement | null>(null);
+const anchor = ref({ left: 0, top: 0 });
+let lockTrigger: HTMLButtonElement | null = null;
+async function showLock(entry: TagEntry, event: MouseEvent) {
+  if (lockTag.value?.key === entry.key) { closeLock(); return; }
+  lockTrigger = event.currentTarget as HTMLButtonElement;
+  const group = lockTrigger.closest<HTMLElement>("[data-group]")!;
+  const bounds = group.getBoundingClientRect();
+  const button = lockTrigger.getBoundingClientRect();
+  anchor.value = { left: button.left - bounds.left, top: button.bottom - bounds.top };
+  lockTag.value = entry;
+  await nextTick();
+  lockPanel.value?.querySelector<HTMLInputElement>("input:not(:disabled)")?.focus({ preventScroll: true });
+  lockPanel.value?.scrollIntoView?.({ block: "nearest" });
+}
+function closeLock(focus = true) {
+  lockTag.value = null;
+  if (focus) lockTrigger?.focus();
+}
+function lockSaved(unlocked: boolean) {
+  const entry = lockTag.value;
+  if (!entry) return;
+  if (!unlocked && active(entry)) toggle(entry);
+  closeLock(false);
+  void nextTick(() => root.value?.querySelector<HTMLButtonElement>(`[data-tag-key="${entry.key}"]`)?.focus());
+}
 async function show() {
   open.value = true;
   await nextTick();
@@ -57,18 +91,20 @@ async function show() {
 }
 function close(refocus = true) {
   if (!open.value) return;
+  closeLock(false);
   open.value = false;
   if (refocus) opener.value?.focus();
 }
 function onDocClick(e: MouseEvent) {
+  if (lockTag.value && !lockPanel.value?.contains(e.target as Node) && !lockTrigger?.contains(e.target as Node)) closeLock(false);
   if (open.value && root.value && !root.value.contains(e.target as Node)) close(false);
 }
 function onKey(e: KeyboardEvent) {
+  if (e.key === "Escape" && lockTag.value) { closeLock(); return; }
   // 焦點已經走到別處（浮層不是模態的）就只收起來，不把焦點拉回鈕上
   if (e.key === "Escape" && open.value) close(!!panel.value?.contains(document.activeElement) || document.activeElement === opener.value);
 }
-// 只有浮層版需要聽整頁的點擊與按鍵；攤開的清單（寬螢幕、搜尋頁）不掛
-onMounted(() => { if (props.popover) { document.addEventListener("click", onDocClick); document.addEventListener("keydown", onKey); } });
+onMounted(() => { document.addEventListener("click", onDocClick); document.addEventListener("keydown", onKey); });
 onBeforeUnmount(() => { document.removeEventListener("click", onDocClick); document.removeEventListener("keydown", onKey); });
 </script>
 <template>
@@ -100,11 +136,27 @@ onBeforeUnmount(() => { document.removeEventListener("click", onDocClick); docum
         <template v-for="g in groups" :key="g.group">
           <span class="discovery-tags__group" :data-group-label="g.group">{{ $t(`board.tagGroup.${g.group}`) }}</span>
           <div class="discovery-tags__chips" :data-group="g.group">
-            <button v-for="x in g.entries" :key="x.key" type="button" class="tagchip" :class="{ 'is-on': active(x), 'is-empty': empty(x) }" :aria-pressed="active(x)" :disabled="empty(x)" @click="toggle(x)">
-              <span class="tagchip__label">{{ tagLabel(x, locale) }}</span>
-              <span v-if="counts" class="tagchip__n">{{ counts[x.key] ?? 0 }}</span>
-              <span v-else-if="countsShape" class="tagchip__n tagchip__n--shape" aria-hidden="true">{{ countsShape[x.key] ?? 0 }}</span>
-            </button>
+            <span v-for="x in g.entries" :key="x.key" class="tag-choice" :class="{ 'tag-choice--split': x.discovery === 'locked' && !locked(x) }">
+              <button type="button" class="tagchip" :data-tag-key="x.key" :class="{ 'is-on': active(x) && !locked(x), 'is-empty': empty(x) && !locked(x), 'is-locked': locked(x) }"
+                :aria-pressed="locked(x) ? undefined : active(x)" :aria-expanded="locked(x) ? lockTag?.key === x.key : undefined"
+                :aria-label="locked(x) ? $t('settings.content.unlockTag', { tag: tagLabel(x, locale) }) : undefined"
+                :disabled="!locked(x) && empty(x)" @click="locked(x) ? showLock(x, $event) : toggle(x)">
+                <span class="tagchip__label">{{ tagLabel(x, locale) }}</span>
+                <AccountIcon v-if="locked(x)" name="lock" />
+                <span v-else-if="counts" class="tagchip__n">{{ counts[x.key] ?? 0 }}</span>
+                <span v-else-if="countsShape" class="tagchip__n tagchip__n--shape" aria-hidden="true">{{ countsShape[x.key] ?? 0 }}</span>
+              </button>
+              <button v-if="x.discovery === 'locked' && !locked(x)" type="button" class="tagchip tag-choice__lock"
+                :aria-label="$t('board.tags.lockSettings', { tag: tagLabel(x, locale) })" :aria-expanded="lockTag?.key === x.key" @click="showLock(x, $event)">
+                <AccountIcon name="unlock" />
+              </button>
+            </span>
+            <div v-if="lockTag && tagGroupOf(lockTag.key) === g.group" :ref="el => { lockPanel = el as HTMLElement | null; }" class="tag-lock-panel panel"
+              role="group" :aria-label="$t('board.tags.lockSettings', { tag: tagLabel(lockTag, locale) })"
+              :style="{ '--anchor-x': anchor.left + 'px', top: anchor.top + 4 + 'px' }">
+              <TagUnlockSwitch :key="lockTag.key" :tag="lockTag" @saved="lockSaved" />
+              <p class="subtle">{{ $t("board.tags.unlockHint") }}</p>
+            </div>
           </div>
         </template>
         <div v-if="((browse || popover) && hidden.length) || clearable" class="discovery-tags__chips discovery-tags__tail">
@@ -124,6 +176,14 @@ onBeforeUnmount(() => { document.removeEventListener("click", onDocClick); docum
 .discovery-tags__group { display: flex; align-items: center; min-height: var(--h-sm); font-size: 12px; font-weight: 600; letter-spacing: 0.04em; color: var(--text-3); white-space: nowrap; }
 .tagchip { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--h-sm); padding: var(--s-1) var(--s-3); border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--surface); color: var(--text-2); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
 .tagchip:hover { border-color: var(--line-strong); color: var(--text); }
+.discovery-tags__chips[data-group] { position: relative; }
+.tag-choice { display: inline-flex; }
+.tag-choice svg { width: 14px; height: 14px; }
+.tag-choice .tagchip.is-locked { color: var(--text-3); background: var(--surface-2); border-style: dashed; }
+.tag-choice--split > :first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
+.tag-choice--split > .tag-choice__lock { border-start-start-radius: 0; border-end-start-radius: 0; padding-inline: 6px; }
+.tag-lock-panel { position: absolute; z-index: 5; box-sizing: border-box; width: min(100%, 16rem); left: clamp(0px, var(--anchor-x), max(0px, 100% - 16rem)); padding: var(--s-2) var(--s-3); box-shadow: var(--shadow-md); border: 1px solid var(--line); border-radius: var(--r-md); }
+.tag-lock-panel p { margin: var(--s-1) 0 0; }
 .tagchip.is-on { background: var(--accent-tint); color: var(--accent-text); border-color: var(--accent); }
 .tagchip__n { font-size: 11px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 .tagchip__n--shape { visibility: hidden; }

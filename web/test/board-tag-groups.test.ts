@@ -10,12 +10,18 @@ import { createPinia, setActivePinia } from "pinia";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";
 import { i18n } from "../src/lib/i18n";
 import BoardPage from "../src/pages/BoardPage.vue";
+import SearchPage from "../src/pages/SearchPage.vue";
+import SettingsContent from "../src/components/settings/SettingsContent.vue";
+import { useSession } from "../src/lib/session";
 import * as api from "../src/lib/api";
 
 const counts: Record<string, number> = { roleplay: 12, story: 0, wuxia: 3, hypnosis: 2 };
 vi.mock("../src/lib/api", async (original) => ({ ...await original<typeof api>(),
   fetchBoard: vi.fn(async () => ({ items: [], total: 0, hasNext: false, limit: 24, offset: 0, sort: "hot" })),
   fetchTagCounts: vi.fn(async () => ({ counts, ratings: { G: 0, P: 0, PG12: 0, PG15: 0, R: 0, none: 0 } })),
+  setTagUnlocked: vi.fn(async (key: string, unlocked: boolean) => ({ key, unlocked })),
+  fetchTags: async () => [], fetchFandoms: async () => [], fetchAuthors: async () => ({ items: [] }), searchTags: async () => ({ items: [] }),
+  fetchSiteMe: async () => null,
 }));
 vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "board", setSurface: () => {} }));
 vi.mock("moonstage/stage", () => ({}));
@@ -24,7 +30,7 @@ vi.mock("moonstage/stage.css", () => ({}));
 let app: App | undefined; let root: HTMLElement; let router: Router;
 const settle = async () => { for (let i = 0; i < 8; i++) { await new Promise((r) => setTimeout(r, 0)); await nextTick(); } };
 async function mount(path: string) {
-  router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/", component: BoardPage }, { path: "/:pathMatch(.*)*", component: { template: "<div />" } }] });
+  router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/", component: BoardPage }, { path: "/search", component: SearchPage }, { path: "/settings/content", component: SettingsContent }, { path: "/:pathMatch(.*)*", component: { template: "<div />" } }] });
   await router.push(path); await router.isReady();
   root = document.createElement("div"); document.body.appendChild(root);
   setActivePinia(createPinia());
@@ -50,7 +56,8 @@ describe("類型列分組", () => {
     adultBoard();
     await mount("/");
     expect(groupLabel("play")).toBe(i18n.global.t("board.tagGroup.play"));
-    for (const label of ["角色扮演", "武俠", "御姐", "催眠", "蘿莉"]) expect(visible(chip(label))).toBe(true);
+    for (const label of ["角色扮演", "武俠", "御姐", "催眠"]) expect(visible(chip(label))).toBe(true);
+    expect(chip("蘿莉")).toBeUndefined();
   });
 
   it("沒開成人內容（訪客、搜尋引擎）：成人類型整顆不畫，偏好組連組名都沒有", async () => {
@@ -95,6 +102,47 @@ describe("類型列分組", () => {
     expect(root.textContent).not.toContain("催眠");
     expect(root.querySelector(".discovery-tags__clear")).toBeNull();
   });
+});
+
+it("shares independent switches between home, search and settings while keeping filter clicks separate", async () => {
+  await mount("/?tag=loli");
+  const session = useSession();
+  session.me = { accountNumId: 7 } as any;
+  session.profile = { handle: "reader", showNsfw: true, ageVerified: true, adultConsent: true, hiddenTags: [], unlockedTags: [] } as any;
+  vi.spyOn(session, "accessToken").mockResolvedValue("token");
+  await settle();
+  const tag = (key: string) => root.querySelector<HTMLButtonElement>(`[data-tag-key="${key}"]`)!;
+  const toggle = (key: string) => root.querySelector<HTMLInputElement>(`[data-tag-unlock="${key}"] input`)!;
+  expect(tag("loli")).toBeNull();
+  expect(tag("r18g").disabled).toBe(false); // a locked tag with zero visible cards can still open its switch
+  tag("r18g").click(); await settle();
+  expect(toggle("hardcore")).toBeNull();
+  toggle("r18g").click(); await settle();
+  expect(session.profile!.unlockedTags).toEqual(["r18g"]);
+  expect(router.currentRoute.value.query.tag).toBe("loli");
+
+  await router.push("/search"); await settle();
+  root.querySelector<HTMLButtonElement>(".search__filter")!.click(); await settle();
+  expect(tag("loli")).toBeNull();
+  expect(tag("hardcore").classList.contains("is-locked")).toBe(true);
+  tag("r18g").click(); await settle();
+  expect(router.currentRoute.value.query.tag).toEqual(["r18g"]);
+  tag("r18g").click(); await settle();
+  expect(router.currentRoute.value.query.tag).toBeUndefined();
+
+  await router.push("/settings/content"); await settle();
+  expect(toggle("r18g").checked).toBe(true);
+  expect(toggle("hardcore").checked).toBe(false);
+  toggle("hardcore").click(); await settle();
+  await router.push("/search?tag=hardcore"); await settle();
+  root.querySelector<HTMLButtonElement>(".search__filter")!.click(); await settle();
+  tag("hardcore").parentElement!.querySelector<HTMLButtonElement>(".tag-choice__lock")!.click(); await settle();
+  expect(toggle("r18g")).toBeNull();
+  toggle("hardcore").click(); await settle();
+  expect(router.currentRoute.value.query.tag).toBeUndefined();
+  expect(tag("hardcore").classList.contains("is-locked")).toBe(true);
+  expect(session.profile!.unlockedTags).toEqual(["r18g"]);
+  expect(api.setTagUnlocked).toHaveBeenLastCalledWith("hardcore", false, "token");
 });
 
 describe("類型張數", () => {

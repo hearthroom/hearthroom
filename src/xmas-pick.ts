@@ -1,6 +1,6 @@
 import type {Env} from './types';
 import {XMAS_2026,xmas2026Mode} from '../shared/xmas-2026';
-import {isAdultTagName} from '../shared/tag-catalog';
+import {hasLockedDiscoveryTag,isAdultTagName} from '../shared/tag-catalog';
 import {heatFormulaOf,rankCohort} from './rank-settlement';
 import type {AwardEntrant} from './rank-awards';
 import {fetchWindowScores,honorOwnerSql,payPendingAwards} from './rank-maintenance';
@@ -103,13 +103,14 @@ async function standings(db:D1Database):Promise<Standings>{
  * Homepage slot: one aggregate for everyone, keyed by the board visibility revision (a hidden or blocked card drops
  * out at once) and cached 10 minutes at the edge and in KV. Adult cards keep their rank but are never shown.
  */
-export async function pickShowcase(env:Env,revision:number,lang:string,ctx:Pick<ExecutionContext,'waitUntil'>){
+export async function pickShowcase(env:Env,revision:number,lang:string,ctx:Pick<ExecutionContext,'waitUntil'>,unlockedTags:readonly string[]){
  const {value:ranked}=await snapshot(env,['xmas2026-pick-v1',revision],600,()=>standings(env.DB),ctx);
  const shown=ranked.items.filter(i=>!i.adult);
- const {value:cards}=await snapshot(env,['xmas2026-pick-cards-v1',revision,lang,shown.map(i=>i.id)],600,async()=>{
+ const {value:cards}=await snapshot(env,['xmas2026-pick-cards-v2',revision,lang,shown.map(i=>i.id)],600,async()=>{
   const rows=await decorateCardRows(env.DB,await listCardRowsByIds(env.DB,shown.map(i=>i.id)));
-  return rows.map(r=>{const card=toDiscoveryCard(r,lang);return {...card,tags:card.tags.filter(t=>!isAdultTagName(t))};});
+  return rows.map(r=>toDiscoveryCard(r,lang));
  },ctx);
- const byId=new Map(cards.map(c=>[c.id,c]));
+ const byId=new Map(cards.filter(c=>!hasLockedDiscoveryTag(c.tags,unlockedTags))
+  .map(c=>[c.id,{...c,tags:c.tags.filter(t=>!isAdultTagName(t))}]));
  return {phase:ranked.phase,items:shown.flatMap(i=>{const card=byId.get(i.id);return card?[{rank:i.rank,card}]:[];})};
 }
