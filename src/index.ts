@@ -189,6 +189,7 @@ import { fastTrackDuplicateOf, FAST_TRACK_ACTOR, FAST_TRACK_SOURCE } from "./rev
 import { blogRoutes } from "./blog-routes";
 import { cardSitemapXml, refreshCardSitemap, sitemapIndexXml, sitemapXml } from "./sitemap";
 import { campaignRoutes } from "./campaign-routes";
+import { cardEventRoutes } from "./card-event-routes";
 import { issueShortLink } from "./short-link-issuance";
 import { cardRewardRoutes, rewardOnApproval } from "./card-reward-routes";
 import {CARD_REWARD_PUBLICATION_PATH,cardRewardPublicationRoutes} from './card-reward-publication';
@@ -2120,6 +2121,7 @@ app.post("/v1/blog/posts/:postId/comments", async (c) => {
 app.route("/", announcementRoutes);
 app.route("/", communityRoutes);
 app.route("/", campaignRoutes);
+app.route("/", cardEventRoutes());
 app.route("/", promoRoutes);
 // 卡片共用狀態（sdk.shared：投票、共鬥計數器、排行榜）；設計見 src/card-state.ts
 app.route("/", cardStateRoutes);

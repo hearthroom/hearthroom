@@ -8,10 +8,11 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { upsertCard } from "../src/cards";
 import { GAME_API, carriesGameFields, featureOn, scrubGameFields } from "../src/feature-gates";
 import worker from "../src/index";
-import { bearer, eventsGate, gamesGate, makeMember, resetDb, restoreUpstream, role, whoAmI } from "./helpers";
+import { bearer, eventsGate, gamesGate, makeMember, makeReviewer, resetDb, restoreUpstream, role, whoAmI } from "./helpers";
 
 const MEMBER = 5101;
 const OUTSIDER = 5102;
+const REVIEWER = 5103;
 let host = 0;
 
 async function call(path: string, user?: number, method = "GET") {
@@ -165,6 +166,22 @@ describe("card event APIs", () => {
       const got = await call(path, OUTSIDER);
       expect([got.status, got.json, got.cache]).toEqual([404, nowhere.json, nowhere.cache]);
     }
+  });
+  it("serves the real review route to staff in the group and to nobody else", async () => {
+    await makeReviewer(REVIEWER);
+    await eventsGate("group", REVIEWER);
+    expect((await call("/v1/review/card-events", REVIEWER)).status).toBe(200);
+    // 同一個審核人，不在分組裡：跟不存在的路一模一樣（狀態、本體、快取標頭）
+    await eventsGate("group", MEMBER);
+    const same = (got: Awaited<ReturnType<typeof call>>) => ({ status: got.status, body: got.json, cache: got.cache });
+    const getNowhere = same(await call("/v1/moderation/workshop-appeals", REVIEWER));
+    expect(getNowhere.status).toBe(404);
+    expect(same(await call("/v1/review/card-events", REVIEWER))).toEqual(getNowhere);
+    expect(same(await call("/v1/review/card-events"))).toEqual(getNowhere);
+    const postNowhere = same(await call("/v1/zz-no-such-route", REVIEWER, "POST"));
+    expect(same(await call("/v1/review/card-events", REVIEWER, "POST"))).toEqual(postNowhere);
+    await eventsGate("on");
+    expect((await call("/v1/review/card-events", REVIEWER)).status).toBe(200);
   });
   it("keeps the two features independent", async () => {
     // beforeEach 已把 MEMBER 放進 game-preview；eventsGate 只能動 events-preview 的成員
