@@ -84,6 +84,7 @@ it.each([
   ['blog-card-onepiece-20261216', 'ZYNNAJRA', 'blog-card-onepiece-20261216', 'blog', 'blog', '/cards/_'],
   ['vc-106327-lotm-20261216', 'HM37U66G', 'vc-106327-lotm-20261216', 'vocus', 'blog', '/cards/_'],
   ['blog-card-lotm-20261216', 'HM37U66G', 'blog-card-lotm-20261216', 'blog', 'blog', '/cards/_'],
+  ['blog-card-bofuri-20261217', '94A9H94Z', 'blog-card-bofuri-20261217', 'blog', 'blog', '/cards/_'],
   // Each platform owns the traffic for its own year-end links.
   ['bh-hut-fate-20261201', 'UVTEJ3N6', 'bh-hut-fate-20261201', 'bahamut', 'cabin', '/cards/_'],
   ['vc-fate-20261201', 'UVTEJ3N6', 'vc-fate-20261201', 'vocus', 'blog', '/cards/_'],

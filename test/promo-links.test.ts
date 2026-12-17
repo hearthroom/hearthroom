@@ -176,6 +176,7 @@ it.each([
   ['blog-card-onepiece-20261216', '/cards/100545', 'ZYNNAJRA', 'blog', 'blog'],
   ['vc-106327-lotm-20261216', '/cards/106327', 'HM37U66G', 'vocus', 'blog'],
   ['blog-card-lotm-20261216', '/cards/106327', 'HM37U66G', 'blog', 'blog'],
+  ['blog-card-bofuri-20261217', '/cards/100184', '94A9H94Z', 'blog', 'blog'],
 ])('serves the approved promotion short link %s for GET and HEAD', async (code, path, ref, source, medium) => {
   const expected = `${path}?ref=${ref}&utm_source=${source}&utm_medium=${medium}&utm_campaign=${code}`;
   for (const method of ['GET', 'HEAD']) {
