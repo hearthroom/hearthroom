@@ -4106,8 +4106,10 @@ app.get("*", async (c) => {
 });
 
 function refreshPublicCatalogProof(env:Env, trigger:'cron'|'visibility_change') {
-  return refreshScheduledAggregateProof(env.DB,aggregateProofPeriod(env),trigger,
-    (revision,deadline)=>proveScheduledPublicCatalog(env,revision,deadline))
+  const run=()=>refreshScheduledAggregateProof(env.DB,aggregateProofPeriod(env),trigger,
+    (revision,deadline)=>proveScheduledPublicCatalog(env,revision,deadline));
+  return run()
+    .catch(error=>error instanceof AggregateProofRevisionChanged ? run() : Promise.reject(error))
     .catch(()=>{console.warn('Scheduled public aggregate proof unavailable');});
 }
 

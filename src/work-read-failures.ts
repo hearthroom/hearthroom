@@ -38,6 +38,8 @@ export function aggregateProofFailure(error: Error | undefined): AggregateProofO
 
 export function publicReadFailureDetail(error: Error): string {
   if (error instanceof VisibilityProviderUnavailable) return 'public_provider_unavailable';
+  if (error instanceof AggregateProofRevisionChanged) return 'public_proof_revision_changed';
+  if (error instanceof AggregateProofExpired) return 'public_proof_expired';
   if (error instanceof HttpError) {
     if (error.status === 502) return 'public_provider_unavailable';
     if (error.status === 503 && PROOF_UNAVAILABLE.has(error.message)) return 'public_proof_unavailable';

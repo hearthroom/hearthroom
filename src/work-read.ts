@@ -222,9 +222,49 @@ async function aggregateExclusions(db:D1Database,source:'request'|'scheduled',id
  return ids.sort((a,b)=>a-b);
 }
 
-// Fetch five Provider batches per D1 round trip. Keep the same ordered
-// keyset and the independent 200-identity limit on each authority check.
-const AGGREGATE_PAGE_SIZE=5*WORK_READ_BUDGET;
+// Fetch five Provider batches per D1 round trip and verify up to five batches
+// concurrently (staying under Workers' 6-connection limit while keeping the
+// independent 200-identity limit on each authority check).
+const AGGREGATE_BATCH_CONCURRENCY=5;
+const AGGREGATE_PAGE_SIZE=AGGREGATE_BATCH_CONCURRENCY*WORK_READ_BUDGET;
+
+async function checkAggregateRevision(env:Env,revision:number,wrapD1Error:boolean):Promise<void>{
+ let current:{revision:number}|null;
+ try{current=await primaryVisibilityDb(env).prepare('SELECT revision FROM moderation_clock WHERE id=1').first<{revision:number}>();}
+ catch(cause){
+  if(wrapD1Error)throw new AggregateProofD1ScanError('Public aggregate revision read failed',{cause});
+  throw cause;
+ }
+ if(!current)throw new HttpError(503,'visibility_sync_pending');
+ if(current.revision!==revision)throw new AggregateProofRevisionChanged(current.revision);
+}
+
+async function runAggregateWave(
+ batches:(PublicVisibilityRow&PublicVisibilityPolicy)[][],
+ runBatch:(batch:(PublicVisibilityRow&PublicVisibilityPolicy)[],restartRetry?:RestartRetry)=>Promise<{rows:(PublicVisibilityRow&PublicVisibilityPolicy)[];checked:boolean;denied:(PublicVisibilityRow&PublicVisibilityPolicy)[]}>,
+ excludedCardIds:number[],
+ restartRetry?:RestartRetry,
+):Promise<void>{
+ const results=await Promise.allSettled(batches.map((batch,i)=>runBatch(batch,i===0?restartRetry:undefined)));
+ // If batch 0 recovered after a Provider restart window, sibling batches in the
+ // same wave did not get a delayed retry; re-verify only transient Provider failures.
+ if(restartRetry?.used&&results[0]?.status==='fulfilled'){
+  const retryIndices:number[]=[];
+  for(let i=1;i<results.length;i++){
+   const outcome=results[i]!;
+   if(outcome.status==='rejected'&&outcome.reason instanceof VisibilityProviderUnavailable)retryIndices.push(i);
+  }
+  if(retryIndices.length){
+   const retried=await Promise.all(retryIndices.map(i=>runBatch(batches[i]!)));
+   retryIndices.forEach((index,pos)=>{results[index]={status:'fulfilled',value:retried[pos]!};});
+  }
+ }
+ for(let i=0;i<results.length;i++){
+  const outcome=results[i]!;
+  if(outcome.status==='rejected')throw outcome.reason;
+  recordAggregateExclusions(batches[i]!,outcome.value,excludedCardIds);
+ }
+}
 
 export async function provePublicAggregates(env:Env,zone?:string,revision?:number):Promise<number[]>{
  const excludedCardIds:number[]=[];
@@ -244,26 +284,28 @@ export async function provePublicAggregates(env:Env,zone?:string,revision?:numbe
     .bind(...(zone?[zone]:[]),after,AGGREGATE_PAGE_SIZE).all<PublicVisibilityRow&PublicVisibilityPolicy>();
    if(result.results.length&&!excluded)excluded=await excludedAuthorKeys(env.DB);
   }catch(cause){throw new AggregateProofD1ScanError('Public aggregate candidate read failed',{cause});}
+  const batches:(PublicVisibilityRow&PublicVisibilityPolicy)[][]=[];
   for(let index=0;index<result.results.length;index+=WORK_READ_BUDGET){
-   const batch=result.results.slice(index,index+WORK_READ_BUDGET);
-   const joinedPolicies=new Map(batch.filter(row=>row.provider===DEFAULT_PROVIDER).map(row=>[row.source_role_id,row]));
-   const visible=await observeRead(env,'aggregate',
-    ()=>publicRows(env,batch,excluded,after===0&&index===0?restartRetry:undefined,joinedPolicies),
-    checked=>checked.rows.length===batch.length);
-   recordAggregateExclusions(batch,visible,excludedCardIds);
+   batches.push(result.results.slice(index,index+WORK_READ_BUDGET));
+  }
+  for(let waveStart=0;waveStart<batches.length;waveStart+=AGGREGATE_BATCH_CONCURRENCY){
+   const wave=batches.slice(waveStart,waveStart+AGGREGATE_BATCH_CONCURRENCY);
+   await runAggregateWave(wave,(batch,retry)=>{
+    const joinedPolicies=new Map(batch.filter(row=>row.provider===DEFAULT_PROVIDER).map(row=>[row.source_role_id,row]));
+    return observeRead(env,'aggregate',
+     ()=>publicRows(env,batch,excluded,retry,joinedPolicies),
+     checked=>checked.rows.length===batch.length);
+   },excludedCardIds,after===0&&waveStart===0?restartRetry:undefined);
+   if(revision!==undefined&&waveStart+AGGREGATE_BATCH_CONCURRENCY<batches.length)await checkAggregateRevision(env,revision,true);
   }
   if(result.results.length<AGGREGATE_PAGE_SIZE)break;
+  // Abort early before reading the next D1 page if moderation_clock moved mid-scan.
+  if(revision!==undefined)await checkAggregateRevision(env,revision,true);
   after=Number(result.results.at(-1)!.id);
  }
  // Confirm that the joined policies still cover the whole proof when publishing it.
  // A change while any batch was in flight must invalidate every waiter.
- if(revision!==undefined){
-  let current:{revision:number}|null;
-  try{current=await primaryVisibilityDb(env).prepare('SELECT revision FROM moderation_clock WHERE id=1').first<{revision:number}>();}
-  catch(cause){throw new AggregateProofD1ScanError('Public aggregate revision read failed',{cause});}
-  if(!current)throw new HttpError(503,'visibility_sync_pending');
-  if(current.revision!==revision)throw new AggregateProofRevisionChanged(current.revision);
- }
+ if(revision!==undefined)await checkAggregateRevision(env,revision,true);
  return aggregateExclusions(env.DB,'request',excludedCardIds);
 }
 
@@ -288,16 +330,20 @@ export async function proveScheduledPublicCatalog(env:Env,revision:number,deadli
  if(!result.results.length)return [];
  const excludedCardIds:number[]=[];
  const excluded=await excludedAuthorKeys(db);
+ const batches:(PublicVisibilityRow&PublicVisibilityPolicy)[][]=[];
  for(let index=0;index<result.results.length;index+=WORK_READ_BUDGET){
-  if(Date.now()>=deadline)throw new HttpError(503,'visibility_provider_unavailable');
-  const batch=result.results.slice(index,index+WORK_READ_BUDGET);
-  const joined=new Map(batch.filter(row=>row.provider===DEFAULT_PROVIDER).map(row=>[row.source_role_id,row]));
-  const checked=await publicRows({...env,DB:db},batch,excluded,index===0?{used:false}:undefined,joined);
-  recordAggregateExclusions(batch,checked,excludedCardIds);
+  batches.push(result.results.slice(index,index+WORK_READ_BUDGET));
  }
- const current=await primaryVisibilityDb(env).prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
- if(current===null)throw new HttpError(503,'visibility_sync_pending');
- if(current!==revision)throw new AggregateProofRevisionChanged(current);
+ for(let waveStart=0;waveStart<batches.length;waveStart+=AGGREGATE_BATCH_CONCURRENCY){
+  if(Date.now()>=deadline)throw new HttpError(503,'visibility_provider_unavailable');
+  const wave=batches.slice(waveStart,waveStart+AGGREGATE_BATCH_CONCURRENCY);
+  await runAggregateWave(wave,(batch,retry)=>{
+   const joined=new Map(batch.filter(row=>row.provider===DEFAULT_PROVIDER).map(row=>[row.source_role_id,row]));
+   return publicRows({...env,DB:db},batch,excluded,retry,joined);
+  },excludedCardIds,waveStart===0?{used:false}:undefined);
+  if(waveStart+AGGREGATE_BATCH_CONCURRENCY<batches.length)await checkAggregateRevision(env,revision,false);
+ }
+ await checkAggregateRevision(env,revision,false);
  return aggregateExclusions(env.DB,'scheduled',excludedCardIds);
 }
 

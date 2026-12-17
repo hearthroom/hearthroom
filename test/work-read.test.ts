@@ -14,6 +14,7 @@ import {HttpError,type Env} from '../src/types';
 import {authorLine} from '../src/head';
 import {verifiedListKey,writeBoardCache} from '../src/board-cache';
 import {BOOKMARK_COOKIE} from '../src/d1-session';
+import {AggregateProofExpired,AggregateProofRevisionChanged,publicReadFailureDetail,VisibilityProviderUnavailable} from '../src/work-read-failures';
 import {provePublicAggregates,proveScheduledPublicCatalog} from '../src/work-read';
 import {readScheduledAggregateProof,refreshScheduledAggregateProof} from '../src/scheduled-aggregate-proof';
 
@@ -677,7 +678,121 @@ it('rejects an aggregate after one retry when the catalog keeps changing',async(
  expect(response.status).toBe(503);
  expect(await response.json()).toEqual({error:'visibility_sync_pending'});
  expect(network).toHaveBeenCalledTimes(2);
- expect(events.map(point=>[point.blobs?.[13],point.blobs?.[16]])).toEqual([['public_proof_unavailable','revision_changed']]);
+ expect(events.map(point=>[point.blobs?.[13],point.blobs?.[16]])).toEqual([['public_proof_revision_changed','revision_changed']]);
+});
+
+it('separates proof revision change, expiry, sync pending, and provider outage in publicReadFailureDetail',()=>{
+ expect(publicReadFailureDetail(new AggregateProofRevisionChanged(42))).toBe('public_proof_revision_changed');
+ expect(publicReadFailureDetail(new AggregateProofExpired())).toBe('public_proof_expired');
+ expect(publicReadFailureDetail(new VisibilityProviderUnavailable('timeout'))).toBe('public_provider_unavailable');
+ expect(publicReadFailureDetail(new HttpError(503,'visibility_sync_pending'))).toBe('public_proof_unavailable');
+ expect(publicReadFailureDetail(new HttpError(503,'visibility_read_budget_exceeded'))).toBe('public_proof_unavailable');
+});
+
+it('runs aggregate proof batches with bounded concurrency and preserves multi-batch restart recovery',async()=>{
+ await aggregateFixture(1000);
+ const {network}=providerFixture('public');
+ const read=network.getMockImplementation()!;
+ let inFlight=0,maxInFlight=0;
+ network.mockImplementation(async(input,init)=>{
+  inFlight++;
+  maxInFlight=Math.max(maxInFlight,inFlight);
+  await new Promise(resolve=>setTimeout(resolve,15));
+  try{return await read(input,init);}
+  finally{inFlight--;}
+ });
+ const revision=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
+ expect(await provePublicAggregates({...env,HOSTING_SERVICE_KEY:'fixture-issuer'},'zh',revision!)).toEqual([]);
+ expect(network).toHaveBeenCalledTimes(5);
+ expect(maxInFlight).toBeGreaterThan(1);
+ expect(maxInFlight).toBeLessThanOrEqual(5);
+
+ // Multi-batch wave 0 still recovers when Provider restarts and returns after the delayed window.
+ network.mockClear();
+ accelerateRestartRetry();
+ let failedBatches=0;
+ network.mockImplementation(async(input,init)=>{
+  const body=JSON.parse(String(init?.body)) as {items:{sourceRoleId:string}[]};
+  const isFirstBatch=body.items[0]?.sourceRoleId==='aggregate-source-1';
+  if(isFirstBatch&&failedBatches<2){
+   failedBatches++;
+   return new Response('Fixture restarting',{status:503});
+  }
+  if(!isFirstBatch&&failedBatches<2)return new Response('Fixture restarting',{status:503});
+  return read(input,init);
+ });
+ expect(await provePublicAggregates({...env,HOSTING_SERVICE_KEY:'fixture-issuer'},'zh',revision!)).toEqual([]);
+});
+
+it('aborts provePublicAggregates and proveScheduledPublicCatalog early when moderation_clock advances mid-scan',async()=>{
+ await aggregateFixture(1200);
+ const {network}=providerFixture('public');
+ const read=network.getMockImplementation()!;
+ const {db,queries}=recordD1(env.DB);
+ const revision=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
+ let bumped=false;
+ network.mockImplementation(async(input,init)=>{
+  const response=await read(input,init);
+  if(!bumped){
+   bumped=true;
+   await env.DB.prepare('UPDATE moderation_clock SET revision=revision+1 WHERE id=1').run();
+  }
+  return response;
+ });
+ await expect(provePublicAggregates({...env,DB:db,HOSTING_SERVICE_KEY:'fixture-issuer'},'zh',revision!))
+  .rejects.toBeInstanceOf(AggregateProofRevisionChanged);
+ // Page 1 (5 batches) ran, revision check caught the bump before fetching page 2 (batch 6).
+ expect(network).toHaveBeenCalledTimes(5);
+ expect(queries.filter(sql=>sql.includes('FROM managed_work_access p JOIN cards c'))).toHaveLength(1);
+
+ // Scheduled proof also aborts between waves without firing wave 2.
+ network.mockClear();
+ bumped=false;
+ const nextRev=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
+ await expect(proveScheduledPublicCatalog({...env,HOSTING_SERVICE_KEY:'fixture-issuer'},nextRev!,Date.now()+30_000))
+  .rejects.toBeInstanceOf(AggregateProofRevisionChanged);
+ expect(network).toHaveBeenCalledTimes(5);
+});
+
+it('clears backoff on revision_changed, keeps 15s backoff on provider outage, and retries scheduled refresh once after revision drift',async()=>{
+ await aggregateFixture(1);
+ const {network}=providerFixture('public');
+ const read=network.getMockImplementation()!;
+ const started=Date.now();
+ vi.spyOn(Date,'now').mockReturnValue(started);
+ const period=300_000;
+ await expect(refreshScheduledAggregateProof(env.DB,period,'cron',async()=>{
+  await env.DB.prepare('UPDATE moderation_clock SET revision=revision+1 WHERE id=1').run();
+  const next=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
+  throw new AggregateProofRevisionChanged(next!);
+ })).rejects.toBeInstanceOf(AggregateProofRevisionChanged);
+ const revRow=await env.DB.prepare("SELECT failed_until FROM public_aggregate_proof WHERE scope='scheduled-global-v2'").first<{failed_until:number}>();
+ expect(revRow!.failed_until).toBe(0);
+
+ // A real scheduled refresh retries once when moderation_clock advances mid-proof and publishes the newer revision.
+ let drifted=false;
+ network.mockImplementation(async(input,init)=>{
+  const response=await read(input,init);
+  if(!drifted){
+   drifted=true;
+   await env.DB.prepare('UPDATE moderation_clock SET revision=revision+1 WHERE id=1').run();
+  }
+  return response;
+ });
+ const ctx=createExecutionContext();
+ await worker.scheduled({cron:'* * * * *',scheduledTime:started,noRetry:()=>{}} as ScheduledController,
+  {...env,HOSTING_SERVICE_KEY:'fixture-issuer',PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES:'5',PUBLIC_CATALOG_SYNC_ENABLED:'false'},ctx);
+ await waitOnExecutionContext(ctx);
+ const latestRev=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
+ expect((await readScheduledAggregateProof(env.DB,latestRev!,period))?.expiresAt).toBeGreaterThan(started);
+ expect(network.mock.calls.filter(([url])=>String(url).endsWith('/work-access/batch'))).toHaveLength(2);
+
+ vi.spyOn(Date,'now').mockReturnValue(started+period+1_000);
+ await expect(refreshScheduledAggregateProof(env.DB,period,'cron',async()=>{
+  throw new VisibilityProviderUnavailable('timeout');
+ })).rejects.toBeInstanceOf(VisibilityProviderUnavailable);
+ const outageRow=await env.DB.prepare("SELECT failed_until FROM public_aggregate_proof WHERE scope='scheduled-global-v2'").first<{failed_until:number}>();
+ expect(outageRow!.failed_until).toBe(started+period+1_000+15_000);
 });
 
 it('never retries an aggregate below the revision already observed on primary',async()=>{

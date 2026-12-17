@@ -1,5 +1,6 @@
 import type { Env } from './types';
 import { getPath } from 'hono/utils/url';
+import { AggregateProofRevisionChanged } from './work-read-failures';
 
 // Older Workers must never consume a receipt whose exclusions they cannot enforce.
 const SCOPE = 'scheduled-global-v2';
@@ -78,6 +79,7 @@ export async function refreshScheduledAggregateProof(
   if (claimed === null) return false;
 
   let published = false;
+  let failedUntil = () => Date.now() + RETRY_MS;
   try {
     const excludedCardIds = await prove(claimed,deadline);
     const finished = Date.now();
@@ -89,12 +91,15 @@ export async function refreshScheduledAggregateProof(
     `).bind(now+period,JSON.stringify(excludedCardIds),SCOPE,claimed,lease,finished,claimed).run();
     published = result.meta.changes === 1;
     return published;
+  } catch (error) {
+    if (error instanceof AggregateProofRevisionChanged) failedUntil = () => 0;
+    throw error;
   } finally {
     if (!published) {
       await db.prepare(`
         UPDATE public_aggregate_proof SET lease='',lease_until=0,failed_until=?
         WHERE scope=? AND lease=?
-      `).bind(Date.now()+RETRY_MS,SCOPE,lease).run();
+      `).bind(failedUntil(),SCOPE,lease).run();
     }
   }
 }
