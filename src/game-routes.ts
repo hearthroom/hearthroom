@@ -254,14 +254,13 @@ for (const kind of ["official", "community"] as const) {
   gameRoutes.post(`/internal/components/index-${kind}`, authorize, indexBodyLimit, async c => {
     const input = indexInput(await c.req.json<Record<string, unknown>>().catch(() => null));
     const { item, inserted } = await indexComponent(c.env, input, kind, c.req.url);
-    if (kind !== "official") return c.json(item, inserted ? 201 : 200, PRIVATE);
     // Actions cannot read the member-only preview. Confirm the durable, eligible
     // version here without returning Markdown or changing the public gate.
     const { results } = await c.env.DB.prepare(`SELECT v.commit_sha, r.lang
       FROM game_component_versions v JOIN game_component_sources s ON s.name=v.source_name
       LEFT JOIN game_component_readmes r ON r.review_id=v.review_id
-      WHERE v.review_id=? AND v.component_id=? AND v.version=? AND v.source_name='official' AND ${currentSelection}`)
-      .bind(item.reviewId, item.id, item.version).all<{ commit_sha: string; lang: string | null }>();
+      WHERE v.review_id=? AND v.component_id=? AND v.version=? AND v.source_name=? AND ${currentSelection}`)
+      .bind(item.reviewId, item.id, item.version, kind).all<{ commit_sha: string; lang: string | null }>();
     if (results[0]?.commit_sha !== input.commit.toLowerCase()) throw new HttpError(409, "component_version_conflict");
     return c.json({ ...item, commit: results[0].commit_sha,
       readmeLanguages: results.flatMap(row => row.lang ? [row.lang] : []).sort() }, inserted ? 201 : 200, PRIVATE);
