@@ -179,6 +179,22 @@ describe("holding an approved entry", () => {
     expect(mine.json.entries).toMatchObject([{ roleId: A, review: "approved" }]);
   });
 
+  // 遊戲投稿跟卡片同一次決定（0227）：收錄要等送審單真的通過，壓住期間遊戲也不能先上
+  it.each([["with the game", undefined, "pending"], ["without the game", "Not a game", "denied"]] as const)("approving %s still holds the card", async (_, gameSkipReason, game) => {
+    await enter(A);
+    const s = await submit(A);
+    await env.DB.prepare(`INSERT INTO card_game_reviews(version_id,card_id,engine,how_to_play,status,generation,created_at,author_tags,promo_images)
+      SELECT ?,card_id,'none','','pending','g1',1,'[]','[]' FROM review_submissions WHERE id=?`).bind(s.version, s.id).run();
+    await claim(env.DB, s.id, "reviewer-a", Date.now());
+    const result = await stamp(env.DB, { submissionId: s.id, memberId: "reviewer-a", verdict: "approve", note: "", now: Date.now(), ...(gameSkipReason ? { gameSkipReason } : {}) }, env);
+    expect(result).toMatchObject({ cardStatus: "pending", submission: { status: "pending" } });
+    await recover();
+    expect(await first("SELECT status FROM card_game_reviews WHERE version_id=?", s.version)).toEqual({ status: game });
+    expect(await first("SELECT is_game FROM cards WHERE source_role_id=?", A)).toEqual({ is_game: 0 });
+    expect(await permit(s.version)).toEqual({ state: "prepared", recovery_activity_at: null });
+    await expectPrivate(A);
+  });
+
   it("neither recovery path publishes it", async () => {
     const s = await hold(A);
     // 就算補發時間又被寫回來，補發也只會再壓住一次
