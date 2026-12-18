@@ -66,6 +66,25 @@ describe("cards.discovery_locks", () => {
     }
   });
 
+  // A moderation tag override replaces cards.tags inside the same statement; the bits must follow the final tags in either trigger order.
+  for (const order of ["as migrated", "moderation triggers recreated last"]) {
+    it(`follows a moderation tag override on insert and sync (${order})`, async () => {
+      if (order !== "as migrated") {
+        const triggers = (await env.DB.prepare("SELECT name, sql FROM sqlite_schema WHERE type='trigger' AND name IN ('moderation_registration','moderation_tag_projection')").all<{ name: string; sql: string }>()).results;
+        expect(triggers).toHaveLength(2);
+        for (const trigger of triggers) await env.DB.batch([env.DB.prepare(`DROP TRIGGER ${trigger.name}`), env.DB.prepare(trigger.sql)]);
+      }
+      await env.DB.prepare("INSERT INTO moderation_state(provider,source_role_id,tags_override) VALUES ('arkolink','lock-1',?)").bind(JSON.stringify(["R18G"])).run();
+      await insert(1, ["story"]).run();
+      expect(await mask(1)).toBe(1);
+      await env.DB.prepare("UPDATE cards SET tags=? WHERE id=200001").bind(JSON.stringify(["story", "more"])).run();
+      expect(await mask(1)).toBe(1);
+      await env.DB.prepare("UPDATE moderation_state SET tags_override=NULL WHERE source_role_id='lock-1'").run();
+      await env.DB.prepare("UPDATE cards SET tags=? WHERE id=200001").bind(JSON.stringify(["劇情"])).run();
+      expect(await mask(1)).toBe(0);
+    });
+  }
+
   it("backfills existing cards from the same match", async () => {
     await insert(1, ["R18G"]).run();
     await insert(2, [" hardcore ", "r18g"]).run();

@@ -623,6 +623,11 @@ async function summarizeCatalogCounts(
   // A locked group is left out of both the rating and the tag counts, as the SQL lock does for cards.
   const parsedKeysCache = new Map<string, Set<string> | null>();
   for (const row of results) {
+    // Without a lock, rows outside the rating cap are counted by rating only and never parsed.
+    if (!locked) {
+      if (row.r in ratings) ratings[row.r as Rating | "none"] += row.n;
+      if (!ratingMatches(row.r)) continue;
+    }
     let keys = parsedKeysCache.get(row.tags);
     if (keys === undefined) {
       let tags: unknown;
@@ -639,8 +644,10 @@ async function summarizeCatalogCounts(
       parsedKeysCache.set(row.tags, keys);
     }
     if (!keys) continue;
-    if (row.r in ratings) ratings[row.r as Rating | "none"] += row.n;
-    if (!ratingMatches(row.r)) continue;
+    if (locked) {
+      if (row.r in ratings) ratings[row.r as Rating | "none"] += row.n;
+      if (!ratingMatches(row.r)) continue;
+    }
     for (const key of keys) counts[key] += row.n;
   }
   return { counts, ratings };
