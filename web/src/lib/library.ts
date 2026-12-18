@@ -53,6 +53,14 @@ export interface ConversationSummary {
   lastChat?: string;
   lastChatTime?: string;
   createTime?: string;
+  memoryRebuildStatus?: 'pending' | 'running' | 'failed';
+  importJobId?: string;
+  memoryCompletedSegments?: number;
+  memoryTotalSegments?: number;
+  memoryEstimatedSeconds?: number;
+  memoryActualCredits?: number;
+  memoryEstimatedCredits?: number;
+  memoryErrorCode?: string;
 }
 export async function fetchConversations(token: string, language: string, page = 1) {
   return libraryRequest<{ conversations: ConversationSummary[]; hasNextPage: boolean }>(

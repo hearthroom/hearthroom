@@ -286,10 +286,21 @@ libraryRoutes.get('/v1/me/conversations', async c => {
     // 不在榜上的卡（只靠分享連結玩、還在審、沒登記）這裡只有卡號，名字跟卡片頁一樣去託管平台拿
     const hosted = !card && visible ? await hostedTitle(c.env, row.hostRoleId) : null;
     // 首頁面板是發現面，要照開關藏成人卡；清單本身照上面的收藏區規則，所以把等級一起給前端
+    const rebuild = binding && capability?.memoryRebuildStatus ? {
+      memoryRebuildStatus: capability.memoryRebuildStatus,
+      ...(capability.importJobId ? { importJobId: capability.importJobId } : {}),
+      ...(typeof capability.memoryCompletedSegments === 'number' ? { memoryCompletedSegments: capability.memoryCompletedSegments } : {}),
+      ...(typeof capability.memoryTotalSegments === 'number' ? { memoryTotalSegments: capability.memoryTotalSegments } : {}),
+      ...(typeof capability.memoryEstimatedSeconds === 'number' ? { memoryEstimatedSeconds: capability.memoryEstimatedSeconds } : {}),
+      ...(typeof capability.memoryActualCredits === 'number' ? { memoryActualCredits: capability.memoryActualCredits } : {}),
+      ...(typeof capability.memoryEstimatedCredits === 'number' ? { memoryEstimatedCredits: capability.memoryEstimatedCredits } : {}),
+      ...(capability.memoryErrorCode ? { memoryErrorCode: capability.memoryErrorCode } : {}),
+    } : {};
     return { provider: row.conversationProvider, cardNumber: row.cardNumber, conversationRoleId: capability?.roleId??row.conversationRoleId, conversationId: row.conversationId, adult: row.rating === 'R',
       canGenerate, reason, conversationTitle: binding ? capability?.title || null : null,
       roleName: card?.name || (hosted ? pickLocale(hosted.names, lang) : historyVisible && (visible || (binding && reason === 'author_private')) ? capability?.roleName || '' : ''), roleAvatar: card?.avatarUrl || hosted?.avatarUrl || '',
-      lastChatTime: new Date(Number(row.updatedAt)).toISOString(), createTime: new Date(Number(row.createdAt)).toISOString() };
+      lastChatTime: new Date(Number(row.updatedAt)).toISOString(), createTime: new Date(Number(row.createdAt)).toISOString(),
+      ...rebuild };
   }));
   return c.json({conversations:conversations.filter(row=>row!==null),hasNextPage:rows.results.length>24});
 });

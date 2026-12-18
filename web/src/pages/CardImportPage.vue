@@ -1,0 +1,1348 @@
+<script setup lang="ts">
+/**
+ * 匯入歷史對話（/cards/:id/import）：
+ * 獨立窄頁（.page.page--narrow，petAway: true），涵蓋選檔與本機預檢、4 MiB 分塊可續傳上傳、
+ * 伺服器背景解析、唯讀預覽與標準價估價確認、寫入進度、背景記憶重建與斷點重試。
+ */
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { useI18n } from "vue-i18n";
+import { useRoute, useRouter } from "vue-router";
+import { useSession } from "@/lib/session";
+import { useLocalePath } from "@/lib/use-locale";
+import { contentLang, pageTitle } from "@/lib/i18n";
+import { displayName } from "@/lib/display-name";
+import { hueFrom } from "@/lib/format";
+import { DEFAULT_PROVIDER } from "@/lib/provider";
+import { fetchCard } from "@/lib/api";
+import { ensurePlayAuthorization } from "@/lib/play-authorization";
+import { resolvePlayCard } from "@/lib/play-card";
+import { deleteConversations, previewConversationDeletion, recordConversation } from "@/lib/library";
+import { confirmDialog, settleConfirm } from "@/lib/confirm";
+import {
+  cancelImportJob,
+  commitImportJob,
+  createImportJob,
+  deleteImportedConversation,
+  estimateRemainingSeconds,
+  extractApiCode,
+  formatBytes,
+  formatRebuildDuration,
+  getImportJob,
+  isRetryableFailedJob,
+  listImportJobs,
+  mapImportErrorMessage,
+  MAX_IMPORT_BYTES,
+  MAX_IMPORT_MB,
+  modelDisplayName,
+  PRE_CONVERSATION_ACTIVE_STATUSES,
+  rebuildPercent,
+  retryImportJob,
+  uploadFileResumable,
+  type BranchPolicy,
+  type ImportJob,
+} from "@/lib/conv-import";
+import CoverImg from "@/components/CoverImg.vue";
+import AccountIcon from "@/components/AccountIcon.vue";
+
+const { t } = useI18n();
+const { locale, lp } = useLocalePath();
+const route = useRoute();
+const router = useRouter();
+const session = useSession();
+
+const routeId = computed(() => String(route.params.id || ""));
+const queryJobId = computed(() => (typeof route.query.job === "string" ? route.query.job : ""));
+
+const loading = ref(true);
+const loadError = ref("");
+const cardRoleId = ref("");
+const cardNumber = ref("");
+const cardName = ref("");
+const cardAvatar = ref("");
+
+const job = ref<ImportJob | null>(null);
+const activeJobs = ref<ImportJob[]>([]);
+const localFile = ref<File | null>(null);
+const fileInput = ref<HTMLInputElement | null>(null);
+const reselectInput = ref<HTMLInputElement | null>(null);
+const dragging = ref(false);
+
+const localError = ref("");
+const actionError = ref("");
+const toastMessage = ref("");
+const creating = ref(false);
+const uploading = ref(false);
+const uploadInterrupted = ref(false);
+const uploadDoneParts = ref(0);
+const uploadTotalParts = ref(0);
+const rechecking = ref(false);
+const committing = ref(false);
+const retrying = ref(false);
+const cancelling = ref(false);
+const deletingConv = ref(false);
+const openingChat = ref(false);
+
+const saveTitle = ref("");
+const branchPolicy = ref<BranchPolicy>("last_complete");
+
+let uploadAbort: AbortController | null = null;
+let pollTimer: ReturnType<typeof setTimeout> | undefined;
+let recordedConvId = "";
+let loadSeq = 0;
+
+const KNOWN_DIAG_KEYS = new Set([
+  "duplicate_exact_message",
+  "consecutive_same_role",
+  "repeated_round",
+  "meta_note_line",
+  "missing_state_block",
+  "malformed_state_block",
+]);
+
+const cardBackHref = computed(() =>
+  cardNumber.value || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(routeId.value)
+    ? lp(`/cards/${encodeURIComponent(cardNumber.value || routeId.value)}`)
+    : { path: lp("/library"), query: { tab: "conversations" } },
+);
+const displayCardName = computed(() =>
+  cardName.value || job.value?.preview?.characterName || (cardNumber.value ? `#${cardNumber.value}` : ""),
+);
+const playTargetId = computed(() => cardNumber.value || routeId.value || cardRoleId.value);
+const playResumeHref = computed(() => {
+  const convId = job.value?.conversationId;
+  if (!convId) return lp(`/play/${encodeURIComponent(playTargetId.value)}`);
+  return lp(`/play/${encodeURIComponent(playTargetId.value)}?resume=${encodeURIComponent(convId)}`);
+});
+const recentChatsHref = computed(() => ({ path: lp("/library"), query: { tab: "conversations" } }));
+const walletHref = computed(() => lp("/wallet"));
+
+const preview = computed(() => job.value?.preview ?? null);
+const isLongConversation = computed(() => (preview.value?.estimatedChapters ?? 0) > 0);
+const insufficientBalance = computed(() => isLongConversation.value && preview.value?.sufficientBalance === false);
+const balanceShortfall = computed(() => {
+  if (!preview.value) return 0;
+  const est = preview.value.estimatedCredits || 0;
+  const avail = preview.value.availableCredits ?? 0;
+  return Math.max(1, est - avail);
+});
+
+const detectedEntities = computed(() => preview.value?.entities ?? []);
+const visibleEntities = computed(() => detectedEntities.value.slice(0, 5));
+const hasMoreEntities = computed(() => detectedEntities.value.length > 5);
+
+const diagnosticItems = computed(() => {
+  const counts = preview.value?.diagnosticCounts ?? {};
+  const list: { key: string; label: string; count: number }[] = [];
+  let other = 0;
+  for (const [k, v] of Object.entries(counts)) {
+    if (!v || v <= 0) continue;
+    if (KNOWN_DIAG_KEYS.has(k)) {
+      list.push({ key: k, label: t(`importChat.diag.${k}`), count: v });
+    } else {
+      other += v;
+    }
+  }
+  if (other > 0) {
+    list.push({ key: "other", label: t("importChat.diag.other"), count: other });
+  }
+  return list;
+});
+
+const hasDuplicateRounds = computed(() => {
+  const c = preview.value?.diagnosticCounts ?? {};
+  return (c.repeated_round ?? 0) > 0 || (c.consecutive_same_role ?? 0) > 0;
+});
+
+const uploadPercent = computed(() => {
+  if (!job.value) return 0;
+  const total = Math.max(1, job.value.expectedParts || uploadTotalParts.value || 1);
+  const done = Math.max(job.value.uploadedParts?.length ?? 0, uploadDoneParts.value);
+  return Math.max(0, Math.min(100, Math.round((done / total) * 100)));
+});
+
+const commitPercent = computed(() => {
+  if (!job.value || !job.value.totalMessages) return 0;
+  return Math.max(0, Math.min(100, Math.round((job.value.committedMessages / job.value.totalMessages) * 100)));
+});
+
+const memoryPercent = computed(() => {
+  if (!job.value) return 0;
+  return rebuildPercent(job.value.memoryCompletedSegments, job.value.memoryTotalSegments);
+});
+
+const memoryEtaText = computed(() => {
+  if (!job.value) return "";
+  return formatRebuildDuration(estimateRemainingSeconds(job.value), t);
+});
+
+const previewExpiresText = computed(() => {
+  if (!job.value?.expiresAt) return "";
+  const d = new Date(job.value.expiresAt);
+  if (Number.isNaN(d.getTime())) return "";
+  return new Intl.DateTimeFormat(locale.value, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(d);
+});
+
+const fmtNum = (n: number | undefined) => new Intl.NumberFormat(locale.value).format(Math.max(0, Math.round(Number(n) || 0)));
+
+const entityRoleLabel = (role: string) => {
+  if (role === "user") return t("importChat.preview.roleUser");
+  if (role === "assistant") return t("importChat.preview.roleAssistant");
+  return t("importChat.preview.roleCast");
+};
+
+const activeJobActionLabel = (item: ImportJob) => {
+  if (item.status === "uploading") return t("importChat.upload.continue");
+  if (item.status === "ready_for_preview") return t("importChat.activeJobs.viewPreview");
+  if (item.status === "failed") return t(isRetryableFailedJob(item) ? "importChat.activeJobs.retry" : "importChat.error.reselectFile");
+  return t("importChat.activeJobs.viewProgress");
+};
+
+const failedJobMessage = computed(() => {
+  if (!job.value) return "";
+  return mapImportErrorMessage(job.value.errorCode, job.value.errorLine, isRetryableFailedJob(job.value), t);
+});
+
+const memoryFailedTitle = computed(() => {
+  if (job.value?.errorCode === "insufficient_balance") return t("importChat.failed.balanceTitle");
+  return t("importChat.failed.otherTitle");
+});
+
+const memoryFailedBody = computed(() => {
+  if (!job.value) return "";
+  const done = fmtNum(job.value.memoryCompletedSegments);
+  const total = fmtNum(job.value.memoryTotalSegments || job.value.preview?.estimatedChapters || 0);
+  const actualCredits = fmtNum(job.value.memoryActualCredits);
+  switch (job.value.errorCode) {
+    case "insufficient_balance":
+      return t("importChat.failed.balanceBody", { done, total, actualCredits });
+    case "refusal":
+      return t("importChat.failed.refusalBody", { done, total, actualCredits });
+    case "model_unavailable":
+      return t("importChat.failed.modelBody", { done, total });
+    case "credit_cap_exceeded":
+      return t("importChat.failed.capReachedBody", { done, total, actualCredits });
+    default:
+      return t("importChat.failed.otherBody", { done, total, actualCredits });
+  }
+});
+
+function showToast(msg: string) {
+  toastMessage.value = msg;
+  setTimeout(() => {
+    if (toastMessage.value === msg) toastMessage.value = "";
+  }, 4000);
+}
+
+async function ensureConversationRecorded(j: ImportJob | null) {
+  if (!j?.conversationId || recordedConvId === j.conversationId) return;
+  const roleId = j.roleId || cardRoleId.value;
+  if (!roleId) return;
+  try {
+    const token = await session.accessToken();
+    if (!token) return;
+    await recordConversation(token, DEFAULT_PROVIDER, roleId, j.conversationId);
+    recordedConvId = j.conversationId;
+  } catch {
+    // Non-fatal: PlayPage also records the conversation upon visit.
+  }
+}
+
+function hydratePreviewDefaults(j: ImportJob) {
+  if (j.status === "ready_for_preview" && !saveTitle.value) {
+    const pv = j.preview;
+    const baseName = (j.filename || "").replace(/\.[^.]+$/, "");
+    saveTitle.value = (pv?.title || pv?.characterName || baseName).slice(0, 100);
+  }
+}
+
+function setActiveJob(next: ImportJob | null, syncQuery = true) {
+  job.value = next;
+  if (next) {
+    hydratePreviewDefaults(next);
+    void ensureConversationRecorded(next);
+    if (syncQuery && route.query.job !== next.importId) {
+      void router.replace({ query: { ...route.query, job: next.importId } });
+    }
+  } else if (syncQuery && route.query.job) {
+    const q = { ...route.query };
+    delete q.job;
+    void router.replace({ query: q });
+  }
+  schedulePoll();
+}
+
+function clearPoll() {
+  if (pollTimer !== undefined) {
+    clearTimeout(pollTimer);
+    pollTimer = undefined;
+  }
+}
+
+function shouldPollStatus(s?: string): boolean {
+  return s === "queued" || s === "parsing" || s === "committing" || s === "importing" || s === "memory_pending" || s === "memory_running";
+}
+
+function pollIntervalMs(s?: string): number {
+  const hidden = typeof document !== "undefined" && document.hidden;
+  if (hidden) return 15_000;
+  if (s === "queued" || s === "parsing" || s === "committing" || s === "importing") return 2500;
+  return 6000;
+}
+
+function schedulePoll() {
+  clearPoll();
+  const cur = job.value;
+  if (!cur || !shouldPollStatus(cur.status)) return;
+  pollTimer = setTimeout(() => {
+    void pollOnce();
+  }, pollIntervalMs(cur.status));
+}
+
+async function pollOnce() {
+  const cur = job.value;
+  if (!cur || !shouldPollStatus(cur.status)) return;
+  try {
+    const token = await session.accessToken();
+    if (!token) return;
+    const latest = await getImportJob(token, cur.importId);
+    if (job.value?.importId === latest.importId) {
+      setActiveJob(latest, false);
+    }
+  } catch {
+    schedulePoll();
+  }
+}
+
+function onVisibilityChange() {
+  if (!document.hidden && job.value && shouldPollStatus(job.value.status)) {
+    void pollOnce();
+  }
+}
+
+async function loadInitial() {
+  const seq = ++loadSeq;
+  loading.value = true;
+  loadError.value = "";
+  actionError.value = "";
+  localError.value = "";
+  document.title = pageTitle(t("importChat.title"));
+  try {
+    const token = await session.accessToken();
+    if (!token) throw new Error("unauthorized");
+    const authorized = await ensurePlayAuthorization(token, route.fullPath, DEFAULT_PROVIDER);
+    if (!authorized || seq !== loadSeq) return;
+
+    // Resolve card metadata: try published playable first, then author source (draft/private),
+    // then fetchCard metadata, and finally allow raw UUID roleId fallback.
+    let resolvedOK = false;
+    for (const asSource of [false, true]) {
+      try {
+        const resolved = await resolvePlayCard(routeId.value, DEFAULT_PROVIDER, contentLang(locale.value), asSource);
+        if (seq !== loadSeq) return;
+        cardRoleId.value = resolved.roleId;
+        cardNumber.value = resolved.number;
+        cardName.value = resolved.card ? displayName(resolved.card.name, locale.value) : resolved.title || "";
+        cardAvatar.value = resolved.card?.avatarUrl || "";
+        resolvedOK = true;
+        break;
+      } catch {
+        // Fall through to next resolution path.
+      }
+    }
+    if (!resolvedOK) {
+      try {
+        const card = await fetchCard(routeId.value, contentLang(locale.value), { quiet: true });
+        if (seq !== loadSeq) return;
+        cardRoleId.value = card.roleId;
+        cardNumber.value = String(card.num ?? card.id);
+        cardName.value = displayName(card.name, locale.value);
+        cardAvatar.value = card.avatarUrl || "";
+        resolvedOK = true;
+      } catch {
+        if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(routeId.value)) {
+          cardRoleId.value = routeId.value;
+          resolvedOK = true;
+        }
+      }
+    }
+    if (!resolvedOK) {
+      if (seq === loadSeq) loadError.value = t("importChat.error.roleUnavailable");
+      return;
+    }
+
+    if (queryJobId.value) {
+      try {
+        const fetched = await getImportJob(token, queryJobId.value);
+        if (seq !== loadSeq) return;
+        setActiveJob(fetched, false);
+      } catch (err) {
+        if (seq !== loadSeq) return;
+        const { code } = extractApiCode(err);
+        loadError.value = mapImportErrorMessage(code || "not_found", undefined, false, t);
+        setActiveJob(null, false);
+      }
+    } else {
+      const list = await listImportJobs(token, { roleId: cardRoleId.value, limit: 10 });
+      if (seq !== loadSeq) return;
+      activeJobs.value = list.filter((item) => PRE_CONVERSATION_ACTIVE_STATUSES.has(item.status));
+    }
+  } catch (err) {
+    if (seq !== loadSeq) return;
+    const { code } = extractApiCode(err);
+    loadError.value = mapImportErrorMessage(code || "import_unavailable", undefined, true, t);
+  } finally {
+    if (seq === loadSeq) loading.value = false;
+  }
+}
+
+function openPicker() {
+  fileInput.value?.click();
+}
+
+function openReselectPicker() {
+  reselectInput.value?.click();
+}
+
+function onDrop(e: DragEvent) {
+  dragging.value = false;
+  const picked = e.dataTransfer?.files?.[0];
+  if (picked) void handleNewFile(picked);
+}
+
+function onFileChange(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const picked = input.files?.[0];
+  input.value = "";
+  if (picked) void handleNewFile(picked);
+}
+
+function onReselectChange(e: Event) {
+  const input = e.target as HTMLInputElement;
+  const picked = input.files?.[0];
+  input.value = "";
+  if (!picked || !job.value) return;
+  localError.value = "";
+  actionError.value = "";
+  if (job.value.declaredBytes > 0 && picked.size !== job.value.declaredBytes) {
+    localError.value = t("importChat.upload.reselectMismatch");
+    return;
+  }
+  localFile.value = picked;
+  void runUpload(job.value, picked);
+}
+
+async function handleNewFile(picked: File) {
+  localError.value = "";
+  actionError.value = "";
+  if (picked.size === 0) {
+    localError.value = t("importChat.error.empty");
+    return;
+  }
+  if (picked.size > MAX_IMPORT_BYTES) {
+    localError.value = t("importChat.error.fileTooLarge", { limitMb: MAX_IMPORT_MB });
+    return;
+  }
+  if (creating.value || !cardRoleId.value) return;
+  creating.value = true;
+  try {
+    const token = await session.accessToken();
+    if (!token) throw new Error("unauthorized");
+    const created = await createImportJob(token, {
+      roleId: cardRoleId.value,
+      filename: picked.name || "import.txt",
+      byteSize: picked.size,
+    });
+    localFile.value = picked;
+    saveTitle.value = "";
+    setActiveJob(created);
+    await runUpload(created, picked);
+  } catch (err) {
+    const { status, code } = extractApiCode(err);
+    localError.value = mapImportErrorMessage(code || (status === 413 ? "file_too_large" : "import_unavailable"), undefined, true, t);
+  } finally {
+    creating.value = false;
+  }
+}
+
+async function runUpload(target: ImportJob, file: File) {
+  if (uploading.value) return;
+  uploading.value = true;
+  uploadInterrupted.value = false;
+  actionError.value = "";
+  uploadDoneParts.value = target.uploadedParts?.length ?? 0;
+  uploadTotalParts.value = Math.max(1, target.expectedParts || 1);
+  uploadAbort = new AbortController();
+  try {
+    const token = await session.accessToken();
+    if (!token) throw new Error("unauthorized");
+    const completed = await uploadFileResumable(
+      token,
+      target,
+      file,
+      (updated, done, total) => {
+        job.value = updated;
+        uploadDoneParts.value = done;
+        uploadTotalParts.value = total;
+      },
+      uploadAbort.signal,
+    );
+    setActiveJob(completed);
+  } catch (err) {
+    if ((err as { name?: string })?.name === "AbortError") return;
+    uploadInterrupted.value = true;
+    const { code } = extractApiCode(err);
+    if (code === "import_state_conflict") {
+      actionError.value = t("importChat.error.stateConflict");
+      void refreshCurrentJob();
+    } else if (code) {
+      actionError.value = mapImportErrorMessage(code, undefined, true, t);
+    }
+  } finally {
+    uploading.value = false;
+    uploadAbort = null;
+  }
+}
+
+function continueUpload() {
+  if (!job.value) return;
+  if (localFile.value) {
+    void runUpload(job.value, localFile.value);
+  } else {
+    openReselectPicker();
+  }
+}
+
+async function refreshCurrentJob() {
+  if (!job.value) return;
+  rechecking.value = true;
+  actionError.value = "";
+  try {
+    const token = await session.accessToken();
+    if (!token) return;
+    const latest = await getImportJob(token, job.value.importId);
+    setActiveJob(latest, false);
+  } catch (err) {
+    const { code } = extractApiCode(err);
+    actionError.value = mapImportErrorMessage(code || "import_unavailable", undefined, true, t);
+  } finally {
+    rechecking.value = false;
+  }
+}
+
+async function cancelCurrentJob() {
+  if (!job.value || cancelling.value) return;
+  const ok = await confirmDialog({
+    title: t("importChat.cancel.confirmTitle"),
+    message: t("importChat.cancel.confirmBody"),
+    confirmText: t("importChat.cancel.confirmAction"),
+    cancelText: t("importChat.cancel.keepAction"),
+    danger: true,
+    focusCancel: true,
+    phraseWrap: true,
+  });
+  if (!ok) return;
+  cancelling.value = true;
+  actionError.value = "";
+  uploadAbort?.abort();
+  try {
+    const token = await session.accessToken();
+    if (!token) return;
+    const cancelled = await cancelImportJob(token, job.value.importId);
+    localFile.value = null;
+    setActiveJob(cancelled);
+  } catch (err) {
+    const { code } = extractApiCode(err);
+    actionError.value = mapImportErrorMessage(code || "import_unavailable", undefined, true, t);
+    if (code === "import_state_conflict" || code === "import_already_committed") {
+      void refreshCurrentJob();
+    }
+  } finally {
+    cancelling.value = false;
+  }
+}
+
+async function executeCommit() {
+  if (!job.value || !preview.value) return;
+  const targetId = job.value.importId;
+  const token = await session.accessToken();
+  if (!token) throw new Error("unauthorized");
+  const committed = await commitImportJob(token, targetId, {
+    title: saveTitle.value.trim(),
+    branchPolicy: branchPolicy.value,
+    rebuildMemory: isLongConversation.value,
+  });
+  if (committed.importId !== targetId) {
+    showToast(t("importChat.commit.dedupedToast"));
+  }
+  setActiveJob(committed);
+}
+
+async function onSubmitCommit() {
+  if (!job.value || !preview.value || committing.value || insufficientBalance.value) return;
+  actionError.value = "";
+  if (!isLongConversation.value) {
+    committing.value = true;
+    try {
+      await executeCommit();
+    } catch (err) {
+      const { code } = extractApiCode(err);
+      actionError.value = mapImportErrorMessage(code || "import_unavailable", undefined, true, t);
+    } finally {
+      committing.value = false;
+    }
+    return;
+  }
+
+  const pv = preview.value;
+  const ok = await confirmDialog({
+    title: t("importChat.confirm.title"),
+    message: t("importChat.confirm.body", {
+      messages: fmtNum(pv.messageCount),
+      cardName: cardName.value || pv.characterName || routeId.value,
+      model: modelDisplayName(pv.memoryModel),
+      chapters: fmtNum(pv.estimatedChapters),
+      credits: fmtNum(pv.estimatedCredits),
+      maxCredits: fmtNum(pv.maxCredits || pv.estimatedCredits),
+    }),
+    confirmText: t("importChat.confirm.submit"),
+    cancelText: t("importChat.confirm.back"),
+    pendingConfirmText: t("importChat.confirm.checkStatus"),
+    focusCancel: true,
+    phraseWrap: true,
+    onPending: async () => {
+      await refreshCurrentJob();
+      settleConfirm(false);
+    },
+    onConfirm: async () => {
+      try {
+        await executeCommit();
+      } catch (err) {
+        const { status, code } = extractApiCode(err);
+        if (status === 402 || code === "insufficient_balance" || code === "insufficient_credits") {
+          await refreshCurrentJob();
+          return;
+        }
+        if (err instanceof TypeError || status >= 500) {
+          throw new TypeError("uncertain_commit");
+        }
+        throw new Error(mapImportErrorMessage(code || "import_unavailable", undefined, true, t));
+      }
+    },
+  });
+  void ok;
+}
+
+async function onRetryJob() {
+  if (!job.value || retrying.value) return;
+  retrying.value = true;
+  actionError.value = "";
+  try {
+    const token = await session.accessToken();
+    if (!token) return;
+    const retried = await retryImportJob(token, job.value.importId);
+    setActiveJob(retried);
+  } catch (err) {
+    const { status, code } = extractApiCode(err);
+    if (status === 402 || code === "insufficient_balance" || code === "insufficient_credits") {
+      actionError.value = t("importChat.failed.balanceTitle");
+    } else {
+      actionError.value = mapImportErrorMessage(code || "import_unavailable", undefined, true, t);
+    }
+  } finally {
+    retrying.value = false;
+  }
+}
+
+async function onDeleteImportedConversation() {
+  const targetJob = job.value;
+  const convId = targetJob?.conversationId;
+  if (!targetJob || !convId || deletingConv.value) return;
+  const roleId = targetJob.roleId || cardRoleId.value;
+  const isPending = targetJob.status === "memory_pending";
+  const ok = await confirmDialog({
+    title: t("library.recent.confirmTitle"),
+    message: isPending
+      ? t("importChat.deleteEscape.pendingBody")
+      : t("importChat.deleteEscape.failedBody", { actualCredits: fmtNum(targetJob.memoryActualCredits) }),
+    confirmText: t("importChat.deleteEscape.button"),
+    cancelText: t("dialog.cancel"),
+    danger: true,
+    focusCancel: true,
+    phraseWrap: true,
+  });
+  if (!ok) return;
+  deletingConv.value = true;
+  actionError.value = "";
+  try {
+    const token = await session.accessToken();
+    if (!token) return;
+    // Prefer Hearthroom Worker deletion so both Harbor and D1 member_conversations are cleaned up.
+    let deletedViaWorker = false;
+    if (roleId) {
+      try {
+        const preview = await previewConversationDeletion(token, [{
+          provider: DEFAULT_PROVIDER,
+          conversationId: convId,
+          conversationRoleId: roleId,
+          conversationTitle: null,
+          roleName: cardName.value,
+          roleAvatar: cardAvatar.value,
+        }], "current");
+        const res = await deleteConversations(token, preview.selectionToken);
+        const outcome = res.results.find((r) => r.conversationId === convId);
+        if (outcome?.status === "busy") {
+          actionError.value = t("importChat.rebuild.runningNoDelete");
+          void refreshCurrentJob();
+          return;
+        }
+        if (outcome?.status === "deleted") deletedViaWorker = true;
+      } catch {
+        // Fall through to direct provider deletion if D1 pointer did not exist yet.
+      }
+    }
+    if (!deletedViaWorker) {
+      await deleteImportedConversation(token, convId);
+    }
+    localFile.value = null;
+    setActiveJob(null);
+    await loadInitial();
+  } catch (err) {
+    const { code } = extractApiCode(err);
+    actionError.value = mapImportErrorMessage(code || "import_unavailable", undefined, true, t);
+    if (code === "conversation_memory_rebuilding") void refreshCurrentJob();
+  } finally {
+    deletingConv.value = false;
+  }
+}
+
+async function openImportedChat() {
+  if (openingChat.value) return;
+  openingChat.value = true;
+  try {
+    await ensureConversationRecorded(job.value);
+    await router.push(playResumeHref.value);
+  } finally {
+    openingChat.value = false;
+  }
+}
+
+function resetToFilePicker() {
+  uploadAbort?.abort();
+  localFile.value = null;
+  localError.value = "";
+  actionError.value = "";
+  saveTitle.value = "";
+  setActiveJob(null);
+}
+
+watch(routeId, () => {
+  void loadInitial();
+});
+watch(queryJobId, (next) => {
+  if (next === (job.value?.importId ?? "")) return;
+  void loadInitial();
+});
+
+onMounted(() => {
+  document.addEventListener("visibilitychange", onVisibilityChange);
+  void loadInitial();
+});
+
+onBeforeUnmount(() => {
+  document.removeEventListener("visibilitychange", onVisibilityChange);
+  clearPoll();
+  uploadAbort?.abort();
+});
+</script>
+
+<template>
+  <div class="page page--narrow ci">
+    <nav class="ci__crumb">
+      <RouterLink class="link" :to="cardBackHref">← {{ t("importChat.backToCard") }}</RouterLink>
+    </nav>
+
+    <header class="ci__head">
+      <h1 class="display">{{ t("importChat.title") }}</h1>
+      <p class="muted">{{ t("importChat.subtitle") }}</p>
+    </header>
+
+    <!-- Loading skeleton -->
+    <template v-if="loading">
+      <div class="ghost ci__ghost-card" aria-hidden="true" />
+      <div class="ghost ci__ghost-main" aria-hidden="true" />
+    </template>
+
+    <!-- Initial load error -->
+    <div v-else-if="loadError" class="panel ci__panel" role="alert">
+      <div class="notice notice--error">{{ loadError }}</div>
+      <div class="ci__actions">
+        <button v-if="queryJobId && cardRoleId" type="button" class="btn btn--primary btn--lg" @click="resetToFilePicker">{{ t("importChat.error.reselectFile") }}</button>
+        <RouterLink class="btn" :to="cardBackHref">{{ t("importChat.backToCard") }}</RouterLink>
+      </div>
+    </div>
+
+    <template v-else>
+      <!-- Target card bar -->
+      <section v-if="displayCardName" class="panel ci__target">
+        <CoverImg v-if="cardAvatar" class="ci__thumb" :src="cardAvatar" loading="eager" />
+        <span v-else class="ci__thumb mono" :style="{ '--h': hueFrom(cardName || routeId) }">
+          <AccountIcon name="cards" />
+        </span>
+        <div class="ci__target-body">
+          <span class="eyebrow">{{ t("importChat.targetCard") }}</span>
+          <strong class="ci__target-name">{{ displayCardName }}</strong>
+        </div>
+        <span class="chip">MMD .txt</span>
+      </section>
+
+      <div v-if="toastMessage" class="notice ci__toast" role="status">{{ toastMessage }}</div>
+      <div v-if="actionError" class="notice notice--error ci__alert" role="alert">{{ actionError }}</div>
+
+      <!-- Stage A: File picker (when no active job selected) -->
+      <template v-if="!job">
+        <section v-if="activeJobs.length" class="panel ci__panel">
+          <h2 class="ci__section-title">{{ t("importChat.activeJobs.title", { n: activeJobs.length }, activeJobs.length) }}</h2>
+          <ul class="ci__job-list">
+            <li v-for="item in activeJobs" :key="item.importId" class="ci__job-row">
+              <div class="ci__job-info">
+                <strong class="ci__filename">{{ item.filename }}</strong>
+                <span class="subtle">{{ formatBytes(item.declaredBytes) }}</span>
+              </div>
+              <button type="button" class="btn btn--sm btn--primary" @click="setActiveJob(item)">
+                {{ activeJobActionLabel(item) }}
+              </button>
+            </li>
+          </ul>
+        </section>
+
+        <section class="panel ci__panel">
+          <div
+            class="ci__drop"
+            :class="{ 'ci__drop--over': dragging }"
+            @dragover.prevent="dragging = true"
+            @dragleave.prevent="dragging = false"
+            @drop.prevent="onDrop"
+          >
+            <p class="ci__drop-title ci__drop-title--desktop">{{ t("importChat.pick.dropTitle") }}</p>
+            <p class="ci__drop-title ci__drop-title--mobile">{{ t("importChat.pick.mobileTitle") }}</p>
+            <p class="subtle">{{ t("importChat.pick.formatRule", { limitMb: MAX_IMPORT_MB }) }}</p>
+            <button type="button" class="btn btn--primary btn--lg ci__pick-btn" :disabled="creating" @click="openPicker">
+              <AccountIcon v-if="creating" name="refresh" class="ci__spin" />
+              <span>{{ t("importChat.pick.button") }}</span>
+            </button>
+            <input ref="fileInput" class="sr-only" type="file" accept=".txt,text/plain" @change="onFileChange" />
+          </div>
+          <div v-if="localError" class="notice notice--error ci__local-err" role="alert">{{ localError }}</div>
+        </section>
+      </template>
+
+      <!-- Stage B: Chunked resumable upload -->
+      <section v-else-if="job.status === 'uploading'" class="panel ci__panel">
+        <div class="ci__row-head">
+          <div>
+            <h2 class="ci__section-title">{{ t("importChat.upload.title") }}</h2>
+            <p class="ci__filename muted">{{ job.filename }}</p>
+          </div>
+          <span class="ci__num muted">{{ uploadPercent }}% · {{ formatBytes(job.uploadedBytes) }} / {{ formatBytes(job.declaredBytes) }}</span>
+        </div>
+
+        <div class="meter" role="progressbar" :aria-valuenow="uploadPercent" aria-valuemin="0" aria-valuemax="100">
+          <i :style="{ '--v': uploadPercent / 100 }" />
+        </div>
+
+        <div v-if="uploadInterrupted" class="notice notice--error" role="alert">
+          <strong>{{ t("importChat.upload.interruptedTitle", { done: job.uploadedParts?.length ?? 0, total: job.expectedParts }) }}</strong>
+          <p>{{ t("importChat.upload.interruptedBody") }}</p>
+        </div>
+        <p v-else-if="!localFile && !uploading" class="muted">
+          {{ t("importChat.upload.reselectHint", { filename: job.filename }) }}
+        </p>
+        <p v-else class="muted">
+          {{ t("importChat.upload.stayHint", { done: Math.min(job.expectedParts, (job.uploadedParts?.length ?? 0) + (uploading ? 1 : 0)), total: job.expectedParts }) }}
+        </p>
+
+        <div v-if="localError" class="notice notice--error" role="alert">{{ localError }}</div>
+        <input ref="reselectInput" class="sr-only" type="file" accept=".txt,text/plain" @change="onReselectChange" />
+
+        <div class="ci__actions">
+          <button v-if="!uploading" type="button" class="btn btn--primary btn--lg" @click="continueUpload">
+            {{ localFile ? t("importChat.upload.continue") : t("importChat.upload.reselectButton") }}
+          </button>
+          <button type="button" class="btn btn--ghost btn--danger" :disabled="cancelling" @click="cancelCurrentJob">
+            {{ t("importChat.cancel.button") }}
+          </button>
+        </div>
+      </section>
+
+      <!-- Stage C: Server parsing -->
+      <section v-else-if="job.status === 'queued' || job.status === 'parsing'" class="panel ci__panel">
+        <div class="ci__row-head">
+          <div>
+            <h2 class="ci__section-title">{{ t("importChat.parse.title") }}</h2>
+            <p class="ci__filename muted">{{ job.filename }} · {{ formatBytes(job.declaredBytes) }}</p>
+          </div>
+          <span class="chip">{{ job.status === "queued" ? t("importChat.parse.queuedChip") : t("importChat.parse.runningChip") }}</span>
+        </div>
+
+        <div class="meter meter--indet" role="progressbar" :aria-valuetext="job.status === 'queued' ? t('importChat.parse.queuedChip') : t('importChat.parse.runningChip')"><i /></div>
+        <p class="muted">{{ t("importChat.parse.body") }}</p>
+
+        <div class="ci__actions">
+          <RouterLink class="btn" :to="cardBackHref">{{ t("importChat.backToCard") }}</RouterLink>
+          <button type="button" class="btn btn--ghost btn--danger" :disabled="cancelling" @click="cancelCurrentJob">
+            {{ t("importChat.cancel.button") }}
+          </button>
+        </div>
+      </section>
+
+      <!-- Stage D: Preview, options & credit quote -->
+      <template v-else-if="job.status === 'ready_for_preview' && preview">
+        <!-- Panel 1: Read-only summary & entities -->
+        <section class="panel ci__panel">
+          <div class="ci__row-head">
+            <div class="ci__file-meta">
+              <span class="chip">MMD</span>
+              <strong class="ci__filename">{{ job.filename }}</strong>
+            </div>
+            <span v-if="previewExpiresText" class="subtle">{{ t("importChat.preview.expiresAt", { time: previewExpiresText }) }}</span>
+          </div>
+
+          <dl class="ci__stats">
+            <div class="ci__stat">
+              <dt>{{ t("importChat.preview.statTotal") }}</dt>
+              <dd>{{ fmtNum(preview.messageCount) }}</dd>
+            </div>
+            <div class="ci__stat">
+              <dt>{{ t("importChat.preview.statUser") }}</dt>
+              <dd>{{ fmtNum(preview.userCount) }}</dd>
+            </div>
+            <div class="ci__stat">
+              <dt>{{ t("importChat.preview.statAssistant") }}</dt>
+              <dd>{{ fmtNum(preview.assistantCount) }}</dd>
+            </div>
+            <div class="ci__stat">
+              <dt>{{ t("importChat.preview.statState") }}</dt>
+              <dd>{{ fmtNum(preview.stateSnapshotCount) }}</dd>
+            </div>
+          </dl>
+
+          <div v-if="detectedEntities.length" class="ci__roster">
+            <h3 class="ci__sub-title">{{ t("importChat.preview.rosterTitle", { n: detectedEntities.length }, detectedEntities.length) }}</h3>
+            <div class="ci__chips">
+              <span
+                v-for="ent in visibleEntities"
+                :key="ent.id"
+                class="chip"
+                :class="{ 'ci__chip--user': ent.role === 'user' }"
+              >
+                <span class="ci__chip-role">{{ entityRoleLabel(ent.role) }}</span>
+                <span>{{ ent.name }}</span>
+              </span>
+            </div>
+            <details v-if="hasMoreEntities" class="ci__details">
+              <summary>{{ t("importChat.preview.rosterExpand", { n: detectedEntities.length }) }}</summary>
+              <div class="ci__chips ci__chips--full">
+                <span
+                  v-for="ent in detectedEntities"
+                  :key="ent.id"
+                  class="chip"
+                  :class="{ 'ci__chip--user': ent.role === 'user' }"
+                >
+                  <span class="ci__chip-role">{{ entityRoleLabel(ent.role) }}</span>
+                  <span>{{ ent.name }}</span>
+                </span>
+              </div>
+            </details>
+            <p class="subtle">{{ t("importChat.preview.rosterHint", { cardName: cardName || preview.characterName || routeId }) }}</p>
+          </div>
+
+          <details v-if="preview.totalDiagnostics > 0 && diagnosticItems.length" class="ci__details">
+            <summary>{{ t("importChat.diag.summary", { n: preview.totalDiagnostics }, preview.totalDiagnostics) }}</summary>
+            <dl class="ci__kv">
+              <template v-for="item in diagnosticItems" :key="item.key">
+                <dt>{{ item.label }}</dt>
+                <dd class="ci__num">{{ fmtNum(item.count) }}</dd>
+              </template>
+            </dl>
+          </details>
+        </section>
+
+        <!-- Panel 2: Settings, quote & confirm -->
+        <section class="panel ci__panel">
+          <div class="field">
+            <label for="ci-save-title">{{ t("importChat.settings.saveNameLabel") }}</label>
+            <input
+              id="ci-save-title"
+              v-model="saveTitle"
+              class="input"
+              type="text"
+              maxlength="100"
+              :placeholder="t('importChat.settings.saveNamePlaceholder')"
+            />
+          </div>
+
+          <div v-if="!isLongConversation" class="notice" role="status">
+            {{ t("importChat.memory.shortConversationNote") }}
+          </div>
+
+          <div v-else class="ci__quote">
+            <div class="ci__row-head">
+              <h2 class="ci__section-title">{{ t("importChat.memory.title") }}</h2>
+              <span class="chip">{{ modelDisplayName(preview.memoryModel) }}</span>
+            </div>
+            <p class="muted">{{ t("importChat.memory.desc") }}</p>
+
+            <dl class="ci__kv ci__kv--box">
+              <dt>{{ t("importChat.quote.chaptersLabel") }}</dt>
+              <dd class="ci__num">{{ t("importChat.quote.chaptersValue", { chapters: fmtNum(preview.estimatedChapters) }, preview.estimatedChapters) }}</dd>
+              <dt>{{ t("importChat.quote.timeLabel") }}</dt>
+              <dd class="ci__num">{{ formatRebuildDuration(preview.estimatedSeconds, t) }}</dd>
+              <dt>{{ t("importChat.quote.creditsLabel") }}</dt>
+              <dd class="ci__num ci__num--accent">{{ t("importChat.quote.creditsValue", { credits: fmtNum(preview.estimatedCredits) }, preview.estimatedCredits) }}</dd>
+              <dt>{{ t("importChat.quote.capLabel") }}</dt>
+              <dd class="ci__num">{{ t("importChat.quote.capValue", { maxCredits: fmtNum(preview.maxCredits || preview.estimatedCredits) }, preview.maxCredits || preview.estimatedCredits) }}</dd>
+              <template v-if="typeof preview.availableCredits === 'number'">
+                <dt>{{ t("importChat.quote.balanceLabel") }}</dt>
+                <dd class="ci__num">{{ t("importChat.quote.balanceValue", { balance: fmtNum(preview.availableCredits) }, preview.availableCredits) }}</dd>
+              </template>
+            </dl>
+            <p class="subtle">{{ t("importChat.quote.pricingNote") }}</p>
+
+            <div v-if="insufficientBalance" class="notice notice--error ci__shortfall" role="alert">
+              <strong>{{ t("importChat.quote.insufficientTitle") }}</strong>
+              <p>{{ t("importChat.quote.insufficientBody", { estimated: fmtNum(preview.estimatedCredits), balance: fmtNum(preview.availableCredits), shortfall: fmtNum(balanceShortfall) }) }}</p>
+              <div class="ci__inline-actions">
+                <a class="btn btn--sm btn--primary" :href="walletHref" target="_blank" rel="noopener">{{ t("importChat.quote.topUp") }}</a>
+                <button type="button" class="btn btn--sm" :disabled="rechecking" @click="refreshCurrentJob">
+                  <AccountIcon v-if="rechecking" name="refresh" class="ci__spin" />
+                  <span>{{ t("importChat.quote.recheckBalance") }}</span>
+                </button>
+              </div>
+            </div>
+
+            <details class="ci__details">
+              <summary class="ci__adv-summary">
+                <span>{{ t("importChat.advanced.summary") }}</span>
+                <span v-if="hasDuplicateRounds" class="chip">{{ t("importChat.advanced.dupDetectedChip") }}</span>
+              </summary>
+              <fieldset class="ci__radios">
+                <legend class="sr-only">{{ t("importChat.advanced.branchLabel") }}</legend>
+                <p class="subtle">{{ t("importChat.advanced.branchHint") }}</p>
+                <label class="ci__radio">
+                  <input v-model="branchPolicy" type="radio" value="last_complete" />
+                  <span>{{ t("importChat.advanced.lastComplete") }}</span>
+                </label>
+                <label class="ci__radio">
+                  <input v-model="branchPolicy" type="radio" value="first_complete" />
+                  <span>{{ t("importChat.advanced.firstComplete") }}</span>
+                </label>
+                <label class="ci__radio">
+                  <input v-model="branchPolicy" type="radio" value="keep_all" />
+                  <span>{{ t("importChat.advanced.keepAll") }}</span>
+                </label>
+              </fieldset>
+            </details>
+          </div>
+
+          <div class="ci__actions ci__actions--primary">
+            <button
+              type="button"
+              class="btn btn--primary btn--lg"
+              :disabled="committing || insufficientBalance"
+              @click="onSubmitCommit"
+            >
+              {{ isLongConversation ? t("importChat.commit.withMemory") : t("importChat.commit.onlyHistory") }}
+            </button>
+            <button type="button" class="btn btn--ghost btn--danger" :disabled="cancelling || committing" @click="cancelCurrentJob">
+              {{ t("importChat.cancel.button") }}
+            </button>
+          </div>
+        </section>
+      </template>
+
+      <!-- Stage E: Writing messages -->
+      <section v-else-if="job.status === 'committing' || job.status === 'importing'" class="panel ci__panel">
+        <div class="ci__row-head">
+          <h2 class="ci__section-title">{{ t("importChat.writing.title") }}</h2>
+          <span v-if="job.totalMessages > 0" class="ci__num muted">
+            {{ t("importChat.writing.progress", { committed: fmtNum(job.committedMessages), total: fmtNum(job.totalMessages) }) }}
+          </span>
+        </div>
+
+        <div
+          class="meter"
+          :class="{ 'meter--indet': !job.totalMessages }"
+          role="progressbar"
+          :aria-valuenow="job.totalMessages ? commitPercent : undefined"
+          aria-valuemin="0"
+          aria-valuemax="100"
+        >
+          <i :style="job.totalMessages ? { '--v': commitPercent / 100 } : undefined" />
+        </div>
+        <p class="muted">{{ t("importChat.writing.body") }}</p>
+
+        <div class="ci__actions">
+          <RouterLink class="btn" :to="cardBackHref">{{ t("importChat.backToCard") }}</RouterLink>
+          <RouterLink class="btn btn--ghost" :to="recentChatsHref">{{ t("importChat.rebuild.goRecentChats") }}</RouterLink>
+        </div>
+      </section>
+
+      <!-- Stage F: Background memory rebuild -->
+      <section v-else-if="job.status === 'memory_pending' || job.status === 'memory_running'" class="panel ci__panel">
+        <div class="ci__row-head">
+          <h2 class="ci__section-title">
+            {{ job.status === "memory_pending" ? t("importChat.rebuild.pendingTitle") : t("importChat.rebuild.runningTitle") }}
+          </h2>
+          <span v-if="job.status === 'memory_running' && job.memoryTotalSegments > 0" class="chip ci__chip--accent">
+            {{ t("importChat.rebuild.progressChip", { percent: memoryPercent, done: fmtNum(job.memoryCompletedSegments), total: fmtNum(job.memoryTotalSegments) }) }}
+          </span>
+        </div>
+
+        <div
+          class="meter"
+          :class="{ 'meter--indet': job.status === 'memory_pending' || !job.memoryTotalSegments }"
+          role="progressbar"
+          :aria-valuenow="job.status === 'memory_running' && job.memoryTotalSegments ? memoryPercent : undefined"
+          aria-valuemin="0"
+          aria-valuemax="100"
+        >
+          <i :style="job.status === 'memory_running' && job.memoryTotalSegments ? { '--v': memoryPercent / 100 } : undefined" />
+        </div>
+
+        <p v-if="job.status === 'memory_pending'" class="muted">{{ t("importChat.rebuild.pendingSub") }}</p>
+
+        <p class="muted ci__num">{{ t("importChat.rebuild.etaRow", { eta: memoryEtaText }) }}</p>
+
+        <dl class="ci__kv ci__kv--box">
+          <dt>{{ t("importChat.quote.creditsLabel") }}</dt>
+          <dd class="ci__num">{{ t("importChat.rebuild.creditsRow", { actual: fmtNum(job.memoryActualCredits), estimated: fmtNum(job.memoryEstimatedCredits) }) }}</dd>
+          <dt>{{ t("importChat.rebuild.modelRow") }}</dt>
+          <dd>{{ modelDisplayName(job.memoryModel) }}</dd>
+        </dl>
+
+        <p class="muted">{{ t("importChat.rebuild.leaveHint") }}</p>
+        <p v-if="job.rawDeleted" class="subtle">{{ t("importChat.rebuild.rawDeletedNote") }}</p>
+
+        <div class="ci__actions ci__actions--primary">
+          <button type="button" class="btn btn--primary btn--lg" :disabled="openingChat" @click="openImportedChat">{{ t("importChat.rebuild.readHistory") }}</button>
+          <RouterLink class="btn" :to="recentChatsHref">{{ t("importChat.rebuild.goRecentChats") }}</RouterLink>
+        </div>
+
+        <div class="ci__escape">
+          <button
+            v-if="job.status === 'memory_pending' && job.conversationId"
+            type="button"
+            class="btn btn--sm btn--ghost btn--danger"
+            :disabled="deletingConv"
+            @click="onDeleteImportedConversation"
+          >
+            {{ t("importChat.deleteEscape.button") }}
+          </button>
+          <p v-else class="subtle">{{ t("importChat.rebuild.runningNoDelete") }}</p>
+        </div>
+      </section>
+
+      <!-- Stage G: Completed -->
+      <section v-else-if="job.status === 'ready'" class="panel ci__panel">
+        <div class="ci__row-head">
+          <h2 class="ci__section-title">
+            {{ job.memoryTotalSegments > 0 ? t("importChat.done.titleWithMemory") : t("importChat.done.titleHistoryOnly") }}
+          </h2>
+          <span class="chip ci__chip--success">✓</span>
+        </div>
+
+        <p class="muted">
+          {{
+            job.memoryTotalSegments > 0
+              ? t("importChat.done.bodyWithMemory", { messages: fmtNum(job.totalMessages), segments: fmtNum(job.memoryCompletedSegments), credits: fmtNum(job.memoryActualCredits) })
+              : t("importChat.done.bodyHistoryOnly", { messages: fmtNum(job.totalMessages) }, job.totalMessages)
+          }}
+        </p>
+        <p v-if="job.rawDeleted" class="subtle">{{ t("importChat.rebuild.rawDeletedNote") }}</p>
+
+        <div class="ci__actions ci__actions--primary">
+          <button type="button" class="btn btn--primary btn--lg" :disabled="openingChat" @click="openImportedChat">{{ t("importChat.done.openChat") }}</button>
+          <RouterLink class="btn" :to="cardBackHref">{{ t("importChat.backToCard") }}</RouterLink>
+        </div>
+      </section>
+
+      <!-- Stage H1: Memory rebuild failed -->
+      <section v-else-if="job.status === 'memory_failed'" class="panel ci__panel">
+        <div class="ci__row-head">
+          <h2 class="ci__section-title">{{ memoryFailedTitle }}</h2>
+          <span class="chip ci__chip--danger">{{ t("importChat.chip.failed") }}</span>
+        </div>
+
+        <div v-if="job.memoryTotalSegments > 0" class="meter meter--danger" role="progressbar" :aria-valuenow="memoryPercent" aria-valuemin="0" aria-valuemax="100">
+          <i :style="{ '--v': memoryPercent / 100 }" />
+        </div>
+
+        <div class="notice notice--error" role="alert">{{ memoryFailedBody }}</div>
+
+        <div class="ci__actions ci__actions--primary">
+          <button
+            v-if="job.errorCode !== 'credit_cap_exceeded'"
+            type="button"
+            class="btn btn--primary btn--lg"
+            :disabled="retrying"
+            @click="onRetryJob"
+          >
+            <AccountIcon v-if="retrying" name="refresh" class="ci__spin" />
+            <span>{{ t("library.rebuild.resumeLink") }}</span>
+          </button>
+          <a
+            v-if="job.errorCode === 'insufficient_balance'"
+            class="btn btn--lg"
+            :href="walletHref"
+            target="_blank"
+            rel="noopener"
+          >
+            {{ t("importChat.quote.topUp") }}
+          </a>
+          <button v-if="job.conversationId" type="button" class="btn" :disabled="openingChat" @click="openImportedChat">{{ t("importChat.rebuild.readHistory") }}</button>
+        </div>
+
+        <div v-if="job.conversationId" class="ci__escape">
+          <button type="button" class="btn btn--sm btn--ghost btn--danger" :disabled="deletingConv" @click="onDeleteImportedConversation">
+            {{ t("importChat.deleteEscape.button") }}
+          </button>
+        </div>
+      </section>
+
+      <!-- Stage H2: Parse / commit failed -->
+      <section v-else-if="job.status === 'failed'" class="panel ci__panel">
+        <div class="notice notice--error" role="alert">{{ failedJobMessage }}</div>
+        <div class="ci__actions ci__actions--primary">
+          <template v-if="job.errorCode === 'conversation_limit_reached'">
+            <RouterLink class="btn btn--primary btn--lg" :to="lp(`/play/${encodeURIComponent(playTargetId)}`)">{{ t("importChat.error.manageSaves") }}</RouterLink>
+            <button v-if="isRetryableFailedJob(job)" type="button" class="btn" :disabled="retrying" @click="onRetryJob">{{ t("importChat.error.retryWrite") }}</button>
+          </template>
+          <template v-else-if="isRetryableFailedJob(job)">
+            <button type="button" class="btn btn--primary btn--lg" :disabled="retrying" @click="onRetryJob">{{ t("importChat.activeJobs.retry") }}</button>
+            <button type="button" class="btn btn--ghost btn--danger" :disabled="cancelling" @click="cancelCurrentJob">{{ t("importChat.cancel.button") }}</button>
+          </template>
+          <template v-else-if="job.errorCode === 'role_unavailable'">
+            <RouterLink class="btn btn--primary btn--lg" :to="recentChatsHref">{{ t("importChat.rebuild.goRecentChats") }}</RouterLink>
+          </template>
+          <template v-else>
+            <button type="button" class="btn btn--primary btn--lg" @click="resetToFilePicker">{{ t("importChat.error.reselectFile") }}</button>
+            <RouterLink class="btn" :to="cardBackHref">{{ t("importChat.backToCard") }}</RouterLink>
+          </template>
+        </div>
+      </section>
+
+      <!-- Stage H3: Cancelled or expired -->
+      <section v-else class="panel ci__panel">
+        <div class="notice" role="status">
+          {{ job.status === "cancelled" ? t("importChat.status.cancelled") : t("importChat.status.expired") }}
+        </div>
+        <div class="ci__actions ci__actions--primary">
+          <button type="button" class="btn btn--primary btn--lg" @click="resetToFilePicker">{{ t("importChat.error.reselectFile") }}</button>
+          <RouterLink class="btn" :to="cardBackHref">{{ t("importChat.backToCard") }}</RouterLink>
+        </div>
+      </section>
+    </template>
+  </div>
+</template>
+
+<style scoped>
+.ci { display: grid; gap: var(--s-4); padding-block: var(--s-5) var(--s-7); }
+.ci:lang(ko) { word-break: keep-all; }
+.ci:lang(ja) { word-break: auto-phrase; }
+.ci__crumb { font-size: 13px; }
+.ci__head h1 { font-size: 22px; margin-bottom: var(--s-2); }
+.ci__head p { font-size: 14px; }
+.ci__ghost-card { height: 76px; border-radius: var(--r-lg); }
+.ci__ghost-main { height: 240px; border-radius: var(--r-lg); }
+
+.ci__target { display: flex; align-items: center; gap: var(--s-3); padding: var(--s-3) var(--s-4); min-width: 0; }
+.ci__thumb { width: 39px; height: 52px; border-radius: var(--r-sm); object-fit: cover; flex: none; display: grid; place-items: center; }
+.ci__target-body { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.ci__target-name { font-size: 15px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.ci__panel { display: grid; gap: var(--s-4); padding: var(--s-5); min-width: 0; }
+.ci__section-title { font-size: 16px; font-weight: 600; margin: 0; }
+.ci__sub-title { font-size: 14px; font-weight: 600; margin: 0; }
+.ci__row-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); flex-wrap: wrap; }
+.ci__file-meta { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
+.ci__filename { overflow-wrap: anywhere; word-break: break-word; }
+.ci__num { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.ci__num--accent { color: var(--accent-text); font-weight: 600; }
+
+.ci__job-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
+.ci__job-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: var(--s-3); border-radius: var(--r-sm); background: var(--surface-2); min-width: 0; }
+.ci__job-info { display: grid; gap: 2px; min-width: 0; }
+
+.ci__drop { display: grid; justify-items: center; text-align: center; gap: var(--s-3); padding: var(--s-6) var(--s-4); border: 1.5px dashed var(--border-strong); border-radius: var(--r-md); transition: border-color var(--dur) var(--ease), background-color var(--dur) var(--ease); }
+.ci__drop--over { border-color: var(--accent); background: var(--accent-soft); }
+.ci__drop-title { font-size: 15px; font-weight: 600; margin: 0; }
+.ci__drop-title--mobile { display: none; }
+.ci__pick-btn { min-width: 180px; }
+.ci__local-err { margin-top: var(--s-2); }
+
+.ci__stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--s-2); margin: 0; }
+.ci__stat { padding: var(--s-3); border-radius: var(--r-sm); background: var(--surface-2); display: grid; gap: var(--s-1); }
+.ci__stat dt { font-size: 12px; color: var(--text-3); }
+.ci__stat dd { margin: 0; font-size: 20px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.ci__roster { display: grid; gap: var(--s-2); }
+.ci__chips { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.ci__chips--full { margin-top: var(--s-2); }
+.ci__chip-role { font-size: 12px; color: var(--text-3); margin-right: 4px; }
+.ci__spin { animation: ci-spin var(--dur-slow) linear infinite; }
+@keyframes ci-spin { to { transform: rotate(360deg); } }
+.ci__chip--user { background: var(--accent-tint); color: var(--accent-text); }
+.ci__chip--user .ci__chip-role { color: var(--accent-text); }
+.ci__chip--accent { background: var(--accent-tint); color: var(--accent-text); font-variant-numeric: tabular-nums; }
+.ci__chip--success { background: var(--success-soft); color: var(--success); }
+.ci__chip--danger { background: color-mix(in srgb, var(--danger) 14%, transparent); color: var(--danger); }
+
+.ci__details { border-top: 1px solid var(--line); padding-top: var(--s-3); }
+.ci__details summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--text-2); list-style-position: inside; }
+.ci__adv-summary { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+
+.ci__quote { display: grid; gap: var(--s-3); }
+.ci__kv { display: grid; grid-template-columns: 1fr auto; gap: var(--s-2) var(--s-4); margin: var(--s-2) 0 0; font-size: 14px; }
+.ci__kv dt { color: var(--text-2); }
+.ci__kv dd { margin: 0; text-align: right; }
+.ci__kv--box { padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); margin: 0; }
+
+.ci__shortfall { display: grid; gap: var(--s-2); }
+.ci__shortfall p { margin: 0; }
+.ci__inline-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-1); }
+
+.ci__radios { border: 0; padding: var(--s-2) 0 0; margin: 0; display: grid; gap: var(--s-2); }
+.ci__radio { display: flex; align-items: center; gap: var(--s-2); font-size: 14px; cursor: pointer; }
+
+.ci__actions { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
+.ci__actions--primary { justify-content: space-between; }
+.ci__escape { border-top: 1px solid var(--line); padding-top: var(--s-3); }
+.ci__toast, .ci__alert { margin: 0; }
+
+.meter--danger > i { background: var(--danger); }
+.meter--indet > i {
+  width: 40%;
+  transform: translateX(-100%);
+  animation: ci-indet 1.4s var(--ease) infinite;
+}
+@keyframes ci-indet {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(350%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .meter--indet > i { animation: none; width: 100%; transform: none; opacity: 0.6; }
+  .ci__spin { animation: none; }
+}
+
+@media (max-width: 760px) {
+  .ci__drop-title--desktop { display: none; }
+  .ci__drop-title--mobile { display: block; }
+  .ci__pick-btn { width: 100%; }
+}
+@media (max-width: 480px) {
+  .ci__panel { padding: var(--s-4); }
+  .ci__stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ci__actions, .ci__actions--primary { flex-direction: column; align-items: stretch; }
+  .ci__actions > .btn, .ci__actions > a.btn { width: 100%; min-height: var(--h-lg); justify-content: center; }
+}
+</style>

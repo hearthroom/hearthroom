@@ -4,6 +4,14 @@ import type { Env } from './types';
 export interface OwnedHistoryCapability {
  conversationId:string; roleId:string; title?:string; roleName?:string;
  canGenerate:boolean; reason?:'author_private'|'restricted'|'unavailable';
+ memoryRebuildStatus?:'pending'|'running'|'failed';
+ importJobId?:string;
+ memoryCompletedSegments?:number;
+ memoryTotalSegments?:number;
+ memoryEstimatedSeconds?:number;
+ memoryActualCredits?:number;
+ memoryEstimatedCredits?:number;
+ memoryErrorCode?:string;
 }
 /** Authenticated policy reads are neither shared nor cached with hostedTitle. */
 async function read(env:Env, token:string, conversationId:string):Promise<OwnedHistoryCapability|null>{
