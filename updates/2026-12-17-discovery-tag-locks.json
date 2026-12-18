@@ -9,10 +9,10 @@
     "ko": "홈과 검색에서 R18G와 하드코어 태그를 각각 잠금 해제할 수 있어요."
   },
   "body": {
-    "zh-Hant": "這兩類卡片預設不列出，點標籤旁的鎖或到內容設定就能更改，選擇會記在帳號裡。",
-    "zh-Hans": "这两类卡片默认不列出，点标签旁的锁或到内容设置就能更改，选择会记在账号里。",
-    "en": "Cards with these tags are hidden from discovery by default, and your account remembers changes made in the tag bar or content settings.",
-    "ja": "これらのカードは初期状態では一覧に表示されず、タグの鍵やコンテンツ設定で変更するとアカウントに保存されます。",
-    "ko": "이 태그가 붙은 카드는 기본적으로 목록에서 숨겨지며, 태그 옆 자물쇠나 콘텐츠 설정에서 바꾼 선택은 계정에 저장돼요."
+    "zh-Hant": "解鎖後就能像一般標籤一樣篩選，帳號會記住選擇，若要重新鎖定，請到「設定 → 內容」關閉對應開關。",
+    "zh-Hans": "解锁后就能像普通标签一样筛选，账号会记住选择，想重新锁定时，到「设置 → 内容」关闭对应开关即可。",
+    "en": "Your account remembers each unlock, so you can filter by that tag until you lock it again in Settings → Content.",
+    "ja": "解除したタグは他のタグと同じように絞り込みに使え、再度ロックするには「設定 → コンテンツ」で該当のスイッチをオフにします。",
+    "ko": "잠금을 해제하면 다른 태그처럼 필터로 쓸 수 있고, 다시 잠그려면 설정 → 콘텐츠에서 해당 스위치를 끄면 돼요."
   }
 }

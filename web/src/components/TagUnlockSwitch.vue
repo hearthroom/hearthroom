@@ -7,8 +7,7 @@ import { setTagUnlocked } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 
-const props = defineProps<{ tag: TagEntry }>();
-const emit = defineEmits<{ saved: [unlocked: boolean] }>();
+const props = defineProps<{ tag: TagEntry; unlockOnly?: boolean }>();
 const session = useSession();
 const { t } = useI18n();
 const { locale } = useLocalePath();
@@ -18,7 +17,7 @@ const error = ref("");
 
 async function change(event: Event) {
   const input = event.target as HTMLInputElement;
-  const requested = input.checked;
+  const requested = props.unlockOnly || input.checked;
   input.checked = checked.value;
   const profile = session.profile;
   if (!profile || !adultTagsVisible(session) || busy.value) return;
@@ -30,7 +29,6 @@ async function change(event: Event) {
     const saved = await setTagUnlocked(props.tag.key, requested, token);
     if (session.profile?.handle !== profile.handle) return;
     session.tagUnlockSaved(profile.handle, saved.key, saved.unlocked);
-    emit("saved", saved.unlocked);
   } catch (err) {
     error.value = err instanceof Error ? err.message : t("state.saveFailed");
   } finally {

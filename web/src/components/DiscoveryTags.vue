@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { ADULT_TAG_KEYS, catalogTag, isAdultTag, TAG_CATALOG, TAG_GROUPS, tagGroupOf, tagLabel, type TagEntry } from "../../../shared/tag-catalog";
 import AccountIcon from "@/components/AccountIcon.vue";
 import TagUnlockSwitch from "@/components/TagUnlockSwitch.vue";
@@ -75,13 +75,9 @@ function closeLock(focus = true) {
   lockTag.value = null;
   if (focus) lockTrigger?.focus();
 }
-function lockSaved(unlocked: boolean) {
-  const entry = lockTag.value;
-  if (!entry) return;
-  if (!unlocked && active(entry)) toggle(entry);
-  closeLock(false);
-  void nextTick(() => root.value?.querySelector<HTMLButtonElement>(`[data-tag-key="${entry.key}"]`)?.focus());
-}
+watch(() => lockTag.value && !locked(lockTag.value), unlocked => {
+  if (unlocked) closeLock();
+}, { flush: "post" });
 async function show() {
   open.value = true;
   await nextTick();
@@ -136,25 +132,20 @@ onBeforeUnmount(() => { document.removeEventListener("click", onDocClick); docum
         <template v-for="g in groups" :key="g.group">
           <span class="discovery-tags__group" :data-group-label="g.group">{{ $t(`board.tagGroup.${g.group}`) }}</span>
           <div class="discovery-tags__chips" :data-group="g.group">
-            <span v-for="x in g.entries" :key="x.key" class="tag-choice" :class="{ 'tag-choice--split': x.discovery === 'locked' && !locked(x) }">
-              <button type="button" class="tagchip" :data-tag-key="x.key" :class="{ 'is-on': active(x) && !locked(x), 'is-empty': empty(x) && !locked(x), 'is-locked': locked(x) }"
-                :aria-pressed="locked(x) ? undefined : active(x)" :aria-expanded="locked(x) ? lockTag?.key === x.key : undefined"
-                :aria-label="locked(x) ? $t('settings.content.unlockTag', { tag: tagLabel(x, locale) }) : undefined"
-                :disabled="!locked(x) && empty(x)" @click="locked(x) ? showLock(x, $event) : toggle(x)">
-                <span class="tagchip__label">{{ tagLabel(x, locale) }}</span>
-                <AccountIcon v-if="locked(x)" name="lock" />
-                <span v-else-if="counts" class="tagchip__n">{{ counts[x.key] ?? 0 }}</span>
-                <span v-else-if="countsShape" class="tagchip__n tagchip__n--shape" aria-hidden="true">{{ countsShape[x.key] ?? 0 }}</span>
-              </button>
-              <button v-if="x.discovery === 'locked' && !locked(x)" type="button" class="tagchip tag-choice__lock"
-                :aria-label="$t('board.tags.lockSettings', { tag: tagLabel(x, locale) })" :aria-expanded="lockTag?.key === x.key" @click="showLock(x, $event)">
-                <AccountIcon name="unlock" />
-              </button>
-            </span>
+            <button v-for="x in g.entries" :key="x.key" type="button" class="tagchip" :data-tag-key="x.key"
+              :class="{ 'is-on': active(x) && !locked(x), 'is-empty': empty(x) && !locked(x), 'is-locked': locked(x) }"
+              :aria-pressed="locked(x) ? undefined : active(x)" :aria-expanded="locked(x) ? lockTag?.key === x.key : undefined"
+              :aria-label="locked(x) ? $t('settings.content.unlockTag', { tag: tagLabel(x, locale) }) : undefined"
+              :disabled="!locked(x) && empty(x)" @click="locked(x) ? showLock(x, $event) : toggle(x)">
+              <span class="tagchip__label">{{ tagLabel(x, locale) }}</span>
+              <AccountIcon v-if="locked(x)" name="lock" />
+              <span v-else-if="counts" class="tagchip__n">{{ counts[x.key] ?? 0 }}</span>
+              <span v-else-if="countsShape" class="tagchip__n tagchip__n--shape" aria-hidden="true">{{ countsShape[x.key] ?? 0 }}</span>
+            </button>
             <div v-if="lockTag && tagGroupOf(lockTag.key) === g.group" :ref="el => { lockPanel = el as HTMLElement | null; }" class="tag-lock-panel panel"
-              role="group" :aria-label="$t('board.tags.lockSettings', { tag: tagLabel(lockTag, locale) })"
+              role="group" :aria-label="$t('settings.content.unlockTag', { tag: tagLabel(lockTag, locale) })"
               :style="{ '--anchor-x': anchor.left + 'px', top: anchor.top + 4 + 'px' }">
-              <TagUnlockSwitch :key="lockTag.key" :tag="lockTag" @saved="lockSaved" />
+              <TagUnlockSwitch :key="lockTag.key" :tag="lockTag" unlock-only />
               <p class="subtle">{{ $t("board.tags.unlockHint") }}</p>
             </div>
           </div>
@@ -177,11 +168,8 @@ onBeforeUnmount(() => { document.removeEventListener("click", onDocClick); docum
 .tagchip { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: var(--h-sm); padding: var(--s-1) var(--s-3); border: 1px solid var(--line); border-radius: var(--r-pill); background: var(--surface); color: var(--text-2); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
 .tagchip:hover { border-color: var(--line-strong); color: var(--text); }
 .discovery-tags__chips[data-group] { position: relative; }
-.tag-choice { display: inline-flex; }
-.tag-choice svg { width: 14px; height: 14px; }
-.tag-choice .tagchip.is-locked { color: var(--text-3); background: var(--surface-2); border-style: dashed; }
-.tag-choice--split > :first-child { border-start-end-radius: 0; border-end-end-radius: 0; }
-.tag-choice--split > .tag-choice__lock { border-start-start-radius: 0; border-end-start-radius: 0; padding-inline: 6px; }
+.tagchip.is-locked svg { width: 14px; height: 14px; }
+.discovery-tags__chips .tagchip.is-locked { color: var(--text-3); background: var(--surface-2); border-style: dashed; }
 .tag-lock-panel { position: absolute; z-index: 5; box-sizing: border-box; width: min(100%, 16rem); left: clamp(0px, var(--anchor-x), max(0px, 100% - 16rem)); padding: var(--s-2) var(--s-3); box-shadow: var(--shadow-md); border: 1px solid var(--line); border-radius: var(--r-md); }
 .tag-lock-panel p { margin: var(--s-1) 0 0; }
 .tagchip.is-on { background: var(--accent-tint); color: var(--accent-text); border-color: var(--accent); }
