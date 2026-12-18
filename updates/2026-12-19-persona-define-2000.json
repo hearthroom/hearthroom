@@ -1,0 +1,18 @@
+{
+  "tier": "feature",
+  "try": "/settings/play",
+  "title": {
+    "zh-Hant": "玩家人設的自我介紹上限提高到 2,000 字。",
+    "zh-Hans": "玩家人设的自我介绍上限提高到 2,000 字。",
+    "en": "Your persona description now supports up to 2,000 characters.",
+    "ja": "プレイヤー設定の自己紹介が最大 2,000 文字まで書けるようになりました。",
+    "ko": "플레이어 페르소나의 자기소개를 최대 2,000자까지 적을 수 있어요."
+  },
+  "body": {
+    "zh-Hant": "全局人設、單卡人設與當前會話人設都適用新上限，稱呼仍維持 20 字。",
+    "zh-Hans": "全局人设、单卡人设和当前会话人设都适用新上限，称呼仍维持 20 字。",
+    "en": "The new limit applies to global, per-card, and per-conversation personas, while your display name stays at 20 characters.",
+    "ja": "グローバル設定、カード個別設定、現在の会話設定すべてに適用され、呼び名は引き続き 20 文字までです。",
+    "ko": "전역 페르소나, 카드별 페르소나, 현재 대화 페르소나 모두에 적용되며 호칭은 기존과 같이 20자까지예요."
+  }
+}
