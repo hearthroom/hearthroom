@@ -24,11 +24,15 @@ vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "set
 vi.mock("../src/lib/review", () => ({ useReviewer: () => ({ reviewer: false }) }));
 vi.mock("../src/lib/connections", () => ({ connectAccount: vi.fn(async () => undefined), accountToken: async () => null }));
 const settingsCalls = vi.hoisted(() => [] as unknown[]);
+const personaSaves = vi.hoisted(() => [] as Record<string, string>[]);
 const saveGate = vi.hoisted(() => ({ release: () => {} }));
 vi.mock("../src/lib/api", async (original) => ({
   ...(await original<object>()),
   fetchPlayerPersona: async () => ({ nickName: "月光", userName: "", userSex: "", userDefine: "" }),
-  savePlayerPersona: (patch: Record<string, string>) => new Promise((resolve) => { saveGate.release = () => resolve({ userName: "", userSex: "", userDefine: "", ...patch }); }),
+  savePlayerPersona: (patch: Record<string, string>) => {
+    personaSaves.push(patch);
+    return new Promise((resolve) => { saveGate.release = () => resolve({ userName: "", userSex: "", userDefine: "", ...patch }); });
+  },
   updateSiteSettings: async (patch: Record<string, unknown>) => { settingsCalls.push(patch); return { ...session.profile, ...patch }; },
 }));
 const confirmAnswer = vi.hoisted(() => ({ value: false, asked: 0 }));
@@ -192,6 +196,29 @@ describe("各區的設定都還在", () => {
     const { el } = await mount("/settings/play");
     expect(el.querySelector("#persona-name")).not.toBeNull();
     expect(el.querySelector('button[type="submit"]')?.textContent).toContain(t("settings.save"));
+  });
+
+  it("遊玩：人設自我介紹上限為 2000 字（稱呼維持 20 字），可輸入並完整存出 1500 字", async () => {
+    personaSaves.length = 0;
+    const { el } = await mount("/settings/play");
+    const name = el.querySelector<HTMLInputElement>("#persona-name")!;
+    const define = el.querySelector<HTMLTextAreaElement>("#persona-define")!;
+    expect(name.getAttribute("maxlength")).toBe("20");
+    expect(define.getAttribute("maxlength")).toBe("2000");
+    const counts = () => [...el.querySelectorAll<HTMLElement>(".persona__count")].map((x) => x.textContent?.trim());
+    expect(counts()).toEqual(["0 / 20", "0 / 2000"]);
+
+    const longDefine = "旅".repeat(1500);
+    define.value = longDefine;
+    define.dispatchEvent(new Event("input"));
+    await nextTick();
+    expect(counts()).toEqual(["0 / 20", "1500 / 2000"]);
+
+    el.querySelector<HTMLButtonElement>('.persona__acts button[type="submit"]')!.click();
+    await flush();
+    expect(personaSaves).toEqual([{ userDefine: longDefine }]);
+    saveGate.release();
+    await flush();
   });
 
   it("遊玩：儲存中按鈕換成「儲存中」，兩個字都佔著同一格，寬度不跳（ui.md §4.2）", async () => {

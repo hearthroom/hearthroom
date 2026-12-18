@@ -18,7 +18,7 @@ const { t } = useI18n();
 const session = useSession();
 
 const NAME_MAX = 20;
-const DEFINE_MAX = 1000;
+const DEFINE_MAX = 2000;
 const SEX_OPTIONS = ["", "man", "women", "other"] as const;
 
 const loading = ref(true);

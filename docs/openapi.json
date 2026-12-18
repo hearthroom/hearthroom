@@ -7907,7 +7907,7 @@
             }
           },
           "400": {
-            "description": "Malformed JSON, `userName` > 20 characters, `userDefine` > 1000 characters (localized messages), `userSex must be man, women, other or empty`, moderation rejection, or database error. Body `{\"error\": \"<text>\"}`.",
+            "description": "Malformed JSON, `userName` > 20 characters, `userDefine` > 2000 characters (localized messages), `userSex must be man, women, other or empty`, moderation rejection, or database error. Body `{\"error\": \"<text>\"}`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8021,7 +8021,7 @@
             }
           },
           "400": {
-            "description": "Malformed JSON, `conversationId is required`, `conversation not found` (not the caller's), `userName` > 20 characters, `userDefine` > 1000 characters (localized messages), `userSex must be man, women, other or empty`, moderation rejection, or database error. Body `{\"error\": \"<text>\"}`.",
+            "description": "Malformed JSON, `conversationId is required`, `conversation not found` (not the caller's), `userName` > 20 characters, `userDefine` > 2000 characters (localized messages), `userSex must be man, women, other or empty`, moderation rejection, or database error. Body `{\"error\": \"<text>\"}`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8538,7 +8538,7 @@
           "Player settings"
         ],
         "summary": "Save per-card player settings",
-        "description": "Partial update: every field is optional; fields absent from the body keep their stored value, fields present (even empty string / false / empty array) are written. On first save for a card a row is created with defaults for omitted fields (`speechSpeed` 1.0, `limitLevel` \"medium\", `context` 1, `autoCompactEnabled` true, everything else empty/false). Validation: `systemPrompt` <= 2000 characters; `userName` <= 20; `userDefine` <= 1000; `customInstructions` <= 1500 characters (500 for zh-Hans/zh-Hant `language`) and is trimmed; `personaMode` must be one of the enum values. Moderation: `userName`+`userDefine` are moderated together when either changes; a non-empty changed `customInstructions` is moderated. No server-side enum validation exists for `selectModel`, `context`, `thinkingDepth`, `sandboxLevel`, `limitLevel`, `promptStrategy`, `templateStyle` or `roleSpeech` — send values taken from /models. personaMode derivation when absent: if any of `userName`/`userSex`/`userDefine` is present the mode is set to `custom`; if none is present the mode is left unchanged. A multiPassEnabled patch is committed atomically with selectModel, context and thinkingDepth. Supply agentCostSelectionKey after confirmation; a mismatched current selection returns 409 quote_changed before saving. Cancelling the picker must send no save request.",
+        "description": "Partial update: every field is optional; fields absent from the body keep their stored value, fields present (even empty string / false / empty array) are written. On first save for a card a row is created with defaults for omitted fields (`speechSpeed` 1.0, `limitLevel` \"medium\", `context` 1, `autoCompactEnabled` true, everything else empty/false). Validation: `systemPrompt` <= 2000 characters; `userName` <= 20; `userDefine` <= 2000; `customInstructions` <= 1500 characters (500 for zh-Hans/zh-Hant `language`) and is trimmed; `personaMode` must be one of the enum values. Moderation: `userName`+`userDefine` are moderated together when either changes; a non-empty changed `customInstructions` is moderated. No server-side enum validation exists for `selectModel`, `context`, `thinkingDepth`, `sandboxLevel`, `limitLevel`, `promptStrategy`, `templateStyle` or `roleSpeech` — send values taken from /models. personaMode derivation when absent: if any of `userName`/`userSex`/`userDefine` is present the mode is set to `custom`; if none is present the mode is left unchanged. A multiPassEnabled patch is committed atomically with selectModel, context and thinkingDepth. Supply agentCostSelectionKey after confirmation; a mismatched current selection returns 409 quote_changed before saving. Cancelling the picker must send no save request.",
         "security": [
           {
             "userToken": []
@@ -28552,7 +28552,7 @@
           },
           "userDefine": {
             "type": "string",
-            "maxLength": 1000,
+            "maxLength": 2000,
             "description": "Player self-introduction."
           },
           "exists": {
@@ -28584,7 +28584,7 @@
           },
           "userDefine": {
             "type": "string",
-            "maxLength": 1000
+            "maxLength": 2000
           }
         }
       },
@@ -28960,7 +28960,7 @@
           },
           "userDefine": {
             "type": "string",
-            "maxLength": 1000
+            "maxLength": 2000
           },
           "selectModel": {
             "type": "string",
@@ -33665,7 +33665,7 @@
           },
           "userDefine": {
             "type": "string",
-            "maxLength": 1000,
+            "maxLength": 2000,
             "description": "Player self-introduction for this conversation."
           },
           "exists": {
@@ -33700,7 +33700,7 @@
           },
           "userDefine": {
             "type": "string",
-            "maxLength": 1000
+            "maxLength": 2000
           }
         }
       },

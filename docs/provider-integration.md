@@ -122,7 +122,7 @@ The provider must resolve `{{user}}` (and how the character addresses the player
 4. the account nickname only (`personaMode = name_only`, or when the fields above are empty);
 5. a language-dependent generic address ("you") when even the nickname is empty.
 
-`personaMode` is one of `name_only`, `global`, `custom`, `conversation`. When absent: `custom` if any card-specific field is set, otherwise `global`. `conversation` exists for world cards where each chat save plays a different race or look: the persona is keyed by conversation, so switching saves switches personas; a fresh save starts from the card-specific fields until the player edits it. Limits: nickname ≤ 20 characters, self-description ≤ 1000 characters; both go through the provider's content moderation, and a rejection carries the reason in `message`.
+`personaMode` is one of `name_only`, `global`, `custom`, `conversation`. When absent: `custom` if any card-specific field is set, otherwise `global`. `conversation` exists for world cards where each chat save plays a different race or look: the persona is keyed by conversation, so switching saves switches personas; a fresh save starts from the card-specific fields until the player edits it. Limits: nickname ≤ 20 characters, self-description ≤ 2000 characters; both go through the provider's content moderation, and a rejection carries the reason in `message`.
 
 ## Adult content
 
