@@ -50,6 +50,7 @@ it('every configured landing sends the original campaign and saves the referral'
       : code === 'bh-31066-honkai3-20261204' ? 'XSQ2BTYU'
       : ['bh-5818-onepiece-20261216', 'blog-card-onepiece-20261216'].includes(code) ? 'ZYNNAJRA'
       : ['vc-106327-lotm-20261216', 'blog-card-lotm-20261216'].includes(code) ? 'HM37U66G'
+      : code === 'bh-60073-ultra-20261219' ? 'JJZQN4WZ'
       : MALIANG_CODES.includes(code) ? '6M9ZV5FS' : '94A9H94Z';
     expect(pendingShareRef()?.code).toBe(expectedRef);
   }
@@ -88,6 +89,9 @@ it.each([
   ['blog-card-bofuri-20261217', '94A9H94Z', 'blog-card-bofuri-20261217', 'blog', 'blog', '/cards/_'],
   ['blog-card-delta-20261218', 'C3HWHRFQ', 'blog-card-delta-20261218', 'blog', 'blog', '/cards/_'],
   ['blog-dnd-actions-20261218', 'H2DG5Q6Y', 'blog-dnd-actions-20261218', 'blog', 'blog', '/cards/_'],
+  ['bh-60073-ultra-20261219', 'JJZQN4WZ', 'bh-60073-ultra-20261219', 'bahamut', 'forum', '/cards/_'],
+  ['vc-newbie-20261219', '94A9H94Z', 'vc-newbie-20261219', 'vocus', 'blog', '/'],
+  ['blog-newbie-20261219', '94A9H94Z', 'blog-newbie-20261219', 'blog', 'blog', '/'],
   // Each platform owns the traffic for its own year-end links.
   ['bh-hut-fate-20261201', 'UVTEJ3N6', 'bh-hut-fate-20261201', 'bahamut', 'cabin', '/cards/_'],
   ['vc-fate-20261201', 'UVTEJ3N6', 'vc-fate-20261201', 'vocus', 'blog', '/cards/_'],
