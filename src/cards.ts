@@ -7,7 +7,7 @@ import type { UpstreamRole, Zone } from "./upstream";
 import { buildSearchBody, buildSearchName, buildSearchText } from "./upstream";
 import { boundedSearchPattern, expandTerm, hanziGlob, searchForm, searchTerms } from "./search-text";
 import { fandomLabel } from "./wikidata";
-import { allowsCoverControls, LOCKABLE_TAGS, TAG_CATALOG } from "../shared/tag-catalog";
+import { allowsCoverControls, DISCOVERY_LOCK_BITS, LOCKABLE_TAGS, TAG_CATALOG } from "../shared/tag-catalog";
 import { RATINGS, type Rating } from "../shared/content-rating";
 import { HttpError, type Env, type Localized, pickLocale } from "./types";
 import {managedWork,type ManagedWork} from './work-policy';
@@ -152,7 +152,7 @@ export async function listCardRowsByIds(db:D1Database,ids:string[],source?:ListO
  const window=source?.since!==undefined&&(source.dailyRankExtension||source.rankOutageExposure?.length)
   ? boardWindowCondition(source.since,source.boardWindow,source.dailyRankExtension,source.nov19OutageExposure,source.nov20OutageReexposure,source.nov20PartialReexposureElapsed,source.rankOutageExposure) : null;
  const gameTags = source?.gameTags?.length ? source.gameTags : null;
- const lockFilter = discoveryLockClause("c.tags", source?.lockedTags);
+ const lockFilter = discoveryLockClause("c", source?.lockedTags);
  const from = source?.gameOnly ? "json_each(?) wanted CROSS JOIN cards c ON c.id=wanted.value WHERE c.is_game=1"
    : "cards c WHERE c.id IN(SELECT value FROM json_each(?))";
  return (await db.prepare(`SELECT ${LIST_CARD_COLUMNS} FROM ${from}${window?` AND ${window.sql}`:''}${gameTags?` AND ${GAME_TAGS_MATCH}`:""}${lockFilter ? ` AND ${lockFilter}` : ""}`)
@@ -488,14 +488,21 @@ const inList = (table: string, parameter = "?") => `EXISTS (SELECT 1 FROM json_e
 /** 「卡片標籤裡沒有任何一個在名單裡」：跟 tags 的 EXISTS 同一個形狀，反過來。 */
 const excludeClause = (table: string) => `NOT ${inList(table)}`;
 
-/** Only catalog literals enter SQL. Keeping this in the public scope also filters the indexed top-N queries before LIMIT. */
-function discoveryLockClause(column: string, keys?: readonly string[]): string | undefined {
-  if (!keys?.length) return;
+/**
+ * Locked discovery tags, read from the per-card bitmask that the tags triggers keep current.
+ * Only catalog integers enter SQL. Keeping this in the public scope also filters the indexed top-N queries before LIMIT.
+ */
+function discoveryLockClause(alias: string, keys?: readonly string[]): string | undefined {
+  const mask = (keys ?? []).reduce((bits, key) => bits | (DISCOVERY_LOCK_BITS[key] ?? 0), 0);
+  return mask ? `(${alias}.discovery_locks & ${mask})=0` : undefined;
+}
+
+/** Same lock for rows outside the cards table (the separate public catalog groups): trim and case-fold like the SQL triggers. */
+function lockedNamesFor(keys?: readonly string[]): Set<string> | null {
+  if (!keys?.length) return null;
   const names = new Set(LOCKABLE_TAGS.filter(entry => keys.includes(entry.key))
     .flatMap(entry => [entry.key, ...Object.values(entry.names)].map(name => name.toLowerCase())));
-  if (!names.size) return;
-  const literals = [...names].map(name => "'" + name.replaceAll("'", "''") + "'").join(",");
-  return `NOT EXISTS (SELECT 1 FROM json_each(${column}) WHERE trim(value) COLLATE NOCASE IN (${literals}))`;
+  return names.size ? names : null;
 }
 
 /**
@@ -522,7 +529,7 @@ function addProofExclusions(where:string[],binds:unknown[],ids?:readonly number[
 function countScope(opts: CountScope) {
   const visible = opts.indexedCatalog ? indexedListed : listed;
   const where = [visible(opts.allowNsfw), NOT_A_COPY("c"), `c.provider = '${DEFAULT_PROVIDER}'`];
-  const lockFilter = discoveryLockClause("c.tags", opts.lockedTags);
+  const lockFilter = discoveryLockClause("c", opts.lockedTags);
   if (lockFilter) where.push(lockFilter);
   const binds: unknown[] = [];
   addProofExclusions(where,binds,opts.excludedCardIds);
@@ -599,6 +606,7 @@ async function summarizeCatalogCounts(
   db: D1Database,
   results: readonly { tags: string; r: string; n: number }[],
   max: Rating | undefined,
+  locked: Set<string> | null = null,
 ) {
 
   const ratings = Object.fromEntries([...RATINGS, "none"].map((r) => [r, 0])) as Record<Rating | "none", number>;
@@ -612,23 +620,27 @@ async function summarizeCatalogCounts(
   const ratingMatches = (r: string) =>
     !allowedRatings || allowedRatings.has(r) || (max === "PG15" && r === "none");
 
-  const parsedKeysCache = new Map<string, Set<string>>();
+  // A locked group is left out of both the rating and the tag counts, as the SQL lock does for cards.
+  const parsedKeysCache = new Map<string, Set<string> | null>();
   for (const row of results) {
-    if (row.r in ratings) ratings[row.r as Rating | "none"] += row.n;
-    if (!ratingMatches(row.r)) continue;
     let keys = parsedKeysCache.get(row.tags);
-    if (!keys) {
+    if (keys === undefined) {
       let tags: unknown;
       try { tags = JSON.parse(row.tags); } catch { /* Preserve SQLite JSON support for legacy values below. */ }
       if (!Array.isArray(tags)) {
         tags = (await db.prepare('SELECT value FROM json_each(?)').bind(row.tags).all<{ value: unknown }>()).results.map((r) => r.value);
       }
-      keys = new Set<string>();
-      for (const tag of tags as unknown[]) if (typeof tag === 'string') {
-        for (const key of keysByName.get(tag) ?? []) keys.add(key);
+      const names = (tags as unknown[]).filter((tag): tag is string => typeof tag === 'string');
+      if (locked && names.some((tag) => locked.has(tag.trim().toLowerCase()))) keys = null;
+      else {
+        keys = new Set<string>();
+        for (const tag of names) for (const key of keysByName.get(tag) ?? []) keys.add(key);
       }
       parsedKeysCache.set(row.tags, keys);
     }
+    if (!keys) continue;
+    if (row.r in ratings) ratings[row.r as Rating | "none"] += row.n;
+    if (!ratingMatches(row.r)) continue;
     for (const key of keys) counts[key] += row.n;
   }
   return { counts, ratings };
@@ -643,8 +655,6 @@ export async function projectedCatalogAndRatingCounts(db: D1Database, opts: Coun
     binds.push(opts.zone);
   }
   if (!opts.allowNsfw) where.push("g.rating IS NOT 'R'");
-  const lockFilter = discoveryLockClause("g.tag_set", opts.lockedTags);
-  if (lockFilter) where.push(lockFilter);
   const matchesTag = "EXISTS (SELECT 1 FROM json_each(g.tag_set) WHERE json_each.value IN (SELECT value FROM json_each(?)))";
   for (const group of opts.tagGroups ?? []) {
     where.push(matchesTag);
@@ -660,7 +670,8 @@ export async function projectedCatalogAndRatingCounts(db: D1Database, opts: Coun
     FROM catalog_count_groups g ${scope}
     GROUP BY g.tag_set, g.rating
   `).bind(...binds).all<{ tags: string; r: string; n: number }>();
-  return summarizeCatalogCounts(db, results, opts.maxRating);
+  // The groups are already one row per tag set; locking them here avoids expanding every set in SQL.
+  return summarizeCatalogCounts(db, results, opts.maxRating, lockedNamesFor(opts.lockedTags));
 }
 
 type CatalogCountSourceRow = Pick<CardRow, 'id' | 'provider' | 'source_role_id' | 'author_num_id' | 'status'
@@ -721,7 +732,7 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
   const visible = indexed ? indexedListed : listed;
   const prefix = catalogPrefix(indexed);
   const where: string[] = opts.anyStatus ? ["1=1"] : [visible(!!opts.allowNsfw), NOT_A_COPY("c"), `c.provider = '${DEFAULT_PROVIDER}'`];
-  const lockFilter = discoveryLockClause("c.tags", opts.lockedTags);
+  const lockFilter = discoveryLockClause("c", opts.lockedTags);
   if (lockFilter) where.push(lockFilter);
   const publicClauseCount = where.length;
   if(opts.submittedOnly)where.push(SUBMITTED_CARD, NOT_REVIEWER_DELETED("c.id"));
@@ -992,7 +1003,7 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
     // 語區條件走索引，數起來便宜；只有搜尋與標籤過濾才貴到不值得數。
     // 「不想看的類型」不算篩選：它是這個人的常態視角，「共 N 張」要照他看得到的數，所以數的時候一起排除。
     const countWhere = [visible(!!opts.allowNsfw,'cards'), NOT_A_COPY("cards"), `provider = '${DEFAULT_PROVIDER}'`];
-    const lockedCount = discoveryLockClause("cards.tags", opts.lockedTags);
+    const lockedCount = discoveryLockClause("cards", opts.lockedTags);
     if (lockedCount) countWhere.push(lockedCount);
     const countBinds: unknown[] = [];
     if (opts.provider) { countWhere.push("provider = ?"); countBinds.push(opts.provider); }

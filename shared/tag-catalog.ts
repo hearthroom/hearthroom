@@ -125,6 +125,12 @@ export function catalogTag(tag: string): TagEntry | undefined {
 
 export const LOCKABLE_TAGS = TAG_CATALOG.filter(entry => entry.discovery === "locked");
 
+/**
+ * cards.discovery_locks 的位元，一個上鎖類型一個位元。資料庫觸發器（migrations/0230）照這份名單在寫入 tags 時算好，
+ * 讀取只比位元，不必逐卡展開標籤。新增上鎖類型、改它的名字或位元，都要另開 migration 重建觸發器並重算既有卡。
+ */
+export const DISCOVERY_LOCK_BITS: Readonly<Record<string, number>> = { r18g: 1, hardcore: 2 };
+
 export function lockedDiscoveryKeys(unlocked: readonly string[] = []): string[] {
   return LOCKABLE_TAGS.filter(entry => !unlocked.includes(entry.key)).map(entry => entry.key);
 }
