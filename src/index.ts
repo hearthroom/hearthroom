@@ -1555,7 +1555,20 @@ async function cardDetail(c: Context<{ Bindings: Env; Variables: { ev: Pending }
   return c.json({ ...forClient(card), ...gameDetail, ...gamePromo, ...(access&&(access.managed||access.access==='unlisted')?{canInteract:true,listed:access.indexable,...(access.access==='unlisted'?{status:'unlisted'}:{})}:{}), author: { ...card.author, tips: readTipLinks(row.author_tip_links) }, ...(shortcutKey ? { shortcutKey } : {}), ...shareFields(c,audience) }, 200, ownerHasPendingPromo||card.isGame||allowNsfw||access?.managed ? { "Cache-Control": "private, no-store" } : {});
 }
 
-app.get("/v1/cards/:id", c => cardDetail(c, c.req.param("id"), c.req.query("view") !== "0"));
+app.get("/v1/cards/:id", async c => {
+  try {
+    return await cardDetail(c, c.req.param("id"), c.req.query("view") !== "0");
+  } catch (error) {
+    const d1Failure = d1ReadFailure(error);
+    if (d1Failure !== "d1_other") {
+      c.set("summaryFailure", d1Failure);
+      note(c, { outcome: "unavailable", detail: d1Failure });
+      return c.json({ error: "temporarily_unavailable" }, 503, { "Cache-Control": "private, no-store", "Retry-After": "2" });
+    }
+    if (error instanceof HttpError && error.status === 503) c.header("Retry-After", "2");
+    throw error;
+  }
+});
 
 for (const method of ["put", "delete"] as const) app[method]("/v1/cards/:id/game-tags/:tagId", async c => {
   c.header("Cache-Control", "private, no-store");
@@ -1976,6 +1989,7 @@ function animatedArea(b: Uint8Array): number {
 }
 
 app.get('/v1/cards/:roleId/platforms',async(c)=>{
+ try {
  const requestedAlias = c.req.header('X-Provider');
  c.header('Vary', 'X-Provider', { append: true });
  const forClient = (provider: ProviderId, roleId: string) => ({
@@ -2061,6 +2075,16 @@ app.get('/v1/cards/:roleId/platforms',async(c)=>{
  }
  if(!platforms.length&&lookupUnavailable)throw new HttpError(503,'play_platforms_unavailable');
  return c.json({platforms},200,{'Cache-Control':'no-store'});
+ } catch (error) {
+  const d1Failure = d1ReadFailure(error);
+  if (d1Failure !== "d1_other") {
+   c.set("summaryFailure", d1Failure);
+   note(c, { outcome: "unavailable", detail: d1Failure });
+   return c.json({ error: "play_platforms_unavailable" }, 503, { "Cache-Control": "private, no-store", "Retry-After": "2" });
+  }
+  if (error instanceof HttpError && error.status === 503) c.header("Retry-After", "2");
+  throw error;
+ }
 });
 
 for(const path of ['/v1/me/connections','/v1/me/connections/preview'])app.post(path,()=>{throw new HttpError(410,'service_retired')});

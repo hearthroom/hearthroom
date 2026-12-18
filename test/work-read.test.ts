@@ -1374,8 +1374,14 @@ it.each(['D1_ERROR: database admission failed (7429)','Unclassified page failure
  expect(captured().map(event=>event.slice(1))).toEqual([[503,message.includes('7429')?'page_shell_d1_overloaded':'page_shell_internal']]);
  for(const path of ['/v1/cards/100254','/%76%31/cards/100254']){
   const api=await request('https://sukisuki.ai'+path,undefined,{headers},db);
-  expect(api.status).toBe(500);
-  expect(await api.json()).toEqual({error:'internal error'});
+  if(message.includes('7429')){
+   expect(api.status).toBe(503);
+   expect(api.headers.get('Retry-After')).toBe('2');
+   expect(await api.json()).toEqual({error:'temporarily_unavailable'});
+  }else{
+   expect(api.status).toBe(500);
+   expect(await api.json()).toEqual({error:'internal error'});
+  }
  }
 });
 

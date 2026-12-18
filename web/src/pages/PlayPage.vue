@@ -25,6 +25,7 @@ import { useLocalePath } from "@/lib/use-locale";
 import { contentLang, pageTitle } from "@/lib/i18n";
 import { track } from "@/lib/track";
 import { fetchMeAt } from "@/lib/api";
+import { isRetryableServerError, retryOnceOnRetryable503, waitRetryableDelay } from "@/lib/retryable-error";
 import { PlayConversationNotFound, resolvePlayCard } from "@/lib/play-card";
 import { fetchOwnedHistory } from "@/lib/owned-history";
 import { authorPlaytest } from "@/lib/play-recovery";
@@ -95,6 +96,7 @@ const workshopProps = shallowRef({ wsCapacity: queryText(route.query.wsCapacity)
 if (workshopProps.value.wsCapacity) void router.replace({ query: { ...route.query, wsCapacity: undefined }, hash: route.hash });
 const Stage = shallowRef<Component | null>(null);
 const error = shallowRef("");
+const retryableError = shallowRef(false);
 const authorDraftHref = shallowRef("");
 const conversationMissing = shallowRef(false);
 const reopenCard = computed(() => ({ path: route.path, query: { ...route.query, resume: undefined, resumeFromRole: undefined }, hash: route.hash }));
@@ -295,6 +297,7 @@ onMounted(() => {
     roleId.value = "";
     cardNumber.value = "";
     error.value = "";
+    retryableError.value = false;
     conversationMissing.value = false;
     authorDraftHref.value = "";
     gated.value = false; gateUnrated.value = false;
@@ -334,7 +337,10 @@ onMounted(() => {
       if (stale()) return;
       startShareRef(profileReady);
       if (publicPlay && !session.me) {
-        const resolved = await resolvePlayCard(routeId.value, provider, contentLang(locale.value));
+        const resolved = await retryOnceOnRetryable503(
+          () => resolvePlayCard(routeId.value, provider, contentLang(locale.value)),
+          { cancelled: stale },
+        );
         if (stale()) return;
         if (!(await adopt(resolved, provider, stale, async () => null))) return;
         playerProvider = documentIdentity;
@@ -360,13 +366,25 @@ onMounted(() => {
       cardGate.catch(() => {});
       const authorization = ensurePlayAuthorization(token, returnTo, provider, cardGate);
       authorization.catch(() => {});
-      const cardRead = resolvePlayCard(routeId.value, provider, contentLang(locale.value), route.query.mode === "source", typeof route.query.review === "string" ? {id:route.query.review,token} : undefined,
-        typeof route.query.resume === "string" ? {
-          id: route.query.resume, token: await session.accessToken() ?? "", providerToken: token,
-          ...(typeof route.query.resumeFromRole === 'string' ? { resumeFromRole: route.query.resumeFromRole } : {}),
-        } : undefined);
+      const reviewOpts = typeof route.query.review === "string" ? { id: route.query.review, token } : undefined;
+      const resumeOpts = typeof route.query.resume === "string" ? {
+        id: route.query.resume, token: await session.accessToken() ?? "", providerToken: token,
+        ...(typeof route.query.resumeFromRole === 'string' ? { resumeFromRole: route.query.resumeFromRole } : {}),
+      } : undefined;
+      const readPlayCard = () => resolvePlayCard(routeId.value, provider, contentLang(locale.value), route.query.mode === "source", reviewOpts, resumeOpts);
+      let cardRead = readPlayCard();
       cardSettled(cardRead);
-      const [authorized, , resolved] = await Promise.all([authorization, profileReady, cardRead]);
+      let authorized: boolean;
+      let resolved: Awaited<ReturnType<typeof resolvePlayCard>>;
+      try {
+        [authorized, , resolved] = await Promise.all([authorization, profileReady, cardRead]);
+      } catch (err) {
+        if (!isRetryableServerError(err) || stale()) throw err;
+        await waitRetryableDelay(err);
+        if (stale()) throw err;
+        cardRead = readPlayCard();
+        [authorized, , resolved] = await Promise.all([authorization, profileReady, cardRead]);
+      }
       if (!authorized || stale()) return;
       if (!reviewId && typeof route.query.resume !== "string") {
         const selected = rememberedArchive(provider);
@@ -419,6 +437,11 @@ onMounted(() => {
       }
       if (isRegionUnavailable(err)) { regionBlocked.value = true; return; }
       if (status === 403 && code === "adult_content") { gateUnrated.value = reason === 'unrated'; gated.value = true; cardNumber.value ||= routeId.value; return; }
+      if (isRetryableServerError(err)) {
+        retryableError.value = true;
+        error.value = t("state.temporaryBusy");
+        return;
+      }
       backToReview.value = typeof route.query.review === "string" && (code === "claim this submission first" || status === 410);
       // No extra request on a successful entrance. Keep the cover while checking,
       // and never infer ownership from public author metadata or from a 404.
@@ -445,13 +468,18 @@ watch(locale, () => { void remergeStageMessages(); });
   <div class="play" tabindex="-1">
     <component :is="Stage" v-if="Stage" :key="roleId" :role-id="roleId" :conversation-id="historyBootstrap.conversationId" :resume-conversation-id="historyBootstrap.resumeConversationId" :read-only="historyBootstrap.readOnly" :access-reason="historyBootstrap.reason" :history-title="historyBootstrap.title" :ws-capacity="workshopProps.wsCapacity" :ws-trial="workshopProps.wsTrial" :ws-opening="workshopProps.wsOpening" @opening-progress="openingProgress = $event" @archive-deleted="onArchiveDeleted" @archive-changed="onArchiveChanged" />
     <RegionUnavailable v-else-if="regionBlocked" :href="playApp ? homeUrl : undefined" />
-    <div v-else-if="error || gated" class="play__state" :class="{ 'play__state--author': authorDraftHref }">
+    <div v-else-if="error || gated" class="play__state" :class="{ 'play__state--author': authorDraftHref || retryableError }">
       <AdultGate v-if="gated" :unrated="gateUnrated" @enabled="gated && retry++" />
       <div v-else role="alert">
         <p class="play__error">{{ error }}</p>
         <p v-if="authorDraftHref" class="play__author-hint muted">{{ $t('play.authorDraftHint') }}</p>
       </div>
       <RouterLink v-if="conversationMissing" class="btn" :to="reopenCard">{{ $t('play.reopenCard') }}</RouterLink>
+      <div v-else-if="retryableError" class="play__recovery-actions">
+        <button type="button" class="btn btn--primary btn--lg" @click="retry++">{{ $t('state.refresh') }}</button>
+        <a v-if="playApp" class="btn btn--lg" :href="cardPageUrl">{{ $t('play.backToCard') }}</a>
+        <RouterLink v-else class="btn btn--lg" :to="lp(cardPagePath)">{{ $t('play.backToCard') }}</RouterLink>
+      </div>
       <div v-else-if="authorDraftHref" class="play__recovery-actions">
         <a class="btn btn--primary btn--lg" :href="authorDraftHref">{{ $t('card.owner.playDraft') }}</a>
         <a v-if="playApp" class="btn btn--lg" :href="cardPageUrl">{{ $t('play.backToCard') }}</a>
@@ -488,7 +516,9 @@ watch(locale, () => { void remergeStageMessages(); });
 <style scoped>
 .play { min-height: 100vh; min-height: 100dvh; }
 .play__state { min-height: 60vh; display: grid; place-content: center; gap: var(--s-4); text-align: center; padding: var(--s-6); }
-.play__error { color: var(--danger); }
+.play__error { color: var(--danger); max-width: 360px; line-height: 1.6; overflow-wrap: anywhere; }
+.play__error:lang(ko) { word-break: keep-all; }
+.play__error:lang(ja) { word-break: auto-phrase; }
 .play__state--author { justify-items: center; grid-template-columns: min(100%, 360px); }
 .play__author-hint { max-width: 360px; margin-top: var(--s-4); font-size: 14px; line-height: 1.7; overflow-wrap: anywhere; }
 .play__author-hint:lang(ko) { word-break: keep-all; }

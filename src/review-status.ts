@@ -1,4 +1,5 @@
 import {Hono} from 'hono';
+import {note,type Pending} from './analytics';
 import {requireMember} from './members';
 import {ownerCardSource,readOwnerVisibility} from './work-sharing';
 import {bumpOp} from './ops-metrics';
@@ -6,10 +7,11 @@ import {parseReviewReasons} from '../shared/review-reasons';
 import {FLIP_HIDDEN} from './review';
 import {type Env,HttpError} from './types';
 import { DEFAULT_PROVIDER } from './providers';
+import {d1ReadFailure} from './work-read-failures';
 
 
 /** Author metadata only. Never select a review snapshot, stamp, claim or private document. */
-export const reviewStatusRoutes=new Hono<{Bindings:Env}>();
+export const reviewStatusRoutes=new Hono<{Bindings:Env;Variables:{ev:Pending;summaryFailure?:'d1_overloaded'|'d1_timeout'|'d1_reset'|'d1_connection'|'other'}}>();
 reviewStatusRoutes.get('/v1/me/cards/:id/review-status',async c=>{
  c.header('Cache-Control','private, no-store');
  try{
@@ -54,6 +56,14 @@ reviewStatusRoutes.get('/v1/me/cards/:id/review-status',async c=>{
   const {rejectionCodes,...rest}=effectiveLatest??{} as Record<string,unknown>;
   return c.json({publicVersionId:publicVersionId??null,latestSubmission:effectiveLatest?{...rest,rejectionReasonCodes:parseReviewReasons(rejectionCodes as string|null),silentUpdate:effectiveLatest.silentUpdate===null?null:effectiveLatest.silentUpdate===1}:null});
  }catch(error){
+  const d1Failure=d1ReadFailure(error);
+  if(d1Failure!=='d1_other'){
+   c.set('summaryFailure',d1Failure);
+   note(c,{outcome:'unavailable',detail:`review_status_${d1Failure}`});
+   await bumpOp(c.env.DB,'review_status','read','unavailable');
+   return c.json({error:'review_status_unavailable'},503,{'Cache-Control':'private, no-store','Retry-After':'2'});
+  }
+  if(error instanceof HttpError&&error.status===503)c.header('Retry-After','2');
   await bumpOp(c.env.DB,'review_status','read',error instanceof HttpError&&[401,403,404].includes(error.status)?'denied':'error');
   throw error;
  }

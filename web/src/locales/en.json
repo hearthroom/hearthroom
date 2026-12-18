@@ -680,6 +680,8 @@
   "state.notFound": "Not found",
   "state.forbidden": "You don’t have access to this",
   "state.serverBusy": "The service isn’t responding right now. Try again shortly.",
+  "state.temporaryBusy": "The server is busy right now. Refresh to try again.",
+  "state.refresh": "Refresh",
   "error.invalidArguments": "Some fields are invalid. Check the content and try again.",
   "error.roleInReview": "This card is under review on the main site and cannot be edited until it finishes.",
   "error.visibilityRequiresReview": "Publishing this card requires passing the main-site review first.",

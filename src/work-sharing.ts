@@ -12,6 +12,8 @@ import {recoverCompletedFence} from './work-reconcile';
 import {readLocalUpstreamPolicies,WORK_READ_BUDGET} from './work-read';
 import {bumpOp} from './ops-metrics';
 import {needsFirstRegistration} from './quota';
+import {note,type Pending} from './analytics';
+import {d1ReadFailure} from './work-read-failures';
 import { DEFAULT_PROVIDER } from './providers';
 
 
@@ -239,21 +241,32 @@ async function ownerVisibilityBatch(env:Env,sources:string[],token:string,allowU
  return out;
 }
 
-export const workSharingRoutes=new Hono<{Bindings:Env}>();
+export const workSharingRoutes=new Hono<{Bindings:Env;Variables:{ev:Pending;summaryFailure?:'d1_overloaded'|'d1_timeout'|'d1_reset'|'d1_connection'|'other'}}>();
 workSharingRoutes.get('/v1/me/cards/:id/visibility',async c=>{
  c.header('Cache-Control','private, no-store');
- const member=await requireMember(c);if(member.provider!==DEFAULT_PROVIDER)throw new HttpError(404,'card_not_found');
- const {source,row}=await ownerCardSource(c.env,c.req.param('id'));
- const token=c.req.header('Authorization')!.replace(/^Bearer\s+/i,'');
- const {workVisibility}=await readOwnerVisibility(c.env,source,token,row);
- const pendingCancellation=workVisibility.syncState==='changing' ? await c.env.DB.prepare(`
-  SELECT a.operation_id AS operationId,'cancel_review' AS action,
-   json_extract(a.intent,'$.expectedPolicyRevision') AS expectedPolicyRevision,
-   json_extract(a.intent,'$.expectedApprovalRevision') AS expectedApprovalRevision
-  FROM managed_work_access w JOIN author_visibility_operations a
-   ON a.work_id=w.work_id AND a.provider_operation_id=w.sync_operation_id
-  WHERE w.provider='${DEFAULT_PROVIDER}' AND w.source_role_id=? AND w.sync_state='changing'
-   AND a.member_id=? AND a.state='pending' AND json_extract(a.intent,'$.action')='cancel_review'
- `).bind(source,member.id).first() : null;
- return c.json({workVisibility,...(pendingCancellation?{pendingCancellation}:{})});
+ try{
+  const member=await requireMember(c);if(member.provider!==DEFAULT_PROVIDER)throw new HttpError(404,'card_not_found');
+  const {source,row}=await ownerCardSource(c.env,c.req.param('id'));
+  const token=c.req.header('Authorization')!.replace(/^Bearer\s+/i,'');
+  const {workVisibility}=await readOwnerVisibility(c.env,source,token,row);
+  const pendingCancellation=workVisibility.syncState==='changing' ? await c.env.DB.prepare(`
+   SELECT a.operation_id AS operationId,'cancel_review' AS action,
+    json_extract(a.intent,'$.expectedPolicyRevision') AS expectedPolicyRevision,
+    json_extract(a.intent,'$.expectedApprovalRevision') AS expectedApprovalRevision
+   FROM managed_work_access w JOIN author_visibility_operations a
+    ON a.work_id=w.work_id AND a.provider_operation_id=w.sync_operation_id
+   WHERE w.provider='${DEFAULT_PROVIDER}' AND w.source_role_id=? AND w.sync_state='changing'
+    AND a.member_id=? AND a.state='pending' AND json_extract(a.intent,'$.action')='cancel_review'
+  `).bind(source,member.id).first() : null;
+  return c.json({workVisibility,...(pendingCancellation?{pendingCancellation}:{})});
+ }catch(error){
+  const d1Failure=d1ReadFailure(error);
+  if(d1Failure!=='d1_other'){
+   c.set('summaryFailure',d1Failure);
+   note(c,{outcome:'unavailable',detail:`visibility_${d1Failure}`});
+   return c.json({error:'temporarily_unavailable'},503,{'Cache-Control':'private, no-store','Retry-After':'2'});
+  }
+  if(error instanceof HttpError&&error.status===503)c.header('Retry-After','2');
+  throw error;
+ }
 });

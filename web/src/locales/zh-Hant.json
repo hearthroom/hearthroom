@@ -680,6 +680,8 @@
   "state.notFound": "找不到這個項目",
   "state.forbidden": "沒有權限",
   "state.serverBusy": "服務暫時無法回應，請稍後再試",
+  "state.temporaryBusy": "伺服器暫時忙碌，請重新整理再試。",
+  "state.refresh": "重新整理",
   "error.invalidArguments": "有欄位不符合規則，請檢查內容後再試一次。",
   "error.roleInReview": "這張卡正在主站審核中，審核期間不能修改。",
   "error.visibilityRequiresReview": "要公開這張卡得先通過主站審核。",

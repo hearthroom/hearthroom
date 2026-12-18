@@ -526,4 +526,88 @@ describe("telemetry metrics batching", () => {
       warn.mockRestore();
     }
   });
+
+  it("drops ops_metrics writes without retrying on D1 7429 overload and cools down briefly", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { ctx, drain } = makeCtx();
+      let batchCalls = 0;
+      const overloadedDb = new Proxy(env.DB, {
+        get(target, prop, receiver) {
+          if (prop === "batch") {
+            return async () => {
+              batchCalls += 1;
+              throw new Error("D1_ERROR: D1 DB is overloaded. Requests queued for too long. (7429)");
+            };
+          }
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const scopedDb = bindMetricsDb(overloadedDb, overloadedDb, ctx, 25);
+      await bumpOp(scopedDb, "route_5xx", "/v1/cards", "d1_overloaded", 3);
+      await bumpOp(scopedDb, "review_status", "read", "unavailable", 1);
+      await drain();
+
+      expect(batchCalls).toBe(1);
+      expect(metricsBufferStatsForTest().pendingKeys).toBe(0);
+      expect(metricsBufferStatsForTest().pendingEvents).toBe(0);
+      expect(metricsBufferStatsForTest().consecutiveFailures).toBe(0);
+      expect(metricsBufferStatsForTest().droppedOnOverload).toBe(2);
+
+      // Additional metrics during the overload cooldown drop locally without scheduling more D1 writes.
+      await bumpOp(scopedDb, "route_5xx", "/v1/cards", "d1_overloaded", 1);
+      expect(metricsBufferStatsForTest().pendingEvents).toBe(0);
+      expect(metricsBufferStatsForTest().droppedOnOverload).toBe(3);
+      expect(batchCalls).toBe(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it("drops metrics accumulated during an in-flight 7429 batch and blocks forced flushes during cooldown", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { ctx, drain } = makeCtx();
+      let batchCalls = 0;
+      let releaseBatch!: () => void;
+      const inFlight = new Promise<void>((resolve) => { releaseBatch = resolve; });
+      const overloadedDb = new Proxy(env.DB, {
+        get(target, prop, receiver) {
+          if (prop === "batch") {
+            return async () => {
+              batchCalls += 1;
+              await inFlight;
+              throw Object.assign(new Error("database admission failed"), { code: 7429 });
+            };
+          }
+          const value = Reflect.get(target, prop, receiver);
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+      const scopedDb = bindMetricsDb(overloadedDb, overloadedDb, ctx, 20);
+      await bumpOp(scopedDb, "route_5xx", "/v1/cards", "d1_overloaded", 1);
+      await new Promise((r) => setTimeout(r, 40));
+      expect(batchCalls).toBe(1);
+
+      // Metric arrives while db.batch() is still queued on overloaded D1.
+      await bumpOp(scopedDb, "review_status", "read", "unavailable", 1);
+      expect(metricsBufferStatsForTest().pendingEvents).toBe(1);
+
+      releaseBatch();
+      await drain();
+
+      // Both the failed batch and the in-flight pending event must be dropped, and a forced flush during cooldown must not hit D1.
+      expect(batchCalls).toBe(1);
+      expect(metricsBufferStatsForTest().pendingKeys).toBe(0);
+      expect(metricsBufferStatsForTest().pendingEvents).toBe(0);
+      expect(metricsBufferStatsForTest().droppedOnOverload).toBe(2);
+
+      const forced = await flushMetrics(overloadedDb, { force: true });
+      expect(forced.failed).toBe(true);
+      expect(batchCalls).toBe(1);
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });

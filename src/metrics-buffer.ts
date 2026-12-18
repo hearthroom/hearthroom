@@ -23,6 +23,8 @@
  *   monotonic across isolate restarts.
  */
 
+import { d1ReadFailure } from "./work-read-failures";
+
 export type OpsMetricEntry = { table: "ops"; metric: string; operation: string; outcome: string; delta: number };
 export type CommunityMetricEntry = { table: "community"; operation: string; outcome: string; delta: number };
 export type LibraryMetricEntry = { table: "library"; operation: string; outcome: string; delta: number };
@@ -53,6 +55,7 @@ const MAX_PENDING_EVENTS = 500;
 const MAX_PENDING_KEYS = 200;
 const MAX_BATCH_STATEMENTS = 80;
 const MAX_RETRIES = 2;
+const OVERLOAD_COOLDOWN_MS = 10_000;
 const STALE_SCHEDULE_BUFFER_MS = 15_000;
 const SCRAPE_WAIT_STEP_MS = 25;
 const SCRAPE_WAIT_MAX_STEPS = 10;
@@ -69,6 +72,8 @@ const state = {
   activeFlushes: 0,
   consecutiveFailures: 0,
   nextRetryAt: 0,
+  droppedOnOverload: 0,
+  overloadCooldownUntil: 0,
 };
 
 export function parseMetricsFlushMs(raw: string | undefined): number {
@@ -224,6 +229,14 @@ export async function flushMetrics(db: D1Database, opts: { force?: boolean } = {
     if (state.epoch !== epoch) return { statements: 0, events: 0, failed: false };
   }
 
+  if (Date.now() < state.overloadCooldownUntil) {
+    if (state.pendingEvents > 0) {
+      state.droppedOnOverload += state.pendingEvents;
+      state.pending.clear();
+      state.pendingEvents = 0;
+    }
+    return { statements: 0, events: 0, failed: true };
+  }
   if (!state.pending.size) return { statements: 0, events: 0, failed: false };
   if (!opts.force && Date.now() < state.nextRetryAt) {
     return { statements: 0, events: 0, failed: false };
@@ -242,9 +255,22 @@ export async function flushMetrics(db: D1Database, opts: { force?: boolean } = {
       try {
         await db.batch(chunk.map((rec) => prepareEntry(db, rec.entry)));
         writtenStatements += chunk.length;
-      } catch {
+      } catch (error) {
         if (state.epoch !== epoch) return { statements: writtenStatements, events: totalEvents, failed: true };
         const remaining = records.slice(i);
+        // Never retry or re-queue telemetry writes when D1 itself is overloaded (7429):
+        // retrying amplifies D1 write pressure during an overload window.
+        if (d1ReadFailure(error, true) === "d1_overloaded") {
+          const droppedEvents = remaining.reduce((sum, rec) => sum + rec.events, 0) + state.pendingEvents;
+          state.droppedOnOverload += droppedEvents;
+          state.pending.clear();
+          state.pendingEvents = 0;
+          state.consecutiveFailures = 0;
+          state.nextRetryAt = 0;
+          state.overloadCooldownUntil = Date.now() + OVERLOAD_COOLDOWN_MS;
+          console.warn("Telemetry metrics batch dropped on D1 overload");
+          return { statements: writtenStatements, events: totalEvents, failed: true };
+        }
         state.consecutiveFailures += 1;
         if (state.consecutiveFailures <= MAX_RETRIES) {
           for (const rec of remaining) addToPending(rec.entry, rec.events);
@@ -332,12 +358,22 @@ async function recordMetric(
   } = {},
 ): Promise<void> {
   if (!Number.isFinite(entry.delta) || entry.delta <= 0) return;
+  if (Date.now() < state.overloadCooldownUntil) {
+    state.droppedOnOverload += 1;
+    return;
+  }
   const binding = bindings.get(db);
   if (!binding || binding.flushMs <= 0) {
     const run = async () => {
       try {
         await prepareEntry(db, entry).run();
-      } catch {
+      } catch (error) {
+        if (d1ReadFailure(error, true) === "d1_overloaded") {
+          state.droppedOnOverload += 1;
+          state.overloadCooldownUntil = Date.now() + OVERLOAD_COOLDOWN_MS;
+          console.warn("Telemetry metric dropped on D1 overload");
+          return;
+        }
         if (opts.warnMessage) console.warn(opts.warnMessage);
       }
     };
@@ -418,6 +454,8 @@ export function resetMetricsBufferForTest(): void {
   state.activeFlushes = 0;
   state.consecutiveFailures = 0;
   state.nextRetryAt = 0;
+  state.droppedOnOverload = 0;
+  state.overloadCooldownUntil = 0;
   bindings = new WeakMap<D1Database, MetricsBinding>();
 }
 
@@ -428,6 +466,7 @@ export function metricsBufferStatsForTest(): {
   flushing: boolean;
   consecutiveFailures: number;
   nextRetryAt: number;
+  droppedOnOverload: number;
 } {
   return {
     pendingKeys: state.pending.size,
@@ -436,5 +475,6 @@ export function metricsBufferStatsForTest(): {
     flushing: state.activeFlushes > 0,
     consecutiveFailures: state.consecutiveFailures,
     nextRetryAt: state.nextRetryAt,
+    droppedOnOverload: state.droppedOnOverload,
   };
 }

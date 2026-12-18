@@ -1,4 +1,4 @@
-import {getCard,upsertCard,type CardRow} from './cards';
+import {CARD_NUMBER,getCard,upsertCard,type CardRow} from './cards';
 import {resolveMember} from './members';
 import {upstream} from './upstream';
 import {readCurrentWorkPolicies} from './work-read';
@@ -10,6 +10,8 @@ import { assertNotPermanentlyRemoved } from './permanent-removal';
 // A legacy public link can acquire a stable social identity without becoming a
 // policy enrollment or a publication. No caller-supplied author/content is used.
 export async function registerLegacyShare(env:Env,source:string,canReadUnreviewed:()=>Promise<boolean>):Promise<CardRow|null>{
+ // 卡號查不到就是沒這張卡；只有上游的卡片 ID 才值得去上游問
+ if(CARD_NUMBER.test(source))throw new HttpError(404,'card not found');
  try {
   await assertNotPermanentlyRemoved(env.DB,DEFAULT_PROVIDER,source);
  } catch (error) {

@@ -36,6 +36,7 @@ import { cardThumb, thumbChain } from "@/lib/card-thumb";
 import { BANNER_THUMB_WIDTH } from "../../../shared/card-thumb";
 import { MIN_SCORE_COUNT } from "../../../shared/card-score";
 import { ApiError, fetchBoard, fetchCard, fetchCardPlatforms, fetchCardScore, fetchRoleDetail, saveCardScore, type CardPlatform, type CardScore as Score, type ScoreWriteRejection } from "@/lib/api";
+import { isRetryableServerError, waitRetryableDelay } from "@/lib/retryable-error";
 import { recallCard } from "@/lib/card-memory";
 import { entryOf, readEntry } from "@/lib/card-back";
 import CardBackLink from "@/components/CardBackLink.vue";
@@ -127,6 +128,7 @@ const gateUnrated = ref(false);
 /** 看的人選的國家／地區不提供這張卡（403 region_unavailable）：畫「暫不提供」，不畫成人內容的門 */
 const regionBlocked = ref(false);
 const error = ref("");
+const errorRetryable = ref(false);
 
 /** 作者寫的介紹（Markdown 原文）；來源端的詳情約一秒才到 */
 const readme = ref("");
@@ -331,13 +333,22 @@ async function load(afterIdentity = false) {
   gateUnrated.value = false;
   regionBlocked.value = false;
   error.value = "";
+  errorRetryable.value = false;
   const shown = card.value;
   if (shown) {
     applyHead(shown);
     loadDetails(shown.roleId, shown.author.handle, lang, (shown.provider as ProviderId) ?? currentProvider());
   }
   try {
-    const fetched = await fetchCard(id, lang);
+    let fetched: CommunityCard;
+    try {
+      fetched = await fetchCard(id, lang);
+    } catch (err) {
+      if (!isRetryableServerError(err) || request !== loadGeneration) throw err;
+      await waitRetryableDelay(err);
+      if (request !== loadGeneration) return;
+      fetched = await fetchCard(id, lang);
+    }
     if (request !== loadGeneration) return;
     card.value = fetched;
     confirmed.value = true;
@@ -364,7 +375,8 @@ async function load(afterIdentity = false) {
     }
     else {
       card.value = null; confirmed.value = false;
-      error.value = err instanceof Error ? err.message : t("state.loadFailed");
+      errorRetryable.value = isRetryableServerError(err);
+      error.value = errorRetryable.value ? t("state.temporaryBusy") : err instanceof Error ? err.message : t("state.loadFailed");
     }
     // A remembered preview is not current authorization after a failed read.
     loading.value = false;
@@ -431,7 +443,7 @@ watch(side, (el) => {
   sideObserver = new ResizeObserver(() => el.style.setProperty("--side-h", `${el.offsetHeight}px`));
   sideObserver.observe(el);
 });
-onBeforeUnmount(() => { sideObserver?.disconnect(); introObserver?.disconnect(); scoreScope++; });
+onBeforeUnmount(() => { loadGeneration++; sideObserver?.disconnect(); introObserver?.disconnect(); scoreScope++; });
 
 // ── 工坊（擴充）───────────────────────────────────────────────────────
 // 分頁要不要出現看伺服器的 tabVisible（原卡作者開啟了工坊才是 true）；讀不到就當沒有，
@@ -578,7 +590,10 @@ watch(
         <div class="role__side"><div class="ghost" style="height: 220px; border-radius: 16px" /></div>
       </div>
     </div>
-    <p v-else-if="error" class="notice notice--error" role="alert">{{ error }}</p>
+    <div v-else-if="error" class="notice notice--error role__error" role="alert">
+      <span class="role__error-text">{{ error }}</span>
+      <button v-if="errorRetryable" type="button" class="btn btn--primary" @click="load()">{{ $t("state.refresh") }}</button>
+    </div>
 
     <template v-else-if="card">
       <!-- 頂部橫幅：作者的橫式背景圖，下緣淡進頁面底色。沒有橫式圖就把直式圖糊掉當氛圍 -->
@@ -779,6 +794,10 @@ watch(
 
 <style scoped>
 .role { position: relative; }
+.role__error { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-4); }
+.role__error-text { min-width: 0; overflow-wrap: anywhere; }
+.role__error-text:lang(ko) { word-break: keep-all; }
+.role__error-text:lang(ja) { word-break: auto-phrase; }
 
 .role__ambient {
   position: absolute; inset: 0 -50vw auto -50vw; height: 50vh; z-index: 0;

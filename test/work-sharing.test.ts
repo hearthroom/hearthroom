@@ -1030,6 +1030,127 @@ it('returns unknown metadata for legacy reviews and counts unavailable owner aut
  expect((await env.DB.prepare("SELECT value FROM ops_metrics WHERE metric='review_status' AND operation='read' AND outcome='error'").first<{value:number}>())?.value).toBe(1);
 });
 
+it.each([
+ ['owner visibility', 'FROM managed_work_access', 'D1_ERROR: database admission failed (7429)', 503, 'd1_overloaded'],
+ ['latest submission', 'FROM review_submissions s LEFT JOIN hosting_versions v', 'D1_ERROR: D1 DB is overloaded. Requests queued for too long.', 503, 'd1_overloaded'],
+ ['queued seal', 'FROM hosting_seal_jobs j', 'D1_ERROR: D1 DB is overloaded. Too many requests queued.', 503, 'd1_overloaded'],
+ ['transient timeout', 'FROM hosting_seal_jobs j', 'D1_ERROR: operation timed out', 503, 'd1_timeout'],
+ ['unexpected SQL error', 'FROM hosting_seal_jobs j', 'D1_ERROR: no such table: fixture', 500, 'other'],
+] as const)('classifies D1 failure on review status %s read (%s)',async(_kind,query,failure,status,reason)=>{
+ const {source}=await fixture();
+ const reject=vi.fn(async()=>{throw new Error(failure);});
+ const db=new Proxy(env.DB,{
+  get(target,key){
+   if(key==='withSession')return undefined;
+   if(key==='prepare')return (sql:string)=>sql.includes(query)
+    ?{bind:()=>({first:reject,all:reject})}
+    :target.prepare(sql);
+   const value=Reflect.get(target,key);
+   return typeof value==='function'?value.bind(target):value;
+  },
+ });
+ const events:AnalyticsEngineDataPoint[]=[];
+ const ctx=createExecutionContext();
+ const res=await worker.fetch(new Request(`https://c.test/v1/me/cards/${source}/review-status`,{
+  headers:{Authorization:'Bearer owner'},
+ }),{
+  ...env,
+  DB:db,
+  HOSTING_SERVICE_KEY:'fixture-issuer',
+  WORK_SHARING_ENABLED:'true',
+  PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES:'0',
+  EVENTS:{writeDataPoint:(point)=>{if(point)events.push(point);}},
+ },ctx);
+ await waitOnExecutionContext(ctx);
+
+ const transient=status===503;
+ expect(res.status).toBe(status);
+ expect(await res.json()).toEqual({error:transient?'review_status_unavailable':'internal error'});
+ expect(res.headers.get('Retry-After')).toBe(transient?'2':null);
+ expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+ expect(reject).toHaveBeenCalledTimes(1);
+ expect(events.map(point=>[point.blobs?.[2],point.doubles?.[3],point.blobs?.[11],point.blobs?.[13]]))
+  .toEqual([['/v1/me/cards/:id/review-status',status,transient?'unavailable':'internal',transient?`review_status_${reason}`:'']]);
+ const metrics=await opsMetrics(env.DB);
+ expect(metrics).toContain(`hearthroom_review_status_reads_total{operation="read",outcome="${transient?'unavailable':'error'}"} 1\n`);
+ expect(metrics).toContain(`hearthroom_route_5xx_total{route="other",outcome="${reason}"} 1\n`);
+});
+
+it.each([
+ ['/v1/cards/:id', 'D1_ERROR: D1 DB is overloaded. Requests queued for too long.', 503, 'temporarily_unavailable', 'd1_overloaded'],
+ ['/v1/cards/:id', 'D1_ERROR: operation timed out', 503, 'temporarily_unavailable', 'd1_timeout'],
+ ['/v1/cards/:id', 'D1_ERROR: no such table: fixture', 500, 'internal error', 'other'],
+ ['/v1/cards/:roleId/platforms', 'D1_ERROR: database admission failed (7429)', 503, 'play_platforms_unavailable', 'd1_overloaded'],
+ ['/v1/cards/:roleId/platforms', 'D1_ERROR: no such table: fixture', 500, 'internal error', 'other'],
+] as const)('classifies D1 failure on %s (%s -> %d)',async(route,failure,status,errorCode,reason)=>{
+ const {card}=await fixture();
+ const path=route.replace(':id',String(card.id)).replace(':roleId',String(card.id));
+ const reject=vi.fn(async()=>{throw new Error(failure);});
+ const db=new Proxy(env.DB,{
+  get(target,key){
+   if(key==='withSession')return undefined;
+   if(key==='prepare')return (sql:string)=>sql.includes('FROM cards c')
+    ?{bind:()=>({first:reject,all:reject})}
+    :target.prepare(sql);
+   const value=Reflect.get(target,key);
+   return typeof value==='function'?value.bind(target):value;
+  },
+ });
+ const events:AnalyticsEngineDataPoint[]=[];
+ const ctx=createExecutionContext();
+ const res=await worker.fetch(new Request(`https://c.test${path}`),{
+  ...env,
+  DB:db,
+  HOSTING_SERVICE_KEY:'fixture-issuer',
+  WORK_SHARING_ENABLED:'true',
+  PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES:'0',
+  EVENTS:{writeDataPoint:(point)=>{if(point)events.push(point);}},
+ },ctx);
+ await waitOnExecutionContext(ctx);
+
+ const transient=status===503;
+ expect(res.status).toBe(status);
+ expect(await res.json()).toEqual({error:errorCode});
+ expect(res.headers.get('Retry-After')).toBe(transient?'2':null);
+ expect(res.headers.get('Cache-Control')).toContain('no-store');
+ expect(reject).toHaveBeenCalledTimes(1);
+ expect(events.map(point=>[point.blobs?.[2],point.doubles?.[3],point.blobs?.[11],point.blobs?.[13]]))
+  .toEqual([[route,status,transient?'unavailable':'internal',transient?reason:'']]);
+ const metrics=await opsMetrics(env.DB);
+ expect(metrics).toContain(`hearthroom_route_5xx_total{route="${route}",outcome="${reason}"} 1\n`);
+});
+
+it('returns retryable 503 with Retry-After on GET /v1/me/cards/:id/visibility D1 overload',async()=>{
+ const {source}=await fixture();
+ const reject=vi.fn(async()=>{throw new Error('D1_ERROR: database admission failed (7429)');});
+ const db=new Proxy(env.DB,{
+  get(target,key){
+   if(key==='withSession')return undefined;
+   if(key==='prepare')return (sql:string)=>sql.includes('FROM managed_work_access')
+    ?{bind:()=>({first:reject,all:reject})}
+    :target.prepare(sql);
+   const value=Reflect.get(target,key);
+   return typeof value==='function'?value.bind(target):value;
+  },
+ });
+ const ctx=createExecutionContext();
+ const res=await worker.fetch(new Request(`https://c.test/v1/me/cards/${source}/visibility`,{
+  headers:{Authorization:'Bearer owner'},
+ }),{
+  ...env,
+  DB:db,
+  HOSTING_SERVICE_KEY:'fixture-issuer',
+  WORK_SHARING_ENABLED:'true',
+  PUBLIC_AGGREGATE_PROOF_INTERVAL_MINUTES:'0',
+ },ctx);
+ await waitOnExecutionContext(ctx);
+
+ expect(res.status).toBe(503);
+ expect(await res.json()).toEqual({error:'temporarily_unavailable'});
+ expect(res.headers.get('Retry-After')).toBe('2');
+ expect(res.headers.get('Cache-Control')).toBe('private, no-store');
+});
+
 it.each(['cover_required','publication_fields_required'])('recovers an older pending restore rejected by %s without leaving its author fence',async code=>{
  const {work,card,behavior}=await fixture();
  await env.DB.prepare("UPDATE cards SET status='unshared' WHERE id=?").bind(card.id).run();

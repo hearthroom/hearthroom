@@ -28,10 +28,21 @@ export class ApiError extends Error {
   /** 上游回的穩定錯誤碼（例如 image_in_use）。畫面要分情況說話時看它，不看訊息文字。 */
   /** reason：同一個碼底下更細的原因（例如預設格式錯在哪），上游有給才有。 */
   /** noteInternal：給作者看的說明命中內部字詞（400 author_note_internal）時，命中了哪些類別、在哪一句 */
-  constructor(readonly status: number, message: string, readonly code = "", readonly reviewLength?:ReviewLength, readonly reason = "", readonly noteInternal?: AuthorNoteInternal, readonly limitDetail?: { actual: number; max: number; unit: string }, readonly index?: number) {
+  /** retryAfter：伺服器在 503 等暫時性錯誤上回的 Retry-After 秒數；有這個值代表可自動重試一次。 */
+  constructor(readonly status: number, message: string, readonly code = "", readonly reviewLength?:ReviewLength, readonly reason = "", readonly noteInternal?: AuthorNoteInternal, readonly limitDetail?: { actual: number; max: number; unit: string }, readonly index?: number, readonly retryAfter?: number) {
     super(message);
   }
 }
+
+function parseRetryAfter(header: string | null): number | undefined {
+  const value = header?.trim();
+  if (!value) return undefined;
+  if (/^\d+$/.test(value)) return Number(value);
+  const at = Date.parse(value);
+  return Number.isFinite(at) ? Math.max(0, Math.ceil((at - Date.now()) / 1000)) : undefined;
+}
+
+export { isRetryableServerError, retryOnceOnRetryable503 } from "./retryable-error";
 
 /** 400 author_note_internal 的內容：term 是伺服器的類別名，matches 帶原句片段與命中字在片段裡的位置（舊版伺服器沒有 matches） */
 export interface AuthorNoteInternal { terms: string[]; matches: { term: string; snippet: string; start: number; length: number }[] }
@@ -216,6 +227,8 @@ const SITE_CODE_KEY: Record<string, string> = {
   event_entry_hidden: "events.error.event_entry_hidden",
   event_entry_unmanaged: "events.error.event_entry_unmanaged",
   review_approval_unavailable: "review.approvalUnavailable",
+  review_status_unavailable: "state.serverBusy",
+  play_platforms_unavailable: "state.serverBusy",
 };
 const looksLikeCode = (raw: string): boolean => /^[a-z][a-z0-9_]*$/.test(raw);
 /**
@@ -265,7 +278,8 @@ export async function json<T>(res: Response): Promise<T> {
       ? { actual: limit.actual, max: limit.max, unit: limit.unit }
       : undefined;
     const index = typeof body.detail?.index === "number" && body.detail.index >= 0 ? body.detail.index : undefined;
-    throw new ApiError(res.status, said, body.error ?? (body as { code?: string }).code ?? "", body.detail?.reviewLength, typeof reason === "string" ? reason : "", internal, limitDetail, index);
+    const retryAfter = parseRetryAfter(res.headers.get("Retry-After"));
+    throw new ApiError(res.status, said, body.error ?? (body as { code?: string }).code ?? "", body.detail?.reviewLength, typeof reason === "string" ? reason : "", internal, limitDetail, index, retryAfter);
   }
   return (await res.json()) as T;
 }

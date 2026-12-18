@@ -89,6 +89,18 @@ it('tells the author of a private card that only they can open it',async()=>{
  expect(await own.json()).toMatchObject({name:'Owned private draft',audience:'author',shareContext:true});
 });
 
+it('returns 404 directly for non-existent numeric card numbers without calling work-access',async()=>{
+ const fetchSpy=vi.spyOn(globalThis,'fetch').mockImplementation(async()=>{throw new Error('should not call upstream');});
+ for(const path of ['/v1/cards/90000','/v1/cards/100000','/v1/cards/90000/leaderboard']){
+  const ctx=createExecutionContext();
+  const res=await worker.fetch(new Request('https://c.test'+path),{...env,HOSTING_SERVICE_KEY:'fixture-issuer',WORK_SHARING_ENABLED:'true'},ctx);
+  await waitOnExecutionContext(ctx);
+  expect(res.status,path).toBe(404);
+  expect(await res.json()).toMatchObject({error:'card not found'});
+ }
+ expect(fetchSpy).not.toHaveBeenCalled();
+});
+
 it('falls back to the author view when a readable link cannot be read anonymously',async()=>{
  // Test-account sources are link-readable by policy but hidden from anonymous content reads.
  const {source,content,reader}=await fixture();identitiesFor({arkolink:{owner:11,reader:42}});await adult(await makeMember(11));await adult(reader);
