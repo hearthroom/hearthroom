@@ -27,7 +27,7 @@ async function archives(env:Env,token:string,role:string):Promise<string[]>{
 }
 async function remove(env:Env,token:string,id:string):Promise<void>{
  const r=await fetch(`${openApiBaseOf(env,DEFAULT_PROVIDER)}/open/v1/conversation/delete`,{method:'POST',headers:headers(token),body:JSON.stringify({conversationId:id}),signal:AbortSignal.timeout(15000)});
- if(!r.ok){const b=await r.json().catch(()=>({})) as {error?:string};throw new Error(r.status===409&&/busy|progress/.test(b.error??'')?'busy':'delete_failed');}
+ if(!r.ok){const b=await r.json().catch(()=>({})) as {error?:string};throw new Error(r.status===409&&/busy|progress|rebuilding/.test(b.error??'')?'busy':'delete_failed');}
  // A 200 is intentionally also a no-op. Verify the owned read no longer exposes it.
  if(await conversationDeletion.owned(env,token,id))throw new Error('delete_failed');
 }
