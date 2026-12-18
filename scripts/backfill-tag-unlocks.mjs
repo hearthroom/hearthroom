@@ -4,16 +4,23 @@
 //   1. Compute r18g and hardcore separately.
 //   2. Chatted: member_conversations contains >= 1 recorded session on a card with that tag
 //      (official web stage writes only on conversationActivity after sending >= 1 message;
-//      resolves source_role_id, approved_hosted_role_id, hosting_versions, hosting_replicas,
-//      and work_copies).
+//      resolves source_role_id, approved_hosted_role_id, hosting_versions [incl. retired
+//      source_role_id after work adoption], hosting_replicas, and work_copies).
 //   3. Favorited: currently in member_favorites for a card with that tag.
 //   4. Published: author of an approved (published, non-draft) card with that tag.
 //   5. One-time backfill only; new accounts default to locked '{}'.
 //
-// Dry-run and readback use SELECT only and print aggregate counts without identifiers.
+// Execution safety for Cloudflare D1 primary:
+//   - Wrangler remote D1 execute routes to the primary instance (D1 read replicas are Workers
+//     withSession-only). Therefore every single read query on user/card/lineage tables is
+//     strictly bounded by PK/index keyset pagination + hard LIMIT, with zero json_each in
+//     SQLite, zero TEMP B-TREE sorts on read paths, and an explicit inter-query pause
+//     (--pause-ms, default 200 ms on --remote).
+//   - Dry-run and readback use SELECT only and print aggregate counts without identifiers;
+//     WRANGLER_WRITE_LOGS=false prevents Wrangler from writing raw JSON responses to disk.
 import { execFileSync } from "node:child_process";
-import { readFileSync, writeFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -22,8 +29,20 @@ export const LOCKABLE_TAG_ALIASES = Object.freeze({
   hardcore: Object.freeze(["hardcore", "重口味", "ハード", "하드코어"]),
 });
 
-const ALL_ALIASES = [...LOCKABLE_TAG_ALIASES.r18g, ...LOCKABLE_TAG_ALIASES.hardcore];
+const R18G_ALIAS_SET = new Set(LOCKABLE_TAG_ALIASES.r18g.map(a => a.toLowerCase()));
+const HARDCORE_ALIAS_SET = new Set(LOCKABLE_TAG_ALIASES.hardcore.map(a => a.toLowerCase()));
 const MEMBER_ID_RE = /^[A-Za-z0-9_.:-]{1,128}$/;
+
+export const DEFAULT_CARD_BATCH_SIZE = 500;
+export const DEFAULT_MEMBER_BATCH_SIZE = 200;
+export const DEFAULT_READ_LIMIT = 1500;
+export const DEFAULT_FAV_LIMIT_CAP = 500;
+export const DEFAULT_WRITE_BATCH_SIZE = 50;
+export const DEFAULT_REMOTE_PAUSE_MS = 200;
+const LINEAGE_CHUNK_SIZE = 50;
+const VERSIONS_CHUNK_SIZE = 15;
+const FAV_CARD_CHUNK_SIZE = 20;
+const READBACK_CHUNK_SIZE = 100;
 
 export class ReadbackMismatchError extends Error {
   constructor(message) {
@@ -36,14 +55,6 @@ function sqlLiteral(value) {
   return `'${String(value).replaceAll("'", "''")}'`;
 }
 
-function aliasInList(aliases) {
-  return aliases.map(sqlLiteral).join(",");
-}
-
-function tagMatchExpr(column, aliases) {
-  return `EXISTS (SELECT 1 FROM json_each(${column}) WHERE trim(value) COLLATE NOCASE IN (${aliasInList(aliases)}))`;
-}
-
 function parseUnlockedJson(raw) {
   if (!raw || typeof raw !== "string") return {};
   try {
@@ -54,10 +65,57 @@ function parseUnlockedJson(raw) {
   }
 }
 
+export function classifyCardTags(rawTags) {
+  let isR18g = false;
+  let isHardcore = false;
+  if (typeof rawTags !== "string" || !rawTags) return { isR18g, isHardcore };
+  let parsed;
+  try {
+    parsed = JSON.parse(rawTags);
+  } catch {
+    return { isR18g, isHardcore };
+  }
+  if (!Array.isArray(parsed)) return { isR18g, isHardcore };
+  for (const item of parsed) {
+    if (typeof item !== "string") continue;
+    const normalized = item.trim().toLowerCase();
+    if (R18G_ALIAS_SET.has(normalized)) isR18g = true;
+    if (HARDCORE_ALIAS_SET.has(normalized)) isHardcore = true;
+    if (isR18g && isHardcore) break;
+  }
+  return { isR18g, isHardcore };
+}
+
 function chunk(items, size) {
   const out = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
   return out;
+}
+
+function groupByProvider(items, providerFn, valueFn) {
+  const byProvider = new Map();
+  for (const item of items) {
+    const provider = providerFn(item);
+    const val = valueFn(item);
+    if (!provider || val === null || val === undefined) continue;
+    let set = byProvider.get(provider);
+    if (!set) {
+      set = new Set();
+      byProvider.set(provider, set);
+    }
+    set.add(String(val));
+  }
+  return byProvider;
+}
+
+function mergeFlags(map, key, isR18g, isHardcore) {
+  const prev = map.get(key);
+  if (prev) {
+    if (isR18g) prev.isR18g = true;
+    if (isHardcore) prev.isHardcore = true;
+  } else {
+    map.set(key, { isR18g: Boolean(isR18g), isHardcore: Boolean(isHardcore) });
+  }
 }
 
 function assertMemberId(id) {
@@ -66,15 +124,21 @@ function assertMemberId(id) {
   }
 }
 
-function assertBatchSize(batchSize) {
-  if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 100) {
-    throw new Error("--batch-size must be an integer between 1 and 100.");
+function assertIntRange(value, min, max, flagName) {
+  if (!Number.isInteger(value) || value < min || value > max) {
+    throw new Error(`${flagName} must be an integer between ${min} and ${max}.`);
   }
 }
 
 function assertPauseMs(pauseMs) {
-  if (!Number.isFinite(pauseMs) || pauseMs < 0) {
-    throw new Error("--pause-ms must be a non-negative number.");
+  if (!Number.isFinite(pauseMs) || pauseMs < 0 || pauseMs > 10000) {
+    throw new Error("--pause-ms must be a number between 0 and 10000.");
+  }
+}
+
+function assertNonEmptyPath(value, flagName) {
+  if (value !== undefined && (typeof value !== "string" || value.trim().length === 0)) {
+    throw new Error(`${flagName} requires a non-empty file path.`);
   }
 }
 
@@ -86,18 +150,32 @@ function buildPatch(keys, value = true) {
   return obj;
 }
 
-export function readD1DatabaseId(configPath) {
-  const path = configPath ?? fileURLToPath(new URL("../wrangler.toml", import.meta.url));
-  const text = readFileSync(path, "utf8");
+export function resolveWranglerConfigPath(configPath) {
+  return resolve(configPath ?? fileURLToPath(new URL("../wrangler.toml", import.meta.url)));
+}
+
+export function readD1Config(configPath) {
+  const resolvedPath = resolveWranglerConfigPath(configPath);
+  const text = readFileSync(resolvedPath, "utf8");
+  const topSection = text.split(/\n\[/)[0] ?? "";
+  const accountId = /^\s*account_id\s*=\s*"([^"]+)"/m.exec(topSection)?.[1] ?? null;
   const blocks = text.split(/\[\[d1_databases\]\]/).slice(1);
   for (const block of blocks) {
-    const binding = /\bbinding\s*=\s*"([^"]+)"/.exec(block)?.[1];
+    const section = block.split(/\n\[/)[0] ?? block;
+    const binding = /\bbinding\s*=\s*"([^"]+)"/.exec(section)?.[1];
     if (binding === "DB") {
-      const id = /\bdatabase_id\s*=\s*"([^"]+)"/.exec(block)?.[1];
-      if (id) return id;
+      const databaseId = /\bdatabase_id\s*=\s*"([^"]+)"/.exec(section)?.[1];
+      const previewDatabaseId = /\bpreview_database_id\s*=\s*"([^"]+)"/.exec(section)?.[1] ?? null;
+      if (databaseId) {
+        return { configPath: resolvedPath, databaseId, previewDatabaseId, accountId };
+      }
     }
   }
   throw new Error("Could not find D1 DB database_id in wrangler configuration.");
+}
+
+export function readD1DatabaseId(configPath) {
+  return readD1Config(configPath).databaseId;
 }
 
 export function sanitizeWranglerError(err) {
@@ -112,16 +190,29 @@ export function sanitizeWranglerError(err) {
   return new Error(`D1 command failed (${code}).`);
 }
 
+function resolveWranglerCommand() {
+  const localBin = fileURLToPath(new URL("../node_modules/.bin/wrangler", import.meta.url));
+  if (existsSync(localBin)) {
+    return { cmd: localBin, prefixArgs: [] };
+  }
+  return { cmd: "npx", prefixArgs: ["--no-install", "wrangler"] };
+}
+
 function createWranglerAdapter({ mode, persistTo, config }) {
+  const { cmd, prefixArgs } = resolveWranglerCommand();
+  const resolvedConfig = resolveWranglerConfigPath(config);
   function runWrangler(sql) {
-    const args = ["--no-install", "wrangler", "d1", "execute", "DB", `--${mode}`, "--json", "--command", sql];
+    const args = [...prefixArgs, "d1", "execute", "DB", `--${mode}`, "--json", "--config", resolvedConfig, "--command", sql];
     if (persistTo) args.push("--persist-to", persistTo);
-    if (config) args.push("--config", config);
     let raw;
     try {
-      raw = execFileSync("npx", args, {
+      raw = execFileSync(cmd, args, {
         encoding: "utf8",
         maxBuffer: 64 * 1024 * 1024,
+        env: {
+          ...process.env,
+          WRANGLER_WRITE_LOGS: "false",
+        },
         stdio: ["ignore", "pipe", "pipe"],
       });
     } catch (err) {
@@ -145,244 +236,532 @@ function createWranglerAdapter({ mode, persistTo, config }) {
   };
 }
 
-export function computePlan(adapter) {
+const sleep = (ms) => ms > 0 ? new Promise(r => setTimeout(r, ms)) : Promise.resolve();
+
+function createRunner(adapter, { pauseMs = 0 } = {}) {
+  let queryCount = 0;
   let rowsRead = 0;
-  const q = (sql) => {
-    const res = adapter.query(sql);
-    rowsRead += Number(res.rowsRead ?? 0);
-    return res.results;
+  let maxQueryRowsRead = 0;
+  let rowsWritten = 0;
+  let maxQueryRowsWritten = 0;
+  let ranAny = false;
+
+  async function pace() {
+    if (ranAny && pauseMs > 0) await sleep(pauseMs);
+    ranAny = true;
+  }
+
+  return {
+    async query(sql) {
+      await pace();
+      const res = await adapter.query(sql);
+      const r = Number(res.rowsRead ?? 0);
+      queryCount++;
+      rowsRead += r;
+      if (r > maxQueryRowsRead) maxQueryRowsRead = r;
+      return res.results ?? [];
+    },
+    async exec(sql) {
+      await pace();
+      const res = await adapter.exec(sql);
+      const w = Number(res.rowsWritten ?? res.changes ?? 0);
+      queryCount++;
+      rowsWritten += w;
+      if (w > maxQueryRowsWritten) maxQueryRowsWritten = w;
+      return res;
+    },
+    stats() {
+      return { queryCount, rowsRead, maxQueryRowsRead, rowsWritten, maxQueryRowsWritten };
+    },
   };
+}
 
-  const schemaRow = q("SELECT sql FROM sqlite_master WHERE type='table' AND name='members';")[0];
-  const hasUnlockedTagsColumn = typeof schemaRow?.sql === "string" && /\bunlocked_tags\b/i.test(schemaRow.sql);
+async function checkHasUnlockedTagsColumn(runner) {
+  const rows = await runner.query("SELECT sql FROM sqlite_master WHERE type='table' AND name='members' LIMIT 1;");
+  const schemaRow = rows[0];
+  return typeof schemaRow?.sql === "string" && /\bunlocked_tags\b/i.test(schemaRow.sql);
+}
 
-  const totalMembersRow = q("SELECT COUNT(*) AS n FROM members;")[0];
-  const totalMembers = Number(totalMembersRow?.n ?? 0);
-
-  // Q1: All cards carrying R18G or hardcore (case-insensitive, trimmed, five-locale aliases).
-  const taggedCards = q(`
-    SELECT id, provider, source_role_id, approved_hosted_role_id, status,
-      ${tagMatchExpr("tags", LOCKABLE_TAG_ALIASES.r18g)} AS is_r18g,
-      ${tagMatchExpr("tags", LOCKABLE_TAG_ALIASES.hardcore)} AS is_hardcore,
-      COALESCE(
-        (SELECT w.member_id FROM works w WHERE w.source_provider=cards.provider AND w.source_role_id=cards.source_role_id),
-        (SELECT mc.owner_member_id FROM member_connections mc WHERE mc.provider=cards.provider AND mc.external_id=CAST(cards.author_num_id AS TEXT)),
-        (SELECT mi.member_id FROM member_identities mi WHERE mi.provider=cards.provider AND mi.external_id=CAST(cards.author_num_id AS TEXT))
-      ) AS author_member_id
-    FROM cards
-    WHERE ${tagMatchExpr("tags", ALL_ALIASES)}
-  `);
-
-  const cardMeta = new Map();
+// Phase A: Bounded keyset scan of cards (parsing tags in JS, zero json_each in SQLite),
+// followed by exact PK/unique-index lineage, author, and tagged-card favorite lookups.
+async function loadTaggedMetadata(runner, { cardBatchSize, favLimit, onProgress }) {
+  const taggedCards = [];
+  let cardsScanned = 0;
+  let lastCardId = null;
   let taggedR18g = 0;
   let taggedHardcore = 0;
   let approvedR18g = 0;
   let approvedHardcore = 0;
 
-  const rules = {
-    r18g: { chatted: new Set(), favorited: new Set(), published: new Set() },
-    hardcore: { chatted: new Set(), favorited: new Set(), published: new Set() },
-  };
+  while (true) {
+    const whereClause = lastCardId === null ? "" : `WHERE id > ${lastCardId}`;
+    const rows = await runner.query(
+      `SELECT id, provider, source_role_id, approved_hosted_role_id, status, author_num_id, tags
+       FROM cards
+       ${whereClause}
+       ORDER BY id ASC
+       LIMIT ${cardBatchSize}`,
+    );
+    if (rows.length === 0) break;
+    cardsScanned += rows.length;
+    for (const row of rows) {
+      const id = Number(row.id);
+      if (!Number.isSafeInteger(id)) throw new Error("Invalid card id encountered.");
+      lastCardId = id;
+      const { isR18g, isHardcore } = classifyCardTags(row.tags);
+      if (!isR18g && !isHardcore) continue;
+      if (isR18g) taggedR18g++;
+      if (isHardcore) taggedHardcore++;
+      if (row.status === "approved") {
+        if (isR18g) approvedR18g++;
+        if (isHardcore) approvedHardcore++;
+      }
+      taggedCards.push({
+        id,
+        provider: row.provider,
+        sourceRoleId: row.source_role_id,
+        approvedHostedRoleId: row.approved_hosted_role_id,
+        status: row.status,
+        authorNumId: row.author_num_id,
+        isR18g,
+        isHardcore,
+      });
+    }
+    if (rows.length < cardBatchSize) break;
+  }
 
-  for (const row of taggedCards) {
-    const id = Number(row.id);
-    const isR18g = Number(row.is_r18g) === 1;
-    const isHardcore = Number(row.is_hardcore) === 1;
-    cardMeta.set(id, { isR18g, isHardcore });
-    if (isR18g) taggedR18g++;
-    if (isHardcore) taggedHardcore++;
-    if (row.status === "approved") {
-      if (isR18g) approvedR18g++;
-      if (isHardcore) approvedHardcore++;
-      if (row.author_member_id) {
-        if (isR18g) rules.r18g.published.add(row.author_member_id);
-        if (isHardcore) rules.hardcore.published.add(row.author_member_id);
+  onProgress?.(`phase=cards scanned=${cardsScanned} tagged=${taggedCards.length} maxQueryRowsRead=${runner.stats().maxQueryRowsRead}`);
+
+  const cardMeta = new Map();
+  const taggedRoleMap = new Map(); // `${provider}\0${roleId}` -> { isR18g, isHardcore }
+  const publishedR18g = new Set();
+  const publishedHardcore = new Set();
+  const favoritedR18g = new Set();
+  const favoritedHardcore = new Set();
+
+  if (taggedCards.length === 0) {
+    return {
+      taggedCardsCount: 0,
+      taggedR18g,
+      taggedHardcore,
+      approvedR18g,
+      approvedHardcore,
+      taggedRoleMap,
+      publishedR18g,
+      publishedHardcore,
+      favoritedR18g,
+      favoritedHardcore,
+    };
+  }
+
+  for (const card of taggedCards) {
+    cardMeta.set(card.id, { isR18g: card.isR18g, isHardcore: card.isHardcore });
+    mergeFlags(taggedRoleMap, `${card.provider}\0${card.sourceRoleId}`, card.isR18g, card.isHardcore);
+    if (card.approvedHostedRoleId) {
+      mergeFlags(taggedRoleMap, `${card.provider}\0${card.approvedHostedRoleId}`, card.isR18g, card.isHardcore);
+    }
+  }
+
+  // A3a: Resolve works by (source_provider, source_role_id) via UNIQUE(source_provider, source_role_id).
+  const workBySourceKey = new Map(); // `${provider}\0${sourceRoleId}` -> { id, memberId }
+  const workSourceById = new Map(); // work_id -> { provider, roleId }
+  const taggedWorks = new Map(); // work_id -> { isR18g, isHardcore }
+  const cardsBySourceKey = new Map();
+  for (const card of taggedCards) {
+    const key = `${card.provider}\0${card.sourceRoleId}`;
+    let list = cardsBySourceKey.get(key);
+    if (!list) {
+      list = [];
+      cardsBySourceKey.set(key, list);
+    }
+    list.push(card);
+  }
+
+  for (const [provider, roleSet] of groupByProvider(taggedCards, c => c.provider, c => c.sourceRoleId)) {
+    for (const batch of chunk([...roleSet], LINEAGE_CHUNK_SIZE)) {
+      const inSql = batch.map(sqlLiteral).join(",");
+      const rows = await runner.query(
+        `SELECT id, member_id, source_provider, source_role_id
+         FROM works
+         WHERE source_provider = ${sqlLiteral(provider)} AND source_role_id IN (${inSql})`,
+      );
+      for (const row of rows) {
+        const key = `${row.source_provider}\0${row.source_role_id}`;
+        workBySourceKey.set(key, { id: row.id, memberId: row.member_id });
+        workSourceById.set(row.id, { provider: row.source_provider, roleId: row.source_role_id });
+        for (const card of cardsBySourceKey.get(key) ?? []) {
+          mergeFlags(taggedWorks, row.id, card.isR18g, card.isHardcore);
+        }
       }
     }
   }
 
-  // Q2: Rule 3 — current favorites on tagged cards (uses member_favorites_card index).
-  const taggedCardIds = [...cardMeta.keys()];
-  for (const idBatch of chunk(taggedCardIds, 100)) {
-    const favRows = q(`
-      SELECT DISTINCT member_id, card_id
-      FROM member_favorites
-      WHERE card_id IN (${idBatch.join(",")})
-    `);
-    for (const row of favRows) {
+  // A3b: Resolve copy-indexed cards via work_copies UNIQUE(provider, role_id).
+  for (const [provider, roleSet] of groupByProvider(taggedCards, c => c.provider, c => c.sourceRoleId)) {
+    for (const batch of chunk([...roleSet], LINEAGE_CHUNK_SIZE)) {
+      const inSql = batch.map(sqlLiteral).join(",");
+      const rows = await runner.query(
+        `SELECT work_id, provider, role_id
+         FROM work_copies
+         WHERE provider = ${sqlLiteral(provider)} AND role_id IN (${inSql})`,
+      );
+      for (const row of rows) {
+        const key = `${row.provider}\0${row.role_id}`;
+        for (const card of cardsBySourceKey.get(key) ?? []) {
+          mergeFlags(taggedWorks, row.work_id, card.isR18g, card.isHardcore);
+        }
+      }
+    }
+  }
+
+  // A3c: Propagate merged work flags back to each work's original (source_provider, source_role_id),
+  // fetching works by PK(id) only for copy-indexed works not already loaded in A3a.
+  const missingWorkIds = [];
+  for (const [workId, flags] of taggedWorks) {
+    const known = workSourceById.get(workId);
+    if (known) {
+      mergeFlags(taggedRoleMap, `${known.provider}\0${known.roleId}`, flags.isR18g, flags.isHardcore);
+    } else {
+      missingWorkIds.push(workId);
+    }
+  }
+  for (const batch of chunk(missingWorkIds, LINEAGE_CHUNK_SIZE)) {
+    const inSql = batch.map(sqlLiteral).join(",");
+    const rows = await runner.query(
+      `SELECT id, source_provider, source_role_id
+       FROM works
+       WHERE id IN (${inSql})`,
+    );
+    for (const row of rows) {
+      const flags = taggedWorks.get(row.id);
+      if (flags) {
+        mergeFlags(taggedRoleMap, `${row.source_provider}\0${row.source_role_id}`, flags.isR18g, flags.isHardcore);
+      }
+    }
+  }
+
+  // A3d: All work_copies of tagged works via PK(work_id, provider), hard-capped at favLimit per query.
+  const sortedWorkIds = [...taggedWorks.keys()].sort();
+  const recordCopyRows = (rows) => {
+    for (const row of rows) {
+      const flags = taggedWorks.get(row.work_id);
+      if (flags && row.role_id) {
+        mergeFlags(taggedRoleMap, `${row.provider}\0${row.role_id}`, flags.isR18g, flags.isHardcore);
+      }
+    }
+  };
+  for (const idChunk of chunk(sortedWorkIds, LINEAGE_CHUNK_SIZE)) {
+    let remainingIds = idChunk;
+    while (remainingIds.length > 0) {
+      const inSql = remainingIds.map(sqlLiteral).join(",");
+      const rows = await runner.query(
+        `SELECT work_id, provider, role_id
+         FROM work_copies
+         WHERE work_id IN (${inSql}) AND role_id IS NOT NULL
+         ORDER BY work_id ASC, provider ASC
+         LIMIT ${favLimit}`,
+      );
+      recordCopyRows(rows);
+      if (rows.length < favLimit) break;
+      const last = rows[rows.length - 1];
+      let lastProvider = last.provider;
+      while (true) {
+        const cont = await runner.query(
+          `SELECT work_id, provider, role_id
+           FROM work_copies
+           WHERE work_id = ${sqlLiteral(last.work_id)} AND provider > ${sqlLiteral(lastProvider)} AND role_id IS NOT NULL
+           ORDER BY provider ASC
+           LIMIT ${favLimit}`,
+        );
+        recordCopyRows(cont);
+        if (cont.length < favLimit) break;
+        lastProvider = cont[cont.length - 1].provider;
+      }
+      remainingIds = remainingIds.filter(id => id > last.work_id);
+    }
+  }
+
+  // A3e: All hosting_versions of tagged works via idx_hosting_versions_work_submission(work_id, submission_id),
+  // hard-capped at favLimit per query; also captures retired source_role_id from pre-adoption versions.
+  const taggedVersions = new Map(); // version_id -> { isR18g, isHardcore }
+  const recordVersionRows = (rows) => {
+    for (const row of rows) {
+      const flags = taggedWorks.get(row.work_id);
+      if (!flags) continue;
+      mergeFlags(taggedVersions, row.version_id, flags.isR18g, flags.isHardcore);
+      if (row.hosted_revision_id) {
+        mergeFlags(taggedRoleMap, `${row.provider}\0${row.hosted_revision_id}`, flags.isR18g, flags.isHardcore);
+      }
+      if (row.source_role_id) {
+        mergeFlags(taggedRoleMap, `${row.provider}\0${row.source_role_id}`, flags.isR18g, flags.isHardcore);
+      }
+    }
+  };
+  for (const idChunk of chunk(sortedWorkIds, VERSIONS_CHUNK_SIZE)) {
+    let remainingIds = idChunk;
+    while (remainingIds.length > 0) {
+      const inSql = remainingIds.map(sqlLiteral).join(",");
+      const rows = await runner.query(
+        `SELECT rowid, version_id, work_id, provider, source_role_id, hosted_revision_id, submission_id
+         FROM hosting_versions
+         WHERE work_id IN (${inSql})
+         ORDER BY work_id ASC, submission_id ASC, rowid ASC
+         LIMIT ${favLimit}`,
+      );
+      recordVersionRows(rows);
+      if (rows.length < favLimit) break;
+      const last = rows[rows.length - 1];
+      const curWorkId = last.work_id;
+      let curSub = last.submission_id;
+      let curRowId = Number(last.rowid);
+      if (!Number.isSafeInteger(curRowId)) throw new Error("Invalid hosting_versions cursor encountered.");
+
+      // If cursor stopped in NULL submission_id section, drain remaining NULL rows, then non-NULL rows.
+      if (curSub === null || curSub === undefined) {
+        while (true) {
+          const contNull = await runner.query(
+            `SELECT rowid, version_id, work_id, provider, source_role_id, hosted_revision_id, submission_id
+             FROM hosting_versions INDEXED BY idx_hosting_versions_work_submission
+             WHERE work_id = ${sqlLiteral(curWorkId)} AND submission_id IS NULL AND rowid > ${curRowId}
+             ORDER BY work_id ASC, submission_id ASC, rowid ASC
+             LIMIT ${favLimit}`,
+          );
+          recordVersionRows(contNull);
+          if (contNull.length < favLimit) break;
+          curRowId = Number(contNull[contNull.length - 1].rowid);
+        }
+        // Now drain non-NULL submission_id rows for curWorkId.
+        const firstNonNull = await runner.query(
+          `SELECT rowid, version_id, work_id, provider, source_role_id, hosted_revision_id, submission_id
+           FROM hosting_versions
+           WHERE work_id = ${sqlLiteral(curWorkId)} AND submission_id IS NOT NULL
+           ORDER BY submission_id ASC, rowid ASC
+           LIMIT ${favLimit}`,
+        );
+        recordVersionRows(firstNonNull);
+        if (firstNonNull.length === favLimit) {
+          curSub = firstNonNull[firstNonNull.length - 1].submission_id;
+          curRowId = Number(firstNonNull[firstNonNull.length - 1].rowid);
+        } else {
+          curSub = null;
+        }
+      }
+      if (curSub !== null && curSub !== undefined) {
+        while (true) {
+          const contSub = await runner.query(
+            `SELECT rowid, version_id, work_id, provider, source_role_id, hosted_revision_id, submission_id
+             FROM hosting_versions
+             WHERE work_id = ${sqlLiteral(curWorkId)}
+               AND (submission_id, rowid) > (${sqlLiteral(curSub)}, ${curRowId})
+             ORDER BY submission_id ASC, rowid ASC
+             LIMIT ${favLimit}`,
+          );
+          recordVersionRows(contSub);
+          if (contSub.length < favLimit) break;
+          curSub = contSub[contSub.length - 1].submission_id;
+          curRowId = Number(contSub[contSub.length - 1].rowid);
+        }
+      }
+      remainingIds = remainingIds.filter(id => id > curWorkId);
+    }
+  }
+
+  // A3f: All hosting_replicas of those versions via PK(version_id, provider), hard-capped at favLimit per query.
+  const sortedVersionIds = [...taggedVersions.keys()].sort();
+  const recordReplicaRows = (rows) => {
+    for (const row of rows) {
+      const flags = taggedVersions.get(row.version_id);
+      if (flags && row.hosted_revision_id) {
+        mergeFlags(taggedRoleMap, `${row.provider}\0${row.hosted_revision_id}`, flags.isR18g, flags.isHardcore);
+      }
+    }
+  };
+  for (const idChunk of chunk(sortedVersionIds, LINEAGE_CHUNK_SIZE)) {
+    let remainingIds = idChunk;
+    while (remainingIds.length > 0) {
+      const inSql = remainingIds.map(sqlLiteral).join(",");
+      const rows = await runner.query(
+        `SELECT version_id, provider, hosted_revision_id
+         FROM hosting_replicas
+         WHERE version_id IN (${inSql})
+         ORDER BY version_id ASC, provider ASC
+         LIMIT ${favLimit}`,
+      );
+      recordReplicaRows(rows);
+      if (rows.length < favLimit) break;
+      const last = rows[rows.length - 1];
+      let lastProvider = last.provider;
+      while (true) {
+        const cont = await runner.query(
+          `SELECT version_id, provider, hosted_revision_id
+           FROM hosting_replicas
+           WHERE version_id = ${sqlLiteral(last.version_id)} AND provider > ${sqlLiteral(lastProvider)}
+           ORDER BY provider ASC
+           LIMIT ${favLimit}`,
+        );
+        recordReplicaRows(cont);
+        if (cont.length < favLimit) break;
+        lastProvider = cont[cont.length - 1].provider;
+      }
+      remainingIds = remainingIds.filter(id => id > last.version_id);
+    }
+  }
+
+  // A3g/h: Resolve approved card authors: works.member_id -> member_connections -> member_identities.
+  const approvedCards = taggedCards.filter(c => c.status === "approved");
+  const needConnCards = [];
+  for (const card of approvedCards) {
+    const work = workBySourceKey.get(`${card.provider}\0${card.sourceRoleId}`);
+    if (work?.memberId !== undefined && work?.memberId !== null) {
+      if (work.memberId) {
+        if (card.isR18g) publishedR18g.add(work.memberId);
+        if (card.isHardcore) publishedHardcore.add(work.memberId);
+      }
+    } else {
+      needConnCards.push(card);
+    }
+  }
+
+  const connByKey = new Map();
+  for (const [provider, extSet] of groupByProvider(needConnCards, c => c.provider, c => String(c.authorNumId))) {
+    for (const batch of chunk([...extSet], LINEAGE_CHUNK_SIZE)) {
+      const inSql = batch.map(sqlLiteral).join(",");
+      const rows = await runner.query(
+        `SELECT provider, external_id, owner_member_id
+         FROM member_connections
+         WHERE provider = ${sqlLiteral(provider)} AND external_id IN (${inSql})`,
+      );
+      for (const row of rows) {
+        connByKey.set(`${row.provider}\0${row.external_id}`, row.owner_member_id);
+      }
+    }
+  }
+
+  const needIdentCards = [];
+  for (const card of needConnCards) {
+    const key = `${card.provider}\0${String(card.authorNumId)}`;
+    const ownerId = connByKey.get(key);
+    if (ownerId !== undefined && ownerId !== null) {
+      if (ownerId) {
+        if (card.isR18g) publishedR18g.add(ownerId);
+        if (card.isHardcore) publishedHardcore.add(ownerId);
+      }
+    } else {
+      needIdentCards.push(card);
+    }
+  }
+
+  const identByKey = new Map();
+  for (const [provider, extSet] of groupByProvider(needIdentCards, c => c.provider, c => String(c.authorNumId))) {
+    for (const batch of chunk([...extSet], LINEAGE_CHUNK_SIZE)) {
+      const inSql = batch.map(sqlLiteral).join(",");
+      const rows = await runner.query(
+        `SELECT provider, external_id, member_id
+         FROM member_identities
+         WHERE provider = ${sqlLiteral(provider)} AND external_id IN (${inSql})`,
+      );
+      for (const row of rows) {
+        identByKey.set(`${row.provider}\0${row.external_id}`, row.member_id);
+      }
+    }
+  }
+
+  for (const card of needIdentCards) {
+    const key = `${card.provider}\0${String(card.authorNumId)}`;
+    const memberId = identByKey.get(key);
+    if (memberId) {
+      if (card.isR18g) publishedR18g.add(memberId);
+      if (card.isHardcore) publishedHardcore.add(memberId);
+    }
+  }
+
+  onProgress?.(`phase=lineage roles=${taggedRoleMap.size} maxQueryRowsRead=${runner.stats().maxQueryRowsRead}`);
+
+  // A4: Rule 3 — favorites on tagged cards via member_favorites_card(card_id), hard-capped at favLimit per query.
+  const recordFavRows = (rows) => {
+    for (const row of rows) {
       const meta = cardMeta.get(Number(row.card_id));
       if (!meta || !row.member_id) continue;
-      if (meta.isR18g) rules.r18g.favorited.add(row.member_id);
-      if (meta.isHardcore) rules.hardcore.favorited.add(row.member_id);
+      if (meta.isR18g) favoritedR18g.add(row.member_id);
+      if (meta.isHardcore) favoritedHardcore.add(row.member_id);
     }
-  }
+  };
 
-  // Q3a: Rule 2 — conversations via source_role_id, approved_hosted_role_id, hosting_replicas, hosting_versions (4-term UNION).
-  if (taggedCards.length > 0) {
-    const convDirectAndHosted = q(`
-      WITH tagged_cards AS MATERIALIZED (
-        SELECT provider, source_role_id, approved_hosted_role_id,
-          ${tagMatchExpr("tags", LOCKABLE_TAG_ALIASES.r18g)} AS is_r18g,
-          ${tagMatchExpr("tags", LOCKABLE_TAG_ALIASES.hardcore)} AS is_hardcore
-        FROM cards
-        WHERE ${tagMatchExpr("tags", ALL_ALIASES)}
-      ),
-      tagged_works AS MATERIALIZED (
-        SELECT w.id AS work_id, tc.is_r18g, tc.is_hardcore
-        FROM tagged_cards tc
-        JOIN works w ON w.source_provider = tc.provider AND w.source_role_id = tc.source_role_id
-        UNION
-        SELECT cp.work_id, tc.is_r18g, tc.is_hardcore
-        FROM tagged_cards tc
-        JOIN work_copies cp ON cp.provider = tc.provider AND cp.role_id = tc.source_role_id
-      ),
-      tagged_roles AS (
-        SELECT provider, source_role_id AS role_id, is_r18g, is_hardcore FROM tagged_cards
-        UNION ALL
-        SELECT provider, approved_hosted_role_id, is_r18g, is_hardcore FROM tagged_cards WHERE approved_hosted_role_id IS NOT NULL
-        UNION ALL
-        SELECT hr.provider, hr.hosted_revision_id, tw.is_r18g, tw.is_hardcore
-        FROM tagged_works tw
-        JOIN hosting_versions hv ON hv.work_id = tw.work_id
-        JOIN hosting_replicas hr ON hr.version_id = hv.version_id
-        UNION ALL
-        SELECT hv.provider, hv.hosted_revision_id, tw.is_r18g, tw.is_hardcore
-        FROM tagged_works tw
-        JOIN hosting_versions hv ON hv.work_id = tw.work_id
-        WHERE hv.hosted_revision_id IS NOT NULL
-      ),
-      distinct_roles AS (
-        SELECT provider, role_id, MAX(is_r18g) AS is_r18g, MAX(is_hardcore) AS is_hardcore
-        FROM tagged_roles
-        GROUP BY provider, role_id
-      )
-      SELECT mc.member_id, MAX(dr.is_r18g) AS is_r18g, MAX(dr.is_hardcore) AS is_hardcore
-      FROM member_conversations mc
-      JOIN distinct_roles dr ON dr.provider = mc.provider AND dr.role_id = mc.role_id
-      GROUP BY mc.member_id
-    `);
-    for (const row of convDirectAndHosted) {
-      if (!row.member_id) continue;
-      if (Number(row.is_r18g) === 1) rules.r18g.chatted.add(row.member_id);
-      if (Number(row.is_hardcore) === 1) rules.hardcore.chatted.add(row.member_id);
-    }
-
-    // Q3b: Rule 2 — conversations via work_copies and original works of copy-indexed cards.
-    const copyRoleRows = q(`
-      WITH tagged_cards AS MATERIALIZED (
-        SELECT provider, source_role_id,
-          ${tagMatchExpr("tags", LOCKABLE_TAG_ALIASES.r18g)} AS is_r18g,
-          ${tagMatchExpr("tags", LOCKABLE_TAG_ALIASES.hardcore)} AS is_hardcore
-        FROM cards
-        WHERE ${tagMatchExpr("tags", ALL_ALIASES)}
-      ),
-      tagged_works AS MATERIALIZED (
-        SELECT w.id AS work_id, tc.is_r18g, tc.is_hardcore
-        FROM tagged_cards tc
-        JOIN works w ON w.source_provider = tc.provider AND w.source_role_id = tc.source_role_id
-        UNION
-        SELECT cp.work_id, tc.is_r18g, tc.is_hardcore
-        FROM tagged_cards tc
-        JOIN work_copies cp ON cp.provider = tc.provider AND cp.role_id = tc.source_role_id
-      ),
-      extra_roles AS (
-        SELECT cp.provider, cp.role_id, tw.is_r18g, tw.is_hardcore
-        FROM tagged_works tw
-        JOIN work_copies cp ON cp.work_id = tw.work_id
-        WHERE cp.role_id IS NOT NULL
-        UNION ALL
-        SELECT w.source_provider, w.source_role_id, tw.is_r18g, tw.is_hardcore
-        FROM tagged_works tw
-        JOIN works w ON w.id = tw.work_id
-      )
-      SELECT provider, role_id, MAX(is_r18g) AS is_r18g, MAX(is_hardcore) AS is_hardcore
-      FROM extra_roles
-      WHERE NOT EXISTS (
-        SELECT 1 FROM tagged_cards tc WHERE tc.provider = extra_roles.provider AND tc.source_role_id = extra_roles.role_id
-      )
-      GROUP BY provider, role_id
-    `);
-    if (copyRoleRows.length > 0) {
-      const convCopies = q(`
-        WITH tagged_cards AS MATERIALIZED (
-          SELECT provider, source_role_id,
-            ${tagMatchExpr("tags", LOCKABLE_TAG_ALIASES.r18g)} AS is_r18g,
-            ${tagMatchExpr("tags", LOCKABLE_TAG_ALIASES.hardcore)} AS is_hardcore
-          FROM cards
-          WHERE ${tagMatchExpr("tags", ALL_ALIASES)}
-        ),
-        tagged_works AS MATERIALIZED (
-          SELECT w.id AS work_id, tc.is_r18g, tc.is_hardcore
-          FROM tagged_cards tc
-          JOIN works w ON w.source_provider = tc.provider AND w.source_role_id = tc.source_role_id
-          UNION
-          SELECT cp.work_id, tc.is_r18g, tc.is_hardcore
-          FROM tagged_cards tc
-          JOIN work_copies cp ON cp.provider = tc.provider AND cp.role_id = tc.source_role_id
-        ),
-        extra_roles AS (
-          SELECT cp.provider, cp.role_id, tw.is_r18g, tw.is_hardcore
-          FROM tagged_works tw
-          JOIN work_copies cp ON cp.work_id = tw.work_id
-          WHERE cp.role_id IS NOT NULL
-          UNION ALL
-          SELECT w.source_provider, w.source_role_id, tw.is_r18g, tw.is_hardcore
-          FROM tagged_works tw
-          JOIN works w ON w.id = tw.work_id
-        ),
-        copy_roles AS (
-          SELECT provider, role_id, MAX(is_r18g) AS is_r18g, MAX(is_hardcore) AS is_hardcore
-          FROM extra_roles
-          GROUP BY provider, role_id
-        )
-        SELECT mc.member_id, MAX(cr.is_r18g) AS is_r18g, MAX(cr.is_hardcore) AS is_hardcore
-        FROM member_conversations mc
-        JOIN copy_roles cr ON cr.provider = mc.provider AND cr.role_id = mc.role_id
-        GROUP BY mc.member_id
-      `);
-      for (const row of convCopies) {
-        if (!row.member_id) continue;
-        if (Number(row.is_r18g) === 1) rules.r18g.chatted.add(row.member_id);
-        if (Number(row.is_hardcore) === 1) rules.hardcore.chatted.add(row.member_id);
+  const sortedCardIds = [...cardMeta.keys()].sort((a, b) => a - b);
+  for (const idChunk of chunk(sortedCardIds, FAV_CARD_CHUNK_SIZE)) {
+    let remainingIds = idChunk;
+    while (remainingIds.length > 0) {
+      const rows = await runner.query(
+        `SELECT rowid, member_id, card_id
+         FROM member_favorites
+         WHERE card_id IN (${remainingIds.join(",")})
+         ORDER BY card_id ASC, rowid ASC
+         LIMIT ${favLimit}`,
+      );
+      recordFavRows(rows);
+      if (rows.length < favLimit) break;
+      const last = rows[rows.length - 1];
+      const lastCardId = Number(last.card_id);
+      let lastRowId = Number(last.rowid);
+      if (!Number.isSafeInteger(lastCardId) || !Number.isSafeInteger(lastRowId)) {
+        throw new Error("Invalid favorite cursor encountered.");
       }
+      while (true) {
+        const cont = await runner.query(
+          `SELECT rowid, member_id, card_id
+           FROM member_favorites
+           WHERE card_id = ${lastCardId} AND rowid > ${lastRowId}
+           ORDER BY rowid ASC
+           LIMIT ${favLimit}`,
+        );
+        recordFavRows(cont);
+        if (cont.length < favLimit) break;
+        lastRowId = Number(cont[cont.length - 1].rowid);
+      }
+      remainingIds = remainingIds.filter(id => id > lastCardId);
     }
   }
 
-  // Merge candidate member IDs and verify existence + read current unlocked_tags in chunks.
-  const candidateIds = new Set([
-    ...rules.r18g.chatted,
-    ...rules.r18g.favorited,
-    ...rules.r18g.published,
-    ...rules.hardcore.chatted,
-    ...rules.hardcore.favorited,
-    ...rules.hardcore.published,
-  ]);
+  onProgress?.(`phase=favorites r18g=${favoritedR18g.size} hardcore=${favoritedHardcore.size} maxQueryRowsRead=${runner.stats().maxQueryRowsRead}`);
 
-  const existingMembers = new Map();
-  const sortedCandidates = [...candidateIds].sort();
-  for (const idBatch of chunk(sortedCandidates, 200)) {
-    for (const id of idBatch) assertMemberId(id);
-    const inSql = idBatch.map(sqlLiteral).join(",");
-    const colSql = hasUnlockedTagsColumn ? "unlocked_tags" : "'{}' AS unlocked_tags";
-    const rows = q(`SELECT id, ${colSql} FROM members WHERE id IN (${inSql})`);
-    for (const row of rows) {
-      existingMembers.set(row.id, typeof row.unlocked_tags === "string" ? row.unlocked_tags : "{}");
-    }
-  }
+  return {
+    taggedCardsCount: taggedCards.length,
+    taggedR18g,
+    taggedHardcore,
+    approvedR18g,
+    approvedHardcore,
+    taggedRoleMap,
+    publishedR18g,
+    publishedHardcore,
+    favoritedR18g,
+    favoritedHardcore,
+  };
+}
 
-  // Filter rule sets to existing members only (ignores orphaned references).
-  const keepExisting = (set) => new Set([...set].filter(id => existingMembers.has(id)));
-  const r18gChatted = keepExisting(rules.r18g.chatted);
-  const r18gFavorited = keepExisting(rules.r18g.favorited);
-  const r18gPublished = keepExisting(rules.r18g.published);
-  const r18gUnion = new Set([...r18gChatted, ...r18gFavorited, ...r18gPublished]);
+// Phase B: Stream members by PK keyset (id > lastMemberId LIMIT memberBatchSize),
+// and scan member_conversations strictly within [firstId, lastId] via covering index + hard LIMIT.
+async function scanMembersAndRules(runner, {
+  hasUnlockedTagsColumn,
+  metadata,
+  memberBatchSize,
+  readLimit,
+  onMemberBatch,
+  onProgress,
+}) {
+  let totalMembers = 0;
+  let memberBatches = 0;
+  let lastMemberId = null;
 
-  const hcChatted = keepExisting(rules.hardcore.chatted);
-  const hcFavorited = keepExisting(rules.hardcore.favorited);
-  const hcPublished = keepExisting(rules.hardcore.published);
-  const hcUnion = new Set([...hcChatted, ...hcFavorited, ...hcPublished]);
+  let r18gChattedCount = 0;
+  let r18gFavoritedCount = 0;
+  let r18gPublishedCount = 0;
+  let r18gUnionCount = 0;
 
-  const allEligible = [...new Set([...r18gUnion, ...hcUnion])].sort();
+  let hcChattedCount = 0;
+  let hcFavoritedCount = 0;
+  let hcPublishedCount = 0;
+  let hcUnionCount = 0;
+
   let r18gOnly = 0;
   let hardcoreOnly = 0;
   let both = 0;
@@ -390,73 +769,240 @@ export function computePlan(adapter) {
   let pendingUpdates = 0;
 
   const entries = [];
-  for (const memberId of allEligible) {
-    const needR18g = r18gUnion.has(memberId);
-    const needHc = hcUnion.has(memberId);
-    if (needR18g && needHc) both++;
-    else if (needR18g) r18gOnly++;
-    else hardcoreOnly++;
+  const colSql = hasUnlockedTagsColumn ? "unlocked_tags" : "'{}' AS unlocked_tags";
 
-    const expectedKeys = [];
-    if (needR18g) expectedKeys.push("r18g");
-    if (needHc) expectedKeys.push("hardcore");
+  while (true) {
+    const whereClause = lastMemberId === null
+      ? "WHERE id IS NOT NULL"
+      : `WHERE id > ${sqlLiteral(lastMemberId)}`;
+    const memberRows = await runner.query(
+      `SELECT id, ${colSql}
+       FROM members
+       ${whereClause}
+       ORDER BY id ASC
+       LIMIT ${memberBatchSize}`,
+    );
+    if (memberRows.length === 0) break;
+    memberBatches++;
+    totalMembers += memberRows.length;
 
-    const beforeRaw = existingMembers.get(memberId) ?? "{}";
-    const beforeObj = parseUnlockedJson(beforeRaw);
-    const missingKeys = expectedKeys.filter(k => beforeObj[k] !== true);
-    const needsWrite = missingKeys.length > 0;
-    if (needsWrite) pendingUpdates++;
-    else alreadySatisfied++;
+    const batchMembers = new Map();
+    for (const row of memberRows) {
+      if (typeof row.id !== "string") throw new Error("Non-string member id encountered.");
+      batchMembers.set(row.id, typeof row.unlocked_tags === "string" ? row.unlocked_tags : "{}");
+    }
+    const firstId = memberRows[0].id;
+    const lastId = memberRows[memberRows.length - 1].id;
+    lastMemberId = lastId;
 
-    entries.push({
-      memberId,
-      before: beforeRaw,
-      expectedKeys,
-      missingKeys,
-      patch: buildPatch(missingKeys, true),
-      needsWrite,
-    });
+    const batchR18gChat = new Set();
+    const batchHcChat = new Set();
+
+    if (metadata.taggedRoleMap.size > 0) {
+      let convCursor = null;
+      while (true) {
+        const sql = convCursor === null
+          ? `SELECT member_id, provider, role_id
+             FROM member_conversations
+             WHERE member_id >= ${sqlLiteral(firstId)} AND member_id <= ${sqlLiteral(lastId)}
+             ORDER BY member_id ASC, provider ASC, role_id ASC
+             LIMIT ${readLimit}`
+          : `SELECT member_id, provider, role_id
+             FROM member_conversations
+             WHERE member_id <= ${sqlLiteral(lastId)}
+               AND (member_id, provider, role_id) > (${sqlLiteral(convCursor.member_id)}, ${sqlLiteral(convCursor.provider)}, ${sqlLiteral(convCursor.role_id)})
+             ORDER BY member_id ASC, provider ASC, role_id ASC
+             LIMIT ${readLimit}`;
+        const convRows = await runner.query(sql);
+        for (const row of convRows) {
+          if (!batchMembers.has(row.member_id)) continue;
+          const flags = metadata.taggedRoleMap.get(`${row.provider}\0${row.role_id}`);
+          if (!flags) continue;
+          if (flags.isR18g) batchR18gChat.add(row.member_id);
+          if (flags.isHardcore) batchHcChat.add(row.member_id);
+        }
+        if (convRows.length < readLimit) break;
+        convCursor = convRows[convRows.length - 1];
+      }
+    }
+
+    const batchPending = [];
+    for (const [memberId, beforeRaw] of batchMembers) {
+      const rChat = batchR18gChat.has(memberId);
+      const rFav = metadata.favoritedR18g.has(memberId);
+      const rPub = metadata.publishedR18g.has(memberId);
+      const needR18g = rChat || rFav || rPub;
+
+      const hChat = batchHcChat.has(memberId);
+      const hFav = metadata.favoritedHardcore.has(memberId);
+      const hPub = metadata.publishedHardcore.has(memberId);
+      const needHc = hChat || hFav || hPub;
+
+      if (rChat) r18gChattedCount++;
+      if (rFav) r18gFavoritedCount++;
+      if (rPub) r18gPublishedCount++;
+      if (needR18g) r18gUnionCount++;
+
+      if (hChat) hcChattedCount++;
+      if (hFav) hcFavoritedCount++;
+      if (hPub) hcPublishedCount++;
+      if (needHc) hcUnionCount++;
+
+      if (!needR18g && !needHc) continue;
+      if (needR18g && needHc) both++;
+      else if (needR18g) r18gOnly++;
+      else hardcoreOnly++;
+
+      const expectedKeys = [];
+      if (needR18g) expectedKeys.push("r18g");
+      if (needHc) expectedKeys.push("hardcore");
+
+      const beforeObj = parseUnlockedJson(beforeRaw);
+      const missingKeys = expectedKeys.filter(k => beforeObj[k] !== true);
+      const needsWrite = missingKeys.length > 0;
+      if (needsWrite) pendingUpdates++;
+      else alreadySatisfied++;
+
+      const entry = {
+        memberId,
+        before: beforeRaw,
+        expectedKeys,
+        missingKeys,
+        patch: buildPatch(missingKeys, true),
+        needsWrite,
+      };
+      if (!onMemberBatch) entries.push(entry);
+      if (needsWrite) batchPending.push(entry);
+    }
+
+    if (onMemberBatch) {
+      await onMemberBatch(batchPending, lastId);
+    }
+
+    if (memberBatches % 10 === 0 || memberRows.length < memberBatchSize) {
+      const s = runner.stats();
+      onProgress?.(`phase=members batches=${memberBatches} scanned=${totalMembers} eligible=${r18gOnly + hardcoreOnly + both} pending=${pendingUpdates} maxQueryRowsRead=${s.maxQueryRowsRead}`);
+    }
+
+    if (memberRows.length < memberBatchSize) break;
   }
 
+  const stats = runner.stats();
   return {
     entries,
     summary: {
       hasUnlockedTagsColumn,
       totalMembers,
+      memberBatches,
       taggedCards: {
-        r18g: taggedR18g,
-        hardcore: taggedHardcore,
-        union: taggedCards.length,
-        approvedR18g,
-        approvedHardcore,
+        r18g: metadata.taggedR18g,
+        hardcore: metadata.taggedHardcore,
+        union: metadata.taggedCardsCount,
+        approvedR18g: metadata.approvedR18g,
+        approvedHardcore: metadata.approvedHardcore,
       },
       rules: {
         r18g: {
-          chatted: r18gChatted.size,
-          favorited: r18gFavorited.size,
-          published: r18gPublished.size,
-          union: r18gUnion.size,
+          chatted: r18gChattedCount,
+          favorited: r18gFavoritedCount,
+          published: r18gPublishedCount,
+          union: r18gUnionCount,
         },
         hardcore: {
-          chatted: hcChatted.size,
-          favorited: hcFavorited.size,
-          published: hcPublished.size,
-          union: hcUnion.size,
+          chatted: hcChattedCount,
+          favorited: hcFavoritedCount,
+          published: hcPublishedCount,
+          union: hcUnionCount,
         },
       },
       combined: {
         r18gOnly,
         hardcoreOnly,
         both,
-        totalEligible: allEligible.length,
+        totalEligible: r18gOnly + hardcoreOnly + both,
       },
       writes: {
         alreadySatisfied,
         pendingUpdates,
       },
-      rowsRead,
+      queryCount: stats.queryCount,
+      rowsRead: stats.rowsRead,
+      maxQueryRowsRead: stats.maxQueryRowsRead,
     },
   };
+}
+
+export async function computePlan(adapter, {
+  cardBatchSize = DEFAULT_CARD_BATCH_SIZE,
+  memberBatchSize = DEFAULT_MEMBER_BATCH_SIZE,
+  readLimit = DEFAULT_READ_LIMIT,
+  favLimit,
+  pauseMs = 0,
+  onProgress,
+} = {}) {
+  assertIntRange(cardBatchSize, 1, 500, "--card-batch-size");
+  assertIntRange(memberBatchSize, 1, 500, "--member-batch-size");
+  assertIntRange(readLimit, 1, 2000, "--read-limit");
+  const resolvedFavLimit = favLimit ?? Math.min(readLimit, DEFAULT_FAV_LIMIT_CAP);
+  assertIntRange(resolvedFavLimit, 1, 2000, "--fav-limit");
+  assertPauseMs(pauseMs);
+
+  const runner = createRunner(adapter, { pauseMs });
+  const hasUnlockedTagsColumn = await checkHasUnlockedTagsColumn(runner);
+  const metadata = await loadTaggedMetadata(runner, { cardBatchSize, favLimit: resolvedFavLimit, onProgress });
+  return scanMembersAndRules(runner, {
+    hasUnlockedTagsColumn,
+    metadata,
+    memberBatchSize,
+    readLimit,
+    onProgress,
+  });
+}
+
+function writeAtomicPrivateJson(targetPath, data) {
+  const tmpPath = `${targetPath}.tmp.${process.pid}`;
+  writeFileSync(tmpPath, JSON.stringify(data, null, 2) + "\n", { flag: "w", mode: 0o600 });
+  renameSync(tmpPath, targetPath);
+}
+
+export function writePlanFile(planPath, { mode, scope, entries }) {
+  assertNonEmptyPath(planPath, "--plan");
+  if (!planPath) throw new Error("--plan requires a non-empty file path.");
+  const payload = {
+    version: 1,
+    mode,
+    scope,
+    createdAt: new Date().toISOString(),
+    totalEligible: entries.length,
+    entries: entries.map(entry => {
+      assertMemberId(entry.memberId);
+      return { memberId: entry.memberId, expectedKeys: [...entry.expectedKeys] };
+    }),
+  };
+  writeFileSync(planPath, JSON.stringify(payload, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+}
+
+function loadAndValidatePlan(planPath, { mode, scope }) {
+  const plan = JSON.parse(readFileSync(planPath, "utf8"));
+  if (plan.version !== 1 || plan.mode !== mode || plan.scope !== scope || !Array.isArray(plan.entries)) {
+    throw new Error("Plan file does not match the selected D1 environment.");
+  }
+  const seen = new Set();
+  for (const entry of plan.entries) {
+    assertMemberId(entry?.memberId);
+    if (seen.has(entry.memberId)) {
+      throw new Error("Duplicate memberId found in plan file.");
+    }
+    seen.add(entry.memberId);
+    if (
+      !Array.isArray(entry.expectedKeys) ||
+      entry.expectedKeys.length === 0 ||
+      !entry.expectedKeys.every(k => k === "r18g" || k === "hardcore")
+    ) {
+      throw new Error("Invalid expectedKeys in plan file.");
+    }
+  }
+  return plan;
 }
 
 function buildPatchUpdateSql(batch) {
@@ -473,9 +1019,9 @@ function buildPatchUpdateSql(batch) {
     WHERE id IN (SELECT id FROM batch);`;
 }
 
-function verifyBatchUnlocked(adapter, batch) {
+async function verifyBatchUnlocked(runner, batch) {
   const ids = batch.map(e => sqlLiteral(e.memberId)).join(",");
-  const { results } = adapter.query(`SELECT id, unlocked_tags FROM members WHERE id IN (${ids})`);
+  const results = await runner.query(`SELECT id, unlocked_tags FROM members WHERE id IN (${ids})`);
   const byId = new Map(results.map(r => [r.id, parseUnlockedJson(r.unlocked_tags)]));
   for (const entry of batch) {
     const actual = byId.get(entry.memberId);
@@ -486,127 +1032,280 @@ function verifyBatchUnlocked(adapter, batch) {
   return true;
 }
 
-const sleep = (ms) => ms > 0 ? new Promise(r => setTimeout(r, ms)) : Promise.resolve();
-
 function persistSnapshot(snapshotPath, snapshot, firstWrite) {
-  writeFileSync(snapshotPath, JSON.stringify(snapshot, null, 2) + "\n", {
-    flag: firstWrite ? "wx" : "w",
-    mode: 0o600,
-  });
+  if (firstWrite) {
+    writeFileSync(snapshotPath, JSON.stringify(snapshot, null, 2) + "\n", { flag: "wx", mode: 0o600 });
+    return;
+  }
+  writeAtomicPrivateJson(snapshotPath, snapshot);
 }
 
-export async function applyBackfill(adapter, { mode, scope, snapshotPath, batchSize = 50, pauseMs = 0 }) {
-  if (!snapshotPath) throw new Error("Supply --snapshot <private-path> before applying.");
-  assertBatchSize(batchSize);
-  assertPauseMs(pauseMs);
-  const plan = computePlan(adapter);
-  if (!plan.summary.hasUnlockedTagsColumn) {
-    throw new Error("members.unlocked_tags column does not exist. Apply migration 0228 first.");
-  }
-  const pending = plan.entries.filter(e => e.needsWrite);
-  const snapshot = {
-    version: 2,
-    mode,
-    scope,
-    createdAt: new Date().toISOString(),
-    plannedCount: pending.length,
-    appliedEntries: [],
+function toSnapshotRecord(entry) {
+  return {
+    memberId: entry.memberId,
+    before: entry.before,
+    appliedKeys: entry.missingKeys,
   };
-  // Reserve snapshot path atomically (0600, fail if file already exists) before any D1 write.
-  persistSnapshot(snapshotPath, snapshot, true);
+}
 
-  let updated = 0;
-  const skipped = [];
-  const batches = chunk(pending, batchSize);
-  for (let i = 0; i < batches.length; i++) {
-    const batch = batches[i];
+async function applyPendingWriteBatches(runner, pendingEntries, { batchSize, snapshot, snapshotPath, skipped, state }) {
+  for (const batch of chunk(pendingEntries, batchSize)) {
+    state.writeBatches++;
+    // Write-ahead: record the batch in snapshot.inFlightEntries BEFORE sending UPDATE to D1 so a crash,
+    // lost Wrangler response, or readback failure still leaves a rollbackable record.
+    snapshot.inFlightEntries = batch.map(toSnapshotRecord);
+    persistSnapshot(snapshotPath, snapshot, false);
+
     let batchWriteOk = false;
     let batchWriteErr = null;
     try {
-      adapter.exec(buildPatchUpdateSql(batch));
+      await runner.exec(buildPatchUpdateSql(batch));
       batchWriteOk = true;
     } catch (err) {
       batchWriteErr = err;
     }
 
     if (batchWriteOk) {
-      // Verification runs outside write-fallback catch so a readback error always aborts.
-      if (!verifyBatchUnlocked(adapter, batch)) {
-        throw new ReadbackMismatchError(`Batch ${i + 1}/${batches.length} failed immediate readback verification.`);
+      // Verification runs outside write-fallback catch so a readback error always aborts
+      // (leaving inFlightEntries intact for safe restore!).
+      if (!(await verifyBatchUnlocked(runner, batch))) {
+        throw new ReadbackMismatchError(`Write batch ${state.writeBatches} failed immediate readback verification.`);
       }
       for (const entry of batch) {
-        snapshot.appliedEntries.push({
-          memberId: entry.memberId,
-          before: entry.before,
-          appliedKeys: entry.missingKeys,
-        });
+        snapshot.appliedEntries.push(toSnapshotRecord(entry));
       }
+      snapshot.inFlightEntries = [];
+      snapshot.lastMemberId = batch[batch.length - 1].memberId;
       persistSnapshot(snapshotPath, snapshot, false);
-      updated += batch.length;
+      state.updated += batch.length;
     } else if (batch.length === 1) {
       // Single-row fallback per SOP §5: skip individual stuck row.
-      skipped.push({ memberId: batch[0].memberId, error: String(batchWriteErr instanceof Error ? batchWriteErr.message : batchWriteErr).slice(0, 200) });
+      snapshot.inFlightEntries = [];
+      persistSnapshot(snapshotPath, snapshot, false);
+      skipped.push({
+        memberId: batch[0].memberId,
+        error: String(batchWriteErr instanceof Error ? batchWriteErr.message : batchWriteErr).slice(0, 200),
+      });
     } else {
+      snapshot.inFlightEntries = [];
+      persistSnapshot(snapshotPath, snapshot, false);
       for (const entry of batch) {
+        snapshot.inFlightEntries = [toSnapshotRecord(entry)];
+        persistSnapshot(snapshotPath, snapshot, false);
         let rowWriteOk = false;
         let rowWriteErr = null;
         try {
-          adapter.exec(buildPatchUpdateSql([entry]));
+          await runner.exec(buildPatchUpdateSql([entry]));
           rowWriteOk = true;
         } catch (err) {
           rowWriteErr = err;
         }
         if (rowWriteOk) {
-          if (!verifyBatchUnlocked(adapter, [entry])) {
+          if (!(await verifyBatchUnlocked(runner, [entry]))) {
             throw new ReadbackMismatchError("Single-row immediate readback verification failed.");
           }
-          snapshot.appliedEntries.push({
-            memberId: entry.memberId,
-            before: entry.before,
-            appliedKeys: entry.missingKeys,
-          });
+          snapshot.appliedEntries.push(toSnapshotRecord(entry));
+          snapshot.inFlightEntries = [];
+          snapshot.lastMemberId = entry.memberId;
           persistSnapshot(snapshotPath, snapshot, false);
-          updated++;
+          state.updated++;
         } else {
-          skipped.push({ memberId: entry.memberId, error: String(rowWriteErr instanceof Error ? rowWriteErr.message : rowWriteErr).slice(0, 200) });
+          snapshot.inFlightEntries = [];
+          persistSnapshot(snapshotPath, snapshot, false);
+          skipped.push({
+            memberId: entry.memberId,
+            error: String(rowWriteErr instanceof Error ? rowWriteErr.message : rowWriteErr).slice(0, 200),
+          });
         }
       }
     }
-    if (i + 1 < batches.length) await sleep(pauseMs);
   }
+}
+
+export async function applyBackfill(adapter, {
+  mode,
+  scope,
+  snapshotPath,
+  planPath,
+  cardBatchSize = DEFAULT_CARD_BATCH_SIZE,
+  memberBatchSize = DEFAULT_MEMBER_BATCH_SIZE,
+  readLimit = DEFAULT_READ_LIMIT,
+  favLimit,
+  batchSize = DEFAULT_WRITE_BATCH_SIZE,
+  pauseMs = 0,
+  onProgress,
+}) {
+  assertNonEmptyPath(snapshotPath, "--snapshot");
+  assertNonEmptyPath(planPath, "--plan");
+  if (!snapshotPath) throw new Error("Supply --snapshot <private-path> before applying.");
+  assertIntRange(batchSize, 1, 100, "--batch-size");
+  assertIntRange(cardBatchSize, 1, 500, "--card-batch-size");
+  assertIntRange(memberBatchSize, 1, 500, "--member-batch-size");
+  assertIntRange(readLimit, 1, 2000, "--read-limit");
+  const resolvedFavLimit = favLimit ?? Math.min(readLimit, DEFAULT_FAV_LIMIT_CAP);
+  assertIntRange(resolvedFavLimit, 1, 2000, "--fav-limit");
+  assertPauseMs(pauseMs);
+
+  const plan = planPath !== undefined ? loadAndValidatePlan(planPath, { mode, scope }) : null;
+  const runner = createRunner(adapter, { pauseMs });
+  const hasUnlockedTagsColumn = await checkHasUnlockedTagsColumn(runner);
+  if (!hasUnlockedTagsColumn) {
+    throw new Error("members.unlocked_tags column does not exist. Apply migration 0228 first.");
+  }
+
+  const snapshot = {
+    version: 2,
+    mode,
+    scope,
+    createdAt: new Date().toISOString(),
+    plannedCount: 0,
+    lastMemberId: null,
+    inFlightEntries: [],
+    appliedEntries: [],
+  };
+  // Reserve snapshot path atomically (0600, fail if file already exists) before any D1 write.
+  persistSnapshot(snapshotPath, snapshot, true);
+
+  const skipped = [];
+  const state = { updated: 0, writeBatches: 0 };
+
+  if (plan) {
+    let alreadySatisfied = 0;
+    let missingMembers = 0;
+    let plannedUpdates = 0;
+    const chunks = chunk(plan.entries, batchSize);
+    for (let i = 0; i < chunks.length; i++) {
+      const planBatch = chunks[i];
+      const inSql = planBatch.map(e => sqlLiteral(e.memberId)).join(",");
+      const liveRows = await runner.query(`SELECT id, unlocked_tags FROM members WHERE id IN (${inSql})`);
+      const liveById = new Map(liveRows.map(r => [r.id, typeof r.unlocked_tags === "string" ? r.unlocked_tags : "{}"]));
+
+      const pending = [];
+      for (const item of planBatch) {
+        if (!liveById.has(item.memberId)) {
+          missingMembers++;
+          continue;
+        }
+        const beforeRaw = liveById.get(item.memberId);
+        const beforeObj = parseUnlockedJson(beforeRaw);
+        const missingKeys = item.expectedKeys.filter(k => beforeObj[k] !== true);
+        if (missingKeys.length === 0) {
+          alreadySatisfied++;
+          continue;
+        }
+        plannedUpdates++;
+        pending.push({
+          memberId: item.memberId,
+          before: beforeRaw,
+          expectedKeys: item.expectedKeys,
+          missingKeys,
+          patch: buildPatch(missingKeys, true),
+          needsWrite: true,
+        });
+      }
+
+      snapshot.plannedCount = plannedUpdates;
+      if (pending.length > 0) {
+        await applyPendingWriteBatches(runner, pending, { batchSize, snapshot, snapshotPath, skipped, state });
+      }
+      snapshot.lastMemberId = planBatch[planBatch.length - 1].memberId;
+      if ((i + 1) % 10 === 0 || i + 1 === chunks.length) {
+        const s = runner.stats();
+        onProgress?.(`phase=apply-plan batch=${i + 1}/${chunks.length} updated=${state.updated} skipped=${skipped.length} maxQueryRowsRead=${s.maxQueryRowsRead}`);
+      }
+    }
+    persistSnapshot(snapshotPath, snapshot, false);
+    if (skipped.length > 0) {
+      writeAtomicPrivateJson(`${snapshotPath}.skipped.json`, { version: 1, skipped });
+    }
+    const s = runner.stats();
+    return {
+      mode,
+      source: "plan",
+      totalEligible: plan.entries.length,
+      alreadySatisfied,
+      missingMembers,
+      plannedUpdates,
+      updated: state.updated,
+      skipped: skipped.length,
+      batches: state.writeBatches,
+      queryCount: s.queryCount,
+      rowsRead: s.rowsRead,
+      maxQueryRowsRead: s.maxQueryRowsRead,
+      rowsWritten: s.rowsWritten,
+    };
+  }
+
+  // Streaming member-ID-range mode (no --plan): reads & writes per member batch with strict per-query row caps.
+  const metadata = await loadTaggedMetadata(runner, { cardBatchSize, favLimit: resolvedFavLimit, onProgress });
+  const scan = await scanMembersAndRules(runner, {
+    hasUnlockedTagsColumn,
+    metadata,
+    memberBatchSize,
+    readLimit,
+    onProgress,
+    onMemberBatch: async (batchPending, lastId) => {
+      snapshot.plannedCount += batchPending.length;
+      if (batchPending.length > 0) {
+        await applyPendingWriteBatches(runner, batchPending, { batchSize, snapshot, snapshotPath, skipped, state });
+      }
+      snapshot.lastMemberId = lastId;
+    },
+  });
+  persistSnapshot(snapshotPath, snapshot, false);
 
   if (skipped.length > 0) {
-    writeFileSync(`${snapshotPath}.skipped.json`, JSON.stringify({ version: 1, skipped }, null, 2) + "\n", { mode: 0o600 });
+    writeAtomicPrivateJson(`${snapshotPath}.skipped.json`, { version: 1, skipped });
   }
 
+  const s = runner.stats();
   return {
     mode,
-    totalEligible: plan.summary.combined.totalEligible,
-    alreadySatisfied: plan.summary.writes.alreadySatisfied,
-    plannedUpdates: pending.length,
-    updated,
+    source: "live-stream",
+    totalEligible: scan.summary.combined.totalEligible,
+    alreadySatisfied: scan.summary.writes.alreadySatisfied,
+    plannedUpdates: scan.summary.writes.pendingUpdates,
+    updated: state.updated,
     skipped: skipped.length,
-    batches: batches.length,
+    batches: state.writeBatches,
+    memberBatches: scan.summary.memberBatches,
+    queryCount: s.queryCount,
+    rowsRead: s.rowsRead,
+    maxQueryRowsRead: s.maxQueryRowsRead,
+    rowsWritten: s.rowsWritten,
   };
 }
 
-export function readbackBackfill(adapter, { mode, scope, snapshotPath } = {}) {
-  if (snapshotPath) {
+export async function readbackBackfill(adapter, {
+  mode,
+  scope,
+  snapshotPath,
+  cardBatchSize = DEFAULT_CARD_BATCH_SIZE,
+  memberBatchSize = DEFAULT_MEMBER_BATCH_SIZE,
+  readLimit = DEFAULT_READ_LIMIT,
+  favLimit,
+  pauseMs = 0,
+  onProgress,
+} = {}) {
+  assertNonEmptyPath(snapshotPath, "--snapshot");
+  assertPauseMs(pauseMs);
+  if (snapshotPath !== undefined) {
     const snap = JSON.parse(readFileSync(snapshotPath, "utf8"));
     if (snap.version !== 2 || (mode && snap.mode !== mode) || (scope && snap.scope !== scope) || !Array.isArray(snap.appliedEntries)) {
       throw new Error("Snapshot does not match the selected D1 environment.");
     }
-    let rowsRead = 0;
+    const runner = createRunner(adapter, { pauseMs });
     let verified = 0;
     let missing = 0;
     let missingR18g = 0;
     let missingHardcore = 0;
-    for (const batch of chunk(snap.appliedEntries, 200)) {
+    const chunks = chunk(snap.appliedEntries, READBACK_CHUNK_SIZE);
+    for (let i = 0; i < chunks.length; i++) {
+      const batch = chunks[i];
       for (const entry of batch) assertMemberId(entry.memberId);
       const ids = batch.map(e => sqlLiteral(e.memberId)).join(",");
-      const res = adapter.query(`SELECT id, unlocked_tags FROM members WHERE id IN (${ids})`);
-      rowsRead += Number(res.rowsRead ?? 0);
-      const byId = new Map(res.results.map(r => [r.id, parseUnlockedJson(r.unlocked_tags)]));
+      const results = await runner.query(`SELECT id, unlocked_tags FROM members WHERE id IN (${ids})`);
+      const byId = new Map(results.map(r => [r.id, parseUnlockedJson(r.unlocked_tags)]));
       for (const entry of batch) {
         const current = byId.get(entry.memberId);
         const keys = entry.appliedKeys ?? [];
@@ -618,19 +1317,26 @@ export function readbackBackfill(adapter, { mode, scope, snapshotPath } = {}) {
           if (keys.includes("hardcore") && current?.hardcore !== true) missingHardcore++;
         }
       }
+      if ((i + 1) % 10 === 0 || i + 1 === chunks.length) {
+        onProgress?.(`phase=readback batch=${i + 1}/${chunks.length} verified=${verified} missing=${missing}`);
+      }
     }
+    const s = runner.stats();
     return {
       source: "snapshot",
       totalEligible: snap.appliedEntries.length,
+      inFlightCount: Array.isArray(snap.inFlightEntries) ? snap.inFlightEntries.length : 0,
       verified,
       missing,
       missingR18g,
       missingHardcore,
-      rowsRead,
+      queryCount: s.queryCount,
+      rowsRead: s.rowsRead,
+      maxQueryRowsRead: s.maxQueryRowsRead,
     };
   }
 
-  const plan = computePlan(adapter);
+  const plan = await computePlan(adapter, { cardBatchSize, memberBatchSize, readLimit, favLimit, pauseMs, onProgress });
   if (!plan.summary.hasUnlockedTagsColumn) {
     throw new Error("members.unlocked_tags column does not exist.");
   }
@@ -655,34 +1361,58 @@ export function readbackBackfill(adapter, { mode, scope, snapshotPath } = {}) {
     missing,
     missingR18g,
     missingHardcore,
+    queryCount: plan.summary.queryCount,
     rowsRead: plan.summary.rowsRead,
+    maxQueryRowsRead: plan.summary.maxQueryRowsRead,
   };
 }
 
-export async function restoreSnapshot(adapter, { mode, scope, snapshotPath, batchSize = 50, pauseMs = 0 }) {
+export async function restoreSnapshot(adapter, { mode, scope, snapshotPath, batchSize = DEFAULT_WRITE_BATCH_SIZE, pauseMs = 0, onProgress }) {
+  assertNonEmptyPath(snapshotPath, "--snapshot");
   if (!snapshotPath) throw new Error("Supply --snapshot <private-path> to restore.");
-  assertBatchSize(batchSize);
+  assertIntRange(batchSize, 1, 100, "--batch-size");
   assertPauseMs(pauseMs);
   const snap = JSON.parse(readFileSync(snapshotPath, "utf8"));
   if (snap.version !== 2 || snap.mode !== mode || snap.scope !== scope || !Array.isArray(snap.appliedEntries)) {
     throw new Error("Snapshot does not match the selected D1 environment.");
   }
+  // Include any write-ahead inFlightEntries (deduped by memberId, unioning appliedKeys) so an aborted
+  // batch that committed on D1 before readback is also safely rolled back.
+  const rollbackByMember = new Map();
+  const allEntries = [
+    ...snap.appliedEntries,
+    ...(Array.isArray(snap.inFlightEntries) ? snap.inFlightEntries : []),
+  ];
+  for (const entry of allEntries) {
+    assertMemberId(entry?.memberId);
+    if (!Array.isArray(entry.appliedKeys) || !entry.appliedKeys.every(k => k === "r18g" || k === "hardcore")) {
+      throw new Error("Invalid snapshot appliedKeys.");
+    }
+    const existing = rollbackByMember.get(entry.memberId);
+    if (existing) {
+      for (const k of entry.appliedKeys) {
+        if (!existing.appliedKeys.includes(k)) existing.appliedKeys.push(k);
+      }
+    } else {
+      rollbackByMember.set(entry.memberId, { memberId: entry.memberId, appliedKeys: [...entry.appliedKeys] });
+    }
+  }
+
+  const runner = createRunner(adapter, { pauseMs });
   let restored = 0;
-  const batches = chunk(snap.appliedEntries, batchSize);
+  const batches = chunk([...rollbackByMember.values()], batchSize);
   for (let i = 0; i < batches.length; i++) {
     const batch = batches[i];
     // Remove ONLY the keys this backfill actually added (via json_patch null), preserving any concurrent unlocks
     // on other tags and keeping every batch statement strictly <= ~17 KB (well under D1's 100 KB limit).
-    const patchBatch = batch.map(entry => {
-      assertMemberId(entry.memberId);
-      if (!Array.isArray(entry.appliedKeys) || !entry.appliedKeys.every(k => k === "r18g" || k === "hardcore")) {
-        throw new Error("Invalid snapshot appliedKeys.");
-      }
-      return { memberId: entry.memberId, patch: buildPatch(entry.appliedKeys, null), appliedKeys: entry.appliedKeys };
-    });
-    adapter.exec(buildPatchUpdateSql(patchBatch));
+    const patchBatch = batch.map(entry => ({
+      memberId: entry.memberId,
+      patch: buildPatch(entry.appliedKeys, null),
+      appliedKeys: entry.appliedKeys,
+    }));
+    await runner.exec(buildPatchUpdateSql(patchBatch));
     const ids = patchBatch.map(e => sqlLiteral(e.memberId)).join(",");
-    const { results } = adapter.query(`SELECT id, unlocked_tags FROM members WHERE id IN (${ids})`);
+    const results = await runner.query(`SELECT id, unlocked_tags FROM members WHERE id IN (${ids})`);
     const byId = new Map(results.map(r => [r.id, parseUnlockedJson(r.unlocked_tags)]));
     for (const entry of patchBatch) {
       const actual = byId.get(entry.memberId);
@@ -691,9 +1421,12 @@ export async function restoreSnapshot(adapter, { mode, scope, snapshotPath, batc
       }
     }
     restored += batch.length;
-    if (i + 1 < batches.length) await sleep(pauseMs);
+    if ((i + 1) % 10 === 0 || i + 1 === batches.length) {
+      onProgress?.(`phase=restore batch=${i + 1}/${batches.length} restored=${restored}`);
+    }
   }
-  return { mode, restored, batches: batches.length };
+  const s = runner.stats();
+  return { mode, restored, batches: batches.length, queryCount: s.queryCount, rowsRead: s.rowsRead, rowsWritten: s.rowsWritten };
 }
 
 async function main() {
@@ -703,54 +1436,112 @@ async function main() {
       remote: { type: "boolean", default: false },
       "persist-to": { type: "string" },
       config: { type: "string" },
+      plan: { type: "string" },
       snapshot: { type: "string" },
-      "batch-size": { type: "string", default: "50" },
+      "card-batch-size": { type: "string", default: String(DEFAULT_CARD_BATCH_SIZE) },
+      "member-batch-size": { type: "string", default: String(DEFAULT_MEMBER_BATCH_SIZE) },
+      "read-limit": { type: "string", default: String(DEFAULT_READ_LIMIT) },
+      "batch-size": { type: "string", default: String(DEFAULT_WRITE_BATCH_SIZE) },
       "pause-ms": { type: "string" },
+      progress: { type: "boolean" },
+      quiet: { type: "boolean", default: false },
     },
   });
   const [command = "dry-run"] = positionals;
   if (positionals.length > 1 || !["dry-run", "apply", "readback", "restore"].includes(command)) {
-    throw new Error("Usage: node scripts/backfill-tag-unlocks.mjs [dry-run|apply|readback|restore] [--remote] [--persist-to DIR] [--config PATH] [--snapshot PATH] [--batch-size N] [--pause-ms N]");
+    throw new Error(
+      "Usage: node scripts/backfill-tag-unlocks.mjs [dry-run|apply|readback|restore] [--remote] [--persist-to DIR] [--config PATH] [--plan PATH] [--snapshot PATH] [--member-batch-size N] [--read-limit N] [--card-batch-size N] [--batch-size N] [--pause-ms N] [--progress] [--quiet]",
+    );
   }
+  assertNonEmptyPath(values.plan, "--plan");
+  assertNonEmptyPath(values.snapshot, "--snapshot");
+  assertNonEmptyPath(values.config, "--config");
+  assertNonEmptyPath(values["persist-to"], "--persist-to");
+
   if (values.remote && !process.env.CLOUDFLARE_ACCOUNT_ID) {
     throw new Error("Set CLOUDFLARE_ACCOUNT_ID before running with --remote.");
   }
-  if (values.remote && values["persist-to"]) {
+  if (values.remote && values["persist-to"] !== undefined) {
     throw new Error("--persist-to is only valid for local D1.");
   }
-  if (command === "dry-run" && values.snapshot) {
+  if (command === "dry-run" && values.snapshot !== undefined) {
     throw new Error("dry-run is strictly read-only and does not take --snapshot.");
   }
-  const mode = values.remote ? "remote" : "local";
-  const dbId = readD1DatabaseId(values.config);
-  const scope = values.remote
-    ? `${process.env.CLOUDFLARE_ACCOUNT_ID}:${dbId}`
-    : `${resolve(values["persist-to"] ?? ".wrangler/state")}:${dbId}`;
+  if (command === "dry-run" && values.plan !== undefined && existsSync(values.plan)) {
+    throw new Error("Plan file already exists; choose a new --plan path.");
+  }
+  if ((command === "readback" || command === "restore") && values.plan !== undefined) {
+    throw new Error(`${command} does not take --plan.`);
+  }
+
+  const cardBatchSize = Number(values["card-batch-size"]);
+  const memberBatchSize = Number(values["member-batch-size"]);
+  const readLimit = Number(values["read-limit"]);
   const batchSize = Number(values["batch-size"]);
-  const pauseMs = values["pause-ms"] !== undefined ? Number(values["pause-ms"]) : (values.remote ? 50 : 0);
-  assertBatchSize(batchSize);
+  const pauseMs = values["pause-ms"] !== undefined ? Number(values["pause-ms"]) : (values.remote ? DEFAULT_REMOTE_PAUSE_MS : 0);
+  assertIntRange(cardBatchSize, 1, 500, "--card-batch-size");
+  assertIntRange(memberBatchSize, 1, 500, "--member-batch-size");
+  assertIntRange(readLimit, 1, 2000, "--read-limit");
+  assertIntRange(batchSize, 1, 100, "--batch-size");
   assertPauseMs(pauseMs);
-  const adapter = createWranglerAdapter({ mode, persistTo: values["persist-to"], config: values.config });
+
+  const mode = values.remote ? "remote" : "local";
+  const d1Config = readD1Config(values.config);
+  if (values.remote && d1Config.accountId && d1Config.accountId !== process.env.CLOUDFLARE_ACCOUNT_ID) {
+    throw new Error("wrangler.toml account_id does not match CLOUDFLARE_ACCOUNT_ID.");
+  }
+  const resolvedPersistTo = values.remote
+    ? undefined
+    : resolve(values["persist-to"] ?? resolve(dirname(d1Config.configPath), ".wrangler/state"));
+  const scope = values.remote
+    ? `${process.env.CLOUDFLARE_ACCOUNT_ID}:${d1Config.databaseId}`
+    : `${resolvedPersistTo}:${d1Config.databaseId}`;
+  const showProgress = values.quiet ? false : (values.progress ?? values.remote);
+  const onProgress = showProgress ? (line) => console.error(`[backfill] ${line}`) : undefined;
+  const adapter = createWranglerAdapter({ mode, persistTo: resolvedPersistTo, config: d1Config.configPath });
 
   if (command === "dry-run") {
-    const { summary } = computePlan(adapter);
+    const { entries, summary } = await computePlan(adapter, { cardBatchSize, memberBatchSize, readLimit, pauseMs, onProgress });
+    if (values.plan !== undefined) {
+      writePlanFile(values.plan, { mode, scope, entries });
+    }
     console.log(JSON.stringify({ mode, ...summary }, null, 2));
     return;
   }
   if (command === "apply") {
-    const result = await applyBackfill(adapter, { mode, scope, snapshotPath: values.snapshot, batchSize, pauseMs });
+    const result = await applyBackfill(adapter, {
+      mode,
+      scope,
+      snapshotPath: values.snapshot,
+      planPath: values.plan,
+      cardBatchSize,
+      memberBatchSize,
+      readLimit,
+      batchSize,
+      pauseMs,
+      onProgress,
+    });
     console.log(JSON.stringify(result, null, 2));
     if (result.skipped > 0) process.exitCode = 1;
     return;
   }
   if (command === "readback") {
-    const result = readbackBackfill(adapter, { mode, scope, snapshotPath: values.snapshot });
+    const result = await readbackBackfill(adapter, {
+      mode,
+      scope,
+      snapshotPath: values.snapshot,
+      cardBatchSize,
+      memberBatchSize,
+      readLimit,
+      pauseMs,
+      onProgress,
+    });
     console.log(JSON.stringify({ mode, ...result }, null, 2));
     if (result.missing > 0) process.exitCode = 1;
     return;
   }
   if (command === "restore") {
-    const result = await restoreSnapshot(adapter, { mode, scope, snapshotPath: values.snapshot, batchSize, pauseMs });
+    const result = await restoreSnapshot(adapter, { mode, scope, snapshotPath: values.snapshot, batchSize, pauseMs, onProgress });
     console.log(JSON.stringify(result, null, 2));
   }
 }
