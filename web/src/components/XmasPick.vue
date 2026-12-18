@@ -24,9 +24,11 @@ const { t, locale } = useI18n();
 const session = useSession();
 const pick = ref<Pick | null>(null);
 let request = 0;
-watch(() => festiveOn(Date.now(), SHOWCASE_END) && Date.now() >= START ? contentLang(locale.value) : null, async (lang) => {
+watch([() => festiveOn(Date.now(), SHOWCASE_END) && Date.now() >= START ? contentLang(locale.value) : null,
+  () => session.profile?.showNsfw, () => session.profile?.unlockedTags?.join(",")], async ([lang]) => {
   const mine = ++request;
-  if (!lang) { pick.value = null; return; }
+  pick.value = null;
+  if (!lang) return;
   try {
     // 預覽模式要登入才看得到；正式開放後不帶也一樣
     const token = session.me ? await session.accessToken().catch(() => null) : null;

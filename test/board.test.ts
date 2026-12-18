@@ -2,6 +2,7 @@ import { SELF, createScheduledController, createExecutionContext, env, waitOnExe
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureCardNumber } from "../src/cards";
 import { hanziGlob } from "../src/search-text";
+import { hashSession } from "../src/session-read";
 const fixtureLabels = new Map<string,string>();
 import worker from "../src/index";
 import { buildSearchBody, buildSearchName, buildSearchText } from "../src/upstream";
@@ -9,7 +10,7 @@ import { HttpError } from "../src/types";
 import type { Env } from "../src/types";
 import { upstream } from "../src/upstream";
 import { ADULT_CONSENT_VERSION } from "../shared/adult-consent";
-import { bearer, mainSiteDown, makeMember, recordD1, resetDb, restoreUpstream, role, rolesOnMainSite, testHandle, whoAmI } from "./helpers";
+import { bearer, identities, mainSiteDown, makeDiscoveryReader, makeMember, myRolesOnUpstream, recordD1, resetDb, restoreUpstream, role, rolesOnMainSite, testHandle, whoAmI } from "./helpers";
 
 /** 直接寫庫，才能精確控制註冊時間與趨勢窗口。 */
 async function seed(f: {
@@ -573,6 +574,90 @@ describe("不想看的類型（hide）", () => {
     expect(ids(res.body)).toEqual(["h4"]);
     const counted = await list(`?zone=zh&hide=${all}&tag=%E5%8A%87%E6%83%85`);
     expect(counted.status).toBe(200);
+  });
+});
+
+describe("discovery tag locks", () => {
+  const base = "https://tag-locks.test/v1";
+  const get = async (path: string, token = "first") => {
+    const response = await SELF.fetch(base + path, { headers: bearer(token) });
+    expect(response.status, path).toBe(200);
+    return response.json<any>();
+  };
+  const set = (key: string, unlocked: boolean, token = "first") => SELF.fetch(base + "/me/settings/tag-unlocks/" + key, {
+    method: "PUT", headers: { ...bearer(token), "Content-Type": "application/json" }, body: JSON.stringify({ unlocked }),
+  });
+  beforeEach(async () => {
+    identities({ first: 10001, second: 10002 });
+    await makeDiscoveryReader(10001);
+    await makeDiscoveryReader(10002);
+    for (const [id, tags] of Object.entries({ hidden: ["萝莉"], gore: ["R18G"], intense: ["ハード"], both: ["r18g", "하드코어"] })) {
+      await seed({ id, name: "Fixture " + id, tags: [...tags, "劇情"] });
+    }
+  });
+
+  it("filters before pagination and isolates cached lists, counts and suggestions for each account and tag", async () => {
+    const board = "/cards?zone=zh&nsfw=1&sort=hot";
+    const counts = "/tags/counts?zone=zh&nsfw=1";
+    const suggest = "/suggest?zone=zh&nsfw=1&q=Fixture";
+    expect(ids(await get(board))).toEqual(["hidden"]);
+    expect(ids(await get("/cards?nsfw=1&q=" + encodeURIComponent("萝莉")))).toEqual(["hidden"]);
+    expect(ids(await get(board + "&tag=r18g"))).toEqual([]);
+    expect((await get(suggest)).cards.map((card: {name:string}) => card.name)).toEqual(["Fixture hidden"]);
+    expect((await get(counts)).counts.story).toBe(1);
+    expect((await set("r18g", true)).status).toBe(200);
+    expect(ids(await get(board)).sort()).toEqual(["gore", "hidden"]);
+    expect((await get(board + "&limit=1")).total).toBe(2);
+    expect((await get(counts)).counts.story).toBe(2);
+    expect(ids(await get(board, "second"))).toEqual(["hidden"]);
+    expect((await get(counts, "second")).counts.story).toBe(1);
+    expect((await get(suggest)).cards).toHaveLength(2);
+    expect((await get(suggest, "second")).cards).toHaveLength(1);
+    expect((await set("hardcore", true)).status).toBe(200);
+    expect(ids(await get(board)).sort()).toEqual(["both", "gore", "hidden", "intense"]);
+    expect((await set("r18g", false)).status).toBe(200);
+    expect((await get("/me")).unlockedTags).toEqual(["hardcore"]);
+    expect(ids(await get(board)).sort()).toEqual(["hidden", "intense"]);
+    expect(ids(await get(board + "&q=gore"))).toEqual([]);
+  });
+
+  it("keeps locked cards on author pages, card pages, favorites, history and my cards, and respects the adult gate", async () => {
+    const gore = [...fixtureLabels].find(([,label]) => label === "gore")![0];
+    const hidden = [...fixtureLabels].find(([,label]) => label === "hidden")![0];
+    expect((await get("/cards/" + hidden + "?view=0")).tags).toContain("萝莉");
+    expect(ids(await get("/cards?nsfw=1&author=" + testHandle(10001)))).toContain("gore");
+    expect((await get("/cards/" + gore + "?view=0")).tags).toContain("R18G");
+    await env.DB.prepare("INSERT INTO member_favorites(member_id,card_id,created_at) VALUES(?,?,1)").bind("member-10001", gore).run();
+    expect(ids(await get("/me/favorites"))).toEqual(["gore"]);
+    await env.DB.prepare("INSERT INTO member_conversations(member_id,provider,role_id,conversation_id,created_at,updated_at) VALUES('member-10001','arkolink','role-gore','existing-chat',1,1)").run();
+    expect((await get("/me/conversations")).conversations).toEqual([expect.objectContaining({ conversationId: "existing-chat", cardNumber: Number(gore) })]);
+    myRolesOnUpstream({ first: [{ roleId: "role-gore", name: "Fixture gore" }] });
+    expect((await get("/me/cards")).items).toEqual(expect.arrayContaining([expect.objectContaining({ roleId: "role-gore" })]));
+    expect((await set("loli", true)).status).toBe(400);
+    await env.DB.prepare("UPDATE members SET show_nsfw=0 WHERE id='member-10001'").run();
+    expect((await set("r18g", true)).status).toBe(403);
+    expect((await get("/me")).unlockedTags).toEqual([]);
+  });
+
+  it("reads the same saved unlock on a new browser session for the account", async () => {
+    const origin = new URL(base).origin;
+    const raw = "tag-unlock-session";
+    await env.DB.prepare("INSERT INTO account_sessions VALUES(?,?,?,?,?,?,?)")
+      .bind(await hashSession(raw), "member-10001", "arkolink", "10001", origin, Date.now(), Date.now() + 86400000).run();
+    const config = { ...env, AUTH_ENABLED: "true", AUTH_ALLOWED_ORIGINS: origin };
+    async function boardWithCookie() {
+      const ctx = createExecutionContext();
+      const response = await worker.fetch(new Request(base + "/cards?zone=zh", {
+        headers: { Cookie: "__Host-hr-session=" + raw },
+      }), config, ctx);
+      await waitOnExecutionContext(ctx);
+      expect(response.status).toBe(200);
+      return ids(await response.json<{ items: any[] }>());
+    }
+    expect((await set("hardcore", true)).status).toBe(200);
+    expect((await boardWithCookie()).sort()).toEqual(["hidden", "intense"]);
+    expect((await set("hardcore", false)).status).toBe(200);
+    expect(await boardWithCookie()).toEqual(["hidden"]);
   });
 });
 

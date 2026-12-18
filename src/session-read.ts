@@ -17,7 +17,7 @@ type SessionDetails = Session & {
   owner_id: string | null; account_class: string | null; test_generation: number | null;
 };
 type SiteSessionDetails = (SessionDetails & {
-  country_region: string | null; show_nsfw: number | null; age_verified_at: number | null; adult_consent_version: number | null;
+  country_region: string | null; show_nsfw: number | null; age_verified_at: number | null; adult_consent_version: number | null; unlocked_tags: string | null;
 } | { token_hash: null }) & { qa_receipt?: number; qa_member?: number | null };
 
 export type SiteSessionRead = {db?: D1Database; raw?: string; includesQa?: boolean; pending?: Promise<SiteSessionDetails | null>};
@@ -39,7 +39,7 @@ async function loadSiteSession(db: D1Database, raw: string, includeQa: boolean):
   const tokenHash = await hashSession(raw);
   const columns = `s.token_hash, s.member_id, s.provider, s.external_id, s.origin, s.created_at, s.expires_at,
     ${owner}, m.account_class, m.test_generation,
-    m.country_region, m.show_nsfw, m.age_verified_at, m.adult_consent_version`;
+    m.country_region, m.show_nsfw, m.age_verified_at, m.adult_consent_version, m.unlocked_tags`;
   const source = `FROM account_sessions s LEFT JOIN members m ON m.id=s.member_id WHERE s.token_hash=?1`;
   if (!includeQa) return db.prepare(`SELECT ${columns} ${source}`).bind(tokenHash).first<SiteSessionDetails>();
   // An excluded session can outlive its auth row. Only look up a stand-alone
@@ -49,7 +49,7 @@ async function loadSiteSession(db: D1Database, raw: string, includeQa: boolean):
     (m.account_class='test' OR EXISTS(SELECT 1 FROM legacy_account_fence f WHERE f.member_id=m.id)) AS qa_member
     ${source}
     UNION ALL
-    SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,1,0
+    SELECT NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL,1,0
     FROM qa_session_exclusion WHERE token_hash=?1 AND expires_at>?2
     AND NOT EXISTS(SELECT 1 FROM account_sessions WHERE token_hash=?1)`)
     .bind(tokenHash,Date.now()).first<SiteSessionDetails>();

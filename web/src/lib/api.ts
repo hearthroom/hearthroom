@@ -485,7 +485,9 @@ export async function fetchSuggest(zone: Zone | "all", q: string, lang?: string)
   if (lang) params.set("lang", lang);
   const hide = await viewerHide();
   if (hide) params.set("hide", hide);
-  return json<Suggestions>(await fetch(`${COMMUNITY_API}/suggest?${params}`, { headers: from() }));
+  const viewer = await viewerAccess();
+  if (viewer.param) params.set("nsfw", "1");
+  return json<Suggestions>(await fetch(`${COMMUNITY_API}/suggest?${params}`, { headers: { ...from(), ...viewer.headers } }));
 }
 
 export interface TagPage { items: { tag: string; n: number }[]; hasNext: boolean; limit: number; offset: number }
@@ -1131,6 +1133,7 @@ export interface SiteMe {
   adultConsent: boolean;
   /** 不想看的類型（目錄鍵）：榜單與搜尋不列這些類型的卡 */
   hiddenTags: string[];
+  unlockedTags?: string[];
   /** 打賞連結（標準網址） */
   tipLinks?: string[];
   /** 國家／地區（lib/country-region 的代碼）；舊回應沒有這欄 */
@@ -1146,6 +1149,14 @@ export interface SiteMe {
 }
 
 export interface SiteSettings { showNsfw: boolean; ageVerified: boolean; adultConsent: boolean; hiddenTags: string[]; followingVisibility?: FollowingVisibility; followersVisibility?: FollowersVisibility; countryRegion?: string }
+
+export async function setTagUnlocked(key: string, unlocked: boolean, token: string): Promise<{ key: string; unlocked: boolean }> {
+  return json(await fetch(`${COMMUNITY_API}/me/settings/tag-unlocks/${encodeURIComponent(key)}`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json", ...from(), ...authHeaders(token) },
+    body: JSON.stringify({ unlocked }),
+  }));
+}
 
 /**
  * 本站的個人設定，可以只送其中一樣：成人內容開關（第一次開要帶生日 YYYY-MM-DD，伺服器只看一眼、不存；

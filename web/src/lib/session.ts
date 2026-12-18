@@ -13,7 +13,8 @@ import { currentProvider, providerFromAlias, setProvider, type ProviderId } from
 import {useProviderUpstream} from './config';
 import { PROVIDERS } from "./provider";
 import { defineStore } from "pinia";
-import { computed, ref, watch } from "vue";
+import { computed, onScopeDispose, ref, watch } from "vue";
+import { LOCKABLE_TAGS } from "../../../shared/tag-catalog";
 import { i18n } from "./i18n";
 import { siteName } from "../../../shared/site-name";
 import { ApiError, fetchMe, fetchSiteMe, fetchWallet, setLoginViewer, setNsfwViewer, setViewerHiddenTags } from "./api";
@@ -64,6 +65,27 @@ export const useSession = defineStore("session", () => {
   const wallet = ref<Wallet | null>(null);
   /** 本站的身分（公開 ID、連結的帳號）。登入後問一次就建好成員；讀不到不影響登入。 */
   const profile = ref<SiteMe | null>(null);
+  let tagChanges: BroadcastChannel | undefined;
+  try {
+    if (typeof window !== "undefined" && window.BroadcastChannel) tagChanges = new window.BroadcastChannel("hr-discovery-tag-unlocks");
+  } catch { /* Embedded browsers can disable cross-tab messaging. */ }
+  function applyTagUnlock(handle: string, key: string, unlocked: boolean) {
+    if (!profile.value || profile.value.handle !== handle || !LOCKABLE_TAGS.some(tag => tag.key === key)) return;
+    const keys = new Set(profile.value.unlockedTags ?? []);
+    if (unlocked) keys.add(key);
+    else keys.delete(key);
+    profile.value.unlockedTags = [...keys].sort();
+  }
+  if (tagChanges) {
+    tagChanges.onmessage = ({ data }) => {
+      if (typeof data?.unlocked === "boolean") applyTagUnlock(data.handle, data.key, data.unlocked);
+    };
+    onScopeDispose(() => { tagChanges?.close(); tagChanges = undefined; });
+  }
+  function tagUnlockSaved(handle: string, key: string, unlocked: boolean) {
+    applyTagUnlock(handle, key, unlocked);
+    tagChanges?.postMessage({ handle, key, unlocked });
+  }
   const ready = ref(false);
   /**
    * 這個瀏覽器經換線帶過去、還登入著的其他線路（官方網址，不含目前這條）。
@@ -281,5 +303,5 @@ export const useSession = defineStore("session", () => {
   function adoptFromCallback(pair: TokenPair, silent: boolean) {
     return adopt(pair, generation, silent ? "silent" : "interactive");
   }
-  return { displayName, avatarUrl, token, me, wallet, profile, ready, restoreError, authExpired, otherLines, adopt, adoptFromCallback, restore, retryRestore, accessToken, ensureProfile, refreshWallet, logout, login: beginLogin };
+  return { displayName, avatarUrl, token, me, wallet, profile, ready, restoreError, authExpired, otherLines, adopt, adoptFromCallback, restore, retryRestore, accessToken, ensureProfile, refreshWallet, logout, login: beginLogin, tagUnlockSaved };
 });

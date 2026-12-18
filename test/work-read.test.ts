@@ -14,6 +14,7 @@ import {hostGateway} from '../src/hosting';
 import {HttpError,type Env} from '../src/types';
 import {authorLine} from '../src/head';
 import {boardCache,verifiedListKey,writeBoardCache} from '../src/board-cache';
+import {lockedDiscoveryKeys} from '../shared/tag-catalog';
 import {BOOKMARK_COOKIE} from '../src/d1-session';
 import {AggregateProofExpired,AggregateProofRevisionChanged,publicReadFailureDetail,VisibilityProviderUnavailable} from '../src/work-read-failures';
 import {provePublicAggregates,proveScheduledPublicCatalog} from '../src/work-read';
@@ -559,7 +560,7 @@ it('uses an unexpired verified guest first page when the moderation read is over
  expect(captured()).toEqual([['/v1/cards',200,'first_screen_d1_overload_fallback']]);
  expect(network).toHaveBeenCalledTimes(1);
  const revision=await env.DB.prepare('SELECT revision FROM moderation_clock WHERE id=1').first<number>('revision');
- const key=await verifiedListKey(url,revision!,{locale:'zh',sort:'day',limit:24,zone:'zh',tagGroups:[]});
+ const key=await verifiedListKey(url,revision!,{locale:'zh',sort:'day',limit:24,zone:'zh',tagGroups:[],lockedTags:lockedDiscoveryKeys()});
  const storageCtx=createExecutionContext();
  // A delayed write can replace the page under the same revision, but it cannot inherit another write's recovery window.
  await writeBoardCache(env,storageCtx,key,JSON.stringify(body),{edgeOnly:true,expiresAt:started+300_000,recoveryUntil:started+58_000});

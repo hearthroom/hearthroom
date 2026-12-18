@@ -128,7 +128,15 @@ describe("首頁窄螢幕：類型收成一顆鈕＋浮層", () => {
     opener()!.click(); await settle();
     expect(opener()?.getAttribute("aria-expanded")).toBe("true");
     expect([...panel()!.querySelectorAll("[data-group]")].map((x) => x.getAttribute("data-group"))).toEqual(["play", "setting", "character", "kink"]);
-    expect(panel()!.querySelectorAll(".tagchip[aria-pressed]").length).toBe(TAG_CATALOG.length);
+    expect(panel()!.querySelectorAll(".tagchip[aria-pressed]")).toHaveLength(TAG_CATALOG.filter(tag => tag.discovery === "normal").length);
+    expect(panel()!.querySelector('[data-tag-key="loli"]')).toBeNull();
+    expect(panel()!.querySelectorAll(".tagchip.is-locked")).toHaveLength(2);
+    panel()!.querySelector<HTMLButtonElement>('[data-tag-key="hardcore"]')!.click(); await settle();
+    expect(panel()!.querySelectorAll('[role="switch"]')).toHaveLength(1);
+    expect(panel()!.querySelector('[data-tag-unlock="hardcore"]')).not.toBeNull();
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" })); await settle();
+    expect(panel()).not.toBeNull();
+    expect(panel()!.querySelector('[role="switch"]')).toBeNull();
   });
 
   it("在浮層裡選類型：浮層不收、可以連選；選中的籤攤在鈕旁邊，點一下就拿掉", async () => {

@@ -11,6 +11,7 @@ import { boardCache } from "../src/index";
 import { resetMetricsBufferForTest } from "../src/metrics-buffer";
 import { resetFeatureGateCache } from "../src/feature-gates";
 import { evaluateRating, RATING_QUESTIONNAIRE_VERSION } from "../shared/content-rating";
+import { ADULT_CONSENT_VERSION } from "../shared/adult-consent";
 
 let cacheGeneration = 0;
 
@@ -166,6 +167,15 @@ export async function makeMember(accountNumId: number): Promise<string> {
     env.DB.prepare("INSERT OR IGNORE INTO members (id, handle, created_at) VALUES (?, ?, ?)").bind(id, testHandle(accountNumId), now),
     env.DB.prepare("INSERT OR IGNORE INTO member_identities (provider, external_id, member_id, linked_at) VALUES ('arkolink', ?, ?, ?)").bind(String(accountNumId), id, now),
   ]);
+  return id;
+}
+
+/** A member who has enabled adult discovery, with exactly the specified tag unlocks. */
+export async function makeDiscoveryReader(accountNumId: number, unlockedTags: readonly string[] = []): Promise<string> {
+  const id = await makeMember(accountNumId);
+  const unlocks = Object.fromEntries(unlockedTags.map(key => [key, true]));
+  await env.DB.prepare("UPDATE members SET country_region='TW', show_nsfw=1, age_verified_at=1, adult_consent_version=?, unlocked_tags=? WHERE id=?")
+    .bind(ADULT_CONSENT_VERSION, JSON.stringify(unlocks), id).run();
   return id;
 }
 

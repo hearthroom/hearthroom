@@ -2,6 +2,7 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { boardCache, boardKey } from "../src/board-cache";
+import { lockedDiscoveryKeys } from "../shared/tag-catalog";
 import { upsertCard } from "../src/cards";
 import { makeMember, recordD1, resetDb, role, testHandle } from "./helpers";
 
@@ -41,7 +42,7 @@ it("reuses a general first-screen projection across locale and page size without
   expect(candidateScans(queries)).toHaveLength(1);
 
   const clock = await db.prepare("SELECT revision FROM moderation_clock WHERE id=1").first<{ revision: number }>();
-  const sharedKey = await boardKey("https://c.test/v1/cards?zone=all&sort=new", clock?.revision ?? 0, false, "en", undefined, undefined, true);
+  const sharedKey = await boardKey("https://c.test/v1/cards?zone=all&sort=new", clock?.revision ?? 0, false, "en", undefined, undefined, true, undefined, false, lockedDiscoveryKeys());
   expect(await (await caches.open(boardCache.namespace)).delete(sharedKey.edge)).toBe(true);
   const coldEdge = await fetchBoard("?zone=all&sort=new&lang=ko&limit=3", db);
   expect(coldEdge.layer).toBe("kv");

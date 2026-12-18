@@ -39,14 +39,16 @@ describe("TagPicker", () => {
     const names = [...root.querySelectorAll(".chip")].map((b) => b.textContent?.trim());
     expect(names.length).toBe(52);
     expect(names).toContain("調教&強迫");
+    expect(names).toContain("蘿莉");
     expect(names).not.toContain("類NTR");
   });
 
   it("點一個籤：落到卡上的字用卡片語言（簡體卡拿到簡體名）", async () => {
     await mount({ selected: [], language: "zh-Hans" });
     chip("調教&強迫").click();
+    chip("蘿莉").click();
     await nextTick();
-    expect(emitted).toEqual(["调教&强迫"]);
+    expect(emitted).toEqual(["调教&强迫", "萝莉"]);
   });
 
   it("卡上已有任一語言的名字 → 籤亮起；再點拿掉的是卡上原本那個字", async () => {

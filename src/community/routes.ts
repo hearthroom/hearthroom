@@ -20,7 +20,7 @@ import { HttpError, pickLocale, type Env } from "../types";
 import { siteName } from "../../shared/site-name";
 import { isEnforcementKind } from "../../shared/enforcement-notice";
 import { hasSubscription, pushConfigured, pushLine, pushLocale, pushTitle, queuePush, removeSubscription, saveSubscription } from "./push";
-import { requireMember, memberByHandle, memberNsfw } from "../members";
+import { requireMember, memberByHandle, memberNsfw, viewerDiscoveryAccess } from "../members";
 import { hashDeviceToken, notificationDeviceColumns, notificationPreferences, type DeviceRead } from "../reward-device";
 import { getCard, isAdult } from "../cards";
 import { updateBridge, updateTitle } from "../updates";
@@ -159,7 +159,7 @@ app.post("/v1/me/year-report/poster", async c => {
 });
 /**
  * 首頁的聖誕精選：XMAS2026 關著 404；預覽時只有管理員與內部帳號看得到。收件開始到展示結束之外 404。
- * 不分讀者的同一份（限制級一律不上），跟著榜單可見度版本走、10 分鐘快照，見 ../xmas-pick.ts。
+ * 所有人共用排名快照，回應依讀者的標籤鎖過濾，限制級一律不上，見 ../xmas-pick.ts。
  */
 app.get("/v1/xmas2026/pick", async c => {
   const mode = xmas2026Mode(c.env.XMAS2026);
@@ -168,7 +168,8 @@ app.get("/v1/xmas2026/pick", async c => {
   if (now < PICK_AT.start || now >= PICK_AT.showcaseEnd) throw new HttpError(404, "not_found");
   const revision = await c.env.DB.prepare("SELECT revision FROM moderation_clock WHERE id=1").first<number>("revision") ?? 0;
   const lang = c.req.query("lang") ?? "";
-  return c.json(await pickShowcase(c.env, revision, ["en", "ja", "ko"].includes(lang) ? lang : "zh", c.executionCtx), 200, { "Cache-Control": mode === "on" ? "no-store" : "private, no-store" });
+  const { unlockedTags } = await viewerDiscoveryAccess(c, {card:true});
+  return c.json(await pickShowcase(c.env, revision, ["en", "ja", "ko"].includes(lang) ? lang : "zh", c.executionCtx, unlockedTags), 200, { "Cache-Control": mode === "on" ? "no-store" : "private, no-store" });
 });
 app.get("/v1/me/community", async (c) =>
   c.json(await communityView(c.env, (await requireMember(c)).id)),

@@ -38,7 +38,7 @@ import type { CardPage, Sort } from "@/lib/types";
 import UpdateStrip from "@/components/UpdateStrip.vue";
 import XmasPick from "@/components/XmasPick.vue";
 import { RATINGS, RATING_NAMES, type Rating } from "../../../shared/content-rating";
-import { tagNamesFor } from "../../../shared/tag-catalog";
+import { hasLockedDiscoveryTag, tagNamesFor } from "../../../shared/tag-catalog";
 
 const route = useRoute();
 const router = useRouter();
@@ -101,6 +101,8 @@ const adultTags = computed(() => viewerAdult(session) ? adultTagsVisible(session
 /** 類型列與榜單共用設定頁的偏好。 */
 const hidden = computed(() => session.profile?.hiddenTags ?? []);
 const hiddenKey = computed(() => hideParam(hidden.value));
+const unlocked = computed(() => session.profile?.unlockedTags ?? []);
+const unlockKey = computed(() => hideParam(unlocked.value));
 /**
  * 入門卡只在首頁引導期間插入資訊流第一格。引導要等身分確認、訪客成人開關讀回才開始，入門卡再晚一步才讀到；
  * 等到那時才插進第一格，整排卡會往後擠一格（手機看起來像第一排有一張卡不見了）。所以首繪就照引導開始的條件
@@ -121,11 +123,12 @@ const starterSlot = computed<number | null>(() => {
 const fetchedStarter = ref<CommunityCard | null>(null);
 const starterFailed = ref(false);
 const starterHidden = computed(() => {
-  if (!fetchedStarter.value || !hiddenKey.value) return false;
+  if (!fetchedStarter.value) return false;
   const excluded = new Set(hidden.value.flatMap(key => tagNamesFor(key) ?? []));
   // 和榜單一樣，明選的類型優先，其他隱藏類型照常排除。
   for (const tag of tags.value.flatMap(key => tagNamesFor(key) ?? [key])) excluded.delete(tag);
-  return fetchedStarter.value.tags.some(tag => excluded.has(tag));
+  const cardTags = fetchedStarter.value.tags;
+  return hasLockedDiscoveryTag(cardTags, adultTags.value ? unlocked.value : []) || cardTags.some(tag => excluded.has(tag));
 });
 const starterCard = computed(() => starterHidden.value ? null : fetchedStarter.value);
 let starterRequest = 0;
@@ -166,7 +169,7 @@ function memoryKey(query: Record<string, unknown>): string | null {
   const position = query.sort === "random" ? router.options.history.state.position : null;
   if (query.sort === "random" && typeof position !== "number") return null;
   const p = viewerAdult(session);
-  return JSON.stringify([query, defaultFeed.value, position, session.me?.accountNumId ?? null, p?.showNsfw ?? null, p?.ageVerified ?? null, p?.adultConsent ?? null, hiddenKey.value]);
+  return JSON.stringify([query, defaultFeed.value, position, session.me?.accountNumId ?? null, p?.showNsfw ?? null, p?.ageVerified ?? null, p?.adultConsent ?? null, hiddenKey.value, unlockKey.value]);
 }
 
 const currentQuery = () => ({ zone: zone.value, tag: tags.value, sort: sort.value, offset: offset.value,...(typeof route.query.cursor==='string'?{cursor:route.query.cursor}:{}), lang: contentLang(locale.value), rating: maxRating.value });
@@ -174,13 +177,14 @@ const currentQuery = () => ({ zone: zone.value, tag: tags.value, sort: sort.valu
 /** 身分到了、確認畫面上這份就是給他的：現在才知道該記在誰的名下 */
 function adoptShown() {
   // HTML 預載與身分到達前開始讀的清單，不能寫進新偏好的鍵。
-  if (loadedHide !== hiddenKey.value) return;
+  if (loadedHide !== hiddenKey.value || loadedUnlocks !== unlockKey.value) return;
   const key = memoryKey(currentQuery());
   if (key && page.value) { shownKey = key; rememberStream(key, { stream: stream.snapshot() }); }
 }
 
 let shownKey: string | null = null;
 let loadedHide = "";
+let loadedUnlocks = "";
 function loadMore() { return finishLoad(stream.next()); }
 async function finishLoad(request: Promise<void>) {
   const id = loadId;
@@ -197,6 +201,7 @@ async function finishLoad(request: Promise<void>) {
 async function load() {
   ++loadId;
   loadedHide = hiddenKey.value;
+  loadedUnlocks = unlockKey.value;
   stream.reset(currentQuery(), defaultFeed.value);
   shownKey = null;
   restoring.value = false;
@@ -214,7 +219,7 @@ async function load() {
   }
   const landing = route.query.sort === undefined && !tags.value.length && !maxRating.value && offset.value === 0;
   const inline = landing ? takeInlineBoard(query) : null;
-  if (inline && !loadedHide) {
+  if (inline && !loadedHide && !loadedUnlocks) {
     rememberCards(inline.items);
     stream.seed(inline);
     adoptShown();
@@ -332,7 +337,7 @@ watch(() => session.profile?.ageVerified, (now, before) => { if (before !== unde
 watch(() => session.profile?.adultConsent, (now, before) => { if (before !== undefined && now !== before) reloadViewer(); });
 watch(() => session.ready, ready => { if (ready && servedFor(page.value, viewerAdult(session)?.showNsfw)) adoptShown(); });
 // 不想看的類型載好或改了（設定頁改完回來）：同樣重讀
-watch(hiddenKey, reloadViewer);
+watch([hiddenKey, unlockKey], reloadViewer);
 
 /**
  * 類型列每顆籤後面的張數。跟排序、翻頁無關，只看語區、選了什麼、看的人的開關；讀不到就不標（籤照常能點）。
@@ -348,7 +353,7 @@ let inlineCounts = takeInlineCounts(zone.value);
 const inlineZone = zone.value;
 const countsShape = ref<Record<string, number> | null>(inlineCounts ? null : recallTagCounts(zone.value));
 let countsId = 0;
-watch(() => mode.value === "cards" ? JSON.stringify([zone.value, tags.value, maxRating.value, hidden.value, viewerAdult(session)?.showNsfw ?? null]) : null, (now) => {
+watch(() => mode.value === "cards" ? JSON.stringify([zone.value, tags.value, maxRating.value, hidden.value, unlockKey.value, viewerAdult(session)?.showNsfw ?? null]) : null, (now) => {
   if (!now) return;
   const id = ++countsId;
   const plain = !tags.value.length && !maxRating.value && !hidden.value.length;
@@ -416,11 +421,11 @@ const siteNoticeSuppressesUpdates = inject(siteNoticeSuppressesUpdatesKey);
       類型列：固定的一排（照魅魔島），鍵進網址、名字跟介面語言走。寬螢幕組名一欄、籤一欄全部攤開；
       窄螢幕收成一顆「類型」鈕放進分級那一列，點開浮層才看全部（站方 2026-11-02）：不另佔一行，首屏多露出卡片。
     -->
-    <DiscoveryTags v-if="mode === 'cards' && !narrow" :selected="tags" :hidden="hidden" :adult="adultTags" :counts="tagCounts" :counts-shape="countsShape" browse @change="navigate({ tag: $event.length ? $event : undefined })" />
+    <DiscoveryTags v-if="mode === 'cards' && !narrow" :selected="tags" :hidden="hidden" :unlocked="unlocked" :adult="adultTags" :counts="tagCounts" :counts-shape="countsShape" browse @change="navigate({ tag: $event.length ? $event : undefined })" />
 
     <template v-if="mode === 'cards'">
       <div class="count-row" :class="{ 'count-row--tags': narrow }">
-        <DiscoveryTags v-if="narrow" :selected="tags" :hidden="hidden" :adult="adultTags" :counts="tagCounts" popover @change="navigate({ tag: $event.length ? $event : undefined })" />
+        <DiscoveryTags v-if="narrow" :selected="tags" :hidden="hidden" :unlocked="unlocked" :adult="adultTags" :counts="tagCounts" popover @change="navigate({ tag: $event.length ? $event : undefined })" />
         <div class="count-row__end">
           <p class="subtle count">{{ sort !== 'day' && page && page.total !== null ? $t("board.count", { n: page.total }) : "" }}</p>
           <label class="rating-filter">
