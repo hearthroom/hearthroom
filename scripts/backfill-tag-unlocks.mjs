@@ -745,12 +745,13 @@ async function scanMembersAndRules(runner, {
   metadata,
   memberBatchSize,
   readLimit,
+  startAfterMemberId = null,
   onMemberBatch,
   onProgress,
 }) {
   let totalMembers = 0;
   let memberBatches = 0;
-  let lastMemberId = null;
+  let lastMemberId = startAfterMemberId ?? null;
 
   let r18gChattedCount = 0;
   let r18gFavoritedCount = 0;
@@ -1044,8 +1045,134 @@ function toSnapshotRecord(entry) {
   return {
     memberId: entry.memberId,
     before: entry.before,
-    appliedKeys: entry.missingKeys,
+    appliedKeys: [...entry.missingKeys],
   };
+}
+
+function mergeAppliedEntry(snapshot, record) {
+  const existing = snapshot.appliedEntries.find(e => e.memberId === record.memberId);
+  if (existing) {
+    for (const k of record.appliedKeys) {
+      if (!existing.appliedKeys.includes(k)) existing.appliedKeys.push(k);
+    }
+  } else {
+    snapshot.appliedEntries.push({
+      memberId: record.memberId,
+      before: record.before,
+      appliedKeys: [...record.appliedKeys],
+    });
+  }
+}
+
+function advanceLastMemberId(snapshot, candidateId) {
+  if (typeof candidateId !== "string") return;
+  if (snapshot.lastMemberId === null || candidateId > snapshot.lastMemberId) {
+    snapshot.lastMemberId = candidateId;
+  }
+}
+
+function validateSnapshotEntries(entries, fieldName) {
+  if (!Array.isArray(entries)) throw new Error(`Invalid snapshot ${fieldName}.`);
+  for (const entry of entries) {
+    assertMemberId(entry?.memberId);
+    if (!Array.isArray(entry.appliedKeys) || !entry.appliedKeys.every(k => k === "r18g" || k === "hardcore")) {
+      throw new Error(`Invalid snapshot ${fieldName} appliedKeys.`);
+    }
+  }
+}
+
+function loadAndValidateResumeSnapshot(snapshotPath, { mode, scope }) {
+  if (!existsSync(snapshotPath)) {
+    throw new Error("Cannot --resume: snapshot file does not exist.");
+  }
+  const snap = JSON.parse(readFileSync(snapshotPath, "utf8"));
+  if (snap.version !== 2 || snap.mode !== mode || snap.scope !== scope || !Array.isArray(snap.appliedEntries)) {
+    throw new Error("Snapshot does not match the selected D1 environment.");
+  }
+  validateSnapshotEntries(snap.appliedEntries, "appliedEntries");
+  const inFlight = snap.inFlightEntries ?? [];
+  validateSnapshotEntries(inFlight, "inFlightEntries");
+  if (snap.lastMemberId !== null && snap.lastMemberId !== undefined) {
+    assertMemberId(snap.lastMemberId);
+  }
+  return {
+    version: 2,
+    mode: snap.mode,
+    scope: snap.scope,
+    createdAt: typeof snap.createdAt === "string" ? snap.createdAt : new Date().toISOString(),
+    plannedCount: Number.isInteger(snap.plannedCount) ? snap.plannedCount : snap.appliedEntries.length,
+    lastMemberId: snap.lastMemberId ?? null,
+    inFlightEntries: inFlight.map(e => ({
+      memberId: e.memberId,
+      before: typeof e.before === "string" ? e.before : "{}",
+      appliedKeys: [...e.appliedKeys],
+    })),
+    appliedEntries: snap.appliedEntries.map(e => ({
+      memberId: e.memberId,
+      before: typeof e.before === "string" ? e.before : "{}",
+      appliedKeys: [...e.appliedKeys],
+    })),
+  };
+}
+
+async function reconcileInFlightEntries(runner, snapshot, snapshotPath) {
+  if (snapshot.inFlightEntries.length === 0) return 0;
+  const liveById = new Map();
+  const ids = [...new Set(snapshot.inFlightEntries.map(e => e.memberId))];
+  for (const idBatch of chunk(ids, READBACK_CHUNK_SIZE)) {
+    const inSql = idBatch.map(sqlLiteral).join(",");
+    const rows = await runner.query(`SELECT id, unlocked_tags FROM members WHERE id IN (${inSql})`);
+    for (const row of rows) {
+      liveById.set(row.id, parseUnlockedJson(row.unlocked_tags));
+    }
+  }
+  let reconciled = 0;
+  let allPrecedingCommitted = true;
+  for (const entry of snapshot.inFlightEntries) {
+    const actual = liveById.get(entry.memberId);
+    const committedKeys = entry.appliedKeys.filter(k => actual?.[k] === true);
+    if (committedKeys.length > 0) {
+      mergeAppliedEntry(snapshot, {
+        memberId: entry.memberId,
+        before: entry.before,
+        appliedKeys: committedKeys,
+      });
+      reconciled++;
+    }
+    if (committedKeys.length === entry.appliedKeys.length && allPrecedingCommitted) {
+      advanceLastMemberId(snapshot, entry.memberId);
+    } else {
+      allPrecedingCommitted = false;
+    }
+  }
+  snapshot.inFlightEntries = [];
+  persistSnapshot(snapshotPath, snapshot, false);
+  return reconciled;
+}
+
+function isStrictlyAscending(entries) {
+  for (let i = 1; i < entries.length; i++) {
+    if (!(entries[i].memberId > entries[i - 1].memberId)) return false;
+  }
+  return true;
+}
+
+function recordSkippedEntry(skipped, snapshotPath, entry, err) {
+  const errMsg = String(err instanceof Error ? err.message : err).slice(0, 200);
+  const existing = skipped.find(s => s.memberId === entry.memberId);
+  if (existing) {
+    existing.error = errMsg;
+  } else {
+    skipped.push({ memberId: entry.memberId, error: errMsg });
+  }
+  writeAtomicPrivateJson(`${snapshotPath}.skipped.json`, { version: 1, skipped });
+}
+
+function clearSkippedEntry(skipped, snapshotPath, memberId) {
+  const idx = skipped.findIndex(s => s.memberId === memberId);
+  if (idx === -1) return;
+  skipped.splice(idx, 1);
+  writeAtomicPrivateJson(`${snapshotPath}.skipped.json`, { version: 1, skipped });
 }
 
 async function applyPendingWriteBatches(runner, pendingEntries, { batchSize, snapshot, snapshotPath, skipped, state }) {
@@ -1067,25 +1194,25 @@ async function applyPendingWriteBatches(runner, pendingEntries, { batchSize, sna
 
     if (batchWriteOk) {
       // Verification runs outside write-fallback catch so a readback error always aborts
-      // (leaving inFlightEntries intact for safe restore!).
+      // (leaving inFlightEntries intact for safe restore or --resume reconciliation!).
       if (!(await verifyBatchUnlocked(runner, batch))) {
         throw new ReadbackMismatchError(`Write batch ${state.writeBatches} failed immediate readback verification.`);
       }
       for (const entry of batch) {
-        snapshot.appliedEntries.push(toSnapshotRecord(entry));
+        mergeAppliedEntry(snapshot, toSnapshotRecord(entry));
+        clearSkippedEntry(skipped, snapshotPath, entry.memberId);
       }
       snapshot.inFlightEntries = [];
-      snapshot.lastMemberId = batch[batch.length - 1].memberId;
+      if (skipped.length === 0) {
+        advanceLastMemberId(snapshot, batch[batch.length - 1].memberId);
+      }
       persistSnapshot(snapshotPath, snapshot, false);
       state.updated += batch.length;
     } else if (batch.length === 1) {
-      // Single-row fallback per SOP §5: skip individual stuck row.
+      // Single-row fallback per SOP §5: persist skipped row immediately and freeze cursor before it.
       snapshot.inFlightEntries = [];
       persistSnapshot(snapshotPath, snapshot, false);
-      skipped.push({
-        memberId: batch[0].memberId,
-        error: String(batchWriteErr instanceof Error ? batchWriteErr.message : batchWriteErr).slice(0, 200),
-      });
+      recordSkippedEntry(skipped, snapshotPath, batch[0], batchWriteErr);
     } else {
       snapshot.inFlightEntries = [];
       persistSnapshot(snapshotPath, snapshot, false);
@@ -1104,18 +1231,18 @@ async function applyPendingWriteBatches(runner, pendingEntries, { batchSize, sna
           if (!(await verifyBatchUnlocked(runner, [entry]))) {
             throw new ReadbackMismatchError("Single-row immediate readback verification failed.");
           }
-          snapshot.appliedEntries.push(toSnapshotRecord(entry));
+          mergeAppliedEntry(snapshot, toSnapshotRecord(entry));
+          clearSkippedEntry(skipped, snapshotPath, entry.memberId);
           snapshot.inFlightEntries = [];
-          snapshot.lastMemberId = entry.memberId;
+          if (skipped.length === 0) {
+            advanceLastMemberId(snapshot, entry.memberId);
+          }
           persistSnapshot(snapshotPath, snapshot, false);
           state.updated++;
         } else {
           snapshot.inFlightEntries = [];
           persistSnapshot(snapshotPath, snapshot, false);
-          skipped.push({
-            memberId: entry.memberId,
-            error: String(rowWriteErr instanceof Error ? rowWriteErr.message : rowWriteErr).slice(0, 200),
-          });
+          recordSkippedEntry(skipped, snapshotPath, entry, rowWriteErr);
         }
       }
     }
@@ -1127,6 +1254,7 @@ export async function applyBackfill(adapter, {
   scope,
   snapshotPath,
   planPath,
+  resume = false,
   cardBatchSize = DEFAULT_CARD_BATCH_SIZE,
   memberBatchSize = DEFAULT_MEMBER_BATCH_SIZE,
   readLimit = DEFAULT_READ_LIMIT,
@@ -1147,33 +1275,70 @@ export async function applyBackfill(adapter, {
   assertPauseMs(pauseMs);
 
   const plan = planPath !== undefined ? loadAndValidatePlan(planPath, { mode, scope }) : null;
+  let snapshot;
+  let resumedFromApplied = 0;
+  if (resume) {
+    snapshot = loadAndValidateResumeSnapshot(snapshotPath, { mode, scope });
+    resumedFromApplied = snapshot.appliedEntries.length;
+  }
+
   const runner = createRunner(adapter, { pauseMs });
   const hasUnlockedTagsColumn = await checkHasUnlockedTagsColumn(runner);
   if (!hasUnlockedTagsColumn) {
     throw new Error("members.unlocked_tags column does not exist. Apply the discovery_tag_unlocks migration first.");
   }
 
-  const snapshot = {
-    version: 2,
-    mode,
-    scope,
-    createdAt: new Date().toISOString(),
-    plannedCount: 0,
-    lastMemberId: null,
-    inFlightEntries: [],
-    appliedEntries: [],
-  };
-  // Reserve snapshot path atomically (0600, fail if file already exists) before any D1 write.
-  persistSnapshot(snapshotPath, snapshot, true);
-
+  let reconciledInFlight = 0;
   const skipped = [];
+  if (resume) {
+    reconciledInFlight = await reconcileInFlightEntries(runner, snapshot, snapshotPath);
+    const priorSkippedPath = `${snapshotPath}.skipped.json`;
+    if (existsSync(priorSkippedPath)) {
+      try {
+        const prior = JSON.parse(readFileSync(priorSkippedPath, "utf8"));
+        if (Array.isArray(prior?.skipped)) skipped.push(...prior.skipped);
+      } catch { /* Ignore unreadable prior sidecar; new skips will still be recorded. */ }
+    }
+  } else {
+    snapshot = {
+      version: 2,
+      mode,
+      scope,
+      createdAt: new Date().toISOString(),
+      plannedCount: 0,
+      lastMemberId: null,
+      inFlightEntries: [],
+      appliedEntries: [],
+    };
+    // Reserve snapshot path atomically (0600, fail if file already exists) before any D1 write.
+    persistSnapshot(snapshotPath, snapshot, true);
+  }
+
   const state = { updated: 0, writeBatches: 0 };
 
   if (plan) {
     let alreadySatisfied = 0;
     let missingMembers = 0;
     let plannedUpdates = 0;
-    const chunks = chunk(plan.entries, batchSize);
+    let remainingPlanEntries = plan.entries;
+    if (resume) {
+      const appliedKeysById = new Map(snapshot.appliedEntries.map(e => [e.memberId, new Set(e.appliedKeys)]));
+      const skippedIds = new Set(skipped.map(s => s.memberId));
+      const canUseCursor = snapshot.lastMemberId !== null && isStrictlyAscending(plan.entries);
+      remainingPlanEntries = [];
+      for (const item of plan.entries) {
+        const doneByCursor = canUseCursor && item.memberId <= snapshot.lastMemberId && !skippedIds.has(item.memberId);
+        const appliedKeys = appliedKeysById.get(item.memberId);
+        const doneByApplied = appliedKeys !== undefined && item.expectedKeys.every(k => appliedKeys.has(k));
+        if (doneByCursor || doneByApplied) {
+          alreadySatisfied++;
+        } else {
+          remainingPlanEntries.push(item);
+        }
+      }
+    }
+
+    const chunks = chunk(remainingPlanEntries, batchSize);
     for (let i = 0; i < chunks.length; i++) {
       const planBatch = chunks[i];
       const inSql = planBatch.map(e => sqlLiteral(e.memberId)).join(",");
@@ -1204,16 +1369,19 @@ export async function applyBackfill(adapter, {
         });
       }
 
-      snapshot.plannedCount = plannedUpdates;
+      snapshot.plannedCount = Math.max(snapshot.plannedCount, snapshot.appliedEntries.length + pending.length);
       if (pending.length > 0) {
         await applyPendingWriteBatches(runner, pending, { batchSize, snapshot, snapshotPath, skipped, state });
       }
-      snapshot.lastMemberId = planBatch[planBatch.length - 1].memberId;
+      if (skipped.length === 0) {
+        advanceLastMemberId(snapshot, planBatch[planBatch.length - 1].memberId);
+      }
       if ((i + 1) % 10 === 0 || i + 1 === chunks.length) {
         const s = runner.stats();
-        onProgress?.(`phase=apply-plan batch=${i + 1}/${chunks.length} updated=${state.updated} skipped=${skipped.length} maxQueryRowsRead=${s.maxQueryRowsRead}`);
+        onProgress?.(`phase=apply-plan batch=${i + 1}/${chunks.length} updated=${state.updated} totalApplied=${snapshot.appliedEntries.length} skipped=${skipped.length} maxQueryRowsRead=${s.maxQueryRowsRead}`);
       }
     }
+    snapshot.plannedCount = Math.max(snapshot.plannedCount, snapshot.appliedEntries.length);
     persistSnapshot(snapshotPath, snapshot, false);
     if (skipped.length > 0) {
       writeAtomicPrivateJson(`${snapshotPath}.skipped.json`, { version: 1, skipped });
@@ -1222,11 +1390,15 @@ export async function applyBackfill(adapter, {
     return {
       mode,
       source: "plan",
+      resumed: Boolean(resume),
+      resumedFromApplied,
+      reconciledInFlight,
       totalEligible: plan.entries.length,
       alreadySatisfied,
       missingMembers,
       plannedUpdates,
       updated: state.updated,
+      totalApplied: snapshot.appliedEntries.length,
       skipped: skipped.length,
       batches: state.writeBatches,
       queryCount: s.queryCount,
@@ -1243,15 +1415,19 @@ export async function applyBackfill(adapter, {
     metadata,
     memberBatchSize,
     readLimit,
+    startAfterMemberId: resume ? snapshot.lastMemberId : null,
     onProgress,
     onMemberBatch: async (batchPending, lastId) => {
       snapshot.plannedCount += batchPending.length;
       if (batchPending.length > 0) {
         await applyPendingWriteBatches(runner, batchPending, { batchSize, snapshot, snapshotPath, skipped, state });
       }
-      snapshot.lastMemberId = lastId;
+      if (skipped.length === 0) {
+        advanceLastMemberId(snapshot, lastId);
+      }
     },
   });
+  snapshot.plannedCount = Math.max(snapshot.plannedCount, snapshot.appliedEntries.length);
   persistSnapshot(snapshotPath, snapshot, false);
 
   if (skipped.length > 0) {
@@ -1262,10 +1438,14 @@ export async function applyBackfill(adapter, {
   return {
     mode,
     source: "live-stream",
+    resumed: Boolean(resume),
+    resumedFromApplied,
+    reconciledInFlight,
     totalEligible: scan.summary.combined.totalEligible,
     alreadySatisfied: scan.summary.writes.alreadySatisfied,
     plannedUpdates: scan.summary.writes.pendingUpdates,
     updated: state.updated,
+    totalApplied: snapshot.appliedEntries.length,
     skipped: skipped.length,
     batches: state.writeBatches,
     memberBatches: scan.summary.memberBatches,
@@ -1438,6 +1618,7 @@ async function main() {
       config: { type: "string" },
       plan: { type: "string" },
       snapshot: { type: "string" },
+      resume: { type: "boolean", default: false },
       "card-batch-size": { type: "string", default: String(DEFAULT_CARD_BATCH_SIZE) },
       "member-batch-size": { type: "string", default: String(DEFAULT_MEMBER_BATCH_SIZE) },
       "read-limit": { type: "string", default: String(DEFAULT_READ_LIMIT) },
@@ -1450,7 +1631,7 @@ async function main() {
   const [command = "dry-run"] = positionals;
   if (positionals.length > 1 || !["dry-run", "apply", "readback", "restore"].includes(command)) {
     throw new Error(
-      "Usage: node scripts/backfill-tag-unlocks.mjs [dry-run|apply|readback|restore] [--remote] [--persist-to DIR] [--config PATH] [--plan PATH] [--snapshot PATH] [--member-batch-size N] [--read-limit N] [--card-batch-size N] [--batch-size N] [--pause-ms N] [--progress] [--quiet]",
+      "Usage: node scripts/backfill-tag-unlocks.mjs [dry-run|apply|readback|restore] [--remote] [--persist-to DIR] [--config PATH] [--plan PATH] [--snapshot PATH] [--resume] [--member-batch-size N] [--read-limit N] [--card-batch-size N] [--batch-size N] [--pause-ms N] [--progress] [--quiet]",
     );
   }
   assertNonEmptyPath(values.plan, "--plan");
@@ -1463,6 +1644,9 @@ async function main() {
   }
   if (values.remote && values["persist-to"] !== undefined) {
     throw new Error("--persist-to is only valid for local D1.");
+  }
+  if (values.resume && command !== "apply") {
+    throw new Error("--resume is only valid for apply.");
   }
   if (command === "dry-run" && values.snapshot !== undefined) {
     throw new Error("dry-run is strictly read-only and does not take --snapshot.");
@@ -1514,6 +1698,7 @@ async function main() {
       scope,
       snapshotPath: values.snapshot,
       planPath: values.plan,
+      resume: values.resume,
       cardBatchSize,
       memberBatchSize,
       readLimit,

@@ -488,6 +488,261 @@ test("supports dry-run --plan -> apply --plan --snapshot without re-scanning con
   }
 });
 
+test("supports same-snapshot --resume after mid-run interruption for both --plan and live-stream modes, reconciling committed and uncommitted inFlightEntries", async () => {
+  const tmpDir = mkdtempSync(join(tmpdir(), "tag-unlock-resume-"));
+  try {
+    // 1. --plan mode: interrupt after batch 1 (clean stop), then resume with same snapshot; also test already-committed & uncommitted inFlightEntries
+    const db1 = makeMemoryDb({ withDiscoveryTagMigration: true });
+    try {
+      seedFixture(db1);
+      const base1 = makeAdapter(db1);
+      const planPath1 = join(tmpDir, "plan1.json");
+      const snapPath1 = join(tmpDir, "snap1.json");
+      const computed = await computePlan(base1, { cardBatchSize: 5, memberBatchSize: 5, readLimit: 10, pauseMs: 0 });
+      writePlanFile(planPath1, { mode: "local", scope: "memory-test:resume-1", entries: computed.entries });
+
+      // Simulate SIGKILL right after batch 2 commits to D1 (before batch 2 readback!)
+      let execCalls = 0;
+      const killOnSecondWriteReadback = {
+        query(sql) {
+          if (execCalls === 2 && /SELECT id, unlocked_tags FROM members WHERE id IN/i.test(sql)) {
+            throw new Error("simulated_sigkill_after_commit");
+          }
+          return base1.query(sql);
+        },
+        exec(sql) {
+          execCalls++;
+          return base1.exec(sql);
+        },
+      };
+      await assert.rejects(
+        () => applyBackfill(killOnSecondWriteReadback, {
+          mode: "local",
+          scope: "memory-test:resume-1",
+          planPath: planPath1,
+          snapshotPath: snapPath1,
+          batchSize: 2,
+          pauseMs: 0,
+        }),
+        /simulated_sigkill_after_commit/,
+      );
+      const midSnap = JSON.parse(readFileSync(snapPath1, "utf8"));
+      assert.equal(midSnap.appliedEntries.length, 2);
+      assert.equal(midSnap.inFlightEntries.length, 2); // committed on D1, not yet promoted!
+
+      // Without --resume, reusing same snapshot still refuses with EEXIST
+      await assert.rejects(
+        () => applyBackfill(base1, {
+          mode: "local",
+          scope: "memory-test:resume-1",
+          planPath: planPath1,
+          snapshotPath: snapPath1,
+          batchSize: 2,
+          pauseMs: 0,
+        }),
+        /EEXIST/,
+      );
+
+      // With --resume and wrong scope, refuses before touching D1
+      await assert.rejects(
+        () => applyBackfill(base1, {
+          mode: "local",
+          scope: "memory-test:wrong-scope",
+          planPath: planPath1,
+          snapshotPath: snapPath1,
+          resume: true,
+          batchSize: 2,
+          pauseMs: 0,
+        }),
+        /does not match/i,
+      );
+
+      // With --resume and matching scope: reconciles the 2 committed inFlight entries, finishes remaining 6 in SAME snapshot
+      const resumed1 = await applyBackfill(base1, {
+        mode: "local",
+        scope: "memory-test:resume-1",
+        planPath: planPath1,
+        snapshotPath: snapPath1,
+        resume: true,
+        batchSize: 2,
+        pauseMs: 0,
+      });
+      assert.equal(resumed1.resumed, true);
+      assert.equal(resumed1.resumedFromApplied, 2);
+      assert.equal(resumed1.reconciledInFlight, 2);
+      assert.equal(resumed1.updated, 6);
+      assert.equal(resumed1.totalApplied, 10);
+      assert.equal(resumed1.skipped, 0);
+
+      // Single snapshot verifies ALL 10 and restores ALL 10!
+      const rb1 = await readbackBackfill(base1, { mode: "local", scope: "memory-test:resume-1", snapshotPath: snapPath1, pauseMs: 0 });
+      assert.equal(rb1.totalEligible, 10);
+      assert.equal(rb1.verified, 10);
+      assert.equal(rb1.missing, 0);
+      assert.equal(rb1.inFlightCount, 0);
+
+      // Idempotent second --resume writes 0 rows and keeps all 10 entries
+      const idemResume = await applyBackfill(base1, {
+        mode: "local",
+        scope: "memory-test:resume-1",
+        planPath: planPath1,
+        snapshotPath: snapPath1,
+        resume: true,
+        batchSize: 2,
+        pauseMs: 0,
+      });
+      assert.equal(idemResume.updated, 0);
+      assert.equal(idemResume.totalApplied, 10);
+
+      const rest1 = await restoreSnapshot(base1, { mode: "local", scope: "memory-test:resume-1", snapshotPath: snapPath1, batchSize: 3, pauseMs: 0 });
+      assert.equal(rest1.restored, 10);
+      const afterRest1 = await computePlan(base1, { pauseMs: 0 });
+      assert.equal(afterRest1.summary.writes.pendingUpdates, 10);
+    } finally {
+      db1.close();
+    }
+
+    // 2. Live-stream mode (no --plan): interrupt between batches + uncommitted inFlightEntry, then --resume skips completed members!
+    const db2 = makeMemoryDb({ withDiscoveryTagMigration: true });
+    try {
+      seedFixture(db2);
+      const base2 = makeAdapter(db2);
+      const snapPath2 = join(tmpDir, "snap2.json");
+
+      let writeBatchesDone = 0;
+      let stopped = false;
+      const stopAfterFirstWriteBatch = {
+        query(sql) {
+          if (stopped) throw new Error("simulated_sigkill_between_batches");
+          const res = base2.query(sql);
+          if (writeBatchesDone === 1 && /SELECT id, unlocked_tags FROM members WHERE id IN/i.test(sql)) {
+            stopped = true;
+          }
+          return res;
+        },
+        exec(sql) {
+          if (stopped) throw new Error("simulated_sigkill_between_batches");
+          writeBatchesDone++;
+          return base2.exec(sql);
+        },
+      };
+      await assert.rejects(
+        () => applyBackfill(stopAfterFirstWriteBatch, {
+          mode: "local",
+          scope: "memory-test:resume-2",
+          snapshotPath: snapPath2,
+          cardBatchSize: 5,
+          memberBatchSize: 4,
+          readLimit: 4,
+          batchSize: 2,
+          pauseMs: 0,
+        }),
+        /simulated_sigkill_between_batches/,
+      );
+      const snapMid2 = JSON.parse(readFileSync(snapPath2, "utf8"));
+      assert.equal(snapMid2.appliedEntries.length, 2);
+      assert.ok(snapMid2.lastMemberId);
+      // Also simulate an uncommitted inFlight entry left by SIGKILL before D1 write committed!
+      snapMid2.inFlightEntries = [{ memberId: "m-pub-work", before: "{}", appliedKeys: ["r18g", "hardcore"] }];
+      writeFileSync(snapPath2, JSON.stringify(snapMid2, null, 2) + "\n", { mode: 0o600 });
+
+      // Resume in live-stream mode: assert Phase B starts directly at WHERE id > lastMemberId!
+      const memberQueriesOnResume = [];
+      const resumeAdapter2 = makeAdapter(db2, {
+        onQuery(sql) {
+          if (/FROM\s+members\b/i.test(sql) && /ORDER BY id ASC/i.test(sql)) {
+            memberQueriesOnResume.push(sql);
+          }
+        },
+      });
+      const resumed2 = await applyBackfill(resumeAdapter2, {
+        mode: "local",
+        scope: "memory-test:resume-2",
+        snapshotPath: snapPath2,
+        resume: true,
+        cardBatchSize: 5,
+        memberBatchSize: 4,
+        readLimit: 4,
+        batchSize: 2,
+        pauseMs: 0,
+      });
+      assert.equal(resumed2.resumed, true);
+      assert.equal(resumed2.resumedFromApplied, 2);
+      assert.equal(resumed2.updated, 8);
+      assert.equal(resumed2.totalApplied, 10);
+      assert.match(memberQueriesOnResume[0], new RegExp(`WHERE id > '${snapMid2.lastMemberId}'`));
+
+      const rb2 = await readbackBackfill(base2, { mode: "local", scope: "memory-test:resume-2", snapshotPath: snapPath2, pauseMs: 0 });
+      assert.equal(rb2.verified, 10);
+      assert.equal(rb2.missing, 0);
+
+      const rest2 = await restoreSnapshot(base2, { mode: "local", scope: "memory-test:resume-2", snapshotPath: snapPath2, batchSize: 3, pauseMs: 0 });
+      assert.equal(rest2.restored, 10);
+    } finally {
+      db2.close();
+    }
+
+    // 3. Skipped stuck row is persisted immediately, not lost on --resume, and clears once fixed
+    const dbSkip = makeMemoryDb({ withDiscoveryTagMigration: true });
+    try {
+      seedFixture(dbSkip);
+      dbSkip.exec(`CREATE TRIGGER fail_once BEFORE UPDATE ON members WHEN NEW.id='m-pub-ident' BEGIN SELECT RAISE(ABORT,'stuck'); END;`);
+      const snapSkip = join(tmpDir, "snap-skip.json");
+      const baseSkip = makeAdapter(dbSkip);
+      const firstRun = await applyBackfill(baseSkip, {
+        mode: "local",
+        scope: "memory-test:resume-skip",
+        snapshotPath: snapSkip,
+        batchSize: 3,
+        memberBatchSize: 5,
+        pauseMs: 0,
+      });
+      assert.equal(firstRun.skipped, 1);
+      assert.equal(firstRun.updated, 9);
+      const skipSidecar1 = JSON.parse(readFileSync(`${snapSkip}.skipped.json`, "utf8"));
+      assert.equal(skipSidecar1.skipped.length, 1);
+
+      // Fix the stuck row and re-run with --resume on the SAME snapshot -> retries m-pub-ident, reaches 10/10, clears skipped!
+      dbSkip.exec(`DROP TRIGGER fail_once;`);
+      const secondRun = await applyBackfill(baseSkip, {
+        mode: "local",
+        scope: "memory-test:resume-skip",
+        snapshotPath: snapSkip,
+        resume: true,
+        batchSize: 3,
+        memberBatchSize: 5,
+        pauseMs: 0,
+      });
+      assert.equal(secondRun.skipped, 0);
+      assert.equal(secondRun.updated, 1);
+      assert.equal(secondRun.totalApplied, 10);
+      const rbSkip = await readbackBackfill(baseSkip, { mode: "local", scope: "memory-test:resume-skip", snapshotPath: snapSkip, pauseMs: 0 });
+      assert.equal(rbSkip.verified, 10);
+      assert.equal(rbSkip.missing, 0);
+    } finally {
+      dbSkip.close();
+    }
+
+    // 4. --resume rejects non-existent snapshot file
+    const db3 = makeMemoryDb({ withDiscoveryTagMigration: true });
+    try {
+      await assert.rejects(
+        () => applyBackfill(makeAdapter(db3), {
+          mode: "local",
+          scope: "s",
+          snapshotPath: join(tmpDir, "missing-snap.json"),
+          resume: true,
+        }),
+        /does not exist/i,
+      );
+    } finally {
+      db3.close();
+    }
+  } finally {
+    rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test("handles pre-migration refusal, thrown readback abort, single-row skip without touching skipped rows on restore, malformed JSON repair, empty DB, and error sanitization", async () => {
   const tmpDir = mkdtempSync(join(tmpdir(), "tag-unlock-err-"));
   try {
@@ -671,6 +926,20 @@ test("CLI validates required flags and never leaks member IDs on dry-run", () =>
       stdio: ["ignore", "pipe", "pipe"],
     }),
     /non-empty/i,
+  );
+  assert.throws(
+    () => execFileSync(process.execPath, ["scripts/backfill-tag-unlocks.mjs", "dry-run", "--resume"], {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+    }),
+    /resume/i,
+  );
+  assert.throws(
+    () => execFileSync(process.execPath, ["scripts/backfill-tag-unlocks.mjs", "readback", "--resume"], {
+      cwd,
+      stdio: ["ignore", "pipe", "pipe"],
+    }),
+    /resume/i,
   );
   assert.throws(
     () => execFileSync(process.execPath, ["scripts/backfill-tag-unlocks.mjs", "dry-run", "--remote"], {
