@@ -95,6 +95,7 @@ it('all configured targets are safe local landings with attribution', () => {
         'bh-hut-dnd-20261201', 'vc-dnd-20261201',
         'bh-2206-dnd-update-20261206',
         'bh-60215-wendaolu-20261207',
+        'blog-dnd-actions-20261218',
       ].includes(code) ? 'H2DG5Q6Y'
       : code === 'bh-47099-sakiko-20261208' ? 'JNW49DBZ'
       : code === 'bh-60446-shibuya-20261208' ? 'CCCRM85M'
@@ -102,7 +103,7 @@ it('all configured targets are safe local landings with attribution', () => {
       : code === 'bh-60603-evolution-20261208' ? 'RFPEFEJN'
       : ['bh-72822-feixiao-20261202', 'bh-72822-firefly-20261210'].includes(code) ? 'R8P7JNNH'
       : code === 'bh-74604-endfield-20261203' ? 'PD9GXFUC'
-      : ['bh-78342-delta-20261203', 'bh-78342-delta-20261211'].includes(code) ? 'C3HWHRFQ'
+      : ['bh-78342-delta-20261203', 'bh-78342-delta-20261211', 'blog-card-delta-20261218'].includes(code) ? 'C3HWHRFQ'
       : code === 'bh-31066-honkai3-20261204' ? 'XSQ2BTYU'
       : ['bh-5818-onepiece-20261216', 'blog-card-onepiece-20261216'].includes(code) ? 'ZYNNAJRA'
       : ['vc-106327-lotm-20261216', 'blog-card-lotm-20261216'].includes(code) ? 'HM37U66G'
@@ -111,7 +112,7 @@ it('all configured targets are safe local landings with attribution', () => {
     else expect(url.searchParams.get('ref')).toBe(authorRef);
     const [source, medium] = code === 'vocus-dnd-actions-20261113' ? ['vocus', 'social']
       : code === 'cn-player-jinyong-20261127' ? ['player-share', 'social']
-      : code.startsWith('blog-card-') ? ['blog', 'blog']
+      : code.startsWith('blog-') ? ['blog', 'blog']
       : code.startsWith('vc-') ? ['vocus', 'blog']
       : code.startsWith('x-') ? ['x', 'social']
       : code.startsWith('dcard-') ? ['dcard', 'social']
@@ -177,6 +178,8 @@ it.each([
   ['vc-106327-lotm-20261216', '/cards/106327', 'HM37U66G', 'vocus', 'blog'],
   ['blog-card-lotm-20261216', '/cards/106327', 'HM37U66G', 'blog', 'blog'],
   ['blog-card-bofuri-20261217', '/cards/100184', '94A9H94Z', 'blog', 'blog'],
+  ['blog-card-delta-20261218', '/cards/101036', 'C3HWHRFQ', 'blog', 'blog'],
+  ['blog-dnd-actions-20261218', '/cards/100192', 'H2DG5Q6Y', 'blog', 'blog'],
 ])('serves the approved promotion short link %s for GET and HEAD', async (code, path, ref, source, medium) => {
   const expected = `${path}?ref=${ref}&utm_source=${source}&utm_medium=${medium}&utm_campaign=${code}`;
   for (const method of ['GET', 'HEAD']) {

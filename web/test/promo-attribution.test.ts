@@ -38,6 +38,7 @@ it('every configured landing sends the original campaign and saves the referral'
         'bh-hut-dnd-20261201', 'vc-dnd-20261201',
         'bh-2206-dnd-update-20261206',
         'bh-60215-wendaolu-20261207',
+        'blog-dnd-actions-20261218',
       ].includes(code) ? 'H2DG5Q6Y'
       : code === 'bh-47099-sakiko-20261208' ? 'JNW49DBZ'
       : code === 'bh-60446-shibuya-20261208' ? 'CCCRM85M'
@@ -45,7 +46,7 @@ it('every configured landing sends the original campaign and saves the referral'
       : code === 'bh-60603-evolution-20261208' ? 'RFPEFEJN'
       : ['bh-72822-feixiao-20261202', 'bh-72822-firefly-20261210'].includes(code) ? 'R8P7JNNH'
       : code === 'bh-74604-endfield-20261203' ? 'PD9GXFUC'
-      : ['bh-78342-delta-20261203', 'bh-78342-delta-20261211'].includes(code) ? 'C3HWHRFQ'
+      : ['bh-78342-delta-20261203', 'bh-78342-delta-20261211', 'blog-card-delta-20261218'].includes(code) ? 'C3HWHRFQ'
       : code === 'bh-31066-honkai3-20261204' ? 'XSQ2BTYU'
       : ['bh-5818-onepiece-20261216', 'blog-card-onepiece-20261216'].includes(code) ? 'ZYNNAJRA'
       : ['vc-106327-lotm-20261216', 'blog-card-lotm-20261216'].includes(code) ? 'HM37U66G'
@@ -85,6 +86,8 @@ it.each([
   ['vc-106327-lotm-20261216', 'HM37U66G', 'vc-106327-lotm-20261216', 'vocus', 'blog', '/cards/_'],
   ['blog-card-lotm-20261216', 'HM37U66G', 'blog-card-lotm-20261216', 'blog', 'blog', '/cards/_'],
   ['blog-card-bofuri-20261217', '94A9H94Z', 'blog-card-bofuri-20261217', 'blog', 'blog', '/cards/_'],
+  ['blog-card-delta-20261218', 'C3HWHRFQ', 'blog-card-delta-20261218', 'blog', 'blog', '/cards/_'],
+  ['blog-dnd-actions-20261218', 'H2DG5Q6Y', 'blog-dnd-actions-20261218', 'blog', 'blog', '/cards/_'],
   // Each platform owns the traffic for its own year-end links.
   ['bh-hut-fate-20261201', 'UVTEJ3N6', 'bh-hut-fate-20261201', 'bahamut', 'cabin', '/cards/_'],
   ['vc-fate-20261201', 'UVTEJ3N6', 'vc-fate-20261201', 'vocus', 'blog', '/cards/_'],

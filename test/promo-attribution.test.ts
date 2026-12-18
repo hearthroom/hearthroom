@@ -75,6 +75,8 @@ it('appends campaign at blob16 and separates campaigns on the same HTML page', a
     'bh-5818-onepiece-20261216', 'blog-card-onepiece-20261216',
     'vc-106327-lotm-20261216', 'blog-card-lotm-20261216',
     'blog-card-bofuri-20261217',
+    'blog-card-delta-20261218',
+    'blog-dnd-actions-20261218',
   ]) {
     points = [];
     const response = await visit('/cards/promo-fixture?utm_campaign=' + campaign, { headers: { Referer: 'https://forum.gamer.com.tw/' } });
