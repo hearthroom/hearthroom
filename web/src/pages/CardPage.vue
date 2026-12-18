@@ -731,6 +731,7 @@ watch(
               <dt>{{ $t("card.language") }}</dt><dd>{{ zoneLabel(card.zone) }}</dd>
             </dl>
             <div class="role__links">
+              <RouterLink v-if="stageAvailable && card.provider === DEFAULT_PROVIDER && (playRoleId || authorView)" :to="lp(`/cards/${encodeURIComponent(String(card.num ?? card.id))}/import`)">{{ $t("card.importChat") }}</RouterLink>
               <CardReportControl :card-id="reportTarget(card)" :own="own" />
               <!-- 加到主畫面：能裝網頁的瀏覽器才出現；成人卡要過了門（有鑰匙）才有 -->
               <button v-if="installable && ((card.rating !== 'R' && card.status !== 'unlisted' && card.status !== 'private') || card.shortcutKey)" type="button" @click="addToHome">{{ $t("card.addHome") }}</button>

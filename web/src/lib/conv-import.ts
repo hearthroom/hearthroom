@@ -1,0 +1,402 @@
+/**
+ * 歷史對話匯入客戶端：直連 Harbor Open API（/open/v1/conversation/imports*），
+ * 支援 4 MiB 分塊可續傳上傳、預覽估價即時讀回、背景記憶重建與斷點重試。
+ * 不經 Cloudflare Worker 緩存整份 50 MB 原始檔。
+ */
+import { UPSTREAM_API } from "./config";
+import { ApiError, authHeaders, json as upstreamJson } from "./api";
+
+export const MAX_IMPORT_BYTES = 50 * 1024 * 1024;
+export const MAX_IMPORT_MB = 50;
+export const MAX_MESSAGE_MB = 2;
+export const MAX_IMPORT_MESSAGES = 200_000;
+export const SAVE_LIMIT = 20;
+export const DEFAULT_CHUNK_SIZE = 4 * 1024 * 1024;
+
+export type ImportStatus =
+  | "uploading"
+  | "queued"
+  | "parsing"
+  | "ready_for_preview"
+  | "committing"
+  | "importing"
+  | "memory_pending"
+  | "memory_running"
+  | "memory_failed"
+  | "ready"
+  | "failed"
+  | "cancelled"
+  | "expired";
+
+export type BranchPolicy = "last_complete" | "first_complete" | "keep_all";
+
+export interface ImportEntity {
+  id: string;
+  role: "user" | "assistant" | "cast" | string;
+  name: string;
+}
+
+export interface ImportPreview {
+  vendor: string;
+  format: string;
+  title?: string;
+  characterName?: string;
+  messageCount: number;
+  userCount: number;
+  assistantCount: number;
+  stateSnapshotCount: number;
+  stateFieldNames?: string[];
+  entities?: ImportEntity[];
+  diagnosticCounts?: Record<string, number>;
+  totalDiagnostics: number;
+  estimatedChapters: number;
+  estimatedTokens: number;
+  memoryModel?: string;
+  estimatedCredits: number;
+  maxCredits: number;
+  estimatedSeconds: number;
+  availableCredits?: number;
+  sufficientBalance?: boolean;
+}
+
+export interface ImportJob {
+  importId: string;
+  roleId: string;
+  conversationId?: string;
+  status: ImportStatus;
+  vendor: string;
+  format: string;
+  filename: string;
+  declaredBytes: number;
+  uploadedBytes: number;
+  chunkSize: number;
+  expectedParts: number;
+  uploadedParts: number[];
+  totalMessages: number;
+  committedMessages: number;
+  memoryModel: string;
+  memoryEstimatedCredits: number;
+  memoryMaxCredits: number;
+  memoryActualCredits: number;
+  memoryTotalSegments: number;
+  memoryCompletedSegments: number;
+  memoryFailedSegments: number;
+  preview?: ImportPreview;
+  errorCode?: string;
+  errorLine?: number;
+  rawDeleted: boolean;
+  canonicalDeleted: boolean;
+  expiresAt: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface CommitImportOptions {
+  title?: string;
+  branchPolicy?: BranchPolicy;
+  rebuildMemory: boolean;
+}
+
+export const PRE_CONVERSATION_ACTIVE_STATUSES: ReadonlySet<ImportStatus> = new Set([
+  "uploading",
+  "queued",
+  "parsing",
+  "ready_for_preview",
+  "committing",
+  "importing",
+  "failed",
+]);
+
+export const RETRYABLE_FAILED_CODES: ReadonlySet<string> = new Set([
+  "storage_read_failed",
+  "canonical_missing",
+  "invalid_ndjson",
+  "import_parse_failed",
+  "conversation_limit_reached",
+]);
+
+export function isRetryableFailedJob(job: ImportJob): boolean {
+  if (job.status === "memory_failed") {
+    return job.errorCode !== "credit_cap_exceeded";
+  }
+  if (job.status !== "failed") return false;
+  if (job.errorCode === "conversation_limit_reached") return !job.canonicalDeleted;
+  if (!job.errorCode) return !job.rawDeleted;
+  return RETRYABLE_FAILED_CODES.has(job.errorCode) && (!job.rawDeleted || !job.canonicalDeleted);
+}
+
+const BASE = `${UPSTREAM_API}/open/v1/conversation/imports`;
+
+export async function createImportJob(
+  token: string,
+  input: { roleId: string; filename: string; byteSize: number; expectedParts?: number },
+): Promise<ImportJob> {
+  const res = await fetch(BASE, {
+    method: "POST",
+    headers: { ...authHeaders(token), "Content-Type": "application/json" },
+    body: JSON.stringify(input),
+  });
+  return upstreamJson<ImportJob>(res);
+}
+
+export async function listImportJobs(
+  token: string,
+  opts: { roleId?: string; limit?: number } = {},
+): Promise<ImportJob[]> {
+  const params = new URLSearchParams();
+  if (opts.roleId) params.set("roleId", opts.roleId);
+  if (opts.limit) params.set("limit", String(opts.limit));
+  const qs = params.toString();
+  const res = await fetch(qs ? `${BASE}?${qs}` : BASE, {
+    headers: authHeaders(token),
+    cache: "no-store",
+  });
+  const data = await upstreamJson<{ imports?: ImportJob[] }>(res);
+  return Array.isArray(data.imports) ? data.imports : [];
+}
+
+export async function getImportJob(token: string, importId: string): Promise<ImportJob> {
+  const res = await fetch(`${BASE}/${encodeURIComponent(importId)}`, {
+    headers: authHeaders(token),
+    cache: "no-store",
+  });
+  return upstreamJson<ImportJob>(res);
+}
+
+export async function uploadImportPart(
+  token: string,
+  importId: string,
+  partIndex: number,
+  chunk: Blob,
+  sha256Hex?: string,
+  signal?: AbortSignal,
+): Promise<ImportJob> {
+  const headers: Record<string, string> = {
+    ...authHeaders(token),
+    "Content-Type": "application/octet-stream",
+  };
+  if (sha256Hex) headers["X-Part-SHA256"] = sha256Hex;
+  const res = await fetch(`${BASE}/${encodeURIComponent(importId)}/parts/${partIndex}`, {
+    method: "PUT",
+    headers,
+    body: chunk,
+    signal,
+  });
+  return upstreamJson<ImportJob>(res);
+}
+
+export async function completeImportUpload(
+  token: string,
+  importId: string,
+  sha256Hex?: string,
+): Promise<ImportJob> {
+  const res = await fetch(`${BASE}/${encodeURIComponent(importId)}/complete`, {
+    method: "POST",
+    headers: { ...authHeaders(token), "Content-Type": "application/json" },
+    body: JSON.stringify(sha256Hex ? { sha256: sha256Hex } : {}),
+  });
+  return upstreamJson<ImportJob>(res);
+}
+
+export async function commitImportJob(
+  token: string,
+  importId: string,
+  opts: CommitImportOptions,
+): Promise<ImportJob> {
+  const res = await fetch(`${BASE}/${encodeURIComponent(importId)}/commit`, {
+    method: "POST",
+    headers: { ...authHeaders(token), "Content-Type": "application/json" },
+    body: JSON.stringify(opts),
+  });
+  return upstreamJson<ImportJob>(res);
+}
+
+export async function cancelImportJob(token: string, importId: string): Promise<ImportJob> {
+  const res = await fetch(`${BASE}/${encodeURIComponent(importId)}/cancel`, {
+    method: "POST",
+    headers: authHeaders(token),
+  });
+  return upstreamJson<ImportJob>(res);
+}
+
+export async function retryImportJob(token: string, importId: string): Promise<ImportJob> {
+  const res = await fetch(`${BASE}/${encodeURIComponent(importId)}/retry`, {
+    method: "POST",
+    headers: authHeaders(token),
+  });
+  return upstreamJson<ImportJob>(res);
+}
+
+export async function deleteImportedConversation(token: string, conversationId: string): Promise<void> {
+  const res = await fetch(`${UPSTREAM_API}/open/v1/conversation/delete`, {
+    method: "POST",
+    headers: { ...authHeaders(token), "Content-Type": "application/json" },
+    body: JSON.stringify({ conversationId }),
+  });
+  await upstreamJson<unknown>(res);
+}
+
+async function sha256OfBlob(blob: Blob): Promise<string | undefined> {
+  if (typeof crypto === "undefined" || !crypto.subtle) return undefined;
+  try {
+    const buf = await blob.arrayBuffer();
+    const digest = await crypto.subtle.digest("SHA-256", buf);
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
+  } catch {
+    return undefined;
+  }
+}
+
+export async function uploadFileResumable(
+  token: string,
+  initialJob: ImportJob,
+  file: File,
+  onProgress: (job: ImportJob, currentPart: number, totalParts: number) => void,
+  signal?: AbortSignal,
+): Promise<ImportJob> {
+  const chunkSize = initialJob.chunkSize > 0 ? initialJob.chunkSize : DEFAULT_CHUNK_SIZE;
+  const totalParts = Math.max(1, initialJob.expectedParts || Math.ceil(file.size / chunkSize));
+  const doneSet = new Set(initialJob.uploadedParts ?? []);
+  let current = initialJob;
+
+  for (let idx = 0; idx < totalParts; idx++) {
+    if (doneSet.has(idx)) continue;
+    if (signal?.aborted) throw new DOMException("Aborted", "AbortError");
+    const start = idx * chunkSize;
+    const end = Math.min(file.size, start + chunkSize);
+    const slice = file.slice(start, end);
+    const hash = await sha256OfBlob(slice);
+    current = await uploadImportPart(token, current.importId, idx, slice, hash, signal);
+    doneSet.add(idx);
+    onProgress(current, doneSet.size, totalParts);
+  }
+
+  return completeImportUpload(token, current.importId);
+}
+
+export function formatRebuildDuration(seconds: number | undefined, t: (k: string, p?: Record<string, unknown>) => string): string {
+  const s = Math.max(0, Math.round(Number(seconds) || 0));
+  if (s < 60) return t("importChat.quote.timeUnderMin");
+  if (s < 3600) {
+    const minutes = Math.max(1, Math.round(s / 60));
+    return t("importChat.quote.timeMinutes", { minutes });
+  }
+  const hours = Math.floor(s / 3600);
+  const minutes = Math.max(1, Math.round((s % 3600) / 60));
+  return t("importChat.quote.timeHoursMinutes", { hours, minutes });
+}
+
+export function formatBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function rebuildPercent(completed?: number, total?: number): number {
+  const t = Number(total) || 0;
+  const c = Number(completed) || 0;
+  if (t <= 0) return 0;
+  return Math.max(0, Math.min(100, Math.round((c / t) * 100)));
+}
+
+export function estimateRemainingSeconds(job: ImportJob): number {
+  const total = job.memoryTotalSegments || job.preview?.estimatedChapters || 0;
+  const done = job.memoryCompletedSegments || 0;
+  const baseSec = job.preview?.estimatedSeconds || 0;
+  if (total <= 0) return baseSec || 15;
+  const rem = Math.max(0, total - done);
+  if (rem === 0) return 10;
+  if (baseSec > 0) {
+    return Math.max(10, Math.round((baseSec * rem) / total));
+  }
+  return Math.max(10, Math.ceil(rem / 2) * 10);
+}
+
+export function modelDisplayName(code?: string): string {
+  if (!code) return "DeepSeek V4.1 Flash";
+  if (code.toLowerCase().includes("deepseek-v4.1-flash") || code.toLowerCase().includes("deepseek-v4-flash")) {
+    return "DeepSeek V4.1 Flash";
+  }
+  return code;
+}
+
+export function mapImportErrorMessage(
+  code: string | undefined,
+  errorLine: number | undefined,
+  retryable: boolean,
+  t: (k: string, p?: Record<string, unknown>) => string,
+): string {
+  let base = "";
+  switch (code) {
+    case "empty_import":
+      base = t("importChat.error.empty");
+      break;
+    case "file_too_large":
+    case "import_file_too_large":
+      base = t("importChat.error.fileTooLarge", { limitMb: MAX_IMPORT_MB });
+      break;
+    case "unsupported_format":
+    case "import_unsupported_format":
+      base = t("importChat.error.unsupportedFormat");
+      break;
+    case "invalid_utf8":
+    case "invalid_control_byte":
+      base = t("importChat.error.invalidEncoding");
+      break;
+    case "message_too_large":
+      base = t("importChat.error.messageTooLarge", { maxMessageMb: MAX_MESSAGE_MB });
+      break;
+    case "too_many_messages":
+      base = t("importChat.error.tooManyMessages", { maxMessages: MAX_IMPORT_MESSAGES.toLocaleString() });
+      break;
+    case "checksum_mismatch":
+    case "import_upload_incomplete":
+    case "upload_missing":
+      base = t("importChat.error.uploadIncomplete");
+      break;
+    case "storage_read_failed":
+    case "canonical_missing":
+    case "invalid_ndjson":
+    case "import_parse_failed":
+      base = retryable ? t("importChat.error.transientRetryable") : t("importChat.error.failedReselect");
+      break;
+    case "max_attempts_exceeded":
+      base = t("importChat.error.failedReselect");
+      break;
+    case "conversation_limit_reached":
+      base = t("importChat.error.saveLimitReached", { limit: SAVE_LIMIT });
+      break;
+    case "role_unavailable":
+    case "import_role_unavailable":
+    case "not_found":
+      base = t("importChat.error.roleUnavailable");
+      break;
+    case "import_already_committed":
+      base = t("importChat.error.alreadyCommitted");
+      break;
+    case "import_state_conflict":
+      base = t("importChat.error.stateConflict");
+      break;
+    case "conversation_memory_rebuilding":
+      base = t("importChat.rebuild.runningNoDelete");
+      break;
+    case "import_unavailable":
+      base = t("importChat.error.serviceUnavailable");
+      break;
+    default:
+      base = retryable ? t("importChat.error.transientRetryable") : t("importChat.error.failedReselect");
+      break;
+  }
+  if (errorLine && errorLine > 0) {
+    return `${base} ${t("importChat.error.lineHint", { line: errorLine })}`;
+  }
+  return base;
+}
+
+export function extractApiCode(err: unknown): { status: number; code: string } {
+  if (err instanceof ApiError) {
+    return { status: err.status, code: err.code || "" };
+  }
+  return { status: 0, code: "" };
+}

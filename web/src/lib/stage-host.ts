@@ -320,6 +320,19 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
           if (isPlayHost()) window.location.assign(`https://${communityHostForHistory()}${deps.lp('/library?tab=conversations')}`);
           else void deps.router.push(deps.lp('/library?tab=conversations'));
         },
+        ...(!deps.guest && !deps.reviewId && provider === DEFAULT_PROVIDER ? {
+          toImportChat: (targetRoleId: string, jobId?: string) => {
+            const cardId = playingCardOf(targetRoleId) || targetRoleId;
+            const qs = jobId ? `?job=${encodeURIComponent(jobId)}` : '';
+            const path = deps.lp(`/cards/${encodeURIComponent(cardId)}/import${qs}`);
+            if (isPlayHost()) window.open(`https://${communityHostForHistory()}${path}`, '_blank', 'noopener');
+            else void deps.router.push(path);
+          },
+        } : {}),
+        toWallet: () => {
+          const path = deps.lp('/wallet');
+          window.open(isPlayHost() ? `https://${communityHostForHistory()}${path}` : path, '_blank', 'noopener');
+        },
         back: backToPreviousOrCard,
         toEntry: backToPreviousOrCard,
         // 從主畫面圖示開進來的獨立卡片 App：沒有上一頁，舞台（頁首與沙箱殼的頁首）都不畫返回鍵

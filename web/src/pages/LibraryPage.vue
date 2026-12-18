@@ -7,6 +7,7 @@ import {useSession} from '@/lib/session';
 import {useLocalePath} from '@/lib/use-locale';
 import {displayName} from '@/lib/display-name';
 import {fetchConversations,previewConversationDeletion,deleteConversations,setConversationHidden,restoreFavoriteBookmarks,libraryRequest,isUnavailableFavorite,type LibraryFavorite,type ConversationSummary,type ConversationDeletionPreview} from '@/lib/library';
+import {isRetryableFailedJob,listImportJobs,PRE_CONVERSATION_ACTIVE_STATUSES,type ImportJob} from '@/lib/conv-import';
 import {confirmDialog,confirmState,settleConfirm} from '@/lib/confirm';
 import {pageAway} from '@/pet/enabled';
 import {contentLang,pageTitle} from '@/lib/i18n';
@@ -23,8 +24,34 @@ const allTabs=['conversations','favorites','following'] as const;
 const tabs: readonly (typeof allTabs)[number][]=stageAvailable ? allTabs : allTabs.filter(key => key !== 'conversations');
 const tab=computed(()=>tabs.includes(route.query.tab as typeof tabs[number])?route.query.tab as typeof tabs[number]:tabs[0]);
 const page=computed(()=>Math.max(1,Math.floor(Number(route.query.page)||1)));
-const chats=ref<ConversationSummary[]>([]),cards=ref<LibraryFavorite[]>([]),authors=ref<{handle:string;name:string;avatar:string;bio:string}[]>([]);
+const chats=ref<ConversationSummary[]>([]),activeImports=ref<ImportJob[]>([]),cards=ref<LibraryFavorite[]>([]),authors=ref<{handle:string;name:string;avatar:string;bio:string}[]>([]);
 const loading=ref(true),failed=ref(false),hasNext=ref(false),managing=ref(false),selected=ref<string[]>([]),locked=ref(false);
+let rebuildPollTimer:ReturnType<typeof setTimeout>|undefined;
+const importCardTarget=(j:ImportJob)=>{
+ const matched=chats.value.find(c=>c.conversationRoleId===j.roleId&&c.cardNumber);
+ return matched?.cardNumber ? String(matched.cardNumber) : j.roleId;
+};
+const importActionLabel=(j:ImportJob)=>{
+ if(j.status==='uploading')return t('importChat.upload.continue');
+ if(j.status==='ready_for_preview')return t('importChat.activeJobs.viewPreview');
+ if(j.status==='failed')return t(isRetryableFailedJob(j)?'importChat.activeJobs.retry':'importChat.error.reselectFile');
+ return t('importChat.activeJobs.viewProgress');
+};
+const importStatusChip=(j:ImportJob)=>{
+ if(j.status==='queued')return t('importChat.parse.queuedChip');
+ if(j.status==='parsing')return t('importChat.parse.runningChip');
+ if(j.status==='committing'||j.status==='importing')return t('importChat.chip.importing');
+ if(j.status==='failed')return t('importChat.chip.importFailed');
+ return '';
+};
+function scheduleRebuildPoll(){
+ clearTimeout(rebuildPollTimer);rebuildPollTimer=undefined;
+ if(tab.value!=='conversations')return;
+ const hasActive=chats.value.some(c=>c.memoryRebuildStatus==='pending'||c.memoryRebuildStatus==='running')||activeImports.value.some(j=>j.status==='queued'||j.status==='parsing'||j.status==='committing'||j.status==='importing');
+ if(!hasActive)return;
+ rebuildPollTimer=setTimeout(()=>{if(!document.hidden&&!locked.value)void load(true);else scheduleRebuildPoll();},12000);
+}
+function onVisibility(){if(!document.hidden&&tab.value==='conversations'&&!locked.value&&(chats.value.some(c=>c.memoryRebuildStatus==='pending'||c.memoryRebuildStatus==='running')||activeImports.value.length))void load(true);}
 const notice=ref(''),retry=shallowRef<(()=>Promise<void>)|undefined>();
 let feedbackSequence=0;
 const toast=shallowRef<{id:number;text:string;action?:()=>Promise<void>;label?:string}>();
@@ -36,7 +63,18 @@ async function load(quiet=false){
  const seq=++sequence;if(!quiet){loading.value=true;failed.value=false;chats.value=[];cards.value=[];authors.value=[];hasNext.value=false;}
  document.title=pageTitle(t('library.title'));
  try{const token=await session.accessToken();if(!token)throw new Error('auth');
-  if(tab.value==='conversations'){const result=await fetchConversations(token,contentLang(locale.value),page.value);if(seq===sequence){chats.value=result.conversations;hasNext.value=result.hasNextPage;}}
+  if(tab.value==='conversations'){
+   const [result,imports]=await Promise.all([
+    fetchConversations(token,contentLang(locale.value),page.value),
+    listImportJobs(token,{limit:10}).catch(()=>[] as ImportJob[]),
+   ]);
+   if(seq===sequence){
+    chats.value=result.conversations;
+    hasNext.value=result.hasNextPage;
+    activeImports.value=imports.filter(j=>PRE_CONVERSATION_ACTIVE_STATUSES.has(j.status));
+    scheduleRebuildPoll();
+   }
+  }
   else{const result=await libraryRequest<{items:LibraryFavorite[]|typeof authors.value;hasNext:boolean}>(`${tab.value}?offset=${(page.value-1)*24}&lang=${contentLang(locale.value)}`,token);if(seq===sequence){if(tab.value==='favorites')cards.value=result.items as LibraryFavorite[];else authors.value=result.items as typeof authors.value;hasNext.value=result.hasNext;}}
   return seq===sequence;
  }catch{if(seq===sequence){if(quiet){notice.value=t('library.loadFailed');retry.value=async()=>{await load(true);};}else failed.value=true;}return false;}
@@ -118,14 +156,26 @@ const petAway=computed(()=>tab.value==='conversations'||managing.value);
 watch(petAway,(on,before)=>{if(on)pageAway.value++;else if(before)pageAway.value--;},{flush:'sync',immediate:true});
 watch([tab,page],()=>{managing.value=false;selected.value=[];toast.value=undefined;clearFailure();});
 watch([tab,page,locale,()=>session.me,()=>session.profile?.showNsfw,()=>session.profile?.hiddenTags?.join(',')],()=>{void load();},{immediate:true});
-onMounted(()=>document.addEventListener('keydown',key));onBeforeRouteLeave(()=>!locked.value);onBeforeRouteUpdate(()=>!locked.value);
-onBeforeUnmount(()=>{document.removeEventListener('keydown',key);if(petAway.value)pageAway.value--;sequence++;});
+onMounted(()=>{document.addEventListener('keydown',key);document.addEventListener('visibilitychange',onVisibility);});onBeforeRouteLeave(()=>!locked.value);onBeforeRouteUpdate(()=>!locked.value);
+onBeforeUnmount(()=>{document.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',onVisibility);clearTimeout(rebuildPollTimer);if(petAway.value)pageAway.value--;sequence++;});
 </script>
 <template>
  <div class="page library" :class="{'library--manage':managing}">
   <header class="library__header"><div><p class="eyebrow">{{$t('library.eyebrow')}}</p><h1 class="display">{{$t('library.title')}}</h1><p class="muted">{{$t('library.hint')}}</p></div><RouterLink class="btn library__discover" :to="lp('/')">{{$t('library.discover')}} <AccountIcon name="arrow" /></RouterLink></header>
   <nav class="library__tabs" :inert="locked" :aria-label="$t('library.title')"><RouterLink v-for="item in tabs" :key="item" :to="{path:lp('/library'),query:{tab:item}}" :aria-current="tab===item?'page':undefined" :class="{'library__tab--on':tab===item}">{{$t(`library.${item}`)}}</RouterLink></nav>
   <div class="library__context"><p class="muted">{{$t(`library.${tab}Hint`)}}</p><button v-if="tab==='favorites'&&!loading&&cards.length" class="btn btn--ghost" data-favorite-select :disabled="locked" @click="managing?finish():managing=true">{{$t(managing?'library.favoritesBulk.cancelSelection':'library.favoritesBulk.select')}}</button></div>
+  <section v-if="tab==='conversations'&&!loading&&activeImports.length" class="panel library__imports">
+   <h2 class="library__imports-title">{{$t('importChat.activeJobs.title',{n:activeImports.length},activeImports.length)}}</h2>
+   <ul class="library__imports-list">
+    <li v-for="imp in activeImports" :key="imp.importId" class="library__imports-row">
+     <div class="library__imports-info">
+      <strong class="library__imports-name">{{imp.preview?.characterName||imp.filename}}</strong>
+      <span class="subtle">{{imp.filename}}<template v-if="importStatusChip(imp)"> · {{importStatusChip(imp)}}</template></span>
+     </div>
+     <RouterLink class="btn btn--sm btn--primary" :to="lp(`/cards/${encodeURIComponent(importCardTarget(imp))}/import?job=${encodeURIComponent(imp.importId)}`)">{{importActionLabel(imp)}}</RouterLink>
+    </li>
+   </ul>
+  </section>
   <div v-if="notice" class="notice notice--error library__failure" role="alert"><p>{{notice}}</p><button v-if="retry" class="btn" :disabled="locked" @click="retry()">{{$t('library.retry')}}</button></div>
   <div v-if="failed" class="empty panel" role="alert"><p class="empty__title">{{$t('library.loadFailed')}}</p><button class="btn" @click="load()">{{$t('library.retry')}}</button></div>
   <CardGrid v-else-if="tab==='favorites'&&loading" :cards="[]" loading />
@@ -144,6 +194,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',key);if(petAway.valu
 .library__tabs{display:flex;gap:var(--s-5);border-bottom:1px solid var(--border)}.library__tabs a{display:flex;align-items:center;min-height:48px;padding:var(--s-3) var(--s-1);font-weight:600;color:var(--text-2);border-bottom:2px solid transparent;text-align:center}.library__tabs .library__tab--on{color:var(--accent-text);border-color:var(--accent)}
 .library__context{display:flex;align-items:center;gap:var(--s-3);justify-content:space-between;padding-block:var(--s-5);font-size:14px}.library__context p{min-width:0}.library__context .btn{flex:none;min-height:44px}
 .library__failure{display:flex;align-items:center;justify-content:space-between;gap:var(--s-3);margin-bottom:var(--s-4)}.library__failure p{overflow-wrap:anywhere}.library__failure .btn{flex:none}
+.library__imports{display:grid;gap:var(--s-3);padding:var(--s-4);margin-bottom:var(--s-4)}.library__imports-title{font-size:15px;font-weight:600;margin:0}.library__imports-list{list-style:none;margin:0;padding:0;display:grid;gap:var(--s-2)}.library__imports-row{display:flex;align-items:center;justify-content:space-between;gap:var(--s-3);padding:var(--s-3);border-radius:var(--r-sm);background:var(--surface-2);min-width:0}.library__imports-info{display:grid;gap:2px;min-width:0}.library__imports-name{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .library__rows{display:grid;gap:var(--s-3)}.library__ghost{min-height:112px;border-radius:var(--r-lg)}.library__authors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-4)}.followed{min-width:0;display:flex;align-items:center;justify-content:space-between;gap:var(--s-4);padding:var(--s-5)}.followed__identity{display:flex;align-items:center;gap:var(--s-3);min-width:0;flex:1}.followed__identity>img,.followed__identity>span{width:48px;height:48px;border-radius:var(--r-pill);object-fit:cover;flex:none}.followed__identity div{min-width:0}.followed h2{font-size:1rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.followed__identity p{font-size:.875rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:var(--s-1)}
 .library__empty{display:grid;justify-items:center;gap:var(--s-3);padding:var(--s-7) var(--s-5)}.empty .btn{min-height:44px;margin-top:var(--s-3)}
 .library__bottom{position:sticky;bottom:var(--s-3);z-index:15;display:flex;align-items:center;gap:var(--s-3);padding:var(--s-3);margin-top:var(--s-5);background:color-mix(in srgb,var(--bg) 84%,transparent);backdrop-filter:blur(16px) saturate(1.2);-webkit-backdrop-filter:blur(16px) saturate(1.2);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-md)}.library__bottom>span{flex:1 0 auto;font-size:14px;white-space:nowrap}.library__select-short{display:none}.library__bottom .btn--primary{position:relative}.library__button-placeholder{visibility:hidden}.library__button-busy{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:var(--s-2)}.library__spinner{animation:library-spin var(--dur-slow) linear infinite}@keyframes library-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.library__spinner{animation:none}}
