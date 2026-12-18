@@ -1,7 +1,7 @@
 import {initializeCountryRegion,countryRegionDefaults} from './country-region';
 import { ADULT_CONSENT_VERSION } from "../shared/adult-consent";
 import { DEFAULT_PROVIDER, parseProvider, type ProviderId, requireConfigured } from "./providers";
-import { tagNamesFor } from "../shared/tag-catalog";
+import { LOCKABLE_TAGS, tagNamesFor } from "../shared/tag-catalog";
 import { readTipLinks } from "../shared/tip-links";
 import { type Env, HttpError } from "./types";
 import type { FollowersVisibility, FollowingVisibility } from "./follow-visibility";
@@ -138,6 +138,7 @@ export interface MemberProfile {
   adultConsent: boolean;
   /** 不想看的類型（目錄鍵，排序去重）：榜單與搜尋不列這些類型的卡 */
   hiddenTags: string[];
+  unlockedTags: string[];
   /** 打賞連結（標準網址，作者排的順序）；編輯表單用 */
   tipLinks: string[];
   /** 主頁封面（shared/profile-covers.ts 的 id）；空字串＝沒選過 */
@@ -172,12 +173,22 @@ export function normalizeHiddenTags(input: unknown): string[] {
   return keys;
 }
 
+export function readUnlockedTags(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const saved = JSON.parse(raw);
+    return LOCKABLE_TAGS.filter(tag => saved?.[tag.key] === true).map(tag => tag.key);
+  } catch {
+    return [];
+  }
+}
+
 /** 「我的」頁要的：公開 ID、加入時間、連結了哪些供應商帳號。沒有 token、沒有信箱。 */
 export async function memberProfile(db: D1Database, memberId: string, defaults?:{country:string;locale:string}): Promise<MemberProfile | null> {
-  type ProfileRow = { country_region:string|null; handle: string; display_name: string | null; avatar_url: string; bio: string; created_at: number; show_nsfw: number; age_verified_at: number | null; adult_consent_version: number | null; hidden_tags: string; tip_links: string; cover: string; following_visibility: FollowingVisibility; followers_visibility: FollowersVisibility; followers: number; following: number };
+  type ProfileRow = { country_region:string|null; handle: string; display_name: string | null; avatar_url: string; bio: string; created_at: number; show_nsfw: number; age_verified_at: number | null; adult_consent_version: number | null; hidden_tags: string; unlocked_tags: string; tip_links: string; cover: string; following_visibility: FollowingVisibility; followers_visibility: FollowersVisibility; followers: number; following: number };
   type IdentityRow = { provider: string; external_id: string; linked_at: number };
   const [members, founding, ids] = await db.batch<ProfileRow | { provider: string } | IdentityRow>([
-    db.prepare("SELECT country_region, handle, display_name, avatar_url, bio, created_at, show_nsfw, age_verified_at, adult_consent_version, hidden_tags, tip_links, cover, following_visibility, followers_visibility, (SELECT COUNT(*) FROM member_follows WHERE author_id = members.id) AS followers, (SELECT COUNT(*) FROM member_follows WHERE member_id = members.id) AS following FROM members WHERE id = ?").bind(memberId),
+    db.prepare("SELECT country_region, handle, display_name, avatar_url, bio, created_at, show_nsfw, age_verified_at, adult_consent_version, hidden_tags, unlocked_tags, tip_links, cover, following_visibility, followers_visibility, (SELECT COUNT(*) FROM member_follows WHERE author_id = members.id) AS followers, (SELECT COUNT(*) FROM member_follows WHERE member_id = members.id) AS following FROM members WHERE id = ?").bind(memberId),
     db.prepare("SELECT provider FROM member_identities WHERE member_id=?").bind(memberId),
     db.prepare("SELECT provider, external_id, linked_at FROM member_connections WHERE owner_member_id = ? UNION SELECT provider, external_id, linked_at FROM member_identities WHERE member_id = ? AND NOT EXISTS (SELECT 1 FROM member_connections c WHERE c.provider=member_identities.provider AND c.external_id=member_identities.external_id) ORDER BY linked_at").bind(memberId, memberId),
   ]);
@@ -201,6 +212,7 @@ export async function memberProfile(db: D1Database, memberId: string, defaults?:
     ageVerified: m.age_verified_at !== null,
     adultConsent: m.adult_consent_version === ADULT_CONSENT_VERSION,
     hiddenTags: parseHiddenTags(m.hidden_tags),
+    unlockedTags: readUnlockedTags(m.unlocked_tags),
     tipLinks: readTipLinks(m.tip_links).map((l) => l.url),
     cover: m.cover,
     followingVisibility: m.following_visibility,
@@ -227,13 +239,13 @@ export async function updateMemberHiddenTags(db: D1Database, memberId: string, i
  * 成人內容相關的設定：開關、年齡驗證時間、有沒有同意目前這一版聲明。
  * showNsfw 已經把聲明算進去：開關開著但同意的是舊版（或沒同意過），一律當沒開。
  */
-export async function memberNsfw(db: D1Database, memberId: string): Promise<{ countryRegion:string|null; showNsfw: boolean; ageVerifiedAt: number | null; adultConsent: boolean }> {
+export async function memberNsfw(db: D1Database, memberId: string) {
   const m = await db
-    .prepare("SELECT country_region, show_nsfw, age_verified_at, adult_consent_version FROM members WHERE id = ?")
+    .prepare("SELECT country_region, show_nsfw, age_verified_at, adult_consent_version, unlocked_tags FROM members WHERE id = ?")
     .bind(memberId)
-    .first<{ country_region:string|null; show_nsfw: number; age_verified_at: number | null; adult_consent_version: number | null }>();
+    .first<MemberReadPreferences>();
   const adultConsent = m?.adult_consent_version === ADULT_CONSENT_VERSION;
-  return { countryRegion:m?.country_region ?? null, showNsfw: m?.country_region !== 'CN' && m?.show_nsfw === 1 && adultConsent, ageVerifiedAt: m?.age_verified_at ?? null, adultConsent };
+  return { countryRegion:m?.country_region ?? null, showNsfw: m?.country_region !== 'CN' && m?.show_nsfw === 1 && adultConsent, ageVerifiedAt: m?.age_verified_at ?? null, adultConsent, unlockedTags: readUnlockedTags(m?.unlocked_tags) };
 }
 
 /**
@@ -327,28 +339,36 @@ export async function updateMemberNsfw(
  * 單卡（opts.card）不必帶：卡片本身已經是成人內容，問的只是這個人能不能看。
  * 沒有 cookie 的匿名讀取在查資料庫之前就回 false，公開快取照走。
  */
-export async function viewerAllowsNsfw(
+export async function viewerDiscoveryAccess(
   c: Ctx & { req: { query: (k: string) => string | undefined; url: string; method: string } },
   opts: { card?: boolean } = {},
-): Promise<boolean> {
+): Promise<{ allowNsfw: boolean; unlockedTags: string[] }> {
+  const general = { allowNsfw: false, unlockedTags: [] };
   const bearer = c.req.header("Authorization")?.match(/^Bearer\s+(\S+)$/)?.[1];
   // 帶 token 的呼叫端（自架前端、舊版）自己說想不想看：沒帶 ?nsfw=1 就是一般版本。
   // 只靠 cookie 的讀取由這個人的帳號設定決定——開頁第一次讀榜時前端還不知道開關，問了也白問。
-  if (bearer && !opts.card && c.req.query("nsfw") !== "1") return false;
+  if (bearer && !opts.card && c.req.query("nsfw") !== "1") return general;
   try {
     const provider = providerOf(c);
     if (!bearer) {
       // 本站 session：讀者與他的設定一次查完。登入的人照帳號設定。
       const reader = await siteSessionReader(c, provider);
-      if (reader) return reader.countryRegion !== 'CN' && reader.showNsfw === 1 && reader.ageVerifiedAt !== null && reader.adultConsentVersion === ADULT_CONSENT_VERSION;
-      return false;
+      if (reader && reader.countryRegion !== 'CN' && reader.showNsfw === 1 && reader.ageVerifiedAt !== null && reader.adultConsentVersion === ADULT_CONSENT_VERSION)
+        return { allowNsfw: true, unlockedTags: readUnlockedTags(reader.unlockedTags) };
+      return general;
     }
     const me = await requestIdentity(c, bearer, provider);
     const member = await memberReadPreferences(c, provider, me.accountNumId);
-    return member?.country_region !== 'CN' && member?.show_nsfw === 1 && member.age_verified_at !== null && member.adult_consent_version === ADULT_CONSENT_VERSION;
+    if (member && member.country_region !== 'CN' && member.show_nsfw === 1 && member.age_verified_at !== null && member.adult_consent_version === ADULT_CONSENT_VERSION)
+      return { allowNsfw: true, unlockedTags: readUnlockedTags(member.unlocked_tags) };
+    return general;
   } catch {
-    return false;
+    return general;
   }
+}
+
+export async function viewerAllowsNsfw(c: Parameters<typeof viewerDiscoveryAccess>[0], opts: { card?: boolean } = {}): Promise<boolean> {
+  return (await viewerDiscoveryAccess(c, opts)).allowNsfw;
 }
 
 /** 卡片目前對應的作者身分，供審核權限使用。 */
@@ -478,14 +498,14 @@ export async function isReviewAgent(db: D1Database, memberId: string): Promise<b
 
 /** Fresh persisted policy; never infer the chosen region from the request IP. */
 type MemberReadPreferences = {
- country_region:string|null; show_nsfw:number; age_verified_at:number|null; adult_consent_version:number|null;
+ country_region:string|null; show_nsfw:number; age_verified_at:number|null; adult_consent_version:number|null; unlocked_tags:string;
 };
 const readPreferences = new WeakMap<Ctx, Promise<MemberReadPreferences|null>>();
 function memberReadPreferences(c:Ctx,provider:ProviderId,externalId:number):Promise<MemberReadPreferences|null>{
  const pending=readPreferences.get(c);
  if(pending)return pending;
  // The region gate and the adult preference gate examine the same owner in this request.
- const read=c.env.DB.prepare(`SELECT country_region, show_nsfw, age_verified_at, adult_consent_version
+ const read=c.env.DB.prepare(`SELECT country_region, show_nsfw, age_verified_at, adult_consent_version, unlocked_tags
   FROM members WHERE id=COALESCE(
    (SELECT owner_member_id FROM member_connections WHERE provider=? AND external_id=?),
    (SELECT member_id FROM member_identities WHERE provider=? AND external_id=?))`)

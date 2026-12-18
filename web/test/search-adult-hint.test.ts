@@ -166,9 +166,10 @@ describe("搜尋頁的成人類型（2026-12-06）", () => {
     expect(chips()).toEqual(["武俠"]);
   });
 
-  it("登入且開了成人內容：篩選看得到也拿得掉", async () => {
+  it("登入且開了成人內容：網址仍可篩蘿莉，但已選類型列也不列這個標籤", async () => {
     signedIn = true; state.showNsfw = true;
     await mountSearch("/search?q=霧港&tag=loli&tag=wuxia");
-    expect(chips()).toEqual(["蘿莉", "武俠"]);
+    expect(chips()).toEqual(["武俠"]);
+    expect(cardCalls().some(url => new URL(url, "https://c.test").searchParams.getAll("tag").includes("loli"))).toBe(true);
   });
 });

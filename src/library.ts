@@ -17,7 +17,7 @@ import { listCardSocial } from "./card-quality";
 import {currentCardAccess,currentCardsAccess,filterPublicRows,unlistedCardRow} from './work-read';
 import { upstream } from "./upstream";
 import { assertRegionCard, libraryAllowsNsfw, memberByHandle, memberHiddenTags, memberNsfw, requireMember } from "./members";
-import { tagNamesFor } from "../shared/tag-catalog";
+import { lockedDiscoveryKeys, tagNamesFor } from "../shared/tag-catalog";
 import { HttpError, pickLocale, type Env, type Localized } from "./types";
 import { DEFAULT_PROVIDER, responseProvider } from './providers';
 import { NOT_REVIEWER_DELETED } from './reviewer-card-visibility';
@@ -139,8 +139,10 @@ for (const kind of ["favorites", "feed"] as const) {
       return c.json({items,hasNext:favorites.results.length>limit,total:null,offset,limit});
     }
     const allowNsfw=access.showNsfw&&!!access.ageVerifiedAt;
-    const position=await publicPosition(c.env,c.req.url,offset,allowNsfw,member.id);
-    const source={followedBy:member.id,sort:'feed' as const,limit,offset,allowNsfw,excludeTags:hidden.flatMap(k=>tagNamesFor(k)??[])};
+    const unlockedTags=allowNsfw ? access.unlockedTags : [];
+    const lockedTags=lockedDiscoveryKeys(unlockedTags);
+    const position=await publicPosition(c.env,c.req.url,offset,allowNsfw,[member.id,...unlockedTags].join(","));
+    const source={followedBy:member.id,sort:'feed' as const,limit,offset,allowNsfw,lockedTags,excludeTags:hidden.flatMap(k=>tagNamesFor(k)??[])};
     const candidates=await publicCandidates(c.env,source,position.raw);
     const result=await publicCandidatePage(c.env,candidates,position,{limit,offset,lang:c.req.query('lang')||'zh-Hant',allowNsfw,surface:'library',ctx:c.executionCtx},source);
     const events=await feedEvents(c.env.DB,result.items.map(card=>card.id),allowNsfw);

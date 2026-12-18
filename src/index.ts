@@ -16,7 +16,7 @@ import { isRatingClaimActive } from "./rating-correction";
 import {setCardCommentPin} from './card-comment-pin';
 import {parseCountryRegion, updateCountryRegion} from './country-region';
 import { promoCampaign, promoRoutes } from './promo-attribution';
-import {viewerCountryRegion, assertRegionCard, viewerAllowsAdultContent, normalizeHiddenTags, confirmAdult} from './members';
+import {viewerCountryRegion, assertRegionCard, viewerAllowsAdultContent, viewerDiscoveryAccess, normalizeHiddenTags, confirmAdult} from './members';
 import { cardRewardMaintenance } from "./card-reward-service";
 import {readOwnCardView,suspendedWork} from './card-owner-view';
 import { lengthExemptionRoutes } from './review-length-exemption-routes';
@@ -136,7 +136,8 @@ import { aliasTarget, HOST, canonicalUrl, isPlayHost } from "./site";
 import { cardThumbUrl, landingZone } from "../shared/card-thumb";
 import { PRIMARY_HOST, siteRootOf } from "../shared/site-hosts";
 import { draftStateOf, loadMine, publishedTalkCounts, type MineAccess, type MineFilter } from "./mine";
-import { allowsCoverControls, isAdultTag, PRESET_TAG_CATALOG, TAG_GROUPS, tagNamesFor } from "../shared/tag-catalog";
+import { allowsCoverControls, isAdultTag, LOCKABLE_TAGS, lockedDiscoveryKeys, PRESET_TAG_CATALOG, TAG_GROUPS, tagNamesFor } from "../shared/tag-catalog";
+import { ADULT_CONSENT_VERSION } from "../shared/adult-consent";
 import { withoutAdultTags } from "./adult-tags";
 import { bearerOf, blogWriterHint } from "./community-admin";
 import {scheduledFailureKind} from './scheduled-failure';
@@ -971,14 +972,18 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
   }) : null;
   const accessStarted = performance.now();
   let accessMs = 0;
-  const [allowNsfw, moderation] = await Promise.all([
-    viewerAllowsNsfw(c).then(value => { accessMs = performance.now() - accessStarted; return value; }),
+  const [{ allowNsfw, unlockedTags }, moderation] = await Promise.all([
+    viewerDiscoveryAccess(c).then(value => { accessMs = performance.now() - accessStarted; return value; }),
     firstRevision ?? readModeration(),
   ]);
   const gameTags = gameOnly ? [...new Set(boardUrl.searchParams.getAll("gtag").map(tag => parseGameTag(tag, allowNsfw)))].sort((a,b) => a-b) : [];
   const gameTagRevision = gameOnly ? await c.env.DB.prepare("SELECT revision FROM game_tag_projection_clock WHERE id=1").first<number>("revision") ?? 0 : undefined;
   const limit=Math.max(1,clamp(c.req.query('limit'),24,100));
-  const position=await publicPosition(c.env,requestUrl,offset,allowNsfw);
+  const lockedTags = author || gameOnly ? [] : lockedDiscoveryKeys(unlockedTags);
+  // Existing cursors have an empty context. Accounts start with no unlocks, and
+  // the current lockedTags are applied again when the next page is read.
+  const cursorUnlocks = author || gameOnly ? "" : unlockedTags.join(",");
+  const position=await publicPosition(c.env,requestUrl,offset,allowNsfw,cursorUnlocks);
   // Author filters still need to resolve the author's public handle.
   const zone = author ? undefined : parseZone(c.req.query("zone"));
   const filters = tagFilters(c, allowNsfw);
@@ -990,7 +995,7 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
   const indexedCatalog = c.env.INDEXED_CATALOG_ACTIVE;
   const keyScope = {
     indexedCatalog, locale: lang(c), sort: sortKey, limit, zone, author: author || undefined, period: period || undefined,
-    tagGroups, excludeTags, rating: maxRatingOf(c), gameOnly, gameTags, gameTagRevision,
+    tagGroups, excludeTags, lockedTags, rating: maxRatingOf(c), gameOnly, gameTags, gameTagRevision,
   };
   const recoveryScope = outageBoard ? `recovery:${outageConfigKey}:${endedOutages.length}` : undefined;
   const recoveryKey = () => verifiedListKey(requestUrl, "last-verified", keyScope, recoveryScope);
@@ -1045,6 +1050,7 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
     q: c.req.query("q")?.trim() || undefined,
     tagGroups,
     excludeTags,
+    lockedTags,
     maxRating: keyScope.rating,
     gameOnly,
     gameTags,
@@ -1122,7 +1128,7 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
   }
   // A memoized revision can select a hit. It cannot authorize a new response.
   if (recentRevision) return publicBoard(c, "fresh-revision");
-  const cacheKey = await boardKey(requestUrl, moderation.revision, allowNsfw, lang(c), undefined, outage, sharedFirstScreen, gameTagRevision, indexedCatalog);
+  const cacheKey = await boardKey(requestUrl, moderation.revision, allowNsfw, lang(c), undefined, outage, sharedFirstScreen, gameTagRevision, indexedCatalog, lockedTags);
   const cacheStarted = performance.now();
   const hit = sort === "random" || mode === "refresh" ? null : await readBoardCache(c.env, c.executionCtx, cacheKey);
   const timing = `${moderation.timing}, access;dur=${accessMs.toFixed(1)}, cache;dur=${(performance.now() - cacheStarted).toFixed(1)}`;
@@ -1180,7 +1186,8 @@ app.get("/v1/tags/counts", (c) => retryAggregateRevision(c, async minimumRevisio
   const responseTtl = publicResponseCacheTtl(c.env.PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS, 1800);
   const useProjection = responseTtl > 0 && !!c.env.PUBLIC_CATALOG && c.env.PUBLIC_CATALOG_COUNTS_ENABLED === 'true';
   const accessStarted = performance.now();
-  const [allowNsfw, moderation] = await Promise.all([viewerAllowsNsfw(c), aggregateModeration(c, minimumRevision)]);
+  const [{ allowNsfw, unlockedTags }, moderation] = await Promise.all([viewerDiscoveryAccess(c), aggregateModeration(c, minimumRevision)]);
+  const lockedTags = lockedDiscoveryKeys(unlockedTags);
   const proofStarted = performance.now();
   const proof = await proveCachedPublicAggregates(c.env, c.executionCtx, c.req.url, zone, moderation.revision);
   note(c, { proofRemainingMs: Math.max(0, proof.expiresAt - Date.now()) });
@@ -1191,7 +1198,7 @@ app.get("/v1/tags/counts", (c) => retryAggregateRevision(c, async minimumRevisio
   // about the catalog revision and excluded contributors.
   const key = await boardKey(c.req.url,
     responseTtl ? `tag-counts-v2:${moderation.revision}:${useProjection ? "projected" : "source"}` : moderation.revision,
-    allowNsfw,undefined,{excludedCardIds:proof.excludedCardIds}, undefined, false, undefined, c.env.INDEXED_CATALOG_ACTIVE);
+    allowNsfw,undefined,{excludedCardIds:proof.excludedCardIds}, undefined, false, undefined, c.env.INDEXED_CATALOG_ACTIVE, lockedTags);
   const cacheStarted=performance.now();
   const hit = await readBoardCache(c.env, c.executionCtx, key);
   const cacheMs=performance.now()-cacheStarted;
@@ -1202,7 +1209,7 @@ app.get("/v1/tags/counts", (c) => retryAggregateRevision(c, async minimumRevisio
   if (hit && responseTtl) note(c,{detail:'tag_counts_response_hit'});
   const filters = hit ? undefined : tagFilters(c, allowNsfw);
   if (filters === null) return c.json({ error: "too_many_tags" }, 400);
-  const scope = { indexedCatalog: c.env.INDEXED_CATALOG_ACTIVE, zone, ...filters, allowNsfw, maxRating: maxRatingOf(c), excludedCardIds:proof.excludedCardIds };
+  const scope = { indexedCatalog: c.env.INDEXED_CATALOG_ACTIVE, zone, ...filters, lockedTags, allowNsfw, maxRating: maxRatingOf(c), excludedCardIds:proof.excludedCardIds };
   const projected = hit || !useProjection || proof.excludedCardIds.length ? null : await tryProjectedCatalogCounts(c.env, scope, moderation.revision);
   const body = hit?.body ?? JSON.stringify(projected ?? await catalogAndRatingCounts(c.env.DB, scope));
   if (projected) note(c,{detail:'tag_counts_projection'});
@@ -1276,12 +1283,13 @@ app.get("/v1/fandom-lookup", (c) =>
 );
 
 /**
- * 搜尋框打字時的建議：標籤、原作、卡名各幾個。只給一般內容（回應走公開快取，對所有人一樣）；
- * 看的人藏起來的類型（?hide=）照榜單的規則排除。空字串回三個空清單。
+ * 搜尋框打字時的建議：標籤、原作、卡名各幾個。只給一般內容；
+ * 卡名照榜單排除未解鎖與個人隱藏的類型，同一組條件可以共用快取。
  */
 app.get("/v1/suggest", async (c) => {
   const q = c.req.query("q")?.trim() ?? "";
   const zone = parseZone(c.req.query("zone"));
+  const lockedTags = lockedDiscoveryKeys((await viewerDiscoveryAccess(c)).unlockedTags);
   const excludeTags = (() => {
     const raw = c.req.query("hide")?.trim();
     if (!raw) return undefined;
@@ -1296,7 +1304,7 @@ app.get("/v1/suggest", async (c) => {
     const [tags, fandoms, cards] = await Promise.all([
       topTags(c.env.DB, zone, 5, q, 0, excludedCardIds, c.env.INDEXED_CATALOG_ACTIVE),
       topFandoms(c.env.DB, zone, 5, q, 0, l, excludedCardIds, c.env.INDEXED_CATALOG_ACTIVE),
-      listCards(c.env.DB, { indexedCatalog: c.env.INDEXED_CATALOG_ACTIVE, zone, q, excludeTags, excludedCardIds, sort: "relevance", limit: 5, offset: 0, allowNsfw: false }),
+      listCards(c.env.DB, { indexedCatalog: c.env.INDEXED_CATALOG_ACTIVE, zone, q, excludeTags, lockedTags, excludedCardIds, sort: "relevance", limit: 5, offset: 0, allowNsfw: false }),
     ]);
     const items = cards.rows.map((r) => {
       const { num, name, avatarUrl, coverSensitive, ...card } = toDiscoveryCard(r,l);
@@ -1308,7 +1316,7 @@ app.get("/v1/suggest", async (c) => {
     // 建議有沒有幫上忙，看的是空結果率有沒有跟著降：記成自己的事件，跟搜尋分開數
     note(c, { resultCount: tags.length + fandoms.length + items.length, outcome: tags.length + fandoms.length + items.length ? "ok" : "empty" });
     return { tags, fandoms, cards: items };
-  }, { discovery: { operation: "suggest", scope: [zone, q, l, [...(excludeTags ?? [])].sort()] } });
+  }, { discovery: { operation: "suggest", scope: [zone, q, l, [...(excludeTags ?? [])].sort(), lockedTags] } });
 });
 
 /** 作者榜：按作品在本站的合計排。 */
@@ -2197,6 +2205,19 @@ app.post("/v1/me/settings", async (c) => {
     nsfw = { showNsfw: current.showNsfw && current.ageVerifiedAt !== null, ageVerified: current.ageVerifiedAt !== null, adultConsent: current.adultConsent };
   }
   return c.json({ ...nsfw, hiddenTags, ...visibility, countryRegion:await viewerCountryRegion(c) }, 200, { "Cache-Control": "no-store" });
+});
+
+app.put("/v1/me/settings/tag-unlocks/:key", async c => {
+  const member = await requireMember(c);
+  const key = c.req.param("key");
+  const body = await c.req.json<{ unlocked?: unknown }>().catch(() => null);
+  if (!LOCKABLE_TAGS.some(tag => tag.key === key) || typeof body?.unlocked !== "boolean") throw new HttpError(400, "invalid_tag_unlock");
+  // Patch one key atomically, so simultaneous changes from different devices cannot overwrite the other tag.
+  const saved = await c.env.DB.prepare(`UPDATE members SET unlocked_tags=json_patch(unlocked_tags, ?)
+    WHERE id=? AND (?=0 OR (country_region IS NOT 'CN' AND show_nsfw=1 AND age_verified_at IS NOT NULL AND adult_consent_version=?))
+    RETURNING id`).bind(JSON.stringify({ [key]: body.unlocked || null }), member.id, Number(body.unlocked), ADULT_CONSENT_VERSION).first();
+  if (!saved) throw new HttpError(403, "adult_content_required");
+  return c.json({ key, unlocked: body.unlocked }, 200, { "Cache-Control": "no-store" });
 });
 
 /**

@@ -67,6 +67,19 @@ it("ignores a late general response after the viewer enables adult content", asy
   expect(starterLink()).toBe("/cards/100076");
 });
 
+it("requires every locked tag on a starter, even when its tour card has already loaded", async () => {
+  const session = useSession();
+  session.me = { accountNumId: 7 } as never;
+  session.profile = { showNsfw: true, ageVerified: true, adultConsent: true, hiddenTags: [], unlockedTags: ["r18g"] } as never;
+  vi.mocked(api.fetchCard).mockResolvedValue({ ...card(100076), tags: ["R18G", "重口味"] });
+  await mount();
+  expect(starterLink()).toBeUndefined();
+  session.profile!.unlockedTags = ["r18g", "hardcore"]; await flush();
+  expect(starterLink()).toBe("/cards/100076");
+  session.profile!.unlockedTags = ["hardcore"]; await flush();
+  expect(starterLink()).toBeUndefined();
+});
+
 it("removes a hidden starter and its slot when preferences change, without rereading the card", async () => {
   const session = useSession();
   session.me = { accountNumId: 7 } as never;

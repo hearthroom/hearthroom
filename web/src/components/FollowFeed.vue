@@ -52,7 +52,7 @@ function reset() {
   loading.value = false; failed.value = false; done.value = false; slow.value = false; clearTimeout(slowTimer);
   void next();
 }
-watch([() => session.me?.accountNumId, () => session.profile?.showNsfw, () => session.profile?.hiddenTags?.join(','), locale], reset, { immediate: true });
+watch([() => session.me?.accountNumId, () => session.profile?.showNsfw, () => session.profile?.hiddenTags?.join(','), () => session.profile?.unlockedTags?.join(','), locale], reset, { immediate: true });
 
 // 跟首頁卡片模式一樣，IntersectionObserver 與捲動都檢查尾端：接上來的一批可能讓哨兵一直在畫面內，不會再觸發一次 observer
 const sentinel = ref<HTMLElement | null>(null);

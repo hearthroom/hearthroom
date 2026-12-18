@@ -3,7 +3,7 @@ import { HttpError } from "../src/types";
 import { env, SELF } from 'cloudflare:test';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { ensureCardNumber, getCard, upsertCard } from '../src/cards';
-import { bearer, resetDb, restoreUpstream, role, rolesOnProviders, whoAmI } from './helpers';
+import { bearer, makeDiscoveryReader, resetDb, restoreUpstream, role, rolesOnProviders, whoAmI } from './helpers';
 
 beforeEach(async () => { await resetDb(); whoAmI(10001); });
 afterEach(() => { restoreUpstream(); vi.restoreAllMocks(); });
@@ -65,11 +65,12 @@ it('concurrent allocations and different provider namespaces remain stable and s
 });
 
 it('updates the author cover flag immediately, preserving it on an ordinary save', async () => {
+  await makeDiscoveryReader(10001, ['hardcore']);
   const writeGrant = vi.spyOn(workPolicyGateway,'owner').mockResolvedValue({} as Awaited<ReturnType<typeof workPolicyGateway.owner>>);
   const marked = { roleId: 'marked-draft', authorNumId: 10001, tags: ['ハード'] };
   rolesOnProviders({ arkolink: [marked] });
   const saved = await upsertCard(env.DB, role(marked), Date.now());
-  const board = () => SELF.fetch('https://c.test/v1/cards?sort=new').then(r => r.json()) as Promise<{items:{coverSensitive:boolean; coverAuthorSensitive?:boolean}[]}>;
+  const board = () => SELF.fetch('https://c.test/v1/cards?sort=new&nsfw=1', {headers:bearer()}).then(r => r.json()) as Promise<{items:{coverSensitive:boolean; coverAuthorSensitive?:boolean}[]}>;
   const save = (extra: object) => SELF.fetch('https://c.test/v1/me/card-identities', {
     method:'POST', headers:{...bearer(),'Content-Type':'application/json'}, body:JSON.stringify({roleId:'marked-draft',...extra}),
   });
@@ -114,6 +115,7 @@ it('normalizes ineligible author cover flags on a direct write and after a draft
 });
 
 it('keeps the author modes mutually exclusive and blurs only discovery cards while no alternate image is approved', async () => {
+  await makeDiscoveryReader(10001, ['r18g']);
   vi.spyOn(workPolicyGateway,'owner').mockResolvedValue({} as Awaited<ReturnType<typeof workPolicyGateway.owner>>);
   const fixture = { roleId: 'cover-modes', tags: ['R18G'] };
   rolesOnProviders({ arkolink: [fixture] });
@@ -128,7 +130,7 @@ it('keeps the author modes mutually exclusive and blurs only discovery cards whi
   };
   expect(await save({coverSensitive:true})).toMatchObject({coverAuthorSensitive:true,coverAlternateEnabled:false});
   expect(await save({coverAlternate:true})).toMatchObject({coverAuthorSensitive:false,coverAlternateEnabled:true,coverAlternateHasImage:false});
-  const list = await SELF.fetch('https://c.test/v1/cards?sort=new').then(r => r.json()) as {items: object[]};
+  const list = await SELF.fetch('https://c.test/v1/cards?sort=new&nsfw=1', {headers:bearer()}).then(r => r.json()) as {items: object[]};
   expect(list.items[0]).toMatchObject({coverSensitive:false,coverAlternatePending:true});
   const detail = await read(card.id).then(r => r.json());
   expect(detail).toMatchObject({coverSensitive:false});
