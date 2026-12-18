@@ -135,13 +135,22 @@ async function loadChats() {
   if (shown.value.length) intent.value = "resume";
 }
 
+let rollRequest = 0;
+watch([() => session.me?.accountNumId, () => session.profile?.showNsfw, () => session.profile?.unlockedTags?.join(",")], () => {
+  ++rollRequest;
+  rolled.value = null;
+  rollState.value = "idle";
+  if (intent.value === "roll") void roll();
+});
 async function roll() {
+  const request = ++rollRequest;
   rollState.value = "busy";
   try {
     const page = await fetchBoard({ zone: defaultZone(locale.value), sort: "random", limit: 1, lang: contentLang(locale.value) });
+    if (request !== rollRequest) return;
     rolled.value = page.items[0] ?? null;
     rollState.value = rolled.value ? "idle" : "empty";
-  } catch { rolled.value = null; rollState.value = "failed"; }
+  } catch { if (request === rollRequest) { rolled.value = null; rollState.value = "failed"; } }
 }
 
 async function loadMine() {

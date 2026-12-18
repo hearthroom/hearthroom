@@ -1427,6 +1427,8 @@
   "region.unavailable.title": "這張卡片在你目前的國家／地區暫不提供",
   "region.unavailable.hint": "因相關法律法規，這項內容無法在所選的國家／地區提供。",
   "settings.content.nsfw": "顯示成人內容",
+  "settings.content.unlockTag": "解鎖{tag}標籤",
+  "board.tags.unlockHint": "解鎖後可在首頁和搜尋中看到這類卡片。要重新鎖定，請到「設定 → 內容」。",
   "settings.content.nsfwDesc": "開啟後榜單、搜尋與卡片頁會包含標記為成人內容的卡片。需要先確認你已年滿 18 歲並同意成人內容聲明。",
   "settings.content.birthdate": "出生日期",
   "settings.content.birthYear": "西元年",

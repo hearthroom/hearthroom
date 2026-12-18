@@ -73,6 +73,11 @@ watch(() => props.modelValue, () => {
   timer = setTimeout(() => void load(), 200);
 });
 onBeforeUnmount(() => clearTimeout(timer));
+watch(() => adultTagsVisible(session) ? session.profile?.unlockedTags?.join(",") ?? "" : "", () => {
+  ++loadId;
+  found.value = null;
+  if (open.value) void load();
+});
 
 function choose(i: number) {
   const item = items.value[i];

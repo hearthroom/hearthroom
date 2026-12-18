@@ -1427,6 +1427,8 @@
   "region.unavailable.title": "このカードは現在の国・⁠地域では提供されていません",
   "region.unavailable.hint": "関連する法令により、選択した国・⁠地域ではこのコンテンツを提供できません。",
   "settings.content.nsfw": "成人向けコンテンツを表示",
+  "settings.content.unlockTag": "「{tag}」タグのロックを解除",
+  "board.tags.unlockHint": "解除すると、このタグのカードがホームと検索に表示されます。再度ロックするには「設定 → コンテンツ」を開いてください。",
   "settings.content.nsfwDesc": "オンにすると、ランキング・検索・カードページに成人向けとされたカードが含まれます。先に 18 歳以上であることの確認と、注意事項への同意が必要です。",
   "settings.content.birthdate": "生年月日",
   "settings.content.birthYear": "年（西暦）",

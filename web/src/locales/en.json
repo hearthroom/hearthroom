@@ -1427,6 +1427,8 @@
   "region.unavailable.title": "This card isn’t available in your current country or region",
   "region.unavailable.hint": "Due to applicable laws and regulations, this content can’t be offered in the selected country or region.",
   "settings.content.nsfw": "Show adult content",
+  "settings.content.unlockTag": "Unlock the {tag} tag",
+  "board.tags.unlockHint": "Unlock to see cards with this tag on the home page and in search. To lock it again, go to Settings → Content.",
   "settings.content.nsfwDesc": "When on, the board, search and card pages include cards marked as adult content. You'll need to confirm you are 18 or older and agree to the adult content statement first.",
   "settings.content.birthdate": "Date of birth",
   "settings.content.birthYear": "Year",

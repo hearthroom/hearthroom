@@ -22,6 +22,7 @@ export async function boardKey(
   sharedFirstScreen = false,
   gameTagRevision?: number,
   indexedCatalog = false,
+  lockedTags: readonly string[] = [],
 ): Promise<Key> {
   const source = new URL(raw);
   const url = new URL(source.pathname, source.origin);
@@ -62,6 +63,7 @@ export async function boardKey(
   url.searchParams.set("_access", adult ? "adult" : "general");
   url.searchParams.set("_moderation", String(revision));
   if (indexedCatalog) url.searchParams.set("_catalog", "indexed-v1");
+  if (lockedTags.length) url.searchParams.set("_locked", lockedTags.join(","));
   const proofExpiresAt = typeof proof === 'number' ? proof : proof?.expiresAt;
   const excludedCardIds = typeof proof === 'object' ? proof.excludedCardIds : [];
   if (proofExpiresAt !== undefined) url.searchParams.set("_proof", String(proofExpiresAt));
@@ -81,7 +83,7 @@ export async function boardKey(
 
 export function verifiedListKey(raw: string, revision: number | "last-verified", scope: {
   locale: string; sort: string; limit: number; zone?: string; author?: string; period?: string;
-  tagGroups: string[][]; excludeTags?: string[]; rating?: string; gameOnly?: boolean;
+  tagGroups: string[][]; excludeTags?: string[]; lockedTags?: readonly string[]; rating?: string; gameOnly?: boolean;
   gameTags?: number[]; gameTagRevision?: number; indexedCatalog?: boolean;
 }, rankOutageKey?: string): Promise<Key> {
   const source = new URL(raw);
@@ -91,6 +93,7 @@ export function verifiedListKey(raw: string, revision: number | "last-verified",
   // cached next cursor to each caller's original URL before returning it.
   // Older verified pages could have been built from the same mixed candidates.
   if (scope.indexedCatalog) url.searchParams.set("_catalog", "indexed-v1");
+  if (scope.lockedTags?.length) url.searchParams.set("_locked", scope.lockedTags.join(","));
   url.searchParams.set("_verified_board_v3", JSON.stringify([
     revision, scope.locale, scope.sort, scope.limit, scope.zone, scope.author, scope.period,
     groups, [...(scope.excludeTags ?? [])].sort(), scope.rating,

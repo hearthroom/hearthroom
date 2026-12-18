@@ -15,12 +15,13 @@
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import AdultConsentDialog from "@/components/AdultConsentDialog.vue";
+import TagUnlockSwitch from "@/components/TagUnlockSwitch.vue";
 import { ApiError, fetchSiteMe, updateSiteSettings } from "@/lib/api";
 import { REGION_GROUPS, adultUnavailable } from "@/lib/country-region";
 import { adultTagsVisible, applyAdultSettings, needsAdultConsent } from "@/lib/adult-consent";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
-import { ADULT_TAG_KEYS, TAG_CATALOG, tagLabel } from "../../../../shared/tag-catalog";
+import { ADULT_TAG_KEYS, LOCKABLE_TAGS, TAG_CATALOG, tagLabel } from "../../../../shared/tag-catalog";
 
 const { t } = useI18n();
 const { locale } = useLocalePath();
@@ -56,8 +57,12 @@ async function setRegion(next: string, select: HTMLSelectElement) {
 /** 進這一區再問一次本站的地區：送出前記下現值，補讀回來之前使用者已經改過（或正在改）就以使用者那次為準 */
 async function refreshRegion() {
   const before = region.value;
+  const handle = session.profile?.handle;
+  const unlocks = session.profile?.unlockedTags;
   const got = await fetchSiteMe(await token()).catch(() => null);
-  if (!got?.countryRegion || !session.profile || regionBusy.value || region.value !== before) return;
+  if (!got || !session.profile || session.profile.handle !== handle) return;
+  if (got.unlockedTags && session.profile.unlockedTags === unlocks) session.profile.unlockedTags = got.unlockedTags;
+  if (!got.countryRegion || regionBusy.value || region.value !== before) return;
   applyAdultSettings(session.profile, got);
   session.profile.countryRegion = got.countryRegion;
 }
@@ -137,6 +142,9 @@ async function toggleHidden(key: string) {
       </span>
       <input type="checkbox" class="content__switch" :checked="showNsfw" :disabled="nsfwBusy" @change="setNsfw(($event.target as HTMLInputElement).checked, $event.target as HTMLInputElement)" />
     </label>
+    <div v-if="!regionLocked" class="content__tag-unlocks">
+      <TagUnlockSwitch v-for="tag in LOCKABLE_TAGS" :key="tag.key" :tag="tag" />
+    </div>
     <AdultConsentDialog v-if="askingConsent && !regionLocked" @close="askingConsent = false" @done="askingConsent = false" />
     <p v-if="nsfwError && !regionLocked" class="notice notice--error" role="alert">{{ nsfwError }}</p>
   </section>
@@ -155,6 +163,7 @@ async function toggleHidden(key: string) {
 </template>
 
 <style scoped>
+.content__tag-unlocks { display: grid; gap: var(--s-1); margin-inline-start: var(--s-2); padding-inline-start: var(--s-3); border-inline-start: 2px solid var(--line); }
 .content__select { width: auto; min-width: 9em; max-width: 50%; flex: none; }
 /* 日文說明不在詞中間斷行（提／供）；不支援的瀏覽器照舊逐字斷 */
 .content__row--field .content__text:lang(ja) { word-break: auto-phrase; }

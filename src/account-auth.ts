@@ -180,7 +180,7 @@ type SessionIdentity = {
 };
 type SiteSessionReader = SessionIdentity & {
   memberId:string; countryRegion:string|null; showNsfw:number|null;
-  ageVerifiedAt:number|null; adultConsentVersion:number|null;
+  ageVerifiedAt:number|null; adultConsentVersion:number|null; unlockedTags:string|null;
 };
 
 export async function siteSessionReader(c:SiteSessionContext,provider:ProviderId):Promise<SiteSessionReader|null>{
@@ -208,7 +208,7 @@ export async function siteSessionReader(c:SiteSessionContext,provider:ProviderId
       row.country_region!==null ? row.member_id : undefined;
     return {
       accountNumId,memberId:row.member_id,countryRegion:row.country_region,showNsfw:row.show_nsfw,
-      ageVerifiedAt:row.age_verified_at,adultConsentVersion:row.adult_consent_version,resolvedMemberId,
+      ageVerifiedAt:row.age_verified_at,adultConsentVersion:row.adult_consent_version,unlockedTags:row.unlocked_tags,resolvedMemberId,
       ...(row.account_class==='test'&&row.test_generation!==null?{accountClass:'test',testGeneration:row.test_generation}:{}),
     };
   }catch{return null;}

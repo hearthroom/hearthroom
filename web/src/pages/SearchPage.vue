@@ -13,7 +13,7 @@ import { useLocalePath } from "@/lib/use-locale";
 import { useSession } from "@/lib/session";
 import DiscoveryTags from "@/components/DiscoveryTags.vue";
 import { selectedTags, toggleTag } from "@/lib/discovery";
-import { isAdultTag, isAdultTagName, TAG_CATALOG, tagLabel } from "../../../shared/tag-catalog";
+import { catalogTag, isAdultTag, isAdultTagName, tagLabel } from "../../../shared/tag-catalog";
 import { adultTagsVisible, viewerAdult } from "@/lib/adult-consent";
 import type { TagPage, AuthorPage } from "@/lib/api";
 import MascotSay from "@/components/MascotSay.vue";
@@ -63,10 +63,16 @@ const hasQuery = computed(() => !!q.value || !!fandom.value || selected.value.le
 const tagResults = ref<TagPage | null>(null);
 /** 沒開成人內容：成人類型（篩選、已選的籤、標籤結果、熱門標籤）都不畫；伺服器那邊也不拿它篩卡 */
 const adultTags = computed(() => viewerAdult(session) ? adultTagsVisible(session) : !!cards.value?.adult);
-const shownSelected = computed(() => adultTags.value ? selected.value : selected.value.filter(tag => !isAdultTag(tag)));
+const unlocked = computed(() => session.profile?.unlockedTags ?? []);
+function showFilter(tag: string) {
+  const entry = catalogTag(tag);
+  return (adultTags.value || !isAdultTag(tag)) && entry?.discovery !== "hidden" &&
+    (entry?.discovery !== "locked" || unlocked.value.includes(entry.key));
+}
+const shownSelected = computed(() => selected.value.filter(showFilter));
 const shownTagResults = computed(() => tagResults.value && !adultTags.value ? tagResults.value.items.filter(x => !isAdultTagName(x.tag)) : tagResults.value?.items ?? []);
-const shownTags = computed(() => adultTags.value ? tags.value : tags.value.filter(x => !isAdultTagName(x.tag)));
-const selectedLabel = (tag: string) => { const entry = TAG_CATALOG.find(x => x.key === tag); return entry ? tagLabel(entry, locale.value) : tag; };
+const shownTags = computed(() => tags.value.filter(x => showFilter(x.tag)));
+const selectedLabel = (tag: string) => { const entry = catalogTag(tag); return entry ? tagLabel(entry, locale.value) : tag; };
 const cards = ref<CardPage | null>(null);
 const authors = ref<AuthorPage | null>(null);
 const loading = ref(false);
@@ -103,13 +109,16 @@ async function load() {
     if (id === loadId) loading.value = false;
   }
 }
+let sideId = 0;
 async function loadSide() {
+  const id = ++sideId;
   const z = defaultZone(locale.value);
   const [tg, fd, hb] = await Promise.all([
     fetchTags(z).catch(() => []),
     fetchFandoms(z, "", contentLang(locale.value)).catch(() => []),
     fetchBoard({ zone: z, sort: "hot", limit: 4, lang: contentLang(locale.value) }).then((b) => b.items).catch(() => []),
   ]);
+  if (id !== sideId) return;
   tags.value = tg.slice(0, 12);
   fandoms.value = fd.slice(0, 12);
   hot.value = hb;
@@ -147,11 +156,17 @@ const countLabel = (page: { total: number | null; hasNext: boolean; limit: numbe
 };
 
 watch([() => route.query, locale], load, { immediate: true });
-// 開關改了要重讀；身分剛載好、發現本來就開著（undefined → true）也要——第一次讀多半比身分早到
-watch(() => session.profile?.showNsfw, (now, before) => { if (now !== before && (now === true || before !== undefined)) load(); });
 /** 不想看的類型：結果由伺服器過濾；這裡只在結果上方提一句，人才知道為什麼少了卡 */
 const hidden = computed(() => session.profile?.hiddenTags ?? []);
 watch(() => hidden.value.join(","), (now, before) => { if (now !== before && (now !== "" || before !== undefined)) { load(); loadSide(); } });
+watch([() => !!session.profile?.showNsfw, () => unlocked.value.join(",")], () => {
+  ++loadId;
+  cards.value = null;
+  hot.value = [];
+  if (offset.value) navigate({ offset: undefined });
+  else void load();
+  void loadSide();
+});
 watch(locale, loadSide, { immediate: true });
 watch(q, (v) => { draft.value = v; });
 </script>
@@ -207,13 +222,13 @@ watch(q, (v) => { draft.value = v; });
 
       <div v-if="kind === 'cards' && filtersOpen" id="search-filters" class="search__filters panel">
         <p class="muted">{{ $t('search.matchAll') }}</p>
-        <DiscoveryTags :selected="selected" :hidden="hidden" :adult="adultTags" @change="navigate({ tag: $event.length ? $event : undefined })" />
+        <DiscoveryTags :selected="selected" :hidden="hidden" :unlocked="unlocked" :adult="adultTags" @change="navigate({ tag: $event.length ? $event : undefined })" />
       </div>
       <div v-if="kind === 'cards' && fandom" class="search__selected">
         <span class="subtle">{{ $t("card.fandom") }}</span>
         <button class="tagchip is-on" data-fandom-chip @click="navigate({ fandom: undefined })">{{ fandomChip }} <span aria-hidden="true">×</span></button>
       </div>
-      <div v-if="kind === 'cards' && shownSelected.length && !filtersOpen" class="search__selected">
+      <div v-if="kind === 'cards' && selected.some(tag => adultTags || !isAdultTag(tag)) && (!filtersOpen || !shownSelected.length)" class="search__selected">
         <button v-for="tag in shownSelected" :key="tag" class="tagchip" @click="navigate({ tag: toggleTag(selected, tag) })">{{ selectedLabel(tag) }} <span aria-hidden="true">×</span></button>
         <button class="btn btn--sm" @click="navigate({ tag: undefined })">{{ $t('search.clear') }}</button>
       </div>

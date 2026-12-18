@@ -7,7 +7,7 @@ import type { UpstreamRole, Zone } from "./upstream";
 import { buildSearchBody, buildSearchName, buildSearchText } from "./upstream";
 import { boundedSearchPattern, expandTerm, hanziGlob, searchForm, searchTerms } from "./search-text";
 import { fandomLabel } from "./wikidata";
-import { allowsCoverControls, TAG_CATALOG } from "../shared/tag-catalog";
+import { allowsCoverControls, LOCKABLE_TAGS, TAG_CATALOG } from "../shared/tag-catalog";
 import { RATINGS, type Rating } from "../shared/content-rating";
 import { HttpError, type Env, type Localized, pickLocale } from "./types";
 import {managedWork,type ManagedWork} from './work-policy';
@@ -152,9 +152,10 @@ export async function listCardRowsByIds(db:D1Database,ids:string[],source?:ListO
  const window=source?.since!==undefined&&(source.dailyRankExtension||source.rankOutageExposure?.length)
   ? boardWindowCondition(source.since,source.boardWindow,source.dailyRankExtension,source.nov19OutageExposure,source.nov20OutageReexposure,source.nov20PartialReexposureElapsed,source.rankOutageExposure) : null;
  const gameTags = source?.gameTags?.length ? source.gameTags : null;
+ const lockFilter = discoveryLockClause("c.tags", source?.lockedTags);
  const from = source?.gameOnly ? "json_each(?) wanted CROSS JOIN cards c ON c.id=wanted.value WHERE c.is_game=1"
    : "cards c WHERE c.id IN(SELECT value FROM json_each(?))";
- return (await db.prepare(`SELECT ${LIST_CARD_COLUMNS} FROM ${from}${window?` AND ${window.sql}`:''}${gameTags?` AND ${GAME_TAGS_MATCH}`:""}`)
+ return (await db.prepare(`SELECT ${LIST_CARD_COLUMNS} FROM ${from}${window?` AND ${window.sql}`:''}${gameTags?` AND ${GAME_TAGS_MATCH}`:""}${lockFilter ? ` AND ${lockFilter}` : ""}`)
   .bind(JSON.stringify(source?.gameOnly ? [...new Set(ids)] : ids),...(window?.binds??[]),...(gameTags ? [JSON.stringify(gameTags), source?.allowNsfw ? 1 : 0] : [])).all<CardRow>()).results;
 }
 
@@ -359,6 +360,8 @@ export interface ListOptions {
   tagGroups?: string[][];
   /** 看的人不想看的標籤名字們（類型鍵展開後）；任一命中就不列。 */
   excludeTags?: string[];
+  /** Account locks apply only when discovering cards, even for explicitly selected tags. */
+  lockedTags?: readonly string[];
   excludedCardIds?: readonly number[];
   /** 原作：寫法不拘（繁簡、大小寫、別名都算同一個） */
   fandom?: string;
@@ -485,13 +488,23 @@ const inList = (table: string, parameter = "?") => `EXISTS (SELECT 1 FROM json_e
 /** 「卡片標籤裡沒有任何一個在名單裡」：跟 tags 的 EXISTS 同一個形狀，反過來。 */
 const excludeClause = (table: string) => `NOT ${inList(table)}`;
 
+/** Only catalog literals enter SQL. Keeping this in the public scope also filters the indexed top-N queries before LIMIT. */
+function discoveryLockClause(column: string, keys?: readonly string[]): string | undefined {
+  if (!keys?.length) return;
+  const names = new Set(LOCKABLE_TAGS.filter(entry => keys.includes(entry.key))
+    .flatMap(entry => [entry.key, ...Object.values(entry.names)].map(name => name.toLowerCase())));
+  if (!names.size) return;
+  const literals = [...names].map(name => "'" + name.replaceAll("'", "''") + "'").join(",");
+  return `NOT EXISTS (SELECT 1 FROM json_each(${column}) WHERE trim(value) COLLATE NOCASE IN (${literals}))`;
+}
+
 /**
  * 類型列每顆籤後面的張數：跟 listCards 同一組範圍條件（在榜、不是副本、本站、語區、已選類型、不想看的類型、成人門），
  * 每個類型再加上「有這一類」——選了調教，劇情那顆的數字就是兩個都有的卡。沒有命中的類型是 0。
  * 目錄的五語名字整份當一個 JSON 綁進去，理由同 inList（D1 一條語句 100 個變數的上限）。
  * 先彙總相同的原始標籤組合，再依目錄累計；別名只在程式中展開，不讓 D1 逐卡讀目錄。
  */
-type CountScope = { indexedCatalog?: boolean; zone?: string; tagGroups?: string[][]; excludeTags?: string[]; allowNsfw: boolean; maxRating?: Rating; excludedCardIds?: readonly number[] };
+type CountScope = { indexedCatalog?: boolean; zone?: string; tagGroups?: string[][]; excludeTags?: string[]; lockedTags?: readonly string[]; allowNsfw: boolean; maxRating?: Rating; excludedCardIds?: readonly number[] };
 function proofExclusion(ids?:readonly number[]):{sql:string;value:number|string}|null {
   if (!ids?.length) return null;
   return ids.length===1
@@ -509,6 +522,8 @@ function addProofExclusions(where:string[],binds:unknown[],ids?:readonly number[
 function countScope(opts: CountScope) {
   const visible = opts.indexedCatalog ? indexedListed : listed;
   const where = [visible(opts.allowNsfw), NOT_A_COPY("c"), `c.provider = '${DEFAULT_PROVIDER}'`];
+  const lockFilter = discoveryLockClause("c.tags", opts.lockedTags);
+  if (lockFilter) where.push(lockFilter);
   const binds: unknown[] = [];
   addProofExclusions(where,binds,opts.excludedCardIds);
   if (opts.zone) { where.push("c.zone IN (?, 'all')"); binds.push(opts.zone); }
@@ -628,6 +643,8 @@ export async function projectedCatalogAndRatingCounts(db: D1Database, opts: Coun
     binds.push(opts.zone);
   }
   if (!opts.allowNsfw) where.push("g.rating IS NOT 'R'");
+  const lockFilter = discoveryLockClause("g.tag_set", opts.lockedTags);
+  if (lockFilter) where.push(lockFilter);
   const matchesTag = "EXISTS (SELECT 1 FROM json_each(g.tag_set) WHERE json_each.value IN (SELECT value FROM json_each(?)))";
   for (const group of opts.tagGroups ?? []) {
     where.push(matchesTag);
@@ -704,6 +721,8 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
   const visible = indexed ? indexedListed : listed;
   const prefix = catalogPrefix(indexed);
   const where: string[] = opts.anyStatus ? ["1=1"] : [visible(!!opts.allowNsfw), NOT_A_COPY("c"), `c.provider = '${DEFAULT_PROVIDER}'`];
+  const lockFilter = discoveryLockClause("c.tags", opts.lockedTags);
+  if (lockFilter) where.push(lockFilter);
   const publicClauseCount = where.length;
   if(opts.submittedOnly)where.push(SUBMITTED_CARD, NOT_REVIEWER_DELETED("c.id"));
   const binds: unknown[] = [];
@@ -973,6 +992,8 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
     // 語區條件走索引，數起來便宜；只有搜尋與標籤過濾才貴到不值得數。
     // 「不想看的類型」不算篩選：它是這個人的常態視角，「共 N 張」要照他看得到的數，所以數的時候一起排除。
     const countWhere = [visible(!!opts.allowNsfw,'cards'), NOT_A_COPY("cards"), `provider = '${DEFAULT_PROVIDER}'`];
+    const lockedCount = discoveryLockClause("cards.tags", opts.lockedTags);
+    if (lockedCount) countWhere.push(lockedCount);
     const countBinds: unknown[] = [];
     if (opts.provider) { countWhere.push("provider = ?"); countBinds.push(opts.provider); }
     if (opts.zone) { countWhere.push("zone IN (?, 'all')"); countBinds.push(opts.zone); }

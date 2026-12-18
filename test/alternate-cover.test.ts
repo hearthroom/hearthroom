@@ -7,7 +7,7 @@ import { upsertCard } from '../src/cards';
 import { opsMetrics } from '../src/ops-metrics';
 import type { Env } from '../src/types';
 import { workPolicyGateway } from '../src/work-policy';
-import { bearer, resetDb, restoreUpstream, role, rolesOnProviders, whoAmI } from './helpers';
+import { bearer, makeDiscoveryReader, resetDb, restoreUpstream, role, rolesOnProviders, whoAmI } from './helpers';
 
 const objects = new Map<string, ArrayBuffer>();
 const bucket = {
@@ -34,6 +34,7 @@ const upload = () => call(path, {
 });
 
 it('exposes only the exact approved derivative, composes it once and revokes the old image after a draft replacement', async () => {
+  await makeDiscoveryReader(10001, ['r18g']);
   const saved = await upsertCard(env.DB,role({roleId:'alternate-draft',tags:['R18G']}),Date.now());
   expect((await upload()).status).toBe(200);
   const key = await env.DB.prepare('SELECT cover_alternate_key FROM card_numbers WHERE num=?').bind(saved.id).first<string>('cover_alternate_key');
@@ -62,7 +63,8 @@ it('exposes only the exact approved derivative, composes it once and revokes the
   expect(await opsMetrics(env.DB)).toContain('hearthroom_cover_alternate_total{operation="compose",outcome="success"} 1');
   expect(new TextDecoder().decode(await (await call(url)).arrayBuffer())).toBe('rendered jpeg');
   expect((await call(url + '&variant=share')).headers.get('content-type')).toBe('image/jpeg');
-  const list = await (await call('/v1/cards?sort=new')).json() as {items:object[]};
+  expect(await (await call('/v1/cards?sort=new')).json()).toMatchObject({items:[]});
+  const list = await (await call('/v1/cards?sort=new&nsfw=1', { headers: bearer() })).json() as {items:object[]};
   expect(list.items[0]).toMatchObject({coverAlternateUrl:url});
   expect(await (await call(`/v1/cards/${saved.id}`)).json()).not.toHaveProperty('coverAlternateUrl');
   expect((await upload()).status).toBe(200);
