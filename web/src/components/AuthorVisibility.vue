@@ -109,7 +109,7 @@ function onMissing(){
 }
 function submit(){if(!value.value)return;if(openDialog.value)dismiss();emit('submit',value.value);}
 /** 內容截止後不能再送審 */
-const contentLocked=computed(()=>!!event.value&&['locked','running'].includes(event.value.phase));
+const contentLocked=computed(()=>!!event.value&&['locked','running','ended'].includes(event.value.phase));
 async function reload(){void readEvent();await controller.value?.load();}
 defineExpose({open,reload,value,contentLocked,showPresetTagMissing,showCoverMissing});
 onBeforeUnmount(()=>{generation++;clearTimeout(poll);if(openDialog.value){const app=document.getElementById('app');if(app)app.inert=appInert;}});

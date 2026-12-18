@@ -257,6 +257,23 @@ describe.each(PATHS)("submitting from the %s", (_name, open, isBusy) => {
     expect([choice(), confirmBox()!.textContent!.includes(entered()), confirmBox()!.textContent!.includes(T("events.ask.trial"))]).toEqual([null, true, true]);
   });
 
+  it("a card entered after entries closed is told it is entered, and only the submission is sent", async () => {
+    events = [cup({ phase: "closed" })]; entries.cup = [entry("r1")];
+    await submitFrom(open);
+    expect([choice(), confirmBox()!.textContent!.includes(entered()), confirmBox()!.textContent!.includes(T("events.ask.hold"))]).toEqual([null, true, true]);
+    await confirm();
+    expect(writes()).toEqual([POST]);
+  });
+
+  it("after the content lock refuses the submission it does not say to submit again", async () => {
+    events = [cup({ phase: "closed" })]; entries.cup = [entry("r1")];
+    m.register.mockRejectedValueOnce(new ApiError(409, "fixture refusal", "event_content_locked"));
+    await submitFrom(open);
+    await confirm();
+    const text = confirmBox()!.textContent!;
+    expect([text.includes("fixture refusal"), text.includes(T("events.submit.left", { title: "織夢杯" }))]).toEqual([true, false]);
+  });
+
   it("a refused entry is read again too, and the page claims nothing", async () => {
     refuse = [{ match: /^PUT/, with: error(409, "event_card_public") }];
     await submitFrom(open); await pickEvent("cup"); await confirm();
@@ -715,6 +732,13 @@ describe("refusals while a card is entered", () => {
     expect(one("[data-event-notice]")!.textContent).toBe(T(`visibility.event.${phase}.trial`, { title: "織夢杯" }));
   });
 
+  it("an ended trial still keeps its cards locked in the visibility panel", async () => {
+    events = [cup({ phase: "ended", rehearsal: true })]; entries.cup = [entry("r1")];
+    await mount(CardOwnerActions, "/cards/100021", { card });
+    await press(one(".author-visibility > button"));
+    expect(one("[data-event-notice]")!.textContent).toBe(T("visibility.event.locked", { title: "織夢杯" }));
+  });
+
   it("editing: saving in the editor explains that the content is locked and changes nothing", async () => {
     refuse = [{ match: /^POST \/cards\/r1\/edit/, with: error(409, "event_content_locked") }];
     await mount(CardEditorPage, "/cards/r1/edit");
@@ -781,11 +805,12 @@ describe.each(PATHS)("the features answer is still on its way, from the %s", (_n
     if (!reply) vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
       await press(one("[data-visibility-apply]"));
-      expect([isBusy(), choice(), confirmBox(), sent]).toEqual([true, null, null, []]);
-      if (reply) answer(reply()); else await vi.advanceTimersByTimeAsync(5000);
+      // 還沒有答案就不問、不忙、不發賽事請求，直接是一般的確認框
+      expect(sent).toEqual([]);
+      await ordinary();
+      if (reply) answer(reply());
       await settled();
     } finally { vi.useRealTimers(); }
-    await ordinary();
     answer(Response.json({})); await settled();
   });
 });

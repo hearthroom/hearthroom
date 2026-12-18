@@ -9,7 +9,7 @@ import type { Localized } from "./blog";
 import { rememberCards } from "./card-memory";
 import { COMMUNITY_API } from "./config";
 import { confirmState, type ConfirmOptions } from "./confirm";
-import { eventsClosed, eventsOpen, eventsOpenSoon } from "./features";
+import { eventsOpen } from "./features";
 import { i18n } from "./i18n";
 import { DEFAULT_PROVIDER, type ProviderId } from "./provider";
 import { useSession } from "./session";
@@ -68,9 +68,11 @@ export async function withdrawEvent(eventId: string, roleId: string, token: stri
 /** 沒有確切答案的失敗（斷線、5xx）：伺服器可能已經做了。 */
 export const uncertain = (e: unknown): boolean => !(e instanceof ApiError) || e.status >= 500;
 
+/** 參賽卡還可能存在的階段（伺服器在 ended 之後仍鎖著，直到站方結束試辦）。 */
+const LIVE = ["signup", "closed", "locked", "running", "ended"];
 /** 還在進行的報名制屆次裡自己報了什麼。 */
 export const myEvents = (items: EventSummary[], token: string): Promise<MyEvent[]> =>
-  Promise.all(items.filter((e) => e.entryMode === "signup" && ["signup", "closed", "locked", "running"].includes(e.phase))
+  Promise.all(items.filter((e) => e.entryMode === "signup" && LIVE.includes(e.phase))
     .map(async (event) => ({ event, ...(await fetchMyEntries(event.id, token)) })));
 /** 這張卡正在參加哪一屆；沒開功能的人不發請求。 */
 export async function enteredEvent(roleId: string, token: string): Promise<EventSummary | null> {
@@ -97,12 +99,12 @@ export const eventChoice = reactive<{ current: Asking | null }>({ current: null 
 
 /**
  * 送審前問這張卡要不要報名。null＝作者取消送審。
- * 不必問就直接回 {eventId:null}：功能沒開、不是本站預設供應商的卡、沒有報名中的屆次、被那一屆移出；已經在參賽的也不問，但帶著那一屆。
+ * 不必問就直接回 {eventId:null}：功能沒開（或還沒問到，不等）、不是本站預設供應商的卡、沒有報名中的屆次、被那一屆移出；已經在參賽的也不問，但帶著那一屆。
  * 讀不到屆次時不替作者決定：停在彈窗裡讓他重試、不參賽直接送，或取消。
  */
 export function askEvent(roleId: string, { provider = DEFAULT_PROVIDER, access = "private", waiting }: AskOptions = {}): Promise<EventChoice | null> {
   eventChoice.current?.resolve(null);
-  if (provider !== DEFAULT_PROVIDER || eventsClosed()) return Promise.resolve({ eventId: null });
+  if (provider !== DEFAULT_PROVIDER || !eventsOpen.value) return Promise.resolve({ eventId: null });
   return new Promise((resolve) => {
     const ask: Asking = reactive({
       options: [], failed: false, busy: false,
@@ -112,7 +114,7 @@ export function askEvent(roleId: string, { provider = DEFAULT_PROVIDER, access =
         ask.busy = true;
         waiting?.(true);
         try {
-          const found = await eventsOpenSoon() ? await inTime(choices(roleId, access)) : [];
+          const found = await inTime(choices(roleId, access));
           if (!Array.isArray(found)) ask.resolve({ eventId: null, event: found });
           else if (found.length) Object.assign(ask, { options: found, failed: false });
           else ask.resolve({ eventId: null });
@@ -136,7 +138,7 @@ async function choices(roleId: string, access: WorkAccess): Promise<EventOption[
     if (e instanceof ApiError && e.status === 404) return null;
     throw e;
   });
-  if (!list?.items.some((e) => e.entryMode === "signup" && e.phase === "signup")) return [];
+  if (!list?.items.some((e) => e.entryMode === "signup" && LIVE.includes(e.phase))) return [];
   const token = await useSession().accessToken(), t = i18n.global.t;
   if (!token) throw new Error(t("auth.expired"));
   const mine = await myEvents(list.items, token), already = entered(mine, roleId);
@@ -180,7 +182,8 @@ export function eventSubmission(choice: EventChoice, roleId: string) {
         this.unfinished = false;
         return result;
       } catch (e) {
-        if (event) {
+        // 內容鎖定的拒絕再送也一樣：只留伺服器自己的說明，不叫人再送一次
+        if (event && !(e instanceof ApiError && e.code === "event_content_locked")) {
           left = t(uncertain(e) ? "events.submit.unknown" : "events.submit.left", { title: event.title });
           if (confirmState.current) confirmState.current.warning = left;
         }

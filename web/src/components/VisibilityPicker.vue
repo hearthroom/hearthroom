@@ -35,7 +35,7 @@ const delistedReview=computed(()=>props.value?.restriction==='delisted'&&canSubm
 const registrationQuotaFull=computed(()=>props.quotaFull&&!!props.value&&requiresFirstRegistration(props.value)&&!props.value.actions.includes('restore_public'));
 const quotaBlocked=computed(()=>props.value?.restriction==='none'&&!pending.value&&!props.dirty&&!props.missing&&registrationQuotaFull.value);
 /** 參賽內容已鎖定：內容截止之後不能改也不能送審 */
-const eventLocked=computed(()=>!!props.event&&(props.event.phase==='locked'||props.event.phase==='running'));
+const eventLocked=computed(()=>!!props.event&&(['locked','running','ended'].includes(props.event.phase)));
 const eventNotice=computed(()=>props.event?t(`visibility.event.${eventLocked.value?'locked':(props.event.phase==='signup'?'signup':'closed')+(props.event.rehearsal?'.trial':'')}`,{title:props.event.title}):'');
 /** 參賽卡審核通過後先不公開；已經放出的就照一般的說明 */
 const eventPublic=computed(()=>props.event&&props.value?.access!=='public'?t(props.event.rehearsal?'events.trial':'visibility.event.public'):'');

@@ -64,16 +64,6 @@ function decided(state: Ref<boolean | null>): Promise<boolean> {
 export const gamesDecided = (): Promise<boolean> => decided(games);
 export const eventsDecided = (): Promise<boolean> => decided(events);
 
-/** 確定沒開，或根本沒有在問（頁面不是由 App 掛起來的）。 */
-export const eventsClosed = (): boolean => events.value === false || (events.value === null && !started);
-/**
- * 送審途中問「開了沒」用：還在問就等答案，但不能因此卡住送審。
- * 五秒沒有答案就當沒開。
- */
-export function eventsOpenSoon(): Promise<boolean> {
-  return Promise.race([eventsDecided(), new Promise<boolean>((resolve) => setTimeout(resolve, 5000, false))]);
-}
-
 /** 測試用。 */
 export function setGamesForTest(value: boolean | null): void { games.value = value; }
 export function setEventsForTest(value: boolean | null): void { events.value = value; }

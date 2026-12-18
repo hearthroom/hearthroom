@@ -49,7 +49,7 @@ export async function getEvent(db: D1Database, id: string): Promise<CardEvent | 
   return r ? toEvent(r, groupsOf(groups!.results as GroupRow[], id)) : null;
 }
 
-/** 開始時間新到旧；草稿還沒有時間的排在建立時間。 */
+/** 開始時間新到舊；草稿還沒有時間的排在建立時間。 */
 export async function listEvents(db: D1Database): Promise<CardEvent[]> {
   const [rows, groups] = await db.batch<Row | GroupRow>([
     db.prepare("SELECT * FROM card_events ORDER BY COALESCE(signup_from, window_from, created_at) DESC, id"),
@@ -461,7 +461,7 @@ const STAFF_HIDDEN = (provider: string, source: string) =>
  */
 async function leaveEntry(env: Env, e: EntryKey, state: "withdrawn" | "removed", now: number): Promise<D1PreparedStatement> {
   const gone = `(EXISTS (SELECT 1 FROM author_card_deletions d WHERE d.member_id = ?1 AND d.source_role_id = ?2 AND d.state IN ('confirmed','complete'))
-    OR EXISTS (SELECT 1 FROM reviewer_card_deletions d WHERE d.provider = ?4 AND d.source_role_id = ?2 AND d.state <> 'restored' AND d.state = 'purged'))`;
+    OR EXISTS (SELECT 1 FROM reviewer_card_deletions d WHERE d.provider = ?4 AND d.source_role_id = ?2 AND d.state = 'purged'))`;
   const card = (await env.DB.prepare(`SELECT ${gone} AS gone, ${STAFF_HIDDEN("?4", "?2")} AS hidden`).bind(e.member_id, e.source_role_id, e.event_id, e.provider).first<{ gone: number; hidden: number }>())!;
   if (card.hidden) throw conflict("event_entry_hidden");
   if (!card.gone) await retireReviews(env, e.member_id, e.provider, e.source_role_id, now);

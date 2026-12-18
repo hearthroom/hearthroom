@@ -24,7 +24,7 @@ type Ctx = Pick<ExecutionContext, "waitUntil">;
 
 /** 作者用哪一種語言寫的都算同一個類型；目錄外的字不是類型（shared/tag-catalog）。 */
 const KEY_OF = new Map(TAG_CATALOG.flatMap((e) => Object.values(e.names).map((name) => [name, e.key] as const)));
-/** 圣诞的名次存在這個活動鍵下（xmas-pick.ts 的 EVENT）。 */
+/** 聖誕的名次存在這個活動鍵下（xmas-pick.ts 的 EVENT）。 */
 const XMAS_AWARDS = "xmas2026";
 
 const cardLang = (lang: string) => (["en", "ja", "ko"].includes(lang) ? lang : "zh");
