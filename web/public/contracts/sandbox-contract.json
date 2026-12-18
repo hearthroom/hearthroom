@@ -434,9 +434,11 @@
           "reason?",
           "reasonCode?",
           "charged",
-          "settled"
+          "settled",
+          "inputTokens?",
+          "cachedTokens?"
         ],
-        "toolResultShape": "toolCall/reason (card tools); unavailable upstream uses reason service_unavailable; a tool reply cut off by the output limit has toolCall:null, reason interrupted and reasonCode output_limit, with any partial text",
+        "toolResultShape": "toolCall/reason (card tools); unavailable upstream uses reason service_unavailable; a tool reply cut off by the output limit has toolCall:null, reason interrupted and reasonCode output_limit, with any partial text; a forced tool call without the required tool invocation has status failed, toolCall:null, reason missing or multiple_calls, reasonCode forced_tool_missing and charged 0",
         "options": [
           "instance",
           "source",
@@ -1636,5 +1638,5 @@
       ]
     }
   },
-  "stageCommit": "530a6ed69f8fd92a268094b33ccdc33f93a357ce"
+  "stageCommit": "0ec671831684e36c4365feb04660d3bc33f732f7"
 }
