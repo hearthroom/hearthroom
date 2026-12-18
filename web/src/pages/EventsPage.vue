@@ -30,7 +30,8 @@ import { isAdultTag, TAG_CATALOG, tagLabel } from "../../../shared/tag-catalog";
 
 const KINDS: readonly EventKind[] = ["contest", "activity"];
 const SORT_LABELS: Record<EventSort, string> = { rank: "events.sort.rank", heat: "card.stat.heat", favorites: "card.stat.follow", talks: "card.stat.talk" };
-const UNDER_WAY = ["upcoming", "signup", "closed", "locked", "running"];
+/** 橫幅挑哪一屆：照階段排，同一級才照列表（開始時間由新到舊） */
+const BANNER_RANK: readonly (readonly string[])[] = [["signup"], ["closed", "locked", "running"], ["upcoming"]];
 const TOP = 3;
 
 const { t } = useI18n();
@@ -278,8 +279,15 @@ watch(() => rows.value.map((row) => `${row.name}${row.options.findIndex((o) => o
 }, { flush: "post" });
 
 // ---- 橫幅 ----
-// 報名中的那一屆優先：列表照開始時間排，晚開始的活動（例如聖誕）會排在它前面，選卡參賽的入口就不見了
-const banner = computed(() => events.value?.items.find((e) => e.phase === "signup") ?? events.value?.items.find((e) => UNDER_WAY.includes(e.phase)) ?? edition.value);
+// 列表照開始時間排，晚開始的活動（例如聖誕）會排在前面：照排序取會讓還沒開始的那一屆蓋掉報名中、等待開賽或比賽中的那一屆
+const banner = computed(() => {
+  const items = events.value?.items ?? [];
+  for (const phases of BANNER_RANK) {
+    const hit = items.find((e) => phases.includes(e.phase));
+    if (hit) return hit;
+  }
+  return edition.value;
+});
 const count = (key: string, n: number, named: Record<string, unknown> = {}) => t(key, { n: whole(n), ...named }, n);
 /** 還沒有卡公開時，第一批什麼時候公開 */
 const firstRelease = (e: EventSummary) => e.groups.length && e.groups[0]!.releaseAt > now.value ? t("events.release.first", { time: monthDayTime(e.groups[0]!.releaseAt) }) : "";

@@ -253,6 +253,15 @@ describe("banner", () => {
     expect([...banner().querySelectorAll("button, a")].map((b) => b.textContent!.trim())).toEqual([T("events.enter.open")]);
   });
 
+  it.each(["closed", "locked", "running"])("an edition already %s wins the banner over one that hasn't started", async (phase) => {
+    // 報名截止之後，還沒開始的聖誕仍排在前面；已經在進行的那一屆要留在橫幅上
+    const later = { ...xmas, phase: "upcoming", startsAt: NOW + 2 * DAY, publicCards: 0, entered: 0 };
+    mocks.fetchEvents.mockResolvedValue(list([later, { ...signup, phase, groups: groups(phase === "running" ? -1 : 2, 9) }, past], "xmas"));
+    await mount("/events");
+    expect(banner().textContent).toContain("第三屆");
+    expect(banner().textContent).not.toContain(T("events.phase.upcoming"));
+  });
+
   it.each([
     ["before the start", { phase: "closed", entered: 104, groups: groups(2, 9, 16, 23) }, () => T("events.banner.closedGroups", { n: "104", groups: 4, time: monthDayTime(NOW + 2 * DAY) }, 104)],
     ["locked before the start", { phase: "locked", entered: 8, groups: groups(2) }, () => T("events.banner.closed", { n: "8", time: monthDayTime(NOW + 2 * DAY) }, 8)],
