@@ -16,7 +16,7 @@ Code: `src/card-events.ts` (rules), `src/card-event-routes.ts` (HTTP), `src/card
 | Not in the test group (or gate off) | Nothing. `/events`, `/review/events` and every `/v1/card-events…`, `/v1/review/card-events…`, `/v1/me/card-events…` route return the ordinary not-found (`404 {"error":"not_found"}`); the navigation is unchanged. |
 | Test group member | The Events page (`/events`), the entry picker, My entries, and the "enter this card in an event?" step in the submission dialog. |
 | Reviewer in the group | Also the Events tab in Community management (read only). |
-| App administrator in the group | Creates, edits, opens, groups and ends editions. |
+| App administrator in the group who is also a community reviewer | Creates, edits, opens, groups and ends editions (the staff routes check reviewer first, then app administrator). |
 
 ## Two kinds of edition
 
@@ -35,7 +35,7 @@ Phase comes from the times (`eventPhase` in `shared/card-events.ts`), all in Tai
 | Phase | Between | Author | Staff | Public (members) |
 |---|---|---|---|---|
 | draft | created, not opened | — | edit everything; open | not listed |
-| upcoming | opened, before entries open | can't enter yet (`event_signup_not_open`) | edit; deadlines only later | banner "coming soon" |
+| upcoming | opened, before entries open | can't enter yet (`event_signup_not_open`) | edit any time that hasn't passed (deadlines may still move earlier) | banner "coming soon" |
 | signup | entries open → entries close | enter, swap, withdraw (limit per author); submit for review | edit; deadlines only later | banner with "Enter a card" |
 | closed | entries close → content locks | no enter/swap/withdraw (`event_signup_closed`); still edit and submit for review | assign groups | listed |
 | locked | content locks → group 1 release | can't edit or submit the entered card (`event_content_locked`) | assign groups, move unreleased group times | listed |
@@ -70,16 +70,16 @@ Entered cards must never have been public and must be set to Only me
 | `event_signup_closed` | 409 | author, entering, swapping or withdrawing after entries close |
 | `event_entry_limit` | 409 | author, entering more cards than the per-author limit |
 | `event_entry_removed` | 409 | author, re-entering a card the staff removed |
-| `event_card_public` | 409 | author, entering a card that was ever public |
+| `event_card_public` | 409 | author, entering a card that was ever public or whose approval is still being published |
 | `event_card_shared` | 409 | author, entering a card not set to Only me |
 | `event_card_taken` | 409 | author, entering a card already in another edition |
 | `event_replace_invalid` | 409 | author, swapping out a card that is no longer entered |
 | `event_entry_locked` | 409 | author, sharing an entered card |
 | `event_content_locked` | 409 | author, editing or submitting an entered card after content lock |
-| `event_operation_repeated` | 409 | author or staff, reusing an operation id with different content |
+| `event_operation_repeated` | 409 | staff, reusing an operation id with different content (status change, entry removal) |
 | `event_entry_unmanaged` | 409 | reviewer, approving an entered card where it can't be held |
 | `event_entry_hidden` | 409 | staff, removing an entry whose card a reviewer hid |
-| `event_invalid` | 400 | staff, a malformed field (`field` names it) or body over 128 KB |
+| `event_invalid` | 400 | staff, a malformed field (`field` names it) or body over 128 KB; author, a malformed `roleId` or `replaceRoleId` |
 | `event_query_invalid` | 400 | anyone in the group, a malformed list query |
 | `event_times_invalid` | 400 | staff, times out of order (open < close ≤ content lock ≤ group 1) |
 | `event_score_days_invalid` | 400 | staff, scoring days outside 1–30 |
@@ -119,15 +119,32 @@ A member must have signed in to Hearthroom once before being added.
 4. Switch off again. Returned cards stay private; authors submit them for review again to
    publish them as usual.
 
-Ending the trial at its natural end uses the same order. Rolling back the Worker without the
-migration is safe; the migration only adds tables, the gate row and the `events-preview` group,
-and rebuilds `feature_gates` keeping existing rows (the `games` gate keeps its value).
+Ending the trial at its natural end uses the same order.
+
+**Rolling back the Worker drops the hold.** The hold, the share lock and the content lock live
+only in the events Worker (`src/work-publication.ts`, `src/work-sharing-commands.ts`,
+`assertEntryEditable`). On a Worker from before events, entries stay `entered` but nothing checks
+them: an entered card approved there is published at once, and entered cards can be shared or
+edited after content lock. Before rolling the Worker back for any reason during a trial, either
+end the trial and wait until the sweep has retired every entry, or pause approvals of entered
+cards until the events Worker is back.
+
+The migration itself is safe to leave in place under any Worker: it only adds tables, the gate
+row and the `events-preview` group, and rebuilds `feature_gates` keeping existing rows (the
+`games` gate keeps its value).
 
 ## Release order
 
 Apply migration `0226_card_events.sql` **before** deploying the Worker. `activeEntry` runs on
 every publication, share, edit and submission; a Worker without the tables would fail those
 ordinary paths, not just events.
+
+## Prerequisites
+
+Entering a card needs `WORK_SHARING_ENABLED=true` on the Worker and a `HOSTING_SERVICE_KEY`
+shared with the provider (which also needs `HOSTING_AUTHORITY_URL`). Without them the entry
+picker fails with 409 `visibility_disabled` or 503 `visibility_provider_unavailable`. Neither is
+in `wrangler.toml`; read both back in production before adding members to the group.
 
 ## Observability
 
@@ -153,8 +170,8 @@ the same service rules, and update the public guidance.
 - Release must decide what `registered_at` becomes (today it is the submission time).
 - Unmanaged submission of an entered card is refused only at approval; after content lock an
   author can still go private or cancel review and can't recover the entry.
-- Managers who didn't stamp a held card can't open its review page and see a misleading
-  "another reviewer" reason. Pending game-tag reviews of held cards all surface at release.
+- Pending game-tag reviews of held cards all surface at release.
+- Resubmitting with the same operation id after content lock gets 409.
 - A cancelled non-rehearsal edition still lists released cards until retired;
   `XMAS_AWARDS` applies to every window edition; summaries read every edition's roster.
 - Group label on card covers; event strings and the route are visible in the public bundle.
