@@ -126,6 +126,13 @@ name = "SHORT_MINT_LIMIT"
 namespace_id = "6407"
 simple = { limit = 30, period = 60 }
 
+# 沙箱卡存檔寫入（PUT /v1/me/cards/:roleId/saves/:key）：對齊舞台 sdk.save.set 上限，
+# 每位成員每分鐘 60 次，擋掉繞過沙箱殼直打 API 的寫入並保護共用的 D1 主庫。
+[[ratelimits]]
+name = "CARD_SAVE_MEMBER_LIMIT"
+namespace_id = "6408"
+simple = { limit = 60, period = 60 }
+
 [vars]
 GAME_RELAY_COUNTRIES = "CN"
 GAME_OFFICIAL_SOURCE = "github:hearthroom/components"

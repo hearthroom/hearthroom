@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:test';
 import { expect, it } from 'vitest';
-import { catalogTagCounts, decorateCardRows, getCard, getPublicCard, upsertCard } from '../src/cards';
+import { catalogTagCounts, decorateCardRows, getCard, getCardSaveTarget, getPublicCard, upsertCard } from '../src/cards';
 import { saveScope } from '../src/saves';
 import { resetDb, role } from './helpers';
 
@@ -40,13 +40,27 @@ it.each([
   expect(plan).not.toMatch(/SEARCH .*\(provider=\?\)/);
 });
 
-it('seeks all save versions by card ID after resolving the role', async () => {
+it('seeks all save versions by card ID after resolving the role without presentation joins', async () => {
   await resetDb();
   const { id } = await upsertCard(env.DB, role({ roleId: 'save-source' }), 1);
-  const { db, plans } = withPlans();
+  // Seed favorites so an accidental join/count on member_favorites shows up in both plan and rows_read.
+  for (let i = 0; i < 20; i++) {
+    await env.DB.prepare('INSERT INTO members (id, handle, created_at) VALUES (?, ?, 1)').bind(`m-${i}`, `fav_${i}`).run();
+    await env.DB.prepare('INSERT INTO member_favorites (member_id, card_id, created_at) VALUES (?, ?, 1)').bind(`m-${i}`, Number(id)).run();
+  }
+  const { db, plans, reads } = withPlans();
   expect(await saveScope(db, 'save-source')).toEqual({ key: `card:${id}`, ids: [`card:${id}`, 'save-source'] });
   expect(plans).toHaveLength(2);
+  const cardPlan = plans[0].join('\n');
+  expect(cardPlan).not.toMatch(/SCAN (?:c|cards|v|r|hosting_versions|hosting_replicas)\b/);
+  expect(cardPlan).not.toMatch(/member_favorites|rank_awards|members|card_numbers|card_quality|review_submissions|fandom_entities|member_identities|member_connections/);
+  expect(reads[0]).toBeLessThan(10);
   expect(plans[1].join('\n')).not.toMatch(/SCAN (?:v|r|hosting_versions|hosting_replicas)\b/);
+
+  const numeric = withPlans();
+  expect(await saveScope(numeric.db, id)).toEqual({ key: `card:${id}`, ids: [`card:${id}`, id, 'save-source'] });
+  expect(numeric.plans[0].join('\n')).toMatch(/SEARCH c USING INTEGER PRIMARY KEY/);
+  expect(numeric.reads[0]).toBeLessThanOrEqual(2);
 });
 
 it('aggregates raw tag combinations once, with duplicate locale aliases counted once per card', async () => {
@@ -69,10 +83,13 @@ it('keeps numeric identity, provider preference and legacy tie order on collisio
   await env.DB.prepare('UPDATE cards SET approved_hosted_role_id = ? WHERE id = ?').bind('legacy', newer.id).run();
   expect((await getPublicCard(env.DB, 'legacy'))?.id).toBe(older.id);
   expect((await getPublicCard(env.DB, 'legacy', 'retired'))?.id).toBe(other.id);
+  expect((await getCardSaveTarget(env.DB, 'legacy'))?.id).toBe(older.id);
+  expect((await getCardSaveTarget(env.DB, 'legacy', 'retired'))?.id).toBe(other.id);
   expect((await getCard(env.DB, 'legacy'))?.id).toBe(newer.id);
   expect((await getCard(env.DB, older.id, 'retired'))?.id).toBe(older.id);
   // Noncanonical numeric inputs still participate in the old SQLite equality comparison.
   expect((await getPublicCard(env.DB, `0${older.id}`, 'retired'))?.id).toBe(older.id);
+  expect((await getCardSaveTarget(env.DB, `0${older.id}`, 'retired'))?.id).toBe(older.id);
 });
 
 it('keeps the distinct approval and replica readiness rules for historical versions', async () => {
@@ -89,8 +106,10 @@ it('keeps the distinct approval and replica readiness rules for historical versi
              ('v2','arkolink','original','draft-replica','ready',2)`),
   ]);
   expect((await getPublicCard(env.DB, 'ready-replica', 'retired'))?.id).toBe(id);
+  expect((await getCardSaveTarget(env.DB, 'ready-replica', 'retired'))?.id).toBe(id);
   for (const rejected of ['failed-replica', 'draft-replica', 'primary-old']) {
     expect(await getPublicCard(env.DB, rejected)).toBeNull();
+    expect(await getCardSaveTarget(env.DB, rejected)).toBeNull();
   }
   expect((await getCard(env.DB, 'primary-old'))?.id).toBe(id);
   expect(await getCard(env.DB, 'primary-old', 'retired')).toBeNull();

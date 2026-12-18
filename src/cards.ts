@@ -1199,6 +1199,34 @@ export async function getPublicCard(db: D1Database, id: string, provider: Provid
     .first<CardRow>();
 }
 
+export interface SaveCardTarget {
+  id: string;
+  source_role_id: string;
+  approved_hosted_role_id: string | null;
+}
+
+/**
+ * 存檔範圍（src/saves.ts）只需要卡片主鍵與兩個既有 role 欄位，不帶作者、榜章、品質與收藏數
+ * 等展示查詢，避免每次 save.set 在 D1 主庫上多做 10+ JOIN 與 member_favorites 掃描。
+ */
+export async function getCardSaveTarget(db: D1Database, id: string, provider: ProviderId = DEFAULT_PROVIDER): Promise<SaveCardTarget | null> {
+  if (CARD_NUMBER.test(id)) {
+    return await db
+      .prepare("SELECT CAST(c.id AS TEXT) AS id, c.source_role_id, c.approved_hosted_role_id FROM cards c WHERE c.id = ?")
+      .bind(Number(id))
+      .first<SaveCardTarget>();
+  }
+  return await db
+    .prepare(`SELECT CAST(c.id AS TEXT) AS id, c.source_role_id, c.approved_hosted_role_id FROM (
+      ${CARD_ID_MATCHES}
+      UNION SELECT v.card_id FROM hosting_replicas r JOIN hosting_versions v ON v.version_id = r.version_id
+      WHERE r.hosted_revision_id = ?1 AND r.state = 'ready' AND v.state = 'approved'
+    ) matches CROSS JOIN cards c ON c.id = matches.id
+    ORDER BY (c.id = ?1) DESC, (c.provider = ?2) DESC, c.id LIMIT 1`)
+    .bind(id, provider)
+    .first<SaveCardTarget>();
+}
+
 /** A source preview can retain a published work's accumulated rounds. */
 export function sourceViewTalkCount(row: CardRow, sourceTalkNum: number): number {
   return row.approved_hosted_role_id && !row.public_blocked && !row.provider_public_blocked

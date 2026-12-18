@@ -1,9 +1,10 @@
 /**
  * 沙箱卡的存檔：每個成員每張卡自己一份；key 規則、單值上限、key 數上限；讀回整包。
  */
-import { SELF, env } from "cloudflare:test";
+import { createExecutionContext, SELF, env, waitOnExecutionContext } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
-import { bearer, identities, resetDb } from "./helpers";
+import worker from "../src/index";
+import { bearer, envWithAssets, identities, resetDb } from "./helpers";
 
 beforeEach(async () => {
   await resetDb();
@@ -87,6 +88,48 @@ describe("/v1/me/cards/:roleId/saves", () => {
     // deleting removes the key from every version, so the old row does not come back
     await SELF.fetch(`${at("rev-2")}/prefs`, { method: "DELETE", headers: bearer("a-token") });
     expect(await read("rev-1")).toEqual({});
+  });
+
+  it("寫入限流每分鐘 60 次：第 60 次成功、第 61 次 429 rate_limited 且不寫入；其他成員不受影響", async () => {
+    identities({ "rl-a": 30001, "rl-b": 30002 });
+    for (let i = 1; i <= 60; i++) {
+      const res = await put("slot", i, "rl-a");
+      expect(res.status, `write #${i}`).toBe(200);
+    }
+    const blocked = await put("slot", 61, "rl-a");
+    expect(blocked.status).toBe(429);
+    expect(((await blocked.json()) as { error: string }).error).toBe("rate_limited");
+    expect((await list("rl-a")).body.saves).toEqual({ slot: 60 });
+    expect((await put("slot", 1, "rl-b")).status).toBe(200);
+    expect((await list("rl-b")).body.saves).toEqual({ slot: 1 });
+  });
+
+  it("限流綁定異常時不擋正常存檔，限流拒絕時直接回 429 不寫庫", async () => {
+    identities({ "rl-c": 30003 });
+    const call = async (limiter: { limit: (opts: { key: string }) => Promise<{ success: boolean }> }, value: unknown) => {
+      const ctx = createExecutionContext();
+      const res = await worker.fetch(
+        new Request(`${base}/slot`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json", ...bearer("rl-c") },
+          body: JSON.stringify({ value }),
+        }),
+        { ...envWithAssets(), CARD_SAVE_MEMBER_LIMIT: limiter },
+        ctx,
+      );
+      await waitOnExecutionContext(ctx);
+      return res;
+    };
+    const seenKeys: string[] = [];
+    const denied = await call({ limit: async ({ key }) => (seenKeys.push(key), { success: false }) }, "blocked");
+    expect(denied.status).toBe(429);
+    expect(((await denied.json()) as { error: string }).error).toBe("rate_limited");
+    expect(seenKeys).toHaveLength(1);
+    expect((await list("rl-c")).body.saves).toEqual({});
+
+    const failOpen = await call({ limit: async () => { throw new Error("limiter unavailable"); } }, "ok");
+    expect(failOpen.status).toBe(200);
+    expect((await list("rl-c")).body.saves).toEqual({ slot: "ok" });
   });
 });
 

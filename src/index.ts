@@ -2240,8 +2240,8 @@ app.get("/v1/me/cards/:roleId/draft", async (c) => {
 });
 
 /**
- * 沙箱卡的存檔（sdk.save.*）：舞台代作者腳本讀寫，每個成員每張卡最多 10 個 key、單值 64 KB。
- * 讀回整包（殼進頁時預載）；寫與刪各一個 key。錯誤碼：key_invalid、value_too_large、saves_full。
+ * 沙箱卡的存檔（sdk.save.*）：舞台代作者腳本讀寫，每個成員每張卡最多 10 個 key、單值 64 KB、每分鐘 60 次寫入。
+ * 讀回整包（殼進頁時預載）；寫與刪各一個 key。錯誤碼：key_invalid、value_too_large、saves_full、rate_limited。
  */
 app.get("/v1/me/cards/:roleId/saves", async (c) => {
   const member = await requireMember(c);
@@ -2264,7 +2264,20 @@ app.put("/v1/me/cards/:roleId/saves/:key", async (c) => {
   const member = await requireMember(c);
   const body = (await c.req.json().catch(() => null)) as { value?: unknown } | null;
   if (!body || typeof body !== "object" || !("value" in body)) throw new HttpError(400, "value_required");
-  await putSave(c.env.DB, await saveMemberId(c.env.DB, member), c.req.param("roleId"), c.req.param("key"), body.value, Date.now());
+  const memberId = await saveMemberId(c.env.DB, member);
+  if (c.env.CARD_SAVE_MEMBER_LIMIT) {
+    let blocked = false;
+    try {
+      blocked = !(await c.env.CARD_SAVE_MEMBER_LIMIT.limit({ key: memberId })).success;
+    } catch {
+      blocked = false;
+    }
+    if (blocked) {
+      note(c, { event: "card_save", detail: "rate_limited" });
+      throw new HttpError(429, "rate_limited");
+    }
+  }
+  await putSave(c.env.DB, memberId, c.req.param("roleId"), c.req.param("key"), body.value, Date.now());
   note(c, { event: "card_save", detail: "set" });
   return c.json({ ok: true }, 200, { "Cache-Control": "no-store" });
 });

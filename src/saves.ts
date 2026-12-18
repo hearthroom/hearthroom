@@ -11,7 +11,7 @@
  * 所以先把 roleId 對回卡（原稿、任一版託管、任一副本都算同一張），寫到 `card:<卡號>` 這一份；
  * 讀的時候連同這張卡以前各版留下的列一起讀，同一個 key 取最新的——舊玩家的存檔不用遷移就接得上。
  */
-import { getPublicCard } from "./cards";
+import { getCardSaveTarget } from "./cards";
 import { HttpError } from "./types";
 
 export const SAVE_KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -26,7 +26,7 @@ export function assertSaveKey(key: string): void {
 export interface SaveScope { key: string; ids: string[] }
 
 export async function saveScope(db: D1Database, roleId: string): Promise<SaveScope> {
-  const card = await getPublicCard(db, roleId).catch(() => null);
+  const card = await getCardSaveTarget(db, roleId).catch(() => null);
   if (!card) return { key: roleId, ids: [roleId] };
   const key = `card:${card.id}`;
   const rows = await db
