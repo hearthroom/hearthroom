@@ -7,7 +7,7 @@ no entered card is ever made public by an event in this step.
 
 Code: `src/card-events.ts` (rules), `src/card-event-routes.ts` (HTTP), `src/card-event-list.ts`
 (public list), `shared/card-events.ts` (phases), `web/src/pages/EventsPage.vue`,
-`web/src/pages/ReviewEventsPage.vue`, `web/src/pages/ReviewEventEditPage.vue`, migration `migrations/0226_card_events.sql`.
+`web/src/pages/ReviewEventsPage.vue`, `web/src/pages/ReviewEventEditPage.vue`, migration `migrations/0228_card_events.sql`.
 
 ## Who sees what
 
@@ -135,7 +135,7 @@ row and the `events-preview` group, and rebuilds `feature_gates` keeping existin
 
 ## Release order
 
-Apply migration `0226_card_events.sql` **before** deploying the Worker. `activeEntry` runs on
+Apply migration `0228_card_events.sql` **before** deploying the Worker. `activeEntry` runs on
 every publication, share, edit and submission; a Worker without the tables would fail those
 ordinary paths, not just events.
 
