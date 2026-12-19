@@ -2824,5 +2824,12 @@
   "d2d4fd9ebeee3": "Business days checked in or made up (claims refused by risk review excluded).",
   "d6438208324fb": "Longest run of consecutive check-in days.",
   "dd517a401e956": "Public work id (the hosted work, or the role for unhosted cards).",
-  "dd4ee85106d1f": "Use `login` after the person explicitly signs out of your app to require a fresh sign-in. Use `none` by itself to reuse an existing sign-in and consent without user interaction. Omit this parameter for the default sign-in behavior."
+  "dd4ee85106d1f": "Use `login` after the person explicitly signs out of your app to require a fresh sign-in. Use `none` by itself to reuse an existing sign-in and consent without user interaction. Omit this parameter for the default sign-in behavior.",
+  "10ec8e5e9ac10": "Withdraw your pending card review submission",
+  "37780e1f529b3": "Author-only endpoint requiring actual author role.write. Withdraws the card's current pending author submission from the reviewer queue while keeping any approved public version and the card's current visibility unchanged. Already decided submissions and reviewer-initiated re-reviews cannot be withdrawn; returns 409 no_pending_submission when no pending author submission exists. Records an author_withdraw audit entry.",
+  "c84ce5050e3b2": "Pending submission withdrawn.",
+  "1fbb118a971d4": "Withdrawal accepted and pending provider synchronization.",
+  "af92524e4c086": "Invalid request.",
+  "0367dd704f13b": "No pending author submission to withdraw (no_pending_submission) or conflicting visibility operation.",
+  "0df1d25c5f42c": "Optional UUID idempotency key for retrying the withdrawal."
 }

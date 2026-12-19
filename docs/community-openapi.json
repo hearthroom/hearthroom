@@ -4917,6 +4917,81 @@
         }
       }
     },
+    "/v1/me/cards/{id}/submissions/withdraw": {
+      "post": {
+        "tags": [
+          "Cards"
+        ],
+        "summary": "Withdraw your pending card review submission",
+        "description": "Author-only endpoint requiring actual author role.write. Withdraws the card's current pending author submission from the reviewer queue while keeping any approved public version and the card's current visibility unchanged. Already decided submissions and reviewer-initiated re-reviews cannot be withdrawn; returns 409 no_pending_submission when no pending author submission exists. Records an author_withdraw audit entry.",
+        "operationId": "withdrawCardSubmission",
+        "security": [
+          {
+            "memberToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CardSubmissionWithdrawRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Pending submission withdrawn.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardSubmissionWithdrawResponse"
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Withdrawal accepted and pending provider synchronization.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CardSubmissionWithdrawPendingResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request."
+          },
+          "401": {
+            "description": "Authentication required."
+          },
+          "403": {
+            "description": "Actual author role.read required; mutations additionally require role.write."
+          },
+          "404": {
+            "description": "card_not_found or owned operation not found."
+          },
+          "409": {
+            "description": "No pending author submission to withdraw (no_pending_submission) or conflicting visibility operation."
+          },
+          "503": {
+            "description": "Current authority unavailable or operation outcome unknown; read the original key before retrying."
+          }
+        }
+      }
+    },
     "/v1/cards/{id}/quality": {
       "get": {
         "tags": [
@@ -6271,6 +6346,102 @@
                 "type": "null"
               }
             ]
+          }
+        }
+      },
+      "CardSubmissionWithdrawRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "operationId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Optional UUID idempotency key for retrying the withdrawal."
+          }
+        }
+      },
+      "CardSubmissionWithdrawResponse": {
+        "type": "object",
+        "required": [
+          "withdrawn",
+          "cardId",
+          "submissionId",
+          "versionId",
+          "previousStatus",
+          "status",
+          "publicVersionId",
+          "access"
+        ],
+        "properties": {
+          "withdrawn": {
+            "type": "boolean",
+            "const": true
+          },
+          "cardId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "submissionId": {
+            "type": "string"
+          },
+          "versionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "previousStatus": {
+            "type": "string",
+            "const": "pending"
+          },
+          "status": {
+            "type": "string",
+            "const": "superseded"
+          },
+          "publicVersionId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "access": {
+            "type": "string",
+            "enum": [
+              "private",
+              "unlisted",
+              "public"
+            ]
+          }
+        }
+      },
+      "CardSubmissionWithdrawPendingResponse": {
+        "type": "object",
+        "required": [
+          "withdrawn",
+          "operation"
+        ],
+        "properties": {
+          "withdrawn": {
+            "type": "boolean",
+            "const": false
+          },
+          "operation": {
+            "type": "object",
+            "required": [
+              "operationId",
+              "state"
+            ],
+            "properties": {
+              "operationId": {
+                "type": "string"
+              },
+              "state": {
+                "type": "string",
+                "const": "pending"
+              }
+            }
           }
         }
       },

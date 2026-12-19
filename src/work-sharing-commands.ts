@@ -1,3 +1,5 @@
+import { auditStmtIfChanged } from './audit';
+import { resetQueueCountsMemo } from './review';
 import { upstream } from './upstream';
 import { isPublicationRefusal, publicationRefusalDetail } from '../shared/publication-fields';
 import { DEFAULT_PROVIDER, openApiBaseOf } from './providers';
@@ -99,25 +101,70 @@ async function finalize(env:Env,op:AuthorOperation,command:WorkPolicyCommand,rec
   if(env.WORK_LEGACY_BIND_RECOVERY_ENABLED!=='true'||current.workId!==op.work_id||current.state!=='complete'||current.access!=='private')throw new HttpError(503,'visibility_sync_pending');
  }else if(!exact)throw new HttpError(409,'visibility_operation_conflict');
  const card=await getCard(env.DB,op.source_role_id,DEFAULT_PROVIDER);if(!card)throw new HttpError(503,'visibility_sync_pending');
+ const now=Date.now();
+ const [pendingSub,queuedSeal]=await Promise.all([
+  env.DB.prepare(`SELECT s.id,v.version_id FROM review_submissions s INDEXED BY idx_submissions_card
+   LEFT JOIN hosting_versions v ON v.submission_id=s.id
+   WHERE s.card_id=? AND s.status='pending' AND s.reopen_of IS NULL AND s.flip_of IS NULL
+   ORDER BY s.submitted_at DESC,s.rowid DESC LIMIT 1`).bind(card.id).first<{id:string;version_id:string|null}>(),
+  env.DB.prepare(`SELECT version_id FROM hosting_seal_jobs WHERE provider='${DEFAULT_PROVIDER}' AND source_role_id=? AND state='queued'
+   ORDER BY created_at DESC LIMIT 1`).bind(op.source_role_id).first<{version_id:string}>(),
+ ]);
  const guard="EXISTS(SELECT 1 FROM managed_work_access WHERE work_id=? AND sync_operation_id=? AND sync_state='changing' AND moderation_revision=confirmed_moderation_revision)";
  const confirmed="EXISTS(SELECT 1 FROM managed_work_access WHERE work_id=? AND epoch=? AND access=? AND restriction=? AND sync_state='complete' AND sync_operation_id IS NULL AND moderation_revision=confirmed_moderation_revision)";
  const status=current.access==='public'?'approved':'unshared';
- const writes=[
+ const writes:D1PreparedStatement[]=[
   // 審核員發起的重新審核不隨作者的操作結束（作者改成私密再公開不能讓重審消失）
-  env.DB.prepare(`UPDATE review_submissions SET status='superseded',claimed_by=NULL,claimed_at=NULL,decided_at=? WHERE card_id=? AND status='pending' AND reopen_of IS NULL AND ${guard}`).bind(Date.now(),card.id,op.work_id,op.provider_operation_id),
+  env.DB.prepare(`UPDATE review_submissions SET status='superseded',claimed_by=NULL,claimed_at=NULL,claim_generation='',decided_at=?
+   WHERE card_id=? AND status='pending' AND reopen_of IS NULL AND flip_of IS NULL AND ${guard}`).bind(now,card.id,op.work_id,op.provider_operation_id),
+ ];
+ const auditOpId=command.action==='cancel'?op.operation_id:crypto.randomUUID();
+ if(pendingSub){
+  writes.push(auditStmtIfChanged(env.DB,{
+   subjectKind:'review_submission',
+   subjectId:pendingSub.id,
+   actorMemberId:op.member_id,
+   actorKind:'human',
+   action:'author_withdraw',
+   before:{status:'pending',cardId:Number(card.id)},
+   after:{status:'superseded',cardId:Number(card.id),sourceRoleId:op.source_role_id,versionId:pendingSub.version_id,access:current.access},
+   operationId:auditOpId,
+   now,
+  }));
+ }
+ writes.push(
   env.DB.prepare(`DELETE FROM review_snapshots WHERE submission_id IN(SELECT id FROM review_submissions WHERE card_id=? AND status='superseded') AND ${guard}`).bind(card.id,op.work_id,op.provider_operation_id),
   env.DB.prepare(`UPDATE work_publication_permits SET state='cancelled' WHERE state='prepared' AND version_id IN(SELECT version_id FROM hosting_versions WHERE work_id=? AND state IN ('preparing','cancelling','failed','superseded')) AND ${guard}`).bind(op.work_id,op.work_id,op.provider_operation_id),
+ );
+ const managedIdx=writes.length;
+ writes.push(
   // The database publication guard requires this projection before a retained
   // unshared card may become approved. Both writes remain in one D1 transaction.
   env.DB.prepare(`UPDATE managed_work_access SET access=?,epoch=?,restriction=?,sync_state='complete',sync_operation_id=NULL
    WHERE work_id=? AND sync_operation_id=? AND sync_state='changing' AND epoch=?
    AND moderation_revision=confirmed_moderation_revision`).bind(current.access,current.epoch,current.restriction,op.work_id,op.provider_operation_id,p.epoch),
-  env.DB.prepare(`UPDATE cards SET status=? WHERE id=? AND ${confirmed}`).bind(status,card.id,op.work_id,current.epoch,current.access,current.restriction),
-  env.DB.prepare(`UPDATE author_visibility_operations SET state='complete',updated_at=? WHERE member_id=? AND operation_id=? AND state='pending' AND EXISTS(SELECT 1 FROM managed_work_access WHERE work_id=? AND epoch=? AND sync_state='complete' AND sync_operation_id IS NULL)`).bind(Date.now(),op.member_id,op.operation_id,op.work_id,current.epoch),
-  env.DB.prepare(`UPDATE hosting_seal_jobs SET state='superseded',draft_role_json='{}',fandom_json='{}',updated_at=? WHERE provider='${DEFAULT_PROVIDER}' AND source_role_id=? AND state='queued' AND ${confirmed}`).bind(Date.now(),op.source_role_id,op.work_id,current.epoch,current.access,current.restriction),
-  env.DB.prepare(`UPDATE hosting_versions SET state='superseded' WHERE work_id=? AND submission_id IS NULL AND state IN ('preparing','cancelling','failed') AND ${confirmed}`).bind(op.work_id,op.work_id,current.epoch,current.access,current.restriction),
- ];
- const results=await env.DB.batch(writes);if(!results[3].meta.changes||!results[4].meta.changes||!results[5].meta.changes)throw new HttpError(409,'visibility_operation_conflict');
+ );
+ const cardIdx=writes.length;
+ writes.push(env.DB.prepare(`UPDATE cards SET status=? WHERE id=? AND ${confirmed}`).bind(status,card.id,op.work_id,current.epoch,current.access,current.restriction));
+ const authorOpIdx=writes.length;
+ writes.push(env.DB.prepare(`UPDATE author_visibility_operations SET state='complete',updated_at=? WHERE member_id=? AND operation_id=? AND state='pending' AND EXISTS(SELECT 1 FROM managed_work_access WHERE work_id=? AND epoch=? AND sync_state='complete' AND sync_operation_id IS NULL)`).bind(now,op.member_id,op.operation_id,op.work_id,current.epoch));
+ writes.push(env.DB.prepare(`UPDATE hosting_seal_jobs SET state='superseded',draft_role_json='{}',fandom_json='{}',updated_at=? WHERE provider='${DEFAULT_PROVIDER}' AND source_role_id=? AND state='queued' AND ${confirmed}`).bind(now,op.source_role_id,op.work_id,current.epoch,current.access,current.restriction));
+ if(!pendingSub&&queuedSeal){
+  writes.push(auditStmtIfChanged(env.DB,{
+   subjectKind:'review_submission',
+   subjectId:`seal:${queuedSeal.version_id}`,
+   actorMemberId:op.member_id,
+   actorKind:'human',
+   action:'author_withdraw',
+   before:{status:'pending',cardId:Number(card.id)},
+   after:{status:'superseded',cardId:Number(card.id),sourceRoleId:op.source_role_id,versionId:queuedSeal.version_id,access:current.access},
+   operationId:auditOpId,
+   now,
+  }));
+ }
+ writes.push(env.DB.prepare(`UPDATE hosting_versions SET state='superseded' WHERE work_id=? AND submission_id IS NULL AND state IN ('preparing','cancelling','failed') AND ${confirmed}`).bind(op.work_id,op.work_id,current.epoch,current.access,current.restriction));
+ const results=await env.DB.batch(writes);if(!results[managedIdx].meta.changes||!results[cardIdx].meta.changes||!results[authorOpIdx].meta.changes)throw new HttpError(409,'visibility_operation_conflict');
+ resetQueueCountsMemo();
  await bumpOp(env.DB,'work_access',command.action,'success');
 }
 async function authorConflict(env:Env,op:AuthorOperation):Promise<'conflict'>{
@@ -227,6 +274,69 @@ export async function recoverAuthorVisibility(env:Env,op:AuthorOperation,token?:
   throw error;
  }
  return completedAuthorVisibility(env,op,token);
+}
+
+// Shared managed-work cancel_review execution used by both the visibility endpoint
+// and the dedicated author submission withdrawal endpoint.
+export async function findManagedCancelOperation(env:Env,memberId:string,operationId:string):Promise<AuthorOperation|null>{
+ return findOperation(env,memberId,operationId);
+}
+
+export async function cancelManagedPendingSubmission(
+ env:Env,
+ input:{member:{id:string;externalId:number};source:string;token:string;row:CardRow|null;operationId:string},
+):Promise<{state:AuthorOperation['state'];operationId:string;access?:string;effectiveAccess?:string}>{
+ const {member,source,token,row,operationId}=input;
+ let op=await findOperation(env,member.id,operationId);
+ if(op){
+  if(op.source_role_id!==source)throw new HttpError(409,'visibility_operation_conflict');
+  const parsed=JSON.parse(op.intent) as {action?:string};
+  if(parsed.action!=='cancel_review')throw new HttpError(409,'visibility_operation_conflict');
+  await workPolicyGateway.owner(env,DEFAULT_PROVIDER,source,token,true);
+ }else{
+  const view=await readOwnerVisibility(env,source,token,row,true);
+  if(view.workVisibility.syncState!=='complete'){
+   // Resume an already-admitted pending cancel_review on this work instead of failing closed.
+   const existingCancel=await env.DB.prepare(`SELECT a.* FROM managed_work_access w JOIN author_visibility_operations a
+    ON a.work_id=w.work_id AND a.provider_operation_id=w.sync_operation_id
+    WHERE w.provider='${DEFAULT_PROVIDER}' AND w.source_role_id=? AND w.sync_state='changing'
+     AND a.member_id=? AND a.state='pending' AND json_extract(a.intent,'$.action')='cancel_review'
+    LIMIT 1`).bind(source,member.id).first<AuthorOperation>();
+   if(existingCancel)op=existingCancel;
+   else throw new HttpError(503,'visibility_sync_pending');
+  }else{
+   if(view.workVisibility.restriction==='takedown')throw new HttpError(409,'visibility_restricted');
+   if(!view.workVisibility.actions.includes('cancel_review'))throw new HttpError(409,'no_pending_submission');
+   const p=await managedWork(env.DB,DEFAULT_PROVIDER,source);
+   if(!p||!row)throw new HttpError(503,'visibility_sync_pending');
+   const command:AuthorCommand={
+    operationId,
+    action:'cancel_review',
+    expectedPolicyRevision:view.workVisibility.policyRevision,
+    expectedApprovalRevision:view.workVisibility.approvalRevision,
+   };
+   const intent=JSON.stringify(command);
+   const pending=await env.DB.prepare("SELECT g.operation_id FROM work_publication_permits g JOIN hosting_versions v ON v.version_id=g.version_id JOIN review_submissions s ON s.id=v.submission_id WHERE v.work_id=? AND s.status='pending' AND s.reopen_of IS NULL AND s.flip_of IS NULL AND g.state IN ('prepared','published') ORDER BY v.created_at DESC LIMIT 1").bind(p.work_id).first<{operation_id:string}>();
+   const providerOperation=await policyOperationId('author:'+member.id+':'+command.operationId);
+   const pg:WorkPolicyCommand={workId:p.work_id,operationId:providerOperation,expectedEpoch:view.provider.epoch,expectedOwnerRevision:view.provider.policyRevision,action:'cancel',...(pending?{permitId:pending.operation_id}:{})};
+   const now=Date.now(),hash=await workPolicyCommandHash(DEFAULT_PROVIDER,source,pg);
+   await env.DB.batch([
+    env.DB.prepare(`INSERT OR IGNORE INTO author_visibility_operations(member_id,operation_id,source_role_id,work_id,provider_operation_id,intent,command,state,created_at,updated_at)
+     SELECT ?,?,?,?,?,?,?,'pending',?,? WHERE EXISTS(SELECT 1 FROM managed_work_access WHERE work_id=? AND epoch=? AND sync_state='complete' AND moderation_revision=confirmed_moderation_revision)
+     AND NOT EXISTS(SELECT 1 FROM author_card_deletions WHERE member_id=? AND source_role_id=? AND state<>'rejected')`)
+     .bind(member.id,command.operationId,source,p.work_id,providerOperation,intent,JSON.stringify(pg),now,now,p.work_id,p.epoch,member.id,source),
+    env.DB.prepare(`INSERT OR IGNORE INTO visibility_operations(work_id,operation_id,root_operation_id,command,intent_hash,state,updated_at) SELECT work_id,provider_operation_id,provider_operation_id,command,?,'intent',? FROM author_visibility_operations WHERE member_id=? AND operation_id=? AND intent=? AND state='pending'`).bind(hash,now,member.id,command.operationId,intent),
+    env.DB.prepare(`UPDATE managed_work_access SET sync_state='changing',sync_operation_id=? WHERE work_id=? AND epoch=? AND sync_state='complete' AND moderation_revision=confirmed_moderation_revision AND EXISTS(SELECT 1 FROM author_visibility_operations WHERE member_id=? AND operation_id=? AND intent=? AND state='pending')`).bind(providerOperation,p.work_id,p.epoch,member.id,command.operationId,intent),
+   ]);
+   op=await findOperation(env,member.id,command.operationId);
+   if(!op||op.intent!==intent)throw new HttpError(409,'visibility_operation_conflict');
+  }
+ }
+ let state=op.state;
+ try{state=await recoverAuthorVisibility(env,op,token);}catch(error){if(error instanceof HttpError&&error.status===409)throw error;state='pending';}
+ if(state!=='complete')return {state,operationId:op.operation_id};
+ const latest=await readOwnerVisibility(env,source,token,await getCard(env.DB,source,DEFAULT_PROVIDER));
+ return {state:'complete',operationId:op.operation_id,access:latest.workVisibility.access,effectiveAccess:latest.workVisibility.effectiveAccess};
 }
 
 export const workSharingCommandRoutes=new Hono<{Bindings:Env}>();
