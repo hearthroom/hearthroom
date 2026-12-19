@@ -881,13 +881,18 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["success"],
+                  "required": [
+                    "success"
+                  ],
                   "properties": {
                     "success": {
                       "const": "ok"
                     },
                     "successorConversationId": {
-                      "type": ["string", "null"],
+                      "type": [
+                        "string",
+                        "null"
+                      ],
                       "format": "uuid",
                       "description": "The conversation made current in the same play context by this request, or null when this request did not promote an archive. Older providers may omit this field."
                     }
@@ -1458,8 +1463,8 @@
               }
             }
           },
-          "404": {
-            "description": "`not_found` — the card is unknown or the caller cannot play it.",
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1468,8 +1473,8 @@
               }
             }
           },
-          "401": {
-            "description": "`unauthorized` — missing or invalid bearer token.",
+          "404": {
+            "description": "`not_found` — the card is unknown or the caller cannot play it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1681,8 +1686,8 @@
               }
             }
           },
-          "404": {
-            "description": "`not_found` — the card is unknown or the caller cannot play it.",
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1691,8 +1696,8 @@
               }
             }
           },
-          "401": {
-            "description": "`unauthorized` — missing or invalid bearer token.",
+          "404": {
+            "description": "`not_found` — the card is unknown or the caller cannot play it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4019,6 +4024,9 @@
               }
             }
           },
+          "404": {
+            "description": "Resource unavailable."
+          },
           "500": {
             "description": "`generic_error`.",
             "content": {
@@ -4028,9 +4036,6 @@
                 }
               }
             }
-          },
-          "404": {
-            "description": "Resource unavailable."
           }
         }
       }
@@ -4099,8 +4104,8 @@
               }
             }
           },
-          "500": {
-            "description": "`generic_error`.",
+          "409": {
+            "description": "`media_move_in_use` (409) with `detail.cards` when cards still mention an old URL and `confirm` is not set; `media_path_taken` or `media_folder_exists` (409) when the target is already used.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4109,8 +4114,8 @@
               }
             }
           },
-          "409": {
-            "description": "`media_move_in_use` (409) with `detail.cards` when cards still mention an old URL and `confirm` is not set; `media_path_taken` or `media_folder_exists` (409) when the target is already used.",
+          "500": {
+            "description": "`generic_error`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4186,8 +4191,8 @@
               }
             }
           },
-          "500": {
-            "description": "`generic_error`.",
+          "409": {
+            "description": "`media_folder_exists` when a folder with this name already exists.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4196,8 +4201,8 @@
               }
             }
           },
-          "409": {
-            "description": "`media_folder_exists` when a folder with this name already exists.",
+          "500": {
+            "description": "`generic_error`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4281,8 +4286,8 @@
               }
             }
           },
-          "500": {
-            "description": "`generic_error`.",
+          "409": {
+            "description": "`media_folder_not_empty` when files or folders are still inside.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4291,8 +4296,8 @@
               }
             }
           },
-          "409": {
-            "description": "`media_folder_not_empty` when files or folders are still inside.",
+          "500": {
+            "description": "`generic_error`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4414,8 +4419,8 @@
               }
             }
           },
-          "500": {
-            "description": "`generic_error`.",
+          "409": {
+            "description": "`media_move_in_use` (409) with `detail.cards` when cards still mention an old URL and `confirm` is not set; `media_path_taken` or `media_folder_exists` (409) when the target is already used.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4424,8 +4429,8 @@
               }
             }
           },
-          "409": {
-            "description": "`media_move_in_use` (409) with `detail.cards` when cards still mention an old URL and `confirm` is not set; `media_path_taken` or `media_folder_exists` (409) when the target is already used.",
+          "500": {
+            "description": "`generic_error`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4525,8 +4530,8 @@
               }
             }
           },
-          "500": {
-            "description": "`generic_error`.",
+          "409": {
+            "description": "`media_move_in_use` (409) with `detail.cards` when cards still mention an old URL and `confirm` is not set; `media_path_taken` or `media_folder_exists` (409) when the target is already used.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4535,8 +4540,8 @@
               }
             }
           },
-          "409": {
-            "description": "`media_move_in_use` (409) with `detail.cards` when cards still mention an old URL and `confirm` is not set; `media_path_taken` or `media_folder_exists` (409) when the target is already used.",
+          "500": {
+            "description": "`generic_error`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7691,8 +7696,8 @@
               }
             }
           },
-          "500": {
-            "description": "Unclassified error; `retryable: true`.",
+          "409": {
+            "description": "card_reward_recovery_required: confirm requiredCredits or wait until publicUntil. card_reward_recovery_insufficient: availableCredits cannot repay the full reward; no deletion or partial recovery occurs.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7701,8 +7706,8 @@
               }
             }
           },
-          "409": {
-            "description": "card_reward_recovery_required: confirm requiredCredits or wait until publicUntil. card_reward_recovery_insufficient: availableCredits cannot repay the full reward; no deletion or partial recovery occurs.",
+          "500": {
+            "description": "Unclassified error; `retryable: true`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7827,8 +7832,8 @@
               }
             }
           },
-          "500": {
-            "description": "`generic_error`.",
+          "413": {
+            "description": "`file_too_large` — request body over 134603008 bytes.",
             "content": {
               "application/json": {
                 "schema": {
@@ -7837,8 +7842,8 @@
               }
             }
           },
-          "413": {
-            "description": "`file_too_large` — request body over 134603008 bytes.",
+          "500": {
+            "description": "`generic_error`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8197,8 +8202,8 @@
               }
             }
           },
-          "500": {
-            "description": "`role_in_review` (card is in human review), `record not found`, or another unclassified error; `retryable: true`.",
+          "409": {
+            "description": "card_reward_public_locked: this awarded agent configuration must remain public until publicUntil; the request leaves access unchanged.",
             "content": {
               "application/json": {
                 "schema": {
@@ -8207,8 +8212,8 @@
               }
             }
           },
-          "409": {
-            "description": "card_reward_public_locked: this awarded agent configuration must remain public until publicUntil; the request leaves access unchanged.",
+          "500": {
+            "description": "`role_in_review` (card is in human review), `record not found`, or another unclassified error; `retryable: true`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9385,8 +9390,8 @@
               }
             }
           },
-          "503": {
-            "description": "`temporarily_unavailable`",
+          "404": {
+            "description": "`not_found`",
             "content": {
               "application/json": {
                 "schema": {
@@ -9395,8 +9400,8 @@
               }
             }
           },
-          "404": {
-            "description": "`not_found`",
+          "503": {
+            "description": "`temporarily_unavailable`",
             "content": {
               "application/json": {
                 "schema": {
@@ -16018,14 +16023,14 @@
           "409": {
             "description": "The operation identity conflicts with its earlier request."
           },
+          "410": {
+            "description": "The unsaved generation result expired."
+          },
           "429": {
             "description": "Card-image admission is rate limited; Retry-After gives the delay in seconds."
           },
           "503": {
             "description": "Storage or the provider is temporarily unavailable; retain the request identity and retry."
-          },
-          "410": {
-            "description": "The unsaved generation result expired."
           },
           "507": {
             "description": "A separately requested personal-library copy exceeds library quota. It does not undo a successful card-image save."
@@ -16539,6 +16544,844 @@
           },
           "503": {
             "description": "`temporarily_unavailable` (retryable) — storage write failed or too many uploads are in progress; nothing was saved. A stale `version` is refused with 409 before the body is read.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/v1/conversation/imports": {
+      "post": {
+        "operationId": "createConversationImport",
+        "tags": [
+          "Conversation archives"
+        ],
+        "summary": "Create a resumable conversation history import job",
+        "description": "Starts a background import job for a saved chat transcript bound to one playable or author-owned role card. The raw file is uploaded in chunks to private storage and deleted automatically once imported.",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "roleId",
+                  "byteSize"
+                ],
+                "properties": {
+                  "roleId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Target role card id."
+                  },
+                  "filename": {
+                    "type": "string",
+                    "description": "Original export filename shown in import status."
+                  },
+                  "byteSize": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1,
+                    "description": "Declared total file size in bytes (up to 52428800)."
+                  },
+                  "expectedParts": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Optional expected number of upload chunks."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created import job ready to receive chunks.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationImportJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request` — missing or malformed import parameter or payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found` — unknown import job or job outside the caller's account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`file_too_large` — declared file size exceeds the 52428800-byte limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`import_unavailable` — conversation import is unavailable or temporarily unreachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listConversationImports",
+        "tags": [
+          "Conversation archives"
+        ],
+        "summary": "List the caller's recent conversation import jobs",
+        "description": "Returns recent conversation import jobs owned by the caller, newest first, optionally filtered by `roleId`.",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "roleId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Optional role card id filter."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            },
+            "description": "Maximum number of jobs to return (1 to 50, default 20)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Caller's recent import jobs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationImportList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request` — missing or malformed import parameter or payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`import_unavailable` — conversation import is unavailable or temporarily unreachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/v1/conversation/imports/{importId}": {
+      "get": {
+        "operationId": "getConversationImport",
+        "tags": [
+          "Conversation archives"
+        ],
+        "summary": "Read one conversation import job and live preview quote",
+        "description": "Returns the current state, upload progress, parsed preview metadata, live credit balance check, and memory rebuild progress for one import job.",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "importId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Conversation import job id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current import job state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationImportJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request` — missing or malformed import parameter or payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found` — unknown import job or job outside the caller's account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`import_unavailable` — conversation import is unavailable or temporarily unreachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/v1/conversation/imports/{importId}/parts/{partIndex}": {
+      "put": {
+        "operationId": "uploadConversationImportPart",
+        "tags": [
+          "Conversation archives"
+        ],
+        "summary": "Upload one chunk of a conversation export file",
+        "description": "Stores one binary chunk for an active import job in `uploading` state. Optional `X-Part-SHA256` header verifies chunk integrity.",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "importId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Conversation import job id."
+          },
+          {
+            "name": "partIndex",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Zero-based chunk index."
+          },
+          {
+            "name": "X-Part-SHA256",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional lowercase hex SHA-256 digest of this chunk."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated import job after storing the chunk.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationImportJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request` — missing or malformed import parameter or payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found` — unknown import job or job outside the caller's account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`import_state_conflict` — job is no longer in `uploading` state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`file_too_large` — chunk or total upload exceeds allowed limits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`import_unavailable` — conversation import is unavailable or temporarily unreachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/v1/conversation/imports/{importId}/complete": {
+      "post": {
+        "operationId": "completeConversationImportUpload",
+        "tags": [
+          "Conversation archives"
+        ],
+        "summary": "Finalize chunk upload and queue background parsing",
+        "description": "Verifies all expected chunks are present and queues the import job for background parsing and memory cost estimation.",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "importId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Conversation import job id."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sha256": {
+                    "type": "string",
+                    "description": "Optional lowercase hex SHA-256 digest of the complete file."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Import job queued for parsing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationImportJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`import_upload_incomplete` or `invalid_request` — missing chunks or mismatched digest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found` — unknown import job or job outside the caller's account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`import_state_conflict` — job cannot transition from its current status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`import_unavailable` — conversation import is unavailable or temporarily unreachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/v1/conversation/imports/{importId}/commit": {
+      "post": {
+        "operationId": "commitConversationImport",
+        "tags": [
+          "Conversation archives"
+        ],
+        "summary": "Commit a parsed import into a saved conversation and optional memory rebuild",
+        "description": "Creates a new conversation save from the parsed history and, when `rebuildMemory` is true, starts background memory rebuild billed at standard rates up to `memoryMaxCredits`. Sending new messages in the imported save is locked until memory rebuild finishes.",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "importId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Conversation import job id."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "description": "Optional title for the new conversation save."
+                  },
+                  "branchPolicy": {
+                    "type": "string",
+                    "enum": [
+                      "last_complete",
+                      "all"
+                    ],
+                    "description": "How repeated assistant replies in one turn are handled during memory rebuild."
+                  },
+                  "rebuildMemory": {
+                    "type": "boolean",
+                    "description": "Whether to run background memory rebuild after writing history."
+                  },
+                  "memoryModel": {
+                    "type": "string",
+                    "description": "Optional model code for memory rebuild."
+                  },
+                  "hideMetaNotes": {
+                    "type": "boolean",
+                    "description": "Whether to omit non-dialogue meta notes from memory rebuild."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Import job queued for commit and memory rebuild.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationImportJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request` — missing or malformed import parameter or payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "`insufficient_balance` — available credits are below the estimated memory rebuild cost.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found` — unknown import job or job outside the caller's account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`import_state_conflict`, `import_already_committed`, or `conversation_limit_reached`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`import_unsupported_format` — export format cannot be imported.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`import_unavailable` — conversation import is unavailable or temporarily unreachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/v1/conversation/imports/{importId}/cancel": {
+      "post": {
+        "operationId": "cancelConversationImport",
+        "tags": [
+          "Conversation archives"
+        ],
+        "summary": "Cancel an uncommitted conversation import job",
+        "description": "Cancels an import job before history commit and schedules deletion of uploaded chunks.",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "importId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Conversation import job id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancelled import job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationImportJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request` — missing or malformed import parameter or payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found` — unknown import job or job outside the caller's account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`import_state_conflict` — job has already been committed or finalized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`import_unavailable` — conversation import is unavailable or temporarily unreachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/v1/conversation/imports/{importId}/retry": {
+      "post": {
+        "operationId": "retryConversationImport",
+        "tags": [
+          "Conversation archives"
+        ],
+        "summary": "Retry a failed conversation import or memory rebuild from its last checkpoint",
+        "description": "Resumes a retryable failed import or `memory_failed` rebuild from the last published checkpoint without recharging completed segments. Returns 409 when `errorCode` is `credit_cap_exceeded`.",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "importId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Conversation import job id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Import job requeued for retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationImportJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request` — missing or malformed import parameter or payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "`insufficient_balance` — available credits are insufficient to resume memory rebuild.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found` — unknown import job or job outside the caller's account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`import_state_conflict` — job is not retryable or reached `credit_cap_exceeded`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`import_unavailable` — conversation import is unavailable or temporarily unreachable.",
             "content": {
               "application/json": {
                 "schema": {
@@ -31933,6 +32776,331 @@
               ]
             },
             "description": "Which materials the context's requests include."
+          }
+        }
+      },
+      "ConversationImportEntity": {
+        "type": "object",
+        "required": [
+          "id",
+          "role",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable speaker identifier within the parsed transcript."
+          },
+          "role": {
+            "type": "string",
+            "description": "Mapped role (`user`, `assistant`, or cast member)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display speaker name parsed from the transcript."
+          }
+        }
+      },
+      "ConversationImportPreview": {
+        "type": "object",
+        "required": [
+          "vendor",
+          "format",
+          "messageCount",
+          "userCount",
+          "assistantCount",
+          "stateSnapshotCount",
+          "totalDiagnostics",
+          "estimatedChapters",
+          "estimatedTokens",
+          "estimatedCredits",
+          "maxCredits",
+          "estimatedSeconds"
+        ],
+        "properties": {
+          "vendor": {
+            "type": "string",
+            "description": "Detected export vendor identifier."
+          },
+          "format": {
+            "type": "string",
+            "description": "Detected export format version."
+          },
+          "title": {
+            "type": "string",
+            "description": "Suggested title parsed from the export header."
+          },
+          "characterName": {
+            "type": "string",
+            "description": "Detected primary character name."
+          },
+          "messageCount": {
+            "type": "integer",
+            "description": "Total parsed messages."
+          },
+          "userCount": {
+            "type": "integer",
+            "description": "Parsed player messages."
+          },
+          "assistantCount": {
+            "type": "integer",
+            "description": "Parsed character messages."
+          },
+          "stateSnapshotCount": {
+            "type": "integer",
+            "description": "Detected inline status blocks preserved in messages."
+          },
+          "stateFieldNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Field names observed in status blocks."
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversationImportEntity"
+            },
+            "description": "Speakers detected in the transcript."
+          },
+          "diagnosticCounts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Count of parser diagnostics grouped by code."
+          },
+          "totalDiagnostics": {
+            "type": "integer",
+            "description": "Total non-fatal parser diagnostics."
+          },
+          "estimatedChapters": {
+            "type": "integer",
+            "description": "Estimated memory chapters to generate."
+          },
+          "estimatedTokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Estimated source tokens for memory rebuild."
+          },
+          "memoryModel": {
+            "type": "string",
+            "description": "Resolved model code for memory rebuild."
+          },
+          "estimatedCredits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Estimated standard-rate credits for memory rebuild."
+          },
+          "maxCredits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Per-import hard credit cap guaranteed not to be exceeded."
+          },
+          "estimatedSeconds": {
+            "type": "integer",
+            "description": "Estimated wall-clock seconds for background memory rebuild."
+          },
+          "availableCredits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Caller's live available credits at read time."
+          },
+          "sufficientBalance": {
+            "type": "boolean",
+            "description": "Whether `availableCredits` covers `estimatedCredits`."
+          }
+        }
+      },
+      "ConversationImportJob": {
+        "type": "object",
+        "required": [
+          "importId",
+          "roleId",
+          "status",
+          "vendor",
+          "format",
+          "filename",
+          "declaredBytes",
+          "uploadedBytes",
+          "chunkSize",
+          "expectedParts",
+          "uploadedParts",
+          "totalMessages",
+          "committedMessages",
+          "memoryModel",
+          "memoryEstimatedCredits",
+          "memoryMaxCredits",
+          "memoryActualCredits",
+          "memoryTotalSegments",
+          "memoryCompletedSegments",
+          "memoryFailedSegments",
+          "rawDeleted",
+          "canonicalDeleted",
+          "expiresAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "importId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Import job id."
+          },
+          "roleId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Target role card id."
+          },
+          "conversationId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Created conversation save id once committed."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "uploading",
+              "queued",
+              "parsing",
+              "ready_for_preview",
+              "committing",
+              "importing",
+              "memory_pending",
+              "memory_running",
+              "memory_failed",
+              "ready",
+              "failed",
+              "cancelled",
+              "expired"
+            ],
+            "description": "Current lifecycle state of the import job."
+          },
+          "vendor": {
+            "type": "string",
+            "description": "Detected export vendor identifier."
+          },
+          "format": {
+            "type": "string",
+            "description": "Detected export format version."
+          },
+          "filename": {
+            "type": "string",
+            "description": "Original export filename."
+          },
+          "declaredBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Declared total file size in bytes."
+          },
+          "uploadedBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total bytes uploaded so far."
+          },
+          "chunkSize": {
+            "type": "integer",
+            "description": "Recommended chunk size in bytes."
+          },
+          "expectedParts": {
+            "type": "integer",
+            "description": "Total expected upload chunks."
+          },
+          "uploadedParts": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Sorted list of uploaded zero-based chunk indices."
+          },
+          "totalMessages": {
+            "type": "integer",
+            "description": "Total messages parsed from the export."
+          },
+          "committedMessages": {
+            "type": "integer",
+            "description": "Messages written into the conversation so far."
+          },
+          "memoryModel": {
+            "type": "string",
+            "description": "Model code used for memory rebuild."
+          },
+          "memoryEstimatedCredits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Estimated credits for memory rebuild."
+          },
+          "memoryMaxCredits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Per-import hard credit cap for memory rebuild."
+          },
+          "memoryActualCredits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Actual credits settled so far (never exceeds `memoryMaxCredits`)."
+          },
+          "memoryTotalSegments": {
+            "type": "integer",
+            "description": "Total planned memory rebuild segments."
+          },
+          "memoryCompletedSegments": {
+            "type": "integer",
+            "description": "Completed and published memory rebuild segments."
+          },
+          "memoryFailedSegments": {
+            "type": "integer",
+            "description": "Failed memory rebuild segment attempts."
+          },
+          "rawDeleted": {
+            "type": "boolean",
+            "description": "Whether the uploaded raw export file has been deleted from private storage."
+          },
+          "canonicalDeleted": {
+            "type": "boolean",
+            "description": "Whether the temporary normalized transcript has been deleted."
+          },
+          "preview": {
+            "$ref": "#/components/schemas/ConversationImportPreview"
+          },
+          "errorCode": {
+            "type": "string",
+            "description": "Machine-readable failure code when the job fails or hits a cap."
+          },
+          "errorLine": {
+            "type": "integer",
+            "description": "One-based source line number for parse errors when available."
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Expiration timestamp for uncommitted uploads."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Job creation timestamp."
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Last update timestamp."
+          }
+        }
+      },
+      "ConversationImportList": {
+        "type": "object",
+        "required": [
+          "imports"
+        ],
+        "properties": {
+          "imports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversationImportJob"
+            },
+            "description": "Caller's recent conversation import jobs."
           }
         }
       }
