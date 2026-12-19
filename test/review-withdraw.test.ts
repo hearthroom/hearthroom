@@ -239,6 +239,56 @@ describe("author withdraw pending review submission", () => {
     expect(audit).toEqual({ actor_member_id: member, action: "author_withdraw" });
   });
 
+  it("withdraws a pending update on an unmanaged approved public card, preserving access='public', publicVersionId, audit access, and idempotent replay", async () => {
+    // Unmanaged approved cards report managed=false, access="unlisted" from Provider
+    // while D1 cards.status='approved' holds the active public version (mirrors readOwnerVisibility).
+    const { card, member, approvedVersion, approvedRole, addPending } = await setupFixture({
+      managed: false,
+      approved: true,
+      access: "unlisted",
+    });
+    const { submissionId, versionId } = await addPending("re");
+    const opId = crypto.randomUUID();
+
+    const res = await request(`/v1/me/cards/${card.id}/submissions/withdraw`, "owner", { operationId: opId });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({
+      withdrawn: true,
+      cardId: String(card.id),
+      submissionId,
+      versionId,
+      previousStatus: "pending",
+      status: "superseded",
+      publicVersionId: approvedVersion,
+      access: "public",
+    });
+
+    const cardAfter = await getCard(env.DB, card.id);
+    expect(cardAfter?.status).toBe("approved");
+    expect(cardAfter?.approved_version_id).toBe(approvedVersion);
+    expect(cardAfter?.approved_hosted_role_id).toBe(approvedRole);
+
+    const audit = await env.DB.prepare(
+      "SELECT actor_member_id, action, after_json FROM audit_log WHERE subject_kind='review_submission' AND subject_id=?",
+    ).bind(submissionId).first<{ actor_member_id: string; action: string; after_json: string }>();
+    expect(audit).toMatchObject({ actor_member_id: member, action: "author_withdraw" });
+    expect(JSON.parse(audit!.after_json)).toMatchObject({ access: "public", versionId });
+
+    // Idempotent replay returns the exact same publicVersionId and access.
+    const replay = await request(`/v1/me/cards/${card.id}/submissions/withdraw`, "owner", { operationId: opId });
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toMatchObject({
+      withdrawn: true,
+      cardId: String(card.id),
+      submissionId,
+      versionId,
+      previousStatus: "pending",
+      status: "superseded",
+      publicVersionId: approvedVersion,
+      access: "public",
+    });
+  });
+
   it("shares the same audit recording when withdrawn via website visibility cancel_review", async () => {
     const { card, member, addPending } = await setupFixture({ managed: true, approved: true, access: "public" });
     const { submissionId } = await addPending("re");

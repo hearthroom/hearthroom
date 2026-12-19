@@ -10,7 +10,7 @@ import { resetQueueCountsMemo } from "./review";
 import { assertReviewerCardVisible } from "./reviewer-card-visibility";
 import { assertNormalMember } from "./test-accounts";
 import { type Env, HttpError } from "./types";
-import { managedWork, workPolicyGateway } from "./work-policy";
+import { managedWork, type WorkAccess, workPolicyGateway } from "./work-policy";
 import { d1ReadFailure } from "./work-read-failures";
 import { ownerCardSource } from "./work-sharing";
 import { cancelManagedPendingSubmission, findManagedCancelOperation } from "./work-sharing-commands";
@@ -42,6 +42,15 @@ interface WithdrawAuditAfter {
   sourceRoleId?: string;
   versionId?: string | null;
   access?: string;
+}
+
+// Matches projectOwnerVisibility in work-sharing.ts: unmanaged cards that already have
+// an approved public listing on Hearthroom have effective access "public" even when
+// Provider reports managed=false, access="unlisted".
+function effectiveOwnerAccess(ownerView: { managed: boolean; access: WorkAccess }, card: CardRow | null): WorkAccess {
+  if (ownerView.managed) return ownerView.access;
+  if (card?.status === "approved") return "public";
+  return ownerView.access === "private" ? "private" : "unlisted";
 }
 
 function publicVersionOf(card: CardRow | null, access: string, effectiveAccess?: string): string | null {
@@ -313,7 +322,7 @@ reviewWithdrawRoutes.post("/v1/me/cards/:id/submissions/withdraw", bodyLimit({ m
       }
       if (!existingManagedOp || existingManagedOp.state === "complete") {
         const cardAfter = await getCard(c.env.DB, source, DEFAULT_PROVIDER);
-        const access = after.access ?? ownerView.access;
+        const access = after.access ?? effectiveOwnerAccess(ownerView, cardAfter);
         await bumpOp(c.env.DB, "review_withdraw", "withdraw", "success");
         return c.json({
           withdrawn: true,
@@ -384,6 +393,7 @@ reviewWithdrawRoutes.post("/v1/me/cards/:id/submissions/withdraw", bodyLimit({ m
     }
 
     const now = Date.now();
+    const initialAccess = effectiveOwnerAccess(ownerView, row);
     const outcome = await withdrawUnmanagedPendingSubmission(c.env.DB, {
       memberId: member.id,
       source,
@@ -391,7 +401,7 @@ reviewWithdrawRoutes.post("/v1/me/cards/:id/submissions/withdraw", bodyLimit({ m
       pendingSub,
       queuedSeal,
       operationId,
-      access: ownerView.access,
+      access: initialAccess,
       now,
     });
     if (!outcome.withdrawn) {
@@ -401,7 +411,8 @@ reviewWithdrawRoutes.post("/v1/me/cards/:id/submissions/withdraw", bodyLimit({ m
     }
 
     const cardAfter = await getCard(c.env.DB, source, DEFAULT_PROVIDER);
-    const publicVersionId = publicVersionOf(cardAfter, ownerView.access);
+    const access = effectiveOwnerAccess(ownerView, cardAfter);
+    const publicVersionId = publicVersionOf(cardAfter, access);
     await bumpOp(c.env.DB, "review_withdraw", "withdraw", "success");
     note(c, { event: "review_withdraw", detail: "unmanaged" });
     return c.json({
@@ -412,7 +423,7 @@ reviewWithdrawRoutes.post("/v1/me/cards/:id/submissions/withdraw", bodyLimit({ m
       previousStatus: "pending",
       status: "superseded",
       publicVersionId,
-      access: ownerView.access,
+      access,
     });
   } catch (error) {
     const d1Failure = d1ReadFailure(error);
