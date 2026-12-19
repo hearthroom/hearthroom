@@ -73,3 +73,13 @@ export function d1ReadFailure(error: unknown, knownSource = false) {
   if (disconnected) return 'd1_connection';
   return 'd1_other';
 }
+
+/** A write may be retried after an explicit queue rejection, before SQL ran. Other 7429 messages leave the write's outcome unknown. */
+export function d1RejectedInQueue(error: unknown): boolean {
+  if (d1ReadFailure(error) !== 'd1_overloaded') return false;
+  let cause = error;
+  for (let depth = 0; depth < 4 && cause instanceof Error; depth++, cause = cause.cause) {
+    if (/\bD1 DB is overloaded[.:]\s*(?:Requests queued for too long|Too many requests queued)\b/i.test(cause.message)) return true;
+  }
+  return false;
+}

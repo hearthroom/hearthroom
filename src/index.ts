@@ -145,7 +145,7 @@ import {scheduledFailureKind} from './scheduled-failure';
 import {reconcileUnfencedPublications,runWorkReconciliation,WORK_RECONCILE_CRON} from './work-reconcile';
 import {workPolicyGateway} from "./work-policy";
 import {AGGREGATE_RESPONSE_TTL_SECONDS,filterPublicRows,currentCardAccess,unlistedCardRow,proveCachedPublicAggregates,proveScheduledPublicCatalog,type VisibilityReadSurface} from './work-read';
-import { d1ReadFailure, aggregateProofFailure, AggregateProofExpired, AggregateProofRevisionChanged, publicReadFailureDetail, VisibilityProviderUnavailable } from './work-read-failures';
+import { d1ReadFailure, d1RejectedInQueue, aggregateProofFailure, AggregateProofExpired, AggregateProofRevisionChanged, publicReadFailureDetail, VisibilityProviderUnavailable } from './work-read-failures';
 import { cardAuthorMemberSql, providerOf, requestIdentity, reviewerRole, isHumanReviewer, isReviewAgent, memberByHandle, memberNsfw, memberProfile, missingMemberStatements, requireMember, requireReviewer, resolveMember, updateMemberNsfw, viewerAllowsNsfw, memberHiddenTags, updateMemberHiddenTags } from "./members";
 import { followList, ownFollowVisibility, parseFollowVisibility, publicFollowStats, updateFollowVisibility } from "./follow-visibility";
 import { configuredProviders, hasChat, parseProvider, requireConfigured, DEFAULT_PROVIDER, PROVIDER_NAMES, type ProviderId, reviewEnabled, responseProvider } from "./providers";
@@ -488,6 +488,14 @@ app.onError(async (err, c) => {
       ev.detail = publicReadFailureDetail(err) === "public_d1_overloaded" ? "page_shell_d1_overloaded" : "page_shell_internal";
     }
     return shell;
+  }
+  // D1 暫時性失敗不是程式錯：回 503 讓宿主與組件知道可以稍後重試（2026-12-19 主庫停擺時存檔寫入全掉到 500）。
+  // 讀取任何暫時性失敗都可重試；寫入只有 D1 明說「排隊被拒」（丟錯的那一句沒跑）才標成可重試，其他 7429、逾時與重置都可能已落庫。
+  // 同一個請求裡先前的語句可能已經寫入，所以這只是告訴呼叫端「可以稍後再試」，冪等與否仍由各路由自己保證。
+  const readOnly = c.req.method === "GET" || c.req.method === "HEAD";
+  if (readOnly ? d1ReadFailure(err) !== "d1_other" : d1RejectedInQueue(err)) {
+    if (ev) ev.outcome = "unavailable";
+    return c.json({ error: "temporarily_unavailable" }, 503, { "Cache-Control": "private, no-store", "Retry-After": "2" });
   }
   return c.json({ error: "internal error" }, 500);
 });

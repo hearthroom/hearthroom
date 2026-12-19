@@ -24,7 +24,7 @@ import { agentAuthorCardList, agentAuthorProfile, agentLiveCard, agentOriginalit
 import { reviewAuthorHistory, reviewPrecedents } from "./review-ai-history";
 import { isReviewReason } from "../shared/review-reasons";
 import { MAX_OPENING_MARKUP, openingMarkup } from "./review-opening";
-import { d1ReadFailure } from "./work-read-failures";
+import { d1ReadFailure, d1RejectedInQueue } from "./work-read-failures";
 
 /**
  * AI 審卡影子模式的路由。審卡員（AI 審核帳號）用 /v1/review-ai/*；審核員看揭曉、寫覆核用 /v1/review/:id/ai*。
@@ -63,16 +63,6 @@ type Op = "queue" | "read" | "suggest" | "tag" | "reveal" | "inaccurate" | "repo
   | "opening" | "precedents" | "author_history" | "update_diff";
 
 class ReviewSuggestionOverloaded extends Error {}
-
-/** A write may be retried after an explicit queue rejection, before SQL ran. */
-function rejectedInD1Queue(error: unknown): boolean {
-  if (d1ReadFailure(error) !== "d1_overloaded") return false;
-  let cause = error;
-  for (let depth = 0; depth < 4 && cause instanceof Error; depth++, cause = cause.cause) {
-    if (/\bD1 DB is overloaded[.:]\s*(?:Requests queued for too long|Too many requests queued)\b/i.test(cause.message)) return true;
-  }
-  return false;
-}
 
 async function counted(c: Ctx, op: Op, run: () => Promise<Response>): Promise<Response> {
   try {
@@ -342,7 +332,7 @@ async function write(c: Ctx, tagsOnly: boolean) {
   const input = parseSuggestion(body, { tagsOnly });
   const row = await saveSuggestion(c.env.DB, { ...input, submissionId: s.id, cardId: Number(s.card_id), agentId: agent.id, phase, now }, { tagsOnly })
     .catch((error: unknown) => {
-      if (!tagsOnly && rejectedInD1Queue(error)) throw new ReviewSuggestionOverloaded();
+      if (!tagsOnly && d1RejectedInQueue(error)) throw new ReviewSuggestionOverloaded();
       throw error;
     });
   if (!tagsOnly && input.verdict) await bumpOp(c.env.DB, "review_ai_verdict", input.verdict, phase);

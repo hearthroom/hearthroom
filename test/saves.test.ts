@@ -131,6 +131,60 @@ describe("/v1/me/cards/:roleId/saves", () => {
     expect(failOpen.status).toBe(200);
     expect((await list("rl-c")).body.saves).toEqual({ slot: "ok" });
   });
+
+  // 2026-12-19 D1 主庫停擺時存檔寫入掉到 500 internal error，宿主與組件分不出能不能重試。
+  it("D1 過載時寫入回 503 temporarily_unavailable 並帶 Retry-After；不是 D1 的錯維持 500", async () => {
+    identities({ "d1-c": 40004 });
+    const failing = (message: string) => ({
+      prepare(sql: string) {
+        if (sql.includes("INSERT INTO card_saves")) throw new Error(message);
+        return env.DB.prepare(sql);
+      },
+      batch: env.DB.batch.bind(env.DB),
+    });
+    const call = async (db: unknown) => {
+      const ctx = createExecutionContext();
+      const res = await worker.fetch(
+        new Request(`${base}/slot`, { method: "PUT", headers: { "Content-Type": "application/json", ...bearer("d1-c") }, body: JSON.stringify({ value: 1 }) }),
+        { ...envWithAssets(), DB: db as D1Database },
+        ctx,
+      );
+      await waitOnExecutionContext(ctx);
+      return res;
+    };
+    const overloaded = await call(failing("D1_ERROR: D1 DB is overloaded. Requests queued for too long. (7429)"));
+    expect(overloaded.status).toBe(503);
+    expect(await overloaded.json()).toEqual({ error: "temporarily_unavailable" });
+    expect(overloaded.headers.get("Retry-After")).toBe("2");
+    expect(overloaded.headers.get("Cache-Control")).toContain("no-store");
+
+    const broken = await call(failing("unexpected failure"));
+    expect(broken.status).toBe(500);
+    expect(await broken.json()).toEqual({ error: "internal error" });
+
+    // 寫入逾時、或沒說是排隊被拒的 7429：可能已經落庫，不標成可重試
+    expect((await call(failing("D1_ERROR: query timed out"))).status).toBe(500);
+    expect((await call(failing("D1_ERROR: D1 DB is overloaded. Too many resources consumed within a 10 second window."))).status).toBe(500);
+  });
+
+  it("D1 讀取逾時或過載時讀存檔回 503 temporarily_unavailable", async () => {
+    identities({ "d1-r": 40005 });
+    for (const message of ["D1_ERROR: D1 DB is overloaded (7429)", "D1_ERROR: query timed out"]) {
+      const db = {
+        prepare(sql: string) {
+          if (sql.includes("FROM card_saves")) throw new Error(message);
+          return env.DB.prepare(sql);
+        },
+        batch: env.DB.batch.bind(env.DB),
+      };
+      const ctx = createExecutionContext();
+      const res = await worker.fetch(new Request(base, { headers: bearer("d1-r") }), { ...envWithAssets(), DB: db as unknown as D1Database }, ctx);
+      await waitOnExecutionContext(ctx);
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ error: "temporarily_unavailable" });
+      expect(res.headers.get("Retry-After")).toBe("2");
+    }
+  });
 });
 
 describe("/v1/me/cards/:roleId/sandbox-sources", () => {

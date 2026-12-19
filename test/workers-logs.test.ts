@@ -29,7 +29,7 @@ it('classifies unhandled D1 errors without logging their message or cause', asyn
     const ctx = createExecutionContext();
     const response = await worker.fetch(new Request('https://c.test/v1/tags'), { ...env, DB: db }, ctx);
     await waitOnExecutionContext(ctx);
-    expect(response.status).toBe(500);
+    expect(response.status).toBe(503);
     expect(log.mock.calls).toEqual([['unhandled_error', { category: 'public_d1_overloaded' }]]);
   } finally {
     log.mockRestore();
@@ -51,7 +51,7 @@ it.each([
   }), { ...env, DB: db, HOSTING_SERVICE_KEY: 'fixture-key', ANALYTICS_ENABLED: 'true',
     EVENTS: {writeDataPoint: point => points.push(point!)} }, ctx);
   await waitOnExecutionContext(ctx);
-  expect(response.status).toBe(500);
+  expect(response.status).toBe(reason === 'other' ? 500 : 503);
   expect(points[0].blobs?.[2]).toBe(route);
   expect(points[0].blobs?.[13]).toBe(reason === 'other' ? '' : reason);
   const metrics = await opsMetrics(env.DB);
@@ -88,7 +88,7 @@ it('counts a failed session pre-check by template without emitting analytics bef
   }), {...env, DB: db, AUTH_ENABLED: 'true', AUTH_ALLOWED_ORIGINS: 'https://c.test',
     ANALYTICS_ENABLED: 'true', EVENTS: {writeDataPoint}}, ctx);
   await waitOnExecutionContext(ctx);
-  expect(res.status).toBe(500);
+  expect(res.status).toBe(503);
   expect(writeDataPoint).not.toHaveBeenCalled();
   expect(await opsMetrics(env.DB)).toContain('hearthroom_route_5xx_total{route="/v1/me/conversations",outcome="d1_timeout"} 1\n');
 });

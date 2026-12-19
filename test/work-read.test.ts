@@ -80,7 +80,7 @@ it.each([
  ['/v1/cards', 'FROM moderation_clock', 'D1_ERROR: database admission failed (7429)', 'public_d1_overloaded'],
  ['/v1/tags', 'FROM managed_work_access p JOIN cards c', 'D1_ERROR: SQLITE_CONSTRAINT for fixture 7429', 'public_other'],
  ['/v1/cards', 'FROM moderation_clock', 'Unclassified fixture timed out', 'public_other'],
-])('classifies public read 500 on %s without exposing exception text',async(path,query,message,reason)=>{
+])('classifies public read 5xx on %s without exposing exception text',async(path,query,message,reason)=>{
  const db=new Proxy(env.DB,{get(target,key){
   if(key==='withSession')return undefined;
   if(key==='prepare')return (sql:string)=>{
@@ -92,9 +92,10 @@ it.each([
  }});
  const {vars,captured}=capturePublicReadEvents();
  const response=await request(`https://${reason}.test${path}`,undefined,{},db,vars);
- expect(response.status).toBe(500);
- expect(await response.json()).toEqual({error:'internal error'});
- expect(captured()).toEqual([[path,500,reason]]);
+ const status=reason==='public_other'?500:503;
+ expect(response.status).toBe(status);
+ expect(await response.json()).toEqual({error:status===500?'internal error':'temporarily_unavailable'});
+ expect(captured()).toEqual([[path,status,reason]]);
 });
 it('revalidates a managed public candidate before returning a stale positive board result',async()=>{
  const {source}=await managedFixture();const {network}=providerFixture();
@@ -565,17 +566,17 @@ it('uses an unexpired verified guest first page when the moderation read is over
  // A delayed write can replace the page under the same revision, but it cannot inherit another write's recovery window.
  await writeBoardCache(env,storageCtx,key,JSON.stringify(body),{edgeOnly:true,expiresAt:started+300_000,recoveryUntil:started+58_000});
  await waitOnExecutionContext(storageCtx);
- expect((await request(url,undefined,{},db,vars)).status).toBe(500);
+ expect((await request(url,undefined,{},db,vars)).status).toBe(503);
  for(const [path,token,headers] of [
   [url.replace('offset=0','offset=24'),undefined,{}],
   [url+'&hide=story',undefined,{}],
   [url,'signed-in',{}],
   [url,undefined,{Cookie:'__Host-hr-session=expired-session'}],
  ] as const){
-  expect((await request(path,token,{headers},db,vars)).status).toBe(500);
+  expect((await request(path,token,{headers},db,vars)).status).toBe(503);
  }
  clock.mockReturnValue(started+60_000);
- expect((await request(url,undefined,{},db,vars)).status).toBe(500);
+ expect((await request(url,undefined,{},db,vars)).status).toBe(503);
  current.access='private';
  await env.DB.prepare("UPDATE managed_work_access SET access='private' WHERE work_id=?").bind(work).run();
  expect((await request('/v1/cards/'+source,undefined,{},env.DB,vars)).status).toBe(404);
