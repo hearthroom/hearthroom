@@ -8,18 +8,19 @@ import {createMemoryHistory,createRouter,RouterView,type Router} from 'vue-route
 import {i18n,applyLocale} from '../src/lib/i18n';
 import {confirmState,settleConfirm} from '../src/lib/confirm';
 import {pageAway} from '../src/pet/enabled';
-const mock=vi.hoisted(()=>({list:vi.fn(),preview:vi.fn(),remove:vi.fn(),other:vi.fn(),visibility:vi.fn(),restoreBookmarks:vi.fn()}));
+const mock=vi.hoisted(()=>({list:vi.fn(),imports:vi.fn(),preview:vi.fn(),remove:vi.fn(),other:vi.fn(),visibility:vi.fn(),restoreBookmarks:vi.fn()}));
 vi.mock('../src/lib/session',()=>({useSession:()=>({me:{accountNumId:1},accessToken:async()=> 'fixture'})}));
 vi.mock('../src/lib/use-locale',async()=>{const{ref}=await import('vue');return{useLocalePath:()=>({locale:ref('zh-Hant'),lp:(path:string)=>path})};});
 vi.mock('../src/lib/display-name',()=>({displayName:(name:string)=>name}));
 vi.mock('../src/lib/library',async original=>({...await original<object>(),fetchConversations:mock.list,previewConversationDeletion:mock.preview,deleteConversations:mock.remove,libraryRequest:mock.other,setConversationHidden:mock.visibility,restoreFavoriteBookmarks:mock.restoreBookmarks}));
+vi.mock('../src/lib/conv-import',async original=>({...await original<object>(),listImportJobs:mock.imports}));
 import LibraryPage from '../src/pages/LibraryPage.vue';
 import ConfirmDialog from '../src/components/ConfirmDialog.vue';
 let app:App,el:HTMLDivElement,router:Router;
 const rows=[1,2].map(n=>({provider:'arkolink',conversationRoleId:`role-${n}`,conversationId:`conv-${n}`,cardNumber:n,conversationTitle:`存檔 ${n}`,roleName:`合成卡 ${n}`,roleAvatar:'',canGenerate:n===1}));
 const settle=async()=>{await nextTick();await new Promise(r=>setTimeout(r,0));await nextTick();};
 const click=async(selector:string)=>{const b=document.querySelector<HTMLButtonElement>(selector);expect(b,selector).not.toBeNull();b!.click();await settle();};
-beforeEach(async()=>{vi.clearAllMocks();await applyLocale('zh-Hant');mock.list.mockResolvedValue({conversations:[...rows],hasNextPage:false});mock.other.mockReset().mockResolvedValue({items:[],hasNext:false});mock.restoreBookmarks.mockResolvedValue({restoredIds:['1','2']});mock.visibility.mockResolvedValue({hidden:true});mock.preview.mockResolvedValue({selectionToken:'frozen-one',groups:[{roleId:'role-1',conversationId:'conv-1',count:1}],total:1});mock.remove.mockResolvedValue({results:[{roleId:'role-1',conversationId:'conv-1',status:'deleted',deletedCount:1}],deletedCount:1});router=createRouter({history:createMemoryHistory(),routes:[{path:'/library',component:LibraryPage}]});await router.push('/library');el=document.createElement('div');document.body.append(el);app=createApp({render:()=>[h(RouterView),h(ConfirmDialog)]}).use(router).use(i18n);app.mount(el);await settle();});
+beforeEach(async()=>{vi.clearAllMocks();await applyLocale('zh-Hant');mock.list.mockResolvedValue({conversations:[...rows],hasNextPage:false});mock.imports.mockResolvedValue([]);mock.other.mockReset().mockResolvedValue({items:[],hasNext:false});mock.restoreBookmarks.mockResolvedValue({restoredIds:['1','2']});mock.visibility.mockResolvedValue({hidden:true});mock.preview.mockResolvedValue({selectionToken:'frozen-one',groups:[{roleId:'role-1',conversationId:'conv-1',count:1}],total:1});mock.remove.mockResolvedValue({results:[{roleId:'role-1',conversationId:'conv-1',status:'deleted',deletedCount:1}],deletedCount:1});router=createRouter({history:createMemoryHistory(),routes:[{path:'/library',component:LibraryPage}]});await router.push('/library');el=document.createElement('div');document.body.append(el);app=createApp({render:()=>[h(RouterView),h(ConfirmDialog)]}).use(router).use(i18n);app.mount(el);await settle();});
 afterEach(()=>{settleConfirm(false);app?.unmount();el.remove();document.body.innerHTML='';vi.useRealTimers();});
 it('offers separate hide/delete actions for closed cards and restores menu focus',async()=>{await click('[data-conversation-menu="conv-2"]');expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(2);expect(document.activeElement?.getAttribute('data-action')).toBe('hide');document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await settle();expect(document.querySelector('[role="menu"]')).toBeNull();expect(document.activeElement?.getAttribute('data-conversation-menu')).toBe('conv-2');expect(router.currentRoute.value.path).toBe('/library');});
 it('keeps failed hides visible and supports retry then undo without deleting content',async()=>{mock.visibility.mockRejectedValueOnce(new Error('offline'));await click('[data-conversation-menu="conv-1"]');await click('[data-action="hide"]');expect(el.querySelectorAll('.conversation:not(.conversation-row-leave-active)')).toHaveLength(2);expect(mock.remove).not.toHaveBeenCalled();await click('[data-toast-action]');expect(el.querySelectorAll('.conversation:not(.conversation-row-leave-active)')).toHaveLength(1);expect(mock.visibility).toHaveBeenLastCalledWith('fixture',rows[0],true);mock.visibility.mockResolvedValue({hidden:false});await click('[data-toast-action]');expect(mock.visibility).toHaveBeenLastCalledWith('fixture',rows[0],false);expect(el.querySelectorAll('.conversation:not(.conversation-row-leave-active)')).toHaveLength(2);});
@@ -147,4 +148,14 @@ it('does not subtract a pet retreat on a cold favorites entry before selection s
  expect(pageAway.value).toBe(0);await click('[data-favorite-select]');expect(pageAway.value).toBe(1);
  await click('[data-favorite-select]');expect(pageAway.value).toBe(0);
  await router.push('/library');await settle();expect(pageAway.value).toBe(1);
+});
+it('renders recent conversations without blocking on pending active import jobs and aborts on unmount',async()=>{
+ app.unmount();
+ let capturedSignal:AbortSignal|undefined;
+ mock.imports.mockImplementationOnce((_token:string,opts?:{signal?:AbortSignal})=>{capturedSignal=opts?.signal;return new Promise(()=>{});});
+ app=createApp({render:()=>[h(RouterView),h(ConfirmDialog)]}).use(router).use(i18n);app.mount(el);await settle();
+ expect(document.querySelector('[data-conversation-menu="conv-1"]')).not.toBeNull();
+ expect(capturedSignal?.aborted).toBe(false);
+ app.unmount();
+ expect(capturedSignal?.aborted).toBe(true);
 });

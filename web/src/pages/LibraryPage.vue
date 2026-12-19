@@ -27,6 +27,7 @@ const page=computed(()=>Math.max(1,Math.floor(Number(route.query.page)||1)));
 const chats=ref<ConversationSummary[]>([]),activeImports=ref<ImportJob[]>([]),cards=ref<LibraryFavorite[]>([]),authors=ref<{handle:string;name:string;avatar:string;bio:string}[]>([]);
 const loading=ref(true),failed=ref(false),hasNext=ref(false),managing=ref(false),selected=ref<string[]>([]),locked=ref(false);
 let rebuildPollTimer:ReturnType<typeof setTimeout>|undefined;
+let importsAbort:AbortController|undefined;
 const importCardTarget=(j:ImportJob)=>{
  const matched=chats.value.find(c=>c.conversationRoleId===j.roleId&&c.cardNumber);
  return matched?.cardNumber ? String(matched.cardNumber) : j.roleId;
@@ -60,18 +61,22 @@ const allSelected=computed(()=>!!cards.value.length&&selected.value.length===car
 const empty=computed(()=>!chats.value.length&&!cards.value.length&&!authors.value.length);
 let sequence=0;
 async function load(quiet=false){
- const seq=++sequence;if(!quiet){loading.value=true;failed.value=false;chats.value=[];cards.value=[];authors.value=[];hasNext.value=false;}
+ const seq=++sequence;importsAbort?.abort();importsAbort=undefined;
+ if(!quiet){loading.value=true;failed.value=false;chats.value=[];activeImports.value=[];cards.value=[];authors.value=[];hasNext.value=false;}
  document.title=pageTitle(t('library.title'));
  try{const token=await session.accessToken();if(!token)throw new Error('auth');
   if(tab.value==='conversations'){
-   const [result,imports]=await Promise.all([
-    fetchConversations(token,contentLang(locale.value),page.value),
-    listImportJobs(token,{limit:10}).catch(()=>[] as ImportJob[]),
-   ]);
+   const ac=new AbortController();importsAbort=ac;
+   void listImportJobs(token,{limit:10,signal:ac.signal}).then(imports=>{
+    if(seq===sequence&&tab.value==='conversations'){
+     activeImports.value=imports.filter(j=>PRE_CONVERSATION_ACTIVE_STATUSES.has(j.status));
+     scheduleRebuildPoll();
+    }
+   }).catch(()=>{});
+   const result=await fetchConversations(token,contentLang(locale.value),page.value);
    if(seq===sequence){
     chats.value=result.conversations;
     hasNext.value=result.hasNextPage;
-    activeImports.value=imports.filter(j=>PRE_CONVERSATION_ACTIVE_STATUSES.has(j.status));
     scheduleRebuildPoll();
    }
   }
@@ -157,7 +162,7 @@ watch(petAway,(on,before)=>{if(on)pageAway.value++;else if(before)pageAway.value
 watch([tab,page],()=>{managing.value=false;selected.value=[];toast.value=undefined;clearFailure();});
 watch([tab,page,locale,()=>session.me,()=>session.profile?.showNsfw,()=>session.profile?.hiddenTags?.join(',')],()=>{void load();},{immediate:true});
 onMounted(()=>{document.addEventListener('keydown',key);document.addEventListener('visibilitychange',onVisibility);});onBeforeRouteLeave(()=>!locked.value);onBeforeRouteUpdate(()=>!locked.value);
-onBeforeUnmount(()=>{document.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',onVisibility);clearTimeout(rebuildPollTimer);if(petAway.value)pageAway.value--;sequence++;});
+onBeforeUnmount(()=>{document.removeEventListener('keydown',key);document.removeEventListener('visibilitychange',onVisibility);clearTimeout(rebuildPollTimer);importsAbort?.abort();importsAbort=undefined;if(petAway.value)pageAway.value--;sequence++;});
 </script>
 <template>
  <div class="page library" :class="{'library--manage':managing}">

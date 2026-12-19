@@ -141,7 +141,7 @@ export async function createImportJob(
 
 export async function listImportJobs(
   token: string,
-  opts: { roleId?: string; limit?: number } = {},
+  opts: { roleId?: string; limit?: number; signal?: AbortSignal } = {},
 ): Promise<ImportJob[]> {
   const params = new URLSearchParams();
   if (opts.roleId) params.set("roleId", opts.roleId);
@@ -150,6 +150,7 @@ export async function listImportJobs(
   const res = await fetch(qs ? `${BASE}?${qs}` : BASE, {
     headers: authHeaders(token),
     cache: "no-store",
+    signal: opts.signal,
   });
   const data = await upstreamJson<{ imports?: ImportJob[] }>(res);
   return Array.isArray(data.imports) ? data.imports : [];
