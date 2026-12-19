@@ -1,0 +1,11 @@
+{
+  "tier": "fix",
+  "audience": "authors",
+  "title": {
+    "zh-Hant": "世界書條目的關鍵詞與次要關鍵詞，現在可以照常打出頓號和逗號了。",
+    "zh-Hans": "世界书条目的关键词和次要关键词，现在可以正常打出顿号和逗号了。",
+    "en": "Keywords and secondary keywords in worldbook entries now accept a typed comma instead of erasing it.",
+    "ja": "世界設定の項目のキーワードと副キーワードで、読点やカンマが消えずに入力できるようになりました。",
+    "ko": "세계관 항목의 키워드와 보조 키워드에 쉼표를 입력해도 더 이상 지워지지 않아요."
+  }
+}

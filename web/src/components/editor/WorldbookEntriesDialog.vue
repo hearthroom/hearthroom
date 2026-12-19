@@ -396,6 +396,43 @@ function move(index: number, delta: number) {
 }
 
 const splitKeywords = (raw: string) => raw.split(/[、,，]+/).map((k) => k.trim()).filter(Boolean);
+
+/**
+ * 兩個關鍵詞欄顯示的是作者打的原字串，不是陣列接回去的樣子。
+ *
+ * 先前欄位直接綁 keywords.join("、")，每打一字就切分再寫回：詞尾的分隔符切完是空字串、被濾掉，
+ * 寫回去就不見了，頓號和逗號都打不出來；輸入法組字中途被改寫，也會把組字打斷。
+ * 現在原字串留在這裡，資料仍在每次輸入後更新（直接按儲存不會漏），失焦才整理成頓號分隔。
+ * 組字中不更新資料，組字結束再一起算，清單摘要才不會閃過拼音。
+ */
+type KeywordField = "keywords" | "secondaryKeywords";
+const KEYWORD_FIELDS: KeywordField[] = ["keywords", "secondaryKeywords"];
+const keywordText = ref<Record<KeywordField, string>>({ keywords: "", secondaryKeywords: "" });
+const sameWords = (a: string[], b: string[]) => a.length === b.length && a.every((word, i) => word === b[i]);
+watch(
+  [selected, () => entry.value?.keywords, () => entry.value?.secondaryKeywords],
+  ([index], previous) => {
+    for (const field of KEYWORD_FIELDS) {
+      const words = entry.value?.[field] ?? [];
+      // 別處改了這一條（換選取、批次、還原）才換掉作者正在打的字
+      if (index !== previous?.[0] || !sameWords(splitKeywords(keywordText.value[field]), words)) keywordText.value[field] = words.join("、");
+    }
+  },
+  { immediate: true },
+);
+function onKeywordInput(field: KeywordField, event: Event) {
+  const input = event.target as HTMLInputElement;
+  keywordText.value[field] = input.value;
+  if (!(event as InputEvent).isComposing) patch({ [field]: splitKeywords(input.value) });
+}
+function onKeywordCompositionEnd(field: KeywordField, event: CompositionEvent) {
+  const input = event.target as HTMLInputElement;
+  keywordText.value[field] = input.value;
+  patch({ [field]: splitKeywords(input.value) });
+}
+function onKeywordBlur(field: KeywordField) {
+  keywordText.value[field] = (entry.value?.[field] ?? []).join("、");
+}
 const summary = (row: WorldbookEntryDraft) => {
   const parts = [row.keywords.join("、")];
   if (row.secondaryKeywords?.length) parts.push(`+ ${row.secondaryKeywords.join("、")}`);
@@ -569,20 +606,22 @@ function onKeydown(event: KeyboardEvent) {
 
             <div class="field">
               <label for="wbd-kw">{{ $t("wb.entry.keywords") }}</label>
-              <input id="wbd-kw" class="input" :value="entry.keywords.join('、')" :disabled="entry.isConstant"
+              <input id="wbd-kw" class="input" :value="keywordText.keywords" :disabled="entry.isConstant"
                      :placeholder="$t('wb.entry.keywords.placeholder')"
                      :aria-describedby="primaryRegexHint ? 'wbd-kw-hint' : undefined"
-                     @input="patch({ keywords: splitKeywords(($event.target as HTMLInputElement).value) })" />
+                     @input="onKeywordInput('keywords', $event)" @compositionend="onKeywordCompositionEnd('keywords', $event)"
+                     @blur="onKeywordBlur('keywords')" />
               <span v-if="primaryRegexHint" id="wbd-kw-hint" class="wbd__regex-hint subtle" role="status">{{ $t("wb.entry.regexHint") }}</span>
               <span class="subtle">{{ entry.isConstant ? $t("wb.entry.keywords.constantHint") : $t("wb.entry.keywords.hint") }}</span>
             </div>
 
             <div v-if="!entry.isConstant" class="field">
               <label for="wbd-sk">{{ $t("wb.entry.secondary") }}</label>
-              <input id="wbd-sk" class="input" :value="(entry.secondaryKeywords ?? []).join('、')"
+              <input id="wbd-sk" class="input" :value="keywordText.secondaryKeywords"
                      :placeholder="$t('wb.entry.secondary.placeholder')"
                      :aria-describedby="secondaryRegexHint ? 'wbd-sk-hint' : undefined"
-                     @input="patch({ secondaryKeywords: splitKeywords(($event.target as HTMLInputElement).value) })" />
+                     @input="onKeywordInput('secondaryKeywords', $event)" @compositionend="onKeywordCompositionEnd('secondaryKeywords', $event)"
+                     @blur="onKeywordBlur('secondaryKeywords')" />
               <span v-if="secondaryRegexHint" id="wbd-sk-hint" class="wbd__regex-hint subtle" role="status">{{ $t("wb.entry.regexHint") }}</span>
               <span class="subtle">{{ $t("wb.entry.secondary.hint") }}</span>
             </div>
