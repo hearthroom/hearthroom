@@ -90,6 +90,7 @@
       "role.get",
       "save.get",
       "save.keys",
+      "save.limits",
       "save.remove",
       "save.set",
       "share.link",
@@ -681,7 +682,11 @@
   "save": {
     "keyPattern": "^[A-Za-z0-9_-]{1,64}$",
     "maxKeys": 10,
-    "maxValueBytes": 65536,
+    "maxValueBytes": 1048576,
+    "maxTotalBytes": 1048576,
+    "totalCounts": "every key of this card for this player, including writes still in flight",
+    "overQuota": "INVALID_ARGS",
+    "limits": "save.limits() returns { maxKeys, maxValueBytes, maxTotalBytes }; synchronous, available before saves load; absent on older hosts (assume 65536 per value)",
     "valueMeasuredAs": "UTF-8 bytes of JSON.stringify(value)",
     "syncReadBeforeLoad": "HOST_DENIED",
     "crossDevice": true
@@ -1671,5 +1676,5 @@
       ]
     }
   },
-  "stageCommit": "45fb7544d59e86b8de5cd6ecc7cfa9b2281b8334"
+  "stageCommit": "f5d2d083373838b96b4d477edc6add143d9f40ae"
 }
