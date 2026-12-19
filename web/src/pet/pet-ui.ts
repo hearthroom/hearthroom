@@ -19,7 +19,7 @@ import { petSpeaking, type SukiEvent } from "./events";
 
 type Expr = "happy" | "surprised" | "pout" | "shy" | "sleepy" | "dizzy" | "wink" | "peek";
 
-interface Act { showIf?: () => boolean; expr?: Expr; say?: string; ms?: number; hop?: boolean; talk?: boolean; action?: MenuItem; /** 泡泡真的出現在畫面上時 */ onShown?: () => void }
+interface Act { key?: string; showIf?: () => boolean; expr?: Expr; say?: string; ms?: number; hop?: boolean; talk?: boolean; action?: MenuItem; /** 泡泡真的出現在畫面上時 */ onShown?: () => void }
 
 /** 選單的一項：她能直接幫你做的事 */
 export interface MenuItem { label: string; run: () => unknown }
@@ -404,7 +404,15 @@ export class SukiPet {
     requestAnimationFrame(loop);
   }
 
-  stop() { this.closeMenu(); this.stopped = true; removeEventListener("resize", this.desktopResize); this.el.remove(); this.tab?.remove(); this.catcher?.remove(); petSpeaking.value = false; }
+  stop() { this.closeMenu(); this.stopped = true; removeEventListener("resize", this.desktopResize); removeEventListener("scroll", this.onWindowScroll); this.el.remove(); this.tab?.remove(); this.catcher?.remove(); petSpeaking.value = false; }
+
+  /** 換頁時重置這一頁的觸底紀錄，清掉上一頁尚未說出口或已失效的觸底提示 */
+  resetPageScroll() {
+    this.said.delete("listEnd");
+    this.lastScroll = { y: scrollY, t: performance.now() };
+    this.queue = this.queue.filter((a) => a.key !== "listEnd");
+    if (!this.bubble.hidden && this.bubbleCondition?.() === false) this.bubble.hidden = true;
+  }
 
   /** 換頁時網站把這頁的用途交給她：第一次到這頁說一句，之後只在選單裡 */
   setGuide(g: PageGuide | null) {
@@ -912,8 +920,38 @@ export class SukiPet {
     if (this.stirs.length >= 5) this.wake("gentle");
   }
 
+  private atScrollBottom(): boolean {
+    const scrollHeight = document.documentElement.scrollHeight;
+    const y = scrollY;
+    return scrollHeight - innerHeight >= 120 && y >= 120 && innerHeight + y >= scrollHeight - 4;
+  }
+
+  private onScrollListEnd() {
+    if (this.opts.canListEnd?.() === false || this.said.has("listEnd")) return;
+    if (this.queue.some((a) => a.key === "listEnd")) return;
+    this.act({
+      key: "listEnd",
+      expr: "wink",
+      say: this.line("listEnd"),
+      showIf: () => this.opts.canListEnd?.() !== false && this.atScrollBottom(),
+      onShown: () => this.said.add("listEnd"),
+    });
+  }
+
+  private onWindowScroll = () => {
+    const now = performance.now(), y = scrollY;
+    const prevY = this.lastScroll.y;
+    const v = (y - prevY) / Math.max(16, now - this.lastScroll.t);
+    this.lastScroll = { y, t: now };
+    if (this.sleeping) this.stir();
+    else if (Math.abs(v) > 2) { this.kick("Ponytail", v * 10); this.kick("HairFront", v * 3); this.kick("Skirt", v * 4); }
+    if (y > prevY && this.atScrollBottom()) this.onScrollListEnd();
+    this.lastInput = now;
+  };
+
   // ---- 輸入 ----
   private bind() {
+    this.lastScroll = { y: scrollY, t: performance.now() };
     const head = () => {
       const r = this.touch.getBoundingClientRect();
       return [r.left + r.width / 2, r.top + r.height * 0.22] as const;
@@ -928,15 +966,7 @@ export class SukiPet {
       this.driver.state.look = [Math.max(-1, Math.min(1, dx)), Math.max(-1, Math.min(1, dy))];
     }, { passive: true });
     document.addEventListener("pointerleave", () => { this.driver.state.look = null; });
-    addEventListener("scroll", () => {
-      const now = performance.now(), y = scrollY;
-      const v = (y - this.lastScroll.y) / Math.max(16, now - this.lastScroll.t);
-      this.lastScroll = { y, t: now };
-      if (this.sleeping) this.stir();
-      else if (Math.abs(v) > 2) { this.kick("Ponytail", v * 10); this.kick("HairFront", v * 3); this.kick("Skirt", v * 4); }
-      if (innerHeight + y >= document.documentElement.scrollHeight - 4) this.on({ type: "listEnd" });
-      this.lastInput = now;
-    }, { passive: true });
+    addEventListener("scroll", this.onWindowScroll, { passive: true });
     addEventListener("keydown", (e) => {
       this.lastInput = performance.now();
       this.typed = (this.typed + e.key).slice(-4).toLowerCase();

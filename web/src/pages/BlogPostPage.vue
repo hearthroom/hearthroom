@@ -22,6 +22,7 @@ import { articleUrl,clearArticleMeta,setArticleMeta } from "@/lib/blog-meta";
 import { LOCALES,pageTitle } from "@/lib/i18n";
 import { renderDoc } from "@/lib/markdown-toc";
 import { useSession } from "@/lib/session";
+import { useListEndHold } from "@/lib/site-links";
 import { track } from "@/lib/track";
 import { useLocalePath } from "@/lib/use-locale";
 
@@ -45,6 +46,7 @@ const preferred=computed(()=>typeof route.query.articleLang==="string"?route.que
 const translations=computed(()=>data.value?.translations??[]);
 const fallback=computed(()=>{const r=data.value?.resolution;return r&&r.reason!=="exact"&&r.requestedContentLocale&&r.requestedContentLocale!==r.contentLocale?r:null;});
 const post = computed(() => data.value?.post ?? null);
+useListEndHold(computed(() => loading.value || !post.value || missing.value || failed.value));
 const rendered = computed(() => renderDoc(post.value?.bodyMd ?? ""));
 const longRead = computed(() => rendered.value.toc.length >= 3);
 const column = computed(() => (post.value ? columnName(allColumns(groups.value).find((c) => c.slug === post.value!.columnSlug), locale.value, post.value.columnSlug) : ""));
@@ -64,6 +66,23 @@ const activeId = ref("");
 const tocOpen = ref(true);
 let headingObserver: IntersectionObserver | undefined;
 let endObserver: IntersectionObserver | undefined;
+let imageAbort: AbortController | undefined;
+
+function tagPortrait(img: HTMLImageElement) {
+  if (!img.naturalWidth || !img.naturalHeight) return;
+  if (img.naturalHeight > img.naturalWidth) img.dataset.portrait = "1";
+  else delete img.dataset.portrait;
+}
+
+function observeImages() {
+  imageAbort?.abort();
+  imageAbort = new AbortController();
+  const { signal } = imageAbort;
+  for (const img of article.value?.querySelectorAll<HTMLImageElement>("img") ?? []) {
+    if (img.complete && img.naturalWidth > 0) tagPortrait(img);
+    else img.addEventListener("load", () => tagPortrait(img), { once: true, signal });
+  }
+}
 
 function observe() {
   headingObserver?.disconnect();
@@ -98,7 +117,7 @@ async function load() {
   const mine = ++seq;
   loading.value = true;
   data.value=null;clearArticleMeta();document.title=pageTitle();
-  headingObserver?.disconnect();endObserver?.disconnect();activeId.value="";
+  headingObserver?.disconnect();endObserver?.disconnect();imageAbort?.abort();activeId.value="";
   stats.value = null;
   statsGone.value = false;
   missing.value = false;
@@ -115,6 +134,7 @@ async function load() {
       void refreshStats(res.post.id, mine);
     }
     await nextTick();
+    observeImages();
     observe();
   } catch (err) {
     if (mine !== seq) return;
@@ -215,7 +235,7 @@ onMounted(() => {
   fetchColumns().then((r) => { groups.value = r.items ?? []; }).catch(() => {});
 });
 watch([columnSlug, slug, preview, locale,preferred], () => { void load(); }, { immediate: true });
-onBeforeUnmount(() => { seq++;clearArticleMeta(true);document.documentElement.lang=locale.value;headingObserver?.disconnect(); endObserver?.disconnect(); clearTimeout(toastTimer); });
+onBeforeUnmount(() => { seq++;clearArticleMeta(true);document.documentElement.lang=locale.value;headingObserver?.disconnect(); endObserver?.disconnect(); imageAbort?.abort(); clearTimeout(toastTimer); });
 </script>
 
 <template>
@@ -363,6 +383,10 @@ onBeforeUnmount(() => { seq++;clearArticleMeta(true);document.documentElement.la
 .blog-post__body :deep(a) { color: var(--accent-text); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--accent) 45%, transparent); }
 .blog-post__body :deep(strong) { font-weight: 600; }
 .blog-post__body :deep(img) { display: block; max-width: 100%; height: auto; margin: var(--s-4) 0; border-radius: var(--r-md); }
+@media (min-width: 641px) {
+  .blog-post__body :deep(img[data-portrait]) { max-width: min(100%, 380px); margin-inline: auto; }
+  .blog-post__body :deep(p:has(> img[data-portrait])) { text-align: center; }
+}
 .blog-post__body :deep(code) { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.88em; padding: 1px 6px; border-radius: 5px; background: var(--surface-2); }
 .blog-post__body :deep(pre) { margin: 0 0 var(--s-4); padding: var(--s-3) var(--s-4); overflow-x: auto; border-radius: var(--r-md); background: var(--surface-2); font-size: 13px; line-height: 1.6; }
 .blog-post__body :deep(pre code) { padding: 0; background: none; }

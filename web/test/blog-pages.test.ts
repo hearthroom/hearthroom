@@ -3,11 +3,12 @@
  * Markdown（不吃 HTML、標題抽目錄），預覽模式有提示，進頁與讀到文末各記一次。
  */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createApp, defineComponent, h, nextTick, type App } from "vue";
+import { createApp, defineComponent, h, nextTick, reactive, type App } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { createPinia } from "pinia";
 import { dateOnly } from "../src/lib/format";
 import { i18n } from "../src/lib/i18n";
+import { listEndHoldsKey } from "../src/lib/site-links";
 
 const tracked = vi.hoisted(() => [] as { event: string; data: Record<string, unknown> }[]);
 vi.mock("../src/lib/track", () => ({ track: (event: string, data: Record<string, unknown> = {}) => tracked.push({ event, data }), currentSurface: () => "blog", setSurface: () => {} }));
@@ -241,4 +242,76 @@ it('uses the same plain Markdown description as SSR for an article without an ex
  routes['/v1/blog/posts/news/hello']=post({excerpt:'',bodyMd:'[guide](https://example.test) **text**\n\n```js\nsecret code\n```'});
  await mount(BlogPostPage,'/blog/news/hello','/blog/:column/:slug');
  expect(document.head.querySelector('meta[property="og:description"]')?.getAttribute('content')).toBe('guide text');
+});
+
+it("marks portrait body images with data-portrait once dimensions are known while leaving landscape and square images unchanged", async () => {
+  const sizes: Record<string, { w: number; h: number; complete: boolean }> = {
+    "/v1/blog/images/wide.webp": { w: 1220, h: 462, complete: true },
+    "/v1/blog/images/phone1.webp": { w: 739, h: 1600, complete: true },
+    "/v1/blog/images/phone2.webp": { w: 0, h: 0, complete: false },
+    "/v1/blog/images/square.webp": { w: 800, h: 800, complete: true },
+  };
+  const origW = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "naturalWidth");
+  const origH = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "naturalHeight");
+  const origC = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, "complete");
+  Object.defineProperty(HTMLImageElement.prototype, "naturalWidth", { configurable: true, get() { return sizes[this.getAttribute("src") ?? ""]?.w ?? 0; } });
+  Object.defineProperty(HTMLImageElement.prototype, "naturalHeight", { configurable: true, get() { return sizes[this.getAttribute("src") ?? ""]?.h ?? 0; } });
+  Object.defineProperty(HTMLImageElement.prototype, "complete", { configurable: true, get() { return sizes[this.getAttribute("src") ?? ""]?.complete ?? false; } });
+  try {
+    routes["/v1/blog/posts/news/hello"] = post({
+      bodyMd: [
+        "![wide](/v1/blog/images/wide.webp)\n▲ 橫圖",
+        "![phone-cached](/v1/blog/images/phone1.webp)\n▲ 快取直圖",
+        "![phone-lazy](/v1/blog/images/phone2.webp)\n▲ 延遲直圖",
+        "![square](/v1/blog/images/square.webp)\n▲ 方圖",
+      ].join("\n\n"),
+    });
+    const root = await mount(BlogPostPage, "/blog/news/hello", "/blog/:column/:slug");
+    const [wide, phoneCached, phoneLazy, square] = [...root.querySelectorAll<HTMLImageElement>(".blog-post__body img")];
+
+    // Cached images are classified synchronously without needing a load event
+    expect(wide!.hasAttribute("data-portrait")).toBe(false);
+    expect(phoneCached!.getAttribute("data-portrait")).toBe("1");
+    expect(phoneLazy!.hasAttribute("data-portrait")).toBe(false);
+    expect(square!.hasAttribute("data-portrait")).toBe(false);
+
+    // Non-cached portrait image is classified once load fires
+    sizes["/v1/blog/images/phone2.webp"] = { w: 739, h: 1600, complete: true };
+    phoneLazy!.dispatchEvent(new Event("load"));
+    expect(phoneLazy!.getAttribute("data-portrait")).toBe("1");
+  } finally {
+    if (origW) Object.defineProperty(HTMLImageElement.prototype, "naturalWidth", origW);
+    if (origH) Object.defineProperty(HTMLImageElement.prototype, "naturalHeight", origH);
+    if (origC) Object.defineProperty(HTMLImageElement.prototype, "complete", origC);
+  }
+});
+
+it("holds pet list-end while a post is loading or missing, and releases it once the article renders", async () => {
+  let release!: (value: Response) => void;
+  const pending = new Promise<Response>((resolve) => { release = resolve; });
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+    if (url.startsWith("/v1/blog/columns")) return new Response(JSON.stringify(columns));
+    if (url.includes("/news/missing")) return new Response(JSON.stringify({ error: "blog_post_not_found" }), { status: 404 });
+    return pending;
+  }));
+  const holds = reactive(new Set<symbol>());
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/blog/:column/:slug", component: { render: () => null } }] });
+  await router.push("/blog/news/hello"); await router.isReady();
+  host = document.body.appendChild(document.createElement("div"));
+  app = createApp(BlogPostPage).use(createPinia()).use(router).use(i18n);
+  app.provide(listEndHoldsKey, holds);
+  app.mount(host);
+  await nextTick();
+  expect(holds.size).toBe(1);
+
+  release(new Response(JSON.stringify(post()), { status: 200 }));
+  for (let i = 0; i < 6; i++) { await nextTick(); await new Promise((r) => setTimeout(r, 0)); }
+  expect(holds.size).toBe(0);
+
+  await router.push("/blog/news/missing");
+  for (let i = 0; i < 6; i++) { await nextTick(); await new Promise((r) => setTimeout(r, 0)); }
+  expect(holds.size).toBe(1);
+
+  app.unmount();
+  expect(holds.size).toBe(0);
 });
