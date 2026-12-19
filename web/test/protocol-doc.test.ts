@@ -8,6 +8,7 @@
  */
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 const at = (rel: string) => fileURLToPath(new URL(rel, import.meta.url));
@@ -69,6 +70,48 @@ describe("API 規格涵蓋程式碼打的每一條上游路徑", () => {
       expect(missing, `規格缺了這些路徑：\n${missing.join("\n")}`).toEqual([]);
     });
   }
+
+  it("站台前端 workshop.ts 的上游路徑與方法逐一收錄，工坊操作暫不公開", () => {
+    // upstream() 補 /open/v1，第三個參數是 POST 內容。community() 則打本站，不能混入。
+    const file = at("../src/lib/workshop.ts");
+    const source = ts.createSourceFile(file, readFileSync(file, "utf8"), ts.ScriptTarget.Latest, true);
+    const constants = new Map<string, string>();
+    const operations = new Set<string>();
+    const isQuery = (node: ts.Expression) =>
+      ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "q";
+    function pathOf(arg: ts.Expression): string | undefined {
+      if (ts.isStringLiteralLike(arg)) return arg.text;
+      if (ts.isIdentifier(arg)) return constants.get(arg.text);
+      if (ts.isBinaryExpression(arg) && arg.operatorToken.kind === ts.SyntaxKind.PlusToken && isQuery(arg.right)) {
+        return pathOf(arg.left);
+      }
+      if (ts.isTemplateExpression(arg) && arg.templateSpans.length === 1) {
+        const span = arg.templateSpans[0]!;
+        if (isQuery(span.expression) && !span.literal.text) return arg.head.text;
+      }
+    }
+    function visit(node: ts.Node) {
+      if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && ts.isStringLiteralLike(node.initializer)) {
+        constants.set(node.name.text, node.initializer.text);
+      }
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "upstream") {
+        const arg = node.arguments[0]!;
+        const path = pathOf(arg);
+        if (!path) throw new Error(`無法解析工坊上游路徑：${arg.getText(source)}`);
+        const method = node.arguments.length > 2 ? "post" : "get";
+        const operation = spec.paths[`/open/v1${path}`]?.[method];
+        const label = `${method.toUpperCase()} /open/v1${path}`;
+        expect(operation, label).toBeDefined();
+        if (path.startsWith("/workshop/")) {
+          expect(operation, label).toHaveProperty("x-unpublished", true);
+          operations.add(label);
+        }
+      }
+      ts.forEachChild(node, visit);
+    }
+    visit(source);
+    expect(operations.size).toBeGreaterThanOrEqual(24);
+  });
 
   it("素材庫的子路徑逐條在規格裡", () => {
     const api = readFileSync(SOURCES["站台前端 api.ts"]!.file, "utf8");
