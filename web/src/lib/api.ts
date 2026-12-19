@@ -1188,8 +1188,8 @@ export async function updateSiteSettings(input: { showNsfw?: boolean; birthdate?
 }
 
 /**
- * 沙箱卡的存檔（舞台代作者腳本讀寫）：每個成員每張卡最多 10 個 key、單值 64 KB。
- * 錯誤碼 key_invalid／value_too_large／saves_full 由舞台那側翻成作者看得懂的 sdk 錯誤。
+ * 沙箱卡的存檔（舞台代作者腳本讀寫）：每個成員每張卡最多 10 個 key、所有 key 合計 1 MB（單一 key 可以用滿）。
+ * 錯誤碼 key_invalid／value_too_large／saves_full 由舞台那側翻成 sdk 的 INVALID_ARGS。
  */
 export async function fetchCardSaves(roleId: string, token: string, provider: ProviderId = currentProvider()): Promise<Record<string, unknown>> {
   const body = await json<{ saves: Record<string, unknown> }>(

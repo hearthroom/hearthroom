@@ -4,6 +4,7 @@
 import { createExecutionContext, SELF, env, waitOnExecutionContext } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import worker from "../src/index";
+import { putSave } from "../src/saves";
 import { bearer, envWithAssets, identities, resetDb } from "./helpers";
 
 beforeEach(async () => {
@@ -135,13 +136,38 @@ describe("/v1/me/cards/:roleId/saves", () => {
     expect((await putAt("rev-q2", "c", sized(224 * 1024))).status).toBe(200);
   });
 
-  it("同時寫兩個不同 key、合計超過 1 MB：只有一個成功，存起來的總量不超過 1 MB", async () => {
-    identities({ "race-token": 40002 });
-    const results = await Promise.all([put("a", sized(700 * 1024), "race-token"), put("b", sized(700 * 1024), "race-token")]);
-    expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
-    const failed = results.find((r) => r.status === 400)!;
-    expect(await errorOf(failed)).toBe("saves_full");
-    const total = await env.DB.prepare("SELECT SUM(octet_length(value)) AS b FROM card_saves").first<{ b: number }>();
+  it("兩台裝置同時寫不同 key、合計超過 1 MB：兩邊都先讀完才寫，仍只有一個成功", async () => {
+    // 把兩次寫入都擋在 INSERT 前，等兩邊的讀取都做完才一起放行：讀和寫分兩句的話，兩邊都會看到「還有空間」
+    let arrived = 0;
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    const db = new Proxy(env.DB, {
+      get(target, prop) {
+        if (prop !== "prepare") {
+          const v = Reflect.get(target, prop);
+          return typeof v === "function" ? v.bind(target) : v;
+        }
+        return (sql: string) => {
+          const stmt = target.prepare(sql);
+          if (!/^\s*INSERT INTO card_saves/.test(sql)) return stmt;
+          return {
+            bind: (...args: unknown[]) => {
+              const bound = stmt.bind(...args);
+              return { run: async () => { if (++arrived === 2) release(); await gate; return bound.run(); } };
+            },
+          };
+        };
+      },
+    }) as D1Database;
+    const results = await Promise.allSettled([
+      putSave(db, "m-race", "role-race", "a", sized(700 * 1024), 1),
+      putSave(db, "m-race", "role-race", "b", sized(700 * 1024), 2),
+    ]);
+    expect(arrived).toBe(2);
+    expect(results.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const failed = results.find((r) => r.status === "rejected") as PromiseRejectedResult;
+    expect(failed.reason).toMatchObject({ status: 400, message: "saves_full" });
+    const total = await env.DB.prepare("SELECT SUM(octet_length(value)) AS b FROM card_saves WHERE member_id = 'm-race'").first<{ b: number }>();
     expect(total?.b).toBeLessThanOrEqual(MB);
   });
 
