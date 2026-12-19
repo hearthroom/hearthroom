@@ -111,7 +111,9 @@ export async function syncPass(c: Ctx, member: string) {
       ...XMAS_2026_BADGES.map(b => b.badge === badge
         ? db.prepare('INSERT INTO community_awards(member_id,badge,source,created_at) VALUES(?,?,?,?) ON CONFLICT(member_id,badge) DO UPDATE SET revoked_at=NULL,created_at=excluded.created_at WHERE community_awards.source=excluded.source AND community_awards.revoked_at IS NOT NULL').bind(member, b.badge, BADGE_SOURCE, now)
         : db.prepare('UPDATE community_awards SET revoked_at=? WHERE member_id=? AND badge=? AND source=? AND revoked_at IS NULL').bind(now, member, b.badge, BADGE_SOURCE)),
-      ...(granted.size ? [db.prepare('INSERT INTO community_appearance_preferences(member_id,public_enabled,pass_public_applied) VALUES(?,1,1) ON CONFLICT(member_id) DO UPDATE SET public_enabled=1,pass_public_applied=1 WHERE community_appearance_preferences.pass_public_applied=0').bind(member)] : []),
+      // Auto-public only for a player with no saved appearance: only the player's own save or this line creates the row,
+      // so an existing row is the player's own choice (public off is the default) and stays as saved.
+      ...(granted.size ? [db.prepare('INSERT INTO community_appearance_preferences(member_id,public_enabled,pass_public_applied) VALUES(?,1,1) ON CONFLICT(member_id) DO NOTHING').bind(member)] : []),
     ]);
     await bumpOp(db, 'campaign', 'pass_sync', 'success');
     return { pass, owned: await ownedCosmetics(db, member), ...(Array.isArray(settled?.granted) ? { granted: settled.granted } : {}) };

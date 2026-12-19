@@ -152,6 +152,19 @@ it('the first pass cosmetic turns public appearance on once; a later opt-out sti
   expect(await publicFlag()).toBe(0);
 });
 
+it('a player who saved appearance with public off before the first pass cosmetic stays private', async () => {
+  await saveAppearance(env as Env, member, { avatarSource: 'site', nameStyle: 'none', frame: 'none', publicAppearance: false });
+  harbor = { ...harbor, level: 1, items: [item('theme_xmas_red')] };
+  await sync();
+  expect(await publicFlag()).toBe(0);
+  expect(await env.DB.prepare('SELECT pass_public_applied FROM community_appearance_preferences WHERE member_id=?').bind(member).first('pass_public_applied')).toBe(0);
+  // A saved public choice is kept as is too.
+  await saveAppearance(env as Env, member, { avatarSource: 'site', nameStyle: 'none', frame: 'none', publicAppearance: true });
+  harbor = { ...harbor, level: 3, items: [item('theme_xmas_red'), item('avatar_xmas_chuchu')] };
+  await sync();
+  expect(await publicFlag()).toBe(1);
+});
+
 it('one achievement, three forms: each pass reaches its own at Lv10, an upgrade swaps it, nothing before that', async () => {
   for (const [tier, level, held] of [['free', 9, []], ['free', 10, ['event_xmas_2026_t1']], ['basic', 10, ['event_xmas_2026_t2']], ['plus', 10, ['event_xmas_2026_t3']]] as const) {
     harbor = { ...harbor, tier, level };
@@ -228,13 +241,14 @@ it('a token Harbor refuses is 403 and leaves the mirror alone', async () => {
   expect(await opsMetrics(env.DB)).toContain('hearthroom_campaign_operations_total{operation="pass_sync",outcome="denied"} 1');
 });
 
-it('auto-public never publishes Discord avatars or decorations; only the player\'s own public save does', async () => {
+it('a row forced public by the old pass sync never publishes Discord avatars or decorations; only the player\'s own public save does', async () => {
   settings.COMMUNITY_ENABLED = 'true';
   const now = Date.now();
   await env.DB.prepare("INSERT INTO community_subjects(discord_id) VALUES ('123456789012345678')").run();
   await env.DB.prepare("INSERT INTO discord_links VALUES (?,'123456789012345678','name','v1','active',1)").bind(member).run();
   await env.DB.prepare("INSERT INTO community_discord_appearance VALUES (?,'v1','sync',?,?,1,?)").bind(member, now, now, JSON.stringify({ discordAvatar: '/v1/community/media/a', discordDecoration: '/v1/community/media/d' })).run();
-  await env.DB.prepare("INSERT INTO community_appearance_preferences(member_id,avatar_source,name_style,frame,public_enabled) VALUES (?,'discord','glow','discord',0)").bind(member).run();
+  // A row the old pass sync forced public over a saved private choice (public on, Discord consent never given).
+  await env.DB.prepare("INSERT INTO community_appearance_preferences(member_id,avatar_source,name_style,frame,public_enabled,pass_public_applied) VALUES (?,'discord','glow','discord',1,1)").bind(member).run();
   harbor = { ...harbor, level: 1, items: [item('theme_xmas_red')] };
   await sync();
   expect(await publicFlag()).toBe(1);
@@ -250,13 +264,14 @@ it('auto-public never publishes Discord avatars or decorations; only the player\
   expect((await appearanceView(env as Env, member, true)).effective).toMatchObject({ avatarUrl: '/v1/community/media/a', decorationUrl: '/v1/community/media/d', frame: 'discord' });
 });
 
-it('a wardrobe pick after auto-public keeps Discord media private; flipping the switch or newly choosing Discord while public consents', async () => {
+it('a wardrobe pick on a row forced public by the old pass sync keeps Discord media private; flipping the switch or newly choosing Discord while public consents', async () => {
   settings.COMMUNITY_ENABLED = 'true';
   const now = Date.now();
   await env.DB.prepare("INSERT INTO community_subjects(discord_id) VALUES ('123456789012345678')").run();
   await env.DB.prepare("INSERT INTO discord_links VALUES (?,'123456789012345678','name','v1','active',1)").bind(member).run();
   await env.DB.prepare("INSERT INTO community_discord_appearance VALUES (?,'v1','sync',?,?,1,?)").bind(member, now, now, JSON.stringify({ discordAvatar: '/v1/community/media/a', discordDecoration: '/v1/community/media/d' })).run();
-  await env.DB.prepare("INSERT INTO community_appearance_preferences(member_id,avatar_source,name_style,frame,public_enabled) VALUES (?,'discord','none','discord',0)").bind(member).run();
+  // A row the old pass sync forced public over a saved private choice (public on, Discord consent never given).
+  await env.DB.prepare("INSERT INTO community_appearance_preferences(member_id,avatar_source,name_style,frame,public_enabled,pass_public_applied) VALUES (?,'discord','none','discord',1,1)").bind(member).run();
   harbor = { ...harbor, level: 10, items: [item('theme_xmas_red'), item('frame_xmas_candy')] };
   await sync();
   expect(await publicFlag()).toBe(1);
