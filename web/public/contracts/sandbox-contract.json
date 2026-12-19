@@ -13,6 +13,7 @@
       "batch",
       "cache",
       "capabilities",
+      "channel",
       "composer",
       "context",
       "debug",
@@ -48,9 +49,14 @@
       "cache.remove",
       "cache.set",
       "capabilities",
+      "channel.append",
+      "channel.checkpoint",
+      "channel.restore",
+      "channel.unpin",
       "composer.hide",
       "composer.show",
       "composer.visible",
+      "context.drop",
       "context.instances",
       "context.list",
       "context.models",
@@ -146,6 +152,11 @@
       "context.quoteMany",
       "context.models",
       "context.setModel",
+      "context.drop",
+      "channel.append",
+      "channel.checkpoint",
+      "channel.restore",
+      "channel.unpin",
       "batch.open",
       "batch.close"
     ],
@@ -501,6 +512,28 @@
         "lastMustBe": "non-empty user"
       },
       "stateSetMaxBytes": 16384,
+      "drop": "context.drop(id, {instance?, source?}) stops the instance and deletes all its entries",
+      "channel": {
+        "capability": "channels",
+        "methods": [
+          "append",
+          "checkpoint",
+          "restore",
+          "unpin"
+        ],
+        "event": {
+          "kindPattern": "^[A-Za-z0-9_-]{1,48}$",
+          "audienceMax": 16,
+          "audiencePattern": "^[A-Za-z0-9_-]{1,64}$",
+          "textMaxBytes": 2048,
+          "speakerMaxChars": 64,
+          "metaMaxBytes": 512
+        },
+        "appendMax": 64,
+        "restore": "restore(token) moves to a checkpoint and stops calls in flight; restore(null) starts a new game",
+        "retention": "kept while the current position, a checkpoint, or a regenerate still reaches it; unpin deletes what only that checkpoint reached",
+        "declaration": "history: { from: 'channel', select: { audience, kinds? }, render, fold?: { marker } } on a platform-assembled context; render must contain {{text}} and may use {{speaker}} and {{kind}}"
+      },
       "messageSendOptions": [
         "as",
         "from",
@@ -1638,5 +1671,5 @@
       ]
     }
   },
-  "stageCommit": "06afe1afa5bc0a8c0091b5d86e1431f134049fcc"
+  "stageCommit": "45fb7544d59e86b8de5cd6ecc7cfa9b2281b8334"
 }
