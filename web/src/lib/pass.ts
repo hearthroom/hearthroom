@@ -126,10 +126,25 @@ export const rowCredits = (rows: PassRow[] | undefined, upTo = Infinity): number
  * ponytail: 手抄 Harbor 的點數包表（Harbor 沒有公開的點數包端點），點數包改價要一起改這裡。
  */
 const REGULAR_PACKS: Record<number, number> = { 5_000_000: 30_000, 10_000_000: 61_200, 20_000_000: 124_800, 50_000_000: 318_000 };
-/** 滿級共得 total 對比同價點數包；倍數無條件捨去到小數一位，只會說少不會說多 */
-export function packCompare(usdMicro: number, total: number): { regular: number; times: number } | null {
+/** 共得 total 對比同價點數包；倍數無條件捨去到小數一位，只會說少不會說多；不比點數包多時沒有倍數 */
+export function packCompare(usdMicro: number, total: number): { regular: number; times: number | null } | null {
   const regular = REGULAR_PACKS[usdMicro];
-  return regular && total > regular ? { regular, times: Math.floor((total / regular) * 10) / 10 } : null;
+  return regular ? { regular, times: total > regular ? Math.floor((total / regular) * 10) / 10 : null } : null;
+}
+const DAY = 86_400_000;
+/**
+ * 從現在起每天把星星任務做滿，到停止累積（saleEndsAt）最多升到幾級：今天沒領的任務各 1 顆，之後每天 4 顆，
+ * 加倍日 ×2（同 Harbor seasonpass/stars.go）。活動後期才開始的人升不滿，購買卡照這個寫，不說升滿。
+ */
+export function reachableLevel(p: Pass, now: number): number {
+  let stars = p.stars;
+  for (let d = SALE_START; d < Date.parse(p.saleEndsAt ?? XMAS_2026.sale.end); d += DAY) {
+    if (d + DAY <= now) continue;
+    // 營業日從 04:00（台北）開始，d 本身就是那天 04:00
+    const per = (XMAS_2026.doubleDays as readonly string[]).includes(new Date(d + 8 * 3_600_000).toISOString().slice(0, 10)) ? 2 : 1;
+    stars += per * (d <= now ? TASKS.filter((k) => !p.today?.[k]?.claimed).length : TASKS.length);
+  }
+  return Math.max(p.level, p.thresholds.filter((t) => t <= stars).length);
 }
 /** 標準升高級時補發的：高級那排已達等級的積分 */
 export const upgradeCredits = (p: Pass): number => rowCredits(p.rows.plus, p.level);

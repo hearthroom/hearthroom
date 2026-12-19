@@ -6920,6 +6920,7 @@
   "pass.cards.sub": "Buy any time during the event, and levels you've already reached still count. You can hold it alongside a 30-Day Pass. A refund takes back the credits and items it gave you. The name color is a limited-time gift. Every other item is yours to keep.",
   "pass.card.everyone": "Everyone",
   "pass.card.max": "Total by Lv.{levels}",
+  "pass.card.reach": "Doing every task daily, you can reach Lv.{level} for a total of",
   "pass.card.credits": "{n} credits",
   "pass.card.times": "{x}× a regular top-up",
   "pass.card.regular": "The same {price} top-up gets {credits} credits",

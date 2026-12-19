@@ -20,7 +20,7 @@ import { pageTitle } from "@/lib/i18n";
 import { loginPath } from "@/lib/login-return";
 import { planDate, planPrice } from "@/lib/period-plan";
 import {
-  cosmeticName, eventClock, loadPass, packCompare, passCheckout, projectedTooLate, rowCredits, saleOpenAt, SALE_END, SALE_LAST_DAY, SALE_START,
+  cosmeticName, eventClock, loadPass, packCompare, passCheckout, projectedTooLate, reachableLevel, rowCredits, saleOpenAt, SALE_END, SALE_LAST_DAY, SALE_START,
   TASKS, TIERS, upgradeCredits, type PassView, type Product, type TaskState, type Tier,
 } from "@/lib/pass";
 import { useSession } from "@/lib/session";
@@ -117,10 +117,13 @@ const rowOpen = (row: Tier) => row === "free" || (row === "basic" ? pass.value?.
 const levels = computed(() => Array.from({ length: Math.max(0, ...TIERS.map((r) => pass.value?.rows[r]?.length ?? 0)) }, (_, i) => i + 1));
 const upgrade = computed(() => (pass.value ? upgradeCredits(pass.value) : 0));
 const itemList = (keys: string[]) => new Intl.ListFormat(locale.value, { type: "conjunction" }).format(keys.map((k) => cosmeticName(t, k)));
+/** 每天做滿任務最多升到幾級：活動後期才開始的人升不滿，卡片只算到這一級（活動窗外照整排） */
+const cap = computed(() => (pass.value && inWindow ? reachableLevel(pass.value, now) : Infinity));
+const capped = computed(() => cap.value < (pass.value?.thresholds.length ?? 0));
 const totals = computed(() => {
-  const rows = pass.value?.rows;
-  const basic = rowCredits(rows?.basic), plus = basic + rowCredits(rows?.plus);
-  return { free: rowCredits(rows?.free), basic, plus };
+  const rows = pass.value?.rows, n = cap.value;
+  const basic = rowCredits(rows?.basic, n), plus = basic + rowCredits(rows?.plus, n);
+  return { free: rowCredits(rows?.free, n), basic, plus };
 });
 /** 等級表裡的道具：目錄裡沒有的、隨通行證附贈的限時款都不算在格子裡 */
 const levelItems = (items: string[]) => items.filter((k) => cosmetic(k) && !cosmetic(k)!.until);
@@ -258,9 +261,9 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
                 <p class="pass-card__price">{{ c.cost || tierName(c.x) }}</p>
               </header>
               <div class="pass-card__value">
-                <p class="pass-card__cap">{{ $t("pass.card.max", { levels: pass.rows[c.x].length }) }}</p>
+                <p class="pass-card__cap" data-cap>{{ capped ? $t("pass.card.reach", { level: cap }) : $t("pass.card.max", { levels: pass.rows[c.x].length }) }}</p>
                 <p class="pass-card__total" data-total>{{ $t("pass.card.credits", { n: whole(c.total) }) }}</p>
-                <p v-if="c.vs" class="pass-card__vs" data-vs><b>{{ $t("pass.card.times", { x: times(c.vs.times) }) }}</b> <span>{{ $t("pass.card.regular", { price: c.cost, credits: whole(c.vs.regular) }) }}</span></p>
+                <p v-if="c.vs && (c.vs.times || capped)" class="pass-card__vs" data-vs><template v-if="c.vs.times"><b>{{ $t("pass.card.times", { x: times(c.vs.times) }) }}</b> </template><span>{{ $t("pass.card.regular", { price: c.cost, credits: whole(c.vs.regular) }) }}</span></p>
               </div>
               <dl class="pass-card__parts">
                 <div v-if="c.x !== 'free'"><dt>{{ $t("pass.card.paid") }}</dt><dd data-paid>{{ whole(c.paid) }}</dd></div>

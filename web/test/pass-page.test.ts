@@ -8,7 +8,7 @@ import { createApp, h, nextTick, ref, type App } from "vue";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";
 import { i18n, applyLocale } from "../src/lib/i18n";
 import { setOwned, setXmasMode } from "../src/lib/appearance";
-import { levelUp, loadPass, markLevelSeen, SYNC_RETRY } from "../src/lib/pass";
+import { levelUp, loadPass, markLevelSeen, reachableLevel, SYNC_RETRY, type Pass } from "../src/lib/pass";
 import { ledgerParts } from "../src/lib/ledger-parts";
 import { installPrompt } from "../src/lib/pwa";
 import PassPage from "../src/pages/PassPage.vue";
@@ -151,6 +151,38 @@ describe("通行證頁", () => {
     // 裝扮數：高級含標準那排的全部
     expect(card("basic").querySelector("[data-looks]")?.textContent).toContain("7 Christmas items");
     expect(card("plus").querySelector("[data-looks]")?.textContent).toContain("16 Christmas items");
+  });
+
+  it("活動後期星星不夠升滿：卡片寫每天做滿任務最多升到幾級、共得多少，不再說升滿", async () => {
+    // 12/30（加倍日）中午、0 顆星、今天四項都還沒領：最多 8 顆，到 Lv3
+    at("2026-12-30T12:00:00+08:00");
+    const none = { progress: 0, target: 1, claimed: false };
+    reply = () => json({ pass: passOf("free", 0, { stars: 0, doubleToday: true, projectedMaxOn: null, today: { checkin: none, chat5: none, chat15: none, rotation: none } }), owned: [] });
+    await mount();
+    const card = (x: string) => el.querySelector(`[data-card="${x}"]`)!;
+    expect(card("basic").textContent).toContain("Lv.3");
+    expect(card("basic").querySelector("[data-total]")?.textContent).toBe("24,000 credits");
+    // 比同價點數包少：不寫倍數，只寫平常儲值拿多少
+    expect(card("basic").querySelector("[data-vs]")?.textContent).toBe("The same $5 top-up gets 30,000 credits");
+    expect(card("plus").querySelector("[data-total]")?.textContent).toBe("96,000 credits");
+    expect(card("free").querySelector("[data-total]")?.textContent).toBe("700 credits");
+    expect(el.querySelector('[data-buy="basic"]')).not.toBeNull();
+  });
+
+  it("最多可達等級：今天沒領的任務算進去，之後每天 4 顆、加倍日 8 顆；夠滿級就照舊", async () => {
+    const none = { progress: 0, target: 1, claimed: false };
+    const zero = { stars: 0, projectedMaxOn: null, today: { checkin: none, chat5: none, chat15: none, rotation: none } };
+    const base = passOf("free", 0, zero) as unknown as Pass;
+    // 12/26：4＋4＋4＋8＋8＝28，到 Lv9
+    expect(reachableLevel(base, Date.parse("2026-12-26T12:00:00+08:00"))).toBe(9);
+    // 12/25：32，滿級
+    expect(reachableLevel(base, Date.parse("2026-12-25T12:00:00+08:00"))).toBe(10);
+    // 12/26 凌晨 03:00 還算 12/25 那個業務日
+    expect(reachableLevel(base, Date.parse("2026-12-26T03:00:00+08:00"))).toBe(10);
+    // 已有的星星與已達的等級不會被算低
+    expect(reachableLevel(passOf("free", 5, { ...zero, stars: 12 }) as unknown as Pass, Date.parse("2026-12-30T12:00:00+08:00"))).toBe(7);
+    // 活動結束後：就是現在的等級
+    expect(reachableLevel(passOf("free", 4, { ...zero, stars: 9 }) as unknown as Pass, Date.parse("2026-12-31T05:00:00+08:00"))).toBe(4);
   });
 
   it("付費卡寫清楚隨通行證附贈的限時名稱顏色與期限；滿級徽章三種稀有度", async () => {

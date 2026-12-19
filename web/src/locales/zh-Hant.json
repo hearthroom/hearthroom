@@ -6920,6 +6920,7 @@
   "pass.cards.sub": "活動期間隨時都能買，之前累積的等級照算，也可以和月卡一起買。退款會收回已收到的積分和裝扮。名稱顏色是限時贈品，其他裝扮永久保留。",
   "pass.card.everyone": "所有人",
   "pass.card.max": "升滿 {levels} 級共得",
+  "pass.card.reach": "每天做滿任務，最多升到 {level} 級，共得",
   "pass.card.credits": "{n} 積分",
   "pass.card.times": "平時儲值的 {x} 倍",
   "pass.card.regular": "同樣 {price} 平時儲值得 {credits} 積分",

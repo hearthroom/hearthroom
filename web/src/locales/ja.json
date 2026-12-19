@@ -6920,6 +6920,7 @@
   "pass.cards.sub": "イベント期間中はいつでも購入でき、購入前に上がったレベルもそのまま反映されます。30日パスと一緒に購入することもできます。返金すると、受け取ったポイントとアイテムは回収されます。ネームカラーは期間限定の特典です。ほかのアイテムはずっと使えます。",
   "pass.card.everyone": "全員",
   "pass.card.max": "Lv{levels} までで合計",
+  "pass.card.reach": "毎日ミッションをすべてこなすと Lv{level} まで、合計",
   "pass.card.credits": "{n} ポイント",
   "pass.card.times": "通常チャージの {x} 倍",
   "pass.card.regular": "同じ {price} の通常チャージは {credits} ポイント",
