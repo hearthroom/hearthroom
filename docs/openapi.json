@@ -1033,13 +1033,18 @@
               "application/json": {
                 "schema": {
                   "type": "object",
-                  "required": ["success"],
+                  "required": [
+                    "success"
+                  ],
                   "properties": {
                     "success": {
                       "const": "ok"
                     },
                     "successorConversationId": {
-                      "type": ["string", "null"],
+                      "type": [
+                        "string",
+                        "null"
+                      ],
                       "format": "uuid",
                       "description": "The conversation made current in the same play context by this request, or null when this request did not promote an archive. Older providers may omit this field."
                     }
@@ -1662,8 +1667,8 @@
               }
             }
           },
-          "404": {
-            "description": "`not_found` — the card is unknown or the caller cannot play it.",
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1672,8 +1677,8 @@
               }
             }
           },
-          "401": {
-            "description": "`unauthorized` — missing or invalid bearer token.",
+          "404": {
+            "description": "`not_found` — the card is unknown or the caller cannot play it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1885,8 +1890,8 @@
               }
             }
           },
-          "404": {
-            "description": "`not_found` — the card is unknown or the caller cannot play it.",
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1895,8 +1900,8 @@
               }
             }
           },
-          "401": {
-            "description": "`unauthorized` — missing or invalid bearer token.",
+          "404": {
+            "description": "`not_found` — the card is unknown or the caller cannot play it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -2487,66 +2492,6 @@
             }
           ],
           "responses": {
-            "400": {
-              "description": "invalid_request",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "401": {
-              "description": "unauthorized",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "403": {
-              "description": "insufficient_scope: requires chat.play",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "404": {
-              "description": "not_found: inaccessible resource",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "409": {
-              "description": "chat_operation_conflict",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "503": {
-              "description": "temporarily_unavailable",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
             "200": {
               "description": "Successful response.",
               "content": {
@@ -2726,6 +2671,66 @@
                         "description": "Arkolink: next message sequence allocated by the conversation."
                       }
                     }
+                  }
+                }
+              }
+            },
+            "400": {
+              "description": "invalid_request",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "unauthorized",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "403": {
+              "description": "insufficient_scope: requires chat.play",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "not_found: inaccessible resource",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "409": {
+              "description": "chat_operation_conflict",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "503": {
+              "description": "temporarily_unavailable",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
                   }
                 }
               }
@@ -3010,66 +3015,6 @@
             }
           ],
           "responses": {
-            "400": {
-              "description": "invalid_request",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "401": {
-              "description": "unauthorized",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "403": {
-              "description": "insufficient_scope: requires chat.play",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "404": {
-              "description": "not_found: inaccessible resource",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "409": {
-              "description": "chat_operation_conflict",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "503": {
-              "description": "temporarily_unavailable",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
             "200": {
               "description": "Successful response.",
               "content": {
@@ -3188,6 +3133,66 @@
                   }
                 }
               }
+            },
+            "400": {
+              "description": "invalid_request",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "unauthorized",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "403": {
+              "description": "insufficient_scope: requires chat.play",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "not_found: inaccessible resource",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "409": {
+              "description": "chat_operation_conflict",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "503": {
+              "description": "temporarily_unavailable",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
             }
           }
         }
@@ -3295,66 +3300,6 @@
             }
           ],
           "responses": {
-            "400": {
-              "description": "invalid_request",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "401": {
-              "description": "unauthorized",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "403": {
-              "description": "insufficient_scope: requires chat.play",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "404": {
-              "description": "not_found: inaccessible resource",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "409": {
-              "description": "chat_operation_conflict",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "503": {
-              "description": "temporarily_unavailable",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
             "200": {
               "description": "Successful response.",
               "content": {
@@ -3459,6 +3404,66 @@
                         "description": "Optional evidence about every observed story recap job in this turn: true means all settled at zero, false means a published recap was charged, absence means unknown. Say no credits were charged only when this is true and the foreground operation is also settled with chargeCredits zero. Previously published recap jobs retain their independent charge after a later recap fails."
                       }
                     }
+                  }
+                }
+              }
+            },
+            "400": {
+              "description": "invalid_request",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "unauthorized",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "403": {
+              "description": "insufficient_scope: requires chat.play",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "not_found: inaccessible resource",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "409": {
+              "description": "chat_operation_conflict",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "503": {
+              "description": "temporarily_unavailable",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
                   }
                 }
               }
@@ -4205,66 +4210,6 @@
           ],
           "parameters": [],
           "responses": {
-            "400": {
-              "description": "invalid_request",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "401": {
-              "description": "unauthorized",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "403": {
-              "description": "insufficient_scope: requires chat.play",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "404": {
-              "description": "not_found: inaccessible resource",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "409": {
-              "description": "chat_operation_conflict",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "503": {
-              "description": "temporarily_unavailable",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
             "200": {
               "description": "Successful response.",
               "content": {
@@ -4455,6 +4400,66 @@
                   }
                 }
               }
+            },
+            "400": {
+              "description": "invalid_request",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "401": {
+              "description": "unauthorized",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "403": {
+              "description": "insufficient_scope: requires chat.play",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "404": {
+              "description": "not_found: inaccessible resource",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "409": {
+              "description": "chat_operation_conflict",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
+            },
+            "503": {
+              "description": "temporarily_unavailable",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "$ref": "#/components/schemas/Error"
+                  }
+                }
+              }
             }
           },
           "requestBody": {
@@ -4580,6 +4585,21 @@
           ],
           "parameters": [],
           "responses": {
+            "200": {
+              "description": "Successful response.",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "stopped": {
+                        "type": "boolean"
+                      }
+                    }
+                  }
+                }
+              }
+            },
             "400": {
               "description": "invalid_request",
               "content": {
@@ -4636,21 +4656,6 @@
                 "application/json": {
                   "schema": {
                     "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "200": {
-              "description": "Successful response.",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "type": "object",
-                    "properties": {
-                      "stopped": {
-                        "type": "boolean"
-                      }
-                    }
                   }
                 }
               }
@@ -5415,6 +5420,24 @@
           ],
           "parameters": [],
           "responses": {
+            "200": {
+              "description": "Successful response.",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "ticket": {
+                        "type": "string"
+                      },
+                      "expiresIn": {
+                        "type": "integer"
+                      }
+                    }
+                  }
+                }
+              }
+            },
             "400": {
               "description": "invalid_request",
               "content": {
@@ -5471,24 +5494,6 @@
                 "application/json": {
                   "schema": {
                     "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "200": {
-              "description": "Successful response.",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "type": "object",
-                    "properties": {
-                      "ticket": {
-                        "type": "string"
-                      },
-                      "expiresIn": {
-                        "type": "integer"
-                      }
-                    }
                   }
                 }
               }
@@ -5597,6 +5602,9 @@
               }
             }
           },
+          "404": {
+            "description": "Resource unavailable."
+          },
           "500": {
             "description": "`generic_error`.",
             "content": {
@@ -5606,9 +5614,6 @@
                 }
               }
             }
-          },
-          "404": {
-            "description": "Resource unavailable."
           }
         }
       }
@@ -5677,8 +5682,8 @@
               }
             }
           },
-          "500": {
-            "description": "`generic_error`.",
+          "409": {
+            "description": "`media_move_in_use` (409) with `detail.cards` when cards still mention an old URL and `confirm` is not set; `media_path_taken` or `media_folder_exists` (409) when the target is already used.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5687,8 +5692,8 @@
               }
             }
           },
-          "409": {
-            "description": "`media_move_in_use` (409) with `detail.cards` when cards still mention an old URL and `confirm` is not set; `media_path_taken` or `media_folder_exists` (409) when the target is already used.",
+          "500": {
+            "description": "`generic_error`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5767,8 +5772,8 @@
               }
             }
           },
-          "500": {
-            "description": "`generic_error`.",
+          "409": {
+            "description": "`media_folder_exists` when a folder with this name already exists.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5777,8 +5782,8 @@
               }
             }
           },
-          "409": {
-            "description": "`media_folder_exists` when a folder with this name already exists.",
+          "500": {
+            "description": "`generic_error`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5862,8 +5867,8 @@
               }
             }
           },
-          "500": {
-            "description": "`generic_error`.",
+          "409": {
+            "description": "`media_folder_not_empty` when files or folders are still inside.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5872,8 +5877,8 @@
               }
             }
           },
-          "409": {
-            "description": "`media_folder_not_empty` when files or folders are still inside.",
+          "500": {
+            "description": "`generic_error`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5995,8 +6000,8 @@
               }
             }
           },
-          "500": {
-            "description": "`generic_error`.",
+          "409": {
+            "description": "`media_move_in_use` (409) with `detail.cards` when cards still mention an old URL and `confirm` is not set; `media_path_taken` or `media_folder_exists` (409) when the target is already used.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6005,8 +6010,8 @@
               }
             }
           },
-          "409": {
-            "description": "`media_move_in_use` (409) with `detail.cards` when cards still mention an old URL and `confirm` is not set; `media_path_taken` or `media_folder_exists` (409) when the target is already used.",
+          "500": {
+            "description": "`generic_error`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6109,8 +6114,8 @@
               }
             }
           },
-          "500": {
-            "description": "`generic_error`.",
+          "409": {
+            "description": "`media_move_in_use` (409) with `detail.cards` when cards still mention an old URL and `confirm` is not set; `media_path_taken` or `media_folder_exists` (409) when the target is already used.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6119,8 +6124,8 @@
               }
             }
           },
-          "409": {
-            "description": "`media_move_in_use` (409) with `detail.cards` when cards still mention an old URL and `confirm` is not set; `media_path_taken` or `media_folder_exists` (409) when the target is already used.",
+          "500": {
+            "description": "`generic_error`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6952,6 +6957,19 @@
             }
           ],
           "responses": {
+            "200": {
+              "description": "Successful response.",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "array",
+                    "items": {
+                      "$ref": "#/components/schemas/ModelGroup"
+                    }
+                  }
+                }
+              }
+            },
             "400": {
               "description": "invalid_request",
               "content": {
@@ -7008,19 +7026,6 @@
                 "application/json": {
                   "schema": {
                     "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "200": {
-              "description": "Successful response.",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "type": "array",
-                    "items": {
-                      "$ref": "#/components/schemas/ModelGroup"
-                    }
                   }
                 }
               }
@@ -8418,6 +8423,55 @@
             }
           ],
           "responses": {
+            "200": {
+              "description": "Successful response.",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "roleId": {
+                        "type": "string",
+                        "format": "uuid"
+                      },
+                      "userName": {
+                        "type": "string"
+                      },
+                      "userSex": {
+                        "type": "string"
+                      },
+                      "userDefine": {
+                        "type": "string"
+                      },
+                      "personaMode": {
+                        "type": "string"
+                      },
+                      "selectModel": {
+                        "type": "string"
+                      },
+                      "sandboxLevel": {
+                        "type": "string"
+                      },
+                      "customInstructions": {
+                        "type": "string"
+                      },
+                      "systemPrompt": {
+                        "type": "string"
+                      },
+                      "thinkingDepth": {
+                        "type": "string"
+                      },
+                      "context": {
+                        "type": "integer",
+                        "enum": [
+                          1
+                        ]
+                      }
+                    }
+                  }
+                }
+              }
+            },
             "400": {
               "description": "invalid_request",
               "content": {
@@ -8474,55 +8528,6 @@
                 "application/json": {
                   "schema": {
                     "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "200": {
-              "description": "Successful response.",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "type": "object",
-                    "properties": {
-                      "roleId": {
-                        "type": "string",
-                        "format": "uuid"
-                      },
-                      "userName": {
-                        "type": "string"
-                      },
-                      "userSex": {
-                        "type": "string"
-                      },
-                      "userDefine": {
-                        "type": "string"
-                      },
-                      "personaMode": {
-                        "type": "string"
-                      },
-                      "selectModel": {
-                        "type": "string"
-                      },
-                      "sandboxLevel": {
-                        "type": "string"
-                      },
-                      "customInstructions": {
-                        "type": "string"
-                      },
-                      "systemPrompt": {
-                        "type": "string"
-                      },
-                      "thinkingDepth": {
-                        "type": "string"
-                      },
-                      "context": {
-                        "type": "integer",
-                        "enum": [
-                          1
-                        ]
-                      }
-                    }
                   }
                 }
               }
@@ -8605,6 +8610,21 @@
           ],
           "parameters": [],
           "responses": {
+            "200": {
+              "description": "Successful response.",
+              "content": {
+                "application/json": {
+                  "schema": {
+                    "type": "object",
+                    "properties": {
+                      "success": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            },
             "400": {
               "description": "invalid_request",
               "content": {
@@ -8661,21 +8681,6 @@
                 "application/json": {
                   "schema": {
                     "$ref": "#/components/schemas/Error"
-                  }
-                }
-              }
-            },
-            "200": {
-              "description": "Successful response.",
-              "content": {
-                "application/json": {
-                  "schema": {
-                    "type": "object",
-                    "properties": {
-                      "success": {
-                        "type": "string"
-                      }
-                    }
                   }
                 }
               }
@@ -9697,8 +9702,8 @@
               }
             }
           },
-          "500": {
-            "description": "Unclassified error; `retryable: true`.",
+          "409": {
+            "description": "card_reward_recovery_required: confirm requiredCredits or wait until publicUntil. card_reward_recovery_insufficient: availableCredits cannot repay the full reward; no deletion or partial recovery occurs.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9707,8 +9712,8 @@
               }
             }
           },
-          "409": {
-            "description": "card_reward_recovery_required: confirm requiredCredits or wait until publicUntil. card_reward_recovery_insufficient: availableCredits cannot repay the full reward; no deletion or partial recovery occurs.",
+          "500": {
+            "description": "Unclassified error; `retryable: true`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9833,8 +9838,8 @@
               }
             }
           },
-          "500": {
-            "description": "`generic_error`.",
+          "413": {
+            "description": "`file_too_large` — request body over 134603008 bytes.",
             "content": {
               "application/json": {
                 "schema": {
@@ -9843,8 +9848,8 @@
               }
             }
           },
-          "413": {
-            "description": "`file_too_large` — request body over 134603008 bytes.",
+          "500": {
+            "description": "`generic_error`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10272,8 +10277,8 @@
               }
             }
           },
-          "500": {
-            "description": "`role_in_review` (card is in human review), `record not found`, or another unclassified error; `retryable: true`.",
+          "409": {
+            "description": "card_reward_public_locked: this awarded agent configuration must remain public until publicUntil; the request leaves access unchanged.",
             "content": {
               "application/json": {
                 "schema": {
@@ -10282,8 +10287,8 @@
               }
             }
           },
-          "409": {
-            "description": "card_reward_public_locked: this awarded agent configuration must remain public until publicUntil; the request leaves access unchanged.",
+          "500": {
+            "description": "`role_in_review` (card is in human review), `record not found`, or another unclassified error; `retryable: true`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11632,8 +11637,8 @@
                 }
               }
             },
-            "503": {
-              "description": "`temporarily_unavailable`",
+            "404": {
+              "description": "`not_found`",
               "content": {
                 "application/json": {
                   "schema": {
@@ -11642,8 +11647,8 @@
                 }
               }
             },
-            "404": {
-              "description": "`not_found`",
+            "503": {
+              "description": "`temporarily_unavailable`",
               "content": {
                 "application/json": {
                   "schema": {
@@ -12402,7 +12407,10 @@
                         "anyOf": [
                           {
                             "type": "string",
-                            "enum": ["on", "off"]
+                            "enum": [
+                              "on",
+                              "off"
+                            ]
                           },
                           {
                             "type": "null"
@@ -16681,46 +16689,6 @@
       "get": {
         "summary": "Read a preset revision",
         "responses": {
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            },
-            "description": "`not_found` — the preset or revision does not exist for this account."
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            },
-            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked."
-          },
-          "503": {
-            "description": "`temporarily_unavailable` — retry later.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            },
-            "description": "`unauthorized` — missing or invalid bearer token."
-          },
           "200": {
             "content": {
               "application/json": {
@@ -16740,6 +16708,46 @@
               }
             },
             "description": "`invalid_request` — malformed body, unknown field or invalid ID."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            },
+            "description": "`unauthorized` — missing or invalid bearer token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            },
+            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            },
+            "description": "`not_found` — the preset or revision does not exist for this account."
+          },
+          "503": {
+            "description": "`temporarily_unavailable` — retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
           }
         },
         "parameters": [
@@ -16781,28 +16789,18 @@
     "/open/v1/presets": {
       "post": {
         "responses": {
-          "409": {
+          "201": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PresetError"
+                  "$ref": "#/components/schemas/PresetWriteReceipt"
                 }
               }
             },
-            "description": "`preset_conflict`, with `reason`: `preset_revision_conflict` — the expected version is stale, so reload and retry; `preset_idempotency_conflict` — this `Idempotency-Key` was already used for a different request."
+            "description": "The new preset and its first revision."
           },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            },
-            "description": "`temporarily_unavailable` — retry later."
-          },
-          "413": {
-            "description": "`preset_invalid` with `reason` `preset_source_too_large` — the SillyTavern preset exceeds 1 MiB.",
+          "400": {
+            "description": "`invalid_request` — malformed body, unknown field or invalid ID.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16821,28 +16819,28 @@
             },
             "description": "`unauthorized` — missing or invalid bearer token."
           },
-          "400": {
-            "description": "`invalid_request` — malformed body, unknown field or invalid ID.",
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PresetError"
                 }
               }
-            }
+            },
+            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked."
           },
-          "201": {
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PresetWriteReceipt"
+                  "$ref": "#/components/schemas/PresetError"
                 }
               }
             },
-            "description": "The new preset and its first revision."
+            "description": "`preset_conflict`, with `reason`: `preset_revision_conflict` — the expected version is stale, so reload and retry; `preset_idempotency_conflict` — this `Idempotency-Key` was already used for a different request."
           },
-          "429": {
-            "description": "`quota_exceeded` — the account already holds 50 presets, archived ones included.",
+          "413": {
+            "description": "`preset_invalid` with `reason` `preset_source_too_large` — the SillyTavern preset exceeds 1 MiB.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16861,7 +16859,17 @@
               }
             }
           },
-          "403": {
+          "429": {
+            "description": "`quota_exceeded` — the account already holds 50 presets, archived ones included.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
+          },
+          "503": {
             "content": {
               "application/json": {
                 "schema": {
@@ -16869,7 +16877,7 @@
                 }
               }
             },
-            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked."
+            "description": "`temporarily_unavailable` — retry later."
           }
         },
         "requestBody": {
@@ -16911,28 +16919,18 @@
       "get": {
         "operationId": "listPresets",
         "responses": {
-          "400": {
-            "description": "`invalid_request` — `limit` is outside 1 to 50, or `cursor` is malformed.",
+          "200": {
+            "description": "A page of presets and the account's quota.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PresetError"
+                  "$ref": "#/components/schemas/PresetList"
                 }
               }
             }
           },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            },
-            "description": "`temporarily_unavailable` — retry later."
-          },
-          "403": {
-            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked.",
+          "400": {
+            "description": "`invalid_request` — `limit` is outside 1 to 50, or `cursor` is malformed.",
             "content": {
               "application/json": {
                 "schema": {
@@ -16951,15 +16949,25 @@
             },
             "description": "`unauthorized` — missing or invalid bearer token."
           },
-          "200": {
-            "description": "A page of presets and the account's quota.",
+          "403": {
+            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PresetList"
+                  "$ref": "#/components/schemas/PresetError"
                 }
               }
             }
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            },
+            "description": "`temporarily_unavailable` — retry later."
           }
         },
         "x-unpublished": "p2",
@@ -17002,8 +17010,38 @@
       "post": {
         "operationId": "previewPresetImport",
         "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetImportPreview"
+                }
+              }
+            },
+            "description": "The preview."
+          },
           "400": {
             "description": "`preset_profile_required` (with `reason` `profile_required` and `preset_profiles`) — choose one of the listed prompt orders and upload again. `invalid_request` — the form is malformed or has no `file`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked.",
             "content": {
               "application/json": {
                 "schema": {
@@ -17032,26 +17070,6 @@
             },
             "description": "`preset_invalid`, with `reason` naming what to fix in the document, the selection or the request. A missing or invalid `Idempotency-Key` returns `preset_invalid_input`."
           },
-          "403": {
-            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
-          },
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetImportPreview"
-                }
-              }
-            },
-            "description": "The preview."
-          },
           "503": {
             "content": {
               "application/json": {
@@ -17061,16 +17079,6 @@
               }
             },
             "description": "`temporarily_unavailable` — retry later."
-          },
-          "401": {
-            "description": "`unauthorized` — missing or invalid bearer token.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
           }
         },
         "security": [
@@ -17102,6 +17110,36 @@
           "Presets"
         ],
         "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetWriteReceipt"
+                }
+              }
+            },
+            "description": "The new revision."
+          },
+          "400": {
+            "description": "`invalid_request` — malformed body, unknown field or invalid ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            },
+            "description": "`unauthorized` — missing or invalid bearer token."
+          },
           "403": {
             "content": {
               "application/json": {
@@ -17111,6 +17149,16 @@
               }
             },
             "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked."
+          },
+          "404": {
+            "description": "`not_found` — the preset or revision does not exist for this account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
           },
           "409": {
             "content": {
@@ -17142,36 +17190,6 @@
             },
             "description": "`preset_invalid`, with `reason` naming what to fix in the document, the selection or the request. A missing or invalid `Idempotency-Key` returns `preset_invalid_input`. A use-only preset that is public is compared on every save: `preset_hidden_overlap` means part of the new content matches a preset shared or imported earlier by someone else, and the old content is kept."
           },
-          "404": {
-            "description": "`not_found` — the preset or revision does not exist for this account.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "`invalid_request` — malformed body, unknown field or invalid ID.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            },
-            "description": "`unauthorized` — missing or invalid bearer token."
-          },
           "503": {
             "content": {
               "application/json": {
@@ -17181,16 +17199,6 @@
               }
             },
             "description": "`temporarily_unavailable` — retry later."
-          },
-          "201": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetWriteReceipt"
-                }
-              }
-            },
-            "description": "The new revision."
           }
         },
         "summary": "Save a new revision",
@@ -17240,18 +17248,18 @@
     "/open/v1/preset-imports/{previewId}/confirm": {
       "post": {
         "responses": {
-          "409": {
+          "201": {
+            "description": "The new preset.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PresetError"
+                  "$ref": "#/components/schemas/PresetWriteReceipt"
                 }
               }
-            },
-            "description": "`preset_conflict`, with `reason`: `preset_revision_conflict` — the expected version is stale, so reload and retry; `preset_idempotency_conflict` — this `Idempotency-Key` was already used for a different request."
+            }
           },
-          "403": {
-            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked.",
+          "400": {
+            "description": "`invalid_request` — malformed body, unknown field or invalid ID.",
             "content": {
               "application/json": {
                 "schema": {
@@ -17260,12 +17268,22 @@
               }
             }
           },
-          "201": {
-            "description": "The new preset.",
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PresetWriteReceipt"
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
                 }
               }
             }
@@ -17280,7 +17298,7 @@
             },
             "description": "`not_found` — the preview does not exist for this account."
           },
-          "503": {
+          "409": {
             "content": {
               "application/json": {
                 "schema": {
@@ -17288,10 +17306,10 @@
                 }
               }
             },
-            "description": "`temporarily_unavailable` — retry later."
+            "description": "`preset_conflict`, with `reason`: `preset_revision_conflict` — the expected version is stale, so reload and retry; `preset_idempotency_conflict` — this `Idempotency-Key` was already used for a different request."
           },
-          "401": {
-            "description": "`unauthorized` — missing or invalid bearer token.",
+          "410": {
+            "description": "`preset_preview_expired` — the preview is older than 15 minutes; upload the file again.",
             "content": {
               "application/json": {
                 "schema": {
@@ -17310,26 +17328,6 @@
               }
             }
           },
-          "410": {
-            "description": "`preset_preview_expired` — the preview is older than 15 minutes; upload the file again.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "`invalid_request` — malformed body, unknown field or invalid ID.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
-          },
           "429": {
             "content": {
               "application/json": {
@@ -17339,6 +17337,16 @@
               }
             },
             "description": "`quota_exceeded` — the account already holds 50 presets, archived ones included."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            },
+            "description": "`temporarily_unavailable` — retry later."
           }
         },
         "operationId": "confirmPresetImport",
@@ -17391,36 +17399,6 @@
     "/open/v1/presets/{presetId}/delete": {
       "post": {
         "responses": {
-          "409": {
-            "description": "`preset_conflict`, with `reason`: `preset_revision_conflict` — the expected version is stale, so reload and retry; `preset_idempotency_conflict` — this `Idempotency-Key` was already used for a different request.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            },
-            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked."
-          },
-          "422": {
-            "description": "`preset_invalid`, with `reason` naming what to fix in the document, the selection or the request. A missing or invalid `Idempotency-Key` returns `preset_invalid_input`.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
-          },
           "200": {
             "content": {
               "application/json": {
@@ -17430,16 +17408,6 @@
               }
             },
             "description": "`disposition` is `deleted` or `archived`."
-          },
-          "404": {
-            "description": "`not_found` — the preset or revision does not exist for this account.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
           },
           "400": {
             "content": {
@@ -17460,6 +17428,46 @@
               }
             },
             "description": "`unauthorized` — missing or invalid bearer token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            },
+            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked."
+          },
+          "404": {
+            "description": "`not_found` — the preset or revision does not exist for this account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`preset_conflict`, with `reason`: `preset_revision_conflict` — the expected version is stale, so reload and retry; `preset_idempotency_conflict` — this `Idempotency-Key` was already used for a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`preset_invalid`, with `reason` naming what to fix in the document, the selection or the request. A missing or invalid `Idempotency-Key` returns `preset_invalid_input`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
           },
           "503": {
             "description": "`temporarily_unavailable` — retry later.",
@@ -17522,26 +17530,6 @@
     "/open/v1/conversation/preset/apply": {
       "post": {
         "responses": {
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            },
-            "description": "`preset_conflict`, with `reason`: `preset_revision_conflict` — the expected binding version is stale; `operation_active` — a reply is in progress in this conversation, so retry after it finishes. `preset_revision_unavailable` — the chosen revision can no longer be loaded."
-          },
-          "503": {
-            "description": "`temporarily_unavailable` — retry later.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
-          },
           "200": {
             "content": {
               "application/json": {
@@ -17561,6 +17549,16 @@
               }
             },
             "description": "`invalid_request` — malformed body, unknown field or invalid ID."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            },
+            "description": "`unauthorized` — missing or invalid bearer token."
           },
           "403": {
             "content": {
@@ -17582,6 +17580,16 @@
               }
             }
           },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            },
+            "description": "`preset_conflict`, with `reason`: `preset_revision_conflict` — the expected binding version is stale; `operation_active` — a reply is in progress in this conversation, so retry after it finishes. `preset_revision_unavailable` — the chosen revision can no longer be loaded."
+          },
           "422": {
             "content": {
               "application/json": {
@@ -17592,15 +17600,15 @@
             },
             "description": "`preset_invalid` — `mode`, `revisionId` or `Idempotency-Key` is invalid. With `reason` `preset_model_setting_unsupported`, the revision uses a model setting that `model` does not support."
           },
-          "401": {
+          "503": {
+            "description": "`temporarily_unavailable` — retry later.",
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PresetError"
                 }
               }
-            },
-            "description": "`unauthorized` — missing or invalid bearer token."
+            }
           }
         },
         "parameters": [
@@ -17648,6 +17656,26 @@
           "Presets"
         ],
         "responses": {
+          "200": {
+            "description": "The preset and its revisions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request` — malformed body, unknown field or invalid ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
+          },
           "401": {
             "description": "`unauthorized` — missing or invalid bearer token.",
             "content": {
@@ -17678,16 +17706,6 @@
               }
             }
           },
-          "400": {
-            "description": "`invalid_request` — malformed body, unknown field or invalid ID.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
-          },
           "503": {
             "content": {
               "application/json": {
@@ -17697,16 +17715,6 @@
               }
             },
             "description": "`temporarily_unavailable` — retry later."
-          },
-          "200": {
-            "description": "The preset and its revisions.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetDetail"
-                }
-              }
-            }
           }
         },
         "operationId": "readPreset",
@@ -17733,6 +17741,16 @@
     "/open/v1/player/preset-default": {
       "get": {
         "responses": {
+          "200": {
+            "description": "The current choice.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetBinding"
+                }
+              }
+            }
+          },
           "400": {
             "content": {
               "application/json": {
@@ -17763,15 +17781,15 @@
               }
             }
           },
-          "200": {
-            "description": "The current choice.",
+          "404": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PresetBinding"
+                  "$ref": "#/components/schemas/PresetError"
                 }
               }
-            }
+            },
+            "description": "`not_found` — the agent configuration, conversation or revision does not exist for this account."
           },
           "503": {
             "content": {
@@ -17782,16 +17800,6 @@
               }
             },
             "description": "`temporarily_unavailable` — retry later."
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            },
-            "description": "`not_found` — the agent configuration, conversation or revision does not exist for this account."
           }
         },
         "security": [
@@ -17823,16 +17831,6 @@
     "/open/v1/player/preset-default/save": {
       "post": {
         "responses": {
-          "404": {
-            "description": "`not_found` — the agent configuration, conversation or revision does not exist for this account.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
-          },
           "200": {
             "description": "The saved choice; `effectiveFrom` is `new_conversation`.",
             "content": {
@@ -17842,6 +17840,16 @@
                 }
               }
             }
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            },
+            "description": "`invalid_request` — malformed body, unknown field or invalid ID."
           },
           "401": {
             "content": {
@@ -17853,26 +17861,6 @@
             },
             "description": "`unauthorized` — missing or invalid bearer token."
           },
-          "503": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            },
-            "description": "`temporarily_unavailable` — retry later."
-          },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            },
-            "description": "`preset_invalid` — `mode`, `revisionId` or `Idempotency-Key` is invalid. With `reason` `preset_model_setting_unsupported`, the revision uses a model setting that `model` does not support."
-          },
           "403": {
             "content": {
               "application/json": {
@@ -17882,6 +17870,16 @@
               }
             },
             "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked."
+          },
+          "404": {
+            "description": "`not_found` — the agent configuration, conversation or revision does not exist for this account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
           },
           "409": {
             "content": {
@@ -17893,7 +17891,7 @@
             },
             "description": "`preset_conflict`, with `reason`: `preset_revision_conflict` — the expected binding version is stale; `operation_active` — a reply is in progress in this conversation, so retry after it finishes. `preset_revision_unavailable` — the chosen revision can no longer be loaded. `preset_binding_changed` — the content was replaced; reload. `preset_scope_changed` — the request did not say `scope: card`; reload to the current client."
           },
-          "400": {
+          "422": {
             "content": {
               "application/json": {
                 "schema": {
@@ -17901,7 +17899,17 @@
                 }
               }
             },
-            "description": "`invalid_request` — malformed body, unknown field or invalid ID."
+            "description": "`preset_invalid` — `mode`, `revisionId` or `Idempotency-Key` is invalid. With `reason` `preset_model_setting_unsupported`, the revision uses a model setting that `model` does not support."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            },
+            "description": "`temporarily_unavailable` — retry later."
           }
         },
         "requestBody": {
@@ -17954,7 +17962,17 @@
           }
         },
         "responses": {
-          "429": {
+          "201": {
+            "description": "The new preset.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetWriteReceipt"
+                }
+              }
+            }
+          },
+          "400": {
             "content": {
               "application/json": {
                 "schema": {
@@ -17962,7 +17980,37 @@
                 }
               }
             },
-            "description": "`quota_exceeded` — the account already holds 50 presets, archived ones included."
+            "description": "`invalid_request` — malformed body, unknown field or invalid ID."
+          },
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            },
+            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            },
+            "description": "`not_found` — the preset or revision does not exist for this account."
           },
           "409": {
             "description": "`preset_conflict`, with `reason`: `preset_revision_conflict` — the expected version is stale, so reload and retry; `preset_idempotency_conflict` — this `Idempotency-Key` was already used for a different request.",
@@ -17984,15 +18032,15 @@
               }
             }
           },
-          "401": {
-            "description": "`unauthorized` — missing or invalid bearer token.",
+          "429": {
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PresetError"
                 }
               }
-            }
+            },
+            "description": "`quota_exceeded` — the account already holds 50 presets, archived ones included."
           },
           "503": {
             "description": "`temporarily_unavailable` — retry later.",
@@ -18003,46 +18051,6 @@
                 }
               }
             }
-          },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            },
-            "description": "`not_found` — the preset or revision does not exist for this account."
-          },
-          "201": {
-            "description": "The new preset.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetWriteReceipt"
-                }
-              }
-            }
-          },
-          "400": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            },
-            "description": "`invalid_request` — malformed body, unknown field or invalid ID."
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            },
-            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked."
           }
         },
         "operationId": "copyPreset",
@@ -18085,16 +18093,6 @@
     "/open/v1/preset-imports/{previewId}/selection": {
       "post": {
         "responses": {
-          "403": {
-            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
-          },
           "201": {
             "content": {
               "application/json": {
@@ -18125,8 +18123,8 @@
             },
             "description": "`unauthorized` — missing or invalid bearer token."
           },
-          "409": {
-            "description": "`preset_conflict`, with `reason`: `preset_revision_conflict` — the expected version is stale, so reload and retry; `preset_idempotency_conflict` — this `Idempotency-Key` was already used for a different request.",
+          "403": {
+            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18145,6 +18143,26 @@
             },
             "description": "`not_found` — the preview does not exist for this account."
           },
+          "409": {
+            "description": "`preset_conflict`, with `reason`: `preset_revision_conflict` — the expected version is stale, so reload and retry; `preset_idempotency_conflict` — this `Idempotency-Key` was already used for a different request.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
+          },
+          "410": {
+            "description": "`preset_preview_expired` — the preview is older than 15 minutes; upload the file again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
+          },
           "422": {
             "content": {
               "application/json": {
@@ -18157,16 +18175,6 @@
           },
           "503": {
             "description": "`temporarily_unavailable` — retry later.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
-          },
-          "410": {
-            "description": "`preset_preview_expired` — the preview is older than 15 minutes; upload the file again.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18215,22 +18223,12 @@
     "/open/v1/conversation/preset": {
       "get": {
         "responses": {
-          "503": {
-            "description": "`temporarily_unavailable` — retry later.",
+          "200": {
+            "description": "The conversation's current choice.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "`not_found` — the agent configuration, conversation or revision does not exist for this account.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
+                  "$ref": "#/components/schemas/PresetBinding"
                 }
               }
             }
@@ -18265,12 +18263,22 @@
               }
             }
           },
-          "200": {
-            "description": "The conversation's current choice.",
+          "404": {
+            "description": "`not_found` — the agent configuration, conversation or revision does not exist for this account.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PresetBinding"
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`temporarily_unavailable` — retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
                 }
               }
             }
@@ -18305,15 +18313,15 @@
     "/open/v1/presets/{presetId}/revisions/{revisionId}/export": {
       "get": {
         "responses": {
-          "403": {
+          "200": {
+            "description": "The SillyTavern preset file.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PresetError"
+                  "type": "object"
                 }
               }
-            },
-            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked."
+            }
           },
           "400": {
             "description": "`invalid_request` — malformed body, unknown field or invalid ID.",
@@ -18325,16 +18333,6 @@
               }
             }
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            },
-            "description": "`not_found` — the preset or revision does not exist for this account."
-          },
           "401": {
             "content": {
               "application/json": {
@@ -18345,6 +18343,26 @@
             },
             "description": "`unauthorized` — missing or invalid bearer token."
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            },
+            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            },
+            "description": "`not_found` — the preset or revision does not exist for this account."
+          },
           "503": {
             "content": {
               "application/json": {
@@ -18354,16 +18372,6 @@
               }
             },
             "description": "`temporarily_unavailable` — retry later."
-          },
-          "200": {
-            "description": "The SillyTavern preset file.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
           }
         },
         "operationId": "exportPresetRevision",
@@ -18406,28 +18414,18 @@
     "/open/v1/conversation/preset/preview": {
       "post": {
         "responses": {
-          "403": {
+          "200": {
+            "description": "What applying would set.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PresetError"
+                  "$ref": "#/components/schemas/PresetBinding"
                 }
               }
-            },
-            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked."
+            }
           },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            },
-            "description": "`preset_invalid` — `mode`, `revisionId` or `Idempotency-Key` is invalid. With `reason` `preset_model_setting_unsupported`, the revision uses a model setting that `model` does not support."
-          },
-          "404": {
-            "description": "`not_found` — the agent configuration, conversation or revision does not exist for this account.",
+          "400": {
+            "description": "`invalid_request` — malformed body, unknown field or invalid ID.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18446,7 +18444,7 @@
             },
             "description": "`unauthorized` — missing or invalid bearer token."
           },
-          "503": {
+          "403": {
             "content": {
               "application/json": {
                 "schema": {
@@ -18454,10 +18452,10 @@
                 }
               }
             },
-            "description": "`temporarily_unavailable` — retry later."
+            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked."
           },
-          "400": {
-            "description": "`invalid_request` — malformed body, unknown field or invalid ID.",
+          "404": {
+            "description": "`not_found` — the agent configuration, conversation or revision does not exist for this account.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18476,15 +18474,25 @@
               }
             }
           },
-          "200": {
-            "description": "What applying would set.",
+          "422": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PresetBinding"
+                  "$ref": "#/components/schemas/PresetError"
                 }
               }
-            }
+            },
+            "description": "`preset_invalid` — `mode`, `revisionId` or `Idempotency-Key` is invalid. With `reason` `preset_model_setting_unsupported`, the revision uses a model setting that `model` does not support."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            },
+            "description": "`temporarily_unavailable` — retry later."
           }
         },
         "requestBody": {
@@ -18514,6 +18522,26 @@
     "/open/v1/presets/analyze": {
       "post": {
         "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetAnalyzeResponse"
+                }
+              }
+            },
+            "description": "The compatibility report."
+          },
+          "400": {
+            "description": "`invalid_request` — malformed body, unknown field or invalid ID.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
+          },
           "401": {
             "content": {
               "application/json": {
@@ -18524,18 +18552,8 @@
             },
             "description": "`unauthorized` — missing or invalid bearer token."
           },
-          "422": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            },
-            "description": "`preset_invalid`, with `reason` naming what to fix in the document, the selection or the request. A missing or invalid `Idempotency-Key` returns `preset_invalid_input`."
-          },
-          "400": {
-            "description": "`invalid_request` — malformed body, unknown field or invalid ID.",
+          "403": {
+            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18554,25 +18572,15 @@
               }
             }
           },
-          "200": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetAnalyzeResponse"
-                }
-              }
-            },
-            "description": "The compatibility report."
-          },
-          "403": {
-            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked.",
+          "422": {
             "content": {
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PresetError"
                 }
               }
-            }
+            },
+            "description": "`preset_invalid`, with `reason` naming what to fix in the document, the selection or the request. A missing or invalid `Idempotency-Key` returns `preset_invalid_input`."
           },
           "503": {
             "content": {
@@ -18647,6 +18655,16 @@
           }
         ],
         "responses": {
+          "200": {
+            "description": "The published preset.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetWriteReceipt"
+                }
+              }
+            }
+          },
           "400": {
             "description": "`invalid_request` — malformed body, unknown field, invalid ID or query value.",
             "content": {
@@ -18677,26 +18695,6 @@
               }
             }
           },
-          "503": {
-            "description": "`temporarily_unavailable` — retry later.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "The published preset.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetWriteReceipt"
-                }
-              }
-            }
-          },
           "404": {
             "description": "`not_found` — no such preset, or the caller cannot see it.",
             "content": {
@@ -18719,6 +18717,16 @@
           },
           "422": {
             "description": "`preset_invalid` with `reason` `preset_invalid_input` — a field is out of range, or the request is not allowed for this preset; `preset_hidden_overlap` — part of the content matches a preset shared or imported earlier by someone else, so it can only be open; `preset_hidden_disabled` — use only is not available yet.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`temporarily_unavailable` — retry later.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18778,6 +18786,16 @@
           }
         ],
         "responses": {
+          "200": {
+            "description": "The private preset.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetWriteReceipt"
+                }
+              }
+            }
+          },
           "400": {
             "description": "`invalid_request` — malformed body, unknown field, invalid ID or query value.",
             "content": {
@@ -18808,26 +18826,6 @@
               }
             }
           },
-          "503": {
-            "description": "`temporarily_unavailable` — retry later.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "The private preset.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetWriteReceipt"
-                }
-              }
-            }
-          },
           "404": {
             "description": "`not_found` — no such preset, or the caller cannot see it.",
             "content": {
@@ -18840,6 +18838,16 @@
           },
           "409": {
             "description": "`preset_conflict`, with `reason`: `preset_revision_conflict` — the expected version is stale, so reload and retry; `preset_idempotency_conflict` — this `Idempotency-Key` was already used for a different request; `preset_removed` — the platform took the preset down, so it cannot be published again; `preset_declaration_changed` — the rights statement changed, so reload and show the current one.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`temporarily_unavailable` — retry later.",
             "content": {
               "application/json": {
                 "schema": {
@@ -18936,6 +18944,16 @@
           }
         ],
         "responses": {
+          "200": {
+            "description": "One page of shared presets.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetLibraryList"
+                }
+              }
+            }
+          },
           "400": {
             "description": "`invalid_request` — malformed body, unknown field, invalid ID or query value.",
             "content": {
@@ -18972,16 +18990,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "One page of shared presets.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetLibraryList"
                 }
               }
             }
@@ -19016,6 +19024,16 @@
           }
         ],
         "responses": {
+          "200": {
+            "description": "The shared preset.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetLibraryDetail"
+                }
+              }
+            }
+          },
           "400": {
             "description": "`invalid_request` — malformed body, unknown field, invalid ID or query value.",
             "content": {
@@ -19046,8 +19064,8 @@
               }
             }
           },
-          "503": {
-            "description": "`temporarily_unavailable` — retry later.",
+          "404": {
+            "description": "`not_found` — no such preset, or the caller cannot see it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19056,18 +19074,8 @@
               }
             }
           },
-          "200": {
-            "description": "The shared preset.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetLibraryDetail"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "`not_found` — no such preset, or the caller cannot see it.",
+          "503": {
+            "description": "`temporarily_unavailable` — retry later.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19106,6 +19114,16 @@
           }
         ],
         "responses": {
+          "200": {
+            "description": "Whether the preset is now a favorite.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetFavoriteResponse"
+                }
+              }
+            }
+          },
           "400": {
             "description": "`invalid_request` — malformed body, unknown field, invalid ID or query value.",
             "content": {
@@ -19136,26 +19154,6 @@
               }
             }
           },
-          "503": {
-            "description": "`temporarily_unavailable` — retry later.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "Whether the preset is now a favorite.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetFavoriteResponse"
-                }
-              }
-            }
-          },
           "404": {
             "description": "`not_found` — no such preset, or the caller cannot see it.",
             "content": {
@@ -19168,6 +19166,16 @@
           },
           "422": {
             "description": "`preset_invalid` with `reason` `preset_invalid_input` — a field is out of range, or the request is not allowed for this preset.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`temporarily_unavailable` — retry later.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19216,6 +19224,16 @@
           }
         ],
         "responses": {
+          "200": {
+            "description": "The report is on file.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetReportResponse"
+                }
+              }
+            }
+          },
           "400": {
             "description": "`invalid_request` — malformed body, unknown field, invalid ID or query value.",
             "content": {
@@ -19246,26 +19264,6 @@
               }
             }
           },
-          "503": {
-            "description": "`temporarily_unavailable` — retry later.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "The report is on file.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetReportResponse"
-                }
-              }
-            }
-          },
           "404": {
             "description": "`not_found` — no such preset, or the caller cannot see it.",
             "content": {
@@ -19278,6 +19276,16 @@
           },
           "422": {
             "description": "`preset_invalid` with `reason` `preset_invalid_input` — a field is out of range, or the request is not allowed for this preset.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`temporarily_unavailable` — retry later.",
             "content": {
               "application/json": {
                 "schema": {
@@ -19340,6 +19348,16 @@
           }
         ],
         "responses": {
+          "200": {
+            "description": "One page of the shelf.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetLibraryList"
+                }
+              }
+            }
+          },
           "400": {
             "description": "`invalid_request` — malformed body, unknown field, invalid ID or query value.",
             "content": {
@@ -19379,16 +19397,6 @@
                 }
               }
             }
-          },
-          "200": {
-            "description": "One page of the shelf.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetLibraryList"
-                }
-              }
-            }
           }
         }
       }
@@ -19397,46 +19405,6 @@
       "get": {
         "summary": "Read a preset's current content",
         "responses": {
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            },
-            "description": "`not_found` — the preset or revision does not exist for this account."
-          },
-          "403": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            },
-            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked."
-          },
-          "503": {
-            "description": "`temporarily_unavailable` — retry later.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
-          },
-          "401": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            },
-            "description": "`unauthorized` — missing or invalid bearer token."
-          },
           "200": {
             "content": {
               "application/json": {
@@ -19456,6 +19424,46 @@
               }
             },
             "description": "`invalid_request` — malformed body, unknown field or invalid ID."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            },
+            "description": "`unauthorized` — missing or invalid bearer token."
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            },
+            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            },
+            "description": "`not_found` — the preset or revision does not exist for this account."
+          },
+          "503": {
+            "description": "`temporarily_unavailable` — retry later.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            }
           }
         },
         "parameters": [
@@ -19486,15 +19494,15 @@
     "/open/v1/presets/{presetId}/export": {
       "get": {
         "responses": {
-          "403": {
+          "200": {
+            "description": "The SillyTavern preset file.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PresetError"
+                  "type": "object"
                 }
               }
-            },
-            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked."
+            }
           },
           "400": {
             "description": "`invalid_request` — malformed body, unknown field or invalid ID.",
@@ -19506,16 +19514,6 @@
               }
             }
           },
-          "404": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            },
-            "description": "`not_found` — the preset or revision does not exist for this account."
-          },
           "401": {
             "content": {
               "application/json": {
@@ -19526,6 +19524,26 @@
             },
             "description": "`unauthorized` — missing or invalid bearer token."
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            },
+            "description": "`insufficient_scope` — the token lacks a required scope or does not belong to a first-party client; `required_scope` names the scope that was checked."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetError"
+                }
+              }
+            },
+            "description": "`not_found` — the preset or revision does not exist for this account."
+          },
           "503": {
             "content": {
               "application/json": {
@@ -19535,16 +19553,6 @@
               }
             },
             "description": "`temporarily_unavailable` — retry later."
-          },
-          "200": {
-            "description": "The SillyTavern preset file.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "object"
-                }
-              }
-            }
           }
         },
         "operationId": "exportPreset",
@@ -19600,6 +19608,16 @@
           }
         ],
         "responses": {
+          "200": {
+            "description": "One page of shared presets.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresetLibraryList"
+                }
+              }
+            }
+          },
           "400": {
             "description": "`invalid_request` — malformed body, unknown field, invalid ID or query value.",
             "content": {
@@ -19636,16 +19654,6 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PresetError"
-                }
-              }
-            }
-          },
-          "200": {
-            "description": "One page of shared presets.",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PresetLibraryList"
                 }
               }
             }
@@ -21336,14 +21344,14 @@
           "409": {
             "description": "The operation identity conflicts with its earlier request."
           },
+          "410": {
+            "description": "The unsaved generation result expired."
+          },
           "429": {
             "description": "Card-image admission is rate limited; Retry-After gives the delay in seconds."
           },
           "503": {
             "description": "Storage or the provider is temporarily unavailable; retain the request identity and retry."
-          },
-          "410": {
-            "description": "The unsaved generation result expired."
           },
           "507": {
             "description": "A separately requested personal-library copy exceeds library quota. It does not undo a successful card-image save."
@@ -21457,8 +21465,8 @@
               }
             }
           },
-          "401": {
-            "description": "`unauthorized`.",
+          "400": {
+            "description": "`workshop_opening_unavailable`: the opening is not in the player's enabled list, was removed, or is not accessible.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21467,8 +21475,8 @@
               }
             }
           },
-          "400": {
-            "description": "`workshop_opening_unavailable`: the opening is not in the player's enabled list, was removed, or is not accessible.",
+          "401": {
+            "description": "`unauthorized`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -22315,7 +22323,6 @@
                   },
                   "lorePacks": {
                     "type": "array",
-                    "maxItems": 10000,
                     "maxItems": 100,
                     "items": {
                       "$ref": "#/components/schemas/WorkshopLorePackDraft"
@@ -22961,7 +22968,6 @@
                     "type": "array",
                     "minItems": 1,
                     "maxItems": 10000,
-                    "minItems": 1,
                     "items": {
                       "type": "object",
                       "properties": {
@@ -23116,13 +23122,21 @@
             "name": "packSummary",
             "in": "query",
             "description": "Use 1 to return only counts and a catalog revision for DLCs with over 20 packages.",
-            "schema": {"type": "string", "enum": ["1"]}
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
           },
           {
             "name": "packWorkshopId",
             "in": "query",
             "description": "With packSummary=1, expand the selected DLC's public packages in the same versioned response.",
-            "schema": {"type": "string", "format": "uuid"}
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
           },
           {
             "in": "query",
@@ -23179,7 +23193,12 @@
             "name": "packSummary",
             "in": "query",
             "description": "Use 1 to return only counts and a catalog revision for DLCs with over 20 packages.",
-            "schema": {"type": "string", "enum": ["1"]}
+            "schema": {
+              "type": "string",
+              "enum": [
+                "1"
+              ]
+            }
           }
         ],
         "requestBody": {
@@ -23224,7 +23243,6 @@
                     "type": "array",
                     "minItems": 1,
                     "maxItems": 10000,
-                    "minItems": 1,
                     "items": {
                       "type": "object",
                       "properties": {
@@ -23270,11 +23288,11 @@
           "200": {
             "description": "Settings after the write. An author’s matching trial response includes canToggleTrialDlc when whole-DLC switching is available."
           },
-          "409": {
-            "description": "The settings changed elsewhere."
-          },
           "404": {
             "description": "Conversation unavailable."
+          },
+          "409": {
+            "description": "The settings changed elsewhere."
           }
         }
       }
@@ -23386,11 +23404,11 @@
           "200": {
             "description": "Settings after the write."
           },
-          "409": {
-            "description": "The settings changed elsewhere."
-          },
           "404": {
             "description": "Conversation unavailable."
+          },
+          "409": {
+            "description": "The settings changed elsewhere."
           }
         }
       }
@@ -24240,6 +24258,844 @@
         "x-arkolink": {
           "summary": "Upload an opening page as raw HTML",
           "description": "Replaces only the opening page of an owned agent configuration with the raw HTML body, up to 100 MB. Requires role.write and authorship; uses the author-asset version for optimistic locking."
+        }
+      }
+    },
+    "/open/v1/conversation/imports": {
+      "post": {
+        "operationId": "createConversationImport",
+        "tags": [
+          "Conversation archives"
+        ],
+        "summary": "Create a resumable conversation history import job",
+        "description": "Starts a background import job for a saved chat transcript bound to one playable or author-owned role card. The raw file is uploaded in chunks to private storage and deleted automatically once imported.",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "roleId",
+                  "byteSize"
+                ],
+                "properties": {
+                  "roleId": {
+                    "type": "string",
+                    "format": "uuid",
+                    "description": "Target role card id."
+                  },
+                  "filename": {
+                    "type": "string",
+                    "description": "Original export filename shown in import status."
+                  },
+                  "byteSize": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 1,
+                    "description": "Declared total file size in bytes (up to 52428800)."
+                  },
+                  "expectedParts": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Optional expected number of upload chunks."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created import job ready to receive chunks.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationImportJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request` — missing or malformed import parameter or payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found` — unknown import job or job outside the caller's account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`file_too_large` — declared file size exceeds the 52428800-byte limit.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`import_unavailable` — conversation import is unavailable or temporarily unreachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "listConversationImports",
+        "tags": [
+          "Conversation archives"
+        ],
+        "summary": "List the caller's recent conversation import jobs",
+        "description": "Returns recent conversation import jobs owned by the caller, newest first, optionally filtered by `roleId`.",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "roleId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Optional role card id filter."
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            },
+            "description": "Maximum number of jobs to return (1 to 50, default 20)."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Caller's recent import jobs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationImportList"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request` — missing or malformed import parameter or payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`import_unavailable` — conversation import is unavailable or temporarily unreachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/v1/conversation/imports/{importId}": {
+      "get": {
+        "operationId": "getConversationImport",
+        "tags": [
+          "Conversation archives"
+        ],
+        "summary": "Read one conversation import job and live preview quote",
+        "description": "Returns the current state, upload progress, parsed preview metadata, live credit balance check, and memory rebuild progress for one import job.",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "importId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Conversation import job id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Current import job state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationImportJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request` — missing or malformed import parameter or payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found` — unknown import job or job outside the caller's account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`import_unavailable` — conversation import is unavailable or temporarily unreachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/v1/conversation/imports/{importId}/parts/{partIndex}": {
+      "put": {
+        "operationId": "uploadConversationImportPart",
+        "tags": [
+          "Conversation archives"
+        ],
+        "summary": "Upload one chunk of a conversation export file",
+        "description": "Stores one binary chunk for an active import job in `uploading` state. Optional `X-Part-SHA256` header verifies chunk integrity.",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "importId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Conversation import job id."
+          },
+          {
+            "name": "partIndex",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "description": "Zero-based chunk index."
+          },
+          {
+            "name": "X-Part-SHA256",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Optional lowercase hex SHA-256 digest of this chunk."
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/octet-stream": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated import job after storing the chunk.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationImportJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request` — missing or malformed import parameter or payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found` — unknown import job or job outside the caller's account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`import_state_conflict` — job is no longer in `uploading` state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "`file_too_large` — chunk or total upload exceeds allowed limits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`import_unavailable` — conversation import is unavailable or temporarily unreachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/v1/conversation/imports/{importId}/complete": {
+      "post": {
+        "operationId": "completeConversationImportUpload",
+        "tags": [
+          "Conversation archives"
+        ],
+        "summary": "Finalize chunk upload and queue background parsing",
+        "description": "Verifies all expected chunks are present and queues the import job for background parsing and memory cost estimation.",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "importId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Conversation import job id."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "sha256": {
+                    "type": "string",
+                    "description": "Optional lowercase hex SHA-256 digest of the complete file."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Import job queued for parsing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationImportJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`import_upload_incomplete` or `invalid_request` — missing chunks or mismatched digest.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found` — unknown import job or job outside the caller's account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`import_state_conflict` — job cannot transition from its current status.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`import_unavailable` — conversation import is unavailable or temporarily unreachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/v1/conversation/imports/{importId}/commit": {
+      "post": {
+        "operationId": "commitConversationImport",
+        "tags": [
+          "Conversation archives"
+        ],
+        "summary": "Commit a parsed import into a saved conversation and optional memory rebuild",
+        "description": "Creates a new conversation save from the parsed history and, when `rebuildMemory` is true, starts background memory rebuild billed at standard rates up to `memoryMaxCredits`. Sending new messages in the imported save is locked until memory rebuild finishes.",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "importId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Conversation import job id."
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "title": {
+                    "type": "string",
+                    "description": "Optional title for the new conversation save."
+                  },
+                  "branchPolicy": {
+                    "type": "string",
+                    "enum": [
+                      "last_complete",
+                      "all"
+                    ],
+                    "description": "How repeated assistant replies in one turn are handled during memory rebuild."
+                  },
+                  "rebuildMemory": {
+                    "type": "boolean",
+                    "description": "Whether to run background memory rebuild after writing history."
+                  },
+                  "memoryModel": {
+                    "type": "string",
+                    "description": "Optional model code for memory rebuild."
+                  },
+                  "hideMetaNotes": {
+                    "type": "boolean",
+                    "description": "Whether to omit non-dialogue meta notes from memory rebuild."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Import job queued for commit and memory rebuild.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationImportJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request` — missing or malformed import parameter or payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "`insufficient_balance` — available credits are below the estimated memory rebuild cost.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found` — unknown import job or job outside the caller's account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`import_state_conflict`, `import_already_committed`, or `conversation_limit_reached`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "`import_unsupported_format` — export format cannot be imported.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`import_unavailable` — conversation import is unavailable or temporarily unreachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/v1/conversation/imports/{importId}/cancel": {
+      "post": {
+        "operationId": "cancelConversationImport",
+        "tags": [
+          "Conversation archives"
+        ],
+        "summary": "Cancel an uncommitted conversation import job",
+        "description": "Cancels an import job before history commit and schedules deletion of uploaded chunks.",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "importId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Conversation import job id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cancelled import job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationImportJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request` — missing or malformed import parameter or payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found` — unknown import job or job outside the caller's account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`import_state_conflict` — job has already been committed or finalized.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`import_unavailable` — conversation import is unavailable or temporarily unreachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/open/v1/conversation/imports/{importId}/retry": {
+      "post": {
+        "operationId": "retryConversationImport",
+        "tags": [
+          "Conversation archives"
+        ],
+        "summary": "Retry a failed conversation import or memory rebuild from its last checkpoint",
+        "description": "Resumes a retryable failed import or `memory_failed` rebuild from the last published checkpoint without recharging completed segments. Returns 409 when `errorCode` is `credit_cap_exceeded`.",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "importId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "description": "Conversation import job id."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Import job requeued for retry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConversationImportJob"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request` — missing or malformed import parameter or payload.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized` — missing or invalid bearer token.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "402": {
+            "description": "`insufficient_balance` — available credits are insufficient to resume memory rebuild.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`not_found` — unknown import job or job outside the caller's account.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`import_state_conflict` — job is not retryable or reached `credit_cap_exceeded`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`import_unavailable` — conversation import is unavailable or temporarily unreachable.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
         }
       }
     }
@@ -34048,7 +34904,10 @@
               },
               "override": {
                 "type": "string",
-                "enum": ["on", "off"]
+                "enum": [
+                  "on",
+                  "off"
+                ]
               },
               "status": {
                 "enum": [
@@ -38445,7 +39304,9 @@
           },
           "reasonCode": {
             "type": "string",
-            "enum": ["output_limit"],
+            "enum": [
+              "output_limit"
+            ],
             "description": "The tool turn reached the output limit. Applies to content-bearing reads of terminal tool replies with no usable tool call. Any partial body is in content."
           }
         }
@@ -41123,6 +41984,331 @@
           "name"
         ],
         "x-unpublished": true
+      },
+      "ConversationImportEntity": {
+        "type": "object",
+        "required": [
+          "id",
+          "role",
+          "name"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "Stable speaker identifier within the parsed transcript."
+          },
+          "role": {
+            "type": "string",
+            "description": "Mapped role (`user`, `assistant`, or cast member)."
+          },
+          "name": {
+            "type": "string",
+            "description": "Display speaker name parsed from the transcript."
+          }
+        }
+      },
+      "ConversationImportPreview": {
+        "type": "object",
+        "required": [
+          "vendor",
+          "format",
+          "messageCount",
+          "userCount",
+          "assistantCount",
+          "stateSnapshotCount",
+          "totalDiagnostics",
+          "estimatedChapters",
+          "estimatedTokens",
+          "estimatedCredits",
+          "maxCredits",
+          "estimatedSeconds"
+        ],
+        "properties": {
+          "vendor": {
+            "type": "string",
+            "description": "Detected export vendor identifier."
+          },
+          "format": {
+            "type": "string",
+            "description": "Detected export format version."
+          },
+          "title": {
+            "type": "string",
+            "description": "Suggested title parsed from the export header."
+          },
+          "characterName": {
+            "type": "string",
+            "description": "Detected primary character name."
+          },
+          "messageCount": {
+            "type": "integer",
+            "description": "Total parsed messages."
+          },
+          "userCount": {
+            "type": "integer",
+            "description": "Parsed player messages."
+          },
+          "assistantCount": {
+            "type": "integer",
+            "description": "Parsed character messages."
+          },
+          "stateSnapshotCount": {
+            "type": "integer",
+            "description": "Detected inline status blocks preserved in messages."
+          },
+          "stateFieldNames": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Field names observed in status blocks."
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversationImportEntity"
+            },
+            "description": "Speakers detected in the transcript."
+          },
+          "diagnosticCounts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            },
+            "description": "Count of parser diagnostics grouped by code."
+          },
+          "totalDiagnostics": {
+            "type": "integer",
+            "description": "Total non-fatal parser diagnostics."
+          },
+          "estimatedChapters": {
+            "type": "integer",
+            "description": "Estimated memory chapters to generate."
+          },
+          "estimatedTokens": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Estimated source tokens for memory rebuild."
+          },
+          "memoryModel": {
+            "type": "string",
+            "description": "Resolved model code for memory rebuild."
+          },
+          "estimatedCredits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Estimated standard-rate credits for memory rebuild."
+          },
+          "maxCredits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Per-import hard credit cap guaranteed not to be exceeded."
+          },
+          "estimatedSeconds": {
+            "type": "integer",
+            "description": "Estimated wall-clock seconds for background memory rebuild."
+          },
+          "availableCredits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Caller's live available credits at read time."
+          },
+          "sufficientBalance": {
+            "type": "boolean",
+            "description": "Whether `availableCredits` covers `estimatedCredits`."
+          }
+        }
+      },
+      "ConversationImportJob": {
+        "type": "object",
+        "required": [
+          "importId",
+          "roleId",
+          "status",
+          "vendor",
+          "format",
+          "filename",
+          "declaredBytes",
+          "uploadedBytes",
+          "chunkSize",
+          "expectedParts",
+          "uploadedParts",
+          "totalMessages",
+          "committedMessages",
+          "memoryModel",
+          "memoryEstimatedCredits",
+          "memoryMaxCredits",
+          "memoryActualCredits",
+          "memoryTotalSegments",
+          "memoryCompletedSegments",
+          "memoryFailedSegments",
+          "rawDeleted",
+          "canonicalDeleted",
+          "expiresAt",
+          "createdAt",
+          "updatedAt"
+        ],
+        "properties": {
+          "importId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Import job id."
+          },
+          "roleId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Target role card id."
+          },
+          "conversationId": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Created conversation save id once committed."
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "uploading",
+              "queued",
+              "parsing",
+              "ready_for_preview",
+              "committing",
+              "importing",
+              "memory_pending",
+              "memory_running",
+              "memory_failed",
+              "ready",
+              "failed",
+              "cancelled",
+              "expired"
+            ],
+            "description": "Current lifecycle state of the import job."
+          },
+          "vendor": {
+            "type": "string",
+            "description": "Detected export vendor identifier."
+          },
+          "format": {
+            "type": "string",
+            "description": "Detected export format version."
+          },
+          "filename": {
+            "type": "string",
+            "description": "Original export filename."
+          },
+          "declaredBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Declared total file size in bytes."
+          },
+          "uploadedBytes": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Total bytes uploaded so far."
+          },
+          "chunkSize": {
+            "type": "integer",
+            "description": "Recommended chunk size in bytes."
+          },
+          "expectedParts": {
+            "type": "integer",
+            "description": "Total expected upload chunks."
+          },
+          "uploadedParts": {
+            "type": "array",
+            "items": {
+              "type": "integer"
+            },
+            "description": "Sorted list of uploaded zero-based chunk indices."
+          },
+          "totalMessages": {
+            "type": "integer",
+            "description": "Total messages parsed from the export."
+          },
+          "committedMessages": {
+            "type": "integer",
+            "description": "Messages written into the conversation so far."
+          },
+          "memoryModel": {
+            "type": "string",
+            "description": "Model code used for memory rebuild."
+          },
+          "memoryEstimatedCredits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Estimated credits for memory rebuild."
+          },
+          "memoryMaxCredits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Per-import hard credit cap for memory rebuild."
+          },
+          "memoryActualCredits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Actual credits settled so far (never exceeds `memoryMaxCredits`)."
+          },
+          "memoryTotalSegments": {
+            "type": "integer",
+            "description": "Total planned memory rebuild segments."
+          },
+          "memoryCompletedSegments": {
+            "type": "integer",
+            "description": "Completed and published memory rebuild segments."
+          },
+          "memoryFailedSegments": {
+            "type": "integer",
+            "description": "Failed memory rebuild segment attempts."
+          },
+          "rawDeleted": {
+            "type": "boolean",
+            "description": "Whether the uploaded raw export file has been deleted from private storage."
+          },
+          "canonicalDeleted": {
+            "type": "boolean",
+            "description": "Whether the temporary normalized transcript has been deleted."
+          },
+          "preview": {
+            "$ref": "#/components/schemas/ConversationImportPreview"
+          },
+          "errorCode": {
+            "type": "string",
+            "description": "Machine-readable failure code when the job fails or hits a cap."
+          },
+          "errorLine": {
+            "type": "integer",
+            "description": "One-based source line number for parse errors when available."
+          },
+          "expiresAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Expiration timestamp for uncommitted uploads."
+          },
+          "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Job creation timestamp."
+          },
+          "updatedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Last update timestamp."
+          }
+        }
+      },
+      "ConversationImportList": {
+        "type": "object",
+        "required": [
+          "imports"
+        ],
+        "properties": {
+          "imports": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConversationImportJob"
+            },
+            "description": "Caller's recent conversation import jobs."
+          }
+        }
       }
     }
   },
