@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "在 Android App 對話時，Enter 改為換行，點「送出」才送出訊息。",
+    "zh-Hans": "在 Android App 里聊天时，回车改为换行，点“发送”才会发出消息。",
+    "en": "In the Android app, Enter now starts a new line instead of sending, and your message goes out when you tap Send.",
+    "ja": "Android アプリの会話では Enter で改行し、「送信」を押すと送信されます。",
+    "ko": "Android 앱 대화에서 Enter는 줄바꿈이 되고, '보내기'를 눌러야 전송돼요."
+  }
+}
