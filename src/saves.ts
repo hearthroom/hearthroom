@@ -69,27 +69,27 @@ export async function putSave(db: D1Database, memberId: string, roleId: string, 
   const scope = await saveScope(db, roleId);
   // 總額度只算其他 key 最新的那一列（讀的時候也只取最新的）：舊版 roleId 留下、已被蓋過的列不算，老玩家才不會被誤判額滿。
   // octet_length 只讀列頭記的長度，不讀值本身（實測 10 MB 加總 0.2 ms）；同一組 roleId 用編號參數重複引用，守在 D1 的 100 個參數內。
+  const n = scope.ids.length;
   const ids = scope.ids.map((_, i) => `?${i + 3}`).join(",");
   const existing = await db
-    .prepare(
-      `SELECT COUNT(DISTINCT key) AS n, MAX(key = ?2) AS has,
-        (SELECT COALESCE(SUM(octet_length(c.value)), 0) FROM card_saves c
-          WHERE c.member_id = ?1 AND c.role_id IN (${ids}) AND c.key <> ?2
-            AND NOT EXISTS (SELECT 1 FROM card_saves d WHERE d.member_id = ?1 AND d.role_id IN (${ids}) AND d.key = c.key
-              AND (d.updated_at > c.updated_at OR (d.updated_at = c.updated_at AND d.role_id > c.role_id)))) AS others
-       FROM card_saves WHERE member_id = ?1 AND role_id IN (${ids})`,
-    )
+    .prepare(`SELECT COUNT(DISTINCT key) AS n, MAX(key = ?2) AS has FROM card_saves WHERE member_id = ?1 AND role_id IN (${ids})`)
     .bind(memberId, key, ...scope.ids)
-    .first<{ n: number; has: number | null; others: number }>();
+    .first<{ n: number; has: number | null }>();
   if (!(existing?.has ?? 0) && (existing?.n ?? 0) >= SAVE_MAX_KEYS) throw new HttpError(400, "saves_full");
-  if ((existing?.others ?? 0) + size > SAVE_MAX_TOTAL_BYTES) throw new HttpError(400, "saves_full");
-  await db
+  // 總額度檢查和寫入放在同一句：分兩句的話，兩台裝置同時寫不同 key 會都看到「還有空間」而一起超額，之後每次寫入都被擋。
+  const written = await db
     .prepare(
-      `INSERT INTO card_saves (member_id, role_id, key, value, updated_at) VALUES (?, ?, ?, ?, ?)
+      `INSERT INTO card_saves (member_id, role_id, key, value, updated_at)
+       SELECT ?1, ?${n + 3}, ?2, ?${n + 4}, ?${n + 5}
+       WHERE ?${n + 6} + (SELECT COALESCE(SUM(octet_length(c.value)), 0) FROM card_saves c
+         WHERE c.member_id = ?1 AND c.role_id IN (${ids}) AND c.key <> ?2
+           AND NOT EXISTS (SELECT 1 FROM card_saves d WHERE d.member_id = ?1 AND d.role_id IN (${ids}) AND d.key = c.key
+             AND (d.updated_at > c.updated_at OR (d.updated_at = c.updated_at AND d.role_id > c.role_id)))) <= ?${n + 7}
        ON CONFLICT (member_id, role_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
     )
-    .bind(memberId, scope.key, key, text, now)
+    .bind(memberId, key, ...scope.ids, scope.key, text, now, size, SAVE_MAX_TOTAL_BYTES)
     .run();
+  if (!written.meta.changes) throw new HttpError(400, "saves_full");
 }
 
 export async function removeSave(db: D1Database, memberId: string, roleId: string, key: string): Promise<void> {

@@ -135,6 +135,16 @@ describe("/v1/me/cards/:roleId/saves", () => {
     expect((await putAt("rev-q2", "c", sized(224 * 1024))).status).toBe(200);
   });
 
+  it("同時寫兩個不同 key、合計超過 1 MB：只有一個成功，存起來的總量不超過 1 MB", async () => {
+    identities({ "race-token": 40002 });
+    const results = await Promise.all([put("a", sized(700 * 1024), "race-token"), put("b", sized(700 * 1024), "race-token")]);
+    expect(results.map((r) => r.status).sort()).toEqual([200, 400]);
+    const failed = results.find((r) => r.status === 400)!;
+    expect(await errorOf(failed)).toBe("saves_full");
+    const total = await env.DB.prepare("SELECT SUM(octet_length(value)) AS b FROM card_saves").first<{ b: number }>();
+    expect(total?.b).toBeLessThanOrEqual(MB);
+  });
+
   it("請求本體超過 1 MB 加信封 → value_too_large，不讀進記憶體", async () => {
     const res = await SELF.fetch(`${base}/huge`, { method: "PUT", headers: { "Content-Type": "application/json", ...bearer("a-token") }, body: JSON.stringify({ value: sized(MB + 8 * 1024) }) });
     expect(res.status).toBe(400);
