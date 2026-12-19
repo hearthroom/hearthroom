@@ -60,6 +60,7 @@
       "context.instances",
       "context.list",
       "context.models",
+      "context.pickModel",
       "context.quote",
       "context.quoteMany",
       "context.run",
@@ -153,6 +154,7 @@
       "context.quoteMany",
       "context.models",
       "context.setModel",
+      "context.pickModel",
       "context.drop",
       "channel.append",
       "channel.checkpoint",
@@ -489,7 +491,9 @@
       "models": {
         "returns": [
           "models",
-          "selected"
+          "selected",
+          "selectedThinkingDepth",
+          "selectedThinkingDepthLabel"
         ],
         "model": [
           "id",
@@ -501,7 +505,38 @@
         ],
         "name": "model and lane as the player's model picker shows them, in the player's language",
         "family": "the value a declaration model.family names",
-        "vendor": "the company that makes the model"
+        "vendor": "the company that makes the model",
+        "selectedThinkingDepth": "the reasoning depth the player picked with the model; \"\" = the declaration decides",
+        "thinkingDepthLabel": "the depth name in the player language, as the model picker shows it; \"\" when there is no depth"
+      },
+      "setModel": {
+        "options": [
+          "instance",
+          "source",
+          "thinkingDepth"
+        ],
+        "returns": [
+          "selected",
+          "thinkingDepth",
+          "thinkingDepthLabel"
+        ],
+        "clear": "modelId \"\" clears the choice and its depth; the context follows the chat model",
+        "thinkingDepth": "one the model offers; overrides the declaration thinking setting; omitted = the declaration decides; a depth without a model is INVALID_ARGS"
+      },
+      "pickModel": {
+        "capability": "modelPicker",
+        "gesture": "opens only inside a player gesture, else UNAUTHORIZED; one at a time, else BUSY",
+        "opens": "the player's own model picker for this context: the lanes the server allows it, grouped and priced as for chat, with reasoning depth",
+        "writes": "the platform saves the choice; the card does not call setModel",
+        "returns": [
+          "model",
+          "name",
+          "lane",
+          "thinkingDepth",
+          "thinkingDepthLabel"
+        ],
+        "cancel": "null",
+        "follow": "model null when the player chooses the \"same as chat model\" row, which clears this context's choice; picking a model from the list returns its id even if the chat uses it"
       },
       "clientMessages": {
         "roles": [
@@ -1676,5 +1711,5 @@
       ]
     }
   },
-  "stageCommit": "03991c789cbd925bff6ede3c60afc24a506e3fe2"
+  "stageCommit": "1e60d47ac5ca5a226f133cceeeb39af5bdc0959e"
 }
