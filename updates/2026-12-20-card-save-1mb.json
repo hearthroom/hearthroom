@@ -1,0 +1,19 @@
+{
+  "tier": "feature",
+  "audience": "authors",
+  "try": "/guide",
+  "title": {
+    "zh-Hant": "卡片存檔放寬到每張卡每位玩家合計 1 MB，單一項目也能用滿。",
+    "zh-Hans": "卡片存档放宽到每张卡每位玩家合计 1 MB，单个项目也能用满。",
+    "en": "Card saves now hold up to 1 MB per card per player, and a single key can use all of it.",
+    "ja": "カードのセーブがカード・プレイヤーごとに合計 1 MB になり、1 キーで使い切れます。",
+    "ko": "카드 저장 공간이 카드·플레이어당 합계 1 MB로 늘었고, 키 하나로 전부 쓸 수도 있어요."
+  },
+  "body": {
+    "zh-Hant": "最多 10 個項目、每分鐘 60 次寫入不變，腳本可用 sdk.save.limits() 讀到目前的上限。",
+    "zh-Hans": "最多 10 个项目、每分钟 60 次写入不变，脚本可用 sdk.save.limits() 读到当前上限。",
+    "en": "The limits of 10 keys and 60 writes a minute stay the same, and scripts can read the current limits with sdk.save.limits().",
+    "ja": "キー 10 個と毎分 60 回の書き込み上限はそのままで、現在の上限は sdk.save.limits() で読み取れます。",
+    "ko": "키는 최대 10개, 쓰기는 분당 60회로 그대로이며 스크립트에서 sdk.save.limits()로 현재 한도를 읽을 수 있어요."
+  }
+}

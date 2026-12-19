@@ -3,8 +3,9 @@
  *
  * 規則跟殼那一側一致（殼先擋、這裡再擋一次，直接打 API 的也守得住）：
  *   - key 只許 [A-Za-z0-9_-]{1,64}（400 key_invalid）
- *   - 單值 JSON 序列化後 ≤ 64 KB（400 value_too_large）
- *   - 每張卡最多 10 個 key（400 saves_full）；覆寫既有 key 不算新增
+ *   - 單值 JSON 序列化後 ≤ 1 MB（400 value_too_large）
+ *   - 每張卡最多 10 個 key，所有 key 加總 ≤ 1 MB（400 saves_full）；覆寫既有 key 不算新增、只算新值
+ *     （2026-12-20 由每 key 64 KB 改為總額度，owner 核准；評估見 docs studio/tasks/2026-12-19-card-save-quota-eval.md）
  *
  * 「每張卡」是卡本身，不是某一版：每次過審都換一個新的託管 roleId，玩家下次進來拿的是新的那個。
  * 存檔若跟著 roleId 走，每次更新玩家的設定、收藏、看過的版本全都歸零（卡的更新公告也就永遠不跳）。
@@ -16,7 +17,8 @@ import { HttpError } from "./types";
 
 export const SAVE_KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
 export const SAVE_MAX_KEYS = 10;
-export const SAVE_MAX_VALUE_BYTES = 64 * 1024;
+export const SAVE_MAX_VALUE_BYTES = 1024 * 1024;
+export const SAVE_MAX_TOTAL_BYTES = 1024 * 1024;
 
 export function assertSaveKey(key: string): void {
   if (!SAVE_KEY_RE.test(key)) throw new HttpError(400, "key_invalid");
@@ -62,13 +64,25 @@ export async function putSave(db: D1Database, memberId: string, roleId: string, 
   } catch {
     throw new HttpError(400, "value_invalid");
   }
-  if (new TextEncoder().encode(text).length > SAVE_MAX_VALUE_BYTES) throw new HttpError(400, "value_too_large");
+  const size = new TextEncoder().encode(text).length;
+  if (size > SAVE_MAX_VALUE_BYTES) throw new HttpError(400, "value_too_large");
   const scope = await saveScope(db, roleId);
+  // 總額度只算其他 key 最新的那一列（讀的時候也只取最新的）：舊版 roleId 留下、已被蓋過的列不算，老玩家才不會被誤判額滿。
+  // octet_length 只讀列頭記的長度，不讀值本身（實測 10 MB 加總 0.2 ms）；同一組 roleId 用編號參數重複引用，守在 D1 的 100 個參數內。
+  const ids = scope.ids.map((_, i) => `?${i + 3}`).join(",");
   const existing = await db
-    .prepare(`SELECT COUNT(DISTINCT key) AS n, MAX(key = ?) AS has FROM card_saves WHERE member_id = ? AND role_id IN (${inList(scope.ids.length)})`)
-    .bind(key, memberId, ...scope.ids)
-    .first<{ n: number; has: number | null }>();
+    .prepare(
+      `SELECT COUNT(DISTINCT key) AS n, MAX(key = ?2) AS has,
+        (SELECT COALESCE(SUM(octet_length(c.value)), 0) FROM card_saves c
+          WHERE c.member_id = ?1 AND c.role_id IN (${ids}) AND c.key <> ?2
+            AND NOT EXISTS (SELECT 1 FROM card_saves d WHERE d.member_id = ?1 AND d.role_id IN (${ids}) AND d.key = c.key
+              AND (d.updated_at > c.updated_at OR (d.updated_at = c.updated_at AND d.role_id > c.role_id)))) AS others
+       FROM card_saves WHERE member_id = ?1 AND role_id IN (${ids})`,
+    )
+    .bind(memberId, key, ...scope.ids)
+    .first<{ n: number; has: number | null; others: number }>();
   if (!(existing?.has ?? 0) && (existing?.n ?? 0) >= SAVE_MAX_KEYS) throw new HttpError(400, "saves_full");
+  if ((existing?.others ?? 0) + size > SAVE_MAX_TOTAL_BYTES) throw new HttpError(400, "saves_full");
   await db
     .prepare(
       `INSERT INTO card_saves (member_id, role_id, key, value, updated_at) VALUES (?, ?, ?, ?, ?)

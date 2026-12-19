@@ -157,7 +157,7 @@ The sandbox shell also has `--chat-*` variables (for example `--chat-bg`, `--cha
 | `sdk.composer.show()` / `hide()` / `visible()` | Show or hide the composer. |
 | `sdk.message.send(text)` | Send a message as the player. Unless called from the player's own click event, the player is asked to confirm first. |
 | `sdk.message.edit(id, text)` | Rewrite a message and resend it. Also requires confirmation. |
-| `sdk.save.get(key)` / `set(key, value)` / `remove(key)` / `keys()` | Saves. At most 10 keys per card per player; keys may contain letters, digits, `_` and `-`; a value is at most 64 KB; kept across devices. |
+| `sdk.save.get(key)` / `set(key, value)` / `remove(key)` / `keys()` | Saves. At most 10 keys per card per player and 1 MB across all of them; a single key may use the whole 1 MB; keys may contain letters, digits, `_` and `-`; `sdk.save.limits()` returns the current limits; kept across devices. |
 | `sdk.cache.get(key)` / `set(key, value)` / `remove(key)` | Scratch storage for the current page load only. |
 | `sdk.stage.open(mode)` / `close()` / `el()` / `visible()` | Author stage. |
 | `sdk.role.get()` | Character name and avatar. |
@@ -238,7 +238,7 @@ After importing, check the result in "Try it out", then save and publish.
 | Blank screen for ten-odd seconds after opening the card | The sandbox page's resources load slowly the first time; later opens are served from cache. If it stays blank past 20 seconds a notice appears; reload the page. |
 | The card's tour or overlay covers the screen and blocks scrolling | This is the card's own tutorial layer. Press its skip button. |
 | Scripts do nothing | Open the chat from **Play draft** and append `?sdkDebug=1` to the URL to open the debug panel, which shows script errors and `sdk.debug.log` output. |
-| Saves fail | Check that keys contain only letters, digits, `_` and `-`, that the value is under 64 KB, and that the card has fewer than 10 keys. |
+| Saves fail | Check that keys contain only letters, digits, `_` and `-`, that all keys together stay within 1 MB, and that the card has fewer than 10 keys. |
 | Messages are narrower than expected, or docked edge buttons overlap text | Add `--lt-dock: none` to decorative edge elements detected as a sidebar. If an imported MMD card has floating side buttons overlapping messages, disable **No auto side spacing** in **Regex rules** and scope `* { padding: 0 }` to your own container. |
 | Choice boxes or panels overlap the paragraph above | Newlines between HTML tags do not render as blank lines here, so negative margins written to cancel them (such as `margin-top: -60px`) pull elements into the text above. Remove the negative margin or set `white-space: pre-line` on the card's wrapper. |
 | Status panel reverts to raw text when many characters appear at once | A single rule rolls back when its output for one message exceeds 256 KB (or four times the input length). Move shared `<style>`, `<script>` and outer chrome into a rule that runs once, and keep per-item rules to the data rows. |

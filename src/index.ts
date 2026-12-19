@@ -177,7 +177,7 @@ import { gameSourceRoutes } from "./game-source-routes";
 import { EVENT_API, FEATURES, GAME_API, carriesGameFields, featureOn, scrubGameFields, type Feature } from "./feature-gates";
 import { pendingGamePromoImages, publishedPromoImages } from "./game-cards";
 import { cardGameTagVotes, gameTagCounts, gameVoteEligibility, parseGameTag, refreshGameTagFilters, refreshGameVoterStatuses, saveGameVote } from "./game-votes";
-import { listSaves, putSave, removeSave, sandboxSources } from "./saves";
+import { listSaves, putSave, removeSave, sandboxSources, SAVE_MAX_VALUE_BYTES } from "./saves";
 import { commentCard, countTop, deleteComment, listReplies, listTop, postComment, requireCommentViewer, setLike, sortOf, type CommentTarget, type Viewer } from "./comments";
 import { livePost, publicPostById } from "./blog";
 import { reportComment } from "./comment-moderation";
@@ -2274,7 +2274,7 @@ app.get("/v1/me/cards/:roleId/draft", async (c) => {
 });
 
 /**
- * 沙箱卡的存檔（sdk.save.*）：舞台代作者腳本讀寫，每個成員每張卡最多 10 個 key、單值 64 KB、每分鐘 60 次寫入。
+ * 沙箱卡的存檔（sdk.save.*）：舞台代作者腳本讀寫，每個成員每張卡最多 10 個 key、所有 key 加總 1 MB（單一 key 可以用滿）、每分鐘 60 次寫入。
  * 讀回整包（殼進頁時預載）；寫與刪各一個 key。錯誤碼：key_invalid、value_too_large、saves_full、rate_limited。
  */
 app.get("/v1/me/cards/:roleId/saves", async (c) => {
@@ -2294,7 +2294,8 @@ app.get("/v1/me/cards/:roleId/sandbox-sources", async (c) => {
   return c.json({ roleIds }, 200, { "Cache-Control": "private, no-store" });
 });
 
-app.put("/v1/me/cards/:roleId/saves/:key", async (c) => {
+// 本體是 {"value": <值>}：值的上限加一點信封。超過的不讀進記憶體，直接當成值太大。
+app.put("/v1/me/cards/:roleId/saves/:key", bodyLimit({ maxSize: SAVE_MAX_VALUE_BYTES + 4096, onError: (c) => c.json({ error: "value_too_large" }, 400) }), async (c) => {
   const member = await requireMember(c);
   const body = (await c.req.json().catch(() => null)) as { value?: unknown } | null;
   if (!body || typeof body !== "object" || !("value" in body)) throw new HttpError(400, "value_required");

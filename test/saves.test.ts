@@ -20,6 +20,11 @@ const put = async (key: string, value: unknown, token = "a-token") =>
   SELF.fetch(`${base}/${encodeURIComponent(key)}`, { method: "PUT", headers: { "Content-Type": "application/json", ...bearer(token) }, body: JSON.stringify({ value }) });
 const del = async (key: string, token = "a-token") => SELF.fetch(`${base}/${encodeURIComponent(key)}`, { method: "DELETE", headers: bearer(token) });
 
+const MB = 1024 * 1024;
+// JSON.stringify 後恰好 n bytes 的字串值
+const sized = (n: number) => "x".repeat(n - 2);
+const errorOf = async (res: Response) => ((await res.json()) as { error: string }).error;
+
 describe("/v1/me/cards/:roleId/saves", () => {
   it("沒帶 token → 401；空的卡回空包", async () => {
     expect((await SELF.fetch(base)).status).toBe(401);
@@ -53,8 +58,9 @@ describe("/v1/me/cards/:roleId/saves", () => {
     expect((await list()).body.saves).toEqual({ cleared: null });
   });
 
-  it("單值超過 64 KB → value_too_large；第 11 個 key → saves_full，覆寫既有的不算", async () => {
-    const big = await put("big", "x".repeat(64 * 1024));
+  it("單值超過 1 MB → value_too_large；第 11 個 key → saves_full，覆寫既有的不算", async () => {
+    const big = await put("big", sized(MB + 1));
+    expect(big.status).toBe(400);
     expect(((await big.json()) as { error: string }).error).toBe("value_too_large");
     for (let i = 0; i < 10; i++) expect((await put(`k${i}`, i)).status).toBe(200);
     const full = await put("k10", 10);
@@ -88,6 +94,51 @@ describe("/v1/me/cards/:roleId/saves", () => {
     // deleting removes the key from every version, so the old row does not come back
     await SELF.fetch(`${at("rev-2")}/prefs`, { method: "DELETE", headers: bearer("a-token") });
     expect(await read("rev-1")).toEqual({});
+  });
+
+  it("每張卡總額度 1 MB：單一 key 可以用滿；加總超過 → saves_full 且不寫入；覆寫只算差額；刪掉就騰出空間", async () => {
+    identities({ "q-token": 40001 });
+    expect((await put("all", sized(MB), "q-token")).status).toBe(200);
+    expect((await list("q-token")).body.saves.all).toHaveLength(MB - 2);
+    const over = await put("one", 1, "q-token");
+    expect(over.status).toBe(400);
+    expect(await errorOf(over)).toBe("saves_full");
+    expect(Object.keys((await list("q-token")).body.saves)).toEqual(["all"]);
+    // 覆寫 all：舊值不算
+    expect((await put("all", sized(600 * 1024), "q-token")).status).toBe(200);
+    expect((await put("b", sized(424 * 1024), "q-token")).status).toBe(200);
+    expect(await errorOf(await put("c", 1, "q-token"))).toBe("saves_full");
+    expect((await put("b", sized(400 * 1024), "q-token")).status).toBe(200);
+    expect((await put("c", sized(24 * 1024), "q-token")).status).toBe(200);
+    expect((await del("all", "q-token")).status).toBe(200);
+    expect((await put("d", sized(600 * 1024), "q-token")).status).toBe(200);
+  });
+
+  it("總額度只算每個 key 最新那一列：舊版留下、被蓋過的列不重複計", async () => {
+    const now = Date.now();
+    await env.DB.prepare("INSERT INTO cards (id, source_role_id, author_num_id, registered_at, last_synced_at, provider, approved_hosted_role_id) VALUES (100078, 'src-q', 1, ?, ?, 'arkolink', 'rev-q2')").bind(now, now).run();
+    for (const [v, rev] of [["vq1", "rev-q1"], ["vq2", "rev-q2"]]) {
+      await env.DB.prepare("INSERT INTO hosting_versions (version_id, work_id, member_id, operation_id, source_role_id, provider, hosted_revision_id, card_id, state, created_at) VALUES (?, 'w', 'm', ?, 'src-q', 'arkolink', ?, 100078, 'approved', ?)").bind(v, v, rev, now).run();
+    }
+    const at = (rid: string, key: string) => `https://c.test/v1/me/cards/${rid}/saves/${key}`;
+    const putAt = (rid: string, key: string, value: unknown) =>
+      SELF.fetch(at(rid, key), { method: "PUT", headers: { "Content-Type": "application/json", ...bearer("a-token") }, body: JSON.stringify({ value }) });
+    // 舊版時代寫的兩個 key，各 400 KB，搬回舊版 roleId 底下
+    expect((await putAt("rev-q1", "a", sized(400 * 1024))).status).toBe(200);
+    expect((await putAt("rev-q1", "b", sized(400 * 1024))).status).toBe(200);
+    await env.DB.prepare("UPDATE card_saves SET role_id = 'rev-q1', updated_at = updated_at - 1000").run();
+    // 新版覆寫 a：舊版那列 a 被蓋過、不算；現在是 a 400 KB + b 400 KB
+    expect((await putAt("rev-q2", "a", sized(400 * 1024))).status).toBe(200);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM card_saves").first<{ n: number }>())?.n).toBe(3);
+    // 還剩 224 KB：放得下 224 KB，再多 1 byte 不行
+    expect(await errorOf(await putAt("rev-q2", "c", sized(224 * 1024 + 1)))).toBe("saves_full");
+    expect((await putAt("rev-q2", "c", sized(224 * 1024))).status).toBe(200);
+  });
+
+  it("請求本體超過 1 MB 加信封 → value_too_large，不讀進記憶體", async () => {
+    const res = await SELF.fetch(`${base}/huge`, { method: "PUT", headers: { "Content-Type": "application/json", ...bearer("a-token") }, body: JSON.stringify({ value: sized(MB + 8 * 1024) }) });
+    expect(res.status).toBe(400);
+    expect(await errorOf(res)).toBe("value_too_large");
   });
 
   it("寫入限流每分鐘 60 次：第 60 次成功、第 61 次 429 rate_limited 且不寫入；其他成員不受影響", async () => {
