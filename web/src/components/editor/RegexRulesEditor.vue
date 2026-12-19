@@ -303,7 +303,12 @@ onBeforeUnmount(() => {
 .rx__rule:hover .rx__rule-tools, .rx__rule--on .rx__rule-tools { display: inline-flex; }
 .rx__empty { text-align: center; padding: var(--s-5) 0; }
 
-.rx__edit { display: grid; grid-template-rows: auto auto auto minmax(0, 1fr); gap: 0; padding: var(--s-3) var(--s-4); min-height: 0; overflow: hidden; }
+/*
+  替換內容欄吃掉編輯區剩下的高度，但不能矮過它自己的內容（標題＋至少 160px 的編輯框＋提示列）。
+  視窗矮時（例如 1080p 螢幕把瀏覽器放大到 125% 以上，寬度仍是桌機版），舊寫法讓編輯框所在的
+  列縮到 0，編輯框溢出、底下的提示與字數疊在它上面（2026-12-19 玩家回報）。現在空間不夠就整欄捲動。
+*/
+.rx__edit { display: grid; grid-template-rows: auto auto auto minmax(min-content, 1fr); gap: 0; padding: var(--s-3) var(--s-4); min-height: 0; overflow-y: auto; }
 .rx__targets { border: 0; padding: 0; margin: 0 0 var(--s-2); min-width: 0; }
 .rx__targets legend { font-size: 13px; font-weight: 600; margin-bottom: var(--s-2); }
 .rx__target-options { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-4); }
@@ -311,11 +316,11 @@ onBeforeUnmount(() => {
 .rx__targets p { margin: var(--s-1) 0 0; }
 .rx__edit--empty { place-items: center; }
 .rx__edit .field { margin-bottom: var(--s-2); gap: 6px; }
-.rx__replace { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; min-height: 0; }
+.rx__replace { display: grid; grid-template-rows: auto minmax(160px, 1fr) auto; }
 .rx__edit > .rx__replace { grid-row: 4; }
 .rx__replace textarea { height: 100%; min-height: 160px; resize: none; }
 .mono-input { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; line-height: 1.55; }
-.count { font-variant-numeric: tabular-nums; }
+.count { font-variant-numeric: tabular-nums; white-space: nowrap; flex: none; }
 .over { color: var(--danger); }
 
 .rx__foot { display: grid; grid-template-columns: 300px minmax(0, 1fr); box-shadow: 0 -1px 0 var(--line); }

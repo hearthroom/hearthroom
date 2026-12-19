@@ -1,0 +1,11 @@
+{
+  "tier": "fix",
+  "audience": "authors",
+  "title": {
+    "zh-Hant": "瀏覽器放大或視窗較矮時，正規表示式規則的替換內容說明不會再壓在輸入框上。",
+    "zh-Hans": "浏览器放大或窗口较矮时，正则规则里替换内容的说明不会再压在输入框上。",
+    "en": "With the browser zoomed in or a short window, the note under Replace with in Regex rules no longer covers the text box.",
+    "ja": "ブラウザを拡大しても、正規表現ルールの置換内容の説明が入力欄に重ならなくなりました。",
+    "ko": "브라우저를 확대했거나 창 높이가 낮아도 정규식 규칙의 치환 내용 안내가 입력란을 가리지 않아요."
+  }
+}
