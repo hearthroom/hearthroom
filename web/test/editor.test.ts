@@ -26,6 +26,7 @@ import { confirmState, settleConfirm } from "../src/lib/confirm";
 import { ratingState } from "../src/lib/rating";
 import { makeDraft } from "../src/lib/role-draft";
 import { formatReviewLength } from "../src/lib/review-length";
+import { reviewLength } from "../../src/review-length";
 import { emptyRuleSet } from "../src/lib/regex-rules";
 import { ApiError } from "../src/lib/api";
 import { OPENING_PAGE_EDIT_MAX_BYTES, setOpeningPageLimitsForTest } from "../src/lib/opening-page";
@@ -292,6 +293,42 @@ describe('review count next to the character definition', () => {
     const constant = $d<HTMLInputElement>('.wbd__recall input[type="checkbox"]');
     constant.checked=false; constant.dispatchEvent(new Event('change')); await flush();
     expectTotal(14);
+  });
+
+  it('matches review at the eligibility boundary with mixed entries across three bound books', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ enabled: false })));
+    const row = (entryId: string, content: string, isEnabled = true, isConstant = true) => ({
+      entryId, name: entryId, content, keywords: [], secondaryKeywords: [], isEnabled, isConstant,
+    });
+    const worldbooks = [
+      { worldbookId: 'first', entries: [row('a', '<b>甲乙</b>'), row('off', '停用', false)] },
+      { worldbookId: 'second', entries: [row('b', '丙丁戊'), row('trigger', '非常駐', true, false)] },
+      { worldbookId: 'current', entries: [row('c', '己'), row('disabled', '停用', false)] },
+    ];
+    const persona = '字'.repeat(2994);
+    api.fetchRoleDetail.mockResolvedValueOnce({ roleName: 'Multi', roleDetailDesc: persona, roleWelcome: 'Opening' });
+    api.fetchRoleWorldbooks.mockResolvedValueOnce(worldbooks.map(({ worldbookId, entries }) => ({
+      worldbookId, name: worldbookId, description: '', entryCount: entries.length,
+    })));
+    for (let i = 0; i < worldbooks.length; i++) {
+      api.fetchWorldbookEntries.mockImplementationOnce(async id =>
+        worldbooks.find(b => b.worldbookId === id)!.entries.map(e => ({ ...e })));
+    }
+    await mount('/cards/r1/edit');
+
+    const check = (roleDetailDesc: string, total: number) => {
+      const expected = reviewLength({ document: { roleDetailDesc }, worldbooks });
+      expect(expected).toMatchObject({ constantWorldbook: 6, total });
+      const top = $('[data-card-constant-count]');
+      expect(top.textContent).toContain(t('reviewLength.constantTotal', counted(expected)));
+      expect(top.classList.contains('is-met')).toBe(expected.eligible);
+      const field = $('[data-section="persona"] [data-review-count]');
+      expect(field.textContent).toContain(t('reviewLength.constantTotal', counted(expected)));
+      expect(field.textContent).toContain(t(expected.eligible ? 'reviewLength.eligible' : 'reviewLength.remaining', counted(expected)));
+    };
+    check(persona, 3000);
+    await type($('#f-detail'), persona + '字');
+    check(persona + '字', 3001);
   });
 
   it('omits the submission threshold in the top bar when the card is exempt', async () => {
