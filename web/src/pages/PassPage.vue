@@ -5,7 +5,7 @@
  * 都照 Harbor 回的表，這裡不留價格。一次掛載只讀一次（頁首到期時的同步若正在路上就共用），不輪詢。
  * 活動沒開（404）就回首頁；Harbor 讀不到時數字寫讀不到，擁有的裝扮照列；令牌被拒請他重新登入。
  */
-import { computed, nextTick, onMounted, ref, shallowRef } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import AccountIcon from "@/components/AccountIcon.vue";
@@ -136,6 +136,12 @@ let runs = 0;
 let outcome: StageOutcome | null = null;
 /** 給螢幕閱讀器：領完說今天幾項算進星星 */
 const counted = ref("");
+/** 直接給積分的任務（沒有寶箱）領不到時，按鈕改寫再試一次（同簽到頁） */
+const claimFailed = ref(new Set<string>());
+const toast = ref("");
+let toastTimer = 0;
+function say(text: string) { toast.value = text; window.clearTimeout(toastTimer); toastTimer = window.setTimeout(() => { toast.value = ""; }, 2600); }
+onBeforeUnmount(() => window.clearTimeout(toastTimer));
 async function claim(k: string, r: RewardTask) {
   if (claiming.value) return;
   claiming.value = k;
@@ -145,31 +151,51 @@ async function claim(k: string, r: RewardTask) {
     return;
   }
   let ok = false;
-  try { await rewards.claimTask(r); ok = true; } catch { /* 沒領到：照舊可領取，可以再按 */ }
+  try {
+    const c = await rewards.claimTask(r);
+    claimFailed.value.delete(k);
+    // 只有真的發了才先打勾、說拿到多少；處理中或沒發放的照重讀的結果寫
+    ok = c.status === "granted";
+    if (ok) say(t("task.claimed.toast", { amount: whole(c.credits ?? r.reward.credits ?? 0) }));
+  } catch {
+    // 沒領到：照舊可領取，按鈕改寫再試一次
+    claimFailed.value = new Set([...claimFailed.value, k]);
+  }
   await afterClaim(k, ok);
   claiming.value = null;
+  await nextTick();
+  focusTask(k);
+}
+/** 焦點放回那一項：還能按（沒領到）就回到按鈕，領完不再是按鈕就回到那一列 */
+function focusTask(k: string) {
+  const row = document.querySelector<HTMLElement>(`[data-today] [data-task="${k}"]`);
+  (row?.querySelector<HTMLElement>("button") ?? row)?.focus({ preventScroll: true });
 }
 async function closeStage() {
   const run = stage.value;
   stage.value = null;
   if (!run) return;
-  await afterClaim(run.k, !!outcome?.claims.length);
+  await afterClaim(run.k, !!outcome?.claims.some((c) => c.status === "granted"));
   claiming.value = null;
   await nextTick();
-  // 回到打開前的位置；領完那一項不再是按鈕，焦點放回那一項
+  // 回到打開前的位置
   window.scrollTo({ top: run.scrollY, behavior: "instant" as ScrollBehavior });
-  document.querySelector<HTMLElement>(`[data-today] [data-task="${run.k}"]`)?.focus({ preventScroll: true });
+  focusTask(run.k);
 }
 /** 領完重讀通行證（星星、等級）、簽到面板與錢包；沒領到也重讀面板，逾時其實已入帳的會變成打勾 */
 async function afterClaim(k: string, ok: boolean) {
   if (ok) justClaimed.value = new Set([...justClaimed.value, k]);
   const id = session.me?.accountNumId;
-  const reread = async () => {
+  let reread = false;
+  const passAgain = async () => {
     const token = id ? await session.accessToken() : null;
     const v = token ? await loadPass(token, String(id)).catch(() => null) : null;
-    if (v?.state === "ok") { view.value = v; justClaimed.value = new Set(); }
+    if (v?.state === "ok") { view.value = v; reread = true; }
   };
-  await Promise.all([reread(), rewards.settle()]);
+  await Promise.all([passAgain(), rewards.settle()]);
+  // 重讀到了：通行證算進星星的就照通行證；通行證還沒跟上、面板已寫領完的先留著勾；面板寫處理中的改寫處理中
+  if (reread) justClaimed.value = new Set([...justClaimed.value].filter((x) => !pass.value?.today?.[x as (typeof TASKS)[number]]?.claimed
+    && rewards.panel?.tasks.daily.find((d) => d.id === x)?.status === "claimed"));
   if (ok) counted.value = t("pass.task.counted", { n: tasks.value.filter((x) => x.done).length, total: TASKS.length });
 }
 
@@ -256,7 +282,7 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
                   <button v-if="x.claimable" type="button" class="pass-me__claim" :disabled="claiming === x.k" :aria-busy="claiming === x.k" :aria-label="$t('pass.task.claimAria', { task: $t(`pass.task.${x.k}`) })" @click="claim(x.k, x.claimable)">
                     <span class="pass-me__check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4" rx="1" /><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8M12 8v13M12 8S10.5 3 8 3a2.5 2.5 0 0 0 0 5M12 8s1.5-5 4-5a2.5 2.5 0 0 1 0 5" /></svg></span>
                     <span class="pass-me__label">{{ $t(`pass.task.${x.k}`) }}</span>
-                    <span class="pass-me__cta" aria-hidden="true">{{ $t("task.cta.claim") }}</span>
+                    <span class="pass-me__cta" aria-hidden="true">{{ claimFailed.has(x.k) ? $t("task.cta.retry") : $t("task.cta.claim") }}</span>
                   </button>
                   <template v-else>
                     <span class="pass-me__check" aria-hidden="true"><svg v-if="x.pending" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8" /><path d="M12 8v4l2.5 2" /></svg><template v-else>{{ x.done ? "✓" : "" }}</template></span>{{ $t(`pass.task.${x.k}`) }}<span v-if="x.done" class="sr-only">{{ $t("pass.task.done") }}</span><small v-if="x.progress">{{ x.progress }}</small><small v-if="x.pending">{{ $t("wallet.record.pending") }}</small>
@@ -411,6 +437,7 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
       v-if="stage" :key="stage.id" :chests="[stage.chest]" :plan="rewards.plan" :request="stage.request" :checkin="false" source="task" :pity="rewards.panel?.pityRemaining" :at="rewards.panel?.serverNow"
       @settled="(o) => (outcome = o)" @close="closeStage"
     />
+    <div class="toast" role="status" :hidden="!toast">{{ toast }}</div>
   </div>
 </template>
 

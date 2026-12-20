@@ -68,6 +68,7 @@ let reply: () => Response | Promise<Response>;
 /** 簽到面板（/me/rewards）：今天的每日任務狀態；null＝讀不到 */
 const dailyTask = (id: string, status: string, progress: number, target: number) => ({ id, type: "turns", progress, target, reward: { chest: "task" }, status, period: "2026-12-26" });
 let rewardsDaily: unknown[] | null = null;
+let claimFails = false;
 let wallMore = false;
 let wallRecent: unknown[] = [];
 const calls: { method: string; path: string }[] = [];
@@ -76,7 +77,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   const path = new URL(String(input), "https://x.test").pathname.replace(/^.*\/v1/, "");
   if (path.startsWith("/me/pass")) { calls.push({ method: init?.method ?? "GET", path }); return reply(); }
   if (path === "/me/rewards") { return rewardsDaily ? json({ serverNow: "2026-12-26T04:00:00Z", businessDay: "2026-12-26", nextResetAt: "2026-12-27T20:00:00Z", planVersion: 1, checkin: { todayClaimed: true }, pityRemaining: 3, tasks: { daily: rewardsDaily, weekly: [] }, hints: [] }) : json({ error: "unavailable" }, 503); }
-  if (path.startsWith("/me/rewards/tasks/")) { calls.push({ method: init?.method ?? "GET", path }); return json({ claim: { status: "granted", rewardKind: "task_daily", chest: "task", credits: 20 } }); }
+  if (path.startsWith("/me/rewards/tasks/")) { calls.push({ method: init?.method ?? "GET", path }); return claimFails ? json({ error: "unavailable" }, 503) : json({ claim: { status: "granted", rewardKind: "task_daily", credits: 40 } }); }
   if (path === "/community/pass/wall") return json({ stars: [{ handle: "starone", name: "Star One" }], more: wallMore, recent: wallRecent });
   if (path === "/community/members") return json({ members: {} });
   return json({ error: "not_found" }, 404);
@@ -105,6 +106,7 @@ beforeEach(async () => {
   localStorage.clear();
   calls.length = 0;
   rewardsDaily = null;
+  claimFails = false;
   stageCtl.mode = "ok";
   stageCtl.opened.length = 0;
   wallMore = false;
@@ -589,6 +591,48 @@ describe("通行證頁：今日任務可領取（2026-12-20 進度滿了沒打�
     await flush();
     expect(calls.some((c) => c.path.startsWith("/me/rewards/tasks/"))).toBe(false);
     expect(claimButtons()).toHaveLength(2);
+    expect(claimButtons()[0].disabled).toBe(false);
+  });
+
+  it("直接給積分的任務（正式站的每日任務）：不開舞台，領完說拿到多少、打勾、焦點回到那一項", async () => {
+    rewardsDaily = [{ ...dailyTask("chat5", "claimable", 5, 5), reward: { credits: 40 } }, dailyTask("chat15", "locked", 9, 15), dailyTask("rotation", "locked", 1, 2)];
+    let claimedNow = false;
+    reply = () => json({ pass: passOf("free", 0, { stars: claimedNow ? 2 : 1, today: { ...full, chat5: { ...full.chat5, claimed: claimedNow } } }), owned: [] });
+    await mount();
+    claimedNow = true;
+    claimButtons()[0].click();
+    await flush();
+    expect(stageCtl.opened).toEqual([]);
+    expect(calls).toContainEqual({ method: "POST", path: "/me/rewards/tasks/chat5/claim" });
+    expect(el.querySelector(".toast")?.textContent).toBe("Claimed +40 credits");
+    expect(items()[1].classList.contains("is-done")).toBe(true);
+    expect(document.activeElement).toBe(items()[1]);
+  });
+
+  it("領完通行證還沒跟上：面板寫領完就先留著勾；面板寫處理中就寫處理中", async () => {
+    rewardsDaily = [{ ...dailyTask("chat5", "claimable", 5, 5), reward: { credits: 40 } }, { ...dailyTask("chat15", "claimable", 15, 15), reward: { credits: 80 } }, dailyTask("rotation", "locked", 1, 2)];
+    await mount();
+    // 通行證一直回沒算；面板：chat5 領完、chat15 處理中
+    rewardsDaily = [{ ...dailyTask("chat5", "claimed", 5, 5), reward: { credits: 40 } }, { ...dailyTask("chat15", "claimable", 15, 15), reward: { credits: 80 } }, dailyTask("rotation", "locked", 1, 2)];
+    claimButtons()[0].click();
+    await flush();
+    expect(items()[1].classList.contains("is-done")).toBe(true);
+    rewardsDaily = [{ ...dailyTask("chat5", "claimed", 5, 5), reward: { credits: 40 } }, { ...dailyTask("chat15", "pending", 15, 15), reward: { credits: 80 } }, dailyTask("rotation", "locked", 1, 2)];
+    claimButtons()[0].click();
+    await flush();
+    expect(items()[1].classList.contains("is-done")).toBe(true);
+    expect(items()[2].classList.contains("is-done")).toBe(false);
+    expect(items()[2].textContent).toContain("Processing");
+  });
+
+  it("直接給積分的任務領不到：仍可領取，按鈕寫再試一次", async () => {
+    rewardsDaily = [{ ...dailyTask("chat5", "claimable", 5, 5), reward: { credits: 40 } }, dailyTask("chat15", "locked", 9, 15), dailyTask("rotation", "locked", 1, 2)];
+    claimFails = true;
+    await mount();
+    claimButtons()[0].click();
+    await flush();
+    expect(items()[1].classList.contains("is-done")).toBe(false);
+    expect(claimButtons()[0].textContent).toContain("Try again");
     expect(claimButtons()[0].disabled).toBe(false);
   });
 
