@@ -1,20 +1,20 @@
-import { SELF, env } from 'cloudflare:test';
+import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { appAdmins, bearer, identities, makeMember, resetDb, restoreUpstream } from './helpers';
+import { appAdmins, identities, makeMember, resetDb, restoreUpstream } from './helpers';
 import { rankMaintenance, rankPaymentMaintenance, rankTransport } from '../src/rank-maintenance';
 import { RANK_DURATION } from '../src/rank-settlement';
 import { cardRewardTransport } from '../src/card-reward-service';
 import { snapshotCache } from '../src/snapshot-cache';
 import { XMAS_2026 } from '../shared/xmas-2026';
-import { PICK_SETTLE_PAUSED, PICK_SHOWCASE_HIDDEN } from '../src/xmas-pick';
+import { PICK_SETTLE_PAUSED } from '../src/xmas-pick';
 import type { Env } from '../src/types';
 
 /**
  * 聖誕精選：活動窗內首次發布的卡比發布起 7 天熱度，1/8 結算一次；前 10 名的積分走榜單獎池，
- * 另得徽章與兩件裝扮。限制級照常排名與發獎，只是不上首頁展示位。XMAS2026 不是 on 就不結算。
+ * 另得徽章與兩件裝扮。限制級照常排名與發獎。XMAS2026 不是 on 就不結算。
  */
 const PICK = XMAS_2026.pick;
-const START = Date.parse(PICK.publish.start), END = Date.parse(PICK.publish.end), SETTLE = Date.parse(PICK.settle), SHOWCASE_END = Date.parse(PICK.showcaseEnd);
+const START = Date.parse(PICK.publish.start), END = Date.parse(PICK.publish.end), SETTLE = Date.parse(PICK.settle);
 const on = { ...env, XMAS2026: 'on' } as Env;
 const settings = env as unknown as { XMAS2026?: string };
 const saved = settings.XMAS2026;
@@ -57,7 +57,6 @@ const awards = async () => (await env.DB.prepare('SELECT card_id,rank,amount,mem
 it('keeps the heat window inside the week board cache and settles after the last entrant finishes', () => {
   expect(PICK.heatDays * 86400_000).toBe(RANK_DURATION.week);
   expect(SETTLE).toBeGreaterThanOrEqual(END + RANK_DURATION.week);
-  expect(SHOWCASE_END).toBeGreaterThan(SETTLE);
 });
 
 it.skipIf(PICK_SETTLE_PAUSED)('settles once on the settle date: only cards first published in the window, adult cards ranked and paid', async () => {
@@ -141,53 +140,4 @@ it.skipIf(PICK_SETTLE_PAUSED)('grants the badge and looks when a winner links a 
   expect((await awards())[1].member_id).toBe('member-30');
   expect(await env.DB.prepare("SELECT COUNT(*) n FROM member_cosmetics WHERE member_id='member-30'").first('n')).toBe(2);
   expect(await env.DB.prepare("SELECT source FROM community_awards WHERE member_id='member-30' AND badge='event_xmas_2026_pick'").first('source')).toBe('xmas_pick');
-});
-
-type Slot = { phase: 'live' | 'final'; items: { rank: number; card: { num: number; rating?: string } }[] };
-const slot = (token?: string) => SELF.fetch('https://c.test/v1/xmas2026/pick?lang=zh', { headers: token ? bearer(token) : {} });
-
-it('homepage slot is withdrawn: 404 even with the switch on and inside the showcase window', async () => {
-  settings.XMAS2026 = 'on';
-  vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(START + 86400_000);
-  expect((await slot()).status).toBe(404);
-  expect((await slot('admin')).status).toBe(404);
-});
-
-// 首頁展示下架期間（PICK_SHOWCASE_HIDDEN），以下兩條展示行為暫停；重新上架時改回 it。
-it.skipIf(PICK_SHOWCASE_HIDDEN)('homepage slot: switch off 404, preview for admins and internal accounts only, on for everyone', async () => {
-  vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(START + 86400_000);
-  settings.XMAS2026 = undefined;
-  expect((await slot()).status).toBe(404);
-  settings.XMAS2026 = 'preview';
-  // 預覽時沒登入：跟通行證端點一樣要求登入
-  expect((await slot()).status).toBe(401);
-  expect((await slot('player')).status).toBe(404);
-  expect((await slot('admin')).status).toBe(200);
-  settings.XMAS2026 = 'on';
-  expect((await slot()).status).toBe(200);
-  vi.setSystemTime(START - 1);
-  expect((await slot()).status).toBe(404);
-  vi.setSystemTime(SHOWCASE_END);
-  expect((await slot()).status).toBe(404);
-});
-
-it.skipIf(PICK_SHOWCASE_HIDDEN)('homepage slot shows live standings by heat, then the result, never adult cards, keeping the real rank', async () => {
-  settings.XMAS2026 = 'on';
-  await cohort();
-  vi.useFakeTimers({ toFake: ['Date'] });
-  vi.setSystemTime(END + 86400_000);
-  const live = await (await slot()).json<Slot>();
-  expect(live.phase).toBe('live');
-  expect(live.items.map(i => [i.rank, i.card.num])).toEqual([[2, 100002], [3, 100003], [4, 100004], [5, 100005], [6, 100006], [7, 100007], [8, 100008], [9, 100009], [10, 100010]]);
-  expect(JSON.stringify(live)).not.toContain('member-');
-
-  await rankMaintenance(on, SETTLE);
-  vi.setSystemTime(SETTLE + 60_000);
-  const final = await (await slot()).json<Slot>();
-  expect(final.phase).toBe('final');
-  expect(final.items.map(i => i.rank)).toEqual([2, 3, 4, 5, 6, 7, 8, 9, 10]);
-  await env.DB.prepare("UPDATE cards SET status='withdrawn' WHERE id=100003").run();
-  expect((await (await slot()).json<Slot>()).items.map(i => i.rank)).toEqual([2, 4, 5, 6, 7, 8, 9, 10]);
 });

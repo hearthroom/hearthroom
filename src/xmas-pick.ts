@@ -1,12 +1,10 @@
 import type {Env} from './types';
 import {XMAS_2026,xmas2026Mode} from '../shared/xmas-2026';
-import {hasLockedDiscoveryTag,isAdultTagName} from '../shared/tag-catalog';
 import {heatFormulaOf,rankCohort} from './rank-settlement';
 import type {AwardEntrant} from './rank-awards';
 import {fetchWindowScores,honorOwnerSql,payPendingAwards} from './rank-maintenance';
-import {decorateCardRows,listCardRowsByIds,listed,NOT_A_COPY,toDiscoveryCard} from './cards';
+import {listed,NOT_A_COPY} from './cards';
 import {DEFAULT_PROVIDER} from './providers';
-import {snapshot} from './snapshot-cache';
 import {bumpOp} from './ops-metrics';
 
 /**
@@ -14,14 +12,12 @@ import {bumpOp} from './ops-metrics';
  * heat over the days after publication (the week board's window, so its score cache is shared both ways). Credits
  * come out of the event's default pool (the event budget, not the leaderboard pool) with the award id as the payment key;
  * badge and looks follow the awards table.
- * Adult cards rank and get paid like any other; only the homepage slot leaves them out.
+ * Adult cards rank and get paid like any other.
  */
 const PICK=XMAS_2026.pick,EVENT=XMAS_2026.pass;
-/** Homepage showcase is withdrawn until the owner settles how the pick is presented; ranking and payment still run. */
-export const PICK_SHOWCASE_HIDDEN=true;
 /** Ranking and award settlement are paused (owner 2026-12-20) until the pick rules are decided again; nothing is scored or paid. */
 export const PICK_SETTLE_PAUSED=true;
-export const PICK_AT={start:Date.parse(PICK.publish.start),end:Date.parse(PICK.publish.end),settle:Date.parse(PICK.settle),showcaseEnd:Date.parse(PICK.showcaseEnd)};
+export const PICK_AT={start:Date.parse(PICK.publish.start),end:Date.parse(PICK.publish.end),settle:Date.parse(PICK.settle)};
 const XMAS_ENTRY=`EXISTS(SELECT 1 FROM card_event_entries e WHERE e.event_id='${PICK.eventId}'
  AND e.provider=c.provider AND e.source_role_id=c.source_role_id AND e.state='entered' AND e.group_no=1)`;
 const HEAT_MS=PICK.heatDays*86400000;
@@ -92,35 +88,4 @@ export async function xmasPickPaymentMaintenance(env:Env,now:number):Promise<voi
  });
 }
 
-type Standings={phase:'live'|'final';items:{rank:number;id:string;adult:boolean}[]};
 export const PUBLIC_CARD=`${listed(true)} AND ${NOT_A_COPY('c')} AND c.provider='${DEFAULT_PROVIDER}'`;
-/** Before settlement: current heat among this cohort (top 10 by the board's order). After: the awarded ranks. Both only cards on the board now. */
-async function standings(db:D1Database):Promise<Standings>{
- type Row={rank:number;id:string;adult:number};
- if(await db.prepare('SELECT 1 FROM event_pick_settlements WHERE event=?').bind(EVENT).first()){
-  const {results}=await db.prepare(`SELECT a.rank,CAST(c.id AS TEXT) AS id,c.rating IS 'R' AS adult FROM event_pick_awards a JOIN cards c ON c.id=a.card_id
-   WHERE a.event=? AND ${XMAS_ENTRY} AND ${PUBLIC_CARD} ORDER BY a.rank`).bind(EVENT).all<Row>();
-  return {phase:'final',items:results.map(r=>({rank:r.rank,id:r.id,adult:!!r.adult}))};
- }
- // CROSS JOIN keeps the publication range index as the outer loop (one cohort, about a thousand rows), not a scan of every card.
- const {results}=await db.prepare(`SELECT CAST(c.id AS TEXT) AS id,c.rating IS 'R' AS adult FROM rank_publications p CROSS JOIN cards c ON c.id=p.card_id
-  WHERE p.published_at>=? AND p.published_at<? AND c.heat>0 AND ${XMAS_ENTRY} AND ${PUBLIC_CARD}
-  ORDER BY c.heat DESC,c.talk_num DESC,p.published_at DESC,c.id DESC LIMIT 10`).bind(PICK_AT.start,PICK_AT.end).all<Omit<Row,'rank'>>();
- return {phase:'live',items:results.map((r,i)=>({rank:i+1,id:r.id,adult:!!r.adult}))};
-}
-
-/**
- * Homepage slot: one aggregate for everyone, keyed by the board visibility revision (a hidden or blocked card drops
- * out at once) and cached 10 minutes at the edge and in KV. Adult cards keep their rank but are never shown.
- */
-export async function pickShowcase(env:Env,revision:number,lang:string,ctx:Pick<ExecutionContext,'waitUntil'>,unlockedTags:readonly string[]){
- const {value:ranked}=await snapshot(env,['xmas2026-pick-v2',revision],600,()=>standings(env.DB),ctx);
- const shown=ranked.items.filter(i=>!i.adult);
- const {value:cards}=await snapshot(env,['xmas2026-pick-cards-v2',revision,lang,shown.map(i=>i.id)],600,async()=>{
-  const rows=await decorateCardRows(env.DB,await listCardRowsByIds(env.DB,shown.map(i=>i.id)));
-  return rows.map(r=>toDiscoveryCard(r,lang));
- },ctx);
- const byId=new Map(cards.filter(c=>!hasLockedDiscoveryTag(c.tags,unlockedTags))
-  .map(c=>[c.id,{...c,tags:c.tags.filter(t=>!isAdultTagName(t))}]));
- return {phase:ranked.phase,items:shown.flatMap(i=>{const card=byId.get(i.id);return card?[{rank:i.rank,card}]:[];})};
-}

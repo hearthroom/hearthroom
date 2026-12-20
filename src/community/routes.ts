@@ -11,7 +11,6 @@ import { claimSelfRefresh, runSelfRefresh } from '../badge-stats';
 import { syncAppearance, saveAppearance, appearanceMedia, ownAppearance } from './appearance';
 import { passWall, requirePassAccess, previewStatus, readPass, syncPass } from './pass';
 import { XMAS_2026, xmas2026Mode } from '../../shared/xmas-2026';
-import { PICK_AT, PICK_SHOWCASE_HIDDEN, pickShowcase } from '../xmas-pick';
 import { requireYearReportOpen, yearReport } from '../year-report';
 import { bumpOp } from '../ops-metrics';
 import { Hono, type Context } from "hono";
@@ -20,7 +19,7 @@ import { HttpError, pickLocale, type Env } from "../types";
 import { siteName } from "../../shared/site-name";
 import { isEnforcementKind } from "../../shared/enforcement-notice";
 import { hasSubscription, pushConfigured, pushLine, pushLocale, pushTitle, queuePush, removeSubscription, saveSubscription } from "./push";
-import { requireMember, memberByHandle, memberNsfw, viewerDiscoveryAccess } from "../members";
+import { requireMember, memberByHandle, memberNsfw } from "../members";
 import { hashDeviceToken, notificationDeviceColumns, notificationPreferences, type DeviceRead } from "../reward-device";
 import { getCard, isAdult } from "../cards";
 import { updateBridge, updateTitle } from "../updates";
@@ -156,22 +155,6 @@ app.post("/v1/me/year-report/poster", async c => {
   const body = await c.req.json<{ ok?: unknown }>().catch(() => ({ ok: false }));
   await bumpOp(c.env.DB, "campaign", "year_poster", body.ok === true ? "success" : "error");
   return c.json({});
-});
-/**
- * 首頁的聖誕精選：XMAS2026 關著 404；預覽時只有管理員與內部帳號看得到。收件開始到展示結束之外 404。
- * 所有人共用排名快照，回應依讀者的標籤鎖過濾，限制級一律不上，見 ../xmas-pick.ts。
- */
-app.get("/v1/xmas2026/pick", async c => {
-  // owner 2026-12-20：首頁聖誕精選先下架（P0），規則與呈現另議；排名與結算照跑，只是不展示。
-  if (PICK_SHOWCASE_HIDDEN) throw new HttpError(404, "not_found");
-  const mode = xmas2026Mode(c.env.XMAS2026);
-  if (mode !== "on") await requirePassAccess(c);
-  const now = Date.now();
-  if (now < PICK_AT.start || now >= PICK_AT.showcaseEnd) throw new HttpError(404, "not_found");
-  const revision = await c.env.DB.prepare("SELECT revision FROM moderation_clock WHERE id=1").first<number>("revision") ?? 0;
-  const lang = c.req.query("lang") ?? "";
-  const { unlockedTags } = await viewerDiscoveryAccess(c, {card:true});
-  return c.json(await pickShowcase(c.env, revision, ["en", "ja", "ko"].includes(lang) ? lang : "zh", c.executionCtx, unlockedTags), 200, { "Cache-Control": mode === "on" ? "no-store" : "private, no-store" });
 });
 app.get("/v1/me/community", async (c) =>
   c.json(await communityView(c.env, (await requireMember(c)).id)),

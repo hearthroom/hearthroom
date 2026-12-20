@@ -36,7 +36,6 @@ import { adultTagsVisible, viewerAdult } from "@/lib/adult-consent";
 import { hideParam } from "@/lib/hidden-tags";
 import type { CardPage, Sort } from "@/lib/types";
 import UpdateStrip from "@/components/UpdateStrip.vue";
-import XmasPick from "@/components/XmasPick.vue";
 import { RATINGS, RATING_NAMES, type Rating } from "../../../shared/content-rating";
 import { hasLockedDiscoveryTag, tagNamesFor } from "../../../shared/tag-catalog";
 
@@ -407,7 +406,6 @@ const siteNoticeSuppressesUpdates = inject(siteNoticeSuppressesUpdatesKey);
     -->
     <div class="board-layout"><div class="board-main" :class="{ 'board-main--restored': restoring }">
     <!-- 聖誕精選：活動期間與結果展示期才有，只在第一頁 -->
-    <XmasPick v-if="offset === 0 && mode === 'cards'" />
     <div ref="sortsEl" class="sorts" role="group" :aria-label="$t('board.sorts')">
       <template v-for="s in TABS" :key="s">
         <button v-if="s === 'following'" class="sorts__item" :class="{ 'sorts__item--on': mode === 'following' }" :aria-pressed="mode === 'following'" @click="switchMode('following')">{{ $t("board.mode.following") }}</button>
