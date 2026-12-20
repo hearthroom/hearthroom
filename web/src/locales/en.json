@@ -6962,6 +6962,8 @@
   "wallet.reason.refundPassLevel": "Pass reward reclaimed",
   "wallet.reason.pass": "Pass level reward",
   "pass.task.done": "Done",
+  "pass.task.claimAria": "{task}, ready to claim",
+  "pass.task.counted": "{n} of {total} tasks counted toward today's stars",
   "pass.wall.capped": "Showing the first {n} players to reach max level",
   "yearReport.title": "My {year} on {site}",
   "yearReport.banner": "My {year} in review",

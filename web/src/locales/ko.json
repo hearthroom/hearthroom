@@ -6962,6 +6962,8 @@
   "wallet.reason.refundPassLevel": "패스 유료 레벨 보상 회수",
   "wallet.reason.pass": "패스 레벨 보상",
   "pass.task.done": "완료",
+  "pass.task.claimAria": "{task}, 받을 수 있어요",
+  "pass.task.counted": "오늘 미션 {total}개 중 {n}개가 별로 집계됐어요",
   "pass.wall.capped": "최대 레벨에 먼저 도달한 {n}명만 표시돼요",
   "yearReport.title": "{site}에서 보낸 나의 {year}",
   "yearReport.banner": "나의 {year} 연말 리포트",

@@ -6962,6 +6962,8 @@
   "wallet.reason.refundPassLevel": "通行證付費等級獎勵收回",
   "wallet.reason.pass": "通行證等級獎勵",
   "pass.task.done": "已完成",
+  "pass.task.claimAria": "{task}，可領取",
+  "pass.task.counted": "今天 {total} 項任務已有 {n} 項算進星星",
   "pass.wall.capped": "只列出最早滿級的 {n} 位",
   "yearReport.title": "我在{site}的 {year}",
   "yearReport.banner": "我的 {year} 年報",

@@ -6962,6 +6962,8 @@
   "wallet.reason.refundPassLevel": "パス有料レベル報酬の回収",
   "wallet.reason.pass": "パスのレベル報酬",
   "pass.task.done": "完了",
+  "pass.task.claimAria": "{task}、受け取れます",
+  "pass.task.counted": "今日のミッション {total} 件のうち {n} 件がスターになりました",
   "pass.wall.capped": "最大レベルに到達した先着 {n} 人を表示しています",
   "yearReport.title": "{site}での私の{year}年",
   "yearReport.banner": "私の{year}年レポート",

@@ -4,7 +4,8 @@
  * 活動窗外只寫日期；404 回首頁；令牌被拒寫重新登入。升級提示在減少動態時是靜態的。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createApp, h, nextTick, ref, type App } from "vue";
+import { createApp, defineComponent, h, nextTick, onMounted, ref, type App } from "vue";
+import { createPinia } from "pinia";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";
 import { i18n, applyLocale } from "../src/lib/i18n";
 import { setOwned, setXmasMode } from "../src/lib/appearance";
@@ -19,6 +20,23 @@ import InstallToast from "../src/components/InstallToast.vue";
 const session = vi.hoisted(() => ({ me: { accountNumId: 7 } as { accountNumId: number } | null, token: "test" as string | null }));
 vi.mock("../src/lib/session", () => ({
   useSession: () => ({ get me() { return session.me; }, displayName: "Member", avatarUrl: "", profile: { handle: "member" }, accessToken: async () => (session.me ? session.token : null) }),
+}));
+
+/** 開箱舞台換成替身：照 stageMode 送出領取（或中途關掉），再關掉；舞台本身由簽到頁的測試負責 */
+const stageCtl = vi.hoisted(() => ({ mode: "ok" as "ok" | "abort", opened: [] as string[][] }));
+vi.mock("../src/components/checkin/CheckinStage.vue", () => ({
+  default: defineComponent({
+    props: { chests: Array, plan: Object, request: Function, checkin: Boolean, source: String, makeupDay: String, pity: Number, at: String },
+    emits: ["close", "settled"],
+    setup(props, { emit }) {
+      onMounted(async () => {
+        stageCtl.opened.push(props.chests as string[]);
+        if (stageCtl.mode === "ok") emit("settled", await (props.request as () => Promise<unknown>)());
+        emit("close", null, true);
+      });
+      return () => h("div", { class: "stage-stub" });
+    },
+  }),
 }));
 
 type Tier = "free" | "basic" | "plus";
@@ -47,6 +65,9 @@ const passOf = (tier: Tier, level: number, over: Record<string, unknown> = {}) =
 });
 
 let reply: () => Response | Promise<Response>;
+/** 簽到面板（/me/rewards）：今天的每日任務狀態；null＝讀不到 */
+const dailyTask = (id: string, status: string, progress: number, target: number) => ({ id, type: "turns", progress, target, reward: { chest: "task" }, status, period: "2026-12-26" });
+let rewardsDaily: unknown[] | null = null;
 let wallMore = false;
 let wallRecent: unknown[] = [];
 const calls: { method: string; path: string }[] = [];
@@ -54,6 +75,8 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const path = new URL(String(input), "https://x.test").pathname.replace(/^.*\/v1/, "");
   if (path.startsWith("/me/pass")) { calls.push({ method: init?.method ?? "GET", path }); return reply(); }
+  if (path === "/me/rewards") { return rewardsDaily ? json({ serverNow: "2026-12-26T04:00:00Z", businessDay: "2026-12-26", nextResetAt: "2026-12-27T20:00:00Z", planVersion: 1, checkin: { todayClaimed: true }, pityRemaining: 3, tasks: { daily: rewardsDaily, weekly: [] }, hints: [] }) : json({ error: "unavailable" }, 503); }
+  if (path.startsWith("/me/rewards/tasks/")) { calls.push({ method: init?.method ?? "GET", path }); return json({ claim: { status: "granted", rewardKind: "task_daily", chest: "task", credits: 20 } }); }
   if (path === "/community/pass/wall") return json({ stars: [{ handle: "starone", name: "Star One" }], more: wallMore, recent: wallRecent });
   if (path === "/community/members") return json({ members: {} });
   return json({ error: "not_found" }, 404);
@@ -69,7 +92,7 @@ async function mount() {
   router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/pass", component: PassPage }, { path: "/:pathMatch(.*)*", component: { template: "<p>home</p>" } }] });
   await router.push("/pass");
   await router.isReady();
-  app = createApp({ template: "<RouterView />" }).use(router).use(i18n);
+  app = createApp({ template: "<RouterView />" }).use(createPinia()).use(router).use(i18n);
   app.mount(el);
   await flush();
 }
@@ -81,6 +104,9 @@ beforeEach(async () => {
   vi.stubGlobal("fetch", fakeFetch);
   localStorage.clear();
   calls.length = 0;
+  rewardsDaily = null;
+  stageCtl.mode = "ok";
+  stageCtl.opened.length = 0;
   wallMore = false;
   wallRecent = [{ handle: "starone", name: "Star One", item: "frame_xmas_snow", at: Date.now() - 60_000 }];
   session.me = { accountNumId: 7 };
@@ -516,6 +542,72 @@ describe("升級提示", () => {
     installPrompt.visible = false;
     await flush();
     expect(el.querySelector(".pass-levelup")?.textContent).toContain("Lv.3");
+  });
+});
+
+describe("通行證頁：今日任務可領取（2026-12-20 進度滿了沒打勾）", () => {
+  const full = { checkin: { progress: 1, target: 1, claimed: true }, chat5: { progress: 5, target: 5, claimed: false }, chat15: { progress: 15, target: 15, claimed: false }, rotation: { progress: 1, target: 2, claimed: false } };
+  const items = () => [...el.querySelectorAll<HTMLElement>("[data-today] li")];
+  const claimButtons = () => [...el.querySelectorAll<HTMLButtonElement>("[data-today] button")];
+  beforeEach(() => {
+    reply = () => json({ pass: passOf("free", 0, { stars: 1, today: full }), owned: [] });
+    rewardsDaily = [dailyTask("chat5", "claimable", 5, 5), dailyTask("chat15", "claimable", 15, 15), dailyTask("rotation", "locked", 1, 2)];
+  });
+
+  it("達標沒領的任務寫可領取，不寫 5 / 5；沒達標的照舊寫進度", async () => {
+    await mount();
+    expect(claimButtons().map((b) => b.getAttribute("aria-label"))).toEqual(["Chat for 5 turns, ready to claim", "Chat for 15 turns, ready to claim"]);
+    expect(claimButtons().every((b) => b.textContent?.includes("Claim"))).toBe(true);
+    expect(text()).not.toContain("5 / 5");
+    expect(text()).not.toContain("15 / 15");
+    expect([...el.querySelectorAll("[data-today] li:not(.is-done) small")].map((n) => n.textContent)).toEqual(["1 / 2"]);
+  });
+
+  it("按下就開箱領取，關掉後那一項打勾、重讀星星，焦點回到那一項", async () => {
+    await mount();
+    let claimedNow = false;
+    reply = () => json({ pass: passOf("free", 0, { stars: claimedNow ? 2 : 1, today: { ...full, chat5: { ...full.chat5, claimed: claimedNow } } }), owned: [] });
+    claimedNow = true;
+    calls.length = 0;
+    claimButtons()[0].click();
+    await flush();
+    expect(stageCtl.opened).toEqual([["task"]]);
+    expect(calls).toContainEqual({ method: "POST", path: "/me/rewards/tasks/chat5/claim" });
+    expect(calls.some((c) => c.path === "/me/pass")).toBe(true);
+    expect(items()[1].classList.contains("is-done")).toBe(true);
+    expect(document.activeElement).toBe(items()[1]);
+    expect(text()).toContain("2 Christmas stars");
+    expect(el.querySelector("[data-today-status]")?.textContent).toBe("2 of 4 tasks counted toward today's stars");
+    // 另一項還是可領取
+    expect(claimButtons().map((b) => b.getAttribute("aria-label"))).toEqual(["Chat for 15 turns, ready to claim"]);
+  });
+
+  it("開箱中途關掉（沒領到）：那一項仍可領取", async () => {
+    stageCtl.mode = "abort";
+    await mount();
+    claimButtons()[0].click();
+    await flush();
+    expect(calls.some((c) => c.path.startsWith("/me/rewards/tasks/"))).toBe(false);
+    expect(claimButtons()).toHaveLength(2);
+    expect(claimButtons()[0].disabled).toBe(false);
+  });
+
+  it("簽到面板讀不到：任務列照舊寫進度，沒有錯誤字也沒有可領取", async () => {
+    rewardsDaily = null;
+    await mount();
+    expect(claimButtons()).toHaveLength(0);
+    expect([...el.querySelectorAll("[data-today] li:not(.is-done) small")].map((n) => n.textContent)).toEqual(["5 / 5", "15 / 15", "1 / 2"]);
+  });
+
+  it("領了還在處理中：寫處理中，不能再按；通行證已算星就照通行證打勾", async () => {
+    rewardsDaily = [dailyTask("chat5", "pending", 5, 5), dailyTask("chat15", "claimable", 15, 15), dailyTask("rotation", "claimed", 2, 2)];
+    reply = () => json({ pass: passOf("free", 0, { stars: 2, today: { ...full, chat15: { ...full.chat15, claimed: true } } }), owned: [] });
+    await mount();
+    expect(items()[1].textContent).toContain("Processing");
+    expect(claimButtons()).toHaveLength(0);
+    expect(items()[2].classList.contains("is-done")).toBe(true);
+    // 面板說領了、通行證沒算：星星以通行證為準，照舊寫進度
+    expect(items()[3].querySelector("small")?.textContent).toBe("1 / 2");
   });
 });
 

@@ -1,0 +1,11 @@
+{
+  "tier": "fix",
+  "try": "/pass",
+  "title": {
+    "zh-Hant": "聖誕通行證頁的今日任務達標後會顯示「領取」，在這頁開箱領完就會算進星星。",
+    "zh-Hans": "圣诞通行证页的今日任务达标后会显示“领取”，在这页开箱领完就会算进星星。",
+    "en": "Finished tasks on the Christmas Pass page now show Claim, so you can open the chest right there and get your star.",
+    "ja": "クリスマスパスで達成したミッションに「受け取る」が出て、その場で宝箱を開けるとスターになります。",
+    "ko": "크리스마스 패스 페이지에서 달성한 미션에 '받기'가 표시되고, 그 자리에서 상자를 열면 별이 쌓여요."
+  }
+}
