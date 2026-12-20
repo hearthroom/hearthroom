@@ -63,6 +63,8 @@ export const useSession = defineStore("session", () => {
   }, {flush: "sync"});
   /** 積分與會員。頁首要顯示餘額，所以跟身分一起載；讀不到不影響登入。 */
   const wallet = ref<Wallet | null>(null);
+  const walletLoading = ref(false);
+  let walletSeq = 0;
   /** 本站的身分（公開 ID、連結的帳號）。登入後問一次就建好成員；讀不到不影響登入。 */
   const profile = ref<SiteMe | null>(null);
   let tagChanges: BroadcastChannel | undefined;
@@ -101,12 +103,15 @@ export const useSession = defineStore("session", () => {
   const avatarUrl = computed(() => profile.value?.avatarUrl || "");
 
   async function loadWallet(accessToken: string) {
-    const expected=generation;
+    const seq = ++walletSeq;
+    walletLoading.value = true;
     try {
-      const value=await fetchWallet(accessToken);
-      if(expected===generation)wallet.value=value;
+      const value = await fetchWallet(accessToken);
+      if (seq === walletSeq) wallet.value = value;
     } catch {
-      if(expected===generation)wallet.value = null;
+      if (seq === walletSeq) wallet.value = null;
+    } finally {
+      if (seq === walletSeq) walletLoading.value = false;
     }
   }
   /** 正在載的本站身分：公開讀取要等它到了再決定要不要帶成人內容，不然第一屏永遠是沒開的版本 */
@@ -273,6 +278,8 @@ export const useSession = defineStore("session", () => {
     forgetManaged();
     token.value = null;
     me.value = null;
+    walletSeq++;
+    walletLoading.value = false;
     wallet.value = null;
     profile.value = null;
     restoreError.value = false;
@@ -303,5 +310,5 @@ export const useSession = defineStore("session", () => {
   function adoptFromCallback(pair: TokenPair, silent: boolean) {
     return adopt(pair, generation, silent ? "silent" : "interactive");
   }
-  return { displayName, avatarUrl, token, me, wallet, profile, ready, restoreError, authExpired, otherLines, adopt, adoptFromCallback, restore, retryRestore, accessToken, ensureProfile, refreshWallet, logout, login: beginLogin, tagUnlockSaved };
+  return { displayName, avatarUrl, token, me, wallet, walletLoading, profile, ready, restoreError, authExpired, otherLines, adopt, adoptFromCallback, restore, retryRestore, accessToken, ensureProfile, refreshWallet, logout, login: beginLogin, tagUnlockSaved };
 });

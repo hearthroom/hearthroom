@@ -26,6 +26,30 @@ async function mount() {
   return root;
 }
 
+it("餘額延遲時不先報錯，失敗後重試可顯示零點", async () => {
+  const pending: Array<(response: Response) => void> = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) =>
+    url.endsWith("/open/v1/me/wallet")
+      ? new Promise<Response>(resolve => { pending.push(resolve); })
+      : new Response("{}", { status: 500 })));
+  const root = await mount();
+  const balance = () => root.querySelector(".balance__num")!.textContent!.trim();
+  expect(balance()).toBe(i18n.global.t("linked.loading"));
+  pending[0]!(new Response("{}", { status: 500 }));
+  await vi.waitFor(() => expect(balance()).toBe(i18n.global.t("linked.balanceUnknown")));
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() => expect(pending).toHaveLength(2));
+  expect(balance()).toBe(i18n.global.t("linked.loading"));
+  window.dispatchEvent(new Event("focus"));
+  await vi.waitFor(() => expect(pending).toHaveLength(3));
+  // 較早發出的重試先失敗，最後一次仍在載入。
+  pending[1]!(new Response("{}", { status: 500 }));
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(balance()).toBe(i18n.global.t("linked.loading"));
+  pending[2]!(new Response(JSON.stringify({ available: 0 }), { headers: { "Content-Type": "application/json" } }));
+  await vi.waitFor(() => expect(balance()).toBe("0"));
+});
+
 it("標題列右側有開到 Arkolink 錢包頁的入口，新分頁開、記一筆點擊；錢包讀不到時照常顯示", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status: 500 })));
   const root = await mount();

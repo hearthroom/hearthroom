@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch, watchEffect } from "vue";
+import { useI18n } from "vue-i18n";
 import { fetchCardPlatforms, type CardPlatform } from "@/lib/api";
 import {
   accountToken,
@@ -30,6 +31,7 @@ const props = defineProps<{
 /** 查到能玩的平台時通知卡片頁（工坊要用玩的那一份的 roleId），不必再查一次 */
 const emit = defineEmits<{ platforms: [{ provider: ProviderId; roleId: string; playable: boolean }[]] }>();
 const session = useSession();
+const { t } = useI18n();
 const route = useRoute();
 const { lp } = useLocalePath();
 const platforms = ref<
@@ -79,24 +81,34 @@ async function load() {
   }
 }
 watch(() => props.cardId, load, { immediate: true });
-watch(
-  () => [platforms.value, session.profile, session.wallet],
-  async () => {
-    // 餘額只在「選平台」的清單裡顯示；只有一個能玩的平台就沒有清單，不必去問
-    if (single.value) return;
-    for (const p of platforms.value) {
-      const identity = linked(p.provider);
-      if (!identity || !p.playable) continue;
-      // 登入的這一家（Harbor 的錢包餘額就是 available）：頁首早就讀過同一個帳號的餘額，直接用，不再依序問一次「我是誰」和錢包
-      if (p.provider === DEFAULT_PROVIDER && p.provider === currentProvider() && session.me?.accountNumId === identity.externalId) {
-        if (session.wallet) balances.value[p.provider] = session.wallet.score + session.wallet.tempScore;
-        continue;
-      }
-      balances.value[p.provider] = await connectedBalance(p.provider, identity.externalId);
-    }
-  },
-  { immediate: true }
-);
+// 目前登入的帳號直接沿用頁首的錢包；其他帳號的查詢不必跟著頁首重跑。
+const usesSession = (provider: ProviderId, id: number) =>
+  provider === DEFAULT_PROVIDER && provider === currentProvider() && session.me?.accountNumId === id;
+watchEffect((onCleanup) => {
+  balances.value = {};
+  if (single.value) return;
+  let active = true;
+  onCleanup(() => { active = false; });
+  for (const { provider, playable } of platforms.value) {
+    const identity = linked(provider);
+    if (!identity || !playable || usesSession(provider, identity.externalId)) continue;
+    void connectedBalance(provider, identity.externalId).then(value => {
+      if (active) balances.value[provider] = value;
+    });
+  }
+});
+function balanceLabel(provider: ProviderId) {
+  const identity = linked(provider);
+  if (!identity) return t("linked.notConnected");
+  // undefined 是等待回應，null 才是已查詢但無法讀取。0 是有效餘額。
+  let amount = balances.value[provider];
+  if (usesSession(provider, identity.externalId)) {
+    if (session.walletLoading || (!session.ready && !session.wallet)) return t("linked.loading");
+    amount = session.wallet ? session.wallet.score + session.wallet.tempScore : null;
+  }
+  if (amount === undefined) return t("linked.loading");
+  return amount === null ? t("linked.balanceUnknown") : t("linked.balance", { amount });
+}
 // 從對話頁按返回：瀏覽器從往返快取原樣還原這一頁，連同按下時的忙碌狀態，按鈕會一直是灰的。
 const onPageShow = (event: PageTransitionEvent) => { if (event.persisted) busy.value = false; };
 onMounted(() => window.addEventListener("pageshow", onPageShow));
@@ -156,15 +168,7 @@ async function play() {
           :disabled="!p.playable"
         />
         <strong>{{ providerName(p.provider) }}</strong>
-        <span class="subtle">{{
-          !p.playable
-            ? $t("linked.storedOnly")
-            : linked(p.provider)
-            ? balances[p.provider] == null
-              ? $t("linked.balanceUnknown")
-              : $t("linked.balance", { amount: balances[p.provider] })
-            : $t("linked.notConnected")
-        }}</span>
+        <span class="subtle">{{ p.playable ? balanceLabel(p.provider) : $t("linked.storedOnly") }}</span>
       </label>
     </fieldset>
     <p v-else-if="!loading && !error && !choice" class="subtle">

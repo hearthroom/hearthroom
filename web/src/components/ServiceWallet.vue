@@ -23,6 +23,8 @@ import { topUpUrl, WALLET_PAGE } from "@/lib/topup";
 
 const props = defineProps<{ provider: ProviderId; externalId: number }>();
 const wallet = ref<Wallet | null>(null);
+const walletLoading = ref(true);
+let walletSeq = 0;
 const { t, te, locale } = useI18n();
 
 const PAGE = 30;
@@ -219,20 +221,28 @@ async function claimToday() {
 }
 
 async function refresh() {
+  const seq = ++walletSeq;
+  walletLoading.value = true;
   void plans.load();
   try {
     const token = await accountToken(props.provider, props.externalId);
+    if (seq !== walletSeq) return;
     if (!token) throw new Error(t('auth.expired'));
-    wallet.value = await fetchWallet(token, props.provider);
-  } catch { wallet.value = null; }
-  void loadSummary();
+    const result = await fetchWallet(token, props.provider);
+    if (seq === walletSeq) wallet.value = result;
+  } catch {
+    if (seq === walletSeq) wallet.value = null;
+  } finally {
+    if (seq === walletSeq) walletLoading.value = false;
+  }
+  if (seq === walletSeq) void loadSummary();
 }
 onMounted(() => {
   refresh();
   // 在別的分頁充完值切回來：視窗一取得焦點就更新餘額與流水
   window.addEventListener("focus", refresh);
 });
-onBeforeUnmount(() => window.removeEventListener("focus", refresh));
+onBeforeUnmount(() => { walletSeq++; window.removeEventListener("focus", refresh); });
 // 線路名依介面語言給，換語言就重讀一次
 watch(() => [props.provider, props.externalId, locale.value], () => load(true), { immediate: true });
 </script>
@@ -251,7 +261,8 @@ watch(() => [props.provider, props.externalId, locale.value], () => load(true), 
         <p class="eyebrow">{{ $t("wallet.balance") }}</p>
         <p class="balance__num">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l1.9 4.1 4.5.5-3.3 3.1.9 4.4L8 11.4l-3.9 2.2.9-4.4L1.6 6.1l4.5-.5z" /></svg>
-          <span v-if="wallet">{{ whole(wallet.score + wallet.tempScore) }}</span>
+          <span v-if="walletLoading" role="status" class="subtle">{{ $t("linked.loading") }}</span>
+          <span v-else-if="wallet">{{ whole(wallet.score + wallet.tempScore) }}</span>
           <span v-else class="subtle">{{ $t("linked.balanceUnknown") }}</span>
         </p>
         <p v-if="wallet?.imageCreditsAvailable !== undefined" class="subtle balance__image">{{ $t("wallet.imageCredits", { n: whole(wallet.imageCreditsAvailable) }) }}</p>
