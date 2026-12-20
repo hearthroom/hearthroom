@@ -1,0 +1,11 @@
+{
+  "tier": "fix",
+  "try": "/pass",
+  "title": {
+    "zh-Hant": "聖誕通行證的每日任務完成就算星，忘了領的積分仍可之後在通行證頁領取。",
+    "zh-Hans": "圣诞通行证的每日任务完成就算星，忘了领的积分仍可之后在通行证页领取。",
+    "en": "Christmas Pass daily tasks now earn their star when you complete them, and you can claim the credits later.",
+    "ja": "クリスマスパスのミッションは達成した時点でスターになり、ポイントは後から受け取れます。",
+    "ko": "크리스마스 패스 미션은 완료하면 바로 별이 쌓이고, 포인트는 나중에 받아도 돼요."
+  }
+}

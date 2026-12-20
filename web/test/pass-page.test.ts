@@ -346,9 +346,9 @@ describe("通行證頁", () => {
     expect(text()).toContain("Double stars today");
   });
 
-  it("星星在領取任務獎勵時才算，寫出停止累積的時間", async () => {
+  it("完成任務就算星，寫出停止累積的時間", async () => {
     await mount();
-    expect(text()).toContain("Each task reward you claim adds 1 star");
+    expect(text()).toContain("Each task you complete adds 1 star");
     // 台北時間 12/31 04:00，跟讀者電腦的時區無關
     expect(el.querySelector("[data-deadline]")?.textContent).toContain("Stars stop counting at 12/31, 04:00 (UTC+8).");
     // 完成的任務不只靠打勾的符號
@@ -550,164 +550,120 @@ describe("升級提示", () => {
   });
 });
 
-describe("通行證頁：今日任務可領取（2026-12-20 進度滿了沒打勾）", () => {
-  const full = { checkin: { progress: 1, target: 1, claimed: true }, chat5: { progress: 5, target: 5, claimed: false }, chat15: { progress: 15, target: 15, claimed: false }, rotation: { progress: 1, target: 2, claimed: false } };
+describe("通行證頁：達標即算星，積分在同一顆膠囊領（2026-12-20 進度滿了沒打勾）", () => {
+  // 伺服器：達標就算星（claimed＝已算星）；簽到面板：積分還沒領
+  const full = { checkin: { progress: 1, target: 1, claimed: true }, chat5: { progress: 5, target: 5, claimed: true }, chat15: { progress: 15, target: 15, claimed: true }, rotation: { progress: 1, target: 2, claimed: false } };
   const items = () => [...el.querySelectorAll<HTMLElement>("[data-today] li")];
   const claimButtons = () => [...el.querySelectorAll<HTMLButtonElement>("[data-today] button")];
+  const credits = (id: string, status: string, p: number, n: number, amount: number) => ({ ...dailyTask(id, status, p, n), reward: { credits: amount } });
   beforeEach(() => {
-    reply = () => json({ pass: passOf("free", 0, { stars: 1, today: full }), owned: [] });
-    rewardsDaily = [dailyTask("chat5", "claimable", 5, 5), dailyTask("chat15", "claimable", 15, 15), dailyTask("rotation", "locked", 1, 2)];
+    reply = () => json({ pass: passOf("free", 1, { stars: 3, today: full }), owned: [] });
+    rewardsDaily = [credits("chat5", "claimable", 5, 5, 40), credits("chat15", "claimable", 15, 15, 80), dailyTask("rotation", "locked", 1, 2)];
   });
 
-  it("達標沒領的任務寫可領取，不寫 5 / 5；沒達標的照舊寫進度", async () => {
+  it("玩家截圖的狀態：三顆打勾，積分沒領的兩顆尾端有領取，輪換寫進度；進頁說一次幾項算星", async () => {
     await mount();
-    expect(claimButtons().map((b) => b.getAttribute("aria-label"))).toEqual(["Chat for 5 turns, ready to claim", "Chat for 15 turns, ready to claim"]);
+    expect(items().map((li) => li.classList.contains("is-done"))).toEqual([true, true, true, false]);
+    expect(claimButtons().map((b) => b.getAttribute("aria-label"))).toEqual(["Chat for 5 turns, star counted, credits ready to claim", "Chat for 15 turns, star counted, credits ready to claim"]);
+    expect(claimButtons().map((b) => b.querySelector(".pass-me__check")?.textContent)).toEqual(["✓", "✓"]);
     expect(claimButtons().every((b) => b.textContent?.includes("Claim"))).toBe(true);
     expect(text()).not.toContain("5 / 5");
-    expect(text()).not.toContain("15 / 15");
     expect([...el.querySelectorAll("[data-today] li:not(.is-done) small")].map((n) => n.textContent)).toEqual(["1 / 2"]);
+    expect(el.querySelector("[data-today-status]")?.textContent).toBe("3 of 4 tasks counted toward today's stars");
   });
 
-  it("按下就開箱領取，關掉後那一項打勾、重讀星星，焦點回到那一項", async () => {
+  it("領積分：說拿到多少，尾端領取消失、勾和星數不變，焦點回到那一項", async () => {
     await mount();
-    let claimedNow = false;
-    reply = () => json({ pass: passOf("free", 0, { stars: claimedNow ? 2 : 1, today: { ...full, chat5: { ...full.chat5, claimed: claimedNow } } }), owned: [] });
-    claimedNow = true;
+    rewardsDaily = [credits("chat5", "claimed", 5, 5, 40), credits("chat15", "claimable", 15, 15, 80), dailyTask("rotation", "locked", 1, 2)];
     calls.length = 0;
-    claimButtons()[0].click();
-    await flush();
-    expect(stageCtl.opened).toEqual([["task"]]);
-    expect(calls).toContainEqual({ method: "POST", path: "/me/rewards/tasks/chat5/claim" });
-    expect(calls.some((c) => c.path === "/me/pass")).toBe(true);
-    expect(items()[1].classList.contains("is-done")).toBe(true);
-    expect(document.activeElement).toBe(items()[1]);
-    expect(text()).toContain("2 Christmas stars");
-    expect(el.querySelector("[data-today-status]")?.textContent).toBe("2 of 4 tasks counted toward today's stars");
-    // 另一項還是可領取
-    expect(claimButtons().map((b) => b.getAttribute("aria-label"))).toEqual(["Chat for 15 turns, ready to claim"]);
-  });
-
-  it("開箱中途關掉（沒領到）：那一項仍可領取", async () => {
-    stageCtl.mode = "abort";
-    await mount();
-    claimButtons()[0].click();
-    await flush();
-    expect(calls.some((c) => c.path.startsWith("/me/rewards/tasks/"))).toBe(false);
-    expect(claimButtons()).toHaveLength(2);
-    expect(claimButtons()[0].disabled).toBe(false);
-  });
-
-  it("直接給積分的任務（正式站的每日任務）：不開舞台，領完說拿到多少、打勾、焦點回到那一項", async () => {
-    rewardsDaily = [{ ...dailyTask("chat5", "claimable", 5, 5), reward: { credits: 40 } }, dailyTask("chat15", "locked", 9, 15), dailyTask("rotation", "locked", 1, 2)];
-    let claimedNow = false;
-    reply = () => json({ pass: passOf("free", 0, { stars: claimedNow ? 2 : 1, today: { ...full, chat5: { ...full.chat5, claimed: claimedNow } } }), owned: [] });
-    await mount();
-    claimedNow = true;
     claimButtons()[0].click();
     await flush();
     expect(stageCtl.opened).toEqual([]);
     expect(calls).toContainEqual({ method: "POST", path: "/me/rewards/tasks/chat5/claim" });
     expect(el.querySelector(".toast")?.textContent).toBe("Claimed +40 credits");
     expect(items()[1].classList.contains("is-done")).toBe(true);
+    expect(items()[1].querySelector("button")).toBeNull();
+    expect(text()).toContain("3 Christmas stars");
     expect(document.activeElement).toBe(items()[1]);
+    expect(claimButtons().map((b) => b.getAttribute("aria-label"))).toEqual(["Chat for 15 turns, star counted, credits ready to claim"]);
   });
 
-  it("領完通行證還沒跟上：面板寫領完就先留著勾；面板寫處理中就寫處理中", async () => {
-    rewardsDaily = [{ ...dailyTask("chat5", "claimable", 5, 5), reward: { credits: 40 } }, { ...dailyTask("chat15", "claimable", 15, 15), reward: { credits: 80 } }, dailyTask("rotation", "locked", 1, 2)];
+  it("任務獎勵是寶箱時照舊開箱；中途關掉沒領到，那一顆仍可領", async () => {
+    rewardsDaily = [dailyTask("chat5", "claimable", 5, 5), dailyTask("chat15", "claimable", 15, 15), dailyTask("rotation", "locked", 1, 2)];
     await mount();
-    // 通行證一直回沒算；面板：chat5 領完、chat15 處理中
-    rewardsDaily = [{ ...dailyTask("chat5", "claimed", 5, 5), reward: { credits: 40 } }, { ...dailyTask("chat15", "claimable", 15, 15), reward: { credits: 80 } }, dailyTask("rotation", "locked", 1, 2)];
+    rewardsDaily = [dailyTask("chat5", "claimed", 5, 5), dailyTask("chat15", "claimable", 15, 15), dailyTask("rotation", "locked", 1, 2)];
     claimButtons()[0].click();
     await flush();
+    expect(stageCtl.opened).toEqual([["task"]]);
+    expect(items()[1].querySelector("button")).toBeNull();
     expect(items()[1].classList.contains("is-done")).toBe(true);
-    rewardsDaily = [{ ...dailyTask("chat5", "claimed", 5, 5), reward: { credits: 40 } }, { ...dailyTask("chat15", "pending", 15, 15), reward: { credits: 80 } }, dailyTask("rotation", "locked", 1, 2)];
-    claimButtons()[0].click();
-    await flush();
-    expect(items()[1].classList.contains("is-done")).toBe(true);
-    expect(items()[2].classList.contains("is-done")).toBe(false);
-    expect(items()[2].textContent).toContain("Processing");
-  });
+    expect(document.activeElement).toBe(items()[1]);
 
-  it("領取回處理中：不先打勾、不說拿到多少，照面板寫處理中", async () => {
-    rewardsDaily = [{ ...dailyTask("chat5", "claimable", 5, 5), reward: { credits: 40 } }, dailyTask("chat15", "locked", 9, 15), dailyTask("rotation", "locked", 1, 2)];
-    claimStatus = "pending";
-    await mount();
-    rewardsDaily = [{ ...dailyTask("chat5", "pending", 5, 5), reward: { credits: 40 } }, dailyTask("chat15", "locked", 9, 15), dailyTask("rotation", "locked", 1, 2)];
-    claimButtons()[0].click();
-    await flush();
-    expect(el.querySelector<HTMLElement>(".toast")?.hidden).toBe(true);
-    expect(items()[1].classList.contains("is-done")).toBe(false);
-    expect(items()[1].textContent).toContain("Processing");
-  });
-
-  it("面板還沒跟上（仍寫可領取）：剛領到的勾不收回", async () => {
-    rewardsDaily = [{ ...dailyTask("chat5", "claimable", 5, 5), reward: { credits: 40 } }, dailyTask("chat15", "locked", 9, 15), dailyTask("rotation", "locked", 1, 2)];
-    await mount();
-    claimButtons()[0].click();
-    await flush();
-    expect(items()[1].classList.contains("is-done")).toBe(true);
-    expect(claimButtons()).toHaveLength(0);
-  });
-
-  it("領完錢包重讀失敗：照樣打勾，另一項仍按得下去", async () => {
-    rewardsDaily = [{ ...dailyTask("chat5", "claimable", 5, 5), reward: { credits: 40 } }, { ...dailyTask("chat15", "claimable", 15, 15), reward: { credits: 80 } }, dailyTask("rotation", "locked", 1, 2)];
-    session.walletFails = true;
-    await mount();
-    claimButtons()[0].click();
-    await flush();
-    expect(items()[1].classList.contains("is-done")).toBe(true);
-    expect(claimButtons()[0].disabled).toBe(false);
+    stageCtl.mode = "abort";
     calls.length = 0;
     claimButtons()[0].click();
     await flush();
-    expect(calls).toContainEqual({ method: "POST", path: "/me/rewards/tasks/chat15/claim" });
+    expect(calls.some((c) => c.path.startsWith("/me/rewards/tasks/"))).toBe(false);
+    expect(claimButtons()).toHaveLength(1);
+    expect(claimButtons()[0].disabled).toBe(false);
   });
 
-  it("這一顆星剛好升級：只留升級提示，不疊 toast；先前沒看的升級提示不影響這次的 toast", async () => {
-    rewardsDaily = [{ ...dailyTask("chat5", "claimable", 5, 5), reward: { credits: 40 } }, { ...dailyTask("chat15", "claimable", 15, 15), reward: { credits: 80 } }, dailyTask("rotation", "locked", 1, 2)];
-    let level = 0, stars = 1;
-    const today = () => ({ ...full, chat5: { ...full.chat5, claimed: level >= 1 }, chat15: { ...full.chat15, claimed: stars >= 3 } });
-    reply = () => json({ pass: passOf("free", level, { stars, today: today() }), owned: [] });
-    await mount();
-    level = 1; stars = 2;
-    claimButtons()[0].click();
-    await flush();
-    expect(el.querySelector<HTMLElement>(".toast")?.hidden).toBe(true);
-    // Lv1 的提示沒按掉；下一項沒升級，照樣說拿到多少
-    stars = 3;
-    claimButtons()[0].click();
-    await flush();
-    expect(el.querySelector(".toast")?.textContent).toBe("Claimed +40 credits");
-  });
-
-  it("直接給積分的任務領不到：仍可領取，按鈕寫再試一次", async () => {
-    rewardsDaily = [{ ...dailyTask("chat5", "claimable", 5, 5), reward: { credits: 40 } }, dailyTask("chat15", "locked", 9, 15), dailyTask("rotation", "locked", 1, 2)];
+  it("積分領不到：勾留著，尾端寫再試一次，朗讀也說星已算", async () => {
     claimFails = true;
     await mount();
     claimButtons()[0].click();
     await flush();
-    expect(items()[1].classList.contains("is-done")).toBe(false);
+    expect(items()[1].classList.contains("is-done")).toBe(true);
     expect(claimButtons()[0].textContent).toContain("Try again");
-    expect(claimButtons()[0].getAttribute("aria-label")).toBe("Chat for 5 turns, not claimed, try again");
+    expect(claimButtons()[0].getAttribute("aria-label")).toBe("Chat for 5 turns, star counted, credits not claimed, try again");
     expect(claimButtons()[0].disabled).toBe(false);
+    expect(document.activeElement).toBe(claimButtons()[0]);
   });
 
-  it("簽到面板讀不到：任務列照舊寫進度，沒有錯誤字也沒有可領取", async () => {
+  it("領取回處理中：不說拿到多少，勾照通行證留著", async () => {
+    claimStatus = "pending";
+    await mount();
+    rewardsDaily = [credits("chat5", "pending", 5, 5, 40), credits("chat15", "claimable", 15, 15, 80), dailyTask("rotation", "locked", 1, 2)];
+    claimButtons()[0].click();
+    await flush();
+    expect(el.querySelector<HTMLElement>(".toast")?.hidden).toBe(true);
+    expect(items()[1].classList.contains("is-done")).toBe(true);
+    expect(items()[1].querySelector("button")).toBeNull();
+    expect(items()[1].textContent).not.toContain("Processing");
+  });
+
+  it("領完錢包重讀失敗：另一顆仍按得下去", async () => {
+    session.walletFails = true;
+    await mount();
+    claimButtons()[0].click();
+    await flush();
+    expect(claimButtons()[0].disabled).toBe(false);
+    calls.length = 0;
+    claimButtons()[claimButtons().length - 1].click();
+    await flush();
+    expect(calls).toContainEqual({ method: "POST", path: "/me/rewards/tasks/chat15/claim" });
+  });
+
+  it("星沒算的（領取被扣住審核中）寫處理中、不打勾；簽到面板讀不到時只看通行證", async () => {
+    rewardsDaily = [credits("chat5", "pending", 5, 5, 40), credits("chat15", "claimable", 15, 15, 80), dailyTask("rotation", "locked", 1, 2)];
+    reply = () => json({ pass: passOf("free", 0, { stars: 2, today: { ...full, chat5: { ...full.chat5, claimed: false } } }), owned: [] });
+    await mount();
+    expect(items()[1].classList.contains("is-done")).toBe(false);
+    expect(items()[1].textContent).toContain("Processing");
+    expect(claimButtons()).toHaveLength(1);
+
     rewardsDaily = null;
     await mount();
     expect(claimButtons()).toHaveLength(0);
-    expect([...el.querySelectorAll("[data-today] li:not(.is-done) small")].map((n) => n.textContent)).toEqual(["5 / 5", "15 / 15", "1 / 2"]);
+    expect(items().map((li) => li.classList.contains("is-done"))).toEqual([true, false, true, false]);
   });
 
-  it("領了還在處理中：寫處理中，不能再按；通行證已算星就照通行證打勾", async () => {
-    rewardsDaily = [dailyTask("chat5", "pending", 5, 5), dailyTask("chat15", "claimable", 15, 15), dailyTask("rotation", "claimed", 2, 2)];
-    reply = () => json({ pass: passOf("free", 0, { stars: 2, today: { ...full, chat15: { ...full.chat15, claimed: true } } }), owned: [] });
+  it("伺服器還沒改（達標沒算星）：照樣可在這裡領，圈內不打勾", async () => {
+    reply = () => json({ pass: passOf("free", 0, { stars: 1, today: { ...full, chat5: { ...full.chat5, claimed: false }, chat15: { ...full.chat15, claimed: false } } }), owned: [] });
     await mount();
-    expect(items()[1].textContent).toContain("Processing");
-    expect(claimButtons()).toHaveLength(0);
-    expect(items()[2].classList.contains("is-done")).toBe(true);
-    // 面板說領了、通行證沒算：星星以通行證為準，照舊寫進度
-    expect(items()[3].querySelector("small")?.textContent).toBe("1 / 2");
+    expect(claimButtons()).toHaveLength(2);
+    expect(claimButtons().map((b) => b.querySelector(".pass-me__check")?.textContent)).toEqual(["", ""]);
+    expect(items()[1].classList.contains("is-done")).toBe(false);
   });
 });
 

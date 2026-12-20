@@ -5,7 +5,7 @@
  * 都照 Harbor 回的表，這裡不留價格。一次掛載只讀一次（頁首到期時的同步若正在路上就共用），不輪詢。
  * 活動沒開（404）就回首頁；Harbor 讀不到時數字寫讀不到，擁有的裝扮照列；令牌被拒請他重新登入。
  */
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import AccountIcon from "@/components/AccountIcon.vue";
@@ -19,12 +19,11 @@ import { skinOf, type EffectiveAppearance } from "@/lib/community-appearance";
 import { useAppearance } from "@/lib/appearance";
 import { relativeTime, whole } from "@/lib/format";
 import { pageTitle } from "@/lib/i18n";
-import { installPrompt } from "@/lib/pwa";
 import type { RewardTask } from "@/lib/rewards";
 import { loginPath } from "@/lib/login-return";
 import { planDate, planPrice } from "@/lib/period-plan";
 import {
-  cosmeticName, eventClock, levelUp, loadPass, packCompare, passCheckout, projectedTooLate, reachableLevel, rowCredits, saleOpenAt, SALE_END, SALE_LAST_DAY, SALE_START,
+  cosmeticName, eventClock, loadPass, packCompare, passCheckout, projectedTooLate, reachableLevel, rowCredits, saleOpenAt, SALE_END, SALE_LAST_DAY, SALE_START,
   TASKS, TIERS, upgradeCredits, type PassView, type Product, type TaskState, type Tier,
 } from "@/lib/pass";
 import { useSession } from "@/lib/session";
@@ -114,17 +113,16 @@ const projected = computed(() => {
   if (!p?.projectedMaxOn) return "";
   return projectedTooLate(p) ? t("pass.projectedLate") : t("pass.projected", { date: planDate(p.projectedMaxOn, locale.value) });
 });
-/** 剛在這頁領完、通行證還沒重讀到的項：先打勾；重讀失敗也留著 */
-const justClaimed = ref(new Set<string>());
 /**
- * 任務狀態：領了獎勵才算完成（星星跟著領取算，以通行證為準）。沒算的項看簽到面板：達標沒領寫可領取、
- * 領了還在處理寫處理中，其餘寫進度。簽到不在這裡領（補簽、月卡代領都在簽到頁）。
+ * 任務狀態分兩件事：星有沒有算（通行證 claimed：達標或領了就算，打勾）、積分有沒有領（簽到面板）。
+ * 積分還沒領的項，尾端多一個領取；領了還在處理、星也還沒算的寫處理中；其餘沒算的寫進度。
+ * 簽到不在這裡領（補簽、月卡代領都在簽到頁）。
  */
 function task(k: (typeof TASKS)[number], state: TaskState | undefined) {
-  const done = !!state?.claimed || justClaimed.value.has(k);
-  const r = done || k === "checkin" ? undefined : rewards.panel?.tasks.daily.find((x) => x.id === k);
+  const done = !!state?.claimed;
+  const r = k === "checkin" ? undefined : rewards.panel?.tasks.daily.find((x) => x.id === k);
   const claimable = r?.status === "claimable" ? r : null;
-  const pending = r?.status === "pending";
+  const pending = !done && r?.status === "pending";
   return { done, claimable, pending, progress: state && !done && !claimable && !pending && state.target ? `${whole(state.progress)} / ${whole(state.target)}` : "" };
 }
 const tasks = computed(() => TASKS.map((k) => ({ k, ...task(k, pass.value?.today?.[k]) })));
@@ -135,8 +133,11 @@ interface StageRun { id: number; k: string; chest: string; request: () => Promis
 const stage = shallowRef<StageRun | null>(null);
 let runs = 0;
 let outcome: StageOutcome | null = null;
-/** 給螢幕閱讀器：領完說今天幾項算進星星 */
+/** 給螢幕閱讀器：進頁（或回到頁面）時說一次今天幾項算進星星；領取不改星數，不再宣告 */
 const counted = ref("");
+watch(() => !!pass.value, (ready) => {
+  if (ready) void nextTick(() => { counted.value = t("pass.task.counted", { n: tasks.value.filter((x) => x.done).length, total: TASKS.length }); });
+}, { immediate: true });
 /** 直接給積分的任務（沒有寶箱）領不到時，按鈕改寫再試一次（同簽到頁） */
 const claimFailed = ref(new Set<string>());
 const toast = ref("");
@@ -153,11 +154,10 @@ async function claim(k: string, r: RewardTask) {
   }
   let ok = false;
   let amount = 0;
-  const levelBefore = levelUp.value;
   try {
     const c = await rewards.claimTask(r);
     claimFailed.value.delete(k);
-    // 只有真的發了才先打勾、說拿到多少；處理中或沒發放的照重讀的結果寫
+    // 只有真的發了才說拿到多少；處理中或沒發放的照重讀的結果寫
     ok = c.status === "granted";
     amount = c.credits ?? r.reward.credits ?? 0;
   } catch {
@@ -165,13 +165,11 @@ async function claim(k: string, r: RewardTask) {
     claimFailed.value = new Set([...claimFailed.value, k]);
   }
   try {
-    await afterClaim(k, ok);
+    await afterClaim();
   } finally {
     claiming.value = null;
   }
-  // 這一顆星剛好升級、升級提示也真的會貼底出現時，不再疊一個 toast（積分照樣在錢包）
-  const levelNotice = levelUp.value > levelBefore && !installPrompt.onScreen;
-  if (ok && !levelNotice) say(t("task.claimed.toast", { amount: whole(amount) }));
+  if (ok) say(t("task.claimed.toast", { amount: whole(amount) }));
   await nextTick();
   focusTask(k);
 }
@@ -185,7 +183,7 @@ async function closeStage() {
   stage.value = null;
   if (!run) return;
   try {
-    await afterClaim(run.k, !!outcome?.claims.some((c) => c.status === "granted"));
+    await afterClaim();
   } finally {
     claiming.value = null;
   }
@@ -194,22 +192,16 @@ async function closeStage() {
   window.scrollTo({ top: run.scrollY, behavior: "instant" as ScrollBehavior });
   focusTask(run.k);
 }
-/** 領完重讀通行證（星星、等級）、簽到面板與錢包；沒領到也重讀面板，逾時其實已入帳的會變成打勾 */
-async function afterClaim(k: string, ok: boolean) {
-  if (ok) justClaimed.value = new Set([...justClaimed.value, k]);
+/** 領完重讀簽到面板與錢包（領取鈕換成已領）和通行證（星星不因領取而變，照讀以防伺服器較舊）；沒領到也重讀 */
+async function afterClaim() {
   const id = session.me?.accountNumId;
-  let reread = false;
   const passAgain = async () => {
     const token = id ? await session.accessToken() : null;
     const v = token ? await loadPass(token, String(id)).catch(() => null) : null;
-    if (v?.state === "ok") { view.value = v; reread = true; }
+    if (v?.state === "ok") view.value = v;
   };
   // 重讀失敗（含錢包）不影響已領到的結果：照現有畫面，下次進頁再讀
   await Promise.all([passAgain().catch(() => {}), rewards.settle().catch(() => {})]);
-  // 重讀到了：通行證算進星星的照通行證；面板明確寫處理中或沒發放的照面板；其餘（通行證或面板還沒跟上）先留著勾
-  if (reread) justClaimed.value = new Set([...justClaimed.value].filter((x) => !pass.value?.today?.[x as (typeof TASKS)[number]]?.claimed
-    && !["pending", "not_granted"].includes(rewards.panel?.tasks.daily.find((d) => d.id === x)?.status ?? "")));
-  if (ok) counted.value = t("pass.task.counted", { n: tasks.value.filter((x) => x.done).length, total: TASKS.length });
 }
 
 const rowOpen = (row: Tier) => row === "free" || (row === "basic" ? pass.value?.tier !== "free" : pass.value?.tier === "plus");
@@ -293,7 +285,7 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
               <ul class="pass-me__today" data-today>
                 <li v-for="x in tasks" :key="x.k" :data-task="x.k" tabindex="-1" :class="{ 'is-done': x.done, 'is-claimable': x.claimable, 'is-pending': x.pending }">
                   <button v-if="x.claimable" type="button" class="pass-me__claim" :disabled="claiming === x.k" :aria-busy="claiming === x.k" :aria-label="$t(claimFailed.has(x.k) ? 'pass.task.retryAria' : 'pass.task.claimAria', { task: $t(`pass.task.${x.k}`) })" @click="claim(x.k, x.claimable)">
-                    <span class="pass-me__check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4" rx="1" /><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8M12 8v13M12 8S10.5 3 8 3a2.5 2.5 0 0 0 0 5M12 8s1.5-5 4-5a2.5 2.5 0 0 1 0 5" /></svg></span>
+                    <span class="pass-me__check" aria-hidden="true">{{ x.done ? "✓" : "" }}</span>
                     <span class="pass-me__label">{{ $t(`pass.task.${x.k}`) }}</span>
                     <span class="pass-me__cta" aria-hidden="true">{{ claimFailed.has(x.k) ? $t("task.cta.retry") : $t("task.cta.claim") }}</span>
                   </button>
@@ -488,7 +480,7 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
 .pass-me__today li:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .pass-me__check svg { width: 14px; height: 14px; }
 .pass-me__today li.is-pending .pass-me__check { box-shadow: none; color: var(--text-3); }
-/* 可領取：整顆是按鈕，淡底細框（同簽到頁的領取鍵），不搶購買的實心主行動 */
+/* 積分可領取：整顆是按鈕，淡底細框（同簽到頁的領取鍵），不搶購買的實心主行動；星已算時圈內照樣打勾 */
 .pass-me__today li.is-claimable { padding: 0; background: none; }
 .pass-me__claim { position: relative; display: inline-flex; align-items: center; gap: var(--s-1); max-width: 100%; min-height: 30px; padding: 0 var(--s-3) 0 var(--s-1); border: 0; border-radius: var(--r-pill); background: var(--accent-tint); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 35%, transparent); color: var(--text); font: inherit; font-size: 13px; text-align: start; cursor: pointer; }
 .pass-me__claim::before { content: ""; position: absolute; inset: -3px; }
