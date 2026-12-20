@@ -1,3 +1,4 @@
+import { blogLocale, type Localized as EventTitle } from "./blog";
 import { staffLabel, type ReviewerNames } from "./reviewer-name";
 import { NOT_REVIEWER_DELETED } from "./reviewer-card-visibility";
 import { cardForReopen, currentReopenVersion, PUBLIC_REOPEN_SOURCE, reopenApprovalMetadata } from "./review-reopen-metadata";
@@ -154,6 +155,7 @@ export const claimIsLive = (row: { claimed_by: string | null; claimed_at: number
   !!row.claimed_by && row.claimed_at !== null && (now - row.claimed_at < CLAIM_TTL_MS || (!!row.flip_by && row.claimed_by === row.flip_by));
 
 export interface QueueItem {
+  event?: { id: string; title: string };
   lengthExempt:boolean;
   id: string;
   kind: SubmissionKind;
@@ -240,7 +242,20 @@ export async function requireFlipReviewAge(db: D1Database, submissionId: string,
 export interface QueueDiff { state: "pending" | "done" | "no_base" | "unreadable"; summary: Record<string, unknown> | null }
 
 export interface QueueAuthor { tier: AuthorTier; manualTier: boolean; batchSuspected: boolean; deviceAccounts: number | null }
-export type QueueTab = "new" | "manual" | "updates";
+export type QueueTab = "new" | "manual" | "updates" | "entries";
+const ENTRY_JOIN = `LEFT JOIN card_event_entries ce ON ce.provider=c.provider AND ce.source_role_id=c.source_role_id AND ce.state='entered'
+  LEFT JOIN card_events ev ON ev.id=ce.event_id AND ev.state='open'`;
+type ReviewEventRow = { event_id: string | null; event_title: string | null };
+function reviewEvent(row: ReviewEventRow, lang: string) {
+  if (!row.event_id || !row.event_title) return undefined;
+  const title: EventTitle = JSON.parse(row.event_title);
+  return { id: row.event_id, title: title[blogLocale(lang)] ?? title["zh-Hant"] ?? Object.values(title)[0] ?? row.event_id };
+}
+export async function reviewCardEvent(db: D1Database, cardId: string, lang: string) {
+  const row = await db.prepare(`SELECT ev.id AS event_id, ev.title AS event_title FROM cards c ${ENTRY_JOIN} WHERE c.id=?`)
+    .bind(cardId).first<ReviewEventRow>();
+  return row && reviewEvent(row, lang);
+}
 /** 新卡＝這張卡從沒被審過；其餘（更新、駁回後重送、重新審核）在「更新」 */
 export const NEW_CARD = (s: string, seekByCard = false) =>
   `(${s}.reopen_of IS NULL AND ${s}.kind='first' AND NOT EXISTS(SELECT 1 FROM review_submissions p${seekByCard ? " INDEXED BY idx_submissions_card" : ""} WHERE ${EARLIER_DECIDED("p", s)}))`;
@@ -277,40 +292,45 @@ export async function assertReviewNotWithdrawn(db: D1Database, id: string): Prom
 
 /** 各分頁的待審數（獨立計數，不受清單 200 筆上限影響） */
 // 審核頁定時重整。同一個 Worker 實例 60 秒內共用一份結果。
-interface QueueCounts { new: number; manual: number; updates: number; dropped: number }
-let queueCountsMemo: { at: number; value: Promise<QueueCounts> } | null = null;
+interface QueueCounts { entries?: number; new: number; manual: number; updates: number; dropped: number }
+let queueCountsMemo: { events: boolean; at: number; value: Promise<QueueCounts> } | null = null;
 export const QUEUE_COUNTS_TTL_MS = 60_000;
 export function resetQueueCountsMemo() { queueCountsMemo = null; }
-export async function queueCounts(db: D1Database, now = Date.now(), fresh = false): Promise<QueueCounts> {
-  if (!fresh && queueCountsMemo && now - queueCountsMemo.at < QUEUE_COUNTS_TTL_MS) return queueCountsMemo.value;
-  const value = queueCountsFresh(db);
-  queueCountsMemo = { at: now, value };
+export async function queueCounts(db: D1Database, now = Date.now(), fresh = false, events = false): Promise<QueueCounts> {
+  if (!fresh && queueCountsMemo?.events === events && now - queueCountsMemo.at < QUEUE_COUNTS_TTL_MS) return queueCountsMemo.value;
+  const value = queueCountsFresh(db, events);
+  queueCountsMemo = { at: now, value, events };
   value.catch(() => { if (queueCountsMemo?.value === value) queueCountsMemo = null; });
   return value;
 }
-async function queueCountsFresh(db: D1Database): Promise<QueueCounts> {
+async function queueCountsFresh(db: D1Database, events: boolean): Promise<QueueCounts> {
   // D1 可能用 (status, submitted_at) 跨卡掃歷史；逐張待審單只查同卡，並以總數扣掉另外兩類求更新數。
   const row = await db.prepare(`SELECT
       COUNT(*) AS total,
-      SUM(CASE WHEN ${NOT_DROPPED("s")} AND s.manual_review_id IS NULL AND ${NEW_CARD("s", true)} THEN 1 ELSE 0 END) AS new_cards,
+      ${events ? `SUM(CASE WHEN ${NOT_DROPPED("s")} AND s.manual_review_id IS NULL AND ev.id IS NOT NULL THEN 1 ELSE 0 END) AS entries,` : ""}
+      SUM(CASE WHEN ${NOT_DROPPED("s")} AND s.manual_review_id IS NULL ${events ? "AND ev.id IS NULL" : ""} AND ${NEW_CARD("s", true)} THEN 1 ELSE 0 END) AS new_cards,
       SUM(CASE WHEN ${NOT_DROPPED("s")} AND s.manual_review_id IS NOT NULL THEN 1 ELSE 0 END) AS manual_cards,
       SUM(CASE WHEN NOT ${NOT_DROPPED("s")} THEN 1 ELSE 0 END) AS dropped
-    FROM review_submissions s JOIN cards c ON c.id = s.card_id WHERE s.status = 'pending' AND ${NOT_DECIDED} AND ${NOT_WITHDRAWING}`).first<{ total: number; new_cards: number | null; manual_cards: number | null; dropped: number | null }>();
+    FROM review_submissions s JOIN cards c ON c.id = s.card_id ${events ? ENTRY_JOIN : ""} WHERE s.status = 'pending' AND ${NOT_DECIDED} AND ${NOT_WITHDRAWING}`).first<{ entries?: number | null; total: number; new_cards: number | null; manual_cards: number | null; dropped: number | null }>();
   const newCards = row?.new_cards ?? 0;
   const manual = row?.manual_cards ?? 0;
   const dropped = row?.dropped ?? 0;
-  return { new: newCards, manual, updates: (row?.total ?? 0) - newCards - manual - dropped, dropped };
+  const entries = row?.entries ?? 0;
+  return { new: newCards, manual, updates: (row?.total ?? 0) - newCards - manual - dropped - entries, dropped, ...(events ? { entries } : {}) };
 }
 
 /**
  * 佇列：待審的單，最舊的在前；不受理的不在這裡。不帶作者身分，只帶作者標記與同裝置帳號數。
  * tab 分「新卡」「更新」；頭部作者的快速審排在前面，但不蓋過冷凍與別人領著的卡。
  */
-export async function listQueue(db: D1Database, memberId: string, now: number, lang: string, tab?: QueueTab, managedNew = false, names?: ReviewerNames): Promise<QueueItem[]> {
+export async function listQueue(db: D1Database, memberId: string, now: number, lang: string, tab?: QueueTab, managedNew = false, names?: ReviewerNames, events = tab === "entries"): Promise<QueueItem[]> {
+  // 人工轉交保持原有權限，參賽標籤仍顯示。分組外的審核人沿用原佇列。
+  const ordinary = events && !managedNew ? "AND ev.id IS NULL" : "";
   const filters = {
-    new: `AND s.manual_review_id IS NULL AND ${NEW_CARD("s", true)}`,
+    entries: "AND s.manual_review_id IS NULL AND ev.id IS NOT NULL",
+    new: `AND s.manual_review_id IS NULL ${ordinary} AND ${NEW_CARD("s", true)}`,
     manual: "AND s.manual_review_id IS NOT NULL",
-    updates: `AND s.manual_review_id IS NULL AND NOT ${NEW_CARD("s", true)}`,
+    updates: `AND s.manual_review_id IS NULL ${ordinary} AND NOT ${NEW_CARD("s", true)}`,
   };
   const managedFilter = managedNew ? "AND s.flip_of IS NULL" : "";
   const rows = await db
@@ -328,12 +348,13 @@ export async function listQueue(db: D1Database, memberId: string, now: number, l
               (SELECT COUNT(*) FROM review_stamps st WHERE st.submission_id = s.id AND st.member_id = ?1) AS mine,
               (SELECT COUNT(*) FROM review_submissions p WHERE ${EARLIER_DECIDED("p", "s")}) AS earlier,
               (SELECT p.status FROM review_submissions p WHERE ${EARLIER_DECIDED("p", "s")} ORDER BY p.submitted_at DESC, p.rowid DESC LIMIT 1) AS previous_status, ${HOLD_COLUMNS},
+              ${events ? "ev.id AS event_id, ev.title AS event_title," : ""}
               (SELECT g.author_tags FROM card_game_reviews g WHERE g.version_id = v.version_id AND g.status = 'pending') AS game_tags,
               v.member_id AS author_member, sd.device_hash, COALESCE(f.after_drop, 0) AS after_drop, dd.state AS diff_state, dd.summary AS diff_summary,
               s.flip_of, s.flip_by, s.flip_reason, COALESCE(NULLIF(fm.display_name, ''), fm.handle) AS flip_name,
               (SELECT o.decided_at FROM review_submissions o WHERE o.id = s.flip_of) AS flip_rejected_at,
               ${flipInitiatorEligible("s", "s.flip_by")} AS flip_by_active, ${MANUAL_AUDIT_FIELDS}
-       FROM review_submissions s JOIN cards c ON c.id = s.card_id LEFT JOIN card_numbers cn ON cn.num=c.id
+       FROM review_submissions s JOIN cards c ON c.id = s.card_id LEFT JOIN card_numbers cn ON cn.num=c.id ${events ? ENTRY_JOIN : ""}
        -- 改判單待審時版本列還在原本駁回的那張單上（見 0152）
        LEFT JOIN hosting_versions v ON v.submission_id IN (s.id, s.flip_of) ${HOLD_JOIN} LEFT JOIN members fm ON fm.id = s.flip_by
        LEFT JOIN review_submission_devices sd ON sd.submission_id = s.id LEFT JOIN review_submission_features f ON f.submission_id = s.id
@@ -343,7 +364,7 @@ export async function listQueue(db: D1Database, memberId: string, now: number, l
        ORDER BY ${tab === "manual" ? "mh.created_at, s.submitted_at" : "s.submitted_at"} ASC LIMIT 200`,
     )
     .bind(memberId)
-    .all<CoverFlags & ManualReviewRow & {
+    .all<CoverFlags & ManualReviewRow & ReviewEventRow & {
       id: string; kind: SubmissionKind; submitted_at: number; claimed_by: string | null; claimed_at: number | null; claim_generation: string;
       card_id: string; source_role_id: string; names: string; summaries: string; avatar_url: string | null; zone: string; tags: string;
       length_exempt:number;fast_track_duplicate:number;approvals: number; mine: number; rating: string | null; earlier: number; review_length_total: number | null; review_worldbook_entries: number | null; review_regex_rules: number | null;
@@ -397,6 +418,7 @@ export async function listQueue(db: D1Database, memberId: string, now: number, l
     afterDrop: !!r.after_drop,
     diff: r.diff_state ? { state: r.diff_state as QueueDiff["state"], summary: r.diff_summary ? JSON.parse(r.diff_summary) as Record<string, unknown> : null } : null,
     authorMark,
+    ...(events && r.event_id ? { event: reviewEvent(r, lang) } : {}),
     game: r.game_tags === null ? null : { tags: JSON.parse(r.game_tags) as number[] },
     fast,
     fastTrackDuplicate: !!r.fast_track_duplicate && r.author_member !== memberId,

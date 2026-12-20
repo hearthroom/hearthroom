@@ -67,7 +67,7 @@ for (const table of ["card_update_cooldown_exempt", "card_update_events", "card_
   statements.push(env.DB.prepare("UPDATE feature_gates SET mode='group',group_id='game-preview' WHERE feature='games'"));
   // 卡片賽事：開關回到上線值，只留聖誕屆次（migrations/0228）
   statements.push(env.DB.prepare("UPDATE feature_gates SET mode='group',group_id='events-preview' WHERE feature='events'"));
-  statements.push(...['card_event_entries','card_event_groups'].map(t=>env.DB.prepare(`DELETE FROM ${t}`)));
+  statements.push(env.DB.prepare("DELETE FROM card_event_entries"), env.DB.prepare("DELETE FROM card_event_groups WHERE event_id<>'xmas-2026'"));
   statements.push(env.DB.prepare("DELETE FROM card_events WHERE id<>'xmas-2026'"));
   await env.DB.batch(statements);
   resetFeatureGateCache();

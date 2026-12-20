@@ -26,7 +26,7 @@ const card = (num: number) => ({
 beforeEach(() => {
   i18n.global.locale.value = "zh-Hant" as never;
   vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date("2026-12-24T12:00:00+08:00"));
+  vi.setSystemTime(new Date("2026-12-25T08:00:00+08:00"));
   vi.stubGlobal("fetch", fetchMock);
   fetchMock.mockClear();
   session.me = null;
@@ -45,6 +45,14 @@ async function mount() {
 
 it("switch off: no request, nothing drawn", async () => {
   setXmasMode("off");
+  await mount();
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(host.textContent).toBe("");
+});
+
+it("does not ask for standings during signup", async () => {
+  vi.setSystemTime(new Date("2026-12-25T07:59:59+08:00"));
+  setXmasMode("on");
   await mount();
   expect(fetchMock).not.toHaveBeenCalled();
   expect(host.textContent).toBe("");
@@ -71,7 +79,8 @@ it("results phase with nothing skipped, and an empty live list guides instead of
   app!.unmount(); host.remove();
   body = { phase: "live", items: [] };
   await mount();
-  expect(host.textContent).toContain("有了熱度，就會排在這裡");
+  expect(host.textContent).toContain(i18n.global.t("xmasPick.empty"));
+  expect(i18n.global.t("xmasPick.empty")).toContain("已報名的卡片");
 });
 
 it("preview: only a preview member (admin or internal account) loads it, signed in", async () => {

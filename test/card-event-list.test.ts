@@ -7,13 +7,14 @@ import worker from "../src/index";
 import { snapshotCache } from "../src/snapshot-cache";
 import { bearer, eventsGate, identities, makeMember, resetDb, restoreUpstream } from "./helpers";
 
-// 公開名單：聖誕窗口內首次公開的卡、報名制放出後的卡；成人卡、標籤、數量只給開了成人開關的人。
+// 公開名單：主動報名聖誕的卡、報名制放出後的卡；成人卡、標籤、數量只給開了成人開關的人。
 const START = Date.parse(XMAS_2026.pick.publish.start), END = Date.parse(XMAS_2026.pick.publish.end);
 const VIEWER = 11001;
 let generation = 0;
 
 beforeEach(async () => {
   await resetDb();
+  vi.spyOn(Date, "now").mockReturnValue(START + DAY_MS);
   snapshotCache.namespace = `card-event-list-${++generation}-${Date.now()}`;
   identities({ viewer: VIEWER });
   await makeMember(VIEWER);
@@ -23,12 +24,13 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.restoreAllMocks(); restoreUpstream(); });
 
-type Opts = { heat?: number; talks?: number; rating?: string; tags?: string[]; author?: number; name?: string; hidden?: number };
+type Opts = { ordinary?: boolean; heat?: number; talks?: number; rating?: string; tags?: string[]; author?: number; name?: string; hidden?: number };
 /** 直接寫一張公開卡；publishedAt 同時是首次公開時間。 */
 async function card(id: number, publishedAt: number, o: Opts = {}) {
   await env.DB.prepare("INSERT INTO cards(id,source_role_id,author_num_id,author_name,names,summaries,tags,registered_at,last_synced_at,status,provider,rating,heat,talk_num,board_hidden) VALUES(?,?,?,?,?,'{}',?,?,1,'approved','arkolink',?,?,?,?)")
     .bind(id, `list-${id}`, o.author ?? 12001, `作者${id}`, JSON.stringify({ zh: o.name ?? `卡${id}` }), JSON.stringify(o.tags ?? []), publishedAt, o.rating ?? "G", o.heat ?? 0, o.talks ?? 0, o.hidden ?? 0).run();
   await env.DB.prepare("INSERT INTO rank_publications(card_id,published_at,captured_at) VALUES(?,?,?)").bind(id, publishedAt, publishedAt).run();
+  if (publishedAt >= START && !o.ordinary) await enter("xmas-2026", id, 1);
 }
 const favorite = (cardId: number, n: number) => env.DB.batch(Array.from({ length: n }, (_, i) =>
   env.DB.prepare("INSERT INTO member_favorites(member_id,card_id,created_at) VALUES(?,?,?)").bind(`fan-${cardId}-${i}`, String(cardId), 1)));
@@ -58,16 +60,35 @@ const enter = (eventId: string, cardId: number, group: number | null, state = "e
   env.DB.prepare("INSERT INTO card_event_entries(event_id,provider,source_role_id,member_id,state,group_no,entered_at,updated_at) VALUES(?,'arkolink',?,?,?,?,1,1)")
     .bind(eventId, `list-${cardId}`, "member-12001", state, group).run();
 
-it("Christmas lists only cards first published in its window", async () => {
+it("Christmas lists only active entries, never ordinary cards published during the event", async () => {
   await card(100001, START - 1);
   await card(100002, START);
   await card(100003, END - 1);
-  await card(100004, END);
+  await card(100004, START + 1, { ordinary: true });
+  await card(100005, START + 1);
+  await env.DB.prepare("UPDATE card_event_entries SET state='withdrawn' WHERE source_role_id='list-100005'").run();
   const r = await get(XMAS);
   expect(r.status).toBe(200);
   expect(r.headers.get("Cache-Control")).toBe("private, no-store");
   expect(ids(r).sort()).toEqual(["100002", "100003"]);
   expect(r.json.total).toBe(2);
+});
+
+it("merges selected editions before filtering and pagination, respecting draft and release boundaries", async () => {
+  await signup("cup-a", [START, START + 3 * DAY_MS]);
+  await signup("draft", [START], { state: "draft" });
+  await card(100001, START, { heat: 1, talks: 99 });
+  await card(100002, START, { ordinary: true, heat: 20 });
+  await card(100003, START, { ordinary: true, heat: 30 });
+  await card(100004, START, { ordinary: true, heat: 40, rating: "R" });
+  for (const id of [100002, 100003, 100004]) await enter("cup-a", id, id === 100003 ? 2 : 1);
+  const path = "/xmas-2026%2Ccup-a/cards";
+  expect(ids(await get(path))).toEqual(["100002", "100001"]);
+  expect(ids(await get(path + "?sort=talks&offset=1"))).toEqual(["100002"]);
+  expect(ids(await get(path, true))).toEqual(["100004", "100002", "100001"]);
+  expect((await get(path)).json).toMatchObject({ total: 2, ranked: false, items: [{rank:null, group:null}, {rank:null, group:null}] });
+  expect((await get("/cup-a,draft/cards")).status).toBe(404);
+  expect((await get("/cup-a,no-such-id/cards")).status).toBe(404);
 });
 
 it("sorts by heat, favorites and talks", async () => {
@@ -214,7 +235,7 @@ it("the default edition has cards", async () => {
   expect(r.json.items.map((e: any) => e.id)).toEqual(["cup-c", "xmas-2026"]);
   expect(r.json.current).toBe("xmas-2026");
   const xmas = r.json.items.find((e: any) => e.id === "xmas-2026");
-  expect(xmas).toMatchObject({ kind: "activity", entryMode: "window", publicCards: 1, entered: 1, rehearsal: false });
+  expect(xmas).toMatchObject({ kind: "activity", entryMode: "signup", publicCards: 1, entered: 1, rehearsal: false });
   // 聖誕沒有卡時取最新的非草稿屆次
   await env.DB.prepare("UPDATE cards SET board_hidden=1").run();
   await env.DB.prepare("UPDATE moderation_clock SET revision=revision+1 WHERE id=1").run();

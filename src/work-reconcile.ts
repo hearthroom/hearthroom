@@ -55,6 +55,35 @@ export async function reconcileUnfencedPublications(env:Env,now:number):Promise<
  }
 }
 
+/** 到點才發送已核准的預發布卡。重用原上架流程和補發機制，避免重複上架或跳過審核。 */
+export async function releaseEventCards(env:Env,now:number):Promise<void>{
+ const db=env.DB,at=Math.min(now,Date.now());
+ if(!await db.prepare("SELECT 1 FROM card_event_release_queue WHERE release_at<=? LIMIT 1").bind(at).first())return;
+ const due=await db.prepare(`SELECT q.version_id,v.submission_id FROM card_event_release_queue q
+  JOIN work_publication_permits p ON p.version_id=q.version_id
+  JOIN hosting_versions v ON v.version_id=p.version_id
+  WHERE q.release_at<=? AND p.state='prepared' AND p.recovery_activity_at IS NULL
+  ORDER BY q.release_at,q.card_id LIMIT 10`).bind(at).all<{version_id:string;submission_id:string}>();
+ for(const row of due.results){
+  const [claim]=await db.batch([
+   db.prepare(`UPDATE work_publication_permits SET recovery_activity_at=?,recovery_claimed_at=?
+    WHERE version_id=? AND state='prepared' AND recovery_activity_at IS NULL`).bind(at,at,row.version_id),
+   db.prepare("UPDATE card_event_release_queue SET started_at=? WHERE version_id=? AND changes()>0").bind(at,row.version_id),
+  ]);
+  if(!claim.meta.changes)continue;
+  try{await finalizeManagedReview(env,row.submission_id,'recovery',{requireUnfenced:true});}
+  catch(error){console.warn('Card event publication failed',scheduledFailureKind(error));}
+ }
+ // 同一開賽時間的卡一起進榜。已送出但供應商暫時失敗的卡仍是私人，交由補發處理。
+ // 用批次同時清快取版本，防止在這輪中途讀到的空榜單停留在快取裡。
+ await db.batch([
+  db.prepare(`DELETE FROM card_event_release_queue WHERE release_at<=? AND release_at NOT IN (
+   SELECT q.release_at FROM card_event_release_queue q JOIN work_publication_permits p ON p.version_id=q.version_id
+   WHERE q.release_at<=? AND p.state='prepared' AND (q.started_at IS NULL OR q.started_at>?))`).bind(at,at,at-PUBLICATION_RETRY_DELAY_MS),
+  db.prepare("UPDATE moderation_clock SET revision=revision+1 WHERE id=1 AND changes()>0"),
+ ]);
+}
+
 export const WORK_RECONCILE_CRON='8 * * * *';
 const BATCH_LIMIT=10;
 // Leave headroom for an in-flight row and telemetry. Never race a mutation against a timer.

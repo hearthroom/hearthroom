@@ -11,6 +11,14 @@ describe("card event phases", () => {
   it.each([[-1, "upcoming"], [0, "signup"], [7 * DAY_MS, "closed"], [10 * DAY_MS, "locked"], [11 * DAY_MS, "running"],
     [(11 + 21 + 28) * DAY_MS - 1, "running"], [(11 + 21 + 28) * DAY_MS, "ended"]])("at +%i ms the phase is %s", (at, phase) =>
     expect(eventPhase(contest, T + at)).toBe(phase));
+  it("can open the board before content locks without delaying the event", () => {
+    const start = contest.releases[0]!, contentUntil = start + 6 * DAY_MS;
+    const live = { ...contest, contentUntil };
+    expect(eventPhase(live, start - 1)).toBe("closed");
+    expect(eventPhase(live, start)).toBe("running");
+    expect(nextBoundary(live, start)).toBe(contentUntil);
+    expect(eventPhase(live, contentUntil)).toBe("running");
+  });
   it("a window event runs until its last card has scored", () => {
     const xmas = { ...contest, entryMode: "window", releases: [], windowFrom: T, windowUntil: T + 11 * DAY_MS, scoreDays: 7 } as const;
     expect(eventPhase(xmas, T + 18 * DAY_MS - 1)).toBe("running");

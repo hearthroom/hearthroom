@@ -67,7 +67,7 @@ async function mount(path: string, spy?: (router: Router) => void) {
 }
 const settled = async () => { for (let i = 0; i < 6; i++) { await new Promise((r) => setTimeout(r, 0)); await nextTick(); } };
 const row = (name: string) => el.querySelector<HTMLElement>(`[data-filter="${name}"]`);
-const chips = (name: string) => [...(row(name)?.querySelectorAll("button") ?? [])];
+const chips = (name: string) => [...(row(name)?.querySelectorAll<HTMLButtonElement>(name === "edition" ? "[data-edition]" : "button") ?? [])];
 const labels = (name: string) => chips(name).map((b) => b.textContent!.trim());
 const on = (name: string) => chips(name).filter((b) => b.getAttribute("aria-pressed") === "true").map((b) => b.textContent!.trim());
 const pick = async (name: string, label: string) => { chips(name).find((b) => b.textContent!.trim() === label)!.click(); await settled(); };
@@ -76,19 +76,48 @@ const query = () => router.currentRoute.value.query;
 const banner = () => el.querySelector<HTMLElement>("[data-event-banner]")!;
 const lastAsk = () => mocks.fetchEventCards.mock.calls.at(-1)!;
 
+const check = (id: string) => el.querySelector<HTMLInputElement>(`[data-edition-check="${id}"]`)!;
+const click = async (selector: string) => { el.querySelector<HTMLButtonElement>(selector)!.click(); await settled(); };
 describe("filters", () => {
-  it("changing the type narrows the editions", async () => {
+  it("starts with all live editions and returns to All from both types", async () => {
     await mount("/events");
-    expect(labels("edition")).toEqual(["第三屆", "第二屆", "第一屆", "聖誕活動"]);
-    expect(on("edition")).toEqual(["第二屆"]);
-    await pick("type", T("events.type.contest"));
-    expect(labels("edition")).toEqual(["第三屆", "第二屆", "第一屆"]);
-    expect([on("edition"), query()]).toEqual([["第二屆"], { type: "contest" }]);
-    // 這一屆不是活動：跳到活動裡的預設那一屆
-    await pick("type", T("events.type.activity"));
-    expect([labels("edition"), on("edition"), shown()]).toEqual([["聖誕活動"], ["聖誕活動"], ["卡901"]]);
-    // 伺服器建議的那一屆不合這個類型，用這個類型最新的一屆；是預設，網址不必寫
-    expect(query()).toEqual({ type: "activity" });
+    expect(labels("edition")).toEqual(["第三屆", "聖誕活動"]);
+    expect(lastAsk()[0]).toBe("cup-3,xmas");
+    expect(row("group")).toBeNull();
+    for (const [type, title] of [["contest", "第三屆"], ["activity", "聖誕活動"]] as const) {
+      await pick("type", T("events.type." + type));
+      expect(labels("edition")).toEqual([title]);
+      expect(query()).toEqual({ type });
+      await pick("type", T("events.all"));
+      expect(query()).toEqual({});
+      expect(lastAsk()[0]).toBe("cup-3,xmas");
+    }
+  });
+
+  it("checks past editions, switches from combined to single and removes directly", async () => {
+    await mount("/events");
+    await click("[data-edition-toggle]");
+    const ids = [...el.querySelectorAll<HTMLInputElement>("[data-edition-check]")].map(c => [c.dataset.editionCheck, c.checked]);
+    expect(ids).toEqual([["cup-3", true], ["xmas", true], ["cup-2", false], ["cup-1", false]]);
+    check("cup-1").click(); await settled();
+    expect(lastAsk()[0]).toBe("cup-3,cup-1,xmas");
+    await click("[data-edition-toggle]");
+    await pick("edition", "第一屆");
+    expect(lastAsk()[0]).toBe("cup-1");
+    expect(row("group")).not.toBeNull();
+    await click("[data-combined]");
+    expect(lastAsk()[0]).toBe("cup-3,cup-1,xmas");
+    expect(row("group")).toBeNull();
+    await click('[data-remove-edition="cup-1"]');
+    expect(check("cup-1").checked).toBe(false);
+    expect(lastAsk()[0]).toBe("cup-3,xmas");
+    await click('[data-remove-edition="cup-3"]');
+    await click('[data-remove-edition="xmas"]');
+    expect(labels("edition")).toEqual([]);
+    expect(shown()).toEqual([]);
+    expect(el.textContent).toContain(T("events.editions.choose"));
+    await router.push("/events"); await settled();
+    expect(labels("edition")).toEqual(["第三屆","聖誕活動"]);
   });
 
   it("keeps a chosen edition that still fits the new type, and drops one that does not", async () => {
@@ -102,30 +131,32 @@ describe("filters", () => {
   it("ungrouped editions have no group filter", async () => {
     await mount("/events?edition=xmas");
     expect(row("group")).toBeNull();
-    await pick("edition", "第二屆");
+    await pick("edition", "第三屆");
     expect(labels("group")).toEqual([T("events.all"), T("events.group", { n: 1 }), T("events.group", { n: 2 })]);
   });
 
   it("filters live in the URL and survive reload", async () => {
     await mount("/events");
     expect(query()).toEqual({});
+    check("cup-1").click(); await settled();
     await pick("edition", "第一屆");
     await pick("sort", T("card.stat.follow"));
     await pick("group", T("events.group", { n: 2 }));
     await pick("tag", "校園");
-    expect(query()).toEqual({ edition: "cup-1", sort: "favorites", group: "2", tag: "school" });
+    expect(query()).toEqual({ editions: "cup-3,xmas,cup-1", edition: "cup-1", sort: "favorites", group: "2", tag: "school" });
     expect(lastAsk()).toEqual(["cup-1", { sort: "favorites", group: 2, tag: "school" }]);
     const path = router.currentRoute.value.fullPath;
     app!.unmount(); el.remove(); mocks.fetchEventCards.mockClear();
     await mount(path);
     expect([on("edition"), on("sort"), on("group"), on("tag")]).toEqual([["第一屆"], [T("card.stat.follow")], [T("events.group", { n: 2 })], ["校園"]]);
-    expect(mocks.fetchEventCards.mock.calls).toEqual([["cup-1", { sort: "favorites", group: 2, tag: "school" }]]);
+    // 單看歷屆時，橫幅另讀前三名。
+    expect(mocks.fetchEventCards.mock.calls).toEqual([["cup-1", { sort: "favorites", group: 2, tag: "school" }], ["cup-1", { sort: "rank" }]]);
     // 選回預設就從網址拿掉；換屆次會清掉組別與標籤
     await pick("tag", "校園");
     expect(query().tag).toBeUndefined();
     await pick("sort", T("card.stat.heat"));
     expect(query().sort).toBeUndefined();
-    await pick("edition", "第二屆");
+    await click('[data-remove-edition="cup-1"]');
     expect(query()).toEqual({});
   });
 
@@ -134,7 +165,7 @@ describe("filters", () => {
     await pick("edition", "聖誕活動");
     expect(shown()).toEqual(["卡901"]);
     router.back(); await settled();
-    expect([on("edition"), shown()]).toEqual([["第二屆"], ["卡201", "卡202"]]);
+    expect([on("edition"), shown()]).toEqual([[], ["卡201", "卡202"]]);
     router.forward(); await settled();
     expect([on("edition"), shown()]).toEqual([["聖誕活動"], ["卡901"]]);
   });
@@ -147,7 +178,7 @@ describe("filters", () => {
   ])("unknown values fall back to the default in one replace: %s", async (_what, path) => {
     const spies: ReturnType<typeof vi.spyOn>[] = [];
     await mount(path, (r) => { spies.push(vi.spyOn(r, "replace"), vi.spyOn(r, "push")); });
-    expect([on("type"), on("edition"), on("sort"), on("group"), on("tag")]).toEqual([[T("events.all")], ["第二屆"], [T("card.stat.heat")], [T("events.all")], [T("events.all")]]);
+    expect([on("type"), on("edition"), on("sort"), on("group"), on("tag")]).toEqual([[T("events.all")], [], [T("card.stat.heat")], [], [T("events.all")]]);
     expect(query()).toEqual({ utm_source: "x" });
     expect(el.querySelector('[role="alert"]')).toBeNull();
     expect(shown()).toEqual(["卡201", "卡202"]);
@@ -191,7 +222,7 @@ describe("filters", () => {
 
   it("a very long edition name keeps its full text at hand", async () => {
     const long = "很長的屆次名稱".repeat(17);
-    mocks.fetchEvents.mockResolvedValue(list([event("cup-9", { title: long })], "cup-9"));
+    mocks.fetchEvents.mockResolvedValue(list([event("cup-9", { title: long, phase: "running" })], "cup-9"));
     await mount("/events");
     expect([chips("edition")[0]!.title, labels("edition")]).toEqual([long, [long]]);
   });
@@ -199,9 +230,9 @@ describe("filters", () => {
   it("a group without the chosen tag clears the tag only", async () => {
     mocks.fetchEventCards.mockImplementation(async (_id: string, q: { group?: number; tag?: string }) => q.group === 2
       ? cards(q.tag === "school" ? [] : [202], { tags: ["story"] }) : cards([201, 202]));
-    await mount("/events?tag=school");
+    await mount("/events?edition=cup-3&tag=school");
     await pick("group", T("events.group", { n: 2 }));
-    expect([query(), labels("tag"), shown()]).toEqual([{ group: "2" }, [T("events.all"), "劇情"], ["卡202"]]);
+    expect([query(), labels("tag"), shown()]).toEqual([{ edition: "cup-3", group: "2" }, [T("events.all"), "劇情"], ["卡202"]]);
   });
 
   it("offers the final ranking only when there is one, and names it as the default", async () => {
@@ -209,9 +240,10 @@ describe("filters", () => {
     expect(labels("sort")).toEqual([T("card.stat.heat"), T("card.stat.follow"), T("card.stat.talk")]);
     expect(on("sort")).toEqual([T("card.stat.heat")]);
     mocks.fetchEventCards.mockImplementation(async () => ranked([11, 12, 13, 14]));
+    check("cup-1").click(); await settled();
     await pick("edition", "第一屆");
     expect(on("sort")).toEqual([T("events.sort.rank")]);
-    expect(query()).toEqual({ edition: "cup-1" });
+    expect(query()).toEqual({ editions: "cup-3,xmas,cup-1", edition: "cup-1" });
     await pick("sort", T("card.stat.heat"));
     expect([query().sort, on("sort")]).toEqual(["heat", [T("card.stat.heat")]]);
     // 名次是存檔的名次，不是這一頁的順序
@@ -227,7 +259,7 @@ describe("filters", () => {
 });
 
 describe("banner", () => {
-  it("signup banner sits above the previous edition", async () => {
+  it("signup banner sits above the merged roster", async () => {
     await mount("/events");
     const text = banner().textContent!;
     expect(text).toContain("第三屆");
@@ -235,7 +267,7 @@ describe("banner", () => {
     expect(text).toContain(T("events.banner.signup", { n: "86", time: monthDayTime(signup.signupUntil as number) }, 86));
     expect([...banner().querySelectorAll("button, a")].map((b) => b.textContent!.trim())).toEqual([T("events.enter.open")]);
     expect(shown()).toEqual(["卡201", "卡202"]);
-    expect(el.textContent).toContain(T("events.showing", { title: "第二屆" }));
+    expect(lastAsk()[0]).toBe("cup-3,xmas");
     expect(banner().compareDocumentPosition(row("type")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(row("sort")!.compareDocumentPosition(el.querySelector(".card")!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     // 選到橫幅那一屆時不必再說是哪一屆
@@ -325,7 +357,7 @@ describe("loading", () => {
     mocks.fetchEventCards.mockRejectedValueOnce(new Error("down"));
     el.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(); await settled();
     // 屆次回來了、卡片沒有：篩選照樣能用，只有卡片那一塊要重試
-    expect(labels("edition")).toHaveLength(4);
+    expect(labels("edition")).toHaveLength(2);
     expect(el.querySelectorAll('[role="alert"]')).toHaveLength(1);
     mocks.fetchEventCards.mockResolvedValue(cards([], { tags: [] }));
     el.querySelector<HTMLButtonElement>('[role="alert"] button')!.click(); await settled();
@@ -415,6 +447,17 @@ describe("loading", () => {
       const asked = mocks.fetchEventCards.mock.calls.length;
       await visible("visible");
       expect(mocks.fetchEventCards).toHaveBeenCalledTimes(asked); // 什麼都沒變：不動已經載到的卡
+    });
+
+    it("loads the roster when a running group finishes publication without a phase change", async () => {
+      mocks.fetchEvents.mockResolvedValue(later("running", 0));
+      mocks.fetchEventCards.mockResolvedValue(cards([]));
+      await mount("/events");
+      expect(shown()).toEqual([]);
+      mocks.fetchEvents.mockResolvedValue(later("running", 2));
+      mocks.fetchEventCards.mockResolvedValue(cards([715, 716]));
+      await visible("visible");
+      expect(shown()).toEqual(["卡715", "卡716"]);
     });
 
     it("looks again at the next boundary, with one timer that ends with the page", async () => {

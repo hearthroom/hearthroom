@@ -113,12 +113,17 @@ describe("saving", () => {
     const t = input();
     const first = t.groups[0]!.releaseAt;
     for (const bad of [
-      { signupUntil: t.signupFrom }, { signupFrom: t.signupUntil + 1 }, { contentUntil: t.signupUntil - 1 }, { contentUntil: first + 1 },
+      { signupUntil: t.signupFrom }, { signupFrom: t.signupUntil + 1 }, { contentUntil: t.signupUntil - 1 }, { signupUntil: first + 1, contentUntil: first + 1 },
     ]) {
       const got = await save({ ...t, ...bad });
       expect({ bad, status: got.status, error: got.json.error }).toEqual({ bad, status: 400, error: "event_times_invalid" });
     }
     expect(await count("SELECT COUNT(*) AS n FROM card_events WHERE id='trial-1'")).toBe(0);
+  });
+
+  it("can schedule the content deadline after release", async () => {
+    const t = input();
+    expect((await save({ ...t, contentUntil: t.groups[0]!.releaseAt + DAY_MS })).json.contentUntil).toBe(t.groups[0]!.releaseAt + DAY_MS);
   });
 
   it("rejects scoring over 30 days", async () => {
@@ -227,14 +232,15 @@ describe("rules once an event is open", () => {
 });
 
 describe("the Christmas event", () => {
-  it("is seeded with the same window as XMAS_2026", async () => {
-    const row = await env.DB.prepare("SELECT window_from, window_until FROM card_events WHERE id='xmas-2026'").first<{ window_from: number; window_until: number }>();
-    expect(row).toEqual({ window_from: Date.parse(XMAS_2026.pick.publish.start), window_until: Date.parse(XMAS_2026.pick.publish.end) });
+  it("opens for signup for five business days and reserves four hours before release and resumes updates after Christmas", async () => {
+    const start = Date.parse("2026-12-25T08:00:00+08:00");
+    expect(Date.parse(XMAS_2026.pick.publish.start)).toBe(start);
+    expect(await read("xmas-2026")).toMatchObject({ signupFrom: Date.parse(XMAS_2026.pick.signupFrom), signupUntil: start - 4 * 3600000, contentUntil: start, contentResumeAt: Date.parse(XMAS_2026.pick.publish.end), perAuthor: 1, groups: [{ no: 1, releaseAt: start }] });
   });
 
   it("is read-only", async () => {
     const seen = await read("xmas-2026");
-    expect(seen).toMatchObject({ entryMode: "window", rehearsal: false });
+    expect(seen).toMatchObject({ entryMode: "signup", rehearsal: false });
     expect((await save({ ...input({ id: "xmas-2026" }), expectedRevision: seen.revision })).json.error).toBe("event_read_only");
     expect((await setState("xmas-2026", "cancelled")).json.error).toBe("event_read_only");
     expect((await assign("xmas-2026", [])).json.error).toBe("event_read_only");
@@ -332,7 +338,7 @@ describe("assigning groups", () => {
   });
 
   async function resetEvent() {
-    await env.DB.batch(["card_event_entries", "card_event_groups"].map((t) => env.DB.prepare(`DELETE FROM ${t}`)).concat(env.DB.prepare("DELETE FROM card_events WHERE id<>'xmas-2026'"), env.DB.prepare("DELETE FROM audit_log")));
+    await env.DB.batch(["card_event_entries", "card_event_groups"].map((t) => env.DB.prepare(`DELETE FROM ${t} WHERE event_id<>'xmas-2026'`)).concat(env.DB.prepare("DELETE FROM card_events WHERE id<>'xmas-2026'"), env.DB.prepare("DELETE FROM audit_log")));
   }
 });
 
@@ -408,7 +414,7 @@ describe("one event with its entries", () => {
 
   it("lists names, authors, review results and groups for reviewers", async () => {
     await save(input());
-    await card("approved-card", { status: "approved" });
+    const approvedId = await card("approved-card", { status: "approved" });
     await card("pending-card", { status: "pending" });
     await card("rejected-card", { status: "rejected" });
     for (const [id, group] of [["approved-card", 2], ["pending-card", null], ["rejected-card", 1], ["never-sent", null]] as const) await enter(id, group);
@@ -419,7 +425,7 @@ describe("one event with its entries", () => {
     expect(got.json).toMatchObject({ canEdit: false, event: { id: "trial-1", revision: 1 } });
     const by = Object.fromEntries(got.json.entries.map((e: any) => [e.roleId, e]));
     expect(Object.keys(by).sort()).toEqual(["approved-card", "never-sent", "pending-card", "rejected-card"]);
-    expect(by["approved-card"]).toEqual({ roleId: "approved-card", name: "名稱 approved-card", author: "Synthetic author", adult: false, review: "approved", group: 2, state: "entered" });
+    expect(by["approved-card"]).toEqual({ roleId: "approved-card", cardId: approvedId, name: "名稱 approved-card", author: "Synthetic author", adult: false, review: "approved", group: 2, state: "entered" });
     expect([by["pending-card"].review, by["rejected-card"].review, by["rejected-card"].group]).toEqual(["pending", "rejected", 1]);
     expect(by["never-sent"]).toMatchObject({ name: null, review: "none", group: null });
     expect((await one("admin")).json.canEdit).toBe(true);

@@ -6,6 +6,7 @@ import PublicationUpdateFields from './PublicationUpdateFields.vue';
 import QuotaDeviceHelp from "./QuotaDeviceHelp.vue";
 import { parseUpdateIntent, type UpdateIntent } from '../../../shared/card-update';
 import { useI18n } from 'vue-i18n';
+import { ratingState } from "@/lib/rating";
 import { wrapTab } from "@/lib/focus-trap";
 
 const {t}=useI18n();
@@ -95,7 +96,7 @@ watch(()=>confirmState.current?.publication?.nextMajorUpdateAt,(next)=>{
  if(next&&next>now.value)cooldownTimer=setTimeout(()=>{now.value=Date.now();},next-now.value);
 });
 function onKey(e: KeyboardEvent) {
-  if (!confirmState.current) return;
+  if (!confirmState.current || ratingState.current) return;
   if (e.key === "Escape") { e.preventDefault(); if(!busy.value)settleConfirm(false); return; }
   // 焦點只在彈窗裡繞（沿用原本的範圍，並含求助連結 a[href]）
   wrapTab(e, box.value, "a[href], button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex='0']");
@@ -109,7 +110,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey);if(cooldo
 
 <template>
   <Teleport to="body">
-    <div v-if="confirmState.current" class="dlg-backdrop" @click.self="!busy && settleConfirm(false)">
+    <div v-if="confirmState.current" v-show="!(busy && ratingState.current)" class="dlg-backdrop" @click.self="!busy && settleConfirm(false)">
       <div ref="box" class="dlg panel" :class="{ 'dlg--danger-subdued': subdued, 'dlg--publication': !!confirmState.current.publication,'dlg--scroll-message':confirmState.current.scrollMessage,'dlg--phrase-wrap':confirmState.current.phraseWrap }" role="alertdialog" aria-modal="true" aria-labelledby="dlg-title" aria-describedby="dlg-msg">
         <h2 id="dlg-title" class="dlg__title">{{ confirmState.current.title ?? confirmState.current.message }}</h2>
         <p v-if="confirmState.current.subject" class="dlg__subject">{{confirmState.current.subject}}</p>

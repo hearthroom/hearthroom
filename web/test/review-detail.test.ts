@@ -78,6 +78,15 @@ const pendingDetail=(stamps:{verdict:'approve'|'reject';note:string;at:number}[]
   hashes:{card:'',welcome:'',worldbook:'',authorAsset:'',content:'version:v2'},
   costProfile:{personaChars:0,worldbookEntryCount:0,worldbookEnabledCount:0,worldbookConstantCount:0,worldbookChars:0,worldbookConstantChars:0,estimatedConstantTokens:0,estimatedMaxTokens:0}},
 });
+it('identifies the event on the submission and returns to the entries queue',async()=>{
+ const detail=pendingDetail();
+ api.fetchReviewDetail.mockReset().mockResolvedValue({...detail,submission:{...detail.submission,event:{id:"cup",title:"Christmas event"}}});
+ await remount();
+ await vi.waitFor(()=>expect(el.querySelector('[data-event-chip]')?.textContent).toContain("Christmas event"));
+ expect(el.querySelector('.eyebrow a')?.getAttribute('href')).toContain('/review/entries');
+ expect(el.querySelector('[data-decide-choices]')?.textContent).toContain(i18n.global.t('events.review.approveHint'));
+ expect(el.querySelector('[data-decide-choices]')?.textContent).not.toContain(i18n.global.t('reviewV2.decide.approveHint'));
+});
 const remount=async()=>{
  app.unmount();
  const router=createRouter({history:createMemoryHistory(),routes:[{path:'/review/:id',component:Page}]});await router.push('/review/s1');app=createApp(Page).use(createPinia()).use(router).use(i18n);app.mount(el);

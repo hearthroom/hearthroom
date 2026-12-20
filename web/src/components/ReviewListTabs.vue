@@ -4,20 +4,22 @@
  *
  * counts：各頁的待審數（伺服器另外數，不受清單 200 筆上限影響）；還不知道就是 null，只寫名稱不寫 0。
  */
-import { nextTick, onMounted, ref, watch } from "vue";
+import { eventsOpen } from "@/lib/features";
+import { computed, nextTick, onMounted, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
 import { useLocalePath } from "@/lib/use-locale";
 import type { ReviewQueueCounts } from "@/lib/api";
 
-const props = defineProps<{ active: "new" | "manual" | "updates" | "dropped" | "history"; counts: Partial<ReviewQueueCounts> | null }>();
+const props = defineProps<{ active: "new" | "manual" | "updates" | "entries" | "dropped" | "history"; counts: Partial<ReviewQueueCounts> | null }>();
 const { lp } = useLocalePath();
 const nav = ref<HTMLElement | null>(null);
 
-const tabs = [
+const tabs = computed(() => ([
   { id: "new", path: "/review", key: "new" },
   { id: "manual", path: "/review/manual", key: "manual" },
   { id: "updates", path: "/review/updates", key: "updates" },
-] as const;
+  { id: "entries", path: "/review/entries", key: "entries" },
+] as const).filter((tab) => tab.id !== "entries" || eventsOpen.value));
 
 const scrollToActive = () => void nextTick(() => nav.value?.querySelector<HTMLElement>("[aria-current=page]")?.scrollIntoView({ block: "nearest", inline: "nearest" }));
 onMounted(scrollToActive);

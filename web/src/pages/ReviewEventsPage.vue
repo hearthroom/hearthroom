@@ -11,6 +11,7 @@ import { fetchStaffEvents, type StaffEvent } from '@/lib/card-events';
 import { pageTitle } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { useLocalePath } from '@/lib/use-locale';
+import { XMAS_2026 } from '../../../shared/xmas-2026';
 import { DAY_MS, eventPhase } from '../../../shared/card-events';
 
 const { t, locale } = useI18n();
@@ -57,13 +58,17 @@ onMounted(() => { document.title = pageTitle(t('moderation.title')); void load()
           <span class="chip evl-chip">{{ t(`events.phase.${phaseOf(e)}`) }}</span>
         </span>
         <span class="subtle evl-row__period">{{ periodOf(e) }}</span>
-        <RouterLink class="btn btn--sm btn--ghost" data-action="edit" :to="lp(`/review/events/${e.id}`)">{{ canEdit && e.entryMode === 'signup' ? t('campaign.settings.edit') : t('campaign.settings.view') }}</RouterLink>
+        <div class="evl-actions">
+          <RouterLink v-if="canEdit && e.entryMode === 'signup' && e.state === 'open'" class="btn btn--sm" data-action="entries" :to="lp(`/review/events/${e.id}`) + '#entries'">{{ t('events.manage.roster') }}</RouterLink>
+          <RouterLink class="btn btn--sm btn--ghost" data-action="edit" :to="lp(`/review/events/${e.id}`)">{{ canEdit && e.entryMode === 'signup' && e.id !== XMAS_2026.pick.eventId ? t('campaign.settings.edit') : t('campaign.settings.view') }}</RouterLink>
+        </div>
       </li>
     </ul>
   </section>
 </template>
 
 <style scoped>
+.evl-actions { display: flex; gap: var(--s-2); flex-wrap: wrap; }
 /* 版型照運營設定的活動列表（CampaignSettingsPanel） */
 .evl { padding: var(--s-5); display: grid; gap: var(--s-4); min-width: 0; align-content: start; }
 .evl-head { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
@@ -75,7 +80,7 @@ onMounted(() => { document.title = pageTitle(t('moderation.title')); void load()
 .evl-row__name { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .evl-row__chips { display: flex; gap: var(--s-1); flex-wrap: wrap; justify-content: flex-end; }
 .evl-row__period { grid-column: 1 / 3; grid-row: 2; font-variant-numeric: tabular-nums; }
-.evl-row .btn { grid-column: 3; grid-row: 1 / 3; }
+.evl-actions { grid-column: 3; grid-row: 1 / 3; }
 .evl-chip { cursor: default; height: 22px; }
 .evl-chip:hover { background: var(--surface-2); color: var(--text-2); }
 @media (max-width: 760px) {
@@ -83,7 +88,8 @@ onMounted(() => { document.title = pageTitle(t('moderation.title')); void load()
   .evl-row { grid-template-columns: minmax(0, 1fr) auto; }
   .evl-row__chips { grid-column: 1; justify-content: flex-start; }
   .evl-row__period { grid-column: 1; grid-row: auto; }
-  .evl-row .btn { grid-column: 2; grid-row: 1 / 4; min-height: 44px; }
+  .evl-actions { grid-column: 2; grid-row: 1 / 4; flex-direction: column; }
+  .evl-actions .btn { min-height: 44px; }
   .evl-head .btn { min-height: 44px; }
 }
 </style>
