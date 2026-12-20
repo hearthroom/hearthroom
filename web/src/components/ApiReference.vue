@@ -75,18 +75,20 @@ const topNotes = computed(() => Object.entries(props.doc).filter(([k]) => k.star
 
           <template v-if="e.op.parameters?.length">
             <h4>{{ copy.parameters }}</h4>
-            <table class="ep__params">
-              <thead><tr><th>{{ copy.name }}</th><th>{{ copy.location }}</th><th>{{ copy.type }}</th><th>{{ copy.constraints }}</th><th>{{ copy.description }}</th></tr></thead>
-              <tbody>
-                <tr v-for="p in e.op.parameters" :key="`${p.in}-${p.name}`">
-                  <td><code>{{ p.name }}</code><span v-if="p.required" class="ep__req" :title="copy.required">*</span></td>
-                  <td class="subtle">{{ p.in }}</td>
-                  <td><code>{{ typeLabel(doc, p.schema) }}</code></td>
-                  <td class="ep__cons">{{ p.schema?.enum ? p.schema.enum.map((v) => JSON.stringify(v)).join(" · ") : "" }}{{ p.schema?.default !== undefined ? ` ${copy.defaultValue} ${JSON.stringify(p.schema.default)}` : "" }}</td>
-                  <td>{{ p.description }}</td>
-                </tr>
-              </tbody>
-            </table>
+            <div class="ep__params-scroll">
+              <table class="ep__params">
+                <thead><tr><th>{{ copy.name }}</th><th>{{ copy.location }}</th><th>{{ copy.type }}</th><th>{{ copy.constraints }}</th><th>{{ copy.description }}</th></tr></thead>
+                <tbody>
+                  <tr v-for="p in e.op.parameters" :key="`${p.in}-${p.name}`">
+                    <td><code>{{ p.name }}</code><span v-if="p.required" class="ep__req" :title="copy.required">*</span></td>
+                    <td class="subtle">{{ p.in }}</td>
+                    <td><code>{{ typeLabel(doc, p.schema) }}</code></td>
+                    <td class="ep__cons">{{ p.schema?.enum ? p.schema.enum.map((v) => JSON.stringify(v)).join(" · ") : "" }}{{ p.schema?.default !== undefined ? ` ${copy.defaultValue} ${JSON.stringify(p.schema.default)}` : "" }}</td>
+                    <td>{{ p.description }}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </template>
 
           <template v-for="body in [bodySchema(e)]" :key="'body'">
@@ -181,4 +183,8 @@ const topNotes = computed(() => Object.entries(props.doc).filter(([k]) => k.star
 .ref__sec dt { margin-top: var(--s-2); }
 .ref__sec dd { margin: 2px 0 0; color: var(--text-2); }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+@media (max-width: 600px) {
+  .ep__params-scroll:lang(ko) { overflow-x: auto; }
+  .ep__params:lang(ko) { min-width: 34rem; }
+}
 </style>

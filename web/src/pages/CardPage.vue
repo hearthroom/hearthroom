@@ -95,6 +95,7 @@ const cardEntry = shallowRef(readEntry(null));
 watch(() => route.params.id, () => { cardEntry.value = entryOf(window.history.state); }, { immediate: true });
 const carryEntry = () => ({ cardEntry: { ...cardEntry.value } });
 const { t } = useI18n();
+const heatHintOpen = ref(false);
 
 const card = ref<CommunityCard | null>(null);
 /** 卡上的 #標籤：沒開成人內容的人看不到成人類型（shared/tag-catalog ADULT_TAG_KEYS） */
@@ -417,6 +418,7 @@ watch(() => route.params.id, () => {
   commentCount.value = null; showComments.value = true; score.value = null; introOpen.value = false; confirmed.value = false;
   load();
 }, { immediate: true });
+watch([locale, () => card.value?.id], () => { heatHintOpen.value = false; });
 watch(locale, () => load());
 
 // 加到主畫面：每張卡在卡片 App 網域上各自是一個 App（lib/site.ts），安裝要在那個網域的頁面上做，
@@ -729,10 +731,20 @@ watch(
           <section class="panel role__info" :aria-label="$t('card.info')">
             <dl class="role__stats">
               <div class="stat"><dt>{{ $t("card.stat.talk") }}</dt><dd>{{ compact(card.talkNum) }}</dd></div>
-              <div class="stat" :title="$t('card.stat.heatHint')"><dt aria-describedby="card-heat-hint">{{ $t("card.stat.heat") }}</dt><dd>{{ (card.heat ?? 0) > 0 ? compact(card.heat!) : "—" }}</dd></div>
+              <div class="stat" :title="locale === 'ko' ? undefined : $t('card.stat.heatHint')">
+                <dt v-if="locale === 'ko'">
+                  <button type="button" class="stat__hint-toggle" :aria-expanded="heatHintOpen"
+                    aria-controls="card-heat-hint" @click="heatHintOpen = !heatHintOpen">
+                    {{ $t("card.stat.heat") }} <span aria-hidden="true">ⓘ</span>
+                  </button>
+                </dt>
+                <dt v-else aria-describedby="card-heat-hint">{{ $t("card.stat.heat") }}</dt>
+                <dd>{{ (card.heat ?? 0) > 0 ? compact(card.heat!) : "—" }}</dd>
+              </div>
               <div class="stat"><dt>{{ $t("card.stat.follow") }}</dt><dd>{{ compact(card.favoriteCount ?? 0) }}</dd></div>
             </dl>
-            <span id="card-heat-hint" class="sr-only">{{ $t("card.stat.heatHint") }}</span>
+            <p v-if="locale === 'ko'" v-show="heatHintOpen" id="card-heat-hint" class="stat__hint">{{ $t("card.stat.heatHint") }}</p>
+            <span v-else id="card-heat-hint" class="sr-only">{{ $t("card.stat.heatHint") }}</span>
             <dl class="role__kv">
               <template v-if="card.num">
                 <dt>{{ $t("card.id") }}</dt>
@@ -928,6 +940,9 @@ a.role__by:hover { color: var(--accent-text); }
 .role__stats { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: auto auto; align-items: baseline; gap: 0 var(--s-2); margin: 0; padding-bottom: var(--s-3); box-shadow: 0 1px 0 var(--line); text-align: center; }
 .role__stats .stat { display: grid; grid-row: span 2; grid-template-rows: subgrid; }
 .role__stats .stat dd { font-size: 17px; }
+.stat__hint-toggle { padding: 4px 6px; min-height: 24px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.stat__hint-toggle span { color: var(--accent-text); }
+.stat__hint { margin: var(--s-2) 0 0; font-size: 13px; line-height: 1.55; color: var(--text-2); word-break: keep-all; }
 .role__heat { white-space: nowrap; }
 .role__kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px var(--s-4); margin: 0; font-size: 13.5px; }
 .role__kv dt { color: var(--text-3); }
