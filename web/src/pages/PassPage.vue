@@ -86,6 +86,7 @@ const clock = (ms: number) => eventClock(ms, locale.value);
 const deadline = computed(() => clock(SALE_END));
 /** 開賣前寫幾點開賣；結束後不再列購買卡，停止累積那行換成活動已結束 */
 const NAME_END = Date.parse(XMAS_2026.nameEnd);
+const FESTIVE_END = Date.parse(XMAS_2026.festiveEnd);
 const beforeSale = now < SALE_START;
 const ended = now >= SALE_END;
 const blockedText = (r: string) => (r === "not_on_sale" && beforeSale ? t("pass.blocked.opensAt", { time: clock(SALE_START) }) : t(`pass.blocked.${r}`));
@@ -251,7 +252,7 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
 
           <template v-if="!ended">
           <h2 class="pass-page__h2">{{ $t("pass.cards") }}</h2>
-          <p class="pass-page__sub">{{ $t("pass.cards.sub") }}</p>
+          <p class="pass-page__sub">{{ $t("pass.cards.sub", { time: clock(FESTIVE_END) }) }}</p>
           <div id="pass-cards" class="pass-cards">
             <section v-for="c in cards" :key="c.x" class="panel pass-card" :class="[`pass-card--${c.x}`, { 'pass-card--mine': c.x !== 'free' && c.mine }]" :data-card="c.x">
               <header class="pass-card__head">

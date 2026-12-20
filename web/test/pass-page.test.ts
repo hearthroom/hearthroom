@@ -202,6 +202,24 @@ describe("通行證頁", () => {
     ]);
   });
 
+  it("販售頁說明寫清楚桌寵聖誕裝只在聖誕季自動穿上、季後收起（含五語與截止時刻）", async () => {
+    await mount();
+    const cardsSub = () => el.querySelector("#pass-cards")?.previousElementSibling?.textContent ?? "";
+    expect(cardsSub()).toMatch(/Christmas Desk Pet.*1\/3, 04:00 \(UTC\+8\)/);
+    expect(cardsSub()).not.toContain("{time}");
+    for (const [loc, pattern] of [
+      ["zh-Hant", /桌寵聖誕裝.*聖誕季自動穿上.*1\/3\s*04:00（台北時間）後收起/],
+      ["zh-Hans", /桌宠圣诞装.*圣诞季自动穿上.*1\/3\s*04:00（北京时间）后收起/],
+      ["ja", /クリスマスのデスクペット.*1\/3\s*05:00（日本時間）以降/],
+      ["ko", /크리스마스 데스크 펫.*1\. 3\. 05:00\(한국 시간\) 이후/],
+    ] as const) {
+      await applyLocale(loc);
+      await flush();
+      expect(cardsSub(), loc).toMatch(pattern);
+      expect(cardsSub(), loc).not.toContain("{time}");
+    }
+  });
+
   it("Harbor 還在用舊的等級表時，已經拿掉的名稱顏色與稱號不上畫面", async () => {
     const rows = reach(10);
     rows.basic![4]!.items = ["name_xmas_frost"]; rows.basic![6]!.items = ["name_xmas_holly"]; rows.free![5]!.items = ["tag_xmas_season"];
