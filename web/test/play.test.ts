@@ -27,8 +27,8 @@ const installMoonStage = vi.fn(async () => {});
 const mergeStageMessages = vi.fn();
 const MoonStage = defineComponent({
   name: "MoonStage",
-  props: { roleId: { type: String, default: "" }, resumeConversationId: String },
-  setup: (props) => () => h("div", { class: "stage-stub", "data-role": props.roleId, "data-resume": props.resumeConversationId }, "stage"),
+  props: { roleId: { type: String, default: "" }, resumeConversationId: String, wsTrial: String, wsOpening: String },
+  setup: (props) => () => h("div", { class: "stage-stub", "data-role": props.roleId, "data-resume": props.resumeConversationId, "data-ws-trial": props.wsTrial, "data-ws-opening": props.wsOpening }, "stage"),
 });
 vi.mock("moonstage/stage", () => ({
   installMoonStage,
@@ -51,7 +51,7 @@ vi.mock("../src/lib/api", () => ({
   deleteCardSave: vi.fn(async () => {}),
   fetchReviewDetail: vi.fn(),
 }));
-import { fetchReviewDetail } from "../src/lib/api";
+import { fetchCard, fetchReviewDetail } from "../src/lib/api";
 
 let app: App | null = null;
 let router: Router;
@@ -205,5 +205,22 @@ describe("/play/:roleId", () => {
       expect(root.querySelector('.play__toast--error')?.getAttribute('role')).toBe('alert');
       expect(root.querySelector('.play__toast--info')?.getAttribute('role')).toBe('status');
     } finally { stageToasts.list = []; }
+  });
+
+  it("玩家擴充試玩從 source roleId 進入會轉成卡號並把 wsTrial 與 wsOpening 交給舞台", async () => {
+    await mount("/play/source-role-9?wsTrial=ws-r-1&wsOpening=base");
+    const stub = root.querySelector<HTMLElement>(".stage-stub");
+    expect(stub?.dataset.role).toBe("role-9");
+    expect(stub?.dataset.wsTrial).toBe("ws-r-1");
+    expect(stub?.dataset.wsOpening).toBe("base");
+    expect(router.currentRoute.value.fullPath).toBe("/play/100009?wsTrial=ws-r-1&wsOpening=base");
+  });
+
+  it("限制級原卡的玩家擴充試玩在未開成人開關時顯示成人門，不顯示舞台載不進來", async () => {
+    vi.mocked(fetchCard).mockRejectedValueOnce(Object.assign(new Error(i18n.global.t("state.requestFailed")), { status: 403, code: "adult_content" }));
+    await mount("/play/100009?wsTrial=ws-r-2&wsOpening=base", false);
+    await vi.waitFor(() => expect(root.textContent).not.toContain(i18n.global.t("play.loadFailed")));
+    expect(root.querySelector(".stage-stub")).toBeNull();
+    expect(root.querySelector(".play__state")).not.toBeNull();
   });
 });

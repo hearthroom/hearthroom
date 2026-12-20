@@ -95,6 +95,8 @@ const status = ref<MineStatus>("draft");
 const ownerState = ref<OwnerState>("visible");
 const workshopClosed = ref(false);
 const joinCount = ref(0);
+/** 本站卡號（card_numbers.num），來自 /v1/me/workshops；Provider 草稿的 card.num 是 role.public_no，不可用於站內連結 */
+const communityCardNum = ref(0);
 /** 作者 DLC 或玩家擴充；載入前當玩家擴充（較少的分區），不先畫出正則與開局 */
 const isDlc = computed(() => draft.value?.kind === "dlc");
 const SECTIONS = computed<readonly Section[]>(() => (isDlc.value ? ALL_SECTIONS : LORE_SECTIONS));
@@ -151,6 +153,8 @@ function applyItem(item: MineItem | undefined) {
   ownerState.value = item.ownerState ?? "visible";
   workshopClosed.value = !!item.workshopClosed;
   joinCount.value = item.joinCount ?? 0;
+  if (item.card.num > 0) communityCardNum.value = item.card.num;
+  if (draft.value && !draft.value.card.name && item.card.name) draft.value.card.name = item.card.name;
 }
 /** 狀態只住在「我的擴充」：存檔會讓已發布變成「有修改」，存完都要重讀 */
 async function refreshItem(token: string) {
@@ -171,6 +175,7 @@ async function load() {
   loading.value = true;
   loadError.value = "";
   error.value = "";
+  communityCardNum.value = 0;
   try {
     const tk = await token();
     const [d, mine] = await Promise.all([fetchDraft(props.workshopId, tk), fetchMyWorkshops(tk).catch(() => null)]);
@@ -547,7 +552,9 @@ const trialOptions = computed<TrialOption[]>(() => {
 function trialHref(key: string) {
   const d = draft.value;
   const ownerTrial = d?.kind === "dlc" && d.card.ownerIsMe;
-  const card = ownerTrial ? d.card.roleId : d?.card.num;
+  // Provider 的 draft.card.num 是角色流水號（public_no），不是本站卡號（card_numbers.num）；
+  // 玩家擴充優先用 /v1/me/workshops 解析出的本站卡號，尚未取得時回落原卡 source roleId，由 /play 解析並轉為正式卡號。
+  const card = ownerTrial ? d.card.roleId : (communityCardNum.value || d?.card.roleId);
   return router.resolve({
     path: lp(`/play/${card ?? ""}`),
     query: { ...(ownerTrial ? { mode: "source", provider: DEFAULT_PROVIDER } : {}), wsTrial: props.workshopId, wsOpening: key },

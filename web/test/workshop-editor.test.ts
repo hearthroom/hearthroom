@@ -313,6 +313,76 @@ it("trial: a DLC offers the base opening, welcome and alt-<n>; a player extensio
   expect(keys()).toEqual(["base"]);
 });
 
+it.each([
+  ["G", "general-220"],
+  ["R", "adult-220"],
+] as const)("trial: player extension (%s, 220 lore entries) uses community card number instead of provider public_no", async (rating, label) => {
+  const worldbook = Array.from({ length: 220 }, (_, i) => ({
+    name: `${label}-${i + 1}`,
+    content: `合成世界書條目 ${i + 1}`,
+    keywords: [`kw-${i + 1}`],
+    secondaryKeywords: [],
+    isEnabled: true,
+    isConstant: i < 2,
+  }));
+  api.fetchDraft.mockResolvedValue(makeDraft({
+    kind: "lorebook",
+    rating,
+    worldbook,
+    card: { roleId: "source-role-uuid-1", cardId: "work-uuid-1", num: 42, name: "雪國", ownerIsMe: false },
+  }));
+  api.fetchMyWorkshops.mockResolvedValue({
+    items: [mineItem("draft", {
+      kind: "lorebook",
+      rating,
+      card: { id: "100523", num: 100523, name: "雪國", roleId: "hosted-role-uuid-1" },
+    })],
+  });
+  await mountAt("/mine/workshops/w1/edit?section=basic");
+  button("[data-trial-open]")!.click(); await settle();
+  const start = document.querySelector<HTMLAnchorElement>("[data-trial-start]")!;
+  expect(start.getAttribute("href")).toBe("/play/100523?wsTrial=w1&wsOpening=base");
+});
+
+it.each([42, 0])("trial: player extension falls back to source roleId when /v1/me/workshops lacks card.num (provider num=%i)", async (providerNum) => {
+  api.fetchDraft.mockResolvedValue(makeDraft({
+    kind: "lorebook",
+    rating: "R",
+    card: { roleId: "source-role-uuid-2", cardId: "work-uuid-2", num: providerNum, name: "", ownerIsMe: false },
+  }));
+  api.fetchMyWorkshops.mockRejectedValueOnce(new Error("temporary"));
+  await mountAt("/mine/workshops/w1/edit?section=basic");
+  button("[data-trial-open]")!.click(); await settle();
+  const start = document.querySelector<HTMLAnchorElement>("[data-trial-start]")!;
+  expect(start.getAttribute("href")).toBe("/play/source-role-uuid-2?wsTrial=w1&wsOpening=base");
+});
+
+it("fills card name from /v1/me/workshops when provider draft card.name is empty and does not leak card num across workshops", async () => {
+  api.fetchDraft
+    .mockResolvedValueOnce(makeDraft({
+      workshopId: "w1",
+      kind: "lorebook",
+      card: { roleId: "source-role-1", cardId: "work-1", num: 42, name: "", ownerIsMe: false },
+    }))
+    .mockResolvedValueOnce(makeDraft({
+      workshopId: "w2",
+      kind: "lorebook",
+      card: { roleId: "source-role-2", cardId: "work-2", num: 43, name: "海港", ownerIsMe: false },
+    }));
+  api.fetchMyWorkshops
+    .mockResolvedValueOnce({
+      items: [mineItem("draft", { id: "w1", kind: "lorebook", card: { id: "100523", num: 100523, name: "雪國", roleId: "hosted-1" } })],
+    })
+    .mockResolvedValueOnce({ items: [] });
+  await mountAt("/mine/workshops/w1/edit?section=basic");
+  expect(document.querySelector("[data-for-card]")?.textContent).toContain(t("workshop.editor.forChip", { card: "雪國" }));
+  await router.push("/mine/workshops/w2/edit?section=basic"); await settle();
+  await until(() => document.querySelector("[data-for-card]")?.textContent?.includes("海港") === true);
+  button("[data-trial-open]")!.click(); await settle();
+  const start = document.querySelector<HTMLAnchorElement>("[data-trial-start]")!;
+  expect(start.getAttribute("href")).toBe("/play/source-role-2?wsTrial=w2&wsOpening=base");
+});
+
 it("published: editing makes it publishable as an update, and it stays so after saving even if the list still says live", async () => {
   api.fetchDraft.mockResolvedValue(makeDraft({ published: { version: 3 } }));
   api.fetchMyWorkshops.mockResolvedValue({ items: [mineItem("live")] });
