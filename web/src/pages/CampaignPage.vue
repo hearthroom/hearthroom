@@ -50,6 +50,10 @@ const failed = ref(false);
 const loading = ref(true);
 
 const title = computed(() => (head.value ? localized(head.value.title, locale.value) || head.value.slug : ""));
+// 同一活動切語言不重新取資料，但每次導航都會先重設分頁標題。
+watch([head, () => route.fullPath], () => {
+  if (head.value?.slug === slug.value) document.title = pageTitle(title.value);
+}, { flush: "post" });
 /** 活動名兩行時在品牌名後的空格斷（「SukiSuki／創作シーズン」），兩段都夠短才這樣分（同首頁輪播） */
 const titleParts = computed(() => {
   const at = title.value.indexOf(" ");
@@ -162,7 +166,6 @@ async function load() {
     if (mine !== seq) return;
     campaign.value = isCardReward(res) ? null : res;
     creator.value = isCardReward(res) ? res : null;
-    document.title = pageTitle(title.value);
     if (viewed !== res.slug) { viewed = res.slug; track("campaign_view", { subject: res.slug }); }
   } catch (err) {
     if (mine !== seq) return;

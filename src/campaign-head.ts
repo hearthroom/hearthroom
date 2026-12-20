@@ -1,5 +1,5 @@
 import { PRIMARY_HOST } from "../shared/site-hosts";
-import { SITE_NAME, siteName } from "../shared/site-name";
+import { SITE_NAME, sitePageTitle } from "../shared/site-name";
 import { plainText } from "./blog-head";
 import type { Campaign } from "./campaign";
 import type { RewardCampaign } from "./card-reward";
@@ -50,7 +50,7 @@ export function campaignMeta(c: Campaign, lang: Locale, url: string): PageMeta {
   const banner = c.bannerUrl ? `${origin}${c.bannerUrl}` : null;
   return {
     lang, url, type: "website",
-    title: `${title} · ${siteName(lang)}`,
+    title: sitePageTitle(lang, title),
     description,
     // 橫幅是 16:6，預覽會從中間裁；沒有橫幅用站台的 1200×630 預設圖
     image: banner ?? siteOgImage("default", lang),
@@ -71,7 +71,7 @@ export function cardRewardMeta(k: RewardCampaign, lang: Locale, url: string): Pa
   const banner = k.bannerUrl ? `${origin}${k.bannerUrl}` : null;
   return {
     lang, url, type: "website",
-    title: `${title} · ${siteName(lang)}`,
+    title: sitePageTitle(lang, title),
     description: CARD_REWARD[lang](new Intl.NumberFormat("en-US").format(k.reward)),
     image: banner ?? siteOgImage("default", lang),
     ...(banner ? {} : { imageSize: { width: 1200, height: 630 } }),

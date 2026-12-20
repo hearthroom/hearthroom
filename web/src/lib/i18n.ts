@@ -1,7 +1,7 @@
 import { createI18n } from "vue-i18n";
 import zhHant from "../locales/zh-Hant.json";
 import { PRIMARY_HOST } from "../../../shared/site-hosts";
-import { siteLockup, siteName } from "../../../shared/site-name";
+import { siteLockup, siteName, sitePageTitle } from "../../../shared/site-name";
 import type { Zone } from "./types";
 
 /**
@@ -226,7 +226,6 @@ export function contentLang(uiLocale: string): string {
  */
 export function pageTitle(part?: string): string {
   const locale = String(i18n.global.locale.value);
-  const name = siteName(locale);
-  if (part) return `${part} · ${name}`;
-  return siteLockup(locale) ?? `${name} · ${i18n.global.t("site.tagline")}`;
+  if (part) return sitePageTitle(locale, part);
+  return siteLockup(locale) ?? `${siteName(locale)} · ${i18n.global.t("site.tagline")}`;
 }

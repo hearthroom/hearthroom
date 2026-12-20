@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createApp, nextTick, type App } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
-import { i18n } from "../src/lib/i18n";
+import { applyLocale, i18n, pageTitle } from "../src/lib/i18n";
 import { resetReferralTermsCache } from "../src/lib/referral-terms";
 
 const tracked = vi.hoisted(() => [] as { event: string; data: Record<string, unknown> }[]);
@@ -71,7 +71,7 @@ afterEach(() => { app?.unmount(); app = null; host?.remove(); document.body.inne
 
 const settle = async () => { for (let i = 0; i < 8; i++) { await nextTick(); await new Promise((r) => setTimeout(r, 0)); } };
 async function mount(path = "/campaign/launch") {
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/campaign/:slug", component: { render: () => null } }, { path: "/:p(.*)*", component: { render: () => null } }] });
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:locale(zh-Hans|en|ja|ko)?/campaign/:slug", component: { render: () => null } }, { path: "/:p(.*)*", component: { render: () => null } }] });
   await router.push(path); await router.isReady();
   host = document.body.appendChild(document.createElement("div"));
   app = createApp(CampaignPage).use(router).use(i18n);
@@ -105,8 +105,27 @@ async function fillNew() {
 }
 const posts = () => calls.filter((c) => c.method === "POST" && c.path === "/v1/campaigns/launch/placements");
 
+it("keeps a single site name in the tab when switching locales on the same campaign", async () => {
+  const titles = {
+    "zh-Hant": "綺夢社創作季", "zh-Hans": "绮梦社创作季", en: "SukiSuki Creator Season",
+    ja: "SukiSuki創作シーズン", ko: "겨울 SukiSuki 창작 시즌",
+  };
+  detail = campaign({ title: titles });
+  await mount();
+  expect(document.title).toBe(titles["zh-Hant"]);
+  for (const lang of ["zh-Hans", "en", "ja", "ko"] as const) {
+    await applyLocale(lang);
+    document.title = pageTitle(); // router.beforeEach restores the default before each navigation
+    await app!.config.globalProperties.$router.push(`/${lang}/campaign/launch`);
+    await settle();
+    expect(document.title).toBe(titles[lang]);
+  }
+  expect(calls.filter(c => c.path === "/v1/campaigns/launch")).toHaveLength(1);
+});
+
 it("shows the form to a signed-in visitor while the campaign is open", async () => {
   await mount();
+  expect(document.title).toBe("開站分享活動 · 綺夢社");
   expect($("h1")!.textContent).toContain("開站分享活動");
   expect($("[data-phase]")!.textContent!.trim()).toBe(t("campaign.page.status.open"));
   expect($("form[data-apply]")).not.toBeNull();
