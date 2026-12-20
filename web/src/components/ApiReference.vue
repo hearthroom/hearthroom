@@ -183,8 +183,8 @@ const topNotes = computed(() => Object.entries(props.doc).filter(([k]) => k.star
 .ref__sec dt { margin-top: var(--s-2); }
 .ref__sec dd { margin: 2px 0 0; color: var(--text-2); }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
-@media (max-width: 600px) {
-  .ep__params-scroll:lang(ko) { overflow-x: auto; }
-  .ep__params:lang(ko) { min-width: 34rem; }
+@media (max-width: 640px) {
+  .ep__params-scroll { overflow-x: auto; }
+  .ep__params { min-width: 34rem; }
 }
 </style>

@@ -731,20 +731,21 @@ watch(
           <section class="panel role__info" :aria-label="$t('card.info')">
             <dl class="role__stats">
               <div class="stat"><dt>{{ $t("card.stat.talk") }}</dt><dd>{{ compact(card.talkNum) }}</dd></div>
-              <div class="stat" :title="locale === 'ko' ? undefined : $t('card.stat.heatHint')">
-                <dt v-if="locale === 'ko'">
+              <div class="stat" :title="heatHintOpen ? undefined : $t('card.stat.heatHint')">
+                <dt>
                   <button type="button" class="stat__hint-toggle" :aria-expanded="heatHintOpen"
                     aria-controls="card-heat-hint" @click="heatHintOpen = !heatHintOpen">
-                    {{ $t("card.stat.heat") }} <span aria-hidden="true">ⓘ</span>
+                    {{ $t("card.stat.heat") }}
+                    <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+                      <circle cx="8" cy="8" r="6.5" /><path d="M8 7.5v3.75M8 4.75v.1" />
+                    </svg>
                   </button>
                 </dt>
-                <dt v-else aria-describedby="card-heat-hint">{{ $t("card.stat.heat") }}</dt>
                 <dd>{{ (card.heat ?? 0) > 0 ? compact(card.heat!) : "—" }}</dd>
               </div>
               <div class="stat"><dt>{{ $t("card.stat.follow") }}</dt><dd>{{ compact(card.favoriteCount ?? 0) }}</dd></div>
             </dl>
-            <p v-if="locale === 'ko'" v-show="heatHintOpen" id="card-heat-hint" class="stat__hint">{{ $t("card.stat.heatHint") }}</p>
-            <span v-else id="card-heat-hint" class="sr-only">{{ $t("card.stat.heatHint") }}</span>
+            <p v-show="heatHintOpen" id="card-heat-hint" class="stat__hint">{{ $t("card.stat.heatHint") }}</p>
             <dl class="role__kv">
               <template v-if="card.num">
                 <dt>{{ $t("card.id") }}</dt>
@@ -939,10 +940,18 @@ a.role__by:hover { color: var(--accent-text); }
 /* 三格的標籤與數字各佔同一列（subgrid），同列以基線對齊：中日韓字型的標籤與拉丁字型的數字單獨排，基線會差一點 */
 .role__stats { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: auto auto; align-items: baseline; gap: 0 var(--s-2); margin: 0; padding-bottom: var(--s-3); box-shadow: 0 1px 0 var(--line); text-align: center; }
 .role__stats .stat { display: grid; grid-row: span 2; grid-template-rows: subgrid; }
+.role__stats .stat dt { display: flex; align-items: center; justify-content: center; }
 .role__stats .stat dd { font-size: 17px; }
-.stat__hint-toggle { padding: 4px 6px; min-height: 24px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
-.stat__hint-toggle span { color: var(--accent-text); }
-.stat__hint { margin: var(--s-2) 0 0; font-size: 13px; line-height: 1.55; color: var(--text-2); word-break: keep-all; }
+.stat__hint-toggle {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-width: var(--h-sm); min-height: var(--h-sm); padding: 0 4px; border: 0; border-radius: var(--r-sm);
+  background: none; color: var(--text-3); font: inherit; cursor: pointer;
+}
+.stat__hint-toggle:focus-visible { outline-offset: -2px; }
+.stat__hint-toggle:hover, .stat__hint-toggle[aria-expanded="true"] { color: var(--accent-text); }
+.stat__hint { margin: 0; font-size: 13px; line-height: 1.55; color: var(--text-2); }
+.stat__hint:lang(ko) { word-break: keep-all; }
+.stat__hint:lang(ja) { word-break: auto-phrase; }
 .role__heat { white-space: nowrap; }
 .role__kv { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px var(--s-4); margin: 0; font-size: 13.5px; }
 .role__kv dt { color: var(--text-3); }
