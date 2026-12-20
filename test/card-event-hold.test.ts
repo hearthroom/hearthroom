@@ -50,7 +50,11 @@ beforeEach(async () => {
   await eventsGate("on");
   await event("cup");
 });
-afterEach(() => {
+afterEach(async () => {
+  // 榜單只看卡片列上的待放出旗標；每個情境結束時它都要和放榜佇列完全一致。
+  const held = await env.DB.prepare(`SELECT (SELECT json_group_array(id) FROM (SELECT id FROM cards WHERE event_release_held=1 ORDER BY id)) AS flagged,
+    (SELECT json_group_array(card_id) FROM (SELECT card_id FROM card_event_release_queue ORDER BY card_id)) AS queued`).first<{ flagged: string; queued: string }>();
+  expect(held!.flagged).toBe(held!.queued);
   delete (env as { WORK_SHARING_ENABLED?: string }).WORK_SHARING_ENABLED;
   vi.restoreAllMocks();
   restoreUpstream();
@@ -316,6 +320,53 @@ describe("live event release", () => {
       env.DB.prepare("UPDATE card_events SET signup_from=?,signup_until=?,content_until=? WHERE id='cup'").bind(start-3*DAY_MS,start,start),
     ]);
   }
+
+  it("a queued card adds no per-card reads to the public board", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(start - 2*DAY_MS);
+    await liveCup();
+    await env.DB.batch(Array.from({ length: 200 }, (_, i) => env.DB.prepare(
+      "INSERT INTO cards(id,source_role_id,author_num_id,author_name,names,summaries,tags,registered_at,last_synced_at,status,provider) VALUES (?,?,1,'A','{}','{}','[]',0,0,'approved','arkolink')",
+    ).bind(700_000 + i, "board-" + i)));
+    const reads = async () => (await env.DB.prepare(`SELECT COUNT(*) AS n FROM cards c WHERE ${listed(true)}`).all()).meta.rows_read;
+    const empty = await reads();
+    await hold(A);
+    expect(await first("SELECT 1 FROM card_event_release_queue")).not.toBeNull();
+    expect(await visible()).toBe(200);
+    // 卡片多了 A 這一列；其餘不應隨候選卡數成長。
+    expect((await reads()) - empty).toBeLessThan(20);
+  });
+
+  it("a draft-transfer hold on one queued card does not keep the rest of its group off the board", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start - 2*DAY_MS);
+    await liveCup();
+    await hold(A);
+    await hold(B);
+    const num = await first<{ num: number }>("SELECT num FROM card_numbers WHERE source_role_id=?", A);
+    await env.DB.prepare(`INSERT INTO draft_transfer_gate_events(request_id,scope,provider,source_role_id,card_num,operation,generation,phase,baseline_digest,receipt_hash,evidence_hash,payload,created_at)
+      VALUES('request-hold','test-db','arkolink',?,?,'operation',1,'held','','','','hold',0)`).bind(A, num!.num).run();
+    clock.mockReturnValue(start);
+    await releaseEventCards(env, start);
+    clock.mockReturnValue(start + 6*60000);
+    await reconcileUnfencedPublications(env, Date.now()).catch(() => {});
+    await releaseEventCards(env, Date.now());
+    expect(await card(B)).toMatchObject({ status: "approved", registered_at: start });
+    expect(await visible()).toBe(1);
+    expect(await first("SELECT 1 FROM card_event_release_queue WHERE card_id=(SELECT id FROM cards WHERE source_role_id=?)", A)).not.toBeNull();
+    // 解鎖後下一輪照常處理，佇列清空。
+    const gate = (phase: string, receipt = "") => env.DB.prepare(`INSERT INTO draft_transfer_gate_events(request_id,scope,provider,source_role_id,card_num,operation,generation,phase,baseline_digest,receipt_hash,evidence_hash,payload,created_at)
+      VALUES(?,'test-db','arkolink',?,?,'operation',1,?,?,?,?,'{}',1)`).bind("request-" + phase, A, num!.num, phase, "d".repeat(64), receipt, receipt).run();
+    await gate("prepared");
+    await gate("released", "a".repeat(64));
+    clock.mockReturnValue(start + 12*60000);
+    await reconcileUnfencedPublications(env, Date.now());
+    await releaseEventCards(env, Date.now());
+    expect(await first("SELECT 1 FROM card_event_release_queue")).toBeNull();
+    // 它自己照補發節奏上榜，上榜時間仍是開賽時間。
+    clock.mockReturnValue(start + 30*60000);
+    await recover(0);
+    expect(await visible()).toBe(2);
+    expect(await card(A)).toMatchObject({ status: "approved", registered_at: start });
+  });
 
   it("hidden entries stay private without blocking their group when a retry is due", async () => {
     const clock = vi.spyOn(Date, "now").mockReturnValue(start - 2*DAY_MS);
