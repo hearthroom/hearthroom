@@ -2053,6 +2053,41 @@ describe("建卡成功、內容沒存進去", () => {
     expect(window.location.pathname).toBe("/cards/100021/edit");
     expect(localStorage.getItem("hearthroom.draft.create")).toBeNull();
   });
+
+  // 瀏覽器在連線中斷時只給英文原文（Chrome「Failed to fetch」、Safari「Load failed」、Firefox「NetworkError…」），
+  // 2026-12-20 作者在 MMD 三件套建卡時看到的就是這行；換成看得懂的話，並告訴他再按一次儲存是同一張卡。
+  it.each(["Failed to fetch", "Load failed", "NetworkError when attempting to fetch resource."])("連線中斷（%s）時說連線中斷，不露出瀏覽器原文", async (raw) => {
+    api.patchRoleDocument.mockRejectedValueOnce(new TypeError(raw));
+    await mount("/create");
+    await type($("#f-name"), "連線中斷的卡");
+    await type($("#f-detail"), "人設");
+    await submit();
+    const notice = root.textContent ?? "";
+    expect(notice).toContain("卡片已經建立，但連線中斷");
+    expect(notice).toContain("同一張卡");
+    expect(notice).not.toContain(raw);
+    expect(localStorage.getItem("hearthroom.draft.create")).toContain("r1");
+  });
+
+  it("既有卡存檔時連線中斷，也說連線中斷", async () => {
+    api.fetchRoleDetail.mockResolvedValueOnce({ roleName: "舊卡", roleDesc: "簡介", roleDetailDesc: "人設", roleWelcome: "你好", roleTag: ["角色扮演"] });
+    api.patchRoleDocument.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await mount("/cards/r1/edit");
+    await type($("#f-name"), "舊卡改名");
+    await submit();
+    const notice = root.textContent ?? "";
+    expect(notice).toContain("連線中斷，這次的修改還沒存好");
+    expect(notice).not.toContain("Failed to fetch");
+  });
+
+  it("程式錯誤的 TypeError 不當成連線中斷", async () => {
+    api.patchRoleDocument.mockRejectedValueOnce(new TypeError("Cannot read properties of undefined (reading 'x')"));
+    await mount("/create");
+    await type($("#f-name"), "程式錯誤的卡");
+    await type($("#f-detail"), "人設");
+    await submit();
+    expect(root.textContent ?? "").not.toContain("連線中斷");
+  });
 });
 
 

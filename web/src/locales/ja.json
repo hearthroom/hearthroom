@@ -1462,6 +1462,8 @@
   "error.fieldTooLong.roleOutputContract": "出力形式が {actual} 文字で、上限の {max} 文字を超えています。",
   "editor.fieldTooLong": "「{label}」が {n} 文字で上限の {max} 文字を超えているため保存できません。短くしてから保存してください。",
   "editor.createdButNotSaved": "カードは作成されましたが、内容は保存されていません：{why} 修正してもう一度保存すると、新しいカードではなく同じカードに保存されます。",
+  "editor.createdButConnectionLost": "カードは作成されましたが、接続が切れたため内容はまだ保存されていません。もう一度保存すると、新しいカードではなく同じカードに保存されます。",
+  "editor.saveConnectionLost": "接続が切れたため、変更はまだ保存されていません。もう一度保存してください。",
   "res.panel.manage": "管理",
   "res.panel.manageDone": "完了",
   "res.panel.pick": "この画像を選択",

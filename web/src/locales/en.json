@@ -1462,6 +1462,8 @@
   "error.fieldTooLong.roleOutputContract": "The output format is {actual} characters, over the {max} limit.",
   "editor.fieldTooLong": "“{label}” is {n} characters, over the {max} limit, and cannot be saved. Shorten it and save again.",
   "editor.createdButNotSaved": "The card was created, but its content was not saved: {why} Fix it and save again; it will go to the same card, not a new one.",
+  "editor.createdButConnectionLost": "The card was created, but the connection dropped before its content was saved. Save again; it will go to the same card, not a new one.",
+  "editor.saveConnectionLost": "The connection dropped before your changes were saved. Save again.",
   "res.panel.manage": "Manage",
   "res.panel.manageDone": "Done",
   "res.panel.pick": "Select this image",

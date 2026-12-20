@@ -75,6 +75,7 @@ import {
   uploadImage,
   type WorldbookSummary,
 } from "@/lib/api";
+import { isConnectionFailure } from "@/lib/connection-failure";
 import { emptyRuleSet, ruleSetFromAuthorAsset, ruleSetFromImport, ruleSetToAuthorAsset, ruleSetToExport, ruleSetWarnings, validateRuleSet, utf8Bytes, type RegexRuleSet, chatPageOf, type ChatPageChoice, openingModeOf, type OpeningMode } from "@/lib/regex-rules";
 import { isAbortError, OPENING_PAGE_FILENAME, openingPageMaxBytes, pageLimitMB } from "@/lib/opening-page";
 import { useOpeningFile, type OpeningSavePlan } from "@/lib/opening-file";
@@ -2378,11 +2379,15 @@ async function save(keepFocus = false): Promise<SaveOutcome> {
     }
     track(wasNew ? "card_create" : "card_edit", { ok: false });
     const why = err instanceof Error ? err.message : t("state.saveFailed");
+    // 連線中斷時瀏覽器只給英文原文（2026-12-20 作者建卡看到「Failed to fetch」），換成看得懂、知道下一步的句子。
+    const dropped = isConnectionFailure(err);
     if (wasNew && roleId.value) {
       // 卡建好了、內容沒存進去：講清楚，並把卡的編號記進本機草稿，重開頁面再存也是同一張。
       storeDraft();
-      error.value = t(presentationRejection && documentSaved ? "editor.createdButPresentationRejected" : "editor.createdButNotSaved", { why });
-    } else error.value = pendingRevert.value?.saveAttempted && why === t('editor.revertSaveUnknown') ? '' : why;
+      error.value = dropped ? t("editor.createdButConnectionLost")
+        : t(presentationRejection && documentSaved ? "editor.createdButPresentationRejected" : "editor.createdButNotSaved", { why });
+    } else if (dropped) error.value = t("editor.saveConnectionLost");
+    else error.value = pendingRevert.value?.saveAttempted && why === t('editor.revertSaveUnknown') ? '' : why;
     const rejectedSection = presentationRejection && presentationSection(presentationRejection.reason);
     if (rejectedSection) void focusPresentation(rejectedSection, keepFocus);
     // 宣傳圖被拒：回到發布分區的投稿區，那張圖已標紅；焦點放在它的排序鈕上
