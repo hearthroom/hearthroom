@@ -83,6 +83,7 @@ it('appends campaign at blob16 and separates campaigns on the same HTML page', a
     'blog-ultra-20261220',
     'vc-dragon-20261221',
     'blog-dragon-20261221',
+    'bh-33651-ark-20261221',
   ]) {
     points = [];
     const response = await visit('/cards/promo-fixture?utm_campaign=' + campaign, { headers: { Referer: 'https://forum.gamer.com.tw/' } });
