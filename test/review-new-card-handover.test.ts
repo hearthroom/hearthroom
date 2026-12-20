@@ -192,11 +192,32 @@ it('轉出、退回、再次轉入各有操作稽核，已退回的轉入重試�
   expect((await post(outPath, 'reviewer', { transferId: generation })).status).toBe(409);
 });
 
-it('CLI 新卡路徑拒絕更新與駁回後重送，後台更新仍可領取', async () => {
+it('未過審的重送可由 CLI 新卡路徑領取、查看和轉交人工', async () => {
   const first = await submit();
   await humanDecide(first, 'reject');
   rolesOnMainSite({ roleId: 'role-1', authorNumId: 10001, name: 'Revised after rejection' });
   const resubmission = await submit();
+  expect(await json(await get('/queue?tab=new&lane=new'))).toMatchObject({
+    items: [{ id: resubmission, type: 'resubmit', attempt: 2 }], counts: { new: 1, updates: 0 },
+  });
+  const claim = await post(`/v1/review/${resubmission}/claim?lane=new`, 'reviewer');
+  expect(claim.status).toBe(200);
+  const { generation } = await json(claim);
+  expect((await get(`/${resubmission}/detail?lane=new`)).status).toBe(200);
+  expect((await post(`/v1/review/${resubmission}/transfer-to-manual`, 'reviewer', { generation, reason: '請複核' })).status).toBe(200);
+  expect(await json(await get('/queue?tab=manual'))).toMatchObject({
+    items: [{ id: resubmission, type: 'resubmit', attempt: 2 }], counts: { new: 0, manual: 1, updates: 0 },
+  });
+});
+
+it('已通過的卡更新遭駁回再送仍在更新，CLI 新卡路徑不可領取', async () => {
+  const { update } = await liveCardWithUpdate();
+  await humanDecide(update, 'reject');
+  rolesOnMainSite({ roleId: 'role-1', authorNumId: 10001, name: 'Revised update' });
+  const resubmission = await submit();
+  expect(await json(await get('/queue?tab=updates'))).toMatchObject({
+    items: [{ id: resubmission, type: 'resubmit', attempt: 3 }], counts: { new: 0, updates: 1 },
+  });
   expect((await post(`/v1/review/${resubmission}/claim?lane=new`, 'reviewer')).status).toBe(409);
   const { generation } = await json(await post(`/v1/review/${resubmission}/claim`, 'reviewer'));
   expect(generation).toBeTruthy();

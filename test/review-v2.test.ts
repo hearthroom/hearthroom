@@ -342,20 +342,21 @@ describe('批量不受理（管理員）', () => {
 });
 
 describe('佇列分頁與作者標記', () => {
-  it('新卡與更新分開；駁回後重送在更新；計數不受 200 筆影響', async () => {
+  it('首次通過前多次駁回重送都在新卡，保留重送標記和次數', async () => {
     const f = await setup();
     await f.submit();
     const a = await reviewer(20001);
     expect((await listQueue(env.DB, a, Date.now(), 'zh', 'new')).length).toBe(1);
     expect((await listQueue(env.DB, a, Date.now(), 'zh', 'updates')).length).toBe(0);
-    await reject((await f.pending()).id, a, { reasons: ['opening.too_short'] });
-    await f.edit();
-    f.content.welcome = '新的開場';
-    await f.submit();
-    expect((await listQueue(env.DB, a, Date.now(), 'zh', 'new')).length).toBe(0);
-    const updates = await listQueue(env.DB, a, Date.now(), 'zh', 'updates');
-    expect(updates.map((q) => q.type)).toEqual(['resubmit']);
-    expect(await queueCounts(env.DB)).toEqual({ new: 0, manual: 0, updates: 1, dropped: 0 });
+    for (const attempt of [2, 3]) {
+      await reject((await f.pending()).id, a, { reasons: ['opening.too_short'] });
+      await f.edit();
+      f.content.welcome = `新的開場 ${attempt}`;
+      await f.submit();
+      expect(await listQueue(env.DB, a, Date.now(), 'zh', 'new')).toMatchObject([{ type: 'resubmit', attempt }]);
+      expect(await listQueue(env.DB, a, Date.now(), 'zh', 'updates')).toEqual([]);
+      expect(await queueCounts(env.DB)).toEqual({ new: 1, manual: 0, updates: 0, dropped: 0 });
+    }
   });
 
   it('第一張卡的作者是新人；佇列不帶作者身分', async () => {
