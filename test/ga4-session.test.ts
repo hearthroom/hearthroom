@@ -1,5 +1,5 @@
 import { SELF, env } from "cloudflare:test";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import { resetDb } from "./helpers";
 
 beforeEach(async () => { await resetDb(); });
@@ -53,6 +53,8 @@ it("denies cross-origin callers and clears its cookie on GPC", async () => {
 
 it("accepts a numeric linker client ID without extending its original lifetime", async () => {
   const { analyticsRoutes } = await import("../src/ga4");
+  // Keep the linker timestamp and the route's expiry calculation in the same second.
+  using clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-20T02:03:04.999Z"));
   const timestamp = Math.floor(Date.now() / 1000) - 86400;
   const response = await analyticsRoutes.request("https://sukisuki.ai/v1/analytics/session", {
     method: "POST", headers: { Origin: "https://sukisuki.ai", "X-Hearthroom-Request": "1", "Content-Type": "application/json" },
