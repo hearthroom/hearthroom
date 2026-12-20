@@ -95,6 +95,8 @@ const isObject = computed(() => fields.value.length > 0);
 
 <style scoped>
 .st { font-size: 13.5px; }
+/* 整棵結構樹一起捲動，避免每層巢狀表格各有一條捲軸。 */
+.st:not(.st--nested) { overflow-x: auto; }
 .st__desc { margin: 0 0 8px; color: var(--text-2); }
 .st__table { width: 100%; border-collapse: collapse; table-layout: auto; }
 .st__table code { white-space: nowrap; }
@@ -113,4 +115,7 @@ const isObject = computed(() => fields.value.length > 0);
 .st__variant { padding-left: 10px; border-left: 2px solid var(--line); margin: 6px 0; }
 .st__cycle { margin: 4px 0; }
 code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }
+@media (max-width: 640px) {
+  .st__table { min-width: 34rem; }
+}
 </style>

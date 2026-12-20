@@ -4,6 +4,8 @@
 import { describe, expect, it } from "vitest";
 import { createApp, nextTick } from "vue";
 import ApiReference from "../src/components/ApiReference.vue";
+import apiReferenceSource from "../src/components/ApiReference.vue?raw";
+import schemaTreeSource from "../src/components/SchemaTree.vue?raw";
 import { ENGLISH_API_COPY } from "../src/lib/developer-docs";
 import { endpointId, groupByTag, typeLabel, type OpenApiDocument } from "../src/lib/openapi";
 
@@ -55,6 +57,46 @@ describe("openapi helpers", () => {
 });
 
 describe("ApiReference", () => {
+  it("端點與回應說明的長字串可換行，請求與回應的巢狀結構各自只在最外層捲動", async () => {
+    const roles = { type: "array", items: { $ref: "#/components/schemas/Role" } };
+    const description = "emptyFind|ruleReplace|rulesTotal|ruleTargets|ruleCssDialect|sharedState|openingPage|cardCss";
+    const data: OpenApiDocument = {
+      ...doc,
+      paths: {
+        "/open/v1/roles": {
+          post: {
+            description,
+            requestBody: { content: { "application/json": { schema: { oneOf: [roles] } } } },
+            responses: { "200": { description, content: { "application/json": { schema: { properties: { roles } } } } } },
+          },
+        },
+      },
+    };
+    // Vitest 不會自動載入元件樣式，這裡驗證實際套用的換行與捲動規則。
+    const style = document.createElement("style");
+    style.textContent = [apiReferenceSource, schemaTreeSource]
+      .map(source => source.match(/<style[^>]*>([\s\S]*?)<\/style>/)?.[1]).join("\n");
+    document.head.appendChild(style);
+    const el = document.body.appendChild(document.createElement("div"));
+    const app = createApp(ApiReference, { doc: data });
+    try {
+      app.mount(el);
+      el.querySelector<HTMLElement>(".ep__head")!.click();
+      await nextTick();
+      for (const selector of [".ep__desc", ".ep__status"]) {
+        expect(getComputedStyle(el.querySelector(selector)!).overflowWrap).toBe("anywhere");
+      }
+      const roots = [...el.querySelectorAll(".ep__body > .st, .ep__resp > .st")];
+      expect(roots.map(root => root.querySelectorAll("table").length)).toEqual([1, 2]);
+      for (const root of roots) {
+        expect(getComputedStyle(root).overflowX).toBe("auto");
+        for (const child of root.querySelectorAll(".st")) {
+          expect(getComputedStyle(child).overflowX).not.toMatch(/auto|scroll/);
+        }
+      }
+    } finally { app.unmount(); el.remove(); style.remove(); }
+  });
+
   it("列出端點；點標題展開參數表與回應；沒憑證的標「no auth」；環狀 $ref 停在名字", async () => {
     const el = document.createElement("div");
     document.body.appendChild(el);

@@ -161,6 +161,7 @@ const topNotes = computed(() => Object.entries(props.doc).filter(([k]) => k.star
 .ep__anchor:hover { color: var(--accent-text); }
 .ep__body { padding: 4px 12px 14px; border-top: 1px solid var(--line); }
 .ep__body h4 { font-size: 13px; margin: var(--s-3) 0 6px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--text-3); }
+.ep__desc, .ep__status { overflow-wrap: anywhere; }
 .ep__desc { margin: var(--s-2) 0; line-height: 1.7; white-space: pre-line; }
 .ep__deprecated { color: var(--danger); font-weight: 600; }
 .ep__params { width: 100%; border-collapse: collapse; font-size: 13.5px; }
