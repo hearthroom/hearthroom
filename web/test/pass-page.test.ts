@@ -69,6 +69,7 @@ let reply: () => Response | Promise<Response>;
 const dailyTask = (id: string, status: string, progress: number, target: number) => ({ id, type: "turns", progress, target, reward: { chest: "task" }, status, period: "2026-12-26" });
 let rewardsDaily: unknown[] | null = null;
 let claimFails = false;
+let claimStatus = "granted";
 let wallMore = false;
 let wallRecent: unknown[] = [];
 const calls: { method: string; path: string }[] = [];
@@ -77,7 +78,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   const path = new URL(String(input), "https://x.test").pathname.replace(/^.*\/v1/, "");
   if (path.startsWith("/me/pass")) { calls.push({ method: init?.method ?? "GET", path }); return reply(); }
   if (path === "/me/rewards") { return rewardsDaily ? json({ serverNow: "2026-12-26T04:00:00Z", businessDay: "2026-12-26", nextResetAt: "2026-12-27T20:00:00Z", planVersion: 1, checkin: { todayClaimed: true }, pityRemaining: 3, tasks: { daily: rewardsDaily, weekly: [] }, hints: [] }) : json({ error: "unavailable" }, 503); }
-  if (path.startsWith("/me/rewards/tasks/")) { calls.push({ method: init?.method ?? "GET", path }); return claimFails ? json({ error: "unavailable" }, 503) : json({ claim: { status: "granted", rewardKind: "task_daily", credits: 40 } }); }
+  if (path.startsWith("/me/rewards/tasks/")) { calls.push({ method: init?.method ?? "GET", path }); return claimFails ? json({ error: "unavailable" }, 503) : json({ claim: { status: claimStatus, rewardKind: "task_daily", credits: 40 } }); }
   if (path === "/community/pass/wall") return json({ stars: [{ handle: "starone", name: "Star One" }], more: wallMore, recent: wallRecent });
   if (path === "/community/members") return json({ members: {} });
   return json({ error: "not_found" }, 404);
@@ -107,6 +108,7 @@ beforeEach(async () => {
   calls.length = 0;
   rewardsDaily = null;
   claimFails = false;
+  claimStatus = "granted";
   stageCtl.mode = "ok";
   stageCtl.opened.length = 0;
   wallMore = false;
@@ -625,6 +627,27 @@ describe("通行證頁：今日任務可領取（2026-12-20 進度滿了沒打�
     expect(items()[2].textContent).toContain("Processing");
   });
 
+  it("領取回處理中：不先打勾、不說拿到多少，照面板寫處理中", async () => {
+    rewardsDaily = [{ ...dailyTask("chat5", "claimable", 5, 5), reward: { credits: 40 } }, dailyTask("chat15", "locked", 9, 15), dailyTask("rotation", "locked", 1, 2)];
+    claimStatus = "pending";
+    await mount();
+    rewardsDaily = [{ ...dailyTask("chat5", "pending", 5, 5), reward: { credits: 40 } }, dailyTask("chat15", "locked", 9, 15), dailyTask("rotation", "locked", 1, 2)];
+    claimButtons()[0].click();
+    await flush();
+    expect(el.querySelector<HTMLElement>(".toast")?.hidden).toBe(true);
+    expect(items()[1].classList.contains("is-done")).toBe(false);
+    expect(items()[1].textContent).toContain("Processing");
+  });
+
+  it("面板還沒跟上（仍寫可領取）：剛領到的勾不收回", async () => {
+    rewardsDaily = [{ ...dailyTask("chat5", "claimable", 5, 5), reward: { credits: 40 } }, dailyTask("chat15", "locked", 9, 15), dailyTask("rotation", "locked", 1, 2)];
+    await mount();
+    claimButtons()[0].click();
+    await flush();
+    expect(items()[1].classList.contains("is-done")).toBe(true);
+    expect(claimButtons()).toHaveLength(0);
+  });
+
   it("直接給積分的任務領不到：仍可領取，按鈕寫再試一次", async () => {
     rewardsDaily = [{ ...dailyTask("chat5", "claimable", 5, 5), reward: { credits: 40 } }, dailyTask("chat15", "locked", 9, 15), dailyTask("rotation", "locked", 1, 2)];
     claimFails = true;
@@ -633,6 +656,7 @@ describe("通行證頁：今日任務可領取（2026-12-20 進度滿了沒打�
     await flush();
     expect(items()[1].classList.contains("is-done")).toBe(false);
     expect(claimButtons()[0].textContent).toContain("Try again");
+    expect(claimButtons()[0].getAttribute("aria-label")).toBe("Chat for 5 turns, not claimed, try again");
     expect(claimButtons()[0].disabled).toBe(false);
   });
 

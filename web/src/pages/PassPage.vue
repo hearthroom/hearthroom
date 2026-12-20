@@ -23,7 +23,7 @@ import type { RewardTask } from "@/lib/rewards";
 import { loginPath } from "@/lib/login-return";
 import { planDate, planPrice } from "@/lib/period-plan";
 import {
-  cosmeticName, eventClock, loadPass, packCompare, passCheckout, projectedTooLate, reachableLevel, rowCredits, saleOpenAt, SALE_END, SALE_LAST_DAY, SALE_START,
+  cosmeticName, eventClock, levelUp, loadPass, packCompare, passCheckout, projectedTooLate, reachableLevel, rowCredits, saleOpenAt, SALE_END, SALE_LAST_DAY, SALE_START,
   TASKS, TIERS, upgradeCredits, type PassView, type Product, type TaskState, type Tier,
 } from "@/lib/pass";
 import { useSession } from "@/lib/session";
@@ -151,17 +151,20 @@ async function claim(k: string, r: RewardTask) {
     return;
   }
   let ok = false;
+  let amount = 0;
   try {
     const c = await rewards.claimTask(r);
     claimFailed.value.delete(k);
     // 只有真的發了才先打勾、說拿到多少；處理中或沒發放的照重讀的結果寫
     ok = c.status === "granted";
-    if (ok) say(t("task.claimed.toast", { amount: whole(c.credits ?? r.reward.credits ?? 0) }));
+    amount = c.credits ?? r.reward.credits ?? 0;
   } catch {
-    // 沒領到：照舊可領取，按鈕改寫再試一次
+    // 沒領到：照舊可領取，按鈕改寫再試一次（朗讀也改）
     claimFailed.value = new Set([...claimFailed.value, k]);
   }
   await afterClaim(k, ok);
+  // 這一顆星剛好升級時，升級提示會貼底出現：不再疊一個 toast，積分照樣在錢包
+  if (ok && !levelUp.value) say(t("task.claimed.toast", { amount: whole(amount) }));
   claiming.value = null;
   await nextTick();
   focusTask(k);
@@ -193,9 +196,9 @@ async function afterClaim(k: string, ok: boolean) {
     if (v?.state === "ok") { view.value = v; reread = true; }
   };
   await Promise.all([passAgain(), rewards.settle()]);
-  // 重讀到了：通行證算進星星的就照通行證；通行證還沒跟上、面板已寫領完的先留著勾；面板寫處理中的改寫處理中
+  // 重讀到了：通行證算進星星的照通行證；面板明確寫處理中或沒發放的照面板；其餘（通行證或面板還沒跟上）先留著勾
   if (reread) justClaimed.value = new Set([...justClaimed.value].filter((x) => !pass.value?.today?.[x as (typeof TASKS)[number]]?.claimed
-    && rewards.panel?.tasks.daily.find((d) => d.id === x)?.status === "claimed"));
+    && !["pending", "not_granted"].includes(rewards.panel?.tasks.daily.find((d) => d.id === x)?.status ?? "")));
   if (ok) counted.value = t("pass.task.counted", { n: tasks.value.filter((x) => x.done).length, total: TASKS.length });
 }
 
@@ -279,7 +282,7 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
               <h2 class="sr-only">{{ $t("pass.today") }}</h2>
               <ul class="pass-me__today" data-today>
                 <li v-for="x in tasks" :key="x.k" :data-task="x.k" tabindex="-1" :class="{ 'is-done': x.done, 'is-claimable': x.claimable, 'is-pending': x.pending }">
-                  <button v-if="x.claimable" type="button" class="pass-me__claim" :disabled="claiming === x.k" :aria-busy="claiming === x.k" :aria-label="$t('pass.task.claimAria', { task: $t(`pass.task.${x.k}`) })" @click="claim(x.k, x.claimable)">
+                  <button v-if="x.claimable" type="button" class="pass-me__claim" :disabled="claiming === x.k" :aria-busy="claiming === x.k" :aria-label="$t(claimFailed.has(x.k) ? 'pass.task.retryAria' : 'pass.task.claimAria', { task: $t(`pass.task.${x.k}`) })" @click="claim(x.k, x.claimable)">
                     <span class="pass-me__check" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4" rx="1" /><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8M12 8v13M12 8S10.5 3 8 3a2.5 2.5 0 0 0 0 5M12 8s1.5-5 4-5a2.5 2.5 0 0 1 0 5" /></svg></span>
                     <span class="pass-me__label">{{ $t(`pass.task.${x.k}`) }}</span>
                     <span class="pass-me__cta" aria-hidden="true">{{ claimFailed.has(x.k) ? $t("task.cta.retry") : $t("task.cta.claim") }}</span>
