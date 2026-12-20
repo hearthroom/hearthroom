@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, defineComponent, h, inject, nextTick, ref, type App } from "vue";
 import { createPinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
-import { i18n, applyLocale } from "../src/lib/i18n";
+import { i18n, applyLocale, LOCALE_CODES } from "../src/lib/i18n";
+import { withLocale } from "../src/router";
 import { PLAY_PANEL_LINKS, playReportEntry, playSocial, registerPlayCard } from "../src/lib/play-social";
 import type { CommunityCard } from "../src/lib/types";
 
@@ -48,11 +49,12 @@ async function mount(card: Partial<CommunityCard> = {}, detail: { comments: bool
   registerPlayCard({ roleId: "role", cardId: "c1", provider: "retired", card: { ...CARD, ...card } as CommunityCard });
   playSocial.detail = detail;
   const host = document.body.appendChild(document.createElement("div"));
-  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:p(.*)*", component: { template: "<div />" } }] });
-  await router.push(`/play/100021${hash}`);
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:locale?/play/:id", component: { template: "<div />" } }] });
+  await router.push(withLocale(`/play/100021${hash}`, i18n.global.locale.value));
   app = createApp(PlayInfoPanel).use(createPinia()).use(router).use(i18n);
   app.mount(host);
   await nextTick();
+  return router;
 }
 async function flush() { for (let i = 0; i < 6; i++) { await nextTick(); await Promise.resolve(); } }
 const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
@@ -87,6 +89,66 @@ describe("PlayInfoPanel", () => {
     expect(api.fetchCardScore).toHaveBeenCalledTimes(1);
     // The card read when the play page opened paints the header at once.
     expect(document.querySelector(".pip-info__name")?.textContent).toContain("夜行偵探");
+  });
+
+  it.each(LOCALE_CODES)("%s: opens and closes the heat explanation without leaving the panel", async (locale) => {
+    await applyLocale(locale);
+    await mount();
+    playSocial.open = true;
+    await flush();
+    const toggle = dialog()!.querySelector<HTMLButtonElement>(".pip-info__stats dt button")!;
+    expect(toggle).not.toBeNull();
+    expect(toggle.textContent?.trim()).toBe(i18n.global.t("card.stat.heat"));
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    const hint = document.getElementById(toggle.getAttribute("aria-controls")!)!;
+    expect(hint).not.toBeNull();
+    expect(shown(hint)).toBe(false);
+    toggle.click();
+    await flush();
+    expect(shown(hint)).toBe(true);
+    expect(hint.textContent).toBe(i18n.global.t("card.stat.heatHint"));
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    expect(toggle.closest("[title]")).toBeNull();
+    expect(dialog()!.querySelectorAll(".pip-info__stats dd")[1].textContent).toBe("50");
+    toggle.click();
+    await flush();
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    expect(shown(hint)).toBe(false);
+    expect(shown(dialog())).toBe(true);
+  });
+
+  it("resets heat help across languages, tabs, panel sessions and cards", async () => {
+    const router = await mount({ heat: 0 });
+    playSocial.open = true;
+    await flush();
+    expect(dialog()!.querySelectorAll(".pip-info__stats dd")[1].textContent).toBe("—");
+    const button = () => dialog()!.querySelector<HTMLButtonElement>(".pip-info__stats dt button")!;
+    async function openHelp() {
+      expect(button().getAttribute("aria-expanded")).toBe("false");
+      button().click();
+      await flush();
+      expect(button().getAttribute("aria-expanded")).toBe("true");
+    }
+    await openHelp();
+    await applyLocale("en");
+    await router.push("/en/play/100021");
+    await flush();
+    await openHelp();
+    tabs()[1].click();
+    await flush();
+    tabs()[0].click();
+    await flush();
+    await openHelp();
+    playSocial.open = false;
+    await flush();
+    playSocial.open = true;
+    await flush();
+    await openHelp();
+    registerPlayCard({ roleId: "next", cardId: "c2", provider: "retired", card: { ...CARD, id: "c2" } });
+    await flush();
+    playSocial.open = true;
+    await flush();
+    expect(button().getAttribute("aria-expanded")).toBe("false");
   });
 
   it("opens the comments tab when sign-in returns to the play page's comment anchor", async () => {
