@@ -172,6 +172,7 @@ const pages: RouteRecordRaw[] = [
       { path: "", component: () => import("./pages/ReviewQueuePage.vue"), meta: { managementTab: "reviews", petQuietOnPhone: true } },
       // 審卡 V2：更新與不受理清單各自一個網址（要在 :id 之前，不然會被當成審核編號）
       { path: "manual", component: () => import("./pages/ReviewQueuePage.vue"), meta: { managementTab: "reviews", petQuietOnPhone: true, reviewTab: "manual" } },
+      { path: "entries", component: FeatureGate, meta: { feature: "events", page: () => import("./pages/ReviewQueuePage.vue"), managementTab: "reviews", petQuietOnPhone: true, reviewTab: "entries" } },
       { path: "updates", component: () => import("./pages/ReviewQueuePage.vue"), meta: { managementTab: "reviews", petQuietOnPhone: true, reviewTab: "updates" } },
       { path: "dropped", component: () => import("./pages/ReviewDroppedPage.vue"), meta: { managementTab: "reviews", petQuietOnPhone: true } },
       // 遊戲投稿併回一般卡片審核（2026-12-16）：舊的遊戲佇列網址回審核清單；卡號對不到送審單。要在 :id 之前

@@ -8,9 +8,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
 import { ApiError, fetchMyCards, type MyCard } from "@/lib/api";
-import { enterEvent, uncertain, type EventSummary, type MyEntry } from "@/lib/card-events";
+import { enterEvent, firstBatchDeadline, uncertain, type EventSummary, type MyEntry } from "@/lib/card-events";
 import { cardThumb } from "@/lib/card-thumb";
 import { confirmDialog, confirmState } from "@/lib/confirm";
+import { ratingState } from "@/lib/rating";
 import { wrapTab } from "@/lib/focus-trap";
 import { monthDayTime } from "@/lib/format";
 import { DEFAULT_PROVIDER } from "@/lib/provider";
@@ -115,7 +116,7 @@ const close = () => { if (!busy.value) emit("close"); };
 
 /** 掛在 document：焦點掉出彈層時（按鈕停用、點了彈層裡的字）按鍵仍要有用。上面有確認框時由它處理 */
 function onKey(e: KeyboardEvent) {
-  if (confirmState.current || e.defaultPrevented) return;
+  if (ratingState.current || confirmState.current || e.defaultPrevented) return;
   if (e.key === "Escape") { e.preventDefault(); close(); }
   else if (e.key === "Tab" && !box.value?.contains(document.activeElement)) { e.preventDefault(); box.value?.querySelector<HTMLElement>("a[href], button:not(:disabled), input:not(:disabled)")?.focus(); }
   else wrapTab(e, box.value, "a[href], button:not(:disabled), input:not(:disabled)");
@@ -134,11 +135,11 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); ask++; o
 
 <template>
   <Teleport to="body">
-    <div class="modal-backdrop" @click.self="close">
+    <div v-show="!ratingState.current && !confirmState.current" class="modal-backdrop" @click.self="close">
       <section ref="box" class="modal panel event-entry" role="dialog" aria-modal="true" aria-labelledby="event-entry-title" data-event-entry>
         <template v-if="done">
           <h2 id="event-entry-title" class="modal__title">{{ t("events.enter.done", { name: done.name, title: event.title }) }}</h2>
-          <p role="status">{{ t(done.workVisibility?.review === "pending" ? "events.enter.pending" : "events.enter.send", { time: monthDayTime(event.contentUntil!) }) }}</p>
+          <p role="status">{{ t(done.workVisibility?.review === "pending" ? "events.enter.pending" : "events.enter.send", { time: monthDayTime(firstBatchDeadline(event)) }) }}</p>
           <div class="modal__actions">
             <button type="button" class="btn" @click="close">{{ t("dialog.close") }}</button>
             <RouterLink v-if="done.workVisibility?.review !== 'pending'" class="btn btn--primary" :to="lp(`/cards/${encodeURIComponent(idOf(done))}/edit?section=publish`)">{{ t("events.enter.toReview") }}</RouterLink>

@@ -16,10 +16,11 @@ const box = ref<HTMLElement | null>(null);
 const ask = computed(() => eventChoice.current && (eventChoice.current.failed || eventChoice.current.options.length) ? eventChoice.current : null);
 /** null 是還沒選；空字串是不參加 */
 const picked = ref<string | null>(null);
+const hint = ref("");
 let opener: HTMLElement | null = null;
 watch([ask, () => ask.value?.failed], async ([now], [before]) => {
   if (!now) { opener?.focus(); opener = null; return; }
-  if (!before) { opener = document.activeElement as HTMLElement | null; picked.value = null; }
+  if (!before) { opener = document.activeElement as HTMLElement | null; picked.value = null; hint.value = ""; }
   await nextTick();
   focusIn();
 });
@@ -56,7 +57,8 @@ function next() {
         </template>
         <template v-else>
           <div class="visibility-options" role="radiogroup" aria-labelledby="event-choice-title">
-            <label v-for="o in ask.options" :key="o.event.id" class="visibility-option" :class="{ 'visibility-option--selected': picked === o.event.id, 'visibility-option--disabled': o.blocked }">
+            <label v-for="o in ask.options" :key="o.event.id" class="visibility-option" :title="o.blocked || undefined" :tabindex="o.blocked ? 0 : undefined"
+              @mouseenter="hint = o.blocked" @focus="hint = o.blocked" @mouseleave="hint = ''" @blur="hint = ''" @click="hint = o.blocked" :class="{ 'visibility-option--selected': picked === o.event.id, 'visibility-option--disabled': o.blocked }">
               <span class="visibility-option__body">
                 <span class="visibility-option__title">{{ $t("events.ask.enter", { title: o.event.title }) }}</span>
                 <span :id="`event-choice-${o.event.id}`" class="visibility-option__description">{{ o.blocked || $t(o.event.rehearsal ? "events.ask.trial" : "events.ask.hold") }}</span>
@@ -71,6 +73,7 @@ function next() {
               <input v-model="picked" type="radio" name="event-choice" value="" aria-describedby="event-choice-none" />
             </label>
           </div>
+          <p v-if="hint" role="status" class="subtle">{{ hint }}</p>
           <div class="modal__actions">
             <button type="button" class="btn" data-cancel @click="cancel">{{ $t("dialog.cancel") }}</button>
             <button type="button" class="btn btn--primary" data-next :disabled="picked === null" @click="next">{{ $t("rating.next") }}</button>
@@ -83,6 +86,7 @@ function next() {
 
 <style scoped>
 .modal__title, .event-choice p { margin: 0; overflow-wrap: anywhere; }
+.visibility-option--disabled { filter: grayscale(1); opacity: .65; cursor: not-allowed; }
 .visibility-option__title { overflow-wrap: anywhere; }
 .event-choice__actions { flex-wrap: wrap; }
 .event-choice:lang(ko) { word-break: keep-all; }

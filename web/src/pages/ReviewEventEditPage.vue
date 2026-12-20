@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 社群管理裡單一賽事的編輯頁：/review/events/<id>，新的一屆是 events/new。上半是設定與時間，下半是參賽卡與分組。
- * 只有應用管理員能改（canEdit 由服務端判）；其他審核人看得到同一張表單，但每一格都鎖著。聖誕那一屆對誰都唯讀。
+ * 只有應用管理員能改（canEdit 由服務端判）；其他審核人看得到同一張表單，但每一格都鎖著。聖誕那一屆的賽程固定，管理員仍可退卡。
  *
  * 存檔、衝突、操作編號與離開提醒照活動編輯頁（ReviewCampaignEditPage）。這裡多出來的：
  * - 時間一律用台北時區編輯與顯示，畫面寫明；datetime-local 只到分，所以沒動過的時間原值送回，不然帶秒的已過時間會被當成改過。
@@ -16,7 +16,7 @@ import { ApiError } from '@/lib/api';
 import { POST_LOCALES, type Localized } from '@/lib/blog';
 import { DEFAULT_TIMEZONE, epochToZoned, localized, uploadCampaignBanner, zonedToEpoch, zoneName } from '@/lib/campaign';
 import {
-  assignEventGroups, EventError, fetchStaffEvent, fetchStaffEvents, removeEventEntry, saveStaffEvent, setStaffEventState, uncertain,
+  assignEventGroups, EventError, fetchStaffEvent, fetchStaffEvents, manageEventEntry, type EntryAction, removeEventEntry, saveStaffEvent, setStaffEventState, uncertain,
   type StaffEntry, type StaffEvent, type StaffEventDetail, type StaffEventInput,
 } from '@/lib/card-events';
 import { confirmDialog, confirmForm } from '@/lib/confirm';
@@ -24,6 +24,7 @@ import { displayName } from '@/lib/display-name';
 import { LOCALES, pageTitle } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { useLocalePath } from '@/lib/use-locale';
+import { XMAS_2026 } from '../../../shared/xmas-2026';
 import { DAY_MS, EVENT_DEFAULTS, eventPhase, releaseSchedule, type EventKind } from '../../../shared/card-events';
 
 const { t, locale } = useI18n();
@@ -34,7 +35,7 @@ const { lp } = useLocalePath();
 
 type Lc = (typeof POST_LOCALES)[number];
 type Num = number | '';
-const TIMES = ['signupFrom', 'signupUntil', 'contentUntil'] as const;
+const TIMES = ['signupFrom', 'signupUntil', 'contentUntil', 'contentResumeAt'] as const;
 type TimeKey = (typeof TIMES)[number];
 const KINDS: readonly EventKind[] = ['contest', 'activity'];
 /** 服務端收 1 到 20 組 */
@@ -47,12 +48,12 @@ const epoch = (local: string, was?: number | null) => (was !== null && was !== u
 const perLocale = (l: Localized = {}) => Object.fromEntries(POST_LOCALES.map((k) => [k, l[k] ?? ''])) as Record<Lc, string>;
 const compact = (l: Record<Lc, string>) => Object.fromEntries(Object.entries(l).filter(([, v]) => v.trim())) as Localized;
 const empty = (): Form => ({
-  id: '', kind: 'contest', title: perLocale(), intro: perLocale(), bannerKey: null, times: { signupFrom: '', signupUntil: '', contentUntil: '' },
+  id: '', kind: 'contest', title: perLocale(), intro: perLocale(), bannerKey: null, times: { signupFrom: '', signupUntil: '', contentUntil: '', contentResumeAt: '' },
   releases: Array<string>(EVENT_DEFAULTS.groups).fill(''), perAuthor: EVENT_DEFAULTS.perAuthor, scoreDays: EVENT_DEFAULTS.scoreDays,
 });
 const fromEvent = (e: StaffEvent): Form => ({
   id: e.id, kind: e.kind, title: perLocale(e.title), intro: perLocale(e.intro), bannerKey: e.bannerKey,
-  times: { signupFrom: zoned(e.signupFrom), signupUntil: zoned(e.signupUntil), contentUntil: zoned(e.contentUntil) }, releases: e.releases.map(zoned), perAuthor: e.perAuthor, scoreDays: e.scoreDays,
+  times: { signupFrom: zoned(e.signupFrom), signupUntil: zoned(e.signupUntil), contentUntil: zoned(e.contentUntil), contentResumeAt: zoned(e.contentResumeAt) }, releases: e.releases.map(zoned), perAuthor: e.perAuthor, scoreDays: e.scoreDays,
 });
 const toInput = (f: Form, was: StaffEvent | null): StaffEventInput => ({
   id: f.id.trim(), kind: f.kind, title: compact(f.title), intro: compact(f.intro), bannerKey: f.bannerKey,
@@ -84,12 +85,14 @@ const clock = setInterval(() => { now.value = Date.now(); }, 30_000);
 onBeforeUnmount(() => clearInterval(clock));
 
 const over = computed(() => base.value?.state === 'cancelled' || base.value?.state === 'settled');
-const editable = computed(() => canEdit.value && !over.value && base.value?.entryMode !== 'window');
+const fixed = computed(() => base.value?.entryMode === 'window' || base.value?.id === XMAS_2026.pick.eventId);
+const editable = computed(() => canEdit.value && !over.value && !fixed.value);
+const canRemove = computed(() => canEdit.value && !over.value && base.value?.entryMode === 'signup');
 const locked = computed(() => !editable.value || busy.value);
 const phase = computed(() => (base.value ? eventPhase(base.value, now.value) : 'draft'));
 /** 時間過了、還沒有人結束的試辦：卡片會一直鎖著 */
 const trialOver = computed(() => !!base.value?.rehearsal && base.value.state === 'open' && phase.value === 'ended');
-const readOnlyNote = computed(() => (base.value?.entryMode === 'window' ? t('events.error.event_read_only') : over.value ? t('events.manage.overNote') : !canEdit.value ? t('events.manage.readOnly') : ''));
+const readOnlyNote = computed(() => (fixed.value ? t(canRemove.value ? 'events.manage.fixedSchedule' : 'events.error.event_read_only') : over.value ? t('events.manage.overNote') : !canEdit.value ? t('events.manage.readOnly') : ''));
 
 const ops = new Map<string, string>();
 const opFor = (key: string) => { let id = ops.get(key); if (!id) { id = crypto.randomUUID(); ops.set(key, id); } return id; };
@@ -133,16 +136,30 @@ function resize(count: number) {
   }
   form.value.releases = list;
 }
-/** 第一組最後一次有效的放出時間：中途清空再填，內容截止還是認得出自己是不是照它算的 */
+/** 報名截止預留四小時，手動改過的放出時間與禁更區間不再覆寫。 */
+let lastCutoff: number | null = null;
 let lastFirst: number | null = null;
+let lastResume: number | null = null;
+function setTime(key: TimeKey, value: string) {
+  form.value.times[key] = value;
+  if (key !== 'signupUntil' || releasedCount.value) return;
+  const cutoff = epoch(value);
+  if (cutoff === null) return;
+  if (!form.value.releases[0] || (lastCutoff !== null && form.value.releases[0] === zoned(lastCutoff + EVENT_DEFAULTS.reviewGapMs))) {
+    setRelease(0, zoned(cutoff + EVENT_DEFAULTS.reviewGapMs));
+  }
+  lastCutoff = cutoff;
+}
 function setRelease(i: number, value: string) {
   form.value.releases[i] = value;
   const first = releaseAt(0);
   if (i || first === null) return;
   respace();
-  // 內容截止預設是第一組放出前一天；有人改成別的、或已經開啟之後就不再跟
-  const { times } = form.value;
-  if (base.value?.state !== 'open' && (!times.contentUntil || (lastFirst !== null && times.contentUntil === zoned(lastFirst - EVENT_DEFAULTS.contentLeadMs)))) times.contentUntil = zoned(first - EVENT_DEFAULTS.contentLeadMs);
+  const { times, scoreDays, releases } = form.value;
+  if (!timeLock('contentUntil') && (!times.contentUntil || times.contentUntil === zoned(lastFirst))) times.contentUntil = zoned(first);
+  const resume = (releaseAt(releases.length - 1) ?? first) + Number(scoreDays) * DAY_MS;
+  if (!timeLock('contentResumeAt') && (!times.contentResumeAt || times.contentResumeAt === zoned(lastResume))) times.contentResumeAt = zoned(resume);
+  lastResume = resume;
   lastFirst = first;
 }
 /** 服務端只說是分組時間不對，這裡找出是哪幾組：缺時間、沒有比前一組晚，或動到已經過去的時間 */
@@ -168,7 +185,9 @@ const totalDays = computed(() => {
 function apply(e: StaffEvent | null) {
   ops.clear();
   base.value = e;
+  lastCutoff = e?.signupUntil ?? null;
   lastFirst = e?.releases[0] ?? null;
+  lastResume = e?.releases.length ? e.releases.at(-1)! + e.scoreDays * DAY_MS : null;
   form.value = e ? fromEvent(e) : empty();
   saved.value = JSON.stringify(form.value);
   const gap = e && e.releases.length > 1 ? (e.releases[1]! - e.releases[0]!) / DAY_MS : NaN;
@@ -181,11 +200,16 @@ async function load() {
   try {
     const id = routeId(), access = await token();
     picks.value = {}; moved.value = []; entriesError.value = ''; entriesDone.value = '';
+    entrySearch.value = ''; unreadyOnly.value = false;
     if (id) { const res = await fetchStaffEvent(id, access); canEdit.value = res.canEdit; apply(res.event); takeEntries(res); }
     else { canEdit.value = (await fetchStaffEvents(access)).canEdit; apply(null); entries.value = []; }
     lang.value = 'zh-Hant';
   } catch (e) { error.value = e instanceof ApiError && e.status === 404 ? t('state.notFound') : e instanceof Error ? e.message : t('moderation.error.retry'); } finally { loading.value = false; }
 }
+
+watch(() => [loading.value, route.hash], () => {
+  if (!loading.value && route.hash === '#entries') document.getElementById('entries')?.scrollIntoView({ block: 'start' });
+}, { flush: 'post' });
 
 async function save() {
   if (!editable.value || busy.value) return;
@@ -279,6 +303,7 @@ const moved = ref<string[]>([]);
 const entriesError = ref('');
 const entriesDone = ref('');
 const unreadyOnly = ref(false);
+const entrySearch = ref('');
 
 /** 收下剛讀到的名單：選擇留著，已經不能分組的、跟現況一樣的拿掉 */
 function takeEntries(res: StaffEventDetail) {
@@ -299,7 +324,16 @@ function advanceEntries(res: StaffEvent) {
 const cards = computed(() => entries.value.filter((e) => e.state !== 'removed'));
 const ready = (e: StaffEntry) => e.state === 'entered' && e.review === 'approved';
 const unready = computed(() => cards.value.filter((e) => !ready(e)));
-const shown = computed(() => (unreadyOnly.value ? unready.value : entries.value));
+const normalizeSearch = (s: string) => s.normalize('NFKC').trim().toLowerCase();
+const shown = computed(() => {
+  const rows = unreadyOnly.value ? unready.value : entries.value;
+  const query = normalizeSearch(entrySearch.value);
+  if (!query) return rows;
+  const number = query.replace(/^#\s*/, '');
+  return rows.filter(e => e.cardId === number || (e.name && (
+    normalizeSearch(e.name).includes(query) || normalizeSearch(cardName(e)).includes(query)
+  )));
+});
 const groupOf = (e: StaffEntry) => (picks.value[e.roleId] === undefined ? e.group : picks.value[e.roleId]!);
 const summary = computed(() => [...(base.value?.groups ?? []).map((g) => ({ ...g, key: String(g.no) })), { no: null, releaseAt: null, key: 'none' }].map((g) => {
   const list = cards.value.filter((e) => groupOf(e) === g.no);
@@ -317,9 +351,10 @@ const changed = computed(() => Object.entries(picks.value).map(([roleId, group])
 const groupName = (no: number | null) => (no === null ? t('events.manage.noGroup') : t('events.group', { n: no }));
 const when = (ms: number) => new Intl.DateTimeFormat(String(locale.value), { timeZone: DEFAULT_TIMEZONE, dateStyle: 'medium', timeStyle: 'short' }).format(ms);
 const cardName = (e: StaffEntry) => (e.name ? displayName(e.name, String(locale.value)) : e.adultHidden ? t('review.author.adultHidden') : e.state === 'purged' || e.state === 'deleted' ? t('review.originality.untitled') : t('events.manage.neverSent'));
+const cardLabel = (e: StaffEntry) => e.cardId ? `${cardName(e)} #${e.cardId}` : cardName(e);
 /** 卡片不是正常參賽時先說這件事，其次才是審核進度 */
 const stateName = (e: StaffEntry) => (e.state === 'removed' ? t('events.mine.removed') : e.state !== 'entered' ? t(`events.manage.state.${e.state}`)
-  : t({ none: 'events.mine.none', pending: 'mine.badge.pending', approved: 'events.mine.approved.trial', rejected: 'mine.badge.rejected' }[e.review]));
+  : t({ none: 'events.mine.none', pending: 'mine.badge.pending', approved: base.value?.rehearsal ? 'events.mine.approved.trial' : 'events.manage.approved', rejected: 'mine.badge.rejected' }[e.review]));
 
 function choose(e: StaffEntry, value: string) {
   const { [e.roleId]: _, ...rest } = picks.value, group = value ? Number(value) : null;
@@ -362,21 +397,39 @@ async function saveGroups() {
 }
 async function remove(entry: StaffEntry) {
   const prev = base.value;
-  if (!prev || !editable.value || busy.value) return;
+  if (!prev || !canRemove.value || busy.value) return;
   const answer = await confirmForm({
-    title: t('events.manage.remove.title', { name: cardName(entry) }), message: t('events.manage.remove.message'), confirmText: t('events.manage.remove'), danger: true,
+    title: t('events.manage.remove.title', { name: cardLabel(entry) }), message: t('events.manage.remove.message'), confirmText: t('events.manage.remove'), danger: true,
+    check: { label: t('events.manage.ban'), initial: false },
     field: { label: t('events.manage.remove.reason'), required: true, multiline: true, maxlength: 300 },
   });
   if (!answer) return;
-  const key = `remove:${entry.roleId}:${answer.text}`;
+  const key = `remove:${entry.roleId}:${!!answer.checked}:${answer.text}`;
   busy.value = true; entriesError.value = ''; entriesDone.value = ''; moved.value = [];
   try {
-    await removeEventEntry(prev.id, entry.roleId, answer.text, opFor(key), await token());
+    await removeEventEntry(prev.id, entry.roleId, answer.text, opFor(key), await token(), !!answer.checked);
     ops.delete(key);
-    entries.value = entries.value.map((e) => (e.roleId === entry.roleId ? { ...e, state: 'removed' } : e));
+    entries.value = answer.checked
+      ? entries.value.map(e => e.roleId === entry.roleId ? { ...e, state: 'removed', updateCredits: 0 } : e)
+      : entries.value.filter(e => e.roleId !== entry.roleId);
     const { [entry.roleId]: _, ...rest } = picks.value;
     picks.value = rest;
-    entriesDone.value = t('events.manage.remove.done', { name: cardName(entry) });
+    entriesDone.value = t('events.manage.remove.done', { name: cardLabel(entry) });
+  } catch (e) { entriesError.value = message(e); } finally { busy.value = false; }
+}
+
+async function changeEntry(entry: StaffEntry, action: EntryAction) {
+  const prev = base.value;
+  if (!prev || !canRemove.value || busy.value) return;
+  const key = action + ':' + entry.roleId;
+  busy.value = true; entriesError.value = ''; entriesDone.value = '';
+  try {
+    const result = await manageEventEntry(prev.id, entry.roleId, action, opFor(key), await token());
+    ops.delete(key);
+    if (action === 'unban_entry') {
+      entries.value = entries.value.filter(e => e.roleId !== entry.roleId);
+      entriesDone.value = t('events.manage.unbanned', { name: cardLabel(entry) });
+    } else entry.updateCredits = result.updateCredits;
   } catch (e) { entriesError.value = message(e); } finally { busy.value = false; }
 }
 
@@ -469,7 +522,8 @@ watch(() => route.params.id, (id) => { if (/\/review\/events\/[^/]+$/.test(route
         <div class="evf-grid">
           <label v-for="k in TIMES" :key="k" class="field">
             <span>{{ t(`events.manage.field.${k}`) }}</span>
-            <input v-model="form.times[k]" class="input" type="datetime-local" :data-field="k" :disabled="locked || !!timeLock(k)" :aria-invalid="bad(k) || undefined" :aria-describedby="timeLock(k) ? `ev-lock-${k}` : undefined" />
+            <input :value="form.times[k]" @input="setTime(k, ($event.target as HTMLInputElement).value)" class="input" type="datetime-local" :data-field="k" :disabled="locked || !!timeLock(k)" :aria-invalid="bad(k) || undefined" :aria-describedby="timeLock(k) ? `ev-lock-${k}` : undefined" />
+            <span v-if="k === 'signupUntil' && editable" class="subtle">{{ t('events.manage.reviewGap') }}</span>
             <span v-if="timeLock(k)" :id="`ev-lock-${k}`" class="subtle" :data-lock="k">{{ timeLock(k) }}</span>
             <span v-if="bad(k)" class="evf-err" :data-field-error="k">{{ t('events.manage.fieldError') }}</span>
           </label>
@@ -511,7 +565,7 @@ watch(() => route.params.id, (id) => { if (/\/review\/events\/[^/]+$/.test(route
       <p v-if="editable && base && dirty" class="subtle">{{ t('events.manage.saveFirst') }}</p>
     </form>
 
-    <section v-if="base && base.entryMode === 'signup'" class="panel evf" data-entries aria-labelledby="ev-entries">
+    <section v-if="base && base.entryMode === 'signup'" id="entries" class="panel evf" data-entries aria-labelledby="ev-entries">
       <div class="evf-head"><h2 id="ev-entries">{{ t('events.manage.entries') }}</h2></div>
       <p v-if="entriesError" class="notice notice--error" role="alert" data-entries-error>{{ entriesError }}</p>
       <div v-if="moved.length" class="notice" data-groups-conflict>
@@ -534,24 +588,47 @@ watch(() => route.params.id, (id) => { if (/\/review\/events\/[^/]+$/.test(route
             </tbody>
           </table>
         </div>
-        <label class="evf-check"><input v-model="unreadyOnly" type="checkbox" data-filter-unready /><span data-unready>{{ t('events.manage.unreadyOnly', { n: unready.length }, unready.length) }}</span></label>
+        <div class="evf-row evf-filters">
+          <input v-model="entrySearch" type="search" enterkeyhint="search" autocomplete="off" class="input evf-search" data-field="entry-search"
+            :placeholder="t('review.history.search.placeholder')" :aria-label="t('review.history.search.placeholder')" />
+          <label class="evf-check"><input v-model="unreadyOnly" type="checkbox" data-filter-unready /><span data-unready>{{ t('events.manage.unreadyOnly', { n: unready.length }, unready.length) }}</span></label>
+        </div>
         <p v-if="assignNote" class="subtle" data-assign-closed>{{ assignNote }}</p>
-        <div class="evf-scroll">
+        <div v-if="!shown.length" data-entry-empty role="status">
+          <strong>{{ t('review.history.search.emptyTitle') }}</strong>
+          <p v-if="entrySearch.trim()" class="subtle">{{ t('review.history.search.emptyHint') }}</p>
+        </div>
+        <div v-else class="evf-scroll">
           <table class="evf-table evf-cards">
             <caption class="sr-only">{{ t('events.manage.entries') }}</caption>
-            <thead><tr><th scope="col">{{ t('events.manage.col.card') }}</th><th scope="col">{{ t('events.manage.col.author') }}</th><th scope="col">{{ t('events.manage.col.state') }}</th><th scope="col">{{ t('events.filter.group') }}</th><th v-if="editable" scope="col"><span class="sr-only">{{ t('events.manage.remove') }}</span></th></tr></thead>
+            <thead><tr><th scope="col">{{ t('events.manage.col.card') }}</th><th scope="col">{{ t('events.manage.col.author') }}</th><th scope="col">{{ t('events.manage.col.state') }}</th><th scope="col">{{ t('events.filter.group') }}</th><th v-if="canRemove" scope="col"><span class="sr-only">{{ t('events.manage.remove') }}</span></th></tr></thead>
             <tbody>
               <tr v-for="e in shown" :key="e.roleId" :data-entry="e.roleId">
-                <th scope="row">{{ cardName(e) }}<span v-if="e.adult" class="chip evf-chip evf-adult">R18</span></th>
+                <th scope="row">
+                  {{ cardName(e) }}<span v-if="e.adult" class="chip evf-chip evf-adult">R18</span>
+                  <span v-if="e.cardId" class="evf-card-id subtle" :aria-label="t('moderation.grid.cardNumber', { number: e.cardId })">#{{ e.cardId }}</span>
+                </th>
                 <td>{{ e.author }}</td>
-                <td><span class="chip evf-chip" :class="{ 'evf-chip--ready': ready(e) }">{{ stateName(e) }}</span></td>
+                <td><span class="chip evf-chip" :class="{ 'evf-chip--ready': ready(e) }">{{ stateName(e) }}</span><div v-if="e.autoStatus === 'failed'" class="evf-err">{{ t('events.auto.failed') }}</div></td>
                 <td>
-                  <select v-if="e.state !== 'removed'" class="input evf-pick" :value="groupOf(e) ?? ''" :disabled="locked || !assignable" :aria-label="t('events.manage.groupFor', { name: cardName(e) })" @change="choose(e, ($event.target as HTMLSelectElement).value)">
+                  <select v-if="e.state !== 'removed'" class="input evf-pick" :value="groupOf(e) ?? ''" :disabled="locked || !assignable" :aria-label="t('events.manage.groupFor', { name: cardLabel(e) })" @change="choose(e, ($event.target as HTMLSelectElement).value)">
                     <option value="">{{ t('events.manage.noGroup') }}</option>
                     <option v-for="g in base.groups" :key="g.no" :value="g.no">{{ groupName(g.no) }}</option>
                   </select>
                 </td>
-                <td v-if="editable"><button v-if="e.state !== 'removed'" type="button" class="btn btn--sm btn--ghost" data-action="remove" :disabled="busy" :aria-label="t('events.manage.remove.for', { name: cardName(e) })" @click="remove(e)">{{ t('events.manage.remove') }}</button></td>
+                <td v-if="canRemove">
+                  <div class="evf-row evf-entry-actions">
+                    <button v-if="e.state === 'removed'" type="button" class="btn btn--sm" data-action="unban" :disabled="busy" @click="changeEntry(e, 'unban_entry')">{{ t('events.manage.unban') }}</button>
+                    <template v-else>
+                      <template v-if="e.state === 'entered' && (!base?.contentResumeAt || now < base.contentResumeAt)">
+                        <span class="subtle">{{ t('events.manage.credits', { n: e.updateCredits ?? 0 }) }}</span>
+                        <button type="button" class="btn btn--sm" data-action="grant" :disabled="busy" @click="changeEntry(e, 'grant_update')">{{ t('events.manage.grant') }}</button>
+                        <button v-if="e.updateCredits" type="button" class="btn btn--sm" data-action="revoke" :disabled="busy" @click="changeEntry(e, 'revoke_update')">{{ t('events.manage.revoke') }}</button>
+                      </template>
+                      <button type="button" class="btn btn--sm btn--ghost" data-action="remove" :disabled="busy" :aria-label="t('events.manage.remove.for', { name: cardLabel(e) })" @click="remove(e)">{{ t('events.manage.remove') }}</button>
+                    </template>
+                  </div>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -576,6 +653,7 @@ watch(() => route.params.id, (id) => { if (/\/review\/events\/[^/]+$/.test(route
 .evf-head h2 { font-size: 20px; margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .evf-chip { cursor: default; height: 22px; }
 .evf-chip:hover { background: var(--surface-2); color: var(--text-2); }
+#entries { scroll-margin-top: 110px; }
 .evf-chip--ready, .evf-chip--ready:hover { background: var(--success-soft); color: var(--success); }
 .evf-adult { margin-inline-start: var(--s-2); }
 .evf-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3); }
@@ -594,6 +672,10 @@ watch(() => route.params.id, (id) => { if (/\/review\/events\/[^/]+$/.test(route
 .evf-banner { display: block; max-width: 100%; max-height: 160px; border-radius: var(--r-sm); object-fit: cover; box-shadow: 0 0 0 1px var(--line); }
 .evf-upload { position: relative; cursor: pointer; }
 .evf-file { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.evf-filters { justify-content: space-between; }
+.evf-search { flex: 1 1 250px; min-width: 0; max-width: 380px; }
+.evf-card-id { display: block; margin-top: 2px; font-size: 12.5px; user-select: all; }
+.evf-entry-actions { justify-content: flex-end; flex-wrap: wrap; font-variant-numeric: tabular-nums; }
 .evf-actions { display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap; padding-top: var(--s-4); border-top: 1px solid var(--line); }
 .evf-scroll { overflow-x: auto; min-width: 0; }
 .evf-table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }

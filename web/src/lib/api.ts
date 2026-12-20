@@ -200,6 +200,7 @@ const SITE_CODE_KEY: Record<string, string> = {
   consent_required: "error.consentRequired",
   age_verification_required: "error.ageVerificationRequired",
   // 卡片賽事：作者會遇到的拒絕
+  event_rating_required: "events.error.event_rating_required",
   event_signup_not_open: "events.error.event_signup_not_open",
   event_signup_closed: "events.error.event_signup_closed",
   event_entry_removed: "events.error.event_entry_removed",
@@ -688,8 +689,9 @@ export type CardStatus = "pending" | "approved" | "rejected" | "needs_review" | 
 export interface ReviewManualHandover {
   transferId: string; by: string | null; at: number; reason: string;
 }
-export type ReviewQueueTab = "new" | "manual" | "updates";
+export type ReviewQueueTab = "new" | "manual" | "updates" | "entries";
 export interface ReviewQueueItem {
+  event?: { id: string; title: string };
   manualReview?: ReviewManualHandover | null;
   id: string;
   kind: "first" | "re";
@@ -775,7 +777,7 @@ export interface ReviewAuthorProfile {
   pendingSameAuthor: number | null; pendingSameDevice: number | null;
 }
 
-export interface ReviewQueueCounts { new: number; manual?: number; updates: number; dropped: number }
+export interface ReviewQueueCounts { entries?: number; new: number; manual?: number; updates: number; dropped: number }
 export interface ReviewBatchGroup { scope: "device"; anchorId: string; count: number }
 
 /** 首次送審／更新（上次通過）／退回後再送（上次駁回）／審核員發起的重新審核 */
@@ -857,7 +859,7 @@ export interface ReviewDetail {
     /** 我在這張單上蓋過章：可以回頭唯讀查看，不必再領 */
     stampedByMe?: boolean;
     /** 核准已記下、還沒公開：status 仍是 pending，但審核已經結束。inEvent：壓住是因為它正在參賽（只對賽事預覽成員說） */
-    decided?: boolean; inEvent?: boolean;
+    decided?: boolean; inEvent?: boolean; event?: { id: string; title: string };
     claimGeneration?: string; required: number;
     hold?: ReviewHold | null;
     /** 重新審核：已發布的卡回到待審；reopenReason 是發起理由（只給審核員） */
@@ -1107,7 +1109,8 @@ export function markReviewCover(id: string, token: string, body: { sensitive: bo
 }
 
 export async function fetchReviewDetail(id: string, token: string): Promise<ReviewDetail> {
-  return json(await fetch(`${COMMUNITY_API}/review/${encodeURIComponent(id)}/detail`, { headers: { ...from(), ...authHeaders(token) } }));
+  const lang = encodeURIComponent(String(i18n.global.locale.value));
+  return json(await fetch(`${COMMUNITY_API}/review/${encodeURIComponent(id)}/detail?lang=${lang}`, { headers: { ...from(), ...authHeaders(token) } }));
 }
 
 export interface OriginalitySource {

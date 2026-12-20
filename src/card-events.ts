@@ -1,17 +1,20 @@
+import { ensureCardNumber } from "./cards";
+import { prepareEntryReview } from "./card-event-review";
 import { auditStmt, auditStmtIfChanged } from "./audit";
 import { cleanLocalized, IMAGE_KEY, LOCALES, type Localized } from "./blog";
-import { eventPhase, type EntryMode, type EventKind, type EventState, type EventTimes } from "../shared/card-events";
+import { eventContentLocked, eventPhase, type EntryMode, type EventKind, type EventState, type EventTimes } from "../shared/card-events";
+import { XMAS_2026 } from "../shared/xmas-2026";
 import { REVIEW_ERA_START } from "./card-reward";
 import { beginHostedEdit } from "./hosting";
 import { bumpOp } from "./ops-metrics";
 import { DEFAULT_PROVIDER, type ProviderId } from "./providers";
-import { FLIP_HIDDEN, retireFlip } from "./review";
+import { FLIP_HIDDEN, resetQueueCountsMemo, retireFlip } from "./review";
 import { type Env, HttpError, pickLocale } from "./types";
 import { ownerCardSource, readOwnerVisibility } from "./work-sharing";
 
 /**
  * 卡片賽事／活動：建立、改時間、分組，以及作者報名、換卡、退出。權限在路由層；階段由時鐘與狀態決定（shared/card-events.ts）。
- * 聖誕屆次（entry_mode='window'）是遷移寫入的唯讀列：這裡不改、不取消。
+ * 聖誕屆次（時間與獎勵結算共用）是遷移寫入的唯讀列：這裡不改、不取消。
  */
 export interface CardEvent extends EventTimes {
   id: string; kind: EventKind; rehearsal: boolean; title: Localized; intro: Localized;
@@ -19,13 +22,13 @@ export interface CardEvent extends EventTimes {
 }
 export interface EventInput {
   id: string; expectedRevision?: number; kind: EventKind; title: Localized; intro: Localized; bannerKey: string | null;
-  signupFrom: number; signupUntil: number; contentUntil: number; perAuthor: number; scoreDays: number;
+  signupFrom: number; signupUntil: number; contentUntil: number; contentResumeAt?: number; perAuthor: number; scoreDays: number;
   groups: { no: number; releaseAt: number }[];
 }
 
 type Row = {
   id: string; kind: EventKind; entry_mode: EntryMode; state: EventState; rehearsal: number; title: string; intro: string; banner_key: string | null;
-  signup_from: number | null; signup_until: number | null; content_until: number | null; window_from: number | null; window_until: number | null;
+  signup_from: number | null; signup_until: number | null; content_until: number | null; content_resume_at: number | null; window_from: number | null; window_until: number | null;
   per_author: number; score_days: number; revision: number;
 };
 type Group = { no: number; releaseAt: number };
@@ -33,7 +36,7 @@ type Group = { no: number; releaseAt: number };
 const toEvent = (r: Row, groups: Group[]): CardEvent => ({
   id: r.id, kind: r.kind, entryMode: r.entry_mode, state: r.state, rehearsal: r.rehearsal === 1,
   title: JSON.parse(r.title), intro: JSON.parse(r.intro), bannerKey: r.banner_key,
-  signupFrom: r.signup_from, signupUntil: r.signup_until, contentUntil: r.content_until, windowFrom: r.window_from, windowUntil: r.window_until,
+  signupFrom: r.signup_from, signupUntil: r.signup_until, contentUntil: r.content_until, contentResumeAt: r.content_resume_at, windowFrom: r.window_from, windowUntil: r.window_until,
   perAuthor: r.per_author, scoreDays: r.score_days, groups, releases: groups.map((g) => g.releaseAt), revision: r.revision,
 });
 
@@ -81,13 +84,14 @@ function cleanInput(input: EventInput) {
     return { no: g.no, releaseAt: int(g.releaseAt, "groups") };
   });
   if (groups.some((g, i) => i > 0 && g.releaseAt <= groups[i - 1]!.releaseAt)) invalid("groups");
-  if (!(signupFrom < signupUntil && signupUntil <= contentUntil && contentUntil <= groups[0]!.releaseAt)) throw new HttpError(400, "event_times_invalid");
-  return { id: input.id, kind: input.kind, title, intro, bannerKey, signupFrom, signupUntil, contentUntil, perAuthor, scoreDays: input.scoreDays, groups };
+  const contentResumeAt = int(input.contentResumeAt === undefined ? groups.at(-1)!.releaseAt + input.scoreDays * 86400000 : input.contentResumeAt, "contentResumeAt");
+  if (!(signupFrom < signupUntil && signupUntil <= contentUntil && contentUntil < contentResumeAt && signupUntil <= groups[0]!.releaseAt)) throw new HttpError(400, "event_times_invalid");
+  return { id: input.id, kind: input.kind, title, intro, bannerKey, signupFrom, signupUntil, contentUntil, contentResumeAt, perAuthor, scoreDays: input.scoreDays, groups };
 }
 
 // ---- 寫入 ---------------------------------------------------------------------
 
-type EventAction = "create" | "update" | "open" | "cancel" | "assign_groups" | "remove_entry";
+type EventAction = "create" | "update" | "open" | "cancel" | "assign_groups" | "remove_entry" | "unban_entry" | "grant_update" | "revoke_update";
 
 /** 同一個操作編號已做過：回那次的屆次 id，呼叫端照現況回、不再寫。拿去做別的事一律 409。 */
 async function priorSubject(db: D1Database, actor: string, operationId: string, action: EventAction, id: string): Promise<string | null> {
@@ -99,8 +103,8 @@ async function priorSubject(db: D1Database, actor: string, operationId: string, 
 }
 
 /** 稽核只記時間表與設定，不記卡片名稱。 */
-const scheduleView = (e: Pick<CardEvent, "state" | "signupFrom" | "signupUntil" | "contentUntil" | "scoreDays" | "perAuthor" | "groups">) => ({
-  state: e.state, signupFrom: e.signupFrom, signupUntil: e.signupUntil, contentUntil: e.contentUntil, scoreDays: e.scoreDays, perAuthor: e.perAuthor, groups: e.groups,
+const scheduleView = (e: Pick<CardEvent, "state" | "signupFrom" | "signupUntil" | "contentUntil" | "contentResumeAt" | "scoreDays" | "perAuthor" | "groups">) => ({
+  state: e.state, signupFrom: e.signupFrom, signupUntil: e.signupUntil, contentUntil: e.contentUntil, contentResumeAt: e.contentResumeAt, scoreDays: e.scoreDays, perAuthor: e.perAuthor, groups: e.groups,
 });
 const audit = (id: string, actor: string, action: EventAction, before: unknown, after: unknown, operationId: string, now: number, auditId?: string) =>
   ({ id: auditId, subjectKind: "card_event" as const, subjectId: id, actorMemberId: actor, actorKind: "human" as const, action, before, after, operationId, now });
@@ -110,7 +114,7 @@ const mustEvent = async (db: D1Database, id: string): Promise<CardEvent> => {
   if (!e) throw new HttpError(404, "not_found");
   return e;
 };
-const readOnly = (e: CardEvent) => { if (e.entryMode === "window") throw new HttpError(409, "event_read_only"); };
+const readOnly = (e: CardEvent) => { if (e.entryMode === "window" || e.id === XMAS_2026.pick.eventId) throw new HttpError(409, "event_read_only"); };
 
 /** 並發重送會輸在稽核唯一鍵上：已做過就回現況，否則照原錯誤拋。 */
 async function replayOr<T>(db: D1Database, e: unknown, again: () => Promise<T | null>): Promise<T> {
@@ -132,7 +136,7 @@ export async function saveEvent(db: D1Database, input: EventInput, actor: string
   const prior = await replay();
   if (prior) return prior;
   const c = cleanInput(input);
-  const values = [c.kind, JSON.stringify(c.title), JSON.stringify(c.intro), c.bannerKey, c.signupFrom, c.signupUntil, c.contentUntil, c.perAuthor, c.scoreDays];
+  const values = [c.kind, JSON.stringify(c.title), JSON.stringify(c.intro), c.bannerKey, c.signupFrom, c.signupUntil, c.contentUntil, c.contentResumeAt, c.perAuthor, c.scoreDays];
   const after = scheduleView({ ...c, state: "draft" });
   const groupInserts = (guard?: string) => c.groups.map((g) => guard
     ? db.prepare("INSERT INTO card_event_groups (event_id, no, release_at) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM audit_log WHERE id = ?)").bind(c.id, g.no, g.releaseAt, guard)
@@ -142,8 +146,8 @@ export async function saveEvent(db: D1Database, input: EventInput, actor: string
     if (await db.prepare("SELECT 1 AS ok FROM card_events WHERE id = ?").bind(c.id).first("ok")) throw new HttpError(409, "event_exists");
     try {
       await db.batch([
-        db.prepare(`INSERT INTO card_events (id, kind, entry_mode, state, rehearsal, title, intro, banner_key, signup_from, signup_until, content_until, per_author, score_days, revision, created_at, updated_at)
-          VALUES (?, ?, 'signup', 'draft', 1, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`).bind(c.id, ...values, now, now),
+        db.prepare(`INSERT INTO card_events (id, kind, entry_mode, state, rehearsal, title, intro, banner_key, signup_from, signup_until, content_until, content_resume_at, per_author, score_days, revision, created_at, updated_at)
+          VALUES (?, ?, 'signup', 'draft', 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)`).bind(c.id, ...values, now, now),
         ...groupInserts(),
         auditStmt(db, audit(c.id, actor, "create", {}, after, operationId, now)),
       ]);
@@ -162,7 +166,7 @@ export async function saveEvent(db: D1Database, input: EventInput, actor: string
     // 報名開始後：開始時間凍結，兩個截止時間只能維持或延後；已放出的組不能動（包含改成過去的時間）。
     if (now >= (prev.signupFrom ?? Infinity)) {
       if (c.signupFrom !== prev.signupFrom) throw new HttpError(409, "event_signup_started");
-      if (c.signupUntil < (prev.signupUntil ?? 0) || c.contentUntil < (prev.contentUntil ?? 0)) throw new HttpError(409, "event_deadline_earlier");
+      if (c.signupUntil < (prev.signupUntil ?? 0) || c.contentUntil < (prev.contentUntil ?? 0) || (prev.contentResumeAt != null && now >= prev.contentResumeAt && c.contentResumeAt !== prev.contentResumeAt)) throw new HttpError(409, "event_deadline_earlier");
     }
     for (const g of c.groups) {
       const old = prev.groups.find((p) => p.no === g.no);
@@ -183,7 +187,7 @@ export async function saveEvent(db: D1Database, input: EventInput, actor: string
   try {
     // 稽核與分組都以「這次的更新真的改到列」為條件：輸掉版本競爭時兩者都不寫。
     const results = await db.batch([
-      db.prepare(`UPDATE card_events SET kind = ?, title = ?, intro = ?, banner_key = ?, signup_from = ?, signup_until = ?, content_until = ?, per_author = ?, score_days = ?,
+      db.prepare(`UPDATE card_events SET kind = ?, title = ?, intro = ?, banner_key = ?, signup_from = ?, signup_until = ?, content_until = ?, content_resume_at = ?, per_author = ?, score_days = ?,
         revision = revision + 1, updated_at = ? WHERE id = ? AND revision = ?`).bind(...values, now, c.id, prev.revision),
       auditStmtIfChanged(db, audit(c.id, actor, "update", scheduleView(prev), after, operationId, now, auditId)),
       db.prepare("DELETE FROM card_event_groups WHERE event_id = ? AND EXISTS (SELECT 1 FROM audit_log WHERE id = ?)").bind(c.id, auditId),
@@ -291,7 +295,7 @@ export async function assignGroups(db: D1Database, id: string, items: { roleId: 
 
 export type EntryReview = "none" | "pending" | "approved" | "rejected";
 /** removed：被站方移出這一屆，不能再報；不佔名額。自己退出的不列。 */
-export interface MyEntry { roleId: string; name: string | null; coverUrl: string | null; review: EntryReview; group: number | null; enteredAt: number; removed?: true }
+export interface MyEntry { roleId: string; name: string | null; coverUrl: string | null; review: EntryReview; group: number | null; enteredAt: number; removed?: true; published?: true; updateCredits?: number; autoStatus?: string }
 type Entry = { member_id: string; state: "entered" | "withdrawn" | "removed" };
 
 // 以下片段的 e 是 card_event_entries 的別名。
@@ -308,7 +312,8 @@ const WAS_PUBLIC = (provider: string, source: string) => `(EXISTS (SELECT 1 FROM
     OR EXISTS (SELECT 1 FROM review_submissions s WHERE s.card_id = c.id AND (s.status = 'approved' OR (s.status = 'pending' AND ${DECIDED})))))
   OR EXISTS (SELECT 1 FROM card_registrations r WHERE r.provider = ${provider} AND r.source_role_id = ${source} AND r.registered_at < ${REVIEW_ERA_START}))`;
 /** 寫入當下仍收報名：讀現況到寫入之間隔著好幾次上游呼叫，活動可能已取消、改期或截止。 */
-const SIGNUP_OPEN = (id: string, at: string) => `EXISTS (SELECT 1 FROM card_events v WHERE v.id = ${id} AND v.state = 'open' AND v.signup_until > ${at})`;
+const SIGNUP_OPEN = (id: string, at: string) => `EXISTS (SELECT 1 FROM card_events v WHERE v.id = ${id} AND v.entry_mode = 'signup' AND v.state = 'open' AND v.signup_from <= ${at} AND v.signup_until > ${at}
+  AND NOT EXISTS (SELECT 1 FROM card_event_groups g WHERE g.event_id=v.id AND g.release_at <= ${at}))`;
 /** 已經分享，或作者剛按下的分享正在同步：先報名的話，這個分享會在報名之後才生效。 */
 const SHARING = (provider: string, source: string) =>
   `EXISTS (SELECT 1 FROM managed_work_access p WHERE p.provider = ${provider} AND p.source_role_id = ${source} AND (p.access <> 'private' OR p.sync_state <> 'complete'))`;
@@ -321,30 +326,30 @@ const conflict = (code: string) => new HttpError(409, code);
 const entryOf = (db: D1Database, eventId: string, provider: ProviderId, roleId: string) =>
   db.prepare("SELECT member_id, state FROM card_event_entries WHERE event_id = ? AND provider = ? AND source_role_id = ?").bind(eventId, provider, roleId).first<Entry>();
 
-/** 報名、換卡、退出都只在報名期間；時間窗活動（聖誕）不收報名。 */
+/** 報名、換卡、退出都只在報名期間；時間窗活動不收報名。 */
 function signupOnly(e: CardEvent, now: number): void {
   const phase = eventPhase(e, now);
   if (phase === "draft") throw new HttpError(404, "not_found");
   if (e.entryMode === "signup" && phase === "upcoming") throw conflict("event_signup_not_open");
-  if (phase !== "signup") throw conflict("event_signup_closed");
+  if (phase !== "signup" || (e.releases[0] ?? Infinity) <= now) throw conflict("event_signup_closed");
 }
 
 /** 這張卡正在參加哪一屆；一張卡同一時間最多一屆（card_event_one_active）。 */
-export async function activeEntry(db: D1Database, provider: ProviderId, roleId: string): Promise<{ eventId: string; memberId: string } | null> {
-  const r = await db.prepare("SELECT event_id, member_id FROM card_event_entries WHERE provider = ? AND source_role_id = ? AND state = 'entered'")
-    .bind(provider, roleId).first<{ event_id: string; member_id: string }>();
-  return r && { eventId: r.event_id, memberId: r.member_id };
+export async function activeEntry(db: D1Database, provider: ProviderId, roleId: string): Promise<{ eventId: string; memberId: string; updateCredits: number } | null> {
+  const r = await db.prepare("SELECT event_id, member_id, update_credits FROM card_event_entries WHERE provider = ? AND source_role_id = ? AND state = 'entered'")
+    .bind(provider, roleId).first<{ event_id: string; member_id: string; update_credits: number }>();
+  return r && { eventId: r.event_id, memberId: r.member_id, updateCredits: r.update_credits };
 }
 
 /**
- * 內容截止後，參賽卡不能再改、不能再送審；取消的屆次不鎖。沒參賽的卡只付一次索引查詢。
+ * 內容截止前允許原卡更新送審，與報名截止和開賽分開判斷。沒參賽的卡只付一次索引查詢。
  * 帶了 memberId 而卡片不是他報的就放行，由呼叫端照原本的規則拒絕，不先透露這張卡在參賽。
  */
 export async function assertEntryEditable(db: D1Database, provider: ProviderId, roleId: string, now: number, memberId?: string): Promise<void> {
   const entry = await activeEntry(db, provider, roleId);
   if (!entry || (memberId !== undefined && entry.memberId !== memberId)) return;
-  const phase = eventPhase(await mustEvent(db, entry.eventId), now);
-  if (phase === "locked" || phase === "running" || phase === "ended") throw conflict("event_content_locked");
+  const event = await mustEvent(db, entry.eventId);
+  if (!entry.updateCredits && eventContentLocked(eventPhase(event, now), event.contentUntil, now, event.contentResumeAt)) throw conflict("event_content_locked");
 }
 
 /**
@@ -363,12 +368,12 @@ async function retireReviews(env: Env, memberId: string, provider: ProviderId, r
     AND work_id = (SELECT id FROM works WHERE source_provider = ? AND source_role_id = ?)`).bind(provider, roleId).run();
 }
 
-export async function enterEvent(env: Env, input: { event: CardEvent; memberId: string; provider: ProviderId; roleId: string; token: string; replaceRoleId?: string; now: number }): Promise<void> {
+export async function enterEvent(env: Env, input: { event: CardEvent; memberId: string; provider: ProviderId; roleId: string; token: string; deviceHash?: string | null; replaceRoleId?: string; now: number }): Promise<void> {
   const { event, memberId, provider, replaceRoleId, now } = input, db = env.DB;
   signupOnly(event, now);
   const { source, row } = await ownerCardSource(env, input.roleId);
   // 不是作者本人在這裡就是 403
-  const { workVisibility } = await readOwnerVisibility(env, source, input.token, row, true);
+  const { workVisibility, provider: owner } = await readOwnerVisibility(env, source, input.token, row, true);
   const [current, old, taken, card] = await Promise.all([
     entryOf(db, event.id, provider, source),
     replaceRoleId === undefined ? null : entryOf(db, event.id, provider, replaceRoleId),
@@ -392,6 +397,10 @@ export async function enterEvent(env: Env, input: { event: CardEvent; memberId: 
   if (replaceRoleId !== undefined && !replacing) throw conflict("event_replace_invalid");
   if (taken) throw conflict("event_card_taken");
 
+  // 已有試辦報名資料可沿用舊的手動送審流程。完整賽程與正式賽均預約截止送審。
+  const review = event.rehearsal && event.contentResumeAt == null ? null
+    : await prepareEntryReview(env, provider, memberId, source, input.token, owner);
+  await ensureCardNumber(db, provider, source);
   // 新卡若在最後這一批輸掉競爭，舊卡仍是報名中，但它的審核單此時已經作廢；作者重新送審即可。
   if (replacing) await retireReviews(env, memberId, provider, replacing, now);
   const at = Date.now();
@@ -399,26 +408,28 @@ export async function enterEvent(env: Env, input: { event: CardEvent; memberId: 
   try {
     // 報名期間、名額、是否公開過、舊卡狀態都在寫入這一句裡再判斷一次；退過的卡沿用自己那一列。舊卡只在新卡真的寫進去時才退出。
     const results = await db.batch([
-      db.prepare(`INSERT INTO card_event_entries (event_id, provider, source_role_id, member_id, state, group_no, entered_at, updated_at)
-        SELECT ?1, ?2, ?3, ?4, 'entered', NULL, ?5, ?5
-        WHERE (SELECT COUNT(*) FROM card_event_entries e INDEXED BY card_event_by_member WHERE e.member_id = ?4 AND e.event_id = ?1 AND e.state = 'entered' AND e.source_role_id IS NOT ?7 AND ${NOT_DELETED("e")}) < ?6
+      db.prepare(`INSERT INTO card_event_entries (event_id, provider, source_role_id, member_id, state, group_no, entered_at, updated_at, auto_status, auto_consent, device_hash, signup_preview)
+        SELECT ?1, ?2, ?3, ?4, 'entered', (SELECT MIN(no) FROM card_event_groups WHERE event_id=?1 HAVING COUNT(*)=1), ?5, ?5, CASE WHEN ?8 IS NOT NULL THEN 'ready' END, ?8, ?9, ?10
+        WHERE (SELECT COUNT(*) FROM card_event_entries e INDEXED BY card_event_by_member WHERE e.member_id = ?4 AND e.event_id = ?1 AND e.state = 'entered' AND e.source_role_id IS NOT ?7 AND ${NOT_DELETED("e")}) < (SELECT per_author FROM card_events WHERE id=?1 AND revision=?6)
           AND ${SIGNUP_OPEN("?1", "?5")} AND NOT ${WAS_PUBLIC("?2", "?3")} AND NOT ${SHARING("?2", "?3")}
           AND (?7 IS NULL OR EXISTS (SELECT 1 FROM card_event_entries o WHERE o.event_id = ?1 AND o.provider = ?2 AND o.source_role_id = ?7 AND o.member_id = ?4 AND o.state = 'entered' AND NOT ${LIVE_REVIEW("o")}))
-        ON CONFLICT(event_id, provider, source_role_id) DO UPDATE SET member_id = excluded.member_id, state = 'entered', group_no = NULL, entered_at = excluded.entered_at, updated_at = excluded.updated_at
-          WHERE card_event_entries.state = 'withdrawn'`).bind(event.id, provider, source, memberId, at, event.perAuthor, replacing),
-      ...(replacing ? [db.prepare("UPDATE card_event_entries SET state = 'withdrawn', updated_at = ? WHERE event_id = ? AND provider = ? AND source_role_id = ? AND changes() > 0").bind(at, event.id, provider, replacing)] : []),
+        ON CONFLICT(event_id, provider, source_role_id) DO UPDATE SET member_id = excluded.member_id, state = 'entered', group_no = excluded.group_no, entered_at = excluded.entered_at, updated_at = excluded.updated_at, update_credits = 0, auto_status = excluded.auto_status, auto_consent = excluded.auto_consent, auto_version = NULL, device_hash = excluded.device_hash, signup_preview = excluded.signup_preview
+          WHERE card_event_entries.state = 'withdrawn'`).bind(event.id, provider, source, memberId, at, event.revision, replacing, review?.consent ?? null, input.deviceHash ?? null, review?.preview ?? null),
+      ...(replacing ? [db.prepare("UPDATE card_event_entries SET state = 'withdrawn', auto_status = NULL, auto_consent = NULL, device_hash = NULL, signup_preview = NULL, updated_at = ? WHERE event_id = ? AND provider = ? AND source_role_id = ? AND changes() > 0").bind(at, event.id, provider, replacing)] : []),
     ]);
     entered = results[0]!.meta.changes;
   } catch (e) {
     if (/UNIQUE constraint failed/.test(String(e))) throw conflict("event_card_taken");
     throw e;
   }
-  if (entered) return;
+  if (entered) { resetQueueCountsMemo(); return; }
   // 檢查之後被搶先：讀現況說明是哪一條
   const after = await entryOf(db, event.id, provider, source);
   if (after?.state === "entered") return;
   if (after?.state === "removed") throw conflict("event_entry_removed");
-  signupOnly(await mustEvent(db, event.id), at);
+  const latest = await mustEvent(db, event.id);
+  signupOnly(latest, at);
+  if (latest.revision !== event.revision) throw conflict("event_revision_conflict");
   if (await db.prepare(`SELECT ${WAS_PUBLIC("?1", "?2")} AS ok`).bind(provider, source).first("ok")) throw conflict("event_card_public");
   const sharing = await db.prepare("SELECT access, sync_state FROM managed_work_access WHERE provider = ? AND source_role_id = ?").bind(provider, source).first<{ access: string; sync_state: string }>();
   if (sharing && sharing.access !== "private") throw conflict("event_card_shared");
@@ -442,8 +453,9 @@ export async function withdrawEntry(env: Env, input: { event: CardEvent; memberI
   await retireReviews(env, memberId, provider, roleId, now);
   // 作廢之後又有新的送審（另一個分頁）：那張單是以報名身分送的，不能跟著卡片變回一般作品，請作者再按一次
   const at = Date.now();
-  const done = await db.prepare(`UPDATE card_event_entries SET state = 'withdrawn', updated_at = ?1 WHERE event_id = ?2 AND provider = ?3 AND source_role_id = ?4 AND state = 'entered'
+  const done = await db.prepare(`UPDATE card_event_entries SET state = 'withdrawn', auto_status = NULL, auto_consent = NULL, device_hash = NULL, signup_preview = NULL, updated_at = ?1 WHERE event_id = ?2 AND provider = ?3 AND source_role_id = ?4 AND state = 'entered'
     AND ${SIGNUP_OPEN("?2", "?1")} AND NOT ${LIVE_REVIEW("card_event_entries")}`).bind(at, event.id, provider, roleId).run();
+  if (done.meta.changes) resetQueueCountsMemo();
   if (done.meta.changes || (await entryOf(db, event.id, provider, roleId))?.state !== "entered") return;
   signupOnly(await mustEvent(db, event.id), at);
   throw conflict("visibility_operation_conflict");
@@ -465,34 +477,78 @@ async function leaveEntry(env: Env, e: EntryKey, state: "withdrawn" | "removed",
   const card = (await env.DB.prepare(`SELECT ${gone} AS gone, ${STAFF_HIDDEN("?4", "?2")} AS hidden`).bind(e.member_id, e.source_role_id, e.event_id, e.provider).first<{ gone: number; hidden: number }>())!;
   if (card.hidden) throw conflict("event_entry_hidden");
   if (!card.gone) await retireReviews(env, e.member_id, e.provider, e.source_role_id, now);
-  return env.DB.prepare(`UPDATE card_event_entries SET state = ?5, updated_at = ?6 WHERE event_id = ?3 AND provider = ?4 AND source_role_id = ?2 AND state = 'entered'
+  return env.DB.prepare(`UPDATE card_event_entries SET state = ?5, update_credits = 0, auto_status = NULL, auto_consent = NULL, device_hash = NULL, signup_preview = NULL, updated_at = ?6 WHERE event_id = ?3 AND provider = ?4 AND source_role_id = ?2 AND state = 'entered'
     AND (${gone} OR NOT ${LIVE_REVIEW("card_event_entries")})`).bind(e.member_id, e.source_role_id, e.event_id, e.provider, state, now);
 }
 
-/** 站方移出一張參賽卡：任何階段都行，移出後不能再報同一屆。已經移出的再移一次照樣成功。 */
-export async function removeEntry(env: Env, input: { eventId: string; provider: ProviderId; roleId: string; reason: unknown; actor: string; operationId: string; now: number }): Promise<void> {
+/** 一般退卡回到可報名的 withdrawn，只有明確禁止重報才進入 removed。 */
+export async function removeEntry(env: Env, input: { eventId: string; provider: ProviderId; roleId: string; reason: unknown; ban?: boolean; actor: string; operationId: string; now: number }): Promise<void> {
   const { eventId, provider, roleId, actor, operationId, now } = input, db = env.DB;
   const reason = typeof input.reason === "string" ? input.reason.trim() : "";
   if (!reason || reason.length > 300) invalid("reason");
-  readOnly(await mustEvent(db, eventId));
+  // 固定賽程的報名制活動也能退卡；時間窗活動沒有報名列。
+  if ((await mustEvent(db, eventId)).entryMode !== "signup") throw conflict("event_read_only");
   const entry = await entryOf(db, eventId, provider, roleId);
   if (entry?.state === "removed") return;
+  if (entry?.state === "withdrawn" && await priorSubject(db, actor, operationId, "remove_entry", eventId)) return;
   if (entry?.state !== "entered") throw new HttpError(404, "not_found");
   // 編號用過、這張卡卻還在名單上：那次移的是別張
   if (await priorSubject(db, actor, operationId, "remove_entry", eventId)) throw conflict("event_operation_repeated");
-  const leave = await leaveEntry(env, { event_id: eventId, provider, source_role_id: roleId, member_id: entry.member_id }, "removed", now);
+  const state = input.ban ? "removed" : "withdrawn";
+  const leave = await leaveEntry(env, { event_id: eventId, provider, source_role_id: roleId, member_id: entry.member_id }, state, now);
   let changed: number;
   try {
-    const results = await db.batch([leave, auditStmtIfChanged(db, { ...audit(eventId, actor, "remove_entry", { roleId, state: "entered" }, { roleId, state: "removed" }, operationId, now), reason })]);
+    const results = await db.batch([
+      leave,
+      auditStmtIfChanged(db, { ...audit(eventId, actor, "remove_entry", { roleId, state: "entered" }, { roleId, state }, operationId, now), reason }),
+      // 退卡要同時讓賽事名單與聖誕榜單快照失效，已公開的卡本身維持原狀。
+      db.prepare("UPDATE moderation_clock SET revision=revision+1 WHERE id=1 AND changes()>0"),
+    ]);
     changed = results[0]!.meta.changes;
   } catch (e) {
     if (/UNIQUE constraint failed/.test(String(e))) throw conflict("event_operation_repeated");
     throw e;
   }
-  if (changed) return;
+  if (changed) { resetQueueCountsMemo(); return; }
   const after = await entryOf(db, eventId, provider, roleId);
   if (after?.state === "withdrawn") throw new HttpError(404, "not_found");
   if (after?.state === "entered") throw conflict("visibility_operation_conflict");
+}
+
+/** 撤銷單卡禁賽不會自動報名。次數與操作紀錄一起寫，重送相同操作不重複加減。 */
+export async function manageEntry(db: D1Database, input: {
+  eventId: string; roleId: string; action: "unban_entry" | "grant_update" | "revoke_update"; actor: string; operationId: string; now: number;
+}): Promise<number> {
+  const { eventId, roleId, action, actor, operationId, now } = input;
+  const event = await mustEvent(db, eventId);
+  if (event.entryMode !== "signup") throw conflict("event_read_only");
+  const read = () => db.prepare("SELECT state, update_credits AS credits FROM card_event_entries WHERE event_id=? AND provider=? AND source_role_id=?")
+    .bind(eventId, DEFAULT_PROVIDER, roleId).first<{ state: Entry["state"]; credits: number }>();
+  const replay = async () => {
+    if (!await priorSubject(db, actor, operationId, action, eventId)) return null;
+    const previous = await db.prepare("SELECT json_extract(after_json,'$.roleId') AS role FROM audit_log WHERE actor_member_id=? AND operation_id=?")
+      .bind(actor, operationId).first("role");
+    if (previous !== roleId) throw conflict("event_operation_repeated");
+    return (await read())?.credits ?? 0;
+  };
+  const done = await replay();
+  if (done !== null) return done;
+  const row = await read(), unban = action === "unban_entry";
+  if (!row || row.state !== (unban ? "removed" : "entered")) throw conflict("event_phase_conflict");
+  const credits = unban ? 0 : row.credits + (action === "grant_update" ? 1 : -1);
+  if (credits < 0 || (!unban && (event.state !== "open" || now >= (event.contentResumeAt ?? Infinity)))) throw conflict("event_phase_conflict");
+  const state = unban ? "withdrawn" : "entered";
+  try {
+    const [change] = await db.batch([
+      db.prepare("UPDATE card_event_entries SET state=?, update_credits=?, updated_at=? WHERE event_id=? AND provider=? AND source_role_id=? AND state=? AND update_credits=?")
+        .bind(state, credits, now, eventId, DEFAULT_PROVIDER, roleId, row.state, row.credits),
+      auditStmtIfChanged(db, audit(eventId, actor, action, { roleId, state: row.state, credits: row.credits }, { roleId, state, credits }, operationId, now)),
+    ]);
+    if (change.meta.changes) return credits;
+    const again = await replay();
+    if (again !== null) return again;
+    throw conflict("event_revision_conflict");
+  } catch (err) { return replayOr(db, err, replay); }
 }
 
 /** 每分鐘收掉已取消屆次的報名，每次最多 5 張；取消之後才出現的列也一樣。審核員刪了、還沒塵埃落定的卡先不動。沒事可做時只有這一次查詢，不記指標。 */
@@ -528,19 +584,23 @@ const ENTRY_REVIEW = () => `CASE WHEN EXISTS (SELECT 1 FROM hosting_seal_jobs j 
 /** 名稱與封面來自站上的卡片列；還沒送審的卡沒有，回 null，由網頁用作者自己的卡片清單補。 */
 export async function myEntries(db: D1Database, eventId: string, memberId: string, lang = "zh"): Promise<MyEntry[]> {
   // 指定索引：不指定時會掃整屆的報名列。
-  const { results } = await db.prepare(`SELECT e.source_role_id, e.state, e.group_no, e.entered_at, c.names, c.background_url, ${ENTRY_REVIEW()} AS review
+  const { results } = await db.prepare(`SELECT e.source_role_id, e.state, e.update_credits, e.auto_status, e.group_no, e.entered_at, c.names, c.background_url, c.last_public_version_id IS NOT NULL AND c.id NOT IN (SELECT card_id FROM card_event_release_queue) AS published, ${ENTRY_REVIEW()} AS review
     FROM card_event_entries e INDEXED BY card_event_by_member LEFT JOIN cards c ON c.provider = e.provider AND c.source_role_id = e.source_role_id
     WHERE e.member_id = ? AND e.event_id = ? AND e.state IN ('entered','removed') AND ${NOT_DELETED("e")} ORDER BY e.entered_at, e.source_role_id`)
-    .bind(memberId, eventId).all<{ source_role_id: string; state: Entry["state"]; group_no: number | null; entered_at: number; names: string | null; background_url: string | null; review: EntryReview }>();
+    .bind(memberId, eventId).all<{ source_role_id: string; state: Entry["state"]; update_credits: number; auto_status: string | null; group_no: number | null; entered_at: number; published: number; names: string | null; background_url: string | null; review: EntryReview }>();
   return results.map((r) => ({
     roleId: r.source_role_id, name: r.names ? pickLocale(JSON.parse(r.names), lang) : null, coverUrl: r.background_url, review: r.review, group: r.group_no, enteredAt: r.entered_at,
     ...(r.state === "removed" ? { removed: true as const } : {}),
+    ...(r.update_credits ? { updateCredits: r.update_credits } : {}),
+    ...(r.auto_status === "failed" && r.review === "none" ? { autoStatus: "failed" } : {}),
+    ...(r.published ? { published: true as const } : {}),
   }));
 }
 
 /** hidden：審核員刪了、還能復原；purged：已清除；deleted：作者刪了（或正在刪）；removed：站方移出這一屆。自己退出的不列。 */
 export interface StaffEntry {
-  roleId: string; name: string | null; author: string; adult: boolean; adultHidden?: true; review: EntryReview; group: number | null;
+  roleId: string; cardId: string | null; name: string | null; author: string; adult: boolean; adultHidden?: true; review: EntryReview; group: number | null;
+  updateCredits?: number; autoStatus?: string;
   state: "entered" | "hidden" | "purged" | "deleted" | "removed";
 }
 
@@ -549,15 +609,19 @@ export interface StaffEntry {
  * 沒驗過年齡的審核人看不到成人卡的名稱（跟審核清單同一條規則）。還沒過審的卡，分級只在最新一張單上。
  */
 export async function eventEntries(db: D1Database, eventId: string, lang: string, adultAllowed: boolean): Promise<StaffEntry[]> {
-  const { results } = await db.prepare(`SELECT e.source_role_id AS roleId, e.group_no AS "group", c.names, COALESCE(NULLIF(c.author_name, ''), NULLIF(m.display_name, ''), m.handle, '') AS author,
-      c.rating IS 'R' OR (SELECT s.rating FROM review_submissions s WHERE s.card_id = c.id ORDER BY s.submitted_at DESC, s.rowid DESC LIMIT 1) IS 'R' AS adult, ${ENTRY_REVIEW()} AS review,
+  const { results } = await db.prepare(`SELECT e.source_role_id AS roleId, CAST(COALESCE(c.id, n.num) AS TEXT) AS cardId,
+      e.update_credits AS credits, e.auto_status AS auto, e.group_no AS "group",
+      COALESCE(c.names, json_extract(e.signup_preview, '$.names')) AS names, COALESCE(NULLIF(c.author_name, ''), NULLIF(m.display_name, ''), m.handle, '') AS author,
+      json_extract(e.signup_preview, '$.adult') IS 1 OR c.rating IS 'R' OR (SELECT s.rating FROM review_submissions s WHERE s.card_id = c.id ORDER BY s.submitted_at DESC, s.rowid DESC LIMIT 1) IS 'R' AS adult, ${ENTRY_REVIEW()} AS review,
       CASE WHEN e.state = 'removed' THEN 'removed' WHEN NOT ${NOT_DELETED("e")} THEN 'deleted' WHEN ${STAFF_HIDDEN("e.provider", "e.source_role_id")} THEN 'hidden'
         WHEN EXISTS (SELECT 1 FROM reviewer_card_deletions d WHERE d.provider = e.provider AND d.source_role_id = e.source_role_id AND d.state <> 'restored') THEN 'purged' ELSE 'entered' END AS state
-    FROM card_event_entries e LEFT JOIN cards c ON c.provider = e.provider AND c.source_role_id = e.source_role_id LEFT JOIN members m ON m.id = e.member_id
+    FROM card_event_entries e LEFT JOIN cards c ON c.provider = e.provider AND c.source_role_id = e.source_role_id
+    LEFT JOIN card_numbers n ON n.provider = e.provider AND n.source_role_id = e.source_role_id
+    LEFT JOIN members m ON m.id = e.member_id
     WHERE e.event_id = ? AND e.state <> 'withdrawn' ORDER BY e.entered_at, e.source_role_id`)
-    .bind(eventId).all<Omit<StaffEntry, "name" | "adult"> & { names: string | null; adult: number }>();
-  return results.map(({ names, adult, ...r }) => {
+    .bind(eventId).all<Omit<StaffEntry, "name" | "adult"> & { names: string | null; adult: number; credits: number; auto: string | null }>();
+  return results.map(({ names, adult, credits, auto, ...r }) => {
     const withheld = adult === 1 && !adultAllowed;
-    return { ...r, adult: adult === 1, name: names && !withheld && r.state !== "purged" && r.state !== "deleted" ? pickLocale(JSON.parse(names), lang) || null : null, ...(withheld ? { adultHidden: true as const } : {}) };
+    return { ...r, ...(credits ? { updateCredits: credits } : {}), ...(auto === "failed" && r.review === "none" ? { autoStatus: "failed" } : {}), adult: adult === 1, name: names && !withheld && r.state !== "purged" && r.state !== "deleted" ? pickLocale(JSON.parse(names), lang) || null : null, ...(withheld ? { adultHidden: true as const } : {}) };
   });
 }

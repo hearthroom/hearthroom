@@ -59,7 +59,7 @@ async function submit(expected=visibility.value) {
   if (!answers||!valid()) return;
   // 公開過的卡不能參賽，不問；不必問時這一步沒有畫面也沒有請求
   const choice=expected.everPublic?{eventId:null}:await askEvent(source,{provider:p,access:expected.access,waiting:on=>{busy.value=on;}});if(!choice||!valid())return;
-  const entry=eventSubmission(choice,source);
+  const entry=eventSubmission(choice,source,expected);
   const options={
     title: t('mine.consent.title'),
     message: t(p === DEFAULT_PROVIDER ? 'workspace.reviewConsent' : 'mine.consent.message'),
@@ -72,7 +72,7 @@ async function submit(expected=visibility.value) {
     try{
       void saveRatingDraft(source,answers,token!,p).catch(()=>{});
       if(expected.everPublic)await registerCard(source,token!,answers,[],p,undefined,undefined,expected,value?.update);
-      else await entry.send(token!,()=>registerCard(source,token!,answers,[],p,undefined,undefined,expected));
+      else await entry.send(token!,bound=>registerCard(source,token!,answers,[],p,undefined,undefined,bound??expected));
     }catch(e){
       if(valid()&&e instanceof ApiError&&e.code==='cover_required'){missingCover=true;return;}
       if(valid()&&e instanceof ApiError&&e.code==='preset_tag_required'){missingPresetTag=true;return;}

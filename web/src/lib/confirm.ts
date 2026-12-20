@@ -82,9 +82,9 @@ export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
 }
 
 /** 帶一格文字的確認：確認回填的字（有 lookup 時連對上的編號），取消回 null。 */
-export function confirmForm(opts: ConfirmOptions & { field: NonNullable<ConfirmOptions["field"]> }): Promise<{ text: string; id?: string;update?:UpdateIntent } | null> {
+export function confirmForm(opts: ConfirmOptions & { field: NonNullable<ConfirmOptions["field"]> }): Promise<{ text: string; id?: string; checked?: boolean;update?:UpdateIntent } | null> {
   confirmState.current?.resolve(false, "");
-  return new Promise((resolve) => { confirmState.current = { ...opts, resolve: (ok, text, id, _checked,update) => resolve(ok ? { text, ...(id ? { id } : {}), ...(update?{update}:{}) } : null) }; });
+  return new Promise((resolve) => { confirmState.current = { ...opts, resolve: (ok, text, id, checked,update) => resolve(ok ? { text, ...(checked !== undefined ? {checked} : {}), ...(id ? { id } : {}), ...(update?{update}:{}) } : null) }; });
 }
 
 /** 帶一個勾選框的確認：確認回勾選狀態，取消回 null。 */

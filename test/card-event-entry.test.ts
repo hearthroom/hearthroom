@@ -1,6 +1,8 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DAY_MS, releaseSchedule } from "../shared/card-events";
+import { writeAuthorRatingDraft } from "../src/author-rating";
+import { queueEntryReviews } from "../src/card-event-review";
 import { REVIEW_ERA_START } from "../src/card-reward";
 import { getCard } from "../src/cards";
 import { getEvent, withdrawEntry, enterEvent, myEntries } from "../src/card-events";
@@ -299,7 +301,9 @@ describe("phases and accounts", () => {
     await event("early", 1);
     await event("draft", -1, 1, "draft");
     await event("gone", -1, 1, "cancelled");
-    for (const [id, status, error] of [["early", 409, "event_signup_not_open"], ["draft", 404, "not_found"], ["nowhere", 404, "not_found"], ["gone", 409, "event_signup_closed"], ["xmas-2026", 409, "event_signup_closed"]] as const) {
+    await event("window");
+    await env.DB.prepare("UPDATE card_events SET entry_mode='window' WHERE id='window'").run();
+    for (const [id, status, error] of [["early", 409, "event_signup_not_open"], ["draft", 404, "not_found"], ["nowhere", 404, "not_found"], ["gone", 409, "event_signup_closed"], ["window", 409, "event_signup_closed"]] as const) {
       await refused(enter(A, id), status, error);
       await refused(withdraw(A, id), status, error);
     }
@@ -511,6 +515,23 @@ describe("queued seals", () => {
       return { workId, versionId, hostedRevisionId: "sealed-" + versionId };
     });
   }
+
+  it("seals the saved card after signup and creates one real review, even across repeat sweeps", async () => {
+    await env.DB.prepare("UPDATE card_events SET rehearsal=0 WHERE id='cup-a'").run();
+    await refused(enter(A), 409, "event_rating_required");
+    await writeAuthorRatingDraft(env.DB, author, "arkolink", A, GENERAL_RATING, Date.now());
+    expect((await enter(A)).status).toBe(200);
+    const seal = sealing();
+    const now = Date.now() + 2 * DAY_MS;
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    await queueEntryReviews(env, now);
+    expect(await drainSealJobs(env, now)).toMatchObject({done: 1});
+    await queueEntryReviews(env, now + 1);
+    expect(await drainSealJobs(env, now + 1)).toMatchObject({scanned: 0});
+    expect(seal).toHaveBeenCalledTimes(1);
+    expect(await submissions()).toBe(1);
+    expect((await mine())[0]!.review).toBe("pending");
+  });
 
   it("shows a queued seal as pending", async () => {
     await enter(A);

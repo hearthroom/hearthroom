@@ -53,7 +53,7 @@ const router = useRouter();
 const route = useRoute();
 const tab = computed<ReviewQueueTab>(() => {
   const reviewTab = route.meta.reviewTab;
-  return reviewTab === "manual" || reviewTab === "updates" ? reviewTab : "new";
+  return reviewTab === "entries" || reviewTab === "manual" || reviewTab === "updates" ? reviewTab : "new";
 });
 const counts = ref<ReviewQueueCounts | null>(null);
 const batchGroups = ref<ReviewBatchGroup[]>([]);
@@ -309,6 +309,7 @@ onMounted(() => {
               <span class="row__name">{{ item.card.name }}</span>
               <!-- 遊戲投稿：卡上的標示，排第一個 chip，換行時也不會被擠到後面（ui.md §3） -->
               <ReviewGameChip v-if="item.game" />
+              <span v-if="item.event" class="chip chip--event" data-event-chip>{{ $t("events.review.entry", { title: item.event.title }) }}</span>
               <span v-if="item.flip" class="chip chip--flip" data-flip-chip>{{ $t("review.flipApprove.chip") }}</span>
               <span class="chip" :class="{ 'chip--re': submissionTypeOf(item) !== 'first' }" data-type-chip :data-reopen-chip="submissionTypeOf(item) === 'reopen' ? '' : undefined">{{ $t(submissionTypeKey(submissionTypeOf(item))) }}</span>
               <span v-if="submissionTypeOf(item) !== 'reopen' && (item.attempt ?? 1) >= 2" class="chip chip--attempt" data-attempt>{{ $t("review.attempt", { n: item.attempt }) }}</span>
@@ -368,6 +369,7 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.chip--event { color: var(--accent-text); background: var(--accent-soft); white-space: normal; overflow-wrap: anywhere; }
 .head { display: flex; flex-wrap: wrap; gap: var(--s-3); align-items: center; justify-content: space-between; margin-bottom: var(--s-4); }
 .list { list-style: none; margin: 0 0 var(--s-4); padding: 0; display: grid; gap: var(--s-3); }
 .row { display: grid; grid-template-columns: 56px minmax(0, 1fr) 150px auto; gap: var(--s-3); padding: var(--s-3); align-items: center; }

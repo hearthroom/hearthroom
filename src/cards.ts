@@ -194,8 +194,10 @@ export const NOT_ADULT = "rating IS NOT 'R'";
  * 加上成人內容的門：沒開啟（或沒登入）的人只看得到一般內容。
  * 標籤列只算一般內容；卡片與作者清單依讀者偏好篩選，內部快取按成人存取權分開。
  */
+// 放榜佇列平時為空，先做一次全表有無資料的判斷，避免榜單每張候選卡都多讀一次。
 const approvedOnBoard = (alias: string) =>
-  `${alias}.status='approved' AND ${alias}.board_hidden=0 AND ${alias}.public_blocked=0 AND ${alias}.provider_public_blocked=0`;
+  `${alias}.status='approved' AND ${alias}.board_hidden=0 AND ${alias}.public_blocked=0 AND ${alias}.provider_public_blocked=0
+   AND (NOT EXISTS(SELECT 1 FROM card_event_release_queue) OR ${alias}.id NOT IN (SELECT card_id FROM card_event_release_queue))`;
 const managedWorkListable = (alias: string, indexed = false) =>
   `NOT EXISTS(SELECT 1 FROM managed_work_access policy${indexed ? " INDEXED BY idx_managed_unlisted" : ""} WHERE policy.provider=${alias}.provider AND policy.source_role_id=${alias}.source_role_id
  AND (policy.access<>'public' OR policy.restriction<>'none' OR policy.sync_state<>'complete' OR policy.moderation_revision<>policy.confirmed_moderation_revision))`;

@@ -459,7 +459,7 @@ const dropDone = ref(false);
 const dropped = computed(() => !!data.value?.dropped || dropDone.value);
 const showHandover = computed(() => !!data.value && submissionType.value === "first" && !flip.value && !dropped.value && !manualReview.value);
 const canHandover = computed(() => showHandover.value && canDecide.value && !manualConflict.value);
-const reviewQueueHref = computed(() => lp(manualReview.value && !handoverDone.value ? "/review/manual" : "/review"));
+const reviewQueueHref = computed(() => lp(manualReview.value && !handoverDone.value ? "/review/manual" : data.value?.submission.event ? "/review/entries" : "/review"));
 let sectionChosen = false;
 /** 快速審：作者是優質、沒有疑似量產旗標、還在待審。只是先給重點，不自動通過 */
 const fastReview = computed(() => !decided.value && !reopen.value && data.value?.authorProfile?.tier === "top" && !data.value.authorProfile.batchSuspected);
@@ -661,7 +661,7 @@ const nextSwitched = ref<"new" | "updates" | null>(null);
 async function loadNext() {
   try {
     const tok = await token();
-    const from: ReviewQueueTab = manualReview.value && !handoverDone.value ? "manual" : submissionType.value === "first" ? "new" : "updates";
+    const from: ReviewQueueTab = manualReview.value && !handoverDone.value ? "manual" : data.value?.submission.event ? "entries" : submissionType.value === "first" ? "new" : "updates";
     const pick = async (tab: ReviewQueueTab) => {
       const q = await fetchReviewQueue(tok, String(locale.value), tab);
       // 冷凍中的卡不能決定，「下一張」不帶人過去
@@ -670,7 +670,7 @@ async function loadNext() {
     };
     let items = await pick(from);
     nextSwitched.value = null;
-    if (!items.length && from !== "manual" && !handoverDone.value) {
+    if (!items.length && from !== "manual" && from !== "entries" && !handoverDone.value) {
       const other = from === "new" ? "updates" : "new";
       items = await pick(other);
       if (items.length) nextSwitched.value = other;
@@ -1297,6 +1297,7 @@ onMounted(() => { void load(); });
         <div class="head__text">
           <p class="eyebrow">
             <RouterLink :to="reviewQueueHref">{{ $t("review.eyebrow") }}</RouterLink>
+            <span v-if="data.submission.event" class="chip" data-event-chip>{{ $t("events.review.entry", { title: data.submission.event.title }) }}</span>
             · <span data-type-label>{{ $t(submissionTypeKey(submissionType)) }}</span>
             · {{ $t("review.stamps", { n: approvals, required: data.submission.required }) }}
           </p>
@@ -1880,7 +1881,12 @@ onMounted(() => { void load(); });
             <label class="choice" :class="{ 'choice--on': choice === 'approve', 'choice--off': approveBlocked || !claimedByMe || !!hold }">
               <input v-model="choice" type="radio" name="decide" value="approve" :disabled="busy || !claimedByMe || !!hold || approveBlocked" />
               <span class="choice__name">{{ $t(reopen ? "review.action.keep" : "reviewV2.decide.approve") }}<span v-if="aiFirst && aiVerdict === 'approve'" class="chip choice__ai" data-ai-option>{{ $t("reviewAi.first.optionChip") }}</span></span>
-              <span class="choice__hint">{{ approveBlocked ? $t("reviewV2.decide.lengthGap", { gap: lengthParams.remaining }, Number(data.detail.reviewLength?.remaining ?? 0)) : !claimedByMe ? $t("reviewV2.decide.claimFirst") : $t(reopen ? "review.reopen.keepBody" : "reviewV2.decide.approveHint") }}</span>
+              <span class="choice__hint">{{
+                approveBlocked ? $t("reviewV2.decide.lengthGap", { gap: lengthParams.remaining }, Number(data.detail.reviewLength?.remaining ?? 0))
+                  : !claimedByMe ? $t("reviewV2.decide.claimFirst")
+                  : reopen ? $t("review.reopen.keepBody")
+                  : data.submission.event ? $t("events.review.approveHint") : $t("reviewV2.decide.approveHint")
+              }}</span>
             </label>
             <label v-if="gameSubmission && !reopen" class="choice" :class="{ 'choice--on': choice === 'skipGame', 'choice--off': approveBlocked || !claimedByMe || !!hold }" data-choose-skip-game>
               <input v-model="choice" type="radio" name="decide" value="skipGame" :disabled="busy || !claimedByMe || !!hold || approveBlocked" />

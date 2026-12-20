@@ -186,7 +186,7 @@ async function submitReview(expected:WorkVisibility){
   const answers=await askRating(saved?.answers??null,saved?.ratingFloor??null,saved?.ratingLock??null);if(!answers||!valid())return;
   // 公開過的卡不能參賽，不問；不必問時這一步沒有畫面也沒有請求
   const choice=expected.everPublic?{eventId:null}:await askEvent(source,{provider,access:expected.access,waiting:on=>{busy.value=on?key:null;}});if(!choice||!valid())return;
-  const entry=eventSubmission(choice,source);
+  const entry=eventSubmission(choice,source,expected);
   const options={title:t('mine.consent.title'),message:t('workspace.reviewConsent'),confirmText:t('mine.consent.confirm'),field:{label:t('editor.fandom.label'),placeholder:t('editor.fandom.placeholder'),hint:t('editor.fandom.hint'),maxlength:60,lookup:(q:string)=>fetchFandomLookup(q)},...entry.confirm};
   let missingPresetTag=false,missingCover=false;
   const send=async(value:{text:string;id?:string;update?:import('../../../shared/card-update').UpdateIntent})=>{
@@ -194,7 +194,7 @@ async function submitReview(expected:WorkVisibility){
    try{
     await saveRatingDraft(source,answers,token,provider).catch(()=>{});if(!valid())return;
     if(expected.everPublic)await registerCard(source,token,answers,[],provider,value.text,value.id,expected,value.update);
-    else await entry.send(token,()=>registerCard(source,token,answers,[],provider,value.text,value.id,expected));
+    else await entry.send(token,bound=>registerCard(source,token,answers,[],provider,value.text,value.id,bound??expected));
    }catch(e){
     if(valid()&&e instanceof ApiError&&e.code==='cover_required'){missingCover=true;return;}
       if(valid()&&e instanceof ApiError&&e.code==='preset_tag_required'){missingPresetTag=true;return;}

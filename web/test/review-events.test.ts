@@ -133,7 +133,24 @@ describe('who sees it', () => {
     expect([...host.querySelectorAll('[data-event-form] button, [data-entries] button')].filter((b) => !b.closest('[data-languages]'))).toEqual([]);
   });
 
-  it('the Christmas event stays read-only for everyone', async () => {
+  it('lets administrators return a Christmas card with a reason while keeping the schedule read-only', async () => {
+    current = closed({ id: 'xmas-2026', rehearsal: false });
+    entries = [entry('a')];
+    handle = c => c.path === API + '/xmas-2026' ? ok({ canEdit, event: current, entries }) : ok({state:'removed'});
+    await mount('/review/events/xmas-2026');
+    await seen('[data-entry="a"]');
+    expect(field('contentUntil').disabled).toBe(true);
+    expect($('[data-action="save-event"]')).toBeNull();
+    await press('remove', '[data-entry="a"]');
+    const ban = dialog()!.querySelector<HTMLInputElement>('[data-check]')!;
+    expect(ban.checked).toBe(false);
+    ban.click();
+    await confirm('不符合主题');
+    await vi.waitFor(() => expect($('[data-entry="a"]').textContent).toContain(t('events.mine.removed')));
+    expect(writes()[0]).toMatchObject({path: API + '/xmas-2026/entries/a/state',body:{state:'removed',ban:true,reason:'不符合主题'}});
+  });
+
+  it('window events stay read-only for everyone', async () => {
     await open(event({ id: 'cup', entryMode: 'window', state: 'open', rehearsal: false, signupFrom: null, signupUntil: null, contentUntil: null, windowFrom: T - DAY_MS, windowUntil: T + DAY_MS, releases: [] }));
     expect([...host.querySelectorAll<HTMLInputElement>('[data-event-form] :is(input, select, textarea)')].every((i) => i.disabled)).toBe(true);
     expect(host.querySelector('[data-action="save-event"], [data-action="cancel-event"], [data-entries]')).toBeNull();
@@ -212,12 +229,25 @@ describe('the schedule', () => {
     expect(total()).toBe('從放出到結算共 14 天');
   });
 
-  it('the content deadline starts a day before the first release, and follows it until someone changes it', async () => {
+  it('defaults to four hours for review while preserving custom release and resume times', async () => {
+    await draft();
+    await fill('signupUntil', '2027-02-28T22:00');
+    expect(field('release.1').value).toBe('2027-03-01T02:00');
+    await fill('signupUntil', '2027-03-01T01:00');
+    expect(field('release.1').value).toBe('2027-03-01T05:00');
+    await fill('contentResumeAt', '2027-03-06T08:00');
+    await fill('release.1', FIRST);
+    await fill('signupUntil', '2027-03-01T02:00');
+    expect(field('release.1').value).toBe(FIRST);
+    expect(field('contentResumeAt').value).toBe('2027-03-06T08:00');
+  });
+
+  it('the update pause follows the first release until someone changes it', async () => {
     await draft();
     await fill('release.1', FIRST);
-    expect(field('contentUntil').value).toBe('2027-02-28T20:00');
+    expect(field('contentUntil').value).toBe(FIRST);
     await fill('release.1', '2027-03-02T20:00');
-    expect(field('contentUntil').value).toBe('2027-03-01T20:00');
+    expect(field('contentUntil').value).toBe('2027-03-02T20:00');
     await fill('contentUntil', '2027-02-25T12:00');
     await fill('release.1', '2027-03-05T20:00');
     expect(field('contentUntil').value).toBe('2027-02-25T12:00');
@@ -228,7 +258,7 @@ describe('the schedule', () => {
     await fill('release.1', FIRST);
     await fill('release.1', '');
     await fill('release.1', '2027-03-02T20:00');
-    expect(field('contentUntil').value).toBe('2027-03-01T20:00');
+    expect(field('contentUntil').value).toBe('2027-03-02T20:00');
   });
 
   it('a new event is a trial, states one time zone, and goes out as one schedule', async () => {
@@ -247,7 +277,7 @@ describe('the schedule', () => {
     expect(writes()).toHaveLength(1);
     expect(writes()[0]).toMatchObject({ method: 'POST', path: API, body: {
       id: 'trial-1', kind: 'contest', title: TITLE, intro: {}, bannerKey: null, perAuthor: 1, scoreDays: 28, signupFrom: Date.parse('2027-02-01T04:00Z'), signupUntil: Date.parse('2027-02-20T04:00Z'),
-      contentUntil: first - DAY_MS, groups: releaseSchedule(first, 7, 4).map((releaseAt, i) => ({ no: i + 1, releaseAt })),
+      contentUntil: first, contentResumeAt: first + 49 * DAY_MS, groups: releaseSchedule(first, 7, 4).map((releaseAt, i) => ({ no: i + 1, releaseAt })),
     } });
     expect(writes()[0]!.body).not.toHaveProperty('expectedRevision');
     expect(writes()[0]!.body.operationId).toMatch(/^[0-9a-f-]{36}$/);
@@ -443,6 +473,35 @@ describe('opening and ending', () => {
 describe('cards and groups', () => {
   const save = () => press('save-groups');
 
+  it('filters the full roster by displayed title or exact card number alongside readiness', async () => {
+    await open(closed(), [
+      entry('a', { name: '森林 Night', cardId: '100123', group: 1 }),
+      entry('b', { name: '森林清晨', cardId: '100124', review: 'pending', group: 1 }),
+      entry('c', { name: null, cardId: '100125', review: 'none' }),
+    ]);
+    const search = (q: string) => fill('entry-search', q);
+    const shown = () => [...host.querySelectorAll('[data-entry]')].map(el => el.getAttribute('data-entry'));
+    expect($('[data-entry="a"] th').textContent).toContain('#100123');
+    await search('  nIGht ');
+    expect(shown()).toEqual(['a']);
+    await search('#100125');
+    expect(shown()).toEqual(['c']);
+    await search('100124');
+    expect(shown()).toEqual(['b']);
+    await search('10012');
+    expect(shown()).toEqual([]);
+    expect($('[data-entry-empty]').textContent).toContain(t('review.history.search.emptyTitle'));
+    await search('森林');
+    expect(shown()).toEqual(['a', 'b']);
+    $<HTMLInputElement>('[data-filter-unready]').click();
+    await nextTick();
+    expect(shown()).toEqual(['b']);
+    expect($('[data-group="1"] [data-count]').textContent).toBe('2');
+    await search('');
+    expect(shown()).toEqual(['b', 'c']);
+    expect(writes()).toHaveLength(0);
+  });
+
   it('unready cards are visible before release', async () => {
     await open(closed(), [
       entry('a', { group: 1 }), entry('b', { group: 1, adult: true }), entry('c', { group: 1, review: 'pending' }), entry('d', { review: 'none', name: null }),
@@ -587,10 +646,23 @@ describe('cards and groups', () => {
     expect(dialog()!.querySelector<HTMLTextAreaElement>('textarea')!.maxLength).toBe(300);
     expect(dialog()!.querySelector<HTMLButtonElement>('[data-confirm]')!.disabled).toBe(true);
     await confirm('抄襲');
-    await vi.waitFor(() => expect($('[data-entry="a"]').textContent).toContain(t('events.mine.removed')));
-    expect(writes()[0]).toMatchObject({ method: 'POST', path: `${API}/cup/entries/a/state`, body: { state: 'removed', reason: '抄襲' } });
+    await vi.waitFor(() => expect($('[data-entry="a"]')).toBeNull());
+    expect(writes()[0]).toMatchObject({ method: 'POST', path: `${API}/cup/entries/a/state`, body: { state: 'removed', reason: '抄襲', ban: false } });
     expect($('[data-group="1"] [data-count]').textContent).toBe('0');
     expect(picked('b')).toBe('2');
+  });
+
+  it('can grant repeatedly, revoke a credit and lift a ban without re-entering the card', async () => {
+    let count = 0;
+    handle = c => c.path.endsWith('/state') ? ok({updateCredits: count += c.body.state === 'grant_update' ? 1 : -1}) : undefined;
+    await open(closed(), [entry('a'), entry('b', {state:'removed'})]);
+    for (const expected of [1, 2, 1]) {
+      await press(count === 2 ? 'revoke' : 'grant', '[data-entry="a"]');
+      await vi.waitFor(() => expect($('[data-entry="a"]').textContent).toContain(t('events.manage.credits', { n: expected })));
+    }
+    await press('unban', '[data-entry="b"]');
+    await vi.waitFor(() => expect($('[data-entry="b"]')).toBeNull());
+    expect(writes().map(c => c.body.state)).toEqual(['grant_update','grant_update','revoke_update','unban_entry']);
   });
 
   it('a card staff have hidden cannot be removed yet, and the page says what to do', async () => {

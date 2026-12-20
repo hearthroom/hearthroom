@@ -1,5 +1,5 @@
 /**
- * 作者報名的兩個入口：賽事頁選卡，以及送審時順便選。
+ * 作者報名的三個入口：賽事頁選卡、編輯器報名，以及送審時順便選。
  * 最要緊的是送審那三條路：沒開功能的人一步、一個請求都不多；選了賽事的卡不會被當成一般卡發布，反過來也不會。
  * 伺服器是一個記得報名列的假 fetch，`sent` 記下真的送出去的請求與順序。
  */
@@ -9,7 +9,7 @@ import { createPinia } from "pinia";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";
 
 const sent = vi.hoisted(() => [] as string[]);
-const m = vi.hoisted(() => ({ visibility: vi.fn(), change: vi.fn(), register: vi.fn(), cards: vi.fn(), ask: vi.fn(), detail: vi.fn(), askEvent: vi.fn() }));
+const m = vi.hoisted(() => ({ visibility: vi.fn(), change: vi.fn(), register: vi.fn(), cards: vi.fn(), ask: vi.fn(), detail: vi.fn(), askEvent: vi.fn(), complete: vi.fn() }));
 vi.mock("../src/lib/work-visibility-capability", async () => { const v = await import("vue"); return { useWorkVisibilityCapability: () => v.ref(true) }; });
 vi.mock("../src/lib/work-visibility", async (o) => ({ ...(await o<object>()), fetchWorkVisibility: m.visibility, changeWorkVisibility: m.change }));
 vi.mock("../src/lib/share-ref", async (o) => ({ ...(await o<object>()), currentReferralCode: async () => null, ownReferralCode: async () => null }));
@@ -23,6 +23,8 @@ vi.mock("../src/lib/session", async () => {
 vi.mock("../src/lib/connections", async (o) => ({ ...(await o<object>()), accountToken: async () => "tok" }));
 vi.mock("../src/lib/api", async (o) => ({
   ...(await o<object>()), registerCard: m.register, fetchMyCards: m.cards, fetchRoleDetail: m.detail,
+  provisionRole: async () => ({ roleId: "r1" }), completeRoleProvision: m.complete, patchRoleDocument: async () => ({}),
+  registerCardIdentity: async () => ({ num: 100021, provider: "arkolink", sourceRoleId: "r1" }),
   fetchRatingDraft: async () => ({ answers: null, ratingFloor: null, ratingLock: null }), saveRatingDraft: async (_id: string, answers: unknown) => ({ answers, ratingFloor: null, ratingLock: null }), fetchCardDeletion: async () => ({ deletion: null }),
   fetchAuthorAsset: async () => ({ rules: [], mountTrigger: "", mountLayer: "", pageMode: "classic", status: "none", version: 0 }), fetchRoleWorldbooks: async () => [], fetchMyWorldbooks: async () => [],
   fetchDraftState: async () => ({ status: "unlisted", draftChanged: false }), fetchEditorCardReference: async () => ({ num: 100021, provider: "arkolink", sourceRoleId: "r1" }),
@@ -60,7 +62,7 @@ const cup = (o: Record<string, unknown> = {}) => ({
   id: "cup", kind: "contest", entryMode: "signup", phase: "signup", title: "織夢杯", intro: "", bannerUrl: null, startsAt: NOW - DAY, signupUntil: NOW + 6 * DAY, contentUntil: NOW + 9 * DAY,
   groups: [{ no: 1, releaseAt: NOW + 10 * DAY }], entered: 86, publicCards: 0, scoreDays: 28, rehearsal: false, ...o,
 });
-type Entry = { roleId: string; name: string | null; coverUrl: null; review: string; group: number | null; enteredAt: number; removed?: true };
+type Entry = { roleId: string; name: string | null; coverUrl: null; review: string; group: number | null; enteredAt: number; removed?: true; published?: true };
 const entry = (roleId: string, o: Partial<Entry> = {}): Entry => ({ roleId, name: null, coverUrl: null, review: "none", group: null, enteredAt: NOW, ...o });
 const policy = (o: Record<string, unknown> = {}) => ({
   access: "private", effectiveAccess: "owner", review: "none", update: "none", everPublic: false, revisionState: "unknown", restorable: false, restoreReason: "no_approval", draftChanged: false,
@@ -173,8 +175,10 @@ describe.each(PATHS)("submitting from the %s", (_name, open, isBusy) => {
     await pickEvent("cup");
     expect(confirmBox()!.textContent).toContain(T("events.submit.enter", { title: "織夢杯" }));
     expect(writes()).toEqual([]);
+    m.visibility.mockResolvedValue({ workVisibility: policy({ policyRevision: "after-private-bind" }) });
     await confirm();
     expect(writes()).toEqual([PUT, POST]);
+    expect(m.register.mock.calls[0]![7]).toMatchObject({ policyRevision: "after-private-bind", approvalRevision: "0" });
     expect(m.register.mock.calls[0]!.slice(0, 2)).toEqual(["r1", "tok"]);
     expect([confirmBox(), entries.cup!.map((e) => e.roleId)]).toEqual([null, ["r1"]]);
   });
@@ -459,6 +463,85 @@ it("sign-up closing after a lost answer still leaves the entry unknown, so it is
   expect([entry.message(""), entry.unfinished, submit.mock.calls.length]).toEqual([maybe, true, 0]);
 });
 
+describe("enrollment in the editor", () => {
+  const open = () => mount(CardEditorPage, "/cards/r1/edit?section=publish");
+  it("saves a new card privately before entering and leaves publication to the author", async () => {
+    m.complete.mockImplementationOnce(async () => { sent.push("SAVE"); });
+    await mount(CardEditorPage, "/create?section=publish");
+    const name = one<HTMLInputElement>("#f-name")!;
+    name.value = "New event card";
+    name.dispatchEvent(new Event("input", { bubbles: true }));
+    await settled();
+    await press(one('[data-enter-event="cup"]'));
+    expect(writes()).toEqual([]);
+    await confirm();
+    expect(m.complete).toHaveBeenCalledWith("r1", expect.objectContaining({ visibility: "private" }), "tok");
+    expect(writes()).toEqual(["SAVE", PUT]);
+    expect(entries.cup).toMatchObject([{ roleId: "r1", review: "none" }]);
+    expect(one("[data-editor-events]")!.textContent).toContain(T("events.editor.pre"));
+  });
+
+  it("enters privately, opens the replacement picker and can cancel without submitting", async () => {
+    await open();
+    await press(one('[data-enter-event="cup"]'));
+    expect(confirmBox()!.textContent).toContain(T("events.editor.rules"));
+    await confirm();
+    expect(writes()).toEqual([PUT]);
+    expect(one("[data-editor-events]")!.textContent).toContain(T("events.editor.pre"));
+    expect(one<HTMLInputElement>('.visibility-picker input[value="unlisted"]')!.disabled).toBe(true);
+    await press(one("[data-editor-replace]"));
+    expect(one("[data-event-entry]")).toBeTruthy();
+    await key("Escape");
+    await press(one("[data-editor-withdraw]"));
+    await confirm();
+    expect(writes()).toEqual([PUT, "DELETE /me/card-events/cup/entry/r1"]);
+    expect(one('[data-enter-event="cup"]')).toBeTruthy();
+  });
+
+  it("explains full events on hover and tap without attempting entry", async () => {
+    entries.cup = [entry("other")];
+    events.push(cup({ id: "later", phase: "upcoming" }));
+    await open();
+    expect(one('[data-enter-event="later"]')).toBeNull();
+    const button = one('[data-enter-event="cup"]')!;
+    expect(button.getAttribute("aria-disabled")).toBe("true");
+    button.dispatchEvent(new MouseEvent("mouseenter")); await nextTick();
+    expect(one("[data-event-reason]")!.textContent).toContain(T("events.ask.full", { n: 1 }, 1));
+    button.dispatchEvent(new MouseEvent("mouseleave")); await nextTick();
+    expect(one("[data-event-reason]")).toBeNull();
+    await press(button);
+    expect(one("[data-event-reason]")).toBeTruthy();
+    expect([writes(), confirmBox()]).toEqual([[], null]);
+  });
+
+  it("shows an approved private entry as waiting for release in the visibility controls", async () => {
+    entries.cup = [entry("r1", { review: "approved" })];
+    m.visibility.mockResolvedValue({ workVisibility: policy({ review: "pending", actions: ["set_private", "cancel_review"] }) });
+    await open();
+    expect(one(".visibility-picker")!.textContent).toContain(T("events.mine.approved"));
+    expect(one(".visibility-picker")!.textContent).not.toContain(T("mine.badge.pending"));
+    expect(el.textContent).not.toContain(T("visibility.state.pendingEditor"));
+  });
+
+  it("locks a live card at the server deadline, even before scoring ends", async () => {
+    events = [cup({ phase: "running", contentUntil: NOW })];
+    entries.cup = [entry("r1", { review: "approved", published: true })];
+    await open();
+    expect(one("[data-editor-events]")!.textContent).toContain(T("events.editor.locked"));
+    expect(one<HTMLInputElement>('.visibility-picker input[value="public"]')!.disabled).toBe(true);
+    expect(one("[data-visibility-apply]")).toBeNull();
+  });
+
+  it("keeps an entered card editable when signup closes and offers no new entry", async () => {
+    events = [cup({ phase: "running", contentUntil: NOW + DAY })];
+    entries.cup = [entry("r1", { review: "rejected" })];
+    await open();
+    expect(one("[data-editor-events]")!.textContent).toContain(T("events.editor.fixed"));
+    expect(one("[data-editor-replace], [data-editor-withdraw], [data-enter-event]")).toBeNull();
+    expect(one<HTMLInputElement>('.visibility-picker input[value="public"]')!.disabled).toBe(false);
+  });
+});
+
 describe("the event page", () => {
   const open = async () => { await mount(EventsPage, "/events"); };
   const enterButton = () => one<HTMLButtonElement>("[data-event-enter]");
@@ -478,6 +561,32 @@ describe("the event page", () => {
     }
   });
 
+  it("the banner lets the author swap or withdraw a pre-release card", async () => {
+    entries.cup = [entry("r1", { review: "approved" })];
+    await open();
+    const banner = one("[data-event-banner]")!;
+    expect(banner.textContent).toContain(T("events.editor.pre"));
+    expect(named(banner, T("events.mine.replace"))).toBeTruthy();
+    expect(named(banner, T("events.mine.withdraw"))).toBeTruthy();
+  });
+
+  it("at the deadline a live entry no longer links to an update", async () => {
+    entries.cup = [entry("r1", { review: "approved", published: true })];
+    events = [cup({ phase: "running", contentUntil: NOW })];
+    await open();
+    expect(one("[data-event-banner] [data-fix]")).toBeNull();
+    expect(rows()[0]!.textContent).toContain(T("events.editor.locked"));
+  });
+
+  it("after the start the banner links to updates only", async () => {
+    entries.cup = [entry("r1", { review: "approved", published: true })];
+    events = [cup({ phase: "running", contentUntil: NOW + 1 })];
+    await open();
+    expect(one("[data-event-banner] [data-fix]")?.textContent).toBe(T("events.editor.update"));
+    expect(one("[data-event-banner] button")).toBeNull();
+    expect(one("[data-event-banner]")!.textContent).not.toContain(T("events.editor.pre"));
+  });
+
   it("the picker sends an unsubmitted card on to review", async () => {
     await open();
     await press(enterButton());
@@ -485,13 +594,13 @@ describe("the event page", () => {
     await pick("r1");
     await press(one("[data-event-entry] [data-confirm]"));
     expect(writes()).toEqual([PUT]);
-    expect(picker()!.textContent).toContain(T("events.enter.send", { time: monthDayTime(events[0]!.contentUntil) }));
+    expect(picker()!.textContent).toContain(T("events.enter.send", { time: monthDayTime(events[0]!.groups[0]!.releaseAt) }));
     expect(named(picker()!, T("events.enter.toReview"))!.getAttribute("href")).toBe("/cards/r1/edit?section=publish");
     // 頁面自己也換成新的狀態
     expect(rows().map((r) => r.textContent!.includes("夜行偵探") && r.textContent!.includes(T("events.mine.none")))).toEqual([true]);
     expect(sent.filter((s) => s === "GET /card-events").length).toBe(2);
     await press(named(picker()!, T("dialog.close")));
-    expect([picker(), enterButton()!.disabled, el.textContent!.includes(T("events.enter.full", { n: 1 }, 1))]).toEqual([null, true, true]);
+    expect([picker(), enterButton(), el.textContent!.includes(T("events.enter.full", { n: 1 }, 1))]).toEqual([null, null, true]);
   });
 
   it("names why a card cannot be chosen", async () => {
@@ -575,7 +684,7 @@ describe("the event page", () => {
     await press(one("[data-event-entry] [data-confirm]"));
     expect(picker()!.querySelector('[role="alert"]')!.textContent).toContain(T("events.unsure"));
     await press(one("[data-event-entry] [data-cancel]"));
-    expect([picker(), rows().length, enterButton()!.disabled]).toEqual([null, 1, true]);
+    expect([picker(), rows().length, enterButton()]).toEqual([null, 1, null]);
   });
 
   it.each([["lost", offline], ["refused", error(409, "event_card_public")]])("a swap that was %s, then closing: the old card's cancelled review is shown", async (_s, fail) => {
@@ -696,7 +805,7 @@ describe("the event page", () => {
   });
 
   it("after the content deadline nothing can be changed, and a card that did not pass says it will not appear", async () => {
-    events = [cup({ phase: "locked", contentUntil: NOW - 1000 })];
+    events = [cup({ phase: "locked", rehearsal: true, contentUntil: NOW - 1000 })];
     entries.cup = [entry("r1", { review: "rejected" })];
     await open();
     expect(rows()[0]!.textContent).toContain(T("events.mine.missed"));
@@ -750,7 +859,7 @@ describe("refusals while a card is entered", () => {
   });
 
   it("after the content deadline: no submission, and cancelling the review says it gives this edition up", async () => {
-    events = [cup({ phase: "locked" })];
+    events = [cup({ phase: "locked", rehearsal: true })];
     entries.cup = [entry("r1", { review: "pending" })];
     m.visibility.mockResolvedValue({ workVisibility: policy({ review: "pending", actions: ["set_private", "set_unlisted", "cancel_review"] }) });
     await mount(CardOwnerActions, "/cards/100021", { card });
