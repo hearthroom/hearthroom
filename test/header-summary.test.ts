@@ -2,7 +2,7 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { upstream } from "../src/upstream";
-import { bearer, recordD1, identities, makeMember, makeReviewer, resetDb, restoreUpstream } from "./helpers";
+import { appAdmins, bearer, recordD1, identities, makeMember, makeReviewer, resetDb, restoreUpstream } from "./helpers";
 
 beforeEach(resetDb);
 afterEach(restoreUpstream);
@@ -141,6 +141,8 @@ it("keeps hourly device touches per member and device and skips unchanged locale
 
 it('reads a regular member’s role, region, unread count and reward device in one statement',async()=>{
   identities({ reader: 77102 });
+  appAdmins(); // The blog-writer hint also checks ordinary members with the provider.
+  using outbound = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected fetch"));
   const member=await makeMember(77102);
   const headers={...bearer('reader'),'X-Device-Token':'header-fixture-77102'};
   const {db,queries}=recordD1(env.DB);
@@ -152,10 +154,13 @@ it('reads a regular member’s role, region, unread count and reward device in o
   const summary=queries.filter(q=>/FROM reviewers|FROM community_notifications|FROM reward_devices/.test(q));
   expect(summary).toHaveLength(1);
   expect(summary[0]).toContain('country_region');
+  expect(outbound).not.toHaveBeenCalled();
 });
 
 it('keeps regional and test-account exclusions in the joined header count',async()=>{
   identities({ reader: 77103 });
+  appAdmins();
+  using outbound = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("unexpected fetch"));
   const member=await makeMember(77103);
   const actor=await makeMember(77104);
   await env.DB.prepare("UPDATE members SET country_region='CN' WHERE id=?").bind(member).run();
@@ -172,4 +177,5 @@ it('keeps regional and test-account exclusions in the joined header count',async
     expect(await (await request(path,headers)).json()).toMatchObject({notifications:{unread}});
     expect(await (await request('/v1/me/community/notifications/summary',headers)).json()).toEqual({unread});
   }
+  expect(outbound).not.toHaveBeenCalled();
 });
