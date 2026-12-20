@@ -41,6 +41,12 @@ const days = computed<Day[]>(() => {
 });
 const unseen = (item: UpdateItem) => item.announcedAt > seenBefore.value;
 
+function statsText(stats: UpdatesResponse["stats"]) {
+  // The two counts pluralize independently. Locales using bare numbers still receive {fixes}.
+  const fixesLabel = t("updates.fixes", { n: stats.fixes }, stats.fixes);
+  return t("updates.stats", { ...stats, fixesLabel }, stats.features);
+}
+
 async function load() {
   loading.value = true;
   failed.value = false;
@@ -91,7 +97,7 @@ watch(locale, () => { document.title = pageTitle(t("updates.title")); void load(
   <div class="page page--narrow updates" :aria-busy="loading">
     <header class="updates__head">
       <h1>{{ t("updates.title") }}</h1>
-      <p v-if="data" class="updates__lead">{{ t("updates.stats", { days: data.stats.days, features: data.stats.features, fixes: data.stats.fixes }) }}</p>
+      <p v-if="data" class="updates__lead">{{ statsText(data.stats) }}</p>
     </header>
 
     <p v-if="failed" class="notice notice--error" role="alert">

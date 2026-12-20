@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, nextTick, type App } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { createPinia, setActivePinia } from "pinia";
-import { i18n } from "../src/lib/i18n";
+import { i18n, loadLocale } from "../src/lib/i18n";
 import type { UpdateItem } from "../../shared/updates";
 import {
   acknowledge, emptyState, initialState, keysForPath, localDay, mergeState, returningBrowser, spotlightKeys, stripDecision,
@@ -11,6 +11,9 @@ import {
 import UpdateStrip from "../src/components/UpdateStrip.vue";
 import NewMark from "../src/components/NewMark.vue";
 import UpdatesPage from "../src/pages/UpdatesPage.vue";
+
+// The locale path helper imports the router, but this suite doesn't need the board's banner assets.
+vi.mock("../src/pages/BoardPage.vue", () => ({ default: { template: "<div />" } }));
 
 const HOUR = 3_600_000, DAY = 86_400_000;
 const NOW = new Date(2026, 9, 5, 21, 0, 0).getTime();
@@ -190,6 +193,24 @@ describe("「新」標記元件", () => {
 });
 
 describe("更新頁", () => {
+  it.each([
+    ["en", 1, 1, "1 new feature and 1 fix went live in the last 30 days."],
+    ["en", 1, 2, "1 new feature and 2 fixes went live in the last 30 days."],
+    ["en", 2, 1, "2 new features and 1 fix went live in the last 30 days."],
+    ["en", 0, 0, "0 new features and 0 fixes went live in the last 30 days."],
+    ["en", 2, 3, "2 new features and 3 fixes went live in the last 30 days."],
+    ["zh-Hant", 1, 1, "過去 30 天上線了 1 項新功能，修正了 1 個問題。"],
+    ["zh-Hans", 1, 1, "过去 30 天上线了 1 项新功能，修复了 1 个问题。"],
+    ["ja", 1, 1, "この 30 日間で 1 件の新機能と 1 件の修正を公開しました。"],
+    ["ko", 1, 1, "지난 30일 동안 새 기능 1개와 수정 1개가 반영되었습니다."],
+  ] as const)("formats %s stats independently (features=%i, fixes=%i)", async (lang, features, fixes, expected) => {
+    await loadLocale(lang);
+    i18n.global.locale.value = lang as never;
+    respond([], { features, fixes, days: 30 });
+    const { root } = await mount(UpdatesPage, "/updates");
+    expect(root.querySelector(".updates__lead")!.textContent).toBe(expected);
+  });
+
   it("依日期分組、重點排前面、修正收合；打開這頁就算全部看過", async () => {
     returning();
     respond([

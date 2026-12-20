@@ -2320,7 +2320,7 @@
   "referral.retry": "Try again",
   "nav.updates": "Updates",
   "updates.title": "Updates",
-  "updates.stats": "{features} new features and {fixes} fixes went live in the last {days} days.",
+  "updates.stats": "{features} new feature and {fixesLabel} went live in the last {days} days. | {features} new features and {fixesLabel} went live in the last {days} days.",
   "updates.try": "Try it",
   "updates.highlight": "Highlight",
   "updates.authors": "For authors",
