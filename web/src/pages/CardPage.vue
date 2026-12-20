@@ -799,7 +799,8 @@ watch(
 
     <ManageDialog v-if="manageOpen && wsState" :state="wsState" @close="closeManage" @toast="say" />
     <CapacityChoiceDialog v-if="capacityAsk && wsState?.usage" :usage="wsState.usage" :busy="capacityBusy" :error="capacityError" @close="capacityAsk(null)" @choose="capacityAsk($event)" />
-    <AdultConsentDialog v-if="joiner.askingAdult.value" @close="joiner.askingAdult.value = null" @done="joiner.adultDone" />
+    <AdultConsentDialog v-if="joiner.askingAdult.value" :higher-rated-extension="joiner.askingAdult.value.extension.adult"
+      @close="joiner.askingAdult.value = null" @done="joiner.adultDone" />
     <UndoToast ref="toast" />
     <!-- live region 要先存在再改內容，讀屏器才會唸；所以常駐、用 hidden 切 -->
     <div class="toast" role="status" :hidden="!copied">{{ copied ? $t("card.idCopied") : "" }}</div>

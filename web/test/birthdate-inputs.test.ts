@@ -30,6 +30,7 @@ beforeEach(async () => {
 afterEach(() => { app?.unmount(); root?.remove(); });
 describe("direct birthdate entry", () => {
   it("has three labelled text fields with numeric keyboards and no calendar", () => {
+    expect(document.querySelector("#adult-consent-title + p")?.textContent).toBe(i18n.global.t("adultConsent.intro"));
     expect(document.querySelector('input[type="date"]')).toBeNull();
     for (const part of ["year", "month", "day"]) {
       expect(input(part)?.type).toBe("text");

@@ -1,6 +1,7 @@
 <script setup lang="ts">
 /**
- * 成人內容聲明窗（owner 2026-09-26）：首頁 R18、卡片頁的門、設定頁三個入口共用這一個。
+ * 成人內容聲明窗（owner 2026-09-26）：首頁 R18、卡片頁的門、設定頁與工坊加入共用。
+ *   - 只有工坊加入分級高於原卡的擴充時加上提示，提示不屬於聲明條款。
  *   - 一定要勾「我已年滿 18 歲並同意」才能送；聲明文字對應 shared/adult-consent.ts 的版本，改文字要加版本。
  *   - 年齡沒驗過才問出生日期（伺服器只看一眼、不存）；驗過但聲明是舊版，只要重新勾同意。
  *   - 送出就是「打開成人內容」：成功後寫回 session.profile 並 emit done；取消什麼都不送。
@@ -14,6 +15,7 @@ import { saveAdult, underageLocked, viewerAdult } from "@/lib/adult-consent";
 import { useSession } from "@/lib/session";
 import { ADULT_CONSENT_VERSION } from "../../../shared/adult-consent";
 
+defineProps<{ higherRatedExtension?: boolean }>();
 const emit = defineEmits<{ (e: "close"): void; (e: "done"): void; (e: "submit"): void }>();
 const session = useSession();
 const { t } = useI18n();
@@ -81,6 +83,7 @@ onBeforeUnmount(() => {
     <div class="dlg-backdrop" @click.self="cancel">
       <form ref="box" class="dlg panel" role="dialog" aria-modal="true" aria-labelledby="adult-consent-title" @submit.prevent="submit">
         <h2 id="adult-consent-title" class="dlg__title">{{ $t("adultConsent.title") }}</h2>
+        <p v-if="higherRatedExtension" class="dlg__msg">{{ $t("workshop.age.gateNote") }}</p>
         <p class="dlg__msg">{{ $t(verified ? "adultConsent.reconfirm" : "adultConsent.intro") }}</p>
         <ul class="dlg__terms">
           <li>{{ $t("adultConsent.offensive") }}</li>

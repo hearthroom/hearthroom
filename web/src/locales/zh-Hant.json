@@ -5374,6 +5374,7 @@
   "workshop.detail.removed.note": "這個擴充已下架，無法再加入。",
   "workshop.detail.removed.chip": "已下架",
   "workshop.age.title": "這個擴充含成人內容",
+  "workshop.age.gateNote": "這個擴充含成人內容，分級高於這張卡。",
   "workshop.age.body": "它的分級高於這張卡。確認你已年滿 18 歲後，才能加入。",
   "workshop.age.confirm": "我已年滿 18 歲，加入",
   "workshop.manage.title": "已加入的擴充",

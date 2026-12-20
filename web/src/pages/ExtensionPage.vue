@@ -378,7 +378,8 @@ const resident = computed(() => {
     </template>
 
     <ManageDialog v-if="manageOpen && wsState" :state="wsState" @close="manageOpen = false" @toast="say" />
-    <AdultConsentDialog v-if="joiner.askingAdult.value" @close="joiner.askingAdult.value = null" @done="joiner.adultDone" />
+    <AdultConsentDialog v-if="joiner.askingAdult.value" :higher-rated-extension="joiner.askingAdult.value.extension.adult"
+      @close="joiner.askingAdult.value = null" @done="joiner.adultDone" />
     <UndoToast ref="toast" />
   </div>
 </template>

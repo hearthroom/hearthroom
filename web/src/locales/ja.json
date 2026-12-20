@@ -5374,6 +5374,7 @@
   "workshop.detail.removed.note": "この拡張パックは公開を終了したため、追加できません。",
   "workshop.detail.removed.chip": "公開終了",
   "workshop.age.title": "この拡張パックには成人向けの内容が含まれます",
+  "workshop.age.gateNote": "この拡張パックは成人向けの内容を含み、このカードより高いレーティングです。",
   "workshop.age.body": "このカードより高いレーティングです。18歳以上であることを確認すると追加できます。",
   "workshop.age.confirm": "18歳以上です。追加する",
   "workshop.manage.title": "追加した拡張パック",

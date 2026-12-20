@@ -15,6 +15,7 @@ vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "car
 vi.mock("../src/lib/share-ref", async (original) => ({ ...(await original<object>()), currentReferralCode: async () => null }));
 vi.mock("moonstage/stage", () => ({}));
 vi.mock("moonstage/stage.css", () => ({}));
+vi.mock("../src/pages/BoardPage.vue", () => ({ default: { template: "<div />" } }));
 import CardPage from "../src/pages/CardPage.vue";
 
 const CARD = {
@@ -194,6 +195,21 @@ it("discards the previous viewer's workshop entries while the next viewer's requ
   expect(shownWhilePending).not.toContain(ownerOnlyName);
   expect(root.textContent).not.toContain(ownerOnlyName);
   expect(root.textContent).toContain("工坊載入失敗");
+});
+
+it("explains the higher rating before reconfirming a workshop join from the card tab", async () => {
+  workshop = () => page({ items: [{ ...EXT, rating: "R", adult: true }] });
+  const root = await mount("/cards/abc?tab=workshop", true);
+  useSession().profile = {
+    handle: "player", memberSince: 0, reviewer: false, identities: [], hiddenTags: [], countryRegion: "TW",
+    ageVerified: true, adultConsent: false, showNsfw: false,
+  };
+  root.querySelector<HTMLButtonElement>(".ext-tile__join")!.click();
+  await flush();
+  const messages = document.querySelectorAll('form[aria-labelledby="adult-consent-title"] p.dlg__msg');
+  expect([...messages].map(p => p.textContent)).toEqual(["這個擴充含成人內容，分級高於這張卡。", i18n.global.t("adultConsent.reconfirm")]);
+  expect(document.querySelector('[autocomplete="bday-year"]')).toBeNull();
+  expect(selection).toEqual([]);
 });
 
 it.each([200, 403])("passes reconfirmed adult consent to the DLC install and settles after Provider %s", async (status) => {
