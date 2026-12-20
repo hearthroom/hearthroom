@@ -663,6 +663,23 @@ describe("通行證頁：今日任務可領取（2026-12-20 進度滿了沒打�
     expect(calls).toContainEqual({ method: "POST", path: "/me/rewards/tasks/chat15/claim" });
   });
 
+  it("這一顆星剛好升級：只留升級提示，不疊 toast；先前沒看的升級提示不影響這次的 toast", async () => {
+    rewardsDaily = [{ ...dailyTask("chat5", "claimable", 5, 5), reward: { credits: 40 } }, { ...dailyTask("chat15", "claimable", 15, 15), reward: { credits: 80 } }, dailyTask("rotation", "locked", 1, 2)];
+    let level = 0, stars = 1;
+    const today = () => ({ ...full, chat5: { ...full.chat5, claimed: level >= 1 }, chat15: { ...full.chat15, claimed: stars >= 3 } });
+    reply = () => json({ pass: passOf("free", level, { stars, today: today() }), owned: [] });
+    await mount();
+    level = 1; stars = 2;
+    claimButtons()[0].click();
+    await flush();
+    expect(el.querySelector<HTMLElement>(".toast")?.hidden).toBe(true);
+    // Lv1 的提示沒按掉；下一項沒升級，照樣說拿到多少
+    stars = 3;
+    claimButtons()[0].click();
+    await flush();
+    expect(el.querySelector(".toast")?.textContent).toBe("Claimed +40 credits");
+  });
+
   it("直接給積分的任務領不到：仍可領取，按鈕寫再試一次", async () => {
     rewardsDaily = [{ ...dailyTask("chat5", "claimable", 5, 5), reward: { credits: 40 } }, dailyTask("chat15", "locked", 9, 15), dailyTask("rotation", "locked", 1, 2)];
     claimFails = true;

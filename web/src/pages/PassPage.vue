@@ -19,6 +19,7 @@ import { skinOf, type EffectiveAppearance } from "@/lib/community-appearance";
 import { useAppearance } from "@/lib/appearance";
 import { relativeTime, whole } from "@/lib/format";
 import { pageTitle } from "@/lib/i18n";
+import { installPrompt } from "@/lib/pwa";
 import type { RewardTask } from "@/lib/rewards";
 import { loginPath } from "@/lib/login-return";
 import { planDate, planPrice } from "@/lib/period-plan";
@@ -152,6 +153,7 @@ async function claim(k: string, r: RewardTask) {
   }
   let ok = false;
   let amount = 0;
+  const levelBefore = levelUp.value;
   try {
     const c = await rewards.claimTask(r);
     claimFailed.value.delete(k);
@@ -167,8 +169,9 @@ async function claim(k: string, r: RewardTask) {
   } finally {
     claiming.value = null;
   }
-  // 這一顆星剛好升級時，升級提示會貼底出現：不再疊一個 toast，積分照樣在錢包
-  if (ok && !levelUp.value) say(t("task.claimed.toast", { amount: whole(amount) }));
+  // 這一顆星剛好升級、升級提示也真的會貼底出現時，不再疊一個 toast（積分照樣在錢包）
+  const levelNotice = levelUp.value > levelBefore && !installPrompt.onScreen;
+  if (ok && !levelNotice) say(t("task.claimed.toast", { amount: whole(amount) }));
   await nextTick();
   focusTask(k);
 }
