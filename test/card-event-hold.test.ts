@@ -267,6 +267,47 @@ describe("live event release", () => {
     expect(await first("SELECT count(*) AS n FROM hosting_seal_jobs")).toEqual({n:1});
   });
 
+  it("keeps an entry for the next run when signup-close queueing hits a transient D1 error", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(cutoff - HOUR);
+    expect((await call("PUT", path, { roleId: A })).status).toBe(200);
+    clock.mockReturnValue(cutoff);
+    const flaky = { ...env, DB: new Proxy(env.DB, { get(t, p) {
+      const v: any = Reflect.get(t, p);
+      if (p === "batch") return async () => { throw new Error("D1_ERROR: Network connection lost."); };
+      return typeof v === "function" ? v.bind(t) : v;
+    } }) };
+    await queueEntryReviews(flaky, cutoff);
+    expect(await first("SELECT auto_status FROM card_event_entries WHERE source_role_id=?", A)).toEqual({ auto_status: "ready" });
+    await queueEntryReviews(env, cutoff + 60_000);
+    expect(await first("SELECT state FROM hosting_seal_jobs")).toEqual({ state: "queued" });
+  });
+
+  it("stops retrying a transient failure 30 minutes after signup close so it cannot block later entries", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(cutoff - HOUR);
+    expect((await call("PUT", path, { roleId: A })).status).toBe(200);
+    clock.mockReturnValue(cutoff + 30 * 60_000);
+    const flaky = { ...env, DB: new Proxy(env.DB, { get(t, p) {
+      const v: any = Reflect.get(t, p);
+      if (p === "batch") return async () => { throw new Error("D1_ERROR: Network connection lost."); };
+      return typeof v === "function" ? v.bind(t) : v;
+    } }) };
+    await queueEntryReviews(flaky, cutoff + 30 * 60_000);
+    expect(await first("SELECT auto_status FROM card_event_entries WHERE source_role_id=?", A)).toEqual({ auto_status: "failed" });
+  });
+
+  it("marks an entry failed when signup-close queueing hits a deterministic D1 error", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(cutoff - HOUR);
+    expect((await call("PUT", path, { roleId: A })).status).toBe(200);
+    clock.mockReturnValue(cutoff);
+    const broken = { ...env, DB: new Proxy(env.DB, { get(t, p) {
+      const v: any = Reflect.get(t, p);
+      if (p === "batch") return async () => { throw new Error("D1_ERROR: CHECK constraint failed: synthetic: SQLITE_CONSTRAINT"); };
+      return typeof v === "function" ? v.bind(t) : v;
+    } }) };
+    await queueEntryReviews(broken, cutoff);
+    expect(await first("SELECT auto_status FROM card_event_entries WHERE source_role_id=?", A)).toEqual({ auto_status: "failed" });
+  });
+
   async function liveCup() {
     await env.DB.batch([
       env.DB.prepare("UPDATE card_events SET rehearsal=0 WHERE id='cup'"),

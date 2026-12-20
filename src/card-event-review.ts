@@ -6,6 +6,7 @@ import { reviewEnabled, type ProviderId } from "./providers";
 import { needsFirstRegistration, openPack, weeklyLimitAt, weeklyUsageForMember } from "./quota";
 import { applyRatingFloor } from "./rating-correction";
 import { resetQueueCountsMemo } from "./review";
+import { scheduledFailureKind } from "./scheduled-failure";
 import { assertNormalMember } from "./test-accounts";
 import { HttpError, type Env } from "./types";
 import { CREATION_METHOD } from "./upstream";
@@ -34,6 +35,9 @@ export async function prepareEntryReview(env: Env, provider: ProviderId, member:
     preview: JSON.stringify({ names: draft.names, adult }),
   };
 }
+
+const RETRY_WINDOW_MS = 30 * 60 * 1000;
+const TRANSIENT = new Set(["subrequest_limit", "timeout", "unavailable", "d1_overloaded", "d1_timeout", "d1_reset", "d1_connection"]);
 
 type Due = { event_id: string; provider: ProviderId; source_role_id: string; member_id: string; entered_at: number;
   auto_consent: string; device_hash: string | null; review: string; signup_until: number };
@@ -98,7 +102,10 @@ export async function queueEntryReviews(env: Env, now: number) {
       if (!claim.meta.changes) await finish("skipped");
       else resetQueueCountsMemo();
     } catch (err) {
-      if (err instanceof HttpError && err.status >= 500) continue;
+      // 截止後沒有作者能重送：逾時、斷線、過載、上游 5xx 這類暫時錯誤留在 ready，下一分鐘再試。
+      // 約束失敗等確定性的 D1 錯誤（d1_other）重試也不會好，跟拒絕、壞資料一樣標失敗，免得每輪佔住名額。
+      // 重試只到截止後 RETRY_WINDOW_MS：一直逾時的列排在最前面，不設期限會擠掉後面每一張的送審。
+      if (TRANSIENT.has(scheduledFailureKind(err)) && now - entry.signup_until < RETRY_WINDOW_MS) continue;
       await finish("failed");
     }
   }
