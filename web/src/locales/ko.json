@@ -6965,6 +6965,8 @@
   "pass.task.done": "완료",
   "pass.task.claimAria": "{task}, 별 집계됨, 포인트를 받을 수 있어요",
   "pass.task.counted": "오늘 미션 {total}개 중 {n}개가 별로 집계됐어요",
+  "pass.task.creditsAria": "{task}, 포인트를 받을 수 있어요",
+  "pass.task.creditsRetryAria": "{task}, 포인트를 받지 못했어요. 다시 시도해 주세요",
   "pass.task.retryAria": "{task}, 별 집계됨, 포인트를 받지 못했어요. 다시 시도해 주세요",
   "pass.wall.capped": "최대 레벨에 먼저 도달한 {n}명만 표시돼요",
   "yearReport.title": "{site}에서 보낸 나의 {year}",

@@ -6965,6 +6965,8 @@
   "pass.task.done": "完了",
   "pass.task.claimAria": "{task}、スター獲得済み、ポイントを受け取れます",
   "pass.task.counted": "今日のミッション {total} 件のうち {n} 件がスターになりました",
+  "pass.task.creditsAria": "{task}、ポイントを受け取れます",
+  "pass.task.creditsRetryAria": "{task}、ポイントを受け取れませんでした。もう一度お試しください",
   "pass.task.retryAria": "{task}、スター獲得済み、ポイントを受け取れませんでした。もう一度お試しください",
   "pass.wall.capped": "最大レベルに到達した先着 {n} 人を表示しています",
   "yearReport.title": "{site}での私の{year}年",

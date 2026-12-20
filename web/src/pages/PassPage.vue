@@ -126,6 +126,12 @@ function task(k: (typeof TASKS)[number], state: TaskState | undefined) {
   return { done, claimable, pending, progress: state && !done && !claimable && !pending && state.target ? `${whole(state.progress)} / ${whole(state.target)}` : "" };
 }
 const tasks = computed(() => TASKS.map((k) => ({ k, ...task(k, pass.value?.today?.[k]) })));
+/** 領取鈕的朗讀：星已算的說「已算星，積分可領取」，星沒算的（舊伺服器、截止後）只說積分 */
+function claimLabel(k: string, done: boolean) {
+  const failed = claimFailed.value.has(k);
+  const key = done ? (failed ? "pass.task.retryAria" : "pass.task.claimAria") : (failed ? "pass.task.creditsRetryAria" : "pass.task.creditsAria");
+  return t(key, { task: t(`pass.task.${k}`) });
+}
 
 // ---- 在這頁領今日任務（和簽到頁同一個領取、同一個開箱舞台） ----
 const claiming = ref<string | null>(null);
@@ -284,7 +290,7 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
               <h2 class="sr-only">{{ $t("pass.today") }}</h2>
               <ul class="pass-me__today" data-today>
                 <li v-for="x in tasks" :key="x.k" :data-task="x.k" tabindex="-1" :class="{ 'is-done': x.done, 'is-claimable': x.claimable, 'is-pending': x.pending }">
-                  <button v-if="x.claimable" type="button" class="pass-me__claim" :disabled="claiming === x.k" :aria-busy="claiming === x.k" :aria-label="$t(claimFailed.has(x.k) ? 'pass.task.retryAria' : 'pass.task.claimAria', { task: $t(`pass.task.${x.k}`) })" @click="claim(x.k, x.claimable)">
+                  <button v-if="x.claimable" type="button" class="pass-me__claim" :disabled="claiming === x.k" :aria-busy="claiming === x.k" :aria-label="claimLabel(x.k, x.done)" @click="claim(x.k, x.claimable)">
                     <span class="pass-me__check" aria-hidden="true">{{ x.done ? "✓" : "" }}</span>
                     <span class="pass-me__label">{{ $t(`pass.task.${x.k}`) }}</span>
                     <span class="pass-me__cta" aria-hidden="true">{{ claimFailed.has(x.k) ? $t("task.cta.retry") : $t("task.cta.claim") }}</span>

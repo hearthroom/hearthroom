@@ -6965,6 +6965,8 @@
   "pass.task.done": "Done",
   "pass.task.claimAria": "{task}, star counted, credits ready to claim",
   "pass.task.counted": "{n} of {total} tasks counted toward today's stars",
+  "pass.task.creditsAria": "{task}, credits ready to claim",
+  "pass.task.creditsRetryAria": "{task}, credits not claimed, try again",
   "pass.task.retryAria": "{task}, star counted, credits not claimed, try again",
   "pass.wall.capped": "Showing the first {n} players to reach max level",
   "yearReport.title": "My {year} on {site}",

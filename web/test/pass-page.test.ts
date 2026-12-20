@@ -664,6 +664,7 @@ describe("通行證頁：達標即算星，積分在同一顆膠囊領（2026-12
     expect(claimButtons()).toHaveLength(2);
     expect(claimButtons().map((b) => b.querySelector(".pass-me__check")?.textContent)).toEqual(["", ""]);
     expect(items()[1].classList.contains("is-done")).toBe(false);
+    expect(claimButtons().map((b) => b.getAttribute("aria-label"))).toEqual(["Chat for 5 turns, credits ready to claim", "Chat for 15 turns, credits ready to claim"]);
   });
 });
 

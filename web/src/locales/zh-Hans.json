@@ -6965,6 +6965,8 @@
   "pass.task.done": "已完成",
   "pass.task.claimAria": "{task}，已算星，积分可领取",
   "pass.task.counted": "今天 {total} 项任务已有 {n} 项算进星星",
+  "pass.task.creditsAria": "{task}，积分可领取",
+  "pass.task.creditsRetryAria": "{task}，积分这次没领到，可以再试一次",
   "pass.task.retryAria": "{task}，已算星，积分这次没领到，可以再试一次",
   "pass.wall.capped": "只列出最早满级的 {n} 位",
   "yearReport.title": "我在{site}的 {year}",
