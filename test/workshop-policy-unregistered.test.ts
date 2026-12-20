@@ -85,6 +85,8 @@ it('keeps another member out of a private card without revealing it', async () =
 
 async function registerLater() {
   rolesOnMainSite({ roleId: LATER_ROLE, authorNumId: 74101, name: 'Synthetic later card' });
+  // These listings can include the author's DLC, but have no player-shared extensions.
+  workshopUpstream.playerDisplay = async () => ({ displayedIds: [], items: [] });
   const r = await approveFixtureResponse(await SELF.fetch('https://c.test/v1/cards', { method: 'POST', headers: { ...bearer('owner'), 'Content-Type': 'application/json' }, body: JSON.stringify({ roleId: LATER_ROLE, operationId: crypto.randomUUID(), ...ratingBody(false) }) }));
   expect(r.status).toBe(201);
   return Number((await r.json() as { id: string }).id);

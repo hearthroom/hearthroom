@@ -6,6 +6,7 @@ beforeEach(async()=>{await resetDb();myRolesOnUpstream({valid:[]});vi.spyOn(upst
 afterEach(()=>{vi.restoreAllMocks();restoreUpstream()});
 const me=async(p='arkolink')=>(await (await SELF.fetch('https://c.test/v1/me',{headers:{...bearer('valid'),'X-Provider':p}})).json()) as any;
 it('stores a community profile once and keeps it independent of the sign-in provider',async()=>{
+ vi.spyOn(upstream,'setNickname').mockResolvedValue('ok');
  const first=await me();expect(first.displayName).toBe('Provider name');
  const r=await SELF.fetch('https://c.test/v1/me/profile',{method:'PUT',headers:{...bearer('valid'),'Content-Type':'application/json'},body:JSON.stringify({displayName:'My community name',bio:'Community bio'})});expect(r.status).toBe(200);
  const second=await me('arkolink');expect(second.handle).toBe(first.handle);expect(second.displayName).toBe('My community name');expect(second.avatarUrl).toBe('https://example.com/avatar.png');
@@ -18,6 +19,7 @@ it('validates profile updates and never changes another member',async()=>{
  expect((await me()).displayName).toBe(before.displayName);
 });
 it('shows the community profile on public cards and the author page',async()=>{
+ vi.spyOn(upstream,'setNickname').mockResolvedValue('ok');
  const {upsertCard}=await import('../src/cards');const {role}=await import('./helpers');
  const profile=await me();
  await SELF.fetch('https://c.test/v1/me/profile',{method:'PUT',headers:{...bearer('valid'),'Content-Type':'application/json'},body:JSON.stringify({displayName:'Community author',bio:'Community bio'})});

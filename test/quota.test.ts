@@ -2,7 +2,7 @@ import {legacyPolicyFixture} from './work-policy-fixture';
 import {approveFixtureResponse} from './hosted-fixture';
 import { SELF, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ratingBody, bearer, resetDb, restoreUpstream, rolesOnMainSite, whoAmI, identities, myRolesOnUpstream, makeMember,role } from "./helpers";
+import { ratingBody, bearer, resetDb, restoreUpstream, reviewUpstream, rolesOnMainSite, whoAmI, identities, myRolesOnUpstream, makeMember,role } from "./helpers";
 import {upsertCard} from '../src/cards';
 import { WEEKLY_LIMIT, WEEK_MS, weekWindow } from "../src/quota";
 
@@ -19,6 +19,7 @@ const unregister = (roleId: string, token = "alice-token") =>
 
 beforeEach(async () => {
   await resetDb();legacyPolicyFixture();
+  reviewUpstream();
   identities({ "alice-token": 10001, "bob-token": 20002 });
   rolesOnMainSite(
     { roleId: "a1", authorNumId: 10001 },

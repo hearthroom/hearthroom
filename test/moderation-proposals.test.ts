@@ -6,7 +6,7 @@ import { reconcileReviewerCardDeletions } from "../src/reviewer-card-deletion";
 import { SELF, env, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { upsertCard } from "../src/cards";
-import { bearer, identities, makeAgent, makeReviewer, resetDb, restoreUpstream, reviewUpstream, role } from "./helpers";
+import { appAdmins, bearer, identities, makeAgent, makeReviewer, resetDb, restoreUpstream, reviewUpstream, role } from "./helpers";
 
 const db = env.DB;
 const flags = env as typeof env & { MODERATION_V2_ENABLED?: string; HOSTING_SERVICE_KEY: string };
@@ -389,6 +389,7 @@ it.each([0, 1])("keeps both the live report age floor and its snapshot (initial 
   expect(await first("SELECT status FROM moderation_proposals")).toEqual({ status: "pending" });
 });
 it("shows only actionable proposals in summary and keeps both write paths closed during rollback", async () => {
+  appAdmins();
   const id = await create();
   for (const [token, count] of [
     ["first", 0],

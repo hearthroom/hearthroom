@@ -2,18 +2,27 @@ import { snapshotCache } from '../src/snapshot-cache';
 import { resetQueueCountsMemo } from '../src/review';
 import { resetMaintenanceMemo } from '../src/maintenance';
 import {frozenFixtureRoles,restoreHostedFixture,hostedFixture} from './hosted-fixture';
-import { env } from "cloudflare:test";
+import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { type UpstreamRole, upstream } from "../src/upstream";
 import type { ProviderId } from "../src/providers";
 import { HttpError } from "../src/types";
 import { mineCache } from "../src/mine";
-import { boardCache } from "../src/index";
+import worker, { boardCache } from "../src/index";
 import { resetMetricsBufferForTest } from "../src/metrics-buffer";
 import { resetFeatureGateCache } from "../src/feature-gates";
 import { evaluateRating, RATING_QUESTIONNAIRE_VERSION } from "../shared/content-rating";
 import { ADULT_CONSENT_VERSION } from "../shared/adult-consent";
 
 let cacheGeneration = 0;
+
+// Card updates read sealed revisions in waitUntil. Finish those reads before
+// afterEach restores the provider or the next test clears the database.
+export async function fetchAndWait(url: string, init: RequestInit): Promise<Response> {
+  const ctx = createExecutionContext();
+  const response = await worker.fetch(new Request(url, init), env, ctx);
+  await waitOnExecutionContext(ctx);
+  return response;
+}
 
 /**
  * vitest-pool-workers v0.22 拿掉了 isolatedStorage，測試之間要自己清乾淨。

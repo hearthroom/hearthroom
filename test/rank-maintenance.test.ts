@@ -8,6 +8,7 @@ import {badgeStatsTransport} from '../src/badge-stats';
 import {RANK_RETRY_CRON} from '../src/rank-maintenance';
 import {cardRewardTransport} from '../src/card-reward-service';
 import {settleRankSnapshot} from '../src/rank-awards';
+import {workshopUpstream} from '../src/workshop-gateway';
 let member:string;const at=Date.parse('2026-10-17T00:00:00+08:00'),real={...rankTransport},token=cardRewardTransport.token,statsRead=badgeStatsTransport.read;
 beforeEach(async()=>{await resetDb();member=await makeMember(11);cardRewardTransport.token=async()=> 'service-only';});
 afterEach(()=>{vi.restoreAllMocks();Object.assign(rankTransport,real);cardRewardTransport.token=token;badgeStatsTransport.read=statsRead;restoreUpstream()});
@@ -198,6 +199,7 @@ it('holds settlement when an approved possible entrant has no original publicati
  expect(await env.DB.prepare('SELECT COUNT(*) n FROM rank_settlements').first('n')).toBe(0);
 });
 it('separates scoring, payment and private-stat refresh into bounded scheduled invocations',async()=>{
+ vi.spyOn(workshopUpstream,'pullOutbox').mockResolvedValue({events:[]});
  await card();rankTransport.heats=async(_env,windows)=>windows.map(w=>({...w,heat:100,complete:true}));
  let payments=0,refreshes=0;rankTransport.pay=async(_env,_token,input)=>{payments++;return input};badgeStatsTransport.read=async()=>{refreshes++;return [{accountNo:11,effectiveInvites:3,netTopupUsdMicros:5000000,consumedCredits:30000,complete:true}]};
  for(let phase=0;phase<3;phase++){

@@ -1,7 +1,7 @@
 import { SELF, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { evaluateRating, RATING_QUESTIONNAIRE_VERSION, RATING_TOPICS, RATING_OTHER, LOCALES } from "../shared/content-rating";
-import { bearer, identities, makeReviewer, resetDb, restoreUpstream, reviewOff, reviewOn, reviewUpstream, rolesOnMainSite } from "./helpers";
+import { bearer, fetchAndWait, identities, makeReviewer, resetDb, restoreUpstream, reviewOff, reviewOn, reviewUpstream, rolesOnMainSite } from "./helpers";
 
 // 分級作者自評（owner 2026-10-10）：一般／成人二選一換成台灣遊戲分級五級的問卷。
 // 計分只在伺服器；成人旗標＝限制級；舊的一般卡沒有級別，照樣在一般區，下次送審一定要補問卷。
@@ -80,7 +80,7 @@ describe("送審與上架", () => {
   });
 
   const post = (body: Record<string, unknown>) =>
-    SELF.fetch("https://c.test/v1/cards", { method: "POST", headers: { "Content-Type": "application/json", ...bearer() }, body: JSON.stringify({ operationId: crypto.randomUUID(), ...body }) });
+    fetchAndWait("https://c.test/v1/cards", { method: "POST", headers: { "Content-Type": "application/json", ...bearer() }, body: JSON.stringify({ operationId: crypto.randomUUID(), ...body }) });
   const approve = async (roleId: string) => {
     // 限制級的單要驗過年齡的審核人才能領
     const reviewer = await makeReviewer(20001);

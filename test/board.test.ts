@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ensureCardNumber } from "../src/cards";
 import { hanziGlob } from "../src/search-text";
 import { hashSession } from "../src/session-read";
+import { ownedHistory } from "../src/owned-history";
 const fixtureLabels = new Map<string,string>();
 import worker from "../src/index";
 import { buildSearchBody, buildSearchName, buildSearchText } from "../src/upstream";
@@ -630,7 +631,11 @@ describe("discovery tag locks", () => {
     await env.DB.prepare("INSERT INTO member_favorites(member_id,card_id,created_at) VALUES(?,?,1)").bind("member-10001", gore).run();
     expect(ids(await get("/me/favorites"))).toEqual(["gore"]);
     await env.DB.prepare("INSERT INTO member_conversations(member_id,provider,role_id,conversation_id,created_at,updated_at) VALUES('member-10001','arkolink','role-gore','existing-chat',1,1)").run();
+    using history = vi.spyOn(ownedHistory, "read").mockResolvedValue({
+      conversationId: "existing-chat", roleId: "role-gore", canGenerate: true,
+    });
     expect((await get("/me/conversations")).conversations).toEqual([expect.objectContaining({ conversationId: "existing-chat", cardNumber: Number(gore) })]);
+    expect(history).toHaveBeenCalledWith(expect.anything(), "first", "existing-chat");
     myRolesOnUpstream({ first: [{ roleId: "role-gore", name: "Fixture gore" }] });
     expect((await get("/me/cards")).items).toEqual(expect.arrayContaining([expect.objectContaining({ roleId: "role-gore" })]));
     expect((await set("loli", true)).status).toBe(400);

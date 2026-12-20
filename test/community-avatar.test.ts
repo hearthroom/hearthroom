@@ -3,6 +3,7 @@ import { env, waitOnExecutionContext, createExecutionContext } from 'cloudflare:
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import worker from '../src/index';
 import type { Env } from '../src/types';
+import { upstream } from '../src/upstream';
 import { resetDb, recordD1, restoreUpstream, whoAmI, bearer } from './helpers';
 const objects=new Map<string,ArrayBuffer>();
 const bucket={put:vi.fn(async(k:string,v:ArrayBuffer)=>{objects.set(k,v)}),delete:vi.fn(async(k:string)=>{objects.delete(k)}),get:vi.fn(async(k:string)=>objects.has(k)?{body:objects.get(k)}:null)};
@@ -12,7 +13,14 @@ const call=(path:string,init:RequestInit={})=>worker.fetch(new Request('https://
 const profile=async()=>await (await call('/v1/me',{headers:bearer()})).json() as any;
 function form(name='Community name',bio='My introduction',image=true){const f=new FormData();f.set('displayName',name);f.set('bio',bio);if(image)f.set('avatar',new File([new Uint8Array([137,80,78,71,13,10,26,10])],'avatar.png',{type:'image/png'}));return f;}
 const save=(f:FormData)=>call('/v1/me/profile',{method:'PUT',headers:bearer(),body:f});
-beforeEach(async()=>{await resetDb();whoAmI(11);objects.clear();vi.clearAllMocks();images.info.mockResolvedValue({format:'image/png',width:10,height:10,fileSize:8});});
+beforeEach(async()=>{
+ await resetDb();
+ whoAmI(11);
+ upstream.setNickname=async()=>'ok' as const;
+ objects.clear();
+ vi.clearAllMocks();
+ images.info.mockResolvedValue({format:'image/png',width:10,height:10,fileSize:8});
+});
 afterEach(restoreUpstream);
 it('saves a bio and a processed owned avatar, replacing the prior object',async()=>{
  await profile(); const first=await save(form());expect(first.status).toBe(200);
