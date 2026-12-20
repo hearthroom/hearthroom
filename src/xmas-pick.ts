@@ -10,7 +10,7 @@ import {snapshot} from './snapshot-cache';
 import {bumpOp} from './ops-metrics';
 
 /**
- * Christmas pick: one cohort of cards first published inside the event window, ranked once at the settle date by
+ * Christmas pick: one cohort of registered entries first published inside the event window, ranked once at the settle date by
  * heat over the days after publication (the week board's window, so its score cache is shared both ways). Credits
  * come out of the event's default pool (the event budget, not the leaderboard pool) with the award id as the payment key;
  * badge and looks follow the awards table.
@@ -22,6 +22,8 @@ export const PICK_SHOWCASE_HIDDEN=true;
 /** Ranking and award settlement are paused (owner 2026-12-20) until the pick rules are decided again; nothing is scored or paid. */
 export const PICK_SETTLE_PAUSED=true;
 export const PICK_AT={start:Date.parse(PICK.publish.start),end:Date.parse(PICK.publish.end),settle:Date.parse(PICK.settle),showcaseEnd:Date.parse(PICK.showcaseEnd)};
+const XMAS_ENTRY=`EXISTS(SELECT 1 FROM card_event_entries e WHERE e.event_id='${PICK.eventId}'
+ AND e.provider=c.provider AND e.source_role_id=c.source_role_id AND e.state='entered' AND e.group_no=1)`;
 const HEAT_MS=PICK.heatDays*86400000;
 const BADGE='event_xmas_2026_pick',SOURCE='xmas_pick',LOOKS=['frame_xmas_crystal_a','tag_xmas_pick'];
 /** Heat requests of 200 cards per run; scores persist, so a later run resumes where this one stopped. */
@@ -51,7 +53,10 @@ export async function xmasPickMaintenance(env:Env,now:number,load:()=>Promise<Pi
   if(linked.meta.changes)await db.batch(grants(db));
   return;
  }
- const entries=(await load()).filter(r=>r.published_at>=PICK_AT.start&&r.published_at<PICK_AT.end);
+ const roster=await db.prepare(`SELECT c.id FROM cards c WHERE c.id IN (SELECT card_id FROM rank_publications WHERE published_at>=? AND published_at<?)
+  AND ${XMAS_ENTRY}`).bind(PICK_AT.start,PICK_AT.end).all<{id:number}>();
+ const entered=new Set(roster.results.map(r=>r.id));
+ const entries=(await load()).filter(r=>entered.has(r.id)&&r.published_at>=PICK_AT.start&&r.published_at<PICK_AT.end);
  const windows=new Map(entries.map(r=>{
   const formula=heatFormulaOf(r.published_at,'week');
   return [r.id,{r,to:r.published_at+HEAT_MS,expected:{roleId:r.hosted,from:new Date(r.published_at).toISOString(),to:new Date(r.published_at+HEAT_MS).toISOString(),...(formula?{formula}:{})}}];
@@ -94,12 +99,12 @@ async function standings(db:D1Database):Promise<Standings>{
  type Row={rank:number;id:string;adult:number};
  if(await db.prepare('SELECT 1 FROM event_pick_settlements WHERE event=?').bind(EVENT).first()){
   const {results}=await db.prepare(`SELECT a.rank,CAST(c.id AS TEXT) AS id,c.rating IS 'R' AS adult FROM event_pick_awards a JOIN cards c ON c.id=a.card_id
-   WHERE a.event=? AND ${PUBLIC_CARD} ORDER BY a.rank`).bind(EVENT).all<Row>();
+   WHERE a.event=? AND ${XMAS_ENTRY} AND ${PUBLIC_CARD} ORDER BY a.rank`).bind(EVENT).all<Row>();
   return {phase:'final',items:results.map(r=>({rank:r.rank,id:r.id,adult:!!r.adult}))};
  }
  // CROSS JOIN keeps the publication range index as the outer loop (one cohort, about a thousand rows), not a scan of every card.
  const {results}=await db.prepare(`SELECT CAST(c.id AS TEXT) AS id,c.rating IS 'R' AS adult FROM rank_publications p CROSS JOIN cards c ON c.id=p.card_id
-  WHERE p.published_at>=? AND p.published_at<? AND c.heat>0 AND ${PUBLIC_CARD}
+  WHERE p.published_at>=? AND p.published_at<? AND c.heat>0 AND ${XMAS_ENTRY} AND ${PUBLIC_CARD}
   ORDER BY c.heat DESC,c.talk_num DESC,p.published_at DESC,c.id DESC LIMIT 10`).bind(PICK_AT.start,PICK_AT.end).all<Omit<Row,'rank'>>();
  return {phase:'live',items:results.map((r,i)=>({rank:i+1,id:r.id,adult:!!r.adult}))};
 }
@@ -109,7 +114,7 @@ async function standings(db:D1Database):Promise<Standings>{
  * out at once) and cached 10 minutes at the edge and in KV. Adult cards keep their rank but are never shown.
  */
 export async function pickShowcase(env:Env,revision:number,lang:string,ctx:Pick<ExecutionContext,'waitUntil'>,unlockedTags:readonly string[]){
- const {value:ranked}=await snapshot(env,['xmas2026-pick-v1',revision],600,()=>standings(env.DB),ctx);
+ const {value:ranked}=await snapshot(env,['xmas2026-pick-v2',revision],600,()=>standings(env.DB),ctx);
  const shown=ranked.items.filter(i=>!i.adult);
  const {value:cards}=await snapshot(env,['xmas2026-pick-cards-v2',revision,lang,shown.map(i=>i.id)],600,async()=>{
   const rows=await decorateCardRows(env.DB,await listCardRowsByIds(env.DB,shown.map(i=>i.id)));

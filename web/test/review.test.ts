@@ -43,6 +43,7 @@ vi.mock("../src/lib/session", () => ({
 }));
 vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "review", setSurface: () => {} }));
 
+import { setEventsForTest } from "../src/lib/features";
 import ReviewQueuePage from "../src/pages/ReviewQueuePage.vue";
 
 let app: App;
@@ -274,12 +275,24 @@ describe("審卡 V2 佇列：新卡／更新、不受理、作者標記", () => 
   const t = (k: string, p?: Record<string, unknown>, n?: number) => (n === undefined ? i18n.global.t(k, p ?? {}) : i18n.global.t(k, p ?? {}, n));
   const card = (id: string, name = `卡${id}`) => ({ id, roleId: id, name, summary: "", avatarUrl: null, zone: "zh", tags: [] });
   const item = (id: string, extra: Record<string, unknown> = {}) => ({ id, kind: "first", submittedAt: Date.now(), stamps: { approve: 0, required: 1 }, claim: "free", stampedByMe: false, card: card(id), ...extra });
+  it("shows the event name on the event entries tab", async () => {
+    setEventsForTest(true);
+    try {
+      await remountQueue({ items: [item("e1", { event: { id: "xmas-2026", title: "Christmas event" } })],
+        claimTtlMs: 1, counts: { new: 0, manual: 0, updates: 0, entries: 1, dropped: 0 } }, "/review/entries");
+      await vi.waitFor(() => expect(host.querySelector("[data-event-chip]")?.textContent).toContain("Christmas event"));
+      const tab = host.querySelector('[data-review-tab="entries"]');
+      expect(tab?.getAttribute("aria-current")).toBe("page");
+      expect(tab?.textContent).toContain(t("reviewV2.tabs.entries", { n: 1 }));
+    } finally { setEventsForTest(null); }
+  });
   async function remountQueue(result: unknown, path = "/review") {
     app.unmount();
     host.innerHTML = "";
     api.fetchReviewQueue.mockResolvedValueOnce(result as any);
     router = createRouter({ history: createMemoryHistory(), routes: [
       { path: "/review", component: ReviewQueuePage },
+      { path: "/review/entries", component: ReviewQueuePage, meta: { reviewTab: "entries" } },
       { path: "/review/updates", component: ReviewQueuePage, meta: { reviewTab: "updates" } },
       { path: "/review/manual", component: ReviewQueuePage, meta: { reviewTab: "manual" } },
       { path: "/:pathMatch(.*)*", component: { template: "<p />" } },

@@ -142,7 +142,7 @@ import { ADULT_CONSENT_VERSION } from "../shared/adult-consent";
 import { withoutAdultTags } from "./adult-tags";
 import { bearerOf, blogWriterHint } from "./community-admin";
 import {scheduledFailureKind} from './scheduled-failure';
-import {reconcileUnfencedPublications,runWorkReconciliation,WORK_RECONCILE_CRON} from './work-reconcile';
+import {reconcileUnfencedPublications,releaseEventCards,runWorkReconciliation,WORK_RECONCILE_CRON} from './work-reconcile';
 import {workPolicyGateway} from "./work-policy";
 import {AGGREGATE_RESPONSE_TTL_SECONDS,filterPublicRows,currentCardAccess,unlistedCardRow,proveCachedPublicAggregates,proveScheduledPublicCatalog,type VisibilityReadSurface} from './work-read';
 import { d1ReadFailure, d1RejectedInQueue, aggregateProofFailure, AggregateProofExpired, AggregateProofRevisionChanged, publicReadFailureDetail, VisibilityProviderUnavailable } from './work-read-failures';
@@ -160,7 +160,7 @@ import { authorCards, reviewAuthor, submissionType } from "./review-author";
 import { alternateCoverSelected, approvedAlternateCover, isAdult, setCardFeatured, toDiscoveryCard } from "./cards";
 import { loadSnapshot, type PublicReopenSnapshot } from "./review-snapshot";
 import { streamJson } from "./stream-json";
-import { ENTERED_CARD, purgeRetainedSnapshots, retainedUntil } from "./review";
+import { reviewCardEvent, purgeRetainedSnapshots, retainedUntil } from "./review";
 import { originalityReport } from "./originality";
 import { dropBatch, dropSubmission, groupItems, groupSubmissionIds, isDropped, listDropped, restoreBatch, restoreSubmission, type DroppedFilter, type GroupScope } from "./review-drop";
 import { applyBatchMarks, authorProfiles, deviceSignals, markAuthor, revokeAuthorMark } from "./review-profile";
@@ -191,6 +191,7 @@ import { fastTrackDuplicateOf, FAST_TRACK_ACTOR, FAST_TRACK_SOURCE } from "./rev
 import { blogRoutes } from "./blog-routes";
 import { cardSitemapXml, refreshCardSitemap, sitemapIndexXml, sitemapXml } from "./sitemap";
 import { campaignRoutes } from "./campaign-routes";
+import { queueEntryReviews } from "./card-event-review";
 import { cardEventRoutes } from "./card-event-routes";
 import { assertEntryEditable, retireCancelledEntries } from "./card-events";
 import { issueShortLink } from "./short-link-issuance";
@@ -1750,6 +1751,7 @@ app.put('/v1/me/cards/:roleId/cover-alternate', bodyLimit({
 }), async c => {
   const {sourceProvider,sourceRoleId,cover,eligible} = await ownedCardIdentity(c,c.req.param('roleId'));
   await workPolicyGateway.owner(c.env,sourceProvider,sourceRoleId,c.req.header('Authorization')!.slice(7),true);
+  await assertEntryEditable(c.env.DB,sourceProvider,sourceRoleId,Date.now());
   if (!eligible) throw new HttpError(409,'cover_alternate_tags_required');
   const num = await ensureCardNumber(c.env.DB,sourceProvider,sourceRoleId);
   const stored = await readCoverFlags(c.env.DB,num);
@@ -1760,6 +1762,7 @@ app.put('/v1/me/cards/:roleId/cover-alternate', bodyLimit({
 app.delete('/v1/me/cards/:roleId/cover-alternate', async c => {
   const {sourceProvider,sourceRoleId} = await ownedCardIdentity(c,c.req.param('roleId'));
   await workPolicyGateway.owner(c.env,sourceProvider,sourceRoleId,c.req.header('Authorization')!.slice(7),true);
+  await assertEntryEditable(c.env.DB,sourceProvider,sourceRoleId,Date.now());
   await c.env.DB.prepare('UPDATE card_numbers SET cover_alternate_key=NULL,cover_alternate_digest=NULL WHERE provider=? AND source_role_id=? AND cover_alternate_key IS NOT NULL')
     .bind(sourceProvider,sourceRoleId).run();
   return c.body(null,204,{'Cache-Control':'private, no-store'});
@@ -1777,7 +1780,10 @@ app.post('/v1/me/card-identities', async c => {
   const {sourceProvider,sourceRoleId,cover,eligible} = await ownedCardIdentity(c,body.roleId);
   const token = c.req.header('Authorization')!.slice(7);
   const explicit = sensitive !== undefined || alternate !== undefined;
-  if (explicit) await workPolicyGateway.owner(c.env,sourceProvider,sourceRoleId,token,true);
+  if (explicit) {
+    await workPolicyGateway.owner(c.env,sourceProvider,sourceRoleId,token,true);
+    await assertEntryEditable(c.env.DB,sourceProvider,sourceRoleId,Date.now());
+  }
   if (eligible && sensitive && !cover) throw new HttpError(409,'cover_mark_missing');
   const num = await ensureCardNumber(c.env.DB,sourceProvider,sourceRoleId);
   let stored = await readCoverFlags(c.env.DB,num);
@@ -2622,6 +2628,7 @@ app.post("/v1/cards", async (c) => {
     try {
       receipt=await submitHosted(c.env,{provider,memberId,account:me.accountNumId,role,token:bearer,rating,fandom,operationId,now,packId,deviceHash,updateKind:body.updateKind,updateNote:body.updateNote,...(hasConsent?{expectedVisibility:{policyRevision:body.expectedPolicyRevision as string,approvalRevision:body.expectedApprovalRevision as string}}:{})});
     } catch (err) {
+      if (String(err).includes("CHECK constraint failed: update_credits")) throw new HttpError(409, "event_content_locked");
       if (err instanceof HttpError && err.message === "weekly_quota_exceeded") {
         const latest = await weeklyUsageForMember(c.env.DB, memberId, now, deviceHash);
         const limit = checkedLimit || (await weeklyLimitAt(c.env.DB, now));
@@ -2843,9 +2850,11 @@ app.get("/v1/review/queue", async (c) => {
   const now = Date.now();
   const locale = lang(c);
   const rawTab = c.req.query("tab");
-  const tab = rawTab === "new" || rawTab === "manual" || rawTab === "updates" ? rawTab : undefined;
-  const items = await listQueue(c.env.DB, member.id, now, locale, tab, tab === "new" && c.req.query("lane") === "new", await reviewDisplayNames(c.env));
-  const counts = await queueCounts(c.env.DB, now, c.req.query("refreshCounts") === "1");
+  const events = await featureOn(c, "events");
+  if (rawTab === "entries" && !events) throw new HttpError(404, "not_found");
+  const tab = rawTab === "new" || rawTab === "manual" || rawTab === "updates" || rawTab === "entries" ? rawTab : undefined;
+  const items = await listQueue(c.env.DB, member.id, now, locale, tab, tab === "new" && c.req.query("lane") === "new", await reviewDisplayNames(c.env), events);
+  const counts = await queueCounts(c.env.DB, now, c.req.query("refreshCounts") === "1", events);
   // 疑似批量的提示列只給管理員：同一個安裝的待審卡一組
   const manager = ["manager", "owner"].includes(String(await reviewerRole(c.env.DB, member.id)));
   note(c, { event: "review_queue", resultCount: items.length });
@@ -3451,12 +3460,12 @@ app.get("/v1/review/:id/detail", async (c) => {
     .all<{ verdict: string; note: string; created_at: number; member_id: string }>();
   const names = await reviewDisplayNames(c.env);
   // 核准已記下但還沒上架；賽事只對預覽成員說
-  const held = finished && s.status === "pending"
-    ? { decided: true, ...((await c.env.DB.prepare(ENTERED_CARD).bind(s.card_id).first()) && (await featureOn(c, "events")) ? { inEvent: true } : {}) } : {};
+  const event = await featureOn(c, "events") ? await reviewCardEvent(c.env.DB, s.card_id, lang(c)) : null;
+  const held = finished && s.status === "pending" ? { decided: true, ...(event ? { inEvent: true } : {}) } : {};
   note(c, { event: "review_detail", subject: s.source_role_id, detail: s.kind });
   const body = {
     submission: {
-      id: s.id, kind: s.kind, status: s.status, ...held, contentHash: s.content_hash, submittedAt: s.submitted_at, decidedAt: s.decided_at,
+      id: s.id, kind: s.kind, status: s.status, ...held, ...(event ? { event } : {}), contentHash: s.content_hash, submittedAt: s.submitted_at, decidedAt: s.decided_at,
       // 作者問卷：級別、情節名稱、每題答案。審核人對照內容看是不是他說的那樣；問卷上線前送的單是 null
       lengthExempt:await reviewLengthExemptForCard(c.env.DB,s.card_id),
       rating: s.rating, ratingDescriptors: s.rating_descriptors ? JSON.parse(s.rating_descriptors) : [], ratingAnswers: s.rating_answers ? JSON.parse(s.rating_answers) : null,
@@ -4330,7 +4339,9 @@ export default {
       // 只在這裡拉，每小時那輪不再拉，同一分鐘不會有兩輪重疊。
       run(drainProviderWorkshopOutbox(cronEnv,DEFAULT_PROVIDER,WORKSHOP_OUTBOX_MINUTE_BATCH).then((r)=>(r.applied>0?dispatchPush(cronEnv):0)).catch(()=>{console.warn('Workshop outbox sync unavailable');}));
       // 背景封存佇列每分鐘掃到期任務（補跑 waitUntil 未完成或暫時性失敗的封存）
-      run(drainSealJobs(cronEnv,event.scheduledTime).catch(()=>{console.warn('Hosting seal queue drain unavailable');}));
+      run(queueEntryReviews(cronEnv,event.scheduledTime).catch(()=>{console.warn('Card event review queue unavailable');})
+        .then(()=>drainSealJobs(cronEnv,event.scheduledTime)).catch(()=>{console.warn('Hosting seal queue drain unavailable');}));
+      run(releaseEventCards(cronEnv,event.scheduledTime).catch(()=>console.warn('Card event release unavailable')));
       run(retireCancelledEntries(cronEnv,event.scheduledTime).catch(async()=>{console.warn('Cancelled card event sweep unavailable');await bumpOp(cronEnv.DB,'card_event','retire','error');}));
       finish();
       return;

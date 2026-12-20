@@ -88,9 +88,12 @@ async function capturePublications(env:Env,now:number){
  const first="(SELECT MIN(COALESCE((SELECT x.original_decided_at FROM review_corrections x WHERE x.submission_id=s.id AND x.state='complete'),s.decided_at)) FROM review_submissions s WHERE s.card_id=c.id AND s.kind='first' AND (s.status='approved' OR EXISTS(SELECT 1 FROM review_corrections x WHERE x.submission_id=s.id AND x.state='complete')))";
  const early=`(SELECT MIN(r.registered_at) FROM card_registrations r WHERE r.provider=c.provider AND r.source_role_id=c.source_role_id AND r.registered_at<${REVIEW_ERA_START})`;
  await env.DB.prepare(`INSERT OR IGNORE INTO rank_publications(card_id,published_at,captured_at)
- SELECT id,published_at,? FROM (SELECT c.id,COALESCE(MIN(${first},${early}),${first},${early},
-  ${reviewEnabled(env)?'NULL':'c.registered_at'}) AS published_at
+ SELECT id,published_at,? FROM (SELECT c.id,CASE WHEN EXISTS (
+  SELECT 1 FROM card_event_entries e WHERE e.provider=c.provider AND e.source_role_id=c.source_role_id AND e.state='entered'
+ ) THEN c.registered_at ELSE COALESCE(MIN(${first},${early}),${first},${early},
+  ${reviewEnabled(env)?'NULL':'c.registered_at'}) END AS published_at
  FROM cards c WHERE c.provider='${DEFAULT_PROVIDER}' AND c.status='approved'
+  AND c.id NOT IN (SELECT card_id FROM card_event_release_queue)
   AND NOT EXISTS(SELECT 1 FROM rank_publications p WHERE p.card_id=c.id)) WHERE published_at IS NOT NULL`).bind(now).run();
 }
 /** The community member who receives a Harbor account's honors: a normal, unfenced member linked by connection or identity. */
@@ -127,7 +130,7 @@ const settlementKey = ({zone, window, period}: SettlementKey) => `${zone}:${wind
 const RANK_ZONES = ['clean','all'] as const;
 const RANK_IDENTITY_JOINS = `LEFT JOIN member_identities ai ON ai.provider=c.provider AND ai.external_id=CAST(c.author_num_id AS TEXT)
  LEFT JOIN member_connections ac ON ac.provider=c.provider AND ac.external_id=CAST(c.author_num_id AS TEXT)`;
-const RANK_ELIGIBLE = `c.status='approved' AND c.board_hidden=0 AND c.public_blocked=0 AND c.provider='${DEFAULT_PROVIDER}'
+const RANK_ELIGIBLE = `c.id NOT IN (SELECT card_id FROM card_event_release_queue) AND c.status='approved' AND c.board_hidden=0 AND c.public_blocked=0 AND c.provider='${DEFAULT_PROVIDER}'
  AND NOT EXISTS(SELECT 1 FROM work_copies cp WHERE cp.provider=c.provider AND cp.role_id=c.source_role_id)
  AND NOT EXISTS(SELECT 1 FROM members m WHERE m.id=COALESCE(ac.owner_member_id,ai.member_id) AND (m.account_class='test' OR EXISTS(SELECT 1 FROM legacy_account_fence f WHERE f.member_id=m.id)))`;
 

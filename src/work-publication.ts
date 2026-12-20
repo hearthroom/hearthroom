@@ -1,6 +1,6 @@
 import { auditStmtIfChanged } from './audit';
 import { composeApprovedAlternateCover } from './alternate-cover';
-import { activeEntry } from './card-events';
+import { NOT_DELETED } from './card-events';
 import { serviceRewardOnApproval } from './card-reward-service';
 import { reserveUpdateNotification } from './card-update';
 import {assertPublicSource} from './test-accounts';
@@ -53,13 +53,28 @@ export async function finalizeManagedReview(
  await publicationStep(env,'eligibility',()=>assertPublicSource(db,row.provider,row.source_role_id));
  if(row.status==='approved'&&row.state==='published')return;
  if(row.status!=='pending'||row.state==='conflict'||row.state==='cancelled')throw new HttpError(409,'visibility_operation_conflict');
- const held=await publicationStep(env,'hold',async()=>{
-  if(!await activeEntry(db,row.provider,row.source_role_id))return false;
-  // 參賽卡過審後先壓住；清掉補發時間，免得佔住每輪只取 4 筆的補發佇列
-  await db.prepare("UPDATE work_publication_permits SET recovery_activity_at=NULL WHERE version_id=? AND state='prepared'").bind(row.version_id).run();
-  return true;
+ const release=await publicationStep(env,'hold',async()=>{
+  const entry=await db.prepare(`SELECT CASE WHEN ev.rehearsal=0 AND ev.state IN ('open','settled') THEN g.release_at END AS release_at,
+   ${NOT_DELETED("e")}
+   AND NOT EXISTS(SELECT 1 FROM reviewer_card_deletions d WHERE d.provider=e.provider AND d.source_role_id=e.source_role_id AND d.state<>'restored')
+   AS eligible
+   FROM card_event_entries e JOIN card_events ev ON ev.id=e.event_id
+   LEFT JOIN card_event_groups g ON g.event_id=e.event_id AND g.no=e.group_no
+   WHERE e.provider=? AND e.source_role_id=? AND e.state='entered'`)
+   .bind(row.provider,row.source_role_id).first<{release_at:number|null;eligible:number}>();
+  if(!entry)return null;
+  if(entry.release_at!==null&&entry.release_at<=Date.now()){
+   if(!entry.eligible)throw new HttpError(409,'visibility_operation_conflict');
+   return entry.release_at;
+  }
+  // 預發布獨立排程，不佔用普通補發佇列。換卡或退出作廢許可時，觸發器也移除排程。
+  const hold=db.prepare("UPDATE work_publication_permits SET recovery_activity_at=NULL WHERE version_id=? AND state='prepared'").bind(row.version_id);
+  if(entry.release_at===null)await db.batch([hold,db.prepare('DELETE FROM card_event_release_queue WHERE version_id=?').bind(row.version_id)]);
+  else await db.batch([hold,db.prepare(`INSERT OR REPLACE INTO card_event_release_queue(card_id,version_id,release_at)
+    SELECT ?,?,? WHERE changes()>0`).bind(row.card_id,row.version_id,entry.release_at)]);
+  return 'held';
  });
- if(held){
+ if(release==='held'){
   await bumpOp(db,'card_event','hold','held');
   return;
  }
@@ -126,6 +141,7 @@ export async function finalizeManagedReview(
  }
  // A newer cancel/restriction owns sync_operation_id or a higher epoch. It can
  // never be overwritten by a delayed receipt from the old publication.
+ const firstPublication=release!==null&&row.kind==='first'?Math.max(release,row.decided_at):null;
  const final=await publicationStep(env,'local_commit',()=>db.batch([
   db.prepare(`UPDATE managed_work_access SET access=?,epoch=?,restriction=?,approved_role_id=?,requires_review=0,moderation_reason=NULL,sync_state='complete',sync_operation_id=NULL
    WHERE work_id=? AND epoch<=? AND sync_operation_id=? AND review_epoch_floor=? AND EXISTS(SELECT 1 FROM review_submissions WHERE id=? AND status='pending')`)
@@ -133,9 +149,9 @@ export async function finalizeManagedReview(
   db.prepare(`UPDATE work_publication_permits SET state='published',published_epoch=? WHERE version_id=? AND state='prepared'
    AND EXISTS(SELECT 1 FROM managed_work_access WHERE work_id=? AND epoch=? AND approved_role_id=? AND sync_state='complete')`)
    .bind(receipt.epoch,row.version_id,row.work_id,receipt.epoch,row.hosted_revision_id),
-  db.prepare(`UPDATE hosting_versions SET published_epoch=? WHERE version_id=? AND submission_id=?
+  db.prepare(`UPDATE hosting_versions SET published_epoch=?,published_at=COALESCE(published_at,?) WHERE version_id=? AND submission_id=?
    AND EXISTS(SELECT 1 FROM work_publication_permits WHERE version_id=? AND state='published' AND published_epoch=?)`)
-   .bind(receipt.epoch,row.version_id,submission,row.version_id,receipt.epoch),
+   .bind(receipt.epoch,firstPublication,row.version_id,submission,row.version_id,receipt.epoch),
   // 首次送審的改判（0152）：卡片此刻是「已駁回」，先回到待審再核准，跟一般首次上架一樣（追蹤者的新作通知看這個轉換）
   db.prepare(`UPDATE cards SET status='pending' WHERE id=? AND approved_version_id IS NULL AND status='rejected'
    AND EXISTS(SELECT 1 FROM review_submissions WHERE id=? AND status='pending' AND flip_of IS NOT NULL)
@@ -144,7 +160,12 @@ export async function finalizeManagedReview(
    AND EXISTS(SELECT 1 FROM work_publication_permits WHERE version_id=? AND state='published')`).bind(row.decided_at,submission,row.version_id),
   auditStmtIfChanged(db, {subjectKind:'card_reward',subjectId:submission,actorMemberId:null,actorKind:'system',action:'approval',after:{path,cardId:Number(row.card_id)},operationId:crypto.randomUUID(),now:Date.now()}),
   db.prepare(`UPDATE cards SET status='approved',reviewed_hash=?,registered_at=CASE WHEN ?='first' THEN ? ELSE registered_at END
-   WHERE id=? AND EXISTS(SELECT 1 FROM review_submissions WHERE id=? AND status='approved')`).bind(row.content_hash,row.kind,row.decided_at,row.card_id,submission),
+   WHERE id=? AND EXISTS(SELECT 1 FROM review_submissions WHERE id=? AND status='approved')`).bind(row.content_hash,row.kind,firstPublication??row.decided_at,row.card_id,submission),
+  // 如果開賽後才過審，但同組仍在逐張發布，這一張也要等全組一起上榜。
+  ...(firstPublication!==null?[db.prepare(`INSERT OR IGNORE INTO card_event_release_queue(card_id,version_id,release_at,started_at)
+   SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM card_event_release_queue WHERE release_at=?)
+   AND EXISTS(SELECT 1 FROM work_publication_permits WHERE version_id=? AND state='published')`)
+   .bind(row.card_id,row.version_id,release,Date.now(),release,row.version_id)]:[]),
   // 有保留期的快照留給審核員複核，到期由排程刪（review.ts purgeRetainedSnapshots）；沒有保留期的照舊在上架時刪
   db.prepare("DELETE FROM review_snapshots WHERE submission_id=? AND EXISTS(SELECT 1 FROM review_submissions WHERE id=? AND status='approved') AND NOT EXISTS(SELECT 1 FROM review_snapshot_retention WHERE submission_id=?)").bind(submission,submission,submission),
   supersedeOlderWorkIntents(env,receipt),

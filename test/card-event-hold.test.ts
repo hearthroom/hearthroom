@@ -1,9 +1,13 @@
 import { createExecutionContext, createScheduledController, env, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DAY_MS, releaseSchedule } from "../shared/card-events";
-import { getCard } from "../src/cards";
+import { writeAuthorRatingDraft } from "../src/author-rating";
+import { queueEntryReviews } from "../src/card-event-review";
+import { rankMaintenance } from "../src/rank-maintenance";
+import { releaseEventCards } from "../src/work-reconcile";
+import { getCard, listed } from "../src/cards";
 import { leaseReviewDelivery, pendingReviewDeliveries } from "../src/community/review-notifications";
-import { enterEvent, getEvent, removeEntry, retireCancelledEntries } from "../src/card-events";
+import { assertEntryEditable, enterEvent, eventEntries, getEvent, removeEntry, retireCancelledEntries } from "../src/card-events";
 import { submitHosted } from "../src/hosting";
 import worker from "../src/index";
 import { opsMetrics } from "../src/ops-metrics";
@@ -15,7 +19,7 @@ import { reconcileUnfencedPublications, reconcileWorkAccess } from "../src/work-
 import { HttpError } from "../src/types";
 import { workPolicyGateway } from "../src/work-policy";
 import { readOwnerVisibility } from "../src/work-sharing";
-import { appAdmins, bearer, eventsGate, GENERAL_RATING, identities, makeAgent, makeMember, makeReviewer, ratingBody, resetDb, restoreUpstream, reviewOff, reviewOn, reviewUpstream, role, rolesOnMainSite } from "./helpers";
+import { ADULT_RATING, appAdmins, bearer, eventsGate, GENERAL_RATING, identities, makeAgent, makeMember, makeReviewer, ratingBody, resetDb, restoreUpstream, reviewOff, reviewOn, reviewUpstream, role, rolesOnMainSite } from "./helpers";
 import { legacyPolicyFixture, restoreLegacyPolicyFixture } from "./work-policy-fixture";
 
 // 參賽卡在預覽期間絕對不能公開：過審後壓住、補發也不放行、其他能公開的入口一律上鎖。
@@ -158,6 +162,189 @@ async function expectPrivate(source: string) {
 }
 const metric = async (operation: string, outcome: string) =>
   Number((await opsMetrics(env.DB)).match(new RegExp(`hearthroom_card_event_total\\{operation="${operation}",outcome="${outcome}"\\} (\\d+)`))?.[1] ?? 0);
+
+const rateCards = async () => {
+  for (const source of [A, B, PLAIN]) await writeAuthorRatingDraft(env.DB, author, "arkolink", source, GENERAL_RATING, Date.now());
+};
+const manage = (source: string, state: string, operationId = crypto.randomUUID(), token = "admin") =>
+  call("POST", "/v1/review/card-events/xmas-2026/entries/" + source + "/state", { state, operationId }, token);
+
+describe("live event release", () => {
+  beforeEach(rateCards);
+  const cutoff = Date.parse("2026-12-25T04:00:00+08:00"), start = cutoff + 4 * HOUR;
+  const path = "/v1/me/card-events/xmas-2026/entry";
+  const visible = () => env.DB.prepare(`SELECT COUNT(*) AS n FROM cards c WHERE ${listed(true)}`).first("n");
+  it("shows a stable card number and title to staff before and after review submission", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(cutoff - HOUR);
+    expect((await call("PUT", path, { roleId: A })).status).toBe(200);
+    const entries = () => eventEntries(env.DB, "xmas-2026", "zh", false);
+    const [draft] = await entries();
+    expect(draft).toMatchObject({ cardId: expect.stringMatching(/^\d+$/), name: "夜行偵探", review: "none" });
+    await submit(A);
+    expect(await entries()).toMatchObject([{ cardId: draft!.cardId, review: "pending" }]);
+    expect(await env.DB.prepare("SELECT id FROM cards WHERE source_role_id=?").bind(A).first("id")).toBe(Number(draft!.cardId));
+  });
+
+  it("keeps unsubmitted adult titles hidden without age verification and clears the snapshot on withdrawal", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(cutoff - HOUR);
+    await writeAuthorRatingDraft(env.DB, author, "arkolink", A, ADULT_RATING, Date.now());
+    expect((await call("PUT", path, { roleId: A })).status).toBe(200);
+    const [hidden] = await eventEntries(env.DB, "xmas-2026", "zh", false);
+    expect(hidden).toMatchObject({ name: null, adultHidden: true, cardId: expect.stringMatching(/^\d+$/) });
+    expect(await eventEntries(env.DB, "xmas-2026", "zh", true)).toMatchObject([{ name: "夜行偵探", cardId: hidden!.cardId }]);
+    expect((await call("DELETE", path + "/" + A)).status).toBe(200);
+    expect(await first("SELECT signup_preview FROM card_event_entries WHERE source_role_id=?", A)).toEqual({ signup_preview: null });
+  });
+
+  it("accepts one explicit signup, including swaps, and closes all three actions four hours before release", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(cutoff - 5*DAY_MS - 1);
+    await refused(call("PUT", path, { roleId: A }), 409, "event_signup_not_open");
+    clock.mockReturnValue(cutoff - 5*DAY_MS);
+    expect((await call("PUT", path, { roleId: A })).json.entries).toMatchObject([{ roleId: A, group: 1 }]);
+    await refused(call("PUT", path, { roleId: B }), 409, "event_entry_limit");
+    const old = await submit(A);
+    await decide(old.id);
+    clock.mockReturnValue(cutoff - 1);
+    expect((await call("PUT", path, { roleId: B, replaceRoleId: A })).json.entries).toMatchObject([{ roleId: B, group: 1 }]);
+    expect(await first("SELECT 1 FROM card_event_release_queue")).toBeNull();
+    clock.mockReturnValue(cutoff);
+    await refused(call("PUT", path, { roleId: PLAIN }), 409, "event_signup_closed");
+    await refused(call("PUT", path, { roleId: A, replaceRoleId: B }), 409, "event_signup_closed");
+    await refused(call("DELETE", path + "/" + B), 409, "event_signup_closed");
+    await assertEntryEditable(env.DB, "arkolink", B, start - 1, author);
+    await expect(assertEntryEditable(env.DB, "arkolink", B, start, author)).rejects.toThrow("event_content_locked");
+    expect((await manage(B, "grant_update")).status).toBe(200);
+    clock.mockReturnValue(start + HOUR);
+    const late = await submit(B);
+    await decide(late.id);
+    await releaseEventCards(env, Date.now());
+    await expectPrivate(A);
+    expect(await card(B)).toMatchObject({ status: "approved", registered_at: start + HOUR });
+    clock.mockReturnValue(start + 2*HOUR);
+    expect((await manage(B, "grant_update")).status).toBe(200);
+    const update = await submit(B);
+    await decide(update.id);
+    expect(await card(B)).toMatchObject({ status: "approved", approved_version_id: update.version, registered_at: start + HOUR });
+    await refused(call("PUT", path, { roleId: PLAIN }), 409, "event_signup_closed");
+  });
+
+  it("publishes ordinary updates after the pause, including after settlement", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(cutoff - HOUR);
+    expect((await call("PUT", path, { roleId: A })).status).toBe(200);
+    const initial = await submit(A);
+    await decide(initial.id);
+    clock.mockReturnValue(cutoff);
+    await queueEntryReviews(env, cutoff);
+    expect(await first("SELECT 1 FROM hosting_seal_jobs")).toBeNull();
+    clock.mockReturnValue(start);
+    await releaseEventCards(env, start);
+    const resume = Date.parse("2026-12-31T04:00:00+08:00");
+    await expect(assertEntryEditable(env.DB, "arkolink", A, resume - 1)).rejects.toThrow("event_content_locked");
+    try {
+      for (const at of [resume, resume + 10 * DAY_MS]) {
+        clock.mockReturnValue(at);
+        if (at > resume) await setEvent("settled", "xmas-2026");
+        await assertEntryEditable(env.DB, "arkolink", A, at);
+        const update = await submit(A);
+        await decide(update.id);
+        expect(await card(A)).toMatchObject({ status: "approved", approved_version_id: update.version, registered_at: start });
+      }
+    } finally {
+      await setEvent("open", "xmas-2026");
+    }
+  });
+
+  it("queues an unsubmitted private entry exactly once at signup close without an author token", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(cutoff - HOUR);
+    expect((await call("PUT", path, { roleId: A })).status).toBe(200);
+    const jobs = () => first("SELECT state,expected_epoch FROM hosting_seal_jobs");
+    await queueEntryReviews(env, cutoff - 1);
+    expect(await jobs()).toBeNull();
+    clock.mockReturnValue(cutoff);
+    await queueEntryReviews(env, cutoff);
+    await queueEntryReviews(env, cutoff);
+    expect(await jobs()).toMatchObject({ state: "queued", expected_epoch: 1 });
+    expect(await first("SELECT count(*) AS n FROM hosting_seal_jobs")).toEqual({n:1});
+  });
+
+  async function liveCup() {
+    await env.DB.batch([
+      env.DB.prepare("UPDATE card_events SET rehearsal=0 WHERE id='cup'"),
+      env.DB.prepare("DELETE FROM card_event_groups WHERE event_id='cup' AND no>1"),
+      env.DB.prepare("UPDATE card_event_groups SET release_at=? WHERE event_id='cup'").bind(start),
+      env.DB.prepare("UPDATE card_events SET signup_from=?,signup_until=?,content_until=? WHERE id='cup'").bind(start-3*DAY_MS,start,start),
+    ]);
+  }
+
+  it("hidden entries stay private without blocking their group when a retry is due", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start - 2*DAY_MS);
+    await liveCup();
+    await hold(A);
+    await hold(B);
+    await staffDelete(A, "hidden");
+    await enter(PLAIN);
+    const late = await submit(PLAIN);
+    clock.mockReturnValue(start);
+    await releaseEventCards(env, start);
+    await expectPrivate(A);
+    await decide(late.id);
+    expect(await visible()).toBe(0);
+    expect((await call("GET", "/v1/card-events")).json.nextAt).toBe(start + 30000);
+    clock.mockReturnValue(start + 6*60000);
+    await reconcileUnfencedPublications(env, Date.now());
+    await releaseEventCards(env, Date.now());
+    await expectPrivate(A);
+    expect(await visible()).toBe(2);
+    expect(await card(B)).toMatchObject({ status: "approved", registered_at: start });
+  });
+
+  it("two approvals at different times stay off all boards until the same release, then share the ranking clock", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(start - 2*DAY_MS);
+    await liveCup();
+    await hold(A);
+    clock.mockReturnValue(start - HOUR);
+    await hold(B);
+    await releaseEventCards(env, start);
+    await rankMaintenance(env, Date.now(), 0);
+    await expectPrivate(A);
+    await expectPrivate(B);
+    expect(await visible()).toBe(0);
+    expect(await first("SELECT 1 FROM rank_publications")).toBeNull();
+    clock.mockReturnValue(start);
+    const commit = workPolicyGateway.commit;
+    const seen: unknown[] = [];
+    vi.spyOn(workPolicyGateway, "commit").mockImplementation(async (...args) => {
+      seen.push(await visible());
+      return commit(...args);
+    });
+    await releaseEventCards(env, start);
+    await releaseEventCards(env, start + 60000);
+    expect(seen).toEqual([0, 0]);
+    expect(await visible()).toBe(2);
+    expect([(await card(A))?.registered_at, (await card(B))?.registered_at]).toEqual([start, start]);
+    expect((await env.DB.prepare("SELECT published_at FROM hosting_versions").all()).results).toEqual([{published_at:start}, {published_at:start}]);
+    await rankMaintenance(env, start, 0);
+    expect((await env.DB.prepare("SELECT published_at FROM rank_publications").all()).results).toEqual([{published_at:start}, {published_at:start}]);
+  });
+
+  it("labels entered cards in the review queue and detail, keeping regular submissions separate", async () => {
+    await enter(A);
+    const s = await submit(A);
+    await submit(PLAIN);
+    const queue = await call("GET", "/v1/review/queue?tab=entries&lang=en", undefined, "mod");
+    expect(queue.json.counts).toMatchObject({ entries: 1, new: 1 });
+    expect(queue.json.items).toMatchObject([{ id: s.id, event: { id: "cup", title: "Cup" } }]);
+    expect((await call("GET", "/v1/review/queue?tab=new", undefined, "mod")).json.items).toHaveLength(1);
+    await claim(env.DB, s.id, mod, Date.now());
+    expect((await call("GET", `/v1/review/${s.id}/detail?lang=en`, undefined, "mod")).json.submission.event).toEqual({ id: "cup", title: "Cup" });
+    await eventsGate("off");
+    expect((await call("GET", "/v1/review/queue?tab=entries", undefined, "mod")).status).toBe(404);
+    const plain = (await call("GET", "/v1/review/queue?tab=new", undefined, "mod")).json;
+    expect(plain.items).toHaveLength(2);
+    expect(plain.items[0]).not.toHaveProperty("event");
+    expect(plain.counts).not.toHaveProperty("entries");
+  });
+});
 
 describe("holding an approved entry", () => {
   it("approval does not publish an entered card", async () => {
@@ -533,6 +720,33 @@ describe("visibility", () => {
 });
 
 describe("content lock", () => {
+  it("blocks only during the Christmas window, with a credit used once on submission", async () => {
+    await rateCards();
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-24T04:00:00+08:00"));
+    const path = "/v1/me/card-events/xmas-2026/entry";
+    expect((await call("PUT", path, { roleId: A })).status).toBe(200);
+    const deadline = Date.parse("2026-12-25T08:00:00+08:00");
+    clock.mockReturnValue(deadline - 1);
+    expect((await edit(A)).status).toBe(200);
+    clock.mockReturnValue(deadline);
+    await refused(edit(A), 409, "event_content_locked");
+    await refused(register(A), 409, "event_content_locked");
+    await refused(call("PUT", `/v1/me/cards/${A}/cover-alternate`, {}), 409, "event_content_locked");
+    await refused(call("DELETE", `/v1/me/cards/${A}/cover-alternate`), 409, "event_content_locked");
+    await refused(call("POST", "/v1/me/card-identities", { roleId: A, coverAlternate: false }), 409, "event_content_locked");
+    expect((await call("POST", "/v1/me/card-identities", { roleId: A })).status).toBe(200);
+    await refused(manage(A, "grant_update", crypto.randomUUID(), "mod"), 403, "community_admin_required");
+    const op = crypto.randomUUID();
+    for (let i = 0; i < 2; i++) expect((await manage(A, "grant_update", op)).json.updateCredits).toBe(1);
+    expect((await manage(A, "grant_update")).json.updateCredits).toBe(2);
+    expect((await manage(A, "revoke_update")).json.updateCredits).toBe(1);
+    for (let i = 0; i < 2; i++) expect((await edit(A)).status).toBe(200);
+    await submit(A);
+    await refused(edit(A), 409, "event_content_locked");
+    clock.mockReturnValue(Date.parse("2026-12-31T04:00:00+08:00"));
+    expect((await edit(A)).status).toBe(200);
+  });
+
   const edit = (c: string, token = "author") => call("POST", `/v1/cards/${c}/edit`, {}, token);
   const register = (c: string, token = "author") => call("POST", "/v1/cards", { roleId: c, ...ratingBody(false), operationId: crypto.randomUUID() }, token);
 
@@ -560,7 +774,7 @@ describe("content lock", () => {
     await enter(A);
     await lockContent();
     for (const at of [Date.now() - 1, Date.now() - 100 * DAY_MS]) {
-      await env.DB.prepare("UPDATE card_event_groups SET release_at=? + no").bind(at - 10).run();
+      await env.DB.prepare("UPDATE card_event_groups SET release_at=? + no WHERE event_id='cup'").bind(at - 10).run();
       await refused(edit(A), 409, "event_content_locked");
       await refused(register(A), 409, "event_content_locked");
     }
@@ -759,8 +973,24 @@ describe("cancelled events", () => {
 
 describe("staff removal", () => {
   const remove = (c: string, body: Record<string, unknown> = {}, token = "admin", id = "cup") =>
-    call("POST", `/v1/review/card-events/${id}/entries/${c}/state`, { state: "removed", reason: "Copied card", operationId: crypto.randomUUID(), ...body }, token);
+    call("POST", `/v1/review/card-events/${id}/entries/${c}/state`, { state: "removed", ban: true, reason: "Copied card", operationId: crypto.randomUUID(), ...body }, token);
   const audits = async () => (await env.DB.prepare("SELECT subject_id, actor_member_id, action, reason, after_json FROM audit_log WHERE subject_kind='card_event'").all()).results;
+
+  it("a normal return allows re-entry but a ban must be lifted first", async () => {
+    await enter(A);
+    expect((await remove(A, { ban: false })).json.state).toBe("withdrawn");
+    await enter(A);
+    expect((await remove(A)).json.state).toBe("removed");
+    await refused(call("PUT", "/v1/me/card-events/cup/entry", { roleId: A }), 409, "event_entry_removed");
+    const path = "/v1/review/card-events/cup/entries/" + A + "/state";
+    const b = { state: "unban_entry", operationId: crypto.randomUUID() };
+    expect((await call("POST", path, b, "mod")).status).toBe(403);
+    expect((await call("POST", path, b, "admin")).status).toBe(200);
+    expect(await entryState(A)).toBe("withdrawn");
+    await enter(A);
+    expect((await call("POST", path, b, "admin")).status).toBe(200);
+    expect(await entryState(A)).toBe("entered");
+  });
 
   it("a removed entry still cannot slip out", async () => {
     const s = await hold(A);
@@ -786,7 +1016,7 @@ describe("staff removal", () => {
 
   it("stays entered when the card is submitted again meanwhile", async () => {
     await hold(A);
-    const input = { eventId: "cup", provider: "arkolink" as const, roleId: A, reason: "Copied card", actor: manager, now: Date.now() };
+    const input = { eventId: "cup", provider: "arkolink" as const, roleId: A, ban: true, reason: "Copied card", actor: manager, now: Date.now() };
     await expect(removeEntry(racing(/UPDATE card_event_entries/, () => submit(A)), { ...input, operationId: crypto.randomUUID() })).rejects.toMatchObject({ status: 409, message: "visibility_operation_conflict" });
     expect(await entryState(A)).toBe("entered");
     expect(await audits()).toEqual([]);
@@ -832,11 +1062,33 @@ describe("staff removal", () => {
     expect((await remove(MANY[0]!)).status).toBe(200);
     await lockContent();
     expect((await remove(MANY[1]!)).status).toBe(200);
-    await env.DB.prepare("UPDATE card_event_groups SET release_at=1+no").run();
+    await env.DB.prepare("UPDATE card_event_groups SET release_at=1+no WHERE event_id='cup'").run();
     expect((await remove(MANY[2]!)).status).toBe(200);
     await setEvent("cancelled");
     expect((await remove(MANY[3]!)).status).toBe(200);
-    await refused(remove(A, {}, "admin", "xmas-2026"), 409, "event_read_only");
+    await env.DB.prepare("INSERT INTO card_events (id,kind,entry_mode,state,rehearsal,title,window_from,window_until,score_days,created_at,updated_at) VALUES ('archive','activity','window','open',0,'{}',1,2,7,1,1)").run();
+    await refused(remove(A, {}, "admin", "archive"), 409, "event_read_only");
+  });
+
+  it("lets admins return a live Christmas card without unpublishing the released version", async () => {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-21T04:00:00+08:00"));
+    const event = "xmas-2026";
+    await rateCards();
+    expect((await call("PUT", "/v1/me/card-events/xmas-2026/entry", { roleId: A })).status).toBe(200);
+    const approved = await submit(A);
+    await decide(approved.id);
+    clock.mockReturnValue(Date.parse("2026-12-25T08:00:00+08:00"));
+    expect((await manage(A, "grant_update")).status).toBe(200);
+    await releaseEventCards(env, Date.now());
+    const pending = await submit(A);
+    const roster = async () => (await call("GET", "/v1/card-events/xmas-2026/cards")).json.total;
+    expect(await roster()).toBe(1);
+    await refused(remove(A, {}, "mod", event), 403, "community_admin_required");
+    expect((await remove(A, {}, "admin", event)).status).toBe(200);
+    expect(await roster()).toBe(0);
+    expect(await reviewState(pending.id)).toBe("superseded");
+    expect(await card(A)).toMatchObject({ status: "approved", approved_version_id: approved.version });
+    expect((await audits()).map(a => a.action).sort()).toEqual(["grant_update", "remove_entry"]);
   });
 
   it("only application admins may remove, with a reason", async () => {

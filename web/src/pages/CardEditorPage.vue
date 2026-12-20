@@ -23,7 +23,7 @@ import { bookSnapshot, mergeRevertedBookEdits as mergeBookEdits, type BookSnapsh
 import {retentionText} from '@/lib/reward-retention';
 import {hasPublicationOperation} from '@/lib/publication-operation';
 import {fetchWorkVisibility} from '@/lib/work-visibility';
-import { currentProvider, providerName, setProvider, type ProviderId } from "@/lib/provider";
+import { currentProvider, DEFAULT_PROVIDER, providerName, setProvider, type ProviderId } from "@/lib/provider";
 import { useProviderUpstream, UPSTREAM_API } from "@/lib/config";
 import { restorePersisted } from "@/lib/oauth";
 import { accountToken, connectAccount } from "@/lib/connections";
@@ -83,7 +83,8 @@ import ReplyDefaultsEditor from "@/components/editor/ReplyDefaultsEditor.vue";
 import RegexRulesEditor from "@/components/editor/RegexRulesEditor.vue";
 import RegexIssueList from "@/components/editor/RegexIssueList.vue";
 import { can } from "@/lib/provider";
-import { gamesOpen } from "@/lib/features";
+import { eventsOpen, gamesOpen } from "@/lib/features";
+import EventEnrollment from "@/components/editor/EventEnrollment.vue";
 import GameSubmitSection from "@/components/editor/GameSubmitSection.vue";
 import { promoImagesWrite, WEB_GAME_ENGINE } from "@/lib/game-submit";
 import { adultTagsVisible } from "@/lib/adult-consent";
@@ -1774,11 +1775,19 @@ const legacyState=computed(()=>legacyAuthorStateKey(legacyDraft.value,roleVisibi
 async function refreshLegacyState(){if(visibilityEnabled.value||!roleId.value||isNew.value)return;try{const token=await session.accessToken();if(token)legacyDraft.value=await fetchDraftState(roleId.value,token,editorProvider.value);}catch{/* Status cannot grant visibility actions. */}}
 
 const visibilityEnabled=useWorkVisibilityCapability();
+const enrollment = ref<InstanceType<typeof EventEnrollment> | null>(null);
+const eventLocked = computed(() => !!enrollment.value?.entered?.contentLocked);
+async function createPrivateEntry() {
+  newCardVisibility.value = "private";
+  if (await save() !== "saved") return null;
+  await nextTick();
+  return roleId.value;
+}
 const visibilityControl = ref<InstanceType<typeof AuthorVisibility>|null>(null);
 const workVisibility = ref<WorkVisibility|null>(null);
 const visibilityBusy = ref(false);
 const visibilityActor = computed(()=>String(session.profile?.identities.find(i=>i.provider===editorProvider.value)?.externalId??session.me?.accountNumId??''));
-const editorVisibilityNotice = computed(()=>{const v=workVisibility.value;if(!v)return '';if(v.syncState!=='complete')return t(v.syncState==='unavailable'?'visibility.operation.unknown':'visibility.operation.updating');if(!v.requiresReview&&v.access==='private'&&v.review==='none'&&v.restriction==='none')return v.everPublic&&!v.restorable?t(v.revisionState==='changed'?'visibility.state.reviewChanged':'visibility.state.reviewUnknown'):'';return t(visibilityStateKey(v,true),{note:v.reviewNote??'',reason:v.restrictionNote??''});});
+const editorVisibilityNotice = computed(()=>{const v=workVisibility.value;if(!v)return '';if(v.syncState!=='complete')return t(v.syncState==='unavailable'?'visibility.operation.unknown':'visibility.operation.updating');if(v.review==='pending'&&v.restriction==='none'&&enrollment.value?.entered?.heldApproval)return t(enrollment.value.entered.rehearsal?'events.mine.approved.trial':'events.mine.approved');if(!v.requiresReview&&v.access==='private'&&v.review==='none'&&v.restriction==='none')return v.everPublic&&!v.restorable?t(v.revisionState==='changed'?'visibility.state.reviewChanged':'visibility.state.reviewUnknown'):'';return t(visibilityStateKey(v,true),{note:v.reviewNote??'',reason:v.restrictionNote??''});});
 const visibilityToken=()=>session.accessToken();
 function visibilityChanged(value:WorkVisibility){workVisibility.value=value;}
 async function focusCover(alert = true, serverRejected = false) {
@@ -2095,6 +2104,7 @@ async function saveFromEntries(done: boolean): Promise<EntryDialogSaveResult> {
 }
 
 async function save(keepFocus = false): Promise<SaveOutcome> {
+  if (eventLocked.value) { error.value = t("events.error.event_content_locked"); return "invalid"; }
   if (pendingImages.value.size > 0) return "cancelled";
   if (saving.value || loading.value || visibilityBusy.value) return "cancelled";
   if (initializationFailed.value) { error.value = t("state.loadFailed"); return "invalid"; }
@@ -2464,7 +2474,7 @@ async function publish(expected:WorkVisibility) {
   const rated=await editRating();if(!rated||!valid())return;
   // 公開過的卡不能參賽，不問；不必問時這一步沒有畫面也沒有請求
   const choice=expected.everPublic?{eventId:null}:await askEvent(source,{provider,access:expected.access,waiting:on=>{saving.value=on;}});if(!choice||!valid())return;
-  const entry=eventSubmission(choice,source);
+  const entry=eventSubmission(choice,source,expected);
   const options = {
     title: t("mine.consent.title"), message: t("workspace.reviewConsent"),
     confirmText: t("mine.consent.confirm"),
@@ -2479,7 +2489,7 @@ async function publish(expected:WorkVisibility) {
       const token=await session.accessToken();if(!valid())return;
       if(!token)throw new Error(t('auth.expired'));
       if(expected.everPublic)await registerCard(source,token,rated,[],provider,answer.text,answer.id,expected,answer.update);
-      else await entry.send(token,()=>registerCard(source,token,rated,[],provider,answer.text,answer.id,expected));
+      else await entry.send(token,bound=>registerCard(source,token,rated,[],provider,answer.text,answer.id,bound??expected));
     }catch(e){
       if(valid()&&e instanceof ApiError&&e.code==='cover_required'){missingCover=true;return;}
       if(valid()&&e instanceof ApiError&&e.code==='preset_tag_required'){missingPresetTag=true;return;}
@@ -2699,6 +2709,7 @@ async function exportCard(format: "png" | "json") {
 
       <!-- 中：表單 -->
       <form ref="body" class="body" @submit.prevent="save()">
+        <p v-if="eventLocked" class="notice" role="status">{{ t("events.error.event_content_locked") }}</p>
         <div ref="scrollBody" class="body__scroll" @scroll.passive="onScroll">
         <!-- 手機：標題與送審字數放進表單裡，跟著捲走，上方只留分區籤（ui.md §2.1） -->
         <template v-if="phone">
@@ -3108,7 +3119,10 @@ async function exportCard(format: "png" | "json") {
             <p id="new-card-visibility-description" class="subtle">{{ $t(`visibility.description.${newCardVisibility}`) }}</p>
             <p v-if="newCardVisibility === 'unlisted' && previewImagesMissing" class="subtle" data-cover-reminder><span aria-hidden="true">ⓘ </span>{{ $t('visibility.cover.previewHint') }} <button type="button" class="link cover-upload" @click="focusCover(false)">{{ $t('editor.cover.upload') }}</button></p>
           </div>
-          <AuthorVisibility v-if="visibilityEnabled&&!isNew" ref="visibilityControl" class="panel" :id="roleId" :card-id="String(cardNumber||roleId)" :provider="editorProvider" :actor="visibilityActor" :name="draft.roleName" :token="visibilityToken" inline editor :dirty="dirty" :missing="publicationMissing.map(k=>$t(`editor.required.${k}`)).join($t('mascot.pet.listSep'))" :preview-missing="previewImagesMissing" @cover="focusCover(false)" :disabled="saving" @changed="visibilityChanged" @submit="publish" @missing="visibilityMissing" @busy="visibilityBusy=$event" />
+          <EventEnrollment v-if="eventsOpen && visibilityEnabled && editorProvider === DEFAULT_PROVIDER" ref="enrollment"
+            :role-id="isNew ? '' : roleId" :name="draft.roleName" :visibility="workVisibility" :create-private="createPrivateEntry"
+            :busy="saving || loading || visibilityBusy || pendingImages.size > 0" @changed="visibilityControl?.reload()" />
+          <AuthorVisibility v-if="visibilityEnabled&&!isNew" ref="visibilityControl" :editor-event="enrollment?.entered" @reload-events="enrollment?.load()" class="panel" :id="roleId" :card-id="String(cardNumber||roleId)" :provider="editorProvider" :actor="visibilityActor" :name="draft.roleName" :token="visibilityToken" inline editor :dirty="dirty" :missing="publicationMissing.map(k=>$t(`editor.required.${k}`)).join($t('mascot.pet.listSep'))" :preview-missing="previewImagesMissing" @cover="focusCover(false)" :disabled="saving" @changed="visibilityChanged" @submit="publish" @missing="visibilityMissing" @busy="visibilityBusy=$event" />
           <!-- 投稿為遊戲：任何卡都有入口（專區對這個人開放時）；遊戲類型與宣傳圖也在這一塊，一張卡的遊戲設定只在一處 -->
           <GameSubmitSection v-if="gamesEditable" :is-new="isNew" :declared="gameCard" :published="gamePublished"
                              :review="gameReview" :review-state="isNew ? 'ready' : gameReviewState" :busy="saving || loading || visibilityBusy || pendingImages.size > 0" :save-failed="gameSubmitFailed"
@@ -3208,11 +3222,11 @@ async function exportCard(format: "png" | "json") {
           @kept="generationKept"
         />
         <div class="bar">
-          <button class="btn btn--primary" type="submit" :disabled="loading || initializationFailed || booksUnavailable || saving || visibilityBusy || pendingImages.size > 0 || (!dirty && !isNew && !reviewRetry && !unfinishedPublication)">
+          <button class="btn btn--primary" type="submit" :disabled="eventLocked || loading || initializationFailed || booksUnavailable || saving || visibilityBusy || pendingImages.size > 0 || (!dirty && !isNew && !reviewRetry && !unfinishedPublication)">
             {{ saveLabel }}
           </button>
           <button v-if="!isNew&&visibilityEnabled" type="button" class="btn" :disabled="saving" :aria-label="$t('visibility.title')" @click="visibilityControl?.open()">
-            {{ workVisibility?.syncState!=='complete'?$t('visibility.title'):workVisibility?.review==='pending'?$t('mine.badge.pending'):workVisibility?.requiresReview&&!workVisibility.restoredPrivate?$t('visibility.badge.madePrivate'):workVisibility?$t(`visibility.short.${workVisibility.access}`):$t('visibility.title') }}
+            {{ workVisibility?.syncState!=='complete'?$t('visibility.title'):workVisibility?.review==='pending'?$t(enrollment?.entered?.heldApproval?'events.editor.pre':'mine.badge.pending'):workVisibility?.requiresReview&&!workVisibility.restoredPrivate?$t('visibility.badge.madePrivate'):workVisibility?$t(`visibility.short.${workVisibility.access}`):$t('visibility.title') }}
           </button>
           <button v-if="can('chatTest')" type="button" class="btn bar__panel" @click="openSheet('test', $event)">{{ $t("editor.test.title") }}</button>
           <button v-if="can('library')" type="button" class="btn bar__panel" @click="openSheet('res', $event)">{{ $t("editor.panel.resources") }}</button>

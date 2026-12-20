@@ -27,13 +27,15 @@ export const XMAS_2026 = {
    */
   yearReport: { year: 2026, cutoff: '2026-12-31T04:00:00+08:00', start: '2026-12-31T08:00:00+08:00', end: '2027-01-31T04:00:00+08:00' },
   /**
-   * Christmas pick: cards first published in [publish.start, publish.end) are ranked once, at settle, by heat over
+   * Christmas pick: signed-up cards first published in [publish.start, publish.end) are ranked once, at settle, by heat over
    * heatDays after publication (shares the week board's score cache, so heatDays stays 7). Top 10 by band get
    * rewards (credits from the event's default pool, not the leaderboard pool). The homepage slot shows live standings from publish.start, then the result
    * until showcaseEnd.
    */
   pick: {
-    publish: { start: '2026-12-20T04:00:00+08:00', end: '2026-12-31T04:00:00+08:00' },
+    eventId: 'xmas-2026',
+    signupFrom: '2026-12-20T04:00:00+08:00',
+    publish: { start: '2026-12-25T08:00:00+08:00', end: '2026-12-31T04:00:00+08:00' },
     heatDays: 7,
     settle: '2027-01-08T04:00:00+08:00',
     showcaseEnd: '2027-01-15T04:00:00+08:00',

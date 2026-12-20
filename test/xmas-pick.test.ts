@@ -35,9 +35,10 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.useRealTimers(); Object.assign(rankTransport, real); cardRewardTransport.token = token; settings.XMAS2026 = saved; restoreUpstream(); });
 
-async function card(id: number, publishedAt: number, heat: number, opts: { author?: number; rating?: string } = {}) {
+async function card(id: number, publishedAt: number, heat: number, opts: { author?: number; rating?: string; ordinary?: boolean } = {}) {
   const role = `pick-${id}`;
   heats.set(role, heat);
+  if (!opts.ordinary) await env.DB.prepare("INSERT INTO card_event_entries(event_id,provider,source_role_id,member_id,state,group_no,entered_at,updated_at) VALUES ('xmas-2026','arkolink',?,?,'entered',1,1,1)").bind(role, 'member-'+(opts.author ?? 11)).run();
   await env.DB.prepare("INSERT INTO cards(id,source_role_id,author_num_id,names,summaries,registered_at,last_synced_at,status,provider,rating,heat,talk_num) VALUES(?,?,?,?,'{}',?,1,'approved','arkolink',?,?,0)")
     .bind(id, role, opts.author ?? 11, JSON.stringify({ zh: `卡${id}` }), publishedAt, opts.rating ?? 'G', heat).run();
   await env.DB.prepare('INSERT INTO rank_publications(card_id,published_at,captured_at) VALUES(?,?,?)').bind(id, publishedAt, publishedAt).run();
@@ -48,6 +49,8 @@ async function cohort() {
   for (let i = 2; i <= 11; i++) await card(100000 + i, START + i * 3600_000, 1000 - i * 10);
   await card(100020, START - 1, 5000);
   await card(100021, END, 5000);
+  // 普通卡即使熱度最高，也不能進活動展示、結算或發獎。
+  await card(100022, START + 1, 10000, { ordinary: true });
 }
 const awards = async () => (await env.DB.prepare('SELECT card_id,rank,amount,member_id,status FROM event_pick_awards ORDER BY rank').all<{ card_id: number; rank: number; amount: number; member_id: string | null; status: string }>()).results;
 

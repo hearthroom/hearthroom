@@ -13,14 +13,14 @@ import { createVisibilityController } from '@/lib/visibility-controller';
 import { visibilityStateKey } from '@/lib/visibility-presentation';
 import { requiresFirstRegistration,type WorkAccess,type WorkVisibility } from '@/lib/work-visibility';
 import { DEFAULT_PROVIDER,type ProviderId } from '@/lib/provider';
-import { enteredEvent,type EventSummary } from '@/lib/card-events';
+import { enteredEvent,type EnteredEvent } from '@/lib/card-events';
 import { eventsOpen } from '@/lib/features';
 import {useWorkVisibilityCapability} from '@/lib/work-visibility-capability';
 import VisibilityPicker from './VisibilityPicker.vue';
 import CreatorSeasonEntry from './CreatorSeasonEntry.vue';
-const props=withDefaults(defineProps<{id:string;provider:ProviderId;actor:string;name:string;token:()=>Promise<string|null>;cardId?:string;inline?:boolean;editor?:boolean;dirty?:boolean;missing?:string;previewMissing?:boolean;quotaFull?:boolean;quotaShared?:boolean;disabled?:boolean;dialogOnly?:boolean}>(),{inline:false,editor:false,quotaFull:undefined,quotaShared:undefined});
+const props=withDefaults(defineProps<{id:string;provider:ProviderId;actor:string;name:string;token:()=>Promise<string|null>;cardId?:string;inline?:boolean;editor?:boolean;editorEvent?:EnteredEvent|null;dirty?:boolean;missing?:string;previewMissing?:boolean;quotaFull?:boolean;quotaShared?:boolean;disabled?:boolean;dialogOnly?:boolean}>(),{inline:false,editor:false,quotaFull:undefined,quotaShared:undefined});
 const visibilityEnabled=useWorkVisibilityCapability();
-const emit=defineEmits<{changed:[value:WorkVisibility];submit:[value:WorkVisibility];missing:[reason?:'presetTag'|'roleBackground'];cover:[];busy:[value:boolean]}>();
+const emit=defineEmits<{reloadEvents:[];changed:[value:WorkVisibility];submit:[value:WorkVisibility];missing:[reason?:'presetTag'|'roleBackground'];cover:[];busy:[value:boolean]}>();
 const {t}=useI18n(),{lp}=useLocalePath(),router=useRouter();
 const controller=shallowRef<ReturnType<typeof createVisibilityController>|null>(null);
 const value=computed(()=>controller.value?.value.value??null),phase=computed(()=>controller.value?.phase.value??'ready');
@@ -43,15 +43,16 @@ async function readQuota(){
  }catch{/* Mutations still enforce quota on the server. */}
 }
 /** 這張卡正在參加的賽事：參賽期間不能分享，先在畫面上說，不等伺服器拒絕。沒開功能的人不會有請求 */
-const event=shallowRef<EventSummary|null>(null);
+const fetchedEvent=shallowRef<EnteredEvent|null>(null);
+const event=computed(()=>props.editor ? props.editorEvent : fetchedEvent.value);
 async function readEvent(){
- if(!eventsOpen.value||props.provider!==DEFAULT_PROVIDER||!visibilityEnabled.value||!props.id||!props.actor)return;
+ if(props.editor||!eventsOpen.value||props.provider!==DEFAULT_PROVIDER||!visibilityEnabled.value||!props.id||!props.actor)return;
  const g=generation;
- try{const token=await props.token();if(!token)return;const found=await enteredEvent(props.id,token);if(g===generation)event.value=found;}catch{/* 讀不到就照原樣，伺服器仍會擋下並說明原因。 */}
+ try{const token=await props.token();if(!token)return;const found=await enteredEvent(props.id,token);if(g===generation)fetchedEvent.value=found;}catch{/* 讀不到就照原樣，伺服器仍會擋下並說明原因。 */}
 }
 watch(eventsOpen,()=>void readEvent());
 watch(()=>[props.id,props.provider,props.actor,visibilityEnabled.value] as const,async()=>{
- const g=++generation;controller.value=null;event.value=null;void readEvent();refCode.value=null;invite.value='';serverMissingPresetTag.value=false;serverMissingCover.value=false;presetTagPromptSeq.value=0;
+ const g=++generation;controller.value=null;fetchedEvent.value=null;void readEvent();refCode.value=null;invite.value='';serverMissingPresetTag.value=false;serverMissingCover.value=false;presetTagPromptSeq.value=0;
  localQuotaFull.value=false;localQuotaShared.value=false;
  if(!visibilityEnabled.value||!props.id||!props.actor)return;
  const c=createVisibilityController({id:props.id,provider:props.provider,actor:props.actor,token:props.token});controller.value=c;await c.load();
@@ -67,8 +68,8 @@ let poll:ReturnType<typeof setTimeout>|undefined;let attempts=0;
 watch(phase,p=>{clearTimeout(poll);if(p==='pending'){if(attempts++<5)poll=setTimeout(()=>void controller.value?.check(),1200);else if(controller.value)controller.value.phase.value='unknown';}else if(p==='ready'||p==='error')attempts=0;});
 let appInert=false;watch(openDialog,on=>{const app=document.getElementById('app');if(!app)return;if(on){appInert=app.inert;app.inert=true;}else app.inert=appInert;});
 const shareUrl=computed(()=>withShareRef(new URL(platformPath(lp(`/cards/${props.cardId??props.id}`),props.provider),location.origin).href,refCode.value));
-const label=computed(()=>phase.value!=='ready'?t('visibility.title'):value.value?.review==='pending'?t('mine.badge.pending'):value.value?.requiresReview&&!value.value.restoredPrivate?t('visibility.badge.madePrivate'):value.value?t(`visibility.short.${value.value.access}`):t('visibility.title'));
-const state=computed(()=>{if(phase.value!=='ready')return t(phase.value==='error'?'visibility.loadFailed':phase.value==='unknown'||phase.value==='retryable'?'visibility.operation.unknown':phase.value==='saving'?'visibility.operation.updating':'visibility.operation.checking');const v=value.value;if(!v)return '';const text=t(visibilityStateKey(v,props.editor),{note:v.reviewNote??'',reason:v.restrictionNote??''});return !v.requiresReview&&v.access!=='public'&&v.everPublic&&v.restriction==='none'&&v.review==='none'?text+' '+t(v.actions.includes('restore_public')?'visibility.state.restoreReady':v.revisionState==='changed'?'visibility.state.reviewChanged':'visibility.state.reviewUnknown'):text;});
+const label=computed(()=>phase.value!=='ready'?t('visibility.title'):value.value?.review==='pending'?t(event.value?.heldApproval?'events.editor.pre':'mine.badge.pending'):value.value?.requiresReview&&!value.value.restoredPrivate?t('visibility.badge.madePrivate'):value.value?t(`visibility.short.${value.value.access}`):t('visibility.title'));
+const state=computed(()=>{if(phase.value!=='ready')return t(phase.value==='error'?'visibility.loadFailed':phase.value==='unknown'||phase.value==='retryable'?'visibility.operation.unknown':phase.value==='saving'?'visibility.operation.updating':'visibility.operation.checking');const v=value.value;if(!v)return '';if(v.review==='pending'&&v.restriction==='none'&&event.value?.heldApproval)return t(event.value.rehearsal?'events.mine.approved.trial':'events.mine.approved');const text=t(visibilityStateKey(v,props.editor),{note:v.reviewNote??'',reason:v.restrictionNote??''});return !v.requiresReview&&v.access!=='public'&&v.everPublic&&v.restriction==='none'&&v.review==='none'?text+' '+t(v.actions.includes('restore_public')?'visibility.state.restoreReady':v.revisionState==='changed'?'visibility.state.reviewChanged':'visibility.state.reviewUnknown'):text;});
 function focusDialog(){const el=(serverMissingPresetTag.value?box.value?.querySelector('.visibility-missing'):null)??box.value?.querySelector('input:checked:not(:disabled)')??box.value?.querySelector('button:not(:disabled)')??box.value;(el as HTMLElement|null)?.focus();}
 watch([value,phase,shareDone],()=>{if(openDialog.value&&document.activeElement===document.body)focusDialog();},{flush:'post'});
 async function open(){if(!visibilityEnabled.value)return;if(props.actor)void ownReferralCode(props.actor,props.token,props.provider).then(code=>{refCode.value=code;});previous=document.activeElement as HTMLElement;shareDone.value=false;openDialog.value=true;void readEvent();if(!locked.value)await controller.value?.load();await readQuota();await nextTick();focusDialog();}
@@ -109,8 +110,8 @@ function onMissing(){
 }
 function submit(){if(!value.value)return;if(openDialog.value)dismiss();emit('submit',value.value);}
 /** 內容截止後不能再送審 */
-const contentLocked=computed(()=>!!event.value&&['locked','running','ended'].includes(event.value.phase));
-async function reload(){void readEvent();await controller.value?.load();}
+const contentLocked=computed(()=>!!event.value?.contentLocked);
+async function reload(){if(props.editor)emit("reloadEvents");else void readEvent();await controller.value?.load();}
 defineExpose({open,reload,value,contentLocked,showPresetTagMissing,showCoverMissing});
 onBeforeUnmount(()=>{generation++;clearTimeout(poll);if(openDialog.value){const app=document.getElementById('app');if(app)app.inert=appInert;}});
 </script>

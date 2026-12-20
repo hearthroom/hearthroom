@@ -1,8 +1,9 @@
+import { hashDeviceToken } from "./reward-device";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { EVENT_PAGE_SIZE } from "../shared/card-events";
 import { eventCards, eventSummaries, type EventSort } from "./card-event-list";
-import { assignGroups, enterEvent, eventEntries, getEvent, listEvents, myEntries, removeEntry, saveEvent, setEventState, withdrawEntry, type CardEvent, type EventInput } from "./card-events";
+import { assignGroups, enterEvent, eventEntries, getEvent, listEvents, myEntries, manageEntry, removeEntry, saveEvent, setEventState, withdrawEntry, type CardEvent, type EventInput } from "./card-events";
 import { memberNsfw, requireMember } from "./members";
 import { operationOf } from "./moderation";
 import { DEFAULT_PROVIDER } from "./providers";
@@ -69,10 +70,14 @@ export function cardEventRoutes(deps: CardEventDeps): Hono<{ Bindings: Env }> {
     const sort = c.req.query("sort");
     if (sort !== undefined && !SORTS.includes(sort)) throw new HttpError(400, "event_query_invalid");
     const offset = digits(c.req.query("offset")) ?? 0, group = digits(c.req.query("group"));
-    const event = await getEvent(c.env.DB, c.req.param("id"));
-    if (!event || event.state === "draft") throw new HttpError(404, "not_found");
+    // 屆次 ID 只含小寫英數與連字號，逗號表示合併查詢。一次讀取避免按輸入長度逐一查庫。
+    const ids = new Set(c.req.param("id").split(","));
+    const events = ids.size === 1
+      ? [await getEvent(c.env.DB, c.req.param("id"))].filter((e): e is CardEvent => !!e)
+      : (await listEvents(c.env.DB)).filter(e => ids.has(e.id));
+    if (events.length !== ids.size || events.some(e => e.state === "draft")) throw new HttpError(404, "not_found");
     const [revision, allowNsfw] = await Promise.all([deps.revision(c), deps.allowNsfw(c)]);
-    return c.json(await eventCards(c.env, event, { sort: sort as EventSort | undefined, group, tag: c.req.query("tag") || undefined, offset, limit: EVENT_PAGE_SIZE },
+    return c.json(await eventCards(c.env, events, { sort: sort as EventSort | undefined, group, tag: c.req.query("tag") || undefined, offset, limit: EVENT_PAGE_SIZE },
       { revision, lang: c.req.query("lang") ?? "", allowNsfw }, c.executionCtx));
   });
 
@@ -114,9 +119,14 @@ export function cardEventRoutes(deps: CardEventDeps): Hono<{ Bindings: Env }> {
   app.post("/v1/review/card-events/:id/entries/:roleId/state", limit, async (c) => {
     const actor = await editor(c);
     const b = await bodyOf(c), roleId = c.req.param("roleId");
-    if (b.state !== "removed") throw new HttpError(400, "event_invalid", undefined, { field: "state" });
-    await removeEntry(c.env, { eventId: c.req.param("id"), provider: DEFAULT_PROVIDER, roleId, reason: b.reason, actor, operationId: operationOf(b.operationId), now: Date.now() });
-    return c.json({ roleId, state: "removed" });
+    const eventId = c.req.param("id"), operationId = operationOf(b.operationId);
+    if (b.state === "unban_entry" || b.state === "grant_update" || b.state === "revoke_update") {
+      const updateCredits = await manageEntry(c.env.DB, { eventId, roleId, action: b.state, actor, operationId, now: Date.now() });
+      return c.json({ roleId, updateCredits });
+    }
+    if (b.state !== "removed" || (b.ban !== undefined && typeof b.ban !== "boolean")) throw new HttpError(400, "event_invalid", undefined, { field: "state" });
+    await removeEntry(c.env, { eventId, provider: DEFAULT_PROVIDER, roleId, reason: b.reason, ban: b.ban === true, actor, operationId, now: Date.now() });
+    return c.json({ roleId, state: b.ban ? "removed" : "withdrawn" });
   });
 
   app.use("/v1/me/card-events/*", async (c, next) => { await next(); c.header("Cache-Control", "private, no-store"); });
@@ -132,7 +142,7 @@ export function cardEventRoutes(deps: CardEventDeps): Hono<{ Bindings: Env }> {
     if (typeof roleId !== "string" || !roleId) throw new HttpError(400, "event_invalid", undefined, { field: "roleId" });
     if (replaceRoleId !== undefined && typeof replaceRoleId !== "string") throw new HttpError(400, "event_invalid", undefined, { field: "replaceRoleId" });
     const token = c.req.header("Authorization")!.replace(/^Bearer\s+/i, "");
-    await enterEvent(c.env, { event, memberId, provider: DEFAULT_PROVIDER, roleId, token, replaceRoleId, now: Date.now() });
+    await enterEvent(c.env, { event, memberId, provider: DEFAULT_PROVIDER, roleId, token, deviceHash: await hashDeviceToken(c.env, c.req.header("X-Device-Token")), replaceRoleId, now: Date.now() });
     return mine(c, event, memberId);
   });
 

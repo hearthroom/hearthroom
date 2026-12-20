@@ -68,7 +68,7 @@ function isConflictSealError(error: unknown): boolean {
     }
   }
   const msg = String(error);
-  return msg.includes('submission_pending') || msg.includes('reviewer_card_deletion_restricted');
+  return msg.includes('CHECK constraint failed: update_credits') || msg.includes('submission_pending') || msg.includes('reviewer_card_deletion_restricted');
 }
 
 function isPermanentSealError(error: unknown): boolean {
@@ -180,7 +180,8 @@ export async function processSealJob(
     }
     const rating = JSON.parse(job.rating_json) as RatingResult;
     const fandom = JSON.parse(job.fandom_json) as ResolvedFandom;
-    const draftRole = JSON.parse(job.draft_role_json) as UpstreamRole;
+    // 定時送審沒有在作者端暫存草稿，指紋以這次實際封存的內容為準。
+    const draftRole = job.draft_role_json === '{}' ? { ...sealed, roleId: job.source_role_id, gameProjection } : JSON.parse(job.draft_role_json) as UpstreamRole;
     const consent = version.visibility_consent ? JSON.parse(version.visibility_consent) as PublicationConsent : null;
     const existing = await getCard(db, job.source_role_id, job.provider);
 

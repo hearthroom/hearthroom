@@ -3,7 +3,7 @@
  * 帶登入的身分讀：伺服器要認得是不是成員，並照這個人的成人開關決定給哪些卡。
  */
 import { reactive } from "vue";
-import type { EntryMode, EventKind, EventPhase, EventTimes } from "../../../shared/card-events";
+import { eventContentLocked, type EntryMode, type EventKind, type EventPhase, type EventTimes } from "../../../shared/card-events";
 import { ApiError, authHeaders, from, gamesAccess, json } from "./api";
 import type { Localized } from "./blog";
 import { rememberCards } from "./card-memory";
@@ -11,6 +11,7 @@ import { COMMUNITY_API } from "./config";
 import { confirmState, type ConfirmOptions } from "./confirm";
 import { eventsOpen } from "./features";
 import { i18n } from "./i18n";
+import { fetchWorkVisibility, type VisibilityRevision } from "./work-visibility";
 import { DEFAULT_PROVIDER, type ProviderId } from "./provider";
 import { useSession } from "./session";
 import type { CommunityCard } from "./types";
@@ -19,7 +20,7 @@ import type { WorkAccess } from "./work-visibility";
 /** 一屆（形狀同 src/card-event-list.ts 的 EventSummary）；groups 由早到晚。 */
 export interface EventSummary {
   id: string; kind: EventKind; entryMode: EntryMode; phase: EventPhase; title: string; intro: string; bannerUrl: string | null;
-  startsAt: number | null; signupUntil: number | null; contentUntil: number | null; groups: { no: number; releaseAt: number }[];
+  startsAt: number | null; signupUntil: number | null; contentUntil: number | null; contentResumeAt?: number | null; groups: { no: number; releaseAt: number }[];
   entered: number; publicCards: number; scoreDays: number; rehearsal: boolean;
 }
 export type EventSort = "heat" | "favorites" | "talks" | "rank";
@@ -48,7 +49,7 @@ export async function fetchEventCards(id: string, query: { sort?: EventSort; gro
 
 // ---- 作者報名 ----
 /** 自己報的一張卡（形狀同 src/card-events.ts 的 MyEntry）。name 是 null：還沒送審過，站上沒有卡名。removed：被站方移出，不能再報這一屆，也不佔名額。 */
-export interface MyEntry { roleId: string; name: string | null; coverUrl: string | null; review: "none" | "pending" | "approved" | "rejected"; group: number | null; enteredAt: number; removed?: true }
+export interface MyEntry { roleId: string; name: string | null; coverUrl: string | null; review: "none" | "pending" | "approved" | "rejected"; group: number | null; enteredAt: number; removed?: true; published?: true; updateCredits?: number; autoStatus?: string }
 export interface MyEntries { entries: MyEntry[]; limit: number }
 export interface MyEvent extends MyEntries { event: EventSummary }
 
@@ -60,7 +61,17 @@ async function mine(method: string, eventId: string, path: string, token: string
 export async function fetchMyEntries(eventId: string, token: string): Promise<MyEntries> { return mine("GET", eventId, "", token); }
 /** 已經報過的再報一次照樣成功，所以回應遺失時直接再送一次就好；換卡也是。 */
 export async function enterEvent(eventId: string, roleId: string, token: string, replaceRoleId?: string): Promise<void> {
-  await mine("PUT", eventId, "/entry", token, { roleId, replaceRoleId });
+  const send = () => mine("PUT", eventId, "/entry", token, { roleId, replaceRoleId });
+  try { await send(); } catch (error) {
+    if (!(error instanceof ApiError) || error.code !== "event_rating_required") throw error;
+    const { fetchRatingDraft, saveRatingDraft } = await import("./api");
+    const { askRating } = await import("./rating");
+    const saved = await fetchRatingDraft(roleId, token);
+    const answers = await askRating(saved.answers, saved.ratingFloor ?? null, saved.ratingLock ?? null);
+    if (!answers) throw new ApiError(409, i18n.global.t("events.error.event_rating_required"), "event_rating_required");
+    await saveRatingDraft(roleId, answers, token);
+    await send();
+  }
 }
 export async function withdrawEvent(eventId: string, roleId: string, token: string): Promise<void> {
   await mine("DELETE", eventId, `/entry/${encodeURIComponent(roleId)}`, token);
@@ -68,16 +79,27 @@ export async function withdrawEvent(eventId: string, roleId: string, token: stri
 /** 沒有確切答案的失敗（斷線、5xx）：伺服器可能已經做了。 */
 export const uncertain = (e: unknown): boolean => !(e instanceof ApiError) || e.status >= 500;
 
-/** 參賽卡還可能存在的階段（伺服器在 ended 之後仍鎖著，直到站方結束試辦）。 */
+/** 參賽紀錄在活動結束後仍可查閱，更新權限由禁止更新時段決定。 */
 const LIVE = ["signup", "closed", "locked", "running", "ended"];
 /** 還在進行的報名制屆次裡自己報了什麼。 */
 export const myEvents = (items: EventSummary[], token: string): Promise<MyEvent[]> =>
   Promise.all(items.filter((e) => e.entryMode === "signup" && LIVE.includes(e.phase))
     .map(async (event) => ({ event, ...(await fetchMyEntries(event.id, token)) })));
+/** 預發布已核准的審核單在上架前仍是 pending，對作者要顯示真實的審核進度。 */
+export type EnteredEvent = EventSummary & { heldApproval?: boolean; contentLocked?: boolean; updateCredits?: number; autoStatus?: string };
+/** 首批公開取決於放出時間，內容截止可以更晚。 */
+export const firstBatchDeadline = (e: EventSummary) => e.groups[0]?.releaseAt ?? e.contentUntil!;
+export function entryStatus(m: MyEvent | undefined, roleId: string, now: number): EnteredEvent | null {
+  if (!m) return null;
+  const e = m.entries.find(e => e.roleId === roleId && !e.removed);
+  if (!e) return null;
+  return { ...m.event, heldApproval: e.review === "approved" && !e.published, updateCredits: e.updateCredits, autoStatus: e.autoStatus, contentLocked: !e.updateCredits && eventContentLocked(m.event.phase, m.event.contentUntil, now, m.event.contentResumeAt) };
+}
 /** 這張卡正在參加哪一屆；沒開功能的人不發請求。 */
-export async function enteredEvent(roleId: string, token: string): Promise<EventSummary | null> {
+export async function enteredEvent(roleId: string, token: string): Promise<EnteredEvent | null> {
   if (!eventsOpen.value) return null;
-  return entered(await myEvents((await fetchEvents()).items, token), roleId)?.event ?? null;
+  const list = await fetchEvents();
+  return entryStatus(entered(await myEvents(list.items, token), roleId), roleId, list.now);
 }
 const entered = (list: MyEvent[], roleId: string) => list.find((m) => m.entries.some((e) => e.roleId === roleId && !e.removed));
 
@@ -152,20 +174,21 @@ async function choices(roleId: string, access: WorkAccess): Promise<EventOption[
  * 送審的那一步連同報名：先報名、成功了才送審。一次送審用一份，報名成功後重試只補送審。
  * 報名沒成功就不送審；送審沒成功時卡片已經在參賽，確認框與頁面都要說。
  */
-export function eventSubmission(choice: EventChoice, roleId: string) {
+export function eventSubmission(choice: EventChoice, roleId: string, expected?: VisibilityRevision) {
   const { event } = choice, t = i18n.global.t;
+  let bound: VisibilityRevision | undefined;
   let done = choice.eventId === null, unsure = false, left = "";
   return {
     /** 併進送審確認框的選項 */
     confirm: (event ? {
-      consequences: [t(done ? "events.submit.entered" : "events.submit.enter", { title: event.title }), t(event.rehearsal ? "events.ask.trial" : "events.ask.hold")],
+      consequences: [t(done ? "events.submit.entered" : "events.submit.enter", { title: event.title }), t(event.rehearsal ? "events.ask.trial" : ["running", "ended"].includes(event.phase) ? "events.editor.fixed" : "events.ask.hold")],
       ...(done ? {} : { confirmText: t("events.submit.confirm") }),
     } : {}) as Partial<ConfirmOptions>,
     /** 動過報名或參賽卡的送審，而且沒有完成：頁面要重讀公開範圍，並顯示 message */
     unfinished: false,
     /** 頁面上的話：接在已經有的原因（例如字數不足）後面，不蓋掉它 */
     message: (reason: string): string => [reason, left].filter(Boolean).join(" "),
-    async send<R>(token: string, submit: () => Promise<R>): Promise<R> {
+    async send<R>(token: string, submit: (bound?: VisibilityRevision) => Promise<R>): Promise<R> {
       this.unfinished = !!event;
       if (event && !done) {
         left = "";
@@ -178,7 +201,16 @@ export function eventSubmission(choice: EventChoice, roleId: string) {
         done = true;
       }
       try {
-        const result = await submit();
+        // 同一次確認中先報名會綁定私人託管。只接受同一份核准、仍然私人且可送審的新權限版本。
+        if (expected && choice.eventId && !bound) {
+          const { workVisibility: latest } = await fetchWorkVisibility(roleId, token, DEFAULT_PROVIDER);
+          if (!latest || latest.access !== "private" || latest.everPublic || latest.syncState !== "complete" ||
+              latest.approvalRevision !== expected.approvalRevision || !latest.actions.includes("submit_review")) {
+            throw new ApiError(409, t("workspace.submitConflict"), "visibility_operation_conflict");
+          }
+          bound = { policyRevision: latest.policyRevision, approvalRevision: latest.approvalRevision };
+        }
+        const result = await submit(bound);
         this.unfinished = false;
         return result;
       } catch (e) {
@@ -201,14 +233,15 @@ export interface StaffEvent extends EventTimes {
 }
 export interface StaffEventInput {
   id: string; kind: EventKind; title: Localized; intro: Localized; bannerKey: string | null;
-  signupFrom: number | null; signupUntil: number | null; contentUntil: number | null; perAuthor: number; scoreDays: number; groups: { no: number; releaseAt: number | null }[];
+  signupFrom: number | null; signupUntil: number | null; contentUntil: number | null; contentResumeAt?: number | null; perAuthor: number; scoreDays: number; groups: { no: number; releaseAt: number | null }[];
 }
 /**
- * 站方看一張參賽卡（形狀同 src/card-events.ts 的 StaffEntry）。name 是 null：從沒送審過、看的人不能看，或卡已經不在了。
+ * 站方看一張參賽卡（形狀同 src/card-events.ts 的 StaffEntry）。name 是 null：沒有可用的卡名、看的人不能看，或卡已經不在了。
  * hidden：審核員刪了、還能復原；purged：已清除；deleted：作者刪了；removed：已移出這一屆。
  */
 export interface StaffEntry {
-  roleId: string; name: string | null; author: string; adult: boolean; adultHidden?: true; review: MyEntry["review"]; group: number | null;
+  roleId: string; cardId: string | null; name: string | null; author: string; adult: boolean; adultHidden?: true; review: MyEntry["review"]; group: number | null;
+  updateCredits?: number; autoStatus?: string;
   state: "entered" | "hidden" | "purged" | "deleted" | "removed";
 }
 export interface StaffEventDetail { canEdit: boolean; event: StaffEvent; entries: StaffEntry[] }
@@ -236,5 +269,8 @@ export const setStaffEventState = (id: string, state: "open" | "cancelled", oper
   manage<StaffEvent>(token, `/${encodeURIComponent(id)}/state`, "POST", { state, operationId, expectedRevision });
 export const assignEventGroups = (id: string, items: { roleId: string; group: number | null }[], operationId: string, token: string, expectedRevision: number) =>
   manage<StaffEvent>(token, `/${encodeURIComponent(id)}/groups`, "PUT", { items, operationId, expectedRevision });
-export const removeEventEntry = (id: string, roleId: string, reason: string, operationId: string, token: string) =>
-  manage<{ roleId: string }>(token, `/${encodeURIComponent(id)}/entries/${encodeURIComponent(roleId)}/state`, "POST", { state: "removed", reason, operationId });
+export const removeEventEntry = (id: string, roleId: string, reason: string, operationId: string, token: string, ban = false) =>
+  manage<{ roleId: string }>(token, `/${encodeURIComponent(id)}/entries/${encodeURIComponent(roleId)}/state`, "POST", { state: "removed", reason, operationId, ban });
+export type EntryAction = "grant_update" | "revoke_update" | "unban_entry";
+export const manageEventEntry = (id: string, roleId: string, state: EntryAction, operationId: string, token: string) =>
+  manage<{ roleId: string; updateCredits: number }>(token, `/${encodeURIComponent(id)}/entries/${encodeURIComponent(roleId)}/state`, "POST", { state, operationId });

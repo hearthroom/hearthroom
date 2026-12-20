@@ -1,4 +1,5 @@
 import { eventPhase, nextBoundary, type EntryMode, type EventKind, type EventPhase } from "../shared/card-events";
+import { XMAS_2026 } from "../shared/xmas-2026";
 import { ADULT_TAG_KEYS, TAG_CATALOG, tagNamesFor, visibleCardTags } from "../shared/tag-catalog";
 import { imageUrl, LOCALES, type Locale, type Localized } from "./blog";
 import { listEvents, NOT_DELETED, type CardEvent } from "./card-events";
@@ -15,7 +16,7 @@ export type EventSort = "heat" | "favorites" | "talks" | "rank";
 export interface EventSummary {
   id: string; kind: EventKind; entryMode: EntryMode; phase: EventPhase; title: string; intro: string; bannerUrl: string | null;
   /** 報名制是開始報名、窗口制是開始收卡 */
-  startsAt: number | null; signupUntil: number | null; contentUntil: number | null; groups: { no: number; releaseAt: number }[];
+  startsAt: number | null; signupUntil: number | null; contentUntil: number | null; contentResumeAt?: number | null; groups: { no: number; releaseAt: number }[];
   entered: number; publicCards: number; scoreDays: number; rehearsal: boolean;
 }
 type Item = { id: number; heat: number; favorites: number; talks: number; adult: boolean; tags: string[]; group: number | null; rank: number | null; publishedAt: number };
@@ -24,8 +25,6 @@ type Ctx = Pick<ExecutionContext, "waitUntil">;
 
 /** 作者用哪一種語言寫的都算同一個類型；目錄外的字不是類型（shared/tag-catalog）。 */
 const KEY_OF = new Map(TAG_CATALOG.flatMap((e) => Object.values(e.names).map((name) => [name, e.key] as const)));
-/** 聖誕的名次存在這個活動鍵下（xmas-pick.ts 的 EVENT）。 */
-const XMAS_AWARDS = "xmas2026";
 
 const cardLang = (lang: string) => (["en", "ja", "ko"].includes(lang) ? lang : "zh");
 const locale = (lang: string): Locale => (LOCALES.includes(lang as Locale) ? (lang as Locale) : "zh-Hant");
@@ -43,22 +42,22 @@ const toItem = (r: Row): Item => ({
 async function load(db: D1Database, event: CardEvent): Promise<Item[]> {
   if (event.entryMode === "window") {
     if (event.windowFrom === null || event.windowUntil === null) return [];
-    const { results } = await db.prepare(`SELECT ${COLUMNS}, p.published_at AS at, NULL AS grp, a.rank AS rank
+    const { results } = await db.prepare(`SELECT ${COLUMNS}, p.published_at AS at, NULL AS grp, NULL AS rank
       FROM rank_publications p CROSS JOIN cards c ON c.id = p.card_id
-      LEFT JOIN event_pick_awards a ON a.card_id = c.id AND a.event = ?3
-      WHERE p.published_at >= ?1 AND p.published_at < ?2 AND ${PUBLIC_CARD}`).bind(event.windowFrom, event.windowUntil, XMAS_AWARDS).all<Row>();
+      WHERE p.published_at >= ?1 AND p.published_at < ?2 AND ${PUBLIC_CARD}`).bind(event.windowFrom, event.windowUntil).all<Row>();
     return results.map(toItem);
   }
   if (event.rehearsal) return [];
-  const { results } = await db.prepare(`SELECT ${COLUMNS}, c.registered_at AS at, e.group_no AS grp, NULL AS rank
+  const { results } = await db.prepare(`SELECT ${COLUMNS}, c.registered_at AS at, e.group_no AS grp, a.rank AS rank
     FROM card_event_entries e CROSS JOIN cards c ON c.provider = e.provider AND c.source_role_id = e.source_role_id
-    WHERE e.event_id = ? AND e.state = 'entered' AND e.group_no IS NOT NULL AND ${NOT_DELETED("e")} AND ${PUBLIC_CARD}`).bind(event.id).all<Row>();
+    LEFT JOIN event_pick_awards a ON a.card_id=c.id AND a.event=?
+    WHERE e.event_id = ? AND e.state = 'entered' AND e.group_no IS NOT NULL AND ${NOT_DELETED("e")} AND ${PUBLIC_CARD}`).bind(event.id === XMAS_2026.pick.eventId ? XMAS_2026.pass : null, event.id).all<Row>();
   return results.map(toItem);
 }
 
 /** 這一刻讀者看得到的卡：成人門、報名制的組要已放出且不是演練。 */
 async function visible(env: Env, event: CardEvent, v: Viewer, now: number, ctx?: Ctx): Promise<Item[]> {
-  const { value } = await snapshot(env, ["card-event-roster-v1", event.id, event.revision, v.revision], 600, () => load(env.DB, event), ctx);
+  const { value } = await snapshot(env, ["card-event-roster-v2", event.id, event.revision, v.revision, event.groups.filter(g => g.releaseAt <= now).length], 600, () => load(env.DB, event), ctx);
   const releaseOf = new Map(event.groups.map((g) => [g.no, g.releaseAt]));
   const released = (i: Item) => event.entryMode === "window" || (!event.rehearsal && i.group !== null && (releaseOf.get(i.group) ?? Infinity) <= now);
   return value.filter((i) => (v.allowNsfw || !i.adult) && released(i));
@@ -66,9 +65,11 @@ async function visible(env: Env, event: CardEvent, v: Viewer, now: number, ctx?:
 
 export async function eventSummaries(env: Env, revision: number, lang: string, allowNsfw: boolean, now: number, ctx?: Ctx): Promise<{ items: EventSummary[]; current: string | null; now: number; nextAt: number | null }> {
   const events = (await listEvents(env.DB)).filter((e) => e.state !== "draft");
+  // 開賽時可能還在逐張確認發布。先查佇列，避免讀到空名單後直到活動結束都不再更新。
+  const releasing = await env.DB.prepare("SELECT 1 FROM card_event_release_queue WHERE release_at<=? LIMIT 1").bind(now).first();
   const signups = events.filter((e) => e.entryMode === "signup").map((e) => e.id);
   // 報名人數不分讀者；60 秒快照，免得每次開列表都數一次報名列。
-  const { value: entered } = await snapshot(env, ["card-event-entered-v1", signups], 60, async () => {
+  const { value: entered } = await snapshot(env, ["card-event-entered-v1", signups, revision], 60, async () => {
     const { results } = await env.DB.prepare(`SELECT e.event_id, COUNT(*) AS n FROM card_event_entries e
       WHERE e.event_id IN (SELECT value FROM json_each(?)) AND e.state = 'entered' AND ${NOT_DELETED("e")} GROUP BY e.event_id`)
       .bind(JSON.stringify(signups)).all<{ event_id: string; n: number }>();
@@ -78,13 +79,14 @@ export async function eventSummaries(env: Env, revision: number, lang: string, a
     const publicCards = (await visible(env, e, { revision, lang, allowNsfw }, now, ctx)).length;
     return {
       id: e.id, kind: e.kind, entryMode: e.entryMode, phase: eventPhase(e, now), title: text(e.title, lang), intro: text(e.intro, lang), bannerUrl: imageUrl(e.bannerKey),
-      startsAt: e.entryMode === "window" ? e.windowFrom : e.signupFrom, signupUntil: e.signupUntil, contentUntil: e.contentUntil, groups: e.groups,
+      startsAt: e.entryMode === "window" ? e.windowFrom : e.signupFrom, signupUntil: e.signupUntil, contentUntil: e.contentUntil, contentResumeAt: e.contentResumeAt, groups: e.groups,
       // 窗口制沒有報名這一步：進名單就是公開的卡，人數跟著成人門走。
       entered: e.entryMode === "window" ? publicCards : entered[e.id] ?? 0, publicCards, scoreDays: e.scoreDays, rehearsal: e.rehearsal,
     };
   }));
   // 階段照伺服器的 now 算；前端拿同一個 now 看「已放出幾組」，到 nextAt 再來讀一次
   const next = events.map((e) => nextBoundary(e, now)).filter((t) => t !== null);
+  if (releasing) next.push(now + 30_000);
   return { items, current: (items.find((i) => i.publicCards > 0) ?? items[0])?.id ?? null, now, nextAt: next.length ? Math.min(...next) : null };
 }
 
@@ -98,9 +100,14 @@ const sorts: Record<EventSort, (a: Item, b: Item) => number> = {
 };
 
 export async function eventCards(
-  env: Env, event: CardEvent, q: { sort?: EventSort; group?: number; tag?: string; offset: number; limit: number }, viewer: Viewer, ctx?: Ctx,
+  env: Env, events: CardEvent[], q: { sort?: EventSort; group?: number; tag?: string; offset: number; limit: number }, viewer: Viewer, ctx?: Ctx,
 ): Promise<{ items: { card: ReturnType<typeof toDiscoveryCard>; group: number | null; rank: number | null }[]; total: number; tags: string[]; ranked: boolean }> {
-  const seen = await visible(env, event, viewer, Date.now(), ctx);
+  // 每屆先套用放出時間與讀者權限，再合併去重、排序和分頁。不同屆的組號與名次不能混用。
+  const now = Date.now();
+  const lists = await Promise.all(events.map(e => visible(env, e, viewer, now, ctx)));
+  const seen = lists.length === 1 ? lists[0]! : Array.from(
+    new Map(lists.flat().map(i => [i.id, i])).values(), i => ({ ...i, group: null, rank: null }),
+  );
   const inGroup = q.group === undefined ? seen : seen.filter((i) => i.group === q.group);
   // 標籤照榜單的類型目錄算，回的、收的都是鍵；沒開成人內容的人看不到成人類型，拿鍵來問也是空的
   const allowed = (key: string) => viewer.allowNsfw || !ADULT_TAG_KEYS.has(key);
