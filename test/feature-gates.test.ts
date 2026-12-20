@@ -8,7 +8,8 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { upsertCard } from "../src/cards";
 import { GAME_API, carriesGameFields, featureOn, scrubGameFields } from "../src/feature-gates";
 import worker from "../src/index";
-import { bearer, eventsGate, gamesGate, makeMember, makeReviewer, resetDb, restoreUpstream, role, whoAmI } from "./helpers";
+import { upstream } from "../src/upstream";
+import { appAdmins, bearer, eventsGate, gamesGate, makeMember, makeReviewer, resetDb, restoreUpstream, role, whoAmI } from "./helpers";
 
 const MEMBER = 5101;
 const OUTSIDER = 5102;
@@ -124,6 +125,7 @@ describe("cards and boards", () => {
   });
 
   it("drops the game mark from a card page for non-members", async () => {
+    upstream.fetchArchiveCount = async () => 0;
     const id = (await board("", MEMBER)).json.items.find((i: { name: string }) => i.name === "Gate game").id;
     expect((await call(`/v1/cards/${id}?view=0`, MEMBER)).json.isGame).toBe(true);
     for (const user of [undefined, OUTSIDER]) expect((await call(`/v1/cards/${id}?view=0`, user)).json.isGame).toBe(false);
@@ -168,9 +170,10 @@ describe("card event APIs", () => {
     }
   });
   it("serves the real review route to staff in the group and to nobody else", async () => {
+    appAdmins();
     await makeReviewer(REVIEWER);
     await eventsGate("group", REVIEWER);
-    expect((await call("/v1/review/card-events", REVIEWER)).status).toBe(200);
+    expect(await call("/v1/review/card-events", REVIEWER)).toMatchObject({ status: 200, json: { canEdit: false } });
     // 同一個審核人，不在分組裡：跟不存在的路一模一樣（狀態、本體、快取標頭）
     await eventsGate("group", MEMBER);
     const same = (got: Awaited<ReturnType<typeof call>>) => ({ status: got.status, body: got.json, cache: got.cache });

@@ -4,7 +4,7 @@ import { getCard } from '../src/cards';
 import {approveFixtureResponse} from './hosted-fixture';
 import { SELF, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ratingBody, bearer, resetDb, restoreUpstream, rolesOnMainSite, rolesOnProviders, whoAmI } from "./helpers";
+import { ratingBody, bearer, resetDb, restoreUpstream, reviewUpstream, rolesOnMainSite, rolesOnProviders, whoAmI } from "./helpers";
 
 /**
  * 卡號與作者自看（玩家回報 2026-09-17）：
@@ -57,6 +57,7 @@ describe("卡號", () => {
   });
 
   it("撤回後訪客不能開啟；重新核准後沿用原號", async () => {
+    reviewUpstream();
     rolesOnMainSite({ roleId: "role-a", authorNumId: 10001 }, { roleId: "role-b", authorNumId: 10001 });
     await register("role-a");
     await register("role-b");

@@ -220,13 +220,13 @@ it.each(["sandbox", "classic"] as const)("reviews a %s game submission as part o
     expect(gameBoard.status).toBe(200);
     expect((await gameBoard.json<{items:unknown[]}>()).items)
       .toEqual(expect.arrayContaining([expect.objectContaining({ id: latest.cardId, isGame: true })]));
+    upstream.fetchArchiveCount = async () => 1;
     const cardPage = await call(`/v1/cards/${latest.cardId}?view=0`, "player");
     expect(cardPage.status).toBe(200);
     expect(await cardPage.json()).toMatchObject({
       isGame: true, promoImages,
       gameTagVotes: expect.arrayContaining(gameTags.map(id => expect.objectContaining({ id, author: true }))),
     });
-    upstream.fetchArchiveCount = async () => 1;
     const vote = await SELF.fetch(`https://c.test/v1/cards/${latest.cardId}/game-tags/19`, {
       method: "PUT", headers: bearer("player"),
     });

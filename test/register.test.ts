@@ -2,7 +2,7 @@ import {legacyPolicyFixture} from './work-policy-fixture';
 import {approveFixtureResponse} from './hosted-fixture';
 import { SELF, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { ratingBody, bearer, mainSiteDown, resetDb, restoreUpstream, rolesOnMainSite, whoAmI } from "./helpers";
+import { ratingBody, bearer, mainSiteDown, resetDb, restoreUpstream, reviewUpstream, rolesOnMainSite, whoAmI } from "./helpers";
 
 beforeEach(async () => {
   await resetDb();legacyPolicyFixture();
@@ -98,6 +98,7 @@ describe("登記", () => {
   });
 
   it("重複登記同一張 = 更新，不會產生第二筆", async () => {
+    reviewUpstream();
     rolesOnMainSite({ roleId: "role-1", authorNumId: 10001 });
     expect((await register({ roleId: "role-1" })).status).toBe(201);
     rolesOnMainSite({ roleId: "role-1", authorNumId: 10001, name: "改名後" });

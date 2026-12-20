@@ -10,6 +10,7 @@ import { upstream } from '../src/upstream';
 beforeEach(async () => {
   await resetDb();
   myRolesOnUpstream({ valid: [] });
+  vi.spyOn(upstream, 'setNickname').mockResolvedValue('ok');
   vi.spyOn(upstream, 'fetchMe').mockImplementation(async () => ({ accountNumId: 22, nickName: 'Provider name', avatar: '' }));
 });
 afterEach(() => { vi.restoreAllMocks(); restoreUpstream(); });

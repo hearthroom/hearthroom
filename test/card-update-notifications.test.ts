@@ -2,7 +2,7 @@ import { env, SELF } from 'cloudflare:test';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { approveFixtureResponse } from './hosted-fixture';
 import { legacyPolicyFixture } from './work-policy-fixture';
-import { bearer, identities, makeMember, ratingBody, resetDb, restoreUpstream, rolesOnMainSite } from './helpers';
+import { bearer, fetchAndWait, identities, makeMember, ratingBody, resetDb, restoreUpstream, reviewUpstream, rolesOnMainSite } from './helpers';
 import { assertUpdateCooldown, reserveUpdateNotification, sourceUpdateEligibility } from '../src/card-update';
 import { claim, stamp } from '../src/review';
 import { readOwnerVisibilities } from '../src/work-sharing';
@@ -16,7 +16,7 @@ import type { Env } from '../src/types';
 const log = '新增第二章劇情和兩條支線';
 const day = 86400000;
 let author: string, follower: string, collector: string, card: string;
-const submit = (intent: Record<string, unknown> = {}, operationId = crypto.randomUUID()) => SELF.fetch('https://c.test/v1/cards', {
+const submit = (intent: Record<string, unknown> = {}, operationId = crypto.randomUUID()) => fetchAndWait('https://c.test/v1/cards', {
   method: 'POST', headers: { 'Content-Type': 'application/json', ...bearer('author') },
   body: JSON.stringify({ roleId: 'draft', ...ratingBody(false), operationId, ...intent }),
 });
@@ -37,6 +37,7 @@ const notices = () => env.DB.prepare("SELECT * FROM community_notifications WHER
 beforeEach(async () => {
   await resetDb(); identities({ author: 10001, follower: 20001, collector: 20002 });
   rolesOnMainSite({ roleId: 'draft', authorNumId: 10001, name: '合成測試' });
+  reviewUpstream(); // Update diffs read both the previous and the newly sealed revision.
   author = await makeMember(10001); follower = await makeMember(20001); collector = await makeMember(20002);
   const response = await approveFixtureResponse(await submit());
   expect(response.status).toBe(201); card = String((await response.json() as { id: string }).id);

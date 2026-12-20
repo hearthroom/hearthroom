@@ -27,6 +27,7 @@ it('denies reviewers/managers and upstream outages and emits admin outcome metri
  const metrics=await (await SELF.fetch('https://c.test/metrics')).text();expect(metrics).toContain('operation="official_admin",outcome="denied"');expect(metrics).toContain('operation="official_admin",outcome="error"');expect(metrics).not.toContain(target);
 });
 it('ignores self-profile official forgery and never exposes internal member IDs',async()=>{
+ upstream.setNickname=async()=>'ok' as const;
  const response=await SELF.fetch('https://c.test/v1/me/profile',{method:'PUT',headers:{...bearer('ordinary'),'Content-Type':'application/json'},body:JSON.stringify({displayName:'Official',official:true,is_official:1})});expect(response.status).toBe(200);
  expect((await env.DB.prepare('SELECT is_official FROM members WHERE id=?').bind(actor).first())?.is_official).toBe(0);
  expect(JSON.stringify(await read('/v1/authors/aaaaaabb'))).not.toContain(target);

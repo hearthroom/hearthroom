@@ -1,6 +1,6 @@
 import { env, createExecutionContext, createScheduledController, waitOnExecutionContext } from 'cloudflare:test';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { makeMember, recordD1, resetDb, restoreUpstream } from './helpers';
+import { makeMember, recordD1, resetDb, restoreUpstream, rolesOnMainSite } from './helpers';
 import worker from '../src/index';
 import { rankTransport, RANK_RETRY_CRON } from '../src/rank-maintenance';
 import { badgeStatsTransport } from '../src/badge-stats';
@@ -74,6 +74,7 @@ it('keeps draining the outbox when rank and badge work fail', async () => {
 });
 
 it('no longer drains on the hourly maintenance cron, so one minute never runs two drains', async () => {
+  rolesOnMainSite({ roleId: 'rank-hosted', authorNumId: 11 });
   await run('17 * * * *', at + 3 * 86400000);
   expect(pulls).toHaveLength(0);
 });

@@ -1,14 +1,31 @@
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-pool-workers";
+import { type Request, Response } from "miniflare";
 import { defineConfig } from "vitest/config";
 
 const migrations = await readD1Migrations("./migrations");
 const catalogMigrations = await readD1Migrations("./catalog-migrations");
 
+// One recorder per Worker pool instance. A caught fetch error must still fail the test.
+function blockExternalRequests() {
+  const requests: string[] = [];
+  return {
+    outboundService(request: Request) {
+      const { origin, pathname } = new URL(request.url);
+      requests.push(`${request.method} ${origin}${pathname}`);
+      return new Response("Unmocked outbound request", { status: 503 });
+    },
+    serviceBindings: {
+      TEST_OUTBOUND: () => new Response(requests.splice(0).join("\n")),
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
-    cloudflareTest({
+    cloudflareTest(() => ({
       wrangler: { configPath: "./wrangler.toml" },
       miniflare: {
+        ...blockExternalRequests(),
         d1Databases: ["TEST_PUBLIC_CATALOG"],
         bindings: {
           TEST_MIGRATIONS: migrations,
@@ -51,13 +68,13 @@ export default defineConfig({
           ASYNC_SEAL_ENABLED: "false",
         },
       },
-    }),
+    })),
   ],
   test: {
     // 只跑 Worker 自己的測試。前端在 web/ 有自己的 vitest（環境與別名都不同），
     // 不限定範圍的話這裡會把它掃進來，然後在 workerd 裡解不開 @/ 別名而爆掉。
     include: ["test/**/*.test.ts"],
-    setupFiles: ["./test/apply-migrations.ts"],
+    setupFiles: ["./test/apply-migrations.ts", "./test/no-network.ts"],
     // 私倉 Linux runner 的跨路由與排名維護整合測試曾超過 5 秒。
     ...(process.env.HEARTHROOM_PRIVATE_RELEASE_TESTS === "1" ? { testTimeout: 15_000 } : {}),
   },

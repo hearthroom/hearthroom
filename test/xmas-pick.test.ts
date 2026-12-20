@@ -93,11 +93,16 @@ it.skipIf(PICK_SETTLE_PAUSED)('settles once on the settle date: only cards first
 });
 
 it('paused: due and switched on, nothing is scored, settled or paid', async () => {
+  // Regular leaderboard payouts still run while the Christmas pick is paused.
+  const pay = vi.fn<typeof rankTransport.pay>(async (_env, _token, input) => input);
+  rankTransport.pay = pay;
   await cohort();
   await rankMaintenance(on, SETTLE);
   await rankPaymentMaintenance(on, SETTLE + 60_000);
   expect(await env.DB.prepare('SELECT COUNT(*) n FROM event_pick_settlements').first('n')).toBe(0);
   expect(await awards()).toEqual([]);
+  expect(pay.mock.calls.some(([, , input, pool]) =>
+    pool === 'default' || input.key.startsWith('pick-') || input.campaignRef.startsWith('pick:'))).toBe(false);
 });
 
 it.skipIf(PICK_SETTLE_PAUSED)('does not settle while the switch is off or in preview, nor before every entrant is scored', async () => {
