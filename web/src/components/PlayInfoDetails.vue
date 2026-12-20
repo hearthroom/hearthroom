@@ -46,6 +46,10 @@ const artStep = ref(0);
 const art = computed(() => (props.card.avatarUrl ? thumbChain(props.card.avatarUrl) : [])[artStep.value] ?? "");
 watch(() => props.card.avatarUrl, () => { artStep.value = 0; });
 
+// 面板和分頁切走只會隱藏，回來時收起上次的熱度說明。
+const heatHintOpen = ref(false);
+watch([locale, () => props.card.id, () => playSocial.tab, () => playSocial.open], () => { heatHintOpen.value = false; });
+
 /** 介紹：作者寫的 Markdown；沒寫就整塊不畫（簡介已在上面）。超過約九行先收起來 */
 const readmeHtml = computed(() => (props.readme.trim() ? displayHtml(renderReadme(props.readme), locale.value) : ""));
 const introBox = ref<HTMLElement | null>(null);
@@ -140,9 +144,21 @@ onBeforeUnmount(() => { introObserver?.disconnect(); clearTimeout(copiedTimer); 
 
     <dl class="pip-info__stats">
       <div class="stat"><dt>{{ t("card.stat.talk") }}</dt><dd>{{ compact(card.talkNum) }}</dd></div>
-      <div class="stat" :title="t('card.stat.heatHint')"><dt>{{ t("card.stat.heat") }}</dt><dd>{{ (card.heat ?? 0) > 0 ? compact(card.heat!) : "—" }}</dd></div>
+      <div class="stat" :title="heatHintOpen ? undefined : t('card.stat.heatHint')">
+        <dt>
+          <button type="button" class="stat__hint-toggle" :aria-expanded="heatHintOpen"
+            aria-controls="pip-heat-hint" @click="heatHintOpen = !heatHintOpen">
+            {{ t("card.stat.heat") }}
+            <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+              <circle cx="8" cy="8" r="6.5" /><path d="M8 7.5v3.75M8 4.75v.1" />
+            </svg>
+          </button>
+        </dt>
+        <dd>{{ (card.heat ?? 0) > 0 ? compact(card.heat!) : "—" }}</dd>
+      </div>
       <div class="stat"><dt>{{ t("card.stat.follow") }}</dt><dd>{{ compact(card.favoriteCount ?? 0) }}</dd></div>
     </dl>
+    <p v-show="heatHintOpen" id="pip-heat-hint" class="stat__hint">{{ t("card.stat.heatHint") }}</p>
 
     <!-- 介紹還在路上：先佔一塊骨架；讀不到：頁首與上面照畫，這裡放錯誤與重新載入 -->
     <section v-if="detailStatus === 'loading' && !readmeHtml" class="pip-info__intro-loading" :aria-label="t('card.about')" aria-busy="true">
@@ -211,7 +227,18 @@ onBeforeUnmount(() => { introObserver?.disconnect(); clearTimeout(copiedTimer); 
 .pip-info__fandom { color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); background: transparent; }
 .pip-info__stats { display: grid; grid-template-columns: repeat(3, 1fr); grid-template-rows: auto auto; align-items: baseline; gap: 0 var(--s-2); margin: 0; padding: var(--s-3) 0; box-shadow: 0 -1px 0 var(--line), 0 1px 0 var(--line); text-align: center; }
 .pip-info__stats .stat { display: grid; grid-row: span 2; grid-template-rows: subgrid; }
+.pip-info__stats .stat dt { display: flex; align-items: center; justify-content: center; }
 .pip-info__stats .stat dd { font-size: 17px; font-weight: 600; }
+.stat__hint-toggle {
+  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+  min-width: var(--h-sm); min-height: var(--h-sm); padding: 0 4px; border: 0; border-radius: var(--r-sm);
+  background: none; color: var(--text-3); font: inherit; cursor: pointer;
+}
+.stat__hint-toggle:focus-visible { outline-offset: -2px; }
+.stat__hint-toggle:hover, .stat__hint-toggle[aria-expanded="true"] { color: var(--accent-text); }
+.stat__hint { margin: 0; font-size: 13px; line-height: 1.55; color: var(--text-2); }
+.stat__hint:lang(ko) { word-break: keep-all; }
+.stat__hint:lang(ja) { word-break: auto-phrase; }
 .pip-info__h { margin: 0 0 var(--s-2); font-size: 14px; font-weight: 600; }
 .pip-info__intro { position: relative; overflow: hidden; }
 .pip-info__intro :deep(.readme) { font-size: 14px; line-height: 1.7; }
