@@ -11,7 +11,7 @@ import { claimSelfRefresh, runSelfRefresh } from '../badge-stats';
 import { syncAppearance, saveAppearance, appearanceMedia, ownAppearance } from './appearance';
 import { passWall, requirePassAccess, previewStatus, readPass, syncPass } from './pass';
 import { XMAS_2026, xmas2026Mode } from '../../shared/xmas-2026';
-import { PICK_AT, pickShowcase } from '../xmas-pick';
+import { PICK_AT, PICK_SHOWCASE_HIDDEN, pickShowcase } from '../xmas-pick';
 import { requireYearReportOpen, yearReport } from '../year-report';
 import { bumpOp } from '../ops-metrics';
 import { Hono, type Context } from "hono";
@@ -162,6 +162,8 @@ app.post("/v1/me/year-report/poster", async c => {
  * 所有人共用排名快照，回應依讀者的標籤鎖過濾，限制級一律不上，見 ../xmas-pick.ts。
  */
 app.get("/v1/xmas2026/pick", async c => {
+  // owner 2026-12-20：首頁聖誕精選先下架（P0），規則與呈現另議；排名與結算照跑，只是不展示。
+  if (PICK_SHOWCASE_HIDDEN) throw new HttpError(404, "not_found");
   const mode = xmas2026Mode(c.env.XMAS2026);
   if (mode !== "on") await requirePassAccess(c);
   const now = Date.now();

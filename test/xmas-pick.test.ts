@@ -6,6 +6,7 @@ import { RANK_DURATION } from '../src/rank-settlement';
 import { cardRewardTransport } from '../src/card-reward-service';
 import { snapshotCache } from '../src/snapshot-cache';
 import { XMAS_2026 } from '../shared/xmas-2026';
+import { PICK_SHOWCASE_HIDDEN } from '../src/xmas-pick';
 import type { Env } from '../src/types';
 
 /**
@@ -134,7 +135,16 @@ it('grants the badge and looks when a winner links a community account later', a
 type Slot = { phase: 'live' | 'final'; items: { rank: number; card: { num: number; rating?: string } }[] };
 const slot = (token?: string) => SELF.fetch('https://c.test/v1/xmas2026/pick?lang=zh', { headers: token ? bearer(token) : {} });
 
-it('homepage slot: switch off 404, preview for admins and internal accounts only, on for everyone', async () => {
+it('homepage slot is withdrawn: 404 even with the switch on and inside the showcase window', async () => {
+  settings.XMAS2026 = 'on';
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(START + 86400_000);
+  expect((await slot()).status).toBe(404);
+  expect((await slot('admin')).status).toBe(404);
+});
+
+// 首頁展示下架期間（PICK_SHOWCASE_HIDDEN），以下兩條展示行為暫停；重新上架時改回 it。
+it.skipIf(PICK_SHOWCASE_HIDDEN)('homepage slot: switch off 404, preview for admins and internal accounts only, on for everyone', async () => {
   vi.useFakeTimers({ toFake: ['Date'] });
   vi.setSystemTime(START + 86400_000);
   settings.XMAS2026 = undefined;
@@ -152,7 +162,7 @@ it('homepage slot: switch off 404, preview for admins and internal accounts only
   expect((await slot()).status).toBe(404);
 });
 
-it('homepage slot shows live standings by heat, then the result, never adult cards, keeping the real rank', async () => {
+it.skipIf(PICK_SHOWCASE_HIDDEN)('homepage slot shows live standings by heat, then the result, never adult cards, keeping the real rank', async () => {
   settings.XMAS2026 = 'on';
   await cohort();
   vi.useFakeTimers({ toFake: ['Date'] });

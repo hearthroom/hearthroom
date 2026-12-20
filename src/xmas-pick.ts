@@ -17,6 +17,8 @@ import {bumpOp} from './ops-metrics';
  * Adult cards rank and get paid like any other; only the homepage slot leaves them out.
  */
 const PICK=XMAS_2026.pick,EVENT=XMAS_2026.pass;
+/** Homepage showcase is withdrawn until the owner settles how the pick is presented; ranking and payment still run. */
+export const PICK_SHOWCASE_HIDDEN=true;
 export const PICK_AT={start:Date.parse(PICK.publish.start),end:Date.parse(PICK.publish.end),settle:Date.parse(PICK.settle),showcaseEnd:Date.parse(PICK.showcaseEnd)};
 const HEAT_MS=PICK.heatDays*86400000;
 const BADGE='event_xmas_2026_pick',SOURCE='xmas_pick',LOOKS=['frame_xmas_crystal_a','tag_xmas_pick'];
