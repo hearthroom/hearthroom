@@ -106,7 +106,8 @@ function mineItems() {
 }
 function emptyDraft(id, roleId) {
   return {
-    workshopId: id, revision: 1, kind: owner() ? "dlc" : "lorebook", card: { roleId, cardId: "c-demo", num: 100001, name: "霧港燈塔", ownerIsMe: owner() },
+    // 模擬真實 Provider：card.num 是 role.public_no，與社群站六位數卡號（100001）不同。
+    workshopId: id, revision: 1, kind: owner() ? "dlc" : "lorebook", card: { roleId, cardId: "c-demo", num: 42, name: "霧港燈塔", ownerIsMe: owner() },
     name: "", summary: "", readme: "", coverUrl: "", rating: null, ratingAnswers: null, worldbook: [],
     rules: { version: 1, rules: [], statusbar: "", lowered: false }, opening: { mode: "greeting", welcome: "", alternates: [], prologue: [], openingPage: "" },
     updateNote: "", published: null, changedSincePublish: false,

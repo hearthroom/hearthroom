@@ -136,6 +136,7 @@ export interface WorkshopDraft {
   workshopId: string; revision: number;
   kind: ExtensionLayer;
   playerShare?: PlayerShare;
+  /** card.num 是 Provider 的 role.public_no，不是本站卡號（card_numbers.num）；站內連結改用 /v1/me/workshops 的 card.num 或 card.roleId */
   card: { roleId: string; cardId: string; num: number; name: string; ownerIsMe: boolean; entryContentMax?: number; rating?: string; legacyDefaultAttach?: boolean };
   name: string; summary: string; readme: string; coverUrl: string;
   rating: string | null; ratingAnswers: Record<string, unknown> | null;

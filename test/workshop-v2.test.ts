@@ -202,3 +202,62 @@ it('returns a private 400 for malformed owner-action JSON',async()=>{
  const r=await SELF.fetch('https://c.test/v1/workshops/invalid/owner-action',{method:'POST',headers:{...bearer('owner'),'Content-Type':'application/json'},body:'{'});
  expect(r.status).toBe(400);expect(r.headers.get('Cache-Control')).toContain('no-store');
 });
+
+it('player extension trial resolves general and adult cards by community num or source roleId, while provider public_no 404s', async () => {
+ rolesOnMainSite({ roleId: 'v2-synthetic-adult-card', authorNumId: 74001, name: 'Synthetic adult card' });
+ const createdAdult = await approveFixtureResponse(await SELF.fetch('https://c.test/v1/cards', {
+  method: 'POST',
+  headers: { ...bearer('owner'), 'Content-Type': 'application/json' },
+  body: JSON.stringify({ roleId: 'v2-synthetic-adult-card', operationId: crypto.randomUUID(), ...ratingBody(true) }),
+ }));
+ expect(createdAdult.status).toBe(201);
+ const adultCardId = Number(((await createdAdult.json()) as { id: string }).id);
+ const adultWork = await env.DB.prepare("SELECT id FROM works WHERE source_provider='arkolink' AND source_role_id='v2-synthetic-adult-card'").first<{ id: string }>();
+
+ // Provider role.public_no (e.g. 42) is not a 6-digit D1 card number: old /play/<public_no> hits 404.
+ const stalePublicNo = await SELF.fetch('https://c.test/v1/cards/42', { headers: bearer('creator') });
+ expect(stalePublicNo.status).toBe(404);
+
+ // /v1/me/workshops resolves real D1 card numbers for both general and adult player extensions.
+ const wsGeneral = crypto.randomUUID();
+ const wsAdult = crypto.randomUUID();
+ workshopUpstream.mine = async () => ({
+  items: [
+   { workshopId: wsGeneral, workId, sourceRoleId: 'v2-synthetic-card', kind: 'lorebook', name: 'General 220', summary: 's', coverUrl: '', rating: 'G', loreCount: 220, residentChars: 100, joinCount: 0, publishedVersion: 0, updatedAt: Date.now(), kinds: ['lore'], status: 'draft', ownerState: 'visible', workshopClosed: false, cardName: 'Synthetic workshop v2' },
+   { workshopId: wsAdult, workId: adultWork!.id, sourceRoleId: 'v2-synthetic-adult-card', kind: 'lorebook', name: 'Adult 220', summary: 's', coverUrl: '', rating: 'R', loreCount: 220, residentChars: 100, joinCount: 0, publishedVersion: 0, updatedAt: Date.now(), kinds: ['lore'], status: 'draft', ownerState: 'visible', workshopClosed: false, cardName: 'Synthetic adult card' },
+  ],
+ }) as any;
+ const mineRes = await SELF.fetch('https://c.test/v1/me/workshops', { headers: bearer('creator') });
+ expect(mineRes.status).toBe(200);
+ const mineBody = (await mineRes.json()) as { items: Array<{ id: string; card: { num: number; roleId: string } }> };
+ expect(mineBody.items.find((i) => i.id === wsGeneral)?.card.num).toBe(cardId);
+ expect(mineBody.items.find((i) => i.id === wsAdult)?.card.num).toBe(adultCardId);
+
+ // General card resolves by both community card number and source roleId fallback, and exposes a playable host.
+ for (const target of [String(cardId), 'v2-synthetic-card']) {
+  const cardRes = await SELF.fetch(`https://c.test/v1/cards/${target}`, { headers: bearer('creator') });
+  expect(cardRes.status, target).toBe(200);
+  expect(((await cardRes.json()) as { num: number }).num).toBe(cardId);
+ }
+ const genPlatforms = await SELF.fetch(`https://c.test/v1/cards/${cardId}/platforms`, { headers: bearer('creator') });
+ expect(genPlatforms.status).toBe(200);
+ expect(((await genPlatforms.json()) as { platforms: Array<{ playable: boolean; roleId: string }> }).platforms[0]).toMatchObject({ playable: true });
+
+ // Adult card gates cleanly with 403 adult_content before adult toggle (AdultGate, not play.loadFailed)...
+ for (const target of [String(adultCardId), 'v2-synthetic-adult-card']) {
+  const gatedRes = await SELF.fetch(`https://c.test/v1/cards/${target}`, { headers: bearer('creator') });
+  expect(gatedRes.status, target).toBe(403);
+  expect(((await gatedRes.json()) as { error: string }).error).toBe('adult_content');
+ }
+ // ...and resolves cleanly once the synthetic player enables adult content.
+ const { ADULT_CONSENT_VERSION } = await import('../shared/adult-consent');
+ await env.DB.prepare("UPDATE members SET country_region = 'TW', show_nsfw = 1, age_verified_at = 1, adult_consent_version = ? WHERE id = (SELECT member_id FROM member_identities WHERE external_id = '74002')").bind(ADULT_CONSENT_VERSION).run();
+ for (const target of [String(adultCardId), 'v2-synthetic-adult-card']) {
+  const openRes = await SELF.fetch(`https://c.test/v1/cards/${target}`, { headers: bearer('creator') });
+  expect(openRes.status, target).toBe(200);
+  expect(((await openRes.json()) as { num: number }).num).toBe(adultCardId);
+ }
+ const adultPlatforms = await SELF.fetch(`https://c.test/v1/cards/${adultCardId}/platforms`, { headers: bearer('creator') });
+ expect(adultPlatforms.status).toBe(200);
+ expect(((await adultPlatforms.json()) as { platforms: Array<{ playable: boolean; roleId: string }> }).platforms[0]).toMatchObject({ playable: true });
+});
