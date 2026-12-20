@@ -2,6 +2,7 @@ import { SELF, env } from 'cloudflare:test';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { appAdmins, bearer, identities, makeMember, resetDb, restoreUpstream } from './helpers';
 import { snapshotCache } from '../src/snapshot-cache';
+import { XMAS_2026 } from '../shared/xmas-2026';
 
 /**
  * 聖誕之星牆與最近解鎖：只讀、10 分鐘快取、只列公開外觀的一般帳號，對外只有公開 handle。
@@ -21,8 +22,10 @@ beforeEach(async () => {
 });
 afterEach(() => { restoreUpstream(); settings.XMAS2026 = saved; });
 
+/** 開賣（12/20 04:00 台北）之後第 ms 毫秒；開賣前的是內測發給管理員的道具 */
+const SALE = Date.parse(XMAS_2026.sale.start);
 const wall = (token = 'player') => SELF.fetch('https://c.test/v1/community/pass/wall', { headers: bearer(token) });
-const grant = (n: number, key: string, at: number) => env.DB.prepare('INSERT INTO community_cosmetic_grants(member_id,item_key,granted_at) VALUES(?,?,?)').bind(`member-${n}`, key, at).run();
+const grant = (n: number, key: string, at: number) => env.DB.prepare('INSERT INTO community_cosmetic_grants(member_id,item_key,granted_at) VALUES(?,?,?)').bind(`member-${n}`, key, SALE + at).run();
 const publicLook = (n: number, on: boolean) => env.DB.prepare('INSERT INTO community_appearance_preferences(member_id,public_enabled) VALUES(?,?) ON CONFLICT(member_id) DO UPDATE SET public_enabled=excluded.public_enabled').bind(`member-${n}`, on ? 1 : 0).run();
 const handle = async (n: number) => (await env.DB.prepare('SELECT handle FROM members WHERE id=?').bind(`member-${n}`).first<string>('handle'))!;
 
@@ -50,11 +53,21 @@ it('lists max-level premium players and recent unlocks, public normal members on
   const body = await res.json<{ stars: { handle: string; name: string | null }[]; recent: { handle: string; item: string; at: number }[] }>();
   expect(body.stars).toEqual([{ handle: await handle(11), name: 'Star One' }, { handle: await handle(12), name: null }]);
   expect(body.recent.map(r => [r.handle, r.item, r.at])).toEqual([
-    [await handle(14), 'frame_xmas_snow', 3000], [await handle(12), 'banner_xmas_goldsatin_a', 2000],
-    [await handle(11), 'banner_xmas_goldsatin_a', 1000], [await handle(11), 'theme_xmas_red', 900],
+    [await handle(14), 'frame_xmas_snow', SALE + 3000], [await handle(12), 'banner_xmas_goldsatin_a', SALE + 2000],
+    [await handle(11), 'banner_xmas_goldsatin_a', SALE + 1000], [await handle(11), 'theme_xmas_red', SALE + 900],
   ]);
   expect(JSON.stringify(body)).not.toContain('member-');
   expect(body).toMatchObject({ more: false });
+});
+
+it('leaves out items handed out before the sale (admins\' internal test grants)', async () => {
+  for (const n of [11, 12]) await publicLook(n, true);
+  await grant(12, 'banner_xmas_goldsatin_a', -7 * 86_400_000);
+  await grant(12, 'name_xmas_frost', -1);
+  await grant(11, 'banner_xmas_goldsatin_a', 0);
+  const body = await (await wall()).json<{ stars: { handle: string }[]; recent: { handle: string }[] }>();
+  expect(body.stars.map(s => s.handle)).toEqual([await handle(11)]);
+  expect(body.recent.map(r => r.handle)).toEqual([await handle(11)]);
 });
 
 it('caps the wall at 60 and says so', async () => {
