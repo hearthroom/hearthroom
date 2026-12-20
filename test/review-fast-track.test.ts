@@ -260,13 +260,16 @@ describe('暫停首次送審的影子審卡與快速通道', () => {
     }
   });
 
-  it('留在更新清單的駁回後重送可取得建議，即使送審類型仍是 first', async () => {
+  it('未過審的重送跟隨新卡暫停與恢復 AI 建議', async () => {
     const first = await submit();
     await humanDecide(first, 'reject');
     rolesOnMainSite({ roleId: 'role-1', authorNumId: 10001, name: 'Revised after rejection' });
     const resubmission = await submit();
     await setNewCardPause(true);
-    expect(await json(await get('/queue?scope=recent'))).toMatchObject({ items: [{ id: resubmission, kind: 'first' }] });
+    expect(await json(await get('/queue?scope=recent'))).toEqual({ items: [] });
+    expect((await suggest(resubmission)).status).toBe(409);
+    await setNewCardPause(false);
+    expect(await json(await get('/queue?scope=pending'))).toMatchObject({ items: [{ id: resubmission, kind: 'first' }] });
     expect((await suggest(resubmission)).status).toBe(200);
   });
 

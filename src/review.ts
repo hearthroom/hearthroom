@@ -256,9 +256,9 @@ export async function reviewCardEvent(db: D1Database, cardId: string, lang: stri
     .bind(cardId).first<ReviewEventRow>();
   return row && reviewEvent(row, lang);
 }
-/** 新卡＝這張卡從沒被審過；其餘（更新、駁回後重送、重新審核）在「更新」 */
+/** 首次通過前，駁回重送仍在「新卡」。退件紀錄照常計入送審次數與前次結果。 */
 export const NEW_CARD = (s: string, seekByCard = false) =>
-  `(${s}.reopen_of IS NULL AND ${s}.kind='first' AND NOT EXISTS(SELECT 1 FROM review_submissions p${seekByCard ? " INDEXED BY idx_submissions_card" : ""} WHERE ${EARLIER_DECIDED("p", s)}))`;
+  `(${s}.reopen_of IS NULL AND ${s}.kind='first' AND NOT EXISTS(SELECT 1 FROM review_submissions p${seekByCard ? " INDEXED BY idx_submissions_card" : ""} WHERE p.status='approved' AND ${EARLIER_DECIDED("p", s)}))`;
 
 /** 冷凍給審核員看的樣子。holder 是冷凍人的顯示名（審核員之間本來就看得到彼此，作者看不到） */
 export interface HoldView { holder: string; at: number; byMe: boolean; canRelease: boolean }

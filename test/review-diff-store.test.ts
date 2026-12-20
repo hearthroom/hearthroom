@@ -57,9 +57,9 @@ describe('更新差異', () => {
     const summary = JSON.parse(String((await rowOf(second.id))!.summary));
     expect(summary.changedFields).toEqual(['opening']);
     expect(summary.opening.changed).toBe(true);
-    // 佇列的「更新」列帶著摘要
-    const [item] = await listQueue(env.DB, await makeReviewer(29999), Date.now(), 'zh', 'updates');
-    expect(item.diff).toMatchObject({ state: 'done' });
+    // 未過審的重送在「新卡」仍顯示與前次退件的差異
+    const [item] = await listQueue(env.DB, await makeReviewer(29999), Date.now(), 'zh', 'new');
+    expect(item.diff).toMatchObject({ state: 'done', summary: { changedFields: ['opening'] } });
   });
 
   it('已上架的卡送更新：比上次過審版；兩邊一樣就是沒有改動', async () => {
