@@ -19,6 +19,8 @@ import {bumpOp} from './ops-metrics';
 const PICK=XMAS_2026.pick,EVENT=XMAS_2026.pass;
 /** Homepage showcase is withdrawn until the owner settles how the pick is presented; ranking and payment still run. */
 export const PICK_SHOWCASE_HIDDEN=true;
+/** Ranking and award settlement are paused (owner 2026-12-20) until the pick rules are decided again; nothing is scored or paid. */
+export const PICK_SETTLE_PAUSED=true;
 export const PICK_AT={start:Date.parse(PICK.publish.start),end:Date.parse(PICK.publish.end),settle:Date.parse(PICK.settle),showcaseEnd:Date.parse(PICK.showcaseEnd)};
 const HEAT_MS=PICK.heatDays*86400000;
 const BADGE='event_xmas_2026_pick',SOURCE='xmas_pick',LOOKS=['frame_xmas_crystal_a','tag_xmas_pick'];
@@ -38,7 +40,7 @@ const grants=(db:D1Database)=>[
 
 /** Runs inside rank maintenance; load reads the eligible publications of the pick window only once it is due. Settles only while XMAS2026 is on and the settle date has come. */
 export async function xmasPickMaintenance(env:Env,now:number,load:()=>Promise<PickRow[]>):Promise<void>{
- if(now<PICK_AT.settle)return;
+ if(PICK_SETTLE_PAUSED||now<PICK_AT.settle)return;
  const db=env.DB;
  const settled=await db.prepare('SELECT 1 FROM event_pick_settlements WHERE event=?').bind(EVENT).first();
  // Due but the switch is not on: say so instead of skipping silently (the cohort waits until it is).
@@ -78,6 +80,7 @@ export async function xmasPickMaintenance(env:Env,now:number,load:()=>Promise<Pi
  * other default-pool payers use UUIDs (card rewards, campaign payouts) or `badge-<id>`.
  */
 export async function xmasPickPaymentMaintenance(env:Env,now:number):Promise<void>{
+ if(PICK_SETTLE_PAUSED)return;
  await payPendingAwards<{id:string;event:string;card_id:number;account_no:number;amount:number;attempted_at:number|null}>(env,now,{
   table:'event_pick_awards',pool:'default',columns:'id,event,card_id,account_no,amount,attempted_at',order:'attempted_at IS NOT NULL,attempted_at,id',limit:5,
   payment:row=>({key:row.id,campaignRef:`pick:${row.event}`,contentRef:String(row.card_id)}),

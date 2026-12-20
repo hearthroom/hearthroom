@@ -6,7 +6,7 @@ import { RANK_DURATION } from '../src/rank-settlement';
 import { cardRewardTransport } from '../src/card-reward-service';
 import { snapshotCache } from '../src/snapshot-cache';
 import { XMAS_2026 } from '../shared/xmas-2026';
-import { PICK_SHOWCASE_HIDDEN } from '../src/xmas-pick';
+import { PICK_SETTLE_PAUSED, PICK_SHOWCASE_HIDDEN } from '../src/xmas-pick';
 import type { Env } from '../src/types';
 
 /**
@@ -57,7 +57,7 @@ it('keeps the heat window inside the week board cache and settles after the last
   expect(SHOWCASE_END).toBeGreaterThan(SETTLE);
 });
 
-it('settles once on the settle date: only cards first published in the window, adult cards ranked and paid', async () => {
+it.skipIf(PICK_SETTLE_PAUSED)('settles once on the settle date: only cards first published in the window, adult cards ranked and paid', async () => {
   await cohort();
   await rankMaintenance(on, SETTLE - 1);
   expect(await awards()).toEqual([]);
@@ -90,7 +90,15 @@ it('settles once on the settle date: only cards first published in the window, a
   expect([...pools]).toEqual(['default']);
 });
 
-it('does not settle while the switch is off or in preview, nor before every entrant is scored', async () => {
+it('paused: due and switched on, nothing is scored, settled or paid', async () => {
+  await cohort();
+  await rankMaintenance(on, SETTLE);
+  await rankPaymentMaintenance(on, SETTLE + 60_000);
+  expect(await env.DB.prepare('SELECT COUNT(*) n FROM event_pick_settlements').first('n')).toBe(0);
+  expect(await awards()).toEqual([]);
+});
+
+it.skipIf(PICK_SETTLE_PAUSED)('does not settle while the switch is off or in preview, nor before every entrant is scored', async () => {
   await cohort();
   rankTransport.heats = async (_env, windows) => windows.map(w => ({ ...w, heat: 1, complete: w.roleId !== 'pick-100011' }));
   await rankMaintenance(on, SETTLE);
@@ -111,7 +119,7 @@ it('does not settle while the switch is off or in preview, nor before every entr
   expect(await held()).toBe(2);
 });
 
-it('pays the full table even with fewer than ten entrants', async () => {
+it.skipIf(PICK_SETTLE_PAUSED)('pays the full table even with fewer than ten entrants', async () => {
   await card(100001, START, 300);
   await card(100002, START + 1, 200);
   await card(100003, START + 2, 100);
@@ -120,7 +128,7 @@ it('pays the full table even with fewer than ten entrants', async () => {
   expect((await awards()).map(a => [a.card_id, a.rank, a.amount])).toEqual([[100001, 1, 50000], [100002, 2, 25000], [100003, 3, 25000]]);
 });
 
-it('grants the badge and looks when a winner links a community account later', async () => {
+it.skipIf(PICK_SETTLE_PAUSED)('grants the badge and looks when a winner links a community account later', async () => {
   await cohort();
   await env.DB.prepare('UPDATE cards SET author_num_id=30 WHERE id=100002').run();
   await rankMaintenance(on, SETTLE);
