@@ -13,5 +13,5 @@ export function localeSwitchTarget(route: RouteLocationNormalizedLoaded, code: s
   const query = { ...route.query };
   if (/^\/blog\/(?!g\/|p\/)[^/]+\/[^/]+\/?$/.test(bare) && !query.preview) query.articleLang = code;
   else delete query.articleLang;
-  return { path: withLocale(bare, code), query };
+  return { path: withLocale(bare, code), query, ...(route.meta?.workspace && route.hash ? { hash: route.hash } : {}) };
 }
