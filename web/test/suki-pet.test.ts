@@ -94,13 +94,15 @@ describe("骨架與部件", () => {
 describe("聖誕裝", () => {
   const xmas: PetSkin = JSON.parse(readFileSync(resolve(dir, "skin-xmas.json"), "utf8"));
 
-  it("聖誕裝是通行證獎勵：聖誕季裡領到了才穿（白天晚上都穿）；18+ 的小惡魔兩套照舊；沒領到或季節過了回到白天／睡衣", () => {
+  it("聖誕裝是通行證獎勵：聖誕季裡領到了才穿（白天、深色與開著 18+ 都優先穿聖誕裝）；沒領到或季節過了回到白天／睡衣／小惡魔", () => {
     expect(petOutfit({ dark: false, imp: false, xmas: true })).toBe("xmas");
     expect(petOutfit({ dark: true, imp: false, xmas: true })).toBe("xmas");
-    expect(petOutfit({ dark: false, imp: true, xmas: true })).toBe("imp");
-    expect(petOutfit({ dark: true, imp: true, xmas: true })).toBe("night-imp");
+    expect(petOutfit({ dark: false, imp: true, xmas: true })).toBe("xmas");
+    expect(petOutfit({ dark: true, imp: true, xmas: true })).toBe("xmas");
     expect(petOutfit({ dark: false, imp: false, xmas: false })).toBe("day");
     expect(petOutfit({ dark: true, imp: false, xmas: false })).toBe("night");
+    expect(petOutfit({ dark: false, imp: true, xmas: false })).toBe("imp");
+    expect(petOutfit({ dark: true, imp: true, xmas: false })).toBe("night-imp");
   });
 
   it("聖誕裝要聖誕季開著而且擁有 pet_xmas_suki", () => {
