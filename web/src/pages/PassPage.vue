@@ -162,10 +162,13 @@ async function claim(k: string, r: RewardTask) {
     // 沒領到：照舊可領取，按鈕改寫再試一次（朗讀也改）
     claimFailed.value = new Set([...claimFailed.value, k]);
   }
-  await afterClaim(k, ok);
+  try {
+    await afterClaim(k, ok);
+  } finally {
+    claiming.value = null;
+  }
   // 這一顆星剛好升級時，升級提示會貼底出現：不再疊一個 toast，積分照樣在錢包
   if (ok && !levelUp.value) say(t("task.claimed.toast", { amount: whole(amount) }));
-  claiming.value = null;
   await nextTick();
   focusTask(k);
 }
@@ -178,8 +181,11 @@ async function closeStage() {
   const run = stage.value;
   stage.value = null;
   if (!run) return;
-  await afterClaim(run.k, !!outcome?.claims.some((c) => c.status === "granted"));
-  claiming.value = null;
+  try {
+    await afterClaim(run.k, !!outcome?.claims.some((c) => c.status === "granted"));
+  } finally {
+    claiming.value = null;
+  }
   await nextTick();
   // 回到打開前的位置
   window.scrollTo({ top: run.scrollY, behavior: "instant" as ScrollBehavior });
@@ -195,7 +201,8 @@ async function afterClaim(k: string, ok: boolean) {
     const v = token ? await loadPass(token, String(id)).catch(() => null) : null;
     if (v?.state === "ok") { view.value = v; reread = true; }
   };
-  await Promise.all([passAgain(), rewards.settle()]);
+  // 重讀失敗（含錢包）不影響已領到的結果：照現有畫面，下次進頁再讀
+  await Promise.all([passAgain().catch(() => {}), rewards.settle().catch(() => {})]);
   // 重讀到了：通行證算進星星的照通行證；面板明確寫處理中或沒發放的照面板；其餘（通行證或面板還沒跟上）先留著勾
   if (reread) justClaimed.value = new Set([...justClaimed.value].filter((x) => !pass.value?.today?.[x as (typeof TASKS)[number]]?.claimed
     && !["pending", "not_granted"].includes(rewards.panel?.tasks.daily.find((d) => d.id === x)?.status ?? "")));

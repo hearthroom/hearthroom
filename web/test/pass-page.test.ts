@@ -17,9 +17,9 @@ import PassLevelUp from "../src/components/pass/PassLevelUp.vue";
 import PassEntry from "../src/components/pass/PassEntry.vue";
 import InstallToast from "../src/components/InstallToast.vue";
 
-const session = vi.hoisted(() => ({ me: { accountNumId: 7 } as { accountNumId: number } | null, token: "test" as string | null }));
+const session = vi.hoisted(() => ({ me: { accountNumId: 7 } as { accountNumId: number } | null, token: "test" as string | null, walletFails: false }));
 vi.mock("../src/lib/session", () => ({
-  useSession: () => ({ get me() { return session.me; }, displayName: "Member", avatarUrl: "", profile: { handle: "member" }, accessToken: async () => (session.me ? session.token : null) }),
+  useSession: () => ({ get me() { return session.me; }, displayName: "Member", avatarUrl: "", profile: { handle: "member" }, accessToken: async () => (session.me ? session.token : null), refreshWallet: async () => { if (session.walletFails) throw new Error("wallet"); } }),
 }));
 
 /** 開箱舞台換成替身：照 stageMode 送出領取（或中途關掉），再關掉；舞台本身由簽到頁的測試負責 */
@@ -109,6 +109,7 @@ beforeEach(async () => {
   rewardsDaily = null;
   claimFails = false;
   claimStatus = "granted";
+  session.walletFails = false;
   stageCtl.mode = "ok";
   stageCtl.opened.length = 0;
   wallMore = false;
@@ -646,6 +647,20 @@ describe("通行證頁：今日任務可領取（2026-12-20 進度滿了沒打�
     await flush();
     expect(items()[1].classList.contains("is-done")).toBe(true);
     expect(claimButtons()).toHaveLength(0);
+  });
+
+  it("領完錢包重讀失敗：照樣打勾，另一項仍按得下去", async () => {
+    rewardsDaily = [{ ...dailyTask("chat5", "claimable", 5, 5), reward: { credits: 40 } }, { ...dailyTask("chat15", "claimable", 15, 15), reward: { credits: 80 } }, dailyTask("rotation", "locked", 1, 2)];
+    session.walletFails = true;
+    await mount();
+    claimButtons()[0].click();
+    await flush();
+    expect(items()[1].classList.contains("is-done")).toBe(true);
+    expect(claimButtons()[0].disabled).toBe(false);
+    calls.length = 0;
+    claimButtons()[0].click();
+    await flush();
+    expect(calls).toContainEqual({ method: "POST", path: "/me/rewards/tasks/chat15/claim" });
   });
 
   it("直接給積分的任務領不到：仍可領取，按鈕寫再試一次", async () => {
