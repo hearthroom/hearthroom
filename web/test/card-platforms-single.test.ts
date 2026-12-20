@@ -6,9 +6,9 @@ import { createMemoryHistory, createRouter } from 'vue-router';
 import { i18n } from '../src/lib/i18n';
 import CardPlatforms from '../src/components/CardPlatforms.vue';
 import { useSession } from '../src/lib/session';
-const mocks = vi.hoisted(() => ({ platforms: vi.fn() }));
-vi.mock('../src/lib/api', async original => ({ ...await original<typeof import('../src/lib/api')>(), fetchCardPlatforms: mocks.platforms }));
-const connections = vi.hoisted(() => ({ accountToken: vi.fn(), connectedBalance: vi.fn(async () => null), connectAccount: vi.fn() }));
+const mocks = vi.hoisted(() => ({ platforms: vi.fn(), wallet: vi.fn() }));
+vi.mock('../src/lib/api', async original => ({ ...await original<typeof import('../src/lib/api')>(), fetchCardPlatforms: mocks.platforms, fetchWallet: mocks.wallet }));
+const connections = vi.hoisted(() => ({ accountToken: vi.fn(), connectedBalance: vi.fn(async (): Promise<number | null> => null), connectAccount: vi.fn() }));
 vi.mock('../src/lib/connections', () => connections);
 let app: App; let root: HTMLElement;
 const settle = async () => { for (let i = 0; i < 20; i++) await Promise.resolve(); await nextTick(); };
@@ -52,6 +52,55 @@ it('shows the signed-in Harbor balance from the session instead of asking again'
   await mount(signedIn);
   expect(root.textContent).toContain(i18n.global.t('linked.balance', { amount: 420 }));
   expect(connections.connectedBalance).not.toHaveBeenCalledWith('arkolink', expect.anything());
+});
+
+it('distinguishes a pending session wallet from failure and ignores an older response', async () => {
+  mocks.platforms.mockResolvedValue([{ provider: 'arkolink', roleId: 'r1', playable: true }, { provider: 'other', roleId: 'r2', playable: true }]);
+  let fail!: () => void;
+  mocks.wallet.mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new Error('offline')); }));
+  await mount(() => {
+    signedIn();
+    const session = useSession();
+    session.ready = true;
+    session.wallet = null;
+    session.token = { accessToken: 'test', refreshToken: 'test', expiresAt: Date.now() + 60_000 };
+    void session.refreshWallet();
+  });
+  const label = () => root.querySelector('.platform .subtle')!.textContent!.trim();
+  expect(label()).toBe(i18n.global.t('linked.loading'));
+  const session = useSession();
+  mocks.wallet.mockResolvedValueOnce({ score: 0, tempScore: 0, plans: [] });
+  await session.refreshWallet();
+  fail();
+  await settle();
+  expect(label()).toBe(i18n.global.t('linked.balance', { amount: 0 }));
+  mocks.wallet.mockRejectedValueOnce(new Error('offline'));
+  await session.refreshWallet();
+  await settle();
+  expect(label()).toBe(i18n.global.t('linked.balanceUnknown'));
+  expect(connections.connectedBalance).not.toHaveBeenCalled();
+});
+
+it('clears the previous linked balance and ignores late results after switching accounts', async () => {
+  mocks.platforms.mockResolvedValue([{ provider: 'arkolink', roleId: 'r1', playable: true }, { provider: 'other', roleId: 'r2', playable: true }]);
+  let resolveOld!: (n: number) => void;
+  const setIdentity = (externalId: number) => {
+    useSession().profile = { identities: [{ provider: 'other', externalId }] } as never;
+  };
+  connections.connectedBalance.mockResolvedValueOnce(123)
+    .mockImplementationOnce(() => new Promise(resolve => { resolveOld = resolve; }))
+    .mockResolvedValueOnce(null);
+  await mount(() => setIdentity(1));
+  const label = () => root.querySelectorAll('.platform .subtle')[1]!.textContent!.trim();
+  expect(label()).toBe(i18n.global.t('linked.balance', { amount: 123 }));
+  setIdentity(2);
+  await settle();
+  expect(label()).toBe(i18n.global.t('linked.loading'));
+  setIdentity(3);
+  await settle();
+  resolveOld(456);
+  await settle();
+  expect(label()).toBe(i18n.global.t('linked.balanceUnknown'));
 });
 
 function signedIn() {
