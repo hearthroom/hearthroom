@@ -1,13 +1,13 @@
 /**
  * 擴充詳情頁：主按鈕列的四種狀態、成人擴充的年齡門、分頁記在網址。
  * 請求函式整組換掉（網頁照伺服器回的 availability／清單畫，這裡就是在釘「照什麼畫」）；
- * 評論區與成人聲明窗換成樁，只看頁面有沒有把它們叫出來。
+ * 評論區換成樁，成人聲明窗用實際元件驗證加入提示。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, defineComponent, h, nextTick, reactive, type App } from "vue";
 import { createPinia } from "pinia";
 import { createMemoryHistory, createRouter, RouterView, type Router } from "vue-router";
-import { i18n } from "../src/lib/i18n";
+import { i18n, loadLocale } from "../src/lib/i18n";
 import type { ExtensionDetail, Selection } from "../src/lib/workshop";
 
 const api = vi.hoisted(() => ({
@@ -49,10 +49,7 @@ vi.mock("../src/components/CommentPanel.vue", async () => {
     }),
   };
 });
-vi.mock("../src/components/AdultConsentDialog.vue", async () => {
-  const { defineComponent: dc, h: hh } = await import("vue");
-  return { default: dc({ emits: ["close", "done"], setup: () => () => hh("div", { "data-adult-consent": "" }) }) };
-});
+vi.mock("../src/pages/BoardPage.vue", () => ({ default: { template: "<div />" } }));
 
 import ExtensionPage from "../src/pages/ExtensionPage.vue";
 import { forgetCardWorkshops } from "../src/lib/card-workshop";
@@ -113,6 +110,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   app?.unmount();
+  i18n.global.locale.value = "zh-Hant";
   app = null;
   document.body.innerHTML = "";
   forgetCardWorkshops();
@@ -207,14 +205,39 @@ describe("主按鈕列", () => {
 });
 
 describe("成人擴充", () => {
-  it("沒同意過成人內容：按加入先要求年齡確認，不直接加入", async () => {
+  it.each([
+    ["zh-Hant", "這個擴充含成人內容，分級高於這張卡。"],
+    ["zh-Hans", "这个扩展含有成人内容，分级高于这张卡。"],
+    ["en", "This extension has adult content, and its rating is higher than the card’s."],
+    ["ja", "この拡張パックは成人向けの内容を含み、このカードより高いレーティングです。"],
+    ["ko", "이 확장팩에는 성인 콘텐츠가 있고, 이 카드보다 등급이 높아요."],
+  ])("沒同意過成人內容：按加入先說明分級並要求年齡確認，不直接加入 (%s)", async (lang, note) => {
+    await loadLocale(lang);
+    i18n.global.locale.value = lang as never;
     signIn({ showNsfw: false, ageVerified: false, adultConsent: false });
     api.fetchWorkshop.mockResolvedValue({ ...DETAIL, adult: true });
     const root = await mount();
     expect(root.querySelector("[data-ext-adult]")).not.toBeNull();
     root.querySelector<HTMLButtonElement>("[data-ext-join]")!.click();
     await settle();
-    expect(document.body.querySelector("[data-adult-consent]")).not.toBeNull();
+    const messages = document.querySelectorAll('form[aria-labelledby="adult-consent-title"] p.dlg__msg');
+    expect([...messages].map(p => p.textContent)).toEqual([note, i18n.global.t("adultConsent.intro")]);
+    expect(messages[0]!.previousElementSibling?.id).toBe("adult-consent-title");
+    expect(messages[1]!.previousElementSibling).toBe(messages[0]);
+    expect(messages[0]!.childElementCount).toBe(0);
+    expect(document.querySelector(".dlg__terms")?.children).toHaveLength(2);
+    expect(document.querySelector('[autocomplete="bday-year"]')).not.toBeNull();
+    expect(api.installWorkshop).not.toHaveBeenCalled();
+  });
+
+  it("與原卡同級的限制級擴充只顯示一般聲明", async () => {
+    signIn({ showNsfw: false, ageVerified: false, adultConsent: false });
+    api.fetchWorkshop.mockResolvedValue({ ...DETAIL, rating: "R", adult: false });
+    const root = await mount();
+    root.querySelector<HTMLButtonElement>("[data-ext-join]")!.click();
+    await settle();
+    const messages = document.querySelectorAll('form[aria-labelledby="adult-consent-title"] p.dlg__msg');
+    expect([...messages].map(p => p.textContent)).toEqual([i18n.global.t("adultConsent.intro")]);
     expect(api.installWorkshop).not.toHaveBeenCalled();
   });
 
@@ -225,7 +248,7 @@ describe("成人擴充", () => {
     root.querySelector<HTMLButtonElement>("[data-ext-join]")!.click();
     await settle();
     expect(api.confirm).toHaveBeenCalledTimes(1);
-    expect(api.confirm.mock.calls[0]![0]).toMatchObject({ focusCancel: true });
+    expect(api.confirm.mock.calls[0]![0]).toMatchObject({ focusCancel: true, message: i18n.global.t("workshop.age.body") });
     expect(api.installWorkshop).not.toHaveBeenCalled();
     expect(mode(root)).toBe("join");
   });
@@ -239,7 +262,7 @@ describe("成人擴充", () => {
     await settle();
     expect(api.confirm).toHaveBeenCalledTimes(1);
     expect(api.installWorkshop).toHaveBeenCalledWith("role-1", "w1", "tok", true);
-    expect(document.querySelector("[data-adult-consent]")).toBeNull();
+    expect(document.querySelector("#adult-consent-title")).toBeNull();
     expect(mode(root)).toBe("joined");
   });
 
@@ -251,7 +274,7 @@ describe("成人擴充", () => {
     await settle();
     expect(api.confirm).not.toHaveBeenCalled();
     expect(api.installWorkshop).toHaveBeenCalledWith("role-1", "w1", "tok", true);
-    expect(document.querySelector("[data-adult-consent]")).toBeNull();
+    expect(document.querySelector("#adult-consent-title")).toBeNull();
     expect(mode(root)).toBe("joined");
   });
 
@@ -264,7 +287,7 @@ describe("成人擴充", () => {
     await settle();
 
     expect(api.installWorkshop).not.toHaveBeenCalled();
-    expect(document.querySelector("[data-adult-consent]")).toBeNull();
+    expect(document.querySelector("#adult-consent-title")).toBeNull();
     expect(document.body.textContent).toContain(i18n.global.t("region.unavailable.title"));
   });
 
@@ -293,11 +316,11 @@ describe("成人擴充", () => {
     const root = await mount();
     root.querySelector<HTMLButtonElement>("[data-ext-join]")!.click();
     await settle();
-    expect(document.querySelector("[data-adult-consent]")).not.toBeNull();
+    expect(document.querySelector("#adult-consent-title")).not.toBeNull();
 
     await router.push("/workshops/w2");
     await settle();
-    expect(document.querySelector("[data-adult-consent]")).toBeNull();
+    expect(document.querySelector("#adult-consent-title")).toBeNull();
     expect(api.installWorkshop).not.toHaveBeenCalled();
   });
 });

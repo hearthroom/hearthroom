@@ -5374,6 +5374,7 @@
   "workshop.detail.removed.note": "This extension has been taken down and can no longer be added.",
   "workshop.detail.removed.chip": "Taken down",
   "workshop.age.title": "This extension has adult content",
+  "workshop.age.gateNote": "This extension has adult content, and its rating is higher than the card’s.",
   "workshop.age.body": "Its rating is higher than the card’s. You can add it once you confirm you are 18 or older.",
   "workshop.age.confirm": "I am 18 or older, add it",
   "workshop.manage.title": "Your extensions",

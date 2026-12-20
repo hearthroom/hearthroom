@@ -5374,6 +5374,7 @@
   "workshop.detail.removed.note": "这个扩展包已下架，无法再添加。",
   "workshop.detail.removed.chip": "已下架",
   "workshop.age.title": "这个扩展包含成人内容",
+  "workshop.age.gateNote": "这个扩展含有成人内容，分级高于这张卡。",
   "workshop.age.body": "它的分级高于这张卡。确认你已年满 18 岁后，才能添加。",
   "workshop.age.confirm": "我已年满 18 岁，添加",
   "workshop.manage.title": "已添加的扩展包",

@@ -5374,6 +5374,7 @@
   "workshop.detail.removed.note": "이 확장팩은 내려가서 더 이상 추가할 수 없어요.",
   "workshop.detail.removed.chip": "내려감",
   "workshop.age.title": "이 확장팩에는 성인 콘텐츠가 있어요",
+  "workshop.age.gateNote": "이 확장팩에는 성인 콘텐츠가 있고, 이 카드보다 등급이 높아요.",
   "workshop.age.body": "이 카드보다 등급이 높아요. 만 18세 이상임을 확인하면 추가할 수 있어요.",
   "workshop.age.confirm": "만 18세 이상이에요, 추가",
   "workshop.manage.title": "추가한 확장팩",
