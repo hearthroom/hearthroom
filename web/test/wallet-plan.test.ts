@@ -26,6 +26,11 @@ const records = [
   { id: 4, record: "campaign", recordType: "add", score: 90, createTime: "2026-10-20T01:00:00Z", rewardKind: "checkin", expiresAt: "2026-11-20T01:00:00Z" },
   { id: 5, record: "plan", recordType: "add", score: 30000, createTime: "2026-10-20T00:30:00Z", planKind: "purchase" },
   { id: 6, record: "refund", recordType: "sub", score: 30000, createTime: "2026-10-20T03:00:00Z", planKind: "purchase" },
+  { id: 7, record: "pass", passKind: "level", recordType: "add", score: 3000, createTime: "2026-10-20T01:00:00Z" },
+  { id: 8, record: "purchase", passKind: "purchase", recordType: "add", score: 15000, createTime: "2026-10-20T01:00:00Z" },
+  { id: 9, record: "refund", passKind: "purchase", recordType: "sub", score: 15000, createTime: "2026-10-20T02:00:00Z" },
+  { id: 10, record: "refund", passKind: "level", recordType: "sub", score: 3000, createTime: "2026-10-20T02:00:00Z" },
+  { id: 11, record: "campaign", rewardKind: "pass", recordType: "add", score: 200, createTime: "2026-10-20T01:00:00Z" },
 ];
 
 let app: ReturnType<typeof createApp> | undefined;
@@ -164,4 +169,10 @@ it("不認得的月卡種類：用通用的入帳或退款名稱，不顯示原�
   expect(names).not.toContain("purchase");
   expect(names).toContain(i18n.global.t("wallet.reason.grant"));
   expect(names).toContain(i18n.global.t("wallet.reason.refund"));
+});
+
+it("通行證免費與付費等級、購買、兩種退款都能分辨", async () => {
+  const root = await mount();
+  const names = [...root.querySelectorAll(".row__name")].map((n) => flat(n.textContent!).trim());
+  expect(names).toEqual(expect.arrayContaining(["通行證免費等級獎勵", "通行證付費等級獎勵", "通行證購買", "通行證購買退款", "通行證付費等級獎勵收回"]));
 });

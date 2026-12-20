@@ -6563,7 +6563,7 @@
           "Identity"
         ],
         "summary": "Points ledger",
-        "description": "Paginated list of the caller's points transactions, newest first, optionally filtered by a time window. Legacy handler: errors are `{\"error\": \"<db error text>\"}` with 400. Arkolink includes the account's app-scoped entries, period-plan gifts and platform grants; other apps' activity remains private.",
+        "description": "Paginated list of the caller's points transactions, newest first, optionally filtered by a time window. Legacy handler: errors are `{\"error\": \"<db error text>\"}` with 400. Arkolink includes the account's app-scoped entries, period-plan gifts, platform grants and referral rewards. Season pass purchases, paid level rewards and their reversals are visible only for the calling app.",
         "security": [
           {
             "userToken": []
@@ -6680,7 +6680,7 @@
           "Identity"
         ],
         "summary": "Daily points summary",
-        "description": "Per-day points spent and earned for the caller, scoped like the points ledger (only entries made through the calling application). Days are cut in the requested IANA timezone, oldest first, and every day in the range has an entry even when nothing happened. Arkolink only.",
+        "description": "Per-day points spent and earned for the caller, scoped like the points ledger including the calling app’s season pass credits and reversals. Days are cut in the requested IANA timezone, oldest first, and every day in the range has an entry even when nothing happened. Arkolink only.",
         "security": [
           {
             "userToken": []
@@ -31960,14 +31960,23 @@
               "checkin",
               "task",
               "newcomer",
-              "referral"
+              "referral",
+              "pass"
             ],
-            "description": "Present on credits from app rewards: `checkin`, `task`, `newcomer` or `referral`."
+            "description": "Source of an app reward. `pass` identifies a free season pass level reward or its expiry."
           },
           "expiresAt": {
             "type": "string",
             "format": "date-time",
             "description": "Expiry of a fixed month-card check-in compensation credit."
+          },
+          "passKind": {
+            "type": "string",
+            "enum": [
+              "level",
+              "purchase"
+            ],
+            "description": "Season pass credits only. `level` identifies a paid level reward and `purchase` the credits received at checkout. A reversal keeps this value with `record` set to `refund`."
           },
           "planKind": {
             "type": "string",

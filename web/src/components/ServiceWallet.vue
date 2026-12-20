@@ -78,7 +78,7 @@ const reason = (code: string) => (te(`wallet.reason.${code}`) ? t(`wallet.reason
  * 限時積分的來源（供應商的 kind／rewardKind）對到錢包已有的名字；同一種獎勵在錢包裡只有一個名字。
  * 不認得的值不顯示原始代碼（copy.md §8.4 來源表）。
  */
-const SOURCE: Record<string, string> = { checkin: "checkin", task: "task", newcomer: "newcomer", referral: "referral", welcome: "signup", event: "campaign", other: "grant" };
+const SOURCE: Record<string, string> = { pass: "passFree", checkin: "checkin", task: "task", newcomer: "newcomer", referral: "referral", welcome: "signup", event: "campaign", other: "grant" };
 const sourceOf = (kind?: string) => (kind && SOURCE[kind] ? t(`wallet.reason.${SOURCE[kind]}`) : "");
 /** 月卡的列（PM 2026-10-19 R3＝A）：每日、首張加贈，與退款收回它們的列。不認得的種類照服務給的分類。 */
 const PLAN_ITEM: Record<string, [string, string]> = { daily: ["planDaily", "refundPlanDaily"], bonus: ["planBonus", "refundPlanBonus"] };
@@ -95,8 +95,13 @@ function planItemOf(r: ScoreRecord): string {
  */
 const honorOf = (r: ScoreRecord) => (r.record === "campaign" && r.recordType === "add" && r.rankHonor ? parseHonorKey(honorKey(r.rankHonor)) : null);
 const honorItemOf = (r: ScoreRecord) => { const h = honorOf(r); return h ? t("honor.grantReason", { honor: honorName(t, h) }) : ""; };
+function passItemOf(r: ScoreRecord): string {
+  if (r.passKind === "purchase") return t(r.record === "refund" ? "wallet.reason.refundPassPurchase" : "wallet.reason.passPurchase");
+  if (r.passKind === "level") return t(r.record === "refund" ? "wallet.reason.refundPassLevel" : "wallet.reason.passPaid");
+  return "";
+}
 /** 流水的項目名：獎勵入帳用來源的名字（簽到寶箱、任務獎勵…）；記憶壓縮另外記帳，分類仍是 chat，要另外點名；其餘照服務給的分類。 */
-const itemOf = (r: ScoreRecord) => r.rewardRecovery?t("rewardRetention.reward.reclaimed"):r.memoryCompaction?t("wallet.reason.memory"):planItemOf(r) || honorItemOf(r) || (r.recordType === "add" && r.rewardKind && SOURCE[r.rewardKind] ? sourceOf(r.rewardKind) : reason(r.record));
+const itemOf = (r: ScoreRecord) => r.rewardRecovery?t("rewardRetention.reward.reclaimed"):r.memoryCompaction?t("wallet.reason.memory"):passItemOf(r) || planItemOf(r) || honorItemOf(r) || (r.recordType === "add" && r.rewardKind && SOURCE[r.rewardKind] ? sourceOf(r.rewardKind) : reason(r.record));
 /** 高頻返點（作者返點、自玩返點）按台北時間整點彙總：第二行顯示筆數，時間欄顯示整點時段。 */
 const isHourlyRebate = (r: ScoreRecord) =>
   r.recordType === "add" && (r.record === "rebate" || r.record === "self_rebate") && (r.count !== undefined || r.hourStart !== undefined);

@@ -1768,6 +1768,8 @@ export interface ScoreRecord {
   rankHonor?: Honor;
   /** 限時積分入帳的到期時刻 */
   expiresAt?: string;
+  /** 通行證付費等級與購買入帳，退款收回沿用原種類。 */
+  passKind?: "level" | "purchase" | string;
   /** 月卡的列：daily 每日、bonus 首張加贈；退款收回它們的那一列帶同樣的值（record 是 refund） */
   planKind?: "daily" | "bonus" | string;
   /** 支出列當時扣點的模型與線路，名字跟模型選單一樣、依 language 標頭；目錄對不到的舊列沒有 */
