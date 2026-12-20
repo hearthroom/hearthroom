@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, nextTick, type App } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
-import { i18n } from "../src/lib/i18n";
+import { i18n, loadLocale, LOCALE_CODES } from "../src/lib/i18n";
+import { withLocale } from "../src/router";
 import { compact } from "../src/lib/format";
 
 vi.mock("../src/lib/oauth", () => ({
@@ -94,7 +95,7 @@ async function page(extra: Record<string, unknown>, scoreBody?: Record<string, u
   el = document.createElement("div"); document.body.appendChild(el);
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: "/cards/:id", component: CardPage }, { path: "/:pathMatch(.*)*", component: { template: "<div />" } }],
+    routes: [{ path: "/:locale?/cards/:id", component: CardPage }, { path: "/:pathMatch(.*)*", component: { template: "<div />" } }],
   });
   const pinia = createPinia();
   setActivePinia(pinia);
@@ -103,7 +104,7 @@ async function page(extra: Record<string, unknown>, scoreBody?: Record<string, u
     const session = useSession();
     session.profile = { handle: profileHandle, identities: [] } as any;
   }
-  await router.push("/cards/role-abc");
+  await router.push(withLocale("/cards/role-abc", i18n.global.locale.value));
   await router.isReady();
   app = createApp({ template: "<RouterView />" }).use(pinia).use(router).use(i18n);
   app.mount(el);
@@ -113,6 +114,46 @@ async function page(extra: Record<string, unknown>, scoreBody?: Record<string, u
 
 describe("卡片頁", () => {
   beforeEach(() => setActivePinia(createPinia()));
+
+  it.each(LOCALE_CODES)("%s：熱度說明可點開與收合，保留熱度標籤", async (locale) => {
+    const previous = i18n.global.locale.value;
+    try {
+      await loadLocale(locale);
+      i18n.global.locale.value = locale as typeof previous;
+      const root = await page({ heat: 34_000 });
+      const button = root.querySelector<HTMLButtonElement>(".role__stats dt button")!;
+      expect(button).not.toBeNull();
+      expect(button.textContent?.trim()).toBe(t("card.stat.heat"));
+      const hint = root.querySelector<HTMLElement>("#card-heat-hint")!;
+      expect(button.getAttribute("aria-controls")).toBe(hint.id);
+      expect(button.getAttribute("aria-expanded")).toBe("false");
+      expect(hint.style.display).toBe("none");
+      button.click();
+      await nextTick();
+      expect(button.getAttribute("aria-expanded")).toBe("true");
+      expect(hint.style.display).not.toBe("none");
+      expect(hint.textContent).toBe(t("card.stat.heatHint"));
+      button.click();
+      await nextTick();
+      expect(button.getAttribute("aria-expanded")).toBe("false");
+      expect(hint.style.display).toBe("none");
+    } finally {
+      i18n.global.locale.value = previous;
+    }
+  });
+
+  it("在同一頁切換卡片時收合熱度說明", async () => {
+    const root = await page({ heat: 34_000 });
+    root.querySelector<HTMLButtonElement>(".role__stats dt button")!.click();
+    await nextTick();
+    expect(root.querySelector(".role__stats dt button")?.getAttribute("aria-expanded")).toBe("true");
+    vi.stubGlobal("fetch", fakeFetch({ ...BASE, id: "def", roleId: "role-def", heat: 0 }));
+    await app!.config.globalProperties.$router.push("/cards/role-def");
+    await flush();
+    expect(root.querySelectorAll(".role__stats dd")[1]?.textContent).toBe("—");
+    expect(root.querySelector(".role__stats dt button")?.getAttribute("aria-expanded")).toBe("false");
+    expect(root.querySelector<HTMLElement>("#card-heat-hint")?.style.display).toBe("none");
+  });
 
   it("頁首對話數後接熱度；側欄是 對話｜熱度｜收藏", async () => {
     const root = await page({ heat: 34_000 });

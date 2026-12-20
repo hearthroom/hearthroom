@@ -161,6 +161,7 @@ const reload = () => window.location.reload();
 
 /* ---- 正文（表格樣式只給 Markdown 總覽：參考區的欄位表自己排版，display:block 會把它壓成一字一行） ---- */
 .doc-body { min-width: 0; }
+.page--doc:lang(ko) { word-break: keep-all; }
 .doc { max-width: 80ch; font-size: 15px; }
 .doc--ref { max-width: none; margin-top: var(--s-6); }
 .doc :deep(h1) { font-size: clamp(24px, 3vw, 32px); line-height: 1.25; margin: 0 0 var(--s-4); letter-spacing: -0.01em; }
