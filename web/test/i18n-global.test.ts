@@ -19,5 +19,6 @@ describe("元件外的翻譯（錯誤訊息、分頁標題都靠它）", () => {
   it("帶了頁面名稱時直接用它", async () => {
     await applyLocale("en");
     expect(pageTitle("Night Detective")).toBe("Night Detective · SukiSuki");
+    expect(pageTitle("Welcome to SUKISUKI")).toBe("Welcome to SUKISUKI");
   });
 });

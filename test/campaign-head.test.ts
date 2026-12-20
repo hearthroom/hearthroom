@@ -66,7 +66,7 @@ describe("活動頁分享資訊", () => {
     expect(hans.text).toContain('<meta property="og:title" content="绮梦分享季 · 绮梦社">');
     expect(hans.text).toContain(`<link rel="canonical" href="https://${PRIMARY_HOST}/zh-Hans/campaign/share-season">`);
     const en = await get("/en/campaign/share-season/", "zh-CN");
-    expect(en.text).toContain('<meta property="og:title" content="SukiSuki Share Season · SukiSuki">');
+    expect(en.text).toContain('<meta property="og:title" content="SukiSuki Share Season">');
     expect(en.text).toContain('<meta property="og:description" content="Share a card you love and earn credits.">');
     // 這個語言沒填的欄位退回繁中
     const ja = await get("/ja/campaign/share-season");
@@ -125,6 +125,26 @@ describe("創作季（發卡獎勵活動）的分享資訊", () => {
     expect(text).not.toContain('name="robots"');
     const en = await get("/en/campaign/creator-season");
     expect(en.text).toContain('<meta property="og:description" content="10,000 credits for every card that passes review">');
+  });
+
+  it("分享活動與創作季的五語分頁及預覽標題不重複站名", async () => {
+    await creator();
+    const titles = {
+      "zh-Hant": "綺夢社創作季", "zh-Hans": "绮梦社创作季", en: "SukiSuki Creator Season",
+      ja: "SukiSuki創作シーズン", ko: "겨울 SukiSuki 창작 시즌",
+    };
+    await env.DB.batch([
+      env.DB.prepare("UPDATE campaigns SET title = ? WHERE slug = 'share-season'").bind(JSON.stringify(titles)),
+      env.DB.prepare("UPDATE card_reward_campaigns SET title = ? WHERE slug = 'creator-season'").bind(JSON.stringify(titles)),
+    ]);
+    for (const slug of ["share-season", "creator-season"]) {
+      for (const [lang, expected] of Object.entries(titles)) {
+        const { text } = await get(`${lang === "zh-Hant" ? "" : "/" + lang}/campaign/${slug}`, "zh-TW");
+        expect(text).toContain(`<title>${expected}</title>`);
+        expect(text).toContain(`<meta property="og:title" content="${expected}">`);
+        expect(text).toContain(`<meta name="twitter:title" content="${expected}">`);
+      }
+    }
   });
 
   it("lists public creator campaigns at the canonical URL in the sitemap", async () => {

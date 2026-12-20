@@ -22,6 +22,12 @@ export function siteName(locale: string): string {
   return CHINESE[locale]?.name ?? SITE_NAME;
 }
 
+/** 分頁與分享預覽共用。標題已有完整站名時保留原文（「綺夢」本身不算「綺夢社」）。 */
+export function sitePageTitle(locale: string, title: string): string {
+  const name = siteName(locale);
+  return title.toLowerCase().includes(name.toLowerCase()) ? title : `${title} · ${name}`;
+}
+
 /** 中文名的副標。只跟主名連寫在首頁的分頁標題裡；頁首品牌只顯示主名。其他語言沒有副標。 */
 export function siteSubtitle(locale: string): string | null {
   return CHINESE[locale]?.subtitle ?? null;
