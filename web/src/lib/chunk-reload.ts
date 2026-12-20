@@ -40,7 +40,8 @@ export function reloadOnce(target: string): boolean {
   try {
     sessionStorage.setItem(RELOAD_KEY, String(now));
   } catch {
-    /* 隱私模式寫不進去：那就每次都重載，總比按鈕沒反應好 */
+    // Without a cooldown marker a persistent failure would loop forever.
+    return false;
   }
   window.location.assign(target);
   return true;

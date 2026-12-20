@@ -3,6 +3,7 @@ import { selectedTags } from "@/lib/discovery";
 import { isAdultTag } from "../../shared/tag-catalog";
 import { nextTick } from "vue";
 import FeatureGate from "./components/FeatureGate.vue";
+import EditorEntry from "./components/EditorEntry.vue";
 import { boardScrollPosition } from "./lib/board-memory";
 import { whenScrollable } from "./lib/scroll-restore";
 import { stageSite } from "@stage-site";
@@ -71,7 +72,7 @@ const pages: RouteRecordRaw[] = [
   { path: "games/components/:source(official|community)/:name", component: FeatureGate, meta: { feature: "games", page: () => import("./pages/ComponentPage.vue") } },
   // 卡片賽事（預覽）：跟遊戲專區同一道門。入口、頁名都不給非成員，他們打這個網址跟亂打的一樣
   { path: "events", component: FeatureGate, meta: { feature: "events", page: () => import("./pages/EventsPage.vue"), keepScrollOnQuery: true } },
-  ...(stageSite ? [{ path: "cards/:roleId/edit", component: stageSite.loadEditor, meta: { auth: true, feature: "editor", workspace: true, petAway: true } }] : []),
+  ...(stageSite ? [{ path: "cards/:roleId/edit", component: EditorEntry, meta: { auth: true, feature: "editor", workspace: true, petAway: true } }] : []),
   // 卡片工坊：一個擴充的詳情（可分享，跟卡片頁一樣不必登入就看得到）
   { path: "workshops/:id", component: () => import("./pages/ExtensionPage.vue"), meta: { petQuietOnPhone: true } },
   { path: "authors/:handle", component: () => import("./pages/AuthorPage.vue") },
@@ -118,7 +119,7 @@ const pages: RouteRecordRaw[] = [
   // 舊的原作者擴充管理頁（工坊 v2 拿掉）：通知與舊書籤還指著這裡，轉到那張卡的編輯頁（網址上的 cardId 是本站卡號，編輯頁收卡號）
   { path: "mine/cards/:cardId/workshop", redirect: (to) => ({ path: withLocale(`/cards/${encodeURIComponent(String(to.params.cardId))}/edit`, localeOf(to)), query: to.query, hash: to.hash }) },
   // 建立與編輯是同一頁：差別只有有沒有 roleId。
-  ...(stageSite ? [{ path: "create", component: stageSite.loadEditor, meta: { auth: true, feature: "editor", workspace: true, petAway: true } }] : []),
+  ...(stageSite ? [{ path: "create", component: EditorEntry, meta: { auth: true, feature: "editor", workspace: true, petAway: true } }] : []),
   { path: "wallet", component: () => import("./pages/WalletPage.vue"), meta: { auth: true, petQuiet: true } },
   // 簽到相關頁：手機上桌寵不說話，泡泡會壓在軌道與里程碑上（ui.md §6.13）
   // petAway：這一頁的蘇綺是頁面插圖，桌寵整頁退場（美術總監最終 r1 H1）
@@ -355,6 +356,9 @@ router.beforeEach(async (to) => {
   // Static assets are public. Start before locale/session waits; the auth gate and
   // player installation still run in their original order.
   if (to.meta.preloadStage) void stageSite?.preload();
+  // Keep cold-start downloads parallel with session restore. In-app navigation
+  // waits for the URL change so a stale chunk reload targets the editor.
+  if (to.meta.workspace && router.currentRoute.value === START_LOCATION) void stageSite?.loadEditor().catch(() => {});
   // 這一頁的程式碼跟語言包同時下載。原本要等語言包與整串守衛跑完，vue-router 才開始抓頁面，
   // 冷開首頁時頁面程式碼晚了約 0.6 s 才出發（2026-09-26 實測）。同一個 import 之後再呼叫會拿到同一份。
   for (const record of to.matched) {

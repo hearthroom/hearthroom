@@ -2,8 +2,8 @@
  * 舊頁面撞上新部署：懶載入的區塊 hash 已換、拿到 404。要做的是整頁重載一次到目標網址，
  * 而且只能一次——重載完還是失敗就不是版本問題，別讓使用者的頁面無限轉。
  */
-import { describe, expect, it } from "vitest";
-import { isChunkLoadError, shouldReload } from "../src/lib/chunk-reload";
+import { describe, expect, it, vi } from "vitest";
+import { isChunkLoadError, reloadOnce, shouldReload } from "../src/lib/chunk-reload";
 
 describe("isChunkLoadError", () => {
   it("三家瀏覽器的動態匯入失敗訊息都認得", () => {
@@ -22,6 +22,14 @@ describe("isChunkLoadError", () => {
 });
 
 describe("shouldReload", () => {
+  it("不允許寫入重載時間時，保留手動重試，避免自動重載循環", () => {
+    vi.stubGlobal("sessionStorage", { getItem: () => null, setItem: () => { throw new Error("blocked"); } });
+    try {
+      expect(reloadOnce(location.href)).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it("沒重載過 → 重載；十秒內重載過 → 不再重載；過了十秒 → 可以再來", () => {
     expect(shouldReload(1_000_000, null)).toBe(true);
     expect(shouldReload(1_000_000, 995_000)).toBe(false);
