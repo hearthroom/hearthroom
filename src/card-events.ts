@@ -584,7 +584,7 @@ const ENTRY_REVIEW = () => `CASE WHEN EXISTS (SELECT 1 FROM hosting_seal_jobs j 
 /** 名稱與封面來自站上的卡片列；還沒送審的卡沒有，回 null，由網頁用作者自己的卡片清單補。 */
 export async function myEntries(db: D1Database, eventId: string, memberId: string, lang = "zh"): Promise<MyEntry[]> {
   // 指定索引：不指定時會掃整屆的報名列。
-  const { results } = await db.prepare(`SELECT e.source_role_id, e.state, e.update_credits, e.auto_status, e.group_no, e.entered_at, c.names, c.background_url, c.last_public_version_id IS NOT NULL AND c.id NOT IN (SELECT card_id FROM card_event_release_queue) AS published, ${ENTRY_REVIEW()} AS review
+  const { results } = await db.prepare(`SELECT e.source_role_id, e.state, e.update_credits, e.auto_status, e.group_no, e.entered_at, c.names, c.background_url, c.last_public_version_id IS NOT NULL AND c.event_release_held=0 AS published, ${ENTRY_REVIEW()} AS review
     FROM card_event_entries e INDEXED BY card_event_by_member LEFT JOIN cards c ON c.provider = e.provider AND c.source_role_id = e.source_role_id
     WHERE e.member_id = ? AND e.event_id = ? AND e.state IN ('entered','removed') AND ${NOT_DELETED("e")} ORDER BY e.entered_at, e.source_role_id`)
     .bind(memberId, eventId).all<{ source_role_id: string; state: Entry["state"]; update_credits: number; auto_status: string | null; group_no: number | null; entered_at: number; published: number; names: string | null; background_url: string | null; review: EntryReview }>();

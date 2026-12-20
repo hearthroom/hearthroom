@@ -74,6 +74,9 @@ Entered cards must never have been public and must be set to Only me
 
 - **Hold.** Approval before a live release records the decision and queues the version in
   `card_event_release_queue`. The card stays private. Rehearsal approvals stay private indefinitely.
+  Triggers on the queue mirror it into `cards.event_release_held`; public lists and ranking
+  capture read that column. At release, a card under a draft-transfer gate stays queued until
+  the gate is released; the rest of its group goes out on time.
   Each held approval bumps `hearthroom_card_event_total{operation="hold",outcome="held"}`.
 - **Share lock.** An entered card can't be shared by link (`event_entry_locked`).
 - **Automatic review.** Entrants complete a missing rating questionnaire at signup.

@@ -76,10 +76,13 @@ export async function releaseEventCards(env:Env,now:number):Promise<void>{
  }
  // 同一開賽時間的卡一起進榜。已送出但供應商暫時失敗的卡仍是私人，交由補發處理。
  // 用批次同時清快取版本，防止在這輪中途讀到的空榜單停留在快取裡。
+ // 移出佇列會改卡片列的待放出旗標；維運搬移鎖住的卡改不了，先留在佇列，解鎖後下一輪再放，不拖住同組其他卡。
  await db.batch([
   db.prepare(`DELETE FROM card_event_release_queue WHERE release_at<=? AND release_at NOT IN (
    SELECT q.release_at FROM card_event_release_queue q JOIN work_publication_permits p ON p.version_id=q.version_id
-   WHERE q.release_at<=? AND p.state='prepared' AND (q.started_at IS NULL OR q.started_at>?))`).bind(at,at,at-PUBLICATION_RETRY_DELAY_MS),
+   WHERE q.release_at<=? AND p.state='prepared' AND (q.started_at IS NULL OR q.started_at>?))
+   AND NOT EXISTS(SELECT 1 FROM cards c JOIN draft_transfer_gate_nodes n ON n.node IN ('r:'||c.provider||':'||c.source_role_id,'c:'||c.id)
+    WHERE c.id=card_event_release_queue.card_id)`).bind(at,at,at-PUBLICATION_RETRY_DELAY_MS),
   db.prepare("UPDATE moderation_clock SET revision=revision+1 WHERE id=1 AND changes()>0"),
  ]);
 }
