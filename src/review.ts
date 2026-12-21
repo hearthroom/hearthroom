@@ -286,13 +286,27 @@ async function assertNotDecided(db: D1Database, id: string): Promise<void> {
   if (await db.prepare("SELECT 1 FROM work_review_decisions WHERE submission_id = ?").bind(id).first()) throw new HttpError(409, "submission already decided");
 }
 
-export async function assertReviewNotWithdrawn(db: D1Database, id: string): Promise<void> {
+// Provider takedowns are reversible. Pause these re-reviews without retiring the submission.
+export const REOPEN_PROVIDER_BLOCKED = "s.reopen_of IS NOT NULL AND c.provider_public_blocked=1";
+const reopenProviderBlocked = () => new HttpError(409, "review_reopen_provider_blocked", { nextAction: "wait_for_provider_restore" });
+
+export async function assertReviewAvailable(db: D1Database, id: string, resumeReopenRejection = false): Promise<void> {
   const state = await db.prepare(`SELECT (SELECT w.state FROM review_author_withdrawals w WHERE w.submission_id=s.id) AS withdrawal,
-    EXISTS(SELECT 1 FROM reviewer_card_deletions d WHERE d.card_id=s.card_id AND d.state<>'restored') AS hidden
-    FROM review_submissions s WHERE s.id=?`).bind(id).first<{withdrawal: string | null; hidden: number}>();
+    EXISTS(SELECT 1 FROM reviewer_card_deletions d WHERE d.card_id=s.card_id AND d.state<>'restored') AS hidden,
+    (s.status='pending' AND ${REOPEN_PROVIDER_BLOCKED} AND NOT (? AND EXISTS (
+      SELECT 1 FROM review_corrections r WHERE r.operation_id=s.id AND r.submission_id=s.reopen_of
+        AND r.state IN ('pending','applying')
+    ))) AS provider_blocked
+    FROM review_submissions s LEFT JOIN cards c ON c.id=s.card_id AND s.reopen_of IS NOT NULL
+    WHERE s.id=?`).bind(Number(resumeReopenRejection), id)
+    .first<{withdrawal: string | null; hidden: number; provider_blocked: number | null}>();
   if (state?.hidden) throw new HttpError(404, "card_not_found");
   if (state?.withdrawal === "complete") throw new HttpError(410, "review_author_withdrawn");
   if (state?.withdrawal === "pending") throw new HttpError(409, "review_withdrawal_pending");
+  if (state?.provider_blocked) {
+    await bumpOp(db, "review_reopen", "provider_block", "denied");
+    throw reopenProviderBlocked();
+  }
 }
 
 /** 各分頁的待審數（獨立計數，不受清單 200 筆上限影響） */
@@ -316,7 +330,7 @@ async function queueCountsFresh(db: D1Database, events: boolean): Promise<QueueC
       SUM(CASE WHEN ${NOT_DROPPED("s")} AND s.manual_review_id IS NULL ${events ? "AND ev.id IS NULL" : ""} AND ${NEW_CARD("s", true)} THEN 1 ELSE 0 END) AS new_cards,
       SUM(CASE WHEN ${NOT_DROPPED("s")} AND s.manual_review_id IS NOT NULL THEN 1 ELSE 0 END) AS manual_cards,
       SUM(CASE WHEN NOT ${NOT_DROPPED("s")} THEN 1 ELSE 0 END) AS dropped
-    FROM review_submissions s JOIN cards c ON c.id = s.card_id ${events ? ENTRY_JOIN : ""} WHERE s.status = 'pending' AND ${NOT_DECIDED} AND ${NOT_WITHDRAWING}`).first<{ entries?: number | null; total: number; new_cards: number | null; manual_cards: number | null; dropped: number | null }>();
+    FROM review_submissions s JOIN cards c ON c.id = s.card_id ${events ? ENTRY_JOIN : ""} WHERE s.status = 'pending' AND ${NOT_DECIDED} AND ${NOT_WITHDRAWING} AND NOT (${REOPEN_PROVIDER_BLOCKED})`).first<{ entries?: number | null; total: number; new_cards: number | null; manual_cards: number | null; dropped: number | null }>();
   const newCards = row?.new_cards ?? 0;
   const manual = row?.manual_cards ?? 0;
   const dropped = row?.dropped ?? 0;
@@ -364,7 +378,7 @@ export async function listQueue(db: D1Database, memberId: string, now: number, l
        LEFT JOIN hosting_versions v ON v.submission_id IN (s.id, s.flip_of) ${HOLD_JOIN} LEFT JOIN members fm ON fm.id = s.flip_by
        LEFT JOIN review_submission_devices sd ON sd.submission_id = s.id LEFT JOIN review_submission_features f ON f.submission_id = s.id
        LEFT JOIN review_submission_diffs dd ON dd.submission_id = s.id ${MANUAL_AUDIT_JOIN}
-       WHERE s.status = 'pending' AND ${NOT_DECIDED} AND ${NOT_WITHDRAWING} AND ${NOT_DROPPED("s")} ${tab ? filters[tab] : ""} ${managedFilter}
+       WHERE s.status = 'pending' AND ${NOT_DECIDED} AND ${NOT_WITHDRAWING} AND NOT (${REOPEN_PROVIDER_BLOCKED}) AND ${NOT_DROPPED("s")} ${tab ? filters[tab] : ""} ${managedFilter}
        ${tab === "manual" || !tab ? `AND (s.manual_review_id IS NULL OR (${canSeeManualReview("s", "?1")}))` : ""}
        ORDER BY ${tab === "manual" ? "mh.created_at, s.submitted_at" : "s.submitted_at"} ASC LIMIT 200`,
     )
@@ -521,7 +535,7 @@ export async function hasStamped(db: D1Database, submissionId: string, memberId:
 /** 領取。別人領著且沒逾時 → 409；自己蓋過章的不能再領。 */
 export async function claim(db: D1Database, submissionId: string, memberId: string, now: number, system = false, managedNew = false): Promise<SubmissionRow> {
   const row = await getSubmission(db, submissionId);
-  await assertReviewNotWithdrawn(db, row.id);
+  await assertReviewAvailable(db, row.id);
   if (row.manual_review_id) await assertNotReviewCardAuthor(db, row.card_id, memberId);
   if (row.status !== "pending") throw new HttpError(409, "submission already decided");
   await assertNotDecided(db, row.id);
@@ -541,6 +555,7 @@ export async function claim(db: D1Database, submissionId: string, memberId: stri
     WHERE id=?4 AND status='pending' AND claim_generation=?5 AND manual_review_id IS ?10
     ${managedNew ? `AND s.flip_of IS NULL AND s.manual_review_id IS NULL AND ${NEW_CARD("s", true)}` : ""}
     AND ${NOT_DECIDED} AND ${NOT_WITHDRAWING}
+    AND NOT EXISTS(SELECT 1 FROM cards c WHERE c.id=s.card_id AND ${REOPEN_PROVIDER_BLOCKED})
     AND NOT EXISTS(SELECT 1 FROM review_drops d WHERE d.submission_id=s.id AND d.restored_at IS NULL)
     AND (claimed_by IS NULL OR claimed_at<=?6 OR claimed_by=?1 OR ?7)
     AND (?9 OR s.rating IS NOT 'R' OR EXISTS(SELECT 1 FROM members m WHERE m.id=?1 AND m.age_verified_at IS NOT NULL))
@@ -550,7 +565,7 @@ export async function claim(db: D1Database, submissionId: string, memberId: stri
     AND NOT EXISTS(SELECT 1 FROM review_stamps WHERE submission_id=?4 AND member_id=?1) RETURNING *`)
     .bind(memberId,now,crypto.randomUUID(),submissionId,row.claim_generation,now-CLAIM_TTL_MS,takeOver?1:0,row.flip_by??null,Number(system),row.manual_review_id).first<SubmissionRow>();
   if(!result){
-    await assertReviewNotWithdrawn(db, row.id);
+    await assertReviewAvailable(db, row.id);
     await assertNotDecided(db, row.id);
     if (!system && (await getSubmission(db, row.id)).rating === "R" && (await memberNsfw(db, memberId)).ageVerifiedAt === null) {
       throw new HttpError(403, "age_verification_required");
@@ -682,7 +697,7 @@ export async function stamp(
   env?:Env,
 ): Promise<StampResult> {
   const row = await getSubmission(db, input.submissionId);
-  await assertReviewNotWithdrawn(db, row.id);
+  await assertReviewAvailable(db, row.id, input.verdict === "reject");
   if (row.manual_review_id) await assertNotReviewCardAuthor(db, row.card_id, input.memberId);
   // 改判單待審時版本列還在原本那張駁回單上（0152），核准時才轉過來
   const managed=await db.prepare('SELECT 1 FROM hosting_versions v JOIN managed_work_access p ON p.work_id=v.work_id WHERE v.submission_id IN (?,?)').bind(row.id,row.flip_of??row.id).first();
@@ -815,7 +830,7 @@ export async function stamp(
     if (flipAdopted) await releaseFlipVersion(db, row);
     if (!managed && input.verdict === "approve" && await db.prepare(ENTERED_CARD).bind(row.card_id).first()) throw new HttpError(409, "event_entry_unmanaged");
     if(error instanceof Error && error.message.includes('review_withdrawal_blocked')){
-      await assertReviewNotWithdrawn(db, row.id);
+      await assertReviewAvailable(db, row.id);
       throw new HttpError(409, 'claim changed');
     }
     if(error instanceof Error && error.message.includes('age_verification_required')) throw new HttpError(403,'age_verification_required');
@@ -1000,6 +1015,7 @@ export const REOPEN_REASON_MAX = REVIEW_NOTE_MAX;
 interface ReopenCardRow {
   id: number;
   status: string;
+  provider_public_blocked: number;
   approved_version_id: string | null;
   original_id: string | null;
   pending_reopen: string | null;
@@ -1016,7 +1032,7 @@ interface ReopenCardRow {
 }
 
 export async function reviewReopenTarget(db: D1Database, cardId: string, memberId: string) {
-  const card = await db.prepare(`SELECT c.id,c.status,c.approved_version_id,c.provider,c.source_role_id,
+  const card = await db.prepare(`SELECT c.id,c.status,c.provider_public_blocked,c.approved_version_id,c.provider,c.source_role_id,
     c.reviewed_hash,c.rating,c.rating_descriptors,c.names,c.summaries,c.tags,c.background_url,
     (SELECT s.id FROM hosting_versions v JOIN review_submissions s ON s.id=v.submission_id
       WHERE v.version_id=c.approved_version_id AND s.status='approved') AS original_id,
@@ -1028,6 +1044,7 @@ export async function reviewReopenTarget(db: D1Database, cardId: string, memberI
   const unavailable = card.author_member_id === memberId ? "own"
     : card.status !== "approved" ? "not_published"
     : card.pending_reopen ? "already_pending"
+    : card.provider_public_blocked ? "not_published"
     : card.approved_version_id && !card.original_id ? "version_unavailable"
     : null;
   return { card, unavailable, source: card.approved_version_id ? "sealed" as const : "public" as const };
@@ -1050,6 +1067,7 @@ export async function reopenCard(env: Env, input: { cardId: string; memberId: st
   if (reason.length > REOPEN_REASON_MAX) throw new HttpError(400, "note_too_long");
   const { card, unavailable, source } = await reviewReopenTarget(db, input.cardId, input.memberId);
   if (unavailable === "own") throw new HttpError(403, "moderation_self_review");
+  if (card.provider_public_blocked) throw reopenProviderBlocked();
   if (unavailable === "already_pending") throw new HttpError(409, "review_reopen_exists");
   if (unavailable) throw new HttpError(409, "review_reopen_not_published");
   const verified = (await memberNsfw(db, input.memberId)).ageVerifiedAt !== null;
@@ -1058,7 +1076,7 @@ export async function reopenCard(env: Env, input: { cardId: string; memberId: st
   const snapshot = source === "public"
     ? await encodeSnapshot({ publicReopen: await publicReopenSnapshot(env, card) })
     : await encodeSnapshot({ slim: true, document: { roleName: "", userName: "", roleDetailDesc: "" } } as never);
-  const current = `c.id=? AND c.status='approved' AND c.approved_version_id IS ? AND c.reviewed_hash=?
+  const current = `c.id=? AND c.status='approved' AND c.provider_public_blocked=0 AND c.approved_version_id IS ? AND c.reviewed_hash=?
     AND (c.rating IS NOT 'R' OR ?)
     AND ${cardAuthorMemberSql("c")}<>?
     AND NOT EXISTS (SELECT 1 FROM review_submissions p WHERE p.card_id=c.id AND p.status='pending' AND p.reopen_of IS NOT NULL)`;
@@ -1085,6 +1103,7 @@ export async function reopenCard(env: Env, input: { cardId: string; memberId: st
   if (!batch[0]?.meta.changes) {
     const latest = await reviewReopenTarget(db, input.cardId, input.memberId);
     if (latest.unavailable === "own") throw new HttpError(403, "moderation_self_review");
+    if (latest.card.provider_public_blocked) throw reopenProviderBlocked();
     if (latest.card.rating === "R" && !verified) throw new HttpError(403, "age_verification_required");
     throw new HttpError(409, latest.unavailable === "already_pending" ? "review_reopen_exists" : "review_reopen_stale");
   }
@@ -1156,7 +1175,7 @@ async function stampReopen(
     const results = await db.batch([
       db.prepare(`INSERT INTO review_stamps (submission_id, member_id, verdict, note, created_at, claim_generation)
         SELECT s.id, ?, 'approve', ?, ?, ? FROM review_submissions s JOIN cards c ON ${currentReopenVersion}
-        WHERE s.id=? AND s.status='pending' AND s.reopen_metadata IS ? ${metadata?.check ?? ""}
+        WHERE s.id=? AND s.status='pending' AND c.provider_public_blocked=0 AND s.reopen_metadata IS ? ${metadata?.check ?? ""}
         AND NOT EXISTS (SELECT 1 FROM review_corrections r WHERE
           (r.operation_id=s.id AND r.state<>'conflict') OR (r.submission_id=s.reopen_of AND r.state IN ('pending','applying')))`)
         .bind(input.memberId, note, input.now, row.claim_generation, row.id, row.reopen_metadata, ...(metadata?.values ?? [])),
@@ -1169,6 +1188,7 @@ async function stampReopen(
         .bind(row.id, row.id),
     ]);
     if (!results[0]?.meta.changes) {
+      await assertReviewAvailable(db, row.id);
       await bumpOp(db, "review_reopen", "keep", "conflict");
       if (!await cardForReopen(db, row.id)) throw new HttpError(409, "review_reopen_stale");
       throw new HttpError(409, "review_reopen_metadata_changed");
@@ -1197,7 +1217,7 @@ async function rejectReopen(
     throw new HttpError(403, "review_reopen_reject_manager");
   }
   if (!env) throw new HttpError(503, "visibility_sync_pending");
-  await correctReview(env, { id: original.id, member: input.memberId, operationId: row.id, note, now: input.now });
+  await correctReview(env, { id: original.id, member: input.memberId, operationId: row.id, reopenId: row.id, note, now: input.now });
   await bumpOp(db, "review_reopen", "reject", "success");
   const card = await db.prepare("SELECT status FROM cards WHERE id = ?").bind(row.card_id).first<{ status: CardStatus }>();
   return { submission: await getSubmission(db, row.id), cardStatus: card?.status ?? "rejected", approvals: 0, required: STAMPS_REQUIRED[row.kind] };

@@ -7688,6 +7688,7 @@
   "events.manage.releaseOrder": "Each group must be released later than the one before it. Change the marked groups.",
   "events.manage.changedFirst": "Someone else just changed this event, so nothing was done. You are now looking at the latest version. Check it and try again.",
   "events.manage.assign.dropped": "Groups can no longer be assigned, so your unsaved choices were dropped.",
+  "review.providerReopenPaused": "The provider has taken down this card. You can review it after the provider restores it.",
   "review.approvalUnavailable": "This card can’t be approved at the moment. Leave it as it is and tell a manager.",
   "card.importChat": "Import chat",
   "importChat.backToCard": "Back to the card",

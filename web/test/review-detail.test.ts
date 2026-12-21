@@ -48,6 +48,20 @@ it('terminal review link explains expiry and returns to the queue',async()=>{
  expect(el.querySelector('a')?.getAttribute('href')).toBe('/review');inactive=false;
 });
 
+it('explains a Provider-taken-down re-review and leaves a way back to the queue', async () => {
+ app.unmount();
+ api.claimReview.mockClear();
+ const message = i18n.global.t('review.providerReopenPaused');
+ api.fetchReviewDetail.mockReset().mockRejectedValue(new api.ApiError(409, message, 'review_reopen_provider_blocked'));
+ const router = createRouter({history:createMemoryHistory(),routes:[{path:'/review/:id',component:Page},{path:'/review',component:{template:'<p>Queue</p>'}}]});
+ await router.push('/review/s1');
+ app = createApp(Page).use(createPinia()).use(router).use(i18n);
+ app.mount(el);
+ await vi.waitFor(() => expect(el.textContent).toContain(message));
+ expect(el.querySelector('a[href="/review"]')).toBeTruthy();
+ expect(api.claimReview).not.toHaveBeenCalled();
+});
+
 it('a reviewer reopening a card they already decided sees it read-only, without a claim prompt',async()=>{
  app.unmount();
  const empty={personaChars:0,worldbookEntryCount:0,worldbookEnabledCount:0,worldbookConstantCount:0,worldbookChars:0,worldbookConstantChars:0,estimatedConstantTokens:0,estimatedMaxTokens:0};
@@ -439,6 +453,20 @@ it('next after an update stays on the updates tab while it has cards',async()=>{
  button(i18n.global.t('review.result.next',{n:1}))!.click();
  await vi.waitFor(()=>expect(api.claimReview).toHaveBeenCalledWith('s7','local-reviewer'));
 });
+it('next explains a stale listing for a paused re-review and refreshes the queue', async () => {
+ api.fetchReviewDetail.mockReset().mockResolvedValue(decidedAs('update'));
+ api.fetchReviewQueue.mockReset().mockResolvedValueOnce({items:[queueItem('s7','re')],claimTtlMs:1})
+  .mockResolvedValue({items:[],claimTtlMs:1});
+ api.claimReview.mockRejectedValueOnce(new api.ApiError(409, 'x', 'review_reopen_provider_blocked'));
+ await remount();
+ const nextLabel = t('review.result.next', {n:1});
+ await vi.waitFor(() => expect(button(nextLabel)).toBeTruthy());
+ button(nextLabel)!.click();
+ await vi.waitFor(() => expect(el.textContent).toContain(t('review.providerReopenPaused')));
+ expect(button(nextLabel)).toBeUndefined();
+ expect(el.textContent).not.toContain(t('review.claim.taken'));
+});
+
 it('next after a new card stays on new cards; when that tab is empty it moves to updates and says so',async()=>{
  api.fetchReviewDetail.mockReset().mockResolvedValue(decidedAs('first'));
  api.fetchReviewQueue.mockReset().mockImplementation(async(_t:string,_l:string,tab?:string)=>({items:tab==='updates'?[queueItem('s7','re')]:[],claimTtlMs:1}));
@@ -1107,6 +1135,22 @@ it('a manager rejecting a re-review writes a note and sends no reason codes',asy
  expect(confirmState.current!.message).toContain(i18n.global.t('review.confirm.row',{label:i18n.global.t('review.confirm.card'),value:'Night Detective'}));
  settleConfirm(true);
  await vi.waitFor(()=>expect(api.stampReview).toHaveBeenCalledWith('s1','local-reviewer',{verdict:'reject',note:'確認是盜用',generation:'g1'}));
+});
+
+it('clears the decision form when a Provider takedown arrives while confirming a re-review', async () => {
+ api.fetchReviewDetail.mockReset().mockResolvedValue(reopened(true));
+ api.stampReview.mockRejectedValue(new api.ApiError(409, 'x', 'review_reopen_provider_blocked'));
+ await remount();
+ await vi.waitFor(() => expect(radio('reject')).toBeTruthy());
+ await choose('reject');
+ typeNote('確認是盜用');
+ await vi.waitFor(() => expect(submit('reject')!.disabled).toBe(false));
+ submit('reject')!.click();
+ await vi.waitFor(() => expect(confirmState.current).toBeTruthy());
+ settleConfirm(true);
+ await vi.waitFor(() => expect(el.textContent).toContain(t('review.providerReopenPaused')));
+ expect(submit('reject')).toBeNull();
+ expect(el.textContent).not.toContain(t('review.claimChanged'));
 });
 
 // owner 2026-11-23：兩個新駁回理由；審核標記（疑似 AI 原文、疑似搬運）三種決定都能標，作者看不到

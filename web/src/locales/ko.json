@@ -7688,6 +7688,7 @@
   "events.manage.releaseOrder": "각 조는 앞 조보다 늦게 공개돼야 해요. 표시된 조의 시간을 조정해 주세요.",
   "events.manage.changedFirst": "다른 사람이 방금 이 대회를 바꿔서 실행되지 않았어요. 지금 보이는 내용이 최신 버전이에요. 확인한 뒤 다시 해 주세요.",
   "events.manage.assign.dropped": "이제 조를 나눌 수 없어서 저장하지 않은 선택은 취소됐어요.",
+  "review.providerReopenPaused": "공급자가 이 카드를 내렸습니다. 카드가 복구되면 다시 심사할 수 있습니다.",
   "review.approvalUnavailable": "이 카드는 지금 승인할 수 없어요. 그대로 두고 관리자에게 알려 주세요.",
   "card.importChat": "대화 가져오기",
   "importChat.backToCard": "카드로 돌아가기",

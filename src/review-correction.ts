@@ -1,6 +1,6 @@
 import { HttpError, pickLocale, type Env, type Localized } from './types';
 import { reviewerRole } from './members';
-import { getSubmission } from './review';
+import { assertReviewAvailable, getSubmission, REOPEN_PROVIDER_BLOCKED } from './review';
 import { managedWork, policyOperationId, runWorkPolicyOperation, projectWorkReceipt, workPolicyGateway, type WorkPolicyCommand } from './work-policy';
 import type { ProviderId } from './providers';
 import { bumpOp } from './ops-metrics';
@@ -28,7 +28,7 @@ const outcome=(x:Correction,replayed:boolean)=>({operationId:x.operation_id,stat
 
 /** One durable intent spans issuer/Provider. Unknown replies keep the work fenced;
  * retries recover the original operation and never reinterpret a later epoch. */
-export async function correctReview(env:Env,input:{id:string;member:string;operationId:string;note:string;now:number}) {
+export async function correctReview(env:Env,input:{id:string;member:string;operationId:string;reopenId?:string;note:string;now:number}) {
  const db=env.DB;
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(input.operationId)||!input.note.trim()||input.note.trim().length>2000)throw new HttpError(400,'invalid review correction');
  const reason=input.note.trim(),s=await getSubmission(db,input.id);
@@ -46,8 +46,13 @@ export async function correctReview(env:Env,input:{id:string;member:string;opera
   const role=await reviewerRole(db,input.member);
   try{await db.prepare(`INSERT INTO review_corrections(operation_id,submission_id,actor_member_id,actor_role,note,original_decided_at,created_at)
    SELECT ?,id,?,?,?,?,? FROM review_submissions WHERE id=? AND status='approved' AND decided_at=?
-   ON CONFLICT DO NOTHING`).bind(input.operationId,input.member,role,reason,s.decided_at,input.now,input.id,s.decided_at).run();}catch(error){if(String(error).includes('review correction reward pending'))throw new HttpError(503,'review_correction_reward_pending');throw error;}
+   AND NOT EXISTS (
+    SELECT 1 FROM review_submissions s JOIN cards c ON c.id=s.card_id
+    WHERE s.id=? AND s.reopen_of=? AND ${REOPEN_PROVIDER_BLOCKED}
+   )
+   ON CONFLICT DO NOTHING`).bind(input.operationId,input.member,role,reason,s.decided_at,input.now,input.id,s.decided_at,input.reopenId??null,input.id).run();}catch(error){if(String(error).includes('review correction reward pending'))throw new HttpError(503,'review_correction_reward_pending');throw error;}
   x=await db.prepare("SELECT * FROM review_corrections WHERE submission_id=? AND state<>'conflict'").bind(input.id).first<Correction>();
+  if(!x && input.reopenId) await assertReviewAvailable(db,input.reopenId);
   if(!x||x.operation_id!==input.operationId||x.actor_member_id!==input.member||x.note!==reason)throw new HttpError(409,'review_correction_changed');
  }
  const v=await db.prepare('SELECT version_id,work_id,source_role_id,hosted_revision_id FROM hosting_versions WHERE submission_id=?').bind(s.id).first<{version_id:string;work_id:string;source_role_id:string;hosted_revision_id:string}>();

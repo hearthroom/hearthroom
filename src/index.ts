@@ -153,7 +153,7 @@ import { providerApiBaseFor } from "./providers";
 import { weeklyLimitAt, weeklyUsageForMember, openPack, needsFirstRegistration } from "./quota";
 import { hashDeviceToken, recordRewardDevice, trimRewardDevices } from "./reward-device";
 import {
-  CLAIM_TTL_MS, STAMPS_REQUIRED, NOT_DECIDED, NOT_WITHDRAWING, assertReviewNotWithdrawn, claimIsLive, claim as claimSubmission, getSubmission, hasStamped, listQueue, queueCounts, resetQueueCountsMemo,
+  CLAIM_TTL_MS, STAMPS_REQUIRED, NOT_DECIDED, NOT_WITHDRAWING, assertReviewAvailable, claimIsLive, claim as claimSubmission, getSubmission, hasStamped, listQueue, queueCounts, resetQueueCountsMemo,
   release as releaseSubmission, stamp as stampSubmission, FLIP_HIDDEN, REVIEW_NOTE_MAX, submissionHistory, recordReviewLengthStatement, hold as holdSubmission, unhold as unholdSubmission, holdOf, reopenCard, PUBLIC_REOPEN_SOURCE, withdrawReopen, recordReviewCountsStatement, reviewCounts,
 } from "./review";
 import { authorCards, reviewAuthor, submissionType } from "./review-author";
@@ -3210,7 +3210,7 @@ function publicReviewDetail(card: Pick<ReturnType<typeof toCard>, "name" | "summ
 async function claimedSubmission(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>) {
   const member = await requireReviewer(c);
   const s = await getSubmission(c.env.DB, c.req.param("id")!);
-  await assertReviewNotWithdrawn(c.env.DB, s.id);
+  await assertReviewAvailable(c.env.DB, s.id);
   if (s.manual_review_id) await assertNotReviewCardAuthor(c.env.DB, s.card_id, member.id);
   if (s.status === "superseded" && s.reopen_of && !await cardForReopen(c.env.DB, s.id)) {
     throw new HttpError(409, "review_reopen_stale");
@@ -3393,7 +3393,11 @@ app.get("/v1/review/:id/detail", async (c) => {
       detail = await upstream.readSealedForReview(c.env, s.source_role_id, s.provider as ProviderId);
     } catch (error) {
       await bumpOp(c.env.DB, "review_detail_load", "sealed", "error");
-      if (!finished) throw error;
+      if (!finished) {
+        // A Provider takedown receipt can arrive during the sealed read.
+        if (s.reopen_of && error instanceof HttpError && error.status === 404) await assertReviewAvailable(c.env.DB, s.id);
+        throw error;
+      }
       detail = null;
     }
     if (detail) await bumpOp(c.env.DB, "review_detail_load", "sealed", "success");

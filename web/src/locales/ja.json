@@ -7688,6 +7688,7 @@
   "events.manage.releaseOrder": "各グループの公開日時は、前のグループより後にしてください。印の付いたグループを調整してください。",
   "events.manage.changedFirst": "ほかの人がこの大会を変更したため、操作は実行されていません。最新版を表示しています。確認してからもう一度操作してください。",
   "events.manage.assign.dropped": "グループ分けはもうできないため、保存していない選択は取り消されました。",
+  "review.providerReopenPaused": "提供元がこのカードの公開を停止しています。公開が再開されると再審査できます。",
   "review.approvalUnavailable": "このカードは現在承認できません。そのままにして、管理者に知らせてください。",
   "card.importChat": "会話をインポート",
   "importChat.backToCard": "カードに戻る",

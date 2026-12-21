@@ -7688,6 +7688,7 @@
   "events.manage.releaseOrder": "每一組都要比前一組晚放出，請調整標出的組。",
   "events.manage.changedFirst": "有人剛改過這一屆，所以剛才的操作沒有執行。現在顯示的是最新版本，請確認後再操作。",
   "events.manage.assign.dropped": "現在已經不能分組，還沒儲存的選擇已取消。",
+  "review.providerReopenPaused": "供應商已下架這張卡，恢復後才能重審。",
   "review.approvalUnavailable": "這張卡現在不能核准。請先放著，並告訴管理員。",
   "card.importChat": "匯入對話",
   "importChat.backToCard": "回到卡片",
