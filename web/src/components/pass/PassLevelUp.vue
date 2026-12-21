@@ -6,7 +6,7 @@
  */
 import { computed } from "vue";
 import { useRoute } from "vue-router";
-import { levelUp, markLevelSeen } from "@/lib/pass";
+import { settledLevelUp as levelUp, markLevelSeen } from "@/lib/pass";
 import { useLocalePath } from "@/lib/use-locale";
 import { installPrompt } from "@/lib/pwa";
 

@@ -9,7 +9,7 @@ import { computed, ref } from "vue";
 import { communityRequest } from "./community";
 import { ApiError } from "./api";
 import { planUrl } from "./topup";
-import { refreshOwned, setXmasMode } from "./appearance";
+import { festiveOn, refreshOwned, setXmasMode } from "./appearance";
 import { skinOf } from "./community-appearance";
 import { XMAS_2026, xmas2026Mode, type Xmas2026Mode } from "../../../shared/xmas-2026";
 import { cosmetic } from "../../../shared/cosmetics";
@@ -57,51 +57,89 @@ const SEEN_KEY = (member: string) => `hearthroom.pass.seen.${member}`;
 const SYNCED_KEY = (member: string) => `hearthroom.pass.syncedLevel.${member}`;
 const read = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const write = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* 無痕模式：這次不記 */ } };
+export const passSyncDue = (member: string) => Date.now() >= (Number(read(SYNC_KEY(member))) || 0);
 
 /** 最近一次讀到的結果（頁首的星星角標與升級提示共用），換帳號就清掉 */
-const current = ref<{ member: string; view: PassView } | null>(null);
+const current = ref<{ member: string; view: PassView; syncedLevel: number } | null>(null);
 const seen = ref(0);
 /** 正在路上的那一次：頁首與通行證頁同時要時共用，不多打一次（Harbor 的每分鐘 30 次跟簽到共用） */
-let inflight: { member: string; promise: Promise<PassView> } | null = null;
+let inflight: { member: string; progressOnly?: boolean; queued?: boolean; promise: Promise<PassView | null> } | null = null;
+
+export function passViewFor(member: string): PassView | null {
+  return current.value?.member === member ? current.value.view : null;
+}
+
+type PassSession = {
+  me: { accountNumId: number } | null;
+  accessToken(): Promise<string | null>;
+};
+
+/** 完成任務後重讀星級。若已有讀取在路上，等該請求結束，再讀提交完成之後的資料。 */
+export function refreshPassProgress(session: PassSession, id: number | undefined): void {
+  if (!id || session.me?.accountNumId !== id || !saleOpenAt(Date.now()) || !festiveOn()) return;
+  const member = String(id);
+  const previous = inflight?.member === member ? inflight : null;
+  if (previous?.queued) return;
+  const samePlayer = () => session.me?.accountNumId === id;
+  const promise = Promise.resolve(previous?.promise).catch(() => null).then(async () => {
+    const token = samePlayer() ? await session.accessToken() : null;
+    request.queued = false;
+    if (!token || !samePlayer()) return null;
+    return fetchPass(token, member, false, samePlayer, true);
+  }).catch(() => null).finally(() => { if (inflight === request) inflight = null; });
+  const request = { member, progressOnly: true, queued: true, promise };
+  inflight = request;
+}
 
 /**
  * fresh：同步不到期時要不要改用唯讀取一份新的（通行證頁要，頁首只在到期時才打）。
  * 回 null＝沒打（頁首、還沒到期、手上也沒有）。其他錯誤照拋，讓頁面顯示重試。
  */
-export async function loadPass(token: string, member: string, fresh = true): Promise<PassView | null> {
+export async function loadPass(token: string, member: string, fresh = true, stillCurrent: () => boolean = () => true): Promise<PassView | null> {
+  if (!stillCurrent()) return null;
   if (current.value?.member !== member) { current.value = null; seen.value = Number(read(SEEN_KEY(member))) || 0; }
-  const due = Date.now() >= (Number(read(SYNC_KEY(member))) || 0);
-  if (inflight?.member === member) return inflight.promise;
+  const due = passSyncDue(member);
+  if (inflight?.member === member) {
+    if (!inflight.progressOnly || (!due && !fresh)) return inflight.promise;
+    await inflight.promise;
+    return loadPass(token, member, fresh, stillCurrent);
+  }
   if (!due && !fresh) return current.value?.view ?? null;
   // 送出前就記：出錯、被拒、逾時也算一次，10 分鐘內不再同步
   if (due) write(SYNC_KEY(member), String(Date.now() + SYNC_EVERY));
-  const promise = fetchPass(token, member, due).finally(() => { if (inflight?.promise === promise) inflight = null; });
+  const promise = fetchPass(token, member, due, stillCurrent).finally(() => { if (inflight?.promise === promise) inflight = null; });
   inflight = { member, promise };
   return promise;
 }
 
-async function fetchPass(token: string, member: string, due: boolean): Promise<PassView> {
+async function fetchPass(token: string, member: string, due: boolean, stillCurrent: () => boolean, progressOnly = false): Promise<PassView> {
   let view: PassView;
   try {
     const r = await communityRequest<{ pass: Pass | null; owned?: string[]; unavailable?: boolean }>(due ? "/me/pass/sync" : "/me/pass", token, due ? "POST" : "GET");
     const owned = Array.isArray(r.owned) ? r.owned : [];
     view = r.pass && !r.unavailable ? { state: "ok", pass: r.pass, owned } : { state: "unavailable", owned };
-    // Harbor 讀不到：過一小段時間再試同步，期間只讀
-    if (due && view.state === "unavailable") write(SYNC_KEY(member), String(Date.now() + SYNC_RETRY));
-    if (due) refreshOwned(owned);
   } catch (e) {
     if (!(e instanceof ApiError) || (e.status !== 404 && e.code !== "pass_denied")) throw e;
     view = e.status === 404 ? { state: "gone" } : { state: "denied" };
   }
+  if (!stillCurrent() || (progressOnly && view.state !== "ok")) return view;
+  // Harbor 讀不到：過一小段時間再試同步，期間只讀。
+  if (due && view.state === "unavailable") write(SYNC_KEY(member), String(Date.now() + SYNC_RETRY));
+  if (due && (view.state === "ok" || view.state === "unavailable")) refreshOwned(view.owned);
+  let syncedLevel = Number(read(SYNCED_KEY(member))) || 0;
   if (view.state === "ok") {
-    if (due) write(SYNCED_KEY(member), String(view.pass.level));
+    if (due) {
+      syncedLevel = view.pass.level;
+      write(SYNCED_KEY(member), String(syncedLevel));
+    }
     // 唯讀讀到新等級：升級提示說獎勵已送到，所以先同步結算這一級再顯示（每升一級最多多打一次）
-    else if (view.pass.level > (Number(read(SYNCED_KEY(member))) || 0)) {
+    else if (!progressOnly && view.pass.level > syncedLevel) {
       write(SYNC_KEY(member), String(Date.now() + SYNC_EVERY));
-      return fetchPass(token, member, true);
+      return fetchPass(token, member, true, stillCurrent);
     }
   }
-  current.value = { member, view };
+  if (current.value?.member !== member) seen.value = Number(read(SEEN_KEY(member))) || 0;
+  current.value = { member, view, syncedLevel };
   return view;
 }
 
@@ -110,6 +148,8 @@ export const levelUp = computed(() => {
   const v = current.value?.view;
   return v?.state === "ok" && v.pass.level > seen.value ? v.pass.level : 0;
 });
+/** 原有升級提示會說等級獎勵已送到，須等原有同步完成才能顯示。 */
+export const settledLevelUp = computed(() => levelUp.value <= (current.value?.syncedLevel ?? 0) ? levelUp.value : 0);
 export function markLevelSeen(): void {
   const c = current.value;
   if (c?.view.state !== "ok") return;

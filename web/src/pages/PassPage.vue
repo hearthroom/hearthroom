@@ -23,7 +23,7 @@ import type { RewardTask } from "@/lib/rewards";
 import { loginPath } from "@/lib/login-return";
 import { planDate, planPrice } from "@/lib/period-plan";
 import {
-  cosmeticName, eventClock, loadPass, packCompare, passCheckout, projectedTooLate, reachableLevel, rowCredits, saleOpenAt, SALE_END, SALE_LAST_DAY, SALE_START,
+  cosmeticName, eventClock, loadPass, packCompare, passCheckout, passViewFor, projectedTooLate, reachableLevel, rowCredits, saleOpenAt, SALE_END, SALE_LAST_DAY, SALE_START,
   TASKS, TIERS, upgradeCredits, type PassView, type Product, type TaskState, type Tier,
 } from "@/lib/pass";
 import { useSession } from "@/lib/session";
@@ -43,6 +43,9 @@ const { lp } = useLocalePath();
 const { skin, xmasOpen } = useAppearance();
 
 const view = ref<PassView | null>(null);
+watch(() => passViewFor(String(session.me?.accountNumId)), (next) => {
+  if (next?.state === "ok" && view.value?.state === "ok") view.value = next;
+});
 const wall = ref<Wall | null>(null);
 /** 最近解鎖：同一人的靜態版與動態版同名，只列一次 */
 const recent = computed(() => (wall.value?.recent ?? []).filter((r, i, all) => all.findIndex((o) => o.handle === r.handle && o.item.replace(/_a$/, "") === r.item.replace(/_a$/, "")) === i));
@@ -61,7 +64,9 @@ async function load() {
     const token = id ? await session.accessToken() : null;
     // 有身分卻拿不到令牌＝登入過期：寫重新登入，不停在載入中
     if (!id || !token) { view.value = { state: "denied" }; return; }
-    const v = await loadPass(token, String(id));
+    const samePlayer = () => session.me?.accountNumId === id;
+    const v = await loadPass(token, String(id), true, samePlayer);
+    if (!samePlayer()) return;
     if (v?.state === "gone") { void router.replace(lp("/")); return; }
     view.value = v;
     if (v?.state === "ok" || v?.state === "unavailable")
@@ -202,8 +207,9 @@ async function afterClaim() {
   const id = session.me?.accountNumId;
   const passAgain = async () => {
     const token = id ? await session.accessToken() : null;
-    const v = token ? await loadPass(token, String(id)).catch(() => null) : null;
-    if (v?.state === "ok") view.value = v;
+    const samePlayer = () => session.me?.accountNumId === id;
+    const v = token ? await loadPass(token, String(id), true, samePlayer).catch(() => null) : null;
+    if (samePlayer() && v?.state === "ok") view.value = v;
   };
   // 重讀失敗（含錢包）不影響已領到的結果：照現有畫面，下次進頁再讀
   await Promise.all([passAgain().catch(() => {}), rewards.settle().catch(() => {})]);

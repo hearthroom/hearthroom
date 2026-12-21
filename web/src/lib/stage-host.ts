@@ -42,6 +42,7 @@ import { isAuthorPlaytest } from "@/lib/play-author";
 import { markStageContentReady } from "@/lib/stage-ready";
 import { creditsRecovery, noteShortfallShown } from "@/lib/credits-recovery";
 import { useCheckin } from "@/lib/checkin-store";
+import { refreshPassProgress } from "@/lib/pass";
 import { usePeriodPlans } from "@/lib/period-plan-store";
 import { whole } from "@/lib/format";
 import { topUpUrl } from "@/lib/topup";
@@ -420,6 +421,7 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
       const roleId = deps.currentRoleId?.() ?? path.match(/\/play\/([^/]+)\/?$/)?.[1];
       if (typeof conversationId !== 'string' || !conversationId || !roleId || activity?.roleId !== decodeURIComponent(roleId)) return;
       void deps.session.refreshWallet?.();
+      if (!deps.guest && !isPlayHost() && provider === currentProvider()) refreshPassProgress(deps.session, player?.accountNumId);
       try {
         const token = await accessToken();
         if (!token) throw new Error('unauthorized');

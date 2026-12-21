@@ -4,27 +4,39 @@ import { BOARD_PATH } from "@/lib/board-path";
  * 頁首的聖誕通行證入口：禮物圖示，升了級還沒看就加一顆星星角標。只是角標，對話頁不彈任何東西。
  * 開站與回到首頁時順手同步一次（10 分鐘內同步過就不打），升級提示與角標靠這份結果。
  */
-import { watch } from "vue";
+import { computed, onMounted, onUnmounted, watch } from "vue";
 import { useRoute } from "vue-router";
 import AccountIcon from "@/components/AccountIcon.vue";
-import { levelUp, loadPass } from "@/lib/pass";
+import { levelUp, loadPass, passSyncDue, passViewFor, refreshPassProgress } from "@/lib/pass";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 
 const route = useRoute();
 const session = useSession();
 const { lp } = useLocalePath();
+const newLevel = computed(() => !!passViewFor(String(session.me?.accountNumId)) && levelUp.value > 0);
 watch(() => [session.me?.accountNumId, route.path === lp(BOARD_PATH)] as const, async ([id, home], before) => {
   if (!id || (before && before[0] === id && !home)) return;
+  // 遊玩頁沒有站台頁首；回來時即使同步期限還沒到，也要重新讀星級。
+  if (before?.[0] !== id && !passSyncDue(String(id))) {
+    refreshPassProgress(session, id);
+    return;
+  }
   const token = await session.accessToken();
-  if (token) await loadPass(token, String(id), false).catch(() => {});
+  if (token) await loadPass(token, String(id), false, () => session.me?.accountNumId === id).catch(() => {});
 }, { immediate: true });
+
+function onPageShow(event: PageTransitionEvent) {
+  if (event.persisted) refreshPassProgress(session, session.me?.accountNumId);
+}
+onMounted(() => window.addEventListener("pageshow", onPageShow));
+onUnmounted(() => window.removeEventListener("pageshow", onPageShow));
 </script>
 
 <template>
-  <RouterLink :to="lp('/pass')" class="gh pass-entry" :aria-label="$t(levelUp ? 'pass.entry.new' : 'pass.entry')" :title="$t('pass.entry')">
+  <RouterLink :to="lp('/pass')" class="gh pass-entry" :aria-label="$t(newLevel ? 'pass.entry.new' : 'pass.entry')" :title="$t('pass.entry')">
     <AccountIcon name="gift" />
-    <span v-if="levelUp" class="pass-entry__star" aria-hidden="true">★</span>
+    <span v-if="newLevel" class="pass-entry__star" aria-hidden="true">★</span>
   </RouterLink>
 </template>
 
