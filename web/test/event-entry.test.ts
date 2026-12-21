@@ -348,6 +348,20 @@ describe.each(PATHS)("submitting from the %s", (_name, open, isBusy) => {
       await submitFrom(open); await pickEvent("cup"); await confirm();
       expect(writes()).toEqual(["POST visibility", PUT]);
       expect(confirmBox()!.querySelector('[role="alert"]')!.textContent).toContain(T("events.submit.switchedRefused", { reason: T("events.error.event_signup_closed") }));
+      // 已經改好了：再按只剩報名，按鈕與說明不再提改為僅自己
+      expect([confirmBox()!.querySelector("[data-confirm]")!.textContent!.trim(), confirmBox()!.textContent!.includes(T("events.enter.linkNote"))]).toEqual([T("events.submit.confirm"), false]);
+      await back();
+      expect(el.textContent).toContain(T("events.submit.switchedRefused", { reason: T("events.error.event_signup_closed") }));
+    });
+
+    it("a switch the server never received is sent again, as the same request, on the next press", async () => {
+      m.change.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      m.op.mockRejectedValue(new VisibilityError(404, { error: "visibility_operation_not_found" }));
+      await submitFrom(open); await pickEvent("cup"); await confirm();
+      expect(confirmBox()!.querySelector('[role="alert"]')!.textContent).toContain(T("events.submit.switchUnsure"));
+      await confirm();
+      expect(writes()).toEqual(["POST visibility", PUT, POST]);
+      expect(m.change.mock.calls[1]![3].operationId).toBe(m.change.mock.calls[0]![3].operationId);
     });
   });
 
