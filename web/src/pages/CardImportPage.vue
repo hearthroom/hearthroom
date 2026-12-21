@@ -17,7 +17,7 @@ import { fetchCard } from "@/lib/api";
 import { ensurePlayAuthorization } from "@/lib/play-authorization";
 import { resolvePlayCard } from "@/lib/play-card";
 import { deleteConversations, previewConversationDeletion, recordConversation } from "@/lib/library";
-import { confirmDialog, settleConfirm } from "@/lib/confirm";
+import { confirmDialog } from "@/lib/confirm";
 import {
   cancelImportJob,
   commitImportJob,
@@ -28,6 +28,8 @@ import {
   formatBytes,
   formatRebuildDuration,
   getImportJob,
+  importCommitDialogHandlers,
+  isImportPaused,
   isRetryableFailedJob,
   listImportJobs,
   mapImportErrorMessage,
@@ -181,6 +183,13 @@ const previewExpiresText = computed(() => {
   if (Number.isNaN(d.getTime())) return "";
   return new Intl.DateTimeFormat(locale.value, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(d);
 });
+
+/** 匯入暫停時確認被拒：這次沒有送出也沒有扣點，預覽照原本的期限保留。 */
+function pausedCommitMessage() {
+  return previewExpiresText.value
+    ? t("importChat.paused.previewKept", { time: previewExpiresText.value })
+    : t("importChat.paused.notCommitted");
+}
 
 const fmtNum = (n: number | undefined) => new Intl.NumberFormat(locale.value).format(Math.max(0, Math.round(Number(n) || 0)));
 
@@ -458,7 +467,9 @@ async function handleNewFile(picked: File) {
     await runUpload(created, picked);
   } catch (err) {
     const { status, code } = extractApiCode(err);
-    localError.value = mapImportErrorMessage(code || (status === 413 ? "file_too_large" : "import_unavailable"), undefined, true, t);
+    localError.value = isImportPaused(err)
+      ? t("importChat.paused.notSent")
+      : mapImportErrorMessage(code || (status === 413 ? "file_too_large" : "import_unavailable"), undefined, true, t);
   } finally {
     creating.value = false;
   }
@@ -586,7 +597,9 @@ async function onSubmitCommit() {
       await executeCommit();
     } catch (err) {
       const { code } = extractApiCode(err);
-      actionError.value = mapImportErrorMessage(code || "import_unavailable", undefined, true, t);
+      actionError.value = isImportPaused(err)
+        ? pausedCommitMessage()
+        : mapImportErrorMessage(code || "import_unavailable", undefined, true, t);
     } finally {
       committing.value = false;
     }
@@ -609,25 +622,7 @@ async function onSubmitCommit() {
     pendingConfirmText: t("importChat.confirm.checkStatus"),
     focusCancel: true,
     phraseWrap: true,
-    onPending: async () => {
-      await refreshCurrentJob();
-      settleConfirm(false);
-    },
-    onConfirm: async () => {
-      try {
-        await executeCommit();
-      } catch (err) {
-        const { status, code } = extractApiCode(err);
-        if (status === 402 || code === "insufficient_balance" || code === "insufficient_credits") {
-          await refreshCurrentJob();
-          return;
-        }
-        if (err instanceof TypeError || status >= 500) {
-          throw new TypeError("uncertain_commit");
-        }
-        throw new Error(mapImportErrorMessage(code || "import_unavailable", undefined, true, t));
-      }
-    },
+    ...importCommitDialogHandlers(t, executeCommit, refreshCurrentJob, pausedCommitMessage),
   });
   void ok;
 }

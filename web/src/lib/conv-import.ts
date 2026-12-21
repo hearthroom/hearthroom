@@ -5,6 +5,7 @@
  */
 import { UPSTREAM_API } from "./config";
 import { ApiError, authHeaders, json as upstreamJson } from "./api";
+import { settleConfirm, type ConfirmOptions } from "./confirm";
 
 export const MAX_IMPORT_BYTES = 50 * 1024 * 1024;
 export const MAX_IMPORT_MB = 50;
@@ -400,4 +401,51 @@ export function extractApiCode(err: unknown): { status: number; code: string } {
     return { status: err.status, code: err.code || "" };
   }
   return { status: 0, code: "" };
+}
+
+/**
+ * 伺服器明確回了 import_unavailable：匯入暫停中。建立與確認匯入都在寫入、扣點之前就被拒，
+ * 所以這次沒有送出也沒有扣點。網路錯誤、沒有錯誤碼的 5xx 不算，那些結果不明。
+ */
+export function isImportPaused(err: unknown): boolean {
+  return err instanceof ApiError && err.code === "import_unavailable";
+}
+
+/**
+ * 長對話「開始匯入並扣點」確認框的送出與失敗處理，交給 ConfirmDialog。
+ * ConfirmDialog 把任何帶 5xx 狀態或 TypeError 的錯誤當成結果不明、鎖住送出鍵改成查狀態，
+ * 而沒給 pendingText 時會借用送審的「送審結果仍待確認」（2026-12-21 玩家因此以為匯入已送出）。
+ * - 暫停：丟一般 Error（不帶 status），確認框顯示「沒有送出」並保留送出鍵，重新開放後可再按。
+ * - 餘額不足：重讀匯入狀態，頁面會顯示餘額不足的畫面。
+ * - 其他 5xx 與斷線：結果不明，用匯入自己的待確認字。
+ */
+export function importCommitDialogHandlers(
+  t: (k: string, p?: Record<string, unknown>) => string,
+  commit: () => Promise<void>,
+  refreshStatus: () => Promise<void>,
+  pausedMessage: () => string,
+): Pick<ConfirmOptions, "onConfirm" | "onPending" | "pendingText"> {
+  return {
+    pendingText: t("importChat.confirm.resultPending"),
+    onPending: async () => {
+      await refreshStatus();
+      settleConfirm(false);
+    },
+    onConfirm: async () => {
+      try {
+        await commit();
+      } catch (err) {
+        if (isImportPaused(err)) throw new Error(pausedMessage());
+        const { status, code } = extractApiCode(err);
+        if (status === 402 || code === "insufficient_balance" || code === "insufficient_credits") {
+          await refreshStatus();
+          return;
+        }
+        if (err instanceof TypeError || status >= 500) {
+          throw new TypeError("uncertain_commit");
+        }
+        throw new Error(mapImportErrorMessage(code || "import_unavailable", undefined, true, t));
+      }
+    },
+  };
 }
