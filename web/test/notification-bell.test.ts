@@ -28,10 +28,44 @@ beforeEach(async () => {
   const pinia = createPinia(); setActivePinia(pinia);
   router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }] });
   await router.push('/');
-  el = document.createElement('div'); document.body.append(el);
+  el = document.createElement('div'); el.id = 'app'; document.body.append(el);
   app = createApp({ components: { NotificationBell, RouterView }, template: '<NotificationBell /><RouterView />' }).use(router).use(i18n).use(pinia); app.mount(el); await settle();
 });
 afterEach(() => { app?.unmount(); el.remove(); });
+
+it('isolates the whole app before the first frame and restores focus on Escape', async () => {
+  const trigger = el.querySelector<HTMLButtonElement>('.bell__btn')!;
+  trigger.focus();
+  trigger.click();
+  expect(el.inert).toBe(true);
+  await nextTick();
+  const panel = document.querySelector<HTMLElement>('.bell__panel')!;
+  expect(panel.closest('[inert]')).toBeNull();
+  panel.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await settle();
+  expect(el.inert).toBe(false);
+  expect(document.activeElement).toBe(trigger);
+});
+
+it.each([false, true])('restores the original inert state (%s) when unmounted while open', async (inert) => {
+  el.inert = inert;
+  el.querySelector<HTMLButtonElement>('.bell__btn')!.click();
+  await settle();
+  expect(document.querySelector('.bell__panel')).not.toBeNull();
+  expect(el.inert).toBe(true);
+  app.unmount();
+  expect(el.inert).toBe(inert);
+});
+
+it('releases the background when navigating away with the bell open', async () => {
+  el.querySelector<HTMLButtonElement>('.bell__btn')!.click();
+  await settle();
+  expect(el.inert).toBe(true);
+  await router.push('/cards/12');
+  await nextTick();
+  expect(document.querySelector('.bell__panel')).toBeNull();
+  expect(el.inert).toBe(false);
+});
 
 it('shows the unread count from the summary poll and tells the server the interface language', async () => {
   await useNotifications().refresh('zh-Hant'); await settle();
@@ -322,11 +356,13 @@ it.each([true, false])('honors the page entry decision and restores focus after 
     app.mount(el);
     await settle();
     expect(!!document.querySelector('.bell__panel.is-popup')).toBe(eligible);
+    expect(el.inert).toBe(eligible);
     if (eligible) {
       const close = document.querySelector<HTMLButtonElement>('.bell__close')!;
       expect(document.activeElement).toBe(close);
       close.click();
       await settle();
+      expect(el.inert).toBe(false);
       expect(document.activeElement).toBe(previous);
     } else {
       expect(el.querySelector('.bell__count')?.textContent).toBe('1');
@@ -370,6 +406,11 @@ it('returns to the phone list after a failed read, reload and second open', asyn
     expect(layers).toEqual([0, 1]);
     expect(document.querySelector('.bell__panel')).not.toBeNull();
     expect(document.querySelector('.bell__back')).toBeNull();
+    expect(el.inert).toBe(true);
+    history.back();
+    await settle();
+    expect(document.querySelector('.bell__panel')).toBeNull();
+    expect(el.inert).toBe(false);
   } finally {
     push.mockRestore();
     back.mockRestore();
