@@ -5,7 +5,9 @@ import EventEntryDialog from "@/components/EventEntryDialog.vue";
 import { enterEvent, entryStatus, fetchEvents, myEvents, uncertain, withdrawEvent, type MyEvent } from "@/lib/card-events";
 import { confirmDialog } from "@/lib/confirm";
 import { monthDayTime } from "@/lib/format";
+import { DEFAULT_PROVIDER } from "@/lib/provider";
 import { useSession } from "@/lib/session";
+import { switchToPrivate } from "@/lib/visibility-controller";
 import type { WorkVisibility } from "@/lib/work-visibility";
 
 const props = defineProps<{
@@ -38,12 +40,14 @@ const hint = computed(() => {
   if (event.heldApproval && group) return t("events.editor.start", { time: monthDayTime(group.releaseAt) });
   return t("events.editor.rules");
 });
+/** 從未公開過、現在是「有連結的人」：可以報名，確認時先改為僅自己（裁決 D-20261221-01，規則不放寬） */
+const linked = computed(() => !!props.roleId && props.visibility?.access === "unlisted" && !props.visibility.everPublic);
 const options = computed(() => list.value.filter(m => m.event.phase === "signup").map(m => {
   const full = m.entries.filter(e => !e.removed).length >= m.limit;
   const blocked = m.entries.some(e => e.roleId === props.roleId && e.removed) ? t("events.enter.removed")
     : full ? t("events.ask.full", { n: m.limit }, m.limit)
     : props.visibility?.everPublic ? t("events.enter.public")
-    : props.roleId && props.visibility?.access !== "private" ? t("events.enter.shared") : "";
+    : props.roleId && props.visibility?.access !== "private" && !linked.value ? t("events.enter.shared") : "";
   return { event: m.event, blocked };
 }));
 
@@ -78,26 +82,37 @@ async function change(eventId: string, title: string, leave = false) {
   const event = list.value.find(m => m.event.id === eventId)?.event;
   if (event?.phase !== "signup") return;
   const name = props.name || t("review.originality.untitled");
+  const switching = !leave && linked.value;
   const ok = await confirmDialog(leave ? {
     title: t("events.mine.withdraw.title", { name, title }), message: t("events.mine.withdraw.message"),
     confirmText: t("events.mine.withdraw.confirm"), cancelText: t("events.mine.withdraw.keep"), danger: true, focusCancel: true,
   } : {
     title: t("events.ask.enter", { title }), message: t(event.rehearsal ? "events.ask.trial" : "events.editor.rules"),
-    confirmText: t(source ? "events.enter.confirm" : "events.editor.create"),
+    ...(switching ? { consequences: [t("events.enter.linkNote")] } : {}),
+    confirmText: t(switching ? "events.enter.switchConfirm" : source ? "events.enter.confirm" : "events.editor.create"),
   });
   if (!ok || account !== session.me?.accountNumId || source !== props.roleId || props.busy) return;
   writing.value = true;
   error.value = "";
+  let switched = false;
   try {
     const role = source || await props.createPrivate();
     if (!role) return;
     const token = await session.accessToken();
     if (account !== session.me?.accountNumId || role !== props.roleId) return;
     if (!token) { failed.value = true; return; }
+    if (switching) {
+      // 先改為僅自己、確定改好才報名；沒改成就不報名
+      const result = await switchToPrivate({ id: role, provider: DEFAULT_PROVIDER, actor: String(account ?? ""), token: async () => token });
+      if (result.state !== "done") { error.value = t(result.state === "unsure" ? "events.enter.switchUnsure" : "events.enter.switchFailed"); return; }
+      switched = true;
+    }
     if (leave) await withdrawEvent(eventId, role, token);
     else await enterEvent(eventId, role, token);
   } catch (e) {
-    error.value = uncertain(e) ? t("events.unsure") : (e as Error).message;
+    error.value = switched
+      ? (uncertain(e) ? t("events.enter.switchedUnsure") : t("events.enter.switchedNotEntered", { reason: (e as Error).message }))
+      : uncertain(e) ? t("events.unsure") : (e as Error).message;
   } finally {
     writing.value = false;
     emit("changed");
