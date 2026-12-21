@@ -450,7 +450,7 @@ watch(() => !!session.me && tab.value === "cards" && pendingReviewCards.value.le
 .quota__num { color: var(--text-2); }
 .quota__num strong { color: var(--text); font-weight: 700; }
 .quota__pips { display: inline-flex; gap: 3px; }
-.quota__pip { width: 14px; height: 6px; border-radius: 999px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.quota__pip { width: 14px; height: 6px; border-radius: 999px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--quota-pip-outline); }
 .quota__pip--on { background: var(--accent-grad); box-shadow: none; }
 .quota__packs { font-weight: 600; color: var(--accent-text); }
 .quota__shared:lang(ko) { word-break: keep-all; }
