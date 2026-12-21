@@ -561,6 +561,30 @@ describe("通行證頁：達標即算星，積分在同一顆膠囊領（2026-12
     rewardsDaily = [credits("chat5", "claimable", 5, 5, 40), credits("chat15", "claimable", 15, 15, 80), dailyTask("rotation", "locked", 1, 2)];
   });
 
+  it.each(["zh-Hant", "zh-Hans", "en", "ja", "ko"] as const)("%s：新卡榜的任務名稱與領取、重試朗讀一致", async (locale) => {
+    await applyLocale(locale);
+    const t = i18n.global.t;
+    const name = t("task.newChart.title");
+    reply = () => json({ pass: passOf("free", 1, { today: { ...full, rotation: { progress: 1, target: 1, claimed: true } } }), owned: [] });
+    rewardsDaily = [{ ...credits("rotation", "claimable", 1, 1, 40), type: "new_chart_view" }];
+    await mount();
+    const button = el.querySelector<HTMLButtonElement>('[data-task="rotation"] button')!;
+    expect(button.querySelector(".pass-me__label")?.textContent).toBe(name);
+    expect(button.getAttribute("aria-label")).toBe(t("pass.task.claimAria", { task: name }));
+    claimFails = true;
+    button.click();
+    await flush();
+    expect(button.getAttribute("aria-label")).toBe(t("pass.task.retryAria", { task: name }));
+  });
+
+  it.each(["new_chart_view", "new_work_main_turns"])("未達標的任務名稱按面板類型顯示：%s", async (type) => {
+    await applyLocale("zh-Hant");
+    rewardsDaily = [{ ...credits("rotation", "locked", 0, 1, 40), type }];
+    await mount();
+    expect(el.querySelector('[data-task="rotation"]')?.textContent)
+      .toContain(type === "new_chart_view" ? "逛一次新卡榜" : "今日輪換任務");
+  });
+
   it("玩家截圖的狀態：三顆打勾，積分沒領的兩顆尾端有領取，輪換寫進度；進頁說一次幾項算星", async () => {
     await mount();
     expect(items().map((li) => li.classList.contains("is-done"))).toEqual([true, true, true, false]);

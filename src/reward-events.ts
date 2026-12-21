@@ -8,6 +8,7 @@ import { NEWCOMER_COMMENT_MIN_UNITS, NEWCOMER_COMMENT_REPEAT_DAYS } from "../sha
  * 任務、新手七日、推廣分層的進度由 Arkolink 判定；只有綺夢社自己看得到的事由這裡報：
  *   share_open           分享連結被打開（帶推薦碼 refCode，由供應商辨識分享者並排除自點）
  *   share_link_created   產生分享連結（新手第 6 階段）
+ *   new_chart_view       已登入的玩家逛新卡榜（按帳號和業務日去重，不必打開卡片）
  *   comment_posted       留言（含字數，Arkolink 不收內容）
  *   comment_removed      留言被刪或被移除
  *   author_reply         作者在自己的卡下回覆（Arkolink 會再核對作者）
@@ -24,9 +25,9 @@ import { bodyLimit } from "hono/body-limit";
 import { requireMember } from "./members";
 import { bumpOp } from "./ops-metrics";
 import { businessDay } from "./rewards";
-import type { Env } from "./types";
+import { HttpError, type Env } from "./types";
 
-export type RewardEventType = "share_open" | "share_link_created" | "comment_posted" | "comment_removed" | "author_reply" | "rating_set";
+export type RewardEventType = "share_open" | "share_link_created" | "new_chart_view" | "comment_posted" | "comment_removed" | "author_reply" | "rating_set";
 
 export interface RewardEvent {
   eventId: string;
@@ -311,6 +312,26 @@ rewardEventRoutes.post("/v1/me/share/created", bodyLimit({ maxSize: 512, onError
   return c.body(null, 204);
 });
 
+// 由榜單載入後另行上報，頁面不必等候。帳號與時間完全取自伺服器。
+rewardEventRoutes.post("/v1/rewards/new-chart-view", bodyLimit({ maxSize: 256 }), async (c) => {
+  const member = await requireMember(c);
+  const db = c.env.DB;
+  await assertNormalMember(db, member.id);
+  const accountNo = await upstreamAccountNo(db, member.id);
+  if (!accountNo) throw new HttpError(403, "reward_account_required");
+  const now = Date.now();
+  const eventId = `new_chart_view:${accountNo}:${businessDay(now)}`;
+  const inserted = await enqueueRewardEvent(db, {
+    eventId, type: "new_chart_view", accountNo, occurredAt: new Date(now).toISOString(), attrs: {},
+  }, now);
+  // 首次瀏覽先送一批，返回任務頁即可重讀進度。重整不觸發重送，暫時失敗交由既有排程退避重試。
+  if (inserted) await flushRewardEvents(c.env, now).catch(() => undefined);
+  const row = await db.prepare("SELECT sent_at FROM reward_event_outbox WHERE event_id=?")
+    .bind(eventId).first<{ sent_at: number | null }>();
+  if (!row) throw new HttpError(503, "reward_event_unavailable");
+  return c.json(row.sent_at === null ? { ok: true, queued: true } : { ok: true });
+});
+
 // ---- 送出 ------------------------------------------------------------------------
 
 /**
@@ -382,18 +403,30 @@ export async function flushRewardEvents(env: Env, now: number): Promise<FlushRes
   // 只有「這批本身不收」（400、413、422…）才不重送；沒開獎勵（404）、權限或令牌（401／403）、限流、伺服器錯誤都是設定或暫時的事，留著等它好
   const retryable = !result.ok && (result.status === 0 || result.status >= 500 || [401, 403, 404, 408, 429].includes(result.status));
   if (!retryable) {
-    await db.batch(due.results.map((r) => db.prepare("UPDATE reward_event_outbox SET sent_at = ?, attempts = attempts + 1 WHERE event_id = ?").bind(now, r.event_id)));
     // 逐筆結果：收下或先前收過算送出，其餘算不收；沒有逐筆結果時整批照狀態碼算
     const verdict = new Map((result.results ?? []).map((x) => [x.eventId, x.status]));
-    const tally = new Map<string, { sent: number; rejected: number }>();
-    for (const r of due.results) {
+    const tally = new Map<string, { sent: number; rejected: number; retry: number }>();
+    await db.batch(due.results.map((r) => {
       const v = verdict.get(r.event_id);
       const sent = result.ok && (v === undefined || v === "accepted" || v === "duplicate");
-      const t = tally.get(r.type) ?? { sent: 0, rejected: 0 };
-      if (sent) { t.sent++; out.sent++; } else { t.rejected++; out.rejected++; }
+      const t = tally.get(r.type) ?? { sent: 0, rejected: 0, retry: 0 };
       tally.set(r.type, t);
-    }
+      // 換日附近的時鐘誤差、滾動更新時的舊節點，都可能暫時拒收新榜事件。
+      // 只補送該筆，保留最初的瀏覽時間，1、2、4 分鐘後各重試一次。
+      if (r.type === "new_chart_view" && result.ok && (v === "rejected_stale" || v === "rejected_invalid") && r.attempts < 3) {
+        t.retry++; out.retry++;
+        return db.prepare("UPDATE reward_event_outbox SET attempts = attempts + 1, next_at = ? WHERE event_id = ? AND sent_at IS NULL")
+          .bind(now + 2 ** r.attempts * 60_000, r.event_id);
+      }
+      if (sent) { t.sent++; out.sent++; } else { t.rejected++; out.rejected++; }
+      // 不把拒收當作已送達。下次本人再進榜時可以重新記錄，後端仍按業務日去重。
+      if (!sent && r.type === "new_chart_view") {
+        return db.prepare("DELETE FROM reward_event_outbox WHERE event_id = ? AND sent_at IS NULL").bind(r.event_id);
+      }
+      return db.prepare("UPDATE reward_event_outbox SET sent_at = ?, attempts = attempts + 1 WHERE event_id = ?").bind(now, r.event_id);
+    }));
     for (const [type, t] of tally) {
+      if (t.retry) await bumpOp(db, "reward_events", type, "error", t.retry);
       if (t.sent) await bumpOp(db, "reward_events", type, "sent", t.sent);
       if (t.rejected) await bumpOp(db, "reward_events", type, "rejected", t.rejected);
     }

@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bearer, identities, makeMember, makeReviewer, resetDb, restoreUpstream } from "./helpers";
 import { flushRewardEvents, upstreamAccountNo, rewardTransport, scriptOf, visitorHash } from "../src/reward-events";
 import { opsMetrics } from "../src/ops-metrics";
+import { businessDay } from "../src/rewards";
 
 const json = async (r: Response) => (await r.json()) as any;
 const outbox = async () => (await env.DB.prepare("SELECT event_id, type, body, sent_at FROM reward_event_outbox ORDER BY created_at, event_id").all<{ event_id: string; type: string; body: string; sent_at: number | null }>()).results.map((r) => ({ ...r, body: JSON.parse(r.body) }));
@@ -29,6 +30,95 @@ beforeEach(async () => {
   await env.DB.prepare("INSERT INTO cards (id, source_role_id, author_num_id, registered_at, last_synced_at, provider) VALUES ('200009', 'role-share', 1, 0, 0, 'arkolink')").run();
 });
 afterEach(() => { vi.restoreAllMocks(); restoreUpstream(); Object.assign(rewardTransport, realTransport); });
+
+describe("逛新卡榜", () => {
+  const visit = (token?: string, body?: object) => SELF.fetch("https://c.test/v1/rewards/new-chart-view", {
+    method: "POST", headers: { ...(token ? bearer(token) : {}), "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+  it("只有登入的一般玩家可記錄，拒絕後不留事件", async () => {
+    expect((await visit()).status).toBe(401);
+    const id = await makeMember(20001);
+    await env.DB.prepare("UPDATE members SET account_class='test' WHERE id=?").bind(id).run();
+    expect((await visit("fan")).status).toBe(403);
+    expect(await outbox()).toHaveLength(0);
+  });
+
+  it("由伺服器決定帳號與業務日，不需要開卡，同日重整不重複", async () => {
+    await makeMember(20001);
+    await makeMember(20002);
+    const res = await visit("fan", { accountNo: 20002, day: "2000-01-01", workRoleId: "role-share", refCode: "FAKE0000" });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ ok: true, queued: true });
+    expect((await visit("fan")).status).toBe(200);
+    expect((await visit("author")).status).toBe(200);
+    const events = await outbox();
+    expect(events).toHaveLength(2);
+    for (const accountNo of [20001, 20002]) {
+      expect(events.find(row => row.body.accountNo === accountNo)?.body).toEqual({
+        type: "new_chart_view", accountNo, attrs: {}, occurredAt: expect.any(String),
+        eventId: `new_chart_view:${accountNo}:${businessDay(Date.now())}`,
+      });
+    }
+    expect(await opsMetrics(env.DB)).toContain('hearthroom_reward_events_total{type="new_chart_view",outcome="queued"} 2');
+  });
+
+  it.each(["rejected_stale", "rejected_invalid"])("換日時差或混版拒收 %s，僅補送尚未被收下的逛榜事件", async (status) => {
+    await makeMember(20001);
+    await visit("fan");
+    await open({ ref: "ABCD1234" });
+    const now = Date.now();
+    const creds = { ...env, ARKOLINK_REWARDS_CLIENT_ID: "cid", ARKOLINK_REWARDS_CLIENT_SECRET: "sec" };
+    rewardTransport.token = async () => "fake";
+    rewardTransport.send = async (_env, _token, events) => ({
+      ok: true, status: 200,
+      results: events.map(e => ({ eventId: e.eventId, status: e.type === "new_chart_view" ? status : "accepted" })),
+    });
+    const original = (await outbox()).find(e => e.type === "new_chart_view")!.body;
+    expect(await flushRewardEvents(creds, now)).toMatchObject({ sent: 1, retry: 1, rejected: 0 });
+    expect(await json(await visit("fan"))).toEqual({ ok: true, queued: true });
+    expect((await flushRewardEvents(creds, now + 59_000)).sent).toBe(0);
+    const send = vi.fn(async () => ({ ok: true, status: 200 }));
+    rewardTransport.send = send;
+    expect(await flushRewardEvents(creds, now + 60_000)).toMatchObject({ sent: 1, retry: 0 });
+    expect(send).toHaveBeenCalledWith(expect.anything(), "fake", [original]);
+    expect(await json(await visit("fan"))).toEqual({ ok: true });
+  });
+
+  it("連續拒收會停止自動補送，同日再訪仍可重試", async () => {
+    await makeMember(20001);
+    await visit("fan");
+    const now = Date.now();
+    const creds = { ...env, ARKOLINK_REWARDS_CLIENT_ID: "cid", ARKOLINK_REWARDS_CLIENT_SECRET: "sec" };
+    rewardTransport.token = async () => "fake";
+    rewardTransport.send = async (_env, _token, events) => ({
+      ok: true, status: 200,
+      results: events.map(e => ({ eventId: e.eventId, status: "rejected_invalid" })),
+    });
+    for (const min of [0, 1, 3]) {
+      expect((await flushRewardEvents(creds, now + min * 60_000)).retry).toBe(1);
+    }
+    expect(await flushRewardEvents(creds, now + 7 * 60_000)).toMatchObject({ rejected: 1, retry: 0 });
+    expect(await outbox()).toHaveLength(0);
+    expect(await json(await visit("fan"))).toEqual({ ok: true, queued: true });
+    expect(await outbox()).toHaveLength(1);
+  });
+
+  it("補送沿用首次瀏覽時間，已送出的同日事件不重報", async () => {
+    await makeMember(20001);
+    await visit("fan");
+    const [first] = await outbox();
+    rewardTransport.token = async () => "fake";
+    const send = vi.fn(async () => ({ ok: true, status: 200 }));
+    rewardTransport.send = send;
+    const creds = { ...env, ARKOLINK_REWARDS_CLIENT_ID: "cid", ARKOLINK_REWARDS_CLIENT_SECRET: "sec" };
+    expect(await flushRewardEvents(creds, Date.now())).toMatchObject({ sent: 1 });
+    expect(send).toHaveBeenCalledWith(expect.anything(), "fake", [first.body]);
+    expect(await json(await visit("fan"))).toEqual({ ok: true });
+    expect(await outbox()).toHaveLength(1);
+  });
+});
 
 describe("分享連結被打開", () => {
   it("同一個訪客同一天只算一次；只留雜湊，不留 IP", async () => {

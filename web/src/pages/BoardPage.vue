@@ -31,6 +31,7 @@ import { selectedTags } from "@/lib/discovery";
 import { useLocalePath } from "@/lib/use-locale";
 import { useMediaQuery } from "@/lib/use-media";
 import { useSession } from "@/lib/session";
+import { useCheckin } from "@/lib/checkin-store";
 import { currentStep } from "@/lib/newcomer-tour";
 import { adultTagsVisible, viewerAdult } from "@/lib/adult-consent";
 import { hideParam } from "@/lib/hidden-tags";
@@ -43,6 +44,7 @@ const route = useRoute();
 const router = useRouter();
 const { locale, lp } = useLocalePath();
 const session = useSession();
+const checkin = useCheckin();
 
 const { t } = useI18n();
 
@@ -247,8 +249,16 @@ function scheduleCheck() {
   wide.value = window.innerWidth >= 1080;
   if (mounted && !frame) frame = requestAnimationFrame(checkTail);
 }
+// 不記預載、關注動態或只切了網址的瞬間。等這一榜真的畫出來，直接進入與快取還原也算。
+const newChartViewer = computed(() => session.ready && mode.value === "cards" && route.query.mode !== "achievements"
+  && sort.value === "new" && page.value?.sort === "new" && !feed.error ? session.me?.accountNumId : null);
+function reportNewChart() {
+  if (mounted && newChartViewer.value && document.visibilityState === "visible") void checkin.recordNewChartView();
+}
+watch(newChartViewer, reportNewChart, { flush: "post" });
 function onForeground() {
   if (document.visibilityState === "hidden" || mode.value !== "cards") return;
+  reportNewChart();
   foregroundPending = true;
   scheduleCheck();
 }

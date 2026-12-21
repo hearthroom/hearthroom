@@ -8,7 +8,8 @@ import {
   checkin as postCheckin, claimNewcomer as postNewcomer, claimTask as postTask, fetchPanel, fetchPlan, forgetCurrentPlan, isRewardsUnauthorized, makeup as postMakeup,
   RewardsError, withRewardsToken, type CheckinResponse, type ClaimResult, type RewardPlan, type RewardsPanel, type RewardTask,
 } from "./rewards";
-import { clearRequestId, requestIdFor } from "./checkin";
+import { clearRequestId, countdown, requestIdFor } from "./checkin";
+import { communityRequest } from "./community";
 import { useSession } from "./session";
 import { track } from "./track";
 
@@ -116,6 +117,44 @@ export const useCheckin = defineStore("checkin", () => {
   /** 剛做了一件可能完成目標的事（產生分享連結）：下次 refresh 不管多久以前讀的都重讀 */
   function markStale() { fetchedAt.value = 0; }
 
+  // 點榜、直接進站、從卡片返回共用一次上報。以面板的營業日與換日時間為準，換帳號則換 generation。
+  let chartPending = "";
+  let chartSent = "";
+  let chartQueued = false;
+  async function recordNewChartView(): Promise<void> {
+    if (!session.me || disabled.value) return;
+    const epoch = generation;
+    const expired = () => !panel.value || !fetchedAt.value ||
+      countdown(panel.value.serverNow, panel.value.nextResetAt, fetchedAt.value, Date.now()).totalMs === 0;
+    if (inflight || expired() || error.value || chartQueued) await load();
+    if (epoch !== generation || !panel.value || expired() || error.value) return;
+    chartQueued = false;
+    const task = panel.value.tasks.daily.find((t) => t.id === "rotation" && t.type === "new_chart_view");
+    if (task?.status !== "locked") return;
+    const key = epoch + ":" + panel.value.businessDay;
+    if (chartSent === key || chartPending === key) return;
+    chartPending = key;
+    try {
+      const result = await withRewardsToken(
+        (rejected) => epoch === generation ? session.accessToken(rejected) : Promise.resolve(null),
+        async (token) => epoch === generation
+          ? communityRequest<{ ok: boolean; queued?: boolean }>("/rewards/new-chart-view", token, "POST", undefined, AbortSignal.timeout(15_000))
+          : null,
+      );
+      if (!result?.ok || epoch !== generation) return;
+      // 排隊中的事件可能稍後才計入，重返時先讀面板再決定需不需要重試。
+      if (result.queued) chartQueued = true;
+      else chartSent = key;
+      // 如果已經按返回，簽到頁進行中的讀取可能還沒包含這次逛榜，等它結束再讀。
+      if (inflight) await inflight;
+      if (epoch === generation) await load();
+    } catch {
+      // 榜單照常使用，重返或切回前景可重試。
+    } finally {
+      if (chartPending === key) chartPending = "";
+    }
+  }
+
   /**
    * 簽到：冪等鍵以業務日為範圍，重新整理或網路斷掉後再按一次會拿回同一個結果。
    * 回應到了才清掉鍵；失敗時留著，重試用同一個。
@@ -198,7 +237,7 @@ export const useCheckin = defineStore("checkin", () => {
     await Promise.all([load(), session.refreshWallet?.()]);
   }
 
-  return { panel, plan, fetchedAt, loading, error, disabled, load, refresh, markStale, settle, ensurePlan, checkin, makeup, claimTask, claimNewcomer, noteUnauthorized, claimableTasks, canCheckIn, reset };
+  return { panel, plan, fetchedAt, loading, error, disabled, load, refresh, markStale, recordNewChartView, settle, ensurePlan, checkin, makeup, claimTask, claimNewcomer, noteUnauthorized, claimableTasks, canCheckIn, reset };
 });
 
 /** 首頁上讀面板的元件用：掛上時與切回這個分頁時，面板讀過久就重讀（簽到頁另有自己的重讀） */

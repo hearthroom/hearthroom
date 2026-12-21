@@ -19,6 +19,8 @@ import { boardListEndKey } from "../src/lib/site-links";
 const listEndAllowed = ref(false);
 import BoardPage from "../src/pages/BoardPage.vue";
 import { useSession } from "../src/lib/session";
+import { useCheckin } from "../src/lib/checkin-store";
+import * as onboarding from "../src/lib/onboarding";
 import { resetManagedAuthForTest } from "../src/lib/managed-auth";
 import { forgetBoards } from "../src/lib/board-memory";
 import { resetInlineBoardForTest } from "../src/lib/board-inline";
@@ -67,6 +69,7 @@ function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Respon
 let app: App | null = null;
 let el: HTMLElement | null = null;
 let router: Router;
+let boardPinia: ReturnType<typeof createPinia>;
 beforeEach(() => { PROFILE.hiddenTags = []; resetManagedAuthForTest(true); forgetBoards(); resetInlineBoardForTest(); document.getElementById("board-inline")?.remove(); vi.stubGlobal("fetch", fakeFetch); boardCalls.length = 0; boardDelay = 10; cookieAdult = true; empty = new Set(); hotIncludesDay = false; includeStoryCard = false; });
 afterEach(() => { app?.unmount(); el?.remove(); app = null; el = null; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -75,6 +78,7 @@ async function open(path = "/", position?: number, state: "loaded" | "loading" =
   document.body.appendChild(el);
   router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/", component: BoardPage }, { path: "/:pathMatch(.*)*", component: { template: "<div />" } }] });
   const pinia = createPinia();
+  boardPinia = pinia;
   setActivePinia(pinia);
   await router.push(path);
   await router.isReady();
@@ -117,6 +121,130 @@ describe("首頁第一次讀榜", () => {
     await later(100, () => null);
     expect(el!.textContent).toContain("day（成人版）");
     expect(landingCalls(), boardCalls.join("\n")).toHaveLength(1);
+  });
+});
+
+describe("新卡榜每日任務", () => {
+  function mockRewards(type = "new_chart_view") {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const post = vi.fn(async (_init?: RequestInit): Promise<{ ok: boolean; queued?: boolean }> => ({ ok: true }));
+    let day = "2026-12-21";
+    let reported = "";
+    const read = vi.fn(async (value: unknown) => new Response(JSON.stringify(value)));
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url === "/v1/rewards/new-chart-view") {
+        const result = await post(init);
+        if (result.ok && !result.queued) reported = day;
+        return new Response(JSON.stringify(result));
+      }
+      if (url.endsWith("/open/v1/me/rewards")) return read({
+        businessDay: day, serverNow: day + "T19:59:59Z", nextResetAt: day + "T20:00:00Z",
+        checkin: {}, tasks: { daily: [{ id: "rotation", type, status: reported === day ? "claimable" : "locked" }], weekly: [] },
+      });
+      return fakeFetch(input, init);
+    });
+    return { post, read, changeDay: () => { day = "2026-12-22"; } };
+  }
+
+  it("直接進最新榜，等登入與前景才送；不開卡也能刷新任務，重返同一榜不重送", async () => {
+    const { post } = mockRewards();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+    await open("/?sort=new");
+    expect(post).not.toHaveBeenCalled();
+    visibility.mockReturnValue("visible");
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(useCheckin(boardPinia).panel?.tasks.daily[0].status).toBe("claimable"));
+    const [init] = post.mock.calls[0];
+    expect(init?.method).toBe("POST");
+    expect(init?.body).toBeUndefined();
+    expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer tok");
+    await router.push("/?sort=day");
+    await router.push("/?sort=new");
+    await nextTick();
+    expect(post).toHaveBeenCalledTimes(1);
+  });
+
+  it("手動切榜只在最新榜有結果後上報，網路錯誤後可重試，換日可重新計算", async () => {
+    const { post, changeDay } = mockRewards();
+    post.mockRejectedValueOnce(new TypeError("offline"));
+    await open();
+    await router.push("/?sort=new&mode=following");
+    await nextTick();
+    expect(post).not.toHaveBeenCalled();
+    await router.push("/?sort=new");
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(useCheckin(boardPinia).panel?.tasks.daily[0].status).toBe("claimable"));
+    expect(post).toHaveBeenCalledTimes(2);
+    changeDay();
+    vi.setSystemTime(new Date(Date.now() + 1_000));
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+    await vi.waitFor(() => expect(useCheckin(boardPinia).panel?.tasks.daily[0].status).toBe("claimable"));
+  });
+
+  it("舊輪替任務不送", async () => {
+    const { post } = mockRewards("new_work_main_turns");
+    await open("/?sort=new");
+    await useCheckin(boardPinia).load();
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("訪客與讀取失敗的榜單不上報", async () => {
+    vi.spyOn(onboarding, "tourDone").mockReturnValue(true);
+    const { post } = mockRewards();
+    const session = await open();
+    const fetchWithRewards = globalThis.fetch;
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => String(input).includes("/v1/cards?")
+      ? Promise.reject(new TypeError("offline")) : fetchWithRewards(input, init));
+    await router.push("/?sort=new");
+    await vi.waitFor(() => expect(el!.querySelector("[data-board-tail] [role=alert]")).toBeTruthy());
+    expect(post).not.toHaveBeenCalled();
+    session.me = null;
+    vi.stubGlobal("fetch", fetchWithRewards);
+    await router.push("/?sort=day");
+    await router.push("/?sort=new");
+    await vi.waitFor(() => expect(el!.textContent).toContain("new（成人版）"));
+    expect(post).not.toHaveBeenCalled();
+  });
+
+  it("排隊不當成任務已完成，重返時先查面板，仍未完成才能再送", async () => {
+    const { post, read } = mockRewards();
+    post.mockResolvedValueOnce({ ok: true, queued: true });
+    await open("/?sort=new");
+    await vi.waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+    expect(useCheckin(boardPinia).panel?.tasks.daily[0].status).toBe("locked");
+    await router.push("/?sort=day");
+    await router.push("/?sort=new");
+    await vi.waitFor(() => expect(useCheckin(boardPinia).panel?.tasks.daily[0].status).toBe("claimable"));
+    expect(post).toHaveBeenCalledTimes(2);
+    expect(read.mock.invocationCallOrder[2]).toBeLessThan(post.mock.invocationCallOrder[1]);
+  });
+
+  it("上報前已返回簽到頁，等舊面板回來後重讀，進度不被舊回應覆蓋", async () => {
+    const { post, read } = mockRewards();
+    let finishPost!: () => void;
+    let finishRead!: () => void;
+    post.mockImplementationOnce(() => new Promise((resolve) => {
+      finishPost = () => resolve({ ok: true });
+    }));
+    await open("/?sort=new");
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    await router.push("/checkin");
+    const store = useCheckin(boardPinia);
+    read.mockImplementationOnce((value) => new Promise((resolve) => {
+      finishRead = () => resolve(new Response(JSON.stringify(value)));
+    }));
+    const old = store.load();
+    await vi.waitFor(() => expect(finishRead).toBeDefined());
+    finishPost();
+    await nextTick();
+    finishRead();
+    await old;
+    await vi.waitFor(() => expect(store.panel?.tasks.daily[0].status).toBe("claimable"));
+    expect(post).toHaveBeenCalledTimes(1);
   });
 });
 
