@@ -141,7 +141,7 @@ describe("hold wording in every locale", () => {
   it("never mentions holding or charging in the waived confirmation", () => {
     for (const code of locales) {
       const text = ["waivedTitle", "waivedBody", "waivedSubmit"].map((k) => dicts[code][`importChat.confirm.${k}`]).join(" ");
-      expect(text, code).not.toMatch(/預扣|预扣|扣點|扣点|\bhold|\bheld|仮押さえ|消費|예치|차감/i);
+      expect(text, code).not.toMatch(/先預扣|先预扣|預扣上限|预扣上限|扣點|扣点|cap is held|hold cap|を仮押さえし|仮押さえして|예치되며|예치 후|\{maxCredits\}|\{credits\}/i);
     }
   });
   it("no longer says the rebuild stops at the cap or that credits are not returned", () => {

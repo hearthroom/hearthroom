@@ -995,16 +995,22 @@ onBeforeUnmount(() => {
               <dd class="ci__num">{{ t("importChat.quote.chaptersValue", { chapters: fmtNum(preview.estimatedChapters) }, preview.estimatedChapters) }}</dd>
               <dt>{{ t("importChat.quote.timeLabel") }}</dt>
               <dd class="ci__num">{{ formatRebuildDuration(preview.estimatedSeconds, t) }}</dd>
-              <dt>{{ t("importChat.quote.creditsLabel") }}</dt>
-              <dd class="ci__num ci__num--accent">{{ t("importChat.quote.creditsValue", { credits: fmtNum(preview.estimatedCredits) }, preview.estimatedCredits) }}</dd>
-              <dt>{{ t("importChat.quote.capLabel") }}</dt>
-              <dd class="ci__num ci__num--strong">{{ t("importChat.quote.capValue", { maxCredits: fmtNum(quoteCap) }, quoteCap) }}</dd>
-              <template v-if="typeof preview.availableCredits === 'number'">
+              <template v-if="job?.memoryWaived === true">
+                <dt>{{ t("importChat.rebuild.waivedLabel") }}</dt>
+                <dd class="ci__num ci__num--success">{{ t("importChat.rebuild.waivedValue") }}</dd>
+              </template>
+              <template v-else>
+                <dt>{{ t("importChat.quote.creditsLabel") }}</dt>
+                <dd class="ci__num ci__num--accent">{{ t("importChat.quote.creditsValue", { credits: fmtNum(preview.estimatedCredits) }, preview.estimatedCredits) }}</dd>
+                <dt>{{ t("importChat.quote.capLabel") }}</dt>
+                <dd class="ci__num ci__num--strong">{{ t("importChat.quote.capValue", { maxCredits: fmtNum(quoteCap) }, quoteCap) }}</dd>
+              </template>
+              <template v-if="job?.memoryWaived !== true && typeof preview.availableCredits === 'number'">
                 <dt>{{ t("importChat.quote.balanceLabel") }}</dt>
                 <dd class="ci__num" :class="{ 'ci__num--danger': insufficientBalance }">{{ t("importChat.quote.balanceValue", { balance: fmtNum(preview.availableCredits) }, preview.availableCredits) }}</dd>
               </template>
             </dl>
-            <p class="subtle">{{ job.memoryWaived === true ? t("importChat.rebuild.waivedNote") : t("importChat.quote.pricingNote", { maxCredits: fmtNum(quoteCap) }) }}</p>
+            <p class="subtle">{{ job?.memoryWaived === true ? t("importChat.rebuild.waivedNote") : t("importChat.quote.pricingNote", { maxCredits: fmtNum(quoteCap) }) }}</p>
 
             <div v-if="insufficientBalance" class="notice notice--error ci__shortfall" role="alert">
               <strong>{{ t("importChat.quote.insufficientTitle") }}</strong>
@@ -1355,13 +1361,14 @@ onBeforeUnmount(() => {
 .ci__adv-summary { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
 
 .ci__quote { display: grid; gap: var(--s-3); }
-.ci__kv { display: grid; grid-template-columns: 1fr auto; gap: var(--s-2) var(--s-4); margin: var(--s-2) 0 0; font-size: 14px; }
+/* Labels keep a minimum width so a long value wraps in its own column instead of squeezing the label to one character per line. */
+.ci__kv { display: grid; grid-template-columns: minmax(112px, auto) minmax(0, 1fr); gap: var(--s-2) var(--s-3); margin: var(--s-2) 0 0; font-size: 14px; }
 .ci__kv dt { color: var(--text-2); }
 .ci__kv dd { margin: 0; text-align: right; }
 .ci__kv--box { padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); margin: 0; }
 .ci__kv-sep { border-top: 1px solid var(--line); padding-top: var(--s-2); }
 /* The rule runs across the column gap as one line. */
-dt.ci__kv-sep { margin-right: calc(-1 * var(--s-4)); padding-right: var(--s-4); }
+dt.ci__kv-sep { margin-right: calc(-1 * var(--s-3)); padding-right: var(--s-3); }
 
 .ci__shortfall { display: grid; gap: var(--s-2); }
 .ci__shortfall p { margin: 0; }
@@ -1396,6 +1403,7 @@ dt.ci__kv-sep { margin-right: calc(-1 * var(--s-4)); padding-right: var(--s-4); 
   .ci__pick-btn { width: 100%; }
 }
 @media (max-width: 480px) {
+  .ci__kv { grid-template-columns: minmax(92px, 42%) minmax(0, 1fr); }
   .ci__panel { padding: var(--s-4); }
   .ci__stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ci__actions, .ci__actions--primary { flex-direction: column; align-items: stretch; }
