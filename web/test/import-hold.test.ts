@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  commitConfirmKeys,
   conversationHeldCredits,
   importBalanceShortfall,
   importSettlement,
@@ -105,6 +106,13 @@ describe("recent chat hold line", () => {
   });
 });
 
+describe("commitConfirmKeys", () => {
+  it("asks to hold the cap unless the server marks the import waived", () => {
+    expect(commitConfirmKeys(job({}))).toEqual({ title: "importChat.confirm.title", body: "importChat.confirm.body", submit: "importChat.confirm.submit" });
+    expect(commitConfirmKeys(job({ memoryWaived: true }))).toEqual({ title: "importChat.confirm.waivedTitle", body: "importChat.confirm.waivedBody", submit: "importChat.confirm.waivedSubmit" });
+  });
+});
+
 describe("hold wording in every locale", () => {
   const locales = ["zh-Hant", "zh-Hans", "en", "ja", "ko"] as const;
   const dicts = { "zh-Hant": zhHant, "zh-Hans": zhHans, en, ja, ko } as Record<string, Record<string, string>>;
@@ -112,6 +120,7 @@ describe("hold wording in every locale", () => {
   const keys = [
     "importChat.quote.pricingNote", "importChat.quote.insufficientTitle", "importChat.quote.insufficientBody",
     "importChat.confirm.title", "importChat.confirm.body", "importChat.confirm.submit",
+    "importChat.confirm.waivedTitle", "importChat.confirm.waivedBody", "importChat.confirm.waivedSubmit",
     "importChat.rebuild.heldLabel", "importChat.rebuild.heldValue", "importChat.rebuild.usedLabel", "importChat.rebuild.usedAtCap",
     "importChat.rebuild.pendingHoldNote", "importChat.rebuild.holdNote", "importChat.rebuild.atCapNote",
     "importChat.rebuild.waivedLabel", "importChat.rebuild.waivedValue", "importChat.rebuild.waivedNote",
@@ -128,6 +137,12 @@ describe("hold wording in every locale", () => {
       }
     }
     expect(vars(dicts["zh-Hant"]["importChat.quote.insufficientBody"])).toEqual(["{balance}", "{estimated}", "{maxCredits}", "{shortfall}"]);
+  });
+  it("never mentions holding or charging in the waived confirmation", () => {
+    for (const code of locales) {
+      const text = ["waivedTitle", "waivedBody", "waivedSubmit"].map((k) => dicts[code][`importChat.confirm.${k}`]).join(" ");
+      expect(text, code).not.toMatch(/預扣|预扣|扣點|扣点|\bhold|\bheld|仮押さえ|消費|예치|차감/i);
+    }
   });
   it("no longer says the rebuild stops at the cap or that credits are not returned", () => {
     for (const code of locales) {

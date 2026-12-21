@@ -40,6 +40,7 @@ import {
   modelDisplayName,
   PRE_CONVERSATION_ACTIVE_STATUSES,
   rebuildHoldView,
+  commitConfirmKeys,
   rebuildPercent,
   retryImportJob,
   uploadFileResumable,
@@ -608,9 +609,10 @@ async function onSubmitCommit() {
   }
 
   const pv = preview.value;
+  const copy = commitConfirmKeys(job.value ?? {});
   const ok = await confirmDialog({
-    title: t("importChat.confirm.title"),
-    message: t("importChat.confirm.body", {
+    title: t(copy.title),
+    message: t(copy.body, {
       messages: fmtNum(pv.messageCount),
       cardName: cardName.value || pv.characterName || routeId.value,
       model: modelDisplayName(pv.memoryModel),
@@ -618,7 +620,7 @@ async function onSubmitCommit() {
       credits: fmtNum(pv.estimatedCredits),
       maxCredits: fmtNum(pv.maxCredits || pv.estimatedCredits),
     }),
-    confirmText: t("importChat.confirm.submit"),
+    confirmText: t(copy.submit),
     cancelText: t("importChat.confirm.back"),
     pendingConfirmText: t("importChat.confirm.checkStatus"),
     focusCancel: true,
