@@ -86,6 +86,8 @@ function blocked(c: MyCard): string {
 async function makePrivate(card: MyCard) {
   const control = createVisibilityController({ id: idOf(card), provider: DEFAULT_PROVIDER, actor: String(session.me?.accountNumId ?? ""), token: () => session.accessToken() });
   await control.load();
+  // 上次的指令伺服器沒收到、版本也沒變：照原樣重送那一份（同一個操作編號），不另開新的
+  if (control.phase.value === "retryable") await control.resume();
   if (control.phase.value === "ready" && control.value.value?.access !== "private") await control.apply("private");
   const now = control.value.value;
   if (control.phase.value !== "ready") { emit("changed"); throw new ApiError(409, t("events.enter.switchUnsure")); }

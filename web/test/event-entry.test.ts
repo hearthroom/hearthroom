@@ -9,9 +9,9 @@ import { createPinia } from "pinia";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";
 
 const sent = vi.hoisted(() => [] as string[]);
-const m = vi.hoisted(() => ({ visibility: vi.fn(), change: vi.fn(), register: vi.fn(), cards: vi.fn(), ask: vi.fn(), detail: vi.fn(), askEvent: vi.fn(), complete: vi.fn() }));
+const m = vi.hoisted(() => ({ visibility: vi.fn(), change: vi.fn(), op: vi.fn(), register: vi.fn(), cards: vi.fn(), ask: vi.fn(), detail: vi.fn(), askEvent: vi.fn(), complete: vi.fn() }));
 vi.mock("../src/lib/work-visibility-capability", async () => { const v = await import("vue"); return { useWorkVisibilityCapability: () => v.ref(true) }; });
-vi.mock("../src/lib/work-visibility", async (o) => ({ ...(await o<object>()), fetchWorkVisibility: m.visibility, changeWorkVisibility: m.change }));
+vi.mock("../src/lib/work-visibility", async (o) => ({ ...(await o<object>()), fetchWorkVisibility: m.visibility, changeWorkVisibility: m.change, fetchVisibilityOperation: m.op }));
 vi.mock("../src/lib/share-ref", async (o) => ({ ...(await o<object>()), currentReferralCode: async () => null, ownReferralCode: async () => null }));
 vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "create", setSurface: () => {} }));
 vi.mock("../src/lib/rating", async (o) => ({ ...(await o<object>()), askRating: m.ask }));
@@ -103,6 +103,7 @@ beforeEach(async () => {
   m.ask.mockResolvedValue({ version: 1, topics: {}, other: "other.none" });
   m.visibility.mockResolvedValue({ workVisibility: policy() });
   m.change.mockReset();
+  m.op.mockReset().mockRejectedValue(new TypeError("Failed to fetch"));
   m.register.mockReset().mockImplementation(async () => { sent.push("POST /cards"); return { status: "pending" }; });
   m.cards.mockReset().mockResolvedValue(page([mineCard("r1", "夜行偵探")]));
   m.detail.mockImplementation(async (id: string) => ({ roleName: id === "r1" ? "夜行偵探" : "舊卡", roleDesc: "簡介", roleDetailDesc: "設定", roleWelcome: "你好", roleTag: ["角色扮演"], roleAvatar: "https://img.test/a.png", roleBackground: "https://img.test/b.png" }));
@@ -687,6 +688,17 @@ describe("the event page", () => {
       expect(confirmBox()!.textContent).toContain(T("events.enter.linkNote"));
       await press(named(confirmBox()!, T("events.enter.switchSwap")));
       expect(writes()).toEqual(["POST visibility", PUT]);
+    });
+
+    it("a switch the server never received is sent again, as the same request, on the next press", async () => {
+      switched();
+      m.change.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      m.op.mockRejectedValue(new VisibilityError(404, { error: "visibility_operation_not_found" }));
+      await open(); await press(enterButton()); await pick("link"); await press(go());
+      expect(picker()!.querySelector('[role="alert"]')!.textContent).toContain(T("events.enter.switchUnsure"));
+      await press(go());
+      expect(writes()).toEqual(["POST visibility", PUT]);
+      expect(m.change.mock.calls[1]![3].operationId).toBe(m.change.mock.calls[0]![3].operationId);
     });
 
     it("a card that has been public still cannot enter", async () => {
