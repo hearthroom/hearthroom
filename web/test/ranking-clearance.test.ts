@@ -50,7 +50,7 @@ it('keeps the workshop tab section actions (Create DLC) clear on the desktop car
  expect(y).not.toBe(572);
  expect(y===null||y+220+8<=575||y>=605+8).toBe(true);
 });
-it('does not park her on a control outside any panel on the desktop card page (公開範圍)', () => {
+it('measures controls outside any panel on the desktop card page (公開範圍) for the pet to give way to', () => {
  // 走查 2026-12-21：1280×800 卡片頁，評分面板上緣 478；只讓面板時她停在 250，壓住面板外的「公開範圍」按鈕
  vi.stubGlobal('innerWidth',1280);vi.stubGlobal('innerHeight',800);
  // 可點控制項的量測有 100ms 快取，跳過上一條測試留下的那份
@@ -60,7 +60,8 @@ it('does not park her on a control outside any panel on the desktop card page (�
  rect(document.querySelector('#comments')!,{left:56,right:878,top:600,bottom:900});
  rect(document.querySelector('.panel')!,{left:908,right:1210,top:478,bottom:652});
  const button=document.querySelector('.vis')!;rect(button,{left:1075,right:1210,top:314,bottom:350});
+ // 面板照舊是 obstacles；面板外的可點控制項另外量在 controls，由桌寵決定她自動停的位置要不要讓（pet-desk-giveway.test.ts）
  const clearance=rankingClearance();expect(clearance).not.toBeNull();
- const y=nearestClearPetY({...clearance!,left:1110,right:1256,height:220,original:250,current:250});
- expect(y===null||y+220+8<=314||y>=350+8).toBe(true);
+ expect(clearance!.controls).toContainEqual({left:1075,right:1210,top:314,bottom:350});
+ expect(clearance!.obstacles).not.toContainEqual({left:1075,right:1210,top:314,bottom:350});
 });

@@ -1,5 +1,9 @@
 import type {SidebarRect} from '../lib/sidebar-clearance';
-export interface PhoneClearance {top:number;bottom:number;obstacles:SidebarRect[]}
+/**
+ * controls：卡片頁避讓另外量的可點控制項。手機由 SukiPet 的 withControls 併進 obstacles；
+ * 桌機只有她自動停的位置才讓它們，玩家自己放的、收到邊上的不算（PM D-20261221-02）。
+ */
+export interface PhoneClearance {top:number;bottom:number;obstacles:SidebarRect[];controls?:SidebarRect[]}
 /** Keep the current safe location; otherwise use the nearest full-height gap on the same side. */
 export function nearestClearPetY(f:PhoneClearance & {left:number;right:number;height:number;original:number;current:number}):number|null {
  const min=f.top+8,max=f.bottom-f.height-8;if(max<min)return null;

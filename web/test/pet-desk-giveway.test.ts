@@ -1,5 +1,5 @@
 /** 桌機站著時讓路（PM 2026-10-30 第三班 A）：沿這一排挪到空位、沒有就淡出、原位空出來就回去；拖她、她自己走過去就是新位置 */
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PhoneClearance } from '../src/pet/home-clearance';
 
 let space: PhoneClearance | null = null;
@@ -144,4 +144,59 @@ it('先讓開、再整排淡出、空出來後：回到她自己的位置，不�
   expect(p.el.classList.contains('suki-pet--phone-suspended')).toBe(false);
   expect(p.pos.x).toBe(1110);
   expect(p.deskX).toBeNull();
+});
+
+describe('卡片頁自動停的位置壓到可點控制項（PM D-20261221-02，走查 2026-12-21：1280 卡片頁她壓住「公開範圍」）', () => {
+  let clearance: PhoneClearance | null = null;
+  type Q = { updateClearance: () => void; tucked: boolean; desktopChosenStand: boolean };
+  const card = () => {
+    pet.stop();
+    pet = new SukiPet({ base: '', skin: 'day', label: 'Suki', height: 220, line: (k: string) => k, mobile: false, reducedMotion: true, phoneClearance: () => clearance } as never);
+    p = pet as unknown as Pet; p.driver = { state: { talking: false } }; document.body.append(p.el); Object.assign(p, { rig: {} });
+    vi.spyOn(p, 'box').mockImplementation(() => ({ left: p.pos.x, top: p.pos.y, width: 146, height: 220, right: p.pos.x + 146 }));
+    p.pos = { x: 1110, y: 250 };
+    return p as unknown as Q & Pet;
+  };
+  const panel = { left: 908, right: 1210, top: 478, bottom: 652 }, visibility = { left: 1075, right: 1210, top: 314, bottom: 350 };
+  const away = () => p.el.classList.contains('suki-pet--away');
+
+  it('有不壓控制項的高度：換到那個高度站著，不退場', () => {
+    const q = card();
+    clearance = { top: 60, bottom: 800, obstacles: [panel], controls: [visibility] };
+    q.updateClearance();
+    expect(away()).toBe(false);
+    expect(p.pos.y + 220 + 8 <= visibility.top || p.pos.y >= visibility.bottom + 8).toBe(true);
+  });
+
+  it('這一欄上下都壓到東西：暫時退場（跟 pageAway 同一套），不是淡出；空出來回原位', () => {
+    const q = card();
+    clearance = { top: 60, bottom: 800, obstacles: [panel], controls: [visibility, { left: 1075, right: 1210, top: 70, bottom: 110 }, { left: 1075, right: 1210, top: 700, bottom: 790 }] };
+    q.updateClearance();
+    expect(away()).toBe(true);
+    expect(p.el.classList.contains('suki-pet--phone-suspended')).toBe(false);
+    clearance = { top: 60, bottom: 800, obstacles: [panel], controls: [] };
+    q.updateClearance();
+    expect(away()).toBe(false);
+    expect(p.pos).toEqual({ x: 1110, y: 250 });
+  });
+
+  it('玩家自己放的位置、收到邊上：控制項不算，照舊', () => {
+    const q = card();
+    q.desktopChosenStand = true;
+    clearance = { top: 60, bottom: 800, obstacles: [panel], controls: [visibility] };
+    q.updateClearance();
+    expect(away()).toBe(false);
+    expect(p.pos).toEqual({ x: 1110, y: 250 });
+    q.desktopChosenStand = false; q.tucked = true;
+    q.updateClearance();
+    expect(away()).toBe(false);
+  });
+
+  it('離開卡片頁的避讓：退場一起解除', () => {
+    const q = card();
+    clearance = { top: 60, bottom: 800, obstacles: [panel], controls: [visibility, { left: 1075, right: 1210, top: 70, bottom: 110 }, { left: 1075, right: 1210, top: 700, bottom: 790 }] };
+    q.updateClearance(); expect(away()).toBe(true);
+    clearance = null; q.updateClearance();
+    expect(away()).toBe(false);
+  });
 });
