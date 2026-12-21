@@ -205,10 +205,15 @@ export function eventSubmission(choice: EventChoice, roleId: string, expected?: 
             throw new ApiError(409, left);
           }
           switching = false;
+          // 確認框還開著：後面重試只剩報名，按鈕與說明跟著改
+          const open = confirmState.current;
+          if (open) { open.confirmText = t("events.submit.confirm"); open.consequences = open.consequences?.filter((c) => c !== t("events.enter.linkNote")); }
         }
         try { await enterEvent(event.id, roleId, token); } catch (e) {
           // 上一次沒有答案、這一次說報名已截止：截止比「已經報過」先檢查，所以仍然不知道
           if (uncertain(e) || (unsure && (e as ApiError).code === "event_signup_closed")) { unsure = true; left = t("events.submit.maybe", { title: event.title }); }
+          // 卡已經改為僅自己：確認框關掉之後頁面上也要說
+          else if (switched) left = t("events.submit.switchedRefused", { reason: (e as ApiError).message });
           // 不讓確認框把它當成「送審結果待確認」：送審根本還沒開始
           throw uncertain(e) ? new ApiError(409, t("events.submit.unsure")) : new ApiError((e as ApiError).status, left || t(switched ? "events.submit.switchedRefused" : "events.submit.refused", { reason: (e as ApiError).message }), (e as ApiError).code);
         }
