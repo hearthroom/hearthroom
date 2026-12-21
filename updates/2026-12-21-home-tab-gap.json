@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "手機或窄視窗的首頁，分頁列下方不會再多出一條空白。",
+    "zh-Hans": "手机或窄窗口的首页，标签栏下方不会再多出一条空白。",
+    "en": "On phones and narrow windows, the home page no longer leaves an empty strip below the tabs.",
+    "ja": "スマホや狭いウィンドウのホームで、タブの下に空白が残らなくなりました。",
+    "ko": "휴대폰이나 좁은 창의 홈에서 탭 아래에 빈 줄이 더 이상 남지 않아요."
+  }
+}

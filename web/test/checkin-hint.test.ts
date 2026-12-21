@@ -12,8 +12,8 @@ import {resetInlineBoardForTest} from '../src/lib/board-inline';
 vi.mock('../src/lib/track',()=>({track:()=>{}}));
 let app:App,root:HTMLElement;
 const overlays=reactive(new Set<symbol>());
-async function mount(){
- const router=createRouter({history:createMemoryHistory(),routes:[{path:'/:pathMatch(.*)*',component:{template:'<div/>'}}]});await router.push('/');
+async function mount(path='/'){
+ const router=createRouter({history:createMemoryHistory(),routes:[{path:'/:pathMatch(.*)*',component:{template:'<div/>'}}]});await router.push(path);
  root=document.createElement('div');document.body.append(root);app=createApp(CheckinHint).use(router).use(i18n).provide(headerOverlaysKey,overlays);app.mount(root);await nextTick();
 }
 beforeEach(()=>{vi.useFakeTimers();setActivePinia(createPinia());overlays.clear();useSession().me={accountNumId:1} as any;});
@@ -82,4 +82,37 @@ it('says gift instead of chest while the festive art is on',async()=>{
   setXmasMode('off');await mount();expect(root.querySelector('[data-checkin-hint] a')?.textContent).toBe(i18n.global.t('home.checkinHint'));
   setXmasMode('on');await nextTick();expect(root.querySelector('[data-checkin-hint] a')?.textContent).toBe(i18n.global.t('home.checkinHint.xmas'));
  }finally{setXmasMode('off');}
+});
+// 首頁橫幅上方空白（2026-12-21）：提示關掉後保留位不能空著留在分頁列下面
+it('gives the mobile slot back once the hint closes, by timeout or by hand',async()=>{
+ localStorage.clear();narrowMedia();const store=useCheckin();store.panel={checkin:{todayClaimed:false}} as any;
+ await mount();expect(root.querySelector('[data-checkin-hint]')).not.toBeNull();expect(root.querySelector('.checkin-hint-slot--reserved')).not.toBeNull();
+ await vi.advanceTimersByTimeAsync(8000);
+ // 先收合到 0（高度過渡），跑完才拿掉保留位
+ expect(root.querySelector('[data-checkin-hint]')).toBeNull();expect(root.querySelector('.checkin-hint-slot--releasing')).not.toBeNull();
+ await vi.advanceTimersByTimeAsync(600);expect(root.querySelector('.checkin-hint-slot--reserved')).toBeNull();
+ app.unmount();root.remove();setActivePinia(createPinia());useSession().me={accountNumId:1} as any;
+ useCheckin().panel={checkin:{todayClaimed:false}} as any;await mount();
+ (root.querySelector('[data-checkin-hint] button') as HTMLButtonElement).click();await nextTick();
+ root.querySelector('.checkin-hint-slot')!.dispatchEvent(new Event('transitionend'));await nextTick();
+ expect(root.querySelector('.checkin-hint-slot--reserved')).toBeNull();
+});
+it('keeps the held slot through an open menu and shows the hint in it once the menu closes',async()=>{
+ localStorage.clear();narrowMedia();const store=useCheckin();overlays.add(Symbol());
+ await mount();expect(root.querySelector('.checkin-hint-slot--reserved')).not.toBeNull();
+ store.panel={checkin:{todayClaimed:false}} as any;await nextTick();
+ expect(root.querySelector('[data-checkin-hint]')).toBeNull();expect(root.querySelector('.checkin-hint-slot--reserved')).not.toBeNull();
+ overlays.clear();await nextTick();
+ expect(root.querySelector('[data-checkin-hint]')).not.toBeNull();expect(root.querySelector('.checkin-hint-slot--reserved')).not.toBeNull();
+ overlays.add(Symbol());await nextTick();await vi.advanceTimersByTimeAsync(600);
+ expect(root.querySelector('[data-checkin-hint]')).toBeNull();expect(root.querySelector('.checkin-hint-slot--reserved')).toBeNull();
+});
+// 冷開：身分還在還原時照本機紀錄留位，讀到身分（第一次寫入 me）不是換帳號，位置要留到提示出現
+it('keeps the first-paint slot when the session restores into the remembered member',async()=>{
+ localStorage.clear();narrowMedia();rememberSignedIn(1);const session=useSession();session.me=null;session.ready=false;const store=useCheckin();
+ await mount();expect(root.querySelector('.checkin-hint-slot--reserved')).not.toBeNull();
+ session.me={accountNumId:1} as any;session.ready=true;await nextTick();
+ expect(root.querySelector('.checkin-hint-slot--reserved')).not.toBeNull();
+ store.panel={checkin:{todayClaimed:false}} as any;await nextTick();
+ expect(root.querySelector('[data-checkin-hint]')).not.toBeNull();expect(root.querySelector('.checkin-hint-slot--reserved')).not.toBeNull();
 });
