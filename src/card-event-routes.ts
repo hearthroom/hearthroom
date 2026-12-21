@@ -1,3 +1,4 @@
+import { note, type Pending } from "./analytics";
 import { hashDeviceToken } from "./reward-device";
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
@@ -18,6 +19,14 @@ import { HttpError, type Env } from "./types";
  * 非 events 成員的 404 由 index.ts 的閘門統一處理；規則與驗證在 card-events.ts。
  */
 type Ctx = Context<{ Bindings: Env }>;
+
+/**
+ * 報名被拒的原因寫進這次請求的統計（detail），看得出一鍵改為僅自己之後 card_shared 有沒有變少。
+ * 只收固定的幾種，其他一律 other；不帶卡號、帳號。
+ */
+const ENTRY_REFUSALS = new Set(["event_signup_not_open", "event_signup_closed", "event_entry_removed", "event_card_public", "event_card_shared", "event_replace_invalid", "event_card_taken", "event_entry_limit", "visibility_sync_pending"]);
+export const entryRefusal = (e: unknown): string =>
+  e instanceof HttpError && ENTRY_REFUSALS.has(e.message) ? e.message.replace(/^(event|visibility)_/, "") : "other";
 
 const limit = bodyLimit({ maxSize: 128 * 1024, onError: (c) => c.json({ error: "event_invalid", field: "body" }, 400) });
 const bodyOf = async (c: Ctx) => {
@@ -142,7 +151,12 @@ export function cardEventRoutes(deps: CardEventDeps): Hono<{ Bindings: Env }> {
     if (typeof roleId !== "string" || !roleId) throw new HttpError(400, "event_invalid", undefined, { field: "roleId" });
     if (replaceRoleId !== undefined && typeof replaceRoleId !== "string") throw new HttpError(400, "event_invalid", undefined, { field: "replaceRoleId" });
     const token = c.req.header("Authorization")!.replace(/^Bearer\s+/i, "");
-    await enterEvent(c.env, { event, memberId, provider: DEFAULT_PROVIDER, roleId, token, deviceHash: await hashDeviceToken(c.env, c.req.header("X-Device-Token")), replaceRoleId, now: Date.now() });
+    try {
+      await enterEvent(c.env, { event, memberId, provider: DEFAULT_PROVIDER, roleId, token, deviceHash: await hashDeviceToken(c.env, c.req.header("X-Device-Token")), replaceRoleId, now: Date.now() });
+    } catch (e) {
+      note(c as unknown as { get(key: "ev"): Pending | undefined }, { detail: entryRefusal(e) });
+      throw e;
+    }
     return mine(c, event, memberId);
   });
 

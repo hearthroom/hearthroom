@@ -181,6 +181,25 @@ describe("entering", () => {
     await refused(enter(A), 409, "event_card_shared");
   });
 
+  it("the request's analytics point names why an entry was refused, from a fixed list", async () => {
+    const writeDataPoint = vi.fn();
+    const counted = async (roleId: string) => {
+      const ctx = createExecutionContext();
+      await worker.fetch(new Request("https://e.test/v1/me/card-events/cup-a/entry", { method: "PUT", headers: { ...bearer("author"), "Content-Type": "application/json" }, body: JSON.stringify({ roleId }) }), { ...env, EVENTS: { writeDataPoint } }, ctx);
+      await waitOnExecutionContext(ctx);
+      const point = writeDataPoint.mock.calls.at(-1)![0];
+      return [point.blobs[2], point.doubles[3], point.blobs[13]];
+    };
+    await env.DB.prepare("INSERT INTO works VALUES (?,?,?,?,?)").bind(crypto.randomUUID(), author, "arkolink", A, 0).run();
+    await enrollWorkAccess(env, { memberId: author, roleId: A, operationId: crypto.randomUUID(), access: "unlisted", token: "author" });
+    expect(await counted(A)).toEqual(["/v1/me/card-events/:id/entry", 409, "card_shared"]);
+    expect(await counted(THEIRS)).toEqual(["/v1/me/card-events/:id/entry", 403, "other"]);
+    // 報名成功的那一筆沒有 detail，也不帶卡號或帳號
+    const [, status, detail] = await counted(B);
+    expect([status, detail]).toEqual([200, ""]);
+    expect(writeDataPoint.mock.calls.flatMap(([p]) => p.blobs).some((b: string) => [A, B, THEIRS, author].includes(b))).toBe(false);
+  });
+
   it("someone else's card is refused", async () => {
     await refused(enter(THEIRS), 403, "not_the_author");
     expect(await rows()).toEqual([]);
