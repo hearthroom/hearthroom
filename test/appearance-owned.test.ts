@@ -129,15 +129,21 @@ it('a save normalises a refunded item even when the client leaves the slot out',
   expect(await stored()).toMatchObject({ avatar: 'none', theme: 'theme_xmas_night' });
 });
 
-it('limited name colours stop showing at their end time in every view, and cannot be worn again', async () => {
+it('paid colours stay visible and wearable after the old cutoff until refunded', async () => {
   await own('name_xmas_frost', 'name_xmas_holly_a', 'frame_xmas_snow');
   const worn = { ...base, nameStyle: 'name_xmas_holly_a', frame: 'frame_xmas_snow' };
   vi.useFakeTimers({ toFake: ['Date'] });
   try {
-    vi.setSystemTime(Date.parse(XMAS_2026.nameEnd) - 1);
+    const oldCutoff = Date.parse('2027-01-07T04:00:00+08:00');
+    vi.setSystemTime(oldCutoff - 1);
     await saveAppearance(config(), member, worn);
     expect((await publicCommunityView(config(), member)).appearance).toMatchObject({ nameStyle: 'name_xmas_holly_a' });
-    vi.setSystemTime(Date.parse(XMAS_2026.nameEnd));
+    vi.setSystemTime(oldCutoff);
+    expect((await publicCommunityView(config(), member)).appearance).toMatchObject({ nameStyle: 'name_xmas_holly_a' });
+    expect((await appearanceView(config(), member)).effective).toMatchObject({ nameStyle: 'name_xmas_holly_a' });
+    await saveAppearance(config('off'), member, { ...worn, nameStyle: 'name_xmas_frost' });
+    expect((await publicCommunityView(config('off'), member)).appearance).toMatchObject({ nameStyle: 'name_xmas_frost' });
+    await refund('name_xmas_holly_a', 'name_xmas_frost');
     expect((await publicCommunityView(config(), member)).appearance).toMatchObject({ nameStyle: 'none', frame: 'frame_xmas_snow' });
     expect((await appearanceView(config(), member)).effective).toMatchObject({ nameStyle: 'none', frame: 'frame_xmas_snow' });
     expect(await failure(saveAppearance(config(), member, worn))).toEqual({ status: 403, code: 'cosmetic_not_owned' });

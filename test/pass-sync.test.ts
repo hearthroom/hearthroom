@@ -11,7 +11,7 @@ import type { Env } from '../src/types';
 
 const settings = env as unknown as { XMAS2026?: string; COMMUNITY_ENABLED?: string };
 const saved = settings.XMAS2026, savedCommunity = settings.COMMUNITY_ENABLED;
-type Harbor = { tier: 'free' | 'basic' | 'plus'; level: number; items: { key: string; grantedAt: string }[]; down: '' | 'settle' | 'items' | 'all'; deny: string[]; drop?: string };
+type Harbor = { key?: string; tier: 'free' | 'basic' | 'plus'; level: number; items: { key: string; grantedAt: string }[]; down: '' | 'settle' | 'items' | 'all'; deny: string[]; drop?: string };
 let harbor: Harbor;
 let calls: { method: string; path: string; token: string | null }[];
 let member: string;
@@ -30,7 +30,7 @@ beforeEach(async () => {
     if (harbor.deny.some(t => token === `Bearer ${t}`)) return Response.json({ error: 'forbidden' }, { status: 403 });
     if (harbor.down === 'all') throw new TypeError('network down');
     const offer = { usdMicro: 5_000_000, credits: 15000, buyable: true, blockedReason: null };
-    const pass: Record<string, unknown> = { key: 'xmas2026', tier: harbor.tier, level: harbor.level, stars: 3, saleOpen: true, thresholds: [2, 4, 6, 9, 12, 16, 20, 24, 28, 32], rows: { free: [], basic: [], plus: [] }, offers: { basic: offer, plus: offer, upgrade: offer } };
+    const pass: Record<string, unknown> = { key: harbor.key ?? XMAS_2026.pass, tier: harbor.tier, level: harbor.level, stars: 3, saleOpen: true, thresholds: [2, 4, 6, 9, 12, 16, 20, 24, 28, 32], rows: { free: [], basic: [], plus: [] }, offers: { basic: offer, plus: offer, upgrade: offer } };
     if (harbor.drop) delete pass[harbor.drop];
     if (path === '/open/v1/me/pass/settle' && req.method === 'POST') return harbor.down === 'settle' ? new Response('', { status: 503 }) : Response.json({ pass, granted: [] });
     if (path === '/open/v1/me/pass' && req.method === 'GET') return Response.json({ pass });
@@ -64,12 +64,11 @@ it('catalog holds every plan key once, with the appearance-design row and level 
   expect(by.avatar_xmas_suki.source).toEqual({ kind: 'pass', row: 'basic', level: 9 });
   // 聖誕桌寵：標準排 Lv2（高級含標準排，一樣拿得到）
   expect(by.pet_xmas_suki).toMatchObject({ slot: 'pet', source: { kind: 'pass', row: 'basic', level: 2 }, asset: '/cosmetics/xmas2026/pet_xmas_suki.webp' });
-  // 名稱顏色：隨付費通行證附贈（沒有等級），只有它們是限時的
-  expect(by.name_xmas_frost).toMatchObject({ source: { kind: 'pass', row: 'basic' }, until: XMAS_2026.nameEnd });
-  expect(by.name_xmas_holly_a).toMatchObject({ source: { kind: 'pass', row: 'plus' }, until: XMAS_2026.nameEnd });
-  expect(by.name_xmas_frost.source.level).toBeUndefined();
-  expect(COSMETICS.filter(c => c.until).map(c => c.slot)).toEqual(['name', 'name']);
-  expect(Date.parse(XMAS_2026.nameEnd) - Date.parse(XMAS_2026.sale.end)).toBe(7 * 86_400_000);
+  // Paid name colours are permanent tier gifts, independent of level.
+  expect(by.name_xmas_frost.source).toEqual({ kind: 'pass', row: 'basic' });
+  expect(by.name_xmas_holly_a.source).toEqual({ kind: 'pass', row: 'plus' });
+  expect(by.name_xmas_frost.until).toBeUndefined();
+  expect(by.name_xmas_holly_a.until).toBeUndefined();
   expect(by.frame_xmas_crystal_a.source).toEqual({ kind: 'rank' });
   expect(by.tag_xmas_pick.source).toEqual({ kind: 'rank' });
   // Name colours never move; Holly keeps its _a key from when it did
@@ -173,18 +172,47 @@ it('one achievement, three forms: each pass reaches its own at Lv10, an upgrade 
   }
 });
 
-it('name colours come with the pass at Lv0 and stop being granted or owned at their end time', async () => {
+it('existing and newly synced Lv0 colours remain owned past the old cutoff', async () => {
   harbor = { ...harbor, tier: 'basic', level: 0 };
   const owned = async () => (await (await sync()).json<{ owned: string[] }>()).owned;
-  expect(await owned()).toEqual(['name_xmas_frost']);
   vi.useFakeTimers({ toFake: ['Date'] });
   try {
-    vi.setSystemTime(Date.parse(XMAS_2026.nameEnd));
-    expect((await (await read()).json<{ owned: string[] }>()).owned).toEqual([]);
-    harbor = { ...harbor, tier: 'plus', items: [item('name_xmas_holly_a')] };
-    expect(await owned()).toEqual([]);
-    expect(await mirror()).toEqual([]);
+    vi.setSystemTime(Date.parse(XMAS_2026.sale.start));
+    expect(await owned()).toEqual(['name_xmas_frost']);
+    vi.setSystemTime(Date.parse('2027-01-07T04:00:00+08:00'));
+    expect((await (await read()).json<{ owned: string[] }>()).owned).toEqual(['name_xmas_frost']);
+    expect(await owned()).toEqual(['name_xmas_frost']);
+    vi.setSystemTime(Date.parse('2028-01-01T04:00:00+08:00'));
+    // A pre-fix sync after the cutoff may already have removed the old mirror entry.
+    await env.DB.prepare("DELETE FROM community_cosmetic_grants WHERE member_id=? AND item_key='name_xmas_frost'").bind(member).run();
+    expect(await owned()).toEqual(['name_xmas_frost']);
+    harbor.tier = 'plus';
+    expect(await owned()).toEqual(['name_xmas_frost', 'name_xmas_holly_a']);
+    expect(await mirror()).toEqual(['name_xmas_frost', 'name_xmas_holly_a']);
   } finally { vi.useRealTimers(); }
+});
+
+it('refunds remove tier gifts even when an old level table still lists the colours', async () => {
+  harbor = { ...harbor, tier: 'plus', level: 7, items: [item('name_xmas_frost'), item('name_xmas_holly_a'), item('theme_xmas_red')] };
+  await sync();
+  expect(await mirror()).toEqual(['name_xmas_frost', 'name_xmas_holly_a', 'theme_xmas_red']);
+  harbor.tier = 'basic';
+  await sync();
+  expect(await mirror()).toEqual(['name_xmas_frost', 'theme_xmas_red']);
+  harbor.tier = 'free';
+  await sync();
+  expect(await mirror()).toEqual(['theme_xmas_red']);
+});
+
+it('another pass cannot grant or remove Christmas gifts', async () => {
+  harbor.tier = 'basic';
+  await sync();
+  harbor.key = 'other-season';
+  for (const tier of ['free', 'plus'] as const) {
+    harbor.tier = tier;
+    expect(await (await sync()).json()).toMatchObject({ unavailable: true, owned: ['name_xmas_frost'] });
+    expect(await mirror()).toEqual(['name_xmas_frost']);
+  }
 });
 
 it('0209 folds the five preview badges into three forms and clears retired names and tags', async () => {
@@ -214,7 +242,7 @@ it.each(['all', 'settle', 'items'] as const)('Harbor %s failure returns the mirr
   expect(await opsMetrics(env.DB)).toContain('hearthroom_campaign_operations_total{operation="pass_sync",outcome="unavailable"} 1');
 });
 
-it.each(['offers', 'thresholds', 'rows'])('a pass without %s reads as unavailable, not a blank page', async drop => {
+it.each(['key', 'offers', 'thresholds', 'rows'])('a pass without %s reads as unavailable, not a blank page', async drop => {
   harbor = { ...harbor, drop };
   expect(await (await read()).json()).toEqual({ pass: null, owned: [], unavailable: true });
   expect(await (await sync()).json()).toEqual({ pass: null, owned: [], unavailable: true });

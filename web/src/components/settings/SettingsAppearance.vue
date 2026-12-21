@@ -14,11 +14,14 @@ import { communityRequest } from "@/lib/community";
 import { useSession } from "@/lib/session";
 import { track } from "@/lib/track";
 import { petEnabled } from "@/pet/enabled";
+import { ownsCosmetic } from "@/lib/appearance";
+import { PET_XMAS, useKeepXmasOutfit } from "@/pet/outfit";
 import { localeOf } from "@/router";
 
 const route = useRoute();
 const router = useRouter();
 const session = useSession();
+const keepXmas = useKeepXmasOutfit(() => session.me?.accountNumId);
 
 function switchLocale(code: string) {
   rememberLocale(code);
@@ -83,6 +86,16 @@ async function setRecall(on: boolean) {
       </span>
       <input v-model="petEnabled" type="checkbox" class="content__switch" />
     </label>
+    <template v-if="session.me && ownsCosmetic(PET_XMAS)">
+      <hr class="content__rule" />
+      <label class="content__row">
+        <span class="content__text">
+          <strong class="pet__label">{{ $t("settings.pet.keepXmas") }}<span class="set-chip">{{ $t("settings.thisDevice") }}</span></strong>
+          <span class="subtle">{{ $t("settings.pet.keepXmasDesc") }}</span>
+        </span>
+        <input v-model="keepXmas" data-pet-xmas type="checkbox" class="content__switch" />
+      </label>
+    </template>
     <template v-if="recall !== null">
       <hr class="content__rule" />
       <label class="content__row">

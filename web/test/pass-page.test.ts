@@ -216,15 +216,18 @@ describe("通行證頁", () => {
     expect(reachableLevel(passOf("free", 4, { ...zero, stars: 9 }) as unknown as Pass, Date.parse("2026-12-31T05:00:00+08:00"))).toBe(4);
   });
 
-  it("付費卡寫清楚隨通行證附贈的限時名稱顏色與期限；滿級徽章三種稀有度", async () => {
+  it("付費卡列出隨方案永久附贈的名稱顏色，不列期限；滿級徽章三種稀有度", async () => {
     await mount();
     const card = (x: string) => el.querySelector(`[data-card="${x}"]`)!;
     expect(card("free").querySelector("[data-gift]")).toBeNull();
     const colors = (x: string) => [...card(x).querySelectorAll("[data-gift] .community-name > span:first-child")].map((n) => n.className);
     expect(colors("basic")).toEqual(["community-name--name_xmas_frost"]);
     expect(colors("plus")).toEqual(["community-name--name_xmas_frost", "community-name--name_xmas_holly_a"]);
-    // 買之前就看得到確切的到期時刻
-    expect(card("basic").querySelector("[data-gift]")?.textContent).toMatch(/Yours until 1\/7, 04:00 \(UTC\+8\)/);
+    for (const tier of ["basic", "plus"]) {
+      const gift = card(tier).querySelector("[data-gift]")?.textContent;
+      expect(gift).toContain("Permanent name color");
+      expect(gift).not.toMatch(/until|limited-time|1\/7/i);
+    }
     expect(["free", "basic", "plus"].map((x) => card(x).querySelector("[data-badge] b")?.textContent)).toEqual(["Uncommon", "Rare", "Epic"]);
     // 等級表的最後一級放那枚徽章
     expect(el.querySelectorAll(".pass-cell .badge-medal")).toHaveLength(3);
@@ -233,16 +236,16 @@ describe("通行證頁", () => {
     ]);
   });
 
-  it("販售頁說明寫清楚桌寵聖誕裝只在聖誕季自動穿上、季後收起（含五語與截止時刻）", async () => {
+  it("販售頁說明桌寵聖誕裝季後可繼續穿（含五語與自動穿戴截止時刻）", async () => {
     await mount();
     const cardsSub = () => el.querySelector("#pass-cards")?.previousElementSibling?.textContent ?? "";
-    expect(cardsSub()).toMatch(/Christmas Desk Pet.*1\/3, 04:00 \(UTC\+8\)/);
+    expect(cardsSub()).toMatch(/Christmas Desk Pet.*1\/3, 04:00 \(UTC\+8\).*Appearance and language/);
     expect(cardsSub()).not.toContain("{time}");
     for (const [loc, pattern] of [
-      ["zh-Hant", /桌寵聖誕裝.*聖誕季自動穿上.*1\/3\s*04:00（台北時間）後收起/],
-      ["zh-Hans", /桌宠圣诞装.*圣诞季自动穿上.*1\/3\s*04:00（北京时间）后收起/],
-      ["ja", /クリスマスのデスクペット.*1\/3\s*05:00（日本時間）以降/],
-      ["ko", /크리스마스 데스크 펫.*1\. 3\. 05:00\(한국 시간\) 이후/],
+      ["zh-Hant", /桌寵聖誕裝.*1\/3\s*04:00（台北時間）.*外觀與語言/],
+      ["zh-Hans", /桌宠圣诞装.*1\/3\s*04:00（北京时间）.*外观与语言/],
+      ["ja", /クリスマスのデスクペット.*1\/3\s*05:00（日本時間）.*外観と言語/],
+      ["ko", /크리스마스 데스크 펫.*1\. 3\. 05:00\(한국 시간\).*모양과 언어/],
     ] as const) {
       await applyLocale(loc);
       await flush();
@@ -253,7 +256,7 @@ describe("通行證頁", () => {
 
   it("Harbor 還在用舊的等級表時，已經拿掉的名稱顏色與稱號不上畫面", async () => {
     const rows = reach(10);
-    rows.basic![4]!.items = ["name_xmas_frost"]; rows.basic![6]!.items = ["name_xmas_holly"]; rows.free![5]!.items = ["tag_xmas_season"];
+    rows.basic![4]!.items = ["name_xmas_frost"]; rows.basic![6]!.items = ["name_xmas_holly", "name_xmas_holly_a"]; rows.free![5]!.items = ["tag_xmas_season"];
     reply = () => json({ pass: passOf("free", 3, { rows }), owned: [] });
     await mount();
     expect(el.querySelector('[data-card="basic"] [data-looks]')?.textContent).toContain("7 Christmas items");

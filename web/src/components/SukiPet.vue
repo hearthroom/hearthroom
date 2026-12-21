@@ -34,7 +34,7 @@ import {homePhoneMode,homePhoneObstacles,type PhoneClearance} from "@/pet/home-c
 import {phoneControls} from "@/pet/standby-clearance";
 import {sukiArtInView} from "@/pet/suki-art";
 import { pageAway, petEnabled, takeSummon } from "@/pet/enabled";
-import { petOutfit, wearsXmas } from "@/pet/outfit";
+import { petOutfit, useKeepXmasOutfit, wearsXmas } from "@/pet/outfit";
 import type { MenuItem, PageGuide, SukiPet as Pet } from "@/pet/pet-ui";
 
 /**
@@ -48,6 +48,7 @@ useHeaderOverlay(petMenuOpen);
 const route = useRoute();
 const router = useRouter();
 const session = useSession();
+const keepXmas = useKeepXmasOutfit(() => session.me?.accountNumId);
 const notifications = useNotifications();
 const reviewer = useReviewer();
 const { t, te, locale } = useI18n();
@@ -111,7 +112,7 @@ function dailyTag() {
 
 /** 穿哪一套：見 pet/outfit.ts（深色是睡衣、18+ 是小惡魔、聖誕季領到通行證獎勵就換聖誕裝） */
 function skinNow(): string {
-  return petOutfit({ dark: resolvedMode.value === "dark", imp: !!viewerAdult(session)?.showNsfw, xmas: wearsXmas(festiveOn(), ownsCosmetic) });
+  return petOutfit({ dark: resolvedMode.value === "dark", imp: !!viewerAdult(session)?.showNsfw, xmas: wearsXmas(festiveOn(), ownsCosmetic, keepXmas.value) });
 }
 
 function guide(path: string): PageGuide | null {
