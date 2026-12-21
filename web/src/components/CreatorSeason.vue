@@ -349,7 +349,7 @@ const monogram = (name: string) => Array.from(name.trim())[0] ?? "";
 /* 小字跟著格寬縮、一行放完（「3 日後にリセット」不拆兩行） */
 .creator__cell-sub { font-size: clamp(10px, 11.5cqi, 12px); color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .creator__pips { display: flex; gap: 2px; margin: 2px 0; }
-.creator__pips i { flex: 0 1 10px; min-width: 4px; height: 6px; border-radius: var(--r-pill); background: var(--surface); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.creator__pips i { flex: 0 1 10px; min-width: 4px; height: 6px; border-radius: var(--r-pill); background: var(--surface); box-shadow: inset 0 0 0 1px var(--quota-pip-outline); }
 .creator__pips i.on { background: var(--accent-grad); box-shadow: none; }
 .creator__shared { margin: 0; display: flex; align-items: flex-start; gap: 6px; font-size: 12.5px; line-height: 1.55; color: var(--text-2); }
 .creator__shared svg { width: 16px; height: 16px; margin-top: 2px; color: var(--text-3); }
