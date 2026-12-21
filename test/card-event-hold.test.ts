@@ -369,6 +369,8 @@ describe("live event release", () => {
   });
 
   it("labels entered cards in the review queue and detail, keeping regular submissions separate", async () => {
+    await env.DB.prepare("UPDATE card_events SET intro=? WHERE id='cup'")
+      .bind(JSON.stringify({ en: "Submit an original story.", "zh-Hant": "請繳交原創故事。" })).run();
     await enter(A);
     const s = await submit(A);
     await submit(PLAIN);
@@ -377,8 +379,10 @@ describe("live event release", () => {
     expect(queue.json.items).toMatchObject([{ id: s.id, event: { id: "cup", title: "Cup" } }]);
     expect((await call("GET", "/v1/review/queue?tab=new", undefined, "mod")).json.items).toHaveLength(1);
     await claim(env.DB, s.id, mod, Date.now());
-    expect((await call("GET", `/v1/review/${s.id}/detail?lang=en`, undefined, "mod")).json.submission.event).toEqual({ id: "cup", title: "Cup" });
+    expect((await call("GET", `/v1/review/${s.id}/detail?lang=en`, undefined, "mod")).json.submission.event).toEqual({ id: "cup", title: "Cup", intro: "Submit an original story." });
+    expect((await call("GET", `/v1/review/${s.id}/detail?lang=zh-Hant`, undefined, "mod")).json.submission.event.intro).toBe("請繳交原創故事。");
     await eventsGate("off");
+    expect((await call("GET", `/v1/review/${s.id}/detail`, undefined, "mod")).json.submission).not.toHaveProperty("event");
     expect((await call("GET", "/v1/review/queue?tab=entries", undefined, "mod")).status).toBe(404);
     const plain = (await call("GET", "/v1/review/queue?tab=new", undefined, "mod")).json;
     expect(plain.items).toHaveLength(2);

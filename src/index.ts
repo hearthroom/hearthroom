@@ -3167,11 +3167,23 @@ app.post("/v1/review/:id/tags", async (c) => {
 });
 
 /** 這一版過審後會上榜的標籤與原作（審核人可能改過）。舊流程的單沒有版本：什麼都不回。 */
-async function versionMeta(db: D1Database, submissionId: string): Promise<{ tags?: string[]; fandom?: string; fandomId?: string }> {
+async function versionMeta(db: D1Database, submissionId: string, pendingUpdate: boolean) {
   // 改判單待審時版本列還在原本那張駁回單上（0152）
-  const row = await db.prepare("SELECT json_extract(public_role,'$.tags') AS tags, json_extract(public_role,'$.fandom') AS fandom, json_extract(public_role,'$.fandomQid') AS fandom_qid FROM hosting_versions WHERE submission_id IN (?1, (SELECT flip_of FROM review_submissions WHERE id = ?1)) LIMIT 1").bind(submissionId).first<{ tags: string | null; fandom: string | null; fandom_qid: string | null }>();
-  if (!row?.tags) return {};
-  return { tags: JSON.parse(row.tags) as string[], fandom: row.fandom ?? "", ...(row.fandom_qid ? { fandomId: row.fandom_qid } : {}) };
+  const row = await db.prepare(`SELECT json_extract(public_role,'$.tags') AS tags,
+    json_extract(public_role,'$.fandom') AS fandom, json_extract(public_role,'$.fandomQid') AS fandom_qid,
+    update_kind, update_note FROM hosting_versions
+    WHERE submission_id IN (?1, (SELECT flip_of FROM review_submissions WHERE id = ?1)) LIMIT 1`)
+    .bind(submissionId).first<{
+      tags: string | null; fandom: string | null; fandom_qid: string | null;
+      update_kind: "minor" | "major"; update_note: string;
+    }>();
+  if (!row) return {};
+  return {
+    ...(row.tags ? { tags: JSON.parse(row.tags) as string[], fandom: row.fandom ?? "",
+      ...(row.fandom_qid ? { fandomId: row.fandom_qid } : {}) } : {}),
+    ...(pendingUpdate ? { updateKind: row.update_kind,
+      ...(row.update_kind === "major" && row.update_note ? { updateNote: row.update_note } : {}) } : {}),
+  };
 }
 
 /** 審核頁的公開欄位投影。 */
@@ -3489,7 +3501,7 @@ app.get("/v1/review/:id/detail", async (c) => {
     manualReview: !finished && s.manual_review_id ? await activeManualReview(c.env.DB, s.id, member.id, names) : null,
     fastTrackDuplicate: await reviewDuplicateDetail(c, s, member.id, !finished || !!retainUntil),
     // 審核人可能改過這一版的標籤（見 /v1/review/:id/tags）：審核頁看的是過審時會上榜的那一份
-    card: { id: String(s.card_id), roleId: s.source_role_id, ...(s.reopen_of ? await reopenMetadataView(c.env.DB, s) : await versionMeta(c.env.DB, s.id)),
+    card: { id: String(s.card_id), roleId: s.source_role_id, ...(s.reopen_of ? await reopenMetadataView(c.env.DB, s) : await versionMeta(c.env.DB, s.id, !finished && s.kind === "re")),
       ...((!finished || retainUntil) && await reviewAlternateCoverKey(c.env.DB,s) ? { hasAlternateCover:true } : {}),
     },
     coverMark: {

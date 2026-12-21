@@ -2,7 +2,7 @@ import { env, SELF } from 'cloudflare:test';
 import { afterEach, beforeEach, expect, it } from 'vitest';
 import { approveFixtureResponse } from './hosted-fixture';
 import { legacyPolicyFixture } from './work-policy-fixture';
-import { bearer, fetchAndWait, identities, makeMember, ratingBody, resetDb, restoreUpstream, reviewUpstream, rolesOnMainSite } from './helpers';
+import { bearer, fetchAndWait, identities, makeMember, makeReviewer, ratingBody, resetDb, restoreUpstream, reviewUpstream, rolesOnMainSite } from './helpers';
 import { assertUpdateCooldown, reserveUpdateNotification, sourceUpdateEligibility } from '../src/card-update';
 import { claim, stamp } from '../src/review';
 import { readOwnerVisibilities } from '../src/work-sharing';
@@ -61,6 +61,30 @@ it('requires explicit major consent for a log and rejects unknown kinds', async 
   expect((await submit({ updateNote: log })).status).toBe(400);
   expect((await submit({ updateKind: 'typo' })).status).toBe(400);
 });
+it.each([
+  { updateKind: 'major', updateNote: log },
+  { updateKind: 'minor', updateNote: '' },
+] as const)('only projects the pending $updateKind version to its reviewer', async intent => {
+  await makeReviewer(20001);
+  const response = await submit(intent);
+  expect(response.status).toBe(200);
+  const { versionId } = await response.json() as { versionId: string };
+  const id = (await env.DB.prepare('SELECT submission_id FROM hosting_versions WHERE version_id=?')
+    .bind(versionId).first<string>('submission_id'))!;
+  const url = `https://c.test/v1/review/${id}/detail`;
+  const detail = (token: string) => SELF.fetch(url, { headers: bearer(token) });
+
+  expect((await detail('collector')).status).toBe(403);
+  expect((await detail('follower')).status).toBe(409);
+  await claim(env.DB, id, follower, Date.now());
+  const pending = await detail('follower');
+  expect(pending.status).toBe(200);
+  expect(await pending.json()).toMatchObject({ card: { updateKind: intent.updateKind,
+    ...(intent.updateNote ? { updateNote: intent.updateNote } : {}) } });
+  expect(await (await SELF.fetch('https://c.test/v1/cards/' + card)).json())
+    .toMatchObject({ updateKind: 'minor', updateNote: '' });
+});
+
 it('notifies the recipient union once only after approval and preserves its version log', async () => {
   const operation = crypto.randomUUID();
   const response = await submit({ updateKind: 'major', updateNote: ` \r\n${log}\r\n新結局 ` }, operation);

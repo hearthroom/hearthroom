@@ -252,9 +252,14 @@ function reviewEvent(row: ReviewEventRow, lang: string) {
   return { id: row.event_id, title: title[blogLocale(lang)] ?? title["zh-Hant"] ?? Object.values(title)[0] ?? row.event_id };
 }
 export async function reviewCardEvent(db: D1Database, cardId: string, lang: string) {
-  const row = await db.prepare(`SELECT ev.id AS event_id, ev.title AS event_title FROM cards c ${ENTRY_JOIN} WHERE c.id=?`)
-    .bind(cardId).first<ReviewEventRow>();
-  return row && reviewEvent(row, lang);
+  const row = await db.prepare(`SELECT ev.id AS event_id, ev.title AS event_title, ev.intro AS event_intro
+    FROM cards c ${ENTRY_JOIN} WHERE c.id=?`)
+    .bind(cardId).first<ReviewEventRow & { event_intro: string | null }>();
+  const event = row && reviewEvent(row, lang);
+  if (!event || !row?.event_intro) return event;
+  const intro: EventTitle = JSON.parse(row.event_intro);
+  const text = intro[blogLocale(lang)] ?? intro["zh-Hant"] ?? Object.values(intro)[0];
+  return text ? { ...event, intro: text } : event;
 }
 /** 首次通過前，駁回重送仍在「新卡」。退件紀錄照常計入送審次數與前次結果。 */
 export const NEW_CARD = (s: string, seekByCard = false) =>
