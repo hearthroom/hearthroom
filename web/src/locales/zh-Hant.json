@@ -7524,6 +7524,8 @@
   "events.enter.switchSwap": "改為僅自己並換上",
   "events.enter.switchedNotEntered": "已改為僅自己，但這次沒有報名成功：{reason}",
   "events.enter.switchFailed": "沒能改為僅自己，這張卡還沒報名。",
+  "events.enter.switchUnsure": "還沒確認是否已改為僅自己，這張卡還沒報名。請再按一次，不會重複處理。",
+  "events.enter.switchedUnsure": "已改為僅自己，報名結果還沒確認。請再按一次，不會重複報名。",
   "events.enter.confirm": "用這張卡報名",
   "events.enter.swap": "換成這張卡",
   "events.enter.done": "「{name}」已報名「{title}」",

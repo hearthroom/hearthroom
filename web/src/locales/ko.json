@@ -7524,6 +7524,8 @@
   "events.enter.switchSwap": "나만 보기로 바꾸고 교체",
   "events.enter.switchedNotEntered": "‘나만 보기’로 바꿨지만 참가하지 못했어요: {reason}",
   "events.enter.switchFailed": "‘나만 보기’로 바꾸지 못해서 아직 참가하지 않았어요.",
+  "events.enter.switchUnsure": "‘나만 보기’로 바뀌었는지 아직 확인하지 못했고, 이 카드는 아직 참가하지 않았어요. 한 번 더 눌러 주세요. 중복으로 처리되지 않아요.",
+  "events.enter.switchedUnsure": "‘나만 보기’로 바꿨지만 참가 결과를 아직 확인하지 못했어요. 한 번 더 눌러 주세요. 중복으로 참가되지 않아요.",
   "events.enter.confirm": "이 카드로 참가",
   "events.enter.swap": "이 카드로 바꾸기",
   "events.enter.done": "“{name}” 카드가 “{title}”에 참가 신청됐어요",

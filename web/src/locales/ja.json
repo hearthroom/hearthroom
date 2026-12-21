@@ -7524,6 +7524,8 @@
   "events.enter.switchSwap": "自分のみに変更して入れ替え",
   "events.enter.switchedNotEntered": "「自分のみ」に変更しましたが、エントリーできませんでした：{reason}",
   "events.enter.switchFailed": "「自分のみ」に変更できなかったため、まだエントリーしていません。",
+  "events.enter.switchUnsure": "「自分のみ」への変更をまだ確認できず、このカードはまだエントリーしていません。もう一度押してください。二重に処理されることはありません。",
+  "events.enter.switchedUnsure": "「自分のみ」に変更しましたが、エントリーの結果をまだ確認できません。もう一度押してください。二重にエントリーされることはありません。",
   "events.enter.confirm": "このカードでエントリー",
   "events.enter.swap": "このカードに入れ替える",
   "events.enter.done": "「{name}」を「{title}」にエントリーしました",

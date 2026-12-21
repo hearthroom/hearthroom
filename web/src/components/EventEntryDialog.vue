@@ -80,14 +80,16 @@ function blocked(c: MyCard): string {
 
 /**
  * 把這張卡改為僅自己，改好了才回來；沒改成就丟出原因，不送報名。
- * 結果不明（還在處理、讀不到）也當沒改成：作者在卡片頁看得到它最後的可見度。
+ * 結果不明（還在處理、讀不到）時不說沒改成：伺服器可能稍後才改好，連結就打不開了。
+ * 未完成的指令留在本機，作者再按一次會先確認它，不會重送一份新的。
  */
 async function makePrivate(card: MyCard) {
   const control = createVisibilityController({ id: idOf(card), provider: DEFAULT_PROVIDER, actor: String(session.me?.accountNumId ?? ""), token: () => session.accessToken() });
   await control.load();
   if (control.phase.value === "ready" && control.value.value?.access !== "private") await control.apply("private");
   const now = control.value.value;
-  if (control.phase.value !== "ready" || now?.access !== "private") throw new ApiError(409, t("events.enter.switchFailed"));
+  if (control.phase.value !== "ready") { emit("changed"); throw new ApiError(409, t("events.enter.switchUnsure")); }
+  if (now?.access !== "private") throw new ApiError(409, t("events.enter.switchFailed"));
   // 清單上的這張也換成僅自己：報名被拒時主按鈕回到一般的報名
   cards.value = cards.value.map((c) => idOf(c) === idOf(card) ? { ...c, workVisibility: now } : c);
 }
@@ -104,7 +106,7 @@ async function put(card: MyCard) {
     }
   }
   try { await enterEvent(props.event.id, idOf(card), key, props.replace?.roleId); } catch (e) {
-    let told = uncertain(e) ? new ApiError(409, t("events.unsure")) : e as ApiError;
+    let told = uncertain(e) ? new ApiError(409, t(switched ? "events.enter.switchedUnsure" : "events.unsure")) : e as ApiError;
     if (switched && !uncertain(e)) told = new ApiError(told.status, t("events.enter.switchedNotEntered", { reason: told.message }), told.code);
     // 換卡時原因先出現在確認框；從那裡退回來，這裡也還看得到
     error.value = told.message;
@@ -125,11 +127,13 @@ async function submit() {
       const ok = await confirmDialog({
         title: t("events.mine.replace.title", { old: old.name, new: card.name }), message: t("events.mine.replace.message", { old: old.name, new: card.name }),
         items: [{ name: old.name, image: old.cover ? cardThumb(old.cover) : undefined }, { name: card.name, image: cover(card) }],
-        confirmText: t("events.enter.swap"), focusCancel: true, phraseWrap: true, onConfirm: () => put(card),
+        ...(linked(card) ? { consequences: [t("events.enter.linkNote")] } : {}),
+        confirmText: t(linked(card) ? "events.enter.switchSwap" : "events.enter.swap"), focusCancel: true, phraseWrap: true, onConfirm: () => put(card),
       });
       if (!ok) return;
     } else await put(card);
-    done.value = card;
+    // 剛改為僅自己的卡，完成畫面看的是改好之後的狀態
+    done.value = cards.value.find((c) => idOf(c) === idOf(card)) ?? card;
   } catch (e) {
     error.value = e instanceof Error ? e.message : t("state.actionFailed");
   } finally {

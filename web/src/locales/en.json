@@ -7524,6 +7524,8 @@
   "events.enter.switchSwap": "Switch to Only me and swap in",
   "events.enter.switchedNotEntered": "Switched to Only me, but the entry didn’t go through: {reason}",
   "events.enter.switchFailed": "Couldn’t switch this card to Only me, so it hasn’t been entered.",
+  "events.enter.switchUnsure": "We can’t confirm the switch to Only me yet, and this card hasn’t been entered. Press the button again. Nothing will be done twice.",
+  "events.enter.switchedUnsure": "Switched to Only me, but we can’t confirm the entry yet. Press the button again. It won’t be entered twice.",
   "events.enter.confirm": "Enter this card",
   "events.enter.swap": "Swap to this card",
   "events.enter.done": "{name} is entered in {title}",

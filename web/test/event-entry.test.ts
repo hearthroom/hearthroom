@@ -664,6 +664,31 @@ describe("the event page", () => {
       expect([go()!.textContent!.trim(), one("[data-event-entry] [data-link-note]")]).toEqual([T("events.enter.confirm"), null]);
     });
 
+    it("an unconfirmed switch says so and enters nothing", async () => {
+      m.change.mockRejectedValue(new TypeError("Failed to fetch"));
+      await open(); await press(enterButton()); await pick("link"); await press(go());
+      expect(writes()).toEqual([]);
+      expect(picker()!.querySelector('[role="alert"]')!.textContent).toContain(T("events.enter.switchUnsure"));
+    });
+
+    it("a lost answer to the entry after the switch says the card is now only me", async () => {
+      switched();
+      refuse = [{ match: /^PUT/, with: offline }];
+      await open(); await press(enterButton()); await pick("link"); await press(go());
+      expect(picker()!.querySelector('[role="alert"]')!.textContent).toContain(T("events.enter.switchedUnsure"));
+    });
+
+    it("swapping in a shared card says what the swap does to it", async () => {
+      switched();
+      entries.cup = [entry("old")];
+      await open(); await press(named(rows()[0]!, T("events.mine.replace"))); await pick("link");
+      expect(go()!.textContent!.trim()).toBe(T("events.enter.switchSwap"));
+      await press(go());
+      expect(confirmBox()!.textContent).toContain(T("events.enter.linkNote"));
+      await press(named(confirmBox()!, T("events.enter.switchSwap")));
+      expect(writes()).toEqual(["POST visibility", PUT]);
+    });
+
     it("a card that has been public still cannot enter", async () => {
       m.cards.mockResolvedValue(page([mineCard("was", "公開過", { workVisibility: policy({ access: "unlisted", everPublic: true }) })]));
       await open(); await press(enterButton());
