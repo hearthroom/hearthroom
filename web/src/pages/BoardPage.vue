@@ -253,7 +253,9 @@ function scheduleCheck() {
 const newChartViewer = computed(() => session.ready && mode.value === "cards" && route.query.mode !== "achievements"
   && sort.value === "new" && page.value?.sort === "new" && !feed.error ? session.me?.accountNumId : null);
 function reportNewChart() {
-  if (mounted && newChartViewer.value && document.visibilityState === "visible") void checkin.recordNewChartView();
+  const viewer = newChartViewer.value;
+  const visible = () => mounted && !!viewer && newChartViewer.value === viewer && document.visibilityState === "visible";
+  if (visible()) void checkin.recordNewChartView(currentQuery(), page.value?.newChartProof, visible);
 }
 watch(newChartViewer, reportNewChart, { flush: "post" });
 function onForeground() {

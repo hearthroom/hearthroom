@@ -70,7 +70,7 @@ let app: App | null = null;
 let el: HTMLElement | null = null;
 let router: Router;
 let boardPinia: ReturnType<typeof createPinia>;
-beforeEach(() => { PROFILE.hiddenTags = []; resetManagedAuthForTest(true); forgetBoards(); resetInlineBoardForTest(); document.getElementById("board-inline")?.remove(); vi.stubGlobal("fetch", fakeFetch); boardCalls.length = 0; boardDelay = 10; cookieAdult = true; empty = new Set(); hotIncludesDay = false; includeStoryCard = false; });
+beforeEach(() => { PROFILE.showNsfw = true; PROFILE.hiddenTags = []; resetManagedAuthForTest(true); forgetBoards(); resetInlineBoardForTest(); document.getElementById("board-inline")?.remove(); vi.stubGlobal("fetch", fakeFetch); boardCalls.length = 0; boardDelay = 10; cookieAdult = true; empty = new Set(); hotIncludesDay = false; includeStoryCard = false; });
 afterEach(() => { app?.unmount(); el?.remove(); app = null; el = null; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 async function open(path = "/", position?: number, state: "loaded" | "loading" = "loaded") {
@@ -125,16 +125,22 @@ describe("首頁第一次讀榜", () => {
 });
 
 describe("新卡榜每日任務", () => {
+  const proofFor = (day: string, age = 0) => day + "." + (Date.parse(day + "T19:59:59Z") - age) + "." + "a".repeat(64);
+  const latestCalls = () => boardCalls.filter((url) => url.includes("sort=new"));
   function mockRewards(type = "new_chart_view") {
     vi.useFakeTimers({ toFake: ["Date"] });
     const post = vi.fn(async (_init?: RequestInit): Promise<{ ok: boolean; queued?: boolean }> => ({ ok: true }));
     let day = "2026-12-21";
+    const issue = vi.fn((): string | undefined => proofFor(day));
+    const reject = vi.fn((): number | undefined => undefined);
     let reported = "";
     const read = vi.fn(async (value: unknown) => new Response(JSON.stringify(value)));
     vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       if (url === "/v1/rewards/new-chart-view") {
         const result = await post(init);
+        const status = reject();
+        if (status) return new Response(JSON.stringify({ error: status === 403 ? "invalid_chart_proof" : "rate_limited" }), { status });
         if (result.ok && !result.queued) reported = day;
         return new Response(JSON.stringify(result));
       }
@@ -142,9 +148,14 @@ describe("新卡榜每日任務", () => {
         businessDay: day, serverNow: day + "T19:59:59Z", nextResetAt: day + "T20:00:00Z",
         checkin: {}, tasks: { daily: [{ id: "rotation", type, status: reported === day ? "claimable" : "locked" }], weekly: [] },
       });
-      return fakeFetch(input, init);
+      const res = await fakeFetch(input, init);
+      if (url.includes("/v1/cards?") && url.includes("sort=new")) {
+        const proof = issue();
+        if (proof) res.headers.set("X-New-Chart-Proof", proof);
+      }
+      return res;
     });
-    return { post, read, changeDay: () => { day = "2026-12-22"; } };
+    return { post, read, issue, reject, changeDay: () => { day = "2026-12-22"; } };
   }
 
   it("直接進最新榜，等登入與前景才送；不開卡也能刷新任務，重返同一榜不重送", async () => {
@@ -158,7 +169,8 @@ describe("新卡榜每日任務", () => {
     await vi.waitFor(() => expect(useCheckin(boardPinia).panel?.tasks.daily[0].status).toBe("claimable"));
     const [init] = post.mock.calls[0];
     expect(init?.method).toBe("POST");
-    expect(init?.body).toBeUndefined();
+    expect(JSON.parse(String(init?.body))).toEqual({ proof: proofFor("2026-12-21") });
+    expect(latestCalls()).toHaveLength(1);
     expect(new Headers(init?.headers).get("Authorization")).toBe("Bearer tok");
     await router.push("/?sort=day");
     await router.push("/?sort=new");
@@ -182,7 +194,93 @@ describe("新卡榜每日任務", () => {
     vi.setSystemTime(new Date(Date.now() + 1_000));
     window.dispatchEvent(new Event("focus"));
     await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(3));
+    expect(JSON.parse(String(post.mock.calls[2][0]?.body))).toEqual({ proof: proofFor("2026-12-22") });
+    expect(latestCalls()).toHaveLength(2);
     await vi.waitFor(() => expect(useCheckin(boardPinia).panel?.tasks.daily[0].status).toBe("claimable"));
+  });
+
+  it.each([
+    ["missing", undefined],
+    ["malformed", proofFor("2026-12-21").slice(0, -1)],
+    ["expired", proofFor("2026-12-21", 300_001)],
+    ["previous-day", proofFor("2026-12-20")],
+  ])("%s：只帶登入身分重讀一次同一個篩選的最新榜", async (_reason, initial) => {
+    const { post, issue } = mockRewards();
+    PROFILE.showNsfw = cookieAdult = false;
+    issue.mockReturnValueOnce(initial);
+    await open("/?sort=new&tag=story&rating=G");
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(latestCalls()).toHaveLength(2);
+    expect(latestCalls()[0]).not.toContain("[auth]");
+    expect(latestCalls()[1]).toContain("[auth]");
+    expect(latestCalls()[1]).not.toContain("nsfw=1");
+    expect(latestCalls()[1]).toContain("tag=story");
+    expect(latestCalls()[1]).toContain("rating=G");
+    expect(latestCalls()[1]).toContain("zone=zh");
+    expect(latestCalls()[1]).toContain("lang=zh");
+    expect(JSON.parse(String(post.mock.calls[0][0]?.body))).toEqual({ proof: proofFor("2026-12-21") });
+  });
+
+  it.each(["hidden", "logout", "leave", "reopen"])("補讀中離開可見的最新榜（%s），舊回應不會觸發任務", async (action) => {
+    vi.spyOn(onboarding, "tourDone").mockReturnValue(true);
+    const { post, issue } = mockRewards();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const session = await open();
+    issue.mockReturnValueOnce(undefined);
+    let resume!: () => void;
+    const request = globalThis.fetch;
+    vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (!resume && String(input).includes("sort=new") && issue.mock.calls.length === 1) {
+        await new Promise<void>(resolve => { resume = resolve; });
+      }
+      return request(input, init);
+    });
+    await router.push("/?sort=new");
+    await vi.waitFor(() => expect(resume).toBeDefined());
+    if (action === "hidden") visibility.mockReturnValue("hidden");
+    if (action === "logout") session.me = null;
+    if (action === "leave") await router.push("/?sort=day");
+    if (action === "reopen") {
+      await router.push("/checkin");
+      await router.push("/?sort=new");
+      await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    }
+    const issued = issue.mock.calls.length;
+    resume();
+    await vi.waitFor(() => expect(issue.mock.calls.length).toBeGreaterThan(issued));
+    expect(post).toHaveBeenCalledTimes(action === "reopen" ? 1 : 0);
+  });
+
+  it("重讀仍無憑據，不送、不循環，回前景可再試", async () => {
+    const { post, issue } = mockRewards();
+    issue.mockReturnValue(undefined);
+    await open("/?sort=new");
+    await vi.waitFor(() => expect(issue).toHaveBeenCalledTimes(2));
+    expect(post).not.toHaveBeenCalled();
+    issue.mockReturnValue(proofFor("2026-12-21"));
+    window.dispatchEvent(new Event("focus"));
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(issue).toHaveBeenCalledTimes(3);
+  });
+
+  it("伺服器拒絕舊身分的憑據，重讀後再被拒也不循環", async () => {
+    const { post, issue, reject } = mockRewards();
+    issue.mockReturnValueOnce(proofFor("2026-12-21", 2000));
+    reject.mockReturnValue(403);
+    await open("/?sort=new");
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(2));
+    expect(latestCalls()).toHaveLength(2);
+    expect(JSON.parse(String(post.mock.calls[1][0]?.body))).toEqual({ proof: proofFor("2026-12-21") });
+    expect(useCheckin(boardPinia).panel?.tasks.daily[0].status).toBe("locked");
+  });
+
+  it("限流不自動重讀或重送", async () => {
+    const { post, reject } = mockRewards();
+    reject.mockReturnValue(429);
+    await open("/?sort=new");
+    await vi.waitFor(() => expect(post).toHaveBeenCalledTimes(1));
+    expect(latestCalls()).toHaveLength(1);
+    expect(useCheckin(boardPinia).panel?.tasks.daily[0].status).toBe("locked");
   });
 
   it("舊輪替任務不送", async () => {
