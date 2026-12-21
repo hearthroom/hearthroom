@@ -277,6 +277,25 @@ WHERE timestamp > NOW() - INTERVAL '15' MINUTE
 GROUP BY route, status, category, proof_outcome
 ```
 
+## Card event entry refusals
+
+Every request already writes one `api` point. On `PUT /v1/me/card-events/:id/entry`
+(`blob3 = '/v1/me/card-events/:id/entry'`), a refused entry also fills `blob14` (detail) with
+one of: `signup_not_open`, `signup_closed`, `entry_removed`, `card_public`, `card_shared`,
+`replace_invalid`, `card_taken`, `entry_limit`, `sync_pending`; any other failure is `other`.
+A successful entry leaves `detail` empty. No card id, member id or account id is recorded.
+`double4` is the HTTP status. Use it to see whether `card_shared` falls after the one-step
+switch to Only me shipped on the event page, the submission dialog and the editor.
+
+```sql
+SELECT toStartOfDay(timestamp) AS day, blob14 AS reason, SUM(_sample_interval) AS refusals
+FROM hearthroom_events
+WHERE blob1 = 'api' AND blob3 = '/v1/me/card-events/:id/entry' AND double4 >= 400
+  AND timestamp > NOW() - INTERVAL '14' DAY
+GROUP BY day, reason
+ORDER BY day, reason
+```
+
 ## Running the queries
 
 Use the account-level Analytics Engine SQL API:
