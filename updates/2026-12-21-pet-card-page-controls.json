@@ -2,9 +2,9 @@
   "tier": "fix",
   "audience": "everyone",
   "title": {
-    "zh-Hant": "電腦上的卡片頁，蘇綺不會再擋住「公開範圍」這類按鈕，會挪到旁邊的空位或暫時淡出。",
-    "zh-Hans": "电脑上的卡片页，苏绮不会再挡住「可见范围」这类按钮，会挪到旁边的空位或暂时淡出。",
-    "en": "On computer card pages, Suki no longer covers buttons like Visibility; she moves to a clear spot or fades out.",
+    "zh-Hant": "電腦上的卡片頁，蘇綺不會再擋住「公開範圍」這類按鈕，會換到不擋的高度，或暫時離開。",
+    "zh-Hans": "电脑上的卡片页，苏绮不会再挡住「可见范围」这类按钮，会换到不挡的高度，或暂时离开。",
+    "en": "On computer card pages, Suki no longer covers buttons like Visibility; she moves aside or steps away.",
     "ja": "PCのカードページで、スキが「公開範囲」などのボタンを隠さなくなりました。",
     "ko": "PC 카드 페이지에서 스키가 ‘공개 범위’ 같은 버튼을 더 이상 가리지 않아요."
   }

@@ -153,23 +153,32 @@ export class SukiPet {
     for(const popup of [this.bubble,this.menuEl]){popup.style.translate="";popup.style.maxHeight="";popup.style.overflowY="";}
     if(original){this.place(original);this.refit();}this.layoutEdge();
   }
-  private updatePhone(space:PhoneClearance) {
+  /**
+   * 卡片頁的版面避讓（手機與桌機）。回傳 true＝她自動停的位置在桌機上找不到不壓控制項的高度，
+   * 照看板娘規格「出現與退場」用暫時退場（suki-pet--away，跟 pageAway 同一套）讓開，空出來再回來（PM D-20261221-02）。
+   * 只看她自動停的位置：玩家拖放過、收到邊上的不讓控制項，照舊。
+   */
+  private updatePhone(space:PhoneClearance):boolean {
     if(!this.phoneOriginal){this.phoneOriginal={x:this.pos.x,y:this.standbyY??this.pos.y};this.standbyReach=null;this.standbyY=null;this.standbyAway=false;}
     if(this.deliberate){
       const body=this.box();this.place({x:innerWidth-body.width-8,y:Math.max(space.top+8,innerHeight-body.height-8)});
-      if(this.tab)this.tab.hidden=true;if(this.catcher)this.catcher.hidden=true;return;
+      if(this.tab)this.tab.hidden=true;if(this.catcher)this.catcher.hidden=true;return false;
     }
-    if(this.drag||this.slide)return;
+    if(this.drag||this.slide)return false;
+    const auto=!this.opts.mobile&&!this.tucked&&!this.desktopChosenStand;
+    if(auto&&space.controls?.length)space={...space,obstacles:[...space.obstacles,...space.controls]};
     this.bubble.hidden=true;this.queue=[];petSpeaking.value=false;
     this.walk=null;this.lastInput=performance.now();this.touchedAt=performance.now();
     const original=this.opts.mobile&&this.tucked?peekPos(this.viewport(),this.size(),this.side,this.phoneOriginal.y):clampStand(this.viewport(),this.size(),this.phoneOriginal);
     const body={...this.box(),left:original.x,right:original.x+this.box().width},catcher=this.opts.mobile&&this.tucked?peekCatch(this.viewport(),this.size(),this.side,this.pos.y):null;
     const y=nearestClearPetY({...space,left:Math.min(body.left,catcher?.x??body.left),right:Math.max(body.right,catcher?catcher.x+catcher.w:body.right),height:Math.max(body.height,catcher?.h??0),original:original.y,current:this.pos.y});
+    if(auto&&y===null){this.phoneRelocateAt=null;this.el.inert=false;this.el.classList.remove("suki-pet--phone-suspended");return true;}
     const relocate=y!==null&&(y!==this.pos.y||original.x!==this.pos.x);
-    if((y===null||relocate)&&this.fadeTo(y===null?null:{x:original.x,y}))return;
+    if((y===null||relocate)&&this.fadeTo(y===null?null:{x:original.x,y}))return false;
     this.phoneRelocateAt=null;this.el.inert=false;
     this.el.classList.remove("suki-pet--phone-suspended");
     this.layoutEdge();
+    return false;
   }
   /** 淡出後在 to 出現；to 是 null 就留在淡出。還沒出現（淡出中或沒有地方）回傳 true */
   private fadeTo(to:{x:number;y:number}|null) {
@@ -296,9 +305,10 @@ export class SukiPet {
 
   /** 每一格：手機避讓、手機探出時讓路、桌機站著時讓路（首頁跟其他頁一樣，owner 2026-10-30） */
   private updateClearance() {
-    if(this.entryAwake)return;
+    if(this.entryAwake){this.hide(false,"controls");return;}
     const phone=this.opts.phoneClearance?.();
-    if(phone){this.releaseDesk();this.updatePhone(phone);return;}
+    if(phone){this.releaseDesk();this.hide(this.updatePhone(phone),"controls");return;}
+    this.hide(false,"controls");
     if(this.phoneOriginal)this.releasePhone();
     if(this.opts.mobile)this.updateStandby();else this.updateDesk();
   }
