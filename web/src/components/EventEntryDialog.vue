@@ -17,7 +17,7 @@ import { ratingState } from "@/lib/rating";
 import { wrapTab } from "@/lib/focus-trap";
 import { monthDayTime } from "@/lib/format";
 import { DEFAULT_PROVIDER } from "@/lib/provider";
-import { createVisibilityController } from "@/lib/visibility-controller";
+import { switchToPrivate } from "@/lib/visibility-controller";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 
@@ -84,15 +84,11 @@ function blocked(c: MyCard): string {
  * 未完成的指令留在本機，作者再按一次會先確認它，不會重送一份新的。
  */
 async function makePrivate(card: MyCard) {
-  const control = createVisibilityController({ id: idOf(card), provider: DEFAULT_PROVIDER, actor: String(session.me?.accountNumId ?? ""), token: () => session.accessToken() });
-  await control.load();
-  // 上次的指令伺服器沒收到、版本也沒變：照原樣重送那一份（同一個操作編號），不另開新的
-  if (control.phase.value === "retryable") await control.resume();
-  if (control.phase.value === "ready" && control.value.value?.access !== "private") await control.apply("private");
-  const now = control.value.value;
-  if (control.phase.value !== "ready") { emit("changed"); throw new ApiError(409, t("events.enter.switchUnsure")); }
-  if (now?.access !== "private") throw new ApiError(409, t("events.enter.switchFailed"));
+  const result = await switchToPrivate({ id: idOf(card), provider: DEFAULT_PROVIDER, actor: String(session.me?.accountNumId ?? ""), token: () => session.accessToken() });
+  if (result.state === "unsure") { emit("changed"); throw new ApiError(409, t("events.enter.switchUnsure")); }
+  if (result.state === "refused") throw new ApiError(409, t("events.enter.switchFailed"));
   // 清單上的這張也換成僅自己：報名被拒時主按鈕回到一般的報名
+  const now = result.value;
   cards.value = cards.value.map((c) => idOf(c) === idOf(card) ? { ...c, workVisibility: now } : c);
 }
 
