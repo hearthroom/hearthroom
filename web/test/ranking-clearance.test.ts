@@ -1,7 +1,7 @@
 import {afterEach,expect,it,vi} from 'vitest';
 import {rankingClearance} from '../src/pet/ranking-clearance';
 import {nearestClearPetY} from '../src/pet/home-clearance';
-afterEach(()=>{document.body.innerHTML='';vi.unstubAllGlobals()});
+afterEach(()=>{document.body.innerHTML='';vi.unstubAllGlobals();vi.restoreAllMocks()});
 it('keeps the fixed card action clear after scrolling past comments and versions',()=>{
  vi.stubGlobal('innerHeight',844);document.body.innerHTML='<main class="page role"><section id="comments"></section><section class="version-history"></section><div class="role__cta"></div></main>';
  for(const el of document.querySelectorAll<HTMLElement>('#comments,.version-history'))el.getBoundingClientRect=()=>({left:16,right:374,top:-400,bottom:-100,width:358,height:300} as DOMRect);
@@ -49,4 +49,18 @@ it('keeps the workshop tab section actions (Create DLC) clear on the desktop car
  const y=nearestClearPetY({...clearance!,left:1101,right:1247,height:220,original:572,current:572});
  expect(y).not.toBe(572);
  expect(y===null||y+220+8<=575||y>=605+8).toBe(true);
+});
+it('does not park her on a control outside any panel on the desktop card page (公開範圍)', () => {
+ // 走查 2026-12-21：1280×800 卡片頁，評分面板上緣 478；只讓面板時她停在 250，壓住面板外的「公開範圍」按鈕
+ vi.stubGlobal('innerWidth',1280);vi.stubGlobal('innerHeight',800);
+ // 可點控制項的量測有 100ms 快取，跳過上一條測試留下的那份
+ vi.spyOn(performance,'now').mockReturnValue(performance.now()+60_000);
+ document.body.innerHTML='<main class="page role"><section id="comments"></section><aside><div class="panel"></div></aside><button type="button" class="vis">公開範圍</button></main>';
+ const rect=(el:Element,r:{left:number;right:number;top:number;bottom:number})=>{(el as HTMLElement).getBoundingClientRect=()=>({...r,width:r.right-r.left,height:r.bottom-r.top} as DOMRect);};
+ rect(document.querySelector('#comments')!,{left:56,right:878,top:600,bottom:900});
+ rect(document.querySelector('.panel')!,{left:908,right:1210,top:478,bottom:652});
+ const button=document.querySelector('.vis')!;rect(button,{left:1075,right:1210,top:314,bottom:350});
+ const clearance=rankingClearance();expect(clearance).not.toBeNull();
+ const y=nearestClearPetY({...clearance!,left:1110,right:1256,height:220,original:250,current:250});
+ expect(y===null||y+220+8<=314||y>=350+8).toBe(true);
 });

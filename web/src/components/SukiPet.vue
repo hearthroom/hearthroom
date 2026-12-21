@@ -119,16 +119,14 @@ function guide(path: string): PageGuide | null {
 }
 
 let obstacleKey="",obstacleCache:PhoneClearance|null=null;
-/** 這兩頁的版面避讓之外，畫面上其他可點的東西也一起讓（其他頁由桌寵自己在待機時讓，見 standby-clearance.ts） */
+/** 首頁手機的版面避讓之外，畫面上其他可點的東西也一起讓（卡片頁的避讓自己會併進來，其他頁由桌寵自己讓，見 standby-clearance.ts） */
 function withControls(space:PhoneClearance):PhoneClearance {
- // 卡片頁的榜單避讓桌機也會用，桌機不改
- if(!(matchMedia("(pointer: coarse)").matches||innerWidth<640))return space;
  return {...space,obstacles:[...space.obstacles,...(phoneControls()?.obstacles??[])]};
 }
 function phoneClearance():PhoneClearance|null {
  if(!petEnabled.value)return null;
  // Read each live rect: async preferences, locale changes and scrolling alter it.
- const ranking=rankingClearance();if(ranking)return withControls(ranking);
+ const ranking=rankingClearance();if(ranking)return ranking;
  if(!petEnabled.value||!homePhoneMode(innerWidth,matchMedia("(pointer: coarse)").matches)||route.path.replace(/\/+$/,'')!==lp(BOARD_PATH).replace(/\/+$/,''))return null;
  const board=document.querySelector<HTMLElement>('.board-page');
  const header=document.querySelector('.header')?.getBoundingClientRect().bottom??60;
