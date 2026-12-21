@@ -17153,7 +17153,7 @@
             }
           },
           "402": {
-            "description": "`insufficient_balance` — available credits are below the estimated memory rebuild cost.",
+            "description": "`insufficient_balance` — available credits are below the per-import credit cap (`memoryMaxCredits`).",
             "content": {
               "application/json": {
                 "schema": {
@@ -32918,7 +32918,7 @@
           },
           "sufficientBalance": {
             "type": "boolean",
-            "description": "Whether `availableCredits` covers `estimatedCredits`."
+            "description": "Whether `availableCredits` covers `maxCredits`, the amount held when the rebuild starts."
           }
         }
       },
@@ -33043,12 +33043,26 @@
           "memoryMaxCredits": {
             "type": "integer",
             "format": "int64",
-            "description": "Per-import hard credit cap for memory rebuild."
+            "description": "Per-import credit cap for memory rebuild. The whole cap is held when the rebuild starts; usage above it is not charged."
           },
           "memoryActualCredits": {
             "type": "integer",
             "format": "int64",
             "description": "Actual credits settled so far (never exceeds `memoryMaxCredits`)."
+          },
+          "memoryHeldCredits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Part of the cap still held by a running rebuild; `0` when the rebuild is not running."
+          },
+          "memoryRefundedCredits": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Held credits returned after the rebuild settled, summed over every resume. Present only when the rebuild held credits."
+          },
+          "memoryWaived": {
+            "type": "boolean",
+            "description": "`true` when this import's memory rebuild is free: nothing is held or charged, and starting does not check the balance. Absent otherwise."
           },
           "memoryTotalSegments": {
             "type": "integer",
