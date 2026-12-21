@@ -2,6 +2,8 @@
 /**
  * 賽事頁的「選卡參賽」與「換卡」：從還沒公開的卡裡選一張，報名後告訴作者下一步。
  * 這裡標出不能選的只是先說一聲，資格由伺服器決定；它拒絕時原因留在彈層裡。
+ * 「有連結的人」的卡（從未公開過）可以選：規則照舊只收僅自己（裁決 D-20261221-01，不放寬），
+ * 所以選了它時先說明報名的後果，主按鈕就是「改為僅自己並報名」：按下去先改可見度、確認改好才送報名。
  * 請求還沒回來之前不能關，免得作者不知道到底報了沒有。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
@@ -15,6 +17,7 @@ import { ratingState } from "@/lib/rating";
 import { wrapTab } from "@/lib/focus-trap";
 import { monthDayTime } from "@/lib/format";
 import { DEFAULT_PROVIDER } from "@/lib/provider";
+import { createVisibilityController } from "@/lib/visibility-controller";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 
@@ -37,6 +40,9 @@ const done = ref<MyCard | null>(null);
 const box = ref<HTMLElement | null>(null);
 const idOf = (c: MyCard) => c.sourceRoleId ?? c.roleId;
 const choice = computed(() => cards.value.find((c) => idOf(c) === picked.value));
+/** 從未公開過、現在是「有連結的人」：報名前要先改為僅自己 */
+const linked = (c: MyCard) => c.workVisibility?.access === "unlisted" && !c.workVisibility.everPublic;
+const switching = computed(() => !!choice.value && linked(choice.value));
 
 async function token() {
   const value = await session.accessToken();
@@ -69,14 +75,37 @@ function blocked(c: MyCard): string {
   const entry = props.entries.find((e) => e.roleId === idOf(c));
   if (entry) return t(entry.removed ? "events.enter.removed" : "events.enter.taken");
   if (c.workVisibility?.everPublic) return t("events.enter.public");
-  return c.workVisibility && c.workVisibility.access !== "private" ? t("events.enter.shared") : "";
+  return c.workVisibility && c.workVisibility.access !== "private" && !linked(c) ? t("events.enter.shared") : "";
+}
+
+/**
+ * 把這張卡改為僅自己，改好了才回來；沒改成就丟出原因，不送報名。
+ * 結果不明（還在處理、讀不到）也當沒改成：作者在卡片頁看得到它最後的可見度。
+ */
+async function makePrivate(card: MyCard) {
+  const control = createVisibilityController({ id: idOf(card), provider: DEFAULT_PROVIDER, actor: String(session.me?.accountNumId ?? ""), token: () => session.accessToken() });
+  await control.load();
+  if (control.phase.value === "ready" && control.value.value?.access !== "private") await control.apply("private");
+  const now = control.value.value;
+  if (control.phase.value !== "ready" || now?.access !== "private") throw new ApiError(409, t("events.enter.switchFailed"));
+  // 清單上的這張也換成僅自己：報名被拒時主按鈕回到一般的報名
+  cards.value = cards.value.map((c) => idOf(c) === idOf(card) ? { ...c, workVisibility: now } : c);
 }
 
 async function put(card: MyCard) {
   error.value = "";
   const key = await token();
+  const switched = linked(card);
+  if (switched) {
+    try { await makePrivate(card); } catch (e) {
+      const told = e instanceof ApiError ? e : new ApiError(409, t("events.enter.switchFailed"));
+      error.value = told.message;
+      throw told;
+    }
+  }
   try { await enterEvent(props.event.id, idOf(card), key, props.replace?.roleId); } catch (e) {
-    const told = uncertain(e) ? new ApiError(409, t("events.unsure")) : e as ApiError;
+    let told = uncertain(e) ? new ApiError(409, t("events.unsure")) : e as ApiError;
+    if (switched && !uncertain(e)) told = new ApiError(told.status, t("events.enter.switchedNotEntered", { reason: told.message }), told.code);
     // 換卡時原因先出現在確認框；從那裡退回來，這裡也還看得到
     error.value = told.message;
     throw told;
@@ -164,6 +193,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); ask++; o
                 <span class="visibility-option__body">
                   <span class="visibility-option__title">{{ c.name }}</span>
                   <span v-if="blocked(c)" :id="`event-entry-${idOf(c)}`" class="visibility-option__description">{{ blocked(c) }}</span>
+                  <span v-else-if="linked(c)" class="visibility-option__description">{{ t("events.enter.linked") }}</span>
                 </span>
                 <input v-model="picked" type="radio" name="event-entry" :value="idOf(c)" :disabled="!!blocked(c) || busy" :aria-describedby="blocked(c) ? `event-entry-${idOf(c)}` : undefined" />
               </label>
@@ -174,9 +204,10 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); ask++; o
             <button v-else-if="more" type="button" class="btn" data-more @click="load(false)">{{ t("comment.loadMore") }}</button>
           </div>
           <p v-if="error" class="notice notice--error" role="alert">{{ error }}</p>
+          <p v-if="switching" class="notice" data-link-note>{{ t("events.enter.linkNote") }}</p>
           <div class="modal__actions">
             <button type="button" class="btn" data-cancel :disabled="busy" @click="close">{{ t("dialog.cancel") }}</button>
-            <button type="button" class="btn btn--primary" data-confirm :disabled="!choice || busy" :aria-busy="busy || undefined" @click="submit">{{ t(replace ? "events.enter.swap" : "events.enter.confirm") }}</button>
+            <button type="button" class="btn btn--primary" data-confirm :disabled="!choice || busy" :aria-busy="busy || undefined" @click="submit">{{ t(switching ? (replace ? "events.enter.switchSwap" : "events.enter.switchConfirm") : (replace ? "events.enter.swap" : "events.enter.confirm")) }}</button>
           </div>
         </template>
       </section>

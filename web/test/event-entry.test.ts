@@ -612,7 +612,62 @@ describe("the event page", () => {
     const state = Object.fromEntries(all("[data-event-entry] .visibility-option").map((o) => [o.querySelector("input")!.value, [o.querySelector("input")!.disabled, o.textContent]]));
     expect(state).toMatchObject({
       gone: [true, expect.stringContaining(T("events.enter.removed"))], was: [true, expect.stringContaining(T("events.enter.public"))],
-      link: [true, expect.stringContaining(T("events.enter.shared"))], ok: [false, expect.any(String)],
+      link: [false, expect.stringContaining(T("events.enter.linked"))], ok: [false, expect.any(String)],
+    });
+  });
+
+  // 裁決 D-20261221-01：規則不放寬，「有連結的人」的卡在彈窗裡說明後果，作者按下才改成僅自己再報名
+  describe("a card shared by link", () => {
+    const linkCard = () => mineCard("link", "分享中", { workVisibility: policy({ access: "unlisted", effectiveAccess: "link" }) });
+    const switched = () => m.change.mockImplementation(async (_id: string, _t: string, _p: string, cmd: { operationId: string }) => {
+      sent.push("POST visibility"); return { operation: { operationId: cmd.operationId, state: "complete" }, workVisibility: policy() };
+    });
+    beforeEach(() => {
+      m.cards.mockResolvedValue(page([linkCard()]));
+      m.visibility.mockResolvedValue({ workVisibility: policy({ access: "unlisted", effectiveAccess: "link" }) });
+    });
+    const go = () => one<HTMLButtonElement>("[data-event-entry] [data-confirm]");
+
+    it("explains what entering does and switches it to only me before entering", async () => {
+      switched();
+      await open(); await press(enterButton());
+      expect(one("[data-event-entry] [data-link-note]")).toBeNull();
+      await pick("link");
+      expect(one("[data-event-entry] [data-link-note]")!.textContent).toContain(T("events.enter.linkNote"));
+      expect(go()!.textContent!.trim()).toBe(T("events.enter.switchConfirm"));
+      await press(go());
+      expect(m.change).toHaveBeenCalledWith("link", "tok", "arkolink", expect.objectContaining({ targetAccess: "private" }));
+      expect(writes()).toEqual(["POST visibility", PUT]);
+      expect(picker()!.textContent).toContain(T("events.enter.done", { name: "分享中", title: "織夢杯" }));
+    });
+
+    it("leaving without pressing changes nothing", async () => {
+      await open(); await press(enterButton()); await pick("link");
+      await press(one("[data-event-entry] [data-cancel]"));
+      expect([m.change.mock.calls.length, writes()]).toEqual([0, []]);
+    });
+
+    it("a refused switch does not enter the card", async () => {
+      m.change.mockRejectedValue(new VisibilityError(409, { error: "conflict" }));
+      await open(); await press(enterButton()); await pick("link"); await press(go());
+      expect(writes()).toEqual([]);
+      expect(picker()!.querySelector('[role="alert"]')).toBeTruthy();
+    });
+
+    it("says the card is now only me when the entry itself is refused", async () => {
+      switched();
+      refuse = [{ match: /^PUT/, with: error(409, "event_signup_closed") }];
+      await open(); await press(enterButton()); await pick("link"); await press(go());
+      expect(writes()).toEqual(["POST visibility", PUT]);
+      expect(picker()!.querySelector('[role="alert"]')!.textContent).toContain(T("events.enter.switchedNotEntered", { reason: T("events.error.event_signup_closed") }));
+      // 卡已經是僅自己：主按鈕回到一般的報名，說明也收起來
+      expect([go()!.textContent!.trim(), one("[data-event-entry] [data-link-note]")]).toEqual([T("events.enter.confirm"), null]);
+    });
+
+    it("a card that has been public still cannot enter", async () => {
+      m.cards.mockResolvedValue(page([mineCard("was", "公開過", { workVisibility: policy({ access: "unlisted", everPublic: true }) })]));
+      await open(); await press(enterButton());
+      expect(one<HTMLInputElement>('[data-event-entry] input[value="was"]')!.disabled).toBe(true);
     });
   });
 

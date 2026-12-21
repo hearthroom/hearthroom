@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "公開範圍是「有連結的人」的卡，現在可以在賽事頁直接改為僅自己並報名。",
+    "zh-Hans": "可见范围是「知道链接的人」的卡，现在可以在赛事页直接改为仅自己并报名。",
+    "en": "Cards set to Anyone with the link can now be switched to Only me and entered right from the event page.",
+    "ja": "「リンクを知っている人」のカードも、イベントページで「自分のみ」に変えてエントリーできます。",
+    "ko": "‘링크가 있는 사용자’ 카드도 이벤트 페이지에서 ‘나만 보기’로 바꾸고 바로 참가할 수 있어요."
+  }
+}
