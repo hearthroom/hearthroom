@@ -28,12 +28,16 @@ export const useNotifications = defineStore("notifications", () => {
   const busy = ref(false);
   const failed = ref(false);
   let generation = 0;
+  let listRequest = 0;
   let sessionVersion = 0;
 
   async function token(): Promise<string | null> {
     return session.me ? await session.accessToken() : null;
   }
-  function reset() { sessionVersion++; generation++; unread.value = 0; items.value = []; loaded.value = false; failed.value = false; }
+  function reset() {
+    sessionVersion++; generation++; listRequest++;
+    unread.value = 0; items.value = []; loaded.value = busy.value = failed.value = false;
+  }
 
   async function refresh(locale: string, load = fetchNotificationSummary): Promise<void> {
     const requestGeneration = ++generation;
@@ -45,19 +49,28 @@ export const useNotifications = defineStore("notifications", () => {
     } catch { /* 下一輪再試；鈴鐺上的數字只是提示 */ }
   }
   async function load(locale: string): Promise<void> {
+    // Summary polls update the badge, but must not cancel the localized list.
+    const request = ++listRequest;
     const requestGeneration = generation;
     busy.value = true;
     failed.value = false;
     try {
       const t = await token();
-      if (requestGeneration !== generation) return;
+      if (request !== listRequest) return;
       if (!t) throw new Error("Session unavailable");
       const result = await communityRequest<{ items: CommunityNotice[] }>(`/me/community/notifications?lang=${encodeURIComponent(locale)}`, t);
-      if (requestGeneration !== generation) return;
+      if (request !== listRequest) return;
+      if (requestGeneration === generation) {
+        unread.value = result.items.filter(n => !n.read_at).length;
+      } else {
+        // A read or a newer summary took precedence while this list was in flight.
+        const read = new Map(items.value.map(n => [n.id, n.read_at]));
+        for (const n of result.items) n.read_at ??= read.get(n.id) ?? null;
+      }
       items.value = orderNotices(result.items);
-      unread.value = result.items.filter(n => !n.read_at).length;
       loaded.value = true;
-    } catch { if (requestGeneration === generation) failed.value = true; } finally { busy.value = false; }
+    } catch { if (request === listRequest) failed.value = true; }
+    finally { if (request === listRequest) busy.value = false; }
   }
   // Keep the full message in the open page even if it falls outside the next 50 after reading.
   async function readLetter(notice: CommunityNotice): Promise<void> {
