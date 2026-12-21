@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "匯入對話重建記憶改成先預扣上限、建完退回沒用完的積分，超出上限不另收費。",
+    "zh-Hans": "导入对话重建记忆改成先预扣上限、建完退回没用完的积分，超出上限不另收费。",
+    "en": "Import memory rebuilds now hold the cap upfront and return unused credits.",
+    "ja": "インポートの記憶再構築は上限額を仮押さえし、未使用分を返還するようになりました。",
+    "ko": "가져오기 기억 재구성은 한도를 먼저 예치하고 남은 포인트를 돌려줘요."
+  }
+}

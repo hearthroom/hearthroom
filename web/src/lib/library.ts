@@ -60,6 +60,8 @@ export interface ConversationSummary {
   memoryEstimatedSeconds?: number;
   memoryActualCredits?: number;
   memoryEstimatedCredits?: number;
+  /** Part of the cap still held by a running rebuild. */
+  memoryHeldCredits?: number;
   memoryErrorCode?: string;
 }
 export async function fetchConversations(token: string, language: string, page = 1) {

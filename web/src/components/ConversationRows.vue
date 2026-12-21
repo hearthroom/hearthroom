@@ -5,7 +5,7 @@ import {useLocalePath} from '@/lib/use-locale';
 import {displayName} from '@/lib/display-name';
 import {platformPath} from '@/lib/connection-ui';
 import {hueFrom,relativeTime} from '@/lib/format';
-import {formatRebuildDuration,rebuildPercent} from '@/lib/conv-import';
+import {conversationHeldCredits,formatRebuildDuration,rebuildPercent} from '@/lib/conv-import';
 import {wrapTab} from '@/lib/focus-trap';
 import type {ConversationSummary} from '@/lib/library';
 import AccountIcon from './AccountIcon.vue';
@@ -21,6 +21,8 @@ const time=(c:ConversationSummary)=>{const n=Date.parse(c.lastChatTime||c.create
 const isRebuilding=(c:ConversationSummary)=>c.memoryRebuildStatus==='pending'||c.memoryRebuildStatus==='running';
 const isRebuildFailed=(c:ConversationSummary)=>c.memoryRebuildStatus==='failed';
 const isClosed=(c:ConversationSummary)=>!c.memoryRebuildStatus&&c.canGenerate===false;
+const held=(c:ConversationSummary)=>conversationHeldCredits(c);
+const fmtNum=(n:number)=>new Intl.NumberFormat(locale.value).format(n);
 const pct=(c:ConversationSummary)=>rebuildPercent(c.memoryCompletedSegments,c.memoryTotalSegments);
 const rebuildSub=(c:ConversationSummary)=>{
  if(c.memoryRebuildStatus==='pending')return t('library.rebuild.pendingSub');
@@ -92,6 +94,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',key);window.removeEv
       <p v-if="chat.conversationTitle" class="conversation__role muted">{{displayName(chat.roleName,locale)}}</p>
       <div v-if="isRebuilding(chat)" class="meter conversation__meter" :class="{'conversation__meter--indet':chat.memoryRebuildStatus==='pending'||!(chat.memoryTotalSegments??0)}" role="progressbar" :aria-valuenow="chat.memoryRebuildStatus==='running'&&(chat.memoryTotalSegments??0)>0?pct(chat):undefined" aria-valuemin="0" aria-valuemax="100"><i :style="chat.memoryRebuildStatus==='running'&&(chat.memoryTotalSegments??0)>0?{'--v':pct(chat)/100}:undefined" /></div>
       <p class="conversation__preview muted">{{rebuildSub(chat)}}</p>
+      <p v-if="held(chat)>0" class="conversation__hold subtle">{{t('library.rebuild.heldNote',{held:fmtNum(held(chat))},held(chat))}}</p>
      </div>
      <span class="conversation__continue">{{continueLabel(chat)}} <AccountIcon name="arrow" /></span>
     </a>
@@ -126,6 +129,9 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',key);window.removeEv
 .conversation__menu{width:44px;min-height:44px;flex:none}
 .conversation__pct{color:var(--accent-text);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .conversation__meter{margin-top:var(--s-2)}
+.conversation__hold{margin-top:var(--s-1);font-size:12.5px;color:var(--text-3);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.conversation__hold:lang(ko){word-break:keep-all}
+.conversation__hold:lang(ja){word-break:auto-phrase}
 .conversation__meter--indet>i{width:40%;transform:translateX(-100%);animation:conv-indet 1.4s var(--ease) infinite}
 @keyframes conv-indet{0%{transform:translateX(-100%)}100%{transform:translateX(350%)}}
 .chip--accent{background:var(--accent-tint);color:var(--accent-text)}

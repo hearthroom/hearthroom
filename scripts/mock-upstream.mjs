@@ -20,6 +20,7 @@ import { handlePlans, planRecords } from "./mock-plans.mjs";
 import { handlePresets } from "./mock-presets.mjs";
 import { handleDirectives } from "./mock-directives.mjs";
 import { handleWorkshop } from "./mock-workshop.mjs";
+import { handleImports } from "./mock-imports.mjs";
 const CARDS = process.env.FIXTURES_DIR || new URL("./fixtures/", import.meta.url).pathname;
 const PORT = Number(process.env.PORT || 8899);
 const images = new Map(); const folders = new Map(); let imgSeq = 1;
@@ -72,6 +73,8 @@ http.createServer(async (req, res) => {
   if (path === "/__badges") { if (url.searchParams.has("explored")) badgeExplored = Number(url.searchParams.get("explored")) || 0; if (url.searchParams.has("fail")) badgeFail = url.searchParams.get("fail") === "1"; return json(res, 200, { explored: badgeExplored, fail: badgeFail }); }
   if (m === "POST" && path === "/oauth/token" && raw.toString().includes("grant_type=client_credentials")) return json(res, 200, { access_token: "mock-badges", token_type: "Bearer", expires_in: 3600 });
   if (m === "POST" && path === "/open/v1/community/badges/metrics") return badgeFail ? json(res, 503, { error: "unavailable" }) : json(res, 200, { items: (body.accountNos ?? []).map((accountNo) => ({ accountNo, effectiveInvites: 0, netTopupUsdMicros: 0, consumedCredits: 0, complete: true, paidInvites: 0, paidInvites100At: null, starlightAt: null, exploredRoles: badgeExplored, exploredRoles500At: null })) });
+  // 對話匯入的計費狀態：情境與網址見 mock-imports.mjs 開頭
+  if ((path.startsWith("/__imports/") || path.startsWith("/open/v1/conversation/imports") || path === "/open/v1/conversation/owned") && handleImports({ m, path, url, body, json, res })) return;
   const auth = req.headers.authorization || "";
   if (!auth.startsWith("Bearer ")) return json(res, 401, { error: "unauthorized", message: "A valid bearer token is required." });
   // 長期指令與指令組：形狀與情境見 mock-directives.mjs（路徑含 preset，要排在預設之前）

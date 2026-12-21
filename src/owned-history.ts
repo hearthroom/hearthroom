@@ -11,6 +11,7 @@ export interface OwnedHistoryCapability {
  memoryEstimatedSeconds?:number;
  memoryActualCredits?:number;
  memoryEstimatedCredits?:number;
+ memoryHeldCredits?:number;
  memoryErrorCode?:string;
 }
 /** Authenticated policy reads are neither shared nor cached with hostedTitle. */

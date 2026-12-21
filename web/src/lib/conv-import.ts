@@ -6,6 +6,7 @@
 import { UPSTREAM_API } from "./config";
 import { ApiError, authHeaders, json as upstreamJson } from "./api";
 import { settleConfirm, type ConfirmOptions } from "./confirm";
+import type { ConversationSummary } from "./library";
 
 export const MAX_IMPORT_BYTES = 50 * 1024 * 1024;
 export const MAX_IMPORT_MB = 50;
@@ -79,6 +80,12 @@ export interface ImportJob {
   memoryEstimatedCredits: number;
   memoryMaxCredits: number;
   memoryActualCredits: number;
+  /** Part of the cap still held by a running rebuild; 0 when not running. Absent from servers without holds. */
+  memoryHeldCredits?: number;
+  /** Credits returned when a held rebuild settled. Only present for imports that went through a hold. */
+  memoryRefundedCredits?: number;
+  /** Present and true only for imports whose rebuild is free: nothing is held or charged. */
+  memoryWaived?: boolean;
   memoryTotalSegments: number;
   memoryCompletedSegments: number;
   memoryFailedSegments: number;
@@ -124,6 +131,70 @@ export function isRetryableFailedJob(job: ImportJob): boolean {
   if (job.errorCode === "conversation_limit_reached") return !job.canonicalDeleted;
   if (!job.errorCode) return !job.rawDeleted;
   return RETRYABLE_FAILED_CODES.has(job.errorCode) && (!job.rawDeleted || !job.canonicalDeleted);
+}
+
+/** Starting needs the whole cap available, so the gap is measured to the cap. */
+export function importBalanceShortfall(pv: Pick<ImportPreview, "estimatedCredits" | "maxCredits" | "availableCredits">): number {
+  const cap = pv.maxCredits || pv.estimatedCredits || 0;
+  return Math.max(1, cap - (pv.availableCredits ?? 0));
+}
+
+export type RebuildHoldView =
+  | { kind: "legacy" }
+  | { kind: "pending"; maxCredits: number }
+  | { kind: "held"; held: number; actual: number; maxCredits: number }
+  | { kind: "atCap"; maxCredits: number }
+  | { kind: "waived" };
+
+/**
+ * What the rebuild page says about held credits, matched to the wallet balance.
+ * The cap is held only once a rebuild is running; queued jobs hold nothing yet.
+ * A running job with no hold but some spend started before holds existed and keeps the old rows.
+ */
+export function rebuildHoldView(job: ImportJob): RebuildHoldView {
+  if (job.status !== "memory_pending" && job.status !== "memory_running") return { kind: "legacy" };
+  // Only the server knows a rebuild is free; nothing held and nothing spent also fits a rebuild
+  // that started before holds existed and has not settled its first section yet.
+  if (job.memoryWaived === true) return { kind: "waived" };
+  if (typeof job.memoryHeldCredits !== "number") return { kind: "legacy" };
+  const maxCredits = job.memoryMaxCredits || 0;
+  const actual = job.memoryActualCredits || 0;
+  // A resumed rebuild holds only what is left of the cap, so the queued note about holding the cap fits first runs only.
+  if (job.status === "memory_pending") return maxCredits > 0 && actual === 0 ? { kind: "pending", maxCredits } : { kind: "legacy" };
+  if (job.memoryHeldCredits > 0) return { kind: "held", held: job.memoryHeldCredits, actual, maxCredits };
+  if (maxCredits > 0 && actual >= maxCredits) return { kind: "atCap", maxCredits };
+  return { kind: "legacy" };
+}
+
+export type ImportSettlement =
+  | { kind: "none" }
+  | { kind: "refund"; maxCredits: number; actual: number; refunded: number }
+  | { kind: "atCap"; maxCredits: number; actual: number }
+  | { kind: "waived" }
+  | { kind: "actualOnly"; actual: number };
+
+/**
+ * Settlement shown after a rebuild finishes. Only an import the server marks as held
+ * (memoryRefundedCredits present) gets a returned amount: imports finished before holds
+ * existed also carry a cap but never had anything held. The amount shown is the unused part
+ * of the cap; the server's sum counts every resume's release and can exceed the cap.
+ */
+export function importSettlement(job: ImportJob): ImportSettlement {
+  if (!(job.memoryTotalSegments > 0)) return { kind: "none" };
+  const actual = job.memoryActualCredits || 0;
+  const maxCredits = job.memoryMaxCredits || 0;
+  if (job.memoryWaived === true) return { kind: "waived" };
+  if (typeof job.memoryRefundedCredits === "number" && maxCredits > 0) {
+    if (actual >= maxCredits) return { kind: "atCap", maxCredits, actual };
+    return { kind: "refund", maxCredits, actual, refunded: maxCredits - actual };
+  }
+  return { kind: "actualOnly", actual };
+}
+
+/** Credits a recent-chat row reports as held: only while running and still holding some. */
+export function conversationHeldCredits(chat: Pick<ConversationSummary, "memoryRebuildStatus" | "memoryHeldCredits">): number {
+  if (chat.memoryRebuildStatus !== "running") return 0;
+  return Math.max(0, chat.memoryHeldCredits ?? 0);
 }
 
 const BASE = `${UPSTREAM_API}/open/v1/conversation/imports`;
