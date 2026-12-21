@@ -1787,6 +1787,7 @@ async function createPrivateEntry() {
 const visibilityControl = ref<InstanceType<typeof AuthorVisibility>|null>(null);
 const workVisibility = ref<WorkVisibility|null>(null);
 const visibilityBusy = ref(false);
+const enrolling = ref(false);
 const visibilityActor = computed(()=>String(session.profile?.identities.find(i=>i.provider===editorProvider.value)?.externalId??session.me?.accountNumId??''));
 const editorVisibilityNotice = computed(()=>{const v=workVisibility.value;if(!v)return '';if(v.syncState!=='complete')return t(v.syncState==='unavailable'?'visibility.operation.unknown':'visibility.operation.updating');if(v.review==='pending'&&v.restriction==='none'&&enrollment.value?.entered?.heldApproval)return t(enrollment.value.entered.rehearsal?'events.mine.approved.trial':'events.mine.approved');if(!v.requiresReview&&v.access==='private'&&v.review==='none'&&v.restriction==='none')return v.everPublic&&!v.restorable?t(v.revisionState==='changed'?'visibility.state.reviewChanged':'visibility.state.reviewUnknown'):'';return t(visibilityStateKey(v,true),{note:v.reviewNote??'',reason:v.restrictionNote??''});});
 const visibilityToken=()=>session.accessToken();
@@ -3125,9 +3126,9 @@ async function exportCard(format: "png" | "json") {
             <p v-if="newCardVisibility === 'unlisted' && previewImagesMissing" class="subtle" data-cover-reminder><span aria-hidden="true">ⓘ </span>{{ $t('visibility.cover.previewHint') }} <button type="button" class="link cover-upload" @click="focusCover(false)">{{ $t('editor.cover.upload') }}</button></p>
           </div>
           <EventEnrollment v-if="eventsOpen && visibilityEnabled && editorProvider === DEFAULT_PROVIDER" ref="enrollment"
-            :role-id="isNew ? '' : roleId" :name="draft.roleName" :visibility="workVisibility" :create-private="createPrivateEntry"
-            :busy="saving || loading || visibilityBusy || pendingImages.size > 0" @changed="visibilityControl?.reload()" />
-          <AuthorVisibility v-if="visibilityEnabled&&!isNew" ref="visibilityControl" :editor-event="enrollment?.entered" @reload-events="enrollment?.load()" class="panel" :id="roleId" :card-id="String(cardNumber||roleId)" :provider="editorProvider" :actor="visibilityActor" :name="draft.roleName" :token="visibilityToken" inline editor :dirty="dirty" :missing="publicationMissing.map(k=>$t(`editor.required.${k}`)).join($t('mascot.pet.listSep'))" :preview-missing="previewImagesMissing" @cover="focusCover(false)" :disabled="saving" @changed="visibilityChanged" @submit="publish" @missing="visibilityMissing" @busy="visibilityBusy=$event" />
+            :role-id="isNew ? '' : roleId" :name="draft.roleName" :visibility="workVisibility" :create-private="createPrivateEntry" :actor="visibilityActor"
+            :busy="saving || loading || visibilityBusy || pendingImages.size > 0" @changed="visibilityControl?.reload()" @busy="enrolling = $event" />
+          <AuthorVisibility v-if="visibilityEnabled&&!isNew" ref="visibilityControl" :editor-event="enrollment?.entered" @reload-events="enrollment?.load()" class="panel" :id="roleId" :card-id="String(cardNumber||roleId)" :provider="editorProvider" :actor="visibilityActor" :name="draft.roleName" :token="visibilityToken" inline editor :dirty="dirty" :missing="publicationMissing.map(k=>$t(`editor.required.${k}`)).join($t('mascot.pet.listSep'))" :preview-missing="previewImagesMissing" @cover="focusCover(false)" :disabled="saving || enrolling" @changed="visibilityChanged" @submit="publish" @missing="visibilityMissing" @busy="visibilityBusy=$event" />
           <!-- 投稿為遊戲：任何卡都有入口（專區對這個人開放時）；遊戲類型與宣傳圖也在這一塊，一張卡的遊戲設定只在一處 -->
           <GameSubmitSection v-if="gamesEditable" :is-new="isNew" :declared="gameCard" :published="gamePublished"
                              :review="gameReview" :review-state="isNew ? 'ready' : gameReviewState" :busy="saving || loading || visibilityBusy || pendingImages.size > 0" :save-failed="gameSubmitFailed"
