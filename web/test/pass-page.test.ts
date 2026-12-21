@@ -564,6 +564,20 @@ describe("頁首入口", () => {
 });
 
 describe("升級提示", () => {
+  it("同頁切換帳號時不顯示前一位玩家的升級提示", async () => {
+    await loadPass("t", "7");
+    expect(levelUp.value).toBe(3);
+    session.me = { accountNumId: 8 };
+    el = document.createElement("div");
+    document.body.append(el);
+    router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:pathMatch(.*)*", component: { template: "<p />" } }] });
+    await router.push("/");
+    app = createApp(PassLevelUp).use(router).use(i18n);
+    app.mount(el);
+    await flush();
+    expect(el.querySelector(".pass-levelup")).toBeNull();
+  });
+
   it("唯讀時看到比上次同步更高的等級：先補同步（結算）再提示，不在沒入帳時說已送到", async () => {
     await loadPass("t", "7");
     reply = () => json({ pass: passOf("free", 4, { stars: 9 }), owned: [] });
@@ -594,6 +608,7 @@ describe("升級提示", () => {
   });
 
   it("「加到主畫面」提示真的在畫面上時，升級提示先等它收起（兩張都貼底，會疊在一起）；提示被延後沒畫出來時照常顯示", async () => {
+    session.me = { accountNumId: 8 };
     await loadPass("t", "8");
     expect(levelUp.value).toBe(3);
     el = document.createElement("div");
