@@ -294,26 +294,6 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function rebuildPercent(completed?: number, total?: number): number {
-  const t = Number(total) || 0;
-  const c = Number(completed) || 0;
-  if (t <= 0) return 0;
-  return Math.max(0, Math.min(100, Math.round((c / t) * 100)));
-}
-
-export function estimateRemainingSeconds(job: ImportJob): number {
-  const total = job.memoryTotalSegments || job.preview?.estimatedChapters || 0;
-  const done = job.memoryCompletedSegments || 0;
-  const baseSec = job.preview?.estimatedSeconds || 0;
-  if (total <= 0) return baseSec || 15;
-  const rem = Math.max(0, total - done);
-  if (rem === 0) return 10;
-  if (baseSec > 0) {
-    return Math.max(10, Math.round((baseSec * rem) / total));
-  }
-  return Math.max(10, Math.ceil(rem / 2) * 10);
-}
-
 export function modelDisplayName(code?: string): string {
   if (!code) return "DeepSeek V4.1 Flash";
   if (code.toLowerCase().includes("deepseek-v4.1-flash") || code.toLowerCase().includes("deepseek-v4-flash")) {
