@@ -37,7 +37,10 @@ import { pageAway, petEnabled, takeSummon } from "@/pet/enabled";
 import { petOutfit, wearsXmas } from "@/pet/outfit";
 import type { MenuItem, PageGuide, SukiPet as Pet } from "@/pet/pet-ui";
 
-/** inert：頁首選單開著時被蓋住的頁面不接焦點與點擊（App 的 headerOverlays），她也一樣；落在 layer 上，不碰她自己淡出用的 inert */
+/**
+ * inert：頁首選單開著時被蓋住的頁面不接焦點與點擊（App 的 headerOverlays），她也一樣；落在 layer 上，不碰她自己淡出用的 inert。
+ * 她自己的選單也登記在 headerOverlays 裡（petMenuOpen），那時擁有互動的是她，layer 不跟著 inert，選單才點得到。
+ */
 const props = withDefaults(defineProps<{ listEndAllowed?: boolean; inert?: boolean }>(), { listEndAllowed: true, inert: false });
 const layer = ref<HTMLElement | null>(null);
 const petMenuOpen = ref(false);
@@ -314,7 +317,7 @@ watch(() => [session.wallet?.plans, pet.value] as const, ([plans, p]) => {
 </script>
 
 <template>
-  <Teleport to="body"><div ref="layer" class="suki-pet-layer" :inert="props.inert"></div><p v-if="offHint" class="toast" role="status">{{ offHint }}</p></Teleport>
+  <Teleport to="body"><div ref="layer" class="suki-pet-layer" :inert="props.inert && !petMenuOpen"></div><p v-if="offHint" class="toast" role="status">{{ offHint }}</p></Teleport>
 </template>
 
 <style>
