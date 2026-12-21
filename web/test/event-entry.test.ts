@@ -612,6 +612,27 @@ describe("enrollment in the editor", () => {
       expect(alert()).toContain(T("events.enter.switchedNotEntered", { reason: T("events.error.event_signup_closed") }));
     });
 
+    it("keeps an unfinished switch where the page's visibility controls look for it", async () => {
+      const identity = useSession().profile!.identities[0]!;
+      identity.externalId = 99;
+      try {
+        m.change.mockRejectedValue(new TypeError("Failed to fetch"));
+        await open(); await press(one('[data-enter-event="cup"]')); await confirm();
+        expect(alert()).toContain(T("events.enter.switchUnsure"));
+        expect(Object.keys(localStorage).filter((k) => k.startsWith("hr.visibility.v1:")).map((k) => k.split(":").slice(-2).join(":"))).toEqual(["99:r1"]);
+      } finally { identity.externalId = 22; }
+    });
+
+    it("the visibility controls wait while the card is being switched and entered", async () => {
+      let answer = () => {};
+      m.change.mockImplementation((_i: string, _t: string, _p: string, cmd: { operationId: string }) => new Promise((r) => { answer = () => { current = policy({ policyRevision: "after-switch" }); r({ operation: { operationId: cmd.operationId, state: "complete" }, workVisibility: current }); }; }));
+      await open(); await press(one('[data-enter-event="cup"]'));
+      one<HTMLButtonElement>('[role="alertdialog"] [data-confirm]')!.click(); await settled();
+      expect(one<HTMLInputElement>('.visibility-picker input[value="unlisted"]')!.disabled).toBe(true);
+      answer(); await settled();
+      expect(writes()).toEqual([PUT]);
+    });
+
     it("a card that has been public still cannot enter", async () => {
       current = policy({ access: "unlisted", everPublic: true });
       await open();

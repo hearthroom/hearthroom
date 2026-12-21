@@ -12,9 +12,11 @@ import type { WorkVisibility } from "@/lib/work-visibility";
 
 const props = defineProps<{
   roleId: string; name: string; visibility: WorkVisibility | null; busy: boolean;
+  /** 和頁面上公開範圍控制同一個身分：未完成的可見度指令只有一份，兩邊看得到同一份 */
+  actor: string;
   createPrivate: () => Promise<string | null>;
 }>();
-const emit = defineEmits<{ changed: [] }>();
+const emit = defineEmits<{ changed: []; busy: [boolean] }>();
 const { t, locale } = useI18n();
 const session = useSession();
 const list = ref<MyEvent[]>([]);
@@ -23,6 +25,8 @@ const error = ref("");
 const reason = ref("");
 const writing = ref(false);
 const swapping = ref<MyEvent | null>(null);
+// 報名（含先改為僅自己）進行中，頁面上的公開範圍控制先停用，免得兩邊同時改同一張卡
+watch(writing, (on) => emit("busy", on));
 const current = computed(() => list.value.find(m => m.entries.some(e => e.roleId === props.roleId && !e.removed)));
 const entry = computed(() => current.value?.entries.find(e => e.roleId === props.roleId));
 const now = ref(0);
@@ -103,7 +107,7 @@ async function change(eventId: string, title: string, leave = false) {
     if (!token) { failed.value = true; return; }
     if (switching) {
       // 先改為僅自己、確定改好才報名；沒改成就不報名
-      const result = await switchToPrivate({ id: role, provider: DEFAULT_PROVIDER, actor: String(account ?? ""), token: async () => token });
+      const result = await switchToPrivate({ id: role, provider: DEFAULT_PROVIDER, actor: props.actor, token: async () => token });
       if (result.state !== "done") { error.value = t(result.state === "unsure" ? "events.enter.switchUnsure" : "events.enter.switchFailed"); return; }
       switched = true;
     }
