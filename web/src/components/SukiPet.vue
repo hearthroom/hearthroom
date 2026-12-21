@@ -37,7 +37,9 @@ import { pageAway, petEnabled, takeSummon } from "@/pet/enabled";
 import { petOutfit, wearsXmas } from "@/pet/outfit";
 import type { MenuItem, PageGuide, SukiPet as Pet } from "@/pet/pet-ui";
 
-const props = withDefaults(defineProps<{ listEndAllowed?: boolean }>(), { listEndAllowed: true });
+/** inert：頁首選單開著時被蓋住的頁面不接焦點與點擊（App 的 headerOverlays），她也一樣；落在 layer 上，不碰她自己淡出用的 inert */
+const props = withDefaults(defineProps<{ listEndAllowed?: boolean; inert?: boolean }>(), { listEndAllowed: true, inert: false });
+const layer = ref<HTMLElement | null>(null);
 const petMenuOpen = ref(false);
 useHeaderOverlay(petMenuOpen);
 const route = useRoute();
@@ -193,7 +195,7 @@ async function start() {
     menuLabel: () => line("menu.off"),
     onOff: dismissPet,
   });
-  try { await p.start(document.body); } catch { return; /* 沒有 WebGL 之類：她就不出來 */ }
+  try { await p.start(layer.value ?? document.body); } catch { return; /* 沒有 WebGL 之類：她就不出來 */ }
   if (disposed) { p.stop(); return; }
   pet.value = p;
   // 她在載入時服裝可能已經變了（擁有清單比她先到、切了深色）：watch(skinNow) 那時還沒有 pet，這裡再對一次
@@ -312,10 +314,12 @@ watch(() => [session.wallet?.plans, pet.value] as const, ([plans, p]) => {
 </script>
 
 <template>
-  <Teleport to="body"><p v-if="offHint" class="toast" role="status">{{ offHint }}</p></Teleport>
+  <Teleport to="body"><div ref="layer" class="suki-pet-layer" :inert="props.inert"></div><p v-if="offHint" class="toast" role="status">{{ offHint }}</p></Teleport>
 </template>
 
 <style>
+/* 只是收 inert 的一層：不佔版面、不形成定位或疊放的基準，她跟頁籤照舊相對視窗固定 */
+.suki-pet-layer { display: contents; }
 /* 桌寵的外觀（全域：她掛在 body 上，不在這個元件的 DOM 裡）。泡泡與選單固定白底深字，不跟站台主題換色 */
 .suki-pet { position: fixed; left: 0; top: 0; z-index: 45; transition: transform var(--dur-base, 250ms) cubic-bezier(.25,.46,.45,.94), opacity var(--dur-base, 250ms); touch-action: none; user-select: none; -webkit-user-select: none; }
 .suki-pet--held { transition: none; cursor: grabbing; }
