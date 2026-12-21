@@ -7,6 +7,15 @@
  *
  * 輸出：每一格的 PNG（param-*、expr-*、set-*、phone-*、motion-*）與 motion.gif／motion.mp4（待機、轉頭、眨眼、
  * 說話、揮手、坐下、頭髮與披肩物理）；檢查表由 `outfit.py <name> review` 拼。需要 Google Chrome 與 ffmpeg。
+ *
+ * 指定組合模式（驗「某個表情加某個口型加轉頭」這類固定掃描沒涵蓋的組合；不跑整套掃描、不需要 ffmpeg）：
+ *
+ *   CASES='{"happymo":{"Expr_happy":1,"MouthOpen":0.8}}' AXS='[-1,0,1]' H=720 \
+ *     node web/scripts/pet-outfit/pet-frames.mjs night-imp,day [out-dir]
+ *
+ * CASES 是「名稱 → 參數」，AXS 是要掃的 AngleX，H 是畫面高度（預設 480）；造型可用逗號列多套，輸出
+ * <造型>-<名稱>-ax<值>.png。PETDIR 指到另一份 public/mascot/pet（例如 git archive 出來的舊版）就能拿同一組
+ * 參數畫修前修後。表情貼片的嘴有沒有對齊口型用 align-mouth.py 量。
  */
 import { createServer } from "node:http";
 import { mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
@@ -17,7 +26,8 @@ import { build } from "esbuild";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const web = resolve(here, "../..");
-const pet = join(web, "public/mascot/pet");
+const pet = process.env.PETDIR ? resolve(process.env.PETDIR) : join(web, "public/mascot/pet");
+const custom = process.env.CASES ? { cases: JSON.parse(process.env.CASES), axs: JSON.parse(process.env.AXS ?? "[0]"), h: Number(process.env.H ?? 480) } : null;
 const skin = process.argv[2] ?? "xmas";
 const out = resolve(process.argv[3] ?? join(process.env.HOME, ".cache/hearthroom-pet", skin, "frames"));
 mkdirSync(out, { recursive: true });
@@ -31,6 +41,7 @@ const lib = (await build({
 // 頁面：照 pet-ui 的算法設畫布（四周留邊、貼圖先縮），逐格設參數、畫、POST 回來
 const page = `<!doctype html><meta charset="utf-8"><body style="margin:0;background:#fff"><script>${lib}</script><script>
 const SKIN = ${JSON.stringify(skin)};
+const CUSTOM = ${JSON.stringify(custom)};
 // 貼在淺色頁面底上再存（GIF 沒有半透明）；WebGL 畫完同一個 task 裡就讀，不必保留緩衝
 function post(name, canvas) {
   const c = document.createElement("canvas"); c.width = canvas.width; c.height = canvas.height;
@@ -65,6 +76,14 @@ const EXPR = ["happy", "surprised", "pout", "shy", "sleepy", "dizzy", "wink", "p
 function pose(rig, p) { for (const k in rig.params) delete rig.params[k]; Object.assign(rig.params, REST, p); }
 async function shoot(ctx, name, p) { pose(ctx.rig, p); ctx.v.draw(); await post(name, ctx.c); }
 (async () => {
+  if (CUSTOM) {
+    for (const name of SKIN.split(",")) {
+      const v = await view(name, CUSTOM.h, 1);
+      for (const ax of CUSTOM.axs) for (const k in CUSTOM.cases) await shoot(v, name + "-" + k + "-ax" + ax, { ...CUSTOM.cases[k], AngleX: ax });
+    }
+    await fetch("/done", { method: "POST" });
+    return;
+  }
   const big = await view(SKIN, 480, 1);
   for (const [k, [a, b]] of Object.entries(LIM)) { await shoot(big, "param-" + k + "-a", { [k]: a }); await shoot(big, "param-" + k + "-b", { [k]: b }); }
   for (const e of EXPR) await shoot(big, "expr-" + e, { ["Expr_" + e]: 1 });
@@ -137,6 +156,7 @@ server.listen(0, "127.0.0.1", () => {
 function ff(...args) { const r = spawnSync("ffmpeg", ["-v", "error", "-y", ...args]); if (r.status) throw new Error(String(r.stderr)); }
 // 動作：GIF（給 owner 看）與 mp4；檢查表由 outfit.py review 拼
 function assemble() {
+  if (custom) return console.log(out);
   ff("-framerate", "30", "-i", join(out, "motion-%04d.png"), "-vf", "fps=15,scale=360:-1:flags=lanczos,split[a][b];[a]palettegen[p];[b][p]paletteuse", join(out, "motion.gif"));
   ff("-framerate", "30", "-i", join(out, "motion-%04d.png"), "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-pix_fmt", "yuv420p", join(out, "motion.mp4"));
   console.log(out);
