@@ -38,7 +38,8 @@ onMounted(() => document.addEventListener("keydown", onKey));
 onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); cancel(); });
 function next() {
   if (picked.value === null) return;
-  ask.value?.resolve(picked.value ? { eventId: picked.value, event: ask.value.options.find((o) => o.event.id === picked.value)!.event } : { eventId: null });
+  const option = ask.value?.options.find((o) => o.event.id === picked.value);
+  ask.value?.resolve(option ? { eventId: option.event.id, event: option.event, ...(option.linked ? { linked: true } : {}) } : { eventId: null });
 }
 </script>
 
@@ -74,6 +75,7 @@ function next() {
             </label>
           </div>
           <p v-if="hint" role="status" class="subtle">{{ hint }}</p>
+          <p v-if="ask.options.some((o) => o.linked && o.event.id === picked)" class="notice" data-link-note>{{ $t("events.enter.linkNote") }}</p>
           <div class="modal__actions">
             <button type="button" class="btn" data-cancel @click="cancel">{{ $t("dialog.cancel") }}</button>
             <button type="button" class="btn btn--primary" data-next :disabled="picked === null" @click="next">{{ $t("rating.next") }}</button>

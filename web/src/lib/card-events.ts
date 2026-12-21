@@ -12,6 +12,7 @@ import { confirmState, type ConfirmOptions } from "./confirm";
 import { eventsOpen } from "./features";
 import { i18n } from "./i18n";
 import { fetchWorkVisibility, type VisibilityRevision } from "./work-visibility";
+import { switchToPrivate } from "./visibility-controller";
 import { DEFAULT_PROVIDER, type ProviderId } from "./provider";
 import { useSession } from "./session";
 import type { CommunityCard } from "./types";
@@ -105,12 +106,13 @@ const entered = (list: MyEvent[], roleId: string) => list.find((m) => m.entries.
 
 // ---- 送審時問要不要參賽 ----
 /** eventId 是要報名的那一屆。eventId 是 null 卻有 event：這張卡早就在那一屆，只送審。 */
-export interface EventChoice { eventId: string | null; event?: EventSummary }
-/** blocked：這一屆不能選的原因；空字串是可以。 */
-export interface EventOption { event: EventSummary; blocked: string }
+/** linked：卡現在是「有連結的人」，報名前要先改為僅自己（作者在確認框按下時才改）。 */
+export interface EventChoice { eventId: string | null; event?: EventSummary; linked?: boolean }
+/** blocked：這一屆不能選的原因；空字串是可以。linked：選了它，報名前卡會先改為僅自己。 */
+export interface EventOption { event: EventSummary; blocked: string; linked?: boolean }
 export interface AskOptions {
   provider?: ProviderId;
-  /** 卡片現在的公開範圍：不是僅自己就不能報名 */
+  /** 卡片現在的公開範圍：「有連結的人」可以選，報名前先改為僅自己；公開的不會問 */
   access?: WorkAccess;
   /** 等答案的這段時間畫面上沒有東西，由頁面顯示忙碌；不必等就不會呼叫 */
   waiting?: (on: boolean) => void;
@@ -166,7 +168,8 @@ async function choices(roleId: string, access: WorkAccess): Promise<EventOption[
   const mine = await myEvents(list.items, token), already = entered(mine, roleId);
   if (already) return already.event;
   return mine.filter((m) => m.event.phase === "signup" && !m.entries.some((e) => e.roleId === roleId)).map(({ event, entries, limit }) => ({
-    event, blocked: entries.filter((e) => !e.removed).length >= limit ? t("events.ask.full", { n: limit }, limit) : access === "private" ? "" : t("events.ask.shared"),
+    event, blocked: entries.filter((e) => !e.removed).length >= limit ? t("events.ask.full", { n: limit }, limit) : "",
+    ...(access === "unlisted" ? { linked: true } : {}),
   }));
 }
 
@@ -178,11 +181,13 @@ export function eventSubmission(choice: EventChoice, roleId: string, expected?: 
   const { event } = choice, t = i18n.global.t;
   let bound: VisibilityRevision | undefined;
   let done = choice.eventId === null, unsure = false, left = "";
+  // 改成僅自己只做一次：之後重試不再改，也不再提
+  let switching = !done && !!choice.linked;
   return {
     /** 併進送審確認框的選項 */
     confirm: (event ? {
-      consequences: [t(done ? "events.submit.entered" : "events.submit.enter", { title: event.title }), t(event.rehearsal ? "events.ask.trial" : ["running", "ended"].includes(event.phase) ? "events.editor.fixed" : "events.ask.hold")],
-      ...(done ? {} : { confirmText: t("events.submit.confirm") }),
+      consequences: [...(switching ? [t("events.enter.linkNote")] : []), t(done ? "events.submit.entered" : "events.submit.enter", { title: event.title }), t(event.rehearsal ? "events.ask.trial" : ["running", "ended"].includes(event.phase) ? "events.editor.fixed" : "events.ask.hold")],
+      ...(done ? {} : { confirmText: t(switching ? "events.submit.switchConfirm" : "events.submit.confirm") }),
     } : {}) as Partial<ConfirmOptions>,
     /** 動過報名或參賽卡的送審，而且沒有完成：頁面要重讀公開範圍，並顯示 message */
     unfinished: false,
@@ -192,11 +197,20 @@ export function eventSubmission(choice: EventChoice, roleId: string, expected?: 
       this.unfinished = !!event;
       if (event && !done) {
         left = "";
+        const switched = !!choice.linked;
+        if (switching) {
+          const result = await switchToPrivate({ id: roleId, provider: DEFAULT_PROVIDER, actor: String(useSession().me?.accountNumId ?? ""), token: async () => token });
+          if (result.state !== "done") {
+            left = t(result.state === "unsure" ? "events.submit.switchUnsure" : "events.submit.switchFailed");
+            throw new ApiError(409, left);
+          }
+          switching = false;
+        }
         try { await enterEvent(event.id, roleId, token); } catch (e) {
           // 上一次沒有答案、這一次說報名已截止：截止比「已經報過」先檢查，所以仍然不知道
           if (uncertain(e) || (unsure && (e as ApiError).code === "event_signup_closed")) { unsure = true; left = t("events.submit.maybe", { title: event.title }); }
           // 不讓確認框把它當成「送審結果待確認」：送審根本還沒開始
-          throw uncertain(e) ? new ApiError(409, t("events.submit.unsure")) : new ApiError((e as ApiError).status, left || t("events.submit.refused", { reason: (e as ApiError).message }), (e as ApiError).code);
+          throw uncertain(e) ? new ApiError(409, t("events.submit.unsure")) : new ApiError((e as ApiError).status, left || t(switched ? "events.submit.switchedRefused" : "events.submit.refused", { reason: (e as ApiError).message }), (e as ApiError).code);
         }
         done = true;
       }

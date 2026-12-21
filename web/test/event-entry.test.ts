@@ -287,14 +287,68 @@ describe.each(PATHS)("submitting from the %s", (_name, open, isBusy) => {
     expect([m.visibility.mock.calls.length > reads, el.textContent!.includes("織夢杯」。")]).toEqual([true, false]);
   });
 
-  it("a card shared by link sees why it cannot enter before anything is sent, and can still be submitted", async () => {
-    m.visibility.mockResolvedValue({ workVisibility: policy({ access: "unlisted" }) });
-    await submitFrom(open);
-    expect(one<HTMLInputElement>('[data-event-choice] input[value="cup"]')!.disabled).toBe(true);
-    expect(choice()!.textContent).toContain(T("events.ask.shared"));
-    await pickEvent("");
-    await confirm();
-    expect([writes(), m.change.mock.calls.length]).toEqual([[POST], 0]);
+  // 裁決 D-20261221-01：「有連結的人」的卡可以選賽事，確認框說明後果，按下才改為僅自己，再報名、送審
+  describe("a card shared by link", () => {
+    let current: ReturnType<typeof policy>;
+    beforeEach(() => {
+      current = policy({ access: "unlisted", effectiveAccess: "link" });
+      m.visibility.mockImplementation(async () => ({ workVisibility: current }));
+      m.change.mockImplementation(async (_i: string, _t: string, _p: string, cmd: { operationId: string }) => {
+        sent.push("POST visibility"); current = policy({ policyRevision: "after-switch" });
+        return { operation: { operationId: cmd.operationId, state: "complete" }, workVisibility: current };
+      });
+    });
+
+    it("can choose the event, is told what entering does, and the switch comes first", async () => {
+      await submitFrom(open);
+      expect(one<HTMLInputElement>('[data-event-choice] input[value="cup"]')!.disabled).toBe(false);
+      expect(one("[data-event-choice] [data-link-note]")).toBeNull();
+      await press(one('[data-event-choice] input[value="cup"]'));
+      expect(one("[data-event-choice] [data-link-note]")!.textContent).toContain(T("events.enter.linkNote"));
+      await press(one("[data-event-choice] [data-next]"));
+      expect(confirmBox()!.textContent).toContain(T("events.enter.linkNote"));
+      expect(confirmBox()!.querySelector("[data-confirm]")!.textContent!.trim()).toBe(T("events.submit.switchConfirm"));
+      expect(writes()).toEqual([]);
+      await confirm();
+      expect(writes()).toEqual(["POST visibility", PUT, POST]);
+      expect(m.change.mock.calls[0]!.slice(0, 2)).toEqual(["r1", "tok"]);
+      expect(m.change.mock.calls[0]![3]).toMatchObject({ targetAccess: "private" });
+      // 送審綁的是改完之後的版本
+      expect(m.register.mock.calls[0]![7]).toMatchObject({ policyRevision: "after-switch" });
+    });
+
+    it("backing out of the confirm changes nothing", async () => {
+      await submitFrom(open); await pickEvent("cup"); await back();
+      expect([m.change.mock.calls.length, writes()]).toEqual([0, []]);
+    });
+
+    it("choosing not to enter submits it as it is", async () => {
+      await submitFrom(open); await pickEvent("");
+      expect(confirmBox()!.textContent).not.toContain(T("events.enter.linkNote"));
+      await confirm();
+      expect([m.change.mock.calls.length, writes()]).toEqual([0, [POST]]);
+    });
+
+    it("a refused switch enters and submits nothing", async () => {
+      m.change.mockRejectedValue(new VisibilityError(409, { error: "conflict" }));
+      await submitFrom(open); await pickEvent("cup"); await confirm();
+      expect(writes()).toEqual([]);
+      expect(confirmBox()!.querySelector('[role="alert"]')!.textContent).toContain(T("events.submit.switchFailed"));
+    });
+
+    it("an unconfirmed switch says so and sends nothing else", async () => {
+      m.change.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await submitFrom(open); await pickEvent("cup"); await confirm();
+      expect(writes()).toEqual([]);
+      expect(confirmBox()!.querySelector('[role="alert"]')!.textContent).toContain(T("events.submit.switchUnsure"));
+    });
+
+    it("a refused entry after the switch says the card is now only me", async () => {
+      refuse = [{ match: /^PUT/, with: error(409, "event_signup_closed") }];
+      await submitFrom(open); await pickEvent("cup"); await confirm();
+      expect(writes()).toEqual(["POST visibility", PUT]);
+      expect(confirmBox()!.querySelector('[role="alert"]')!.textContent).toContain(T("events.submit.switchedRefused", { reason: T("events.error.event_signup_closed") }));
+    });
   });
 
   it("looks busy while the editions are being read, and not afterwards", async () => {
