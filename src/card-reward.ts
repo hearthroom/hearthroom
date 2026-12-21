@@ -452,20 +452,26 @@ export async function listRewards(db: D1Database, q: { status?: string; page: nu
  * 活動開始前就上架過的卡不列（下架重發也不再給）。已過審而還沒發的 reward 是 null，畫面顯示「已通過」。
  */
 export async function myProgress(db: D1Database, memberId: string, campaign: RewardCampaign) {
-  type P = { card_id: number; names: string; avatar_url: string | null; status: string; approved_version_id: string | null; submitted_at: number; reward_status: string | null; amount: number | null };
-  const rows = (await db.prepare(`SELECT x.card_id, x.names, x.avatar_url, c.status, c.approved_version_id,
-      COALESCE(x.listed_submitted, x.current_submitted) AS submitted_at,
+  type P = { card_id: number; names: string; submitted_names: string | null; avatar_url: string | null; status: string; approved_version_id: string | null; submitted_at: number; reward_status: string | null; amount: number | null };
+  const rows = (await db.prepare(`SELECT x.card_id, x.names, json_extract(v.public_role,'$.names') AS submitted_names,
+      COALESCE(NULLIF(json_extract(v.public_role,'$.backgroundUrl'),''), NULLIF(json_extract(v.public_role,'$.avatarUrl'),''), x.avatar_url) AS avatar_url,
+      c.status, c.approved_version_id, COALESCE(x.listed_submitted, current_submission.submitted_at) AS submitted_at,
       (SELECT r.status FROM card_rewards r WHERE r.work_key = x.work_key AND r.status IN ${LIVE}) AS reward_status,
       (SELECT r.amount + CASE WHEN r.status='paid' THEN COALESCE((SELECT SUM(t.amount) FROM card_reward_topups t WHERE t.reward_id=r.id AND t.status='paid'),0) ELSE 0 END
        FROM card_rewards r WHERE r.work_key = x.work_key AND r.status IN ${LIVE}) AS amount
     FROM (SELECT cw.*, ${LISTED_AT} AS listed_at, ${LISTED_SUBMITTED} AS listed_submitted,
-            (SELECT MAX(s.submitted_at) FROM review_submissions s WHERE s.card_id = cw.card_id AND s.kind = 'first' AND s.flip_of IS NULL) AS current_submitted
+            (SELECT s.id FROM review_submissions s WHERE s.card_id = cw.card_id AND s.kind = 'first' AND s.flip_of IS NULL
+             ORDER BY s.submitted_at DESC, s.rowid DESC LIMIT 1) AS current_submission_id
           FROM (${CARD_BASE}) cw WHERE cw.member_id = ?1) x
     JOIN cards c ON c.id = x.card_id
-    WHERE (x.listed_at >= ?2 AND x.listed_submitted < ?3) OR (x.listed_at IS NULL AND x.current_submitted < ?3)
+    LEFT JOIN review_submissions current_submission ON current_submission.id = x.current_submission_id
+    -- Only use the sealed metadata when the row's date comes from this submission.
+    LEFT JOIN hosting_versions v ON v.submission_id = current_submission.id AND v.card_id = x.card_id AND v.provider = x.provider
+      AND x.listed_submitted IS NULL AND c.approved_version_id IS NULL AND c.status = 'pending' AND current_submission.status = 'pending'
+    WHERE (x.listed_at >= ?2 AND x.listed_submitted < ?3) OR (x.listed_at IS NULL AND current_submission.submitted_at < ?3)
     ORDER BY submitted_at DESC, x.card_id DESC`).bind(memberId, campaign.startsAt, campaign.endsAt).all<P>()).results;
   const items = rows.map((r) => ({
-    cardId: r.card_id, name: cardName(r.names), avatarUrl: r.avatar_url, submittedAt: r.submitted_at,
+    cardId: r.card_id, name: (r.submitted_names ? cardName(r.submitted_names) : "") || cardName(r.names), avatarUrl: r.avatar_url, submittedAt: r.submitted_at,
     review: r.status === "approved" || r.approved_version_id ? "approved" : r.status === "rejected" ? "rejected" : "pending",
     reward: r.reward_status ? { status: r.reward_status === "paid" ? "paid" : "pending", amount: r.amount! } : null,
   }));
