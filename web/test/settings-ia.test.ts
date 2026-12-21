@@ -45,7 +45,7 @@ import { guideFor } from "../src/pet/guides";
 import { gaPage } from "../src/lib/ga4-payload";
 import { siteLinksKey } from "../src/lib/site-links";
 import { petEnabled } from "../src/pet/enabled";
-import { useAppearance } from "../src/lib/appearance";
+import { useAppearance, setOwned, setXmasMode } from "../src/lib/appearance";
 
 /** jsdom 沒有版面：把設定頁的容器寬度假裝成桌機或手機 */
 function pretendWidth(px: number) {
@@ -271,6 +271,25 @@ describe("各區的設定都還在", () => {
     expect(el.textContent).toContain(t("settings.pet.label"));
     expect(el.textContent).toContain(t("settings.pet.recall"));
     useAppearance().setTheme("coral");
+  });
+
+  it("桌寵聖誕裝只有持有者能選擇季後繼續穿，退款立即收回開關", async () => {
+    setXmasMode("off");
+    setOwned([]);
+    const { el } = await mount("/settings/appearance");
+    const option = () => el.querySelector<HTMLInputElement>("[data-pet-xmas]");
+    expect(option()).toBeNull();
+    setOwned(["pet_xmas_suki"]);
+    await flush();
+    expect(option()?.checked).toBe(false);
+    option()!.click();
+    await flush();
+    expect(option()?.checked).toBe(true);
+    expect(localStorage.getItem("suki.pet.xmas.7")).toBe("1");
+    setOwned([]);
+    await flush();
+    expect(option()).toBeNull();
+    localStorage.removeItem("suki.pet.xmas.7");
   });
 
   it("外觀與語言：換語言就換網址，停在同一區", async () => {

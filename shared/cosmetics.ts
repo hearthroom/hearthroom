@@ -4,9 +4,8 @@
  * ranking items are granted by hearthroom itself (member_cosmetics); sponsor items keep their
  * historical preference values as keys so stored selections stay valid.
  */
-import { XMAS_2026 } from './xmas-2026';
 
-/** pet is the desk pet's outfit: worn automatically while owned in season, never an equip choice. */
+/** Pet outfits are worn automatically in season and can be kept on via device settings while owned. */
 export type Slot = 'theme' | 'frame' | 'avatar' | 'banner' | 'name' | 'tag' | 'pet';
 export interface Cosmetic {
   key: string; slot: Slot; motion: 'static' | 'animated'; rarity: 'common' | 'rare' | 'epic' | 'legendary' | 'unique';
@@ -51,10 +50,10 @@ const LIST: Cosmetic[] = [
   xmas('frame_xmas_ruby_a', 'frame', pass('plus', 8), 'legendary'),
   xmas('avatar_xmas_suki_a', 'avatar', pass('plus', 9)),
   xmas('banner_xmas_goldsatin_a', 'banner', pass('plus', 10), 'legendary'),
-  // Limited name colours: one per paid pass, given with the pass and gone at XMAS_2026.nameEnd
-  { ...xmas('name_xmas_frost', 'name', pass('basic')), until: XMAS_2026.nameEnd },
+  // Permanent name colours granted immediately with the paid tier.
+  xmas('name_xmas_frost', 'name', pass('basic')),
   // The key keeps its _a suffix because members already own it; the colour itself is a still gradient
-  { ...xmas('name_xmas_holly_a', 'name', pass('plus')), motion: 'static', until: XMAS_2026.nameEnd },
+  { ...xmas('name_xmas_holly_a', 'name', pass('plus')), motion: 'static' },
   // Christmas pick top 10 (unique, granted by hearthroom)
   xmas('frame_xmas_crystal_a', 'frame', { kind: 'rank' }, 'unique'),
   xmas('tag_xmas_pick', 'tag', { kind: 'rank' }, 'unique'),

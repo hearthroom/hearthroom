@@ -11,15 +11,16 @@ import { HttpError, type Env } from '../types';
 
 /**
  * Christmas pass on hearthroom: a mirror of the pass cosmetics Harbor granted, so other people keep
- * seeing a player's appearance while Harbor is unreachable. Harbor stays the authority: a sync only
- * adds what Harbor lists and only removes pass items Harbor no longer lists (refund). Items hearthroom
+ * seeing a player's appearance while Harbor is unreachable. Harbor stays the authority: a sync
+ * follows Harbor's reward items for levels and the current paid tier for tier gifts. Items hearthroom
  * grants itself (member_cosmetics) are never touched here.
  */
 type Ctx = Context<{ Bindings: Env }>;
 type Pass = Record<string, unknown> & { tier: 'free' | 'basic' | 'plus'; level: number };
-const PASS_KEYS = COSMETICS.filter(c => c.source.kind === 'pass').map(c => c.key);
-/** Items that come with a paid pass, no level: Harbor's level table does not list them, so the tier decides. */
-const WITH_PASS = COSMETICS.filter(c => c.source.kind === 'pass' && !c.source.level);
+const PASS_ITEMS = COSMETICS.filter(c => c.series === XMAS_2026.pass && c.source.kind === 'pass');
+const PASS_KEYS = PASS_ITEMS.map(c => c.key);
+/** Tier gifts stay independent of level, even if an older rewards table still lists them. */
+const WITH_PASS = PASS_ITEMS.filter(c => !c.source.level);
 const BADGE_SOURCE = 'xmas2026_pass';
 
 /** XMAS2026 off → 404 before any identity or Harbor call; preview → app admins and internal test accounts only. */
@@ -69,10 +70,12 @@ export async function harbor(c: Ctx, path: string, method = 'GET'): Promise<Reco
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
-/** The page needs tier, level, thresholds, rows and the three offers; anything less reads as unavailable. */
+/** The page needs this season's key, tier, level, thresholds, rows and three offers. */
 function validPass(body: Record<string, unknown> | null): Pass | null {
   const pass = body?.pass as Pass | undefined;
-  if (!pass || !['free', 'basic', 'plus'].includes(pass.tier) || !Number.isSafeInteger(pass.level) || pass.level < 0) return null;
+  // A different season cannot grant or revoke Christmas entitlements.
+  if (!pass || pass.key !== XMAS_2026.pass) return null;
+  if (!['free', 'basic', 'plus'].includes(pass.tier) || !Number.isSafeInteger(pass.level) || pass.level < 0) return null;
   const offers = pass.offers;
   if (!Array.isArray(pass.thresholds) || !isObject(pass.rows) || !isObject(offers) || !['basic', 'plus', 'upgrade'].every(k => isObject(offers[k]))) return null;
   return pass;
@@ -100,7 +103,10 @@ export async function syncPass(c: Ctx, member: string) {
     for (const it of items as { key?: unknown; grantedAt?: unknown }[])
       if (typeof it?.key === 'string' && PASS_KEYS.includes(it.key)) granted.set(it.key, Date.parse(String(it.grantedAt)) || now);
     const rows = { free: true, basic: pass.tier !== 'free', plus: pass.tier === 'plus' };
-    for (const c of WITH_PASS) if (rows[c.source.row!] && !granted.has(c.key)) granted.set(c.key, now);
+    for (const c of WITH_PASS) {
+      if (!rows[c.source.row!]) granted.delete(c.key);
+      else if (!granted.has(c.key)) granted.set(c.key, now);
+    }
     for (const key of expiredCosmetics(now)) granted.delete(key);
     const badge = XMAS_2026_BADGES.filter(b => rows[b.row] && pass.level >= b.level).at(-1)?.badge;
     const removed = PASS_KEYS.filter(k => !granted.has(k));

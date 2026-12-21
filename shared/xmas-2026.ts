@@ -13,11 +13,6 @@ export const XMAS_2026 = {
   bigChest: { start: '2026-12-25T04:00:00+08:00', end: '2026-12-26T04:00:00+08:00' },
   /** Business days that count stars twice. */
   doubleDays: ['2026-12-29', '2026-12-30'],
-  /**
-   * Name colours are a limited gift, not a permanent item: handed out with the paid pass at once (no level) and worn until
-   * this instant, a week after the event. Every later event can then have its own. All other pass items are permanent.
-   */
-  nameEnd: '2027-01-07T04:00:00+08:00',
   /** Homepage banner and Christmas mascot stay until this instant. */
   festiveEnd: '2027-01-03T04:00:00+08:00',
   /**
