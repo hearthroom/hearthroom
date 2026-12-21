@@ -4081,7 +4081,9 @@ app.get("*", async (c) => {
   const standalone = m?.[2] === "download" || m?.[2] === "updates" || m?.[2] === "guide";
   if (!m || (standalone ? m[3] !== undefined : !m[3])
     || (m[2] === "guide" && (!siteRootOf(url.hostname) || isPlayHost(url.host)))) {
-    const passthrough = await c.env.ASSETS.fetch(c.req.raw);
+    // HEAD 也用 GET 取：資源層對 HEAD 回的是沒有內容、標頭不可改的回應，下面改寫 <head> 會丟錯；
+    // 框架回應 HEAD 時會自己去掉內容。原請求的其他標頭照帶（靜態檔的 If-None-Match 仍可回 304）。
+    const passthrough = await c.env.ASSETS.fetch(c.req.method === "HEAD" ? new Request(c.req.raw, { method: "GET" }) : c.req.raw);
     note(c, { event: "page_html", refHost: refHostOf(c.req.header("Referer"), url.host), detail: "page" });
     const html = (passthrough.headers.get("content-type") ?? "").toLowerCase().includes("text/html");
     const sitePage = !!siteRootOf(url.hostname) && !isPlayHost(url.host)
