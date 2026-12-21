@@ -567,6 +567,60 @@ describe("enrollment in the editor", () => {
     expect(one('[data-enter-event="cup"]')).toBeTruthy();
   });
 
+  // 裁決 D-20261221-01：發布區的報名列也一樣，「有連結的人」的卡確認後先改為僅自己再報名
+  describe("a card shared by link", () => {
+    let current: ReturnType<typeof policy>;
+    const cancelConfirm = () => press(one('[role="alertdialog"] [data-cancel]'));
+    const alert = () => one("[data-editor-events] [role=alert]")!.textContent;
+    beforeEach(() => {
+      current = policy({ access: "unlisted", effectiveAccess: "link" });
+      m.visibility.mockImplementation(async () => ({ workVisibility: current }));
+      m.change.mockImplementation(async (_i: string, _t: string, _p: string, cmd: { operationId: string }) => {
+        sent.push("POST visibility"); current = policy({ policyRevision: "after-switch" });
+        return { operation: { operationId: cmd.operationId, state: "complete" }, workVisibility: current };
+      });
+    });
+
+    it("can enter, is told what entering does, and the switch comes first", async () => {
+      await open();
+      expect(one('[data-enter-event="cup"]')!.getAttribute("aria-disabled")).toBe("false");
+      await press(one('[data-enter-event="cup"]'));
+      expect(confirmBox()!.textContent).toContain(T("events.enter.linkNote"));
+      expect(confirmBox()!.querySelector("[data-confirm]")!.textContent!.trim()).toBe(T("events.enter.switchConfirm"));
+      await confirm();
+      expect(writes()).toEqual(["POST visibility", PUT]);
+      expect(m.change.mock.calls[0]![3]).toMatchObject({ targetAccess: "private" });
+      expect(one("[data-editor-events]")!.textContent).toContain(T("events.editor.pre"));
+    });
+
+    it("backing out changes nothing", async () => {
+      await open(); await press(one('[data-enter-event="cup"]')); await cancelConfirm();
+      expect([m.change.mock.calls.length, writes()]).toEqual([0, []]);
+    });
+
+    it("a refused switch enters nothing", async () => {
+      m.change.mockRejectedValue(new VisibilityError(409, { error: "conflict" }));
+      await open(); await press(one('[data-enter-event="cup"]')); await confirm();
+      expect(writes()).toEqual([]);
+      expect(alert()).toContain(T("events.enter.switchFailed"));
+    });
+
+    it("a refused entry after the switch says the card is now only me", async () => {
+      refuse = [{ match: /^PUT/, with: error(409, "event_signup_closed") }];
+      await open(); await press(one('[data-enter-event="cup"]')); await confirm();
+      expect(writes()).toEqual(["POST visibility", PUT]);
+      expect(alert()).toContain(T("events.enter.switchedNotEntered", { reason: T("events.error.event_signup_closed") }));
+    });
+
+    it("a card that has been public still cannot enter", async () => {
+      current = policy({ access: "unlisted", everPublic: true });
+      await open();
+      expect(one('[data-enter-event="cup"]')!.getAttribute("aria-disabled")).toBe("true");
+      await press(one('[data-enter-event="cup"]'));
+      expect([one("[data-event-reason]")!.textContent, confirmBox(), writes()]).toEqual([T("events.enter.public"), null, []]);
+    });
+  });
+
   it("explains full events on hover and tap without attempting entry", async () => {
     entries.cup = [entry("other")];
     events.push(cup({ id: "later", phase: "upcoming" }));
