@@ -639,6 +639,27 @@ it('says why a release did not happen: someone else released it, or the card was
  expect(el.textContent).toContain(t('review.hold.alreadyReleased'));
 });
 
+it('a typed release reason goes to the hold it was opened for; the next press goes to the one now shown',async()=>{
+ const other=(at:number,reason:string)=>held({holder:'Mika',at,reason,byMe:false},true);
+ api.fetchReviewDetail.mockReset().mockResolvedValueOnce(other(5,'先討論')).mockResolvedValue(other(9,'又發現一處'));
+ api.unholdReview.mockReset().mockRejectedValue(new api.ApiError(409,'x','review_hold_changed'));
+ await remount();
+ const release=()=>el.querySelector('[data-unhold]') as HTMLButtonElement;
+ await vi.waitFor(()=>expect(release()).toBeTruthy());
+ release().click();
+ await vi.waitFor(()=>expect(el.querySelector('#hold-reason')).toBeTruthy());
+ const box=()=>el.querySelector('#hold-reason') as HTMLTextAreaElement;
+ box().value='對照過了';box().dispatchEvent(new Event('input'));
+ await vi.waitFor(()=>expect(release().disabled).toBe(false));
+ release().click();
+ await vi.waitFor(()=>expect(el.querySelector('[data-hold-notice]')?.textContent).toContain('又發現一處'));
+ expect(api.unholdReview).toHaveBeenLastCalledWith('s1','local-reviewer',5,'對照過了');
+ expect(box().value).toBe('對照過了');
+ await vi.waitFor(()=>expect(release().disabled).toBe(false));
+ release().click();
+ await vi.waitFor(()=>expect(api.unholdReview).toHaveBeenLastCalledWith('s1','local-reviewer',9,'對照過了'));
+});
+
 it('a hold placed just before approving explains itself where the decision is made',async()=>{
  api.fetchReviewDetail.mockReset().mockResolvedValueOnce(pendingDetail()).mockResolvedValue(held({holder:'Mika',at:5,reason:'',byMe:false},true));
  api.stampReview.mockRejectedValue(new api.ApiError(409,'x','review_held'));
