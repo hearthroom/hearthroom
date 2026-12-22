@@ -278,13 +278,15 @@ describe("D1 read optimization (Batch 2)", () => {
     await env.DB.prepare(`WITH RECURSIVE t(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM t WHERE i<3600)
       INSERT INTO cards(id,provider,source_role_id,zone,author_num_id,status,rating,tags,heat,talk_num,registered_at,last_synced_at)
       SELECT 100000+i,'arkolink','x'||i,CASE i%21 WHEN 0 THEN 'all' WHEN 1 THEN 'en' ELSE 'zh' END,
-        77,'approved',CASE WHEN i%7=0 THEN 'R' ELSE 'G' END,CASE WHEN i%5=0 THEN '["a","hide"]' ELSE '["a","b"]' END,
+        77,'approved',CASE WHEN i%7=0 THEN 'R' ELSE 'G' END,CASE WHEN i%5=0 THEN '["a","hide"]' WHEN i%11=0 THEN '["a","b","R18G"]' ELSE '["a","b"]' END,
         i/50,1,i/50,1 FROM t`).run();
     const { db, log } = instrumentReadsWrites(env.DB, true);
     const outage = RANK_OUTAGES[1];
     const filters: Omit<ListOptions, "limit" | "offset">[] = [
       { sort: "hot", tagGroups: [["a"], ["b","alias"]], excludeTags: ["hide"] },
       { sort: "new" },
+      { sort: "new", lockedTags: ["r18g"] },
+      { sort: "hot", lockedTags: ["r18g"], tagGroups: [["a"], ["b"]] },
       { sort: "hot", boardWindow: "month", since: 10, rankOutageExposure: [{ ...outage, startedAt: outage.end, maxAdjustment: 0 }] },
     ];
     for (const filter of filters) {
@@ -294,6 +296,11 @@ describe("D1 read optimization (Batch 2)", () => {
         const baseline = log.at(-1)!;
         expect(await listCardIds(db, { ...page, indexedCatalog: true })).toEqual(old);
         const scan = log.at(-1)!;
+        if (filter.lockedTags) {
+          expect(old.rows).toHaveLength(200);
+          // Every 11th card carries the locked tag unless it is one of the "hide" rows.
+          expect(old.rows.some(({ id }) => { const i = Number(id) - 100000; return i % 11 === 0 && i % 5 !== 0; })).toBe(false);
+        }
         if (!offset) {
           console.log("bounded zone reads", filter.sort, baseline.reads, scan.reads);
           expect(scan.reads).toBeLessThan(3000);
