@@ -34,6 +34,7 @@ import {
   isRetryableFailedJob,
   listImportJobs,
   mapImportErrorMessage,
+  messageProgress,
   MAX_IMPORT_BYTES,
   MAX_IMPORT_MB,
   modelDisplayName,
@@ -169,6 +170,22 @@ const commitPercent = computed(() => {
 });
 
 // The total is re-estimated on resume and as notes merge. Only completed steps are durable.
+const merging = computed(() => job.value?.status === "memory_running" && job.value.memoryStage === "merging");
+/** How full the bar is; undefined keeps it indeterminate (queued, nothing organised yet, or no counts). */
+const barRatio = computed(() => (job.value?.status === "memory_running" && messageProgress(job.value)?.ratio) || undefined);
+const progressText = computed(() => {
+  const progress = job.value && messageProgress(job.value);
+  // A resumed import keeps its count while it queues; a new one has nothing to report yet.
+  if (!progress || (job.value?.status === "memory_pending" && !progress.done)) return "";
+  return t("importChat.rebuild.progressChip", { done: fmtNum(progress.done), total: fmtNum(progress.total) }, progress.total);
+});
+const rebuildNote = computed(() => {
+  if (merging.value) return t("importChat.rebuild.mergingSub");
+  if (job.value?.status !== "memory_pending") return "";
+  const ahead = job.value.memoryQueueAhead;
+  if (ahead === 0) return t("importChat.rebuild.queueNext");
+  return typeof ahead === "number" ? t("importChat.rebuild.queueAhead", { n: fmtNum(ahead) }, ahead) : t("importChat.rebuild.pendingSub");
+});
 const rebuildTitle = computed(() =>
   job.value?.status === "memory_pending" ? t("importChat.rebuild.pendingTitle") : t("importChat.rebuild.runningTitle"),
 );
@@ -1098,13 +1115,14 @@ onBeforeUnmount(() => {
       <section v-else-if="job.status === 'memory_pending' || job.status === 'memory_running'" class="panel ci__panel">
         <div class="ci__row-head">
           <h2 class="ci__section-title">{{ rebuildTitle }}</h2>
-          <span v-if="job.memoryCompletedSegments > 0" class="chip ci__chip--accent" role="status">
-            {{ t("importChat.rebuild.progressChip", { done: fmtNum(job.memoryCompletedSegments) }) }}
-          </span>
+          <span v-if="progressText" class="chip ci__chip--accent" role="status">{{ progressText }}</span>
         </div>
 
-        <div class="meter meter--indet" role="progressbar" :aria-label="rebuildTitle"><i /></div>
-        <p v-if="job.status === 'memory_pending'" class="muted">{{ t("importChat.rebuild.pendingSub") }}</p>
+        <div class="meter" :class="{ 'meter--indet': !barRatio, 'meter--busy': barRatio && merging }" role="progressbar" :aria-label="rebuildTitle"
+          :aria-valuemin="barRatio && 0" :aria-valuemax="barRatio && 100" :aria-valuenow="barRatio && Math.floor(barRatio * 100)">
+          <i :style="barRatio ? { '--v': barRatio } : undefined" />
+        </div>
+        <p v-if="rebuildNote" class="muted ci__note">{{ rebuildNote }}</p>
 
         <dl class="ci__kv ci__kv--box" :data-hold="holdView.kind">
           <template v-if="holdView.kind === 'pending'">
@@ -1358,6 +1376,9 @@ dt.ci__kv-sep { margin-right: calc(-1 * var(--s-3)); padding-right: var(--s-3); 
 .ci__shortfall { display: grid; gap: var(--s-2); }
 .ci__shortfall p { margin: 0; }
 .ci__inline-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-1); }
+
+.ci__note:lang(ko) { word-break: keep-all; }
+.ci__note:lang(ja) { word-break: auto-phrase; }
 
 .ci__radios { border: 0; padding: var(--s-2) 0 0; margin: 0; display: grid; gap: var(--s-2); }
 .ci__radio { display: flex; align-items: center; gap: var(--s-2); font-size: 14px; cursor: pointer; }

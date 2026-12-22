@@ -5,7 +5,7 @@ import {useLocalePath} from '@/lib/use-locale';
 import {displayName} from '@/lib/display-name';
 import {platformPath} from '@/lib/connection-ui';
 import {hueFrom,relativeTime} from '@/lib/format';
-import {conversationHeldCredits} from '@/lib/conv-import';
+import {conversationHeldCredits,messageProgress} from '@/lib/conv-import';
 import {wrapTab} from '@/lib/focus-trap';
 import type {ConversationSummary} from '@/lib/library';
 import AccountIcon from './AccountIcon.vue';
@@ -19,15 +19,24 @@ let trigger:HTMLElement|undefined;
 const title=(c:ConversationSummary)=>c.conversationTitle||displayName(c.roleName,locale.value)||t('library.untitled');
 const time=(c:ConversationSummary)=>{const n=Date.parse(c.lastChatTime||c.createTime||'');return Number.isFinite(n)?relativeTime(n):'';};
 const isRebuilding=(c:ConversationSummary)=>c.memoryRebuildStatus==='pending'||c.memoryRebuildStatus==='running';
+const isMerging=(c:ConversationSummary)=>c.memoryRebuildStatus==='running'&&c.memoryStage==='merging';
+/** How full the bar is; undefined keeps it indeterminate (queued, nothing organised yet, or no counts). */
+const barRatio=(c:ConversationSummary)=>c.memoryRebuildStatus==='running'&&messageProgress(c)?.ratio||undefined;
 const isRebuildFailed=(c:ConversationSummary)=>c.memoryRebuildStatus==='failed';
 const isClosed=(c:ConversationSummary)=>!c.memoryRebuildStatus&&c.canGenerate===false;
 const held=(c:ConversationSummary)=>conversationHeldCredits(c);
 const fmtNum=(n:number)=>new Intl.NumberFormat(locale.value).format(n);
 const rebuildSub=(c:ConversationSummary)=>{
  const done=c.memoryCompletedSegments??0;
- if(isRebuilding(c)){
-  if(done>0)return t('importChat.rebuild.progressChip',{done});
-  return t(c.memoryRebuildStatus==='pending'?'library.rebuild.pendingSub':'library.rebuild.runningSub');
+ if(c.memoryRebuildStatus==='pending'){
+  const ahead=c.memoryQueueAhead;
+  if(ahead===0)return t('library.rebuild.queueNext');
+  return typeof ahead==='number'?t('library.rebuild.queueAhead',{n:fmtNum(ahead)},ahead):t('library.rebuild.pendingSub');
+ }
+ if(c.memoryRebuildStatus==='running'){
+  if(isMerging(c))return t('library.rebuild.mergingSub');
+  const progress=messageProgress(c);
+  return progress?t('importChat.rebuild.progressChip',{done:fmtNum(progress.done),total:fmtNum(progress.total)},progress.total):t('library.rebuild.runningSub');
  }
  if(c.memoryRebuildStatus==='failed'){
   const key=c.memoryErrorCode==='insufficient_balance'
@@ -90,7 +99,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',key);window.removeEv
        </span>
       </div>
       <p v-if="chat.conversationTitle" class="conversation__role muted">{{displayName(chat.roleName,locale)}}</p>
-      <div v-if="isRebuilding(chat)" class="meter conversation__meter conversation__meter--indet" role="progressbar" :aria-label="rebuildSub(chat)"><i /></div>
+      <div v-if="isRebuilding(chat)" class="meter conversation__meter" :class="{'conversation__meter--indet':!barRatio(chat),'meter--busy':isMerging(chat)&&barRatio(chat)}" role="progressbar" :aria-label="rebuildSub(chat)" :aria-valuemin="barRatio(chat)&&0" :aria-valuemax="barRatio(chat)&&100" :aria-valuenow="barRatio(chat)&&Math.floor(barRatio(chat)!*100)"><i :style="barRatio(chat)?{'--v':barRatio(chat)}:undefined" /></div>
       <p class="conversation__preview muted">{{rebuildSub(chat)}}</p>
       <p v-if="held(chat)>0" class="conversation__hold subtle">{{t('library.rebuild.heldNote',{held:fmtNum(held(chat))},held(chat))}}</p>
      </div>
@@ -127,8 +136,8 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',key);window.removeEv
 .conversation__menu{width:44px;min-height:44px;flex:none}
 .conversation__meter{margin-top:var(--s-2)}
 .conversation__hold{margin-top:var(--s-1);font-size:12.5px;color:var(--text-3);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.conversation__hold:lang(ko){word-break:keep-all}
-.conversation__hold:lang(ja){word-break:auto-phrase}
+.conversation__preview:lang(ko),.conversation__hold:lang(ko){word-break:keep-all}
+.conversation__preview:lang(ja),.conversation__hold:lang(ja){word-break:auto-phrase}
 .conversation__meter--indet>i{width:40%;transform:translateX(-100%);animation:conv-indet 1.4s var(--ease) infinite}
 @keyframes conv-indet{0%{transform:translateX(-100%)}100%{transform:translateX(350%)}}
 .chip--accent{background:var(--accent-tint);color:var(--accent-text)}

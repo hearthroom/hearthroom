@@ -89,6 +89,13 @@ export interface ImportJob {
   memoryTotalSegments: number;
   memoryCompletedSegments: number;
   memoryFailedSegments: number;
+  /** Messages already organised out of a fixed total. Absent from servers that only count sections. */
+  memoryCompletedMessages?: number;
+  memoryTotalMessages?: number;
+  /** Only while running: `reading` or `merging`. Unknown values get the ordinary rebuilding copy. */
+  memoryStage?: string;
+  /** Only while queued: imports ahead of this one; 0 means it is next. */
+  memoryQueueAhead?: number;
   preview?: ImportPreview;
   errorCode?: string;
   errorLine?: number;
@@ -97,6 +104,19 @@ export interface ImportJob {
   expiresAt: string;
   createdAt: string;
   updatedAt: string;
+}
+
+type MessageProgressSource = Pick<ImportJob, "memoryCompletedMessages" | "memoryTotalMessages">;
+
+/**
+ * Organised messages of an unfinished rebuild, or undefined when the server sent no usable counts.
+ * Sections are never a substitute: their total is an estimate that grows during the rebuild.
+ * The bar stops at 99% because only the finished status may look finished.
+ */
+export function messageProgress(source: MessageProgressSource): { done: number; total: number; ratio: number } | undefined {
+  const { memoryCompletedMessages: done, memoryTotalMessages: total } = source;
+  if (typeof done !== "number" || typeof total !== "number" || !(done >= 0) || !(total > 0)) return undefined;
+  return { done, total, ratio: Math.min(0.99, done / total) };
 }
 
 export interface CommitImportOptions {

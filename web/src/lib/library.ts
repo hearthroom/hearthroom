@@ -63,6 +63,13 @@ export interface ConversationSummary {
   /** Part of the cap still held by a running rebuild. */
   memoryHeldCredits?: number;
   memoryErrorCode?: string;
+  /** Messages already organised out of a fixed total. Absent from servers that only count sections. */
+  memoryCompletedMessages?: number;
+  memoryTotalMessages?: number;
+  /** Only while running: `reading` or `merging`. Unknown values get the ordinary rebuilding copy. */
+  memoryStage?: string;
+  /** Only while queued: imports ahead of this one; 0 means it is next. */
+  memoryQueueAhead?: number;
 }
 export async function fetchConversations(token: string, language: string, page = 1) {
   return libraryRequest<{ conversations: ConversationSummary[]; hasNextPage: boolean }>(

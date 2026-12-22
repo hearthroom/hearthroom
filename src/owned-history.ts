@@ -13,6 +13,11 @@ export interface OwnedHistoryCapability {
  memoryEstimatedCredits?:number;
  memoryHeldCredits?:number;
  memoryErrorCode?:string;
+ /** Messages already organised; fixed total. Absent from servers that only count sections. */
+ memoryCompletedMessages?:number;
+ memoryTotalMessages?:number;
+ memoryStage?:string;
+ memoryQueueAhead?:number;
 }
 /** Authenticated policy reads are neither shared nor cached with hostedTitle. */
 async function read(env:Env, token:string, conversationId:string):Promise<OwnedHistoryCapability|null>{

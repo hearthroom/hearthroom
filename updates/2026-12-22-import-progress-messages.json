@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "匯入對話重建記憶時，進度改顯示已整理幾則，排隊時會寫出前面還有幾筆。",
+    "zh-Hans": "导入对话重建记忆时，进度改为显示已整理多少条，排队时会写出前面还有几个。",
+    "en": "Imported chats now show how many messages have been processed, and how many imports are ahead while queued.",
+    "ja": "会話のインポート時の進捗を整理済みの件数で表示し、待機中は前に何件あるかも分かります。",
+    "ko": "가져온 대화의 기억을 재구성할 때 정리된 메시지 수와 대기 순서를 보여 줘요."
+  }
+}
