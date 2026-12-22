@@ -16,7 +16,7 @@ it('passes held credits and message progress of a rebuild through to the recent-
     conversationId: 'hold-conversation', roleId: 'hold-role', canGenerate: false,
     memoryRebuildStatus: 'running', memoryCompletedSegments: 3, memoryTotalSegments: 10,
     memoryActualCredits: 300, memoryEstimatedCredits: 580, memoryHeldCredits: 860,
-    memoryCompletedMessages: 0, memoryTotalMessages: 1200, memoryStage: 'reading', memoryQueueAhead: 0,
+    memoryCompletedMessages: 0, memoryTotalMessages: 1200, memoryStage: 'reading', memoryWaitReason: 'capacity', memoryQueueAhead: 0,
   });
   const context = createExecutionContext();
   const response = await worker.fetch(new Request('https://c.test/v1/me/conversations?pageNum=1', { headers: bearer() }), env, context);
@@ -24,5 +24,5 @@ it('passes held credits and message progress of a rebuild through to the recent-
   expect(response.status).toBe(200);
   const body = await response.json() as { conversations: Record<string, unknown>[] };
   expect(body.conversations).toMatchObject([{ conversationId: 'hold-conversation', memoryRebuildStatus: 'running', memoryHeldCredits: 860,
-    memoryCompletedMessages: 0, memoryTotalMessages: 1200, memoryStage: 'reading', memoryQueueAhead: 0 }]);
+    memoryCompletedMessages: 0, memoryTotalMessages: 1200, memoryStage: 'reading', memoryWaitReason: 'capacity', memoryQueueAhead: 0 }]);
 });

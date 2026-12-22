@@ -69,6 +69,7 @@ export interface ConversationSummary {
   /** Only while running: `reading` or `merging`. Unknown values get the ordinary rebuilding copy. */
   memoryStage?: string;
   /** Only while queued: imports ahead of this one; 0 means it is next. */
+  memoryWaitReason?: string;
   memoryQueueAhead?: number;
 }
 export async function fetchConversations(token: string, language: string, page = 1) {

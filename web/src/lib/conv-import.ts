@@ -95,6 +95,7 @@ export interface ImportJob {
   /** Only while running: `reading` or `merging`. Unknown values get the ordinary rebuilding copy. */
   memoryStage?: string;
   /** Only while queued: imports ahead of this one; 0 means it is next. */
+  memoryWaitReason?: string;
   memoryQueueAhead?: number;
   preview?: ImportPreview;
   errorCode?: string;
@@ -123,6 +124,19 @@ export function messageProgress(source: MessageProgressSource): { done: number; 
   const { memoryCompletedMessages: done, memoryTotalMessages: total } = source;
   if (typeof done !== "number" || typeof total !== "number" || !(done >= 0) || !(total > 0)) return undefined;
   return { done, total, ratio: Math.min(0.99, done / total) };
+}
+
+export type RebuildWait = { kind: "starting" } | { kind: "own" } | { kind: "queue"; ahead: number } | { kind: "waiting" };
+
+/**
+ * Why a queued rebuild has not started. No reason means it starts right away, but only from a
+ * server that reports message counts: older ones, and imports whose size is unknown, send neither.
+ * A reason this build does not know says only that it waits.
+ */
+export function rebuildWait(source: MessageProgressSource & { memoryWaitReason?: string; memoryQueueAhead?: number }): RebuildWait {
+  if (source.memoryWaitReason === "own_import") return { kind: "own" };
+  if (source.memoryWaitReason === "capacity" && typeof source.memoryQueueAhead === "number") return { kind: "queue", ahead: source.memoryQueueAhead };
+  return { kind: !source.memoryWaitReason && messageProgress(source) ? "starting" : "waiting" };
 }
 
 export interface CommitImportOptions {

@@ -5,7 +5,7 @@ import {useLocalePath} from '@/lib/use-locale';
 import {displayName} from '@/lib/display-name';
 import {platformPath} from '@/lib/connection-ui';
 import {hueFrom,relativeTime} from '@/lib/format';
-import {conversationHeldCredits,messageProgress} from '@/lib/conv-import';
+import {conversationHeldCredits,messageProgress, rebuildWait} from '@/lib/conv-import';
 import {wrapTab} from '@/lib/focus-trap';
 import type {ConversationSummary} from '@/lib/library';
 import AccountIcon from './AccountIcon.vue';
@@ -29,9 +29,9 @@ const fmtNum=(n:number)=>new Intl.NumberFormat(locale.value).format(n);
 const rebuildSub=(c:ConversationSummary)=>{
  const done=c.memoryCompletedSegments??0;
  if(c.memoryRebuildStatus==='pending'){
-  const ahead=c.memoryQueueAhead;
-  if(ahead===0)return t('library.rebuild.queueNext');
-  return typeof ahead==='number'?t('library.rebuild.queueAhead',{n:fmtNum(ahead)},ahead):t('library.rebuild.pendingSub');
+  const wait=rebuildWait(c);
+  if(wait.kind==='queue')return wait.ahead?t('library.rebuild.queueAhead',{n:fmtNum(wait.ahead)},wait.ahead):t('library.rebuild.queueNext');
+  return t(wait.kind==='starting'?'library.rebuild.starting':wait.kind==='own'?'library.rebuild.waitOwn':'library.rebuild.pendingSub');
  }
  if(c.memoryRebuildStatus==='running'){
   if(isMerging(c))return t('library.rebuild.mergingSub');

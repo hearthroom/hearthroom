@@ -17,6 +17,7 @@ export interface OwnedHistoryCapability {
  memoryCompletedMessages?:number;
  memoryTotalMessages?:number;
  memoryStage?:string;
+ memoryWaitReason?:string;
  memoryQueueAhead?:number;
 }
 /** Authenticated policy reads are neither shared nor cached with hostedTitle. */

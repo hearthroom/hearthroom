@@ -146,15 +146,23 @@ it("shows organised messages as the only progress and never reaches 100% before 
   expect(bar().classList).toContain("meter--indet");
 });
 
-it.each([[3, "前面還有 3 筆"], [0, "下一筆就是這段對話"], [undefined, "正在排隊等待記憶重建"]])("tells a queued import where it stands: %s", async (ahead, copy) => {
-  await mountPage({ ...job("memory_pending", 0, 25), ...messages(0), memoryQueueAhead: ahead });
-  expect(root.querySelector(".ci__section-title")?.textContent).toBe("記憶重建排隊中");
+const QUEUED = "記憶重建排隊中", STARTING = "準備開始記憶重建";
+it.each([
+  ["full site", { ...messages(0), memoryWaitReason: "capacity", memoryQueueAhead: 3 }, QUEUED, "前面還有 3 筆"],
+  ["full site, next in line", { ...messages(0), memoryWaitReason: "capacity", memoryQueueAhead: 0 }, QUEUED, "下一筆就是這段對話"],
+  ["own other import", { ...messages(0), memoryWaitReason: "own_import" }, QUEUED, "另一筆匯入完成後就會開始"],
+  ["starts right away", messages(0), STARTING, "通常幾秒內就會開始"],
+  ["a reason added later", { ...messages(0), memoryWaitReason: "later" }, QUEUED, "正在排隊等待記憶重建"],
+  ["a server without message counts", {}, QUEUED, "正在排隊等待記憶重建"],
+])("tells a queued import why it waits: %s", async (_, state, title, copy) => {
+  await mountPage({ ...job("memory_pending", 0, 25), ...state });
+  expect(root.querySelector(".ci__section-title")?.textContent).toBe(title);
   expect(root.textContent).toContain(copy);
   expect(root.textContent).not.toMatch(/即將開始|還有 0 筆|已整理/);
 });
 
 it("keeps the organised count while a resumed import waits in the queue", async () => {
-  await mountPage({ ...job("memory_pending", 16, 25), ...messages(480), memoryQueueAhead: 2 });
+  await mountPage({ ...job("memory_pending", 16, 25), ...messages(480), memoryWaitReason: "capacity", memoryQueueAhead: 2 });
   expect(root.textContent).toContain("前面還有 2 筆");
   expect(root.querySelector(".ci__chip--accent")?.textContent?.trim()).toBe("已整理 480／共 1,200 則");
 });
@@ -165,18 +173,21 @@ it("gives each recent chat one line: queue place, organised messages, or merging
     roleName: "Card", roleAvatar: "", provider: "arkolink", memoryRebuildStatus: "pending", ...messages(480),
   };
   app = createApp(ConversationRows, { chats: [
-    { ...chat, conversationId: "1", memoryQueueAhead: 3 },
-    { ...chat, conversationId: "2", memoryQueueAhead: 0 },
+    { ...chat, conversationId: "1", memoryWaitReason: "capacity", memoryQueueAhead: 3 },
+    { ...chat, conversationId: "2", memoryWaitReason: "capacity", memoryQueueAhead: 0 },
     { ...chat, conversationId: "3", memoryRebuildStatus: "running", memoryStage: "reading" },
     { ...chat, conversationId: "4", memoryRebuildStatus: "running", memoryStage: "merging" },
     { ...chat, conversationId: "5", memoryRebuildStatus: "running", memoryCompletedMessages: undefined, memoryCompletedSegments: 36, memoryTotalSegments: 36 },
+    { ...chat, conversationId: "6", memoryWaitReason: "own_import" },
+    { ...chat, conversationId: "7" },
   ] }).use(i18n);
   app.mount(root);
   expect([...root.querySelectorAll(".conversation__preview")].map(p => p.textContent)).toEqual([
     "排隊中，前面還有 3 筆", "排隊中，下一筆就是這段對話", "已整理 480／共 1,200 則", "正在整合前面的記憶", "正在整理對話記憶",
+    "等待中，另一筆匯入完成後開始", "準備開始記憶重建",
   ]);
   const bars = [...root.querySelectorAll("[role=progressbar]")];
-  expect(bars.map(b => b.getAttribute("aria-valuenow"))).toEqual([null, null, "40", "40", null]);
+  expect(bars.map(b => b.getAttribute("aria-valuenow"))).toEqual([null, null, "40", "40", null, null, null]);
   expect(bars[3].classList).toContain("meter--busy");
 });
 

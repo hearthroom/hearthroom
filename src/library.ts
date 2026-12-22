@@ -299,6 +299,7 @@ libraryRoutes.get('/v1/me/conversations', async c => {
       ...(typeof capability.memoryCompletedMessages === 'number' ? { memoryCompletedMessages: capability.memoryCompletedMessages } : {}),
       ...(typeof capability.memoryTotalMessages === 'number' ? { memoryTotalMessages: capability.memoryTotalMessages } : {}),
       ...(capability.memoryStage ? { memoryStage: capability.memoryStage } : {}),
+      ...(capability.memoryWaitReason ? { memoryWaitReason: capability.memoryWaitReason } : {}),
       ...(typeof capability.memoryQueueAhead === 'number' ? { memoryQueueAhead: capability.memoryQueueAhead } : {}),
     } : {};
     return { provider: row.conversationProvider, cardNumber: row.cardNumber, conversationRoleId: capability?.roleId??row.conversationRoleId, conversationId: row.conversationId, adult: row.rating === 'R',

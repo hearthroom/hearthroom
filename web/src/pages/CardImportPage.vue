@@ -41,6 +41,7 @@ import {
   PRE_CONVERSATION_ACTIVE_STATUSES,
   PROGRESS_POLL_DEADLINE_MS,
   rebuildHoldView,
+  rebuildWait,
   commitConfirmKeys,
   memoryFullKeys,
   retryImportJob,
@@ -184,13 +185,14 @@ const progressText = computed(() => {
 const rebuildNote = computed(() => {
   if (merging.value) return t("importChat.rebuild.mergingSub");
   if (job.value?.status !== "memory_pending") return "";
-  const ahead = job.value.memoryQueueAhead;
-  if (ahead === 0) return t("importChat.rebuild.queueNext");
-  return typeof ahead === "number" ? t("importChat.rebuild.queueAhead", { n: fmtNum(ahead) }, ahead) : t("importChat.rebuild.pendingSub");
+  const wait = rebuildWait(job.value);
+  if (wait.kind === "queue") return wait.ahead ? t("importChat.rebuild.queueAhead", { n: fmtNum(wait.ahead) }, wait.ahead) : t("importChat.rebuild.queueNext");
+  return t(wait.kind === "starting" ? "importChat.rebuild.startingSub" : wait.kind === "own" ? "importChat.rebuild.waitOwn" : "importChat.rebuild.pendingSub");
 });
-const rebuildTitle = computed(() =>
-  job.value?.status === "memory_pending" ? t("importChat.rebuild.pendingTitle") : t("importChat.rebuild.runningTitle"),
-);
+const rebuildTitle = computed(() => {
+  if (job.value?.status !== "memory_pending") return t("importChat.rebuild.runningTitle");
+  return t(rebuildWait(job.value).kind === "starting" ? "importChat.rebuild.startingTitle" : "importChat.rebuild.pendingTitle");
+});
 
 const previewExpiresText = computed(() => {
   if (!job.value?.expiresAt) return "";
@@ -1339,7 +1341,7 @@ onBeforeUnmount(() => {
 .ci__num--danger { color: var(--danger); font-weight: 600; }
 .ci__num--success { color: var(--success); font-weight: 600; }
 .ci__num--bold { font-weight: 700; }
-.ci__num--wrap { white-space: normal; overflow-wrap: anywhere; }
+.ci__num--wrap { white-space: normal; overflow-wrap: anywhere; text-wrap: balance; }
 
 .ci__job-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
 .ci__job-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: var(--s-3); border-radius: var(--r-sm); background: var(--surface-2); min-width: 0; }
