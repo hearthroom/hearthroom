@@ -72,9 +72,14 @@ export function gaCampaign(href: string): Params {
   return {};
 }
 
+/** Chrome reports the app that opened a TWA as an origin, normally with a trailing slash. */
+export function fromAndroidApp(referrer: string | undefined): boolean {
+  return /^android-app:\/\/club\.hearthroom\.app\/?$/.test(referrer ?? "");
+}
+
 export function appShell(input: { userAgent?: string; referrer?: string; twa?: boolean; standalone?: boolean }): string {
   if (/ HearthroomApp\//.test(input.userAgent ?? "")) return "webview";
-  if (input.twa || input.referrer === "android-app://club.hearthroom.app") return "twa";
+  if (input.twa || fromAndroidApp(input.referrer)) return "twa";
   return input.standalone ? "pwa" : "web";
 }
 

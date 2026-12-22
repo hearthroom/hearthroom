@@ -1,4 +1,4 @@
-import { appShell, gaCampaign, gaEvent, gaPage } from "./ga4-payload";
+import { appShell, fromAndroidApp, gaCampaign, gaEvent, gaPage } from "./ga4-payload";
 import { analyticsIdentity, validClientId, type AnalyticsIdentity } from "../../../shared/ga4";
 import { SITE_HOSTS } from "../../../shared/site-hosts";
 import { captureGa4Source, ga4SignupVia } from "./ga4-attribution";
@@ -56,7 +56,7 @@ export function createGa4() {
   };
   function detectShell() {
     try {
-      const twa = document.referrer === "android-app://club.hearthroom.app" || sessionStorage.getItem("hearthroom.ga4.twa") === "1";
+      const twa = fromAndroidApp(document.referrer) || sessionStorage.getItem("hearthroom.ga4.twa") === "1";
       if (twa) sessionStorage.setItem("hearthroom.ga4.twa", "1");
       shell = appShell({ twa, userAgent: navigator.userAgent, standalone: window.matchMedia?.("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone });
     } catch { shell = appShell({ userAgent: navigator.userAgent, referrer: document.referrer }); }

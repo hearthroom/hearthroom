@@ -79,6 +79,8 @@ describe("GA4 outbound privacy boundary", () => {
   it("distinguishes the four supported app shells", () => {
     expect(appShell({ userAgent: "Android HearthroomApp/1.0" })).toBe("webview");
     expect(appShell({ referrer: "android-app://club.hearthroom.app" })).toBe("twa");
+    expect(appShell({ referrer: "android-app://club.hearthroom.app/", standalone: true })).toBe("twa");
+    expect(appShell({ referrer: "android-app://club.hearthroom.app.other/", standalone: true })).toBe("pwa");
     expect(appShell({ twa: true })).toBe("twa");
     expect(appShell({ standalone: true })).toBe("pwa");
     expect(appShell({})).toBe("web");
