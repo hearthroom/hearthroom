@@ -47,12 +47,12 @@ workSubmissionRoutes.get('/v1/me/cards/:id/publication/operations/:operationId',
  }
  let state:'pending'|'conflict'='pending';
  if(version.visibility_consent){
-  const consent=JSON.parse(version.visibility_consent) as {providerEpoch:number;providerRevision:string};
+  const consent=JSON.parse(version.visibility_consent) as {providerEpoch:number;providerRevision?:string};
   if(consent.providerEpoch===0){
    const bind=await workPolicyGateway.operation(c.env,DEFAULT_PROVIDER,source,version.work_id,await policyOperationId('submission-enroll:'+version.version_id));
    if(bind){if(bind.state!=='complete'||current.workId!==version.work_id||current.epoch!==bind.epoch)state='conflict';}
    else if(current.managed||current.epoch!==0||current.policyRevision!==consent.providerRevision)state='conflict';
-  }else if(!current.managed||current.workId!==version.work_id||current.epoch!==consent.providerEpoch||current.policyRevision!==consent.providerRevision)state='conflict';
+  }else if(!current.managed||current.workId!==version.work_id||current.epoch!==consent.providerEpoch||(consent.providerRevision&&current.policyRevision!==consent.providerRevision))state='conflict';
  }
  await bumpOp(c.env.DB,'publication_recovery','read',state);
  return c.json({operation:{operationId,state}});

@@ -16,8 +16,8 @@ import { ratingName } from "@/lib/rating";
 import { useI18n } from "vue-i18n";
 import { isDeclineReason, reasonSummary } from "@/lib/review-reasons";
 
-/** eager：首屏那幾張，封面不等捲到才載（最大內容繪製就是它們） */
-const props = defineProps<{ card: MyCard & {sourceAvailable?:boolean}; busy: boolean; eager?: boolean; visibilityEnabled?:boolean }>();
+/** eager：首屏那幾張，封面不等捲到才載（最大內容繪製就是它們）。held：參賽卡已通過、等著公開時的文案鍵 */
+const props = defineProps<{ card: MyCard & {sourceAvailable?:boolean}; busy: boolean; eager?: boolean; visibilityEnabled?:boolean; held?: string }>();
 const emit = defineEmits<{ toggle: [] }>();
 
 const { lp } = useLocalePath();
@@ -25,6 +25,11 @@ const { t, locale } = useI18n();
 const source=computed(()=>props.card.sourceProvider??props.card.provider??currentProvider());
 const sourceId=computed(()=>props.card.sourceRoleId??props.card.roleId);
 const detailHref=computed(()=>lp(`/cards/${props.card.num ?? props.card.detailId ?? props.card.workId ?? sourceId.value}`));
+/** 審核單在公開前仍是待審（改判的卡仍是未通過），參賽卡已經通過時不能照單子說；停權、狀態不明這些照樣優先 */
+const heldKey = computed(() => {
+  const v = props.card.workVisibility;
+  return v && v.syncState === "complete" && v.restriction === "none" && ["pending", "rejected"].includes(v.review) ? props.held ?? "" : "";
+});
 const baseDetails = computed(() => props.card.workVisibility ? (
  props.card.workVisibility.syncState==='unavailable'||!!props.card.reReview||props.card.workVisibility.restriction!=='none'||props.card.workVisibility.review==='rejected'||props.card.workVisibility.review==='revoked'||props.card.workVisibility.update!=='none'||(props.card.workVisibility.access==='public'&&props.card.workVisibility.draftChanged)
 ) : (
@@ -41,7 +46,7 @@ const baseDetails = computed(() => props.card.workVisibility ? (
  */
 const rejectReasons = computed(() => {
   const v = props.card.workVisibility;
-  if (!v) return "";
+  if (!v || heldKey.value) return "";
   const key = visibilityStateKey(v);
   return key === "visibility.state.rejected" || key === "visibility.state.updateRejected"
     ? reasonSummary(t, v.reviewReasons ?? [], /^(en|ko)/.test(String(locale.value)) ? ", " : "、") : "";
@@ -49,6 +54,7 @@ const rejectReasons = computed(() => {
 const visibilityNote = computed(() => {
   const v = props.card.workVisibility;
   if (!v) return "";
+  if (heldKey.value) return t(heldKey.value);
   const reasons = rejectReasons.value;
   if (reasons) return t(v.update === "rejected" ? "reviewV2.author.mineLineUpdate" : "reviewV2.author.mineLine", { reasons });
   return t(visibilityStateKey(v), { note: v.reviewNote ?? "", reason: v.restrictionNote ?? "" });
@@ -66,7 +72,7 @@ const fixHref = computed(() => {
 const WAIT_DAYS = 7;
 const longWait = computed(() => {
   const v = props.card.workVisibility;
-  return !!v && (v.review === "pending" || v.update === "pending") && typeof v.reviewSince === "number"
+  return !!v && !heldKey.value && (v.review === "pending" || v.update === "pending") && typeof v.reviewSince === "number"
     && Date.now() - v.reviewSince > WAIT_DAYS * 86_400_000;
 });
 const canCancel = computed(() => !!props.visibilityEnabled && !!props.card.workVisibility?.actions?.includes("cancel_review"));
@@ -152,7 +158,7 @@ onBeforeUnmount(() => listen(false));
       <!-- 已發布但改過沒送審：狀態標下面再一個琥珀燈（owner 2026-10-05：改了忘記提交，自己都不知道） -->
       <span class="card__badges">
         <span class="card__status" :class="[`card__status--${status.tone}`,{'card__status--access':!!card.workVisibility&&card.workVisibility.restriction==='none'}]"><svg v-if="card.workVisibility?.syncState==='complete'&&card.workVisibility.restriction==='none'" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75"><template v-if="card.workVisibility.access==='private'"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></template><template v-else-if="card.workVisibility.access==='unlisted'"><path d="m10 13 4-4m-6 6-1 1a4 4 0 0 1-6-6l4-4a4 4 0 0 1 6 0m2 2 1-1a4 4 0 0 1 6 6l-4 4a4 4 0 0 1-6 0"/></template><template v-else><circle cx="12" cy="12" r="9"/><ellipse cx="12" cy="12" rx="4" ry="9"/><path d="M3 12h18"/></template></svg>{{ $t(status.key) }}</span>
-        <span v-if="card.workVisibility?.review==='pending'" class="card__status card__status--wait">{{ $t('mine.badge.pending') }}</span>
+        <span v-if="heldKey||card.workVisibility?.review==='pending'" class="card__status card__status--wait" :class="{ 'card__status--wrap': heldKey }">{{ $t(heldKey||'mine.badge.pending') }}</span>
         <span v-if="card.workVisibility?.update==='pending'" class="card__status card__status--wait">{{ $t('visibility.badge.updatePending') }}</span>
         <!-- 重新審核：作品分享開著時，主標仍是公開範圍，重審跟「更新審核中」一樣另掛一個琥珀標 -->
         <span v-if="card.workVisibility && card.reReview" class="card__status card__status--wait" data-re-review-badge>{{ $t('mine.badge.reReview') }}</span>
@@ -167,7 +173,7 @@ onBeforeUnmount(() => listen(false));
       <div class="card__title">
         <h3 class="card__name"><RouterLink :to="detailHref" class="card__link">{{ card.name }}</RouterLink></h3>
         <!-- 封面那層對讀屏隱藏（跟名字是同一個連結），狀態標在這裡再念一次 -->
-        <span class="sr-only">{{ $t(status.descriptionKey ?? status.key) }}<template v-if="card.workVisibility ? card.workVisibility.access==='public'&&card.workVisibility.draftChanged&&card.workVisibility.update==='none' : card.draftChanged"> · {{ $t("mine.badge.draftChanged") }}</template><template v-if="card.registered && card.rating === 'R'"> · {{ ratingName("R", String($i18n.locale)) }}</template></span>
+        <span class="sr-only">{{ $t(status.descriptionKey ?? status.key) }}<template v-if="heldKey"> · {{ $t(heldKey) }}</template><template v-if="card.workVisibility ? card.workVisibility.access==='public'&&card.workVisibility.draftChanged&&card.workVisibility.update==='none' : card.draftChanged"> · {{ $t("mine.badge.draftChanged") }}</template><template v-if="card.registered && card.rating === 'R'"> · {{ ratingName("R", String($i18n.locale)) }}</template></span>
         <!-- 送審、重新送審都在編輯頁；這裡只留已登記卡的「撤回」（別處沒有這個入口）。
              放在名字旁邊而不是操作列：每張卡的操作列都是同樣兩顆鍵，排起來才整齊 -->
         <div v-if="visibilityEnabled" ref="more" class="card__more">
@@ -257,6 +263,8 @@ onBeforeUnmount(() => listen(false));
   border-radius: 4px; font-size: 11px; font-weight: 700; letter-spacing: 0.02em; line-height: 1;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+/* 「已通過，等待公開」在英文手機版比封面寬：換行，不能切掉後半句 */
+.card__status--wrap { height: auto; min-height: 20px; padding-block: 4px; line-height: 1.25; white-space: normal; }
 .card__status { gap: 5px; background: rgba(16, 16, 24, 0.74); color: #fff; }
 .card__status::before { content: ""; flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--dot, transparent); box-shadow: var(--dot-ring, none); }
 /* 標的底永遠是深色，燈號用深色主題那組成功／警示色（tokens.css 的 dark 值），淺色主題下也看得清 */

@@ -1,6 +1,7 @@
+import { cardAssetHeaders } from "./card-asset-credential";
 import { projectGameRole, type GameRoleProjection } from "./game-contract";
 import { testAccountsEnabled } from './transport-settings';
-import { openApiBaseOf, DEFAULT_PROVIDER, type ProviderId } from "./providers";
+import { ARKOLINK_OPEN_API, edgeSecretOf, openApiBaseOf, DEFAULT_PROVIDER, type ProviderId } from "./providers";
 import { readForReview, readSealedForReview } from "./review-snapshot";
 import { searchForm } from "./search-text";
 import { type Env, HttpError, type Localized } from "./types";
@@ -12,7 +13,7 @@ import { type Env, HttpError, type Localized } from "./types";
  *   1. 轉發作者自己的 token：問「你是誰」、送審時讀一次他自己的整份設定——用完即棄，不落庫
  *   2. 同步時以匿名身分讀卡片的公開資訊——不需要任何憑證
  *
- * 沒有私有介面，也沒有任何站方持有的金鑰：這裡打的每一條路都是公開契約，任何第三方站台
+ * 沒有私有介面，也不需要任何站方持有的金鑰就能運作：這裡打的每一條路都是公開契約，任何第三方站台
  * 都能照樣接，任何人都能 fork 一份自己架。
  */
 
@@ -571,10 +572,17 @@ async function getCampaignPayout(env: Env, bearer: string, key: string, provider
 /**
  * 一張卡（玩家玩到的那一版）宣告的共用狀態（作者資產的 sharedState：投票與計數器）。匿名讀得到
  * 公開與有連結的卡；作者試玩自己的草稿或私卡時帶他的 token。沒宣告回 {}。
+ *
+ * 帶上與上游共用的密鑰（有設才帶），上游才認得出這是本站後端自己的呼叫，不是某位訪客的。
+ * 帶密鑰時不跟隨轉址，密鑰只會到設定好的上游。
  */
 async function fetchSharedState(env: Env, roleId: string, provider: ProviderId = DEFAULT_PROVIDER, bearer?: string): Promise<unknown> {
-  const res = await fetch(apiUrl(env, provider, `/open/v1/role/author-asset/serve?roleId=${encodeURIComponent(roleId)}`), {
-    headers: { "User-Agent": UA, ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) },
+  const url = apiUrl(env, provider, `/open/v1/role/author-asset/serve?roleId=${encodeURIComponent(roleId)}`);
+  const secret = new URL(url).origin === ARKOLINK_OPEN_API ? edgeSecretOf(env) : undefined;
+  const credential = { ...(secret ? { "X-Arkolink-Edge-Secret": secret } : {}), ...cardAssetHeaders(env, "server", url) };
+  const res = await fetch(url, {
+    headers: { "User-Agent": UA, ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}), ...credential },
+    ...(Object.keys(credential).length ? { redirect: "manual" as const } : {}),
   });
   const body = await readJson(res, "author asset");
   return body.sharedState ?? {};

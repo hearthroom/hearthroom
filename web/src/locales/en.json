@@ -7534,6 +7534,7 @@
   "events.mine.removed": "Re-entry blocked",
   "events.mine.removed.hint": "This card cannot re-enter this edition. Published versions are unaffected.",
   "events.mine.deadline": "Unsubmitted cards go to review when signup closes. Approval by {time} qualifies for the first release.",
+  "events.mine.resubmit": "This card won’t be submitted automatically. Fix it and resubmit by {time}.",
   "events.mine.missed": "It wasn’t approved before the update deadline, so it won’t be released in this event.",
   "events.mine.fix": "See why and edit",
   "events.mine.replace": "Change entry",

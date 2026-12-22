@@ -1,6 +1,7 @@
 import {CARD_NUMBER,getCard,upsertCard,type CardRow} from './cards';
+import {managedWork} from './work-policy';
 import {resolveMember} from './members';
-import {upstream} from './upstream';
+import {upstream,type UpstreamRole} from './upstream';
 import {readCurrentWorkPolicies} from './work-read';
 import {type Env,HttpError} from './types';
 import { DEFAULT_PROVIDER } from './providers';
@@ -18,6 +19,10 @@ export async function registerLegacyShare(env:Env,source:string,canReadUnreviewe
   if(error instanceof HttpError && error.message==='visibility_restricted')throw new HttpError(404,'card not found');
   throw error;
  }
+ // A confirmed private work may have no card row yet. Only its author can read it,
+ // through the caller's fallback; an unconfirmed change keeps the retry answer below.
+ const local=await managedWork(env.DB,DEFAULT_PROVIDER,source);
+ if(local?.access==='private'&&local.restriction==='none'&&local.sync_state==='complete'&&local.moderation_revision===local.confirmed_moderation_revision)return null;
  const [authority]=await readCurrentWorkPolicies(env,[{sourceRoleId:source,workId:'00000000-0000-0000-0000-000000000000',targetRoleId:source}]);
  if(authority.managed)throw new HttpError(503,'visibility_sync_pending');
  // A private source may still be read by its authenticated author. The caller
@@ -38,4 +43,12 @@ export async function registerLegacyShare(env:Env,source:string,canReadUnreviewe
   env.DB.prepare("UPDATE cards SET rating='R' WHERE id=? AND registered_at=0 AND approved_version_id IS NULL").bind(cardId),
  ]});
  const row=await getCard(env.DB,source,DEFAULT_PROVIDER);if(!row)throw new HttpError(503,'visibility_sync_pending');return row;
+}
+
+/** A managed work always needs a card row before anything beyond its author's draft can use it.
+ * The caller has verified the author; the row stays unlisted from every public surface. */
+export async function registerPrivateDraft(db:D1Database,role:UpstreamRole,adult:boolean):Promise<void>{
+ await upsertCard(db,role,0,{status:'unshared',preserveExisting:true,...(adult?{additionalWrites:(cardId:string)=>[
+  db.prepare("UPDATE cards SET rating='R' WHERE id=? AND registered_at=0 AND approved_version_id IS NULL").bind(cardId),
+ ]}:{})});
 }

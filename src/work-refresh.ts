@@ -82,6 +82,8 @@ export async function refreshSuspendedEpoch(db:D1Database,p:ManagedWork,r:Curren
 // Refresh current facts, never replay a command or infer authority from a receipt.
 // An established policy fence clears only after PG advanced past its CAS.
 // A refused or unsent first bind has no established policy to project.
+// A private work may have no card row yet: an interrupted first submission leaves
+// only the policy. Callers naming that work still need its epoch to follow saves.
 export async function refreshWorkAccess(env:Env,limit:number,alreadyChecked:string[]=[],onlyWorkIds?:string[],
  onFailure?:(phase:'refresh_read'|'refresh_row',error:unknown)=>void):Promise<{complete:number;pending:number}>{
  if(limit<1)return {complete:0,pending:0};
@@ -94,8 +96,9 @@ export async function refreshWorkAccess(env:Env,limit:number,alreadyChecked:stri
  AND ((c.id IS NOT NULL AND (p.sync_state='complete' OR EXISTS(SELECT 1 FROM author_visibility_operations a
  WHERE a.work_id=p.work_id AND a.provider_operation_id=p.sync_operation_id AND a.state='conflict'
  AND json_extract(a.command,'$.expectedEpoch')<p.epoch+1)))
+ OR (? IS NOT NULL AND c.id IS NULL AND p.epoch>0 AND p.access='private' AND p.sync_state='complete')
  OR (p.epoch=0 AND EXISTS(${retirableSubmission(env)} AND ${unsubmittedPreparation})))
- ORDER BY p.reconcile_at,p.work_id LIMIT ?`).bind(JSON.stringify(alreadyChecked),onlyWorkIds?JSON.stringify(onlyWorkIds):null,onlyWorkIds?JSON.stringify(onlyWorkIds):null,Math.min(onlyWorkIds?WORK_READ_BUDGET:10,limit)).all<RefreshRow>();
+ ORDER BY p.reconcile_at,p.work_id LIMIT ?`).bind(JSON.stringify(alreadyChecked),onlyWorkIds?JSON.stringify(onlyWorkIds):null,onlyWorkIds?JSON.stringify(onlyWorkIds):null,onlyWorkIds?1:null,Math.min(onlyWorkIds?WORK_READ_BUDGET:10,limit)).all<RefreshRow>();
  if(!rows.results.length)return {complete:0,pending:0};
  const now=Date.now();
  await env.DB.batch(rows.results.map(p=>env.DB.prepare('UPDATE managed_work_access SET reconcile_at=? WHERE work_id=?').bind(now,p.work_id)));
@@ -134,16 +137,16 @@ export async function refreshWorkAccess(env:Env,limit:number,alreadyChecked:stri
     complete++;await bumpOp(env.DB,'work_access','reconcile','success');continue;
    }
    const restrictionRank={none:0,delisted:1,suspended:2};
-   if((p.requires_review&&r.access!=='private')||!r.managed||r.epoch<p.epoch||r.approvedRoleId!==(p.card_approved_role??'')||r.approvedRoleId!==(p.approved_role_id??'')
+   if((p.requires_review&&r.access!=='private')||(p.card_id===null&&r.access!=='private')||!r.managed||r.epoch<p.epoch||r.approvedRoleId!==(p.card_approved_role??'')||r.approvedRoleId!==(p.approved_role_id??'')
     ||restrictionRank[r.restriction as keyof typeof restrictionRank]<restrictionRank[p.restriction]
     ||(r.access==='public'&&(!p.card_version||!r.targetReadable||r.shareRoleId!==p.card_approved_role))
     ||(r.access==='unlisted'&&r.restriction!=='suspended'&&(!r.targetReadable||r.shareRoleId!==p.source_role_id))
     ||(r.epoch===p.epoch&&(p.sync_state!=='complete'||r.access!==p.access||r.restriction!==p.restriction)))throw new HttpError(503,'visibility_sync_pending');
-   const guard=`EXISTS(SELECT 1 FROM managed_work_access p JOIN cards c ON c.provider=p.provider AND c.source_role_id=p.source_role_id
+   const guard=`EXISTS(SELECT 1 FROM managed_work_access p LEFT JOIN cards c ON c.provider=p.provider AND c.source_role_id=p.source_role_id
     WHERE p.work_id=? AND p.epoch=? AND p.sync_state=? AND p.sync_operation_id IS ?
-    AND p.moderation_revision=? AND p.confirmed_moderation_revision=? AND c.approved_hosted_role_id IS ?
+    AND p.moderation_revision=? AND p.confirmed_moderation_revision=? AND c.id IS ? AND c.approved_hosted_role_id IS ?
     AND ${NOT_REVIEWER_DELETED('c.id')})`;
-   const args=[p.work_id,p.epoch,p.sync_state,p.sync_operation_id,p.moderation_revision,p.confirmed_moderation_revision,p.card_approved_role];
+   const args=[p.work_id,p.epoch,p.sync_state,p.sync_operation_id,p.moderation_revision,p.confirmed_moderation_revision,p.card_id,p.card_approved_role];
    const writes:D1PreparedStatement[]=[];
    const keepPrepared = p.sync_state==='complete' && p.sync_operation_id===null
     && r.access===p.access && r.restriction===p.restriction && r.restriction!=='suspended';
@@ -174,7 +177,7 @@ export async function refreshWorkAccess(env:Env,limit:number,alreadyChecked:stri
    const projectionIndex=writes.length;
    writes.push(env.DB.prepare(`UPDATE managed_work_access SET access=?,restriction=?,epoch=?,sync_state='complete',sync_operation_id=NULL
     WHERE work_id=? AND ${guard}`).bind(r.access,r.restriction,r.epoch,p.work_id,...args));
-   if(r.epoch>p.epoch)writes.push(env.DB.prepare(`UPDATE cards SET status=CASE
+   if(r.epoch>p.epoch&&p.card_id!==null)writes.push(env.DB.prepare(`UPDATE cards SET status=CASE
     WHEN ?='public' THEN 'approved'
     WHEN ?=1 AND status='pending' AND approved_version_id IS NULL
       AND EXISTS(SELECT 1 FROM review_submissions s WHERE s.card_id=cards.id AND s.kind='first' AND s.status='pending'

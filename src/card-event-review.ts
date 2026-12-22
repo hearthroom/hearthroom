@@ -1,5 +1,6 @@
 import { evaluateRating } from "../shared/content-rating";
 import { assertAuthorSubmissionRating, authorRatingState } from "./author-rating";
+import { AUTO_REVIEW_SEEN } from "./card-events";
 import { adoptRetiredWork } from "./card-sync";
 import { hostGateway } from "./hosting";
 import { reviewEnabled, type ProviderId } from "./providers";
@@ -10,6 +11,8 @@ import { scheduledFailureKind } from "./scheduled-failure";
 import { assertNormalMember } from "./test-accounts";
 import { HttpError, type Env } from "./types";
 import { CREATION_METHOD } from "./upstream";
+import { refreshWorkAccess } from "./work-refresh";
+import { registerPrivateDraft } from "./work-share-registration";
 import { enrollWorkAccess, managedWork, policyOperationId, workPolicyGateway, type WorkOwnerView } from "./work-policy";
 
 /** 趁作者在線確認問卷和私有託管。排程使用 issuer 封存，只暫存管理名單所需的卡名和分級，不留登入憑證或正文。 */
@@ -30,6 +33,8 @@ export async function prepareEntryReview(env: Env, provider: ProviderId, member:
     owner = await workPolicyGateway.owner(env, provider, role, token, true);
   }
   if (!owner.managed || owner.access !== "private" || !owner.epoch) throw new HttpError(409, "visibility_operation_conflict");
+  // 私有託管一確認就要有卡片列：少了它，卡片頁打不開，之後的存檔也對不上版號。
+  await registerPrivateDraft(db, draft, adult);
   return {
     consent: JSON.stringify({ account: draft.authorNumId, providerRevision: owner.policyRevision, approvalRevision: owner.approvalRevision }),
     preview: JSON.stringify({ names: draft.names, adult }),
@@ -47,9 +52,7 @@ export async function queueEntryReviews(env: Env, now: number) {
   if (!reviewEnabled(env)) return;
   const db = env.DB;
   const { results } = await db.prepare(`SELECT e.*, v.signup_until,
-    (SELECT s.status FROM review_submissions s JOIN cards c ON c.id=s.card_id
-      WHERE c.provider=e.provider AND c.source_role_id=e.source_role_id AND (s.status IN ('pending','approved') OR s.submitted_at>=e.entered_at)
-      ORDER BY s.submitted_at DESC,s.rowid DESC LIMIT 1) AS review
+    ${AUTO_REVIEW_SEEN} AS review
     FROM card_event_entries e JOIN card_events v ON v.id=e.event_id
     WHERE e.state='entered' AND e.auto_status='ready' AND v.state='open' AND v.signup_until<=?
     ORDER BY v.signup_until, e.entered_at LIMIT 10`).bind(now).all<Due>();
@@ -61,7 +64,13 @@ export async function queueEntryReviews(env: Env, now: number) {
     try {
       if (entry.review && entry.review !== "superseded") { await finish("skipped"); continue; }
       await assertNormalMember(db, member);
-      const managed = await managedWork(db, provider, role);
+      let managed = await managedWork(db, provider, role);
+      // 報名後作者可以繼續改稿，每次存檔 Provider 的版號都會前進；封存前先對齊，不然會被當成舊版退掉。
+      if (managed?.sync_state === "complete") {
+        const { pending } = await refreshWorkAccess(env, 1, [], [managed.work_id]);
+        if (pending && now - entry.signup_until < RETRY_WINDOW_MS) continue;
+        managed = await managedWork(db, provider, role);
+      }
       if (!managed || managed.access !== "private" || managed.restriction !== "none" || managed.sync_state !== "complete") {
         if (managed?.sync_state !== "changing") await finish("failed");
         continue;
@@ -79,7 +88,8 @@ export async function queueEntryReviews(env: Env, now: number) {
         }
       }
       const { account, providerRevision, approvalRevision } = JSON.parse(entry.auto_consent);
-      const consent = JSON.stringify({ policyRevision: providerRevision, providerRevision, approvalRevision, providerEpoch: managed.epoch, initialAccess: "private" });
+      // 送出的是最後存的內容，不是報名當下那一版，所以不帶報名時的 providerRevision。
+      const consent = JSON.stringify({ policyRevision: providerRevision, approvalRevision, providerEpoch: managed.epoch, initialAccess: "private" });
       const version = crypto.randomUUID();
       const [claim] = await db.batch([
         db.prepare(`UPDATE card_event_entries SET auto_status='queued', auto_version=?, auto_consent=NULL, device_hash=NULL

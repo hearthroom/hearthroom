@@ -20,7 +20,8 @@ import { DEFAULT_PROVIDER, can, currentProvider, providerName, type ProviderId }
 import { accountToken, connectAccount, needsReauthorization } from "@/lib/connections";
 import { lastShown } from "@/lib/mine-memory";
 import { confirmForm,confirmPublication } from "@/lib/confirm";
-import { askEvent, eventSubmission } from "@/lib/card-events";
+import { askEvent, eventSubmission, heldApprovals } from "@/lib/card-events";
+import { eventsOpen } from "@/lib/features";
 import { askRating } from "@/lib/rating";
 import {useWorkVisibilityCapability} from '@/lib/work-visibility-capability';
 import AuthorVisibility from "@/components/AuthorVisibility.vue";
@@ -180,6 +181,7 @@ async function load(quiet=false, background?:()=>boolean) {
  const canApply=()=>version===generation&&(!background||background());
  const loaded=await Promise.all(providers.value.map(p=>loadProvider(p,canApply,!!background)));
  if(!canApply())return;
+ void readHeld(canApply);
  if(!background)loading.value=false;
  if(loaded.every(Boolean)&&!Object.keys(failures.value).length){
   if(background&&page.value>pageCount.value)navigate({page:String(pageCount.value)});
@@ -192,6 +194,19 @@ async function cardToken(card:WorkspaceCard) {
  if(!token)throw new Error(t("auth.expired"));
  return token;
 }
+/** 已通過、等著公開的參賽卡（文案鍵）。只有這一頁有還沒通過的卡時才問；問不到就照審核單顯示 */
+const held=ref<Record<string,string>>({});
+async function readHeld(canApply:()=>boolean){
+ if(!eventsOpen.value||!visible.value.some(c=>['pending','rejected'].includes(c.workVisibility?.review??'')))return;
+ try{
+  const token=await accountToken(DEFAULT_PROVIDER,session.profile?.identities.find(i=>i.provider===DEFAULT_PROVIDER)?.externalId);if(!token)return;
+  const next=await heldApprovals(token);
+  if(canApply())held.value=next;
+ }catch{/* 審核單的狀態仍在畫面上 */}
+}
+// 直接打開這頁時，活動開關可能比卡片清單晚到
+watch(eventsOpen,on=>{const version=generation;if(on)void readHeld(()=>version===generation);});
+const heldOf=(card:WorkspaceCard)=>(card.sourceProvider??card.provider)===DEFAULT_PROVIDER?held.value[card.sourceRoleId??card.roleId]:undefined;
 const visibilityCard=ref<WorkspaceCard|null>(null);
 const visibilityDialog=ref<InstanceType<typeof AuthorVisibility>|null>(null);
 const visibilityActor=computed(()=>{const p=visibilityCard.value?.sourceProvider??visibilityCard.value?.provider;return String(session.profile?.identities.find(i=>i.provider===p)?.externalId??session.me?.accountNumId??'');});
@@ -401,6 +416,7 @@ watch(() => !!session.me && tab.value === "cards" && pendingReviewCards.value.le
         :card="card"
         :visibility-enabled="visibilityEnabled"
         :busy="busy === workKey(card)"
+        :held="heldOf(card)"
         :eager="i < 6"
         @toggle="adjustVisibility(card)"
       />

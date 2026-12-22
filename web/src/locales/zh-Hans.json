@@ -7534,6 +7534,7 @@
   "events.mine.removed": "已禁止重报",
   "events.mine.removed.hint": "这张卡不能再报名本届。已公开的版本不受影响。",
   "events.mine.deadline": "报名截止时未送审的卡会自动送审。{time} 前过审可赶上首批发布。",
+  "events.mine.resubmit": "这张卡不会自动送审，请改好后在 {time} 前重新送审。",
   "events.mine.missed": "更新截止前没有审核通过，这一届不会公开这张卡。",
   "events.mine.fix": "查看原因并修改",
   "events.mine.replace": "更换预发布卡片",

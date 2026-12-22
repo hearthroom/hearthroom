@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "參賽清單會顯示送審時的卡名與封面，已通過、等著公開的卡也不再顯示成審核中。",
+    "zh-Hans": "参赛列表会显示送审时的卡名与封面，已通过、等着公开的卡也不再显示成审核中。",
+    "en": "Your contest entries now show the name and cover you submitted, and approved ones say they are waiting for release.",
+    "ja": "参加カードの一覧で、審査に出した名前とカバー、承認後の公開待ちが正しく表示されます。",
+    "ko": "참가 목록에 제출한 이름과 표지, 심사 통과 후 공개 대기 상태가 올바르게 표시돼요."
+  }
+}

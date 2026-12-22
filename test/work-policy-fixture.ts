@@ -6,6 +6,9 @@ import type {ProviderId} from '../src/providers';
 // Opt-in protocol fixture for legacy social/review tests. Real ownership, hash,
 // grant, race and recovery proof lives in the PG/HTTP and cross-service suites.
 let cleanup:(()=>void)|undefined;
+let save:((source:string)=>void)|undefined;
+/** 作者存了一次內容：Provider 的版號前進，存取狀態不變。 */
+export const savedContent=(source:string)=>save!(source);
 export function restoreLegacyPolicyFixture(){cleanup?.();cleanup=undefined;}
 export function legacyPolicyFixture(){
  restoreLegacyPolicyFixture();const gateway={...workPolicyGateway},fetcher=globalThis.fetch;
@@ -17,6 +20,7 @@ export function legacyPolicyFixture(){
   const [identity,role]=await Promise.all([upstream.fetchMe(env,token,provider),upstream.fetchRole(env,source,provider)]);
   if(identity.accountNumId!==role.authorNumId)throw new HttpError(403,'not_the_author');return {...current(source)};
  };
+ save=source=>{const p=policies.get(source)!;policies.set(source,{...p,epoch:p.epoch+1,policyRevision:'fixture-owner-revision:'+source+':'+(p.epoch+1)});};
  workPolicyGateway.owner=owner;
  workPolicyGateway.owners=async(env,provider,sources,token)=>Promise.all(sources.map(source=>owner(env,provider,source,token)));
  workPolicyGateway.state=async(_env,_provider,source)=>policies.has(source)?{...current(source)}:null;

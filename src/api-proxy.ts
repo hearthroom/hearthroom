@@ -1,8 +1,9 @@
+import { CARD_ASSET_HEADERS, cardAssetHeaders, isCardAssetRead, readerKind } from './card-asset-credential';
 import { clientIp } from './client-ip';
 import { API_PROXY_PREFIX } from '../shared/api-proxy';
 import { siteRootOf } from '../shared/site-hosts';
 import type { Env } from './types';
-import { ARKOLINK_OPEN_API, openApiOrigin, previousApiOrigin, previousProviderBinding } from './providers';
+import { ARKOLINK_OPEN_API, edgeSecretOf, openApiOrigin, previousApiOrigin } from './providers';
 
 export function apiProxyRequestPath(pathname: string): { path: string } | null {
   if (pathname === API_PROXY_PREFIX || pathname.startsWith(`${API_PROXY_PREFIX}/`)) {
@@ -88,7 +89,7 @@ export async function proxyApi(request: Request, env: Env): Promise<Response> {
   if (!proxy) return Response.json({ error: 'not_found' }, { status: 404 });
   const { path } = proxy;
   const client = clientIp(request);
-  const edgeSecret = env.ARKOLINK_EDGE_SECRET ?? previousProviderBinding(env, prefix => `${prefix}_HEARTHROOM_PROXY_SECRET`);
+  const edgeSecret = edgeSecretOf(env);
   const previousOrigin = previousApiOrigin(env);
   const targetOrigin = proxyRoute(path) === 'oauth'
     ? previousOrigin : openApiOrigin(env, previousOrigin ?? ARKOLINK_OPEN_API);
@@ -116,6 +117,9 @@ export async function proxyApi(request: Request, env: Env): Promise<Response> {
   if (typeof country === 'string' && /^[A-Z]{2}$/.test(country)) headers.set('CF-IPCountry', country);
   headers.set('X-Arkolink-Client-IP', client);
   headers.set('X-Arkolink-Edge-Secret', edgeSecret);
+  if (isCardAssetRead(target.pathname)) {
+    for (const [name, value] of Object.entries(cardAssetHeaders(env, readerKind(request), target.origin, siteRootOf(new URL(request.url).hostname)))) headers.set(name, value);
+  }
   try {
     const upstream = await fetch(new Request(target, {
       method: request.method, headers, redirect: 'manual', signal: request.signal,
@@ -123,6 +127,7 @@ export async function proxyApi(request: Request, env: Env): Promise<Response> {
     }));
     const responseHeaders = new Headers(upstream.headers);
     responseHeaders.delete('Set-Cookie');
+    for (const name of CARD_ASSET_HEADERS) responseHeaders.delete(name);
     responseHeaders.set('Cache-Control', review ? 'private, no-store' : proxyCacheControl(request.method, path, upstream));
     // Keep the stream and upgrade object intact; neither direction is buffered.
     return new Response(upstream.body, {

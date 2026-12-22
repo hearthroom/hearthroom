@@ -16,6 +16,11 @@ export interface ProviderEnv {
 }
 
 /** During deployment transition, read the same existing bindings under the private prefix. */
+/** 本站後端與上游邊緣共用的密鑰；沒設（自架站）是 undefined。只送往本站設定的上游。 */
+export function edgeSecretOf(env: ProviderEnv & { ARKOLINK_EDGE_SECRET?: string }): string | undefined {
+  return env.ARKOLINK_EDGE_SECRET || previousProviderBinding(env, prefix => `${prefix}_HEARTHROOM_PROXY_SECRET`) || undefined;
+}
+
 export function previousProviderBinding(env: ProviderEnv, keyOf: (prefix: string) => string): string | undefined {
  const prefix=env.PREVIOUS_PROVIDER_BINDING_PREFIX;
  if(!prefix||!/^[A-Z][A-Z0-9_]{1,31}$/.test(prefix))return;
