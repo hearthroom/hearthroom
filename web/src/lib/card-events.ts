@@ -99,7 +99,6 @@ export function entryStatus(m: MyEvent | undefined, roleId: string, now: number)
 }
 /** 已通過、還沒公開的卡要顯示的字，以卡片代號查。審核單在公開前仍是 pending，只看單子會說成審核中。 */
 export async function heldApprovals(token: string): Promise<Record<string, string>> {
-  if (!eventsOpen.value) return {};
   const list = await fetchEvents();
   const mine = await myEvents(list.items.filter((e) => e.phase !== "ended"), token);
   return Object.fromEntries(mine.flatMap((m) => m.entries.filter((e) => entryStatus(m, e.roleId, list.now)?.heldApproval)

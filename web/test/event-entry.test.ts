@@ -1180,6 +1180,13 @@ describe("my cards", () => {
     expect(tile().textContent).toContain(T("mine.badge.pending"));
     expect(one('[role="alert"]')).toBeNull();
   });
+  it("reads the entries once the event switch arrives after the list", async () => {
+    setEventsForTest(null);
+    await show({ review: "approved" });
+    expect(sent).toEqual([]);
+    setEventsForTest(true); await settled();
+    expect(tile().textContent).toContain(T("events.mine.approved"));
+  });
   it("without a card in review nothing about events is asked", async () => {
     await show(null, {});
     expect(sent).toEqual([]);
