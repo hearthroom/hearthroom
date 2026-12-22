@@ -296,6 +296,44 @@ describe("審核佇列頁", () => {
     await vi.waitFor(() => expect(api.unholdReview).toHaveBeenCalledWith("theirs", "tok", 7, "分級沒問題"));
     await vi.waitFor(() => expect(row("theirs").querySelector("[data-hold-chip]")).toBeNull());
   });
+
+  it("a typed release reason belongs to the hold it was opened for, and survives other rows", async () => {
+    app.unmount();
+    host.innerHTML = "";
+    const base = { kind: "first", submittedAt: Date.now(), stamps: { approve: 0, required: 1 }, claim: "free", stampedByMe: false };
+    const card = (id: string) => ({ id, roleId: id, name: `卡${id}`, summary: "", avatarUrl: null, zone: "zh", tags: [] });
+    const row = (id: string) => host.querySelector(`[data-review-row="${id}"]`)!;
+    const t = i18n.global.t;
+    const theirs = (at: number, reason: string) => ({ ...base, id: "theirs", card: card("theirs"), hold: { holder: "Mika", at, reason, byMe: false, canRelease: true } });
+    const mine = { ...base, id: "mine", card: card("mine"), hold: { holder: "審核人", at: 5, reason: "", byMe: true, canRelease: true } };
+    api.fetchReviewQueue.mockResolvedValueOnce({ items: [theirs(7, "先討論分級"), mine, { ...mine, id: "stale" }] } as any)
+      .mockResolvedValueOnce({ items: [theirs(9, "又發現一處"), { ...mine, id: "stale", hold: null }] } as any)
+      .mockResolvedValueOnce({ items: [theirs(9, "又發現一處"), { ...mine, id: "stale", hold: null }] } as any);
+    app = createApp(ReviewQueuePage).use(createPinia()).use(router).use(i18n);
+    app.mount(host);
+    await vi.waitFor(() => expect(row("theirs")).toBeTruthy());
+    const press = (id: string, what = "[data-unhold]") => (row(id).querySelector(what) as HTMLButtonElement).click();
+    press("theirs");
+    await vi.waitFor(() => expect(row("theirs").querySelector("textarea")).toBeTruthy());
+    const box = () => row("theirs").querySelector("textarea")!;
+    box().value = "分級沒問題";
+    box().dispatchEvent(new Event("input"));
+    press("mine");
+    await vi.waitFor(() => expect(row("mine").querySelector("[data-hold-chip]")).toBeNull());
+    expect(box().value).toBe("分級沒問題");
+    api.unholdReview.mockRejectedValueOnce(new api.ApiError(409, "x", "review_not_held"));
+    press("stale");
+    await vi.waitFor(() => expect(row("theirs").textContent).toContain("又發現一處"));
+    expect(box().value).toBe("分級沒問題");
+    api.unholdReview.mockRejectedValueOnce(new api.ApiError(409, "x", "review_hold_changed"));
+    press("theirs", "[data-unhold-confirm]");
+    await vi.waitFor(() => expect(row("theirs").textContent).toContain(t("review.hold.changed")));
+    expect(api.unholdReview).toHaveBeenLastCalledWith("theirs", "tok", 7, "分級沒問題");
+    expect(box().value).toBe("分級沒問題");
+    await vi.waitFor(() => expect((row("theirs").querySelector("[data-unhold-confirm]") as HTMLButtonElement).disabled).toBe(false));
+    press("theirs", "[data-unhold-confirm]");
+    await vi.waitFor(() => expect(api.unholdReview).toHaveBeenLastCalledWith("theirs", "tok", 9, "分級沒問題"));
+  });
 });
 
 describe("審卡 V2 佇列：新卡／更新、不受理、作者標記", () => {

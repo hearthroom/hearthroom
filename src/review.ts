@@ -519,13 +519,17 @@ export async function hold(db: D1Database, input: { submissionId: string; member
  */
 export async function unhold(db: D1Database, input: { submissionId: string; memberId: string; reason: string; heldAt: number | null; now: number }, names?: ReviewerNames): Promise<boolean> {
   const row = await getSubmission(db, input.submissionId);
+  // 轉人工的單對作者藏起來，跟冷凍同一道檢查；要在讀冷凍之前，不然回應會帶出冷凍人與理由
+  if (row.manual_review_id) await assertNotReviewCardAuthor(db, row.card_id, input.memberId);
   const reason = input.reason.trim();
   if (reason.length > REVIEW_NOTE_MAX) throw new HttpError(400, "note_too_long");
   const key = `unhold:${row.card_id}:${input.heldAt}`;
+  // 卡現在又被冷凍時不能回「已解凍」
   const alreadyReleased = async (): Promise<false> => {
-    if (await db.prepare("SELECT 1 FROM review_events WHERE event_key = ? AND actor_member_id = ?").bind(key, input.memberId).first()) return false;
     const now = await holdOf(db, row.card_id, input.memberId, names);
-    throw new HttpError(409, now ? "review_hold_changed" : "review_not_held", undefined, { hold: now });
+    if (now) throw new HttpError(409, "review_hold_changed", undefined, { hold: now });
+    if (await db.prepare("SELECT 1 FROM review_events WHERE event_key = ? AND actor_member_id = ?").bind(key, input.memberId).first()) return false;
+    throw new HttpError(409, "review_not_held", undefined, { hold: null });
   };
   const current = await db.prepare("SELECT member_id, created_at FROM review_holds WHERE card_id = ?").bind(row.card_id).first<{ member_id: string; created_at: number }>();
   if (!current || current.created_at !== input.heldAt) return alreadyReleased();
