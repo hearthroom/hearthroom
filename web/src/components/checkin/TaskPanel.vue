@@ -79,6 +79,7 @@ defineExpose({ copied });
           <span v-if="r.task.reward.credits" class="task__reward"><CreditIcon />+{{ whole(r.task.reward.credits) }}</span>
           <span v-if="r.task.status === 'claimed'" class="task__done"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6" /></svg>{{ t("task.status.claimed") }}</span>
           <span v-else-if="r.task.status === 'pending'" class="task__done">{{ t("wallet.record.pending") }}</span>
+          <span v-else-if="r.task.status === 'not_granted'" class="task__done">{{ t("task.status.notGranted") }}</span>
           <button v-else-if="r.task.status === 'claimable' || failed.has(r.task.id)" type="button" class="btn btn--sm task__claim" :disabled="claiming.has(r.task.id)" :aria-busy="claiming.has(r.task.id)" @click="emit('claim', r.task)">
             <span v-if="claiming.has(r.task.id)" class="spin" aria-hidden="true" />
             <span :class="{ 'task__hold': claiming.has(r.task.id) }">{{ failed.has(r.task.id) ? t("task.cta.retry") : r.view.chest ? t("task.cta.openChest") : t("task.cta.claim") }}</span>

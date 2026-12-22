@@ -3460,6 +3460,7 @@
   "task.cta.openChest": "열기",
   "task.cta.retry": "다시 시도",
   "task.status.claimed": "받음",
+  "task.status.notGranted": "미지급",
   "task.status.locked": "잠김",
   "task.error.claim": "받지 못했지만 보상은 그대로 있어요.",
   "newcomer.title": "첫 7일",

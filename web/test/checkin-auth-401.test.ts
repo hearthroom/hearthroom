@@ -9,7 +9,7 @@ import { createMemoryHistory, createRouter, RouterView } from "vue-router";
 import { i18n, loadLocale } from "../src/lib/i18n";
 import { rememberManaged, resetManagedAuthForTest, restoreManaged } from "../src/lib/managed-auth";
 import { setProvider } from "../src/lib/provider";
-import { forgetCurrentPlan, forgetPeriodPlans, type RewardPlan, type RewardsPanel } from "../src/lib/rewards";
+import { forgetCurrentPlan, forgetPeriodPlans, type ClaimResult, type RewardPlan, type RewardsPanel } from "../src/lib/rewards";
 import { useCheckin } from "../src/lib/checkin-store";
 import { usePeriodPlans } from "../src/lib/period-plan-store";
 import { useSession } from "../src/lib/session";
@@ -151,6 +151,64 @@ async function mountCheckin(path = "/checkin", locale: "zh-Hant" | "zh-Hans" | "
   await flush();
   return { router, session, store: useCheckin(), plans: usePeriodPlans() };
 }
+
+describe("簽到頁領獎回應與實際發放狀態", () => {
+  const pending = { status: "pending", credits: 30 } as const;
+  const refused = { status: "not_granted" } as const;
+  const granted = { status: "granted", credits: 13 } as const;
+
+  async function clickClaim(selector: string, ...results: Omit<ClaimResult, "rewardKey">[]) {
+    rememberManaged({ accessToken: "claim-test", expiresAt: Date.now() + 3_600_000 }, "arkolink");
+    const daily = results.map((_, i) => ({ ...panelFixture.tasks.daily[0], id: ["chat5", "chat15", "rotation"][i] }));
+    const panel: RewardsPanel = {
+      ...panelFixture, tasks: { daily, weekly: [] },
+      newcomer: {
+        active: true, stage: 0, deadline: panelFixture.nextResetAt,
+        today: { stage: 1, goal: "turns", progress: 3, target: 3, status: "claimable" },
+        stages: [1, 2, 3, 4, 5, 6, 7].map((stage) => ({
+          stage, goal: "turns", target: 3, reward: stage < 7 ? { credits: 200 } : { chest: "newcomer" },
+          status: stage === 1 ? "claimable" : "locked",
+        })),
+      },
+    };
+    let calls = 0;
+    vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/rewards/plan")) return json(planFixture);
+      if (url.endsWith("/open/v1/me/rewards")) return json(panel);
+      if (url.endsWith("/open/v1/me/plans")) return json({ serverNow: panel.serverNow, list: [] });
+      if (url.endsWith("/claim")) {
+        const result = results[calls];
+        if (url.includes("/tasks/")) daily[calls].status = result.status === "granted" ? "claimed" : result.status;
+        return json({ claim: { rewardKey: String(calls++), ...result } });
+      }
+      return json({ list: [] });
+    }));
+    await mountCheckin();
+    root!.querySelector<HTMLButtonElement>(selector)!.click();
+    await vi.waitFor(() => expect(calls).toBe(results.length));
+    await flush();
+    return root!.querySelector(".toast")!.textContent;
+  }
+
+  it("單領待發積分不顯示已領取", async () => {
+    expect(await clickClaim("#tasks .task__claim", pending)).toBe("處理中");
+  });
+  it("未發放不能用面板預估金額報喜", async () => {
+    expect(await clickClaim("#tasks .task__claim", refused)).toBe("未發放");
+  });
+  it("全部領取繼續處理後續任務，只加總已發放金額", async () => {
+    expect(await clickClaim("#tasks .tasks__head button", pending, refused, granted)).toBe("已領取 +13 積分");
+    await vi.waitFor(() => expect(Array.from(root!.querySelectorAll("#tasks .task__done"), el => el.textContent?.trim()))
+      .toEqual(["處理中", "未發放", "已領取"]));
+  });
+  it("整批都在處理時不顯示成功", async () => {
+    expect(await clickClaim("#tasks .tasks__head button", pending, pending)).toBe("處理中");
+  });
+  it("新手任務也按實際發放狀態提示", async () => {
+    expect(await clickClaim(".nc__cta", pending)).toBe("處理中");
+  });
+});
 
 describe("簽到頁與獎勵請求 401 憑證恢復與重新登入提示", () => {
   it("託管模式快取 token 被回 401 時，自動丟掉快取並單飛換新一次，頁面直接載入成功", async () => {

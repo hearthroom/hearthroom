@@ -3460,6 +3460,7 @@
   "task.cta.openChest": "開ける",
   "task.cta.retry": "もう一度試す",
   "task.status.claimed": "受け取り済み",
+  "task.status.notGranted": "未付与",
   "task.status.locked": "未解放",
   "task.error.claim": "受け取れませんでしたが、報酬はそのまま残っています。",
   "newcomer.title": "はじめての7日間",
