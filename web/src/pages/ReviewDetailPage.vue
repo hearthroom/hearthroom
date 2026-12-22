@@ -33,6 +33,7 @@ import { loadGameTags } from "@/lib/game-tags";
 import { gameTagIndex, gameTagName, type GameTagCatalog } from "../../../shared/game-tags";
 import { useSession } from "@/lib/session";
 import { useReviewer } from "@/lib/review";
+import { HOLD_REASON_MAX, unholdErrorKey } from "@/lib/review-hold";
 import { useLocalePath } from "@/lib/use-locale";
 import { readTags } from "@/lib/role-draft";
 import CoverMark from "@/components/CoverMark.vue";
@@ -147,7 +148,7 @@ let ownedConfirm:typeof confirmState.current=null;
 const cancelOwnedConfirm=()=>{if(ownedConfirm&&confirmState.current===ownedConfirm)settleConfirm(false);ownedConfirm=null;};
 onBeforeUnmount(()=>{active=false;cancelOwnedConfirm();});
 // 「下一張待審」在同一個頁面實例裡換卡：上一張的查重結果、標籤草稿都要清掉，不然會帶到下一張（甚至存進下一張）
-watch(id,()=>{cancelOwnedConfirm();data.value=null;note.value='';choice.value=null;skipReasonMissing.value=false;reasonPicks.value=[];decisionMarks.value=[];suggestOpen.value=false;suggestPicks.value=[];coaching.value=null;dropDone.value=false;handoverReason.value='';handoverDone.value=false;manualError.value='';manualConflict.value=false;sectionChosen=false;done.value='';originality.value=null;originalityError.value='';picked.value=null;editingTags.value=false;draftTags.value=[];tagsError.value='';correctionOpen.value=false;correctionNote.value='';flipOpen.value=route.query.flip==='1';flipReason.value='';flipError.value='';flipDone.value=null;flipOperation=crypto.randomUUID();claimNote.value='';holdReason.value='';holdReasonOpen.value=false;holdError.value='';withdrawOpen.value=false;withdrawReason.value='';withdrawError.value='';changesOpened.value=false;autoClaimed=false;resetAi();finalSourceDone.value=null;decideError.value='';decideUnknown.value=false;nextItems.value=null;nextSwitched.value=null;nextError.value='';section.value='basic';void load();});
+watch(id,()=>{cancelOwnedConfirm();data.value=null;holdReasonOpen.value=false;holdReason.value='';holdOpen.value=false;holdNote.value='';holdError.value='';note.value='';choice.value=null;skipReasonMissing.value=false;reasonPicks.value=[];decisionMarks.value=[];suggestOpen.value=false;suggestPicks.value=[];coaching.value=null;dropDone.value=false;handoverReason.value='';handoverDone.value=false;manualError.value='';manualConflict.value=false;sectionChosen=false;done.value='';originality.value=null;originalityError.value='';picked.value=null;editingTags.value=false;draftTags.value=[];tagsError.value='';correctionOpen.value=false;correctionNote.value='';flipOpen.value=route.query.flip==='1';flipReason.value='';flipError.value='';flipDone.value=null;flipOperation=crypto.randomUUID();claimNote.value='';holdReason.value='';holdReasonOpen.value=false;holdError.value='';withdrawOpen.value=false;withdrawReason.value='';withdrawError.value='';changesOpened.value=false;autoClaimed=false;resetAi();finalSourceDone.value=null;decideError.value='';decideUnknown.value=false;nextItems.value=null;nextSwitched.value=null;nextError.value='';section.value='basic';void load();});
 async function decisionConfirm(options:Parameters<typeof confirmDialog>[0]){
  const answer=confirmDialog(options);ownedConfirm=confirmState.current;
  try{return await answer;}finally{ownedConfirm=null;}
@@ -385,9 +386,12 @@ const canDecide = computed(() => claimedByMe.value && !stampedByMe.value && !dec
 const canHold = computed(() => claimedByMe.value && !stampedByMe.value && !decided.value && !hold.value && !data.value?.submission.flip);
 const holdBusy = ref(false);
 const holdError = ref("");
-/** 管理員解別人的冷凍：先按解凍才展開理由欄 */
+/** 解別人的冷凍：先按解凍才展開理由欄 */
 const holdReasonOpen = ref(false);
 const holdReason = ref("");
+/** 冷凍時寫給其他審核員看的理由（選填）。按「冷凍並討論」才展開，不填也能確認 */
+const holdOpen = ref(false);
+const holdNote = ref("");
 /** 重新審核：已發布的卡回到待審。維持通過任一審核員；駁回與撤銷限管理員 */
 const reopen = computed(() => !!data.value?.submission.reopen);
 const submissionType = computed(() => (data.value ? submissionTypeOf({ ...data.value.submission, reopen: reopen.value }) : "first"));
@@ -845,14 +849,22 @@ async function release() {
   }
 }
 
+function toggleHold(open: boolean) {
+  holdOpen.value = open;
+  holdError.value = "";
+  void nextTick(() => document.querySelector<HTMLElement>(open ? "#hold-note" : "[data-hold]")?.focus());
+}
+
 async function holdCard() {
   if (busy.value || holdBusy.value || !data.value || !canHold.value) return;
   const target = id.value;
   holdBusy.value = true;
   holdError.value = "";
   try {
-    await holdReview(target, await token(), data.value.submission.claimGeneration);
+    await holdReview(target, await token(), data.value.submission.claimGeneration, holdNote.value.trim());
     if (!active || id.value !== target) return;
+    holdOpen.value = false;
+    holdNote.value = "";
     done.value = t("review.hold.done");
     await load();
   } catch (err) {
@@ -869,14 +881,14 @@ async function holdCard() {
 async function unholdCard() {
   const current = hold.value;
   if (busy.value || holdBusy.value || !current?.canRelease) return;
-  // 管理員解別人的冷凍要寫理由：第一次按只展開理由欄
+  // 解別人的冷凍要寫理由：第一次按只展開理由欄
   if (!current.byMe && !holdReasonOpen.value) { holdReasonOpen.value = true; return; }
   if (!current.byMe && !holdReason.value.trim()) return;
   const target = id.value;
   holdBusy.value = true;
   holdError.value = "";
   try {
-    await unholdReview(target, await token(), current.byMe ? undefined : holdReason.value.trim());
+    await unholdReview(target, await token(), current.at, current.byMe ? undefined : holdReason.value.trim());
     if (!active || id.value !== target) return;
     // 先在畫面上拿掉冷凍：解凍後冷凍人可能沒領著（單子正被別人領著讀），重讀會被擋，舊畫面不能還寫著「已冷凍」
     if (data.value?.submission.id === target) data.value.submission.hold = null;
@@ -886,7 +898,9 @@ async function unholdCard() {
     await load();
   } catch (err) {
     if (!active || id.value !== target) return;
-    holdError.value = err instanceof Error && err.message === t("auth.expired") ? err.message : t("review.hold.unholdFailed");
+    // 別人先解凍了：冷凍那一格會跟著消失，說明放在頁首
+    if (err instanceof ApiError && err.code === "review_not_held") done.value = t(unholdErrorKey(err));
+    else holdError.value = err instanceof Error && err.message === t("auth.expired") ? err.message : t(unholdErrorKey(err));
     if (err instanceof ApiError && err.status === 409) await load();
   } finally {
     holdBusy.value = false;
@@ -1372,6 +1386,8 @@ onMounted(() => { void load(); });
           <div v-if="hold" class="hold" role="status" data-hold-notice>
             <p class="hold__text">{{ hold.byMe ? $t("review.hold.noticeMine") : $t("review.hold.noticeOther", { name: hold.holder || $t("review.hold.someone") }) }}</p>
             <p class="subtle hold__time">{{ $t("review.hold.since", { time: dateTime(hold.at) }) }}</p>
+            <p v-if="hold.reason" class="hold__why" data-hold-reason>{{ $t("review.hold.reason", { reason: hold.reason }) }}</p>
+            <p v-if="!hold.canRelease" class="hold__time" data-hold-own>{{ $t("review.hold.ownHeld") }}</p>
             <div v-if="hold.canRelease && !hold.byMe && holdReasonOpen" class="field hold__reason">
               <label for="hold-reason">{{ $t("review.hold.reasonLabel") }}</label>
               <textarea id="hold-reason" v-model="holdReason" autocomplete="off" class="input" rows="3" :maxlength="NOTE_MAX" :disabled="holdBusy" />
@@ -1988,7 +2004,15 @@ onMounted(() => { void load(); });
           </fieldset>
           <!-- 拿不定主意、要先跟其他審核員討論：冷凍後誰都不能決定，卡留在清單上 -->
           <div v-if="canHold" class="field hold-entry">
-            <button type="button" class="btn" :disabled="busy || holdBusy" data-hold @click="holdCard">{{ $t("review.action.hold") }}</button>
+            <button v-if="!holdOpen" type="button" class="btn" :disabled="busy || holdBusy" data-hold @click="toggleHold(true)">{{ $t("review.action.hold") }}</button>
+            <template v-else>
+              <label for="hold-note">{{ $t("review.hold.holdReasonLabel") }}</label>
+              <textarea id="hold-note" v-model="holdNote" autocomplete="off" class="input" rows="2" :maxlength="HOLD_REASON_MAX" :disabled="busy || holdBusy" />
+              <div class="hold-entry__acts">
+                <button type="button" class="btn" :disabled="busy || holdBusy" :aria-busy="holdBusy" data-hold-confirm @click="holdCard">{{ $t("review.action.hold") }}</button>
+                <button type="button" class="btn btn--ghost" :disabled="holdBusy" data-hold-cancel @click="toggleHold(false)">{{ $t("dialog.cancel") }}</button>
+              </div>
+            </template>
             <p class="subtle small-note">{{ $t("review.hold.hint") }}</p>
             <p v-if="holdError" class="notice notice--error" role="alert">{{ holdError }}</p>
           </div>
@@ -2136,7 +2160,9 @@ onMounted(() => { void load(); });
 .hold { display: grid; gap: var(--s-2); justify-items: start; margin-top: var(--s-3); padding: var(--s-3); border-radius: var(--r-md); color: var(--warning-text); background: color-mix(in srgb, var(--warning-text) 10%, var(--surface)); min-width: 0; }
 .hold__text, .hold__time { margin: 0; overflow-wrap: anywhere; }
 .hold__time { color: var(--text-2); font-size: 13px; }
+.hold__why { margin: 0; color: var(--text); white-space: pre-wrap; overflow-wrap: anywhere; }
 .hold__reason { width: 100%; margin: 0; color: var(--text); }
+.hold__reason .input { min-height: 72px; }
 .hold__error { margin: 0; }
 .hold__release { min-height: var(--h-md); }
 /* 手機：解凍是這一格唯一的動作，照觸控主行動 44 */
@@ -2159,6 +2185,10 @@ onMounted(() => { void load(); });
 @media (max-width: 600px) { .reopen__action { min-height: var(--h-lg); } }
 .hold-entry { display: grid; gap: var(--s-2); justify-items: start; margin-bottom: 0; }
 .hold-entry .small-note { margin: 0; }
+.hold-entry .input { width: 100%; min-height: 72px; }
+.hold-entry__acts { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+.hold:lang(ko), .hold-entry:lang(ko), .blocked:lang(ko) { word-break: keep-all; }
+.hold:lang(ja), .hold-entry:lang(ja), .blocked:lang(ja) { word-break: auto-phrase; }
 .blocked { color: var(--warning-text); background: color-mix(in srgb, var(--warning-text) 10%, var(--surface)); margin: 0; }
 .reasons__label { margin: 0 0 var(--s-2); font-size: 14px; font-weight: 600; }
 .reasons { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-bottom: var(--s-2); }

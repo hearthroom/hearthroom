@@ -828,8 +828,8 @@ export async function fetchReviewAuthorActivity(id: string, token: string): Prom
   return json(await fetch(`${COMMUNITY_API}/review/${encodeURIComponent(id)}/author-activity`, { headers: { ...from(), ...authHeaders(token) } }));
 }
 
-/** 冷凍：holder 是冷凍人的顯示名；canRelease＝我能解凍（冷凍人自己，或管理員） */
-export interface ReviewHold { holder: string; at: number; byMe: boolean; canRelease: boolean }
+/** 冷凍：holder 是冷凍人的顯示名；at 也是「哪一次冷凍」的識別，解凍時帶回去；canRelease 只在自己的作品被別人冷凍時是 false */
+export interface ReviewHold { holder: string; at: number; reason: string; byMe: boolean; canRelease: boolean }
 
 /** 送審當下本站替這張單存的整份設定（快照）。作者身分不在快照裡，另放在 author。partial＝同步開的重審單，只有公開資料。 */
 export interface ReviewDetail {
@@ -1052,9 +1052,9 @@ export async function setCardFeatured(cardId: string, featured: boolean, token: 
 
 export const claimReview = (id: string, token: string) => reviewAction<{ id: string; claimedAt: number; generation: string }>(id, "claim", token);
 export const releaseReview = (id: string, token: string, generation?:string) => reviewAction<void>(id, "release", token, {generation});
-export const holdReview = (id: string, token: string, generation?: string) => reviewAction<{ hold: ReviewHold }>(id, "hold", token, { generation });
-/** 管理員解凍別人冷凍的卡要帶理由 */
-export const unholdReview = (id: string, token: string, reason?: string) => reviewAction<{ hold: null }>(id, "unhold", token, { reason });
+export const holdReview = (id: string, token: string, generation: string | undefined, reason: string) => reviewAction<{ hold: ReviewHold | null }>(id, "hold", token, { generation, reason });
+/** 解別人的冷凍要帶理由 */
+export const unholdReview = (id: string, token: string, heldAt: number, reason?: string) => reviewAction<{ hold: null }>(id, "unhold", token, { heldAt, reason });
 /** 撤銷重新審核（限管理員，要寫理由） */
 export const withdrawReopen = (id: string, token: string, reason: string) => reviewAction<{ status: string }>(id, "withdraw", token, { reason });
 /** 審核決定的內容（蓋章與改了 AI 的定案共用同一組欄位） */
