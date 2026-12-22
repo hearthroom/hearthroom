@@ -16,7 +16,7 @@ import CardGrid from "@/components/CardGrid.vue";
 import EventEntryDialog from "@/components/EventEntryDialog.vue";
 import { adultTagsVisible } from "@/lib/adult-consent";
 import { ApiError, fetchRoleDetail } from "@/lib/api";
-import { fetchEventCards, fetchEvents, firstBatchDeadline, myEvents, uncertain, withdrawEvent, type EventCard, type EventCards, type EventList, type EventSort, type EventSummary, type MyEntry, type MyEvent } from "@/lib/card-events";
+import { fetchEventCards, fetchEvents, firstBatchDeadline, myEvents, resubmitNote, uncertain, withdrawEvent, type EventCard, type EventCards, type EventList, type EventSort, type EventSummary, type MyEntry, type MyEvent } from "@/lib/card-events";
 import { cardThumb } from "@/lib/card-thumb";
 import { confirmDialog } from "@/lib/confirm";
 import { displayName } from "@/lib/display-name";
@@ -131,13 +131,14 @@ const myRows = computed(() => mine.value.filter(m => viewing.value.some(e => e.i
   const hint = entry.removed ? t("events.mine.removed.hint")
     : !open && !event.rehearsal ? t("events.editor.locked") + (event.contentResumeAt ? " " + t("events.editor.resume", { time: monthDayTime(event.contentResumeAt) }) : "")
     : locked && entry.updateCredits ? t("events.editor.credits", { n: entry.updateCredits })
+    : resubmitNote(event, entry) ? resubmitNote(event, entry)
     : event.contentResumeAt && now.value >= event.contentResumeAt ? t("events.editor.resumed")
     : entry.autoStatus === "failed" ? t("events.auto.failed")
     : updateOnly ? t("events.editor.fixed") + (event.contentUntil ? " " + t("events.editor.untilLock", { time: monthDayTime(event.contentUntil) }) : "")
     : entry.review !== "approved" ? (open ? t("events.mine.deadline", { time: monthDayTime(firstBatchDeadline(event)) }) : t("events.mine.missed"))
     : event.rehearsal ? t("events.trial") : out ? "" : group ? t("events.release.group", { n: group.no, time: monthDayTime(group.releaseAt) }) : firstRelease(event);
   return {
-    m, entry, hint, label: t(label), pre: !entry.removed && !out && !event.rehearsal,
+    m, entry, hint, resubmit: !!hint && hint === resubmitNote(event, entry), label: t(label), pre: !entry.removed && !out && !event.rehearsal,
     fix: !entry.removed && open && (entry.review === "none" ? t("events.enter.toReview") : entry.review === "rejected" ? t("events.mine.fix") : updateOnly && t("events.editor.update")),
     change: !entry.removed && event.phase === "signup",
   };
@@ -458,7 +459,7 @@ onBeforeUnmount(() => {
                 <div class="ev-mine__text">
                   <p class="ev-mine__name">{{ nameOf(row.entry) }} <span v-if="row.pre" class="chip ev-mine__pre">{{ t("events.editor.pre") }}</span> <span class="chip">{{ row.label }}</span></p>
                   <p v-if="mine.length > 1" class="subtle">{{ row.m.event.title }}</p>
-                  <p v-if="row.hint" class="muted ev-mine__hint">{{ row.hint }}</p>
+                  <p v-if="row.hint" class="muted ev-mine__hint" :class="{ 'ev-mine__hint--act': row.resubmit }">{{ row.hint }}</p>
                 </div>
                 <div v-if="row.fix || row.change" class="ev-mine__actions">
                   <RouterLink v-if="row.fix" class="btn" data-fix :to="lp(`/cards/${encodeURIComponent(row.entry.roleId)}/edit?section=publish`)">{{ row.fix }}</RouterLink>
@@ -570,6 +571,8 @@ onBeforeUnmount(() => {
 .ev-mine__text p { margin: 0; }
 .ev-mine__name { font-size: 15px; font-weight: 600; line-height: 1.5; }
 .ev-mine__hint { font-size: 13px; line-height: 1.6; font-variant-numeric: tabular-nums; }
+/* 不自己動手就趕不上：跟旁邊「審核中」「還沒送審」的說明要一眼分得開 */
+.ev-mine__hint--act { color: var(--danger); }
 .ev-mine__actions { display: flex; flex-wrap: wrap; gap: var(--s-2); }
 
 /* 篩選：跟首頁的類型列同一個樣子，名稱一欄、籤一欄；手機上一列不折行，橫向捲 */

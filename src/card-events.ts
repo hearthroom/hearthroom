@@ -294,8 +294,8 @@ export async function assignGroups(db: D1Database, id: string, items: { roleId: 
 // ---- 報名 ---------------------------------------------------------------------
 
 export type EntryReview = "none" | "pending" | "approved" | "rejected";
-/** removed：被站方移出這一屆，不能再報；不佔名額。自己退出的不列。 */
-export interface MyEntry { roleId: string; name: string | null; coverUrl: string | null; review: EntryReview; group: number | null; enteredAt: number; removed?: true; published?: true; updateCredits?: number; autoStatus?: string }
+/** removed：被站方移出這一屆，不能再報；不佔名額。自己退出的不列。resubmit：被拒，而且截止時不會自動送審。 */
+export interface MyEntry { roleId: string; name: string | null; coverUrl: string | null; review: EntryReview; group: number | null; enteredAt: number; removed?: true; published?: true; updateCredits?: number; autoStatus?: string; resubmit?: true }
 type Entry = { member_id: string; state: "entered" | "withdrawn" | "removed" };
 
 // 以下片段的 e 是 card_event_entries 的別名。
@@ -574,26 +574,39 @@ export async function retireCancelledEntries(env: Env, now: number): Promise<voi
 }
 
 /**
- * 一張參賽卡的審核結果（e 是報名列，c 是站上的卡片列）：看最新一張單。作者看不到還沒通過的改判單；封存還在排隊時沒有單，但對作者來說已經送審。
+ * 一張參賽卡的最新一張單（s）與那次送審封存的公開資料（v）；e 是報名列，c 是站上的卡片列。結果、名稱與封面都看這一張，才不會對不上。
+ * 作者看不到還沒通過的改判單。站上卡片列的名稱與封面要到公開時才更新，首次公開前是最初登記的舊資料，所以改讀封存的；
+ * 公開過的卡相反，還沒過審的新版不能蓋掉公開中的名稱，所以不接。
  * 寫成函式：review.ts 跟這裡互相引用，載入時還拿不到 FLIP_HIDDEN。
  */
-const ENTRY_REVIEW = () => `CASE WHEN EXISTS (SELECT 1 FROM hosting_seal_jobs j WHERE j.provider = e.provider AND j.source_role_id = e.source_role_id AND j.state = 'queued') THEN 'pending'
-      ELSE COALESCE((SELECT CASE WHEN s.status = 'superseded' THEN 'none' WHEN s.status = 'rejected' THEN 'rejected' WHEN s.status = 'approved' OR ${DECIDED} THEN 'approved' ELSE 'pending' END
-        FROM review_submissions s WHERE s.card_id = c.id AND (NOT ${FLIP_HIDDEN("s")} OR ${DECIDED}) ORDER BY s.submitted_at DESC, s.rowid DESC LIMIT 1), 'none') END`;
+const LATEST_REVIEW = () => `LEFT JOIN review_submissions s ON s.id = (SELECT s.id FROM review_submissions s
+      WHERE s.card_id = c.id AND (NOT ${FLIP_HIDDEN("s")} OR ${DECIDED}) ORDER BY s.submitted_at DESC, s.rowid DESC LIMIT 1)
+    LEFT JOIN hosting_versions v ON c.last_public_version_id IS NULL AND v.submission_id = s.id AND v.source_role_id = e.source_role_id AND v.provider = e.provider`;
+/** 審核結果，接在 LATEST_REVIEW 之後用。封存還在排隊時沒有單，但對作者來說已經送審。 */
+const ENTRY_REVIEW = `CASE WHEN EXISTS (SELECT 1 FROM hosting_seal_jobs j WHERE j.provider = e.provider AND j.source_role_id = e.source_role_id AND j.state = 'queued') THEN 'pending'
+      WHEN s.id IS NULL OR s.status = 'superseded' THEN 'none' WHEN s.status = 'rejected' THEN 'rejected' WHEN s.status = 'approved' OR ${DECIDED} THEN 'approved' ELSE 'pending' END`;
+/** 截止時的自動送審看哪一張單（e 是報名列）：還在審或通過的，或報名之後才送的。有這樣的單而且沒有作廢，就不會自動送。 */
+export const AUTO_REVIEW_SEEN = `(SELECT s.status FROM review_submissions s JOIN cards c ON c.id=s.card_id
+      WHERE c.provider=e.provider AND c.source_role_id=e.source_role_id AND (s.status IN ('pending','approved') OR s.submitted_at>=e.entered_at)
+      ORDER BY s.submitted_at DESC,s.rowid DESC LIMIT 1)`;
 
-/** 名稱與封面來自站上的卡片列；還沒送審的卡沒有，回 null，由網頁用作者自己的卡片清單補。 */
+/** 還沒送審的卡站上沒有名稱與封面，回 null，由網頁用作者自己的卡片清單補。 */
 export async function myEntries(db: D1Database, eventId: string, memberId: string, lang = "zh"): Promise<MyEntry[]> {
   // 指定索引：不指定時會掃整屆的報名列。
-  const { results } = await db.prepare(`SELECT e.source_role_id, e.state, e.update_credits, e.auto_status, e.group_no, e.entered_at, c.names, c.background_url, c.last_public_version_id IS NOT NULL AND c.event_release_held=0 AS published, ${ENTRY_REVIEW()} AS review
+  const { results } = await db.prepare(`SELECT e.source_role_id, e.state, e.update_credits, e.auto_status, e.group_no, e.entered_at, COALESCE(json_extract(v.public_role, '$.names'), c.names) AS names,
+      COALESCE(NULLIF(json_extract(v.public_role, '$.backgroundUrl'), ''), NULLIF(json_extract(v.public_role, '$.avatarUrl'), ''), NULLIF(c.background_url, '')) AS cover,
+      c.last_public_version_id IS NOT NULL AND c.event_release_held=0 AS published, ${ENTRY_REVIEW} AS review, ${AUTO_REVIEW_SEEN} AS auto_seen
     FROM card_event_entries e INDEXED BY card_event_by_member LEFT JOIN cards c ON c.provider = e.provider AND c.source_role_id = e.source_role_id
+    ${LATEST_REVIEW()}
     WHERE e.member_id = ? AND e.event_id = ? AND e.state IN ('entered','removed') AND ${NOT_DELETED("e")} ORDER BY e.entered_at, e.source_role_id`)
-    .bind(memberId, eventId).all<{ source_role_id: string; state: Entry["state"]; update_credits: number; auto_status: string | null; group_no: number | null; entered_at: number; published: number; names: string | null; background_url: string | null; review: EntryReview }>();
+    .bind(memberId, eventId).all<{ source_role_id: string; state: Entry["state"]; update_credits: number; auto_status: string | null; group_no: number | null; entered_at: number; published: number; names: string | null; cover: string | null; review: EntryReview; auto_seen: string | null }>();
   return results.map((r) => ({
-    roleId: r.source_role_id, name: r.names ? pickLocale(JSON.parse(r.names), lang) : null, coverUrl: r.background_url, review: r.review, group: r.group_no, enteredAt: r.entered_at,
+    roleId: r.source_role_id, name: r.names ? pickLocale(JSON.parse(r.names), lang) : null, coverUrl: r.cover, review: r.review, group: r.group_no, enteredAt: r.entered_at,
     ...(r.state === "removed" ? { removed: true as const } : {}),
     ...(r.update_credits ? { updateCredits: r.update_credits } : {}),
     ...(r.auto_status === "failed" && r.review === "none" ? { autoStatus: "failed" } : {}),
     ...(r.published ? { published: true as const } : {}),
+    ...(r.review === "rejected" && r.auto_seen && r.auto_seen !== "superseded" ? { resubmit: true as const } : {}),
   }));
 }
 
@@ -611,13 +624,14 @@ export interface StaffEntry {
 export async function eventEntries(db: D1Database, eventId: string, lang: string, adultAllowed: boolean): Promise<StaffEntry[]> {
   const { results } = await db.prepare(`SELECT e.source_role_id AS roleId, CAST(COALESCE(c.id, n.num) AS TEXT) AS cardId,
       e.update_credits AS credits, e.auto_status AS auto, e.group_no AS "group",
-      COALESCE(c.names, json_extract(e.signup_preview, '$.names')) AS names, COALESCE(NULLIF(c.author_name, ''), NULLIF(m.display_name, ''), m.handle, '') AS author,
-      json_extract(e.signup_preview, '$.adult') IS 1 OR c.rating IS 'R' OR (SELECT s.rating FROM review_submissions s WHERE s.card_id = c.id ORDER BY s.submitted_at DESC, s.rowid DESC LIMIT 1) IS 'R' AS adult, ${ENTRY_REVIEW()} AS review,
+      COALESCE(json_extract(v.public_role, '$.names'), c.names, json_extract(e.signup_preview, '$.names')) AS names, COALESCE(NULLIF(c.author_name, ''), NULLIF(m.display_name, ''), m.handle, '') AS author,
+      json_extract(e.signup_preview, '$.adult') IS 1 OR c.rating IS 'R' OR (SELECT s.rating FROM review_submissions s WHERE s.card_id = c.id ORDER BY s.submitted_at DESC, s.rowid DESC LIMIT 1) IS 'R' AS adult, ${ENTRY_REVIEW} AS review,
       CASE WHEN e.state = 'removed' THEN 'removed' WHEN NOT ${NOT_DELETED("e")} THEN 'deleted' WHEN ${STAFF_HIDDEN("e.provider", "e.source_role_id")} THEN 'hidden'
         WHEN EXISTS (SELECT 1 FROM reviewer_card_deletions d WHERE d.provider = e.provider AND d.source_role_id = e.source_role_id AND d.state <> 'restored') THEN 'purged' ELSE 'entered' END AS state
     FROM card_event_entries e LEFT JOIN cards c ON c.provider = e.provider AND c.source_role_id = e.source_role_id
     LEFT JOIN card_numbers n ON n.provider = e.provider AND n.source_role_id = e.source_role_id
     LEFT JOIN members m ON m.id = e.member_id
+    ${LATEST_REVIEW()}
     WHERE e.event_id = ? AND e.state <> 'withdrawn' ORDER BY e.entered_at, e.source_role_id`)
     .bind(eventId).all<Omit<StaffEntry, "name" | "adult"> & { names: string | null; adult: number; credits: number; auto: string | null }>();
   return results.map(({ names, adult, credits, auto, ...r }) => {

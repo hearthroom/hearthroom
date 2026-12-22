@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import EventEntryDialog from "@/components/EventEntryDialog.vue";
-import { enterEvent, entryStatus, fetchEvents, myEvents, uncertain, withdrawEvent, type MyEvent } from "@/lib/card-events";
+import { enterEvent, entryStatus, fetchEvents, myEvents, resubmitNote, uncertain, withdrawEvent, type MyEvent } from "@/lib/card-events";
 import { confirmDialog } from "@/lib/confirm";
 import { monthDayTime } from "@/lib/format";
 import { DEFAULT_PROVIDER } from "@/lib/provider";
@@ -36,6 +36,8 @@ const hint = computed(() => {
   if (!event) return "";
   if (event.contentLocked) return t("events.editor.locked") + (event.contentResumeAt ? " " + t("events.editor.resume", { time: monthDayTime(event.contentResumeAt) }) : "");
   if (event.autoStatus === "failed") return t("events.auto.failed");
+  const resubmit = resubmitNote(event, entry.value);
+  if (resubmit) return resubmit;
   if (event.contentResumeAt && now.value >= event.contentResumeAt) return t("events.editor.resumed");
   if (event.updateCredits && event.contentUntil && now.value >= event.contentUntil) return t("events.editor.credits", { n: event.updateCredits });
   if (event.rehearsal) return t("events.trial");
@@ -135,7 +137,7 @@ async function change(eventId: string, title: string, leave = false) {
         <span class="chip">{{ visibility?.everPublic ? t("mine.badge.listed") : t("events.editor.pre") }}</span>
         <span v-if="!visibility?.everPublic">{{ t(entry.review === "approved" ? (entered.rehearsal ? "events.mine.approved.trial" : "events.mine.approved") : entry.review === "none" ? "events.mine.none" : entry.review === "pending" ? "mine.badge.pending" : "mine.badge.rejected") }}</span>
       </div>
-      <p class="subtle">{{ hint }}</p>
+      <p class="subtle" :class="{ 'enroll-act': hint && entered && hint === resubmitNote(entered, entry) }">{{ hint }}</p>
       <div v-if="entered.phase === 'signup'" class="enrollment__row">
         <button type="button" class="btn" :disabled="busy || writing" data-editor-replace @click="swapping = current">{{ t("events.mine.replace") }}</button>
         <button type="button" class="btn btn--ghost" :disabled="busy || writing" data-editor-withdraw @click="change(entered.id, entered.title, true)">{{ t("events.mine.withdraw") }}</button>
@@ -159,6 +161,7 @@ async function change(eventId: string, title: string, leave = false) {
 </template>
 
 <style scoped>
+.subtle.enroll-act { color: var(--danger); }
 .enrollment { display: grid; gap: var(--s-3); padding: var(--s-4); }
 .enrollment h3, .enrollment p { margin: 0; }
 .enrollment h3 { font-size: 16px; }

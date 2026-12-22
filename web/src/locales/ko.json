@@ -7534,6 +7534,7 @@
   "events.mine.removed": "재참가 금지",
   "events.mine.removed.hint": "이 회차에 다시 참가할 수 없어요. 공개된 버전에는 영향이 없어요.",
   "events.mine.deadline": "마감 시 미제출 카드는 자동 제출돼요. {time}까지 승인되면 첫 공개에 포함돼요.",
+  "events.mine.resubmit": "이 카드는 자동으로 제출되지 않아요. 수정한 뒤 {time}까지 다시 심사를 요청해 주세요.",
   "events.mine.missed": "업데이트 마감 전에 심사를 통과하지 못해 이 대회에서는 공개되지 않아요.",
   "events.mine.fix": "이유를 보고 수정하기",
   "events.mine.replace": "참가 카드 교체",
