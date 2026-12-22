@@ -388,6 +388,8 @@ const holdBusy = ref(false);
 const holdError = ref("");
 /** 解別人的冷凍：先按解凍才展開理由欄 */
 const holdReasonOpen = ref(false);
+/** 打開理由欄時看到的那次冷凍 */
+let holdReasonAt = 0;
 const holdReason = ref("");
 /** 冷凍時寫給其他審核員看的理由（選填）。按「冷凍並討論」才展開，不填也能確認 */
 const holdOpen = ref(false);
@@ -882,13 +884,13 @@ async function unholdCard() {
   const current = hold.value;
   if (busy.value || holdBusy.value || !current?.canRelease) return;
   // 解別人的冷凍要寫理由：第一次按只展開理由欄
-  if (!current.byMe && !holdReasonOpen.value) { holdReasonOpen.value = true; return; }
+  if (!current.byMe && !holdReasonOpen.value) { holdReasonAt = current.at; holdReasonOpen.value = true; return; }
   if (!current.byMe && !holdReason.value.trim()) return;
   const target = id.value;
   holdBusy.value = true;
   holdError.value = "";
   try {
-    await unholdReview(target, await token(), current.at, current.byMe ? undefined : holdReason.value.trim());
+    await unholdReview(target, await token(), current.byMe ? current.at : holdReasonAt, current.byMe ? undefined : holdReason.value.trim());
     if (!active || id.value !== target) return;
     // 先在畫面上拿掉冷凍：解凍後冷凍人可能沒領著（單子正被別人領著讀），重讀會被擋，舊畫面不能還寫著「已冷凍」
     if (data.value?.submission.id === target) data.value.submission.hold = null;
@@ -901,7 +903,10 @@ async function unholdCard() {
     // 別人先解凍了：冷凍那一格會跟著消失，說明放在頁首
     if (err instanceof ApiError && err.code === "review_not_held") done.value = t(unholdErrorKey(err));
     else holdError.value = err instanceof Error && err.message === t("auth.expired") ? err.message : t(unholdErrorKey(err));
-    if (err instanceof ApiError && err.status === 409) await load();
+    if (err instanceof ApiError && err.status === 409) {
+      await load();
+      if (active && id.value === target && hold.value) holdReasonAt = hold.value.at;
+    }
   } finally {
     holdBusy.value = false;
   }

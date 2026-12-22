@@ -207,6 +207,28 @@ describe("冷凍並討論", () => {
     expect(await metric("release", "success")).toBe(1);
   });
 
+  it("重送舊的解凍時卡已重新冷凍：不能說成已解凍", async () => {
+    const id = await freeze("rev-a", "先討論");
+    const first = await heldAt();
+    expect((await release(id, "rev-b", "可以審了", first)).status).toBe(200);
+    await act(id, "claim", "mgr");
+    expect((await act(id, "hold", "mgr", { reason: "又發現一處" })).status).toBe(200);
+    const again = await release(id, "rev-b", "可以審了", first);
+    expect(again.status).toBe(409);
+    expect(await again.json()).toMatchObject({ error: "review_hold_changed", hold: { reason: "又發現一處" } });
+    expect((await queue("rev-b"))[0].hold).toMatchObject({ reason: "又發現一處" });
+  });
+
+  it("轉人工的單對作者藏起來：作者亂填冷凍時間解凍，也讀不到冷凍人與理由", async () => {
+    const id = await freeze("rev-a", "先討論");
+    const author = (await env.DB.prepare("SELECT member_id FROM hosting_versions WHERE submission_id=?").bind(id).first<{ member_id: string }>())!.member_id;
+    await env.DB.prepare("INSERT INTO reviewers (member_id, granted_at, granted_by) VALUES (?, 1, 'test')").bind(author).run();
+    await env.DB.prepare("UPDATE review_submissions SET manual_review_id='manual-1' WHERE id=?").bind(id).run();
+    const res = await release(id, "author-token", "放行", 1);
+    expect(res.status).toBe(403);
+    expect(await res.json()).toEqual({ error: "review_own_card" });
+  });
+
   it("兩人同時解凍只有一個生效", async () => {
     const id = await freeze();
     const at = await heldAt();

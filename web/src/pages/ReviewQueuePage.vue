@@ -166,8 +166,8 @@ async function claim(item: ReviewQueueItem) {
   }
 }
 
-/** 正在寫解凍理由的那一列 */
-const releasing = ref<{ id: string; reason: string } | null>(null);
+/** 正在寫解凍理由的那一列。heldAt 是打開理由欄時看到的那次冷凍：清單中途重讀、換成新的冷凍時，不能用舊理由解掉它 */
+const releasing = ref<{ id: string; heldAt: number; reason: string } | null>(null);
 const isReleasing = (item: ReviewQueueItem) => !!item.hold?.canRelease && releasing.value?.id === item.id;
 function cancelRelease(item: ReviewQueueItem) {
   releasing.value = null;
@@ -179,7 +179,7 @@ async function unhold(item: ReviewQueueItem) {
   const open = releasing.value?.id === item.id ? releasing.value : null;
   if (!item.hold.byMe && !open) {
     rowError.value = null;
-    releasing.value = { id: item.id, reason: "" };
+    releasing.value = { id: item.id, heldAt: item.hold.at, reason: "" };
     void nextTick(() => document.getElementById(`unhold-${item.id}`)?.focus());
     return;
   }
@@ -189,12 +189,17 @@ async function unhold(item: ReviewQueueItem) {
   try {
     const token = await session.accessToken();
     if (!token) throw new Error(t("auth.expired"));
-    await unholdReview(item.id, token, item.hold.at, item.hold.byMe ? undefined : open!.reason.trim());
+    await unholdReview(item.id, token, item.hold.byMe ? item.hold.at : open!.heldAt, item.hold.byMe ? undefined : open!.reason.trim());
     item.hold = null;
-    releasing.value = null;
+    if (open) releasing.value = null;
   } catch (err) {
     rowError.value = { id: item.id, text: err instanceof Error && err.message === t("auth.expired") ? err.message : t(unholdErrorKey(err)) };
-    if (err instanceof ApiError && err.status === 409) void load();
+    if (err instanceof ApiError && err.status === 409) {
+      await load();
+      // 已經說了「重新冷凍」並換上新的冷凍理由：下一次按就是解這一次
+      const now = items.value.find((row) => row.id === item.id)?.hold;
+      if (open && now) open.heldAt = now.at;
+    }
   } finally {
     busy.value = null;
   }
@@ -360,7 +365,7 @@ onMounted(() => {
             <!-- 改判單：誰發起、何時、原本哪天駁回（ui-flip-approve.md）；只有發起人能處理，別人看到有人在看 -->
             <p v-if="item.flip" class="row__meta" data-flip-by>{{ $t("review.flipApprove.queueSubline", { name: item.flip.by, time: relativeTime(item.flip.at), rejectedAt: item.flip.rejectedAt ? monthDay(localDate(item.flip.rejectedAt)) : "—" }) }}</p>
             <p v-if="item.hold" class="row__meta row__hold" data-hold-by>{{ item.hold.byMe ? $t("review.hold.byMe") : $t("review.hold.by", { name: item.hold.holder || $t("review.hold.someone") }) }} · {{ relativeTime(item.hold.at) }}</p>
-            <p v-if="item.hold?.reason" class="row__hold-reason" data-hold-reason>{{ $t("review.hold.reason", { reason: item.hold.reason }) }}</p>
+            <p v-if="item.hold?.reason" class="row__hold-reason" :class="{ 'row__hold-reason--full': isReleasing(item) }" data-hold-reason>{{ $t("review.hold.reason", { reason: item.hold.reason }) }}</p>
             <p v-if="item.hold && !item.hold.canRelease" class="row__hold-reason" data-hold-own>{{ $t("review.hold.ownHeld") }}</p>
             <p v-if="rowError?.id === item.id && !isReleasing(item)" class="notice notice--error row__error" role="alert">{{ rowError.text }}</p>
           </div>
@@ -436,6 +441,7 @@ onMounted(() => {
 .chip--flip { background: var(--accent-tint); color: var(--accent-text); }
 .row__hold { color: var(--warning-text); overflow-wrap: anywhere; }
 .row__hold-reason { margin: 0; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.row__hold-reason--full { display: block; -webkit-line-clamp: none; }
 .row__hold-reason:lang(ko), .row__release:lang(ko) { word-break: keep-all; }
 .row__hold-reason:lang(ja), .row__release:lang(ja) { word-break: auto-phrase; }
 .row__release { grid-column: 1 / -1; margin: 0; grid-row: 2; }
