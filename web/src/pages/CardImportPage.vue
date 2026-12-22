@@ -1433,7 +1433,6 @@ p.ci__note { text-wrap: balance; }
   .ci__pick-btn { width: 100%; }
 }
 @media (max-width: 480px) {
-  .ci__kv { grid-template-columns: minmax(92px, 42%) minmax(0, 1fr); }
   .ci__panel { padding: var(--s-4); }
   .ci__stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ci__actions, .ci__actions--primary { flex-direction: column; align-items: stretch; }
