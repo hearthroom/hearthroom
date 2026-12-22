@@ -9026,7 +9026,7 @@
           "Author assets"
         ],
         "summary": "Read the display rules of a role for rendering",
-        "description": "Player-side read of a role's display rules, used by clients to render the chat. Any bearer-authenticated caller may read it for any existing role (no visibility check, matching the role-detail gate). On the `/open/v1` prefix this route is not in the guest allow-list, so a bearer token is required. Only assets with `status: passed` are served; when the asset is missing or not passed, the empty shape (`rules: []`, `status: none`, `version: 0`, `pageMode: classic`) is returned. `rejectReason` is never included on this route. With operationId and conversationId, Workshop display rules match the immutable admission metadata workshopHash; current consent changes affect the next admission. Original-author DLC shares the base agent configuration trust model; player extensions have no scripts or SDK access.",
+        "description": "Returns the display rules and page assets the play page applies. This endpoint serves the first-party play page and is not available to other integrations. Authors read their own configuration with `getMyAuthorAsset`. Only assets with `status: passed` are served; when the asset is missing or not passed, the empty shape (`rules: []`, `status: none`, `version: 0`, `pageMode: classic`) is returned. `rejectReason` is never included on this route. With operationId and conversationId, Workshop display rules match the immutable admission metadata workshopHash; current consent changes affect the next admission. Original-author DLC shares the base agent configuration trust model; player extensions have no scripts or SDK access.",
         "security": [
           {
             "userToken": []
@@ -9062,7 +9062,7 @@
                 "cardContexts"
               ]
             },
-            "description": "Pass `cardContexts` to add `features.cardContexts` to the response. Without it the response is unchanged."
+            "description": "Used by the first-party play page. Pass `cardContexts` to add `features.cardContexts` to the response. Without it the response is unchanged."
           }
         ],
         "responses": {
@@ -9096,6 +9096,16 @@
               }
             }
           },
+          "403": {
+            "description": "`forbidden`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "`role_not_found`.",
             "content": {
@@ -9119,7 +9129,7 @@
         },
         "x-arkolink": {
           "summary": "Read agent display rules for rendering",
-          "description": "Returns presentation rules for an accessible agent configuration by ID across application tenants. Public and unlisted configurations are guest-readable; an explicit private configuration requires its author with role.read or chat.play. Missing, inaccessible or taken-down assets return 404. The compatibility status passed describes render eligibility, not community approval. Private instructions and Lorebooks are not included."
+          "description": "Returns the display rules and page assets the play page applies. This endpoint serves the first-party play page and is not available to other integrations. Authors read their own agent configuration with `getMyAuthorAsset`. Missing, inaccessible or taken-down assets return 404. The compatibility status passed describes render eligibility, not community approval. Private instructions and Lorebooks are not included."
         }
       }
     },
@@ -9355,7 +9365,7 @@
         },
         "x-arkolink": {
           "summary": "Read the compatibility preview-page response",
-          "description": "Arkolink currently returns an empty preview document (doc=null, version=0, skinId=\"\"). It requires roleId; an invalid supplied bearer is rejected. Agent display rules are available from role/author-asset/serve."
+          "description": "Arkolink currently returns an empty preview document (doc=null, version=0, skinId=\"\"). It requires roleId; an invalid supplied bearer is rejected."
         }
       }
     },
@@ -23051,7 +23061,7 @@
             }
           },
           "400": {
-            "description": "`invalid_arguments` — malformed body, an invalid declaration, an unresolved reference, fixed material over budget, or contexts not enabled on this platform.",
+            "description": "`invalid_arguments` — malformed body, an invalid declaration, an unresolved reference, fixed material over budget, or contexts not enabled on this platform. When contexts are not enabled, `message` is `card_contexts_disabled`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -24013,7 +24023,7 @@
           "Author assets"
         ],
         "summary": "Read the full opening page of a role",
-        "description": "Streams the opening page that `serveAuthorAsset` describes with `openingPageUrl`. Access is exactly the same as `serveAuthorAsset` with the same query: what the caller may render, the caller may read here. Used for private agent configurations, trials, versions pending review and drafts; published versions are served from the public assets URL instead. A stored object that cannot be read falls back to the stored copy when one exists, and is never returned as an empty page.",
+        "description": "Streams the full opening page that `openingPageUrl` points to. Authors read their own opening pages here with their own token. Otherwise this endpoint serves the first-party play page. A stored object that cannot be read falls back to the stored copy when one exists, and is never returned as an empty page.",
         "security": [
           {
             "userToken": []
@@ -24091,6 +24101,16 @@
               }
             }
           },
+          "403": {
+            "description": "`forbidden`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "404": {
             "description": "`role_not_found` — no accessible role, or it has no opening page.",
             "content": {
@@ -24124,7 +24144,7 @@
         },
         "x-arkolink": {
           "summary": "Read the full opening page",
-          "description": "Streams the opening page HTML of an accessible agent configuration with the same access rules as the display-rules read. Responses are private, uncached and sandboxed."
+          "description": "Streams the full opening page that `openingPageUrl` points to. Authors read their own opening pages here with their own token. Otherwise this endpoint serves the first-party play page. Responses are private, uncached and sandboxed."
         }
       }
     },
@@ -25353,7 +25373,7 @@
           },
           "features": {
             "type": "object",
-            "description": "Platform-wide feature switches, present only when requested with `includeFeatures`. A provider that does not know a feature leaves it out; read that as off.",
+            "description": "Platform-wide feature switches for the first-party play page, present only when requested with `includeFeatures`. A provider that does not know a feature leaves it out; read that as off.",
             "properties": {
               "cardContexts": {
                 "type": "boolean",
@@ -25373,7 +25393,7 @@
           },
           "openingPageUrl": {
             "type": "string",
-            "description": "Where to fetch the full opening page when there is one. For a published version this is an absolute, immutable public URL on the assets domain (`https://assets.arkolink.com/opening/<sha256>.html`, CORS `*`); otherwise (private agent configuration, trial, pending review, draft) it is an API path relative to the API origin (`/open/v1/role/author-asset/opening?…`) carrying the same `roleId`, `conversationId`, `operationId` and `workshopTrial` as this request, read with the same bearer token. Fetch it only when the page is shown. `\"\"` when there is no opening page."
+            "description": "Where the play page fetches the full opening page when there is one. Fetch it only when the page is shown. `\"\"` when there is no opening page."
           }
         }
       },
