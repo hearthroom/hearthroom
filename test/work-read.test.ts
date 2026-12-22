@@ -303,6 +303,8 @@ it('returns only authorized contributors across cold and warm public aggregates'
  await upsertCard(env.DB,role({roleId:crypto.randomUUID(),authorNumId:11,name:'Stale allowed fixture',tags:['劇情','Stale allowed']}),Date.now(),{status:'approved'});
  const {network}=providerFixture('private');
  const origin='https://exclude-public-catalog.test';
+ const startedAt=Date.now();
+ vi.spyOn(Date,'now').mockReturnValue(startedAt);
  for(let i=0;i<2;i++){
   const cases=[
    ['/v1/tags',{items:expect.arrayContaining([{tag:'劇情',n:1},{tag:'Stale allowed',n:1}])}],
@@ -321,6 +323,24 @@ it('returns only authorized contributors across cold and warm public aggregates'
  }
  expect(network).toHaveBeenCalledTimes(1);
  expect(await opsMetrics(env.DB)).toContain('hearthroom_aggregate_proof_exclusions_total{source="request",outcome="confirmed"} 1');
+});
+
+it('rechecks authority instead of accepting a future-dated proof after clock rollback',async()=>{
+ await managedFixture();
+ const {current,network}=providerFixture('public');
+ const origin='https://aggregate-clock-rollback.test';
+ const startedAt=Date.now();
+ const now=vi.spyOn(Date,'now').mockReturnValue(startedAt);
+ const cold=await request(origin+'/v1/tags');
+ expect(cold.status).toBe(200);
+ expect((await cold.json() as {items:unknown[]}).items.length).toBeGreaterThan(0);
+ expect(network).toHaveBeenCalledTimes(1);
+ current.access='private';
+ now.mockReturnValue(startedAt-180);
+ const warm=await request(origin+'/v1/authors');
+ expect(warm.status).toBe(200);
+ expect(await warm.json()).toMatchObject({items:[]});
+ expect(network).toHaveBeenCalledTimes(2);
 });
 
 it('rejects the aggregate if the authority response omits a candidate',async()=>{
@@ -1465,9 +1485,14 @@ it.each(['G','P','PG12','PG15','R'])('preserves the approved public %s classific
 });
 
 it.each(['headers','body'] as const)('enforces the real three-second deadline during %s and exhausts exactly one retry',async phase=>{
- await managedFixture();const {network}=providerFixture('public');const started=performance.now();
+ await managedFixture();const {network}=providerFixture('public');const deadlines=vi.spyOn(AbortSignal,'timeout');
+ const attempts:AbortSignal[]=[];
+ const events:string[]=[];
  network.mockImplementation(async(_input,init)=>{
   const signal=init!.signal!;
+  attempts.push(signal);
+  events.push('start');
+  signal.addEventListener('abort',()=>{ events.push(signal.reason?.name); },{once:true});
   if(phase==='headers')return new Promise<Response>((_resolve,reject)=>signal.addEventListener('abort',()=>reject(signal.reason),{once:true}));
   return new Response(new ReadableStream({start(controller){
    controller.enqueue(new TextEncoder().encode('{"items":['));
@@ -1475,7 +1500,15 @@ it.each(['headers','body'] as const)('enforces the real three-second deadline du
   }}),{headers:{'Content-Type':'application/json'}});
  });
  const result=await board();expect(result.response.status).toBe(503);expect(result.body).toEqual({error:'visibility_provider_unavailable'});expect(network).toHaveBeenCalledTimes(2);
- expect(performance.now()-started).toBeGreaterThanOrEqual(6000);
+ // Workers expose the wall clock through performance.now(). Check the real
+ // timer that reached each fetch rather than subtracting two wall timestamps.
+ expect(events).toEqual(['start','TimeoutError','start','TimeoutError']);
+ expect(new Set(attempts).size).toBe(2);
+ for(const signal of attempts){
+  const i=deadlines.mock.results.findIndex(r=>r.type==='return'&&r.value===signal);
+  expect(i).toBeGreaterThanOrEqual(0);
+  expect(deadlines.mock.calls[i]).toEqual([3000]);
+ }
  const metrics=await opsMetrics(env.DB);for(const attempt of ['initial','retry'])expect(metrics).toContain(`hearthroom_visibility_provider_failures_total{attempt="${attempt}",outcome="timeout"} 1`);
  expect(metrics).toContain('hearthroom_visibility_provider_retries_total{operation="public_batch",outcome="exhausted"} 1');
 },15000);
