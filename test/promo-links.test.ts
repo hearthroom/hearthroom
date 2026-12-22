@@ -110,6 +110,7 @@ it('all configured targets are safe local landings with attribution', () => {
       : ['bh-60073-ultra-20261219', 'blog-ultra-20261220'].includes(code) ? 'JJZQN4WZ'
       : ['vc-dragon-20261221', 'blog-dragon-20261221'].includes(code) ? 'MA55NGV5'
       : ['bh-33651-ark-20261221', 'blog-ark-20261221'].includes(code) ? '3UV6DRZ7'
+      : code === 'bh-40823-misaka-20261222' ? 'PK8CX4Q6'
       : MALIANG_CODES.includes(code) ? '6M9ZV5FS' : '94A9H94Z';
     if (NOREF_CODES.includes(code)) expect(url.searchParams.has('ref')).toBe(false);
     else expect(url.searchParams.get('ref')).toBe(authorRef);
@@ -191,6 +192,7 @@ it.each([
   ['blog-dragon-20261221', '/cards/106861', 'MA55NGV5', 'blog', 'blog'],
   ['bh-33651-ark-20261221', '/cards/107383', '3UV6DRZ7', 'bahamut', 'forum'],
   ['blog-ark-20261221', '/cards/107383', '3UV6DRZ7', 'blog', 'blog'],
+  ['bh-40823-misaka-20261222', '/cards/101551', 'PK8CX4Q6', 'bahamut', 'forum'],
 ])('serves the approved promotion short link %s for GET and HEAD', async (code, path, ref, source, medium) => {
   const expected = `${path}?ref=${ref}&utm_source=${source}&utm_medium=${medium}&utm_campaign=${code}`;
   for (const method of ['GET', 'HEAD']) {
