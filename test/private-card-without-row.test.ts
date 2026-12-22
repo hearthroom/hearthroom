@@ -17,6 +17,8 @@ const AUTHOR = 11001, OTHER = 11002, CARD = "rowless-card";
 const flags = env as { WORK_SHARING_ENABLED?: string; ASYNC_SEAL_ENABLED?: string };
 let author: string;
 let providerDown = false;
+/** Provider 認得作者本人讀自己的原稿。 */
+let authorReadsSource = false;
 /** 封存副本相對於完整卡片的差異。 */
 let sealedAs: Record<string, unknown> = {};
 
@@ -29,12 +31,14 @@ beforeEach(async () => {
   legacyPolicyFixture();
   const policies = globalThis.fetch;
   providerDown = false;
+  authorReadsSource = false;
   sealedAs = {};
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     if (providerDown) return new Response(null, { status: 503 });
     const { pathname } = new URL(input instanceof Request ? input.url : String(input));
     // 私人卡只有真的玩過的人讀得到；這裡沒有人玩過
-    if (pathname === "/open/v1/role/detail") return new Response(null, { status: 404 });
+    if (pathname === "/open/v1/role/detail")
+      return authorReadsSource && new Headers(init?.headers).get("Authorization") === "Bearer author" ? Response.json({ accountNumId: AUTHOR }) : new Response(null, { status: 404 });
     const id = /\/hosting\/revisions\/([^/]+)\/review$/.exec(pathname)?.[1];
     return id ? sealedReview(id) : policies(input, init);
   });
@@ -128,7 +132,16 @@ describe("a brand-new private card that enters an event", () => {
     expect(await byNumber("author")).toBe(200);
     expect(await byNumber("other")).toBe(404);
     expect(await byNumber("")).toBe(404);
-    expect((await call("GET", `/v1/cards/${number}/platforms`)).status).toBe(200);
+  });
+
+  it("gives its author a playable copy, and nobody else", async () => {
+    expect((await enter()).status).toBe(200);
+    authorReadsSource = true;
+    const copies = (token: string) => call("GET", `/v1/me/card-copies/${CARD}`, undefined, token);
+    const own = await copies("author");
+    expect([own.status, own.json.copies]).toMatchObject([200, [{ roleId: CARD, status: "source" }]]);
+    expect((await copies("other")).status).toBe(404);
+    expect((await copies("")).status).toBe(401);
   });
 
   it("does not leave a card row the public lists can see", async () => {
