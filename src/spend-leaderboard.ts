@@ -97,14 +97,17 @@ spendLeaderboardRoutes.get('/v1/cards/:id/leaderboard',async c=>{
    LEFT JOIN members m ON m.id=coalesce(x.owner_member_id,i.member_id)
    LEFT JOIN leaderboard_privacy p ON p.member_id=m.id`).bind(JSON.stringify(ids)).all<Profile>()).results:[];
   const profiles=new Map(rows.map(r=>[r.public_no,r]));
+  // Retired and test accounts never appear. Ranks keep the provider's numbering:
+  // one page cannot tell how many were left out on the pages before it.
+  const listed=(r:RawPlayer)=>{const p=profiles.get(String(r.accountNumId));return p?.account_class!=='test'&&!p?.fenced;};
+  const self=raw.self&&listed(raw.self)?raw.self:null;
   const project=(r:RawPlayer)=>{
    const p=profiles.get(String(r.accountNumId));
-   if(p?.account_class==='test'||p?.fenced)throw new HttpError(503,'leaderboard_unavailable');
    const anonymous=!p?.handle||effectiveAnonymous({anonymous:!!p.anonymous,mode:p.overrides?JSON.parse(p.overrides)[keyOf(card)]??'inherit':'inherit',revision:0});
    return projectPlayer({...r,nickname:p?.display_name||p?.handle||'',avatarUrl:p?.avatar_url||'',handle:p?.handle,isSelf:r.accountNumId===viewer?.externalId},anonymous);
   };
-  const selfState=!viewer?'guest':viewer.accountClass==='test'?'test':viewer.externalId===card.author_num_id?'author':raw.self?'ranked':'unranked';
-  const result={list:raw.list.map(project),self:raw.self?project(raw.self):null,total:raw.total,offset,nextOffset:offset+raw.list.length<raw.total?offset+raw.list.length:null,selfState,...(raw.updatedAt?{updatedAt:raw.updatedAt}:{}),
+  const selfState=!viewer?'guest':viewer.accountClass==='test'?'test':viewer.externalId===card.author_num_id?'author':self?'ranked':'unranked';
+  const result={list:raw.list.filter(listed).map(project),self:self?project(self):null,total:raw.total,offset,nextOffset:offset+raw.list.length<raw.total?offset+raw.list.length:null,selfState,...(raw.updatedAt?{updatedAt:raw.updatedAt}:{}),
    ...((selfState==='ranked'||selfState==='unranked')&&raw.viewerCredits!==undefined?{viewerCredits:raw.viewerCredits}:{}),
    // The author's own spend is never ranked and is shown only to the author.
    ...(selfState==='author'&&raw.authorCredits!==undefined?{authorCredits:raw.authorCredits}:{}),...(viewer?{privacy:await readPrivacy(c.env.DB,viewer.id,keyOf(card))}:{})};

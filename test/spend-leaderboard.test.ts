@@ -104,3 +104,18 @@ it('keeps a test-account author excluded and without a figure',async()=>{
  const test=await (await SELF.fetch('https://c.test/v1/cards/100001/leaderboard',{headers:bearer('author')})).json() as any;
  expect(test.selfState).toBe('test');expect(Object.hasOwn(test,'authorCredits')).toBe(false);
 });
+
+it('leaves out a fenced or test account instead of failing the whole board',async()=>{
+ const fenced=await makeMember(279),tester=await makeMember(80002);
+ await env.DB.prepare("INSERT OR REPLACE INTO legacy_account_fence(public_no,member_id,request_id,created_at) VALUES(279,?,'synthetic',1)").bind(fenced).run();
+ await env.DB.prepare("UPDATE members SET account_class='test' WHERE id=?").bind(tester).run();
+ await makeMember(80001);
+ const row=(rank:number,accountNumId:number)=>({rank,credits:String(100-rank),accountNumId});
+ spendGateway.read=async()=>({list:[row(1,279),row(2,80001),row(3,80002),row(4,80003)],self:row(2,80001),total:14});
+ const res=await SELF.fetch('https://c.test/v1/cards/100001/leaderboard',{headers:bearer('player')});
+ expect(res.status).toBe(200);const body=await res.json() as any;
+ // Ranks stay as the provider counted them, so other pages and "my rank" agree.
+ expect(body.list.map((p:any)=>p.rank)).toEqual([2,4]);
+ expect(body).toMatchObject({self:{rank:2,isSelf:true},selfState:'ranked',total:14,nextOffset:4});
+ expect(JSON.stringify(body)).not.toContain('279');expect(JSON.stringify(body)).not.toContain('80002');
+});
