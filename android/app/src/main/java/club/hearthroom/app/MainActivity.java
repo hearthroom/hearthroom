@@ -96,7 +96,7 @@ public final class MainActivity extends LauncherActivity {
     // Route selection (S1, S5).
     private void startLaunch(){
         if(!online()){openRoutes(RoutesActivity.OFFLINE);return;}
-        planner=new RoutePlanner(store.routes().enabled(),store.current(),store.fixed(),link!=null?WebPolicy.routeOf(link):null);
+        planner=new RoutePlanner(store.candidates(),store.current(),store.fixed(),link!=null?WebPolicy.routeOf(link):null);
         started=SystemClock.uptimeMillis();int run=++attempt;
         // Each attempt gets its own threads so probes left over from an earlier attempt cannot delay these.
         if(probes!=null)probes.shutdownNow();

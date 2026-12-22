@@ -1,0 +1,7 @@
+{
+  "zh-Hant": "原線路連不上時，App 會先換到你最近開過的線路，減少重新登入的次數。",
+  "zh-Hans": "原线路连不上时，App 会先换到你最近打开过的线路，减少重新登录的次数。",
+  "en": "When your route can’t be reached, the app first tries routes you’ve opened recently, so you sign in again less often.",
+  "ja": "ルートにつながらないとき、アプリは最近開いたルートを優先して使うため、再ログインの回数が減ります。",
+  "ko": "쓰던 회선에 연결되지 않으면 앱이 최근에 연 회선으로 먼저 바꿔, 다시 로그인하는 일이 줄어요."
+}

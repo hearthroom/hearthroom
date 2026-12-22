@@ -4,6 +4,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 import java.util.List;
+import java.util.Map;
 import static org.junit.Assert.*;
 
 public class RoutesTest {
@@ -52,6 +53,25 @@ public class RoutesTest {
             route("sukisuki.chat").put("disabled", true), route("sukisuki.pro").put("disabled", true)));
         rejected(list(route("sukisuki.ai").put("note", new JSONObject().put("en", "x".repeat(41)))));
         rejected("x".repeat(Routes.MAX_BYTES + 1));
+    }
+    private static final long DAY = 86_400_000L, NOW = 100 * DAY;
+    @Test public void routesOpenedInTheLastThirtyDaysAreTriedFirstInPreferenceOrder() throws Exception {
+        Map<String, Long> opened = Map.of("sukisuki.pro", NOW - DAY, "sukisuki.chat", NOW - 29 * DAY, "hearthroom.club", NOW - 30 * DAY);
+        assertEquals("Preference order, not recency, among opened routes",
+            List.of("sukisuki.chat", "sukisuki.pro", "sukisuki.ai", "hearthroom.club"), Routes.BUILT_IN.candidates(opened, NOW));
+        assertEquals(Routes.HOSTS, Routes.BUILT_IN.candidates(Map.of(), NOW));
+        assertEquals("A remote order still ranks the opened routes", List.of("sukisuki.pro", "sukisuki.chat", "sukisuki.ai", "hearthroom.club"),
+            Routes.parse(list(route("sukisuki.pro"))).candidates(opened, NOW));
+        assertEquals("A disabled route never comes back", List.of("sukisuki.pro", "sukisuki.ai", "hearthroom.club"),
+            Routes.parse(list(route("sukisuki.ai"), route("sukisuki.chat").put("disabled", true))).candidates(opened, NOW));
+    }
+    @Test public void theRemoteListCanTurnOpenedFirstOff() throws Exception {
+        Map<String, Long> opened = Map.of("sukisuki.pro", NOW);
+        JSONObject remote = new JSONObject(list(route("sukisuki.ai")));
+        assertEquals("On unless the list says otherwise", "sukisuki.pro", Routes.parse(remote.toString()).candidates(opened, NOW).get(0));
+        assertEquals("sukisuki.pro", Routes.parse(remote.put("preferOpened", true).toString()).candidates(opened, NOW).get(0));
+        assertEquals(Routes.HOSTS, Routes.parse(remote.put("preferOpened", false).toString()).candidates(opened, NOW));
+        rejected(remote.put("preferOpened", "no").toString());
     }
     @Test public void thePublishedListIsOneTheAppAccepts() throws Exception {
         // android/routes.json is uploaded as-is; whatever we publish must parse here or every client discards it.

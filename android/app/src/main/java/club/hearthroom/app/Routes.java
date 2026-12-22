@@ -8,7 +8,7 @@ import java.util.*;
  * The official website domains ("routes"). Only the built-in domains can ever be opened as the
  * app: TWA validation, the WebView allowlist and sign-in origins are registered per domain, and a
  * tampered remote list must not be able to send players to a look-alike site. The remote
- * routes.json may only reorder, disable or annotate them (design §5.1).
+ * routes.json may only reorder, disable or annotate them, or turn opened-first switching off (design §5.1).
  */
 final class Routes {
     /** Preference order; a route's number (線路一…四) is its index here and never follows remote order. */
@@ -16,20 +16,33 @@ final class Routes {
     /** Existing installs only ever used this one; their sign-in lives there. */
     static final String LEGACY = "hearthroom.club";
     static final int MAX_BYTES = 16384;
-    static final Routes BUILT_IN = new Routes(null, HOSTS, Set.of(), Map.of());
+    static final long OPENED_RECENTLY = 30L * 86_400_000;
+    static final Routes BUILT_IN = new Routes(null, HOSTS, Set.of(), Map.of(), true);
 
     private final String json;
     private final List<String> order;
     private final Set<String> disabled;
     private final Map<String, JSONObject> notes;
-    private Routes(String json, List<String> order, Set<String> disabled, Map<String, JSONObject> notes) {
-        this.json = json; this.order = List.copyOf(order); this.disabled = Set.copyOf(disabled); this.notes = Map.copyOf(notes);
+    private final boolean preferOpened;
+    private Routes(String json, List<String> order, Set<String> disabled, Map<String, JSONObject> notes, boolean preferOpened) {
+        this.json = json; this.order = List.copyOf(order); this.disabled = Set.copyOf(disabled); this.notes = Map.copyOf(notes); this.preferOpened = preferOpened;
     }
     /** The validated source text, for storing; null for the built-in list. */
     String json() { return json; }
     List<String> order() { return order; }
     Set<String> disabled() { return disabled; }
     List<String> enabled() { List<String> out = new ArrayList<>(); for (String h : order) if (!disabled.contains(h)) out.add(h); return out; }
+    /**
+     * Enabled routes in the order an automatic switch tries them. The app cannot see sign-in, so
+     * routes this phone opened within the site's 30-day idle sign-in go first; preference order
+     * decides inside each group. {@code opened} holds when each route was last opened.
+     */
+    List<String> candidates(Map<String, Long> opened, long now) {
+        if (!preferOpened) return enabled();
+        List<String> out = new ArrayList<>(), rest = new ArrayList<>();
+        for (String h : enabled()) (opened.containsKey(h) && now - opened.get(h) < OPENED_RECENTLY ? out : rest).add(h);
+        out.addAll(rest); return out;
+    }
     String note(String host, String languageTag) { JSONObject n = notes.get(host); return n == null ? "" : Locales.pick(n, languageTag); }
 
     static int number(String host) { return HOSTS.indexOf(host) + 1; }
@@ -57,7 +70,10 @@ final class Routes {
             }
             for (String host : HOSTS) if (!order.contains(host)) order.add(host);
             if (disabled.size() == HOSTS.size()) throw new IllegalArgumentException();
-            return new Routes(raw, order, disabled, notes);
+            // Off switch for candidates(); versions before it existed ignore the field.
+            boolean preferOpened = true;
+            if (o.has("preferOpened")) { if (!(o.get("preferOpened") instanceof Boolean)) throw new IllegalArgumentException(); preferOpened = o.getBoolean("preferOpened"); }
+            return new Routes(raw, order, disabled, notes, preferOpened);
         } catch (Exception e) { throw new IllegalArgumentException("Invalid route list", e); }
     }
 

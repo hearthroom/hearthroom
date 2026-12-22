@@ -3,7 +3,10 @@ package club.hearthroom.app;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.content.pm.PackageInfo;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /** App-private launch state (not backed up). No player identifiers: only which official routes this phone used. */
@@ -32,7 +35,17 @@ final class RouteStore {
     }
     String autoSwitched() { return prefs.getString("switched", null); }
     boolean visited(String host) { return prefs.getStringSet("visited", Set.of()).contains(host); }
-    void visit(String host) { Set<String> v = new HashSet<>(prefs.getStringSet("visited", Set.of())); if (v.add(host)) prefs.edit().putStringSet("visited", v).apply(); }
+    void visit(String host) { Set<String> v = new HashSet<>(prefs.getStringSet("visited", Set.of())); if (v.add(host)) prefs.edit().putStringSet("visited", v).apply(); openedAt(host, System.currentTimeMillis()); }
+
+    /** When this phone last opened each route; empty for routes opened only before this was recorded. */
+    Map<String, Long> openedAt() {
+        Map<String, Long> out = new HashMap<>();
+        for (String host : Routes.HOSTS) if (prefs.contains("openedAt." + host)) out.put(host, prefs.getLong("openedAt." + host, 0));
+        return out;
+    }
+    void openedAt(String host, long at) { prefs.edit().putLong("openedAt." + host, at).apply(); }
+    /** The routes to choose from at launch, best first. */
+    List<String> candidates() { return routes().candidates(openedAt(), System.currentTimeMillis()); }
 
     /** The last valid remote list, or the built-in one. */
     Routes routes() {

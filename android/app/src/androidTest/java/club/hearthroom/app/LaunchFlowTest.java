@@ -89,6 +89,38 @@ public class LaunchFlowTest {
         assertEquals(AI, f.store().current());
         assertEquals(AI, f.store().autoSwitched());
     }
+    @Test public void aSwitchPrefersARouteThisPhoneOpenedRecently() {
+        setup(CLUB, false); allReachable(100); f.probe.answer(CLUB, 50, false);
+        f.store().visit(PRO);
+        launch();
+        opened(5000);
+        assertEquals(PRO, f.store().current());
+        assertEquals(PRO, f.store().autoSwitched());
+    }
+    @Test public void aRouteOpenedLongAgoIsNotPreferred() {
+        setup(CLUB, false); allReachable(100); f.probe.answer(CLUB, 50, false);
+        f.store().visit(PRO); f.store().openedAt(PRO, System.currentTimeMillis() - 31 * 86_400_000L);
+        launch();
+        opened(5000);
+        assertEquals(AI, f.store().current());
+    }
+    @Test public void theRemoteListRestoresPlainPreferenceOrder() {
+        setup(CLUB, false); allReachable(100); f.probe.answer(CLUB, 50, false);
+        f.store().visit(PRO);
+        f.store().saveRoutes("{\"schemaVersion\":1,\"preferOpened\":false,\"routes\":[]}");
+        launch();
+        opened(5000);
+        assertEquals(AI, f.store().current());
+    }
+    @Test public void openingARouteRecordsWhen() {
+        long before = System.currentTimeMillis();
+        setup(CHAT, false); allReachable(20);
+        launch();
+        opened(3000);
+        Long at = f.store().openedAt().get(CHAT);
+        assertNotNull(at); assertTrue(at >= before);
+        assertNull(f.store().openedAt().get(AI));
+    }
     @Test public void slowLaunchPassesWaitingStateToWebView() {
         setup(CHAT, false); allReachable(20); f.probe.answer(CHAT, 3600, true);
         f.instrumentation.removeMonitor(web);

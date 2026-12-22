@@ -137,7 +137,7 @@ public class RoutesScreenTest {
         RoutesActivity a = open(CHAT, RoutesActivity.UNREACHABLE);
         f.waitFor("automatic choice", a::isFinishing, 4000);
         assertEquals(Activity.RESULT_OK, rule.getActivityResult().getResultCode());
-        assertEquals("First reachable in preference order", AI, rule.getActivityResult().getResultData().getStringExtra(RoutesActivity.HOST));
+        assertEquals("The route opened recently comes before a more preferred new one", CLUB, rule.getActivityResult().getResultData().getStringExtra(RoutesActivity.HOST));
         assertTrue("The launcher announces the switch before opening", rule.getActivityResult().getResultData().getBooleanExtra(RoutesActivity.SWITCHED, false));
         assertFalse("An outage does not turn automatic selection off", f.store().fixed());
     }

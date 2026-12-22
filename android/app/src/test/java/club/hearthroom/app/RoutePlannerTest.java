@@ -2,6 +2,7 @@ package club.hearthroom.app;
 
 import org.junit.Test;
 import java.util.List;
+import java.util.Map;
 import static org.junit.Assert.*;
 import static club.hearthroom.app.RoutePlanner.Kind.*;
 
@@ -43,6 +44,18 @@ public class RoutePlannerTest {
         RoutePlanner p = new RoutePlanner(ALL, null, false);
         p.result(AI, true, 400);
         assertEquals(AI, p.decide(400).host);
+    }
+    @Test public void aSwitchGoesToAnOpenedRouteBeforeAMorePreferredNewOne() {
+        List<String> candidates = Routes.BUILT_IN.candidates(Map.of(CLUB, 1000L, PRO, 1000L), 2000);
+        RoutePlanner p = new RoutePlanner(candidates, CLUB, false);
+        p.result(CLUB, false, 100); p.result(AI, true, 120);
+        assertEquals("An opened route still checking gets the usual short window", WAIT, p.decide(700).kind);
+        p.result(PRO, true, 700);
+        RoutePlanner.Decision d = p.decide(700);
+        assertEquals(PRO, d.host); assertTrue(d.switched);
+        RoutePlanner late = new RoutePlanner(candidates, CLUB, false);
+        late.result(CLUB, false, 100); late.result(AI, true, 120);
+        assertEquals("It is not waited for beyond that", AI, late.decide(120 + RoutePlanner.PREFERENCE_WINDOW).host);
     }
     @Test public void aFixedRouteThatFailsAsksThePlayerInsteadOfSwitching() {
         RoutePlanner p = new RoutePlanner(ALL, CHAT, true);

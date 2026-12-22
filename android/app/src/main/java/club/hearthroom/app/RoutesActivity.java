@@ -124,7 +124,7 @@ public final class RoutesActivity extends Activity {
         // From "nothing reachable": once a route answers, automatic mode opens it by the same rules as launch.
         String current = store.current();
         if (store.fixed()) { if (current != null && reachable(current)) choose(current); return; }
-        RoutePlanner planner = new RoutePlanner(routes.enabled(), current, false);
+        RoutePlanner planner = new RoutePlanner(store.candidates(), current, false);
         for (String host : latency.keySet()) planner.result(host, reachable(host), answered.get(host));
         RoutePlanner.Decision d = planner.decide(latency.size() == rows.size() ? RoutePlanner.PROBE_TIMEOUT : android.os.SystemClock.uptimeMillis() - started);
         // The launcher announces a switch before opening, as at launch.
