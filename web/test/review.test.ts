@@ -243,14 +243,15 @@ describe("審核佇列頁", () => {
     expect(row("p").querySelector("[data-game-genres]")).toBeNull();
   });
 
-  it("冷凍中的卡：標出已冷凍與冷凍人；只能領來看；冷凍人自己能在清單上解凍", async () => {
+  it("冷凍中的卡：標出已冷凍與冷凍人；只能領來看；任何審核員都能在清單上解凍，解別人的要寫理由", async () => {
     app.unmount();
     host.innerHTML = "";
     const base = { kind: "first", submittedAt: Date.now(), stamps: { approve: 0, required: 1 }, claim: "free", stampedByMe: false };
     const card = (id: string) => ({ id, roleId: id, name: `卡${id}`, summary: "", avatarUrl: null, zone: "zh", tags: [] });
     api.fetchReviewQueue.mockResolvedValueOnce({ items: [
-      { ...base, id: "mine", card: card("mine"), hold: { holder: "審核人", at: Date.now(), byMe: true, canRelease: true } },
-      { ...base, id: "theirs", card: card("theirs"), hold: { holder: "Mika", at: Date.now(), byMe: false, canRelease: false } },
+      { ...base, id: "mine", card: card("mine"), hold: { holder: "審核人", at: 5, reason: "", byMe: true, canRelease: true } },
+      { ...base, id: "theirs", card: card("theirs"), hold: { holder: "Mika", at: 7, reason: "先討論分級", byMe: false, canRelease: true } },
+      { ...base, id: "own", card: card("own"), hold: { holder: "Mika", at: 7, reason: "", byMe: false, canRelease: false } },
       { ...base, id: "open", card: card("open"), hold: null },
       { ...base, kind: "re", id: "again", card: card("again"), hold: null, reopen: true, type: "reopen", attempt: 3 },
     ], claimTtlMs: 1 } as any);
@@ -266,15 +267,34 @@ describe("審核佇列頁", () => {
     expect(row("open").querySelector("[data-reopen-chip]")).toBeNull();
     expect(row("theirs").querySelector("button")?.textContent?.trim()).toBe(t("review.action.claimHeld"));
     expect(row("open").querySelector("button")?.textContent?.trim()).toBe(t("review.action.claim"));
-    expect(row("theirs").querySelector("[data-unhold]")).toBeNull();
+    expect(row("theirs").querySelector("[data-hold-reason]")?.textContent).toContain("先討論分級");
+    expect(row("mine").querySelector("[data-hold-reason]")).toBeNull();
     // 重新審核：已發布的卡被拿回來重審，清單上要分得出來
     expect(row("again").querySelector("[data-reopen-chip]")?.textContent?.trim()).toBe(t("review.reopen.chip"));
     // 重新審核取代類型 chip（不再兩顆並列），也不標第幾次送審
     expect(row("again").querySelectorAll("[data-type-chip]")).toHaveLength(1);
     expect(row("again").querySelector("[data-attempt]")).toBeNull();
     (row("mine").querySelector("[data-unhold]") as HTMLButtonElement).click();
-    await vi.waitFor(() => expect(api.unholdReview).toHaveBeenCalledWith("mine", "tok"));
+    await vi.waitFor(() => expect(api.unholdReview).toHaveBeenCalledWith("mine", "tok", 5, undefined));
     await vi.waitFor(() => expect(row("mine").querySelector("[data-hold-chip]")).toBeNull());
+    // 自己的作品被別人冷凍：沒有解凍鍵，說明由誰解
+    expect(row("own").querySelector("[data-unhold]")).toBeNull();
+    expect(row("own").querySelector("[data-hold-own]")?.textContent).toBe(t("review.hold.ownHeld"));
+    expect(row("theirs").querySelector("[data-hold-own]")).toBeNull();
+    // 別人的：先展開理由欄，沒寫不能送
+    api.unholdReview.mockClear();
+    (row("theirs").querySelector("[data-unhold]") as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(row("theirs").querySelector("textarea")).toBeTruthy());
+    const confirm = () => row("theirs").querySelector("[data-unhold-confirm]") as HTMLButtonElement;
+    expect(confirm().disabled).toBe(true);
+    expect(api.unholdReview).not.toHaveBeenCalled();
+    const box = row("theirs").querySelector("textarea")!;
+    box.value = " 分級沒問題 ";
+    box.dispatchEvent(new Event("input"));
+    await vi.waitFor(() => expect(confirm().disabled).toBe(false));
+    confirm().click();
+    await vi.waitFor(() => expect(api.unholdReview).toHaveBeenCalledWith("theirs", "tok", 7, "分級沒問題"));
+    await vi.waitFor(() => expect(row("theirs").querySelector("[data-hold-chip]")).toBeNull());
   });
 });
 
@@ -419,7 +439,7 @@ describe("審卡 V2 佇列：新卡／更新、不受理、作者標記", () => 
   it("別人領著、冷凍中的卡不能不受理，選項寫原因；重新審核單沒有 ⋯", async () => {
     await remountQueue({ items: [
       item("taken", { claim: "other" }),
-      item("held", { hold: { holder: "Mika", at: Date.now(), byMe: false, canRelease: false } }),
+      item("held", { hold: { holder: "Mika", at: Date.now(), reason: "", byMe: false, canRelease: true } }),
       item("again", { kind: "re", reopen: true, type: "reopen" }),
     ], claimTtlMs: 1 });
     await vi.waitFor(() => expect(host.textContent).toContain("卡taken"));

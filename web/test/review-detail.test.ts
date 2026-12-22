@@ -553,15 +553,26 @@ it('marks the count status so short and eligible look different',async()=>{
 // 冷凍並討論（審核員 2026-11-08）
 const t=(k:string,p?:Record<string,unknown>)=>i18n.global.t(k,p??{});
 const btn=(label:string)=>[...el.querySelectorAll('button')].find(b=>b.textContent?.trim()===label) as HTMLButtonElement|undefined;
-const held=(hold:{holder:string;at:number;byMe:boolean;canRelease:boolean},claimedByMe=false)=>{const d=pendingDetail();return {...d,submission:{...d.submission,claimedByMe,hold}};};
+const held=(hold:{holder:string;at:number;reason:string;byMe:boolean;canRelease?:boolean},claimedByMe=false)=>{const d=pendingDetail();return {...d,submission:{...d.submission,claimedByMe,hold:{canRelease:true,...hold}}};};
 
 it('a claimed reviewer can hold the card; the page then says nobody can decide, including them',async()=>{
- api.fetchReviewDetail.mockReset().mockResolvedValueOnce(pendingDetail()).mockResolvedValue(held({holder:'Mika',at:5,byMe:true,canRelease:true}));
- api.holdReview.mockResolvedValue({hold:{holder:'Mika',at:5,byMe:true,canRelease:true}});
+ api.fetchReviewDetail.mockReset().mockResolvedValueOnce(pendingDetail()).mockResolvedValue(held({holder:'Mika',at:5,reason:'',byMe:true}));
+ api.holdReview.mockResolvedValue({hold:{holder:'Mika',at:5,reason:'',byMe:true,canRelease:true}});
  await remount();
  await vi.waitFor(()=>expect(el.querySelector('[data-hold]')).toBeTruthy());
- (el.querySelector('[data-hold]') as HTMLButtonElement).click();
- await vi.waitFor(()=>expect(api.holdReview).toHaveBeenCalledWith('s1','local-reviewer','g1'));
+ // 平常只有一顆按鈕；按了才展開選填的理由，取消會收起
+ expect(el.querySelector('#hold-note')).toBeNull();
+ const openHold=async()=>{(el.querySelector('[data-hold]') as HTMLButtonElement).click();await vi.waitFor(()=>expect(document.activeElement?.id).toBe('hold-note'));};
+ await openHold();
+ (el.querySelector('[data-hold-cancel]') as HTMLButtonElement).click();
+ await vi.waitFor(()=>expect(document.activeElement).toBe(el.querySelector('[data-hold]')));
+ expect(el.querySelector('#hold-note')).toBeNull();
+ await openHold();
+ expect(api.holdReview).not.toHaveBeenCalled();
+ const why=el.querySelector('#hold-note') as HTMLTextAreaElement;why.value=' 人設疑似取自別張卡 ';why.dispatchEvent(new Event('input'));
+ await vi.waitFor(()=>expect((el.querySelector('[data-hold-confirm]') as HTMLButtonElement).disabled).toBe(false));
+ (el.querySelector('[data-hold-confirm]') as HTMLButtonElement).click();
+ await vi.waitFor(()=>expect(api.holdReview).toHaveBeenCalledWith('s1','local-reviewer','g1','人設疑似取自別張卡'));
  await vi.waitFor(()=>expect(el.querySelector('[data-hold-notice]')?.textContent).toContain(t('review.hold.noticeMine')));
  expect(el.textContent).toContain(t('review.hold.done'));
  expect(submit('approve')?.disabled).toBe(true);
@@ -573,21 +584,30 @@ it('a claimed reviewer can hold the card; the page then says nobody can decide, 
  expect(el.querySelector('[data-hold-notice] [data-unhold]')).toBeTruthy();
 });
 
-it('another reviewer reading a held card sees who holds it, cannot decide and cannot release it',async()=>{
- api.fetchReviewDetail.mockReset().mockResolvedValue(held({holder:'Mika',at:5,byMe:false,canRelease:false},true));
+it('another reviewer reading a held card sees who holds it and why, and cannot decide',async()=>{
+ api.fetchReviewDetail.mockReset().mockResolvedValue(held({holder:'Mika',at:5,reason:'人設疑似取自別張卡',byMe:false},true));
  await remount();
  await vi.waitFor(()=>expect(el.querySelector('[data-hold-notice]')?.textContent).toContain(t('review.hold.noticeOther',{name:'Mika'})));
  expect(submit('approve')?.disabled).toBe(true);
  expect(radio('approve')?.disabled).toBe(true);
  expect(radio('reject')?.disabled).toBe(true);
- expect(el.querySelector('[data-unhold]')).toBeNull();
+ expect(el.querySelector('[data-hold-reason]')?.textContent).toContain('人設疑似取自別張卡');
+ expect(el.querySelector('[data-unhold]')).toBeTruthy();
  expect(el.querySelector('[data-hold]')).toBeNull();
  // 手機底部「前往決定」也收起：沒有可以決定的東西
  expect(el.querySelector('.dock')).toBeNull();
 });
 
-it('a manager releasing someone else\'s hold must write a reason first',async()=>{
- api.fetchReviewDetail.mockReset().mockResolvedValueOnce(held({holder:'Mika',at:5,byMe:false,canRelease:true},true)).mockResolvedValue(pendingDetail());
+it('a reviewer whose own card is held by someone else is told who can release it',async()=>{
+ api.fetchReviewDetail.mockReset().mockResolvedValue(held({holder:'Mika',at:5,reason:'先討論',byMe:false,canRelease:false},true));
+ await remount();
+ await vi.waitFor(()=>expect(el.querySelector('[data-hold-own]')?.textContent).toBe(t('review.hold.ownHeld')));
+ expect(el.querySelector('[data-hold-reason]')?.textContent).toContain('先討論');
+ expect(el.querySelector('[data-unhold]')).toBeNull();
+});
+
+it('releasing someone else\'s hold needs a reason first',async()=>{
+ api.fetchReviewDetail.mockReset().mockResolvedValueOnce(held({holder:'Mika',at:5,reason:'',byMe:false},true)).mockResolvedValue(pendingDetail());
  api.unholdReview.mockResolvedValue({hold:null});
  await remount();
  await vi.waitFor(()=>expect(el.querySelector('[data-unhold]')).toBeTruthy());
@@ -598,13 +618,29 @@ it('a manager releasing someone else\'s hold must write a reason first',async()=
  const box=el.querySelector('#hold-reason') as HTMLTextAreaElement;box.value='冷凍人已不在審核群';box.dispatchEvent(new Event('input'));
  await vi.waitFor(()=>expect((el.querySelector('[data-unhold]') as HTMLButtonElement).disabled).toBe(false));
  (el.querySelector('[data-unhold]') as HTMLButtonElement).click();
- await vi.waitFor(()=>expect(api.unholdReview).toHaveBeenCalledWith('s1','local-reviewer','冷凍人已不在審核群'));
+ await vi.waitFor(()=>expect(api.unholdReview).toHaveBeenCalledWith('s1','local-reviewer',5,'冷凍人已不在審核群'));
  await vi.waitFor(()=>expect(el.querySelector('[data-hold-notice]')).toBeNull());
  expect(el.textContent).toContain(t('review.hold.released'));
 });
 
+it('says why a release did not happen: someone else released it, or the card was put on hold again',async()=>{
+ const mine=held({holder:'Mika',at:5,reason:'',byMe:true},true);
+ api.fetchReviewDetail.mockReset().mockResolvedValueOnce(mine).mockResolvedValue(held({holder:'Mika',at:9,reason:'又發現一處',byMe:true},true));
+ api.unholdReview.mockReset().mockRejectedValue(new api.ApiError(409,'x','review_hold_changed'));
+ await remount();
+ await vi.waitFor(()=>expect(el.querySelector('[data-unhold]')).toBeTruthy());
+ (el.querySelector('[data-unhold]') as HTMLButtonElement).click();
+ await vi.waitFor(()=>expect(el.querySelector('[data-hold-notice]')?.textContent).toContain('又發現一處'));
+ expect(el.querySelector('[data-hold-notice]')?.textContent).toContain(t('review.hold.changed'));
+ api.fetchReviewDetail.mockResolvedValue(pendingDetail());
+ api.unholdReview.mockRejectedValue(new api.ApiError(409,'x','review_not_held'));
+ (el.querySelector('[data-unhold]') as HTMLButtonElement).click();
+ await vi.waitFor(()=>expect(el.querySelector('[data-hold-notice]')).toBeNull());
+ expect(el.textContent).toContain(t('review.hold.alreadyReleased'));
+});
+
 it('a hold placed just before approving explains itself where the decision is made',async()=>{
- api.fetchReviewDetail.mockReset().mockResolvedValueOnce(pendingDetail()).mockResolvedValue(held({holder:'Mika',at:5,byMe:false,canRelease:false},true));
+ api.fetchReviewDetail.mockReset().mockResolvedValueOnce(pendingDetail()).mockResolvedValue(held({holder:'Mika',at:5,reason:'',byMe:false},true));
  api.stampReview.mockRejectedValue(new api.ApiError(409,'x','review_held'));
  await remount();
  await vi.waitFor(()=>expect(el.querySelector('[data-decide-choices]')).toBeTruthy());
@@ -615,7 +651,7 @@ it('a hold placed just before approving explains itself where the decision is ma
 });
 
 it('after the holder releases a card someone else is reading, the page stops saying it is held',async()=>{
- api.fetchReviewDetail.mockReset().mockResolvedValueOnce(held({holder:'Mika',at:5,byMe:true,canRelease:true})).mockRejectedValue(new api.ApiError(409,'x','claim this submission first'));
+ api.fetchReviewDetail.mockReset().mockResolvedValueOnce(held({holder:'Mika',at:5,reason:'',byMe:true})).mockRejectedValue(new api.ApiError(409,'x','claim this submission first'));
  api.claimReview.mockRejectedValue(new api.ApiError(409,'x','claimed by another reviewer'));
  api.unholdReview.mockResolvedValue({hold:null});
  await remount();
@@ -625,7 +661,7 @@ it('after the holder releases a card someone else is reading, the page stops say
  expect(radio('reject')?.disabled).toBe(true);
  expect(el.querySelector('#review-note')).toBeNull();
  (el.querySelector('[data-unhold]') as HTMLButtonElement).click();
- await vi.waitFor(()=>expect(api.unholdReview).toHaveBeenCalledWith('s1','local-reviewer',undefined));
+ await vi.waitFor(()=>expect(api.unholdReview).toHaveBeenCalledWith('s1','local-reviewer',5,undefined));
  await vi.waitFor(()=>expect(el.querySelector('[data-hold-notice]')).toBeNull());
  expect(el.textContent).toContain(t('review.hold.released'));
 });
