@@ -20,7 +20,7 @@ let app:App,el:HTMLDivElement,router:Router;
 const rows=[1,2].map(n=>({provider:'arkolink',conversationRoleId:`role-${n}`,conversationId:`conv-${n}`,cardNumber:n,conversationTitle:`存檔 ${n}`,roleName:`合成卡 ${n}`,roleAvatar:'',canGenerate:n===1}));
 const settle=async()=>{await nextTick();await new Promise(r=>setTimeout(r,0));await nextTick();};
 const click=async(selector:string)=>{const b=document.querySelector<HTMLButtonElement>(selector);expect(b,selector).not.toBeNull();b!.click();await settle();};
-beforeEach(async()=>{vi.clearAllMocks();mock.token.mockReset().mockResolvedValue('fixture');await applyLocale('zh-Hant');mock.list.mockResolvedValue({conversations:[...rows],hasNextPage:false});mock.imports.mockResolvedValue([]);mock.other.mockReset().mockResolvedValue({items:[],hasNext:false});mock.restoreBookmarks.mockResolvedValue({restoredIds:['1','2']});mock.visibility.mockResolvedValue({hidden:true});mock.preview.mockResolvedValue({selectionToken:'frozen-one',groups:[{roleId:'role-1',conversationId:'conv-1',count:1}],total:1});mock.remove.mockResolvedValue({results:[{roleId:'role-1',conversationId:'conv-1',status:'deleted',deletedCount:1}],deletedCount:1});router=createRouter({history:createMemoryHistory(),routes:[{path:'/library',component:LibraryPage}]});await router.push('/library');el=document.createElement('div');document.body.append(el);app=createApp({render:()=>[h(RouterView),h(ConfirmDialog)]}).use(router).use(i18n);app.mount(el);await settle();});
+beforeEach(async()=>{vi.clearAllMocks();mock.token.mockReset().mockResolvedValue('fixture');await applyLocale('zh-Hant');mock.list.mockResolvedValue({conversations:[...rows],hasNextPage:false});mock.imports.mockReset().mockResolvedValue([]);mock.other.mockReset().mockResolvedValue({items:[],hasNext:false});mock.restoreBookmarks.mockResolvedValue({restoredIds:['1','2']});mock.visibility.mockResolvedValue({hidden:true});mock.preview.mockResolvedValue({selectionToken:'frozen-one',groups:[{roleId:'role-1',conversationId:'conv-1',count:1}],total:1});mock.remove.mockResolvedValue({results:[{roleId:'role-1',conversationId:'conv-1',status:'deleted',deletedCount:1}],deletedCount:1});router=createRouter({history:createMemoryHistory(),routes:[{path:'/library',component:LibraryPage}]});await router.push('/library');el=document.createElement('div');document.body.append(el);app=createApp({render:()=>[h(RouterView),h(ConfirmDialog)]}).use(router).use(i18n);app.mount(el);await settle();});
 afterEach(()=>{settleConfirm(false);app?.unmount();el.remove();document.body.innerHTML='';vi.useRealTimers();});
 it('offers separate hide/delete actions for closed cards and restores menu focus',async()=>{await click('[data-conversation-menu="conv-2"]');expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(2);expect(document.activeElement?.getAttribute('data-action')).toBe('hide');document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await settle();expect(document.querySelector('[role="menu"]')).toBeNull();expect(document.activeElement?.getAttribute('data-conversation-menu')).toBe('conv-2');expect(router.currentRoute.value.path).toBe('/library');});
 it('keeps failed hides visible and supports retry then undo without deleting content',async()=>{mock.visibility.mockRejectedValueOnce(new Error('offline'));await click('[data-conversation-menu="conv-1"]');await click('[data-action="hide"]');expect(el.querySelectorAll('.conversation:not(.conversation-row-leave-active)')).toHaveLength(2);expect(mock.remove).not.toHaveBeenCalled();await click('[data-toast-action]');expect(el.querySelectorAll('.conversation:not(.conversation-row-leave-active)')).toHaveLength(1);expect(mock.visibility).toHaveBeenLastCalledWith('fixture',rows[0],true);mock.visibility.mockResolvedValue({hidden:false});await click('[data-toast-action]');expect(mock.visibility).toHaveBeenLastCalledWith('fixture',rows[0],false);expect(el.querySelectorAll('.conversation:not(.conversation-row-leave-active)')).toHaveLength(2);});
@@ -171,4 +171,25 @@ it.each([
  expect(el.textContent).toContain('已整理 480／共 1,200 則');
  stall();mock.list.mockResolvedValue(at(900));await vi.advanceTimersByTimeAsync(45_000);
  expect(el.textContent).toContain('已整理 900／共 1,200 則');expect(el.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('keeps an unlinked import visible from commit until the conversation appears', async()=>{
+ const job={roleId:'role-1',importId:'await-pointer',filename:'new.txt',status:'committing'};
+ const unlinked={...job,conversationId:'new-conv',status:'memory_pending'};
+ const other={...unlinked,importId:'older',conversationId:'unrelated',filename:'old.txt'};
+ mock.imports.mockResolvedValueOnce([job]).mockResolvedValueOnce([unlinked,other]).mockResolvedValueOnce([{...unlinked,status:'memory_running'}]).mockResolvedValueOnce([{...unlinked,status:'ready'}]);
+ vi.useFakeTimers();
+ await router.push('/library?page=2');await vi.advanceTimersByTimeAsync(0);
+ const links=()=>[...el.querySelectorAll('.library__imports-row a')].map(e=>e.getAttribute('href'));
+ expect(links()).toHaveLength(1);
+ for(const _ of ['pending','running','ready']){
+  await vi.advanceTimersByTimeAsync(12001);
+  expect(links()).toHaveLength(1);
+  expect(links()[0]).toContain('job=await-pointer');
+ }
+ mock.imports.mockResolvedValueOnce([unlinked]);
+ mock.list.mockResolvedValueOnce({conversations:[{...rows[0],conversationId:'new-conv'}],hasNextPage:false});
+ document.dispatchEvent(new Event('visibilitychange'));
+ await vi.advanceTimersByTimeAsync(0);
+ expect(links()).toHaveLength(0);
 });

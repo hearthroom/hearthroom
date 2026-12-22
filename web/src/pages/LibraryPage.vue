@@ -7,7 +7,7 @@ import {useSession} from '@/lib/session';
 import {useLocalePath} from '@/lib/use-locale';
 import {displayName} from '@/lib/display-name';
 import {fetchConversations,previewConversationDeletion,deleteConversations,setConversationHidden,restoreFavoriteBookmarks,libraryRequest,isUnavailableFavorite,type LibraryFavorite,type ConversationSummary,type ConversationDeletionPreview} from '@/lib/library';
-import {PROGRESS_POLL_DEADLINE_MS,isRetryableFailedJob,listImportJobs,PRE_CONVERSATION_ACTIVE_STATUSES,type ImportJob} from '@/lib/conv-import';
+import {PROGRESS_POLL_DEADLINE_MS,isRetryableFailedJob,importProgressLabel,isUnlinkedImport,markImportUnlinked,listImportJobs,PRE_CONVERSATION_ACTIVE_STATUSES,type ImportJob} from '@/lib/conv-import';
 import {confirmDialog,confirmState,settleConfirm} from '@/lib/confirm';
 import {pageAway} from '@/pet/enabled';
 import {contentLang,pageTitle} from '@/lib/i18n';
@@ -24,10 +24,17 @@ const allTabs=['conversations','favorites','following'] as const;
 const tabs: readonly (typeof allTabs)[number][]=stageAvailable ? allTabs : allTabs.filter(key => key !== 'conversations');
 const tab=computed(()=>tabs.includes(route.query.tab as typeof tabs[number])?route.query.tab as typeof tabs[number]:tabs[0]);
 const page=computed(()=>Math.max(1,Math.floor(Number(route.query.page)||1)));
-const chats=ref<ConversationSummary[]>([]),activeImports=ref<ImportJob[]>([]),cards=ref<LibraryFavorite[]>([]),authors=ref<{handle:string;name:string;avatar:string;bio:string}[]>([]);
+const chats=ref<ConversationSummary[]>([]),recentImports=ref<ImportJob[]>([]),cards=ref<LibraryFavorite[]>([]),authors=ref<{handle:string;name:string;avatar:string;bio:string}[]>([]);
 const loading=ref(true),failed=ref(false),hasNext=ref(false),managing=ref(false),selected=ref<string[]>([]),locked=ref(false);
 let rebuildPollTimer:ReturnType<typeof setTimeout>|undefined;
 let importsAbort:AbortController|undefined;
+const activeImports=computed(()=>recentImports.value.filter(j=>PRE_CONVERSATION_ACTIVE_STATUSES.has(j.status)||
+ (isUnlinkedImport(j)&&!chats.value.some(c=>c.conversationId===j.conversationId))));
+function clearLinkedImports(){
+ for(const j of recentImports.value){
+  if(j.conversationId&&chats.value.some(c=>c.conversationId===j.conversationId))markImportUnlinked(j.importId,false);
+ }
+}
 const importCardTarget=(j:ImportJob)=>{
  const matched=chats.value.find(c=>c.conversationRoleId===j.roleId&&c.cardNumber);
  return matched?.cardNumber ? String(matched.cardNumber) : j.roleId;
@@ -43,12 +50,13 @@ const importStatusChip=(j:ImportJob)=>{
  if(j.status==='parsing')return t('importChat.parse.runningChip');
  if(j.status==='committing'||j.status==='importing')return t('importChat.chip.importing');
  if(j.status==='failed')return t('importChat.chip.importFailed');
- return '';
+ const key=importProgressLabel(j);
+ return key?t(key):'';
 };
 function scheduleRebuildPoll(){
  clearTimeout(rebuildPollTimer);rebuildPollTimer=undefined;
  if(tab.value!=='conversations')return;
- const hasActive=chats.value.some(c=>c.memoryRebuildStatus==='pending'||c.memoryRebuildStatus==='running')||activeImports.value.some(j=>j.status==='queued'||j.status==='parsing'||j.status==='committing'||j.status==='importing');
+ const hasActive=chats.value.some(c=>c.memoryRebuildStatus==='pending'||c.memoryRebuildStatus==='running')||activeImports.value.some(j=>j.status==='memory_pending'||j.status==='memory_running'||j.status==='queued'||j.status==='parsing'||j.status==='committing'||j.status==='importing');
  if(!hasActive)return;
  rebuildPollTimer=setTimeout(()=>{if(!document.hidden&&!locked.value)refreshProgress();else scheduleRebuildPoll();},12000);
 }
@@ -68,20 +76,23 @@ let sequence=0;
 async function load(quiet=false,background=false){
  clearTimeout(rebuildPollTimer);rebuildPollTimer=undefined;
  const seq=++sequence;importsAbort?.abort();importsAbort=undefined;
- if(!quiet){loading.value=true;failed.value=false;chats.value=[];activeImports.value=[];cards.value=[];authors.value=[];hasNext.value=false;}
+ if(!quiet){loading.value=true;failed.value=false;chats.value=[];recentImports.value=[];cards.value=[];authors.value=[];hasNext.value=false;}
  document.title=pageTitle(t('library.title'));
  try{const token=await session.accessToken();if(!token)throw new Error('auth');
   if(tab.value==='conversations'){
    const ac=new AbortController();importsAbort=ac;
    void listImportJobs(token,{limit:10,signal:ac.signal}).then(imports=>{
     if(seq===sequence&&tab.value==='conversations'){
-     activeImports.value=imports.filter(j=>PRE_CONVERSATION_ACTIVE_STATUSES.has(j.status));
+     for(const j of imports)if(j.status==='committing'||j.status==='importing')markImportUnlinked(j.importId,true);
+     recentImports.value=imports;
+     clearLinkedImports();
      scheduleRebuildPoll();
     }
    }).catch(()=>{});
    const result=await fetchConversations(token,contentLang(locale.value),page.value);
    if(seq===sequence){
     chats.value=result.conversations;
+    clearLinkedImports();
     hasNext.value=result.hasNextPage;
     scheduleRebuildPoll();
    }
@@ -176,7 +187,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',key);document.remove
   <nav class="library__tabs" :inert="locked" :aria-label="$t('library.title')"><RouterLink v-for="item in tabs" :key="item" :to="{path:lp('/library'),query:{tab:item}}" :aria-current="tab===item?'page':undefined" :class="{'library__tab--on':tab===item}">{{$t(`library.${item}`)}}</RouterLink></nav>
   <div class="library__context"><p class="muted">{{$t(`library.${tab}Hint`)}}</p><button v-if="tab==='favorites'&&!loading&&cards.length" class="btn btn--ghost" data-favorite-select :disabled="locked" @click="managing?finish():managing=true">{{$t(managing?'library.favoritesBulk.cancelSelection':'library.favoritesBulk.select')}}</button></div>
   <section v-if="tab==='conversations'&&!loading&&activeImports.length" class="panel library__imports">
-   <h2 class="library__imports-title">{{$t('importChat.activeJobs.title',{n:activeImports.length},activeImports.length)}}</h2>
+   <h2 class="library__imports-title">{{activeImports.some(j=>j.status==='ready')?$t('importChat.title'):$t('importChat.activeJobs.title',{n:activeImports.length},activeImports.length)}}</h2>
    <ul class="library__imports-list">
     <li v-for="imp in activeImports" :key="imp.importId" class="library__imports-row">
      <div class="library__imports-info">
@@ -192,7 +203,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',key);document.remove
   <CardGrid v-else-if="tab==='favorites'&&loading" :cards="[]" loading />
   <FavoriteGrid v-else-if="tab==='favorites'&&!empty" :items="cards" :managing="managing" v-model:selected="selected" :locked="locked" @removed="removedFavorite" />
   <div v-else-if="loading" class="library__rows" aria-hidden="true"><div v-for="n in 4" :key="n" class="ghost library__ghost" /></div>
-  <div v-else-if="empty" class="empty panel library__empty"><MascotSay src="/mascot/chuchu-sleep.webp" :size="132" /><h2 class="empty__title">{{$t(`library.${tab}Empty`)}}</h2><p class="empty__hint muted">{{$t(tab==='conversations'?'library.conversationsEmptyHint':`library.${tab}Hint`)}}</p><RouterLink class="btn" :to="lp('/')">{{$t('library.discover')}}</RouterLink></div>
+  <div v-else-if="empty&&!activeImports.length" class="empty panel library__empty"><MascotSay src="/mascot/chuchu-sleep.webp" :size="132" /><h2 class="empty__title">{{$t(`library.${tab}Empty`)}}</h2><p class="empty__hint muted">{{$t(tab==='conversations'?'library.conversationsEmptyHint':`library.${tab}Hint`)}}</p><RouterLink class="btn" :to="lp('/')">{{$t('library.discover')}}</RouterLink></div>
   <ConversationRows v-else-if="tab==='conversations'" :chats="chats" :locked="locked" @remove="remove" @hide="hide" />
   <div v-else class="library__authors"><article v-for="author in authors" :key="author.handle" class="followed panel"><RouterLink class="followed__identity" :to="lp(`/authors/${author.handle}`)"><img v-if="author.avatar" :src="author.avatar" alt="" /><span v-else class="mono" :style="{'--h':hueFrom(author.name)}">{{[...author.name][0]}}</span><div><h2>{{author.name}}</h2><p class="muted">{{author.bio||$t('library.authorHint')}}</p></div></RouterLink><LibraryToggle kind="following" :target="author.handle" :initial-active="true" /></article></div>
   <nav v-if="!loading&&!failed&&(page>1||hasNext)" class="pager" :aria-label="$t('library.title')"><button class="btn" :disabled="page===1||locked" @click="navigate(tab,page-1)">{{$t('pager.prev')}}</button><span class="muted">{{$t('pager.page',{n:page})}}</span><button class="btn" :disabled="!hasNext||locked" @click="navigate(tab,page+1)">{{$t('pager.next')}}</button></nav>
@@ -205,7 +216,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',key);document.remove
 .library__tabs{display:flex;gap:var(--s-5);border-bottom:1px solid var(--border)}.library__tabs a{display:flex;align-items:center;min-height:48px;padding:var(--s-3) var(--s-1);font-weight:600;color:var(--text-2);border-bottom:2px solid transparent;text-align:center}.library__tabs .library__tab--on{color:var(--accent-text);border-color:var(--accent)}
 .library__context{display:flex;align-items:center;gap:var(--s-3);justify-content:space-between;padding-block:var(--s-5);font-size:14px}.library__context p{min-width:0}.library__context .btn{flex:none;min-height:44px}
 .library__failure{display:flex;align-items:center;justify-content:space-between;gap:var(--s-3);margin-bottom:var(--s-4)}.library__failure p{overflow-wrap:anywhere}.library__failure .btn{flex:none}
-.library__imports{display:grid;gap:var(--s-3);padding:var(--s-4);margin-bottom:var(--s-4)}.library__imports-title{font-size:15px;font-weight:600;margin:0}.library__imports-list{list-style:none;margin:0;padding:0;display:grid;gap:var(--s-2)}.library__imports-row{display:flex;align-items:center;justify-content:space-between;gap:var(--s-3);padding:var(--s-3);border-radius:var(--r-sm);background:var(--surface-2);min-width:0}.library__imports-info{display:grid;gap:2px;min-width:0}.library__imports-name{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.library__imports{display:grid;gap:var(--s-3);padding:var(--s-4);margin-bottom:var(--s-4)}.library__imports-title{font-size:15px;font-weight:600;margin:0}.library__imports-list{list-style:none;margin:0;padding:0;display:grid;gap:var(--s-2)}.library__imports-row{display:flex;align-items:center;justify-content:space-between;gap:var(--s-3);padding:var(--s-3);border-radius:var(--r-sm);background:var(--surface-2);min-width:0}.library__imports-info{overflow-wrap:anywhere;display:grid;gap:2px;min-width:0}.library__imports-name{font-size:14px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .library__rows{display:grid;gap:var(--s-3)}.library__ghost{min-height:112px;border-radius:var(--r-lg)}.library__authors{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s-4)}.followed{min-width:0;display:flex;align-items:center;justify-content:space-between;gap:var(--s-4);padding:var(--s-5)}.followed__identity{display:flex;align-items:center;gap:var(--s-3);min-width:0;flex:1}.followed__identity>img,.followed__identity>span{width:48px;height:48px;border-radius:var(--r-pill);object-fit:cover;flex:none}.followed__identity div{min-width:0}.followed h2{font-size:1rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.followed__identity p{font-size:.875rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:var(--s-1)}
 .library__empty{display:grid;justify-items:center;gap:var(--s-3);padding:var(--s-7) var(--s-5)}.empty .btn{min-height:44px;margin-top:var(--s-3)}
 .library__bottom{position:sticky;bottom:var(--s-3);z-index:15;display:flex;align-items:center;gap:var(--s-3);padding:var(--s-3);margin-top:var(--s-5);background:color-mix(in srgb,var(--bg) 84%,transparent);backdrop-filter:blur(16px) saturate(1.2);-webkit-backdrop-filter:blur(16px) saturate(1.2);border:1px solid var(--line);border-radius:var(--r-lg);box-shadow:var(--shadow-md)}.library__bottom>span{flex:1 0 auto;font-size:14px;white-space:nowrap}.library__select-short{display:none}.library__bottom .btn--primary{position:relative}.library__button-placeholder{visibility:hidden}.library__button-busy{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:var(--s-2)}.library__spinner{animation:library-spin var(--dur-slow) linear infinite}@keyframes library-spin{to{transform:rotate(360deg)}}@media(prefers-reduced-motion:reduce){.library__spinner{animation:none}}

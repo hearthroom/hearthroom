@@ -6,10 +6,10 @@ import { i18n } from "../src/lib/i18n";
 import CardImportPage from "../src/pages/CardImportPage.vue";
 import type { ConfirmOptions } from "../src/lib/confirm";
 
-const api = vi.hoisted(() => ({ read: vi.fn(), retry: vi.fn(), commit: vi.fn(), cancel: vi.fn(), confirm: vi.fn(), token: vi.fn() }));
+const api = vi.hoisted(() => ({ list: vi.fn(), read: vi.fn(), retry: vi.fn(), commit: vi.fn(), cancel: vi.fn(), confirm: vi.fn(), token: vi.fn() }));
 vi.mock("../src/lib/conv-import", async (original) => ({
   ...(await original<typeof import("../src/lib/conv-import")>()),
-  getImportJob: api.read, retryImportJob: api.retry, commitImportJob: api.commit, cancelImportJob: api.cancel,
+  listImportJobs: api.list, getImportJob: api.read, retryImportJob: api.retry, commitImportJob: api.commit, cancelImportJob: api.cancel,
 }));
 vi.mock("../src/lib/confirm", async (original) => ({ ...(await original<typeof import("../src/lib/confirm")>()), confirmDialog: api.confirm }));
 vi.mock("../src/lib/session", () => ({ useSession: () => ({ accessToken: api.token }) }));
@@ -32,16 +32,17 @@ let app: ReturnType<typeof createApp>;
 beforeEach(() => { api.token.mockResolvedValue("t"); api.confirm.mockImplementation(async (o: ConfirmOptions) => { await o.onConfirm?.(); return true; }); });
 afterEach(() => { if (root.hasChildNodes()) app.unmount(); vi.resetAllMocks(); });
 
-async function mountPage(initial: unknown) {
+async function mountPage(initial?: unknown) {
   api.read.mockResolvedValueOnce(initial);
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: "/cards/:id/import", component: CardImportPage }, { path: "/:pathMatch(.*)*", component: {} }],
   });
-  await router.push("/cards/1/import?job=job");
+  await router.push(initial ? "/cards/1/import?job=job" : "/cards/1/import");
   app = createApp(CardImportPage).use(i18n).use(router);
   app.mount(root);
   await vi.waitFor(() => expect(root.querySelector(".ci__panel")).not.toBeNull());
+  return router;
 }
 const text = () => root.textContent!.replace(/\s+/g, " ");
 const primary = () => root.querySelector<HTMLButtonElement>(".ci__actions--primary button.btn--primary");
@@ -61,15 +62,35 @@ describe("確認頁", () => {
     expect(primary()!.disabled).toBe(true);
   });
 
-  it.each([{}, { memoryWaived: true }])("送出畫面上的上限，不送容量", async over => {
+  it.each([false, true])("依確認時的上限送出，免扣時不授權任何費用，免扣=%s", async memoryWaived => {
+    const over = { memoryWaived };
     await mountPage(previewJob({}, over));
     api.commit.mockResolvedValueOnce({ importId: "job", status: "importing" });
     primary()!.click();
-    await vi.waitFor(() => expect(api.commit).toHaveBeenCalledWith("t", "job", { title: expect.any(String), branchPolicy: "last_complete", rebuildMemory: true, maxCredits: 600 }));
+    await vi.waitFor(() => expect(api.commit).toHaveBeenCalledWith("t", "job", { title: expect.any(String), branchPolicy: "last_complete", rebuildMemory: true, maxCredits: memoryWaived ? 0 : 600 }));
     const dialog = api.confirm.mock.calls[0][0];
     expect(dialog.title).toBe("開始匯入？");
     expect(dialog.hint).toBeUndefined();
     expect(dialog.message).not.toMatch(/DeepSeek|章|匯出檔/);
+  });
+
+  it("換到另一筆預覽後不再提交舊確認框", async () => {
+    const router = await mountPage(previewJob());
+    api.confirm.mockResolvedValueOnce(false);
+    primary()!.click();
+    const dialog = api.confirm.mock.calls[0][0] as ConfirmOptions;
+    api.read.mockResolvedValueOnce(previewJob({maxCredits: 800}, {importId: "next"}));
+    await router.push("/cards/1/import?job=next");
+    await vi.waitFor(() => expect(text()).toContain("800 積分"));
+    await dialog.onConfirm?.();
+    expect(api.commit).not.toHaveBeenCalled();
+  });
+
+  it("從匯入首頁找回正在整理的進度，排除歷史完成和已取消項目", async () => {
+    const states = ["memory_pending", "memory_running", "memory_failed", "cancelled", "ready"];
+    api.list.mockResolvedValueOnce(states.map(status => ({importId: status, filename: status, status})));
+    await mountPage();
+    expect([...root.querySelectorAll(".ci__job-row strong")].map(e=>e.textContent)).toEqual(states.slice(0,3));
   });
 
   it("上限變高：重新讀取、留在原頁、講明沒扣點，不自動重送", async () => {

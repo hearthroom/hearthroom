@@ -29,6 +29,10 @@ import {
   getImportJob,
   importCommitDialogHandlers,
   isImportPaused,
+  importProgressLabel,
+  isMemoryImport,
+  isUnlinkedImport,
+  markImportUnlinked,
   isQuoteChanged,
   importBalanceShortfall,
   importSettlement,
@@ -264,6 +268,7 @@ async function ensureConversationRecorded(j: ImportJob | null) {
     if (!token) return;
     await recordConversation(token, DEFAULT_PROVIDER, roleId, j.conversationId);
     recordedConvId = j.conversationId;
+    markImportUnlinked(j.importId, false);
   } catch {
     // Non-fatal: PlayPage also records the conversation upon visit.
   }
@@ -281,6 +286,9 @@ function setActiveJob(next: ImportJob | null, syncQuery = true) {
   if (next?.importId !== job.value?.importId || next?.status !== job.value?.status) resumeShort.value = false;
   job.value = next;
   if (next) {
+    if (next.status === "committing" || next.status === "importing" || isMemoryImport(next.status)) {
+      if (!next.conversationId || recordedConvId !== next.conversationId) markImportUnlinked(next.importId, true);
+    }
     hydratePreviewDefaults(next);
     void ensureConversationRecorded(next);
     if (syncQuery && route.query.job !== next.importId) {
@@ -356,6 +364,8 @@ async function loadInitial() {
   clearPoll();
   loading.value = true;
   loadError.value = "";
+  quoteChanged.value = false;
+  saveTitle.value = "";
   actionError.value = "";
   localError.value = "";
   document.title = pageTitle(t("importChat.title"));
@@ -415,9 +425,10 @@ async function loadInitial() {
         setActiveJob(null, false);
       }
     } else {
+      setActiveJob(null, false);
       const list = await listImportJobs(token, { roleId: cardRoleId.value, limit: 10 });
       if (seq !== loadSeq) return;
-      activeJobs.value = list.filter((item) => PRE_CONVERSATION_ACTIVE_STATUSES.has(item.status));
+      activeJobs.value = list.filter((item) => PRE_CONVERSATION_ACTIVE_STATUSES.has(item.status) || isMemoryImport(item.status) || isUnlinkedImport(item));
     }
   } catch (err) {
     if (seq !== loadSeq) return;
@@ -549,14 +560,17 @@ function continueUpload() {
 
 async function refreshCurrentJob() {
   if (!job.value) return;
+  const target = job.value;
+  const seq = loadSeq;
   rechecking.value = true;
   actionError.value = "";
   try {
     const token = await session.accessToken();
     if (!token) return;
-    const latest = await getImportJob(token, job.value.importId);
-    setActiveJob(latest, false);
+    const latest = await getImportJob(token, target.importId);
+    if (seq === loadSeq && job.value === target) setActiveJob(latest, false);
   } catch (err) {
+    if (seq !== loadSeq || job.value !== target) return;
     const { code } = extractApiCode(err);
     actionError.value = mapImportErrorMessage(code || "import_unavailable", undefined, true, t);
   } finally {
@@ -599,37 +613,46 @@ async function cancelCurrentJob() {
 /** 上限變高而沒有開始：在報價旁說明，玩家再按一次就收起。 */
 const quoteChanged = ref(false);
 
-async function executeCommit() {
-  if (!job.value || !preview.value) return;
-  const targetId = job.value.importId;
-  const token = await session.accessToken();
-  if (!token) throw new Error("unauthorized");
-  let committed: ImportJob;
-  try {
-    committed = await commitImportJob(token, targetId, {
-      title: saveTitle.value.trim(),
-      branchPolicy: branchPolicy.value,
-      rebuildMemory: isLongConversation.value,
-      maxCredits: quoteCap.value,
-    });
-  } catch (err) {
-    if (!isQuoteChanged(err)) throw err;
-    // 沒開始也沒扣點：重新報價，由玩家再按一次
-    await refreshCurrentJob();
-    quoteChanged.value = !actionError.value;
-    return;
-  }
-  if (committed.importId !== targetId) {
-    showToast(t("importChat.commit.dedupedToast"));
-  }
-  setActiveJob(committed);
-}
-
 async function onSubmitCommit() {
   if (!job.value || !preview.value || committing.value || insufficientBalance.value || preview.value.tooLong) return;
   actionError.value = "";
   quoteChanged.value = false;
-  if (!isLongConversation.value) {
+
+  // Bind confirmation to what was shown, even if a refresh or navigation races it.
+  const target = job.value;
+  const seq = loadSeq;
+  const valid = () => seq === loadSeq && job.value === target;
+  const opts = {
+    title: saveTitle.value.trim(),
+    branchPolicy: branchPolicy.value,
+    rebuildMemory: isLongConversation.value,
+    maxCredits: target.memoryWaived ? 0 : quoteCap.value,
+  };
+  async function executeCommit() {
+    if (!valid()) return;
+    const token = await session.accessToken();
+    if (!valid()) return;
+    if (!token) throw new Error("unauthorized");
+    let committed: ImportJob;
+    try {
+      committed = await commitImportJob(token, target.importId, opts);
+    } catch (err) {
+      if (!valid()) return;
+      if (!isQuoteChanged(err)) throw err;
+      await refreshCurrentJob();
+      if (seq === loadSeq && job.value?.importId === target.importId) quoteChanged.value = !actionError.value;
+      return;
+    }
+    if (!valid()) {
+      // The request may have succeeded after the player left this page.
+      if (committed.importId === target.importId) markImportUnlinked(committed.importId, true);
+      return;
+    }
+    if (committed.importId !== target.importId) showToast(t("importChat.commit.dedupedToast"));
+    setActiveJob(committed);
+  }
+
+  if (!opts.rebuildMemory) {
     committing.value = true;
     try {
       await executeCommit();
@@ -658,7 +681,8 @@ async function onSubmitCommit() {
     pendingConfirmText: t("importChat.confirm.checkStatus"),
     focusCancel: true,
     phraseWrap: true,
-    ...importCommitDialogHandlers(t, executeCommit, refreshCurrentJob, pausedCommitMessage),
+    valid,
+    ...importCommitDialogHandlers(t, executeCommit, async () => { if (valid()) await refreshCurrentJob(); }, pausedCommitMessage),
   });
   void ok;
 }
@@ -835,12 +859,13 @@ onBeforeUnmount(() => {
       <!-- Stage A: File picker (when no active job selected) -->
       <template v-if="!job">
         <section v-if="activeJobs.length" class="panel ci__panel">
-          <h2 class="ci__section-title">{{ t("importChat.activeJobs.title", { n: activeJobs.length }, activeJobs.length) }}</h2>
+          <h2 class="ci__section-title">{{ activeJobs.some(j => j.status === "ready") ? t("importChat.title") : t("importChat.activeJobs.title", { n: activeJobs.length }, activeJobs.length) }}</h2>
           <ul class="ci__job-list">
             <li v-for="item in activeJobs" :key="item.importId" class="ci__job-row">
               <div class="ci__job-info">
                 <strong class="ci__filename">{{ item.filename }}</strong>
                 <span class="subtle">{{ formatBytes(item.declaredBytes) }}</span>
+                <span v-if="importProgressLabel(item)">{{ t(importProgressLabel(item)) }}</span>
               </div>
               <button type="button" class="btn btn--sm btn--primary" @click="setActiveJob(item)">
                 {{ activeJobActionLabel(item) }}
@@ -1346,7 +1371,7 @@ onBeforeUnmount(() => {
 
 .ci__job-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
 .ci__job-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: var(--s-3); border-radius: var(--r-sm); background: var(--surface-2); min-width: 0; }
-.ci__job-info { display: grid; gap: 2px; min-width: 0; }
+.ci__job-info { overflow-wrap: anywhere; display: grid; gap: 2px; min-width: 0; }
 
 .ci__drop { display: grid; justify-items: center; text-align: center; gap: var(--s-3); padding: var(--s-6) var(--s-4); border: 1.5px dashed var(--border-strong); border-radius: var(--r-md); transition: border-color var(--dur) var(--ease), background-color var(--dur) var(--ease); }
 .ci__drop--over { border-color: var(--accent); background: var(--accent-soft); }

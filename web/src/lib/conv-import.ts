@@ -168,6 +168,43 @@ export const PRE_CONVERSATION_ACTIVE_STATUSES: ReadonlySet<ImportStatus> = new S
   "failed",
 ]);
 
+export function isMemoryImport(status: ImportStatus): boolean {
+  return status === "memory_pending" || status === "memory_running" || status === "memory_failed";
+}
+
+/** Status shared by the import picker and the temporary link in Recents. */
+export function importProgressLabel(job: ImportJob): string {
+  switch (job.status) {
+    case "memory_pending": return "importChat.chip.pending";
+    case "memory_running": return "importChat.chip.rebuilding";
+    case "memory_failed": return "importChat.chip.failed";
+    case "ready": return job.memoryTotalSegments ? "importChat.done.titleWithMemory" : "importChat.done.titleHistoryOnly";
+    default: return "";
+  }
+}
+
+// The player may leave immediately after confirming, before a conversation
+// exists to record in Recents. Keep a link only for jobs seen in that gap.
+// Storage is a hint, never a source of rows: only show jobs returned by the API.
+const linkKey = "hr.import.unlinked";
+const unlinked = new Set<string>();
+try {
+  const saved = JSON.parse(sessionStorage.getItem(linkKey) || "[]");
+  if (Array.isArray(saved)) for (const id of saved.slice(-20)) if (typeof id === "string") unlinked.add(id);
+} catch { /* private browsing */ }
+
+export function markImportUnlinked(id: string, pending: boolean) {
+  if (unlinked.has(id) === pending) return;
+  if (pending) unlinked.add(id);
+  else unlinked.delete(id);
+  if (unlinked.size > 20) unlinked.delete(unlinked.values().next().value!);
+  try { sessionStorage.setItem(linkKey, JSON.stringify([...unlinked])); } catch { /* in-memory only */ }
+}
+
+export function isUnlinkedImport(job: ImportJob): boolean {
+  return unlinked.has(job.importId) && (job.status === "ready" || isMemoryImport(job.status));
+}
+
 export const RETRYABLE_FAILED_CODES: ReadonlySet<string> = new Set([
   "storage_read_failed",
   "canonical_missing",
