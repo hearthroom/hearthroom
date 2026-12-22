@@ -32,6 +32,18 @@ describe("GA4 runtime", () => {
     expect(script.referrerPolicy).toBe("no-referrer");
   });
 
+  it("reports the Android app window as twa, including pages after the first", () => {
+    sessionStorage.removeItem("hearthroom.ga4.twa");
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    // Chrome sends the app referrer as an origin with a trailing slash.
+    for (const referrer of ["android-app://club.hearthroom.app/", "https://sukisuki.ai/"]) {
+      Object.defineProperty(document, "referrer", { configurable: true, value: referrer });
+      const ga = createGa4(); ga.prepare(); ga.start(true); ga.pageView();
+      expect(ga.commands().find(c => c[1] === "page_view")?.[2]).toMatchObject({ app_shell: "twa" });
+    }
+    sessionStorage.removeItem("hearthroom.ga4.twa");
+  });
+
   it("does nothing when disabled, on GPC, or on a sandbox host", () => {
     for (const mode of ["disabled", "gpc", "sandbox"]) {
       vi.stubGlobal("navigator", { globalPrivacyControl: mode === "gpc" });

@@ -92,6 +92,8 @@ export async function authRequest<T>(path:string,body:unknown,signal?:AbortSigna
   // 先看狀態再讀內容：邊緣或部署中的 5xx 常是 HTML，先 parse 會丟 SyntaxError，被當成「授權不對」。
   if(response.status>=500||response.status===429)throw new ManagedAuthUnavailable('auth_provider_unavailable');
   const data=await response.json().catch(()=>null) as {error?:string}|null;
+  // 403 但不是我們的錯誤格式：被邊緣（Cloudflare 驗證或封鎖頁）擋下，請求沒到伺服器，不能當成登出。
+  if(response.status===403&&typeof data?.error!=='string')throw new ManagedAuthUnavailable('auth_provider_unavailable');
   if(path==='complete'&&response.status===400&&data?.error==='auth_state_invalid')throw new ManagedCallbackStateInvalid();
   if(!response.ok)throw new Error(data?.error||'auth_state_invalid');
   if(data===null)throw new ManagedAuthUnavailable('auth_provider_unavailable');
