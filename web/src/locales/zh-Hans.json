@@ -6888,7 +6888,7 @@
   "pass.task.chat15": "聊 15 轮",
   "pass.task.rotation": "今日轮换任务",
   "pass.how": "每完成一项任务 +1 颗星，每天最多 4 颗",
-  "pass.doubleToday": "今天星星 ×2",
+  "pass.doubleToday": "今天星星 ×2，每完成一项任务得 2 颗，最多 8 颗",
   "pass.doubleDays": "{dates} 星星 ×2",
   "pass.deadline": "{time}（北京时间）之后不再累积星星，已达到的等级奖励会自动送到。",
   "pass.ended": "活动已结束，已达到的等级奖励会自动送到。",

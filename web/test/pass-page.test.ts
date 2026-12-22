@@ -69,6 +69,7 @@ let reply: () => Response | Promise<Response>;
 /** 簽到面板（/me/rewards）：今天的每日任務狀態；null＝讀不到 */
 const dailyTask = (id: string, status: string, progress: number, target: number) => ({ id, type: "turns", progress, target, reward: { chest: "task" }, status, period: "2026-12-26" });
 let rewardsDaily: unknown[] | null = null;
+let rewardsResetAt: string;
 let claimFails = false;
 let claimStatus = "granted";
 let wallMore = false;
@@ -78,7 +79,7 @@ const json = (body: unknown, status = 200) => new Response(JSON.stringify(body),
 async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const path = new URL(String(input), "https://x.test").pathname.replace(/^.*\/v1/, "");
   if (path.startsWith("/me/pass")) { calls.push({ method: init?.method ?? "GET", path }); return reply(); }
-  if (path === "/me/rewards") { return rewardsDaily ? json({ serverNow: "2026-12-26T04:00:00Z", businessDay: "2026-12-26", nextResetAt: "2026-12-27T20:00:00Z", planVersion: 1, checkin: { todayClaimed: true }, pityRemaining: 3, tasks: { daily: rewardsDaily, weekly: [] }, hints: [] }) : json({ error: "unavailable" }, 503); }
+  if (path === "/me/rewards") { return rewardsDaily ? json({ serverNow: "2026-12-26T04:00:00Z", businessDay: "2026-12-26", nextResetAt: rewardsResetAt, planVersion: 1, checkin: { todayClaimed: true }, pityRemaining: 3, tasks: { daily: rewardsDaily, weekly: [] }, hints: [] }) : json({ error: "unavailable" }, 503); }
   if (path === "/me/rewards/checkin") return json({ claims: [], streak: 1, replayed: false });
   if (path.startsWith("/me/rewards/tasks/")) { calls.push({ method: init?.method ?? "GET", path }); return claimFails ? json({ error: "unavailable" }, 503) : json({ claim: { status: claimStatus, rewardKind: "task_daily", credits: 40 } }); }
   if (path === "/community/pass/wall") return json({ stars: [{ handle: "starone", name: "Star One" }], more: wallMore, recent: wallRecent });
@@ -109,6 +110,7 @@ beforeEach(async () => {
   localStorage.clear();
   calls.length = 0;
   rewardsDaily = null;
+  rewardsResetAt = "2026-12-27T20:00:00Z";
   claimFails = false;
   claimStatus = "granted";
   session.walletFails = false;
@@ -143,6 +145,145 @@ describe("通行證頁", () => {
 
     expect(el.querySelector(".pass-me__lv")?.getAttribute("aria-label")).toContain("1");
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /me/pass/sync", "GET /me/pass", "GET /me/pass"]);
+  });
+
+  it("通行證跨日：停在同頁跨過 04:00，重讀星星、加倍日與可領任務", async () => {
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"] });
+    vi.setSystemTime(new Date("2026-12-29T03:59:59+08:00"));
+    rewardsResetAt = "2026-12-29T04:00:00+08:00";
+    rewardsDaily = [dailyTask("chat5", "claimable", 5, 5)];
+    const mounted = mount();
+    await vi.advanceTimersByTimeAsync(30);
+    await mounted;
+    expect(el.querySelector('[data-task="chat5"] button')).not.toBeNull();
+    expect(el.querySelector(".pass-me__double")).toBeNull();
+
+    rewardsDaily = [];
+    rewardsResetAt = "2026-12-30T04:00:00+08:00";
+    reply = () => json({ pass: passOf("free", 3, { doubleToday: true, stars: 7, today: {} }), owned: [] });
+    await vi.advanceTimersByTimeAsync(1200);
+    expect(el.querySelector('[data-task="chat5"] button')).toBeNull();
+    expect(el.querySelector(".pass-me__double")).not.toBeNull();
+    expect(el.querySelectorAll("[data-today] li.is-done")).toHaveLength(0);
+    expect(calls.map((c) => c.method)).toEqual(["POST", "GET"]);
+  });
+
+  it("通行證跨日：背景復原時已停售，即使快取報價可買也不能留下升級入口", async () => {
+    at("2026-12-31T03:59:59+08:00");
+    reply = () => json({ pass: passOf("basic", 3), owned: [] });
+    await mount();
+    expect(el.querySelector('[data-buy="upgrade"]')).not.toBeNull();
+    vi.setSystemTime(Date.now() + 60_000);
+    window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+    await flush();
+    expect(el.querySelector("[data-buy]")).toBeNull();
+    expect(el.querySelector("[data-today]")).toBeNull();
+    expect(text()).toContain(i18n.global.t("pass.ended"));
+  });
+
+  it("通行證跨日：仍在本機活動時段，伺服器已停售時隱藏購買與推銷", async () => {
+    reply = () => json({ pass: passOf("free", 3, { saleOpen: false, offers: offersOf("free") }), owned: [] });
+    await mount();
+    expect(el.querySelector("[data-buy]")).toBeNull();
+    expect(el.querySelector("[data-nudge]")).toBeNull();
+  });
+
+  it("同級換方案：離頁付款後回到通行證，合併可見與焦點事件，更新方案和裝扮", async () => {
+    await mount();
+    expect(el.querySelector('[data-buy="basic"]')).not.toBeNull();
+    reply = () => json({ pass: passOf("basic", 3), owned: calls.at(-1)?.method === "POST" ? ["name_xmas_frost"] : [] });
+    window.dispatchEvent(new Event("blur"));
+    vi.setSystemTime(Date.now() + 60_000);
+    document.dispatchEvent(new Event("visibilitychange"));
+    window.dispatchEvent(new Event("focus"));
+    await flush();
+    expect(el.querySelector('[data-buy="basic"]')).toBeNull();
+    expect(el.querySelector('[data-buy="upgrade"]')).not.toBeNull();
+    expect(el.querySelector('[data-owned="name_xmas_frost"]')).not.toBeNull();
+    expect(calls.map((c) => c.method)).toEqual(["POST", "GET", "POST"]);
+    app?.unmount();
+    app = null;
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+    await flush();
+    expect(calls).toHaveLength(3);
+  });
+
+  it("同級換方案：回頁時舊請求未完成，不能讓付款前的回應蓋住新方案", async () => {
+    let finish!: (response: Response) => void;
+    reply = () => new Promise<Response>((resolve) => { finish = resolve; });
+    await mount();
+    reply = () => json({ pass: passOf("plus", 3), owned: ["name_xmas_holly_a"] });
+    window.dispatchEvent(new Event("blur"));
+    window.dispatchEvent(new Event("focus"));
+    await flush();
+    expect(calls).toHaveLength(1);
+    finish(json({ pass: passOf("free", 3), owned: [] }));
+    await flush();
+    expect(calls.map((c) => c.method)).toEqual(["POST", "GET", "POST"]);
+    expect(el.querySelector("[data-buy]")).toBeNull();
+    expect(el.querySelector('[data-owned="name_xmas_holly_a"]')).not.toBeNull();
+  });
+
+  it("同級換方案：退款也移除舊裝扮，未變更時不重複同步", async () => {
+    reply = () => json({ pass: passOf("plus", 3), owned: ["name_xmas_holly_a"] });
+    await mount();
+    expect(el.querySelector('[data-owned="name_xmas_holly_a"]')).not.toBeNull();
+    reply = () => json({ pass: passOf("free", 3), owned: calls.at(-1)?.method === "POST" ? [] : ["name_xmas_holly_a"] });
+    await loadPass("test", "7");
+    await flush();
+    expect(el.querySelector('[data-owned="name_xmas_holly_a"]')).toBeNull();
+    reply = () => json({ pass: passOf("free", 3), owned: [] });
+    await loadPass("test", "7");
+    expect(calls.map((c) => c.method)).toEqual(["POST", "GET", "POST", "GET"]);
+  });
+
+  it("通行證跨日：04:00 前飛出的簽到面板延遲回來時，再讀新一天的任務", async () => {
+    at("2026-12-27T03:59:59+08:00");
+    let finish!: (response: Response) => void;
+    let panels = 0;
+    rewardsDaily = [dailyTask("chat15", "claimable", 15, 15)];
+    vi.stubGlobal("fetch", (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/me/rewards") && ++panels === 1) {
+        return new Promise<Response>((resolve) => { finish = resolve; });
+      }
+      return fakeFetch(input, init);
+    });
+    await mount();
+    vi.setSystemTime(Date.now() + 60_000);
+    window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+    await flush();
+    finish(json({
+      serverNow: "2026-12-27T03:59:59+08:00", businessDay: "2026-12-26", nextResetAt: "2026-12-27T04:00:00+08:00",
+      checkin: { todayClaimed: true }, planVersion: 1, tasks: { daily: [dailyTask("chat5", "claimable", 5, 5)], weekly: [] },
+    }));
+    await flush();
+    expect(panels).toBe(2);
+    expect(el.querySelector('[data-task="chat5"] button')).toBeNull();
+    expect(el.querySelector('[data-task="chat15"] button')).not.toBeNull();
+  });
+
+  it("同級換方案：進度更新保持唯讀，打開面板才結算；同步失敗不反覆送出", async () => {
+    await loadPass("test", "7");
+    reply = () => calls.at(-1)?.method === "POST"
+      ? json({ pass: null, unavailable: true, owned: [] })
+      : json({ pass: passOf("basic", 3), owned: [] });
+    refreshPassProgress({ me: session.me, accessToken: async () => session.token }, 7);
+    await flush();
+    expect(calls.map((c) => c.method)).toEqual(["POST", "GET"]);
+    expect((await loadPass("test", "7"))?.state).toBe("unavailable");
+    await loadPass("test", "7");
+    expect(calls.map((c) => c.method)).toEqual(["POST", "GET", "GET", "POST", "GET"]);
+  });
+
+  it("同級換方案：舊版只存等級，第一次讀取時核對一次方案", async () => {
+    localStorage.setItem("hearthroom.pass.syncedLevel.7", "3");
+    localStorage.setItem("hearthroom.pass.syncAfter.7", String(Date.now() + 600_000));
+    reply = () => json({ pass: passOf("basic", 3), owned: calls.at(-1)?.method === "POST" ? ["name_xmas_frost"] : [] });
+    await mount();
+    expect(el.querySelector('[data-owned="name_xmas_frost"]')).not.toBeNull();
+    await loadPass("test", "7");
+    expect(calls.map((c) => c.method)).toEqual(["GET", "POST", "GET"]);
   });
 
   it("沒登入不打同步", async () => {
@@ -401,6 +542,28 @@ describe("通行證頁", () => {
     expect(text()).toContain("Double stars today");
   });
 
+  it("加倍日五語只顯示每項 2 顆、當日上限 8 顆，普通日保持每項 1 顆、上限 4 顆", async () => {
+    reply = () => json({ pass: passOf("free", 3, { doubleToday: true }), owned: [] });
+    await mount();
+    const how = () => el.querySelector(".pass-me__how")?.textContent ?? "";
+    const locales = ["zh-Hant", "zh-Hans", "en", "ja", "ko"] as const;
+    for (const loc of locales) {
+      await applyLocale(loc);
+      await nextTick();
+      expect(how(), loc).not.toContain(i18n.global.t("pass.how"));
+      expect(how().replace("×2", ""), loc).toMatch(/\b2\b.*\b8\b/u);
+    }
+    reply = () => json({ pass: passOf("free", 3, { doubleToday: false }), owned: [] });
+    await loadPass("test", "7");
+    for (const loc of locales) {
+      await applyLocale(loc);
+      await nextTick();
+      expect(how(), loc).toContain(i18n.global.t("pass.how"));
+      expect(how(), loc).toMatch(/\b1\b.*\b4\b/u);
+      expect(el.querySelector(".pass-me__double"), loc).toBeNull();
+    }
+  });
+
   it("完成任務就算星，寫出停止累積的時間", async () => {
     await mount();
     expect(text()).toContain("Each task you complete adds 1 star");
@@ -617,6 +780,26 @@ describe("升級提示", () => {
     // 同一級不再多打：之後照常唯讀
     await loadPass("t", "7");
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /me/pass/sync", "GET /me/pass", "POST /me/pass/sync", "GET /me/pass"]);
+  });
+
+  it("同步完成但免費列仍待發時，只提示升級；補發後才確認已收到", async () => {
+    const rows = reach(3);
+    rows.basic[2].claimed = true;
+    reply = () => json({ pass: passOf("basic", 3, { rows }), owned: [] });
+    await loadPass("t", "7");
+    el = document.createElement("div");
+    document.body.append(el);
+    router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/", component: { template: "<p />" } }] });
+    await router.push("/");
+    app = createApp(PassLevelUp).use(router).use(i18n);
+    app.mount(el);
+    await flush();
+    expect(text()).toContain("Lv.3");
+    expect(text()).not.toContain(i18n.global.t("pass.levelUp.body"));
+    rows.free[2].claimed = true;
+    await loadPass("t", "7");
+    await flush();
+    expect(text()).toContain(i18n.global.t("pass.levelUp.body"));
   });
 
   it("減少動態時是靜態提示，看過就收起", async () => {

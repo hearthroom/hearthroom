@@ -2,7 +2,7 @@
 /**
  * 聖誕通行證頁（原型 #red-pass）：主視覺、等級與星星、今日任務、三排十級獎勵、三張通行證、我的聖誕裝扮、
  * 聖誕之星牆與最近解鎖。每一個數字（等級門檻、星星、每級積分與道具、價格與付款就到帳的積分、能不能買）
- * 都照 Harbor 回的表，這裡不留價格。一次掛載只讀一次（頁首到期時的同步若正在路上就共用），不輪詢。
+ * 都照 Harbor 回的表，這裡不留價格。進頁、離開後返回與活動日切換時重讀，不輪詢。
  * 活動沒開（404）就回首頁；Harbor 讀不到時數字寫讀不到，擁有的裝扮照列；令牌被拒請他重新登入。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
@@ -50,36 +50,96 @@ const wall = ref<Wall | null>(null);
 /** 最近解鎖：同一人的靜態版與動態版同名，只列一次 */
 const recent = computed(() => (wall.value?.recent ?? []).filter((r, i, all) => all.findIndex((o) => o.handle === r.handle && o.item.replace(/_a$/, "") === r.item.replace(/_a$/, "")) === i));
 const failed = ref(false);
-const now = Date.now();
-const inWindow = saleOpenAt(now);
+const now = ref(Date.now());
+const inWindow = computed(() => saleOpenAt(now.value));
 /** 頁首：站台設定說開著才先畫；讀開關失敗時守衛放行，等這頁自己的通行證回應（沒開就 404 回首頁）再畫 */
 /** 主視覺讀不到就整張拿掉，只留深色底，不露出破圖示 */
 const heroArtFailed = ref(false);
 const heroOn = computed(() => xmasOpen.value || (!!view.value && view.value.state !== "gone"));
 
+let loading = false;
+let reloadPending = false;
+let disposed = false;
 async function load() {
+  // 回頁時先前的讀取可能還沒結束。等它完成再取一次，避免停在付款前的報價。
+  if (loading) { reloadPending = true; return; }
+  loading = true;
   failed.value = false;
   const id = session.me?.accountNumId;
+  const samePlayer = () => session.me?.accountNumId === id;
   try {
     const token = id ? await session.accessToken() : null;
+    if (disposed || !samePlayer()) return;
     // 有身分卻拿不到令牌＝登入過期：寫重新登入，不停在載入中
     if (!id || !token) { view.value = { state: "denied" }; return; }
-    const samePlayer = () => session.me?.accountNumId === id;
     const v = await loadPass(token, String(id), true, samePlayer);
-    if (!samePlayer()) return;
+    if (disposed || !samePlayer()) return;
     if (v?.state === "gone") { void router.replace(lp("/")); return; }
     view.value = v;
-    if (v?.state === "ok" || v?.state === "unavailable")
-      void communityRequest<Wall>("/community/pass/wall", token).then((w) => { wall.value = w; }).catch(() => {});
+    if (!wall.value && (v?.state === "ok" || v?.state === "unavailable"))
+      void communityRequest<Wall>("/community/pass/wall", token).then((w) => { if (!disposed && samePlayer()) wall.value = w; }).catch(() => {});
   } catch {
-    failed.value = true;
+    if (!disposed && samePlayer()) failed.value = true;
+  } finally {
+    loading = false;
+    if (reloadPending && !disposed) { reloadPending = false; void load(); }
   }
 }
+
+// 營業日從台北時間 04:00 算起。背景計時器可能被凍結，回前景時再核對一次。
+const DAY = 86_400_000;
+const eventDay = (ms: number) => Math.floor((ms - SALE_START) / DAY);
+let boundaryTimer = 0;
+let away = false;
+function scheduleBoundary() {
+  window.clearTimeout(boundaryTimer);
+  if (now.value >= SALE_END) return;
+  const next = now.value < SALE_START ? SALE_START : Math.min(SALE_END, SALE_START + (eventDay(now.value) + 1) * DAY);
+  boundaryTimer = window.setTimeout(resume, Math.min(next - now.value, 2_147_483_647));
+}
+function leave() { away = true; }
+async function reloadDailyTasks() {
+  const id = session.me?.accountNumId;
+  // 簽到面板會合併同時讀取的請求；跨日當下那筆可能仍是昨天的資料。
+  if (rewards.loading) await rewards.load();
+  if (!disposed && id && session.me?.accountNumId === id) await rewards.load();
+}
+function resume() {
+  if (document.hidden) { leave(); return; }
+  const previousDay = eventDay(now.value);
+  now.value = Date.now();
+  scheduleBoundary();
+  const changedDay = previousDay !== eventDay(now.value);
+  // 付款分頁關閉時，visibilitychange 和 focus 常一起到，只重讀一次。
+  if (!away && !changedDay) return;
+  away = false;
+  void load();
+  if (session.me && inWindow.value) {
+    if (changedDay) void reloadDailyTasks();
+    else void rewards.refresh();
+  }
+}
+function restore(event: PageTransitionEvent) {
+  if (event.persisted) { leave(); resume(); }
+}
 onMounted(() => {
+  scheduleBoundary();
+  window.addEventListener("blur", leave);
+  window.addEventListener("focus", resume);
+  window.addEventListener("pageshow", restore);
+  document.addEventListener("visibilitychange", resume);
   document.title = pageTitle(t("pass.title"));
   void load();
   // 簽到面板給今日任務的「可領取」；和通行證並行讀，讀不到就照舊只寫進度
   if (session.me) void rewards.load();
+});
+onBeforeUnmount(() => {
+  disposed = true;
+  window.clearTimeout(boundaryTimer);
+  window.removeEventListener("blur", leave);
+  window.removeEventListener("focus", resume);
+  window.removeEventListener("pageshow", restore);
+  document.removeEventListener("visibilitychange", resume);
 });
 
 const pass = computed(() => (view.value?.state === "ok" ? view.value.pass : null));
@@ -88,7 +148,7 @@ const owned = computed(() => (view.value?.state === "ok" || view.value?.state ==
 
 const day = (ms: number) => new Intl.DateTimeFormat(locale.value, { month: "numeric", day: "numeric", timeZone: "Asia/Taipei" }).format(ms);
 const dates = computed(() => t("pass.dates", { start: day(SALE_START), end: day(SALE_LAST_DAY) }));
-const daysLeft = Math.ceil((SALE_END - now) / 86_400_000);
+const daysLeft = computed(() => Math.ceil((SALE_END - now.value) / DAY));
 const doubleDays = computed(() => {
   const d = XMAS_2026.doubleDays.map((s) => Date.parse(`${s}T12:00:00+08:00`));
   return t("pass.dates", { start: day(d[0]), end: day(d[d.length - 1]) });
@@ -97,10 +157,10 @@ const clock = (ms: number) => eventClock(ms, locale.value);
 const deadline = computed(() => clock(SALE_END));
 /** 開賣前寫幾點開賣；結束後不再列購買卡，停止累積那行換成活動已結束 */
 const FESTIVE_END = Date.parse(XMAS_2026.festiveEnd);
-const beforeSale = now < SALE_START;
-const ended = now >= SALE_END;
-const blockedText = (r: string) => (r === "not_on_sale" && beforeSale ? t("pass.blocked.opensAt", { time: clock(SALE_START) }) : t(`pass.blocked.${r}`));
+const ended = computed(() => now.value >= SALE_END);
+const blockedText = (r: string) => (r === "not_on_sale" && now.value < SALE_START ? t("pass.blocked.opensAt", { time: clock(SALE_START) }) : t(`pass.blocked.${r}`));
 const offer = (x: Product) => pass.value!.offers[x];
+const canBuy = (x: Product) => inWindow.value && pass.value?.saleOpen && offer(x).buyable;
 const price = (x: Product) => planPrice({ priceMicro: offer(x).usdMicro, currency: "USD" }, locale.value);
 /** 不能買的原因（not_on_sale、owned、needs_basic、upgrade_instead）；不認得的當作不在販售期間 */
 const BLOCKED = ["not_on_sale", "owned", "needs_basic", "upgrade_instead"];
@@ -118,7 +178,8 @@ const meter = computed(() => (pass.value?.nextThreshold ? Math.min(1, pass.value
  */
 function task(k: (typeof TASKS)[number], state: TaskState | undefined) {
   const done = !!state?.claimed;
-  const r = k === "checkin" ? undefined : rewards.panel?.tasks.daily.find((x) => x.id === k);
+  const panel = rewards.panel;
+  const r = k === "checkin" || !panel || Date.parse(panel.nextResetAt) <= now.value ? undefined : panel.tasks.daily.find((x) => x.id === k);
   const claimable = r?.status === "claimable" ? r : null;
   const pending = !done && r?.status === "pending";
   return { done, claimable, pending, progress: state && !done && !claimable && !pending && state.target ? `${whole(state.progress)} / ${whole(state.target)}` : "" };
@@ -214,11 +275,11 @@ const levels = computed(() => Array.from({ length: Math.max(0, ...TIERS.map((r) 
 const upgrade = computed(() => (pass.value ? upgradeCredits(pass.value) : 0));
 const itemList = (keys: string[]) => new Intl.ListFormat(locale.value, { type: "conjunction" }).format(keys.map((k) => cosmeticName(t, k)));
 /** 每天做滿任務最多升到幾級：活動後期才開始的人升不滿，卡片只算到這一級（活動窗外照整排） */
-const cap = computed(() => (pass.value && inWindow ? reachableLevel(pass.value, now) : Infinity));
+const cap = computed(() => (pass.value && inWindow.value ? reachableLevel(pass.value, now.value) : Infinity));
 const capped = computed(() => cap.value < (pass.value?.thresholds.length ?? 0));
 const projected = computed(() => {
   const p = pass.value;
-  if (!p || !inWindow) return "";
+  if (!p || !inWindow.value) return "";
   if (capped.value) return t("pass.projectedCap", { level: whole(cap.value) });
   if (!p.projectedMaxOn || projectedTooLate(p)) return "";
   return t("pass.projected", { date: planDate(p.projectedMaxOn, locale.value) });
@@ -265,7 +326,7 @@ const cards = computed(() => TIERS.map((x) => {
 }));
 /** 免費玩家、標準買得到：進度卡上提示買標準，已達到的等級立刻補發 */
 const toCards = () => document.getElementById("pass-cards")?.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "start" });
-const nudge = computed(() => (pass.value?.tier === "free" && offer("basic").buyable ? rowCredits(pass.value.rows.basic, pass.value.level) : null));
+const nudge = computed(() => (pass.value?.tier === "free" && canBuy("basic") ? rowCredits(pass.value.rows.basic, pass.value.level) : null));
 /** 名字與稱號牌沒有圖：照衣櫃的做法，直接用那個效果畫出來 */
 const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorationUrl: null, nameStyle: cosmetic(key)?.slot === "name" ? key : "none", frame: "none", ...(cosmetic(key)?.slot === "tag" ? { tag: key } : {}) });
 </script>
@@ -313,13 +374,15 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
               <p class="sr-only" role="status" data-today-status>{{ counted }}</p>
             </template>
             <p class="pass-me__how">
-              <span>{{ $t("pass.how") }}</span>
               <span v-if="inWindow && pass.doubleToday" class="pass-me__double">{{ $t("pass.doubleToday") }}</span>
-              <span v-else-if="inWindow">{{ $t("pass.doubleDays", { dates: doubleDays }) }}</span>
+              <template v-else>
+                <span>{{ $t("pass.how") }}</span>
+                <span v-if="inWindow">{{ $t("pass.doubleDays", { dates: doubleDays }) }}</span>
+              </template>
             </p>
             <p class="subtle pass-me__deadline" data-deadline>{{ ended ? $t("pass.ended") : $t("pass.deadline", { time: deadline }) }}</p>
           </div>
-          <div v-if="offer('upgrade').buyable" class="pass-me__upgrade">
+          <div v-if="canBuy('upgrade')" class="pass-me__upgrade">
             <p>{{ pass.level > 0
               ? $t("pass.upgrade.text", { price: price('upgrade'), now: whole(offer('upgrade').credits), credits: whole(upgrade), levels: pass.level }, pass.level)
               : $t("pass.upgrade.textNone", { price: price('upgrade'), now: whole(offer('upgrade').credits) }) }}</p>
@@ -404,12 +467,12 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
               <p class="pass-card__foot">
                 <span v-if="c.x === 'free'" class="pass-card__ok">{{ $t("pass.card.joined") }}</span>
                 <template v-else-if="c.x === 'basic'">
-                  <a v-if="offer('basic').buyable" class="btn btn--primary" data-buy="basic" :href="passCheckout('basic')" target="_blank" rel="noopener">{{ $t("pass.card.buyBasic") }}</a>
+                  <a v-if="canBuy('basic')" class="btn btn--primary" data-buy="basic" :href="passCheckout('basic')" target="_blank" rel="noopener">{{ $t("pass.card.buyBasic") }}</a>
                   <span v-else :class="reason('basic') === 'owned' ? 'pass-card__ok' : 'pass-card__wait'" data-blocked="basic">{{ blockedText(reason("basic")) }}</span>
                 </template>
                 <template v-else>
-                  <a v-if="offer('plus').buyable" class="btn btn--primary" data-buy="plus" :href="passCheckout('plus')" target="_blank" rel="noopener">{{ $t("pass.card.buyPlus") }}</a>
-                  <a v-else-if="offer('plus').blockedReason === 'upgrade_instead' && offer('upgrade').buyable" class="btn btn--primary" data-buy="upgrade" :href="passCheckout('upgrade')" target="_blank" rel="noopener">{{ $t("pass.upgrade.button", { price: price("upgrade") }) }}</a>
+                  <a v-if="canBuy('plus')" class="btn btn--primary" data-buy="plus" :href="passCheckout('plus')" target="_blank" rel="noopener">{{ $t("pass.card.buyPlus") }}</a>
+                  <a v-else-if="offer('plus').blockedReason === 'upgrade_instead' && canBuy('upgrade')" class="btn btn--primary" data-buy="upgrade" :href="passCheckout('upgrade')" target="_blank" rel="noopener">{{ $t("pass.upgrade.button", { price: price("upgrade") }) }}</a>
                   <span v-else :class="plusReason() === 'owned' ? 'pass-card__ok' : 'pass-card__wait'" data-blocked="plus">{{ blockedText(plusReason()) }}</span>
                 </template>
               </p>

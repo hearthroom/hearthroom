@@ -6888,7 +6888,7 @@
   "pass.task.chat15": "Chat for 15 turns",
   "pass.task.rotation": "Today's rotating task",
   "pass.how": "Each task you complete adds 1 star, up to 4 a day",
-  "pass.doubleToday": "Double stars today",
+  "pass.doubleToday": "Double stars today · 2 per task, up to 8 in total",
   "pass.doubleDays": "Double stars on {dates}",
   "pass.deadline": "Stars stop counting at {time} (UTC+8). Rewards for levels you've reached are sent automatically.",
   "pass.ended": "The event has ended. Rewards for levels you've reached are sent automatically.",

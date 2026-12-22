@@ -2,7 +2,7 @@
  * 聖誕通行證的用戶端：數字一律照 Harbor 回的表（等級、星星、每級積分與道具），這裡不寫任何門檻。
  *
  * 讀取：同一個帳號 10 分鐘內最多同步（POST /me/pass/sync，會在 Harbor 結算並更新裝扮鏡像）一次，
- * 不論結果；Harbor 讀不到時 2 分鐘後再試；唯讀讀到比上次同步更高的等級時立刻補同步一次（升級提示要等結算完）。其他時候只讀（GET /me/pass）。沒登入不打。404＝活動沒開（或預覽模式下沒有資格），頁面就不顯示；
+ * 不論結果；Harbor 讀不到時 2 分鐘後再試；唯讀讀到更高等級或切換方案時補同步一次（升級提示要等結算完）。其他時候只讀（GET /me/pass）。沒登入不打。404＝活動沒開（或預覽模式下沒有資格），頁面就不顯示；
  * pass_denied＝Harbor 不認這個登入；unavailable＝Harbor 暫時讀不到，擁有的裝扮照列。
  */
 import { computed, ref } from "vue";
@@ -55,6 +55,8 @@ const SYNC_KEY = (member: string) => `hearthroom.pass.syncAfter.${member}`;
 const SEEN_KEY = (member: string) => `hearthroom.pass.seen.${member}`;
 /** 上次同步（結算）時的等級：唯讀讀到更高的等級，表示新一級還沒入帳 */
 const SYNCED_KEY = (member: string) => `hearthroom.pass.syncedLevel.${member}`;
+/** 同級升級方案或退款也須同步裝扮。 */
+const SYNCED_TIER_KEY = (member: string) => `hearthroom.pass.syncedTier.${member}`;
 const read = (k: string) => { try { return localStorage.getItem(k); } catch { return null; } };
 const write = (k: string, v: string) => { try { localStorage.setItem(k, v); } catch { /* 無痕模式：這次不記 */ } };
 export const passSyncDue = (member: string) => Date.now() >= (Number(read(SYNC_KEY(member))) || 0);
@@ -105,18 +107,23 @@ export async function loadPass(token: string, member: string, fresh = true, stil
     return loadPass(token, member, fresh, stillCurrent);
   }
   if (!due && !fresh) return current.value?.view ?? null;
-  // 送出前就記：出錯、被拒、逾時也算一次，10 分鐘內不再同步
-  if (due) write(SYNC_KEY(member), String(Date.now() + SYNC_EVERY));
   const promise = fetchPass(token, member, due, stillCurrent).finally(() => { if (inflight?.promise === promise) inflight = null; });
   inflight = { member, promise };
   return promise;
 }
 
 async function fetchPass(token: string, member: string, due: boolean, stillCurrent: () => boolean, progressOnly = false): Promise<PassView> {
+  // 送出前先記，補同步也一樣。空字串表示尚未成功，避免讀不到時反覆送出；舊版沒有方案鍵，升版後核對一次。
+  if (due) {
+    write(SYNC_KEY(member), String(Date.now() + SYNC_EVERY));
+    write(SYNCED_TIER_KEY(member), "");
+  }
   let view: PassView;
+  let ownedFromServer: string[] | undefined;
   try {
     const r = await communityRequest<{ pass: Pass | null; owned?: string[]; unavailable?: boolean }>(due ? "/me/pass/sync" : "/me/pass", token, due ? "POST" : "GET");
-    const owned = Array.isArray(r.owned) ? r.owned : [];
+    ownedFromServer = Array.isArray(r.owned) ? r.owned : undefined;
+    const owned = ownedFromServer ?? [];
     view = r.pass && !r.unavailable ? { state: "ok", pass: r.pass, owned } : { state: "unavailable", owned };
   } catch (e) {
     if (!(e instanceof ApiError) || (e.status !== 404 && e.code !== "pass_denied")) throw e;
@@ -131,11 +138,14 @@ async function fetchPass(token: string, member: string, due: boolean, stillCurre
     if (due) {
       syncedLevel = view.pass.level;
       write(SYNCED_KEY(member), String(syncedLevel));
-    }
-    // 唯讀讀到新等級：升級提示說獎勵已送到，所以先同步結算這一級再顯示（每升一級最多多打一次）
-    else if (!progressOnly && view.pass.level > syncedLevel) {
-      write(SYNC_KEY(member), String(Date.now() + SYNC_EVERY));
-      return fetchPass(token, member, true, stillCurrent);
+      write(SYNCED_TIER_KEY(member), view.pass.tier);
+    } else if (!progressOnly) {
+      // 進度通知只讀；開啟或回到頁面才結算新等級與新方案。其他分頁可能已經同步。
+      const tier = read(SYNCED_TIER_KEY(member));
+      if (tier !== "" && (view.pass.level > syncedLevel || tier !== view.pass.tier)) {
+        return fetchPass(token, member, true, stillCurrent);
+      }
+      if (ownedFromServer) refreshOwned(ownedFromServer);
     }
   }
   if (current.value?.member !== member) seen.value = Number(read(SEEN_KEY(member))) || 0;

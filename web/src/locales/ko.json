@@ -6888,7 +6888,7 @@
   "pass.task.chat15": "15턴 대화",
   "pass.task.rotation": "매일 바뀌는 미션",
   "pass.how": "미션을 하나 완료할 때마다 별 +1, 하루 최대 4개",
-  "pass.doubleToday": "오늘은 별 ×2",
+  "pass.doubleToday": "오늘은 별 ×2 · 미션당 별 2개, 최대 8개",
   "pass.doubleDays": "{dates} 별 ×2",
   "pass.deadline": "{time}(한국 시간) 이후에는 별이 쌓이지 않아요. 달성한 레벨 보상은 자동으로 지급돼요.",
   "pass.ended": "이벤트가 끝났어요. 달성한 레벨 보상은 자동으로 지급돼요.",

@@ -6,7 +6,7 @@
  */
 import { computed } from "vue";
 import { useRoute } from "vue-router";
-import { markLevelSeen, passViewFor, settledLevelUp } from "@/lib/pass";
+import { markLevelSeen, passViewFor, settledLevelUp, TIERS } from "@/lib/pass";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 import { installPrompt } from "@/lib/pwa";
@@ -16,7 +16,14 @@ const session = useSession();
 const { lp } = useLocalePath();
 const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 const onPass = computed(() => route.path === lp("/pass"));
-const levelUp = computed(() => passViewFor(String(session.me?.accountNumId)) ? settledLevelUp.value : 0);
+const view = computed(() => passViewFor(String(session.me?.accountNumId)));
+const levelUp = computed(() => view.value ? settledLevelUp.value : 0);
+// 同步成功時仍可能有待發積分，所有已解鎖列都到帳才顯示收訖訊息。
+const received = computed(() => {
+  if (view.value?.state !== "ok") return false;
+  const { rows, tier } = view.value.pass;
+  return TIERS.slice(0, TIERS.indexOf(tier) + 1).every(row => rows[row][levelUp.value - 1]?.claimed);
+});
 </script>
 
 <template>
@@ -24,7 +31,7 @@ const levelUp = computed(() => passViewFor(String(session.me?.accountNumId)) ? s
     <img class="pass-levelup__art" src="/skins/xmas/gift.webp" alt="" width="56" height="52" decoding="async" />
     <div class="pass-levelup__body">
       <p class="pass-levelup__title">{{ $t("pass.levelUp.title", { n: levelUp }) }}</p>
-      <p class="muted">{{ $t("pass.levelUp.body") }}</p>
+      <p v-if="received" class="muted">{{ $t("pass.levelUp.body") }}</p>
     </div>
     <div class="pass-levelup__actions">
       <RouterLink v-if="!onPass" :to="lp('/pass')" class="btn btn--primary btn--sm" @click="markLevelSeen()">{{ $t("pass.levelUp.view") }}</RouterLink>

@@ -6888,7 +6888,7 @@
   "pass.task.chat15": "15 ターン会話",
   "pass.task.rotation": "日替わりミッション",
   "pass.how": "ミッションを 1 つ達成するごとにスター +1、1 日最大 4 個",
-  "pass.doubleToday": "今日はスター ×2",
+  "pass.doubleToday": "今日はスター ×2。ミッションごとに 2 個、最大 8 個",
   "pass.doubleDays": "{dates} はスター ×2",
   "pass.deadline": "{time}（日本時間）以降はスターがたまりません。到達したレベルの報酬は自動で届きます。",
   "pass.ended": "イベントは終了しました。到達したレベルの報酬は自動で届きます。",
