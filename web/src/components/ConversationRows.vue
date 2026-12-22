@@ -6,6 +6,7 @@ import {displayName} from '@/lib/display-name';
 import {platformPath} from '@/lib/connection-ui';
 import {hueFrom,relativeTime} from '@/lib/format';
 import {conversationHeldCredits} from '@/lib/conv-import';
+import {IMPORTS_CLOSED} from '@/lib/import-closed';
 import {wrapTab} from '@/lib/focus-trap';
 import type {ConversationSummary} from '@/lib/library';
 import AccountIcon from './AccountIcon.vue';
@@ -30,6 +31,7 @@ const rebuildSub=(c:ConversationSummary)=>{
   return t(c.memoryRebuildStatus==='pending'?'library.rebuild.pendingSub':'library.rebuild.runningSub');
  }
  if(c.memoryRebuildStatus==='failed'){
+  if(IMPORTS_CLOSED)return t('importChat.closed.stopped');
   const key=c.memoryErrorCode==='insufficient_balance'
    ?'library.rebuild.failedBalanceSub'
    :c.memoryErrorCode==='credit_cap_exceeded'
@@ -40,7 +42,7 @@ const rebuildSub=(c:ConversationSummary)=>{
  return t(c.canGenerate===false?'library.historyHint':'library.resumeHint');
 };
 const continueLabel=(c:ConversationSummary)=>{
- if(isRebuilding(c)||(isRebuildFailed(c)&&c.memoryErrorCode==='credit_cap_exceeded'))return t('library.rebuild.readHistoryLink');
+ if(isRebuilding(c)||(isRebuildFailed(c)&&(IMPORTS_CLOSED||c.memoryErrorCode==='credit_cap_exceeded')))return t('library.rebuild.readHistoryLink');
  if(isRebuildFailed(c))return t('library.rebuild.resumeLink');
  return t(c.canGenerate===false?'library.viewHistory':'library.resume');
 };
