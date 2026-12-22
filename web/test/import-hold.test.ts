@@ -4,6 +4,7 @@ import {
   conversationHeldCredits,
   importBalanceShortfall,
   importSettlement,
+  memoryFullKeys,
   rebuildHoldView,
   type ImportJob,
 } from "../src/lib/conv-import";
@@ -110,6 +111,19 @@ describe("commitConfirmKeys", () => {
   it("asks to hold the cap unless the server marks the import waived", () => {
     expect(commitConfirmKeys(job({}))).toEqual({ title: "importChat.confirm.title", body: "importChat.confirm.body", submit: "importChat.confirm.submit" });
     expect(commitConfirmKeys(job({ memoryWaived: true }))).toEqual({ title: "importChat.confirm.waivedTitle", body: "importChat.confirm.waivedBody", submit: "importChat.confirm.waivedSubmit" });
+  });
+});
+
+describe("memoryFullKeys", () => {
+  const [body, refund, resume] = ["memoryFullBody", "memoryFullRefund", "memoryFullResume"].map(key => `importChat.failed.${key}`);
+  it("mentions returned credits only when the server reports some came back", () => {
+    expect(memoryFullKeys(job({ memoryRefundedCredits: 300 }))).toEqual([body, refund, resume]);
+    expect(memoryFullKeys(job({ memoryRefundedCredits: 0 }))).toEqual([body, resume]);
+    expect(memoryFullKeys(job({}))).toEqual([body, resume]);
+  });
+  it("never describes a hold for a waived import", () => {
+    expect(memoryFullKeys(job({ memoryWaived: true, memoryRefundedCredits: 300 })))
+      .toEqual([body, "importChat.failed.memoryFullResumeWaived", "importChat.rebuild.waivedNote"]);
   });
 });
 

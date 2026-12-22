@@ -42,6 +42,7 @@ import {
   PROGRESS_POLL_DEADLINE_MS,
   rebuildHoldView,
   commitConfirmKeys,
+  memoryFullKeys,
   retryImportJob,
   uploadFileResumable,
   type BranchPolicy,
@@ -246,6 +247,9 @@ const memoryFailedBody = computed(() => {
       return t("importChat.failed.modelBody", { done });
     case "credit_cap_exceeded":
       return t("importChat.failed.capReachedBody", { done, actualCredits });
+    case "memory_full":
+      // 三句都是完整的句子；中日文句子之間不空格
+      return memoryFullKeys(job.value).map(key => t(key)).join(/^(zh|ja)/.test(locale.value) ? "" : " ");
     default:
       return t("importChat.failed.otherBody", { done, actualCredits });
   }
@@ -644,6 +648,7 @@ async function onSubmitCommit() {
       credits: fmtNum(pv.estimatedCredits),
       maxCredits: fmtNum(pv.maxCredits || pv.estimatedCredits),
     }),
+    hint: t("importChat.confirm.afterImport"),
     confirmText: t(copy.submit),
     cancelText: t("importChat.confirm.back"),
     pendingConfirmText: t("importChat.confirm.checkStatus"),

@@ -218,6 +218,21 @@ export function importSettlement(job: ImportJob): ImportSettlement {
 }
 
 /** Credits a recent-chat row reports as held: only while running and still holding some. */
+/**
+ * A rebuild that read everything but whose organised memory does not fit the current model.
+ * The refund sentence appears only when the server reports credits actually came back; a waived
+ * import never held any, so it says that instead of describing the hold.
+ */
+export function memoryFullKeys(job: Pick<ImportJob, "memoryWaived" | "memoryRefundedCredits">): string[] {
+  if (job.memoryWaived === true)
+    return ["importChat.failed.memoryFullBody", "importChat.failed.memoryFullResumeWaived", "importChat.rebuild.waivedNote"];
+  return [
+    "importChat.failed.memoryFullBody",
+    ...((job.memoryRefundedCredits ?? 0) > 0 ? ["importChat.failed.memoryFullRefund"] : []),
+    "importChat.failed.memoryFullResume",
+  ];
+}
+
 /** The commit confirmation copy: a waived import holds and charges nothing, so it gets its own wording. */
 export function commitConfirmKeys(job: Pick<ImportJob, "memoryWaived">): { title: string; body: string; submit: string } {
   return job.memoryWaived === true

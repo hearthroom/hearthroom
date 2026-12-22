@@ -71,6 +71,12 @@ it("resumes the same job at 16 saved sections when the estimate grows from 17 to
   expect(root.querySelector("[role=progressbar]")).toBeNull();
 });
 
+it("explains a rebuild whose organised memory does not fit, and still offers to resume", async () => {
+  await mountPage({ ...job("memory_failed", 25, 25, "memory_full"), memoryRefundedCredits: 300 });
+  expect(root.querySelector("[role=alert]")?.textContent).toMatch(/^對話已全部讀完.+沒用到的積分已退回。按「繼續重建」只重做最後的整理/);
+  expect(root.querySelector(".ci__actions button.btn--primary")?.textContent).toContain("繼續重建");
+});
+
 it.each(["upstream_refused", "refusal"])("preserves the refusal reason and saved count for %s", async code => {
   await mountPage(job("memory_failed", 20, 25, code));
   expect(root.textContent).toContain("內容限制");
