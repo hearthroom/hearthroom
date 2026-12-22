@@ -2876,7 +2876,7 @@
   "d05e41f0df850": "是否在記憶重建中忽略非對話中繼註記。",
   "da2f34361ef5d": "已排入寫入與記憶重建佇列的匯入任務。",
   "ddadd41f21691": "`insufficient_balance` — 可用積分低於單次積分上限（`memoryMaxCredits`）。",
-  "d1fe091ed4277": "`import_state_conflict`、`import_already_committed` 或 `conversation_limit_reached`。",
+  "d1fe091ed4277": "`quote_changed`：沒有帶 `maxCredits`，或帶的值低於目前的上限，未扣點。請重新讀取匯入工作，顯示新的報價並請使用者確認。其他情況為 `import_state_conflict`、`import_already_committed` 或 `conversation_limit_reached`。",
   "d850ab632d2ed": "`import_unsupported_format` — 該匯出格式暫不支援匯入。",
   "d9ee694a60821": "取消尚未確認寫入的對話匯入任務",
   "da1f4ea2a99b8": "在歷史寫入前取消匯入任務，並排程刪除已上傳的分塊檔案。",
@@ -2938,5 +2938,7 @@
   "d38854a231f3a": "未確認上傳任務的過期時間。",
   "d4e02f2998fa0": "任務建立時間。",
   "d2de282e4d6f6": "最後更新時間。",
-  "d1982d1eaa9cb": "呼叫者最近的對話匯入任務清單。"
+  "d1982d1eaa9cb": "呼叫者最近的對話匯入任務清單。",
+  "d3a1b15d88ee2": "使用者看過的積分上限，取自最近一次讀到的 `preview.maxCredits`。這次確認會新增預扣時必填：沒帶，或目前的上限更高，就會拒絕確認且不扣點。`rebuildMemory` 為 false、`memoryWaived` 為 true，或重送已受理的確認時，不需要帶。",
+  "d6c754f980d1f": "缺少的必填欄位。只在 `quote_changed` 且缺少 `maxCredits` 時出現。"
 }

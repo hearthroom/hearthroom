@@ -2876,7 +2876,7 @@
   "d05e41f0df850": "Whether to omit non-dialogue meta notes from memory rebuild.",
   "da2f34361ef5d": "Import job queued for commit and memory rebuild.",
   "ddadd41f21691": "`insufficient_balance` — available credits are below the per-import credit cap (`memoryMaxCredits`).",
-  "d1fe091ed4277": "`import_state_conflict`, `import_already_committed`, or `conversation_limit_reached`.",
+  "d1fe091ed4277": "`quote_changed` — `maxCredits` is missing or lower than the current ceiling; nothing was charged. Read the import job again, show the new quote and ask the user to confirm. Otherwise `import_state_conflict`, `import_already_committed`, or `conversation_limit_reached`.",
   "d850ab632d2ed": "`import_unsupported_format` — export format cannot be imported.",
   "d9ee694a60821": "Cancel an uncommitted conversation import job",
   "da1f4ea2a99b8": "Cancels an import job before history commit and schedules deletion of uploaded chunks.",
@@ -2938,5 +2938,7 @@
   "d38854a231f3a": "Expiration timestamp for uncommitted uploads.",
   "d4e02f2998fa0": "Job creation timestamp.",
   "d2de282e4d6f6": "Last update timestamp.",
-  "d1982d1eaa9cb": "Caller's recent conversation import jobs."
+  "d1982d1eaa9cb": "Caller's recent conversation import jobs.",
+  "d3a1b15d88ee2": "The credit ceiling the user was shown, from the latest `preview.maxCredits`. Required when this commit places a new credit hold: without it, or when the current ceiling is higher, the commit is refused and nothing is charged. Not required when `rebuildMemory` is false, when `memoryWaived` is true, or when repeating a commit that was already accepted.",
+  "d6c754f980d1f": "Which required field was not sent. Present on `quote_changed` only when `maxCredits` is missing."
 }

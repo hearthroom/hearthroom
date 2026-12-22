@@ -2876,7 +2876,7 @@
   "d05e41f0df850": "記憶再構築で非会話のメタ注記を除外するかどうか。",
   "da2f34361ef5d": "確定書き込みおよび記憶再構築キューに登録されたインポートジョブ。",
   "ddadd41f21691": "`insufficient_balance` — 利用可能なポイントが 1 回あたりのポイント上限（`memoryMaxCredits`）を下回っています。",
-  "d1fe091ed4277": "`import_state_conflict`、`import_already_committed`、または `conversation_limit_reached`。",
+  "d1fe091ed4277": "`quote_changed`: `maxCredits` がないか、現在の上限より低い値です。ポイントは消費されていません。インポートジョブを再取得し、新しい見積もりを表示してユーザーに確認してください。それ以外は `import_state_conflict`、`import_already_committed`、または `conversation_limit_reached` です。",
   "d850ab632d2ed": "`import_unsupported_format` — このエクスポート形式はインポートに対応していません。",
   "d9ee694a60821": "未確定の会話インポートジョブをキャンセル",
   "da1f4ea2a99b8": "履歴の確定書き込み前にインポートジョブをキャンセルし、アップロード済みチャンクの削除をスケジュールします。",
@@ -2938,5 +2938,7 @@
   "d38854a231f3a": "未確定アップロードの有効期限タイムスタンプ。",
   "d4e02f2998fa0": "ジョブ作成日時。",
   "d2de282e4d6f6": "最終更新日時。",
-  "d1982d1eaa9cb": "呼び出し元の最近の会話インポートジョブ一覧。"
+  "d1982d1eaa9cb": "呼び出し元の最近の会話インポートジョブ一覧。",
+  "d3a1b15d88ee2": "ユーザーに表示したポイント上限です。最後に取得した `preview.maxCredits` の値を渡します。この確定で新たに仮押さえが発生する場合は必須で、省略した場合や現在の上限のほうが高い場合は確定が拒否され、ポイントは消費されません。`rebuildMemory` が false の場合、`memoryWaived` が true の場合、受理済みの確定を再送する場合は不要です。",
+  "d6c754f980d1f": "不足している必須項目です。`quote_changed` のうち、`maxCredits` がない場合にのみ含まれます。"
 }

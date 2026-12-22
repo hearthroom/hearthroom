@@ -24821,6 +24821,12 @@
                   "hideMetaNotes": {
                     "type": "boolean",
                     "description": "Whether to omit non-dialogue meta notes from memory rebuild."
+                  },
+                  "maxCredits": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0,
+                    "description": "The credit ceiling the user was shown, from the latest `preview.maxCredits`. Required when this commit places a new credit hold: without it, or when the current ceiling is higher, the commit is refused and nothing is charged. Not required when `rebuildMemory` is false, when `memoryWaived` is true, or when repeating a commit that was already accepted."
                   }
                 }
               }
@@ -24879,11 +24885,38 @@
             }
           },
           "409": {
-            "description": "`import_state_conflict`, `import_already_committed`, or `conversation_limit_reached`.",
+            "description": "`quote_changed` — `maxCredits` is missing or lower than the current ceiling; nothing was charged. Read the import job again, show the new quote and ask the user to confirm. Otherwise `import_state_conflict`, `import_already_committed`, or `conversation_limit_reached`.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "detail": {
+                          "type": "object",
+                          "properties": {
+                            "reason": {
+                              "type": "string",
+                              "enum": [
+                                "missing_max_credits"
+                              ]
+                            },
+                            "field": {
+                              "type": "string",
+                              "enum": [
+                                "maxCredits"
+                              ]
+                            }
+                          },
+                          "description": "Which required field was not sent. Present on `quote_changed` only when `maxCredits` is missing."
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
