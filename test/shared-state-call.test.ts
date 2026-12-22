@@ -24,9 +24,9 @@ it("identifies the site backend when it reads a card's shared state anonymously"
   expect(headers.has("Authorization")).toBe(false);
 });
 
-it("does not add the secret to a member's own request, or send an empty one", async () => {
+it("keeps a member's own token next to the site's key, and sends no empty key", async () => {
   const member = await calls({ ARKOLINK_EDGE_SECRET: "synthetic-secret" }, "synthetic-token");
-  expect(member.headers.has("X-Arkolink-Edge-Secret")).toBe(false);
+  expect(member.headers.get("X-Arkolink-Edge-Secret")).toBe("synthetic-secret");
   expect(member.headers.get("Authorization")).toBe("Bearer synthetic-token");
   vi.restoreAllMocks();
   const selfHosted = await calls({ ARKOLINK_EDGE_SECRET: undefined });

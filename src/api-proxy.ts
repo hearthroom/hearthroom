@@ -1,3 +1,4 @@
+import { cardAssetHeaders, isCardAssetRead, readerKind } from './card-asset-credential';
 import { clientIp } from './client-ip';
 import { API_PROXY_PREFIX } from '../shared/api-proxy';
 import { siteRootOf } from '../shared/site-hosts';
@@ -116,6 +117,9 @@ export async function proxyApi(request: Request, env: Env): Promise<Response> {
   if (typeof country === 'string' && /^[A-Z]{2}$/.test(country)) headers.set('CF-IPCountry', country);
   headers.set('X-Arkolink-Client-IP', client);
   headers.set('X-Arkolink-Edge-Secret', edgeSecret);
+  if (isCardAssetRead(target.pathname)) {
+    for (const [name, value] of Object.entries(cardAssetHeaders(env, readerKind(request)))) headers.set(name, value);
+  }
   try {
     const upstream = await fetch(new Request(target, {
       method: request.method, headers, redirect: 'manual', signal: request.signal,

@@ -1,3 +1,4 @@
+import { cardAssetHeaders } from "./card-asset-credential";
 import { projectGameRole, type GameRoleProjection } from "./game-contract";
 import { testAccountsEnabled } from './transport-settings';
 import { edgeSecretOf, openApiBaseOf, DEFAULT_PROVIDER, type ProviderId } from "./providers";
@@ -572,14 +573,15 @@ async function getCampaignPayout(env: Env, bearer: string, key: string, provider
  * 一張卡（玩家玩到的那一版）宣告的共用狀態（作者資產的 sharedState：投票與計數器）。匿名讀得到
  * 公開與有連結的卡；作者試玩自己的草稿或私卡時帶他的 token。沒宣告回 {}。
  *
- * 匿名讀時帶上與上游共用的密鑰（有設才帶），上游才認得出這是本站後端自己的呼叫，不是某位訪客的。
+ * 帶上與上游共用的密鑰（有設才帶），上游才認得出這是本站後端自己的呼叫，不是某位訪客的。
  * 帶密鑰時不跟隨轉址，密鑰只會到設定好的上游。
  */
 async function fetchSharedState(env: Env, roleId: string, provider: ProviderId = DEFAULT_PROVIDER, bearer?: string): Promise<unknown> {
   const secret = edgeSecretOf(env);
+  const credential = { ...(secret ? { "X-Arkolink-Edge-Secret": secret } : {}), ...cardAssetHeaders(env, "server") };
   const res = await fetch(apiUrl(env, provider, `/open/v1/role/author-asset/serve?roleId=${encodeURIComponent(roleId)}`), {
-    headers: { "User-Agent": UA, ...(bearer ? { Authorization: `Bearer ${bearer}` } : secret ? { "X-Arkolink-Edge-Secret": secret } : {}) },
-    ...(secret && !bearer ? { redirect: "manual" as const } : {}),
+    headers: { "User-Agent": UA, ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}), ...credential },
+    ...(Object.keys(credential).length ? { redirect: "manual" as const } : {}),
   });
   const body = await readJson(res, "author asset");
   return body.sharedState ?? {};
