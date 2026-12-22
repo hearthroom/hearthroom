@@ -111,12 +111,6 @@ const tierName = (tier: Tier) => t(`pass.tier.${tier}`);
 
 const toNext = computed(() => (pass.value?.nextThreshold != null ? Math.max(0, pass.value.nextThreshold - pass.value.stars) : null));
 const meter = computed(() => (pass.value?.nextThreshold ? Math.min(1, pass.value.stars / pass.value.nextThreshold) : 1));
-/** 推算的滿級日；落在活動結束之後就改說照這個速度趕不上 */
-const projected = computed(() => {
-  const p = pass.value;
-  if (!p?.projectedMaxOn) return "";
-  return projectedTooLate(p) ? t("pass.projectedLate") : t("pass.projected", { date: planDate(p.projectedMaxOn, locale.value) });
-});
 /**
  * 任務狀態分兩件事：星有沒有算（通行證 claimed：達標或領了就算，打勾）、積分有沒有領（簽到面板）。
  * 積分還沒領的項，尾端多一個領取；領了還在處理、星也還沒算的寫處理中；其餘沒算的寫進度。
@@ -222,6 +216,13 @@ const itemList = (keys: string[]) => new Intl.ListFormat(locale.value, { type: "
 /** 每天做滿任務最多升到幾級：活動後期才開始的人升不滿，卡片只算到這一級（活動窗外照整排） */
 const cap = computed(() => (pass.value && inWindow ? reachableLevel(pass.value, now) : Infinity));
 const capped = computed(() => cap.value < (pass.value?.thresholds.length ?? 0));
+const projected = computed(() => {
+  const p = pass.value;
+  if (!p || !inWindow) return "";
+  if (capped.value) return t("pass.projectedCap", { level: whole(cap.value) });
+  if (!p.projectedMaxOn || projectedTooLate(p)) return "";
+  return t("pass.projected", { date: planDate(p.projectedMaxOn, locale.value) });
+});
 const totals = computed(() => {
   const rows = pass.value?.rows, n = cap.value;
   const basic = rowCredits(rows?.basic, n), plus = basic + rowCredits(rows?.plus, n);

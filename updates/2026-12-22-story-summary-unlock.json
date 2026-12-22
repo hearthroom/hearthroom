@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "整理劇情沒成功時，輸入框會馬上恢復，可以直接重試或送出新訊息。",
+    "zh-Hans": "整理剧情没成功时，输入框会马上恢复，可以直接重试或发送新消息。",
+    "en": "If summarizing the story fails, the message box now unlocks right away so you can retry or send a new message.",
+    "ja": "ストーリーの整理に失敗しても入力欄がすぐ元に戻り、再試行や新しいメッセージの送信ができます。",
+    "ko": "스토리 정리에 실패해도 입력창이 바로 풀려서 다시 시도하거나 새 메시지를 보낼 수 있어요."
+  }
+}

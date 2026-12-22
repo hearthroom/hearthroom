@@ -6881,7 +6881,7 @@
   "pass.next": "{n} more star to Lv.{level} | {n} more stars to Lv.{level}",
   "pass.maxed": "Max level reached",
   "pass.projected": "At this pace, you'll reach max level on {date}",
-  "pass.projectedLate": "At this pace you won't reach max level before the event ends",
+  "pass.projectedCap": "Doing every task daily, you can reach up to Lv.{level}",
   "pass.today": "Today's tasks",
   "pass.task.checkin": "Check in",
   "pass.task.chat5": "Chat for 5 turns",

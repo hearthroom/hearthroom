@@ -6881,7 +6881,7 @@
   "pass.next": "Lv{level} まであと {n} 個",
   "pass.maxed": "最大レベルです",
   "pass.projected": "このペースなら {date} に最大レベル",
-  "pass.projectedLate": "このペースではイベント終了までに最大レベルに届きません",
+  "pass.projectedCap": "毎日ミッションをすべてこなすと、最大 Lv{level} まで上がります",
   "pass.today": "今日のミッション",
   "pass.task.checkin": "チェックイン",
   "pass.task.chat5": "5 ターン会話",

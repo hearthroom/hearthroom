@@ -295,7 +295,7 @@ describe("通行證頁", () => {
     for (const [why, copy] of [["owned", "Purchased"], ["needs_basic", "Buy Standard first"], ["upgrade_instead", "You have Standard, so just pay the difference to upgrade"]]) expect(i18n.global.t(`pass.blocked.${why}`)).toBe(copy);
     for (const l of ["zh-Hant", "zh-Hans", "ja", "ko"]) {
       await applyLocale(l as Parameters<typeof applyLocale>[0]);
-      for (const k of ["pass.blocked.not_on_sale", "pass.blocked.owned", "pass.blocked.needs_basic", "pass.blocked.upgrade_instead", "pass.projectedLate"]) expect(i18n.global.te(k), `${l} ${k}`).toBe(true);
+      for (const k of ["pass.blocked.not_on_sale", "pass.blocked.owned", "pass.blocked.needs_basic", "pass.blocked.upgrade_instead", "pass.projectedCap"]) expect(i18n.global.te(k), `${l} ${k}`).toBe(true);
     }
   });
 
@@ -314,14 +314,45 @@ describe("通行證頁", () => {
     expect(el.querySelector("[data-col] .sr-only")?.textContent).toBe("2 Christmas stars");
   });
 
-  it("推算的滿級日落在活動結束之後：寫照這個速度趕不上，不寫日期", async () => {
-    reply = () => json({ pass: passOf("free", 3, { stars: 7, projectedMaxOn: "2026-12-31" }), owned: [] });
+  it.each([
+    ["2026-12-21T04:00:00+08:00", 0, 0],
+    ["2026-12-22T04:00:00+08:00", 4, 2],
+    ["2026-12-23T04:00:00+08:00", 8, 3],
+  ])("玩家仍能滿級時隱藏落在活動截止日的推算（%s）", async (now, stars, level) => {
+    at(now);
+    const none = { progress: 0, target: 1, claimed: false };
+    reply = () => json({ pass: passOf("free", level, {
+      stars, projectedMaxOn: "2026-12-31", today: { checkin: none, chat5: none, chat15: none, rotation: none },
+    }), owned: [] });
     await mount();
-    expect(el.querySelector("[data-projected]")?.textContent).toBe("At this pace you won't reach max level before the event ends");
-    app?.unmount(); el.remove(); localStorage.clear();
+    expect(el.querySelector(".pass-me__lv")).not.toBeNull();
+    expect(el.querySelector("[data-projected]")).toBeNull();
+  });
+
+  it.each([
+    ["2026-12-30T12:00:00+08:00", null],
+    ["2026-12-31T03:59:00+08:00", "2026-12-30"],
+  ])("加倍日仍升不到滿級時顯示最高可達等級（%s）", async (now, projectedMaxOn) => {
+    at(now);
+    const none = { progress: 0, target: 1, claimed: false };
+    reply = () => json({ pass: passOf("free", 0, {
+      stars: 0, doubleToday: true, projectedMaxOn, today: { checkin: none, chat5: none, chat15: none, rotation: none },
+    }), owned: [] });
+    await mount();
+    expect(el.querySelector("[data-projected]")?.textContent).toBe("Doing every task daily, you can reach up to Lv.3");
+  });
+
+  it("玩家仍能滿級且推算早於截止時保留日期", async () => {
     reply = () => json({ pass: passOf("free", 3, { stars: 7, projectedMaxOn: "2026-12-30" }), owned: [] });
     await mount();
     expect(el.querySelector("[data-projected]")?.textContent).toMatch(/max level on 12\/30/);
+  });
+
+  it("已滿級時隱藏舊推算，保留滿級狀態", async () => {
+    reply = () => json({ pass: passOf("free", 10, { stars: 32, projectedMaxOn: "2026-12-31" }), owned: [] });
+    await mount();
+    expect(text()).toContain("Max level reached");
+    expect(el.querySelector("[data-projected]")).toBeNull();
   });
 
   it("一次掛載只打一次：頁首同時同步時共用，回到分頁、過幾分鐘都不再讀", async () => {
