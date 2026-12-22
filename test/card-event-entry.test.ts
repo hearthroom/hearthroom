@@ -5,7 +5,7 @@ import { writeAuthorRatingDraft } from "../src/author-rating";
 import { queueEntryReviews } from "../src/card-event-review";
 import { REVIEW_ERA_START } from "../src/card-reward";
 import { getCard } from "../src/cards";
-import { getEvent, withdrawEntry, enterEvent, myEntries } from "../src/card-events";
+import { getEvent, withdrawEntry, enterEvent, eventEntries, myEntries } from "../src/card-events";
 import { hostGateway, submitHosted } from "../src/hosting";
 import { drainSealJobs, processSealJob } from "../src/hosting-seal-queue";
 import worker from "../src/index";
@@ -74,15 +74,20 @@ const reviewState = (id: string) => env.DB.prepare("SELECT status FROM review_su
 const cardState = (source: string) => env.DB.prepare("SELECT status FROM cards WHERE source_role_id=?").bind(source).first("status");
 
 /** 作者照網頁的流程送審（帶可見性版本），作品因此進入託管、拿到上架許可。 */
-async function send(source: string) {
+async function send(source: string, sealed?: Partial<ReturnType<typeof role>>) {
+  // 封存版的公開資料以上游回傳的為準，不是送出時手上的那份
+  if (sealed) {
+    const read = hostGateway.read;
+    const spy = vi.spyOn(hostGateway, "read").mockImplementationOnce(async (...a) => { spy.mockRestore(); return { ...(await read.apply(hostGateway, a)), ...sealed }; });
+  }
   const view = (await readOwnerVisibility(env, source, "author", await getCard(env.DB, source, "arkolink"))).workVisibility;
   return submitHosted(env, {
     memberId: author, account: AUTHOR, role: role({ roleId: source, authorNumId: AUTHOR }), token: "author", rating: GENERAL_RATING,
     operationId: crypto.randomUUID(), now: Date.now(), expectedVisibility: { policyRevision: view.policyRevision, approvalRevision: view.approvalRevision },
   });
 }
-async function submit(source: string) {
-  const { versionId } = await send(source);
+async function submit(source: string, sealed?: Partial<ReturnType<typeof role>>) {
+  const { versionId } = await send(source, sealed);
   const id = await env.DB.prepare("SELECT submission_id FROM hosting_versions WHERE version_id=?").bind(versionId).first<string>("submission_id");
   return { id: id!, version: versionId };
 }
@@ -582,9 +587,117 @@ describe("queued seals", () => {
   });
 });
 
-it("myEntries picks the requested language", async () => {
-  await enter(A);
-  await submit(A);
-  await env.DB.prepare(`UPDATE cards SET names='{"zh":"夜行偵探","en":"Night Detective"}'`).run();
-  expect((await myEntries(env.DB, "cup-a", author, "en"))[0]!.name).toBe("Night Detective");
+// 首次公開前，站上那一列的名稱與封面是最初登記的舊資料；作者與站方要看到的是送審封存的那一份
+describe("what a listed entry is called", () => {
+  const face = (name: string, o: Partial<ReturnType<typeof role>> = {}) => ({ names: { zh: name, en: name + " EN", ja: "", ko: "" }, backgroundUrl: `https://assets.arkolink.com/${encodeURIComponent(name)}.png`, ...o });
+  const shown = (name: string) => ({ name, coverUrl: `https://assets.arkolink.com/${encodeURIComponent(name)}.png` });
+  const listedAs = async () => (await myEntries(env.DB, "cup-a", author))[0]!;
+  const staffName = async () => (await eventEntries(env.DB, "cup-a", "zh", true))[0]!.name;
+  /** 站上那一列停在最初登記的樣子 */
+  const stale = () => env.DB.prepare(`UPDATE cards SET names='{"zh":"登記時的舊名"}', background_url=NULL WHERE source_role_id=?`).bind(A).run();
+  const cancel = async (source: string) => {
+    const ctx = createExecutionContext();
+    const res = await worker.fetch(new Request(`https://e.test/v1/me/cards/${source}/submissions/withdraw`, { method: "POST", headers: { ...bearer("author"), "Content-Type": "application/json" } }), env, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(res.status).toBe(200);
+  };
+
+  it("a card under review shows the name and cover that were submitted", async () => {
+    await enter(A);
+    await submit(A, face("送審的新名"));
+    await stale();
+    expect(await listedAs()).toMatchObject({ ...shown("送審的新名"), review: "pending" });
+    expect(await staffName()).toBe("送審的新名");
+  });
+
+  it("a rejected, then resubmitted card shows the latest submission", async () => {
+    await enter(A);
+    await decide((await submit(A, face("第一次"))).id, "reject");
+    await stale();
+    expect(await listedAs()).toMatchObject({ ...shown("第一次"), review: "rejected" });
+    await submit(A, face("第二次"));
+    await stale();
+    expect(await listedAs()).toMatchObject({ ...shown("第二次"), review: "pending" });
+    expect(await staffName()).toBe("第二次");
+  });
+
+  it("a cancelled, then resubmitted card shows the latest submission", async () => {
+    await enter(A);
+    await submit(A, face("取消的那次"));
+    await cancel(A);
+    await submit(A, face("重送的那次"));
+    await stale();
+    expect(await listedAs()).toMatchObject({ ...shown("重送的那次"), review: "pending" });
+    expect(await staffName()).toBe("重送的那次");
+  });
+
+  it("an approved card waiting for release shows what was approved", async () => {
+    await enter(A);
+    await decide((await submit(A, face("核准的那版"))).id, "approve");
+    await stale();
+    const row = await listedAs();
+    expect(row).toMatchObject({ ...shown("核准的那版"), review: "approved" });
+    expect(row.published).toBeUndefined();
+    expect(await staffName()).toBe("核准的那版");
+  });
+
+  it("an overturned rejection shows the overturned version", async () => {
+    await enter(A);
+    const s = await submit(A, face("改判的那版"));
+    await decide(s.id, "reject");
+    const flip = await startFlip(env, { id: s.id, memberId: manager, operationId: crypto.randomUUID(), reason: "Wrong call", now: Date.now() });
+    await stale();
+    expect(await listedAs()).toMatchObject({ ...shown("改判的那版"), review: "rejected" });
+    await stamp(env.DB, { submissionId: flip.id, memberId: manager, verdict: "approve", note: "", now: Date.now() }, env);
+    await stale();
+    expect(await listedAs()).toMatchObject({ ...shown("改判的那版"), review: "approved" });
+  });
+
+  it("a card without a submission keeps showing what the site already has", async () => {
+    await enter(A);
+    expect(await listedAs()).toMatchObject({ name: null, coverUrl: null, review: "none" });
+  });
+
+  it("after the first release a later revision under review does not replace the public name", async () => {
+    await enter(A);
+    await submit(A, face("還在審的更新"));
+    await env.DB.prepare(`UPDATE cards SET names='{"zh":"公開中的名稱"}', background_url='https://assets.arkolink.com/live.png', last_public_version_id='live' WHERE source_role_id=?`).bind(A).run();
+    expect(await listedAs()).toMatchObject({ name: "公開中的名稱", coverUrl: "https://assets.arkolink.com/live.png", published: true });
+    expect(await staffName()).toBe("公開中的名稱");
+  });
+
+  it("a submission without a cover shows its avatar", async () => {
+    await enter(A);
+    await submit(A, face("只有頭像", { backgroundUrl: "", avatarUrl: "https://assets.arkolink.com/face.png" }));
+    await stale();
+    expect((await listedAs()).coverUrl).toBe("https://assets.arkolink.com/face.png");
+  });
+
+  it("myEntries picks the requested language", async () => {
+    await enter(A);
+    await submit(A, face("夜行偵探"));
+    expect((await myEntries(env.DB, "cup-a", author, "en"))[0]!.name).toBe("夜行偵探 EN");
+  });
+});
+
+// 截止時自動送審會跳過報名後被拒的卡；報名前就被拒的照樣會送，不能叫作者自己重送
+describe("a rejected entry says whether it has to be resubmitted", () => {
+  const listed = async () => (await myEntries(env.DB, "cup-a", author))[0]!;
+  it("rejected after entering: yes, until it is resubmitted", async () => {
+    await enter(A);
+    const s = await submit(A);
+    expect((await listed()).resubmit).toBeUndefined();
+    await decide(s.id, "reject");
+    expect(await listed()).toMatchObject({ review: "rejected", resubmit: true });
+    await submit(A);
+    expect(await listed()).toMatchObject({ review: "pending" });
+    expect((await listed()).resubmit).toBeUndefined();
+  });
+  it("rejected before entering: no, the close of signup submits it", async () => {
+    await decide((await submit(A)).id, "reject");
+    await env.DB.prepare("UPDATE review_submissions SET submitted_at=submitted_at-1000").run();
+    await enter(A);
+    expect(await listed()).toMatchObject({ review: "rejected" });
+    expect((await listed()).resubmit).toBeUndefined();
+  });
 });

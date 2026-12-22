@@ -7534,6 +7534,7 @@
   "events.mine.removed": "已禁止重報",
   "events.mine.removed.hint": "這張卡不能再報名本屆。已公開的版本不受影響。",
   "events.mine.deadline": "報名截止時未送審的卡會自動送審。{time} 前過審可趕上首批發布。",
+  "events.mine.resubmit": "這張卡不會自動送審，請改好後在 {time} 前重新送審。",
   "events.mine.missed": "更新截止前沒有審核通過，這一屆不會公開這張卡。",
   "events.mine.fix": "查看原因並修改",
   "events.mine.replace": "更換預發布卡片",

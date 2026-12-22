@@ -62,7 +62,7 @@ const cup = (o: Record<string, unknown> = {}) => ({
   id: "cup", kind: "contest", entryMode: "signup", phase: "signup", title: "織夢杯", intro: "", bannerUrl: null, startsAt: NOW - DAY, signupUntil: NOW + 6 * DAY, contentUntil: NOW + 9 * DAY,
   groups: [{ no: 1, releaseAt: NOW + 10 * DAY }], entered: 86, publicCards: 0, scoreDays: 28, rehearsal: false, ...o,
 });
-type Entry = { roleId: string; name: string | null; coverUrl: null; review: string; group: number | null; enteredAt: number; removed?: true; published?: true };
+type Entry = { roleId: string; name: string | null; coverUrl: null; review: string; group: number | null; enteredAt: number; removed?: true; published?: true; resubmit?: true };
 const entry = (roleId: string, o: Partial<Entry> = {}): Entry => ({ roleId, name: null, coverUrl: null, review: "none", group: null, enteredAt: NOW, ...o });
 const policy = (o: Record<string, unknown> = {}) => ({
   access: "private", effectiveAccess: "owner", review: "none", update: "none", everPublic: false, revisionState: "unknown", restorable: false, restoreReason: "no_approval", draftChanged: false,
@@ -667,6 +667,13 @@ describe("enrollment in the editor", () => {
     expect(el.textContent).not.toContain(T("visibility.state.pendingEditor"));
   });
 
+  it("the publish section also says a rejected entry has to be resubmitted", async () => {
+    entries.cup = [entry("r1", { review: "rejected", resubmit: true })];
+    await open();
+    expect(one("[data-editor-events]")!.textContent).toContain(T("events.mine.resubmit", { time: monthDayTime(NOW + 6 * DAY) }));
+    expect(one("[data-editor-events]")!.textContent).not.toContain(T("events.editor.rules"));
+  });
+
   it("locks a live card at the server deadline, even before scoring ends", async () => {
     events = [cup({ phase: "running", contentUntil: NOW })];
     entries.cup = [entry("r1", { review: "approved", published: true })];
@@ -1031,6 +1038,24 @@ describe("the event page", () => {
     expect(named(rows()[0]!, T("events.mine.withdraw"))).toBeTruthy();
   });
 
+  it("a card that will not be submitted by itself says so, until it is resubmitted", async () => {
+    entries.cup = [entry("r1", { review: "rejected", resubmit: true })];
+    await open();
+    const note = T("events.mine.resubmit", { time: monthDayTime(NOW + 6 * DAY) });
+    expect(rows()[0]!.textContent).toContain(note);
+    expect(rows()[0]!.textContent).not.toContain(T("events.mine.deadline", { time: monthDayTime(NOW + 10 * DAY) }));
+    entries.cup = [entry("r1", { review: "pending" })];
+    app!.unmount(); el.remove();
+    await open();
+    expect(rows()[0]!.textContent).not.toContain(note);
+  });
+
+  it("a card rejected before it entered is still submitted at the close of signup", async () => {
+    entries.cup = [entry("r1", { review: "rejected" })];
+    await open();
+    expect(rows()[0]!.textContent).toContain(T("events.mine.deadline", { time: monthDayTime(NOW + 10 * DAY) }));
+  });
+
   it("a removed card says so, offers nothing to press and frees the place", async () => {
     entries.cup = [entry("r1", { removed: true, review: "none" })];
     await open();
@@ -1113,6 +1138,51 @@ describe("refusals while a card is entered", () => {
     await press(one(".author-visibility > button"));
     await press(named(one(".visibility-picker")!, T("visibility.action.cancelReview")));
     expect(one(".visibility-effect")!.textContent).toContain(T("visibility.event.keep", { title: "織夢杯" }));
+  });
+});
+
+describe("my cards", () => {
+  const tile = () => one(".wall .card")!;
+  const show = async (o: Partial<Entry> | null, visibility: Record<string, unknown> = { review: "pending" }) => {
+    m.cards.mockResolvedValue(page([mineCard("r1", "夜行偵探", { workVisibility: policy(visibility) })]));
+    entries.cup = o ? [entry("r1", o)] : [];
+    await mount(MyCardsPage, "/mine");
+  };
+
+  it("an approved entry waiting for release is not called under review", async () => {
+    await show({ review: "approved" });
+    expect(tile().textContent).toContain(T("events.mine.approved"));
+    expect(tile().textContent).not.toContain(T("mine.badge.pending"));
+  });
+  it("one that has waited over a week is not told to cancel", async () => {
+    await show({ review: "approved" }, { review: "pending", reviewSince: NOW - 8 * DAY, actions: ["cancel_review"] });
+    expect(one("[data-wait-long], [data-cancel-review]")).toBeNull();
+  });
+  it("an overturned rejection waiting for release is not called rejected", async () => {
+    await show({ review: "approved" }, { review: "rejected", reviewReasons: ["incomplete"], reviewId: "s1" });
+    expect(tile().textContent).toContain(T("events.mine.approved"));
+    expect(tile().textContent).not.toContain(T("visibility.state.rejected"));
+    expect(one("[data-review-fix]")).toBeNull();
+  });
+  it("in a trial edition it says approved only", async () => {
+    events = [cup({ rehearsal: true })];
+    await show({ review: "approved" });
+    expect(tile().textContent).toContain(T("events.mine.approved.trial"));
+    expect(tile().textContent).not.toContain(T("events.mine.approved"));
+  });
+  it.each([["still under review", { review: "pending" }], ["withdrawn by staff", { review: "approved", removed: true as const }], ["not entered", null]])("%s: under review", async (_name, o) => {
+    await show(o);
+    expect(tile().textContent).toContain(T("mine.badge.pending"));
+  });
+  it("a failed read of the entries keeps the list as it is", async () => {
+    refuse = [{ match: /^GET \/card-events/, with: error(503, "x") }];
+    await show({ review: "approved" });
+    expect(tile().textContent).toContain(T("mine.badge.pending"));
+    expect(one('[role="alert"]')).toBeNull();
+  });
+  it("without a card in review nothing about events is asked", async () => {
+    await show(null, {});
+    expect(sent).toEqual([]);
   });
 });
 

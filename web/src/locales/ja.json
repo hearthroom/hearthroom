@@ -7534,6 +7534,7 @@
   "events.mine.removed": "再応募禁止",
   "events.mine.removed.hint": "このカードは同じ回に再参加できません。公開済みの版に影響はありません。",
   "events.mine.deadline": "締め切り時に未提出なら自動提出し、{time}までに承認されると初回公開に間に合います。",
+  "events.mine.resubmit": "このカードは自動で提出されません。修正して {time} までに再提出してください。",
   "events.mine.missed": "更新期限までに審査に通らなかったため、この大会では公開されません。",
   "events.mine.fix": "理由を見て修正する",
   "events.mine.replace": "参加カードを変更",

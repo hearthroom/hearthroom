@@ -1,5 +1,6 @@
 import { evaluateRating } from "../shared/content-rating";
 import { assertAuthorSubmissionRating, authorRatingState } from "./author-rating";
+import { AUTO_REVIEW_SEEN } from "./card-events";
 import { adoptRetiredWork } from "./card-sync";
 import { hostGateway } from "./hosting";
 import { reviewEnabled, type ProviderId } from "./providers";
@@ -47,9 +48,7 @@ export async function queueEntryReviews(env: Env, now: number) {
   if (!reviewEnabled(env)) return;
   const db = env.DB;
   const { results } = await db.prepare(`SELECT e.*, v.signup_until,
-    (SELECT s.status FROM review_submissions s JOIN cards c ON c.id=s.card_id
-      WHERE c.provider=e.provider AND c.source_role_id=e.source_role_id AND (s.status IN ('pending','approved') OR s.submitted_at>=e.entered_at)
-      ORDER BY s.submitted_at DESC,s.rowid DESC LIMIT 1) AS review
+    ${AUTO_REVIEW_SEEN} AS review
     FROM card_event_entries e JOIN card_events v ON v.id=e.event_id
     WHERE e.state='entered' AND e.auto_status='ready' AND v.state='open' AND v.signup_until<=?
     ORDER BY v.signup_until, e.entered_at LIMIT 10`).bind(now).all<Due>();

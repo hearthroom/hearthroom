@@ -16,7 +16,7 @@ import CardGrid from "@/components/CardGrid.vue";
 import EventEntryDialog from "@/components/EventEntryDialog.vue";
 import { adultTagsVisible } from "@/lib/adult-consent";
 import { ApiError, fetchRoleDetail } from "@/lib/api";
-import { fetchEventCards, fetchEvents, firstBatchDeadline, myEvents, uncertain, withdrawEvent, type EventCard, type EventCards, type EventList, type EventSort, type EventSummary, type MyEntry, type MyEvent } from "@/lib/card-events";
+import { fetchEventCards, fetchEvents, firstBatchDeadline, myEvents, resubmitNote, uncertain, withdrawEvent, type EventCard, type EventCards, type EventList, type EventSort, type EventSummary, type MyEntry, type MyEvent } from "@/lib/card-events";
 import { cardThumb } from "@/lib/card-thumb";
 import { confirmDialog } from "@/lib/confirm";
 import { displayName } from "@/lib/display-name";
@@ -131,6 +131,7 @@ const myRows = computed(() => mine.value.filter(m => viewing.value.some(e => e.i
   const hint = entry.removed ? t("events.mine.removed.hint")
     : !open && !event.rehearsal ? t("events.editor.locked") + (event.contentResumeAt ? " " + t("events.editor.resume", { time: monthDayTime(event.contentResumeAt) }) : "")
     : locked && entry.updateCredits ? t("events.editor.credits", { n: entry.updateCredits })
+    : resubmitNote(event, entry) ? resubmitNote(event, entry)
     : event.contentResumeAt && now.value >= event.contentResumeAt ? t("events.editor.resumed")
     : entry.autoStatus === "failed" ? t("events.auto.failed")
     : updateOnly ? t("events.editor.fixed") + (event.contentUntil ? " " + t("events.editor.untilLock", { time: monthDayTime(event.contentUntil) }) : "")
