@@ -257,7 +257,7 @@ export function stoppedSentences(
   const stuck = job.memoryResumable === false;
   const reason = stuck ? undefined : {
     insufficient_balance: "reasonBalance", upstream_refused: "reasonRefusal", refusal: "reasonRefusal",
-    model_unavailable: "reasonService", credit_cap_exceeded: "reasonCap",
+    model_unavailable: "reasonService", upstream_timeout: "reasonService", upstream_unavailable: "reasonService", credit_cap_exceeded: "reasonCap",
   }[job.errorCode ?? ""];
   return [
     ...(stuck ? ["reasonStuck"] : []),

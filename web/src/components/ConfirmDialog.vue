@@ -225,6 +225,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey);if(cooldo
 .dlg--danger-subdued:lang(ko){word-break:keep-all}
 .dlg--danger-subdued:lang(ja){word-break:auto-phrase}
 .dlg--danger-subdued:lang(ko) .dlg__title, .dlg--danger-subdued:lang(ko) .dlg__msg { word-break: keep-all; }
+.dlg--phrase-wrap .dlg__msg { text-wrap: pretty; }
 .dlg--phrase-wrap:lang(ko) .dlg__title, .dlg--phrase-wrap:lang(ko) .dlg__msg { word-break: keep-all; }
 .dlg--phrase-wrap:lang(ja) .dlg__title, .dlg--phrase-wrap:lang(ja) .dlg__msg { word-break: auto-phrase; }
 /* 低權重的破壞動作：透明底、警示色字與細框；hover 只加淡色，不變實心紅 */

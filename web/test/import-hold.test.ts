@@ -124,7 +124,7 @@ describe("stoppedSentences", () => {
     expect(say({ errorCode: "memory_full", memoryRefundedCredits: 0 })).toEqual(["saved"]);
     expect(say({ errorCode: "insufficient_balance" })).toEqual(["saved", "reasonBalance"]);
     expect(say({ errorCode: "refusal" })).toEqual(say({ errorCode: "upstream_refused" }));
-    expect(say({ errorCode: "model_unavailable" })).toEqual(["saved", "reasonService"]);
+    for (const errorCode of ["model_unavailable", "upstream_timeout", "upstream_unavailable"]) expect(say({ errorCode })).toEqual(["saved", "reasonService"]);
     expect(say({ errorCode: "credit_cap_exceeded" })).toEqual(["saved", "reasonCap"]);
   });
   it("does not invent a count when nothing was organised or the server gives none", () => {
