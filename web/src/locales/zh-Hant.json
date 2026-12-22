@@ -7841,6 +7841,7 @@
   "library.rebuild.resumeLink": "繼續",
   "importChat.failed.balanceTitle": "記憶整理因積分不足而暫停",
   "importChat.failed.otherTitle": "記憶整理已暫停",
+  "importChat.done.partSkipped": "有一小部分內容因服務商的內容限制沒有整理進記憶，也沒有收這部分的積分。對話紀錄完整保留，但角色不會主動記得這部分。",
   "importChat.quote.changed": "預估已更新，這次沒有扣積分。請確認後再開始。",
   "importChat.tooLong.title": "這段對話太長，暫時無法匯入",
   "importChat.tooLong.body": "這次沒有建立對話，也沒有扣積分。可以改匯入較短的紀錄。",

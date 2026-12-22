@@ -75,8 +75,9 @@ describe("確認頁", () => {
     api.commit.mockRejectedValueOnce(new ApiError(409, "", "quote_changed"));
     api.read.mockResolvedValueOnce(previewJob({ maxCredits: 777 }));
     primary()!.click();
-    await vi.waitFor(() => expect(root.querySelector('[role="alert"]')?.textContent).toContain("沒有扣積分"));
-    expect(text()).toContain("777 積分");
+    // 跟新數字放在一起：玩家按的開始鍵在頁面下方，放頁首他看不到。
+    await vi.waitFor(() => expect(root.querySelector('.ci__quote [role="alert"]')?.textContent).toContain("沒有扣積分"));
+    expect(root.querySelector(".ci__quote")!.textContent).toContain("777 積分");
     expect(api.commit).toHaveBeenCalledTimes(1);
   });
 
@@ -128,4 +129,15 @@ it("整理中與完成頁不提模型與段數", async () => {
   app.unmount();
   await mountPage({ ...done, status: "ready" });
   expect(text()).not.toMatch(/DeepSeek|模型|段/);
+});
+
+it("有一小段沒整理進記憶時，完成頁講明；沒有就不提", async () => {
+  const done = { importId: "job", status: "ready", conversationId: "c", memoryTotalSegments: 9, memoryActualCredits: 40, totalMessages: 200 };
+  const line = i18n.global.t("importChat.done.partSkipped");
+  expect(line).not.toBe("importChat.done.partSkipped");
+  await mountPage(done);
+  expect(text()).not.toContain(line);
+  app.unmount();
+  await mountPage({ ...done, memoryPartSkipped: true });
+  expect(text()).toContain(line);
 });

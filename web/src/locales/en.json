@@ -7841,6 +7841,7 @@
   "library.rebuild.resumeLink": "Continue",
   "importChat.failed.balanceTitle": "Memory rebuild paused: not enough credits",
   "importChat.failed.otherTitle": "Memory rebuild paused",
+  "importChat.done.partSkipped": "A small part wasn't added to memory because of a provider's content limit, and you weren't charged for it. Your chat history is complete, but the character won't recall that part unprompted.",
   "importChat.quote.changed": "The estimate has changed and no credits were charged. Check it, then start again.",
   "importChat.tooLong.title": "This chat is too long to import",
   "importChat.tooLong.body": "No chat was created and no credits were charged. Try importing a shorter history.",

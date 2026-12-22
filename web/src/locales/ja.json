@@ -7841,6 +7841,7 @@
   "library.rebuild.resumeLink": "続ける",
   "importChat.failed.balanceTitle": "ポイント不足のため記憶の再構築が中断されました",
   "importChat.failed.otherTitle": "記憶の再構築を停止中",
+  "importChat.done.partSkipped": "提供元のコンテンツ制限により、ごく一部は記憶にまとめられず、その分のポイントは消費していません。会話履歴はすべて残っていますが、キャラクターがその部分を自分から思い出すことはありません。",
   "importChat.quote.changed": "見積もりが更新されました。ポイントは消費されていません。確認してから開始してください。",
   "importChat.tooLong.title": "この会話は長すぎて取り込めません",
   "importChat.tooLong.body": "会話は作成されず、ポイントも消費されていません。短い履歴を取り込んでみてください。",

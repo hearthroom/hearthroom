@@ -599,6 +599,9 @@ async function cancelCurrentJob() {
   }
 }
 
+/** 上限變高而沒有開始：在報價旁說明，玩家再按一次就收起。 */
+const quoteChanged = ref(false);
+
 async function executeCommit() {
   if (!job.value || !preview.value) return;
   const targetId = job.value.importId;
@@ -616,7 +619,7 @@ async function executeCommit() {
     if (!isQuoteChanged(err)) throw err;
     // 沒開始也沒扣點：重新報價，由玩家再按一次
     await refreshCurrentJob();
-    if (!actionError.value) actionError.value = t("importChat.quote.changed");
+    quoteChanged.value = !actionError.value;
     return;
   }
   if (committed.importId !== targetId) {
@@ -628,6 +631,7 @@ async function executeCommit() {
 async function onSubmitCommit() {
   if (!job.value || !preview.value || committing.value || insufficientBalance.value || preview.value.tooLong) return;
   actionError.value = "";
+  quoteChanged.value = false;
   if (!isLongConversation.value) {
     committing.value = true;
     try {
@@ -1034,6 +1038,7 @@ onBeforeUnmount(() => {
 
           <div v-else class="ci__quote">
             <h2 class="ci__section-title">{{ t("importChat.memory.title") }}</h2>
+            <div v-if="quoteChanged" class="notice notice--error ci__note" role="alert">{{ t("importChat.quote.changed") }}</div>
 
             <dl class="ci__kv ci__kv--box">
               <dt>{{ t("importChat.quote.timeLabel") }}</dt>
@@ -1211,6 +1216,7 @@ onBeforeUnmount(() => {
               : t("importChat.done.bodyHistoryOnly", { messages: fmtNum(job.totalMessages) }, job.totalMessages)
           }}
         </p>
+        <p v-if="job.memoryPartSkipped" class="muted ci__note">{{ t("importChat.done.partSkipped") }}</p>
         <dl v-if="settlement.kind !== 'none'" class="ci__kv ci__kv--box" :data-settlement="settlement.kind">
           <template v-if="settlement.kind === 'refund' || settlement.kind === 'atCap'">
             <dt>{{ t("importChat.quote.capLabel") }}</dt>
@@ -1382,8 +1388,8 @@ onBeforeUnmount(() => {
 .ci__adv-summary { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
 
 .ci__quote { display: grid; gap: var(--s-3); }
-/* Labels keep a minimum width so a long value wraps in its own column instead of squeezing the label to one character per line. */
-.ci__kv { display: grid; grid-template-columns: minmax(112px, auto) minmax(0, 1fr); gap: var(--s-2) var(--s-3); margin: var(--s-2) 0 0; font-size: 14px; }
+/* Labels stay on one line; a long value wraps in its own column. */
+.ci__kv { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: var(--s-2) var(--s-3); margin: var(--s-2) 0 0; font-size: 14px; }
 .ci__kv dt { color: var(--text-2); }
 .ci__kv dd { margin: 0; text-align: right; }
 .ci__kv--box { padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); margin: 0; }
@@ -1395,6 +1401,7 @@ dt.ci__kv-sep { margin-right: calc(-1 * var(--s-3)); padding-right: var(--s-3); 
 .ci__shortfall p { margin: 0; }
 .ci__inline-actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-1); }
 
+p.ci__note { text-wrap: balance; }
 .ci__note:lang(ko) { word-break: keep-all; }
 .ci__note:lang(ja) { word-break: auto-phrase; }
 

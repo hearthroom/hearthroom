@@ -148,7 +148,7 @@ describe("hold wording in every locale", () => {
     "importChat.rebuild.heldLabel", "importChat.rebuild.heldValue", "importChat.rebuild.usedLabel", "importChat.rebuild.usedAtCap",
     "importChat.rebuild.pendingHoldNote", "importChat.rebuild.holdNote", "importChat.rebuild.atCapNote",
     "importChat.rebuild.waivedLabel", "importChat.rebuild.waivedValue", "importChat.rebuild.waivedNote",
-    "importChat.done.summaryWithMemory", "importChat.done.actualLabel", "importChat.done.actualValue",
+    "importChat.done.summaryWithMemory", "importChat.done.partSkipped", "importChat.done.actualLabel", "importChat.done.actualValue",
     "importChat.done.refundLabel", "importChat.done.refundValue", "importChat.done.capSettleLabel", "importChat.done.capSettleValue",
     "library.rebuild.heldNote",
     ...["saved", "savedNone", "reasonBalance", "reasonRefusal", "reasonService", "reasonCap", "reasonStuck", "refunded", "contactHint", "contact", "holdNote", "resume", "resuming"].map(k => `importChat.failed.${k}`),

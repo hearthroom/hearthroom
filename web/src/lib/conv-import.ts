@@ -101,6 +101,8 @@ export interface ImportJob {
   memoryQueueAhead?: number;
   /** Only on a stopped rebuild read by itself: false when going on would stop in the same place. */
   memoryResumable?: boolean;
+  /** 有一小段被內容限制擋下而略過，那段沒收點；只在完成後出現。 */
+  memoryPartSkipped?: boolean;
   /** Only on a stopped rebuild: what going on would hold. Absent when the import is free. */
   memoryRemainingCap?: number;
   preview?: ImportPreview;

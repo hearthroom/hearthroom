@@ -7841,6 +7841,7 @@
   "library.rebuild.resumeLink": "继续",
   "importChat.failed.balanceTitle": "记忆整理因积分不足而暂停",
   "importChat.failed.otherTitle": "记忆整理已暂停",
+  "importChat.done.partSkipped": "有一小部分内容因服务商的内容限制没有整理进记忆，也没有收这部分的积分。对话记录完整保留，但角色不会主动记得这部分。",
   "importChat.quote.changed": "预估已更新，这次没有扣积分。请确认后再开始。",
   "importChat.tooLong.title": "这段对话太长，暂时无法导入",
   "importChat.tooLong.body": "这次没有创建对话，也没有扣积分。可以改导入较短的记录。",
