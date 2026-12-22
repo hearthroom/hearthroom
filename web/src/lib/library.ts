@@ -71,8 +71,9 @@ export interface ConversationSummary {
   /** Only while running and only when true; stalled wins when both are set. */
   memoryDelayed?: boolean;
   memoryStalled?: boolean;
-  /** Only while queued: imports ahead of this one; 0 means it is next. */
+  /** A running rebuild only allows deletion while explicitly waiting for retry. */
   memoryWaitReason?: string;
+  /** Only while queued: imports ahead of this one; 0 means it is next. */
   memoryQueueAhead?: number;
 }
 export async function fetchConversations(token: string, language: string, page = 1) {

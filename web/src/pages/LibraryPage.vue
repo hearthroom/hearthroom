@@ -7,7 +7,7 @@ import {useSession} from '@/lib/session';
 import {useLocalePath} from '@/lib/use-locale';
 import {displayName} from '@/lib/display-name';
 import {fetchConversations,previewConversationDeletion,deleteConversations,setConversationHidden,restoreFavoriteBookmarks,libraryRequest,isUnavailableFavorite,type LibraryFavorite,type ConversationSummary,type ConversationDeletionPreview} from '@/lib/library';
-import {PROGRESS_POLL_DEADLINE_MS,isRetryableFailedJob,importProgressLabel,isUnlinkedImport,markImportUnlinked,listImportJobs,PRE_CONVERSATION_ACTIVE_STATUSES,type ImportJob} from '@/lib/conv-import';
+import {PROGRESS_POLL_DEADLINE_MS,isRetryableFailedJob,importProgressLabel,waitingForRebuildRetry,isUnlinkedImport,markImportUnlinked,listImportJobs,PRE_CONVERSATION_ACTIVE_STATUSES,type ImportJob} from '@/lib/conv-import';
 import {confirmDialog,confirmState,settleConfirm} from '@/lib/confirm';
 import {pageAway} from '@/pet/enabled';
 import {contentLang,pageTitle} from '@/lib/i18n';
@@ -138,13 +138,13 @@ async function remove(chat:ConversationSummary){
  const subject=roleName?[roleName,chat.conversationTitle||t('library.recent.currentSegment')].join(' · '):chat.conversationTitle||t('library.untitled');
  try{
   const token=await session.accessToken();if(!token)throw new Error('auth');preview=await previewConversationDeletion(token,[chat],'current');clearFailure();
-  const ok=await confirmDialog({title:t('library.recent.confirmTitle'),subject,message:t('library.recent.deleteIncludes'),consequences:[t('library.recent.deleteMessages'),t('library.recent.deleteMemory')],warning:t('library.recent.deleteWarning'),hint:t('library.recent.deleteAlternative'),confirmText:t('library.recent.confirmDelete'),cancelText:t('dialog.cancel'),danger:true,dangerAppearance:'subdued',busyText:t('library.manage.deleting'),pendingText:t('library.recent.resultPending'),retryText:t('library.retry'),pendingConfirmText:t('library.recent.checkResult'),onPending:()=>checkPendingDeletion(chat),onConfirm:async()=>{
+  const ok=await confirmDialog({title:t('library.recent.confirmTitle'),subject,message:t('library.recent.deleteIncludes'),consequences:[t('library.recent.deleteMessages'),t('library.recent.deleteMemory')],warning:t(waitingForRebuildRetry(chat)?'importChat.rebuild.retryDeleteWarning':'library.recent.deleteWarning'),hint:t('library.recent.deleteAlternative'),confirmText:t('library.recent.confirmDelete'),cancelText:t('dialog.cancel'),danger:true,dangerAppearance:'subdued',busyText:t('library.manage.deleting'),pendingText:t('library.recent.resultPending'),retryText:t('library.retry'),pendingConfirmText:t('library.recent.checkResult'),onPending:()=>checkPendingDeletion(chat),onConfirm:async()=>{
    // Expiry changes consent, never expand the selected segment silently.
    if(!preview)preview=await previewConversationDeletion(token,[chat],'current');
    let result;
    try{result=await deleteConversations(token,preview.selectionToken);}catch(error){if((error as {code?:string}).code==='selection_expired')preview=undefined;if(error instanceof TypeError||Number((error as {status?:number}).status)>=500)throw new TypeError('uncertain_delete');throw new Error(t('library.recent.deleteFailed'));}
    const outcome=result.results.find(r=>r.conversationId===chat.conversationId);
-   if(outcome?.status==='busy')throw new Error(t('library.manage.rowBusy'));
+   if(outcome?.status==='busy')throw new Error(t(waitingForRebuildRetry(chat)?'importChat.rebuild.runningNoDelete':'library.manage.rowBusy'));
    if(outcome?.status!=='deleted')throw new TypeError('uncertain_delete');
   }});
   if(ok){chats.value=chats.value.filter(c=>c.conversationId!==chat.conversationId);clearFailure();feedback(t('library.recent.deleted'));}

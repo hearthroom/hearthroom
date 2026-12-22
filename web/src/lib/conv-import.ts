@@ -99,8 +99,9 @@ export interface ImportJob {
   /** Only while running and only when true: past its estimate; no progress for hours, which wins over the first. */
   memoryDelayed?: boolean;
   memoryStalled?: boolean;
-  /** Only while queued: imports ahead of this one; 0 means it is next. */
+  /** A running rebuild only allows deletion while explicitly waiting for retry. */
   memoryWaitReason?: string;
+  /** Only while queued: imports ahead of this one; 0 means it is next. */
   memoryQueueAhead?: number;
   /** Only on a stopped rebuild read by itself: true when the player may start it again. */
   memoryResumable?: boolean;
@@ -172,11 +173,16 @@ export function isMemoryImport(status: ImportStatus): boolean {
   return status === "memory_pending" || status === "memory_running" || status === "memory_failed";
 }
 
+export function waitingForRebuildRetry(source: ImportJob | ConversationSummary): boolean {
+  return source.memoryWaitReason === "retry" &&
+    ("status" in source ? source.status === "memory_running" : source.memoryRebuildStatus === "running");
+}
+
 /** Status shared by the import picker and the temporary link in Recents. */
 export function importProgressLabel(job: ImportJob): string {
   switch (job.status) {
     case "memory_pending": return "importChat.chip.pending";
-    case "memory_running": return "importChat.chip.rebuilding";
+    case "memory_running": return waitingForRebuildRetry(job) ? "importChat.chip.retryWait" : "importChat.chip.rebuilding";
     case "memory_failed": return "importChat.chip.failed";
     case "ready": return job.memoryTotalSegments ? "importChat.done.titleWithMemory" : "importChat.done.titleHistoryOnly";
     default: return "";

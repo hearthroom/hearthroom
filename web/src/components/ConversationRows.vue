@@ -5,7 +5,7 @@ import {useLocalePath} from '@/lib/use-locale';
 import {displayName} from '@/lib/display-name';
 import {platformPath} from '@/lib/connection-ui';
 import {hueFrom,relativeTime} from '@/lib/format';
-import {conversationHeldCredits,messageProgress, rebuildWait, slowNote} from '@/lib/conv-import';
+import {conversationHeldCredits,messageProgress, rebuildWait, slowNote, waitingForRebuildRetry} from '@/lib/conv-import';
 import {wrapTab} from '@/lib/focus-trap';
 import type {ConversationSummary} from '@/lib/library';
 import AccountIcon from './AccountIcon.vue';
@@ -19,7 +19,8 @@ let trigger:HTMLElement|undefined;
 const title=(c:ConversationSummary)=>c.conversationTitle||displayName(c.roleName,locale.value)||t('library.untitled');
 const time=(c:ConversationSummary)=>{const n=Date.parse(c.lastChatTime||c.createTime||'');return Number.isFinite(n)?relativeTime(n):'';};
 const isRebuilding=(c:ConversationSummary)=>c.memoryRebuildStatus==='pending'||c.memoryRebuildStatus==='running';
-const isMerging=(c:ConversationSummary)=>c.memoryRebuildStatus==='running'&&c.memoryStage==='merging';
+const isActiveRebuild=(c:ConversationSummary)=>c.memoryRebuildStatus==='running'&&!waitingForRebuildRetry(c);
+const isMerging=(c:ConversationSummary)=>isActiveRebuild(c)&&c.memoryStage==='merging';
 /** How full the bar is; undefined keeps it indeterminate (queued, nothing organised yet, or no counts). */
 const barRatio=(c:ConversationSummary)=>c.memoryRebuildStatus==='running'&&messageProgress(c)?.ratio||undefined;
 const isRebuildFailed=(c:ConversationSummary)=>c.memoryRebuildStatus==='failed';
@@ -29,7 +30,7 @@ const rowHref=(c:ConversationSummary)=>{
  return isRebuildFailed(c)&&c.importJobId?`/cards/${id}/import?job=${encodeURIComponent(c.importJobId)}`:`/play/${id}?resume=${encodeURIComponent(c.conversationId)}`;
 };
 const isClosed=(c:ConversationSummary)=>!c.memoryRebuildStatus&&c.canGenerate===false;
-const slow=(c:ConversationSummary)=>c.memoryRebuildStatus==='running'?slowNote(c):'';
+const slow=(c:ConversationSummary)=>isActiveRebuild(c)?slowNote(c):'';
 const held=(c:ConversationSummary)=>conversationHeldCredits(c);
 const fmtNum=(n:number)=>new Intl.NumberFormat(locale.value).format(n);
 const rebuildSub=(c:ConversationSummary)=>{
@@ -65,7 +66,7 @@ async function open(event:MouseEvent,chat:ConversationSummary){
  if(!mobile.value&&menu.value){position.value.top=`${Math.max(12,Math.min(innerHeight-menu.value.getBoundingClientRect().height-12,rect.bottom+8))}px`;}
  menu.value?.querySelector<HTMLElement>('[role=menuitem]')?.focus();
 }
-function act(kind:'hide'|'remove'){const chat=opened.value;if(!chat)return;if(kind==='remove'&&chat.memoryRebuildStatus==='running')return;close();if(kind==='hide')emit('hide',chat);else emit('remove',chat);}
+function act(kind:'hide'|'remove'){const chat=opened.value;if(!chat)return;if(kind==='remove'&&isActiveRebuild(chat))return;close();if(kind==='hide')emit('hide',chat);else emit('remove',chat);}
 function key(e:KeyboardEvent){
  if(!opened.value)return;
  if(e.key==='Escape'){e.preventDefault();e.stopPropagation();close();return;}
@@ -78,7 +79,11 @@ function key(e:KeyboardEvent){
 }
 function scroll(e:Event){if(opened.value&&!(e.target instanceof Node&&menu.value?.contains(e.target)))close();}
 watch(()=>props.locked,locked=>{if(locked)close();});
-watch(()=>props.chats,()=>{if(opened.value&&!props.chats.some(c=>c.conversationId===opened.value?.conversationId))close();});
+watch(()=>props.chats,rows=>{
+ if(!opened.value)return;
+ const current=rows.find(c=>c.conversationId===opened.value?.conversationId);
+ if(current)opened.value=current;else close();
+});
 onMounted(()=>{document.addEventListener('keydown',key);window.addEventListener('resize',close);window.addEventListener('scroll',scroll,true);});
 onBeforeUnmount(()=>{document.removeEventListener('keydown',key);window.removeEventListener('resize',close);window.removeEventListener('scroll',scroll,true);});
 </script>
@@ -93,7 +98,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',key);window.removeEv
        <h2>{{title(chat)}}</h2>
        <span v-if="chat.memoryRebuildStatus||chat.reason==='author_private'||time(chat)" class="conversation__status">
         <span v-if="chat.memoryRebuildStatus==='pending'" class="chip chip--accent">{{t('importChat.chip.pending')}}</span>
-        <span v-else-if="chat.memoryRebuildStatus==='running'" class="chip chip--accent">{{t('importChat.chip.rebuilding')}}</span>
+        <span v-else-if="chat.memoryRebuildStatus==='running'" class="chip chip--accent">{{t(waitingForRebuildRetry(chat)?'importChat.chip.retryWait':'importChat.chip.rebuilding')}}</span>
         <span v-else-if="chat.memoryRebuildStatus==='failed'" class="chip chip--danger">{{t('importChat.chip.failed')}}</span>
         <span v-else-if="chat.reason==='author_private'" class="chip">{{t('library.historyClosed')}}</span>
         <time v-if="!isRebuilding(chat)&&time(chat)" :datetime="chat.lastChatTime||chat.createTime">{{time(chat)}}</time>
@@ -102,7 +107,8 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',key);window.removeEv
       <p v-if="chat.conversationTitle" class="conversation__role muted">{{displayName(chat.roleName,locale)}}</p>
       <div v-if="isRebuilding(chat)" class="meter conversation__meter" :class="{'conversation__meter--indet':!barRatio(chat),'meter--busy':isMerging(chat)&&barRatio(chat)}" role="progressbar" :aria-label="rebuildSub(chat)" :aria-valuemin="barRatio(chat)&&0" :aria-valuemax="barRatio(chat)&&100" :aria-valuenow="barRatio(chat)&&Math.floor(barRatio(chat)!*100)"><i :style="barRatio(chat)?{'--v':barRatio(chat)}:undefined" /></div>
       <p class="conversation__preview muted">{{rebuildSub(chat)}}</p>
-      <p v-if="slow(chat)" class="conversation__hold subtle">{{t(slow(chat))}}</p>
+      <p v-if="waitingForRebuildRetry(chat)" class="conversation__hold subtle">{{t('importChat.rebuild.retryWaitNote')}}</p>
+      <p v-else-if="slow(chat)" class="conversation__hold subtle">{{t(slow(chat))}}</p>
       <p v-if="held(chat)>0" class="conversation__hold subtle">{{t('library.rebuild.heldNote',{held:fmtNum(held(chat))},held(chat))}}</p>
      </div>
      <span class="conversation__continue">{{continueLabel(chat)}} <AccountIcon name="arrow" /></span>
@@ -116,7 +122,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',key);window.removeEv
    <div ref="menu" class="conversation-menu panel" role="menu" :aria-label="t('library.recent.manage')" :style="position">
     <p class="conversation-menu__subject">{{displayName(opened.roleName,locale)}}<span v-if="opened.conversationTitle"> · {{opened.conversationTitle}}</span></p>
     <button role="menuitem" data-action="hide" @click="act('hide')"><AccountIcon name="eyeOff" /><span><strong>{{t('library.recent.hide')}}</strong><small>{{t('library.recent.hideHint')}}</small></span></button>
-    <button role="menuitem" data-action="delete" class="conversation-menu__delete" :disabled="opened.memoryRebuildStatus==='running'" :title="opened.memoryRebuildStatus==='running'?t('library.rebuild.deleteDisabled'):undefined" @click="act('remove')"><AccountIcon name="trash" /><span><strong>{{t('library.recent.delete')}}</strong><small>{{opened.memoryRebuildStatus==='running'?t('library.rebuild.deleteDisabled'):t('library.recent.deleteHint')}}</small></span></button>
+    <button role="menuitem" data-action="delete" class="conversation-menu__delete" :disabled="isActiveRebuild(opened)" :title="isActiveRebuild(opened)?t('library.rebuild.deleteDisabled'):undefined" @click="act('remove')"><AccountIcon name="trash" /><span><strong>{{t('library.recent.delete')}}</strong><small>{{isActiveRebuild(opened)?t('library.rebuild.deleteDisabled'):t('library.recent.deleteHint')}}</small></span></button>
     <button class="btn conversation-menu__cancel" @click="close">{{t('dialog.cancel')}}</button>
    </div>
   </div>

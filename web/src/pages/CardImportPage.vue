@@ -30,6 +30,7 @@ import {
   importCommitDialogHandlers,
   isImportPaused,
   importProgressLabel,
+  waitingForRebuildRetry,
   isMemoryImport,
   isUnlinkedImport,
   markImportUnlinked,
@@ -182,7 +183,8 @@ const commitPercent = computed(() => {
 });
 
 // The total is re-estimated on resume and as notes merge. Only completed steps are durable.
-const merging = computed(() => job.value?.status === "memory_running" && job.value.memoryStage === "merging");
+const retryWait = computed(() => !!job.value && waitingForRebuildRetry(job.value));
+const merging = computed(() => !retryWait.value && job.value?.status === "memory_running" && job.value.memoryStage === "merging");
 /** How full the bar is; undefined keeps it indeterminate (queued, nothing organised yet, or no counts). */
 const barRatio = computed(() => (job.value?.status === "memory_running" && messageProgress(job.value)?.ratio) || undefined);
 const progressText = computed(() => {
@@ -192,6 +194,7 @@ const progressText = computed(() => {
   return t("importChat.rebuild.progressChip", { done: fmtNum(progress.done), total: fmtNum(progress.total) }, progress.total);
 });
 const rebuildNote = computed(() => {
+  if (retryWait.value) return t("importChat.rebuild.retryWaitNote");
   const slow = job.value?.status === "memory_running" && slowNote(job.value);
   if (slow) return t(slow);
   if (merging.value) return t("importChat.rebuild.mergingSub");
@@ -201,6 +204,7 @@ const rebuildNote = computed(() => {
   return t(wait.kind === "starting" ? "importChat.rebuild.startingSub" : wait.kind === "own" ? "importChat.rebuild.waitOwn" : "importChat.rebuild.pendingSub");
 });
 const rebuildTitle = computed(() => {
+  if (retryWait.value) return t("importChat.chip.retryWait");
   if (job.value?.status !== "memory_pending") return t("importChat.rebuild.runningTitle");
   return t(rebuildWait(job.value).kind === "starting" ? "importChat.rebuild.startingTitle" : "importChat.rebuild.pendingTitle");
 });
@@ -729,9 +733,11 @@ async function onDeleteImportedConversation() {
   if (!targetJob || !convId || deletingConv.value) return;
   const roleId = targetJob.roleId || cardRoleId.value;
   const isPending = targetJob.status === "memory_pending";
+  const waiting = waitingForRebuildRetry(targetJob);
+  if (!isPending && !waiting && targetJob.status !== "memory_failed") return;
   const ok = await confirmDialog({
     title: t("library.recent.confirmTitle"),
-    message: isPending
+    message: waiting ? t("importChat.rebuild.retryDeleteWarning") : isPending
       ? t("importChat.deleteEscape.pendingBody")
       : t("importChat.deleteEscape.failedBody", { actualCredits: fmtNum(targetJob.memoryActualCredits) }),
     confirmText: t("importChat.deleteEscape.button"),
@@ -740,46 +746,67 @@ async function onDeleteImportedConversation() {
     focusCancel: true,
     phraseWrap: true,
   });
-  if (!ok) return;
+  // Polling may have resumed the rebuild during the dialog or the preview.
+  const stillDeletable = () => job.value?.importId === targetJob.importId && job.value.conversationId === convId &&
+    job.value.status === targetJob.status && (!waiting || retryWait.value);
+  if (!ok || deletingConv.value || !stillDeletable()) return;
   deletingConv.value = true;
   actionError.value = "";
+  let submitted = false;
   try {
     const token = await session.accessToken();
-    if (!token) return;
-    // Prefer Hearthroom Worker deletion so both Harbor and D1 member_conversations are cleaned up.
-    let deletedViaWorker = false;
-    if (roleId) {
-      try {
-        const preview = await previewConversationDeletion(token, [{
-          provider: DEFAULT_PROVIDER,
-          conversationId: convId,
-          conversationRoleId: roleId,
-          conversationTitle: null,
-          roleName: cardName.value,
-          roleAvatar: cardAvatar.value,
-        }], "current");
-        const res = await deleteConversations(token, preview.selectionToken);
-        const outcome = res.results.find((r) => r.conversationId === convId);
-        if (outcome?.status === "busy") {
-          actionError.value = t("importChat.rebuild.runningNoDelete");
-          void refreshCurrentJob();
-          return;
-        }
-        if (outcome?.status === "deleted") deletedViaWorker = true;
-      } catch {
-        // Fall through to direct provider deletion if D1 pointer did not exist yet.
+    if (!token || !stillDeletable()) return;
+    let selectionToken: string | undefined;
+    try {
+      const preview = await previewConversationDeletion(token, [{
+        provider: DEFAULT_PROVIDER,
+        conversationId: convId,
+        conversationRoleId: roleId,
+        conversationTitle: null,
+        roleName: cardName.value,
+        roleAvatar: cardAvatar.value,
+      }], "current");
+      if (!preview.selectionToken) {
+        actionError.value = t("library.recent.deleteFailed");
+        return;
       }
+      selectionToken = preview.selectionToken;
+    } catch (err) {
+      // Only a missing Recents pointer permits direct deletion. Never retry
+      // a Worker write through the provider after an error or lost response.
+      const { status, code } = extractApiCode(err);
+      if (status !== 404 || code !== "not_found") throw err;
     }
-    if (!deletedViaWorker) {
+    if (!stillDeletable()) return;
+    submitted = true;
+    if (selectionToken) {
+      const res = await deleteConversations(token, selectionToken);
+      const outcome = res.results.find((r) => r.conversationId === convId);
+      if (outcome?.status === "busy") {
+        await refreshCurrentJob();
+        if (stillDeletable()) actionError.value = t("importChat.rebuild.runningNoDelete");
+        return;
+      }
+      if (outcome?.status !== "deleted") {
+        actionError.value = t("library.recent.resultPending");
+        return;
+      }
+    } else {
       await deleteImportedConversation(token, convId);
     }
+    if (job.value?.importId !== targetJob.importId) return;
     localFile.value = null;
     setActiveJob(null);
     await loadInitial();
   } catch (err) {
-    const { code } = extractApiCode(err);
-    actionError.value = mapImportErrorMessage(code || "import_unavailable", undefined, true, t);
-    if (code === "conversation_memory_rebuilding") void refreshCurrentJob();
+    const { status, code } = extractApiCode(err);
+    if (code === "conversation_memory_rebuilding") {
+      await refreshCurrentJob();
+      if (stillDeletable()) actionError.value = t("importChat.rebuild.runningNoDelete");
+    } else {
+      const uncertain = submitted && (!status || status === 408 || status >= 500);
+      actionError.value = t(uncertain ? "library.recent.resultPending" : "library.recent.deleteFailed");
+    }
   } finally {
     deletingConv.value = false;
   }
@@ -1208,7 +1235,7 @@ onBeforeUnmount(() => {
         <p v-else-if="holdView.kind === 'atCap'" class="subtle">{{ t("importChat.rebuild.atCapNote") }}</p>
         <p v-else-if="holdView.kind === 'waived'" class="subtle">{{ t("importChat.rebuild.waivedNote") }}</p>
 
-        <p class="muted">{{ t("importChat.rebuild.leaveHint") }}</p>
+        <p v-if="!retryWait" class="muted">{{ t("importChat.rebuild.leaveHint") }}</p>
         <p v-if="job.rawDeleted" class="subtle">{{ t("importChat.rebuild.rawDeletedNote") }}</p>
 
         <div class="ci__actions ci__actions--primary">
@@ -1218,7 +1245,7 @@ onBeforeUnmount(() => {
 
         <div class="ci__escape">
           <button
-            v-if="job.status === 'memory_pending' && job.conversationId"
+            v-if="(job.status === 'memory_pending' || retryWait) && job.conversationId"
             type="button"
             class="btn btn--sm btn--ghost btn--danger"
             :disabled="deletingConv"
@@ -1226,7 +1253,7 @@ onBeforeUnmount(() => {
           >
             {{ t("importChat.deleteEscape.button") }}
           </button>
-          <p v-else class="subtle">{{ t("importChat.rebuild.runningNoDelete") }}</p>
+          <p v-else-if="job.status === 'memory_running' && !retryWait" class="subtle">{{ t("importChat.rebuild.runningNoDelete") }}</p>
         </div>
       </section>
 

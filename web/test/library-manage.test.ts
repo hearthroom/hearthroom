@@ -173,6 +173,21 @@ it.each([
  expect(el.textContent).toContain('已整理 900／共 1,200 則');expect(el.querySelector('[role="alert"]')).toBeNull();
 });
 
+it('explains retry cancellation and the unused hold before deleting the selected chat',async()=>{
+ const waiting={...rows[0],canGenerate:false,memoryRebuildStatus:'running',memoryWaitReason:'retry',memoryHeldCredits:57};
+ mock.list.mockResolvedValue({conversations:[waiting,rows[1]],hasNextPage:false});
+ await router.push('/library?page=2');await settle();
+ await click('[data-conversation-menu="conv-1"]');await click('[data-action="delete"]');
+ expect(confirmState.current?.warning).toContain('未用的預扣積分會退回');
+ expect(mock.preview).toHaveBeenCalledWith('fixture',[waiting],'current');
+ expect(mock.remove).not.toHaveBeenCalled();
+ mock.remove.mockResolvedValueOnce({results:[{roleId:'role-1',conversationId:'conv-1',status:'busy',deletedCount:0}],deletedCount:0});
+ await click('[data-confirm]');
+ expect(document.querySelector('[role="alert"]')?.textContent).toContain(i18n.global.t('importChat.rebuild.runningNoDelete'));
+ await click('[data-cancel]');
+ expect(mock.remove).toHaveBeenCalledTimes(1);
+});
+
 it('keeps an unlinked import visible from commit until the conversation appears', async()=>{
  const job={roleId:'role-1',importId:'await-pointer',filename:'new.txt',status:'committing'};
  const unlinked={...job,conversationId:'new-conv',status:'memory_pending'};

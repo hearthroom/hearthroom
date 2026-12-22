@@ -1,18 +1,22 @@
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { createApp, nextTick, ref } from "vue";
+import { createApp, h, nextTick, ref } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
+import { ApiError } from "../src/lib/api";
+import { confirmState, settleConfirm } from "../src/lib/confirm";
 import { i18n } from "../src/lib/i18n";
 import CardImportPage from "../src/pages/CardImportPage.vue";
 import ConversationRows from "../src/components/ConversationRows.vue";
 import type { ConversationSummary } from "../src/lib/library";
 import type { ImportJob } from "../src/lib/conv-import";
 
-const api = vi.hoisted(() => ({ read: vi.fn(), retry: vi.fn(), token: vi.fn() }));
+const api = vi.hoisted(() => ({ read: vi.fn(), retry: vi.fn(), token: vi.fn(), preview: vi.fn(), remove: vi.fn(), direct: vi.fn() }));
 vi.mock("../src/lib/conv-import", async (original) => ({
   ...(await original<typeof import("../src/lib/conv-import")>()),
   getImportJob: api.read,
+  deleteImportedConversation: api.direct,
   retryImportJob: api.retry,
 }));
+vi.mock("../src/lib/library", () => ({ recordConversation: vi.fn(), previewConversationDeletion: api.preview, deleteConversations: api.remove }));
 vi.mock("../src/lib/session", () => ({ useSession: () => ({ accessToken: api.token }) }));
 vi.mock("../src/lib/play-authorization", () => ({ ensurePlayAuthorization: async () => true }));
 vi.mock("../src/lib/play-card", () => ({ resolvePlayCard: async () => ({ number: "1", roleId: "card" }) }));
@@ -27,6 +31,7 @@ const root = document.createElement("div");
 let app: ReturnType<typeof createApp>;
 beforeEach(() => { api.token.mockResolvedValue("test"); });
 afterEach(() => {
+  settleConfirm(false);
   if (root.hasChildNodes()) app.unmount();
   vi.useRealTimers();
   vi.resetAllMocks();
@@ -305,4 +310,121 @@ it("adds one line to a slow chat in the list, and stalled wins over delayed", ()
   app.mount(root);
   expect([...root.querySelectorAll(".conversation")].map(r => [...r.querySelectorAll(".conversation__hold")].map(p => p.textContent))).toEqual([["整理時間比預估久，目前仍在進行中。"], ["整理遇到問題，團隊正在處理。"], []]);
   expect(root.textContent).toContain("已整理 480／共 1,200 則");
+});
+
+it("can delete while waiting for retry, but a new active snapshot invalidates the confirmation", async () => {
+  const running = { ...job("memory_running", 16, 25), ...messages(480), conversationId: "c", memoryHeldCredits: 57 };
+  await mountPage({ ...running, memoryWaitReason: "retry", memoryDelayed: true });
+  expect(root.textContent).toContain("等待自動重試");
+  expect(root.textContent).toContain("預扣中 57 積分");
+  expect(root.textContent).not.toMatch(/暫時無法取消或刪除|目前仍在進行中/);
+  root.querySelector<HTMLButtonElement>(".ci__escape button")!.click();
+  expect(confirmState.current?.message).toContain("未用的預扣積分會退回");
+  expect(confirmState.current?.message).toContain("已消耗的積分不會退回");
+  api.read.mockResolvedValueOnce({ ...running, memoryWaitReason: "unknown" });
+  document.dispatchEvent(new Event("visibilitychange"));
+  await vi.waitFor(() => expect(root.querySelector(".ci__escape button")).toBeNull());
+  settleConfirm(true);
+  await nextTick();
+  expect(api.preview).not.toHaveBeenCalled();
+  expect(api.remove).not.toHaveBeenCalled();
+  expect(api.retry).not.toHaveBeenCalled();
+});
+
+it("only asks to delete the selected chat while waiting for retry and refreshes on a busy result", async () => {
+  const running = { ...job("memory_running", 16, 25), conversationId: "c", roleId: "card" };
+  await mountPage({ ...running, memoryWaitReason: "retry" });
+  api.preview.mockResolvedValueOnce({ selectionToken: "selected" });
+  api.remove.mockResolvedValueOnce({ results: [{ conversationId: "c", status: "busy" }] });
+  api.read.mockResolvedValueOnce(running);
+  root.querySelector<HTMLButtonElement>(".ci__escape button")!.click();
+  settleConfirm(true);
+  await vi.waitFor(() => expect(root.querySelector(".ci__escape button")).toBeNull());
+  expect(api.preview).toHaveBeenCalledWith("test", [expect.objectContaining({ conversationId: "c" })], "current");
+  expect(api.remove).toHaveBeenCalledExactlyOnceWith("test", "selected");
+  expect(root.textContent).toContain(i18n.global.t("importChat.rebuild.runningNoDelete"));
+});
+
+it("updates the open Recents menu as a retry starts and blocks active or unknown states", async () => {
+  const chat: ConversationSummary = { conversationId: "c", conversationRoleId: "r", provider: "arkolink", roleName: "Card",
+    roleAvatar: "", memoryRebuildStatus: "running", memoryWaitReason: "retry", ...messages(480) };
+  const chats = ref([chat]);
+  const remove = vi.fn();
+  app = createApp({ render: () => h(ConversationRows, { chats: chats.value, onRemove: remove }) }).use(i18n);
+  app.mount(root);
+  expect(root.textContent).toContain("等待自動重試");
+  root.querySelector<HTMLButtonElement>("[data-conversation-menu]")!.click();
+  await nextTick();
+  const button = () => document.querySelector<HTMLButtonElement>('[data-action="delete"]')!;
+  expect(button().disabled).toBe(false);
+  for (const memoryWaitReason of [undefined, "upstream", "capacity"]) {
+    chats.value = [{ ...chat, memoryWaitReason }];
+    await nextTick();
+    expect(button().disabled).toBe(true);
+    button().click();
+    expect(remove).not.toHaveBeenCalled();
+  }
+  chats.value = [chat];
+  await nextTick();
+  button().click();
+  expect(remove).toHaveBeenCalledExactlyOnceWith(chat);
+});
+
+const retryingChat = { ...job("memory_running", 16, 25), conversationId: "c", roleId: "card", memoryWaitReason: "retry" };
+
+function confirmRetryDeletion() {
+  root.querySelector<HTMLButtonElement>(".ci__escape button")!.click();
+  settleConfirm(true);
+}
+
+it("uses the provider once only when the preview cannot find the local conversation pointer", async () => {
+  await mountPage(retryingChat);
+  api.preview.mockRejectedValueOnce(new ApiError(404, "", "not_found"));
+  api.direct.mockRejectedValueOnce(new ApiError(409, "", "conversation_memory_rebuilding"));
+  api.read.mockResolvedValueOnce({ ...retryingChat, memoryWaitReason: undefined });
+  confirmRetryDeletion();
+  await vi.waitFor(() => expect(root.querySelector(".ci__escape button")).toBeNull());
+  expect(api.direct).toHaveBeenCalledExactlyOnceWith("test", "c");
+  expect(api.remove).not.toHaveBeenCalled();
+  expect(root.textContent).toContain(i18n.global.t("importChat.rebuild.runningNoDelete"));
+});
+
+it.each(["preview", "expired", "lost", "error", "other404", "delete404"])("does not replay a rejected or uncertain delete via the provider (%s)", async kind => {
+  await mountPage(retryingChat);
+  if (kind === "preview") api.preview.mockRejectedValueOnce(new ApiError(503, "", "conversation_delete_unavailable"));
+  else if (kind === "other404") api.preview.mockRejectedValueOnce(new ApiError(404, "", "other_error"));
+  else api.preview.mockResolvedValueOnce({ selectionToken: "selected" });
+  if (kind === "expired") api.remove.mockRejectedValueOnce(new ApiError(409, "", "selection_expired"));
+  if (kind === "lost") api.remove.mockRejectedValueOnce(new TypeError("offline"));
+  if (kind === "error") api.remove.mockResolvedValueOnce({ results: [{ conversationId: "c", status: "error" }] });
+  if (kind === "delete404") api.remove.mockRejectedValueOnce(new ApiError(404, "", "not_found"));
+  confirmRetryDeletion();
+  await vi.waitFor(() => expect(api.preview).toHaveBeenCalledTimes(1));
+  await vi.waitFor(() => expect(root.querySelector<HTMLButtonElement>(".ci__escape button")?.disabled).toBe(false));
+  expect(api.remove).toHaveBeenCalledTimes(kind === "preview" || kind === "other404" ? 0 : 1);
+  expect(api.direct).not.toHaveBeenCalled();
+  const key = kind === "lost" || kind === "error" ? "library.recent.resultPending" : "library.recent.deleteFailed";
+  expect(root.textContent).toContain(i18n.global.t(key));
+});
+
+it.each([false, true])("rechecks the job after the preview and ignores repeat clicks (missing pointer: %s)", async missing => {
+  await mountPage(retryingChat);
+  let release!: () => void;
+  api.preview.mockImplementationOnce(() => new Promise((resolve, reject) => {
+    release = () => missing ? reject(new ApiError(404, "", "not_found")) : resolve({ selectionToken: "selected" });
+  }));
+  confirmRetryDeletion();
+  await vi.waitFor(() => expect(api.preview).toHaveBeenCalledTimes(1));
+  const button = root.querySelector<HTMLButtonElement>(".ci__escape button")!;
+  expect(button.disabled).toBe(true);
+  button.click();
+  expect(confirmState.current).toBeNull();
+  api.read.mockResolvedValueOnce({ ...retryingChat, memoryWaitReason: undefined });
+  document.dispatchEvent(new Event("visibilitychange"));
+  await vi.waitFor(() => expect(root.querySelector(".ci__escape button")).toBeNull());
+  release();
+  await new Promise(resolve => setTimeout(resolve, 0));
+  expect(api.preview).toHaveBeenCalledTimes(1);
+  expect(api.remove).not.toHaveBeenCalled();
+  expect(api.direct).not.toHaveBeenCalled();
 });
