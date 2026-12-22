@@ -1,9 +1,8 @@
 <script setup lang="ts">
 import { stageAvailable } from "@stage-site";
-import { computed, defineAsyncComponent, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
-const HomeSidebar = defineAsyncComponent(() => import("@/components/HomeSidebar.vue"));
 import { siteNoticeSuppressesUpdatesKey } from "@/lib/site-notice";
 import { boardEndKey, boardListEndKey } from "@/lib/site-links";
 import BoardCarousel from "@/components/BoardCarousel.vue";
@@ -57,17 +56,16 @@ const more = computed(() => [feed.week, feed.month, feed.hot].flatMap(part => pa
 const continuations = computed(() => boardContinuations(feed, defaultFeed.value, sort.value));
 const loading = computed(() => feed.loading);
 /**
- * 分頁列的順序（站方 2026-11-03，owner 同意照站方意思）：日榜、週榜、月榜、最熱、最新、關注、更新、推薦。
- * 站方原話「日榜、周榜、月榜、最热、最新、关注（收藏）、更新、推荐」：「關注」照舊是關注作者的動態，不改名。
+ * 從其他分頁點「榜單」進日榜。已在日、週、月榜時再點「榜單」保留原頁。
  * 全站收藏數排行與評分排行不在分頁列：舊網址 ?sort=favorites／score 不在 SORTS 裡，照沒帶 sort 退回日榜。
  * 評分排序改放搜尋頁的排序選單（站方「評分放篩選」）；收藏排行站方說跟最熱差不多，網頁不放。伺服器兩種排法都還在（開放 API 在用）。
  * 「關注」是另一種清單（關注作者的動態），不是排法，但跟排序排在同一列、同一個樣式。
  * 成就榜（年度積分、作者成就、綜合成就）排的是人，不是角色卡，放在獨立的 /achievements（owner 2026-11-20）；舊網址 ?mode=achievements 轉過去。
  */
-const SORTS: Sort[] = ["day", "week", "month", "hot", "new", "updated", "random"];
-const TABS: Array<Sort | "following"> = ["day", "week", "month", "hot", "new", "following", "updated", "random"];
+const PERIODS: Sort[] = ["day", "week", "month"];
+const TABS = ["hot", "new", "following", "updated", "random"] as const;
+const SORTS: Sort[] = [...PERIODS, ...TABS.filter(s => s !== "following")];
 const restoring = ref(false);
-const wide = ref(window.innerWidth >= 1080);
 /** 窄螢幕的類型列收成一顆鈕，跟分級選單排在同一列（見 DiscoveryTags 的 popover） */
 const narrow = useMediaQuery("(max-width: 640px)");
 const sentinel = ref<HTMLElement | null>(null);
@@ -83,10 +81,8 @@ watch(() => route.query.mode, (m) => {
   const { board, period } = route.query;
   void router.replace({ path: lp("/achievements"), query: { ...(typeof board === "string" ? { board } : {}), ...(typeof period === "string" ? { period } : {}) } });
 }, { immediate: true });
-const sort = computed<Sort>(() => {
-  const s = route.query.sort;
-  return typeof s === "string" && (SORTS as string[]).includes(s) ? (s as Sort) : "day";
-});
+const sort = computed(() => SORTS.find(s => s === route.query.sort) ?? "day");
+const showPeriods = computed(() => mode.value === "cards" && PERIODS.includes(sort.value));
 const tags = computed(() => selectedTags(route.query.tag));
 /**
  * 分級「最高到這一級」（?rating=）。選單沒有限制級：那一級由頁首的成人內容開關管。
@@ -244,7 +240,6 @@ function checkTail() {
   if (sentinel.value && sentinel.value.getBoundingClientRect().top < window.innerHeight + 400) void loadMore();
 }
 function scheduleCheck() {
-  wide.value = window.innerWidth >= 1080;
   if (mounted && !frame) frame = requestAnimationFrame(checkTail);
 }
 function onForeground() {
@@ -400,19 +395,25 @@ const siteNoticeSuppressesUpdates = inject(siteNoticeSuppressesUpdatesKey);
     <DownloadBanner />
     <UpdateStrip v-if="!siteNoticeSuppressesUpdates" />
 
-    <!--
-      一列解決「看哪個榜」與「怎麼排」：「關注」（關注作者的動態）跟排序同一列、同一個樣式，選中它時其他分頁全部不亮。
-      原本的分段控制與 R18 開關各佔一列，手機上第一屏只剩兩張卡（成員意見，owner 2026-10-02）；R18 開關搬進頁首（App.vue）。
-    -->
-    <div class="board-layout"><div class="board-main" :class="{ 'board-main--restored': restoring }">
-    <!-- 聖誕精選：活動期間與結果展示期才有，只在第一頁 -->
+    <div class="board-main" :class="{ 'board-main--restored': restoring }">
     <div ref="sortsEl" class="sorts" role="group" :aria-label="$t('board.sorts')">
-      <template v-for="s in TABS" :key="s">
-        <button v-if="s === 'following'" class="sorts__item" :class="{ 'sorts__item--on': mode === 'following' }" :aria-pressed="mode === 'following'" @click="switchMode('following')">{{ $t("board.mode.following") }}</button>
-        <button v-else class="sorts__item" :class="{ 'sorts__item--on': mode === 'cards' && sort === s }" :aria-pressed="mode === 'cards' && sort === s" @click="navigate({ mode: undefined, sort: s })">
-          {{ $t(`board.sort.${s}`) }}
+      <div class="sorts__tabs">
+        <button type="button" class="sorts__item" :class="{ 'sorts__item--on': showPeriods }"
+          :aria-pressed="showPeriods" :aria-expanded="showPeriods" :aria-controls="showPeriods ? 'board-periods' : undefined"
+          @click="!showPeriods && navigate({ mode: undefined, sort: 'day' })">{{ $t("nav.board") }}</button>
+        <template v-for="s in TABS" :key="s">
+          <button v-if="s === 'following'" type="button" class="sorts__item" :class="{ 'sorts__item--on': mode === 'following' }" :aria-pressed="mode === 'following'" @click="switchMode('following')">{{ $t("board.mode.following") }}</button>
+          <button v-else type="button" class="sorts__item" :class="{ 'sorts__item--on': mode === 'cards' && sort === s }" :aria-pressed="mode === 'cards' && sort === s" @click="navigate({ mode: undefined, sort: s })">
+            {{ $t(`board.sort.${s}`) }}
+          </button>
+        </template>
+      </div>
+      <div v-if="showPeriods" id="board-periods" class="seg sorts__periods" role="group" :aria-label="$t('nav.board')">
+        <button v-for="period in PERIODS" :key="period" type="button" class="seg__item"
+          :class="{ 'seg__item--on': sort === period }" :aria-pressed="sort === period" @click="navigate({ sort: period })">
+          {{ $t(`board.sort.${period}`) }}
         </button>
-      </template>
+      </div>
     </div>
 
     <!--
@@ -464,7 +465,7 @@ const siteNoticeSuppressesUpdates = inject(siteNoticeSuppressesUpdatesKey);
         </div>
         <template v-else-if="loading && !feed.refreshing">
           <p class="sr-only" role="status">{{ $t('home.loading') }}</p>
-          <div v-if="page" class="tail-skeleton" aria-hidden="true"><div v-for="i in 8" :key="i" class="ghost" /></div>
+          <div v-if="page" class="tail-skeleton" aria-hidden="true"><div v-for="i in 9" :key="i" class="ghost" /></div>
         </template>
         <div v-else-if="feed.done" class="stream-end" role="status">
           <template v-if="!page?.items.length && !more.length">
@@ -479,7 +480,7 @@ const siteNoticeSuppressesUpdates = inject(siteNoticeSuppressesUpdatesKey);
     </template>
 
     <FollowFeed v-else @discover="toNewCards" @top="sortsEl?.scrollIntoView({ behavior: 'smooth', block: 'start' })" />
-    </div><HomeSidebar v-if="wide" class="board-sidebar" /></div>
+    </div>
   </div>
 </template>
 
@@ -490,22 +491,17 @@ const siteNoticeSuppressesUpdates = inject(siteNoticeSuppressesUpdatesKey);
 .board-page :deep(.grid), .board-page .tail-skeleton { grid-template-columns: repeat(var(--board-columns), minmax(0, 1fr)); }
 @media(min-width:600px) { .board-page { --board-columns: 3; } }
 @media(min-width:820px) { .board-page { --board-columns: 4; } }
-@media(min-width:1440px) { .board-page { --board-columns: 5; } }
-@media(min-width:1920px) { .board-page { --board-columns: 6; } .board-page .board-layout { grid-template-columns: minmax(0,1fr) 288px; } }
-@media(min-width:2400px) { .board-page { --board-columns: 8; } }
-.board-main { min-width: 0; }
+@media(min-width:1080px) { .board-page { --board-columns: 5; } }
+@media(min-width:1440px) { .board-page { --board-columns: 6; } }
+@media(min-width:1920px) { .board-page { --board-columns: 7; } }
+@media(min-width:2200px) { .board-page { --board-columns: 8; } }
+@media(min-width:2400px) { .board-page { --board-columns: 9; } }
 /* Already-read cards restore in place; entrance transforms would move the scroll anchor. */
 .board-main--restored :deep(.settle) { animation: none; }
-.board-sidebar { display: none; }
-@media(min-width:1080px) { .board-layout { display: grid; grid-template-columns: minmax(0,1fr) 264px; gap: var(--s-5); align-items: start; } .board-sidebar { display: block; } }
-/*
-  分頁是這一頁的主層級，下面的類型籤是次層級（站方 2026-11-05：「應該才是主要的，要做顯眼一點，下面那堆比較次要」）。
-  手機 15px、30 高、左右內距 6px：行數跟改版前一樣（中文 390 寬以上一行，其他語言與更窄的螢幕兩行）；
-  16px 會讓英文在 375／360 寬變三行，10px 內距會讓中文在 390／414 寬多一行，首屏都少露一截卡。
-  寬螢幕 16px、36 高；左右內距 12px：側欄出現的 1080 寬，主欄約 738px，14px 內距的英文會換成兩行。
-  擠不下就換行、不裁字：橫捲會把第六位的「關注」藏到畫面外。
-*/
-.sorts { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; margin-bottom: var(--s-3); scroll-margin-top: 76px; }
+/* 主分頁擠不下就換行，榜單期間另起一列。 */
+.sorts { display: flex; flex-direction: column; align-items: flex-start; gap: var(--s-2); margin-bottom: var(--s-3); scroll-margin-top: 76px; }
+.sorts__tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.sorts__periods .seg__item--on { color: var(--accent-text); font-weight: 600; }
 .sorts__item {
   height: var(--h-sm); padding: 0 6px; border: 0; border-radius: var(--r-pill);
   background: transparent; font-size: 15px; font-weight: 600; color: var(--text-2); cursor: pointer;
@@ -514,7 +510,8 @@ const siteNoticeSuppressesUpdates = inject(siteNoticeSuppressesUpdatesKey);
 .sorts__item:hover { color: var(--text); }
 .sorts__item--on { color: var(--accent-text); background: var(--accent-tint); }
 @media (min-width: 641px) {
-  .sorts { gap: 4px; margin-bottom: var(--s-4); }
+  .sorts { margin-bottom: var(--s-4); }
+  .sorts__tabs { gap: 4px; }
   .sorts__item { height: var(--h-md); padding: 0 12px; font-size: 16px; }
 }
 
@@ -541,10 +538,11 @@ const siteNoticeSuppressesUpdates = inject(siteNoticeSuppressesUpdatesKey);
 /* 觸控裝置上「重試」用 44 高，手指按得到 */
 @media (pointer: coarse) { .stream-tail .notice .btn { height: var(--h-lg); } }
 .stream-end { text-align: center; padding: var(--s-6); color: var(--text-2); }
-.tail-skeleton { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-4); }
+.tail-skeleton { display: grid; gap: var(--s-4); }
 .tail-skeleton .ghost { aspect-ratio: 3 / 5.3; }
-@media(min-width:600px) { .tail-skeleton { grid-template-columns:repeat(3,minmax(0,1fr)); } }
-@media(min-width:820px) { .tail-skeleton { grid-template-columns:repeat(4,minmax(0,1fr)); } }
+@media (width < 2400px) {
+  .tail-skeleton .ghost:nth-child(9), .board-page :deep(.feed__ghosts .ghost:nth-child(9)) { display: none; }
+}
 .ghosts { display: grid; gap: 6px; }
 .ghosts .ghost { height: 62px; }
 .empty { padding: var(--s-8) var(--s-5); text-align: center; }

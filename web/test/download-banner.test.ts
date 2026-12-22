@@ -31,7 +31,7 @@ describe('只有 Android 瀏覽器才提示裝 Android App',()=>{
 });
 
 let app:App|undefined;let el:HTMLElement|undefined;
-afterEach(()=>{app?.unmount();el?.remove();vi.restoreAllMocks();localStorage.clear()});
+afterEach(()=>{app?.unmount();el?.remove();vi.useRealTimers();vi.restoreAllMocks();localStorage.clear()});
 async function mount(ua:string){
  vi.spyOn(navigator,'userAgent','get').mockReturnValue(ua);
  i18n.global.locale.value='zh-Hant' as never;
@@ -40,7 +40,28 @@ async function mount(ua:string){
  return el;
 }
 
-describe('橫幅',()=>{
+describe('Android 下載氣泡',()=>{
+ it('連到下載頁，八秒後自動收起，不記成手動關閉',async()=>{
+  vi.useFakeTimers();
+  const root=await mount(UA.androidChrome);
+  expect(root.querySelector('.download-banner a')?.getAttribute('href')).toMatch(/\/download$/);
+  await vi.advanceTimersByTimeAsync(7999);
+  expect(root.querySelector('.download-banner')).not.toBeNull();
+  await vi.advanceTimersByTimeAsync(1);
+  expect(root.querySelector('.download-banner')).toBeNull();
+  expect(localStorage.getItem(ANDROID_BANNER_DISMISS_KEY)).toBeNull();
+ });
+ it('操作氣泡時暫停計時，焦點移開後再收起',async()=>{
+  vi.useFakeTimers();
+  const root=await mount(UA.androidChrome);
+  const link=root.querySelector<HTMLAnchorElement>('.download-banner a')!;
+  link.focus();
+  await vi.advanceTimersByTimeAsync(9000);
+  expect(document.activeElement).toBe(link);
+  link.blur();
+  await vi.advanceTimersByTimeAsync(8000);
+  expect(root.querySelector('.download-banner')).toBeNull();
+ });
  it('Android 瀏覽器看得到，也有關閉鍵；按下去就收起來，重新載入也不再出現',async()=>{
   const root=await mount(UA.androidChrome);
   expect(root.querySelector('.download-banner')).not.toBeNull();

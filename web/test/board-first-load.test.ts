@@ -150,13 +150,14 @@ describe("切換分頁", () => {
   });
 });
 
+const activePeriod = () => el!.querySelector('.sorts__periods [aria-pressed="true"]')?.textContent?.trim();
+
 describe("首頁預設日週月榜接最熱", () => {
-  const on = () => el!.querySelector(".sorts__item--on")?.textContent?.trim();
   // 預設首頁依序擴大上榜時間窗口，最後才接不開窗的最熱。
   it("一進首頁先日榜：排在最左，載完依序接週榜、月榜與最熱", async () => {
     await open();
-    expect(on()).toBe(i18n.global.t("board.sort.day"));
-    expect(el!.querySelector(".sorts__item")?.textContent?.trim()).toBe(i18n.global.t("board.sort.day"));
+    expect(el!.querySelector(".sorts__item--on")?.textContent?.trim()).toBe(i18n.global.t("nav.board"));
+    expect(activePeriod()).toBe(i18n.global.t("board.sort.day"));
     expect(el!.textContent).toContain("day（成人版）");
     expect(boardCalls[0]).toContain("sort=day");
     expect(boardCalls.slice(0, 4).map(url => new URL(url, "https://x").searchParams.get("sort"))).toEqual(["day", "week", "month", "hot"]);
@@ -208,7 +209,7 @@ describe("開窗的榜卡太少", () => {
   it("日榜不到一屏：下面接上大家都在聊的（最熱），去掉已經在上面的", async () => {
     hotIncludesDay = true;
     await open("/?sort=day");
-    expect(el!.querySelector(".sorts__item--on")?.textContent?.trim()).toBe(i18n.global.t("board.sort.day"));
+    expect(activePeriod()).toBe(i18n.global.t("board.sort.day"));
     expect(more()?.textContent).toContain(i18n.global.t("board.sort.hot"));
     expect(more()?.textContent).toContain("hot（成人版）");
     expect(more()?.textContent).not.toContain("day");
@@ -217,7 +218,7 @@ describe("開窗的榜卡太少", () => {
   it("日榜整個空：照實是空的日榜，下面一樣接上最熱", async () => {
     empty = new Set(["day"]);
     await open("/?sort=day");
-    expect(el!.querySelector(".sorts__item--on")?.textContent?.trim()).toBe(i18n.global.t("board.sort.day"));
+    expect(activePeriod()).toBe(i18n.global.t("board.sort.day"));
     expect(more()?.textContent).toContain("hot（成人版）");
   });
 
