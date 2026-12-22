@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import {computed,onMounted,onUnmounted,ref} from 'vue';
+import {computed,onMounted,onUnmounted} from 'vue';
 import {useLocalePath} from '@/lib/use-locale';
-import {dismissAndroidBanner,shouldShowAndroidBanner} from '@/lib/download';
+import {androidBannerHidden as hidden,dismissAndroidBanner,shouldShowAndroidBanner} from '@/lib/download';
 const {lp}=useLocalePath();
-const hidden = ref(false);
+hidden.value = false;
 const visible = computed(() => !hidden.value && shouldShowAndroidBanner());
 
 // 自動收起只影響這次瀏覽，只有按關閉才記住。鍵盤操作時保留焦點。
@@ -14,7 +14,7 @@ function startTimer() {
   timer = window.setTimeout(() => { hidden.value = true; }, 8000);
 }
 onMounted(() => { if (visible.value) startTimer(); });
-onUnmounted(pause);
+onUnmounted(() => { pause(); hidden.value = false; });
 function close() {
   pause();
   hidden.value = true;
@@ -35,7 +35,7 @@ function close() {
 </template>
 <style scoped>
 .download-banner {
-  position: fixed; z-index: 49; bottom: calc(var(--s-4) + env(safe-area-inset-bottom, 0px));
+  position: fixed; z-index: 20; bottom: calc(var(--s-4) + env(safe-area-inset-bottom, 0px));
   left: var(--s-3); right: var(--s-3); width: fit-content; max-width: calc(100% - 2 * var(--s-3)); margin-inline: auto;
   display: flex; align-items: center; padding: var(--s-1); border-radius: 28px;
   background: var(--surface); box-shadow: 0 0 0 1px var(--line), var(--shadow-md);

@@ -4,12 +4,12 @@
  *
  * 不浮在畫面上、跟著頁面捲走；關掉、點了、或去過更新頁，20 小時內都不再出現；
  * 三天沒理會就自己收起來（規則在 lib/updates.ts）。只有修正的日子不出現。
- * 只有符合 Android 下載氣泡顯示條件時才讓位。
+ * Android 下載氣泡還在畫面上時才讓位，氣泡收起後就出現。
  */
 import { computed, onMounted, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { RouterLink } from "vue-router";
-import { shouldShowAndroidBanner } from "@/lib/download";
+import { androidBannerHidden, shouldShowAndroidBanner } from "@/lib/download";
 import { track } from "@/lib/track";
 import { useUpdates } from "@/lib/updates";
 import { useLocalePath } from "@/lib/use-locale";
@@ -17,7 +17,7 @@ import { useLocalePath } from "@/lib/use-locale";
 const { t } = useI18n();
 const { lp, locale } = useLocalePath();
 const store = useUpdates();
-const decision = computed(() => (shouldShowAndroidBanner() ? null : store.strip));
+const decision = computed(() => (!androidBannerHidden.value && shouldShowAndroidBanner() ? null : store.strip));
 const top = computed(() => (decision.value?.show ? decision.value.top : null));
 const more = computed(() => (decision.value?.show ? decision.value.more : 0));
 const target = computed(() => (top.value?.try ? lp(top.value.try) : `${lp("/updates")}?from=strip`));

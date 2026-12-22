@@ -1,3 +1,4 @@
+import {ref} from 'vue';
 import {PRIMARY_HOST,siteRootOf} from '../../../shared/site-hosts';
 import {isStandalone,supportsInstallPrompt} from './pwa';
 
@@ -19,6 +20,9 @@ export function shouldShowAndroidBanner({
 } = {}): boolean {
   return isAndroidBrowser(ua) && !standalone && !dismissed && !supportsInstallPrompt(ua);
 }
+
+/** 首頁這次的氣泡已經收起（自動或手動）。首頁提示列靠它知道不用再讓位；氣泡掛載與卸載時歸零。 */
+export const androidBannerHidden=ref(false);
 
 export function readAndroidBannerDismissed():boolean{
   try{return localStorage.getItem(ANDROID_BANNER_DISMISS_KEY)!=null}catch{return false}

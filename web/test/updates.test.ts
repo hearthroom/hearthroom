@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { createApp, nextTick, type App } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { createPinia, setActivePinia } from "pinia";
@@ -9,6 +9,7 @@ import {
   STRIP_COOLDOWN, STRIP_WINDOW, useUpdates,
 } from "../src/lib/updates";
 import UpdateStrip from "../src/components/UpdateStrip.vue";
+import DownloadBanner from "../src/components/DownloadBanner.vue";
 import { installPrompt } from "../src/lib/pwa";
 import NewMark from "../src/components/NewMark.vue";
 import UpdatesPage from "../src/pages/UpdatesPage.vue";
@@ -175,6 +176,27 @@ describe("提示列元件", () => {
     respond([item("hl", { tier: "highlight" })]);
     const { root } = await mount(UpdateStrip);
     expect(root.querySelector(".update-strip")).toBeNull();
+  });
+  it.each(["八秒後自動收起", "按關閉"] as const)("下載氣泡%s，提示列就回來；重回首頁時氣泡照舊再判斷一次", async (how) => {
+    returning();
+    const supported = installPrompt.nativeSupported;
+    installPrompt.nativeSupported = false;
+    onTestFinished(() => { installPrompt.nativeSupported = supported; vi.useRealTimers(); });
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 14; wv) Version/4.0 Chrome/133 Mobile Safari/537.36");
+    respond([item("hl", { tier: "highlight" })]);
+    vi.useFakeTimers({ toFake: ["Date", "setTimeout", "clearTimeout"], now: NOW, shouldAdvanceTime: true });
+    const Home = { components: { DownloadBanner, UpdateStrip }, template: "<DownloadBanner /><UpdateStrip />" };
+    const { root } = await mount(Home);
+    expect(root.querySelector(".download-banner")).not.toBeNull();
+    expect(root.querySelector(".update-strip")).toBeNull();
+    if (how === "按關閉") { root.querySelector<HTMLButtonElement>(".download-banner__close")!.click(); await nextTick(); }
+    else await vi.advanceTimersByTimeAsync(8000);
+    expect(root.querySelector(".download-banner")).toBeNull();
+    expect(root.querySelector(".update-strip")).not.toBeNull();
+    app!.unmount(); el!.remove();
+    const again = (await mount(Home)).root;
+    expect(again.querySelector(".download-banner") !== null).toBe(how !== "按關閉");
+    expect(again.querySelector(".update-strip") !== null).toBe(how === "按關閉");
   });
   it("Android 支援 PWA 時不必替下載氣泡讓位", async () => {
     returning();
