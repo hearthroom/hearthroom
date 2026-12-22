@@ -7,13 +7,13 @@ import ConversationRows from "../src/components/ConversationRows.vue";
 import type { ConversationSummary } from "../src/lib/library";
 import type { ImportJob } from "../src/lib/conv-import";
 
-const api = vi.hoisted(() => ({ read: vi.fn(), retry: vi.fn() }));
+const api = vi.hoisted(() => ({ read: vi.fn(), retry: vi.fn(), token: vi.fn() }));
 vi.mock("../src/lib/conv-import", async (original) => ({
   ...(await original<typeof import("../src/lib/conv-import")>()),
   getImportJob: api.read,
   retryImportJob: api.retry,
 }));
-vi.mock("../src/lib/session", () => ({ useSession: () => ({ accessToken: async () => "test" }) }));
+vi.mock("../src/lib/session", () => ({ useSession: () => ({ accessToken: api.token }) }));
 vi.mock("../src/lib/play-authorization", () => ({ ensurePlayAuthorization: async () => true }));
 vi.mock("../src/lib/play-card", () => ({ resolvePlayCard: async () => ({ number: "1", roleId: "card" }) }));
 vi.mock("../src/lib/use-locale", () => ({ useLocalePath: () => ({ locale: ref("zh-Hant"), lp: (s: string) => s }) }));
@@ -25,11 +25,13 @@ const job = (status: ImportJob["status"], done: number, total: number, errorCode
 const root = document.createElement("div");
 let app: ReturnType<typeof createApp>;
 afterEach(() => {
-  app.unmount();
+  if (root.hasChildNodes()) app.unmount();
+  vi.useRealTimers();
   vi.resetAllMocks();
 });
 
 async function mountPage(initial: Partial<ImportJob>) {
+  api.token.mockResolvedValue("test");
   api.read.mockResolvedValueOnce(initial);
   const router = createRouter({
     history: createMemoryHistory(),
@@ -39,7 +41,59 @@ async function mountPage(initial: Partial<ImportJob>) {
   app = createApp(CardImportPage).use(i18n).use(router);
   app.mount(root);
   await vi.waitFor(() => expect(root.querySelector(".ci__panel")).not.toBeNull());
+  return router;
 }
+
+it("keeps checking a queued job if the session briefly has no token", async () => {
+  vi.useFakeTimers();
+  await mountPage(job("memory_pending", 16, 17));
+  api.token.mockResolvedValueOnce(null);
+  api.read.mockResolvedValueOnce(job("memory_running", 20, 25));
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(api.read).toHaveBeenCalledTimes(1);
+  expect(root.textContent).toContain("輪到時會自動開始");
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(root.textContent).toContain("已完成 20 段");
+  expect(api.retry).not.toHaveBeenCalled();
+});
+
+it("aborts a stuck progress read, retries once on the next interval and ignores a late reply", async () => {
+  vi.useFakeTimers();
+  await mountPage(job("memory_pending", 16, 17));
+  let finish!: (value: unknown) => void;
+  api.read.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
+    .mockResolvedValueOnce(job("ready", 25, 25));
+  await vi.advanceTimersByTimeAsync(6000);
+  const signal = api.read.mock.calls[1][2] as AbortSignal;
+  expect(signal.aborted).toBe(false);
+  await vi.advanceTimersByTimeAsync(20_000);
+  expect(signal.aborted).toBe(true);
+  expect(api.read).toHaveBeenCalledTimes(2);
+  await vi.advanceTimersByTimeAsync(6000);
+  finish(job("memory_pending", 16, 17));
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(root.textContent).toContain("記憶重建完成");
+  expect(api.read).toHaveBeenCalledTimes(3);
+  expect(api.retry).not.toHaveBeenCalled();
+});
+
+it("cancels the prior job on navigation and stops reading on unmount", async () => {
+  vi.useFakeTimers();
+  const router = await mountPage(job("memory_pending", 16, 17));
+  const next = { ...job("memory_running", 20, 25), importId: "next" };
+  api.read.mockReturnValueOnce(new Promise(() => {})).mockResolvedValueOnce(next)
+    .mockReturnValueOnce(new Promise(() => {}));
+  await vi.advanceTimersByTimeAsync(6000);
+  await router.push("/cards/1/import?job=next");
+  await vi.advanceTimersByTimeAsync(6000);
+  expect(api.read.mock.calls[1][2].aborted).toBe(true);
+  expect(root.textContent).toContain("已完成 20 段");
+  expect(api.read.mock.calls[3][1]).toBe("next");
+  app.unmount();
+  expect(api.read.mock.calls[3][2].aborted).toBe(true);
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(api.read).toHaveBeenCalledTimes(4);
+});
 
 it("resumes the same job at 16 saved sections when the estimate grows from 17 to 25", async () => {
   await mountPage(job("memory_failed", 16, 17, "no_capacity_gain"));
@@ -103,6 +157,7 @@ it("ignores an earlier running poll arriving after a pause for the same job", as
   const first = new Promise(resolve => { finish = resolve; });
   api.read.mockReturnValueOnce(first).mockResolvedValueOnce(job("memory_failed", 20, 25, "credit_cap_exceeded"));
   document.dispatchEvent(new Event("visibilitychange"));
+  await vi.waitFor(() => expect(api.read).toHaveBeenCalledTimes(2));
   document.dispatchEvent(new Event("visibilitychange"));
   await vi.waitFor(() => expect(root.textContent).toContain("已達單次重建費用上限"));
   finish(job("memory_running", 16, 25));

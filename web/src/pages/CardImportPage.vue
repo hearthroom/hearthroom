@@ -90,10 +90,10 @@ const saveTitle = ref("");
 const branchPolicy = ref<BranchPolicy>("last_complete");
 
 let uploadAbort: AbortController | null = null;
+let pollRequest: AbortController | undefined;
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 let recordedConvId = "";
 let loadSeq = 0;
-let pollSeq = 0;
 
 const KNOWN_DIAG_KEYS = new Set([
   "duplicate_exact_message",
@@ -279,6 +279,8 @@ function setActiveJob(next: ImportJob | null, syncQuery = true) {
 }
 
 function clearPoll() {
+  pollRequest?.abort();
+  pollRequest = undefined;
   if (pollTimer !== undefined) {
     clearTimeout(pollTimer);
     pollTimer = undefined;
@@ -307,20 +309,24 @@ function schedulePoll() {
 
 async function pollOnce() {
   const cur = job.value;
-  if (!cur || !shouldPollStatus(cur.status)) return;
-  const seq = ++pollSeq;
-  const isCurrent = () => seq === pollSeq && job.value === cur;
+  if (loading.value || !cur || !shouldPollStatus(cur.status)) return;
+  // A visibility refresh replaces the previous timer or in-flight status read.
+  clearPoll();
+  pollRequest = new AbortController();
+  const { signal } = pollRequest;
+  // Bound the wait even if the transport never settles. Only retry the status GET.
+  pollTimer = setTimeout(schedulePoll, 20_000);
+  let latest: ImportJob | undefined;
   try {
     const token = await session.accessToken();
-    if (!token) return;
-    const latest = await getImportJob(token, cur.importId);
-    // A visibility refresh can overtake an in-flight poll of the same job.
-    if (isCurrent() && cur.importId === latest.importId) {
-      setActiveJob(latest, false);
-    }
+    if (token && !signal.aborted) latest = await getImportJob(token, cur.importId, signal);
   } catch {
-    if (isCurrent()) schedulePoll();
+    // Keep the last confirmed progress through transient failures.
   }
+  if (signal.aborted) return;
+  pollRequest = undefined;
+  if (job.value === cur && latest?.importId === cur.importId) setActiveJob(latest, false);
+  else schedulePoll();
 }
 
 function onVisibilityChange() {
@@ -331,7 +337,6 @@ function onVisibilityChange() {
 
 async function loadInitial() {
   const seq = ++loadSeq;
-  pollSeq++;
   clearPoll();
   loading.value = true;
   loadError.value = "";
@@ -749,7 +754,6 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   loadSeq++;
-  pollSeq++;
   document.removeEventListener("visibilitychange", onVisibilityChange);
   clearPoll();
   uploadAbort?.abort();

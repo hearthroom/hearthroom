@@ -7790,7 +7790,7 @@
   "importChat.writing.progress": "已寫入 {committed}／{total} 則",
   "importChat.writing.body": "正在建立新存檔，寫入完成後會自動刪除原始匯出檔。現在可離開此頁，匯入會在背景繼續完成。",
   "importChat.rebuild.pendingTitle": "等待開始記憶重建",
-  "importChat.rebuild.pendingSub": "已排入佇列，即將開始",
+  "importChat.rebuild.pendingSub": "已排入佇列，輪到時會自動開始",
   "importChat.rebuild.runningTitle": "記憶重建中",
   "importChat.rebuild.progressChip": "已完成 {done} 段",
   "importChat.rebuild.creditsRow": "已消耗 {actual}／預估 {estimated} 積分",

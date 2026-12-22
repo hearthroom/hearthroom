@@ -7790,7 +7790,7 @@
   "importChat.writing.progress": "已写入 {committed}／{total} 条",
   "importChat.writing.body": "正在建立新存档，写入完成后会自动删除原始导出文件。现在可离开此页，导入会在后台继续完成。",
   "importChat.rebuild.pendingTitle": "等待开始记忆重建",
-  "importChat.rebuild.pendingSub": "已排入队列，即将开始",
+  "importChat.rebuild.pendingSub": "已排入队列，轮到时会自动开始",
   "importChat.rebuild.runningTitle": "记忆重建中",
   "importChat.rebuild.progressChip": "已完成 {done} 段",
   "importChat.rebuild.creditsRow": "已消耗 {actual}／预估 {estimated} 积分",

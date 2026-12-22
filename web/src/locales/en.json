@@ -7790,7 +7790,7 @@
   "importChat.writing.progress": "{committed} / {total} messages saved",
   "importChat.writing.body": "Creating the new save; the original export file will be deleted automatically once written. Safe to leave this page while it finishes in the background.",
   "importChat.rebuild.pendingTitle": "Queued for memory rebuild",
-  "importChat.rebuild.pendingSub": "In queue, starting shortly",
+  "importChat.rebuild.pendingSub": "Rebuilding will start automatically when it’s your turn.",
   "importChat.rebuild.runningTitle": "Rebuilding memory",
   "importChat.rebuild.progressChip": "Sections completed: {done}",
   "importChat.rebuild.creditsRow": "{actual} used / ~{estimated} credits",

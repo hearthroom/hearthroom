@@ -7790,7 +7790,7 @@
   "importChat.writing.progress": "{committed}/{total}개 저장됨",
   "importChat.writing.body": "새 세이브를 만들고 있으며, 저장이 끝나면 원본 파일은 자동 삭제돼요. 페이지를 나가도 백그라운드에서 계속 진행돼요.",
   "importChat.rebuild.pendingTitle": "기억 재구성 대기 중",
-  "importChat.rebuild.pendingSub": "대기열에 등록되어 곧 시작돼요",
+  "importChat.rebuild.pendingSub": "차례가 되면 기억 재구성이 자동으로 시작돼요",
   "importChat.rebuild.runningTitle": "기억 재구성 중",
   "importChat.rebuild.progressChip": "{done}구간 완료",
   "importChat.rebuild.creditsRow": "{actual} 사용 / 예상 {estimated}포인트",

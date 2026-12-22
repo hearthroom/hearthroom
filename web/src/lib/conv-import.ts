@@ -235,10 +235,11 @@ export async function listImportJobs(
   return Array.isArray(data.imports) ? data.imports : [];
 }
 
-export async function getImportJob(token: string, importId: string): Promise<ImportJob> {
+export async function getImportJob(token: string, importId: string, signal?: AbortSignal): Promise<ImportJob> {
   const res = await fetch(`${BASE}/${encodeURIComponent(importId)}`, {
     headers: authHeaders(token),
     cache: "no-store",
+    signal,
   });
   return upstreamJson<ImportJob>(res);
 }

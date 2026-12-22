@@ -7790,7 +7790,7 @@
   "importChat.writing.progress": "{committed} / {total} 件を保存済み",
   "importChat.writing.body": "新しいセーブを作成しています。書き込み完了後に元のファイルは自動削除されます。このページを離れてもバックグラウンドで継続します。",
   "importChat.rebuild.pendingTitle": "記憶の再構築を待機中",
-  "importChat.rebuild.pendingSub": "キューに登録済み、まもなく開始します",
+  "importChat.rebuild.pendingSub": "順番が来ると自動で再構築が始まります",
   "importChat.rebuild.runningTitle": "記憶を再構築中",
   "importChat.rebuild.progressChip": "{done} セクション完了",
   "importChat.rebuild.creditsRow": "消費済み {actual} / 想定 {estimated} ポイント",
