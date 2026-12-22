@@ -201,7 +201,7 @@ export type RebuildHoldView =
 
 /**
  * What the rebuild page says about held credits, matched to the wallet balance.
- * The cap is held only once a rebuild is running; queued jobs hold nothing yet.
+ * Segment imports reserve the cap at confirmation. Older jobs can still queue without a hold.
  * A running job with no hold but some spend started before holds existed and keeps the old rows.
  */
 export function rebuildHoldView(job: ImportJob): RebuildHoldView {
@@ -212,9 +212,9 @@ export function rebuildHoldView(job: ImportJob): RebuildHoldView {
   if (typeof job.memoryHeldCredits !== "number") return { kind: "legacy" };
   const maxCredits = job.memoryMaxCredits || 0;
   const actual = job.memoryActualCredits || 0;
+  if (job.memoryHeldCredits > 0) return { kind: "held", held: job.memoryHeldCredits, actual, maxCredits };
   // A resumed rebuild holds only what is left of the cap, so the queued note about holding the cap fits first runs only.
   if (job.status === "memory_pending") return maxCredits > 0 && actual === 0 ? { kind: "pending", maxCredits } : { kind: "legacy" };
-  if (job.memoryHeldCredits > 0) return { kind: "held", held: job.memoryHeldCredits, actual, maxCredits };
   if (maxCredits > 0 && actual >= maxCredits) return { kind: "atCap", maxCredits };
   return { kind: "legacy" };
 }
@@ -268,9 +268,9 @@ export function commitConfirmBody(job: Pick<ImportJob, "memoryWaived">): string 
   return job.memoryWaived === true ? "importChat.confirm.waivedBody" : "importChat.confirm.body";
 }
 
-/** Credits a recent-chat row reports as held: only while running and still holding some. */
+/** Credits a recent-chat row reports as held: only while pending or running with an active hold. */
 export function conversationHeldCredits(chat: Pick<ConversationSummary, "memoryRebuildStatus" | "memoryHeldCredits">): number {
-  if (chat.memoryRebuildStatus !== "running") return 0;
+  if (chat.memoryRebuildStatus !== "running" && chat.memoryRebuildStatus !== "pending") return 0;
   return Math.max(0, chat.memoryHeldCredits ?? 0);
 }
 

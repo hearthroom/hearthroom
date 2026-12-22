@@ -83,6 +83,12 @@ it("says it is late, or that the team is on it, without stopping or asking for a
   expect([...root.querySelectorAll("button")].map(b => b.textContent!.trim())).not.toContain("繼續");
 });
 
+it("shows the existing hold while a confirmed import waits for capacity", async () => {
+  await mountPage({ ...job("memory_pending", 0, 25), memoryWaitReason: "capacity", memoryMaxCredits: 64, memoryActualCredits: 0, memoryHeldCredits: 64 });
+  expect(root.textContent).toContain("預扣中 64 積分");
+  expect(root.textContent).not.toContain("開始時會預扣");
+});
+
 it("keeps the credit hold next to durable progress and shows the refund only on completion", async () => {
   const credits = { memoryMaxCredits: 64, memoryActualCredits: 7 };
   await mountPage({ ...job("memory_running", 16, 25), ...messages(480), ...credits, memoryHeldCredits: 57 });
@@ -267,7 +273,7 @@ it("counts messages on a paused chat and never shows sections", () => {
     roleName: "Card", roleAvatar: "", provider: "arkolink", memoryCompletedSegments: 16,
   };
   app = createApp(ConversationRows, { chats: [
-    { ...chat, memoryRebuildStatus: "pending" },
+    { ...chat, memoryRebuildStatus: "pending", memoryHeldCredits: 64 },
     { ...chat, conversationId: "r", memoryRebuildStatus: "running", memoryTotalSegments: 25, memoryHeldCredits: 57 },
     { ...chat, conversationId: "f", memoryRebuildStatus: "failed", memoryTotalSegments: 17 },
     { ...chat, conversationId: "m", memoryRebuildStatus: "failed", ...messages(480) },
@@ -275,7 +281,8 @@ it("counts messages on a paused chat and never shows sections", () => {
   app.mount(root);
   const rows = root.querySelectorAll(".conversation");
   expect(rows).toHaveLength(4);
-  expect(root.querySelectorAll(".conversation__hold")).toHaveLength(1);
+  expect(root.querySelectorAll(".conversation__hold")).toHaveLength(2);
+  expect(rows[0].querySelector(".conversation__hold")?.textContent).toContain("預扣中 64 積分");
   expect(rows[1].querySelector(".conversation__hold")?.textContent).toContain("預扣中 57 積分");
   expect(rows[2].textContent).toContain("整理中斷 · 對話紀錄已保存");
   expect(rows[3].textContent).toContain("整理中斷 · 已整理 480／共 1,200 則");

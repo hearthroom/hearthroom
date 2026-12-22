@@ -45,8 +45,12 @@ describe("rebuild hold view", () => {
     expect(rebuildHoldView(job({ memoryActualCredits: 100 }))).toEqual({ kind: "legacy" });
     expect(rebuildHoldView(job({ memoryActualCredits: 0 }))).toEqual({ kind: "legacy" });
   });
-  it("says the cap will be held while queued, never that it already is", () => {
+  it("shows a future hold only if a queued import has not reserved the cap", () => {
     expect(rebuildHoldView(job({ status: "memory_pending", memoryHeldCredits: 0 }))).toEqual({ kind: "pending", maxCredits: 1160 });
+  });
+  it("reports a hold already reserved at confirmation while still in the queue", () => {
+    expect(rebuildHoldView(job({ status: "memory_pending", memoryHeldCredits: 1160 })))
+      .toEqual({ kind: "held", held: 1160, actual: 0, maxCredits: 1160 });
   });
   it("keeps the old rows for a resumed rebuild in the queue, which holds only what is left of the cap", () => {
     expect(rebuildHoldView(job({ status: "memory_pending", memoryHeldCredits: 0, memoryActualCredits: 300 }))).toEqual({ kind: "legacy" });
@@ -101,11 +105,12 @@ describe("completed import settlement", () => {
 
 describe("recent chat hold line", () => {
   const chat = (o: Partial<ConversationSummary>) => ({ provider: "arkolink", conversationId: "c", conversationRoleId: "r", conversationTitle: null, roleName: "", roleAvatar: "", ...o }) as ConversationSummary;
-  it("only shows a hold for a running rebuild that still holds credits", () => {
+  it("shows existing holds on queued and running rebuilds only", () => {
     expect(conversationHeldCredits(chat({ memoryRebuildStatus: "running", memoryHeldCredits: 860 }))).toBe(860);
     expect(conversationHeldCredits(chat({ memoryRebuildStatus: "running", memoryHeldCredits: 0 }))).toBe(0);
     expect(conversationHeldCredits(chat({ memoryRebuildStatus: "running" }))).toBe(0);
-    expect(conversationHeldCredits(chat({ memoryRebuildStatus: "pending", memoryHeldCredits: 860 }))).toBe(0);
+    expect(conversationHeldCredits(chat({ memoryRebuildStatus: "pending", memoryHeldCredits: 860 }))).toBe(860);
+    expect(conversationHeldCredits(chat({ memoryRebuildStatus: "failed", memoryHeldCredits: 860 }))).toBe(0);
     expect(conversationHeldCredits(chat({}))).toBe(0);
   });
 });
