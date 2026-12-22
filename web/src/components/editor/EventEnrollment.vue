@@ -137,7 +137,7 @@ async function change(eventId: string, title: string, leave = false) {
         <span class="chip">{{ visibility?.everPublic ? t("mine.badge.listed") : t("events.editor.pre") }}</span>
         <span v-if="!visibility?.everPublic">{{ t(entry.review === "approved" ? (entered.rehearsal ? "events.mine.approved.trial" : "events.mine.approved") : entry.review === "none" ? "events.mine.none" : entry.review === "pending" ? "mine.badge.pending" : "mine.badge.rejected") }}</span>
       </div>
-      <p class="subtle">{{ hint }}</p>
+      <p class="subtle" :class="{ 'enroll-act': hint && entered && hint === resubmitNote(entered, entry) }">{{ hint }}</p>
       <div v-if="entered.phase === 'signup'" class="enrollment__row">
         <button type="button" class="btn" :disabled="busy || writing" data-editor-replace @click="swapping = current">{{ t("events.mine.replace") }}</button>
         <button type="button" class="btn btn--ghost" :disabled="busy || writing" data-editor-withdraw @click="change(entered.id, entered.title, true)">{{ t("events.mine.withdraw") }}</button>
@@ -161,6 +161,7 @@ async function change(eventId: string, title: string, leave = false) {
 </template>
 
 <style scoped>
+.subtle.enroll-act { color: var(--danger); }
 .enrollment { display: grid; gap: var(--s-3); padding: var(--s-4); }
 .enrollment h3, .enrollment p { margin: 0; }
 .enrollment h3 { font-size: 16px; }

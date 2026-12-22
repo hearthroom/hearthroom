@@ -671,6 +671,7 @@ describe("enrollment in the editor", () => {
     entries.cup = [entry("r1", { review: "rejected", resubmit: true })];
     await open();
     expect(one("[data-editor-events]")!.textContent).toContain(T("events.mine.resubmit", { time: monthDayTime(NOW + 6 * DAY) }));
+    expect(one("[data-editor-events] .enroll-act")).toBeTruthy();
     expect(one("[data-editor-events]")!.textContent).not.toContain(T("events.editor.rules"));
   });
 
@@ -1043,11 +1044,21 @@ describe("the event page", () => {
     await open();
     const note = T("events.mine.resubmit", { time: monthDayTime(NOW + 6 * DAY) });
     expect(rows()[0]!.textContent).toContain(note);
+    expect(rows()[0]!.querySelector(".ev-mine__hint--act")!.textContent).toBe(note);
     expect(rows()[0]!.textContent).not.toContain(T("events.mine.deadline", { time: monthDayTime(NOW + 10 * DAY) }));
     entries.cup = [entry("r1", { review: "pending" })];
     app!.unmount(); el.remove();
     await open();
     expect(rows()[0]!.textContent).not.toContain(note);
+    expect(rows()[0]!.querySelector(".ev-mine__hint--act")).toBeNull();
+  });
+
+  it("once signup has closed nobody is told to resubmit by a time that has passed", async () => {
+    events = [cup({ phase: "running", signupUntil: NOW - 1 })];
+    entries.cup = [entry("r1", { review: "rejected", resubmit: true })];
+    await open();
+    expect(rows()[0]!.textContent).not.toContain(T("events.mine.resubmit", { time: monthDayTime(NOW - 1) }));
+    expect(rows()[0]!.querySelector(".ev-mine__hint--act")).toBeNull();
   });
 
   it("a card rejected before it entered is still submitted at the close of signup", async () => {
