@@ -80,7 +80,8 @@ it("keeps the credit hold next to durable progress and shows the refund only on 
   const credits = { memoryMaxCredits: 64, memoryActualCredits: 7 };
   await mountPage({ ...job("memory_running", 16, 25), ...messages(480), ...credits, memoryHeldCredits: 57 });
   expect(root.querySelector(".ci__chip--accent")?.textContent?.trim()).toBe("已整理 480／共 1,200 則");
-  expect(root.querySelector('[data-hold="held"]')?.textContent).toContain("57 積分");
+  expect(root.querySelector('[data-hold="held"]')?.textContent).toContain("7 積分");
+  expect(root.textContent).toContain("預扣中 57 積分");
   expect(root.querySelector("[data-settlement]")).toBeNull();
   api.read.mockResolvedValueOnce({
     ...job("ready", 25, 25), ...credits, memoryActualCredits: 38, memoryRefundedCredits: 26,
@@ -105,11 +106,11 @@ it("ignores an earlier running poll arriving after a pause for the same job", as
   document.dispatchEvent(new Event("visibilitychange"));
   await vi.waitFor(() => expect(api.read).toHaveBeenCalledTimes(2));
   document.dispatchEvent(new Event("visibilitychange"));
-  await vi.waitFor(() => expect(root.textContent).toContain("已達這次的上限"));
+  await vi.waitFor(() => expect(root.textContent).toContain("已達這次的最多扣除額"));
   finish(job("memory_running", 16, 25));
   await first;
   await nextTick();
-  expect(root.textContent).toContain("已達這次的上限");
+  expect(root.textContent).toContain("已達這次的最多扣除額");
   expect(root.textContent).not.toContain("繼續重建");
 });
 

@@ -67,7 +67,10 @@ describe("確認頁", () => {
     api.commit.mockResolvedValueOnce({ importId: "job", status: "importing" });
     primary()!.click();
     await vi.waitFor(() => expect(api.commit).toHaveBeenCalledWith("t", "job", { title: expect.any(String), branchPolicy: "last_complete", rebuildMemory: true, maxCredits: 600 }));
-    expect(JSON.stringify(api.confirm.mock.calls[0][0])).not.toMatch(/DeepSeek|章/);
+    const dialog = api.confirm.mock.calls[0][0];
+    expect(dialog.title).toBe("開始匯入？");
+    expect(dialog.hint).toBeUndefined();
+    expect(dialog.message).not.toMatch(/DeepSeek|章|匯出檔/);
   });
 
   it("上限變高：重新讀取、留在原頁、講明沒扣點，不自動重送", async () => {
@@ -124,8 +127,11 @@ describe("停住頁", () => {
 
 it("整理中與完成頁不提模型與段數", async () => {
   const done = { importId: "job", conversationId: "c", memoryModel: "official-deepseek-v4.1-flash", memoryCompletedSegments: 9, memoryTotalSegments: 9, memoryEstimatedCredits: 300, memoryActualCredits: 40, totalMessages: 200 };
-  await mountPage({ ...done, status: "memory_running" });
-  expect(text()).not.toMatch(/DeepSeek|模型|段/);
+  await mountPage({ ...done, status: "memory_running", memoryHeldCredits: 260, memoryMaxCredits: 600 });
+  expect(text()).not.toMatch(/DeepSeek|模型|段記憶|\d 段/);
+  // 每個數字只出現一次：已消耗、預估各一列，預扣只在下面那句。
+  expect([...root.querySelectorAll(".ci__kv dt")].map(e => e.textContent)).toEqual(["已消耗", "預估消耗"]);
+  expect(text().match(/260/g)).toHaveLength(1);
   app.unmount();
   await mountPage({ ...done, status: "ready" });
   expect(text()).not.toMatch(/DeepSeek|模型|段/);

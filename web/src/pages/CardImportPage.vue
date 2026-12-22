@@ -42,7 +42,7 @@ import {
   PROGRESS_POLL_DEADLINE_MS,
   rebuildHoldView,
   rebuildWait,
-  commitConfirmKeys,
+  commitConfirmBody,
   stoppedSentences,
   retryImportJob,
   uploadFileResumable,
@@ -648,17 +648,15 @@ async function onSubmitCommit() {
   }
 
   const pv = preview.value;
-  const copy = commitConfirmKeys(job.value ?? {});
   const ok = await confirmDialog({
-    title: t(copy.title),
-    message: t(copy.body, {
+    title: t("importChat.confirm.title"),
+    message: t(commitConfirmBody(job.value), {
       messages: fmtNum(pv.messageCount),
       cardName: cardName.value || pv.characterName || routeId.value,
       credits: fmtNum(pv.estimatedCredits),
       maxCredits: fmtNum(pv.maxCredits || pv.estimatedCredits),
     }),
-    hint: t("importChat.confirm.afterImport"),
-    confirmText: t(copy.submit),
+    confirmText: t("importChat.confirm.submit"),
     cancelText: t("importChat.confirm.back"),
     pendingConfirmText: t("importChat.confirm.checkStatus"),
     focusCancel: true,
@@ -945,6 +943,7 @@ onBeforeUnmount(() => {
             </div>
             <span v-if="previewExpiresText" class="subtle">{{ t("importChat.preview.expiresAt", { time: previewExpiresText }) }}</span>
           </div>
+          <p class="subtle ci__note">{{ t("importChat.preview.fileDeleted") }}</p>
 
           <dl class="ci__stats">
             <div class="ci__stat">
@@ -1154,28 +1153,20 @@ onBeforeUnmount(() => {
             <dt>{{ t("importChat.quote.capLabel") }}</dt>
             <dd class="ci__num ci__num--strong">{{ t("importChat.quote.capValue", { maxCredits: fmtNum(holdView.maxCredits) }, holdView.maxCredits) }}</dd>
           </template>
-          <template v-else-if="holdView.kind === 'held'">
-            <dt>{{ t("importChat.rebuild.usedLabel") }}</dt>
-            <dd class="ci__num ci__num--wrap">{{ t("importChat.rebuild.creditsRow", { actual: fmtNum(holdView.actual), estimated: fmtNum(job.memoryEstimatedCredits) }) }}</dd>
-            <dt>{{ t("importChat.rebuild.heldLabel") }}</dt>
-            <dd class="ci__num ci__num--strong">{{ t("importChat.rebuild.heldValue", { held: fmtNum(holdView.held) }, holdView.held) }}</dd>
-          </template>
-          <template v-else-if="holdView.kind === 'atCap'">
-            <dt>{{ t("importChat.rebuild.usedLabel") }}</dt>
-            <dd class="ci__num ci__num--accent ci__num--wrap">{{ t("importChat.rebuild.usedAtCap", { maxCredits: fmtNum(holdView.maxCredits) }) }}</dd>
-          </template>
           <template v-else-if="holdView.kind === 'waived'">
             <dt>{{ t("importChat.rebuild.waivedLabel") }}</dt>
             <dd class="ci__num ci__num--success">{{ t("importChat.rebuild.waivedValue") }}</dd>
           </template>
           <template v-else>
+            <dt>{{ t("importChat.rebuild.spentLabel") }}</dt>
+            <dd class="ci__num ci__num--strong">{{ t("importChat.done.actualValue", { credits: fmtNum(job.memoryActualCredits) }, job.memoryActualCredits) }}</dd>
             <dt>{{ t("importChat.quote.creditsLabel") }}</dt>
-            <dd class="ci__num ci__num--wrap">{{ t("importChat.rebuild.creditsRow", { actual: fmtNum(job.memoryActualCredits), estimated: fmtNum(job.memoryEstimatedCredits) }) }}</dd>
+            <dd class="ci__num">{{ t("importChat.quote.creditsValue", { credits: fmtNum(job.memoryEstimatedCredits) }, job.memoryEstimatedCredits) }}</dd>
           </template>
         </dl>
         <p v-if="holdView.kind === 'pending'" class="subtle">{{ t("importChat.rebuild.pendingHoldNote", { maxCredits: fmtNum(holdView.maxCredits) }) }}</p>
-        <p v-else-if="holdView.kind === 'held'" class="subtle">{{ t("importChat.rebuild.holdNote", { maxCredits: fmtNum(holdView.maxCredits), held: fmtNum(holdView.held) }) }}</p>
-        <p v-else-if="holdView.kind === 'atCap'" class="subtle">{{ t("importChat.rebuild.atCapNote", { maxCredits: fmtNum(holdView.maxCredits) }) }}</p>
+        <p v-else-if="holdView.kind === 'held'" class="subtle">{{ t("importChat.rebuild.holdNote", { held: fmtNum(holdView.held) }) }}</p>
+        <p v-else-if="holdView.kind === 'atCap'" class="subtle">{{ t("importChat.rebuild.atCapNote") }}</p>
         <p v-else-if="holdView.kind === 'waived'" class="subtle">{{ t("importChat.rebuild.waivedNote") }}</p>
 
         <p class="muted">{{ t("importChat.rebuild.leaveHint") }}</p>

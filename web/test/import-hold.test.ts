@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  commitConfirmKeys,
+  commitConfirmBody,
   conversationHeldCredits,
   importBalanceShortfall,
   importSettlement,
@@ -110,10 +110,10 @@ describe("recent chat hold line", () => {
   });
 });
 
-describe("commitConfirmKeys", () => {
+describe("commitConfirmBody", () => {
   it("asks to hold the cap unless the server marks the import waived", () => {
-    expect(commitConfirmKeys(job({}))).toEqual({ title: "importChat.confirm.title", body: "importChat.confirm.body", submit: "importChat.confirm.submit" });
-    expect(commitConfirmKeys(job({ memoryWaived: true }))).toEqual({ title: "importChat.confirm.waivedTitle", body: "importChat.confirm.waivedBody", submit: "importChat.confirm.waivedSubmit" });
+    expect(commitConfirmBody(job({}))).toBe("importChat.confirm.body");
+    expect(commitConfirmBody(job({ memoryWaived: true }))).toBe("importChat.confirm.waivedBody");
   });
 });
 
@@ -144,8 +144,8 @@ describe("hold wording in every locale", () => {
   const keys = [
     "importChat.quote.pricingNote", "importChat.quote.insufficientBody",
     "importChat.confirm.title", "importChat.confirm.body", "importChat.confirm.submit",
-    "importChat.confirm.waivedTitle", "importChat.confirm.waivedBody", "importChat.confirm.waivedSubmit",
-    "importChat.rebuild.heldLabel", "importChat.rebuild.heldValue", "importChat.rebuild.usedLabel", "importChat.rebuild.usedAtCap",
+    "importChat.confirm.waivedBody", "importChat.confirm.back", "importChat.preview.fileDeleted",
+    "importChat.rebuild.spentLabel",
     "importChat.rebuild.pendingHoldNote", "importChat.rebuild.holdNote", "importChat.rebuild.atCapNote",
     "importChat.rebuild.waivedLabel", "importChat.rebuild.waivedValue", "importChat.rebuild.waivedNote",
     "importChat.done.summaryWithMemory", "importChat.done.partSkipped", "importChat.done.actualLabel", "importChat.done.actualValue",
@@ -172,7 +172,7 @@ describe("hold wording in every locale", () => {
   });
   it("never mentions holding or charging in the waived confirmation", () => {
     for (const code of locales) {
-      const text = ["waivedTitle", "waivedBody", "waivedSubmit"].map((k) => dicts[code][`importChat.confirm.${k}`]).join(" ");
+      const text = ["title", "waivedBody", "submit"].map((k) => dicts[code][`importChat.confirm.${k}`]).join(" ");
       expect(text, code).not.toMatch(/先預扣|先预扣|預扣上限|预扣上限|扣點|扣点|cap is held|hold cap|を仮押さえし|仮押さえして|예치되며|예치 후|\{maxCredits\}|\{credits\}/i);
     }
   });

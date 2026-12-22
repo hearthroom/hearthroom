@@ -269,10 +269,8 @@ export function stoppedSentences(
 }
 
 /** The commit confirmation copy: a waived import holds and charges nothing, so it gets its own wording. */
-export function commitConfirmKeys(job: Pick<ImportJob, "memoryWaived">): { title: string; body: string; submit: string } {
-  return job.memoryWaived === true
-    ? { title: "importChat.confirm.waivedTitle", body: "importChat.confirm.waivedBody", submit: "importChat.confirm.waivedSubmit" }
-    : { title: "importChat.confirm.title", body: "importChat.confirm.body", submit: "importChat.confirm.submit" };
+export function commitConfirmBody(job: Pick<ImportJob, "memoryWaived">): string {
+  return job.memoryWaived === true ? "importChat.confirm.waivedBody" : "importChat.confirm.body";
 }
 
 export function conversationHeldCredits(chat: Pick<ConversationSummary, "memoryRebuildStatus" | "memoryHeldCredits">): number {
