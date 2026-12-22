@@ -13,6 +13,7 @@ vi.mock("../src/lib/conv-import", async (original) => ({
 }));
 vi.mock("../src/lib/confirm", async (original) => ({ ...(await original<typeof import("../src/lib/confirm")>()), confirmDialog: api.confirm }));
 vi.mock("../src/lib/session", () => ({ useSession: () => ({ accessToken: api.token }) }));
+vi.mock("../src/lib/library", () => ({ recordConversation: vi.fn() }));
 vi.mock("../src/lib/play-authorization", () => ({ ensurePlayAuthorization: async () => true }));
 vi.mock("../src/lib/play-card", () => ({ resolvePlayCard: async () => ({ number: "1", roleId: "card" }) }));
 vi.mock("../src/lib/use-locale", () => ({ useLocalePath: () => ({ locale: ref("zh-Hant"), lp: (s: string) => s }) }));
@@ -33,7 +34,7 @@ beforeEach(() => { api.token.mockResolvedValue("t"); api.confirm.mockImplementat
 afterEach(() => { if (root.hasChildNodes()) app.unmount(); vi.resetAllMocks(); });
 
 async function mountPage(initial?: unknown) {
-  api.read.mockResolvedValueOnce(initial);
+  if (initial) api.read.mockResolvedValueOnce(initial);
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: "/cards/:id/import", component: CardImportPage }, { path: "/:pathMatch(.*)*", component: {} }],
@@ -93,6 +94,51 @@ describe("確認頁", () => {
     expect([...root.querySelectorAll(".ci__job-row strong")].map(e=>e.textContent)).toEqual(states.slice(0,3));
   });
 
+  it.each([null, { maxCredits: 600 }])("點清單預覽時重新讀取報價，不沿用缺漏或過期的清單資料（%j）", async listed => {
+    api.list.mockResolvedValueOnce([previewJob({}, { preview: listed })]);
+    const router = await mountPage();
+    api.read.mockResolvedValueOnce(previewJob({ maxCredits: 777 }));
+    root.querySelector<HTMLButtonElement>(".ci__job-row button")!.click();
+    await vi.waitFor(() => expect(router.currentRoute.value.query.job).toBe("job"));
+    expect(api.read).toHaveBeenCalledTimes(1);
+    expect(api.read).toHaveBeenCalledWith("t", "job");
+    expect(root.querySelector(".ci__quote")?.textContent).toContain("777 積分");
+    expect(api.commit).not.toHaveBeenCalled();
+  });
+
+  it("詳情缺報價或讀取暫時失敗時可重讀同一筆，不重傳或送出", async () => {
+    await mountPage(previewJob({}, { preview: null }));
+    api.read.mockRejectedValueOnce(new ApiError(503, "", "import_unavailable")).mockResolvedValueOnce(previewJob());
+    for (const calls of [2, 3]) {
+      expect(text()).not.toContain(i18n.global.t("importChat.error.reselectFile"));
+      expect(primary()).toBeNull();
+      const retry = root.querySelector<HTMLButtonElement>('[role="alert"] button');
+      expect(retry?.textContent).toContain(i18n.global.t("state.refresh"));
+      retry!.click();
+      await vi.waitFor(() => expect(api.read).toHaveBeenCalledTimes(calls));
+    }
+    expect(api.read.mock.calls.map(([, id]) => id)).toEqual(["job", "job", "job"]);
+    expect(root.querySelector(".ci__quote")?.textContent).toContain("600 積分");
+    expect(api.commit).not.toHaveBeenCalled();
+    expect(api.retry).not.toHaveBeenCalled();
+    expect(api.cancel).not.toHaveBeenCalled();
+  });
+
+  it("暫時讀不到單筆詳情仍能返回清單查看其他匯入", async () => {
+    api.list.mockResolvedValue([previewJob({}, { preview: null }), { importId: "other", status: "parsing", filename: "b.txt" }]);
+    const router = await mountPage();
+    api.read.mockRejectedValueOnce(new TypeError("offline"));
+    root.querySelector<HTMLButtonElement>(".ci__job-row button")!.click();
+    await vi.waitFor(() => expect(root.querySelector('[role="alert"] a[href="/cards/1/import"]')).not.toBeNull());
+    root.querySelector<HTMLAnchorElement>('[role="alert"] a[href="/cards/1/import"]')!.click();
+    await vi.waitFor(() => expect(root.querySelectorAll(".ci__job-row")).toHaveLength(2));
+    root.querySelectorAll<HTMLButtonElement>(".ci__job-row button")[1].click();
+    await vi.waitFor(() => expect(router.currentRoute.value.query.job).toBe("other"));
+    expect(text()).toContain(i18n.global.t("importChat.parse.title"));
+    expect(api.read).toHaveBeenCalledTimes(1);
+    expect(api.commit).not.toHaveBeenCalled();
+  });
+
   it("上限變高：重新讀取、留在原頁、講明沒扣點，不自動重送", async () => {
     await mountPage(previewJob());
     api.commit.mockRejectedValueOnce(new ApiError(409, "", "quote_changed"));
@@ -116,6 +162,18 @@ describe("確認頁", () => {
 });
 
 describe("停住頁", () => {
+  it.each(["memory_pending", "memory_running", "memory_failed"])("清單 %s 的續建資格以單筆詳情為準，查看時不自動續建", async status => {
+    api.list.mockResolvedValueOnce([stopped({ status, memoryResumable: false })]);
+    await mountPage();
+    api.read.mockResolvedValueOnce(stopped());
+    root.querySelector<HTMLButtonElement>(".ci__job-row button")!.click();
+    await vi.waitFor(() => expect(api.read).toHaveBeenCalledWith("t", "job"));
+    expect(api.read).toHaveBeenCalledTimes(1);
+    expect(primary()).not.toBeNull();
+    expect(api.retry).not.toHaveBeenCalled();
+    expect(api.commit).not.toHaveBeenCalled();
+  });
+
   it("只要還能續跑就給繼續，不解釋容量", async () => {
     await mountPage(stopped());
     expect(text()).not.toMatch(/容量|線路|模型|9 段/);

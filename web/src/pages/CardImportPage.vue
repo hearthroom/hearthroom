@@ -68,6 +68,7 @@ const queryJobId = computed(() => (typeof route.query.job === "string" ? route.q
 
 const loading = ref(true);
 const loadError = ref("");
+const detailReadFailed = ref(false);
 const cardRoleId = ref("");
 const cardNumber = ref("");
 const cardName = ref("");
@@ -133,6 +134,7 @@ const recentChatsHref = computed(() => ({ path: lp("/library"), query: { tab: "c
 const walletHref = computed(() => lp("/wallet"));
 
 const preview = computed(() => job.value?.preview ?? null);
+const canReloadDetail = computed(() => detailReadFailed.value || (job.value?.status === "ready_for_preview" && !preview.value));
 const isLongConversation = computed(() => (preview.value?.estimatedChapters ?? 0) > 0);
 const insufficientBalance = computed(() => isLongConversation.value && preview.value?.sufficientBalance === false);
 const balanceShortfall = computed(() => (preview.value ? importBalanceShortfall(preview.value) : 0));
@@ -282,6 +284,15 @@ function hydratePreviewDefaults(j: ImportJob) {
   }
 }
 
+function openListedJob(item: ImportJob) {
+  // Only the job detail has a fresh quote and checks whether memory work can resume.
+  if (item.status === "ready_for_preview" || isMemoryImport(item.status)) {
+    void router.push({ query: { ...route.query, job: item.importId } });
+  } else {
+    setActiveJob(item);
+  }
+}
+
 function setActiveJob(next: ImportJob | null, syncQuery = true) {
   if (next?.importId !== job.value?.importId || next?.status !== job.value?.status) resumeShort.value = false;
   job.value = next;
@@ -364,6 +375,7 @@ async function loadInitial() {
   clearPoll();
   loading.value = true;
   loadError.value = "";
+  detailReadFailed.value = false;
   quoteChanged.value = false;
   saveTitle.value = "";
   actionError.value = "";
@@ -420,8 +432,9 @@ async function loadInitial() {
         setActiveJob(fetched, false);
       } catch (err) {
         if (seq !== loadSeq) return;
-        const { code } = extractApiCode(err);
-        loadError.value = mapImportErrorMessage(code || "not_found", undefined, false, t);
+        const { status, code } = extractApiCode(err);
+        detailReadFailed.value = !status || status === 408 || status === 429 || status >= 500;
+        if (!detailReadFailed.value) loadError.value = mapImportErrorMessage(code || "not_found", undefined, false, t);
         setActiveJob(null, false);
       }
     } else {
@@ -796,7 +809,7 @@ watch(routeId, () => {
   void loadInitial();
 });
 watch(queryJobId, (next) => {
-  if (next === (job.value?.importId ?? "")) return;
+  if (!loading.value && !detailReadFailed.value && next === (job.value?.importId ?? "")) return;
   void loadInitial();
 });
 
@@ -831,9 +844,13 @@ onBeforeUnmount(() => {
     </template>
 
     <!-- Initial load error -->
-    <div v-else-if="loadError" class="panel ci__panel" role="alert">
-      <div class="notice notice--error">{{ loadError }}</div>
-      <div class="ci__actions">
+    <div v-else-if="loadError || canReloadDetail" class="panel ci__panel" role="alert">
+      <div class="notice notice--error">{{ loadError || t("state.loadFailed") }}</div>
+      <div v-if="canReloadDetail" class="ci__actions">
+        <button type="button" class="btn btn--primary btn--lg" @click="loadInitial">{{ t("state.refresh") }}</button>
+        <RouterLink class="btn" :to="{ query: { ...route.query, job: undefined } }" replace>{{ t("importChat.confirm.back") }}</RouterLink>
+      </div>
+      <div v-else class="ci__actions">
         <button v-if="queryJobId && cardRoleId" type="button" class="btn btn--primary btn--lg" @click="resetToFilePicker">{{ t("importChat.error.reselectFile") }}</button>
         <RouterLink class="btn" :to="cardBackHref">{{ t("importChat.backToCard") }}</RouterLink>
       </div>
@@ -867,7 +884,7 @@ onBeforeUnmount(() => {
                 <span class="subtle">{{ formatBytes(item.declaredBytes) }}</span>
                 <span v-if="importProgressLabel(item)">{{ t(importProgressLabel(item)) }}</span>
               </div>
-              <button type="button" class="btn btn--sm btn--primary" @click="setActiveJob(item)">
+              <button type="button" class="btn btn--sm btn--primary" @click="openListedJob(item)">
                 {{ activeJobActionLabel(item) }}
               </button>
             </li>
