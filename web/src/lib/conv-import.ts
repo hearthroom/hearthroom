@@ -106,6 +106,12 @@ export interface ImportJob {
   updatedAt: string;
 }
 
+/**
+ * How long one progress check may take, sign-in included, before the page gives up on it and asks again.
+ * Without it a token or a GET that never settles freezes the page on old progress.
+ */
+export const PROGRESS_POLL_DEADLINE_MS = 15_000;
+
 type MessageProgressSource = Pick<ImportJob, "memoryCompletedMessages" | "memoryTotalMessages">;
 
 /**
@@ -255,10 +261,11 @@ export async function listImportJobs(
   return Array.isArray(data.imports) ? data.imports : [];
 }
 
-export async function getImportJob(token: string, importId: string): Promise<ImportJob> {
+export async function getImportJob(token: string, importId: string, signal?: AbortSignal): Promise<ImportJob> {
   const res = await fetch(`${BASE}/${encodeURIComponent(importId)}`, {
     headers: authHeaders(token),
     cache: "no-store",
+    signal,
   });
   return upstreamJson<ImportJob>(res);
 }

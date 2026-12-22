@@ -131,7 +131,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',key);window.removeEv
 .conversation__status{display:inline-flex;align-items:center;gap:var(--s-2);flex:none;white-space:nowrap}
 .conversation h2{font-size:1rem;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .conversation time{color:var(--text-3);font-size:13px;white-space:nowrap}.conversation__role{font-size:13px;margin-top:var(--s-1)}
-.conversation__preview{margin-top:var(--s-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:14px;overflow-wrap:anywhere}
+.conversation__preview{margin-top:var(--s-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:14px;overflow-wrap:anywhere;text-wrap:pretty}
 .conversation__continue{display:flex;align-items:center;gap:var(--s-2);color:var(--accent-text);font-size:14px;flex:none}
 .conversation__menu{width:44px;min-height:44px;flex:none}
 .conversation__meter{margin-top:var(--s-2)}

@@ -7,7 +7,7 @@ import {useSession} from '@/lib/session';
 import {useLocalePath} from '@/lib/use-locale';
 import {displayName} from '@/lib/display-name';
 import {fetchConversations,previewConversationDeletion,deleteConversations,setConversationHidden,restoreFavoriteBookmarks,libraryRequest,isUnavailableFavorite,type LibraryFavorite,type ConversationSummary,type ConversationDeletionPreview} from '@/lib/library';
-import {isRetryableFailedJob,listImportJobs,PRE_CONVERSATION_ACTIVE_STATUSES,type ImportJob} from '@/lib/conv-import';
+import {PROGRESS_POLL_DEADLINE_MS,isRetryableFailedJob,listImportJobs,PRE_CONVERSATION_ACTIVE_STATUSES,type ImportJob} from '@/lib/conv-import';
 import {confirmDialog,confirmState,settleConfirm} from '@/lib/confirm';
 import {pageAway} from '@/pet/enabled';
 import {contentLang,pageTitle} from '@/lib/i18n';
@@ -50,9 +50,14 @@ function scheduleRebuildPoll(){
  if(tab.value!=='conversations')return;
  const hasActive=chats.value.some(c=>c.memoryRebuildStatus==='pending'||c.memoryRebuildStatus==='running')||activeImports.value.some(j=>j.status==='queued'||j.status==='parsing'||j.status==='committing'||j.status==='importing');
  if(!hasActive)return;
- rebuildPollTimer=setTimeout(()=>{if(!document.hidden&&!locked.value)void load(true);else scheduleRebuildPoll();},12000);
+ rebuildPollTimer=setTimeout(()=>{if(!document.hidden&&!locked.value)refreshProgress();else scheduleRebuildPoll();},12000);
 }
-function onVisibility(){if(!document.hidden&&tab.value==='conversations'&&!locked.value&&(chats.value.some(c=>c.memoryRebuildStatus==='pending'||c.memoryRebuildStatus==='running')||activeImports.value.length))void load(true);}
+/** 背景重查進度：這一次沒回來或失敗都不出聲、照常再查；只讀清單，不重送重建 */
+function refreshProgress(){
+ void load(true,true);
+ rebuildPollTimer=setTimeout(()=>{sequence++;importsAbort?.abort();scheduleRebuildPoll();},PROGRESS_POLL_DEADLINE_MS);
+}
+function onVisibility(){if(!document.hidden&&tab.value==='conversations'&&!locked.value&&(chats.value.some(c=>c.memoryRebuildStatus==='pending'||c.memoryRebuildStatus==='running')||activeImports.value.length))refreshProgress();}
 const notice=ref(''),retry=shallowRef<(()=>Promise<void>)|undefined>();
 let feedbackSequence=0;
 const toast=shallowRef<{id:number;text:string;action?:()=>Promise<void>;label?:string}>();
@@ -60,7 +65,8 @@ const favoriteId=(item:LibraryFavorite)=>isUnavailableFavorite(item)?item.bookma
 const allSelected=computed(()=>!!cards.value.length&&selected.value.length===cards.value.length);
 const empty=computed(()=>!chats.value.length&&!cards.value.length&&!authors.value.length);
 let sequence=0;
-async function load(quiet=false){
+async function load(quiet=false,background=false){
+ clearTimeout(rebuildPollTimer);rebuildPollTimer=undefined;
  const seq=++sequence;importsAbort?.abort();importsAbort=undefined;
  if(!quiet){loading.value=true;failed.value=false;chats.value=[];activeImports.value=[];cards.value=[];authors.value=[];hasNext.value=false;}
  document.title=pageTitle(t('library.title'));
@@ -82,7 +88,7 @@ async function load(quiet=false){
   }
   else{const result=await libraryRequest<{items:LibraryFavorite[]|typeof authors.value;hasNext:boolean}>(`${tab.value}?offset=${(page.value-1)*24}&lang=${contentLang(locale.value)}`,token);if(seq===sequence){if(tab.value==='favorites')cards.value=result.items as LibraryFavorite[];else authors.value=result.items as typeof authors.value;hasNext.value=result.hasNext;}}
   return seq===sequence;
- }catch{if(seq===sequence){if(quiet){notice.value=t('library.loadFailed');retry.value=async()=>{await load(true);};}else failed.value=true;}return false;}
+ }catch{if(seq===sequence){scheduleRebuildPoll();if(background)return false;if(quiet){notice.value=t('library.loadFailed');retry.value=async()=>{await load(true);};}else failed.value=true;}return false;}
  finally{if(seq===sequence)loading.value=false;}
 }
 function navigate(next:string,n=1){if(!locked.value)void router.push({query:{tab:next,...(n>1?{page:String(n)}:{})}});}

@@ -8,8 +8,8 @@ import {createMemoryHistory,createRouter,RouterView,type Router} from 'vue-route
 import {i18n,applyLocale} from '../src/lib/i18n';
 import {confirmState,settleConfirm} from '../src/lib/confirm';
 import {pageAway} from '../src/pet/enabled';
-const mock=vi.hoisted(()=>({list:vi.fn(),imports:vi.fn(),preview:vi.fn(),remove:vi.fn(),other:vi.fn(),visibility:vi.fn(),restoreBookmarks:vi.fn()}));
-vi.mock('../src/lib/session',()=>({useSession:()=>({me:{accountNumId:1},accessToken:async()=> 'fixture'})}));
+const mock=vi.hoisted(()=>({token:vi.fn(),list:vi.fn(),imports:vi.fn(),preview:vi.fn(),remove:vi.fn(),other:vi.fn(),visibility:vi.fn(),restoreBookmarks:vi.fn()}));
+vi.mock('../src/lib/session',()=>({useSession:()=>({me:{accountNumId:1},accessToken:mock.token})}));
 vi.mock('../src/lib/use-locale',async()=>{const{ref}=await import('vue');return{useLocalePath:()=>({locale:ref('zh-Hant'),lp:(path:string)=>path})};});
 vi.mock('../src/lib/display-name',()=>({displayName:(name:string)=>name}));
 vi.mock('../src/lib/library',async original=>({...await original<object>(),fetchConversations:mock.list,previewConversationDeletion:mock.preview,deleteConversations:mock.remove,libraryRequest:mock.other,setConversationHidden:mock.visibility,restoreFavoriteBookmarks:mock.restoreBookmarks}));
@@ -20,7 +20,7 @@ let app:App,el:HTMLDivElement,router:Router;
 const rows=[1,2].map(n=>({provider:'arkolink',conversationRoleId:`role-${n}`,conversationId:`conv-${n}`,cardNumber:n,conversationTitle:`存檔 ${n}`,roleName:`合成卡 ${n}`,roleAvatar:'',canGenerate:n===1}));
 const settle=async()=>{await nextTick();await new Promise(r=>setTimeout(r,0));await nextTick();};
 const click=async(selector:string)=>{const b=document.querySelector<HTMLButtonElement>(selector);expect(b,selector).not.toBeNull();b!.click();await settle();};
-beforeEach(async()=>{vi.clearAllMocks();await applyLocale('zh-Hant');mock.list.mockResolvedValue({conversations:[...rows],hasNextPage:false});mock.imports.mockResolvedValue([]);mock.other.mockReset().mockResolvedValue({items:[],hasNext:false});mock.restoreBookmarks.mockResolvedValue({restoredIds:['1','2']});mock.visibility.mockResolvedValue({hidden:true});mock.preview.mockResolvedValue({selectionToken:'frozen-one',groups:[{roleId:'role-1',conversationId:'conv-1',count:1}],total:1});mock.remove.mockResolvedValue({results:[{roleId:'role-1',conversationId:'conv-1',status:'deleted',deletedCount:1}],deletedCount:1});router=createRouter({history:createMemoryHistory(),routes:[{path:'/library',component:LibraryPage}]});await router.push('/library');el=document.createElement('div');document.body.append(el);app=createApp({render:()=>[h(RouterView),h(ConfirmDialog)]}).use(router).use(i18n);app.mount(el);await settle();});
+beforeEach(async()=>{vi.clearAllMocks();mock.token.mockReset().mockResolvedValue('fixture');await applyLocale('zh-Hant');mock.list.mockResolvedValue({conversations:[...rows],hasNextPage:false});mock.imports.mockResolvedValue([]);mock.other.mockReset().mockResolvedValue({items:[],hasNext:false});mock.restoreBookmarks.mockResolvedValue({restoredIds:['1','2']});mock.visibility.mockResolvedValue({hidden:true});mock.preview.mockResolvedValue({selectionToken:'frozen-one',groups:[{roleId:'role-1',conversationId:'conv-1',count:1}],total:1});mock.remove.mockResolvedValue({results:[{roleId:'role-1',conversationId:'conv-1',status:'deleted',deletedCount:1}],deletedCount:1});router=createRouter({history:createMemoryHistory(),routes:[{path:'/library',component:LibraryPage}]});await router.push('/library');el=document.createElement('div');document.body.append(el);app=createApp({render:()=>[h(RouterView),h(ConfirmDialog)]}).use(router).use(i18n);app.mount(el);await settle();});
 afterEach(()=>{settleConfirm(false);app?.unmount();el.remove();document.body.innerHTML='';vi.useRealTimers();});
 it('offers separate hide/delete actions for closed cards and restores menu focus',async()=>{await click('[data-conversation-menu="conv-2"]');expect(document.querySelectorAll('[role="menuitem"]')).toHaveLength(2);expect(document.activeElement?.getAttribute('data-action')).toBe('hide');document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));await settle();expect(document.querySelector('[role="menu"]')).toBeNull();expect(document.activeElement?.getAttribute('data-conversation-menu')).toBe('conv-2');expect(router.currentRoute.value.path).toBe('/library');});
 it('keeps failed hides visible and supports retry then undo without deleting content',async()=>{mock.visibility.mockRejectedValueOnce(new Error('offline'));await click('[data-conversation-menu="conv-1"]');await click('[data-action="hide"]');expect(el.querySelectorAll('.conversation:not(.conversation-row-leave-active)')).toHaveLength(2);expect(mock.remove).not.toHaveBeenCalled();await click('[data-toast-action]');expect(el.querySelectorAll('.conversation:not(.conversation-row-leave-active)')).toHaveLength(1);expect(mock.visibility).toHaveBeenLastCalledWith('fixture',rows[0],true);mock.visibility.mockResolvedValue({hidden:false});await click('[data-toast-action]');expect(mock.visibility).toHaveBeenLastCalledWith('fixture',rows[0],false);expect(el.querySelectorAll('.conversation:not(.conversation-row-leave-active)')).toHaveLength(2);});
@@ -158,4 +158,17 @@ it('renders recent conversations without blocking on pending active import jobs 
  expect(capturedSignal?.aborted).toBe(false);
  app.unmount();
  expect(capturedSignal?.aborted).toBe(true);
+});
+it.each([
+ ['the token is briefly unavailable',()=>mock.token.mockResolvedValueOnce(null)],
+ ['the token never arrives',()=>mock.token.mockImplementationOnce(()=>new Promise(()=>{}))],
+ ['the list never answers',()=>mock.list.mockImplementationOnce(()=>new Promise(()=>{}))],
+ ['the list fails once',()=>mock.list.mockRejectedValueOnce(new TypeError('offline'))],
+])('keeps refreshing rebuild progress when %s',async(_case,stall)=>{
+ const at=(done:number)=>({conversations:[{...rows[0],canGenerate:false,memoryRebuildStatus:'running',memoryCompletedMessages:done,memoryTotalMessages:1200}],hasNextPage:false});
+ mock.imports.mockRejectedValue(new TypeError('offline'));mock.list.mockResolvedValue(at(480));
+ vi.useFakeTimers();document.dispatchEvent(new Event('visibilitychange'));await router.push('/library?page=2');await vi.advanceTimersByTimeAsync(0);
+ expect(el.textContent).toContain('已整理 480／共 1,200 則');
+ stall();mock.list.mockResolvedValue(at(900));await vi.advanceTimersByTimeAsync(45_000);
+ expect(el.textContent).toContain('已整理 900／共 1,200 則');expect(el.querySelector('[role="alert"]')).toBeNull();
 });
