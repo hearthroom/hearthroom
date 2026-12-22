@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "正在用的模型停用後，對話和模型選單會顯示它的名稱，並提示改選其他模型。",
+    "zh-Hans": "正在用的模型停用后，对话和模型菜单会显示它的名称，并提示改选其他模型。",
+    "en": "When the model you use is retired, the chat and model picker now show its name and ask you to pick another.",
+    "ja": "使用中のモデルが提供終了になると、モデル名を表示し、別のモデルを選ぶよう案内します。",
+    "ko": "사용 중인 모델이 종료되면 대화와 모델 선택 화면에 이름이 표시되고, 다른 모델을 고르도록 안내합니다."
+  }
+}
