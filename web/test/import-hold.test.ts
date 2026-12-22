@@ -119,21 +119,14 @@ describe("commitConfirmBody", () => {
 
 describe("stoppedSentences", () => {
   const say = (over: object) => stoppedSentences(job({ memoryCompletedMessages: 480, memoryTotalMessages: 1200, ...over })).map(k => k.replace("importChat.failed.", ""));
-  it("says what is kept, then why it stopped, and mentions returned credits only when some came back", () => {
-    expect(say({ errorCode: "memory_full", memoryRefundedCredits: 300 })).toEqual(["saved", "refunded"]);
-    expect(say({ errorCode: "memory_full", memoryRefundedCredits: 0 })).toEqual(["saved"]);
-    expect(say({ errorCode: "insufficient_balance" })).toEqual(["saved", "reasonBalance"]);
-    expect(say({ errorCode: "refusal" })).toEqual(say({ errorCode: "upstream_refused" }));
-    for (const errorCode of ["model_unavailable", "upstream_timeout", "upstream_unavailable"]) expect(say({ errorCode })).toEqual(["saved", "reasonService"]);
-    expect(say({ errorCode: "credit_cap_exceeded" })).toEqual(["saved", "reasonCap"]);
+  it("says only that it cannot go on, whatever the reason, unless the server lets the player start it again", () => {
+    for (const over of [{ errorCode: "conversation_missing", memoryResumable: false }, { errorCode: "refusal" }, { errorCode: "insufficient_balance", memoryRefundedCredits: 300 }]) expect(say(over)).toEqual(["cannotContinue"]);
   });
-  it("does not invent a count when nothing was organised or the server gives none", () => {
-    expect(say({ memoryCompletedMessages: 0 })).toEqual(["savedNone"]);
-    expect(say({ memoryTotalMessages: undefined })).toEqual(["savedNone"]);
-  });
-  it("sends the player to the team when going on cannot help", () => {
-    expect(say({ errorCode: "memory_full", memoryResumable: false, memoryRefundedCredits: 300 })).toEqual(["reasonStuck", "saved", "refunded", "contactHint"]);
-    expect(say({ errorCode: "memory_full", memoryResumable: true })).toEqual(["saved"]);
+  it("says what is kept when it may go on, and mentions returned credits only when some came back", () => {
+    expect(say({ memoryResumable: true, memoryRefundedCredits: 300 })).toEqual(["saved", "refunded"]);
+    expect(say({ memoryResumable: true, memoryRefundedCredits: 0 })).toEqual(["saved"]);
+    expect(say({ memoryResumable: true, memoryCompletedMessages: 0 })).toEqual(["savedNone"]);
+    expect(say({ memoryResumable: true, memoryTotalMessages: undefined })).toEqual(["savedNone"]);
   });
 });
 
@@ -151,8 +144,8 @@ describe("hold wording in every locale", () => {
     "importChat.done.summaryWithMemory", "importChat.done.partSkipped", "importChat.done.actualLabel", "importChat.done.actualValue",
     "importChat.done.refundLabel", "importChat.done.refundValue", "importChat.done.capSettleLabel", "importChat.done.capSettleValue",
     "library.rebuild.heldNote",
-    ...["saved", "savedNone", "reasonBalance", "reasonRefusal", "reasonService", "reasonCap", "reasonStuck", "refunded", "contactHint", "contact", "holdNote", "resume", "resuming"].map(k => `importChat.failed.${k}`),
-    ...["failedSub", "failedBalanceSub", "failedCapSub"].flatMap(k => [`library.rebuild.${k}`, `library.rebuild.${k}NoCount`]),
+    ...["saved", "savedNone", "refunded", "cannotContinue", "holdNote", "resume", "resuming"].map(k => `importChat.failed.${k}`),
+    "library.rebuild.failedSub", "library.rebuild.failedSubNoCount", "importChat.rebuild.delayed", "importChat.rebuild.stalled",
     "importChat.tooLong.title", "importChat.tooLong.body", "importChat.quote.changed", "importChat.parse.body",
   ];
   it("has every hold message with the same placeholders as the source language", () => {

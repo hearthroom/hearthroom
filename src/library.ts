@@ -299,6 +299,8 @@ libraryRoutes.get('/v1/me/conversations', async c => {
       ...(typeof capability.memoryCompletedMessages === 'number' ? { memoryCompletedMessages: capability.memoryCompletedMessages } : {}),
       ...(typeof capability.memoryTotalMessages === 'number' ? { memoryTotalMessages: capability.memoryTotalMessages } : {}),
       ...(capability.memoryStage ? { memoryStage: capability.memoryStage } : {}),
+      ...(capability.memoryDelayed === true ? { memoryDelayed: true } : {}),
+      ...(capability.memoryStalled === true ? { memoryStalled: true } : {}),
       ...(capability.memoryWaitReason ? { memoryWaitReason: capability.memoryWaitReason } : {}),
       ...(typeof capability.memoryQueueAhead === 'number' ? { memoryQueueAhead: capability.memoryQueueAhead } : {}),
     } : {};

@@ -68,6 +68,9 @@ export interface ConversationSummary {
   memoryTotalMessages?: number;
   /** Only while running: `reading` or `merging`. Unknown values get the ordinary rebuilding copy. */
   memoryStage?: string;
+  /** Only while running and only when true; stalled wins when both are set. */
+  memoryDelayed?: boolean;
+  memoryStalled?: boolean;
   /** Only while queued: imports ahead of this one; 0 means it is next. */
   memoryWaitReason?: string;
   memoryQueueAhead?: number;

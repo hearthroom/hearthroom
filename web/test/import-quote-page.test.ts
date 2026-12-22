@@ -3,7 +3,6 @@ import { createApp, ref } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
 import { ApiError } from "../src/lib/api";
 import { i18n } from "../src/lib/i18n";
-import { siteLinksKey } from "../src/lib/site-links";
 import CardImportPage from "../src/pages/CardImportPage.vue";
 import type { ConfirmOptions } from "../src/lib/confirm";
 
@@ -24,7 +23,7 @@ const previewJob = (preview = {}, over = {}) => ({
   ...over,
 });
 const stopped = (over = {}) => ({
-  importId: "job", status: "memory_failed", errorCode: "memory_full", conversationId: "c", memoryCompletedSegments: 9,
+  importId: "job", status: "memory_failed", errorCode: "memory_full", memoryResumable: true, conversationId: "c", memoryCompletedSegments: 9,
   memoryActualCredits: 40, memoryRefundedCredits: 300, ...over,
 });
 
@@ -33,14 +32,14 @@ let app: ReturnType<typeof createApp>;
 beforeEach(() => { api.confirm.mockImplementation(async (o: ConfirmOptions) => { await o.onConfirm?.(); return true; }); });
 afterEach(() => { if (root.hasChildNodes()) app.unmount(); vi.resetAllMocks(); });
 
-async function mountPage(initial: unknown, discordInvite: string | null = "https://discord.gg/x") {
+async function mountPage(initial: unknown) {
   api.read.mockResolvedValueOnce(initial);
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [{ path: "/cards/:id/import", component: CardImportPage }, { path: "/:pathMatch(.*)*", component: {} }],
   });
   await router.push("/cards/1/import?job=job");
-  app = createApp(CardImportPage).use(i18n).use(router).provide(siteLinksKey, ref({ discordInvite }) as never);
+  app = createApp(CardImportPage).use(i18n).use(router);
   app.mount(root);
   await vi.waitFor(() => expect(root.querySelector(".ci__panel")).not.toBeNull());
 }
@@ -104,16 +103,10 @@ describe("停住頁", () => {
     await vi.waitFor(() => expect(api.retry).toHaveBeenCalledWith("t", "job"));
   });
 
-  it("續跑也沒用時不給繼續，改請玩家聯絡團隊，仍可先看紀錄", async () => {
-    await mountPage(stopped({ memoryResumable: false }));
-    expect(text()).not.toMatch(/容量/);
-    expect(primary()).toBeNull();
-    expect(root.querySelector<HTMLAnchorElement>('.ci__actions a[href="https://discord.gg/x"]')?.textContent).toContain("聯絡團隊");
-    expect(text()).toContain(i18n.global.t("importChat.rebuild.readHistory"));
-    app.unmount();
-    await mountPage(stopped({ memoryResumable: false }), null);
-    expect(root.querySelector('a[href*="discord"]')).toBeNull();
-    expect(text()).toContain("Discord");
+  it.each([{ memoryResumable: false }, { memoryResumable: undefined }])("不能續跑時只說無法繼續並給返回，不給繼續、儲值與原因", async over => {
+    await mountPage(stopped({ errorCode: "conversation_missing", ...over }));
+    expect(root.querySelector("[role=alert]")?.textContent).toBe("這段對話無法繼續整理。");
+    expect([...root.querySelectorAll(".ci__panel a, .ci__panel button")].map(e => e.textContent!.trim())).toEqual(["前往最近對話"]);
   });
 
   it("繼續時餘額不夠，留在原頁並給儲值", async () => {

@@ -43,13 +43,13 @@ import {
   rebuildHoldView,
   rebuildWait,
   commitConfirmBody,
+  slowNote,
   stoppedSentences,
   retryImportJob,
   uploadFileResumable,
   type BranchPolicy,
   type ImportJob,
 } from "@/lib/conv-import";
-import { siteLinksKey } from "@/lib/site-links";
 import CoverImg from "@/components/CoverImg.vue";
 import AccountIcon from "@/components/AccountIcon.vue";
 
@@ -186,6 +186,8 @@ const progressText = computed(() => {
   return t("importChat.rebuild.progressChip", { done: fmtNum(progress.done), total: fmtNum(progress.total) }, progress.total);
 });
 const rebuildNote = computed(() => {
+  const slow = job.value?.status === "memory_running" && slowNote(job.value);
+  if (slow) return t(slow);
   if (merging.value) return t("importChat.rebuild.mergingSub");
   if (job.value?.status !== "memory_pending") return "";
   const wait = rebuildWait(job.value);
@@ -232,24 +234,19 @@ const failedJobMessage = computed(() => {
 });
 
 const memoryFailedTitle = computed(() =>
-  t(job.value?.errorCode === "insufficient_balance" ? "importChat.failed.balanceTitle" : "importChat.failed.otherTitle"));
+  t(resumeShort.value ? "importChat.failed.balanceTitle" : "importChat.failed.otherTitle"));
 
 const memoryFailedBody = computed(() => {
   if (!job.value) return "";
   const params = {
     done: fmtNum(job.value.memoryCompletedMessages),
     total: fmtNum(job.value.memoryTotalMessages),
-    actualCredits: fmtNum(job.value.memoryActualCredits),
   };
   // 每句都完整；中日文句子之間不空格
   return stoppedSentences(job.value).map(key => t(key, params)).join(/^(zh|ja)/.test(locale.value) ? "" : " ");
 });
-/** Going on would only stop in the same place, or the rebuild already spent all it may. */
-const canResume = computed(() => job.value?.memoryResumable !== false && job.value?.errorCode !== "credit_cap_exceeded");
-const needsTopUp = computed(() => resumeShort.value || job.value?.errorCode === "insufficient_balance");
+const canResume = computed(() => job.value?.memoryResumable === true);
 
-const siteLinks = inject(siteLinksKey, null);
-const discordInvite = computed(() => siteLinks?.value.discordInvite?.trim() || "");
 
 function showToast(msg: string) {
   toastMessage.value = msg;
@@ -1248,10 +1245,9 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="notice notice--error ci__note" role="alert">{{ memoryFailedBody }}</div>
-        <p v-if="canResume && !needsTopUp && job.memoryRemainingCap && job.memoryWaived !== true" class="muted ci__note">{{ t("importChat.failed.holdNote", { remainingCap: fmtNum(job.memoryRemainingCap) }) }}</p>
+        <p v-if="canResume && !resumeShort && job.memoryRemainingCap && job.memoryWaived !== true" class="muted ci__note">{{ t("importChat.failed.holdNote", { remainingCap: fmtNum(job.memoryRemainingCap) }) }}</p>
 
         <div class="ci__actions ci__actions--primary">
-          <a v-if="job.memoryResumable === false && discordInvite" class="btn btn--primary btn--lg" :href="discordInvite" target="_blank" rel="noopener">{{ t("importChat.failed.contact") }}</a>
           <button
             v-if="canResume"
             type="button"
@@ -1263,7 +1259,7 @@ onBeforeUnmount(() => {
             <span>{{ t(retrying ? "importChat.failed.resuming" : "importChat.failed.resume") }}</span>
           </button>
           <a
-            v-if="canResume && needsTopUp"
+            v-if="canResume && resumeShort"
             class="btn btn--lg"
             :href="walletHref"
             target="_blank"
@@ -1271,10 +1267,11 @@ onBeforeUnmount(() => {
           >
             {{ t("importChat.quote.topUp") }}
           </a>
-          <button v-if="job.conversationId" type="button" class="btn" :disabled="openingChat" @click="openImportedChat">{{ t("importChat.rebuild.readHistory") }}</button>
+          <button v-if="canResume && job.conversationId" type="button" class="btn" :disabled="openingChat" @click="openImportedChat">{{ t("importChat.rebuild.readHistory") }}</button>
+          <RouterLink v-if="!canResume" class="btn btn--primary btn--lg" :to="recentChatsHref">{{ t("importChat.rebuild.goRecentChats") }}</RouterLink>
         </div>
 
-        <div v-if="job.conversationId" class="ci__escape">
+        <div v-if="canResume && job.conversationId" class="ci__escape">
           <button type="button" class="btn btn--sm btn--ghost btn--danger" :disabled="deletingConv" @click="onDeleteImportedConversation">
             {{ t("importChat.deleteEscape.button") }}
           </button>

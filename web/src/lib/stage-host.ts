@@ -330,10 +330,6 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
             else void deps.router.push(path);
           },
         } : {}),
-        toWallet: () => {
-          const path = deps.lp('/wallet');
-          window.open(isPlayHost() ? `https://${communityHostForHistory()}${path}` : path, '_blank', 'noopener');
-        },
         back: backToPreviousOrCard,
         toEntry: backToPreviousOrCard,
         // 從主畫面圖示開進來的獨立卡片 App：沒有上一頁，舞台（頁首與沙箱殼的頁首）都不畫返回鍵

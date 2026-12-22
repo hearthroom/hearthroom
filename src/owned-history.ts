@@ -17,6 +17,8 @@ export interface OwnedHistoryCapability {
  memoryCompletedMessages?:number;
  memoryTotalMessages?:number;
  memoryStage?:string;
+ memoryDelayed?:boolean;
+ memoryStalled?:boolean;
  memoryWaitReason?:string;
  memoryQueueAhead?:number;
 }

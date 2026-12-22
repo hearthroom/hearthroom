@@ -5,7 +5,7 @@ import {useLocalePath} from '@/lib/use-locale';
 import {displayName} from '@/lib/display-name';
 import {platformPath} from '@/lib/connection-ui';
 import {hueFrom,relativeTime} from '@/lib/format';
-import {conversationHeldCredits,messageProgress, rebuildWait, stoppedForRoom} from '@/lib/conv-import';
+import {conversationHeldCredits,messageProgress, rebuildWait, slowNote} from '@/lib/conv-import';
 import {wrapTab} from '@/lib/focus-trap';
 import type {ConversationSummary} from '@/lib/library';
 import AccountIcon from './AccountIcon.vue';
@@ -23,12 +23,13 @@ const isMerging=(c:ConversationSummary)=>c.memoryRebuildStatus==='running'&&c.me
 /** How full the bar is; undefined keeps it indeterminate (queued, nothing organised yet, or no counts). */
 const barRatio=(c:ConversationSummary)=>c.memoryRebuildStatus==='running'&&messageProgress(c)?.ratio||undefined;
 const isRebuildFailed=(c:ConversationSummary)=>c.memoryRebuildStatus==='failed';
-/** Stopped for lack of room: only the import page knows whether it can go on. */
+/** Only the import page knows whether a stopped rebuild can go on. */
 const rowHref=(c:ConversationSummary)=>{
  const id=encodeURIComponent(c.cardNumber??c.conversationRoleId);
- return isRebuildFailed(c)&&stoppedForRoom(c.memoryErrorCode)&&c.importJobId?`/cards/${id}/import?job=${encodeURIComponent(c.importJobId)}`:`/play/${id}?resume=${encodeURIComponent(c.conversationId)}`;
+ return isRebuildFailed(c)&&c.importJobId?`/cards/${id}/import?job=${encodeURIComponent(c.importJobId)}`:`/play/${id}?resume=${encodeURIComponent(c.conversationId)}`;
 };
 const isClosed=(c:ConversationSummary)=>!c.memoryRebuildStatus&&c.canGenerate===false;
+const slow=(c:ConversationSummary)=>c.memoryRebuildStatus==='running'?slowNote(c):'';
 const held=(c:ConversationSummary)=>conversationHeldCredits(c);
 const fmtNum=(n:number)=>new Intl.NumberFormat(locale.value).format(n);
 const rebuildSub=(c:ConversationSummary)=>{
@@ -43,19 +44,14 @@ const rebuildSub=(c:ConversationSummary)=>{
   return progress?t('importChat.rebuild.progressChip',{done:fmtNum(progress.done),total:fmtNum(progress.total)},progress.total):t('library.rebuild.runningSub');
  }
  if(c.memoryRebuildStatus==='failed'){
-  const key=c.memoryErrorCode==='insufficient_balance'
-   ?'library.rebuild.failedBalanceSub'
-   :c.memoryErrorCode==='credit_cap_exceeded'
-    ?'library.rebuild.failedCapSub'
-    :'library.rebuild.failedSub';
   const progress=messageProgress(c);
-  return progress?.done?t(key,{done:fmtNum(progress.done),total:fmtNum(progress.total)},progress.total):t(`${key}NoCount`);
+  return progress?.done?t('library.rebuild.failedSub',{done:fmtNum(progress.done),total:fmtNum(progress.total)},progress.total):t('library.rebuild.failedSubNoCount');
  }
  return t(c.canGenerate===false?'library.historyHint':'library.resumeHint');
 };
 const continueLabel=(c:ConversationSummary)=>{
- if(isRebuilding(c)||(isRebuildFailed(c)&&c.memoryErrorCode==='credit_cap_exceeded'))return t('library.rebuild.readHistoryLink');
- if(isRebuildFailed(c))return t('library.rebuild.resumeLink');
+ if(isRebuilding(c)||(isRebuildFailed(c)&&!c.importJobId))return t('library.rebuild.readHistoryLink');
+ if(isRebuildFailed(c))return t('importChat.activeJobs.viewProgress');
  return t(c.canGenerate===false?'library.viewHistory':'library.resume');
 };
 function close(){opened.value=undefined;trigger?.focus();}
@@ -106,6 +102,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',key);window.removeEv
       <p v-if="chat.conversationTitle" class="conversation__role muted">{{displayName(chat.roleName,locale)}}</p>
       <div v-if="isRebuilding(chat)" class="meter conversation__meter" :class="{'conversation__meter--indet':!barRatio(chat),'meter--busy':isMerging(chat)&&barRatio(chat)}" role="progressbar" :aria-label="rebuildSub(chat)" :aria-valuemin="barRatio(chat)&&0" :aria-valuemax="barRatio(chat)&&100" :aria-valuenow="barRatio(chat)&&Math.floor(barRatio(chat)!*100)"><i :style="barRatio(chat)?{'--v':barRatio(chat)}:undefined" /></div>
       <p class="conversation__preview muted">{{rebuildSub(chat)}}</p>
+      <p v-if="slow(chat)" class="conversation__hold subtle">{{t(slow(chat))}}</p>
       <p v-if="held(chat)>0" class="conversation__hold subtle">{{t('library.rebuild.heldNote',{held:fmtNum(held(chat))},held(chat))}}</p>
      </div>
      <span class="conversation__continue">{{continueLabel(chat)}} <AccountIcon name="arrow" /></span>

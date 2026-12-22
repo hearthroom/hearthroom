@@ -96,10 +96,13 @@ export interface ImportJob {
   memoryTotalMessages?: number;
   /** Only while running: `reading` or `merging`. Unknown values get the ordinary rebuilding copy. */
   memoryStage?: string;
+  /** Only while running and only when true: past its estimate; no progress for hours, which wins over the first. */
+  memoryDelayed?: boolean;
+  memoryStalled?: boolean;
   /** Only while queued: imports ahead of this one; 0 means it is next. */
   memoryWaitReason?: string;
   memoryQueueAhead?: number;
-  /** Only on a stopped rebuild read by itself: false when going on would stop in the same place. */
+  /** Only on a stopped rebuild read by itself: true when the player may start it again. */
   memoryResumable?: boolean;
   /** 有一小段被內容限制擋下而略過，那段沒收點；只在完成後出現。 */
   memoryPartSkipped?: boolean;
@@ -241,31 +244,23 @@ export function importSettlement(job: ImportJob): ImportSettlement {
   return { kind: "actualOnly", actual };
 }
 
-/** Credits a recent-chat row reports as held: only while running and still holding some. */
-/** A rebuild that stopped because the organised memory did not fit; the import page is where it goes on. */
-export function stoppedForRoom(errorCode: string | undefined): boolean {
-  return errorCode === "memory_full" || errorCode === "no_capacity_gain";
+/**
+ * What a running rebuild says once it is late: past its estimate, or with no progress for hours.
+ * It retries by itself either way, so there is nothing for the player to do.
+ */
+export function slowNote(job: { memoryDelayed?: boolean; memoryStalled?: boolean }): string {
+  return job.memoryStalled ? "importChat.rebuild.stalled" : job.memoryDelayed ? "importChat.rebuild.delayed" : "";
 }
 
-/**
- * What a stopped rebuild says, as whole sentences to join: what is kept, why it stopped, and that
- * credits came back when some did. One that cannot go on says so first and ends with who to ask.
- */
+/** What a stopped rebuild says, as whole sentences to join. Only one the server lets go on says what is kept. */
 export function stoppedSentences(
-  job: Pick<ImportJob, "errorCode" | "memoryResumable" | "memoryRefundedCredits" | "memoryCompletedMessages" | "memoryTotalMessages">,
+  job: Pick<ImportJob, "memoryResumable" | "memoryRefundedCredits" | "memoryCompletedMessages" | "memoryTotalMessages">,
 ): string[] {
-  const stuck = job.memoryResumable === false;
-  const reason = stuck ? undefined : {
-    insufficient_balance: "reasonBalance", upstream_refused: "reasonRefusal", refusal: "reasonRefusal",
-    model_unavailable: "reasonService", upstream_timeout: "reasonService", upstream_unavailable: "reasonService", credit_cap_exceeded: "reasonCap",
-  }[job.errorCode ?? ""];
+  if (job.memoryResumable !== true) return ["importChat.failed.cannotContinue"];
   return [
-    ...(stuck ? ["reasonStuck"] : []),
-    messageProgress(job)?.done ? "saved" : "savedNone",
-    ...(reason ? [reason] : []),
-    ...((job.memoryRefundedCredits ?? 0) > 0 ? ["refunded"] : []),
-    ...(stuck ? ["contactHint"] : []),
-  ].map(key => `importChat.failed.${key}`);
+    messageProgress(job)?.done ? "importChat.failed.saved" : "importChat.failed.savedNone",
+    ...((job.memoryRefundedCredits ?? 0) > 0 ? ["importChat.failed.refunded"] : []),
+  ];
 }
 
 /** The commit confirmation copy: a waived import holds and charges nothing, so it gets its own wording. */
@@ -273,6 +268,7 @@ export function commitConfirmBody(job: Pick<ImportJob, "memoryWaived">): string 
   return job.memoryWaived === true ? "importChat.confirm.waivedBody" : "importChat.confirm.body";
 }
 
+/** Credits a recent-chat row reports as held: only while running and still holding some. */
 export function conversationHeldCredits(chat: Pick<ConversationSummary, "memoryRebuildStatus" | "memoryHeldCredits">): number {
   if (chat.memoryRebuildStatus !== "running") return 0;
   return Math.max(0, chat.memoryHeldCredits ?? 0);
