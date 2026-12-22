@@ -1,11 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   MAX_IMPORT_MESSAGES,
-  estimateRemainingSeconds,
   formatRebuildDuration,
   isRetryableFailedJob,
   mapImportErrorMessage,
-  rebuildPercent,
   type ImportJob,
 } from "../src/lib/conv-import";
 
@@ -71,30 +69,5 @@ describe("conv-import helpers", () => {
     expect(isRetryableFailedJob(makeJob({ status: "failed", errorCode: "invalid_utf8", rawDeleted: false }))).toBe(false);
     expect(isRetryableFailedJob(makeJob({ status: "failed", errorCode: "storage_read_failed", rawDeleted: false }))).toBe(true);
     expect(isRetryableFailedJob(makeJob({ status: "failed", errorCode: "storage_read_failed", rawDeleted: true, canonicalDeleted: true }))).toBe(false);
-  });
-
-  it("computes bounded rebuild percentages and remaining ETA", () => {
-    expect(rebuildPercent(0, 0)).toBe(0);
-    expect(rebuildPercent(5, 10)).toBe(50);
-    expect(rebuildPercent(12, 10)).toBe(100);
-    const eta = estimateRemainingSeconds(makeJob({
-      memoryTotalSegments: 10,
-      memoryCompletedSegments: 5,
-      preview: {
-        vendor: "mmd",
-        format: "mmd-chat-export-v1",
-        messageCount: 50,
-        userCount: 25,
-        assistantCount: 25,
-        stateSnapshotCount: 0,
-        totalDiagnostics: 0,
-        estimatedChapters: 8,
-        estimatedTokens: 10000,
-        estimatedCredits: 20,
-        maxCredits: 40,
-        estimatedSeconds: 200,
-      },
-    }));
-    expect(eta).toBe(100);
   });
 });

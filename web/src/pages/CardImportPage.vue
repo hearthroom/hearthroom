@@ -23,7 +23,6 @@ import {
   commitImportJob,
   createImportJob,
   deleteImportedConversation,
-  estimateRemainingSeconds,
   extractApiCode,
   formatBytes,
   formatRebuildDuration,
@@ -41,7 +40,6 @@ import {
   PRE_CONVERSATION_ACTIVE_STATUSES,
   rebuildHoldView,
   commitConfirmKeys,
-  rebuildPercent,
   retryImportJob,
   uploadFileResumable,
   type BranchPolicy,
@@ -95,6 +93,7 @@ let uploadAbort: AbortController | null = null;
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
 let recordedConvId = "";
 let loadSeq = 0;
+let pollSeq = 0;
 
 const KNOWN_DIAG_KEYS = new Set([
   "duplicate_exact_message",
@@ -169,15 +168,10 @@ const commitPercent = computed(() => {
   return Math.max(0, Math.min(100, Math.round((job.value.committedMessages / job.value.totalMessages) * 100)));
 });
 
-const memoryPercent = computed(() => {
-  if (!job.value) return 0;
-  return rebuildPercent(job.value.memoryCompletedSegments, job.value.memoryTotalSegments);
-});
-
-const memoryEtaText = computed(() => {
-  if (!job.value) return "";
-  return formatRebuildDuration(estimateRemainingSeconds(job.value), t);
-});
+// The total is re-estimated on resume and as notes merge. Only completed steps are durable.
+const rebuildTitle = computed(() =>
+  job.value?.status === "memory_pending" ? t("importChat.rebuild.pendingTitle") : t("importChat.rebuild.runningTitle"),
+);
 
 const previewExpiresText = computed(() => {
   if (!job.value?.expiresAt) return "";
@@ -221,19 +215,21 @@ const memoryFailedTitle = computed(() => {
 const memoryFailedBody = computed(() => {
   if (!job.value) return "";
   const done = fmtNum(job.value.memoryCompletedSegments);
-  const total = fmtNum(job.value.memoryTotalSegments || job.value.preview?.estimatedChapters || 0);
   const actualCredits = fmtNum(job.value.memoryActualCredits);
   switch (job.value.errorCode) {
     case "insufficient_balance":
-      return t("importChat.failed.balanceBody", { done, total, actualCredits });
+      return t("importChat.failed.balanceBody", { done, actualCredits });
+    case "no_capacity_gain":
+      return t("importChat.failed.compressionBody", { done, actualCredits });
+    case "upstream_refused":
     case "refusal":
-      return t("importChat.failed.refusalBody", { done, total, actualCredits });
+      return t("importChat.failed.refusalBody", { done, actualCredits });
     case "model_unavailable":
-      return t("importChat.failed.modelBody", { done, total });
+      return t("importChat.failed.modelBody", { done });
     case "credit_cap_exceeded":
-      return t("importChat.failed.capReachedBody", { done, total, actualCredits });
+      return t("importChat.failed.capReachedBody", { done, actualCredits });
     default:
-      return t("importChat.failed.otherBody", { done, total, actualCredits });
+      return t("importChat.failed.otherBody", { done, actualCredits });
   }
 });
 
@@ -312,15 +308,18 @@ function schedulePoll() {
 async function pollOnce() {
   const cur = job.value;
   if (!cur || !shouldPollStatus(cur.status)) return;
+  const seq = ++pollSeq;
+  const isCurrent = () => seq === pollSeq && job.value === cur;
   try {
     const token = await session.accessToken();
     if (!token) return;
     const latest = await getImportJob(token, cur.importId);
-    if (job.value?.importId === latest.importId) {
+    // A visibility refresh can overtake an in-flight poll of the same job.
+    if (isCurrent() && cur.importId === latest.importId) {
       setActiveJob(latest, false);
     }
   } catch {
-    schedulePoll();
+    if (isCurrent()) schedulePoll();
   }
 }
 
@@ -332,6 +331,8 @@ function onVisibilityChange() {
 
 async function loadInitial() {
   const seq = ++loadSeq;
+  pollSeq++;
+  clearPoll();
   loading.value = true;
   loadError.value = "";
   actionError.value = "";
@@ -747,6 +748,8 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
+  loadSeq++;
+  pollSeq++;
   document.removeEventListener("visibilitychange", onVisibilityChange);
   clearPoll();
   uploadAbort?.abort();
@@ -1094,28 +1097,14 @@ onBeforeUnmount(() => {
       <!-- Stage F: Background memory rebuild -->
       <section v-else-if="job.status === 'memory_pending' || job.status === 'memory_running'" class="panel ci__panel">
         <div class="ci__row-head">
-          <h2 class="ci__section-title">
-            {{ job.status === "memory_pending" ? t("importChat.rebuild.pendingTitle") : t("importChat.rebuild.runningTitle") }}
-          </h2>
-          <span v-if="job.status === 'memory_running' && job.memoryTotalSegments > 0" class="chip ci__chip--accent">
-            {{ t("importChat.rebuild.progressChip", { percent: memoryPercent, done: fmtNum(job.memoryCompletedSegments), total: fmtNum(job.memoryTotalSegments) }) }}
+          <h2 class="ci__section-title">{{ rebuildTitle }}</h2>
+          <span v-if="job.memoryCompletedSegments > 0" class="chip ci__chip--accent" role="status">
+            {{ t("importChat.rebuild.progressChip", { done: fmtNum(job.memoryCompletedSegments) }) }}
           </span>
         </div>
 
-        <div
-          class="meter"
-          :class="{ 'meter--indet': job.status === 'memory_pending' || !job.memoryTotalSegments }"
-          role="progressbar"
-          :aria-valuenow="job.status === 'memory_running' && job.memoryTotalSegments ? memoryPercent : undefined"
-          aria-valuemin="0"
-          aria-valuemax="100"
-        >
-          <i :style="job.status === 'memory_running' && job.memoryTotalSegments ? { '--v': memoryPercent / 100 } : undefined" />
-        </div>
-
+        <div class="meter meter--indet" role="progressbar" :aria-label="rebuildTitle"><i /></div>
         <p v-if="job.status === 'memory_pending'" class="muted">{{ t("importChat.rebuild.pendingSub") }}</p>
-
-        <p class="muted ci__num">{{ t("importChat.rebuild.etaRow", { eta: memoryEtaText }) }}</p>
 
         <dl class="ci__kv ci__kv--box" :data-hold="holdView.kind">
           <template v-if="holdView.kind === 'pending'">
@@ -1225,10 +1214,6 @@ onBeforeUnmount(() => {
         <div class="ci__row-head">
           <h2 class="ci__section-title">{{ memoryFailedTitle }}</h2>
           <span class="chip ci__chip--danger">{{ t("importChat.chip.failed") }}</span>
-        </div>
-
-        <div v-if="job.memoryTotalSegments > 0" class="meter meter--danger" role="progressbar" :aria-valuenow="memoryPercent" aria-valuemin="0" aria-valuemax="100">
-          <i :style="{ '--v': memoryPercent / 100 }" />
         </div>
 
         <div class="notice notice--error" role="alert">{{ memoryFailedBody }}</div>
@@ -1382,7 +1367,6 @@ dt.ci__kv-sep { margin-right: calc(-1 * var(--s-3)); padding-right: var(--s-3); 
 .ci__escape { border-top: 1px solid var(--line); padding-top: var(--s-3); }
 .ci__toast, .ci__alert { margin: 0; }
 
-.meter--danger > i { background: var(--danger); }
 .meter--indet > i {
   width: 40%;
   transform: translateX(-100%);
