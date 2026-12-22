@@ -41,6 +41,7 @@ import {achievementBoard,currentMonth,monthRange,refreshAchievementBoards} from 
 import {annualYearOf} from '../shared/annual-honors';
 import {badgeStatsBackfill} from './badge-stats-backfill';
 import {reviewPlayAccessRoutes} from './review-play-access';
+import {reviewVersionStatesRoutes} from './review-version-states';
 import {enforcementNoticeRoutes} from './enforcement-notices';
 import { maintenanceResponse, readMaintenance } from './maintenance';
 import { aggregateProofPeriod, isPublicCatalogMutation, refreshScheduledAggregateProof } from './scheduled-aggregate-proof';
@@ -417,6 +418,7 @@ app.get("/v1/me/features", async (c) => {
 });
 
 app.route('/',reviewPlayAccessRoutes());
+app.route('/',reviewVersionStatesRoutes());
 app.route('/',enforcementNoticeRoutes());
 app.route('/',providerModerationWebhook);
 app.route('/',cardRewardPublicationRoutes);
