@@ -6881,7 +6881,7 @@
   "pass.next": "再 {n} 颗升到 Lv{level}",
   "pass.maxed": "已经满级",
   "pass.projected": "照这个速度 {date} 满级",
-  "pass.projectedLate": "照这个速度，活动结束前到不了满级",
+  "pass.projectedCap": "每天做满任务，最多升到 {level} 级",
   "pass.today": "今日任务",
   "pass.task.checkin": "签到",
   "pass.task.chat5": "聊 5 轮",

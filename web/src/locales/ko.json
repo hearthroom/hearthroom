@@ -6881,7 +6881,7 @@
   "pass.next": "Lv{level}까지 별 {n}개 남음",
   "pass.maxed": "최대 레벨 달성",
   "pass.projected": "이 속도라면 {date}에 최대 레벨",
-  "pass.projectedLate": "이 속도로는 이벤트가 끝나기 전에 최대 레벨에 닿지 못해요",
+  "pass.projectedCap": "매일 미션을 모두 하면 최대 Lv{level}까지 올릴 수 있어요",
   "pass.today": "오늘의 미션",
   "pass.task.checkin": "출석 체크",
   "pass.task.chat5": "5턴 대화",

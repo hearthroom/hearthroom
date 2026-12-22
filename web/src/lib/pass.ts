@@ -188,7 +188,7 @@ export function reachableLevel(p: Pass, now: number): number {
 }
 /** 標準升高級時補發的：高級那排已達等級的積分 */
 export const upgradeCredits = (p: Pass): number => rowCredits(p.rows.plus, p.level);
-/** 推算的滿級日在活動結束（停止累積星星）之後：照這個速度趕不上 */
+/** 推算的滿級營業日已超出活動窗口，該日期不顯示。 */
 export function projectedTooLate(p: Pass): boolean {
   if (!p.projectedMaxOn) return false;
   // 營業日從當天 04:00（台北）開始，見 shared/xmas-2026.ts
