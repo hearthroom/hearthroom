@@ -9,7 +9,7 @@ import worker from "../src/index";
 import { spendGateway } from "../src/spend-leaderboard";
 import { HttpError } from "../src/types";
 import { policyOperationId, enrollWorkAccess, workPolicyGateway } from "../src/work-policy";
-import { bearer, eventsGate, GENERAL_RATING, identities, makeMember, ratingBody, resetDb, restoreUpstream, reviewOff, reviewOn, reviewUpstream, rolesOnMainSite } from "./helpers";
+import { ADULT_RATING, bearer, eventsGate, GENERAL_RATING, identities, makeMember, ratingBody, resetDb, restoreUpstream, reviewOff, reviewOn, reviewUpstream, rolesOnMainSite } from "./helpers";
 import { legacyPolicyFixture, restoreLegacyPolicyFixture, savedContent } from "./work-policy-fixture";
 
 // 私人狀態已經確認、站上卻還沒有卡片列：報名賽事與中斷的首次送審都會停在這裡。
@@ -17,6 +17,8 @@ const AUTHOR = 11001, OTHER = 11002, CARD = "rowless-card";
 const flags = env as { WORK_SHARING_ENABLED?: string; ASYNC_SEAL_ENABLED?: string };
 let author: string;
 let providerDown = false;
+/** 封存副本相對於完整卡片的差異。 */
+let sealedAs: Record<string, unknown> = {};
 
 beforeEach(async () => {
   await resetDb();
@@ -27,6 +29,7 @@ beforeEach(async () => {
   legacyPolicyFixture();
   const policies = globalThis.fetch;
   providerDown = false;
+  sealedAs = {};
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     if (providerDown) return new Response(null, { status: 503 });
     const { pathname } = new URL(input instanceof Request ? input.url : String(input));
@@ -85,7 +88,7 @@ async function setAccess(targetAccess: string) {
 }
 const sealedReview = (id: string) => Response.json({ responses: {
   [`/role/detail?roleId=${id}`]: { characterRoleId: id, accountNumId: AUTHOR, authorName: "Author", roleName: "Sealed", userName: "Player", roleDesc: "Synthetic", roleDetailDesc: "Synthetic setting ".repeat(250),
-    roleWelcome: "Welcome", roleAvatar: "https://cdn.test/a.png", roleBackground: "https://cdn.test/b.png", roleTag: ["Roleplay"], roleType: "original", language: "zh-Hant", creationMethod: "hearthroom" },
+    roleWelcome: "Welcome", roleAvatar: "https://cdn.test/a.png", roleBackground: "https://cdn.test/b.png", roleTag: ["Roleplay"], roleType: "original", language: "zh-Hant", creationMethod: "hearthroom", ...sealedAs },
   [`/worldbook/bindings?roleId=${id}`]: { bindings: [] }, [`/role/author-asset?roleId=${id}`]: { rules: [] },
 } });
 /** Provider 只封存版號相符的內容。 */
@@ -107,6 +110,25 @@ describe("a brand-new private card that enters an event", () => {
     expect((await enter()).status).toBe(200);
     const res = await setAccess("unlisted");
     expect([res.status, res.json.error]).toEqual([409, "event_entry_locked"]);
+  });
+
+  it("can be opened to link holders after it leaves the event", async () => {
+    expect((await enter()).status).toBe(200);
+    expect((await call("DELETE", `/v1/me/card-events/cup/entry/${CARD}`)).status).toBe(200);
+    savedContent(CARD);
+    expect((await visibility()).access).toBe("private");
+    expect((await setAccess("unlisted")).status).toBe(200);
+    expect((await visibility()).access).toBe("unlisted");
+  });
+
+  it("opens by the card number the play page uses", async () => {
+    expect((await enter()).status).toBe(200);
+    const number = await env.DB.prepare("SELECT num FROM card_numbers WHERE source_role_id=?").bind(CARD).first("num");
+    const byNumber = async (token: string) => (await call("GET", `/v1/cards/${number}`, undefined, token)).status;
+    expect(await byNumber("author")).toBe(200);
+    expect(await byNumber("other")).toBe(404);
+    expect(await byNumber("")).toBe(404);
+    expect((await call("GET", `/v1/cards/${number}/platforms`)).status).toBe(200);
   });
 
   it("does not leave a card row the public lists can see", async () => {
@@ -159,6 +181,51 @@ describe("a brand-new private card that enters an event", () => {
     await queueEntryReviews(env, now);
     expect(await drainSealJobs(env, now)).toMatchObject({ done: 1 });
     expect(await reviews()).toBe(1);
+    expect(await open("author")).toEqual([200, null]);
+  });
+});
+
+/** 報名已截止：排程先排隊、再封存。 */
+async function signupCloses() {
+  sealing();
+  const now = Date.now() + DAY_MS + 1000;
+  vi.spyOn(Date, "now").mockReturnValue(now);
+  await queueEntryReviews(env, now);
+  await drainSealJobs(env, now);
+}
+const myEntry = async () => (await call("GET", "/v1/me/card-events/cup")).json;
+
+describe("what the signup-close submission sends", () => {
+  it("is the last saved version, not the one that was entered", async () => {
+    expect((await enter()).status).toBe(200);
+    savedContent(CARD);
+    sealedAs = { roleName: "Second draft" };
+    await signupCloses();
+    expect(await reviews()).toBe(1);
+    expect(await env.DB.prepare("SELECT public_role FROM hosting_versions").first("public_role")).toContain("Second draft");
+  });
+
+  it("carries the rating the author saved last", async () => {
+    expect((await enter()).status).toBe(200);
+    await writeAuthorRatingDraft(env.DB, author, "arkolink", CARD, ADULT_RATING, Date.now());
+    savedContent(CARD);
+    await signupCloses();
+    expect(await env.DB.prepare("SELECT v.rating FROM hosting_versions v JOIN review_submissions s ON s.id=v.submission_id").first("rating")).toBe("R");
+  });
+
+  it.each([
+    ["no cover", { roleAvatar: "", roleBackground: "" }],
+    ["no opening", { roleWelcome: "" }],
+    ["no description", { roleDetailDesc: "" }],
+    ["no tags", { roleTag: [] }],
+  ])("is marked failed for the author when the saved card has %s", async (_name, saved) => {
+    expect((await enter()).status).toBe(200);
+    savedContent(CARD);
+    sealedAs = saved;
+    await signupCloses();
+    expect(await reviews()).toBe(0);
+    expect(await env.DB.prepare("SELECT auto_status FROM card_event_entries").first("auto_status")).toBe("failed");
+    expect(JSON.stringify(await myEntry())).toContain('"autoStatus":"failed"');
     expect(await open("author")).toEqual([200, null]);
   });
 });
