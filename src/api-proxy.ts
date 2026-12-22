@@ -2,7 +2,7 @@ import { clientIp } from './client-ip';
 import { API_PROXY_PREFIX } from '../shared/api-proxy';
 import { siteRootOf } from '../shared/site-hosts';
 import type { Env } from './types';
-import { ARKOLINK_OPEN_API, openApiOrigin, previousApiOrigin, previousProviderBinding } from './providers';
+import { ARKOLINK_OPEN_API, edgeSecretOf, openApiOrigin, previousApiOrigin } from './providers';
 
 export function apiProxyRequestPath(pathname: string): { path: string } | null {
   if (pathname === API_PROXY_PREFIX || pathname.startsWith(`${API_PROXY_PREFIX}/`)) {
@@ -88,7 +88,7 @@ export async function proxyApi(request: Request, env: Env): Promise<Response> {
   if (!proxy) return Response.json({ error: 'not_found' }, { status: 404 });
   const { path } = proxy;
   const client = clientIp(request);
-  const edgeSecret = env.ARKOLINK_EDGE_SECRET ?? previousProviderBinding(env, prefix => `${prefix}_HEARTHROOM_PROXY_SECRET`);
+  const edgeSecret = edgeSecretOf(env);
   const previousOrigin = previousApiOrigin(env);
   const targetOrigin = proxyRoute(path) === 'oauth'
     ? previousOrigin : openApiOrigin(env, previousOrigin ?? ARKOLINK_OPEN_API);
