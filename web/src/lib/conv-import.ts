@@ -59,6 +59,8 @@ export interface ImportPreview {
   estimatedSeconds: number;
   availableCredits?: number;
   sufficientBalance?: boolean;
+  /** The chat cannot be organised at all; committing it is refused. */
+  tooLong?: boolean;
 }
 
 export interface ImportJob {
@@ -97,6 +99,10 @@ export interface ImportJob {
   /** Only while queued: imports ahead of this one; 0 means it is next. */
   memoryWaitReason?: string;
   memoryQueueAhead?: number;
+  /** Only on a stopped rebuild read by itself: false when going on would stop in the same place. */
+  memoryResumable?: boolean;
+  /** Only on a stopped rebuild: what going on would hold. Absent when the import is free. */
+  memoryRemainingCap?: number;
   preview?: ImportPreview;
   errorCode?: string;
   errorLine?: number;
@@ -143,6 +149,8 @@ export interface CommitImportOptions {
   title?: string;
   branchPolicy?: BranchPolicy;
   rebuildMemory: boolean;
+  /** The most the player was told this can cost; a higher one is refused with `quote_changed`. */
+  maxCredits: number;
 }
 
 export const PRE_CONVERSATION_ACTIVE_STATUSES: ReadonlySet<ImportStatus> = new Set([
@@ -232,19 +240,30 @@ export function importSettlement(job: ImportJob): ImportSettlement {
 }
 
 /** Credits a recent-chat row reports as held: only while running and still holding some. */
+/** A rebuild that stopped because the organised memory did not fit; the import page is where it goes on. */
+export function stoppedForRoom(errorCode: string | undefined): boolean {
+  return errorCode === "memory_full" || errorCode === "no_capacity_gain";
+}
+
 /**
- * A rebuild that read everything but whose organised memory does not fit the current model.
- * The refund sentence appears only when the server reports credits actually came back; a waived
- * import never held any, so it says that instead of describing the hold.
+ * What a stopped rebuild says, as whole sentences to join: what is kept, why it stopped, and that
+ * credits came back when some did. One that cannot go on says so first and ends with who to ask.
  */
-export function memoryFullKeys(job: Pick<ImportJob, "memoryWaived" | "memoryRefundedCredits">): string[] {
-  if (job.memoryWaived === true)
-    return ["importChat.failed.memoryFullBody", "importChat.failed.memoryFullResumeWaived", "importChat.rebuild.waivedNote"];
+export function stoppedSentences(
+  job: Pick<ImportJob, "errorCode" | "memoryResumable" | "memoryRefundedCredits" | "memoryCompletedMessages" | "memoryTotalMessages">,
+): string[] {
+  const stuck = job.memoryResumable === false;
+  const reason = stuck ? undefined : {
+    insufficient_balance: "reasonBalance", upstream_refused: "reasonRefusal", refusal: "reasonRefusal",
+    model_unavailable: "reasonService", credit_cap_exceeded: "reasonCap",
+  }[job.errorCode ?? ""];
   return [
-    "importChat.failed.memoryFullBody",
-    ...((job.memoryRefundedCredits ?? 0) > 0 ? ["importChat.failed.memoryFullRefund"] : []),
-    "importChat.failed.memoryFullResume",
-  ];
+    ...(stuck ? ["reasonStuck"] : []),
+    messageProgress(job)?.done ? "saved" : "savedNone",
+    ...(reason ? [reason] : []),
+    ...((job.memoryRefundedCredits ?? 0) > 0 ? ["refunded"] : []),
+    ...(stuck ? ["contactHint"] : []),
+  ].map(key => `importChat.failed.${key}`);
 }
 
 /** The commit confirmation copy: a waived import holds and charges nothing, so it gets its own wording. */
@@ -429,14 +448,6 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function modelDisplayName(code?: string): string {
-  if (!code) return "DeepSeek V4.1 Flash";
-  if (code.toLowerCase().includes("deepseek-v4.1-flash") || code.toLowerCase().includes("deepseek-v4-flash")) {
-    return "DeepSeek V4.1 Flash";
-  }
-  return code;
-}
-
 export function mapImportErrorMessage(
   code: string | undefined,
   errorLine: number | undefined,
@@ -523,6 +534,11 @@ export function extractApiCode(err: unknown): { status: number; code: string } {
  */
 export function isImportPaused(err: unknown): boolean {
   return err instanceof ApiError && err.code === "import_unavailable";
+}
+
+/** The cost went up after the page was read: nothing was started or charged. */
+export function isQuoteChanged(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 409 && err.code === "quote_changed";
 }
 
 /**

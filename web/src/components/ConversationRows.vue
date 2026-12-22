@@ -5,7 +5,7 @@ import {useLocalePath} from '@/lib/use-locale';
 import {displayName} from '@/lib/display-name';
 import {platformPath} from '@/lib/connection-ui';
 import {hueFrom,relativeTime} from '@/lib/format';
-import {conversationHeldCredits,messageProgress, rebuildWait} from '@/lib/conv-import';
+import {conversationHeldCredits,messageProgress, rebuildWait, stoppedForRoom} from '@/lib/conv-import';
 import {wrapTab} from '@/lib/focus-trap';
 import type {ConversationSummary} from '@/lib/library';
 import AccountIcon from './AccountIcon.vue';
@@ -23,11 +23,15 @@ const isMerging=(c:ConversationSummary)=>c.memoryRebuildStatus==='running'&&c.me
 /** How full the bar is; undefined keeps it indeterminate (queued, nothing organised yet, or no counts). */
 const barRatio=(c:ConversationSummary)=>c.memoryRebuildStatus==='running'&&messageProgress(c)?.ratio||undefined;
 const isRebuildFailed=(c:ConversationSummary)=>c.memoryRebuildStatus==='failed';
+/** Stopped for lack of room: only the import page knows whether it can go on. */
+const rowHref=(c:ConversationSummary)=>{
+ const id=encodeURIComponent(c.cardNumber??c.conversationRoleId);
+ return isRebuildFailed(c)&&stoppedForRoom(c.memoryErrorCode)&&c.importJobId?`/cards/${id}/import?job=${encodeURIComponent(c.importJobId)}`:`/play/${id}?resume=${encodeURIComponent(c.conversationId)}`;
+};
 const isClosed=(c:ConversationSummary)=>!c.memoryRebuildStatus&&c.canGenerate===false;
 const held=(c:ConversationSummary)=>conversationHeldCredits(c);
 const fmtNum=(n:number)=>new Intl.NumberFormat(locale.value).format(n);
 const rebuildSub=(c:ConversationSummary)=>{
- const done=c.memoryCompletedSegments??0;
  if(c.memoryRebuildStatus==='pending'){
   const wait=rebuildWait(c);
   if(wait.kind==='queue')return wait.ahead?t('library.rebuild.queueAhead',{n:fmtNum(wait.ahead)},wait.ahead):t('library.rebuild.queueNext');
@@ -44,7 +48,8 @@ const rebuildSub=(c:ConversationSummary)=>{
    :c.memoryErrorCode==='credit_cap_exceeded'
     ?'library.rebuild.failedCapSub'
     :'library.rebuild.failedSub';
-  return t(key,{done});
+  const progress=messageProgress(c);
+  return progress?.done?t(key,{done:fmtNum(progress.done),total:fmtNum(progress.total)},progress.total):t(`${key}NoCount`);
  }
  return t(c.canGenerate===false?'library.historyHint':'library.resumeHint');
 };
@@ -85,7 +90,7 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',key);window.removeEv
  <div class="library__rows">
   <TransitionGroup name="conversation-row">
    <article v-for="chat in chats" :key="chat.conversationId" class="conversation panel" :class="{'conversation--closed':isClosed(chat)}">
-    <a class="conversation__link" :href="platformPath(lp(`/play/${encodeURIComponent(chat.cardNumber??chat.conversationRoleId)}?resume=${encodeURIComponent(chat.conversationId)}`),chat.provider)" :aria-disabled="locked||undefined" @click="locked&&$event.preventDefault()">
+    <a class="conversation__link" :href="platformPath(lp(rowHref(chat)),chat.provider)" :aria-disabled="locked||undefined" @click="locked&&$event.preventDefault()">
      <CoverImg v-if="chat.roleAvatar" class="conversation__avatar" :src="chat.roleAvatar" loading="lazy" /><span v-else class="conversation__avatar mono" :style="{'--h':hueFrom(chat.roleName)}"><AccountIcon name="cards" /></span>
      <div class="conversation__body">
       <div class="conversation__heading">

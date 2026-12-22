@@ -5,7 +5,7 @@ import {
   importBalanceShortfall,
   importSettlement,
   mapImportErrorMessage,
-  memoryFullKeys,
+  stoppedSentences,
   rebuildHoldView,
   type ImportJob,
 } from "../src/lib/conv-import";
@@ -117,16 +117,23 @@ describe("commitConfirmKeys", () => {
   });
 });
 
-describe("memoryFullKeys", () => {
-  const [body, refund, resume] = ["memoryFullBody", "memoryFullRefund", "memoryFullResume"].map(key => `importChat.failed.${key}`);
-  it("mentions returned credits only when the server reports some came back", () => {
-    expect(memoryFullKeys(job({ memoryRefundedCredits: 300 }))).toEqual([body, refund, resume]);
-    expect(memoryFullKeys(job({ memoryRefundedCredits: 0 }))).toEqual([body, resume]);
-    expect(memoryFullKeys(job({}))).toEqual([body, resume]);
+describe("stoppedSentences", () => {
+  const say = (over: object) => stoppedSentences(job({ memoryCompletedMessages: 480, memoryTotalMessages: 1200, ...over })).map(k => k.replace("importChat.failed.", ""));
+  it("says what is kept, then why it stopped, and mentions returned credits only when some came back", () => {
+    expect(say({ errorCode: "memory_full", memoryRefundedCredits: 300 })).toEqual(["saved", "refunded"]);
+    expect(say({ errorCode: "memory_full", memoryRefundedCredits: 0 })).toEqual(["saved"]);
+    expect(say({ errorCode: "insufficient_balance" })).toEqual(["saved", "reasonBalance"]);
+    expect(say({ errorCode: "refusal" })).toEqual(say({ errorCode: "upstream_refused" }));
+    expect(say({ errorCode: "model_unavailable" })).toEqual(["saved", "reasonService"]);
+    expect(say({ errorCode: "credit_cap_exceeded" })).toEqual(["saved", "reasonCap"]);
   });
-  it("never describes a hold for a waived import", () => {
-    expect(memoryFullKeys(job({ memoryWaived: true, memoryRefundedCredits: 300 })))
-      .toEqual([body, "importChat.failed.memoryFullResumeWaived", "importChat.rebuild.waivedNote"]);
+  it("does not invent a count when nothing was organised or the server gives none", () => {
+    expect(say({ memoryCompletedMessages: 0 })).toEqual(["savedNone"]);
+    expect(say({ memoryTotalMessages: undefined })).toEqual(["savedNone"]);
+  });
+  it("sends the player to the team when going on cannot help", () => {
+    expect(say({ errorCode: "memory_full", memoryResumable: false, memoryRefundedCredits: 300 })).toEqual(["reasonStuck", "saved", "refunded", "contactHint"]);
+    expect(say({ errorCode: "memory_full", memoryResumable: true })).toEqual(["saved"]);
   });
 });
 
@@ -135,7 +142,7 @@ describe("hold wording in every locale", () => {
   const dicts = { "zh-Hant": zhHant, "zh-Hans": zhHans, en, ja, ko } as Record<string, Record<string, string>>;
   const vars = (text: string) => [...new Set(text.match(/\{\w+\}/g) ?? [])].sort();
   const keys = [
-    "importChat.quote.pricingNote", "importChat.quote.insufficientTitle", "importChat.quote.insufficientBody",
+    "importChat.quote.pricingNote", "importChat.quote.insufficientBody",
     "importChat.confirm.title", "importChat.confirm.body", "importChat.confirm.submit",
     "importChat.confirm.waivedTitle", "importChat.confirm.waivedBody", "importChat.confirm.waivedSubmit",
     "importChat.rebuild.heldLabel", "importChat.rebuild.heldValue", "importChat.rebuild.usedLabel", "importChat.rebuild.usedAtCap",
@@ -144,6 +151,9 @@ describe("hold wording in every locale", () => {
     "importChat.done.summaryWithMemory", "importChat.done.actualLabel", "importChat.done.actualValue",
     "importChat.done.refundLabel", "importChat.done.refundValue", "importChat.done.capSettleLabel", "importChat.done.capSettleValue",
     "library.rebuild.heldNote",
+    ...["saved", "savedNone", "reasonBalance", "reasonRefusal", "reasonService", "reasonCap", "reasonStuck", "refunded", "contactHint", "contact", "holdNote", "resume", "resuming"].map(k => `importChat.failed.${k}`),
+    ...["failedSub", "failedBalanceSub", "failedCapSub"].flatMap(k => [`library.rebuild.${k}`, `library.rebuild.${k}NoCount`]),
+    "importChat.tooLong.title", "importChat.tooLong.body", "importChat.quote.changed", "importChat.parse.body",
   ];
   it("has every hold message with the same placeholders as the source language", () => {
     for (const key of keys) {
@@ -153,7 +163,12 @@ describe("hold wording in every locale", () => {
         expect(vars(dicts[code][key]), `${code} ${key}`).toEqual(source);
       }
     }
-    expect(vars(dicts["zh-Hant"]["importChat.quote.insufficientBody"])).toEqual(["{balance}", "{estimated}", "{maxCredits}", "{shortfall}"]);
+    expect(vars(dicts["zh-Hant"]["importChat.quote.insufficientBody"])).toEqual(["{balance}", "{shortfall}"]);
+  });
+  it("never names the model, sections or context capacity anywhere in the import flow", () => {
+    const banned = { "zh-Hant": /模型|線路|章|段記憶|容量|DeepSeek/, "zh-Hans": /模型|线路|章|段记忆|容量|DeepSeek/, en: /\bmodel|\blane|chapter|section|capacity|DeepSeek/i, ja: /モデル|回線|章|セクション|容量|DeepSeek/, ko: /모델|회선|장으로|챕터|구간|용량|DeepSeek/ };
+    for (const code of locales) for (const [key, value] of Object.entries(dicts[code]))
+      if (/^(importChat|library\.rebuild)\./.test(key)) expect(value, `${code} ${key}`).not.toMatch(banned[code]);
   });
   it("never mentions holding or charging in the waived confirmation", () => {
     for (const code of locales) {

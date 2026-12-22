@@ -47,18 +47,17 @@ async function mountPage(initial: Partial<ImportJob>) {
 
 it("resumes the same job at 16 saved sections when the estimate grows from 17 to 25", async () => {
   await mountPage(job("memory_failed", 16, 17, "no_capacity_gain"));
-  expect(root.textContent).toContain("摘要太長");
-  expect(root.textContent).toContain("16 段");
+  expect(root.textContent).toContain("對話紀錄已保存");
   expect(root.querySelector("[role=progressbar]")).toBeNull();
   api.retry.mockResolvedValueOnce(job("memory_pending", 16, 17));
   root.querySelector<HTMLButtonElement>(".ci__actions button.btn--primary")!.click();
-  await vi.waitFor(() => expect(root.textContent).toContain("記憶重建排隊中"));
+  await vi.waitFor(() => expect(root.textContent).toContain("記憶整理排隊中"));
   expect(api.retry).toHaveBeenCalledExactlyOnceWith("test", "job");
   for (const [done, total] of [[16, 25], [20, 25], [25, 25]]) {
     // A server without message counts: status only. The section estimate grows, so it is never shown as progress.
     api.read.mockResolvedValueOnce(job("memory_running", done, total));
     document.dispatchEvent(new Event("visibilitychange"));
-    await vi.waitFor(() => expect(root.querySelector(".ci__section-title")?.textContent).toBe("記憶重建中"));
+    await vi.waitFor(() => expect(root.querySelector(".ci__section-title")?.textContent).toBe("記憶整理中"));
     expect(root.querySelector(".ci__chip--accent")).toBeNull();
     expect(root.textContent).not.toMatch(/%|剩餘|25/);
     const bar = root.querySelector("[role=progressbar]")!;
@@ -67,21 +66,14 @@ it("resumes the same job at 16 saved sections when the estimate grows from 17 to
   }
   api.read.mockResolvedValueOnce(job("ready", 25, 25));
   document.dispatchEvent(new Event("visibilitychange"));
-  await vi.waitFor(() => expect(root.querySelector(".ci__section-title")?.textContent).toContain("記憶重建完成"));
+  await vi.waitFor(() => expect(root.querySelector(".ci__section-title")?.textContent).toContain("記憶整理完成"));
   expect(root.querySelector("[role=progressbar]")).toBeNull();
 });
 
-it("explains a rebuild whose organised memory does not fit, and still offers to resume", async () => {
-  await mountPage({ ...job("memory_failed", 25, 25, "memory_full"), memoryRefundedCredits: 300 });
-  expect(root.querySelector("[role=alert]")?.textContent).toMatch(/^對話已全部讀完.+沒用到的積分已退回。按「繼續重建」只重做最後的整理/);
-  expect(root.querySelector(".ci__actions button.btn--primary")?.textContent).toContain("繼續重建");
-});
-
 it.each(["upstream_refused", "refusal"])("preserves the refusal reason and saved count for %s", async code => {
-  await mountPage(job("memory_failed", 20, 25, code));
+  await mountPage({ ...job("memory_failed", 20, 25, code), ...messages(480) });
   expect(root.textContent).toContain("內容限制");
-  expect(root.textContent).toContain("20 段");
-  expect(root.textContent).not.toContain("摘要太長");
+  expect(root.textContent).toContain("已整理 480／共 1,200 則");
 });
 
 it("keeps the credit hold next to durable progress and shows the refund only on completion", async () => {
@@ -113,11 +105,11 @@ it("ignores an earlier running poll arriving after a pause for the same job", as
   document.dispatchEvent(new Event("visibilitychange"));
   await vi.waitFor(() => expect(api.read).toHaveBeenCalledTimes(2));
   document.dispatchEvent(new Event("visibilitychange"));
-  await vi.waitFor(() => expect(root.textContent).toContain("已達單次重建費用上限"));
+  await vi.waitFor(() => expect(root.textContent).toContain("已達這次的上限"));
   finish(job("memory_running", 16, 25));
   await first;
   await nextTick();
-  expect(root.textContent).toContain("已達單次重建費用上限");
+  expect(root.textContent).toContain("已達這次的上限");
   expect(root.textContent).not.toContain("繼續重建");
 });
 
@@ -146,14 +138,14 @@ it("shows organised messages as the only progress and never reaches 100% before 
   expect(bar().classList).toContain("meter--indet");
 });
 
-const QUEUED = "記憶重建排隊中", STARTING = "準備開始記憶重建";
+const QUEUED = "記憶整理排隊中", STARTING = "準備開始記憶整理";
 it.each([
   ["full site", { ...messages(0), memoryWaitReason: "capacity", memoryQueueAhead: 3 }, QUEUED, "前面還有 3 筆"],
   ["full site, next in line", { ...messages(0), memoryWaitReason: "capacity", memoryQueueAhead: 0 }, QUEUED, "下一筆就是這段對話"],
   ["own other import", { ...messages(0), memoryWaitReason: "own_import" }, QUEUED, "另一筆匯入完成後就會開始"],
   ["starts right away", messages(0), STARTING, "通常幾秒內就會開始"],
-  ["a reason added later", { ...messages(0), memoryWaitReason: "later" }, QUEUED, "正在排隊等待記憶重建"],
-  ["a server without message counts", {}, QUEUED, "正在排隊等待記憶重建"],
+  ["a reason added later", { ...messages(0), memoryWaitReason: "later" }, QUEUED, "正在排隊等待記憶整理"],
+  ["a server without message counts", {}, QUEUED, "正在排隊等待記憶整理"],
 ])("tells a queued import why it waits: %s", async (_, state, title, copy) => {
   await mountPage({ ...job("memory_pending", 0, 25), ...state });
   expect(root.querySelector(".ci__section-title")?.textContent).toBe(title);
@@ -184,7 +176,7 @@ it("gives each recent chat one line: queue place, organised messages, or merging
   app.mount(root);
   expect([...root.querySelectorAll(".conversation__preview")].map(p => p.textContent)).toEqual([
     "排隊中，前面還有 3 筆", "排隊中，下一筆就是這段對話", "已整理 480／共 1,200 則", "正在整合前面的記憶", "正在整理對話記憶",
-    "等待中，另一筆匯入完成後開始", "準備開始記憶重建",
+    "等待中，另一筆匯入完成後開始", "準備開始記憶整理",
   ]);
   const bars = [...root.querySelectorAll("[role=progressbar]")];
   expect(bars.map(b => b.getAttribute("aria-valuenow"))).toEqual([null, null, "40", "40", null, null, null]);
@@ -238,7 +230,7 @@ it("aborts a stuck progress read, retries once on the next interval and ignores 
   await vi.advanceTimersByTimeAsync(6000);
   finish(job("memory_pending", 16, 17));
   await vi.advanceTimersByTimeAsync(60_000);
-  expect(root.textContent).toContain("記憶重建完成");
+  expect(root.textContent).toContain("記憶整理完成");
   expect(api.read).toHaveBeenCalledTimes(3);
   expect(api.retry).not.toHaveBeenCalled();
 });
@@ -261,7 +253,7 @@ it("cancels the prior job on navigation and stops reading on unmount", async () 
   expect(api.read).toHaveBeenCalledTimes(4);
 });
 
-it("keeps saved sections on a paused chat and never presents them as progress", () => {
+it("counts messages on a paused chat and never shows sections", () => {
   const chat: ConversationSummary = {
     conversationId: "c", conversationRoleId: "r", conversationTitle: "Chat",
     roleName: "Card", roleAvatar: "", provider: "arkolink", memoryCompletedSegments: 16,
@@ -270,15 +262,23 @@ it("keeps saved sections on a paused chat and never presents them as progress", 
     { ...chat, memoryRebuildStatus: "pending" },
     { ...chat, conversationId: "r", memoryRebuildStatus: "running", memoryTotalSegments: 25, memoryHeldCredits: 57 },
     { ...chat, conversationId: "f", memoryRebuildStatus: "failed", memoryTotalSegments: 17 },
+    { ...chat, conversationId: "m", memoryRebuildStatus: "failed", ...messages(480) },
   ] }).use(i18n);
   app.mount(root);
   const rows = root.querySelectorAll(".conversation");
-  expect(rows).toHaveLength(3);
+  expect(rows).toHaveLength(4);
   expect(root.querySelectorAll(".conversation__hold")).toHaveLength(1);
   expect(rows[1].querySelector(".conversation__hold")?.textContent).toContain("預扣中 57 積分");
-  expect(rows[2].textContent).toContain("16 段");
+  expect(rows[2].textContent).toContain("整理中斷 · 對話紀錄已保存");
+  expect(rows[3].textContent).toContain("整理中斷 · 已整理 480／共 1,200 則");
   for (const row of rows) {
-    expect(row.textContent).not.toMatch(/%|剩餘|／17|／25/);
+    expect(row.textContent).not.toMatch(/%|剩餘|／17|／25|段/);
   }
   expect(root.querySelector("[aria-valuenow]")).toBeNull();
+});
+
+it.each([["memory_full", "/cards/7/import?job=job"], ["insufficient_balance", "/play/7?resume=c"]])("opens where a chat stopped by %s can go on", (memoryErrorCode, href) => {
+  app = createApp(ConversationRows, { chats: [{ provider: "arkolink", conversationId: "c", conversationRoleId: "r", cardNumber: "7", roleName: "Card", roleAvatar: "", memoryRebuildStatus: "failed", memoryErrorCode, importJobId: "job" }] }).use(i18n);
+  app.mount(root);
+  expect(root.querySelector(".conversation__link")?.getAttribute("href")).toContain(href);
 });

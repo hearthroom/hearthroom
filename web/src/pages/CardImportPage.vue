@@ -4,7 +4,7 @@
  * 獨立窄頁（.page.page--narrow，petAway: true），涵蓋選檔與本機預檢、4 MiB 分塊可續傳上傳、
  * 伺服器背景解析、唯讀預覽與標準價估價確認、寫入進度、背景記憶重建與斷點重試。
  */
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, inject, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import { useSession } from "@/lib/session";
@@ -29,6 +29,7 @@ import {
   getImportJob,
   importCommitDialogHandlers,
   isImportPaused,
+  isQuoteChanged,
   importBalanceShortfall,
   importSettlement,
   isRetryableFailedJob,
@@ -37,18 +38,18 @@ import {
   messageProgress,
   MAX_IMPORT_BYTES,
   MAX_IMPORT_MB,
-  modelDisplayName,
   PRE_CONVERSATION_ACTIVE_STATUSES,
   PROGRESS_POLL_DEADLINE_MS,
   rebuildHoldView,
   rebuildWait,
   commitConfirmKeys,
-  memoryFullKeys,
+  stoppedSentences,
   retryImportJob,
   uploadFileResumable,
   type BranchPolicy,
   type ImportJob,
 } from "@/lib/conv-import";
+import { siteLinksKey } from "@/lib/site-links";
 import CoverImg from "@/components/CoverImg.vue";
 import AccountIcon from "@/components/AccountIcon.vue";
 
@@ -91,6 +92,8 @@ const deletingConv = ref(false);
 const openingChat = ref(false);
 
 const saveTitle = ref("");
+/** 按「繼續」後伺服器說積分不夠：停住的匯入沒有餘額資料，只能這樣知道 */
+const resumeShort = ref(false);
 const branchPolicy = ref<BranchPolicy>("last_complete");
 
 let uploadAbort: AbortController | null = null;
@@ -228,34 +231,25 @@ const failedJobMessage = computed(() => {
   return mapImportErrorMessage(job.value.errorCode, job.value.errorLine, isRetryableFailedJob(job.value), t);
 });
 
-const memoryFailedTitle = computed(() => {
-  if (job.value?.errorCode === "insufficient_balance") return t("importChat.failed.balanceTitle");
-  return t("importChat.failed.otherTitle");
-});
+const memoryFailedTitle = computed(() =>
+  t(job.value?.errorCode === "insufficient_balance" ? "importChat.failed.balanceTitle" : "importChat.failed.otherTitle"));
 
 const memoryFailedBody = computed(() => {
   if (!job.value) return "";
-  const done = fmtNum(job.value.memoryCompletedSegments);
-  const actualCredits = fmtNum(job.value.memoryActualCredits);
-  switch (job.value.errorCode) {
-    case "insufficient_balance":
-      return t("importChat.failed.balanceBody", { done, actualCredits });
-    case "no_capacity_gain":
-      return t("importChat.failed.compressionBody", { done, actualCredits });
-    case "upstream_refused":
-    case "refusal":
-      return t("importChat.failed.refusalBody", { done, actualCredits });
-    case "model_unavailable":
-      return t("importChat.failed.modelBody", { done });
-    case "credit_cap_exceeded":
-      return t("importChat.failed.capReachedBody", { done, actualCredits });
-    case "memory_full":
-      // 三句都是完整的句子；中日文句子之間不空格
-      return memoryFullKeys(job.value).map(key => t(key)).join(/^(zh|ja)/.test(locale.value) ? "" : " ");
-    default:
-      return t("importChat.failed.otherBody", { done, actualCredits });
-  }
+  const params = {
+    done: fmtNum(job.value.memoryCompletedMessages),
+    total: fmtNum(job.value.memoryTotalMessages),
+    actualCredits: fmtNum(job.value.memoryActualCredits),
+  };
+  // 每句都完整；中日文句子之間不空格
+  return stoppedSentences(job.value).map(key => t(key, params)).join(/^(zh|ja)/.test(locale.value) ? "" : " ");
 });
+/** Going on would only stop in the same place, or the rebuild already spent all it may. */
+const canResume = computed(() => job.value?.memoryResumable !== false && job.value?.errorCode !== "credit_cap_exceeded");
+const needsTopUp = computed(() => resumeShort.value || job.value?.errorCode === "insufficient_balance");
+
+const siteLinks = inject(siteLinksKey, null);
+const discordInvite = computed(() => siteLinks?.value.discordInvite?.trim() || "");
 
 function showToast(msg: string) {
   toastMessage.value = msg;
@@ -287,6 +281,7 @@ function hydratePreviewDefaults(j: ImportJob) {
 }
 
 function setActiveJob(next: ImportJob | null, syncQuery = true) {
+  if (next?.importId !== job.value?.importId || next?.status !== job.value?.status) resumeShort.value = false;
   job.value = next;
   if (next) {
     hydratePreviewDefaults(next);
@@ -609,11 +604,21 @@ async function executeCommit() {
   const targetId = job.value.importId;
   const token = await session.accessToken();
   if (!token) throw new Error("unauthorized");
-  const committed = await commitImportJob(token, targetId, {
-    title: saveTitle.value.trim(),
-    branchPolicy: branchPolicy.value,
-    rebuildMemory: isLongConversation.value,
-  });
+  let committed: ImportJob;
+  try {
+    committed = await commitImportJob(token, targetId, {
+      title: saveTitle.value.trim(),
+      branchPolicy: branchPolicy.value,
+      rebuildMemory: isLongConversation.value,
+      maxCredits: quoteCap.value,
+    });
+  } catch (err) {
+    if (!isQuoteChanged(err)) throw err;
+    // 沒開始也沒扣點：重新報價，由玩家再按一次
+    await refreshCurrentJob();
+    if (!actionError.value) actionError.value = t("importChat.quote.changed");
+    return;
+  }
   if (committed.importId !== targetId) {
     showToast(t("importChat.commit.dedupedToast"));
   }
@@ -621,7 +626,7 @@ async function executeCommit() {
 }
 
 async function onSubmitCommit() {
-  if (!job.value || !preview.value || committing.value || insufficientBalance.value) return;
+  if (!job.value || !preview.value || committing.value || insufficientBalance.value || preview.value.tooLong) return;
   actionError.value = "";
   if (!isLongConversation.value) {
     committing.value = true;
@@ -645,8 +650,6 @@ async function onSubmitCommit() {
     message: t(copy.body, {
       messages: fmtNum(pv.messageCount),
       cardName: cardName.value || pv.characterName || routeId.value,
-      model: modelDisplayName(pv.memoryModel),
-      chapters: fmtNum(pv.estimatedChapters),
       credits: fmtNum(pv.estimatedCredits),
       maxCredits: fmtNum(pv.maxCredits || pv.estimatedCredits),
     }),
@@ -665,6 +668,7 @@ async function onRetryJob() {
   if (!job.value || retrying.value) return;
   retrying.value = true;
   actionError.value = "";
+  resumeShort.value = false;
   try {
     const token = await session.accessToken();
     if (!token) return;
@@ -673,6 +677,7 @@ async function onRetryJob() {
   } catch (err) {
     const { status, code } = extractApiCode(err);
     if (status === 402 || code === "insufficient_balance" || code === "insufficient_credits") {
+      resumeShort.value = true;
       actionError.value = t("importChat.failed.balanceTitle");
     } else {
       actionError.value = mapImportErrorMessage(code || "import_unavailable", undefined, true, t);
@@ -997,8 +1002,20 @@ onBeforeUnmount(() => {
           </details>
         </section>
 
+        <!-- Too long to organise: nothing to quote or start -->
+        <section v-if="preview.tooLong" class="panel ci__panel">
+          <h2 class="ci__section-title">{{ t("importChat.tooLong.title") }}</h2>
+          <div class="notice notice--error ci__note" role="alert">{{ t("importChat.tooLong.body") }}</div>
+          <div class="ci__actions ci__actions--primary">
+            <button type="button" class="btn btn--lg" @click="resetToFilePicker">{{ t("importChat.error.reselectFile") }}</button>
+            <button type="button" class="btn btn--ghost btn--danger" :disabled="cancelling" @click="cancelCurrentJob">
+              {{ t("importChat.cancel.button") }}
+            </button>
+          </div>
+        </section>
+
         <!-- Panel 2: Settings, quote & confirm -->
-        <section class="panel ci__panel">
+        <section v-else class="panel ci__panel">
           <div class="field">
             <label for="ci-save-title">{{ t("importChat.settings.saveNameLabel") }}</label>
             <input
@@ -1016,15 +1033,9 @@ onBeforeUnmount(() => {
           </div>
 
           <div v-else class="ci__quote">
-            <div class="ci__row-head">
-              <h2 class="ci__section-title">{{ t("importChat.memory.title") }}</h2>
-              <span class="chip">{{ modelDisplayName(preview.memoryModel) }}</span>
-            </div>
-            <p class="muted">{{ t("importChat.memory.desc") }}</p>
+            <h2 class="ci__section-title">{{ t("importChat.memory.title") }}</h2>
 
             <dl class="ci__kv ci__kv--box">
-              <dt>{{ t("importChat.quote.chaptersLabel") }}</dt>
-              <dd class="ci__num">{{ t("importChat.quote.chaptersValue", { chapters: fmtNum(preview.estimatedChapters) }, preview.estimatedChapters) }}</dd>
               <dt>{{ t("importChat.quote.timeLabel") }}</dt>
               <dd class="ci__num">{{ formatRebuildDuration(preview.estimatedSeconds, t) }}</dd>
               <template v-if="job?.memoryWaived === true">
@@ -1037,16 +1048,11 @@ onBeforeUnmount(() => {
                 <dt>{{ t("importChat.quote.capLabel") }}</dt>
                 <dd class="ci__num ci__num--strong">{{ t("importChat.quote.capValue", { maxCredits: fmtNum(quoteCap) }, quoteCap) }}</dd>
               </template>
-              <template v-if="job?.memoryWaived !== true && typeof preview.availableCredits === 'number'">
-                <dt>{{ t("importChat.quote.balanceLabel") }}</dt>
-                <dd class="ci__num" :class="{ 'ci__num--danger': insufficientBalance }">{{ t("importChat.quote.balanceValue", { balance: fmtNum(preview.availableCredits) }, preview.availableCredits) }}</dd>
-              </template>
             </dl>
-            <p class="subtle">{{ job?.memoryWaived === true ? t("importChat.rebuild.waivedNote") : t("importChat.quote.pricingNote", { maxCredits: fmtNum(quoteCap) }) }}</p>
+            <p class="subtle">{{ job?.memoryWaived === true ? t("importChat.rebuild.waivedNote") : t("importChat.quote.pricingNote") }}</p>
 
             <div v-if="insufficientBalance" class="notice notice--error ci__shortfall" role="alert">
-              <strong>{{ t("importChat.quote.insufficientTitle") }}</strong>
-              <p>{{ t("importChat.quote.insufficientBody", { maxCredits: fmtNum(quoteCap), estimated: fmtNum(preview.estimatedCredits), balance: fmtNum(preview.availableCredits), shortfall: fmtNum(balanceShortfall) }) }}</p>
+              <p>{{ t("importChat.quote.insufficientBody", { balance: fmtNum(preview.availableCredits), shortfall: fmtNum(balanceShortfall) }) }}</p>
               <div class="ci__inline-actions">
                 <a class="btn btn--sm btn--primary" :href="walletHref" target="_blank" rel="noopener">{{ t("importChat.quote.topUp") }}</a>
                 <button type="button" class="btn btn--sm" :disabled="rechecking" @click="refreshCurrentJob">
@@ -1161,8 +1167,6 @@ onBeforeUnmount(() => {
             <dt>{{ t("importChat.quote.creditsLabel") }}</dt>
             <dd class="ci__num ci__num--wrap">{{ t("importChat.rebuild.creditsRow", { actual: fmtNum(job.memoryActualCredits), estimated: fmtNum(job.memoryEstimatedCredits) }) }}</dd>
           </template>
-          <dt>{{ t("importChat.rebuild.modelRow") }}</dt>
-          <dd>{{ modelDisplayName(job.memoryModel) }}</dd>
         </dl>
         <p v-if="holdView.kind === 'pending'" class="subtle">{{ t("importChat.rebuild.pendingHoldNote", { maxCredits: fmtNum(holdView.maxCredits) }) }}</p>
         <p v-else-if="holdView.kind === 'held'" class="subtle">{{ t("importChat.rebuild.holdNote", { maxCredits: fmtNum(holdView.maxCredits), held: fmtNum(holdView.held) }) }}</p>
@@ -1203,7 +1207,7 @@ onBeforeUnmount(() => {
         <p class="muted">
           {{
             job.memoryTotalSegments > 0
-              ? t("importChat.done.summaryWithMemory", { messages: fmtNum(job.totalMessages), segments: fmtNum(job.memoryCompletedSegments) })
+              ? t("importChat.done.summaryWithMemory", { messages: fmtNum(job.totalMessages) })
               : t("importChat.done.bodyHistoryOnly", { messages: fmtNum(job.totalMessages) }, job.totalMessages)
           }}
         </p>
@@ -1246,21 +1250,23 @@ onBeforeUnmount(() => {
           <span class="chip ci__chip--danger">{{ t("importChat.chip.failed") }}</span>
         </div>
 
-        <div class="notice notice--error" role="alert">{{ memoryFailedBody }}</div>
+        <div class="notice notice--error ci__note" role="alert">{{ memoryFailedBody }}</div>
+        <p v-if="canResume && !needsTopUp && job.memoryRemainingCap && job.memoryWaived !== true" class="muted ci__note">{{ t("importChat.failed.holdNote", { remainingCap: fmtNum(job.memoryRemainingCap) }) }}</p>
 
         <div class="ci__actions ci__actions--primary">
+          <a v-if="job.memoryResumable === false && discordInvite" class="btn btn--primary btn--lg" :href="discordInvite" target="_blank" rel="noopener">{{ t("importChat.failed.contact") }}</a>
           <button
-            v-if="job.errorCode !== 'credit_cap_exceeded'"
+            v-if="canResume"
             type="button"
             class="btn btn--primary btn--lg"
             :disabled="retrying"
             @click="onRetryJob"
           >
             <AccountIcon v-if="retrying" name="refresh" class="ci__spin" />
-            <span>{{ t("library.rebuild.resumeLink") }}</span>
+            <span>{{ t(retrying ? "importChat.failed.resuming" : "importChat.failed.resume") }}</span>
           </button>
           <a
-            v-if="job.errorCode === 'insufficient_balance'"
+            v-if="canResume && needsTopUp"
             class="btn btn--lg"
             :href="walletHref"
             target="_blank"

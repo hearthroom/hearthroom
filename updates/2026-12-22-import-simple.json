@@ -1,0 +1,17 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "匯入很長的對話現在比較不會停住，之前停住的也能接著做。",
+    "zh-Hans": "导入很长的对话现在比较不会停住，之前停住的也能接着做。",
+    "en": "Long chat imports are less likely to stop partway now, and stopped ones can continue.",
+    "ja": "長い会話のインポートが途中で止まりにくくなり、止まったものも続けられます。",
+    "ko": "긴 대화 가져오기가 중간에 덜 멈추고, 멈췄던 것도 이어서 할 수 있어요."
+  },
+  "body": {
+    "zh-Hant": "開始前可看到預估時間、預估消耗和最多扣除的積分，沒用完的退回；接著做時已完成的不重複扣；太長的對話會在開始前告知且不扣積分。",
+    "zh-Hans": "开始前可看到预估时间、预估消耗和最多扣除的积分，没用完的退回；接着做时已完成的不重复扣；太长的对话会在开始前告知且不扣积分。",
+    "en": "Before starting you'll see the time, estimated cost and maximum charge, with unused credits returned; finished parts aren't charged again, and a chat that's too long is flagged before you start, at no cost.",
+    "ja": "開始前に時間、想定消費、最大消費が表示され、未使用分は戻り、完了分は二重に消費されず、長すぎる会話は開始前にお知らせしてポイントを消費しません。",
+    "ko": "시작 전에 예상 시간, 예상 소모, 최대 차감을 보여 주고 남은 포인트는 돌려드리며, 완료된 부분은 다시 차감되지 않고 너무 긴 대화는 시작 전에 알려 드리며 차감하지 않아요."
+  }
+}
