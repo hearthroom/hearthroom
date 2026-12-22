@@ -1,0 +1,17 @@
+{
+ "tier": "fix",
+ "title": {
+  "zh-Hant": "匯入功能正在改善，暫時停用。",
+  "zh-Hans": "导入功能正在改进，暂时停用。",
+  "en": "Chat import is paused while we improve it.",
+  "ja": "インポート機能は改善のため一時停止しています。",
+  "ko": "가져오기 기능은 개선하는 동안 잠시 사용할 수 없어요."
+ },
+ "body": {
+  "zh-Hant": "已匯入的對話和正在重建記憶的對話不受影響。",
+  "zh-Hans": "已导入的对话和正在重建记忆的对话不受影响。",
+  "en": "Chats you've already imported and memory rebuilds in progress aren't affected.",
+  "ja": "インポート済みの会話と、記憶を再構築中の会話には影響ありません。",
+  "ko": "이미 가져온 대화와 기억을 재구성 중인 대화는 영향을 받지 않아요."
+ }
+}
