@@ -173,6 +173,19 @@ it.each([
  expect(el.textContent).toContain('已整理 900／共 1,200 則');expect(el.querySelector('[role="alert"]')).toBeNull();
 });
 
+it.each(['pending', undefined])('distinguishes queued imports from ordinary replies when deletion becomes busy (%s)',async memoryRebuildStatus=>{
+ const chat={...rows[0],memoryRebuildStatus};
+ mock.list.mockResolvedValue({conversations:[chat,rows[1]],hasNextPage:false});
+ await router.push('/library?page=2');await settle();
+ await click('[data-conversation-menu="conv-1"]');await click('[data-action="delete"]');
+ mock.remove.mockResolvedValueOnce({results:[{roleId:'role-1',conversationId:'conv-1',status:'busy',deletedCount:0}],deletedCount:0});
+ await click('[data-confirm]');
+ const message=memoryRebuildStatus==='pending'?'importChat.rebuild.runningNoDelete':'library.manage.rowBusy';
+ expect(document.querySelector('[role="alert"]')?.textContent).toContain(i18n.global.t(message));
+ expect(mock.remove).toHaveBeenCalledTimes(1);
+ await click('[data-cancel]');
+});
+
 it('explains retry cancellation and the unused hold before deleting the selected chat',async()=>{
  const waiting={...rows[0],canGenerate:false,memoryRebuildStatus:'running',memoryWaitReason:'retry',memoryHeldCredits:57};
  mock.list.mockResolvedValue({conversations:[waiting,rows[1]],hasNextPage:false});

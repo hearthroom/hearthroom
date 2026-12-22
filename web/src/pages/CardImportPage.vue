@@ -299,6 +299,7 @@ function openListedJob(item: ImportJob) {
 
 function setActiveJob(next: ImportJob | null, syncQuery = true) {
   if (next?.importId !== job.value?.importId || next?.status !== job.value?.status) resumeShort.value = false;
+  if (next?.status === "cancelled") actionError.value = "";
   job.value = next;
   if (next) {
     if (next.status === "committing" || next.status === "importing" || isMemoryImport(next.status)) {
@@ -750,6 +751,8 @@ async function onDeleteImportedConversation() {
   const stillDeletable = () => job.value?.importId === targetJob.importId && job.value.conversationId === convId &&
     job.value.status === targetJob.status && (!waiting || retryWait.value);
   if (!ok || deletingConv.value || !stillDeletable()) return;
+  // A poll may confirm cancellation before the delete response (or a timeout) arrives.
+  const deletionSettled = () => job.value?.importId !== targetJob.importId || job.value.status === "cancelled";
   deletingConv.value = true;
   actionError.value = "";
   let submitted = false;
@@ -781,6 +784,7 @@ async function onDeleteImportedConversation() {
     submitted = true;
     if (selectionToken) {
       const res = await deleteConversations(token, selectionToken);
+      if (deletionSettled()) return;
       const outcome = res.results.find((r) => r.conversationId === convId);
       if (outcome?.status === "busy") {
         await refreshCurrentJob();
@@ -794,11 +798,12 @@ async function onDeleteImportedConversation() {
     } else {
       await deleteImportedConversation(token, convId);
     }
-    if (job.value?.importId !== targetJob.importId) return;
+    if (deletionSettled()) return;
     localFile.value = null;
     setActiveJob(null);
     await loadInitial();
   } catch (err) {
+    if (deletionSettled()) return;
     const { status, code } = extractApiCode(err);
     if (code === "conversation_memory_rebuilding") {
       await refreshCurrentJob();

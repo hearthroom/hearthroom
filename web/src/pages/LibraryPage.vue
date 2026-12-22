@@ -144,7 +144,10 @@ async function remove(chat:ConversationSummary){
    let result;
    try{result=await deleteConversations(token,preview.selectionToken);}catch(error){if((error as {code?:string}).code==='selection_expired')preview=undefined;if(error instanceof TypeError||Number((error as {status?:number}).status)>=500)throw new TypeError('uncertain_delete');throw new Error(t('library.recent.deleteFailed'));}
    const outcome=result.results.find(r=>r.conversationId===chat.conversationId);
-   if(outcome?.status==='busy')throw new Error(t(waitingForRebuildRetry(chat)?'importChat.rebuild.runningNoDelete':'library.manage.rowBusy'));
+   if(outcome?.status==='busy'){
+    const rebuilding=chat.memoryRebuildStatus==='pending'||chat.memoryRebuildStatus==='running';
+    throw new Error(t(rebuilding?'importChat.rebuild.runningNoDelete':'library.manage.rowBusy'));
+   }
    if(outcome?.status!=='deleted')throw new TypeError('uncertain_delete');
   }});
   if(ok){chats.value=chats.value.filter(c=>c.conversationId!==chat.conversationId);clearFailure();feedback(t('library.recent.deleted'));}

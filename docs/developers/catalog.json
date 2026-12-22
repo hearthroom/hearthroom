@@ -2931,6 +2931,8 @@
   "db77ff85ef617": "Total planned memory rebuild segments.",
   "d7b316855d971": "Completed and published memory rebuild segments.",
   "d19884e3e644c": "Failed memory rebuild segment attempts.",
+  "d1e90021d0367": "An optional reason for waiting. Pending imports can wait for another import by this player (own_import) or a free worker (capacity). A running import set aside for automatic retry has no active worker (retry). Only then may the player request deletion of a running import. The server checks again and can reject deletion if work has resumed. Deletion cancels future attempts and releases the unused hold on cleanup.",
+  "d4eea2381ab02": "Estimated number of eligible imports ahead at the last status check. Only present for capacity waits.",
   "d69226c3d5524": "Whether the uploaded raw export file has been deleted from private storage.",
   "d18fea6b4bab2": "Whether the temporary normalized transcript has been deleted.",
   "d83c99c6a8645": "Machine-readable failure code when the job fails or hits a cap.",

@@ -407,6 +407,36 @@ it.each(["preview", "expired", "lost", "error", "other404", "delete404"])("does 
   expect(root.textContent).toContain(i18n.global.t(key));
 });
 
+it.each(["before", "after"])("clears uncertain deletion feedback when the response is lost %s cancellation is polled", async order => {
+  await mountPage(retryingChat);
+  api.preview.mockResolvedValueOnce({ selectionToken: "selected" });
+  let disconnect!: () => void;
+  api.remove.mockImplementationOnce(() => new Promise((_, reject) => {
+    disconnect = () => reject(new TypeError("offline"));
+  }));
+  confirmRetryDeletion();
+  await vi.waitFor(() => expect(api.remove).toHaveBeenCalledTimes(1));
+  const pending = i18n.global.t("library.recent.resultPending");
+  if (order === "before") {
+    disconnect();
+    await vi.waitFor(() => expect(root.textContent).toContain(pending));
+    api.read.mockResolvedValueOnce(retryingChat);
+    document.dispatchEvent(new Event("visibilitychange"));
+    await vi.waitFor(() => expect(api.read).toHaveBeenCalledTimes(2));
+    expect(root.textContent).toContain(pending);
+  }
+  api.read.mockResolvedValueOnce(job("cancelled", 16, 25));
+  document.dispatchEvent(new Event("visibilitychange"));
+  await vi.waitFor(() => expect(root.textContent).toContain(i18n.global.t("importChat.status.cancelled")));
+  if (order === "after") {
+    disconnect();
+    await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  expect(root.textContent).not.toContain(pending);
+  expect(api.remove).toHaveBeenCalledTimes(1);
+  expect(api.direct).not.toHaveBeenCalled();
+});
+
 it.each([false, true])("rechecks the job after the preview and ignores repeat clicks (missing pointer: %s)", async missing => {
   await mountPage(retryingChat);
   let release!: () => void;

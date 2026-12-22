@@ -33113,6 +33113,20 @@
             "type": "integer",
             "description": "Failed memory rebuild segment attempts."
           },
+          "memoryWaitReason": {
+            "type": "string",
+            "enum": [
+              "own_import",
+              "capacity",
+              "retry"
+            ],
+            "description": "An optional reason for waiting. Pending imports can wait for another import by this player (own_import) or a free worker (capacity). A running import set aside for automatic retry has no active worker (retry). Only then may the player request deletion of a running import. The server checks again and can reject deletion if work has resumed. Deletion cancels future attempts and releases the unused hold on cleanup."
+          },
+          "memoryQueueAhead": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Estimated number of eligible imports ahead at the last status check. Only present for capacity waits."
+          },
           "memoryStage": {
             "type": "string",
             "enum": [
