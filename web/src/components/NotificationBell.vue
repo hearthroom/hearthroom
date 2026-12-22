@@ -277,9 +277,15 @@ function unlock() {
 }
 watch(
   visible,
-  (value) => {
+  (value, _previous, onCleanup) => {
     if (value) {
       previous = document.activeElement as HTMLElement | null;
+      // The panel teleports to body. Cover the header too, before the first paint.
+      const app = document.getElementById("app");
+      if (app && !app.inert) {
+        app.inert = true;
+        onCleanup(() => { app.inert = false; });
+      }
       oldOverflow = document.body.style.overflow;
       document.body.style.overflow = "hidden";
       if (popup.value) {

@@ -5,6 +5,7 @@ import { i18n } from "../src/lib/i18n";
 import CardImportPage from "../src/pages/CardImportPage.vue";
 import ConversationRows from "../src/components/ConversationRows.vue";
 import type { ConversationSummary } from "../src/lib/library";
+import type { ImportJob } from "../src/lib/conv-import";
 
 const api = vi.hoisted(() => ({ read: vi.fn(), retry: vi.fn() }));
 vi.mock("../src/lib/conv-import", async (original) => ({
@@ -17,7 +18,7 @@ vi.mock("../src/lib/play-authorization", () => ({ ensurePlayAuthorization: async
 vi.mock("../src/lib/play-card", () => ({ resolvePlayCard: async () => ({ number: "1", roleId: "card" }) }));
 vi.mock("../src/lib/use-locale", () => ({ useLocalePath: () => ({ locale: ref("zh-Hant"), lp: (s: string) => s }) }));
 
-const job = (status: string, done: number, total: number, errorCode?: string) => ({
+const job = (status: ImportJob["status"], done: number, total: number, errorCode?: string) => ({
   importId: "job", status, memoryCompletedSegments: done, memoryTotalSegments: total,
   memoryActualCredits: 7, memoryEstimatedCredits: 32, errorCode,
 });
@@ -28,7 +29,7 @@ afterEach(() => {
   vi.resetAllMocks();
 });
 
-async function mountPage(initial: ReturnType<typeof job>) {
+async function mountPage(initial: Partial<ImportJob>) {
   api.read.mockResolvedValueOnce(initial);
   const router = createRouter({
     history: createMemoryHistory(),
@@ -75,6 +76,27 @@ it.each(["upstream_refused", "refusal"])("preserves the refusal reason and saved
   expect(root.textContent).not.toContain("摘要太長");
 });
 
+it("keeps the credit hold next to durable progress and shows the refund only on completion", async () => {
+  const credits = { memoryMaxCredits: 64, memoryActualCredits: 7 };
+  await mountPage({ ...job("memory_running", 16, 25), ...credits, memoryHeldCredits: 57 });
+  expect(root.querySelector(".ci__chip--accent")?.textContent).toBe("已完成 16 段");
+  expect(root.querySelector('[data-hold="held"]')?.textContent).toContain("57 積分");
+  expect(root.querySelector("[data-settlement]")).toBeNull();
+  api.read.mockResolvedValueOnce({
+    ...job("ready", 25, 25), ...credits, memoryActualCredits: 38, memoryRefundedCredits: 26,
+  });
+  document.dispatchEvent(new Event("visibilitychange"));
+  await vi.waitFor(() => expect(root.querySelector('[data-settlement="refund"]')?.textContent).toContain("26 積分"));
+  expect(root.querySelector("[data-hold]")).toBeNull();
+});
+
+it("shows a waived rebuild without suggesting a hold or an ETA", async () => {
+  await mountPage({ ...job("memory_running", 16, 25), memoryActualCredits: 0, memoryHeldCredits: 0, memoryWaived: true });
+  expect(root.querySelector('[data-hold="waived"]')?.textContent).toContain("免收積分");
+  expect(root.textContent).toContain("已完成 16 段");
+  expect(root.textContent).not.toMatch(/預扣中|%|剩餘|／25/);
+});
+
 it("ignores an earlier running poll arriving after a pause for the same job", async () => {
   await mountPage(job("memory_running", 16, 25));
   let finish!: (value: unknown) => void;
@@ -97,12 +119,14 @@ it("uses saved counts in recent chats even without a total or ETA", () => {
   };
   app = createApp(ConversationRows, { chats: [
     { ...chat, memoryRebuildStatus: "pending" },
-    { ...chat, conversationId: "r", memoryRebuildStatus: "running", memoryTotalSegments: 25 },
+    { ...chat, conversationId: "r", memoryRebuildStatus: "running", memoryTotalSegments: 25, memoryHeldCredits: 57 },
     { ...chat, conversationId: "f", memoryRebuildStatus: "failed", memoryTotalSegments: 17 },
   ] }).use(i18n);
   app.mount(root);
   const rows = root.querySelectorAll(".conversation");
   expect(rows).toHaveLength(3);
+  expect(root.querySelectorAll(".conversation__hold")).toHaveLength(1);
+  expect(rows[1].querySelector(".conversation__hold")?.textContent).toContain("預扣中 57 積分");
   for (const row of rows) {
     expect(row.textContent).toContain("16 段");
     expect(row.textContent).not.toMatch(/%|剩餘|／17|／25/);

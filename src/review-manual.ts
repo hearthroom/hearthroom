@@ -1,7 +1,7 @@
 import { staffLabel, type ReviewerNames } from "./reviewer-name";
 import { auditStmtIfChanged } from "./audit";
 import { cardAuthorMemberSql, memberNsfw } from "./members";
-import { CLAIM_TTL_MS, NEW_CARD, NOT_DECIDED, NOT_WITHDRAWING, REVIEW_NOTE_MAX, assertReviewNotWithdrawn, resetQueueCountsMemo } from "./review";
+import { CLAIM_TTL_MS, NEW_CARD, NOT_DECIDED, NOT_WITHDRAWING, REVIEW_NOTE_MAX, assertReviewAvailable, resetQueueCountsMemo } from "./review";
 import { NOT_DROPPED } from "./review-drop";
 import { HttpError } from "./types";
 
@@ -132,7 +132,7 @@ export async function moveManualReview(db: D1Database, input: {
   ]);
   const result = receipt.results[0];
   if (!result) {
-    await assertReviewNotWithdrawn(db, id);
+    await assertReviewAvailable(db, id);
     const row = await db.prepare(`SELECT s.rating, EXISTS(SELECT 1 FROM review_holds h WHERE h.card_id=s.card_id) AS held,
       ${reviewCardAuthor("s.card_id", "?2")} AS own
       FROM review_submissions s WHERE s.id=?1`).bind(id,memberId).first<{ rating: string | null; held: number; own: number }>();

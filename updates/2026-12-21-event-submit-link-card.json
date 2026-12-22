@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "在編輯器發布區或送審時報名賽事，「有連結的人」的卡也能一鍵改為僅自己並報名。",
+    "zh-Hans": "在编辑器发布区或送审时报名赛事，「知道链接的人」的卡也能一键改为仅自己并报名。",
+    "en": "When entering from the editor or at submission, cards set to Anyone with the link can switch to Only me in one step.",
+    "ja": "エディターや審査提出時も、「リンクを知っている人」のカードを「自分のみ」に変えてエントリーできます。",
+    "ko": "편집기나 심사 요청 시에도 ‘링크가 있는 사용자’ 카드를 ‘나만 보기’로 바꾸고 바로 참가할 수 있어요."
+  }
+}

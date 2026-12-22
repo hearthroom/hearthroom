@@ -9,9 +9,10 @@ import { createPinia } from "pinia";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";
 import { i18n, applyLocale } from "../src/lib/i18n";
 import { setOwned, setXmasMode } from "../src/lib/appearance";
-import { levelUp, loadPass, markLevelSeen, reachableLevel, SYNC_RETRY, type Pass } from "../src/lib/pass";
+import { levelUp, loadPass, markLevelSeen, reachableLevel, refreshPassProgress, SYNC_RETRY, type Pass } from "../src/lib/pass";
 import { ledgerParts } from "../src/lib/ledger-parts";
 import { installPrompt } from "../src/lib/pwa";
+import { useCheckin } from "../src/lib/checkin-store";
 import PassPage from "../src/pages/PassPage.vue";
 import PassLevelUp from "../src/components/pass/PassLevelUp.vue";
 import PassEntry from "../src/components/pass/PassEntry.vue";
@@ -78,6 +79,7 @@ async function fakeFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   const path = new URL(String(input), "https://x.test").pathname.replace(/^.*\/v1/, "");
   if (path.startsWith("/me/pass")) { calls.push({ method: init?.method ?? "GET", path }); return reply(); }
   if (path === "/me/rewards") { return rewardsDaily ? json({ serverNow: "2026-12-26T04:00:00Z", businessDay: "2026-12-26", nextResetAt: "2026-12-27T20:00:00Z", planVersion: 1, checkin: { todayClaimed: true }, pityRemaining: 3, tasks: { daily: rewardsDaily, weekly: [] }, hints: [] }) : json({ error: "unavailable" }, 503); }
+  if (path === "/me/rewards/checkin") return json({ claims: [], streak: 1, replayed: false });
   if (path.startsWith("/me/rewards/tasks/")) { calls.push({ method: init?.method ?? "GET", path }); return claimFails ? json({ error: "unavailable" }, 503) : json({ claim: { status: claimStatus, rewardKind: "task_daily", credits: 40 } }); }
   if (path === "/community/pass/wall") return json({ stars: [{ handle: "starone", name: "Star One" }], more: wallMore, recent: wallRecent });
   if (path === "/community/members") return json({ members: {} });
@@ -124,6 +126,25 @@ beforeEach(async () => {
 afterEach(() => { app?.unmount(); app = null; el?.remove(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("通行證頁", () => {
+  it("完成訊號在舊讀取途中到達時，接著唯讀更新已開面板", async () => {
+    reply = () => json({ pass: passOf("free", 0, { stars: 1 }), owned: [] });
+    await mount();
+    expect(el.querySelector(".pass-me__lv")?.getAttribute("aria-label")).toContain("0");
+
+    let completeFirst!: (response: Response) => void;
+    const waiting = new Promise<Response>(resolve => { completeFirst = resolve; });
+    reply = () => waiting;
+    const previous = loadPass("test", "7");
+    refreshPassProgress({ me: session.me, accessToken: async () => session.token }, 7);
+    reply = () => json({ pass: passOf("free", 1, { stars: 2 }), owned: [] });
+    completeFirst(json({ pass: passOf("free", 0, { stars: 1 }), owned: [] }));
+    await previous;
+    await flush();
+
+    expect(el.querySelector(".pass-me__lv")?.getAttribute("aria-label")).toContain("1");
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /me/pass/sync", "GET /me/pass", "GET /me/pass"]);
+  });
+
   it("沒登入不打同步", async () => {
     session.me = null;
     await mount();
@@ -216,15 +237,18 @@ describe("通行證頁", () => {
     expect(reachableLevel(passOf("free", 4, { ...zero, stars: 9 }) as unknown as Pass, Date.parse("2026-12-31T05:00:00+08:00"))).toBe(4);
   });
 
-  it("付費卡寫清楚隨通行證附贈的限時名稱顏色與期限；滿級徽章三種稀有度", async () => {
+  it("付費卡列出隨方案永久附贈的名稱顏色，不列期限；滿級徽章三種稀有度", async () => {
     await mount();
     const card = (x: string) => el.querySelector(`[data-card="${x}"]`)!;
     expect(card("free").querySelector("[data-gift]")).toBeNull();
     const colors = (x: string) => [...card(x).querySelectorAll("[data-gift] .community-name > span:first-child")].map((n) => n.className);
     expect(colors("basic")).toEqual(["community-name--name_xmas_frost"]);
     expect(colors("plus")).toEqual(["community-name--name_xmas_frost", "community-name--name_xmas_holly_a"]);
-    // 買之前就看得到確切的到期時刻
-    expect(card("basic").querySelector("[data-gift]")?.textContent).toMatch(/Yours until 1\/7, 04:00 \(UTC\+8\)/);
+    for (const tier of ["basic", "plus"]) {
+      const gift = card(tier).querySelector("[data-gift]")?.textContent;
+      expect(gift).toContain("Permanent name color");
+      expect(gift).not.toMatch(/until|limited-time|1\/7/i);
+    }
     expect(["free", "basic", "plus"].map((x) => card(x).querySelector("[data-badge] b")?.textContent)).toEqual(["Uncommon", "Rare", "Epic"]);
     // 等級表的最後一級放那枚徽章
     expect(el.querySelectorAll(".pass-cell .badge-medal")).toHaveLength(3);
@@ -233,16 +257,16 @@ describe("通行證頁", () => {
     ]);
   });
 
-  it("販售頁說明寫清楚桌寵聖誕裝只在聖誕季自動穿上、季後收起（含五語與截止時刻）", async () => {
+  it("販售頁說明桌寵聖誕裝季後可繼續穿（含五語與自動穿戴截止時刻）", async () => {
     await mount();
     const cardsSub = () => el.querySelector("#pass-cards")?.previousElementSibling?.textContent ?? "";
-    expect(cardsSub()).toMatch(/Christmas Desk Pet.*1\/3, 04:00 \(UTC\+8\)/);
+    expect(cardsSub()).toMatch(/Christmas Desk Pet.*1\/3, 04:00 \(UTC\+8\).*Appearance and language/);
     expect(cardsSub()).not.toContain("{time}");
     for (const [loc, pattern] of [
-      ["zh-Hant", /桌寵聖誕裝.*聖誕季自動穿上.*1\/3\s*04:00（台北時間）後收起/],
-      ["zh-Hans", /桌宠圣诞装.*圣诞季自动穿上.*1\/3\s*04:00（北京时间）后收起/],
-      ["ja", /クリスマスのデスクペット.*1\/3\s*05:00（日本時間）以降/],
-      ["ko", /크리스마스 데스크 펫.*1\. 3\. 05:00\(한국 시간\) 이후/],
+      ["zh-Hant", /桌寵聖誕裝.*1\/3\s*04:00（台北時間）.*外觀與語言/],
+      ["zh-Hans", /桌宠圣诞装.*1\/3\s*04:00（北京时间）.*外观与语言/],
+      ["ja", /クリスマスのデスクペット.*1\/3\s*05:00（日本時間）.*外観と言語/],
+      ["ko", /크리스마스 데스크 펫.*1\. 3\. 05:00\(한국 시간\).*모양과 언어/],
     ] as const) {
       await applyLocale(loc);
       await flush();
@@ -253,7 +277,7 @@ describe("通行證頁", () => {
 
   it("Harbor 還在用舊的等級表時，已經拿掉的名稱顏色與稱號不上畫面", async () => {
     const rows = reach(10);
-    rows.basic![4]!.items = ["name_xmas_frost"]; rows.basic![6]!.items = ["name_xmas_holly"]; rows.free![5]!.items = ["tag_xmas_season"];
+    rows.basic![4]!.items = ["name_xmas_frost"]; rows.basic![6]!.items = ["name_xmas_holly", "name_xmas_holly_a"]; rows.free![5]!.items = ["tag_xmas_season"];
     reply = () => json({ pass: passOf("free", 3, { rows }), owned: [] });
     await mount();
     expect(el.querySelector('[data-card="basic"] [data-looks]')?.textContent).toContain("7 Christmas items");
@@ -481,6 +505,28 @@ describe("通行證頁", () => {
 });
 
 describe("頁首入口", () => {
+  it("簽到後在同步期限內重讀星級，既不必開面板也不提前結算獎勵", async () => {
+    reply = () => json({ pass: passOf("free", 0, { stars: 1 }), owned: [] });
+    el = document.createElement("div");
+    document.body.append(el);
+    router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:pathMatch(.*)*", component: { template: "<p />" } }] });
+    await router.push("/checkin");
+    const pinia = createPinia();
+    app = createApp({ render: () => [h(PassEntry), h(PassLevelUp)] }).use(pinia).use(router).use(i18n);
+    app.mount(el);
+    await flush();
+    expect(el.querySelector(".pass-entry__star")).toBeNull();
+
+    reply = () => json({ pass: passOf("free", 1, { stars: 2 }), owned: [] });
+    await useCheckin(pinia).checkin();
+    await flush();
+
+    expect(router.currentRoute.value.path).toBe("/checkin");
+    expect(el.querySelector(".pass-entry__star")).not.toBeNull();
+    expect(el.querySelector(".pass-levelup")).toBeNull();
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /me/pass/sync", "GET /me/pass"]);
+  });
+
   // 手機上照放（owner 2026-12-08）：放不放由寬度決定（CSS，見 pass-entry-header-fit.test.ts），元件一律出入口
   it("手機的精簡頁首也放入口，同步照常（10 分鐘內只一次）", async () => {
     el = document.createElement("div");
@@ -493,9 +539,45 @@ describe("頁首入口", () => {
     expect(el.querySelector("a.pass-entry")?.getAttribute("href")).toBe("/pass");
     expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["POST /me/pass/sync"]);
   });
+
+  it("回到上一頁時重讀星級，即使瀏覽器從 BFCache 還原", async () => {
+    const member = 29;
+    session.me = { accountNumId: member };
+    localStorage.setItem(`hearthroom.pass.syncAfter.${member}`, String(Date.now() + 600_000));
+    reply = () => json({ pass: passOf("free", 0, { stars: 1 }), owned: [] });
+    el = document.createElement("div");
+    document.body.append(el);
+    router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:pathMatch(.*)*", component: { template: "<p />" } }] });
+    await router.push("/cards/100001");
+    app = createApp(PassEntry).use(router).use(i18n);
+    app.mount(el);
+    await flush();
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["GET /me/pass"]);
+    expect(el.querySelector(".pass-entry__star")).toBeNull();
+
+    reply = () => json({ pass: passOf("free", 1, { stars: 2 }), owned: [] });
+    window.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
+    await flush();
+    expect(el.querySelector(".pass-entry__star")).not.toBeNull();
+    expect(calls.map((c) => `${c.method} ${c.path}`)).toEqual(["GET /me/pass", "GET /me/pass"]);
+  });
 });
 
 describe("升級提示", () => {
+  it("同頁切換帳號時不顯示前一位玩家的升級提示", async () => {
+    await loadPass("t", "7");
+    expect(levelUp.value).toBe(3);
+    session.me = { accountNumId: 8 };
+    el = document.createElement("div");
+    document.body.append(el);
+    router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:pathMatch(.*)*", component: { template: "<p />" } }] });
+    await router.push("/");
+    app = createApp(PassLevelUp).use(router).use(i18n);
+    app.mount(el);
+    await flush();
+    expect(el.querySelector(".pass-levelup")).toBeNull();
+  });
+
   it("唯讀時看到比上次同步更高的等級：先補同步（結算）再提示，不在沒入帳時說已送到", async () => {
     await loadPass("t", "7");
     reply = () => json({ pass: passOf("free", 4, { stars: 9 }), owned: [] });
@@ -526,6 +608,7 @@ describe("升級提示", () => {
   });
 
   it("「加到主畫面」提示真的在畫面上時，升級提示先等它收起（兩張都貼底，會疊在一起）；提示被延後沒畫出來時照常顯示", async () => {
+    session.me = { accountNumId: 8 };
     await loadPass("t", "8");
     expect(levelUp.value).toBe(3);
     el = document.createElement("div");

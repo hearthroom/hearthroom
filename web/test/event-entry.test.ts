@@ -287,14 +287,82 @@ describe.each(PATHS)("submitting from the %s", (_name, open, isBusy) => {
     expect([m.visibility.mock.calls.length > reads, el.textContent!.includes("織夢杯」。")]).toEqual([true, false]);
   });
 
-  it("a card shared by link sees why it cannot enter before anything is sent, and can still be submitted", async () => {
-    m.visibility.mockResolvedValue({ workVisibility: policy({ access: "unlisted" }) });
-    await submitFrom(open);
-    expect(one<HTMLInputElement>('[data-event-choice] input[value="cup"]')!.disabled).toBe(true);
-    expect(choice()!.textContent).toContain(T("events.ask.shared"));
-    await pickEvent("");
-    await confirm();
-    expect([writes(), m.change.mock.calls.length]).toEqual([[POST], 0]);
+  // 裁決 D-20261221-01：「有連結的人」的卡可以選賽事，確認框說明後果，按下才改為僅自己，再報名、送審
+  describe("a card shared by link", () => {
+    let current: ReturnType<typeof policy>;
+    beforeEach(() => {
+      current = policy({ access: "unlisted", effectiveAccess: "link" });
+      m.visibility.mockImplementation(async () => ({ workVisibility: current }));
+      m.change.mockImplementation(async (_i: string, _t: string, _p: string, cmd: { operationId: string }) => {
+        sent.push("POST visibility"); current = policy({ policyRevision: "after-switch" });
+        return { operation: { operationId: cmd.operationId, state: "complete" }, workVisibility: current };
+      });
+    });
+
+    it("can choose the event, is told what entering does, and the switch comes first", async () => {
+      await submitFrom(open);
+      expect(one<HTMLInputElement>('[data-event-choice] input[value="cup"]')!.disabled).toBe(false);
+      expect(one("[data-event-choice] [data-link-note]")).toBeNull();
+      await press(one('[data-event-choice] input[value="cup"]'));
+      expect(one("[data-event-choice] [data-link-note]")!.textContent).toContain(T("events.enter.linkNote"));
+      await press(one("[data-event-choice] [data-next]"));
+      expect(confirmBox()!.textContent).toContain(T("events.enter.linkNote"));
+      expect(confirmBox()!.querySelector("[data-confirm]")!.textContent!.trim()).toBe(T("events.submit.switchConfirm"));
+      expect(writes()).toEqual([]);
+      await confirm();
+      expect(writes()).toEqual(["POST visibility", PUT, POST]);
+      expect(m.change.mock.calls[0]!.slice(0, 2)).toEqual(["r1", "tok"]);
+      expect(m.change.mock.calls[0]![3]).toMatchObject({ targetAccess: "private" });
+      // 送審綁的是改完之後的版本
+      expect(m.register.mock.calls[0]![7]).toMatchObject({ policyRevision: "after-switch" });
+    });
+
+    it("backing out of the confirm changes nothing", async () => {
+      await submitFrom(open); await pickEvent("cup"); await back();
+      expect([m.change.mock.calls.length, writes()]).toEqual([0, []]);
+    });
+
+    it("choosing not to enter submits it as it is", async () => {
+      await submitFrom(open); await pickEvent("");
+      expect(confirmBox()!.textContent).not.toContain(T("events.enter.linkNote"));
+      await confirm();
+      expect([m.change.mock.calls.length, writes()]).toEqual([0, [POST]]);
+    });
+
+    it("a refused switch enters and submits nothing", async () => {
+      m.change.mockRejectedValue(new VisibilityError(409, { error: "conflict" }));
+      await submitFrom(open); await pickEvent("cup"); await confirm();
+      expect(writes()).toEqual([]);
+      expect(confirmBox()!.querySelector('[role="alert"]')!.textContent).toContain(T("events.submit.switchFailed"));
+    });
+
+    it("an unconfirmed switch says so and sends nothing else", async () => {
+      m.change.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      await submitFrom(open); await pickEvent("cup"); await confirm();
+      expect(writes()).toEqual([]);
+      expect(confirmBox()!.querySelector('[role="alert"]')!.textContent).toContain(T("events.submit.switchUnsure"));
+    });
+
+    it("a refused entry after the switch says the card is now only me", async () => {
+      refuse = [{ match: /^PUT/, with: error(409, "event_signup_closed") }];
+      await submitFrom(open); await pickEvent("cup"); await confirm();
+      expect(writes()).toEqual(["POST visibility", PUT]);
+      expect(confirmBox()!.querySelector('[role="alert"]')!.textContent).toContain(T("events.submit.switchedRefused", { reason: T("events.error.event_signup_closed") }));
+      // 已經改好了：再按只剩報名，按鈕與說明不再提改為僅自己
+      expect([confirmBox()!.querySelector("[data-confirm]")!.textContent!.trim(), confirmBox()!.textContent!.includes(T("events.enter.linkNote"))]).toEqual([T("events.submit.confirm"), false]);
+      await back();
+      expect(el.textContent).toContain(T("events.submit.switchedRefused", { reason: T("events.error.event_signup_closed") }));
+    });
+
+    it("a switch the server never received is sent again, as the same request, on the next press", async () => {
+      m.change.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+      m.op.mockRejectedValue(new VisibilityError(404, { error: "visibility_operation_not_found" }));
+      await submitFrom(open); await pickEvent("cup"); await confirm();
+      expect(confirmBox()!.querySelector('[role="alert"]')!.textContent).toContain(T("events.submit.switchUnsure"));
+      await confirm();
+      expect(writes()).toEqual(["POST visibility", PUT, POST]);
+      expect(m.change.mock.calls[1]![3].operationId).toBe(m.change.mock.calls[0]![3].operationId);
+    });
   });
 
   it("looks busy while the editions are being read, and not afterwards", async () => {
@@ -497,6 +565,81 @@ describe("enrollment in the editor", () => {
     await confirm();
     expect(writes()).toEqual([PUT, "DELETE /me/card-events/cup/entry/r1"]);
     expect(one('[data-enter-event="cup"]')).toBeTruthy();
+  });
+
+  // 裁決 D-20261221-01：發布區的報名列也一樣，「有連結的人」的卡確認後先改為僅自己再報名
+  describe("a card shared by link", () => {
+    let current: ReturnType<typeof policy>;
+    const cancelConfirm = () => press(one('[role="alertdialog"] [data-cancel]'));
+    const alert = () => one("[data-editor-events] [role=alert]")!.textContent;
+    beforeEach(() => {
+      current = policy({ access: "unlisted", effectiveAccess: "link" });
+      m.visibility.mockImplementation(async () => ({ workVisibility: current }));
+      m.change.mockImplementation(async (_i: string, _t: string, _p: string, cmd: { operationId: string }) => {
+        sent.push("POST visibility"); current = policy({ policyRevision: "after-switch" });
+        return { operation: { operationId: cmd.operationId, state: "complete" }, workVisibility: current };
+      });
+    });
+
+    it("can enter, is told what entering does, and the switch comes first", async () => {
+      await open();
+      expect(one('[data-enter-event="cup"]')!.getAttribute("aria-disabled")).toBe("false");
+      await press(one('[data-enter-event="cup"]'));
+      expect(confirmBox()!.textContent).toContain(T("events.enter.linkNote"));
+      expect(confirmBox()!.querySelector("[data-confirm]")!.textContent!.trim()).toBe(T("events.enter.switchConfirm"));
+      await confirm();
+      expect(writes()).toEqual(["POST visibility", PUT]);
+      expect(m.change.mock.calls[0]![3]).toMatchObject({ targetAccess: "private" });
+      expect(one("[data-editor-events]")!.textContent).toContain(T("events.editor.pre"));
+    });
+
+    it("backing out changes nothing", async () => {
+      await open(); await press(one('[data-enter-event="cup"]')); await cancelConfirm();
+      expect([m.change.mock.calls.length, writes()]).toEqual([0, []]);
+    });
+
+    it("a refused switch enters nothing", async () => {
+      m.change.mockRejectedValue(new VisibilityError(409, { error: "conflict" }));
+      await open(); await press(one('[data-enter-event="cup"]')); await confirm();
+      expect(writes()).toEqual([]);
+      expect(alert()).toContain(T("events.enter.switchFailed"));
+    });
+
+    it("a refused entry after the switch says the card is now only me", async () => {
+      refuse = [{ match: /^PUT/, with: error(409, "event_signup_closed") }];
+      await open(); await press(one('[data-enter-event="cup"]')); await confirm();
+      expect(writes()).toEqual(["POST visibility", PUT]);
+      expect(alert()).toContain(T("events.enter.switchedNotEntered", { reason: T("events.error.event_signup_closed") }));
+    });
+
+    it("keeps an unfinished switch where the page's visibility controls look for it", async () => {
+      const identity = useSession().profile!.identities[0]!;
+      identity.externalId = 99;
+      try {
+        m.change.mockRejectedValue(new TypeError("Failed to fetch"));
+        await open(); await press(one('[data-enter-event="cup"]')); await confirm();
+        expect(alert()).toContain(T("events.enter.switchUnsure"));
+        expect(Object.keys(localStorage).filter((k) => k.startsWith("hr.visibility.v1:")).map((k) => k.split(":").slice(-2).join(":"))).toEqual(["99:r1"]);
+      } finally { identity.externalId = 22; }
+    });
+
+    it("the visibility controls wait while the card is being switched and entered", async () => {
+      let answer = () => {};
+      m.change.mockImplementation((_i: string, _t: string, _p: string, cmd: { operationId: string }) => new Promise((r) => { answer = () => { current = policy({ policyRevision: "after-switch" }); r({ operation: { operationId: cmd.operationId, state: "complete" }, workVisibility: current }); }; }));
+      await open(); await press(one('[data-enter-event="cup"]'));
+      one<HTMLButtonElement>('[role="alertdialog"] [data-confirm]')!.click(); await settled();
+      expect(one<HTMLInputElement>('.visibility-picker input[value="unlisted"]')!.disabled).toBe(true);
+      answer(); await settled();
+      expect(writes()).toEqual([PUT]);
+    });
+
+    it("a card that has been public still cannot enter", async () => {
+      current = policy({ access: "unlisted", everPublic: true });
+      await open();
+      expect(one('[data-enter-event="cup"]')!.getAttribute("aria-disabled")).toBe("true");
+      await press(one('[data-enter-event="cup"]'));
+      expect([one("[data-event-reason]")!.textContent, confirmBox(), writes()]).toEqual([T("events.enter.public"), null, []]);
+    });
   });
 
   it("explains full events on hover and tap without attempting entry", async () => {

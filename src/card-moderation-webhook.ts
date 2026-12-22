@@ -3,6 +3,7 @@ import { bodyLimit } from 'hono/body-limit';
 import { PROVIDER_TAKEDOWN_REASONS } from '../shared/card-moderation-notice';
 import { bumpOp } from './ops-metrics';
 import { DEFAULT_PROVIDER } from './providers';
+import { resetQueueCountsMemo } from './review';
 import { HttpError, type Env } from './types';
 
 const ROUTE = '/internal/provider/moderation-webhook';
@@ -85,6 +86,7 @@ providerModerationWebhook.post(ROUTE,bodyLimit({maxSize:8192}),async c=>{
         AND NOT EXISTS(SELECT 1 FROM card_moderation_receipts r WHERE r.provider_role_id=?5 AND r.created_at>?4)
       RETURNING notify_author`)
       .bind(eventKey,action,reason,at,role,DEFAULT_PROVIDER).first<{notify_author:number}>();
+    if (inserted) resetQueueCountsMemo();
     outcome = inserted?.notify_author ? 'accepted' : 'ignored';
     return c.body(null,204);
   } finally {

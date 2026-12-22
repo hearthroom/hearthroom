@@ -26,7 +26,7 @@ const fixture={name:'Sample lighthouse',summary:'A quiet port at dawn.',avatarUr
 const result=(items:any[])=>({items,total:1,registeredTotal:0,hasNext:false,page:1,pageSize:24,quota:{used:0,limit:3,weekStart:0,weekEnd:9999999999999}});
 beforeEach(()=>{vi.clearAllMocks();lastShown.clear();mocks.token.mockImplementation(async p=>`token-${p}`);mocks.register.mockResolvedValue({status:'pending'});mocks.copies.mockResolvedValue([{provider:'arkolink',roleId:'original',status:'source'},{provider:'retired',roleId:'copy',status:'synced'}]);mocks.fetch.mockImplementation(async(_t,{provider})=>result([{...fixture,roleId:provider==='arkolink'?'original':'copy'}]));});
 afterEach(()=>{app?.unmount();root?.remove();});
-async function mount(){const router=createRouter({history:createMemoryHistory(),routes:[{path:'/:pathMatch(.*)*',component:{template:'<div />'}}]});await router.push('/mine');const pinia=createPinia();setActivePinia(pinia);const session=useSession();session.me={accountNumId:11,nickName:'Fixture',avatar:''};session.profile={identities:[{provider:'retired',externalId:11},{provider:'arkolink',externalId:22}]} as any;root=document.createElement('div');document.body.append(root);app=createApp(MyCardsPage).use(pinia).use(i18n).use(router);app.mount(root);await settle();}
+async function mount(path = '/mine'){const router=createRouter({history:createMemoryHistory(),routes:[{path:'/:pathMatch(.*)*',component:{template:'<div />'}}]});await router.push(path);const pinia=createPinia();setActivePinia(pinia);const session=useSession();session.me={accountNumId:11,nickName:'Fixture',avatar:''};session.profile={identities:[{provider:'retired',externalId:11},{provider:'arkolink',externalId:22}]} as any;root=document.createElement('div');document.body.append(root);app=createApp(MyCardsPage).use(pinia).use(i18n).use(router);app.mount(root);await settle();return router;}
 function button(key:string){return [...root.querySelectorAll('button')].find(b=>b.textContent?.trim()===i18n.global.t(key))!;}
 // 卡片上只有試玩與編輯：送審在編輯頁（owner 2026-09-29：外面那顆大「提交審核」拿掉）
 it('shows one work with only play and edit, and no review submission here',async()=>{await mount();expect(root.querySelectorAll('article.card')).toHaveLength(1);expect(root.textContent).toContain(fixture.summary);expect(root.querySelector('a[href*="single=1"]')).toBeNull();expect(root.querySelector('a[href*="100021/edit"]')?.getAttribute('href')).toContain('provider=arkolink');expect([...root.querySelectorAll('.card__actions > *')].map(e=>e.textContent?.trim())).toEqual([i18n.global.t('mine.action.play'),i18n.global.t('mine.action.edit')]);expect(button('mine.action.submit')).toBeUndefined();expect(mocks.register).not.toHaveBeenCalled();});
@@ -251,6 +251,101 @@ it('turns an empty list into a first-card start: the web editor and the guide', 
 });
 
 beforeEach(()=>{rollout.enabled=true;visibilityMocks.read.mockResolvedValue({workVisibility:visibilityPolicy()});visibilityMocks.change.mockReset();visibilityMocks.operation.mockReset();});
+
+it.each(['review', 'update'] as const)('refreshes a pending %s in My Cards without opening the visibility dialog', async kind => {
+ vi.useFakeTimers();
+ const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+ try {
+  const previous = visibilityPolicy({
+   [kind]: 'pending', actions: ['cancel_review'],
+   ...(kind === 'update' ? {access: 'public', effectiveAccess: 'public', everPublic: true} : {}),
+  });
+  const rejected = {
+   ...previous, [kind]: 'rejected', actions: ['submit_review'],
+   reviewId: 'fixture-result', reviewReasons: ['content.min_length'],
+  };
+  const card = {...fixture, roleId: 'original', registered: true, workVisibility: previous};
+  const draft = {...fixture, roleId: 'draft', sourceRoleId: 'draft', workId: 'fixture-draft', num: 100022, workVisibility: visibilityPolicy()};
+  mocks.fetch.mockResolvedValue(result([card, draft]));
+  await mount(kind === 'review' ? '/mine' : '/mine?filter=public');
+  const listReads = mocks.fetch.mock.calls.length;
+  expect(root.querySelector('[data-review-fix]')).toBeNull();
+
+  visibility.mockReturnValue('hidden');
+  document.dispatchEvent(new Event('visibilitychange'));
+  mocks.fetch.mockResolvedValue(result([{...card, workVisibility: rejected}, draft]));
+  visibilityMocks.read.mockResolvedValue({workVisibility: rejected});
+  await vi.advanceTimersByTimeAsync(65_000);
+  expect(visibilityMocks.read).not.toHaveBeenCalled();
+  expect(mocks.fetch).toHaveBeenCalledTimes(listReads);
+  expect(root.querySelector('[data-review-fix]')).toBeNull();
+
+  visibility.mockReturnValue('visible');
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.advanceTimersByTimeAsync(0);
+  await settle();
+  if (kind === 'update') expect(visibilityMocks.read).toHaveBeenCalledExactlyOnceWith('original', 'token-arkolink', 'arkolink');
+  else expect(visibilityMocks.read).not.toHaveBeenCalled();
+  expect(mocks.fetch).toHaveBeenCalledTimes(listReads + 1);
+  expect(root.querySelector('[data-review-fix]')?.getAttribute('href')).toContain('/mine/reviews/fixture-result');
+  expect(root.querySelector('[role=dialog]')).toBeNull();
+  await vi.advanceTimersByTimeAsync(65_000);
+  expect(mocks.fetch).toHaveBeenCalledTimes(listReads + 1);
+ } finally {
+  visibility.mockRestore();
+  vi.useRealTimers();
+ }
+});
+
+it('keeps the list on a failed background read and discards a response after leaving the tab', async () => {
+ vi.useFakeTimers();
+ const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+ try {
+  const pending = {...fixture, roleId: 'original', registered: true, workVisibility: visibilityPolicy({review: 'pending'})};
+  mocks.fetch.mockResolvedValue(result([pending]));
+  const router = await mount();
+  mocks.fetch.mockRejectedValueOnce(new Error('temporary read failure'));
+  await vi.advanceTimersByTimeAsync(65_000);
+  expect(root.querySelector('article.card')).not.toBeNull();
+  expect(root.querySelector('.notice--error')).toBeNull();
+
+  let finish!: (value: ReturnType<typeof result>) => void;
+  mocks.fetch.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  await vi.advanceTimersByTimeAsync(65_000);
+  await router.replace('/mine?tab=workshops');
+  await settle();
+  finish(result([]));
+  await settle();
+  await router.replace('/mine');
+  await settle();
+  expect(root.querySelector('article.card')).not.toBeNull();
+ } finally {
+  visibility.mockRestore();
+  vi.useRealTimers();
+ }
+});
+
+it('returns to the last valid page when approval removes the only card on a filtered page', async () => {
+ vi.useFakeTimers();
+ const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible');
+ try {
+  const pending = {...fixture, roleId: 'original', registered: true, workVisibility: visibilityPolicy({review: 'pending'})};
+  const remaining = {...fixture, name: 'Another draft', roleId: 'other', sourceRoleId: 'other', workVisibility: visibilityPolicy()};
+  mocks.fetch.mockResolvedValue({...result([pending]), total: 25, page: 2});
+  const router = await mount('/mine?filter=private&page=2');
+  visibilityMocks.read.mockResolvedValue({workVisibility: visibilityPolicy({access: 'public', effectiveAccess: 'public'})});
+  mocks.fetch.mockImplementation(async (_token, options) => options.page === 2
+    ? {...result([]), total: 24, page: 2}
+    : {...result([remaining]), total: 24});
+  await vi.advanceTimersByTimeAsync(65_000);
+  await settle();
+  expect(router.currentRoute.value.query.page).toBeUndefined();
+  expect(root.textContent).toContain('Another draft');
+ } finally {
+  visibility.mockRestore();
+  vi.useRealTimers();
+ }
+});
 
 it('restores the more-button focus only after the page stops being inert on Escape',async()=>{
  await mount();root.id='app';

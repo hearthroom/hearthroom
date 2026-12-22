@@ -97,6 +97,11 @@ watch(()=>[route.hash,store.items],async()=>{
  expanded.value.add(id);await nextTick();document.getElementById('notice-'+id)?.scrollIntoView?.({block:'nearest'});
 },{immediate:true});
 const when = (n: CommunityNotice) => new Date(n.created_at).toLocaleDateString(locale.value);
+// Card names come from the localized list. Keep preferences and explicit letter reads untouched.
+watch(locale, lang => {
+  document.title = pageTitle(t("nav.notifications"));
+  void store.load(lang);
+});
 onMounted(() => { document.title = pageTitle(t("nav.notifications")); void run(load); });
 </script>
 
@@ -110,8 +115,12 @@ onMounted(() => { document.title = pageTitle(t("nav.notifications")); void run(l
     <p v-if="error || letterError" class="notice notice--error" role="alert">{{ error || letterError }}</p>
 
     <section class="notices__card" :aria-label="t('nav.notifications')">
+      <p v-if="store.failed" class="notice notice--error" role="alert">
+        {{ t("announcements.error") }}
+        <button class="btn" type="button" @click="store.load(locale)">{{ t("updates.retry") }}</button>
+      </p>
       <p v-if="store.busy && !store.loaded" class="subtle">{{ t("state.loading") }}</p>
-      <div v-else-if="!store.items.length" class="notices__empty">
+      <div v-else-if="!store.items.length && !store.failed" class="notices__empty">
         <MascotSay src="/mascot/chuchu-heart.webp" :size="112" />
         <p class="subtle">{{ t("notifications.empty") }}</p>
       </div>

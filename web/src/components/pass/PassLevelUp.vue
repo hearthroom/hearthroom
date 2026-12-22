@@ -6,14 +6,17 @@
  */
 import { computed } from "vue";
 import { useRoute } from "vue-router";
-import { levelUp, markLevelSeen } from "@/lib/pass";
+import { markLevelSeen, passViewFor, settledLevelUp } from "@/lib/pass";
+import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 import { installPrompt } from "@/lib/pwa";
 
 const route = useRoute();
+const session = useSession();
 const { lp } = useLocalePath();
 const still = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 const onPass = computed(() => route.path === lp("/pass"));
+const levelUp = computed(() => passViewFor(String(session.me?.accountNumId)) ? settledLevelUp.value : 0);
 </script>
 
 <template>

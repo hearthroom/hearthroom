@@ -294,6 +294,7 @@ libraryRoutes.get('/v1/me/conversations', async c => {
       ...(typeof capability.memoryEstimatedSeconds === 'number' ? { memoryEstimatedSeconds: capability.memoryEstimatedSeconds } : {}),
       ...(typeof capability.memoryActualCredits === 'number' ? { memoryActualCredits: capability.memoryActualCredits } : {}),
       ...(typeof capability.memoryEstimatedCredits === 'number' ? { memoryEstimatedCredits: capability.memoryEstimatedCredits } : {}),
+      ...(typeof capability.memoryHeldCredits === 'number' ? { memoryHeldCredits: capability.memoryHeldCredits } : {}),
       ...(capability.memoryErrorCode ? { memoryErrorCode: capability.memoryErrorCode } : {}),
     } : {};
     return { provider: row.conversationProvider, cardNumber: row.cardNumber, conversationRoleId: capability?.roleId??row.conversationRoleId, conversationId: row.conversationId, adult: row.rating === 'R',

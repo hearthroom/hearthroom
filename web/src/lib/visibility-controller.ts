@@ -92,3 +92,18 @@ export function createVisibilityController(options:{id:string;provider:ProviderI
  const resumeAction=computed(()=>phase.value==='retryable'?(command?.action==='cancel_review'?'cancelReview':command&&'targetAccess'in command?command.targetAccess==='private'?'private':command.targetAccess==='unlisted'?'link':'restore':''):'');
  return {resumeAction,value,phase,message,load,check,resume,apply,cancelReview};
 }
+
+/**
+ * 把一張卡改為僅自己並等到確定，給賽事報名前用（裁決 D-20261221-01：規則只收僅自己）。
+ * refused：伺服器明確沒改；unsure：還不知道結果，未完成的指令留在本機，下次呼叫會先確認它、不重送新的。
+ */
+export async function switchToPrivate(options:{id:string;provider:ProviderId;actor:string;token:()=>Promise<string|null>}):Promise<{state:'done';value:WorkVisibility}|{state:'refused'}|{state:'unsure'}>{
+ const control=createVisibilityController(options);
+ await control.load();
+ // 上次的指令伺服器沒收到、版本也沒變：照原樣重送那一份（同一個操作編號），不另開新的
+ if(control.phase.value==='retryable')await control.resume();
+ if(control.phase.value==='ready'&&control.value.value?.access!=='private')await control.apply('private');
+ if(control.phase.value!=='ready')return {state:'unsure'};
+ const value=control.value.value;
+ return value?.access==='private'?{state:'done',value}:{state:'refused'};
+}

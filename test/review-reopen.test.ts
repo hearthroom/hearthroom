@@ -2,8 +2,9 @@ import { SELF, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { legacyPolicyFixture } from "./work-policy-fixture";
 import { bearer, identities, role, makeReviewer, makeAgent, ratingBody, resetDb, restoreUpstream, reviewOff, reviewOn, reviewUpstream, rolesOnMainSite, sealedReads } from "./helpers";
-import { pendingSubmissionOf, statusAmong } from "../src/review";
+import { pendingSubmissionOf, stamp, statusAmong } from "../src/review";
 import { workPolicyGateway } from "../src/work-policy";
+import { reviewSummary } from "../src/moderation";
 import { finishManagedWithdrawal, upsertCard } from "../src/cards";
 import { publicHash } from "../src/review-snapshot";
 import { upstream } from "../src/upstream";
@@ -66,6 +67,11 @@ const opened = async () => {
   const { id } = (await res.json()) as { id: string };
   return { ...p, id };
 };
+const moderationReceipt = (cardId: string, action: "provider_takedown" | "provider_restore", at: number) =>
+  env.DB.prepare(`INSERT INTO card_moderation_receipts
+    (event_key, card_id, action, reason, created_at, provider_role_id, notify_author)
+    SELECT ?, id, ?, 'other', ?, approved_hosted_role_id, 0 FROM cards WHERE id=?`)
+    .bind(crypto.randomUUID(), action, at, cardId).run();
 
 describe("重新審核：發起", () => {
   it("任一審核員發起，要寫理由；卡回到待審清單、照常公開；作者只看到重新審核中", async () => {
@@ -105,6 +111,61 @@ describe("重新審核：發起", () => {
     expect(await code(await reopen(cardId, "rev-a"))).toBe("review_reopen_not_published");
     expect((await reopen("999999", "rev-a")).status).toBe(404);
   });
+});
+
+it("pauses a Provider-taken-down re-review until the matching restore receipt", async () => {
+  const { id, cardId } = await opened();
+  const updateQueue = () => SELF.fetch("https://c.test/v1/review/queue?tab=updates&refreshCounts=1", {
+    headers: bearer("rev-b"),
+  }).then(response => response.json() as Promise<{ items: { id: string }[]; counts: { updates: number } }>);
+  const detail = () => SELF.fetch(`https://c.test/v1/review/${id}/detail`, { headers: bearer("rev-b") });
+  expect(await updateQueue()).toMatchObject({ items: [{ id }], counts: { updates: 1 } });
+  expect((await act(id, "claim", "rev-b")).status).toBe(200);
+  expect((await detail()).status).toBe(200);
+  const at = Date.now();
+  await moderationReceipt(cardId, "provider_takedown", at);
+  expect(await updateQueue()).toMatchObject({ items: [], counts: { updates: 0 } });
+  expect(await reviewSummary(env.DB, { id: `member-${REVIEWER_B}` })).toMatchObject({ reviews: 0 });
+  const unavailable = await detail();
+  expect(unavailable.status).toBe(409);
+  expect(await unavailable.json()).toMatchObject({ error: "review_reopen_provider_blocked",
+    detail: { nextAction: "wait_for_provider_restore" } });
+  expect(await code(await act(id, "claim", "rev-b"))).toBe("review_reopen_provider_blocked");
+  expect(await code(await act(id, "stamp", "rev-b", { verdict: "approve" }))).toBe("review_reopen_provider_blocked");
+  expect(await code(await reopen(cardId, "rev-a"))).toBe("review_reopen_provider_blocked");
+  expect(await metric("provider_block", "denied")).toBe(3);
+  expect(await env.DB.prepare("SELECT status, decided_at FROM review_submissions WHERE id=?").bind(id).first())
+    .toEqual({ status: "pending", decided_at: null });
+  expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM review_stamps WHERE submission_id=?").bind(id).first<number>("n")).toBe(0);
+
+  await moderationReceipt(cardId, "provider_restore", at + 1);
+  expect(await updateQueue()).toMatchObject({ items: [{ id }], counts: { updates: 1 } });
+  expect(await reviewSummary(env.DB, { id: `member-${REVIEWER_B}` })).toMatchObject({ reviews: 1 });
+  expect((await detail()).status).toBe(200);
+  expect((await act(id, "stamp", "rev-b", { verdict: "approve" })).status).toBe(200);
+});
+
+it("does not start a rejection if the Provider takedown arrives before the correction is saved", async () => {
+  const { id, cardId } = await opened();
+  expect((await act(id, "claim", "mgr")).status).toBe(200);
+  const now = Date.now();
+  const db = new Proxy(env.DB, { get(target, key) {
+    if (key === "prepare") return (sql: string) => {
+      const statement = target.prepare(sql);
+      if (!sql.includes("INSERT INTO review_corrections(")) return statement;
+      return { bind: (...values: unknown[]) => ({ run: async () => {
+        await moderationReceipt(cardId, "provider_takedown", now);
+        return statement.bind(...values).run();
+      } }) };
+    };
+    const value = Reflect.get(target, key);
+    return typeof value === "function" ? value.bind(target) : value;
+  } });
+  await expect(stamp(db, { submissionId: id, memberId: `member-${MANAGER}`, verdict: "reject",
+    note: "The evidence supports rejection.", now, generation: generations.get(id + "mgr") },
+  { ...env, DB: db })).rejects.toThrow("review_reopen_provider_blocked");
+  expect(await env.DB.prepare("SELECT state FROM review_corrections WHERE operation_id=?").bind(id).first()).toBeNull();
+  expect(await env.DB.prepare("SELECT status FROM review_submissions WHERE id=?").bind(id).first("status")).toBe("pending");
 });
 
 describe("舊同步卡重新審核", () => {

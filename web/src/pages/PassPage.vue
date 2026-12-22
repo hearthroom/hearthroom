@@ -23,7 +23,7 @@ import type { RewardTask } from "@/lib/rewards";
 import { loginPath } from "@/lib/login-return";
 import { planDate, planPrice } from "@/lib/period-plan";
 import {
-  cosmeticName, eventClock, loadPass, packCompare, passCheckout, projectedTooLate, reachableLevel, rowCredits, saleOpenAt, SALE_END, SALE_LAST_DAY, SALE_START,
+  cosmeticName, eventClock, loadPass, packCompare, passCheckout, passViewFor, projectedTooLate, reachableLevel, rowCredits, saleOpenAt, SALE_END, SALE_LAST_DAY, SALE_START,
   TASKS, TIERS, upgradeCredits, type PassView, type Product, type TaskState, type Tier,
 } from "@/lib/pass";
 import { useSession } from "@/lib/session";
@@ -43,6 +43,9 @@ const { lp } = useLocalePath();
 const { skin, xmasOpen } = useAppearance();
 
 const view = ref<PassView | null>(null);
+watch(() => passViewFor(String(session.me?.accountNumId)), (next) => {
+  if (next?.state === "ok" && view.value?.state === "ok") view.value = next;
+});
 const wall = ref<Wall | null>(null);
 /** 最近解鎖：同一人的靜態版與動態版同名，只列一次 */
 const recent = computed(() => (wall.value?.recent ?? []).filter((r, i, all) => all.findIndex((o) => o.handle === r.handle && o.item.replace(/_a$/, "") === r.item.replace(/_a$/, "")) === i));
@@ -61,7 +64,9 @@ async function load() {
     const token = id ? await session.accessToken() : null;
     // 有身分卻拿不到令牌＝登入過期：寫重新登入，不停在載入中
     if (!id || !token) { view.value = { state: "denied" }; return; }
-    const v = await loadPass(token, String(id));
+    const samePlayer = () => session.me?.accountNumId === id;
+    const v = await loadPass(token, String(id), true, samePlayer);
+    if (!samePlayer()) return;
     if (v?.state === "gone") { void router.replace(lp("/")); return; }
     view.value = v;
     if (v?.state === "ok" || v?.state === "unavailable")
@@ -91,7 +96,6 @@ const doubleDays = computed(() => {
 const clock = (ms: number) => eventClock(ms, locale.value);
 const deadline = computed(() => clock(SALE_END));
 /** 開賣前寫幾點開賣；結束後不再列購買卡，停止累積那行換成活動已結束 */
-const NAME_END = Date.parse(XMAS_2026.nameEnd);
 const FESTIVE_END = Date.parse(XMAS_2026.festiveEnd);
 const beforeSale = now < SALE_START;
 const ended = now >= SALE_END;
@@ -203,8 +207,9 @@ async function afterClaim() {
   const id = session.me?.accountNumId;
   const passAgain = async () => {
     const token = id ? await session.accessToken() : null;
-    const v = token ? await loadPass(token, String(id)).catch(() => null) : null;
-    if (v?.state === "ok") view.value = v;
+    const samePlayer = () => session.me?.accountNumId === id;
+    const v = token ? await loadPass(token, String(id), true, samePlayer).catch(() => null) : null;
+    if (samePlayer() && v?.state === "ok") view.value = v;
   };
   // 重讀失敗（含錢包）不影響已領到的結果：照現有畫面，下次進頁再讀
   await Promise.all([passAgain().catch(() => {}), rewards.settle().catch(() => {})]);
@@ -222,8 +227,11 @@ const totals = computed(() => {
   const basic = rowCredits(rows?.basic, n), plus = basic + rowCredits(rows?.plus, n);
   return { free: rowCredits(rows?.free, n), basic, plus };
 });
-/** 等級表裡的道具：目錄裡沒有的、隨通行證附贈的限時款都不算在格子裡 */
-const levelItems = (items: string[]) => items.filter((k) => cosmetic(k) && !cosmetic(k)!.until);
+/** 舊等級表可能仍有隨方案附贈的名稱色，只列目錄中確實有解鎖等級的通行證裝扮。 */
+const levelItems = (items: string[]) => items.filter((k) => {
+  const item = cosmetic(k);
+  return item?.series === "xmas2026" && item.source.kind === "pass" && item.source.level != null;
+});
 /** 滿級那格的徽章：一枚成就三種形態，每一排一種 */
 const formOf = (row: Tier) => { const b = XMAS_2026_BADGES.find((x) => x.row === row)!; return { key: b.badge, icon: b.icon, category: "event", level: b.level }; };
 const badgeAt = (row: Tier, level: number) => (formOf(row).level === level ? formOf(row) : null);
@@ -247,8 +255,9 @@ const cards = computed(() => TIERS.map((x) => {
   return {
     x, paid, total, keys, cost: x === "free" ? "" : price(x), pics: pics.slice(0, 4), more: Math.max(0, pics.length - 4),
     animated: keys.filter((k) => cosmetic(k)?.motion === "animated").length,
-    // 限時名稱顏色：高級含標準那一款
-    gifts: COSMETICS.filter((c) => c.until && (c.source.row === x || (x === "plus" && c.source.row === "basic"))).map((c) => c.key),
+    // 直接隨方案附贈的名稱顏色，高級含標準那一款
+    gifts: COSMETICS.filter((c) => c.series === "xmas2026" && c.slot === "name" && c.source.kind === "pass" && c.source.level == null
+      && (c.source.row === x || (x === "plus" && c.source.row === "basic"))).map((c) => c.key),
     vs: x === "free" ? null : packCompare(offer(x).usdMicro, total),
     mine: x === "free" || (x === "basic" ? pass.value?.tier !== "free" : pass.value?.tier === "plus"),
   };
@@ -381,7 +390,6 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
                 <div v-if="c.gifts.length" class="pass-card__gift" data-gift>
                   <p>{{ $t("pass.card.gift") }}</p>
                   <p class="pass-card__colors"><CommunityName v-for="k in c.gifts" :key="k" :name="cosmeticName(t, k)" :appearance="lookOf(k)" /></p>
-                  <p class="subtle">{{ $t("cosmetics.until", { time: clock(NAME_END) }) }}</p>
                 </div>
               </div>
               <div class="pass-card__looks" data-looks>

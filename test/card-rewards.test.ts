@@ -3,8 +3,9 @@ import { SELF, env, createScheduledController, createExecutionContext, waitOnExe
 import worker from '../src/index';
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { upstream, type PayResult } from "../src/upstream";
+import { upsertCard } from "../src/cards";
 import { cardRewardTransport, cardRewardMaintenance, cardRewardBacklog, serviceRewardOnApproval } from '../src/card-reward-service';
-import { appAdmins, bearer, identities, makeMember, makeReviewer, ratingBody, resetDb, restoreUpstream, reviewOff, reviewOn, reviewUpstream, rolesOnMainSite } from "./helpers";
+import { appAdmins, bearer, identities, makeMember, makeReviewer, ratingBody, resetDb, restoreUpstream, reviewOff, reviewOn, reviewUpstream, role, rolesOnMainSite } from "./helpers";
 
 // 創作季發放：審核通過就發、待發放清單（補發與沒發成的）、同一張卡只給一次、作者自己的進度。
 // Provider 用記憶體裡的點數池模擬：同一把 key 再送回 replayed:true。
@@ -413,14 +414,52 @@ describe("活動資料與作者進度", () => {
     await approve("r1", "admin-token");
     vi.mocked(cardRewardTransport.token).mockRejectedValue(new Error('service unavailable'));
     await approve("r2", "mod-token");
+    const approvedDisplay = { name: "目前公開卡名", avatarUrl: "https://assets.arkolink.com/current-public.png" };
+    // 核准後的展示資料可能另行更新，進度仍應顯示目前的公開卡資料。
+    await env.DB.prepare("UPDATE cards SET names=?, background_url=? WHERE source_role_id IN ('r1','r2')")
+      .bind(JSON.stringify({ zh: approvedDisplay.name }), approvedDisplay.avatarUrl).run();
     const me = (await (await get("/v1/card-rewards/creator-season/me", "author-token")).json()) as any;
     expect(me).toMatchObject({ approvedCount: 2, pendingCount: 1, creditsPaid: 10000, quota: { limit: 6, used: 3 } });
     expect(me.items).toHaveLength(3);
     const byId = new Map(me.items.map((i: any) => [i.cardId, i]));
-    expect(byId.get(await cardIdOf("r1"))).toMatchObject({ review: "approved", reward: { status: "paid", amount: 10000 } });
+    expect(byId.get(await cardIdOf("r1"))).toMatchObject({ ...approvedDisplay, review: "approved", reward: { status: "paid", amount: 10000 } });
     // 過審了、等補發：顯示已通過，沒有金額
-    expect(byId.get(await cardIdOf("r2"))).toMatchObject({ review: "approved", reward: null });
+    expect(byId.get(await cardIdOf("r2"))).toMatchObject({ ...approvedDisplay, review: "approved", reward: null });
     expect(byId.get(await cardIdOf("r3"))).toMatchObject({ review: "pending", reward: null });
+  });
+
+  it.each([
+    ["https://assets.arkolink.com/submitted-portrait.png", "https://assets.arkolink.com/submitted-portrait.png"],
+    ["", "https://assets.arkolink.com/submitted-avatar.png"],
+  ])("首審待審進度採用送審版，直式封面為 %j", async (backgroundUrl, avatarUrl) => {
+    const draft = role({ roleId: "r1", name: "原始卡名" });
+    await upsertCard(env.DB, { ...draft, backgroundUrl: null, avatarUrl: null }, 0, { status: "unlisted" });
+    const lookupRole = upstream.fetchRole;
+    let current = { ...draft, names: { ...draft.names, zh: "改名後送審" }, backgroundUrl, avatarUrl: "https://assets.arkolink.com/submitted-avatar.png" };
+    upstream.fetchRole = (e, id, provider) => id === draft.roleId ? Promise.resolve(current) : lookupRole(e, id, provider);
+    await submit(draft.roleId);
+    const cardId = await cardIdOf(draft.roleId);
+    current = { ...current, names: { ...current.names, zh: "送審後才改的名字" }, backgroundUrl: "https://assets.arkolink.com/later.png" };
+
+    const url = "/v1/card-rewards/creator-season/me";
+    const visible = await get(url, "author-token");
+    expect(visible.status).toBe(200);
+    expect(await visible.json()).toMatchObject({
+      pendingCount: 1,
+      creditsPaid: 0,
+      items: [{ cardId, name: "改名後送審", avatarUrl, review: "pending", reward: null }],
+    });
+    const other = await get(url, "admin-author-token");
+    expect(other.status).toBe(200);
+    expect(await other.json()).toMatchObject({ items: [] });
+
+    // 舊資料沒有能關聯的封存版時，仍從既有卡片列顯示。
+    await env.DB.prepare("UPDATE hosting_versions SET submission_id=NULL WHERE card_id=?").bind(cardId).run();
+    const legacy = await get(url, "author-token");
+    expect(legacy.status).toBe(200);
+    expect(await legacy.json()).toMatchObject({
+      items: [{ cardId, name: "原始卡名", avatarUrl: null, review: "pending" }],
+    });
   });
 
   it("公開活動列表帶著創作季：種類、精選與排序值；活動頁網址 /v1/campaigns/:slug 也讀得到", async () => {

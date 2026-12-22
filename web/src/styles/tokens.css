@@ -26,6 +26,7 @@
   /* 髮絲線：半透明的線在任何底色上都對，卡片壓在圖上、面板壓在底上都不會顯得死白 */
   --line: rgba(16, 16, 24, 0.08);
   --line-strong: rgba(16, 16, 24, 0.14);
+  --quota-pip-outline: var(--line-strong);
   --modal-scrim: rgba(16, 16, 24, 0.45);
 
   --text: #17171c;
@@ -129,6 +130,7 @@
   --border-strong: #3b3b45;
   --line: rgba(255, 255, 255, 0.08);
   --line-strong: rgba(255, 255, 255, 0.14);
+  --quota-pip-outline: var(--text-3);
   --text: #f2f2f5;
   --text-2: #a8a8b3;
   --text-3: #8c8c97;

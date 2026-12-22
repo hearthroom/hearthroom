@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "對話匯入暫時關閉時，匯入頁會說明這次沒有送出、沒有扣積分，不再像在等審核。",
+    "zh-Hans": "对话导入暂时关闭时，导入页会说明这次没有提交、没有扣积分，不再像在等审核。",
+    "en": "When chat import is paused, the import page says nothing was sent or charged instead of looking like it's under review.",
+    "ja": "インポート停止中は、送信もポイント消費もされていないと表示され、審査待ちに見えなくなりました。",
+    "ko": "가져오기가 중단된 동안 화면에 전송도 차감도 없었다고 표시돼 심사 대기처럼 보이지 않아요."
+  }
+}

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onScopeDispose, ref, watch } from "vue";
 import MyCardReports from "@/components/MyCardReports.vue";
 import { REPORTS_PATH } from "@/lib/card-reports";
 import { RouterLink, useRoute, useRouter } from "vue-router";
@@ -31,6 +31,7 @@ import LineTabs from "@/components/workshop/LineTabs.vue";
 import MineExtensions from "@/components/workshop/MineExtensions.vue";
 import WorkshopManagement from "@/components/workshop/WorkshopManagement.vue";
 import { useWorkshopSharePending } from "@/lib/workshop-share-pending";
+import { startHeaderPolling } from "@/lib/header-polling";
 
 const route = useRoute();
 const router = useRouter();
@@ -54,7 +55,12 @@ const { pendingCount, hasWorkshopCards, rememberWorkshopCards, refreshPending } 
 watch(() => session.me?.accountNumId, (account) => { if (account) void refreshPending(false); }, { immediate: true });
 const extensionCount = ref<number | null>(null);
 const workshopsOpened = ref(tab.value === "workshops");
-watch(tab, (value) => { if (value === "workshops") workshopsOpened.value = true; });
+let viewGeneration = 0;
+watch(tab, (value) => {
+  viewGeneration++;
+  if (value === "workshops") workshopsOpened.value = true;
+}, { flush: "sync" });
+onScopeDispose(() => { viewGeneration++; });
 const mineTabs = computed(() => [
   { key: "cards" as const, label: t("workshop.mine.tab.cards") },
   { key: "workshops" as const, label: extensionCount.value === null ? t("workshop.mine.tab.extensionsIdle") : t("workshop.mine.tab.extensions", { n: extensionCount.value }) },
@@ -80,6 +86,11 @@ const quotaDeviceBlocked = ref(false);
 const busy = ref<string | null>(null);
 const providers = computed(() => session.profile?.identities.filter(i=>i.provider===DEFAULT_PROVIDER).map(i=>i.provider as ProviderId) ?? (session.me ? [currentProvider()] : []));
 const visible = computed(()=>groupWorks(rows.value));
+const pendingReviewCards = computed(() => visible.value.filter(card =>
+  card.workVisibility
+    ? card.workVisibility.review === "pending" || card.workVisibility.update === "pending"
+    : card.status === "pending" || card.updateStatus === "pending",
+));
 /**
  * 搜尋、篩選、第幾頁都放在網址上：重新整理、上一頁、分享連結都停在同一個地方。
  * 作者卡多（幾百張）時靠這三樣找卡；一頁 PAGE_SIZE 張，有頁碼可以直接跳。
@@ -138,17 +149,22 @@ watch(rows, (value) => {
   if (card) suki({ type: "hint", text: t("mascot.pet.rejectedCard", { name: card.name }) });
 }, { deep: true });
 let generation=0;
-async function loadProvider(provider:ProviderId, version=generation) {
+async function loadProvider(provider: ProviderId, canApply: () => boolean, background: boolean) {
  try {
   const identity=session.profile?.identities.find(i=>i.provider===provider);
   const token=await accountToken(provider,identity?.externalId);
+  if(!canApply())return false;
   if(!token)throw new Error("connection_source_expired");
-  const result=await fetchMyCards(token,{provider,page:page.value,pageSize:PAGE_SIZE,fresh:true,q:q.value,access:filter.value==='all'?undefined:filter.value});
-  if(version!==generation)return;
+  const result=await fetchMyCards(token,{provider,page:page.value,pageSize:PAGE_SIZE,fresh:!background,q:q.value,access:filter.value==='all'?undefined:filter.value});
+  if(!canApply())return false;
   rows.value[provider]=result.items;
   totals.value[provider]=result.total ?? result.items.length;
   quota.value=result.quota;delete failures.value[provider];delete reauth.value[provider];
- }catch(e){if(version===generation){failures.value[provider]=connectionMessage(e);reauth.value[provider]=needsReauthorization(e);}}
+  return true;
+ }catch(e){
+  if(!background&&canApply()){failures.value[provider]=connectionMessage(e);reauth.value[provider]=needsReauthorization(e);}
+  return false;
+ }
 }
 // 授權掉了就在原地重新授權，授權完回到這一頁；不要叫人去別的頁面找入口。
 async function reconnect(provider:ProviderId){
@@ -157,14 +173,18 @@ async function reconnect(provider:ProviderId){
 /** 這個分頁上次看到的自己的卡：回到這頁先畫它，背景照常重讀（fresh）再換上 */
 // 身分還在背景確認時（見 router 的 optimisticAuth）用上次登入的帳號與預設供應商找上次那份
 const shownKey=()=>`${session.me?.accountNumId??signedInHint()??''}:${(providers.value.length?providers.value:[currentProvider()]).join(',')}:${filter.value}:${page.value}:${q.value}`;
-async function load(quiet=false) {
+async function load(quiet=false, background?:()=>boolean) {
  if(!providers.value.length)return;
  if(!quiet)loading.value=true;
  const version=generation;
- await Promise.all(providers.value.map(p=>loadProvider(p,version)));
- if(version!==generation)return;
- loading.value=false;
- if(!Object.keys(failures.value).length)lastShown.set(shownKey(),{rows:rows.value,totals:totals.value,quota:quota.value});
+ const canApply=()=>version===generation&&(!background||background());
+ const loaded=await Promise.all(providers.value.map(p=>loadProvider(p,canApply,!!background)));
+ if(!canApply())return;
+ if(!background)loading.value=false;
+ if(loaded.every(Boolean)&&!Object.keys(failures.value).length){
+  if(background&&page.value>pageCount.value)navigate({page:String(pageCount.value)});
+  else lastShown.set(shownKey(),{rows:rows.value,totals:totals.value,quota:quota.value});
+ }
 }
 async function cardToken(card:WorkspaceCard) {
  const provider=card.sourceProvider??card.provider;
@@ -245,6 +265,46 @@ watch(()=>route.query.fresh, fresh=>{
  void load();
  const {fresh:_,...query}=route.query;void router.replace({query});
 });
+
+// The unfiltered list already reads a page's review states in a batch. A
+// filtered list reads the full catalog, so check visible pending cards first.
+watch(() => !!session.me && tab.value === "cards" && pendingReviewCards.value.length > 0, (pending, _, onCleanup) => {
+  if (!pending) return;
+  const stop = startHeaderPolling(async () => {
+    const version = generation;
+    const view = viewGeneration;
+    const key = shownKey();
+    const current = () => view === viewGeneration && version === generation && key === shownKey()
+      && !!session.me && !loading.value && !busy.value
+      && tab.value === "cards" && document.visibilityState !== "hidden";
+    if (!current()) return;
+    if (filter.value === "all") {
+      await load(true, current);
+      return;
+    }
+    for (const card of pendingReviewCards.value) {
+      if (!current()) return;
+      const previous = card.workVisibility;
+      if (!previous) {
+        await load(true, current);
+        return;
+      }
+      try {
+        const token = await cardToken(card);
+        if (!current()) return;
+        const { workVisibility } = await fetchWorkVisibility(card.sourceRoleId ?? card.roleId, token, card.sourceProvider ?? card.provider);
+        if (current() && workVisibility?.syncState === "complete"
+          && (workVisibility.review !== previous.review || workVisibility.update !== previous.update)) {
+          await load(true, current);
+          return;
+        }
+      } catch {
+        // Keep the displayed state when a background check fails.
+      }
+    }
+  });
+  onCleanup(stop);
+}, { immediate: true });
 </script>
 
 <template>
@@ -390,7 +450,7 @@ watch(()=>route.query.fresh, fresh=>{
 .quota__num { color: var(--text-2); }
 .quota__num strong { color: var(--text); font-weight: 700; }
 .quota__pips { display: inline-flex; gap: 3px; }
-.quota__pip { width: 14px; height: 6px; border-radius: 999px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.quota__pip { width: 14px; height: 6px; border-radius: 999px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--quota-pip-outline); }
 .quota__pip--on { background: var(--accent-grad); box-shadow: none; }
 .quota__packs { font-weight: 600; color: var(--accent-text); }
 .quota__shared:lang(ko) { word-break: keep-all; }

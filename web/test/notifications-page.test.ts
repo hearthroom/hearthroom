@@ -27,12 +27,75 @@ beforeEach(async () => {
     return { ok: true };
   });
   const pinia = createPinia(); setActivePinia(pinia);
-  router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/me/notifications', component: NotificationsPage }, { path: '/:pathMatch(.*)*', component: { template: '<div />' } }] });
+  router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:locale(en|ja)?/me/notifications', component: NotificationsPage }, { path: '/:pathMatch(.*)*', component: { template: '<div />' } }] });
   await router.push('/me/notifications');
   el = document.createElement('div'); document.body.append(el);
   app = createApp(RouterView).use(router).use(i18n).use(pinia); app.mount(el); await settle(); await settle();
 });
 afterEach(() => { app?.unmount(); el.remove(); });
+
+it('updates localized card names on the same page without reloading settings or reading notices', async () => {
+  const page = el.querySelector('.notices');
+  items[0].card = { id: 12, name: 'Rainy Bookshop' };
+  await applyLocale('en');
+  await router.push('/en/me/notifications'); await settle();
+  expect(el.querySelector('.notices')).toBe(page);
+  expect(el.querySelector('.notices__item')!.textContent).toContain('Rainy Bookshop');
+  expect(document.title).toContain(i18n.global.t('nav.notifications'));
+  expect(el.querySelector('.notices__item--unread')).not.toBeNull();
+  expect(mock.request.mock.calls.map(([path]) => path)).toEqual([
+    '/me/community/notifications?lang=zh-Hant', '/me/community', '/me/community/notifications?lang=en',
+  ]);
+});
+
+it('retains the list on a failed language switch and retries in the active language', async () => {
+  mock.request.mockRejectedValueOnce(new Error('offline'));
+  await applyLocale('en');
+  await router.push('/en/me/notifications'); await settle();
+  expect(el.querySelector('.notices__item')!.textContent).toContain('雨夜書店');
+  const retry = el.querySelector<HTMLButtonElement>('[role=alert] button');
+  expect(retry).not.toBeNull();
+  items[0].card = { id: 12, name: 'Rainy Bookshop' };
+  retry!.click(); await settle();
+  expect(el.querySelector('[role=alert]')).toBeNull();
+  expect(el.querySelector('.notices__item--unread')!.textContent).toContain('Rainy Bookshop');
+  expect(mock.request).toHaveBeenLastCalledWith('/me/community/notifications?lang=en', 'fixture');
+});
+
+it('keeps the latest language when requests finish out of order and the header polls', async () => {
+  const store = useNotifications();
+  let finish!: (result: unknown) => void;
+  mock.request.mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }));
+  const english = store.load('en'); await settle();
+  items[0].card = { id: 12, name: '雨夜の書店' };
+  let finishJapanese!: () => void;
+  mock.request.mockImplementationOnce(() => new Promise(resolve => { finishJapanese = () => resolve({ items }); }));
+  const japanese = store.load('ja'); await settle();
+  await store.refresh('ja', async () => ({ unread: 3 }));
+  finishJapanese(); await japanese;
+  finish({ items: [] }); await english; await settle();
+  expect(el.querySelector('.notices__item')?.textContent).toContain('雨夜の書店');
+  expect(store.unread).toBe(3);
+  expect(store.busy).toBe(false);
+});
+
+it('does not let a previous language clear the current loading state or report an obsolete error', async () => {
+  const store = useNotifications();
+  const snapshot = structuredClone(items);
+  let fail!: () => void, finish!: () => void;
+  mock.request.mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new Error('late')); }))
+    .mockImplementationOnce(() => new Promise(resolve => { finish = () => resolve({ items: snapshot }); }));
+  const english = store.load('en'); await settle();
+  const japanese = store.load('ja'); await settle();
+  fail(); await english;
+  expect(store.failed).toBe(false);
+  expect(store.busy).toBe(true);
+  await store.readAll();
+  finish(); await japanese;
+  expect(store.busy).toBe(false);
+  expect(store.unread).toBe(0);
+  expect(store.items[0].read_at).not.toBeNull();
+});
 
 it('opens a frozen update log from its notification anchor without marking it as a card click',async()=>{
  items=[{id:'log-1',kind:'followed_work',path:'/cards/12?version=v1',created_at:1700000000000,read_at:null,actor:{handle:'abcdefgh',name:'作者'},card:{id:12,name:'合成卡'},extra:{event:'update',version:'v1',note:'<script>literal changelog</script>\n第二行'}}];

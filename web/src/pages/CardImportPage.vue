@@ -17,7 +17,7 @@ import { fetchCard } from "@/lib/api";
 import { ensurePlayAuthorization } from "@/lib/play-authorization";
 import { resolvePlayCard } from "@/lib/play-card";
 import { deleteConversations, previewConversationDeletion, recordConversation } from "@/lib/library";
-import { confirmDialog, settleConfirm } from "@/lib/confirm";
+import { confirmDialog } from "@/lib/confirm";
 import {
   cancelImportJob,
   commitImportJob,
@@ -27,6 +27,10 @@ import {
   formatBytes,
   formatRebuildDuration,
   getImportJob,
+  importCommitDialogHandlers,
+  isImportPaused,
+  importBalanceShortfall,
+  importSettlement,
   isRetryableFailedJob,
   listImportJobs,
   mapImportErrorMessage,
@@ -34,6 +38,8 @@ import {
   MAX_IMPORT_MB,
   modelDisplayName,
   PRE_CONVERSATION_ACTIVE_STATUSES,
+  rebuildHoldView,
+  commitConfirmKeys,
   retryImportJob,
   uploadFileResumable,
   type BranchPolicy,
@@ -118,12 +124,10 @@ const walletHref = computed(() => lp("/wallet"));
 const preview = computed(() => job.value?.preview ?? null);
 const isLongConversation = computed(() => (preview.value?.estimatedChapters ?? 0) > 0);
 const insufficientBalance = computed(() => isLongConversation.value && preview.value?.sufficientBalance === false);
-const balanceShortfall = computed(() => {
-  if (!preview.value) return 0;
-  const est = preview.value.estimatedCredits || 0;
-  const avail = preview.value.availableCredits ?? 0;
-  return Math.max(1, est - avail);
-});
+const balanceShortfall = computed(() => (preview.value ? importBalanceShortfall(preview.value) : 0));
+const quoteCap = computed(() => preview.value?.maxCredits || preview.value?.estimatedCredits || 0);
+const holdView = computed(() => (job.value ? rebuildHoldView(job.value) : { kind: "legacy" as const }));
+const settlement = computed(() => (job.value ? importSettlement(job.value) : { kind: "none" as const }));
 
 const detectedEntities = computed(() => preview.value?.entities ?? []);
 const visibleEntities = computed(() => detectedEntities.value.slice(0, 5));
@@ -175,6 +179,13 @@ const previewExpiresText = computed(() => {
   if (Number.isNaN(d.getTime())) return "";
   return new Intl.DateTimeFormat(locale.value, { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }).format(d);
 });
+
+/** 匯入暫停時確認被拒：這次沒有送出也沒有扣點，預覽照原本的期限保留。 */
+function pausedCommitMessage() {
+  return previewExpiresText.value
+    ? t("importChat.paused.previewKept", { time: previewExpiresText.value })
+    : t("importChat.paused.notCommitted");
+}
 
 const fmtNum = (n: number | undefined) => new Intl.NumberFormat(locale.value).format(Math.max(0, Math.round(Number(n) || 0)));
 
@@ -459,7 +470,9 @@ async function handleNewFile(picked: File) {
     await runUpload(created, picked);
   } catch (err) {
     const { status, code } = extractApiCode(err);
-    localError.value = mapImportErrorMessage(code || (status === 413 ? "file_too_large" : "import_unavailable"), undefined, true, t);
+    localError.value = isImportPaused(err)
+      ? t("importChat.paused.notSent")
+      : mapImportErrorMessage(code || (status === 413 ? "file_too_large" : "import_unavailable"), undefined, true, t);
   } finally {
     creating.value = false;
   }
@@ -587,7 +600,9 @@ async function onSubmitCommit() {
       await executeCommit();
     } catch (err) {
       const { code } = extractApiCode(err);
-      actionError.value = mapImportErrorMessage(code || "import_unavailable", undefined, true, t);
+      actionError.value = isImportPaused(err)
+        ? pausedCommitMessage()
+        : mapImportErrorMessage(code || "import_unavailable", undefined, true, t);
     } finally {
       committing.value = false;
     }
@@ -595,9 +610,10 @@ async function onSubmitCommit() {
   }
 
   const pv = preview.value;
+  const copy = commitConfirmKeys(job.value ?? {});
   const ok = await confirmDialog({
-    title: t("importChat.confirm.title"),
-    message: t("importChat.confirm.body", {
+    title: t(copy.title),
+    message: t(copy.body, {
       messages: fmtNum(pv.messageCount),
       cardName: cardName.value || pv.characterName || routeId.value,
       model: modelDisplayName(pv.memoryModel),
@@ -605,30 +621,12 @@ async function onSubmitCommit() {
       credits: fmtNum(pv.estimatedCredits),
       maxCredits: fmtNum(pv.maxCredits || pv.estimatedCredits),
     }),
-    confirmText: t("importChat.confirm.submit"),
+    confirmText: t(copy.submit),
     cancelText: t("importChat.confirm.back"),
     pendingConfirmText: t("importChat.confirm.checkStatus"),
     focusCancel: true,
     phraseWrap: true,
-    onPending: async () => {
-      await refreshCurrentJob();
-      settleConfirm(false);
-    },
-    onConfirm: async () => {
-      try {
-        await executeCommit();
-      } catch (err) {
-        const { status, code } = extractApiCode(err);
-        if (status === 402 || code === "insufficient_balance" || code === "insufficient_credits") {
-          await refreshCurrentJob();
-          return;
-        }
-        if (err instanceof TypeError || status >= 500) {
-          throw new TypeError("uncertain_commit");
-        }
-        throw new Error(mapImportErrorMessage(code || "import_unavailable", undefined, true, t));
-      }
-    },
+    ...importCommitDialogHandlers(t, executeCommit, refreshCurrentJob, pausedCommitMessage),
   });
   void ok;
 }
@@ -1000,20 +998,26 @@ onBeforeUnmount(() => {
               <dd class="ci__num">{{ t("importChat.quote.chaptersValue", { chapters: fmtNum(preview.estimatedChapters) }, preview.estimatedChapters) }}</dd>
               <dt>{{ t("importChat.quote.timeLabel") }}</dt>
               <dd class="ci__num">{{ formatRebuildDuration(preview.estimatedSeconds, t) }}</dd>
-              <dt>{{ t("importChat.quote.creditsLabel") }}</dt>
-              <dd class="ci__num ci__num--accent">{{ t("importChat.quote.creditsValue", { credits: fmtNum(preview.estimatedCredits) }, preview.estimatedCredits) }}</dd>
-              <dt>{{ t("importChat.quote.capLabel") }}</dt>
-              <dd class="ci__num">{{ t("importChat.quote.capValue", { maxCredits: fmtNum(preview.maxCredits || preview.estimatedCredits) }, preview.maxCredits || preview.estimatedCredits) }}</dd>
-              <template v-if="typeof preview.availableCredits === 'number'">
+              <template v-if="job?.memoryWaived === true">
+                <dt>{{ t("importChat.rebuild.waivedLabel") }}</dt>
+                <dd class="ci__num ci__num--success">{{ t("importChat.rebuild.waivedValue") }}</dd>
+              </template>
+              <template v-else>
+                <dt>{{ t("importChat.quote.creditsLabel") }}</dt>
+                <dd class="ci__num ci__num--accent">{{ t("importChat.quote.creditsValue", { credits: fmtNum(preview.estimatedCredits) }, preview.estimatedCredits) }}</dd>
+                <dt>{{ t("importChat.quote.capLabel") }}</dt>
+                <dd class="ci__num ci__num--strong">{{ t("importChat.quote.capValue", { maxCredits: fmtNum(quoteCap) }, quoteCap) }}</dd>
+              </template>
+              <template v-if="job?.memoryWaived !== true && typeof preview.availableCredits === 'number'">
                 <dt>{{ t("importChat.quote.balanceLabel") }}</dt>
-                <dd class="ci__num">{{ t("importChat.quote.balanceValue", { balance: fmtNum(preview.availableCredits) }, preview.availableCredits) }}</dd>
+                <dd class="ci__num" :class="{ 'ci__num--danger': insufficientBalance }">{{ t("importChat.quote.balanceValue", { balance: fmtNum(preview.availableCredits) }, preview.availableCredits) }}</dd>
               </template>
             </dl>
-            <p class="subtle">{{ t("importChat.quote.pricingNote") }}</p>
+            <p class="subtle">{{ job?.memoryWaived === true ? t("importChat.rebuild.waivedNote") : t("importChat.quote.pricingNote", { maxCredits: fmtNum(quoteCap) }) }}</p>
 
             <div v-if="insufficientBalance" class="notice notice--error ci__shortfall" role="alert">
               <strong>{{ t("importChat.quote.insufficientTitle") }}</strong>
-              <p>{{ t("importChat.quote.insufficientBody", { estimated: fmtNum(preview.estimatedCredits), balance: fmtNum(preview.availableCredits), shortfall: fmtNum(balanceShortfall) }) }}</p>
+              <p>{{ t("importChat.quote.insufficientBody", { maxCredits: fmtNum(quoteCap), estimated: fmtNum(preview.estimatedCredits), balance: fmtNum(preview.availableCredits), shortfall: fmtNum(balanceShortfall) }) }}</p>
               <div class="ci__inline-actions">
                 <a class="btn btn--sm btn--primary" :href="walletHref" target="_blank" rel="noopener">{{ t("importChat.quote.topUp") }}</a>
                 <button type="button" class="btn btn--sm" :disabled="rechecking" @click="refreshCurrentJob">
@@ -1102,12 +1106,38 @@ onBeforeUnmount(() => {
         <div class="meter meter--indet" role="progressbar" :aria-label="rebuildTitle"><i /></div>
         <p v-if="job.status === 'memory_pending'" class="muted">{{ t("importChat.rebuild.pendingSub") }}</p>
 
-        <dl class="ci__kv ci__kv--box">
-          <dt>{{ t("importChat.quote.creditsLabel") }}</dt>
-          <dd class="ci__num">{{ t("importChat.rebuild.creditsRow", { actual: fmtNum(job.memoryActualCredits), estimated: fmtNum(job.memoryEstimatedCredits) }) }}</dd>
+        <dl class="ci__kv ci__kv--box" :data-hold="holdView.kind">
+          <template v-if="holdView.kind === 'pending'">
+            <dt>{{ t("importChat.quote.creditsLabel") }}</dt>
+            <dd class="ci__num">{{ t("importChat.quote.creditsValue", { credits: fmtNum(job.memoryEstimatedCredits) }, job.memoryEstimatedCredits) }}</dd>
+            <dt>{{ t("importChat.quote.capLabel") }}</dt>
+            <dd class="ci__num ci__num--strong">{{ t("importChat.quote.capValue", { maxCredits: fmtNum(holdView.maxCredits) }, holdView.maxCredits) }}</dd>
+          </template>
+          <template v-else-if="holdView.kind === 'held'">
+            <dt>{{ t("importChat.rebuild.usedLabel") }}</dt>
+            <dd class="ci__num ci__num--wrap">{{ t("importChat.rebuild.creditsRow", { actual: fmtNum(holdView.actual), estimated: fmtNum(job.memoryEstimatedCredits) }) }}</dd>
+            <dt>{{ t("importChat.rebuild.heldLabel") }}</dt>
+            <dd class="ci__num ci__num--strong">{{ t("importChat.rebuild.heldValue", { held: fmtNum(holdView.held) }, holdView.held) }}</dd>
+          </template>
+          <template v-else-if="holdView.kind === 'atCap'">
+            <dt>{{ t("importChat.rebuild.usedLabel") }}</dt>
+            <dd class="ci__num ci__num--accent ci__num--wrap">{{ t("importChat.rebuild.usedAtCap", { maxCredits: fmtNum(holdView.maxCredits) }) }}</dd>
+          </template>
+          <template v-else-if="holdView.kind === 'waived'">
+            <dt>{{ t("importChat.rebuild.waivedLabel") }}</dt>
+            <dd class="ci__num ci__num--success">{{ t("importChat.rebuild.waivedValue") }}</dd>
+          </template>
+          <template v-else>
+            <dt>{{ t("importChat.quote.creditsLabel") }}</dt>
+            <dd class="ci__num ci__num--wrap">{{ t("importChat.rebuild.creditsRow", { actual: fmtNum(job.memoryActualCredits), estimated: fmtNum(job.memoryEstimatedCredits) }) }}</dd>
+          </template>
           <dt>{{ t("importChat.rebuild.modelRow") }}</dt>
           <dd>{{ modelDisplayName(job.memoryModel) }}</dd>
         </dl>
+        <p v-if="holdView.kind === 'pending'" class="subtle">{{ t("importChat.rebuild.pendingHoldNote", { maxCredits: fmtNum(holdView.maxCredits) }) }}</p>
+        <p v-else-if="holdView.kind === 'held'" class="subtle">{{ t("importChat.rebuild.holdNote", { maxCredits: fmtNum(holdView.maxCredits), held: fmtNum(holdView.held) }) }}</p>
+        <p v-else-if="holdView.kind === 'atCap'" class="subtle">{{ t("importChat.rebuild.atCapNote", { maxCredits: fmtNum(holdView.maxCredits) }) }}</p>
+        <p v-else-if="holdView.kind === 'waived'" class="subtle">{{ t("importChat.rebuild.waivedNote") }}</p>
 
         <p class="muted">{{ t("importChat.rebuild.leaveHint") }}</p>
         <p v-if="job.rawDeleted" class="subtle">{{ t("importChat.rebuild.rawDeletedNote") }}</p>
@@ -1143,10 +1173,34 @@ onBeforeUnmount(() => {
         <p class="muted">
           {{
             job.memoryTotalSegments > 0
-              ? t("importChat.done.bodyWithMemory", { messages: fmtNum(job.totalMessages), segments: fmtNum(job.memoryCompletedSegments), credits: fmtNum(job.memoryActualCredits) })
+              ? t("importChat.done.summaryWithMemory", { messages: fmtNum(job.totalMessages), segments: fmtNum(job.memoryCompletedSegments) })
               : t("importChat.done.bodyHistoryOnly", { messages: fmtNum(job.totalMessages) }, job.totalMessages)
           }}
         </p>
+        <dl v-if="settlement.kind !== 'none'" class="ci__kv ci__kv--box" :data-settlement="settlement.kind">
+          <template v-if="settlement.kind === 'refund' || settlement.kind === 'atCap'">
+            <dt>{{ t("importChat.quote.capLabel") }}</dt>
+            <dd class="ci__num">{{ t("importChat.quote.capValue", { maxCredits: fmtNum(settlement.maxCredits) }, settlement.maxCredits) }}</dd>
+            <dt>{{ t("importChat.done.actualLabel") }}</dt>
+            <dd class="ci__num" :class="{ 'ci__num--strong': settlement.kind === 'atCap' }">{{ t("importChat.done.actualValue", { credits: fmtNum(settlement.actual) }, settlement.actual) }}</dd>
+            <template v-if="settlement.kind === 'refund'">
+              <dt class="ci__kv-sep">{{ t("importChat.done.refundLabel") }}</dt>
+              <dd class="ci__num ci__num--success ci__num--bold ci__kv-sep">{{ t("importChat.done.refundValue", { refunded: fmtNum(settlement.refunded) }, settlement.refunded) }}</dd>
+            </template>
+            <template v-else>
+              <dt class="ci__kv-sep">{{ t("importChat.done.capSettleLabel") }}</dt>
+              <dd class="ci__num ci__num--success ci__num--wrap ci__kv-sep">{{ t("importChat.done.capSettleValue") }}</dd>
+            </template>
+          </template>
+          <template v-else-if="settlement.kind === 'waived'">
+            <dt>{{ t("importChat.rebuild.waivedLabel") }}</dt>
+            <dd class="ci__num ci__num--success">{{ t("importChat.rebuild.waivedValue") }}</dd>
+          </template>
+          <template v-else>
+            <dt>{{ t("importChat.done.actualLabel") }}</dt>
+            <dd class="ci__num">{{ t("importChat.done.actualValue", { credits: fmtNum(settlement.actual) }, settlement.actual) }}</dd>
+          </template>
+        </dl>
         <p v-if="job.rawDeleted" class="subtle">{{ t("importChat.rebuild.rawDeletedNote") }}</p>
 
         <div class="ci__actions ci__actions--primary">
@@ -1253,6 +1307,11 @@ onBeforeUnmount(() => {
 .ci__filename { overflow-wrap: anywhere; word-break: break-word; }
 .ci__num { font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ci__num--accent { color: var(--accent-text); font-weight: 600; }
+.ci__num--strong { color: var(--text); font-weight: 600; }
+.ci__num--danger { color: var(--danger); font-weight: 600; }
+.ci__num--success { color: var(--success); font-weight: 600; }
+.ci__num--bold { font-weight: 700; }
+.ci__num--wrap { white-space: normal; overflow-wrap: anywhere; }
 
 .ci__job-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
 .ci__job-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); padding: var(--s-3); border-radius: var(--r-sm); background: var(--surface-2); min-width: 0; }
@@ -1287,10 +1346,14 @@ onBeforeUnmount(() => {
 .ci__adv-summary { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
 
 .ci__quote { display: grid; gap: var(--s-3); }
-.ci__kv { display: grid; grid-template-columns: 1fr auto; gap: var(--s-2) var(--s-4); margin: var(--s-2) 0 0; font-size: 14px; }
+/* Labels keep a minimum width so a long value wraps in its own column instead of squeezing the label to one character per line. */
+.ci__kv { display: grid; grid-template-columns: minmax(112px, auto) minmax(0, 1fr); gap: var(--s-2) var(--s-3); margin: var(--s-2) 0 0; font-size: 14px; }
 .ci__kv dt { color: var(--text-2); }
 .ci__kv dd { margin: 0; text-align: right; }
 .ci__kv--box { padding: var(--s-3) var(--s-4); border: 1px solid var(--line); border-radius: var(--r-sm); background: var(--surface); margin: 0; }
+.ci__kv-sep { border-top: 1px solid var(--line); padding-top: var(--s-2); }
+/* The rule runs across the column gap as one line. */
+dt.ci__kv-sep { margin-right: calc(-1 * var(--s-3)); padding-right: var(--s-3); }
 
 .ci__shortfall { display: grid; gap: var(--s-2); }
 .ci__shortfall p { margin: 0; }
@@ -1324,6 +1387,7 @@ onBeforeUnmount(() => {
   .ci__pick-btn { width: 100%; }
 }
 @media (max-width: 480px) {
+  .ci__kv { grid-template-columns: minmax(92px, 42%) minmax(0, 1fr); }
   .ci__panel { padding: var(--s-4); }
   .ci__stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ci__actions, .ci__actions--primary { flex-direction: column; align-items: stretch; }

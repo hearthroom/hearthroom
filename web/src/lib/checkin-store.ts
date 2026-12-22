@@ -11,6 +11,7 @@ import {
 import { clearRequestId, requestIdFor } from "./checkin";
 import { useSession } from "./session";
 import { track } from "./track";
+import { refreshPassProgress } from "./pass";
 
 const CLAIMED_KEY = "hr.checkin.claimedUntil";
 /**
@@ -121,10 +122,12 @@ export const useCheckin = defineStore("checkin", () => {
    * 回應到了才清掉鍵；失敗時留著，重試用同一個。
    */
   async function checkin(): Promise<CheckinResponse & { elsewhere: boolean }> {
+    const member = session.me?.accountNumId;
     const scope = `checkin:${panel.value?.businessDay ?? "today"}`;
     const reqId = requestIdFor(scope);
     try {
       const res = await runAuthed((tok) => postCheckin(tok, reqId));
+      refreshPassProgress(session, member);
       clearRequestId(scope);
       if (!res.replayed) track("checkin_claim", { detail: "daily" });
       // replayed：同一個 requestId 之前已經成功（自己斷線後重送），結果照樣播
@@ -132,6 +135,7 @@ export const useCheckin = defineStore("checkin", () => {
     } catch (e) {
       // 今天已經用別的 requestId 簽過（另一台裝置、另一個分頁）：伺服器附上當時的結果，舞台直接講，不轉滾輪
       if (e instanceof RewardsError && e.code === "already_claimed") {
+        refreshPassProgress(session, member);
         clearRequestId(scope);
         return { claims: e.claims, streak: panel.value?.checkin.streak ?? 0, replayed: true, elsewhere: true, periodPlan: e.periodPlan };
       }
@@ -140,31 +144,44 @@ export const useCheckin = defineStore("checkin", () => {
   }
 
   async function makeup(day: string): Promise<CheckinResponse> {
+    const member = session.me?.accountNumId;
     const scope = `makeup:${day}`;
     const reqId = requestIdFor(scope);
     try {
       const res = await runAuthed((tok) => postMakeup(tok, reqId, day));
+      refreshPassProgress(session, member);
       clearRequestId(scope);
       if (!res.replayed) track("checkin_claim", { detail: "daily" });
       return res;
     } catch (e) {
       // 那一天已經補過（例如上一次逾時了其實有成功）：伺服器附上原結果，當成功
-      if (e instanceof RewardsError && e.code === "already_claimed") { clearRequestId(scope); return { claims: e.claims, streak: panel.value?.checkin.streak ?? 0, replayed: true }; }
+      if (e instanceof RewardsError && e.code === "already_claimed") {
+        refreshPassProgress(session, member);
+        clearRequestId(scope);
+        return { claims: e.claims, streak: panel.value?.checkin.streak ?? 0, replayed: true };
+      }
       throw e;
     }
   }
 
   async function claimTask(task: RewardTask): Promise<ClaimResult> {
+    const member = session.me?.accountNumId;
+    const earnsPassStar = task.id === "chat5" || task.id === "chat15" || task.id === "rotation";
     const scope = `task:${task.id}:${task.period}`;
     const reqId = requestIdFor(scope);
     try {
       const { claim } = await runAuthed((tok) => postTask(tok, task.id, task.period, reqId));
+      if (earnsPassStar) refreshPassProgress(session, member);
       clearRequestId(scope);
       if (!claim.duplicate) track("checkin_claim", { detail: "task" });
       return claim;
     } catch (e) {
       // 已經領過：伺服器附上原結果，當成功
-      if (e instanceof RewardsError && e.code === "already_claimed" && e.claims[0]) { clearRequestId(scope); return e.claims[0]; }
+      if (e instanceof RewardsError && e.code === "already_claimed" && e.claims[0]) {
+        if (earnsPassStar) refreshPassProgress(session, member);
+        clearRequestId(scope);
+        return e.claims[0];
+      }
       throw e;
     }
   }

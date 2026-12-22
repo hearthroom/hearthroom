@@ -153,7 +153,7 @@ import { providerApiBaseFor } from "./providers";
 import { weeklyLimitAt, weeklyUsageForMember, openPack, needsFirstRegistration } from "./quota";
 import { hashDeviceToken, recordRewardDevice, trimRewardDevices } from "./reward-device";
 import {
-  CLAIM_TTL_MS, STAMPS_REQUIRED, NOT_DECIDED, NOT_WITHDRAWING, assertReviewNotWithdrawn, claimIsLive, claim as claimSubmission, getSubmission, hasStamped, listQueue, queueCounts, resetQueueCountsMemo,
+  CLAIM_TTL_MS, STAMPS_REQUIRED, NOT_DECIDED, NOT_WITHDRAWING, assertReviewAvailable, claimIsLive, claim as claimSubmission, getSubmission, hasStamped, listQueue, queueCounts, resetQueueCountsMemo,
   release as releaseSubmission, stamp as stampSubmission, FLIP_HIDDEN, REVIEW_NOTE_MAX, submissionHistory, recordReviewLengthStatement, hold as holdSubmission, unhold as unholdSubmission, holdOf, reopenCard, PUBLIC_REOPEN_SOURCE, withdrawReopen, recordReviewCountsStatement, reviewCounts,
 } from "./review";
 import { authorCards, reviewAuthor, submissionType } from "./review-author";
@@ -3167,11 +3167,23 @@ app.post("/v1/review/:id/tags", async (c) => {
 });
 
 /** 這一版過審後會上榜的標籤與原作（審核人可能改過）。舊流程的單沒有版本：什麼都不回。 */
-async function versionMeta(db: D1Database, submissionId: string): Promise<{ tags?: string[]; fandom?: string; fandomId?: string }> {
+async function versionMeta(db: D1Database, submissionId: string, pendingUpdate: boolean) {
   // 改判單待審時版本列還在原本那張駁回單上（0152）
-  const row = await db.prepare("SELECT json_extract(public_role,'$.tags') AS tags, json_extract(public_role,'$.fandom') AS fandom, json_extract(public_role,'$.fandomQid') AS fandom_qid FROM hosting_versions WHERE submission_id IN (?1, (SELECT flip_of FROM review_submissions WHERE id = ?1)) LIMIT 1").bind(submissionId).first<{ tags: string | null; fandom: string | null; fandom_qid: string | null }>();
-  if (!row?.tags) return {};
-  return { tags: JSON.parse(row.tags) as string[], fandom: row.fandom ?? "", ...(row.fandom_qid ? { fandomId: row.fandom_qid } : {}) };
+  const row = await db.prepare(`SELECT json_extract(public_role,'$.tags') AS tags,
+    json_extract(public_role,'$.fandom') AS fandom, json_extract(public_role,'$.fandomQid') AS fandom_qid,
+    update_kind, update_note FROM hosting_versions
+    WHERE submission_id IN (?1, (SELECT flip_of FROM review_submissions WHERE id = ?1)) LIMIT 1`)
+    .bind(submissionId).first<{
+      tags: string | null; fandom: string | null; fandom_qid: string | null;
+      update_kind: "minor" | "major"; update_note: string;
+    }>();
+  if (!row) return {};
+  return {
+    ...(row.tags ? { tags: JSON.parse(row.tags) as string[], fandom: row.fandom ?? "",
+      ...(row.fandom_qid ? { fandomId: row.fandom_qid } : {}) } : {}),
+    ...(pendingUpdate ? { updateKind: row.update_kind,
+      ...(row.update_kind === "major" && row.update_note ? { updateNote: row.update_note } : {}) } : {}),
+  };
 }
 
 /** 審核頁的公開欄位投影。 */
@@ -3198,7 +3210,7 @@ function publicReviewDetail(card: Pick<ReturnType<typeof toCard>, "name" | "summ
 async function claimedSubmission(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>) {
   const member = await requireReviewer(c);
   const s = await getSubmission(c.env.DB, c.req.param("id")!);
-  await assertReviewNotWithdrawn(c.env.DB, s.id);
+  await assertReviewAvailable(c.env.DB, s.id);
   if (s.manual_review_id) await assertNotReviewCardAuthor(c.env.DB, s.card_id, member.id);
   if (s.status === "superseded" && s.reopen_of && !await cardForReopen(c.env.DB, s.id)) {
     throw new HttpError(409, "review_reopen_stale");
@@ -3381,7 +3393,11 @@ app.get("/v1/review/:id/detail", async (c) => {
       detail = await upstream.readSealedForReview(c.env, s.source_role_id, s.provider as ProviderId);
     } catch (error) {
       await bumpOp(c.env.DB, "review_detail_load", "sealed", "error");
-      if (!finished) throw error;
+      if (!finished) {
+        // A Provider takedown receipt can arrive during the sealed read.
+        if (s.reopen_of && error instanceof HttpError && error.status === 404) await assertReviewAvailable(c.env.DB, s.id);
+        throw error;
+      }
       detail = null;
     }
     if (detail) await bumpOp(c.env.DB, "review_detail_load", "sealed", "success");
@@ -3489,7 +3505,7 @@ app.get("/v1/review/:id/detail", async (c) => {
     manualReview: !finished && s.manual_review_id ? await activeManualReview(c.env.DB, s.id, member.id, names) : null,
     fastTrackDuplicate: await reviewDuplicateDetail(c, s, member.id, !finished || !!retainUntil),
     // 審核人可能改過這一版的標籤（見 /v1/review/:id/tags）：審核頁看的是過審時會上榜的那一份
-    card: { id: String(s.card_id), roleId: s.source_role_id, ...(s.reopen_of ? await reopenMetadataView(c.env.DB, s) : await versionMeta(c.env.DB, s.id)),
+    card: { id: String(s.card_id), roleId: s.source_role_id, ...(s.reopen_of ? await reopenMetadataView(c.env.DB, s) : await versionMeta(c.env.DB, s.id, !finished && s.kind === "re")),
       ...((!finished || retainUntil) && await reviewAlternateCoverKey(c.env.DB,s) ? { hasAlternateCover:true } : {}),
     },
     coverMark: {

@@ -93,7 +93,7 @@ async function capturePublications(env:Env,now:number){
  ) THEN c.registered_at ELSE COALESCE(MIN(${first},${early}),${first},${early},
   ${reviewEnabled(env)?'NULL':'c.registered_at'}) END AS published_at
  FROM cards c WHERE c.provider='${DEFAULT_PROVIDER}' AND c.status='approved'
-  AND c.id NOT IN (SELECT card_id FROM card_event_release_queue)
+  AND c.event_release_held=0
   AND NOT EXISTS(SELECT 1 FROM rank_publications p WHERE p.card_id=c.id)) WHERE published_at IS NOT NULL`).bind(now).run();
 }
 /** The community member who receives a Harbor account's honors: a normal, unfenced member linked by connection or identity. */
@@ -130,7 +130,7 @@ const settlementKey = ({zone, window, period}: SettlementKey) => `${zone}:${wind
 const RANK_ZONES = ['clean','all'] as const;
 const RANK_IDENTITY_JOINS = `LEFT JOIN member_identities ai ON ai.provider=c.provider AND ai.external_id=CAST(c.author_num_id AS TEXT)
  LEFT JOIN member_connections ac ON ac.provider=c.provider AND ac.external_id=CAST(c.author_num_id AS TEXT)`;
-const RANK_ELIGIBLE = `c.id NOT IN (SELECT card_id FROM card_event_release_queue) AND c.status='approved' AND c.board_hidden=0 AND c.public_blocked=0 AND c.provider='${DEFAULT_PROVIDER}'
+const RANK_ELIGIBLE = `c.event_release_held=0 AND c.status='approved' AND c.board_hidden=0 AND c.public_blocked=0 AND c.provider='${DEFAULT_PROVIDER}'
  AND NOT EXISTS(SELECT 1 FROM work_copies cp WHERE cp.provider=c.provider AND cp.role_id=c.source_role_id)
  AND NOT EXISTS(SELECT 1 FROM members m WHERE m.id=COALESCE(ac.owner_member_id,ai.member_id) AND (m.account_class='test' OR EXISTS(SELECT 1 FROM legacy_account_fence f WHERE f.member_id=m.id)))`;
 

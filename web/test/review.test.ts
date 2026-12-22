@@ -148,6 +148,13 @@ describe("審核佇列頁", () => {
     expect(router.currentRoute.value.path).toBe("/review");
   });
 
+  it("opens the explanation when claiming a stale listing for a paused re-review", async () => {
+    api.claimReview.mockRejectedValueOnce(new api.ApiError(409, "x", "review_reopen_provider_blocked"));
+    const claimBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === i18n.global.t("review.action.claim"))!;
+    claimBtn.click();
+    await vi.waitFor(() => expect(router.currentRoute.value.path).toBe("/review/s1"));
+  });
+
   it("沒領成（其他錯誤）：留在清單說明，按鈕可以再按", async () => {
     api.claimReview.mockRejectedValueOnce(new api.ApiError(500, "x"));
     const claimBtn = [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === i18n.global.t("review.action.claim"))!;

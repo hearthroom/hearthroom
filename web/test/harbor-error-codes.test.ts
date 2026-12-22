@@ -62,6 +62,7 @@ const visibilityCodes: [string, number, string][] = [
  ['publication_operation_not_found',404,'state.notFound'],
  ['visibility_operation_not_found',404,'state.notFound'],
  ['review_required',409,'state.requestFailed'],
+ ['review_reopen_provider_blocked',409,'review.providerReopenPaused'],
 ];
 for (const locale of ['zh-Hant','zh-Hans','en','ja','ko'] as const) {
  it(`visibility failures use approved messages in ${locale}`,()=>{

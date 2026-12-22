@@ -493,7 +493,9 @@
           "models",
           "selected",
           "selectedThinkingDepth",
-          "selectedThinkingDepthLabel"
+          "selectedThinkingDepthLabel",
+          "selectedContextTier",
+          "contextTokens"
         ],
         "model": [
           "id",
@@ -501,39 +503,55 @@
           "lane?",
           "family?",
           "series?",
-          "vendor?"
+          "vendor?",
+          "contextOptions?",
+          "contextTokens?"
+        ],
+        "contextOption": [
+          "value",
+          "tokens",
+          "label"
         ],
         "name": "model and lane as the player's model picker shows them, in the player's language",
         "family": "the value a declaration model.family names",
         "vendor": "the company that makes the model",
         "selectedThinkingDepth": "the reasoning depth the player picked with the model; \"\" = the declaration decides",
-        "thinkingDepthLabel": "the depth name in the player language, as the model picker shows it; \"\" when there is no depth"
+        "thinkingDepthLabel": "the depth name in the player language, as the model picker shows it; \"\" when there is no depth",
+        "selectedContextTier": "the context tier the player picked with the model; 0 = unset (uses the declaration contextBudget when set, or the main-chat default tier when omitted; a saved tier no longer offered is treated as 0)",
+        "contextTokens": "effective context budget in tokens for the selected model (0 when following the chat model or when the provider switch is off); each model also carries models[].contextTokens for what running that model would get right now (min(player tier, contextBudget) on the selected model when a tier is picked; otherwise the declaration contextBudget or main-chat default tier)",
+        "contextOptions": "available context tiers for the model ({value, tokens, label}), capped to contextBudget (when declared), deduplicated, and filtered to tiers whose single-call reserve fits maxChargePerCall (tiers no larger than the unset seat budget are always kept); empty array when the model has no input limit; absent when the provider switch is off or on older hosts (feature-detect before showing)"
       },
       "setModel": {
         "options": [
           "instance",
           "source",
-          "thinkingDepth"
+          "thinkingDepth",
+          "contextTier"
         ],
         "returns": [
           "selected",
           "thinkingDepth",
-          "thinkingDepthLabel"
+          "thinkingDepthLabel",
+          "contextTier",
+          "contextTokens"
         ],
-        "clear": "modelId \"\" clears the choice and its depth; the context follows the chat model",
-        "thinkingDepth": "one the model offers; overrides the declaration thinking setting; omitted = the declaration decides; a depth without a model is INVALID_ARGS"
+        "clear": "modelId \"\" clears the choice, its depth and its context tier; the context follows the chat model",
+        "thinkingDepth": "one the model offers; overrides the declaration thinking setting; omitted = the declaration decides; a depth without a model is INVALID_ARGS",
+        "contextTier": "a value from that model contextOptions or 100 (max tier); 0 or omitted clears to unset (declaration contextBudget or platform default); a tier without a model is INVALID_ARGS; exceeding maxChargePerCall rejects with CHARGE_LIMIT"
       },
       "pickModel": {
         "capability": "modelPicker",
         "gesture": "opens only inside a player gesture, else UNAUTHORIZED; one at a time, else BUSY",
-        "opens": "the player's own model picker for this context: the lanes the server allows it, grouped and priced as for chat, with reasoning depth",
+        "opens": "the player's own model picker for this context: the lanes the server allows it, grouped and priced as for chat, with context size and reasoning depth",
         "writes": "the platform saves the choice; the card does not call setModel",
         "returns": [
           "model",
           "name",
           "lane",
           "thinkingDepth",
-          "thinkingDepthLabel"
+          "thinkingDepthLabel",
+          "contextTier",
+          "contextTokens"
         ],
         "cancel": "null",
         "follow": "model null when the player chooses the \"same as chat model\" row, which clears this context's choice; picking a model from the list returns its id even if the chat uses it"
@@ -1711,5 +1729,5 @@
       ]
     }
   },
-  "stageCommit": "1e60d47ac5ca5a226f133cceeeb39af5bdc0959e"
+  "stageCommit": "861eaba3590fa565806b9ba929dc605e970beb16"
 }

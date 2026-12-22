@@ -690,7 +690,9 @@ async function goNext() {
   } catch (err) {
     const ageGate = err instanceof ApiError && err.code === "age_verification_required";
     if (ageGate) skipped.add(item.id);
-    nextError.value = ageGate ? t("error.ageVerificationRequired") : err instanceof ApiError && err.status === 409 ? t("review.claim.taken") : t("review.claim.failed");
+    nextError.value = ageGate ? t("error.ageVerificationRequired")
+      : err instanceof ApiError && err.code === "review_reopen_provider_blocked" ? t("review.providerReopenPaused")
+      : err instanceof ApiError && err.status === 409 ? t("review.claim.taken") : t("review.claim.failed");
     await loadNext();
   } finally { nextBusy.value = false; }
 }
@@ -702,13 +704,16 @@ async function token() {
   return tok;
 }
 
-function showWithdrawal(err: unknown): boolean {
-  if (!(err instanceof ApiError) || (err.code !== "review_withdrawal_pending" && err.code !== "review_author_withdrawn")) return false;
+function showReviewUnavailable(err: unknown): boolean {
+  if (!(err instanceof ApiError)) return false;
+  const providerBlocked = err.code === "review_reopen_provider_blocked";
+  if (!providerBlocked && err.code !== "review_withdrawal_pending" && err.code !== "review_author_withdrawn") return false;
   withdrawalPending.value = err.code === "review_withdrawal_pending";
   data.value = null;
   needsClaim.value = false;
   claimNote.value = "";
-  error.value = t(withdrawalPending.value ? "community.states.pending" : "review.authorWithdrawn");
+  error.value = providerBlocked ? t("review.providerReopenPaused")
+    : t(withdrawalPending.value ? "community.states.pending" : "review.authorWithdrawn");
   return true;
 }
 
@@ -743,7 +748,7 @@ async function load() {
     document.title = pageTitle(`${t("review.detail.title")} · ${data.value.detail.document.roleName}`);
   } catch (err) {
     if(!active||seq!==loadSequence||target!==id.value)return;
-    if(showWithdrawal(err))return err;
+    if(showReviewUnavailable(err))return err;
     if (err instanceof ApiError && err.code === "review_reopen_stale") {
       data.value = null;
       error.value = t("review.reopen.stale");
@@ -759,7 +764,7 @@ async function load() {
       try{ await claimReview(target, await token()); }
       catch(claimErr){
         if(!active||seq!==loadSequence||target!==id.value)return;
-        if(showWithdrawal(claimErr))return claimErr;
+        if(showReviewUnavailable(claimErr))return claimErr;
         if(claimErr instanceof ApiError&&claimErr.status===409){ claimNote.value=t(claimErr.code==="submission already decided"?"review.claim.decided":"review.claim.otherNote"); return claimErr; }
         // 成人內容的單要先確認年齡：再按一次領取也不會成功，只說明怎麼辦
         if(claimErr instanceof ApiError&&claimErr.code==="age_verification_required"){ error.value=t("error.ageVerificationRequired"); return claimErr; }
@@ -821,7 +826,7 @@ async function claim() {
     await claimReview(id.value, await token());
     await load();
   } catch (err) {
-    if (!active || id.value !== target || showWithdrawal(err)) return;
+    if (!active || id.value !== target || showReviewUnavailable(err)) return;
     error.value = err instanceof ApiError && err.code==="submission already decided" ? t("review.claim.decided") : err instanceof ApiError && err.status===409 ? t("review.claimChanged") : err instanceof Error ? err.message : t("state.actionFailed");
   } finally {
     busy.value = false;
@@ -977,7 +982,7 @@ async function settleStamp(target: string, status: string, stamp: { verdict: "ap
  */
 async function explainDecideError(err: unknown, target: string, guard: { at: GuardAt; final: boolean } = { at: 'top', final: false }) {
     if(!active||id.value!==target)return;
-    if(showWithdrawal(err)){
+    if(showReviewUnavailable(err)){
       await nextTick();
       withdrawalNotice.value?.focus();
       return;

@@ -19,7 +19,7 @@ vi.mock("../src/pet/pet-ui", () => ({
     setSkin(s: string) { skins.push(s); return Promise.resolve(); }
   },
 }));
-vi.mock("../src/lib/session", () => ({ useSession: () => ({ ready: true, me: null, wallet: null, accessToken: async () => null }) }));
+vi.mock("../src/lib/session", () => ({ useSession: () => ({ ready: true, me: { accountNumId: 7 }, wallet: null, accessToken: async () => null }) }));
 vi.mock("../src/lib/notifications", () => ({ useNotifications: () => ({ unread: 0, items: [] }), noticeText: () => "" }));
 vi.mock("../src/lib/review", () => ({ useReviewer: () => ({ pending: 0 }) }));
 
@@ -27,11 +27,13 @@ import SukiPet from "../src/components/SukiPet.vue";
 import { setOwned, setXmasMode } from "../src/lib/appearance";
 
 let app: ReturnType<typeof createApp> | undefined;
-afterEach(() => { app?.unmount(); setOwned([]); setXmasMode("off"); vi.unstubAllGlobals(); });
+afterEach(() => { app?.unmount(); setOwned([]); setXmasMode("off"); vi.unstubAllGlobals(); vi.useRealTimers(); localStorage.removeItem("suki.pet.xmas.7"); });
 
 const flush = async () => { for (let i = 0; i < 5; i++) { await new Promise((r) => setTimeout(r, 0)); await nextTick(); } };
 
 it("wears the Christmas outfit when ownership arrives while she is still starting", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-25T12:00:00+08:00"));
   vi.stubGlobal("requestIdleCallback", (f: () => void) => f());
   setXmasMode("on");
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/", component: defineComponent({ render: () => h("div") }) }] });
@@ -46,4 +48,24 @@ it("wears the Christmas outfit when ownership arrives while she is still startin
   release();
   await flush();
   expect(skins.at(-1)).toBe("xmas");
+});
+
+it("keeps a saved outfit after the event only while owned, including a refund while running", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2027-01-08T12:00:00+08:00"));
+  vi.stubGlobal("requestIdleCallback", (f: () => void) => f());
+  localStorage.setItem("suki.pet.xmas.7", "1");
+  setXmasMode("off");
+  setOwned(["pet_xmas_suki"]);
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/", component: defineComponent({ render: () => h("div") }) }] });
+  await router.push("/");
+  app = createApp(SukiPet).use(router).use(i18n);
+  app.mount(document.createElement("div"));
+  await flush();
+  release();
+  await flush();
+  expect(skins.at(-1)).toBe("xmas");
+  setOwned([]);
+  await flush();
+  expect(skins.at(-1)).not.toBe("xmas");
 });

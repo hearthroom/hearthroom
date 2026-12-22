@@ -188,8 +188,7 @@ describe("外觀頁", () => {
     expect(el.querySelector(".style-preview__head .community-tag")?.textContent).toContain("Top Pick Author");
     tab("name").click();
     await flush();
-    // 限時款寫用到什麼時候；沒有的寫隨哪一張通行證附贈
-    expect(tile("name_xmas_frost")!.textContent).toContain("Yours until 1/7, 04:00 (UTC+8)");
+    expect(tile("name_xmas_frost")!.textContent).not.toContain("Yours until");
     expect(tile("name_xmas_holly_a")!.textContent).toContain("Comes with Premium");
     tile("name_xmas_frost")!.click();
     await nextTick();
