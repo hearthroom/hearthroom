@@ -97,6 +97,8 @@ it('says which kind of review, publication, grant and claim it was', () => {
  expect(pushLine(row('followed_work', { event: 'update' }, '小雨'), 'ko')).toBe('小雨 님이 “雨夜書店”을(를) 업데이트했습니다');
  expect(pushLine({ ...row('registration_pack', { granted: 3 }), card_names: null }, 'zh-Hant')).toBe('你可以在每週額度之外再登記 3 次');
  expect(pushLine(row('review_reminder', null), 'zh-Hant')).toBe('你認領的「雨夜書店」即將到期，請繼續審核或放回待審清單');
+ expect(pushLine(row('review_hold_released', { reason: '分級沒問題' }, 'Mika'), 'zh-Hant')).toBe('Mika 解除了你對「雨夜書店」的冷凍，理由：分級沒問題');
+ expect(pushLine({ ...row('review_hold_released', { reason: '分級沒問題' }, 'Mika'), card_names: null }, 'en')).toBe('Another reviewer released your hold on a card.');
  expect(pushLine({ ...row('review_result', { status: 'approved' }), card_names: null }, 'zh-Hant')).toBe('審核結果已更新');
  expect(pushLine({ ...row('comment_reply', null), card_names: null }, 'en')).toBe('Someone replied to your comment');
 });
