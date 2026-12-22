@@ -75,3 +75,42 @@ it.each([503, 'network'])('keeps an expired access session retryable when refres
   expect(session.restoreError).toBe(true);
   expect(localStorage.getItem('hearthroom.oauth.refresh.arkolink')).toBe('synthetic-refresh');
 });
+
+const edgeBlock = () => new Response("<!DOCTYPE html><title>Just a moment...</title>", { status: 403, headers: { "content-type": "text/html" } });
+
+it("treats an edge 403 page as unreachable, not signed out", async () => {
+  localStorage.setItem("hearthroom.signedIn", "22");
+  const before = { ...localStorage };
+  sessionReplies = [edgeBlock, edgeBlock, edgeBlock];
+  const session = useSession();
+  const restoring = session.restore();
+  await vi.runAllTimersAsync();
+  await restoring;
+  expect(session.restoreError).toBe(true);
+  expect({ ...localStorage }).toEqual(before);
+  sessionReplies = [() => Response.json(site)];
+  await session.retryRestore();
+  expect(session.restoreError).toBe(false);
+  expect(session.me?.accountNumId).toBe(22);
+});
+
+it("still believes our own 403", async () => {
+  localStorage.setItem("hearthroom.signedIn", "22");
+  sessionReplies = [() => Response.json({ error: "account_unavailable" }, { status: 403 })];
+  const session = useSession();
+  await session.restore();
+  expect(session.restoreError).toBe(false);
+  expect(session.me).toBeNull();
+});
+
+it("does not mark sign-in as expired when the edge blocks a token renewal", async () => {
+  sessionReplies = [() => Response.json({ ...site, token: { ...site.token, expiresAt: Date.now() + 30_000 } })];
+  const session = useSession();
+  await session.restore();
+  expect(session.me?.accountNumId).toBe(22);
+  const answer = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation(async (input, init) => String(input) === "/v1/auth/token" ? edgeBlock() : answer(input, init));
+  vi.setSystemTime(Date.now() + 10 * 60_000);
+  await expect(session.accessToken()).rejects.toThrow("auth_provider_unavailable");
+  expect(session.authExpired).toBe(false);
+});
