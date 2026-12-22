@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "匯入對話重建記憶時，進度改顯示已完成段數，繼續重建時不再倒退。",
+    "zh-Hans": "导入对话重建记忆时，进度改为显示已完成段数，继续重建时不再倒退。",
+    "en": "Imported chats now show completed memory sections so progress won’t jump backwards when you resume.",
+    "ja": "会話のインポート時は記憶の再構築が完了した区間数を表示し、再開時も進捗が戻りません。",
+    "ko": "가져온 대화의 기억을 재구성할 때 완료한 구간 수를 표시해 다시 시작해도 진행률이 되돌아가지 않아요."
+  }
+}

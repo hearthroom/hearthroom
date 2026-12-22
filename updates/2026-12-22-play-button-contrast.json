@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "遊玩頁「繼續重建」和模型費用確認的按鈕文字，在各種主題下都看得清楚了。",
+    "zh-Hans": "游玩页“继续重建”和模型费用确认的按钮文字，在各种主题下都看得清楚了。",
+    "en": "“Resume rebuild” and the model cost confirmation button on the play page are now readable in every theme.",
+    "ja": "プレイ画面の「再構築を再開」と料金確認ボタンの文字が、どのテーマでも読みやすくなりました。",
+    "ko": "플레이 화면의 ‘재구성 이어서 하기’와 비용 확인 버튼 글자가 모든 테마에서 잘 보여요."
+  }
+}

@@ -5,7 +5,7 @@ import {useLocalePath} from '@/lib/use-locale';
 import {displayName} from '@/lib/display-name';
 import {platformPath} from '@/lib/connection-ui';
 import {hueFrom,relativeTime} from '@/lib/format';
-import {conversationHeldCredits,formatRebuildDuration,rebuildPercent} from '@/lib/conv-import';
+import {conversationHeldCredits} from '@/lib/conv-import';
 import {wrapTab} from '@/lib/focus-trap';
 import type {ConversationSummary} from '@/lib/library';
 import AccountIcon from './AccountIcon.vue';
@@ -23,12 +23,11 @@ const isRebuildFailed=(c:ConversationSummary)=>c.memoryRebuildStatus==='failed';
 const isClosed=(c:ConversationSummary)=>!c.memoryRebuildStatus&&c.canGenerate===false;
 const held=(c:ConversationSummary)=>conversationHeldCredits(c);
 const fmtNum=(n:number)=>new Intl.NumberFormat(locale.value).format(n);
-const pct=(c:ConversationSummary)=>rebuildPercent(c.memoryCompletedSegments,c.memoryTotalSegments);
 const rebuildSub=(c:ConversationSummary)=>{
- if(c.memoryRebuildStatus==='pending')return t('library.rebuild.pendingSub');
- if(c.memoryRebuildStatus==='running'){
-  const eta=formatRebuildDuration(c.memoryEstimatedSeconds,t);
-  return t('library.rebuild.runningSub',{done:c.memoryCompletedSegments??0,total:c.memoryTotalSegments??0,eta});
+ const done=c.memoryCompletedSegments??0;
+ if(isRebuilding(c)){
+  if(done>0)return t('importChat.rebuild.progressChip',{done});
+  return t(c.memoryRebuildStatus==='pending'?'library.rebuild.pendingSub':'library.rebuild.runningSub');
  }
  if(c.memoryRebuildStatus==='failed'){
   const key=c.memoryErrorCode==='insufficient_balance'
@@ -36,7 +35,7 @@ const rebuildSub=(c:ConversationSummary)=>{
    :c.memoryErrorCode==='credit_cap_exceeded'
     ?'library.rebuild.failedCapSub'
     :'library.rebuild.failedSub';
-  return t(key,{done:c.memoryCompletedSegments??0,total:c.memoryTotalSegments??0});
+  return t(key,{done});
  }
  return t(c.canGenerate===false?'library.historyHint':'library.resumeHint');
 };
@@ -87,12 +86,11 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',key);window.removeEv
         <span v-else-if="chat.memoryRebuildStatus==='running'" class="chip chip--accent">{{t('importChat.chip.rebuilding')}}</span>
         <span v-else-if="chat.memoryRebuildStatus==='failed'" class="chip chip--danger">{{t('importChat.chip.failed')}}</span>
         <span v-else-if="chat.reason==='author_private'" class="chip">{{t('library.historyClosed')}}</span>
-        <span v-if="chat.memoryRebuildStatus==='running'&&(chat.memoryTotalSegments??0)>0" class="conversation__pct">{{pct(chat)}}%</span>
-        <time v-else-if="time(chat)" :datetime="chat.lastChatTime||chat.createTime">{{time(chat)}}</time>
+        <time v-if="!isRebuilding(chat)&&time(chat)" :datetime="chat.lastChatTime||chat.createTime">{{time(chat)}}</time>
        </span>
       </div>
       <p v-if="chat.conversationTitle" class="conversation__role muted">{{displayName(chat.roleName,locale)}}</p>
-      <div v-if="isRebuilding(chat)" class="meter conversation__meter" :class="{'conversation__meter--indet':chat.memoryRebuildStatus==='pending'||!(chat.memoryTotalSegments??0)}" role="progressbar" :aria-valuenow="chat.memoryRebuildStatus==='running'&&(chat.memoryTotalSegments??0)>0?pct(chat):undefined" aria-valuemin="0" aria-valuemax="100"><i :style="chat.memoryRebuildStatus==='running'&&(chat.memoryTotalSegments??0)>0?{'--v':pct(chat)/100}:undefined" /></div>
+      <div v-if="isRebuilding(chat)" class="meter conversation__meter conversation__meter--indet" role="progressbar" :aria-label="rebuildSub(chat)"><i /></div>
       <p class="conversation__preview muted">{{rebuildSub(chat)}}</p>
       <p v-if="held(chat)>0" class="conversation__hold subtle">{{t('library.rebuild.heldNote',{held:fmtNum(held(chat))},held(chat))}}</p>
      </div>
@@ -127,7 +125,6 @@ onBeforeUnmount(()=>{document.removeEventListener('keydown',key);window.removeEv
 .conversation__preview{margin-top:var(--s-2);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;font-size:14px;overflow-wrap:anywhere}
 .conversation__continue{display:flex;align-items:center;gap:var(--s-2);color:var(--accent-text);font-size:14px;flex:none}
 .conversation__menu{width:44px;min-height:44px;flex:none}
-.conversation__pct{color:var(--accent-text);font-size:13px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
 .conversation__meter{margin-top:var(--s-2)}
 .conversation__hold{margin-top:var(--s-1);font-size:12.5px;color:var(--text-3);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .conversation__hold:lang(ko){word-break:keep-all}

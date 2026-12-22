@@ -257,16 +257,16 @@ describe("通行證頁", () => {
     ]);
   });
 
-  it("販售頁說明桌寵聖誕裝季後可繼續穿（含五語與自動穿戴截止時刻）", async () => {
+  it("五語販售說明區分永久名稱色與桌寵自動穿戴的期限", async () => {
     await mount();
     const cardsSub = () => el.querySelector("#pass-cards")?.previousElementSibling?.textContent ?? "";
-    expect(cardsSub()).toMatch(/Christmas Desk Pet.*1\/3, 04:00 \(UTC\+8\).*Appearance and language/);
+    expect(cardsSub()).toMatch(/name color included, is yours to keep.*Christmas Desk Pet.*1\/3, 04:00 \(UTC\+8\).*Appearance and language/);
     expect(cardsSub()).not.toContain("{time}");
     for (const [loc, pattern] of [
-      ["zh-Hant", /桌寵聖誕裝.*1\/3\s*04:00（台北時間）.*外觀與語言/],
-      ["zh-Hans", /桌宠圣诞装.*1\/3\s*04:00（北京时间）.*外观与语言/],
-      ["ja", /クリスマスのデスクペット.*1\/3\s*05:00（日本時間）.*外観と言語/],
-      ["ko", /크리스마스 데스크 펫.*1\. 3\. 05:00\(한국 시간\).*모양과 언어/],
+      ["zh-Hant", /含名稱顏色）永久保留.*桌寵聖誕裝.*1\/3\s*04:00（台北時間）.*外觀與語言/],
+      ["zh-Hans", /含名称颜色）永久保留.*桌宠圣诞装.*1\/3\s*04:00（北京时间）.*外观与语言/],
+      ["ja", /名前カラーを含め.*使用期限はありません.*クリスマスのデスクペット.*1\/3\s*05:00（日本時間）.*外観と言語/],
+      ["ko", /이름 색상을 포함해.*영구 보관.*크리스마스 데스크 펫.*1\. 3\. 05:00\(한국 시간\).*모양과 언어/],
     ] as const) {
       await applyLocale(loc);
       await flush();
