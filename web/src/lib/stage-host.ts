@@ -145,6 +145,19 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
     if (!t) throw new Error("not signed in");
     return fn(t);
   };
+  // 進頁只讀一次存檔，讀不到的話這張卡整場都不能存檔：站方暫時答不出來（5xx）就再試兩次。
+  const retrySavesRead = async <T>(first: Promise<T>, again: () => Promise<T>): Promise<T> => {
+    let attempt = first;
+    for (const wait of [400, 1200]) {
+      try { return await attempt; }
+      catch (e) {
+        if (!(Number((e as { status?: unknown })?.status) >= 500)) throw e;
+        await new Promise((done) => setTimeout(done, wait));
+        attempt = again();
+      }
+    }
+    return attempt;
+  };
   // 只保留這次啟動的一份存檔；握手消耗後不再快取。憑證、卡片及期限都要吻合。
   type Prefetch = { roleId: string; token: string; started: number; value: ReturnType<typeof fetchCardSaves> };
   let pending: Prefetch | null = null;
@@ -224,8 +237,9 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
       load: (roleId: string) => withToken((t) => {
         const entry = pending;
         invalidate();
-        return entry && entry.roleId === roleId && entry.token === t && Date.now() - entry.started < 30_000
+        const first = entry && entry.roleId === roleId && entry.token === t && Date.now() - entry.started < 30_000
           ? entry.value : fetchCardSaves(roleId, t, provider);
+        return retrySavesRead(first, () => fetchCardSaves(roleId, t, provider));
       }),
       set: (roleId: string, key: string, value: unknown) => { invalidate(); return withToken((t) => putCardSave(roleId, key, value, t, provider)); },
       remove: (roleId: string, key: string) => { invalidate(); return withToken((t) => deleteCardSave(roleId, key, t, provider)); },

@@ -28,7 +28,10 @@ export function assertSaveKey(key: string): void {
 export interface SaveScope { key: string; ids: string[] }
 
 export async function saveScope(db: D1Database, roleId: string): Promise<SaveScope> {
-  const card = await getCardSaveTarget(db, roleId).catch(() => null);
+  // 查詢失敗跟「沒有這張卡」是兩回事：當成沒有的話，讀到的是空存檔，寫的落在 roleId 那一列、時間又比較新，
+  // 之後會蓋住 `card:<卡號>` 那份正確的進度。所以不接住錯誤：onError 會照資料庫暫時失敗回應，由頁面重試。
+  const card = await getCardSaveTarget(db, roleId);
+  // 沒登記的卡才用 roleId 本身
   if (!card) return { key: roleId, ids: [roleId] };
   const key = `card:${card.id}`;
   const rows = await db
