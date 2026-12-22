@@ -87,7 +87,7 @@ export default defineConfig({
         extends: true,
         test: { name: "workers", include: ["test/**/*.test.ts"], exclude: [...configDefaults.exclude, ...serialD1] },
       },
-      // 一檔一組，等一般測試跑完再依序執行。VITEST_MAX_WORKERS 會覆蓋 fileParallelism 的單工限制。
+      // 一檔一組，避免與其他檔案同時執行。VITEST_MAX_WORKERS 會覆蓋 fileParallelism 的單工限制。
       ...serialD1.map((file, index) => ({
         extends: true as const,
         test: { name: basename(file, ".test.ts"), include: [file], sequence: { groupOrder: index + 1 } },
