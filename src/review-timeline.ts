@@ -49,7 +49,7 @@ export async function reviewTimeline(db: D1Database, submissionId: string, viewe
         (SELECT ev.reasons FROM review_events ev WHERE ev.event_key='stamp:'||st.submission_id||':'||st.member_id AND ev.source='suggestions') AS suggestions
       FROM review_stamps st JOIN review_submissions s ON s.id=st.submission_id LEFT JOIN members m ON m.id=st.member_id WHERE s.card_id=?`).bind(card.card_id),
     db.prepare(`SELECT e.submission_id, e.action, e.at, e.actor_member_id, e.source, e.marks, COALESCE(NULLIF(m.display_name,''), m.handle) AS name,
-      (SELECT a.reason FROM audit_log a WHERE a.id=e.event_key AND e.action='review_manual_handover') AS handover_reason
+      (SELECT a.reason FROM audit_log a WHERE a.id=e.event_key AND e.action IN ('review_manual_handover','hold','unhold')) AS audit_reason
       FROM review_events e LEFT JOIN members m ON m.id=e.actor_member_id
       WHERE e.card_id=? AND +e.action IN (${EVENT_ACTIONS.map(() => '?').join(',')})`).bind(card.card_id, ...EVENT_ACTIONS),
     db.prepare('SELECT MIN(at) AS at FROM review_events'),
@@ -75,8 +75,8 @@ export async function reviewTimeline(db: D1Database, submissionId: string, viewe
       ...base(st.submission_id),
     });
   }
-  for (const e of (events as D1Result<{ submission_id: string; action: TimelineAction; at: number; actor_member_id: string | null; source: string | null; marks: string | null; name: string | null; handover_reason: string | null }>).results) {
-    items.push({ ...marksOf(e.marks), at: e.at, action: e.action, actor: e.actor_member_id ? (staffLabel(names, e.actor_member_id, e.name) ?? '').slice(0, 80) || null : null, mine: !!e.actor_member_id && e.actor_member_id === viewer, ...(e.action === 'drop' ? { source: e.source } : {}), ...(e.handover_reason ? { note: e.handover_reason } : {}), ...base(e.submission_id) });
+  for (const e of (events as D1Result<{ submission_id: string; action: TimelineAction; at: number; actor_member_id: string | null; source: string | null; marks: string | null; name: string | null; audit_reason: string | null }>).results) {
+    items.push({ ...marksOf(e.marks), at: e.at, action: e.action, actor: e.actor_member_id ? (staffLabel(names, e.actor_member_id, e.name) ?? '').slice(0, 80) || null : null, mine: !!e.actor_member_id && e.actor_member_id === viewer, ...(e.action === 'drop' ? { source: e.source } : {}), ...(e.audit_reason ? { note: e.audit_reason } : {}), ...base(e.submission_id) });
   }
   items.sort((a, b) => a.at - b.at);
   return { items, coverageFrom: (first as D1Result<{ at: number | null }>).results[0]?.at ?? null };

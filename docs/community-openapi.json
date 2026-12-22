@@ -5398,7 +5398,7 @@
           },
           "kind": {
             "type": "string",
-            "description": "review_result, comment_reply, comment_like, followed_work, registration_pack, review_reminder or review_reminder_expired."
+            "description": "review_result, comment_reply, comment_like, followed_work, registration_pack, review_reminder, review_reminder_expired or review_hold_released."
           },
           "path": {
             "type": "string"
