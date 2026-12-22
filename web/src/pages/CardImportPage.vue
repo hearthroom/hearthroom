@@ -581,7 +581,7 @@ async function cancelCurrentJob() {
   uploadAbort?.abort();
   try {
     const token = await session.accessToken();
-    if (!token) return;
+    if (!token) throw new Error("unauthorized");
     const cancelled = await cancelImportJob(token, job.value.importId);
     localFile.value = null;
     setActiveJob(cancelled);
@@ -1288,7 +1288,6 @@ onBeforeUnmount(() => {
           </template>
           <template v-else-if="isRetryableFailedJob(job)">
             <button type="button" class="btn btn--primary btn--lg" :disabled="retrying" @click="onRetryJob">{{ t("importChat.activeJobs.retry") }}</button>
-            <button type="button" class="btn btn--ghost btn--danger" :disabled="cancelling" @click="cancelCurrentJob">{{ t("importChat.cancel.button") }}</button>
           </template>
           <template v-else-if="job.errorCode === 'role_unavailable'">
             <RouterLink class="btn btn--primary btn--lg" :to="recentChatsHref">{{ t("importChat.rebuild.goRecentChats") }}</RouterLink>
@@ -1297,6 +1296,8 @@ onBeforeUnmount(() => {
             <button type="button" class="btn btn--primary btn--lg" @click="resetToFilePicker">{{ t("importChat.error.reselectFile") }}</button>
             <RouterLink class="btn" :to="cardBackHref">{{ t("importChat.backToCard") }}</RouterLink>
           </template>
+          <!-- 每一種失敗都要能取消，不然會一直留在「未完成的匯入」 -->
+          <button type="button" class="btn btn--ghost btn--danger" :disabled="cancelling" @click="cancelCurrentJob">{{ t("importChat.cancel.button") }}</button>
         </div>
       </section>
 

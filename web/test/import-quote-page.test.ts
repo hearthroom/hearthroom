@@ -6,13 +6,13 @@ import { i18n } from "../src/lib/i18n";
 import CardImportPage from "../src/pages/CardImportPage.vue";
 import type { ConfirmOptions } from "../src/lib/confirm";
 
-const api = vi.hoisted(() => ({ read: vi.fn(), retry: vi.fn(), commit: vi.fn(), confirm: vi.fn() }));
+const api = vi.hoisted(() => ({ read: vi.fn(), retry: vi.fn(), commit: vi.fn(), cancel: vi.fn(), confirm: vi.fn(), token: vi.fn() }));
 vi.mock("../src/lib/conv-import", async (original) => ({
   ...(await original<typeof import("../src/lib/conv-import")>()),
-  getImportJob: api.read, retryImportJob: api.retry, commitImportJob: api.commit,
+  getImportJob: api.read, retryImportJob: api.retry, commitImportJob: api.commit, cancelImportJob: api.cancel,
 }));
 vi.mock("../src/lib/confirm", async (original) => ({ ...(await original<typeof import("../src/lib/confirm")>()), confirmDialog: api.confirm }));
-vi.mock("../src/lib/session", () => ({ useSession: () => ({ accessToken: async () => "t" }) }));
+vi.mock("../src/lib/session", () => ({ useSession: () => ({ accessToken: api.token }) }));
 vi.mock("../src/lib/play-authorization", () => ({ ensurePlayAuthorization: async () => true }));
 vi.mock("../src/lib/play-card", () => ({ resolvePlayCard: async () => ({ number: "1", roleId: "card" }) }));
 vi.mock("../src/lib/use-locale", () => ({ useLocalePath: () => ({ locale: ref("zh-Hant"), lp: (s: string) => s }) }));
@@ -29,7 +29,7 @@ const stopped = (over = {}) => ({
 
 const root = document.body.appendChild(document.createElement("div"));
 let app: ReturnType<typeof createApp>;
-beforeEach(() => { api.confirm.mockImplementation(async (o: ConfirmOptions) => { await o.onConfirm?.(); return true; }); });
+beforeEach(() => { api.token.mockResolvedValue("t"); api.confirm.mockImplementation(async (o: ConfirmOptions) => { await o.onConfirm?.(); return true; }); });
 afterEach(() => { if (root.hasChildNodes()) app.unmount(); vi.resetAllMocks(); });
 
 async function mountPage(initial: unknown) {
@@ -115,6 +115,26 @@ describe("停住頁", () => {
     primary()!.click();
     await vi.waitFor(() => expect(root.querySelector('.ci__actions a[href="/wallet"]')).not.toBeNull());
     expect(primary()).not.toBeNull();
+  });
+});
+
+describe("失敗的匯入", () => {
+  it.each(["unsupported_format", "role_unavailable", "conversation_limit_reached", "import_parse_failed", "max_attempts_exceeded"])("都能取消，才不會一直留在未完成清單（%s）", async errorCode => {
+    await mountPage({ importId: "job", status: "failed", errorCode, filename: "a.txt", canonicalDeleted: true });
+    const cancel = [...root.querySelectorAll<HTMLButtonElement>("button")].filter(b => b.textContent!.trim() === "取消匯入");
+    expect(cancel).toHaveLength(1);
+    api.cancel.mockResolvedValueOnce({ importId: "job", status: "cancelled" });
+    cancel[0].click();
+    await vi.waitFor(() => expect(text()).toContain("這筆匯入已取消"));
+    expect(api.cancel).toHaveBeenCalledWith("t", "job");
+  });
+
+  it("沒有送出取消時講明，不安靜地停在原畫面", async () => {
+    await mountPage({ importId: "job", status: "failed", errorCode: "unsupported_format", filename: "a.txt" });
+    api.token.mockResolvedValueOnce("");
+    [...root.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent!.trim() === "取消匯入")!.click();
+    await vi.waitFor(() => expect(root.querySelector(".ci__alert")?.textContent).toBeTruthy());
+    expect(api.cancel).not.toHaveBeenCalled();
   });
 });
 
