@@ -56,6 +56,30 @@ describe("sandboxOptions", () => {
     await expect(o.saves.load('role')).resolves.toEqual({ checkpoint: 7 });
     expect(fetchCardSaves).toHaveBeenCalledTimes(2);
   });
+  it('retries a read the site could not answer, and gives up on a refusal at once', async () => {
+    vi.useFakeTimers();
+    try {
+      const { sandboxOptions } = await import('../src/lib/stage-host');
+      const o = sandboxOptions('localhost', session, 'arkolink');
+      const down = Object.assign(new Error('temporarily_unavailable'), { status: 503 });
+      vi.mocked(fetchCardSaves).mockRejectedValueOnce(down).mockRejectedValueOnce(down).mockResolvedValueOnce({ checkpoint: 7 });
+      const read = o.saves.load('role');
+      await vi.runAllTimersAsync();
+      await expect(read).resolves.toEqual({ checkpoint: 7 });
+      expect(fetchCardSaves).toHaveBeenCalledTimes(3);
+
+      vi.mocked(fetchCardSaves).mockReset().mockRejectedValue(down);
+      const failed = o.saves.load('role').catch((e: unknown) => e);
+      await vi.runAllTimersAsync();
+      await expect(failed).resolves.toBe(down);
+      expect(fetchCardSaves).toHaveBeenCalledTimes(3);
+
+      const refused = Object.assign(new Error('unauthorized'), { status: 401 });
+      vi.mocked(fetchCardSaves).mockReset().mockRejectedValue(refused);
+      await expect(o.saves.load('role')).rejects.toBe(refused);
+      expect(fetchCardSaves).toHaveBeenCalledTimes(1);
+    } finally { vi.useRealTimers(); }
+  });
   it('遊客（owner 2026-10-10）：存檔讀到空的、寫的不留，不打存檔 API 也不丟錯給作者腳本', async () => {
     const { sandboxOptions } = await import('../src/lib/stage-host');
     const o = sandboxOptions('localhost', { accessToken: async () => null }, 'arkolink', true);

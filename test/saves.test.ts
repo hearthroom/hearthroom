@@ -4,7 +4,7 @@
 import { createExecutionContext, SELF, env, waitOnExecutionContext } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
 import worker from "../src/index";
-import { putSave } from "../src/saves";
+import { listSaves, putSave, removeSave, sandboxSources } from "../src/saves";
 import { bearer, envWithAssets, identities, resetDb } from "./helpers";
 
 beforeEach(async () => {
@@ -134,6 +134,30 @@ describe("/v1/me/cards/:roleId/saves", () => {
     // 還剩 224 KB：放得下 224 KB，再多 1 byte 不行
     expect(await errorOf(await putAt("rev-q2", "c", sized(224 * 1024 + 1)))).toBe("saves_full");
     expect((await putAt("rev-q2", "c", sized(224 * 1024))).status).toBe(200);
+  });
+
+  it("查卡片那一句失敗時整個拒絕：不把存檔讀成空的，也不寫到別的位置", async () => {
+    const now = Date.now();
+    await env.DB.prepare("INSERT INTO cards (id, source_role_id, author_num_id, registered_at, last_synced_at, provider, approved_hosted_role_id) VALUES (100079, 'src-f', 1, ?, ?, 'arkolink', 'rev-f')").bind(now, now).run();
+    await putSave(env.DB, "m-f", "rev-f", "slot", { turn: 23 }, now);
+    // 只有「roleId 對回卡」那一句失敗，其他查詢都正常
+    const db = new Proxy(env.DB, {
+      get(target, prop) {
+        const v = Reflect.get(target, prop);
+        if (prop !== "prepare") return typeof v === "function" ? v.bind(target) : v;
+        return (sql: string) => {
+          if (sql.includes("c.approved_hosted_role_id FROM")) throw new Error("D1_ERROR: storage operation exceeded timeout");
+          return target.prepare(sql);
+        };
+      },
+    });
+    await expect(listSaves(db, "m-f", "rev-f")).rejects.toThrow("D1_ERROR");
+    await expect(putSave(db, "m-f", "rev-f", "slot", { turn: 4 }, now + 1)).rejects.toThrow("D1_ERROR");
+    await expect(removeSave(db, "m-f", "rev-f", "slot")).rejects.toThrow("D1_ERROR");
+    await expect(sandboxSources(db, "m-f", "arkolink", "rev-f")).rejects.toThrow("D1_ERROR");
+    const rows = await env.DB.prepare("SELECT role_id FROM card_saves WHERE member_id = 'm-f'").all<{ role_id: string }>();
+    expect(rows.results).toEqual([{ role_id: "card:100079" }]);
+    expect(await listSaves(env.DB, "m-f", "rev-f")).toEqual({ slot: { turn: 23 } });
   });
 
   it("兩台裝置同時寫不同 key、合計超過 1 MB：兩邊都先讀完才寫，仍只有一個成功", async () => {
