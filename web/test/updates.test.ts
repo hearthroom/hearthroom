@@ -9,6 +9,7 @@ import {
   STRIP_COOLDOWN, STRIP_WINDOW, useUpdates,
 } from "../src/lib/updates";
 import UpdateStrip from "../src/components/UpdateStrip.vue";
+import { installPrompt } from "../src/lib/pwa";
 import NewMark from "../src/components/NewMark.vue";
 import UpdatesPage from "../src/pages/UpdatesPage.vue";
 
@@ -165,12 +166,22 @@ describe("提示列元件", () => {
     expect(root.querySelector(".update-strip")).toBeNull();
   });
 
-  it("Android 下載橫幅會出現時讓位", async () => {
+  it("Android 下載氣泡會出現時讓位", async ({ onTestFinished }) => {
+    returning();
+    const supported = installPrompt.nativeSupported;
+    installPrompt.nativeSupported = false;
+    onTestFinished(() => { installPrompt.nativeSupported = supported; });
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 14; wv) Version/4.0 Chrome/133 Mobile Safari/537.36");
+    respond([item("hl", { tier: "highlight" })]);
+    const { root } = await mount(UpdateStrip);
+    expect(root.querySelector(".update-strip")).toBeNull();
+  });
+  it("Android 支援 PWA 時不必替下載氣泡讓位", async () => {
     returning();
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/133 Mobile Safari/537.36");
     respond([item("hl", { tier: "highlight" })]);
     const { root } = await mount(UpdateStrip);
-    expect(root.querySelector(".update-strip")).toBeNull();
+    expect(root.querySelector(".update-strip")).not.toBeNull();
   });
 });
 

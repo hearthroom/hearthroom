@@ -1,24 +1,23 @@
 <script setup lang="ts">
-import {onMounted,onUnmounted,ref} from 'vue';
+import {computed,onMounted,onUnmounted,ref} from 'vue';
 import {useLocalePath} from '@/lib/use-locale';
-import {isStandalone} from '@/lib/pwa';
-import {dismissAndroidBanner,readAndroidBannerDismissed,shouldShowAndroidBanner} from '@/lib/download';
+import {dismissAndroidBanner,shouldShowAndroidBanner} from '@/lib/download';
 const {lp}=useLocalePath();
-// 只有 Android 瀏覽器、不在 App／已安裝的 PWA 裡、沒按過關閉才出現（規則在 lib/download.ts）。
-const visible=ref(shouldShowAndroidBanner({ua:navigator.userAgent,standalone:isStandalone(),dismissed:readAndroidBannerDismissed()}));
+const hidden = ref(false);
+const visible = computed(() => !hidden.value && shouldShowAndroidBanner());
 
 // 自動收起只影響這次瀏覽，只有按關閉才記住。鍵盤操作時保留焦點。
 let timer: number | undefined;
 function pause() { window.clearTimeout(timer); }
 function startTimer() {
   pause();
-  timer = window.setTimeout(() => { visible.value = false; }, 8000);
+  timer = window.setTimeout(() => { hidden.value = true; }, 8000);
 }
 onMounted(() => { if (visible.value) startTimer(); });
 onUnmounted(pause);
 function close() {
   pause();
-  visible.value = false;
+  hidden.value = true;
   dismissAndroidBanner();
 }
 </script>
