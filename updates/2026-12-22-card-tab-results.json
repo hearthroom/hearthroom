@@ -1,0 +1,17 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "卡片分頁的紀錄現在可以展開「結果」，看到 AI 每次做的決定。",
+    "zh-Hans": "卡片分页的记录现在可以展开“结果”，看到 AI 每次做的决定。",
+    "en": "Records in card tabs now have a Result you can expand to see what the AI decided each time.",
+    "ja": "カードのタブの記録で「結果」を開くと、AI が毎回どう判断したかを確認できます。",
+    "ko": "카드 탭의 기록에서 ‘결과’를 펼치면 AI가 매번 내린 결정을 볼 수 있어요."
+  },
+  "body": {
+    "zh-Hant": "匯出對話時也會附上這些結果，作者設為不公開的分頁仍然只顯示次數與積分。",
+    "zh-Hans": "导出对话时也会附上这些结果，作者设为不公开的分页仍然只显示次数与积分。",
+    "en": "Exported chats include these results too, and tabs the author keeps private still show only runs and credits.",
+    "ja": "会話を書き出すと結果も含まれ、作者が非公開にしたタブは引き続き回数と消費だけを表示します。",
+    "ko": "대화를 내보낼 때도 결과가 포함되며, 작성자가 비공개로 둔 탭은 지금처럼 횟수와 포인트만 표시돼요."
+  }
+}

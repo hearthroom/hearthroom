@@ -178,15 +178,25 @@ describe("/v1/me/cards/:roleId/saves", () => {
   });
 
   it("寫入限流每分鐘 60 次：第 60 次成功、第 61 次 429 rate_limited 且不寫入；其他成員不受影響", async () => {
-    identities({ "rl-a": 30001, "rl-b": 30002 });
-    for (let i = 1; i <= 60; i++) {
-      const res = await put("slot", i, "rl-a");
-      expect(res.status, `write #${i}`).toBe(200);
+    identities({ "rl-a": 30001, "rl-b": 30002, "rl-a2": 30003, "rl-a3": 30004 });
+    // 本機限流器照整分鐘換桶，跨過整分鐘計數就歸零、第 61 次會放行（2026-12-22 CI 在 07:26:00 紅過）。
+    // 限流器跑在另一個 Durable Object，假時鐘管不到；跨了就換一個沒用過的成員重跑。
+    const minute = () => Math.floor(Date.now() / 60_000);
+    let member = "", straddled = true, statuses: number[] = [], blocked!: Response;
+    for (const token of ["rl-a", "rl-a2", "rl-a3"]) {
+      const started = minute();
+      member = token;
+      statuses = [];
+      for (let i = 1; i <= 60; i++) statuses.push((await put("slot", i, token)).status);
+      blocked = await put("slot", 61, token);
+      straddled = minute() !== started;
+      if (!straddled) break;
     }
-    const blocked = await put("slot", 61, "rl-a");
+    expect(straddled, "三次都跨過整分鐘").toBe(false);
+    expect(statuses).toEqual(Array(60).fill(200));
     expect(blocked.status).toBe(429);
     expect(((await blocked.json()) as { error: string }).error).toBe("rate_limited");
-    expect((await list("rl-a")).body.saves).toEqual({ slot: 60 });
+    expect((await list(member)).body.saves).toEqual({ slot: 60 });
     expect((await put("slot", 1, "rl-b")).status).toBe(200);
     expect((await list("rl-b")).body.saves).toEqual({ slot: 1 });
   });

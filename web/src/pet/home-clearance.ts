@@ -19,8 +19,7 @@ export function nearestClearPetY(f:PhoneClearance & {left:number;right:number;he
  * 改成只讓可點與封面：卡片區照樣淡出，頂部與頁尾看得到、拖得到。
  */
 export function homePhoneObstacles():SidebarRect[] {
- // 側欄（觸控寬螢幕）整塊照舊：幾乎都是入口，sticky 時會自己移動，首頁任務已簽過這個做法
- const selectors=['.board-page .carousel__img','.board-main .card__art','.home-sidebar'];
+ const selectors=['.board-page .carousel__img','.board-main .card__art'];
  return [...document.querySelectorAll<HTMLElement>(selectors.join(','))].flatMap(el=>{
   const r=el.getBoundingClientRect();return r.width>1&&r.height>1&&r.bottom>0&&r.top<innerHeight?[{left:r.left,right:r.right,top:r.top,bottom:r.bottom}]:[];
  });

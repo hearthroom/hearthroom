@@ -109,6 +109,8 @@ export const installPrompt = reactive({
   kind: "native" as "native" | "ios" | "menu",
   /** 安裝入口要不要顯示：有原生安裝框、或是 iOS Safari，且不在已安裝的視窗裡。指的是目前的 target。 */
   available: false,
+  /** 原生安裝提示的支援度。等待事件、用掉事件或按「以後再說」都不會失去這項能力。 */
+  nativeSupported: typeof window !== "undefined" && ("onbeforeinstallprompt" in window || "BeforeInstallPromptEvent" in window),
   /** 現在安裝下去的是站台，還是那張卡。 */
   target: (isPlayHost() ? "card" : "site") as "site" | "card",
   /** target 是卡的時候，卡的名字與頭像（提示卡的標題與圖示用）。 */
@@ -127,6 +129,11 @@ function refreshAvailable(): void {
 export function canInstall(ua = navigator.userAgent): boolean {
   if (/\bHearthroomApp\/[\d.]+\b/.test(ua)) return false;
   return isIosSafari(ua) || (/Chrome\//.test(ua) && !/Firefox|OPR\//.test(ua));
+}
+
+/** 首頁要在安裝事件送達前就選好提示。Android WebView 也可能帶 Chrome 字樣。 */
+export function supportsInstallPrompt(ua: string): boolean {
+  return installPrompt.nativeSupported || (!/\bwv\b/i.test(ua) && canInstall(ua));
 }
 
 let toastWanted = false;
@@ -184,6 +191,7 @@ export function openInstall(): void {
 if (typeof window !== "undefined") {
   window.addEventListener("beforeinstallprompt", (e) => {
     e.preventDefault();
+    installPrompt.nativeSupported = true;
     deferred = e as BeforeInstallPromptEvent;
     consider();
     offerIfWanted();

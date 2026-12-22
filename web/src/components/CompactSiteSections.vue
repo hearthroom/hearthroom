@@ -14,7 +14,8 @@ const petMenu=computed(()=>!props.noPetMenu&&petPage.value);
 const emitPet=()=>{emit("activate");setTimeout(()=>openPetMenu(props.opener?.()??null),0);};
 import {openPetMenu, petEnabled} from "@/pet/enabled";
 const pick = (ids: string[]) => computed(() => ids.flatMap(id => links.value.filter(link => link.id === id).map(link => link.id === "updates" && "to" in link ? { ...link, query: { ...link.query, from: "menu" } } : link)));
-const otherOpen = ref(false);
+// 電腦版榜單頁捲不到頁尾，隱私權與回報問題只剩這個選單找得到，所以 1080 以上預設展開；手機與平板照舊收著。
+const otherOpen = ref(matchMedia("(min-width: 1080px)").matches);
 const routes = pick(['routes']);
 const community = pick(['guide', 'campaign', 'blog', 'updates', 'discord']);
 const developers = pick(['developers']);
@@ -34,7 +35,7 @@ const legal = pick(['privacy', 'license']);
     <p class="compact-label">{{ $t('home.createCommunity') }}</p>
     <SiteLink v-for="link in community" :key="link.id" :link="link" :opener="opener" @activate="emit('activate')" />
   </div>
-  <details class="compact-other" @toggle="otherOpen = ($event.target as HTMLDetailsElement).open">
+  <details class="compact-other" :open="otherOpen" @toggle="otherOpen = ($event.target as HTMLDetailsElement).open">
     <summary>{{ $t('home.otherInfo') }}</summary>
     <div v-for="group in [{ id: 'developers', title: 'home.developerGroup', links: developers }, { id: 'support', title: 'home.siteSupportGroup', links: support }, { id: 'legal', title: 'home.legalGroup', links: legal }]" :key="group.id" v-show="otherOpen" class="compact-group" :data-menu-section="group.id">
       <p class="compact-label">{{ $t(group.title) }}</p>

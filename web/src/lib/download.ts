@@ -1,11 +1,13 @@
+import {ref} from 'vue';
 import {PRIMARY_HOST,siteRootOf} from '../../../shared/site-hosts';
+import {isStandalone,supportsInstallPrompt} from './pwa';
 
 /** Keep official downloads in the visitor's domain family. */
 export const androidDownloadUrl=(hostname:string=location.hostname):string=>
   `https://downloads.${siteRootOf(hostname) ?? PRIMARY_HOST}/latest.apk`;
 
 /*
-  「裝 Android App」橫幅只對 Android 瀏覽器有意義：iOS、macOS、Windows、Linux 裝不了 APK；
+  「裝 Android App」氣泡只給不支援 PWA 安裝提示的 Android 瀏覽器；等候安裝事件或按過「以後再說」都不另推 APK。
   已經在 App 裡（UA 帶 HearthroomApp）或已安裝的 PWA 視窗裡，再叫人裝一次也沒意義（owner 2026-09-25）。
   Android 上不想裝的人按 ✕ 關掉，這個瀏覽器之後就不再出現；想裝的人頁尾還有「下載 App」（lib/footer-nav.ts）。
 */
@@ -13,9 +15,14 @@ export const ANDROID_BANNER_DISMISS_KEY='hearthroom.androidBanner.dismissedAt';
 
 export const isAndroidBrowser=(ua:string):boolean=>/\bAndroid\b/i.test(ua);
 
-export function shouldShowAndroidBanner(input:{ua:string;standalone:boolean;dismissed:boolean}):boolean{
-  return isAndroidBrowser(input.ua)&&!input.standalone&&!input.dismissed;
+export function shouldShowAndroidBanner({
+  ua = navigator.userAgent, standalone = isStandalone(), dismissed = readAndroidBannerDismissed(),
+} = {}): boolean {
+  return isAndroidBrowser(ua) && !standalone && !dismissed && !supportsInstallPrompt(ua);
 }
+
+/** 首頁這次的氣泡已經收起（自動或手動）。首頁提示列靠它知道不用再讓位；氣泡掛載與卸載時歸零。 */
+export const androidBannerHidden=ref(false);
 
 export function readAndroidBannerDismissed():boolean{
   try{return localStorage.getItem(ANDROID_BANNER_DISMISS_KEY)!=null}catch{return false}

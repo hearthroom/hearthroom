@@ -7,7 +7,8 @@ import CompactSiteSections from "../src/components/CompactSiteSections.vue";
 import { siteLinksKey } from "../src/lib/site-links";
 let app: App, root: HTMLElement;
 afterEach(() => { app?.unmount(); root?.remove(); vi.unstubAllGlobals(); });
-it("puts preferences before community, deduplicates destinations, and collapses low-frequency groups", async () => {
+it.each([[1024, false], [1440, true]])("puts preferences before community and deduplicates destinations; at %ipx the low-frequency groups open=%s", async (width, open) => {
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: width >= Number(/min-width:\s*(\d+)px/.exec(query)?.[1] ?? Infinity), media: query, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal("fetch", async () => new Response('{}', { headers: { 'Content-Type': 'application/json' } }));
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:pathMatch(.*)*", component: { template: "<div />" } }] });
   await router.push("/"); await router.isReady();
@@ -17,7 +18,9 @@ it("puts preferences before community, deduplicates destinations, and collapses 
   app.mount(root); await nextTick();
   const groups = [...root.querySelectorAll('[data-menu-section]')];
   expect(groups.map(g => g.getAttribute('data-menu-section'))).toEqual(['preferences', 'community', 'developers', 'support', 'legal']);
-  expect(root.querySelector('details')?.open).toBe(false);
+  expect(root.querySelector('details')?.open).toBe(open);
+  // 展開時裡面的連結也要真的顯示，不能只開了空殼
+  for (const id of ['issues', 'privacy']) expect(root.querySelector<HTMLElement>(`[data-site-link="${id}"]`)!.closest<HTMLElement>('[data-menu-section]')!.style.display).toBe(open ? '' : 'none');
   const ids = [...root.querySelectorAll('[data-site-link]')].map(el => el.getAttribute('data-site-link'));
   expect(new Set(ids).size).toBe(ids.length);
   expect(ids).toContain('download'); expect(ids).not.toContain('install');

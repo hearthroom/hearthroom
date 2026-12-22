@@ -123,6 +123,7 @@ const boardListEnd = ref(false);
 provide(boardListEndKey, boardListEnd);
 // 榜單在哪：分流關著是 `/`；打開後是 `/discover`，以及會員、App 看到的 `/`（lib/use-board-page.ts）
 const onBoardPage = useOnBoardPage();
+const showFooter = computed(() => SITE.repoUrl && !route.meta.bare && !route.meta.workspace && (!onBoardPage.value || boardEnded.value || route.query.mode === 'following' || route.query.mode === 'authors'));
 /** 遊戲專區（任務 2026-12-14-game-zone-frontend）：頁首「遊戲」在 /games 底下每一頁都算選中 */
 // 遊戲專區開不開由伺服器依測試分組決定（lib/features.ts）；還沒問完前當關，入口不先冒出來
 watchFeatures();
@@ -381,7 +382,7 @@ onMounted(() => document.addEventListener("keydown", onSlash));
 <template>
   <a class="skip" href="#main">{{ $t("nav.skip") }}</a>
 
-  <a v-if="onBoardPage && !compactHeader" class="skip skip-info" href="#home-site-info">{{ $t("home.skipInfo") }}</a>
+  <a v-if="onBoardPage && !compactHeader && showFooter" class="skip skip-info" href="#home-site-info">{{ $t("home.skipInfo") }}</a>
 
   <header v-if="!route.meta.bare" ref="headerElement" class="header" :lang="locale">
     <div class="header__inner" :class="{ 'header__inner--stack': navStacked, 'header__inner--nosearch': onSearchPage, 'header__inner--reviewer': reviewerStore.likely || reviewerStore.blogWriter, 'header__inner--signal': showRouteSignal }">
@@ -486,12 +487,12 @@ onMounted(() => document.addEventListener("keydown", onSlash));
     社群維護的開源站：頁尾照開源專案的慣例，把人導去倉庫——回報問題、看原始碼、看授權都在那裡。
     連結分組放在 lib/footer-nav.ts：新入口先決定屬於哪一組，不再往同一排後面接。
   -->
-  <footer v-if="SITE.repoUrl && !route.meta.bare && !route.meta.workspace && (!onBoardPage || boardEnded || route.query.mode === 'following' || route.query.mode === 'authors')" class="footer" :inert="headerOverlays.size > 0" :lang="locale">
+  <footer v-if="showFooter" class="footer" :inert="headerOverlays.size > 0" :lang="locale">
     <div class="footer__inner">
       <div class="footer__about">
         <p class="footer__name">{{ footerName }}</p>
       </div>
-      <nav class="footer__support" :aria-label="$t('footer.links')"><SiteLink v-for="link in supportNav" :key="link.id" :link="link" /></nav>
+      <nav id="home-site-info" tabindex="-1" class="footer__support" :aria-label="$t('footer.links')"><SiteLink v-for="link in supportNav" :key="link.id" :link="link" /></nav>
     </div>
   </footer>
 </template>

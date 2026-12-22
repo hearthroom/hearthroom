@@ -1,0 +1,18 @@
+{
+  "tier": "feature",
+  "try": "/",
+  "title": {
+    "zh-Hant": "首頁的日榜、週榜、月榜收在「榜單」裡，電腦上一排也能看到更多卡片。",
+    "zh-Hans": "首页的日榜、周榜、月榜收在“榜单”里，电脑上一排也能看到更多卡片。",
+    "en": "Daily, weekly and monthly rankings now sit under Board on the home page, and computers show more cards per row.",
+    "ja": "ホームの日間・週間・月間は「ランキング」にまとまり、パソコンでは1列に並ぶカードも増えました。",
+    "ko": "홈의 일간·주간·월간이 ‘랭킹’에 모였고, PC에서는 한 줄에 카드가 더 많이 보여요."
+  },
+  "body": {
+    "zh-Hant": "原本在右側欄的活動中心、更新紀錄、寫卡指南和回報問題，都在右上角的選單裡，寫卡片則從「我的卡片」開始。",
+    "zh-Hans": "原本在右侧栏的活动中心、更新记录、写卡指南和反馈问题，都在右上角的菜单里，写卡片则从“我的卡片”开始。",
+    "en": "Campaigns, updates, the authoring guide and issue reports moved from the sidebar to the menu at the top right, and new cards start from My cards.",
+    "ja": "右側にあったキャンペーン、更新履歴、カード作成ガイド、問題の報告は右上のメニューにあり、カード作成は「マイカード」から始められます。",
+    "ko": "오른쪽 사이드바에 있던 캠페인, 업데이트 기록, 카드 작성 가이드, 문제 제보는 오른쪽 위 메뉴에 있고, 카드 작성은 ‘내 카드’에서 시작해요."
+  }
+}

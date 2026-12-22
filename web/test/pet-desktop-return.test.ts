@@ -4,11 +4,9 @@ type Point={x:number;y:number};
 type Harness={opts:PetOptions;pos:Point;tucked:boolean;el:HTMLElement;touch:HTMLElement;menuEl:HTMLElement;bubble:HTMLElement;driver:object;restore:()=>Point|null;place:(p:Point)=>void;save:(p:Point)=>void;tuck:(side:'left'|'right',silent?:boolean)=>void;poke:(e:PointerEvent)=>void;drop:(e:PointerEvent,d:unknown)=>void;refit:()=>void;updateClearance:()=>void;fitPopups:()=>void;daily:()=>void;act:()=>void;summon:()=>void;view:object;rig:object};
 const pets:SukiPet[]=[];
 afterEach(()=>{vi.clearAllTimers();vi.useRealTimers();for(const pet of pets.splice(0))pet.stop();localStorage.removeItem('suki.pet.pos');document.querySelectorAll('[data-qa04]').forEach(e=>e.remove());vi.unstubAllGlobals();vi.restoreAllMocks();});
-function setup(width=1440,rail=true){
+function setup(width=1440){
  vi.useFakeTimers();vi.stubGlobal('innerWidth',width);vi.stubGlobal('innerHeight',900);
  const pet=new SukiPet({base:'',skin:'day',label:'Suki',height:220,line:k=>k,menu:()=>[{label:'Existing action',run:()=>{}}]} as PetOptions);pets.push(pet);
- // 首頁右側欄：從邊上叫她回來時不落在側欄上
- if(rail){const aside=document.createElement('aside');aside.className='home-sidebar';aside.dataset.qa04='';vi.spyOn(aside,'getBoundingClientRect').mockReturnValue(new DOMRect(width-300,428,264,452));document.body.append(aside);}
  const p=pet as unknown as Harness;p.driver={state:{talking:false}};
  Object.defineProperty(p.touch,'clientWidth',{configurable:true,value:146});Object.defineProperty(p.touch,'clientHeight',{configurable:true,value:220});
  vi.spyOn(p,'fitPopups').mockImplementation(()=>{});vi.spyOn(p,'daily').mockImplementation(()=>{});vi.spyOn(p,'act').mockImplementation(()=>{});
@@ -37,11 +35,12 @@ it('refits the saved choice after resizing without replacing its persisted norma
  vi.stubGlobal('innerWidth',1440);p.refit();p.poke({clientX:1420,clientY:445} as PointerEvent);
  expect(p.pos).toEqual({x:576,y:405});expect(JSON.parse(localStorage.getItem('suki.pet.pos')!).stand).toEqual(JSON.parse(saved!).stand);
 });
-it('uses the existing refitted default for old edge data without a sidebar',()=>{
- const p=setup(768,false);localStorage.setItem('suki.pet.pos',JSON.stringify({x:2,y:.45}));const restored=p.restore();if(restored)p.place(restored);vi.runOnlyPendingTimers();p.poke({clientX:750,clientY:445} as PointerEvent);
+it('uses the existing refitted default for old edge data',()=>{
+ const p=setup(768);localStorage.setItem('suki.pet.pos',JSON.stringify({x:2,y:.45}));const restored=p.restore();if(restored)p.place(restored);vi.runOnlyPendingTimers();p.poke({clientX:750,clientY:445} as PointerEvent);
  expect(p.tucked).toBe(false);expect(p.pos.x).toBeGreaterThanOrEqual(0);expect(p.pos.x+146).toBeLessThanOrEqual(768);expect(p.pos.y+220).toBeLessThanOrEqual(900);
 });
 it('keeps the visible peek and opens its existing menu when old data has no safe default',()=>{
+ const sort=document.createElement('button');sort.className='sorts__item';sort.dataset.qa04='';vi.spyOn(sort,'getBoundingClientRect').mockReturnValue(new DOMRect(1300,700,60,36));document.body.append(sort);
  const p=setup();localStorage.setItem('suki.pet.pos',JSON.stringify({x:2,y:.45}));const restored=p.restore();if(restored)p.place(restored);vi.runOnlyPendingTimers();p.poke({clientX:1420,clientY:445} as PointerEvent);
  expect(p.tucked).toBe(true);expect(p.menuEl.hidden).toBe(false);expect(p.menuEl.textContent).toContain('Existing action');expect(p.act).not.toHaveBeenCalledWith(expect.objectContaining({say:'untuck'}),true);
 });
@@ -56,15 +55,15 @@ it('preserves the last user stand while passive positions are saved',()=>{
  expect(JSON.parse(localStorage.getItem('suki.pet.pos')!).stand).toEqual({x:.4,y:.45});
 });
 it('refits ordinary saved desktop coordinates on a narrower reload without replacing the preference',()=>{
- const p=setup(768,false);const preference=JSON.stringify({x:.9,y:.9});localStorage.setItem('suki.pet.pos',preference);const restored=p.restore()!;
+ const p=setup(768);const preference=JSON.stringify({x:.9,y:.9});localStorage.setItem('suki.pet.pos',preference);const restored=p.restore()!;
  expect(restored.x+146).toBeLessThanOrEqual(768);expect(restored.y+220).toBeLessThanOrEqual(900);expect(localStorage.getItem('suki.pet.pos')).toBe(preference);
 });
 
 it('does not replace a normalized stand with a one-time reload clamp before tucking',()=>{
- const p=setup(768,false);startAt(p,{x:768*.9,y:900*.9});dragToEdge(p,'right');
+ const p=setup(768);startAt(p,{x:768*.9,y:900*.9});dragToEdge(p,'right');
  expect(JSON.parse(localStorage.getItem('suki.pet.pos')!).stand).toEqual({x:.9,y:.9});
 });
 it('clears the remembered desktop choice when the existing settings reset summons her',()=>{
- const p=setup(1440,false);startAt(p,{x:576,y:405});p.summon();
+ const p=setup(1440);startAt(p,{x:576,y:405});p.summon();
  expect(JSON.parse(localStorage.getItem('suki.pet.pos')!).stand).toBeUndefined();
 });

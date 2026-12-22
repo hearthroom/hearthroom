@@ -1,7 +1,7 @@
 /**
  * 首頁手機版面（owner 2026-10-02，來自成員意見）：
  *   - 「角色卡／關注動態」那顆分段控制拿掉，「關注」併到排序列：它是看另一個榜，不是換排法，
- *     選中時其他分頁全部不亮、類型列與張數不畫（順序見 BoardPage 的 TABS，2026-11-03 起「關注」在第六位）；
+ *     選中時其他分頁全部不亮、榜單期間、類型列與張數不畫；
  *   - R18 開關搬到頁首（App.vue），榜單頁自己不再畫；
  *   - 類型列在窄螢幕收成一顆「類型」鈕，跟分級選單同一列；點開浮層列出全部分類（站方 2026-11-02，owner 2026-11-03）。
  *     選中的類型攤在鈕旁邊、點一下就拿掉（看得到自己開了什麼篩選、關得掉）；浮層 Esc 或點外面收，焦點回鈕。
@@ -43,6 +43,8 @@ async function mount(path: string, hiddenTags: string[] = []) {
 const buttons = () => [...root.querySelectorAll<HTMLButtonElement>("button")];
 const button = (label: string) => buttons().find((x) => x.textContent?.trim() === label);
 const sortButtons = () => [...root.querySelectorAll<HTMLButtonElement>(".sorts__item")];
+const periods = () => [...root.querySelectorAll<HTMLButtonElement>(".sorts__periods button")];
+const selectedPeriod = () => periods().find(b => b.getAttribute("aria-pressed") === "true")?.textContent?.trim();
 const modeButton = () => sortButtons().find((b) => b.textContent?.trim() === i18n.global.t("board.mode.following"));
 const tagsNav = () => root.querySelector<HTMLElement>(".discovery-tags");
 
@@ -53,23 +55,64 @@ beforeEach(() => {
 });
 afterEach(() => { app?.unmount(); root?.remove(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
-describe("首頁：關注併進排序列", () => {
-  const TABS = ["day", "week", "month", "hot", "new", "following", "updated", "random"];
-  const label = (s: string) => i18n.global.t(s === "following" ? "board.mode.following" : `board.sort.${s}`);
-  it("八個分頁照站方要的順序排（2026-11-03），「關注」在第六位、跟其他分頁同一個樣式；榜單頁自己不畫 R18 開關", async () => {
+describe("首頁：榜單與排序列", () => {
+  const TABS = ["board", "hot", "new", "following", "updated", "random"];
+  const label = (s: string) => i18n.global.t(s === "board" ? "nav.board" : s === "following" ? "board.mode.following" : `board.sort.${s}`);
+  it("六個主分頁，預設選中榜單並在下方展開日、週、月榜", async () => {
     await mount("/");
     expect(sortButtons().map((b) => b.textContent?.trim())).toEqual(TABS.map(label));
     expect(root.querySelector(".sorts__mode")).toBeNull();
     expect(modeButton()?.getAttribute("aria-pressed")).toBe("false");
-    // 預設日榜、排最左
-    expect(sortButtons()[0].classList.contains("sorts__item--on"), "日榜亮著").toBe(true);
+    expect(sortButtons()[0].getAttribute("aria-expanded")).toBe("true");
+    expect(sortButtons()[0].getAttribute("aria-pressed")).toBe("true");
+    expect(periods().map(b => b.textContent?.trim())).toEqual(["day", "week", "month"].map(label));
+    expect(selectedPeriod()).toBe(label("day"));
     expect(root.querySelector(".r18")).toBeNull();
-    expect(root.querySelector(".seg")).toBeNull();
+  });
+
+  it.each([
+    ["/", "day"],
+    ["/?sort=day&offset=24&cursor=old", "day"],
+    ["/?sort=week&tag=roleplay", "week"],
+    ["/?sort=month&rating=PG15", "month"],
+  ])("已在榜單時再點主分頁，保留原頁與選中的期間（%s）", async (path, period) => {
+    await mount(path);
+    const push = vi.spyOn(router, "push");
+    sortButtons()[0].click(); await settle();
+    expect(push).not.toHaveBeenCalled();
+    expect(router.currentRoute.value.fullPath).toBe(path);
+    expect(selectedPeriod()).toBe(label(period));
+  });
+
+  it("從最熱點榜單進日榜，切換期間保留篩選、清掉分頁，切到最熱收起", async () => {
+    await mount("/?sort=hot&tag=roleplay&rating=PG15&offset=24&cursor=old");
+    expect(periods()).toHaveLength(0);
+    expect(sortButtons()[0].getAttribute("aria-expanded")).toBe("false");
+    for (const [tab, sort] of [["board", "day"], ["week", "week"], ["month", "month"]]) {
+      button(label(tab))!.click(); await settle();
+      expect(router.currentRoute.value.query).toEqual({ sort, tag: "roleplay", rating: "PG15" });
+      expect(sortButtons()[0].getAttribute("aria-pressed")).toBe("true");
+      expect(selectedPeriod()).toBe(label(sort));
+    }
+    button(label("hot"))!.click(); await settle();
+    expect(periods()).toHaveLength(0);
+    expect(button(label("hot"))?.getAttribute("aria-pressed")).toBe("true");
+  });
+
+  it("寬螢幕直達月榜與瀏覽器返回都會展開對應期間", async () => {
+    narrow = false;
+    await mount("/?sort=month");
+    expect(selectedPeriod()).toBe(label("month"));
+    button(label("new"))!.click(); await settle();
+    expect(periods()).toHaveLength(0);
+    router.back(); await settle();
+    expect(selectedPeriod()).toBe(label("month"));
   });
 
   it.each(["favorites", "score"])("拿掉的分頁（?sort=%s）舊網址退回日榜", async (old) => {
     await mount(`/?sort=${old}`);
-    expect(sortButtons().filter((b) => b.classList.contains("sorts__item--on")).map((b) => b.textContent?.trim())).toEqual([label("day")]);
+    expect(sortButtons().filter((b) => b.classList.contains("sorts__item--on")).map((b) => b.textContent?.trim())).toEqual([label("board")]);
+    expect(selectedPeriod()).toBe(label("day"));
     expect(vi.mocked(api.fetchBoard)).toHaveBeenCalled();
     expect(vi.mocked(api.fetchBoard)).not.toHaveBeenCalledWith(expect.objectContaining({ sort: old }));
   });
@@ -82,10 +125,12 @@ describe("首頁：關注併進排序列", () => {
     expect(sortButtons().filter((b) => b !== modeButton()).every((b) => !b.classList.contains("sorts__item--on") && b.getAttribute("aria-pressed") === "false")).toBe(true);
     expect(tagsNav()).toBeNull();
     expect(root.querySelector(".feed")).not.toBeNull();
-    // 點任一個排序就回到角色卡榜
-    sortButtons()[1].click(); await settle();
-    expect(router.currentRoute.value.query).toEqual({ sort: "week" });
-    sortButtons()[6].click(); await settle();
+    expect(periods()).toHaveLength(0);
+    button(label("board"))!.click(); await settle();
+    expect(router.currentRoute.value.query).toEqual({ sort: "day" });
+    expect(selectedPeriod()).toBe(label("day"));
+    button(label("updated"))!.click(); await settle();
+    expect(periods()).toHaveLength(0);
     expect(router.currentRoute.value.query).toEqual({ sort: "updated" });
     expect(tagsNav()).not.toBeNull();
   });
@@ -195,10 +240,13 @@ describe("首頁窄螢幕：類型收成一顆鈕＋浮層", () => {
     expect(picked()).toHaveLength(0);
   });
 
-  it("寬螢幕沒有這顆鈕，四組直接攤開", async () => {
+  it("寬螢幕直接攤開四組，榜單獨佔整列", async () => {
     narrow = false;
+    vi.stubGlobal("innerWidth", 1920);
     await mount("/");
     expect(opener()).toBeNull();
     expect(root.querySelectorAll("[data-group]")).toHaveLength(4);
+    expect(root.querySelector(".board-page > .board-main .sorts")).not.toBeNull();
+    expect(root.querySelector(".home-sidebar")).toBeNull();
   });
 });

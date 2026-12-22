@@ -91,7 +91,7 @@ onBeforeUnmount(() => {
       </div>
       <template v-else-if="!items.length && loading">
         <p class="sr-only" role="status">{{ $t('home.loading') }}</p>
-        <div v-if="slow" class="grid feed__ghosts" aria-hidden="true"><div v-for="i in 8" :key="i" class="ghost" /></div>
+        <div v-if="slow" class="grid feed__ghosts" aria-hidden="true"><div v-for="i in 9" :key="i" class="ghost" /></div>
       </template>
       <div v-else-if="empty" class="empty panel">
         <p class="empty__title">{{ $t(followsAnyone ? 'library.feedQuietTitle' : 'library.followingEmpty') }}</p>
@@ -107,7 +107,7 @@ onBeforeUnmount(() => {
         </div>
         <template v-else-if="loading">
           <p class="sr-only" role="status">{{ $t('home.loading') }}</p>
-          <div class="grid feed__ghosts" aria-hidden="true"><div v-for="i in 8" :key="i" class="ghost" /></div>
+          <div class="grid feed__ghosts" aria-hidden="true"><div v-for="i in 9" :key="i" class="ghost" /></div>
         </template>
         <div v-else-if="done" class="stream-end" role="status">
           <p>{{ $t('home.end') }}</p>
