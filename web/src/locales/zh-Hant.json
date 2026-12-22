@@ -7859,7 +7859,7 @@
   "importChat.error.lineHint": "問題位置在第 {line} 行附近。",
   "importChat.error.empty": "檔案內沒有可匯入的對話訊息，需確認匯出檔內容是否完整。",
   "importChat.error.fileTooLarge": "檔案超過 {limitMb} MB 大小上限，無法匯入。",
-  "importChat.error.unsupportedFormat": "檔案格式不支援，需選擇從 MMD 匯出的 .txt 對話紀錄檔。",
+  "importChat.error.unsupportedFormat": "目前只能匯入從 MMD 匯出的 .txt 對話紀錄，綺夢社匯出的對話檔不能匯入。請改選 MMD 的 .txt 檔。",
   "importChat.error.invalidEncoding": "檔案含有無法辨識的字元或編碼，需另存為 UTF-8 純文字檔後再上傳。",
   "importChat.error.messageTooLarge": "檔案內有單則訊息超過 {maxMessageMb} MB 長度上限，無法匯入。",
   "importChat.error.tooManyMessages": "檔案訊息數量超過單次匯入上限（最多 {maxMessages} 則）。",

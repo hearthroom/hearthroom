@@ -7859,7 +7859,7 @@
   "importChat.error.lineHint": "问题位置在第 {line} 行附近。",
   "importChat.error.empty": "文件内没有可导入的对话消息，需确认导出文件内容是否完整。",
   "importChat.error.fileTooLarge": "文件超过 {limitMb} MB 大小上限，无法导入。",
-  "importChat.error.unsupportedFormat": "文件格式不支持，需选择从 MMD 导出的 .txt 对话记录文件。",
+  "importChat.error.unsupportedFormat": "目前只能导入从 MMD 导出的 .txt 对话记录，绮梦社导出的对话文件不能导入。请改选 MMD 的 .txt 文件。",
   "importChat.error.invalidEncoding": "文件含有无法识别的字符或编码，需另存为 UTF-8 纯文本文件后再上传。",
   "importChat.error.messageTooLarge": "文件内有单条消息超过 {maxMessageMb} MB 长度上限，无法导入。",
   "importChat.error.tooManyMessages": "文件消息数量超过单次导入上限（最多 {maxMessages} 条）。",

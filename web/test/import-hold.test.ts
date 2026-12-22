@@ -4,11 +4,14 @@ import {
   conversationHeldCredits,
   importBalanceShortfall,
   importSettlement,
+  mapImportErrorMessage,
   memoryFullKeys,
   rebuildHoldView,
   type ImportJob,
 } from "../src/lib/conv-import";
 import type { ConversationSummary } from "../src/lib/library";
+import { i18n, loadLocale } from "../src/lib/i18n";
+import { siteName } from "../../shared/site-name";
 import en from "../src/locales/en.json";
 import ja from "../src/locales/ja.json";
 import ko from "../src/locales/ko.json";
@@ -164,4 +167,12 @@ describe("hold wording in every locale", () => {
       expect(text, code).not.toMatch(/不予退還|不予退还|自動停止|自动停止|non-refundable|stops automatically|返還不可|自動停止し|환불 불가|자동 중단/);
     }
   });
+});
+
+it.each(["zh-Hant", "zh-Hans", "en", "ja", "ko"] as const)("names this site in the unsupported file message in %s", async (locale) => {
+  await loadLocale(locale);
+  const text = mapImportErrorMessage("unsupported_format", undefined, false, (key, params) => i18n.global.t(key, params ?? {}, { locale }));
+  expect(text).toContain("MMD");
+  expect(text).toContain(siteName(locale));
+  expect(text).not.toContain("{");
 });

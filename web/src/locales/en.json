@@ -7859,7 +7859,7 @@
   "importChat.error.lineHint": "Issue found near line {line}.",
   "importChat.error.empty": "No chat messages found in this file. Check that the export file is complete.",
   "importChat.error.fileTooLarge": "File exceeds the {limitMb} MB size limit.",
-  "importChat.error.unsupportedFormat": "Unsupported file format. Choose a .txt chat export from MMD.",
+  "importChat.error.unsupportedFormat": "Only MMD chat exports (.txt) can be imported for now, not chat files exported from {site}. Choose a .txt file from MMD.",
   "importChat.error.invalidEncoding": "Unrecognized characters or encoding found. Save the file as UTF-8 plain text and try again.",
   "importChat.error.messageTooLarge": "A single message in the file exceeds the {maxMessageMb} MB limit.",
   "importChat.error.tooManyMessages": "File exceeds the maximum of {maxMessages} messages per import.",

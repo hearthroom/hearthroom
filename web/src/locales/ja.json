@@ -7859,7 +7859,7 @@
   "importChat.error.lineHint": "{line} 行目付近で問題が見つかりました。",
   "importChat.error.empty": "ファイル内に取り込める会話が見つかりませんでした。エクスポート内容を確認してください。",
   "importChat.error.fileTooLarge": "ファイルサイズが上限の {limitMb} MB を超えています。",
-  "importChat.error.unsupportedFormat": "未対応のファイル形式です。MMD から書き出した .txt ファイルを選んでください。",
+  "importChat.error.unsupportedFormat": "現在取り込めるのは MMD から書き出した .txt の会話ファイルだけで、{site} から書き出したファイルは取り込めません。MMD の .txt ファイルを選んでください。",
   "importChat.error.invalidEncoding": "認識できない文字または文字コードが含まれています。UTF-8 のテキスト形式で保存し直してから再度お試しください。",
   "importChat.error.messageTooLarge": "1 件で上限（{maxMessageMb} MB）を超える長さのメッセージが含まれています。",
   "importChat.error.tooManyMessages": "メッセージ数が 1 回の取り込み上限（{maxMessages} 件）を超えています。",

@@ -7859,7 +7859,7 @@
   "importChat.error.lineHint": "{line}번째 줄 근처에서 문제가 발견되었어요.",
   "importChat.error.empty": "파일 안에 가져올 수 있는 대화 메시지가 없어요. 내보내기 파일이 온전한지 확인해 주세요.",
   "importChat.error.fileTooLarge": "파일 크기가 최대 한도인 {limitMb}MB를 초과했어요.",
-  "importChat.error.unsupportedFormat": "지원하지 않는 파일 형식이에요. MMD에서 내보낸 .txt 대화 파일을 선택해 주세요.",
+  "importChat.error.unsupportedFormat": "지금은 MMD에서 내보낸 .txt 대화 파일만 가져올 수 있고, {site}에서 내보낸 파일은 가져올 수 없어요. MMD의 .txt 파일을 선택해 주세요.",
   "importChat.error.invalidEncoding": "인식할 수 없는 문자나 인코딩이 포함되어 있어요. UTF-8 텍스트 파일로 다시 저장한 뒤 올려 주세요.",
   "importChat.error.messageTooLarge": "단일 메시지 크기 한도({maxMessageMb}MB)를 초과한 메시지가 포함되어 있어요.",
   "importChat.error.tooManyMessages": "메시지 수가 1회 가져오기 한도(최대 {maxMessages}개)를 초과했어요.",
