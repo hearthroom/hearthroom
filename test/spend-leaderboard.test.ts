@@ -105,6 +105,13 @@ it('keeps a test-account author excluded and without a figure',async()=>{
  expect(test.selfState).toBe('test');expect(Object.hasOwn(test,'authorCredits')).toBe(false);
 });
 
+it('leaves out a retired account whose member record is already gone',async()=>{
+ // Cleanup removes the member and identity; only the retirement record remains.
+ await env.DB.prepare("INSERT INTO legacy_account_fence(public_no,member_id,request_id,created_at) VALUES(279,NULL,'synthetic',1)").run();
+ spendGateway.read=async()=>({list:[{rank:1,credits:'90',accountNumId:279},{rank:2,credits:'80',accountNumId:80003}],self:null,total:2});
+ const body=await (await SELF.fetch('https://c.test/v1/cards/100001/leaderboard')).json() as any;
+ expect(body.list).toEqual([{rank:2,credits:'80',anonymous:true,isSelf:false}]);
+});
 it('leaves out a fenced or test account instead of failing the whole board',async()=>{
  const fenced=await makeMember(279),tester=await makeMember(80002);
  await env.DB.prepare("INSERT OR REPLACE INTO legacy_account_fence(public_no,member_id,request_id,created_at) VALUES(279,?,'synthetic',1)").bind(fenced).run();
