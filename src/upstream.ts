@@ -1,7 +1,7 @@
 import { cardAssetHeaders } from "./card-asset-credential";
 import { projectGameRole, type GameRoleProjection } from "./game-contract";
 import { testAccountsEnabled } from './transport-settings';
-import { edgeSecretOf, openApiBaseOf, DEFAULT_PROVIDER, type ProviderId } from "./providers";
+import { ARKOLINK_OPEN_API, edgeSecretOf, openApiBaseOf, DEFAULT_PROVIDER, type ProviderId } from "./providers";
 import { readForReview, readSealedForReview } from "./review-snapshot";
 import { searchForm } from "./search-text";
 import { type Env, HttpError, type Localized } from "./types";
@@ -577,9 +577,10 @@ async function getCampaignPayout(env: Env, bearer: string, key: string, provider
  * 帶密鑰時不跟隨轉址，密鑰只會到設定好的上游。
  */
 async function fetchSharedState(env: Env, roleId: string, provider: ProviderId = DEFAULT_PROVIDER, bearer?: string): Promise<unknown> {
-  const secret = edgeSecretOf(env);
-  const credential = { ...(secret ? { "X-Arkolink-Edge-Secret": secret } : {}), ...cardAssetHeaders(env, "server") };
-  const res = await fetch(apiUrl(env, provider, `/open/v1/role/author-asset/serve?roleId=${encodeURIComponent(roleId)}`), {
+  const url = apiUrl(env, provider, `/open/v1/role/author-asset/serve?roleId=${encodeURIComponent(roleId)}`);
+  const secret = new URL(url).origin === ARKOLINK_OPEN_API ? edgeSecretOf(env) : undefined;
+  const credential = { ...(secret ? { "X-Arkolink-Edge-Secret": secret } : {}), ...cardAssetHeaders(env, "server", url) };
+  const res = await fetch(url, {
     headers: { "User-Agent": UA, ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}), ...credential },
     ...(Object.keys(credential).length ? { redirect: "manual" as const } : {}),
   });

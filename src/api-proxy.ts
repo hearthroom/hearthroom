@@ -1,4 +1,4 @@
-import { cardAssetHeaders, isCardAssetRead, readerKind } from './card-asset-credential';
+import { CARD_ASSET_HEADERS, cardAssetHeaders, isCardAssetRead, readerKind } from './card-asset-credential';
 import { clientIp } from './client-ip';
 import { API_PROXY_PREFIX } from '../shared/api-proxy';
 import { siteRootOf } from '../shared/site-hosts';
@@ -118,7 +118,7 @@ export async function proxyApi(request: Request, env: Env): Promise<Response> {
   headers.set('X-Arkolink-Client-IP', client);
   headers.set('X-Arkolink-Edge-Secret', edgeSecret);
   if (isCardAssetRead(target.pathname)) {
-    for (const [name, value] of Object.entries(cardAssetHeaders(env, readerKind(request)))) headers.set(name, value);
+    for (const [name, value] of Object.entries(cardAssetHeaders(env, readerKind(request), target.origin, siteRootOf(new URL(request.url).hostname)))) headers.set(name, value);
   }
   try {
     const upstream = await fetch(new Request(target, {
@@ -127,6 +127,7 @@ export async function proxyApi(request: Request, env: Env): Promise<Response> {
     }));
     const responseHeaders = new Headers(upstream.headers);
     responseHeaders.delete('Set-Cookie');
+    for (const name of CARD_ASSET_HEADERS) responseHeaders.delete(name);
     responseHeaders.set('Cache-Control', review ? 'private, no-store' : proxyCacheControl(request.method, path, upstream));
     // Keep the stream and upgrade object intact; neither direction is buffered.
     return new Response(upstream.body, {

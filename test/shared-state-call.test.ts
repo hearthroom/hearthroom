@@ -11,7 +11,7 @@ const calls = (bindings: Partial<Env>, bearer?: string) => {
     seen.push(new Request(input as RequestInfo, init));
     return Response.json({ sharedState: { counters: {} } });
   });
-  return upstream.fetchSharedState({ ...env, ...bindings } as Env, "synthetic-role", undefined, bearer).then(value => ({ value, headers: seen[0]!.headers, redirect: seen[0]!.redirect }));
+  return upstream.fetchSharedState({ ...env, ARKOLINK_API_BASE: "https://api.arkolink.com", ARKOLINK_OPEN_API_PERCENT: "100", ...bindings } as Env, "synthetic-role", undefined, bearer).then(value => ({ value, headers: seen[0]!.headers, redirect: seen[0]!.redirect }));
 };
 
 it("identifies the site backend when it reads a card's shared state anonymously", async () => {
