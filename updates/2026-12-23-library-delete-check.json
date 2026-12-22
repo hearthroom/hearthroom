@@ -1,0 +1,19 @@
+{
+  "tier": "feature",
+  "audience": "authors",
+  "try": "/resources",
+  "title": {
+    "zh-Hant": "刪除資源時會列出還在用它的卡片，公開中的卡片正在用的檔案不會被刪掉。",
+    "zh-Hans": "删除资源时会列出还在用它的卡片，公开中的卡片正在用的文件不会被删掉。",
+    "en": "Deleting a resource now lists the cards using it, and files used by public cards are kept.",
+    "ja": "リソースの削除時に使用中のカードが表示され、公開中のカードで使うファイルは残ります。",
+    "ko": "리소스를 삭제할 때 사용 중인 카드를 보여 주며, 공개 중인 카드가 쓰는 파일은 삭제되지 않아요."
+  },
+  "body": {
+    "zh-Hant": "編輯卡片時，旁邊的資源欄之前刪不掉檔案，現在可以正常刪除。",
+    "zh-Hans": "编辑卡片时，旁边的资源栏之前删不掉文件，现在可以正常删除。",
+    "en": "The resource panel in the card editor couldn’t delete files before; now it can.",
+    "ja": "カード編集画面のリソース欄でファイルを削除できなかった問題も直りました。",
+    "ko": "카드 편집 화면의 리소스 패널에서 파일이 삭제되지 않던 문제도 해결됐어요."
+  }
+}
