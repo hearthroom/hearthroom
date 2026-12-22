@@ -15,6 +15,7 @@ import {managedWork,parseWorkPolicyReceipt,policyOperationId,workPolicyCommandHa
 import {bumpOp} from './ops-metrics';
 import {type Env,HttpError} from './types';
 import {projectCurrentWorkshopState} from './workshop-policy';
+import {registerPrivateDraft} from './work-share-registration';
 
 export interface AuthorOperation {member_id:string;operation_id:string;source_role_id:string;work_id:string;provider_operation_id:string;intent:string;command:string;state:'pending'|'complete'|'conflict'}
 interface AuthorCommand {operationId:string;action:'set_access'|'cancel_review';targetAccess?:'private'|'unlisted'|'public';expectedPolicyRevision:string;expectedApprovalRevision:string}
@@ -345,7 +346,7 @@ workSharingCommandRoutes.post('/v1/me/cards/:id/visibility',bodyLimit({maxSize:4
  if(c.env.WORK_SHARING_ENABLED!=='true')throw new HttpError(409,'visibility_disabled');
  if(member.provider!==DEFAULT_PROVIDER)throw new HttpError(404,'card_not_found');
  const command=parseCommand(await c.req.json().catch(()=>null));const intent=JSON.stringify(command);
- const {source,row}=await ownerCardSource(c.env,c.req.param('id'));const token=c.req.header('Authorization')!.replace(/^Bearer\s+/i,'');
+ const owned=await ownerCardSource(c.env,c.req.param('id'));const {source}=owned;let row=owned.row;const token=c.req.header('Authorization')!.replace(/^Bearer\s+/i,'');
  let op=await findOperation(c.env,member.id,command.operationId);
  if(op&&(op.source_role_id!==source||op.intent!==intent))throw new HttpError(409,'visibility_operation_conflict');
  if(op)await workPolicyGateway.owner(c.env,DEFAULT_PROVIDER,source,token,true);
@@ -363,7 +364,12 @@ workSharingCommandRoutes.post('/v1/me/cards/:id/visibility',bodyLimit({maxSize:4
   if(!p){
    await enrollAuthorOperation(c.env,member,source,token,row,command,intent,view.provider);
   }else{
-  if(!row)throw new HttpError(503,'visibility_sync_pending');
+  if(!row){
+   const role=await hostGateway.read(c.env,token,source,DEFAULT_PROVIDER);
+   if(role.roleId!==source||role.authorNumId!==Number(member.externalId))throw new HttpError(403,'not_the_author');
+   await registerPrivateDraft(c.env.DB,role,true);
+   row=await getCard(c.env.DB,source,DEFAULT_PROVIDER);if(!row)throw new HttpError(503,'visibility_sync_pending');
+  }
   const action:WorkPolicyCommand['action']=command.action==='cancel_review'?'cancel':command.targetAccess==='public'?'restore':command.targetAccess!;
   if((view.workVisibility.restriction==='suspended'&&action!=='private')||(action==='restore'&&view.workVisibility.restriction!=='none'))throw new HttpError(409,'visibility_restricted');
   if(action==='restore'&&(!view.workVisibility.restorable||!row.approved_version_id||!row.approved_hosted_role_id))throw new HttpError(409,'review_required');

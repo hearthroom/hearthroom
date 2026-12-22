@@ -1,0 +1,11 @@
+{
+  "tier": "fix",
+  "audience": "authors",
+  "title": {
+    "zh-Hant": "新的私人卡報名賽事後，之前會一直打不開，現在可以正常打開、試玩和送審。",
+    "zh-Hans": "新的私人卡报名赛事后，之前会一直打不开，现在可以正常打开、试玩和送审。",
+    "en": "New private cards entered in an event open, play and submit normally again, instead of failing to load.",
+    "ja": "イベント応募後に開けなくなっていた新しい非公開カードを、また開いて試遊や提出ができます。",
+    "ko": "이벤트에 참가한 뒤 열리지 않던 새 비공개 카드를 이제 열고 플레이하고 심사에 낼 수 있습니다."
+  }
+}

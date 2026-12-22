@@ -36,7 +36,8 @@ import { assertAuthorSubmissionRating, authorRatingFields, authorRatingState, au
 import { allowsCoverControls, hasPresetTag, PRESET_TAG_CATALOG } from '../shared/tag-catalog';
 
 export interface Receipt { workId: string; versionId: string; hostedRevisionId: string; queued?: boolean }
-export interface PublicationConsent {policyRevision:string;approvalRevision:string;providerRevision:string;providerEpoch:number;initialAccess:WorkAccess}
+/** providerRevision 是作者按下送審那一刻的草稿；截止自動送審封存的是最後存的內容，沒有這個值，由 providerEpoch 把關。 */
+export interface PublicationConsent {policyRevision:string;approvalRevision:string;providerRevision?:string;providerEpoch:number;initialAccess:WorkAccess}
 interface VersionRow {
  state:string;
  update_kind:'minor'|'major'; update_note:string; visibility_consent:string|null;

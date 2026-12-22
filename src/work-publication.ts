@@ -12,7 +12,7 @@ import {managedWork,policyOperationId,supersedeOlderWorkIntents,runWorkPolicyOpe
 
 export const PUBLICATION_RETRY_DELAY_MS=5*60_000;
 
-export async function prepareManagedPublication(env:Env,provider:ProviderId,source:string,work:string,version:string,role:string,consent?:{providerEpoch:number;providerRevision:string}):Promise<void>{
+export async function prepareManagedPublication(env:Env,provider:ProviderId,source:string,work:string,version:string,role:string,consent?:{providerEpoch:number;providerRevision?:string}):Promise<void>{
  await assertPublicSource(env.DB,provider,source);
  const managed=await managedWork(env.DB,provider,source);if(!managed)return;
  if(managed.requires_review&&!consent)throw new HttpError(409,'review_required');
@@ -26,7 +26,7 @@ export async function prepareManagedPublication(env:Env,provider:ProviderId,sour
  }
  if(permit&&managed.review_epoch_floor>0&&(permit.epoch<managed.review_epoch_floor||permit.epoch!==managed.epoch))throw new HttpError(409,'visibility_operation_conflict');
  if(!permit)throw new HttpError(503,'visibility_sync_pending');
- const command:WorkPolicyCommand={workId:work,operationId:permit.operation_id,expectedEpoch:permit.epoch,action:'prepare',versionRoleId:role,...(consent?{expectedOwnerRevision:consent.providerRevision}:{})};
+ const command:WorkPolicyCommand={workId:work,operationId:permit.operation_id,expectedEpoch:permit.epoch,action:'prepare',versionRoleId:role,...(consent?.providerRevision?{expectedOwnerRevision:consent.providerRevision}:{})};
  const receipt=await runWorkPolicyOperation(env,provider,source,command);
  if(receipt.state!=='prepared')throw new HttpError(409,'visibility_operation_conflict');
 }
