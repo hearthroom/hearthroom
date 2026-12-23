@@ -15,10 +15,11 @@ import { rememberSignedIn } from '../src/lib/signin-hint';
 import { earlyPlayNumber, startEarlyPlayCard, takeEarlyPlayCard } from '../src/lib/play-early';
 import PlayPage from '../src/pages/PlayPage.vue';
 
-const mocks = vi.hoisted(() => ({ stage: vi.fn(), sandboxCard: vi.fn(), card: vi.fn(), platforms: vi.fn() }));
+const mocks = vi.hoisted(() => ({ stage: vi.fn(), sandboxCard: vi.fn(), card: vi.fn(), platforms: vi.fn(), opening: vi.fn(), authorize: vi.fn() }));
 vi.mock('../src/lib/stage-host', () => ({ ensureStage: mocks.stage, preloadStage: async () => {}, remergeStageMessages: vi.fn(), stageToasts: { list: [] } }));
 vi.mock('../src/lib/sandbox-card', async original => ({ ...await original<typeof import('../src/lib/sandbox-card')>(), setSandboxCard: mocks.sandboxCard }));
-vi.mock('../src/lib/play-authorization', () => ({ ensurePlayAuthorization: async () => true }));
+vi.mock('../src/lib/play-authorization', () => ({ ensurePlayAuthorization: mocks.authorize }));
+vi.mock('../src/lib/play-opening', () => ({ prefetchOpening: mocks.opening }));
 vi.mock('../src/lib/api', async original => ({ ...await original<typeof import('../src/lib/api')>(), fetchCard: mocks.card, fetchCardPlatforms: mocks.platforms }));
 
 const CARD = { id: '100021', num: 100021, status: 'approved', roleId: 'live-role', provider: 'arkolink', name: '提早讀到的卡名', avatarUrl: 'https://img.test/early.png' };
@@ -35,7 +36,7 @@ const early = (card: () => Response, platforms: () => Response = () => reply({ p
 let app: ReturnType<typeof createApp> | undefined; let root: HTMLElement | undefined;
 const settle = async () => { for (let i = 0; i < 8; i++) await new Promise(r => setTimeout(r, 0)); await nextTick(); };
 /** 掛上對話頁，登入確認停在半路；回傳的函式讓它回來。 */
-async function mount() {
+async function mount(search = '') {
   const pinia = createPinia(); setActivePinia(pinia);
   const session = useSession();
   let done!: () => void;
@@ -44,7 +45,7 @@ async function mount() {
   vi.spyOn(session, 'ensureProfile').mockResolvedValue();
   vi.spyOn(session, 'accessToken').mockImplementation(async () => session.me ? 'tok' : null);
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/play/:roleId', component: PlayPage }, { path: '/:rest(.*)*', component: { template: '<div />' } }] });
-  await router.push('/play/100021');
+  await router.push('/play/100021' + search);
   root = document.createElement('div'); document.body.append(root);
   app = createApp(PlayPage).use(pinia).use(i18n).use(router); app.mount(root);
   await settle();
@@ -64,6 +65,7 @@ const nothingShown = () => {
 beforeEach(() => {
   setProvider('arkolink'); localStorage.clear(); sessionStorage.clear();
   mocks.stage.mockReset().mockResolvedValue({ template: '<div>Fixture player</div>' });
+  mocks.opening.mockReset(); mocks.authorize.mockReset().mockResolvedValue(true);
   mocks.sandboxCard.mockReset(); mocks.card.mockReset().mockResolvedValue(CARD); mocks.platforms.mockReset().mockResolvedValue(PLATFORMS);
 });
 afterEach(() => { app?.unmount(); root?.remove(); app = undefined; document.body.innerHTML = ''; takeEarlyPlayCard({ id: '', provider: 'arkolink', lang: '', signedIn: false }); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
@@ -155,4 +157,36 @@ it('提早讀遇到 503 或斷線：照原本的讀法開', async () => {
   await (await mount())(false);
   expect(mocks.card).toHaveBeenCalledTimes(1);
   expect(mocks.stage).toHaveBeenCalledTimes(1);
+});
+
+describe('授權檢查還沒回來就先讀畫布要的兩份', () => {
+  it('知道 roleId 就先讀，帶的是這個人的憑證；授權沒過之前什麼都不露出', async () => {
+    rememberSignedIn(7);
+    let grant!: (ok: boolean) => void;
+    mocks.authorize.mockReturnValue(new Promise<boolean>(resolve => { grant = resolve; }));
+    early(() => reply(CARD));
+    const signIn = await mount();
+    expect(mocks.opening).not.toHaveBeenCalled();
+    await signIn(true);
+    expect(mocks.opening).toHaveBeenCalledExactlyOnceWith('live-role', 'tok');
+    nothingShown();
+    grant(false); await settle();
+    nothingShown();
+  });
+
+  it('卡讀不到就不先讀', async () => {
+    rememberSignedIn(7);
+    const { ApiError } = await vi.importActual<typeof import('../src/lib/api')>('../src/lib/api');
+    mocks.card.mockRejectedValue(new ApiError(404, 'x', 'card not found'));
+    early(() => reply({ error: 'card not found' }, 404));
+    await (await mount())(true);
+    expect(mocks.opening).not.toHaveBeenCalled();
+  });
+
+  it('擴充試玩的資產不一樣，不先讀', async () => {
+    rememberSignedIn(7);
+    await (await mount('?wsTrial=ws-1'))(true);
+    expect(mocks.stage).toHaveBeenCalledTimes(1);
+    expect(mocks.opening).not.toHaveBeenCalled();
+  });
 });

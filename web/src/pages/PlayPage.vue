@@ -28,6 +28,7 @@ import { fetchMeAt } from "@/lib/api";
 import { isRetryableServerError, retryOnceOnRetryable503, waitRetryableDelay } from "@/lib/retryable-error";
 import { PlayConversationNotFound, resolvePlayCard } from "@/lib/play-card";
 import { takeEarlyPlayCard } from "@/lib/play-early";
+import { prefetchOpening } from "@/lib/play-opening";
 import { fetchOwnedHistory } from "@/lib/owned-history";
 import { authorPlaytest } from "@/lib/play-recovery";
 import { loginPath } from "@/lib/login-return";
@@ -378,6 +379,8 @@ onMounted(() => {
       const readPlayCard = () => resolvePlayCard(routeId.value, provider, contentLang(locale.value), route.query.mode === "source", reviewOpts, resumeOpts, takeEarly());
       let cardRead = readPlayCard();
       cardSettled(cardRead);
+      // 工坊試玩的資產帶別的參數，先讀的對不上
+      if (publicPlay && !route.query.wsTrial) cardRead.then((read) => { if (!stale()) prefetchOpening(read.roleId, token); }, () => {});
       let authorized: boolean;
       let resolved: Awaited<ReturnType<typeof resolvePlayCard>>;
       try {
