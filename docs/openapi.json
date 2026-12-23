@@ -4577,7 +4577,7 @@
           }
         },
         "x-arkolink": {
-          "description": "Requests cancellation of the active operation for an owned conversation. Requires chat.play. With usage billing, a reply stopped before any thinking or text appears is free; one stopped later is charged for its usage so far. When a turn makes several model calls, the completed ones are still charged. A reply is also free if the model service fails before producing anything. Settlement releases the unused reservation. Returns stopped=true after recording the stop request.",
+          "description": "Requests cancellation of the active operation for an owned conversation. Requires chat.play. With usage billing, a reply stopped before the model starts producing thinking or text is free; once it has started, it is charged by usage. With agentMode, model calls already completed are still charged. A reply is also free if the model service times out, disconnects, or returns an error before producing anything. With a fixed price per turn, a reply that does not complete is free. Settlement releases the unused reservation. Returns stopped=true once the stop request is recorded.",
           "security": [
             {
               "userToken": []
