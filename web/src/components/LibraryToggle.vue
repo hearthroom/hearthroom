@@ -16,6 +16,10 @@ const router = useRouter();
 const { t } = useI18n();
 const active = ref(false), busy = ref(false), ready = ref(false), unread = ref(false), error = ref('');
 let sequence = 0;
+type State = { active: boolean; count?: number };
+const path = () => `${props.kind}/${encodeURIComponent(props.target)}`;
+/** 這顆按鈕現在是「誰」的「哪一個對象」：登入更新會換掉 session.me 物件，但人沒變就不算換 */
+const subject = () => `${path()}#${session.me?.accountNumId ?? ''}`;
 async function load() {
   const seq = ++sequence;
   active.value = false; ready.value = false; unread.value = false; error.value = '';
@@ -24,7 +28,7 @@ async function load() {
   try {
     const token = await session.accessToken();
     if (!token) { if (seq === sequence) unread.value = true; return; }
-    const result = await libraryRequest<{ active: boolean; count?: number }>(`${props.kind}/${encodeURIComponent(props.target)}`, token);
+    const result = await libraryRequest<State>(path(), token);
     if (seq === sequence) { active.value = result.active; ready.value = true; if (result.count !== undefined) emit('count', result.count); }
     // 讀不到現況不影響玩：不出錯誤，按鈕照常可按，按下時再讀一次（見 toggle）
   } catch { if (seq === sequence) unread.value = true; }
@@ -33,18 +37,27 @@ async function toggle() {
   if (!session.me) { await router.push(lp(loginPath(route.fullPath))); return; }
   busy.value = true;
   if (!ready.value) {
-    const reading = load(), seq = sequence;
-    await reading;
-    // 換了對象就不接著寫；原本就收藏了，更新顯示即可
-    if (seq !== sequence || active.value) { busy.value = false; return; }
-    if (!ready.value) { busy.value = false; error.value = t('library.saveFailed'); return; }
+    error.value = '';
+    const asked = subject();
+    let state: State | null = null;
+    try {
+      const token = await session.accessToken();
+      if (token) state = await libraryRequest<State>(path(), token);
+    } catch { /* 下面一併當作沒存成功 */ }
+    // 換了人或換了對象就不接著寫，新的那份由 load() 自己讀
+    if (asked !== subject()) { busy.value = false; return; }
+    if (!state) { busy.value = false; unread.value = true; error.value = t('library.saveFailed'); return; }
+    // 還在路上的 load() 作廢，免得舊答案蓋掉接下來寫的結果
+    sequence++; active.value = state.active; ready.value = true;
+    if (state.count !== undefined) emit('count', state.count);
+    if (state.active) { busy.value = false; return; }
   }
   error.value = '';
   const seq = sequence, was = active.value;
   try {
     const token = await session.accessToken();
     if (!token) { await router.push(lp(loginPath(route.fullPath))); return; }
-    const result = await libraryRequest<{ active: boolean; count?: number }>(`${props.kind}/${encodeURIComponent(props.target)}`, token, active.value ? 'DELETE' : 'PUT');
+    const result = await libraryRequest<State>(path(), token, active.value ? 'DELETE' : 'PUT');
     // 關注數記在登入者的資料上，首頁「關注」分頁靠它分辨「還沒關注」與「關注了但沒動態」；資料只在登入時讀一次，這裡跟著加減
     if (props.kind === 'following' && session.profile?.following !== undefined && result.active !== was) session.profile.following = Math.max(0, session.profile.following + (result.active ? 1 : -1));
     // 作者頁的粉絲數跟著加減，不必整頁重讀

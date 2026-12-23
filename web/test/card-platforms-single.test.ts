@@ -128,6 +128,13 @@ it('keeps the play button as the way to try again when connecting the account fa
   root.querySelector<HTMLButtonElement>('.btn--primary')!.click(); await settle();
   expect(root.querySelector('[role=alert]')).not.toBeNull();
   expect([...root.querySelectorAll('button')].map(b => b.textContent?.trim())).toEqual([i18n.global.t('linked.connectPlay')]);
+  // 再按一次就是重試：舊的錯誤先收掉，第二次失敗才會再被唸出來
+  let fail!: () => void;
+  connections.connectAccount.mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new Error('offline')); }));
+  root.querySelector<HTMLButtonElement>('.btn--primary')!.click(); await settle();
+  expect(root.querySelector('[role=alert]')).toBeNull();
+  fail(); await settle();
+  expect(root.querySelector('[role=alert]')).not.toBeNull();
 });
 
 function signedIn() {

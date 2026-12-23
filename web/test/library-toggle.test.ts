@@ -1,4 +1,4 @@
-import { createApp, nextTick, type App } from 'vue';
+import { createApp, nextTick, reactive, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { i18n } from '../src/lib/i18n';
 const f = vi.hoisted(() => ({ request: vi.fn(), route: { fullPath: '/cards/a' }, push: vi.fn(), session: { me: { accountNumId: 1 }, accessToken: async () => 'qa' } }));
@@ -69,4 +69,28 @@ it('does not leave the button locked when no credential comes back', async () =>
  button.click(); await settle(); await settle();
  expect(el.querySelector('[role=alert]')).not.toBeNull(); expect(button.disabled).toBe(false); expect(f.request).not.toHaveBeenCalled();
  token.mockRestore();
+});
+it('still saves when the sign-in renews in the middle of the late read', async () => {
+ const original = f.session, live = reactive({ ...original }); f.session = live as typeof f.session;
+ try {
+  let finish!: (value: unknown) => void;
+  f.request.mockRejectedValueOnce(new Error('offline')).mockImplementationOnce(() => new Promise(r => { finish = r; }))
+   .mockResolvedValueOnce({ active: false }).mockResolvedValueOnce({ active: true });
+  app = createApp(LibraryToggle, { kind: 'favorites', target: 'a' }).use(i18n); app.mount(el); await settle();
+  const button = el.querySelector('button')!; button.click(); await settle();
+  live.me = { accountNumId: 1 }; await settle();
+  finish({ active: false }); await settle(); await settle();
+  expect(f.request.mock.calls.at(-1)![2]).toBe('PUT'); expect(button.getAttribute('aria-pressed')).toBe('true'); expect(button.disabled).toBe(false);
+ } finally { f.session = original; }
+});
+it('does not save for another account that signs in during the late read', async () => {
+ const original = f.session, live = reactive({ ...original }); f.session = live as typeof f.session;
+ try {
+  let finish!: (value: unknown) => void;
+  f.request.mockRejectedValueOnce(new Error('offline')).mockImplementationOnce(() => new Promise(r => { finish = r; })).mockResolvedValue({ active: false });
+  app = createApp(LibraryToggle, { kind: 'favorites', target: 'a' }).use(i18n); app.mount(el); await settle();
+  const button = el.querySelector('button')!; button.click(); await settle();
+  live.me = { accountNumId: 2 }; await settle(); finish({ active: false }); await settle(); await settle();
+  expect(f.request.mock.calls.some(c => c[2] === 'PUT')).toBe(false); expect(button.disabled).toBe(false);
+ } finally { f.session = original; }
 });

@@ -116,6 +116,7 @@ onBeforeUnmount(() => window.removeEventListener("pageshow", onPageShow));
 async function play() {
   if (!choice.value || busy.value) return;
   busy.value = true;
+  error.value = "";
   const extra = props.beforePlay ? await props.beforePlay().catch(() => false as const) : {};
   if (extra === false || !choice.value) { busy.value = false; return; }
   if (props.intro) savePlayIntro([props.cardId, props.cardNumber], props.intro);
