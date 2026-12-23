@@ -184,7 +184,7 @@ The sandbox shell also has `--chat-*` variables (for example `--chat-bg`, `--cha
 | `conversation:switch` | The conversation changes (after a load, save, fork or new save). Payload `{ conversationId }`. |
 | `theme:change` | The theme switches between dark and light. |
 | `back` | The player presses back. |
-| `stage:close` | The author stage closes. |
+| `stage:close` | The platform closes the author stage, for example when the player presses Back. Your own `close()` does not send it. A card that listens for this event must put its own way back to the stage on screen. If nothing listens, the platform shows a button for it after Back closes a `full` stage. |
 | `dispose` | The page is about to unload. |
 | `model:change` | The player switched models, or the next turn's cost changed (context length, thinking depth). Same payload as `sdk.model.get()`. |
 | `generation:phase` | The phase of the current wait changed. Payload is `{phase, since}`; not replayed, so a late script calls `get()`. |

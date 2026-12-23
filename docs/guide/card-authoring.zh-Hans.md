@@ -184,7 +184,7 @@
 | `conversation:switch` | 切换对话（读档、存档、分叉、另开新档之后）。载荷 `{ conversationId }`。 |
 | `theme:change` | 深浅色切换。 |
 | `back` | 玩家按下返回。 |
-| `stage:close` | 作者舞台关闭。 |
+| `stage:close` | 平台关闭作者舞台（例如玩家按返回）；自己调用 `close()` 不会触发。监听这个事件的卡片，要自己在画面上提供回到舞台的入口；没有监听时，玩家按返回离开 `full` 舞台后，平台会显示回去的按钮。 |
 | `dispose` | 页面即将卸载。 |
 | `model:change` | 玩家换了模型，或下一轮的点数变了（上下文长度、思考深度）。载荷同 `sdk.model.get()`。 |
 | `generation:phase` | 这一轮等待的阶段变了。载荷是 `{phase, since}`；不补发，晚到的脚本请调用 `get()`。 |
