@@ -107,14 +107,21 @@ it('keeps the distinct approval and replica readiness rules for historical versi
   ]);
   expect((await getPublicCard(env.DB, 'ready-replica', 'retired'))?.id).toBe(id);
   expect((await getCardSaveTarget(env.DB, 'ready-replica', 'retired'))?.id).toBe(id);
-  for (const rejected of ['failed-replica', 'draft-replica', 'primary-old']) {
+  for (const rejected of ['failed-replica', 'draft-replica', 'primary-old', 'primary-draft']) {
     expect(await getPublicCard(env.DB, rejected)).toBeNull();
-    expect(await getCardSaveTarget(env.DB, rejected)).toBeNull();
   }
+  // Saves belong to the card, so any revision it has had resolves to it; a page can outlive its version.
+  for (const revision of ['draft-replica', 'primary-old', 'primary-draft']) {
+    expect((await getCardSaveTarget(env.DB, revision))?.id).toBe(id);
+  }
+  expect(await getCardSaveTarget(env.DB, 'failed-replica')).toBeNull();
   expect((await getCard(env.DB, 'primary-old'))?.id).toBe(id);
   expect(await getCard(env.DB, 'primary-old', 'retired')).toBeNull();
   expect(await getCard(env.DB, 'primary-draft')).toBeNull();
   expect(await getCard(env.DB, 'ready-replica')).toBeNull();
+  // A live identifier wins over another card's past version, even an older card's.
+  const live = await upsertCard(env.DB, role({ roleId: 'primary-old' }), 3);
+  expect((await getCardSaveTarget(env.DB, 'primary-old'))?.id).toBe(live.id);
 });
 
 
