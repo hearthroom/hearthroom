@@ -4,7 +4,7 @@
  * 伺服器是一個記得報名列的假 fetch，`sent` 記下真的送出去的請求與順序。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createApp, h, nextTick, type App, type Component } from "vue";
+import { createApp, h, nextTick, ref, type App, type Component } from "vue";
 import { createPinia } from "pinia";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";
 
@@ -36,6 +36,7 @@ vi.mock("../src/lib/card-events", async (o) => {
 });
 
 import ConfirmDialog from "../src/components/ConfirmDialog.vue";
+import AuthorVisibility from "../src/components/AuthorVisibility.vue";
 import CardOwnerActions from "../src/components/CardOwnerActions.vue";
 import EventChoiceDialog from "../src/components/EventChoiceDialog.vue";
 import { ApiError } from "../src/lib/api";
@@ -745,6 +746,51 @@ describe("enrollment in the editor", () => {
       setEventsForTest(false);
       await show();
       expect([says(full()), publicOff(), sent]).toEqual([true, true, []]);
+    });
+
+    it("stays quiet while it is still unknown whether events are open", async () => {
+      setEventsForTest(null);
+      slow(() => Response.json({ entries: [entry("r1", { autoStatus: "waiting", waitsUntil: NOW + DAY })], limit: 1 }));
+      await show();
+      expect([says(full()), publicOff()]).toEqual([false, true]);
+      setEventsForTest(true); await settled();
+      expect([release.length > 0, says(full())]).toEqual([true, false]);
+      await finish();
+      expect([says(full()), says(T("events.auto.waiting", { time: monthDayTime(NOW + DAY) }))]).toEqual([false, true]);
+    });
+
+    it("explains the quota once events turn out not to be open", async () => {
+      setEventsForTest(null);
+      await show(); setEventsForTest(false); await settled();
+      expect([says(full()), publicOff(), sent]).toEqual([true, true, []]);
+    });
+  });
+
+  describe("quota is used up and the entry has to be read again", () => {
+    const full = () => document.body.textContent!.includes(T("mine.quota.exceeded"));
+    const held = () => { let go = () => {}; refuse.push({ match: /GET .*\/me\/card-events\/cup/, with: () => new Promise<Response>((done) => { go = () => done(Response.json({ entries: [], limit: 1 })); }) }); return async () => { go(); await settled(); }; };
+    beforeEach(() => { events = [cup({ phase: "closed", contentUntil: NOW + 2 * DAY })]; });
+
+    it("waits for the new card's entry, whatever the old read does", async () => {
+      const id = ref("r1"), first = held(), second = held();
+      await mount({ setup: () => () => h(AuthorVisibility, { id: id.value, provider: "arkolink", actor: "a", name: "卡", token: async () => "tok", inline: true, quotaFull: true, quotaShared: false }) }, "/x");
+      id.value = "r2"; await settled();
+      await first(); expect(full()).toBe(false);
+      await second(); expect(full()).toBe(true);
+      const third = held(); id.value = "r3"; await settled();
+      expect(full()).toBe(false);
+      await third(); expect(full()).toBe(true);
+    });
+
+    it("waits again when the editor reads the entry anew", async () => {
+      m.cards.mockResolvedValue(page([mineCard("r1", "夜行偵探")], { quota: { used: 3, limit: 3, weekStart: NOW - DAY, weekEnd: NOW + 6 * DAY } }));
+      await mount(CardEditorPage, "/cards/r1/edit?section=publish");
+      expect(full()).toBe(true);
+      const release = [held(), held(), held()];
+      await applyLocale("en"); await settled(); // 換語言會清掉報名清單重讀
+      expect([!!one(".visibility-picker"), full()]).toEqual([true, false]);
+      for (const go of release) await go();
+      expect(full()).toBe(true);
     });
   });
 

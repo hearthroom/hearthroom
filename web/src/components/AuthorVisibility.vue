@@ -14,7 +14,7 @@ import { visibilityStateKey } from '@/lib/visibility-presentation';
 import { requiresFirstRegistration,type WorkAccess,type WorkVisibility } from '@/lib/work-visibility';
 import { DEFAULT_PROVIDER,type ProviderId } from '@/lib/provider';
 import { enteredEvent,type EnteredEvent } from '@/lib/card-events';
-import { eventsOpen } from '@/lib/features';
+import { eventsOpen,eventsPending } from '@/lib/features';
 import {useWorkVisibilityCapability} from '@/lib/work-visibility-capability';
 import VisibilityPicker from './VisibilityPicker.vue';
 import CreatorSeasonEntry from './CreatorSeasonEntry.vue';
@@ -45,9 +45,9 @@ async function readQuota(){
 /** 這張卡正在參加的賽事：參賽期間不能分享，先在畫面上說，不等伺服器拒絕。沒開功能的人不會有請求 */
 const fetchedEvent=shallowRef<EnteredEvent|null>(null);
 const event=computed(()=>props.editor ? props.editorEvent : fetchedEvent.value);
-/** 參賽狀態第一次讀到之前，不能先說名額用完要下週再來：等額度的參賽卡會自動送審。讀不到也算讀完。 */
+/** 參賽狀態第一次讀到之前，不能先說名額用完要下週再來：等額度的參賽卡會自動送審。讀不到也算讀完；活動功能開沒開還沒問到，一樣算還沒讀到。 */
 const eventReads=ref(0),eventKnown=ref(false);
-const eventPending=computed(()=>props.editor ? !!props.editorEventPending : !eventKnown.value&&eventReads.value>0);
+const eventPending=computed(()=>props.provider===DEFAULT_PROVIDER&&eventsPending.value||(props.editor ? !!props.editorEventPending : !eventKnown.value&&eventReads.value>0));
 async function readEvent(){
  if(props.editor||!eventsOpen.value||props.provider!==DEFAULT_PROVIDER||!visibilityEnabled.value||!props.id||!props.actor)return;
  const g=generation;eventReads.value++;
