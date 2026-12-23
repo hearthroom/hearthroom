@@ -159,7 +159,7 @@
 | `sdk.message.edit(id, text)` | 지정한 메시지를 고쳐 쓰고 다시 보냅니다. 마찬가지로 확인이 필요합니다. |
 | `sdk.save.get(key)` / `set(key, value)` / `remove(key)` / `keys()` | 저장. 카드당·플레이어당 최대 10개 키, 모든 키를 합쳐 1 MB까지이며 키 하나가 1 MB를 다 써도 됩니다. 키는 영숫자, `_`, `-`만 허용. 현재 한도는 `sdk.save.limits()`로 확인할 수 있습니다. 기기 간에 유지됩니다. |
 | `sdk.cache.get(key)` / `set(key, value)` / `remove(key)` | 임시 저장. 현재 페이지 로드 동안만 유효합니다. |
-| `sdk.stage.open(mode)` / `close()` / `el()` / `visible()` | 작성자 스테이지. |
+| `sdk.stage.open(mode)` / `close()` / `el()` / `visible()` | 작성자 스테이지. `full`에서는 브라우저나 휴대폰의 뒤로 가기가 먼저 스테이지를 닫고(카드에 `stage:close`가 전달됩니다), 한 번 더 누르면 페이지를 나갑니다. |
 | `sdk.role.get()` | 캐릭터 이름과 아바타. |
 | `sdk.user.get()` | 플레이어 호칭, 아바타, 인터페이스 언어(`locale`, 예: `zh-Hans`). |
 | `sdk.text.convert(text)` / `sdk.text.ready()` | 스크립트가 직접 그리는 글자를 답장과 같은 방식으로 플레이어의 중국어 자형(간체·번체)으로 바꿉니다. 카드 언어가 플레이어와 같은 자형이면 그대로 돌려줍니다. 사전을 불러오기 전에는 `convert`가 그대로 돌려주고, `ready()`는 불러오면(변환이 필요 없으면 즉시) 완료됩니다. |

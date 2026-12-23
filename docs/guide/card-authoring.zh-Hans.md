@@ -159,7 +159,7 @@
 | `sdk.message.edit(id, text)` | 改写指定消息并重发。同样需玩家确认。 |
 | `sdk.save.get(key)` / `set(key, value)` / `remove(key)` / `keys()` | 存档。每张卡每位玩家最多 10 个 key，全部加起来 1 MB，单个 key 可以用满；key 限字母数字、`_`、`-`；`sdk.save.limits()` 返回当前上限；跨设备保留。 |
 | `sdk.cache.get(key)` / `set(key, value)` / `remove(key)` | 暂存。仅在本次页面加载期间有效。 |
-| `sdk.stage.open(mode)` / `close()` / `el()` / `visible()` | 作者舞台。 |
+| `sdk.stage.open(mode)` / `close()` / `el()` / `visible()` | 作者舞台。`full` 时，浏览器或手机的返回会先关闭舞台（卡片收到 `stage:close`），再按一次才离开页面。 |
 | `sdk.role.get()` | 角色名称与头像。 |
 | `sdk.user.get()` | 玩家称呼、头像与界面语言（`locale`，例如 `zh-Hans`）。 |
 | `sdk.text.convert(text)` / `sdk.text.ready()` | 把脚本自己画的字转成玩家的简繁，跟页面转换回复的方式相同；卡片语言跟玩家同一种字形时原样返回。字典载入之前 `convert` 原样返回；`ready()` 在载入完成时完成，不需要转换时立刻完成。 |

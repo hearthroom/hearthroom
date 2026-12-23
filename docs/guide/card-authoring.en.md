@@ -159,7 +159,7 @@ The sandbox shell also has `--chat-*` variables (for example `--chat-bg`, `--cha
 | `sdk.message.edit(id, text)` | Rewrite a message and resend it. Also requires confirmation. |
 | `sdk.save.get(key)` / `set(key, value)` / `remove(key)` / `keys()` | Saves. At most 10 keys per card per player and 1 MB across all of them; a single key may use the whole 1 MB; keys may contain letters, digits, `_` and `-`; `sdk.save.limits()` returns the current limits; kept across devices. |
 | `sdk.cache.get(key)` / `set(key, value)` / `remove(key)` | Scratch storage for the current page load only. |
-| `sdk.stage.open(mode)` / `close()` / `el()` / `visible()` | Author stage. |
+| `sdk.stage.open(mode)` / `close()` / `el()` / `visible()` | Author stage. In `full`, the browser or phone Back closes the stage first (your card gets `stage:close`); pressing it again leaves the page. |
 | `sdk.role.get()` | Character name and avatar. |
 | `sdk.user.get()` | Player name, avatar and interface language (`locale`, such as `zh-Hans`). |
 | `sdk.text.convert(text)` / `sdk.text.ready()` | Convert text your script draws to the player's Chinese script (Simplified or Traditional), the same way the page converts replies; when the card's language uses the player's script, it returns the text unchanged. `convert` returns the text unchanged until the dictionary has loaded; `ready()` resolves once it has, or at once when no conversion is needed. |

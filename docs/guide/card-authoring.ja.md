@@ -159,7 +159,7 @@
 | `sdk.message.edit(id, text)` | 指定したメッセージを書き換えて再送します。同様に確認が必要です。 |
 | `sdk.save.get(key)` / `set(key, value)` / `remove(key)` / `keys()` | セーブ。カードごと・プレイヤーごとに最大 10 キー、全キー合計で 1 MB まで。1 つのキーで 1 MB を使い切ることもできます。キーは英数字、`_`、`-` のみ。現在の上限は `sdk.save.limits()` で取得できます。デバイスをまたいで保持されます。 |
 | `sdk.cache.get(key)` / `set(key, value)` / `remove(key)` | 一時保存。現在のページ読み込み中のみ有効です。 |
-| `sdk.stage.open(mode)` / `close()` / `el()` / `visible()` | 作者ステージ。 |
+| `sdk.stage.open(mode)` / `close()` / `el()` / `visible()` | 作者ステージ。`full` のとき、ブラウザやスマートフォンの「戻る」は先にステージを閉じ（カードに `stage:close` が届きます）、もう一度押すとページを離れます。 |
 | `sdk.role.get()` | キャラクター名とアバター。 |
 | `sdk.user.get()` | プレイヤーの呼び名、アバター、表示言語（`locale`、例：`zh-Hans`）。 |
 | `sdk.text.convert(text)` / `sdk.text.ready()` | スクリプトが描く文字を、返信と同じ方法でプレイヤーの中国語字形（簡体・繁体）に変換します。カードの言語がプレイヤーと同じ字形なら、そのまま返します。辞書の読み込み前は `convert` がそのまま返し、`ready()` は読み込み完了時（変換不要なら即時）に完了します。 |
