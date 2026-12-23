@@ -2647,7 +2647,7 @@
                             },
                             "blankReply": {
                               "type": "object",
-                              "description": "Optional. Present only on a settled reply that the model ended normally without writing any text or calling a tool, on the player day it settled (days start at 04:00 UTC+8). A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
+                              "description": "Optional. Present only on a reply that the model ended normally without writing any text or calling a tool, on the player day it ended (days start at 04:00 UTC+8). A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
                               "required": [
                                 "free",
                                 "remaining",
@@ -3156,7 +3156,7 @@
                             },
                             "blankReply": {
                               "type": "object",
-                              "description": "Optional. Present only on a settled reply that the model ended normally without writing any text or calling a tool, on the player day it settled (days start at 04:00 UTC+8). A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
+                              "description": "Optional. Present only on a reply that the model ended normally without writing any text or calling a tool, on the player day it ended (days start at 04:00 UTC+8). A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
                               "required": [
                                 "free",
                                 "remaining",
@@ -3467,7 +3467,7 @@
                       },
                       "blankReply": {
                         "type": "object",
-                        "description": "Optional. Present only on a settled reply that the model ended normally without writing any text or calling a tool, on the player day it settled (days start at 04:00 UTC+8). A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
+                        "description": "Optional. Present only on a reply that the model ended normally without writing any text or calling a tool, on the player day it ended (days start at 04:00 UTC+8). A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
                         "required": [
                           "free",
                           "remaining",
@@ -4472,7 +4472,7 @@
                                 },
                                 "blankReply": {
                                   "type": "object",
-                                  "description": "Optional. Present only on a settled reply that the model ended normally without writing any text or calling a tool, on the player day it settled (days start at 04:00 UTC+8). A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
+                                  "description": "Optional. Present only on a reply that the model ended normally without writing any text or calling a tool, on the player day it ended (days start at 04:00 UTC+8). A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
                                   "required": [
                                     "free",
                                     "remaining",
@@ -26507,7 +26507,7 @@
           },
           "blankReply": {
             "type": "object",
-            "description": "Optional. Present only on a settled reply that the model ended normally without writing any text or calling a tool, on the player day it settled (days start at 04:00 UTC+8). A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
+            "description": "Optional. Present only on a reply that the model ended normally without writing any text or calling a tool, on the player day it ended (days start at 04:00 UTC+8). A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
             "required": [
               "free",
               "remaining",

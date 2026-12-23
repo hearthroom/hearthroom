@@ -2939,7 +2939,7 @@
   "d4e02f2998fa0": "Job creation timestamp.",
   "d2de282e4d6f6": "Last update timestamp.",
   "d1982d1eaa9cb": "Caller's recent conversation import jobs.",
-  "d781a583a1634": "Optional. Present only on a settled reply that the model ended normally without writing any text or calling a tool, on the player day it settled (days start at 04:00 UTC+8). A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
+  "d5ef80b30ddff": "Optional. Present only on a reply that the model ended normally without writing any text or calling a tool, on the player day it ended (days start at 04:00 UTC+8). A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
   "d000e8704fccf": "Whether this reply was free.",
   "d1ed546700389": "Free replies of this kind left for the player that day when this one settled.",
   "d04c7060ee7f1": "Free replies of this kind per player and day.",
