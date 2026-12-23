@@ -147,7 +147,16 @@ http.createServer(async (req, res) => {
   if (m === "POST" && path === "/open/v1/image/folder/delete") { folders.delete(body.folderId); for (const i of images.values()) i.folders.delete(body.folderId); return json(res, 200, { code: 0, data: {} }); }
   if (m === "POST" && path === "/open/v1/image/folder/addItems") { for (const iid of body.imageIds ?? []) images.get(iid)?.folders.add(body.folderId); return json(res, 200, { code: 0, data: {} }); }
   if (m === "POST" && path === "/open/v1/image/folder/removeItems") { for (const iid of body.imageIds ?? []) images.get(iid)?.folders.delete(body.folderId); return json(res, 200, { code: 0, data: {} }); }
-  if (m === "POST" && path === "/open/v1/image/delete") { if ((body.imageIds ?? []).includes(1)) return json(res, 400, { error: "image_in_use", imageUrls: [] }); for (const iid of body.imageIds ?? []) images.delete(iid); return json(res, 200, { code: 0, data: {} }); }
+  if (m === "POST" && path === "/open/v1/image/delete") {
+    // 跟伺服器同一套：第 1 張公開中的卡在用（擋）、第 2 張玩過的人用得到、第 3 張只有草稿在用（要確認），其餘直接刪。
+    const ids = (body.imageIds ?? [body.imageId]).map(String), card = (reason, name) => ({ roleId: `role-${reason}`, name, reason });
+    const uses = { 1: ["public", card("public", "霧港燈塔")], 2: ["played", card("played", "霧港燈塔"), card("older", "雪夜末班車")], 3: ["draft", card("draft", "未完成的新卡")] };
+    const view = (iid) => ({ imageId: iid, reason: uses[iid][0], cards: uses[iid].slice(1) });
+    const here = ids.filter((iid) => images.has(Number(iid))), blocked = here.filter((iid) => iid === "1"), ask = here.filter((iid) => iid === "2" || iid === "3"), confirm = ask.length ? `mock-${ask.join("-")}` : "";
+    const going = here.filter((iid) => !blocked.includes(iid) && (!ask.includes(iid) || body.confirm === confirm));
+    if (!body.dryRun) for (const iid of going) images.delete(Number(iid));
+    return json(res, 200, { code: 0, data: { dryRun: !!body.dryRun, deleted: body.dryRun ? [] : going, deletable: here.filter((iid) => !blocked.includes(iid) && !ask.includes(iid)), missing: ids.filter((iid) => !here.includes(iid)), failed: [], blocked: blocked.map(view), needsConfirm: ask.filter((iid) => body.dryRun || !going.includes(iid)).map(view), confirm } });
+  }
   if (path === "/open/v1/worldbook/bindings") { const ids = bindings.get(url.searchParams.get("roleId")) ?? []; return json(res, 200, { bindings: ids.map((b) => books.get(b)) }); }
   if (path === "/open/v1/worldbook/mine") return json(res, 200, { worldbooks: [...books.values()] });
   if (m === "POST" && path === "/open/v1/worldbook") { const worldbookId = id("wb"); books.set(worldbookId, { worldbookId, name: body.name, language: body.language }); entries.set(worldbookId, []); return json(res, 200, { worldbookId }); }
