@@ -24,6 +24,18 @@ function panel(over: Partial<RewardsPanel["checkin"]> = {}, rest: Partial<Reward
 }
 const plan = { checkin: { cycle, milestones: [{ at: 14, chest: "m14" }, { at: 28, chest: "m28" }] } };
 
+it("每日任務寶箱名稱在方案的業務日切換後才更新", () => {
+  const scheduled = {
+    ...plan,
+    timezone: "Asia/Taipei",
+    dayStartHour: 4,
+    tasks: { dailyAll: { minCompleted: 2 }, dailyTransition: { from: "2026-12-23" } },
+  };
+  expect(chestTitle("daily_all", scheduled, "2026-12-23T03:59:59+08:00")).toEqual({ key: "checkin.box.dailyChest" });
+  expect(chestTitle("daily_all", scheduled, "2026-12-22T20:00:00Z")).toEqual({ key: "task.chest.dailyTitle" });
+  expect(chestTitle("daily_all", scheduled)).toEqual({ key: "checkin.box.dailyChest" });
+});
+
 describe("Hero 狀態", () => {
   it("第一次：從沒簽過", () => {
     expect(heroState(panel({ streak: 0, track: track(["today", "future", "future", "future", "future", "future", "future"]) }))).toBe("first");
@@ -140,6 +152,7 @@ describe("寶箱名稱", () => {
     expect(chestTitle("day3", plan)).toEqual({ key: "checkin.box.day3" });
     expect(chestTitle("m28", plan)).toEqual({ key: "checkin.box.milestone", params: { days: 28 } });
     expect(chestTitle("daily_all", plan)).toEqual({ key: "checkin.box.dailyChest" });
+    expect(chestTitle("daily_all", { ...plan, tasks: { dailyAll: { minCompleted: 2 } } })).toEqual({ key: "task.chest.dailyTitle" });
     expect(chestTitle("weekly_active", plan)).toEqual({ key: "checkin.box.weeklyChat" });
     expect(chestTitle("weekly_share", plan)).toEqual({ key: "checkin.box.weeklyShare" });
     expect(chestTitle("newcomer", plan)).toEqual({ key: "checkin.box.newcomerGrand" });
@@ -210,6 +223,9 @@ describe("任務列", () => {
     expect(taskView({ ...base, id: "w3", type: "author_replies" })).toMatchObject({ title: "task.authorReply.title", progress: "task.progress.items", cta: "task.cta.reply" });
   });
   it("shows the new-card and distinct weekly-card tasks with the right units", () => {
+    expect(taskView({ ...base, id: "rotation", type: "new_chart_view", target: 1 })).toMatchObject({
+      title: "task.newChart.title", progress: "task.progress.visits", cta: "task.cta.newChart",
+    });
     expect(taskView({ ...base, id: "rotation", type: "new_work_main_turns" })).toMatchObject({
       title: "task.tryNew.title", progress: "task.progress.turns", cta: "task.cta.tryNew",
     });
