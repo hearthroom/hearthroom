@@ -5545,7 +5545,7 @@
   "workshop.defaultAttach.descLegacy": "새 대화에 자동으로 추가되고, 이미 시작한 대화에도 다음 메시지부터 추가돼요. 확장팩 창에서 끌 수 있으며 한 번 끈 항목은 다시 켜지지 않아요.",
   "workshop.defaultAttach.title": "기본으로 추가",
   "workshop.defaultAttach.desc": "플레이어가 이 카드에서 새 대화를 시작하면 이 DLC가 자동으로 추가되며, 대화 중 확장팩 창에서 끌 수 있어요.",
-  "workshop.defaultAttach.resident": "메시지마다 상시 내용 약 {chars}자가 전달되어 소모 포인트가 늘어나요. 조건에 따라 들어가는 항목은 포함되지 않아요.",
+  "workshop.defaultAttach.resident": "메시지마다 상시 내용 약 {chars}자가 전달돼요. 조건에 따라 들어가는 항목은 포함되지 않아요.",
   "workshop.defaultAttach.keywordOnly": "상시 내용이 없어요. 세계관 항목은 발동 조건에 맞을 때만 대화에 들어가요.",
   "workshop.defaultAttach.packs": "전체 {total}개 묶음 중 {enabled}개 기본 켜짐",
   "workshop.defaultAttach.editWorld": "세계관에서 조정",
