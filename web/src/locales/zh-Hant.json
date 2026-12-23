@@ -6907,7 +6907,7 @@
   "pass.task.chat15": "聊 15 輪",
   "pass.task.rotation": "今日輪換任務",
   "pass.how": "每完成一項任務 +1 顆星，每天最多 4 顆",
-  "pass.doubleToday": "今天星星 ×2",
+  "pass.doubleToday": "今天星星 ×2，每完成一項任務得 2 顆，最多 8 顆",
   "pass.doubleDays": "{dates} 星星 ×2",
   "pass.deadline": "{time}（台北時間）之後不再累積星星，已達到的等級獎勵會自動送到。",
   "pass.ended": "活動已結束，已達到的等級獎勵會自動送到。",
