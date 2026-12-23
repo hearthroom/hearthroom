@@ -185,6 +185,7 @@ import { commentModerationRoutes } from "./comment-moderation-routes";
 import { reviewAiRoutes } from "./review-ai-routes";
 import { activeManualReview, assertNewReviewLane, assertNotReviewCardAuthor, moveManualReview } from "./review-manual";
 import { finalize as finalizeTwoStage } from "./review-two-stage";
+import { BOARD_CONTROL_CLICK, BOARD_TAB_CLICK, boardClick } from "../shared/board-events";
 import { authorActivity } from "./review-ai";
 import { assertAuthorSubmissionRating, authorRatingFields, authorRatingState, writeAuthorRatingDraft } from "./author-rating";
 import { fastTrackDuplicateOf, FAST_TRACK_ACTOR, FAST_TRACK_SOURCE } from "./review-fast-track";
@@ -3599,6 +3600,11 @@ app.post("/v1/e", async (c) => {
     const item = (raw ?? {}) as Record<string, unknown>;
     const event = String(item.event ?? "");
     if (!BEACON_EVENTS.has(event)) continue;
+    if (event === BOARD_TAB_CLICK || event === BOARD_CONTROL_CLICK) {
+      const click = boardClick(event, item);
+      if (click) emit(c.env, c.executionCtx, { event, ...click, outcome: "ok", client: client === "bot" ? "bot" : "beacon" });
+      continue;
+    }
     if (event === CHAT_BODY_MISSING) {
       const chatBody = chatBodyObservation(item);
       if (chatBody) emit(c.env, c.executionCtx, { event, detail: chatBody.modelFamily, chatBody });

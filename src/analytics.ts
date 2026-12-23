@@ -3,6 +3,7 @@ import { isSelfHost } from "./site";
 import type { Env } from "./types";
 import type { AggregateProofOutcome } from "./work-read-failures";
 import { LANDING_CTA, LANDING_SIGNALS } from "../shared/landing-events";
+import { BOARD_CONTROL_CLICK, BOARD_TAB_CLICK } from "../shared/board-events";
 
 /**
  * 埋点。
@@ -175,6 +176,7 @@ export const surfaceOf = (raw: string | undefined) => (raw && SURFACES.has(raw) 
  */
 export const BEACON_EVENTS = new Set([
   "site_notice", CHAT_BODY_MISSING,
+  BOARD_TAB_CLICK, BOARD_CONTROL_CLICK,
   // 转化与分享
   "cta", "share",
   // 帐号
