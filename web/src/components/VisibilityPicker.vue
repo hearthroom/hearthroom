@@ -7,7 +7,7 @@ import { visibilityRestrictionKey } from '@/lib/visibility-presentation';
 import { quotaWaitNote, type EnteredEvent } from '@/lib/card-events';
 import QuotaDeviceHelp from './QuotaDeviceHelp.vue';
 import { noteShareLinkCreated } from '@/lib/share-ref';
-const props=withDefaults(defineProps<{value:WorkVisibility|null;phase:string;dirty?:boolean;missing?:string;previewMissing?:boolean;quotaFull?:boolean;quotaShared?:boolean;shareUrl?:string;shareRole?:string;newCard?:boolean;primary?:boolean;appealUrl?:string;resumeAction?:string;selectPublic?:number;/** 正在參加的賽事 */event?:EnteredEvent|null;/** 同一頁已經寫了參賽卡在等額度，這裡不重複 */waitNoted?:boolean}>(),{dirty:false,quotaFull:false,quotaShared:false});
+const props=withDefaults(defineProps<{value:WorkVisibility|null;phase:string;dirty?:boolean;missing?:string;previewMissing?:boolean;quotaFull?:boolean;quotaShared?:boolean;shareUrl?:string;shareRole?:string;newCard?:boolean;primary?:boolean;appealUrl?:string;resumeAction?:string;selectPublic?:number;/** 正在參加的賽事 */event?:EnteredEvent|null;/** 還不知道有沒有參賽：先不說名額那一句，公開照樣停用 */eventPending?:boolean;/** 同一頁已經寫了參賽卡在等額度，這裡不重複 */waitNoted?:boolean}>(),{dirty:false,quotaFull:false,quotaShared:false});
 const emit=defineEmits<{apply:[access:WorkAccess];submit:[];cancelReview:[];check:[];resume:[];reload:[];missing:[];cover:[]}>();
 const {t}=useI18n();const uid=useId();
 const restrictionCopy = computed(() => {
@@ -99,7 +99,7 @@ async function copy(){try{await navigator.clipboard.writeText(props.shareUrl??''
        <span v-else-if="pending" class="visibility-option__reason">{{ t(value.update==='pending'?'visibility.badge.updatePending':event?.heldApproval?(event.rehearsal?'events.mine.approved.trial':'events.mine.approved'):'mine.badge.pending') }}</span>
        <span v-else-if="dirty" class="visibility-option__reason">{{ t('visibility.saveFirst') }}</span>
        <button v-else-if="missing" type="button" class="link visibility-missing" @click.prevent="emit('missing')">{{ t('visibility.missing',{fields:missing}) }}</button>
-       <template v-else-if="registrationQuotaFull"><span v-if="!waitNote||!waitNoted" class="visibility-option__reason">{{ waitNote||t(quotaShared?'mine.quota.exceededDevice':'mine.quota.exceeded') }}</span></template>
+       <template v-else-if="registrationQuotaFull"><span v-if="!eventPending&&(!waitNote||!waitNoted)" class="visibility-option__reason">{{ waitNote||t(quotaShared?'mine.quota.exceededDevice':'mine.quota.exceeded') }}</span></template>
        <span v-else-if="value.actions.includes('restore_public')" class="visibility-option__reason">{{ t('visibility.public.restore') }}</span>
        <span v-else-if="!value.requiresReview&&value.revisionState==='changed'" class="visibility-option__reason">{{ t('visibility.public.changed') }}</span>
        <span v-else-if="!value.requiresReview&&value.everPublic" class="visibility-option__reason">{{ t('visibility.public.unknown') }}</span>
