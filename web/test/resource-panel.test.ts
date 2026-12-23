@@ -13,7 +13,7 @@ const api = vi.hoisted(() => {
   return {
     fetchLibraryImages: vi.fn(async () => ({ items: [image(1), image(2), image(3)], total: 3, quota: 10000, usedBytes: 3 << 20, byteQuota: 500 << 20 })),
     fetchLibraryFolders: vi.fn(async () => [{ folderId: "f-1", name: "頭像框", imageCount: 1 }]),
-    deleteLibraryImages: vi.fn(async () => {}),
+    deleteLibraryImages: vi.fn(async (ids: string[], options: { dryRun?: boolean }) => ({ deleted: options.dryRun ? [] : ids, deletable: ids, missing: [], failed: [], blocked: [], needsConfirm: [], confirm: "" })),
     uploadImage: vi.fn(async () => "https://cdn.test/new.png"),
   };
 });
@@ -75,7 +75,7 @@ describe("我的資源（編輯頁側欄）", () => {
     expect(root.textContent).toContain(i18n.global.t("res.selected", { n: 2 }));
     byText(i18n.global.t("dialog.delete")).click();
     await flush();
-    expect(api.deleteLibraryImages).toHaveBeenCalledWith([1, 3], "tok");
+    expect(api.deleteLibraryImages.mock.calls).toEqual([[["1", "3"], { dryRun: true }, "tok"], [["1", "3"], {}, "tok"]]);
     expect(root.querySelectorAll(".tile__pick")).toHaveLength(0);
     expect(root.textContent).toContain(i18n.global.t("res.deleted", { n: 2 }));
   });

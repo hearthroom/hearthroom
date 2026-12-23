@@ -21,7 +21,7 @@ import {
   type LibraryImage,
   type LibraryScope,
 } from "@/lib/api";
-import { confirmDialog } from "@/lib/confirm";
+import { deleteLibraryFiles } from "@/lib/library-delete";
 import { useSession } from "@/lib/session";
 
 const { t } = useI18n();
@@ -145,19 +145,22 @@ watch(scopeKey, () => { selected.value = new Set(); });
 async function removeSelected() {
   const ids = [...selected.value];
   if (!ids.length) return;
-  if (!(await confirmDialog({ message: t("res.deleteConfirm", { n: ids.length }), confirmText: t("dialog.delete"), danger: true }))) return;
   busy.value = true;
   error.value = "";
   note.value = "";
   try {
-    const token = await session.accessToken();
-    if (!token) throw new Error("auth");
-    await deleteLibraryImages(ids, token);
-    note.value = t("res.deleted", { n: ids.length });
+    const files = images.value.filter((i) => selected.value.has(i.id)).map((i) => ({ id: i.id, name: i.fileName || i.imageUrl.split("/").pop() || "" }));
+    const done = await deleteLibraryFiles(files, { title: t("res.deleteConfirm", { n: ids.length }), message: t("resource.deleteHint") }, async (batch, options) => {
+      const token = await session.accessToken();
+      if (!token) throw new Error("auth");
+      return deleteLibraryImages(batch, options, token);
+    }, t);
+    if (done.cancelled) return;
     endManage();
     await load(true);
+    if (done.deleted) note.value = t("res.deleted", { n: done.deleted });
+    if (done.failed) error.value = t("resource.deleteFailed", { n: done.failed });
   } catch (err) {
-    // 正被卡片當頭像／背景的圖刪不掉：上游的說法照講
     error.value = err instanceof Error && err.message ? err.message : t("state.actionFailed");
   } finally {
     busy.value = false;
