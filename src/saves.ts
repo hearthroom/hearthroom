@@ -13,6 +13,7 @@
  * 讀的時候連同這張卡以前各版留下的列一起讀，同一個 key 取最新的——舊玩家的存檔不用遷移就接得上。
  */
 import { getCardSaveTarget } from "./cards";
+import { runSaveWrite, saveGuard, whyRefused, type SaveWriter } from "./play-windows";
 import { HttpError } from "./types";
 
 export const SAVE_KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -46,20 +47,26 @@ export async function saveScope(db: D1Database, roleId: string): Promise<SaveSco
 
 const inList = (n: number) => new Array(n).fill("?").join(",");
 
+export const savesQuery = (db: D1Database, memberId: string, scope: SaveScope) =>
+  db.prepare(`SELECT key, value FROM card_saves WHERE member_id = ? AND role_id IN (${inList(scope.ids.length)}) ORDER BY key, updated_at`).bind(memberId, ...scope.ids);
+
 export async function listSaves(db: D1Database, memberId: string, roleId: string): Promise<Record<string, unknown>> {
-  const scope = await saveScope(db, roleId);
-  const rows = await db
-    .prepare(`SELECT key, value FROM card_saves WHERE member_id = ? AND role_id IN (${inList(scope.ids.length)}) ORDER BY key, updated_at`)
-    .bind(memberId, ...scope.ids)
-    .all<{ key: string; value: string }>();
+  return savesFromRows((await savesQuery(db, memberId, await saveScope(db, roleId)).all<{ key: string; value: string }>()).results);
+}
+
+export function savesFromRows(rows: { key: string; value: string }[]): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const r of rows.results) {
+  for (const r of rows) {
     try { out[r.key] = JSON.parse(r.value); } catch { /* 壞列跳過：不讓一筆壞資料把整張卡的存檔弄掛 */ }
   }
   return out;
 }
 
-export async function putSave(db: D1Database, memberId: string, roleId: string, key: string, value: unknown, now: number): Promise<void> {
+/** 寫存檔怎麼核對視窗。關著時（PLAY_WINDOWS 不是 "on"）傳 "off"，誰都能寫。 */
+export type SaveCheck = SaveWriter | "legacy" | "off";
+const writerOf = (check: SaveCheck): SaveWriter | undefined => (check === "off" ? { conversationId: null } : check === "legacy" ? undefined : check);
+
+export async function putSave(db: D1Database, memberId: string, roleId: string, key: string, value: unknown, now: number, check: SaveCheck = "off"): Promise<void> {
   assertSaveKey(key);
   let text: string;
   try {
@@ -79,8 +86,10 @@ export async function putSave(db: D1Database, memberId: string, roleId: string, 
     .bind(memberId, key, ...scope.ids)
     .first<{ n: number; has: number | null }>();
   if (!(existing?.has ?? 0) && (existing?.n ?? 0) >= SAVE_MAX_KEYS) throw new HttpError(400, "saves_full");
-  // 總額度檢查和寫入放在同一句：分兩句的話，兩台裝置同時寫不同 key 會都看到「還有空間」而一起超額，之後每次寫入都被擋。
-  const written = await db
+  const writer = writerOf(check);
+  const guard = saveGuard(writer, ids, n + 8);
+  // 視窗與總額度的檢查都和寫入放在同一句：分兩句的話，兩台裝置同時寫不同 key 會都看到「還有空間」而一起超額，之後每次寫入都被擋。
+  const write = db
     .prepare(
       `INSERT INTO card_saves (member_id, role_id, key, value, updated_at)
        SELECT ?1, ?${n + 3}, ?2, ?${n + 4}, ?${n + 5}
@@ -88,18 +97,25 @@ export async function putSave(db: D1Database, memberId: string, roleId: string, 
          WHERE c.member_id = ?1 AND c.role_id IN (${ids}) AND c.key <> ?2
            AND NOT EXISTS (SELECT 1 FROM card_saves d WHERE d.member_id = ?1 AND d.role_id IN (${ids}) AND d.key = c.key
              AND (d.updated_at > c.updated_at OR (d.updated_at = c.updated_at AND d.role_id > c.role_id)))) <= ?${n + 7}
+         AND ${guard.sql}
        ON CONFLICT (member_id, role_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
     )
-    .bind(memberId, key, ...scope.ids, scope.key, text, now, size, SAVE_MAX_TOTAL_BYTES)
-    .run();
-  if (!written.meta.changes) throw new HttpError(400, "saves_full");
+    .bind(memberId, key, ...scope.ids, scope.key, text, now, size, SAVE_MAX_TOTAL_BYTES, ...guard.binds);
+  if (await runSaveWrite(db, write, memberId, key, writer)) return;
+  const why = check === "off" ? null : await whyRefused(db, memberId, key, writer, scope.ids);
+  if (why === "replaced") throw new HttpError(409, "play_window_replaced");
+  if (!why) throw new HttpError(400, "saves_full");
 }
 
-export async function removeSave(db: D1Database, memberId: string, roleId: string, key: string): Promise<void> {
+export async function removeSave(db: D1Database, memberId: string, roleId: string, key: string, check: SaveCheck = "off"): Promise<void> {
   assertSaveKey(key);
   // 刪掉這張卡每一版的這個 key，否則舊版留下的那列會在下次讀取時「復活」
   const scope = await saveScope(db, roleId);
-  await db.prepare(`DELETE FROM card_saves WHERE member_id = ? AND role_id IN (${inList(scope.ids.length)}) AND key = ?`).bind(memberId, ...scope.ids, key).run();
+  const ids = scope.ids.map((_, i) => `?${i + 3}`).join(",");
+  const writer = writerOf(check);
+  const guard = saveGuard(writer, ids, scope.ids.length + 3);
+  const write = db.prepare(`DELETE FROM card_saves WHERE member_id = ?1 AND role_id IN (${ids}) AND key = ?2 AND ${guard.sql}`).bind(memberId, key, ...scope.ids, ...guard.binds);
+  if (!(await runSaveWrite(db, write, memberId, key, writer)) && check !== "off" && (await whyRefused(db, memberId, key, writer, scope.ids)) === "replaced") throw new HttpError(409, "play_window_replaced");
 }
 
 /**

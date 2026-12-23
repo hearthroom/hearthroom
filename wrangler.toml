@@ -148,6 +148,9 @@ PRESET_SCOPES_ENABLED = "true"
 # 非同步背景封存：作者送審先收件，封存與轉審核佇列於背景＋每分鐘排程完成；關掉（"false"）即退回同步封存。
 ASYNC_SEAL_ENABLED = "true"
 CARD_STATE_ENABLED = "true"
+# 同一局一次只在一個視窗玩（D-20261223-04）。"on" 時存檔要核對視窗；其他值不核對，回到後存的蓋掉先存的。
+# 要先開 Harbor 的 HARBOR_PLAY_WINDOWS，再開這裡。上線前由 owner 決定。
+PLAY_WINDOWS = "off"
 # Keep off until Harbor prompt=none is deployed and independently verified.
 AUTH_SILENT_ENABLED = "false"
 # 資源頁「生成圖片」要的 media.generate 授權。Harbor 的固定客戶端（ARKOLINK_CLIENT_ID）登記這項之前打開，
