@@ -687,6 +687,27 @@ describe("enrollment in the editor", () => {
     expect(one("[data-editor-events] .enroll-act")!.textContent).toBe(T("events.mine.resubmit", { time: monthDayTime(NOW + 2 * DAY) }));
   });
 
+  it.each([false, true])("says once that a waiting card goes out by itself, never to come back next Monday (shared device: %s)", async (deviceShared) => {
+    const note = T("events.auto.waiting", { time: monthDayTime(NOW + DAY) }), full = T(deviceShared ? "mine.quota.exceededDevice" : "mine.quota.exceeded");
+    const times = (text: string) => document.body.textContent!.split(text).length - 1;
+    m.cards.mockResolvedValue(page([mineCard("r1", "夜行偵探")], { quota: { used: 3, limit: 3, weekStart: NOW - DAY, weekEnd: NOW + 6 * DAY, deviceShared } }));
+    events = [cup({ phase: "closed", contentUntil: NOW + 2 * DAY })];
+    const publicOff = () => one<HTMLInputElement>('.visibility-picker input[value="public"]')!.disabled;
+    entries.cup = [entry("r1", { autoStatus: "waiting", waitsUntil: NOW + DAY })];
+    await open();
+    expect([times(note), times(full), publicOff()]).toEqual([1, 0, true]);
+    app!.unmount(); el.remove();
+    // 公開範圍彈窗沒有上面那一區，等待說明寫在選項底下
+    await mount(MyCardsPage, "/mine"); await press(one(".card__more-btn")); await press(named(document, T("visibility.menu")));
+    const dialog = one(".visibility-dialog")!.textContent!;
+    expect([dialog.includes(note), dialog.includes(full), publicOff()]).toEqual([true, false, true]);
+    app!.unmount(); el.remove(); document.body.innerHTML = "";
+    // 不在等待的卡照舊
+    entries.cup = [entry("r1", { autoStatus: "failed" })];
+    await open();
+    expect([times(note), times(full), publicOff()]).toEqual([0, 1, true]);
+  });
+
   it("locks a live card at the server deadline, even before scoring ends", async () => {
     events = [cup({ phase: "running", contentUntil: NOW })];
     entries.cup = [entry("r1", { review: "approved", published: true })];
