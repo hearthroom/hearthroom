@@ -3479,6 +3479,7 @@
   "task.cta.openChest": "開箱",
   "task.cta.retry": "再試一次",
   "task.status.claimed": "已領取",
+  "task.status.notGranted": "未發放",
   "task.status.locked": "還沒解鎖",
   "task.error.claim": "這次沒領到，獎勵還在。",
   "newcomer.title": "新手七日",

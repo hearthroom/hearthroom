@@ -17,7 +17,7 @@ import TaskPanel from "@/components/checkin/TaskPanel.vue";
 import { useCheckin } from "@/lib/checkin-store";
 import { usePeriodPlans } from "@/lib/period-plan-store";
 import { countdown, newcomerPlayGoal, newcomerView } from "@/lib/checkin";
-import { fetchDraws, isRewardsUnauthorized, RewardsError, withRewardsToken, type DrawRecord, type RewardTask } from "@/lib/rewards";
+import { fetchDraws, isRewardsUnauthorized, RewardsError, withRewardsToken, type ClaimResult, type DrawRecord, type RewardTask } from "@/lib/rewards";
 import { connectionMessage } from "@/lib/connection-ui";
 import { confirmDialog } from "@/lib/confirm";
 import { pageTitle } from "@/lib/i18n";
@@ -126,18 +126,19 @@ function onMakeup() {
 // ---- 任務 ----
 const claiming = ref(new Set<string>());
 const failed = ref(new Set<string>());
-async function claim(task: RewardTask, quiet = false): Promise<number | null> {
-  if (task.reward.chest) {
-    openStage({ chests: [task.reward.chest], checkin: false, source: "task", request: async () => ({ claims: [await store.claimTask(task)], recap: false }) });
-    return 0;
-  }
+/** 待發的結果也可能帶有金額；領取提示只計入已發放的積分。 */
+function showClaimResults(results: ClaimResult[]) {
+  const sum = results.reduce((total, c) => c.status === "granted" ? total + (c.credits ?? 0) : total, 0);
+  if (sum > 0) say(t("task.claimed.toast", { amount: whole(sum) }));
+  else if (results.some(c => c.status === "pending")) say(t("wallet.record.pending"));
+  else if (results.some(c => c.status === "not_granted")) say(t("task.status.notGranted"));
+}
+async function claim(task: RewardTask): Promise<ClaimResult | null> {
   claiming.value = new Set([...claiming.value, task.id]);
   try {
     const c = await store.claimTask(task);
     failed.value.delete(task.id);
-    const amount = c.credits ?? task.reward.credits ?? 0;
-    if (!quiet) say(t("task.claimed.toast", { amount: whole(amount) }));
-    return amount;
+    return c;
   } catch (e) {
     if (isRewardsUnauthorized(e)) return null;
     failed.value = new Set([...failed.value, task.id]);
@@ -148,12 +149,22 @@ async function claim(task: RewardTask, quiet = false): Promise<number | null> {
 }
 /** 全部領取：依序領，最後一個提示講加總（不是只講最後一項） */
 async function claimAll(tasks: RewardTask[]) {
-  let sum = 0;
-  for (const task of tasks) { const got = await claim(task, true); if (got === null) break; sum += got; }
-  if (sum) say(t("task.claimed.toast", { amount: whole(sum) }));
+  const results: ClaimResult[] = [];
+  for (const task of tasks) {
+    const result = await claim(task);
+    if (!result) break;
+    results.push(result);
+  }
+  showClaimResults(results);
   await refresh(true);
 }
-async function claimOne(task: RewardTask) { await claim(task); if (!task.reward.chest) await refresh(true); }
+async function claimOne(task: RewardTask) {
+  if (task.reward.chest) {
+    openStage({ chests: [task.reward.chest], checkin: false, source: "task", request: async () => ({ claims: [await store.claimTask(task)], recap: false }) });
+    return;
+  }
+  await claimAll([task]);
+}
 async function copyShareLink() {
   const me = session.me;
   const code = me ? await currentReferralCode(me.accountNumId) : null;
@@ -169,7 +180,7 @@ async function claimNewcomerDay() {
   newcomerClaiming.value = true;
   try {
     const c = await store.claimNewcomer();
-    if (c.credits != null) say(t("task.claimed.toast", { amount: whole(c.credits) }));
+    showClaimResults([c]);
     await refresh(true);
   } catch (e) {
     if (!isRewardsUnauthorized(e)) say(t("task.error.claim"));

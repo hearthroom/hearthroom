@@ -3479,6 +3479,7 @@
   "task.cta.openChest": "Open",
   "task.cta.retry": "Try again",
   "task.status.claimed": "Claimed",
+  "task.status.notGranted": "Not issued",
   "task.status.locked": "Locked",
   "task.error.claim": "That didn't go through, but the reward is still waiting.",
   "newcomer.title": "First 7 days",

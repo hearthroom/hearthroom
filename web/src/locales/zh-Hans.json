@@ -3479,6 +3479,7 @@
   "task.cta.openChest": "开箱",
   "task.cta.retry": "再试一次",
   "task.status.claimed": "已领取",
+  "task.status.notGranted": "未发放",
   "task.status.locked": "未解锁",
   "task.error.claim": "这次没领到，奖励还在。",
   "newcomer.title": "新手七日",
