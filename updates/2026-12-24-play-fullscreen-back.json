@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "卡片全螢幕時按返回會先回到對話，還能按「回到全螢幕」接著玩。",
+    "zh-Hans": "卡片全屏时按返回会先回到对话，还能点“返回全屏”接着玩。",
+    "en": "In a fullscreen card, Back now returns to the chat first, and “Back to fullscreen” takes you back in.",
+    "ja": "全画面のカードで戻るとまずチャットに戻り、「全画面に戻る」で続きを遊べます。",
+    "ko": "전체 화면 카드에서 뒤로 가면 먼저 대화로 돌아오고, 버튼으로 다시 이어 할 수 있어요."
+  }
+}
