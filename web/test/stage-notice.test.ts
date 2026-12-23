@@ -8,19 +8,22 @@ afterEach(() => { app?.unmount(); el?.remove(); stageNotices.list = []; vi.useRe
 
 it('stays until the stage closes it or the player dismisses it', async () => {
   vi.useFakeTimers();
-  const close = pushStageNotice({ text: 'Not updated', actionLabel: 'Refresh', onAction: async () => {} });
-  pushStageNotice({ text: 'Second', actionLabel: 'Refresh', onAction: async () => {} });
+  const close = pushStageNotice({ text: 'Not updated', action: { label: 'Reload', run: async () => {} } });
+  const dismissed = vi.fn();
+  pushStageNotice({ text: 'Second', onDismiss: dismissed });
   await vi.advanceTimersByTimeAsync(60_000);
-  expect(stageNotices.list.map((n) => n.text)).toEqual(['Not updated', 'Second']);
+  expect(stageNotices.list.map((n) => [n.text, n.actionLabel])).toEqual([['Not updated', 'Reload'], ['Second', undefined]]);
   close();
+  expect(dismissed).not.toHaveBeenCalled();
   dismissStageNotice(stageNotices.list[0]!.id);
+  expect(dismissed).toHaveBeenCalledOnce();
   expect(stageNotices.list).toEqual([]);
 });
 
 it('disables the action while it runs and keeps the notice when it did not help', async () => {
   let finish = () => {};
   const onAction = vi.fn(() => new Promise<void>((done) => { finish = done; }));
-  pushStageNotice({ text: 'Not updated', actionLabel: 'Refresh', onAction });
+  pushStageNotice({ text: 'Not updated', action: { label: 'Reload', run: onAction } });
   const notice = stageNotices.list[0]!;
   const running = notice.run();
   void notice.run();

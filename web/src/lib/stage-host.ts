@@ -73,21 +73,27 @@ export function pushStageToast(text: string, kind = "info", durationMs?: number)
   setTimeout(() => { stageToasts.list = stageToasts.list.filter((t) => t.id !== id); }, duration);
 }
 
-/** 舞台丟出來、留到處理完的提示（附一個動作）；PlayPage 畫在同一疊提示裡。 */
-export const stageNotices = reactive<{ list: { id: number; text: string; actionLabel: string; busy: boolean; run: () => Promise<void> }[] }>({ list: [] });
-export function dismissStageNotice(id: number): void {
+/** 舞台丟出來、留到處理完的提示（可附一個動作）；PlayPage 畫在同一疊提示裡。 */
+export const stageNotices = reactive<{ list: { id: number; text: string; actionLabel?: string; busy: boolean; run: () => Promise<void>; onDismiss?: () => void }[] }>({ list: [] });
+function removeStageNotice(id: number): void {
   stageNotices.list = stageNotices.list.filter((n) => n.id !== id);
 }
-export function pushStageNotice(options: { text: string; actionLabel: string; onAction: () => Promise<void> }): () => void {
+/** 玩家按了 ×。 */
+export function dismissStageNotice(id: number): void {
+  const notice = stageNotices.list.find((n) => n.id === id);
+  removeStageNotice(id);
+  notice?.onDismiss?.();
+}
+export function pushStageNotice(options: { text: string; onDismiss?: () => void; action?: { label: string; run: () => Promise<void> } }): () => void {
   const id = ++toastSeq;
   const run = async () => {
     const notice = stageNotices.list.find((n) => n.id === id);
-    if (!notice || notice.busy) return;
+    if (!notice || notice.busy || !options.action) return;
     notice.busy = true;
-    try { await options.onAction(); } finally { notice.busy = false; }
+    try { await options.action.run(); } finally { notice.busy = false; }
   };
-  stageNotices.list.push({ id, text: options.text, actionLabel: options.actionLabel, busy: false, run });
-  return () => dismissStageNotice(id);
+  stageNotices.list.push({ id, text: options.text, actionLabel: options.action?.label, busy: false, run, onDismiss: options.onDismiss });
+  return () => removeStageNotice(id);
 }
 
 export interface StageDeps {
