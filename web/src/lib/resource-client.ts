@@ -2,6 +2,7 @@ import { ApiError, describeApiError, MP3_CONTENT_MISMATCH } from "./api";
 import { apiBaseOf, type ProviderId } from "./provider";
 import { canonicalType } from "./media-type";
 import { DEFAULT_PROVIDER } from '@/lib/provider';
+import type { LibraryDeleteOptions, LibraryDeleteReport } from "./library-delete";
 
 // 直傳多久完全沒有進度就放棄。
 const UPLOAD_STALL_MS = 60_000;
@@ -176,10 +177,8 @@ export function resourceClient(provider: ProviderId, credentials: string | ((rej
     ) {
       return request(`folder/${action}`, body);
     },
-    async remove(ids: ResourceId[]) {
-      if (provider === DEFAULT_PROVIDER) {
-        for (const imageId of ids) await request("delete", { imageId });
-      } else await request("delete", { imageIds: ids });
+    async remove(ids: string[], options: LibraryDeleteOptions): Promise<LibraryDeleteReport> {
+      return request("delete", { imageIds: ids, ...options });
     },
     async upload(
       file: File,

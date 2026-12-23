@@ -128,12 +128,13 @@ describe("provider-bound resources", () => {
     expect(String(fetcher.mock.calls[0][0])).toContain(
       "https://api.arkolink.com/open/v1/image/list?",
     );
-    await c.remove(["asset-uuid"]);
+    await c.remove(["asset-uuid"], { dryRun: true });
     expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({
-      imageId: "asset-uuid",
+      imageIds: ["asset-uuid"],
+      dryRun: true,
     });
   });
-  it("keeps Arkolink deletion and server-reported zero quota", async () => {
+  it("keeps server-reported zero quota", async () => {
     const fetcher = vi.fn(async () =>
       response({
         imageList: [],
@@ -149,10 +150,6 @@ describe("provider-bound resources", () => {
       (await c.list({ scope: "all", kind: "all", page: 1, pageSize: 24 }))
         .byteQuota,
     ).toBe(0);
-    await c.remove([12]);
-    expect(JSON.parse(fetcher.mock.calls[1][1].body)).toEqual({
-      imageId: 12,
-    });
   });
 });
 

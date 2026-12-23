@@ -23,6 +23,7 @@ import {
 import { ApiError } from "@/lib/api";
 import { acceptFor, canonicalType, formatLabel, kindOf, QUICKTIME } from "@/lib/media-type";
 import { buildFolderTree, findByFolderId, findNode, flattenTree, relativeName, type FolderNode } from "@/lib/resource-tree";
+import { deleteLibraryFiles, libraryUseReason, shortList, type LibraryUseReason } from "@/lib/library-delete";
 import { confirmDialog } from "@/lib/confirm";
 import { pageTitle } from "@/lib/i18n";
 import { useLocalePath } from "@/lib/use-locale";
@@ -412,23 +413,31 @@ async function mutate(
   }
 }
 async function remove() {
-  const ids = [...selected.value];
-  if (!ids.length) return;
-  if (
-    !(await confirmDialog({
-      title: t("resource.deleteTitle", {
-        n: ids.length,
-        provider: providerName(provider.value),
-      }),
-      message: t("resource.deleteHint"),
-      confirmText: t("dialog.delete"),
-      danger: true,
-    }))
-  )
-    return;
-  await mutate((c) => c.remove(ids));
+  const files = items.value.filter((r) => selected.value.has(r.id)).map((r) => ({ id: r.id, name: name(r) }));
+  if (!files.length) return;
+  busy.value = true;
+  error.value = "";
+  let problem = "";
+  try {
+    const c = await client();
+    const done = await deleteLibraryFiles(
+      files,
+      { title: t("resource.deleteTitle", { n: files.length, provider: providerName(provider.value) }), message: t("resource.deleteHint") },
+      (ids, options) => c.remove(ids, options),
+      t,
+    );
+    if (done.cancelled) return;
+    if (done.failed) problem = t("resource.deleteFailed", { n: done.failed });
+    selected.value = new Set();
+  } catch (e) {
+    problem = message(e);
+  } finally {
+    busy.value = false;
+  }
+  await load(page.value, true);
+  error.value = problem;
 }
-type MovePreview = { moved?: number; usedBy?: { name?: string; published?: boolean }[] };
+type MovePreview = { moved?: number; usedBy?: { name?: string; published?: boolean; reason?: LibraryUseReason }[] };
 // 這個資源庫裡，改名和搬動會連網址一起改。先試算一次，有檔案要搬就講清楚舊網址會失效、
 // 哪些卡片還寫著舊網址，作者同意後才真的搬。
 async function confirmMove(
@@ -448,11 +457,11 @@ async function confirmMove(
       message: cards.length
         ? t("resource.moveBreaksCards", { n: preview.moved ?? 0, cards: cards.length })
         : t("resource.moveChangesUrls", { n: preview.moved ?? 0 }),
-      detail: cards.length
-        ? cards.map((c) => (c.published ? t("resource.movePublished", { name: c.name || t("resource.unnamed") }) : c.name || t("resource.unnamed"))).join("\n")
-        : undefined,
+      ...shortList(cards.map((c) => ({ name: c.name || t("resource.unnamedCard"), note: libraryUseReason(c.reason ?? (c.published ? "public" : "draft"), t) })), t),
+      hint: cards.some((c) => c.published) ? t("resource.movePublicHint") : undefined,
       confirmText,
       danger: cards.length > 0,
+      phraseWrap: true,
     });
     if (!ok) return false;
   }

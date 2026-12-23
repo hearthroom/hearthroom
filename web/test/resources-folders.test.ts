@@ -185,7 +185,8 @@ it("previews a rename that moves URLs and names the cards that still use the old
     expect(mocks.folder.mock.calls[0]).toEqual(["rename", { path: "card", name: "story", dryRun: true }]);
     expect(confirmState.current?.title).toContain("story");
     expect(confirmState.current?.message).toContain("3 files");
-    expect(confirmState.current?.detail).toContain("Faces");
+    expect(confirmState.current?.items).toEqual([{ name: "Faces", note: "Public" }]);
+    expect(confirmState.current?.hint).toContain("right away");
     expect(confirmState.current?.danger).toBe(true);
     settleConfirm(true);
     await settle();
