@@ -29579,6 +29579,10 @@
             "type": "string",
             "description": "Chest key."
           },
+          "dailyChestCountsUnclaimed": {
+            "type": "boolean",
+            "description": "Whether completed tasks counted toward this daily chest before their individual rewards were claimed, under the plan and business day of the draw. Only present for daily task chests."
+          },
           "prizeIndex": {
             "type": "integer",
             "minimum": 0,

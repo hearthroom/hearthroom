@@ -109,6 +109,7 @@ export interface DrawRecord {
   at: string;
   rewardKind: string;
   chest: string;
+  dailyChestCountsUnclaimed?: boolean;
   prizeIndex?: number;
   tier?: number;
   planVersion?: number;

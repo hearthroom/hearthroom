@@ -130,7 +130,10 @@ export const bigChestAt = (at?: string | null): boolean => {
   return ms >= BIG_CHEST.start && ms < BIG_CHEST.end;
 };
 
-export function chestTitle(chest: string, plan: PlanLike, at?: string | null): CopyRef {
+export function chestTitle(chest: string, plan: PlanLike, at?: string | null, dailyChestCountsUnclaimed?: boolean): CopyRef {
+  if (chest === "daily_all" && dailyChestCountsUnclaimed !== undefined) {
+    return { key: dailyChestCountsUnclaimed ? "task.chest.dailyTitle" : CHEST_KEY.daily_all };
+  }
   if (chest === "daily_all" && plan?.tasks?.dailyAll?.minCompleted) {
     const transition = plan.tasks.dailyTransition;
     if (!transition) return { key: "task.chest.dailyTitle" };

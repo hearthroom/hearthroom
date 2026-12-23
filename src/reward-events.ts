@@ -468,9 +468,13 @@ async function sendRewardEvents(env: Env, now: number, rows: OutboxRow[], out: F
   const verdict = new Map((result.results ?? []).map((x) => [x.eventId, x.status]));
   const outcomes = due.map((r) => {
     const v = verdict.get(r.event_id);
+    const chart = r.type === "new_chart_view";
+    if (retryable) return "retry";
+    // 逛榜必須拿到本筆回執；缺回執時保留原瀏覽時間與事件 ID，按退避重送。
+    if (chart && result.ok && v === undefined) return "retry";
     // 換日誤差或混版拒收時，以原瀏覽時間在 1、2、4 分鐘後重試。
-    if (retryable || (r.type === "new_chart_view" && result.ok && (v === "rejected_stale" || v === "rejected_invalid") && r.attempts < 3)) return "retry";
-    return result.ok && (v === undefined || v === "accepted" || v === "duplicate") ? "sent" : "rejected";
+    if (chart && result.ok && (v === "rejected_stale" || v === "rejected_invalid") && r.attempts < 3) return "retry";
+    return result.ok && (v === "accepted" || v === "duplicate" || (!chart && v === undefined)) ? "sent" : "rejected";
   });
   const updates = await db.batch(due.map((r, i) => {
     if (outcomes[i] === "retry") {

@@ -3,9 +3,9 @@
 import { afterEach, expect, it } from "vitest";
 import { createApp, nextTick } from "vue";
 import { applyLocale, i18n } from "../src/lib/i18n";
-import { monthDayTime, whole } from "../src/lib/format";
+import { monthDayOf, monthDayTime, whole } from "../src/lib/format";
 import DrawHistory from "../src/components/checkin/DrawHistory.vue";
-import type { DrawRecord } from "../src/lib/rewards";
+import type { DrawRecord, RewardPlan } from "../src/lib/rewards";
 
 const now = Date.parse("2026-10-29T10:00:00Z");
 const past = "2026-10-27T04:00:00Z";
@@ -43,4 +43,24 @@ it.each(["zh-Hant", "zh-Hans", "en", "ja", "ko"] as const)("%s：已用完、到
   // 不能再用的（用完、到期）才變灰；只知道日期的那筆不灰，不暗示它沒被用
   expect(rows.map((r) => r.classList.contains("hist__row--off"))).toEqual([true, true, true, false, true, false]);
   expect(root.textContent).not.toMatch(/checkin\.history\./);
+});
+
+it.each(["zh-Hant", "zh-Hans", "en", "ja", "ko"] as const)("%s：開箱名稱依原規則，日期照實際開箱時間", async (locale) => {
+  await applyLocale(locale);
+  const t = i18n.global.t;
+  const at = "2026-12-26T20:05:00Z";
+  const plan: RewardPlan = {
+    version: 12, updatedAt: at, drawRetentionDays: 180, timezone: "Asia/Taipei", dayStartHour: 4,
+    tasks: { dailyAll: { minCompleted: 2 }, dailyTransition: { from: "2026-12-27" } }, chests: {},
+  };
+  const previousDayDraw = { ...draw({ at, chest: "daily_all", rewardKind: "task", stripSeed: 1 }), dailyChestCountsUnclaimed: false };
+  const currentDayDraw = { ...draw({ at, chest: "daily_all", rewardKind: "task", stripSeed: 2 }), dailyChestCountsUnclaimed: true };
+  const oldServerDraw = draw({ at, chest: "daily_all", rewardKind: "task", stripSeed: 3 });
+  app = createApp(DrawHistory, { list: [previousDayDraw, currentDayDraw, oldServerDraw], plan, more: false, loading: false, error: "", now }).use(i18n);
+  const root = document.createElement("div");
+  app.mount(root);
+  expect([...root.querySelectorAll(".hist__box")].map((cell) => cell.textContent)).toEqual([
+    t("checkin.box.dailyChest"), t("task.chest.dailyTitle"), t("task.chest.dailyTitle"),
+  ]);
+  expect([...root.querySelectorAll(".hist__date")].map((cell) => cell.textContent)).toEqual(Array(3).fill(monthDayOf(at)));
 });

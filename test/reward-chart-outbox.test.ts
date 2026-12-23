@@ -18,7 +18,9 @@ const row = () => env.DB.prepare("SELECT sent_at, attempts, next_at FROM reward_
 beforeEach(async () => {
   await resetDb();
   vi.spyOn(rewardTransport, "token").mockResolvedValue("fake");
-  vi.spyOn(rewardTransport, "send").mockResolvedValue({ ok: true, status: 200 });
+  vi.spyOn(rewardTransport, "send").mockImplementation(async (_env, _token, events) => ({
+    ok: true, status: 200, results: events.map(({ eventId }) => ({ eventId, status: "accepted" })),
+  }));
   await enqueueRewardEvent(env.DB, visit, now);
 });
 afterEach(() => { vi.restoreAllMocks(); });
@@ -40,12 +42,35 @@ it.each(["visit", "batch"])("%s 送出途中，同時重訪和背景補送都不
   const batch = () => flushRewardEvents(creds(), now);
   vi.mocked(rewardTransport.send).mockImplementationOnce(async () => {
     await Promise.all([direct(), batch()]);
-    return { ok: true, status: 200 };
+    return { ok: true, status: 200, results: [{ eventId: visit.eventId, status: "accepted" }] };
   });
   await (first === "visit" ? direct() : batch());
   await flushChartVisit(creds(), now + 2 * minute, visit.eventId);
   expect(rewardTransport.send).toHaveBeenCalledTimes(1);
   expect(await row()).toMatchObject({ sent_at: now, attempts: 1 });
+});
+
+it.each([
+  ["缺少 results", undefined, "accepted"],
+  ["results 為空", [], "duplicate"],
+  ["只有其他事件的回執", [{ eventId: "another-event", status: "accepted" }], "accepted"],
+] as const)("%s 時保留逛榜事件及退避，收到本筆回執後停止補送", async (_kind, results, receipt) => {
+  const legacy: RewardEvent = { eventId: "share_open:legacy", type: "share_open", refCode: "ABCD1234", occurredAt: visit.occurredAt, attrs: {} };
+  await enqueueRewardEvent(env.DB, legacy, now);
+  vi.mocked(rewardTransport.send)
+    .mockResolvedValueOnce({ ok: true, status: 200, results: results && [...results] })
+    .mockResolvedValueOnce({ ok: true, status: 200, results: [{ eventId: visit.eventId, status: receipt }] });
+
+  expect(await flushRewardEvents(creds(), now)).toMatchObject({ sent: 1, retry: 1, rejected: 0 });
+  expect(await row()).toMatchObject({ sent_at: null, attempts: 1, next_at: now + minute });
+  await flushChartVisit(creds(), now + minute - 1, visit.eventId);
+  expect(rewardTransport.send).toHaveBeenCalledTimes(1);
+
+  expect(await flushChartVisit(creds(), now + minute, visit.eventId)).toMatchObject({ sent: 1, retry: 0 });
+  expect(await row()).toMatchObject({ sent_at: now + minute, attempts: 2 });
+  await flushRewardEvents(creds(), now + 3 * minute);
+  expect(rewardTransport.send).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(rewardTransport.send).mock.calls[1][2]).toEqual([visit]);
 });
 
 it("換日拒收和限流按退避時間重訪，沿用首次瀏覽內容，排程仍可接手", async () => {

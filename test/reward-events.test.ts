@@ -165,7 +165,9 @@ describe("逛新卡榜", () => {
     await makeMember(20001);
     await makeMember(20002);
     await visit("author");
-    const send = vi.spyOn(rewardTransport, "send").mockResolvedValue({ ok: true, status: 200 });
+    const send = vi.spyOn(rewardTransport, "send").mockImplementation(async (_env, _token, events) => ({
+      ok: true, status: 200, results: events.map(({ eventId }) => ({ eventId, status: "accepted" })),
+    }));
     vi.spyOn(rewardTransport, "token").mockResolvedValue("fake");
     const proof = await readProof("fan");
     for (let i = 0; i < 2; i++) {
@@ -215,7 +217,9 @@ describe("逛新卡榜", () => {
     expect(await flushRewardEvents(creds, now)).toMatchObject({ sent: 1, retry: 1, rejected: 0 });
     expect(await json(await visit("fan"))).toEqual({ ok: true, queued: true });
     expect((await flushRewardEvents(creds, now + 59_000)).sent).toBe(0);
-    const send = vi.fn(async () => ({ ok: true, status: 200 }));
+    const send = vi.fn<typeof rewardTransport.send>(async (_env, _token, events) => ({
+      ok: true, status: 200, results: events.map(({ eventId }) => ({ eventId, status: "accepted" })),
+    }));
     rewardTransport.send = send;
     expect(await flushRewardEvents(creds, now + 60_000)).toMatchObject({ sent: 1, retry: 0 });
     expect(send).toHaveBeenCalledWith(expect.anything(), "fake", [original]);
@@ -246,7 +250,9 @@ describe("逛新卡榜", () => {
     await visit("fan");
     const [first] = await outbox();
     rewardTransport.token = async () => "fake";
-    const send = vi.fn(async () => ({ ok: true, status: 200 }));
+    const send = vi.fn<typeof rewardTransport.send>(async (_env, _token, events) => ({
+      ok: true, status: 200, results: events.map(({ eventId }) => ({ eventId, status: "accepted" })),
+    }));
     rewardTransport.send = send;
     const creds = { ...env, ARKOLINK_REWARDS_CLIENT_ID: "cid", ARKOLINK_REWARDS_CLIENT_SECRET: "sec" };
     expect(await flushRewardEvents(creds, Date.now())).toMatchObject({ sent: 1 });
