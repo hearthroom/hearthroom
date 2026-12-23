@@ -14,6 +14,7 @@ import { ratingLocale } from "./rating";
 import { dateTime } from "./format";
 import { canonicalType } from "./media-type";
 import { stateLimitParams, type StatePayload } from "./card-state";
+import type { LibraryDeleteOptions, LibraryDeleteReport } from "./library-delete";
 import { rememberCard, rememberCards } from "./card-memory";
 import type { Author, AuthorSort, CardPage, CommunityCard, FollowersVisibility, FollowingVisibility, FollowListPage, MyRole, Sort, Zone } from "./types";
 import type { CardHonor, Honor } from "./honors";
@@ -60,6 +61,7 @@ const ERROR_KEY: Record<number, string> = { 401: "auth.expired", 403: "state.for
  */
 const CODE_KEY: Record<string, string> = {
   image_in_use: "editor.image.libraryImagePinned",
+  media_usage_unavailable: "resource.usageUnavailable",
   external_image_upload_required: "editor.image.externalImageUpload",
   media_folder_not_empty: "resource.folderNotEmpty",
   media_folder_exists: "resource.folderExists",
@@ -2545,9 +2547,9 @@ export async function removeImagesFromFolder(folderId: string, imageIds: number[
   await libraryJson(await libraryPost("folder/removeItems", { folderId, imageIds }, token));
 }
 
-/** 正被某張卡當頭像／背景的圖刪不掉：上游回 image_in_use，畫面照碼說話。 */
-export async function deleteLibraryImages(imageIds: number[], token: string): Promise<void> {
-  await libraryJson(await libraryPost("delete", { imageIds }, token));
+/** 一次刪多個，逐檔回結果；流程與說法在 library-delete.ts。 */
+export async function deleteLibraryImages(imageIds: string[], options: LibraryDeleteOptions, token: string): Promise<LibraryDeleteReport> {
+  return libraryJson<LibraryDeleteReport>(await libraryPost("delete", { imageIds, ...options }, token));
 }
 
 export type CardPlatform={provider:import('./provider').ProviderId;roleId:string;playable:boolean};

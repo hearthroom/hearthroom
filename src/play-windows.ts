@@ -4,7 +4,7 @@
  * 頁面先向 Harbor 接手、拿到號碼，再來這裡登記並一次讀出整份存檔，然後才開始玩。之後的存檔都帶著視窗，
  * 不是目前這個視窗就拒絕，核對跟寫入在同一句 SQL。沒接手過的對話照舊。
  */
-import { saveScope, savesFromRows, savesQuery } from "./saves";
+import { readRows, saveScope, snapshotOf, type SaveRow, type SaveSnapshot } from "./saves";
 import { HttpError } from "./types";
 
 const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -32,7 +32,7 @@ export function readSaveWriter(body: Record<string, unknown>): SaveWriter {
 }
 
 /** 登記這個視窗並讀出整份存檔。null：已經有更新的視窗。同一個視窗重送同一號，照樣讀得到。 */
-export async function startPlayWindow(db: D1Database, memberId: string, roleId: string, body: Record<string, unknown>, now: number): Promise<Record<string, unknown> | null> {
+export async function startPlayWindow(db: D1Database, memberId: string, roleId: string, body: Record<string, unknown>, now: number): Promise<SaveSnapshot | null> {
   const { conversationId, window, number } = body;
   if (!conversation(conversationId)) throw new HttpError(400, "conversation_invalid");
   if (!uuid(window) || !count(number) || number > now + CLOCK_SKEW_MS) throw new HttpError(400, "window_invalid");
@@ -45,21 +45,21 @@ export async function startPlayWindow(db: D1Database, memberId: string, roleId: 
        WHERE excluded.number > play_windows.number`,
     ).bind(memberId, conversationId, scope.key, window, number, now),
     db.prepare("SELECT 1 AS ok FROM play_windows WHERE member_id = ? AND conversation_id = ? AND window = ? AND number = ?").bind(memberId, conversationId, window, number),
-    savesQuery(db, memberId, scope),
+    readRows(db, memberId, scope),
   ]);
-  return current!.results.length ? savesFromRows(rows!.results as { key: string; value: string }[]) : null;
+  return current!.results.length ? snapshotOf(rows!.results as SaveRow[]) : null;
 }
 
 /**
- * 存檔寫入那一句要接上的條件（?1 會員、?2 存檔 key，其餘由 next 往後編號）。
+ * 存檔寫入那一句要接上的條件（?1 會員、key 是存檔 key 的參數，其餘由 next 往後編號）。
  * 帶對話的只看那段對話；不帶的是還開著的舊頁面，說不出是哪一段，所以這份存檔有任何一段接手過就拒絕。
  */
-export function saveGuard(writer: SaveWriter | undefined, scopeIds: string, next: number): { sql: string; binds: (string | number)[] } {
+export function saveGuard(writer: SaveWriter | undefined, key: string, scopeIds: string, next: number): { sql: string; binds: (string | number)[] } {
   if (!writer) return { sql: `NOT EXISTS (SELECT 1 FROM play_windows w WHERE w.member_id = ?1 AND w.save_key IN (${scopeIds}))`, binds: [] };
   if (writer.conversationId === null) return { sql: "1", binds: [] };
   return {
     sql: `NOT EXISTS (SELECT 1 FROM play_windows w WHERE w.member_id = ?1 AND w.conversation_id = ?${next}
-      AND (w.window IS NOT ?${next + 1} OR COALESCE(json_extract(w.seqs, '$."' || ?2 || '"'), 0) > ?${next + 2}))`,
+      AND (w.window IS NOT ?${next + 1} OR COALESCE(json_extract(w.seqs, '$."' || ${key} || '"'), 0) > ?${next + 2}))`,
     binds: [writer.conversationId, writer.window ?? "", writer.seq ?? Number.MAX_SAFE_INTEGER],
   };
 }
@@ -77,20 +77,36 @@ export async function runSaveWrite(db: D1Database, write: D1PreparedStatement, m
   return written!.meta.changes;
 }
 
+/** 附條件的寫入成功後，在同一批記下第幾筆。rev 是剛寫進去的版本；null 是刪除，那一格現在是空的才算。ids 是 roleId 清單的 JSON。 */
+export function advanceSeq(db: D1Database, memberId: string, key: string, writer: SaveWriter | undefined, rev: string | null, ids: string): D1PreparedStatement[] {
+  if (!writer?.conversationId || !writer.window || !writer.seq) return [];
+  const row = "EXISTS (SELECT 1 FROM card_saves WHERE member_id = ?1 AND key = ?2 AND role_id IN (SELECT value FROM json_each(?6))";
+  return [db.prepare(
+    `UPDATE play_windows SET seqs = json_set(seqs, '$."' || ?2 || '"', ?5)
+     WHERE member_id = ?1 AND conversation_id = ?3 AND window = ?4 AND COALESCE(json_extract(seqs, '$."' || ?2 || '"'), 0) < ?5
+       AND ${rev === null ? `NOT ${row})` : `${row} AND rev = ?7)`}`,
+  ).bind(memberId, key, writer.conversationId, writer.window, writer.seq, ids, ...(rev === null ? [] : [rev]))];
+}
+
+export interface WindowState { window: string | null; seq: number }
+
+/** 判斷 refusedBy 要讀的那一列。說不出對話的舊頁面看的是這份存檔有沒有任何一段接手過。 */
+export function windowState(db: D1Database, memberId: string, key: string, writer: SaveWriter | undefined, ids: string[]): D1PreparedStatement {
+  if (!writer) return db.prepare("SELECT window, 0 AS seq FROM play_windows WHERE member_id = ? AND save_key IN (SELECT value FROM json_each(?)) LIMIT 1").bind(memberId, JSON.stringify(ids));
+  return db
+    .prepare(`SELECT window, COALESCE(json_extract(seqs, '$."' || ?3 || '"'), 0) AS seq FROM play_windows WHERE member_id = ?1 AND conversation_id = ?2`)
+    .bind(memberId, writer.conversationId, key);
+}
+
 /**
- * 沒寫進去之後問原因。replaced：由別的視窗接手了；superseded：同一個視窗已經有更新的一筆，
+ * 沒寫進去的原因。replaced：由別的視窗接手了；superseded：同一個視窗已經有更新的一筆，
  * 這一筆本來就該被蓋掉，不算失敗；null：不是視窗的關係。
  */
-export async function whyRefused(db: D1Database, memberId: string, key: string, writer: SaveWriter | undefined, ids: string[]): Promise<"replaced" | "superseded" | null> {
-  if (!writer) {
-    const found = await db.prepare(`SELECT 1 FROM play_windows WHERE member_id = ? AND save_key IN (${ids.map(() => "?").join(",")}) LIMIT 1`).bind(memberId, ...ids).first();
-    return found ? "replaced" : null;
-  }
-  const row = await db
-    .prepare(`SELECT window, COALESCE(json_extract(seqs, '$."' || ?3 || '"'), 0) AS seq FROM play_windows WHERE member_id = ?1 AND conversation_id = ?2`)
-    .bind(memberId, writer.conversationId, key)
-    .first<{ window: string | null; seq: number }>();
+export function refusedBy(row: WindowState | null, writer: SaveWriter | undefined): "replaced" | "superseded" | null {
   if (!row) return null;
-  if (row.window === null || row.window !== writer.window) return "replaced";
+  if (!writer || row.window === null || row.window !== writer.window) return "replaced";
   return writer.seq !== undefined && row.seq > writer.seq ? "superseded" : null;
 }
+
+export const whyRefused = async (db: D1Database, memberId: string, key: string, writer: SaveWriter | undefined, ids: string[]) =>
+  refusedBy(await windowState(db, memberId, key, writer, ids).first<WindowState>(), writer);

@@ -20,11 +20,13 @@ export interface ConfirmOptions {
   title?: string;
   message: string;
   /** Destructive selection preview; plain text names and optional cover thumbnails. */
-  items?: { name: string; image?: string }[];
+  items?: { name: string; image?: string; note?: string }[];
   moreText?: string;
   busyText?: string;
   subject?: string;
   consequences?: string[];
+  /** Shown before the message, for a fact the reader needs before the consequences. */
+  lead?: string;
   warning?: string;
   hint?: string;
   failureText?: string;
