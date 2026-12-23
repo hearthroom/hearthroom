@@ -5,11 +5,14 @@ import { scoreGateway } from '../src/score-eligibility';
  *   - 留言、作者回覆、刪留言、評分、產生分享連結：Harbor 卡片才報，用 Harbor 的公開數字帳號
  *   - 先寫進待送清單，背景送出；沒設應用憑證（B4 前）就留在清單裡，超過 Harbor 收的 48 小時就丟掉並計數
  */
-import { env, SELF } from "cloudflare:test";
+import { createExecutionContext, env, SELF, waitOnExecutionContext } from "cloudflare:test";
+import { hashSession } from "../src/session-read";
+import worker from "../src/index";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bearer, identities, makeMember, makeReviewer, resetDb, restoreUpstream } from "./helpers";
 import { flushRewardEvents, upstreamAccountNo, rewardTransport, scriptOf, visitorHash } from "../src/reward-events";
 import { opsMetrics } from "../src/ops-metrics";
+import { businessDay } from "../src/rewards";
 
 const json = async (r: Response) => (await r.json()) as any;
 const outbox = async () => (await env.DB.prepare("SELECT event_id, type, body, sent_at FROM reward_event_outbox ORDER BY created_at, event_id").all<{ event_id: string; type: string; body: string; sent_at: number | null }>()).results.map((r) => ({ ...r, body: JSON.parse(r.body) }));
@@ -29,6 +32,229 @@ beforeEach(async () => {
   await env.DB.prepare("INSERT INTO cards (id, source_role_id, author_num_id, registered_at, last_synced_at, provider) VALUES ('200009', 'role-share', 1, 0, 0, 'arkolink')").run();
 });
 afterEach(() => { vi.restoreAllMocks(); restoreUpstream(); Object.assign(rewardTransport, realTransport); });
+
+describe("逛新卡榜", () => {
+  const report = (token?: string, body?: object) => SELF.fetch("https://c.test/v1/rewards/new-chart-view", {
+    method: "POST", headers: { ...(token ? bearer(token) : {}), "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+
+  const board = (token?: string, query = "sort=new", init?: RequestInit) =>
+    SELF.fetch("https://c.test/v1/cards?" + query, { headers: token ? bearer(token) : {}, ...init });
+  const readProof = async (token: string) => {
+    const res = await board(token);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("Cache-Control")).toContain("no-store");
+    const proof = res.headers.get("X-New-Chart-Proof");
+    expect(proof).toMatch(/^\d{4}-\d\d-\d\d\.\d{13}\.[a-f0-9]{64}$/);
+    return proof!;
+  };
+  const visit = async (token: string, body?: object) => report(token, { ...body, proof: await readProof(token) });
+
+  it("沒讀榜直接回報、偽造或借用他人的讀榜證明都不算", async () => {
+    await makeMember(20001);
+    await makeMember(20002);
+    expect((await report("fan")).status).toBe(403);
+    expect((await report("fan", { accountNo: 20001, proof: "fake" })).status).toBe(403);
+    const proof = await readProof("fan");
+    expect((await report("author", { proof })).status).toBe(403);
+    const forged = proof.slice(0, -1) + (proof.endsWith("0") ? "1" : "0");
+    expect(await json(await report("fan", { proof: forged }))).toMatchObject({ error: "invalid_chart_proof" });
+    expect(await outbox()).toHaveLength(0);
+    expect((await report("fan", { proof })).status).toBe(200);
+    expect((await report("fan", { proof })).status).toBe(200);
+    expect(await outbox()).toHaveLength(1);
+  });
+
+  it("匿名、其他榜、搜尋、預載和 HEAD 都不簽發讀榜證明", async () => {
+    await makeMember(20001);
+    for (const query of ["sort=hot", "sort=new&q=test", "sort=new&author=foo", "sort=new&game=1", "sort=new&fandom=test", "sort=new&period=week"]) {
+      expect((await board("fan", query)).headers.has("X-New-Chart-Proof")).toBe(false);
+    }
+    expect((await board("fan", undefined, { method: "HEAD" })).headers.has("X-New-Chart-Proof")).toBe(false);
+    expect((await board("fan", undefined, { headers: { ...bearer("fan"), "Sec-Purpose": "prefetch" } })).headers.has("X-New-Chart-Proof")).toBe(false);
+    await readProof("fan");
+    expect((await board()).headers.has("X-New-Chart-Proof")).toBe(false);
+    expect(await outbox()).toHaveLength(0);
+  });
+
+  it("共用榜單快取不共用憑證，Cookie 讀榜也能用本人的登入回報", async () => {
+    const origin = "https://c.test";
+    const session = "reader-token";
+    const id = await makeMember(20001);
+    await makeMember(20002);
+    await env.DB.prepare("INSERT INTO account_sessions VALUES(?,?,?,?,?,?,?)")
+      .bind(await hashSession(session), id, "arkolink", "20001", origin, Date.now(), Date.now() + 86400000).run();
+    const cachedBoard = async (headers: Record<string, string>) => {
+      const ctx = createExecutionContext();
+      const res = await worker.fetch(new Request(origin + "/v1/cards?sort=new&zone=zh", { headers }), {
+        ...env, AUTH_ENABLED: "true", AUTH_ALLOWED_ORIGINS: origin, PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS: "60",
+      }, ctx);
+      await waitOnExecutionContext(ctx);
+      expect(res.status).toBe(200);
+      return res;
+    };
+    const first = await cachedBoard({ Cookie: "__Host-hr-session=" + session });
+    const second = await cachedBoard(bearer("author"));
+    const proof = first.headers.get("X-New-Chart-Proof");
+    expect(proof).toBeTruthy();
+    expect(second.headers.get("X-Cache")).toBe("hit");
+    expect(second.headers.get("X-New-Chart-Proof")).toBeTruthy();
+    expect(second.headers.get("X-New-Chart-Proof")).not.toBe(proof);
+    expect(await first.text()).toBe(await second.text());
+    expect((await cachedBoard({})).headers.has("X-New-Chart-Proof")).toBe(false);
+    expect((await report("author", { proof })).status).toBe(403);
+    expect((await report("fan", { proof })).status).toBe(200);
+  });
+
+  it("證明五分鐘後過期，凌晨四點換日後必須重新讀榜", async () => {
+    await makeMember(20001);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const start = Date.parse("2026-12-21T03:53:00+08:00");
+      vi.setSystemTime(start);
+      const old = await readProof("fan");
+      vi.setSystemTime(start + 360_000);
+      expect((await report("fan", { proof: old })).status).toBe(403);
+      const proof = await readProof("fan");
+      vi.setSystemTime(start + 420_000);
+      expect((await report("fan", { proof })).status).toBe(403);
+      expect(await outbox()).toHaveLength(0);
+      expect((await visit("fan")).status).toBe(200);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(["ip", "member"])("回報按 %s 限速，超額不入列", async (source) => {
+    await makeMember(20001);
+    const proof = await readProof("fan");
+    const limit = vi.fn(async ({ key }: { key: string }) => ({ success: !key.startsWith("new-chart-view:" + source + ":") }));
+    const res = await worker.fetch(new Request("https://c.test/v1/rewards/new-chart-view", {
+      method: "POST", headers: { ...bearer("fan"), "Content-Type": "application/json", "cf-connecting-ip": "203.0.113.9" },
+      body: JSON.stringify({ proof }),
+    }), { ...env, VISIT_LIMIT: { limit } }, createExecutionContext());
+    expect(res.status).toBe(429);
+    expect(await outbox()).toHaveLength(0);
+  });
+
+  it("只有登入的一般玩家可記錄，拒絕後不留事件", async () => {
+    expect((await report()).status).toBe(401);
+    const id = await makeMember(20001);
+    const proof = await readProof("fan");
+    await env.DB.prepare("UPDATE members SET account_class='test' WHERE id=?").bind(id).run();
+    expect((await report("fan", { proof })).status).toBe(403);
+    expect(await outbox()).toHaveLength(0);
+  });
+
+  it("沒設簽章密鑰仍能看榜但不簽發憑證，缺少限速器時也不記功", async () => {
+    await makeMember(20001);
+    const ctx = createExecutionContext();
+    const res = await worker.fetch(new Request("https://c.test/v1/cards?sort=new", { headers: bearer("fan") }),
+      { ...env, SHARE_VISITOR_SECRET: undefined }, ctx);
+    await waitOnExecutionContext(ctx);
+    expect(res.status).toBe(200);
+    expect(res.headers.has("X-New-Chart-Proof")).toBe(false);
+    const rejected = await worker.fetch(new Request("https://c.test/v1/rewards/new-chart-view", {
+      method: "POST", headers: { ...bearer("fan"), "Content-Type": "application/json" },
+      body: JSON.stringify({ proof: await readProof("fan") }),
+    }), { ...env, VISIT_LIMIT: undefined }, createExecutionContext());
+    expect(rejected.status).toBe(503);
+    expect(await outbox()).toHaveLength(0);
+  });
+
+  it("回報路徑只送本人的逛榜事件，當日再訪不補送其他人的待送事件", async () => {
+    await makeMember(20001);
+    await makeMember(20002);
+    await visit("author");
+    const send = vi.spyOn(rewardTransport, "send").mockResolvedValue({ ok: true, status: 200 });
+    vi.spyOn(rewardTransport, "token").mockResolvedValue("fake");
+    const proof = await readProof("fan");
+    for (let i = 0; i < 2; i++) {
+      const ctx = createExecutionContext();
+      const res = await worker.fetch(new Request("https://c.test/v1/rewards/new-chart-view", {
+        method: "POST", headers: { ...bearer("fan"), "Content-Type": "application/json" },
+        body: JSON.stringify({ proof }),
+      }), { ...env, ARKOLINK_REWARDS_CLIENT_ID: "cid", ARKOLINK_REWARDS_CLIENT_SECRET: "sec" }, ctx);
+      await waitOnExecutionContext(ctx);
+      expect(await json(res)).toEqual({ ok: true });
+    }
+    expect(send.mock.calls.map(call => call[2].map(event => event.accountNo))).toEqual([[20001]]);
+    expect((await outbox()).find(event => event.body.accountNo === 20002)?.sent_at).toBeNull();
+  });
+
+  it("由伺服器決定帳號與業務日，不需要開卡，同日重整不重複", async () => {
+    await makeMember(20001);
+    await makeMember(20002);
+    const res = await visit("fan", { accountNo: 20002, day: "2000-01-01", workRoleId: "role-share", refCode: "FAKE0000" });
+    expect(res.status).toBe(200);
+    expect(await json(res)).toEqual({ ok: true, queued: true });
+    expect((await visit("fan")).status).toBe(200);
+    expect((await visit("author")).status).toBe(200);
+    const events = await outbox();
+    expect(events).toHaveLength(2);
+    for (const accountNo of [20001, 20002]) {
+      expect(events.find(row => row.body.accountNo === accountNo)?.body).toEqual({
+        type: "new_chart_view", accountNo, attrs: {}, occurredAt: expect.any(String),
+        eventId: `new_chart_view:${accountNo}:${businessDay(Date.now())}`,
+      });
+    }
+    expect(await opsMetrics(env.DB)).toContain('hearthroom_reward_events_total{type="new_chart_view",outcome="queued"} 2');
+  });
+
+  it.each(["rejected_stale", "rejected_invalid"])("換日時差或混版拒收 %s，僅補送尚未被收下的逛榜事件", async (status) => {
+    await makeMember(20001);
+    await visit("fan");
+    await open({ ref: "ABCD1234" });
+    const now = Date.now();
+    const creds = { ...env, ARKOLINK_REWARDS_CLIENT_ID: "cid", ARKOLINK_REWARDS_CLIENT_SECRET: "sec" };
+    rewardTransport.token = async () => "fake";
+    rewardTransport.send = async (_env, _token, events) => ({
+      ok: true, status: 200,
+      results: events.map(e => ({ eventId: e.eventId, status: e.type === "new_chart_view" ? status : "accepted" })),
+    });
+    const original = (await outbox()).find(e => e.type === "new_chart_view")!.body;
+    expect(await flushRewardEvents(creds, now)).toMatchObject({ sent: 1, retry: 1, rejected: 0 });
+    expect(await json(await visit("fan"))).toEqual({ ok: true, queued: true });
+    expect((await flushRewardEvents(creds, now + 59_000)).sent).toBe(0);
+    const send = vi.fn(async () => ({ ok: true, status: 200 }));
+    rewardTransport.send = send;
+    expect(await flushRewardEvents(creds, now + 60_000)).toMatchObject({ sent: 1, retry: 0 });
+    expect(send).toHaveBeenCalledWith(expect.anything(), "fake", [original]);
+    expect(await json(await visit("fan"))).toEqual({ ok: true });
+  });
+
+  it("連續拒收會停止自動補送，同日再訪仍可重試", async () => {
+    await makeMember(20001);
+    await visit("fan");
+    const now = Date.now();
+    const creds = { ...env, ARKOLINK_REWARDS_CLIENT_ID: "cid", ARKOLINK_REWARDS_CLIENT_SECRET: "sec" };
+    rewardTransport.token = async () => "fake";
+    rewardTransport.send = async (_env, _token, events) => ({
+      ok: true, status: 200,
+      results: events.map(e => ({ eventId: e.eventId, status: "rejected_invalid" })),
+    });
+    for (const min of [0, 1, 3]) {
+      expect((await flushRewardEvents(creds, now + min * 60_000)).retry).toBe(1);
+    }
+    expect(await flushRewardEvents(creds, now + 7 * 60_000)).toMatchObject({ rejected: 1, retry: 0 });
+    expect(await outbox()).toHaveLength(0);
+    expect(await json(await visit("fan"))).toEqual({ ok: true, queued: true });
+    expect(await outbox()).toHaveLength(1);
+  });
+
+  it("補送沿用首次瀏覽時間，已送出的同日事件不重報", async () => {
+    await makeMember(20001);
+    await visit("fan");
+    const [first] = await outbox();
+    rewardTransport.token = async () => "fake";
+    const send = vi.fn(async () => ({ ok: true, status: 200 }));
+    rewardTransport.send = send;
+    const creds = { ...env, ARKOLINK_REWARDS_CLIENT_ID: "cid", ARKOLINK_REWARDS_CLIENT_SECRET: "sec" };
+    expect(await flushRewardEvents(creds, Date.now())).toMatchObject({ sent: 1 });
+    expect(send).toHaveBeenCalledWith(expect.anything(), "fake", [first.body]);
+    expect(await json(await visit("fan"))).toEqual({ ok: true });
+    expect(await outbox()).toHaveLength(1);
+  });
+});
 
 describe("分享連結被打開", () => {
   it("同一個訪客同一天只算一次；只留雜湊，不留 IP", async () => {

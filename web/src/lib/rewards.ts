@@ -26,6 +26,7 @@ export interface RewardPlan {
   drawRetentionDays: number;
   timezone: string;
   dayStartHour: number;
+  tasks?: { dailyAll?: { minCompleted?: number } | null; dailyTransition?: { from: string } | null };
   chests: Record<string, PlanChest>;
   pity?: { threshold: number; every: number; chests: string[] };
   checkin?: { cycle: string[]; milestones?: { at: number; chest: string }[]; milestoneCycle?: number; makeupPerMonth?: number; makeupWindowDays?: number };

@@ -308,7 +308,7 @@ const METRICS = {
     name: "hearthroom_reward_events_total",
     help: "App reward events sent to the provider: queued, sent, rejected, retried (error), expired, or dropped (bots, repeat visitors).",
     label: "type",
-    operations: ["share_open", "share_link_created", "comment_posted", "comment_removed", "author_reply", "rating_set"],
+    operations: ["share_open", "share_link_created", "new_chart_view", "comment_posted", "comment_removed", "author_reply", "rating_set"],
     outcomes: ["queued", "sent", "rejected", "error", "expired", "dropped"],
   },
   newcomer_comment: {

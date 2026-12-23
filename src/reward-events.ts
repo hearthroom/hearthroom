@@ -8,6 +8,7 @@ import { NEWCOMER_COMMENT_MIN_UNITS, NEWCOMER_COMMENT_REPEAT_DAYS } from "../sha
  * 任務、新手七日、推廣分層的進度由 Arkolink 判定；只有綺夢社自己看得到的事由這裡報：
  *   share_open           分享連結被打開（帶推薦碼 refCode，由供應商辨識分享者並排除自點）
  *   share_link_created   產生分享連結（新手第 6 階段）
+ *   new_chart_view       已登入的玩家逛新卡榜（按帳號和業務日去重，不必打開卡片）
  *   comment_posted       留言（含字數，Arkolink 不收內容）
  *   comment_removed      留言被刪或被移除
  *   author_reply         作者在自己的卡下回覆（Arkolink 會再核對作者）
@@ -24,9 +25,9 @@ import { bodyLimit } from "hono/body-limit";
 import { requireMember } from "./members";
 import { bumpOp } from "./ops-metrics";
 import { businessDay } from "./rewards";
-import type { Env } from "./types";
+import { HttpError, type Env } from "./types";
 
-export type RewardEventType = "share_open" | "share_link_created" | "comment_posted" | "comment_removed" | "author_reply" | "rating_set";
+export type RewardEventType = "share_open" | "share_link_created" | "new_chart_view" | "comment_posted" | "comment_removed" | "author_reply" | "rating_set";
 
 export interface RewardEvent {
   eventId: string;
@@ -311,6 +312,58 @@ rewardEventRoutes.post("/v1/me/share/created", bodyLimit({ maxSize: 512, onError
   return c.body(null, 204);
 });
 
+// 只在 GET 最新榜成功後簽發。以用途、供應商和帳號隔離，憑證本身不帶玩家識別資料。
+export async function newChartProof(env: Env, provider: string, account: number, now: number) {
+  if (!env.SHARE_VISITOR_SECRET) return null;
+  const stamp = businessDay(now) + "." + now;
+  const signature = await hmacHex(env.SHARE_VISITOR_SECRET, ["new-chart-view", "v1", provider, account, stamp].join(":"));
+  return stamp + "." + signature;
+}
+
+async function validChartProof(env: Env, provider: string, account: number, proof: unknown, now: number) {
+  if (typeof proof !== "string") return false;
+  const match = /^(\d{4}-\d{2}-\d{2})\.(\d{13})\.[a-f0-9]{64}$/.exec(proof);
+  if (!match || match[1] !== businessDay(now)) return false;
+  const issued = Number(match[2]);
+  if (issued > now || now - issued > 5 * 60_000) return false;
+  const expected = await newChartProof(env, provider, account, issued);
+  const encoder = new TextEncoder();
+  return expected !== null && proof.length === expected.length &&
+    crypto.subtle.timingSafeEqual(encoder.encode(expected), encoder.encode(proof));
+}
+
+async function limitChartView(env: Env, key: string) {
+  const allowed = await env.VISIT_LIMIT?.limit({ key: "new-chart-view:" + key });
+  if (!allowed) throw new HttpError(503, "reward_event_unavailable");
+  if (!allowed.success) throw new HttpError(429, "rate_limited");
+}
+
+rewardEventRoutes.post("/v1/rewards/new-chart-view", bodyLimit({ maxSize: 256 }), async (c) => {
+  const ip = clientIp(c.req.raw);
+  if (ip) await limitChartView(c.env, "ip:" + ip);
+  const member = await requireMember(c);
+  await limitChartView(c.env, "member:" + member.id);
+  const body = await c.req.json<{ proof?: unknown }>().catch(() => null);
+  const now = Date.now();
+  if (!await validChartProof(c.env, member.provider, member.externalId, body?.proof, now)) {
+    throw new HttpError(403, "invalid_chart_proof");
+  }
+  const db = c.env.DB;
+  await assertNormalMember(db, member.id);
+  const accountNo = await upstreamAccountNo(db, member.id);
+  if (!accountNo) throw new HttpError(403, "reward_account_required");
+  const eventId = `new_chart_view:${accountNo}:${businessDay(now)}`;
+  await enqueueRewardEvent(db, {
+    eventId, type: "new_chart_view", accountNo, occurredAt: new Date(now).toISOString(), attrs: {},
+  }, now);
+  // 只取本人當天已到期的這一筆；其他事件與過期清理由背景批次處理。
+  await flushChartVisit(c.env, now, eventId).catch(() => undefined);
+  const row = await db.prepare("SELECT sent_at FROM reward_event_outbox WHERE event_id=?")
+    .bind(eventId).first<{ sent_at: number | null }>();
+  if (!row) throw new HttpError(503, "reward_event_unavailable");
+  return c.json(row.sent_at === null ? { ok: true, queued: true } : { ok: true });
+});
+
 // ---- 送出 ------------------------------------------------------------------------
 
 /**
@@ -349,6 +402,25 @@ export interface SendResult { ok: boolean; status: number; results?: { eventId: 
 
 export interface FlushResult { sent: number; rejected: number; retry: number; expired: number }
 
+type OutboxRow = { event_id: string; type: string; body: string; attempts: number; next_at: number };
+
+// 逛榜請求和背景批次共用短租約。只有取得列的請求可送出，中途斷線一分鐘後可再取。
+async function claimChartVisits(db: D1Database, now: number, ids: string[]): Promise<OutboxRow[]> {
+  const target = ids.length === 1 ? "event_id = ?" : "event_id IN (SELECT value FROM json_each(?))";
+  const { results } = await db.prepare(`UPDATE reward_event_outbox SET next_at = ?
+    WHERE ${target} AND type = 'new_chart_view' AND sent_at IS NULL AND next_at <= ? AND created_at >= ?
+    RETURNING event_id, type, body, attempts, next_at`)
+    .bind(now + 60_000, ids.length === 1 ? ids[0] : JSON.stringify(ids), now, now - MAX_AGE).all<OutboxRow>();
+  return results;
+}
+
+/** 只等本人的當日事件，其他帳號與過期清理一律留給背景批次。 */
+export async function flushChartVisit(env: Env, now: number, eventId: string): Promise<FlushResult> {
+  const out: FlushResult = { sent: 0, rejected: 0, retry: 0, expired: 0 };
+  if (!rewardReportingCredentials(env)) return out;
+  return sendRewardEvents(env, now, await claimChartVisits(env.DB, now, [eventId]), out);
+}
+
 /** 送出到期的事件：成功記送出時間；4xx（格式不對、不收）不重試；5xx 與網路錯誤退避重試；太舊的丟掉。 */
 export async function flushRewardEvents(env: Env, now: number): Promise<FlushResult> {
   const db = env.DB;
@@ -357,52 +429,74 @@ export async function flushRewardEvents(env: Env, now: number): Promise<FlushRes
   for (const r of stale.results) { out.expired += r.n; await bumpOp(db, "reward_events", r.type, "expired", r.n); }
   if (stale.results.length) await db.prepare("DELETE FROM reward_event_outbox WHERE sent_at IS NULL AND created_at < ?").bind(now - MAX_AGE).run();
   if (!rewardReportingCredentials(env)) return out;
-  const due = await db.prepare("SELECT event_id, type, body, attempts FROM reward_event_outbox WHERE sent_at IS NULL AND next_at <= ? ORDER BY created_at LIMIT ?").bind(now, BATCH).all<{ event_id: string; type: string; body: string; attempts: number }>();
-  if (!due.results.length) return out;
-  const allowed:typeof due.results=[];
-  for(const row of due.results){
-   const event=JSON.parse(row.body) as RewardEvent;
-   if(await excludedRewardEvent(db,event)){
-    await db.prepare('UPDATE reward_event_outbox SET sent_at=? WHERE event_id=? AND sent_at IS NULL').bind(now,row.event_id).run();out.rejected++;
-   }else allowed.push(row);
+  const { results } = await db.prepare("SELECT event_id, type, body, attempts, next_at FROM reward_event_outbox WHERE sent_at IS NULL AND next_at <= ? ORDER BY created_at LIMIT ?").bind(now, BATCH).all<OutboxRow>();
+  const ids = results.filter(r => r.type === "new_chart_view").map(r => r.event_id);
+  if (!ids.length) return sendRewardEvents(env, now, results, out);
+  // 一次取得這批仍到期的逛榜事件，保留其他事件的順序和原本的寫入次數。
+  const claimed = new Map((await claimChartVisits(db, now, ids)).map(r => [r.event_id, r]));
+  const rows = results.flatMap(r => r.type === "new_chart_view" ? claimed.get(r.event_id) ?? [] : r);
+  return sendRewardEvents(env, now, rows, out);
+}
+
+async function sendRewardEvents(env: Env, now: number, rows: OutboxRow[], out: FlushResult): Promise<FlushResult> {
+  const db = env.DB;
+  const due: OutboxRow[] = [];
+  const events: RewardEvent[] = [];
+  // 租約逾時後，晚回來的舊請求不可覆蓋新一輪的結果或刪除重試列。
+  const pending = "WHERE event_id = ? AND next_at = ? AND sent_at IS NULL";
+  for (const row of rows) {
+    const event = JSON.parse(row.body) as RewardEvent;
+    if (await excludedRewardEvent(db, event)) {
+      const update = await db.prepare(`UPDATE reward_event_outbox SET sent_at = ? ${pending}`).bind(now, row.event_id, row.next_at).run();
+      if (update.meta.changes) out.rejected++;
+    } else {
+      due.push(row);
+      events.push(event);
+    }
   }
-  due.results=allowed;
-  if(!due.results.length)return out;
-  const events = due.results.map((r) => JSON.parse(r.body) as RewardEvent);
+  if (!due.length) return out;
   let result: SendResult;
   try {
     result = await rewardTransport.send(env, await rewardTransport.token(env), events);
   } catch {
     result = { ok: false, status: 0 };
   }
-  const byType = new Map<string, number>();
-  for (const r of due.results) byType.set(r.type, (byType.get(r.type) ?? 0) + 1);
   // 令牌被拒：丟掉手上的，下一輪重新換（客戶端被撤銷或輪替密鑰之後）
   if (result.status === 401 || result.status === 403) cached = null;
   // 只有「這批本身不收」（400、413、422…）才不重送；沒開獎勵（404）、權限或令牌（401／403）、限流、伺服器錯誤都是設定或暫時的事，留著等它好
   const retryable = !result.ok && (result.status === 0 || result.status >= 500 || [401, 403, 404, 408, 429].includes(result.status));
-  if (!retryable) {
-    await db.batch(due.results.map((r) => db.prepare("UPDATE reward_event_outbox SET sent_at = ?, attempts = attempts + 1 WHERE event_id = ?").bind(now, r.event_id)));
-    // 逐筆結果：收下或先前收過算送出，其餘算不收；沒有逐筆結果時整批照狀態碼算
-    const verdict = new Map((result.results ?? []).map((x) => [x.eventId, x.status]));
-    const tally = new Map<string, { sent: number; rejected: number }>();
-    for (const r of due.results) {
-      const v = verdict.get(r.event_id);
-      const sent = result.ok && (v === undefined || v === "accepted" || v === "duplicate");
-      const t = tally.get(r.type) ?? { sent: 0, rejected: 0 };
-      if (sent) { t.sent++; out.sent++; } else { t.rejected++; out.rejected++; }
-      tally.set(r.type, t);
+  const verdict = new Map((result.results ?? []).map((x) => [x.eventId, x.status]));
+  const outcomes = due.map((r) => {
+    const v = verdict.get(r.event_id);
+    // 換日誤差或混版拒收時，以原瀏覽時間在 1、2、4 分鐘後重試。
+    if (retryable || (r.type === "new_chart_view" && result.ok && (v === "rejected_stale" || v === "rejected_invalid") && r.attempts < 3)) return "retry";
+    return result.ok && (v === undefined || v === "accepted" || v === "duplicate") ? "sent" : "rejected";
+  });
+  const updates = await db.batch(due.map((r, i) => {
+    if (outcomes[i] === "retry") {
+      return db.prepare(`UPDATE reward_event_outbox SET attempts = attempts + 1, next_at = ? ${pending}`)
+        .bind(now + Math.min(60, 2 ** r.attempts) * 60_000, r.event_id, r.next_at);
     }
-    for (const [type, t] of tally) {
-      if (t.sent) await bumpOp(db, "reward_events", type, "sent", t.sent);
-      if (t.rejected) await bumpOp(db, "reward_events", type, "rejected", t.rejected);
+    // 不把拒收當作已送達。下次本人再進榜時可以重新記錄，後端仍按業務日去重。
+    if (outcomes[i] === "rejected" && r.type === "new_chart_view") {
+      return db.prepare(`DELETE FROM reward_event_outbox ${pending}`).bind(r.event_id, r.next_at);
     }
-    return out;
+    return db.prepare(`UPDATE reward_event_outbox SET sent_at = ?, attempts = attempts + 1 ${pending}`).bind(now, r.event_id, r.next_at);
+  }));
+  const tally = new Map<string, { sent: number; rejected: number; retry: number }>();
+  updates.forEach((update, i) => {
+    if (!update.meta.changes) return;
+    const type = due[i].type;
+    const t = tally.get(type) ?? { sent: 0, rejected: 0, retry: 0 };
+    tally.set(type, t);
+    t[outcomes[i]]++;
+    out[outcomes[i]]++;
+  });
+  for (const [type, t] of tally) {
+    if (t.retry) await bumpOp(db, "reward_events", type, "error", t.retry);
+    if (t.sent) await bumpOp(db, "reward_events", type, "sent", t.sent);
+    if (t.rejected) await bumpOp(db, "reward_events", type, "rejected", t.rejected);
   }
-  // 暫時不通：照次數退避（1、2、4…最多 60 分鐘）
-  await db.batch(due.results.map((r) => db.prepare("UPDATE reward_event_outbox SET attempts = attempts + 1, next_at = ? WHERE event_id = ?").bind(now + Math.min(60, 2 ** r.attempts) * 60_000, r.event_id)));
-  for (const [type, n] of byType) await bumpOp(db, "reward_events", type, "error", n);
-  out.retry = due.results.length;
   return out;
 }
 

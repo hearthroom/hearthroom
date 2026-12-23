@@ -10,6 +10,7 @@ import CreditIcon from "./CreditIcon.vue";
 import { taskView, chestTitle, type TaskView } from "@/lib/checkin";
 import { glueUnits, whole } from "@/lib/format";
 import { useLocalePath } from "@/lib/use-locale";
+import { BOARD_PATH } from "@/lib/board-path";
 import type { RewardPlan, RewardTask } from "@/lib/rewards";
 
 const props = defineProps<{
@@ -26,11 +27,15 @@ const { t } = useI18n();
 const { lp } = useLocalePath();
 
 const rows = computed(() => props.tasks.map((task) => ({ task, view: taskView(task) })).filter((r): r is { task: RewardTask; view: TaskView } => !!r.view));
-const done = computed(() => rows.value.filter((r) => r.task.status === "claimed").length);
+// 新方案按達標項數，舊方案依舊按領取數。寶箱開過後其餘任務仍照常計算。
+const anyTasks = computed(() => props.kind === "daily" && !!props.chest && props.chest.target < props.tasks.length);
+const done = computed(() => rows.value.filter(({ task }) =>
+  task.status === "claimed" || (anyTasks.value && (task.status === "claimable" || task.status === "pending"))
+).length);
 const claimable = computed(() => rows.value.filter((r) => r.task.status === "claimable" && !r.view.chest).map((r) => r.task));
 const copied = ref(false);
 
-const DEST: Record<string, string> = { chat: "/library", tryNew: "/", comment: "/library", rate: "/library", reply: "/mine" };
+const DEST: Record<string, string> = { chat: "/library", tryNew: "/", newChart: BOARD_PATH + "?sort=new", comment: "/library", rate: "/library", reply: "/mine" };
 const titleOf = (r: { task: RewardTask; view: TaskView }) => {
   if (r.view.chest && r.task.reward.chest) { const c = chestTitle(r.task.reward.chest, props.plan); return t(c.key, c.params ?? {}); }
   // The comment's script selects its threshold on Harbor; the page locale cannot
@@ -65,6 +70,7 @@ defineExpose({ copied });
       <li v-for="r in rows" :key="r.task.id" class="task" :class="{ 'task--comment': r.task.type === 'comment', 'task--rating': r.task.type === 'rating', 'task--cards': r.view.progress === 'task.progress.cards', 'task--claimable': r.task.status === 'claimable', 'task--claimed': r.task.status === 'claimed' }">
         <span class="task__icon" aria-hidden="true">
           <svg v-if="r.view.chest" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4" rx="1" /><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8M12 8v13M12 8S10.5 3 8 3a2.5 2.5 0 0 0 0 5M12 8s1.5-5 4-5a2.5 2.5 0 0 1 0 5" /></svg>
+          <svg v-else-if="r.view.action === 'newChart'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z" /></svg>
           <svg v-else-if="r.view.action === 'copyLink'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></svg>
           <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12Z" /></svg>
         </span>
@@ -91,8 +97,9 @@ defineExpose({ copied });
       <li v-if="chest" class="task task--chest" :class="{ 'task--claimable': chest.status === 'claimable', 'task--claimed': chest.status === 'claimed' }">
         <span class="task__icon" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="4" rx="1" /><path d="M5 12v8a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-8M12 8v13M12 8S10.5 3 8 3a2.5 2.5 0 0 0 0 5M12 8s1.5-5 4-5a2.5 2.5 0 0 1 0 5" /></svg></span>
         <span class="task__main">
-          <span class="task__title">{{ t("task.chest.title") }}</span>
-          <span class="meter meter--done" role="progressbar" :aria-valuenow="chest.progress" aria-valuemin="0" :aria-valuemax="chest.target"><i :style="{ '--v': ratio(chest) }" /></span>
+          <span class="task__title">{{ anyTasks ? t("task.chest.dailyTitle") : t("task.chest.title") }}</span>
+          <span v-if="anyTasks" class="task__progress">{{ t("task.chest.any", { n: chest.target }, chest.target) }}</span>
+          <span class="meter meter--done" role="progressbar" :aria-label="anyTasks ? t('task.chest.dailyTitle') : t('task.chest.title')" :aria-valuenow="chest.progress" aria-valuemin="0" :aria-valuemax="chest.target"><i :style="{ '--v': ratio(chest) }" /></span>
           <span class="task__progress">{{ chest.status === "locked" ? t("task.chest.left", { n: chest.target - chest.progress }, chest.target - chest.progress) : t("task.section.count", { done: chest.progress, total: chest.target }) }}</span>
         </span>
         <span class="task__side">
