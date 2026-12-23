@@ -207,6 +207,8 @@ it.each([
   ['blog-naruto-20261224', '/cards/107794', 'RFPEFEJN', 'blog', 'blog'],
   ['bh-23379-cyberpunk-20261224', '/cards/107762', 'J626GC8S', 'bahamut', 'forum'],
   ['blog-cyberpunk-20261224', '/cards/107762', 'J626GC8S', 'blog', 'blog'],
+  ['vc-howto-textgame-20261226', '/', '94A9H94Z', 'vocus', 'blog'],
+  ['blog-howto-textgame-20261226', '/', '94A9H94Z', 'blog', 'blog'],
 ])('serves the approved promotion short link %s for GET and HEAD', async (code, path, ref, source, medium) => {
   const expected = `${path}?ref=${ref}&utm_source=${source}&utm_medium=${medium}&utm_campaign=${code}`;
   for (const method of ['GET', 'HEAD']) {
