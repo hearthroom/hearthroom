@@ -114,14 +114,15 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey);if(cooldo
       <div ref="box" class="dlg panel" :class="{ 'dlg--danger-subdued': subdued, 'dlg--publication': !!confirmState.current.publication,'dlg--scroll-message':confirmState.current.scrollMessage,'dlg--phrase-wrap':confirmState.current.phraseWrap }" role="alertdialog" aria-modal="true" aria-labelledby="dlg-title" aria-describedby="dlg-msg">
         <h2 id="dlg-title" class="dlg__title">{{ confirmState.current.title ?? confirmState.current.message }}</h2>
         <p v-if="confirmState.current.subject" class="dlg__subject">{{confirmState.current.subject}}</p>
+        <p v-if="confirmState.current.lead" class="dlg__msg">{{confirmState.current.lead}}</p>
         <div v-if="confirmState.current.consequences" class="dlg__scope">
           <p id="dlg-msg" class="dlg__msg">{{confirmState.current.message}}</p>
           <ul class="dlg__consequences"><li v-for="item in confirmState.current.consequences" :key="item">{{item}}</li></ul>
         </div>
         <p v-else-if="confirmState.current.title" id="dlg-msg" class="dlg__msg" :tabindex="confirmState.current.scrollMessage?0:undefined">{{ confirmState.current.message }}</p>
         <p v-if="confirmState.current.warning"><strong>{{confirmState.current.warning}}</strong></p>
+        <ul v-if="confirmState.current.items?.length" class="dlg__items" :class="{ 'dlg__items--long': confirmState.current.items.length > 5 }"><li v-for="(item,index) in confirmState.current.items" :key="index"><img v-if="item.image" :src="item.image" alt="" /><span>{{ item.name }}<small v-if="item.note">{{ item.note }}</small></span></li><li v-if="confirmState.current.moreText" class="subtle">{{ confirmState.current.moreText }}</li></ul>
         <p v-if="confirmState.current.hint" class="subtle">{{confirmState.current.hint}}</p>
-        <ul v-if="confirmState.current.items?.length" class="dlg__items"><li v-for="(item,index) in confirmState.current.items" :key="index"><img v-if="item.image" :src="item.image" alt="" /><span>{{ item.name }}</span></li><li v-if="confirmState.current.moreText" class="subtle">{{ confirmState.current.moreText }}</li></ul>
         <PublicationUpdateFields v-if="confirmState.current.publication" :model-value="update" @update:model-value="changeUpdate" :next-major-update-at="confirmState.current.publication.nextMajorUpdateAt" :update-cooldown-exempt="confirmState.current.publication.updateCooldownExempt" :now="now" :disabled="submissionLocked" @retry="retryEligibility" />
         <div v-if="submitError" class="notice notice--error dlg__error" role="alert">
           <span>{{ submitError }}</span>
@@ -187,10 +188,12 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey);if(cooldo
 .dlg--publication .dlg__actions { min-width:0; }
 .dlg__title { font-size: 16px; font-weight: 600; line-height: 1.4; overflow-wrap: anywhere; }
 .dlg__msg { font-size: 14px; line-height: 1.6; color: var(--text-2); overflow-wrap: anywhere; }
-.dlg__items { display:grid; gap:var(--s-2); list-style:none; padding:0; }
+.dlg__items { display:grid; gap:var(--s-2); list-style:none; padding:0; max-height:max(160px,calc(100dvh - 400px)); overflow-y:auto; overscroll-behavior:contain; }
+.dlg__items--long { border-block:1px solid var(--line); padding-block:var(--s-2); }
 .dlg__items li { display:flex; align-items:center; gap:var(--s-3); min-width:0; }
 .dlg__items img { width:28px; height:36px; object-fit:cover; border-radius:var(--r-sm); flex:none; }
 .dlg__items span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.dlg__items small { display:block; color:var(--text-2); font-size:13px; line-height:1.5; white-space:normal; overflow-wrap:anywhere; }
 .dlg__spinner { width:14px; height:14px; border:2px solid currentColor; border-right-color:transparent; border-radius:var(--r-pill); animation:dlg-spin var(--dur-slow) linear infinite; }
 @keyframes dlg-spin { to { transform:rotate(360deg); } }
 @media(prefers-reduced-motion:reduce) { .dlg__spinner { animation:none; } }
@@ -225,8 +228,8 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey);if(cooldo
 .dlg--danger-subdued:lang(ko){word-break:keep-all}
 .dlg--danger-subdued:lang(ja){word-break:auto-phrase}
 .dlg--danger-subdued:lang(ko) .dlg__title, .dlg--danger-subdued:lang(ko) .dlg__msg { word-break: keep-all; }
-.dlg--phrase-wrap:lang(ko) .dlg__title, .dlg--phrase-wrap:lang(ko) .dlg__msg { word-break: keep-all; }
-.dlg--phrase-wrap:lang(ja) .dlg__title, .dlg--phrase-wrap:lang(ja) .dlg__msg { word-break: auto-phrase; }
+.dlg--phrase-wrap:lang(ko) :is(.dlg__title, .dlg__msg, .dlg__items, .subtle) { word-break: keep-all; }
+.dlg--phrase-wrap:lang(ja) :is(.dlg__title, .dlg__msg, .dlg__items, .subtle) { word-break: auto-phrase; }
 /* 低權重的破壞動作：透明底、警示色字與細框；hover 只加淡色，不變實心紅 */
 .dlg__subdued { background: transparent; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
 .dlg__subdued:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); border-color: var(--danger); }

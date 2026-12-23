@@ -5545,8 +5545,8 @@
         "tags": [
           "Media library"
         ],
-        "summary": "Delete a library item",
-        "description": "Deletes one library item owned by the caller. `imageId` is the item id returned by the list endpoint (an opaque string). Unknown ids and items owned by someone else return 404. An item still used by one of your cards as portrait or background is not deleted: the response is 400 `image_in_use` and `detail.cards` lists each card as `{roleId, name}` so you can change its image first. Success body `{code:0,data:{imageId}}`.",
+        "summary": "Delete library files",
+        "description": "Deletes library files owned by the caller: `imageId` for one file, `imageIds` for up to 100. A deleted file cannot be restored and its URL stops working. A file used by a public card, by a card in review, or set as one of a card's images is never deleted; update that card first. A file that only drafts, older versions or already played cards use, or a script, data or font file that no card names, needs confirmation: send `dryRun: true`, show the list, then repeat the request with the returned `confirm` value. The value covers only that list, so a list that has changed is returned again instead of being deleted. One file returns `{code:0,data:{imageId}}` or an error; `imageIds` and `dryRun` return 200 with a result for every file.",
         "security": [
           {
             "userToken": []
@@ -5558,32 +5558,65 @@
             "application/json": {
               "schema": {
                 "type": "object",
-                "required": [
-                  "imageId"
-                ],
                 "properties": {
                   "imageId": {
                     "type": "string",
                     "description": "Item id from the list endpoint."
+                  },
+                  "imageIds": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 100,
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Up to 100 item ids. Send either `imageId` or `imageIds`."
+                  },
+                  "dryRun": {
+                    "type": "boolean",
+                    "description": "Report what would happen to each file without deleting anything."
+                  },
+                  "confirm": {
+                    "type": "string",
+                    "description": "The `confirm` value from the last answer, sent after the user agreed to that list."
                   }
-                }
+                },
+                "oneOf": [
+                  {
+                    "required": [
+                      "imageId"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "imageIds"
+                    ]
+                  }
+                ]
               }
             }
           }
         },
         "responses": {
           "200": {
-            "description": "Deleted item.",
+            "description": "The deleted file, or with `imageIds` or `dryRun` the result for every file.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/MediaDeleteResponse"
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/MediaDeleteResponse"
+                    },
+                    {
+                      "$ref": "#/components/schemas/MediaDeleteReportResponse"
+                    }
+                  ]
                 }
               }
             }
           },
           "400": {
-            "description": "`invalid_param` (empty list / bad JSON) or `image_in_use` with `imageUrls`.",
+            "description": "`invalid_param`, or `image_in_use` when one file is still used by a public card, a card in review, or a card's image field; `detail` lists the cards.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5605,8 +5638,28 @@
           "404": {
             "description": "Resource unavailable."
           },
+          "409": {
+            "description": "`media_delete_needs_confirm` for one file: `detail` holds `reason`, `cards` and the `confirm` value to send back.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaInUseError"
+                }
+              }
+            }
+          },
           "500": {
             "description": "`generic_error`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "`media_usage_unavailable`: whether a card uses the file could not be checked, so nothing was deleted. Retry later.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5643,7 +5696,7 @@
         },
         "responses": {
           "200": {
-            "description": "`{code:0,data:{...,dryRun,moved,pending,folders,usedBy}}`. `moved` counts files whose path changes; `pending` files are still being copied and serve at the new URL within minutes; `usedBy` lists `{roleId,name,published}` for your cards whose text mentions an old URL (`published` versions can no longer be edited).",
+            "description": "`{code:0,data:{...,dryRun,moved,pending,folders,usedBy}}`. `moved` counts files whose path changes; `pending` files are still being copied and serve at the new URL within minutes; `usedBy` lists `{roleId,name,published,reason}` for your cards that use an old URL; `reason` has the same values as for deletion. A `published` card stops loading the files as soon as they move, and only moving them back restores it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -5961,7 +6014,7 @@
         },
         "responses": {
           "200": {
-            "description": "`{code:0,data:{...,dryRun,moved,pending,folders,usedBy}}`. `moved` counts files whose path changes; `pending` files are still being copied and serve at the new URL within minutes; `usedBy` lists `{roleId,name,published}` for your cards whose text mentions an old URL (`published` versions can no longer be edited).",
+            "description": "`{code:0,data:{...,dryRun,moved,pending,folders,usedBy}}`. `moved` counts files whose path changes; `pending` files are still being copied and serve at the new URL within minutes; `usedBy` lists `{roleId,name,published,reason}` for your cards that use an old URL; `reason` has the same values as for deletion. A `published` card stops loading the files as soon as they move, and only moving them back restores it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -6075,7 +6128,7 @@
         },
         "responses": {
           "200": {
-            "description": "`{code:0,data:{...,dryRun,moved,pending,folders,usedBy}}`. `moved` counts files whose path changes; `pending` files are still being copied and serve at the new URL within minutes; `usedBy` lists `{roleId,name,published}` for your cards whose text mentions an old URL (`published` versions can no longer be edited).",
+            "description": "`{code:0,data:{...,dryRun,moved,pending,folders,usedBy}}`. `moved` counts files whose path changes; `pending` files are still being copied and serve at the new URL within minutes; `usedBy` lists `{roleId,name,published,reason}` for your cards that use an old URL; `reason` has the same values as for deletion. A `published` card stops loading the files as soon as they move, and only moving them back restores it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -13851,7 +13904,7 @@
         },
         "responses": {
           "200": {
-            "description": "`{code:0,data:{...,dryRun,moved,pending,folders,usedBy}}`. `moved` counts files whose path changes; `pending` files are still being copied and serve at the new URL within minutes; `usedBy` lists `{roleId,name,published}` for your cards whose text mentions an old URL (`published` versions can no longer be edited). Also returns `imageId`, `imageUrl` and `fileName` at the new path.",
+            "description": "`{code:0,data:{...,dryRun,moved,pending,folders,usedBy}}`. `moved` counts files whose path changes; `pending` files are still being copied and serve at the new URL within minutes; `usedBy` lists `{roleId,name,published,reason}` for your cards that use an old URL; `reason` has the same values as for deletion. A `published` card stops loading the files as soon as they move, and only moving them back restores it. Also returns `imageId`, `imageUrl` and `fileName` at the new path.",
             "content": {
               "application/json": {
                 "schema": {
@@ -27620,6 +27673,143 @@
           }
         }
       },
+      "MediaDeleteReportResponse": {
+        "type": "object",
+        "required": [
+          "code",
+          "data"
+        ],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "enum": [
+              0
+            ]
+          },
+          "data": {
+            "type": "object",
+            "required": [
+              "dryRun",
+              "deleted",
+              "deletable",
+              "missing",
+              "failed",
+              "blocked",
+              "needsConfirm",
+              "confirm"
+            ],
+            "properties": {
+              "dryRun": {
+                "type": "boolean"
+              },
+              "deleted": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "deletable": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Files that nothing uses; they are deleted without confirmation."
+              },
+              "missing": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Ids that are not in the caller's library."
+              },
+              "failed": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Files that could not be deleted; send them again."
+              },
+              "blocked": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MediaFileUse"
+                }
+              },
+              "needsConfirm": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/MediaFileUse"
+                }
+              },
+              "confirm": {
+                "type": "string",
+                "description": "Send this back as `confirm` to delete the files in `needsConfirm`. Empty when nothing needs confirmation."
+              }
+            }
+          }
+        }
+      },
+      "MediaFileUse": {
+        "type": "object",
+        "required": [
+          "reason",
+          "cards"
+        ],
+        "properties": {
+          "imageId": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "public",
+              "image",
+              "in_review",
+              "played",
+              "older",
+              "removed",
+              "draft",
+              "dynamic",
+              "unlinked"
+            ],
+            "description": "Why the file is still in use. `public`: a card anyone can open. `image`: set as one of a card's images. `in_review`: a version waiting for review. `played`: people who played the card can still open it. `older`: older saves may still use it. `removed`: a card taken down by the site, which uses the file again if restored. `draft`: a draft. `dynamic`: the card loads files from this folder by name. `unlinked`: no card names it, but another file may load it. The first three block deletion; the others need confirmation."
+          },
+          "cards": {
+            "type": "array",
+            "description": "Your cards that use the file, each with its own reason.",
+            "items": {
+              "type": "object",
+              "required": [
+                "roleId",
+                "name",
+                "reason"
+              ],
+              "properties": {
+                "roleId": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "public",
+                    "image",
+                    "in_review",
+                    "played",
+                    "older",
+                    "removed",
+                    "draft",
+                    "dynamic",
+                    "unlinked"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
       "MediaFolderIdNameResponse": {
         "type": "object",
         "required": [
@@ -27807,15 +27997,25 @@
             "type": "string",
             "enum": [
               "invalid_param",
-              "image_in_use"
+              "image_in_use",
+              "media_delete_needs_confirm"
             ]
           },
-          "imageUrls": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "URLs still referenced by a card (only with image_in_use)."
+          "detail": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/MediaFileUse"
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "confirm": {
+                    "type": "string",
+                    "description": "Send this back as `confirm` to delete the files in `needsConfirm`. Empty when nothing needs confirmation."
+                  }
+                }
+              }
+            ]
           }
         }
       },
