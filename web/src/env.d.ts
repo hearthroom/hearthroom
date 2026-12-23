@@ -19,6 +19,7 @@ declare module "moonstage/stage" {
     confirmAdult?(): Promise<boolean>;
     ui: {
       toast(text: string, kind?: "info" | "success" | "error" | "warning", durationMs?: number): void;
+      notice?(options: { text: string; actionLabel: string; onAction: () => Promise<void> }): () => void;
       confirm(options: { title?: string; content: string; confirmText?: string; cancelText?: string }): Promise<boolean>;
       loading(on: boolean): void;
       /** 對話頁頂欄的實際底色，塗到系統狀態列；null＝離開對話頁，還原。 */

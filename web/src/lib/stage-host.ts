@@ -73,6 +73,23 @@ export function pushStageToast(text: string, kind = "info", durationMs?: number)
   setTimeout(() => { stageToasts.list = stageToasts.list.filter((t) => t.id !== id); }, duration);
 }
 
+/** 舞台丟出來、留到處理完的提示（附一個動作）；PlayPage 畫在同一疊提示裡。 */
+export const stageNotices = reactive<{ list: { id: number; text: string; actionLabel: string; busy: boolean; run: () => Promise<void> }[] }>({ list: [] });
+export function dismissStageNotice(id: number): void {
+  stageNotices.list = stageNotices.list.filter((n) => n.id !== id);
+}
+export function pushStageNotice(options: { text: string; actionLabel: string; onAction: () => Promise<void> }): () => void {
+  const id = ++toastSeq;
+  const run = async () => {
+    const notice = stageNotices.list.find((n) => n.id === id);
+    if (!notice || notice.busy) return;
+    notice.busy = true;
+    try { await options.onAction(); } finally { notice.busy = false; }
+  };
+  stageNotices.list.push({ id, text: options.text, actionLabel: options.actionLabel, busy: false, run });
+  return () => dismissStageNotice(id);
+}
+
 export interface StageDeps {
   app: App;
   router: Router;
@@ -302,6 +319,7 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
       confirmAdult: () => (deps.session.me ? askAdult() : Promise.resolve(false)),
       ui: {
         toast: (text, kind, durationMs) => pushStageToast(text, kind, durationMs),
+        notice: pushStageNotice,
         confirm: (o) => confirmDialog({ title: o.title, message: o.content, confirmText: o.confirmText, cancelText: o.cancelText }),
         loading: () => {},
         // 手機的系統狀態列跟著頁面的 theme-color 塗色：對話頁上塗成舞台頂欄的實際底色（作者換配色會再叫），

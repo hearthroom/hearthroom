@@ -18,7 +18,7 @@ import { accountToken, connectAccount } from '@/lib/connections';
 import { DEFAULT_PROVIDER, currentProvider, apiBaseOf, type ProviderId } from '@/lib/provider';
 import { platformPath } from '@/lib/distribution';
 import { ensurePlayAuthorization } from "@/lib/play-authorization";
-import { ensureStage, preloadStage, remergeStageMessages, stageToasts } from "@/lib/stage-host";
+import { ensureStage, preloadStage, dismissStageNotice, remergeStageMessages, stageNotices, stageToasts } from "@/lib/stage-host";
 import { setSandboxCard } from "@/lib/sandbox-card";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
@@ -47,6 +47,7 @@ import AdultConsentDialog from "@/components/AdultConsentDialog.vue";
 import { adultAsk, settleAdultAsk } from "@/lib/adult-ask";
 import { playModWindow, recordPlayModDefaultNotice, setPlayModScope } from "@/lib/play-mod-window";
 import { fetchCardWorkshop, fetchPolicy } from "@/lib/workshop";
+import ActionToast from "@/components/ActionToast.vue";
 import GuestSignInSheet from "@/components/GuestSignInSheet.vue";
 import PlayLoading from "@/components/PlayLoading.vue";
 import AdultGate from "@/components/AdultGate.vue";
@@ -513,6 +514,7 @@ watch(locale, () => { void remergeStageMessages(); });
         <svg v-if="toast.kind === 'error' || toast.kind === 'warning'" class="play__toast-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 3v1"/></svg>
         <span>{{ toast.text }}</span>
       </div>
+      <ActionToast v-for="notice in stageNotices.list" :key="notice.id" class="play__toast play__toast--warning play__notice" :message="notice.text" :action-label="notice.actionLabel" :busy="notice.busy" :close-label="t('dialog.close')" @action="notice.run()" @dismiss="dismissStageNotice(notice.id)" />
     </div>
   </div>
 </template>
@@ -536,4 +538,14 @@ watch(locale, () => { void remergeStageMessages(); });
 .play__toast--warning { border-left: 3px solid var(--warning-text); }
 .play__toast--error { border-left: 3px solid var(--danger); }
 .play__toast--success { border-left: 3px solid var(--accent); }
+/* 借用 ActionToast 的互動，位置與外觀跟這一疊提示走 */
+.play__notice.action-toast { position: static; transform: none; animation: none; pointer-events: auto; width: 100%; max-width: 100%; border: 1px solid var(--line-strong); border-left: 3px solid var(--warning-text); border-radius: var(--r-md); background: var(--surface); color: var(--text); font-size: 14px; }
+.play__notice :deep(span) { flex: 1 1 0; min-width: 0; }
+.play__notice :deep([data-toast-action]) { min-height: var(--h-md); border: 1px solid color-mix(in srgb, var(--accent-text) 34%, transparent); border-radius: var(--r-pill); background: var(--accent-tint); color: var(--accent-text); font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.play__notice:lang(ja) { word-break: auto-phrase; }
+@media (max-width: 480px) {
+  .play__notice.action-toast { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-2); }
+  .play__notice :deep([data-toast-action]) { grid-row: 2; grid-column: 1 / -1; justify-self: end; min-height: var(--h-lg); }
+}
+@media (min-width: 481px) { .play__notice :deep([data-toast-close]) { width: 32px; height: 32px; } }
 </style>
