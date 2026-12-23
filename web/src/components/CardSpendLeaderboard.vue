@@ -60,7 +60,7 @@ const podium=computed(()=>{
 });
 /**
  * auto：進頁或換卡時自己讀的那一次。失敗就等 5–8 秒再讀一次，期間維持載入中；最多一次，每次重讀都可能讓伺服器重新加總。
- * 等這麼久是因為伺服器超過 5 秒沒算完時，會在背景算完並暫存，太早重讀會白等。
+ * 等這麼久是因為伺服器超過 5 秒沒算完時，有機會在背景算完並暫存，太早重讀會白等。
  */
 async function load(more=false,auto=false){
  const id=props.cardId,current=more?generation:++generation;

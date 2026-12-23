@@ -1,9 +1,9 @@
 {
   "tier": "fix",
   "title": {
-    "zh-Hant": "卡片頁的知音榜載入失敗時會自動再試一次，也可以按「重新載入」。",
-    "zh-Hans": "卡片页的知音榜加载失败时会自动再试一次，也可以点“重新加载”。",
-    "en": "If Kindred Spirits fails to load on a card page, it now tries again by itself, and you can press Reload.",
+    "zh-Hant": "卡片頁的知音榜載入失敗時，會自動再試一次。",
+    "zh-Hans": "卡片页的知音榜加载失败时，会自动再试一次。",
+    "en": "If Kindred Spirits fails to load on a card page, it now retries automatically.",
     "ja": "カードページの共感ランキングは、読み込みに失敗すると自動でもう一度読み込みます。",
     "ko": "카드 페이지의 공감 랭킹을 불러오지 못하면 자동으로 한 번 더 시도해요."
   }
