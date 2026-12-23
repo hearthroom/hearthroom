@@ -57,7 +57,7 @@ analyticsRoutes.post("/v1/analytics/session", async c => {
   // authenticated caller here rather than relying on a later page restore.
   if(c.req.header('Authorization'))await requireMember(c);
   else {
-   const reader=await siteSessionReader({env:c.env,req:{url:c.req.url,method:'GET',header:k=>c.req.header(k)}},DEFAULT_PROVIDER);
+   const reader=await siteSessionReader({env:c.env,get executionCtx(){return c.executionCtx;},req:{url:c.req.url,method:'GET',header:k=>c.req.header(k)}},DEFAULT_PROVIDER);
    if(reader?.accountClass==='test')c.env=excludeQABrowser(c.env);
   }
   if(isQABrowser(c.env))return c.json({enabled:false});

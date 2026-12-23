@@ -22,6 +22,7 @@ export { siteSessionCookie } from './session-read';
 /** Token-mediating backend. Only short-lived access tokens cross the browser boundary. */
 type AuthContext={Bindings:Env;Variables:{ev:Pending;authFunnel:AuthFunnelDimensions;authFunnelError:string;authFunnelSession:boolean}};
 type C = Context<AuthContext>;
+type Waiter = {waitUntil(p:Promise<unknown>):void};
 const DAY=86400000, ATTEMPT_TTL=10*60000, SESSION_IDLE=30*DAY, SESSION_MAX=180*DAY, SESSION_TOUCH=DAY;
 const SESSION=SITE_SESSION_COOKIE, FLOW='__Host-hr-auth';
 const REAUTH='__Host-hr-reauth', REAUTH_DONE='__Host-hr-reauth-done';
@@ -168,7 +169,7 @@ export async function metric(env:Env,operation:string,provider:string,outcome:st
  * 分開問是三趟往返（每趟約 40 ms），而開頁的每支讀取都要先過這一關。
  * 只給讀取用（GET/HEAD）：寫入一律驗 Bearer，cookie 不開跨站寫入的路。
  */
-type SiteSessionContext = {env:Env;req:{header:(k:string)=>string|undefined;url:string;method:string}};
+type SiteSessionContext = {env:Env;executionCtx?:Waiter;req:{header:(k:string)=>string|undefined;url:string;method:string}};
 
 export function canReadSiteSession(c: SiteSessionContext): boolean {
   return (c.req.method==='GET'||c.req.method==='HEAD') &&
@@ -196,7 +197,7 @@ export async function siteSessionReader(c:SiteSessionContext,provider:ProviderId
       if(row.test_generation===null)return null;
       const proof=await c.env.DB.prepare('SELECT 1 FROM qa_session_generation WHERE token_hash=? AND test_generation=?').bind(row.token_hash,row.test_generation).first();
       if(!proof)return null;
-      await validateTestSession(c.env,provider,Number(row.external_id),row.member_id,row.test_generation);
+      await validateTestSession(c,provider,Number(row.external_id),row.member_id,row.test_generation);
       c.env=excludeQABrowser(c.env);
     }else if(isQABrowser(c.env))return null;
     const accountNumId=Number(row.external_id);
@@ -222,8 +223,8 @@ export async function siteSessionIdentity(c:SiteSessionContext,provider:Provider
     ...(reader.accountClass==='test'?{accountClass:'test',testGeneration:reader.testGeneration}:{}),
   }:null;
 }
-async function validateTestSession(env:Env,provider:ProviderId,externalId:number,memberId:string,generation:number){
-  const pair=await delegatedAccess(env,provider,externalId,memberId);
+async function validateTestSession(c:{env:Env;executionCtx?:Waiter},provider:ProviderId,externalId:number,memberId:string,generation:number){
+  const env=c.env,pair=await delegatedAccess(c,provider,externalId,memberId);
   const me=await upstream.fetchMe(env,pair.accessToken,provider);
   if(me.accountNumId!==externalId||me.accountClass!=='test'||me.testState!=='active'||me.testGeneration!==generation)throw new HttpError(401,'test_account_inactive');
 }
@@ -243,7 +244,7 @@ async function readSession(c:C,required=true):Promise<Session|null>{
     if(row.test_generation===null)throw new HttpError(401,'site_session_required');
     const proof=await c.env.DB.prepare('SELECT 1 FROM qa_session_generation WHERE token_hash=? AND test_generation=?').bind(row.token_hash,row.test_generation).first();
     if(!proof)throw new HttpError(401,'site_session_required');
-    await validateTestSession(c.env,row.provider,externalId,row.member_id,row.test_generation);
+    await validateTestSession(c,row.provider,externalId,row.member_id,row.test_generation);
     c.env=excludeQABrowser(c.env);
   }else if(isQABrowser(c.env))throw new HttpError(403,'auth_connection_denied');
   // 閒置期限一天最多往後推一次。每個請求都寫的話，讀取複寫的工作階段一寫就得跟主庫對齊，
@@ -742,7 +743,7 @@ accountAuthRoutes.post('/v1/auth/adult',async c=>{
   return c.json({showNsfw:false,ageVerified:false,adultConsent:false});
 });
 async function issueToken(c:C,session:Session,provider:ProviderId,externalId:number){
-  const pair=await delegatedAccess(c.env,provider,externalId,session.member_id);
+  const pair=await delegatedAccess(c,provider,externalId,session.member_id);
   // Logout may have completed while the provider was rotating its token.
   // Recheck membership and generation after the network wait; never release another account's token.
   const [alive,owner]=await Promise.all([
@@ -906,7 +907,7 @@ accountAuthRoutes.get('/internal/auth/metrics',async c=>{
 
 /** Internal operator reuse of the same fenced credential refresh; never an HTTP token export. */
 /** 背景寫回暱稱，不擋回應；結果記進 hearthroom_auth_operations_total{operation="nickname_sync"}。 */
-export function syncNickname(c:{env:Env;executionCtx:{waitUntil(p:Promise<unknown>):void}},token:string,name:string){
+export function syncNickname(c:{env:Env;executionCtx:Waiter},token:string,name:string){
   const done=upstream.setNickname(c.env,token,DEFAULT_PROVIDER,name).then(outcome=>metric(c.env,'nickname_sync',DEFAULT_PROVIDER,outcome)).catch(()=>{});
   try{c.executionCtx.waitUntil(done);}catch{/* 沒有執行環境（測試）就讓它自己跑完 */}
 }
@@ -954,11 +955,70 @@ export async function moveCredentialAudience(env:Env,row:Credential):Promise<Mov
 }
 /** 一次換發最久要多久；認領超過這個時間還沒放掉，就當那個請求已經死了。 */
 const REFRESH_CLAIM_MS=30_000;
-export async function delegatedAccess(env:Env,provider:ProviderId,externalId:number,memberId:string){
-  const id=String(externalId);
-  const read=()=>env.DB.prepare('SELECT * FROM account_credentials WHERE provider=? AND external_id=?').bind(provider,id).first<Credential>();
+/** 別的請求正在換發時，隔多久再看一次（共 2.5 秒；換發通常不到半秒）。等完還沒好才回 503。 */
+const REFRESH_WAITS_MS=[250,500,750,1000];
+/**
+ * 換一份新憑證並存檔。認領、換發、存檔（或標成 uncertain）必須一次做完：中途停掉，這一列就永遠停在
+ * 「換發中」，玩家 30 秒後會被登出。所以呼叫端要把整個 promise 交給 waitUntil（見 delegatedAccess）。
+ */
+async function refreshCredential(env:Env,provider:ProviderId,id:string,row:Credential,pair:Pair):Promise<{row:Credential;pair:Pair}>{
+  const base=apiBaseOf(env,provider).replace(/\/$/,'');
+  // 這一列可能是複本上的舊版（讀取複寫，見 d1-session.ts）：別的請求也許已經換發過了。
+  // 拿著舊的 refresh token 去換會被供應商拒絕，下面的 denied 分支就會把整份授權刪掉。
+  // 所以認領時連 expires_at 一起比對——主庫上的已經不是我們讀到的那份，就認領不到；
+  // 認領寫過主庫之後，同一個工作階段再讀一定是最新的，那份還有效就直接用。
+  const claim=async(r:Credential)=>{
+    // Validate the saved audience before claiming the single-use grant.
+    credentialTarget(env,base,r.audience);
+    return !!await env.DB.prepare("UPDATE account_credentials SET refresh_started=? WHERE provider=? AND external_id=? AND generation=? AND state='active' AND refresh_started IS NULL AND expires_at=? RETURNING generation").bind(Date.now(),provider,id,r.generation,r.expires_at).first();
+  };
+  for(let turn=0;!await claim(row);turn++){
+    // 認領不到的那次寫入已經問過主庫，這裡讀到的不會比它舊。只讀不寫地等，複本可能一直是舊的。
+    const fresh=await env.DB.prepare('SELECT * FROM account_credentials WHERE provider=? AND external_id=?').bind(provider,id).first<Credential>();
+    if(!fresh||fresh.state==='revoked'||fresh.state==='uncertain')throw new HttpError(401,'auth_reauthorization_required');
+    // 認領超過換發的時限還沒放掉：那個請求死在半路，跟 uncertain 一樣不知道 refresh token 用掉沒。
+    if(fresh.refresh_started!==null&&Date.now()-fresh.refresh_started>REFRESH_CLAIM_MS){
+      await metric(env,'refresh',provider,'abandoned');
+      throw new HttpError(401,'auth_reauthorization_required');
+    }
+    if(fresh.state!=='active'||fresh.generation!==row.generation)throw new HttpError(503,'auth_provider_unavailable');
+    if(fresh.refresh_started===null){
+      row=fresh;
+      pair=await openCredential(env,row);
+      if(pair.expiresAt>Date.now())return {row,pair};
+    }
+    const wait=REFRESH_WAITS_MS[turn];
+    if(wait===undefined)throw new HttpError(503,'auth_provider_unavailable');
+    // 沒人在換、只是手上那份舊了：不必等，直接用剛讀到的去認領。
+    if(fresh.refresh_started!==null)await new Promise(r=>setTimeout(r,wait));
+  }
+  const from=row.audience;
+  const audience=credentialTarget(env,base,from);
+  try{
+    pair=await refreshExchange(env,provider,pair,from,audience,base);
+    const saved=await env.DB.prepare("UPDATE account_credentials SET payload=?,expires_at=?,audience=?,refresh_started=NULL,updated_at=? WHERE provider=? AND external_id=? AND generation=? AND state='active' RETURNING generation").bind(await sealCredential(env,row.provider,id,row.generation,pair),pair.expiresAt,audience,Date.now(),provider,id,row.generation).first();
+    if(!saved){await queueRevocation(env,provider,pair,random());throw new HttpError(401,'auth_reauthorization_required');}
+    await metric(env,'refresh',provider,'ok');
+    if(audience!==from)await metric(env,'audience_move',provider,audience);
+    return {row,pair};
+  }catch(e){
+    const denied=e instanceof HttpError&&e.status===401;
+    const refusedMove=audience!==from&&e instanceof InvalidGrantError;
+    // The Provider uses the same response for invalid, replayed and
+    // ineligible grants. Preserve the sealed row and fence off retries.
+    if(denied&&!refusedMove)await env.DB.prepare('DELETE FROM account_credentials WHERE generation=?').bind(row.generation).run();
+    else await env.DB.prepare("UPDATE account_credentials SET state='uncertain' WHERE generation=? AND state='active'").bind(row.generation).run();
+    if(refusedMove)await metric(env,'audience_move',provider,'refused');
+    await metric(env,'refresh',provider,denied?'denied':'unavailable');throw e;
+  }
+}
+export async function delegatedAccess(c:{env:Env;executionCtx?:Waiter},provider:ProviderId,externalId:number,memberId:string){
+  const env=c.env,id=String(externalId);
   // 兩件互不相依的讀取同時問，少一趟往返。
-  const [owner,first]=await Promise.all([connectedMemberId(env.DB,provider,externalId),read()]);
+  const [owner,first]=await Promise.all([
+    connectedMemberId(env.DB,provider,externalId),
+    env.DB.prepare('SELECT * FROM account_credentials WHERE provider=? AND external_id=?').bind(provider,id).first<Credential>(),
+  ]);
   if(owner!==memberId)throw new HttpError(403,'auth_connection_denied');
   let row=first;
   // uncertain：上一次換發送出去了卻沒拿到回應，refresh token 可能已被用掉，不能重放；它自己也好不了，
@@ -966,53 +1026,14 @@ export async function delegatedAccess(env:Env,provider:ProviderId,externalId:num
   if(!row||row.state==='revoked'||row.state==='uncertain')throw new HttpError(401,'auth_reauthorization_required');
   if(row.state!=='active')throw new HttpError(503,'auth_provider_unavailable');
   let pair=await openCredential(env,row);
-  const base=apiBaseOf(env,provider).replace(/\/$/,'');
   // 「換發中」只會出現在已過期的那份上。複本可能停在別人換到一半的時候，主庫其實早就換好了：
-  // 交給下面的認領去問主庫——換好了就認領不到、重讀拿新的；真的還在換，重讀一樣是 503。
+  // 交給 refreshCredential 的認領去問主庫。
   if(row.refresh_started!==null&&pair.expiresAt>Date.now())throw new HttpError(503,'auth_provider_unavailable');
   if(pair.expiresAt<=Date.now()){
-    // 這一列可能是複本上的舊版（讀取複寫，見 d1-session.ts）：別的請求也許已經換發過了。
-    // 拿著舊的 refresh token 去換會被供應商拒絕，下面的 denied 分支就會把整份授權刪掉。
-    // 所以認領時連 expires_at 一起比對——主庫上的已經不是我們讀到的那份，就認領不到；
-    // 認領寫過主庫之後，同一個工作階段再讀一定是最新的，那份還有效就直接用。
-    const claim=async(r:Credential)=>{
-      // Validate the saved audience before claiming the single-use grant.
-      credentialTarget(env,base,r.audience);
-      return !!await env.DB.prepare("UPDATE account_credentials SET refresh_started=? WHERE provider=? AND external_id=? AND generation=? AND state='active' AND refresh_started IS NULL AND expires_at=? RETURNING generation").bind(Date.now(),provider,id,r.generation,r.expires_at).first();
-    };
-    let claimed=await claim(row);
-    if(!claimed){
-      const fresh=await read();
-      if(!fresh||fresh.state==='revoked'||fresh.state==='uncertain')throw new HttpError(401,'auth_reauthorization_required');
-      // 認領超過換發的時限還沒放掉：那個請求死在半路，跟 uncertain 一樣不知道 refresh token 用掉沒。
-      if(fresh.refresh_started!==null&&Date.now()-fresh.refresh_started>REFRESH_CLAIM_MS)throw new HttpError(401,'auth_reauthorization_required');
-      if(fresh.state!=='active'||fresh.refresh_started!==null||fresh.generation!==row.generation)throw new HttpError(503,'auth_provider_unavailable');
-      row=fresh;
-      pair=await openCredential(env,row);
-      if(pair.expiresAt<=Date.now())claimed=await claim(row);
-      else claimed=true;
-    }
-    if(!claimed)throw new HttpError(503,'auth_provider_unavailable');
-  }
-  if(pair.expiresAt<=Date.now()){
-    const from=row.audience;
-    const audience=credentialTarget(env,base,from);
-    try{
-      pair=await refreshExchange(env,provider,pair,from,audience,base);
-      const saved=await env.DB.prepare("UPDATE account_credentials SET payload=?,expires_at=?,audience=?,refresh_started=NULL,updated_at=? WHERE provider=? AND external_id=? AND generation=? AND state='active' RETURNING generation").bind(await sealCredential(env,row.provider,id,row.generation,pair),pair.expiresAt,audience,Date.now(),provider,id,row.generation).first();
-      if(!saved){await queueRevocation(env,provider,pair,random());throw new HttpError(401,'auth_reauthorization_required');}
-      await metric(env,'refresh',provider,'ok');
-      if(audience!==from)await metric(env,'audience_move',provider,audience);
-    }catch(e){
-      const denied=e instanceof HttpError&&e.status===401;
-      const refusedMove=audience!==from&&e instanceof InvalidGrantError;
-      // The Provider uses the same response for invalid, replayed and
-      // ineligible grants. Preserve the sealed row and fence off retries.
-      if(denied&&!refusedMove)await env.DB.prepare('DELETE FROM account_credentials WHERE generation=?').bind(row.generation).run();
-      else await env.DB.prepare("UPDATE account_credentials SET state='uncertain' WHERE generation=? AND state='active'").bind(row.generation).run();
-      if(refusedMove)await metric(env,'audience_move',provider,'refused');
-      await metric(env,'refresh',provider,denied?'denied':'unavailable');throw e;
-    }
+    const work=refreshCredential(env,provider,id,row,pair);
+    // 玩家切走或關頁會中斷這個請求；登記之後，換發仍會跑完並存檔。
+    try{c.executionCtx?.waitUntil(work.catch(()=>{}));}catch{/* 沒有執行環境（測試）就讓它自己跑完 */}
+    ({row,pair}=await work);
   }
   const [ownerAfter,stillValid]=await Promise.all([
     connectedMemberId(env.DB,provider,externalId),

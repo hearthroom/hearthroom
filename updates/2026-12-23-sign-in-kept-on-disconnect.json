@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "開啟頁面時切到別的 App 或關掉頁面，不會再因此被登出。",
+    "zh-Hans": "打开页面时切到别的 App 或关掉页面，不会再因此被登出。",
+    "en": "Switching apps or closing the page while it loads no longer signs you out.",
+    "ja": "ページの読み込み中に別のアプリへ切り替えたり閉じたりしても、ログアウトされなくなりました。",
+    "ko": "페이지를 여는 중에 다른 앱으로 전환하거나 페이지를 닫아도 더 이상 로그아웃되지 않아요."
+  }
+}

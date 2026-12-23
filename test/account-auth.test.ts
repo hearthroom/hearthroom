@@ -814,3 +814,81 @@ it('stores sign-ins after the credentials table gains a column',async()=>{
   expect((await request('token',{provider:'arkolink'})).status).toBe(200);
   expect(await env.DB.prepare("SELECT state, later_column FROM account_credentials WHERE provider='arkolink'").first()).toEqual({state:'active',later_column:'x'});
 });
+
+// A phone that switches away or closes the page drops the connection, and the runtime then
+// stops the request wherever it is. Only work handed to waitUntil survives that, so these
+// tests look at what was handed over; nothing is ever cancelled inside vitest itself.
+function heldRefresh(p:ReturnType<typeof providers>){
+  const real=p.network.getMockImplementation()!;
+  let release!:()=>void,started!:()=>void;
+  const entered=new Promise<void>(r=>{started=r;}),gate=new Promise<void>(r=>{release=r;});
+  p.network.mockImplementation(async(input,init)=>{
+    if(String(input).endsWith('/oauth/token')){started();await gate;}
+    return real(input,init);
+  });
+  return {entered,release};
+}
+it('finishes and saves a refresh after the player disconnects',async()=>{
+  const p=providers();await login('harbor',22);await expire();
+  const held=heldRefresh(p);
+  background=[];
+  let keptAtClaim=-1;
+  const watch=(target:any):any=>({
+    prepare(query:string){
+      // Nothing can be cut off inside one synchronous turn, so look once that turn is over.
+      if(query.startsWith('UPDATE account_credentials SET refresh_started=?')&&keptAtClaim<0)queueMicrotask(()=>{keptAtClaim=background!.length;});
+      return target.prepare(query);
+    },
+    batch:(statements:D1PreparedStatement[])=>target.batch(statements),
+    getBookmark:()=>target.getBookmark?.()??null,
+    withSession:(constraint:string)=>watch(target.withSession(constraint)),
+  });
+  const abandoned=worker.fetch(new Request(origin+'/v1/auth/token',{method:'POST',
+    headers:{Origin:origin,'X-Hearthroom-Request':'1',Cookie:cookieHeader(),'Content-Type':'application/json'},body:JSON.stringify({provider:'arkolink'})}),
+    {...authEnv(),DB:watch(env.DB)} as any,context);
+  await held.entered;
+  // Handed over before the claim: a request cut between claiming and exchanging strands it too.
+  expect(keptAtClaim).toBeGreaterThan(0);
+  const kept=[...background];
+  held.release();
+  await Promise.all(kept);
+  const row=await env.DB.prepare('SELECT state,refresh_started,expires_at FROM account_credentials').first<any>();
+  expect(row.state).toBe('active');
+  expect(row.refresh_started).toBeNull();
+  expect(row.expires_at).toBeGreaterThan(Date.now());
+  await abandoned;
+});
+it('gives a concurrent request the refreshed token instead of an error',async()=>{
+  const p=providers();await login('harbor',22);await expire();
+  const held=heldRefresh(p);
+  const first=request('token',{provider:'arkolink'});await held.entered;
+  // A replica may keep showing the row as of this session's last write; only going back to
+  // the primary moves it forward. Waiting on plain reads would never see the new token.
+  let seen:Promise<unknown>|undefined;
+  const lagging=(target:any):any=>({
+    prepare(query:string){
+      if(query.startsWith('SELECT * FROM account_credentials'))return {bind:(...args:unknown[])=>({
+        first:()=>seen??=target.prepare(query).bind(...args).first(),
+      })};
+      if(query.startsWith('UPDATE '))seen=undefined;
+      return target.prepare(query);
+    },
+    batch:(statements:D1PreparedStatement[])=>target.batch(statements),
+    getBookmark:()=>target.getBookmark?.()??null,
+    withSession:(constraint:string)=>lagging(target.withSession(constraint)),
+  });
+  const second=worker.fetch(new Request(origin+'/v1/auth/token',{method:'POST',
+    headers:{Origin:origin,'X-Hearthroom-Request':'1',Cookie:cookieHeader(),'Content-Type':'application/json'},body:JSON.stringify({provider:'arkolink'})}),
+    {...authEnv(),DB:lagging(env.DB)} as any,context);
+  setTimeout(held.release,300);
+  const [a,b]=await Promise.all([first,second]);
+  expect(a.status).toBe(200);expect(b.status).toBe(200);
+  expect((await b.json() as any).accessToken).toBe((await a.json() as any).accessToken);
+  expect(p.network.mock.calls.filter(([url])=>String(url).endsWith('/oauth/token'))).toHaveLength(2); // login + one refresh
+});
+it('counts a sign-in lost to an abandoned refresh',async()=>{
+  providers();await login('harbor',22);await expire();
+  await env.DB.prepare('UPDATE account_credentials SET refresh_started=?').bind(Date.now()-31_000).run();
+  expect((await request('token',{provider:'arkolink'})).status).toBe(401);
+  expect((await env.DB.prepare("SELECT value FROM account_auth_metrics WHERE operation='refresh' AND outcome='abandoned'").first<any>())?.value).toBe(1);
+});

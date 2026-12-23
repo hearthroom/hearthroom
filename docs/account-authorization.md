@@ -59,6 +59,12 @@ AES-256-GCM 的 AAD 綁定用途、供應商、帳號及不可重用的 generati
 sum by (operation, outcome) (increase(hearthroom_auth_operations_total[15m]))
 ```
 
+換發（認領、向供應商換、存檔）登記在 `waitUntil`，玩家中途斷線仍會跑完；同時到的請求最多等 2.5 秒拿新憑證，等不到才回 503。`operation="refresh",outcome="abandoned"` 是遇到認領超過 30 秒沒放掉、因此要求重新登入的請求數，正常應該幾乎不增加。不能確定舊的 refresh token 用掉沒有，所以不重送：
+
+```promql
+sum(increase(hearthroom_auth_operations_total{operation="refresh",outcome="abandoned"}[1d]))
+```
+
 `operation` 為固定操作名稱；不得放帳號、email、token、IP 或內容。排查撤銷積壓可讀 D1 的工作筆數與最早 `retry_at`，不要列出 payload。此類瀏覽器 session 與憑證保存端點不透過 MCP 匯出。
 
 ## 驗收邊界
