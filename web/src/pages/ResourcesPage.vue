@@ -23,6 +23,7 @@ import {
 import { ApiError } from "@/lib/api";
 import { acceptFor, canonicalType, formatLabel, kindOf, QUICKTIME } from "@/lib/media-type";
 import { buildFolderTree, findByFolderId, findNode, flattenTree, relativeName, type FolderNode } from "@/lib/resource-tree";
+import { collectFolderUrls, writeClipboardLater } from "@/lib/folder-urls";
 import { deleteLibraryFiles, libraryUseReason, shortList, type LibraryUseReason } from "@/lib/library-delete";
 import { confirmDialog } from "@/lib/confirm";
 import { pageTitle } from "@/lib/i18n";
@@ -343,6 +344,7 @@ onBeforeUnmount(() => {
   document.removeEventListener("click", closeUploadMenu);
   disposed = true;
   generation++;
+  dropFolderCopy();
 });
 const toolbar = ref<HTMLElement | null>(null);
 async function goPage(n: number) {
@@ -394,9 +396,84 @@ async function copySelected() {
     copyFallback.value = text;
   }
 }
+// 整個資料夾（含子夾）的網址一次複製，跟著上方的類型分頁。離開這個夾就作廢，不去改作者的剪貼簿。
+const folderCopy = ref<{ files: number; slow: boolean; width: string } | null>(null),
+  folderCopyFailed = ref(false),
+  folderCopyManual = ref("");
+const folderCopyButton = ref<HTMLButtonElement | null>(null),
+  folderCopyBox = ref<HTMLTextAreaElement | null>(null);
+let folderCopyRun: AbortController | null = null,
+  folderCopyNotice = "";
+const folderCopyLabel = computed(() => {
+  const at = folderCopy.value;
+  if (!at?.slow) return t("resource.copyFolder");
+  // 夾上的檔案數不分類型，選了類型就沒有對得上的總數。
+  const all = kind.value === "all" ? (activeNode.value?.count ?? 0) : 0;
+  return all ? t("resource.copyingProgress", { done: Math.min(at.files, all), total: all }) : t("resource.copying");
+});
+function dropFolderCopy() {
+  folderCopyRun?.abort();
+  folderCopyRun = null;
+  folderCopy.value = null;
+  folderCopyFailed.value = false;
+  folderCopyManual.value = "";
+  if (folderCopyNotice && notice.value === folderCopyNotice) notice.value = "";
+  folderCopyNotice = "";
+}
+watch([provider, scope, kind, search], dropFolderCopy);
+async function copyFolder() {
+  const folder = activeNode.value;
+  if (!folder || folderCopy.value) return;
+  dropFolderCopy();
+  notice.value = "";
+  copyFallback.value = "";
+  const run = (folderCopyRun = new AbortController());
+  folderCopy.value = { files: 0, slow: false, width: `${folderCopyButton.value?.offsetWidth ?? 0}px` };
+  const slow = setTimeout(() => folderCopy.value && (folderCopy.value.slow = true), 200);
+  const request = { kind: kind.value, sort: query().sort };
+  const found = client().then((c) =>
+    collectFolderUrls(folder, c.list, {
+      ...request,
+      signal: run.signal,
+      progress: (files) => run === folderCopyRun && folderCopy.value && (folderCopy.value.files = files),
+    }),
+  );
+  const text = found.then((urls) => {
+    if (!urls.length) throw new Error("nothing to copy");
+    return urls.join("\n");
+  });
+  const written = writeClipboardLater(text);
+  try {
+    const n = (await found).length;
+    const copied = await written;
+    if (run !== folderCopyRun) return;
+    if (!n || copied) notice.value = folderCopyNotice = n ? t("resource.copiedMany", { n }) : t("res.empty");
+    else {
+      folderCopyManual.value = await text;
+      await nextTick();
+      const box = folderCopyBox.value;
+      box?.focus();
+      // iOS 不理唯讀框的 select()
+      box?.setSelectionRange(0, box.value.length);
+      // 全選後瀏覽器會捲到最後一行
+      box?.scrollTo(0, 0);
+    }
+  } catch (e) {
+    if (run !== folderCopyRun) return;
+    if (e instanceof ApiError && e.status === 401) {
+      error.value = message(e);
+      expired.value = true;
+    } else folderCopyFailed.value = true;
+  } finally {
+    clearTimeout(slow);
+    if (run === folderCopyRun) folderCopy.value = null;
+  }
+}
 async function mutate(
   action: (c: Awaited<ReturnType<typeof client>>) => Promise<unknown>,
 ) {
+  // 改名、搬動會換網址，手上這批就不能用了
+  dropFolderCopy();
   busy.value = true;
   error.value = "";
   try {
@@ -415,6 +492,7 @@ async function mutate(
 async function remove() {
   const files = items.value.filter((r) => selected.value.has(r.id)).map((r) => ({ id: r.id, name: name(r) }));
   if (!files.length) return;
+  dropFolderCopy();
   busy.value = true;
   error.value = "";
   let problem = "";
@@ -790,6 +868,10 @@ async function previewMove(direction: number) {
           {{ $t(expired ? "resource.reconnect" : "resource.retry") }}
         </button>
       </p>
+      <p v-if="folderCopyFailed" class="notice notice--error" role="alert">
+        {{ $t("resource.copyFailed") }}
+        <button class="btn btn--sm" @click="copyFolder">{{ $t("resource.retry") }}</button>
+      </p>
       <p v-if="notice" class="notice" role="status">{{ notice }}</p>
       <textarea
         v-if="copyFallback.includes('\n')"
@@ -968,19 +1050,42 @@ async function previewMove(direction: number) {
               >
               <span v-if="search" class="subtle crumb-note">{{ $t("resource.searchScope") }}</span>
             </nav>
-            <div v-if="activeFolder || (isVirtual && cap?.moves)" class="resource-path-actions">
+            <div v-if="activeFolder || (isVirtual && (cap?.moves || !search))" class="resource-path-actions">
               <button
+                v-if="!search"
+                ref="folderCopyButton"
+                class="btn btn--sm btn--ghost copy-folder"
+                :style="folderCopy ? { minWidth: folderCopy.width } : undefined"
+                :disabled="busy || !!folderCopy || !activeNode?.count"
+                @click="copyFolder"
+              >
+                <AccountIcon :name="folderCopy?.slow ? 'refresh' : 'copy'" :class="{ 'copy-spin': folderCopy?.slow }" />{{ folderCopyLabel }}</button
+              ><button
+                v-if="activeFolder || cap?.moves"
                 class="btn btn--sm btn--ghost"
-                :disabled="busy"
+                :disabled="busy || !!folderCopy"
                 @click="
                   editing = 'rename';
                   folderName = currentPath;
                 "
               >
                 {{ $t("res.folder.rename") }}</button
-              ><button v-if="activeFolder" class="btn btn--sm btn--ghost" :disabled="busy" @click="deleteFolder">
+              ><button v-if="activeFolder" class="btn btn--sm btn--ghost" :disabled="busy || !!folderCopy" @click="deleteFolder">
                 {{ $t("dialog.delete") }}
               </button>
+              <span class="sr-only" role="status">{{ folderCopy?.slow ? folderCopyLabel : "" }}</span>
+            </div>
+            <div v-if="folderCopyManual" class="copy-manual">
+              <p id="copy-manual-note" role="status">{{ $t("resource.copyManualMany") }}</p>
+              <textarea
+                ref="folderCopyBox"
+                class="input"
+                rows="5"
+                readonly
+                autocomplete="off"
+                aria-labelledby="copy-manual-note"
+                :value="folderCopyManual"
+                @focus="($event.target as HTMLTextAreaElement).select()" />
             </div>
             <form v-if="editing" class="folder-form" @submit.prevent="saveFolder">
               <input
@@ -1390,6 +1495,38 @@ async function previewMove(direction: number) {
   display: flex;
   gap: var(--s-1);
 }
+.copy-folder svg {
+  width: 16px;
+  height: 16px;
+}
+.copy-folder {
+  font-variant-numeric: tabular-nums;
+}
+.copy-spin {
+  animation: copy-spin 0.9s linear infinite;
+}
+@keyframes copy-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.copy-manual {
+  flex-basis: 100%;
+  min-width: 0;
+}
+.copy-manual p {
+  margin: 0 0 var(--s-2);
+  color: var(--text-2);
+  font-size: 0.875rem;
+}
+.copy-manual .input {
+  height: auto;
+  min-height: 0;
+  max-height: 40vh;
+  resize: vertical;
+  white-space: pre;
+  overflow: auto;
+}
 .folder-form {
   display: flex;
   flex-wrap: wrap;
@@ -1678,24 +1815,17 @@ async function previewMove(direction: number) {
   .resource-content {
     gap: var(--s-2);
   }
-  /* 標題與三顆動作鈕擠同一行：標題縮小，重新整理只留圖示。 */
+  /* 標題與動作鈕同一行：標題縮小，重新整理只留圖示；語言較長放不下時，標題完整、動作鈕換到下一行。 */
   .resource-head {
-    flex-wrap: nowrap;
     gap: var(--s-2);
   }
   .resource-head h1 {
     font-size: 1.25rem;
-    flex: 1;
-    min-width: 0;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
   }
   .resource-actions {
-    flex: none;
-    flex-wrap: nowrap;
     /* 多了「生成圖片」一顆：鈕間距收窄，標題才放得下 */
     gap: var(--s-1);
+    margin-left: auto;
   }
   .resource-actions .btn {
     height: 40px;
@@ -1735,13 +1865,15 @@ async function previewMove(direction: number) {
     order: 4;
   }
   .resource-path {
-    flex-wrap: nowrap;
+    gap: 0;
     padding: var(--s-1) var(--s-2);
   }
-  .resource-path .folder-form {
-    flex-basis: 100%;
+  .resource-path .folder-form,
+  .copy-manual {
+    padding: var(--s-2) 0;
   }
   .resource-crumbs {
+    flex: 1 0 100%;
     flex-wrap: nowrap;
     overflow-x: auto;
     scrollbar-width: none;
@@ -1767,11 +1899,25 @@ async function previewMove(direction: number) {
   }
   .crumb[aria-current="page"] {
     flex: 1 1 auto;
+    max-width: none;
     min-width: 0;
     text-align: left;
   }
+  /* 目前的資料夾名獨佔一行，動作在下一行，才不會把名字擠掉。 */
   .resource-path-actions {
-    flex: none;
+    flex: 1 0 100%;
+    flex-wrap: wrap;
+    margin-top: var(--s-1);
+    padding-top: var(--s-1);
+    border-top: 1px solid var(--line);
+  }
+  .resource-path-actions .btn {
+    height: 36px;
+    padding: 0 10px;
+  }
+  /* 圖示對齊上一行的路徑文字 */
+  .resource-path-actions .btn:first-child {
+    margin-left: -6px;
   }
   .col-type,
   .col-time {
@@ -1792,6 +1938,13 @@ async function previewMove(direction: number) {
   }
   .resource-usage {
     flex-basis: 100%;
+  }
+}
+/* 日文的四顆動作鈕在 360 寬剛好多出十幾 px：收窄一點，不讓「上傳」自己掉到第三行。 */
+@media (max-width: 380px) {
+  .resource-actions .btn:not(.refresh-btn, .gen-btn) {
+    padding: 0 var(--s-2);
+    font-size: 13px;
   }
 }
 </style>

@@ -1,0 +1,19 @@
+{
+  "tier": "feature",
+  "audience": "authors",
+  "try": "/resources",
+  "title": {
+    "zh-Hant": "「我的資源」的資料夾可以一次複製全部網址，子資料夾裡的檔案也算在內。",
+    "zh-Hans": "「我的资源」的文件夹可以一次复制全部链接，子文件夹里的文件也包含在内。",
+    "en": "Folders in My resources can copy the URLs of all their files at once, subfolders included.",
+    "ja": "マイリソースのフォルダから、中のファイルの URL をサブフォルダも含めて一度にコピーできます。",
+    "ko": "‘내 리소스’ 폴더에서 하위 폴더까지 포함해 모든 파일의 URL을 한 번에 복사할 수 있어요."
+  },
+  "body": {
+    "zh-Hant": "網址一行一個，可以直接貼進卡片。",
+    "zh-Hans": "链接一行一个，可以直接粘贴到卡片里。",
+    "en": "The URLs come one per line, ready to paste into a card.",
+    "ja": "URL は 1 行に 1 件ずつ並び、そのままカードに貼り付けられます。",
+    "ko": "URL은 한 줄에 하나씩 복사되어 카드에 바로 붙여넣을 수 있어요."
+  }
+}
