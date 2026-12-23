@@ -13,7 +13,7 @@ declare module "moonstage/stage" {
     chatDeviceToken?(): string;
     workshopWindow?: {
       allowed(roleId: string): boolean;
-      openDefaultNotice?(roleId: string, conversationId: string, noticeId: string): boolean;
+      openDefaultNotice?(roleId: string, conversationId: string, noticeId: string, card?: { sandbox: boolean }): boolean;
     };
     /** 開網站的成人內容聲明窗；玩家完成回 true，取消回 false。 */
     confirmAdult?(): Promise<boolean>;

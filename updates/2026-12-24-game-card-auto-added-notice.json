@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "遊戲卡自動加入擴充時，改成在上方顯示一行提示，不再蓋住遊戲。",
+    "zh-Hans": "游戏卡自动加入扩展包时，改成在上方显示一行提示，不再盖住游戏。",
+    "en": "When a game card adds an extension for you, a short note appears at the top instead of a window over the game.",
+    "ja": "ゲームカードに拡張が自動で追加されたとき、ゲームを覆わず画面上部に短くお知らせするようになりました。",
+    "ko": "게임 카드에 확장팩이 자동으로 추가되면 게임을 가리지 않고 화면 위쪽에 짧게 알려 드려요."
+  }
+}

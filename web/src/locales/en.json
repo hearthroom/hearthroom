@@ -5542,6 +5542,7 @@
   "workshop.window.notice.autoAttachedMany": "Added 1 default extension automatically. | Added {n} default extensions automatically.",
   "workshop.window.notice.autoAttachedOffOne": "Turn off",
   "workshop.window.notice.autoAttachedOffMany": "Turn all off",
+  "workshop.window.notice.manage": "Manage",
   "workshop.defaultAttach.descLegacy": "Added automatically to new chats and from the next message in existing chats. Players can turn it off in Extensions, and ones they turned off stay off.",
   "workshop.defaultAttach.title": "Add by default",
   "workshop.defaultAttach.desc": "Players starting a new chat on this card get this DLC automatically, and can turn it off in Extensions during the chat.",

@@ -35,11 +35,11 @@ it('disables the action while it runs and keeps the notice when it did not help'
   expect(stageNotices.list).toHaveLength(1);
 });
 
-it('a toast with a close button never expires by itself', async () => {
+it('a toast that stays never expires by itself', async () => {
   vi.useFakeTimers();
   const dismiss = vi.fn();
   el = document.createElement('div'); document.body.append(el);
-  app = createApp({ render: () => h(ActionToast, { message: 'Not updated', actionLabel: 'Refresh', closeLabel: 'Close', onDismiss: dismiss }) });
+  app = createApp({ render: () => h(ActionToast, { message: 'Not updated', actionLabel: 'Refresh', closeLabel: 'Close', stay: true, onDismiss: dismiss }) });
   app.mount(el); await nextTick();
   await vi.advanceTimersByTimeAsync(60_000);
   expect(dismiss).not.toHaveBeenCalled();
@@ -47,4 +47,22 @@ it('a toast with a close button never expires by itself', async () => {
   expect(button.getAttribute('aria-label')).toBe('Close');
   button.click();
   expect(dismiss).toHaveBeenCalledOnce();
+});
+
+it('a toast with a close button still leaves after six seconds, counted only while the page is visible', async () => {
+  vi.useFakeTimers();
+  const dismiss = vi.fn();
+  const hidden = vi.spyOn(document, 'hidden', 'get').mockReturnValue(true);
+  el = document.createElement('div'); document.body.append(el);
+  app = createApp({ render: () => h(ActionToast, { message: 'Added', closeLabel: 'Close', onDismiss: dismiss }) });
+  app.mount(el); await nextTick();
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(dismiss).not.toHaveBeenCalled();
+  hidden.mockReturnValue(false);
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.advanceTimersByTimeAsync(5_900);
+  expect(dismiss).not.toHaveBeenCalled();
+  await vi.advanceTimersByTimeAsync(200);
+  expect(dismiss).toHaveBeenCalledOnce();
+  hidden.mockRestore();
 });

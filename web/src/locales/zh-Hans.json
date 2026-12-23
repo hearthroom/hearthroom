@@ -5542,6 +5542,7 @@
   "workshop.window.notice.autoAttachedMany": "已自动添加 {n} 个默认扩展包。",
   "workshop.window.notice.autoAttachedOffOne": "关闭此项",
   "workshop.window.notice.autoAttachedOffMany": "全部关闭",
+  "workshop.window.notice.manage": "管理扩展包",
   "workshop.defaultAttach.descLegacy": "玩家的新对话会自动添加这个 DLC，已开始的对话也会从下一句起添加；玩家可在扩展包窗口关闭，关过的不会重开。",
   "workshop.defaultAttach.title": "默认添加",
   "workshop.defaultAttach.desc": "玩家在这张卡开新对话时会自动添加这个 DLC，也能在对话的扩展包窗口关闭。",

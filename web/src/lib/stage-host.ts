@@ -35,6 +35,7 @@ import { isPlayHost, mainSiteLinks, communityHost as communityHostForHistory } f
 import { isStandalone } from "@/lib/pwa";
 import { onStageSignOut, previousStageStorageScope, stageStorageScope } from "@/lib/stage-storage";
 import { playingCardOf } from "@/lib/sandbox-card";
+import { showPlayModNotice } from "@/lib/play-mod-notice";
 import { openPlayModDefaultNotice, openPlayModWindow, playModWindow, setPlayModScope } from "@/lib/play-mod-window";
 import { playSocialHost } from "@/lib/play-social";
 import { playShareHost } from "@/lib/play-share";
@@ -319,7 +320,13 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
       ...(provider === DEFAULT_PROVIDER && !deps.guest && !deps.reviewId && deps.workshopAllowed
         ? { workshopWindow: {
           allowed: deps.workshopAllowed,
-          openDefaultNotice: (roleId, conversationId, noticeId) => roleId === deps.currentRoleId?.() && openPlayModDefaultNotice(conversationId, noticeId),
+          openDefaultNotice: (roleId, conversationId, noticeId, card) => {
+            if (roleId !== deps.currentRoleId?.()) return false;
+            if (!card?.sandbox) return openPlayModDefaultNotice(conversationId, noticeId);
+            // 沙盒遊戲卡：短提示不擋遊戲，也不讓送出停下來等。
+            void showPlayModNotice(conversationId, noticeId, accessToken);
+            return false;
+          },
         } } : {}),
       // 卡片要開分級較高的作者 DLC：由網站開聲明窗。沒登入不會走到這裡（舞台先擋）。
       confirmAdult: () => (deps.session.me ? askAdult() : Promise.resolve(false)),

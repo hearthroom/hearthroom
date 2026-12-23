@@ -10,21 +10,28 @@ export const playModWindow = reactive({
 });
 
 const displayedDefaultNotices = new Set<string>();
+export const hasSeenDefaultNotice = (conversationId: string, noticeId: string) => displayedDefaultNotices.has(`${conversationId}/${noticeId}`);
+export const markDefaultNoticeSeen = (conversationId: string, noticeId: string) => { displayedDefaultNotices.add(`${conversationId}/${noticeId}`); };
+
+let scopeTaken = () => {};
+/** 換了對話或打開視窗時通知短提示收掉。 */
+export function onPlayModScopeTaken(run: () => void) { scopeTaken = run; }
 
 export function openPlayModDefaultNotice(conversationId: string, noticeId: string): boolean {
-  if (displayedDefaultNotices.has(`${conversationId}/${noticeId}`)) return false;
+  if (hasSeenDefaultNotice(conversationId, noticeId)) return false;
   openPlayModWindow(conversationId);
   return true;
 }
 
 export function recordPlayModDefaultNotice(conversationId: string, noticeId: string) {
   if (playModWindow.open && playModWindow.conversationId === conversationId) {
-    displayedDefaultNotices.add(`${conversationId}/${noticeId}`);
+    markDefaultNoticeSeen(conversationId, noticeId);
   }
 }
 
 export function setPlayModScope(conversationId: string) {
   if (playModWindow.conversationId === conversationId) return;
+  scopeTaken();
   playModWindow.open = false;
   playModWindow.conversationId = conversationId;
   playModWindow.trialWorkshopId = "";
@@ -37,4 +44,5 @@ export function openPlayModWindow(conversationId: string, trialWorkshopId = "", 
   playModWindow.trialWorkshopId = trialWorkshopId;
   playModWindow.showCapacity = showCapacity;
   playModWindow.open = true;
+  scopeTaken();
 }

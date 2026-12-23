@@ -45,6 +45,7 @@ import PlayInfoPanel from "@/components/PlayInfoPanel.vue";
 import PlayModWindow from "@/components/workshop/PlayModWindow.vue";
 import AdultConsentDialog from "@/components/AdultConsentDialog.vue";
 import { adultAsk, settleAdultAsk } from "@/lib/adult-ask";
+import { dismissPlayModNotice, managePlayModNotice, playModNotice } from "@/lib/play-mod-notice";
 import { playModWindow, recordPlayModDefaultNotice, setPlayModScope } from "@/lib/play-mod-window";
 import { fetchCardWorkshop, fetchPolicy } from "@/lib/workshop";
 import ActionToast from "@/components/ActionToast.vue";
@@ -61,7 +62,7 @@ const route = useRoute();
 const router = useRouter();
 const session = useSession();
 const { locale, lp } = useLocalePath();
-const { t } = useI18n();
+const { t, n } = useI18n();
 
 const routeId = computed(() => String(route.params.roleId || ""));
 const roleId = shallowRef("");
@@ -131,6 +132,11 @@ const intro = shallowRef<PlayIntro | null>(readPlayIntro(routeId.value));
 const readyBaseline = shallowRef(stageContentSeq.value);
 const coverExpired = shallowRef(false);
 const openingProgress = shallowRef<{ label: string; percent: number | null } | null>(null);
+const playModNoticeText = computed(() => {
+  const notice = playModNotice.value;
+  if (!notice) return "";
+  return t(`workshop.window.notice.${notice.count === 1 ? "autoAttachedOne" : "autoAttachedMany"}`, { name: notice.name ?? "", n: n(notice.count) }, notice.count);
+});
 const covering = computed(() => !error.value && !gated.value && !regionBlocked.value && !coverExpired.value && stageContentSeq.value <= readyBaseline.value);
 let coverTimer: ReturnType<typeof setTimeout> | undefined;
 function resetCover() {
@@ -514,7 +520,8 @@ watch(locale, () => { void remergeStageMessages(); });
         <svg v-if="toast.kind === 'error' || toast.kind === 'warning'" class="play__toast-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 3v1"/></svg>
         <span>{{ toast.text }}</span>
       </div>
-      <ActionToast v-for="notice in stageNotices.list" :key="notice.id" class="play__toast play__toast--warning play__notice" data-stage-notice :message="notice.text" :action-label="notice.actionLabel" :busy="notice.busy" :close-label="t('dialog.close')" @action="notice.run()" @dismiss="dismissStageNotice(notice.id)" />
+      <ActionToast v-for="notice in stageNotices.list" :key="notice.id" class="play__toast play__toast--warning play__notice" data-stage-notice :message="notice.text" :action-label="notice.actionLabel" :busy="notice.busy" :close-label="t('dialog.close')" stay @action="notice.run()" @dismiss="dismissStageNotice(notice.id)" />
+      <ActionToast v-if="playModNotice && !covering" :key="playModNotice.id" class="play__toast play__notice play__notice--info" data-stage-notice :message="playModNoticeText" :action-label="t('workshop.window.notice.manage')" :close-label="t('dialog.close')" @action="managePlayModNotice" @dismiss="dismissPlayModNotice" />
     </div>
   </div>
 </template>
@@ -542,6 +549,7 @@ watch(locale, () => { void remergeStageMessages(); });
 .play__notice.action-toast { position: static; transform: none; animation: none; pointer-events: auto; width: 100%; max-width: 100%; border: 1px solid var(--line-strong); border-left: 3px solid var(--warning-text); border-radius: var(--r-md); background: var(--surface); color: var(--text); font-size: 14px; }
 .play__notice :deep(span) { flex: 1 1 0; min-width: 0; }
 .play__notice :deep([data-toast-action]) { min-height: var(--h-md); border: 1px solid color-mix(in srgb, var(--accent-text) 34%, transparent); border-radius: var(--r-pill); background: var(--accent-tint); color: var(--accent-text); font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.play__notice--info.action-toast { border-left-color: var(--accent); }
 .play__notice:lang(ja) { word-break: auto-phrase; }
 /* 會停留的提示：手機讓開頂列的返回與選單鍵 */
 @media (max-width: 760px) { .play__toasts:has(.play__notice) { top: calc(56px + env(safe-area-inset-top, 0px)); } }
