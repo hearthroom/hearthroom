@@ -112,6 +112,8 @@ it('all configured targets are safe local landings with attribution', () => {
       : ['bh-33651-ark-20261221', 'blog-ark-20261221'].includes(code) ? '3UV6DRZ7'
       : ['bh-72822-cyrene-20261223', 'blog-cyrene-20261223'].includes(code) ? 'YBF7QQKG'
       : code === 'bh-72822-kafka-20261223' ? 'R8P7JNNH'
+      : ['bh-4889-naruto-20261224', 'blog-naruto-20261224'].includes(code) ? 'RFPEFEJN'
+      : ['bh-23379-cyberpunk-20261224', 'blog-cyberpunk-20261224'].includes(code) ? 'J626GC8S'
       : ['bh-40823-misaka-20261222', 'blog-misaka-20261222', 'bh-42388-asuna-20261223', 'blog-asuna-20261223'].includes(code) ? 'PK8CX4Q6'
       : MALIANG_CODES.includes(code) ? '6M9ZV5FS' : '94A9H94Z';
     if (NOREF_CODES.includes(code)) expect(url.searchParams.has('ref')).toBe(false);
@@ -201,6 +203,10 @@ it.each([
   ['bh-72822-cyrene-20261223', '/cards/101487', 'YBF7QQKG', 'bahamut', 'forum'],
   ['blog-cyrene-20261223', '/cards/101487', 'YBF7QQKG', 'blog', 'blog'],
   ['bh-72822-kafka-20261223', '/cards/103398', 'R8P7JNNH', 'bahamut', 'forum'],
+  ['bh-4889-naruto-20261224', '/cards/107794', 'RFPEFEJN', 'bahamut', 'forum'],
+  ['blog-naruto-20261224', '/cards/107794', 'RFPEFEJN', 'blog', 'blog'],
+  ['bh-23379-cyberpunk-20261224', '/cards/107762', 'J626GC8S', 'bahamut', 'forum'],
+  ['blog-cyberpunk-20261224', '/cards/107762', 'J626GC8S', 'blog', 'blog'],
 ])('serves the approved promotion short link %s for GET and HEAD', async (code, path, ref, source, medium) => {
   const expected = `${path}?ref=${ref}&utm_source=${source}&utm_medium=${medium}&utm_campaign=${code}`;
   for (const method of ['GET', 'HEAD']) {

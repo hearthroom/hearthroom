@@ -55,6 +55,8 @@ it('every configured landing sends the original campaign and saves the referral'
       : ['bh-33651-ark-20261221', 'blog-ark-20261221'].includes(code) ? '3UV6DRZ7'
       : ['bh-72822-cyrene-20261223', 'blog-cyrene-20261223'].includes(code) ? 'YBF7QQKG'
       : code === 'bh-72822-kafka-20261223' ? 'R8P7JNNH'
+      : ['bh-4889-naruto-20261224', 'blog-naruto-20261224'].includes(code) ? 'RFPEFEJN'
+      : ['bh-23379-cyberpunk-20261224', 'blog-cyberpunk-20261224'].includes(code) ? 'J626GC8S'
       : ['bh-40823-misaka-20261222', 'blog-misaka-20261222', 'bh-42388-asuna-20261223', 'blog-asuna-20261223'].includes(code) ? 'PK8CX4Q6'
       : MALIANG_CODES.includes(code) ? '6M9ZV5FS' : '94A9H94Z';
     expect(pendingShareRef()?.code).toBe(expectedRef);
@@ -109,6 +111,10 @@ it.each([
   ['bh-72822-cyrene-20261223', 'YBF7QQKG', 'bh-72822-cyrene-20261223', 'bahamut', 'forum', '/cards/_'],
   ['blog-cyrene-20261223', 'YBF7QQKG', 'blog-cyrene-20261223', 'blog', 'blog', '/cards/_'],
   ['bh-72822-kafka-20261223', 'R8P7JNNH', 'bh-72822-kafka-20261223', 'bahamut', 'forum', '/cards/_'],
+  ['bh-4889-naruto-20261224', 'RFPEFEJN', 'bh-4889-naruto-20261224', 'bahamut', 'forum', '/cards/_'],
+  ['blog-naruto-20261224', 'RFPEFEJN', 'blog-naruto-20261224', 'blog', 'blog', '/cards/_'],
+  ['bh-23379-cyberpunk-20261224', 'J626GC8S', 'bh-23379-cyberpunk-20261224', 'bahamut', 'forum', '/cards/_'],
+  ['blog-cyberpunk-20261224', 'J626GC8S', 'blog-cyberpunk-20261224', 'blog', 'blog', '/cards/_'],
   // Each platform owns the traffic for its own year-end links.
   ['bh-hut-fate-20261201', 'UVTEJ3N6', 'bh-hut-fate-20261201', 'bahamut', 'cabin', '/cards/_'],
   ['vc-fate-20261201', 'UVTEJ3N6', 'vc-fate-20261201', 'vocus', 'blog', '/cards/_'],

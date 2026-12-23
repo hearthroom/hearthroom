@@ -92,6 +92,10 @@ it('appends campaign at blob16 and separates campaigns on the same HTML page', a
     'bh-72822-cyrene-20261223',
     'blog-cyrene-20261223',
     'bh-72822-kafka-20261223',
+    'bh-4889-naruto-20261224',
+    'blog-naruto-20261224',
+    'bh-23379-cyberpunk-20261224',
+    'blog-cyberpunk-20261224',
   ]) {
     points = [];
     const response = await visit('/cards/promo-fixture?utm_campaign=' + campaign, { headers: { Referer: 'https://forum.gamer.com.tw/' } });
