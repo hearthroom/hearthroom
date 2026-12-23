@@ -580,6 +580,60 @@ describe("queued seals", () => {
     expect(await env.DB.prepare("SELECT pack_id FROM card_registrations WHERE source_role_id=?").bind(A).first("pack_id")).toBe("pack-1");
   });
 
+  /** 報名截止時這週只剩一次名額；拒絕由資料庫的名額限制產生，不寫死失敗狀態。 */
+  async function oneLeft() {
+    await env.DB.prepare("UPDATE card_events SET rehearsal=0 WHERE id='cup-a'").run();
+    await writeAuthorRatingDraft(env.DB, author, "arkolink", A, GENERAL_RATING, Date.now());
+    expect((await enter(A)).status).toBe(200);
+    const { signup_until: now } = (await env.DB.prepare("SELECT signup_until FROM card_events WHERE id='cup-a'").first<{ signup_until: number }>())!;
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    await env.DB.batch([1, 2].map((n) => env.DB.prepare("INSERT INTO card_registrations(provider,author_num_id,source_role_id,registered_at) VALUES ('arkolink',?,?,?)").bind(AUTHOR, "used-" + n, now - 1)));
+    return { now, queue: async (at: number) => { vi.spyOn(Date, "now").mockReturnValue(at); await queueEntryReviews(env, at); } };
+  }
+  const entryJobs = async () => (await env.DB.prepare("SELECT version_id AS version, state, last_error AS error FROM hosting_seal_jobs WHERE source_role_id=? ORDER BY created_at").bind(A).all<{ version: string; state: string; error: string | null }>()).results;
+
+  it("an entry whose seal is refused because the author's other card took the last use waits, then goes out with a pack", async () => {
+    const { now, queue } = await oneLeft();
+    sealing();
+    await queue(now);
+    const [entryJob] = await entryJobs();
+    expect(entryJob!.state).toBe("queued");
+    const other = await send(B);
+    expect(other.queued).toBe(true);
+    expect(await processSealJob(env, other.versionId, now)).toBe("done");
+    expect(await processSealJob(env, entryJob!.version, now)).toBe("failed");
+    expect(await entryJobs()).toMatchObject([{ state: "failed", error: "403:weekly_quota_exceeded" }]);
+    expect((await mine())[0]).toMatchObject({ review: "none", autoStatus: "failed" });
+    await queue(now + 60_000);
+    expect((await mine())[0]).toMatchObject({ review: "none", autoStatus: "waiting" });
+    expect(await submissions()).toBe(1);
+    await env.DB.prepare("INSERT INTO registration_packs(id,member_id,granted,reason,granted_by,operation_id,created_at) VALUES('pack-1',?,1,'Synthetic',?,'op-1',?)").bind(author, manager, now).run();
+    await queue(now + 120_000);
+    expect(await drainSealJobs(env, now + 120_000)).toMatchObject({ done: 1, failed: 0 });
+    await queue(now + 180_000);
+    expect(await submissions()).toBe(2);
+    expect((await mine())[0]).toMatchObject({ review: "pending" });
+    expect(await env.DB.prepare("SELECT pack_id FROM card_registrations WHERE source_role_id=?").bind(A).first("pack_id")).toBe("pack-1");
+  });
+
+  it("an entry whose seal is refused for quota three times is not sealed again", async () => {
+    const { now, queue } = await oneLeft();
+    // 每次封存進行中，最後一次名額都被別張卡用掉；下一輪之前又空出來
+    const seal = sealing(() => env.DB.prepare("INSERT INTO card_registrations(provider,author_num_id,source_role_id,registered_at) VALUES ('arkolink',?,'taken',?)").bind(AUTHOR, now).run());
+    const outcomes: number[] = [];
+    for (let minute = 0; minute < 5; minute++) {
+      const at = now + minute * 60_000;
+      await env.DB.prepare("DELETE FROM card_registrations WHERE source_role_id='taken'").run();
+      await queue(at);
+      outcomes.push((await drainSealJobs(env, at)).failed);
+    }
+    expect(outcomes).toEqual([1, 1, 1, 0, 0]);
+    expect(seal).toHaveBeenCalledTimes(3);
+    expect((await entryJobs()).map((j) => j.error)).toEqual(Array(3).fill("403:weekly_quota_exceeded"));
+    expect(await submissions()).toBe(0);
+    expect((await mine())[0]).toMatchObject({ review: "none", autoStatus: "failed" });
+  });
+
   it("shows a queued seal as pending", async () => {
     await enter(A);
     expect((await send(A)).queued).toBe(true);
