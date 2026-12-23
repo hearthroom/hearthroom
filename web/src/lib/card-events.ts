@@ -51,7 +51,7 @@ export async function fetchEventCards(id: string, query: { sort?: EventSort; gro
 
 // ---- 作者報名 ----
 /** 自己報的一張卡（形狀同 src/card-events.ts 的 MyEntry）。name 是 null：還沒送審過，站上沒有卡名。removed：被站方移出，不能再報這一屆，也不佔名額。resubmit：被拒，而且截止時不會自動送審。 */
-export interface MyEntry { roleId: string; name: string | null; coverUrl: string | null; review: "none" | "pending" | "approved" | "rejected"; group: number | null; enteredAt: number; removed?: true; published?: true; updateCredits?: number; autoStatus?: string; resubmit?: true }
+export interface MyEntry { roleId: string; name: string | null; coverUrl: string | null; review: "none" | "pending" | "approved" | "rejected"; group: number | null; enteredAt: number; removed?: true; published?: true; updateCredits?: number; autoStatus?: string; waitsUntil?: number; resubmit?: true }
 export interface MyEntries { entries: MyEntry[]; limit: number }
 export interface MyEvent extends MyEntries { event: EventSummary }
 
@@ -88,14 +88,14 @@ export const myEvents = (items: EventSummary[], token: string): Promise<MyEvent[
   Promise.all(items.filter((e) => e.entryMode === "signup" && LIVE.includes(e.phase))
     .map(async (event) => ({ event, ...(await fetchMyEntries(event.id, token)) })));
 /** 預發布已核准的審核單在上架前仍是 pending，對作者要顯示真實的審核進度。 */
-export type EnteredEvent = EventSummary & { heldApproval?: boolean; contentLocked?: boolean; updateCredits?: number; autoStatus?: string };
+export type EnteredEvent = EventSummary & { heldApproval?: boolean; contentLocked?: boolean; updateCredits?: number; autoStatus?: string; waitsUntil?: number };
 /** 首批公開取決於放出時間，內容截止可以更晚。 */
 export const firstBatchDeadline = (e: EventSummary) => e.groups[0]?.releaseAt ?? e.contentUntil!;
 export function entryStatus(m: MyEvent | undefined, roleId: string, now: number): EnteredEvent | null {
   if (!m) return null;
   const e = m.entries.find(e => e.roleId === roleId && !e.removed);
   if (!e) return null;
-  return { ...m.event, heldApproval: e.review === "approved" && !e.published, updateCredits: e.updateCredits, autoStatus: e.autoStatus, contentLocked: !e.updateCredits && eventContentLocked(m.event.phase, m.event.contentUntil, now, m.event.contentResumeAt) };
+  return { ...m.event, heldApproval: e.review === "approved" && !e.published, updateCredits: e.updateCredits, autoStatus: e.autoStatus, waitsUntil: e.waitsUntil, contentLocked: !e.updateCredits && eventContentLocked(m.event.phase, m.event.contentUntil, now, m.event.contentResumeAt) };
 }
 /** 已通過、還沒公開的卡要顯示的字，以卡片代號查。審核單在公開前仍是 pending，只看單子會說成審核中。 */
 export async function heldApprovals(token: string): Promise<Record<string, string>> {
@@ -104,9 +104,13 @@ export async function heldApprovals(token: string): Promise<Record<string, strin
   return Object.fromEntries(mine.flatMap((m) => m.entries.filter((e) => entryStatus(m, e.roleId, list.now)?.heldApproval)
     .map((e) => [e.roleId, m.event.rehearsal ? "events.mine.approved.trial" : "events.mine.approved"])));
 }
-/** 被拒的卡在報名截止前要自己重送時說的話；其他情況是空字串。 */
+/** 截止自動送審時只差送審額度的卡：說明在等什麼、等到什麼時候。 */
+export const quotaWaitNote = (entry: { autoStatus?: string; waitsUntil?: number } | null | undefined): string =>
+  entry?.autoStatus === "waiting" && entry.waitsUntil ? i18n.global.t("events.auto.waiting", { time: monthDayTime(entry.waitsUntil) }) : "";
+/** 不會自動送、要作者自己送時說的話：被拒的卡在報名截止前，或等額度時改過稿的卡在內容截止前；其他情況是空字串。 */
 export const resubmitNote = (event: EventSummary, entry: MyEntry | undefined): string =>
-  entry?.resubmit && event.phase === "signup" && event.signupUntil ? i18n.global.t("events.mine.resubmit", { time: monthDayTime(event.signupUntil) }) : "";
+  entry?.autoStatus === "edited" && event.contentUntil ? i18n.global.t("events.mine.resubmit", { time: monthDayTime(event.contentUntil) })
+    : entry?.resubmit && event.phase === "signup" && event.signupUntil ? i18n.global.t("events.mine.resubmit", { time: monthDayTime(event.signupUntil) }) : "";
 /** 這張卡正在參加哪一屆；沒開功能的人不發請求。 */
 export async function enteredEvent(roleId: string, token: string): Promise<EnteredEvent | null> {
   if (!eventsOpen.value) return null;
@@ -271,7 +275,7 @@ export interface StaffEventInput {
  */
 export interface StaffEntry {
   roleId: string; cardId: string | null; name: string | null; author: string; adult: boolean; adultHidden?: true; review: MyEntry["review"]; group: number | null;
-  updateCredits?: number; autoStatus?: string;
+  updateCredits?: number; autoStatus?: string; waitsUntil?: number;
   state: "entered" | "hidden" | "purged" | "deleted" | "removed";
 }
 export interface StaffEventDetail { canEdit: boolean; event: StaffEvent; entries: StaffEntry[] }

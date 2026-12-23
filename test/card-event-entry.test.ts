@@ -557,6 +557,29 @@ describe("queued seals", () => {
     expect((await mine())[0]!.review).toBe("pending");
   });
 
+  it("an entry that waited for quota becomes one real review and uses the granted pack", async () => {
+    await env.DB.prepare("UPDATE card_events SET rehearsal=0 WHERE id='cup-a'").run();
+    await writeAuthorRatingDraft(env.DB, author, "arkolink", A, GENERAL_RATING, Date.now());
+    expect((await enter(A)).status).toBe(200);
+    const { signup_until: now } = (await env.DB.prepare("SELECT signup_until FROM card_events WHERE id='cup-a'").first<{ signup_until: number }>())!;
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    await env.DB.batch([1, 2, 3].map((n) => env.DB.prepare("INSERT INTO card_registrations(provider,author_num_id,source_role_id,registered_at) VALUES ('arkolink',?,?,?)").bind(AUTHOR, "used-" + n, now - 1)));
+    const seal = sealing();
+    await queueEntryReviews(env, now);
+    expect(await drainSealJobs(env, now)).toMatchObject({ scanned: 0 });
+    expect((await mine())[0]).toMatchObject({ review: "none", autoStatus: "waiting" });
+    await env.DB.prepare("INSERT INTO registration_packs(id,member_id,granted,reason,granted_by,operation_id,created_at) VALUES('pack-1',?,1,'Synthetic',?,'op-1',?)").bind(author, manager, now).run();
+    for (const at of [now + 60_000, now + 120_000]) {
+      vi.spyOn(Date, "now").mockReturnValue(at);
+      await queueEntryReviews(env, at);
+      await drainSealJobs(env, at);
+    }
+    expect(seal).toHaveBeenCalledTimes(1);
+    expect(await submissions()).toBe(1);
+    expect((await mine())[0]).toMatchObject({ review: "pending" });
+    expect(await env.DB.prepare("SELECT pack_id FROM card_registrations WHERE source_role_id=?").bind(A).first("pack_id")).toBe("pack-1");
+  });
+
   it("shows a queued seal as pending", async () => {
     await enter(A);
     expect((await send(A)).queued).toBe(true);

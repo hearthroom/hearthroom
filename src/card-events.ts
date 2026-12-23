@@ -8,6 +8,7 @@ import { REVIEW_ERA_START } from "./card-reward";
 import { beginHostedEdit } from "./hosting";
 import { bumpOp } from "./ops-metrics";
 import { DEFAULT_PROVIDER, type ProviderId } from "./providers";
+import { weekWindow } from "./quota";
 import { FLIP_HIDDEN, resetQueueCountsMemo, retireFlip } from "./review";
 import { type Env, HttpError, pickLocale } from "./types";
 import { ownerCardSource, readOwnerVisibility } from "./work-sharing";
@@ -295,7 +296,7 @@ export async function assignGroups(db: D1Database, id: string, items: { roleId: 
 
 export type EntryReview = "none" | "pending" | "approved" | "rejected";
 /** removed：被站方移出這一屆，不能再報；不佔名額。自己退出的不列。resubmit：被拒，而且截止時不會自動送審。 */
-export interface MyEntry { roleId: string; name: string | null; coverUrl: string | null; review: EntryReview; group: number | null; enteredAt: number; removed?: true; published?: true; updateCredits?: number; autoStatus?: string; resubmit?: true }
+export interface MyEntry { roleId: string; name: string | null; coverUrl: string | null; review: EntryReview; group: number | null; enteredAt: number; removed?: true; published?: true; updateCredits?: number; autoStatus?: string; waitsUntil?: number; resubmit?: true }
 type Entry = { member_id: string; state: "entered" | "withdrawn" | "removed" };
 
 // 以下片段的 e 是 card_event_entries 的別名。
@@ -590,21 +591,33 @@ export const AUTO_REVIEW_SEEN = `(SELECT s.status FROM review_submissions s JOIN
       WHERE c.provider=e.provider AND c.source_role_id=e.source_role_id AND (s.status IN ('pending','approved') OR s.submitted_at>=e.entered_at)
       ORDER BY s.submitted_at DESC,s.rowid DESC LIMIT 1)`;
 
+/**
+ * 截止自動送審時只差送審名額的卡，最多等到什麼時候（裁決 D-20261223-39）：內容截止或那一週名額重算，先到為準，
+ * 新一週的名額留給作者自己用。內容截止不晚於報名截止的活動不等，回 null。
+ */
+export function entryWaitsUntil(signupUntil: number | null, contentUntil: number | null): number | null {
+  return signupUntil === null || contentUntil === null || contentUntil <= signupUntil ? null : Math.min(contentUntil, weekWindow(signupUntil).end);
+}
+/** 給畫面看的自動送審狀態。edited：等名額時改過稿，要作者自己送。期限過了、排程還沒收掉的那一分鐘，直接當成未成功。 */
+const autoState = (auto: string | null, review: EntryReview, until: number | null) =>
+  review !== "none" ? {} : auto === "waiting" && until !== null && Date.now() < until ? { autoStatus: "waiting", waitsUntil: until }
+    : auto === "edited" ? { autoStatus: "edited" } : auto === "failed" || auto === "waiting" ? { autoStatus: "failed" } : {};
+
 /** 還沒送審的卡站上沒有名稱與封面，回 null，由網頁用作者自己的卡片清單補。 */
 export async function myEntries(db: D1Database, eventId: string, memberId: string, lang = "zh"): Promise<MyEntry[]> {
   // 指定索引：不指定時會掃整屆的報名列。
-  const { results } = await db.prepare(`SELECT e.source_role_id, e.state, e.update_credits, e.auto_status, e.group_no, e.entered_at, COALESCE(json_extract(v.public_role, '$.names'), c.names) AS names,
+  const { results } = await db.prepare(`SELECT e.source_role_id, e.state, e.update_credits, e.auto_status, ev.signup_until, ev.content_until, e.group_no, e.entered_at, COALESCE(json_extract(v.public_role, '$.names'), c.names) AS names,
       COALESCE(NULLIF(json_extract(v.public_role, '$.backgroundUrl'), ''), NULLIF(json_extract(v.public_role, '$.avatarUrl'), ''), NULLIF(c.background_url, '')) AS cover,
       c.last_public_version_id IS NOT NULL AND c.event_release_held=0 AS published, ${ENTRY_REVIEW} AS review, ${AUTO_REVIEW_SEEN} AS auto_seen
-    FROM card_event_entries e INDEXED BY card_event_by_member LEFT JOIN cards c ON c.provider = e.provider AND c.source_role_id = e.source_role_id
+    FROM card_event_entries e INDEXED BY card_event_by_member JOIN card_events ev ON ev.id = e.event_id LEFT JOIN cards c ON c.provider = e.provider AND c.source_role_id = e.source_role_id
     ${LATEST_REVIEW()}
     WHERE e.member_id = ? AND e.event_id = ? AND e.state IN ('entered','removed') AND ${NOT_DELETED("e")} ORDER BY e.entered_at, e.source_role_id`)
-    .bind(memberId, eventId).all<{ source_role_id: string; state: Entry["state"]; update_credits: number; auto_status: string | null; group_no: number | null; entered_at: number; published: number; names: string | null; cover: string | null; review: EntryReview; auto_seen: string | null }>();
+    .bind(memberId, eventId).all<{ source_role_id: string; state: Entry["state"]; update_credits: number; auto_status: string | null; signup_until: number | null; content_until: number | null; group_no: number | null; entered_at: number; published: number; names: string | null; cover: string | null; review: EntryReview; auto_seen: string | null }>();
   return results.map((r) => ({
     roleId: r.source_role_id, name: r.names ? pickLocale(JSON.parse(r.names), lang) : null, coverUrl: r.cover, review: r.review, group: r.group_no, enteredAt: r.entered_at,
     ...(r.state === "removed" ? { removed: true as const } : {}),
     ...(r.update_credits ? { updateCredits: r.update_credits } : {}),
-    ...(r.auto_status === "failed" && r.review === "none" ? { autoStatus: "failed" } : {}),
+    ...autoState(r.auto_status, r.review, entryWaitsUntil(r.signup_until, r.content_until)),
     ...(r.published ? { published: true as const } : {}),
     ...(r.review === "rejected" && r.auto_seen && r.auto_seen !== "superseded" ? { resubmit: true as const } : {}),
   }));
@@ -613,7 +626,7 @@ export async function myEntries(db: D1Database, eventId: string, memberId: strin
 /** hidden：審核員刪了、還能復原；purged：已清除；deleted：作者刪了（或正在刪）；removed：站方移出這一屆。自己退出的不列。 */
 export interface StaffEntry {
   roleId: string; cardId: string | null; name: string | null; author: string; adult: boolean; adultHidden?: true; review: EntryReview; group: number | null;
-  updateCredits?: number; autoStatus?: string;
+  updateCredits?: number; autoStatus?: string; waitsUntil?: number;
   state: "entered" | "hidden" | "purged" | "deleted" | "removed";
 }
 
@@ -623,19 +636,19 @@ export interface StaffEntry {
  */
 export async function eventEntries(db: D1Database, eventId: string, lang: string, adultAllowed: boolean): Promise<StaffEntry[]> {
   const { results } = await db.prepare(`SELECT e.source_role_id AS roleId, CAST(COALESCE(c.id, n.num) AS TEXT) AS cardId,
-      e.update_credits AS credits, e.auto_status AS auto, e.group_no AS "group",
+      e.update_credits AS credits, e.auto_status AS auto, ev.signup_until AS signupUntil, ev.content_until AS contentUntil, e.group_no AS "group",
       COALESCE(json_extract(v.public_role, '$.names'), c.names, json_extract(e.signup_preview, '$.names')) AS names, COALESCE(NULLIF(c.author_name, ''), NULLIF(m.display_name, ''), m.handle, '') AS author,
       json_extract(e.signup_preview, '$.adult') IS 1 OR c.rating IS 'R' OR (SELECT s.rating FROM review_submissions s WHERE s.card_id = c.id ORDER BY s.submitted_at DESC, s.rowid DESC LIMIT 1) IS 'R' AS adult, ${ENTRY_REVIEW} AS review,
       CASE WHEN e.state = 'removed' THEN 'removed' WHEN NOT ${NOT_DELETED("e")} THEN 'deleted' WHEN ${STAFF_HIDDEN("e.provider", "e.source_role_id")} THEN 'hidden'
         WHEN EXISTS (SELECT 1 FROM reviewer_card_deletions d WHERE d.provider = e.provider AND d.source_role_id = e.source_role_id AND d.state <> 'restored') THEN 'purged' ELSE 'entered' END AS state
-    FROM card_event_entries e LEFT JOIN cards c ON c.provider = e.provider AND c.source_role_id = e.source_role_id
+    FROM card_event_entries e JOIN card_events ev ON ev.id = e.event_id LEFT JOIN cards c ON c.provider = e.provider AND c.source_role_id = e.source_role_id
     LEFT JOIN card_numbers n ON n.provider = e.provider AND n.source_role_id = e.source_role_id
     LEFT JOIN members m ON m.id = e.member_id
     ${LATEST_REVIEW()}
     WHERE e.event_id = ? AND e.state <> 'withdrawn' ORDER BY e.entered_at, e.source_role_id`)
-    .bind(eventId).all<Omit<StaffEntry, "name" | "adult"> & { names: string | null; adult: number; credits: number; auto: string | null }>();
-  return results.map(({ names, adult, credits, auto, ...r }) => {
+    .bind(eventId).all<Omit<StaffEntry, "name" | "adult"> & { names: string | null; adult: number; credits: number; auto: string | null; signupUntil: number | null; contentUntil: number | null }>();
+  return results.map(({ names, adult, credits, auto, signupUntil, contentUntil, ...r }) => {
     const withheld = adult === 1 && !adultAllowed;
-    return { ...r, ...(credits ? { updateCredits: credits } : {}), ...(auto === "failed" && r.review === "none" ? { autoStatus: "failed" } : {}), adult: adult === 1, name: names && !withheld && r.state !== "purged" && r.state !== "deleted" ? pickLocale(JSON.parse(names), lang) || null : null, ...(withheld ? { adultHidden: true as const } : {}) };
+    return { ...r, ...(credits ? { updateCredits: credits } : {}), ...autoState(auto, r.review, entryWaitsUntil(signupUntil, contentUntil)), adult: adult === 1, name: names && !withheld && r.state !== "purged" && r.state !== "deleted" ? pickLocale(JSON.parse(names), lang) || null : null, ...(withheld ? { adultHidden: true as const } : {}) };
   });
 }

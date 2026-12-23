@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import EventEntryDialog from "@/components/EventEntryDialog.vue";
-import { enterEvent, entryStatus, fetchEvents, myEvents, resubmitNote, uncertain, withdrawEvent, type MyEvent } from "@/lib/card-events";
+import { enterEvent, entryStatus, fetchEvents, myEvents, quotaWaitNote, resubmitNote, uncertain, withdrawEvent, type MyEvent } from "@/lib/card-events";
 import { confirmDialog } from "@/lib/confirm";
 import { monthDayTime } from "@/lib/format";
 import { DEFAULT_PROVIDER } from "@/lib/provider";
@@ -35,6 +35,7 @@ const hint = computed(() => {
   const event = entered.value;
   if (!event) return "";
   if (event.contentLocked) return t("events.editor.locked") + (event.contentResumeAt ? " " + t("events.editor.resume", { time: monthDayTime(event.contentResumeAt) }) : "");
+  if (quotaWaitNote(event)) return quotaWaitNote(event);
   if (event.autoStatus === "failed") return t("events.auto.failed");
   const resubmit = resubmitNote(event, entry.value);
   if (resubmit) return resubmit;
