@@ -319,7 +319,7 @@ describe("live event release", () => {
     const grant = (id = "pack-1", member = author) => env.DB.prepare("INSERT INTO registration_packs(id,member_id,granted,reason,granted_by,operation_id,created_at) VALUES(?,?,1,'Synthetic',?,?,?)")
       .bind(id, member, manager, "op-" + id, Date.now()).run();
     // 屆次是遷移建的，resetDb 不會重建：改過的時間與張數要自己還原
-    afterEach(() => env.DB.prepare("UPDATE card_events SET content_until=?, per_author=1 WHERE id='xmas-2026'").bind(start).run());
+    afterEach(() => env.DB.prepare("UPDATE card_events SET signup_until=?, content_until=?, per_author=1 WHERE id='xmas-2026'").bind(cutoff, start).run());
     /** 這週三次免費額度都用完，時鐘停在報名截止。 */
     async function short() {
       const clock = vi.spyOn(Date, "now").mockReturnValue(cutoff - HOUR);
@@ -395,6 +395,36 @@ describe("live event release", () => {
       expect((await entry())!.auto_status).toBe("failed");
     });
 
+    it("is not held up by refused entries of an event whose quota week is over", async () => {
+      const run = await short();
+      await run(cutoff);
+      await grant();
+      await run(cutoff + 60_000);
+      await env.DB.prepare("UPDATE registration_packs SET member_id=?").bind(manager).run();
+      await env.DB.batch([
+        env.DB.prepare("UPDATE hosting_seal_jobs SET state='failed', last_error='403:weekly_quota_exceeded'"),
+        env.DB.prepare("UPDATE hosting_versions SET state='failed'"),
+      ]);
+      const refused = (role: string) => [
+        env.DB.prepare("INSERT INTO works VALUES (?,?,'arkolink',?,0)").bind("w-" + role, author, role),
+        env.DB.prepare("INSERT INTO hosting_versions(version_id,work_id,member_id,operation_id,source_role_id,provider,rating,rating_answers,created_at,state,visibility_consent) VALUES (?,?,?,?,?,'arkolink','PG','[]',0,'failed','{}')").bind("v-" + role, "w-" + role, author, "v-" + role, role),
+        env.DB.prepare(`INSERT INTO hosting_seal_jobs(version_id,work_id,member_id,provider,source_role_id,account_num_id,expected_epoch,rating_json,draft_role_json,state,last_error,next_attempt_at,created_at,updated_at)
+          VALUES (?,?,?,'arkolink',?,?,1,'{}','{}','failed','403:weekly_quota_exceeded',0,0,0)`).bind("v-" + role, "w-" + role, author, role, AUTHOR),
+        env.DB.prepare("INSERT INTO card_event_entries(event_id,provider,source_role_id,member_id,state,entered_at,updated_at,auto_status,auto_version) VALUES (?,'arkolink',?,?,'entered',1,1,'failed',?)").bind("aaa-older", role, author, "v-" + role),
+      ];
+      await env.DB.prepare(`INSERT INTO card_events(id,kind,entry_mode,state,rehearsal,title,signup_from,signup_until,content_until,per_author,created_at,updated_at)
+        SELECT 'aaa-older',kind,entry_mode,state,rehearsal,title,signup_from,?,?,1,created_at,updated_at FROM card_events WHERE id='xmas-2026'`).bind(cutoff - 7 * DAY_MS, start + DAY_MS).run();
+      try {
+        await env.DB.batch(Array.from({ length: 10 }, (_, i) => refused("old-" + i)).flat());
+        expect((await entry())!.auto_status).toBe("failed");
+        await run(cutoff + 120_000);
+        expect((await entry())!.auto_status).toBe("waiting");
+      } finally {
+        await env.DB.prepare("DELETE FROM card_event_entries WHERE event_id='aaa-older'").run();
+        await env.DB.prepare("DELETE FROM card_events WHERE id='aaa-older'").run();
+      }
+    });
+
     it("stops sending a card that sealing keeps refusing for quota", async () => {
       const run = await short();
       await env.DB.prepare("DELETE FROM card_registrations").run();
@@ -408,17 +438,17 @@ describe("live event release", () => {
       expect([(await jobs()).length, (await entry())!.auto_status]).toEqual([3, "failed"]);
     });
 
-    it("keeps waiting when staff move the content close while the old one is being applied", async () => {
+    it("keeps waiting when staff move the dates while the old ones are being applied", async () => {
       const run = await short();
       await run(cutoff);
-      const real = env.DB, extended = start + HOUR;
+      const real = env.DB;
       const DB = new Proxy(real, { get(db, key) {
         if (key !== "prepare") { const v = Reflect.get(db, key); return typeof v === "function" ? v.bind(db) : v; }
         return (sql: string) => {
           const statement = db.prepare(sql);
           if (!sql.startsWith("UPDATE card_event_entries SET auto_status=?, auto_consent=NULL")) return statement;
           return { bind: (...values: unknown[]) => ({ run: async () => {
-            await db.prepare("UPDATE card_events SET content_until=? WHERE id='xmas-2026'").bind(extended).run();
+            await db.prepare("UPDATE card_events SET signup_until=signup_until+3600000, revision=revision+1 WHERE id='xmas-2026'").run();
             return statement.bind(...values).run();
           } }) };
         };
