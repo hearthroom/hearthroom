@@ -43,6 +43,8 @@ import { reportTarget } from "@/lib/card-reports";
 import type { CommunityCard } from "@/lib/types";
 import PlayInfoPanel from "@/components/PlayInfoPanel.vue";
 import PlayModWindow from "@/components/workshop/PlayModWindow.vue";
+import AdultConsentDialog from "@/components/AdultConsentDialog.vue";
+import { adultAsk, settleAdultAsk } from "@/lib/adult-ask";
 import { playModWindow, recordPlayModDefaultNotice, setPlayModScope } from "@/lib/play-mod-window";
 import { fetchCardWorkshop, fetchPolicy } from "@/lib/workshop";
 import GuestSignInSheet from "@/components/GuestSignInSheet.vue";
@@ -144,6 +146,7 @@ watch(Stage, (stage) => {
 onBeforeUnmount(() => clearTimeout(coverTimer));
 
 // 路由守衛每次導航都會把標題設回預設，換卡（同一個元件實例）之後要再蓋一次
+watch(roleId, () => settleAdultAsk(false));
 watch(roleId, () => { document.title = pageTitle(t("play.title")); }, { immediate: true });
 
 // 卡片 App 網域（lib/site.ts）：這一頁的 manifest 是這張卡的，瀏覽器的「安裝」與 iOS 的「加入主畫面」
@@ -281,7 +284,7 @@ async function replaceLinkedResume(conversationId: string, successorId: string |
   }
 }
 let playerProvider = "";
-onBeforeUnmount(() => { generation++; playReportEntry.value = null; registerPlayCard(null); setPlayShare(null); setPlayModScope(""); setSandboxCard(null); });
+onBeforeUnmount(() => { generation++; playReportEntry.value = null; registerPlayCard(null); setPlayShare(null); setPlayModScope(""); setSandboxCard(null); settleAdultAsk(false); });
 onMounted(() => {
   const app = getCurrentInstance()?.appContext.app;
   if (!app) return;
@@ -503,6 +506,7 @@ watch(locale, () => { void remergeStageMessages(); });
       :settings-changed="playModWindow.settingsChanged" :capacity-pending="!!playModWindow.showCapacity"
       @close="playModWindow.open = false" @capacity="showWorkshopCapacity" @default-notice-shown="recordPlayModDefaultNotice"
     />
+    <AdultConsentDialog v-if="adultAsk.open" higher-rated-extension @close="settleAdultAsk(false)" @done="settleAdultAsk(true)" />
     <GuestSignInSheet v-if="signInOpen" :return-to="route.fullPath" @close="signInOpen = false" />
     <div class="play__toasts" aria-live="polite">
       <div v-for="toast in stageToasts.list" :key="toast.id" class="play__toast" :class="`play__toast--${toast.kind}`" :role="toast.kind === 'error' ? 'alert' : 'status'" :aria-live="toast.kind === 'error' ? 'assertive' : 'polite'" aria-atomic="true">

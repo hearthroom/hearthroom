@@ -24,6 +24,7 @@ import type { Me } from '@/lib/api';
 import { UPSTREAM_API } from "@/lib/config";
 import { deleteCardSave, fetchCardSaves, fetchSandboxSources, putCardSave } from "@/lib/api";
 import { confirmDialog } from "@/lib/confirm";
+import { askAdult } from "@/lib/adult-ask";
 import { useAppearance } from "@/lib/appearance";
 import { loginPath } from "@/lib/login-return";
 import { dropManagedToken } from "@/lib/managed-auth";
@@ -297,6 +298,8 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
           allowed: deps.workshopAllowed,
           openDefaultNotice: (roleId, conversationId, noticeId) => roleId === deps.currentRoleId?.() && openPlayModDefaultNotice(conversationId, noticeId),
         } } : {}),
+      // 卡片要開分級較高的作者 DLC：由網站開聲明窗。沒登入不會走到這裡（舞台先擋）。
+      confirmAdult: () => (deps.session.me ? askAdult() : Promise.resolve(false)),
       ui: {
         toast: (text, kind, durationMs) => pushStageToast(text, kind, durationMs),
         confirm: (o) => confirmDialog({ title: o.title, message: o.content, confirmText: o.confirmText, cancelText: o.cancelText }),
