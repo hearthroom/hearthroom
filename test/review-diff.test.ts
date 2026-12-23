@@ -51,6 +51,11 @@ describe('diffSettings', () => {
     expect(d.fields).toEqual([]);
   });
 
+  it('reports that a cover-only change is outside the comparison', () => {
+    const current = settings({ document: { roleBackground: 'https://cdn.test/replacement.png' } });
+    expect(diffSettings(settings(), current).summary).toMatchObject({ unchanged: true, changedFields: [], coverCompared: false });
+  });
+
   it('treats an entry inserted at the top as one addition, not a cascade of modifications', () => {
     const d = diffSettings(settings(), settings({ entries: [{ name: '序章', content: '一切從這裡開始。' }, ...baseEntries] }));
     expect(d.summary.worldbook).toEqual({ added: 1, removed: 0, modified: 0 });

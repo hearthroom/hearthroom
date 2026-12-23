@@ -138,17 +138,17 @@ it("駁回後重送：基準寫上次駁回版；伺服器帶了上次理由才�
   expect(el2.querySelector("[data-diff-previous]")).toBeNull();
 });
 
-it("沒有任何欄位不同：只寫一句事實，依基準換字", async () => {
+it("已比對欄位未改動時，清楚說明封面未比對", async () => {
   const same = summary({ changedFields: [], setting: { charsAdded: 0, charsRemoved: 0 }, opening: { changed: false, charsBefore: 1, charsAfter: 1 }, worldbook: { added: 0, removed: 0, modified: 0 }, tags: { added: 0, removed: 0 }, totalChanged: 0, unchanged: true });
   mock.result = { state: "ready", baseKind: "approved", diff: diff({ summary: same, fields: [], worldbook: { added: [], removed: [], modified: [] }, rules: { added: 0, removed: 0, modified: 0, items: [] } }) };
   const el = await mount();
-  expect(el.querySelector('[data-diff-state="unchanged"]')!.textContent!.trim()).toBe(t("reviewV2.diff.unchanged.approved"));
+  expect(el.querySelector('[data-diff-state="unchanged"]')!.textContent!.trim()).toBe("已比對的欄位沒有變化，封面沒有比對。");
   expect(el.querySelector("[data-diff-chips]")).toBeNull();
   expect(el.querySelector("[data-diff-mode]")).toBeNull();
   app!.unmount(); document.body.innerHTML = "";
   mock.result = { state: "ready", baseKind: "rejected", diff: diff({ summary: same, fields: [] }) };
   const el2 = await mount();
-  expect(el2.querySelector('[data-diff-state="unchanged"]')!.textContent!.trim()).toBe(t("reviewV2.diff.unchanged.rejected"));
+  expect(el2.querySelector('[data-diff-state="unchanged"]')!.textContent!.trim()).toBe("已比對的欄位沒有變化，封面沒有比對。");
 });
 
 it("沒有基準：說明完整內容在其他分頁；讀不到：說無法比較", async () => {
