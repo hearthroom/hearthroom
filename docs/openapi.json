@@ -2651,7 +2651,8 @@
                               "required": [
                                 "free",
                                 "remaining",
-                                "limit"
+                                "limit",
+                                "resetsAt"
                               ],
                               "properties": {
                                 "free": {
@@ -2667,6 +2668,11 @@
                                   "type": "integer",
                                   "minimum": 1,
                                   "description": "Free replies of this kind per player and day."
+                                },
+                                "resetsAt": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "description": "When the player's allowance starts over (04:00 UTC+8). After that, show only whether this reply was charged."
                                 }
                               }
                             }
@@ -3154,7 +3160,8 @@
                               "required": [
                                 "free",
                                 "remaining",
-                                "limit"
+                                "limit",
+                                "resetsAt"
                               ],
                               "properties": {
                                 "free": {
@@ -3170,6 +3177,11 @@
                                   "type": "integer",
                                   "minimum": 1,
                                   "description": "Free replies of this kind per player and day."
+                                },
+                                "resetsAt": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "description": "When the player's allowance starts over (04:00 UTC+8). After that, show only whether this reply was charged."
                                 }
                               }
                             }
@@ -3459,7 +3471,8 @@
                         "required": [
                           "free",
                           "remaining",
-                          "limit"
+                          "limit",
+                          "resetsAt"
                         ],
                         "properties": {
                           "free": {
@@ -3475,6 +3488,11 @@
                             "type": "integer",
                             "minimum": 1,
                             "description": "Free replies of this kind per player and day."
+                          },
+                          "resetsAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "When the player's allowance starts over (04:00 UTC+8). After that, show only whether this reply was charged."
                           }
                         }
                       }
@@ -4458,7 +4476,8 @@
                                   "required": [
                                     "free",
                                     "remaining",
-                                    "limit"
+                                    "limit",
+                                    "resetsAt"
                                   ],
                                   "properties": {
                                     "free": {
@@ -4474,6 +4493,11 @@
                                       "type": "integer",
                                       "minimum": 1,
                                       "description": "Free replies of this kind per player and day."
+                                    },
+                                    "resetsAt": {
+                                      "type": "string",
+                                      "format": "date-time",
+                                      "description": "When the player's allowance starts over (04:00 UTC+8). After that, show only whether this reply was charged."
                                     }
                                   }
                                 }
@@ -26487,7 +26511,8 @@
             "required": [
               "free",
               "remaining",
-              "limit"
+              "limit",
+              "resetsAt"
             ],
             "properties": {
               "free": {
@@ -26503,6 +26528,11 @@
                 "type": "integer",
                 "minimum": 1,
                 "description": "Free replies of this kind per player and day."
+              },
+              "resetsAt": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the player's allowance starts over (04:00 UTC+8). After that, show only whether this reply was charged."
               }
             }
           },
