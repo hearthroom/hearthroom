@@ -41,3 +41,32 @@ it('keeps the signed-in following count in step so the follow feed picks the rig
   button.click();await settle();expect(session.profile.following).toBe(0);
  }finally{delete session.profile;}
 });
+it('stays quiet when the saved state cannot be read, then saves on tap', async () => {
+ f.request.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ active: false }).mockResolvedValueOnce({ active: true });
+ app = createApp(LibraryToggle, { kind: 'favorites', target: 'a' }).use(i18n); app.mount(el); await settle();
+ const button = el.querySelector('button')!;
+ expect(el.querySelector('[role=alert]')).toBeNull(); expect(button.disabled).toBe(false); expect(button.getAttribute('aria-busy')).toBeNull();
+ expect(button.textContent?.trim()).toBe(i18n.global.t('library.save'));
+ button.click(); await settle(); await settle();
+ expect(f.request.mock.calls.map(c => c[2])).toEqual([undefined, undefined, 'PUT']); expect(button.getAttribute('aria-pressed')).toBe('true');
+});
+it('does not write again when the late read shows the card is already saved', async () => {
+ f.request.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ active: true });
+ app = createApp(LibraryToggle, { kind: 'favorites', target: 'a' }).use(i18n); app.mount(el); await settle();
+ const button = el.querySelector('button')!; button.click(); await settle(); await settle();
+ expect(f.request).toHaveBeenCalledTimes(2); expect(button.getAttribute('aria-pressed')).toBe('true');
+});
+it('says the save did not go through when the read fails again on tap', async () => {
+ f.request.mockRejectedValue(new Error('offline'));
+ app = createApp(LibraryToggle, { kind: 'favorites', target: 'a' }).use(i18n); app.mount(el); await settle();
+ const button = el.querySelector('button')!; button.click(); await settle(); await settle();
+ expect(el.querySelector('[role=alert]')?.textContent).toBe(i18n.global.t('library.saveFailed')); expect(button.disabled).toBe(false);
+});
+it('does not leave the button locked when no credential comes back', async () => {
+ const token = vi.spyOn(f.session, 'accessToken').mockResolvedValue(null as never);
+ app = createApp(LibraryToggle, { kind: 'favorites', target: 'a' }).use(i18n); app.mount(el); await settle();
+ const button = el.querySelector('button')!; expect(button.disabled).toBe(false);
+ button.click(); await settle(); await settle();
+ expect(el.querySelector('[role=alert]')).not.toBeNull(); expect(button.disabled).toBe(false); expect(f.request).not.toHaveBeenCalled();
+ token.mockRestore();
+});

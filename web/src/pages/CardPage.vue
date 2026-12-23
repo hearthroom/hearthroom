@@ -1011,15 +1011,16 @@ a.role__author-who:hover { color: var(--accent-text); }
   .role__genres { grid-column: 1 / -1; margin-top: 0; }
   .role__cta {
     position: fixed; z-index: 15; left: 0; right: 0; bottom: 0;
-    flex-wrap: nowrap; padding: 12px var(--s-4) calc(12px + env(safe-area-inset-bottom, 0px));
+    padding: 12px var(--s-4) calc(12px + env(safe-area-inset-bottom, 0px));
     background: color-mix(in srgb, var(--hr-page-bg) 84%, transparent);
     backdrop-filter: blur(16px) saturate(1.2); -webkit-backdrop-filter: blur(16px) saturate(1.2);
     box-shadow: 0 -1px 0 var(--line);
   }
-  .role__cta > .role__platforms { order: 2; flex: 1; min-width: 0; }
-  .role__cta > .role__platforms :deep(.btn--primary) { width: 100%; min-width: 0; }
-  .role__cta > .library-toggle { order: 1; flex: none; }
-  .role__cta > .sh { order: 1; }
+  /* 收藏、分享、主按鈕永遠同一排；錯誤各自在上方佔滿一行，不跟按鈕搶寬度 */
+  .role__cta > .library-toggle, .role__cta > .role__platforms { display: contents; }
+  .role__cta > .library-toggle :deep([role="alert"]), .role__cta > .role__platforms :deep([role="alert"]) { order: 0; flex: 0 0 100%; max-width: none; margin: 0; }
+  .role__cta > .library-toggle :deep(.btn), .role__cta > .sh { order: 1; flex: none; }
+  .role__cta > .role__platforms :deep(> :is(.btn, .subtle, fieldset)) { order: 2; flex: 1; min-width: 0; margin: 0; }
 
   .role__body { grid-template-columns: minmax(0, 1fr); grid-template-areas: "intro" "versions" "score" "spend" "comments" "info" "more"; gap: var(--s-5); margin-top: var(--s-5); }
   .role__main, .role__side { display: contents; }

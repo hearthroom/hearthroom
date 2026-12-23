@@ -1528,7 +1528,7 @@
   "linked.playHint": "本次游玩使用所选服务的积分，各服务的计费方式可能不同。",
   "linked.connectPlay": "连接账号并游玩",
   "linked.noPlayable": "这张卡目前没有可游玩的公开版本。",
-  "linked.platformLoadFailed": "无法确认这张卡的游玩平台，请重试。",
+  "linked.platformLoadFailed": "这张卡暂时无法开始对话。",
   "linked.error.sync_unsupported_content": "这张卡包含尚未支持跨平台同步的高级内容。来源卡不会改动，也不会创建缺少内容的副本。",
   "linked.error.sync_target_changed": "副本已在其他地方修改。为避免覆盖，同步已停止；请先对比两边的内容。",
   "linked.error.sync_target_published": "副本已公开或正在审核。请先到该平台处理发布状态，再同步修改。",

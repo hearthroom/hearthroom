@@ -14,24 +14,32 @@ const { lp } = useLocalePath();
 const route = useRoute();
 const router = useRouter();
 const { t } = useI18n();
-const active = ref(false), busy = ref(false), ready = ref(false), error = ref('');
+const active = ref(false), busy = ref(false), ready = ref(false), unread = ref(false), error = ref('');
 let sequence = 0;
 async function load() {
   const seq = ++sequence;
-  active.value = false; ready.value = false; error.value = '';
+  active.value = false; ready.value = false; unread.value = false; error.value = '';
   if (!session.me) { ready.value = true; return; }
   if (props.initialActive !== undefined) { active.value=props.initialActive; ready.value=true; return; }
   try {
     const token = await session.accessToken();
-    if (!token) return;
+    if (!token) { if (seq === sequence) unread.value = true; return; }
     const result = await libraryRequest<{ active: boolean; count?: number }>(`${props.kind}/${encodeURIComponent(props.target)}`, token);
     if (seq === sequence) { active.value = result.active; ready.value = true; if (result.count !== undefined) emit('count', result.count); }
-  } catch { if (seq === sequence) error.value = t('library.loadFailed'); }
+    // 讀不到現況不影響玩：不出錯誤，按鈕照常可按，按下時再讀一次（見 toggle）
+  } catch { if (seq === sequence) unread.value = true; }
 }
 async function toggle() {
   if (!session.me) { await router.push(lp(loginPath(route.fullPath))); return; }
-  if (!ready.value) { await load(); return; }
-  busy.value = true; error.value = '';
+  busy.value = true;
+  if (!ready.value) {
+    const reading = load(), seq = sequence;
+    await reading;
+    // 換了對象就不接著寫；原本就收藏了，更新顯示即可
+    if (seq !== sequence || active.value) { busy.value = false; return; }
+    if (!ready.value) { busy.value = false; error.value = t('library.saveFailed'); return; }
+  }
+  error.value = '';
   const seq = sequence, was = active.value;
   try {
     const token = await session.accessToken();
@@ -50,8 +58,8 @@ watch([() => props.target, () => props.kind, () => props.initialActive, () => se
 </script>
 <template>
   <div class="library-toggle">
-    <button type="button" class="btn" :class="{ 'library-toggle--on': active }" :aria-pressed="active" :title="active ? $t(kind === 'favorites' ? 'library.unsave' : 'library.unfollow') : undefined" :aria-label="active ? $t(kind === 'favorites' ? 'library.unsave' : 'library.unfollow') : undefined" :aria-busy="busy || !ready || undefined" :disabled="busy || (!ready && !error && !!session.me)" @click="toggle">
-      {{ $t(!ready && error ? 'library.retry' : kind === 'favorites' ? (active ? 'library.saved' : 'library.save') : (active ? 'library.followed' : 'library.follow')) }}
+    <button type="button" class="btn" :class="{ 'library-toggle--on': active }" :aria-pressed="active" :title="active ? $t(kind === 'favorites' ? 'library.unsave' : 'library.unfollow') : undefined" :aria-label="active ? $t(kind === 'favorites' ? 'library.unsave' : 'library.unfollow') : undefined" :aria-busy="busy || (!ready && !unread) || undefined" :disabled="busy || (!ready && !unread && !!session.me)" @click="toggle">
+      {{ $t(kind === 'favorites' ? (active ? 'library.saved' : 'library.save') : (active ? 'library.followed' : 'library.follow')) }}
     </button>
     <p v-if="error" role="alert" class="library-toggle__error">{{ error }}</p>
   </div>

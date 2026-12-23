@@ -148,15 +148,8 @@ async function play() {
 </script>
 <template>
   <div class="platforms">
-    <p v-if="loading" role="status" class="subtle">
-      {{ $t("linked.loading") }}
-    </p>
-    <p v-if="error" role="alert">
-      {{ $te(error) ? $t(error) : error }}
-      <button class="btn btn--sm" @click="load">
-        {{ $t("linked.retry") }}
-      </button>
-    </p>
+    <p v-if="loading" role="status" class="sr-only">{{ $t("linked.loading") }}</p>
+    <p v-if="error" role="alert" class="platforms__error">{{ $te(error) ? $t(error) : error }}</p>
     <fieldset v-if="platforms.length && !single">
       <legend>{{ $t("linked.playWith") }}</legend>
       <label v-for="p in platforms" :key="p.provider" class="platform">
@@ -188,6 +181,9 @@ async function play() {
           : $t("card.play")
       }}
     </button>
+    <!-- 查詢中先佔住主按鈕的位置，查到時不跳版；查不到就開始不了，主按鈕是重試 -->
+    <button v-else-if="loading" type="button" class="btn btn--primary btn--lg" disabled>{{ $t("linked.loading") }}</button>
+    <button v-else-if="error" type="button" class="btn btn--primary btn--lg" @click="load">{{ $t("linked.retry") }}</button>
   </div>
 </template>
 <style scoped>
@@ -196,6 +192,7 @@ async function play() {
   display: grid;
   gap: var(--s-3);
 }
+.platforms__error { margin: 0; font-size: 14px; line-height: 1.5; color: var(--danger); }
 fieldset {
   border: 0;
   padding: 0;

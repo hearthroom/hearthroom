@@ -103,6 +103,33 @@ it('clears the previous linked balance and ignores late results after switching 
   expect(label()).toBe(i18n.global.t('linked.balanceUnknown'));
 });
 
+// 主按鈕的位置從頭到尾都有一顆同尺寸的按鈕：查詢中不可按、查不到就是「重試」
+it('holds the main button while looking up, and turns it into retry when the lookup fails', async () => {
+  let fail!: () => void;
+  mocks.platforms.mockImplementationOnce(() => new Promise((_, reject) => { fail = () => reject(new Error('offline')); }))
+    .mockResolvedValueOnce([{ provider: 'arkolink', roleId: 'r1', playable: true }]);
+  await mount();
+  const main = () => root.querySelector<HTMLButtonElement>('.btn--primary.btn--lg');
+  expect(main()?.textContent?.trim()).toBe(i18n.global.t('linked.loading'));
+  expect(main()?.disabled).toBe(true);
+  fail(); await settle();
+  expect(root.querySelectorAll('button')).toHaveLength(1);
+  expect(main()?.textContent?.trim()).toBe(i18n.global.t('linked.retry'));
+  expect(root.querySelector('[role=alert]')?.textContent?.trim()).toBe(i18n.global.t('linked.platformLoadFailed'));
+  main()!.click(); await settle();
+  expect(root.querySelector('[role=alert]')).toBeNull();
+  expect(playButton()).toBeDefined();
+});
+
+it('keeps the play button as the way to try again when connecting the account fails', async () => {
+  mocks.platforms.mockResolvedValue([{ provider: 'arkolink', roleId: 'r1', playable: true }]);
+  connections.connectAccount.mockRejectedValueOnce(new Error('offline'));
+  await mount(() => { signedIn(); useSession().profile = { identities: [] } as never; });
+  root.querySelector<HTMLButtonElement>('.btn--primary')!.click(); await settle();
+  expect(root.querySelector('[role=alert]')).not.toBeNull();
+  expect([...root.querySelectorAll('button')].map(b => b.textContent?.trim())).toEqual([i18n.global.t('linked.connectPlay')]);
+});
+
 function signedIn() {
   const session = useSession();
   session.me = { accountNumId: 7, nickName: '', avatar: '' };
