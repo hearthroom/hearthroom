@@ -22,7 +22,7 @@ import { recordConversation } from '@/lib/library';
 import { DEFAULT_PROVIDER, apiBaseOf, can, currentProvider, type ProviderId } from '@/lib/provider';
 import type { Me } from '@/lib/api';
 import { UPSTREAM_API } from "@/lib/config";
-import { deleteCardSave, fetchCardSaves, fetchSandboxSources, putCardSave } from "@/lib/api";
+import { deleteCardSave, fetchCardSaves, registerPlayWindow, writeCardSave, fetchSandboxSources, putCardSave } from "@/lib/api";
 import { confirmDialog } from "@/lib/confirm";
 import { useAppearance } from "@/lib/appearance";
 import { loginPath } from "@/lib/login-return";
@@ -229,10 +229,20 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
       load: async (roleId:string)=>structuredClone(reviewSaves.get(roleId)??{}),
       set: async (roleId:string,key:string,value:unknown)=>{const saved=reviewSaves.get(roleId)??{};saved[key]=structuredClone(value);reviewSaves.set(roleId,saved);},
       remove: async (roleId:string,key:string)=>{const saved=reviewSaves.get(roleId);if(saved)delete saved[key];},
+      windows: {
+        register: async (roleId: string) => structuredClone(reviewSaves.get(roleId) ?? {}),
+        write: async (roleId: string, key: string, change: { value: unknown } | { remove: true }) => {
+          const saved = reviewSaves.get(roleId) ?? {};
+          if ("value" in change) saved[key] = structuredClone(change.value);
+          else delete saved[key];
+          reviewSaves.set(roleId, saved);
+        },
+      },
     } : guest ? {
       load: async (_roleId: string) => ({} as Record<string, unknown>),
       set: async (_roleId: string, _key: string, _value: unknown) => {},
       remove: async (_roleId: string, _key: string) => {},
+      windows: { register: async () => ({} as Record<string, unknown>), write: async () => {} },
     } : {
       load: (roleId: string) => withToken((t) => {
         const entry = pending;
@@ -243,6 +253,17 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
       }),
       set: (roleId: string, key: string, value: unknown) => { invalidate(); return withToken((t) => putCardSave(roleId, key, value, t, provider)); },
       remove: (roleId: string, key: string) => { invalidate(); return withToken((t) => deleteCardSave(roleId, key, t, provider)); },
+      // 同一局一個視窗：登記與寫入都說出是哪段對話、哪個視窗（舞台的 canvas-play-window／canvas-play-saves）
+      windows: {
+        register: (roleId: string, conversationId: string, window: string, number: number) => withToken((t) => {
+          invalidate();
+          return registerPlayWindow(roleId, conversationId, window, number, t, provider);
+        }),
+        write: (roleId: string, key: string, change: { value: unknown } | { remove: true }, writer: { conversationId: string | null; window?: string; seq?: number }) => {
+          invalidate();
+          return withToken((t) => writeCardSave(roleId, key, change, writer, t, provider));
+        },
+      },
     },
   };
 }

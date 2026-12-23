@@ -1229,6 +1229,36 @@ export async function deleteCardSave(roleId: string, key: string, token: string,
   );
 }
 
+/**
+ * 同一局一次只在一個視窗玩：向網站登記這個視窗，同時讀回整份存檔。null：已經有更新的視窗。
+ */
+export async function registerPlayWindow(roleId: string, conversationId: string, window: string, number: number, token: string, provider: ProviderId = currentProvider()): Promise<Record<string, unknown> | null> {
+  try {
+    const body = await json<{ saves: Record<string, unknown> }>(
+      await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/window`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...from(), "X-Provider": provider, ...authHeaders(token) },
+        body: JSON.stringify({ conversationId, window, number }),
+      }),
+    );
+    return body.saves ?? {};
+  } catch (e) {
+    if (e instanceof ApiError && e.code === "play_window_replaced") return null;
+    throw e;
+  }
+}
+
+/** 遊玩頁寫一個存檔，並說出是哪段對話、哪個視窗、第幾筆（見 Worker 的 play-windows）。 */
+export async function writeCardSave(roleId: string, key: string, change: { value: unknown } | { remove: true }, writer: { conversationId: string | null; window?: string; seq?: number }, token: string, provider: ProviderId = currentProvider()): Promise<void> {
+  await json(
+    await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/saves`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...from(), "X-Provider": provider, "X-Device-Token": deviceToken(), ...authHeaders(token) },
+      body: JSON.stringify({ key, ...change, ...writer }),
+    }),
+  );
+}
+
 /** language：目前的介面語言。新成員的國家／地區預設在第一次讀取時決定，要照介面語言，不照瀏覽器語言。 */
 export async function fetchSiteMe(token: string): Promise<SiteMe> {
   return json<SiteMe>(await fetch(`${COMMUNITY_API}/me`, { headers: { ...from(), language: String(i18n.global.locale.value), ...authHeaders(token) } }));
