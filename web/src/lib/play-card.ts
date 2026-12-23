@@ -2,6 +2,8 @@ import { fetchCard, fetchCardPlatforms, fetchReviewDetail } from './api';
 import { copies } from './distribution';
 import { libraryRequest } from './library';
 import { providerFromAlias, type ProviderId } from './provider';
+import type { EarlyPlayCard } from './play-early';
+import { rememberCard } from './card-memory';
 import { fetchOwnedHistory, type HistoryAccessReason, type OwnedHistory } from './owned-history';
 
 /** A 404 from the private resume reads, distinct from a missing public card. */
@@ -23,8 +25,11 @@ interface PlayCardResolved {
  authorSource?: true;
 }
 
-/** Public URLs identify the work; only the selected host's role ID reaches Stage. */
-export async function resolvePlayCard(id: string, provider: ProviderId, language: string, source = false, review?: { id: string; token: string }, resume?: { id: string; token: string; providerToken?: string; resumeFromRole?: string }): Promise<PlayCardResolved> {
+/**
+ * Public URLs identify the work; only the selected host's role ID reaches Stage.
+ * early：登入確認時就出門的讀卡（lib/play-early），只有一般遊玩會帶；哪一份沒讀到就照原本的方式讀那一份。
+ */
+export async function resolvePlayCard(id: string, provider: ProviderId, language: string, source = false, review?: { id: string; token: string }, resume?: { id: string; token: string; providerToken?: string; resumeFromRole?: string }, early?: EarlyPlayCard): Promise<PlayCardResolved> {
   if (review) {
     const detail = await fetchReviewDetail(review.id, review.token);
     if (String(detail.card.id) !== id) throw new Error('review_card_mismatch');
@@ -54,11 +59,15 @@ export async function resolvePlayCard(id: string, provider: ProviderId, language
         resumeConversationId:owned.conversationId,pointerRoleId:previous.pointerRoleId ?? previous.roleId};
     }
   }
-  const early = /^[1-9]\d*$/.test(id);
-  const platformRequest = !source && early ? fetchCardPlatforms(id) : null;
+  const numeric = /^[1-9]\d*$/.test(id);
+  const platformRequest = !source && numeric ? early ? early.platforms.then(found => found ?? fetchCardPlatforms(id)) : fetchCardPlatforms(id) : null;
   platformRequest?.catch(() => {});
   let card: Awaited<ReturnType<typeof fetchCard>>;
-  try { card = await fetchCard(id, language, { quiet: true }); }
+  try {
+    const read = early ? await early.card : null;
+    if (read) rememberCard(read);
+    card = read ?? await fetchCard(id, language, { quiet: true });
+  }
   catch(error) {
     // A playable owned revision can outlive the current share target. Keep the
     // community moderation/sync fence as well as Provider ownership: a generic
