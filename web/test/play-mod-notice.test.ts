@@ -64,6 +64,15 @@ it('retries once on the latest version when the settings moved meanwhile', async
   expect(api.applyConversationMod.mock.calls.map((call) => call[1])).toEqual(['v1', 'v2']);
 });
 
+it('shows again on the next visit when closing it could not be recorded', async () => {
+  await showPlayModNotice(id, 'n1', token);
+  api.applyConversationMod.mockRejectedValueOnce(new Error('offline'));
+  await dismissPlayModNotice();
+  expect(hasSeenDefaultNotice(id, 'n1')).toBe(false);
+  await showPlayModNotice(id, 'n1', token);
+  expect(playModNotice.value).toMatchObject({ id: 'n1' });
+});
+
 it('says nothing when there is nothing new or it cannot be read', async () => {
   api.fetchConversationMods.mockImplementation(async () => ({ ...view('n1'), autoAttached: undefined }));
   await showPlayModNotice(id, 'n1', token);

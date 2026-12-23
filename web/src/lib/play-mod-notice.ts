@@ -1,7 +1,7 @@
 import { shallowRef } from "vue";
 import { ApiError } from "@/lib/api";
 import { applyConversationMod, fetchConversationMods } from "@/lib/workshop";
-import { hasSeenDefaultNotice, markDefaultNoticeSeen, onPlayModScopeTaken, openPlayModWindow, playModWindow, setPlayModScope } from "@/lib/play-mod-window";
+import { forgetDefaultNotice, hasSeenDefaultNotice, markDefaultNoticeSeen, onPlayModScopeTaken, openPlayModWindow, playModWindow, setPlayModScope } from "@/lib/play-mod-window";
 
 type Token = () => Promise<string | null>;
 interface PlayModNotice {
@@ -50,7 +50,7 @@ export async function dismissPlayModNotice() {
     applyConversationMod(notice.conversationId, version, { action: "ack_default_attach", noticeId: notice.id }, bearer);
   try {
     const bearer = await notice.token();
-    if (!bearer) return;
+    if (!bearer) throw new Error("Missing workshop session");
     try {
       await ack(notice.version, bearer);
     } catch (err) {
@@ -58,5 +58,8 @@ export async function dismissPlayModNotice() {
       const latest = await fetchConversationMods(notice.conversationId, bearer);
       if (latest.autoAttached?.id === notice.id) await ack(latest.version, bearer);
     }
-  } catch { /* 沒記到就下次進來再提示一次 */ }
+  } catch {
+    // 沒記到：下次進來再提示一次
+    forgetDefaultNotice(notice.conversationId, notice.id);
+  }
 }

@@ -12,6 +12,7 @@ export const playModWindow = reactive({
 const displayedDefaultNotices = new Set<string>();
 export const hasSeenDefaultNotice = (conversationId: string, noticeId: string) => displayedDefaultNotices.has(`${conversationId}/${noticeId}`);
 export const markDefaultNoticeSeen = (conversationId: string, noticeId: string) => { displayedDefaultNotices.add(`${conversationId}/${noticeId}`); };
+export const forgetDefaultNotice = (conversationId: string, noticeId: string) => { displayedDefaultNotices.delete(`${conversationId}/${noticeId}`); };
 
 let scopeTaken = () => {};
 /** 換了對話或打開視窗時通知短提示收掉。 */
