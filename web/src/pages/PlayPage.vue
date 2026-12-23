@@ -543,6 +543,8 @@ watch(locale, () => { void remergeStageMessages(); });
 .play__notice :deep(span) { flex: 1 1 0; min-width: 0; }
 .play__notice :deep([data-toast-action]) { min-height: var(--h-md); border: 1px solid color-mix(in srgb, var(--accent-text) 34%, transparent); border-radius: var(--r-pill); background: var(--accent-tint); color: var(--accent-text); font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap; }
 .play__notice:lang(ja) { word-break: auto-phrase; }
+/* 會停留的提示：手機讓開頂列的返回與選單鍵 */
+@media (max-width: 760px) { .play__toasts:has(.play__notice) { top: calc(56px + env(safe-area-inset-top, 0px)); } }
 @media (max-width: 480px) {
   .play__notice.action-toast { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-2); }
   .play__notice :deep([data-toast-action]) { grid-row: 2; grid-column: 1 / -1; justify-self: end; min-height: var(--h-lg); }
