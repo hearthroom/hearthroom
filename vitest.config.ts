@@ -1,6 +1,7 @@
+import { basename } from "node:path";
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-pool-workers";
 import { type Request, Response } from "miniflare";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 
 const migrations = await readD1Migrations("./migrations");
 const catalogMigrations = await readD1Migrations("./catalog-migrations");
@@ -19,6 +20,14 @@ function blockExternalRequests() {
     },
   };
 }
+
+// 這三組測試會連續讀寫 D1。搶用同一台 runner 時容易逾時，
+// 甚至在測試還原模擬上游後仍有請求執行。保留原時限及所有端到端步驟。
+const serialD1 = [
+  "test/card-reward-device-cap.test.ts",
+  "test/game-review.test.ts",
+  "test/workshop-outbox-cron.test.ts",
+];
 
 export default defineConfig({
   plugins: [
@@ -73,7 +82,17 @@ export default defineConfig({
   test: {
     // 只跑 Worker 自己的測試。前端在 web/ 有自己的 vitest（環境與別名都不同），
     // 不限定範圍的話這裡會把它掃進來，然後在 workerd 裡解不開 @/ 別名而爆掉。
-    include: ["test/**/*.test.ts"],
+    projects: [
+      {
+        extends: true,
+        test: { name: "workers", include: ["test/**/*.test.ts"], exclude: [...configDefaults.exclude, ...serialD1] },
+      },
+      // 一檔一組，避免與其他檔案同時執行。VITEST_MAX_WORKERS 會覆蓋 fileParallelism 的單工限制。
+      ...serialD1.map((file, index) => ({
+        extends: true as const,
+        test: { name: basename(file, ".test.ts"), include: [file], sequence: { groupOrder: index + 1 } },
+      })),
+    ],
     setupFiles: ["./test/apply-migrations.ts", "./test/no-network.ts"],
     // 私倉 Linux runner 的跨路由與排名維護整合測試曾超過 5 秒。
     ...(process.env.HEARTHROOM_PRIVATE_RELEASE_TESTS === "1" ? { testTimeout: 15_000 } : {}),
