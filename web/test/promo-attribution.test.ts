@@ -115,6 +115,8 @@ it.each([
   ['blog-naruto-20261224', 'RFPEFEJN', 'blog-naruto-20261224', 'blog', 'blog', '/cards/_'],
   ['bh-23379-cyberpunk-20261224', 'J626GC8S', 'bh-23379-cyberpunk-20261224', 'bahamut', 'forum', '/cards/_'],
   ['blog-cyberpunk-20261224', 'J626GC8S', 'blog-cyberpunk-20261224', 'blog', 'blog', '/cards/_'],
+  ['vc-howto-textgame-20261226', '94A9H94Z', 'vc-howto-textgame-20261226', 'vocus', 'blog', '/'],
+  ['blog-howto-textgame-20261226', '94A9H94Z', 'blog-howto-textgame-20261226', 'blog', 'blog', '/'],
   // Each platform owns the traffic for its own year-end links.
   ['bh-hut-fate-20261201', 'UVTEJ3N6', 'bh-hut-fate-20261201', 'bahamut', 'cabin', '/cards/_'],
   ['vc-fate-20261201', 'UVTEJ3N6', 'vc-fate-20261201', 'vocus', 'blog', '/cards/_'],
