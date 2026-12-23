@@ -2131,6 +2131,7 @@
   "ded2173987aef": "One chest draw.",
   "d8770a59e0f80": "When the chest was drawn.",
   "daef7c50bd514": "What the chest was for, for example `checkin`, `task` or `newcomer`.",
+  "d03b2a3a865ba": "Whether completed tasks counted toward this daily chest before their individual rewards were claimed, under the plan and business day of the draw. Only present for daily task chests.",
   "dca8b64ed974e": "True when the pity guarantee decided this draw.",
   "d5a0e33c63acd": "Draws, newest first.",
   "dc9db34af9e0b": "Items and badges the caller owns.",
