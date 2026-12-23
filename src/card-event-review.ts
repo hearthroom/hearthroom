@@ -48,10 +48,35 @@ const TRANSIENT = new Set(["subrequest_limit", "timeout", "unavailable", "d1_ove
 type Due = { event_id: string; provider: ProviderId; source_role_id: string; member_id: string; entered_at: number;
   auto_status: "ready" | "waiting"; auto_consent: string; device_hash: string | null; review: string; signup_until: number; content_until: number | null };
 
+/**
+ * 名額要到封存完成才真的扣，排隊前的檢查擋不住同時送出的另一張（作者自己送的、同裝置的、重疊的排程）。
+ * 封存時才被名額擋下的卡，期限還沒到就放回去等；報名時的同意從封存版本還原。
+ * 同一張被擋三次就不再放回去，免得兩邊算法不一致時每分鐘重封存一次。
+ */
+async function returnShortEntries(db: D1Database, now: number) {
+  const { results } = await db.prepare(`SELECT e.event_id, e.provider, e.source_role_id, e.auto_version, v.signup_until, v.content_until,
+      j.device_hash, json_object('account',j.account_num_id,'providerRevision',json_extract(h.visibility_consent,'$.policyRevision'),
+        'approvalRevision',json_extract(h.visibility_consent,'$.approvalRevision'),'epoch',j.expected_epoch) AS consent
+    FROM card_events v CROSS JOIN card_event_entries e INDEXED BY card_event_entered ON e.event_id=v.id
+    JOIN hosting_seal_jobs j ON j.version_id=e.auto_version JOIN hosting_versions h ON h.version_id=e.auto_version
+    WHERE v.state='open' AND v.signup_until<=?1 AND v.content_until>?1 AND e.state='entered' AND e.auto_status='failed'
+    AND j.state='failed' AND j.last_error='403:weekly_quota_exceeded'
+    AND (SELECT COUNT(*) FROM hosting_versions p JOIN hosting_seal_jobs k ON k.version_id=p.version_id WHERE p.work_id=j.work_id AND k.last_error=j.last_error)<3 LIMIT 10`).bind(now)
+    .all<{ event_id: string; provider: string; source_role_id: string; auto_version: string; signup_until: number; content_until: number; device_hash: string | null; consent: string }>();
+  for (const e of results) {
+    if (now >= entryWaitsUntil(e.signup_until, e.content_until)!) continue;
+    const back = await db.prepare(`UPDATE card_event_entries SET auto_status='waiting', auto_consent=?, device_hash=?, auto_version=NULL, updated_at=?
+      WHERE event_id=? AND provider=? AND source_role_id=? AND state='entered' AND auto_status='failed' AND auto_version=?`)
+      .bind(e.consent, e.device_hash, now, e.event_id, e.provider, e.source_role_id, e.auto_version).run();
+    if (back.meta.changes) await bumpOp(db, "card_event", "quota_wait", "held");
+  }
+}
+
 /** 每次只處理少量卡。報名列、封存版本和排隊工作在同一批建立，重複排程不會重複送審。 */
 export async function queueEntryReviews(env: Env, now: number) {
   if (!reviewEnabled(env)) return;
   const db = env.DB;
+  await returnShortEntries(db, now);
   const due = await db.prepare(`SELECT e.*, v.signup_until, v.content_until,
     ${AUTO_REVIEW_SEEN} AS review
     FROM card_event_entries e JOIN card_events v ON v.id=e.event_id
@@ -67,14 +92,16 @@ export async function queueEntryReviews(env: Env, now: number) {
     ORDER BY e.updated_at, v.content_until, e.entered_at LIMIT 10`).bind(now).all<Due>();
   for (const entry of [...due.results, ...waiting.results]) {
     const { provider, source_role_id: role, member_id: member, event_id: event, device_hash: device } = entry;
-    const finish = (status: string) => db.prepare(`UPDATE card_event_entries SET auto_status=?, auto_consent=NULL, device_hash=NULL
-      WHERE event_id=? AND provider=? AND source_role_id=? AND entered_at=? AND state='entered' AND auto_status=?`)
-      .bind(status, event, provider, role, entry.entered_at, entry.auto_status).run();
+    // 站方剛改了內容截止：這一輪算的期限已經不對，留給下一分鐘照新的期限看。
+    const finish = async (status: string) => (await db.prepare(`UPDATE card_event_entries SET auto_status=?, auto_consent=NULL, device_hash=NULL
+      WHERE event_id=? AND provider=? AND source_role_id=? AND entered_at=? AND state='entered' AND auto_status=?
+      AND (SELECT content_until FROM card_events WHERE id=event_id) IS ?`)
+      .bind(status, event, provider, role, entry.entered_at, entry.auto_status, entry.content_until).run()).meta.changes > 0;
     const held = entry.auto_status === "waiting", until = entryWaitsUntil(entry.signup_until, entry.content_until);
     const canWait = until !== null && now < until;
     /** 暫時性的錯誤還要不要再試：等名額的卡不擋別人，可以試到期限。 */
     const retry = held ? canWait : now - entry.signup_until < RETRY_WINDOW_MS;
-    const giveUp = async () => { await finish("failed"); if (held) await bumpOp(db, "card_event", "quota_wait", "expired"); };
+    const giveUp = async () => { if (await finish("failed") && held) await bumpOp(db, "card_event", "quota_wait", canWait ? "error" : "expired"); };
     try {
       if (held) await db.prepare("UPDATE card_event_entries SET updated_at=? WHERE event_id=? AND provider=? AND source_role_id=? AND auto_status='waiting'").bind(now, event, provider, role).run();
       if (entry.review && entry.review !== "superseded") { await finish("skipped"); continue; }
@@ -94,7 +121,7 @@ export async function queueEntryReviews(env: Env, now: number) {
       }
       const { account, providerRevision, approvalRevision, epoch } = JSON.parse(entry.auto_consent);
       // 等名額期間作者改過稿：跟送審後改稿一樣，由作者改好再自己送。
-      if (held && managed.epoch !== epoch) { await finish("edited"); await bumpOp(db, "card_event", "quota_wait", "edited"); continue; }
+      if (held && managed.epoch !== epoch) { if (await finish("edited")) await bumpOp(db, "card_event", "quota_wait", "edited"); continue; }
       const author = await authorRatingState(db, member, provider, role);
       const rating = evaluateRating(JSON.parse(author.answers ?? "null"));
       await assertAuthorSubmissionRating(db, member, provider, role, rating.rating);
@@ -110,10 +137,10 @@ export async function queueEntryReviews(env: Env, now: number) {
           if (!pack) {
             if (!canWait) { await giveUp(); continue; }
             if (held) continue;
-            await db.prepare(`UPDATE card_event_entries SET auto_status='waiting', auto_consent=?, updated_at=?
+            const hold = await db.prepare(`UPDATE card_event_entries SET auto_status='waiting', auto_consent=?, updated_at=?
               WHERE event_id=? AND provider=? AND source_role_id=? AND entered_at=? AND state='entered' AND auto_status='ready'`)
               .bind(JSON.stringify({ account, providerRevision, approvalRevision, epoch: managed.epoch }), now, event, provider, role, entry.entered_at).run();
-            await bumpOp(db, "card_event", "quota_wait", "held");
+            if (hold.meta.changes) await bumpOp(db, "card_event", "quota_wait", "held");
             continue;
           }
         }

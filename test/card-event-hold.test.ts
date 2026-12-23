@@ -369,6 +369,66 @@ describe("live event release", () => {
       expect(await jobs()).toMatchObject([{ role: A, pack: "pack-1" }]);
     });
 
+    it("goes back to waiting when another card took the quota while this one was being sealed", async () => {
+      const run = await short();
+      await run(cutoff);
+      await grant();
+      await run(cutoff + 60_000);
+      const sealFails = (error: string) => env.DB.batch([
+        env.DB.prepare("UPDATE hosting_seal_jobs SET state='failed', last_error=? WHERE state='queued'").bind(error),
+        env.DB.prepare("UPDATE hosting_versions SET state='failed' WHERE state='preparing'"),
+      ]);
+      await env.DB.prepare("INSERT INTO card_registrations(provider,author_num_id,source_role_id,registered_at,pack_id) VALUES ('arkolink',?,'other-card',?,'pack-1')").bind(AUTHOR, cutoff + 60_000).run();
+      await sealFails("403:weekly_quota_exceeded");
+      expect((await entry())!.auto_status).toBe("failed");
+      await run(cutoff + 120_000);
+      expect(await entry()).toMatchObject({ auto_status: "waiting", auto_consent: expect.any(String) });
+      await grant("pack-2");
+      await run(cutoff + 180_000);
+      expect(await jobs()).toEqual([{ role: A, state: "failed", pack: "pack-1" }, { role: A, state: "queued", pack: "pack-2" }]);
+      // 名額以外的原因、或期限已經過了，都照樣是未成功
+      await sealFails("403:content_rejected");
+      await run(cutoff + 240_000);
+      expect((await entry())!.auto_status).toBe("failed");
+      await env.DB.prepare("UPDATE hosting_seal_jobs SET last_error='403:weekly_quota_exceeded'").run();
+      await run(start);
+      expect((await entry())!.auto_status).toBe("failed");
+    });
+
+    it("stops sending a card that sealing keeps refusing for quota", async () => {
+      const run = await short();
+      await env.DB.prepare("DELETE FROM card_registrations").run();
+      for (let minute = 0; minute < 6; minute++) {
+        await run(cutoff + minute * 60_000);
+        await env.DB.batch([
+          env.DB.prepare("UPDATE hosting_seal_jobs SET state='failed', last_error='403:weekly_quota_exceeded' WHERE state='queued'"),
+          env.DB.prepare("UPDATE hosting_versions SET state='failed' WHERE state='preparing'"),
+        ]);
+      }
+      expect([(await jobs()).length, (await entry())!.auto_status]).toEqual([3, "failed"]);
+    });
+
+    it("keeps waiting when staff move the content close while the old one is being applied", async () => {
+      const run = await short();
+      await run(cutoff);
+      const real = env.DB, extended = start + HOUR;
+      const DB = new Proxy(real, { get(db, key) {
+        if (key !== "prepare") { const v = Reflect.get(db, key); return typeof v === "function" ? v.bind(db) : v; }
+        return (sql: string) => {
+          const statement = db.prepare(sql);
+          if (!sql.startsWith("UPDATE card_event_entries SET auto_status=?, auto_consent=NULL")) return statement;
+          return { bind: (...values: unknown[]) => ({ run: async () => {
+            await db.prepare("UPDATE card_events SET content_until=? WHERE id='xmas-2026'").bind(extended).run();
+            return statement.bind(...values).run();
+          } }) };
+        };
+      } });
+      vi.spyOn(Date, "now").mockReturnValue(start);
+      await queueEntryReviews({ ...env, DB } as typeof env, start);
+      expect(await entry()).toMatchObject({ auto_status: "waiting", auto_consent: expect.any(String) });
+      expect((await first<{ n: number }>("SELECT COALESCE(SUM(value),0) AS n FROM ops_metrics WHERE operation='quota_wait' AND outcome='expired'"))!.n).toBe(0);
+    });
+
     it("does not spend the next week's quota", async () => {
       const run = await short();
       const week = Date.parse("2026-12-28T08:00:00+08:00");
