@@ -55,6 +55,7 @@ const SCENARIOS = {
   pending: { status: "memory_pending", memoryHeldCredits: 0 },
   "resumed-pending": { status: "memory_pending", memoryHeldCredits: 0, memoryActualCredits: 300, memoryCompletedSegments: 3 },
   "waived-pending": { status: "memory_pending", memoryHeldCredits: 0, memoryWaived: true },
+  "retry-wait": { ...running, memoryWaitReason: "retry", memoryCompletedMessages: 480, memoryTotalMessages: 1_520, memoryActualCredits: 300, memoryHeldCredits: 860, memoryCompletedSegments: 3 },
   held: { ...running, memoryActualCredits: 300, memoryHeldCredits: 860, memoryCompletedSegments: 3 },
   atcap: { ...running, memoryActualCredits: 1_160, memoryCompletedSegments: 8 },
   waived: { ...running, memoryCompletedSegments: 4, memoryWaived: true },
@@ -113,6 +114,7 @@ export function handleImports({ m, path, url, body, json, res }) {
         memoryRebuildStatus: status, importJobId: j.importId, memoryCompletedSegments: j.memoryCompletedSegments, memoryTotalSegments: j.memoryTotalSegments,
         memoryEstimatedSeconds: 540, memoryActualCredits: j.memoryActualCredits, memoryEstimatedCredits: j.memoryEstimatedCredits,
         ...(typeof j.memoryHeldCredits === "number" ? { memoryHeldCredits: j.memoryHeldCredits } : {}),
+        ...(j.memoryWaitReason ? { memoryWaitReason: j.memoryWaitReason, memoryCompletedMessages: j.memoryCompletedMessages, memoryTotalMessages: j.memoryTotalMessages } : {}),
         ...(j.errorCode ? { memoryErrorCode: j.errorCode } : {}),
       } : {}),
     }), true;

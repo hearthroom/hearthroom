@@ -24874,6 +24874,12 @@
                   "hideMetaNotes": {
                     "type": "boolean",
                     "description": "Whether to omit non-dialogue meta notes from memory rebuild."
+                  },
+                  "maxCredits": {
+                    "type": "integer",
+                    "format": "int64",
+                    "minimum": 0,
+                    "description": "The credit ceiling the user was shown, from the latest `preview.maxCredits`. Required when this commit places a new credit hold: without it, or when the current ceiling is higher, the commit is refused and nothing is charged. Not required when `rebuildMemory` is false, when `memoryWaived` is true, or when repeating a commit that was already accepted."
                   }
                 }
               }
@@ -24932,11 +24938,38 @@
             }
           },
           "409": {
-            "description": "`import_state_conflict`, `import_already_committed`, or `conversation_limit_reached`.",
+            "description": "`quote_changed` — `maxCredits` is missing or lower than the current ceiling, or `preview.tooLong` is now true; nothing was charged. Read the import job again, show the new quote and ask the user to confirm. Otherwise `import_state_conflict`, `import_already_committed`, or `conversation_limit_reached`.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Error"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "detail": {
+                          "type": "object",
+                          "properties": {
+                            "reason": {
+                              "type": "string",
+                              "enum": [
+                                "missing_max_credits"
+                              ]
+                            },
+                            "field": {
+                              "type": "string",
+                              "enum": [
+                                "maxCredits"
+                              ]
+                            }
+                          },
+                          "description": "Which required field was not sent. Present on `quote_changed` only when `maxCredits` is missing."
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -42324,7 +42357,11 @@
           },
           "sufficientBalance": {
             "type": "boolean",
-            "description": "Whether `availableCredits` covers `maxCredits`, the amount held when the rebuild starts."
+            "description": "Whether `availableCredits` covers `maxCredits`, the amount held before the rebuild starts."
+          },
+          "tooLong": {
+            "type": "boolean",
+            "description": "`true` when the conversation is too long for its memory to be rebuilt. A commit with `rebuildMemory` set to true is refused with `409 quote_changed`. Absent otherwise."
           }
         }
       },
@@ -42449,7 +42486,7 @@
           "memoryMaxCredits": {
             "type": "integer",
             "format": "int64",
-            "description": "Per-import credit cap for memory rebuild. The whole cap is held when the rebuild starts; usage above it is not charged."
+            "description": "Per-import credit cap for memory rebuild. The whole cap is held before the rebuild starts; usage above it is not charged."
           },
           "memoryActualCredits": {
             "type": "integer",
@@ -42459,12 +42496,12 @@
           "memoryHeldCredits": {
             "type": "integer",
             "format": "int64",
-            "description": "Part of the cap still held by a running rebuild; `0` when the rebuild is not running."
+            "description": "Part of the cap still held for this rebuild, including while it waits to start; `0` when nothing is held."
           },
           "memoryRefundedCredits": {
             "type": "integer",
             "format": "int64",
-            "description": "Held credits returned after the rebuild settled, summed over every resume. Present only when the rebuild held credits."
+            "description": "Held credits returned when the rebuild ended: the cap minus what was charged. Present only after a rebuild that held credits has ended."
           },
           "memoryWaived": {
             "type": "boolean",
@@ -42481,6 +42518,57 @@
           "memoryFailedSegments": {
             "type": "integer",
             "description": "Failed memory rebuild segment attempts."
+          },
+          "memoryWaitReason": {
+            "type": "string",
+            "enum": [
+              "own_import",
+              "capacity",
+              "retry"
+            ],
+            "description": "An optional reason for waiting. Pending imports can wait for another import by this player (own_import) or a free worker (capacity). A running import set aside for automatic retry has no active worker (retry). Only then may the player request deletion of a running import. The server checks again and can reject deletion if work has resumed. Deletion cancels future attempts and releases the unused hold on cleanup."
+          },
+          "memoryQueueAhead": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Estimated number of eligible imports ahead at the last status check. Only present for capacity waits."
+          },
+          "memoryStage": {
+            "type": "string",
+            "enum": [
+              "reading",
+              "merging"
+            ],
+            "description": "Current step of a running rebuild. `reading`: summarizing messages not covered yet. `merging`: combining earlier notes; `memoryCompletedMessages` does not change during this step. Present only while the rebuild is running."
+          },
+          "memoryCompletedMessages": {
+            "type": "integer",
+            "description": "Messages the rebuild has covered so far. The latest messages are kept in full, so this stays below `memoryTotalMessages` until the rebuild finishes. Present while `status` is `memory_pending`, `memory_running` or `memory_failed`."
+          },
+          "memoryTotalMessages": {
+            "type": "integer",
+            "description": "Messages in the imported conversation, for showing progress with `memoryCompletedMessages`. Present under the same conditions."
+          },
+          "memoryDelayed": {
+            "type": "boolean",
+            "description": "`true` when a running rebuild is taking clearly longer than estimated. It is still running. Absent otherwise."
+          },
+          "memoryStalled": {
+            "type": "boolean",
+            "description": "`true` when a running rebuild has made no progress for an extended period. The server keeps trying; no retry call is needed. When `memoryDelayed` is also present, use this one. Absent otherwise."
+          },
+          "memoryResumable": {
+            "type": "boolean",
+            "description": "Whether the retry route can continue a stopped rebuild. Present only when `status` is `memory_failed`. Read it from the single-import route; the list route does not check and always returns `false`."
+          },
+          "memoryRemainingCap": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Credits held before a stopped rebuild continues. Present only on the single-import route, when `status` is `memory_failed` and the rebuild is not free."
+          },
+          "memoryPartSkipped": {
+            "type": "boolean",
+            "description": "`true` when the rebuild finished but part of the conversation has no memory notes. All messages were still imported. Absent otherwise."
           },
           "rawDeleted": {
             "type": "boolean",

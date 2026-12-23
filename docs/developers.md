@@ -100,7 +100,7 @@ A reconnect must reuse the stream identity and replay position instead of submit
 
 Response preferences require `responseSettingsVersion=1`. Media search, ordering and authored relative paths require the corresponding returned capabilities. Multiple reply suggestions and Agent preparation also depend on service support. A matching path alone does not prove a capability is enabled.
 
-Prices, balances, model availability, storage limits and retention policies are determined by the connected service. Clients must use returned capabilities and cost information, obtain confirmation for paid actions where required, and preserve the distinction between a completed response, partial output, cancellation and failure.
+Prices, balances, model availability, storage limits and retention policies are determined by the connected service. Clients must use returned capabilities and cost information, obtain confirmation for paid actions where required, and preserve the distinction between a completed response, partial output, cancellation and failure. When confirming a conversation import that costs credits, send the credit ceiling the user saw as `maxCredits`. Without it the request is refused with `409 quote_changed` and nothing is charged.
 
 Service errors and authentication failures follow the endpoint-specific schemas and the integration reference's Notes section. They are separate from the community error envelope above. Unknown optional features should remain unavailable rather than be inferred from a service name.
 

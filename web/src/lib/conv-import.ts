@@ -59,6 +59,8 @@ export interface ImportPreview {
   estimatedSeconds: number;
   availableCredits?: number;
   sufficientBalance?: boolean;
+  /** The chat cannot be organised at all; committing it is refused. */
+  tooLong?: boolean;
 }
 
 export interface ImportJob {
@@ -89,6 +91,24 @@ export interface ImportJob {
   memoryTotalSegments: number;
   memoryCompletedSegments: number;
   memoryFailedSegments: number;
+  /** Messages already organised out of a fixed total. Absent from servers that only count sections. */
+  memoryCompletedMessages?: number;
+  memoryTotalMessages?: number;
+  /** Only while running: `reading` or `merging`. Unknown values get the ordinary rebuilding copy. */
+  memoryStage?: string;
+  /** Only while running and only when true: past its estimate; no progress for hours, which wins over the first. */
+  memoryDelayed?: boolean;
+  memoryStalled?: boolean;
+  /** A running rebuild only allows deletion while explicitly waiting for retry. */
+  memoryWaitReason?: string;
+  /** Only while queued: imports ahead of this one; 0 means it is next. */
+  memoryQueueAhead?: number;
+  /** Only on a stopped rebuild read by itself: true when the player may start it again. */
+  memoryResumable?: boolean;
+  /** 有一小段被內容限制擋下而略過，那段沒收點；只在完成後出現。 */
+  memoryPartSkipped?: boolean;
+  /** Only on a stopped rebuild: what going on would hold. Absent when the import is free. */
+  memoryRemainingCap?: number;
   preview?: ImportPreview;
   errorCode?: string;
   errorLine?: number;
@@ -99,10 +119,44 @@ export interface ImportJob {
   updatedAt: string;
 }
 
+/**
+ * How long one progress check may take, sign-in included, before the page gives up on it and asks again.
+ * Without it a token or a GET that never settles freezes the page on old progress.
+ */
+export const PROGRESS_POLL_DEADLINE_MS = 15_000;
+
+type MessageProgressSource = Pick<ImportJob, "memoryCompletedMessages" | "memoryTotalMessages">;
+
+/**
+ * Organised messages of an unfinished rebuild, or undefined when the server sent no usable counts.
+ * Sections are never a substitute: their total is an estimate that grows during the rebuild.
+ * The bar stops at 99% because only the finished status may look finished.
+ */
+export function messageProgress(source: MessageProgressSource): { done: number; total: number; ratio: number } | undefined {
+  const { memoryCompletedMessages: done, memoryTotalMessages: total } = source;
+  if (typeof done !== "number" || typeof total !== "number" || !(done >= 0) || !(total > 0)) return undefined;
+  return { done, total, ratio: Math.min(0.99, done / total) };
+}
+
+export type RebuildWait = { kind: "starting" } | { kind: "own" } | { kind: "queue"; ahead: number } | { kind: "waiting" };
+
+/**
+ * Why a queued rebuild has not started. No reason means it starts right away, but only from a
+ * server that reports message counts: older ones, and imports whose size is unknown, send neither.
+ * A reason this build does not know says only that it waits.
+ */
+export function rebuildWait(source: MessageProgressSource & { memoryWaitReason?: string; memoryQueueAhead?: number }): RebuildWait {
+  if (source.memoryWaitReason === "own_import") return { kind: "own" };
+  if (source.memoryWaitReason === "capacity" && typeof source.memoryQueueAhead === "number") return { kind: "queue", ahead: source.memoryQueueAhead };
+  return { kind: !source.memoryWaitReason && messageProgress(source) ? "starting" : "waiting" };
+}
+
 export interface CommitImportOptions {
   title?: string;
   branchPolicy?: BranchPolicy;
   rebuildMemory: boolean;
+  /** The most the player was told this can cost; a higher one is refused with `quote_changed`. */
+  maxCredits: number;
 }
 
 export const PRE_CONVERSATION_ACTIVE_STATUSES: ReadonlySet<ImportStatus> = new Set([
@@ -114,6 +168,48 @@ export const PRE_CONVERSATION_ACTIVE_STATUSES: ReadonlySet<ImportStatus> = new S
   "importing",
   "failed",
 ]);
+
+export function isMemoryImport(status: ImportStatus): boolean {
+  return status === "memory_pending" || status === "memory_running" || status === "memory_failed";
+}
+
+export function waitingForRebuildRetry(source: ImportJob | ConversationSummary): boolean {
+  return source.memoryWaitReason === "retry" &&
+    ("status" in source ? source.status === "memory_running" : source.memoryRebuildStatus === "running");
+}
+
+/** Status shared by the import picker and the temporary link in Recents. */
+export function importProgressLabel(job: ImportJob): string {
+  switch (job.status) {
+    case "memory_pending": return "importChat.chip.pending";
+    case "memory_running": return waitingForRebuildRetry(job) ? "importChat.chip.retryWait" : "importChat.chip.rebuilding";
+    case "memory_failed": return "importChat.chip.failed";
+    case "ready": return job.memoryTotalSegments ? "importChat.done.titleWithMemory" : "importChat.done.titleHistoryOnly";
+    default: return "";
+  }
+}
+
+// The player may leave immediately after confirming, before a conversation
+// exists to record in Recents. Keep a link only for jobs seen in that gap.
+// Storage is a hint, never a source of rows: only show jobs returned by the API.
+const linkKey = "hr.import.unlinked";
+const unlinked = new Set<string>();
+try {
+  const saved = JSON.parse(sessionStorage.getItem(linkKey) || "[]");
+  if (Array.isArray(saved)) for (const id of saved.slice(-20)) if (typeof id === "string") unlinked.add(id);
+} catch { /* private browsing */ }
+
+export function markImportUnlinked(id: string, pending: boolean) {
+  if (unlinked.has(id) === pending) return;
+  if (pending) unlinked.add(id);
+  else unlinked.delete(id);
+  if (unlinked.size > 20) unlinked.delete(unlinked.values().next().value!);
+  try { sessionStorage.setItem(linkKey, JSON.stringify([...unlinked])); } catch { /* in-memory only */ }
+}
+
+export function isUnlinkedImport(job: ImportJob): boolean {
+  return unlinked.has(job.importId) && (job.status === "ready" || isMemoryImport(job.status));
+}
 
 export const RETRYABLE_FAILED_CODES: ReadonlySet<string> = new Set([
   "storage_read_failed",
@@ -148,7 +244,7 @@ export type RebuildHoldView =
 
 /**
  * What the rebuild page says about held credits, matched to the wallet balance.
- * The cap is held only once a rebuild is running; queued jobs hold nothing yet.
+ * Segment imports reserve the cap at confirmation. Older jobs can still queue without a hold.
  * A running job with no hold but some spend started before holds existed and keeps the old rows.
  */
 export function rebuildHoldView(job: ImportJob): RebuildHoldView {
@@ -159,9 +255,9 @@ export function rebuildHoldView(job: ImportJob): RebuildHoldView {
   if (typeof job.memoryHeldCredits !== "number") return { kind: "legacy" };
   const maxCredits = job.memoryMaxCredits || 0;
   const actual = job.memoryActualCredits || 0;
+  if (job.memoryHeldCredits > 0) return { kind: "held", held: job.memoryHeldCredits, actual, maxCredits };
   // A resumed rebuild holds only what is left of the cap, so the queued note about holding the cap fits first runs only.
   if (job.status === "memory_pending") return maxCredits > 0 && actual === 0 ? { kind: "pending", maxCredits } : { kind: "legacy" };
-  if (job.memoryHeldCredits > 0) return { kind: "held", held: job.memoryHeldCredits, actual, maxCredits };
   if (maxCredits > 0 && actual >= maxCredits) return { kind: "atCap", maxCredits };
   return { kind: "legacy" };
 }
@@ -191,16 +287,33 @@ export function importSettlement(job: ImportJob): ImportSettlement {
   return { kind: "actualOnly", actual };
 }
 
-/** Credits a recent-chat row reports as held: only while running and still holding some. */
-/** The commit confirmation copy: a waived import holds and charges nothing, so it gets its own wording. */
-export function commitConfirmKeys(job: Pick<ImportJob, "memoryWaived">): { title: string; body: string; submit: string } {
-  return job.memoryWaived === true
-    ? { title: "importChat.confirm.waivedTitle", body: "importChat.confirm.waivedBody", submit: "importChat.confirm.waivedSubmit" }
-    : { title: "importChat.confirm.title", body: "importChat.confirm.body", submit: "importChat.confirm.submit" };
+/**
+ * What a running rebuild says once it is late: past its estimate, or with no progress for hours.
+ * It retries by itself either way, so there is nothing for the player to do.
+ */
+export function slowNote(job: { memoryDelayed?: boolean; memoryStalled?: boolean }): string {
+  return job.memoryStalled ? "importChat.rebuild.stalled" : job.memoryDelayed ? "importChat.rebuild.delayed" : "";
 }
 
+/** What a stopped rebuild says, as whole sentences to join. Only one the server lets go on says what is kept. */
+export function stoppedSentences(
+  job: Pick<ImportJob, "memoryResumable" | "memoryRefundedCredits" | "memoryCompletedMessages" | "memoryTotalMessages">,
+): string[] {
+  if (job.memoryResumable !== true) return ["importChat.failed.cannotContinue"];
+  return [
+    messageProgress(job)?.done ? "importChat.failed.saved" : "importChat.failed.savedNone",
+    ...((job.memoryRefundedCredits ?? 0) > 0 ? ["importChat.failed.refunded"] : []),
+  ];
+}
+
+/** The commit confirmation copy: a waived import holds and charges nothing, so it gets its own wording. */
+export function commitConfirmBody(job: Pick<ImportJob, "memoryWaived">): string {
+  return job.memoryWaived === true ? "importChat.confirm.waivedBody" : "importChat.confirm.body";
+}
+
+/** Credits a recent-chat row reports as held: only while pending or running with an active hold. */
 export function conversationHeldCredits(chat: Pick<ConversationSummary, "memoryRebuildStatus" | "memoryHeldCredits">): number {
-  if (chat.memoryRebuildStatus !== "running") return 0;
+  if (chat.memoryRebuildStatus !== "running" && chat.memoryRebuildStatus !== "pending") return 0;
   return Math.max(0, chat.memoryHeldCredits ?? 0);
 }
 
@@ -235,10 +348,11 @@ export async function listImportJobs(
   return Array.isArray(data.imports) ? data.imports : [];
 }
 
-export async function getImportJob(token: string, importId: string): Promise<ImportJob> {
+export async function getImportJob(token: string, importId: string, signal?: AbortSignal): Promise<ImportJob> {
   const res = await fetch(`${BASE}/${encodeURIComponent(importId)}`, {
     headers: authHeaders(token),
     cache: "no-store",
+    signal,
   });
   return upstreamJson<ImportJob>(res);
 }
@@ -373,14 +487,6 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
-export function modelDisplayName(code?: string): string {
-  if (!code) return "DeepSeek V4.1 Flash";
-  if (code.toLowerCase().includes("deepseek-v4.1-flash") || code.toLowerCase().includes("deepseek-v4-flash")) {
-    return "DeepSeek V4.1 Flash";
-  }
-  return code;
-}
-
 export function mapImportErrorMessage(
   code: string | undefined,
   errorLine: number | undefined,
@@ -467,6 +573,11 @@ export function extractApiCode(err: unknown): { status: number; code: string } {
  */
 export function isImportPaused(err: unknown): boolean {
   return err instanceof ApiError && err.code === "import_unavailable";
+}
+
+/** The cost went up after the page was read: nothing was started or charged. */
+export function isQuoteChanged(err: unknown): boolean {
+  return err instanceof ApiError && err.status === 409 && err.code === "quote_changed";
 }
 
 /**
