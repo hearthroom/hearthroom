@@ -514,7 +514,7 @@ watch(locale, () => { void remergeStageMessages(); });
         <svg v-if="toast.kind === 'error' || toast.kind === 'warning'" class="play__toast-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 3v1"/></svg>
         <span>{{ toast.text }}</span>
       </div>
-      <ActionToast v-for="notice in stageNotices.list" :key="notice.id" class="play__toast play__toast--warning play__notice" :message="notice.text" :action-label="notice.actionLabel" :busy="notice.busy" :close-label="t('dialog.close')" @action="notice.run()" @dismiss="dismissStageNotice(notice.id)" />
+      <ActionToast v-for="notice in stageNotices.list" :key="notice.id" class="play__toast play__toast--warning play__notice" data-stage-notice :message="notice.text" :action-label="notice.actionLabel" :busy="notice.busy" :close-label="t('dialog.close')" @action="notice.run()" @dismiss="dismissStageNotice(notice.id)" />
     </div>
   </div>
 </template>
