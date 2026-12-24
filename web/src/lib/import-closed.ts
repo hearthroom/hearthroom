@@ -3,4 +3,4 @@
  * 正在整理的照常顯示進度，讀紀錄、刪除、取消照常。伺服器另有暫停開關，這裡只負責把話說清楚。
  * 開放時先開伺服器，再把這裡改成 false。伺服器目前沒有介面說出暫停狀態；有了之後改成跟著它走，這個常數就可以刪。
  */
-export const IMPORTS_CLOSED: boolean = true;
+export const IMPORTS_CLOSED: boolean = false;
