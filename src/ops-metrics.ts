@@ -21,7 +21,7 @@ const METRICS = {
       "/v1/tags", "/v1/tags/counts", "/v1/authors", "/v1/fandoms", "/v1/suggest",
       "/v1/me/conversations", "/v1/me/cards", "/v1/me/header-summary", "/v1/me/community/notifications/summary",
       "/v1/updates", "/v1/announcements", "/v1/me/suki/visit", "/v1/auth/start", "/v1/auth/token",
-      "/internal/workshop/default-attach-access", "other",
+      "/internal/workshop/default-attach-access", "/internal/cards/restricted", "other",
     ],
     outcomes: ["d1_overloaded", "d1_timeout", "d1_reset", "d1_connection", "other"],
   },
