@@ -106,7 +106,18 @@ test('sitemap files reach the Worker instead of the SPA shell',()=>{
 test('Provider moderation webhook reaches the Worker instead of the asset layer',()=>{
  const config=readFileSync(new URL('../wrangler.toml',import.meta.url),'utf8');
  const routes=/run_worker_first\s*=\s*\[([\s\S]*?)\]/.exec(config)?.[1]??'';
- assert.match(routes,/["]\/internal\/provider\/moderation-webhook["]/);
+ const patterns=[...routes.matchAll(/"([^"]+)"/g)].map(match=>match[1]);
+ const path='/internal/provider/moderation-webhook';
+ assert.ok(patterns.some(p=>p.endsWith('*')?path.startsWith(p.slice(0,-1)):path===p),'moderation webhook bypasses Worker');
+});
+
+test('any internal endpoint reaches the Worker instead of answering with the SPA page',()=>{
+ const config=readFileSync(new URL('../wrangler.toml',import.meta.url),'utf8');
+ const routes=/run_worker_first\s*=\s*\[([\s\S]*?)\]/.exec(config)?.[1]??'';
+ const patterns=[...routes.matchAll(/"([^"]+)"/g)].map(match=>match[1]);
+ for(const path of ['/internal/cards/restricted','/internal/not-added-yet']){
+  assert.ok(patterns.some(p=>p.endsWith('*')?path.startsWith(p.slice(0,-1)):path===p),`${path} bypasses Worker`);
+ }
 });
 
 test('Workshop internal sync callbacks and public detail entrypoints reach the Worker instead of static assets',()=>{
