@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "從遊戲卡離開後馬上再進來，剛存的進度不會再被舊的蓋掉。",
+    "zh-Hans": "从游戏卡离开后马上再进来，刚存的进度不会再被旧的盖掉。",
+    "en": "Leaving a game card and coming right back no longer replaces your latest progress with an older save.",
+    "ja": "ゲームカードを離れてすぐ戻ったとき、直前のセーブが古いデータで上書きされなくなりました。",
+    "ko": "게임 카드에서 나갔다가 바로 다시 들어와도 방금 저장한 진행 상황이 이전 저장으로 덮이지 않아요."
+  }
+}
