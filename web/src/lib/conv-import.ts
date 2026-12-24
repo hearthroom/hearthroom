@@ -487,6 +487,11 @@ export function formatBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** Markdown is what this site's own chat export writes; the import never accepts it, so it is refused before the upload. */
+export function isMarkdownFile(file: Pick<File, "name" | "type">): boolean {
+  return /\.(md|markdown)$/i.test(file.name.trim()) || file.type.split(";")[0] === "text/markdown";
+}
+
 export function mapImportErrorMessage(
   code: string | undefined,
   errorLine: number | undefined,
