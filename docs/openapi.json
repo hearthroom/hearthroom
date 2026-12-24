@@ -5311,7 +5311,7 @@
               },
               "thinkingDepth": {
                 "type": "string",
-                "description": "Overrides the saved thinking depth for this turn. Accepted values depend on the model (e.g. `disabled`, `enabled`, `auto`, `adaptive`, `low`, `medium`, `high`, `deep`, `max`); see `GET /open/v1/models` `thinkingDepthOptions`.",
+                "description": "Overrides the saved thinking depth for this turn. Use a `value` from the selected model's `thinkingDepthOptions` in `GET /open/v1/models`.",
                 "x-unverified": true
               },
               "presetCmd": {
@@ -29329,7 +29329,7 @@
             "items": {
               "$ref": "#/components/schemas/ThinkingDepthOption"
             },
-            "description": "Present only for reasoning models with selectable depth (absent when `thinkingControl` is `none` or `adaptive`)."
+            "description": "Present only for reasoning models with selectable depth. Always absent when `thinkingControl` is `none`; may be present when it is `adaptive`."
           },
           "defaultThinkingDepth": {
             "type": "string"
@@ -29341,7 +29341,7 @@
               "toggleable",
               "adaptive"
             ],
-            "description": "`none` = no thinking control; `toggleable` = use thinkingDepthOptions; `adaptive` = model decides, no control shown."
+            "description": "`none` = no thinking control; `toggleable` = use thinkingDepthOptions; `adaptive` = thinking cannot be turned off: when thinkingDepthOptions is present it sets how deeply, otherwise show no control."
           },
           "apiFormat": {
             "type": "string",
@@ -30374,7 +30374,7 @@
           },
           "thinkingDepth": {
             "type": "string",
-            "description": "Thinking depth for reasoning models: a `value` from the model's `thinkingDepthOptions` (`off`/`high`/`max`/`ultra`/`on` depending on model); empty = model default. Not validated."
+            "description": "Thinking depth for reasoning models: a `value` from the selected model's `thinkingDepthOptions`; empty = model default. Not validated."
           },
           "personaMode": {
             "type": "string",
@@ -33307,13 +33307,12 @@
       "ThinkingDepthOption": {
         "type": "object",
         "required": [
-          "value",
-          "labelKey"
+          "value"
         ],
         "properties": {
           "value": {
             "type": "string",
-            "description": "Value to store in role-settings `thinkingDepth` (`off`, `high`, `max`, `ultra`, `on` depending on the model)."
+            "description": "Value to store in role-settings `thinkingDepth`. Send it back unchanged and only for the model that listed it: the same level can have a different value on another model."
           },
           "label": {
             "type": "string",
