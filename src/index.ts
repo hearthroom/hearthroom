@@ -179,7 +179,7 @@ import { gameSourceRoutes } from "./game-source-routes";
 import { EVENT_API, FEATURES, GAME_API, carriesGameFields, featureOn, scrubGameFields, type Feature } from "./feature-gates";
 import { pendingGamePromoImages, publishedPromoImages } from "./game-cards";
 import { cardGameTagVotes, gameTagCounts, gameVoteEligibility, parseGameTag, refreshGameTagFilters, refreshGameVoterStatuses, saveGameVote } from "./game-votes";
-import { listSaves, putSave, removeSave, sandboxSources, SAVE_MAX_VALUE_BYTES } from "./saves";
+import { checkedSave, parseSaveCondition, parseSaveRev, putSave, removeSave, sandboxSources, saveSnapshot, SAVE_MAX_VALUE_BYTES } from "./saves";
 import { commentCard, countTop, deleteComment, listReplies, listTop, postComment, requireCommentViewer, setLike, sortOf, type CommentTarget, type Viewer } from "./comments";
 import { livePost, publicPostById } from "./blog";
 import { reportComment } from "./comment-moderation";
@@ -2308,11 +2308,14 @@ app.get("/v1/me/cards/:roleId/draft", async (c) => {
 /**
  * 沙箱卡的存檔（sdk.save.*）：舞台代作者腳本讀寫，每個成員每張卡最多 10 個 key、所有 key 加總 1 MB（單一 key 可以用滿）、每分鐘 60 次寫入。
  * 讀回整包（殼進頁時預載）；寫與刪各一個 key。錯誤碼：key_invalid、value_too_large、saves_full、rate_limited。
+ *
+ * versions 是每一格的版本。頁面看到有這個欄位（沒有存檔時是空物件）才讓卡片附條件存檔，所以要等舊版網站
+ * 完全退場才打開 CARD_SAVE_VERSIONS；要停用也是關它，已開著的頁面照樣存得了。?fresh=1 是寫入結果不明時的重讀，一律附上。
  */
 app.get("/v1/me/cards/:roleId/saves", async (c) => {
   const member = await requireMember(c);
-  const saves = await listSaves(c.env.DB, await saveMemberId(c.env.DB, member), c.req.param("roleId"));
-  return c.json({ saves }, 200, { "Cache-Control": "no-store" });
+  const { saves, versions } = await saveSnapshot(c.env.DB, await saveMemberId(c.env.DB, member), c.req.param("roleId"));
+  return c.json(c.env.CARD_SAVE_VERSIONS === "on" || c.req.query("fresh") === "1" ? { saves, versions } : { saves }, 200, { "Cache-Control": "no-store" });
 });
 
 /**
@@ -2326,27 +2329,51 @@ app.get("/v1/me/cards/:roleId/sandbox-sources", async (c) => {
   return c.json({ roleIds }, 200, { "Cache-Control": "private, no-store" });
 });
 
-// 本體是 {"value": <值>}：值的上限加一點信封。超過的不讀進記憶體，直接當成值太大。
-app.put("/v1/me/cards/:roleId/saves/:key", bodyLimit({ maxSize: SAVE_MAX_VALUE_BYTES + 4096, onError: (c) => c.json({ error: "value_too_large" }, 400) }), async (c) => {
-  const member = await requireMember(c);
-  const body = (await c.req.json().catch(() => null)) as { value?: unknown } | null;
-  if (!body || typeof body !== "object" || !("value" in body)) throw new HttpError(400, "value_required");
-  const memberId = await saveMemberId(c.env.DB, member);
-  if (c.env.CARD_SAVE_MEMBER_LIMIT) {
-    let blocked = false;
-    try {
-      blocked = !(await c.env.CARD_SAVE_MEMBER_LIMIT.limit({ key: memberId })).success;
-    } catch {
-      blocked = false;
-    }
-    if (blocked) {
-      note(c, { event: "card_save", detail: "rate_limited" });
-      throw new HttpError(429, "rate_limited");
-    }
+async function limitSaveWrites(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>, memberId: string): Promise<void> {
+  if (!c.env.CARD_SAVE_MEMBER_LIMIT) return;
+  let blocked = false;
+  try {
+    blocked = !(await c.env.CARD_SAVE_MEMBER_LIMIT.limit({ key: memberId })).success;
+  } catch {
+    blocked = false;
   }
-  await putSave(c.env.DB, memberId, c.req.param("roleId"), c.req.param("key"), body.value, Date.now());
+  if (!blocked) return;
+  note(c, { event: "card_save", detail: "rate_limited" });
+  throw new HttpError(429, "rate_limited");
+}
+
+// 本體是 {"value": <值>, "rev": <這次寫入的新版本，可省略>}：值的上限加一點信封。超過的不讀進記憶體，直接當成值太大。
+const saveBodyLimit = bodyLimit({ maxSize: SAVE_MAX_VALUE_BYTES + 4096, onError: (c) => c.json({ error: "value_too_large" }, 400) });
+app.put("/v1/me/cards/:roleId/saves/:key", saveBodyLimit, async (c) => {
+  const member = await requireMember(c);
+  const body = (await c.req.json().catch(() => null)) as { value?: unknown; rev?: unknown } | null;
+  if (!body || typeof body !== "object" || !("value" in body)) throw new HttpError(400, "value_required");
+  const rev = body.rev === undefined ? undefined : parseSaveRev(body.rev);
+  const memberId = await saveMemberId(c.env.DB, member);
+  await limitSaveWrites(c, memberId);
+  await putSave(c.env.DB, memberId, c.req.param("roleId"), c.req.param("key"), body.value, Date.now(), rev);
   note(c, { event: "card_save", detail: "set" });
   return c.json({ ok: true }, 200, { "Cache-Control": "no-store" });
+});
+
+/**
+ * 附條件的寫入：{ifVersion, value, rev}，或刪除 {ifVersion, remove: true}。ifVersion 是頁面看到的版本，null 是空格。
+ * 另開路徑，舊版網站才會回 404，不會把條件丟掉照寫。三種結果都帶回整份存檔：成功、409 outdated、400 saves_full。
+ */
+app.post("/v1/me/cards/:roleId/saves/:key/checked", saveBodyLimit, async (c) => {
+  const member = await requireMember(c);
+  const body = (await c.req.json().catch(() => null)) as { value?: unknown; rev?: unknown; ifVersion?: unknown; remove?: unknown } | null;
+  const remove = body?.remove === true;
+  if (!body || typeof body !== "object" || (!remove && !("value" in body))) throw new HttpError(400, "value_required");
+  const wanted = parseSaveCondition(body.ifVersion);
+  const change = remove ? null : { value: body.value, rev: parseSaveRev(body.rev) };
+  if (change && wanted.includes(change.rev)) throw new HttpError(400, "version_invalid");
+  const memberId = await saveMemberId(c.env.DB, member);
+  if (change) await limitSaveWrites(c, memberId);
+  const { result, saves, versions } = await checkedSave(c.env.DB, memberId, c.req.param("roleId"), c.req.param("key"), change, wanted, Date.now());
+  note(c, { event: "card_save", detail: result === "ok" ? (remove ? "checked_remove" : "checked_set") : result });
+  if (result === "ok") return c.json({ ok: true, saves, versions }, 200, { "Cache-Control": "no-store" });
+  return c.json({ error: result === "full" ? "saves_full" : "outdated", saves, versions }, result === "full" ? 400 : 409, { "Cache-Control": "no-store" });
 });
 
 app.delete("/v1/me/cards/:roleId/saves/:key", async (c) => {
@@ -3062,18 +3089,18 @@ app.post("/v1/review/:id/stamp", async (c) => {
 
 /**
  * 冷凍並討論（審核員 2026-11-08）：先把一張卡擋下來討論。冷凍中誰都不能通過或駁回；
- * 只有冷凍人能解凍，管理員也能解（要寫理由）。規則見 src/review.ts hold／unhold。
+ * 任何審核員都能解凍，解別人的要寫理由（D-20261222-26）。規則見 src/review.ts hold／unhold。
  */
 app.post("/v1/review/:id/hold", async (c) => {
   const member = await requireReviewer(c);
-  const body = (await c.req.json().catch(() => ({}))) as { generation?: unknown };
+  const body = (await c.req.json().catch(() => ({}))) as { generation?: unknown; reason?: unknown };
   if (typeof body.generation !== "string" || !body.generation) throw new HttpError(409, "claim changed");
   try {
-    const placed = await holdSubmission(c.env.DB, { submissionId: c.req.param("id"), memberId: member.id, now: Date.now(), generation: body.generation }, await reviewDisplayNames(c.env));
-    await bumpOp(c.env.DB, "review_hold", "hold", "success");
+    const { hold, placed } = await holdSubmission(c.env.DB, { submissionId: c.req.param("id"), memberId: member.id, now: Date.now(), generation: body.generation, reason: typeof body.reason === "string" ? body.reason : "" }, await reviewDisplayNames(c.env));
+    if (placed) await bumpOp(c.env.DB, "review_hold", "hold", "success");
     note(c, { event: "review_hold", detail: "hold" });
     queuePush(c);
-    return c.json({ hold: placed }, 200, { "Cache-Control": "private, no-store" });
+    return c.json({ hold }, 200, { "Cache-Control": "private, no-store" });
   } catch (error) {
     if (error instanceof HttpError) await bumpOp(c.env.DB, "review_hold", "hold", error.status === 409 ? "conflict" : "denied");
     throw error;
@@ -3118,10 +3145,11 @@ app.post("/v1/review/:id/withdraw", async (c) => {
 
 app.post("/v1/review/:id/unhold", async (c) => {
   const member = await requireReviewer(c);
-  const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown };
+  const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown; heldAt?: unknown };
   try {
-    await unholdSubmission(c.env.DB, { submissionId: c.req.param("id"), memberId: member.id, reason: typeof body.reason === "string" ? body.reason : "", now: Date.now() });
-    await bumpOp(c.env.DB, "review_hold", "release", "success");
+    const released = await unholdSubmission(c.env.DB, { submissionId: c.req.param("id"), memberId: member.id, reason: typeof body.reason === "string" ? body.reason : "",
+      heldAt: typeof body.heldAt === "number" ? body.heldAt : null, now: Date.now() }, await reviewDisplayNames(c.env));
+    if (released) await bumpOp(c.env.DB, "review_hold", "release", "success");
     note(c, { event: "review_hold", detail: "release" });
     queuePush(c);
     return c.json({ hold: null }, 200, { "Cache-Control": "private, no-store" });

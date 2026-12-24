@@ -290,6 +290,10 @@ export function noticeText(n: CommunityNotice): string {
     return t("community.notices.campaign_rule_notice");
   }
   if (n.kind === "review_reminder" && card) return t("community.noticeText.review_reminder", { card });
+  if (n.kind === "review_hold_released") {
+    const reason = noticeNote(extra.reason);
+    if (actor && card && reason) return t("community.noticeText.review_hold_released", { actor, card, reason });
+  }
   if (n.kind === "suki_recall") return extra.variant === "postcard" && card ? t("community.noticeText.suki_postcard", { card }) : t("community.noticeText.suki_hungry");
   return t("community.notices." + n.kind);
 }

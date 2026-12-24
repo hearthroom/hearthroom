@@ -4,6 +4,7 @@
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fetchCardSaves, fetchSandboxSources, putCardSave } from '../src/lib/api';
+import { i18n } from '../src/lib/i18n';
 
 vi.mock("../src/lib/api", () => ({ fetchCardSaves: vi.fn(), putCardSave: vi.fn(), deleteCardSave: vi.fn(), fetchSandboxSources: vi.fn() }));
 
@@ -64,6 +65,52 @@ describe("sandboxOptions", () => {
     const before = vi.mocked(fetchCardSaves).mock.calls.length;
     await o.saves.load('role');
     expect(fetchCardSaves).toHaveBeenCalledTimes(before + 1);
+  });
+
+  it('同一頁離開再進來：先等這張卡還在路上的存檔，才不會讀到舊的又把它蓋掉', async () => {
+    vi.useFakeTimers();
+    try {
+      const { sandboxOptions, stageToasts } = await import('../src/lib/stage-host');
+      const o = sandboxOptions('localhost', session, 'arkolink');
+      const later = (ms: number, fail = false) => new Promise<void>((done, no) => setTimeout(() => (fail ? no(new Error('offline')) : done()), ms));
+      const toasts = () => stageToasts.list.length;
+      stageToasts.list = [];
+      const reopen = async (writes: Promise<void>[], role = 'role') => {
+        vi.mocked(fetchCardSaves).mockReset().mockResolvedValue({ checkpoint: 'new' });
+        for (const write of writes) { vi.mocked(putCardSave).mockReturnValueOnce(write); o.saves.set('role', 'checkpoint', 1).catch(() => {}); }
+        const from = Date.now(); let read = 0;
+        const load = o.saves.load(role).then((saves) => { read = Date.now() - from; return saves; });
+        await vi.advanceTimersByTimeAsync(900);
+        const early = toasts();
+        await vi.advanceTimersByTimeAsync(9100);
+        await expect(load).resolves.toEqual({ checkpoint: 'new' });
+        const shown = toasts() > 0 || early > 0; stageToasts.list = [];
+        return { read, shown };
+      };
+      expect(await reopen([])).toEqual({ read: 0, shown: false });
+      expect(await reopen([later(500)])).toEqual({ read: 500, shown: false });
+      expect((await reopen([later(300), later(700)])).read).toBe(700);
+      expect((await reopen([later(500, true)])).read).toBe(500);
+      // 別張卡的不等；卡住的最多等 4 秒
+      expect((await reopen([later(500)], 'other-role')).read).toBe(0);
+      expect((await reopen([later(60_000)])).read).toBe(4000);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it('等這張卡的存檔超過 1 秒，畫面說正在讀取', async () => {
+    vi.useFakeTimers();
+    try {
+      const { sandboxOptions, stageToasts } = await import('../src/lib/stage-host');
+      const o = sandboxOptions('localhost', session, 'arkolink');
+      stageToasts.list = [];
+      vi.mocked(fetchCardSaves).mockResolvedValue({});
+      vi.mocked(putCardSave).mockReturnValueOnce(new Promise((done) => setTimeout(done, 1500)));
+      void o.saves.set('role', 'checkpoint', 1); void o.saves.load('role');
+      await vi.advanceTimersByTimeAsync(990); expect(stageToasts.list).toEqual([]);
+      await vi.advanceTimersByTimeAsync(20); expect(stageToasts.list.map(({ text }) => text)).toEqual([i18n.global.t('play.readingSave')]);
+      await vi.advanceTimersByTimeAsync(500); expect(stageToasts.list).toEqual([]);
+      await vi.advanceTimersByTimeAsync(10_000);
+    } finally { vi.useRealTimers(); }
   });
 
   it('retries a failed prefetch at handshake instead of inventing empty saves', async () => {
