@@ -194,6 +194,8 @@ For a main turn sent with a card tool, `sdk.message.send()` resolves when the se
 
 When a forced tool reply reaches the output limit, `message:done` and `sdk.history.list({content:true})` carry `reason: "interrupted"`, `reasonCode: "output_limit"`, and `toolCall: null`. Show any partial prose from `content`. For a context tool reply, read the same two reason fields from `sdk.context.run()` and show the partial prose from `text`. Apply game actions only from a valid tool result.
 
+While a card calls the AI with `sdk.context.run()`, the page shows a bubble with the number of calls in progress. If its timing or number would give the story away, as in a night phase with hidden roles, check that `sdk.capabilities().runningBubble` is true and call `sdk.context.showRunning(false)` to hide it; `showRunning(true)` shows it again. A reload brings the bubble back, so declare it each time the card starts. While it is hidden, put your own stop button on screen and keep it there for the whole secret phase. Players can still stop calls from **Card activity** in the **More actions** menu, and the bubble still appears while the platform pauses the card for calling too often (`PAUSED`).
+
 ### Execution model
 
 - On open, each existing message fires `message:new`, `message:mount` and `message:done` in order; `ready` fires last.

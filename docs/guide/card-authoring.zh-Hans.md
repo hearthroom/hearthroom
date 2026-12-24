@@ -194,6 +194,8 @@
 
 强制工具回复达到输出上限时，`message:done` 和 `sdk.history.list({content:true})` 会带有 `reason: "interrupted"`、`reasonCode: "output_limit"` 和 `toolCall: null`。已生成的部分正文可从 `content` 取得。Context 工具回复从 `sdk.context.run()` 读取相同的两个原因字段，部分正文放在 `text`。确认工具结果有效后，再根据它更新游戏状态。
 
+卡片用 `sdk.context.run()` 调用 AI 时，页面会显示气泡，标出进行中的次数。如果出现的时机或次数会泄露剧情（例如隐藏身份的夜晚），先确认 `sdk.capabilities().runningBubble` 为 true，再调用 `sdk.context.showRunning(false)` 隐藏；`showRunning(true)` 恢复显示。重新加载后气泡会再出现，所以卡片每次启动都要重新声明。隐藏时，请在画面上放自己的停止按钮，并在整个保密阶段一直显示。玩家仍可从“更多操作”菜单的“卡片操作记录”停止调用；平台因调用太频繁而暂停卡片（`PAUSED`）时，气泡照样出现。
+
 ### 运行规则
 
 - 打开页面时，每条既有消息依次触发 `message:new`、`message:mount`、`message:done`，最后触发 `ready`。

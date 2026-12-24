@@ -194,6 +194,8 @@
 
 강제 도구 응답이 출력 한도에 도달하면 `message:done`과 `sdk.history.list({content:true})`에 `reason: "interrupted"`, `reasonCode: "output_limit"`, `toolCall: null`이 함께 들어옵니다. 생성된 본문은 `content`에서 읽을 수 있습니다. 컨텍스트 도구 응답의 경우 `sdk.context.run()`에서 같은 두 사유 필드를 확인하고 `text`에서 생성된 부분을 읽으세요. 유효한 도구 결과가 있을 때 게임 상태를 업데이트하세요.
 
+카드가 `sdk.context.run()`으로 AI를 호출하는 동안 페이지에는 진행 중인 횟수를 알려 주는 버블이 표시됩니다. 정체를 숨기는 밤 단계처럼 표시되는 시점이나 횟수가 이야기를 드러낼 수 있다면 `sdk.capabilities().runningBubble`이 true인지 확인한 뒤 `sdk.context.showRunning(false)`를 호출해 숨기세요. `showRunning(true)`를 호출하면 다시 표시됩니다. 새로고침하면 버블이 다시 나타나므로 카드가 시작될 때마다 선언해야 합니다. 숨기는 동안에는 직접 만든 중지 버튼을 화면에 두고 비밀 단계 내내 계속 표시하세요. 플레이어는 ‘더 보기’ 메뉴의 ‘카드 작업 기록’에서 언제든 호출을 중지할 수 있으며, 호출이 너무 잦아 플랫폼이 카드를 일시 중지(`PAUSED`)한 동안에는 버블이 그대로 표시됩니다.
+
 ### 실행 모델
 
 - 페이지를 열면 기존 각 메시지에 대해 `message:new`, `message:mount`, `message:done`이 순서대로 발생하고, 마지막에 `ready`가 발생합니다.

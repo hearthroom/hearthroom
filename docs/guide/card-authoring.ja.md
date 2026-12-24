@@ -194,6 +194,8 @@
 
 強制ツールの応答が出力上限に達すると、`message:done` と `sdk.history.list({content:true})` には `reason: "interrupted"`、`reasonCode: "output_limit"`、`toolCall: null` が含まれます。生成済みの本文は `content` から取得できます。コンテキストのツール応答では、同じ2つの理由フィールドを `sdk.context.run()` から、途中までの本文を `text` から読み取ります。有効なツール結果を受け取ってからゲームの状態を更新してください。
 
+カードが `sdk.context.run()` で AI を呼び出している間、ページには実行中の回数を示すバブルが表示されます。役職を隠す夜の場面など、表示のタイミングや回数で展開が分かってしまう場合は、`sdk.capabilities().runningBubble` が true であることを確認してから `sdk.context.showRunning(false)` を呼ぶと非表示にできます。`showRunning(true)` で再び表示します。再読み込みするとバブルは再び表示されるため、カードの起動ごとに宣言してください。非表示にする間は、自分の停止ボタンを画面に置き、秘密の場面が終わるまで常に表示してください。プレイヤーは「その他の操作」メニューの「カード操作の履歴」からいつでも呼び出しを停止できます。呼び出しが多すぎてプラットフォームがカードを一時停止（`PAUSED`）している間は、バブルが表示されます。
+
 ### 実行モデル
 
 - ページを開くと、既存の各メッセージについて `message:new`、`message:mount`、`message:done` が順に発火し、最後に `ready` が発火します。
