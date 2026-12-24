@@ -4840,7 +4840,7 @@
   "studio.mode.agent": "Agent 模式",
   "studio.mode.agentDesc": "說一個想法，Agent 排成幾組畫面，你改過再生成。",
   "studio.agent.hint": "說說你想要什麼，例如：幫我的角色 Mira 做一套卡片素材，立繪、橫幅和三個表情。",
-  "studio.agent.note": "寫計畫照對話計價，生成圖片另外按張計價。",
+  "studio.agent.note": "寫一份計畫通常約 {typical} 點，內容多時最多約 {max} 點；沒寫出來不扣，寫出來卻不能用仍會扣。圖片另外按張計價。",
   "studio.agent.submit": "產生計畫",
   "studio.agent.planning": "正在排計畫…",
   "studio.agent.title": "計畫",
