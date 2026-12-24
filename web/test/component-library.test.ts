@@ -140,6 +140,23 @@ describe("component library", () => {
     expect(i18n.global.t("games.cp.get.prompt", { id: "a", version: "1" })).not.toContain("game check");
   });
 
+  it.each([
+    [{ version: "1.9.11", newer: true }, "社群版 v1.9.11（較新）"],
+    [{ version: "1.0.0", newer: false }, "社群版 v1.0.0"],
+    [null, null],
+  ])("links an official component to its community twin and to where problems are reported (%j)", async (twin, text) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...item("official/dice", "ui"), manifest: { id: "official/dice", version: "1.0.0", kind: "ui", engine: "dom" }, versions: [{ version: "1.0.0" }], usingCards: [],
+      issues: "https://github.com/alice/commons/issues", ...(twin ? { counterpart: { id: "community/dice", source: { kind: "community" }, ...twin } } : {}) })));
+    const el = document.createElement("div"); document.body.append(el);
+    const pinia = createPinia(); setActivePinia(pinia); useSession(pinia).ready = true as never;
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/components/:source(official|community)/:name", component: ComponentPage }, { path: "/:p(.*)*", component: { template: "<div />" } }] });
+    await router.push("/components/official/dice");
+    app = createApp({ render: () => h(RouterView) }).use(pinia).use(router).use(i18n); app.mount(el); await flush();
+    const link = el.querySelector('.cp-chips a[href="/components/community/dice"]');
+    expect(link?.textContent?.trim() ?? null).toBe(text);
+    expect(el.querySelector('a[href="https://github.com/alice/commons/issues"]')?.textContent?.trim()).toBe("回報問題");
+  });
+
   it("shows a card's components with words even when the game zone is closed", async () => {
     setGamesForTest(false);
     const el = document.createElement("div"); document.body.append(el);

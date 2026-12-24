@@ -113,6 +113,11 @@ const repoUrl = computed(() => {
   const hit = /^github:([^/]+)\/(.+)$/.exec(c.value?.repo ?? "");
   return hit ? `https://github.com/${hit[1]}/${hit[2]}` : "";
 });
+const issuesUrl = computed(() => c.value?.issues ?? (repoUrl.value ? `${repoUrl.value}/issues` : ""));
+const counterpart = computed(() => {
+  const o = c.value?.counterpart;
+  return o ? { to: lp(componentPath(o)), text: t(`games.cp.other.${o.source.kind}${o.newer ? ".newer" : ""}`, { version: o.version }) } : null;
+});
 const files = computed(() => m.value?.files ?? []);
 const totalBytes = computed(() => files.value.reduce((sum, f) => sum + (f.bytes || 0), 0));
 const capabilities = computed(() => m.value?.requires?.capabilities ?? []);
@@ -258,6 +263,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
         <p class="sum">{{ c.summary }}</p>
         <div class="cp-chips">
           <RouterLink class="chip-src" :class="{ 'chip-src--official': c.source.kind === 'official' }" :to="sourceTo">{{ sourceLabel }}</RouterLink>
+          <RouterLink v-if="counterpart" class="chip-src" :to="counterpart.to">{{ counterpart.text }}</RouterLink>
           <span class="plain-chip">v{{ c.version }}</span>
           <span v-if="c.license" class="plain-chip">{{ c.license }}</span>
           <span v-if="ratingLabel" class="plain-chip">{{ ratingLabel }}</span>
@@ -401,6 +407,10 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
               <div>
                 <dt>{{ $t("games.src.label") }}</dt>
                 <dd><RouterLink class="link" :to="sourceTo">{{ sourceLabel }}</RouterLink></dd>
+              </div>
+              <div v-if="issuesUrl">
+                <dt><span class="sr-only">{{ $t("games.cp.issues") }}</span></dt>
+                <dd><a class="link" :href="issuesUrl" target="_blank" rel="noopener noreferrer">{{ $t("games.cp.issues") }}</a></dd>
               </div>
               <div v-if="community">
                 <dt><span class="sr-only">{{ $t("games.cp.report") }}</span></dt>

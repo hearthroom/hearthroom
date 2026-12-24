@@ -40,6 +40,7 @@ interface CatalogRow {
   review_id: string;
   component_id: string;
   version: string;
+  version_order: string;
   directory: string;
   owner: string;
   repo: string;
@@ -173,7 +174,7 @@ async function listCatalog(db: D1Database, filters: {
       WHERE d.id=p.component_id AND ${DECLARATION_VISIBILITY(filters.adult)}
       ${filters.excludedCardIds.length ? "AND c.id NOT IN (SELECT value FROM json_each(?))" : ""})`;
   return (await db.prepare(`WITH selected AS (
-    SELECT v.review_id,v.component_id,v.version,v.directory,s.owner,s.repo,v.commit_sha,v.manifest_sha,v.manifest,v.media,v.kind,v.engine
+    SELECT v.review_id,v.component_id,v.version,v.version_order,v.directory,s.owner,s.repo,v.commit_sha,v.manifest_sha,v.manifest,v.media,v.kind,v.engine
     FROM game_component_versions v JOIN game_component_sources s ON s.name=v.source_name
     WHERE ${where.join(" AND ")} ORDER BY ${LIST_ORDER("v")} LIMIT ? OFFSET ?
   )
@@ -241,6 +242,22 @@ function indexInput(input: Record<string, unknown> | null): IndexInput {
   return { source: input.source, component: input.component, version: input.version, commit: input.commit, expectedReadmes };
 }
 
+/** 另一個平台源的同名組件：官方版與社群版互相連過去。newer 照版本順序比，不比字串。讀不到（沒有、下架、被封鎖、限制級）就沒有。 */
+async function counterpartOf(db: D1Database, item: CatalogRow, adult: boolean) {
+  const [source, name] = item.component_id.split("/");
+  const kind = source === "official" ? "community" : "official";
+  const [other] = await listCatalog(db, { adult, id: `${kind}/${name}`, limit: 1, offset: 0 });
+  return other ? { id: other.component_id, source: { kind }, version: other.version, newer: other.version_order > item.version_order } : null;
+}
+
+/** 回報問題的去處：官方版由社群版同步，兩邊都到社群源的倉庫；沒有社群源時到組件自己的倉庫。 */
+async function issuesOf(db: D1Database, item: CatalogRow) {
+  const home = await db.prepare("SELECT owner,repo FROM game_component_sources WHERE name='community' AND delisted_at IS NULL")
+    .first<{ owner: string; repo: string }>();
+  const { owner, repo } = home ?? item;
+  return `https://github.com/${owner}/${repo}/issues`;
+}
+
 /** 使用此組件的遊戲卡：只給遊戲測試名單內的人。 */
 async function gamesUsing(env: Env, id: string, lang: string, adult: boolean) {
   const usage = await env.DB.prepare(`SELECT CAST(c.id AS TEXT) AS id FROM card_component_declarations d ${DECLARATION_MATCH}
@@ -269,7 +286,7 @@ gameRoutes.get("/v1/components/:source/:name", async c => {
     const selected = await listCatalog(c.env.DB, { adult, id, version, limit: 1, offset: 0, excludedCardIds: proof?.excludedCardIds });
     const [item] = await provedCounts(c,selected,proof);
     if (!item) throw new HttpError(404,"not_found");
-    const [history, usingCards, readme] = await Promise.all([
+    const [history, usingCards, readme, counterpart, issues] = await Promise.all([
       c.env.DB.prepare(`SELECT v.version,v.commit_sha AS "commit",v.manifest_sha AS manifestSha256
         FROM game_component_versions v JOIN game_component_sources s ON s.name=v.source_name
         WHERE v.component_id=? AND (? OR v.rating<>'R') AND ${currentSelection}
@@ -278,8 +295,9 @@ gameRoutes.get("/v1/components/:source/:name", async c => {
       c.env.DB.prepare(`SELECT lang,markdown FROM game_component_readmes
         WHERE review_id=? AND lang IN (?,'default') ORDER BY (lang=?) DESC LIMIT 1`)
         .bind(item.review_id, lang, lang).first<{lang:string;markdown:string}>(),
+      counterpartOf(c.env.DB, item, adult), issuesOf(c.env.DB, item),
     ]);
-    return { ...publicComponent(item, lang, true), versions: history.results, usingCards,
+    return { ...publicComponent(item, lang, true), versions: history.results, usingCards, issues, ...(counterpart ? { counterpart } : {}),
       readme: readme?.markdown ?? null, readmeLang: readme?.lang ?? null,
       readmeBase: { owner: item.owner, repo: item.repo, commit: item.commit_sha, dir: item.directory,
         media: await readmeMediaBase(c.env, item.owner, item.repo, item.commit_sha) } };

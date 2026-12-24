@@ -3816,6 +3816,8 @@ export async function syncBatch(env: Env): Promise<{ ok: number; failed: number;
 const OTHER_SOURCE_PAGE = /^(?:\/(?:zh-Hans|en|ja|ko))?\/components\/(?:sources\/)?gh\//;
 /** 組件庫、平台源頁與平台源的單一組件頁：分享預覽寫自己的標題與簡介 */
 const COMPONENTS_PAGE = /^(?:\/(zh-Hans|en|ja|ko))?\/components(?:\/sources\/(?:official|community)|\/((?:official|community)\/[a-z0-9-]+))?\/?$/;
+/** 單一組件頁最多等目錄多久；等不到就先送出頁面，前端自己會讀 */
+const COMPONENT_PREVIEW_MS = 800;
 /** 組件庫 2026-12-24 從遊戲專區搬到 /components；外面已經貼出去的舊網址轉過去，語言前綴與查詢條件照留 */
 const OLD_COMPONENTS_PAGE = /^((?:\/(?:zh-Hans|en|ja|ko))?)\/games(\/components(?:\/.*)?)$/;
 const PAGE = /^(?:\/(zh-Hans|en|ja|ko))?\/(download|updates|guide|cards|authors)(?:\/([^/]+))?\/?$/;
@@ -4134,12 +4136,16 @@ app.get("*", async (c) => {
     const locale = componentsPage[1] ?? "zh-Hant";
     note(c, { event: "page_html", refHost: refHostOf(c.req.header("Referer"), url.host), locale, detail: "page" });
     const id = componentsPage[2];
-    // 找不到、限制級或讀目錄失敗：頁面照開，預覽用組件庫自己的字、標準網址指回組件庫，不透露那個組件
-    const component = id ? await componentPreview(c.env.DB, id, locale).catch(() => null) : null;
+    // 找不到或限制級（null）：預覽用組件庫自己的字、標準網址指回組件庫，不透露那個組件。
+    // 讀目錄失敗或太慢（undefined）：頁面不等，先用組件庫自己的字，而且不留快取
+    const component = !id ? null : await Promise.race([
+      componentPreview(c.env.DB, id, locale).catch(() => undefined),
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), COMPONENT_PREVIEW_MS)),
+    ]);
     const page = new URL(url);
-    page.pathname = page.pathname.replace(id && !component ? /\/(?:official|community)\/[^/]+\/?$/ : /\/$/, "");
+    page.pathname = page.pathname.replace(id && component === null ? /\/(?:official|community)\/[^/]+\/?$/ : /\/$/, "");
     const res = renderHead(shell, componentsMeta(locale, canonicalUrl(page), component ?? undefined));
-    res.headers.set("Cache-Control", `public, max-age=${PAGE_TTL}`);
+    res.headers.set("Cache-Control", component === undefined ? "no-store" : `public, max-age=${PAGE_TTL}`);
     return res;
   }
   const blog = url.pathname.match(BLOG_PAGE);

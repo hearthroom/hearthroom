@@ -71,6 +71,10 @@ export interface ComponentDetail extends ComponentItem {
   readmeLang?: string | null;
   /** README 的倉庫、commit、資料夾：相對連結與圖用 */
   readmeBase?: ReadmeBase;
+  /** 另一個平台源的同名組件（官方版與社群版互連）；newer＝比現在看的這版新 */
+  counterpart?: { id: string; source: { kind: PlatformSource }; version: string; newer: boolean };
+  /** 回報問題的網址；其他源沒有這一欄，用它自己的倉庫 */
+  issues?: string;
   /** 其他源：本人有沒有加入這個源；false＝預覽，沒有安裝指令 */
   added?: boolean;
 }
@@ -121,13 +125,14 @@ export async function fetchComponent(id: string, opts: { version?: string; lang?
   const headers = await viewer(params);
   const [source, name] = id.split("/");
   const res = await fetch(`${COMMUNITY_API}/components/${encodeURIComponent(source)}/${encodeURIComponent(name)}?${params}`, { headers });
-  const raw = await json<RawPlatformComponent & { manifest: ComponentManifest; readme?: string | null; readmeLang?: string | null; readmeBase?: ReadmeBase }>(res);
+  const raw = await json<RawPlatformComponent & { manifest: ComponentManifest; readme?: string | null; readmeLang?: string | null; readmeBase?: ReadmeBase } & Pick<ComponentDetail, "counterpart" | "issues">>(res);
   rememberCards(raw.usingCards ?? []);
   return {
     ...fromPlatform(raw),
     authors: raw.authors, screenshots: raw.screenshots ?? [], demoCard: raw.demoCard, manifest: raw.manifest,
     versions: raw.versions ?? [], usingCards: raw.usingCards ?? [], repo: raw.source,
     readme: raw.readme ?? null, readmeLang: raw.readmeLang ?? null, readmeBase: raw.readmeBase,
+    counterpart: raw.counterpart, issues: raw.issues,
   };
 }
 

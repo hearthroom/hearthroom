@@ -109,6 +109,17 @@ describe("link previews", () => {
       expect(got.title).toMatch(new RegExp(`^${words.title.replaceAll("\u200b", "")} · `));
     }
   });
+  it("sends the page without waiting when the catalogue is slow", async () => {
+    const DB: D1Database = new Proxy(env.DB, { get: (db, key) => key === "withSession" ? () => DB : key === "prepare"
+      ? (sql: string) => sql.includes("WITH selected") ? { bind: () => ({ all: () => new Promise(() => {}) }) } : db.prepare(sql)
+      : Reflect.get(db, key).bind(db) });
+    const started = Date.now();
+    const got = await call("/en/components/official/pixel", undefined, { DB });
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(got).toMatchObject({ status: 200, cache: "no-store" });
+    expect(got.text).toContain(LIBRARY_WORDS.en!.lede);
+    expect(got.text).toContain('href="https://sukisuki.ai/en/components/official/pixel"');
+  });
   it("uses a component's own title and summary, and shows the library instead of an adult or unknown one", async () => {
     const pixel = await head("/en/components/official/pixel");
     expect(pixel).toMatchObject({ status: 200, description: "s", url: "https://sukisuki.ai/en/components/official/pixel", noindex: false });
@@ -118,6 +129,40 @@ describe("link previews", () => {
       expect(got).toMatchObject({ status: 200, description: LIBRARY_WORDS.en!.lede, url: "https://sukisuki.ai/en/components" });
       expect(got.title).toMatch(/^Component library · /);
     }
+  });
+});
+
+describe("the same component in the official and community sources", () => {
+  // 名單內的人不進共用快取：同一個組件改了資料馬上讀得到
+  const detail = async (id: string) => (await call(`/v1/components/${id}`, MEMBER)).json;
+  const community = async (name: string, version: string, order: string, rating = "G") => {
+    await env.DB.prepare("INSERT OR IGNORE INTO game_component_sources(name,owner,repo,generation) VALUES ('community','fixture','commons','g')").run();
+    await env.DB.prepare(`INSERT OR IGNORE INTO game_platform_source_metadata(name,owner,repo,commit_sha,title,contact,readmes)
+      VALUES ('community','fixture','commons',?,'{"en":"Community"}','https://example.test','{}')`).bind(COMMIT).run();
+    await env.DB.prepare(`INSERT INTO game_component_versions(review_id,source_name,component_id,version,version_order,commit_sha,manifest_sha,directory,kind,engine,rating,manifest,media,status,generation,created_at)
+      SELECT ?,'community',?,?,?,commit_sha,manifest_sha,directory,kind,engine,?,manifest,'[]','approved','g',1 FROM game_component_versions WHERE component_id=?`)
+      .bind(crypto.randomUUID(), `community/${name}`, version, order, rating, `official/${name}`).run();
+  };
+  it("links the two both ways and calls only the higher release newer", async () => {
+    expect(await detail("official/pixel")).toMatchObject({ issues: "https://github.com/fixture/kit/issues" });
+    expect(await detail("official/pixel")).not.toHaveProperty("counterpart");
+    // 字串比會把 1.0.9 當成比 1.0.10 新；要照版本順序
+    await community("pixel", "1.0.9", "0009");
+    await community("pixel", "1.0.10", "0010");
+    expect(await detail("official/pixel")).toMatchObject({
+      counterpart: { id: "community/pixel", source: { kind: "community" }, version: "1.0.10", newer: true }, issues: "https://github.com/fixture/commons/issues" });
+    expect(await detail("community/pixel")).toMatchObject({
+      counterpart: { id: "official/pixel", source: { kind: "official" }, version: "1.0.0", newer: false }, issues: "https://github.com/fixture/commons/issues" });
+  });
+  it("does not call an equal release newer, and hides one that is blocked or adult", async () => {
+    await community("pixel", "1.0.0", "0001");
+    expect((await detail("official/pixel")).counterpart).toMatchObject({ version: "1.0.0", newer: false });
+    await env.DB.prepare("UPDATE game_component_versions SET rating='R' WHERE component_id='community/pixel'").run();
+    expect(await detail("official/pixel")).not.toHaveProperty("counterpart");
+    await env.DB.prepare("UPDATE game_component_versions SET rating='G' WHERE component_id='community/pixel'").run();
+    expect(await detail("official/pixel")).toHaveProperty("counterpart");
+    await env.DB.prepare("UPDATE game_component_sources SET delisted_at=1 WHERE name='community'").run();
+    expect(await detail("official/pixel")).not.toHaveProperty("counterpart");
   });
 });
 
