@@ -9,6 +9,7 @@ import ConversationRows from "../src/components/ConversationRows.vue";
 import type { ConversationSummary } from "../src/lib/library";
 import type { ImportJob } from "../src/lib/conv-import";
 
+vi.mock("../src/lib/import-closed", () => ({ IMPORTS_CLOSED: false }));
 const api = vi.hoisted(() => ({ read: vi.fn(), retry: vi.fn(), token: vi.fn(), preview: vi.fn(), remove: vi.fn(), direct: vi.fn() }));
 vi.mock("../src/lib/conv-import", async (original) => ({
   ...(await original<typeof import("../src/lib/conv-import")>()),

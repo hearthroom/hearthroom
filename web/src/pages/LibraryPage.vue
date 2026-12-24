@@ -8,6 +8,7 @@ import {useLocalePath} from '@/lib/use-locale';
 import {displayName} from '@/lib/display-name';
 import {fetchConversations,previewConversationDeletion,deleteConversations,setConversationHidden,restoreFavoriteBookmarks,libraryRequest,isUnavailableFavorite,type LibraryFavorite,type ConversationSummary,type ConversationDeletionPreview} from '@/lib/library';
 import {PROGRESS_POLL_DEADLINE_MS,isRetryableFailedJob,importProgressLabel,waitingForRebuildRetry,isUnlinkedImport,markImportUnlinked,listImportJobs,PRE_CONVERSATION_ACTIVE_STATUSES,type ImportJob} from '@/lib/conv-import';
+import {IMPORTS_CLOSED} from '@/lib/import-closed';
 import {confirmDialog,confirmState,settleConfirm} from '@/lib/confirm';
 import {pageAway} from '@/pet/enabled';
 import {contentLang,pageTitle} from '@/lib/i18n';
@@ -40,6 +41,7 @@ const importCardTarget=(j:ImportJob)=>{
  return matched?.cardNumber ? String(matched.cardNumber) : j.roleId;
 };
 const importActionLabel=(j:ImportJob)=>{
+ if(IMPORTS_CLOSED&&j.status!=='ready_for_preview')return t('importChat.activeJobs.viewProgress');
  if(j.status==='uploading')return t('importChat.upload.continue');
  if(j.status==='ready_for_preview')return t('importChat.activeJobs.viewPreview');
  if(j.status==='failed')return t(isRetryableFailedJob(j)?'importChat.activeJobs.retry':'importChat.error.reselectFile');

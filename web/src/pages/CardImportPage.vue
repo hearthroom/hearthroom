@@ -55,6 +55,7 @@ import {
   type BranchPolicy,
   type ImportJob,
 } from "@/lib/conv-import";
+import { IMPORTS_CLOSED } from "@/lib/import-closed";
 import CoverImg from "@/components/CoverImg.vue";
 import AccountIcon from "@/components/AccountIcon.vue";
 
@@ -232,6 +233,7 @@ const entityRoleLabel = (role: string) => {
 };
 
 const activeJobActionLabel = (item: ImportJob) => {
+  if (IMPORTS_CLOSED && item.status !== "ready_for_preview") return t("importChat.activeJobs.viewProgress");
   if (item.status === "uploading") return t("importChat.upload.continue");
   if (item.status === "ready_for_preview") return t("importChat.activeJobs.viewPreview");
   if (item.status === "failed") return t(isRetryableFailedJob(item) ? "importChat.activeJobs.retry" : "importChat.error.reselectFile");
@@ -248,6 +250,7 @@ const memoryFailedTitle = computed(() =>
 
 const memoryFailedBody = computed(() => {
   if (!job.value) return "";
+  if (IMPORTS_CLOSED) return t("importChat.closed.stopped");
   const params = {
     done: fmtNum(job.value.memoryCompletedMessages),
     total: fmtNum(job.value.memoryTotalMessages),
@@ -255,7 +258,9 @@ const memoryFailedBody = computed(() => {
   // 每句都完整；中日文句子之間不空格
   return stoppedSentences(job.value).map(key => t(key, params)).join(/^(zh|ja)/.test(locale.value) ? "" : " ");
 });
-const canResume = computed(() => job.value?.memoryResumable === true);
+const canResume = computed(() => !IMPORTS_CLOSED && job.value?.memoryResumable === true);
+/** 停住的對話能在這一頁讀紀錄、刪除；其他情況到最近對話處理 */
+const canManageStopped = computed(() => (IMPORTS_CLOSED || canResume.value) && !!job.value?.conversationId);
 
 
 function showToast(msg: string) {
@@ -494,6 +499,7 @@ function onReselectChange(e: Event) {
 }
 
 async function handleNewFile(picked: File) {
+  if (IMPORTS_CLOSED) return;
   localError.value = "";
   actionError.value = "";
   if (picked.size === 0) {
@@ -529,7 +535,7 @@ async function handleNewFile(picked: File) {
 }
 
 async function runUpload(target: ImportJob, file: File) {
-  if (uploading.value) return;
+  if (IMPORTS_CLOSED || uploading.value) return;
   uploading.value = true;
   uploadInterrupted.value = false;
   actionError.value = "";
@@ -632,7 +638,7 @@ async function cancelCurrentJob() {
 const quoteChanged = ref(false);
 
 async function onSubmitCommit() {
-  if (!job.value || !preview.value || committing.value || insufficientBalance.value || preview.value.tooLong) return;
+  if (IMPORTS_CLOSED || !job.value || !preview.value || committing.value || insufficientBalance.value || preview.value.tooLong) return;
   actionError.value = "";
   quoteChanged.value = false;
 
@@ -706,7 +712,7 @@ async function onSubmitCommit() {
 }
 
 async function onRetryJob() {
-  if (!job.value || retrying.value) return;
+  if (IMPORTS_CLOSED || !job.value || retrying.value) return;
   retrying.value = true;
   actionError.value = "";
   resumeShort.value = false;
@@ -739,8 +745,8 @@ async function onDeleteImportedConversation() {
   const ok = await confirmDialog({
     title: t("library.recent.confirmTitle"),
     message: waiting ? t("importChat.rebuild.retryDeleteWarning") : isPending
-      ? t("importChat.deleteEscape.pendingBody")
-      : t("importChat.deleteEscape.failedBody", { actualCredits: fmtNum(targetJob.memoryActualCredits) }),
+      ? t(IMPORTS_CLOSED ? "importChat.closed.deletePendingBody" : "importChat.deleteEscape.pendingBody")
+      : t(IMPORTS_CLOSED ? "importChat.closed.deleteBody" : "importChat.deleteEscape.failedBody", { actualCredits: fmtNum(targetJob.memoryActualCredits) }),
     confirmText: t("importChat.deleteEscape.button"),
     cancelText: t("dialog.cancel"),
     danger: true,
@@ -883,7 +889,7 @@ onBeforeUnmount(() => {
         <RouterLink class="btn" :to="{ query: { ...route.query, job: undefined } }" replace>{{ t("importChat.confirm.back") }}</RouterLink>
       </div>
       <div v-else class="ci__actions">
-        <button v-if="queryJobId && cardRoleId" type="button" class="btn btn--primary btn--lg" @click="resetToFilePicker">{{ t("importChat.error.reselectFile") }}</button>
+        <button v-if="queryJobId && cardRoleId && !IMPORTS_CLOSED" type="button" class="btn btn--primary btn--lg" @click="resetToFilePicker">{{ t("importChat.error.reselectFile") }}</button>
         <RouterLink class="btn" :to="cardBackHref">{{ t("importChat.backToCard") }}</RouterLink>
       </div>
     </div>
@@ -923,7 +929,13 @@ onBeforeUnmount(() => {
           </ul>
         </section>
 
-        <section class="panel ci__panel">
+        <section v-if="IMPORTS_CLOSED" class="panel ci__panel" data-import-closed>
+          <div class="notice" role="status">{{ t("importChat.closed.notice") }}</div>
+          <div class="ci__actions">
+            <RouterLink class="btn" :to="cardBackHref">{{ t("importChat.backToCard") }}</RouterLink>
+          </div>
+        </section>
+        <section v-else class="panel ci__panel">
           <div
             class="ci__drop"
             :class="{ 'ci__drop--over': dragging }"
@@ -958,7 +970,8 @@ onBeforeUnmount(() => {
           <i :style="{ '--v': uploadPercent / 100 }" />
         </div>
 
-        <div v-if="uploadInterrupted" class="notice notice--error" role="alert">
+        <div v-if="IMPORTS_CLOSED" class="notice" role="status">{{ t("importChat.closed.notice") }}</div>
+        <div v-else-if="uploadInterrupted" class="notice notice--error" role="alert">
           <strong>{{ t("importChat.upload.interruptedTitle", { done: job.uploadedParts?.length ?? 0, total: job.expectedParts }) }}</strong>
           <p>{{ t("importChat.upload.interruptedBody") }}</p>
         </div>
@@ -973,7 +986,7 @@ onBeforeUnmount(() => {
         <input ref="reselectInput" class="sr-only" type="file" accept=".txt,text/plain" @change="onReselectChange" />
 
         <div class="ci__actions">
-          <button v-if="!uploading" type="button" class="btn btn--primary btn--lg" @click="continueUpload">
+          <button v-if="!uploading && !IMPORTS_CLOSED" type="button" class="btn btn--primary btn--lg" @click="continueUpload">
             {{ localFile ? t("importChat.upload.continue") : t("importChat.upload.reselectButton") }}
           </button>
           <button type="button" class="btn btn--ghost btn--danger" :disabled="cancelling" @click="cancelCurrentJob">
@@ -1081,7 +1094,7 @@ onBeforeUnmount(() => {
           <h2 class="ci__section-title">{{ t("importChat.tooLong.title") }}</h2>
           <div class="notice notice--error ci__note" role="alert">{{ t("importChat.tooLong.body") }}</div>
           <div class="ci__actions ci__actions--primary">
-            <button type="button" class="btn btn--lg" @click="resetToFilePicker">{{ t("importChat.error.reselectFile") }}</button>
+            <button v-if="!IMPORTS_CLOSED" type="button" class="btn btn--lg" @click="resetToFilePicker">{{ t("importChat.error.reselectFile") }}</button>
             <button type="button" class="btn btn--ghost btn--danger" :disabled="cancelling" @click="cancelCurrentJob">
               {{ t("importChat.cancel.button") }}
             </button>
@@ -1126,7 +1139,7 @@ onBeforeUnmount(() => {
             </dl>
             <p class="subtle">{{ job?.memoryWaived === true ? t("importChat.rebuild.waivedNote") : t("importChat.quote.pricingNote") }}</p>
 
-            <div v-if="insufficientBalance" class="notice notice--error ci__shortfall" role="alert">
+            <div v-if="insufficientBalance && !IMPORTS_CLOSED" class="notice notice--error ci__shortfall" role="alert">
               <p>{{ t("importChat.quote.insufficientBody", { balance: fmtNum(preview.availableCredits), shortfall: fmtNum(balanceShortfall) }) }}</p>
               <div class="ci__inline-actions">
                 <a class="btn btn--sm btn--primary" :href="walletHref" target="_blank" rel="noopener">{{ t("importChat.quote.topUp") }}</a>
@@ -1161,11 +1174,12 @@ onBeforeUnmount(() => {
             </details>
           </div>
 
+          <div v-if="IMPORTS_CLOSED" class="notice" role="status">{{ t("importChat.closed.notice") }}</div>
           <div class="ci__actions ci__actions--primary">
             <button
               type="button"
               class="btn btn--primary btn--lg"
-              :disabled="committing || insufficientBalance"
+              :disabled="IMPORTS_CLOSED || committing || insufficientBalance"
               @click="onSubmitCommit"
             >
               {{ isLongConversation ? t("importChat.commit.withMemory") : t("importChat.commit.onlyHistory") }}
@@ -1318,7 +1332,7 @@ onBeforeUnmount(() => {
           <span class="chip ci__chip--danger">{{ t("importChat.chip.failed") }}</span>
         </div>
 
-        <div class="notice notice--error ci__note" role="alert">{{ memoryFailedBody }}</div>
+        <div class="notice ci__note" :class="{ 'notice--error': !IMPORTS_CLOSED }" :role="IMPORTS_CLOSED ? 'status' : 'alert'">{{ memoryFailedBody }}</div>
         <p v-if="canResume && !resumeShort && job.memoryRemainingCap && job.memoryWaived !== true" class="muted ci__note">{{ t("importChat.failed.holdNote", { remainingCap: fmtNum(job.memoryRemainingCap) }) }}</p>
 
         <div class="ci__actions ci__actions--primary">
@@ -1341,11 +1355,11 @@ onBeforeUnmount(() => {
           >
             {{ t("importChat.quote.topUp") }}
           </a>
-          <button v-if="canResume && job.conversationId" type="button" class="btn" :disabled="openingChat" @click="openImportedChat">{{ t("importChat.rebuild.readHistory") }}</button>
-          <RouterLink v-if="!canResume" class="btn btn--primary btn--lg" :to="recentChatsHref">{{ t("importChat.rebuild.goRecentChats") }}</RouterLink>
+          <button v-if="canManageStopped" type="button" class="btn" :disabled="openingChat" @click="openImportedChat">{{ t("importChat.rebuild.readHistory") }}</button>
+          <RouterLink v-if="!canResume && !canManageStopped" class="btn btn--primary btn--lg" :to="recentChatsHref">{{ t("importChat.rebuild.goRecentChats") }}</RouterLink>
         </div>
 
-        <div v-if="canResume && job.conversationId" class="ci__escape">
+        <div v-if="canManageStopped" class="ci__escape">
           <button type="button" class="btn btn--sm btn--ghost btn--danger" :disabled="deletingConv" @click="onDeleteImportedConversation">
             {{ t("importChat.deleteEscape.button") }}
           </button>
@@ -1354,9 +1368,13 @@ onBeforeUnmount(() => {
 
       <!-- Stage H2: Parse / commit failed -->
       <section v-else-if="job.status === 'failed'" class="panel ci__panel">
-        <div class="notice notice--error" role="alert">{{ failedJobMessage }}</div>
+        <div v-if="IMPORTS_CLOSED" class="notice" role="status">{{ t("importChat.closed.notice") }}</div>
+        <div v-else class="notice notice--error" role="alert">{{ failedJobMessage }}</div>
         <div class="ci__actions ci__actions--primary">
-          <template v-if="job.errorCode === 'conversation_limit_reached'">
+          <template v-if="IMPORTS_CLOSED">
+            <RouterLink class="btn" :to="cardBackHref">{{ t("importChat.backToCard") }}</RouterLink>
+          </template>
+          <template v-else-if="job.errorCode === 'conversation_limit_reached'">
             <RouterLink class="btn btn--primary btn--lg" :to="lp(`/play/${encodeURIComponent(playTargetId)}`)">{{ t("importChat.error.manageSaves") }}</RouterLink>
             <button v-if="isRetryableFailedJob(job)" type="button" class="btn" :disabled="retrying" @click="onRetryJob">{{ t("importChat.error.retryWrite") }}</button>
           </template>
@@ -1377,11 +1395,12 @@ onBeforeUnmount(() => {
 
       <!-- Stage H3: Cancelled or expired -->
       <section v-else class="panel ci__panel">
-        <div class="notice" role="status">
+        <div v-if="IMPORTS_CLOSED" class="notice" role="status">{{ t("importChat.closed.notice") }}</div>
+        <div v-if="!IMPORTS_CLOSED || job.status === 'cancelled'" class="notice" role="status">
           {{ job.status === "cancelled" ? t("importChat.status.cancelled") : t("importChat.status.expired") }}
         </div>
         <div class="ci__actions ci__actions--primary">
-          <button type="button" class="btn btn--primary btn--lg" @click="resetToFilePicker">{{ t("importChat.error.reselectFile") }}</button>
+          <button v-if="!IMPORTS_CLOSED" type="button" class="btn btn--primary btn--lg" @click="resetToFilePicker">{{ t("importChat.error.reselectFile") }}</button>
           <RouterLink class="btn" :to="cardBackHref">{{ t("importChat.backToCard") }}</RouterLink>
         </div>
       </section>

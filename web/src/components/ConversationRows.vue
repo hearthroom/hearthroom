@@ -6,6 +6,7 @@ import {displayName} from '@/lib/display-name';
 import {platformPath} from '@/lib/connection-ui';
 import {hueFrom,relativeTime} from '@/lib/format';
 import {conversationHeldCredits,messageProgress, rebuildWait, slowNote, waitingForRebuildRetry} from '@/lib/conv-import';
+import {IMPORTS_CLOSED} from '@/lib/import-closed';
 import {wrapTab} from '@/lib/focus-trap';
 import type {ConversationSummary} from '@/lib/library';
 import AccountIcon from './AccountIcon.vue';
@@ -45,6 +46,7 @@ const rebuildSub=(c:ConversationSummary)=>{
   return progress?t('importChat.rebuild.progressChip',{done:fmtNum(progress.done),total:fmtNum(progress.total)},progress.total):t('library.rebuild.runningSub');
  }
  if(c.memoryRebuildStatus==='failed'){
+  if(IMPORTS_CLOSED)return t('importChat.closed.stopped');
   const progress=messageProgress(c);
   return progress?.done?t('library.rebuild.failedSub',{done:fmtNum(progress.done),total:fmtNum(progress.total)},progress.total):t('library.rebuild.failedSubNoCount');
  }

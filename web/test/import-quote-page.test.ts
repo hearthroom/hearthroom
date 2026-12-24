@@ -6,6 +6,7 @@ import { i18n } from "../src/lib/i18n";
 import CardImportPage from "../src/pages/CardImportPage.vue";
 import type { ConfirmOptions } from "../src/lib/confirm";
 
+vi.mock("../src/lib/import-closed", () => ({ IMPORTS_CLOSED: false }));
 const api = vi.hoisted(() => ({ list: vi.fn(), read: vi.fn(), retry: vi.fn(), commit: vi.fn(), cancel: vi.fn(), confirm: vi.fn(), token: vi.fn() }));
 vi.mock("../src/lib/conv-import", async (original) => ({
   ...(await original<typeof import("../src/lib/conv-import")>()),
