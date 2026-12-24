@@ -1528,7 +1528,7 @@
   "linked.playHint": "今回のプレイには選んだサービスのクレジットを使用します。料金はサービスによって異なります。",
   "linked.connectPlay": "連携してプレイ",
   "linked.noPlayable": "現在プレイできる公開版がありません。",
-  "linked.platformLoadFailed": "プレイ先を確認できませんでした。再試行してください。",
+  "linked.platformLoadFailed": "このカードは今は会話を始められません。",
   "linked.error.sync_unsupported_content": "このカードにはプラットフォーム間の同期が未対応の内容があります。元のカードは変更せず、不完全なコピーも作成しません。",
   "linked.error.sync_target_changed": "コピーが別の場所で編集されています。上書きを避けるため停止しました。両方の内容を確認してください。",
   "linked.error.sync_target_published": "コピーは公開中または審査中です。同期する前に、そのサービスで公開状態を変更してください。",

@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "手機卡片頁就算有內容載入失敗，「開始對話」也不會被擠出畫面。",
+    "zh-Hans": "手机卡片页就算有内容加载失败，“开始对话”也不会被挤出屏幕。",
+    "en": "On phones, a loading error on a card page no longer pushes the Start chatting button off the screen.",
+    "ja": "スマホのカードページで読み込みに失敗しても、「会話をはじめる」が画面外に押し出されません。",
+    "ko": "휴대폰 카드 페이지에서 불러오기에 실패해도 ‘대화 시작하기’ 버튼이 화면 밖으로 밀려나지 않아요."
+  }
+}
