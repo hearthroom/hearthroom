@@ -116,3 +116,13 @@ it('compares a poll locale against current state even after a quick language rev
   }
   expect(r.seen).toEqual(['first-primary','first-primary','first-unconstrained']);
 });
+
+it('sends the bookmark back with a save re-read, so opening the card next does not reach an older replica',async()=>{
+  const cookieAfter=async(path:string)=>{
+    const session=withD1Session(new Request(`https://hearthroom.club${path}`),env as any);
+    await session.env.DB.prepare('SELECT 1').first();
+    return session.finish(new Response('ok')).headers.get('Set-Cookie');
+  };
+  expect(await cookieAfter('/v1/me/cards/r1/saves?fresh=1')).toContain(`${BOOKMARK_COOKIE}=`);
+  expect(await cookieAfter('/v1/me/cards/r1/saves')).toBeNull();
+});

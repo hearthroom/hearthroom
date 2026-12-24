@@ -100,7 +100,10 @@ export function withD1Session(request: Request, env: Env): { env: Env; finish(re
   // The legacy bell can change the locale on GET without returning a bookmark.
   // A stale equality check could otherwise miss a quick change back.
   const localePoll = path === "/v1/me/community/notifications/summary" && url.searchParams.has("lang");
-  const primary = startsAtPrimary(method, path) || publicVisibility || managedReview || refreshedQueue || localePoll;
+  // 存檔寫入的回應沒送到時，頁面重讀這一格確認有沒有寫成；複本慢一步會被當成沒寫成。
+  // 那次寫入的 bookmark 也跟著回應丟了，由這次重讀補上，接著重開卡片才不會又讀到舊的複本。
+  const saveReread = url.searchParams.get("fresh") === "1" && /^\/v1\/me\/cards\/[^/]+\/saves$/.test(path);
+  const primary = startsAtPrimary(method, path) || saveReread || publicVisibility || managedReview || refreshedQueue || localePoll;
   const constraint = primary
     ? "first-primary"
     : (bookmarkFrom(request) ?? "first-unconstrained");
@@ -115,7 +118,7 @@ export function withD1Session(request: Request, env: Env): { env: Env; finish(re
   return {
     env: scoped,
     finish(response) {
-      if (!returnsBookmark(method, url.pathname) || response.status === 101) return response;
+      if (!(saveReread || returnsBookmark(method, url.pathname)) || response.status === 101) return response;
       const bookmark = session.getBookmark();
       if (!bookmark || !BOOKMARK_RE.test(bookmark)) return response;
       const out = new Response(response.body, response);
