@@ -1,0 +1,18 @@
+{
+  "tier": "fix",
+  "draft": true,
+  "title": {
+    "zh-Hant": "回覆沒有寫出正文時，每天前 5 次不扣積分，第 6 次起照常扣。",
+    "zh-Hans": "回复没有写出正文时，每天前 5 次不扣积分，第 6 次起照常扣。",
+    "en": "Replies with no text are not charged the first 5 times each day, and are charged from the 6th.",
+    "ja": "本文がない返信は1日5回目までポイントを消費せず、6回目からは通常どおり消費します。",
+    "ko": "본문 없는 답변은 하루 5번까지 포인트를 차감하지 않고, 6번째부터 차감해요."
+  },
+  "body": {
+    "zh-Hant": "聊天和卡片裡的 AI 合計，台北時間 04:00 重算；只有思考過程也算，被內容限制攔下、自己停止、Agent 模式與世界模式不算在內。",
+    "zh-Hans": "聊天和卡片里的 AI 合计，北京时间 04:00 重新计算；只有思考过程也算，被内容限制拦下、自己停止、Agent 模式与世界模式不算在内。",
+    "en": "Chat and AI inside cards share the count, which resets at 04:00 (UTC+8); thinking-only replies count, while blocked replies, ones you stop, Agent mode and world mode do not.",
+    "ja": "回数はチャットとカード内の AI の合計で日本時間の午前5時にリセットされ、思考のみの返信は含み、内容制限や停止で終わった返信、Agent モード、ワールドモードは含みません。",
+    "ko": "채팅과 카드 속 AI를 합쳐 세고 한국 시간 오전 5시에 초기화되며, 생각만 나온 답변은 포함되고 내용 제한이나 직접 중지로 끝난 답변과 Agent 모드, 월드 모드는 빠져요."
+  }
+}

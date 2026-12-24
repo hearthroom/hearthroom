@@ -2644,6 +2644,37 @@
                             "summaryUncharged": {
                               "type": "boolean",
                               "description": "Optional evidence about every observed story recap job in this turn: true means all settled at zero, false means a published recap was charged, absence means unknown. Say no credits were charged only when this is true and the foreground operation is also settled with chargeCredits zero. Previously published recap jobs retain their independent charge after a later recap fails."
+                            },
+                            "blankReply": {
+                              "type": "object",
+                              "description": "Optional. Present only on a reply that the model ended normally without writing any text or calling a tool, on the player day it ended (days start at 04:00 UTC+8). It can arrive before settled is true; show whether the reply was charged only once it is. A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
+                              "required": [
+                                "free",
+                                "remaining",
+                                "limit",
+                                "resetsAt"
+                              ],
+                              "properties": {
+                                "free": {
+                                  "type": "boolean",
+                                  "description": "Whether this reply was free."
+                                },
+                                "remaining": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "description": "Free replies of this kind left for the player that day when this one settled."
+                                },
+                                "limit": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "description": "Free replies of this kind per player and day."
+                                },
+                                "resetsAt": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "description": "When the player's allowance starts over (04:00 UTC+8). After that, show only whether this reply was charged."
+                                }
+                              }
                             }
                           }
                         }
@@ -3122,6 +3153,37 @@
                             "summaryUncharged": {
                               "type": "boolean",
                               "description": "Optional evidence about every observed story recap job in this turn: true means all settled at zero, false means a published recap was charged, absence means unknown. Say no credits were charged only when this is true and the foreground operation is also settled with chargeCredits zero. Previously published recap jobs retain their independent charge after a later recap fails."
+                            },
+                            "blankReply": {
+                              "type": "object",
+                              "description": "Optional. Present only on a reply that the model ended normally without writing any text or calling a tool, on the player day it ended (days start at 04:00 UTC+8). It can arrive before settled is true; show whether the reply was charged only once it is. A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
+                              "required": [
+                                "free",
+                                "remaining",
+                                "limit",
+                                "resetsAt"
+                              ],
+                              "properties": {
+                                "free": {
+                                  "type": "boolean",
+                                  "description": "Whether this reply was free."
+                                },
+                                "remaining": {
+                                  "type": "integer",
+                                  "minimum": 0,
+                                  "description": "Free replies of this kind left for the player that day when this one settled."
+                                },
+                                "limit": {
+                                  "type": "integer",
+                                  "minimum": 1,
+                                  "description": "Free replies of this kind per player and day."
+                                },
+                                "resetsAt": {
+                                  "type": "string",
+                                  "format": "date-time",
+                                  "description": "When the player's allowance starts over (04:00 UTC+8). After that, show only whether this reply was charged."
+                                }
+                              }
                             }
                           }
                         }
@@ -3402,6 +3464,37 @@
                       "summaryUncharged": {
                         "type": "boolean",
                         "description": "Optional evidence about every observed story recap job in this turn: true means all settled at zero, false means a published recap was charged, absence means unknown. Say no credits were charged only when this is true and the foreground operation is also settled with chargeCredits zero. Previously published recap jobs retain their independent charge after a later recap fails."
+                      },
+                      "blankReply": {
+                        "type": "object",
+                        "description": "Optional. Present only on a reply that the model ended normally without writing any text or calling a tool, on the player day it ended (days start at 04:00 UTC+8). It can arrive before settled is true; show whether the reply was charged only once it is. A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
+                        "required": [
+                          "free",
+                          "remaining",
+                          "limit",
+                          "resetsAt"
+                        ],
+                        "properties": {
+                          "free": {
+                            "type": "boolean",
+                            "description": "Whether this reply was free."
+                          },
+                          "remaining": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "Free replies of this kind left for the player that day when this one settled."
+                          },
+                          "limit": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "description": "Free replies of this kind per player and day."
+                          },
+                          "resetsAt": {
+                            "type": "string",
+                            "format": "date-time",
+                            "description": "When the player's allowance starts over (04:00 UTC+8). After that, show only whether this reply was charged."
+                          }
+                        }
                       }
                     }
                   }
@@ -4376,6 +4469,37 @@
                                 "summaryUncharged": {
                                   "type": "boolean",
                                   "description": "Optional evidence about every observed story recap job in this turn: true means all settled at zero, false means a published recap was charged, absence means unknown. Say no credits were charged only when this is true and the foreground operation is also settled with chargeCredits zero. Previously published recap jobs retain their independent charge after a later recap fails."
+                                },
+                                "blankReply": {
+                                  "type": "object",
+                                  "description": "Optional. Present only on a reply that the model ended normally without writing any text or calling a tool, on the player day it ended (days start at 04:00 UTC+8). It can arrive before settled is true; show whether the reply was charged only once it is. A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
+                                  "required": [
+                                    "free",
+                                    "remaining",
+                                    "limit",
+                                    "resetsAt"
+                                  ],
+                                  "properties": {
+                                    "free": {
+                                      "type": "boolean",
+                                      "description": "Whether this reply was free."
+                                    },
+                                    "remaining": {
+                                      "type": "integer",
+                                      "minimum": 0,
+                                      "description": "Free replies of this kind left for the player that day when this one settled."
+                                    },
+                                    "limit": {
+                                      "type": "integer",
+                                      "minimum": 1,
+                                      "description": "Free replies of this kind per player and day."
+                                    },
+                                    "resetsAt": {
+                                      "type": "string",
+                                      "format": "date-time",
+                                      "description": "When the player's allowance starts over (04:00 UTC+8). After that, show only whether this reply was charged."
+                                    }
+                                  }
                                 }
                               }
                             }
@@ -26466,6 +26590,37 @@
           "summaryUncharged": {
             "type": "boolean",
             "description": "Optional evidence about every observed story recap job in this turn: true means all settled at zero, false means a published recap was charged, absence means unknown. Say no credits were charged only when this is true and the foreground operation is also settled with chargeCredits zero. Previously published recap jobs retain their independent charge after a later recap fails."
+          },
+          "blankReply": {
+            "type": "object",
+            "description": "Optional. Present only on a reply that the model ended normally without writing any text or calling a tool, on the player day it ended (days start at 04:00 UTC+8). It can arrive before settled is true; show whether the reply was charged only once it is. A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
+            "required": [
+              "free",
+              "remaining",
+              "limit",
+              "resetsAt"
+            ],
+            "properties": {
+              "free": {
+                "type": "boolean",
+                "description": "Whether this reply was free."
+              },
+              "remaining": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "Free replies of this kind left for the player that day when this one settled."
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "description": "Free replies of this kind per player and day."
+              },
+              "resetsAt": {
+                "type": "string",
+                "format": "date-time",
+                "description": "When the player's allowance starts over (04:00 UTC+8). After that, show only whether this reply was charged."
+              }
+            }
           },
           "cardState": {
             "$ref": "#/components/schemas/CardStateView",

@@ -204,6 +204,21 @@ describe("beacon 端點", () => {
     expect(ev!.client).toBe("beacon");
   });
 
+  it("writes only the allowed board action, page and layout, with no account, card or free text", async () => {
+    await post([
+      { event: "board_tab_click", detail: "week", subject: "home_narrow", from: "board", accountId: "fixture-member", cardId: "fixture-card", route: "/private", locale: "arbitrary" },
+      { event: "board_control_click", detail: "browse_today", subject: "board_wide" },
+      { event: "board_control_click", detail: "week", subject: "board_wide" },
+      { event: "board_tab_click", detail: "browse_today", subject: "home_wide" },
+      { event: "board_tab_click", detail: "month", subject: "home_narrow_fixture-member" },
+      { event: "board_tab_click", detail: "fixture-card", subject: "board_narrow" },
+    ]);
+    expect(points.map(p => p.blobs.filter(Boolean))).toEqual([
+      ["board_tab_click", "home", "narrow", "ok", "week", "beacon"],
+      ["board_control_click", "board", "wide", "ok", "browse_today", "beacon"],
+    ]);
+  });
+
   it("卡內分享情境：三種結果都收得下，帶 roleId、不帶情境碼", async () => {
     await post(["delivered", "invalid", "disabled"].map((detail) => ({ event: "share_context", subject: "r-1", detail })));
     expect(seen("share_context").map((e) => [e.detail, e.subject])).toEqual([["delivered", "r-1"], ["invalid", "r-1"], ["disabled", "r-1"]]);
