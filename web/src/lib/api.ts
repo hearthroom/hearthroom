@@ -547,30 +547,47 @@ const publicationOperations=new Map<string,string>();
 type PublicationConsent={operationId:string;intentHash:string;expected:{policyRevision:string;approvalRevision:string}|null};
 const publicationConsents=new Map<string,PublicationConsent>();
 type PublicationStorage=ReturnType<typeof publicationOperationStorage>;
+const publicationConflict=()=>new ApiError(409,i18n.global.t('workspace.submitConflict'),'visibility_operation_conflict');
+
+function ownsPublicationOperation(storage:PublicationStorage,operationId:string):boolean {
+ const persisted=storage.read();
+ return publicationOperations.get(storage.key)===operationId&&(!persisted||persisted===operationId);
+}
+function storedPublicationConsent(storage:PublicationStorage):PublicationConsent|undefined {
+ try{const raw=storage.read(':consent');if(raw)return JSON.parse(raw) as PublicationConsent;}catch{}
+}
 function publicationOperation(storage:PublicationStorage):string {
  const {key}=storage;
- let id=publicationOperations.get(key)||storage.read();
- id ||= crypto.randomUUID();publicationOperations.set(key,id);
+ const persisted=storage.read(),remembered=publicationOperations.get(key);
+ if(persisted&&remembered&&persisted!==remembered&&storedPublicationConsent(storage)?.operationId!==persisted){
+  throw new ApiError(503,describeApiError(503,''),'visibility_sync_pending');
+ }
+ const id=persisted||remembered||crypto.randomUUID();
+ publicationOperations.set(key,id);
  notePublicationOperation(key,true);
  try{localStorage.setItem(key,id)}catch{}
  return id;
 }
-function clearPublicationOperation(storage:PublicationStorage){
+function clearPublicationOperation(storage:PublicationStorage,operationId?:string):boolean {
  const {key}=storage;
+ if(operationId&&!ownsPublicationOperation(storage,operationId))return false;
  publicationOperations.delete(key);publicationConsents.delete(key);storage.clear();notePublicationOperation(key,false);
+ return true;
 }
 async function publicationConsent(storage:PublicationStorage,operationId:string,intent:unknown,expected?:PublicationConsent['expected']):Promise<{consent:PublicationConsent;prior:boolean;changed:boolean}>{
  const {key}=storage;
  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(intent)));
+ if(!ownsPublicationOperation(storage,operationId))throw publicationConflict();
  const intentHash=[...new Uint8Array(digest)].map(n=>n.toString(16).padStart(2,'0')).join('');
  let saved=publicationConsents.get(key);
- if(!saved){try{const raw=storage.read(':consent');if(raw)saved=JSON.parse(raw) as PublicationConsent;}catch{}}
+ if(saved?.operationId!==operationId)saved=storedPublicationConsent(storage);
  if(saved?.operationId===operationId){
   if(saved.intentHash!==intentHash){
     const value=intent as Record<string,unknown>,{updateKind,updateNote,...legacy}=value;
     const legacyHash=updateKind==='minor'&&updateNote===''?await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(legacy))):null;
     const compatible=legacyHash&&[...new Uint8Array(legacyHash)].map(n=>n.toString(16).padStart(2,'0')).join('')===saved.intentHash;
     if(!compatible)return {consent:saved,prior:true,changed:true};
+    if(!ownsPublicationOperation(storage,operationId))throw publicationConflict();
     saved.intentHash=intentHash;publicationConsents.set(key,saved);try{localStorage.setItem(key+':consent',JSON.stringify(saved))}catch{}
   }
   return {consent:saved,prior:true,changed:false};
@@ -598,9 +615,9 @@ export async function registerCard(
 ): Promise<CommunityCard> {
   const intent=parseUpdateIntent(update??{});
   const storage=publicationOperationStorage(provider,roleId);
-  const operationId=publicationOperation(storage);
-  const {consent,prior,changed}=await publicationConsent(storage,operationId,{roleId,ratingAnswers,fandom:fandom??'',fandomId:fandomId??'',distribute:distribute.map(d=>d.provider),...intent},expected);
-  const conflict=()=>new ApiError(409,i18n.global.t('workspace.submitConflict'),'visibility_operation_conflict');
+  const submission={roleId,ratingAnswers,fandom:fandom??'',fandomId:fandomId??'',distribute:distribute.map(d=>d.provider),...intent};
+  let operationId=publicationOperation(storage);
+  let {consent,prior,changed}=await publicationConsent(storage,operationId,submission,expected);
   if(prior&&provider===DEFAULT_PROVIDER){
     const response=await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/publication/operations/${encodeURIComponent(operationId)}`,{method:'GET',cache:'no-store',headers:{...from(),'X-Provider':provider,...authHeaders(token)}});
     const body=await response.json().catch(()=>null) as {error?:string;operation?:{operationId?:string;state?:string};card?:CommunityCard;workVisibility?:{policyRevision:string;approvalRevision:string;syncState:string;actions:string[]}}|null;
@@ -608,24 +625,35 @@ export async function registerCard(
       if(consent.expected){
         const latest=body.workVisibility;
         if(!latest||latest.syncState!=='complete')throw new ApiError(503,describeApiError(503,''),'visibility_sync_pending');
-        if(latest.policyRevision!==consent.expected.policyRevision||latest.approvalRevision!==consent.expected.approvalRevision||!latest.actions.some(a=>a==='submit_review'||a==='submit_update'))throw conflict();
+        const canSubmit=latest.actions.some(action=>action==='submit_review'||action==='submit_update');
+        if(!canSubmit)throw publicationConflict();
+        if(latest.policyRevision!==consent.expected.policyRevision||latest.approvalRevision!==consent.expected.approvalRevision){
+          // A missing operation with stale revisions cannot resume. Start over only
+          // with the revisions the author confirmed for this submission. The POST
+          // still checks them against current authority and any pending review.
+          if(!expected||latest.policyRevision!==expected.policyRevision||latest.approvalRevision!==expected.approvalRevision||latest.actions.includes('cancel_review'))throw publicationConflict();
+          if(!clearPublicationOperation(storage,operationId))throw publicationConflict();
+          operationId=publicationOperation(storage);
+          ({consent,changed}=await publicationConsent(storage,operationId,submission,expected));
+        }
       }
     }else{
       if(!response.ok)throw new ApiError(response.status,describeApiError(response.status,body?.error??''),body?.error??'');
       if(body?.operation?.operationId!==operationId||!['pending','complete','conflict'].includes(body.operation.state??''))throw new ApiError(503,describeApiError(503,''),'visibility_sync_pending');
-      if(body.operation.state==='conflict')throw conflict();
+      if(body.operation.state==='conflict')throw publicationConflict();
       if(body.operation.state==='complete'){
         if(!body.card?.id)throw new ApiError(503,describeApiError(503,''),'visibility_sync_pending');
         // The accepted prior submission must never be mistaken for this
         // changed form. Keep its key and the form until an explicit edit.
         if(changed)throw new ApiError(409,i18n.global.t('workspace.submitPreviousAccepted'),'publication_completed_different_intent');
-        clearPublicationOperation(storage);return body.card;
+        clearPublicationOperation(storage,operationId);return body.card;
       }
     }
   }
   // An accepted submission wins over stale form contents. A still-unresolved
   // operation must keep its original intent until an explicit edit fences it.
   if(changed)throw new ApiError(409,i18n.global.t('workspace.submitUnfinished'),'visibility_operation_conflict');
+  if(!ownsPublicationOperation(storage,operationId))throw publicationConflict();
   let result:CommunityCard;
   try{result=await json<CommunityCard>(
     await fetch(`${COMMUNITY_API}/cards`, {
@@ -635,10 +663,10 @@ export async function registerCard(
     }),
   );
   }catch(error){
-    if(error instanceof ApiError&&[R18_LOCK_ERROR,'publication_fields_required','cover_required','preset_tag_required','review_length_insufficient','update_notification_cooldown','update_note_invalid','update_kind_invalid','update_notification_unavailable'].includes(error.code)&&publicationOperations.get(storage.key)===operationId)clearPublicationOperation(storage);
+    if(error instanceof ApiError&&[R18_LOCK_ERROR,'publication_fields_required','cover_required','preset_tag_required','review_length_insufficient','update_notification_cooldown','update_note_invalid','update_kind_invalid','update_notification_unavailable'].includes(error.code))clearPublicationOperation(storage,operationId);
     throw error;
   }
-  clearPublicationOperation(storage);
+  clearPublicationOperation(storage,operationId);
   return result;
 }
 

@@ -71,6 +71,85 @@ it('keeps pending intent intact and explains the conflict after durable readback
  expect(fetcher).toHaveBeenCalledTimes(2);expect(localStorage.getItem(key)).toBe(saved);
 });
 
+it('submits the current confirmed update after a missing stale operation, retaining the author’s form',async()=>{
+ const role='obsolete-missing-operation';
+ const current={policyRevision:'policy-revision-2',approvalRevision:'approval-revision-2'};
+ const confirmed={updateKind:'major',updateNote:'本次確認新增章節與兩條支線的更新說明'} as const;
+ const posts:Record<string,unknown>[]=[];
+ const fetcher=vi.fn(async(_url:string,init:RequestInit)=>{
+  if(init.method==='GET')return Response.json({error:'publication_operation_not_found',
+   workVisibility:{...current,syncState:'complete',actions:['submit_update']}},{status:404});
+  posts.push(JSON.parse(String(init.body)));
+  if(posts.length===1)return Response.json({error:'visibility_operation_conflict'},{status:409});
+  return Response.json({id:'100001',status:'approved'});
+ });
+ vi.stubGlobal('fetch',fetcher);
+ await expect(submit(role,'old')).rejects.toMatchObject({code:'visibility_operation_conflict'});
+ await expect(registerCard(role,'fixture',false as any,[],'arkolink','current',undefined,current,confirmed))
+  .resolves.toMatchObject({id:'100001'});
+ expect(posts).toHaveLength(2);
+ expect(posts[1]).toMatchObject({roleId:role,fandom:'current',...confirmed,
+  expectedPolicyRevision:current.policyRevision,expectedApprovalRevision:current.approvalRevision});
+ expect(posts[1].operationId).not.toBe(posts[0].operationId);
+ expect(localStorage.getItem(`hearthroom:publication:arkolink:${role}`)).toBeNull();
+});
+
+it.each(['newer-edit','pending-review'])('does not supersede an older operation when readback finds a %s',async situation=>{
+ const role=`readback-${situation}-beats-confirmation`;
+ const confirmed={...expected,policyRevision:'policy-revision-2'};
+ const latest=situation==='newer-edit'?{...confirmed,policyRevision:'policy-revision-3'}:confirmed;
+ const actions=situation==='pending-review'?['submit_update','cancel_review']:['submit_update'];
+ const fetcher=vi.fn(async(_url:string,init:RequestInit)=>{
+  if(init.method==='POST')return Response.json({error:'visibility_operation_conflict'},{status:409});
+  return Response.json({error:'publication_operation_not_found',
+   workVisibility:{...latest,syncState:'complete',actions}},{status:404});
+ });
+ vi.stubGlobal('fetch',fetcher);
+ await expect(submit(role,'old')).rejects.toMatchObject({code:'visibility_operation_conflict'});
+ const key=`hearthroom:publication:arkolink:${role}`,saved=localStorage.getItem(key);
+ await expect(registerCard(role,'fixture',false as any,[],'arkolink','current',undefined,confirmed))
+  .rejects.toMatchObject({code:'visibility_operation_conflict'});
+ expect(fetcher.mock.calls.map(([,init])=>init.method)).toEqual(['POST','GET']);
+ expect(localStorage.getItem(key)).toBe(saved);
+});
+
+it('uses a newer operation saved by another tab before attempting to recover',async()=>{
+ const role='other-tab-recovery';
+ const key=`hearthroom:publication:arkolink:${role}`;
+ const confirmed={...expected,policyRevision:'policy-revision-2'};
+ const newerOperation='newer-other-tab-operation';
+ const fetcher=vi.fn(async(url:string,init:RequestInit)=>{
+  if(init.method==='POST')return Response.json({error:'visibility_operation_conflict'},{status:409});
+  if(url.endsWith('/'+newerOperation))return Response.json({operation:{operationId:newerOperation,state:'pending'}});
+  return Response.json({error:'publication_operation_not_found',
+   workVisibility:{...confirmed,syncState:'complete',actions:['submit_update']}},{status:404});
+ });
+ vi.stubGlobal('fetch',fetcher);
+ await expect(submit(role,'old')).rejects.toMatchObject({code:'visibility_operation_conflict'});
+ localStorage.setItem(key,newerOperation);
+ localStorage.setItem(key+':consent',JSON.stringify({operationId:newerOperation,intentHash:'0'.repeat(64),expected:confirmed}));
+ await expect(registerCard(role,'fixture',false as any,[],'arkolink','current',undefined,confirmed))
+  .rejects.toMatchObject({code:'visibility_operation_conflict',message:i18n.global.t('workspace.submitUnfinished')});
+ expect(fetcher.mock.calls.map(([,init])=>init.method)).toEqual(['POST','GET']);
+ expect(fetcher.mock.calls[1][0]).toContain('/publication/operations/'+newerOperation);
+ expect(localStorage.getItem(key)).toBe(newerOperation);
+});
+
+it('preserves a newer receipt written by another tab while this submission returns',async()=>{
+ const role='settled-other-tab-receipt';
+ const key=`hearthroom:publication:arkolink:${role}`;
+ const newerOperation='newer-from-other-tab';
+ vi.stubGlobal('fetch',vi.fn(async(_url:string,init:RequestInit)=>{
+  expect(init.method).toBe('POST');
+  localStorage.setItem(key,newerOperation);
+  localStorage.setItem(key+':consent',JSON.stringify({operationId:newerOperation,intentHash:'0'.repeat(64),expected}));
+  return Response.json({id:'100001'});
+ }));
+ await expect(submit(role,'old')).resolves.toMatchObject({id:'100001'});
+ expect(localStorage.getItem(key)).toBe(newerOperation);
+ expect(JSON.parse(localStorage.getItem(key+':consent')!).operationId).toBe(newerOperation);
+});
+
 it('keeps the server length details and clears a definitely rejected new intent so a revised submission can start fresh',async()=>{
  const length={persona:2000,constantWorldbook:1000,total:3000,required:3001,remaining:1,eligible:false,welcome:99};
  const posts:string[]=[];
