@@ -16,7 +16,7 @@ import { savePlayIntro } from '../src/lib/play-intro';
 import { markStageContentReady } from '../src/lib/stage-ready';
 import PlayPage from '../src/pages/PlayPage.vue';
 const mocks = vi.hoisted(() => ({ stage: vi.fn(), card: vi.fn() }));
-vi.mock('../src/lib/stage-host', () => ({ ensureStage: mocks.stage, preloadStage: async () => {}, remergeStageMessages: vi.fn(), stageToasts: { list: [] } }));
+vi.mock('../src/lib/stage-host', () => ({ ensureStage: mocks.stage, preloadStage: async () => {}, remergeStageMessages: vi.fn(), stageToasts: { list: [] }, stageNotices: { list: [] } }));
 vi.mock('../src/lib/connections', () => ({ accountToken: vi.fn(), connectAccount: vi.fn() }));
 vi.mock('../src/lib/play-authorization', () => ({ ensurePlayAuthorization: vi.fn() }));
 vi.mock('../src/lib/api', async original => ({ ...await original<typeof import('../src/lib/api')>(),

@@ -13,7 +13,7 @@ import { useSession } from '../src/lib/session';
 import { setProvider } from '../src/lib/provider';
 import PlayPage from '../src/pages/PlayPage.vue';
 const mocks = vi.hoisted(() => ({ stage: vi.fn(), preload: vi.fn(async () => {}), token: vi.fn(), authorize: vi.fn(), connect: vi.fn() }));
-vi.mock('../src/lib/stage-host', () => ({ ensureStage: mocks.stage, preloadStage: mocks.preload, remergeStageMessages: vi.fn(), stageToasts: { list: [] } }));
+vi.mock('../src/lib/stage-host', () => ({ ensureStage: mocks.stage, preloadStage: mocks.preload, remergeStageMessages: vi.fn(), stageToasts: { list: [] }, stageNotices: { list: [] } }));
 vi.mock('../src/lib/connections', () => ({ accountToken: mocks.token, connectAccount: mocks.connect }));
 vi.mock('../src/lib/play-authorization', () => ({ ensurePlayAuthorization: mocks.authorize }));
 vi.mock('../src/lib/provider-switch', () => ({ availableProviders: async () => [{ id: 'arkolink', name: 'Arkolink' }], chooseProvider: vi.fn() }));

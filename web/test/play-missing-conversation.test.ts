@@ -8,7 +8,7 @@ import { setProvider } from '../src/lib/provider';
 import PlayPage from '../src/pages/PlayPage.vue';
 const failure=vi.hoisted(()=>({status:404}));
 const mocks = vi.hoisted(() => ({ stage: vi.fn(), preload: vi.fn(async () => {}), authorize: vi.fn(async () => true), owned: vi.fn() }));
-vi.mock('../src/lib/stage-host', () => ({ ensureStage: mocks.stage, preloadStage: mocks.preload, remergeStageMessages: vi.fn(), stageToasts: { list: [] } }));
+vi.mock('../src/lib/stage-host', () => ({ ensureStage: mocks.stage, preloadStage: mocks.preload, remergeStageMessages: vi.fn(), stageToasts: { list: [] }, stageNotices: { list: [] } }));
 vi.mock('../src/lib/connections', () => ({ accountToken: vi.fn(), connectAccount: vi.fn() }));
 vi.mock('../src/lib/play-authorization', () => ({ ensurePlayAuthorization: mocks.authorize }));
 vi.mock('../src/lib/library', async () => {
