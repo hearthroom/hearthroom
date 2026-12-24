@@ -140,7 +140,7 @@
   "games.src.add.err.rate": "Too many sources added in a short time. Try again later.",
   "games.src.share": "Share this source",
   "games.src.err.missing": "This repository wasn't found on GitHub.",
-  "games.src.err.rate": "GitHub is limiting requests right now. Try again in a moment.",
+  "games.src.err.rate": "GitHub is busy, so this source can’t be loaded right now. Try again later.",
   "games.src.err.blocked": "This repository is blocked and won't be loaded. You can remove this source.",
   "games.src.err.changed": "This source has been renamed. Remove it, then add it again.",
   "games.src.other": "Other",
