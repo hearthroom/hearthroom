@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "玩遊戲卡時開關只有世界書的擴充，下一次送出不會再讓遊戲重新開始。",
+    "zh-Hans": "玩游戏卡时开关只有世界书的扩展包，下一次发送不会再让游戏重新开始。",
+    "en": "Turning a lorebook-only extension on or off in a game card no longer restarts the game on your next message.",
+    "ja": "ゲームカードでワールドブックだけの拡張を切り替えても、次の送信でゲームが再起動しなくなりました。",
+    "ko": "게임 카드에서 월드북만 있는 확장팩을 바꿔도, 다음 메시지를 보낼 때 게임이 다시 시작되지 않아요."
+  }
+}

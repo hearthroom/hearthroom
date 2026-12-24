@@ -114,6 +114,8 @@
       "text.ready",
       "user.get",
       "version",
+      "workshop.dlc.list",
+      "workshop.dlc.set",
       "workshop.list",
       "workshop.packs.apply",
       "workshop.packs.get"
@@ -122,6 +124,8 @@
       "workshop.list",
       "workshop.packs.get",
       "workshop.packs.apply",
+      "workshop.dlc.list",
+      "workshop.dlc.set",
       "message.send",
       "message.edit",
       "save.set",
@@ -1730,5 +1734,5 @@
       ]
     }
   },
-  "stageCommit": "fbb3b288c591be01eb52fe6c4e6d177c327106e5"
+  "stageCommit": "d4a98f07e7f809061d56f6c4323cfe23f71b507a"
 }
