@@ -62,7 +62,7 @@ const cup = (o: Record<string, unknown> = {}) => ({
   id: "cup", kind: "contest", entryMode: "signup", phase: "signup", title: "織夢杯", intro: "", bannerUrl: null, startsAt: NOW - DAY, signupUntil: NOW + 6 * DAY, contentUntil: NOW + 9 * DAY,
   groups: [{ no: 1, releaseAt: NOW + 10 * DAY }], entered: 86, publicCards: 0, scoreDays: 28, rehearsal: false, ...o,
 });
-type Entry = { roleId: string; name: string | null; coverUrl: null; review: string; group: number | null; enteredAt: number; removed?: true; published?: true; resubmit?: true };
+type Entry = { roleId: string; name: string | null; coverUrl: null; review: string; group: number | null; enteredAt: number; removed?: true; published?: true; resubmit?: true; autoStatus?: string; waitsUntil?: number };
 const entry = (roleId: string, o: Partial<Entry> = {}): Entry => ({ roleId, name: null, coverUrl: null, review: "none", group: null, enteredAt: NOW, ...o });
 const policy = (o: Record<string, unknown> = {}) => ({
   access: "private", effectiveAccess: "owner", review: "none", update: "none", everPublic: false, revisionState: "unknown", restorable: false, restoreReason: "no_approval", draftChanged: false,
@@ -675,6 +675,39 @@ describe("enrollment in the editor", () => {
     expect(one("[data-editor-events]")!.textContent).not.toContain(T("events.editor.rules"));
   });
 
+  it("tells the author the card is waiting for quota and until when, and to resubmit once it was changed", async () => {
+    events = [cup({ phase: "closed", contentUntil: NOW + 2 * DAY })];
+    entries.cup = [entry("r1", { autoStatus: "waiting", waitsUntil: NOW + DAY })];
+    await open();
+    expect(one("[data-editor-events]")!.textContent).toContain(T("events.auto.waiting", { time: monthDayTime(NOW + DAY) }));
+    expect(one("[data-editor-events] .enroll-act")).toBeNull();
+    app!.unmount(); el.remove();
+    entries.cup = [entry("r1", { autoStatus: "edited" })];
+    await open();
+    expect(one("[data-editor-events] .enroll-act")!.textContent).toBe(T("events.mine.resubmit", { time: monthDayTime(NOW + 2 * DAY) }));
+  });
+
+  it.each([false, true])("says once that a waiting card goes out by itself, never to come back next Monday (shared device: %s)", async (deviceShared) => {
+    const note = T("events.auto.waiting", { time: monthDayTime(NOW + DAY) }), full = T(deviceShared ? "mine.quota.exceededDevice" : "mine.quota.exceeded");
+    const times = (text: string) => document.body.textContent!.split(text).length - 1;
+    m.cards.mockResolvedValue(page([mineCard("r1", "夜行偵探")], { quota: { used: 3, limit: 3, weekStart: NOW - DAY, weekEnd: NOW + 6 * DAY, deviceShared } }));
+    events = [cup({ phase: "closed", contentUntil: NOW + 2 * DAY })];
+    const publicOff = () => one<HTMLInputElement>('.visibility-picker input[value="public"]')!.disabled;
+    entries.cup = [entry("r1", { autoStatus: "waiting", waitsUntil: NOW + DAY })];
+    await open();
+    expect([times(note), times(full), publicOff()]).toEqual([1, 0, true]);
+    app!.unmount(); el.remove();
+    // 公開範圍彈窗沒有上面那一區，等待說明寫在選項底下
+    await mount(MyCardsPage, "/mine"); await press(one(".card__more-btn")); await press(named(document, T("visibility.menu")));
+    const dialog = one(".visibility-dialog")!.textContent!;
+    expect([dialog.includes(note), dialog.includes(full), publicOff()]).toEqual([true, false, true]);
+    app!.unmount(); el.remove(); document.body.innerHTML = "";
+    // 不在等待的卡照舊
+    entries.cup = [entry("r1", { autoStatus: "failed" })];
+    await open();
+    expect([times(note), times(full), publicOff()]).toEqual([0, 1, true]);
+  });
+
   it("locks a live card at the server deadline, even before scoring ends", async () => {
     events = [cup({ phase: "running", contentUntil: NOW })];
     entries.cup = [entry("r1", { review: "approved", published: true })];
@@ -720,6 +753,26 @@ describe("the event page", () => {
     expect(banner.textContent).toContain(T("events.editor.pre"));
     expect(named(banner, T("events.mine.replace"))).toBeTruthy();
     expect(named(banner, T("events.mine.withdraw"))).toBeTruthy();
+  });
+
+  it("an entry waiting for quota says so and offers no submission, until it was changed or the wait ran out", async () => {
+    events = [cup({ phase: "closed", contentUntil: NOW + 2 * DAY })];
+    const see = async (o: Partial<Entry>) => {
+      entries.cup = [entry("r1", o)];
+      await open();
+      const row = rows()[0]!, got = [row.textContent!, !!row.querySelector("[data-fix]")] as const;
+      app!.unmount(); el.remove();
+      return got;
+    };
+    const [waiting, submit] = await see({ autoStatus: "waiting", waitsUntil: NOW + DAY });
+    expect(waiting).toContain(T("events.auto.waiting.label"));
+    expect(waiting).toContain(T("events.auto.waiting", { time: monthDayTime(NOW + DAY) }));
+    expect(waiting).not.toContain(T("events.mine.none"));
+    expect(submit).toBe(false);
+    const edited = await see({ autoStatus: "edited" });
+    expect([edited[0].includes(T("events.mine.resubmit", { time: monthDayTime(NOW + 2 * DAY) })), edited[1]]).toEqual([true, true]);
+    const failed = await see({ autoStatus: "failed" });
+    expect([failed[0].includes(T("events.auto.failed")), failed[1]]).toEqual([true, true]);
   });
 
   it("at the deadline a live entry no longer links to an update", async () => {

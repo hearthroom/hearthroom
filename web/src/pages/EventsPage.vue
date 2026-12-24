@@ -16,7 +16,7 @@ import CardGrid from "@/components/CardGrid.vue";
 import EventEntryDialog from "@/components/EventEntryDialog.vue";
 import { adultTagsVisible } from "@/lib/adult-consent";
 import { ApiError, fetchRoleDetail } from "@/lib/api";
-import { fetchEventCards, fetchEvents, firstBatchDeadline, myEvents, resubmitNote, uncertain, withdrawEvent, type EventCard, type EventCards, type EventList, type EventSort, type EventSummary, type MyEntry, type MyEvent } from "@/lib/card-events";
+import { fetchEventCards, fetchEvents, firstBatchDeadline, myEvents, quotaWaitNote, resubmitNote, uncertain, withdrawEvent, type EventCard, type EventCards, type EventList, type EventSort, type EventSummary, type MyEntry, type MyEvent } from "@/lib/card-events";
 import { cardThumb } from "@/lib/card-thumb";
 import { confirmDialog } from "@/lib/confirm";
 import { displayName } from "@/lib/display-name";
@@ -127,19 +127,22 @@ const myRows = computed(() => mine.value.filter(m => viewing.value.some(e => e.i
   const open = !locked || !!entry.updateCredits;
   const out = !!entry.published;
   const updateOnly = open && !event.rehearsal && event.phase !== "signup";
-  const label = entry.removed ? "events.mine.removed" : entry.review === "approved" ? (out ? "mine.badge.listed" : event.rehearsal ? "events.mine.approved.trial" : "events.mine.approved") : { none: "events.mine.none", pending: "mine.badge.pending", rejected: "mine.badge.rejected" }[entry.review];
+  const waiting = !entry.removed && open ? quotaWaitNote(entry) : "";
+  const label = entry.removed ? "events.mine.removed" : entry.review === "approved" ? (out ? "mine.badge.listed" : event.rehearsal ? "events.mine.approved.trial" : "events.mine.approved") : waiting ? "events.auto.waiting.label" : { none: "events.mine.none", pending: "mine.badge.pending", rejected: "mine.badge.rejected" }[entry.review];
   const hint = entry.removed ? t("events.mine.removed.hint")
     : !open && !event.rehearsal ? t("events.editor.locked") + (event.contentResumeAt ? " " + t("events.editor.resume", { time: monthDayTime(event.contentResumeAt) }) : "")
     : locked && entry.updateCredits ? t("events.editor.credits", { n: entry.updateCredits })
     : resubmitNote(event, entry) ? resubmitNote(event, entry)
     : event.contentResumeAt && now.value >= event.contentResumeAt ? t("events.editor.resumed")
+    : waiting ? waiting
     : entry.autoStatus === "failed" ? t("events.auto.failed")
     : updateOnly ? t("events.editor.fixed") + (event.contentUntil ? " " + t("events.editor.untilLock", { time: monthDayTime(event.contentUntil) }) : "")
     : entry.review !== "approved" ? (open ? t("events.mine.deadline", { time: monthDayTime(firstBatchDeadline(event)) }) : t("events.mine.missed"))
     : event.rehearsal ? t("events.trial") : out ? "" : group ? t("events.release.group", { n: group.no, time: monthDayTime(group.releaseAt) }) : firstRelease(event);
   return {
     m, entry, hint, resubmit: !!hint && hint === resubmitNote(event, entry), label: t(label), pre: !entry.removed && !out && !event.rehearsal,
-    fix: !entry.removed && open && (entry.review === "none" ? t("events.enter.toReview") : entry.review === "rejected" ? t("events.mine.fix") : updateOnly && t("events.editor.update")),
+    // 等額度時按送審只會被擋，改過稿或過期才放回來
+    fix: !entry.removed && open && !waiting && (entry.review === "none" ? t("events.enter.toReview") : entry.review === "rejected" ? t("events.mine.fix") : updateOnly && t("events.editor.update")),
     change: !entry.removed && event.phase === "signup",
   };
 })));

@@ -1,0 +1,11 @@
+{
+  "tier": "fix",
+  "audience": "authors",
+  "title": {
+    "zh-Hant": "活動報名截止時，送審額度用完的參賽卡會先等待，有新額度就自動送審。",
+    "zh-Hans": "活动报名截止时，送审额度用完的参赛卡会先等待，有新额度就自动送审。",
+    "en": "Event entries without submission quota at sign-up close now wait, and are submitted once quota is added.",
+    "ja": "応募締切時に提出枠がない参加カードは、枠が追加されるまで待って自動で提出されます。",
+    "ko": "이벤트 신청 마감 때 제출 한도가 없는 참가 카드는 기다렸다가, 한도가 추가되면 자동으로 제출돼요."
+  }
+}
