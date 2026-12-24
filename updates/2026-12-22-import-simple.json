@@ -1,0 +1,17 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "對話匯入重新開放，整理失敗時會自動重試。",
+    "zh-Hans": "对话导入重新开放，整理失败时会自动重试。",
+    "en": "Chat import is open again, and failed memory rebuilds now retry on their own.",
+    "ja": "会話のインポートを再開し、記憶の再構築は失敗しても自動で再試行されます。",
+    "ko": "대화 가져오기가 다시 열렸고, 정리에 실패하면 자동으로 다시 시도해요."
+  },
+  "body": {
+    "zh-Hant": "之前停住的匯入會自動接著整理，不再扣積分；開始前可看到預估時間、預估消耗和最多扣除的積分，沒用完的退回。",
+    "zh-Hans": "之前停住的导入会自动接着整理，不再扣积分；开始前可看到预估时间、预估消耗和最多扣除的积分，没用完的退回。",
+    "en": "Stopped imports resume automatically at no further charge, and before starting you'll see the time, estimated cost and maximum charge, with unused credits returned.",
+    "ja": "停止していたインポートは追加消費なしで自動的に再開し、開始前には時間、想定消費、最大消費を確認でき、未使用分は戻ります。",
+    "ko": "멈췄던 가져오기는 추가 차감 없이 자동으로 이어지고, 시작 전에 예상 시간, 예상 소모, 최대 차감을 볼 수 있으며 남은 포인트는 돌려드려요."
+  }
+}

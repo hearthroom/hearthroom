@@ -1,5 +1,6 @@
 import { API_PROXY_PREFIX } from '../../../shared/api-proxy';
 import { chatDraftRestoreReason } from "../../../shared/chat-draft-restore";
+import { stageWayBack } from "../../../shared/stage-way-back";
 import { siteRootOf } from '../../../shared/site-hosts';
 import { track, trackMissingReplyBody } from "./track";
 import { deviceToken } from "./reward-device";
@@ -24,6 +25,7 @@ import type { Me } from '@/lib/api';
 import { UPSTREAM_API } from "@/lib/config";
 import { deleteCardSave, fetchCardSaves, fetchSandboxSources, putCardSave, writeCardSaveChecked } from "@/lib/api";
 import { confirmDialog } from "@/lib/confirm";
+import { askAdult } from "@/lib/adult-ask";
 import { useAppearance } from "@/lib/appearance";
 import { loginPath } from "@/lib/login-return";
 import { dropManagedToken } from "@/lib/managed-auth";
@@ -70,6 +72,29 @@ export function pushStageToast(text: string, kind = "info", durationMs?: number)
   const defaultDuration = kind === "error" || kind === "warning" ? 5000 : 2800;
   const duration = typeof durationMs === "number" && Number.isFinite(durationMs) ? Math.min(10000, Math.max(1500,durationMs)) : defaultDuration;
   setTimeout(() => { stageToasts.list = stageToasts.list.filter((t) => t.id !== id); }, duration);
+}
+
+/** 舞台丟出來、留到處理完的提示（可附一個動作）；PlayPage 畫在同一疊提示裡。 */
+export const stageNotices = reactive<{ list: { id: number; text: string; actionLabel?: string; busy: boolean; run: () => Promise<void>; onDismiss?: () => void }[] }>({ list: [] });
+function removeStageNotice(id: number): void {
+  stageNotices.list = stageNotices.list.filter((n) => n.id !== id);
+}
+/** 玩家按了 ×。 */
+export function dismissStageNotice(id: number): void {
+  const notice = stageNotices.list.find((n) => n.id === id);
+  removeStageNotice(id);
+  notice?.onDismiss?.();
+}
+export function pushStageNotice(options: { text: string; onDismiss?: () => void; action?: { label: string; run: () => Promise<void> } }): () => void {
+  const id = ++toastSeq;
+  const run = async () => {
+    const notice = stageNotices.list.find((n) => n.id === id);
+    if (!notice || notice.busy || !options.action) return;
+    notice.busy = true;
+    try { await options.action.run(); } finally { notice.busy = false; }
+  };
+  stageNotices.list.push({ id, text: options.text, actionLabel: options.action?.label, busy: false, run, onDismiss: options.onDismiss });
+  return () => removeStageNotice(id);
 }
 
 export interface StageDeps {
@@ -163,12 +188,29 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
   let pending: Prefetch | null = null;
   let generation = 0;
   const invalidate = () => { generation++; pending = null; };
+  // 玩過哪些舊版本，掛殼時才問會讓卡片多等一趟；這個瀏覽器搬過這張卡就知道它是沙箱卡，跟存檔一起先問。
+  // 沒搬過的不先問：一般卡用不到，不替它們多一次查詢。同一份只用一次，重新掛殼會重問。
+  let sources: { roleId: string; token: string; value: Promise<string[]> } | null = null;
+  const prefetchSources = (roleId: string, t: string) => {
+    sources = null;
+    const card = cardNumber(roleId);
+    if (guest || !card || !movedOrigins(provider, card).size) return;
+    const value = fetchSandboxSources(roleId, t, provider);
+    value.catch(() => {});
+    sources = { roleId, token: t, value };
+  };
+  const readSources = (roleId: string, t: string): Promise<string[]> => {
+    const first = sources;
+    sources = null;
+    return first && first.roleId === roleId && first.token === t ? first.value : fetchSandboxSources(roleId, t, provider);
+  };
   const prefetch = async (roleId: string): Promise<void> => {
     const version = ++generation;
     pending = null;
     try {
       const t = await token();
       if (!t || version !== generation) return;
+      prefetchSources(roleId, t);
       const entry = { roleId, token: t, started: Date.now(), value: fetchCardSaves(roleId, t, provider) };
       pending = entry;
       try { await entry.value; }
@@ -214,7 +256,7 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
           if (t) {
             let timer: ReturnType<typeof setTimeout> | undefined;
             played = await Promise.race([
-              fetchSandboxSources(roleId, t, provider),
+              readSources(roleId, t),
               new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), SOURCES_TIMEOUT_MS); }),
             ]).finally(() => clearTimeout(timer));
           }
@@ -305,6 +347,7 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
       else void deps.router.push(target);
     };
     const host = stage.browserHost({
+      stageWayBack: true,
       ...(!deps.guest && !deps.reviewId ? { observeMissingReplyBody: trackMissingReplyBody } : {}),
       ...(provider === DEFAULT_PROVIDER && !deps.guest && !deps.reviewId ? { chatDeviceToken: deviceToken } : {}),
       ...(provider === DEFAULT_PROVIDER && !deps.guest && !deps.reviewId && deps.workshopAllowed
@@ -312,8 +355,11 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
           allowed: deps.workshopAllowed,
           openDefaultNotice: (roleId, conversationId, noticeId) => roleId === deps.currentRoleId?.() && openPlayModDefaultNotice(conversationId, noticeId),
         } } : {}),
+      // 卡片要開分級較高的作者 DLC：由網站開聲明窗。沒登入不會走到這裡（舞台先擋）。
+      confirmAdult: () => (deps.session.me ? askAdult() : Promise.resolve(false)),
       ui: {
         toast: (text, kind, durationMs) => pushStageToast(text, kind, durationMs),
+        notice: pushStageNotice,
         confirm: (o) => confirmDialog({ title: o.title, message: o.content, confirmText: o.confirmText, cancelText: o.cancelText }),
         loading: () => {},
         // 手機的系統狀態列跟著頁面的 theme-color 塗色：對話頁上塗成舞台頂欄的實際底色（作者換配色會再叫），
@@ -359,10 +405,6 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
             else void deps.router.push(path);
           },
         } : {}),
-        toWallet: () => {
-          const path = deps.lp('/wallet');
-          window.open(isPlayHost() ? `https://${communityHostForHistory()}${path}` : path, '_blank', 'noopener');
-        },
         back: backToPreviousOrCard,
         toEntry: backToPreviousOrCard,
         // 從主畫面圖示開進來的獨立卡片 App：沒有上一頁，舞台（頁首與沙箱殼的頁首）都不畫返回鍵
@@ -440,6 +482,10 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
       host.events.on("chatDraftRestored", (payload: unknown) => {
         const detail = chatDraftRestoreReason(payload);
         if (detail) track("chat_draft_restored", { detail, ok: false });
+      });
+      host.events.on("stageLeftFull", (payload: unknown) => {
+        const detail = stageWayBack(payload);
+        if (detail) track("stage_left_full", { detail });
       });
     }
     host.events.on('conversationActivity', async (payload: unknown) => {

@@ -230,6 +230,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey);if(cooldo
 .dlg--danger-subdued:lang(ko) .dlg__title, .dlg--danger-subdued:lang(ko) .dlg__msg { word-break: keep-all; }
 .dlg--phrase-wrap:lang(ko) :is(.dlg__title, .dlg__msg, .dlg__items, .subtle) { word-break: keep-all; }
 .dlg--phrase-wrap:lang(ja) :is(.dlg__title, .dlg__msg, .dlg__items, .subtle) { word-break: auto-phrase; }
+.dlg--phrase-wrap .dlg__msg { text-wrap: pretty; }
 /* 低權重的破壞動作：透明底、警示色字與細框；hover 只加淡色，不變實心紅 */
 .dlg__subdued { background: transparent; color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); }
 .dlg__subdued:hover:not(:disabled) { background: color-mix(in srgb, var(--danger) 10%, transparent); color: var(--danger); border-color: var(--danger); }

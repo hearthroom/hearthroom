@@ -12,7 +12,7 @@ vi.mock('../src/lib/distribution', () => ({copies:mocks.copies}));
 vi.mock('../src/lib/session', () => ({useSession:()=>({ensureProfile:async()=>{},accessToken:async()=>'community',me:{accountNumId:11},profile:{identities:[{provider:'arkolink',externalId:22}]}})}));
 vi.mock('../src/lib/connections', () => ({accountToken:async()=>'host',connectAccount:vi.fn()}));
 vi.mock('../src/lib/play-authorization', () => ({ensurePlayAuthorization:async()=>true}));
-vi.mock('../src/lib/stage-host', () => ({ensureStage:mocks.stage,preloadStage:async()=>{},remergeStageMessages:async()=>{},stageToasts:{list:[]}}));
+vi.mock('../src/lib/stage-host', () => ({ensureStage:mocks.stage,preloadStage:async()=>{},remergeStageMessages:async()=>{},stageToasts:{list:[]},stageNotices:{list:[]}}));
 vi.mock('../src/lib/card-manifest', () => ({applyCardHead:vi.fn()}));
 vi.mock('../src/lib/workshop', () => ({ fetchCardWorkshop: async () => ({ allowNew: false }), fetchPolicy: mocks.policy, CONSTANT_CHAR_LIMIT: 1500 }));
 vi.mock('../src/lib/site', () => ({SITE:{name:'Hearthroom'},isPlayHost:()=>mocks.playApp,communityHost:()=> 'hearthroom.club',mainSiteLinks:({lp}: {lp:(path:string)=>string})=>({origin:'https://hearthroom.club',lp})}));

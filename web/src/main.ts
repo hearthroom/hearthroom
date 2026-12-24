@@ -15,6 +15,7 @@ import { loadLanding } from "./lib/landing-module";
 import { installChunkReload } from "./lib/chunk-reload";
 // 要在任何 await 之前 import：beforeinstallprompt 發得很早，監聽器在模組頂層
 import { managedAuth } from "./lib/managed-auth";
+import { startEarlyPlayCard } from "./lib/play-early";
 import { registerServiceWorker, startInstallPrompt } from "./lib/pwa";
 import { startTracking } from "./lib/track";
 import { flushEarlyLandingTap } from "./lib/landing-early";
@@ -68,6 +69,9 @@ noticeRoot.id = 'maintenance-root';
 document.body.append(noticeRoot);
 useAppearance().init();
 const initialLocale = maintenanceLocale(location.pathname, location.search, isPlayHost(), detectLocale());
+// 登入設定與對話頁的讀卡跟維護狀態同時問，不等語言包與維護狀態回來；維護中或問不到，startSite 會照舊再問
+void managedAuth().catch(() => {});
+startEarlyPlayCard(initialLocale);
 void applyLocale(initialLocale).then(async () => {
   createApp(MaintenanceNotice, { monitor: maintenance }).use(i18n).mount(noticeRoot);
   await maintenance.check();

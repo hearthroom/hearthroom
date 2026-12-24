@@ -27,7 +27,7 @@ it('一張卡的每一件事照時間排，輪次與目前這張分得出來；�
   await claim(env.DB, s1.id, a, ++t);
   const gen = (await env.DB.prepare('SELECT claim_generation FROM review_submissions WHERE id=?').bind(s1.id).first<{ claim_generation: string }>())!.claim_generation;
   await hold(env.DB, { submissionId: s1.id, memberId: a, now: ++t, generation: gen });
-  await unhold(env.DB, { submissionId: s1.id, memberId: a, reason: '', now: ++t });
+  await unhold(env.DB, { submissionId: s1.id, memberId: a, reason: '', heldAt: t, now: ++t });
   await claim(env.DB, s1.id, a, ++t);
   await stamp(env.DB, { submissionId: s1.id, memberId: a, verdict: 'reject', note: '開場沒有接話點', now: ++t, reasons: ['opening.no_reply_hook'] });
   await beginHostedEdit(env.DB, memberId, 'draft', ++t);

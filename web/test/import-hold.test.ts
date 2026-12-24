@@ -1,13 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
-  commitConfirmKeys,
+  commitConfirmBody,
   conversationHeldCredits,
   importBalanceShortfall,
   importSettlement,
+  mapImportErrorMessage,
+  stoppedSentences,
   rebuildHoldView,
   type ImportJob,
 } from "../src/lib/conv-import";
 import type { ConversationSummary } from "../src/lib/library";
+import { i18n, loadLocale } from "../src/lib/i18n";
+import { siteName } from "../../shared/site-name";
 import en from "../src/locales/en.json";
 import ja from "../src/locales/ja.json";
 import ko from "../src/locales/ko.json";
@@ -41,8 +45,12 @@ describe("rebuild hold view", () => {
     expect(rebuildHoldView(job({ memoryActualCredits: 100 }))).toEqual({ kind: "legacy" });
     expect(rebuildHoldView(job({ memoryActualCredits: 0 }))).toEqual({ kind: "legacy" });
   });
-  it("says the cap will be held while queued, never that it already is", () => {
+  it("shows a future hold only if a queued import has not reserved the cap", () => {
     expect(rebuildHoldView(job({ status: "memory_pending", memoryHeldCredits: 0 }))).toEqual({ kind: "pending", maxCredits: 1160 });
+  });
+  it("reports a hold already reserved at confirmation while still in the queue", () => {
+    expect(rebuildHoldView(job({ status: "memory_pending", memoryHeldCredits: 1160 })))
+      .toEqual({ kind: "held", held: 1160, actual: 0, maxCredits: 1160 });
   });
   it("keeps the old rows for a resumed rebuild in the queue, which holds only what is left of the cap", () => {
     expect(rebuildHoldView(job({ status: "memory_pending", memoryHeldCredits: 0, memoryActualCredits: 300 }))).toEqual({ kind: "legacy" });
@@ -97,19 +105,33 @@ describe("completed import settlement", () => {
 
 describe("recent chat hold line", () => {
   const chat = (o: Partial<ConversationSummary>) => ({ provider: "arkolink", conversationId: "c", conversationRoleId: "r", conversationTitle: null, roleName: "", roleAvatar: "", ...o }) as ConversationSummary;
-  it("only shows a hold for a running rebuild that still holds credits", () => {
+  it("shows existing holds on queued and running rebuilds only", () => {
     expect(conversationHeldCredits(chat({ memoryRebuildStatus: "running", memoryHeldCredits: 860 }))).toBe(860);
     expect(conversationHeldCredits(chat({ memoryRebuildStatus: "running", memoryHeldCredits: 0 }))).toBe(0);
     expect(conversationHeldCredits(chat({ memoryRebuildStatus: "running" }))).toBe(0);
-    expect(conversationHeldCredits(chat({ memoryRebuildStatus: "pending", memoryHeldCredits: 860 }))).toBe(0);
+    expect(conversationHeldCredits(chat({ memoryRebuildStatus: "pending", memoryHeldCredits: 860 }))).toBe(860);
+    expect(conversationHeldCredits(chat({ memoryRebuildStatus: "failed", memoryHeldCredits: 860 }))).toBe(0);
     expect(conversationHeldCredits(chat({}))).toBe(0);
   });
 });
 
-describe("commitConfirmKeys", () => {
+describe("commitConfirmBody", () => {
   it("asks to hold the cap unless the server marks the import waived", () => {
-    expect(commitConfirmKeys(job({}))).toEqual({ title: "importChat.confirm.title", body: "importChat.confirm.body", submit: "importChat.confirm.submit" });
-    expect(commitConfirmKeys(job({ memoryWaived: true }))).toEqual({ title: "importChat.confirm.waivedTitle", body: "importChat.confirm.waivedBody", submit: "importChat.confirm.waivedSubmit" });
+    expect(commitConfirmBody(job({}))).toBe("importChat.confirm.body");
+    expect(commitConfirmBody(job({ memoryWaived: true }))).toBe("importChat.confirm.waivedBody");
+  });
+});
+
+describe("stoppedSentences", () => {
+  const say = (over: object) => stoppedSentences(job({ memoryCompletedMessages: 480, memoryTotalMessages: 1200, ...over })).map(k => k.replace("importChat.failed.", ""));
+  it("says only that it cannot go on, whatever the reason, unless the server lets the player start it again", () => {
+    for (const over of [{ errorCode: "conversation_missing", memoryResumable: false }, { errorCode: "refusal" }, { errorCode: "insufficient_balance", memoryRefundedCredits: 300 }]) expect(say(over)).toEqual(["cannotContinue"]);
+  });
+  it("says what is kept when it may go on, and mentions returned credits only when some came back", () => {
+    expect(say({ memoryResumable: true, memoryRefundedCredits: 300 })).toEqual(["saved", "refunded"]);
+    expect(say({ memoryResumable: true, memoryRefundedCredits: 0 })).toEqual(["saved"]);
+    expect(say({ memoryResumable: true, memoryCompletedMessages: 0 })).toEqual(["savedNone"]);
+    expect(say({ memoryResumable: true, memoryTotalMessages: undefined })).toEqual(["savedNone"]);
   });
 });
 
@@ -118,15 +140,18 @@ describe("hold wording in every locale", () => {
   const dicts = { "zh-Hant": zhHant, "zh-Hans": zhHans, en, ja, ko } as Record<string, Record<string, string>>;
   const vars = (text: string) => [...new Set(text.match(/\{\w+\}/g) ?? [])].sort();
   const keys = [
-    "importChat.quote.pricingNote", "importChat.quote.insufficientTitle", "importChat.quote.insufficientBody",
+    "importChat.quote.pricingNote", "importChat.quote.insufficientBody",
     "importChat.confirm.title", "importChat.confirm.body", "importChat.confirm.submit",
-    "importChat.confirm.waivedTitle", "importChat.confirm.waivedBody", "importChat.confirm.waivedSubmit",
-    "importChat.rebuild.heldLabel", "importChat.rebuild.heldValue", "importChat.rebuild.usedLabel", "importChat.rebuild.usedAtCap",
+    "importChat.confirm.waivedBody", "importChat.confirm.back", "importChat.preview.fileDeleted",
+    "importChat.rebuild.spentLabel",
     "importChat.rebuild.pendingHoldNote", "importChat.rebuild.holdNote", "importChat.rebuild.atCapNote",
     "importChat.rebuild.waivedLabel", "importChat.rebuild.waivedValue", "importChat.rebuild.waivedNote",
-    "importChat.done.summaryWithMemory", "importChat.done.actualLabel", "importChat.done.actualValue",
+    "importChat.done.summaryWithMemory", "importChat.done.partSkipped", "importChat.done.actualLabel", "importChat.done.actualValue",
     "importChat.done.refundLabel", "importChat.done.refundValue", "importChat.done.capSettleLabel", "importChat.done.capSettleValue",
     "library.rebuild.heldNote",
+    ...["saved", "savedNone", "refunded", "cannotContinue", "holdNote", "resume", "resuming"].map(k => `importChat.failed.${k}`),
+    "library.rebuild.failedSub", "library.rebuild.failedSubNoCount", "importChat.rebuild.delayed", "importChat.rebuild.stalled",
+    "importChat.tooLong.title", "importChat.tooLong.body", "importChat.quote.changed", "importChat.parse.body",
   ];
   it("has every hold message with the same placeholders as the source language", () => {
     for (const key of keys) {
@@ -136,11 +161,16 @@ describe("hold wording in every locale", () => {
         expect(vars(dicts[code][key]), `${code} ${key}`).toEqual(source);
       }
     }
-    expect(vars(dicts["zh-Hant"]["importChat.quote.insufficientBody"])).toEqual(["{balance}", "{estimated}", "{maxCredits}", "{shortfall}"]);
+    expect(vars(dicts["zh-Hant"]["importChat.quote.insufficientBody"])).toEqual(["{balance}", "{shortfall}"]);
+  });
+  it("never names the model, sections or context capacity anywhere in the import flow", () => {
+    const banned = { "zh-Hant": /模型|線路|章|段記憶|容量|DeepSeek/, "zh-Hans": /模型|线路|章|段记忆|容量|DeepSeek/, en: /\bmodel|\blane|chapter|section|capacity|DeepSeek/i, ja: /モデル|回線|章|セクション|容量|DeepSeek/, ko: /모델|회선|장으로|챕터|구간|용량|DeepSeek/ };
+    for (const code of locales) for (const [key, value] of Object.entries(dicts[code]))
+      if (/^(importChat|library\.rebuild)\./.test(key)) expect(value, `${code} ${key}`).not.toMatch(banned[code]);
   });
   it("never mentions holding or charging in the waived confirmation", () => {
     for (const code of locales) {
-      const text = ["waivedTitle", "waivedBody", "waivedSubmit"].map((k) => dicts[code][`importChat.confirm.${k}`]).join(" ");
+      const text = ["title", "waivedBody", "submit"].map((k) => dicts[code][`importChat.confirm.${k}`]).join(" ");
       expect(text, code).not.toMatch(/先預扣|先预扣|預扣上限|预扣上限|扣點|扣点|cap is held|hold cap|を仮押さえし|仮押さえして|예치되며|예치 후|\{maxCredits\}|\{credits\}/i);
     }
   });
@@ -150,4 +180,12 @@ describe("hold wording in every locale", () => {
       expect(text, code).not.toMatch(/不予退還|不予退还|自動停止|自动停止|non-refundable|stops automatically|返還不可|自動停止し|환불 불가|자동 중단/);
     }
   });
+});
+
+it.each(["zh-Hant", "zh-Hans", "en", "ja", "ko"] as const)("names this site in the unsupported file message in %s", async (locale) => {
+  await loadLocale(locale);
+  const text = mapImportErrorMessage("unsupported_format", undefined, false, (key, params) => i18n.global.t(key, params ?? {}, { locale }));
+  expect(text).toContain("MMD");
+  expect(text).toContain(siteName(locale));
+  expect(text).not.toContain("{");
 });

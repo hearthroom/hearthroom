@@ -57,7 +57,7 @@ const settle = async () => {
   for (let i = 0; i < 60; i++) await Promise.resolve();
   await nextTick();
 };
-async function mount(path = "/studio", withModels = true) {
+async function mount(path = "/studio", withModels = true, profileLate = false) {
   setProvider("arkolink");
   await loadLocale("en");
   i18n.global.locale.value = "en";
@@ -70,8 +70,9 @@ async function mount(path = "/studio", withModels = true) {
   setActivePinia(pinia);
   const session = useSession();
   session.me = { accountNumId: 7, nickName: "Fixture", avatar: "" };
-  session.profile = { identities: [{ provider: "arkolink", externalId: 7 }] } as never;
-  session.ensureProfile = async () => {};
+  const profile = { identities: [{ provider: "arkolink", externalId: 7 }] } as never;
+  if (!profileLate) session.profile = profile;
+  session.ensureProfile = async () => { await Promise.resolve(); session.profile = profile; };
   session.accessToken = async () => "tok";
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/studio", component: StudioPage }] });
   await router.push(path);
@@ -111,6 +112,12 @@ it("explains the empty cache instead of showing nothing", async () => {
   mocks.list.mockResolvedValue({ tasks: [], next: null });
   await mount();
   expect(root.textContent).toContain("No images yet");
+});
+
+it("waits for the account after a sign-in instead of saying it cannot generate", async () => {
+  mocks.list.mockResolvedValue({ tasks: [], next: null });
+  await mount("/studio", true, true);
+  expect(root.querySelector(".composer__input")).toBeTruthy();
 });
 
 it("generates with a skill and the chosen ratio, and leaves the result in the cache unsaved", async () => {

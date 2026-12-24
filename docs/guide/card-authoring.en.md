@@ -159,7 +159,7 @@ The sandbox shell also has `--chat-*` variables (for example `--chat-bg`, `--cha
 | `sdk.message.edit(id, text)` | Rewrite a message and resend it. Also requires confirmation. |
 | `sdk.save.get(key)` / `set(key, value)` / `remove(key)` / `keys()` | Saves. At most 10 keys per card per player and 1 MB across all of them; a single key may use the whole 1 MB; keys may contain letters, digits, `_` and `-`; `sdk.save.limits()` returns the current limits; kept across devices. |
 | `sdk.cache.get(key)` / `set(key, value)` / `remove(key)` | Scratch storage for the current page load only. |
-| `sdk.stage.open(mode)` / `close()` / `el()` / `visible()` | Author stage. |
+| `sdk.stage.open(mode)` / `close()` / `el()` / `visible()` | Author stage. In `full`, the browser or phone Back closes the stage first (your card gets `stage:close`); pressing it again leaves the page. |
 | `sdk.role.get()` | Character name and avatar. |
 | `sdk.user.get()` | Player name, avatar and interface language (`locale`, such as `zh-Hans`). |
 | `sdk.text.convert(text)` / `sdk.text.ready()` | Convert text your script draws to the player's Chinese script (Simplified or Traditional), the same way the page converts replies; when the card's language uses the player's script, it returns the text unchanged. `convert` returns the text unchanged until the dictionary has loaded; `ready()` resolves once it has, or at once when no conversion is needed. |
@@ -184,7 +184,7 @@ The sandbox shell also has `--chat-*` variables (for example `--chat-bg`, `--cha
 | `conversation:switch` | The conversation changes (after a load, save, fork or new save). Payload `{ conversationId }`. |
 | `theme:change` | The theme switches between dark and light. |
 | `back` | The player presses back. |
-| `stage:close` | The author stage closes. |
+| `stage:close` | The platform closes the author stage, for example when the player presses Back. Your own `close()` does not send it. A card that listens for this event must put its own way back to the stage on screen. If nothing listens, the platform shows a button for it after Back closes a `full` stage. |
 | `dispose` | The page is about to unload. |
 | `model:change` | The player switched models, or the next turn's cost changed (context length, thinking depth). Same payload as `sdk.model.get()`. |
 | `generation:phase` | The phase of the current wait changed. Payload is `{phase, since}`; not replayed, so a late script calls `get()`. |
@@ -193,6 +193,8 @@ The sandbox shell also has `--chat-*` variables (for example `--chat-bg`, `--cha
 For a main turn sent with a card tool, `sdk.message.send()` resolves when the server accepts the turn. Read `message:done` for the result. When the model lane is temporarily unavailable, the event includes `reasonCode: "service_unavailable"`, `reason: "interrupted"` and `toolCall: null`. An ordinary interruption has `reason: "interrupted"` and no `reasonCode`. The event can have empty `content`. If the text fallback for an unsupported tool encounters the same outage, the event keeps `reason: "unsupported"`. The [card tools guide](https://github.com/hearthroom/cli/blob/main/docs/card-tools.md) shows how to handle both cases.
 
 When a forced tool reply reaches the output limit, `message:done` and `sdk.history.list({content:true})` carry `reason: "interrupted"`, `reasonCode: "output_limit"`, and `toolCall: null`. Show any partial prose from `content`. For a context tool reply, read the same two reason fields from `sdk.context.run()` and show the partial prose from `text`. Apply game actions only from a valid tool result.
+
+While a card calls the AI with `sdk.context.run()`, the page shows a bubble with the number of calls in progress. If its timing or number would give the story away, as in a night phase with hidden roles, check that `sdk.capabilities().runningBubble` is true and call `sdk.context.showRunning(false)` to hide it; `showRunning(true)` shows it again. A reload brings the bubble back, so declare it each time the card starts. While it is hidden, put your own stop button on screen and keep it there for the whole secret phase. Players can still stop calls from **Card activity** in the **More actions** menu, and the bubble still appears while the platform pauses the card for calling too often (`PAUSED`).
 
 ### Execution model
 

@@ -18,7 +18,7 @@ import { accountToken, connectAccount } from '@/lib/connections';
 import { DEFAULT_PROVIDER, currentProvider, apiBaseOf, type ProviderId } from '@/lib/provider';
 import { platformPath } from '@/lib/distribution';
 import { ensurePlayAuthorization } from "@/lib/play-authorization";
-import { ensureStage, preloadStage, remergeStageMessages, stageToasts } from "@/lib/stage-host";
+import { ensureStage, preloadStage, dismissStageNotice, remergeStageMessages, stageNotices, stageToasts } from "@/lib/stage-host";
 import { setSandboxCard } from "@/lib/sandbox-card";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
@@ -27,6 +27,8 @@ import { track } from "@/lib/track";
 import { fetchMeAt } from "@/lib/api";
 import { isRetryableServerError, retryOnceOnRetryable503, waitRetryableDelay } from "@/lib/retryable-error";
 import { PlayConversationNotFound, resolvePlayCard } from "@/lib/play-card";
+import { takeEarlyPlayCard } from "@/lib/play-early";
+import { prefetchOpening } from "@/lib/play-opening";
 import { fetchOwnedHistory } from "@/lib/owned-history";
 import { authorPlaytest } from "@/lib/play-recovery";
 import { loginPath } from "@/lib/login-return";
@@ -43,8 +45,11 @@ import { reportTarget } from "@/lib/card-reports";
 import type { CommunityCard } from "@/lib/types";
 import PlayInfoPanel from "@/components/PlayInfoPanel.vue";
 import PlayModWindow from "@/components/workshop/PlayModWindow.vue";
+import AdultConsentDialog from "@/components/AdultConsentDialog.vue";
+import { adultAsk, settleAdultAsk } from "@/lib/adult-ask";
 import { playModWindow, recordPlayModDefaultNotice, setPlayModScope } from "@/lib/play-mod-window";
 import { fetchCardWorkshop, fetchPolicy } from "@/lib/workshop";
+import ActionToast from "@/components/ActionToast.vue";
 import GuestSignInSheet from "@/components/GuestSignInSheet.vue";
 import PlayLoading from "@/components/PlayLoading.vue";
 import AdultGate from "@/components/AdultGate.vue";
@@ -144,6 +149,7 @@ watch(Stage, (stage) => {
 onBeforeUnmount(() => clearTimeout(coverTimer));
 
 // 路由守衛每次導航都會把標題設回預設，換卡（同一個元件實例）之後要再蓋一次
+watch(roleId, () => settleAdultAsk(false));
 watch(roleId, () => { document.title = pageTitle(t("play.title")); }, { immediate: true });
 
 // 卡片 App 網域（lib/site.ts）：這一頁的 manifest 是這張卡的，瀏覽器的「安裝」與 iOS 的「加入主畫面」
@@ -281,7 +287,7 @@ async function replaceLinkedResume(conversationId: string, successorId: string |
   }
 }
 let playerProvider = "";
-onBeforeUnmount(() => { generation++; playReportEntry.value = null; registerPlayCard(null); setPlayShare(null); setPlayModScope(""); setSandboxCard(null); });
+onBeforeUnmount(() => { generation++; playReportEntry.value = null; registerPlayCard(null); setPlayShare(null); setPlayModScope(""); setSandboxCard(null); settleAdultAsk(false); });
 onMounted(() => {
   const app = getCurrentInstance()?.appContext.app;
   if (!app) return;
@@ -336,9 +342,12 @@ onMounted(() => {
       if (publicPlay && !session.me && !session.ready) await session.restore();
       if (stale()) return;
       startShareRef(profileReady);
+      // 開頁時跟登入確認同時出門的讀卡：確認完是誰才領，領了只用一次（重試照舊重讀）
+      let early = publicPlay ? takeEarlyPlayCard({ id: routeId.value, provider, lang: contentLang(locale.value), signedIn: !!session.me }) : undefined;
+      const takeEarly = () => { const taken = early; early = undefined; return taken; };
       if (publicPlay && !session.me) {
         const resolved = await retryOnceOnRetryable503(
-          () => resolvePlayCard(routeId.value, provider, contentLang(locale.value)),
+          () => resolvePlayCard(routeId.value, provider, contentLang(locale.value), false, undefined, undefined, takeEarly()),
           { cancelled: stale },
         );
         if (stale()) return;
@@ -371,9 +380,11 @@ onMounted(() => {
         id: route.query.resume, token: await session.accessToken() ?? "", providerToken: token,
         ...(typeof route.query.resumeFromRole === 'string' ? { resumeFromRole: route.query.resumeFromRole } : {}),
       } : undefined;
-      const readPlayCard = () => resolvePlayCard(routeId.value, provider, contentLang(locale.value), route.query.mode === "source", reviewOpts, resumeOpts);
+      const readPlayCard = () => resolvePlayCard(routeId.value, provider, contentLang(locale.value), route.query.mode === "source", reviewOpts, resumeOpts, takeEarly());
       let cardRead = readPlayCard();
       cardSettled(cardRead);
+      // 工坊試玩的資產帶別的參數，先讀的對不上
+      if (publicPlay && !route.query.wsTrial) cardRead.then((read) => { if (!stale()) prefetchOpening(read.roleId, token); }, () => {});
       let authorized: boolean;
       let resolved: Awaited<ReturnType<typeof resolvePlayCard>>;
       try {
@@ -503,12 +514,14 @@ watch(locale, () => { void remergeStageMessages(); });
       :settings-changed="playModWindow.settingsChanged" :capacity-pending="!!playModWindow.showCapacity"
       @close="playModWindow.open = false" @capacity="showWorkshopCapacity" @default-notice-shown="recordPlayModDefaultNotice"
     />
+    <AdultConsentDialog v-if="adultAsk.open" higher-rated-extension @close="settleAdultAsk(false)" @done="settleAdultAsk(true)" />
     <GuestSignInSheet v-if="signInOpen" :return-to="route.fullPath" @close="signInOpen = false" />
     <div class="play__toasts" aria-live="polite">
       <div v-for="toast in stageToasts.list" :key="toast.id" class="play__toast" :class="`play__toast--${toast.kind}`" :role="toast.kind === 'error' ? 'alert' : 'status'" :aria-live="toast.kind === 'error' ? 'assertive' : 'polite'" aria-atomic="true">
         <svg v-if="toast.kind === 'error' || toast.kind === 'warning'" class="play__toast-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 3v1"/></svg>
         <span>{{ toast.text }}</span>
       </div>
+      <ActionToast v-for="notice in stageNotices.list" :key="notice.id" class="play__toast play__toast--warning play__notice" data-stage-notice :message="notice.text" :action-label="notice.actionLabel" :busy="notice.busy" :close-label="t('dialog.close')" @action="notice.run()" @dismiss="dismissStageNotice(notice.id)" />
     </div>
   </div>
 </template>
@@ -532,4 +545,16 @@ watch(locale, () => { void remergeStageMessages(); });
 .play__toast--warning { border-left: 3px solid var(--warning-text); }
 .play__toast--error { border-left: 3px solid var(--danger); }
 .play__toast--success { border-left: 3px solid var(--accent); }
+/* 借用 ActionToast 的互動，位置與外觀跟這一疊提示走 */
+.play__notice.action-toast { position: static; transform: none; animation: none; pointer-events: auto; width: 100%; max-width: 100%; border: 1px solid var(--line-strong); border-left: 3px solid var(--warning-text); border-radius: var(--r-md); background: var(--surface); color: var(--text); font-size: 14px; }
+.play__notice :deep(span) { flex: 1 1 0; min-width: 0; }
+.play__notice :deep([data-toast-action]) { min-height: var(--h-md); border: 1px solid color-mix(in srgb, var(--accent-text) 34%, transparent); border-radius: var(--r-pill); background: var(--accent-tint); color: var(--accent-text); font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap; }
+.play__notice:lang(ja) { word-break: auto-phrase; }
+/* 會停留的提示：手機讓開頂列的返回與選單鍵 */
+@media (max-width: 760px) { .play__toasts:has(.play__notice) { top: calc(56px + env(safe-area-inset-top, 0px)); } }
+@media (max-width: 480px) {
+  .play__notice.action-toast { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-2); }
+  .play__notice :deep([data-toast-action]) { grid-row: 2; grid-column: 1 / -1; justify-self: end; min-height: var(--h-lg); }
+}
+@media (min-width: 481px) { .play__notice :deep([data-toast-close]) { width: 32px; height: 32px; } }
 </style>

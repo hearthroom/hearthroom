@@ -70,7 +70,7 @@ it("reopens an unread notice after switching away while its list is still loadin
     open: true, conversationId: id, token: async () => "tok", acceptedTurn: 0,
     settingsChanged: 0, browseHref: "/cards/100001?tab=workshop", onDefaultNoticeShown: shown,
   });
-  const notice = view({ autoAttached: { id: "delayed", count: 1, residentChars: 7, name: "雨夜篇" } });
+  const notice = view({ autoAttached: { id: "delayed", count: 1, name: "雨夜篇" } });
   expect(openPlayModDefaultNotice(id, "delayed")).toBe(true);
   await mount(PlayModWindow, props);
   setPlayModScope("another-save");
@@ -195,11 +195,10 @@ it("hides unconfirmed default DLC from a device locked as underage", async () =>
 });
 
 it("shows the legacy default notice once and turns off a group with one versioned write", async () => {
-  const current = view({ autoAttached: { id: "legacy-notice", count: 2, residentChars: 0 } });
+  const current = view({ autoAttached: { id: "legacy-notice", count: 2 } });
   const dialog = await mountWindow(current);
   const notice = dialog.querySelector("[data-mod-auto-attached]")!;
-  expect(notice.textContent).toContain("已自動加入 2 個預設擴充");
-  expect(notice.textContent).toContain("觸發條目");
+  expect(notice.querySelector("[role=status]")!.textContent).toBe("已自動加入 2 個預設擴充。");
   ws.applyConversationMod.mockResolvedValue(view({ version: "rev2", autoAttached: undefined }));
   notice.querySelector<HTMLButtonElement>("button")!.click();
   await settle();
@@ -210,7 +209,7 @@ it("shows the legacy default notice once and turns off a group with one versione
 });
 
 it("acknowledges the displayed legacy default when leaving the window", async () => {
-  const current = view({ autoAttached: { id: "seen", count: 1, name: "雨夜 DLC", residentChars: 120 } });
+  const current = view({ autoAttached: { id: "seen", count: 1, name: "雨夜 DLC" } });
   const dialog = await mountWindow(current);
   expect(dialog.querySelector("[data-mod-auto-attached]")?.textContent).toContain("雨夜 DLC");
   ws.applyConversationMod.mockResolvedValue(view({ version: "rev2", autoAttached: undefined }));
@@ -222,7 +221,7 @@ it("acknowledges the displayed legacy default when leaving the window", async ()
 });
 
 it.each(["seen", "next-batch", undefined])("refreshes a stale acknowledgement with current notice %s", async (latestId) => {
-  const autoAttached = { id: "seen", count: 1, name: "雨夜 DLC", residentChars: 120 };
+  const autoAttached = { id: "seen", count: 1, name: "雨夜 DLC" };
   const dialog = await mountWindow(view({ autoAttached }));
   ws.fetchConversationMods.mockResolvedValueOnce(view({
     version: "rev2", autoAttached: latestId ? { ...autoAttached, id: latestId } : undefined,
@@ -245,7 +244,7 @@ it("keeps the reopened save's latest notice when a stale acknowledgement fetch r
     settingsChanged: 0, browseHref: "/cards/100001?tab=workshop",
   });
   ws.fetchConversationMods.mockResolvedValueOnce(view({
-    autoAttached: { id: "seen", count: 1, name: "雨夜 DLC", residentChars: 120 },
+    autoAttached: { id: "seen", count: 1, name: "雨夜 DLC" },
   }));
   await mount(PlayModWindow, props);
 
@@ -260,7 +259,7 @@ it("keeps the reopened save's latest notice when a stale acknowledgement fetch r
   props.conversationId = "another-save";
   await settle();
   ws.fetchConversationMods.mockResolvedValueOnce(view({
-    version: "rev3", autoAttached: { id: "new-batch", count: 1, name: "新批次 DLC", residentChars: 30 },
+    version: "rev3", autoAttached: { id: "new-batch", count: 1, name: "新批次 DLC" },
   }));
   props.conversationId = "one-save";
   await settle();

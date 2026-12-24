@@ -228,6 +228,23 @@ ORDER BY bucket, surface, reason
 FORMAT JSON
 ```
 
+## Play Stage: leaving a card's full stage
+
+`stage_left_full` is emitted each time Back closes a card's full stage. `blob14` says who gives
+the way back in: `card` (the card listens for the closing), `platform` (the stage shows its own
+button) or `none` (the stage was empty). It has no route, subject, account, card or conversation.
+A large share of `card` with complaints about games that cannot be reopened means cards listen
+without giving a way back.
+
+```sql
+SELECT blob14 AS way_back, SUM(_sample_interval) AS times
+FROM hearthroom_events
+WHERE timestamp > NOW() - INTERVAL '7' DAY
+  AND blob1 = 'stage_left_full' AND blob15 = 'beacon'
+GROUP BY way_back
+FORMAT JSON
+```
+
 ## Managed publication recovery
 
 The five-minute job retries up to four unfenced publication permits with a saved review

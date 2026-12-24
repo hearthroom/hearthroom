@@ -12,6 +12,7 @@ import { reopenMetadataView, stageReopenMetadata, cardForReopen } from "./review
 import { isSiteNoticeId, SITE_NOTICE_ACTIONS, SITE_NOTICE_PATH } from "../shared/site-notice";
 import { siteNoticeResponse } from "./site-notice";
 import { chatDraftRestoreReason } from "../shared/chat-draft-restore";
+import { stageWayBack } from "../shared/stage-way-back";
 import { isRatingClaimActive } from "./rating-correction";
 import {setCardCommentPin} from './card-comment-pin';
 import {parseCountryRegion, updateCountryRegion} from './country-region';
@@ -186,6 +187,7 @@ import { commentModerationRoutes } from "./comment-moderation-routes";
 import { reviewAiRoutes } from "./review-ai-routes";
 import { activeManualReview, assertNewReviewLane, assertNotReviewCardAuthor, moveManualReview } from "./review-manual";
 import { finalize as finalizeTwoStage } from "./review-two-stage";
+import { BOARD_CONTROL_CLICK, BOARD_TAB_CLICK, boardClick } from "../shared/board-events";
 import { authorActivity } from "./review-ai";
 import { assertAuthorSubmissionRating, authorRatingFields, authorRatingState, writeAuthorRatingDraft } from "./author-rating";
 import { fastTrackDuplicateOf, FAST_TRACK_ACTOR, FAST_TRACK_SOURCE } from "./review-fast-track";
@@ -3065,18 +3067,18 @@ app.post("/v1/review/:id/stamp", async (c) => {
 
 /**
  * 冷凍並討論（審核員 2026-11-08）：先把一張卡擋下來討論。冷凍中誰都不能通過或駁回；
- * 只有冷凍人能解凍，管理員也能解（要寫理由）。規則見 src/review.ts hold／unhold。
+ * 任何審核員都能解凍，解別人的要寫理由（D-20261222-26）。規則見 src/review.ts hold／unhold。
  */
 app.post("/v1/review/:id/hold", async (c) => {
   const member = await requireReviewer(c);
-  const body = (await c.req.json().catch(() => ({}))) as { generation?: unknown };
+  const body = (await c.req.json().catch(() => ({}))) as { generation?: unknown; reason?: unknown };
   if (typeof body.generation !== "string" || !body.generation) throw new HttpError(409, "claim changed");
   try {
-    const placed = await holdSubmission(c.env.DB, { submissionId: c.req.param("id"), memberId: member.id, now: Date.now(), generation: body.generation }, await reviewDisplayNames(c.env));
-    await bumpOp(c.env.DB, "review_hold", "hold", "success");
+    const { hold, placed } = await holdSubmission(c.env.DB, { submissionId: c.req.param("id"), memberId: member.id, now: Date.now(), generation: body.generation, reason: typeof body.reason === "string" ? body.reason : "" }, await reviewDisplayNames(c.env));
+    if (placed) await bumpOp(c.env.DB, "review_hold", "hold", "success");
     note(c, { event: "review_hold", detail: "hold" });
     queuePush(c);
-    return c.json({ hold: placed }, 200, { "Cache-Control": "private, no-store" });
+    return c.json({ hold }, 200, { "Cache-Control": "private, no-store" });
   } catch (error) {
     if (error instanceof HttpError) await bumpOp(c.env.DB, "review_hold", "hold", error.status === 409 ? "conflict" : "denied");
     throw error;
@@ -3121,10 +3123,11 @@ app.post("/v1/review/:id/withdraw", async (c) => {
 
 app.post("/v1/review/:id/unhold", async (c) => {
   const member = await requireReviewer(c);
-  const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown };
+  const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown; heldAt?: unknown };
   try {
-    await unholdSubmission(c.env.DB, { submissionId: c.req.param("id"), memberId: member.id, reason: typeof body.reason === "string" ? body.reason : "", now: Date.now() });
-    await bumpOp(c.env.DB, "review_hold", "release", "success");
+    const released = await unholdSubmission(c.env.DB, { submissionId: c.req.param("id"), memberId: member.id, reason: typeof body.reason === "string" ? body.reason : "",
+      heldAt: typeof body.heldAt === "number" ? body.heldAt : null, now: Date.now() }, await reviewDisplayNames(c.env));
+    if (released) await bumpOp(c.env.DB, "review_hold", "release", "success");
     note(c, { event: "review_hold", detail: "release" });
     queuePush(c);
     return c.json({ hold: null }, 200, { "Cache-Control": "private, no-store" });
@@ -3628,6 +3631,11 @@ app.post("/v1/e", async (c) => {
     const item = (raw ?? {}) as Record<string, unknown>;
     const event = String(item.event ?? "");
     if (!BEACON_EVENTS.has(event)) continue;
+    if (event === BOARD_TAB_CLICK || event === BOARD_CONTROL_CLICK) {
+      const click = boardClick(event, item);
+      if (click) emit(c.env, c.executionCtx, { event, ...click, outcome: "ok", client: client === "bot" ? "bot" : "beacon" });
+      continue;
+    }
     if (event === CHAT_BODY_MISSING) {
       const chatBody = chatBodyObservation(item);
       if (chatBody) emit(c.env, c.executionCtx, { event, detail: chatBody.modelFamily, chatBody });
@@ -3643,16 +3651,18 @@ app.post("/v1/e", async (c) => {
       continue;
     }
     const draftRestored = event === "chat_draft_restored";
-    const detail = draftRestored ? chatDraftRestoreReason(item.detail) : String(item.detail ?? "");
-    if (draftRestored && !detail) continue;
+    // 遊玩畫布的固定結果：只收列好的值，其餘欄位一律不寫
+    const fixed = draftRestored || event === "stage_left_full";
+    const detail = draftRestored ? chatDraftRestoreReason(item.detail) : fixed ? stageWayBack(item.detail) : String(item.detail ?? "");
+    if (fixed && !detail) continue;
     emit(c.env, c.executionCtx, {
       event,
       from: surfaceOf(typeof item.from === "string" ? item.from : undefined),
-      route: !draftRestored && typeof item.route === "string" ? item.route : "",
-      locale: !draftRestored && typeof item.locale === "string" ? item.locale.slice(0, 16) : "",
+      route: !fixed && typeof item.route === "string" ? item.route : "",
+      locale: !fixed && typeof item.locale === "string" ? item.locale.slice(0, 16) : "",
       country,
-      subject: draftRestored ? "" : safeSubject(item.subject),
-      detail: draftRestored || BEACON_DETAILS.has(detail) ? detail : "",
+      subject: fixed ? "" : safeSubject(item.subject),
+      detail: fixed || BEACON_DETAILS.has(detail) ? detail : "",
       outcome: draftRestored || item.ok === false ? "error" : "ok",
       client: client === "bot" ? "bot" : "beacon",
     });

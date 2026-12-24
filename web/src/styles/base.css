@@ -152,6 +152,18 @@ h1, h2, h3, p, dl, dd { margin: 0; }
   transform-origin: left center; transform: scaleX(var(--v, 0));
   transition: transform var(--dur-slow) var(--ease);
 }
+/* 數字會停住的階段：比例不動，在已填滿的那段上掃光，表示還在進行 */
+.meter--busy > i { overflow: hidden; }
+.meter--busy > i::after {
+  content: ""; position: absolute; inset: 0; transform: translateX(-100%);
+  background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--surface) 55%, transparent), transparent);
+  animation: meter-busy 1.8s var(--ease) infinite;
+}
+@keyframes meter-busy { to { transform: translateX(100%); } }
+@media (prefers-reduced-motion: reduce) {
+  .meter--busy > i { opacity: 0.6; }
+  .meter--busy > i::after { content: none; }
+}
 .meter--done > i { background: color-mix(in srgb, var(--text-3) 60%, transparent); }
 
 /* ---- 控件 ---------------------------------------------------------------- */

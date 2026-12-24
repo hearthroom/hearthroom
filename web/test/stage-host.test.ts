@@ -27,6 +27,24 @@ describe("sandboxOptions", () => {
     await expect(o.saves.load('role')).resolves.toEqual({ checkpoint: 8 });
   });
 
+  it('搬過的沙箱卡：舊版本清單跟存檔一起先問，掛殼時接同一趟；重新掛殼才重問', async () => {
+    localStorage.clear();
+    const { sandboxOptions } = await import('../src/lib/stage-host');
+    vi.mocked(fetchCardSaves).mockResolvedValue({});
+    vi.mocked(fetchSandboxSources).mockResolvedValue(['older']);
+    const o = sandboxOptions('sukisuki.ai', session, 'arkolink', false, false, () => '100216');
+    // 沒搬過：不替一般卡多一次查詢
+    await o.prefetch('live');
+    expect(fetchSandboxSources).not.toHaveBeenCalled();
+    o.legacyDone('live', ['https://clive.sukisuki.ai']);
+    await o.prefetch('live');
+    expect(fetchSandboxSources).toHaveBeenCalledTimes(1);
+    expect((await o.legacy('live')).map(s => s.origin)).toEqual(['https://colder.sukisuki.ai']);
+    expect(fetchSandboxSources).toHaveBeenCalledTimes(1);
+    await o.legacy('live');
+    expect(fetchSandboxSources).toHaveBeenCalledTimes(2);
+  });
+
   it('does not reuse another token, role, or state from before a write', async () => {
     const { sandboxOptions } = await import('../src/lib/stage-host');
     let token = 'first';

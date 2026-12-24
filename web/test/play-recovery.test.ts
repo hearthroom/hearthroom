@@ -9,7 +9,7 @@ import PlayPage from '../src/pages/PlayPage.vue';
 
 const mocks=vi.hoisted(()=>({card:vi.fn(),platforms:vi.fn(),copies:vi.fn(),stage:vi.fn(),library:vi.fn(),owned:vi.fn(),playApp:false,managed:true}));
 vi.mock('../src/lib/managed-auth',async original=>({...await original<typeof import('../src/lib/managed-auth')>(),isManagedAuth:()=>mocks.managed}));
-vi.mock('../src/lib/stage-host',()=>({ensureStage:mocks.stage,preloadStage:async()=>{},remergeStageMessages:vi.fn(),stageToasts:{list:[]}}));
+vi.mock('../src/lib/stage-host',()=>({ensureStage:mocks.stage,preloadStage:async()=>{},remergeStageMessages:vi.fn(),stageToasts:{list:[]},stageNotices:{list:[]}}));
 vi.mock('../src/lib/play-authorization',()=>({ensurePlayAuthorization:async()=>true}));
 vi.mock('../src/lib/connections',()=>({accountToken:async()=>'fixture-token',connectAccount:vi.fn()}));
 vi.mock('../src/lib/library',async original=>({...await original<typeof import('../src/lib/library')>(),libraryRequest:mocks.library}));

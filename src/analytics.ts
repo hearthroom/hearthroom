@@ -3,6 +3,7 @@ import { isSelfHost } from "./site";
 import type { Env } from "./types";
 import type { AggregateProofOutcome } from "./work-read-failures";
 import { LANDING_CTA, LANDING_SIGNALS } from "../shared/landing-events";
+import { BOARD_CONTROL_CLICK, BOARD_TAB_CLICK } from "../shared/board-events";
 
 /**
  * 埋点。
@@ -175,6 +176,7 @@ export const surfaceOf = (raw: string | undefined) => (raw && SURFACES.has(raw) 
  */
 export const BEACON_EVENTS = new Set([
   "site_notice", CHAT_BODY_MISSING,
+  BOARD_TAB_CLICK, BOARD_CONTROL_CLICK,
   // 转化与分享
   "cta", "share",
   // 帐号
@@ -215,6 +217,8 @@ export const BEACON_EVENTS = new Set([
   // 卡片是畫布畫的，宿主只給字和連結，所以只能這樣數；不帶任何帳號、卡或對話的識別
   "credits_shortfall_shown", "credits_shortfall_click",
   "chat_draft_restored",
+  // 遊玩畫布：玩家用返回關掉卡片的全螢幕（detail 是誰給回去的入口 card／platform／none）。不帶卡、對話或帳號
+  "stage_left_full",
   // 線路（換網域）：慢的時候的提示卡（detail 是 shown／switch／all／dismissed）、線路清單（opened／switched／failed）、
   // 換手過場頁（arrived／issue_failed／complete_failed）。subject 只放線路編號 1–4，不放任何帳號或網址
   "routes_prompt", "routes_dialog", "routes_handoff",
