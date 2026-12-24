@@ -10,6 +10,7 @@ export const SPOTLIGHT_KEYS = [
   "header.search",
   "menu.updates",
   "menu.resources",
+  "menu.components",
   "mine.agent",
   "notifications.push",
 ] as const;

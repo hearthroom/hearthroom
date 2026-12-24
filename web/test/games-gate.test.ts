@@ -87,7 +87,7 @@ describe("/games pages", () => {
     app = createApp({ render: () => h(RouterView) }).use(router).use(i18n);
     app.mount(el);
     await flush();
-    await vi.waitFor(() => { if (state !== null) expect(el.querySelector(".games, h1")).not.toBeNull(); });
+    await vi.waitFor(() => { if (state !== null) expect(el.querySelector(".games, h1")).not.toBeNull(); }, 8000); // 找不到頁是現載的，機器忙時第一次載超過預設的 1 秒
     return { el, loaded };
   }
 

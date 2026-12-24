@@ -24,7 +24,7 @@ it.each([[1024, false], [1440, true]])("puts preferences before community and de
   const ids = [...root.querySelectorAll('[data-site-link]')].map(el => el.getAttribute('data-site-link'));
   expect(new Set(ids).size).toBe(ids.length);
   expect(ids).toContain('download'); expect(ids).not.toContain('install');
-  expect(root.querySelector('[data-menu-section="community"]')?.querySelectorAll('[data-site-link]').length).toBe(5);
+  expect(root.querySelector('[data-menu-section="community"]')?.querySelectorAll('[data-site-link]').length).toBe(6);
   const routeLink = root.querySelector('[data-menu-section="preferences"] [data-site-link="routes"]');
   expect(routeLink?.textContent).toContain(i18n.global.t("routes.name.3"));
   expect(routeLink?.textContent).not.toContain("sukisuki.chat");

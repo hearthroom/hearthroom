@@ -125,6 +125,13 @@ function latestEligible() {
         AND blocked.commit_sha IN ('',newer.commit_sha)))`;
 }
 
+/**
+ * 目錄順序：一般卡也用得到的（介面、功能庫、素材包）在前，做整套遊戲才用的（範本、核心、引擎適配）在後；
+ * 綁特定引擎的不論種類都排在不綁引擎的後面。同一組內照代號，分頁才穩定。
+ */
+const LIST_ORDER = (v: string) => `CASE WHEN ${v}.engine IN ('dom','none') THEN 0 ELSE 1 END,
+  CASE ${v}.kind WHEN 'ui' THEN 0 WHEN 'library' THEN 1 WHEN 'asset-pack' THEN 2 WHEN 'template' THEN 3 WHEN 'core' THEN 4 ELSE 5 END, ${v}.component_id`;
+
 async function listCatalog(db: D1Database, filters: {
   adult: boolean; id?: string; version?: string; kind?: string; engine?: string; source?: string; q?: string; limit: number; offset: number; excludedCardIds?: number[];
 }) {
@@ -158,11 +165,11 @@ async function listCatalog(db: D1Database, filters: {
       WHERE d.id=p.component_id AND ${DECLARATION_VISIBILITY(filters.adult)}
       ${filters.excludedCardIds.length ? "AND c.id NOT IN (SELECT value FROM json_each(?))" : ""})`;
   return (await db.prepare(`WITH selected AS (
-    SELECT v.review_id,v.component_id,v.version,v.directory,s.owner,s.repo,v.commit_sha,v.manifest_sha,v.manifest,v.media
+    SELECT v.review_id,v.component_id,v.version,v.directory,s.owner,s.repo,v.commit_sha,v.manifest_sha,v.manifest,v.media,v.kind,v.engine
     FROM game_component_versions v JOIN game_component_sources s ON s.name=v.source_name
-    WHERE ${where.join(" AND ")} ORDER BY v.component_id LIMIT ? OFFSET ?
+    WHERE ${where.join(" AND ")} ORDER BY ${LIST_ORDER("v")} LIMIT ? OFFSET ?
   )
-  SELECT p.*, ${count} AS declared_uses FROM selected p ORDER BY p.component_id`)
+  SELECT p.*, ${count} AS declared_uses FROM selected p ORDER BY ${LIST_ORDER("p")}`)
     .bind(...values, filters.limit, filters.offset, ...(filters.excludedCardIds?.length ? [JSON.stringify(filters.excludedCardIds)] : []))
     .all<CatalogRow>()).results;
 }

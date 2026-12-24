@@ -15,11 +15,10 @@ const LOCALES_DIR = new URL("../src/locales/", import.meta.url).pathname;
 const SRC_DIR = new URL("../src/", import.meta.url).pathname;
 const SOURCE = "zh-Hant";
 
-// 遊戲專區的文案另放在 locales/games/（只有成員載入）：檢查時併回同一個語言一起看
-const read = (f) => ({
-  ...JSON.parse(readFileSync(join(LOCALES_DIR, f), "utf8")),
-  ...(existsSync(join(LOCALES_DIR, "games", f)) ? JSON.parse(readFileSync(join(LOCALES_DIR, "games", f), "utf8")) : {}),
-});
+// 遊戲專區（只有成員載入）與組件庫（進去才載）的文案另放在子資料夾：檢查時併回同一個語言一起看
+const PACKS = ["components", "games"];
+const read = (f) => Object.assign({}, ...["", ...PACKS]
+  .map((dir) => join(LOCALES_DIR, dir, f)).filter((p) => existsSync(p)).map((p) => JSON.parse(readFileSync(p, "utf8"))));
 const files = readdirSync(LOCALES_DIR).filter((f) => f.endsWith(".json"));
 const base = read(`${SOURCE}.json`);
 const baseKeys = Object.keys(base);

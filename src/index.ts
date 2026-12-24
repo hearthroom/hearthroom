@@ -3791,7 +3791,9 @@ export async function syncBatch(env: Env): Promise<{ ok: number; failed: number;
  * 靜態資源層回應，不經過 Worker。找不到的卡回 404 狀態，但內容仍是 index.html——
  * 前端會畫自己的 404 頁，而抓取器與搜尋引擎得到正確的狀態碼。
  */
-const OTHER_SOURCE_PAGE = /^(?:\/(?:zh-Hans|en|ja|ko))?\/games\/components\/(?:sources\/)?gh\//;
+const OTHER_SOURCE_PAGE = /^(?:\/(?:zh-Hans|en|ja|ko))?\/components\/(?:sources\/)?gh\//;
+/** 組件庫 2026-12-24 從遊戲專區搬到 /components；外面已經貼出去的舊網址轉過去，語言前綴與查詢條件照留 */
+const OLD_COMPONENTS_PAGE = /^((?:\/(?:zh-Hans|en|ja|ko))?)\/games(\/components(?:\/.*)?)$/;
 const PAGE = /^(?:\/(zh-Hans|en|ja|ko))?\/(download|updates|guide|cards|authors)(?:\/([^/]+))?\/?$/;
 const PAGE_TTL = 60;
 
@@ -4091,7 +4093,11 @@ app.get("*", async (c) => {
     res.headers.append("Vary", "Cookie");
     return res;
   }
-  // 遊戲專區裡「其他源」的源頁與組件頁：內容來自使用者自己加的 GitHub 倉庫，不是站方審過的東西，
+  const movedComponents = url.pathname.match(OLD_COMPONENTS_PAGE);
+  if (movedComponents && siteRootOf(url.hostname) && !isPlayHost(url.host)) {
+    return new Response(null, { status: 301, headers: { Location: `${movedComponents[1]}${movedComponents[2]}${url.search}`, "Cache-Control": "public, max-age=3600" } });
+  }
+  // 組件庫裡「其他源」的源頁與組件頁：內容來自使用者自己加的 GitHub 倉庫，不是站方審過的東西，
   // 不給搜尋引擎收錄、也不進任何共用快取（任務 2026-12-14-game-zone-frontend，ui.md §5）
   if (OTHER_SOURCE_PAGE.test(url.pathname) && siteRootOf(url.hostname) && !isPlayHost(url.host)) {
     const shell = await c.env.ASSETS.fetch(new Request(new URL("/", url).toString()));

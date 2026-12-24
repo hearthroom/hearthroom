@@ -66,6 +66,22 @@ beforeEach(async () => {
 });
 afterEach(() => { vi.restoreAllMocks(); restoreUpstream(); });
 
+describe("catalogue order", () => {
+  it("puts parts any card can use first and engines last, the same way across pages", async () => {
+    const add = (n: number, name: string, kind: string, engine: string) => component(name, "G", `00000000-0000-4000-8000-0000000001${n}0`).run()
+      .then(() => env.DB.prepare("UPDATE game_component_versions SET kind=?,engine=? WHERE component_id=?").bind(kind, engine, `official/${name}`).run());
+    await add(1, "a-engine", "engine-adapter", "phaser");
+    await add(2, "b-core", "core", "none");
+    await add(3, "c-sound", "asset-pack", "none");
+    await add(4, "d-starter", "template", "phaser");
+    await add(5, "e-save", "library", "dom");
+    const ids = async (query: string) => (await call(`/v1/components${query}`)).json.items.map((i: { id: string }) => i.id.slice(9));
+    const all = ["pixel", "e-save", "c-sound", "b-core", "d-starter", "a-engine"];
+    expect(await ids("")).toEqual(all);
+    expect([...await ids("?limit=4"), ...await ids("?limit=4&offset=4")]).toEqual(all);
+  });
+});
+
 describe("people outside the games list", () => {
   it.each([["signed out", undefined], ["signed in", OUTSIDER]])("%s can read the catalogue, a component and a platform source", async (_, user) => {
     const list = await call("/v1/components", user);

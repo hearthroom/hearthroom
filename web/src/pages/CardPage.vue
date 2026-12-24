@@ -766,7 +766,7 @@ watch(
             </div>
           </section>
 
-          <CardUsedComponents v-if="gameCard && card.usedComponents?.length" :items="card.usedComponents" />
+          <CardUsedComponents v-if="card.usedComponents?.length" :items="card.usedComponents" />
 
           <section v-if="more.length || tips.length" class="panel role__more" :class="{ 'role__more--tips': tips.length }" aria-labelledby="more-h">
             <!-- 作者綁了打賞：這塊變成作者區塊，頭上是作者與打賞按鈕，其他作品接在下面 -->

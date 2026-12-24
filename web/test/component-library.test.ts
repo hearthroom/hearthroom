@@ -1,0 +1,119 @@
+/**
+ * 組件庫對所有人開放（任務 2026-12-24-component-library-entry）：不跟遊戲專區的開關走、不提遊戲專區；
+ * 舊網址轉過來並保留查詢條件；文案另包一份，沒登入的人也載得到，但不帶進遊戲專區的字。
+ */
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { createApp, h, nextTick, type App } from "vue";
+import { createPinia, setActivePinia } from "pinia";
+import { createMemoryHistory, createRouter, RouterView } from "vue-router";
+
+vi.mock("../src/lib/oauth", () => ({ restorePersisted: () => null, refresh: async () => null, persist: () => {}, revokeSession: async () => {}, beginLogin: async () => {} }));
+vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "components", setSurface: () => {} }));
+
+import { applyLocale, i18n, LOCALE_CODES, loadComponentsMessages } from "../src/lib/i18n";
+import { COMPONENTS_PATH, parseSourceInput } from "../src/lib/games";
+import { setGamesForTest } from "../src/lib/features";
+import { router as siteRouter, surfaceOf } from "../src/router";
+import { useSession } from "../src/lib/session";
+import CardUsedComponents from "../src/components/CardUsedComponents.vue";
+import ComponentsPage from "../src/pages/ComponentsPage.vue";
+import ComponentPage from "../src/pages/ComponentPage.vue";
+import zhHant from "../src/locales/zh-Hant.json";
+
+const flush = async () => { for (let i = 0; i < 6; i++) { await new Promise((r) => setTimeout(r, 0)); await nextTick(); } };
+let app: App | null = null;
+afterEach(() => { app?.unmount(); app = null; document.body.innerHTML = ""; vi.unstubAllGlobals(); setGamesForTest(null); });
+beforeAll(async () => { await applyLocale("zh-Hant"); });
+
+const item = (id: string, kind: string, engine = "dom") => ({ id, version: "1.0.0", kind, engine, rating: "G", title: id, summary: "s", source: "github:hearthroom/components", license: "MIT" });
+
+describe("component library", () => {
+  it("resolves the new addresses without the game-zone gate and sends old ones over with their query", async () => {
+    for (const path of ["/components", "/en/components/official/dice", "/components/sources/community", "/ja/components/sources/gh/alice/kit", "/components/gh/alice/kit/dice"]) {
+      const to = siteRouter.resolve(path);
+      expect(to.meta.feature, path).toBeUndefined();
+      expect(to.meta.auth, path).toBeUndefined();
+      expect(to.meta.componentsMessages, path).toBe(true);
+    }
+    for (const [from, to] of [
+      ["/games/components?kind=ui", "/components?kind=ui"],
+      ["/games/components/official/dice", "/components/official/dice"],
+      ["/games/components/sources/gh/alice/kit?x=1", "/components/sources/gh/alice/kit?x=1"],
+      ["/en/games/components/gh/alice/kit/dice", "/en/components/gh/alice/kit/dice"],
+    ] as const) {
+      const record = siteRouter.resolve(from).matched.at(-1)!;
+      const target = (record.redirect as (to: unknown) => { path: string; query: Record<string, string> })(siteRouter.resolve(from));
+      expect(siteRouter.resolve(target).fullPath, from).toBe(to);
+    }
+    // 遊戲專區本身照舊有門
+    expect(siteRouter.resolve("/games").meta.feature).toBe("games");
+    expect(surfaceOf("/en/components/official/dice")).toBe("components");
+  });
+
+  it("accepts source page links from before and after the move", () => {
+    for (const path of ["/components", "/games/components"])
+      expect(parseSourceInput(`https://sukisuki.ai${path}/sources/gh/alice/kit`)).toEqual({ owner: "alice", repo: "kit" });
+  });
+
+  it("ships its words to everyone without the game-zone copy", async () => {
+    for (const code of LOCALE_CODES) {
+      await loadComponentsMessages(code);
+      const messages = i18n.global.getLocaleMessage(code) as Record<string, string>;
+      expect(messages["games.comp.lede"], code).toBeTruthy();
+      expect(messages["nav.games"], code).toBeUndefined();
+      expect(messages["games.submit.title"], code).toBeUndefined();
+    }
+  });
+
+  it.each([false, null])("lists for a signed-out visitor with no way into the game zone (games=%s)", async (games) => {
+    setGamesForTest(games);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ items: [item("official/dice", "ui")], hasNext: false, offset: 0, limit: 60 })));
+    const el = document.createElement("div"); document.body.append(el);
+    const pinia = createPinia(); setActivePinia(pinia); useSession(pinia).ready = true as never;
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: COMPONENTS_PATH, component: ComponentsPage }, { path: "/:p(.*)*", component: { template: "<div />" } }] });
+    await router.push(COMPONENTS_PATH);
+    app = createApp({ render: () => h(RouterView) }).use(pinia).use(router).use(i18n); app.mount(el); await flush();
+    expect(el.querySelector("h1")?.textContent).toBe(zhHant["componentLibrary.title"]);
+    expect(el.querySelectorAll(".ctile")).toHaveLength(1);
+    expect(el.querySelector('a[href="/games"]')).toBeNull();
+    expect(el.textContent).not.toMatch(/遊戲|games\./);
+  });
+
+  it("says nothing about games when the library is empty", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ items: [], hasNext: false, offset: 0, limit: 60 })));
+    const el = document.createElement("div"); document.body.append(el);
+    const pinia = createPinia(); setActivePinia(pinia); useSession(pinia).ready = true as never;
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:p(.*)*", component: ComponentsPage }] });
+    await router.push(COMPONENTS_PATH);
+    app = createApp({ render: () => h(RouterView) }).use(pinia).use(router).use(i18n); app.mount(el); await flush();
+    expect(el.querySelector(".comps-empty")).not.toBeNull();
+    expect(el.querySelector('a[href="/games"]')).toBeNull();
+    expect(el.textContent).not.toMatch(/遊戲|games\./);
+  });
+
+  it("starts a component page's breadcrumb at the library and checks an ordinary card with a command that works on it", async () => {
+    setGamesForTest(false);
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...item("official/dice", "ui"), manifest: { id: "official/dice", version: "1.0.0", kind: "ui", engine: "dom" }, versions: [{ version: "1.0.0" }], usingCards: [] })));
+    const el = document.createElement("div"); document.body.append(el);
+    const pinia = createPinia(); setActivePinia(pinia); useSession(pinia).ready = true as never;
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/components/:source(official|community)/:name", component: ComponentPage }, { path: "/:p(.*)*", component: { template: "<div />" } }] });
+    await router.push("/components/official/dice");
+    app = createApp({ render: () => h(RouterView) }).use(pinia).use(router).use(i18n); app.mount(el); await flush();
+    const crumb = [...el.querySelectorAll(".crumb a")].map((a) => [a.getAttribute("href"), a.textContent?.trim()]);
+    expect(crumb).toEqual([["/components", "組件庫"]]);
+    // `game check` 要求卡片宣告成遊戲，一般卡跑了只會報錯
+    expect(i18n.global.t("games.cp.get.prompt", { id: "a", version: "1" })).toMatch(/hearthroom component verify.*hearthroom card check/);
+    expect(i18n.global.t("games.cp.get.prompt", { id: "a", version: "1" })).not.toContain("game check");
+  });
+
+  it("shows a card's components with words even when the game zone is closed", async () => {
+    setGamesForTest(false);
+    const el = document.createElement("div"); document.body.append(el);
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:p(.*)*", component: { template: "<div />" } }] });
+    app = createApp(CardUsedComponents, { items: [{ id: "official/dice", title: "擲骰", version: "1.0.0", cover: null }] }).use(router).use(i18n);
+    app.mount(el); await flush();
+    expect(el.querySelector("h2")?.textContent).toBe("使用的組件");
+    expect(el.querySelector("a")?.getAttribute("href")).toBe("/components/official/dice");
+    expect(el.textContent).not.toMatch(/games\./);
+  });
+});

@@ -1,0 +1,15 @@
+{
+  "tier": "feature",
+  "audience": "everyone",
+  "try": "/components",
+  "spotlight": [
+    "menu.components"
+  ],
+  "title": {
+    "zh-Hant": "組件庫開放了，對話框、背包、音效等現成組件，可以讓 AI 助手加進你的卡片。",
+    "zh-Hans": "组件库开放了，对话框、背包、音效等现成组件，可以让 AI 助手加进你的卡片。",
+    "en": "The component library is open, with ready-made dialogue boxes, inventories and sound effects for your card.",
+    "ja": "会話ウィンドウなど既製コンポーネントを、AI アシスタントでカードに追加できます。",
+    "ko": "컴포넌트 라이브러리의 대화창, 인벤토리, 효과음 등을 AI 도우미로 카드에 넣을 수 있어요."
+  }
+}

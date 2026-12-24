@@ -17,7 +17,7 @@ const pick = (ids: string[]) => computed(() => ids.flatMap(id => links.value.fil
 // 電腦版榜單頁捲不到頁尾，隱私權與回報問題只剩這個選單找得到，所以 1080 以上預設展開；手機與平板照舊收著。
 const otherOpen = ref(matchMedia("(min-width: 1080px)").matches);
 const routes = pick(['routes']);
-const community = pick(['guide', 'campaign', 'blog', 'updates', 'discord']);
+const community = pick(['guide', 'components', 'campaign', 'blog', 'updates', 'discord']);
 const developers = pick(['developers']);
 const support = pick(['download', 'install', 'github', 'issues']);
 const legal = pick(['privacy', 'license']);

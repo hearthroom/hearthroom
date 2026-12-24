@@ -7,17 +7,22 @@ import jaMain from "../src/locales/ja.json";
 import koMain from "../src/locales/ko.json";
 import zhHansMain from "../src/locales/zh-Hans.json";
 
-// 遊戲專區文案另放在 locales/games/：一起檢查
-const zhHant = { ...zhHantMain, ...gZhHant };
-const zhHans = { ...zhHansMain, ...gZhHans };
-const en = { ...enMain, ...gEn };
-const ja = { ...jaMain, ...gJa };
-const ko = { ...koMain, ...gKo };
+// 遊戲專區與組件庫的文案另放在 locales/games/、locales/components/：一起檢查
+const zhHant = { ...zhHantMain, ...cZhHant, ...gZhHant };
+const zhHans = { ...zhHansMain, ...cZhHans, ...gZhHans };
+const en = { ...enMain, ...cEn, ...gEn };
+const ja = { ...jaMain, ...cJa, ...gJa };
+const ko = { ...koMain, ...cKo, ...gKo };
 import zhHantMain from "../src/locales/zh-Hant.json";
+import cEn from "../src/locales/components/en.json";
 import gEn from "../src/locales/games/en.json";
+import cJa from "../src/locales/components/ja.json";
 import gJa from "../src/locales/games/ja.json";
+import cKo from "../src/locales/components/ko.json";
 import gKo from "../src/locales/games/ko.json";
+import cZhHans from "../src/locales/components/zh-Hans.json";
 import gZhHans from "../src/locales/games/zh-Hans.json";
+import cZhHant from "../src/locales/components/zh-Hant.json";
 import gZhHant from "../src/locales/games/zh-Hant.json";
 
 // 這兩條講的是 Hearthroom CLI 這個工具，工具名不跟站名走。

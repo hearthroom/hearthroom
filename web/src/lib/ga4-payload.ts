@@ -21,6 +21,8 @@ function route(url: URL): { path: string; type: string } | null {
     [/^\/play\/[^/]+$/, "/play/_", "play"],
     [/^\/campaign\/[^/]+$/, "/campaign/_", "campaign"],
     [/^\/blog(?:\/[^/]+){0,2}$/, "/blog", "blog"],
+    // 組件頁與源頁的網址帶著別人的 GitHub 倉庫名，報表只留一個頁型
+    [/^\/components\/.+$/, "/components/_", "components"],
     // 設定的各區算同一頁，報表上的頁面數不因改版變多
     [/^\/settings\/[^/]+$/, "/settings", "settings"],
   ];
@@ -30,7 +32,7 @@ function route(url: URL): { path: string; type: string } | null {
     "/me/badges": "me", "/me/community": "me", "/me/notifications": "me", "/me/referral": "me",
     "/create": "editor", "/wallet": "wallet", "/checkin": "checkin", "/go/plan": "plan", "/go/topup": "wallet",
     "/resources": "resources", "/settings": "settings", "/developers": "developers", "/download": "download",
-    "/guide": "guide", "/about": "about", "/privacy": "privacy", "/updates": "updates", "/campaigns": "campaign", "/login": "login", "/auth/callback": "login",
+    "/guide": "guide", "/components": "components", "/about": "about", "/privacy": "privacy", "/updates": "updates", "/campaigns": "campaign", "/login": "login", "/auth/callback": "login",
   };
   return fixed[bare] ? { path: prefix + bare, type: fixed[bare] } : { path: "/404", type: "404" };
 }
