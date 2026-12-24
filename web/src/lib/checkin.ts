@@ -60,7 +60,7 @@ export function trackNodes(p: RewardsPanel): TrackNode[] {
   });
 }
 
-type PlanLike = Pick<RewardPlan, "checkin"> | { checkin?: RewardPlan["checkin"] } | null | undefined;
+type PlanLike = Pick<RewardPlan, "checkin" | "tasks"> | null | undefined;
 
 const milestoneDays = (chest: string, plan: PlanLike): number | null => {
   const hit = plan?.checkin?.milestones?.find((m) => m.chest === chest);
@@ -130,6 +130,7 @@ export const bigChestAt = (at?: string | null): boolean => {
 };
 
 export function chestTitle(chest: string, plan: PlanLike, at?: string | null): CopyRef {
+  if (chest === "daily_all" && plan?.tasks?.dailyAll?.minCompleted) return { key: "task.chest.dailyTitle" };
   if ((chest === "daily" || chest === "day3" || chest === "day7") && bigChestAt(at)) return { key: "checkin.box.xmas" };
   if (CHEST_KEY[chest]) return { key: CHEST_KEY[chest] };
   const days = milestoneDays(chest, plan);
@@ -207,13 +208,14 @@ export function expiryNotice(
   return null;
 }
 
-export type TaskCta = "chat" | "tryNew" | "comment" | "rate" | "copyLink" | "reply";
+export type TaskCta = "chat" | "tryNew" | "newChart" | "comment" | "rate" | "copyLink" | "reply";
 export interface TaskView { title: string; progress: string; cta: string; action: TaskCta; chest: boolean }
 
 const TASKS: Record<string, { title: string; progress: string; action: TaskCta }> = {
   turns: { title: "task.chat5.title", progress: "task.progress.turns", action: "chat" },
   new_work_turns: { title: "task.tryNew.title", progress: "task.progress.turns", action: "tryNew" },
   new_work_main_turns: { title: "task.tryNew.title", progress: "task.progress.turns", action: "tryNew" },
+  new_chart_view: { title: "task.newChart.title", progress: "task.progress.visits", action: "newChart" },
   comment: { title: "task.comment.title", progress: "task.progress.items", action: "comment" },
   rating: { title: "task.rate.title", progress: "task.progress.ratings", action: "rate" },
   share_open: { title: "task.shareOpen.title", progress: "task.progress.people", action: "copyLink" },

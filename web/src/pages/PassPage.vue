@@ -119,16 +119,17 @@ const meter = computed(() => (pass.value?.nextThreshold ? Math.min(1, pass.value
 function task(k: (typeof TASKS)[number], state: TaskState | undefined) {
   const done = !!state?.claimed;
   const r = k === "checkin" ? undefined : rewards.panel?.tasks.daily.find((x) => x.id === k);
+  const title = k === "rotation" && r?.type === "new_chart_view" ? t("task.newChart.title") : t(`pass.task.${k}`);
   const claimable = r?.status === "claimable" ? r : null;
   const pending = !done && r?.status === "pending";
-  return { done, claimable, pending, progress: state && !done && !claimable && !pending && state.target ? `${whole(state.progress)} / ${whole(state.target)}` : "" };
+  return { title, done, claimable, pending, progress: state && !done && !claimable && !pending && state.target ? `${whole(state.progress)} / ${whole(state.target)}` : "" };
 }
 const tasks = computed(() => TASKS.map((k) => ({ k, ...task(k, pass.value?.today?.[k]) })));
 /** 領取鈕的朗讀：星已算的說「已算星，積分可領取」，星沒算的（舊伺服器、截止後）只說積分 */
-function claimLabel(k: string, done: boolean) {
+function claimLabel({ k, done, title }: (typeof tasks.value)[number]) {
   const failed = claimFailed.value.has(k);
   const key = done ? (failed ? "pass.task.retryAria" : "pass.task.claimAria") : (failed ? "pass.task.creditsRetryAria" : "pass.task.creditsAria");
-  return t(key, { task: t(`pass.task.${k}`) });
+  return t(key, { task: title });
 }
 
 // ---- 在這頁領今日任務（和簽到頁同一個領取、同一個開箱舞台） ----
@@ -300,13 +301,13 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
               <h2 class="sr-only">{{ $t("pass.today") }}</h2>
               <ul class="pass-me__today" data-today>
                 <li v-for="x in tasks" :key="x.k" :data-task="x.k" tabindex="-1" :class="{ 'is-done': x.done, 'is-claimable': x.claimable, 'is-pending': x.pending }">
-                  <button v-if="x.claimable" type="button" class="pass-me__claim" :disabled="claiming === x.k" :aria-busy="claiming === x.k" :aria-label="claimLabel(x.k, x.done)" @click="claim(x.k, x.claimable)">
+                  <button v-if="x.claimable" type="button" class="pass-me__claim" :disabled="claiming === x.k" :aria-busy="claiming === x.k" :aria-label="claimLabel(x)" @click="claim(x.k, x.claimable)">
                     <span class="pass-me__check" aria-hidden="true">{{ x.done ? "✓" : "" }}</span>
-                    <span class="pass-me__label">{{ $t(`pass.task.${x.k}`) }}</span>
+                    <span class="pass-me__label">{{ x.title }}</span>
                     <span class="pass-me__cta" aria-hidden="true">{{ claimFailed.has(x.k) ? $t("task.cta.retry") : $t("task.cta.claim") }}</span>
                   </button>
                   <template v-else>
-                    <span class="pass-me__check" aria-hidden="true"><svg v-if="x.pending" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8" /><path d="M12 8v4l2.5 2" /></svg><template v-else>{{ x.done ? "✓" : "" }}</template></span>{{ $t(`pass.task.${x.k}`) }}<span v-if="x.done" class="sr-only">{{ $t("pass.task.done") }}</span><small v-if="x.progress">{{ x.progress }}</small><small v-if="x.pending">{{ $t("wallet.record.pending") }}</small>
+                    <span class="pass-me__check" aria-hidden="true"><svg v-if="x.pending" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8" /><path d="M12 8v4l2.5 2" /></svg><template v-else>{{ x.done ? "✓" : "" }}</template></span>{{ x.title }}<span v-if="x.done" class="sr-only">{{ $t("pass.task.done") }}</span><small v-if="x.progress">{{ x.progress }}</small><small v-if="x.pending">{{ $t("wallet.record.pending") }}</small>
                   </template>
                 </li>
               </ul>

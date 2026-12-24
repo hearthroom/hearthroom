@@ -376,7 +376,7 @@ export async function fetchLandingUpdates(locale: string): Promise<LandingUpdate
   return (await json<{ items: LandingUpdate[] }>(res)).items;
 }
 
-export async function fetchBoard(query: BoardQuery = {}): Promise<CardPage> {
+export async function fetchBoard(query: BoardQuery = {}, proofToken?: string): Promise<CardPage> {
   const params = new URLSearchParams();
   for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== "") {
     if (Array.isArray(v)) v.forEach(value => params.append(k, value));
@@ -387,12 +387,17 @@ export async function fetchBoard(query: BoardQuery = {}): Promise<CardPage> {
   if (viewer.param) params.set("nsfw", "1");
   // 作者頁不套：看一個人的作品時，口味不是篩選條件
   if (!query.author) { const hide = await viewerHide(); if (hide) params.set("hide", hide); }
-  const res = await fetch(`${COMMUNITY_API}/cards?${params}`, { headers: { ...from(), ...viewer.headers } });
+  const res = await fetch(`${COMMUNITY_API}/cards?${params}`, {
+    headers: { ...from(), ...viewer.headers, ...authHeaders(proofToken) },
+    ...(proofToken ? { signal: AbortSignal.timeout(15_000) } : {}),
+  });
   const adult = res.headers.get("X-Adult-Content");
   const page = await json<CardPage>(res);
   if (adult !== null) page.adult = adult === "1";
+  if (query.sort === "new" && page.sort === "new") page.newChartProof = res.headers.get("X-New-Chart-Proof") ?? undefined;
   // 列出來的卡先記著：點進卡片頁時直接畫，不必再等一次往返（見 card-memory）
-  rememberCards(page.items);
+  // 補讀憑據的請求可能在換人或換榜後回來，不覆蓋目前畫面記住的卡片。
+  if (!proofToken) rememberCards(page.items);
   return page;
 }
 

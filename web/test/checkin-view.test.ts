@@ -140,6 +140,7 @@ describe("寶箱名稱", () => {
     expect(chestTitle("day3", plan)).toEqual({ key: "checkin.box.day3" });
     expect(chestTitle("m28", plan)).toEqual({ key: "checkin.box.milestone", params: { days: 28 } });
     expect(chestTitle("daily_all", plan)).toEqual({ key: "checkin.box.dailyChest" });
+    expect(chestTitle("daily_all", { ...plan, tasks: { dailyAll: { minCompleted: 2 } } })).toEqual({ key: "task.chest.dailyTitle" });
     expect(chestTitle("weekly_active", plan)).toEqual({ key: "checkin.box.weeklyChat" });
     expect(chestTitle("weekly_share", plan)).toEqual({ key: "checkin.box.weeklyShare" });
     expect(chestTitle("newcomer", plan)).toEqual({ key: "checkin.box.newcomerGrand" });
@@ -210,6 +211,9 @@ describe("任務列", () => {
     expect(taskView({ ...base, id: "w3", type: "author_replies" })).toMatchObject({ title: "task.authorReply.title", progress: "task.progress.items", cta: "task.cta.reply" });
   });
   it("shows the new-card and distinct weekly-card tasks with the right units", () => {
+    expect(taskView({ ...base, id: "rotation", type: "new_chart_view", target: 1 })).toMatchObject({
+      title: "task.newChart.title", progress: "task.progress.visits", cta: "task.cta.newChart",
+    });
     expect(taskView({ ...base, id: "rotation", type: "new_work_main_turns" })).toMatchObject({
       title: "task.tryNew.title", progress: "task.progress.turns", cta: "task.cta.tryNew",
     });
