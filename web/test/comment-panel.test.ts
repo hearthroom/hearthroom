@@ -168,9 +168,11 @@ it("puts the like back when the server refuses it", async () => {
   await vi.waitFor(() => expect(like()).not.toBeNull());
   like().click();
   await vi.waitFor(() => expect(like().getAttribute("aria-pressed")).toBe("true"));
+  expect(like().textContent!.trim()).toBe("1");
   await vi.waitFor(() => expect(refuse).toBeTypeOf("function"));
   refuse(Response.json({ error: "forbidden" }, { status: 403 }));
   await vi.waitFor(() => expect(like().getAttribute("aria-pressed")).toBe("false"));
+  expect(like().textContent!.trim()).toBe("");
 });
 
 it("pins an authorized card comment in place and preserves the composer", async () => {
