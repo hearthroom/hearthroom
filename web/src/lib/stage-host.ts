@@ -24,6 +24,7 @@ import type { Me } from '@/lib/api';
 import { UPSTREAM_API } from "@/lib/config";
 import { deleteCardSave, fetchCardSaves, fetchSandboxSources, putCardSave } from "@/lib/api";
 import { confirmDialog } from "@/lib/confirm";
+import { askAdult } from "@/lib/adult-ask";
 import { useAppearance } from "@/lib/appearance";
 import { loginPath } from "@/lib/login-return";
 import { dropManagedToken } from "@/lib/managed-auth";
@@ -70,6 +71,29 @@ export function pushStageToast(text: string, kind = "info", durationMs?: number)
   const defaultDuration = kind === "error" || kind === "warning" ? 5000 : 2800;
   const duration = typeof durationMs === "number" && Number.isFinite(durationMs) ? Math.min(10000, Math.max(1500,durationMs)) : defaultDuration;
   setTimeout(() => { stageToasts.list = stageToasts.list.filter((t) => t.id !== id); }, duration);
+}
+
+/** 舞台丟出來、留到處理完的提示（可附一個動作）；PlayPage 畫在同一疊提示裡。 */
+export const stageNotices = reactive<{ list: { id: number; text: string; actionLabel?: string; busy: boolean; run: () => Promise<void>; onDismiss?: () => void }[] }>({ list: [] });
+function removeStageNotice(id: number): void {
+  stageNotices.list = stageNotices.list.filter((n) => n.id !== id);
+}
+/** 玩家按了 ×。 */
+export function dismissStageNotice(id: number): void {
+  const notice = stageNotices.list.find((n) => n.id === id);
+  removeStageNotice(id);
+  notice?.onDismiss?.();
+}
+export function pushStageNotice(options: { text: string; onDismiss?: () => void; action?: { label: string; run: () => Promise<void> } }): () => void {
+  const id = ++toastSeq;
+  const run = async () => {
+    const notice = stageNotices.list.find((n) => n.id === id);
+    if (!notice || notice.busy || !options.action) return;
+    notice.busy = true;
+    try { await options.action.run(); } finally { notice.busy = false; }
+  };
+  stageNotices.list.push({ id, text: options.text, actionLabel: options.action?.label, busy: false, run, onDismiss: options.onDismiss });
+  return () => removeStageNotice(id);
 }
 
 export interface StageDeps {
@@ -314,8 +338,11 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
           allowed: deps.workshopAllowed,
           openDefaultNotice: (roleId, conversationId, noticeId) => roleId === deps.currentRoleId?.() && openPlayModDefaultNotice(conversationId, noticeId),
         } } : {}),
+      // 卡片要開分級較高的作者 DLC：由網站開聲明窗。沒登入不會走到這裡（舞台先擋）。
+      confirmAdult: () => (deps.session.me ? askAdult() : Promise.resolve(false)),
       ui: {
         toast: (text, kind, durationMs) => pushStageToast(text, kind, durationMs),
+        notice: pushStageNotice,
         confirm: (o) => confirmDialog({ title: o.title, message: o.content, confirmText: o.confirmText, cancelText: o.cancelText }),
         loading: () => {},
         // 手機的系統狀態列跟著頁面的 theme-color 塗色：對話頁上塗成舞台頂欄的實際底色（作者換配色會再叫），

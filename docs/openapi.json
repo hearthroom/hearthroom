@@ -21807,6 +21807,201 @@
         }
       }
     },
+    "/open/v1/workshop/dlc": {
+      "get": {
+        "operationId": "listAuthorDlc",
+        "tags": [
+          "Conversation"
+        ],
+        "summary": "The card author's DLC, as a card page sees them",
+        "description": "Pass `roleId`, `conversationId`, or both. Returns `{items[], canChange}`. Each item: `workshopId`, `name`, `summary`, `coverUrl`, `rating`, `version`, `kinds[]`, `residentChars`, `enabled` (this conversation; null without one), `enabledForNew`, `defaultAttached`, `needsConfirmation` (rated above what the player has opted into). Only DLC published by the card's author are listed, never other players' extensions. Without a token it lists general-rated DLC with nothing switched on; `conversationId` and `workshopTrial` need a token.",
+        "x-unpublished": true,
+        "security": [
+          {
+            "userToken": []
+          },
+          {}
+        ],
+        "parameters": [
+          {
+            "name": "roleId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "conversationId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "workshopTrial",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "JSON object, shape in the description.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`: neither `roleId` nor `conversationId`, or a malformed id.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The card or conversation does not exist or is not available to the caller.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "setAuthorDlc",
+        "tags": [
+          "Conversation"
+        ],
+        "summary": "Switch one of the card author's DLC on or off",
+        "description": "With `conversationId` it changes that conversation; without one it changes what new conversations start with. Returns the list in the same shape as the GET, plus `changed`.",
+        "x-unpublished": true,
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "roleId": {
+                    "type": "string"
+                  },
+                  "conversationId": {
+                    "type": "string"
+                  },
+                  "workshopTrial": {
+                    "type": "string"
+                  },
+                  "workshopId": {
+                    "type": "string"
+                  },
+                  "enabled": {
+                    "type": "boolean"
+                  },
+                  "source": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "workshopId",
+                  "enabled"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "JSON object, shape in the description.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`invalid_request`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "`adult_content`: the DLC is rated above what the player has opted into.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such DLC, or it is not available to the caller; the two are not told apart.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "`workshop_unavailable` with `reason: default`: an included DLC cannot be switched off before the conversation starts. `chat_operation_conflict`: a reply is in progress.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/open/v1/workshop/selection": {
       "get": {
         "operationId": "getWorkshopSelection",

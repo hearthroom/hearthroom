@@ -16,7 +16,7 @@ import { earlyPlayNumber, startEarlyPlayCard, takeEarlyPlayCard } from '../src/l
 import PlayPage from '../src/pages/PlayPage.vue';
 
 const mocks = vi.hoisted(() => ({ stage: vi.fn(), sandboxCard: vi.fn(), card: vi.fn(), platforms: vi.fn(), opening: vi.fn(), authorize: vi.fn() }));
-vi.mock('../src/lib/stage-host', () => ({ ensureStage: mocks.stage, preloadStage: async () => {}, remergeStageMessages: vi.fn(), stageToasts: { list: [] } }));
+vi.mock('../src/lib/stage-host', () => ({ ensureStage: mocks.stage, preloadStage: async () => {}, remergeStageMessages: vi.fn(), stageToasts: { list: [] }, stageNotices: { list: [] }, dismissStageNotice: vi.fn() }));
 vi.mock('../src/lib/sandbox-card', async original => ({ ...await original<typeof import('../src/lib/sandbox-card')>(), setSandboxCard: mocks.sandboxCard }));
 vi.mock('../src/lib/play-authorization', () => ({ ensurePlayAuthorization: mocks.authorize }));
 vi.mock('../src/lib/play-opening', () => ({ prefetchOpening: mocks.opening }));

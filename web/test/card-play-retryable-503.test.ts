@@ -17,7 +17,7 @@ vi.mock("../src/lib/stage-host", () => ({
   ensureStage: vi.fn(async () => ({ name: "FakeStage", render: () => h("div", { "data-stage-ok": "" }, "Stage Ready") })),
   preloadStage: async () => {},
   remergeStageMessages: vi.fn(),
-  stageToasts: { list: [] },
+  stageToasts: { list: [] }, stageNotices: { list: [] },
 }));
 vi.mock("../src/lib/share-ref", async (original) => ({
   ...(await original<typeof import("../src/lib/share-ref")>()),

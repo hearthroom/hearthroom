@@ -15,8 +15,11 @@ declare module "moonstage/stage" {
       allowed(roleId: string): boolean;
       openDefaultNotice?(roleId: string, conversationId: string, noticeId: string): boolean;
     };
+    /** 開網站的成人內容聲明窗；玩家完成回 true，取消回 false。 */
+    confirmAdult?(): Promise<boolean>;
     ui: {
       toast(text: string, kind?: "info" | "success" | "error" | "warning", durationMs?: number): void;
+      notice?(options: { text: string; onDismiss?: () => void; action?: { label: string; run: () => Promise<void> } }): () => void;
       confirm(options: { title?: string; content: string; confirmText?: string; cancelText?: string }): Promise<boolean>;
       loading(on: boolean): void;
       /** 對話頁頂欄的實際底色，塗到系統狀態列；null＝離開對話頁，還原。 */
