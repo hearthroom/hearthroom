@@ -78,7 +78,8 @@ async function load(wanted?: string) {
     else if (platform.value) failure.value = { key: "games.comp.error.title", retry: true };
     else failure.value = sourceReadError(code);
   } finally {
-    if (id === generation) loading.value = false;
+    // 登入狀態還沒讀到時維持載入中（冷開連結），讀到後 watch 會再進來一次
+    if (id === generation) loading.value = !platform.value && !session.ready;
   }
 }
 /* 同一個組件換語言或登入狀態：保留已選的版本；換到別的組件才回到最新版。

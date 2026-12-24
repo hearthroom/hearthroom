@@ -96,6 +96,14 @@ async function provedCounts(c: { env: Env }, rows: CatalogRow[], proof: Awaited<
 const catalogLocale = (raw: string | undefined) => raw === undefined ? "zh-Hant" :
   ["zh-Hant","zh-Hans","en","ja","ko"].includes(raw) ? raw : "en";
 
+/** 單一組件頁的分享預覽用：最新一版的名稱與摘要。找不到或是限制級回 null（抓取器沒有成人資格）。 */
+export async function componentPreview(db: D1Database, id: string, locale: string) {
+  const [row] = await listCatalog(db, { adult: false, id, limit: 1, offset: 0 });
+  if (!row) return null;
+  const { title, summary } = publicComponent(row, catalogLocale(locale), false);
+  return { title, summary };
+}
+
 export async function usedGameComponents(db: D1Database, versionId: string | null, locale: string, viewerAdult: () => Promise<boolean>) {
   if (!versionId) return { items: [], adult: false };
   const rows = await db.prepare(`SELECT d.id,d.component_version AS version,v.review_id,v.manifest,v.media,v.rating

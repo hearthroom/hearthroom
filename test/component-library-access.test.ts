@@ -8,8 +8,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { upsertCard } from "../src/cards";
 import worker from "../src/index";
 import type { Env } from "../src/types";
+import mainHant from "../web/src/locales/zh-Hant.json";
+import compHant from "../web/src/locales/components/zh-Hant.json";
+import mainHans from "../web/src/locales/zh-Hans.json";
+import compHans from "../web/src/locales/components/zh-Hans.json";
+import mainEn from "../web/src/locales/en.json";
+import compEn from "../web/src/locales/components/en.json";
+import mainJa from "../web/src/locales/ja.json";
+import compJa from "../web/src/locales/components/ja.json";
+import mainKo from "../web/src/locales/ko.json";
+import compKo from "../web/src/locales/components/ko.json";
 import { bearer, gamesGate, makeMember, resetDb, restoreUpstream, role, whoAmI } from "./helpers";
 
+const LIBRARY_WORDS: Record<string, { title: string; lede: string }> = Object.fromEntries(([["zh-Hant", mainHant, compHant], ["zh-Hans", mainHans, compHans],
+  ["en", mainEn, compEn], ["ja", mainJa, compJa], ["ko", mainKo, compKo]] as const).map(([lang, main, comp]) => [lang, { title: main["componentLibrary.title"], lede: comp["games.comp.lede"] }]));
 const MEMBER = 5201;
 const OUTSIDER = 5202;
 const ADULT = 5203;
@@ -79,6 +91,33 @@ describe("catalogue order", () => {
     const all = ["pixel", "e-save", "c-sound", "b-core", "d-starter", "a-engine"];
     expect(await ids("")).toEqual(all);
     expect([...await ids("?limit=4"), ...await ids("?limit=4&offset=4")]).toEqual(all);
+  });
+});
+
+describe("link previews", () => {
+  const head = async (path: string) => {
+    const got = await call(path);
+    const meta = (key: string) => got.text.match(new RegExp(`property="og:${key}" content="([^"]*)"`))?.[1];
+    return { status: got.status, title: meta("title"), description: meta("description"), url: meta("url"), noindex: /name="robots" content="noindex/.test(got.text) };
+  };
+  it.each(["zh-Hant", "zh-Hans", "en", "ja", "ko"])("names the library in the reader's language with the page's own words: %s", async (lang) => {
+    const words = LIBRARY_WORDS[lang]!;
+    const prefix = lang === "zh-Hant" ? "" : `/${lang}`;
+    for (const path of ["/components", "/components/sources/community"]) {
+      const got = await head(`${prefix}${path}?utm=x`);
+      expect(got).toMatchObject({ status: 200, description: words.lede, url: `https://sukisuki.ai${prefix}${path}`, noindex: false });
+      expect(got.title).toMatch(new RegExp(`^${words.title.replaceAll("\u200b", "")} · `));
+    }
+  });
+  it("uses a component's own title and summary, and shows the library instead of an adult or unknown one", async () => {
+    const pixel = await head("/en/components/official/pixel");
+    expect(pixel).toMatchObject({ status: 200, description: "s", url: "https://sukisuki.ai/en/components/official/pixel", noindex: false });
+    expect(pixel.title).toMatch(/^Pixel · /);
+    for (const name of ["adult", "nothing-here"]) {
+      const got = await head(`/en/components/official/${name}`);
+      expect(got).toMatchObject({ status: 200, description: LIBRARY_WORDS.en!.lede, url: "https://sukisuki.ai/en/components" });
+      expect(got.title).toMatch(/^Component library · /);
+    }
   });
 });
 

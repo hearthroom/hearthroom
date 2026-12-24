@@ -134,7 +134,7 @@ import { blogGroupUrl, blogIndexMeta, blogUrl, postMeta } from "./blog-head";
 import { campaignLocale, campaignMeta, campaignUrl, cardRewardMeta, inviteMeta, isInviteLink } from "./campaign-head";
 import { getRewardCampaign } from "./card-reward";
 import { getPublicCampaign } from "./campaign";
-import { authorLine, cardArtPreloads, downloadMeta, guideMeta, homeMeta, landingMeta, preloadImageTag, renderDefaultShareHead, renderHead, siteOgImage, updatesMeta } from "./head";
+import { authorLine, cardArtPreloads, componentsMeta, downloadMeta, guideMeta, homeMeta, landingMeta, preloadImageTag, renderDefaultShareHead, renderHead, siteOgImage, updatesMeta } from "./head";
 import { aliasTarget, HOST, canonicalUrl, isPlayHost } from "./site";
 import { cardThumbUrl, landingZone } from "../shared/card-thumb";
 import { PRIMARY_HOST, siteRootOf } from "../shared/site-hosts";
@@ -173,7 +173,7 @@ import { parseReviewReasons } from "../shared/review-reasons";
 import { type Env, HttpError } from "./types";
 import { isSandboxHost, serveSandbox } from "./sandbox";
 import { serveGameRelay } from "./game-relay";
-import { gameRoutes, usedGameComponents } from "./game-routes";
+import { componentPreview, gameRoutes, usedGameComponents } from "./game-routes";
 import { README_MEDIA_PATH } from "./game-readme-media";
 import { gameSourceRoutes } from "./game-source-routes";
 import { EVENT_API, FEATURES, GAME_API, carriesGameFields, featureOn, scrubGameFields, type Feature } from "./feature-gates";
@@ -3814,6 +3814,8 @@ export async function syncBatch(env: Env): Promise<{ ok: number; failed: number;
  * 前端會畫自己的 404 頁，而抓取器與搜尋引擎得到正確的狀態碼。
  */
 const OTHER_SOURCE_PAGE = /^(?:\/(?:zh-Hans|en|ja|ko))?\/components\/(?:sources\/)?gh\//;
+/** 組件庫、平台源頁與平台源的單一組件頁：分享預覽寫自己的標題與簡介 */
+const COMPONENTS_PAGE = /^(?:\/(zh-Hans|en|ja|ko))?\/components(?:\/sources\/(?:official|community)|\/((?:official|community)\/[a-z0-9-]+))?\/?$/;
 /** 組件庫 2026-12-24 從遊戲專區搬到 /components；外面已經貼出去的舊網址轉過去，語言前綴與查詢條件照留 */
 const OLD_COMPONENTS_PAGE = /^((?:\/(?:zh-Hans|en|ja|ko))?)\/games(\/components(?:\/.*)?)$/;
 const PAGE = /^(?:\/(zh-Hans|en|ja|ko))?\/(download|updates|guide|cards|authors)(?:\/([^/]+))?\/?$/;
@@ -4124,6 +4126,21 @@ app.get("*", async (c) => {
   if (OTHER_SOURCE_PAGE.test(url.pathname) && siteRootOf(url.hostname) && !isPlayHost(url.host)) {
     const shell = await c.env.ASSETS.fetch(new Request(new URL("/", url).toString()));
     return shell.ok ? noindexShell(shell) : shell;
+  }
+  const componentsPage = url.pathname.match(COMPONENTS_PAGE);
+  if (componentsPage && siteRootOf(url.hostname) && !isPlayHost(url.host)) {
+    const shell = await c.env.ASSETS.fetch(new Request(new URL("/", url).toString()));
+    if (!shell.ok) return shell;
+    const locale = componentsPage[1] ?? "zh-Hant";
+    note(c, { event: "page_html", refHost: refHostOf(c.req.header("Referer"), url.host), locale, detail: "page" });
+    const id = componentsPage[2];
+    // 找不到、限制級或讀目錄失敗：頁面照開，預覽用組件庫自己的字、標準網址指回組件庫，不透露那個組件
+    const component = id ? await componentPreview(c.env.DB, id, locale).catch(() => null) : null;
+    const page = new URL(url);
+    page.pathname = page.pathname.replace(id && !component ? /\/(?:official|community)\/[^/]+\/?$/ : /\/$/, "");
+    const res = renderHead(shell, componentsMeta(locale, canonicalUrl(page), component ?? undefined));
+    res.headers.set("Cache-Control", `public, max-age=${PAGE_TTL}`);
+    return res;
   }
   const blog = url.pathname.match(BLOG_PAGE);
   if (blog) return blogPage(c, url, blog);
