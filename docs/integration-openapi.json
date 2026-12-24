@@ -18781,6 +18781,10 @@
             "type": "boolean",
             "description": "Optional evidence about every observed story recap job in this turn: true means all settled at zero, false means a published recap was charged, absence means unknown. Say no credits were charged only when this is true and the foreground operation is also settled with chargeCredits zero. Previously published recap jobs retain their independent charge after a later recap fails."
           },
+          "lanePaused": {
+            "type": "boolean",
+            "description": "Optional; present, and true, only on a turn that failed because its model lane was paused before anything was sent to the model. The state, failureCause, allowedActions and zero charge are those of any other temporary failure. Absence means that the turn did not fail this way, or that it was recorded before this field existed. It describes the moment of the failure; read the model catalog for whether the lane is still paused."
+          },
           "blankReply": {
             "type": "object",
             "description": "Optional. Present only on a reply that the model ended normally without writing any text or calling a tool, on the player day it ended (days start at 04:00 UTC+8). It can arrive before settled is true; show whether the reply was charged only once it is. A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
