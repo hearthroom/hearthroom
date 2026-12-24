@@ -128,7 +128,7 @@ it("tells the author what a plan costs before writing one", async () => {
   await settle();
   root.querySelectorAll<HTMLButtonElement>(".pop__row")[1]!.click();
   await settle();
-  expect(root.querySelector("p.composer__tip")?.textContent).toContain("about 4 credits, up to about 15");
+  expect(root.querySelector("p.composer__tip")?.textContent).toContain("about 4 credits, about 15 if larger");
 });
 
 it("generates with a skill and the chosen ratio, and leaves the result in the cache unsaved", async () => {

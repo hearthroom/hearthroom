@@ -4838,7 +4838,7 @@
   "studio.mode.agent": "Agent 模式",
   "studio.mode.agentDesc": "说一个想法，Agent 排成几组画面，你改过再生成。",
   "studio.agent.hint": "说说你想要什么，例如：给我的角色 Mira 做一套卡片素材，立绘、横幅和三个表情。",
-  "studio.agent.note": "写一份计划通常约 {typical} 点，内容多时最多约 {max} 点；没写出来不扣，写出来却不能用仍会扣。图片另外按张计价。",
+  "studio.agent.note": "写一份计划通常约 {typical} 点，内容多时约 {max} 点，按实际用量计算；没写出来不扣，写出来却不能用仍会扣。图片另外按张计价。",
   "studio.agent.submit": "生成计划",
   "studio.agent.planning": "正在排计划…",
   "studio.agent.title": "计划",
