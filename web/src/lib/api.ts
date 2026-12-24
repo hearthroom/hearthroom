@@ -1554,7 +1554,8 @@ export async function deleteComment(commentId: string, token: string): Promise<v
 }
 
 export async function likeComment(commentId: string, like: boolean, token: string): Promise<void> {
-  await json(await fetch(`${COMMUNITY_API}/comments/${encodeURIComponent(commentId)}/like`, { method: like ? "PUT" : "DELETE", headers: commentHeaders(token) }));
+  const res = await fetch(`${COMMUNITY_API}/comments/${encodeURIComponent(commentId)}/like`, { method: like ? "PUT" : "DELETE", headers: commentHeaders(token) });
+  if (res.status !== 204) await json(res);
 }
 
 export const REPORT_REASONS = ["spam", "abuse", "sexual", "privacy", "other"] as const;
