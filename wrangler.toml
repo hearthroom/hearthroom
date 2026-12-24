@@ -52,9 +52,9 @@ not_found_handling = "single-page-application"
 # 靜態檔在 /assets/ 底下，不在這個清單裡，所以不會多付一次 Worker 呼叫。
 run_worker_first = [
   "/arkolink-api", "/arkolink-api/*",
-  # QA bootstrap must reach its blank Worker document before any SPA loads.
-  "/internal/qa/*",
-  "/internal/provider/moderation-webhook",
+  # Every internal endpoint, so a new one never answers with the SPA page. The QA
+  # bootstrap also needs its blank Worker document before any SPA loads.
+  "/internal/*",
   "/", "/metrics", "/library*", "/v1/*", "/search*", "/mine*", "/wallet*", "/create*", "/auth/*",
   # Numeric play entrypoints also require the current-policy HTML gate.
   "/1*", "/2*", "/3*", "/4*", "/5*", "/6*", "/7*", "/8*", "/9*",
@@ -62,7 +62,7 @@ run_worker_first = [
   "/me", "/me/*", "/presets*", "/preset-library*", "/login*", "/checkin*", "/style*", "/pass*", "/go/*", "/resources*", "/studio*", "/settings*", "/developers*", "/campaigns*", "/play*",
   # 介紹頁預覽要由 Worker 補 noindex；/discover 只在根網址分流打開後存在（shared/landing-switch.ts）
   "/about", "/about/", "/discover", "/discover/",
-  "/guide", "/guide/", "/privacy", "/privacy/", "/download", "/download/", "/updates", "/updates/", "/updates.atom", "/blog", "/blog/*", "/blog.atom", "/campaign/*", "/sitemap.xml", "/sitemap-*", "/cards/*", "/games", "/games/*", "/events", "/events/", "/workshops/*", "/authors/*", "/achievements*", "/review*", "/internal/community/*", "/internal/auth/*", "/internal/review/*", "/internal/enforcement/*", "/internal/workshop/*", "/internal/components/*",
+  "/guide", "/guide/", "/privacy", "/privacy/", "/download", "/download/", "/updates", "/updates/", "/updates.atom", "/blog", "/blog/*", "/blog.atom", "/campaign/*", "/sitemap.xml", "/sitemap-*", "/cards/*", "/games", "/games/*", "/events", "/events/", "/workshops/*", "/authors/*", "/achievements*", "/review*",
   # 站台 manifest 在卡片 App 網域（play.）上要 404，得先過 Worker（src/index.ts）
   "/manifest.webmanifest",
   # 各語言的首頁有兩種寫法：/en/ 進得了下面的萬用字元，/en（hreflang 給搜尋引擎的那個）進不了——

@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "沒有收到回覆時，可以直接從提示上切換線路，再重送剛才那一則。",
+    "zh-Hans": "没有收到回复时，可以直接从提示上切换线路，再重新发送刚才那一条。",
+    "en": "When a reply doesn’t come through, you can switch lanes right from the notice and send your last message again.",
+    "ja": "返信を受け取れなかったとき、お知らせから回線を切り替えて、直前のメッセージを再送信できます。",
+    "ko": "답변을 받지 못했을 때 안내에서 바로 회선을 바꾸고 방금 보낸 메시지를 다시 보낼 수 있어요."
+  }
+}
