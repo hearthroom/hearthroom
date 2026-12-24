@@ -1,7 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { createApp, h, nextTick } from 'vue';
 import { parse as parseSfc } from '@vue/compiler-sfc';
-import { baseParse } from '@vue/compiler-dom';
 import { readFileSync, readdirSync } from 'node:fs';
 import { resolve } from 'node:path';
 import FieldText from '../src/components/editor/FieldText.vue';
@@ -40,8 +39,10 @@ describe('non-personal text fields', () => {
     let checked = 0;
     for (const path of readdirSync(src, { recursive: true }) as string[]) {
       if (!path.endsWith('.vue') || path === 'components/profile/ProfileHero.vue') continue;
-      const template = parseSfc(readFileSync(resolve(src, path), 'utf8')).descriptor.template;
-      if (!template) continue;
+      const source = readFileSync(resolve(src, path), 'utf8');
+      if (!/<textarea\b/i.test(source)) continue;
+      const template = parseSfc(source, { sourceMap: false }).descriptor.template;
+      if (!template?.ast) continue;
       function visit(node: any) {
         if (node.type === 1 && node.tag === 'textarea') {
           checked++;
@@ -49,7 +50,7 @@ describe('non-personal text fields', () => {
         }
         node.children?.forEach(visit);
       }
-      visit(baseParse(template.content));
+      visit(template.ast);
     }
     expect(checked).toBeGreaterThan(20);
     expect(failures).toEqual([]);
