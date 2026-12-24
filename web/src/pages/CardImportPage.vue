@@ -39,6 +39,7 @@ import {
   importSettlement,
   isRetryableFailedJob,
   listImportJobs,
+  isMarkdownFile,
   mapImportErrorMessage,
   messageProgress,
   MAX_IMPORT_BYTES,
@@ -502,6 +503,10 @@ async function handleNewFile(picked: File) {
   if (IMPORTS_CLOSED) return;
   localError.value = "";
   actionError.value = "";
+  if (isMarkdownFile(picked)) {
+    localError.value = t("importChat.error.unsupportedFormat");
+    return;
+  }
   if (picked.size === 0) {
     localError.value = t("importChat.error.empty");
     return;
