@@ -33,8 +33,10 @@ import { useSession } from "@/lib/session";
 import { currentStep } from "@/lib/newcomer-tour";
 import { adultTagsVisible, viewerAdult } from "@/lib/adult-consent";
 import { hideParam } from "@/lib/hidden-tags";
+import { track } from "@/lib/track";
 import type { CardPage, Sort } from "@/lib/types";
 import UpdateStrip from "@/components/UpdateStrip.vue";
+import { BOARD_CONTROLS, BOARD_CONTROL_CLICK, BOARD_PERIODS, BOARD_TABS, BOARD_TAB_CLICK, type BoardTab } from "../../../shared/board-events";
 import { RATINGS, RATING_NAMES, type Rating } from "../../../shared/content-rating";
 import { hasLockedDiscoveryTag, tagNamesFor } from "../../../shared/tag-catalog";
 
@@ -62,8 +64,8 @@ const loading = computed(() => feed.loading);
  * 「關注」是另一種清單（關注作者的動態），不是排法，但跟排序排在同一列、同一個樣式。
  * 成就榜（年度積分、作者成就、綜合成就）排的是人，不是角色卡，放在獨立的 /achievements（owner 2026-11-20）；舊網址 ?mode=achievements 轉過去。
  */
-const PERIODS: Sort[] = ["day", "week", "month"];
-const TABS = ["hot", "new", "following", "updated", "random"] as const;
+const PERIODS = BOARD_PERIODS;
+const TABS = BOARD_TABS;
 const SORTS: Sort[] = [...PERIODS, ...TABS.filter(s => s !== "following")];
 const restoring = ref(false);
 /** 窄螢幕的類型列收成一顆鈕，跟分級選單排在同一列（見 DiscoveryTags 的 popover） */
@@ -82,7 +84,7 @@ watch(() => route.query.mode, (m) => {
   void router.replace({ path: lp("/achievements"), query: { ...(typeof board === "string" ? { board } : {}), ...(typeof period === "string" ? { period } : {}) } });
 }, { immediate: true });
 const sort = computed(() => SORTS.find(s => s === route.query.sort) ?? "day");
-const showPeriods = computed(() => mode.value === "cards" && PERIODS.includes(sort.value));
+const showPeriods = computed(() => mode.value === "cards" && PERIODS.some(period => period === sort.value));
 const tags = computed(() => selectedTags(route.query.tag));
 /**
  * 分級「最高到這一級」（?rating=）。選單沒有限制級：那一級由頁首的成人內容開關管。
@@ -288,10 +290,33 @@ function navigate(patch: Record<string, string | string[] | undefined>) {
     else query[k] = v;
   }
   if (!("offset" in patch)) {delete query.offset;delete query.cursor;}
-  router.push({ query });
+  return router.push({ query });
 }
-/** 換榜的時候排序鍵不通用，一起清掉。 */
-const switchMode = (m: "following") => navigate({ mode: m, sort: undefined, tag: undefined, rating: undefined });
+
+function boardClickContext() {
+  const page = route.path.replace(/\/$/, "") === lp("/discover") ? "board" : "home";
+  return `${page}_${narrow.value ? "narrow" : "wide"}`;
+}
+
+const activeTab = computed(() => mode.value === "following" ? "following" : sort.value);
+async function selectTab(tab: BoardTab, patch: Parameters<typeof navigate>[0]) {
+  const changed = activeTab.value !== tab;
+  const subject = boardClickContext();
+  const failure = await navigate(patch);
+  if (!failure && changed && activeTab.value === tab) track(BOARD_TAB_CLICK, { detail: tab, subject });
+}
+
+function recordBoardControl(event: MouseEvent) {
+  const control = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-board-control]") : null;
+  const detail = BOARD_CONTROLS.find(action => action === control?.dataset.boardControl);
+  if (detail) track(BOARD_CONTROL_CLICK, { detail, subject: boardClickContext() });
+}
+
+function changeRating(event: Event) {
+  const rating = (event.target as HTMLSelectElement).value || undefined;
+  if (rating !== maxRating.value) track(BOARD_CONTROL_CLICK, { detail: "filter_rating", subject: boardClickContext() });
+  return navigate({ rating });
+}
 
 /** 已登入的人頂端放蘇綺面板；新訪客的歡迎橫幅還在時先放橫幅，一次只放一塊。翻到後面幾頁不放。 */
 const welcome = useMascotWelcome();
@@ -380,7 +405,7 @@ const siteNoticeSuppressesUpdates = inject(siteNoticeSuppressesUpdatesKey);
 </script>
 
 <template>
-  <div class="page board-page">
+  <div class="page board-page" @click.capture="recordBoardControl">
     <h1 class="sr-only">{{ $t("site.tagline") }}</h1>
     <!-- 頂端輪播：第一張是蘇綺，後面接推薦到首頁的活動（翻到後面幾頁不放活動，同蘇綺面板）；沒有活動就只有蘇綺，跟以前一樣 -->
     <!-- 新手七日：常駐卡在最頂端（不是榜單裡、不是第五個選項）；每天第一次進來桌寵另外彈一張提示 -->
@@ -400,17 +425,17 @@ const siteNoticeSuppressesUpdates = inject(siteNoticeSuppressesUpdatesKey);
       <div class="sorts__tabs">
         <button type="button" class="sorts__item" :class="{ 'sorts__item--on': showPeriods }"
           :aria-pressed="showPeriods" :aria-expanded="showPeriods" :aria-controls="showPeriods ? 'board-periods' : undefined"
-          @click="!showPeriods && navigate({ mode: undefined, sort: 'day' })">{{ $t("nav.board") }}</button>
+          @click="!showPeriods && selectTab('day', { mode: undefined, sort: 'day' })">{{ $t("nav.board") }}</button>
         <template v-for="s in TABS" :key="s">
-          <button v-if="s === 'following'" type="button" class="sorts__item" :class="{ 'sorts__item--on': mode === 'following' }" :aria-pressed="mode === 'following'" @click="switchMode('following')">{{ $t("board.mode.following") }}</button>
-          <button v-else type="button" class="sorts__item" :class="{ 'sorts__item--on': mode === 'cards' && sort === s }" :aria-pressed="mode === 'cards' && sort === s" @click="navigate({ mode: undefined, sort: s })">
+          <button v-if="s === 'following'" type="button" class="sorts__item" :class="{ 'sorts__item--on': mode === 'following' }" :aria-pressed="mode === 'following'" @click="selectTab(s, { mode: s, sort: undefined, tag: undefined, rating: undefined })">{{ $t("board.mode.following") }}</button>
+          <button v-else type="button" class="sorts__item" :class="{ 'sorts__item--on': mode === 'cards' && sort === s }" :aria-pressed="mode === 'cards' && sort === s" @click="selectTab(s, { mode: undefined, sort: s })">
             {{ $t(`board.sort.${s}`) }}
           </button>
         </template>
       </div>
       <div v-if="showPeriods" id="board-periods" class="seg sorts__periods" role="group" :aria-label="$t('nav.board')">
         <button v-for="period in PERIODS" :key="period" type="button" class="seg__item"
-          :class="{ 'seg__item--on': sort === period }" :aria-pressed="sort === period" @click="navigate({ sort: period })">
+          :class="{ 'seg__item--on': sort === period }" :aria-pressed="sort === period" @click="selectTab(period, { sort: period })">
           {{ $t(`board.sort.${period}`) }}
         </button>
       </div>
@@ -429,7 +454,7 @@ const siteNoticeSuppressesUpdates = inject(siteNoticeSuppressesUpdatesKey);
           <p class="subtle count">{{ sort !== 'day' && page && page.total !== null ? $t("board.count", { n: page.total }) : "" }}</p>
           <label class="rating-filter">
             <span class="sr-only">{{ $t("board.rating.label") }}</span>
-            <select :value="maxRating ?? ''" @change="navigate({ rating: ($event.target as HTMLSelectElement).value || undefined })">
+            <select :value="maxRating ?? ''" @change="changeRating">
               <option value="">{{ $t("board.rating.all") }}</option>
               <option v-for="o in ratingOptions" :key="o.value" :value="o.value" :disabled="o.n === 0 && maxRating !== o.value">{{ o.label }}{{ o.n === null ? "" : ` (${o.n})` }}</option>
             </select>
@@ -461,7 +486,7 @@ const siteNoticeSuppressesUpdates = inject(siteNoticeSuppressesUpdatesKey);
       <div ref="sentinel" class="stream-tail" data-board-tail>
         <div v-if="feed.error" class="notice notice--error" role="alert">
           <p>{{ $t((page?.items.length || more.length) ? 'home.appendError' : 'home.firstError') }}</p>
-          <button class="btn" @click="loadMore">{{ $t('home.retry') }}</button>
+          <button class="btn" data-board-control="retry" @click="loadMore">{{ $t('home.retry') }}</button>
         </div>
         <template v-else-if="loading && !feed.refreshing">
           <p class="sr-only" role="status">{{ $t('home.loading') }}</p>
@@ -471,10 +496,10 @@ const siteNoticeSuppressesUpdates = inject(siteNoticeSuppressesUpdatesKey);
           <template v-if="!page?.items.length && !more.length">
             <p>{{ $t(tags.length || maxRating ? 'home.empty' : 'board.empty.title') }}</p>
             <p v-if="!tags.length && !maxRating" class="muted">{{ $t('board.empty.hint') }}</p>
-            <button v-if="tags.length || maxRating" class="btn" @click="navigate({ tag: undefined, rating: undefined })">{{ $t('home.clear') }}</button>
+            <button v-if="tags.length || maxRating" class="btn" data-board-control="clear_filters" @click="navigate({ tag: undefined, rating: undefined })">{{ $t('home.clear') }}</button>
           </template>
           <p>{{ $t('home.end') }}</p>
-          <button class="btn btn--ghost" @click="sortsEl?.scrollIntoView({ behavior: 'smooth', block: 'start' })">{{ $t('home.top') }}</button>
+          <button class="btn btn--ghost" data-board-control="back_to_top" @click="sortsEl?.scrollIntoView({ behavior: 'smooth', block: 'start' })">{{ $t('home.top') }}</button>
         </div>
       </div>
     </template>

@@ -450,7 +450,8 @@
           "charged",
           "settled",
           "inputTokens?",
-          "cachedTokens?"
+          "cachedTokens?",
+          "blankReply?"
         ],
         "toolResultShape": "toolCall/reason (card tools); unavailable upstream uses reason service_unavailable; a tool reply cut off by the output limit has toolCall:null, reason interrupted and reasonCode output_limit, with any partial text; a forced tool call without the required tool invocation has status failed, toolCall:null, reason missing or multiple_calls, reasonCode forced_tool_missing and charged 0",
         "options": [
@@ -1729,5 +1730,5 @@
       ]
     }
   },
-  "stageCommit": "15de63fff1a25b0f15d888bde8775460141354e9"
+  "stageCommit": "a7839cceae74e3fcc1b47716fa54db5f803e0a8c"
 }

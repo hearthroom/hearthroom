@@ -94,6 +94,8 @@ declare module "moonstage/stage" {
       };
     },
   ): Promise<void>;
+  /** 掛畫布前先讀作者資產與角色細節；畫布發同樣的請求時接這一份（上游 src/stage/opening-reads.ts）。 */
+  export function prefetchOpeningReads(options: { apiBase: string; roleId: string; token: string | null; locale: string }): void;
   export function mergeStageMessages(i18n: StageI18n): void;
   /** 刪掉這個 origin 上的作者規則快取、之後只用記憶體，並叫開著的沙箱卡也清掉（登出用）。 */
   export function clearAuthorRuleStorage(): Promise<void>;

@@ -263,7 +263,7 @@ const adultLabel = computed(() => ratingName("R", String(locale.value)));
         <time :datetime="new Date(shownAt).toISOString()" aria-hidden="true"><span class="card__time-full">{{ relativeTime(shownAt) }}</span><span v-if="quality" class="card__time-short">{{ relativeTimeShort(shownAt) }}</span></time>
       </span>
       <!-- 預覽鈕：半透明深色玻璃配白色面板輪廓（不用眼睛，眼睛是「顯示敏感封面」）；點擊區用偽元素擴到 44 -->
-      <button v-if="canPreview" type="button" class="card__preview" :aria-label="t('quality.preview', { name })" aria-haspopup="dialog" :aria-expanded="previewOpen" @click.stop.prevent="openPreview">
+      <button v-if="canPreview" type="button" class="card__preview" :aria-label="t('quality.preview', { name })" aria-haspopup="dialog" :aria-expanded="previewOpen" data-board-control="card_preview" @click.stop.prevent="openPreview">
         <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="2.2" width="11.6" height="11.6" rx="2.6" /><path d="M2.2 9.2h11.6" /></svg>
       </button>
       </div>

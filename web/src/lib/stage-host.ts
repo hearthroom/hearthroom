@@ -164,12 +164,29 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
   let pending: Prefetch | null = null;
   let generation = 0;
   const invalidate = () => { generation++; pending = null; };
+  // 玩過哪些舊版本，掛殼時才問會讓卡片多等一趟；這個瀏覽器搬過這張卡就知道它是沙箱卡，跟存檔一起先問。
+  // 沒搬過的不先問：一般卡用不到，不替它們多一次查詢。同一份只用一次，重新掛殼會重問。
+  let sources: { roleId: string; token: string; value: Promise<string[]> } | null = null;
+  const prefetchSources = (roleId: string, t: string) => {
+    sources = null;
+    const card = cardNumber(roleId);
+    if (guest || !card || !movedOrigins(provider, card).size) return;
+    const value = fetchSandboxSources(roleId, t, provider);
+    value.catch(() => {});
+    sources = { roleId, token: t, value };
+  };
+  const readSources = (roleId: string, t: string): Promise<string[]> => {
+    const first = sources;
+    sources = null;
+    return first && first.roleId === roleId && first.token === t ? first.value : fetchSandboxSources(roleId, t, provider);
+  };
   const prefetch = async (roleId: string): Promise<void> => {
     const version = ++generation;
     pending = null;
     try {
       const t = await token();
       if (!t || version !== generation) return;
+      prefetchSources(roleId, t);
       const entry = { roleId, token: t, started: Date.now(), value: fetchCardSaves(roleId, t, provider) };
       pending = entry;
       try { await entry.value; }
@@ -208,7 +225,7 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
           if (t) {
             let timer: ReturnType<typeof setTimeout> | undefined;
             played = await Promise.race([
-              fetchSandboxSources(roleId, t, provider),
+              readSources(roleId, t),
               new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), SOURCES_TIMEOUT_MS); }),
             ]).finally(() => clearTimeout(timer));
           }
