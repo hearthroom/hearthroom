@@ -140,7 +140,7 @@
   "games.src.add.err.rate": "短时间内添加太多源，请稍后再试",
   "games.src.share": "分享这个源",
   "games.src.err.missing": "GitHub 上找不到这个仓库。",
-  "games.src.err.rate": "GitHub 目前太忙碌，暂时读不到这个源，请稍后再试。",
+  "games.src.err.rate": "GitHub 当前繁忙，暂时读不到这个源，请稍后再试。",
   "games.src.err.blocked": "这个仓库已被封锁，不会再加载。你可以移除这个源。",
   "games.src.err.changed": "这个源改了名称，请移除后再添加一次。",
   "games.src.other": "其他源",
