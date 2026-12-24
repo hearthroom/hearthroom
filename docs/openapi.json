@@ -7342,7 +7342,7 @@
           "Models"
         ],
         "summary": "How one model lane did over the last 24 hours",
-        "description": "Success rate, reasons for failures, refusals and waiting times of one lane, taken from how its replies to players ended. Percentages and seconds only, no counts. Figures are at most about a minute old and match `laneScore` in the /models catalog.",
+        "description": "Success rate, reasons for failures, refusals and waiting times of one lane, taken from how its replies to players ended. Percentages and seconds only, no counts. The same figures as `laneScore` in the /models catalog, which can be cached a little longer; `generatedAtMs` says when they were read.",
         "security": [
           {
             "userToken": []
@@ -29293,7 +29293,7 @@
               "few",
               "enough"
             ],
-            "description": "How much there is to go by: `none` = no records, `few` = fewer than 10, `enough` = percentages are given. Without `enough`, show that there is too little data, not 0%."
+            "description": "How much there is to go by: `none` = no records, or none could be read; `few` = fewer than 10, or nearly every player was refused; `enough` = percentages are given. Without `enough`, show that there is too little data, not 0%."
           },
           "strict": {
             "type": "boolean",
@@ -29357,7 +29357,7 @@
               "few",
               "enough"
             ],
-            "description": "How much there is to go by: `none` = no records, `few` = fewer than 10, `enough` = percentages are given. Without `enough`, show that there is too little data, not 0%."
+            "description": "How much there is to go by: `none` = no records, or none could be read; `few` = fewer than 10, or nearly every player was refused; `enough` = percentages are given. Without `enough`, show that there is too little data, not 0%."
           },
           "strict": {
             "type": "boolean",
@@ -29396,7 +29396,7 @@
               "timeout",
               "down"
             ],
-            "description": "Why replies failed, in percent of all replies. The four add up to `failed`.",
+            "description": "Why replies failed, in percent of all replies. The four add up to `failed`. Absent while too few players used the lane.",
             "properties": {
               "noReply": {
                 "type": "integer",
@@ -29476,7 +29476,7 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 100,
-                  "description": "Success percent of the hour. Absent when there is too little to go by."
+                  "description": "Success percent of the hour. Absent when there is too little to go by, or while too few players used the lane; `state` can still be known then."
                 },
                 "state": {
                   "type": "string",
@@ -29666,7 +29666,7 @@
                 "$ref": "#/components/schemas/LaneScore"
               }
             ],
-            "description": "How the lane did for its players over the last 24 hours. Prefer this to `status` when showing a lane to a player."
+            "description": "How the lane did for its players over the last 24 hours. Use it for the figures shown to a player. While `status.circuitBreaker.state` is `open` or `half_open` the lane is out of order: say so instead of showing the success rate."
           },
           "family": {
             "type": "string"
