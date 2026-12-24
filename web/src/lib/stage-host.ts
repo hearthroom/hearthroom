@@ -1,5 +1,6 @@
 import { API_PROXY_PREFIX } from '../../../shared/api-proxy';
 import { chatDraftRestoreReason } from "../../../shared/chat-draft-restore";
+import { stageWayBack } from "../../../shared/stage-way-back";
 import { siteRootOf } from '../../../shared/site-hosts';
 import { track, trackMissingReplyBody } from "./track";
 import { deviceToken } from "./reward-device";
@@ -331,6 +332,7 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
       else void deps.router.push(target);
     };
     const host = stage.browserHost({
+      stageWayBack: true,
       ...(!deps.guest && !deps.reviewId ? { observeMissingReplyBody: trackMissingReplyBody } : {}),
       ...(provider === DEFAULT_PROVIDER && !deps.guest && !deps.reviewId ? { chatDeviceToken: deviceToken } : {}),
       ...(provider === DEFAULT_PROVIDER && !deps.guest && !deps.reviewId && deps.workshopAllowed
@@ -465,6 +467,10 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
       host.events.on("chatDraftRestored", (payload: unknown) => {
         const detail = chatDraftRestoreReason(payload);
         if (detail) track("chat_draft_restored", { detail, ok: false });
+      });
+      host.events.on("stageLeftFull", (payload: unknown) => {
+        const detail = stageWayBack(payload);
+        if (detail) track("stage_left_full", { detail });
       });
     }
     host.events.on('conversationActivity', async (payload: unknown) => {

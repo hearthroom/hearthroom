@@ -241,6 +241,16 @@ describe("beacon 端點", () => {
     expect(rows[0]).toMatchObject({ from: "play", detail: "ticket_unauthorized", route: "", subject: "", locale: "", outcome: "error", client: "beacon" });
   });
 
+  it("離開全螢幕只收三種固定結果，不寫入任意路徑或識別碼", async () => {
+    await post([
+      { event: "stage_left_full", from: "play", detail: "platform", route: "/private", subject: "player-id", locale: "raw-value" },
+      { event: "stage_left_full", from: "play", detail: "anything", subject: "freeform" },
+    ]);
+    const rows = seen("stage_left_full");
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ from: "play", detail: "platform", route: "", subject: "", locale: "", outcome: "ok", client: "beacon" });
+  });
+
   it("只把正文空白事件的五個固定分類寫入 AE", async () => {
     const signal = {
       event: "chat_body_missing",

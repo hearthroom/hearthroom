@@ -12,6 +12,7 @@ import { reopenMetadataView, stageReopenMetadata, cardForReopen } from "./review
 import { isSiteNoticeId, SITE_NOTICE_ACTIONS, SITE_NOTICE_PATH } from "../shared/site-notice";
 import { siteNoticeResponse } from "./site-notice";
 import { chatDraftRestoreReason } from "../shared/chat-draft-restore";
+import { stageWayBack } from "../shared/stage-way-back";
 import { isRatingClaimActive } from "./rating-correction";
 import {setCardCommentPin} from './card-comment-pin';
 import {parseCountryRegion, updateCountryRegion} from './country-region';
@@ -3622,16 +3623,18 @@ app.post("/v1/e", async (c) => {
       continue;
     }
     const draftRestored = event === "chat_draft_restored";
-    const detail = draftRestored ? chatDraftRestoreReason(item.detail) : String(item.detail ?? "");
-    if (draftRestored && !detail) continue;
+    // 遊玩畫布的固定結果：只收列好的值，其餘欄位一律不寫
+    const fixed = draftRestored || event === "stage_left_full";
+    const detail = draftRestored ? chatDraftRestoreReason(item.detail) : fixed ? stageWayBack(item.detail) : String(item.detail ?? "");
+    if (fixed && !detail) continue;
     emit(c.env, c.executionCtx, {
       event,
       from: surfaceOf(typeof item.from === "string" ? item.from : undefined),
-      route: !draftRestored && typeof item.route === "string" ? item.route : "",
-      locale: !draftRestored && typeof item.locale === "string" ? item.locale.slice(0, 16) : "",
+      route: !fixed && typeof item.route === "string" ? item.route : "",
+      locale: !fixed && typeof item.locale === "string" ? item.locale.slice(0, 16) : "",
       country,
-      subject: draftRestored ? "" : safeSubject(item.subject),
-      detail: draftRestored || BEACON_DETAILS.has(detail) ? detail : "",
+      subject: fixed ? "" : safeSubject(item.subject),
+      detail: fixed || BEACON_DETAILS.has(detail) ? detail : "",
       outcome: draftRestored || item.ok === false ? "error" : "ok",
       client: client === "bot" ? "bot" : "beacon",
     });

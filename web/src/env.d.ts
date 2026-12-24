@@ -10,6 +10,8 @@ declare module "*.vue" {
 declare module "moonstage/stage" {
   import type { App, Component } from "vue";
   export interface StageHost {
+    /** After Back leaves a card's full stage, the stage offers the way back in when the card does not. */
+    stageWayBack?: boolean;
     chatDeviceToken?(): string;
     workshopWindow?: {
       allowed(roleId: string): boolean;
