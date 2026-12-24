@@ -5,14 +5,14 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import type { GenerationModel } from "@/lib/media-generation";
-import { PLAN_CREDITS, SKILLS, fitSize, ratioBox, ratioLabel, splitCount, usesFor, type Recipe, type Skill } from "@/lib/studio";
+import type { GenerationModel, PlanEstimate } from "@/lib/media-generation";
+import { SKILLS, fitSize, ratioBox, ratioLabel, splitCount, usesFor, type Recipe, type Skill } from "@/lib/studio";
 
 const props = defineProps<{
   models: GenerationModel[];
   uploading?: boolean;
-  /** 伺服器開了 Agent 模式（寫計畫的對話模型）才出現模式切換。 */
-  agent?: boolean;
+  /** 寫一份計畫大約幾點；沒有就是伺服器沒開 Agent 模式，不出現模式切換。 */
+  agent?: PlanEstimate | null;
   /** 正在排計畫：送出鍵先停住。 */
   planning?: boolean;
 }>();
@@ -202,7 +202,7 @@ defineExpose({ fill, addReference, clear, focus: () => field.value?.focus() });
           :placeholder="mode === 'agent' ? $t('studio.agent.hint') : skill ? $t(`studio.skill.${skill.id}.hint`) : $t('studio.prompt.hint')"
           @keydown.enter="onEnter"
         />
-        <p v-if="mode === 'agent'" class="composer__tip subtle">{{ $t("studio.agent.note", PLAN_CREDITS) }}</p>
+        <p v-if="mode === 'agent'" class="composer__tip subtle">{{ $t("studio.agent.note", { ...agent }) }}</p>
         <p v-else-if="skill?.wantsReference && !references.length" class="composer__tip subtle">{{ $t("studio.skill.wantsReference") }}</p>
       </div>
     </div>

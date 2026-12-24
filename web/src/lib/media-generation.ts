@@ -65,6 +65,8 @@ export interface GenerationPlan {
   /** 寫這份計畫的對話扣了多少點。 */
   credits: number;
 }
+/** 按下「產生計畫」前先說的點數：通常幾點、內容多時幾點。 */
+export interface PlanEstimate { typical: number; max: number }
 /** 存到哪裡：真的資料夾給 folderIds，只以路徑存在的夾給 directory，根目錄不給。 */
 export type SaveTarget = { folderIds?: string[]; directory?: string; roleId?: never; field?: never } | { roleId: string; field: "background" | "backgroundLandscape" | "shareImage"; folderIds?: never; directory?: never };
 
@@ -166,14 +168,11 @@ export function generationClient(provider: ProviderId, credentials: (rejectedTok
       const { body } = await post("/plan", { idea: input.idea, language: input.language, has_reference: input.hasReference, max_images: input.maxImages });
       return { summary: String(body.summary ?? ""), shots: body.shots ?? [], credits: Number(body.credits) || 0 };
     },
-    /** Agent 模式開了沒有：空的想法在伺服器是 400（端點在）、沒開是 404。不扣點。 */
-    async canPlan(): Promise<boolean> {
-      try {
-        await post("/plan", {});
-        return true;
-      } catch (e) {
-        return e instanceof ApiError && e.status === 400;
-      }
+    /** Agent 模式寫一份計畫大約幾點，照伺服器目前用的規劃模型算；沒開 Agent 模式是 null。 */
+    async planEstimate(): Promise<PlanEstimate | null> {
+      const plan = (await call("/models")).body.plan;
+      const typical = Number(plan?.typical_credits), max = Number(plan?.high_credits);
+      return typical > 0 && max > 0 ? { typical, max } : null;
     },
     /** 本人的生成紀錄，新的在前；before 是上一頁回來的 next（沒有下一頁時 next 是 null）。 */
     async list(view: GenerationView = "all", before?: number, limit = 20): Promise<{ tasks: GenerationTask[]; next: number | null }> {

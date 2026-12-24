@@ -4840,7 +4840,7 @@
   "studio.mode.agent": "エージェントモード",
   "studio.mode.agentDesc": "ひとつのアイデアを数枚分の構成にまとめ、手直ししてから生成できます。",
   "studio.agent.hint": "作りたいものを書いてください。例：キャラクター Mira のカード素材一式、立ち絵とバナーと表情 3 種。",
-  "studio.agent.note": "構成づくりは通常約 {typical} ポイント、内容が多いと最大約 {max} ポイントです。構成が出力されなければ消費せず、出力されたものが使えない場合は消費します。画像は別途 1 枚ごとの料金です。",
+  "studio.agent.note": "構成づくりは通常約 {typical} ポイント、最大約 {max} ポイントです。出力がなければ消費せず、使えない構成でも消費します。画像は別料金です。",
   "studio.agent.submit": "構成を作る",
   "studio.agent.planning": "構成を作っています…",
   "studio.agent.title": "構成",
