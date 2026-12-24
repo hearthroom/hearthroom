@@ -17173,9 +17173,10 @@
                     "type": "string",
                     "enum": [
                       "last_complete",
-                      "all"
+                      "first_complete",
+                      "keep_all"
                     ],
-                    "description": "How repeated assistant replies in one turn are handled during memory rebuild."
+                    "description": "Accepted for compatibility and ignored. Every reply in the file is kept in the conversation and read during memory rebuild."
                   },
                   "rebuildMemory": {
                     "type": "boolean",

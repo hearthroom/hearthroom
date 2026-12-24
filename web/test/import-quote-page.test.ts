@@ -69,7 +69,7 @@ describe("確認頁", () => {
     await mountPage(previewJob({}, over));
     api.commit.mockResolvedValueOnce({ importId: "job", status: "importing" });
     primary()!.click();
-    await vi.waitFor(() => expect(api.commit).toHaveBeenCalledWith("t", "job", { title: expect.any(String), branchPolicy: "last_complete", rebuildMemory: true, maxCredits: memoryWaived ? 0 : 600 }));
+    await vi.waitFor(() => expect(api.commit).toHaveBeenCalledWith("t", "job", { title: expect.any(String), rebuildMemory: true, maxCredits: memoryWaived ? 0 : 600 }));
     const dialog = api.confirm.mock.calls[0][0];
     expect(dialog.title).toBe("開始匯入？");
     expect(dialog.hint).toBeUndefined();

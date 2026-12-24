@@ -30,7 +30,6 @@ export type ImportStatus =
   | "cancelled"
   | "expired";
 
-export type BranchPolicy = "last_complete" | "first_complete" | "keep_all";
 
 export interface ImportEntity {
   id: string;
@@ -153,7 +152,6 @@ export function rebuildWait(source: MessageProgressSource & { memoryWaitReason?:
 
 export interface CommitImportOptions {
   title?: string;
-  branchPolicy?: BranchPolicy;
   rebuildMemory: boolean;
   /** The most the player was told this can cost; a higher one is refused with `quote_changed`. */
   maxCredits: number;
