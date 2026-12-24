@@ -3666,6 +3666,7 @@
   "referral.invites.waiting": "Hasn't chatted yet · by {firstChatBy}",
   "referral.invites.done": "Started chatting",
   "referral.invites.expired": "Didn't chat by the deadline",
+  "referral.invites.ineligible": "No sign-up or chat reward",
   "referral.invites.credited": "+{credited} credits",
   "referral.invites.none": "No credits received",
   "referral.invites.pending": "Credits being processed: {pending}",

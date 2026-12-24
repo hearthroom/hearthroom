@@ -10,7 +10,7 @@
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
-import { ApiError, fetchReferral, redeemReferral, type ReferralSummary } from "@/lib/api";
+import { ApiError, fetchReferral, redeemReferral, type ReferralInvite, type ReferralSummary } from "@/lib/api";
 import { accountToken } from "@/lib/connections";
 import { beginLogin } from "@/lib/oauth";
 import { currentProvider } from "@/lib/provider";
@@ -35,6 +35,8 @@ const data = ref<ReferralSummary | null>(null);
 const inviterBonus = computed(() => !!data.value?.enabled && (data.value?.terms.inviterCredits ?? 0) > 0 && Date.parse(data.value?.terms.inviterEndAt ?? "") > Date.now());
 const friendOnly = computed(() => !!data.value?.enabled && data.value.terms.inviterCredits === 0 && data.value.terms.firstChatCredits === 0 && data.value.terms.welcomeCredits > 0);
 const promotionEnd = computed(() => data.value?.terms.inviterEndAt ? new Intl.DateTimeFormat(locale.value, { timeZone: "Asia/Taipei", dateStyle: "medium", timeStyle: "short" }).format(Date.parse(data.value.terms.inviterEndAt) - 1) : "");
+/** 服務說這筆沒有註冊和開聊獎勵（儲值分成另計），也沒有任何已收或處理中的積分：不留期限，朋友開聊也不會變。 */
+const noReward = (invite: ReferralInvite) => invite.rewardEligible === false && invite.firstChat !== "done" && !invite.credited && !invite.pending;
 const loadError = ref("");
 const needsConsent = ref(false);
 
@@ -163,11 +165,14 @@ onMounted(() => {
           <ul v-if="data.invites.length" class="referral__invites">
             <li v-for="(invite, index) in data.invites" :key="index" class="referral__invite" data-testid="referral-invite">
               <time :datetime="invite.boundAt">{{ $t("referral.invites.joined", { date: monthDayOf(invite.boundAt) }) }}</time>
-              <span :data-testid="`invite-${invite.firstChat}`">{{ $t(`referral.invites.${invite.firstChat}`, { firstChatBy: dateTime(invite.firstChatBy) }) }}</span>
-              <div class="referral__invite-amounts">
-                <strong class="num" data-testid="invite-credited" data-pet-avoid>{{ $t(invite.credited > 0 ? "referral.invites.credited" : "referral.invites.none", { credited: whole(invite.credited) }) }}</strong>
-                <span v-if="invite.pending > 0" class="subtle" data-testid="invite-pending" data-pet-avoid>{{ $t(invite.pendingUntil ? "referral.invites.pending" : "referral.invites.pendingReview", { pending: whole(invite.pending), pendingUntil: invite.pendingUntil ? dateTime(invite.pendingUntil) : "" }) }}</span>
-              </div>
+              <span v-if="noReward(invite)" data-testid="invite-ineligible">{{ $t("referral.invites.ineligible") }}</span>
+              <template v-else>
+                <span :data-testid="`invite-${invite.firstChat}`">{{ $t(`referral.invites.${invite.firstChat}`, { firstChatBy: dateTime(invite.firstChatBy) }) }}</span>
+                <div class="referral__invite-amounts">
+                  <strong class="num" data-testid="invite-credited" data-pet-avoid>{{ $t(invite.credited > 0 ? "referral.invites.credited" : "referral.invites.none", { credited: whole(invite.credited) }) }}</strong>
+                  <span v-if="invite.pending > 0" class="subtle" data-testid="invite-pending" data-pet-avoid>{{ $t(invite.pendingUntil ? "referral.invites.pending" : "referral.invites.pendingReview", { pending: whole(invite.pending), pendingUntil: invite.pendingUntil ? dateTime(invite.pendingUntil) : "" }) }}</span>
+                </div>
+              </template>
             </li>
           </ul>
           <template v-else>
