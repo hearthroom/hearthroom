@@ -1092,7 +1092,8 @@ onBeforeUnmount(() => {
         <!-- Too long to organise: nothing to quote or start -->
         <section v-if="preview.tooLong" class="panel ci__panel">
           <h2 class="ci__section-title">{{ t("importChat.tooLong.title") }}</h2>
-          <div class="notice notice--error ci__note" role="alert">{{ t("importChat.tooLong.body") }}</div>
+          <div v-if="IMPORTS_CLOSED" class="notice ci__note" role="status">{{ t("importChat.closed.notice") }}</div>
+          <div v-else class="notice notice--error ci__note" role="alert">{{ t("importChat.tooLong.body") }}</div>
           <div class="ci__actions ci__actions--primary">
             <button v-if="!IMPORTS_CLOSED" type="button" class="btn btn--lg" @click="resetToFilePicker">{{ t("importChat.error.reselectFile") }}</button>
             <button type="button" class="btn btn--ghost btn--danger" :disabled="cancelling" @click="cancelCurrentJob">

@@ -54,6 +54,13 @@ it("keeps the preview but cannot start the import", async () => {
   untouched();
 });
 
+it("does not suggest a shorter file when the preview is too long", async () => {
+  await open({ status: "ready_for_preview", preview: { messageCount: 90000, userCount: 45000, assistantCount: 45000, stateSnapshotCount: 0, totalDiagnostics: 0, tooLong: true } });
+  expect(root.textContent).toContain(NOTICE);
+  expect(root.textContent).not.toContain("較短");
+  expect(labels()).toEqual(["取消匯入"]);
+});
+
 it("does not continue an unfinished upload or a failed import, and still allows cancelling", async () => {
   await open({ status: "uploading" });
   expect(root.textContent).toContain(NOTICE);
