@@ -159,7 +159,7 @@
 | `sdk.message.edit(id, text)` | 改写指定消息并重发。同样需玩家确认。 |
 | `sdk.save.get(key)` / `set(key, value)` / `remove(key)` / `keys()` | 存档。每张卡每位玩家最多 10 个 key，全部加起来 1 MB，单个 key 可以用满；key 限字母数字、`_`、`-`；`sdk.save.limits()` 返回当前上限；跨设备保留。 |
 | `sdk.cache.get(key)` / `set(key, value)` / `remove(key)` | 暂存。仅在本次页面加载期间有效。 |
-| `sdk.stage.open(mode)` / `close()` / `el()` / `visible()` | 作者舞台。 |
+| `sdk.stage.open(mode)` / `close()` / `el()` / `visible()` | 作者舞台。`full` 时，浏览器或手机的返回会先关闭舞台（卡片收到 `stage:close`），再按一次才离开页面。 |
 | `sdk.role.get()` | 角色名称与头像。 |
 | `sdk.user.get()` | 玩家称呼、头像与界面语言（`locale`，例如 `zh-Hans`）。 |
 | `sdk.text.convert(text)` / `sdk.text.ready()` | 把脚本自己画的字转成玩家的简繁，跟页面转换回复的方式相同；卡片语言跟玩家同一种字形时原样返回。字典载入之前 `convert` 原样返回；`ready()` 在载入完成时完成，不需要转换时立刻完成。 |
@@ -184,7 +184,7 @@
 | `conversation:switch` | 切换对话（读档、存档、分叉、另开新档之后）。载荷 `{ conversationId }`。 |
 | `theme:change` | 深浅色切换。 |
 | `back` | 玩家按下返回。 |
-| `stage:close` | 作者舞台关闭。 |
+| `stage:close` | 平台关闭作者舞台（例如玩家按返回）；自己调用 `close()` 不会触发。监听这个事件的卡片，要自己在画面上提供回到舞台的入口；没有监听时，玩家按返回离开 `full` 舞台后，平台会显示回去的按钮。 |
 | `dispose` | 页面即将卸载。 |
 | `model:change` | 玩家换了模型，或下一轮的点数变了（上下文长度、思考深度）。载荷同 `sdk.model.get()`。 |
 | `generation:phase` | 这一轮等待的阶段变了。载荷是 `{phase, since}`；不补发，晚到的脚本请调用 `get()`。 |
@@ -193,6 +193,8 @@
 主线使用卡片工具时，服务器受理后 `sdk.message.send()` 就会完成。请从 `message:done` 读取本轮结果。模型线路暂时不可用时，事件会同时带有 `reasonCode: "service_unavailable"`、`reason: "interrupted"` 和 `toolCall: null`。普通中断只带 `reason: "interrupted"`，省略 `reasonCode`。事件的 `content` 可能为空。工具不受支持而改用普通文本时，如果同样遇到线路不可用，事件会保留 `reason: "unsupported"`。两种情况的处理方式见[卡片工具指南](https://github.com/hearthroom/cli/blob/main/docs/card-tools.md)。
 
 强制工具回复达到输出上限时，`message:done` 和 `sdk.history.list({content:true})` 会带有 `reason: "interrupted"`、`reasonCode: "output_limit"` 和 `toolCall: null`。已生成的部分正文可从 `content` 取得。Context 工具回复从 `sdk.context.run()` 读取相同的两个原因字段，部分正文放在 `text`。确认工具结果有效后，再根据它更新游戏状态。
+
+卡片用 `sdk.context.run()` 调用 AI 时，页面会显示气泡，标出进行中的次数。如果出现的时机或次数会泄露剧情（例如隐藏身份的夜晚），先确认 `sdk.capabilities().runningBubble` 为 true，再调用 `sdk.context.showRunning(false)` 隐藏；`showRunning(true)` 恢复显示。重新加载后气泡会再出现，所以卡片每次启动都要重新声明。隐藏时，请在画面上放自己的停止按钮，并在整个保密阶段一直显示。玩家仍可从“更多操作”菜单的“卡片操作记录”停止调用；平台因调用太频繁而暂停卡片（`PAUSED`）时，气泡照样出现。
 
 ### 运行规则
 

@@ -159,7 +159,7 @@
 | `sdk.message.edit(id, text)` | 指定したメッセージを書き換えて再送します。同様に確認が必要です。 |
 | `sdk.save.get(key)` / `set(key, value)` / `remove(key)` / `keys()` | セーブ。カードごと・プレイヤーごとに最大 10 キー、全キー合計で 1 MB まで。1 つのキーで 1 MB を使い切ることもできます。キーは英数字、`_`、`-` のみ。現在の上限は `sdk.save.limits()` で取得できます。デバイスをまたいで保持されます。 |
 | `sdk.cache.get(key)` / `set(key, value)` / `remove(key)` | 一時保存。現在のページ読み込み中のみ有効です。 |
-| `sdk.stage.open(mode)` / `close()` / `el()` / `visible()` | 作者ステージ。 |
+| `sdk.stage.open(mode)` / `close()` / `el()` / `visible()` | 作者ステージ。`full` のとき、ブラウザやスマートフォンの「戻る」は先にステージを閉じ（カードに `stage:close` が届きます）、もう一度押すとページを離れます。 |
 | `sdk.role.get()` | キャラクター名とアバター。 |
 | `sdk.user.get()` | プレイヤーの呼び名、アバター、表示言語（`locale`、例：`zh-Hans`）。 |
 | `sdk.text.convert(text)` / `sdk.text.ready()` | スクリプトが描く文字を、返信と同じ方法でプレイヤーの中国語字形（簡体・繁体）に変換します。カードの言語がプレイヤーと同じ字形なら、そのまま返します。辞書の読み込み前は `convert` がそのまま返し、`ready()` は読み込み完了時（変換不要なら即時）に完了します。 |
@@ -184,7 +184,7 @@
 | `conversation:switch` | 会話が切り替わった（ロード、セーブ、分岐、新規開始の後）。ペイロードは `{ conversationId }`。 |
 | `theme:change` | ダーク／ライトが切り替わった。 |
 | `back` | プレイヤーが戻るを押した。 |
-| `stage:close` | 作者ステージが閉じた。 |
+| `stage:close` | プラットフォームが作者ステージを閉じた（プレイヤーが「戻る」を押したときなど）。自分で `close()` を呼んだときは発生しません。このイベントを受け取るカードは、ステージに戻る入口を自分で画面に用意してください。受け取るカードがなければ、「戻る」で `full` のステージを閉じたあと、プラットフォームが戻るボタンを表示します。 |
 | `dispose` | ページがアンロードされる直前。 |
 | `model:change` | プレイヤーがモデルを切り替えた、または次のターンのポイントが変わった（コンテキスト長・思考の深さ）。ペイロードは `sdk.model.get()` と同じ。 |
 | `generation:phase` | 待ちの段階が変わった。ペイロードは `{phase, since}`。再送はないので、後から動くスクリプトは `get()` を呼んでください。 |
@@ -193,6 +193,8 @@
 メインの会話でカードツールを使うと、サーバーがターンを受理した時点で `sdk.message.send()` が完了します。ターンの結果は `message:done` で確認できます。モデルの接続先が一時的に利用できない場合、イベントには `reasonCode: "service_unavailable"`、`reason: "interrupted"`、`toolCall: null` が含まれます。通常の中断は `reason: "interrupted"` で、`reasonCode` は省略されます。イベントの `content` は空の場合があります。未対応のツールから通常のテキスト生成に切り替わった場合は、同じ接続障害が起きても `reason: "unsupported"` が維持されます。処理の例は[カードツールガイド](https://github.com/hearthroom/cli/blob/main/docs/card-tools.md)を参照してください。
 
 強制ツールの応答が出力上限に達すると、`message:done` と `sdk.history.list({content:true})` には `reason: "interrupted"`、`reasonCode: "output_limit"`、`toolCall: null` が含まれます。生成済みの本文は `content` から取得できます。コンテキストのツール応答では、同じ2つの理由フィールドを `sdk.context.run()` から、途中までの本文を `text` から読み取ります。有効なツール結果を受け取ってからゲームの状態を更新してください。
+
+カードが `sdk.context.run()` で AI を呼び出している間、ページには実行中の回数を示すバブルが表示されます。役職を隠す夜の場面など、表示のタイミングや回数で展開が分かってしまう場合は、`sdk.capabilities().runningBubble` が true であることを確認してから `sdk.context.showRunning(false)` を呼ぶと非表示にできます。`showRunning(true)` で再び表示します。再読み込みするとバブルは再び表示されるため、カードの起動ごとに宣言してください。非表示にする間は、自分の停止ボタンを画面に置き、秘密の場面が終わるまで常に表示してください。プレイヤーは「その他の操作」メニューの「カード操作の履歴」からいつでも呼び出しを停止できます。呼び出しが多すぎてプラットフォームがカードを一時停止（`PAUSED`）している間は、バブルが表示されます。
 
 ### 実行モデル
 
