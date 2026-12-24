@@ -8,7 +8,7 @@
   "games.home.engine.none": "エンジン不問",
   "games.comp.lede": "エンジン、UI、効果音、テンプレート。どんなカードにも使え、コマンド1行で追加できます。",
   "games.comp.agent.pill": "AI アシスタント用にコピー",
-  "games.comp.agent.copied": "AI アシスタントへの指示をコピーしました",
+  "games.comp.agent.copied": "指示をコピーしました",
   "games.comp.agent.prompt": "{url} の手順を読み込んで実行し、hearthroom CLI をインストールしてください。次に、どのカードに何を加えたいかを私に確認し、`hearthroom component search` で{site}のコンポーネントライブラリから合うものを探して、それぞれの用途を説明してください。私が選んだら、そのカードのフォルダーで `hearthroom component add` を実行して追加し、`hearthroom component guide` の説明に沿ってカードに組み込み、最後に `hearthroom component verify` と `hearthroom card check` を実行して結果を報告してください。",
   "games.comp.kind.all": "すべて",
   "games.comp.kind.core": "コア",

@@ -96,7 +96,8 @@ async function load() {
     // 改了代號只會發生在已加入的源：一定在清單裡，直接給移除（移除後頁面回到預覽，可再加入）
     if (code === "source_changed") listedBlocked.value = true;
   } finally {
-    if (id === generation) loading.value = false;
+    // 登入狀態還沒讀到時維持載入中（冷開連結），讀到後 watch 會再進來一次
+    if (id === generation) loading.value = !platform.value && !session.ready;
   }
 }
 /** 被封鎖的源若還在自己的清單裡，給「移除」 */

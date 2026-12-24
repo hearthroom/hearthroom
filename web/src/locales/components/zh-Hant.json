@@ -8,7 +8,7 @@
   "games.home.engine.none": "不限引擎",
   "games.comp.lede": "引擎、介面、音效與範本，做什麼卡都能用，一行指令就能加進卡片。",
   "games.comp.agent.pill": "複製給 AI 助手",
-  "games.comp.agent.copied": "已複製給 AI 助手的指令",
+  "games.comp.agent.copied": "已複製指令",
   "games.comp.agent.prompt": "從 {url} 讀取設定步驟並照著做，裝好 hearthroom CLI。接著問我要加進哪張卡、想要什麼效果，用 `hearthroom component search` 從{site}的組件庫找出合適的組件，說明各自的用途讓我選。選好後在那張卡的資料夾執行 `hearthroom component add` 加入組件，照 `hearthroom component guide` 的說明接進卡片，最後執行 `hearthroom component verify` 與 `hearthroom card check`，回報結果。",
   "games.comp.kind.all": "全部",
   "games.comp.kind.core": "核心",

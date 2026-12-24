@@ -18,6 +18,7 @@ import { useSession } from "../src/lib/session";
 import CardUsedComponents from "../src/components/CardUsedComponents.vue";
 import ComponentsPage from "../src/pages/ComponentsPage.vue";
 import ComponentPage from "../src/pages/ComponentPage.vue";
+import SourcePage from "../src/pages/SourcePage.vue";
 import zhHant from "../src/locales/zh-Hant.json";
 
 const flush = async () => { for (let i = 0; i < 6; i++) { await new Promise((r) => setTimeout(r, 0)); await nextTick(); } };
@@ -97,6 +98,19 @@ describe("component library", () => {
     const steps = ["component search", "component add", "component guide", "component verify", "card check"].map((c) => text.indexOf(`\`hearthroom ${c}\``));
     expect(steps.every((n, i) => n > (steps[i - 1] ?? -1))).toBe(true);
     expect(document.querySelector(".onboard__pop")?.textContent).toContain(text);
+  });
+
+  it("shows another source as loading until the session is known, then asks a signed-out reader to sign in", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({})));
+    const el = document.createElement("div"); document.body.append(el);
+    const pinia = createPinia(); setActivePinia(pinia); const session = useSession(pinia); session.ready = false as never;
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/components/sources/gh/:owner/:repo", component: SourcePage }, { path: "/:p(.*)*", component: { template: "<div />" } }] });
+    await router.push("/components/sources/gh/alice/kit");
+    app = createApp({ render: () => h(RouterView) }).use(pinia).use(router).use(i18n); app.mount(el); await flush();
+    expect(el.querySelector(".spage__ghosts")).not.toBeNull();
+    session.ready = true as never; await flush();
+    expect(el.querySelector(".spage__ghosts")).toBeNull();
+    expect(el.querySelector(".spage__login")).not.toBeNull();
   });
 
   it("says nothing about games when the library is empty", async () => {

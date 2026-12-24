@@ -8,7 +8,7 @@
   "games.home.engine.none": "엔진 무관",
   "games.comp.lede": "엔진, UI, 효과음, 템플릿까지 어떤 카드에나 쓸 수 있고, 명령어 한 줄이면 추가돼요.",
   "games.comp.agent.pill": "AI 도우미용으로 복사",
-  "games.comp.agent.copied": "AI 도우미에게 줄 안내를 복사했어요",
+  "games.comp.agent.copied": "안내를 복사했어요",
   "games.comp.agent.prompt": "{url}의 안내를 읽고 그대로 실행해서 hearthroom CLI를 설치하세요. 그다음 어떤 카드에 무엇을 넣고 싶은지 저에게 물어보고, `hearthroom component search`로 {site} 컴포넌트 라이브러리에서 알맞은 컴포넌트를 찾아 각각의 용도를 설명해 주세요. 제가 고르면 그 카드 폴더에서 `hearthroom component add`로 추가하고, `hearthroom component guide`의 설명대로 카드에 연결한 뒤, `hearthroom component verify`와 `hearthroom card check`를 실행해 결과를 알려 주세요.",
   "games.comp.kind.all": "전체",
   "games.comp.kind.core": "코어",

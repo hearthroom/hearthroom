@@ -9,7 +9,7 @@
   "games.comp.lede": "Engines, interfaces, sound effects and templates for any kind of card, added with a single command.",
   "games.comp.agent.pill": "Copy for your AI assistant",
   "games.comp.agent.copied": "Prompt copied",
-  "games.comp.agent.prompt": "Fetch and follow the instructions at {url} to install the hearthroom CLI. Then ask me which card to work on and what I want it to do, use `hearthroom component search` to find suitable parts in the {site} component library, and explain what each one does so I can choose. In that card's folder, add my choices with `hearthroom component add`, connect them to the card as `hearthroom component guide` describes, then run `hearthroom component verify` and `hearthroom card check` and report the results.",
+  "games.comp.agent.prompt": "Fetch and follow the instructions at {url} to install the hearthroom CLI. Then ask me which card to work on and what I want it to do, use `hearthroom component search` to find suitable components in the {site} component library, and explain what each one does so I can choose. In that card's folder, add my choices with `hearthroom component add`, connect them to the card as `hearthroom component guide` describes, then run `hearthroom component verify` and `hearthroom card check` and report the results.",
   "games.comp.kind.all": "All",
   "games.comp.kind.core": "Core",
   "games.comp.kind.engine-adapter": "Adapters",
