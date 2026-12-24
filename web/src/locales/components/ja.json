@@ -140,7 +140,7 @@
   "games.src.add.err.rate": "短時間にたくさん追加しました。しばらくしてからお試しください。",
   "games.src.share": "このソースを共有",
   "games.src.err.missing": "GitHubでこのリポジトリが見つかりません。",
-  "games.src.err.rate": "GitHubが一時的に読み込み回数を制限しています。少し待ってからお試しください。",
+  "games.src.err.rate": "GitHub が混み合っているため、今はこのソースを読み込めません。しばらくしてからお試しください。",
   "games.src.err.blocked": "このリポジトリはブロックされており、読み込まれません。このソースは外せます。",
   "games.src.err.changed": "このソースは名前が変わりました。外してから追加し直してください。",
   "games.src.other": "その他",
