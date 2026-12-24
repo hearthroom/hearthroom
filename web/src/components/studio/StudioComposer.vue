@@ -371,5 +371,7 @@ defineExpose({ fill, addReference, clear, focus: () => field.value?.focus() });
   .pop--add { left: 0; bottom: calc(100% + 6px); }
   .pop--wide, .pop--params { position: fixed; left: 16px; right: 16px; top: auto; bottom: 16px; width: auto; max-height: 60vh; }
 }
+/* 最窄的手機上，英文提示要四行才放得下。 */
+@media (max-width: 360px) { .composer__input { min-height: 96px; } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation: none; } }
 </style>
