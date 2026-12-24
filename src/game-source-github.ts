@@ -113,7 +113,7 @@ export async function defaultSourceCommit(env: Env, repository: GameRepository) 
 
 async function resolveSourceRef(env: Env, repository: GameRepository, ref: string) {
   const info = await fromGit(requestGitHub(env, `${gitApi(repository)}/commits/${encodeURIComponent(ref)}`, 2 * 1024 * 1024),
-    readJson, ref.startsWith("refs/tags/") ? "tag_not_found" : "source_missing", "not_a_source") as { sha?: unknown } | null;
+    readJson, "source_missing", "not_a_source") as { sha?: unknown } | null;
   const commit = typeof info?.sha === "string" ? githubCommit(info.sha) : null;
   if (!commit) throw new HttpError(422, "not_a_source");
   return commit;
