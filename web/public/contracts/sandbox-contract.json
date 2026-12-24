@@ -65,6 +65,7 @@
       "context.quoteMany",
       "context.run",
       "context.setModel",
+      "context.showRunning",
       "context.stop",
       "context.truncate",
       "debug.log",
@@ -159,6 +160,7 @@
       "context.models",
       "context.setModel",
       "context.pickModel",
+      "context.showRunning",
       "context.drop",
       "channel.append",
       "channel.checkpoint",
@@ -561,6 +563,13 @@
         "cancel": "null",
         "follow": "model null when the player chooses the \"same as chat model\" row, which clears this context's choice; picking a model from the list returns its id even if the chat uses it"
       },
+      "showRunning": {
+        "capability": "runningBubble",
+        "argument": "false hides the platform bubble that counts calls in progress on this page, true shows it again",
+        "resets": "shown again after a reload; declare it each time the card starts",
+        "stillShown": "while the platform pauses the card for calling too often (PAUSED)",
+        "playerStops": "the call records in the menu always offer a stop for every call in progress"
+      },
       "clientMessages": {
         "roles": [
           "user",
@@ -959,7 +968,10 @@
       "panels",
       "root",
       "sdk-debug",
-      "send"
+      "send",
+      "stage-way-back",
+      "stage-way-back-close",
+      "stage-way-back-open"
     ],
     "dataSlot": [
       "header-extra",
@@ -1734,5 +1746,5 @@
       ]
     }
   },
-  "stageCommit": "53307368b19d2613e29f0870d22b3e450d5e0a0a"
+  "stageCommit": "ab227f9b83c75bb634220af63659207363ca5079"
 }
