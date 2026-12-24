@@ -1528,7 +1528,7 @@
   "linked.playHint": "이번 플레이에는 선택한 서비스의 크레딧이 사용되며, 서비스마다 요금이 다를 수 있습니다.",
   "linked.connectPlay": "계정 연결 후 플레이",
   "linked.noPlayable": "현재 플레이할 수 있는 공개 버전이 없습니다.",
-  "linked.platformLoadFailed": "이 카드를 플레이할 수 있는 플랫폼을 확인하지 못했습니다. 다시 시도하세요.",
+  "linked.platformLoadFailed": "지금은 이 카드로 대화를 시작할 수 없어요.",
   "linked.error.sync_unsupported_content": "이 카드에는 아직 플랫폼 간 동기화를 지원하지 않는 내용이 있습니다. 원본은 변경하지 않으며 불완전한 사본도 만들지 않습니다。",
   "linked.error.sync_target_changed": "사본이 다른 곳에서 수정되었습니다. 덮어쓰기를 막기 위해 중단했습니다. 두 버전의 내용을 먼저 비교하세요.",
   "linked.error.sync_target_published": "사본이 공개되었거나 심사 중입니다. 변경 내용을 동기화하기 전에 해당 플랫폼에서 게시 상태를 변경하세요.",
