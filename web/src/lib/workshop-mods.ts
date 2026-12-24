@@ -35,7 +35,7 @@ export interface ConversationMods {
   openingName?: string;
   privateEntryCount: number;
   activePrivateEntryCount: number;
-  autoAttached?: { id: string; count: number; name?: string; residentChars: number };
+  autoAttached?: { id: string; count: number; name?: string };
 }
 
 export type ModAction =

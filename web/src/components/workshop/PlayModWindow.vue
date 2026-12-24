@@ -67,7 +67,7 @@ const slotsAfterOpening = computed(() => earlyNoticeCount.value + Number(!!view.
 const autoNoticeText = computed(() => {
   const notice = autoNotice.value;
   if (!notice) return "";
-  const key = (notice.count === 1 ? "autoAttachedOne" : "autoAttachedMany") + (notice.residentChars ? "" : "Zero");
+  const key = notice.count === 1 ? "autoAttachedOne" : "autoAttachedMany";
   return t("workshop.window.notice." + key, { name: notice.name ?? "", n: n(notice.count) }, notice.count);
 });
 watch(defaultNoticeElement, element => {
