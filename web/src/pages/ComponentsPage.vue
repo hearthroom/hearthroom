@@ -3,6 +3,7 @@ import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import AddSourceDialog from "@/components/AddSourceDialog.vue";
+import AgentOnboard from "@/components/AgentOnboard.vue";
 import ComponentTile from "@/components/ComponentTile.vue";
 import SourceGuideDialog from "@/components/SourceGuideDialog.vue";
 import { ApiError } from "@/lib/api";
@@ -169,8 +170,12 @@ const platformPanel = computed(() => srcSel.value === "official" || srcSel.value
 <template>
   <div class="page comps-page">
     <header class="zone-head">
-      <h1>{{ $t("componentLibrary.title") }}</h1>
-      <p class="lede">{{ $t("games.comp.lede") }}</p>
+      <div class="zone-head__text">
+        <h1>{{ $t("componentLibrary.title") }}</h1>
+        <p class="lede">{{ $t("games.comp.lede") }}</p>
+      </div>
+      <!-- 網頁不能直接把組件加進卡片：這顆複製的是給 AI 助手的指令，由它用 CLI 加 -->
+      <AgentOnboard from="components" class="zone-head__copy" />
     </header>
     <p class="sr-only" role="status">{{ announce }}</p>
 
@@ -295,7 +300,13 @@ const platformPanel = computed(() => srcSel.value === "official" || srcSel.value
 
 <style scoped>
 .comps-page { max-width: var(--page); }
-.zone-head { margin-bottom: var(--s-4); }
+.zone-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3) var(--s-5); margin-bottom: var(--s-4); }
+.zone-head__text { flex: 1 1 auto; min-width: 0; }
+.zone-head__copy { flex: none; }
+@media (max-width: 640px) {
+  .zone-head { display: grid; }
+  .zone-head__copy :deep(.onboard__pill) { width: 100%; min-height: var(--h-lg); justify-content: center; }
+}
 .zone-head h1 { margin: 0; font-size: 26px; font-weight: 700; line-height: 1.25; }
 .lede { margin: var(--s-1) 0 0; font-size: 14px; color: var(--text-2); overflow-wrap: anywhere; }
 @media (max-width: 640px) { .zone-head h1 { font-size: 22px; } .lede { font-size: 13px; } }

@@ -79,6 +79,26 @@ describe("component library", () => {
     expect(el.textContent).not.toMatch(/遊戲|games\./);
   });
 
+  it("copies one instruction that takes an AI assistant from setup to a checked card", async () => {
+    const write = vi.fn(async (_: string) => {});
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ items: [item("official/dice", "ui")], hasNext: false, offset: 0, limit: 60 })));
+    const el = document.createElement("div"); document.body.append(el);
+    const pinia = createPinia(); setActivePinia(pinia); useSession(pinia).ready = true as never;
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:p(.*)*", component: ComponentsPage }] });
+    await router.push(COMPONENTS_PATH);
+    app = createApp({ render: () => h(RouterView) }).use(pinia).use(router).use(i18n); app.mount(el); await flush();
+    const button = el.querySelector<HTMLButtonElement>(".zone-head .btn--primary")!;
+    expect(button.textContent?.trim()).toBe("複製給 AI 助手");
+    expect(el.querySelectorAll(".btn--primary")).toHaveLength(1);
+    button.click(); await flush();
+    const text = write.mock.calls[0]![0];
+    expect(text).toContain("https://sukisuki.ai/agent-setup.md");
+    const steps = ["component search", "component add", "component guide", "component verify", "card check"].map((c) => text.indexOf(`\`hearthroom ${c}\``));
+    expect(steps.every((n, i) => n > (steps[i - 1] ?? -1))).toBe(true);
+    expect(document.querySelector(".onboard__pop")?.textContent).toContain(text);
+  });
+
   it("says nothing about games when the library is empty", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => Response.json({ items: [], hasNext: false, offset: 0, limit: 60 })));
     const el = document.createElement("div"); document.body.append(el);
