@@ -113,6 +113,11 @@ const repoUrl = computed(() => {
   const hit = /^github:([^/]+)\/(.+)$/.exec(c.value?.repo ?? "");
   return hit ? `https://github.com/${hit[1]}/${hit[2]}` : "";
 });
+/* 直達現在看的這一版的資料夾，不是倉庫首頁 */
+const codeUrl = computed(() => {
+  const b = c.value?.readmeBase;
+  return b?.dir ? `https://github.com/${b.owner}/${b.repo}/tree/${b.commit}/${b.dir}` : repoUrl.value;
+});
 const issuesUrl = computed(() => c.value?.issues ?? (repoUrl.value ? `${repoUrl.value}/issues` : ""));
 const counterpart = computed(() => {
   const o = c.value?.counterpart;
@@ -273,7 +278,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5v14l11-7L7 5Z" /></svg>
             {{ $t("games.cp.try") }}
           </RouterLink>
-          <a v-if="repoUrl" class="btn btn--ghost" :href="repoUrl" target="_blank" rel="noopener noreferrer">
+          <a v-if="codeUrl" class="btn btn--ghost" :href="codeUrl" target="_blank" rel="noopener noreferrer">
             {{ $t("games.cp.repo") }}
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>
           </a>
