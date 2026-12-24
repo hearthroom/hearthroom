@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "線路沒有回覆某張卡時，可以直接從提示上切換並重送，多半也不會回覆的線路排在下面。",
+    "zh-Hans": "线路没有回复某张卡时，可以从提示上切换并重新发送，多半也不会回复的线路排在下面。",
+    "en": "When a lane doesn’t reply to a card, switch and resend from the notice; lanes unlikely to reply are listed lower.",
+    "ja": "カードに返信がないときはお知らせから切り替えて再送信でき、返信しにくい回線は下に並びます。",
+    "ko": "회선이 카드에 답하지 않으면 안내에서 바꿔 다시 보낼 수 있고, 답이 어려운 회선은 아래에 나와요."
+  }
+}
