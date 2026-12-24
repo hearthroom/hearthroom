@@ -1063,6 +1063,7 @@
   "play.authorDraftHint": "這張卡的草稿可以用「試玩草稿」開啟。",
   "play.entering": "正在進入對話⋯",
   "play.loadingSlow": "第一次進入要多等一下⋯",
+  "play.readingSave": "正在讀取遊戲存檔⋯",
   "play.backToCard": "回到卡片",
   "play.backToReview": "回到審核頁",
   "play.claimFirst": "你目前沒有領著這份審核，回到審核頁重新領取就能繼續試玩。",

@@ -65,13 +65,16 @@ type Session = ReturnType<typeof useSession>;
 /** 舞台丟出來的提示；PlayPage 畫在畫布上方，幾秒後自動消失。 */
 export const stageToasts = reactive<{ list: { id: number; text: string; kind: string }[] }>({ list: [] });
 let toastSeq = 0;
-export function pushStageToast(text: string, kind = "info", durationMs?: number): void {
-  if (!text) return;
+/** 回傳的函式提早收掉這則提示。 */
+export function pushStageToast(text: string, kind = "info", durationMs?: number): () => void {
+  if (!text) return () => {};
   const id = ++toastSeq;
   stageToasts.list.push({ id, text, kind });
   const defaultDuration = kind === "error" || kind === "warning" ? 5000 : 2800;
   const duration = typeof durationMs === "number" && Number.isFinite(durationMs) ? Math.min(10000, Math.max(1500,durationMs)) : defaultDuration;
-  setTimeout(() => { stageToasts.list = stageToasts.list.filter((t) => t.id !== id); }, duration);
+  const close = () => { stageToasts.list = stageToasts.list.filter((t) => t.id !== id); };
+  setTimeout(close, duration);
+  return close;
 }
 
 /** 舞台丟出來、留到處理完的提示（可附一個動作）；PlayPage 畫在同一疊提示裡。 */
@@ -188,6 +191,25 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
   let pending: Prefetch | null = null;
   let generation = 0;
   const invalidate = () => { generation++; pending = null; };
+  // 同一頁離開再進同一張卡：上一次的存檔可能還在路上，這時讀到的是舊的，卡片接著存就把剛存的那筆蓋掉。
+  // 所以讀之前先等它們有結果（成敗都算）；一直沒有結果也最多等 4 秒，不能讓卡片打不開。
+  const writing = new Map<string, Set<Promise<unknown>>>();
+  const track = <T>(roleId: string, write: Promise<T>): Promise<T> => {
+    const sent = writing.get(roleId) ?? new Set();
+    writing.set(roleId, sent.add(write));
+    const done = () => { sent.delete(write); if (!sent.size && writing.get(roleId) === sent) writing.delete(roleId); };
+    write.then(done, done);
+    return write;
+  };
+  const written = async (roleId: string): Promise<void> => {
+    const sent = writing.get(roleId);
+    if (!sent) return;
+    let close = () => {};
+    const slow = setTimeout(() => { close = pushStageToast(i18n.global.t('play.readingSave'), 'info', 5000); }, 1000);
+    let limit: ReturnType<typeof setTimeout> | undefined;
+    await Promise.race([Promise.allSettled([...sent]), new Promise((done) => { limit = setTimeout(done, 4000); })]);
+    clearTimeout(slow); clearTimeout(limit); close();
+  };
   // 玩過哪些舊版本，掛殼時才問會讓卡片多等一趟；這個瀏覽器搬過這張卡就知道它是沙箱卡，跟存檔一起先問。
   // 沒搬過的不先問：一般卡用不到，不替它們多一次查詢。同一份只用一次，重新掛殼會重問。
   let sources: { roleId: string; token: string; value: Promise<string[]> } | null = null;
@@ -276,15 +298,15 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
       set: async (_roleId: string, _key: string, _value: unknown) => {},
       remove: async (_roleId: string, _key: string) => {},
     } : {
-      load: (roleId: string) => withToken((t) => {
+      load: (roleId: string) => written(roleId).then(() => withToken((t) => {
         const entry = pending;
         invalidate();
         const first = entry && entry.roleId === roleId && entry.token === t && Date.now() - entry.started < 30_000
           ? entry.value : fetchCardSaves(roleId, t, provider);
         return retrySavesRead(first, () => fetchCardSaves(roleId, t, provider));
-      }),
-      set: (roleId: string, key: string, value: unknown) => { invalidate(); return withToken((t) => putCardSave(roleId, key, value, t, provider)); },
-      remove: (roleId: string, key: string) => { invalidate(); return withToken((t) => deleteCardSave(roleId, key, t, provider)); },
+      })),
+      set: (roleId: string, key: string, value: unknown) => { invalidate(); return track(roleId, withToken((t) => putCardSave(roleId, key, value, t, provider))); },
+      remove: (roleId: string, key: string) => { invalidate(); return track(roleId, withToken((t) => deleteCardSave(roleId, key, t, provider))); },
     },
   };
 }
