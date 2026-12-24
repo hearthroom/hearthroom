@@ -1797,6 +1797,8 @@ export interface ReferralTerms { firstChatCredits?: number; firstChatDays?: numb
 export interface ReferralInvite {
   boundAt: string; firstChat: "waiting" | "done" | "expired"; firstChatBy: string;
   credited: number; pending: number; pendingUntil: string | null;
+  /** 這位朋友能不能帶來註冊和開聊獎勵（儲值分成另計）；舊版服務沒有這個欄位。 */
+  rewardEligible?: boolean;
 }
 export interface ReferralSummary {
   enabled: boolean; code: string; terms: ReferralTerms; referred: boolean; welcomeCredits: number;

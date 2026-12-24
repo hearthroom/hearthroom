@@ -3666,6 +3666,7 @@
   "referral.invites.waiting": "まだチャット前・{firstChatBy} まで",
   "referral.invites.done": "チャット開始済み",
   "referral.invites.expired": "期限内にチャットしませんでした",
+  "referral.invites.ineligible": "登録・チャット特典なし",
   "referral.invites.credited": "+{credited} ポイント",
   "referral.invites.none": "まだ受け取っていません",
   "referral.invites.pending": "処理中：{pending} ポイント",

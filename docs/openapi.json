@@ -39544,6 +39544,10 @@
             ],
             "format": "date-time",
             "description": "Expected settlement time, or null when no date is known or pending is 0. This key is always present; a positive pending amount may still have null while under review."
+          },
+          "rewardEligible": {
+            "type": "boolean",
+            "description": "Whether this binding can earn the caller the sign-up and first-conversation rewards. When false, neither is paid and the reason is not given; top-up commission is separate and can still be earned. Absent on services that do not report it."
           }
         }
       },
