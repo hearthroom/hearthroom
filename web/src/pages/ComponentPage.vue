@@ -262,8 +262,8 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
         </div>
         <p class="sum">{{ c.summary }}</p>
         <div class="cp-chips">
-          <RouterLink class="chip-src" :class="{ 'chip-src--official': c.source.kind === 'official' }" :to="sourceTo">{{ sourceLabel }}</RouterLink>
-          <RouterLink v-if="counterpart" class="chip-src chip-src--twin" :to="counterpart.to">{{ counterpart.text }}</RouterLink>
+          <RouterLink class="chip-src" :class="{ 'chip-src--official': c.source.kind === 'official' }" :to="sourceTo"><span>{{ sourceLabel }}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></RouterLink>
+          <RouterLink v-if="counterpart" class="chip-src chip-src--twin" :to="counterpart.to"><span>{{ counterpart.text }}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></RouterLink>
           <span class="plain-chip">v{{ c.version }}</span>
           <span v-if="c.license" class="plain-chip">{{ c.license }}</span>
           <span v-if="ratingLabel" class="plain-chip">{{ ratingLabel }}</span>
@@ -449,7 +449,10 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
 .cp-act { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
 .cp-act .btn svg { width: 14px; height: 14px; }
 .plain-chip, .chip-src { display: inline-flex; align-items: center; height: 22px; padding: 0 var(--s-2); border-radius: 6px; background: var(--surface-2); font-size: 12px; font-weight: 500; color: var(--text-2); white-space: nowrap; }
-.chip-src { position: relative; text-decoration: none; max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
+.chip-src { position: relative; gap: 2px; padding-inline-end: 4px; text-decoration: none; max-width: 14em; }
+.chip-src span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* 旁邊的版本與授權標籤不能點，箭頭讓手機上也看得出這兩顆是連結 */
+.chip-src svg { flex: none; width: 12px; height: 12px; }
 /* chip 只有 22 高：用偽元素把點擊區撐到 30 */
 /* 寬度上限是給第三方源名稱的；同名組件的標籤要看得到整個版號與新舊 */
 .chip-src--twin { max-width: 100%; }
