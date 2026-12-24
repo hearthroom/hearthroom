@@ -18,6 +18,7 @@ import { COMPONENT_ID, isComponentKind, isGameEngine, type ComponentManifest } f
 export const gameRoutes = new Hono<{ Bindings: Env }>();
 const PRIVATE = { "Cache-Control": "private, no-store" };
 const MAX_BODY = 512 * 1024;
+// 邊緣與瀏覽器各留五分鐘：封鎖或下架一個來源後，截圖最久約十分鐘才看不到（文字約一分鐘）。
 const MEDIA_TTL = 300;
 
 const cleanReason = (value: unknown): string => typeof value === "string" ? value.trim() : "";
@@ -95,20 +96,24 @@ async function provedCounts(c: { env: Env }, rows: CatalogRow[], proof: Awaited<
 const catalogLocale = (raw: string | undefined) => raw === undefined ? "zh-Hant" :
   ["zh-Hant","zh-Hans","en","ja","ko"].includes(raw) ? raw : "en";
 
-export async function usedGameComponents(db: D1Database, versionId: string | null, locale: string, adult: boolean) {
-  if (!versionId) return [];
-  const rows = await db.prepare(`SELECT d.id,d.component_version AS version,v.review_id,v.manifest,v.media
+export async function usedGameComponents(db: D1Database, versionId: string | null, locale: string, viewerAdult: () => Promise<boolean>) {
+  if (!versionId) return { items: [], adult: false };
+  const rows = await db.prepare(`SELECT d.id,d.component_version AS version,v.review_id,v.manifest,v.media,v.rating
     FROM card_component_declarations d JOIN game_component_versions v ON v.component_id=d.id AND v.version=d.component_version
     JOIN game_component_sources s ON s.name=v.source_name
     WHERE d.version_id=? AND d.source='github:'||s.owner||'/'||s.repo AND d.commit_sha=v.commit_sha AND d.manifest_sha=v.manifest_sha
-    AND (? OR v.rating<>'R') AND ${currentSelection} ORDER BY d.id`).bind(versionId, adult ? 1 : 0)
-    .all<{ id: string; version: string; review_id: string; manifest: string; media: string }>();
+    AND ${currentSelection} ORDER BY d.id`).bind(versionId)
+    .all<{ id: string; version: string; review_id: string; manifest: string; media: string; rating: string }>();
+  // 有限制級組件才問看的人是不是成人；問了就代表回應因人而異，呼叫端不能給共用快取
+  const varies = rows.results.some(row => row.rating === "R");
+  const adult = varies && await viewerAdult();
   const lang = catalogLocale(locale === "zh" ? "zh-Hant" : locale);
-  return rows.results.map(row => {
+  const items = rows.results.filter(row => adult || row.rating !== "R").map(row => {
     const manifest = JSON.parse(row.manifest) as ComponentManifest;
     return { id: row.id, version: row.version, title: manifest.title[lang] ?? manifest.title.en,
       ...(JSON.parse(row.media).length ? { cover: `/v1/components/media/${row.review_id}/0` } : {}) };
   });
+  return { items, adult: varies };
 }
 
 function latestEligible() {

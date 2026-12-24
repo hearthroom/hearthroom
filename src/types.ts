@@ -9,6 +9,8 @@ export type Env = Omit<Cloudflare.Env, "EVENTS" | "VISIT_LIMIT" | "AUTH_ROUTE_LI
   XMAS2026?: string;
   /** Raw binding for independent primary reads and binding-scoped presentation data. */
   proofShadowDb?: D1Database;
+  /** 這次向 GitHub 讀檔算誰的額度：平台自己上架組件用自己的，不跟會員讀其他來源共用。 */
+  gitFetchBudget?: "platform";
   observePublicListPlacement?: boolean;
   /** Read-only session snapshot used inside one request. */
   siteSessionRead?: import('./session-read').SiteSessionRead;

@@ -1544,7 +1544,9 @@ async function cardDetail(c: Context<{ Bindings: Env; Variables: { ev: Pending }
   const secret = c.env.SHORTCUT_SECRET;
   const shortcutKey = allowNsfw && secret ? await signShortcutKey(secret, row.id) : undefined;
   const card = toCard(row, lang(c), true);
-  // 遊戲區塊（宣傳圖、類型票、使用的組件）只算給遊戲專區開著的人；其他人連查都不查，回應過濾再保一層。
+  // 「這張卡用了哪些組件」給所有人看，不受遊戲專區開關影響（owner 2026-12-24），也不限遊戲卡。
+  const used = access?.access === 'public' ? await usedGameComponents(c.env.DB, row.approved_version_id, lang(c), () => viewerAllowsNsfw(c, { card: true })) : null;
+  // 遊戲區塊（宣傳圖、類型票）只算給遊戲專區開著的人；其他人連查都不查，回應過濾再保一層。
   const gamesOpen = card.isGame || bearerOf(c) ? await featureOn(c, "games") : false;
   const pendingPromo = gamesOpen && bearerOf(c) && access?.access === 'public' ? await pendingGamePromoImages(c.env.DB, Number(row.id)) : null;
   const gameViewer = gamesOpen && (card.isGame || pendingPromo) ? await scoreViewer(c) : null;
@@ -1558,16 +1560,15 @@ async function cardDetail(c: Context<{ Bindings: Env; Variables: { ev: Pending }
       if (error instanceof HttpError && error.status === 503) return undefined;
       throw error;
     });
-    const [gameTagVotes, usedComponents] = await Promise.all([cardGameTagVotes(c.env.DB, row, memberId, adult),
-      usedGameComponents(c.env.DB, row.approved_version_id, lang(c), adult)]);
-    return { gameTagVotes, usedComponents, ...(gameVote ? { gameVote } : {}) };
+    const gameTagVotes = await cardGameTagVotes(c.env.DB, row, memberId, adult);
+    return { gameTagVotes, ...(gameVote ? { gameVote } : {}) };
   })() : {};
   const gamePromo = ownerHasPendingPromo ? { isGame: false, promoImages: JSON.parse(pendingPromo.promo_images) }
     : promoImages.length ? { promoImages } : {};
   // 打賞連結只在單卡頁給（卡片頁的作者區塊用）；榜單一頁幾十張卡，用不到也不該多帶
   // 拿著連結才打得開：unlisted，或已從探索拿掉（delisted）但連結照樣能玩
   const audience = access?.access==='unlisted'||(access?.managed&&!access.indexable) ? 'link' : 'public';
-  return c.json({ ...forClient(card), ...gameDetail, ...gamePromo, ...(access&&(access.managed||access.access==='unlisted')?{canInteract:true,listed:access.indexable,...(access.access==='unlisted'?{status:'unlisted'}:{})}:{}), author: { ...card.author, tips: readTipLinks(row.author_tip_links) }, ...(shortcutKey ? { shortcutKey } : {}), ...shareFields(c,audience) }, 200, ownerHasPendingPromo||card.isGame||allowNsfw||access?.managed ? { "Cache-Control": "private, no-store" } : {});
+  return c.json({ ...forClient(card), ...(used?.items.length ? { usedComponents: used.items } : {}), ...gameDetail, ...gamePromo, ...(access&&(access.managed||access.access==='unlisted')?{canInteract:true,listed:access.indexable,...(access.access==='unlisted'?{status:'unlisted'}:{})}:{}), author: { ...card.author, tips: readTipLinks(row.author_tip_links) }, ...(shortcutKey ? { shortcutKey } : {}), ...shareFields(c,audience) }, 200, ownerHasPendingPromo||card.isGame||used?.adult||allowNsfw||access?.managed ? { "Cache-Control": "private, no-store" } : {});
 }
 
 app.get("/v1/cards/:id", async c => {

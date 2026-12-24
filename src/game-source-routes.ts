@@ -3,7 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { parse } from "semver";
 import { componentReadGate } from "./component-catalog-cache";
 import { COMPONENT_ID, isComponentKind, isGameEngine, type SourceManifest } from "./game-contract";
-import { githubCommit, githubRepository, githubSource } from "./game-github";
+import { githubBlockQuery, githubCommit, githubRepository, githubSource } from "./game-github";
 import { readmeMediaBase } from "./game-readme-media";
 import { useGameRateLimit } from "./game-rate-limit";
 import { assertSourceNotBlocked, loadSourceSnapshot, localizeSource, readDefaultSource, readSourceComponent,
@@ -17,6 +17,8 @@ const SOURCE = `${ROOT}/:owner/:repo`;
 const PRIVATE = { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex" };
 const SOURCE_LIMIT = 20;
 const PREVIEW_LIMIT = 30;
+const INSTALL_LIMIT = 10;
+const REPORT_LIMIT = 10;
 const HOUR = 60 * 60_000;
 const reserved = new Set(["official", "community", "gh"]);
 
@@ -50,7 +52,7 @@ function parseSourceInput(raw: unknown, requestURL: string, communityURL?: strin
   if (input.protocol !== "https:" || input.username || input.password || input.search || input.hash) return null;
   const communityOrigin = communityURL ? URL.parse(communityURL)?.origin : undefined;
   const match = input.origin === "https://github.com" ? /^\/([^/]+)\/([^/]+)\/?$/.exec(path)
-    : [new URL(requestURL).origin, communityOrigin].includes(input.origin) ? /^\/games\/components\/sources\/gh\/([^/]+)\/([^/]+)\/?$/.exec(path) : null;
+    : [new URL(requestURL).origin, communityOrigin].includes(input.origin) ? /^(?:\/games)?\/components\/sources\/gh\/([^/]+)\/([^/]+)\/?$/.exec(path) : null;
   return match ? githubRepository(match[1]!, match[2]!) : null;
 }
 
@@ -183,6 +185,20 @@ gameSourceRoutes.get(SOURCE, async c => {
     components: snapshot.index.filter(item => adult || item.rating !== "R").map(item => translatedEntry(item, lang)) });
 });
 
+/**
+ * 安裝前的詢問。標籤、檔案、雜湊與授權由 CLI 直接向 GitHub 核對，站台只當索引，
+ * 這裡只回答資料庫知道的三件事，不碰 GitHub。CLI 問不到就不裝。
+ */
+gameSourceRoutes.get(`${SOURCE}/install-check`, async c => {
+  const member = await requireMember(c);
+  const repository = pathRepository(c.req.param("owner"), c.req.param("repo"));
+  const commit = githubCommit(c.req.query("commit") ?? "");
+  if (!commit) throw new HttpError(400, "invalid_arguments");
+  const [membership, blocked, allowAdult] = await Promise.all([sourceMembership(c.env.DB, member.id, repository),
+    githubBlockQuery(c.env.DB, repository.owner, repository.repo, commit).first(), viewerAllowsNsfw(c, { card: true })]);
+  return c.json({ added: !!membership, blocked: !!blocked, allowAdult });
+});
+
 gameSourceRoutes.get(`${SOURCE}/components`, async c => {
   const member = await requireMember(c);
   const repository = pathRepository(c.req.param("owner"), c.req.param("repo"));
@@ -228,6 +244,12 @@ gameSourceRoutes.get(`${SOURCE}/components/:name`, async c => {
   try {
     if (install) {
       if (!membership) throw new HttpError(403, "source_not_added");
+      // 只給 0.13.41 以前的 CLI；新版自己向 GitHub 核對，不走這裡。
+      // 安裝每次都重新向 GitHub 查標籤與源檔；一張卡連相依一次裝不到十個組件
+      if (!await useGameRateLimit(c.env.DB, "source_install", member.id, Math.floor(Date.now() / 60_000), INSTALL_LIMIT)) {
+        c.header("Retry-After", "60");
+        throw new HttpError(429, "rate_limited");
+      }
       await assertSourceNotBlocked(c.env.DB, repository, install.commit);
       const resolved = await resolveSourceRef(c.env, repository, `refs/tags/${name}@${install.version}`);
       if (resolved !== install.commit) throw new HttpError(409, "tag_commit_mismatch");
@@ -284,6 +306,7 @@ gameSourceRoutes.post("/v1/component-reports", bodyLimit({ maxSize: 4096 }), asy
       typeof version !== "string" || parse(version)?.raw !== version || typeof reason !== "string" ||
       !["rating", "malicious", "copyright", "other"].includes(reason) ||
       (note !== undefined && (typeof note !== "string" || [...note].length > 500))) throw new HttpError(400, "invalid_arguments");
+  if (!await useGameRateLimit(c.env.DB, "component_report", member.id, Math.floor(Date.now() / HOUR), REPORT_LIMIT)) throw new HttpError(429, "rate_limited");
   const normalized = `github:${repository.owner}/${repository.repo}`;
   const kind = component.split("/", 1)[0];
   if (kind === "official" || normalized === c.env.GAME_OFFICIAL_SOURCE) throw new HttpError(403, "component_report_forbidden");

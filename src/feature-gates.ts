@@ -94,7 +94,7 @@ export const GAME_API = /^\/v1\/(?:me\/cards\/[^/]+\/game-review|game-tags|cards
 export const EVENT_API = /^\/v1\/(?:card-events|me\/card-events|review\/card-events)(?:\/|$)/;
 
 /** 只對成員輸出的卡片欄位。isGame 不刪而是改成 false：一般卡本來就帶 isGame:false，形狀才一樣。 */
-export const MEMBER_ONLY_CARD_FIELDS = ["promoImages", "gameTagVotes", "gameVote", "usedComponents"] as const;
+export const MEMBER_ONLY_CARD_FIELDS = ["promoImages", "gameTagVotes", "gameVote"] as const;
 
 function scrub(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(scrub);

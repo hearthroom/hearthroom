@@ -7,6 +7,7 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { upsertCard } from "../src/cards";
 import worker from "../src/index";
+import type { Env } from "../src/types";
 import { bearer, gamesGate, makeMember, resetDb, restoreUpstream, role, whoAmI } from "./helpers";
 
 const MEMBER = 5201;
@@ -18,7 +19,7 @@ const G_REVIEW = "00000000-0000-4000-8000-00000000000a";
 const R_REVIEW = "00000000-0000-4000-8000-00000000000b";
 const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
 
-async function call(path: string, user?: number, extra: Partial<typeof env> = {}, init: RequestInit = {}) {
+async function call(path: string, user?: number, extra: Partial<Env> = {}, init: RequestInit = {}) {
   whoAmI(user ?? null);
   const ctx = createExecutionContext();
   const response = await worker.fetch(new Request(`https://sukisuki.ai${path}`, { ...init,
@@ -56,7 +57,9 @@ beforeEach(async () => {
   await env.DB.batch([
     env.DB.prepare(`INSERT OR REPLACE INTO hosting_versions(version_id,work_id,member_id,operation_id,source_role_id,provider,card_id,state,created_at)
       VALUES ('uses-v1','uses-w1','fixture-author','uses-o1','uses-pixel','arkolink',?,'approved',1)`).bind(id),
-    env.DB.prepare("UPDATE cards SET approved_version_id='uses-v1',is_game=1,game_engine='none' WHERE id=?").bind(id),
+    env.DB.prepare("UPDATE cards SET approved_version_id='uses-v1' WHERE id=?").bind(id),
+    // approved_version_id 換版時觸發器會重算 is_game，所以分開寫
+    env.DB.prepare("UPDATE cards SET is_game=1,game_engine='none' WHERE id=?").bind(id),
     env.DB.prepare(`INSERT INTO card_component_declarations(version_id,id,component_version,source,commit_sha,manifest_sha)
       VALUES ('uses-v1','official/pixel','1.0.0','github:fixture/kit',?,?)`).bind(COMMIT, SHA),
   ]);
@@ -89,6 +92,33 @@ describe("people outside the games list", () => {
     expect((await call("/v1/me/component-sources")).status).toBe(401);
     expect((await call("/v1/component-reports", undefined, {}, { method: "POST", body: "{}" })).status).toBe(401);
     expect(await call("/v1/me/component-sources", OUTSIDER)).toMatchObject({ status: 200, json: { items: [] } });
+  });
+});
+
+describe("the components a card uses", () => {
+  const cardId = () => env.DB.prepare("SELECT CAST(id AS TEXT) AS id FROM cards WHERE source_role_id='uses-pixel'").first<string>("id");
+
+  it.each([["a game", 1], ["an ordinary", 0]])("are on the page of %s card for everyone, without the game fields", async (_, isGame) => {
+    await env.DB.prepare("UPDATE cards SET is_game=?").bind(isGame).run();
+    for (const user of [undefined, OUTSIDER]) {
+      const got = await call(`/v1/cards/${await cardId()}?lang=en`, user);
+      expect(got, got.text).toMatchObject({ status: 200, json: { isGame: false,
+        usedComponents: [{ id: "official/pixel", version: "1.0.0", title: "Pixel", cover: `/v1/components/media/${G_REVIEW}/0` }] } });
+      for (const field of ["gameTagVotes", "gameVote", "promoImages"]) expect(got.json).not.toHaveProperty(field);
+    }
+  });
+
+  it("leave out an adult component unless the reader opted in, and never share that answer", async () => {
+    await env.DB.prepare(`INSERT INTO card_component_declarations(version_id,id,component_version,source,commit_sha,manifest_sha)
+      VALUES ('uses-v1','official/adult','1.0.0','github:fixture/kit',?,?)`).bind(COMMIT, SHA).run();
+    const ids = async (user?: number) => {
+      const got = await call(`/v1/cards/${await cardId()}`, user);
+      expect(got.cache).toBe("private, no-store");
+      return got.json.usedComponents.map((item: { id: string }) => item.id);
+    };
+    expect(await ids()).toEqual(["official/pixel"]);
+    expect(await ids(OUTSIDER)).toEqual(["official/pixel"]);
+    expect(await ids(ADULT)).toEqual(["official/adult", "official/pixel"]);
   });
 });
 

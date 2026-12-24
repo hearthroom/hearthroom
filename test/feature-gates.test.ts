@@ -71,7 +71,8 @@ describe("game APIs", () => {
     const open = [...routes].filter((path) => !path.startsWith("/v1/review/") && !GAME_API.test(path.replace(/:[A-Za-z]+/g, "x")));
     expect(routes.size).toBeGreaterThan(5);
     expect(open.sort()).toEqual(["/v1/component-reports", "/v1/component-sources/:kind", "/v1/components",
-      "/v1/components/:source/:name", "/v1/components/media/", "/v1/components/media/:reviewId/:index", "/v1/me/component-sources"]);
+      "/v1/components/:source/:name", "/v1/components/media/${row.review_id}/${index}",
+      "/v1/components/media/${row.review_id}/0", "/v1/components/media/:reviewId/:index", "/v1/me/component-sources"]);
   });
 
   it("let group members through", async () => {
@@ -156,7 +157,8 @@ describe("fails closed", () => {
     const body = JSON.stringify({ id: "1", isGame: true, promoImages: ["a"], gameTagVotes: [], gameVote: { canVote: true },
       usedComponents: [{ id: "x" }], items: [{ isGame: true, author: { name: "n" } }] });
     expect(carriesGameFields(body)).toBe(true);
-    expect(JSON.parse(scrubGameFields(body))).toEqual({ id: "1", isGame: false, items: [{ isGame: false, author: { name: "n" } }] });
+    expect(JSON.parse(scrubGameFields(body))).toEqual({ id: "1", isGame: false, usedComponents: [{ id: "x" }],
+      items: [{ isGame: false, author: { name: "n" } }] });
     expect(carriesGameFields(JSON.stringify({ isGame: false }))).toBe(false);
   });
 });
