@@ -123,7 +123,9 @@ const counterpart = computed(() => {
   const o = c.value?.counterpart;
   return o ? { to: lp(componentPath(o)), text: t(`games.cp.other.${o.source.kind}${o.newer ? ".newer" : ""}`, { version: o.version }) } : null;
 });
-const files = computed(() => m.value?.files ?? []);
+/** 整張卡的範本沒有 entry：`component add` 裝不進別的卡，不給安裝指令；清單只列了一部分檔案，檔案數與大小也不顯示 */
+const wholeCard = computed(() => c.value?.kind === "template" && !m.value?.entry);
+const files = computed(() => wholeCard.value ? [] : m.value?.files ?? []);
 const totalBytes = computed(() => files.value.reduce((sum, f) => sum + (f.bytes || 0), 0));
 const capabilities = computed(() => m.value?.requires?.capabilities ?? []);
 const deps = computed(() => Object.entries(m.value?.requires?.components ?? {}).map(([id, range]) => {
@@ -364,7 +366,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
             <p v-if="addError" class="fielderr" role="alert">{{ $t(addError) }}</p>
             <RouterLink class="link cp-srclink" :to="sourceTo">{{ $t("games.src.page.open") }}</RouterLink>
           </section>
-          <section v-else class="panel getpanel cp-get" aria-labelledby="cp-get-title">
+          <section v-else-if="!wholeCard" class="panel getpanel cp-get" aria-labelledby="cp-get-title">
             <h2 id="cp-get-title">{{ $t("games.cp.get.title") }}</h2>
             <div class="seg" role="tablist">
               <button type="button" class="seg__item" :class="{ 'seg__item--on': tab === 'cli' }" role="tab" :aria-selected="tab === 'cli'" @click="tab = 'cli'">{{ $t("games.cp.get.tab.cli") }}</button>

@@ -181,6 +181,27 @@ describe("component library", () => {
     expect(el.querySelector(".cp-act a[target=_blank]")?.getAttribute("href")).toBe(`https://github.com/alice/commons/tree/${"c".repeat(40)}/components/dice`);
   });
 
+  it.each([
+    ["template", undefined, false],
+    ["template", "dist/harbor.mjs", true],
+    ["ui", "dist/index.mjs", true],
+  ])("offers the install command only for what the command can install (%s, entry %s)", async (kind, entry, offered) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ ...item("community/sample", kind), manifest: { id: "community/sample", version: "1.0.0", kind, engine: "none", entry, files: [{ path: "a.mjs", bytes: 2048 }] },
+      versions: [{ version: "1.0.0" }], usingCards: [], demoCard: "123", readmeBase: { owner: "alice", repo: "commons", commit: "c".repeat(40), dir: "cards/sample" } })));
+    const el = document.createElement("div"); document.body.append(el);
+    const pinia = createPinia(); setActivePinia(pinia); useSession(pinia).ready = true as never;
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/components/:source(official|community)/:name", component: ComponentPage }, { path: "/:p(.*)*", component: { template: "<div />" } }] });
+    await router.push("/components/community/sample");
+    app = createApp({ render: () => h(RouterView) }).use(pinia).use(router).use(i18n); app.mount(el); await flush();
+    expect(el.querySelector(".cp-act a[href='/cards/123']")).not.toBeNull();
+    expect(el.querySelector(".cp-act a[target=_blank]")?.getAttribute("href")).toMatch(/\/cards\/sample$/);
+    expect(el.querySelector(".cp-get") !== null).toBe(offered);
+    expect(el.textContent!.includes("hearthroom component add")).toBe(offered);
+    // The listed files are not the whole card, so their count and size would mislead.
+    expect(el.textContent!.includes("檔案清單")).toBe(offered);
+    expect([...el.querySelectorAll("dt")].some((dt) => dt.textContent === "大小")).toBe(offered);
+  });
+
   it("shows a card's components with words even when the game zone is closed", async () => {
     setGamesForTest(false);
     const el = document.createElement("div"); document.body.append(el);

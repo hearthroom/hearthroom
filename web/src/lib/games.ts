@@ -31,6 +31,7 @@ export interface ComponentManifest {
   authors?: string[];
   rating?: string;
   demoCard?: string;
+  entry?: string;
   requires?: { protocol?: number; capabilities?: ComponentCapability[]; components?: Record<string, string> };
   files?: Array<{ path: string; bytes: number }>;
   provides?: { commands?: string[]; events?: string[]; contexts?: string[]; tools?: string[]; variables?: string | null };
