@@ -263,7 +263,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
         <p class="sum">{{ c.summary }}</p>
         <div class="cp-chips">
           <RouterLink class="chip-src" :class="{ 'chip-src--official': c.source.kind === 'official' }" :to="sourceTo">{{ sourceLabel }}</RouterLink>
-          <RouterLink v-if="counterpart" class="chip-src" :to="counterpart.to">{{ counterpart.text }}</RouterLink>
+          <RouterLink v-if="counterpart" class="chip-src chip-src--twin" :to="counterpart.to">{{ counterpart.text }}</RouterLink>
           <span class="plain-chip">v{{ c.version }}</span>
           <span v-if="c.license" class="plain-chip">{{ c.license }}</span>
           <span v-if="ratingLabel" class="plain-chip">{{ ratingLabel }}</span>
@@ -451,6 +451,8 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
 .plain-chip, .chip-src { display: inline-flex; align-items: center; height: 22px; padding: 0 var(--s-2); border-radius: 6px; background: var(--surface-2); font-size: 12px; font-weight: 500; color: var(--text-2); white-space: nowrap; }
 .chip-src { position: relative; text-decoration: none; max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
 /* chip 只有 22 高：用偽元素把點擊區撐到 30 */
+/* 寬度上限是給第三方源名稱的；同名組件的標籤要看得到整個版號與新舊 */
+.chip-src--twin { max-width: 100%; }
 .chip-src::after { content: ""; position: absolute; inset: -4px 0; }
 .chip-src:hover { color: var(--accent-text); }
 .chip-src--official { background: var(--accent-tint); color: var(--accent-text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent); }
