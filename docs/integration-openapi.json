@@ -18785,6 +18785,13 @@
             "type": "boolean",
             "description": "Optional; present, and true, only on a turn that failed because its model lane was paused before anything was sent to the model. The state, failureCause, allowedActions and zero charge are those of any other temporary failure. Absence means that the turn did not fail this way, or that it was recorded before this field existed. It describes the moment of the failure; read the model catalog for whether the lane is still paused."
           },
+          "avoidModels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional; present only on a turn that ended because the supplier behind its model lane answered with a fixed text and did not read the request, when the turn cost nothing and holds no other prose. Lists the model values not worth choosing for this turn: its own lane first, then the listed lanes that are likely to answer the same way. Offer another lane instead of a retry on a listed one; a retry on any other lane is an ordinary retry. The state, failureCause and allowedActions are those of any other input_truncated turn. The list follows today's model catalog. Absence means that the turn did not end this way, that it was charged for earlier calls, or that it was recorded before this field existed."
+          },
           "blankReply": {
             "type": "object",
             "description": "Optional. Present only on a reply that the model ended normally without writing any text or calling a tool, on the player day it ended (days start at 04:00 UTC+8). It can arrive before settled is true; show whether the reply was charged only once it is. A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
