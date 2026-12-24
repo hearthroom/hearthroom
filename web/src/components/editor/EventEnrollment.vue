@@ -21,6 +21,8 @@ const { t, locale } = useI18n();
 const session = useSession();
 const list = ref<MyEvent[]>([]);
 const failed = ref(false);
+/** 這張卡的參賽狀態讀過了（讀不到也算） */
+const read = ref(false);
 const error = ref("");
 const reason = ref("");
 const writing = ref(false);
@@ -31,6 +33,7 @@ const current = computed(() => list.value.find(m => m.entries.some(e => e.roleId
 const entry = computed(() => current.value?.entries.find(e => e.roleId === props.roleId));
 const now = ref(0);
 const entered = computed(() => entryStatus(current.value, props.roleId, now.value));
+const pending = computed(() => !read.value);
 const hint = computed(() => {
   const event = entered.value;
   if (!event) return "";
@@ -72,16 +75,17 @@ async function load() {
     now.value = events.now;
     list.value = mine;
     failed.value = false;
+    read.value = true;
     if (events.nextAt !== null) timer = setTimeout(load, Math.min(2 ** 31 - 1, events.nextAt - events.now + 500));
   } catch {
-    if (id === generation) failed.value = true;
+    if (id === generation) failed.value = read.value = true;
   }
 }
 watch([() => props.roleId, () => session.me?.accountNumId, locale], () => {
-  list.value = []; error.value = ""; swapping.value = null; void load();
+  list.value = []; read.value = false; error.value = ""; swapping.value = null; void load();
 }, { immediate: true });
 onBeforeUnmount(() => { generation++; clearTimeout(timer); });
-defineExpose({ entered, load });
+defineExpose({ entered, pending, load });
 
 async function change(eventId: string, title: string, leave = false) {
   if (writing.value || props.busy) return;
