@@ -8,7 +8,7 @@
  *
  * 字數用 effectiveCharacters，跟送審門檻同一把尺；以行為單位比對，所以在既有的一行尾巴加字，
  * 會算成整行刪掉再加回來（量級是給審核人參考的，不是逐字精算）。
- * 摘要（DiffSummary）只放數字與欄位鍵名，不放卡片原文，可以安全落庫。
+ * 摘要（DiffSummary）只放比對範圍、數字與欄位鍵名，不放卡片原文，可以安全落庫。
  */
 import { effectiveCharacters } from './review-length';
 
@@ -22,6 +22,8 @@ export interface DiffSummary {
   rules: { added: number; removed: number; modified: number };
   tags: { added: number; removed: number };
   totalChanged: number;
+  /** Whether this comparison examined the cover. `unchanged` describes only compared fields. */
+  coverCompared: false;
   unchanged: boolean;
 }
 export type RuleChange = 'added' | 'removed' | 'modified';
@@ -266,7 +268,7 @@ function compute(baseIn: unknown, curIn: unknown, detailed: boolean): ReviewDiff
     : [];
 
   const unchanged = !changedFields.length && !worldbook.added && !worldbook.removed && !worldbook.modified && !rules.added && !rules.removed && !rules.modified;
-  const summary: DiffSummary = { changedFields, setting, opening, worldbook, rules, tags, totalChanged, unchanged };
+  const summary: DiffSummary = { changedFields, setting, opening, worldbook, rules, tags, totalChanged, coverCompared: false, unchanged };
   return {
     summary,
     fields,

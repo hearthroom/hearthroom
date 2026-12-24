@@ -748,6 +748,7 @@ export interface ReviewDiffSummary {
   rules: { added: number; removed: number; modified: number };
   tags: { added: number; removed: number };
   totalChanged: number;
+  coverCompared?: false;
   unchanged: boolean;
 }
 export interface ReviewDiffEntry { name: string; content: string; keywords: string[]; isEnabled: boolean; isConstant: boolean }
