@@ -21,9 +21,10 @@ function blockExternalRequests() {
   };
 }
 
-// 這三組測試會連續讀寫 D1。搶用同一台 runner 時容易逾時，
+// 這四組測試會連續讀寫 D1。搶用同一台 runner 時容易逾時，
 // 甚至在測試還原模擬上游後仍有請求執行。保留原時限及所有端到端步驟。
 const serialD1 = [
+  "test/card-reward-approval-path.test.ts",
   "test/card-reward-device-cap.test.ts",
   "test/game-review.test.ts",
   "test/workshop-outbox-cron.test.ts",
