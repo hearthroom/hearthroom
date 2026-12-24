@@ -127,6 +127,8 @@ export interface StageDeps {
 
 let stagePromise: Promise<Component> | null = null;
 let stageIdentity: string | null = null;
+/** 現在這一頁。宿主一份文件只裝一次，站內再進另一張卡時（新手導覽、匯入對話）不能還認第一頁。 */
+let livePage: StageDeps | null = null;
 
 /**
  * 舞台被供應商拒絕時問一次：手上這張 token 是不是已經被換掉了。
@@ -367,14 +369,23 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
 }
 
 /** 載入並安裝舞台套件，回畫布元件。重複呼叫共用同一個 Promise。 */
-export function ensureStage(deps: StageDeps): Promise<Component> {
-  const identity=(deps.provider??currentProvider())+':'+(deps.reviewId??'');
+export function ensureStage(page: StageDeps): Promise<Component> {
+  const identity=(page.provider??currentProvider())+':'+(page.reviewId??'');
   if(stagePromise&&stageIdentity!==identity){
-    window.location.assign(deps.currentPath());
+    window.location.assign(page.currentPath());
     return Promise.reject(new Error('stage_context_reloading'));
   }
+  livePage = page;
   if (stagePromise) return stagePromise;
   stageIdentity=identity;
+  const live = () => livePage ?? page;
+  const deps: StageDeps = {
+    ...page,
+    currentPath: () => live().currentPath(),
+    currentRoleId: page.currentRoleId && (() => live().currentRoleId?.() ?? ""),
+    workshopAllowed: page.workshopAllowed && ((id) => !!live().workshopAllowed?.(id)),
+    onSignInRequired: page.onSignInRequired && (() => live().onSignInRequired?.()),
+  };
   stagePromise = (async () => {
     const provider = deps.provider ?? currentProvider();
     const accessToken = deps.accessToken ?? (() => deps.session.accessToken());

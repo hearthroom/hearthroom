@@ -33,6 +33,7 @@ it("遊客：被拒的請求不換頁；送出要登入時叫宿主給的 onSign
   options.auth.onUnauthorized();
   await new Promise((r) => setTimeout(r, 0));
   expect(push).not.toHaveBeenCalled();
-  expect(options.auth.onSignInRequired).toBe(onSignInRequired);
+  options.auth.onSignInRequired?.();
+  expect(onSignInRequired).toHaveBeenCalledTimes(1);
   expect(options.auth.user).toBeUndefined();
 });
