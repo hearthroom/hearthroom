@@ -7710,7 +7710,7 @@
   "importChat.targetCard": "匯入至卡片",
   "importChat.pick.dropTitle": "拖放檔案至此，或從本機選取匯出檔",
   "importChat.pick.mobileTitle": "從本機選取對話匯出檔",
-  "importChat.pick.formatRule": "只支援 MMD 純文字匯出檔（.txt），單檔上限 {limitMb} MB。{site}匯出的對話檔不能匯入。匯入完成或取消後，原始檔案自動刪除。",
+  "importChat.pick.formatRule": "只支援 MMD 純文字匯出檔（.txt），單檔上限 {limitMb}\u00a0MB。{site}匯出的對話檔不能匯入。匯入完成或取消後，原始檔案自動刪除。",
   "importChat.pick.button": "選取匯出檔",
   "importChat.activeJobs.title": "未完成的匯入（{n}）",
   "importChat.activeJobs.viewPreview": "查看預覽",

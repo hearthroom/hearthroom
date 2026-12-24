@@ -7710,7 +7710,7 @@
   "importChat.targetCard": "取り込み先のカード",
   "importChat.pick.dropTitle": "ここにファイルをドロップするか、端末から選択",
   "importChat.pick.mobileTitle": "端末から会話エクスポートを選択",
-  "importChat.pick.formatRule": "MMD のテキスト形式（.txt、最大 {limitMb} MB）のみ対応です。{site} から書き出したファイルは取り込めません。元のファイルは完了かキャンセル後に自動削除されます。",
+  "importChat.pick.formatRule": "MMD のテキスト形式（.txt、最大 {limitMb}\u00a0MB）のみ対応です。{site} から書き出したファイルは取り込めません。元のファイルは完了かキャンセル後に自動削除されます。",
   "importChat.pick.button": "ファイルを選ぶ",
   "importChat.activeJobs.title": "未完了のインポート（{n}）",
   "importChat.activeJobs.viewPreview": "プレビューを見る",

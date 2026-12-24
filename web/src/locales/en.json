@@ -7710,7 +7710,7 @@
   "importChat.targetCard": "Importing to card",
   "importChat.pick.dropTitle": "Drop an export file here, or choose one from this device",
   "importChat.pick.mobileTitle": "Choose a chat export file from this device",
-  "importChat.pick.formatRule": "MMD plain-text exports (.txt) only, up to {limitMb} MB. Chat files from {site} can’t be imported. The original is deleted once the import finishes or is cancelled.",
+  "importChat.pick.formatRule": "MMD plain-text exports (.txt) only, up to {limitMb}\u00a0MB. Chat files from {site} can’t be imported. The original is deleted once the import finishes or is cancelled.",
   "importChat.pick.button": "Choose export file",
   "importChat.activeJobs.title": "Unfinished import ({n}) | Unfinished imports ({n})",
   "importChat.activeJobs.viewPreview": "View preview",
