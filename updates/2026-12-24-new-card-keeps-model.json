@@ -1,0 +1,17 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "打開新卡時，你選好的模型不會再被誤換成預設模型。",
+    "zh-Hans": "打开新卡时，你选好的模型不会再被误换成默认模型。",
+    "en": "Opening a new card no longer swaps your chosen model for the default by mistake.",
+    "ja": "新しいカードを開いたとき、選んだモデルが誤って既定に切り替わらなくなりました。",
+    "ko": "새 카드를 열 때 직접 고른 모델이 기본 모델로 잘못 바뀌지 않아요."
+  },
+  "body": {
+    "zh-Hant": "之前已經換成預設模型的卡不會自動改回，可以到那張卡的模型選單重新選。",
+    "zh-Hans": "之前已经换成默认模型的卡不会自动改回，可以到那张卡的模型菜单重新选。",
+    "en": "Cards already switched won’t change back on their own, so pick your model again in that card’s model menu.",
+    "ja": "すでに既定のモデルになったカードは自動では戻らないため、そのカードのモデルメニューで選び直してください。",
+    "ko": "이미 기본 모델로 바뀐 카드는 자동으로 돌아오지 않으니, 해당 카드의 모델 메뉴에서 다시 골라 주세요."
+  }
+}
