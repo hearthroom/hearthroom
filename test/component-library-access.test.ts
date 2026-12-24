@@ -1,0 +1,143 @@
+/**
+ * 組件庫開給所有人（任務 2026-12-24-component-library-entry）：目錄、內容、官方與社群源不登入也能讀，
+ * 遊戲專區仍只給測試名單——名單外的人讀組件時拿不到「使用此組件的遊戲」與使用張數。
+ * 名單外的讀取共用短時間快取；名單內與開了成人內容的人不進共用快取。
+ */
+import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { upsertCard } from "../src/cards";
+import worker from "../src/index";
+import { bearer, gamesGate, makeMember, resetDb, restoreUpstream, role, whoAmI } from "./helpers";
+
+const MEMBER = 5201;
+const OUTSIDER = 5202;
+const ADULT = 5203;
+const COMMIT = "a".repeat(40);
+const SHA = "b".repeat(64);
+const G_REVIEW = "00000000-0000-4000-8000-00000000000a";
+const R_REVIEW = "00000000-0000-4000-8000-00000000000b";
+const png = new Uint8Array([0x89, 0x50, 0x4e, 0x47]);
+
+async function call(path: string, user?: number, extra: Partial<typeof env> = {}, init: RequestInit = {}) {
+  whoAmI(user ?? null);
+  const ctx = createExecutionContext();
+  const response = await worker.fetch(new Request(`https://sukisuki.ai${path}`, { ...init,
+    headers: { "CF-Connecting-IP": "203.0.113.9", ...(user ? bearer(String(user)) : {}), ...(init.body ? { "Content-Type": "application/json" } : {}) } }), { ...env, ...extra }, ctx);
+  const text = await response.text();
+  await waitOnExecutionContext(ctx);
+  return { status: response.status, text, json: (() => { try { return JSON.parse(text); } catch { return null; } })(), cache: response.headers.get("Cache-Control"), retryAfter: response.headers.get("Retry-After") };
+}
+
+const component = (name: string, rating: string, reviewId: string, title = "Pixel") => env.DB.prepare(`INSERT INTO game_component_versions
+  (review_id,source_name,component_id,version,version_order,commit_sha,manifest_sha,directory,kind,engine,rating,manifest,media,status,generation,created_at)
+  VALUES (?,'official',?,'1.0.0','0001',?,?,?,'ui','none',?,?,?,'approved','g',1)`)
+  .bind(reviewId, `official/${name}`, COMMIT, SHA, `components/${name}`, rating,
+    JSON.stringify({ id: `official/${name}`, kind: "ui", engine: "none", rating, title: { en: title }, summary: { en: "s" }, authors: ["a"], license: "MIT" }),
+    JSON.stringify([{ key: `component-test/${name}.png`, type: "image/png" }]));
+
+beforeEach(async () => {
+  await resetDb();
+  await makeMember(OUTSIDER);
+  await makeMember(ADULT);
+  await gamesGate("group", MEMBER);
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM card_component_declarations"), env.DB.prepare("DELETE FROM game_component_versions"),
+    env.DB.prepare("DELETE FROM game_platform_source_metadata"), env.DB.prepare("DELETE FROM game_component_sources"),
+    env.DB.prepare("UPDATE members SET country_region='TW',show_nsfw=1,age_verified_at=1,adult_consent_version=1 WHERE id=?").bind(`member-${ADULT}`),
+    env.DB.prepare("INSERT INTO game_component_sources(name,owner,repo,generation) VALUES ('official','fixture','kit','g')"),
+    env.DB.prepare(`INSERT INTO game_platform_source_metadata(name,owner,repo,commit_sha,title,contact,readmes)
+      VALUES ('official','fixture','kit',?,'{"en":"Official"}','https://example.test','{"default":"hi"}')`).bind(COMMIT),
+    component("pixel", "G", G_REVIEW), component("adult", "R", R_REVIEW),
+  ]);
+  await env.ASSET_ARCHIVE.put("component-test/pixel.png", png);
+  await env.ASSET_ARCHIVE.put("component-test/adult.png", png);
+  await upsertCard(env.DB, role({ roleId: "uses-pixel", name: "Uses pixel" }), 9301, { status: "approved" });
+  const id = await env.DB.prepare("SELECT id FROM cards WHERE source_role_id='uses-pixel'").first<number>("id");
+  await env.DB.batch([
+    env.DB.prepare(`INSERT OR REPLACE INTO hosting_versions(version_id,work_id,member_id,operation_id,source_role_id,provider,card_id,state,created_at)
+      VALUES ('uses-v1','uses-w1','fixture-author','uses-o1','uses-pixel','arkolink',?,'approved',1)`).bind(id),
+    env.DB.prepare("UPDATE cards SET approved_version_id='uses-v1',is_game=1,game_engine='none' WHERE id=?").bind(id),
+    env.DB.prepare(`INSERT INTO card_component_declarations(version_id,id,component_version,source,commit_sha,manifest_sha)
+      VALUES ('uses-v1','official/pixel','1.0.0','github:fixture/kit',?,?)`).bind(COMMIT, SHA),
+  ]);
+});
+afterEach(() => { vi.restoreAllMocks(); restoreUpstream(); });
+
+describe("people outside the games list", () => {
+  it.each([["signed out", undefined], ["signed in", OUTSIDER]])("%s can read the catalogue, a component and a platform source", async (_, user) => {
+    const list = await call("/v1/components", user);
+    expect(list).toMatchObject({ status: 200, cache: "private, no-store" });
+    expect(list.json.items.map((i: { id: string }) => i.id)).toEqual(["official/pixel"]);
+    expect(await call("/v1/components/official/pixel?version=1.0.0", user)).toMatchObject({ status: 200, json: { id: "official/pixel", versions: [{ version: "1.0.0" }] } });
+    expect(await call("/v1/component-sources/official", user)).toMatchObject({ status: 200, json: { name: "official", readme: "hi" } });
+  });
+
+  it("never learn which game cards, or how many cards, use a component", async () => {
+    const member = await call("/v1/components/official/pixel?lang=en", MEMBER);
+    expect(member.json).toMatchObject({ declaredUses: 1, usingCards: [{ name: "Uses pixel" }] });
+    for (const user of [undefined, OUTSIDER]) {
+      const got = await call("/v1/components/official/pixel?lang=en", user);
+      expect(got.json).toMatchObject({ usingCards: [], declaredUses: null });
+      expect(got.text).not.toContain("Uses pixel");
+      expect((await call("/v1/components", user)).json.items[0].declaredUses).toBeNull();
+    }
+    // 名單外的讀取先進了共用快取，成員照樣拿到自己的版本
+    expect((await call("/v1/components/official/pixel?lang=en", MEMBER)).json.usingCards).toHaveLength(1);
+  });
+
+  it("need to sign in for their own sources and for reports", async () => {
+    expect((await call("/v1/me/component-sources")).status).toBe(401);
+    expect((await call("/v1/component-reports", undefined, {}, { method: "POST", body: "{}" })).status).toBe(401);
+    expect(await call("/v1/me/component-sources", OUTSIDER)).toMatchObject({ status: 200, json: { items: [] } });
+  });
+});
+
+describe("shared cache", () => {
+  const rename = () => env.DB.prepare("UPDATE game_component_versions SET manifest=replace(manifest,'Pixel','Renamed')").run();
+  const title = async (path: string, user?: number) => { const { json } = await call(path, user); return (json.items?.[0] ?? json).title; };
+
+  it("serves people outside the list from one copy, and never the members", async () => {
+    for (const path of ["/v1/components?lang=en", "/v1/components/official/pixel?lang=en"]) expect(await title(path)).toBe("Pixel");
+    await rename();
+    for (const path of ["/v1/components?lang=en", "/v1/components/official/pixel?lang=en"]) {
+      expect(await title(path)).toBe("Pixel");
+      expect(await title(path, OUTSIDER)).toBe("Pixel");
+      expect(await title(path, MEMBER)).toBe("Renamed");
+    }
+    // 條件不同就是另一份；搜尋字不進快取
+    expect(await title("/v1/components?lang=en&kind=ui")).toBe("Renamed");
+    expect(await title("/v1/components?lang=en&q=renamed")).toBe("Renamed");
+  });
+
+  it("keeps adult components out of the shared copy", async () => {
+    const adult = await call("/v1/components?nsfw=1", ADULT);
+    expect(adult.json.items.map((i: { id: string }) => i.id)).toEqual(["official/adult", "official/pixel"]);
+    expect((await call("/v1/components?nsfw=1")).json.items.map((i: { id: string }) => i.id)).toEqual(["official/pixel"]);
+    expect((await call("/v1/components/official/adult?nsfw=1", ADULT)).status).toBe(200);
+    expect((await call("/v1/components/official/adult?nsfw=1")).status).toBe(404);
+  });
+
+  it("caches ordinary images for a few minutes and adult images never", async () => {
+    expect(await call(`/v1/components/media/${G_REVIEW}/0`)).toMatchObject({ status: 200, cache: "public, max-age=300" });
+    await env.ASSET_ARCHIVE.delete("component-test/pixel.png");
+    expect((await call(`/v1/components/media/${G_REVIEW}/0`)).status).toBe(200);
+    expect(await call(`/v1/components/media/${R_REVIEW}/0?nsfw=1`, ADULT)).toMatchObject({ status: 200, cache: "private, no-store" });
+    expect((await call(`/v1/components/media/${R_REVIEW}/0?nsfw=1`)).status).toBe(404);
+  });
+});
+
+describe("rate limit", () => {
+  it("stops uncached reads per address, but not cached ones, and stays open when the limiter fails", async () => {
+    const limit = vi.fn(async () => ({ success: false }));
+    const COMPONENT_READ_LIMIT = { limit } as unknown as RateLimit;
+    expect((await call("/v1/components")).status).toBe(200);
+    expect((await call("/v1/components", undefined, { COMPONENT_READ_LIMIT })).status).toBe(200);
+    expect(limit).not.toHaveBeenCalled();
+    for (const path of ["/v1/components?q=pixel", "/v1/components/official/pixel", "/v1/component-sources/official"]) {
+      expect(await call(path, undefined, { COMPONENT_READ_LIMIT }), path).toMatchObject({ status: 429, retryAfter: "60", json: { error: "rate_limited" } });
+    }
+    expect(limit).toHaveBeenCalledWith({ key: "203.0.113.9" });
+    const broken = { limit: async () => { throw new Error("down"); } } as unknown as RateLimit;
+    expect((await call("/v1/components?q=pixel", undefined, { COMPONENT_READ_LIMIT: broken })).status).toBe(200);
+  });
+});

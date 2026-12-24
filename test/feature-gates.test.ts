@@ -40,8 +40,7 @@ beforeEach(async () => {
 afterEach(() => restoreUpstream());
 
 describe("game APIs", () => {
-  const paths = ["/v1/components", "/v1/components/official/pixel", "/v1/component-sources/official",
-    "/v1/me/component-sources", "/v1/game-tags/counts", "/v1/component-reports"];
+  const paths = ["/v1/game-tags/counts", "/v1/me/cards/gate-game/game-review"];
 
   it("answer non-members exactly like an API route that does not exist", async () => {
     const same = (got: Awaited<ReturnType<typeof call>>) => ({ status: got.status, body: got.json, cache: got.cache, type: got.type });
@@ -49,7 +48,7 @@ describe("game APIs", () => {
     for (const [method, baseline] of [["GET", "/v1/moderation/workshop-appeals"], ["POST", "/v1/zz-no-such-route"]] as const) {
       const nowhere = same(await call(baseline, OUTSIDER, method));
       expect(nowhere.status).toBe(404);
-      for (const path of method === "GET" ? paths : ["/v1/component-reports", "/v1/me/component-sources"]) {
+      for (const path of method === "GET" ? paths : ["/v1/me/cards/gate-game/game-review", "/v1/game-tags/counts"]) {
         for (const user of [undefined, OUTSIDER]) expect({ path, user, ...same(await call(path, user, method)) }).toEqual({ path, user, ...nowhere });
       }
     }
@@ -59,7 +58,7 @@ describe("game APIs", () => {
     await makeMember(5104);
     await env.DB.prepare("INSERT INTO member_connections (provider, external_id, owner_member_id, linked_at) VALUES ('arkolink', '5104', ?, 1)")
       .bind(await env.DB.prepare("SELECT member_id FROM member_identities WHERE external_id='5101'").first("member_id")).run();
-    expect((await call("/v1/components", 5104)).status).toBe(200);
+    expect((await call("/v1/game-tags/counts", 5104)).status).toBe(200);
   });
 
   it("cover every game route the Worker serves", () => {
@@ -68,20 +67,22 @@ describe("game APIs", () => {
     for (const text of Object.values(sources)) {
       for (const [, path] of text.matchAll(/["'`](\/v1\/[^"'`\s]*(?:game|component)[^"'`\s]*)["'`]/gi)) routes.add(path!);
     }
-    const open = [...routes].filter((path) => !/^\/v1\/(?:review\/|components\/media\/)/.test(path) && !GAME_API.test(path.replace(/:[A-Za-z]+/g, "x")));
+    // 組件庫開給所有人（任務 2026-12-24-component-library-entry）：開著的路徑一條一條列，多出來的就要先決定歸哪邊
+    const open = [...routes].filter((path) => !path.startsWith("/v1/review/") && !GAME_API.test(path.replace(/:[A-Za-z]+/g, "x")));
     expect(routes.size).toBeGreaterThan(5);
-    expect(open).toEqual([]);
+    expect(open.sort()).toEqual(["/v1/component-reports", "/v1/component-sources/:kind", "/v1/components",
+      "/v1/components/:source/:name", "/v1/components/media/", "/v1/components/media/:reviewId/:index", "/v1/me/component-sources"]);
   });
 
   it("let group members through", async () => {
-    expect((await call("/v1/components", MEMBER)).status).toBe(200);
+    expect((await call("/v1/game-tags/counts", MEMBER)).status).toBe(200);
   });
 
   it("open for everyone when the gate is on, and for nobody when it is off", async () => {
     await gamesGate("on");
-    expect((await call("/v1/components")).status).toBe(200);
+    expect((await call("/v1/game-tags/counts")).status).toBe(200);
     await gamesGate("off");
-    expect((await call("/v1/components", MEMBER)).status).toBe(404);
+    expect((await call("/v1/game-tags/counts", MEMBER)).status).toBe(404);
   });
 
   it("leave component screenshots alone: images cannot carry the sign-in", async () => {

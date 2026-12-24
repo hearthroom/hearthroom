@@ -83,8 +83,12 @@ export function featureOn(c: Ctx, feature: Feature): Promise<boolean> {
   return pending;
 }
 
-/** 非成員看到的遊戲介面：跟已撤下的介面同一個 404（不說「無權限」，不透露有這個功能）。 */
-export const GAME_API = /^\/v1\/(?:components(?:\/(?!media\/)|$)|component-sources(?:\/|$)|me\/component-sources(?:\/|$)|me\/cards\/[^/]+\/game-review(?:\/|$)|component-reports(?:\/|$)|game-tags(?:\/|$)|cards\/[^/]+\/game-tags(?:\/|$))/;
+/**
+ * 非成員看到的遊戲介面：跟已撤下的介面同一個 404（不說「無權限」，不透露有這個功能）。
+ * 組件與源的介面不在這裡：組件庫開給所有人（任務 2026-12-24-component-library-entry），
+ * 只有「使用此組件的遊戲」與使用張數由 game-routes.ts 依這個開關決定給不給。
+ */
+export const GAME_API = /^\/v1\/(?:me\/cards\/[^/]+\/game-review|game-tags|cards\/[^/]+\/game-tags)(?:\/|$)/;
 
 /** 卡片賽事介面：非成員同樣拿到 404。審核路徑也要擋（與遊戲不同）。 */
 export const EVENT_API = /^\/v1\/(?:card-events|me\/card-events|review\/card-events)(?:\/|$)/;

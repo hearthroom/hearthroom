@@ -2,6 +2,8 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { auditStmtIfChanged } from "./audit";
 import { cardsByIds, listed, toDiscoveryCard } from "./cards";
+import { componentCacheKey, countComponentRead, readComponentCache, sharedComponentRead, writeComponentCache } from "./component-catalog-cache";
+import { featureOn } from "./feature-gates";
 import { readOwnGameReview } from "./game-cards";
 import { indexComponent, indexPlatformSource, isPlatformCatalogSource, type IndexInput } from "./game-component-index";
 import { README_LANGUAGES } from "./game-source-github";
@@ -16,6 +18,7 @@ import { COMPONENT_ID, isComponentKind, isGameEngine, type ComponentManifest } f
 export const gameRoutes = new Hono<{ Bindings: Env }>();
 const PRIVATE = { "Cache-Control": "private, no-store" };
 const MAX_BODY = 512 * 1024;
+const MEDIA_TTL = 300;
 
 const cleanReason = (value: unknown): string => typeof value === "string" ? value.trim() : "";
 const validReason = (value: string) => value.length > 0 && value.length <= 1200;
@@ -171,25 +174,41 @@ gameRoutes.get("/v1/components", async c => {
   const lang = catalogLocale(c.req.query("lang"));
   const limit = Math.max(1, page(c.req.query("limit"), 24, 100));
   const offset = page(c.req.query("offset"), 0, 10_000);
-  const proof = await declarationProof(c);
-  const selected = await listCatalog(c.env.DB, { adult, id, version, kind, engine, source, q, limit: limit + 1, offset,
-    excludedCardIds: proof?.excludedCardIds });
-  const rows = await provedCounts(c,selected,proof);
-  return c.json({ items: rows.slice(0, limit).map(row => publicComponent(row, lang, !!id)),
-    limit, offset, hasNext: rows.length > limit }, 200, PRIVATE);
+  // 使用張數來自遊戲卡的標示，只給遊戲測試名單內的人；名單外連查都不查
+  const games = await featureOn(c, "games");
+  const shared = !adult && !games && !q ? [lang, kind, engine, source, id, version, limit, offset] : null;
+  return c.json(await sharedComponentRead(c, "list", shared, async () => {
+    const proof = games ? await declarationProof(c) : null;
+    const selected = await listCatalog(c.env.DB, { adult, id, version, kind, engine, source, q, limit: limit + 1, offset,
+      excludedCardIds: proof?.excludedCardIds });
+    const rows = await provedCounts(c,selected,proof);
+    return { items: rows.slice(0, limit).map(row => publicComponent(row, lang, !!id)), limit, offset, hasNext: rows.length > limit };
+  }), 200, PRIVATE);
 });
 
 gameRoutes.get("/v1/components/media/:reviewId/:index", async c => {
   const index = c.req.param("index");
   if (!validId(c.req.param("reviewId")) || !/^[0-4]$/.test(index)) throw new HttpError(404, "not_found");
+  // 圖片在每個人看來都一樣，先看共用的那份；R 級的圖只給開了成人內容的人，從不放進去
+  const key = componentCacheKey(["media", c.req.param("reviewId"), index]);
+  const hit = await readComponentCache(key);
+  if (hit) {
+    countComponentRead(c, "media", "hit");
+    return new Response(hit.body, { headers: hit.headers });
+  }
+  countComponentRead(c, "media", "miss");
   const adult = await viewerAllowsNsfw(c);
-  const row = await c.env.DB.prepare(`SELECT v.media FROM game_component_versions v JOIN game_component_sources s ON s.name=v.source_name
+  const row = await c.env.DB.prepare(`SELECT v.media,v.rating FROM game_component_versions v JOIN game_component_sources s ON s.name=v.source_name
     WHERE v.review_id=? AND (? OR v.rating<>'R') AND ${currentSelection}`)
-    .bind(c.req.param("reviewId"), adult ? 1 : 0).first<{media:string}>();
+    .bind(c.req.param("reviewId"), adult ? 1 : 0).first<{media:string;rating:string}>();
   const media = row && (JSON.parse(row.media) as {key:string;type:string}[])[Number(index)];
   const file = media && await c.env.ASSET_ARCHIVE.get(media.key, "stream");
   if (!file) throw new HttpError(404,"not_found");
-  return new Response(file, { headers: { ...PRIVATE, "Content-Type": media.type, "X-Content-Type-Options": "nosniff" } });
+  const general = row.rating !== "R";
+  const response = new Response(file, { headers: { ...(general ? { "Cache-Control": `public, max-age=${MEDIA_TTL}` } : PRIVATE),
+    "Content-Type": media.type, "X-Content-Type-Options": "nosniff" } });
+  if (general) c.executionCtx.waitUntil(writeComponentCache(key, response.clone()));
+  return response;
 });
 
 function indexInput(input: Record<string, unknown> | null): IndexInput {
@@ -202,6 +221,20 @@ function indexInput(input: Record<string, unknown> | null): IndexInput {
   return { source: input.source, component: input.component, version: input.version, commit: input.commit, expectedReadmes };
 }
 
+/** 使用此組件的遊戲卡：只給遊戲測試名單內的人。 */
+async function gamesUsing(env: Env, id: string, lang: string, adult: boolean) {
+  const usage = await env.DB.prepare(`SELECT CAST(c.id AS TEXT) AS id FROM card_component_declarations d ${DECLARATION_MATCH}
+    WHERE d.id=? AND c.is_game=1 AND ${DECLARATION_VISIBILITY(adult)}
+    ORDER BY c.heat DESC,c.id LIMIT 12`).bind(id).all<{id:string}>();
+  const ids = usage.results.map(row => row.id);
+  const result = await filterPublicRows(env, await cardsByIds(env.DB, ids), "list");
+  const proved = new Map(result.rows.map(card => [String(card.id), card]));
+  return ids.flatMap(id => {
+    const card = proved.get(id);
+    return card && (adult || card.rating !== "R") ? [toDiscoveryCard(card, lang)] : [];
+  }).slice(0, 5);
+}
+
 gameRoutes.get("/v1/components/:source/:name", async c => {
   const source = c.req.param("source");
   const name = c.req.param("name");
@@ -209,35 +242,28 @@ gameRoutes.get("/v1/components/:source/:name", async c => {
   const version = c.req.query("version");
   if (!COMPONENT_ID.test(id) || (version && version.length > 256)) throw new HttpError(400,"invalid_arguments");
   const adult = await viewerAllowsNsfw(c);
-  const proof = await declarationProof(c);
-  const selected = await listCatalog(c.env.DB, { adult, id, version, limit: 1, offset: 0, excludedCardIds: proof?.excludedCardIds });
-  const [item] = await provedCounts(c,selected,proof);
-  if (!item) throw new HttpError(404,"not_found");
+  const games = await featureOn(c, "games");
   const lang = catalogLocale(c.req.query("lang"));
-  const [history, usage, readme] = await Promise.all([
-    c.env.DB.prepare(`SELECT v.version,v.commit_sha AS "commit",v.manifest_sha AS manifestSha256
-      FROM game_component_versions v JOIN game_component_sources s ON s.name=v.source_name
-      WHERE v.component_id=? AND (? OR v.rating<>'R') AND ${currentSelection}
-      ORDER BY v.version_order DESC,v.version DESC LIMIT 100`).bind(id, adult ? 1 : 0).all(),
-    c.env.DB.prepare(`SELECT CAST(c.id AS TEXT) AS id FROM card_component_declarations d ${DECLARATION_MATCH}
-      WHERE d.id=? AND c.is_game=1 AND ${DECLARATION_VISIBILITY(adult)}
-      ORDER BY c.heat DESC,c.id LIMIT 12`).bind(id).all<{id:string}>(),
-    c.env.DB.prepare(`SELECT lang,markdown FROM game_component_readmes
-      WHERE review_id=? AND lang IN (?,'default') ORDER BY (lang=?) DESC LIMIT 1`)
-      .bind(item.review_id, lang, lang).first<{lang:string;markdown:string}>(),
-  ]);
-  const ids = usage.results.map(row => row.id);
-  const result = await filterPublicRows(c.env, await cardsByIds(c.env.DB, ids), "list");
-  const proved = new Map(result.rows.map(card => [String(card.id), card]));
-  const usingCards = ids.flatMap(id => {
-    const card = proved.get(id);
-    return card && (adult || card.rating !== "R") ? [toDiscoveryCard(card, lang)] : [];
-  }).slice(0, 5);
-  return c.json({ ...publicComponent(item, lang, true), versions: history.results, usingCards,
-    readme: readme?.markdown ?? null, readmeLang: readme?.lang ?? null,
-    readmeBase: { owner: item.owner, repo: item.repo, commit: item.commit_sha, dir: item.directory,
-      media: await readmeMediaBase(c.env, item.owner, item.repo, item.commit_sha) },
-  }, 200, PRIVATE);
+  return c.json(await sharedComponentRead(c, "detail", adult || games ? null : [lang, id, version], async () => {
+    const proof = games ? await declarationProof(c) : null;
+    const selected = await listCatalog(c.env.DB, { adult, id, version, limit: 1, offset: 0, excludedCardIds: proof?.excludedCardIds });
+    const [item] = await provedCounts(c,selected,proof);
+    if (!item) throw new HttpError(404,"not_found");
+    const [history, usingCards, readme] = await Promise.all([
+      c.env.DB.prepare(`SELECT v.version,v.commit_sha AS "commit",v.manifest_sha AS manifestSha256
+        FROM game_component_versions v JOIN game_component_sources s ON s.name=v.source_name
+        WHERE v.component_id=? AND (? OR v.rating<>'R') AND ${currentSelection}
+        ORDER BY v.version_order DESC,v.version DESC LIMIT 100`).bind(id, adult ? 1 : 0).all(),
+      games ? gamesUsing(c.env, id, lang, adult) : [],
+      c.env.DB.prepare(`SELECT lang,markdown FROM game_component_readmes
+        WHERE review_id=? AND lang IN (?,'default') ORDER BY (lang=?) DESC LIMIT 1`)
+        .bind(item.review_id, lang, lang).first<{lang:string;markdown:string}>(),
+    ]);
+    return { ...publicComponent(item, lang, true), versions: history.results, usingCards,
+      readme: readme?.markdown ?? null, readmeLang: readme?.lang ?? null,
+      readmeBase: { owner: item.owner, repo: item.repo, commit: item.commit_sha, dir: item.directory,
+        media: await readmeMediaBase(c.env, item.owner, item.repo, item.commit_sha) } };
+  }), 200, PRIVATE);
 });
 
 gameRoutes.on(["GET", "HEAD"], `${README_MEDIA_PATH}*`, c => serveReadmeMedia(c.req.raw, c.env, c.executionCtx));

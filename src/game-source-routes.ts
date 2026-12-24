@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { parse } from "semver";
+import { componentReadGate } from "./component-catalog-cache";
 import { COMPONENT_ID, isComponentKind, isGameEngine, type SourceManifest } from "./game-contract";
 import { githubCommit, githubRepository, githubSource } from "./game-github";
 import { readmeMediaBase } from "./game-readme-media";
@@ -258,6 +259,7 @@ gameSourceRoutes.get(`${SOURCE}/components/:name`, async c => {
 gameSourceRoutes.get("/v1/component-sources/:kind", async c => {
   const kind = c.req.param("kind");
   if (kind !== "official" && kind !== "community") throw new HttpError(404, "not_found");
+  await componentReadGate(c, "source");
   const row = await c.env.DB.prepare(`SELECT src.owner,src.repo,src.commit_sha,src.title,src.contact,src.readmes
     FROM game_platform_source_metadata src WHERE src.name=? AND NOT EXISTS(SELECT 1 FROM game_relay_blocks b
       WHERE b.owner=src.owner AND b.repo=src.repo AND b.commit_sha IN ('',src.commit_sha))`).bind(kind)

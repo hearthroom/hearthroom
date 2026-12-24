@@ -119,6 +119,8 @@ export type Env = Omit<Cloudflare.Env, "EVENTS" | "VISIT_LIMIT" | "AUTH_ROUTE_LI
   CARD_STATE_CARD_LIMIT?: RateLimit;
   /** 共用狀態讀取的限流（每個連線 IP），遊客也算。 */
   CARD_STATE_READ_LIMIT?: RateLimit;
+  /** 組件庫讀取的限流（每個連線 IP，只算沒命中共用快取的）；沒綁就不限。 */
+  COMPONENT_READ_LIMIT?: RateLimit;
   /** 沙箱卡存檔寫入（sdk.save.set）的限流：每位會員每分鐘 60 次（wrangler.toml [[ratelimits]]）；沒綁就不限。 */
   CARD_SAVE_MEMBER_LIMIT?: RateLimit;
   /** "on"：進頁讀存檔時附上每一格的版本，頁面才會讓卡片附條件存檔；其他值一律不附。 */
