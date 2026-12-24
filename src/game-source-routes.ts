@@ -3,7 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { parse } from "semver";
 import { componentReadGate } from "./component-catalog-cache";
 import { COMPONENT_ID, isComponentKind, isGameEngine, type SourceManifest } from "./game-contract";
-import { githubBlockQuery, githubCommit, githubRepository, githubSource } from "./game-github";
+import { githubCommit, githubRepository, githubSource } from "./game-github";
 import { readmeMediaBase } from "./game-readme-media";
 import { useGameRateLimit } from "./game-rate-limit";
 import { assertSourceNotBlocked, loadSourceSnapshot, localizeSource, readDefaultSource, readSourceComponent,
@@ -73,10 +73,15 @@ gameSourceRoutes.get(ROOT, async c => {
   const member = await requireMember(c);
   const lang = sourceLocale(c.req.query("lang"));
   const rows = await c.env.DB.prepare(`SELECT ${storedColumns},EXISTS(SELECT 1 FROM game_relay_blocks b
-    WHERE b.owner=s.owner AND b.repo=s.repo AND b.commit_sha='') AS blocked
+    WHERE b.owner=s.owner AND b.repo=s.repo AND b.commit_sha='') AS blocked,
+    (SELECT json_group_array(b.commit_sha) FROM game_relay_blocks b
+      WHERE b.owner=s.owner AND b.repo=s.repo AND b.commit_sha<>'') AS blocked_commits
     FROM member_game_component_sources s WHERE s.member_id=? ORDER BY added_at,owner,repo LIMIT ?`)
-    .bind(member.id, SOURCE_LIMIT).all<SourceRow>();
-  return c.json({ items: rows.results.map(row => sourceRow(row, lang)), max: SOURCE_LIMIT });
+    .bind(member.id, SOURCE_LIMIT).all<SourceRow & { blocked_commits: string }>();
+  // CLI 安裝時直接向 GitHub 核對標籤、檔案與雜湊；站台只當索引，在這裡回答資料庫知道的事：
+  // 加過哪些源、哪些源或提交被封鎖、這個帳號能不能看成人內容。CLI 問不到就不裝。
+  return c.json({ items: rows.results.map(row => ({ ...sourceRow(row, lang), blockedCommits: JSON.parse(row.blocked_commits) as string[] })),
+    max: SOURCE_LIMIT, allowAdult: await viewerAllowsNsfw(c, { card: true }) });
 });
 
 gameSourceRoutes.post(ROOT, bodyLimit({ maxSize: 2048 }), async c => {
@@ -183,20 +188,6 @@ gameSourceRoutes.get(SOURCE, async c => {
   return c.json({ ...repository, name: snapshot.source.name, title: localizeSource(snapshot.source.title, lang),
     contact: snapshot.source.contact, commit: snapshot.commit, added: !!membership, readme: visibleReadme(readme, adult),
     components: snapshot.index.filter(item => adult || item.rating !== "R").map(item => translatedEntry(item, lang)) });
-});
-
-/**
- * 安裝前的詢問。標籤、檔案、雜湊與授權由 CLI 直接向 GitHub 核對，站台只當索引，
- * 這裡只回答資料庫知道的三件事，不碰 GitHub。CLI 問不到就不裝。
- */
-gameSourceRoutes.get(`${SOURCE}/install-check`, async c => {
-  const member = await requireMember(c);
-  const repository = pathRepository(c.req.param("owner"), c.req.param("repo"));
-  const commit = githubCommit(c.req.query("commit") ?? "");
-  if (!commit) throw new HttpError(400, "invalid_arguments");
-  const [membership, blocked, allowAdult] = await Promise.all([sourceMembership(c.env.DB, member.id, repository),
-    githubBlockQuery(c.env.DB, repository.owner, repository.repo, commit).first(), viewerAllowsNsfw(c, { card: true })]);
-  return c.json({ added: !!membership, blocked: !!blocked, allowAdult });
 });
 
 gameSourceRoutes.get(`${SOURCE}/components`, async c => {
