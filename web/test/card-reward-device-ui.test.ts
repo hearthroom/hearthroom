@@ -86,6 +86,7 @@ import CardOwnerActions from "../src/components/CardOwnerActions.vue";
 import MyCardsPage from "../src/pages/MyCardsPage.vue";
 import { lastShown } from "../src/lib/mine-memory";
 import type { CardRewardCampaign } from "../src/lib/campaign";
+import { setEventsForTest } from "../src/lib/features";
 
 let app: App | null = null;
 let root: HTMLElement | null = null;
@@ -141,6 +142,7 @@ const baseVisibility = {
 } as any;
 
 beforeEach(async () => {
+  setEventsForTest(false); // 正式環境一定會問到答案；還沒問到時不說名額
   vi.clearAllMocks();
   tracked.length = 0;
   lastShown.clear();

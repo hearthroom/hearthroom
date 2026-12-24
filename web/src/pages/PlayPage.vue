@@ -27,6 +27,8 @@ import { track } from "@/lib/track";
 import { fetchMeAt } from "@/lib/api";
 import { isRetryableServerError, retryOnceOnRetryable503, waitRetryableDelay } from "@/lib/retryable-error";
 import { PlayConversationNotFound, resolvePlayCard } from "@/lib/play-card";
+import { takeEarlyPlayCard } from "@/lib/play-early";
+import { prefetchOpening } from "@/lib/play-opening";
 import { fetchOwnedHistory } from "@/lib/owned-history";
 import { authorPlaytest } from "@/lib/play-recovery";
 import { loginPath } from "@/lib/login-return";
@@ -346,9 +348,12 @@ onMounted(() => {
       if (publicPlay && !session.me && !session.ready) await session.restore();
       if (stale()) return;
       startShareRef(profileReady);
+      // 開頁時跟登入確認同時出門的讀卡：確認完是誰才領，領了只用一次（重試照舊重讀）
+      let early = publicPlay ? takeEarlyPlayCard({ id: routeId.value, provider, lang: contentLang(locale.value), signedIn: !!session.me }) : undefined;
+      const takeEarly = () => { const taken = early; early = undefined; return taken; };
       if (publicPlay && !session.me) {
         const resolved = await retryOnceOnRetryable503(
-          () => resolvePlayCard(routeId.value, provider, contentLang(locale.value)),
+          () => resolvePlayCard(routeId.value, provider, contentLang(locale.value), false, undefined, undefined, takeEarly()),
           { cancelled: stale },
         );
         if (stale()) return;
@@ -381,9 +386,11 @@ onMounted(() => {
         id: route.query.resume, token: await session.accessToken() ?? "", providerToken: token,
         ...(typeof route.query.resumeFromRole === 'string' ? { resumeFromRole: route.query.resumeFromRole } : {}),
       } : undefined;
-      const readPlayCard = () => resolvePlayCard(routeId.value, provider, contentLang(locale.value), route.query.mode === "source", reviewOpts, resumeOpts);
+      const readPlayCard = () => resolvePlayCard(routeId.value, provider, contentLang(locale.value), route.query.mode === "source", reviewOpts, resumeOpts, takeEarly());
       let cardRead = readPlayCard();
       cardSettled(cardRead);
+      // 工坊試玩的資產帶別的參數，先讀的對不上
+      if (publicPlay && !route.query.wsTrial) cardRead.then((read) => { if (!stale()) prefetchOpening(read.roleId, token); }, () => {});
       let authorized: boolean;
       let resolved: Awaited<ReturnType<typeof resolvePlayCard>>;
       try {

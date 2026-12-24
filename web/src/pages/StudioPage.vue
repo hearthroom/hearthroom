@@ -142,6 +142,8 @@ watch(sentinel, (el) => {
 });
 
 onMounted(async () => {
+  // 剛登入回來時帳號資料還在載；先等它，不然會誤判成這個帳號不能生圖。
+  await session.ensureProfile();
   await probeGeneration();
   probed.value = true;
   if (imageGen.value?.access === "ready") {

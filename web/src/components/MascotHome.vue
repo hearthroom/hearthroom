@@ -213,7 +213,7 @@ watch(() => session.me?.accountNumId, (now, before) => { if (before !== undefine
       <RouterLink v-if="checkinChip" :to="lp(checkinChip.to)" class="home__chip">{{ checkinChip.text }}<span aria-hidden="true"> ›</span></RouterLink>
       <h2 class="home__ask">{{ $t(`mascot.home.ask.${slot}`) }}</h2>
       <div v-if="ready" class="home__intents" role="group">
-        <button v-for="k in intents" :key="k" type="button" class="home__intent" :class="{ 'home__intent--on': intent === k }" :aria-pressed="intent === k" :data-tour="`home-${k}`" @click="pick(k)">{{ label(k) }}</button>
+        <button v-for="k in intents" :key="k" type="button" class="home__intent" :class="{ 'home__intent--on': intent === k }" :aria-pressed="intent === k" :data-tour="`home-${k}`" :data-board-control="k === 'discover' ? 'browse_today' : undefined" @click="pick(k)">{{ label(k) }}</button>
       </div>
     </div>
 
@@ -230,7 +230,7 @@ watch(() => session.me?.accountNumId, (now, before) => { if (before !== undefine
       </div>
 
       <div v-else-if="intent === 'discover'" class="home__actions">
-        <button type="button" class="home__btn home__btn--primary" @click="emit('discover')">{{ $t("mascot.home.action.toBoard") }}</button>
+        <button type="button" class="home__btn home__btn--primary" data-board-control="browse_today" @click="emit('discover')">{{ $t("mascot.home.action.toBoard") }}</button>
       </div>
 
       <template v-else-if="intent === 'roll'">

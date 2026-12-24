@@ -10,6 +10,8 @@ declare module "*.vue" {
 declare module "moonstage/stage" {
   import type { App, Component } from "vue";
   export interface StageHost {
+    /** After Back leaves a card's full stage, the stage offers the way back in when the card does not. */
+    stageWayBack?: boolean;
     chatDeviceToken?(): string;
     workshopWindow?: {
       allowed(roleId: string): boolean;
@@ -30,7 +32,7 @@ declare module "moonstage/stage" {
       creditsActions?(shortfall: { needed: number; available: number; minimum?: number } | null): { title?: string; body?: string; links: Array<{ id: string; label: string; href: string }> } | null;
     };
     storage: { get(key: string): string | null; set(key: string, value: string): void; remove(key: string): void };
-    nav: { back(): void; toEntry(): void; toConversations?(): void; toImportChat?(roleId: string, jobId?: string): void; toWallet?(): void; toLogin(returnTo?: string): void; canBack?(): boolean };
+    nav: { back(): void; toEntry(): void; toConversations?(): void; toImportChat?(roleId: string, jobId?: string): void; toLogin(returnTo?: string): void; canBack?(): boolean };
     locale: { get(): string; set(locale: string): void };
     clipboard: { write(text: string): Promise<void> };
     events: { on(name: string, fn: (payload: unknown) => void): () => void; emit(name: string, payload?: unknown): void };
@@ -95,6 +97,8 @@ declare module "moonstage/stage" {
       };
     },
   ): Promise<void>;
+  /** 掛畫布前先讀作者資產與角色細節；畫布發同樣的請求時接這一份（上游 src/stage/opening-reads.ts）。 */
+  export function prefetchOpeningReads(options: { apiBase: string; roleId: string; token: string | null; locale: string }): void;
   export function mergeStageMessages(i18n: StageI18n): void;
   /** 刪掉這個 origin 上的作者規則快取、之後只用記憶體，並叫開著的沙箱卡也清掉（登出用）。 */
   export function clearAuthorRuleStorage(): Promise<void>;

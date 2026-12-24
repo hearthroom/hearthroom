@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "淺色主題下，遊玩頁輸入列上方那排按鈕的圖示看得清楚了。",
+    "zh-Hans": "浅色主题下，游玩页输入栏上方那排按钮的图标看得清楚了。",
+    "en": "In light mode, the icons on the buttons above the message box on the play page are now easy to see.",
+    "ja": "ライトモードで、プレイ画面の入力欄の上に並ぶボタンのアイコンが見やすくなりました。",
+    "ko": "라이트 모드에서 플레이 화면 입력창 위 버튼의 아이콘이 잘 보여요."
+  }
+}

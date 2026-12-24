@@ -65,6 +65,7 @@
       "context.quoteMany",
       "context.run",
       "context.setModel",
+      "context.showRunning",
       "context.stop",
       "context.truncate",
       "debug.log",
@@ -114,6 +115,8 @@
       "text.ready",
       "user.get",
       "version",
+      "workshop.dlc.list",
+      "workshop.dlc.set",
       "workshop.list",
       "workshop.packs.apply",
       "workshop.packs.get"
@@ -122,6 +125,8 @@
       "workshop.list",
       "workshop.packs.get",
       "workshop.packs.apply",
+      "workshop.dlc.list",
+      "workshop.dlc.set",
       "message.send",
       "message.edit",
       "save.set",
@@ -155,6 +160,7 @@
       "context.models",
       "context.setModel",
       "context.pickModel",
+      "context.showRunning",
       "context.drop",
       "channel.append",
       "channel.checkpoint",
@@ -450,7 +456,8 @@
           "charged",
           "settled",
           "inputTokens?",
-          "cachedTokens?"
+          "cachedTokens?",
+          "blankReply?"
         ],
         "toolResultShape": "toolCall/reason (card tools); unavailable upstream uses reason service_unavailable; a tool reply cut off by the output limit has toolCall:null, reason interrupted and reasonCode output_limit, with any partial text; a forced tool call without the required tool invocation has status failed, toolCall:null, reason missing or multiple_calls, reasonCode forced_tool_missing and charged 0",
         "options": [
@@ -555,6 +562,13 @@
         ],
         "cancel": "null",
         "follow": "model null when the player chooses the \"same as chat model\" row, which clears this context's choice; picking a model from the list returns its id even if the chat uses it"
+      },
+      "showRunning": {
+        "capability": "runningBubble",
+        "argument": "false hides the platform bubble that counts calls in progress on this page, true shows it again",
+        "resets": "shown again after a reload; declare it each time the card starts",
+        "stillShown": "while the platform pauses the card for calling too often (PAUSED)",
+        "playerStops": "the call records in the menu always offer a stop for every call in progress"
       },
       "clientMessages": {
         "roles": [
@@ -954,7 +968,10 @@
       "panels",
       "root",
       "sdk-debug",
-      "send"
+      "send",
+      "stage-way-back",
+      "stage-way-back-close",
+      "stage-way-back-open"
     ],
     "dataSlot": [
       "header-extra",
@@ -1729,5 +1746,5 @@
       ]
     }
   },
-  "stageCommit": "15de63fff1a25b0f15d888bde8775460141354e9"
+  "stageCommit": "a0c971059f10ee7abe8b5f05bda70bbe5082006d"
 }

@@ -21,6 +21,7 @@ import {
 } from '@/lib/card-events';
 import { confirmDialog, confirmForm } from '@/lib/confirm';
 import { displayName } from '@/lib/display-name';
+import { monthDayTime } from '@/lib/format';
 import { LOCALES, pageTitle } from '@/lib/i18n';
 import { useSession } from '@/lib/session';
 import { useLocalePath } from '@/lib/use-locale';
@@ -609,7 +610,7 @@ watch(() => route.params.id, (id) => { if (/\/review\/events\/[^/]+$/.test(route
                   <span v-if="e.cardId" class="evf-card-id subtle" :aria-label="t('moderation.grid.cardNumber', { number: e.cardId })">#{{ e.cardId }}</span>
                 </th>
                 <td>{{ e.author }}</td>
-                <td><span class="chip evf-chip" :class="{ 'evf-chip--ready': ready(e) }">{{ stateName(e) }}</span><div v-if="e.autoStatus === 'failed'" class="evf-err">{{ t('events.auto.failed') }}</div></td>
+                <td><span class="chip evf-chip" :class="{ 'evf-chip--ready': ready(e) }">{{ stateName(e) }}</span><div v-if="e.autoStatus === 'failed'" class="evf-err">{{ t('events.auto.failed') }}</div><div v-else-if="e.waitsUntil" class="muted">{{ t('events.auto.waiting.staff', { time: monthDayTime(e.waitsUntil) }) }}</div></td>
                 <td>
                   <select v-if="e.state !== 'removed'" class="input evf-pick" :value="groupOf(e) ?? ''" :disabled="locked || !assignable" :aria-label="t('events.manage.groupFor', { name: cardLabel(e) })" @change="choose(e, ($event.target as HTMLSelectElement).value)">
                     <option value="">{{ t('events.manage.noGroup') }}</option>

@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "工坊列表現在會顯示作者寫的擴充簡介，不用逐一點進去看。",
+    "zh-Hans": "工坊列表现在会显示作者写的扩展包简介，不用逐个点进去看。",
+    "en": "The Workshop list now shows authors’ summaries, so you can compare extensions without opening each one.",
+    "ja": "ワークショップの一覧に作者が書いた紹介が表示され、開かなくても内容がわかります。",
+    "ko": "창작마당 목록에 작가가 쓴 소개가 보여서, 하나씩 열지 않아도 어떤 확장팩인지 알 수 있어요."
+  }
+}

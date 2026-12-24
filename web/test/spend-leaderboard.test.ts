@@ -1,4 +1,4 @@
-import {afterEach,expect,it,vi} from 'vitest';
+import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {createApp,nextTick,ref,type App} from 'vue';
 import {i18n} from '../src/lib/i18n';
 const mocks=vi.hoisted(()=>({board:vi.fn(),privacy:vi.fn(),save:vi.fn(),session:{me:{accountNumId:80001},profile:{handle:'abcdefgh'},accessToken:async()=> 'fixture',loggedIn:true}}));
@@ -6,7 +6,7 @@ vi.mock('../src/lib/spend-leaderboard',async original=>({...await original<typeo
 vi.mock('../src/lib/session',async()=>{const {reactive}=await import('vue');mocks.session=reactive(mocks.session);return {useSession:()=>mocks.session}});
 import CardSpendLeaderboard from '../src/components/CardSpendLeaderboard.vue';
 import LeaderboardPrivacy from '../src/components/LeaderboardPrivacy.vue';
-import {formatCredits,revealScope} from '../src/lib/spend-leaderboard';
+import {BoardError,formatCredits,revealScope} from '../src/lib/spend-leaderboard';
 import {hourMinute,monthDayTime} from '../src/lib/format';
 let app:App|undefined;
 afterEach(()=>{app?.unmount();document.body.innerHTML='';vi.clearAllMocks();vi.unstubAllGlobals();});
@@ -156,4 +156,67 @@ it('widens the footer by the live figure, not the shorter board figure',async()=
  app=createApp(CardSpendLeaderboard,{cardId:'fixture'});app.use(i18n);app.mount(host);await flush();
  host.querySelector<HTMLButtonElement>('.spend-mobile button')!.click();await flush();
  expect(document.querySelector('.spend-mine')?.classList.contains('spend-mine--wide')).toBe(true);
+});
+
+describe('a board that fails to load',()=>{
+ const ranked=(nickname:string)=>({list:[{rank:1,credits:'12',nickname,avatarUrl:'',anonymous:false,isSelf:false}],self:null,selfState:'unranked',total:1,offset:0,nextOffset:null});
+ const busy=()=>new BoardError(503,'unavailable'),T=(key:string)=>i18n.global.t('spendBoard.'+key);
+ const id=ref('one'),reads=()=>mocks.board.mock.calls.map(call=>call[0]);
+ let host:HTMLElement;
+ const summary=()=>host.querySelector<HTMLElement>('.spend-summary')!,alert=()=>summary().querySelector<HTMLElement>('[role=alert]');
+ const wait=(ms:number)=>vi.advanceTimersByTimeAsync(ms);
+ const mount=async(layout?:'summary')=>{app=createApp({components:{CardSpendLeaderboard},setup:()=>({id,layout}),template:'<CardSpendLeaderboard :card-id="id" :layout="layout" />'});app.use(i18n);app.mount(host);await wait(1);};
+ beforeEach(()=>{vi.useFakeTimers({toFake:['setTimeout','clearTimeout']});vi.stubGlobal('ResizeObserver',class {observe(){}disconnect(){}});mocks.board.mockReset();id.value='one';host=document.createElement('div');document.body.append(host);});
+ afterEach(()=>{vi.useRealTimers();});
+
+ it.each([['a busy server',busy],['no network',()=>new TypeError('Failed to fetch')]])('reads once more after %s without showing an error',async(_name,failure)=>{
+  mocks.board.mockRejectedValueOnce(failure()).mockResolvedValueOnce(ranked('Aster'));
+  await mount();
+  expect([alert(),summary().textContent!.includes(T('load')),summary().textContent!.includes(T('shortError'))]).toEqual([null,true,false]);
+  expect(summary().querySelector('.spend-summary__mine')).toBeNull();
+  await wait(4900);expect(reads()).toEqual(['one']);expect(alert()).toBeNull();
+  await wait(3200);expect(reads()).toEqual(['one','one']);
+  expect(summary().textContent).toContain('Aster');expect(alert()).toBeNull();
+ });
+
+ it.each([undefined,'summary' as const])('stops after the second failure and offers a reload (layout: %s)',async layout=>{
+  mocks.board.mockRejectedValue(busy());
+  await mount(layout);await wait(60_000);
+  expect(reads()).toHaveLength(2);
+  expect(summary().textContent!.split(T('shortError'))).toHaveLength(2);
+  mocks.board.mockResolvedValue(ranked('Aster'));
+  alert()!.querySelector<HTMLButtonElement>('button')!.click();await wait(1);
+  expect(reads()).toHaveLength(3);expect(summary().textContent).toContain('Aster');
+ });
+
+ it('does not queue another read after a reload by hand fails',async()=>{
+  mocks.board.mockRejectedValue(busy());
+  await mount();await wait(60_000);
+  alert()!.querySelector<HTMLButtonElement>('button')!.click();await wait(60_000);
+  expect(reads()).toHaveLength(3);expect(alert()).not.toBeNull();
+ });
+
+ it('does not read again when the card has no board',async()=>{
+  mocks.board.mockRejectedValue(new BoardError(404,'not_found'));
+  await mount();expect(alert()).not.toBeNull();
+  await wait(60_000);expect(reads()).toEqual(['one']);
+ });
+
+ it('drops the waiting read when the card changes',async()=>{
+  mocks.board.mockRejectedValueOnce(busy()).mockResolvedValue(ranked('Birch'));
+  await mount();id.value='two';await wait(60_000);
+  expect(reads()).toEqual(['one','two']);expect(summary().textContent).toContain('Birch');
+ });
+
+ it('drops the waiting read when the page closes',async()=>{
+  mocks.board.mockRejectedValue(busy());
+  await mount();app!.unmount();app=undefined;await wait(60_000);
+  expect(reads()).toEqual(['one']);
+ });
+
+ it('drops the waiting read when the full board is opened',async()=>{
+  mocks.board.mockRejectedValueOnce(busy()).mockResolvedValue(ranked('Aster'));
+  await mount();summary().querySelector<HTMLButtonElement>(':scope>.btn')!.click();await wait(60_000);
+  expect(reads()).toEqual(['one','one']);
+ });
 });

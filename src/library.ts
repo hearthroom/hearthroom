@@ -296,6 +296,13 @@ libraryRoutes.get('/v1/me/conversations', async c => {
       ...(typeof capability.memoryEstimatedCredits === 'number' ? { memoryEstimatedCredits: capability.memoryEstimatedCredits } : {}),
       ...(typeof capability.memoryHeldCredits === 'number' ? { memoryHeldCredits: capability.memoryHeldCredits } : {}),
       ...(capability.memoryErrorCode ? { memoryErrorCode: capability.memoryErrorCode } : {}),
+      ...(typeof capability.memoryCompletedMessages === 'number' ? { memoryCompletedMessages: capability.memoryCompletedMessages } : {}),
+      ...(typeof capability.memoryTotalMessages === 'number' ? { memoryTotalMessages: capability.memoryTotalMessages } : {}),
+      ...(capability.memoryStage ? { memoryStage: capability.memoryStage } : {}),
+      ...(capability.memoryDelayed === true ? { memoryDelayed: true } : {}),
+      ...(capability.memoryStalled === true ? { memoryStalled: true } : {}),
+      ...(capability.memoryWaitReason ? { memoryWaitReason: capability.memoryWaitReason } : {}),
+      ...(typeof capability.memoryQueueAhead === 'number' ? { memoryQueueAhead: capability.memoryQueueAhead } : {}),
     } : {};
     return { provider: row.conversationProvider, cardNumber: row.cardNumber, conversationRoleId: capability?.roleId??row.conversationRoleId, conversationId: row.conversationId, adult: row.rating === 'R',
       canGenerate, reason, conversationTitle: binding ? capability?.title || null : null,

@@ -1,5 +1,6 @@
 import { API_PROXY_PREFIX } from '../../../shared/api-proxy';
 import { chatDraftRestoreReason } from "../../../shared/chat-draft-restore";
+import { stageWayBack } from "../../../shared/stage-way-back";
 import { siteRootOf } from '../../../shared/site-hosts';
 import { track, trackMissingReplyBody } from "./track";
 import { deviceToken } from "./reward-device";
@@ -188,12 +189,29 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
   let pending: Prefetch | null = null;
   let generation = 0;
   const invalidate = () => { generation++; pending = null; };
+  // 玩過哪些舊版本，掛殼時才問會讓卡片多等一趟；這個瀏覽器搬過這張卡就知道它是沙箱卡，跟存檔一起先問。
+  // 沒搬過的不先問：一般卡用不到，不替它們多一次查詢。同一份只用一次，重新掛殼會重問。
+  let sources: { roleId: string; token: string; value: Promise<string[]> } | null = null;
+  const prefetchSources = (roleId: string, t: string) => {
+    sources = null;
+    const card = cardNumber(roleId);
+    if (guest || !card || !movedOrigins(provider, card).size) return;
+    const value = fetchSandboxSources(roleId, t, provider);
+    value.catch(() => {});
+    sources = { roleId, token: t, value };
+  };
+  const readSources = (roleId: string, t: string): Promise<string[]> => {
+    const first = sources;
+    sources = null;
+    return first && first.roleId === roleId && first.token === t ? first.value : fetchSandboxSources(roleId, t, provider);
+  };
   const prefetch = async (roleId: string): Promise<void> => {
     const version = ++generation;
     pending = null;
     try {
       const t = await token();
       if (!t || version !== generation) return;
+      prefetchSources(roleId, t);
       const entry = { roleId, token: t, started: Date.now(), value: fetchCardSaves(roleId, t, provider) };
       pending = entry;
       try { await entry.value; }
@@ -232,7 +250,7 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
           if (t) {
             let timer: ReturnType<typeof setTimeout> | undefined;
             played = await Promise.race([
-              fetchSandboxSources(roleId, t, provider),
+              readSources(roleId, t),
               new Promise<null>((resolve) => { timer = setTimeout(() => resolve(null), SOURCES_TIMEOUT_MS); }),
             ]).finally(() => clearTimeout(timer));
           }
@@ -315,6 +333,7 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
       else void deps.router.push(target);
     };
     const host = stage.browserHost({
+      stageWayBack: true,
       ...(!deps.guest && !deps.reviewId ? { observeMissingReplyBody: trackMissingReplyBody } : {}),
       ...(provider === DEFAULT_PROVIDER && !deps.guest && !deps.reviewId ? { chatDeviceToken: deviceToken } : {}),
       ...(provider === DEFAULT_PROVIDER && !deps.guest && !deps.reviewId && deps.workshopAllowed
@@ -378,10 +397,6 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
             else void deps.router.push(path);
           },
         } : {}),
-        toWallet: () => {
-          const path = deps.lp('/wallet');
-          window.open(isPlayHost() ? `https://${communityHostForHistory()}${path}` : path, '_blank', 'noopener');
-        },
         back: backToPreviousOrCard,
         toEntry: backToPreviousOrCard,
         // 從主畫面圖示開進來的獨立卡片 App：沒有上一頁，舞台（頁首與沙箱殼的頁首）都不畫返回鍵
@@ -459,6 +474,10 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
       host.events.on("chatDraftRestored", (payload: unknown) => {
         const detail = chatDraftRestoreReason(payload);
         if (detail) track("chat_draft_restored", { detail, ok: false });
+      });
+      host.events.on("stageLeftFull", (payload: unknown) => {
+        const detail = stageWayBack(payload);
+        if (detail) track("stage_left_full", { detail });
       });
     }
     host.events.on('conversationActivity', async (payload: unknown) => {

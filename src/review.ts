@@ -435,7 +435,11 @@ export async function listQueue(db: D1Database, memberId: string, now: number, l
     hold: holdView(r, memberId, manager, names),
     reopen: r.reopen_of !== null,
     afterDrop: !!r.after_drop,
-    diff: r.diff_state ? { state: r.diff_state as QueueDiff["state"], summary: r.diff_summary ? JSON.parse(r.diff_summary) as Record<string, unknown> : null } : null,
+    diff: r.diff_state ? {
+      state: r.diff_state as QueueDiff["state"],
+      // Previously saved summaries also excluded the cover.
+      summary: r.diff_summary ? { ...JSON.parse(r.diff_summary) as Record<string, unknown>, coverCompared: false } : null,
+    } : null,
     authorMark,
     ...(events && r.event_id ? { event: reviewEvent(r, lang) } : {}),
     game: r.game_tags === null ? null : { tags: JSON.parse(r.game_tags) as number[] },

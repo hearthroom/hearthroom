@@ -12,6 +12,7 @@ import { reopenMetadataView, stageReopenMetadata, cardForReopen } from "./review
 import { isSiteNoticeId, SITE_NOTICE_ACTIONS, SITE_NOTICE_PATH } from "../shared/site-notice";
 import { siteNoticeResponse } from "./site-notice";
 import { chatDraftRestoreReason } from "../shared/chat-draft-restore";
+import { stageWayBack } from "../shared/stage-way-back";
 import { isRatingClaimActive } from "./rating-correction";
 import {setCardCommentPin} from './card-comment-pin';
 import {parseCountryRegion, updateCountryRegion} from './country-region';
@@ -186,6 +187,7 @@ import { commentModerationRoutes } from "./comment-moderation-routes";
 import { reviewAiRoutes } from "./review-ai-routes";
 import { activeManualReview, assertNewReviewLane, assertNotReviewCardAuthor, moveManualReview } from "./review-manual";
 import { finalize as finalizeTwoStage } from "./review-two-stage";
+import { BOARD_CONTROL_CLICK, BOARD_TAB_CLICK, boardClick } from "../shared/board-events";
 import { authorActivity } from "./review-ai";
 import { assertAuthorSubmissionRating, authorRatingFields, authorRatingState, writeAuthorRatingDraft } from "./author-rating";
 import { fastTrackDuplicateOf, FAST_TRACK_ACTOR, FAST_TRACK_SOURCE } from "./review-fast-track";
@@ -3601,6 +3603,11 @@ app.post("/v1/e", async (c) => {
     const item = (raw ?? {}) as Record<string, unknown>;
     const event = String(item.event ?? "");
     if (!BEACON_EVENTS.has(event)) continue;
+    if (event === BOARD_TAB_CLICK || event === BOARD_CONTROL_CLICK) {
+      const click = boardClick(event, item);
+      if (click) emit(c.env, c.executionCtx, { event, ...click, outcome: "ok", client: client === "bot" ? "bot" : "beacon" });
+      continue;
+    }
     if (event === CHAT_BODY_MISSING) {
       const chatBody = chatBodyObservation(item);
       if (chatBody) emit(c.env, c.executionCtx, { event, detail: chatBody.modelFamily, chatBody });
@@ -3616,16 +3623,18 @@ app.post("/v1/e", async (c) => {
       continue;
     }
     const draftRestored = event === "chat_draft_restored";
-    const detail = draftRestored ? chatDraftRestoreReason(item.detail) : String(item.detail ?? "");
-    if (draftRestored && !detail) continue;
+    // 遊玩畫布的固定結果：只收列好的值，其餘欄位一律不寫
+    const fixed = draftRestored || event === "stage_left_full";
+    const detail = draftRestored ? chatDraftRestoreReason(item.detail) : fixed ? stageWayBack(item.detail) : String(item.detail ?? "");
+    if (fixed && !detail) continue;
     emit(c.env, c.executionCtx, {
       event,
       from: surfaceOf(typeof item.from === "string" ? item.from : undefined),
-      route: !draftRestored && typeof item.route === "string" ? item.route : "",
-      locale: !draftRestored && typeof item.locale === "string" ? item.locale.slice(0, 16) : "",
+      route: !fixed && typeof item.route === "string" ? item.route : "",
+      locale: !fixed && typeof item.locale === "string" ? item.locale.slice(0, 16) : "",
       country,
-      subject: draftRestored ? "" : safeSubject(item.subject),
-      detail: draftRestored || BEACON_DETAILS.has(detail) ? detail : "",
+      subject: fixed ? "" : safeSubject(item.subject),
+      detail: fixed || BEACON_DETAILS.has(detail) ? detail : "",
       outcome: draftRestored || item.ok === false ? "error" : "ok",
       client: client === "bot" ? "bot" : "beacon",
     });
