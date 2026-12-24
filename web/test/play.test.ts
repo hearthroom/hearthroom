@@ -52,6 +52,7 @@ vi.mock("../src/lib/api", () => ({
   fetchReviewDetail: vi.fn(),
 }));
 import { fetchCard, fetchReviewDetail } from "../src/lib/api";
+import { settleAdultAsk } from "../src/lib/adult-ask";
 
 let app: App | null = null;
 let router: Router;
@@ -149,6 +150,19 @@ describe("/play/:roleId", () => {
     expect((options.auth as { user?: { id: string } }).user).toEqual({ id: "1", nickName: "測試", avatar: "" });
     const stub = root.querySelector<HTMLElement>(".stage-stub");
     expect(stub?.dataset.role).toBe("role-9");
+    // 卡片要開分級較高的作者 DLC：開的是網站現有的聲明窗；取消、離開頁面都算沒有確認
+    const confirmAdult = (options.host as unknown as { confirmAdult(): Promise<boolean> }).confirmAdult;
+    const cancelled = confirmAdult();
+    await flush();
+    const consent = document.querySelector<HTMLElement>('[aria-labelledby="adult-consent-title"]');
+    expect(consent?.textContent).toContain(i18n.global.t("workshop.age.gateNote"));
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+    await expect(cancelled).resolves.toBe(false);
+    await flush();
+    expect(document.querySelector('[aria-labelledby="adult-consent-title"]')).toBeNull();
+    const confirmed = confirmAdult();
+    settleAdultAsk(true);
+    await expect(confirmed).resolves.toBe(true);
     // 舞台丟出來的提示畫在頁面上
     options.host.ui.toast("已複製");
     await flush();

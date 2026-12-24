@@ -7,7 +7,7 @@ import {useSession} from '../src/lib/session';
 import {setProvider} from '../src/lib/provider';
 import PlayPage from '../src/pages/PlayPage.vue';
 const mocks=vi.hoisted(()=>({stage:vi.fn(),resolve:vi.fn(),authorize:vi.fn(),connect:vi.fn()}));
-vi.mock('../src/lib/stage-host',()=>({ensureStage:mocks.stage,preloadStage:async()=>{},remergeStageMessages:vi.fn(),stageToasts:{list:[]}}));
+vi.mock('../src/lib/stage-host',()=>({ensureStage:mocks.stage,preloadStage:async()=>{},remergeStageMessages:vi.fn(),stageToasts:{list:[]},stageNotices:{list:[]}}));
 vi.mock('../src/lib/play-card',async original=>({...await original<typeof import('../src/lib/play-card')>(),resolvePlayCard:mocks.resolve}));
 vi.mock('../src/lib/connections',()=>({accountToken:vi.fn(),connectAccount:mocks.connect}));
 vi.mock('../src/lib/play-authorization',()=>({ensurePlayAuthorization:mocks.authorize}));
