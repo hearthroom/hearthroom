@@ -258,6 +258,8 @@ export const ADD_SOURCE_ERRORS: Record<string, string> = {
   source_limit: "games.src.add.err.limit",
   source_blocked: "games.src.add.err.blocked",
   rate_limited: "games.src.add.err.rate",
+  // 是我們讀 GitHub 太頻繁，不是作者填錯：不能叫他去檢查倉庫
+  github_rate_limited: "games.src.err.rate",
 };
 
 /** 讀取其他源失敗的錯誤碼 → 文案槽（api-contract §4.3）；沒對上的當成讀不到 */

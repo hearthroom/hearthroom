@@ -19,6 +19,7 @@ import CardUsedComponents from "../src/components/CardUsedComponents.vue";
 import ComponentsPage from "../src/pages/ComponentsPage.vue";
 import ComponentPage from "../src/pages/ComponentPage.vue";
 import SourcePage from "../src/pages/SourcePage.vue";
+import AddSourceDialog from "../src/components/AddSourceDialog.vue";
 import zhHant from "../src/locales/zh-Hant.json";
 
 const flush = async () => { for (let i = 0; i < 6; i++) { await new Promise((r) => setTimeout(r, 0)); await nextTick(); } };
@@ -111,6 +112,26 @@ describe("component library", () => {
     session.ready = true as never; await flush();
     expect(el.querySelector(".spage__ghosts")).toBeNull();
     expect(el.querySelector(".spage__login")).not.toBeNull();
+  });
+
+  it.each([
+    ["github_rate_limited", "GitHub"],
+    ["source_unreachable", "請確認它是公開的"],
+  ])("tells an author adding a source what went wrong: %s", async (code, words) => {
+    vi.stubGlobal("fetch", vi.fn(async () => Response.json({ error: code, code }, { status: 503 })));
+    const el = document.createElement("div"); document.body.append(el);
+    const pinia = createPinia(); setActivePinia(pinia); const session = useSession(pinia);
+    session.me = { accountNumId: 1 } as never; session.accessToken = (async () => "tok") as never;
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:p(.*)*", component: { template: "<div />" } }] });
+    await router.push(COMPONENTS_PATH);
+    app = createApp({ render: () => h(AddSourceDialog) }).use(pinia).use(router).use(i18n); app.mount(el); await flush();
+    const input = document.querySelector<HTMLInputElement>("#addsrc-input")!;
+    input.value = "github:alice/kit"; input.dispatchEvent(new Event("input")); await flush();
+    document.querySelector("form.addsrc")!.dispatchEvent(new Event("submit", { cancelable: true })); await flush();
+    const said = document.querySelector("#addsrc-err")?.textContent ?? "";
+    expect(said).toContain(words);
+    if (code === "github_rate_limited") expect(said).not.toContain("公開");
+    expect(input.value).toBe("github:alice/kit");
   });
 
   it("says nothing about games when the library is empty", async () => {
