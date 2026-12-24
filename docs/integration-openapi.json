@@ -5457,7 +5457,7 @@
           "Models"
         ],
         "summary": "How one model lane did over the last 24 hours",
-        "description": "Success rate, reasons for failures, refusals and waiting times of one lane, taken from how its replies to players ended. Percentages and seconds only, no counts. The same figures as `laneScore` in the /models catalog, which can be cached a little longer; `generatedAtMs` says when they were read.",
+        "description": "Success rate, reasons for failures, refusals and waiting times of one lane, taken from how its replies to players ended. Percentages and seconds only, no counts. The same figures as `laneScore` in the /models catalog, which can be cached a little longer; `generatedAtMs` says when they were read. Whether the lane is out of order right now is in `status.circuitBreaker.state` of the catalog, not here.",
         "security": [
           {
             "userToken": []
@@ -21096,6 +21096,23 @@
             "format": "int64",
             "description": "Age of the newest availability evidence."
           },
+          "circuitBreaker": {
+            "type": "object",
+            "required": [
+              "state"
+            ],
+            "properties": {
+              "state": {
+                "type": "string",
+                "enum": [
+                  "closed",
+                  "open",
+                  "half_open"
+                ],
+                "description": "Whether messages are sent to this lane right now: `closed` = yes; `open` = no, the lane is out of order; `half_open` = being tried again."
+              }
+            }
+          },
           "probeOnly": {
             "type": "boolean",
             "description": "Status is based on synthetic probes only."
@@ -21224,7 +21241,7 @@
               "few",
               "enough"
             ],
-            "description": "How much there is to go by: `none` = no records, or none could be read; `few` = fewer than 10, or nearly every player was refused; `enough` = percentages are given. Without `enough`, show that there is too little data, not 0%."
+            "description": "How much there is to go by: `none` = no records, or none could be read; `few` = fewer than 10, or nearly every player was refused; `enough` = percentages are given. Without `enough`, show `strict` if it is set and otherwise that there is too little data, not 0%."
           },
           "strict": {
             "type": "boolean",
@@ -21288,7 +21305,7 @@
               "few",
               "enough"
             ],
-            "description": "How much there is to go by: `none` = no records, or none could be read; `few` = fewer than 10, or nearly every player was refused; `enough` = percentages are given. Without `enough`, show that there is too little data, not 0%."
+            "description": "How much there is to go by: `none` = no records, or none could be read; `few` = fewer than 10, or nearly every player was refused; `enough` = percentages are given. Without `enough`, show `strict` if it is set and otherwise that there is too little data, not 0%."
           },
           "strict": {
             "type": "boolean",
@@ -21407,7 +21424,7 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 100,
-                  "description": "Success percent of the hour. Absent when there is too little to go by, or while too few players used the lane; `state` can still be known then."
+                  "description": "Success percent of the hour. Absent when too few players used the lane in that hour; `state` can still be known then."
                 },
                 "state": {
                   "type": "string",
