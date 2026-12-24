@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "遊戲卡裡的訊息沒送出去時，你打的字現在會留在輸入框，不用重打。",
+    "zh-Hans": "游戏卡里的消息没发出去时，你打的字现在会留在输入框，不用重新输入。",
+    "en": "When a message in a game card can’t be sent, what you typed now stays in the text box.",
+    "ja": "ゲームカードでメッセージを送れなかったとき、入力した文章が入力欄に残るようになりました。",
+    "ko": "게임 카드에서 메시지를 보내지 못해도 이제 쓴 내용이 입력창에 그대로 남아요."
+  }
+}
