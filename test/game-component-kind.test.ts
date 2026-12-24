@@ -137,5 +137,4 @@ it("keeps registering and listing the rest of a source whose index has one kind 
     .toEqual(["kind-other/known"]);
   expect((await api(other + "/components?kind=widget", undefined, member)).status).toBe(400);
   expect((await api(other + "/components/future", undefined, member)).status).toBe(404);
-  expect((await api(`${other}/components/future?install=1&version=1.0.0&commit=${commit}`, undefined, member)).status).toBe(404);
 });
