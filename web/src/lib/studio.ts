@@ -13,9 +13,6 @@ export interface Skill {
   /** 搭一張參考圖效果最好：畫面上提醒作者加。 */
   wantsReference?: boolean;
 }
-/** 寫一份計畫大約幾點：依規劃用的線路實測推算，換線路或改價時一起改。 */
-export const PLAN_CREDITS = { typical: 3, max: 10 };
-
 export const SKILLS: Skill[] = [
   { id: "portrait", shape: "tall", count: 1 },
   { id: "banner", shape: "wide", count: 1 },

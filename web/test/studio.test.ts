@@ -23,13 +23,13 @@ const mocks = vi.hoisted(() => ({
   folders: vi.fn(),
   upload: vi.fn(),
   plan: vi.fn(),
-  canPlan: vi.fn(),
+  planEstimate: vi.fn(),
   remove: vi.fn(),
 }));
 vi.mock("../src/lib/connections", () => ({ accountToken: mocks.token, connectAccount: mocks.connect }));
 vi.mock("../src/lib/media-generation", async (original) => ({
   ...await original<typeof import("../src/lib/media-generation")>(),
-  generationClient: () => ({ models: mocks.models, list: mocks.list, create: mocks.create, wait: mocks.wait, save: mocks.save, plan: mocks.plan, canPlan: mocks.canPlan, remove: mocks.remove }),
+  generationClient: () => ({ models: mocks.models, list: mocks.list, create: mocks.create, wait: mocks.wait, save: mocks.save, plan: mocks.plan, planEstimate: mocks.planEstimate, remove: mocks.remove }),
 }));
 vi.mock("../src/lib/api", async (actual) => ({ ...(await actual<object>()), fetchLibraryFolders: mocks.folders, uploadImage: mocks.upload }));
 vi.mock("../src/lib/track", () => ({ track: () => {} }));
@@ -64,7 +64,7 @@ async function mount(path = "/studio", withModels = true, profileLate = false) {
   mocks.token.mockResolvedValue("token-harbor");
   mocks.connect.mockResolvedValue(undefined);
   if (withModels) mocks.models.mockResolvedValue(models);
-  if (!mocks.canPlan.getMockImplementation()) mocks.canPlan.mockResolvedValue(false);
+  if (!mocks.planEstimate.getMockImplementation()) mocks.planEstimate.mockResolvedValue(null);
   mocks.folders.mockResolvedValue([{ folderId: "f1", name: "Mira", imageCount: 2 }]);
   const pinia = createPinia();
   setActivePinia(pinia);
@@ -122,13 +122,13 @@ it("waits for the account after a sign-in instead of saying it cannot generate",
 
 it("tells the author what a plan costs before writing one", async () => {
   mocks.list.mockResolvedValue({ tasks: [], next: null });
-  mocks.canPlan.mockResolvedValueOnce(true);
+  mocks.planEstimate.mockResolvedValueOnce({ typical: 4, max: 15 });
   await mount();
   root.querySelector<HTMLButtonElement>(".composer__chips .pill")!.click();
   await settle();
   root.querySelectorAll<HTMLButtonElement>(".pop__row")[1]!.click();
   await settle();
-  expect(root.querySelector("p.composer__tip")?.textContent).toContain("about 3 credits to write, up to about 10");
+  expect(root.querySelector("p.composer__tip")?.textContent).toContain("about 4 credits, up to about 15");
 });
 
 it("generates with a skill and the chosen ratio, and leaves the result in the cache unsaved", async () => {
@@ -262,7 +262,7 @@ it("asks for a fresh sign-in when this sign-in lacks the generation permission",
 
 // Agent 模式：想法排成計畫、作者改過才生成；第一組先畫，「同一個角色」的幾組拿它的第一張當參考圖。
 it("plans a set from one idea, lets the author edit it, and draws the followers from the first result", async () => {
-  mocks.canPlan.mockResolvedValue(true);
+  mocks.planEstimate.mockResolvedValue({ typical: 3, max: 12 });
   mocks.list.mockResolvedValue({ tasks: [], next: null });
   mocks.plan.mockResolvedValue({ summary: "A card kit for Mira", credits: 3, shots: [
     { title: "Portrait", skill: "portrait", prompt: "Mira, silver hair, navy coat, full body", shape: "tall", count: 1, reference: "none" },
@@ -309,7 +309,7 @@ it("plans a set from one idea, lets the author edit it, and draws the followers 
 });
 
 it("says so when the plan comes back unusable, and hides agent mode where the server has none", async () => {
-  mocks.canPlan.mockResolvedValue(true);
+  mocks.planEstimate.mockResolvedValue({ typical: 3, max: 12 });
   mocks.list.mockResolvedValue({ tasks: [], next: null });
   mocks.plan.mockRejectedValue(new ApiError(502, "unusable", "plan_unreadable"));
   await mount();
@@ -323,7 +323,7 @@ it("says so when the plan comes back unusable, and hides agent mode where the se
   expect(root.querySelector(".plan")).toBeNull();
   app.unmount();
   root.remove();
-  mocks.canPlan.mockResolvedValue(false);
+  mocks.planEstimate.mockResolvedValue(null);
   await mount();
   expect([...root.querySelectorAll(".pill")].some((b) => b.textContent?.trim() === "Generate")).toBe(false);
 });
