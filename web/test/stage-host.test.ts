@@ -14,24 +14,24 @@ describe("sandboxOptions", () => {
   beforeEach(() => vi.resetAllMocks());
   it('prefetches saved state before handshake and consumes it only once', async () => {
     const { sandboxOptions } = await import('../src/lib/stage-host');
-    let finish!: (value: Record<string, unknown>) => void;
+    let finish!: (value: Awaited<ReturnType<typeof fetchCardSaves>>) => void;
     vi.mocked(fetchCardSaves).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     const o = sandboxOptions('localhost', session, 'arkolink');
     const prefetch = o.prefetch('role');
     await vi.waitFor(() => expect(fetchCardSaves).toHaveBeenCalledWith('role', 't', 'arkolink'));
     const load = o.saves.load('role');
-    finish({ checkpoint: 7 });
+    finish({ saves: { checkpoint: 7 }, versions: null });
     await prefetch;
     await expect(load).resolves.toEqual({ checkpoint: 7 });
     expect(fetchCardSaves).toHaveBeenCalledTimes(1);
-    vi.mocked(fetchCardSaves).mockResolvedValueOnce({ checkpoint: 8 });
+    vi.mocked(fetchCardSaves).mockResolvedValueOnce({ saves: { checkpoint: 8 }, versions: null });
     await expect(o.saves.load('role')).resolves.toEqual({ checkpoint: 8 });
   });
 
   it('搬過的沙箱卡：舊版本清單跟存檔一起先問，掛殼時接同一趟；重新掛殼才重問', async () => {
     localStorage.clear();
     const { sandboxOptions } = await import('../src/lib/stage-host');
-    vi.mocked(fetchCardSaves).mockResolvedValue({});
+    vi.mocked(fetchCardSaves).mockResolvedValue({ saves: {}, versions: null });
     vi.mocked(fetchSandboxSources).mockResolvedValue(['older']);
     const o = sandboxOptions('sukisuki.ai', session, 'arkolink', false, false, () => '100216');
     // 沒搬過：不替一般卡多一次查詢
@@ -50,10 +50,10 @@ describe("sandboxOptions", () => {
     const { sandboxOptions } = await import('../src/lib/stage-host');
     let token = 'first';
     const o = sandboxOptions('localhost', { accessToken: async () => token }, 'arkolink');
-    vi.mocked(fetchCardSaves).mockResolvedValue({ old: true });
+    vi.mocked(fetchCardSaves).mockResolvedValue({ saves: { old: true }, versions: null });
     await o.prefetch('role');
     token = 'second';
-    vi.mocked(fetchCardSaves).mockResolvedValue({ current: true });
+    vi.mocked(fetchCardSaves).mockResolvedValue({ saves: { current: true }, versions: null });
     await expect(o.saves.load('role')).resolves.toEqual({ current: true });
     expect(fetchCardSaves).toHaveBeenLastCalledWith('role', 'second', 'arkolink');
     await o.prefetch('role');
@@ -75,11 +75,12 @@ describe("sandboxOptions", () => {
       const later = (ms: number, fail = false) => new Promise<void>((done, no) => setTimeout(() => (fail ? no(new Error('offline')) : done()), ms));
       const toasts = () => stageToasts.list.length;
       stageToasts.list = [];
+      let versioned = false;
       const reopen = async (writes: Promise<void>[], role = 'role') => {
-        vi.mocked(fetchCardSaves).mockReset().mockResolvedValue({ checkpoint: 'new' });
+        vi.mocked(fetchCardSaves).mockReset().mockResolvedValue({ saves: { checkpoint: 'new' }, versions: null });
         for (const write of writes) { vi.mocked(putCardSave).mockReturnValueOnce(write); o.saves.set('role', 'checkpoint', 1).catch(() => {}); }
         const from = Date.now(); let read = 0;
-        const load = o.saves.load(role).then((saves) => { read = Date.now() - from; return saves; });
+        const load = (role === 'role' && versioned ? o.saves.versions!.open(role).then(({ saves }) => saves) : o.saves.load(role)).then((saves) => { read = Date.now() - from; return saves; });
         await vi.advanceTimersByTimeAsync(900);
         const early = toasts();
         await vi.advanceTimersByTimeAsync(9100);
@@ -91,6 +92,8 @@ describe("sandboxOptions", () => {
       expect(await reopen([later(500)])).toEqual({ read: 500, shown: false });
       expect((await reopen([later(300), later(700)])).read).toBe(700);
       expect((await reopen([later(500, true)])).read).toBe(500);
+      versioned = true;
+      expect((await reopen([later(500)])).read).toBe(500);
       // 別張卡的不等；卡住的最多等 4 秒
       expect((await reopen([later(500)], 'other-role')).read).toBe(0);
       expect((await reopen([later(60_000)])).read).toBe(4000);
@@ -103,7 +106,7 @@ describe("sandboxOptions", () => {
       const { sandboxOptions, stageToasts } = await import('../src/lib/stage-host');
       const o = sandboxOptions('localhost', session, 'arkolink');
       stageToasts.list = [];
-      vi.mocked(fetchCardSaves).mockResolvedValue({});
+      vi.mocked(fetchCardSaves).mockResolvedValue({ saves: {}, versions: null });
       vi.mocked(putCardSave).mockReturnValueOnce(new Promise((done) => setTimeout(done, 1500)));
       void o.saves.set('role', 'checkpoint', 1); void o.saves.load('role');
       await vi.advanceTimersByTimeAsync(990); expect(stageToasts.list).toEqual([]);
@@ -116,7 +119,7 @@ describe("sandboxOptions", () => {
   it('retries a failed prefetch at handshake instead of inventing empty saves', async () => {
     const { sandboxOptions } = await import('../src/lib/stage-host');
     const o = sandboxOptions('localhost', session);
-    vi.mocked(fetchCardSaves).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ checkpoint: 7 });
+    vi.mocked(fetchCardSaves).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ saves: { checkpoint: 7 }, versions: null });
     await o.prefetch('role');
     await expect(o.saves.load('role')).resolves.toEqual({ checkpoint: 7 });
     expect(fetchCardSaves).toHaveBeenCalledTimes(2);
@@ -127,7 +130,7 @@ describe("sandboxOptions", () => {
       const { sandboxOptions } = await import('../src/lib/stage-host');
       const o = sandboxOptions('localhost', session, 'arkolink');
       const down = Object.assign(new Error('temporarily_unavailable'), { status: 503 });
-      vi.mocked(fetchCardSaves).mockRejectedValueOnce(down).mockRejectedValueOnce(down).mockResolvedValueOnce({ checkpoint: 7 });
+      vi.mocked(fetchCardSaves).mockRejectedValueOnce(down).mockRejectedValueOnce(down).mockResolvedValueOnce({ saves: { checkpoint: 7 }, versions: null });
       const read = o.saves.load('role');
       await vi.runAllTimersAsync();
       await expect(read).resolves.toEqual({ checkpoint: 7 });
