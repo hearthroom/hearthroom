@@ -4,6 +4,7 @@
  * 數字一律從面板與獎表來，這裡不寫死 7、14、28、04:00。
  */
 import { stageDone, type Newcomer, type NewcomerStage, type RewardPlan, type RewardsPanel, type RewardTask } from "./rewards";
+import { zonedToEpoch } from "./zoned-time";
 import { XMAS_2026 } from "../../../shared/xmas-2026";
 
 export type HeroState = "first" | "normal" | "day3" | "day7" | "two" | "done" | "brokenCard" | "brokenNoCard";
@@ -60,7 +61,7 @@ export function trackNodes(p: RewardsPanel): TrackNode[] {
   });
 }
 
-type PlanLike = Pick<RewardPlan, "checkin"> | { checkin?: RewardPlan["checkin"] } | null | undefined;
+type PlanLike = Partial<Pick<RewardPlan, "checkin" | "tasks" | "timezone" | "dayStartHour">> | null | undefined;
 
 const milestoneDays = (chest: string, plan: PlanLike): number | null => {
   const hit = plan?.checkin?.milestones?.find((m) => m.chest === chest);
@@ -129,7 +130,19 @@ export const bigChestAt = (at?: string | null): boolean => {
   return ms >= BIG_CHEST.start && ms < BIG_CHEST.end;
 };
 
-export function chestTitle(chest: string, plan: PlanLike, at?: string | null): CopyRef {
+export function chestTitle(chest: string, plan: PlanLike, at?: string | null, dailyChestCountsUnclaimed?: boolean): CopyRef {
+  if (chest === "daily_all" && dailyChestCountsUnclaimed !== undefined) {
+    return { key: dailyChestCountsUnclaimed ? "task.chest.dailyTitle" : CHEST_KEY.daily_all };
+  }
+  if (chest === "daily_all" && plan?.tasks?.dailyAll?.minCompleted) {
+    const transition = plan.tasks.dailyTransition;
+    if (!transition) return { key: "task.chest.dailyTitle" };
+    if (at && plan.timezone && plan.dayStartHour != null) {
+      const hour = String(plan.dayStartHour).padStart(2, "0");
+      const cutoff = zonedToEpoch(`${transition.from}T${hour}:00`, plan.timezone);
+      if (cutoff != null && Date.parse(at) >= cutoff) return { key: "task.chest.dailyTitle" };
+    }
+  }
   if ((chest === "daily" || chest === "day3" || chest === "day7") && bigChestAt(at)) return { key: "checkin.box.xmas" };
   if (CHEST_KEY[chest]) return { key: CHEST_KEY[chest] };
   const days = milestoneDays(chest, plan);
@@ -207,13 +220,14 @@ export function expiryNotice(
   return null;
 }
 
-export type TaskCta = "chat" | "tryNew" | "comment" | "rate" | "copyLink" | "reply";
+export type TaskCta = "chat" | "tryNew" | "newChart" | "comment" | "rate" | "copyLink" | "reply";
 export interface TaskView { title: string; progress: string; cta: string; action: TaskCta; chest: boolean }
 
 const TASKS: Record<string, { title: string; progress: string; action: TaskCta }> = {
   turns: { title: "task.chat5.title", progress: "task.progress.turns", action: "chat" },
   new_work_turns: { title: "task.tryNew.title", progress: "task.progress.turns", action: "tryNew" },
   new_work_main_turns: { title: "task.tryNew.title", progress: "task.progress.turns", action: "tryNew" },
+  new_chart_view: { title: "task.newChart.title", progress: "task.progress.visits", action: "newChart" },
   comment: { title: "task.comment.title", progress: "task.progress.items", action: "comment" },
   rating: { title: "task.rate.title", progress: "task.progress.ratings", action: "rate" },
   share_open: { title: "task.shareOpen.title", progress: "task.progress.people", action: "copyLink" },

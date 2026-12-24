@@ -57,7 +57,7 @@ import { edgeRequest } from './client-ip';
 import { bumpOp, bumpApiProxy, failureRoute, refreshRewardBacklog } from './ops-metrics';
 import { bindMetricsDb, flushMetricsWithRetry, parseMetricsFlushMs } from './metrics-buffer';
 import { apiProxyRequestPath, proxyApi } from './api-proxy';
-import { accountAuthRoutes, accountAuthMaintenance, canReadSiteSession, siteSessionCookie, syncNickname } from './account-auth';
+import { accountAuthRoutes, accountAuthMaintenance, canReadSiteSession, siteSessionCookie, siteSessionIdentity, syncNickname } from './account-auth';
 import { PROVIDER_ENVELOPE_PATH, providerEnvelopeRoutes } from './credential-envelope-cutover';
 import { CREDENTIAL_MOVE_CRON, runCredentialMove } from './credential-move';
 import { snapshot } from './snapshot-cache';
@@ -91,7 +91,7 @@ import {privatePlayerCard} from './private-player';
 import {publicPosition,publicCandidates,publicCandidatePage,parsePublicCandidates,bindCachedFirstPage} from './work-pagination';
 import { sukiRoutes, sukiRecall } from "./suki";
 import { rewardRoutes } from "./rewards";
-import { rewardEventRoutes, reportComment as reportRewardComment, reportCommentRemoved, reportRating, rewardEventMaintenance, flushRewardEvents } from "./reward-events";
+import { rewardEventRoutes, reportComment as reportRewardComment, reportCommentRemoved, reportRating, rewardEventMaintenance, flushRewardEvents, newChartProof } from "./reward-events";
 import { maintainUpdates, updateLocale, updatesRoutes } from "./updates";
 import { hostGateway, hostingKey, submitHosted, hostingDecision, beginHostedEdit } from "./hosting";
 import { drainSealJobs, processSealJob } from "./hosting-seal-queue";
@@ -885,7 +885,29 @@ function refreshPublicBoard(c: PublicBoardContext, key: string): void {
     .finally(() => { boardRefreshes.delete(key); }));
 }
 
-app.get("/v1/cards", c => publicBoard(c, boardRefreshEnvs.has(c.env) ? "refresh" : "normal"));
+app.get("/v1/cards", async c => {
+  const refresh = boardRefreshEnvs.has(c.env);
+  const response = await publicBoard(c, refresh ? "refresh" : "normal");
+  // 所有榜單快取只保存共用內容。實際讀取成功後才在個別回應簽發憑證，不讓預載或背景刷新取得。
+  if (refresh || response.status !== 200 || c.req.raw.method !== "GET" || c.req.query("sort") !== "new" ||
+      ["author", "game", "q", "fandom", "period"].some(k => c.req.query(k)) ||
+      /prefetch|prerender/i.test([c.req.header("Purpose"), c.req.header("Sec-Purpose")].join(" "))) return response;
+  const proof = await chartProofForViewer(c).catch(() => null);
+  if (proof) {
+    response.headers.set("X-New-Chart-Proof", proof);
+    response.headers.set("Cache-Control", "private, no-store");
+  }
+  return response;
+});
+
+async function chartProofForViewer(c: PublicBoardContext) {
+  const bearer = bearerOf(c);
+  if (!bearer && !siteSessionCookie(c.req.header("Cookie"))) return null;
+  const provider = providerOf(c);
+  const me = await (bearer ? requestIdentity(c, bearer, provider) : siteSessionIdentity(c, provider));
+  if (!me || me.accountClass === "test") return null;
+  return newChartProof(c.env, provider, me.accountNumId, Date.now());
+}
 
 /** 介紹頁的置頂文章（shared/landing-posts.ts）：清單空就回空陣列，前端整區不畫 */
 app.get("/v1/landing/posts", async (c) => {
