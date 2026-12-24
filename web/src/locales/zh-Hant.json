@@ -685,6 +685,8 @@
   "state.temporaryBusy": "伺服器暫時忙碌，請重新整理再試。",
   "state.refresh": "重新整理",
   "error.invalidArguments": "有欄位不符合規則，請檢查內容後再試一次。",
+  "error.invalidArguments.model_unavailable": "卡片指定的模型無法使用，這次的修改沒有儲存。請換成可用的模型，或移除模型設定後再儲存。",
+  "error.invalidArguments.model_unconfirmed": "暫時無法確認指定的模型能不能用，這次的修改沒有儲存。請稍後再試。",
   "error.roleInReview": "這張卡正在主站審核中，審核期間不能修改。",
   "error.visibilityRequiresReview": "要公開這張卡得先通過主站審核。",
   "error.publicRoleRequiresClone": "這是別人的公開卡，要改請先複製成自己的。",
