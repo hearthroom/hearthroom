@@ -113,7 +113,8 @@ export function createMonotonicNow(wallNow: () => number, monoNow: () => number)
   };
 }
 
-const monotonicDateNow = createMonotonicNow(Date.now.bind(Date), () => performance.now());
+// 先綁住真的 performance.now：有的測試只假 performance、不假 Date，Date.now 不能跟著假時間走。
+const monotonicDateNow = createMonotonicNow(Date.now.bind(Date), performance.now.bind(performance));
 Date.now = monotonicDateNow;
 if (typeof window !== 'undefined' && window.Date && window.Date !== Date) {
   window.Date.now = monotonicDateNow;

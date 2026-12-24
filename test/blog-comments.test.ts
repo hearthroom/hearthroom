@@ -80,7 +80,7 @@ describe("文章留言", () => {
     expect((await state({ status: "unpublished" })).status).toBe(200);
     expect(await json(await send(path, "mod", "POST", { days: 7, reason: "廣告", operationId: op() }))).toMatchObject({ removed: 1 });
     // Explicit past publishAt keeps livePost() independent of wall-clock backward steps.
-  expect((await state({ status: "published", publishAt: 1_000_000 })).status).toBe(200);
+    expect((await state({ status: "published", publishAt: 1_000_000 })).status).toBe(200);
     expect((await json(await list("other"))).comments).toContainEqual(expect.objectContaining({ commentId: article, status: "visible" }));
     expect((await env.DB.prepare("SELECT status FROM comments WHERE id=?").bind(card).first())).toEqual({ status: "removed" });
   });

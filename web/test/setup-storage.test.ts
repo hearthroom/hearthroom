@@ -51,6 +51,13 @@ describe("monotonic Date.now for Vue event delegation", () => {
     expect(clicked.value).toBe(1);
   });
 
+  it("does not follow a faked performance clock when Date itself is not faked", () => {
+    const before = Date.now();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    vi.advanceTimersByTime(3_600_000);
+    expect(Date.now() - before).toBeLessThan(60_000);
+  });
+
   it("still lets vi.useFakeTimers and vi.setSystemTime control Date.now", () => {
     const fixed = Date.parse("2026-12-24T00:00:00Z");
     vi.useFakeTimers({ toFake: ["Date"] });
