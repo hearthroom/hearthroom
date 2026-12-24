@@ -13,6 +13,7 @@ vi.mock("../src/lib/conv-import", async (original) => ({
   getImportJob: api.read, listImportJobs: api.list, createImportJob: api.create, commitImportJob: api.commit,
   retryImportJob: api.retry, uploadFileResumable: api.upload,
 }));
+vi.mock("../src/lib/import-closed", () => ({ IMPORTS_CLOSED: true }));
 vi.mock("../src/lib/session", () => ({ useSession: () => ({ accessToken: async () => "test" }) }));
 vi.mock("../src/lib/play-authorization", () => ({ ensurePlayAuthorization: async () => true }));
 vi.mock("../src/lib/play-card", () => ({ resolvePlayCard: async () => ({ number: "1", roleId: "card" }) }));
@@ -53,6 +54,13 @@ it("keeps the preview but cannot start the import", async () => {
   untouched();
 });
 
+it("does not suggest a shorter file when the preview is too long", async () => {
+  await open({ status: "ready_for_preview", preview: { messageCount: 90000, userCount: 45000, assistantCount: 45000, stateSnapshotCount: 0, totalDiagnostics: 0, tooLong: true } });
+  expect(root.textContent).toContain(NOTICE);
+  expect(root.textContent).not.toContain("較短");
+  expect(labels()).toEqual(["取消匯入"]);
+});
+
 it("does not continue an unfinished upload or a failed import, and still allows cancelling", async () => {
   await open({ status: "uploading" });
   expect(root.textContent).toContain(NOTICE);
@@ -90,8 +98,8 @@ it.each(["insufficient_balance", "credit_cap_exceeded", "refusal", "model_unavai
 });
 
 it("leaves a running rebuild as it was", async () => {
-  await open({ status: "memory_running", memoryCompletedSegments: 16, memoryTotalSegments: 25, memoryEstimatedCredits: 32 });
-  expect(root.textContent).toContain("已完成 16 段");
+  await open({ status: "memory_running", memoryCompletedMessages: 160, memoryTotalMessages: 250, memoryEstimatedCredits: 32 });
+  expect(root.textContent).toContain("已整理 160／共 250 則");
   expect(root.textContent).not.toMatch(new RegExp(`${NOTICE}|${STOPPED}`));
 });
 

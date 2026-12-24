@@ -17,7 +17,7 @@ vi.mock("../src/lib/stage-host", () => ({
   ensureStage: vi.fn(async () => ({ name: "FakeStage", render: () => h("div", { "data-stage-ok": "" }, "Stage Ready") })),
   preloadStage: async () => {},
   remergeStageMessages: vi.fn(),
-  stageToasts: { list: [] },
+  stageToasts: { list: [] }, stageNotices: { list: [] },
 }));
 vi.mock("../src/lib/share-ref", async (original) => ({
   ...(await original<typeof import("../src/lib/share-ref")>()),
@@ -202,6 +202,7 @@ describe("CardPage retryable 503 recovery", () => {
         if (url.includes("/platforms")) return responseOf({ platforms: [] });
         if (url.includes("/versions")) return responseOf({ items: [], page: 1, hasMore: false });
         if (url.includes("/comments")) return responseOf({ total: 0, comments: [], isRoleCreator: false });
+        if (url.includes("/leaderboard")) return responseOf({ list: [], self: null, total: 0, offset: 0, nextOffset: null, selfState: "guest" });
         return responseOf({ error: "not_found" }, 404);
       }),
     );

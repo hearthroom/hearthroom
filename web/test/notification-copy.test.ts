@@ -16,7 +16,7 @@ const notice = (kind: string): CommunityNotice => ({ id: 'fixture', kind, path: 
 // Include sparse payloads: dedicated detail branches must retain plain labels.
 const kinds = [
   'comment_reply', 'comment_like', 'card_comments', 'followed_work',
-  'review_result', 'review_reminder', 'review_reminder_expired', 'comment_removed',
+  'review_result', 'review_reminder', 'review_reminder_expired', 'review_hold_released', 'comment_removed',
   'registration_pack', 'campaign_rule_notice', 'report_shipped', 'suki_recall',
   'share_needs_info', 'share_approved', 'share_rejected', 'share_paid', 'share_queued',
   'enforcement_notice', 'enforcement_result', 'card_moderation',

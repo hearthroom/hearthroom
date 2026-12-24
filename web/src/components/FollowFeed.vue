@@ -82,12 +82,12 @@ onBeforeUnmount(() => {
   <section class="feed" :aria-label="$t('library.feed')">
     <div v-if="!session.me" class="empty panel">
       <p class="empty__title">{{ $t('library.feedGuest') }}</p>
-      <RouterLink class="btn btn--primary btn--lg" :to="lp('/login?returnTo=' + encodeURIComponent(lp('/?mode=following')))">{{ $t('nav.login') }}</RouterLink>
+      <RouterLink class="btn btn--primary btn--lg" data-board-control="following_login" :to="lp('/login?returnTo=' + encodeURIComponent(lp('/?mode=following')))">{{ $t('nav.login') }}</RouterLink>
     </div>
     <template v-else>
-      <div v-if="items.length || followsAnyone" class="feed__intro"><RouterLink :to="lp('/library?tab=following')">{{ $t('library.manageFollowing') }} →</RouterLink></div>
+      <div v-if="items.length || followsAnyone" class="feed__intro"><RouterLink :to="lp('/library?tab=following')" data-board-control="manage_following">{{ $t('library.manageFollowing') }} →</RouterLink></div>
       <div v-if="failed && !items.length" class="notice notice--error feed__error" role="alert">
-        <p>{{ $t('home.firstError') }}</p><button class="btn" @click="next">{{ $t('home.retry') }}</button>
+        <p>{{ $t('home.firstError') }}</p><button class="btn" data-board-control="retry" @click="next">{{ $t('home.retry') }}</button>
       </div>
       <template v-else-if="!items.length && loading">
         <p class="sr-only" role="status">{{ $t('home.loading') }}</p>
@@ -96,14 +96,14 @@ onBeforeUnmount(() => {
       <div v-else-if="empty" class="empty panel">
         <p class="empty__title">{{ $t(followsAnyone ? 'library.feedQuietTitle' : 'library.followingEmpty') }}</p>
         <p class="empty__hint muted">{{ $t(followsAnyone ? 'library.feedQuietHint' : 'library.feedEmptyHint') }}</p>
-        <button class="btn btn--primary btn--lg" type="button" @click="emit('discover')">{{ $t('library.browseToday') }}</button>
+        <button class="btn btn--primary btn--lg" type="button" data-board-control="browse_today" @click="emit('discover')">{{ $t('library.browseToday') }}</button>
       </div>
       <CardGrid v-else-if="items.length" :cards="items" />
     </template>
     <div ref="sentinel" class="stream-tail">
       <template v-if="items.length">
         <div v-if="failed" class="notice notice--error feed__error" role="alert">
-          <p>{{ $t('home.appendError') }}</p><button class="btn" @click="next">{{ $t('home.retry') }}</button>
+          <p>{{ $t('home.appendError') }}</p><button class="btn" data-board-control="retry" @click="next">{{ $t('home.retry') }}</button>
         </div>
         <template v-else-if="loading">
           <p class="sr-only" role="status">{{ $t('home.loading') }}</p>
@@ -111,7 +111,7 @@ onBeforeUnmount(() => {
         </template>
         <div v-else-if="done" class="stream-end" role="status">
           <p>{{ $t('home.end') }}</p>
-          <button class="btn btn--ghost" type="button" @click="emit('top')">{{ $t('home.top') }}</button>
+          <button class="btn btn--ghost" type="button" data-board-control="back_to_top" @click="emit('top')">{{ $t('home.top') }}</button>
         </div>
       </template>
     </div>

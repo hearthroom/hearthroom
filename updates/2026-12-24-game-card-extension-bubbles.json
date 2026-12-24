@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "遊戲卡裡，擴充設計的對話氣泡樣式現在會正常顯示，之前的訊息也一樣。",
+    "zh-Hans": "游戏卡里，扩展包设计的对话气泡样式现在会正常显示，之前的消息也一样。",
+    "en": "In game cards, chat bubble styles from extensions now show up, on earlier messages too.",
+    "ja": "ゲームカードで、拡張パックの吹き出しデザインが過去の分も含めて表示されるようになりました。",
+    "ko": "게임 카드에서 확장팩의 말풍선 디자인이 이전 메시지까지 제대로 보여요."
+  }
+}

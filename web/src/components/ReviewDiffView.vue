@@ -179,9 +179,10 @@ const previousRows = computed(() => {
         </section>
 
         <p v-if="summary!.unchanged" class="rd__state" data-diff-state="unchanged">
-          {{ $t(ready.baseKind === "rejected" ? "reviewV2.diff.unchanged.rejected" : "reviewV2.diff.unchanged.approved") }}
+          {{ $t("reviewV2.diff.unchanged") }}
         </p>
         <template v-else>
+          <p class="rd__state" data-diff-cover-scope>{{ $t("reviewV2.diff.coverNotCompared") }}</p>
           <ul v-if="chips.length" class="rd__chips" data-diff-chips>
             <li v-for="c in chips" :key="c" class="chip rd__chip">{{ c }}</li>
           </ul>

@@ -12,7 +12,7 @@
  * 所以先把 roleId 對回卡（原稿、任一版託管、任一副本都算同一張），寫到 `card:<卡號>` 這一份；
  * 讀的時候連同這張卡以前各版留下的列一起讀，同一個 key 取最新的——舊玩家的存檔不用遷移就接得上。
  *
- * 每一格有版本（migrations 0235），任何寫入都會換。寫入時可以附「我看到的是哪一版」，不同就不寫（checkedSave）；
+ * 每一格有版本（migrations 0236），任何寫入都會換。寫入時可以附「我看到的是哪一版」，不同就不寫（checkedSave）；
  * 沒附的照舊直接寫（putSave）。設計：docs CardSaveVersionCondition V0.3。
  */
 import { getCardSaveTarget } from "./cards";

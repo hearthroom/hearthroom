@@ -10,13 +10,13 @@ import { stageAvailable } from "@stage-site";
  * 每列標出送審類型（首次送審／更新／退回後再送／重新審核，由伺服器依上次結果判定）與第幾次送審；
  * 重新審核不標次數（審的是已發布的那一版，作者送了幾次跟這次無關）。
  *
- * 冷凍並討論的卡照樣列著，標出冷凍人；領了只能看、不能決定。冷凍人自己在這裡就能解凍
- * （管理員解別人的冷凍要寫理由，在審核頁做）。
+ * 冷凍並討論的卡照樣列著，標出冷凍人與理由；領了只能看、不能決定。任何審核員都能在這裡解凍，
+ * 解別人的先展開理由欄（卡可能正被別人領著，進不了審核頁）。
  *
  * 領取與開始審是同一顆按鈕（2026-11-02 體檢 R1）：以前領取不導頁、「查看」又隨時可按，
  * 太早點就撞進「請先領取」。現在只有領成功才進詳情；領取送出中這一列的按鈕都不能按。
  */
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { ApiError, claimReview, dropReview, fetchReviewQueue, releaseReview, restoreReview, returnReviewToNew, unholdReview, type ReviewBatchGroup, type ReviewQueueCounts, type ReviewQueueItem, type ReviewQueueTab } from "@/lib/api";
@@ -24,6 +24,7 @@ import { submissionTypeKey, submissionTypeOf } from "@/lib/review-type";
 import { localDate, monthDay, relativeTime } from "@/lib/format";
 import { pageTitle } from "@/lib/i18n";
 import { useReviewer } from "@/lib/review";
+import { HOLD_REASON_MAX, unholdErrorKey } from "@/lib/review-hold";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 import { zoneLabel } from "@/lib/i18n";
@@ -165,18 +166,40 @@ async function claim(item: ReviewQueueItem) {
   }
 }
 
+/** 正在寫解凍理由的那一列。heldAt 是打開理由欄時看到的那次冷凍：清單中途重讀、換成新的冷凍時，不能用舊理由解掉它 */
+const releasing = ref<{ id: string; heldAt: number; reason: string } | null>(null);
+const isReleasing = (item: ReviewQueueItem) => !!item.hold?.canRelease && releasing.value?.id === item.id;
+function cancelRelease(item: ReviewQueueItem) {
+  releasing.value = null;
+  if (rowError.value?.id === item.id) rowError.value = null;
+  void nextTick(() => document.querySelector<HTMLElement>(`[data-review-row="${item.id}"] [data-unhold]`)?.focus());
+}
 async function unhold(item: ReviewQueueItem) {
-  if (busy.value) return;
+  if (busy.value || !item.hold) return;
+  const open = releasing.value?.id === item.id ? releasing.value : null;
+  if (!item.hold.byMe && !open) {
+    rowError.value = null;
+    releasing.value = { id: item.id, heldAt: item.hold.at, reason: "" };
+    void nextTick(() => document.getElementById(`unhold-${item.id}`)?.focus());
+    return;
+  }
+  if (!item.hold.byMe && !open!.reason.trim()) return;
   busy.value = item.id;
   rowError.value = null;
   try {
     const token = await session.accessToken();
     if (!token) throw new Error(t("auth.expired"));
-    await unholdReview(item.id, token);
+    await unholdReview(item.id, token, item.hold.byMe ? item.hold.at : open!.heldAt, item.hold.byMe ? undefined : open!.reason.trim());
     item.hold = null;
+    if (open) releasing.value = null;
   } catch (err) {
-    rowError.value = { id: item.id, text: err instanceof Error && err.message === t("auth.expired") ? err.message : t("review.hold.unholdFailed") };
-    if (err instanceof ApiError && err.status === 409) void load();
+    rowError.value = { id: item.id, text: err instanceof Error && err.message === t("auth.expired") ? err.message : t(unholdErrorKey(err)) };
+    if (err instanceof ApiError && err.status === 409) {
+      await load();
+      // 已經說了「重新冷凍」並換上新的冷凍理由：下一次按就是解這一次
+      const now = items.value.find((row) => row.id === item.id)?.hold;
+      if (open && now) open.heldAt = now.at;
+    }
   } finally {
     busy.value = null;
   }
@@ -342,9 +365,21 @@ onMounted(() => {
             <!-- 改判單：誰發起、何時、原本哪天駁回（ui-flip-approve.md）；只有發起人能處理，別人看到有人在看 -->
             <p v-if="item.flip" class="row__meta" data-flip-by>{{ $t("review.flipApprove.queueSubline", { name: item.flip.by, time: relativeTime(item.flip.at), rejectedAt: item.flip.rejectedAt ? monthDay(localDate(item.flip.rejectedAt)) : "—" }) }}</p>
             <p v-if="item.hold" class="row__meta row__hold" data-hold-by>{{ item.hold.byMe ? $t("review.hold.byMe") : $t("review.hold.by", { name: item.hold.holder || $t("review.hold.someone") }) }} · {{ relativeTime(item.hold.at) }}</p>
-            <p v-if="rowError?.id === item.id" class="notice notice--error row__error" role="alert">{{ rowError.text }}</p>
+            <p v-if="item.hold?.reason" class="row__hold-reason" :class="{ 'row__hold-reason--full': isReleasing(item) }" data-hold-reason>{{ $t("review.hold.reason", { reason: item.hold.reason }) }}</p>
+            <p v-if="item.hold && !item.hold.canRelease" class="row__hold-reason" data-hold-own>{{ $t("review.hold.ownHeld") }}</p>
+            <p v-if="rowError?.id === item.id && !isReleasing(item)" class="notice notice--error row__error" role="alert">{{ rowError.text }}</p>
           </div>
-          <div class="row__acts">
+          <!-- 解別人的冷凍：理由欄佔整列，這時只留「解凍」一個主行動 -->
+          <div v-if="isReleasing(item)" class="field row__release">
+            <label :for="`unhold-${item.id}`">{{ $t("review.hold.reasonLabel") }}</label>
+            <textarea :id="`unhold-${item.id}`" v-model="releasing!.reason" autocomplete="off" class="input" rows="2" :maxlength="HOLD_REASON_MAX" :disabled="busy === item.id" />
+            <p v-if="rowError?.id === item.id" class="notice notice--error row__error" role="alert">{{ rowError.text }}</p>
+            <div class="row__release-acts">
+              <button type="button" class="btn btn--ghost" :disabled="busy === item.id" @click="cancelRelease(item)">{{ $t("dialog.cancel") }}</button>
+              <button type="button" class="btn btn--primary" :disabled="!!busy || !releasing!.reason.trim()" :aria-busy="busy === item.id" data-unhold-confirm @click="unhold(item)">{{ $t("review.action.unhold") }}</button>
+            </div>
+          </div>
+          <div v-else class="row__acts">
             <template v-if="item.claim === 'mine'">
               <RouterLink v-if="stageAvailable" class="btn btn--primary row__main" :to="lp(`/review/${item.id}`)">{{ $t("review.action.continue") }}</RouterLink>
               <button class="btn btn--ghost row__minor" :disabled="busy === item.id" @click="release(item)">{{ $t("review.action.release") }}</button>
@@ -354,8 +389,7 @@ onMounted(() => {
             <button v-else-if="stageAvailable" class="btn btn--primary row__main" :disabled="!!busy" :aria-busy="busy === item.id" @click="claim(item)">
               {{ busy === item.id ? $t("review.action.claiming") : $t(item.hold ? "review.action.claimHeld" : "review.action.claim") }}
             </button>
-            <!-- 冷凍人自己解凍；管理員解別人的要寫理由，在審核頁 -->
-            <button v-if="item.hold?.byMe" class="btn btn--ghost row__minor" :disabled="!!busy" data-unhold @click="unhold(item)">{{ $t("review.action.unhold") }}</button>
+            <button v-if="item.hold?.canRelease" class="btn btn--ghost row__minor" :disabled="!!busy" data-unhold @click="unhold(item)">{{ $t("review.action.unhold") }}</button>
           </div>
           <!-- 重新審核單不是作者送的，不能不受理 -->
           <ReviewRowMenu v-if="!item.reopen && !item.flip" class="row__menu" :name="item.card.name" :busy="busy === item.id"
@@ -406,6 +440,16 @@ onMounted(() => {
 .chip--hold { color: var(--warning-text); }
 .chip--flip { background: var(--accent-tint); color: var(--accent-text); }
 .row__hold { color: var(--warning-text); overflow-wrap: anywhere; }
+.row__hold-reason { margin: 0; font-size: 13px; color: var(--text-2); overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.row__hold-reason--full { display: block; -webkit-line-clamp: none; }
+.row__hold-reason:lang(ko), .row__release:lang(ko) { word-break: keep-all; }
+.row__hold-reason:lang(ja), .row__release:lang(ja) { word-break: auto-phrase; }
+.row__release { grid-column: 1 / -1; margin: 0; grid-row: 2; }
+/* 沒有行動欄時，「⋯」仍留在第一列右側 */
+.row__release ~ .row__menu { grid-column: -2 / -1; grid-row: 1; }
+.row__release .input { min-height: 72px; }
+.row__release-acts { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--s-2); }
+.row__release-acts .btn { min-height: var(--h-lg); min-width: 96px; }
 .row-ghost { height: 96px; border-radius: var(--r-md); }
 .empty { padding: var(--s-8) var(--s-5); text-align: center; display: grid; gap: var(--s-2); }
 .empty__title { font-size: 16px; font-weight: 600; }

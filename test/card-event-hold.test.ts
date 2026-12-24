@@ -20,7 +20,7 @@ import { HttpError } from "../src/types";
 import { workPolicyGateway } from "../src/work-policy";
 import { readOwnerVisibility } from "../src/work-sharing";
 import { ADULT_RATING, appAdmins, bearer, eventsGate, GENERAL_RATING, identities, makeAgent, makeMember, makeReviewer, ratingBody, resetDb, restoreUpstream, reviewOff, reviewOn, reviewUpstream, role, rolesOnMainSite } from "./helpers";
-import { legacyPolicyFixture, restoreLegacyPolicyFixture } from "./work-policy-fixture";
+import { legacyPolicyFixture, restoreLegacyPolicyFixture, savedContent } from "./work-policy-fixture";
 
 // 參賽卡在預覽期間絕對不能公開：過審後壓住、補發也不放行、其他能公開的入口一律上鎖。
 // 只看報名列是不是 entered，不看這一屆的狀態、功能開關或時鐘。
@@ -310,6 +310,288 @@ describe("live event release", () => {
     } }) };
     await queueEntryReviews(broken, cutoff);
     expect(await first("SELECT auto_status FROM card_event_entries WHERE source_role_id=?", A)).toEqual({ auto_status: "failed" });
+  });
+
+  describe("an entry short of quota at signup close", () => {
+    const entry = (source = A) => first<{ auto_status: string | null; auto_consent: string | null; auto_version: string | null; device_hash: string | null }>(
+      "SELECT auto_status,auto_consent,auto_version,device_hash FROM card_event_entries WHERE source_role_id=?", source);
+    const jobs = async () => (await env.DB.prepare("SELECT source_role_id AS role,state,pack_id AS pack FROM hosting_seal_jobs ORDER BY created_at,source_role_id").all()).results;
+    const grant = (id = "pack-1", member = author) => env.DB.prepare("INSERT INTO registration_packs(id,member_id,granted,reason,granted_by,operation_id,created_at) VALUES(?,?,1,'Synthetic',?,?,?)")
+      .bind(id, member, manager, "op-" + id, Date.now()).run();
+    // 屆次是遷移建的，resetDb 不會重建：改過的時間與張數要自己還原
+    afterEach(() => env.DB.prepare("UPDATE card_events SET signup_until=?, content_until=?, per_author=1 WHERE id='xmas-2026'").bind(cutoff, start).run());
+    /** 這週三次免費額度都用完，時鐘停在報名截止。 */
+    async function short() {
+      const clock = vi.spyOn(Date, "now").mockReturnValue(cutoff - HOUR);
+      expect((await call("PUT", path, { roleId: A })).status).toBe(200);
+      await env.DB.batch([1, 2, 3].map((n) => env.DB.prepare("INSERT INTO card_registrations(provider,author_num_id,source_role_id,registered_at) VALUES ('arkolink',?,?,?)")
+        .bind(AUTHOR, "used-" + n, cutoff - 2 * HOUR)));
+      clock.mockReturnValue(cutoff);
+      return async (at: number) => { clock.mockReturnValue(at); await queueEntryReviews(env, at); };
+    }
+
+    it("waits with the signup consent, then sends exactly once after a pack arrives", async () => {
+      const run = await short();
+      await run(cutoff);
+      expect(await entry()).toMatchObject({ auto_status: "waiting", auto_consent: expect.any(String) });
+      await run(cutoff + 2 * HOUR);
+      expect([await jobs(), (await entry())!.auto_status]).toEqual([[], "waiting"]);
+      await grant();
+      await run(cutoff + 2 * HOUR + 60_000);
+      await run(cutoff + 2 * HOUR + 120_000);
+      expect(await jobs()).toEqual([{ role: A, state: "queued", pack: "pack-1" }]);
+      expect(await entry()).toMatchObject({ auto_status: "queued", auto_consent: null, device_hash: null });
+    });
+
+    it("shows the author and staff that it is waiting, and until when", async () => {
+      const run = await short();
+      await run(cutoff);
+      const mine = (await call("GET", "/v1/me/card-events/xmas-2026")).json;
+      expect(mine.entries).toMatchObject([{ roleId: A, review: "none", autoStatus: "waiting", waitsUntil: start }]);
+      expect(await eventEntries(env.DB, "xmas-2026", "zh", false)).toMatchObject([{ autoStatus: "waiting" }]);
+    });
+
+    it("fails at content close, after one last look at the quota", async () => {
+      const run = await short();
+      await run(cutoff);
+      await run(start - 1);
+      expect((await entry())!.auto_status).toBe("waiting");
+      await run(start);
+      expect(await entry()).toMatchObject({ auto_status: "failed", auto_consent: null, device_hash: null });
+      expect(await jobs()).toEqual([]);
+    });
+
+    it("still sends a pack that arrived in the last minute", async () => {
+      const run = await short();
+      await run(cutoff);
+      await grant();
+      await run(start);
+      expect(await jobs()).toMatchObject([{ role: A, pack: "pack-1" }]);
+    });
+
+    it("goes back to waiting when another card took the quota while this one was being sealed", async () => {
+      const run = await short();
+      await run(cutoff);
+      await grant();
+      await run(cutoff + 60_000);
+      const sealFails = (error: string) => env.DB.batch([
+        env.DB.prepare("UPDATE hosting_seal_jobs SET state='failed', last_error=? WHERE state='queued'").bind(error),
+        env.DB.prepare("UPDATE hosting_versions SET state='failed' WHERE state='preparing'"),
+      ]);
+      await env.DB.prepare("INSERT INTO card_registrations(provider,author_num_id,source_role_id,registered_at,pack_id) VALUES ('arkolink',?,'other-card',?,'pack-1')").bind(AUTHOR, cutoff + 60_000).run();
+      await sealFails("403:weekly_quota_exceeded");
+      expect((await entry())!.auto_status).toBe("failed");
+      await run(cutoff + 120_000);
+      expect(await entry()).toMatchObject({ auto_status: "waiting", auto_consent: expect.any(String) });
+      await grant("pack-2");
+      await run(cutoff + 180_000);
+      expect(await jobs()).toEqual([{ role: A, state: "failed", pack: "pack-1" }, { role: A, state: "queued", pack: "pack-2" }]);
+      // 名額以外的原因、或期限已經過了，都照樣是未成功
+      await sealFails("403:content_rejected");
+      await run(cutoff + 240_000);
+      expect((await entry())!.auto_status).toBe("failed");
+      await env.DB.prepare("UPDATE hosting_seal_jobs SET last_error='403:weekly_quota_exceeded'").run();
+      await run(start);
+      expect((await entry())!.auto_status).toBe("failed");
+    });
+
+    it("is not held up by refused entries of an event whose quota week is over", async () => {
+      const run = await short();
+      await run(cutoff);
+      await grant();
+      await run(cutoff + 60_000);
+      await env.DB.prepare("UPDATE registration_packs SET member_id=?").bind(manager).run();
+      await env.DB.batch([
+        env.DB.prepare("UPDATE hosting_seal_jobs SET state='failed', last_error='403:weekly_quota_exceeded'"),
+        env.DB.prepare("UPDATE hosting_versions SET state='failed'"),
+      ]);
+      const refused = (role: string) => [
+        env.DB.prepare("INSERT INTO works VALUES (?,?,'arkolink',?,0)").bind("w-" + role, author, role),
+        env.DB.prepare("INSERT INTO hosting_versions(version_id,work_id,member_id,operation_id,source_role_id,provider,rating,rating_answers,created_at,state,visibility_consent) VALUES (?,?,?,?,?,'arkolink','PG','[]',0,'failed','{}')").bind("v-" + role, "w-" + role, author, "v-" + role, role),
+        env.DB.prepare(`INSERT INTO hosting_seal_jobs(version_id,work_id,member_id,provider,source_role_id,account_num_id,expected_epoch,rating_json,draft_role_json,state,last_error,next_attempt_at,created_at,updated_at)
+          VALUES (?,?,?,'arkolink',?,?,1,'{}','{}','failed','403:weekly_quota_exceeded',0,0,0)`).bind("v-" + role, "w-" + role, author, role, AUTHOR),
+        env.DB.prepare("INSERT INTO card_event_entries(event_id,provider,source_role_id,member_id,state,entered_at,updated_at,auto_status,auto_version) VALUES (?,'arkolink',?,?,'entered',1,1,'failed',?)").bind("aaa-older", role, author, "v-" + role),
+      ];
+      await env.DB.prepare(`INSERT INTO card_events(id,kind,entry_mode,state,rehearsal,title,signup_from,signup_until,content_until,per_author,created_at,updated_at)
+        SELECT 'aaa-older',kind,entry_mode,state,rehearsal,title,signup_from,?,?,1,created_at,updated_at FROM card_events WHERE id='xmas-2026'`).bind(cutoff - 7 * DAY_MS, start + DAY_MS).run();
+      try {
+        await env.DB.batch(Array.from({ length: 10 }, (_, i) => refused("old-" + i)).flat());
+        expect((await entry())!.auto_status).toBe("failed");
+        await run(cutoff + 120_000);
+        expect((await entry())!.auto_status).toBe("waiting");
+      } finally {
+        await env.DB.prepare("DELETE FROM card_event_entries WHERE event_id='aaa-older'").run();
+        await env.DB.prepare("DELETE FROM card_events WHERE id='aaa-older'").run();
+      }
+    });
+
+    it("stops sending a card that sealing keeps refusing for quota", async () => {
+      const run = await short();
+      await env.DB.prepare("DELETE FROM card_registrations").run();
+      for (let minute = 0; minute < 6; minute++) {
+        await run(cutoff + minute * 60_000);
+        await env.DB.batch([
+          env.DB.prepare("UPDATE hosting_seal_jobs SET state='failed', last_error='403:weekly_quota_exceeded' WHERE state='queued'"),
+          env.DB.prepare("UPDATE hosting_versions SET state='failed' WHERE state='preparing'"),
+        ]);
+      }
+      expect([(await jobs()).length, (await entry())!.auto_status]).toEqual([3, "failed"]);
+    });
+
+    it("keeps waiting when staff move the dates while the old ones are being applied", async () => {
+      const run = await short();
+      await run(cutoff);
+      const real = env.DB;
+      const DB = new Proxy(real, { get(db, key) {
+        if (key !== "prepare") { const v = Reflect.get(db, key); return typeof v === "function" ? v.bind(db) : v; }
+        return (sql: string) => {
+          const statement = db.prepare(sql);
+          if (!sql.startsWith("UPDATE card_event_entries SET auto_status=?, auto_consent=NULL")) return statement;
+          return { bind: (...values: unknown[]) => ({ run: async () => {
+            await db.prepare("UPDATE card_events SET signup_until=signup_until+3600000, revision=revision+1 WHERE id='xmas-2026'").run();
+            return statement.bind(...values).run();
+          } }) };
+        };
+      } });
+      vi.spyOn(Date, "now").mockReturnValue(start);
+      await queueEntryReviews({ ...env, DB } as typeof env, start);
+      expect(await entry()).toMatchObject({ auto_status: "waiting", auto_consent: expect.any(String) });
+      expect((await first<{ n: number }>("SELECT COALESCE(SUM(value),0) AS n FROM ops_metrics WHERE operation='quota_wait' AND outcome='expired'"))!.n).toBe(0);
+    });
+
+    it("does not spend the next week's quota", async () => {
+      const run = await short();
+      const week = Date.parse("2026-12-28T08:00:00+08:00");
+      await env.DB.prepare("UPDATE card_events SET content_until=? WHERE id='xmas-2026'").bind(week + DAY_MS).run();
+      await run(cutoff);
+      expect((await call("GET", "/v1/me/card-events/xmas-2026")).json.entries).toMatchObject([{ waitsUntil: week }]);
+      await run(week - 1);
+      expect((await entry())!.auto_status).toBe("waiting");
+      await run(week);
+      expect([(await entry())!.auto_status, await jobs()]).toEqual(["failed", []]);
+    });
+
+    it("stops waiting once the author changes the card", async () => {
+      const run = await short();
+      await run(cutoff);
+      savedContent(A);
+      await grant();
+      await run(cutoff + HOUR);
+      expect([(await entry())!.auto_status, await jobs()]).toEqual(["edited", []]);
+      expect((await call("GET", "/v1/me/card-events/xmas-2026")).json.entries).toMatchObject([{ autoStatus: "edited" }]);
+    });
+
+    it("sends nothing after the author submits the card", async () => {
+      const run = await short();
+      await run(cutoff);
+      vi.spyOn(Date, "now").mockReturnValue(cutoff + HOUR);
+      await env.DB.prepare("DELETE FROM card_registrations WHERE source_role_id LIKE 'used-%'").run();
+      const own = await submit(A);
+      await run(cutoff + HOUR + 60_000);
+      expect([(await entry())!.auto_status, await jobs()]).toEqual(["skipped", []]);
+      expect(await reviewState(own.id)).toBe("pending");
+    });
+
+    it("drops the wait when staff withdraw the entry", async () => {
+      const run = await short();
+      await run(cutoff);
+      await grant();
+      await removeEntry(env, { eventId: "xmas-2026", provider: "arkolink", roleId: A, reason: "Synthetic", actor: manager, operationId: crypto.randomUUID(), now: Date.now() });
+      await run(cutoff + HOUR);
+      expect([await entry(), await jobs()]).toMatchObject([{ auto_status: null, auto_consent: null }, []]);
+    });
+
+    it("keeps waiting through a transient failure long after signup close", async () => {
+      const run = await short();
+      await run(cutoff);
+      await grant();
+      const at = cutoff + 2 * HOUR;
+      vi.spyOn(Date, "now").mockReturnValue(at);
+      const flaky = { ...env, DB: new Proxy(env.DB, { get(t, p) {
+        const v: any = Reflect.get(t, p);
+        if (p === "batch") return async () => { throw new Error("D1_ERROR: Network connection lost."); };
+        return typeof v === "function" ? v.bind(t) : v;
+      } }) };
+      await queueEntryReviews(flaky, at);
+      expect((await entry())!.auto_status).toBe("waiting");
+      await run(at + 60_000);
+      expect(await jobs()).toMatchObject([{ role: A }]);
+    });
+
+    it("an unrelated seal in progress does not count against an entry that cannot wait", async () => {
+      const clock = vi.spyOn(Date, "now").mockReturnValue(cutoff - HOUR);
+      expect((await call("PUT", path, { roleId: A })).status).toBe(200);
+      await env.DB.batch([1, 2].map((n) => env.DB.prepare("INSERT INTO card_registrations(provider,author_num_id,source_role_id,registered_at) VALUES ('arkolink',?,?,?)").bind(AUTHOR, "used-" + n, cutoff - 2 * HOUR)));
+      await env.DB.batch([
+        env.DB.prepare("UPDATE card_events SET content_until=signup_until WHERE id='xmas-2026'"),
+        env.DB.prepare("INSERT INTO works VALUES ('busy-work',?,'arkolink','busy',0)").bind(author),
+        env.DB.prepare("INSERT INTO hosting_versions(version_id,work_id,member_id,operation_id,source_role_id,provider,rating,rating_answers,created_at) VALUES ('busy-v','busy-work',?,'busy-v','busy','arkolink','PG','[]',0)").bind(author),
+        env.DB.prepare(`INSERT INTO hosting_seal_jobs(version_id,work_id,member_id,provider,source_role_id,account_num_id,expected_epoch,rating_json,draft_role_json,next_attempt_at,created_at,updated_at)
+          VALUES ('busy-v','busy-work',?,'arkolink','busy',?,1,'{}','{}',0,0,0)`).bind(author, AUTHOR),
+      ]);
+      clock.mockReturnValue(cutoff);
+      await queueEntryReviews(env, cutoff);
+      expect((await entry())!.auto_status).toBe("queued");
+    });
+
+    it("fails at once when the event has no later content close", async () => {
+      const run = await short();
+      await env.DB.prepare("UPDATE card_events SET content_until=signup_until WHERE id='xmas-2026'").run();
+      await run(cutoff);
+      expect((await entry())!.auto_status).toBe("failed");
+    });
+
+    it("does not let waiting entries take the places of sendable ones", async () => {
+      vi.spyOn(Date, "now").mockReturnValue(cutoff - HOUR);
+      expect((await call("PUT", path, { roleId: A })).status).toBe(200);
+      const { auto_consent } = (await entry())!;
+      await env.DB.batch(Array.from({ length: 12 }, (_, i) => env.DB.prepare(`INSERT INTO card_event_entries(event_id,provider,source_role_id,member_id,state,group_no,entered_at,updated_at,auto_status,auto_consent)
+        VALUES ('xmas-2026','arkolink',?,?,'entered',1,?,?,'waiting',?)`).bind("wait-" + i, author, i + 1, i + 1, auto_consent)));
+      vi.spyOn(Date, "now").mockReturnValue(cutoff);
+      await queueEntryReviews(env, cutoff);
+      expect(await jobs()).toMatchObject([{ role: A, state: "queued" }]);
+    });
+
+    it("looks at every waiting entry in turn when there are more than ten", async () => {
+      const run = await short();
+      await run(cutoff);
+      await env.DB.batch(Array.from({ length: 12 }, (_, i) => env.DB.prepare(`INSERT INTO card_event_entries(event_id,provider,source_role_id,member_id,state,group_no,entered_at,updated_at,auto_status,auto_consent)
+        VALUES ('xmas-2026','arkolink',?,?,'entered',1,?,?,'waiting','{}')`).bind("wait-" + i, author, i + 1, i + 1)));
+      // 沒有託管資料、但還在同步中的卡會一直留著等，用來佔住前面的位置
+      const real = await first<Record<string, unknown>>("SELECT * FROM managed_work_access WHERE source_role_id=?", A);
+      await env.DB.batch(Array.from({ length: 12 }, (_, i) => env.DB.prepare("INSERT INTO works VALUES (?,?,'arkolink',?,0)").bind("wait-work-" + i, author, "wait-" + i)));
+      await env.DB.batch(Array.from({ length: 12 }, (_, i) => {
+        const row = { ...real!, work_id: "wait-work-" + i, source_role_id: "wait-" + i, sync_state: "changing", sync_operation_id: "wait-op-" + i };
+        return env.DB.prepare(`INSERT INTO managed_work_access(${Object.keys(row).join()}) VALUES (${Object.keys(row).map(() => "?").join()})`).bind(...Object.values(row));
+      }));
+      await grant();
+      await run(cutoff + 60_000);
+      await run(cutoff + 120_000);
+      expect(await jobs()).toMatchObject([{ role: A, pack: "pack-1" }]);
+    });
+
+    it("gives one free use to one of the author's two entries and keeps the other waiting", async () => {
+      await env.DB.prepare("UPDATE card_events SET per_author=2 WHERE id='xmas-2026'").run();
+      const clock = vi.spyOn(Date, "now").mockReturnValue(cutoff - 2 * HOUR);
+      expect((await call("PUT", path, { roleId: A })).status).toBe(200);
+      clock.mockReturnValue(cutoff - HOUR);
+      expect((await call("PUT", path, { roleId: B })).status).toBe(200);
+      await env.DB.batch([1, 2].map((n) => env.DB.prepare("INSERT INTO card_registrations(provider,author_num_id,source_role_id,registered_at) VALUES ('arkolink',?,?,?)").bind(AUTHOR, "used-" + n, cutoff - 2 * HOUR)));
+      const run = async (at: number) => { clock.mockReturnValue(at); await queueEntryReviews(env, at); };
+      await run(cutoff);
+      expect(await jobs()).toEqual([{ role: A, state: "queued", pack: null }]);
+      expect((await entry(B))!.auto_status).toBe("waiting");
+      await grant();
+      await run(cutoff + 60_000);
+      expect((await jobs()).length).toBe(1);
+      // 前一張封存完成、扣掉最後一次免費名額，後一張才用補充包
+      await env.DB.batch([
+        env.DB.prepare("UPDATE hosting_seal_jobs SET state='done' WHERE source_role_id=?").bind(A),
+        env.DB.prepare("INSERT INTO card_registrations(provider,author_num_id,source_role_id,registered_at) VALUES ('arkolink',?,?,?)").bind(AUTHOR, A, cutoff + 60_000),
+      ]);
+      await run(cutoff + 120_000);
+      expect(await jobs()).toMatchObject([{ role: A }, { role: B, state: "queued", pack: "pack-1" }]);
+    });
   });
 
   async function liveCup() {

@@ -107,11 +107,11 @@ onBeforeUnmount(() => { document.removeEventListener("click", onDocClick); docum
   <nav ref="root" class="discovery-tags" :class="{ 'discovery-tags--popover': popover, 'discovery-tags--browse': browse }" :aria-label="$t('board.tags')">
     <template v-if="popover">
       <div class="discovery-tags__bar">
-        <button ref="opener" type="button" class="tagchip discovery-tags__button" :class="{ 'is-on': shown.length }" :aria-expanded="open" aria-controls="discovery-tags-panel" @click="open ? close() : show()">
+        <button ref="opener" type="button" class="tagchip discovery-tags__button" :class="{ 'is-on': shown.length }" :aria-expanded="open" aria-controls="discovery-tags-panel" :data-board-control="open ? 'close_tags' : 'open_tags'" @click="open ? close() : show()">
           {{ $t('board.tags') }}
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" /></svg>
         </button>
-        <button v-for="p in picked" :key="p.tag" type="button" class="tagchip is-on discovery-tags__picked" :aria-label="$t('board.tags.remove', { name: p.label })" @click="emit('change', selected.filter(tag => tag !== p.tag))">
+        <button v-for="p in picked" :key="p.tag" type="button" class="tagchip is-on discovery-tags__picked" :aria-label="$t('board.tags.remove', { name: p.label })" data-board-control="filter_tag" @click="emit('change', selected.filter(tag => tag !== p.tag))">
           <span class="tagchip__label">{{ p.label }}</span><span aria-hidden="true">×</span>
         </button>
       </div>
@@ -120,14 +120,14 @@ onBeforeUnmount(() => { document.removeEventListener("click", onDocClick); docum
     <div v-if="!popover || open" v-bind="popover ? { id: 'discovery-tags-panel', role: 'group', 'aria-label': $t('board.tags') } : {}" ref="panel" :class="{ 'discovery-tags__panel panel': popover }">
       <div v-if="popover" class="discovery-tags__panel-head">
         <span class="discovery-tags__title">{{ $t('board.tags') }}</span>
-        <button type="button" class="discovery-tags__close" :aria-label="$t('dialog.close')" @click="close()">
+        <button type="button" class="discovery-tags__close" :aria-label="$t('dialog.close')" data-board-control="close_tags" @click="close()">
           <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" /></svg>
         </button>
       </div>
       <div class="discovery-tags__inner">
         <!-- 網址裡不在目錄的類型（舊連結、手打的字）：窄螢幕已經攤在鈕旁邊 -->
         <div v-if="extras.length && !popover" class="discovery-tags__chips discovery-tags__extras">
-          <button v-for="tag in extras" :key="tag" type="button" class="tagchip is-on" aria-pressed="true" @click="emit('change', selected.filter(x => x !== tag))">{{ tag }}</button>
+          <button v-for="tag in extras" :key="tag" type="button" class="tagchip is-on" aria-pressed="true" data-board-control="filter_tag" @click="emit('change', selected.filter(x => x !== tag))">{{ tag }}</button>
         </div>
         <template v-for="g in groups" :key="g.group">
           <span class="discovery-tags__group" :data-group-label="g.group">{{ $t(`board.tagGroup.${g.group}`) }}</span>
@@ -136,6 +136,7 @@ onBeforeUnmount(() => { document.removeEventListener("click", onDocClick); docum
               :class="{ 'is-on': active(x) && !locked(x), 'is-empty': empty(x) && !locked(x), 'is-locked': locked(x) }"
               :aria-pressed="locked(x) ? undefined : active(x)" :aria-expanded="locked(x) ? lockTag?.key === x.key : undefined"
               :aria-label="locked(x) ? $t('settings.content.unlockTag', { tag: tagLabel(x, locale) }) : undefined"
+              :data-board-control="locked(x) ? 'locked_tag' : 'filter_tag'"
               :disabled="!locked(x) && empty(x)" @click="locked(x) ? showLock(x, $event) : toggle(x)">
               <span class="tagchip__label">{{ tagLabel(x, locale) }}</span>
               <AccountIcon v-if="locked(x)" name="lock" />
@@ -151,8 +152,8 @@ onBeforeUnmount(() => { document.removeEventListener("click", onDocClick); docum
           </div>
         </template>
         <div v-if="((browse || popover) && hidden.length) || clearable" class="discovery-tags__chips discovery-tags__tail">
-          <button v-if="clearable" type="button" class="tagchip discovery-tags__clear" @click="emit('change', [])">{{ $t('board.tags.clear') }}</button>
-          <RouterLink v-if="(browse || popover) && hidden.length" :to="lp('/settings/content') + '#hidden'" class="tagchip tagchip--hidden">{{ $t('board.hidden', { n: hidden.length }) }}</RouterLink>
+          <button v-if="clearable" type="button" class="tagchip discovery-tags__clear" data-board-control="clear_tags" @click="emit('change', [])">{{ $t('board.tags.clear') }}</button>
+          <RouterLink v-if="(browse || popover) && hidden.length" :to="lp('/settings/content') + '#hidden'" class="tagchip tagchip--hidden" data-board-control="hidden_tags">{{ $t('board.hidden', { n: hidden.length }) }}</RouterLink>
         </div>
       </div>
     </div>

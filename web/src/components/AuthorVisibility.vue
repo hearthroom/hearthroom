@@ -14,11 +14,11 @@ import { visibilityStateKey } from '@/lib/visibility-presentation';
 import { requiresFirstRegistration,type WorkAccess,type WorkVisibility } from '@/lib/work-visibility';
 import { DEFAULT_PROVIDER,type ProviderId } from '@/lib/provider';
 import { enteredEvent,type EnteredEvent } from '@/lib/card-events';
-import { eventsOpen } from '@/lib/features';
+import { eventsOpen,eventsPending } from '@/lib/features';
 import {useWorkVisibilityCapability} from '@/lib/work-visibility-capability';
 import VisibilityPicker from './VisibilityPicker.vue';
 import CreatorSeasonEntry from './CreatorSeasonEntry.vue';
-const props=withDefaults(defineProps<{id:string;provider:ProviderId;actor:string;name:string;token:()=>Promise<string|null>;cardId?:string;inline?:boolean;editor?:boolean;editorEvent?:EnteredEvent|null;dirty?:boolean;missing?:string;previewMissing?:boolean;quotaFull?:boolean;quotaShared?:boolean;disabled?:boolean;dialogOnly?:boolean}>(),{inline:false,editor:false,quotaFull:undefined,quotaShared:undefined});
+const props=withDefaults(defineProps<{id:string;provider:ProviderId;actor:string;name:string;token:()=>Promise<string|null>;cardId?:string;inline?:boolean;editor?:boolean;editorEvent?:EnteredEvent|null;/** 編輯頁的參賽狀態還沒讀到 */editorEventPending?:boolean;dirty?:boolean;missing?:string;previewMissing?:boolean;quotaFull?:boolean;quotaShared?:boolean;disabled?:boolean;dialogOnly?:boolean}>(),{inline:false,editor:false,quotaFull:undefined,quotaShared:undefined});
 const visibilityEnabled=useWorkVisibilityCapability();
 const emit=defineEmits<{reloadEvents:[];changed:[value:WorkVisibility];submit:[value:WorkVisibility];missing:[reason?:'presetTag'|'roleBackground'];cover:[];busy:[value:boolean]}>();
 const {t}=useI18n(),{lp}=useLocalePath(),router=useRouter();
@@ -45,14 +45,18 @@ async function readQuota(){
 /** 這張卡正在參加的賽事：參賽期間不能分享，先在畫面上說，不等伺服器拒絕。沒開功能的人不會有請求 */
 const fetchedEvent=shallowRef<EnteredEvent|null>(null);
 const event=computed(()=>props.editor ? props.editorEvent : fetchedEvent.value);
+/** 參賽狀態第一次讀到之前，不能先說名額用完要下週再來：等額度的參賽卡會自動送審。讀不到也算讀完；活動功能開沒開還沒問到，一樣算還沒讀到。 */
+const eventReads=ref(0),eventKnown=ref(false);
+const eventPending=computed(()=>props.provider===DEFAULT_PROVIDER&&eventsPending.value||(props.editor ? !!props.editorEventPending : !eventKnown.value&&eventReads.value>0));
 async function readEvent(){
  if(props.editor||!eventsOpen.value||props.provider!==DEFAULT_PROVIDER||!visibilityEnabled.value||!props.id||!props.actor)return;
- const g=generation;
- try{const token=await props.token();if(!token)return;const found=await enteredEvent(props.id,token);if(g===generation)fetchedEvent.value=found;}catch{/* 讀不到就照原樣，伺服器仍會擋下並說明原因。 */}
+ const g=generation;eventReads.value++;
+ try{const token=await props.token();if(!token)return;const found=await enteredEvent(props.id,token);if(g===generation){fetchedEvent.value=found;eventKnown.value=true;}}catch{/* 讀不到就照原樣，伺服器仍會擋下並說明原因。 */}
+ finally{if(g===generation)eventReads.value--;}
 }
 watch(eventsOpen,()=>void readEvent());
 watch(()=>[props.id,props.provider,props.actor,visibilityEnabled.value] as const,async()=>{
- const g=++generation;controller.value=null;fetchedEvent.value=null;void readEvent();refCode.value=null;invite.value='';serverMissingPresetTag.value=false;serverMissingCover.value=false;presetTagPromptSeq.value=0;
+ const g=++generation;controller.value=null;fetchedEvent.value=null;eventReads.value=0;eventKnown.value=false;void readEvent();refCode.value=null;invite.value='';serverMissingPresetTag.value=false;serverMissingCover.value=false;presetTagPromptSeq.value=0;
  localQuotaFull.value=false;localQuotaShared.value=false;
  if(!visibilityEnabled.value||!props.id||!props.actor)return;
  const c=createVisibilityController({id:props.id,provider:props.provider,actor:props.actor,token:props.token});controller.value=c;await c.load();
@@ -118,7 +122,7 @@ onBeforeUnmount(()=>{generation++;clearTimeout(poll);if(openDialog.value){const 
 <template>
  <div v-if="visibilityEnabled" class="author-visibility" :class="{'author-visibility--inline':inline}">
   <template v-if="inline"><h2>{{ t('visibility.title') }}</h2>
-   <VisibilityPicker :value="value" :event="event" :resume-action="controller?.resumeAction.value" :phase="disabled?'saving':phase" :new-card="!id" :dirty="dirty" :missing="effectiveMissing" :preview-missing="previewMissing" @cover="onCover" :select-public="presetTagPromptSeq" :quota-full="fullQuota" :quota-shared="sharedQuota" :share-url="shareUrl" :share-role="id" :appeal-url="invite||lp('/me/community')" @apply="apply" @submit="submit" @cancel-review="controller?.cancelReview()" @check="controller?.check()" @resume="controller?.resume()" @reload="reload" @missing="onMissing"><CreatorSeasonEntry v-if="value&&!value.everPublic" where="editor" /></VisibilityPicker>
+   <VisibilityPicker :value="value" :event="event" :event-pending="eventPending" :wait-noted="editor" :resume-action="controller?.resumeAction.value" :phase="disabled?'saving':phase" :new-card="!id" :dirty="dirty" :missing="effectiveMissing" :preview-missing="previewMissing" @cover="onCover" :select-public="presetTagPromptSeq" :quota-full="fullQuota" :quota-shared="sharedQuota" :share-url="shareUrl" :share-role="id" :appeal-url="invite||lp('/me/community')" @apply="apply" @submit="submit" @cancel-review="controller?.cancelReview()" @check="controller?.check()" @resume="controller?.resume()" @reload="reload" @missing="onMissing"><CreatorSeasonEntry v-if="value&&!value.everPublic" where="editor" /></VisibilityPicker>
   </template>
   <template v-else-if="!dialogOnly"><p v-if="value" class="muted author-visibility__state" role="status">{{ state }}</p><button type="button" class="btn" :disabled="disabled||!id" :aria-label="`${t('visibility.title')}: ${label}`" @click="open">{{ t('visibility.title') }} <span v-if="value" class="author-visibility__short">{{ label }}</span></button></template>
   <p v-if="controller?.message.value==='conflict'" class="notice" role="status">{{ t('visibility.conflict') }}</p>
@@ -130,7 +134,7 @@ onBeforeUnmount(()=>{generation++;clearTimeout(poll);if(openDialog.value){const 
    <p v-if="shareDone" class="muted" role="status">{{ t('visibility.share.hint') }}</p>
    <p v-if="controller?.message.value==='event_entry_locked'" class="notice notice--error" role="alert">{{ t('events.error.event_entry_locked') }}</p>
    <p v-if="controller?.message.value==='publication_fields_required'" class="notice notice--error" role="alert">{{ t('error.publicationFieldsRequired') }}</p>
-   <VisibilityPicker :value="value" :event="event" :resume-action="controller?.resumeAction.value" :phase="disabled?'saving':phase" :dirty="dirty" :missing="effectiveMissing" :preview-missing="previewMissing" @cover="onCover" :select-public="presetTagPromptSeq" :quota-full="fullQuota" :quota-shared="sharedQuota" :share-url="shareUrl" :share-role="id" :appeal-url="invite||lp('/me/community')" primary @apply="apply" @submit="submit" @cancel-review="controller?.cancelReview()" @check="controller?.check()" @resume="controller?.resume()" @reload="reload" @missing="onMissing"><CreatorSeasonEntry v-if="value&&!value.everPublic" where="editor" /></VisibilityPicker>
+   <VisibilityPicker :value="value" :event="event" :event-pending="eventPending" :resume-action="controller?.resumeAction.value" :phase="disabled?'saving':phase" :dirty="dirty" :missing="effectiveMissing" :preview-missing="previewMissing" @cover="onCover" :select-public="presetTagPromptSeq" :quota-full="fullQuota" :quota-shared="sharedQuota" :share-url="shareUrl" :share-role="id" :appeal-url="invite||lp('/me/community')" primary @apply="apply" @submit="submit" @cancel-review="controller?.cancelReview()" @check="controller?.check()" @resume="controller?.resume()" @reload="reload" @missing="onMissing"><CreatorSeasonEntry v-if="value&&!value.everPublic" where="editor" /></VisibilityPicker>
    <div class="modal__actions"><button type="button" class="btn" :disabled="busy" @click="close">{{ t(shareDone?'visibility.done':'visibility.close') }}</button></div>
   </section></div></Teleport>
  </div>

@@ -159,7 +159,7 @@
 | `sdk.message.edit(id, text)` | 지정한 메시지를 고쳐 쓰고 다시 보냅니다. 마찬가지로 확인이 필요합니다. |
 | `sdk.save.get(key)` / `set(key, value)` / `remove(key)` / `keys()` | 저장. 카드당·플레이어당 최대 10개 키, 모든 키를 합쳐 1 MB까지이며 키 하나가 1 MB를 다 써도 됩니다. 키는 영숫자, `_`, `-`만 허용. 현재 한도는 `sdk.save.limits()`로 확인할 수 있습니다. 기기 간에 유지됩니다. |
 | `sdk.cache.get(key)` / `set(key, value)` / `remove(key)` | 임시 저장. 현재 페이지 로드 동안만 유효합니다. |
-| `sdk.stage.open(mode)` / `close()` / `el()` / `visible()` | 작성자 스테이지. |
+| `sdk.stage.open(mode)` / `close()` / `el()` / `visible()` | 작성자 스테이지. `full`에서는 브라우저나 휴대폰의 뒤로 가기가 먼저 스테이지를 닫고(카드에 `stage:close`가 전달됩니다), 한 번 더 누르면 페이지를 나갑니다. |
 | `sdk.role.get()` | 캐릭터 이름과 아바타. |
 | `sdk.user.get()` | 플레이어 호칭, 아바타, 인터페이스 언어(`locale`, 예: `zh-Hans`). |
 | `sdk.text.convert(text)` / `sdk.text.ready()` | 스크립트가 직접 그리는 글자를 답장과 같은 방식으로 플레이어의 중국어 자형(간체·번체)으로 바꿉니다. 카드 언어가 플레이어와 같은 자형이면 그대로 돌려줍니다. 사전을 불러오기 전에는 `convert`가 그대로 돌려주고, `ready()`는 불러오면(변환이 필요 없으면 즉시) 완료됩니다. |
@@ -184,7 +184,7 @@
 | `conversation:switch` | 대화가 전환됨(불러오기, 저장, 분기, 새로 시작 후). 페이로드 `{ conversationId }`. |
 | `theme:change` | 다크/라이트가 전환됨. |
 | `back` | 플레이어가 뒤로 가기를 누름. |
-| `stage:close` | 작성자 스테이지가 닫힘. |
+| `stage:close` | 플랫폼이 작성자 스테이지를 닫음(플레이어가 뒤로 가기를 누른 경우 등). 직접 `close()`를 호출하면 발생하지 않습니다. 이 이벤트를 수신하는 카드는 스테이지로 돌아가는 입구를 화면에 직접 마련해야 합니다. 수신하지 않으면 뒤로 가기로 `full` 스테이지가 닫힌 뒤 플랫폼이 돌아가는 버튼을 표시합니다. |
 | `dispose` | 페이지가 언로드되기 직전. |
 | `model:change` | 플레이어가 모델을 바꾸었거나 다음 턴의 포인트가 바뀜(컨텍스트 길이, 생각 깊이). 페이로드는 `sdk.model.get()`과 같음. |
 | `generation:phase` | 대기 단계가 바뀜. 페이로드는 `{phase, since}`. 다시 보내지 않으므로 늦게 실행되는 스크립트는 `get()`을 호출하세요. |
@@ -193,6 +193,8 @@
 메인 대화에서 카드 도구를 사용하면 서버가 턴을 수락할 때 `sdk.message.send()`가 완료됩니다. 턴의 결과는 `message:done`에서 확인하세요. 모델 연결 경로를 일시적으로 사용할 수 없으면 이벤트에 `reasonCode: "service_unavailable"`, `reason: "interrupted"`, `toolCall: null`이 함께 포함됩니다. 일반 중단은 `reason: "interrupted"`로 표시되며 `reasonCode`는 생략됩니다. 이벤트의 `content`는 비어 있을 수 있습니다. 지원되지 않는 도구 대신 일반 텍스트를 생성하다가 같은 문제가 발생하면 `reason: "unsupported"`가 유지됩니다. 두 경우의 처리 방법은 [카드 도구 가이드](https://github.com/hearthroom/cli/blob/main/docs/card-tools.md)에 나와 있습니다.
 
 강제 도구 응답이 출력 한도에 도달하면 `message:done`과 `sdk.history.list({content:true})`에 `reason: "interrupted"`, `reasonCode: "output_limit"`, `toolCall: null`이 함께 들어옵니다. 생성된 본문은 `content`에서 읽을 수 있습니다. 컨텍스트 도구 응답의 경우 `sdk.context.run()`에서 같은 두 사유 필드를 확인하고 `text`에서 생성된 부분을 읽으세요. 유효한 도구 결과가 있을 때 게임 상태를 업데이트하세요.
+
+카드가 `sdk.context.run()`으로 AI를 호출하는 동안 페이지에는 진행 중인 횟수를 알려 주는 버블이 표시됩니다. 정체를 숨기는 밤 단계처럼 표시되는 시점이나 횟수가 이야기를 드러낼 수 있다면 `sdk.capabilities().runningBubble`이 true인지 확인한 뒤 `sdk.context.showRunning(false)`를 호출해 숨기세요. `showRunning(true)`를 호출하면 다시 표시됩니다. 새로고침하면 버블이 다시 나타나므로 카드가 시작될 때마다 선언해야 합니다. 숨기는 동안에는 직접 만든 중지 버튼을 화면에 두고 비밀 단계 내내 계속 표시하세요. 플레이어는 ‘더 보기’ 메뉴의 ‘카드 작업 기록’에서 언제든 호출을 중지할 수 있으며, 호출이 너무 잦아 플랫폼이 카드를 일시 중지(`PAUSED`)한 동안에는 버블이 그대로 표시됩니다.
 
 ### 실행 모델
 

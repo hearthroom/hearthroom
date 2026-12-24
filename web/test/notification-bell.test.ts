@@ -128,6 +128,8 @@ it('says whether it was an update, what the reviewer wrote, how many listings an
   expect(noticeText(notice({ kind: 'review_result', actor: null, extra: { status: 'rejected', kind: 'first', note: '開場太短，\n請補一段。' } }))).toBe('「雨夜書店」這次沒有通過審核，審核員說：開場太短， 請補一段。');
   expect(noticeText(notice({ kind: 'followed_work', extra: { event: 'new' } }))).toBe('小雨 發佈了「雨夜書店」');
   expect(noticeText(notice({ kind: 'review_reminder', actor: null, extra: null }))).toBe('你認領的「雨夜書店」即將到期，請繼續審核或放回待審清單');
+  expect(noticeText(notice({ kind: 'review_hold_released', actor: { name: 'Mika', handle: null }, extra: { reason: '分級沒問題' } } as never))).toBe('Mika 解除了你對「雨夜書店」的冷凍，理由：分級沒問題');
+  expect(noticeText(notice({ kind: 'review_hold_released', actor: null, card: null, extra: { reason: '分級沒問題' } }))).toBe(i18n.global.t('community.notices.review_hold_released'));
   expect(noticeText(notice({ kind: 'review_reminder_expired', actor: null, card: null, extra: null }))).toBe(i18n.global.t('community.notices.review_reminder_expired'));
 });
 

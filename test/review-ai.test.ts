@@ -172,6 +172,19 @@ describe('審卡員讀卡', () => {
       .toEqual({ state: 'pending', summary: null });
   });
 
+  it('重送只換封面時，讀卡與差異都明示封面沒有比對', async () => {
+    const { id, sealed } = await submitCard();
+    await env.DB.prepare("INSERT INTO review_submission_diffs(submission_id,base_kind,base_revision,state,created_at) VALUES(?,'rejected','sealed-base','pending',?)")
+      .bind(id, Date.now()).run();
+    sealed.mockImplementation(async (_env, revision) => ({
+      document: { roleDetailDesc: 'Same synthetic setting', roleBackground: `https://cdn.test/${revision}.png` },
+    }) as never);
+    const path = `/v1/review-ai/submissions/${id}`;
+    const expected = { state: 'ready', baseKind: 'rejected', summary: { unchanged: true, coverCompared: false } };
+    expect(await json(await get(`${path}/diff`, 'key'))).toMatchObject(expected);
+    expect(await json(await get(`${path}?evidence=1`, 'key'))).toMatchObject({ update: expected });
+  });
+
   it('判例只回較早、不同卡的人工決定，依卡型列出兩邊與正式理由', async () => {
     const priorPass = await submitCard('precedent-approved');
     await decide(priorPass.id, humanId, 'approve');
