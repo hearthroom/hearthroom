@@ -7335,6 +7335,74 @@
         }
       }
     },
+    "/open/v1/models/lane-score": {
+      "get": {
+        "operationId": "getModelLaneScore",
+        "tags": [
+          "Models"
+        ],
+        "summary": "How one model lane did over the last 24 hours",
+        "description": "Success rate, reasons for failures, refusals and waiting times of one lane, taken from how its replies to players ended. Percentages and seconds only, no counts. Figures are at most about a minute old and match `laneScore` in the /models catalog.",
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "model",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "description": "A `value` from the /models catalog, matched exactly. Unknown values are 404."
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The lane's figures.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LaneScoreDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "`model parameter is required`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "`unauthorized`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "`unknown model`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/open/v1/notepad/template": {
       "get": {
         "operationId": "getNotepadTemplate",
@@ -29193,6 +29261,243 @@
           }
         }
       },
+      "LaneScore": {
+        "type": "object",
+        "required": [
+          "light",
+          "records",
+          "strict",
+          "unstable"
+        ],
+        "properties": {
+          "lastHour": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Success percent of the last hour. Absent when the hour has too few records."
+          },
+          "light": {
+            "type": "string",
+            "enum": [
+              "green",
+              "yellow",
+              "red",
+              "unknown"
+            ],
+            "description": "Color for the lane: green from 80, yellow from 50, red below 50. An unstable lane is judged by its last hour and is never green; unknown = too few records."
+          },
+          "records": {
+            "type": "string",
+            "enum": [
+              "none",
+              "few",
+              "enough"
+            ],
+            "description": "How much there is to go by: `none` = no records, `few` = fewer than 10, `enough` = percentages are given. Without `enough`, show that there is too little data, not 0%."
+          },
+          "strict": {
+            "type": "boolean",
+            "description": "The model on this lane refuses content more often than most."
+          },
+          "success": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Percent of replies that arrived whole, 0-100. Absent unless `records` is `enough`."
+          },
+          "unstable": {
+            "type": "boolean",
+            "description": "The last hour is clearly worse than the day."
+          },
+          "waitSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Typical seconds until the first words appear."
+          }
+        }
+      },
+      "LaneScoreDetail": {
+        "type": "object",
+        "required": [
+          "model",
+          "light",
+          "records",
+          "strict",
+          "unstable",
+          "mostlyTests",
+          "refusal",
+          "hours",
+          "generatedAtMs"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "Echo of the requested model value."
+          },
+          "lastHour": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Success percent of the last hour. Absent when the hour has too few records."
+          },
+          "light": {
+            "type": "string",
+            "enum": [
+              "green",
+              "yellow",
+              "red",
+              "unknown"
+            ],
+            "description": "Color for the lane: green from 80, yellow from 50, red below 50. An unstable lane is judged by its last hour and is never green; unknown = too few records."
+          },
+          "records": {
+            "type": "string",
+            "enum": [
+              "none",
+              "few",
+              "enough"
+            ],
+            "description": "How much there is to go by: `none` = no records, `few` = fewer than 10, `enough` = percentages are given. Without `enough`, show that there is too little data, not 0%."
+          },
+          "strict": {
+            "type": "boolean",
+            "description": "The model on this lane refuses content more often than most."
+          },
+          "success": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Percent of replies that arrived whole, 0-100. Absent unless `records` is `enough`."
+          },
+          "unstable": {
+            "type": "boolean",
+            "description": "The last hour is clearly worse than the day."
+          },
+          "waitSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Typical seconds until the first words appear."
+          },
+          "mostlyTests": {
+            "type": "boolean",
+            "description": "Most records are system tests because few players used the lane."
+          },
+          "failed": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "Percent of replies that failed; adds up to 100 with `success`."
+          },
+          "failures": {
+            "type": "object",
+            "required": [
+              "noReply",
+              "cut",
+              "timeout",
+              "down"
+            ],
+            "description": "Why replies failed, in percent of all replies. The four add up to `failed`.",
+            "properties": {
+              "noReply": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "Nothing came back."
+              },
+              "cut": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "The reply stopped midway."
+              },
+              "timeout": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "The wait for a first word ran out."
+              },
+              "down": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100,
+                "description": "The lane was out of order and the message was not sent on."
+              }
+            }
+          },
+          "refusal": {
+            "type": "object",
+            "description": "Percent of replies where the model refused, 0-100. Refusals are not failures. A class of cards with too few records is absent; `all` is given only when neither class has enough.",
+            "properties": {
+              "sfw": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "nsfw": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              },
+              "all": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 100
+              }
+            }
+          },
+          "slowWaitSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Seconds until the first words appear on the slowest tenth of replies."
+          },
+          "wholeSeconds": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Typical seconds until the reply is complete."
+          },
+          "hours": {
+            "type": "array",
+            "minItems": 24,
+            "maxItems": 24,
+            "description": "The last 24 hours, oldest first; the last one is still running.",
+            "items": {
+              "type": "object",
+              "required": [
+                "hourStartMs",
+                "state"
+              ],
+              "properties": {
+                "hourStartMs": {
+                  "type": "integer",
+                  "format": "int64",
+                  "description": "Bucket start aligned to a UTC hour, Unix milliseconds."
+                },
+                "success": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 100,
+                  "description": "Success percent of the hour. Absent when there is too little to go by."
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "normal",
+                    "degraded",
+                    "error",
+                    "no_data"
+                  ],
+                  "description": "Color of the hour, by the same limits as `light`."
+                }
+              }
+            }
+          },
+          "generatedAtMs": {
+            "type": "integer",
+            "format": "int64",
+            "description": "When the figures were read, Unix milliseconds."
+          }
+        }
+      },
       "ModelUptimeSummary": {
         "type": "object",
         "required": [
@@ -29354,6 +29659,14 @@
           },
           "status": {
             "$ref": "#/components/schemas/ModelStatusInfo"
+          },
+          "laneScore": {
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/LaneScore"
+              }
+            ],
+            "description": "How the lane did for its players over the last 24 hours. Prefer this to `status` when showing a lane to a player."
           },
           "family": {
             "type": "string"
