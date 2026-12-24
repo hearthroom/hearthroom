@@ -12,7 +12,7 @@ import { applyLocale, i18n, LOCALE_CODES } from "../src/lib/i18n";
 import { siteLinksKey, type FooterContext } from "../src/lib/site-links";
 import { useSession } from "../src/lib/session";
 import { lastShown } from "../src/lib/mine-memory";
-import AuthorDiscordEntry from "../src/components/AuthorDiscordEntry.vue";
+import AuthorResources from "../src/components/AuthorResources.vue";
 import MyCardsPage from "../src/pages/MyCardsPage.vue";
 import CardEditorPage from "../src/pages/CardEditorPage.vue";
 
@@ -112,7 +112,7 @@ function makeFooterCtx(discordInvite: string | null) {
   };
 }
 
-describe("AuthorDiscordEntry (.btn--discord + .join__hint) across MyCardsPage and CardEditorPage", () => {
+describe("AuthorResources (component library + Discord) across MyCardsPage and CardEditorPage", () => {
   let app: App | null = null;
   let root: HTMLElement | null = null;
 
@@ -155,7 +155,7 @@ describe("AuthorDiscordEntry (.btn--discord + .join__hint) across MyCardsPage an
     expect(baseCss).toContain(".btn--discord");
   });
 
-  it("renders in MyCardsPage .head__text below quota, links aria-describedby, tracks my-cards on click, and hides when invite is null", async () => {
+  it("sits between the title and the create actions in MyCardsPage, describes both links, tracks clicks, and keeps the library when invite is null", async () => {
     const { inviteRef, ctx } = makeFooterCtx("https://discord.gg/sukisuki");
     const router = createRouter({
       history: createMemoryHistory(),
@@ -181,13 +181,19 @@ describe("AuthorDiscordEntry (.btn--discord + .join__hint) across MyCardsPage an
     const headText = root.querySelector(".head .head__text")!;
     const actions = root.querySelector(".head .head__actions")!;
     const quota = headText.querySelector(".quota")!;
-    const joinGroup = headText.querySelector<HTMLElement>("[data-author-discord]")!;
+    const group = root.querySelector<HTMLElement>(".head > [data-author-resources]")!;
+    const joinGroup = group.querySelector<HTMLElement>("[data-author-discord]")!;
     expect(joinGroup).not.toBeNull();
-    expect(actions.querySelector("[data-author-discord]")).toBeNull();
-    expect(quota.compareDocumentPosition(joinGroup) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(quota.compareDocumentPosition(group) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(group.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    const library = group.querySelector<HTMLAnchorElement>("[data-author-components] a")!;
+    expect(library.getAttribute("href")).toBe("/components");
+    expect(library.getAttribute("target")).toBeNull();
+    expect(library.textContent?.trim()).toBe("組件庫");
+    expect(root.querySelector(`#${library.getAttribute("aria-describedby")}`)?.textContent).toBe(i18n.global.t("componentLibrary.hint"));
 
     const btn = joinGroup.querySelector<HTMLAnchorElement>("a.btn.btn--discord")!;
-    const hint = joinGroup.querySelector<HTMLParagraphElement>("p.join__hint")!;
+    const hint = joinGroup.querySelector<HTMLParagraphElement>("p.ares__hint")!;
     expect(btn).not.toBeNull();
     expect(hint).not.toBeNull();
     expect(btn.getAttribute("href")).toBe("https://discord.gg/sukisuki");
@@ -202,10 +208,14 @@ describe("AuthorDiscordEntry (.btn--discord + .join__hint) across MyCardsPage an
     btn.click();
     expect(trackCalls).toContainEqual(["cta", { detail: "discord", subject: "my-cards" }]);
 
+    library.click();
+    expect(trackCalls).toContainEqual(["cta", { detail: "components", subject: "my-cards" }]);
+
     inviteRef.value = null;
     await settle();
     expect(root.querySelector("[data-author-discord]")).toBeNull();
-    expect(root.querySelector(".join__hint")).toBeNull();
+    expect(root.querySelector("[data-author-components] a")).not.toBeNull();
+    expect(root.querySelectorAll(".ares__hint")).toHaveLength(1);
   });
 
   it("renders in CardEditorPage header when invite is fetched from /community/config, tracks editor on click, and hides when invite is empty", async () => {
@@ -245,7 +255,7 @@ describe("AuthorDiscordEntry (.btn--discord + .join__hint) across MyCardsPage an
     const joinGroup = root.querySelector<HTMLElement>(".head [data-author-discord]")!;
     expect(joinGroup).not.toBeNull();
     const btn = joinGroup.querySelector<HTMLAnchorElement>("a.btn.btn--discord")!;
-    const hint = joinGroup.querySelector<HTMLParagraphElement>("p.join__hint")!;
+    const hint = joinGroup.querySelector<HTMLParagraphElement>("p.ares__hint")!;
     expect(btn).not.toBeNull();
     expect(hint).not.toBeNull();
     expect(btn.getAttribute("href")).toBe("https://discord.gg/authors");
@@ -269,15 +279,16 @@ describe("AuthorDiscordEntry (.btn--discord + .join__hint) across MyCardsPage an
     );
     root = document.createElement("div");
     document.body.append(root);
-    const comp = createApp(AuthorDiscordEntry, { where: "editor" }).use(i18n);
+    const comp = createApp(AuthorResources, { where: "editor" }).use(i18n).use(createRouter({ history: createMemoryHistory(), routes: [{ path: "/:p(.*)*", component: { template: "<div />" } }] }));
     app = comp;
     comp.mount(root);
     await settle();
     expect(root.querySelector("[data-author-discord]")).toBeNull();
-    expect(root.querySelector(".join__hint")).toBeNull();
+    // 寫到一半的表單留在原處：組件庫開新分頁
+    expect(root.querySelector("[data-author-components] a")?.getAttribute("target")).toBe("_blank");
   });
 
-  it("renders finalized C button + A hint layout and geometry in Chrome at 390px and 1440px across all 5 locales and light/dark modes", async () => {
+  it("lays out in Chrome from phone to desktop across all 5 locales and light/dark modes", async () => {
     const chrome =
       process.env.CHROME_BIN ||
       ["/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", "/usr/bin/google-chrome", "/usr/bin/chromium"].find(existsSync);
@@ -299,14 +310,14 @@ describe("AuthorDiscordEntry (.btn--discord + .join__hint) across MyCardsPage an
       "src/styles/base.css",
       "src/pages/MyCardsPage.vue",
       "src/components/AgentOnboard.vue",
-      "src/components/AuthorDiscordEntry.vue",
+      "src/components/AuthorResources.vue",
       "src/components/CommunityIcon.vue",
     ]);
     const editorStyles = readCss([
       "src/styles/tokens.css",
       "src/styles/base.css",
       "src/pages/CardEditorPage.vue",
-      "src/components/AuthorDiscordEntry.vue",
+      "src/components/AuthorResources.vue",
       "src/components/CommunityIcon.vue",
       "src/components/editor/ImportPanel.vue",
       "src/components/editor/FieldText.vue",
@@ -390,7 +401,7 @@ describe("AuthorDiscordEntry (.btn--discord + .join__hint) across MyCardsPage an
     try {
       const frames: string[] = [];
       for (const loc of LOCALE_CODES) {
-        for (const width of [390, 1440]) {
+        for (const width of [390, 820, 1040, 1440]) {
           for (const mode of ["light", "dark"] as const) {
             const { mineHtml, editorDesktopHtml, editorPhoneHtml } = htmlByLocale[loc];
             const editorHtml = width === 390 ? editorPhoneHtml : editorDesktopHtml;
@@ -403,55 +414,42 @@ describe("AuthorDiscordEntry (.btn--discord + .join__hint) across MyCardsPage an
               frames.push(
                 `<iframe style="border:0;width:${width}px;height:900px" srcdoc="${escaped}" onload="
                   const d = this.contentDocument;
-                  const head = d.querySelector('.head');
-                  const entry = d.querySelector('[data-author-discord]');
-                  const btn = entry.querySelector('a.btn.btn--discord');
-                  const hint = entry.querySelector('p.join__hint');
-                  const svg = btn.querySelector('svg');
-                  const hr = head.getBoundingClientRect();
-                  const er = entry.getBoundingClientRect();
-                  const br = btn.getBoundingClientRect();
-                  const htr = hint.getBoundingClientRect();
-                  const sr = svg.getBoundingClientRect();
-                  const svgColor = d.defaultView.getComputedStyle(svg).color;
+                  const box = (sel) => d.querySelector(sel).getBoundingClientRect();
+                  const hr = box('.head');
+                  const er = box('[data-author-resources]');
+                  const dis = box('[data-author-discord] a'), lib = box('[data-author-components] a');
+                  const hints = [...d.querySelectorAll('.ares__hint')].map((n) => n.getBoundingClientRect());
+                  const sr = box('[data-author-discord] a svg');
+                  const svgColor = d.defaultView.getComputedStyle(d.querySelector('[data-author-discord] a svg')).color;
                   const overlaps = (a, b) => a.left < b.right - 1 && a.right > b.left + 1 && a.top < b.bottom - 1 && a.bottom > b.top + 1;
-                  let siblingOverlap = false;
-                  let layoutOk = false;
-                  let btnHeightOk = false;
+                  const mid = (r) => (r.top + r.bottom) / 2;
+                  const near = (a, b, d = 2) => Math.abs(a - b) <= d;
+                  const desk = '${surface}' === 'mine' ? ${width} >= 1040 : ${width} >= 820;
+                  const text = box('.head__text');
+                  let siblingOverlap = overlaps(er, text);
+                  let layoutOk = desk
+                    ? lib.right <= dis.left + 1 && near(mid(lib), mid(dis)) && hints.every((h) => h.width <= 1.5)
+                    : near(lib.width, dis.width) && dis.right < lib.left && near(dis.top, lib.top) && near(dis.left, hr.left) && near(lib.right, hr.right)
+                      && hints.length === 2 && hints[0].top >= dis.bottom && hints[1].top >= lib.bottom && hints[0].width > 100 && hints[1].width > 100;
+                  const btnHeightOk = desk ? near(lib.height, 36, 1) && near(dis.height, 36, 1) : lib.height >= 44 && near(dis.height, lib.height);
                   if ('${surface}' === 'mine') {
-                    const pill = d.querySelector('.onboard__pill').getBoundingClientRect();
-                    const create = d.querySelector('.head__create').getBoundingClientRect();
-                    const title = d.querySelector('.head__title').getBoundingClientRect();
-                    const quota = d.querySelector('.quota').getBoundingClientRect();
-                    const search = d.querySelector('.tools__search').getBoundingClientRect();
-                    siblingOverlap = overlaps(er, pill) || overlaps(er, create) || overlaps(er, title) || overlaps(br, htr);
-                    if (${width} >= 600) {
-                      btnHeightOk = Math.round(br.height) === 36;
-                      layoutOk = (create.left - pill.right) <= 16 && br.top >= quota.bottom - 1 && htr.left >= br.right + 8;
-                    } else {
-                      btnHeightOk = Math.round(br.height) === 44;
-                      layoutOk = Math.abs(br.width - hr.width) <= 2 && br.top >= pill.bottom - 1 && htr.top >= br.bottom - 1 && search.top >= htr.bottom - 1;
-                    }
-                  } else {
-                    const copy = d.querySelector('.head__text').getBoundingClientRect();
-                    siblingOverlap = overlaps(er, copy) || overlaps(br, htr);
-                    btnHeightOk = Math.round(br.height) === 36;
-                    if (${width} >= 761) {
-                      layoutOk = er.width <= 320.5 && er.left >= copy.right - 1 && htr.top >= br.bottom - 1 && br.width < er.width;
-                    } else {
-                      layoutOk = er.top >= copy.bottom - 1 && htr.top >= br.bottom - 1 && br.width < er.width - 20;
-                    }
-                  }
+                    const pill = box('.onboard__pill'), create = box('.head__create'), title = box('.head__title'), search = box('.tools__search');
+                    siblingOverlap = [pill, create, title].some((r) => overlaps(er, r)) || overlaps(pill, create);
+                    layoutOk = layoutOk && near(create.right, hr.right) && (desk
+                      ? dis.right < pill.left && pill.right < create.left && near(mid(lib), mid(create)) && near(mid(pill), mid(create)) && near(pill.height, create.height, 1)
+                      : near(mid(title), mid(create), 8) && pill.bottom < dis.top && search.top >= Math.max(...hints.map((h) => h.bottom)));
+                  } else layoutOk = layoutOk && (desk ? near(er.right, hr.right) && er.left >= text.right - 1 : er.top >= text.bottom - 1);
                   window.results.push({
                     loc: '${loc}',
                     width: ${width},
                     mode: '${mode}',
                     surface: '${surface}',
-                    visible: er.width > 0 && br.height >= 36 && htr.height > 0,
-                    inBounds: er.left >= hr.left - 1 && er.right <= hr.right + 1,
+                    visible: er.width > 0 && lib.width > 0 && dis.width > 0,
+                    inBounds: er.left >= hr.left - 1 && er.right <= hr.right + 1 && d.documentElement.scrollWidth <= ${width},
                     icon18: Math.round(sr.width) === 18 && Math.round(sr.height) === 18,
                     svgColor,
                     siblingOverlap,
+                    dbg: [hr, dis, lib, ...hints].map((r) => [r.left, r.top, r.width, r.height].map(Math.round).join(',')).join(' | '),
                     btnHeightOk,
                     layoutOk
                   });
@@ -468,14 +466,14 @@ describe("AuthorDiscordEntry (.btn--discord + .join__hint) across MyCardsPage an
       clean = false;
       // Chrome 冷啟動會消耗同一份 CDP attach 與頁面讀取的預算。
       const timeout = process.env.HEARTHROOM_PRIVATE_RELEASE_TESTS === "1" ? 45_000 : 30_000;
-      const run = await readNativeFixture(chrome!, fixture, { profile: join(dir, "profile"), ready: "(()=>{try{return JSON.parse(document.querySelector('#result')?.textContent||'[]').length>=40}catch{return false}})()", timeout });
+      const run = await readNativeFixture(chrome!, fixture, { profile: join(dir, "profile"), ready: "(()=>{try{return JSON.parse(document.querySelector('#result')?.textContent||'[]').length>=80}catch{return false}})()", timeout });
       clean = true;
       expect(run.error, run.stderr).toBeUndefined();
       expect(run.status, run.stderr).toBe(0);
       const json = run.stdout.match(/<pre id="result">([^<]+)<\/pre>/)?.[1];
       expect(json, "Expected geometry results from Chrome").toBeTruthy();
       const results = JSON.parse(json!) as Array<Record<string, unknown>>;
-      expect(results).toHaveLength(LOCALE_CODES.length * 2 * 2 * 2);
+      expect(results).toHaveLength(LOCALE_CODES.length * 4 * 2 * 2);
       for (const row of results) {
         const label = `${row.surface} ${row.loc} ${row.width}px ${row.mode}`;
         expect(row.visible, `${label}: visible`).toBe(true);
@@ -484,7 +482,7 @@ describe("AuthorDiscordEntry (.btn--discord + .join__hint) across MyCardsPage an
         expect(row.svgColor, `${label}: svgColor`).toBe(row.mode === "light" ? "rgb(88, 101, 242)" : "rgb(138, 147, 255)");
         expect(row.siblingOverlap, `${label}: siblingOverlap`).toBe(false);
         expect(row.btnHeightOk, `${label}: btnHeightOk`).toBe(true);
-        expect(row.layoutOk, `${label}: layoutOk`).toBe(true);
+        expect(row.layoutOk, `${label}: layoutOk ${row.dbg}`).toBe(true);
       }
 
       if (shotsDir) {

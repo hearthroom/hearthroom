@@ -1269,7 +1269,7 @@ it('keeps a delisted game card readable by its author with game fields only insi
  expect(outsider.status).toBe(200);
  const body=await outsider.json() as Record<string,unknown>;
  expect(body).toMatchObject({id:String(card.id),isGame:false});
- for(const key of ['promoImages','gameTagVotes','gameVote','usedComponents'])expect(body).not.toHaveProperty(key);
+ for(const key of ['promoImages','gameTagVotes','gameVote'])expect(body).not.toHaveProperty(key);
  // 刪卡：作者也讀不到
  await gamesGate('group',11);
  await env.DB.prepare("UPDATE cards SET public_blocked=1 WHERE id=?").bind(card.id).run();
@@ -1293,7 +1293,7 @@ it('keeps the suspended author entry for test-group members and non-members, wit
  expect(outsider.status).toBe(200);
  const body=await outsider.json() as Record<string,unknown>;
  expect(body).toMatchObject({roleId:source,audience:'author',status:'private'});
- for(const key of ['promoImages','gameTagVotes','gameVote','usedComponents'])expect(body).not.toHaveProperty(key);
+ for(const key of ['promoImages','gameTagVotes','gameVote'])expect(body).not.toHaveProperty(key);
  expect(body.isGame??false).toBe(false);
  // 非作者：不論分組都跟沒有這張卡一樣
  for(const members of [[11,42],[]]){

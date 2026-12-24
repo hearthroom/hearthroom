@@ -8,7 +8,7 @@ import { boardScrollPosition } from "./lib/board-memory";
 import { whenScrollable } from "./lib/scroll-restore";
 import { stageSite } from "@stage-site";
 import { createRouter, createWebHistory, START_LOCATION, type LocationQuery, type RouteLocationNormalized, type RouteRecordRaw } from "vue-router";
-import { LOCALE_CODES, SOURCE_LOCALE, applyLocale, detectLocale, pageTitle, updateHreflang } from "./lib/i18n";
+import { LOCALE_CODES, SOURCE_LOCALE, applyLocale, detectLocale, i18n, loadComponentsMessages, pageTitle, updateHreflang } from "./lib/i18n";
 import { useSession } from "./lib/session";
 import { signedInGuess, signedInHint } from "./lib/signin-hint";
 import { can } from "./lib/provider";
@@ -63,13 +63,16 @@ const pages: RouteRecordRaw[] = [
   { path: "cards/:id/import", component: () => import("./pages/CardImportPage.vue"), meta: { auth: true, petAway: true } },
   // 遊戲專區（任務 2026-12-14-game-zone-frontend，spec 2026-12-14-game-mode-design §5）：打包時 FEATURES.games 允許，
   // 再由伺服器依測試分組決定這個人看不看得到（lib/features.ts）。FeatureGate 對非成員畫一般的找不到頁，網址不變。
-  // 源的頁面要排在組件頁之前比對；gh 開頭的是使用者自己加的其他源（用倉庫定址，代號不是全站唯一）。
   { path: "games", component: FeatureGate, meta: { feature: "games", page: () => import("./pages/GamesPage.vue"), keepScrollOnQuery: true } },
-  { path: "games/components", component: FeatureGate, meta: { feature: "games", page: () => import("./pages/ComponentsPage.vue"), keepScrollOnQuery: true } },
-  { path: "games/components/sources/:source(official|community)", component: FeatureGate, meta: { feature: "games", page: () => import("./pages/SourcePage.vue") } },
-  { path: "games/components/sources/gh/:owner/:repo", component: FeatureGate, meta: { feature: "games", page: () => import("./pages/SourcePage.vue") } },
-  { path: "games/components/gh/:owner/:repo/:name", component: FeatureGate, meta: { feature: "games", page: () => import("./pages/ComponentPage.vue") } },
-  { path: "games/components/:source(official|community)/:name", component: FeatureGate, meta: { feature: "games", page: () => import("./pages/ComponentPage.vue") } },
+  // 組件庫：做卡用的組件，所有人（含沒登入）都能看，不跟遊戲專區的開關走（任務 2026-12-24-component-library-entry）。
+  // componentsMessages：文案另包一份，守衛先載好才畫。源的頁面要排在組件頁之前比對；gh 開頭的是使用者自己加的其他源（用倉庫定址，代號不是全站唯一）。
+  { path: "components", component: () => import("./pages/ComponentsPage.vue"), meta: { componentsMessages: true, keepScrollOnQuery: true } },
+  { path: "components/sources/:source(official|community)", component: () => import("./pages/SourcePage.vue"), meta: { componentsMessages: true } },
+  { path: "components/sources/gh/:owner/:repo", component: () => import("./pages/SourcePage.vue"), meta: { componentsMessages: true } },
+  { path: "components/gh/:owner/:repo/:name", component: () => import("./pages/ComponentPage.vue"), meta: { componentsMessages: true } },
+  { path: "components/:source(official|community)/:name", component: () => import("./pages/ComponentPage.vue"), meta: { componentsMessages: true } },
+  // 搬家前的網址（伺服器也會轉，這條接站內舊連結與離線殼）
+  { path: "games/components/:rest(.*)*", redirect: (to) => ({ path: withLocale(["/components", ...[to.params.rest ?? []].flat().filter(Boolean)].join("/"), localeOf(to)), query: to.query, hash: to.hash }) },
   // 卡片賽事（預覽）：跟遊戲專區同一道門。入口、頁名都不給非成員，他們打這個網址跟亂打的一樣
   { path: "events", component: FeatureGate, meta: { feature: "events", page: () => import("./pages/EventsPage.vue"), keepScrollOnQuery: true } },
   ...(stageSite ? [{ path: "cards/:roleId/edit", component: EditorEntry, meta: { auth: true, feature: "editor", workspace: true, petAway: true } }] : []),
@@ -365,12 +368,14 @@ router.beforeEach(async (to) => {
     const view = record.components?.default;
     if (typeof view === "function") void (view as () => Promise<unknown>)().catch(() => {});
   }
+  // 換語言之前就把這一頁的文案包備好，畫面不會先冒出一排鍵名；載不到就讓這次導航失敗，跟頁面程式碼載不到一樣
+  if (to.meta.componentsMessages) await loadComponentsMessages(locale);
   await applyLocale(locale);
   // The Worker selects the site manifest in the initial HTML. Replacing it here
   // lets Chrome observe two names for the same installed app during one load.
   // 每次導航先給一個跟著語言走的預設標題；有自己標題的頁面（卡片、作者）掛載後會覆寫。
   // 少了這行，分頁標題會一直停在 index.html 裡那個寫死的中文。
-  document.title = pageTitle();
+  document.title = to.meta.componentsMessages ? pageTitle(String(i18n.global.t("componentLibrary.title"))) : pageTitle();
 
   // 這一家沒有的功能就沒有那一頁。擋在登入之前——不該為了一個進不去的頁先要人登入。
   // 入口本身也會依能力隱藏；這裡守的是直接貼網址與舊書籤。帶 meta.page 的由 FeatureGate 決定，不在這裡轉走。
@@ -431,6 +436,7 @@ export function surfaceOf(path: string): string {
   if (bare.startsWith("/search")) return "search";
   if (bare.startsWith("/cards")) return "card";
   if (bare.startsWith("/games")) return "game";
+  if (bare.startsWith("/components")) return "components";
   if (bare.startsWith("/authors")) return "author";
   if (bare.startsWith("/achievements")) return "board";
   if (bare.startsWith("/mine")) return "mine";

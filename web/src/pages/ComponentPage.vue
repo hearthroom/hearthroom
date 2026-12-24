@@ -8,9 +8,10 @@ import ReadmeView from "@/components/ReadmeView.vue";
 import ComponentReportDialog from "@/components/ComponentReportDialog.vue";
 import { ApiError } from "@/lib/api";
 import { adultTagsVisible } from "@/lib/adult-consent";
+import { gamesOpen } from "@/lib/features";
 import { cliSiteUrl } from "@/lib/agent-setup";
 import {
-  ADD_SOURCE_ERRORS, COMPONENTS_PATH, GAMES_PATH, addSource, componentPath, fetchComponent, fetchOtherComponent, formatBytes,
+  ADD_SOURCE_ERRORS, COMPONENTS_PATH, addSource, componentPath, fetchComponent, fetchOtherComponent, formatBytes,
   installCommand, platformSourceOf, sourceCommand, sourcePagePath, sourceReadError, type ComponentDetail, type PlatformSource,
 } from "@/lib/games";
 import { loginPath } from "@/lib/login-return";
@@ -20,8 +21,8 @@ import { RATING_NAMES, type Rating } from "../../../shared/content-rating";
 
 /**
  * 組件頁（ui.md §3.3、spec §5）。兩種網址：
- * - /games/components/official｜community/:name：平台源，公開。
- * - /games/components/gh/:owner/:repo/:name：其他源，要登入（平台替帳號去 GitHub 讀）。
+ * - /components/official｜community/:name：平台源，公開。
+ * - /components/gh/:owner/:repo/:name：其他源，要登入（平台替帳號去 GitHub 讀）。
  *   沒加入那個源時是預覽：看得到內容，但「加進卡片」換成「加入這個源」，不給安裝指令。
  * 版面：窄螢幕依序是頁首、加進卡片、截圖與內容、資訊表；寬螢幕（≥861）右欄黏著「加進卡片」與資訊表。
  * 社群源與其他源的組件才有檢舉（官方源由團隊審核）。
@@ -208,8 +209,7 @@ watch(() => c.value?.id, () => { reported.value = false; filesOpen.value = false
 const reportSource = computed(() => c.value?.repo ?? "");
 
 const crumbs = computed(() => [
-  { label: t("nav.games"), to: lp(GAMES_PATH) },
-  { label: t("games.comp.title"), to: lp(COMPONENTS_PATH) },
+  { label: t("componentLibrary.title"), to: lp(COMPONENTS_PATH) },
   { label: c.value?.title ?? name.value },
 ]);
 onBeforeUnmount(() => { generation++; clearTimeout(timer); });
@@ -333,7 +333,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
             </ul>
           </section>
 
-          <section v-if="c.usingCards.length" class="sec">
+          <section v-if="gamesOpen && c.usingCards.length" class="sec">
             <h2>{{ $t("games.cp.cards.title") }}</h2>
             <p class="secnote">{{ $t("games.cp.cards.note") }}</p>
             <ul class="rail">

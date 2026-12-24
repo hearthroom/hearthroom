@@ -177,7 +177,7 @@ import { gameRoutes, usedGameComponents } from "./game-routes";
 import { README_MEDIA_PATH } from "./game-readme-media";
 import { gameSourceRoutes } from "./game-source-routes";
 import { EVENT_API, FEATURES, GAME_API, carriesGameFields, featureOn, scrubGameFields, type Feature } from "./feature-gates";
-import { pendingGamePromoImages, publishedPromoImages } from "./game-cards";
+import { gameSubmissionNotice, pendingGamePromoImages, publishedPromoImages } from "./game-cards";
 import { cardGameTagVotes, gameTagCounts, gameVoteEligibility, parseGameTag, refreshGameTagFilters, refreshGameVoterStatuses, saveGameVote } from "./game-votes";
 import { checkedSave, parseSaveCondition, parseSaveRev, putSave, removeSave, sandboxSources, saveSnapshot, SAVE_MAX_VALUE_BYTES } from "./saves";
 import { commentCard, countTop, deleteComment, listReplies, listTop, postComment, requireCommentViewer, setLike, sortOf, type CommentTarget, type Viewer } from "./comments";
@@ -1566,7 +1566,9 @@ async function cardDetail(c: Context<{ Bindings: Env; Variables: { ev: Pending }
   const secret = c.env.SHORTCUT_SECRET;
   const shortcutKey = allowNsfw && secret ? await signShortcutKey(secret, row.id) : undefined;
   const card = toCard(row, lang(c), true);
-  // 遊戲區塊（宣傳圖、類型票、使用的組件）只算給遊戲專區開著的人；其他人連查都不查，回應過濾再保一層。
+  // 「這張卡用了哪些組件」給所有人看，不受遊戲專區開關影響（owner 2026-12-24），也不限遊戲卡。
+  const used = access?.access === 'public' ? await usedGameComponents(c.env.DB, row.approved_version_id, lang(c), () => viewerAllowsNsfw(c, { card: true })) : null;
+  // 遊戲區塊（宣傳圖、類型票）只算給遊戲專區開著的人；其他人連查都不查，回應過濾再保一層。
   const gamesOpen = card.isGame || bearerOf(c) ? await featureOn(c, "games") : false;
   const pendingPromo = gamesOpen && bearerOf(c) && access?.access === 'public' ? await pendingGamePromoImages(c.env.DB, Number(row.id)) : null;
   const gameViewer = gamesOpen && (card.isGame || pendingPromo) ? await scoreViewer(c) : null;
@@ -1580,16 +1582,15 @@ async function cardDetail(c: Context<{ Bindings: Env; Variables: { ev: Pending }
       if (error instanceof HttpError && error.status === 503) return undefined;
       throw error;
     });
-    const [gameTagVotes, usedComponents] = await Promise.all([cardGameTagVotes(c.env.DB, row, memberId, adult),
-      usedGameComponents(c.env.DB, row.approved_version_id, lang(c), adult)]);
-    return { gameTagVotes, usedComponents, ...(gameVote ? { gameVote } : {}) };
+    const gameTagVotes = await cardGameTagVotes(c.env.DB, row, memberId, adult);
+    return { gameTagVotes, ...(gameVote ? { gameVote } : {}) };
   })() : {};
   const gamePromo = ownerHasPendingPromo ? { isGame: false, promoImages: JSON.parse(pendingPromo.promo_images) }
     : promoImages.length ? { promoImages } : {};
   // 打賞連結只在單卡頁給（卡片頁的作者區塊用）；榜單一頁幾十張卡，用不到也不該多帶
   // 拿著連結才打得開：unlisted，或已從探索拿掉（delisted）但連結照樣能玩
   const audience = access?.access==='unlisted'||(access?.managed&&!access.indexable) ? 'link' : 'public';
-  return c.json({ ...forClient(card), ...gameDetail, ...gamePromo, ...(access&&(access.managed||access.access==='unlisted')?{canInteract:true,listed:access.indexable,...(access.access==='unlisted'?{status:'unlisted'}:{})}:{}), author: { ...card.author, tips: readTipLinks(row.author_tip_links) }, ...(shortcutKey ? { shortcutKey } : {}), ...shareFields(c,audience) }, 200, ownerHasPendingPromo||card.isGame||allowNsfw||access?.managed ? { "Cache-Control": "private, no-store" } : {});
+  return c.json({ ...forClient(card), ...(used?.items.length ? { usedComponents: used.items } : {}), ...gameDetail, ...gamePromo, ...(access&&(access.managed||access.access==='unlisted')?{canInteract:true,listed:access.indexable,...(access.access==='unlisted'?{status:'unlisted'}:{})}:{}), author: { ...card.author, tips: readTipLinks(row.author_tip_links) }, ...(shortcutKey ? { shortcutKey } : {}), ...shareFields(c,audience) }, 200, ownerHasPendingPromo||card.isGame||used?.adult||allowNsfw||access?.managed ? { "Cache-Control": "private, no-store" } : {});
 }
 
 app.get("/v1/cards/:id", async c => {
@@ -2714,7 +2715,7 @@ app.post("/v1/cards", async (c) => {
     }
     // This is the submission receipt: its rating describes this questionnaire,
     // while the public card keeps its previous rating until review approves it.
-    return c.json({...toCard(row,lang(c)),rating:rating.rating,ratingDescriptors:rating.descriptors,status:row.status,versionId:receipt.versionId,...await submissionReceipt(c.env.DB,receipt.versionId)},existing?200:201,{'Cache-Control':'private, no-store'});
+    return c.json({...toCard(row,lang(c)),rating:rating.rating,ratingDescriptors:rating.descriptors,status:row.status,versionId:receipt.versionId,...await submissionReceipt(c.env.DB,receipt.versionId),...await gameSubmissionNotice(c.env.DB,role.gameProjection,receipt.versionId,c.req.query('lang')??'zh-Hant')},existing?200:201,{'Cache-Control':'private, no-store'});
   }
 
 
@@ -3812,7 +3813,9 @@ export async function syncBatch(env: Env): Promise<{ ok: number; failed: number;
  * 靜態資源層回應，不經過 Worker。找不到的卡回 404 狀態，但內容仍是 index.html——
  * 前端會畫自己的 404 頁，而抓取器與搜尋引擎得到正確的狀態碼。
  */
-const OTHER_SOURCE_PAGE = /^(?:\/(?:zh-Hans|en|ja|ko))?\/games\/components\/(?:sources\/)?gh\//;
+const OTHER_SOURCE_PAGE = /^(?:\/(?:zh-Hans|en|ja|ko))?\/components\/(?:sources\/)?gh\//;
+/** 組件庫 2026-12-24 從遊戲專區搬到 /components；外面已經貼出去的舊網址轉過去，語言前綴與查詢條件照留 */
+const OLD_COMPONENTS_PAGE = /^((?:\/(?:zh-Hans|en|ja|ko))?)\/games(\/components(?:\/.*)?)$/;
 const PAGE = /^(?:\/(zh-Hans|en|ja|ko))?\/(download|updates|guide|cards|authors)(?:\/([^/]+))?\/?$/;
 const PAGE_TTL = 60;
 
@@ -4112,7 +4115,11 @@ app.get("*", async (c) => {
     res.headers.append("Vary", "Cookie");
     return res;
   }
-  // 遊戲專區裡「其他源」的源頁與組件頁：內容來自使用者自己加的 GitHub 倉庫，不是站方審過的東西，
+  const movedComponents = url.pathname.match(OLD_COMPONENTS_PAGE);
+  if (movedComponents && siteRootOf(url.hostname) && !isPlayHost(url.host)) {
+    return new Response(null, { status: 301, headers: { Location: `${movedComponents[1]}${movedComponents[2]}${url.search}`, "Cache-Control": "public, max-age=3600" } });
+  }
+  // 組件庫裡「其他源」的源頁與組件頁：內容來自使用者自己加的 GitHub 倉庫，不是站方審過的東西，
   // 不給搜尋引擎收錄、也不進任何共用快取（任務 2026-12-14-game-zone-frontend，ui.md §5）
   if (OTHER_SOURCE_PAGE.test(url.pathname) && siteRootOf(url.hostname) && !isPlayHost(url.host)) {
     const shell = await c.env.ASSETS.fetch(new Request(new URL("/", url).toString()));

@@ -1,19 +1,21 @@
 <script setup lang="ts">
 import { componentPath, platformSourceOf } from "@/lib/games";
+import { useComponentsMessages } from "@/lib/games-messages";
 import { useLocalePath } from "@/lib/use-locale";
 import type { UsedComponent } from "@/lib/types";
 
 /**
- * 遊戲卡卡片頁右欄的「使用的組件」（ui.md §4.4）：作者宣告、而且對得上官方源或社群源上架版本的組件，
+ * 卡片頁右欄的「使用的組件」（ui.md §4.4）：作者宣告、而且對得上官方源或社群源上架版本的組件，
  * 一列一個，點進組件頁。其他源的組件不列（那是作者自己的倉庫，平台不替它背書）。
  */
 defineProps<{ items: UsedComponent[] }>();
 const { lp } = useLocalePath();
+const ready = useComponentsMessages();
 const sourceKey = (id: string) => `games.src.${platformSourceOf(id)}`;
 </script>
 
 <template>
-  <section class="panel used" aria-labelledby="used-h">
+  <section v-if="ready" class="panel used" aria-labelledby="used-h">
     <h2 id="used-h" class="used__title">{{ $t("games.card.comp.title") }}</h2>
     <p class="used__note">{{ $t("games.card.comp.note") }}</p>
     <ul class="used__list">

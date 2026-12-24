@@ -62,7 +62,7 @@ run_worker_first = [
   "/me", "/me/*", "/presets*", "/preset-library*", "/login*", "/checkin*", "/style*", "/pass*", "/go/*", "/resources*", "/studio*", "/settings*", "/developers*", "/campaigns*", "/play*",
   # 介紹頁預覽要由 Worker 補 noindex；/discover 只在根網址分流打開後存在（shared/landing-switch.ts）
   "/about", "/about/", "/discover", "/discover/",
-  "/guide", "/guide/", "/privacy", "/privacy/", "/download", "/download/", "/updates", "/updates/", "/updates.atom", "/blog", "/blog/*", "/blog.atom", "/campaign/*", "/sitemap.xml", "/sitemap-*", "/cards/*", "/games", "/games/*", "/events", "/events/", "/workshops/*", "/authors/*", "/achievements*", "/review*",
+  "/guide", "/guide/", "/privacy", "/privacy/", "/download", "/download/", "/updates", "/updates/", "/updates.atom", "/blog", "/blog/*", "/blog.atom", "/campaign/*", "/sitemap.xml", "/sitemap-*", "/cards/*", "/games", "/games/*", "/components", "/components/*", "/events", "/events/", "/workshops/*", "/authors/*", "/achievements*", "/review*",
   # 站台 manifest 在卡片 App 網域（play.）上要 404，得先過 Worker（src/index.ts）
   "/manifest.webmanifest",
   # 各語言的首頁有兩種寫法：/en/ 進得了下面的萬用字元，/en（hreflang 給搜尋引擎的那個）進不了——
@@ -132,6 +132,13 @@ simple = { limit = 30, period = 60 }
 name = "CARD_SAVE_MEMBER_LIMIT"
 namespace_id = "6408"
 simple = { limit = 60, period = 60 }
+
+# 組件庫的讀取（不登入也能讀）：只算沒命中共用快取、真的要查 D1 的，每個連線 IP 每分鐘 120 次。
+# CLI 安裝時每個組件（含相依）讀 1～2 次，一次安裝不會碰到上限。
+[[ratelimits]]
+name = "COMPONENT_READ_LIMIT"
+namespace_id = "6409"
+simple = { limit = 120, period = 60 }
 
 [vars]
 GAME_RELAY_COUNTRIES = "CN"

@@ -3,19 +3,20 @@ import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
 import AddSourceDialog from "@/components/AddSourceDialog.vue";
+import AgentOnboard from "@/components/AgentOnboard.vue";
 import ComponentTile from "@/components/ComponentTile.vue";
 import SourceGuideDialog from "@/components/SourceGuideDialog.vue";
 import { ApiError } from "@/lib/api";
 import { confirmDialog } from "@/lib/confirm";
 import {
-  COMPONENT_KINDS, ENGINES, GAMES_PATH, fetchComponents, fetchMySources, fetchOtherSourceComponents, removeSource,
+  COMPONENT_KINDS, ENGINES, fetchComponents, fetchMySources, fetchOtherSourceComponents, removeSource,
   sourceCommand, sourcePagePath, sourceReadError, type ComponentItem, type ComponentKind, type Engine, type OtherSource, type PlatformSource,
 } from "@/lib/games";
 import { useLocalePath } from "@/lib/use-locale";
 import { useSession } from "@/lib/session";
 
 /**
- * 組件目錄（/games/components，ui.md §3）。
+ * 組件庫（/components，ui.md §3）。所有人都看得到，不提遊戲專區。
  * - 種類一排、源一排（全部源、官方源、社群源、其他源；其他源再展開成自己加的各個源）、引擎選單。
  *   窄螢幕（<600）源那一排換成一個選單，「＋ 新增源」放在選單最後一項。
  * - 選了單一個源，上面多一塊源的說明（官方／社群：說明＋源頁＋提交組件；其他源：倉庫、分享、移除）。
@@ -168,14 +169,13 @@ const platformPanel = computed(() => srcSel.value === "official" || srcSel.value
 
 <template>
   <div class="page comps-page">
-    <nav class="crumb" :aria-label="$t('games.comp.crumb.games')">
-      <RouterLink :to="lp(GAMES_PATH)">{{ $t("games.comp.crumb.games") }}</RouterLink>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg>
-      <span aria-current="page">{{ $t("games.comp.title") }}</span>
-    </nav>
     <header class="zone-head">
-      <h1>{{ $t("games.comp.title") }}</h1>
-      <p class="lede">{{ $t("games.comp.lede") }}</p>
+      <div class="zone-head__text">
+        <h1>{{ $t("componentLibrary.title") }}</h1>
+        <p class="lede">{{ $t("games.comp.lede") }}</p>
+      </div>
+      <!-- 網頁不能直接把組件加進卡片：這顆複製的是給 AI 助手的指令，由它用 CLI 加 -->
+      <AgentOnboard from="components" class="zone-head__copy" />
     </header>
     <p class="sr-only" role="status">{{ announce }}</p>
 
@@ -183,11 +183,10 @@ const platformPanel = computed(() => srcSel.value === "official" || srcSel.value
       <img class="comps-empty__img" src="/mascot/chuchu-sleep.webp" alt="" width="120" height="120" />
       <h2 class="comps-empty__title">{{ $t("games.comp.emptyAll.title") }}</h2>
       <p class="comps-empty__body">{{ $t("games.comp.emptyAll.body") }}</p>
-      <div class="comps-empty__act"><RouterLink class="btn btn--primary btn--lg" :to="lp(GAMES_PATH)">{{ $t("games.comp.emptyAll.cta") }}</RouterLink></div>
     </section>
 
     <template v-else>
-      <div ref="kindRow" class="kindrow" role="group" :aria-label="$t('games.comp.title')">
+      <div ref="kindRow" class="kindrow" role="group" :aria-label="$t('componentLibrary.title')">
         <button type="button" class="kindchip" :class="{ 'is-on': !kind }" :aria-pressed="!kind" @click="navigate({ kind: undefined })">{{ $t("games.comp.kind.all") }}</button>
         <button v-for="k in COMPONENT_KINDS" :key="k" type="button" class="kindchip" :class="{ 'is-on': kind === k }" :aria-pressed="kind === k" @click="navigate({ kind: k })">{{ $t(`games.comp.kind.${k}`) }}</button>
       </div>
@@ -301,11 +300,13 @@ const platformPanel = computed(() => srcSel.value === "official" || srcSel.value
 
 <style scoped>
 .comps-page { max-width: var(--page); }
-.crumb { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-bottom: var(--s-3); font-size: 13px; color: var(--text-3); }
-.crumb a { color: var(--text-2); text-decoration: none; }
-.crumb a:hover { color: var(--accent-text); }
-.crumb svg { width: 12px; height: 12px; }
-.zone-head { margin-bottom: var(--s-4); }
+.zone-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3) var(--s-5); margin-bottom: var(--s-4); }
+.zone-head__text { flex: 1 1 auto; min-width: 0; }
+.zone-head__copy { flex: none; }
+@media (max-width: 640px) {
+  .zone-head { display: grid; }
+  .zone-head__copy :deep(.onboard__pill) { width: 100%; min-height: var(--h-lg); justify-content: center; }
+}
 .zone-head h1 { margin: 0; font-size: 26px; font-weight: 700; line-height: 1.25; }
 .lede { margin: var(--s-1) 0 0; font-size: 14px; color: var(--text-2); overflow-wrap: anywhere; }
 @media (max-width: 640px) { .zone-head h1 { font-size: 22px; } .lede { font-size: 13px; } }
@@ -355,7 +356,7 @@ const platformPanel = computed(() => srcSel.value === "official" || srcSel.value
 .linkbtn svg { width: 14px; height: 14px; }
 
 .cgrid { display: grid; grid-template-columns: 1fr; gap: var(--s-3); margin: 0; padding: 0; list-style: none; }
-@media (min-width: 600px) { .cgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-4); } }
+@media (min-width: 700px) { .cgrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-4); } }
 @media (min-width: 1080px) { .cgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .ctile-ghost { height: 104px; border-radius: var(--r-md); }
 

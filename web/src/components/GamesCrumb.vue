@@ -1,6 +1,6 @@
 <script setup lang="ts">
 /**
- * 遊戲專區內頁的麵包屑（組件目錄、源頁、組件頁共用）：遊戲 › 組件 › 目前這頁。
+ * 組件庫內頁的麵包屑（源頁、組件頁共用）：組件庫 › 目前這頁。
  * 最後一項是目前頁面，不給連結。
  */
 defineProps<{ items: Array<{ label: string; to?: string }> }>();

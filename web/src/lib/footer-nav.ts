@@ -72,6 +72,7 @@ export function footerGroups(ctx: FooterContext): FooterGroup[] {
       title: "footer.group.create",
       links: [
         { id: "guide", label: "footer.guide", to: "/guide" },
+        { id: "components", label: "componentLibrary.title", to: "/components", newMark: "menu.components" },
         { id: "developers", label: "footer.developers", to: "/developers" },
       ],
     },

@@ -5220,6 +5220,8 @@
   "editor.state.template.example": "用範例皮膚",
   "editor.opening.suggest.add": "加一句建議",
   "editor.opening.choices.add": "加一個選項",
+  "componentLibrary.title": "組件庫",
+  "componentLibrary.hint": "對話框、背包、擲骰、音效等現成組件，讓 AI 助手幫你加進卡片。",
   "authorDiscord.hint": "在 Discord 裡獲取寫卡資源，和其他作者進行交流，遇到問題也能直接回饋。",
   "community.noticeText.card_comments": "{card}有 {count} 則新評論",
   "community.notices.card_comments": "你的卡片有新評論",

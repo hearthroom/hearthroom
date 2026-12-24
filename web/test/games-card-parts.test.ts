@@ -12,11 +12,16 @@ import zhHans from "../src/locales/zh-Hans.json";
 import en from "../src/locales/en.json";
 import ja from "../src/locales/ja.json";
 import ko from "../src/locales/ko.json";
-import gZhHant from "../src/locales/games/zh-Hant.json";
-import gZhHans from "../src/locales/games/zh-Hans.json";
-import gEn from "../src/locales/games/en.json";
-import gJa from "../src/locales/games/ja.json";
-import gKo from "../src/locales/games/ko.json";
+import gZhHantZone from "../src/locales/games/zh-Hant.json";
+import cZhHant from "../src/locales/components/zh-Hant.json";
+import gZhHansZone from "../src/locales/games/zh-Hans.json";
+import cZhHans from "../src/locales/components/zh-Hans.json";
+import gEnZone from "../src/locales/games/en.json";
+import cEn from "../src/locales/components/en.json";
+import gJaZone from "../src/locales/games/ja.json";
+import cJa from "../src/locales/components/ja.json";
+import gKoZone from "../src/locales/games/ko.json";
+import cKo from "../src/locales/components/ko.json";
 import { i18n, applyLocale, loadGamesMessages } from "../src/lib/i18n";
 import { loadGameTags } from "../src/lib/game-tags";
 import { fitTagRow } from "../src/lib/tag-row-fit";
@@ -25,6 +30,12 @@ import { cliSiteUrl } from "../src/lib/agent-setup";
 import { useSession } from "../src/lib/session";
 import { renderReadme } from "../src/lib/card-readme";
 
+// 遊戲專區與組件庫各一包，測試併起來看
+const gZhHant = { ...cZhHant, ...gZhHantZone };
+const gZhHans = { ...cZhHans, ...gZhHansZone };
+const gEn = { ...cEn, ...gEnZone };
+const gJa = { ...cJa, ...gJaZone };
+const gKo = { ...cKo, ...gKoZone };
 vi.mock("../src/lib/oauth", () => ({ restorePersisted: () => null, refresh: async () => null, persist: () => {}, revokeSession: async () => {}, beginLogin: async () => {} }));
 vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "card", setSurface: () => {} }));
 
@@ -310,12 +321,12 @@ describe("source page when an added source was renamed upstream", () => {
       calls.push(String(url));
       return new Response(JSON.stringify({ error: "source_changed" }), { status: 409, headers: { "content-type": "application/json" } });
     }));
-    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/games/components/sources/gh/:owner/:repo", component: SourcePage }, { path: "/:p(.*)*", component: { template: "<div />" } }] });
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/components/sources/gh/:owner/:repo", component: SourcePage }, { path: "/:p(.*)*", component: { template: "<div />" } }] });
     el = document.createElement("div"); document.body.append(el);
     pinia = createPinia(); setActivePinia(pinia);
     signIn();
     useSession(pinia).ready = true as never;
-    await router.push("/games/components/sources/gh/alice/pixel-kit");
+    await router.push("/components/sources/gh/alice/pixel-kit");
     app = createApp({ render: () => h(defineComponent({ setup: () => () => h(SourcePage) })) }).use(pinia).use(router).use(i18n);
     app.mount(el); await flush(); await flush();
     expect(calls.some((u) => u.includes("/me/component-sources/alice/pixel-kit"))).toBe(true);
@@ -330,12 +341,12 @@ describe("source page when an added source was renamed upstream", () => {
 describe("component page: how to add it to a card", () => {
   it("switches between the CLI command and the AI assistant prompt", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(enginePhaser), { status: 200, headers: { "content-type": "application/json" } })));
-    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/games/components/:source(official|community)/:name", component: ComponentPage }, { path: "/:p(.*)*", component: { template: "<div />" } }] });
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/components/:source(official|community)/:name", component: ComponentPage }, { path: "/:p(.*)*", component: { template: "<div />" } }] });
     el = document.createElement("div"); document.body.append(el);
     pinia = createPinia(); setActivePinia(pinia);
     signIn();
     useSession(pinia).ready = true as never;
-    await router.push("/games/components/official/engine-phaser");
+    await router.push("/components/official/engine-phaser");
     app = createApp({ render: () => h(defineComponent({ setup: () => () => h(ComponentPage) })) }).use(pinia).use(router).use(i18n);
     app.mount(el); await flush(); await flush();
     const tabs = () => [...el.querySelectorAll('.cp-get [role="tab"]')] as HTMLButtonElement[];
@@ -361,19 +372,19 @@ describe("component page: switching language keeps the chosen version", () => {
       const version = new URL(String(url), "https://x.test").searchParams.get("version") ?? "1.1.1";
       return new Response(JSON.stringify({ ...enginePhaser, version }), { status: 200, headers: { "content-type": "application/json" } });
     }));
-    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:locale(zh-Hans|en|ja|ko)?/games/components/:source(official|community)/:name", component: ComponentPage }, { path: "/:p(.*)*", component: { template: "<div />" } }] });
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:locale(zh-Hans|en|ja|ko)?/components/:source(official|community)/:name", component: ComponentPage }, { path: "/:p(.*)*", component: { template: "<div />" } }] });
     el = document.createElement("div"); document.body.append(el);
     pinia = createPinia(); setActivePinia(pinia);
     signIn();
     useSession(pinia).ready = true as never;
-    await router.push("/games/components/official/engine-phaser");
+    await router.push("/components/official/engine-phaser");
     app = createApp({ render: () => h(defineComponent({ setup: () => () => h(ComponentPage) })) }).use(pinia).use(router).use(i18n);
     app.mount(el); await flush(); await flush();
     const select = el.querySelector(".pillsel select") as HTMLSelectElement;
     select.value = "1.0.0"; select.dispatchEvent(new Event("change")); await flush(); await flush();
     expect(asked.at(-1)).toContain("version=1.0.0");
     await applyLocale("en");
-    await router.push("/en/games/components/official/engine-phaser"); await flush(); await flush();
+    await router.push("/en/components/official/engine-phaser"); await flush(); await flush();
     await applyLocale("zh-Hant");
     const last = new URL(asked.at(-1)!, "https://x.test");
     expect(last.searchParams.get("lang")).toBe("en");
@@ -385,11 +396,11 @@ describe("component page: switching language keeps the chosen version", () => {
 describe("component page: README of an official component", () => {
   async function open(body: Record<string, unknown>) {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ ...enginePhaser, ...body }), { status: 200, headers: { "content-type": "application/json" } })));
-    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/games/components/:source(official|community)/:name", component: ComponentPage }, { path: "/:p(.*)*", component: { template: "<div />" } }] });
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/components/:source(official|community)/:name", component: ComponentPage }, { path: "/:p(.*)*", component: { template: "<div />" } }] });
     el = document.createElement("div"); document.body.append(el);
     pinia = createPinia(); setActivePinia(pinia);
     useSession(pinia).ready = true as never;
-    await router.push("/games/components/official/engine-phaser");
+    await router.push("/components/official/engine-phaser");
     app = createApp({ render: () => h(defineComponent({ setup: () => () => h(ComponentPage) })) }).use(pinia).use(router).use(i18n);
     app.mount(el); await flush(); await flush();
     return el.querySelector(".cp-readme");
@@ -424,11 +435,11 @@ describe("component catalogue: load failure", () => {
   it("says what failed and offers a retry, without a second line repeating the button", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "internal" }), { status: 500, headers: { "content-type": "application/json" } })));
     const ComponentsPage = (await import("../src/pages/ComponentsPage.vue")).default;
-    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/games/components", component: ComponentsPage }, { path: "/:p(.*)*", component: { template: "<div />" } }] });
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/components", component: ComponentsPage }, { path: "/:p(.*)*", component: { template: "<div />" } }] });
     el = document.createElement("div"); document.body.append(el);
     pinia = createPinia(); setActivePinia(pinia);
     useSession(pinia).ready = true as never;
-    await router.push("/games/components");
+    await router.push("/components");
     app = createApp({ render: () => h(defineComponent({ setup: () => () => h(ComponentsPage) })) }).use(pinia).use(router).use(i18n);
     app.mount(el); await flush(); await flush(); await flush();
     const alert = el.querySelector('[role="alert"]');
