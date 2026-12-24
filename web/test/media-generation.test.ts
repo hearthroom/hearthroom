@@ -28,6 +28,13 @@ describe("generation models", () => {
     ]);
   });
 
+  it("reads what a plan costs from the server, and nothing when agent mode is off", async () => {
+    stub(() => json({ data: [], plan: { typical_credits: 3, high_credits: 12 } }));
+    expect(await client().planEstimate()).toEqual({ typical: 3, max: 12 });
+    stub(() => json({ data: [] }));
+    expect(await client().planEstimate()).toBeNull();
+  });
+
   it("keeps how many reference images each model takes, none when Harbor does not say", async () => {
     stub(() => json({ data: [
       { id: "gpt-image-2", name: "GPT Image 2", type: "image", pricing: { credits: { standard: 52 } }, capabilities: { sizes: ["1024x1024"], max_images: 4, max_reference_images: 4 } },
