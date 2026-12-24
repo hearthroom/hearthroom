@@ -49,7 +49,7 @@ const quote = (locale: PushLocale, name: string) => (locale.startsWith("zh") ? `
 type Copy = {
   title: string; reply: string; replyPlain: string; cardComments: string; cardCommentsMany?: string; cardCommentsPlain: string; work: string; workNew: string; workUpdate: string; workPlain: string;
   approved: string; approvedUpdate: string; rejected: string; rejectedNote: string; rejectedUpdate: string; rejectedUpdateNote: string; reviewPlain: string;
-  like: string; likes: string; pack: string; packCount: string; campaignRuleNotice: string; campaignRuleNoticePlain: string; reminder: string; reminderCard: string; shipped: string; generic: string;
+  like: string; likes: string; pack: string; packCount: string; campaignRuleNotice: string; campaignRuleNoticePlain: string; reminder: string; reminderCard: string; holdReleased: string; holdReleasedCard: string; shipped: string; generic: string;
   /** 蘇綺的召回：標題是她的名字，內容是她的口吻 */
   sukiTitle: string; sukiHungry: string; sukiPostcard: string;
   /** 分享活動：只說結果，不提金額與發放方式；理由在活動頁看 */
@@ -69,7 +69,7 @@ const copy: Record<PushLocale, Copy> = {
     pack: "你收到了額外的登記次數", packCount: "你可以在每週額度之外再登記 {count} 次",
     campaignRuleNotice: "創作季自 {at} 起，同一台裝置的帳號共用每週額度，共用電腦可到 Discord 找客服申請獨立額度。",
     campaignRuleNoticePlain: "創作季的每週送審額度將改為同一台裝置共用，共用電腦可到 Discord 找客服申請獨立額度。",
-    reminder: "你認領的作品即將到期，請繼續審核或放回待審清單", reminderCard: "你認領的{card}即將到期，請繼續審核或放回待審清單",
+    reminder: "你認領的作品即將到期，請繼續審核或放回待審清單", reminderCard: "你認領的{card}即將到期，請繼續審核或放回待審清單", holdReleased: "你冷凍的卡已由其他審核員解凍", holdReleasedCard: "{actor} 解除了你對{card}的冷凍，理由：{reason}",
     shipped: "你回報的事已經處理好了：{title}", generic: "有新的通知",
     sukiTitle: "蘇綺", sukiHungry: "肚子餓了……今晚講一個故事給我聽好不好？", sukiPostcard: "我去{card}的世界逛了一圈，那邊的人在問你什麼時候回去～",
     share: { share_needs_info: "你的分享申請需要補充資料", share_approved: "你的分享申請通過了", share_rejected: "你的分享申請沒有通過", share_paid: "分享獎勵已入帳", share_queued: "分享獎勵排隊發放中" },
@@ -86,7 +86,7 @@ const copy: Record<PushLocale, Copy> = {
     pack: "你收到了额外的登记次数", packCount: "你可以在每周额度之外再登记 {count} 次",
     campaignRuleNotice: "创作季自 {at} 起，同一台设备的账号共用每周额度，共用电脑可到 Discord 找客服申请独立额度。",
     campaignRuleNoticePlain: "创作季的每周提交额度将改为同一台设备共用，共用电脑可到 Discord 找客服申请独立额度。",
-    reminder: "你认领的作品即将到期，请继续审核或放回待审列表", reminderCard: "你认领的{card}即将到期，请继续审核或放回待审列表",
+    reminder: "你认领的作品即将到期，请继续审核或放回待审列表", reminderCard: "你认领的{card}即将到期，请继续审核或放回待审列表", holdReleased: "你冻结的卡已由其他审核员解冻", holdReleasedCard: "{actor} 解除了你对{card}的冻结，理由：{reason}",
     shipped: "你反馈的事已经处理好了：{title}", generic: "有新的通知",
     sukiTitle: "苏绮", sukiHungry: "肚子饿了……今晚讲一个故事给我听好不好？", sukiPostcard: "我去{card}的世界逛了一圈，那边的人在问你什么时候回去～",
     share: { share_needs_info: "你的分享申请需要补充资料", share_approved: "你的分享申请通过了", share_rejected: "你的分享申请没有通过", share_paid: "分享奖励已到账", share_queued: "分享奖励排队发放中" },
@@ -103,7 +103,7 @@ const copy: Record<PushLocale, Copy> = {
     pack: "You received extra listings", packCount: "You can now list {count} more beyond your weekly quota",
     campaignRuleNotice: "From {at}, accounts on the same device share the Creator Season weekly limit; if you share a computer, contact support on Discord for a separate limit.",
     campaignRuleNoticePlain: "Accounts on the same device will share the Creator Season weekly limit; if you share a computer, contact support on Discord for a separate limit.",
-    reminder: "Your review claim expires soon. Continue reviewing or release it to the queue.", reminderCard: "Your claim on {card} expires soon. Continue reviewing or release it to the queue.",
+    reminder: "Your review claim expires soon. Continue reviewing or release it to the queue.", reminderCard: "Your claim on {card} expires soon. Continue reviewing or release it to the queue.", holdReleased: "Another reviewer released your hold on a card.", holdReleasedCard: "{actor} released your hold on {card}. Reason: {reason}",
     shipped: "What you reported is now live: {title}", generic: "You have a new notification",
     sukiTitle: "Suki", sukiHungry: "I'm hungry… tell me a story tonight?", sukiPostcard: "I took a trip into the world of {card}. Everyone there is asking when you'll be back~",
     share: { share_needs_info: "Your share submission needs more information", share_approved: "Your share submission was approved", share_rejected: "Your share submission was not approved", share_paid: "Your share reward has arrived", share_queued: "Your share reward is in the queue" },
@@ -120,7 +120,7 @@ const copy: Record<PushLocale, Copy> = {
     pack: "追加の掲載枠を受け取りました", packCount: "週ごとの枠とは別に、あと {count} 件掲載できるようになりました",
     campaignRuleNotice: "創作シーズンは{at}より、同じ端末のアカウント間で週の提出枠を共有します。共有パソコンの方は Discord のサポートで個別枠を申請できます。",
     campaignRuleNoticePlain: "創作シーズンでは、同じ端末のアカウント間で週の提出枠を共有します。共有パソコンの方は Discord のサポートで個別枠を申請できます。",
-    reminder: "担当の有効期限が近づいています。審査を続けるか、一覧に戻してください。", reminderCard: "担当中の{card}の有効期限が近づいています。審査を続けるか、一覧に戻してください。",
+    reminder: "担当の有効期限が近づいています。審査を続けるか、一覧に戻してください。", reminderCard: "担当中の{card}の有効期限が近づいています。審査を続けるか、一覧に戻してください。", holdReleased: "あなたが保留にしたカードは、他の審査員が保留を解除しました。", holdReleasedCard: "{actor} さんが{card}の保留を解除しました。理由：{reason}",
     shipped: "ご報告いただいた件が反映されました：{title}", generic: "新しいお知らせがあります",
     sukiTitle: "スキ", sukiHungry: "おなかすいた……今夜、お話ひとつ聞かせてくれる？", sukiPostcard: "{card}の世界をひとまわりしてきたよ。みんな、あなたはいつ戻るのって聞いてた～",
     share: { share_needs_info: "シェアの申請に追加の情報が必要です", share_approved: "シェアの申請が承認されました", share_rejected: "シェアの申請は承認されませんでした", share_paid: "シェア特典が付与されました", share_queued: "シェア特典は順番待ちです" },
@@ -137,7 +137,7 @@ const copy: Record<PushLocale, Copy> = {
     pack: "추가 등록 횟수를 받았습니다", packCount: "주간 한도와 별도로 {count}번 더 등록할 수 있습니다",
     campaignRuleNotice: "창작 시즌은 {at}부터 같은 기기의 계정이 주간 제출 한도를 함께 써요. 공용 컴퓨터를 쓴다면 Discord 고객지원에 별도 한도를 신청할 수 있어요.",
     campaignRuleNoticePlain: "창작 시즌에서는 같은 기기의 계정이 주간 제출 한도를 함께 써요. 공용 컴퓨터를 쓴다면 Discord 고객지원에 별도 한도를 신청할 수 있어요.",
-    reminder: "검토 담당 시간이 곧 만료됩니다. 검토를 계속하거나 대기 목록으로 돌려보내세요.", reminderCard: "담당한 {card}의 검토 시간이 곧 만료됩니다. 검토를 계속하거나 대기 목록으로 돌려보내세요.",
+    reminder: "검토 담당 시간이 곧 만료됩니다. 검토를 계속하거나 대기 목록으로 돌려보내세요.", reminderCard: "담당한 {card}의 검토 시간이 곧 만료됩니다. 검토를 계속하거나 대기 목록으로 돌려보내세요.", holdReleased: "내가 보류한 카드의 보류를 다른 심사자가 해제했습니다.", holdReleasedCard: "{actor} 님이 {card}의 보류를 해제했습니다. 사유: {reason}",
     shipped: "제보하신 내용이 반영되었습니다: {title}", generic: "새 알림이 있습니다",
     sukiTitle: "스키", sukiHungry: "배고파… 오늘 밤에 이야기 하나 들려줄래?", sukiPostcard: "{card}의 세계에 잠깐 다녀왔어. 다들 너 언제 돌아오냐고 묻더라~",
     share: { share_needs_info: "공유 신청에 추가 자료가 필요해요", share_approved: "공유 신청이 승인되었어요", share_rejected: "공유 신청이 승인되지 않았어요", share_paid: "공유 보상이 지급되었어요", share_queued: "공유 보상이 지급 대기 중이에요" },
@@ -204,6 +204,10 @@ export function pushLine(row: Pick<Row, "kind" | "extra" | "actor_name" | "actor
       return fill(c.campaignRuleNotice, { at });
     }
     return c.campaignRuleNoticePlain;
+  }
+  if (row.kind === "review_hold_released") {
+    const reason = noticeNote(extra.reason);
+    return actor && card && reason ? fill(c.holdReleasedCard, { actor, card, reason }) : c.holdReleased;
   }
   if (row.kind === "review_reminder") return card ? fill(c.reminderCard, { card }) : c.reminder;
   if (row.kind === "report_shipped" && typeof extra.entry === "string") {
