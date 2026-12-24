@@ -4838,7 +4838,7 @@
   "studio.mode.agent": "에이전트 모드",
   "studio.mode.agentDesc": "아이디어 하나를 여러 장면으로 나눠 주고, 고친 뒤에 생성할 수 있어요.",
   "studio.agent.hint": "원하는 걸 적어 주세요. 예: 내 캐릭터 Mira의 카드 소재 한 세트, 전신 일러스트와 배너, 표정 세 가지.",
-  "studio.agent.note": "계획 작성은 대화처럼 요금이 들고, 이미지는 평소처럼 장당 요금이 들어요.",
+  "studio.agent.note": "계획 작성에는 보통 약 {typical}포인트, 내용이 많으면 최대 약 {max}포인트가 들어요. 계획이 나오지 않으면 차감되지 않지만, 나왔는데 쓸 수 없어도 차감돼요. 이미지는 장당 따로 요금이 들어요.",
   "studio.agent.submit": "계획 만들기",
   "studio.agent.planning": "계획을 짜는 중…",
   "studio.agent.title": "계획",

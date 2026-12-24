@@ -4838,7 +4838,7 @@
   "studio.mode.agent": "Agent mode",
   "studio.mode.agentDesc": "Turns one idea into a set of shots that you can edit before anything is generated.",
   "studio.agent.hint": "Say what you want, for example a card kit for my character Mira with a portrait, a banner and three expressions.",
-  "studio.agent.note": "Writing the plan is charged like a chat, and each image is charged as usual.",
+  "studio.agent.note": "A plan usually costs about {typical} credits to write, up to about {max} for larger ones. No plan means no charge, but an unusable one is still charged. Images are priced separately, per image.",
   "studio.agent.submit": "Make a plan",
   "studio.agent.planning": "Planning…",
   "studio.agent.title": "Plan",
