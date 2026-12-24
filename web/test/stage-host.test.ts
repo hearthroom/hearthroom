@@ -13,17 +13,17 @@ describe("sandboxOptions", () => {
   beforeEach(() => vi.resetAllMocks());
   it('prefetches saved state before handshake and consumes it only once', async () => {
     const { sandboxOptions } = await import('../src/lib/stage-host');
-    let finish!: (value: Record<string, unknown>) => void;
+    let finish!: (value: Awaited<ReturnType<typeof fetchCardSaves>>) => void;
     vi.mocked(fetchCardSaves).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     const o = sandboxOptions('localhost', session, 'arkolink');
     const prefetch = o.prefetch('role');
     await vi.waitFor(() => expect(fetchCardSaves).toHaveBeenCalledWith('role', 't', 'arkolink'));
     const load = o.saves.load('role');
-    finish({ checkpoint: 7 });
+    finish({ saves: { checkpoint: 7 }, versions: null });
     await prefetch;
     await expect(load).resolves.toEqual({ checkpoint: 7 });
     expect(fetchCardSaves).toHaveBeenCalledTimes(1);
-    vi.mocked(fetchCardSaves).mockResolvedValueOnce({ checkpoint: 8 });
+    vi.mocked(fetchCardSaves).mockResolvedValueOnce({ saves: { checkpoint: 8 }, versions: null });
     await expect(o.saves.load('role')).resolves.toEqual({ checkpoint: 8 });
   });
 
@@ -31,10 +31,10 @@ describe("sandboxOptions", () => {
     const { sandboxOptions } = await import('../src/lib/stage-host');
     let token = 'first';
     const o = sandboxOptions('localhost', { accessToken: async () => token }, 'arkolink');
-    vi.mocked(fetchCardSaves).mockResolvedValue({ old: true });
+    vi.mocked(fetchCardSaves).mockResolvedValue({ saves: { old: true }, versions: null });
     await o.prefetch('role');
     token = 'second';
-    vi.mocked(fetchCardSaves).mockResolvedValue({ current: true });
+    vi.mocked(fetchCardSaves).mockResolvedValue({ saves: { current: true }, versions: null });
     await expect(o.saves.load('role')).resolves.toEqual({ current: true });
     expect(fetchCardSaves).toHaveBeenLastCalledWith('role', 'second', 'arkolink');
     await o.prefetch('role');
@@ -51,7 +51,7 @@ describe("sandboxOptions", () => {
   it('retries a failed prefetch at handshake instead of inventing empty saves', async () => {
     const { sandboxOptions } = await import('../src/lib/stage-host');
     const o = sandboxOptions('localhost', session);
-    vi.mocked(fetchCardSaves).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ checkpoint: 7 });
+    vi.mocked(fetchCardSaves).mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce({ saves: { checkpoint: 7 }, versions: null });
     await o.prefetch('role');
     await expect(o.saves.load('role')).resolves.toEqual({ checkpoint: 7 });
     expect(fetchCardSaves).toHaveBeenCalledTimes(2);
@@ -62,7 +62,7 @@ describe("sandboxOptions", () => {
       const { sandboxOptions } = await import('../src/lib/stage-host');
       const o = sandboxOptions('localhost', session, 'arkolink');
       const down = Object.assign(new Error('temporarily_unavailable'), { status: 503 });
-      vi.mocked(fetchCardSaves).mockRejectedValueOnce(down).mockRejectedValueOnce(down).mockResolvedValueOnce({ checkpoint: 7 });
+      vi.mocked(fetchCardSaves).mockRejectedValueOnce(down).mockRejectedValueOnce(down).mockResolvedValueOnce({ saves: { checkpoint: 7 }, versions: null });
       const read = o.saves.load('role');
       await vi.runAllTimersAsync();
       await expect(read).resolves.toEqual({ checkpoint: 7 });

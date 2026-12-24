@@ -22,7 +22,7 @@ import { recordConversation } from '@/lib/library';
 import { DEFAULT_PROVIDER, apiBaseOf, can, currentProvider, type ProviderId } from '@/lib/provider';
 import type { Me } from '@/lib/api';
 import { UPSTREAM_API } from "@/lib/config";
-import { deleteCardSave, fetchCardSaves, fetchSandboxSources, putCardSave } from "@/lib/api";
+import { deleteCardSave, fetchCardSaves, fetchSandboxSources, putCardSave, writeCardSaveChecked } from "@/lib/api";
 import { confirmDialog } from "@/lib/confirm";
 import { useAppearance } from "@/lib/appearance";
 import { loginPath } from "@/lib/login-return";
@@ -189,6 +189,13 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
   const stable = (roleId: string): string | null => cardNumber(roleId) ?? label(roleId);
   const shellOf = (l: string) => `https://c${l}.${root}/sandbox/`;
   const originOf = (l: string) => `https://c${l}.${root}`;
+  const readSaves = (roleId: string) => withToken((t) => {
+    const entry = pending;
+    invalidate();
+    const first = entry && entry.roleId === roleId && entry.token === t && Date.now() - entry.started < 30_000
+      ? entry.value : fetchCardSaves(roleId, t, provider);
+    return retrySavesRead(first, () => fetchCardSaves(roleId, t, provider));
+  });
   const reviewSaves=new Map<string,Record<string,unknown>>();
   return {
     prefetch: review ? async (_roleId:string)=>{} : prefetch,
@@ -234,15 +241,23 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
       set: async (_roleId: string, _key: string, _value: unknown) => {},
       remove: async (_roleId: string, _key: string) => {},
     } : {
-      load: (roleId: string) => withToken((t) => {
-        const entry = pending;
-        invalidate();
-        const first = entry && entry.roleId === roleId && entry.token === t && Date.now() - entry.started < 30_000
-          ? entry.value : fetchCardSaves(roleId, t, provider);
-        return retrySavesRead(first, () => fetchCardSaves(roleId, t, provider));
-      }),
+      load: async (roleId: string) => (await readSaves(roleId)).saves,
       set: (roleId: string, key: string, value: unknown) => { invalidate(); return withToken((t) => putCardSave(roleId, key, value, t, provider)); },
       remove: (roleId: string, key: string) => { invalidate(); return withToken((t) => deleteCardSave(roleId, key, t, provider)); },
+      // 附版本的存檔：平台上那一格不是卡片看過的那一版就不寫（舞台的 versioned-saves 決定怎麼送）
+      versions: {
+        open: readSaves,
+        fresh: (roleId: string) => withToken(async (t) => {
+          const { saves, versions } = await fetchCardSaves(roleId, t, provider, true);
+          // 沒有版本就不知道寫了沒，不能當成每一格都是空的
+          if (!versions) throw new Error("saves came without versions");
+          return { saves, versions };
+        }),
+        write: (roleId: string, key: string, change: Parameters<typeof writeCardSaveChecked>[2], wanted: (string | null)[], options?: { keepalive?: boolean }) => {
+          invalidate();
+          return withToken((t) => writeCardSaveChecked(roleId, key, change, wanted, !!options?.keepalive, t, provider));
+        },
+      },
     },
   };
 }

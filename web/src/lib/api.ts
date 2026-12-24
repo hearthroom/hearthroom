@@ -1197,11 +1197,35 @@ export async function updateSiteSettings(input: { showNsfw?: boolean; birthdate?
  * 沙箱卡的存檔（舞台代作者腳本讀寫）：每個成員每張卡最多 10 個 key、所有 key 合計 1 MB（單一 key 可以用滿）。
  * 錯誤碼 key_invalid／value_too_large／saves_full 由舞台那側翻成 sdk 的 INVALID_ARGS。
  */
-export async function fetchCardSaves(roleId: string, token: string, provider: ProviderId = currentProvider()): Promise<Record<string, unknown>> {
-  const body = await json<{ saves: Record<string, unknown> }>(
-    await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/saves`, { headers: { ...from(), "X-Provider": provider, ...authHeaders(token) } }),
+export interface CardSaves { saves: Record<string, unknown>; versions: Record<string, string> | null }
+
+/** versions 是 null：網站沒有附每一格的版本，這次不能附條件存檔。fresh：寫入結果不明時的重讀，一定是最新的，也一定附版本。 */
+export async function fetchCardSaves(roleId: string, token: string, provider: ProviderId = currentProvider(), fresh = false): Promise<CardSaves> {
+  const body = await json<Partial<CardSaves>>(
+    await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/saves${fresh ? "?fresh=1" : ""}`, { headers: { ...from(), "X-Provider": provider, ...authHeaders(token) } }),
   );
-  return body.saves ?? {};
+  return { saves: body.saves ?? {}, versions: body.versions ?? null };
+}
+
+/**
+ * 平台上這一格還是 wanted 其中一版才寫（null 是空格）。存成、已被改過、滿了三種結果都帶回整份存檔；其他拒絕照丟。
+ * keepalive：關頁之後瀏覽器仍會把它送完。
+ */
+export async function writeCardSaveChecked(roleId: string, key: string, change: { value: unknown; rev: string } | { remove: true }, wanted: (string | null)[], keepalive: boolean, token: string, provider: ProviderId = currentProvider()): Promise<{ result: "ok" | "outdated" | "full"; saves: Record<string, unknown>; versions: Record<string, string> }> {
+  const res = await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/saves/${encodeURIComponent(key)}/checked`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...from(), "X-Provider": provider, "X-Device-Token": deviceToken(), ...authHeaders(token) },
+    body: JSON.stringify({ ...change, ifVersion: wanted.length === 1 ? wanted[0] : wanted }),
+    keepalive,
+  });
+  const body = (await res.clone().json().catch(() => null)) as { error?: string; saves?: Record<string, unknown>; versions?: Record<string, string> } | null;
+  if (body?.saves && body.versions) {
+    const result = res.ok ? "ok" : body.error === "outdated" ? "outdated" : body.error === "saves_full" ? "full" : null;
+    if (result) return { result, saves: body.saves, versions: body.versions };
+  }
+  await json(res);
+  // 說成功卻沒帶回存檔：當作不知道結果，由舞台重讀
+  throw new Error("unexpected save response");
 }
 
 /** 這位玩家玩過這張卡的哪些版本（沙箱殼搬舊網址資料用），新到舊；只回同一張卡的。 */
