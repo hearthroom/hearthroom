@@ -73,7 +73,7 @@ const ratingLabel = computed(() => {
 .ctile__name { font-size: 15px; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; }
 .ctile__sum {
   font-size: 13px; line-height: 1.5; color: var(--text-2); overflow: hidden;
-  display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical;
+  display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical;
 }
 .ctile__meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; font-size: 12px; color: var(--text-3); font-variant-numeric: tabular-nums; }
 :lang(ko) .ctile__name, :lang(ko) .ctile__sum { word-break: keep-all; }

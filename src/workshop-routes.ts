@@ -51,6 +51,20 @@ const DEFAULT_ATTACH_CARD_ACCESS = `
   WHERE c.provider = '${DEFAULT_PROVIDER}'
   LIMIT 2`;
 
+// Ratings live here, not at the provider. It splits a model line's refusal rate by
+// this answer and keeps it for a day, so it learns one yes or no about a listed card.
+// A card listed before the questionnaire has no rating but is known not to be adult.
+workshopRoutes.get("/internal/cards/restricted", async (c) => {
+  c.header("Cache-Control", "private, no-store");
+  assertHostingServiceKey(c);
+  const roleId = c.req.query("roleId");
+  if (!roleId) throw new HttpError(404, "not_found");
+  const { results: [card, ...others] } = await c.env.DB.prepare(DEFAULT_ATTACH_CARD_ACCESS).bind(roleId)
+    .all<{ rating: string | null; status: string }>();
+  if (others.length || card?.status !== "approved") throw new HttpError(404, "not_found");
+  return c.json({ roleId, restricted: card.rating === "R" });
+});
+
 workshopRoutes.get("/internal/workshop/default-attach-access", async (c) => {
   c.header("Cache-Control", "private, no-store");
   assertHostingServiceKey(c);

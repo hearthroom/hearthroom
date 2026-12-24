@@ -19,7 +19,11 @@ let postId = "";
 let cardId = "";
 const list = (token: string | null = null, q = "") => send(`/v1/blog/posts/${postId}/comments${q}`, token);
 const post = (token: string, body: Record<string, unknown>) => send(`/v1/blog/posts/${postId}/comments`, token, "POST", body);
-const say = async (token: string, content: string, extra: Record<string, unknown> = {}) => (await json(await post(token, { content, ...extra }))).commentId as string;
+const say = async (token: string, content: string, extra: Record<string, unknown> = {}) => {
+  const res = await post(token, { content, ...extra });
+  expect(res.status).toBe(201);
+  return (await json(res)).commentId as string;
+};
 const state = (change: Record<string, unknown>) => send(`/v1/blog/admin/posts/${postId}/state`, "editor", "POST", { change, operationId: op() });
 const decide = (id: string, action: string) => send(`/v1/moderation/comments/${id}/decision`, "mod", "POST", { action, reason: "理由", operationId: op() });
 const memberOf = (n: number) => `member-${n}`;
@@ -37,7 +41,8 @@ beforeEach(async () => {
   const col = await json(await send("/v1/blog/admin/columns", "editor", "POST", { slug: "news", name: { "zh-Hant": "最新消息" }, description: {}, sort: 0, enabled: true, parentId: group.id, operationId: op() }));
   const created = await json(await send("/v1/blog/admin/posts", "editor", "POST", { columnId: col.id, slug: "hello", locale: "zh-Hant", title: "開站了", excerpt: "", bodyMd: "內容", operationId: op() }));
   postId = created.id;
-  expect((await state({ status: "published" })).status).toBe(200);
+  // Explicit past publishAt keeps livePost() independent of wall-clock backward steps.
+  expect((await state({ status: "published", publishAt: 1_000_000 })).status).toBe(200);
   rolesOnMainSite({ roleId: "role-1", authorNumId: AUTHOR });
   const card = await approveFixtureResponse(await SELF.fetch("https://c.test/v1/cards", {
     method: "POST", headers: { "Content-Type": "application/json", ...bearer("author-token") }, body: JSON.stringify({ operationId: op(), roleId: "role-1", ...ratingBody(false) }),
@@ -74,7 +79,8 @@ describe("文章留言", () => {
     expect(await json(await send(path, "mod"))).toMatchObject({ total: 2, posts: 1 });
     expect((await state({ status: "unpublished" })).status).toBe(200);
     expect(await json(await send(path, "mod", "POST", { days: 7, reason: "廣告", operationId: op() }))).toMatchObject({ removed: 1 });
-    expect((await state({ status: "published" })).status).toBe(200);
+    // Explicit past publishAt keeps livePost() independent of wall-clock backward steps.
+    expect((await state({ status: "published", publishAt: 1_000_000 })).status).toBe(200);
     expect((await json(await list("other"))).comments).toContainEqual(expect.objectContaining({ commentId: article, status: "visible" }));
     expect((await env.DB.prepare("SELECT status FROM comments WHERE id=?").bind(card).first())).toEqual({ status: "removed" });
   });
@@ -202,7 +208,7 @@ describe("文章留言", () => {
   it("留言列表跟單篇文章路徑同形：slug 叫 comments 的文章照常讀得到", async () => {
     const col = (await json(await send("/v1/blog/columns", null))).items[0].columns[0].id;
     const other = await json(await send("/v1/blog/admin/posts", "editor", "POST", { columnId: col, slug: "comments", locale: "zh-Hant", title: "留言規則", excerpt: "", bodyMd: "內容", operationId: op() }));
-    expect((await send(`/v1/blog/admin/posts/${other.id}/state`, "editor", "POST", { change: { status: "published" }, operationId: op() })).status).toBe(200);
+    expect((await send(`/v1/blog/admin/posts/${other.id}/state`, "editor", "POST", { change: { status: "published", publishAt: 1_000_000 }, operationId: op() })).status).toBe(200);
     const r = await send("/v1/blog/posts/news/comments", null);
     expect(r.status).toBe(200);
     expect((await json(r)).post.title).toBe("留言規則");

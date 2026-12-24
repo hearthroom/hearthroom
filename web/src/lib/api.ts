@@ -376,7 +376,7 @@ export async function fetchLandingUpdates(locale: string): Promise<LandingUpdate
   return (await json<{ items: LandingUpdate[] }>(res)).items;
 }
 
-export async function fetchBoard(query: BoardQuery = {}): Promise<CardPage> {
+export async function fetchBoard(query: BoardQuery = {}, proofToken?: string): Promise<CardPage> {
   const params = new URLSearchParams();
   for (const [k, v] of Object.entries(query)) if (v !== undefined && v !== "") {
     if (Array.isArray(v)) v.forEach(value => params.append(k, value));
@@ -387,12 +387,17 @@ export async function fetchBoard(query: BoardQuery = {}): Promise<CardPage> {
   if (viewer.param) params.set("nsfw", "1");
   // 作者頁不套：看一個人的作品時，口味不是篩選條件
   if (!query.author) { const hide = await viewerHide(); if (hide) params.set("hide", hide); }
-  const res = await fetch(`${COMMUNITY_API}/cards?${params}`, { headers: { ...from(), ...viewer.headers } });
+  const res = await fetch(`${COMMUNITY_API}/cards?${params}`, {
+    headers: { ...from(), ...viewer.headers, ...authHeaders(proofToken) },
+    ...(proofToken ? { signal: AbortSignal.timeout(15_000) } : {}),
+  });
   const adult = res.headers.get("X-Adult-Content");
   const page = await json<CardPage>(res);
   if (adult !== null) page.adult = adult === "1";
+  if (query.sort === "new" && page.sort === "new") page.newChartProof = res.headers.get("X-New-Chart-Proof") ?? undefined;
   // 列出來的卡先記著：點進卡片頁時直接畫，不必再等一次往返（見 card-memory）
-  rememberCards(page.items);
+  // 補讀憑據的請求可能在換人或換榜後回來，不覆蓋目前畫面記住的卡片。
+  if (!proofToken) rememberCards(page.items);
   return page;
 }
 
@@ -547,30 +552,47 @@ const publicationOperations=new Map<string,string>();
 type PublicationConsent={operationId:string;intentHash:string;expected:{policyRevision:string;approvalRevision:string}|null};
 const publicationConsents=new Map<string,PublicationConsent>();
 type PublicationStorage=ReturnType<typeof publicationOperationStorage>;
+const publicationConflict=()=>new ApiError(409,i18n.global.t('workspace.submitConflict'),'visibility_operation_conflict');
+
+function ownsPublicationOperation(storage:PublicationStorage,operationId:string):boolean {
+ const persisted=storage.read();
+ return publicationOperations.get(storage.key)===operationId&&(!persisted||persisted===operationId);
+}
+function storedPublicationConsent(storage:PublicationStorage):PublicationConsent|undefined {
+ try{const raw=storage.read(':consent');if(raw)return JSON.parse(raw) as PublicationConsent;}catch{}
+}
 function publicationOperation(storage:PublicationStorage):string {
  const {key}=storage;
- let id=publicationOperations.get(key)||storage.read();
- id ||= crypto.randomUUID();publicationOperations.set(key,id);
+ const persisted=storage.read(),remembered=publicationOperations.get(key);
+ if(persisted&&remembered&&persisted!==remembered&&storedPublicationConsent(storage)?.operationId!==persisted){
+  throw new ApiError(503,describeApiError(503,''),'visibility_sync_pending');
+ }
+ const id=persisted||remembered||crypto.randomUUID();
+ publicationOperations.set(key,id);
  notePublicationOperation(key,true);
  try{localStorage.setItem(key,id)}catch{}
  return id;
 }
-function clearPublicationOperation(storage:PublicationStorage){
+function clearPublicationOperation(storage:PublicationStorage,operationId?:string):boolean {
  const {key}=storage;
+ if(operationId&&!ownsPublicationOperation(storage,operationId))return false;
  publicationOperations.delete(key);publicationConsents.delete(key);storage.clear();notePublicationOperation(key,false);
+ return true;
 }
 async function publicationConsent(storage:PublicationStorage,operationId:string,intent:unknown,expected?:PublicationConsent['expected']):Promise<{consent:PublicationConsent;prior:boolean;changed:boolean}>{
  const {key}=storage;
  const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(intent)));
+ if(!ownsPublicationOperation(storage,operationId))throw publicationConflict();
  const intentHash=[...new Uint8Array(digest)].map(n=>n.toString(16).padStart(2,'0')).join('');
  let saved=publicationConsents.get(key);
- if(!saved){try{const raw=storage.read(':consent');if(raw)saved=JSON.parse(raw) as PublicationConsent;}catch{}}
+ if(saved?.operationId!==operationId)saved=storedPublicationConsent(storage);
  if(saved?.operationId===operationId){
   if(saved.intentHash!==intentHash){
     const value=intent as Record<string,unknown>,{updateKind,updateNote,...legacy}=value;
     const legacyHash=updateKind==='minor'&&updateNote===''?await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(legacy))):null;
     const compatible=legacyHash&&[...new Uint8Array(legacyHash)].map(n=>n.toString(16).padStart(2,'0')).join('')===saved.intentHash;
     if(!compatible)return {consent:saved,prior:true,changed:true};
+    if(!ownsPublicationOperation(storage,operationId))throw publicationConflict();
     saved.intentHash=intentHash;publicationConsents.set(key,saved);try{localStorage.setItem(key+':consent',JSON.stringify(saved))}catch{}
   }
   return {consent:saved,prior:true,changed:false};
@@ -598,9 +620,9 @@ export async function registerCard(
 ): Promise<CommunityCard> {
   const intent=parseUpdateIntent(update??{});
   const storage=publicationOperationStorage(provider,roleId);
-  const operationId=publicationOperation(storage);
-  const {consent,prior,changed}=await publicationConsent(storage,operationId,{roleId,ratingAnswers,fandom:fandom??'',fandomId:fandomId??'',distribute:distribute.map(d=>d.provider),...intent},expected);
-  const conflict=()=>new ApiError(409,i18n.global.t('workspace.submitConflict'),'visibility_operation_conflict');
+  const submission={roleId,ratingAnswers,fandom:fandom??'',fandomId:fandomId??'',distribute:distribute.map(d=>d.provider),...intent};
+  let operationId=publicationOperation(storage);
+  let {consent,prior,changed}=await publicationConsent(storage,operationId,submission,expected);
   if(prior&&provider===DEFAULT_PROVIDER){
     const response=await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/publication/operations/${encodeURIComponent(operationId)}`,{method:'GET',cache:'no-store',headers:{...from(),'X-Provider':provider,...authHeaders(token)}});
     const body=await response.json().catch(()=>null) as {error?:string;operation?:{operationId?:string;state?:string};card?:CommunityCard;workVisibility?:{policyRevision:string;approvalRevision:string;syncState:string;actions:string[]}}|null;
@@ -608,24 +630,35 @@ export async function registerCard(
       if(consent.expected){
         const latest=body.workVisibility;
         if(!latest||latest.syncState!=='complete')throw new ApiError(503,describeApiError(503,''),'visibility_sync_pending');
-        if(latest.policyRevision!==consent.expected.policyRevision||latest.approvalRevision!==consent.expected.approvalRevision||!latest.actions.some(a=>a==='submit_review'||a==='submit_update'))throw conflict();
+        const canSubmit=latest.actions.some(action=>action==='submit_review'||action==='submit_update');
+        if(!canSubmit)throw publicationConflict();
+        if(latest.policyRevision!==consent.expected.policyRevision||latest.approvalRevision!==consent.expected.approvalRevision){
+          // A missing operation with stale revisions cannot resume. Start over only
+          // with the revisions the author confirmed for this submission. The POST
+          // still checks them against current authority and any pending review.
+          if(!expected||latest.policyRevision!==expected.policyRevision||latest.approvalRevision!==expected.approvalRevision||latest.actions.includes('cancel_review'))throw publicationConflict();
+          if(!clearPublicationOperation(storage,operationId))throw publicationConflict();
+          operationId=publicationOperation(storage);
+          ({consent,changed}=await publicationConsent(storage,operationId,submission,expected));
+        }
       }
     }else{
       if(!response.ok)throw new ApiError(response.status,describeApiError(response.status,body?.error??''),body?.error??'');
       if(body?.operation?.operationId!==operationId||!['pending','complete','conflict'].includes(body.operation.state??''))throw new ApiError(503,describeApiError(503,''),'visibility_sync_pending');
-      if(body.operation.state==='conflict')throw conflict();
+      if(body.operation.state==='conflict')throw publicationConflict();
       if(body.operation.state==='complete'){
         if(!body.card?.id)throw new ApiError(503,describeApiError(503,''),'visibility_sync_pending');
         // The accepted prior submission must never be mistaken for this
         // changed form. Keep its key and the form until an explicit edit.
         if(changed)throw new ApiError(409,i18n.global.t('workspace.submitPreviousAccepted'),'publication_completed_different_intent');
-        clearPublicationOperation(storage);return body.card;
+        clearPublicationOperation(storage,operationId);return body.card;
       }
     }
   }
   // An accepted submission wins over stale form contents. A still-unresolved
   // operation must keep its original intent until an explicit edit fences it.
   if(changed)throw new ApiError(409,i18n.global.t('workspace.submitUnfinished'),'visibility_operation_conflict');
+  if(!ownsPublicationOperation(storage,operationId))throw publicationConflict();
   let result:CommunityCard;
   try{result=await json<CommunityCard>(
     await fetch(`${COMMUNITY_API}/cards`, {
@@ -635,10 +668,10 @@ export async function registerCard(
     }),
   );
   }catch(error){
-    if(error instanceof ApiError&&[R18_LOCK_ERROR,'publication_fields_required','cover_required','preset_tag_required','review_length_insufficient','update_notification_cooldown','update_note_invalid','update_kind_invalid','update_notification_unavailable'].includes(error.code)&&publicationOperations.get(storage.key)===operationId)clearPublicationOperation(storage);
+    if(error instanceof ApiError&&[R18_LOCK_ERROR,'publication_fields_required','cover_required','preset_tag_required','review_length_insufficient','update_notification_cooldown','update_note_invalid','update_kind_invalid','update_notification_unavailable'].includes(error.code))clearPublicationOperation(storage,operationId);
     throw error;
   }
-  clearPublicationOperation(storage);
+  clearPublicationOperation(storage,operationId);
   return result;
 }
 
@@ -829,8 +862,8 @@ export async function fetchReviewAuthorActivity(id: string, token: string): Prom
   return json(await fetch(`${COMMUNITY_API}/review/${encodeURIComponent(id)}/author-activity`, { headers: { ...from(), ...authHeaders(token) } }));
 }
 
-/** 冷凍：holder 是冷凍人的顯示名；canRelease＝我能解凍（冷凍人自己，或管理員） */
-export interface ReviewHold { holder: string; at: number; byMe: boolean; canRelease: boolean }
+/** 冷凍：holder 是冷凍人的顯示名；at 也是「哪一次冷凍」的識別，解凍時帶回去；canRelease 只在自己的作品被別人冷凍時是 false */
+export interface ReviewHold { holder: string; at: number; reason: string; byMe: boolean; canRelease: boolean }
 
 /** 送審當下本站替這張單存的整份設定（快照）。作者身分不在快照裡，另放在 author。partial＝同步開的重審單，只有公開資料。 */
 export interface ReviewDetail {
@@ -1053,9 +1086,9 @@ export async function setCardFeatured(cardId: string, featured: boolean, token: 
 
 export const claimReview = (id: string, token: string) => reviewAction<{ id: string; claimedAt: number; generation: string }>(id, "claim", token);
 export const releaseReview = (id: string, token: string, generation?:string) => reviewAction<void>(id, "release", token, {generation});
-export const holdReview = (id: string, token: string, generation?: string) => reviewAction<{ hold: ReviewHold }>(id, "hold", token, { generation });
-/** 管理員解凍別人冷凍的卡要帶理由 */
-export const unholdReview = (id: string, token: string, reason?: string) => reviewAction<{ hold: null }>(id, "unhold", token, { reason });
+export const holdReview = (id: string, token: string, generation: string | undefined, reason: string) => reviewAction<{ hold: ReviewHold | null }>(id, "hold", token, { generation, reason });
+/** 解別人的冷凍要帶理由 */
+export const unholdReview = (id: string, token: string, heldAt: number, reason?: string) => reviewAction<{ hold: null }>(id, "unhold", token, { heldAt, reason });
 /** 撤銷重新審核（限管理員，要寫理由） */
 export const withdrawReopen = (id: string, token: string, reason: string) => reviewAction<{ status: string }>(id, "withdraw", token, { reason });
 /** 審核決定的內容（蓋章與改了 AI 的定案共用同一組欄位） */
@@ -1198,11 +1231,35 @@ export async function updateSiteSettings(input: { showNsfw?: boolean; birthdate?
  * 沙箱卡的存檔（舞台代作者腳本讀寫）：每個成員每張卡最多 10 個 key、所有 key 合計 1 MB（單一 key 可以用滿）。
  * 錯誤碼 key_invalid／value_too_large／saves_full 由舞台那側翻成 sdk 的 INVALID_ARGS。
  */
-export async function fetchCardSaves(roleId: string, token: string, provider: ProviderId = currentProvider()): Promise<Record<string, unknown>> {
-  const body = await json<{ saves: Record<string, unknown> }>(
-    await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/saves`, { headers: { ...from(), "X-Provider": provider, ...authHeaders(token) } }),
+export interface CardSaves { saves: Record<string, unknown>; versions: Record<string, string> | null }
+
+/** versions 是 null：網站沒有附每一格的版本，這次不能附條件存檔。fresh：寫入結果不明時的重讀，一定是最新的，也一定附版本。 */
+export async function fetchCardSaves(roleId: string, token: string, provider: ProviderId = currentProvider(), fresh = false): Promise<CardSaves> {
+  const body = await json<Partial<CardSaves>>(
+    await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/saves${fresh ? "?fresh=1" : ""}`, { headers: { ...from(), "X-Provider": provider, ...authHeaders(token) } }),
   );
-  return body.saves ?? {};
+  return { saves: body.saves ?? {}, versions: body.versions ?? null };
+}
+
+/**
+ * 平台上這一格還是 wanted 其中一版才寫（null 是空格）。存成、已被改過、滿了三種結果都帶回整份存檔；其他拒絕照丟。
+ * keepalive：關頁之後瀏覽器仍會把它送完。
+ */
+export async function writeCardSaveChecked(roleId: string, key: string, change: { value: unknown; rev: string } | { remove: true }, wanted: (string | null)[], keepalive: boolean, token: string, provider: ProviderId = currentProvider()): Promise<{ result: "ok" | "outdated" | "full"; saves: Record<string, unknown>; versions: Record<string, string> }> {
+  const res = await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/saves/${encodeURIComponent(key)}/checked`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", ...from(), "X-Provider": provider, "X-Device-Token": deviceToken(), ...authHeaders(token) },
+    body: JSON.stringify({ ...change, ifVersion: wanted.length === 1 ? wanted[0] : wanted }),
+    keepalive,
+  });
+  const body = (await res.clone().json().catch(() => null)) as { error?: string; saves?: Record<string, unknown>; versions?: Record<string, string> } | null;
+  if (body?.saves && body.versions) {
+    const result = res.ok ? "ok" : body.error === "outdated" ? "outdated" : body.error === "saves_full" ? "full" : null;
+    if (result) return { result, saves: body.saves, versions: body.versions };
+  }
+  await json(res);
+  // 說成功卻沒帶回存檔：當作不知道結果，由舞台重讀
+  throw new Error("unexpected save response");
 }
 
 /** 這位玩家玩過這張卡的哪些版本（沙箱殼搬舊網址資料用），新到舊；只回同一張卡的。 */
@@ -1497,7 +1554,8 @@ export async function deleteComment(commentId: string, token: string): Promise<v
 }
 
 export async function likeComment(commentId: string, like: boolean, token: string): Promise<void> {
-  await json(await fetch(`${COMMUNITY_API}/comments/${encodeURIComponent(commentId)}/like`, { method: like ? "PUT" : "DELETE", headers: commentHeaders(token) }));
+  const res = await fetch(`${COMMUNITY_API}/comments/${encodeURIComponent(commentId)}/like`, { method: like ? "PUT" : "DELETE", headers: commentHeaders(token) });
+  if (res.status !== 204) await json(res);
 }
 
 export const REPORT_REASONS = ["spam", "abuse", "sexual", "privacy", "other"] as const;
@@ -1739,6 +1797,8 @@ export interface ReferralTerms { firstChatCredits?: number; firstChatDays?: numb
 export interface ReferralInvite {
   boundAt: string; firstChat: "waiting" | "done" | "expired"; firstChatBy: string;
   credited: number; pending: number; pendingUntil: string | null;
+  /** 這位朋友能不能帶來註冊和開聊獎勵（儲值分成另計）；舊版服務沒有這個欄位。 */
+  rewardEligible?: boolean;
 }
 export interface ReferralSummary {
   enabled: boolean; code: string; terms: ReferralTerms; referred: boolean; welcomeCredits: number;

@@ -89,19 +89,33 @@ export async function loadLocale(code: string): Promise<void> {
   loaded.add(code);
 }
 
+/** 目前語言加上回退鏈：另外放的文案包要跟主文案檔載到同樣的範圍，缺字才退得回去 */
+const packCodes = (code: string) => [code, ...(FALLBACK[code] ?? FALLBACK.default)].filter((c) => LOCALE_CODES.includes(c) || c === SOURCE_LOCALE);
+
+const componentsLoaded = new Set<string>();
+/** 組件庫的文案另放在 locales/components/：所有人都能看，但只有組件庫各頁與卡片頁「使用的組件」用得到，進去才載。 */
+export async function loadComponentsMessages(code: string): Promise<void> {
+  await Promise.all(packCodes(code).filter((c) => !componentsLoaded.has(c)).map(async (c) => {
+    await loadLocale(c);
+    const messages = (await import(`../locales/components/${c}.json`)).default as Record<string, string>;
+    i18n.global.mergeLocaleMessage(c, withSiteName(messages, c));
+    componentsLoaded.add(c);
+  }));
+}
+
 const gamesLoaded = new Set<string>();
 /**
  * 遊戲專區的文案另放在 locales/games/：只有專區開著的人（測試分組成員）與審核員才載入，
  * 其他人的主文案檔裡沒有這些字（test-group-design.md）。主文案檔載入時會整份取代，所以先確保它在、再併進去。
  */
 export async function loadGamesMessages(code: string): Promise<void> {
-  const codes = [code, ...(FALLBACK[code] ?? FALLBACK.default)].filter((c) => LOCALE_CODES.includes(c) || c === SOURCE_LOCALE);
-  await Promise.all(codes.filter((c) => !gamesLoaded.has(c)).map(async (c) => {
+  // 遊戲專區也用組件的字（引擎名稱等）
+  await Promise.all([loadComponentsMessages(code), ...packCodes(code).filter((c) => !gamesLoaded.has(c)).map(async (c) => {
     await loadLocale(c);
     const messages = (await import(`../locales/games/${c}.json`)).default as Record<string, string>;
     i18n.global.mergeLocaleMessage(c, withSiteName(messages, c));
     gamesLoaded.add(c);
-  }));
+  })]);
 }
 
 /** 切語言時把回退鏈上的語言也載進來，否則缺 key 會退到一份還沒下載的訊息。 */

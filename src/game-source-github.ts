@@ -37,9 +37,15 @@ function readJson(text: string): unknown {
   try { return JSON.parse(text); } catch { throw new GitHubFileError("invalid"); }
 }
 
+/** 全站每分鐘向 GitHub 讀檔的上限。平台上架另計，會員讀得再多也不會擋住官方與社群組件上架。 */
+export async function useGitFetchBudget(env: Env) {
+  if (!await useGameRateLimit(env.DB, "git_fetch", env.gitFetchBudget ?? "site", Math.floor(Date.now() / 60_000), 60)) {
+    throw new HttpError(503, "github_rate_limited");
+  }
+}
+
 async function requestGitHub(env: Env, url: string, limit: number) {
-  const minute = Math.floor(Date.now() / 60_000);
-  if (!await useGameRateLimit(env.DB, "git_fetch", "site", minute, 60)) throw new HttpError(503, "github_rate_limited");
+  await useGitFetchBudget(env);
   let response: Response;
   try {
     response = await fetch(url, { redirect: "manual", signal: AbortSignal.timeout(8000), headers: {

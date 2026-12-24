@@ -208,6 +208,20 @@ export function guideMeta(lang: string, url: string): PageMeta {
   return { lang, ...(GUIDE_COPY[lang] ?? GUIDE_COPY.en!), url, type: "website", image: siteOgImage("default", lang), imageSize: { width: 1200, height: 630 } };
 }
 
+/** 組件庫的分享預覽，字與頁首同一份（web 語系檔的 componentLibrary.title、games.comp.lede）。單一組件頁帶組件自己的名稱與摘要。 */
+const COMPONENTS_COPY: Record<string, { title: string; description: string }> = {
+  "zh-Hant": { title: "組件庫", description: "引擎、介面、音效與範本，做什麼卡都能用，一行指令就能加進卡片。" },
+  "zh-Hans": { title: "组件库", description: "引擎、界面、音效和模板，做什么卡都能用，一行命令就能加进卡片。" },
+  en: { title: "Component library", description: "Engines, interfaces, sound effects and templates for any kind of card, added with a single command." },
+  ja: { title: "コンポーネントライブラリ", description: "エンジン、UI、効果音、テンプレート。どんなカードにも使え、コマンド1行で追加できます。" },
+  ko: { title: "컴포넌트 라이브러리", description: "엔진, UI, 효과음, 템플릿까지 어떤 카드에나 쓸 수 있고, 명령어 한 줄이면 추가돼요." },
+};
+export function componentsMeta(lang: string, url: string, component?: { title: string; summary: string }): PageMeta {
+  const copy = COMPONENTS_COPY[lang] ?? COMPONENTS_COPY.en!;
+  return { lang, title: `${component?.title ?? copy.title} · ${siteName(lang)}`, description: component?.summary ?? copy.description, url, type: "website",
+    image: siteOgImage("default", lang), imageSize: { width: 1200, height: 630 } };
+}
+
 /** 更新頁的分享預覽：說明這一頁是什麼，不列內容（內容每天在變）。 */
 const UPDATES_COPY: Record<string, {title:string;description:string}> = {
   "zh-Hant": {title:"綺夢社更新紀錄",description:"綺夢社每次上線了什麼新功能、修好了哪些問題，都記在這裡，每一項都附上去哪裡試。"},

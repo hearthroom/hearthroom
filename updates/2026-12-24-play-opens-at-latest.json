@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "以前手機打開對話有時會停在半路，現在會直接到最後一則訊息。",
+    "zh-Hans": "以前手机打开对话有时会停在中间，现在会直接到最后一条消息。",
+    "en": "Chats on your phone now open at the latest message instead of sometimes stopping partway up.",
+    "ja": "スマホで会話を開くと途中で止まることがありましたが、今は最新のメッセージが表示されます。",
+    "ko": "휴대폰에서 대화를 열면 중간에 멈출 때가 있었는데, 이제 가장 최근 메시지부터 보여요."
+  }
+}

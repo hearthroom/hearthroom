@@ -148,7 +148,7 @@ it('preserves hourly local awards and reconciles missing verified stats once dai
  for(const fan of fans){await env.DB.prepare('INSERT INTO member_follows VALUES (?,?,1)').bind(fan,author).run();await env.DB.prepare('INSERT INTO member_favorites VALUES (?,100001,1)').bind(fan).run();}
  // player side: one conversation, one save, ten favorites, five follows, one comment with ten likes
  await conversations(member,1);await explored(member,10);
- await env.DB.prepare("INSERT INTO card_saves VALUES (?,'role-1','slot','{}',1)").bind(member).run();
+ await env.DB.prepare("INSERT INTO card_saves (member_id,role_id,key,value,updated_at) VALUES (?,'role-1','slot','{}',1)").bind(member).run();
  for(let i=0;i<10;i++){await listedCard(100010+i,33);await env.DB.prepare('INSERT INTO member_favorites VALUES (?,?,1)').bind(member,100010+i).run();}
  for(const fan of fans.slice(0,5))await env.DB.prepare('INSERT INTO member_follows VALUES (?,?,1)').bind(member,fan).run();
  await env.DB.prepare("INSERT INTO comments(id,card_id,member_id,content,like_count,created_at) VALUES ('c1',100001,?,?,10,1)").bind(member,LONG).run();

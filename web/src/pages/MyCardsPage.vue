@@ -10,7 +10,7 @@ import { useLocalePath } from "@/lib/use-locale";
 import { groupWorks, workKey, type WorkspaceCard } from "@/lib/card-workspace";
 import MyCardTile from "@/components/MyCardTile.vue";
 import AgentOnboard from "@/components/AgentOnboard.vue";
-import AuthorDiscordEntry from "@/components/AuthorDiscordEntry.vue";
+import AuthorResources from "@/components/AuthorResources.vue";
 import CreatorSeasonEntry from "@/components/CreatorSeasonEntry.vue";
 import QuotaDeviceHelp from "@/components/QuotaDeviceHelp.vue";
 
@@ -325,9 +325,11 @@ watch(() => !!session.me && tab.value === "cards" && pendingReviewCards.value.le
 <template>
   <div class="page">
     <!--
-      頁首只有一列：左邊標題與本週額度，右邊兩種開始寫卡的方式並排（AI Agent 在前、主鍵「建立新卡」在最右）。
-      手機上主鍵留在標題右邊，AI Agent 換到額度下面撐滿整列，跟底下的搜尋框、卡片牆同一條左右邊
-      （owner 2026-10-05：原本 AI Agent 膠囊單獨擺在標題上方，跟標題、額度卡、搜尋框各是一種寬度，對不齊）。
+      頁首只有一列：左邊標題與本週額度，右邊分兩組、中間一條細線：作者資源（組件庫、Discord），
+      再來是兩種開始寫卡的方式（AI Agent 在前、主鍵「建立新卡」在最右）。
+      一列放不下時（手機與中等寬度）主鍵留在標題右邊，AI Agent 換到額度下面撐滿整列，作者資源再往下並排各半，
+      都跟底下的搜尋框、卡片牆同一條左右邊（owner 2026-10-05：原本 AI Agent 膠囊單獨擺在標題上方，
+      跟標題、額度卡、搜尋框各是一種寬度，對不齊）。
     -->
     <header class="head">
       <div class="head__text">
@@ -345,8 +347,8 @@ watch(() => !!session.me && tab.value === "cards" && pendingReviewCards.value.le
         </p>
         <!-- 創作季進行中：額度下方一行，整行可點到活動頁 -->
         <CreatorSeasonEntry where="mine" class="head__entry" />
-        <AuthorDiscordEntry v-if="can('editor')" where="my-cards" class="head__discord" />
       </div>
+      <AuthorResources v-if="can('editor')" where="my-cards" class="head__res" />
       <!-- 額度與建立新卡只屬於卡片分頁：擴充分頁的主行動是「建立擴充」 -->
       <div v-if="can('editor') && tab === 'cards'" class="head__actions">
         <AgentOnboard from="mine" class="head__agent" />
@@ -443,12 +445,14 @@ watch(() => !!session.me && tab.value === "cards" && pendingReviewCards.value.le
 <style scoped>
 /* ── 頁首：標題＋額度一塊、開始寫卡與作者 Discord 一塊；放不下時鍵換到下一列並撐滿 ── */
 .head {
-  display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;
+  display: flex; align-items: center; justify-content: space-between;
   gap: var(--s-3) var(--s-5); margin-bottom: var(--s-4);
 }
 .head__text { flex: 1 1 280px; min-width: 0; display: grid; gap: 6px; }
 .head__title { font-size: clamp(20px, 2.6vw, 24px); margin: 0; }
-.head__discord { margin-top: 2px; }
+/* 資源與建卡兩組之間的細線；擴充分頁沒有建卡那一組，線也不畫 */
+.head__res:has(+ .head__actions) { position: relative; padding-right: var(--s-4); margin-right: calc(-1 * var(--s-1)); }
+.head__res:has(+ .head__actions)::after { content: ""; position: absolute; right: 0; top: 50%; height: 24px; margin-top: -12px; border-right: 1px solid var(--line-strong); }
 .head__actions { display: flex; align-items: center; gap: var(--s-2); flex: none; }
 .head__create { gap: 6px; padding-inline: var(--s-4) var(--s-5); }
 .head__create svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
@@ -504,23 +508,27 @@ watch(() => !!session.me && tab.value === "cards" && pendingReviewCards.value.le
  * ── 手機：標題｜建立新卡 一列、額度一列、AI Agent 撐滿一列；搜尋與篩選各一列撐滿；翻頁只留箭頭 ──
  * 兩顆鍵擠一列在 360px 寬、英文或日文時膠囊會折成兩行，所以 AI Agent 自己一整列（五種語言都放得下）。
  */
-@media (max-width: 599px) {
+/* 切換點與 AuthorResources 的桌機排法成對：五語都放得下一列的最小寬度 */
+@media (max-width: 1039px) {
   .head {
     display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
-    grid-template-areas: "title create" "quota quota" "agent agent"; gap: var(--s-2) var(--s-3);
+    grid-template-areas: "title create" "quota quota" "agent agent" "res res"; gap: var(--s-2) var(--s-3);
   }
   .head__text, .head__actions { display: contents; }
   .head__title { grid-area: title; }
   .quota { grid-area: quota; margin-top: calc(-1 * var(--s-1)); }
   .head__create { grid-area: create; }
   .head__agent { grid-area: agent; display: flex; margin-top: var(--s-1); }
-  .head__discord { grid-area: discord; margin-top: 0; }
-  /* 創作季進行中或有 Discord 入口：額度與按鈕下面各一列，整列寬（沒有時不留空列） */
-  .head:has(.head__entry) { grid-template-areas: "title create" "quota quota" "entry entry" "agent agent"; }
-  .head:has(.head__discord) { grid-template-areas: "title create" "quota quota" "agent agent" "discord discord"; }
-  .head:has(.head__entry):has(.head__discord) { grid-template-areas: "title create" "quota quota" "entry entry" "agent agent" "discord discord"; }
+  .head__res:has(+ .head__actions) { padding-right: 0; margin-right: 0; }
+  .head__res:has(+ .head__actions)::after { content: none; }
+  .head__res { grid-area: res; }
+  /* 創作季進行中：額度下面多一列，整列寬（沒有時不留空列） */
+  .head:has(.head__entry) { grid-template-areas: "title create" "quota quota" "entry entry" "agent agent" "res res"; }
   .head__entry { grid-area: entry; margin-top: calc(-1 * var(--s-1)); }
   .head__agent :deep(.onboard__pill) { flex: 1; justify-content: center; }
+}
+
+@media (max-width: 599px) {
   .tools__search { flex: 1 1 100%; }
   .tools__seg { flex: 1 1 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .tools__seg .seg__item { padding-inline: var(--s-2); }

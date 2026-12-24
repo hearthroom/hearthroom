@@ -95,6 +95,7 @@
       "save.limits",
       "save.remove",
       "save.set",
+      "save.version",
       "share.link",
       "share.qr",
       "share.respond",
@@ -756,7 +757,17 @@
     "limits": "save.limits() returns { maxKeys, maxValueBytes, maxTotalBytes }; synchronous, available before saves load; absent on older hosts (assume 65536 per value)",
     "valueMeasuredAs": "UTF-8 bytes of JSON.stringify(value)",
     "syncReadBeforeLoad": "HOST_DENIED",
-    "crossDevice": true
+    "crossDevice": true,
+    "versions": {
+      "capability": "capabilities().saveGuard",
+      "read": "save.version(key) returns the version this page knows, or null for an empty key; synchronous",
+      "write": "save.set(key, value, { ifVersion }) and save.remove(key, { ifVersion }) change the key only while the platform still has that version",
+      "refused": "OUTDATED: nothing was written; save.get, save.keys and save.version already return the newest saves",
+      "consecutive": "save.version(key) is the new version as soon as save.set is called, so saves in a row need not wait for each other",
+      "unknownResult": "NETWORK does not mean the save was not written; save again with save.version(key)",
+      "withoutCapability": "NOT_SUPPORTED before anything is sent; it is never written without the check",
+      "mixing": "on one key, always pass ifVersion or never; a save without it always writes"
+    }
   },
   "cache": {
     "quotaBytes": 1048576,
@@ -814,7 +825,8 @@
     "CHARGE_LIMIT",
     "PAUSED",
     "MODEL_UNSUPPORTED",
-    "BATCH_CLOSED"
+    "BATCH_CLOSED",
+    "OUTDATED"
   ],
   "events": {
     "names": [
@@ -1746,5 +1758,5 @@
       ]
     }
   },
-  "stageCommit": "a0c971059f10ee7abe8b5f05bda70bbe5082006d"
+  "stageCommit": "07f2e6f992a0aa6f2a749fec7fbc62c758304a2f"
 }

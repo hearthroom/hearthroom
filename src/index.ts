@@ -57,7 +57,7 @@ import { edgeRequest } from './client-ip';
 import { bumpOp, bumpApiProxy, failureRoute, refreshRewardBacklog } from './ops-metrics';
 import { bindMetricsDb, flushMetricsWithRetry, parseMetricsFlushMs } from './metrics-buffer';
 import { apiProxyRequestPath, proxyApi } from './api-proxy';
-import { accountAuthRoutes, accountAuthMaintenance, canReadSiteSession, siteSessionCookie, syncNickname } from './account-auth';
+import { accountAuthRoutes, accountAuthMaintenance, canReadSiteSession, siteSessionCookie, siteSessionIdentity, syncNickname } from './account-auth';
 import { PROVIDER_ENVELOPE_PATH, providerEnvelopeRoutes } from './credential-envelope-cutover';
 import { CREDENTIAL_MOVE_CRON, runCredentialMove } from './credential-move';
 import { snapshot } from './snapshot-cache';
@@ -91,7 +91,7 @@ import {privatePlayerCard} from './private-player';
 import {publicPosition,publicCandidates,publicCandidatePage,parsePublicCandidates,bindCachedFirstPage} from './work-pagination';
 import { sukiRoutes, sukiRecall } from "./suki";
 import { rewardRoutes } from "./rewards";
-import { rewardEventRoutes, reportComment as reportRewardComment, reportCommentRemoved, reportRating, rewardEventMaintenance, flushRewardEvents } from "./reward-events";
+import { rewardEventRoutes, reportComment as reportRewardComment, reportCommentRemoved, reportRating, rewardEventMaintenance, flushRewardEvents, newChartProof } from "./reward-events";
 import { maintainUpdates, updateLocale, updatesRoutes } from "./updates";
 import { hostGateway, hostingKey, submitHosted, hostingDecision, beginHostedEdit } from "./hosting";
 import { drainSealJobs, processSealJob } from "./hosting-seal-queue";
@@ -134,7 +134,7 @@ import { blogGroupUrl, blogIndexMeta, blogUrl, postMeta } from "./blog-head";
 import { campaignLocale, campaignMeta, campaignUrl, cardRewardMeta, inviteMeta, isInviteLink } from "./campaign-head";
 import { getRewardCampaign } from "./card-reward";
 import { getPublicCampaign } from "./campaign";
-import { authorLine, cardArtPreloads, downloadMeta, guideMeta, homeMeta, landingMeta, preloadImageTag, renderDefaultShareHead, renderHead, siteOgImage, updatesMeta } from "./head";
+import { authorLine, cardArtPreloads, componentsMeta, downloadMeta, guideMeta, homeMeta, landingMeta, preloadImageTag, renderDefaultShareHead, renderHead, siteOgImage, updatesMeta } from "./head";
 import { aliasTarget, HOST, canonicalUrl, isPlayHost } from "./site";
 import { cardThumbUrl, landingZone } from "../shared/card-thumb";
 import { PRIMARY_HOST, siteRootOf } from "../shared/site-hosts";
@@ -173,13 +173,13 @@ import { parseReviewReasons } from "../shared/review-reasons";
 import { type Env, HttpError } from "./types";
 import { isSandboxHost, serveSandbox } from "./sandbox";
 import { serveGameRelay } from "./game-relay";
-import { gameRoutes, usedGameComponents } from "./game-routes";
+import { componentPreview, gameRoutes, usedGameComponents } from "./game-routes";
 import { README_MEDIA_PATH } from "./game-readme-media";
 import { gameSourceRoutes } from "./game-source-routes";
 import { EVENT_API, FEATURES, GAME_API, carriesGameFields, featureOn, scrubGameFields, type Feature } from "./feature-gates";
-import { pendingGamePromoImages, publishedPromoImages } from "./game-cards";
+import { gameSubmissionNotice, pendingGamePromoImages, publishedPromoImages } from "./game-cards";
 import { cardGameTagVotes, gameTagCounts, gameVoteEligibility, parseGameTag, refreshGameTagFilters, refreshGameVoterStatuses, saveGameVote } from "./game-votes";
-import { listSaves, putSave, removeSave, sandboxSources, SAVE_MAX_VALUE_BYTES } from "./saves";
+import { checkedSave, parseSaveCondition, parseSaveRev, putSave, removeSave, sandboxSources, saveSnapshot, SAVE_MAX_VALUE_BYTES } from "./saves";
 import { commentCard, countTop, deleteComment, listReplies, listTop, postComment, requireCommentViewer, setLike, sortOf, type CommentTarget, type Viewer } from "./comments";
 import { livePost, publicPostById } from "./blog";
 import { reportComment } from "./comment-moderation";
@@ -885,7 +885,29 @@ function refreshPublicBoard(c: PublicBoardContext, key: string): void {
     .finally(() => { boardRefreshes.delete(key); }));
 }
 
-app.get("/v1/cards", c => publicBoard(c, boardRefreshEnvs.has(c.env) ? "refresh" : "normal"));
+app.get("/v1/cards", async c => {
+  const refresh = boardRefreshEnvs.has(c.env);
+  const response = await publicBoard(c, refresh ? "refresh" : "normal");
+  // 所有榜單快取只保存共用內容。實際讀取成功後才在個別回應簽發憑證，不讓預載或背景刷新取得。
+  if (refresh || response.status !== 200 || c.req.raw.method !== "GET" || c.req.query("sort") !== "new" ||
+      ["author", "game", "q", "fandom", "period"].some(k => c.req.query(k)) ||
+      /prefetch|prerender/i.test([c.req.header("Purpose"), c.req.header("Sec-Purpose")].join(" "))) return response;
+  const proof = await chartProofForViewer(c).catch(() => null);
+  if (proof) {
+    response.headers.set("X-New-Chart-Proof", proof);
+    response.headers.set("Cache-Control", "private, no-store");
+  }
+  return response;
+});
+
+async function chartProofForViewer(c: PublicBoardContext) {
+  const bearer = bearerOf(c);
+  if (!bearer && !siteSessionCookie(c.req.header("Cookie"))) return null;
+  const provider = providerOf(c);
+  const me = await (bearer ? requestIdentity(c, bearer, provider) : siteSessionIdentity(c, provider));
+  if (!me || me.accountClass === "test") return null;
+  return newChartProof(c.env, provider, me.accountNumId, Date.now());
+}
 
 /** 介紹頁的置頂文章（shared/landing-posts.ts）：清單空就回空陣列，前端整區不畫 */
 app.get("/v1/landing/posts", async (c) => {
@@ -1544,7 +1566,9 @@ async function cardDetail(c: Context<{ Bindings: Env; Variables: { ev: Pending }
   const secret = c.env.SHORTCUT_SECRET;
   const shortcutKey = allowNsfw && secret ? await signShortcutKey(secret, row.id) : undefined;
   const card = toCard(row, lang(c), true);
-  // 遊戲區塊（宣傳圖、類型票、使用的組件）只算給遊戲專區開著的人；其他人連查都不查，回應過濾再保一層。
+  // 「這張卡用了哪些組件」給所有人看，不受遊戲專區開關影響（owner 2026-12-24），也不限遊戲卡。
+  const used = access?.access === 'public' ? await usedGameComponents(c.env.DB, row.approved_version_id, lang(c), () => viewerAllowsNsfw(c, { card: true })) : null;
+  // 遊戲區塊（宣傳圖、類型票）只算給遊戲專區開著的人；其他人連查都不查，回應過濾再保一層。
   const gamesOpen = card.isGame || bearerOf(c) ? await featureOn(c, "games") : false;
   const pendingPromo = gamesOpen && bearerOf(c) && access?.access === 'public' ? await pendingGamePromoImages(c.env.DB, Number(row.id)) : null;
   const gameViewer = gamesOpen && (card.isGame || pendingPromo) ? await scoreViewer(c) : null;
@@ -1558,16 +1582,15 @@ async function cardDetail(c: Context<{ Bindings: Env; Variables: { ev: Pending }
       if (error instanceof HttpError && error.status === 503) return undefined;
       throw error;
     });
-    const [gameTagVotes, usedComponents] = await Promise.all([cardGameTagVotes(c.env.DB, row, memberId, adult),
-      usedGameComponents(c.env.DB, row.approved_version_id, lang(c), adult)]);
-    return { gameTagVotes, usedComponents, ...(gameVote ? { gameVote } : {}) };
+    const gameTagVotes = await cardGameTagVotes(c.env.DB, row, memberId, adult);
+    return { gameTagVotes, ...(gameVote ? { gameVote } : {}) };
   })() : {};
   const gamePromo = ownerHasPendingPromo ? { isGame: false, promoImages: JSON.parse(pendingPromo.promo_images) }
     : promoImages.length ? { promoImages } : {};
   // 打賞連結只在單卡頁給（卡片頁的作者區塊用）；榜單一頁幾十張卡，用不到也不該多帶
   // 拿著連結才打得開：unlisted，或已從探索拿掉（delisted）但連結照樣能玩
   const audience = access?.access==='unlisted'||(access?.managed&&!access.indexable) ? 'link' : 'public';
-  return c.json({ ...forClient(card), ...gameDetail, ...gamePromo, ...(access&&(access.managed||access.access==='unlisted')?{canInteract:true,listed:access.indexable,...(access.access==='unlisted'?{status:'unlisted'}:{})}:{}), author: { ...card.author, tips: readTipLinks(row.author_tip_links) }, ...(shortcutKey ? { shortcutKey } : {}), ...shareFields(c,audience) }, 200, ownerHasPendingPromo||card.isGame||allowNsfw||access?.managed ? { "Cache-Control": "private, no-store" } : {});
+  return c.json({ ...forClient(card), ...(used?.items.length ? { usedComponents: used.items } : {}), ...gameDetail, ...gamePromo, ...(access&&(access.managed||access.access==='unlisted')?{canInteract:true,listed:access.indexable,...(access.access==='unlisted'?{status:'unlisted'}:{})}:{}), author: { ...card.author, tips: readTipLinks(row.author_tip_links) }, ...(shortcutKey ? { shortcutKey } : {}), ...shareFields(c,audience) }, 200, ownerHasPendingPromo||card.isGame||used?.adult||allowNsfw||access?.managed ? { "Cache-Control": "private, no-store" } : {});
 }
 
 app.get("/v1/cards/:id", async c => {
@@ -2286,11 +2309,14 @@ app.get("/v1/me/cards/:roleId/draft", async (c) => {
 /**
  * 沙箱卡的存檔（sdk.save.*）：舞台代作者腳本讀寫，每個成員每張卡最多 10 個 key、所有 key 加總 1 MB（單一 key 可以用滿）、每分鐘 60 次寫入。
  * 讀回整包（殼進頁時預載）；寫與刪各一個 key。錯誤碼：key_invalid、value_too_large、saves_full、rate_limited。
+ *
+ * versions 是每一格的版本。頁面看到有這個欄位（沒有存檔時是空物件）才讓卡片附條件存檔，所以要等舊版網站
+ * 完全退場才打開 CARD_SAVE_VERSIONS；要停用也是關它，已開著的頁面照樣存得了。?fresh=1 是寫入結果不明時的重讀，一律附上。
  */
 app.get("/v1/me/cards/:roleId/saves", async (c) => {
   const member = await requireMember(c);
-  const saves = await listSaves(c.env.DB, await saveMemberId(c.env.DB, member), c.req.param("roleId"));
-  return c.json({ saves }, 200, { "Cache-Control": "no-store" });
+  const { saves, versions } = await saveSnapshot(c.env.DB, await saveMemberId(c.env.DB, member), c.req.param("roleId"));
+  return c.json(c.env.CARD_SAVE_VERSIONS === "on" || c.req.query("fresh") === "1" ? { saves, versions } : { saves }, 200, { "Cache-Control": "no-store" });
 });
 
 /**
@@ -2304,27 +2330,51 @@ app.get("/v1/me/cards/:roleId/sandbox-sources", async (c) => {
   return c.json({ roleIds }, 200, { "Cache-Control": "private, no-store" });
 });
 
-// 本體是 {"value": <值>}：值的上限加一點信封。超過的不讀進記憶體，直接當成值太大。
-app.put("/v1/me/cards/:roleId/saves/:key", bodyLimit({ maxSize: SAVE_MAX_VALUE_BYTES + 4096, onError: (c) => c.json({ error: "value_too_large" }, 400) }), async (c) => {
-  const member = await requireMember(c);
-  const body = (await c.req.json().catch(() => null)) as { value?: unknown } | null;
-  if (!body || typeof body !== "object" || !("value" in body)) throw new HttpError(400, "value_required");
-  const memberId = await saveMemberId(c.env.DB, member);
-  if (c.env.CARD_SAVE_MEMBER_LIMIT) {
-    let blocked = false;
-    try {
-      blocked = !(await c.env.CARD_SAVE_MEMBER_LIMIT.limit({ key: memberId })).success;
-    } catch {
-      blocked = false;
-    }
-    if (blocked) {
-      note(c, { event: "card_save", detail: "rate_limited" });
-      throw new HttpError(429, "rate_limited");
-    }
+async function limitSaveWrites(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>, memberId: string): Promise<void> {
+  if (!c.env.CARD_SAVE_MEMBER_LIMIT) return;
+  let blocked = false;
+  try {
+    blocked = !(await c.env.CARD_SAVE_MEMBER_LIMIT.limit({ key: memberId })).success;
+  } catch {
+    blocked = false;
   }
-  await putSave(c.env.DB, memberId, c.req.param("roleId"), c.req.param("key"), body.value, Date.now());
+  if (!blocked) return;
+  note(c, { event: "card_save", detail: "rate_limited" });
+  throw new HttpError(429, "rate_limited");
+}
+
+// 本體是 {"value": <值>, "rev": <這次寫入的新版本，可省略>}：值的上限加一點信封。超過的不讀進記憶體，直接當成值太大。
+const saveBodyLimit = bodyLimit({ maxSize: SAVE_MAX_VALUE_BYTES + 4096, onError: (c) => c.json({ error: "value_too_large" }, 400) });
+app.put("/v1/me/cards/:roleId/saves/:key", saveBodyLimit, async (c) => {
+  const member = await requireMember(c);
+  const body = (await c.req.json().catch(() => null)) as { value?: unknown; rev?: unknown } | null;
+  if (!body || typeof body !== "object" || !("value" in body)) throw new HttpError(400, "value_required");
+  const rev = body.rev === undefined ? undefined : parseSaveRev(body.rev);
+  const memberId = await saveMemberId(c.env.DB, member);
+  await limitSaveWrites(c, memberId);
+  await putSave(c.env.DB, memberId, c.req.param("roleId"), c.req.param("key"), body.value, Date.now(), rev);
   note(c, { event: "card_save", detail: "set" });
   return c.json({ ok: true }, 200, { "Cache-Control": "no-store" });
+});
+
+/**
+ * 附條件的寫入：{ifVersion, value, rev}，或刪除 {ifVersion, remove: true}。ifVersion 是頁面看到的版本，null 是空格。
+ * 另開路徑，舊版網站才會回 404，不會把條件丟掉照寫。三種結果都帶回整份存檔：成功、409 outdated、400 saves_full。
+ */
+app.post("/v1/me/cards/:roleId/saves/:key/checked", saveBodyLimit, async (c) => {
+  const member = await requireMember(c);
+  const body = (await c.req.json().catch(() => null)) as { value?: unknown; rev?: unknown; ifVersion?: unknown; remove?: unknown } | null;
+  const remove = body?.remove === true;
+  if (!body || typeof body !== "object" || (!remove && !("value" in body))) throw new HttpError(400, "value_required");
+  const wanted = parseSaveCondition(body.ifVersion);
+  const change = remove ? null : { value: body.value, rev: parseSaveRev(body.rev) };
+  if (change && wanted.includes(change.rev)) throw new HttpError(400, "version_invalid");
+  const memberId = await saveMemberId(c.env.DB, member);
+  if (change) await limitSaveWrites(c, memberId);
+  const { result, saves, versions } = await checkedSave(c.env.DB, memberId, c.req.param("roleId"), c.req.param("key"), change, wanted, Date.now());
+  note(c, { event: "card_save", detail: result === "ok" ? (remove ? "checked_remove" : "checked_set") : result });
+  if (result === "ok") return c.json({ ok: true, saves, versions }, 200, { "Cache-Control": "no-store" });
+  return c.json({ error: result === "full" ? "saves_full" : "outdated", saves, versions }, result === "full" ? 400 : 409, { "Cache-Control": "no-store" });
 });
 
 app.delete("/v1/me/cards/:roleId/saves/:key", async (c) => {
@@ -2665,7 +2715,7 @@ app.post("/v1/cards", async (c) => {
     }
     // This is the submission receipt: its rating describes this questionnaire,
     // while the public card keeps its previous rating until review approves it.
-    return c.json({...toCard(row,lang(c)),rating:rating.rating,ratingDescriptors:rating.descriptors,status:row.status,versionId:receipt.versionId,...await submissionReceipt(c.env.DB,receipt.versionId)},existing?200:201,{'Cache-Control':'private, no-store'});
+    return c.json({...toCard(row,lang(c)),rating:rating.rating,ratingDescriptors:rating.descriptors,status:row.status,versionId:receipt.versionId,...await submissionReceipt(c.env.DB,receipt.versionId),...await gameSubmissionNotice(c.env.DB,role.gameProjection,receipt.versionId,c.req.query('lang')??'zh-Hant')},existing?200:201,{'Cache-Control':'private, no-store'});
   }
 
 
@@ -3040,18 +3090,18 @@ app.post("/v1/review/:id/stamp", async (c) => {
 
 /**
  * 冷凍並討論（審核員 2026-11-08）：先把一張卡擋下來討論。冷凍中誰都不能通過或駁回；
- * 只有冷凍人能解凍，管理員也能解（要寫理由）。規則見 src/review.ts hold／unhold。
+ * 任何審核員都能解凍，解別人的要寫理由（D-20261222-26）。規則見 src/review.ts hold／unhold。
  */
 app.post("/v1/review/:id/hold", async (c) => {
   const member = await requireReviewer(c);
-  const body = (await c.req.json().catch(() => ({}))) as { generation?: unknown };
+  const body = (await c.req.json().catch(() => ({}))) as { generation?: unknown; reason?: unknown };
   if (typeof body.generation !== "string" || !body.generation) throw new HttpError(409, "claim changed");
   try {
-    const placed = await holdSubmission(c.env.DB, { submissionId: c.req.param("id"), memberId: member.id, now: Date.now(), generation: body.generation }, await reviewDisplayNames(c.env));
-    await bumpOp(c.env.DB, "review_hold", "hold", "success");
+    const { hold, placed } = await holdSubmission(c.env.DB, { submissionId: c.req.param("id"), memberId: member.id, now: Date.now(), generation: body.generation, reason: typeof body.reason === "string" ? body.reason : "" }, await reviewDisplayNames(c.env));
+    if (placed) await bumpOp(c.env.DB, "review_hold", "hold", "success");
     note(c, { event: "review_hold", detail: "hold" });
     queuePush(c);
-    return c.json({ hold: placed }, 200, { "Cache-Control": "private, no-store" });
+    return c.json({ hold }, 200, { "Cache-Control": "private, no-store" });
   } catch (error) {
     if (error instanceof HttpError) await bumpOp(c.env.DB, "review_hold", "hold", error.status === 409 ? "conflict" : "denied");
     throw error;
@@ -3096,10 +3146,11 @@ app.post("/v1/review/:id/withdraw", async (c) => {
 
 app.post("/v1/review/:id/unhold", async (c) => {
   const member = await requireReviewer(c);
-  const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown };
+  const body = (await c.req.json().catch(() => ({}))) as { reason?: unknown; heldAt?: unknown };
   try {
-    await unholdSubmission(c.env.DB, { submissionId: c.req.param("id"), memberId: member.id, reason: typeof body.reason === "string" ? body.reason : "", now: Date.now() });
-    await bumpOp(c.env.DB, "review_hold", "release", "success");
+    const released = await unholdSubmission(c.env.DB, { submissionId: c.req.param("id"), memberId: member.id, reason: typeof body.reason === "string" ? body.reason : "",
+      heldAt: typeof body.heldAt === "number" ? body.heldAt : null, now: Date.now() }, await reviewDisplayNames(c.env));
+    if (released) await bumpOp(c.env.DB, "review_hold", "release", "success");
     note(c, { event: "review_hold", detail: "release" });
     queuePush(c);
     return c.json({ hold: null }, 200, { "Cache-Control": "private, no-store" });
@@ -3762,7 +3813,13 @@ export async function syncBatch(env: Env): Promise<{ ok: number; failed: number;
  * 靜態資源層回應，不經過 Worker。找不到的卡回 404 狀態，但內容仍是 index.html——
  * 前端會畫自己的 404 頁，而抓取器與搜尋引擎得到正確的狀態碼。
  */
-const OTHER_SOURCE_PAGE = /^(?:\/(?:zh-Hans|en|ja|ko))?\/games\/components\/(?:sources\/)?gh\//;
+const OTHER_SOURCE_PAGE = /^(?:\/(?:zh-Hans|en|ja|ko))?\/components\/(?:sources\/)?gh\//;
+/** 組件庫、平台源頁與平台源的單一組件頁：分享預覽寫自己的標題與簡介 */
+const COMPONENTS_PAGE = /^(?:\/(zh-Hans|en|ja|ko))?\/components(?:\/sources\/(?:official|community)|\/((?:official|community)\/[a-z0-9-]+))?\/?$/;
+/** 單一組件頁最多等目錄多久；等不到就先送出頁面，前端自己會讀 */
+const COMPONENT_PREVIEW_MS = 800;
+/** 組件庫 2026-12-24 從遊戲專區搬到 /components；外面已經貼出去的舊網址轉過去，語言前綴與查詢條件照留 */
+const OLD_COMPONENTS_PAGE = /^((?:\/(?:zh-Hans|en|ja|ko))?)\/games(\/components(?:\/.*)?)$/;
 const PAGE = /^(?:\/(zh-Hans|en|ja|ko))?\/(download|updates|guide|cards|authors)(?:\/([^/]+))?\/?$/;
 const PAGE_TTL = 60;
 
@@ -4062,11 +4119,34 @@ app.get("*", async (c) => {
     res.headers.append("Vary", "Cookie");
     return res;
   }
-  // 遊戲專區裡「其他源」的源頁與組件頁：內容來自使用者自己加的 GitHub 倉庫，不是站方審過的東西，
+  const movedComponents = url.pathname.match(OLD_COMPONENTS_PAGE);
+  if (movedComponents && siteRootOf(url.hostname) && !isPlayHost(url.host)) {
+    return new Response(null, { status: 301, headers: { Location: `${movedComponents[1]}${movedComponents[2]}${url.search}`, "Cache-Control": "public, max-age=3600" } });
+  }
+  // 組件庫裡「其他源」的源頁與組件頁：內容來自使用者自己加的 GitHub 倉庫，不是站方審過的東西，
   // 不給搜尋引擎收錄、也不進任何共用快取（任務 2026-12-14-game-zone-frontend，ui.md §5）
   if (OTHER_SOURCE_PAGE.test(url.pathname) && siteRootOf(url.hostname) && !isPlayHost(url.host)) {
     const shell = await c.env.ASSETS.fetch(new Request(new URL("/", url).toString()));
     return shell.ok ? noindexShell(shell) : shell;
+  }
+  const componentsPage = url.pathname.match(COMPONENTS_PAGE);
+  if (componentsPage && siteRootOf(url.hostname) && !isPlayHost(url.host)) {
+    const shell = await c.env.ASSETS.fetch(new Request(new URL("/", url).toString()));
+    if (!shell.ok) return shell;
+    const locale = componentsPage[1] ?? "zh-Hant";
+    note(c, { event: "page_html", refHost: refHostOf(c.req.header("Referer"), url.host), locale, detail: "page" });
+    const id = componentsPage[2];
+    // 找不到或限制級（null）：預覽用組件庫自己的字、標準網址指回組件庫，不透露那個組件。
+    // 讀目錄失敗或太慢（undefined）：頁面不等，先用組件庫自己的字，而且不留快取
+    const component = !id ? null : await Promise.race([
+      componentPreview(c.env.DB, id, locale).catch(() => undefined),
+      new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), COMPONENT_PREVIEW_MS)),
+    ]);
+    const page = new URL(url);
+    page.pathname = page.pathname.replace(id && component === null ? /\/(?:official|community)\/[^/]+\/?$/ : /\/$/, "");
+    const res = renderHead(shell, componentsMeta(locale, canonicalUrl(page), component ?? undefined));
+    res.headers.set("Cache-Control", component === undefined ? "no-store" : `public, max-age=${PAGE_TTL}`);
+    return res;
   }
   const blog = url.pathname.match(BLOG_PAGE);
   if (blog) return blogPage(c, url, blog);

@@ -1,0 +1,17 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "留言按讚或收回讚後，畫面不會再自己變回去。",
+    "zh-Hans": "评论点赞或取消赞后，画面不会再自己变回去。",
+    "en": "Likes on comments no longer undo themselves on screen.",
+    "ja": "コメントの「いいね」の表示が、勝手に元に戻らなくなりました。",
+    "ko": "댓글의 좋아요를 누르거나 취소해도 이제 화면이 저절로 되돌아가지 않아요."
+  },
+  "body": {
+    "zh-Hant": "之前按的讚都有存下來。",
+    "zh-Hans": "之前点的赞都已保存。",
+    "en": "Your earlier likes were all saved.",
+    "ja": "これまでの「いいね」はすべて保存されています。",
+    "ko": "전에 누른 좋아요는 모두 저장돼 있어요."
+  }
+}

@@ -1,0 +1,20 @@
+{
+  "draft": true,
+  "tier": "feature",
+  "audience": "everyone",
+  "try": "/checkin#tasks",
+  "title": {
+    "zh-Hant": "每天任選兩項任務，完成就能開寶箱。",
+    "zh-Hans": "每天任选两项任务，完成就能开宝箱。",
+    "en": "Complete any two daily tasks to open the chest.",
+    "ja": "デイリータスクを好きな2つクリアすると、宝箱を開けられます。",
+    "ko": "일일 미션 중 원하는 두 가지를 완료하면 보물상자를 열 수 있어요."
+  },
+  "body": {
+    "zh-Hant": "在同一張卡聊滿 15 回合，或聊 5 回合再逛一次「最新」榜，都能直接開箱，積分可以之後再領。",
+    "zh-Hans": "在同一张卡聊满 15 回合，或聊 5 回合再逛一次「最新」榜，都能直接开箱，积分可以之后再领。",
+    "en": "Chat for 15 turns on one card, or chat for 5 turns and browse Newest, then open the chest and claim your credits whenever you like that day.",
+    "ja": "同じカードで15ターン話すか、5ターン話して「新着」を見るだけで、ポイントを受け取る前でも宝箱を開けられます。",
+    "ko": "한 카드로 15턴을 대화하거나 5턴을 대화하고 ‘최신’ 목록을 둘러보면 포인트를 받기 전에도 상자를 열 수 있어요."
+  }
+}

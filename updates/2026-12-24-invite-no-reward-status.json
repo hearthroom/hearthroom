@@ -1,0 +1,18 @@
+{
+  "tier": "fix",
+  "try": "/me/referral",
+  "title": {
+    "zh-Hant": "沒有註冊和開聊獎勵的邀請，現在會在邀請頁標示清楚。",
+    "zh-Hans": "没有注册和开聊奖励的邀请，现在会在邀请页标示清楚。",
+    "en": "The invite page now shows which invites come with no sign-up or chat reward.",
+    "ja": "招待ページで、登録とチャットの特典がない招待が分かるようになりました。",
+    "ko": "초대 페이지에서 가입·대화 보상이 없는 초대를 바로 알 수 있어요."
+  },
+  "body": {
+    "zh-Hant": "這類邀請以前會顯示開聊期限，讓人以為朋友開聊就會有積分。",
+    "zh-Hans": "这类邀请以前会显示开聊期限，让人以为好友开聊就会有积分。",
+    "en": "These invites used to show a chat deadline, as if credits would follow once the friend started chatting.",
+    "ja": "これまではチャット開始の期限が表示され、友だちがチャットを始めればポイントがもらえるように見えていました。",
+    "ko": "예전에는 대화 기한이 표시되어 친구가 대화를 시작하면 포인트를 받을 수 있는 것처럼 보였어요."
+  }
+}

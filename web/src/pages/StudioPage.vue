@@ -19,7 +19,7 @@ import { ApiError, fetchLibraryFolders, uploadImage, type LibraryFolder } from "
 import { whole } from "@/lib/format";
 import { confirmDialog } from "@/lib/confirm";
 import { connectAccount } from "@/lib/connections";
-import { ImageCreditsError, type GenerationModel, type GenerationTask } from "@/lib/media-generation";
+import { ImageCreditsError, type GenerationModel, type GenerationTask, type PlanEstimate } from "@/lib/media-generation";
 import { useSession } from "@/lib/session";
 import { defaultName, extensionOf, fitSize, recipeOf, rememberRecipe, splitCount, type Recipe } from "@/lib/studio";
 import { track } from "@/lib/track";
@@ -147,7 +147,7 @@ onMounted(async () => {
   await probeGeneration();
   probed.value = true;
   if (imageGen.value?.access === "ready") {
-    void generator().then((c) => c.canPlan()).then((ok) => (canPlan.value = ok), () => {});
+    void generator().then((c) => c.planEstimate()).then((e) => (planEstimate.value = e), () => {});
     await load("unsaved");
   }
   const ref = typeof route.query.ref === "string" ? route.query.ref : "";
@@ -246,7 +246,7 @@ async function removeImages(entry: Entry, index?: number) {
 // ── Agent 模式 ─────────────────────────────────────────
 // 一句想法交給伺服器排成幾組（照一般對話計價），作者改過再全部生成：第一組先畫，
 // 標了「跟第一組同一個角色」的幾組等它出圖，拿它的第一張當參考圖；其餘的同時送出。
-const canPlan = ref(false);
+const planEstimate = ref<PlanEstimate | null>(null);
 const planning = ref(false);
 const planError = ref("");
 const agent = ref<{ summary: string; credits: number; shots: AgentShot[]; references: string[]; model: string; state: "editing" | "running" | "done" } | null>(null);
@@ -565,7 +565,7 @@ const nameFor = (entry: Entry, index: number) => defaultName(entry.recipe?.promp
       <div class="dock">
         <p v-if="planError" class="notice notice--error dock__notice" role="alert">{{ planError }}</p>
         <p v-else-if="notice" class="notice dock__notice" role="status">{{ notice }}</p>
-        <StudioComposer ref="composer" :models="imageGen.models" :uploading="uploading" :agent="canPlan" :planning="planning" @submit="submit" @plan="plan" @pick-library="picking = true" @upload="uploadReference" />
+        <StudioComposer ref="composer" :models="imageGen.models" :uploading="uploading" :agent="planEstimate" :planning="planning" @submit="submit" @plan="plan" @pick-library="picking = true" @upload="uploadReference" />
       </div>
     </template>
 

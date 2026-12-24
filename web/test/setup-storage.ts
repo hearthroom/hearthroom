@@ -95,3 +95,27 @@ for (const name of ["localStorage", "sessionStorage"] as const) {
 if (typeof navigator !== 'undefined') {
   Object.defineProperty(navigator, 'sendBeacon', { configurable: true, writable: true, value: () => true });
 }
+
+// Vue 3 的事件代理在掛載監聽器時會記下 invoker.attached = Date.now()，事件路徑上第一個監聽器
+// （例如 BoardPage 的 @click.capture）會記下 e._vts = Date.now()，後續子元件監聽器遇到
+// e._vts <= invoker.attached 時會直接丟棄事件。Linux VM 校時可能讓 CLOCK_REALTIME 往回跳
+// 0.1–0.9 秒，導致正常的真實點擊被靜默吃掉（例如 board-tag-groups.test.ts）。
+// 這裡把未 mock 的 Date.now 錨定到 CLOCK_MONOTONIC（performance.now），不回跳也不停滯；
+// vi.useFakeTimers() 與 vi.spyOn(Date, 'now') 照常覆寫 Date.now。
+export function createMonotonicNow(wallNow: () => number, monoNow: () => number): () => number {
+  const baseWall = wallNow();
+  const baseMono = monoNow();
+  let last = baseWall;
+  return () => {
+    const next = Math.floor(baseWall + (monoNow() - baseMono));
+    if (next > last) last = next;
+    return last;
+  };
+}
+
+// 先綁住真的 performance.now：有的測試只假 performance、不假 Date，Date.now 不能跟著假時間走。
+const monotonicDateNow = createMonotonicNow(Date.now.bind(Date), performance.now.bind(performance));
+Date.now = monotonicDateNow;
+if (typeof window !== 'undefined' && window.Date && window.Date !== Date) {
+  window.Date.now = monotonicDateNow;
+}

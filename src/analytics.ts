@@ -164,7 +164,7 @@ const BOT = /bot|crawler|spider|crawling|facebookexternalhit|slurp|bingpreview|d
 export const clientKind = (ua: string | undefined): "bot" | "server" => (ua && BOT.test(ua) ? "bot" : "server");
 
 /** 前端送来的来源标记。白名单挡住随手塞进来的任意字串。 */
-const SURFACES = new Set(["board", "search", "card", "author", "mine", "create", "wallet", "checkin", "plan", "play", "game", "review", "updates", "blog", "campaign", "about", "direct", "404"]);
+const SURFACES = new Set(["board", "search", "card", "author", "mine", "create", "wallet", "checkin", "plan", "play", "game", "components", "review", "updates", "blog", "campaign", "about", "direct", "404"]);
 export const surfaceOf = (raw: string | undefined) => (raw && SURFACES.has(raw) ? raw : "direct");
 
 /**
@@ -252,6 +252,8 @@ export const BEACON_DETAILS = new Set([
   "shown", "dismissed", "clicked", "strip", "footer", "menu", "discord", "page", "spotlight", "notification", "direct",
   // 積分不夠的兩條路：落到簽到頁（今日任務）或月卡入口
   "checkin", "plan",
+  // 作者頁首的組件庫入口（cta；同一組的 Discord 在上面）
+  "components",
   // 線路：提示卡、清單與換手過場頁的結果
   "switch", "all", "opened", "switched", "failed", "arrived", "issue_failed", "complete_failed",
   // 卡內分享情境：情境碼送到卡片、格式不對沒送、平台開關關著沒送

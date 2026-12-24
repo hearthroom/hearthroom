@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { parse } from "semver";
+import { componentReadGate } from "./component-catalog-cache";
 import { COMPONENT_ID, isComponentKind, isGameEngine, type SourceManifest } from "./game-contract";
 import { githubCommit, githubRepository, githubSource } from "./game-github";
 import { readmeMediaBase } from "./game-readme-media";
@@ -16,6 +17,8 @@ const SOURCE = `${ROOT}/:owner/:repo`;
 const PRIVATE = { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex" };
 const SOURCE_LIMIT = 20;
 const PREVIEW_LIMIT = 30;
+const INSTALL_LIMIT = 10;
+const REPORT_LIMIT = 10;
 const HOUR = 60 * 60_000;
 const reserved = new Set(["official", "community", "gh"]);
 
@@ -49,7 +52,7 @@ function parseSourceInput(raw: unknown, requestURL: string, communityURL?: strin
   if (input.protocol !== "https:" || input.username || input.password || input.search || input.hash) return null;
   const communityOrigin = communityURL ? URL.parse(communityURL)?.origin : undefined;
   const match = input.origin === "https://github.com" ? /^\/([^/]+)\/([^/]+)\/?$/.exec(path)
-    : [new URL(requestURL).origin, communityOrigin].includes(input.origin) ? /^\/games\/components\/sources\/gh\/([^/]+)\/([^/]+)\/?$/.exec(path) : null;
+    : [new URL(requestURL).origin, communityOrigin].includes(input.origin) ? /^(?:\/games)?\/components\/sources\/gh\/([^/]+)\/([^/]+)\/?$/.exec(path) : null;
   return match ? githubRepository(match[1]!, match[2]!) : null;
 }
 
@@ -70,10 +73,15 @@ gameSourceRoutes.get(ROOT, async c => {
   const member = await requireMember(c);
   const lang = sourceLocale(c.req.query("lang"));
   const rows = await c.env.DB.prepare(`SELECT ${storedColumns},EXISTS(SELECT 1 FROM game_relay_blocks b
-    WHERE b.owner=s.owner AND b.repo=s.repo AND b.commit_sha='') AS blocked
+    WHERE b.owner=s.owner AND b.repo=s.repo AND b.commit_sha='') AS blocked,
+    (SELECT json_group_array(b.commit_sha) FROM game_relay_blocks b
+      WHERE b.owner=s.owner AND b.repo=s.repo AND b.commit_sha<>'') AS blocked_commits
     FROM member_game_component_sources s WHERE s.member_id=? ORDER BY added_at,owner,repo LIMIT ?`)
-    .bind(member.id, SOURCE_LIMIT).all<SourceRow>();
-  return c.json({ items: rows.results.map(row => sourceRow(row, lang)), max: SOURCE_LIMIT });
+    .bind(member.id, SOURCE_LIMIT).all<SourceRow & { blocked_commits: string }>();
+  // CLI 安裝時直接向 GitHub 核對標籤、檔案與雜湊；站台只當索引，在這裡回答資料庫知道的事：
+  // 加過哪些源、哪些源或提交被封鎖、這個帳號能不能看成人內容。CLI 問不到就不裝。
+  return c.json({ items: rows.results.map(row => ({ ...sourceRow(row, lang), blockedCommits: JSON.parse(row.blocked_commits) as string[] })),
+    max: SOURCE_LIMIT, allowAdult: await viewerAllowsNsfw(c, { card: true }) });
 });
 
 gameSourceRoutes.post(ROOT, bodyLimit({ maxSize: 2048 }), async c => {
@@ -227,6 +235,12 @@ gameSourceRoutes.get(`${SOURCE}/components/:name`, async c => {
   try {
     if (install) {
       if (!membership) throw new HttpError(403, "source_not_added");
+      // 只給 0.13.41 以前的 CLI；新版自己向 GitHub 核對，不走這裡。
+      // 安裝每次都重新向 GitHub 查標籤與源檔；一張卡連相依一次裝不到十個組件
+      if (!await useGameRateLimit(c.env.DB, "source_install", member.id, Math.floor(Date.now() / 60_000), INSTALL_LIMIT)) {
+        c.header("Retry-After", "60");
+        throw new HttpError(429, "rate_limited");
+      }
       await assertSourceNotBlocked(c.env.DB, repository, install.commit);
       const resolved = await resolveSourceRef(c.env, repository, `refs/tags/${name}@${install.version}`);
       if (resolved !== install.commit) throw new HttpError(409, "tag_commit_mismatch");
@@ -258,6 +272,7 @@ gameSourceRoutes.get(`${SOURCE}/components/:name`, async c => {
 gameSourceRoutes.get("/v1/component-sources/:kind", async c => {
   const kind = c.req.param("kind");
   if (kind !== "official" && kind !== "community") throw new HttpError(404, "not_found");
+  await componentReadGate(c, "source");
   const row = await c.env.DB.prepare(`SELECT src.owner,src.repo,src.commit_sha,src.title,src.contact,src.readmes
     FROM game_platform_source_metadata src WHERE src.name=? AND NOT EXISTS(SELECT 1 FROM game_relay_blocks b
       WHERE b.owner=src.owner AND b.repo=src.repo AND b.commit_sha IN ('',src.commit_sha))`).bind(kind)
@@ -282,6 +297,7 @@ gameSourceRoutes.post("/v1/component-reports", bodyLimit({ maxSize: 4096 }), asy
       typeof version !== "string" || parse(version)?.raw !== version || typeof reason !== "string" ||
       !["rating", "malicious", "copyright", "other"].includes(reason) ||
       (note !== undefined && (typeof note !== "string" || [...note].length > 500))) throw new HttpError(400, "invalid_arguments");
+  if (!await useGameRateLimit(c.env.DB, "component_report", member.id, Math.floor(Date.now() / HOUR), REPORT_LIMIT)) throw new HttpError(429, "rate_limited");
   const normalized = `github:${repository.owner}/${repository.repo}`;
   const kind = component.split("/", 1)[0];
   if (kind === "official" || normalized === c.env.GAME_OFFICIAL_SOURCE) throw new HttpError(403, "component_report_forbidden");

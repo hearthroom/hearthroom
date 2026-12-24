@@ -2,6 +2,8 @@ import { Hono, type MiddlewareHandler } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { auditStmtIfChanged } from "./audit";
 import { cardsByIds, listed, toDiscoveryCard } from "./cards";
+import { componentCacheKey, countComponentRead, readComponentCache, sharedComponentRead, writeComponentCache } from "./component-catalog-cache";
+import { featureOn } from "./feature-gates";
 import { readOwnGameReview } from "./game-cards";
 import { indexComponent, indexPlatformSource, isPlatformCatalogSource, type IndexInput } from "./game-component-index";
 import { README_LANGUAGES } from "./game-source-github";
@@ -16,6 +18,8 @@ import { COMPONENT_ID, isComponentKind, isGameEngine, type ComponentManifest } f
 export const gameRoutes = new Hono<{ Bindings: Env }>();
 const PRIVATE = { "Cache-Control": "private, no-store" };
 const MAX_BODY = 512 * 1024;
+// 邊緣與瀏覽器各留五分鐘：封鎖或下架一個來源後，截圖最久約十分鐘才看不到（文字約一分鐘）。
+const MEDIA_TTL = 300;
 
 const cleanReason = (value: unknown): string => typeof value === "string" ? value.trim() : "";
 const validReason = (value: string) => value.length > 0 && value.length <= 1200;
@@ -36,6 +40,7 @@ interface CatalogRow {
   review_id: string;
   component_id: string;
   version: string;
+  version_order: string;
   directory: string;
   owner: string;
   repo: string;
@@ -92,20 +97,32 @@ async function provedCounts(c: { env: Env }, rows: CatalogRow[], proof: Awaited<
 const catalogLocale = (raw: string | undefined) => raw === undefined ? "zh-Hant" :
   ["zh-Hant","zh-Hans","en","ja","ko"].includes(raw) ? raw : "en";
 
-export async function usedGameComponents(db: D1Database, versionId: string | null, locale: string, adult: boolean) {
-  if (!versionId) return [];
-  const rows = await db.prepare(`SELECT d.id,d.component_version AS version,v.review_id,v.manifest,v.media
+/** 單一組件頁的分享預覽用：最新一版的名稱與摘要。找不到或是限制級回 null（抓取器沒有成人資格）。 */
+export async function componentPreview(db: D1Database, id: string, locale: string) {
+  const [row] = await listCatalog(db, { adult: false, id, limit: 1, offset: 0 });
+  if (!row) return null;
+  const { title, summary } = publicComponent(row, catalogLocale(locale), false);
+  return { title, summary };
+}
+
+export async function usedGameComponents(db: D1Database, versionId: string | null, locale: string, viewerAdult: () => Promise<boolean>) {
+  if (!versionId) return { items: [], adult: false };
+  const rows = await db.prepare(`SELECT d.id,d.component_version AS version,v.review_id,v.manifest,v.media,v.rating
     FROM card_component_declarations d JOIN game_component_versions v ON v.component_id=d.id AND v.version=d.component_version
     JOIN game_component_sources s ON s.name=v.source_name
     WHERE d.version_id=? AND d.source='github:'||s.owner||'/'||s.repo AND d.commit_sha=v.commit_sha AND d.manifest_sha=v.manifest_sha
-    AND (? OR v.rating<>'R') AND ${currentSelection} ORDER BY d.id`).bind(versionId, adult ? 1 : 0)
-    .all<{ id: string; version: string; review_id: string; manifest: string; media: string }>();
+    AND ${currentSelection} ORDER BY d.id`).bind(versionId)
+    .all<{ id: string; version: string; review_id: string; manifest: string; media: string; rating: string }>();
+  // 有限制級組件才問看的人是不是成人；問了就代表回應因人而異，呼叫端不能給共用快取
+  const varies = rows.results.some(row => row.rating === "R");
+  const adult = varies && await viewerAdult();
   const lang = catalogLocale(locale === "zh" ? "zh-Hant" : locale);
-  return rows.results.map(row => {
+  const items = rows.results.filter(row => adult || row.rating !== "R").map(row => {
     const manifest = JSON.parse(row.manifest) as ComponentManifest;
     return { id: row.id, version: row.version, title: manifest.title[lang] ?? manifest.title.en,
       ...(JSON.parse(row.media).length ? { cover: `/v1/components/media/${row.review_id}/0` } : {}) };
   });
+  return { items, adult: varies };
 }
 
 function latestEligible() {
@@ -116,6 +133,13 @@ function latestEligible() {
       AND NOT EXISTS(SELECT 1 FROM game_relay_blocks blocked WHERE blocked.owner=s.owner AND blocked.repo=s.repo
         AND blocked.commit_sha IN ('',newer.commit_sha)))`;
 }
+
+/**
+ * 目錄順序：一般卡也用得到的（介面、功能庫、素材包）在前，做整套遊戲才用的（範本、核心、引擎適配）在後；
+ * 綁特定引擎的不論種類都排在不綁引擎的後面。同一組內照代號，分頁才穩定。
+ */
+const LIST_ORDER = (v: string) => `CASE WHEN ${v}.engine IN ('dom','none') THEN 0 ELSE 1 END,
+  CASE ${v}.kind WHEN 'ui' THEN 0 WHEN 'library' THEN 1 WHEN 'asset-pack' THEN 2 WHEN 'template' THEN 3 WHEN 'core' THEN 4 ELSE 5 END, ${v}.component_id`;
 
 async function listCatalog(db: D1Database, filters: {
   adult: boolean; id?: string; version?: string; kind?: string; engine?: string; source?: string; q?: string; limit: number; offset: number; excludedCardIds?: number[];
@@ -150,11 +174,11 @@ async function listCatalog(db: D1Database, filters: {
       WHERE d.id=p.component_id AND ${DECLARATION_VISIBILITY(filters.adult)}
       ${filters.excludedCardIds.length ? "AND c.id NOT IN (SELECT value FROM json_each(?))" : ""})`;
   return (await db.prepare(`WITH selected AS (
-    SELECT v.review_id,v.component_id,v.version,v.directory,s.owner,s.repo,v.commit_sha,v.manifest_sha,v.manifest,v.media
+    SELECT v.review_id,v.component_id,v.version,v.version_order,v.directory,s.owner,s.repo,v.commit_sha,v.manifest_sha,v.manifest,v.media,v.kind,v.engine
     FROM game_component_versions v JOIN game_component_sources s ON s.name=v.source_name
-    WHERE ${where.join(" AND ")} ORDER BY v.component_id LIMIT ? OFFSET ?
+    WHERE ${where.join(" AND ")} ORDER BY ${LIST_ORDER("v")} LIMIT ? OFFSET ?
   )
-  SELECT p.*, ${count} AS declared_uses FROM selected p ORDER BY p.component_id`)
+  SELECT p.*, ${count} AS declared_uses FROM selected p ORDER BY ${LIST_ORDER("p")}`)
     .bind(...values, filters.limit, filters.offset, ...(filters.excludedCardIds?.length ? [JSON.stringify(filters.excludedCardIds)] : []))
     .all<CatalogRow>()).results;
 }
@@ -171,25 +195,41 @@ gameRoutes.get("/v1/components", async c => {
   const lang = catalogLocale(c.req.query("lang"));
   const limit = Math.max(1, page(c.req.query("limit"), 24, 100));
   const offset = page(c.req.query("offset"), 0, 10_000);
-  const proof = await declarationProof(c);
-  const selected = await listCatalog(c.env.DB, { adult, id, version, kind, engine, source, q, limit: limit + 1, offset,
-    excludedCardIds: proof?.excludedCardIds });
-  const rows = await provedCounts(c,selected,proof);
-  return c.json({ items: rows.slice(0, limit).map(row => publicComponent(row, lang, !!id)),
-    limit, offset, hasNext: rows.length > limit }, 200, PRIVATE);
+  // 使用張數來自遊戲卡的標示，只給遊戲測試名單內的人；名單外連查都不查
+  const games = await featureOn(c, "games");
+  const shared = !adult && !games && !q ? [lang, kind, engine, source, id, version, limit, offset] : null;
+  return c.json(await sharedComponentRead(c, "list", shared, async () => {
+    const proof = games ? await declarationProof(c) : null;
+    const selected = await listCatalog(c.env.DB, { adult, id, version, kind, engine, source, q, limit: limit + 1, offset,
+      excludedCardIds: proof?.excludedCardIds });
+    const rows = await provedCounts(c,selected,proof);
+    return { items: rows.slice(0, limit).map(row => publicComponent(row, lang, !!id)), limit, offset, hasNext: rows.length > limit };
+  }), 200, PRIVATE);
 });
 
 gameRoutes.get("/v1/components/media/:reviewId/:index", async c => {
   const index = c.req.param("index");
   if (!validId(c.req.param("reviewId")) || !/^[0-4]$/.test(index)) throw new HttpError(404, "not_found");
+  // 圖片在每個人看來都一樣，先看共用的那份；R 級的圖只給開了成人內容的人，從不放進去
+  const key = componentCacheKey(["media", c.req.param("reviewId"), index]);
+  const hit = await readComponentCache(key);
+  if (hit) {
+    countComponentRead(c, "media", "hit");
+    return new Response(hit.body, { headers: hit.headers });
+  }
+  countComponentRead(c, "media", "miss");
   const adult = await viewerAllowsNsfw(c);
-  const row = await c.env.DB.prepare(`SELECT v.media FROM game_component_versions v JOIN game_component_sources s ON s.name=v.source_name
+  const row = await c.env.DB.prepare(`SELECT v.media,v.rating FROM game_component_versions v JOIN game_component_sources s ON s.name=v.source_name
     WHERE v.review_id=? AND (? OR v.rating<>'R') AND ${currentSelection}`)
-    .bind(c.req.param("reviewId"), adult ? 1 : 0).first<{media:string}>();
+    .bind(c.req.param("reviewId"), adult ? 1 : 0).first<{media:string;rating:string}>();
   const media = row && (JSON.parse(row.media) as {key:string;type:string}[])[Number(index)];
   const file = media && await c.env.ASSET_ARCHIVE.get(media.key, "stream");
   if (!file) throw new HttpError(404,"not_found");
-  return new Response(file, { headers: { ...PRIVATE, "Content-Type": media.type, "X-Content-Type-Options": "nosniff" } });
+  const general = row.rating !== "R";
+  const response = new Response(file, { headers: { ...(general ? { "Cache-Control": `public, max-age=${MEDIA_TTL}` } : PRIVATE),
+    "Content-Type": media.type, "X-Content-Type-Options": "nosniff" } });
+  if (general) c.executionCtx.waitUntil(writeComponentCache(key, response.clone()));
+  return response;
 });
 
 function indexInput(input: Record<string, unknown> | null): IndexInput {
@@ -202,6 +242,36 @@ function indexInput(input: Record<string, unknown> | null): IndexInput {
   return { source: input.source, component: input.component, version: input.version, commit: input.commit, expectedReadmes };
 }
 
+/** 另一個平台源的同名組件：官方版與社群版互相連過去。newer 照版本順序比，不比字串。讀不到（沒有、下架、被封鎖、限制級）就沒有。 */
+async function counterpartOf(db: D1Database, item: CatalogRow, adult: boolean) {
+  const [source, name] = item.component_id.split("/");
+  const kind = source === "official" ? "community" : "official";
+  const [other] = await listCatalog(db, { adult, id: `${kind}/${name}`, limit: 1, offset: 0 });
+  return other ? { id: other.component_id, source: { kind }, version: other.version, newer: other.version_order > item.version_order } : null;
+}
+
+/** 回報問題的去處：官方版由社群版同步，兩邊都到社群源的倉庫；沒有社群源時到組件自己的倉庫。 */
+async function issuesOf(db: D1Database, item: CatalogRow) {
+  const home = await db.prepare("SELECT owner,repo FROM game_component_sources WHERE name='community' AND delisted_at IS NULL")
+    .first<{ owner: string; repo: string }>();
+  const { owner, repo } = home ?? item;
+  return `https://github.com/${owner}/${repo}/issues`;
+}
+
+/** 使用此組件的遊戲卡：只給遊戲測試名單內的人。 */
+async function gamesUsing(env: Env, id: string, lang: string, adult: boolean) {
+  const usage = await env.DB.prepare(`SELECT CAST(c.id AS TEXT) AS id FROM card_component_declarations d ${DECLARATION_MATCH}
+    WHERE d.id=? AND c.is_game=1 AND ${DECLARATION_VISIBILITY(adult)}
+    ORDER BY c.heat DESC,c.id LIMIT 12`).bind(id).all<{id:string}>();
+  const ids = usage.results.map(row => row.id);
+  const result = await filterPublicRows(env, await cardsByIds(env.DB, ids), "list");
+  const proved = new Map(result.rows.map(card => [String(card.id), card]));
+  return ids.flatMap(id => {
+    const card = proved.get(id);
+    return card && (adult || card.rating !== "R") ? [toDiscoveryCard(card, lang)] : [];
+  }).slice(0, 5);
+}
+
 gameRoutes.get("/v1/components/:source/:name", async c => {
   const source = c.req.param("source");
   const name = c.req.param("name");
@@ -209,35 +279,29 @@ gameRoutes.get("/v1/components/:source/:name", async c => {
   const version = c.req.query("version");
   if (!COMPONENT_ID.test(id) || (version && version.length > 256)) throw new HttpError(400,"invalid_arguments");
   const adult = await viewerAllowsNsfw(c);
-  const proof = await declarationProof(c);
-  const selected = await listCatalog(c.env.DB, { adult, id, version, limit: 1, offset: 0, excludedCardIds: proof?.excludedCardIds });
-  const [item] = await provedCounts(c,selected,proof);
-  if (!item) throw new HttpError(404,"not_found");
+  const games = await featureOn(c, "games");
   const lang = catalogLocale(c.req.query("lang"));
-  const [history, usage, readme] = await Promise.all([
-    c.env.DB.prepare(`SELECT v.version,v.commit_sha AS "commit",v.manifest_sha AS manifestSha256
-      FROM game_component_versions v JOIN game_component_sources s ON s.name=v.source_name
-      WHERE v.component_id=? AND (? OR v.rating<>'R') AND ${currentSelection}
-      ORDER BY v.version_order DESC,v.version DESC LIMIT 100`).bind(id, adult ? 1 : 0).all(),
-    c.env.DB.prepare(`SELECT CAST(c.id AS TEXT) AS id FROM card_component_declarations d ${DECLARATION_MATCH}
-      WHERE d.id=? AND c.is_game=1 AND ${DECLARATION_VISIBILITY(adult)}
-      ORDER BY c.heat DESC,c.id LIMIT 12`).bind(id).all<{id:string}>(),
-    c.env.DB.prepare(`SELECT lang,markdown FROM game_component_readmes
-      WHERE review_id=? AND lang IN (?,'default') ORDER BY (lang=?) DESC LIMIT 1`)
-      .bind(item.review_id, lang, lang).first<{lang:string;markdown:string}>(),
-  ]);
-  const ids = usage.results.map(row => row.id);
-  const result = await filterPublicRows(c.env, await cardsByIds(c.env.DB, ids), "list");
-  const proved = new Map(result.rows.map(card => [String(card.id), card]));
-  const usingCards = ids.flatMap(id => {
-    const card = proved.get(id);
-    return card && (adult || card.rating !== "R") ? [toDiscoveryCard(card, lang)] : [];
-  }).slice(0, 5);
-  return c.json({ ...publicComponent(item, lang, true), versions: history.results, usingCards,
-    readme: readme?.markdown ?? null, readmeLang: readme?.lang ?? null,
-    readmeBase: { owner: item.owner, repo: item.repo, commit: item.commit_sha, dir: item.directory,
-      media: await readmeMediaBase(c.env, item.owner, item.repo, item.commit_sha) },
-  }, 200, PRIVATE);
+  return c.json(await sharedComponentRead(c, "detail", adult || games ? null : [lang, id, version], async () => {
+    const proof = games ? await declarationProof(c) : null;
+    const selected = await listCatalog(c.env.DB, { adult, id, version, limit: 1, offset: 0, excludedCardIds: proof?.excludedCardIds });
+    const [item] = await provedCounts(c,selected,proof);
+    if (!item) throw new HttpError(404,"not_found");
+    const [history, usingCards, readme, counterpart, issues] = await Promise.all([
+      c.env.DB.prepare(`SELECT v.version,v.commit_sha AS "commit",v.manifest_sha AS manifestSha256
+        FROM game_component_versions v JOIN game_component_sources s ON s.name=v.source_name
+        WHERE v.component_id=? AND (? OR v.rating<>'R') AND ${currentSelection}
+        ORDER BY v.version_order DESC,v.version DESC LIMIT 100`).bind(id, adult ? 1 : 0).all(),
+      games ? gamesUsing(c.env, id, lang, adult) : [],
+      c.env.DB.prepare(`SELECT lang,markdown FROM game_component_readmes
+        WHERE review_id=? AND lang IN (?,'default') ORDER BY (lang=?) DESC LIMIT 1`)
+        .bind(item.review_id, lang, lang).first<{lang:string;markdown:string}>(),
+      counterpartOf(c.env.DB, item, adult), issuesOf(c.env.DB, item),
+    ]);
+    return { ...publicComponent(item, lang, true), versions: history.results, usingCards, issues, ...(counterpart ? { counterpart } : {}),
+      readme: readme?.markdown ?? null, readmeLang: readme?.lang ?? null,
+      readmeBase: { owner: item.owner, repo: item.repo, commit: item.commit_sha, dir: item.directory,
+        media: await readmeMediaBase(c.env, item.owner, item.repo, item.commit_sha) } };
+  }), 200, PRIVATE);
 });
 
 gameRoutes.on(["GET", "HEAD"], `${README_MEDIA_PATH}*`, c => serveReadmeMedia(c.req.raw, c.env, c.executionCtx));

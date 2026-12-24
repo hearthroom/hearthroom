@@ -8,9 +8,10 @@ import ReadmeView from "@/components/ReadmeView.vue";
 import ComponentReportDialog from "@/components/ComponentReportDialog.vue";
 import { ApiError } from "@/lib/api";
 import { adultTagsVisible } from "@/lib/adult-consent";
+import { gamesOpen } from "@/lib/features";
 import { cliSiteUrl } from "@/lib/agent-setup";
 import {
-  ADD_SOURCE_ERRORS, COMPONENTS_PATH, GAMES_PATH, addSource, componentPath, fetchComponent, fetchOtherComponent, formatBytes,
+  ADD_SOURCE_ERRORS, COMPONENTS_PATH, addSource, componentPath, fetchComponent, fetchOtherComponent, formatBytes,
   installCommand, platformSourceOf, sourceCommand, sourcePagePath, sourceReadError, type ComponentDetail, type PlatformSource,
 } from "@/lib/games";
 import { loginPath } from "@/lib/login-return";
@@ -20,8 +21,8 @@ import { RATING_NAMES, type Rating } from "../../../shared/content-rating";
 
 /**
  * 組件頁（ui.md §3.3、spec §5）。兩種網址：
- * - /games/components/official｜community/:name：平台源，公開。
- * - /games/components/gh/:owner/:repo/:name：其他源，要登入（平台替帳號去 GitHub 讀）。
+ * - /components/official｜community/:name：平台源，公開。
+ * - /components/gh/:owner/:repo/:name：其他源，要登入（平台替帳號去 GitHub 讀）。
  *   沒加入那個源時是預覽：看得到內容，但「加進卡片」換成「加入這個源」，不給安裝指令。
  * 版面：窄螢幕依序是頁首、加進卡片、截圖與內容、資訊表；寬螢幕（≥861）右欄黏著「加進卡片」與資訊表。
  * 社群源與其他源的組件才有檢舉（官方源由團隊審核）。
@@ -77,7 +78,8 @@ async function load(wanted?: string) {
     else if (platform.value) failure.value = { key: "games.comp.error.title", retry: true };
     else failure.value = sourceReadError(code);
   } finally {
-    if (id === generation) loading.value = false;
+    // 登入狀態還沒讀到時維持載入中（冷開連結），讀到後 watch 會再進來一次
+    if (id === generation) loading.value = !platform.value && !session.ready;
   }
 }
 /* 同一個組件換語言或登入狀態：保留已選的版本；換到別的組件才回到最新版。
@@ -111,7 +113,19 @@ const repoUrl = computed(() => {
   const hit = /^github:([^/]+)\/(.+)$/.exec(c.value?.repo ?? "");
   return hit ? `https://github.com/${hit[1]}/${hit[2]}` : "";
 });
-const files = computed(() => m.value?.files ?? []);
+/* 直達現在看的這一版的資料夾，不是倉庫首頁 */
+const codeUrl = computed(() => {
+  const b = c.value?.readmeBase;
+  return b?.dir ? `https://github.com/${b.owner}/${b.repo}/tree/${b.commit}/${b.dir}` : repoUrl.value;
+});
+const issuesUrl = computed(() => c.value?.issues ?? (repoUrl.value ? `${repoUrl.value}/issues` : ""));
+const counterpart = computed(() => {
+  const o = c.value?.counterpart;
+  return o ? { to: lp(componentPath(o)), text: t(`games.cp.other.${o.source.kind}${o.newer ? ".newer" : ""}`, { version: o.version }) } : null;
+});
+/** 整張卡的範本沒有 entry：`component add` 裝不進別的卡，不給安裝指令；清單只列了一部分檔案，檔案數與大小也不顯示 */
+const wholeCard = computed(() => c.value?.kind === "template" && !m.value?.entry);
+const files = computed(() => wholeCard.value ? [] : m.value?.files ?? []);
 const totalBytes = computed(() => files.value.reduce((sum, f) => sum + (f.bytes || 0), 0));
 const capabilities = computed(() => m.value?.requires?.capabilities ?? []);
 const deps = computed(() => Object.entries(m.value?.requires?.components ?? {}).map(([id, range]) => {
@@ -208,8 +222,7 @@ watch(() => c.value?.id, () => { reported.value = false; filesOpen.value = false
 const reportSource = computed(() => c.value?.repo ?? "");
 
 const crumbs = computed(() => [
-  { label: t("nav.games"), to: lp(GAMES_PATH) },
-  { label: t("games.comp.title"), to: lp(COMPONENTS_PATH) },
+  { label: t("componentLibrary.title"), to: lp(COMPONENTS_PATH) },
   { label: c.value?.title ?? name.value },
 ]);
 onBeforeUnmount(() => { generation++; clearTimeout(timer); });
@@ -256,7 +269,8 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
         </div>
         <p class="sum">{{ c.summary }}</p>
         <div class="cp-chips">
-          <RouterLink class="chip-src" :class="{ 'chip-src--official': c.source.kind === 'official' }" :to="sourceTo">{{ sourceLabel }}</RouterLink>
+          <RouterLink class="chip-src" :class="{ 'chip-src--official': c.source.kind === 'official' }" :to="sourceTo"><span>{{ sourceLabel }}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></RouterLink>
+          <RouterLink v-if="counterpart" class="chip-src chip-src--twin" :to="counterpart.to"><span>{{ counterpart.text }}</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6" /></svg></RouterLink>
           <span class="plain-chip">v{{ c.version }}</span>
           <span v-if="c.license" class="plain-chip">{{ c.license }}</span>
           <span v-if="ratingLabel" class="plain-chip">{{ ratingLabel }}</span>
@@ -266,7 +280,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 5v14l11-7L7 5Z" /></svg>
             {{ $t("games.cp.try") }}
           </RouterLink>
-          <a v-if="repoUrl" class="btn btn--ghost" :href="repoUrl" target="_blank" rel="noopener noreferrer">
+          <a v-if="codeUrl" class="btn btn--ghost" :href="codeUrl" target="_blank" rel="noopener noreferrer">
             {{ $t("games.cp.repo") }}
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5" /></svg>
           </a>
@@ -333,7 +347,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
             </ul>
           </section>
 
-          <section v-if="c.usingCards.length" class="sec">
+          <section v-if="gamesOpen && c.usingCards.length" class="sec">
             <h2>{{ $t("games.cp.cards.title") }}</h2>
             <p class="secnote">{{ $t("games.cp.cards.note") }}</p>
             <ul class="rail">
@@ -352,7 +366,7 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
             <p v-if="addError" class="fielderr" role="alert">{{ $t(addError) }}</p>
             <RouterLink class="link cp-srclink" :to="sourceTo">{{ $t("games.src.page.open") }}</RouterLink>
           </section>
-          <section v-else class="panel getpanel cp-get" aria-labelledby="cp-get-title">
+          <section v-else-if="!wholeCard" class="panel getpanel cp-get" aria-labelledby="cp-get-title">
             <h2 id="cp-get-title">{{ $t("games.cp.get.title") }}</h2>
             <div class="seg" role="tablist">
               <button type="button" class="seg__item" :class="{ 'seg__item--on': tab === 'cli' }" role="tab" :aria-selected="tab === 'cli'" @click="tab = 'cli'">{{ $t("games.cp.get.tab.cli") }}</button>
@@ -401,6 +415,10 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
                 <dt>{{ $t("games.src.label") }}</dt>
                 <dd><RouterLink class="link" :to="sourceTo">{{ sourceLabel }}</RouterLink></dd>
               </div>
+              <div v-if="issuesUrl">
+                <dt><span class="sr-only">{{ $t("games.cp.issues") }}</span></dt>
+                <dd><a class="link" :href="issuesUrl" target="_blank" rel="noopener noreferrer">{{ $t("games.cp.issues") }}</a></dd>
+              </div>
               <div v-if="community">
                 <dt><span class="sr-only">{{ $t("games.cp.report") }}</span></dt>
                 <dd>
@@ -438,8 +456,13 @@ onBeforeUnmount(() => { generation++; clearTimeout(timer); });
 .cp-act { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
 .cp-act .btn svg { width: 14px; height: 14px; }
 .plain-chip, .chip-src { display: inline-flex; align-items: center; height: 22px; padding: 0 var(--s-2); border-radius: 6px; background: var(--surface-2); font-size: 12px; font-weight: 500; color: var(--text-2); white-space: nowrap; }
-.chip-src { position: relative; text-decoration: none; max-width: 14em; overflow: hidden; text-overflow: ellipsis; }
+.chip-src { position: relative; gap: 2px; padding-inline-end: 4px; text-decoration: none; max-width: 14em; }
+.chip-src span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* 旁邊的版本與授權標籤不能點，箭頭讓手機上也看得出這兩顆是連結 */
+.chip-src svg { flex: none; width: 12px; height: 12px; }
 /* chip 只有 22 高：用偽元素把點擊區撐到 30 */
+/* 寬度上限是給第三方源名稱的；同名組件的標籤要看得到整個版號與新舊 */
+.chip-src--twin { max-width: 100%; }
 .chip-src::after { content: ""; position: absolute; inset: -4px 0; }
 .chip-src:hover { color: var(--accent-text); }
 .chip-src--official { background: var(--accent-tint); color: var(--accent-text); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 22%, transparent); }

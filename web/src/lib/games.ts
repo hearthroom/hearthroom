@@ -14,8 +14,8 @@ import type { CommunityCard, GameTagVote, GameVoteState } from "./types";
 
 export type ComponentKind = "core" | "engine-adapter" | "ui" | "library" | "template" | "asset-pack";
 export type Engine = "phaser" | "three" | "godot" | "dom" | "none";
-/** 篩選列的順序：裝進遊戲裡的程式部件在前，起點與素材在後（任務 2026-12-17-game-component-kind-library 的 ui.md）。 */
-export const COMPONENT_KINDS: readonly ComponentKind[] = ["core", "engine-adapter", "ui", "library", "template", "asset-pack"];
+/** 篩選列的順序：一般卡也用得到的介面與功能庫在前（任務 2026-12-24-component-library-entry 的設計稿）。 */
+export const COMPONENT_KINDS: readonly ComponentKind[] = ["ui", "library", "core", "engine-adapter", "template", "asset-pack"];
 export const ENGINES: readonly Engine[] = ["phaser", "three", "godot", "dom", "none"];
 export type ComponentCapability = "contexts" | "cardTools" | "saves" | "archive" | "shared";
 
@@ -31,6 +31,7 @@ export interface ComponentManifest {
   authors?: string[];
   rating?: string;
   demoCard?: string;
+  entry?: string;
   requires?: { protocol?: number; capabilities?: ComponentCapability[]; components?: Record<string, string> };
   files?: Array<{ path: string; bytes: number }>;
   provides?: { commands?: string[]; events?: string[]; contexts?: string[]; tools?: string[]; variables?: string | null };
@@ -71,6 +72,10 @@ export interface ComponentDetail extends ComponentItem {
   readmeLang?: string | null;
   /** README 的倉庫、commit、資料夾：相對連結與圖用 */
   readmeBase?: ReadmeBase;
+  /** 另一個平台源的同名組件（官方版與社群版互連）；newer＝比現在看的這版新 */
+  counterpart?: { id: string; source: { kind: PlatformSource }; version: string; newer: boolean };
+  /** 回報問題的網址；其他源沒有這一欄，用它自己的倉庫 */
+  issues?: string;
   /** 其他源：本人有沒有加入這個源；false＝預覽，沒有安裝指令 */
   added?: boolean;
 }
@@ -121,13 +126,14 @@ export async function fetchComponent(id: string, opts: { version?: string; lang?
   const headers = await viewer(params);
   const [source, name] = id.split("/");
   const res = await fetch(`${COMMUNITY_API}/components/${encodeURIComponent(source)}/${encodeURIComponent(name)}?${params}`, { headers });
-  const raw = await json<RawPlatformComponent & { manifest: ComponentManifest; readme?: string | null; readmeLang?: string | null; readmeBase?: ReadmeBase }>(res);
+  const raw = await json<RawPlatformComponent & { manifest: ComponentManifest; readme?: string | null; readmeLang?: string | null; readmeBase?: ReadmeBase } & Pick<ComponentDetail, "counterpart" | "issues">>(res);
   rememberCards(raw.usingCards ?? []);
   return {
     ...fromPlatform(raw),
     authors: raw.authors, screenshots: raw.screenshots ?? [], demoCard: raw.demoCard, manifest: raw.manifest,
     versions: raw.versions ?? [], usingCards: raw.usingCards ?? [], repo: raw.source,
     readme: raw.readme ?? null, readmeLang: raw.readmeLang ?? null, readmeBase: raw.readmeBase,
+    counterpart: raw.counterpart, issues: raw.issues,
   };
 }
 
@@ -237,7 +243,7 @@ export function parseSourceInput(raw: string): { owner: string; repo: string } |
   const text = raw.trim();
   let m = /^github:([^/\s]+)\/([^/\s]+)$/i.exec(text);
   m ??= /^https?:\/\/(?:www\.)?github\.com\/([^/\s]+)\/([^/\s?#]+?)(?:\.git)?\/?(?:[?#].*)?$/i.exec(text);
-  m ??= /\/games\/components\/sources\/gh\/([^/\s]+)\/([^/\s?#]+)\/?(?:[?#].*)?$/.exec(text);
+  m ??= /\/components\/sources\/gh\/([^/\s]+)\/([^/\s?#]+)\/?(?:[?#].*)?$/.exec(text);
   if (!m) return null;
   const [owner, repo] = [m[1], m[2].replace(/\.git$/i, "")];
   return GH_NAME.test(owner) && GH_REPO.test(repo) && repo !== "." && repo !== ".." ? { owner, repo } : null;
@@ -253,6 +259,8 @@ export const ADD_SOURCE_ERRORS: Record<string, string> = {
   source_limit: "games.src.add.err.limit",
   source_blocked: "games.src.add.err.blocked",
   rate_limited: "games.src.add.err.rate",
+  // 是我們讀 GitHub 太頻繁，不是作者填錯：不能叫他去檢查倉庫
+  github_rate_limited: "games.src.err.rate",
 };
 
 /** 讀取其他源失敗的錯誤碼 → 文案槽（api-contract §4.3）；沒對上的當成讀不到 */
@@ -311,7 +319,7 @@ export async function reportComponent(input: { component: string; source: string
 // ---- 網址 ---------------------------------------------------------------
 
 export const GAMES_PATH = "/games";
-export const COMPONENTS_PATH = "/games/components";
+export const COMPONENTS_PATH = "/components";
 
 /**
  * 說明站的遊戲卡與源說明頁，跟著訪客正在用的網域（cli.sukisuki.ai、cli.hearthroom.club⋯，見 cliSiteUrl）。

@@ -95,7 +95,7 @@ import ResourcePanel from "@/components/editor/ResourcePanel.vue";
 import {useWorkVisibilityCapability} from '@/lib/work-visibility-capability';
 import {legacyAuthorStateKey} from '@/lib/legacy-author-state';
 import AuthorVisibility from "@/components/AuthorVisibility.vue";
-import AuthorDiscordEntry from "@/components/AuthorDiscordEntry.vue";
+import AuthorResources from "@/components/AuthorResources.vue";
 import QuotaDeviceHelp from "@/components/QuotaDeviceHelp.vue";
 import SharedStatePanel from "@/components/SharedStatePanel.vue";
 import OwnerWorkshopBlock from "@/components/workshop/OwnerWorkshopBlock.vue";
@@ -2656,7 +2656,7 @@ async function exportCard(format: "png" | "json") {
         <h1 class="display">{{ isNew ? $t("editor.title.new") : $t("editor.title.edit") }}</h1>
         <p v-if="isNew||workVisibility?.access==='public'" class="muted lede">{{ isNew?$t('editor.lede.new'):$t('workspace.editHint') }}</p>
       </div>
-      <AuthorDiscordEntry v-if="!loading" where="editor" class="head__discord" />
+      <AuthorResources v-if="!loading" where="editor" class="head__res" />
     </header>
 
     <div v-if="loading" class="ghosts" aria-hidden="true">
@@ -2725,7 +2725,7 @@ async function exportCard(format: "png" | "json") {
               <h1 class="display">{{ isNew ? $t("editor.title.new") : $t("editor.title.edit") }}</h1>
               <p v-if="isNew||workVisibility?.access==='public'" class="muted lede">{{ isNew?$t('editor.lede.new'):$t('workspace.editHint') }}</p>
             </div>
-            <AuthorDiscordEntry where="editor" class="head__discord" />
+            <AuthorResources where="editor" class="head__res" />
           </header>
           <div v-if="reviewCount || lengthExempt" class="topbar__count topbar__count--inline" :class="{ 'is-met': Boolean(lengthExempt || reviewCount?.eligible) }" data-card-constant-count>
             <span v-if="reviewCount" class="topbar__total">{{ $t("reviewLength.constantTotal", reviewCount.n) }}</span>
@@ -3355,12 +3355,14 @@ async function exportCard(format: "png" | "json") {
 .editor { max-width: 1720px; width: 100%; height: 100%; min-height: 0; padding-bottom: 0; overflow: hidden; }
 /* 頁首只佔表單那一欄：右欄要從頁面最上緣開始，不然手機框整條被壓到標題底下 */
 .head {
-  grid-column: 1; display: flex; flex-wrap: wrap; align-items: flex-start;
+  grid-column: 1; display: flex; flex-wrap: wrap; align-items: flex-start; min-width: 0;
   justify-content: space-between; gap: var(--s-2) var(--s-4);
+  container: author-head / inline-size;
 }
 .head__text { flex: 1 1 280px; min-width: 0; }
-.head__discord { flex: 0 1 320px; max-width: 320px; min-width: 0; }
-.head--inline .head__discord { flex: 1 1 100%; max-width: none; }
+/* 作者資源：頁首夠寬時一列、靠右靠下；不夠寬（手機、右欄拉很寬）時換到標題下面並排各半 */
+.head__res { flex: 1 1 100%; }
+@container author-head (min-width: 640px) { .head__res { flex: none; align-self: flex-end; } }
 h1 { margin: 0 0 var(--s-1); font-size: 22px; }
 .lede { margin: 0; max-width: 52ch; }
 .ghosts { grid-column: 1 / -1; display: grid; gap: var(--s-4); }

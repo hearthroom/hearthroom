@@ -1,3 +1,4 @@
+import { componentCache } from '../src/component-catalog-cache';
 import { snapshotCache } from '../src/snapshot-cache';
 import { resetQueueCountsMemo } from '../src/review';
 import { resetMaintenanceMemo } from '../src/maintenance';
@@ -83,6 +84,7 @@ for (const table of ["card_update_cooldown_exempt", "card_update_events", "card_
   mineCache.namespace = `mine-test-${++cacheGeneration}`;
   snapshotCache.namespace = `snapshot-test-${cacheGeneration}`;
   boardCache.namespace = `board-test-${cacheGeneration}`;
+  componentCache.namespace = `component-test-${cacheGeneration}`;
   resetMetricsBufferForTest();
 }
 

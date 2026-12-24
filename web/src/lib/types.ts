@@ -111,6 +111,8 @@ export interface CardPage {
   sort: Sort;
   /** 伺服器回的這一份含不含成人內容（X-Adult-Content）。舊伺服器沒有這個標頭時是 undefined。 */
   adult?: boolean;
+  /** 只隨這一頁保留在記憶體，供登入者確認剛剛讀過最新榜。 */
+  newChartProof?: string;
   /** 幾個詞全部符合的沒有、改列任一符合的：畫面要說清楚 */
   partial?: boolean;
 }

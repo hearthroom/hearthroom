@@ -1242,6 +1242,9 @@ export interface SaveCardTarget {
 /**
  * 存檔範圍（src/saves.ts）只需要卡片主鍵與兩個既有 role 欄位，不帶作者、榜章、品質與收藏數
  * 等展示查詢，避免每次 save.set 在 D1 主庫上多做 10+ JOIN 與 member_favorites 掃描。
+ *
+ * 現行的稿件、託管版與副本都對不到時，再看是不是這張卡出過的任何一版（不論狀態）：玩家可能還開著
+ * 已被新版取代、或事後改判駁回的頁面，對不回卡的話存檔會落在那一版的 roleId，之後又蓋住卡的那一份。
  */
 export async function getCardSaveTarget(db: D1Database, id: string, provider: ProviderId = DEFAULT_PROVIDER): Promise<SaveCardTarget | null> {
   if (CARD_NUMBER.test(id)) {
@@ -1252,11 +1255,14 @@ export async function getCardSaveTarget(db: D1Database, id: string, provider: Pr
   }
   return await db
     .prepare(`SELECT CAST(c.id AS TEXT) AS id, c.source_role_id, c.approved_hosted_role_id FROM (
-      ${CARD_ID_MATCHES}
-      UNION SELECT v.card_id FROM hosting_replicas r JOIN hosting_versions v ON v.version_id = r.version_id
-      WHERE r.hosted_revision_id = ?1 AND r.state = 'ready' AND v.state = 'approved'
+      SELECT id, 0 AS past FROM (${CARD_ID_MATCHES}
+        UNION SELECT v.card_id FROM hosting_replicas r JOIN hosting_versions v ON v.version_id = r.version_id
+        WHERE r.hosted_revision_id = ?1 AND r.state = 'ready' AND v.state = 'approved')
+      UNION ALL SELECT v.card_id, 1 FROM hosting_versions v WHERE v.provider = ?2 AND v.hosted_revision_id = ?1
+      UNION ALL SELECT v.card_id, 1 FROM hosting_replicas r JOIN hosting_versions v ON v.version_id = r.version_id
+        WHERE r.hosted_revision_id = ?1 AND r.state = 'ready'
     ) matches CROSS JOIN cards c ON c.id = matches.id
-    ORDER BY (c.id = ?1) DESC, (c.provider = ?2) DESC, c.id LIMIT 1`)
+    ORDER BY matches.past, (c.id = ?1) DESC, (c.provider = ?2) DESC, c.id LIMIT 1`)
     .bind(id, provider)
     .first<SaveCardTarget>();
 }

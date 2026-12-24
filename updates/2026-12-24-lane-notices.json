@@ -1,0 +1,12 @@
+{
+  "tier": "feature",
+  "draft": true,
+  "try": "/library",
+  "title": {
+    "zh-Hant": "卡片的線路故障或下架時，對話頁會說明換到哪一條，換到較貴的線路前會先問你。",
+    "zh-Hans": "卡片的线路故障或下架时，对话页会说明换到哪一条，换到更贵的线路前会先问你。",
+    "en": "When a card’s lane goes down, the chat page says which one replaced it, and asks first if the new one costs more.",
+    "ja": "カードの回線が障害や提供終了で替わるとチャット画面で知らせ、高くなる場合は先に確認します。",
+    "ko": "카드 회선이 장애나 제공 종료로 바뀌면 대화 화면에서 알려 드리고, 더 비싸지면 먼저 물어봐요."
+  }
+}

@@ -1,6 +1,7 @@
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import worker from "../src/index";
+import { useGitFetchBudget } from "../src/game-source-github";
 import { bearer, makeMember, makeReviewer, restoreUpstream, whoAmI, gamesGate } from "./helpers";
 
 // 這個檔測遊戲功能本身：遊戲專區開給所有人（分組的閘門在 feature-gates.test.ts）
@@ -65,10 +66,22 @@ it("protects source membership and resolves component previews from the same pub
     const fallback = await api(source + "/components/doors?lang=" + lang, alice);
     expect(await fallback.json()).toMatchObject({ readmeLang: "default", readme: "預設說明\n&#33;[Cover](cover.png)" });
   }
-  expect((await (await api(list, alice)).json())).toEqual({ items: [], max: 20 });
+  expect((await (await api(list, alice)).json())).toEqual({ items: [], max: 20, allowAdult: false });
   expect((await api(install, alice)).status).toBe(403);
   expect((await api(list, alice, "POST", { repo: "https://sukisuki.ai/games/components/sources/gh/fixtures/game-tools" })).status).toBe(201);
+  expect((await api(list, alice, "POST", { repo: "https://sukisuki.ai/components/sources/gh/fixtures/game-tools/" })).status).toBe(200);
   expect((await (await api(install, alice)).json())).toMatchObject({ added: true, id: entry.id, commit });
+  // The CLI checks GitHub itself and asks the site only what its database knows.
+  const beforeCheck = github.mock.calls.length;
+  const known = async () => (await api(list, alice)).json();
+  expect(await known()).toMatchObject({ allowAdult: false, items: [{ status: "ok", blockedCommits: [] }] });
+  await env.DB.prepare(`INSERT INTO game_relay_blocks(owner,repo,commit_sha,reason,created_at)
+    VALUES('fixtures','game-tools',?,'fixture',1)`).bind("c".repeat(40)).run();
+  expect(await known()).toMatchObject({ items: [{ status: "ok", blockedCommits: ["c".repeat(40)] }] });
+  await env.DB.prepare("UPDATE members SET country_region='TW',show_nsfw=1,age_verified_at=1,adult_consent_version=1 WHERE id=?").bind(aliceId).run();
+  expect(await known()).toMatchObject({ allowAdult: true });
+  expect(github).toHaveBeenCalledTimes(beforeCheck);
+  await env.DB.prepare("UPDATE members SET show_nsfw=0 WHERE id=?").bind(aliceId).run();
   expect((await api(install, bob)).status).toBe(403);
   await env.DB.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20)
     INSERT INTO member_game_component_sources(member_id,owner,repo,name,title,contact,added_at)
@@ -87,6 +100,18 @@ it("protects source membership and resolves component previews from the same pub
   expect((await api("/v1/component-reports", alice, "POST", report)).status).toBe(200);
   expect((await api("/v1/review/component-reports", bob)).status).toBe(403);
   expect(await (await api("/v1/review/component-reports", reviewer)).json()).toMatchObject({ items: [report] });
+  // One install is one request per component. Ten a minute covers a card with its dependencies.
+  for (const operation of ["source_install", "component_report"]) {
+    const bucket = Math.floor(Date.now() / (operation === "source_install" ? 60_000 : 3_600_000));
+    await env.DB.prepare("UPDATE game_action_limits SET bucket=?,count=10 WHERE operation=? AND subject=?").bind(bucket, operation, aliceId).run();
+  }
+  const beforeInstall = github.mock.calls.length;
+  const tooMany = await api(install, alice);
+  expect(tooMany.status).toBe(429);
+  expect(tooMany.headers.get("Retry-After")).toBe("60");
+  expect(github).toHaveBeenCalledTimes(beforeInstall);
+  expect((await api("/v1/component-reports", alice, "POST", report)).status).toBe(429);
+  await env.DB.prepare("DELETE FROM game_action_limits WHERE operation='source_install'").run();
   tagHead = "b".repeat(40);
   expect(await (await api(install, alice)).json()).toEqual({ error: "tag_commit_mismatch" });
 
@@ -111,4 +136,7 @@ it("protects source membership and resolves component previews from the same pub
   expect(limited.status).toBe(503);
   expect(await limited.json()).toEqual({ error: "github_rate_limited" });
   expect(github).toHaveBeenCalledTimes(beforeBlock);
+  // The platform's own catalogue updates have a separate allowance.
+  await expect(useGitFetchBudget(env)).rejects.toThrow("github_rate_limited");
+  await expect(useGitFetchBudget({ ...env, gitFetchBudget: "platform" })).resolves.toBeUndefined();
 });

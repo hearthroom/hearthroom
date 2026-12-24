@@ -20,7 +20,8 @@ async function check(){manual.value=true;await props.monitor.check();}
 </script>
 <template>
  <dialog ref="dialog" class="maintenance" aria-labelledby="maintenance-title" aria-describedby="maintenance-body" @cancel.prevent>
-  <main class="panel maintenance__panel">
+  <!-- 關著時不留內容：讀網頁的工具看得到關著的 dialog，會誤讀成維護中 -->
+  <main v-if="state.enabled" class="panel maintenance__panel">
    <img class="maintenance__art" src="/mascot/suki-fail.webp" alt="" width="168" height="168" />
    <h1 id="maintenance-title" class="display">{{ t('maintenance.title') }}</h1>
    <p id="maintenance-body" class="muted">{{ t('maintenance.body') }}</p>

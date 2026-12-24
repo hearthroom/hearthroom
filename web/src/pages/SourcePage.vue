@@ -10,7 +10,7 @@ import { adultTagsVisible } from "@/lib/adult-consent";
 import type { ReadmeBase } from "@/lib/card-readme";
 import { confirmDialog } from "@/lib/confirm";
 import {
-  ADD_SOURCE_ERRORS, COMPONENTS_PATH, GAMES_PATH, addSource, fetchComponents, fetchMySources, fetchOtherSource, fetchPlatformSource,
+  ADD_SOURCE_ERRORS, COMPONENTS_PATH, addSource, fetchComponents, fetchMySources, fetchOtherSource, fetchPlatformSource,
   removeSource, safeContact, sourceCommand, sourcePagePath, sourceReadError, type ComponentItem, type PlatformSource,
 } from "@/lib/games";
 import { loginPath } from "@/lib/login-return";
@@ -19,8 +19,8 @@ import { useSession } from "@/lib/session";
 
 /**
  * 源的頁面（ui.md §3.4、spec §5）：
- * - /games/components/sources/official｜community：平台源，公開；說明、README、組件列表、「提交組件」連到該源的投稿說明。
- * - /games/components/sources/gh/:owner/:repo：使用者自己加的其他源。要登入才讀（平台替帳號去 GitHub 讀）。
+ * - /components/sources/official｜community：平台源，公開；說明、README、組件列表、「提交組件」連到該源的投稿說明。
+ * - /components/sources/gh/:owner/:repo：使用者自己加的其他源。要登入才讀（平台替帳號去 GitHub 讀）。
  *   打開只讀不寫：沒加入的是預覽，按「加入」才寫進帳號設定；已加入的可以移除。這個網址就是分享出去的「加入連結」。
  * 其他源的 README 是別人寫的：看的人沒開成人內容時只留文字、不畫圖（平台不審其他源的圖片）。
  * 狀態：載入、平台源、已加入、預覽、未登入、讀不到（找不到／GitHub 限流／預覽次數用完）、已封鎖。
@@ -96,7 +96,8 @@ async function load() {
     // 改了代號只會發生在已加入的源：一定在清單裡，直接給移除（移除後頁面回到預覽，可再加入）
     if (code === "source_changed") listedBlocked.value = true;
   } finally {
-    if (id === generation) loading.value = false;
+    // 登入狀態還沒讀到時維持載入中（冷開連結），讀到後 watch 會再進來一次
+    if (id === generation) loading.value = !platform.value && !session.ready;
   }
 }
 /** 被封鎖的源若還在自己的清單裡，給「移除」 */
@@ -157,8 +158,7 @@ const command = computed(() => sourceCommand(owner.value, repo.value));
 const shareLink = computed(() => new URL(lp(sourcePagePath({ kind: "other", owner: owner.value, repo: repo.value, name: "" })), location.origin).href);
 const loginTo = computed(() => lp(loginPath(route.fullPath)));
 const crumbs = computed(() => [
-  { label: t("nav.games"), to: lp(GAMES_PATH) },
-  { label: t("games.comp.title"), to: lp(COMPONENTS_PATH) },
+  { label: t("componentLibrary.title"), to: lp(COMPONENTS_PATH) },
   { label: title.value },
 ]);
 /** 預覽次數用完時仍可直接加入（文案也這樣說）；被封鎖的不給加 */

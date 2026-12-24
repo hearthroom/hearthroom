@@ -136,6 +136,45 @@ it("keeps the existing pins and does not refresh or free a slot when the real de
   expect(host.querySelector('[role=status]')?.textContent).toBe(i18n.global.t('comment.pinLimit',{limit:3}));
 });
 
+it.each([
+  ["like", false, "PUT", "1"],
+  ["taking a like back", true, "DELETE", ""],
+])("keeps %s after the real client receives 204", async (_what, isLiked, method, count) => {
+  api.list = [comment("c1", { isLiked, likeCount: isLiked ? 1 : 0 })];
+  const real = await vi.importActual<typeof import("../src/lib/api")>("../src/lib/api");
+  const fetcher = vi.fn(async () => new Response(null, { status: 204 }));
+  vi.stubGlobal("fetch", fetcher);
+  let settled = false;
+  api.likeComment.mockImplementationOnce((...a: Parameters<typeof real.likeComment>) => real.likeComment(...a).finally(() => { settled = true; }));
+  await mount();
+  const like = () => host.querySelector<HTMLButtonElement>(`[aria-label="${t("comment.like")}"]`)!;
+  await vi.waitFor(() => expect(like()).not.toBeNull());
+  like().click();
+  await vi.waitFor(() => expect(settled).toBe(true));
+  await nextTick();
+  expect(fetcher).toHaveBeenCalledWith(expect.stringContaining("/comments/c1/like"), expect.objectContaining({ method }));
+  expect(like().getAttribute("aria-pressed")).toBe(String(!isLiked));
+  expect(like().textContent!.trim()).toBe(count);
+});
+
+it("puts the like back when the server refuses it", async () => {
+  api.list = [comment("c1", { isLiked: false, likeCount: 0 })];
+  const real = await vi.importActual<typeof import("../src/lib/api")>("../src/lib/api");
+  let refuse!: (r: Response) => void;
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>((resolve) => { refuse = resolve; })));
+  api.likeComment.mockImplementationOnce(real.likeComment);
+  await mount();
+  const like = () => host.querySelector<HTMLButtonElement>(`[aria-label="${t("comment.like")}"]`)!;
+  await vi.waitFor(() => expect(like()).not.toBeNull());
+  like().click();
+  await vi.waitFor(() => expect(like().getAttribute("aria-pressed")).toBe("true"));
+  expect(like().textContent!.trim()).toBe("1");
+  await vi.waitFor(() => expect(refuse).toBeTypeOf("function"));
+  refuse(Response.json({ error: "forbidden" }, { status: 403 }));
+  await vi.waitFor(() => expect(like().getAttribute("aria-pressed")).toBe("false"));
+  expect(like().textContent!.trim()).toBe("");
+});
+
 it("pins an authorized card comment in place and preserves the composer", async () => {
   api.list=[comment('first'),comment('older',{canPin:true})];
   await mount();

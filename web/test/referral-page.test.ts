@@ -200,6 +200,34 @@ it('shows each invite status and credited amount without exposing friend identit
   expect(root.textContent).not.toContain('private@example.test');
 });
 
+it('says an invite has no sign-up or chat reward only when the service says so and no credits exist', async () => {
+  const invite = { boundAt: '2026-12-20T08:00:00Z', firstChat: 'waiting', firstChatBy: '2099-12-27T08:00:00Z', credited: 0, pending: 0, pendingUntil: null };
+  mocks.summary.mockResolvedValue(page({ invitesTotal: 7, invites: [
+    { ...invite, rewardEligible: false },
+    { ...invite, rewardEligible: false, firstChat: 'expired' },
+    { ...invite, rewardEligible: true },
+    invite,
+    { ...invite, rewardEligible: false, credited: 3000 },
+    { ...invite, rewardEligible: false, pending: 2000 },
+    { ...invite, rewardEligible: false, firstChat: 'done' },
+  ] }));
+  await mount();
+  const rows = [...root.querySelectorAll('[data-testid="referral-invite"]')];
+  const ineligible = String(i18n.global.t('referral.invites.ineligible'));
+  expect(ineligible).toBe('No sign-up or chat reward');
+  expect(rows.map(row => !!row.querySelector('[data-testid="invite-ineligible"]'))).toEqual([true, true, false, false, false, false, false]);
+  for (const row of rows.slice(0, 2)) {
+    expect(row.querySelector('[data-testid="invite-ineligible"]')?.textContent).toBe(ineligible);
+    expect(row.querySelector('time')).not.toBeNull();
+    expect(row.querySelector('[data-testid="invite-credited"]')).toBeNull();
+    expect(row.textContent).not.toMatch(/2099|deadline|No credits/);
+  }
+  expect(rows[2]?.querySelector('[data-testid="invite-waiting"]')).not.toBeNull();
+  expect(rows[3]?.querySelector('[data-testid="invite-waiting"]')).not.toBeNull();
+  expect(rows[4]?.querySelector('[data-testid="invite-credited"]')?.textContent).toContain('3,000');
+  expect(rows[5]?.querySelector('[data-testid="invite-pending"]')?.textContent).toContain('2,000');
+});
+
 it('offers a copy-link action for an empty invite list and handles an older API without one', async () => {
   const write = vi.fn().mockResolvedValue(undefined);
   Object.defineProperty(navigator, 'clipboard', { value: { writeText: write }, configurable: true });

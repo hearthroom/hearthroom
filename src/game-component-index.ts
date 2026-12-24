@@ -3,8 +3,7 @@ import { parse, satisfies, validRange } from "semver";
 import { isComponentManifest, isSourceManifest, projectComponentIndex, type ComponentManifest } from "./game-contract";
 import { discardBody, encodeGitPath, githubBlockQuery, githubCommit, githubSource, GITHUB_RAW } from "./game-github";
 import { defaultSourceCommit, loadSourceSnapshot, readmeFilename, README_LANGUAGES, README_LIMIT, readSourceReadme,
-  recordUnknownComponentKind, type GameRepository } from "./game-source-github";
-import { useGameRateLimit } from "./game-rate-limit";
+  recordUnknownComponentKind, useGitFetchBudget, type GameRepository } from "./game-source-github";
 import { HttpError, type Env } from "./types";
 
 const licenses = new Set<string>(spdxIds);
@@ -164,9 +163,7 @@ async function platformReadmes(env: Env, repository: GameRepository, commit: str
 // community), never an alternate host, unverified caller SHA or a different ref.
 async function platformGitRef(env: Env, repository: GameRepository, tag?: string): Promise<string> {
   const { owner, repo } = repository;
-  if (!tag && !await useGameRateLimit(env.DB, "git_fetch", "site", Math.floor(Date.now() / 60_000), 60)) {
-    throw new HttpError(503, "github_rate_limited");
-  }
+  if (!tag) await useGitFetchBudget(env);
   const bytes = await getBytes(`https://github.com/${owner}/${repo}.git/info/refs?service=git-upload-pack`, 2 * MIB);
   const header = "001e# service=git-upload-pack\n0000";
   // Git v0 pkt-line lengths are byte counts, including the four hex digits.
@@ -193,7 +190,8 @@ async function platformGitRef(env: Env, repository: GameRepository, tag?: string
   throw unreachable();
 }
 
-export async function indexPlatformSource(env: Env, raw: { source: string; commit: string }, kind: PlatformSource, requestURL: string) {
+export async function indexPlatformSource(siteEnv: Env, raw: { source: string; commit: string }, kind: PlatformSource, requestURL: string) {
+  const env: Env = { ...siteEnv, gitFetchBudget: "platform" };
   const repository = platformRepository(env, raw.source, kind);
   const commit = githubCommit(raw.commit);
   if (!commit) throw invalid();

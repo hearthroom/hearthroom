@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "模型選單裡故障的線路，標籤由「暫停中」改為「故障中」。",
+    "zh-Hans": "模型菜单里故障的线路，标签由“暂停中”改为“故障中”。",
+    "en": "In the model menu, a lane that isn’t working is now labeled “Down” instead of “Paused”.",
+    "ja": "モデル一覧で不具合のある回線の表示を「一時停止中」から「障害中」に変えました。",
+    "ko": "모델 목록에서 장애가 있는 회선 표시를 ‘일시 중지’에서 ‘장애 중’으로 바꿨어요."
+  }
+}

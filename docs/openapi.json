@@ -2649,6 +2649,13 @@
                               "type": "boolean",
                               "description": "Optional; present, and true, only on a turn that failed because its model lane was paused before anything was sent to the model. The state, failureCause, allowedActions and zero charge are those of any other temporary failure. Absence means that the turn did not fail this way, or that it was recorded before this field existed. It describes the moment of the failure; read the model catalog for whether the lane is still paused."
                             },
+                            "avoidModels": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              },
+                              "description": "Optional; present only on a turn that ended because the supplier behind its model lane answered with a fixed text and did not read the request, when the turn cost nothing and holds no other prose. Lists the model values not worth choosing for this turn: its own lane first, then the listed lanes that are likely to answer the same way. Offer another lane instead of a retry on a listed one; a retry on any other lane is an ordinary retry. The state, failureCause and allowedActions are those of any other input_truncated turn. The list follows today's model catalog. Absence means that the turn did not end this way, that it was charged for earlier calls, or that it was recorded before this field existed."
+                            },
                             "blankReply": {
                               "type": "object",
                               "description": "Optional. Present only on a reply that the model ended normally without writing any text or calling a tool, on the player day it ended (days start at 04:00 UTC+8). It can arrive before settled is true; show whether the reply was charged only once it is. A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
@@ -3162,6 +3169,13 @@
                               "type": "boolean",
                               "description": "Optional; present, and true, only on a turn that failed because its model lane was paused before anything was sent to the model. The state, failureCause, allowedActions and zero charge are those of any other temporary failure. Absence means that the turn did not fail this way, or that it was recorded before this field existed. It describes the moment of the failure; read the model catalog for whether the lane is still paused."
                             },
+                            "avoidModels": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              },
+                              "description": "Optional; present only on a turn that ended because the supplier behind its model lane answered with a fixed text and did not read the request, when the turn cost nothing and holds no other prose. Lists the model values not worth choosing for this turn: its own lane first, then the listed lanes that are likely to answer the same way. Offer another lane instead of a retry on a listed one; a retry on any other lane is an ordinary retry. The state, failureCause and allowedActions are those of any other input_truncated turn. The list follows today's model catalog. Absence means that the turn did not end this way, that it was charged for earlier calls, or that it was recorded before this field existed."
+                            },
                             "blankReply": {
                               "type": "object",
                               "description": "Optional. Present only on a reply that the model ended normally without writing any text or calling a tool, on the player day it ended (days start at 04:00 UTC+8). It can arrive before settled is true; show whether the reply was charged only once it is. A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
@@ -3476,6 +3490,13 @@
                       "lanePaused": {
                         "type": "boolean",
                         "description": "Optional; present, and true, only on a turn that failed because its model lane was paused before anything was sent to the model. The state, failureCause, allowedActions and zero charge are those of any other temporary failure. Absence means that the turn did not fail this way, or that it was recorded before this field existed. It describes the moment of the failure; read the model catalog for whether the lane is still paused."
+                      },
+                      "avoidModels": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        },
+                        "description": "Optional; present only on a turn that ended because the supplier behind its model lane answered with a fixed text and did not read the request, when the turn cost nothing and holds no other prose. Lists the model values not worth choosing for this turn: its own lane first, then the listed lanes that are likely to answer the same way. Offer another lane instead of a retry on a listed one; a retry on any other lane is an ordinary retry. The state, failureCause and allowedActions are those of any other input_truncated turn. The list follows today's model catalog. Absence means that the turn did not end this way, that it was charged for earlier calls, or that it was recorded before this field existed."
                       },
                       "blankReply": {
                         "type": "object",
@@ -4486,6 +4507,13 @@
                                   "type": "boolean",
                                   "description": "Optional; present, and true, only on a turn that failed because its model lane was paused before anything was sent to the model. The state, failureCause, allowedActions and zero charge are those of any other temporary failure. Absence means that the turn did not fail this way, or that it was recorded before this field existed. It describes the moment of the failure; read the model catalog for whether the lane is still paused."
                                 },
+                                "avoidModels": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  },
+                                  "description": "Optional; present only on a turn that ended because the supplier behind its model lane answered with a fixed text and did not read the request, when the turn cost nothing and holds no other prose. Lists the model values not worth choosing for this turn: its own lane first, then the listed lanes that are likely to answer the same way. Offer another lane instead of a retry on a listed one; a retry on any other lane is an ordinary retry. The state, failureCause and allowedActions are those of any other input_truncated turn. The list follows today's model catalog. Absence means that the turn did not end this way, that it was charged for earlier calls, or that it was recorded before this field existed."
+                                },
                                 "blankReply": {
                                   "type": "object",
                                   "description": "Optional. Present only on a reply that the model ended normally without writing any text or calling a tool, on the player day it ended (days start at 04:00 UTC+8). It can arrive before settled is true; show whether the reply was charged only once it is. A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
@@ -5283,7 +5311,7 @@
               },
               "thinkingDepth": {
                 "type": "string",
-                "description": "Overrides the saved thinking depth for this turn. Accepted values depend on the model (e.g. `disabled`, `enabled`, `auto`, `adaptive`, `low`, `medium`, `high`, `deep`, `max`); see `GET /open/v1/models` `thinkingDepthOptions`.",
+                "description": "Overrides the saved thinking depth for this turn. Use a `value` from the selected model's `thinkingDepthOptions` in `GET /open/v1/models`.",
                 "x-unverified": true
               },
               "presetCmd": {
@@ -15530,7 +15558,7 @@
           "Rewards"
         ],
         "summary": "Report application reward events",
-        "description": "Application servers report events with a `client_credentials` application token and the `rewards.report` scope. Each request contains 1 to 100 events, with at most 600 events per minute per client. Each event is validated independently; an invalid event does not discard valid events in the same batch. Accounts and agent configurations must belong to the application’s data namespaces: the application itself or a tenant with an OAuth client whose billing attribution points to the application. An `author_reply` account must own the agent configuration. A `share_open` event identifies the sharer through `refCode`, never `accountNo`; its optional `viewerAccountNo` must not be the sharer. Events more than 48 hours old or more than 5 minutes in the future are rejected. The reward business day uses receipt time and the application’s calendar. Events are retained for 45 days; `visitorHash` and `viewerAccountNo` are removed after 7 days. Comment text, IP addresses and unlisted fields are not accepted.",
+        "description": "Application servers report events with a `client_credentials` application token and the `rewards.report` scope. Each request contains 1 to 100 events, with at most 600 events per minute per client. Each event is validated independently; an invalid event does not discard valid events in the same batch. Accounts and agent configurations must belong to the application’s data namespaces: the application itself or a tenant with an OAuth client whose billing attribution points to the application. An `author_reply` account must own the agent configuration. A `share_open` event identifies the sharer through `refCode`, never `accountNo`; its optional `viewerAccountNo` must not be the sharer. Events more than 48 hours old or more than 5 minutes in the future are rejected. The application’s calendar assigns `new_chart_view` to the business day of `occurredAt` and other events to the business day of receipt. If the visit falls on a later business day than receipt, the server returns `rejected_stale` even within the 5-minute clock tolerance. This rejection leaves `eventId` unused. Resubmit the same event once that business day begins. Report a signed-in user’s visit to the Newest tab with `accountNo` and an empty `attrs` object. Omit `workRoleId` and `refCode`. No play is required. Further visits for the same application, account and business day return `duplicate` even with a different `eventId`. Events are retained for 45 days; `visitorHash` and `viewerAccountNo` are removed after 7 days. Comment text, IP addresses and unlisted fields are not accepted.",
         "security": [
           {
             "appToken": [
@@ -26826,6 +26854,13 @@
             "type": "boolean",
             "description": "Optional; present, and true, only on a turn that failed because its model lane was paused before anything was sent to the model. The state, failureCause, allowedActions and zero charge are those of any other temporary failure. Absence means that the turn did not fail this way, or that it was recorded before this field existed. It describes the moment of the failure; read the model catalog for whether the lane is still paused."
           },
+          "avoidModels": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Optional; present only on a turn that ended because the supplier behind its model lane answered with a fixed text and did not read the request, when the turn cost nothing and holds no other prose. Lists the model values not worth choosing for this turn: its own lane first, then the listed lanes that are likely to answer the same way. Offer another lane instead of a retry on a listed one; a retry on any other lane is an ordinary retry. The state, failureCause and allowedActions are those of any other input_truncated turn. The list follows today's model catalog. Absence means that the turn did not end this way, that it was charged for earlier calls, or that it was recorded before this field existed."
+          },
           "blankReply": {
             "type": "object",
             "description": "Optional. Present only on a reply that the model ended normally without writing any text or calling a tool, on the player day it ended (days start at 04:00 UTC+8). It can arrive before settled is true; show whether the reply was charged only once it is. A player's first few such replies each day are not charged; the main chat and card calls share the count. Story recaps are charged separately. Absent for every other outcome, for Agent turns and when the rule is off.",
@@ -29294,7 +29329,7 @@
             "items": {
               "$ref": "#/components/schemas/ThinkingDepthOption"
             },
-            "description": "Present only for reasoning models with selectable depth (absent when `thinkingControl` is `none` or `adaptive`)."
+            "description": "Present only for reasoning models with selectable depth. Always absent when `thinkingControl` is `none`; may be present when it is `adaptive`."
           },
           "defaultThinkingDepth": {
             "type": "string"
@@ -29306,7 +29341,7 @@
               "toggleable",
               "adaptive"
             ],
-            "description": "`none` = no thinking control; `toggleable` = use thinkingDepthOptions; `adaptive` = model decides, no control shown."
+            "description": "`none` = no thinking control; `toggleable` = use thinkingDepthOptions; `adaptive` = thinking cannot be turned off: when thinkingDepthOptions is present it sets how deeply, otherwise show no control."
           },
           "apiFormat": {
             "type": "string",
@@ -30339,7 +30374,7 @@
           },
           "thinkingDepth": {
             "type": "string",
-            "description": "Thinking depth for reasoning models: a `value` from the model's `thinkingDepthOptions` (`off`/`high`/`max`/`ultra`/`on` depending on model); empty = model default. Not validated."
+            "description": "Thinking depth for reasoning models: a `value` from the selected model's `thinkingDepthOptions`; empty = model default. Not validated."
           },
           "personaMode": {
             "type": "string",
@@ -33272,13 +33307,12 @@
       "ThinkingDepthOption": {
         "type": "object",
         "required": [
-          "value",
-          "labelKey"
+          "value"
         ],
         "properties": {
           "value": {
             "type": "string",
-            "description": "Value to store in role-settings `thinkingDepth` (`off`, `high`, `max`, `ultra`, `on` depending on the model)."
+            "description": "Value to store in role-settings `thinkingDepth`. Send it back unchanged and only for the model that listed it: the same level can have a different value on another model."
           },
           "label": {
             "type": "string",
@@ -37374,7 +37408,7 @@
                 "items": {
                   "$ref": "#/components/schemas/RewardClaim"
                 },
-                "description": "Every chest opened today, in the same shape as claim results: check-in chests, the all-daily-tasks chest and weekly chests."
+                "description": "Every chest opened today, in the same shape as claim results: check-in chests, the daily task chest and weekly chests."
               }
             }
           },
@@ -37410,7 +37444,7 @@
                     "type": "null"
                   }
                 ],
-                "description": "The chest for finishing every daily task. `null` when the plan has none."
+                "description": "The daily task chest. Its `target` is the number of tasks to complete. Plans without a completion threshold require claiming all daily tasks. Returns `null` if the plan has no chest."
               }
             }
           },
@@ -37619,6 +37653,7 @@
               "turns",
               "new_work_turns",
               "new_work_main_turns",
+              "new_chart_view",
               "comment",
               "rating",
               "share_open",
@@ -37629,7 +37664,7 @@
               "share_open_distinct",
               "daily_all"
             ],
-            "description": "Kind of task: `turns` (chat a number of turns), `new_work_turns` (chat a number of turns with a work first opened today that is not the caller's own), `new_work_main_turns` (completed standard Send turns on a work the caller has never completed a Send on before today), `comment` (comment on a work), `rating` (rate a work), `share_open` (someone else opened a link the caller shared), `active_days` (active on a number of days this week), `daily_distinct_work_main_turns` (one completed standard Send turn each on a number of different works today), `distinct_work_main_turns` (a number of different works with at least `minTurnsPerWork` completed standard Send turns each this week), `author_replies` (reply a number of times this week as the author of a work), `share_open_distinct` (a number of different people opened links the caller shared this week) or `daily_all` (every daily task claimed today). Map it to your own copy."
+            "description": "Kind of task: `turns` (chat a number of turns), `new_work_turns` (chat a number of turns with a work first opened today that is not the caller's own), `new_work_main_turns` (completed standard Send turns on a work the caller has never completed a Send on before today), `new_chart_view` (visit the Newest tab once today without needing to play a card), `comment` (comment on a work), `rating` (rate a work), `share_open` (someone else opened a link the caller shared), `active_days` (active on a number of days this week), `daily_distinct_work_main_turns` (one completed standard Send turn each on a number of different works today), `distinct_work_main_turns` (a number of different works with at least `minTurnsPerWork` completed standard Send turns each this week), `author_replies` (reply a number of times this week as the author of a work), `share_open_distinct` (a number of different people opened links the caller shared this week) or `daily_all` (meet the daily task chest threshold). Map it to your own copy."
           },
           "progress": {
             "type": "integer",
@@ -37953,6 +37988,10 @@
           "chest": {
             "type": "string",
             "description": "Chest key."
+          },
+          "dailyChestCountsUnclaimed": {
+            "type": "boolean",
+            "description": "Whether completed tasks counted toward this daily chest before their individual rewards were claimed, under the plan and business day of the draw. Only present for daily task chests."
           },
           "prizeIndex": {
             "type": "integer",
@@ -38555,6 +38594,9 @@
           },
           {
             "$ref": "#/components/schemas/AppRewardBackgroundChanged"
+          },
+          {
+            "$ref": "#/components/schemas/AppRewardNewChartView"
           }
         ],
         "discriminator": {
@@ -38566,7 +38608,8 @@
             "author_reply": "#/components/schemas/AppRewardAuthorReply",
             "share_open": "#/components/schemas/AppRewardShareOpen",
             "share_link_created": "#/components/schemas/AppRewardShareLinkCreated",
-            "background_changed": "#/components/schemas/AppRewardBackgroundChanged"
+            "background_changed": "#/components/schemas/AppRewardBackgroundChanged",
+            "new_chart_view": "#/components/schemas/AppRewardNewChartView"
           }
         }
       },
@@ -38604,7 +38647,7 @@
           "workRoleId": {
             "type": "string",
             "format": "uuid",
-            "description": "Agent configuration UUID; required for every event type except `background_changed` and `share_open` (a share from the home invite link names no card)."
+            "description": "Agent configuration UUID. Optional for `background_changed` and `share_open` (a home invite link names no card). Omit it for `new_chart_view`. Required for all other events."
           },
           "occurredAt": {
             "type": "string",
@@ -38689,7 +38732,7 @@
           "workRoleId": {
             "type": "string",
             "format": "uuid",
-            "description": "Agent configuration UUID; required for every event type except `background_changed` and `share_open` (a share from the home invite link names no card)."
+            "description": "Agent configuration UUID. Optional for `background_changed` and `share_open` (a home invite link names no card). Omit it for `new_chart_view`. Required for all other events."
           },
           "occurredAt": {
             "type": "string",
@@ -38746,7 +38789,7 @@
           "workRoleId": {
             "type": "string",
             "format": "uuid",
-            "description": "Agent configuration UUID; required for every event type except `background_changed` and `share_open` (a share from the home invite link names no card)."
+            "description": "Agent configuration UUID. Optional for `background_changed` and `share_open` (a home invite link names no card). Omit it for `new_chart_view`. Required for all other events."
           },
           "occurredAt": {
             "type": "string",
@@ -38797,7 +38840,7 @@
           "workRoleId": {
             "type": "string",
             "format": "uuid",
-            "description": "Agent configuration UUID; required for every event type except `background_changed` and `share_open` (a share from the home invite link names no card)."
+            "description": "Agent configuration UUID. Optional for `background_changed` and `share_open` (a home invite link names no card). Omit it for `new_chart_view`. Required for all other events."
           },
           "occurredAt": {
             "type": "string",
@@ -38855,7 +38898,7 @@
           "workRoleId": {
             "type": "string",
             "format": "uuid",
-            "description": "Agent configuration UUID; required for every event type except `background_changed` and `share_open` (a share from the home invite link names no card)."
+            "description": "Agent configuration UUID. Optional for `background_changed` and `share_open` (a home invite link names no card). Omit it for `new_chart_view`. Required for all other events."
           },
           "occurredAt": {
             "type": "string",
@@ -38919,7 +38962,7 @@
           "workRoleId": {
             "type": "string",
             "format": "uuid",
-            "description": "Agent configuration UUID; required for every event type except `background_changed` and `share_open` (a share from the home invite link names no card)."
+            "description": "Agent configuration UUID. Optional for `background_changed` and `share_open` (a home invite link names no card). Omit it for `new_chart_view`. Required for all other events."
           },
           "occurredAt": {
             "type": "string",
@@ -38968,7 +39011,7 @@
           "workRoleId": {
             "type": "string",
             "format": "uuid",
-            "description": "Agent configuration UUID; required for every event type except `background_changed` and `share_open` (a share from the home invite link names no card)."
+            "description": "Agent configuration UUID. Optional for `background_changed` and `share_open` (a home invite link names no card). Omit it for `new_chart_view`. Required for all other events."
           },
           "occurredAt": {
             "type": "string",
@@ -38980,6 +39023,48 @@
               "object",
               "null"
             ],
+            "additionalProperties": false,
+            "properties": {}
+          }
+        }
+      },
+      "AppRewardNewChartView": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "eventId",
+          "type",
+          "accountNo",
+          "occurredAt",
+          "attrs"
+        ],
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "pattern": "\\S",
+            "description": "Event identifier unique within the application. Resending a stored visit returns `duplicate`. If the visit was rejected as `rejected_stale` because its business day has yet to begin, retry with the same `eventId` once that day begins."
+          },
+          "type": {
+            "type": "string",
+            "enum": [
+              "new_chart_view"
+            ]
+          },
+          "accountNo": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "Public account number of the acting user, never an internal account UUID."
+          },
+          "occurredAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Visit time, from 48 hours before receipt to 5 minutes after receipt. Its business day on the application’s calendar must be the same as or earlier than the business day of receipt."
+          },
+          "attrs": {
+            "type": "object",
             "additionalProperties": false,
             "properties": {}
           }
@@ -38997,7 +39082,7 @@
             "items": {
               "$ref": "#/components/schemas/AppRewardEventResult"
             },
-            "description": "One result per input event, in input order; `accepted` is stored, `duplicate` was already stored, `rejected_stale` is outside the time window, and `rejected_invalid` fails validation."
+            "description": "One result per event in input order. `accepted` means stored, `duplicate` means previously stored, and `rejected_invalid` means validation failed. `rejected_stale` means the timestamp is outside the allowed window or a `new_chart_view` falls on a future business day."
           }
         }
       },
@@ -39458,6 +39543,10 @@
             ],
             "format": "date-time",
             "description": "Expected settlement time, or null when no date is known or pending is 0. This key is always present; a positive pending amount may still have null while under review."
+          },
+          "rewardEligible": {
+            "type": "boolean",
+            "description": "Whether this binding can earn the caller the sign-up and first-conversation rewards. When false, neither is paid and the reason is not given; top-up commission is separate and can still be earned. Absent on services that do not report it."
           }
         }
       },
