@@ -21241,7 +21241,7 @@
               "few",
               "enough"
             ],
-            "description": "How much there is to go by: `none` = no records, or none could be read; `few` = fewer than 10, or nearly every player was refused; `enough` = percentages are given. Without `enough`, show `strict` if it is set and otherwise that there is too little data, not 0%."
+            "description": "How much there is to go by: `none` = no records, or none could be read; `few` = fewer than 10; `enough` = percentages are given. Without `enough`, show that there is too little data, not 0%."
           },
           "strict": {
             "type": "boolean",
@@ -21305,7 +21305,7 @@
               "few",
               "enough"
             ],
-            "description": "How much there is to go by: `none` = no records, or none could be read; `few` = fewer than 10, or nearly every player was refused; `enough` = percentages are given. Without `enough`, show `strict` if it is set and otherwise that there is too little data, not 0%."
+            "description": "How much there is to go by: `none` = no records, or none could be read; `few` = fewer than 10; `enough` = percentages are given. Without `enough`, show that there is too little data, not 0%."
           },
           "strict": {
             "type": "boolean",
@@ -21344,7 +21344,7 @@
               "timeout",
               "down"
             ],
-            "description": "Why replies failed, in percent of all replies. The four add up to `failed`. Absent while too few players used the lane.",
+            "description": "Why replies failed, in percent of all replies. The four add up to `failed`.",
             "properties": {
               "noReply": {
                 "type": "integer",
@@ -21424,7 +21424,7 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 100,
-                  "description": "Success percent of the hour. Absent when too few players used the lane in that hour; `state` can still be known then."
+                  "description": "Success percent of the hour. Absent when the hour has fewer than 10 records; `state` is then `few`, or `no_data` when it has none."
                 },
                 "state": {
                   "type": "string",
@@ -21432,6 +21432,7 @@
                     "normal",
                     "degraded",
                     "error",
+                    "few",
                     "no_data"
                   ],
                   "description": "Color of the hour, by the same limits as `light`."
