@@ -3,7 +3,7 @@
  * 最要緊的三件事：預覽以外的審核人看不到任何痕跡；別人剛改過的不會被無聲蓋掉；收掉一屆或移出一張卡之前說清楚作者的卡會怎樣。
  * 伺服器是假 fetch：calls 記下真的送出去的請求，handle 可以改寫單一回應。
  */
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, type App } from 'vue';
 import { createPinia } from 'pinia';
 import { createMemoryHistory, createRouter, RouterView } from 'vue-router';
@@ -25,6 +25,9 @@ vi.mock('../src/lib/api', async (original) => ({
   fetchReviewMe: async () => ({ reviewer: true, pending: 0, reviews: 0, cases: 0, comments: 0, role: 'reviewer' }),
 }));
 import { router as siteRouter } from '../src/router';
+
+// 這兩頁點進去才載入；先載好，機器忙的時候才不會把載入時間算進每個案例等畫面的一秒裡。
+beforeAll(() => Promise.all([import('../src/pages/ReviewEventsPage.vue'), import('../src/pages/ReviewEventEditPage.vue')]), 60_000);
 
 const ZONE = 'Asia/Taipei';
 const MINUTE = 60_000;
