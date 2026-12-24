@@ -1,0 +1,17 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "回覆沒有寫出正文時，會自動重新取得一次，第一次不扣積分。",
+    "zh-Hans": "回复没有写出正文时，会自动重新获取一次，第一次不扣积分。",
+    "en": "When a reply comes back with no text, it is requested once more automatically, and the first try is free.",
+    "ja": "本文のない返信は自動でもう一度取得され、1回目はポイントを消費しません。",
+    "ko": "본문 없는 답변은 자동으로 한 번 더 받아 오고, 첫 번째는 포인트를 차감하지 않아요."
+  },
+  "body": {
+    "zh-Hant": "一般聊天適用，每人每天最多 10 次；部分線路、等候太久或線路剛出錯時不會自動重新取得，可以自己按重試。",
+    "zh-Hans": "普通聊天适用，每人每天最多 10 次；部分线路、等待太久或线路刚出错时不会自动重新获取，可以自己点重试。",
+    "en": "This applies to regular chat, up to 10 times per person each day; some lanes, long waits and lanes that just failed are left out, and you can retry those yourself.",
+    "ja": "通常のチャットが対象で、1人1日10回までです。一部の回線、待ち時間が長い場合、直前に失敗した回線では自動取得されないため、再試行を押してください。",
+    "ko": "일반 채팅에서 한 사람당 하루 10번까지 적용되며, 일부 회선이나 오래 기다린 경우, 방금 실패한 회선에서는 직접 다시 시도해 주세요."
+  }
+}
