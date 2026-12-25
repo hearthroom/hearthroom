@@ -28,6 +28,8 @@ export interface RoomPanelInfo {
   presence: "everyone" | "lead";
   leadPaused: boolean;
   leadSlipped: readonly string[];
+  /** 這張卡不能再玩了，平台到這個時間結束房間；平常是 null。這段時間照常玩，但沒有人進得來。 */
+  closingAt: number | null;
 }
 
 export interface RoomPanelState {
@@ -35,6 +37,8 @@ export interface RoomPanelState {
   /** 完整的邀請連結；還拿不到就是 null。 */
   url: string | null;
   cardName: string;
+  /** 這張卡有沒有存檔；沒有就不請玩家存檔。 */
+  hasSaves: boolean;
   info: RoomPanelInfo;
   members: readonly RoomPanelMember[];
   /** 房間結束後幾小時刪掉聊天；還不知道就不寫時數。 */
@@ -47,6 +51,8 @@ export interface RoomPanelState {
 export interface RoomPanelHost {
   /** 不在房間裡是 null。回應式：宿主換掉內容，面板就跟著變。 */
   readonly state: RoomPanelState | null;
+  /** 房間的現在（sdk.room.now()）。倒數用這個，裝置的時鐘可能不準。 */
+  now(): number;
   setLocked(on: boolean): Promise<unknown>;
   remove(memberId: string): Promise<unknown>;
   end(): Promise<unknown>;
