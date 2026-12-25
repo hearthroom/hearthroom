@@ -39,22 +39,28 @@ it("假的、過期的、別間的入場券在門口就擋掉，不會叫醒房�
   expect(asked).toBe(0);
 });
 
+/** 等到成立，最多 10 秒。不用 vi.waitFor：它每等一次就把測試的時鐘往前推，配額會跟著補回來。 */
+const until = async (ok: () => boolean) => { for (let i = 0; i < 2_000 && !ok(); i += 1) await wait(5); };
+
 describe("續連憑證", () => {
   const post = async <T,>(path: string, body: object) => (await SELF.fetch(`http://rooms.test/dev/${path}`, { method: "POST", body: JSON.stringify(body) })).json<T>();
   const start = async () => {
     const made = await post<RoomTicket>("enter", { account: "a", name: "A", create: { capacity: 3 } });
     const dial = async (ticket: string, url = made.url) => {
       const res = await SELF.fetch(url.replace(/^ws/, "http"), { headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": `room.v1, ${ticket}` } });
-      if (!res.webSocket) return { status: res.status, frames: [] as Array<{ t: string; ticket?: string }>, ws: null, code: 0, resume: "" };
-      const at = { status: res.status, frames: [] as Array<{ t: string; ticket?: string; reason?: string }>, ws: res.webSocket, code: 0, resume: "" };
+      if (!res.webSocket) return { status: res.status, frames: [] as Array<{ t: string; ticket?: string; id?: string }>, ws: null, code: 0, resume: "" };
+      const at = { status: res.status, frames: [] as Array<{ t: string; ticket?: string; id?: string }>, ws: res.webSocket, code: 0, resume: "" };
       at.ws.addEventListener("message", (e) => { const f = JSON.parse(String(e.data)); at.frames.push(f); if (f.t === "resume") at.resume = f.ticket; });
       at.ws.addEventListener("close", (e) => { at.code = e.code; });
-      at.ws.accept(); await wait(20);
+      at.ws.accept();
+      await until(() => !!at.resume || !!at.code);
       return at;
     };
-    const say = async (at: { ws: WebSocket | null }, frame: object) => { at.ws!.send(JSON.stringify(frame)); await wait(20); };
-    /** 頁面收到憑證後會說自己在前景。 */
-    const greet = async (at: { ws: WebSocket | null }) => { await say(at, { t: "hello", since: 0 }); await say(at, { t: "page", hidden: false }); };
+    type Line = Awaited<ReturnType<typeof dial>>;
+    /** 送出並等到回覆，或這條線被收掉。 */
+    const say = async (at: Line, frame: { t: string; id: string; [field: string]: unknown }) => { at.ws!.send(JSON.stringify(frame)); await until(() => !!at.code || at.frames.some((f) => f.t === "re" && f.id === frame.id)); };
+    /** 頁面收到憑證後會說自己在前景。這兩則都沒有回覆，後面跟一個有回覆的，等到就代表前面的處理完了。 */
+    const greet = async (at: Line) => { for (const frame of [{ t: "hello", since: 0 }, { t: "page", hidden: false }]) at.ws!.send(JSON.stringify(frame)); await say(at, { t: "list", id: "fence", after: 0, limit: 1 }); };
     const saved = () => runInDurableObject(stubOf(made.code), (_o, state) => state.storage.sql.exec<{ ticket: string }>("SELECT ticket FROM tickets").toArray().map((r) => r.ticket));
     return { made, dial, say, greet, saved };
   };
@@ -80,7 +86,7 @@ describe("續連憑證", () => {
     const one = await dial(made.ticket); await greet(one);
     expect(one.resume).not.toBe("");
     // 接上了，但頁面還沒說收到新的就又斷
-    const lost = await dial(one.resume); lost.ws!.close(); await wait(20);
+    const lost = await dial(one.resume); lost.ws!.close();
     const two = await dial(one.resume);
     expect([lost.status, two.status, (await saved()).length]).toEqual([101, 101, 2]);
     expect(new Set([one.resume, lost.resume, two.resume]).size).toBe(3);
@@ -100,6 +106,7 @@ describe("續連憑證", () => {
     const [, bId] = await runInDurableObject(stubOf(made.code), (_o, state) => state.storage.sql.exec<{ json: string }>("SELECT json FROM members").toArray().map((r) => JSON.parse(r.json) as { id: string; joinedAt: number }).sort((x, y) => x.joinedAt - y.joinedAt).map((m) => m.id));
     await say(host, { t: "room", id: "x1", act: "remove", to: bId });
     await say(c, { t: "room", id: "x2", act: "leave" });
+    await until(() => !!b.code && !!c.code);
     expect([b.code, c.code]).toEqual([4002, 4002]);
     expect([(await dial(b.resume)).status, (await dial(c.resume)).status]).toEqual([404, 404]);
     await say(host, { t: "room", id: "x3", act: "end" });
@@ -112,11 +119,13 @@ describe("續連憑證", () => {
     const { made, dial, greet } = await start();
     const old = await dial(made.ticket); await greet(old);
     const fresh = await dial((await post<RoomTicket>("enter", { account: "a", name: "A", code: made.code })).ticket); await greet(fresh);
+    await until(() => !!old.code);
     expect([old.code, (await dial(old.resume)).status, fresh.code]).toEqual([4001, 404, 0]);
     let at = fresh; let ok = 0;
     for (let i = 0; i < 30; i += 1) { const next = await dial(at.resume); if (next.status !== 101) break; ok += 1; at = next; }
-    expect(ok).toBeGreaterThan(2);
-    expect(ok).toBeLessThan(20);
+    // 主控者一口氣的配額是 180，換一次算 10；前面進房與打招呼已經用掉一些
+    expect(ok).toBeGreaterThan(10);
+    expect(ok).toBeLessThan(18);
   });
 });
 

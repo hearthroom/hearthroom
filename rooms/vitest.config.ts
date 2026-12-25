@@ -7,7 +7,8 @@ export default defineConfig({
   test: {
     name: "rooms",
     include: ["test/**/*.test.ts"],
-    // 真的連線、真的資料表，跟主站其他測試一起跑時會變慢；時間長短不是這裡要驗的
+    // 從主站一起跑時排在最後單獨一組：這裡用真的連線，要等訊息都送完才往下走，跟幾百個檔案搶同一台電腦會等不到
+    sequence: { groupOrder: 100 },
     testTimeout: 20_000,
     // 「存不進去就重建」那一條會真的重置物件，執行環境一定會把原因再往外丟一次
     onUnhandledError: (error) => (error.message === "room state could not be saved" ? false : undefined),
