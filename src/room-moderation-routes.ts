@@ -20,6 +20,12 @@ import {
   readRoomTextRulesSnapshot,
   writeRoomTextRulesSettings,
 } from "./room-text-rules";
+import {
+  DEFAULT_ROOM_ALERT_THRESHOLDS,
+  readRoomAlertFiringState,
+  readRoomAlertThresholds,
+  writeRoomAlertThresholds,
+} from "./room-alerts";
 import { communityAdmin, humanOnly, staff } from "./staff";
 import { HttpError, type Env } from "./types";
 
@@ -31,7 +37,7 @@ type Ctx = Context<{ Bindings: Env }>;
  */
 export const roomModerationRoutes = new Hono<{ Bindings: Env }>();
 
-for (const path of ["/v1/moderation/room-reports", "/v1/moderation/room-reports/*", "/v1/moderation/members/:handle/room-mute", "/v1/moderation/room-text-rules"]) {
+for (const path of ["/v1/moderation/room-reports", "/v1/moderation/room-reports/*", "/v1/moderation/members/:handle/room-mute", "/v1/moderation/room-text-rules", "/v1/moderation/room-alerts"]) {
   roomModerationRoutes.use(path, async (c, next) => {
     c.header("Cache-Control", "private, no-store");
     await next();
@@ -283,5 +289,60 @@ roomModerationRoutes.put("/v1/moderation/room-text-rules", async (c) => {
     });
   } finally {
     if (!ok) await bumpOp(c.env.DB, "room_text_rules", "settings", "error").catch(() => undefined);
+  }
+});
+
+roomModerationRoutes.get("/v1/moderation/room-alerts", async (c) => {
+  const s = await staff(c);
+  humanOnly(s.agent);
+  const [thresholds, state, canEdit] = await Promise.all([
+    readRoomAlertThresholds(c.env.DB),
+    readRoomAlertFiringState(c.env.DB),
+    communityAdmin(c),
+  ]);
+  return c.json({
+    thresholds,
+    defaults: DEFAULT_ROOM_ALERT_THRESHOLDS,
+    firing: state.firing,
+    updatedAt: state.updatedAt,
+    canEdit,
+  });
+});
+
+roomModerationRoutes.put("/v1/moderation/room-alerts", async (c) => {
+  let outcome: "success" | "denied" | "error" = "error";
+  try {
+    const s = await staff(c);
+    humanOnly(s.agent);
+    if (!(await communityAdmin(c))) throw new HttpError(403, "community_admin_required");
+    const b = await jsonBody(c);
+    const patch = b.thresholds;
+    if (typeof patch !== "object" || patch === null || Array.isArray(patch)) {
+      throw new HttpError(400, "invalid_arguments");
+    }
+    const operationId = operationOf(b.operationId);
+    const { after } = await conflictOnDuplicate(() =>
+      writeRoomAlertThresholds(
+        c.env.DB,
+        patch as Record<string, unknown>,
+        { memberId: s.member.id, kind: "human" },
+        operationId,
+        Date.now(),
+      ),
+    );
+    const state = await readRoomAlertFiringState(c.env.DB);
+    outcome = "success";
+    return c.json({
+      thresholds: after,
+      defaults: DEFAULT_ROOM_ALERT_THRESHOLDS,
+      firing: state.firing,
+      updatedAt: state.updatedAt,
+      canEdit: true,
+    });
+  } catch (err) {
+    outcome = err instanceof HttpError && err.status < 500 ? "denied" : "error";
+    throw err;
+  } finally {
+    if (outcome !== "success") await bumpOp(c.env.DB, "room_alerts", "settings", outcome).catch(() => undefined);
   }
 });

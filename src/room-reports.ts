@@ -2,6 +2,7 @@ import { auditColumns, auditStmtIfChanged } from "./audit";
 import { normalizeRoomCode, normalizeRoomMemberId } from "./member-blocks";
 import { operationOf } from "./moderation";
 import { bumpOp } from "./ops-metrics";
+import { readRoomAlertThresholds } from "./room-alerts";
 import { HttpError, pickLocale, type Localized } from "./types";
 
 /**
@@ -1365,47 +1366,13 @@ export async function purgeExpiredRoomReportData(
 
   // 2. Operational alerts for UNCLOSED cases (never silently wipe evidence!):
   //    a) SLA-overdue open cases (`due_at <= now`, uses covering partial index `room_report_groups_open_due`).
-  //    b) Evidence approaching/past `expires_at` (`expiring_open`).
+  //    b) Evidence approaching/past `expires_at` (`expiring_open`, aligned with tunable `reportExpiringLeadHours`).
   //    c) Unreviewable open normal cases where ALL active non-agent human reviewers are recused or ineligible (`unreviewable_open`).
-  const [overdueOpen, expiringOpen, unreviewableOpen] = await Promise.all([
-    db.prepare(`
-      SELECT COUNT(*) AS n
-      FROM room_report_groups
-      WHERE closed_at IS NULL AND target_account_class = 'normal' AND due_at <= ?
-    `).bind(now).first<{ n: number }>(),
-    db.prepare(`
-      SELECT COUNT(DISTINCT e.group_id) AS n
-      FROM room_report_evidence e
-      JOIN room_report_groups g ON g.id = e.group_id
-      WHERE e.purged_at IS NULL AND e.expires_at <= ? AND g.closed_at IS NULL AND g.target_account_class = 'normal'
-    `).bind(now + EXPIRING_OPEN_ALERT_LEAD_MS).first<{ n: number }>(),
-    db.prepare(`
-      SELECT COUNT(*) AS n
-      FROM room_report_groups g
-      WHERE g.closed_at IS NULL
-        AND g.target_account_class = 'normal'
-        AND NOT EXISTS (
-          SELECT 1
-          FROM reviewers rv
-          JOIN members rm ON rm.id = rv.member_id
-          WHERE rv.revoked_at IS NULL
-            AND rm.account_class = g.target_account_class
-            AND rv.member_id <> g.target_member_id
-            AND NOT EXISTS (SELECT 1 FROM review_agents a WHERE a.member_id = rv.member_id AND a.revoked_at IS NULL)
-            AND NOT EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = rv.member_id)
-            AND NOT EXISTS (SELECT 1 FROM room_reports rr WHERE rr.room_code = g.room_code AND rr.reporter_member_id = rv.member_id)
-            AND NOT EXISTS (SELECT 1 FROM room_reports rr WHERE rr.room_code = g.room_code AND rr.target_member_id = rv.member_id)
-            AND NOT EXISTS (SELECT 1 FROM member_recent_rooms mr WHERE mr.member_id = rv.member_id AND mr.room_code = g.room_code)
-            AND (
-              NOT (g.restricted = 1 OR (g.card_id IS NOT NULL AND EXISTS (SELECT 1 FROM cards c WHERE c.id = g.card_id AND c.rating = 'R')))
-              OR (rm.age_verified_at IS NOT NULL AND rm.country_region IS NOT 'CN')
-            )
-        )
-    `).first<{ n: number }>(),
-  ]);
-  const overdueOpenAlerts = overdueOpen?.n ?? 0;
-  const expiringOpenAlerts = expiringOpen?.n ?? 0;
-  const unreviewableOpenAlerts = unreviewableOpen?.n ?? 0;
+  const alertThresholds = await readRoomAlertThresholds(db);
+  const openAlerts = await queryOpenRoomReportAlerts(db, now, alertThresholds.reportExpiringLeadHours * HOUR, 0);
+  const overdueOpenAlerts = openAlerts.overdue.total;
+  const expiringOpenAlerts = openAlerts.expiring.total;
+  const unreviewableOpenAlerts = openAlerts.unreviewable.total;
   if (overdueOpenAlerts > 0) {
     await bumpOp(db, "room_reports", "overdue_open", "alerted", overdueOpenAlerts).catch(() => undefined);
   }
@@ -1428,5 +1395,89 @@ export async function purgeExpiredRoomReportData(
     overdueOpenAlerts,
     unreviewableOpenAlerts,
     recentRoomsDeleted: recentRes.meta.changes ?? 0,
+  };
+}
+
+/**
+ * 查詢未結案一般帳號（排除 QA 測試帳號）的三類需提醒案件：
+ * - `overdue`：已逾 SLA 期限（due_at <= now）
+ * - `expiring`：未清理證據將於 `expiringLeadMs` 內到期或已到期
+ * - `unreviewable`：所有在職非代理人類審核員皆迴避或資格不符
+ */
+export async function queryOpenRoomReportAlerts(
+  db: D1Database,
+  now: number,
+  expiringLeadMs = EXPIRING_OPEN_ALERT_LEAD_MS,
+  sampleLimit = 5,
+): Promise<{
+  overdue: { total: number; groupIds: string[] };
+  expiring: { total: number; groupIds: string[] };
+  unreviewable: { total: number; groupIds: string[] };
+}> {
+  const limit = Math.max(0, Math.min(20, Math.floor(sampleLimit)));
+  const unreviewableWhere = `
+    g.closed_at IS NULL
+      AND g.target_account_class = 'normal'
+      AND NOT EXISTS (
+        SELECT 1
+        FROM reviewers rv
+        JOIN members rm ON rm.id = rv.member_id
+        WHERE rv.revoked_at IS NULL
+          AND rm.account_class = g.target_account_class
+          AND rv.member_id <> g.target_member_id
+          AND NOT EXISTS (SELECT 1 FROM review_agents a WHERE a.member_id = rv.member_id AND a.revoked_at IS NULL)
+          AND NOT EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = rv.member_id)
+          AND NOT EXISTS (SELECT 1 FROM room_reports rr WHERE rr.room_code = g.room_code AND rr.reporter_member_id = rv.member_id)
+          AND NOT EXISTS (SELECT 1 FROM room_reports rr WHERE rr.room_code = g.room_code AND rr.target_member_id = rv.member_id)
+          AND NOT EXISTS (SELECT 1 FROM member_recent_rooms mr WHERE mr.member_id = rv.member_id AND mr.room_code = g.room_code)
+          AND (
+            NOT (g.restricted = 1 OR (g.card_id IS NOT NULL AND EXISTS (SELECT 1 FROM cards c WHERE c.id = g.card_id AND c.rating = 'R')))
+            OR (rm.age_verified_at IS NOT NULL AND rm.country_region IS NOT 'CN')
+          )
+      )
+  `;
+  const [overdueCount, expiringCount, unreviewableCount, overdueIds, expiringIds, unreviewableIds] = await Promise.all([
+    db.prepare(`
+      SELECT COUNT(*) AS n
+      FROM room_report_groups
+      WHERE closed_at IS NULL AND target_account_class = 'normal' AND due_at <= ?
+    `).bind(now).first<{ n: number }>(),
+    db.prepare(`
+      SELECT COUNT(DISTINCT e.group_id) AS n
+      FROM room_report_evidence e
+      JOIN room_report_groups g ON g.id = e.group_id
+      WHERE e.purged_at IS NULL AND e.expires_at <= ? AND g.closed_at IS NULL AND g.target_account_class = 'normal'
+    `).bind(now + expiringLeadMs).first<{ n: number }>(),
+    db.prepare(`SELECT COUNT(*) AS n FROM room_report_groups g WHERE ${unreviewableWhere}`).first<{ n: number }>(),
+    limit > 0
+      ? db.prepare(`
+          SELECT id FROM room_report_groups
+          WHERE closed_at IS NULL AND target_account_class = 'normal' AND due_at <= ?
+          ORDER BY due_at ASC, id ASC LIMIT ?
+        `).bind(now, limit).all<{ id: string }>()
+      : Promise.resolve({ results: [] as Array<{ id: string }> }),
+    limit > 0
+      ? db.prepare(`
+          SELECT e.group_id AS id, MIN(e.expires_at) AS min_exp
+          FROM room_report_evidence e
+          JOIN room_report_groups g ON g.id = e.group_id
+          WHERE e.purged_at IS NULL AND e.expires_at <= ? AND g.closed_at IS NULL AND g.target_account_class = 'normal'
+          GROUP BY e.group_id
+          ORDER BY min_exp ASC, e.group_id ASC LIMIT ?
+        `).bind(now + expiringLeadMs, limit).all<{ id: string }>()
+      : Promise.resolve({ results: [] as Array<{ id: string }> }),
+    limit > 0
+      ? db.prepare(`
+          SELECT g.id FROM room_report_groups g
+          WHERE ${unreviewableWhere}
+          ORDER BY g.due_at ASC, g.id ASC LIMIT ?
+        `).bind(limit).all<{ id: string }>()
+      : Promise.resolve({ results: [] as Array<{ id: string }> }),
+  ]);
+
+  return {
+    overdue: { total: overdueCount?.n ?? 0, groupIds: overdueIds.results.map((r) => r.id) },
+    expiring: { total: expiringCount?.n ?? 0, groupIds: expiringIds.results.map((r) => r.id) },
+    unreviewable: { total: unreviewableCount?.n ?? 0, groupIds: unreviewableIds.results.map((r) => r.id) },
   };
 }

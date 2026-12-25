@@ -3,6 +3,7 @@ import { CARD_REPORT_REASONS } from "../shared/card-reports";
 import { cardRewardBacklog } from "./card-reward-service";
 import { allowedApiProxyRequest, PROXY_ROUTES, proxyRoute } from './api-proxy';
 import { flushMetrics, recordOpsMetric } from "./metrics-buffer";
+import { ROOM_ALERT_SIGNALS, readRoomAlertFiringState } from "./room-alerts";
 
 /**
  * 各功能的操作計數，共用一張表、依 metric 分開輸出。每個 metric 列舉自己的合法值，
@@ -46,6 +47,20 @@ const METRICS = {
     name: "hearthroom_room_entry_total",
     help: "Multiplayer room opening, invite reads, entry and next-room requests at the site gate, by outcome.",
     label: "operation", operations: ["open", "extensions", "invite", "enter", "next", "attend"], outcomes: ["success", "denied", "error"],
+  },
+  room_runtime: {
+    name: "hearthroom_room_runtime_total",
+    help: "Throttled multiplayer room runtime signals reported internally by the rooms Worker (resume, message faults, lead pauses).",
+    label: "event",
+    operations: ["resume", "message", "lead"],
+    outcomes: ["ok", "refused", "room_unhealthy", "room_message_failed", "paused"],
+  },
+  room_alerts: {
+    name: "hearthroom_room_alerts_total",
+    help: "Multiplayer room anomaly evaluations, internal telemetry ingests, threshold setting updates, and overdue report reminders.",
+    label: "operation",
+    operations: ["evaluate", "report_reminder", "telemetry_ingest", "settings"],
+    outcomes: ["success", "firing", "sent", "skipped", "cooldown", "denied", "error"],
   },
   room_moderation: {
     name: "hearthroom_room_moderation_total",
@@ -443,6 +458,11 @@ export async function opsMetrics(db: D1Database, proxyMetricKey = DEFAULT_PROXY_
   const rewards = await rewardBacklogSample(db);
   out.push("# HELP hearthroom_card_reward_due_cards Unpaid eligible or in-flight card grants.", "# TYPE hearthroom_card_reward_due_cards gauge", `hearthroom_card_reward_due_cards ${rewards.total}`,
     "# HELP hearthroom_card_reward_due_overdue_cards Unpaid card grants outstanding for at least one hour.", "# TYPE hearthroom_card_reward_due_overdue_cards gauge", `hearthroom_card_reward_due_overdue_cards ${rewards.overdue}`);
+  const roomAlerts = await readRoomAlertFiringState(db);
+  out.push("# HELP hearthroom_room_alert_firing Multiplayer room anomaly alert state (1 = firing, 0 = ok), evaluated with low-traffic floors.", "# TYPE hearthroom_room_alert_firing gauge");
+  for (const signal of ROOM_ALERT_SIGNALS) {
+    out.push(`hearthroom_room_alert_firing{signal="${signal}"} ${roomAlerts.firing[signal]}`);
+  }
   return out.join("\n") + "\n";
 }
 

@@ -1,5 +1,8 @@
 import { providerModerationWebhook } from './card-moderation-webhook';
 import { deliverCardReportAlerts } from "./card-report-alerts";
+import { evaluateRoomAnomalyAlerts, RoomTelemetryEntrypoint } from "./room-alerts";
+import { deliverRoomReportDeadlineAlerts } from "./room-report-alerts";
+export { RoomTelemetryEntrypoint };
 import { moderationCaseViewRoutes } from "./moderation-case-view";
 import { moderationProposalRoutes, proposalById, proposalForCard, reconcileModerationProposals } from "./moderation-proposals";
 import { reviewerNames } from "./reviewer-name";
@@ -4437,6 +4440,7 @@ export default {
     }
     if(event.cron===RANK_RETRY_CRON){
       run(deliverCardReportAlerts(cronEnv.DB,cronEnv.CARD_REPORT_DISCORD_WEBHOOK,event.scheduledTime,fetch,cronEnv.COMMUNITY_SITE_URL).catch(() => console.warn("Card report reminder delivery unavailable")));
+      run(evaluateRoomAnomalyAlerts(cronEnv.DB, event.scheduledTime).catch(() => console.warn("Room anomaly alert evaluation unavailable")));
       run(markCardReportsOverdue(cronEnv.DB,event.scheduledTime).catch(() => console.warn("Card report SLA sweep unavailable")));
       run(refreshPublicCatalogProof(env,'cron'));
       if (cronEnv.PUBLIC_CATALOG_SYNC_ENABLED === "true") run(maintainCatalogCounts(cronEnv,event.scheduledTime).catch(() => console.warn('Public catalog counts sync unavailable')));
@@ -4488,6 +4492,8 @@ export default {
         .catch(async () => { console.warn('Room report retention purge unavailable'); await bumpOp(cronEnv.DB, 'room_reports', 'purge', 'error'); }));
       // 進行中的房間：卡片被撤回就收房、停權的帳號移出、文字規則改了就送
       run(reviewActiveRooms(cronEnv, event.scheduledTime).catch(() => { console.warn('Active room review unavailable'); }));
+      run(deliverRoomReportDeadlineAlerts(cronEnv.DB, cronEnv.CARD_REPORT_DISCORD_WEBHOOK, event.scheduledTime, fetch, cronEnv.COMMUNITY_SITE_URL)
+        .catch(() => console.warn('Room report deadline alert delivery unavailable')));
       // 聯機房間鎖定卡片版本的過期快照保底清理
       run(sweepExpiredRoomCardVersions(cronEnv, event.scheduledTime).catch(() => { console.warn('Room card version snapshot sweep unavailable'); }));
       // 審卡 V2：更新差異的摘要補漏（送審後當下沒算成的、0146 之前就在排隊的單）。每 5 分鐘 3 張：
