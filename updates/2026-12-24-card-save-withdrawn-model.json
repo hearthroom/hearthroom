@@ -1,6 +1,7 @@
 {
   "tier": "fix",
   "audience": "authors",
+  "draft": true,
   "title": {
     "zh-Hant": "卡片指定的模型下架後，修改其他內容現在可以正常儲存。",
     "zh-Hans": "卡片指定的模型下架后，修改其他内容现在可以正常保存。",

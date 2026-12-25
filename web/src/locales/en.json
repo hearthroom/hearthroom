@@ -685,8 +685,6 @@
   "state.temporaryBusy": "The server is busy right now. Refresh to try again.",
   "state.refresh": "Refresh",
   "error.invalidArguments": "Some fields are invalid. Check the content and try again.",
-  "error.invalidArguments.model_unavailable": "The card’s model isn’t available, so your changes weren’t saved. Switch to an available model or remove the model setting, then save again.",
-  "error.invalidArguments.model_unconfirmed": "We can’t check the card’s model right now, so your changes weren’t saved. Please try again later.",
   "error.roleInReview": "This card is under review on the main site and cannot be edited until it finishes.",
   "error.visibilityRequiresReview": "Publishing this card requires passing the main-site review first.",
   "error.publicRoleRequiresClone": "This is someone else's public card. Clone it before editing.",
