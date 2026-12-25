@@ -75,7 +75,8 @@ async function load(more=false,auto=false){
  try{
   const value=await fetchSpendBoard(id,await session.accessToken()??undefined,more?board.value?.nextOffset??0:0);
   if(current!==generation||id!==props.cardId)return;
-  board.value=more&&board.value?{...value,list:[...board.value.list,...value.list]}:value;
+  // A later page may come without the viewer's own figure; the one already shown still stands.
+  board.value=more&&board.value?{...value,list:[...board.value.list,...value.list],authorCredits:value.authorCredits??board.value.authorCredits,viewerCredits:value.viewerCredits??board.value.viewerCredits}:value;
  }catch(e){
   if(current!==generation)return;
   if(more)moreError.value=true;

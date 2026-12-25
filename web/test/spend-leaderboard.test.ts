@@ -112,6 +112,20 @@ it('shows the author their own spend beside the board without a rank',async()=>{
  expect(mine.querySelector('span')?.textContent).toContain(formatCredits('1234',i18n.global.locale.value));
  expect(document.querySelectorAll('.spend-sheet .spend-list>li')).toHaveLength(1);
 });
+it('keeps the figure already shown when a later page arrives without it',async()=>{
+ vi.stubGlobal('ResizeObserver',class {observe(){}disconnect(){}});
+ for(const [selfState,field,shown] of [['author','authorCredits','.spend-summary__mine'],['unranked','viewerCredits','.spend-summary__live']] as const){
+  const page=(rank:number,extra:object)=>({list:[{rank,credits:'500',anonymous:true,isSelf:false}],self:null,selfState,total:2,nextOffset:rank===1?1:null,...extra});
+  mocks.board.mockImplementation(async(_id:string,_token:unknown,offset=0)=>offset?page(2,{}):page(1,{[field]:'1234'}));
+  const host=document.createElement('div');document.body.append(host);
+  app=createApp(CardSpendLeaderboard,{cardId:'fixture'});app.use(i18n);app.mount(host);await flush();
+  host.querySelector<HTMLButtonElement>('.spend-mobile button')!.click();await flush();
+  document.querySelector<HTMLButtonElement>('.spend-more')!.click();await flush();
+  expect(document.querySelectorAll('.spend-sheet .spend-list>li')).toHaveLength(2);
+  expect(host.querySelector(shown)?.textContent).toContain(formatCredits('1234',i18n.global.locale.value));
+  app.unmount();document.body.innerHTML='';
+ }
+});
 it('keeps the rank on the saved board while the footer shows the viewer\'s live spend',async()=>{
  vi.stubGlobal('ResizeObserver',class {observe(){}disconnect(){}});
  const loc=i18n.global.locale.value,points=(v:string)=>i18n.global.t('spendBoard.pointsAmount',{points:formatCredits(v,loc)});
