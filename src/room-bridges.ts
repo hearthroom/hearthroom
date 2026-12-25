@@ -36,8 +36,8 @@ export const roomReportBridge = (env: Env): RoomReportBridge | null => roomsOf(e
       ok: true,
       evidence: {
         roomCode, targetAccountKey: target, cardId: played?.card_id ?? null, cardName: played?.card_name, cardVersion: version,
-        // 查不到卡片時當作限制級，只給能看的審核員
-        restricted: !card || isAdult(card) || pinned?.is_unlisted === 1,
+        // 查不到卡片時當作限制級，只給能看的審核員；不公開（1）與作者測試房（2）一併受限
+        restricted: !card || isAdult(card) || Boolean(pinned?.is_unlisted),
         roomEndedAt: endedAt, retentionMs: DEFAULT_ROOM_RETENTION_MS, participantAccountKeys: people,
         messages: messages.map(({ seq, at, from, lead, text }) => ({ seq, at, speakerRole: roleOf(from), asLead: lead, text })),
       },

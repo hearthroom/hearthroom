@@ -25,6 +25,7 @@ export interface WorkReadIdentity {sourceRoleId:string;workId:string;targetRoleI
 export interface CurrentWorkRead extends WorkReadIdentity {
  managed:boolean;access:WorkAccess|'';restriction:WorkRestriction|'';epoch:number;
  shareRoleId:string;approvedRoleId:string;targetReadable:boolean;listed:boolean;
+ requiresReview?:boolean;sourceLive?:boolean;providerRestriction?:'none'|'takedown';
 }
 const keyOf=(item:WorkReadIdentity)=>JSON.stringify([item.sourceRoleId,item.workId,item.targetRoleId]);
 
@@ -59,6 +60,9 @@ async function policyAttempt(env:Env,key:string,items:WorkReadIdentity[]):Promis
  for(const item of body.items){
   if(!item||!expected.delete(keyOf(item))||typeof item.managed!=='boolean'||!Number.isSafeInteger(item.epoch)||item.epoch<0
    ||typeof item.targetReadable!=='boolean'||typeof item.listed!=='boolean'||typeof item.shareRoleId!=='string'||typeof item.approvedRoleId!=='string'
+   ||(item.requiresReview!==undefined&&typeof item.requiresReview!=='boolean')
+   ||(item.sourceLive!==undefined&&typeof item.sourceLive!=='boolean')
+   ||(item.providerRestriction!==undefined&&!['none','takedown'].includes(item.providerRestriction))
    ||(item.managed&&(!['private','unlisted','public'].includes(item.access)||!['none','delisted','suspended'].includes(item.restriction)||item.epoch<1)))throw new ReadFailure('invalid_response');
  }
  if(expected.size)throw new ReadFailure('invalid_response');
