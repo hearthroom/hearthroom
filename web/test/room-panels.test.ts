@@ -725,17 +725,24 @@ describe("AI 積分", () => {
     await click("pay-submit");
     expect(byId("pay-limit")).toBeNull();
     expect(byId("room-pay-limit")).not.toBeNull();
-    await click(button("關閉"));
+    await click("room-pay-close");
     expect(byId("room-pay-limit")).toBeNull();
   });
 
-  it("積分不夠下一則：本人看到儲值與停止支付，補了積分就收掉", async () => {
-    const { push } = await start(paused("credits"));
+  it("積分不夠下一則：本人看到儲值，收得起來，原因與停止支付仍在面板裡；補了積分就收掉", async () => {
+    const { panels, push } = await start(paused("credits"));
     const bar = byId("room-pay-credits")!;
     expect(bar.textContent).toContain("AI 暫停中，遊戲照常進行");
     expect(bar.textContent).toContain("目前積分不足以產生這次回覆。");
     expect(bar.querySelector("a")!.textContent).toBe("儲值");
+    await click("room-pay-close");
+    expect(byId("room-pay-credits")).toBeNull();
+    panels.value.open("payment"); await flush();
+    expect(byId("payment-paused")!.textContent).toBe("目前積分不足以產生這次回覆。");
+    expect(byId("payment-topup")!.textContent).toBe("儲值");
+    expect(byId("payment-stop")).not.toBeNull();
     await push(mineNow({}, { revision: 3 }));
+    expect(byId("payment-paused")).toBeNull();
     expect(byId("room-pay-credits")).toBeNull();
   });
 
@@ -756,7 +763,7 @@ describe("AI 積分", () => {
     await push(others(2));
     await push({ ...none, revision: 3 });
     expect(byId("room-pay-dropped")!.textContent).toContain("有人支付積分，就能接著用 AI");
-    await click(button("關閉"));
+    await click("room-pay-close");
     expect(byId("room-pay-dropped")).toBeNull();
     // 只說一次；想接手的人從成員面板付
     await push(others(4));
