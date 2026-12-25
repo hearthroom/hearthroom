@@ -7,6 +7,9 @@ import { roomConformance } from "../../stage/src/common/__tests__/room-conforman
 import { RoomEngine } from "../../stage/src/common/room-engine";
 import { alarmOf, drained, harness, stubOf, wait } from "./harness";
 import { MARK } from "./worker";
+import entrance from "../src/index";
+import type { Env } from "../src/room";
+import { signTicket } from "../src/ticket";
 
 roomConformance({ describe, expect, it } as never, "Durable Object", () => harness());
 
@@ -38,6 +41,24 @@ it("假的、過期的、別間的入場券在門口就擋掉，不會叫醒房�
   vi.setSystemTime(Date.now() + 31_000);
   expect((await dial(made.ticket)).status).toBe(404);
   expect(asked).toBe(0);
+});
+
+it("同一張憑證連太多次：在門口就擋，不叫醒房間，記一筆；假的憑證不占次數", async () => {
+  const code = "FFFFFFFFFF";
+  const secret = "test-only";
+  let woken = 0; const keys: string[] = []; const points: string[][] = [];
+  const env = {
+    ROOM_TICKET_SECRET: secret,
+    ROOMS: { idFromName: (name: string) => name, get: () => ({ fetch: async () => { woken += 1; return new Response(null, { status: 404 }); } }) },
+    ROOM_DIALS: { limit: async ({ key }: { key: string }) => { keys.push(key); return { success: keys.filter((k) => k === key).length <= 10 }; } },
+    ROOM_EVENTS: { writeDataPoint: (p: { blobs: string[] }) => { points.push(p.blobs); } },
+  } as unknown as Env;
+  const [spent, other] = [await signTicket(secret, code, Date.now() + 86_400_000), await signTicket(secret, code, Date.now() + 86_400_000)];
+  const dial = async (ticket: string) => (await entrance.fetch!(new Request(`https://rooms.test/r/${code}`, { headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": `room.v1, ${ticket}` } }) as never, env)).status;
+  await dial(`${spent}x`);
+  const seen = []; for (let i = 0; i < 12; i += 1) seen.push(await dial(spent));
+  expect([seen, woken, keys.length, points]).toEqual([[...Array(10).fill(404), 429, 429], 10, 12, [["dial", "limited"], ["dial", "limited"]]]);
+  expect([await dial(other), woken]).toEqual([404, 11]);
 });
 
 /** 等到成立，最多 10 秒。不用 vi.waitFor：它每等一次就把測試的時鐘往前推，配額會跟著補回來。 */
