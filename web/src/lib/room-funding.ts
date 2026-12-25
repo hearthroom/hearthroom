@@ -122,7 +122,7 @@ export function useRoomFunding(deps: {
   told(event: FundingEvent): void;
 }) {
   const state = shallowRef<FundingState | null>(null);
-  /** 看著付款停下來的：這時才請人接著付。還沒有人付過的房間由卡片的等待室說。 */
+  /** 看著別人的付款停下來的：這時才請人接著付。還沒有人付過的房間由卡片的等待室說；自己停的不用再請他。 */
   const dropped = shallowRef(false);
   let run = 0, timer: ReturnType<typeof setTimeout> | undefined, notReady = 0, failures = 0, reopened = false;
   const seen = new Set<string>(), ended = new Set<string>();
@@ -141,7 +141,7 @@ export function useRoomFunding(deps: {
       if (before && seen.has(mine.segmentId)) deps.told({ kind: "ended", roomId: room, segmentId: mine.segmentId, result: mine.result });
     }
     if (segment?.status === "active" || !next.available) dropped.value = false;
-    else if (before?.segment && !segment) dropped.value = true;
+    else if (before?.segment && !segment) dropped.value = !before.segment.payers[0]?.isSelf;
   }
 
   async function refresh(): Promise<void> {

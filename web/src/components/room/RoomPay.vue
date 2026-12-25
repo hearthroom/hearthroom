@@ -179,8 +179,8 @@ async function submit() {
       <p v-if="message === 'changed'" class="notice" role="alert">{{ $t("rooms.pay.changed") }}</p>
     </template>
     <p v-if="message === 'retry'" class="notice notice--error" role="alert">{{ $t("rooms.actionFailed") }}</p>
-    <div class="modal__actions">
-      <button type="button" class="btn" :disabled="sending" @click="emit('close')">{{ $t("dialog.cancel") }}</button>
+    <!-- 不另外放「取消」：右上角就是關閉。說明長，按鈕固定在面板底部，小手機上不用捲才找得到 -->
+    <div class="modal__actions pay__actions">
       <button v-if="!quote && message === 'retry'" type="button" class="btn btn--primary" @click="message = ''; load()">{{ $t("rooms.reload") }}</button>
       <button v-else type="button" class="btn btn--primary" :disabled="!canPay" :aria-busy="sending" data-testid="pay-submit" @click="submit">{{ total === null ? $t(raising ? "rooms.pay.raise" : "rooms.pay.title") : $t(raising ? "rooms.pay.raiseTo" : "rooms.pay.submit", { n: whole(total) }) }}</button>
     </div>
@@ -200,5 +200,6 @@ async function submit() {
 .pay__terms { display: grid; gap: var(--s-1); margin: 0; padding-inline-start: 1.2em; font-size: 14px; line-height: 1.55; color: var(--text-2); }
 .pay__terms:empty { display: none; }
 .pay__terms li:first-child { color: var(--text); }
+.pay__actions { position: sticky; bottom: 0; margin-bottom: calc(-1 * var(--s-4)); padding-block: var(--s-2) var(--s-4); background: var(--surface); }
 .pay__link { font-size: 14px; color: var(--text-2); text-decoration: underline; }
 </style>

@@ -205,10 +205,13 @@ const payStep = computed<View | null>(() => {
 });
 const confirm = computed(() => payer.value?.isSelf ? money.value?.mine?.confirm ?? null : null);
 const payHidden = ref(false);
+/** 等付款的人確認時，其他人只看到 AI 停了、在等誰；沒有要他們做的事。 */
+const waitingFor = computed(() => money.value?.ai.status === "waiting_payer" && payer.value && !payer.value.isSelf ? nameOf(payer.value.memberId) : "");
 /** 一次只出一條：要付款的人同意優先，其次才是請人接著付。房間要結束時都不出。 */
-const payBar = computed(() => !state.value || closing.value !== null || paused.value ? null : confirm.value ? "confirm" as const
+const payBar = computed(() => !state.value || closing.value !== null || paused.value ? null : confirm.value ? "confirm" as const : waitingFor.value ? "waiting" as const
   : funding.dropped.value && money.value?.available && money.value.ai.status === "needs_payer" && !payHidden.value ? "dropped" as const : null);
-watch(funding.dropped, () => { payHidden.value = false; });
+// 請人接著付只說一次：收起過、或已經有人接過，這間房就不再出現；之後從成員面板付
+watch([() => state.value?.funding?.roomId, funding.dropped], ([id, on], [was, before]) => { if (id !== was) payHidden.value = false; else if (before && !on) payHidden.value = true; });
 // 自己付的那一段收尾了，或這時已經有別人在付：開著的付款面板不留著
 watch(payer, (now) => { if ((view.value?.name === "payment" && !now?.isSelf) || (view.value?.name === "pay" && !view.value.segmentId && now && !now.isSelf)) void closeAll(); });
 
@@ -259,7 +262,7 @@ const title = computed(() => {
   switch (v?.name) {
     case "restricted": return t("rooms.restricted.title");
     case "pay": return payTitle.value;
-    case "payment": return t("rooms.pay.byYou");
+    case "payment": return t("rooms.pay.method");
     case "spending": return t("rooms.spending.title");
     case "invite": return t("rooms.invite.title");
     case "members": return t("rooms.members.title");
@@ -289,10 +292,10 @@ const title = computed(() => {
     <Teleport v-if="payBar" to="body">
       <section class="room-paused room-bar" :role="payBar === 'confirm' ? 'alert' : 'status'" :data-testid="`room-pay-${payBar}`">
         <div class="room-bar__text">
-          <strong>{{ payBar === "dropped" ? $t("rooms.pay.dropped") : confirm!.kind === "total" ? $t("rooms.pay.used", { n: whole(confirm!.totalLimit.from) }) : $t("rooms.pay.confirm") }}</strong>
-          <p v-if="payBar === 'confirm' && confirm!.kind === 'per_call'">{{ $t("rooms.pay.confirmCall", { from: whole(confirm!.perCallLimit.from), to: whole(confirm!.perCallLimit.to), total: whole(confirm!.totalLimit.to) }) }}</p>
+          <strong>{{ $t("rooms.pay.aiPaused") }}</strong>
+          <p>{{ payBar === "dropped" ? $t("rooms.pay.dropped") : payBar === "waiting" ? $t("rooms.pay.waiting", { name: waitingFor }) : confirm!.kind === "total" ? $t("rooms.pay.used", { n: whole(confirm!.totalLimit.from) }) : $t("rooms.pay.confirmCall", { from: whole(confirm!.perCallLimit.from), to: whole(confirm!.perCallLimit.to), total: whole(confirm!.totalLimit.to) }) }}</p>
         </div>
-        <div class="room-bar__actions">
+        <div v-if="payBar !== 'waiting'" class="room-bar__actions">
           <template v-if="payBar === 'dropped'">
             <button type="button" class="btn" @click="payHidden = true">{{ $t("rooms.pay.close") }}</button>
             <button type="button" class="btn btn--primary" data-testid="room-pay-open" @click="open('payment')">{{ $t("rooms.pay.title") }}</button>
@@ -390,7 +393,7 @@ const title = computed(() => {
     </PresetSheet>
 
     <Teleport to="body">
-      <ActionToast v-if="toast" class="room-toast" :message="toast.message" :action-label="toast.label" :busy="busy" @action="toast.act?.()" @dismiss="toast = null" />
+      <ActionToast v-if="toast" class="room-toast" :class="{ 'room-toast--top': payBar || paused }" :message="toast.message" :action-label="toast.label" :busy="busy" @action="toast.act?.()" @dismiss="toast = null" />
     </Teleport>
   </template>
 </template>
@@ -412,6 +415,8 @@ const title = computed(() => {
 /* 停住的橫條與失敗提示都壓過安裝提示（z-index 95），不然看不到，「再試一次」也按不到。
    提示一句話加一顆按鈕，不讓它縮成半個螢幕寬 */
 .room-toast { width: max-content; z-index: 97; }
+/* 下方已經有橫條時換到上面，不蓋住它的字與按鈕 */
+.room-toast--top { bottom: auto; top: calc(72px + env(safe-area-inset-top)); }
 .room-paused {
   position: fixed; z-index: 96; left: 50%; bottom: calc(var(--s-3) + env(safe-area-inset-bottom)); transform: translateX(-50%);
   width: min(560px, calc(100vw - 2 * var(--s-3))); padding: var(--s-3) var(--s-4);

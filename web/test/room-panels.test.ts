@@ -575,15 +575,15 @@ describe("付款", () => {
   it("從成員面板付款：按鈕寫最多多少，送出的就是畫面上的那一份報價", async () => {
     const { panels } = await start(none);
     panels.value.open("members"); await flush();
-    expect(byId("room-payment")!.textContent).toContain("目前沒有人付款");
+    expect(byId("room-payment")!.textContent).toContain("目前沒有人支付");
     await click("room-payment");
-    expect(byId("pay-submit")!.textContent).toBe("付款，最多 240 積分");
-    expect(text()).toContain("最多付 240 積分（大約 1 局）");
+    expect(byId("pay-submit")!.textContent).toBe("支付，最多 240 積分");
+    expect(text()).toContain("最多支付 240 積分（大約 1 局）");
     replies["POST /room-funding/start"] = () => ({ body: mineNow() });
     await click("pay-submit");
     expect(at("start").map((r) => r.body)).toEqual([{ roomId: "r1", previousRoomId: null, mode: "host_pays", totalLimit: 240, perCallLimit: 18, termsHash: "h1" }]);
     expect(byId("pay-submit")).toBeNull();
-    expect(text()).toContain("由你付款，最多 240 積分");
+    expect(text()).toContain("AI 積分由你支付，最多 240 積分");
   });
 
   it("費用剛好變了：換上新的數字要他再按一次，不會自動送出", async () => {
@@ -606,24 +606,26 @@ describe("付款", () => {
     funding = { ...none, revision: 3, ai: { status: "ready" }, segment: { segmentId: "s9", mode: "host_pays", status: "active", payers: [{ memberId: "yu", isSelf: false }] } };
     await click("pay-submit");
     expect(byId("pay-submit")).toBeNull();
-    expect(text()).toContain("由小羽付款，你不用付積分");
+    expect(text()).toContain("AI 積分由小羽支付，你不用付");
     expect(text()).not.toContain("請再試一次");
   });
 
   it("自己付款：按停止付款就停，不再問；結清後說花了多少", async () => {
     const { panels } = await start(mineNow());
     panels.value.open("payment"); await flush();
-    expect(text()).toContain("付款結束後顯示");
+    expect(text()).toContain("結束後顯示");
     replies["POST /room-funding/stop"] = () => ({ body: { ...none, revision: 3, mine: { ...mineNow().mine, status: "settled", spent: 214, result: { charged: 214, returned: 26, expired: 0, refunded: 0 } } } });
     await click("payment-stop");
     expect(at("stop")).toHaveLength(1);
     expect(byId("payment-stop")).toBeNull();
-    expect(text()).toContain("花了 214 積分，退回 26 積分");
+    expect(text()).toContain("用了 214 積分，退回 26 積分");
+    // 剛停的人不用再請他付
+    expect(byId("room-pay-dropped")).toBeNull();
   });
 
   it("每次最多付的變高：只有付款的人看到橫條，同意時送的是他看到的數字", async () => {
     await start(mineNow({ confirm: { kind: "per_call", perCallLimit: { from: 18, to: 30 }, totalLimit: { from: 240, to: 240 }, expiresAt: "2026-12-26T00:00:00Z", termsHash: "h3" } }));
-    expect(byId("room-pay-confirm")!.textContent).toContain("18 → 30");
+    expect(byId("room-pay-confirm")!.textContent).toContain("AI 每次回覆最多 30 積分（原本 18）");
     replies["POST /room-funding/limits"] = () => ({ body: { ...mineNow(), revision: 3 } });
     await click("room-pay-agree");
     expect(at("limits").map((r) => r.body)).toEqual([{ roomId: "r1", segmentId: "s1", totalLimit: 240, perCallLimit: 30, termsHash: "h3" }]);
@@ -631,12 +633,26 @@ describe("付款", () => {
   });
 
   it("付款停下來才請人接著付，可以收起；從沒人付過的房間不出現", async () => {
-    const { push } = await start(none);
+    const { panels, push } = await start(none);
     expect(byId("room-pay-dropped")).toBeNull();
     await push({ ...none, revision: 2, ai: { status: "ready" }, segment: { segmentId: "s2", mode: "host_pays", status: "active", payers: [{ memberId: "yu", isSelf: false }] } });
     await push({ ...none, revision: 3 });
-    expect(byId("room-pay-dropped")!.textContent).toContain("有人付款就能接著用 AI");
+    expect(byId("room-pay-dropped")!.textContent).toContain("有人支付積分，就能接著用 AI");
     await click(button("關閉"));
     expect(byId("room-pay-dropped")).toBeNull();
+    // 只說一次；想接手的人從成員面板付
+    await push({ ...none, revision: 4, ai: { status: "ready" }, segment: { segmentId: "s3", mode: "host_pays", status: "active", payers: [{ memberId: "yu", isSelf: false }] } });
+    await push({ ...none, revision: 5 });
+    expect(byId("room-pay-dropped")).toBeNull();
+    panels.value.open("members"); await flush();
+    await click("room-payment");
+    expect(byId("pay-submit")).not.toBeNull();
+  });
+
+  it("等付款的人確認時，其他人看得出是 AI 停了、遊戲照常，沒有要按的東西", async () => {
+    await start({ ...none, ai: { status: "waiting_payer" }, segment: { segmentId: "s2", mode: "host_pays", status: "active", payers: [{ memberId: "yu", isSelf: false }] } });
+    expect(byId("room-pay-waiting")!.textContent).toContain("AI 暫停中，遊戲照常進行");
+    expect(byId("room-pay-waiting")!.textContent).toContain("等小羽確認積分上限");
+    expect(byId("room-pay-waiting")!.querySelector("button")).toBeNull();
   });
 });
