@@ -71,10 +71,10 @@ export class Room extends DurableObject<Env> {
 
   /** 上一間要把人帶過來之前先問：還在嗎、他進得來嗎。 */
   async entry(accountKey: string, spectator: boolean): Promise<RoomEntry> { return this.engine?.entry(accountKey, spectator) ?? "gone"; }
-  /** 這一間已經結束，但開好的下一間還在、他又是原本的成員，就告訴他入口。別間還是這一間結束的，對其他人都一樣。 */
+  /** 這一間已經結束，但開好的下一間還在、他又是原本的成員，就告訴他入口。別間還是這一間結束的，對其他人都一樣。問不到就不帶入口。 */
   private async unavailable(accountKey: string) {
     const trace = this.trace();
-    const found = trace && Date.now() < trace.until && trace.members.includes(accountKey) && (await this.stub(trace.next).entry(accountKey, false)) !== "gone";
+    const found = trace && Date.now() < trace.until && trace.members.includes(accountKey) && (await this.stub(trace.next).entry(accountKey, false).catch(() => "gone" as const)) !== "gone";
     return roomError("ROOM_UNAVAILABLE", undefined, found ? { next: trace.next } : undefined);
   }
   private trace(): RoomTrace | null {

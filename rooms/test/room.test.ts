@@ -1,5 +1,5 @@
 /** 房間服務跑跟本機假房間同一套一致性測試，再加上只有正式服務才有的行為。 */
-import { runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
+import { evictDurableObject, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { roomCreateArgs } from "../../stage/src/common/room";
 import type { RoomTicket } from "../../stage/src/common/room-socket";
@@ -76,6 +76,40 @@ it("房間結束就刪掉全部內容；開過下一間的只留入口與原本�
     await runDurableObjectAlarm(stubOf(code));
     expect(await tables(code)).toEqual([]);
   }
+});
+
+it("一條連線一接上就送太大的內容，或剛醒來就重複要整間：只收掉他自己，別人不斷線", async () => {
+  const enter = async (body: object) => (await SELF.fetch("http://rooms.test/dev/enter", { method: "POST", body: JSON.stringify(body) })).json<RoomTicket & { code: string }>();
+  const dial = async (made: RoomTicket) => {
+    const ws = (await SELF.fetch(made.url.replace(/^ws/, "http"), { headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": `room.v1, ${made.ticket}` } })).webSocket!;
+    const at = { ws, code: 0 };
+    ws.addEventListener("close", (e) => { at.code = e.code; });
+    ws.accept();
+    return at;
+  };
+  const made = await enter({ account: "a", name: "A", create: { capacity: 3 } });
+  const host = await dial(made);
+  host.ws.send(JSON.stringify({ t: "hello", since: 0 })); await wait(30);
+  const big = await dial(await enter({ account: "b", name: "B", code: made.code }));
+  big.ws.send("x".repeat(1_500_000)); await wait(50);
+  expect([host.code, big.code]).toEqual([0, 4003]);
+  const again = await dial(await enter({ account: "c", name: "C", code: made.code }));
+  again.ws.send(JSON.stringify({ t: "hello", since: 0 })); await wait(30);
+  await evictDurableObject(stubOf(made.code));
+  again.ws.send(JSON.stringify({ t: "hello", since: 0 })); await wait(50);
+  expect([host.code, again.code]).toEqual([0, 4003]);
+});
+
+it("房間結束後問不到下一間：照樣回進不去，不帶入口", async () => {
+  const rooms = harness();
+  const [a, b] = [rooms.person("A"), rooms.person("B")];
+  const { code } = await a.sdk.room.create({ capacity: 2 });
+  await b.sdk.room.join({ code }); await rooms.settle();
+  await a.sdk.room.next(); await rooms.settle();
+  await b.sdk.room.end(); await rooms.settle();
+  await runInDurableObject(stubOf(code), (o) => { (o as unknown as { stub(): unknown }).stub = () => ({ entry: () => Promise.reject(new Error("unreachable")) }); });
+  const failed = await b.window().sdk.room.join({ code }).then(() => null, (e: { code: string; data?: unknown }) => [e.code, e.data]);
+  expect(failed).toEqual(["ROOM_UNAVAILABLE", undefined]);
 });
 
 it("移出人時通知不到下一間：這一間也不算移出，再按一次才兩邊都移出", async () => {
