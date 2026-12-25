@@ -106,7 +106,8 @@ function world(o = {}) {
     openRoom: async () => ({ code: "ABCDEFGHJK", client: client("host") }),
     joinRoom: async () => client("guest"),
     pay: async (_room, limit) => { w.limit = limit; },
-    spending: async () => ({ items: w.items, total: w.items.reduce((n, i) => n + i.credits, 0) }),
+    // 有隱藏行動的卡，房間結束前不給看花費
+    spending: async () => { if (!w.ended) throw new Error("room_funding_not_visible"); return { items: w.items, total: w.items.reduce((n, i) => n + i.credits, 0) }; },
     ledger: async () => w.ledger,
     gateCounts: async () => ({ closed: o.counts?.closed ?? w.closed, unreachable: o.counts?.unreachable ?? 0 }),
   };

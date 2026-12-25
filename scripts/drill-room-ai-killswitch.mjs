@@ -10,7 +10,7 @@
  * 前提：
  *   - room_ai 只開給測試分組（全開時不跑，會關掉真玩家的 AI；全關時沒東西可驗），計費伺服器保持打開。
  *   - 兩個帳號都在分組裡。付款的是房主；演練期間他不能在別間房用 AI，錢包流水沒有寫是哪一間房。
- *   - 卡片宣告了由一人支付、花費隨時看得到；--long-vars 要讓 AI 寫得夠久，切開關時還沒寫完。
+ *   - 卡片宣告了由一人支付；--long-vars 要讓 AI 寫得夠久，切開關時還沒寫完。
  * 結果有三種：PASS、FAIL，以及 INCONCLUSIVE（沒驗到，不能當作通過）。
  * 沒有涵蓋：頁面上怎麼顯示、計費伺服器那一層開關，要另外看。
  * 中途出錯會還原開關；被強制中斷時開關停在關，要手動改回。
@@ -175,6 +175,8 @@ export async function runDrill(opts, deps) {
 
     const calls = [];
     for (const step of steps) calls.push(await host.outcome(step));
+    // 有隱藏行動的卡，房間結束後才看得到花費
+    await end();
     let money = null;
     // 寫完到入帳有一點時間差；少了就等，多了不等
     for (let i = 0; i < SETTLE_TRIES; i += 1) {
@@ -187,7 +189,6 @@ export async function runDrill(opts, deps) {
       await sleep(PROBE_MS);
     }
     add("錢包流水", money.verdict, money.detail);
-    await end();
 
     const counts = await deps.gateCounts(cutAt, backAt);
     add("真的是開關擋下的", !counts ? "INCONCLUSIVE" : counts.closed < 1 ? "FAIL" : counts.unreachable > 0 ? "INCONCLUSIVE" : "PASS", counts ? `房間服務記到：開關關著 ${counts.closed} 次、問不到開關 ${counts.unreachable} 次` : "讀不到房間服務的計數");
