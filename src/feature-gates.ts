@@ -13,7 +13,7 @@ import { providerOf, requestIdentity } from "./members";
 import { siteSessionCookie } from "./session-read";
 import type { Env } from "./types";
 
-export const FEATURES = ["games", "events"] as const;
+export const FEATURES = ["games", "events", "rooms"] as const;
 export type Feature = (typeof FEATURES)[number];
 export type GateMode = { mode: "off" | "group" | "on"; group: string | null };
 
@@ -92,6 +92,9 @@ export const GAME_API = /^\/v1\/(?:me\/cards\/[^/]+\/game-review|game-tags|cards
 
 /** 卡片賽事介面：非成員同樣拿到 404。審核路徑也要擋（與遊戲不同）。 */
 export const EVENT_API = /^\/v1\/(?:card-events|me\/card-events|review\/card-events)(?:\/|$)/;
+
+/** 聯機房間玩家介面（封鎖、檢舉、近期房間）：受總開關 rooms 保護，預設關；站方審核與到期清理不受限。 */
+export const ROOM_API = /^\/v1\/(?:me\/(?:blocks|room-reports|recent-rooms)|rooms\/[^/]+\/reports)(?:\/|$)/;
 
 /** 只對成員輸出的卡片欄位。isGame 不刪而是改成 false：一般卡本來就帶 isGame:false，形狀才一樣。 */
 export const MEMBER_ONLY_CARD_FIELDS = ["promoImages", "gameTagVotes", "gameVote"] as const;

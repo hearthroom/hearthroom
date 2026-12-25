@@ -32,13 +32,14 @@ export type RoomReportReason = (typeof ROOM_REPORT_REASONS)[number];
 export const DEFAULT_ROOM_REPORT_DAILY_LIMIT = 10;
 export const MAX_ROOM_REPORT_DAILY_LIMIT = 100;
 export const ROOM_REPORT_DAILY_LIMIT_SETTING_KEY = "roomReportDailyLimit";
+export const ROOM_REPORT_EVIDENCE_LIMIT_SETTING_KEY = "roomReportEvidenceLimit";
 /** Optional hard ceiling (in days) for purging unclosed case evidence; unset = never auto-purge unclosed cases. */
 export const ROOM_REPORT_EVIDENCE_MAX_DAYS_SETTING_KEY = "roomReportEvidenceMaxDays";
 export const ROOM_REPORT_SHORT_WINDOW_MS = 10 * 60_000;
 export const ROOM_REPORT_SHORT_WINDOW_LIMIT = 3;
 export const ROOM_REPORT_REPLACE_WINDOW_LIMIT = 6;
 export const MAX_FOLLOWUP_SNIPPETS_PER_TARGET = 3;
-/** After this many distinct urgent snapshots by one reporter on one group, store compact summary + alert ops. */
+/** Default max distinct urgent evidence snapshots stored per reporter per open group (configurable 1..20). */
 export const MAX_URGENT_FULL_SNIPPETS_PER_GROUP = 8;
 export const COMPACT_URGENT_EVIDENCE_BYTES = 4_096;
 export const MAX_EVIDENCE_MESSAGES = 30;
@@ -119,7 +120,7 @@ export interface SubmitRoomReportResult {
   replaced?: boolean;
   replay?: boolean;
   deduplicated?: boolean;
-  compactCapped?: boolean;
+  overflowCounted?: boolean;
 }
 
 export interface MyRoomReportItem {
@@ -161,6 +162,10 @@ export async function readRoomReportDailyLimit(db: D1Database): Promise<number> 
   return (await readPositiveIntSetting(db, ROOM_REPORT_DAILY_LIMIT_SETTING_KEY, 1, MAX_ROOM_REPORT_DAILY_LIMIT)) ?? DEFAULT_ROOM_REPORT_DAILY_LIMIT;
 }
 
+export async function readRoomReportEvidenceLimit(db: D1Database): Promise<number> {
+  return (await readPositiveIntSetting(db, ROOM_REPORT_EVIDENCE_LIMIT_SETTING_KEY, 1, 20)) ?? MAX_URGENT_FULL_SNIPPETS_PER_GROUP;
+}
+
 export async function readRoomReportEvidenceMaxDays(db: D1Database): Promise<number | null> {
   return readPositiveIntSetting(db, ROOM_REPORT_EVIDENCE_MAX_DAYS_SETTING_KEY, 7, 3650);
 }
@@ -181,20 +186,23 @@ async function reporterCodeOf(reporterId: string): Promise<string> {
  * - Preserves only anonymized `speakerRole` (`target|reporter|ai|other_N`), `seq`, `at`, `asLead`,
  *   `fromAi`, `confirmedHumanInput`, and bounded `text` (never bystander `member_id` or card `data`).
  */
-export function sanitizeEvidencePayload(
+type SanitizedMessage = {
+  seq: number;
+  at: number;
+  speakerRole: string;
+  asLead: boolean;
+  fromAi: boolean;
+  confirmedHumanInput: boolean;
+  text: string;
+  truncated?: boolean;
+};
+
+function buildSanitizedEvidence(
   evidence: ExtractedRoomEvidence,
   anchorSeq: number | null,
   maxBytes = MAX_EVIDENCE_BYTES,
-): string {
-  const clean: Array<{
-    seq: number;
-    at: number;
-    speakerRole: string;
-    asLead: boolean;
-    fromAi: boolean;
-    confirmedHumanInput: boolean;
-    text: string;
-  }> = [];
+): { payload: string; contentCanonical: string; messages: SanitizedMessage[] } {
+  const clean: SanitizedMessage[] = [];
 
   for (const m of evidence.messages) {
     if (!m || typeof m.text !== "string" || !m.text.length) continue;
@@ -205,6 +213,8 @@ export function sanitizeEvidencePayload(
       : (m.speakerRole === "target" || m.speakerRole === "reporter" || /^other_\d+$/.test(m.speakerRole)
         ? m.speakerRole
         : "other_0");
+    const chars = Array.from(m.text);
+    const wasTruncated = chars.length > MAX_EVIDENCE_TEXT_CHARS;
     clean.push({
       seq: m.seq,
       at: Math.trunc(m.at),
@@ -212,7 +222,8 @@ export function sanitizeEvidencePayload(
       asLead: isAi ? false : Boolean(m.asLead),
       fromAi: isAi,
       confirmedHumanInput: isAi ? false : Boolean(m.confirmedHumanInput),
-      text: Array.from(m.text).slice(0, MAX_EVIDENCE_TEXT_CHARS).join(""),
+      text: wasTruncated ? chars.slice(0, MAX_EVIDENCE_TEXT_CHARS).join("") : m.text,
+      ...(wasTruncated ? { truncated: true } : {}),
     });
   }
 
@@ -233,7 +244,7 @@ export function sanitizeEvidencePayload(
   }
 
   const encoder = new TextEncoder();
-  const buildJson = (items: typeof selected, compact = false) => JSON.stringify({
+  const buildJson = (items: SanitizedMessage[], compact = false) => JSON.stringify({
     cardId: evidence.cardId,
     cardVersion: evidence.cardVersion.slice(0, 128),
     anchorSeq,
@@ -255,20 +266,34 @@ export function sanitizeEvidencePayload(
     const chars = Array.from(selected[0].text);
     let hi = Math.min(chars.length, Math.max(0, Math.floor(maxBytes / 2)));
     let lo = 0;
-    let best = buildJson([{ ...selected[0], text: "" }], isCompact);
+    let bestItems: SanitizedMessage[] = [{ ...selected[0], text: "", truncated: true }];
+    let best = buildJson(bestItems, isCompact);
     while (lo <= hi) {
       const mid = Math.floor((lo + hi) / 2);
-      const candidate = buildJson([{ ...selected[0], text: chars.slice(0, mid).join("") }], isCompact);
+      const nextItems: SanitizedMessage[] = [{ ...selected[0], text: chars.slice(0, mid).join(""), truncated: true }];
+      const candidate = buildJson(nextItems, isCompact);
       if (encoder.encode(candidate).byteLength <= maxBytes) {
         best = candidate;
+        bestItems = nextItems;
         lo = mid + 1;
       } else {
         hi = mid - 1;
       }
     }
+    selected = bestItems;
     payload = best;
   }
-  return payload;
+  // Content-only canonical representation (excludes anchorSeq/cardVersion) for dedup hashing!
+  const contentCanonical = JSON.stringify(selected);
+  return { payload, contentCanonical, messages: selected };
+}
+
+export function sanitizeEvidencePayload(
+  evidence: ExtractedRoomEvidence,
+  anchorSeq: number | null,
+  maxBytes = MAX_EVIDENCE_BYTES,
+): string {
+  return buildSanitizedEvidence(evidence, anchorSeq, maxBytes).payload;
 }
 
 async function memberClassOf(db: D1Database, memberId: string): Promise<"normal" | "test" | null> {
@@ -359,26 +384,35 @@ export async function recordMemberRoomParticipation(
       ? input.endedAt + retentionMs
       : input.now + ROOM_MAX_LIFETIME_MS + retentionMs);
 
-  await db.prepare(`
-    INSERT INTO member_recent_rooms (member_id, room_code, card_id, card_name, joined_at, ended_at, report_until)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-    ON CONFLICT(member_id, room_code) DO UPDATE SET
-      card_id = COALESCE(excluded.card_id, member_recent_rooms.card_id),
-      card_name = CASE WHEN excluded.card_name <> '' THEN excluded.card_name ELSE member_recent_rooms.card_name END,
-      ended_at = COALESCE(excluded.ended_at, member_recent_rooms.ended_at),
-      report_until = CASE
-        WHEN excluded.ended_at IS NOT NULL THEN excluded.report_until
-        ELSE MIN(COALESCE(member_recent_rooms.report_until, excluded.report_until), excluded.report_until)
-      END
-  `).bind(
-    input.memberId,
-    code,
-    input.cardId ?? null,
-    (input.cardName ?? "").slice(0, 120),
-    input.now,
-    input.endedAt ?? null,
-    effectiveReportUntil,
-  ).run();
+  // Record participation AND immediately sync into any already-open report groups in this room so
+  // late-joining reviewers stay durably recused even after member_recent_rooms expires (Blocker 6).
+  await db.batch([
+    db.prepare(`
+      INSERT INTO member_recent_rooms (member_id, room_code, card_id, card_name, joined_at, ended_at, report_until)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+      ON CONFLICT(member_id, room_code) DO UPDATE SET
+        card_id = COALESCE(excluded.card_id, member_recent_rooms.card_id),
+        card_name = CASE WHEN excluded.card_name <> '' THEN excluded.card_name ELSE member_recent_rooms.card_name END,
+        ended_at = COALESCE(excluded.ended_at, member_recent_rooms.ended_at),
+        report_until = CASE
+          WHEN excluded.ended_at IS NOT NULL THEN excluded.report_until
+          ELSE MIN(COALESCE(member_recent_rooms.report_until, excluded.report_until), excluded.report_until)
+        END
+    `).bind(
+      input.memberId,
+      code,
+      input.cardId ?? null,
+      (input.cardName ?? "").slice(0, 120),
+      input.now,
+      input.endedAt ?? null,
+      effectiveReportUntil,
+    ),
+    db.prepare(`
+      INSERT OR IGNORE INTO room_report_group_participants (group_id, member_id)
+      SELECT g.id, ?1 FROM room_report_groups g
+      WHERE g.room_code = ?2 AND g.closed_at IS NULL
+    `).bind(input.memberId, code),
+  ]);
 }
 
 /** Lists rooms this member participated in that are still within their report retention window. */
@@ -494,26 +528,46 @@ export async function submitRoomReport(
 
   if (!extracted.ok) {
     if (extracted.code === "AI_MESSAGE_NOT_REPORTABLE") throw new HttpError(400, "room_report_ai_message");
-    if (extracted.code === "NOT_PARTICIPANT") throw new HttpError(403, "room_report_not_participant");
-    if (extracted.code === "RETENTION_EXPIRED") throw new HttpError(410, "room_report_expired");
+    // Unify ROOM_NOT_FOUND / NOT_PARTICIPANT / TARGET_NOT_FOUND / RETENTION_EXPIRED into 404 (no room-existence oracle!).
     throw new HttpError(404, "room_report_unavailable");
   }
 
   const { evidence, lockId } = extracted;
+  // Lock release discipline (Blocker 5): ONLY release the DO retention lock once D1 persistence
+  // succeeded (or a deterministic 4xx client error rejected the request). On transient 5xx DB
+  // failure, keep the DO lock intact so its TTL protects the evidence while ops sees the error!
+  let shouldReleaseLock = false;
   const releaseLock = async () => {
-    if (lockId && input.roomBridge?.releaseEvidenceLock) {
+    if (shouldReleaseLock && lockId && input.roomBridge?.releaseEvidenceLock) {
       await input.roomBridge.releaseEvidenceLock(roomCode, lockId).catch(() => undefined);
     }
   };
 
   try {
     if (evidence.targetAccountKey === input.reporterId) {
+      shouldReleaseLock = true;
       throw new HttpError(400, "cannot_report_self");
     }
+
+    // Sanitize messages first -> reject empty snippets AND validate anchorSeq belongs to target!
+    const sanitized = buildSanitizedEvidence(evidence, anchorSeq, MAX_EVIDENCE_BYTES);
+    if (sanitized.messages.length === 0) {
+      shouldReleaseLock = true;
+      throw new HttpError(400, "room_report_empty_evidence");
+    }
     if (anchorSeq !== null) {
-      const anchored = evidence.messages.find((m) => m.seq === anchorSeq);
-      if (anchored && (anchored.fromAi === true || anchored.speakerRole === "ai")) {
+      const anchored = sanitized.messages.find((m) => m.seq === anchorSeq);
+      if (!anchored) {
+        shouldReleaseLock = true;
+        throw new HttpError(400, "room_report_invalid_anchor");
+      }
+      if (anchored.fromAi || anchored.speakerRole === "ai") {
+        shouldReleaseLock = true;
         throw new HttpError(400, "room_report_ai_message");
+      }
+      if (anchored.speakerRole !== "target") {
+        shouldReleaseLock = true;
+        throw new HttpError(400, "room_report_invalid_anchor");
       }
     }
 
@@ -530,13 +584,19 @@ export async function submitRoomReport(
       memberClassOf(db, evidence.targetAccountKey),
     ]);
     if (!reporterClass || !targetClass || (reporterClass === "normal" && targetClass === "test")) {
+      shouldReleaseLock = true;
       throw new HttpError(404, "room_report_unavailable");
     }
     if (reporterClass === "test" && targetClass === "normal") {
+      shouldReleaseLock = true;
       throw new HttpError(403, "test_account_operation_not_allowed");
     }
 
     const isUrgent = reason === "minor";
+    // Content-only hash over sanitized messages (ignores anchorSeq/cardVersion so bogus anchor rotation always deduplicates!).
+    const evidenceHash = await sha256Hex(sanitized.contentCanonical, 16);
+    const messagesJson = sanitized.payload;
+
     const openGroup = await db.prepare(`
       SELECT id, priority, due_at, count
       FROM room_report_groups
@@ -547,6 +607,35 @@ export async function submitRoomReport(
       due_at: number;
       count: number;
     }>();
+
+    // Blocker 9: if the exact same `(room_code, target_member_id, evidence_hash)` was ALREADY reviewed & closed,
+    // do NOT open a new group and do NOT re-alert Discord! Only genuinely new content opens a new case.
+    if (!openGroup && replaceReportId === null) {
+      const priorClosed = await db.prepare(`
+        SELECT id, group_id, reason, created_at
+        FROM room_reports
+        WHERE room_code = ? AND target_member_id = ? AND evidence_hash = ? AND closed_at IS NOT NULL
+        LIMIT 1
+      `).bind(roomCode, evidence.targetAccountKey, evidenceHash).first<{
+        id: string;
+        group_id: string;
+        reason: RoomReportReason;
+        created_at: number;
+      }>();
+      if (priorClosed) {
+        shouldReleaseLock = true;
+        await bumpOp(db, "room_reports", "dedup", "success").catch(() => undefined);
+        return {
+          id: priorClosed.id,
+          groupId: priorClosed.group_id,
+          reason: priorClosed.reason,
+          createdAt: priorClosed.created_at,
+          status: "received",
+          appended: false,
+          deduplicated: true,
+        };
+      }
+    }
 
     const myPriorInGroup = openGroup
       ? (await db.prepare(`
@@ -566,17 +655,11 @@ export async function submitRoomReport(
     const urgentPrior = myPriorInGroup.filter((r) => r.reason === "minor");
     const normalPrior = myPriorInGroup.filter((r) => r.reason !== "minor");
 
-    // Compute canonical full-evidence payload & content hash BEFORE dedup/storage checks.
-    const fullMessagesJson = sanitizeEvidencePayload(evidence, anchorSeq, MAX_EVIDENCE_BYTES);
-    const evidenceHash = await sha256Hex(fullMessagesJson, 16);
-
-    // Urgent dedup: deduplicate by BOTH `anchorSeq` AND content `evidenceHash` (even when `anchorSeq` is omitted!).
+    // Blocker 1: content-only dedup on urgent reports inside an open group.
     if (isUrgent && openGroup) {
-      const sameUrgent = urgentPrior.find((r) =>
-        (anchorSeq !== null && r.anchor_seq === anchorSeq) ||
-        (r.evidence_hash !== null && r.evidence_hash === evidenceHash),
-      );
+      const sameUrgent = urgentPrior.find((r) => r.evidence_hash !== null && r.evidence_hash === evidenceHash);
       if (sameUrgent) {
+        shouldReleaseLock = true;
         await bumpOp(db, "room_reports", "dedup", "success").catch(() => undefined);
         return {
           id: sameUrgent.id,
@@ -588,23 +671,47 @@ export async function submitRoomReport(
           deduplicated: true,
         };
       }
+
+      // Per-reporter-per-group urgent DB flood guard: once distinct urgent snapshots reach configured
+      // `roomReportEvidenceLimit` (default 8), NEVER reject — just increment `extra_urgent_count`
+      // on the group without creating unbounded report/evidence/audit rows!
+      const evidenceLimit = await readRoomReportEvidenceLimit(db);
+      if (urgentPrior.length >= evidenceLimit) {
+        await db.prepare(`
+          UPDATE room_report_groups
+          SET extra_urgent_count = extra_urgent_count + 1
+          WHERE id = ? AND closed_at IS NULL
+        `).bind(openGroup.id).run();
+        shouldReleaseLock = true;
+        await bumpOp(db, "room_reports", "urgent_cap", "alerted").catch(() => undefined);
+        const latestUrgent = urgentPrior[urgentPrior.length - 1];
+        return {
+          id: latestUrgent.id,
+          groupId: openGroup.id,
+          reason: "minor",
+          createdAt: input.now,
+          status: "received",
+          appended: false,
+          overflowCounted: true,
+        };
+      }
     }
 
-    // Per-reporter-per-group urgent DB flood guard: after 8 full snapshots, still accept new urgent reports
-    // (never reject!) but store compact <= 4KB summary + emit flood alert metric & audit!
-    const compactCapped = isUrgent && urgentPrior.length >= MAX_URGENT_FULL_SNIPPETS_PER_GROUP;
-    const messagesJson = compactCapped
-      ? sanitizeEvidencePayload(evidence, anchorSeq, COMPACT_URGENT_EVIDENCE_BYTES)
-      : fullMessagesJson;
-
     const isAppend = myPriorInGroup.length > 0;
+    const isNormalFollowup = normalPrior.length > 0;
     const expiresAt = input.now + DEFAULT_EVIDENCE_ORPHAN_EXPIRY_MS;
 
     // 3. Explicit replacement path (normal snippets only; NEVER overwrites urgent 'minor' reports!).
     if (replaceReportId !== null) {
-      if (!openGroup) throw new HttpError(404, "room_report_not_found");
+      if (!openGroup) {
+        shouldReleaseLock = true;
+        throw new HttpError(404, "room_report_not_found");
+      }
       const targetToReplace = normalPrior.find((r) => r.id === replaceReportId);
-      if (!targetToReplace) throw new HttpError(404, "room_report_not_found");
+      if (!targetToReplace) {
+        shouldReleaseLock = true;
+        throw new HttpError(404, "room_report_not_found");
+      }
 
       const replaceBucket = Math.floor(input.now / ROOM_REPORT_SHORT_WINDOW_MS);
       const replaceOk = await useGameRateLimit(
@@ -615,6 +722,7 @@ export async function submitRoomReport(
         ROOM_REPORT_REPLACE_WINDOW_LIMIT,
       );
       if (!replaceOk) {
+        shouldReleaseLock = true;
         await bumpOp(db, "room_reports", "replace", "rate_limited").catch(() => undefined);
         throw new HttpError(429, "room_report_rate_limited");
       }
@@ -671,8 +779,10 @@ export async function submitRoomReport(
       }
 
       if (!batchRes[0]?.meta.changes) {
+        shouldReleaseLock = true;
         throw new HttpError(409, "room_report_closed");
       }
+      shouldReleaseLock = true;
       await bumpOp(db, "room_reports", "replace", "success").catch(() => undefined);
       return {
         id: replaceReportId,
@@ -686,24 +796,29 @@ export async function submitRoomReport(
     }
 
     // 4. Normal-category rate limits & per-target 3-snippet cap (urgent 'minor' ALWAYS accepted).
+    // Uses `isNormalFollowup` (normalPrior.length > 0), NOT `isAppend`, so submitting an urgent 'minor'
+    // report first CANNOT bypass daily or 10-minute normal limits!
     if (!isUrgent) {
-      if (!isAppend) {
+      if (!isNormalFollowup) {
         const dailyLimit = await readRoomReportDailyLimit(db);
         const dailyCount = await db.prepare(`
           SELECT COUNT(DISTINCT group_id) AS n FROM room_reports
           WHERE reporter_member_id = ? AND reason <> 'minor' AND created_at > ?
         `).bind(input.reporterId, input.now - DAY).first<{ n: number }>();
         if ((dailyCount?.n ?? 0) >= dailyLimit) {
+          shouldReleaseLock = true;
           await bumpOp(db, "room_reports", "submit", "rate_limited").catch(() => undefined);
           throw new HttpError(429, "room_report_rate_limited");
         }
         const shortBucket = Math.floor(input.now / ROOM_REPORT_SHORT_WINDOW_MS);
         const shortOk = await useGameRateLimit(db, "room_report_10m", input.reporterId, shortBucket, ROOM_REPORT_SHORT_WINDOW_LIMIT);
         if (!shortOk) {
+          shouldReleaseLock = true;
           await bumpOp(db, "room_reports", "submit", "rate_limited").catch(() => undefined);
           throw new HttpError(429, "room_report_rate_limited");
         }
       } else if (normalPrior.length >= MAX_FOLLOWUP_SNIPPETS_PER_TARGET) {
+        shouldReleaseLock = true;
         throw new HttpError(409, "room_report_snippet_limit");
       }
     }
@@ -726,13 +841,14 @@ export async function submitRoomReport(
     const writes: D1PreparedStatement[] = [
       db.prepare(`
         INSERT OR IGNORE INTO room_report_groups (
-          id, room_code, target_member_id, card_id, card_version, restricted, room_ended_at,
+          id, room_code, target_member_id, target_account_class, card_id, card_version, restricted, room_ended_at,
           created_at, due_at, priority, count, revision
-        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, 0, 0)
+        ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, 0)
       `).bind(
         fallbackGroupId,
         roomCode,
         evidence.targetAccountKey,
+        targetClass,
         evidence.cardId,
         evidence.cardVersion.slice(0, 128),
         evidence.restricted ? 1 : 0,
@@ -804,8 +920,8 @@ export async function submitRoomReport(
         roomCode,
         evidence.targetAccountKey,
         input.reporterId,
-        compactCapped ? "urgent_volume_capped" : (isAppend ? "evidence_appended" : "received"),
-        JSON.stringify({ reportId, reason, priority, ...(compactCapped ? { compactCapped: true } : {}) }),
+        isAppend ? "evidence_appended" : "received",
+        JSON.stringify({ reportId, reason, priority }),
         operationId,
         input.now,
       ),
@@ -820,52 +936,66 @@ export async function submitRoomReport(
       );
     }
 
-    try {
-      await db.batch(writes);
-    } catch (err) {
-      if (/UNIQUE constraint/.test(String(err))) {
-        const racedOp = await findPriorOp(db, input.reporterId, operationId);
-        if (racedOp) return replayResultOrConflict(racedOp, expectedOp);
-        if (isUrgent) {
-          const racedDup = await db.prepare(`
-            SELECT r.id, r.group_id, r.reason, r.created_at
-            FROM room_reports r
-            JOIN room_report_groups g ON g.id = r.group_id AND g.closed_at IS NULL
-            WHERE r.room_code = ? AND r.target_member_id = ? AND r.reporter_member_id = ?
-              AND r.reason = 'minor'
-              AND ((? IS NOT NULL AND r.anchor_seq = ?) OR r.evidence_hash = ?)
-            LIMIT 1
-          `).bind(roomCode, evidence.targetAccountKey, input.reporterId, anchorSeq, anchorSeq, evidenceHash).first<{
-            id: string;
-            group_id: string;
-            reason: RoomReportReason;
-            created_at: number;
-          }>();
-          if (racedDup) {
-            await bumpOp(db, "room_reports", "dedup", "success").catch(() => undefined);
-            return {
-              id: racedDup.id,
-              groupId: racedDup.group_id,
-              reason: racedDup.reason,
-              createdAt: racedDup.created_at,
-              status: "received",
-              appended: false,
-              deduplicated: true,
-            };
+    // Blocker 5: short retry (1 retry) on transient D1 errors; if persistence still fails, keep the DO
+    // retention lock intact (`shouldReleaseLock = false`), record ops_metrics error, and return 503.
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        await db.batch(writes);
+        break;
+      } catch (err) {
+        if (/UNIQUE constraint/.test(String(err))) {
+          shouldReleaseLock = true;
+          const racedOp = await findPriorOp(db, input.reporterId, operationId);
+          if (racedOp) return replayResultOrConflict(racedOp, expectedOp);
+          if (isUrgent) {
+            const racedDup = await db.prepare(`
+              SELECT r.id, r.group_id, r.reason, r.created_at
+              FROM room_reports r
+              JOIN room_report_groups g ON g.id = r.group_id AND g.closed_at IS NULL
+              WHERE r.room_code = ? AND r.target_member_id = ? AND r.reporter_member_id = ?
+                AND r.reason = 'minor' AND r.evidence_hash = ?
+              LIMIT 1
+            `).bind(roomCode, evidence.targetAccountKey, input.reporterId, evidenceHash).first<{
+              id: string;
+              group_id: string;
+              reason: RoomReportReason;
+              created_at: number;
+            }>();
+            if (racedDup) {
+              await bumpOp(db, "room_reports", "dedup", "success").catch(() => undefined);
+              return {
+                id: racedDup.id,
+                groupId: racedDup.group_id,
+                reason: racedDup.reason,
+                createdAt: racedDup.created_at,
+                status: "received",
+                appended: false,
+                deduplicated: true,
+              };
+            }
           }
+          throw new HttpError(409, "room_report_operation_conflict");
         }
-        throw new HttpError(409, "room_report_operation_conflict");
+        if (attempt === 0) {
+          const maybeCommitted = await findPriorOp(db, input.reporterId, operationId).catch(() => null);
+          if (maybeCommitted) {
+            shouldReleaseLock = true;
+            return replayResultOrConflict(maybeCommitted, expectedOp);
+          }
+          continue;
+        }
+        // Persistence failed after retry: keep DO lock intact (`shouldReleaseLock = false`)!
+        console.error("room_report_storage_failed");
+        await bumpOp(db, "room_reports", "submit", "error").catch(() => undefined);
+        throw new HttpError(503, "room_report_storage_failed");
       }
-      throw err;
     }
 
+    shouldReleaseLock = true;
     const saved = await db.prepare("SELECT group_id FROM room_reports WHERE id = ?").bind(reportId).first<{ group_id: string }>();
     const finalGroupId = saved?.group_id ?? fallbackGroupId;
 
     await bumpOp(db, "room_reports", isAppend ? "append" : "submit", "success").catch(() => undefined);
-    if (compactCapped) {
-      await bumpOp(db, "room_reports", "urgent_cap", "alerted").catch(() => undefined);
-    }
 
     return {
       id: reportId,
@@ -874,7 +1004,6 @@ export async function submitRoomReport(
       createdAt: input.now,
       status: "received",
       appended: isAppend,
-      ...(compactCapped ? { compactCapped: true } : {}),
     };
   } finally {
     await releaseLock();
@@ -1048,9 +1177,13 @@ export async function purgeExpiredRoomReportData(
         }),
       );
     }
-    // Keep room_report_groups.evidence_purged_at in sync once all evidence rows for a group are purged.
+    // Keep room_report_groups.evidence_purged_at in sync and clear any lingering closed report notes.
     for (const groupId of touchedGroups) {
       writes.push(
+        db.prepare(`
+          UPDATE room_reports SET note = ''
+          WHERE group_id = ?1 AND closed_at IS NOT NULL AND note <> ''
+        `).bind(groupId),
         db.prepare(`
           UPDATE room_report_groups
           SET evidence_purged_at = ?1

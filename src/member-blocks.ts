@@ -9,9 +9,11 @@ import { HttpError } from "./types";
  *   hard-clamped to [1, 1000] to stay within the Room DO's MUTES_MAX=1000). The dynamic cap ONLY
  *   gates *adding* new blocks; reading blocks for room entry/sync ALWAYS uses the hard cap 1000
  *   so lowering the setting never silently drops existing blocks.
+ * - Privacy ruling (寫卡助手 2026-12-25): in-room blocking (`source = 'room'`) NEVER returns or
+ *   exposes the target's site `handle` (preventing room block/unblock from becoming a handle
+ *   enumeration oracle). Room-sourced entries list only room nickname, avatar, card name, and an
+ *   opaque `id` (`block_id`) usable with `DELETE /v1/me/blocks/id/:blockId`.
  * - Blocking NEVER notifies the blocked user and NEVER exposes internal `members.id` to browsers.
- *   Note for UI line: `POST /v1/me/blocks` returns target's public `handle` strictly for the
- *   platform host page; it must NEVER be forwarded into the card sandbox.
  * - Live room sync passes a strictly monotonic `revision` from `member_block_revisions` so
  *   concurrent blocks in the same room can never let a stale mute list overwrite a newer one,
  *   and reports `roomSynced` back to the caller + `ops_metrics` on failure.
@@ -25,6 +27,7 @@ const PAGE_MAX = 100;
 const PAGE_DEFAULT = 50;
 const ROOM_CODE_RE = /^[A-Z0-9]{6,20}$/;
 const ROOM_MEMBER_ID_RE = /^[A-Za-z0-9_-]{2,64}$/;
+const BLOCK_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
 
 export interface RoomBlockSyncBridge {
   /** Resolves a room-local memberId to internal `members.id` after confirming requester is in that room. */
@@ -37,9 +40,13 @@ export interface RoomBlockSyncBridge {
 }
 
 export interface BlockedMemberItem {
-  handle: string;
+  id: string;
+  source: "profile" | "room";
+  /** Null for room-sourced blocks so room blocking never reveals a player's site handle. */
+  handle: string | null;
   displayName: string;
   avatarUrl: string;
+  cardName: string | null;
   createdAt: number;
 }
 
@@ -53,7 +60,10 @@ export interface BlockListResult {
 export interface BlockActionResult {
   blocked: boolean;
   alreadyBlocked?: boolean;
-  handle: string;
+  /** Opaque per-block identifier usable with `DELETE /v1/me/blocks/id/:blockId`. */
+  blockId?: string;
+  /** Present ONLY for profile-handle operations (`blockMemberByHandle` / `unblockMemberByHandle`), NEVER for `blockRoomMember`. */
+  handle?: string;
   /** Present when `roomCode` was supplied: whether the active Room DO received the updated mute list. */
   roomSynced?: boolean;
 }
@@ -78,6 +88,18 @@ export function normalizeHandle(raw: unknown): string {
   const handle = raw.trim().replace(/^@/, "").toLowerCase();
   if (!HANDLE_RE.test(handle)) throw new HttpError(400, "invalid_arguments");
   return handle;
+}
+
+export function normalizeBlockId(raw: unknown): string {
+  if (typeof raw !== "string") throw new HttpError(400, "invalid_arguments");
+  const id = raw.trim();
+  if (!BLOCK_ID_RE.test(id)) throw new HttpError(400, "invalid_arguments");
+  return id;
+}
+
+function clampText(raw: unknown, maxChars: number): string {
+  if (typeof raw !== "string") return "";
+  return Array.from(raw.trim()).slice(0, maxChars).join("");
 }
 
 /** Reads configured block-list cap for *adding* new blocks (fallback 500, hard max 1000). */
@@ -130,7 +152,11 @@ export async function readBlockedSnapshot(db: D1Database, blockerMemberId: strin
   return { mutes, revision: revRow?.rev ?? 0 };
 }
 
-/** Public-safe paginated list of accounts blocked by `blockerMemberId` (no internal IDs). */
+/**
+ * Public-safe paginated list of accounts blocked by `blockerMemberId`.
+ * For `source === 'room'`, NEVER exposes the target's site `handle` — lists only room nickname,
+ * room avatar, and the card name where they met.
+ */
 export async function listBlocks(
   db: D1Database,
   blockerMemberId: string,
@@ -142,22 +168,48 @@ export async function listBlocks(
     readBlockLimit(db),
     db.prepare("SELECT COUNT(*) AS n FROM member_blocks WHERE blocker_member_id = ?").bind(blockerMemberId).first<{ n: number }>(),
     db.prepare(`
-      SELECT m.handle, COALESCE(NULLIF(m.display_name, ''), m.handle) AS display_name,
-             COALESCE(m.avatar_url, '') AS avatar_url, b.created_at
+      SELECT b.block_id, b.source, b.room_nickname, b.room_avatar, b.room_card_name, b.created_at,
+             m.handle, COALESCE(NULLIF(m.display_name, ''), m.handle) AS display_name,
+             COALESCE(m.avatar_url, '') AS avatar_url
       FROM member_blocks b
       JOIN members m ON m.id = b.blocked_member_id
       WHERE b.blocker_member_id = ?
       ORDER BY b.created_at DESC, b.blocked_member_id ASC
       LIMIT ? OFFSET ?
-    `).bind(blockerMemberId, pageSize + 1, offset).all<{ handle: string; display_name: string; avatar_url: string; created_at: number }>(),
+    `).bind(blockerMemberId, pageSize + 1, offset).all<{
+      block_id: string;
+      source: "profile" | "room";
+      room_nickname: string;
+      room_avatar: string;
+      room_card_name: string;
+      created_at: number;
+      handle: string;
+      display_name: string;
+      avatar_url: string;
+    }>(),
   ]);
   const hasNext = rows.results.length > pageSize;
-  const items = rows.results.slice(0, pageSize).map((r) => ({
-    handle: r.handle,
-    displayName: r.display_name,
-    avatarUrl: r.avatar_url,
-    createdAt: r.created_at,
-  }));
+  const items: BlockedMemberItem[] = rows.results.slice(0, pageSize).map((r) =>
+    r.source === "room"
+      ? {
+          id: r.block_id,
+          source: "room",
+          handle: null,
+          displayName: r.room_nickname || "玩家",
+          avatarUrl: r.room_avatar || "",
+          cardName: r.room_card_name || null,
+          createdAt: r.created_at,
+        }
+      : {
+          id: r.block_id,
+          source: "profile",
+          handle: r.handle,
+          displayName: r.display_name,
+          avatarUrl: r.avatar_url,
+          cardName: null,
+          createdAt: r.created_at,
+        },
+  );
   return { items, hasNext, total: countRow?.n ?? 0, limit: cap };
 }
 
@@ -227,7 +279,6 @@ async function resolveTargetForBlocker(
   if (!row) throw new HttpError(404, "member_not_found");
   const targetClass: AccountClass = row.account_class === "test" ? "test" : "normal";
   if (callerClass === "normal" && targetClass === "test") {
-    // Do not leak existence of test accounts to normal users.
     throw new HttpError(404, "member_not_found");
   }
   if (callerClass === "test" && targetClass === "normal") {
@@ -247,6 +298,10 @@ export async function blockMemberById(
     blockerMemberId: string;
     targetMemberId: string;
     now: number;
+    source?: "profile" | "room";
+    roomNickname?: string;
+    roomAvatar?: string;
+    roomCardName?: string;
     roomCode?: string | null;
     roomBridge?: RoomBlockSyncBridge | null;
   },
@@ -254,30 +309,40 @@ export async function blockMemberById(
   if (input.blockerMemberId === input.targetMemberId) {
     throw new HttpError(400, "cannot_block_self");
   }
+  const source = input.source ?? "profile";
   const callerClass = await accountClassOf(db, input.blockerMemberId);
   const target = await resolveTargetForBlocker(db, callerClass, { id: input.targetMemberId });
 
   const existing = await db
-    .prepare("SELECT 1 FROM member_blocks WHERE blocker_member_id = ? AND blocked_member_id = ?")
+    .prepare("SELECT block_id FROM member_blocks WHERE blocker_member_id = ? AND blocked_member_id = ?")
     .bind(input.blockerMemberId, target.id)
-    .first();
+    .first<{ block_id: string }>();
   if (existing) {
     const roomSynced = await syncRoomMutes(db, input.blockerMemberId, input.roomCode, input.roomBridge);
     return {
       blocked: true,
       alreadyBlocked: true,
-      handle: target.handle,
+      blockId: existing.block_id,
+      ...(source === "profile" ? { handle: target.handle } : {}),
       ...(roomSynced !== undefined ? { roomSynced } : {}),
     };
   }
 
   const limit = await readBlockLimit(db);
+  const blockId = crypto.randomUUID();
+  const roomNickname = source === "room" ? clampText(input.roomNickname, 64) : "";
+  const roomAvatar = source === "room" ? clampText(input.roomAvatar, 512) : "";
+  const roomCardName = source === "room" ? clampText(input.roomCardName, 120) : "";
+
   const [insertRes] = await db.batch([
     db.prepare(`
-      INSERT OR IGNORE INTO member_blocks (blocker_member_id, blocked_member_id, created_at)
-      SELECT ?1, ?2, ?3
-      WHERE (SELECT COUNT(*) FROM member_blocks WHERE blocker_member_id = ?1) < ?4
-    `).bind(input.blockerMemberId, target.id, input.now, limit),
+      INSERT OR IGNORE INTO member_blocks (
+        blocker_member_id, blocked_member_id, created_at,
+        block_id, source, room_nickname, room_avatar, room_card_name
+      )
+      SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+      WHERE (SELECT COUNT(*) FROM member_blocks WHERE blocker_member_id = ?1) < ?9
+    `).bind(input.blockerMemberId, target.id, input.now, blockId, source, roomNickname, roomAvatar, roomCardName, limit),
     db.prepare(`
       INSERT INTO member_block_revisions (member_id, rev)
       SELECT ?1, 1 WHERE changes() > 0
@@ -287,15 +352,16 @@ export async function blockMemberById(
 
   if (!insertRes?.meta.changes) {
     const raced = await db
-      .prepare("SELECT 1 FROM member_blocks WHERE blocker_member_id = ? AND blocked_member_id = ?")
+      .prepare("SELECT block_id FROM member_blocks WHERE blocker_member_id = ? AND blocked_member_id = ?")
       .bind(input.blockerMemberId, target.id)
-      .first();
+      .first<{ block_id: string }>();
     if (raced) {
       const roomSynced = await syncRoomMutes(db, input.blockerMemberId, input.roomCode, input.roomBridge);
       return {
         blocked: true,
         alreadyBlocked: true,
-        handle: target.handle,
+        blockId: raced.block_id,
+        ...(source === "profile" ? { handle: target.handle } : {}),
         ...(roomSynced !== undefined ? { roomSynced } : {}),
       };
     }
@@ -306,7 +372,8 @@ export async function blockMemberById(
   return {
     blocked: true,
     alreadyBlocked: false,
-    handle: target.handle,
+    blockId,
+    ...(source === "profile" ? { handle: target.handle } : {}),
     ...(roomSynced !== undefined ? { roomSynced } : {}),
   };
 }
@@ -328,6 +395,7 @@ export async function blockMemberByHandle(
     blockerMemberId: input.blockerMemberId,
     targetMemberId: target.id,
     now: input.now,
+    source: "profile",
     roomCode: input.roomCode,
     roomBridge: input.roomBridge,
   });
@@ -335,7 +403,8 @@ export async function blockMemberByHandle(
 
 /**
  * Blocks a participant identified only by room-local `targetMemberId` (e.g. `m_abc`),
- * resolving internal `members.id` server-to-server via the Room DO without leaking it.
+ * resolving internal `members.id` server-to-server via the Room DO without leaking either
+ * internal IDs or the target's site `handle`!
  */
 export async function blockRoomMember(
   db: D1Database,
@@ -343,6 +412,9 @@ export async function blockRoomMember(
     blockerMemberId: string;
     roomCode: string;
     targetMemberId: unknown;
+    nickname?: unknown;
+    avatar?: unknown;
+    cardName?: unknown;
     now: number;
     roomBridge: RoomBlockSyncBridge | null | undefined;
   },
@@ -363,6 +435,10 @@ export async function blockRoomMember(
     blockerMemberId: input.blockerMemberId,
     targetMemberId: targetAccountKey,
     now: input.now,
+    source: "room",
+    roomNickname: clampText(input.nickname, 64),
+    roomAvatar: clampText(input.avatar, 512),
+    roomCardName: clampText(input.cardName, 120),
     roomCode: code,
     roomBridge: input.roomBridge,
   });
@@ -399,6 +475,34 @@ export async function unblockMemberByHandle(
   return {
     blocked: false,
     handle,
+    ...(roomSynced !== undefined ? { roomSynced } : {}),
+  };
+}
+
+/** Unblocks any entry (including room-sourced entries) by its opaque `block_id` without ever needing or returning a handle. */
+export async function unblockMemberById(
+  db: D1Database,
+  input: {
+    blockerMemberId: string;
+    blockId: unknown;
+    roomCode?: string | null;
+    roomBridge?: RoomBlockSyncBridge | null;
+  },
+): Promise<BlockActionResult> {
+  const blockId = normalizeBlockId(input.blockId);
+  await db.batch([
+    db.prepare("DELETE FROM member_blocks WHERE blocker_member_id = ? AND block_id = ?")
+      .bind(input.blockerMemberId, blockId),
+    db.prepare(`
+      INSERT INTO member_block_revisions (member_id, rev)
+      SELECT ?1, 1 WHERE changes() > 0
+      ON CONFLICT(member_id) DO UPDATE SET rev = rev + 1
+    `).bind(input.blockerMemberId),
+  ]);
+  const roomSynced = await syncRoomMutes(db, input.blockerMemberId, input.roomCode, input.roomBridge);
+  return {
+    blocked: false,
+    blockId,
     ...(roomSynced !== undefined ? { roomSynced } : {}),
   };
 }

@@ -10,7 +10,7 @@ import {
   type ExtractedRoomEvidence,
   type RoomReportBridge,
 } from "../src/room-reports";
-import { bearer, identities, makeMember, resetDb, restoreUpstream } from "./helpers";
+import { bearer, identities, makeMember, resetDb, restoreUpstream, roomsGate } from "./helpers";
 
 const origin = "https://c.test";
 
@@ -73,6 +73,9 @@ function makeBridge(
             { seq: 11, at: 2000, speakerRole: "target", asLead: false, confirmedHumanInput: false, text: "abusive line" },
             { seq: 12, at: 2500, speakerRole: "target", asLead: true, confirmedHumanInput: false, text: "lead narrator line" },
             { seq: 13, at: 2600, speakerRole: "other_1", asLead: false, fromAi: true, text: "ai narration should be dropped" },
+            ...(anchorSeq != null && ![10, 11, 12, 13].includes(anchorSeq)
+              ? [{ seq: anchorSeq, at: 3000 + anchorSeq, speakerRole: "target" as const, asLead: false, confirmedHumanInput: false, text: `target message ${anchorSeq}` }]
+              : []),
           ],
         },
       };
@@ -85,6 +88,7 @@ function makeBridge(
 
 beforeEach(async () => {
   await resetDb();
+  await roomsGate("on");
   identities({ alice: 61001, bob: 61002, carol: 61003, outsider: 61004 });
 });
 
@@ -152,12 +156,12 @@ describe("room reports, evidence archival, urgent alerts, and expiry purge (Phas
     });
     expect(conflict.status).toBe(409);
 
-    // Non-participant -> 403; AI anchor -> 400; self-report -> 400; expired retention -> 410
+    // Non-participant -> 404 (unified anti-oracle); AI anchor -> 400; self-report -> 400; expired retention -> 404
     expect((await call("/v1/rooms/ROOMAA1122/reports", {
       method: "POST", token: "outsider",
       body: { targetMemberId: "m_bob", reason: "abuse", operationId: crypto.randomUUID() },
       bridge,
-    })).status).toBe(403);
+    })).status).toBe(404);
 
     const aiBridge = makeBridge(bobId, { participants: new Set([aliceId, bobId]), aiAnchorSeqs: new Set([99]) });
     expect((await call("/v1/rooms/ROOMAA1122/reports", {
@@ -177,7 +181,7 @@ describe("room reports, evidence archival, urgent alerts, and expiry purge (Phas
       method: "POST", token: "alice",
       body: { targetMemberId: "m_bob", reason: "abuse", operationId: crypto.randomUUID() },
       bridge: expBridge,
-    })).status).toBe(410);
+    })).status).toBe(404);
 
     // /v1/me/room-reports returns receipt status ONLY — never evidence text or notes
     const mineRes = await call("/v1/me/room-reports", { token: "alice" });
@@ -506,7 +510,7 @@ describe("room reports, evidence archival, urgent alerts, and expiry purge (Phas
     expect(futurePurge.recentRoomsDeleted).toBeGreaterThanOrEqual(1);
 
     // Fix 3b: Per-reporter-per-group urgent DB flood guard: 9th distinct urgent snippet is STILL accepted (201)
-    // but stored as compact <= 4KB summary with compactCapped: true + urgent_cap metric!
+    // without inserting extra evidence/audit rows — increments extra_urgent_count (overflowCounted: true) + urgent_cap metric!
     for (let k = 1; k <= 9; k++) {
       const seqBridge = makeBridge(bobId, {
         participants: new Set([aliceId, bobId]),
@@ -522,14 +526,14 @@ describe("room reports, evidence archival, urgent alerts, and expiry purge (Phas
         bridge: seqBridge,
       });
       expect(res.status).toBe(201);
-      const body = await res.json() as { id: string; compactCapped?: boolean };
+      const body = await res.json() as { id: string; groupId: string; overflowCounted?: boolean };
       if (k <= 8) {
-        expect(body.compactCapped).toBeUndefined();
+        expect(body.overflowCounted).toBeUndefined();
       } else {
-        expect(body.compactCapped).toBe(true);
-        const ev = await env.DB.prepare("SELECT messages_json FROM room_report_evidence WHERE report_id = ?")
-          .bind(body.id).first<{ messages_json: string }>();
-        expect(new TextEncoder().encode(ev!.messages_json).byteLength).toBeLessThanOrEqual(4096);
+        expect(body.overflowCounted).toBe(true);
+        const evCnt = await env.DB.prepare("SELECT COUNT(*) AS n FROM room_report_evidence WHERE group_id = ?")
+          .bind(body.groupId).first<{ n: number }>();
+        expect(evCnt?.n).toBe(8);
       }
     }
     const capMetrics = await opsMetrics(env.DB);

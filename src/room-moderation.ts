@@ -1,4 +1,4 @@
-import { auditStmt, auditStmtIfChanged } from "./audit";
+import { auditStmtIfChanged } from "./audit";
 import { bumpOp } from "./ops-metrics";
 import { HttpError } from "./types";
 
@@ -8,34 +8,34 @@ import { HttpError } from "./types";
  *
  * Security & privacy invariants:
  * - Strictly human reviewers only (`humanOnly` enforced at route layer; AI review agents forbidden).
- * - Account-class isolation: production human reviewers (`normal`) never see QA `test` account cases
- *   in queue/detail/claim/close (matched via target `account_class = actor.account_class`).
- * - Durable self-review & participant recusal: a reviewer who is the target, a reporter/target in the
- *   same room, in `room_report_group_participants` (durable across 24-48h recent-room expiry), or in
- *   `member_recent_rooms` gets `403 moderation_self_review` and never sees the group in queue.
+ * - Account-class isolation: uses `g.target_account_class` with `LEFT JOIN members` so production
+ *   reviewers never see QA `test` cases AND deleted target accounts never vanish from the queue.
+ * - Anti-oracle recusal: a reviewer who is the target, in `room_report_group_participants`,
+ *   reporter/target in the same `room_code`, or in `member_recent_rooms` receives `404 room_report_not_found`
+ *   (identical to a nonexistent group ID) and never sees the group in queue.
+ * - Unified protection on direct mute/unmute AND case closure:
+ *   - Direct `setRoomMute` / `clearRoomMute` are manager/owner/communityAdmin ONLY, AND enforce
+ *     recusal against any open room report involving the target.
+ *   - Placing any room-mute sanction via `closeRoomReportGroup` on an active reviewer also requires
+ *     manager/owner/communityAdmin.
+ *   - `setRoomMute` and `clearRoomMute` use compare-and-swap on `(until, created_at)` so concurrent
+ *     upgrades (e.g. 7d -> perm) can never be clobbered by a stale unmute.
  * - Restricted R-rated room cases (snapshot OR live `cards.rating = 'R'`) require
  *   `age_verified_at IS NOT NULL AND country_region IS NOT 'CN'`.
- * - Every detail read appends an `evidence_viewed` row to `audit_log` with ZERO verbatim chat text.
- * - Claim ownership: an actively claimed group can ONLY be closed by its current assignee (another
- *   reviewer must reclaim it after `due_at` first).
+ * - Every detail read appends an `evidence_viewed` row to `audit_log` (ZERO verbatim chat text)
+ *   and paginates `reports` (default 20, max 50).
  * - Closure (Option 1, locked by owner 2026-12-25): requires non-empty structured `internalNote`
- *   (without verbatim quotes) and IMMEDIATELY purges `room_report_evidence.messages_json` in the
- *   same atomic D1 transaction for BOTH `upheld` and `dismissed` (no post-closure appeal hold).
- *   If the transaction fails, closure rolls back cleanly and can be retried with the same
- *   `operationId`; scheduled `purgeExpiredRoomReportData` also self-heals any closed unpurged rows.
- * - `room_mutes` restricts ONLY new room creation, new joins, and `next()` — NEVER reconnects or single-player play.
- *   Muting an active reviewer or downgrading/clearing a permanent mute requires `manager`/`owner`/`communityAdmin`.
- * - Mutation endpoints (`claim`, `close`, `setRoomMute`, `clearRoomMute`) support idempotent `operation_id`
- *   replay (returning 200 on exact match, 409 `moderation_conflict` on payload/target mismatch).
+ *   (reviewer UI reminds not to paste verbatim quotes), immediately clears BOTH
+ *   `room_report_evidence.messages_json` AND `room_reports.note` in the same atomic transaction,
+ *   and writes ONLY structured code (`result:disposition`) to `audit_log.reason`.
+ * - V1 dispositions only include real actions (`none`, `room_mute_7d`, `room_mute_30d`, `room_mute_perm`).
  */
 
 export const ROOM_DISPOSITIONS = [
   "none",
-  "warn",
   "room_mute_7d",
   "room_mute_30d",
   "room_mute_perm",
-  "escalate_account",
 ] as const;
 export type RoomDisposition = (typeof ROOM_DISPOSITIONS)[number];
 export type RoomReportResult = "upheld" | "dismissed";
@@ -43,6 +43,8 @@ export type RoomReportResult = "upheld" | "dismissed";
 const DAY = 86_400_000;
 const PAGE_DEFAULT = 30;
 const PAGE_MAX = 50;
+const DETAIL_REPORTS_DEFAULT = 20;
+const DETAIL_REPORTS_MAX = 50;
 
 const RESTRICTED_LIVE_SQL =
   "(g.restricted = 1 OR (g.card_id IS NOT NULL AND EXISTS (SELECT 1 FROM cards c WHERE c.id = g.card_id AND c.rating = 'R')))";
@@ -130,6 +132,7 @@ type GroupRow = {
   id: string;
   room_code: string;
   target_member_id: string;
+  target_account_class: "normal" | "test";
   card_id: number | null;
   card_version: string;
   restricted: number;
@@ -139,6 +142,7 @@ type GroupRow = {
   due_at: number;
   priority: number;
   count: number;
+  extra_urgent_count: number;
   revision: number;
   assigned_to: string | null;
   claimed_at: number | null;
@@ -149,26 +153,26 @@ type GroupRow = {
   evidence_purged_at: number | null;
   target_handle?: string | null;
   target_display_name?: string | null;
-  target_account_class?: string | null;
   assignee_handle?: string | null;
 };
 
+/**
+ * Checks reviewer access to a group.
+ * Recused reviewers (target, room participant, same-room reporter/target, recent room) AND
+ * cross-account-class callers receive `404 room_report_not_found` (zero existence oracle!).
+ */
 async function assertReviewerCanAccessGroup(
   db: D1Database,
   group: GroupRow,
   actorId: string,
 ): Promise<boolean> {
   const actorClass = await accountClassOf(db, actorId);
-  const targetClass = group.target_account_class === "test"
-    ? "test"
-    : group.target_account_class === "normal"
-      ? "normal"
-      : await accountClassOf(db, group.target_member_id);
+  const targetClass = group.target_account_class === "test" ? "test" : "normal";
   if (actorClass !== targetClass) {
     throw new HttpError(404, "room_report_not_found");
   }
   if (group.target_member_id === actorId) {
-    throw new HttpError(403, "moderation_self_review");
+    throw new HttpError(404, "room_report_not_found");
   }
   const [wasParticipant, wasReporterInRoom, wasTargetInRoom, wasRecentInRoom, cardRating] = await Promise.all([
     db.prepare("SELECT 1 FROM room_report_group_participants WHERE group_id = ? AND member_id = ?")
@@ -184,13 +188,30 @@ async function assertReviewerCanAccessGroup(
       : db.prepare("SELECT rating FROM cards WHERE id = ?").bind(group.card_id).first<{ rating: string | null }>(),
   ]);
   if (wasParticipant || wasReporterInRoom || wasTargetInRoom || wasRecentInRoom) {
-    throw new HttpError(403, "moderation_self_review");
+    throw new HttpError(404, "room_report_not_found");
   }
   const isRestricted = group.restricted === 1 || group.live_restricted === 1 || cardRating?.rating === "R";
   if (isRestricted && !(await reviewerCanReadRestricted(db, actorId))) {
     throw new HttpError(403, "age_verification_required");
   }
   return isRestricted;
+}
+
+/** Unified recusal check for direct room-mute/unmute: forbids acting on self or any target with an open/conflicted room report. */
+async function assertNotRecusedForMember(db: D1Database, actorId: string, targetMemberId: string): Promise<void> {
+  if (actorId === targetMemberId) throw new HttpError(403, "moderation_self_review");
+  const conflict = await db.prepare(`
+    SELECT 1 FROM room_report_groups g
+    WHERE g.target_member_id = ?1 AND g.closed_at IS NULL
+      AND (
+        EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = ?2)
+        OR EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.reporter_member_id = ?2)
+        OR EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.target_member_id = ?2)
+        OR EXISTS (SELECT 1 FROM member_recent_rooms mr WHERE mr.member_id = ?2 AND mr.room_code = g.room_code)
+      )
+    LIMIT 1
+  `).bind(targetMemberId, actorId).first();
+  if (conflict) throw new HttpError(403, "moderation_self_review");
 }
 
 export async function listRoomReportQueue(
@@ -207,7 +228,7 @@ export async function listRoomReportQueue(
 
   const recusalSql = `
     g.target_member_id <> ?1
-    AND tm.account_class = ?5
+    AND g.target_account_class = ?5
     AND NOT EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = ?1)
     AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.reporter_member_id = ?1)
     AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.target_member_id = ?1)
@@ -218,10 +239,12 @@ export async function listRoomReportQueue(
   const whereSql = opts.tab === "open"
     ? `g.closed_at IS NULL AND ${recusalSql} ${urgentSql}`
     : `g.closed_at IS NOT NULL AND ${recusalSql} ${urgentSql}`;
+  // Open queue orders by due_at ASC (SLA deadline first), then priority DESC, created_at ASC.
   const orderSql = opts.tab === "open"
-    ? "ORDER BY g.priority DESC, g.due_at ASC, g.created_at ASC"
+    ? "ORDER BY g.due_at ASC, g.priority DESC, g.created_at ASC"
     : "ORDER BY g.closed_at DESC, g.id ASC";
 
+  // LEFT JOIN members so cases targeting a deleted account NEVER vanish from the queue!
   const { results } = await db.prepare(`
     SELECT g.*,
            CASE WHEN ${RESTRICTED_LIVE_SQL} THEN 1 ELSE 0 END AS live_restricted,
@@ -229,7 +252,7 @@ export async function listRoomReportQueue(
            COALESCE(NULLIF(tm.display_name, ''), tm.handle) AS target_display_name,
            am.handle AS assignee_handle
     FROM room_report_groups g
-    JOIN members tm ON tm.id = g.target_member_id
+    LEFT JOIN members tm ON tm.id = g.target_member_id
     LEFT JOIN members am ON am.id = g.assigned_to
     WHERE ${whereSql}
     ${orderSql}
@@ -245,6 +268,7 @@ export async function listRoomReportQueue(
     targetHandle: g.target_handle ?? null,
     targetDisplayName: g.target_display_name ?? null,
     count: g.count,
+    extraUrgentCount: g.extra_urgent_count ?? 0,
     priority: g.priority,
     revision: g.revision,
     createdAt: g.created_at,
@@ -267,6 +291,8 @@ export async function getRoomReportDetail(
   input: {
     groupId: string;
     actorId: string;
+    offset?: number;
+    limit?: number;
     now: number;
   },
 ) {
@@ -275,7 +301,6 @@ export async function getRoomReportDetail(
            CASE WHEN ${RESTRICTED_LIVE_SQL} THEN 1 ELSE 0 END AS live_restricted,
            tm.handle AS target_handle,
            COALESCE(NULLIF(tm.display_name, ''), tm.handle) AS target_display_name,
-           tm.account_class AS target_account_class,
            am.handle AS assignee_handle
     FROM room_report_groups g
     LEFT JOIN members tm ON tm.id = g.target_member_id
@@ -285,14 +310,17 @@ export async function getRoomReportDetail(
   if (!g) throw new HttpError(404, "room_report_not_found");
 
   const isRestricted = await assertReviewerCanAccessGroup(db, g, input.actorId);
+  const offset = Math.max(0, Math.min(30_000, Math.floor(input.offset ?? 0)));
+  const pageSize = Math.max(1, Math.min(DETAIL_REPORTS_MAX, Math.floor(input.limit ?? DETAIL_REPORTS_DEFAULT)));
 
-  const [reportsRes, evidenceRes, activeMute] = await Promise.all([
+  const [reportsRes, activeMute] = await Promise.all([
     db.prepare(`
       SELECT id, reporter_code, reason, note, anchor_seq, abusive_flag, created_at, closed_at
       FROM room_reports
       WHERE group_id = ?
       ORDER BY created_at ASC, id ASC
-    `).bind(g.id).all<{
+      LIMIT ? OFFSET ?
+    `).bind(g.id, pageSize + 1, offset).all<{
       id: string;
       reporter_code: string;
       reason: string;
@@ -302,24 +330,30 @@ export async function getRoomReportDetail(
       created_at: number;
       closed_at: number | null;
     }>(),
-    db.prepare(`
-      SELECT report_id, messages_json, created_at, expires_at, purged_at
-      FROM room_report_evidence
-      WHERE group_id = ?
-      ORDER BY created_at ASC, report_id ASC
-    `).bind(g.id).all<{
-      report_id: string;
-      messages_json: string | null;
-      created_at: number;
-      expires_at: number;
-      purged_at: number | null;
-    }>(),
     roomMutedUntil(db, g.target_member_id, input.now),
   ]);
 
-  const evidenceByReport = new Map(evidenceRes.results.map((e) => [e.report_id, e]));
+  const reportsHasNext = reportsRes.results.length > pageSize;
+  const pageReports = reportsRes.results.slice(0, pageSize);
+  const pageIds = pageReports.map((r) => r.id);
+
+  const evidenceRows = pageIds.length > 0
+    ? (await db.prepare(`
+        SELECT report_id, messages_json, created_at, expires_at, purged_at
+        FROM room_report_evidence
+        WHERE report_id IN (SELECT value FROM json_each(?))
+      `).bind(JSON.stringify(pageIds)).all<{
+        report_id: string;
+        messages_json: string | null;
+        created_at: number;
+        expires_at: number;
+        purged_at: number | null;
+      }>()).results
+    : [];
+
+  const evidenceByReport = new Map(evidenceRows.map((e) => [e.report_id, e]));
   let hasUnpurgedEvidence = false;
-  const reports = reportsRes.results.map((r) => {
+  const reports = pageReports.map((r) => {
     const ev = evidenceByReport.get(r.id);
     const purged = !ev || ev.purged_at !== null || ev.messages_json === null;
     if (!purged) hasUnpurgedEvidence = true;
@@ -341,18 +375,17 @@ export async function getRoomReportDetail(
   });
 
   // Mandatory audit trail on EVERY detail/evidence read (never logs verbatim chat text!).
-  await db.batch([
-    auditStmt(db, {
-      subjectKind: "room_report",
-      subjectId: g.id,
-      actorMemberId: input.actorId,
-      actorKind: "human",
-      action: "evidence_viewed",
-      after: { reportCount: reports.length, hasUnpurgedEvidence },
-      operationId: crypto.randomUUID(),
-      now: input.now,
-    }),
-  ]);
+  await db.prepare(`
+    INSERT INTO audit_log (id, subject_kind, subject_id, actor_member_id, actor_kind, action, reason, before_json, after_json, operation_id, created_at)
+    VALUES (?, 'room_report', ?, ?, 'human', 'evidence_viewed', '', '{}', ?, ?, ?)
+  `).bind(
+    crypto.randomUUID(),
+    g.id,
+    input.actorId,
+    JSON.stringify({ reportCount: reports.length, offset, hasUnpurgedEvidence }),
+    crypto.randomUUID(),
+    input.now,
+  ).run();
 
   return {
     id: g.id,
@@ -364,6 +397,7 @@ export async function getRoomReportDetail(
     targetDisplayName: g.target_display_name ?? null,
     targetRoomMuteUntil: activeMute === false ? undefined : activeMute,
     count: g.count,
+    extraUrgentCount: g.extra_urgent_count ?? 0,
     priority: g.priority,
     revision: g.revision,
     createdAt: g.created_at,
@@ -374,8 +408,9 @@ export async function getRoomReportDetail(
     result: g.result,
     disposition: g.disposition,
     internalNote: g.internal_note,
-    evidencePurged: g.evidence_purged_at !== null || !hasUnpurgedEvidence,
+    evidencePurged: g.evidence_purged_at !== null || (!hasUnpurgedEvidence && offset === 0 && !reportsHasNext),
     reports,
+    reportsHasNext,
   };
 }
 
@@ -383,12 +418,7 @@ export async function claimRoomReportGroup(
   db: D1Database,
   input: { groupId: string; actorId: string; revision: number; operationId: string; now: number },
 ) {
-  const g = await db.prepare(`
-    SELECT g.*, tm.account_class AS target_account_class
-    FROM room_report_groups g
-    LEFT JOIN members tm ON tm.id = g.target_member_id
-    WHERE g.id = ?
-  `).bind(input.groupId).first<GroupRow>();
+  const g = await db.prepare("SELECT * FROM room_report_groups WHERE id = ?").bind(input.groupId).first<GroupRow>();
   if (!g) throw new HttpError(404, "room_report_not_found");
   await assertReviewerCanAccessGroup(db, g, input.actorId);
 
@@ -459,6 +489,7 @@ export async function closeRoomReportGroup(
     abusiveReportIds?: string[];
     revision: number;
     operationId: string;
+    checkCommunityAdmin?: () => Promise<boolean>;
     now: number;
   },
 ) {
@@ -475,15 +506,11 @@ export async function closeRoomReportGroup(
   }
   if (abusiveIds.length > 50) throw new HttpError(400, "invalid_arguments");
 
-  const g = await db.prepare(`
-    SELECT g.*, tm.account_class AS target_account_class
-    FROM room_report_groups g
-    LEFT JOIN members tm ON tm.id = g.target_member_id
-    WHERE g.id = ?
-  `).bind(input.groupId).first<GroupRow>();
+  const g = await db.prepare("SELECT * FROM room_report_groups WHERE id = ?").bind(input.groupId).first<GroupRow>();
   if (!g) throw new HttpError(404, "room_report_not_found");
   await assertReviewerCanAccessGroup(db, g, input.actorId);
 
+  const structuredCode = `${input.result}:${input.disposition}`;
   const checkCloseReplay = (prior: PriorAuditRow | null) => {
     if (!prior) return null;
     if (prior.subject_kind !== "room_report" || prior.subject_id !== g.id || prior.action !== "closed") {
@@ -494,7 +521,8 @@ export async function closeRoomReportGroup(
     if (
       after.result !== input.result ||
       after.disposition !== input.disposition ||
-      (prior.reason ?? "") !== input.internalNote ||
+      (prior.reason ?? "") !== structuredCode ||
+      (g.internal_note ?? "") !== input.internalNote ||
       JSON.stringify(prevAbusive) !== JSON.stringify(abusiveIds)
     ) {
       throw new HttpError(409, "moderation_conflict");
@@ -515,9 +543,24 @@ export async function closeRoomReportGroup(
   if (g.closed_at !== null || g.revision !== input.revision) {
     throw new HttpError(409, "moderation_conflict");
   }
-  // Claimed groups may ONLY be closed by their current assignee (others must reclaim after due_at first).
   if (g.assigned_to !== null && g.assigned_to !== input.actorId) {
     throw new HttpError(409, "moderation_conflict");
+  }
+
+  // Unified staff-target protection: placing a room_mute sanction on an active reviewer requires manager/owner/admin!
+  const isMuteDisposition =
+    input.disposition === "room_mute_7d" ||
+    input.disposition === "room_mute_30d" ||
+    input.disposition === "room_mute_perm";
+  if (isMuteDisposition) {
+    const targetIsStaff = await db
+      .prepare("SELECT 1 FROM reviewers WHERE member_id = ? AND revoked_at IS NULL")
+      .bind(g.target_member_id)
+      .first();
+    if (targetIsStaff) {
+      const elevated = await resolveElevatedPrivilege(db, input.actorId, input.checkCommunityAdmin);
+      if (!elevated) throw new HttpError(403, "moderation_forbidden");
+    }
   }
 
   // Validate every supplied abusiveReportId belongs to this group.
@@ -531,8 +574,8 @@ export async function closeRoomReportGroup(
     }
   }
 
-  // Option 1 (locked by owner 2026-12-25): ALWAYS purge verbatim evidence immediately in the same
-  // atomic transaction on closure — never hold verbatim messages after closure.
+  // Option 1 (locked by owner 2026-12-25): ALWAYS purge BOTH verbatim evidence AND reporter notes
+  // immediately in the same atomic transaction; audit_log stores ONLY structured reason code!
   const auditId = crypto.randomUUID();
   const MINE = "EXISTS (SELECT 1 FROM audit_log WHERE id = ?)";
 
@@ -567,7 +610,7 @@ export async function closeRoomReportGroup(
       actorMemberId: input.actorId,
       actorKind: "human",
       action: "closed",
-      reason: input.internalNote,
+      reason: structuredCode,
       before: { closedAt: null, revision: g.revision },
       after: {
         result: input.result,
@@ -578,8 +621,9 @@ export async function closeRoomReportGroup(
       operationId: input.operationId,
       now: input.now,
     }),
+    // Close reports AND clear reporter free-text notes (which may contain pasted chat quotes!).
     db.prepare(`
-      UPDATE room_reports SET closed_at = ?1
+      UPDATE room_reports SET closed_at = ?1, note = ''
       WHERE group_id = ?2 AND closed_at IS NULL AND ${MINE}
     `).bind(input.now, g.id, auditId),
     db.prepare(`
@@ -599,9 +643,8 @@ export async function closeRoomReportGroup(
     );
   }
 
-  // Apply room_mute sanction atomically when disposition is room_mute_*; never downgrade an existing longer/permanent mute
-  // or overwrite its reason/actor when the existing mute stays longer.
-  if (input.disposition === "room_mute_7d" || input.disposition === "room_mute_30d" || input.disposition === "room_mute_perm") {
+  // Apply room_mute sanction atomically (only if target member still exists; never downgrade existing longer/perm mute).
+  if (isMuteDisposition) {
     const until = input.disposition === "room_mute_7d"
       ? input.now + 7 * DAY
       : input.disposition === "room_mute_30d"
@@ -611,13 +654,14 @@ export async function closeRoomReportGroup(
     writes.push(
       db.prepare(`
         INSERT INTO room_mutes (member_id, until, reason, by_member_id, created_at)
-        SELECT ?1, ?2, ?3, ?4, ?5 WHERE ${MINE}
+        SELECT ?1, ?2, ?3, ?4, ?5
+        WHERE ${MINE} AND EXISTS (SELECT 1 FROM members WHERE id = ?1)
         ON CONFLICT(member_id) DO UPDATE SET
           until = CASE WHEN ${takesOver} THEN excluded.until ELSE room_mutes.until END,
           reason = CASE WHEN ${takesOver} THEN excluded.reason ELSE room_mutes.reason END,
           by_member_id = CASE WHEN ${takesOver} THEN excluded.by_member_id ELSE room_mutes.by_member_id END,
           created_at = CASE WHEN ${takesOver} THEN excluded.created_at ELSE room_mutes.created_at END
-      `).bind(g.target_member_id, until, input.internalNote.slice(0, 500), input.actorId, input.now, auditId),
+      `).bind(g.target_member_id, until, structuredCode, input.actorId, input.now, auditId),
     );
   }
 
@@ -660,6 +704,10 @@ export async function closeRoomReportGroup(
   };
 }
 
+/**
+ * Direct room-mute (manager / owner / communityAdmin ONLY; regular reviewers must act via case closure).
+ * Enforces unified recusal + compare-and-swap on `(until, created_at)` so concurrent updates never clobber.
+ */
 export async function setRoomMute(
   db: D1Database,
   input: {
@@ -672,7 +720,9 @@ export async function setRoomMute(
     now: number;
   },
 ) {
-  if (input.memberId === input.actorId) throw new HttpError(403, "moderation_self_review");
+  const elevated = await resolveElevatedPrivilege(db, input.actorId, input.checkCommunityAdmin);
+  if (!elevated) throw new HttpError(403, "moderation_forbidden");
+  await assertNotRecusedForMember(db, input.actorId, input.memberId);
 
   const prior = await findAuditByOperation(db, input.actorId, input.operationId);
   if (prior) {
@@ -681,7 +731,6 @@ export async function setRoomMute(
       prior.subject_kind === "room_mute" &&
       prior.subject_id === input.memberId &&
       prior.action === "mute" &&
-      (prior.reason ?? "") === input.reason &&
       after.days === input.days
     ) {
       return { muted: true, until: (after.until as number | null | undefined) ?? null, replay: true };
@@ -689,44 +738,37 @@ export async function setRoomMute(
     throw new HttpError(409, "moderation_conflict");
   }
 
-  const [before, targetIsStaff] = await Promise.all([
-    db.prepare("SELECT until, reason FROM room_mutes WHERE member_id = ?")
-      .bind(input.memberId).first<{ until: number | null; reason: string }>(),
-    db.prepare("SELECT 1 FROM reviewers WHERE member_id = ? AND revoked_at IS NULL")
-      .bind(input.memberId).first(),
-  ]);
+  const before = await db
+    .prepare("SELECT until, reason, created_at FROM room_mutes WHERE member_id = ?")
+    .bind(input.memberId)
+    .first<{ until: number | null; reason: string; created_at: number }>();
 
   const until = input.days === null ? null : input.now + input.days * DAY;
-  const isDowngrade =
-    before !== null &&
-    (
-      (before.until === null && until !== null) ||
-      (before.until !== null && before.until > input.now && until !== null && until < before.until)
-    );
-  if (targetIsStaff || isDowngrade) {
-    const elevated = await resolveElevatedPrivilege(db, input.actorId, input.checkCommunityAdmin);
-    if (!elevated) throw new HttpError(403, "moderation_forbidden");
-  }
+  const structuredCode = input.days === null ? "direct:room_mute_perm" : `direct:room_mute_${input.days}d`;
 
+  let results: D1Result[];
   try {
-    await db.batch([
-      db.prepare(`
-        INSERT INTO room_mutes (member_id, until, reason, by_member_id, created_at)
-        VALUES (?1, ?2, ?3, ?4, ?5)
-        ON CONFLICT(member_id) DO UPDATE SET
-          until = excluded.until,
-          reason = excluded.reason,
-          by_member_id = excluded.by_member_id,
-          created_at = excluded.created_at
-      `).bind(input.memberId, until, input.reason.slice(0, 500), input.actorId, input.now),
-      auditStmt(db, {
+    const writeStmt = before
+      ? db.prepare(`
+          UPDATE room_mutes
+          SET until = ?1, reason = ?2, by_member_id = ?3, created_at = ?4
+          WHERE member_id = ?5 AND until IS ?6 AND created_at = ?7
+        `).bind(until, input.reason.slice(0, 500), input.actorId, input.now, input.memberId, before.until, before.created_at)
+      : db.prepare(`
+          INSERT OR IGNORE INTO room_mutes (member_id, until, reason, by_member_id, created_at)
+          VALUES (?1, ?2, ?3, ?4, ?5)
+        `).bind(input.memberId, until, input.reason.slice(0, 500), input.actorId, input.now);
+
+    results = await db.batch([
+      writeStmt,
+      auditStmtIfChanged(db, {
         subjectKind: "room_mute",
         subjectId: input.memberId,
         actorMemberId: input.actorId,
         actorKind: "human",
         action: "mute",
-        reason: input.reason,
-        before: before ?? {},
+        reason: structuredCode,
+        before: before ? { until: before.until } : {},
         after: { until, days: input.days },
         operationId: input.operationId,
         now: input.now,
@@ -737,7 +779,7 @@ export async function setRoomMute(
       const raced = await findAuditByOperation(db, input.actorId, input.operationId);
       if (raced && raced.subject_kind === "room_mute" && raced.subject_id === input.memberId && raced.action === "mute") {
         const after = parseJsonObj(raced.after_json);
-        if ((raced.reason ?? "") === input.reason && after.days === input.days) {
+        if (after.days === input.days) {
           return { muted: true, until: (after.until as number | null | undefined) ?? null, replay: true };
         }
       }
@@ -745,10 +787,17 @@ export async function setRoomMute(
     }
     throw err;
   }
+
+  if (!results[0]?.meta.changes) throw new HttpError(409, "moderation_conflict");
   await bumpOp(db, "room_moderation", "mute", "success").catch(() => undefined);
   return { muted: true, until };
 }
 
+/**
+ * Direct room-unmute (manager / owner / communityAdmin ONLY).
+ * Uses compare-and-swap on `(until, created_at)` so a concurrent upgrade (e.g. 7d -> perm)
+ * causes `409 moderation_conflict` instead of deleting the new permanent mute!
+ */
 export async function clearRoomMute(
   db: D1Database,
   input: {
@@ -760,46 +809,41 @@ export async function clearRoomMute(
     now: number;
   },
 ) {
-  if (input.memberId === input.actorId) throw new HttpError(403, "moderation_self_review");
+  const elevated = await resolveElevatedPrivilege(db, input.actorId, input.checkCommunityAdmin);
+  if (!elevated) throw new HttpError(403, "moderation_forbidden");
+  await assertNotRecusedForMember(db, input.actorId, input.memberId);
 
   const prior = await findAuditByOperation(db, input.actorId, input.operationId);
   if (prior) {
-    if (
-      prior.subject_kind === "room_mute" &&
-      prior.subject_id === input.memberId &&
-      prior.action === "unmute" &&
-      (prior.reason ?? "") === input.reason
-    ) {
+    if (prior.subject_kind === "room_mute" && prior.subject_id === input.memberId && prior.action === "unmute") {
       await bumpOp(db, "room_moderation", "unmute", "success").catch(() => undefined);
       return { muted: false, replay: true };
     }
     throw new HttpError(409, "moderation_conflict");
   }
 
-  const before = await db.prepare("SELECT until, reason FROM room_mutes WHERE member_id = ?")
-    .bind(input.memberId).first<{ until: number | null; reason: string }>();
+  const before = await db
+    .prepare("SELECT until, reason, created_at FROM room_mutes WHERE member_id = ?")
+    .bind(input.memberId)
+    .first<{ until: number | null; reason: string; created_at: number }>();
   if (!before) {
     await bumpOp(db, "room_moderation", "unmute", "success").catch(() => undefined);
     return { muted: false };
   }
 
-  // Clearing a permanent mute requires manager / owner / communityAdmin.
-  if (before.until === null) {
-    const elevated = await resolveElevatedPrivilege(db, input.actorId, input.checkCommunityAdmin);
-    if (!elevated) throw new HttpError(403, "moderation_forbidden");
-  }
-
+  let results: D1Result[];
   try {
-    await db.batch([
-      db.prepare("DELETE FROM room_mutes WHERE member_id = ?").bind(input.memberId),
+    results = await db.batch([
+      db.prepare("DELETE FROM room_mutes WHERE member_id = ?1 AND until IS ?2 AND created_at = ?3")
+        .bind(input.memberId, before.until, before.created_at),
       auditStmtIfChanged(db, {
         subjectKind: "room_mute",
         subjectId: input.memberId,
         actorMemberId: input.actorId,
         actorKind: "human",
         action: "unmute",
-        reason: input.reason,
-        before,
+        reason: "direct:unmute",
+        before: { until: before.until },
         after: { muted: false },
         operationId: input.operationId,
         now: input.now,
@@ -808,7 +852,7 @@ export async function clearRoomMute(
   } catch (err) {
     if (/UNIQUE constraint/.test(String(err))) {
       const raced = await findAuditByOperation(db, input.actorId, input.operationId);
-      if (raced && raced.subject_kind === "room_mute" && raced.subject_id === input.memberId && raced.action === "unmute" && (raced.reason ?? "") === input.reason) {
+      if (raced && raced.subject_kind === "room_mute" && raced.subject_id === input.memberId && raced.action === "unmute") {
         await bumpOp(db, "room_moderation", "unmute", "success").catch(() => undefined);
         return { muted: false, replay: true };
       }
@@ -816,6 +860,8 @@ export async function clearRoomMute(
     }
     throw err;
   }
+
+  if (!results[0]?.meta.changes) throw new HttpError(409, "moderation_conflict");
   await bumpOp(db, "room_moderation", "unmute", "success").catch(() => undefined);
   return { muted: false };
 }

@@ -7,12 +7,18 @@ CREATE TABLE member_blocks (
  blocker_member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
  blocked_member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
  created_at INTEGER NOT NULL,
+ block_id TEXT NOT NULL DEFAULT '',
+ source TEXT NOT NULL DEFAULT 'profile' CHECK(source IN ('profile','room')),
+ room_nickname TEXT NOT NULL DEFAULT '',
+ room_avatar TEXT NOT NULL DEFAULT '',
+ room_card_name TEXT NOT NULL DEFAULT '',
  PRIMARY KEY(blocker_member_id, blocked_member_id),
  CHECK(blocker_member_id <> blocked_member_id)
 );
 -- Covering index for both `listBlockedIds` and `listBlocks` pagination without TEMP B-TREE.
 CREATE INDEX member_blocks_recent ON member_blocks(blocker_member_id, created_at DESC, blocked_member_id ASC);
 CREATE INDEX member_blocks_blocked ON member_blocks(blocked_member_id, blocker_member_id);
+CREATE UNIQUE INDEX member_blocks_by_id ON member_blocks(blocker_member_id, block_id) WHERE block_id <> '';
 
 -- Monotonic per-member revision for race-safe live `setMutes(accountKey, mutes, revision)` pushes to Room DO.
 CREATE TABLE member_block_revisions (
@@ -46,6 +52,7 @@ CREATE TABLE room_report_groups (
  id TEXT PRIMARY KEY,
  room_code TEXT NOT NULL,
  target_member_id TEXT NOT NULL,
+ target_account_class TEXT NOT NULL DEFAULT 'normal' CHECK(target_account_class IN ('normal','test')),
  card_id INTEGER,
  card_version TEXT NOT NULL DEFAULT '',
  restricted INTEGER NOT NULL DEFAULT 0 CHECK(restricted IN (0,1)),
@@ -54,18 +61,19 @@ CREATE TABLE room_report_groups (
  due_at INTEGER NOT NULL,
  priority INTEGER NOT NULL DEFAULT 0 CHECK(priority IN (0,1,2)),
  count INTEGER NOT NULL DEFAULT 0,
+ extra_urgent_count INTEGER NOT NULL DEFAULT 0,
  revision INTEGER NOT NULL DEFAULT 0,
  assigned_to TEXT,
  claimed_at INTEGER,
  closed_at INTEGER,
  result TEXT CHECK(result IN ('upheld','dismissed')),
- disposition TEXT CHECK(disposition IN ('none','warn','room_mute_7d','room_mute_30d','room_mute_perm','escalate_account')),
+ disposition TEXT CHECK(disposition IN ('none','room_mute_7d','room_mute_30d','room_mute_perm')),
  internal_note TEXT,
  operation_id TEXT,
  evidence_purged_at INTEGER
 );
 CREATE UNIQUE INDEX room_report_groups_open_target ON room_report_groups(room_code, target_member_id) WHERE closed_at IS NULL;
-CREATE INDEX room_report_groups_open_due ON room_report_groups(priority DESC, due_at ASC, created_at ASC) WHERE closed_at IS NULL;
+CREATE INDEX room_report_groups_open_due ON room_report_groups(due_at ASC, priority DESC, created_at ASC) WHERE closed_at IS NULL;
 CREATE INDEX room_report_groups_closed ON room_report_groups(closed_at DESC, id) WHERE closed_at IS NOT NULL;
 CREATE INDEX room_report_groups_closed_unpurged ON room_report_groups(closed_at ASC) WHERE closed_at IS NOT NULL AND evidence_purged_at IS NULL;
 CREATE INDEX room_report_groups_target ON room_report_groups(target_member_id, created_at DESC);
@@ -104,7 +112,7 @@ CREATE INDEX room_reports_group ON room_reports(group_id, created_at ASC, id ASC
 CREATE INDEX room_reports_mine ON room_reports(reporter_member_id, created_at DESC, id) WHERE reporter_member_id IS NOT NULL;
 CREATE INDEX room_reports_room_target_reporter ON room_reports(room_code, target_member_id, reporter_member_id);
 CREATE INDEX room_reports_room_reporter ON room_reports(room_code, reporter_member_id) WHERE reporter_member_id IS NOT NULL;
-CREATE UNIQUE INDEX room_reports_urgent_seq_dedup ON room_reports(group_id, reporter_member_id, anchor_seq) WHERE reason = 'minor' AND anchor_seq IS NOT NULL AND reporter_member_id IS NOT NULL;
+CREATE INDEX room_reports_closed_hash ON room_reports(room_code, target_member_id, evidence_hash) WHERE closed_at IS NOT NULL AND evidence_hash IS NOT NULL;
 CREATE UNIQUE INDEX room_reports_urgent_hash_dedup ON room_reports(group_id, reporter_member_id, evidence_hash) WHERE reason = 'minor' AND evidence_hash IS NOT NULL AND reporter_member_id IS NOT NULL;
 
 CREATE TRIGGER qa_room_reports_insert BEFORE INSERT ON room_reports
@@ -180,4 +188,32 @@ CREATE TABLE member_recent_rooms (
  PRIMARY KEY(member_id, room_code)
 );
 CREATE INDEX member_recent_rooms_recent ON member_recent_rooms(member_id, joined_at DESC, room_code);
+CREATE INDEX member_recent_rooms_room ON member_recent_rooms(room_code, member_id);
 CREATE INDEX member_recent_rooms_expire ON member_recent_rooms(report_until) WHERE report_until IS NOT NULL;
+
+-- Multiplayer master feature gate (default OFF until full room-service wiring & launch signoff).
+-- Follows 0228_card_events.sql pattern to extend feature_gates CHECK constraint cleanly;
+-- drops & recreates 0239's trigger around the swap so SQLite trigger validation succeeds.
+DROP TRIGGER IF EXISTS drop_ungated_game_before_approval;
+CREATE TABLE feature_gates_next_rooms (
+ feature TEXT PRIMARY KEY CHECK(feature IN ('games','events','rooms')),
+ mode TEXT NOT NULL CHECK(mode IN ('off','group','on')),
+ group_id TEXT REFERENCES test_groups(id),
+ updated_at INTEGER NOT NULL,
+ CHECK((mode = 'group') = (group_id IS NOT NULL))
+) WITHOUT ROWID;
+INSERT INTO feature_gates_next_rooms(feature, mode, group_id, updated_at) SELECT feature, mode, group_id, updated_at FROM feature_gates;
+DROP TABLE feature_gates;
+ALTER TABLE feature_gates_next_rooms RENAME TO feature_gates;
+CREATE TRIGGER drop_ungated_game_before_approval BEFORE UPDATE OF status ON review_submissions
+WHEN NEW.status='approved' AND OLD.status IS NOT 'approved' BEGIN
+  UPDATE card_game_reviews SET status='none', generation=lower(hex(randomblob(16)))
+  WHERE status='pending'
+    AND version_id IN (SELECT version_id FROM hosting_versions WHERE submission_id=NEW.id)
+    AND NOT EXISTS(SELECT 1 FROM hosting_versions v WHERE v.submission_id=NEW.id AND (
+      EXISTS(SELECT 1 FROM feature_gates f WHERE f.feature='games' AND (f.mode='on' OR (f.mode='group' AND EXISTS(
+        SELECT 1 FROM test_group_members t WHERE t.group_id=f.group_id AND t.member_id=v.member_id))))
+      OR EXISTS(SELECT 1 FROM cards c WHERE c.id=v.card_id AND c.is_game=1)));
+END;
+INSERT OR IGNORE INTO test_groups (id, title, created_at) VALUES ('rooms-preview', '聯機房間預覽', 1798156800000);
+INSERT OR IGNORE INTO feature_gates (feature, mode, group_id, updated_at) VALUES ('rooms', 'off', NULL, 1798156800000);

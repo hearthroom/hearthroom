@@ -12,6 +12,10 @@ export interface CommunitySettings {
   commentRemovalThreshold: number | null;
   commentRemovalWindowDays: number | null;
   commentRemovalReviewDays: number | null;
+  memberBlockLimit: number | null;
+  roomReportDailyLimit: number | null;
+  roomReportEvidenceLimit: number | null;
+  roomReportEvidenceMaxDays: number | null;
 }
 const KEYS: Record<keyof CommunitySettings, { min: number; max: number }> = {
   commentNewAccountDays: { min: 0, max: 365 },
@@ -20,6 +24,10 @@ const KEYS: Record<keyof CommunitySettings, { min: number; max: number }> = {
   commentRemovalThreshold: { min: 1, max: 100 },
   commentRemovalWindowDays: { min: 1, max: 365 },
   commentRemovalReviewDays: { min: 1, max: 365 },
+  memberBlockLimit: { min: 1, max: 1000 },
+  roomReportDailyLimit: { min: 1, max: 100 },
+  roomReportEvidenceLimit: { min: 1, max: 20 },
+  roomReportEvidenceMaxDays: { min: 7, max: 3650 },
 };
 
 export async function readSettings(db: D1Database): Promise<CommunitySettings> {
@@ -31,6 +39,10 @@ export async function readSettings(db: D1Database): Promise<CommunitySettings> {
     commentRemovalThreshold: null,
     commentRemovalWindowDays: null,
     commentRemovalReviewDays: null,
+    memberBlockLimit: null,
+    roomReportDailyLimit: null,
+    roomReportEvidenceLimit: null,
+    roomReportEvidenceMaxDays: null,
   };
   for (const r of rows.results) if (Object.hasOwn(KEYS, r.key)) out[r.key as keyof CommunitySettings] = Number(JSON.parse(r.value));
   return out;

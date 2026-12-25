@@ -8,6 +8,7 @@ import {
   listBlocks,
   normalizeRoomCode,
   unblockMemberByHandle,
+  unblockMemberById,
   type RoomBlockSyncBridge,
 } from "./member-blocks";
 import { HttpError, type Env } from "./types";
@@ -89,6 +90,9 @@ export function createMemberBlockRoutes(getRoomBridge?: (env: Env) => RoomBlockS
           blockerMemberId: member.id,
           roomCode,
           targetMemberId: b.targetMemberId,
+          nickname: b.nickname,
+          avatar: b.avatar,
+          cardName: b.cardName,
           now,
           roomBridge: bridge,
         });
@@ -114,6 +118,27 @@ export function createMemberBlockRoutes(getRoomBridge?: (env: Env) => RoomBlockS
       throw err;
     } finally {
       await bumpOp(c.env.DB, "member_blocks", "block", outcome).catch(() => undefined);
+    }
+  });
+
+  routes.delete("/v1/me/blocks/id/:blockId", async (c) => {
+    let outcome: "success" | "denied" | "error" = "error";
+    try {
+      const member = await requireMember(c);
+      const roomCode = normalizeRoomCode(c.req.query("roomCode"));
+      const result = await unblockMemberById(c.env.DB, {
+        blockerMemberId: member.id,
+        blockId: c.req.param("blockId"),
+        roomCode,
+        roomBridge: bridgeOf(c),
+      });
+      outcome = "success";
+      return c.json(result);
+    } catch (err) {
+      outcome = err instanceof HttpError && err.status < 500 ? "denied" : "error";
+      throw err;
+    } finally {
+      await bumpOp(c.env.DB, "member_blocks", "unblock", outcome).catch(() => undefined);
     }
   });
 

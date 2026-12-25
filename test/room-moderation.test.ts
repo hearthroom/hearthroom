@@ -123,12 +123,12 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
     expect((await call("/v1/moderation/room-reports", { token: "agent" })).status).toBe(403);
     expect((await call(`/v1/moderation/room-reports/${repNormal.groupId}`, { token: "agent" })).status).toBe(403);
 
-    // 2. rev2 participated in ROOMMOD001 -> hidden from queue AND 403 moderation_self_review on detail!
+    // 2. rev2 participated in ROOMMOD001 -> hidden from queue AND 404 room_report_not_found on detail (anti-oracle)!
     const rev2Queue = await (await call("/v1/moderation/room-reports?tab=open", { token: "rev2" })).json() as { items: Array<{ id: string }> };
     expect(rev2Queue.items.map((x) => x.id)).toEqual([repRestricted.groupId]);
     const rev2Recused = await call(`/v1/moderation/room-reports/${repNormal.groupId}`, { token: "rev2" });
-    expect(rev2Recused.status).toBe(403);
-    expect(await rev2Recused.text()).toContain("moderation_self_review");
+    expect(rev2Recused.status).toBe(404);
+    expect(await rev2Recused.text()).toContain("room_report_not_found");
 
     // 3. Restricted room gate: revCn (CN) and revYoung (not age-verified) cannot see or open ROOMMOD002 (403)!
     for (const token of ["revCn", "revYoung"]) {
@@ -466,10 +466,10 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
       },
       now,
     });
-    // Expire member_recent_rooms (>48h later)
+    // Expire member_recent_rooms (>48h later) -> rev2 STILL gets 404 room_report_not_found!
     const purgeRecent = await purgeExpiredRoomReportData(env.DB, now + 49 * 3_600_000);
     expect(purgeRecent.recentRoomsDeleted).toBe(1);
-    expect((await call(`/v1/moderation/room-reports/${rep.groupId}`, { token: "rev2" })).status).toBe(403);
+    expect((await call(`/v1/moderation/room-reports/${rep.groupId}`, { token: "rev2" })).status).toBe(404);
     const rev2Queue = await (await call("/v1/moderation/room-reports?tab=open", { token: "rev2" })).json() as { items: Array<{ id: string }> };
     expect(rev2Queue.items.map((x) => x.id)).not.toContain(rep.groupId);
 
@@ -488,7 +488,7 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
     // Manager (different reviewer) cannot steal-close rev1's non-overdue claimed group
     const hijackClose = await call(`/v1/moderation/room-reports/${rep.groupId}/close`, {
       method: "POST", token: "manager",
-      body: { result: "upheld", disposition: "warn", internalNote: "hijack attempt", revision: 2, operationId: crypto.randomUUID() },
+      body: { result: "upheld", disposition: "none", internalNote: "hijack attempt", revision: 2, operationId: crypto.randomUUID() },
     });
     expect(hijackClose.status).toBe(409);
 
@@ -508,7 +508,7 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
       roomCode: "ROOMQA0001",
       reporterId: qa1,
       targetMemberId: "m_qa2",
-      anchorSeq: 1,
+      anchorSeq: 2,
       reason: "minor",
       operationId: crypto.randomUUID(),
       roomBridge: makeBridge(qa2, false),
@@ -564,16 +564,16 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
         `EXPLAIN QUERY PLAN
          SELECT g.id, tm.handle, am.handle
          FROM room_report_groups g
-         JOIN members tm ON tm.id = g.target_member_id
+         LEFT JOIN members tm ON tm.id = g.target_member_id
          LEFT JOIN members am ON am.id = g.assigned_to
          WHERE g.closed_at IS NULL
            AND g.target_member_id <> ?1
-           AND tm.account_class = 'normal'
+           AND g.target_account_class = 'normal'
            AND NOT EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = ?1)
            AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.reporter_member_id = ?1)
            AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.target_member_id = ?1)
            AND NOT EXISTS (SELECT 1 FROM member_recent_rooms mr WHERE mr.member_id = ?1 AND mr.room_code = g.room_code)
-         ORDER BY g.priority DESC, g.due_at ASC, g.created_at ASC
+         ORDER BY g.due_at ASC, g.priority DESC, g.created_at ASC
          LIMIT 31 OFFSET 0`,
         ["rev1"],
       ],
@@ -582,9 +582,8 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
         `EXPLAIN QUERY PLAN
          SELECT g.id
          FROM room_report_groups g
-         JOIN members tm ON tm.id = g.target_member_id
-         WHERE g.closed_at IS NULL AND g.priority >= 1 AND g.target_member_id <> ?1 AND tm.account_class = 'normal'
-         ORDER BY g.priority DESC, g.due_at ASC, g.created_at ASC
+         WHERE g.closed_at IS NULL AND g.priority >= 1 AND g.target_member_id <> ?1 AND g.target_account_class = 'normal'
+         ORDER BY g.due_at ASC, g.priority DESC, g.created_at ASC
          LIMIT 31`,
         ["rev1"],
       ],
@@ -593,10 +592,10 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
         `EXPLAIN QUERY PLAN
          SELECT g.id, tm.handle
          FROM room_report_groups g
-         JOIN members tm ON tm.id = g.target_member_id
+         LEFT JOIN members tm ON tm.id = g.target_member_id
          WHERE g.closed_at IS NOT NULL
            AND g.target_member_id <> ?1
-           AND tm.account_class = 'normal'
+           AND g.target_account_class = 'normal'
            AND NOT EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = ?1)
            AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.reporter_member_id = ?1)
            AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.target_member_id = ?1)

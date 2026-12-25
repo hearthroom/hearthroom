@@ -87,9 +87,15 @@ roomModerationRoutes.get("/v1/moderation/room-reports/:groupId", async (c) => {
   try {
     const s = await staff(c);
     humanOnly(s.agent);
+    const offset = Number(c.req.query("offset") ?? 0);
+    const limit = c.req.query("limit") !== undefined ? Number(c.req.query("limit")) : undefined;
+    if (!Number.isSafeInteger(offset) || offset < 0 || offset > 30_000) throw new HttpError(400, "invalid_arguments");
+    if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 50)) throw new HttpError(400, "invalid_arguments");
     const detail = await getRoomReportDetail(c.env.DB, {
       groupId: c.req.param("groupId"),
       actorId: s.member.id,
+      offset,
+      limit,
       now: Date.now(),
     });
     outcome = "success";
@@ -157,6 +163,7 @@ roomModerationRoutes.post("/v1/moderation/room-reports/:groupId/close", async (c
       abusiveReportIds,
       revision: b.revision,
       operationId: operationOf(b.operationId),
+      checkCommunityAdmin: () => communityAdmin(c),
       now: Date.now(),
     });
     outcome = "success";

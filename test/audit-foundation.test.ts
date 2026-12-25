@@ -15,6 +15,10 @@ const unsetSettings = {
   commentRemovalThreshold: null,
   commentRemovalWindowDays: null,
   commentRemovalReviewDays: null,
+  memberBlockLimit: null,
+  roomReportDailyLimit: null,
+  roomReportEvidenceLimit: null,
+  roomReportEvidenceMaxDays: null,
 };
 
 describe("稽核", () => {
